@@ -67,7 +67,7 @@ Copy [the skill](skills/herdr-bots/) to `.agents/skills/herdr-bots/` and run the
 ```bash
 bash .agents/skills/herdr-bots/scripts/install.sh
 ./.herdr-bots/bin/bots setup --with-coordinator
-# Configure .herdr-bots/routing.jsonc for your coding CLI
+# Configure .herdr-bots/config.local.jsonc for your coding CLI
 ./.herdr-bots/bin/bots doctor
 ./.herdr-bots/bin/bots coord
 ```
@@ -87,14 +87,34 @@ bash .agents/skills/herdr-bots/scripts/install.sh
 ├── adapters/<cli>.mjs         # [Optional] Custom CLI adapters (or ignored <cli>.local.mjs)
 ├── repos/<repo-path>/         # [Optional] Target-repo local memory (AGENTS.md + skills/)
 ├── peers(.local).jsonc        # [Optional] Named cross-repo peer aliases
-├── routing.example.jsonc      # [Tracked] Model-routing template
-├── routing.jsonc              # [Ignored] Local CLI/model bindings (supports "extends")
+├── config.example.jsonc       # [Tracked] Shared configuration template
+├── config.local.jsonc         # [Ignored] Routing, defaults and per-bot overrides
 └── runtime/                   # [Ignored] CLI shim, sessions and composed prompts
 ```
 
 **Cross-repo bots**: call another repo's bot directly (`bots run ../coordinator-home:reviewer --cwd .`) or via an alias in `peers(.local).jsonc` (`bots run coord:reviewer --cwd .`). Sessions stay isolated in the caller's `runtime/sessions/`.
 
-**Custom CLIs**: drop an ESM adapter into `.herdr-bots/adapters/<cli>.mjs` and reference `"cli": "<cli>"` in `routing.jsonc`—no rebuild needed. See [`how-to-adapt-new-cli.md`](skills/herdr-bots/references/how-to-adapt-new-cli.md).
+**Local configuration**. Set model routing and context together in `.herdr-bots/config.local.jsonc`. This example inherits shared routes, disables target skills by default and selects the reviewer's reasoning effort and skills.
+
+```jsonc
+{
+  "$schema": "./runtime/schemas/config.schema.json",
+  "extends": "./config.example.jsonc",
+  "defaults": { "skills": { "cwd": false } },
+  "bots": {
+    "reviewer": {
+      "route": { "cli": "pi", "thinking": "high" },
+      "skills": { "cwd": ["code-review"] }
+    }
+  }
+}
+```
+
+Use `routes` for task types. Both `context` and `skills` accept boolean switches for `cwd`, `bot` and `repo`. Skills also accept lists of directory names. Inspect effective values and sources with `bots resolve <bot-ref> --json`.
+
+Existing workspaces with `routing.jsonc` keep working. Run `bots doctor`, then `bots setup --migrate` to back up and combine legacy settings. See [migration details](skills/herdr-bots/references/install-and-setup.md#upgrade-an-existing-workspace).
+
+**Custom CLIs**: drop an ESM adapter into `.herdr-bots/adapters/<cli>.mjs` and reference `"cli": "<cli>"` in `config.local.jsonc`—no rebuild needed. See [`how-to-adapt-new-cli.md`](skills/herdr-bots/references/how-to-adapt-new-cli.md).
 
 ---
 
@@ -104,7 +124,7 @@ Run `bots --skill` for the live agent manual, or `bots <cmd> --help` for full op
 
 | Command | Purpose |
 | --- | --- |
-| `bots setup` | Initialize `.herdr-bots/` (`--with-coordinator`, `--extends`, `--ignore-repos`) |
+| `bots setup` | Initialize `.herdr-bots/` (`--with-coordinator`, `--extends`, `--migrate`, `--ignore-repos`) |
 | `bots coord` | Quick-launch root `coordinator` in current `cwd` (`--bot <ref>`, `--resolve`, `--bg`) |
 | `bots doctor` / `bots adapters` | Verify workspace, `hc`, routing, bots, peers, and CLI adapters |
 | `bots ls` / `bots peers` | List bots (with resolved routes) and peer workspace aliases |

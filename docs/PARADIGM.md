@@ -64,7 +64,7 @@ In `herdr-bots`, a **Bot** is not a role-playing character—it is a **modular, 
    - **Domain Truth (`cwd`)**: target repository code, `AGENTS.md`, and `.agents/skills/` (highest source of truth).
    - **Task Harness (`bots/<name>/`)**: portable rules, workflow skills, and tool boundaries (versioned in Git).
    - **Machine Memory (`repos/` + `memory.local.md`)**: durable local operational knowledge and lessons (isolated from target repo history).
-   - **Execution Engine (`routing.jsonc` + `adapters/*`)**: swappable CLI, provider, model, and effort bindings.
+   - **Execution Engine (`config.local.jsonc` + `adapters/*`)**: swappable CLI, provider, model, and effort bindings.
 4. **Enforce Guardrails by Construction**
    A read-only reviewer should not merely be *asked* not to edit files—its adapter removes write tools or engages a read-only sandbox. An external workspace should not merely be *asked* not to mutate shared bot definitions—the CLI rejects tracked `.herdr-bots/bots/` writes outside the owning repository.
 5. **Plain Files, Zero Global State, Swappable Engines**

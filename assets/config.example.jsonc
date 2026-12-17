@@ -1,6 +1,6 @@
 {
-  // Copy to .herdr-bots/routing.jsonc (ignored by .herdr-bots/.gitignore)
-  // Or inherit from another workspace: { "extends": "../../coordinator-home/.herdr-bots/routing.jsonc" }
+  "$schema": "./runtime/schemas/config.schema.json",
+  // Shared defaults. Keep machine-specific bindings in config.local.jsonc.
   "routes": {
     "work": {
       "cli": "pi",
@@ -67,8 +67,14 @@
       ]
     }
   },
-  // Optional per-bot overrides (stay machine-local in routing.jsonc)
+  "defaults": {
+    // "context": { "cwd": true, "bot": true, "repo": true },
+    // "skills": { "cwd": false, "bot": true, "repo": ["helper"] }
+  },
   "bots": {
-    // "reviewer": { "cli": "pi", "provider": "<provider>", "model": "<review-model>", "thinking": "high" }
+    // "reviewer": {
+    //   "route": { "cli": "pi", "thinking": "high", "fallback": [{ "cli": "codex" }] },
+    //   "skills": { "cwd": ["code-review"] }
+    // }
   }
 }

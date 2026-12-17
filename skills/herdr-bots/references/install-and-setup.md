@@ -40,7 +40,7 @@ bots setup --with-coordinator
 # Optional: extract common routing/bots into ~/.config/.herdr-bots when sharing across repos
 bots setup --home ~/.config/.herdr-bots
 cd ~/projects/my-app
-bots setup --with-coordinator --extends ~/.config/.herdr-bots/routing.jsonc
+bots setup --with-coordinator --extends ~/.config/.herdr-bots/config.local.jsonc
 
 # Quick-launch the root coordinator in the current repository:
 bots coord
@@ -49,7 +49,8 @@ bots coord
 What `bots setup` creates strictly inside `<home>/.herdr-bots/`:
 1. `.herdr-bots/.gitignore` ignoring `routing.jsonc`, `bin/`, `runtime/`, `bots.local/`, `*.local.*` (plus `repos/` when `--ignore-repos` is passed)—host repo root `.gitignore` stays untouched.
 2. `.herdr-bots/bots/` and `.herdr-bots/runtime/`.
-3. `.herdr-bots/routing.example.jsonc` (tracked template) and `.herdr-bots/routing.jsonc` (only if absent—never overwrites existing local config).
+3. A shared `config.example.jsonc` template and a Git-ignored `config.local.jsonc` that extends it on new installs. Use `--extends <configPath>` during initial setup to select a different parent. Existing files are preserved.
+4. Offline JSON schemas in `.herdr-bots/runtime/schemas/`, refreshed on each setup. Generated configs and bot manifests include relative `$schema` links. See [IDE completion](authoring-bots.md#ide-completion).
 
 ### Workspace Resolution (Zero Global State)
 
@@ -60,18 +61,41 @@ What `bots setup` creates strictly inside `<home>/.herdr-bots/`:
 
 `bots run` and `bots coord` put the caller’s `.herdr-bots/runtime/bin/` first on the child’s `PATH` and set `HERDR_BOTS_HOME`. The `bots` shim uses the same Node executable and CLI entrypoint even in external repositories, worktrees and `hc run --bg` terminals. This works with direct Node invocation too. `bots resolve` and `bots coord --resolve` leave the shim untouched.
 
-## 4. Configure `routing.jsonc`
+## 4. Configure `config.local.jsonc`
 
-Edit `.herdr-bots/routing.jsonc` (or point `"extends"` to a shared local `routing.jsonc` and override only specific keys):
+Edit `.herdr-bots/config.local.jsonc` in the caller workspace. This example keeps shared routes, selects a local model for the work task type, and configures the reviewer's model and skills together.
 
 ```jsonc
 {
-  "extends": "../../coordinator-home/.herdr-bots/routing.jsonc",
-  "routes": {
-    // Optional per-repo override
+  "$schema": "./runtime/schemas/config.schema.json",
+  "extends": "./config.example.jsonc",
+  "routes": { "work": { "cli": "pi", "model": "coding-model" } },
+  "defaults": { "skills": { "cwd": false } },
+  "bots": {
+    "reviewer": {
+      "route": { "cli": "pi", "thinking": "high", "fallback": [{ "cli": "codex" }] },
+      "skills": { "cwd": ["code-review"] }
+    }
   }
 }
 ```
+
+- `extends` accepts a path or an ordered list of paths relative to the declaring file. Parents contribute routes, defaults and bot overrides. To share only routes, reference a file containing only routing entries. Later files win, with the local file last.
+- Each route replaces the previous binding including its fallback list. The CLI uses an exact bot reference first, then the bot name, then its task type. Explicit launch flags take precedence.
+- [Context and skills](authoring-bots.md#local-context-and-skill-filters) merge by scope within defaults and within each bot. A bot override takes precedence over every default. Lists replace earlier lists.
+- `bots resolve <bot-ref> --json` shows the caller's file order in `config.chain`, effective selections in `config.context` and `config.skills`, and the origin of file overrides in `config.sources`. `route.matchedBy` and `route.routingFile` identify the selected binding. A fully explicit CLI and model have no route file.
+
+### Upgrade an existing workspace
+
+Run `bots doctor` to identify legacy settings. While the local file contains only filters, the runner reads `routing.jsonc` alongside it. Defining `extends`, `routes` or a bot route in the local file selects unified routing and disables automatic loading of the sibling `routing.jsonc`. If both contain routes, check the reported conflict and explicitly include the desired parent or copy the desired routes into the local file.
+
+```sh
+bots setup --migrate
+bots doctor
+bots coord --resolve --json
+```
+
+Migration combines the active legacy file and local settings. It retains routing inheritance, moves flat bot bindings under `bots.<name>.route`, and places old root filters under `defaults`. Existing local settings are copied to the reported backup path in `runtime/` before the atomic replacement. Comments remain in the originals. The old routing file stays in place for workspaces that extend it. Repeating migration on an upgraded workspace leaves its configuration intact.
 
 Inspect available local models via `pi --list-models [query]`, `agy models`, or `pi auth check --provider <p>`.
 

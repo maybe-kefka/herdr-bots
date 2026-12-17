@@ -1,6 +1,6 @@
 ---
 name: herdr-bots
-description: Install, initialize, author, and run the `herdr-bots` (`bots`) system—install the CLI, set up self-contained `.herdr-bots/` workspaces in any repository (`bots setup`, zero global state), configure or `extends`-inherit machine-local `routing.jsonc`, author `.herdr-bots/bots/<name>/` assets, invoke local or cross-repo peer bots (`<peer>:<bot>`) over `herdr-core` (`hc`) with 3-layer context composition (`cwd + bot + repo`), or manage repo/bot memories.
+description: Install, initialize, author, and run the `herdr-bots` (`bots`) system—install the CLI, set up self-contained `.herdr-bots/` workspaces in any repository (`bots setup`, zero global state), configure or `extends`-inherit machine-local `config.local.jsonc`, author `.herdr-bots/bots/<name>/` assets, invoke local or cross-repo peer bots (`<peer>:<bot>`) over `herdr-core` (`hc`) with 3-layer context composition (`cwd + bot + repo`), or manage repo/bot memories.
 ---
 
 # herdr-bots
@@ -11,6 +11,8 @@ description: Install, initialize, author, and run the `herdr-bots` (`bots`) syst
 2. **`bot`** (role bundle): `.herdr-bots/bots/<name>/` (or `bots.local/<name>/`, or a peer repo via `<peer>:<name>` / `<path>:<name>`) providing `bot.jsonc`, `AGENTS.md`, `skills/`, and optional `memory.local.md`.
 3. **`repo`** (cross-session target repo memory): `.herdr-bots/repos/<repo-path>/` providing `AGENTS.md` and `skills/`, automatically tracing Git worktrees back to their canonical repository root.
 
+Use the caller's Git-ignored `.herdr-bots/config.local.jsonc` to select instructions and skills independently. Set `"defaults": { "skills": { "cwd": false } }` to skip target skill injection or use a list of skill directory names. See [scope and bot overrides](references/authoring-bots.md#local-context-and-skill-filters). Run `bots setup` to refresh the included offline JSON schemas.
+
 Run **`bots --skill`** for live syntax. In a project shell, substitute `./.herdr-bots/bin/bots` for `bots` below. Inside agents launched by `coord` or `run`, use `bots` directly. They inherit the caller’s CLI on `PATH` and `$HERDR_BOTS_HOME` across repositories, worktrees and `hc run --bg`.
 
 ## Choose Your Branch
@@ -19,8 +21,8 @@ Run **`bots --skill`** for live syntax. In a project shell, substitute `./.herdr
 Read [`references/install-and-setup.md`](references/install-and-setup.md) and execute in order:
 1. Verify `node >= 20`, `hc` and at least one coding CLI with a built-in or workspace adapter. Keep `scripts/adapters/` and `scripts/assets/` beside the entrypoint.
 2. Run `bash .agents/skills/herdr-bots/scripts/install.sh` for an offline project link at `.herdr-bots/bin/bots`, or skip installation with `node <skill-dir>/scripts/bots.mjs`. User-level skills and explicit `--global` installs link to `~/.local/bin/bots` by default.
-3. Inside any repository (or an optional shared workspace like `~/.config/.herdr-bots` when extracting common config), run `bots setup --with-coordinator` to initialize `.herdr-bots/` and scaffold the built-in root `coordinator` bot (`mode=rw`, `spawn=allowed`, holding the task-to-bot router). Add `--extends <path-to-routing.jsonc>` to inherit an existing routing table, or `--ignore-repos` for public repos.
-4. Populate `.herdr-bots/routing.jsonc` (or inherit via `extends`).
+3. Inside any repository (or an optional shared workspace like `~/.config/.herdr-bots` when extracting common config), run `bots setup --with-coordinator` to initialize `.herdr-bots/` and scaffold the built-in root `coordinator` bot (`mode=rw`, `spawn=allowed`, holding the task-to-bot router). Add `--extends <configPath>` to inherit a configuration, or `--ignore-repos` for public repos.
+4. Configure `routes`, `defaults` and `bots.<name>.route` in `.herdr-bots/config.local.jsonc`. For a split workspace, check `bots doctor` and use [bots setup --migrate](references/install-and-setup.md#upgrade-an-existing-workspace) to combine settings.
 5. **Completion check**: inside that repository, `bots doctor` exits `0` with `[OK]` on `home`, `gitignore`, `hc`, `bots-cli-skill`, `routing`, and configured CLIs.
 
 ### 2. Author bot assets or connect peer repositories

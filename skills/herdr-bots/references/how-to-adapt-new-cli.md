@@ -8,6 +8,7 @@ An adapter is an ESM module that translates a resolved bot, route and context in
 - **Working directory.** Respect the process working directory. The `--cwd` option on `bots run` or `bots resolve` selects the target repo or worktree, defaulting to the bot directory. If the CLI requires its own directory flag, pass `input.cwd`.
 - **Routing.** Use per-invocation flags or configuration for model, provider and thinking effort. Preserve global authentication and defaults. Omit unset options and document unsupported ones.
 - **Persona and memory.** Pass ordered instruction files through native system-prompt flags, a single config file, or first-turn pointers. Preserve the target repo's own instructions and honor `bot.inheritCwdContext` where possible.
+- **Local filtering.** Use the supplied `context.promptFiles` and `context.skillPaths` after caller-side filtering. Honor `bot.inheritCwdContext` for native project instructions independently of skill paths. Disable native skill discovery when the CLI supports explicit loading and explain any limitations in adapter notes.
 - **Skills.** Mount `context.skillPaths` with native flags or tell the operator which paths to reference in the first turn. `notes` appear in `bots resolve`. They do not inject instructions into a live session.
 - **Read-only mode.** Honor the effective `mode`, including `--mode ro`. Use a sandbox, plan mode or tool restrictions and document the protection provided. Fail the build for unsupported `ro` requests. Test whether the child can reply via `hc send` under these restrictions. If the sandbox blocks replies, keep the guardrail and collect the result from the parent with `hc wait <terminal>` followed by `hc read <terminal>`.
 
@@ -106,7 +107,7 @@ export default {
 };
 ```
 
-Set the `work` route in `.herdr-bots/routing.jsonc`. Preserve any other routes you use.
+Set the `work` route in `.herdr-bots/config.local.jsonc`. Preserve any other routes you use.
 
 ```jsonc
 {

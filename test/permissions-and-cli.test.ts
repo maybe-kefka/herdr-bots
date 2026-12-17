@@ -1,10 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { readBotDoc, readBotMemory, writeBotDoc, writeBotMemory } from "../dist/core/docs-store.js";
+import { readJsoncFile } from "../dist/core/jsonc.js";
 import { PACKAGE_ROOT } from "../dist/core/paths.js";
 import { readRepoDoc, writeRepoDoc } from "../dist/core/repo-docs.js";
 import { initBot, setupHome } from "../dist/core/runner.js";
@@ -100,7 +101,7 @@ test("commander CLI end-to-end: --version, --skill, setup, init, resolve --fallb
     assert.equal(coordPlan.cwd, home);
 
     writeFileSync(
-      join(home, ".herdr-bots", "routing.jsonc"),
+      join(home, ".herdr-bots", "config.local.jsonc"),
       `{
         "routes": {
           "work": {
@@ -196,6 +197,46 @@ test("bundled skill scripts/bots.mjs runs completely standalone when copied outs
       assert.equal(result.status, 0, result.stderr);
       return JSON.parse(result.stdout);
     }
+    const meta = join(workspace, ".herdr-bots");
+    for (const [name, schema] of [
+      ["config.local.jsonc", "config"], ["config.example.jsonc", "config"],
+      ["bots/coordinator/bot.jsonc", "bot"], ["bots/helper/bot.jsonc", "bot"],
+    ]) {
+      const file = join(meta, name);
+      const ref = resolve(dirname(file), readJsoncFile(file).$schema);
+      assert.equal(ref, join(meta, "runtime", "schemas", schema + ".schema.json"));
+      assert.equal(JSON.parse(readFileSync(ref, "utf8")).type, "object");
+    }
+    const peers = { "$schema": "./runtime/schemas/peers.schema.json", team: "../workspace" };
+    writeFileSync(join(meta, "peers.local.jsonc"), JSON.stringify(peers));
+    assert.ok(existsSync(join(meta, peers.$schema)));
+    assert.doesNotMatch(JSON.stringify(query("peers")), /\$schema/);
+
+    const filters = JSON.stringify({
+      extends: "./config.example.jsonc",
+      defaults: { skills: { bot: false } },
+      bots: { helper: { route: { cli: "pi", model: "test-model" } } },
+    });
+    writeFileSync(join(meta, "config.local.jsonc"), filters);
+    query("setup");
+    assert.equal(readFileSync(join(meta, "config.local.jsonc"), "utf8"), filters);
+    assert.equal(query("resolve", "helper").route.model, "test-model");
+    assert.deepEqual(query("resolve", "helper").cliCommand.context.skillPaths, [
+      join(isolatedSkill, "scripts", "assets", "bots-cli"),
+    ]);
+
+    // Exercise the public migration path using only the offline Skill.
+    const legacy = join(meta, "routing.jsonc");
+    writeFileSync(legacy, '{"bots":{"helper":{"cli":"pi","model":"test-model"}}}');
+    writeFileSync(join(meta, "config.local.jsonc"), '{"skills":{"bot":false}}');
+    const migrated = query("setup", "--migrate");
+    assert.ok(existsSync(migrated.backupFile));
+    const upgraded = query("resolve", "helper");
+    assert.equal(upgraded.route.routingFile, join(meta, "config.local.jsonc"));
+    assert.equal(upgraded.route.model, "test-model");
+    assert.equal(upgraded.config.skills.bot, false);
+    assert.equal(query("setup", "--migrate").backupFile, null);
+
     const adapters = query("adapters");
     assert.deepEqual(adapters.map((a) => a.name), ["agy", "claude", "codex", "pi"]);
     for (const { name, source, binary, capabilities } of adapters) {

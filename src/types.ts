@@ -22,13 +22,14 @@ export interface BotsPaths {
   repoDocsDir: string;
   peersFile: string;
   localPeersFile: string;
+  localConfigFile: string;
   routingFile: string;
-  routingExampleFile: string;
+  configExampleFile: string;
   runtimeDir: string;
   runtimeBinDir: string;
   sessionsDir: string;
   composedDir: string;
-  packageRoutingExample: string;
+  packageConfigExample: string;
   botsCliSkillDir: string;
   templatesDir: string;
 }
@@ -67,6 +68,7 @@ export interface RouteEntry {
 export interface LoadedRouting {
   file: string;
   chain: string[];
+  sources: Record<string, string>;
   routes: Record<string, unknown>;
   bots: Record<string, unknown>;
 }
@@ -158,6 +160,7 @@ export interface BuiltCliCommand {
 }
 
 export interface LaunchPlan {
+  config: import("./core/local-config.js").EffectiveSettings;
   home: string;
   botHome: string;
   peerLabel: string | null;

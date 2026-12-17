@@ -1,8 +1,5 @@
-import { existsSync } from "node:fs";
-import { dirname, isAbsolute, resolve } from "node:path";
+import { loadConfig, type LoadedConfig } from "./local-config.js";
 import type { HomeInput, LoadedRouting, ResolvedRoute, RouteEntry, RouteOverrides } from "../types.js";
-import { readJsoncFile } from "./jsonc.js";
-import { expandTilde, resolveBotsPaths } from "./paths.js";
 
 function normalizeProvider(provider: unknown): string | null {
   if (!provider || typeof provider !== "string") return null;
@@ -44,69 +41,28 @@ export function configuredClis(routing: LoadedRouting): Set<string> {
   return names;
 }
 
-function loadRoutingFileRecursive(filePath: string, visited = new Set<string>()): LoadedRouting {
-  const abs = resolve(filePath);
-  if (visited.has(abs)) {
-    throw new Error(`Circular "extends" detected in routing config: ${abs}`);
-  }
-  if (!existsSync(abs)) {
-    throw new Error(`Routing file not found: ${abs}`);
-  }
-  visited.add(abs);
-
-  const raw = readJsoncFile<Record<string, unknown>>(abs);
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
-    throw new Error(`Invalid routing config (${abs}): expected a JSON object.`);
-  }
-
-  let mergedRoutes: Record<string, unknown> = {};
-  let mergedBots: Record<string, unknown> = {};
-  const chain: string[] = [];
-
-  if (raw.extends !== undefined) {
-    const parents = Array.isArray(raw.extends) ? raw.extends : [raw.extends];
-    for (const parentSpec of parents) {
-      if (typeof parentSpec !== "string" || !parentSpec.trim()) {
-        throw new Error(`Invalid "extends" entry in ${abs}: expected non-empty string path.`);
-      }
-      const expanded = expandTilde(parentSpec.trim());
-      const parentAbs = isAbsolute(expanded) ? expanded : resolve(dirname(abs), expanded);
-      const parentLoaded = loadRoutingFileRecursive(parentAbs, new Set(visited));
-      mergedRoutes = { ...mergedRoutes, ...parentLoaded.routes };
-      mergedBots = { ...mergedBots, ...parentLoaded.bots };
-      chain.push(...parentLoaded.chain);
+export function loadModelRouting(homeOpts?: HomeInput, config = loadConfig(homeOpts)): LoadedRouting {
+  const routes: Record<string, unknown> = Object.create(null);
+  const bots: Record<string, unknown> = Object.create(null);
+  const sources: Record<string, string> = {};
+  for (const layer of config.layers) {
+    for (const [name, entry] of Object.entries(layer.routes ?? {})) {
+      routes[name] = entry;
+      sources[`routes.${name}`] = layer.file;
+    }
+    for (const [name, entry] of Object.entries(layer.bots ?? {})) {
+      if (!entry.route) continue;
+      bots[name] = entry.route;
+      sources[`bots.${name}`] = layer.file;
     }
   }
-
-  if (raw.routes && typeof raw.routes === "object" && !Array.isArray(raw.routes)) {
-    mergedRoutes = { ...mergedRoutes, ...(raw.routes as Record<string, unknown>) };
-  }
-  if (raw.bots && typeof raw.bots === "object" && !Array.isArray(raw.bots)) {
-    mergedBots = { ...mergedBots, ...(raw.bots as Record<string, unknown>) };
-  }
-
-  chain.push(abs);
-  return {
-    file: abs,
-    chain,
-    routes: mergedRoutes,
-    bots: mergedBots,
-  };
-}
-
-export function loadModelRouting(homeOpts?: HomeInput): LoadedRouting {
-  const paths = resolveBotsPaths(homeOpts);
-  if (!existsSync(paths.routingFile)) {
-    throw new Error(
-      `Local routing file not found: ${paths.routingFile}\n` +
-        `Run "bots setup --home ${paths.home}" or copy ${paths.routingExampleFile}`
-    );
-  }
-  return loadRoutingFileRecursive(paths.routingFile);
+  return { file: config.file, chain: config.layers.map((layer) => layer.file), routes, bots, sources };
 }
 
 export function resolveRoute({
   botName,
+  botRef,
+  config,
   taskType,
   overrides = {},
   fallbackIndex = null,
@@ -114,6 +70,8 @@ export function resolveRoute({
   fallbackHomeOpts = null,
 }: {
   botName?: string;
+  botRef?: string;
+  config?: LoadedConfig;
   taskType?: string;
   overrides?: RouteOverrides;
   fallbackIndex?: number | null;
@@ -126,31 +84,25 @@ export function resolveRoute({
   let routingFile: string | null = null;
 
   if (!hasFullExplicit) {
-    let config: LoadedRouting;
-    try {
-      config = loadModelRouting(homeOpts);
-    } catch (err) {
-      if (fallbackHomeOpts) {
-        config = loadModelRouting(fallbackHomeOpts);
-      } else {
-        throw err;
-      }
+    let routing = loadModelRouting(homeOpts, config);
+    if (fallbackHomeOpts && !Object.keys(routing.routes).length && !Object.keys(routing.bots).length) {
+      routing = loadModelRouting(fallbackHomeOpts);
     }
-    routingFile = config.file;
-
-    if (botName && config.bots[botName]) {
-      base = normalizeEntry(config.bots[botName], `bots.${botName}`);
-      matchedBy = `bots.${botName}`;
-    } else if (taskType && config.routes[taskType]) {
-      base = normalizeEntry(config.routes[taskType], `routes.${taskType}`);
+    const key = botRef && routing.bots[botRef] ? botRef : botName;
+    if (key && routing.bots[key]) {
+      matchedBy = `bots.${key}`;
+      base = normalizeEntry(routing.bots[key], matchedBy);
+    } else if (taskType && routing.routes[taskType]) {
       matchedBy = `routes.${taskType}`;
+      base = normalizeEntry(routing.routes[taskType], matchedBy);
     } else {
-      const available = Object.keys(config.routes).join(", ") || "(none)";
+      const available = Object.keys(routing.routes).join(", ") || "(none)";
       throw new Error(
-        `No route found for bot="${botName ?? ""}" taskType="${taskType ?? ""}" in ${config.file}. ` +
+        `No route found for bot="${botName ?? ""}" taskType="${taskType ?? ""}" in ${routing.file}. ` +
           `Available task types: ${available}`
       );
     }
+    routingFile = routing.sources[matchedBy];
 
     if (fallbackIndex !== null && fallbackIndex !== undefined) {
       const idx = Number(fallbackIndex);

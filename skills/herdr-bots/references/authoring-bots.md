@@ -38,8 +38,8 @@ Place each piece of knowledge in its matching layer:
 │       └── skills/            # Auto-injected repo-local skills
 ├── peers.jsonc                # [Optional, tracked] Named peer workspace aliases
 ├── peers.local.jsonc          # [Optional, ignored] Machine-local peer aliases (overrides peers.jsonc)
-├── routing.example.jsonc      # [Git-tracked] Model-routing template
-├── routing.jsonc              # [Git-ignored] Machine-local CLI/model bindings (supports "extends")
+├── config.example.jsonc       # [Git-tracked] Shared configuration template
+├── config.local.jsonc         # [Git-ignored] Routing, defaults and bot overrides
 └── runtime/                   # [Git-ignored] CLI shim in bin/, sessions/<bot>/ and composed/ cache
 ```
 
@@ -47,8 +47,8 @@ Place each piece of knowledge in its matching layer:
 
 Ask: *"If another person clones this repository on another machine, is this file useful and safe?"*
 
-- **Always tracked**: `bots/<name>/{bot.jsonc, AGENTS.md, skills/}`, `routing.example.jsonc`, `.herdr-bots/.gitignore`, optional `peers.jsonc`.
-- **Always local (ignored)**: `routing.jsonc`, `bin/`, `runtime/`, `bots.local/`, `*.local.*` (`memory.local.md`, `peers.local.jsonc`).
+- **Always tracked**: `bots/<name>/{bot.jsonc, AGENTS.md, skills/}`, `config.example.jsonc`, `.herdr-bots/.gitignore`, optional `peers.jsonc`.
+- **Always local (ignored)**: `config.local.jsonc`, `bin/`, `runtime/`, `bots.local/`, `*.local.*` (`memory.local.md`, `peers.local.jsonc`).
 - **Per-repo choice**: `repos/`—ignore it (`bots setup --ignore-repos`) in public generic coordinator repos; optionally track it in private personal coordinator repos if you want cross-machine sync.
 
 ## `bot.jsonc` Contract
@@ -59,7 +59,7 @@ All fields are optional:
 {
   "description": "Independent read-only code reviewer",
   "role": "reviewer",              // hc role label (defaults to directory name)
-  "taskType": "work",              // route key looked up in routing.jsonc (default: "work")
+  "taskType": "work",              // route key looked up in config.local.jsonc (default: "work")
   "mode": "ro",                    // "ro" | "rw" (default: "rw")
   "spawn": "forbidden",            // "allowed" | "forbidden" (default: "forbidden")
   "inheritCwdContext": true,       // keep target repo AGENTS.md & .agents/skills (default: true)
@@ -71,6 +71,48 @@ All fields are optional:
   "excludeTools": []               // optional pi --exclude-tools additions (ro adds edit,write automatically)
 }
 ```
+
+## Local context and skill filters
+
+Edit `.herdr-bots/config.local.jsonc` in the **caller workspace**. This applies to `resolve`, `run`, and `coord`, including peer bots, worktrees, explicit model overrides and background launches. See [configuration inheritance and migration](install-and-setup.md#4-configure-configlocaljsonc).
+
+```jsonc
+{
+  "$schema": "./runtime/schemas/config.schema.json",
+  "extends": "./config.example.jsonc",
+  "defaults": {
+    "context": { "cwd": true, "repo": false },
+    "skills": { "cwd": false, "repo": ["helper"] }
+  },
+  "bots": {
+    "reviewer": { "route": { "cli": "pi" }, "skills": { "cwd": ["code-review"] } },
+    "team:builder": { "skills": { "cwd": true, "bot": ["tdd"] } }
+  }
+}
+```
+
+Each exact bot reference overrides only the specified scopes. Arrays replace the previous selection. An omitted source keeps its previous default.
+
+| Scope | `context` (boolean) | `skills` (boolean or directory names) |
+| --- | --- | --- |
+| `cwd` | Native CLI project instructions such as AGENTS.md | `<cwd>/.agents/skills/` |
+| `bot` | Role AGENTS.md and memory.local.md | Bot skills/ plus extra paths in bot.jsonc |
+| `repo` | Saved repository AGENTS.md | Saved repository skills/ under .herdr-bots/repos/ |
+
+- `true` selects the whole source. `false` and empty skill lists disable it. Use immediate directory names containing `SKILL.md`. Paths and globs are invalid. Missing names appear in `cliCommand.context.missingSkillPaths` and Pi preview notes. An unmatched list loads zero skills from that source.
+- By default, `inheritCwdContext` controls project instructions and discovery of skills outside the bot's home workspace. Explicit `defaults.skills.cwd` or `bots.<name>.skills.cwd` also works inside the home project. Each local switch overrides its own default independently.
+- The bundled `bots-cli` skill follows `includeBotsSkill`. `--no-repo` skips both saved repo sources. Selective loading governs the injected paths. Pi uses `--no-skills` and explicit paths. Other clients may still discover their own skills or project instructions.
+- Run `bots doctor` to check settings and `bots resolve <bot-ref> --cwd <dir> --json` to inspect the actual command and selected files.
+
+## IDE completion
+
+Run `bots setup` after updating the Skill. It refreshes the JSON Schema files under the ignored runtime directory and preserves existing configs. Editors with JSONC support can use these relative `$schema` values even offline.
+
+| File under .herdr-bots/ | `$schema` |
+| --- | --- |
+| config.local.jsonc, config.example.jsonc | `./runtime/schemas/config.schema.json` |
+| bots/<name>/bot.jsonc, bots.local/<name>/bot.jsonc | `../../runtime/schemas/bot.schema.json` |
+| peers.jsonc, peers.local.jsonc | `./runtime/schemas/peers.schema.json` |
 
 ## Cross-Repo Bot Calls (`<peer>:<bot>` and `<path>:<bot>`)
 
@@ -84,6 +126,7 @@ Any repository's `.herdr-bots/` can invoke bots defined in another repository wi
 2. **Named peer aliases** in `.herdr-bots/peers.jsonc` (or machine-local `peers.local.jsonc`):
    ```jsonc
    {
+     "$schema": "./runtime/schemas/peers.schema.json",
      "peers": {
        "coord": "../coordinator-home",
        "design": "../design-kit"
@@ -98,6 +141,6 @@ Any repository's `.herdr-bots/` can invoke bots defined in another repository wi
 
 Resolution behavior for cross-repo calls:
 - **Bot bundle** (`bot.jsonc`, `AGENTS.md`, `skills/`, `memory.local.md`) loads from the target peer workspace.
-- **Model routing** prefers the caller workspace's `routing.jsonc` (with `extends`), falling back to the peer workspace's `routing.jsonc`.
+- **Model routing** uses the caller's configuration. When the caller has no routing entries the peer supplies the route. Context and skill preferences always come from the caller.
 - **Sessions** stay in the caller workspace's `.herdr-bots/runtime/sessions/` so calling a peer bot never pollutes the peer repo.
 - **Write governance**: `bots doc write` on any shared `bots/<name>/` succeeds only when invoked from inside the repository that owns that bot.

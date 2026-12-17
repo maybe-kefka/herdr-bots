@@ -111,8 +111,8 @@ function smokeWorkspace(t: TestContext, installed = true) {
     name: "smoke", binary: process.execPath, capabilities: [],
     build: ({ bot, cwd }) => ({ args: [${JSON.stringify(fixture)}, bot.home, bot.name, cwd, "${version}"] })
   }`);
-  writeFileSync(join(meta, "routing.jsonc"), JSON.stringify({
-    bots: { coordinator: { cli: "smoke" }, helper: { cli: "smoke" } },
+  writeFileSync(join(meta, "config.local.jsonc"), JSON.stringify({
+    bots: { coordinator: { route: { cli: "smoke" } }, helper: { route: { cli: "smoke" } } },
   }));
   const target = join(root, "target");
   const git = (...args: string[]) => execFileSync("git", ["-C", target, ...args], options);

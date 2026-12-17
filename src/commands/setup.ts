@@ -7,14 +7,16 @@ export function registerSetupCommand(program: Command): void {
     .command("setup")
     .description("Initialize self-contained .herdr-bots/ in a workspace (zero global state)")
     .option("--home <dir>", "Target workspace directory (defaults to current cwd)")
-    .option("--extends <routingPath>", "Inherit routing.jsonc from another workspace")
+    .option("--extends <configPath>", "Inherit a config file when creating config.local.jsonc")
+    .option("--migrate", "Merge legacy routing and filters into config.local.jsonc, backing up existing settings", false)
     .option("--ignore-repos", "Add repos/ to .herdr-bots/.gitignore (recommended for public repos)", false)
     .option("--with-coordinator", "Scaffold the built-in root coordinator bot (mode=rw, spawn=allowed)", false)
     .option("--json", "Output JSON", false)
     .action((opts) => {
       const result = setupHome({
         homeDir: opts.home ?? process.cwd(),
-        extendsRouting: opts.extends ?? null,
+        extendsConfig: opts.extends ?? null,
+        migrate: Boolean(opts.migrate),
         ignoreRepos: Boolean(opts.ignoreRepos),
         withCoordinator: Boolean(opts.withCoordinator),
       });
@@ -28,14 +30,12 @@ export function registerSetupCommand(program: Command): void {
       if (result.updatedGitignore) {
         console.log(`Updated ignore rules: ${result.gitignoreFile}`);
       }
+      if (result.backupFile) console.log(`Backed up local settings: ${result.backupFile}`);
+      const action = result.createdLocalConfig ? "Created" : result.backupFile ? "Migrated" : "Kept";
+      console.log(`${action} local configuration: ${result.localConfigFile}`);
       if (result.createdCoordinator) {
         console.log(`Created root coordinator bot: ${result.botsDir}/coordinator`);
       }
-      if (result.createdRouting) {
-        console.log(`Created local routing: ${result.routingFile}`);
-        console.log(pc.dim("Edit it (or use --extends) with your machine's CLIs/models, then run: bots doctor"));
-      } else {
-        console.log(`Kept existing routing: ${result.routingFile}`);
-      }
+      console.log(pc.dim("Run bots doctor to check configuration and CLI availability."));
     });
 }

@@ -1,0 +1,88 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "herdr-bots workspace configuration",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string" },
+    "extends": {
+      "description": "One or more configuration files resolved from this file. Later entries override earlier ones.",
+      "oneOf": [
+        { "type": "string", "minLength": 1 },
+        { "type": "array", "items": { "type": "string", "minLength": 1 } }
+      ]
+    },
+    "routes": {
+      "type": "object",
+      "description": "Routes by taskType.",
+      "additionalProperties": { "$ref": "#/definitions/route" }
+    },
+    "defaults": {
+      "type": "object",
+      "description": "Workspace defaults for project instructions and skill selection.",
+      "additionalProperties": false,
+      "properties": {
+        "context": { "$ref": "#/definitions/context" },
+        "skills": { "$ref": "#/definitions/skills" }
+      }
+    },
+    "bots": {
+      "type": "object",
+      "description": "Overrides by exact bot reference, including peer:bot. Each scope replaces its workspace default.",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "route": { "$ref": "#/definitions/route" },
+          "context": { "$ref": "#/definitions/context" },
+          "skills": { "$ref": "#/definitions/skills" }
+        }
+      }
+    }
+  },
+  "definitions": {
+    "route": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["cli"],
+      "properties": {
+        "cli": {
+          "description": "Built-in or custom workspace adapter name.",
+          "anyOf": [{ "enum": ["pi", "codex", "claude", "agy"] }, { "type": "string", "pattern": "\\S" }]
+        },
+        "provider": { "type": ["string", "null"], "description": "Provider identifier, or default for the CLI default." },
+        "model": { "type": ["string", "null"], "description": "Model identifier." },
+        "thinking": { "type": ["string", "null"], "description": "Adapter-specific reasoning effort." },
+        "fallback": { "type": "array", "description": "Alternative routes selected with --fallback.", "items": { "$ref": "#/definitions/route" } }
+      }
+    },
+    "context": {
+      "type": "object",
+      "description": "Instruction sources, independent of skill selection.",
+      "additionalProperties": false,
+      "properties": {
+        "cwd": { "type": "boolean", "description": "Native project instructions such as AGENTS.md, where supported by the CLI." },
+        "bot": { "type": "boolean", "description": "Bot AGENTS.md and memory.local.md." },
+        "repo": { "type": "boolean", "description": "Saved repository instructions under .herdr-bots/repos/." }
+      }
+    },
+    "skills": {
+      "type": "object",
+      "description": "Select all (true), none (false or []), or named skill directories for each source.",
+      "additionalProperties": false,
+      "properties": {
+        "cwd": { "description": "Target working directory .agents/skills/.", "allOf": [{ "$ref": "#/definitions/selection" }] },
+        "bot": { "description": "Bot skills/ and extra skills configured in bot.jsonc.", "allOf": [{ "$ref": "#/definitions/selection" }] },
+        "repo": { "description": "Saved repository skills under .herdr-bots/repos/.", "allOf": [{ "$ref": "#/definitions/selection" }] }
+      }
+    },
+    "selection": {
+      "type": ["boolean", "array"],
+      "items": {
+        "type": "string",
+        "pattern": "^[^\\s./\\\\:*?\"<>|\\x00-\\x1f](?:[^/\\\\:*?\"<>|\\x00-\\x1f]*[^\\s/\\\\:*?\"<>|\\x00-\\x1f])?$",
+        "description": "A single skill directory name containing SKILL.md."
+      }
+    }
+  }
+}

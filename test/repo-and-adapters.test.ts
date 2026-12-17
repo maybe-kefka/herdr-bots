@@ -21,7 +21,7 @@ test("repo-docs traces git worktrees to canonical root and composes cwd + bot + 
   try {
     setupHome({ homeDir: home, ignoreRepos: true });
     writeFileSync(
-      join(home, ".herdr-bots", "routing.jsonc"),
+      join(home, ".herdr-bots", "config.local.jsonc"),
       `{ "routes": { "work": { "cli": "pi", "provider": "p", "model": "m", "thinking": "high" } } }`
     );
 

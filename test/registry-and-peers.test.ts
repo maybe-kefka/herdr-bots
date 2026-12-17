@@ -51,14 +51,14 @@ test("cross-repo peer addressing supports <peer>:<bot> and <path>:<bot> with iso
   try {
     setupHome({ homeDir: coordHome, ignoreRepos: true });
     writeFileSync(
-      join(coordHome, ".herdr-bots", "routing.jsonc"),
+      join(coordHome, ".herdr-bots", "config.local.jsonc"),
       `{ "routes": { "work": { "cli": "pi", "provider": "provider-a", "model": "coding-model", "thinking": "max" } } }`
     );
     initBot("reviewer", { homeOpts: coordHome, callerCwd: coordHome, taskType: "work", mode: "ro" });
 
     setupHome({
       homeDir: projectHome,
-      extendsRouting: join(coordHome, ".herdr-bots", "routing.jsonc"),
+      extendsConfig: join(coordHome, ".herdr-bots", "config.local.jsonc"),
     });
     writeFileSync(
       join(projectHome, ".herdr-bots", "peers.jsonc"),
@@ -79,6 +79,7 @@ test("cross-repo peer addressing supports <peer>:<bot> and <path>:<bot> with iso
       owner: "t1",
     });
     assert.equal(plan.isExternalPeer, true);
+    assert.equal(plan.route.model, "coding-model");
     assert.equal(plan.home, projectHome);
     assert.equal(plan.botHome, coordHome);
     assert.equal(plan.bot.dir, join(coordHome, ".herdr-bots", "bots", "reviewer"));

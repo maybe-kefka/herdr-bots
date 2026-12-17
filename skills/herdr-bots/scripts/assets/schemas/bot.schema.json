@@ -1,0 +1,23 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "herdr-bots bot manifest",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string" },
+    "description": { "type": "string", "description": "Summary shown by bots ls." },
+    "role": { "type": "string", "description": "hc role label, defaults to the directory name." },
+    "taskType": { "type": "string", "default": "work", "description": "Key in config.local.jsonc routes." },
+    "mode": { "enum": ["ro", "rw"], "default": "rw", "description": "Default permission mode." },
+    "spawn": { "enum": ["allowed", "forbidden"], "default": "forbidden", "description": "Child agent policy." },
+    "inheritCwdContext": { "type": "boolean", "default": true, "description": "Default for native context and external cwd skills. Override separately in config.local.jsonc." },
+    "includeBotsSkill": { "type": "boolean", "default": true, "description": "Include the bundled bots-cli skill." },
+    "skills": {
+      "type": "array",
+      "description": "Extra skill paths, absolute or relative to this bot directory.",
+      "items": { "type": "string", "pattern": "\\S" }
+    },
+    "tools": { "type": ["array", "null"], "items": { "type": "string" }, "description": "Pi tool allowlist." },
+    "excludeTools": { "type": "array", "items": { "type": "string" }, "description": "Additional Pi tool exclusions." }
+  }
+}

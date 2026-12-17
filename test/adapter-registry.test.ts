@@ -10,7 +10,7 @@ import { initBot, setupHome } from "../dist/core/runner.js";
 function workspace(t) {
   const home = mkdtempSync(join(tmpdir(), "hb-adapter #"));
   t.after(() => rmSync(home, { recursive: true, force: true }));
-  const { metaDir, routingFile } = setupHome({ homeDir: home });
+  const { metaDir, localConfigFile: routingFile } = setupHome({ homeDir: home });
   initBot("helper", { homeOpts: home, callerCwd: home, mode: "ro" });
   const dir = join(metaDir, "adapters");
   mkdirSync(dir);
@@ -80,7 +80,7 @@ test("doctor reports invalid overrides and missing fallback adapters without bre
     name: "offline", binary: "missing", capabilities: [], probe: () => null, build: () => ({ args: [42] })
   }`);
   writeFileSync(routingFile, JSON.stringify({
-    bots: { helper: { cli: "pi", fallback: [{ cli: "offline", fallback: [{ cli: "absent" }] }] } },
+    bots: { helper: { route: { cli: "pi", fallback: [{ cli: "offline", fallback: [{ cli: "absent" }] }] } } },
   }));
   const report = JSON.parse(run(["doctor", "--json"], 1).stdout);
   for (const name of ["pi", "offline", "absent"]) {

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type {
   BotDefinition,
   BotMode,
@@ -12,11 +12,13 @@ import type {
   RepoContext,
   ResolvedRoute,
 } from "../types.js";
+import { loadConfig, resolveSettings, type LocalSettings, type SkillSelection } from "../core/local-config.js";
 import { resolveBotsPaths } from "../core/paths.js";
 import { isInsideBotsHome } from "../core/repo-docs.js";
 import { AdapterRegistry } from "../core/adapter-registry.js";
 
 export interface AdapterBuildOptions {
+  settings?: LocalSettings;
   mode?: BotMode;
   cwd?: string;
   repoContext?: RepoContext | null;
@@ -35,15 +37,53 @@ function addUnique(list: string[], item: string | null | undefined): void {
   }
 }
 
+function hasSkillFile(directory: string): boolean {
+  return statSync(join(directory, "SKILL.md"), { throwIfNoEntry: false })?.isFile() ?? false;
+}
+
+function addSkills(
+  paths: string[],
+  missing: string[],
+  roots: string[],
+  selection: SkillSelection = true
+): void {
+  if (!selection) return;
+  if (selection === true) {
+    for (const root of roots) addUnique(existsSync(root) ? paths : missing, root);
+    return;
+  }
+
+  // bot.jsonc 允许同时指定技能集合、单个技能目录和 SKILL.md 文件。
+  const pending = new Set(selection);
+  for (const root of roots) {
+    if (pending.size === 0) break;
+    const directory = basename(root) === "SKILL.md" ? dirname(root) : root;
+    if (hasSkillFile(directory)) {
+      if (pending.delete(basename(directory))) addUnique(paths, root);
+      continue;
+    }
+    for (const name of pending) {
+      const dir = join(root, name);
+      if (hasSkillFile(dir)) {
+        addUnique(paths, dir);
+        pending.delete(name);
+      }
+    }
+  }
+  for (const name of pending) addUnique(missing, roots.length ? join(roots[0], name) : name);
+}
+
 export function composeContext({
   bot,
   cwd,
   repoContext = null,
+  settings = {},
   homeOpts,
 }: {
   bot: BotDefinition;
   cwd?: string;
   repoContext?: RepoContext | null;
+  settings?: LocalSettings;
   homeOpts?: HomeInput;
 }): ComposedContext {
   const paths = resolveBotsPaths(homeOpts);
@@ -51,13 +91,13 @@ export function composeContext({
   const skillPaths: string[] = [];
   const missingSkillPaths: string[] = [];
 
-  if (bot.agentsFile) {
+  if (settings.context?.bot !== false && bot.agentsFile) {
     promptFiles.push({ layer: "bot", label: "Bot Persona", path: bot.agentsFile });
   }
-  if (bot.memoryFile) {
+  if (settings.context?.bot !== false && bot.memoryFile) {
     promptFiles.push({ layer: "bot-memory", label: "Bot Local Memory", path: bot.memoryFile });
   }
-  if (repoContext?.agentsFile) {
+  if (settings.context?.repo !== false && repoContext?.agentsFile) {
     promptFiles.push({
       layer: "repo",
       label: "Target Repo Local Memory (Secondary to Target Repo Docs)",
@@ -69,22 +109,17 @@ export function composeContext({
     addUnique(skillPaths, paths.botsCliSkillDir);
   }
 
-  for (const skillPath of bot.skillPaths) {
-    if (existsSync(skillPath)) {
-      addUnique(skillPaths, skillPath);
-    } else {
-      missingSkillPaths.push(skillPath);
-    }
+  addSkills(skillPaths, missingSkillPaths, bot.skillPaths, settings.skills?.bot);
+  if (repoContext && (repoContext.skillsDir || Array.isArray(settings.skills?.repo))) {
+    const dir = repoContext.skillsDir ?? join(repoContext.dir, "skills");
+    addSkills(skillPaths, missingSkillPaths, [dir], settings.skills?.repo);
   }
 
-  if (repoContext?.skillsDir && isDir(repoContext.skillsDir)) {
-    addUnique(skillPaths, repoContext.skillsDir);
-  }
-
-  if (bot.inheritCwdContext && cwd && !isInsideBotsHome(cwd, bot.home)) {
-    const cwdSkillsDir = join(cwd, ".agents", "skills");
-    if (isDir(cwdSkillsDir)) {
-      addUnique(skillPaths, cwdSkillsDir);
+  if (cwd) {
+    const selection = settings.skills?.cwd ?? (bot.inheritCwdContext && !isInsideBotsHome(cwd, bot.home));
+    const dir = join(cwd, ".agents", "skills");
+    if (selection && (Array.isArray(selection) || isDir(dir))) {
+      addSkills(skillPaths, missingSkillPaths, [dir], selection);
     }
   }
 
@@ -125,10 +160,11 @@ export async function buildCliCommand(
   const { home, metaDir } = resolveBotsPaths(options.homeOpts ?? bot.home);
   const { adapter } = await new AdapterRegistry(metaDir).load(route.cli);
   const cwd = options.cwd ?? bot.dir;
+  const settings = options.settings ?? resolveSettings(loadConfig(home), bot, bot.name, cwd);
   const repoContext = options.repoContext ?? null;
-  const context = composeContext({ bot, cwd, repoContext, homeOpts: home });
+  const context = composeContext({ bot, cwd, repoContext, settings, homeOpts: home });
   const command = await adapter.build({
-    bot,
+    bot: { ...bot, inheritCwdContext: settings.context?.cwd ?? bot.inheritCwdContext },
     route,
     mode: options.mode ?? bot.mode,
     cwd,

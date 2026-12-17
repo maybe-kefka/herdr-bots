@@ -62,6 +62,7 @@ function printLaunchPlan(plan: LaunchPlan, asJson: boolean): void {
   console.log(
     `${pc.dim("route:")}    ${plan.route.matchedBy} -> ${plan.route.cli} / ${plan.route.provider ?? "default"} / ${plan.route.model ?? "(default)"} (${plan.route.thinking ?? "-"})`
   );
+  if (plan.route.routingFile) console.log(`${pc.dim("source:")}   ${plan.route.routingFile}`);
   console.log(`${pc.dim("mode:")}     ${plan.mode} | spawn=${plan.bot.spawn}`);
   console.log(`${pc.dim("cwd:")}      ${plan.cwd}`);
   if (plan.repoContext) {

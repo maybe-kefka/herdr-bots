@@ -34,7 +34,8 @@ test("setupHome creates self-contained .herdr-bots/, supports trailing .herdr-bo
   delete process.env.HERDR_BOTS_HOME;
   try {
     const resA = setupHome({ homeDir: homeA, ignoreRepos: true });
-    assert.equal(resA.createdRouting, true);
+    assert.equal(resA.createdLocalConfig, true);
+    assert.ok(existsSync(resA.configExampleFile));
     assert.equal(resA.updatedGitignore, true);
     assert.ok(!existsSync(join(homeA, ".gitignore")), "root .gitignore should stay untouched");
 
@@ -49,11 +50,12 @@ test("setupHome creates self-contained .herdr-bots/, supports trailing .herdr-bo
     // Passing a path ending with `.herdr-bots` (e.g. ~/.config/.herdr-bots) normalizes cleanly
     const resB = setupHome({
       homeDir: join(homeB, ".herdr-bots"),
-      extendsRouting: join(homeA, ".herdr-bots", "routing.jsonc"),
+      extendsConfig: resA.localConfigFile,
     });
     assert.equal(resB.home, homeB);
     assert.equal(resB.metaDir, join(homeB, ".herdr-bots"));
-    assert.equal(resB.createdRouting, true);
+    assert.equal(parseJsonc(readFileSync(resB.localConfigFile, "utf8")).$schema, "./runtime/schemas/config.schema.json");
+    assert.equal(resB.createdLocalConfig, true);
 
     assert.throws(() => resolveHomeDir({ callerCwd: outside }), /No \.herdr-bots\/ workspace found/);
 
@@ -62,10 +64,11 @@ test("setupHome creates self-contained .herdr-bots/, supports trailing .herdr-bo
     assert.equal(resolveHomeDir({ callerCwd: nestedA }).home, homeA);
     assert.equal(resolveHomeDir({ callerCwd: homeB }).home, homeB);
 
-    // Re-running setup preserves existing routing.jsonc
-    writeFileSync(join(homeA, ".herdr-bots", "routing.jsonc"), `{ "routes": { "custom": { "cli": "pi" } } }\n`);
+    const custom = '{ "routes": { "custom": { "cli": "pi" } } }\n';
+    writeFileSync(resA.localConfigFile, custom);
     const second = setupHome({ homeDir: homeA, ignoreRepos: true });
-    assert.equal(second.createdRouting, false);
+    assert.equal(readFileSync(resA.localConfigFile, "utf8"), custom);
+    assert.equal(second.createdLocalConfig, false);
     assert.equal(second.updatedGitignore, false);
   } finally {
     if (prevEnv === undefined) delete process.env.HERDR_BOTS_HOME;
@@ -103,6 +106,8 @@ test("routing.jsonc supports extends inheritance, overrides, fallback, and cycle
     );
 
     setupHome({ homeDir: childHome });
+    rmSync(join(baseHome, ".herdr-bots", "config.local.jsonc"));
+    rmSync(join(childHome, ".herdr-bots", "config.local.jsonc"));
     writeFileSync(
       join(childHome, ".herdr-bots", "routing.jsonc"),
       `{

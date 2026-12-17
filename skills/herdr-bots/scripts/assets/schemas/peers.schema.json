@@ -1,0 +1,14 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "herdr-bots peer aliases",
+  "type": "object",
+  "properties": {
+    "$schema": { "type": "string" },
+    "peers": {
+      "type": "object",
+      "description": "Aliases mapped to workspace paths relative to the caller home, absolute, or starting with ~/.",
+      "additionalProperties": { "type": "string", "pattern": "\\S" }
+    }
+  },
+  "additionalProperties": { "type": "string", "pattern": "\\S" }
+}

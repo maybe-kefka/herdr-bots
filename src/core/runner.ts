@@ -16,7 +16,8 @@ import type {
 import { buildCliCommand } from "../adapters/index.js";
 import { AdapterRegistry } from "./adapter-registry.js";
 import { assertCanWriteTracked } from "./docs-store.js";
-import { resolveBotsPaths } from "./paths.js";
+import { ASSETS_DIR, resolveBotsPaths } from "./paths.js";
+import { loadConfig, migrateConfig, resolveSettings } from "./local-config.js";
 import { loadPeers, parseBotRef } from "./peers.js";
 import { getBot, listBots, validateBotName } from "./registry.js";
 import { listRepoDocs, resolveRepoContext } from "./repo-docs.js";
@@ -33,17 +34,20 @@ export function formatCommand(cmd: string, args: string[]): string {
 
 export function setupHome({
   homeDir,
-  extendsRouting = null,
+  extendsConfig = null,
+  migrate = false,
   ignoreRepos = false,
   withCoordinator = false,
 }: {
   homeDir?: string;
-  extendsRouting?: string | null;
+  extendsConfig?: string | null;
+  migrate?: boolean;
   ignoreRepos?: boolean;
   withCoordinator?: boolean;
 } = {}) {
   const paths = resolveBotsPaths({ homeDir: homeDir ?? process.cwd() });
   const targetHome = paths.home;
+  if (migrate && extendsConfig) throw new Error("Choose either --migrate or --extends.");
 
   mkdirSync(paths.botsDir, { recursive: true });
   mkdirSync(paths.runtimeDir, { recursive: true });
@@ -65,29 +69,21 @@ export function setupHome({
     updatedGitignore = true;
   }
 
-  let createdExample = false;
-  if (!existsSync(paths.routingExampleFile) && existsSync(paths.packageRoutingExample)) {
-    copyFileSync(paths.packageRoutingExample, paths.routingExampleFile);
-    createdExample = true;
-  }
+  const legacySchema = join(ASSETS_DIR, "schemas", "routing.schema.json");
+  const hasLegacyRouting = existsSync(paths.routingFile) || existsSync(join(paths.metaDir, "routing.example.jsonc"));
+  cpSync(join(ASSETS_DIR, "schemas"), join(paths.runtimeDir, "schemas"), {
+    recursive: true,
+    filter: (source) => source !== legacySchema || hasLegacyRouting,
+  });
+  const createdLocalConfig = !existsSync(paths.localConfigFile);
+  const backupFile = migrate ? migrateConfig(paths) : null;
+  const createdExample = !existsSync(paths.configExampleFile);
+  if (createdExample) copyFileSync(paths.packageConfigExample, paths.configExampleFile);
 
-  let createdRouting = false;
-  if (!existsSync(paths.routingFile)) {
-    if (extendsRouting) {
-      const content = `{
-  // Inherit machine-local model bindings from another workspace
-  "extends": ${JSON.stringify(extendsRouting)}
-  // Optional overrides:
-  // "routes": {},
-  // "bots": {}
-}
-`;
-      writeFileSync(paths.routingFile, content, "utf8");
-      createdRouting = true;
-    } else if (existsSync(paths.packageRoutingExample)) {
-      copyFileSync(paths.packageRoutingExample, paths.routingFile);
-      createdRouting = true;
-    }
+  if (!existsSync(paths.localConfigFile)) {
+    const parent = extendsConfig ?? (existsSync(paths.routingFile) ? undefined : "./config.example.jsonc");
+    const config = { $schema: "./runtime/schemas/config.schema.json", extends: parent };
+    writeFileSync(paths.localConfigFile, JSON.stringify(config, null, 2) + "\n", { flag: "wx", mode: 0o600 });
   }
 
   let createdCoordinator = false;
@@ -108,9 +104,10 @@ export function setupHome({
     metaDir: paths.metaDir,
     botsDir: paths.botsDir,
     gitignoreFile: paths.gitignoreFile,
-    routingFile: paths.routingFile,
-    routingExampleFile: paths.routingExampleFile,
-    createdRouting,
+    configExampleFile: paths.configExampleFile,
+    backupFile,
+    localConfigFile: paths.localConfigFile,
+    createdLocalConfig,
     createdExample,
     createdCoordinator,
     updatedGitignore,
@@ -166,7 +163,11 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
     }
   }
 
+  const config = loadConfig(callerPaths.home);
+  const settings = resolveSettings(config, bot, ref.raw, cwd);
   const route = resolveRoute({
+    config,
+    botRef: ref.raw,
     botName: bot.name,
     taskType: options.taskType ?? bot.taskType,
     overrides: {
@@ -188,6 +189,7 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
     : bot.sessionsDir;
 
   const cliCommand = await buildCliCommand(bot, route, {
+    settings,
     mode,
     cwd,
     repoContext,
@@ -275,6 +277,7 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
 
   return {
     home: callerPaths.home,
+    config: settings,
     botHome: botPaths.home,
     peerLabel: ref.peerLabel,
     isExternalPeer: ref.isExternalPeer,
@@ -416,6 +419,7 @@ export function initBot(
   mkdirSync(join(botDir, "skills"), { recursive: true });
 
   const configContent = `{
+  "$schema": "../../runtime/schemas/bot.schema.json",
   "description": ${JSON.stringify(description)},
   "taskType": ${JSON.stringify(taskType)},
   "mode": ${JSON.stringify(mode)},
@@ -480,20 +484,30 @@ export async function runDoctor(homeOpts?: HomeInput): Promise<DoctorReport> {
 
   let configured = new Set<string>();
   try {
-    const routing = loadModelRouting(homeOpts);
+    const config = loadConfig(homeOpts);
+    const routing = loadModelRouting(homeOpts, config);
     configured = configuredClis(routing);
-    const chainNote = routing.chain.length > 1 ? ` (extends ${routing.chain.length - 1})` : "";
+    const legacy = config.legacy === "active" || config.legacyDefaults;
+    checks.push({
+      name: "config",
+      ok: config.layers.length > 0,
+      detail: config.layers.length ? routing.chain.join(" -> ") : `missing ${config.file} (run "bots setup")`,
+    });
+    if (legacy || config.legacy === "ignored") {
+      checks.push({
+        name: "migration",
+        ok: true,
+        detail: legacy ? "Legacy configuration in use. Run bots setup --migrate." :
+          "Both configurations exist. Automatic routing.jsonc loading is ignored in favor of config.local.jsonc.",
+      });
+    }
     checks.push({
       name: "routing",
-      ok: true,
-      detail: `${routing.file} (${Object.keys(routing.routes).length} routes${chainNote})`,
+      ok: configured.size > 0,
+      detail: `${Object.keys(routing.routes).length} task routes, ${Object.keys(routing.bots).length} bot routes`,
     });
   } catch (err) {
-    checks.push({
-      name: "routing",
-      ok: false,
-      detail: err instanceof Error ? err.message.split("\n")[0] : String(err),
-    });
+    checks.push({ name: "config", ok: false, detail: err instanceof Error ? err.message : String(err) });
   }
 
   const registry = new AdapterRegistry(paths.metaDir);

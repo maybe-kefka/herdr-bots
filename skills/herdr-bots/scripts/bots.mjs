@@ -105,7 +105,7 @@ var require_picocolors = __commonJS({
 
 // src/cli.ts
 import { readFileSync as readFileSync6 } from "node:fs";
-import { join as join7 } from "node:path";
+import { join as join8 } from "node:path";
 
 // node_modules/commander/lib/error.js
 var CommanderError = class extends Error {
@@ -3626,13 +3626,14 @@ function resolveBotsPaths(options) {
     repoDocsDir: resolve(metaDir, "repos"),
     peersFile: resolve(metaDir, "peers.jsonc"),
     localPeersFile: resolve(metaDir, "peers.local.jsonc"),
+    localConfigFile: resolve(metaDir, "config.local.jsonc"),
     routingFile: resolve(metaDir, "routing.jsonc"),
-    routingExampleFile: resolve(metaDir, "routing.example.jsonc"),
+    configExampleFile: resolve(metaDir, "config.example.jsonc"),
     runtimeDir: resolve(metaDir, "runtime"),
     runtimeBinDir: resolve(metaDir, "runtime", "bin"),
     sessionsDir: resolve(metaDir, "runtime", "sessions"),
     composedDir: resolve(metaDir, "runtime", "composed"),
-    packageRoutingExample: resolve(ASSETS_DIR, "routing.example.jsonc"),
+    packageConfigExample: resolve(ASSETS_DIR, "config.example.jsonc"),
     botsCliSkillDir: resolve(ASSETS_DIR, "bots-cli"),
     templatesDir: resolve(ASSETS_DIR, "templates")
   };
@@ -5003,7 +5004,7 @@ function readPeersFile(filePath, baseHome) {
   const map = raw.peers && typeof raw.peers === "object" && !Array.isArray(raw.peers) ? raw.peers : raw;
   const out = {};
   for (const [alias, target] of Object.entries(map)) {
-    if (alias === "peers") continue;
+    if (alias === "peers" || map === raw && alias === "$schema") continue;
     if (typeof target !== "string" || !target.trim()) {
       throw new Error(`Invalid peer target for "${alias}" in ${filePath}: expected non-empty string.`);
     }
@@ -5140,50 +5141,231 @@ function registerDocCommand(program2) {
 var import_picocolors = __toESM(require_picocolors(), 1);
 
 // src/core/runner.ts
-import { randomUUID } from "node:crypto";
+import { randomUUID as randomUUID2 } from "node:crypto";
 import {
-  copyFileSync,
+  copyFileSync as copyFileSync2,
   cpSync,
   existsSync as existsSync9,
   mkdirSync as mkdirSync3,
   readFileSync as readFileSync5,
   realpathSync as realpathSync2,
-  renameSync,
-  rmSync,
-  writeFileSync as writeFileSync3
+  renameSync as renameSync2,
+  rmSync as rmSync2,
+  writeFileSync as writeFileSync4
 } from "node:fs";
 import { spawnSync as spawnSync2 } from "node:child_process";
-import { delimiter, dirname as dirname5, join as join6, resolve as resolve6 } from "node:path";
+import { delimiter, dirname as dirname6, join as join7, resolve as resolve6 } from "node:path";
 
 // src/adapters/index.ts
 import { createHash } from "node:crypto";
-import { existsSync as existsSync7, statSync as statSync4 } from "node:fs";
-import { join as join5 } from "node:path";
+import { existsSync as existsSync8, statSync as statSync4 } from "node:fs";
+import { basename as basename4, dirname as dirname5, join as join6 } from "node:path";
+
+// src/core/local-config.ts
+import { randomUUID } from "node:crypto";
+import { copyFileSync, existsSync as existsSync7, renameSync, rmSync, writeFileSync as writeFileSync3 } from "node:fs";
+import { dirname as dirname4, join as join5, resolve as resolve5 } from "node:path";
+var scopes = ["cwd", "bot", "repo"];
+var skillName = /^[^\s./\\:*?"<>|\x00-\x1f][^/\\:*?"<>|\x00-\x1f]*$/u;
+function parseConfig(file) {
+  function invalid(key, reason) {
+    throw new Error(`Invalid config (${file}) ${key}: ${reason}`);
+  }
+  function object(value, key) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) invalid(key, "expected an object");
+    return value;
+  }
+  function settings(raw, prefix) {
+    for (const [key, value] of Object.entries(raw)) {
+      if (key !== "skills" && key !== "context") invalid(prefix + key, "unknown setting");
+      const section = prefix + key;
+      for (const [scope, selection] of Object.entries(object(value, section))) {
+        const field = `${section}.${scope}`;
+        if (!scopes.some((name) => name === scope)) invalid(field, "expected cwd, bot or repo");
+        if (typeof selection === "boolean") continue;
+        if (key === "context") invalid(field, "expected a boolean");
+        if (!Array.isArray(selection) || selection.some(
+          (name) => typeof name !== "string" || !skillName.test(name) || name !== name.trim()
+        )) invalid(field, "expected a boolean or a list of skill directory names");
+      }
+    }
+    return raw;
+  }
+  function route(value, key) {
+    const entry = object(value, key);
+    if (typeof entry.cli !== "string" || !entry.cli.trim()) invalid(key, 'missing "cli"');
+    for (const [name, field] of Object.entries(entry)) {
+      if (name === "fallback") {
+        if (!Array.isArray(field)) invalid(`${key}.fallback`, "expected an array");
+        field.forEach((item, i) => route(item, `${key}.fallback[${i}]`));
+      } else if (!["cli", "provider", "model", "thinking"].includes(name)) {
+        invalid(`${key}.${name}`, "unknown route setting");
+      } else if (field !== null && typeof field !== "string") invalid(`${key}.${name}`, "expected a string");
+    }
+    return entry;
+  }
+  const { $schema, extends: parents, routes, bots, defaults, ...flat } = object(readJsoncFile(file), "root");
+  if ($schema !== void 0 && typeof $schema !== "string") invalid("$schema", "expected a string");
+  const doc = {};
+  if (parents !== void 0) {
+    for (const path2 of Array.isArray(parents) ? parents : [parents]) {
+      if (typeof path2 !== "string" || !path2.trim()) invalid("extends", "expected non-empty file paths");
+    }
+    doc.extends = parents;
+  }
+  if (routes !== void 0) {
+    doc.routes = Object.fromEntries(Object.entries(object(routes, "routes")).map(([key, value]) => [key, route(value, `routes.${key}`)]));
+  }
+  const legacyDefaults = Object.keys(flat).length > 0;
+  if (legacyDefaults && defaults !== void 0) invalid("defaults", "move top-level context and skills into defaults");
+  if (legacyDefaults) doc.defaults = settings(flat, "");
+  if (defaults !== void 0) doc.defaults = settings(object(defaults, "defaults"), "defaults.");
+  if (bots !== void 0) {
+    doc.bots = Object.fromEntries(Object.entries(object(bots, "bots")).map(([key, value]) => {
+      const field = `bots.${key}`;
+      const entry = object(value, field);
+      if (Object.hasOwn(entry, "cli")) return [key, { route: route(entry, field) }];
+      const { route: binding, ...rest } = entry;
+      const override = settings(rest, `${field}.`);
+      if (binding !== void 0) override.route = route(binding, `${field}.route`);
+      return [key, override];
+    }));
+  }
+  return { doc, legacyDefaults };
+}
+function collect(file, doc, layers, visiting = /* @__PURE__ */ new Set()) {
+  if (visiting.has(file)) throw new Error(`Circular "extends" detected in config: ${file}`);
+  visiting.add(file);
+  const parents = doc.extends ?? [];
+  for (const spec of Array.isArray(parents) ? parents : [parents]) {
+    const path2 = resolve5(dirname4(file), expandTilde(spec.trim()));
+    if (!existsSync7(path2)) throw new Error(`Config file not found: ${path2} (extended by ${file})`);
+    collect(path2, parseConfig(path2).doc, layers, visiting);
+  }
+  visiting.delete(file);
+  layers.push({ ...doc, file });
+}
+function loadConfig(homeOpts) {
+  const { localConfigFile: file, routingFile } = resolveBotsPaths(homeOpts);
+  const local = existsSync7(file) ? parseConfig(file) : null;
+  const doc = local?.doc;
+  const hasRouting = doc?.extends !== void 0 || doc?.routes !== void 0 || Object.values(doc?.bots ?? {}).some((bot) => bot.route);
+  const legacy = existsSync7(routingFile) ? hasRouting ? "ignored" : "active" : null;
+  const layers = [];
+  if (legacy === "active") collect(routingFile, parseConfig(routingFile).doc, layers);
+  if (doc) collect(file, doc, layers);
+  return { file, layers, legacy, legacyDefaults: !!local?.legacyDefaults };
+}
+function resolveSettings(config, bot, ref, cwd) {
+  const context = { cwd: bot.inheritCwdContext, bot: true, repo: true };
+  const skills = {
+    cwd: bot.inheritCwdContext && !isInsideBotsHome(cwd, bot.home),
+    bot: true,
+    repo: true
+  };
+  const sources = {};
+  for (const perBot of [false, true]) {
+    for (const layer of config.layers) {
+      const entry = perBot ? layer.bots?.[ref] : layer.defaults;
+      if (!entry) continue;
+      for (const scope of scopes) {
+        for (const key of ["context", "skills"]) {
+          if (entry[key]?.[scope] === void 0) continue;
+          const field = `${key}.${scope}`;
+          sources[field] = { file: layer.file, key: `${perBot ? `bots.${ref}` : "defaults"}.${field}` };
+        }
+      }
+      Object.assign(context, entry.context);
+      Object.assign(skills, entry.skills);
+    }
+  }
+  return { chain: config.layers.map((layer) => layer.file), context, skills, sources };
+}
+function migrateConfig(paths) {
+  const config = loadConfig(paths.home);
+  if (config.legacy !== "active" && !config.legacyDefaults) return null;
+  const file = paths.localConfigFile;
+  const local = config.layers.find((layer) => layer.file === file);
+  const legacy = config.legacy === "active" ? config.layers.find((layer) => layer.file === paths.routingFile) : void 0;
+  const bots = { ...legacy?.bots };
+  for (const [name, value] of Object.entries(local?.bots ?? {})) {
+    bots[name] = { ...bots[name], ...value };
+  }
+  const output = {
+    extends: legacy?.extends ?? local?.extends,
+    routes: legacy ? legacy.routes ?? {} : local?.routes,
+    defaults: local?.defaults,
+    bots
+  };
+  const data = JSON.stringify({ $schema: "./runtime/schemas/config.schema.json", ...output }, null, 2);
+  const id = randomUUID();
+  const backup = existsSync7(file) ? join5(paths.runtimeDir, `config-${id}.local.jsonc`) : null;
+  if (backup) copyFileSync(file, backup);
+  const temp = `${file}.${id}`;
+  try {
+    writeFileSync3(temp, `${data}
+`, { flag: "wx", mode: 384 });
+    renameSync(temp, file);
+  } finally {
+    rmSync(temp, { force: true });
+  }
+  return backup;
+}
+
+// src/adapters/index.ts
 function isDir3(targetPath) {
-  return Boolean(targetPath && existsSync7(targetPath) && statSync4(targetPath).isDirectory());
+  return Boolean(targetPath && existsSync8(targetPath) && statSync4(targetPath).isDirectory());
 }
 function addUnique(list, item) {
   if (item && !list.includes(item)) {
     list.push(item);
   }
 }
+function hasSkillFile(directory) {
+  return statSync4(join6(directory, "SKILL.md"), { throwIfNoEntry: false })?.isFile() ?? false;
+}
+function addSkills(paths, missing, roots, selection = true) {
+  if (!selection) return;
+  if (selection === true) {
+    for (const root of roots) addUnique(existsSync8(root) ? paths : missing, root);
+    return;
+  }
+  const pending = new Set(selection);
+  for (const root of roots) {
+    if (pending.size === 0) break;
+    const directory = basename4(root) === "SKILL.md" ? dirname5(root) : root;
+    if (hasSkillFile(directory)) {
+      if (pending.delete(basename4(directory))) addUnique(paths, root);
+      continue;
+    }
+    for (const name of pending) {
+      const dir = join6(root, name);
+      if (hasSkillFile(dir)) {
+        addUnique(paths, dir);
+        pending.delete(name);
+      }
+    }
+  }
+  for (const name of pending) addUnique(missing, roots.length ? join6(roots[0], name) : name);
+}
 function composeContext({
   bot,
   cwd,
   repoContext = null,
+  settings = {},
   homeOpts
 }) {
   const paths = resolveBotsPaths(homeOpts);
   const promptFiles = [];
   const skillPaths = [];
   const missingSkillPaths = [];
-  if (bot.agentsFile) {
+  if (settings.context?.bot !== false && bot.agentsFile) {
     promptFiles.push({ layer: "bot", label: "Bot Persona", path: bot.agentsFile });
   }
-  if (bot.memoryFile) {
+  if (settings.context?.bot !== false && bot.memoryFile) {
     promptFiles.push({ layer: "bot-memory", label: "Bot Local Memory", path: bot.memoryFile });
   }
-  if (repoContext?.agentsFile) {
+  if (settings.context?.repo !== false && repoContext?.agentsFile) {
     promptFiles.push({
       layer: "repo",
       label: "Target Repo Local Memory (Secondary to Target Repo Docs)",
@@ -5193,20 +5375,16 @@ function composeContext({
   if (bot.includeBotsSkill && isDir3(paths.botsCliSkillDir)) {
     addUnique(skillPaths, paths.botsCliSkillDir);
   }
-  for (const skillPath of bot.skillPaths) {
-    if (existsSync7(skillPath)) {
-      addUnique(skillPaths, skillPath);
-    } else {
-      missingSkillPaths.push(skillPath);
-    }
+  addSkills(skillPaths, missingSkillPaths, bot.skillPaths, settings.skills?.bot);
+  if (repoContext && (repoContext.skillsDir || Array.isArray(settings.skills?.repo))) {
+    const dir = repoContext.skillsDir ?? join6(repoContext.dir, "skills");
+    addSkills(skillPaths, missingSkillPaths, [dir], settings.skills?.repo);
   }
-  if (repoContext?.skillsDir && isDir3(repoContext.skillsDir)) {
-    addUnique(skillPaths, repoContext.skillsDir);
-  }
-  if (bot.inheritCwdContext && cwd && !isInsideBotsHome(cwd, bot.home)) {
-    const cwdSkillsDir = join5(cwd, ".agents", "skills");
-    if (isDir3(cwdSkillsDir)) {
-      addUnique(skillPaths, cwdSkillsDir);
+  if (cwd) {
+    const selection = settings.skills?.cwd ?? (bot.inheritCwdContext && !isInsideBotsHome(cwd, bot.home));
+    const dir = join6(cwd, ".agents", "skills");
+    if (selection && (Array.isArray(selection) || isDir3(dir))) {
+      addSkills(skillPaths, missingSkillPaths, [dir], selection);
     }
   }
   return { promptFiles, skillPaths, missingSkillPaths };
@@ -5220,7 +5398,7 @@ function planSinglePromptFile(bot, promptFiles, homeOpts) {
   }
   const paths = resolveBotsPaths(homeOpts);
   const hash = createHash("sha256").update(promptFiles.map((f) => f.path).join("\n")).digest("hex").slice(0, 12);
-  const outPath = join5(paths.composedDir, `composed-${bot.name}-${hash}.md`);
+  const outPath = join6(paths.composedDir, `composed-${bot.name}-${hash}.md`);
   return {
     path: outPath,
     composed: {
@@ -5233,10 +5411,11 @@ async function buildCliCommand(bot, route, options = {}) {
   const { home, metaDir } = resolveBotsPaths(options.homeOpts ?? bot.home);
   const { adapter } = await new AdapterRegistry(metaDir).load(route.cli);
   const cwd = options.cwd ?? bot.dir;
+  const settings = options.settings ?? resolveSettings(loadConfig(home), bot, bot.name, cwd);
   const repoContext = options.repoContext ?? null;
-  const context = composeContext({ bot, cwd, repoContext, homeOpts: home });
+  const context = composeContext({ bot, cwd, repoContext, settings, homeOpts: home });
   const command = await adapter.build({
-    bot,
+    bot: { ...bot, inheritCwdContext: settings.context?.cwd ?? bot.inheritCwdContext },
     route,
     mode: options.mode ?? bot.mode,
     cwd,
@@ -5262,8 +5441,6 @@ async function buildCliCommand(bot, route, options = {}) {
 }
 
 // src/core/routing.ts
-import { existsSync as existsSync8 } from "node:fs";
-import { dirname as dirname4, isAbsolute as isAbsolute4, resolve as resolve5 } from "node:path";
 function normalizeProvider(provider) {
   if (!provider || typeof provider !== "string") return null;
   const trimmed = provider.trim();
@@ -5299,62 +5476,27 @@ function configuredClis(routing) {
   }
   return names;
 }
-function loadRoutingFileRecursive(filePath, visited = /* @__PURE__ */ new Set()) {
-  const abs = resolve5(filePath);
-  if (visited.has(abs)) {
-    throw new Error(`Circular "extends" detected in routing config: ${abs}`);
-  }
-  if (!existsSync8(abs)) {
-    throw new Error(`Routing file not found: ${abs}`);
-  }
-  visited.add(abs);
-  const raw = readJsoncFile(abs);
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
-    throw new Error(`Invalid routing config (${abs}): expected a JSON object.`);
-  }
-  let mergedRoutes = {};
-  let mergedBots = {};
-  const chain = [];
-  if (raw.extends !== void 0) {
-    const parents = Array.isArray(raw.extends) ? raw.extends : [raw.extends];
-    for (const parentSpec of parents) {
-      if (typeof parentSpec !== "string" || !parentSpec.trim()) {
-        throw new Error(`Invalid "extends" entry in ${abs}: expected non-empty string path.`);
-      }
-      const expanded = expandTilde(parentSpec.trim());
-      const parentAbs = isAbsolute4(expanded) ? expanded : resolve5(dirname4(abs), expanded);
-      const parentLoaded = loadRoutingFileRecursive(parentAbs, new Set(visited));
-      mergedRoutes = { ...mergedRoutes, ...parentLoaded.routes };
-      mergedBots = { ...mergedBots, ...parentLoaded.bots };
-      chain.push(...parentLoaded.chain);
+function loadModelRouting(homeOpts, config = loadConfig(homeOpts)) {
+  const routes = /* @__PURE__ */ Object.create(null);
+  const bots = /* @__PURE__ */ Object.create(null);
+  const sources = {};
+  for (const layer of config.layers) {
+    for (const [name, entry] of Object.entries(layer.routes ?? {})) {
+      routes[name] = entry;
+      sources[`routes.${name}`] = layer.file;
+    }
+    for (const [name, entry] of Object.entries(layer.bots ?? {})) {
+      if (!entry.route) continue;
+      bots[name] = entry.route;
+      sources[`bots.${name}`] = layer.file;
     }
   }
-  if (raw.routes && typeof raw.routes === "object" && !Array.isArray(raw.routes)) {
-    mergedRoutes = { ...mergedRoutes, ...raw.routes };
-  }
-  if (raw.bots && typeof raw.bots === "object" && !Array.isArray(raw.bots)) {
-    mergedBots = { ...mergedBots, ...raw.bots };
-  }
-  chain.push(abs);
-  return {
-    file: abs,
-    chain,
-    routes: mergedRoutes,
-    bots: mergedBots
-  };
-}
-function loadModelRouting(homeOpts) {
-  const paths = resolveBotsPaths(homeOpts);
-  if (!existsSync8(paths.routingFile)) {
-    throw new Error(
-      `Local routing file not found: ${paths.routingFile}
-Run "bots setup --home ${paths.home}" or copy ${paths.routingExampleFile}`
-    );
-  }
-  return loadRoutingFileRecursive(paths.routingFile);
+  return { file: config.file, chain: config.layers.map((layer) => layer.file), routes, bots, sources };
 }
 function resolveRoute({
   botName,
+  botRef,
+  config,
   taskType,
   overrides = {},
   fallbackIndex = null,
@@ -5366,29 +5508,24 @@ function resolveRoute({
   let matchedBy = "explicit";
   let routingFile = null;
   if (!hasFullExplicit) {
-    let config;
-    try {
-      config = loadModelRouting(homeOpts);
-    } catch (err) {
-      if (fallbackHomeOpts) {
-        config = loadModelRouting(fallbackHomeOpts);
-      } else {
-        throw err;
-      }
+    let routing = loadModelRouting(homeOpts, config);
+    if (fallbackHomeOpts && !Object.keys(routing.routes).length && !Object.keys(routing.bots).length) {
+      routing = loadModelRouting(fallbackHomeOpts);
     }
-    routingFile = config.file;
-    if (botName && config.bots[botName]) {
-      base = normalizeEntry(config.bots[botName], `bots.${botName}`);
-      matchedBy = `bots.${botName}`;
-    } else if (taskType && config.routes[taskType]) {
-      base = normalizeEntry(config.routes[taskType], `routes.${taskType}`);
+    const key = botRef && routing.bots[botRef] ? botRef : botName;
+    if (key && routing.bots[key]) {
+      matchedBy = `bots.${key}`;
+      base = normalizeEntry(routing.bots[key], matchedBy);
+    } else if (taskType && routing.routes[taskType]) {
       matchedBy = `routes.${taskType}`;
+      base = normalizeEntry(routing.routes[taskType], matchedBy);
     } else {
-      const available = Object.keys(config.routes).join(", ") || "(none)";
+      const available = Object.keys(routing.routes).join(", ") || "(none)";
       throw new Error(
-        `No route found for bot="${botName ?? ""}" taskType="${taskType ?? ""}" in ${config.file}. Available task types: ${available}`
+        `No route found for bot="${botName ?? ""}" taskType="${taskType ?? ""}" in ${routing.file}. Available task types: ${available}`
       );
     }
+    routingFile = routing.sources[matchedBy];
     if (fallbackIndex !== null && fallbackIndex !== void 0) {
       const idx = Number(fallbackIndex);
       if (!Number.isInteger(idx) || idx < 0 || idx >= base.fallback.length) {
@@ -5431,12 +5568,14 @@ function formatCommand(cmd, args) {
 }
 function setupHome({
   homeDir,
-  extendsRouting = null,
+  extendsConfig = null,
+  migrate = false,
   ignoreRepos = false,
   withCoordinator = false
 } = {}) {
   const paths = resolveBotsPaths({ homeDir: homeDir ?? process.cwd() });
   const targetHome = paths.home;
+  if (migrate && extendsConfig) throw new Error("Choose either --migrate or --extends.");
   mkdirSync3(paths.botsDir, { recursive: true });
   mkdirSync3(paths.runtimeDir, { recursive: true });
   const requiredIgnoreLines = ["routing.jsonc", "bin/", "runtime/", "bots.local/", "*.local.*"];
@@ -5449,36 +5588,28 @@ function setupHome({
   const toAppend = requiredIgnoreLines.filter((line) => !existingLines.has(line));
   if (toAppend.length > 0) {
     const sep = existingIgnore.length === 0 || existingIgnore.endsWith("\n") ? "" : "\n";
-    writeFileSync3(paths.gitignoreFile, `${existingIgnore}${sep}${toAppend.join("\n")}
+    writeFileSync4(paths.gitignoreFile, `${existingIgnore}${sep}${toAppend.join("\n")}
 `, "utf8");
     updatedGitignore = true;
   }
-  let createdExample = false;
-  if (!existsSync9(paths.routingExampleFile) && existsSync9(paths.packageRoutingExample)) {
-    copyFileSync(paths.packageRoutingExample, paths.routingExampleFile);
-    createdExample = true;
-  }
-  let createdRouting = false;
-  if (!existsSync9(paths.routingFile)) {
-    if (extendsRouting) {
-      const content = `{
-  // Inherit machine-local model bindings from another workspace
-  "extends": ${JSON.stringify(extendsRouting)}
-  // Optional overrides:
-  // "routes": {},
-  // "bots": {}
-}
-`;
-      writeFileSync3(paths.routingFile, content, "utf8");
-      createdRouting = true;
-    } else if (existsSync9(paths.packageRoutingExample)) {
-      copyFileSync(paths.packageRoutingExample, paths.routingFile);
-      createdRouting = true;
-    }
+  const legacySchema = join7(ASSETS_DIR, "schemas", "routing.schema.json");
+  const hasLegacyRouting = existsSync9(paths.routingFile) || existsSync9(join7(paths.metaDir, "routing.example.jsonc"));
+  cpSync(join7(ASSETS_DIR, "schemas"), join7(paths.runtimeDir, "schemas"), {
+    recursive: true,
+    filter: (source) => source !== legacySchema || hasLegacyRouting
+  });
+  const createdLocalConfig = !existsSync9(paths.localConfigFile);
+  const backupFile = migrate ? migrateConfig(paths) : null;
+  const createdExample = !existsSync9(paths.configExampleFile);
+  if (createdExample) copyFileSync2(paths.packageConfigExample, paths.configExampleFile);
+  if (!existsSync9(paths.localConfigFile)) {
+    const parent = extendsConfig ?? (existsSync9(paths.routingFile) ? void 0 : "./config.example.jsonc");
+    const config = { $schema: "./runtime/schemas/config.schema.json", extends: parent };
+    writeFileSync4(paths.localConfigFile, JSON.stringify(config, null, 2) + "\n", { flag: "wx", mode: 384 });
   }
   let createdCoordinator = false;
   if (withCoordinator) {
-    const coordDir = join6(paths.botsDir, "coordinator");
+    const coordDir = join7(paths.botsDir, "coordinator");
     if (!existsSync9(coordDir)) {
       initBot("coordinator", {
         homeOpts: targetHome,
@@ -5493,9 +5624,10 @@ function setupHome({
     metaDir: paths.metaDir,
     botsDir: paths.botsDir,
     gitignoreFile: paths.gitignoreFile,
-    routingFile: paths.routingFile,
-    routingExampleFile: paths.routingExampleFile,
-    createdRouting,
+    configExampleFile: paths.configExampleFile,
+    backupFile,
+    localConfigFile: paths.localConfigFile,
+    createdLocalConfig,
     createdExample,
     createdCoordinator,
     updatedGitignore
@@ -5526,7 +5658,11 @@ async function buildLaunchPlan(rawBotRef, options = {}) {
       repoContext = peerRepoContext;
     }
   }
+  const config = loadConfig(callerPaths.home);
+  const settings = resolveSettings(config, bot, ref.raw, cwd);
   const route = resolveRoute({
+    config,
+    botRef: ref.raw,
     botName: bot.name,
     taskType: options.taskType ?? bot.taskType,
     overrides: {
@@ -5539,11 +5675,12 @@ async function buildLaunchPlan(rawBotRef, options = {}) {
     homeOpts: callerPaths.home,
     fallbackHomeOpts: ref.isExternalPeer ? botPaths.home : null
   });
-  const sessionsDir = ref.isExternalPeer ? join6(
+  const sessionsDir = ref.isExternalPeer ? join7(
     callerPaths.sessionsDir,
     `${(ref.peerLabel ?? "peer").replace(/[^a-zA-Z0-9_-]+/g, "_")}--${bot.name}`
   ) : bot.sessionsDir;
   const cliCommand = await buildCliCommand(bot, route, {
+    settings,
     mode,
     cwd,
     repoContext,
@@ -5619,6 +5756,7 @@ async function buildLaunchPlan(rawBotRef, options = {}) {
   }
   return {
     home: callerPaths.home,
+    config: settings,
     botHome: botPaths.home,
     peerLabel: ref.peerLabel,
     isExternalPeer: ref.isExternalPeer,
@@ -5636,7 +5774,7 @@ async function buildLaunchPlan(rawBotRef, options = {}) {
   };
 }
 function materializeComposedPrompt(composed) {
-  mkdirSync3(dirname5(composed.outputPath), { recursive: true });
+  mkdirSync3(dirname6(composed.outputPath), { recursive: true });
   const sections = composed.sources.map((src) => {
     const body = readFileSync5(src.path, "utf8").trim();
     return `<!-- source: ${src.path} -->
@@ -5644,7 +5782,7 @@ function materializeComposedPrompt(composed) {
 
 ${body}`;
   });
-  writeFileSync3(composed.outputPath, `${sections.join("\n\n---\n\n")}
+  writeFileSync4(composed.outputPath, `${sections.join("\n\n---\n\n")}
 `, "utf8");
 }
 function runChecked(cmd, args, opts = {}) {
@@ -5665,13 +5803,13 @@ function materializeRuntimeCli(binDir) {
 exec ${shellQuote(process.execPath)} ${shellQuote(entry)} "$@"
 `;
   mkdirSync3(binDir, { recursive: true });
-  const dest = join6(binDir, windows ? "bots.cmd" : "bots");
-  const temp = `${dest}.${randomUUID()}.tmp`;
+  const dest = join7(binDir, windows ? "bots.cmd" : "bots");
+  const temp = `${dest}.${randomUUID2()}.tmp`;
   try {
-    writeFileSync3(temp, script, { mode: 493, flag: "wx" });
-    renameSync(temp, dest);
+    writeFileSync4(temp, script, { mode: 493, flag: "wx" });
+    renameSync2(temp, dest);
   } finally {
-    rmSync(temp, { force: true });
+    rmSync2(temp, { force: true });
   }
 }
 function executeLaunchPlan(plan) {
@@ -5714,18 +5852,18 @@ function initBot(name, options = {}) {
     assertCanWriteTracked(callerCwd, paths.home, `creating shared bot "${name}"`);
   }
   const baseDir = options.local ? paths.localBotsDir : paths.botsDir;
-  const botDir = join6(baseDir, name);
+  const botDir = join7(baseDir, name);
   if (existsSync9(botDir)) {
     throw new Error(`Bot directory already exists: ${botDir}`);
   }
   if (options.template) {
-    const templateDir = join6(paths.templatesDir, options.template);
+    const templateDir = join7(paths.templatesDir, options.template);
     if (!existsSync9(templateDir)) {
       throw new Error(
         `Unknown bot template "${options.template}" (looked in ${paths.templatesDir}). Available templates: coordinator`
       );
     }
-    mkdirSync3(join6(botDir, "skills"), { recursive: true });
+    mkdirSync3(join7(botDir, "skills"), { recursive: true });
     cpSync(templateDir, botDir, { recursive: true });
     return { name, dir: botDir, local: Boolean(options.local), template: options.template };
   }
@@ -5733,8 +5871,9 @@ function initBot(name, options = {}) {
   const mode = options.mode ?? "rw";
   const spawn = options.spawn ?? "forbidden";
   const description = options.description ?? `${name} bot`;
-  mkdirSync3(join6(botDir, "skills"), { recursive: true });
+  mkdirSync3(join7(botDir, "skills"), { recursive: true });
   const configContent = `{
+  "$schema": "../../runtime/schemas/bot.schema.json",
   "description": ${JSON.stringify(description)},
   "taskType": ${JSON.stringify(taskType)},
   "mode": ${JSON.stringify(mode)},
@@ -5753,8 +5892,8 @@ ${description}.
 - Operate within the assigned working directory and mode (\`${mode}\`).
 - When durable repository or role lessons emerge, record them with \`bots\` (run \`bots --skill\` for syntax).
 `;
-  writeFileSync3(join6(botDir, "bot.jsonc"), configContent, "utf8");
-  writeFileSync3(join6(botDir, "AGENTS.md"), agentsContent, "utf8");
+  writeFileSync4(join7(botDir, "bot.jsonc"), configContent, "utf8");
+  writeFileSync4(join7(botDir, "AGENTS.md"), agentsContent, "utf8");
   return { name, dir: botDir, local: Boolean(options.local), template: null };
 }
 function commandExists(cmd) {
@@ -5782,25 +5921,34 @@ async function runDoctor(homeOpts) {
   });
   checks.push({
     name: "bots-cli-skill",
-    ok: existsSync9(join6(paths.botsCliSkillDir, "SKILL.md")),
+    ok: existsSync9(join7(paths.botsCliSkillDir, "SKILL.md")),
     detail: paths.botsCliSkillDir
   });
   let configured = /* @__PURE__ */ new Set();
   try {
-    const routing = loadModelRouting(homeOpts);
+    const config = loadConfig(homeOpts);
+    const routing = loadModelRouting(homeOpts, config);
     configured = configuredClis(routing);
-    const chainNote = routing.chain.length > 1 ? ` (extends ${routing.chain.length - 1})` : "";
+    const legacy = config.legacy === "active" || config.legacyDefaults;
+    checks.push({
+      name: "config",
+      ok: config.layers.length > 0,
+      detail: config.layers.length ? routing.chain.join(" -> ") : `missing ${config.file} (run "bots setup")`
+    });
+    if (legacy || config.legacy === "ignored") {
+      checks.push({
+        name: "migration",
+        ok: true,
+        detail: legacy ? "Legacy configuration in use. Run bots setup --migrate." : "Both configurations exist. Automatic routing.jsonc loading is ignored in favor of config.local.jsonc."
+      });
+    }
     checks.push({
       name: "routing",
-      ok: true,
-      detail: `${routing.file} (${Object.keys(routing.routes).length} routes${chainNote})`
+      ok: configured.size > 0,
+      detail: `${Object.keys(routing.routes).length} task routes, ${Object.keys(routing.bots).length} bot routes`
     });
   } catch (err) {
-    checks.push({
-      name: "routing",
-      ok: false,
-      detail: err instanceof Error ? err.message.split("\n")[0] : String(err)
-    });
+    checks.push({ name: "config", ok: false, detail: err instanceof Error ? err.message : String(err) });
   }
   const registry = new AdapterRegistry(paths.metaDir);
   for (const cli of /* @__PURE__ */ new Set([...registry.names, ...configured])) {
@@ -5829,7 +5977,7 @@ async function runDoctor(homeOpts) {
   }
   const peers = loadPeers(homeOpts);
   for (const [alias, target] of Object.entries(peers)) {
-    const hasMeta = existsSync9(join6(target, ".herdr-bots"));
+    const hasMeta = existsSync9(join7(target, ".herdr-bots"));
     checks.push({
       name: `peer:${alias}`,
       ok: hasMeta,
@@ -6087,6 +6235,7 @@ function printLaunchPlan(plan, asJson) {
   console.log(
     `${import_picocolors4.default.dim("route:")}    ${plan.route.matchedBy} -> ${plan.route.cli} / ${plan.route.provider ?? "default"} / ${plan.route.model ?? "(default)"} (${plan.route.thinking ?? "-"})`
   );
+  if (plan.route.routingFile) console.log(`${import_picocolors4.default.dim("source:")}   ${plan.route.routingFile}`);
   console.log(`${import_picocolors4.default.dim("mode:")}     ${plan.mode} | spawn=${plan.bot.spawn}`);
   console.log(`${import_picocolors4.default.dim("cwd:")}      ${plan.cwd}`);
   if (plan.repoContext) {
@@ -6159,10 +6308,11 @@ Create one from the built-in template with: bots init coordinator --template coo
 // src/commands/setup.ts
 var import_picocolors5 = __toESM(require_picocolors(), 1);
 function registerSetupCommand(program2) {
-  program2.command("setup").description("Initialize self-contained .herdr-bots/ in a workspace (zero global state)").option("--home <dir>", "Target workspace directory (defaults to current cwd)").option("--extends <routingPath>", "Inherit routing.jsonc from another workspace").option("--ignore-repos", "Add repos/ to .herdr-bots/.gitignore (recommended for public repos)", false).option("--with-coordinator", "Scaffold the built-in root coordinator bot (mode=rw, spawn=allowed)", false).option("--json", "Output JSON", false).action((opts) => {
+  program2.command("setup").description("Initialize self-contained .herdr-bots/ in a workspace (zero global state)").option("--home <dir>", "Target workspace directory (defaults to current cwd)").option("--extends <configPath>", "Inherit a config file when creating config.local.jsonc").option("--migrate", "Merge legacy routing and filters into config.local.jsonc, backing up existing settings", false).option("--ignore-repos", "Add repos/ to .herdr-bots/.gitignore (recommended for public repos)", false).option("--with-coordinator", "Scaffold the built-in root coordinator bot (mode=rw, spawn=allowed)", false).option("--json", "Output JSON", false).action((opts) => {
     const result = setupHome({
       homeDir: opts.home ?? process.cwd(),
-      extendsRouting: opts.extends ?? null,
+      extendsConfig: opts.extends ?? null,
+      migrate: Boolean(opts.migrate),
       ignoreRepos: Boolean(opts.ignoreRepos),
       withCoordinator: Boolean(opts.withCoordinator)
     });
@@ -6174,15 +6324,13 @@ function registerSetupCommand(program2) {
     if (result.updatedGitignore) {
       console.log(`Updated ignore rules: ${result.gitignoreFile}`);
     }
+    if (result.backupFile) console.log(`Backed up local settings: ${result.backupFile}`);
+    const action = result.createdLocalConfig ? "Created" : result.backupFile ? "Migrated" : "Kept";
+    console.log(`${action} local configuration: ${result.localConfigFile}`);
     if (result.createdCoordinator) {
       console.log(`Created root coordinator bot: ${result.botsDir}/coordinator`);
     }
-    if (result.createdRouting) {
-      console.log(`Created local routing: ${result.routingFile}`);
-      console.log(import_picocolors5.default.dim("Edit it (or use --extends) with your machine's CLIs/models, then run: bots doctor"));
-    } else {
-      console.log(`Kept existing routing: ${result.routingFile}`);
-    }
+    console.log(import_picocolors5.default.dim("Run bots doctor to check configuration and CLI availability."));
   });
 }
 
@@ -6228,10 +6376,26 @@ Every repository initialized with \`bots setup\` is completely self-contained (z
 \u251C\u2500\u2500 repos/<repo-path>/      # Cross-session memory & local skills for external target repos (AGENTS.md, skills/)
 \u251C\u2500\u2500 peers.jsonc             # Optional tracked peer aliases { "peers": { "coord": "../coordinator-home" } }
 \u251C\u2500\u2500 peers.local.jsonc       # Optional machine-local peer aliases (ignored; overrides peers.jsonc)
-\u251C\u2500\u2500 routing.example.jsonc   # Tracked model-routing template
-\u251C\u2500\u2500 routing.jsonc           # Machine-local model bindings (ignored; supports "extends": "../other/.herdr-bots/routing.jsonc")
+\u251C\u2500\u2500 config.example.jsonc    # Shared configuration template
+\u251C\u2500\u2500 config.local.jsonc      # Ignored routing, defaults and per-bot overrides
 \u2514\u2500\u2500 runtime/                # CLI shim, sessions & composed prompt cache (ignored)
 \`\`\`
+
+## Local configuration
+
+Edit the caller's \`.herdr-bots/config.local.jsonc\`. Use \`extends\` for one or more parent files, \`routes\` for task types, \`defaults\` for context and skills, and \`bots.<name>\` for overrides. The following example enables one project skill for the reviewer.
+\`\`\`jsonc
+{
+  "extends": "./config.example.jsonc",
+  "defaults": { "skills": { "cwd": false } },
+  "bots": { "reviewer": { "route": { "cli": "pi" }, "skills": { "cwd": ["code-review"] } } }
+}
+\`\`\`
+- Later files replace entire route entries and individual context/skills scopes. Inspect \`config.chain\`, \`config.sources\` and \`route.routingFile\` with \`bots resolve <bot-ref> --json\`.
+- For legacy routing.jsonc and top-level filters, run \`bots doctor\` and \`bots setup --migrate\`. Existing local settings are backed up under runtime/. The old routing file remains available to other workspaces.
+- Scopes: \`cwd\` (working directory), \`bot\` (role), \`repo\` (saved repo memory). Each \`context\` value is boolean. Each \`skills\` value is true, false, or an array of skill directory names ([] disables the source).
+- Exact \`bots["<bot-ref>"]\` settings override workspace defaults by scope. Omitted scopes preserve discovery defaults. Check the selected paths with \`bots resolve <bot-ref> --cwd <dir>\`. Native discovery varies by CLI.
+- \`bots setup\` refreshes offline JSON schemas in \`runtime/schemas/\` and preserves existing settings.
 
 ## Home Resolution Order (Zero Global State)
 
@@ -6257,7 +6421,7 @@ Use \`bots adapters --json\` to inspect names, binaries, sources and capabilitie
 ## Commands
 
 \`\`\`sh
-bots setup [--home <dir>] [--extends <routing.jsonc>] [--ignore-repos] [--with-coordinator]
+bots setup [--home <dir>] [--extends <configPath> | --migrate] [--ignore-repos] [--with-coordinator]
 bots coord [--cwd <dir>] [--bot <bot-ref>] [--resolve] [--bg ...]
 bots ls [--home <dir>] [--json]
 bots peers [--home <dir>] [--json]
@@ -6289,7 +6453,7 @@ function readPackageVersion() {
     return "0.1.0";
   }
   try {
-    const pkg = JSON.parse(readFileSync6(join7(PACKAGE_ROOT, "package.json"), "utf8"));
+    const pkg = JSON.parse(readFileSync6(join8(PACKAGE_ROOT, "package.json"), "utf8"));
     return pkg.version ?? "0.0.0";
   } catch {
     return "0.0.0";

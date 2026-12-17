@@ -67,7 +67,7 @@ Skill 与 `AGENTS.md` 跟着项目走是正确的默认实践，但把所有技�
 ```bash
 bash .agents/skills/herdr-bots/scripts/install.sh
 ./.herdr-bots/bin/bots setup --with-coordinator
-# 根据所用编码 CLI 配置 .herdr-bots/routing.jsonc
+# 根据所用编码 CLI 配置 .herdr-bots/config.local.jsonc
 ./.herdr-bots/bin/bots doctor
 ./.herdr-bots/bin/bots coord
 ```
@@ -87,14 +87,34 @@ bash .agents/skills/herdr-bots/scripts/install.sh
 ├── adapters/<cli>.mjs         # [可选] 自定义 CLI 适配器（或忽略的 <cli>.local.mjs）
 ├── repos/<repo-path>/         # [可选] 外部目标仓跨会话记忆（AGENTS.md + skills/）
 ├── peers(.local).jsonc        # [可选] 跨仓别名映射
-├── routing.example.jsonc      # [受控] 模型路由模板
-├── routing.jsonc              # [忽略] 本机 CLI/模型绑定（支持 "extends" 继承）
+├── config.example.jsonc       # [受控] 共享配置示例
+├── config.local.jsonc         # [忽略] 路由、运行默认值和单个 Bot 的覆盖
 └── runtime/                   # [忽略] CLI 启动脚本、会话历史与合成指令缓存
 ```
 
 **跨仓调用 Bot**：直接按路径调用（`bots run ../coordinator-home:reviewer --cwd .`）或在 `peers(.local).jsonc` 定义别名（`bots run coord:reviewer --cwd .`），会话自动隔离在调用方的 `runtime/sessions/`。
 
-**适配新 CLI**：在 `.herdr-bots/adapters/<cli>.mjs` 放入 ESM 适配器并在 `routing.jsonc` 指定 `"cli": "<cli>"`，无需重新打包。接口规范与前提条件见 [`how-to-adapt-new-cli.md`](skills/herdr-bots/references/how-to-adapt-new-cli.md)。
+**本地配置**。在 `.herdr-bots/config.local.jsonc` 统一设置模型和上下文。下面的示例继承共享路由，默认关闭目标仓技能，单独指定 `reviewer` 的推理强度和技能。
+
+```jsonc
+{
+  "$schema": "./runtime/schemas/config.schema.json",
+  "extends": "./config.example.jsonc",
+  "defaults": { "skills": { "cwd": false } },
+  "bots": {
+    "reviewer": {
+      "route": { "cli": "pi", "thinking": "high" },
+      "skills": { "cwd": ["code-review"] }
+    }
+  }
+}
+```
+
+用 `routes` 按任务类型配置模型。`context` 和 `skills` 按 `cwd`、`bot`、`repo` 分别设置开关，技能还支持目录名列表。用 `bots resolve <bot-ref> --json` 查看生效值和来源。
+
+已有 `routing.jsonc` 的工作区可继续使用。先运行 `bots doctor`，再用 `bots setup --migrate` 备份并合并旧配置。详见[继承与迁移说明](skills/herdr-bots/references/install-and-setup.md#upgrade-an-existing-workspace)。
+
+**适配新 CLI**：在 `.herdr-bots/adapters/<cli>.mjs` 放入 ESM 适配器并在 `config.local.jsonc` 指定 `"cli": "<cli>"`，无需重新打包。接口规范与前提条件见 [`how-to-adapt-new-cli.md`](skills/herdr-bots/references/how-to-adapt-new-cli.md)。
 
 ---
 
@@ -104,7 +124,7 @@ bash .agents/skills/herdr-bots/scripts/install.sh
 
 | 命令 | 说明 |
 | --- | --- |
-| `bots setup` | 初始化 `.herdr-bots/`（`--with-coordinator`、`--extends`、`--ignore-repos`） |
+| `bots setup` | 初始化 `.herdr-bots/`（`--with-coordinator`、`--extends`、`--migrate`、`--ignore-repos`） |
 | `bots coord` | 快捷在当前目录启动 root `coordinator`（`--bot <ref>`、`--resolve`、`--bg`） |
 | `bots doctor` / `bots adapters` | 检查工作区、`hc`、路由、Bot、Peer 与全部 CLI 适配器 |
 | `bots ls` / `bots peers` | 查看 Bot 清单（含解析后路由）与跨仓别名 |

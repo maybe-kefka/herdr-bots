@@ -29,10 +29,26 @@ Every repository initialized with \`bots setup\` is completely self-contained (z
 ├── repos/<repo-path>/      # Cross-session memory & local skills for external target repos (AGENTS.md, skills/)
 ├── peers.jsonc             # Optional tracked peer aliases { "peers": { "coord": "../coordinator-home" } }
 ├── peers.local.jsonc       # Optional machine-local peer aliases (ignored; overrides peers.jsonc)
-├── routing.example.jsonc   # Tracked model-routing template
-├── routing.jsonc           # Machine-local model bindings (ignored; supports "extends": "../other/.herdr-bots/routing.jsonc")
+├── config.example.jsonc    # Shared configuration template
+├── config.local.jsonc      # Ignored routing, defaults and per-bot overrides
 └── runtime/                # CLI shim, sessions & composed prompt cache (ignored)
 \`\`\`
+
+## Local configuration
+
+Edit the caller's \`.herdr-bots/config.local.jsonc\`. Use \`extends\` for one or more parent files, \`routes\` for task types, \`defaults\` for context and skills, and \`bots.<name>\` for overrides. The following example enables one project skill for the reviewer.
+\`\`\`jsonc
+{
+  "extends": "./config.example.jsonc",
+  "defaults": { "skills": { "cwd": false } },
+  "bots": { "reviewer": { "route": { "cli": "pi" }, "skills": { "cwd": ["code-review"] } } }
+}
+\`\`\`
+- Later files replace entire route entries and individual context/skills scopes. Inspect \`config.chain\`, \`config.sources\` and \`route.routingFile\` with \`bots resolve <bot-ref> --json\`.
+- For legacy routing.jsonc and top-level filters, run \`bots doctor\` and \`bots setup --migrate\`. Existing local settings are backed up under runtime/. The old routing file remains available to other workspaces.
+- Scopes: \`cwd\` (working directory), \`bot\` (role), \`repo\` (saved repo memory). Each \`context\` value is boolean. Each \`skills\` value is true, false, or an array of skill directory names ([] disables the source).
+- Exact \`bots["<bot-ref>"]\` settings override workspace defaults by scope. Omitted scopes preserve discovery defaults. Check the selected paths with \`bots resolve <bot-ref> --cwd <dir>\`. Native discovery varies by CLI.
+- \`bots setup\` refreshes offline JSON schemas in \`runtime/schemas/\` and preserves existing settings.
 
 ## Home Resolution Order (Zero Global State)
 
@@ -58,7 +74,7 @@ Use \`bots adapters --json\` to inspect names, binaries, sources and capabilitie
 ## Commands
 
 \`\`\`sh
-bots setup [--home <dir>] [--extends <routing.jsonc>] [--ignore-repos] [--with-coordinator]
+bots setup [--home <dir>] [--extends <configPath> | --migrate] [--ignore-repos] [--with-coordinator]
 bots coord [--cwd <dir>] [--bot <bot-ref>] [--resolve] [--bg ...]
 bots ls [--home <dir>] [--json]
 bots peers [--home <dir>] [--json]

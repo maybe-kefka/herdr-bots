@@ -17,7 +17,7 @@ function readPeersFile(filePath: string, baseHome: string): Record<string, strin
 
   const out: Record<string, string> = {};
   for (const [alias, target] of Object.entries(map)) {
-    if (alias === "peers") continue;
+    if (alias === "peers" || (map === raw && alias === "$schema")) continue;
     if (typeof target !== "string" || !target.trim()) {
       throw new Error(`Invalid peer target for "${alias}" in ${filePath}: expected non-empty string.`);
     }
