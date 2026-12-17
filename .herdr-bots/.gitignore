@@ -1,0 +1,6 @@
+bin/
+routing.jsonc
+runtime/
+bots.local/
+*.local.*
+repos/

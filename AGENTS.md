@@ -1,6 +1,19 @@
 # herdr-bots · Agent 开发指南
 
-本仓库是 `herdr-bots`（`Simple Harness, Bots Anywhere.`）的源码仓与自包含 Agent Skill 分发仓。
+本仓库既是 `herdr-bots`（`Simple Harness, Bots Anywhere.`）的开发仓和自包含 Agent Skill 分发仓，也是日常使用和验证产品的试验场。
+
+## 在本仓库使用 herdr-bots
+
+日常使用遵循普通项目的安装、配置和启动流程。从仓库根目录使用对外交付的 `skills/herdr-bots/` 安装项目 CLI，通过 `./.herdr-bots/bin/bots` 管理工作区、创建和运行 Bot。由它启动的 Agent 直接使用 `bots`。源码入口和 `dist/` 用于开发调试，用户流程验收以打包后的 Skill 和项目 CLI 为准。
+
+```bash
+bash skills/herdr-bots/scripts/install.sh
+./.herdr-bots/bin/bots setup --with-coordinator --ignore-repos --extends ./config.example.jsonc
+./.herdr-bots/bin/bots doctor
+./.herdr-bots/bin/bots coord --resolve
+```
+
+预览通过后，用 `./.herdr-bots/bin/bots coord` 启动协调器。项目共享的 Bot 和配置示例维护在 `.herdr-bots/bots/` 与 `.herdr-bots/config.example.jsonc`，本机覆盖放在 Git 忽略的 `.herdr-bots/config.local.jsonc`。改动源码或随包资产后先执行 `npm run build`，再用项目 CLI 复验受影响的流程。
 
 ## 核心理念与架构不变量
 
@@ -17,7 +30,7 @@
 | 路径 | 角色 | 维护规则 |
 | --- | --- | --- |
 | `src/` | TypeScript ESM 源码（`cli.ts`、`commands/`、`core/`、`adapters/`、`types.ts`） | 唯一代码事实源 |
-| `assets/` | 随包资产（`bots-cli/SKILL.md`、`routing.example.jsonc`、`templates/coordinator/`） | 唯一资产事实源 |
+| `assets/` | 随包资产（`bots-cli/SKILL.md`、`config.example.jsonc`、`templates/coordinator/`） | 唯一资产事实源 |
 | `skills/herdr-bots/SKILL.md`、`references/`、`scripts/install.sh` | 手写 Skill 说明与离线安装脚本 | 直接编辑维护 |
 | `dist/` | `tsc` 编译输出（已 `.gitignore`） | 由 `npm run build` 生成 |
 | `skills/herdr-bots/scripts/bots.mjs`、`scripts/adapters/*.mjs`、`scripts/assets/` | 受版本管理的零依赖离线分发包 | **禁止手改**；改动 `src/` 或 `assets/` 后必须运行 `npm run build` 重新生成并一并提交 |
@@ -28,7 +41,7 @@
 
 - **新增/修改 CLI 命令或选项**：同步更新 `src/commands/`、`src/core/skill-manual.ts`（`bots --skill`）、`skills/herdr-bots/SKILL.md`、`skills/herdr-bots/references/`；涉及核心用法时同步精简更新 `README.md` 与 `README.en.md`。
 - **新增/修改内置 CLI Adapter**：在 `src/adapters/<cli>.ts` 实现 `AgentAdapter` 接口（遵循动态加载优先级：`.herdr-bots/adapters/<cli>.local.{mjs,js}` → `<cli>.{mjs,js}` → 内置 adapter），补齐 `test/adapter-registry.test.ts` 与 `test/repo-and-adapters.test.ts`，接口或前提条件变更时同步 [`skills/herdr-bots/references/how-to-adapt-new-cli.md`](skills/herdr-bots/references/how-to-adapt-new-cli.md)。
-- **修改 `assets/bots-cli/`、`assets/templates/`、`assets/routing.example.jsonc`**：改动源目录后执行 `npm run build`，确保 `skills/herdr-bots/scripts/assets/` 与源文件完全一致。
+- **修改 `assets/bots-cli/`、`assets/templates/`、`assets/config.example.jsonc`**：改动源目录后执行 `npm run build`，确保 `skills/herdr-bots/scripts/assets/` 与源文件完全一致。
 
 ## 开发与验证标准
 

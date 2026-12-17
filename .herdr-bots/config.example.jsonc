@@ -1,0 +1,8 @@
+{
+  "$schema": "./runtime/schemas/config.schema.json",
+  // Use Pi's configured default model. Keep machine-specific overrides in config.local.jsonc.
+  "routes": {
+    "architecture": { "cli": "pi" },
+    "work": { "cli": "pi" }
+  }
+}
