@@ -1,6 +1,6 @@
 ---
 name: herdr-bots
-description: Install, initialize, author, and run the `herdr-bots` (`bots`) system—install the CLI, set up self-contained `.herdr-bots/` workspaces in any repository (`bots setup`, zero global state), configure or `extends`-inherit machine-local `config.local.jsonc`, author `.herdr-bots/bots/<name>/` assets, invoke local or cross-repo peer bots (`<peer>:<bot>`) over `herdr-core` (`hc`) with 3-layer context composition (`cwd + bot + repo`), or manage repo/bot memories.
+description: Set up and run teams of AI coding agents with herdr-bots and herdr-core (hc). Use when asked to install the bots CLI, initialize a .herdr-bots workspace, start Console or Coordinator, configure model routing and per-bot skills, delegate tasks across repositories, or manage bot and repository memory.
 ---
 
 # herdr-bots

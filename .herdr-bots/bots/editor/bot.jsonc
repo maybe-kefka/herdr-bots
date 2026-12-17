@@ -1,0 +1,11 @@
+{
+  "$schema": "../../runtime/schemas/bot.schema.json",
+  "description": "Edit Chinese and English copy, READMEs and technical docs while preserving voice and facts.",
+  "role": "editor",
+  "taskType": "work",
+  "mode": "rw",
+  "spawn": "forbidden",
+  "inheritCwdContext": true,
+  "includeBotsSkill": false,
+  "skills": []
+}
