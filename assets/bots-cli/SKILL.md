@@ -1,0 +1,21 @@
+---
+name: bots-cli
+description: Use the `bots` CLI to read or update target repo memory (`bots repo`), bot local memory (`bots memory`), launch local or cross-repo peer bots (`bots run`), or—when inside a bot's owning repository—edit bot definitions (`bots doc` / `bots init`). Run `bots --skill` first before invoking unfamiliar subcommands.
+---
+
+# `bots` CLI Pointer
+
+Use `bots` directly in agents launched by `bots coord` or `bots run`. The caller supplies its CLI on `PATH` and its workspace via `HERDR_BOTS_HOME`, including in external worktrees and `hc run --bg` sessions. No global installation is required.
+
+Reach for `bots` in these situations:
+
+1. **Durable target-repo memory** (access workflows, dual remotes, environment quirks, local helper skills) → `bots repo`.
+2. **Durable role-specific bot memory** (`<bot>/memory.local.md`) → `bots memory`.
+3. **Dispatching local or peer bots** (when `spawn=allowed`, supports `<bot>` or `<peer>:<bot>`) → `bots resolve` / `bots run`.
+4. **Creating or editing bot definitions inside their owning repository** → `bots doc` / `bots init`.
+
+## Rules
+
+- Run **`bots --skill`** before using unfamiliar subcommands or flags—treat its output as the live syntax reference.
+- Writing shared `.herdr-bots/bots/` files requires invoking `bots` from inside that bot's owning repository; external workspaces may write only local memory (`bots repo` / `bots memory`).
+- Keep credentials, tokens, private keys, PII, and single-round scratch notes out of all memory files.

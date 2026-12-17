@@ -1,0 +1,147 @@
+import { existsSync, readdirSync, statSync } from "node:fs";
+import { isAbsolute, join, resolve } from "node:path";
+import type { BotDefinition, BotMode, BotSource, BotsPaths, HomeInput, SpawnPolicy } from "../types.js";
+import { readJsoncFile } from "./jsonc.js";
+import { resolveBotsPaths } from "./paths.js";
+
+const VALID_MODES = new Set<string>(["ro", "rw"]);
+const VALID_SPAWN = new Set<string>(["allowed", "forbidden"]);
+const BOT_NAME_RE = /^[a-z0-9][a-z0-9_-]*$/;
+
+export function validateBotName(name: string): void {
+  if (!BOT_NAME_RE.test(name)) {
+    throw new Error(
+      `Invalid bot name "${name}": use lowercase letters, digits, hyphens, or underscores.`
+    );
+  }
+}
+
+function isDir(targetPath: string): boolean {
+  return existsSync(targetPath) && statSync(targetPath).isDirectory();
+}
+
+function isFile(targetPath: string): boolean {
+  return existsSync(targetPath) && statSync(targetPath).isFile();
+}
+
+function resolveSkillPath(botDir: string, entry: string): string {
+  return isAbsolute(entry) ? entry : resolve(botDir, entry);
+}
+
+export function loadBotFromDir(
+  botDir: string,
+  name: string,
+  source: BotSource,
+  paths: BotsPaths
+): BotDefinition | null {
+  const configFile = join(botDir, "bot.jsonc");
+  const agentsFile = join(botDir, "AGENTS.md");
+  const localSkillsDir = join(botDir, "skills");
+  const memoryFile = join(botDir, "memory.local.md");
+
+  const hasConfig = isFile(configFile);
+  const hasAgents = isFile(agentsFile);
+  const hasLocalSkills = isDir(localSkillsDir);
+
+  if (!hasConfig && !hasAgents && !hasLocalSkills) {
+    return null;
+  }
+
+  const raw = hasConfig ? readJsoncFile<Record<string, unknown>>(configFile) : {};
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    throw new Error(`Invalid bot config (${configFile}): expected a JSON object.`);
+  }
+
+  const modeRaw = (raw.mode ?? "rw") as string;
+  if (!VALID_MODES.has(modeRaw)) {
+    throw new Error(`Invalid mode "${modeRaw}" in ${configFile}: expected "ro" or "rw".`);
+  }
+
+  const spawnRaw = (raw.spawn ?? "forbidden") as string;
+  if (!VALID_SPAWN.has(spawnRaw)) {
+    throw new Error(`Invalid spawn "${spawnRaw}" in ${configFile}: expected "allowed" or "forbidden".`);
+  }
+
+  const skillPaths: string[] = [];
+  if (hasLocalSkills) {
+    skillPaths.push(localSkillsDir);
+  }
+  if (Array.isArray(raw.skills)) {
+    for (const entry of raw.skills) {
+      if (typeof entry !== "string" || entry.trim() === "") {
+        throw new Error(`Invalid skill entry in ${configFile}: expected non-empty string.`);
+      }
+      const abs = resolveSkillPath(botDir, entry);
+      if (!skillPaths.includes(abs)) {
+        skillPaths.push(abs);
+      }
+    }
+  }
+
+  const tools = Array.isArray(raw.tools) ? (raw.tools as string[]).map(String) : null;
+  const excludeTools = Array.isArray(raw.excludeTools)
+    ? (raw.excludeTools as string[]).map(String)
+    : [];
+
+  return {
+    name,
+    source,
+    home: paths.home,
+    dir: botDir,
+    configFile: hasConfig ? configFile : null,
+    agentsFile: hasAgents ? agentsFile : null,
+    skillsDir: hasLocalSkills ? localSkillsDir : null,
+    memoryPath: memoryFile,
+    memoryFile: isFile(memoryFile) ? memoryFile : null,
+    sessionsDir: join(paths.sessionsDir, name),
+    description: typeof raw.description === "string" ? raw.description : "",
+    role: typeof raw.role === "string" && raw.role.trim() ? raw.role.trim() : name,
+    taskType: typeof raw.taskType === "string" && raw.taskType.trim() ? raw.taskType.trim() : "work",
+    mode: modeRaw as BotMode,
+    spawn: spawnRaw as SpawnPolicy,
+    inheritCwdContext: raw.inheritCwdContext !== false,
+    includeBotsSkill: raw.includeBotsSkill !== false,
+    skillPaths,
+    tools,
+    excludeTools,
+  };
+}
+
+function scanBotsRoot(
+  dirPath: string,
+  source: BotSource,
+  paths: BotsPaths,
+  resultMap: Map<string, BotDefinition>
+): void {
+  if (!isDir(dirPath)) return;
+
+  for (const entry of readdirSync(dirPath, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    if (entry.name.startsWith(".")) continue;
+    const botDir = join(dirPath, entry.name);
+    const bot = loadBotFromDir(botDir, entry.name, source, paths);
+    if (bot) {
+      resultMap.set(entry.name, bot);
+    }
+  }
+}
+
+export function listBots(homeOpts?: HomeInput): BotDefinition[] {
+  const paths = resolveBotsPaths(homeOpts);
+  const byName = new Map<string, BotDefinition>();
+
+  scanBotsRoot(paths.botsDir, "shared", paths, byName);
+  scanBotsRoot(paths.localBotsDir, "local", paths, byName);
+
+  return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+export function getBot(name: string, homeOpts?: HomeInput): BotDefinition {
+  const bots = listBots(homeOpts);
+  const found = bots.find((b) => b.name === name);
+  if (!found) {
+    const available = bots.map((b) => b.name).join(", ") || "(none)";
+    throw new Error(`Unknown bot "${name}". Available bots: ${available}`);
+  }
+  return found;
+}

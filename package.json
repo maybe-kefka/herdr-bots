@@ -1,0 +1,51 @@
+{
+  "name": "herdr-bots",
+  "version": "0.1.0",
+  "description": "Simple Harness, Bots Anywhere — self-contained .herdr-bots/ multi-agent runner for herdr-core (hc)",
+  "type": "module",
+  "bin": {
+    "bots": "./bin/bots.js"
+  },
+  "files": [
+    "bin/",
+    "dist/",
+    "assets/",
+    "docs/",
+    "skills/",
+    "README.md",
+    "README.en.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node ./scripts/bundle-skill.mjs",
+    "bundle:skill": "node ./scripts/bundle-skill.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "prepare": "npm run build",
+    "test": "npm run build && node --test test/*.test.ts",
+    "bots": "node ./bin/bots.js"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "dependencies": {
+    "commander": "^15.1.0",
+    "jsonc-parser": "^3.3.1",
+    "picocolors": "^1.1.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "esbuild": "^0.28.2",
+    "typescript": "^5.7.3"
+  },
+  "keywords": [
+    "herdr",
+    "herdr-core",
+    "agent",
+    "bots",
+    "cli",
+    "pi",
+    "agy",
+    "codex",
+    "claude"
+  ],
+  "license": "MIT"
+}

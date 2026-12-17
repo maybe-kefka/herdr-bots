@@ -1,0 +1,31 @@
+// src/adapters/agy.ts
+function build({ bot, route, context, mode, repoContext }) {
+  const args = [];
+  const notes = [];
+  if (route.model) {
+    args.push("--model", route.model);
+  }
+  if (route.thinking) {
+    args.push("--effort", route.thinking);
+  }
+  args.push("--add-dir", bot.dir);
+  if (repoContext?.exists) {
+    args.push("--add-dir", repoContext.dir);
+  }
+  if (mode === "ro") {
+    args.push("--mode", "plan");
+  }
+  for (const pf of context.promptFiles) {
+    notes.push(`Reference ${pf.layer} instructions in first prompt: ${pf.path}`);
+  }
+  return { args, inlinePromptFiles: context.promptFiles, notes };
+}
+var agy_default = {
+  name: "agy",
+  binary: "agy",
+  capabilities: ["model", "thinking", "inline-prompts", "add-dir", "plan-mode"],
+  build
+};
+export {
+  agy_default as default
+};

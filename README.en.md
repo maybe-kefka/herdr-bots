@@ -1,0 +1,127 @@
+<div align="center">
+
+# herdr-bots
+
+### Simple Harness, Bots Anywhere.
+
+Self-contained `.herdr-bots/` harness runner, 3-layer context composer, and cross-repo bot manager for [`herdr-core`](https://github.com/herdr-ai/herdr-core) (`hc`).
+
+![Node.js >= 20](https://img.shields.io/badge/node-%3E%3D20-339933?logo=node.js&logoColor=white)
+![TypeScript](https://img.shields.io/badge/TypeScript-ESM-3178C6?logo=typescript&logoColor=white)
+![Agents](https://img.shields.io/badge/agents-pi%20%7C%20agy%20%7C%20codex%20%7C%20claude%20%7C%20custom-6E56CF)
+![Zero Global State](https://img.shields.io/badge/state-zero%20global%20config-0EA5E9)
+![License: MIT](https://img.shields.io/badge/license-MIT-green)
+
+[简体中文](README.md) · **English**
+
+[Philosophy](#philosophy-harness-engineering) · [Quick Start](#quick-start) · [Workspace](#workspace) · [Commands](#commands) · [Docs](#docs--skill)
+
+</div>
+
+---
+
+## Philosophy: Harness Engineering
+
+> **LLMs don't need bots. Agents need isolated harnesses — the discoverable context, rules, and abilities that define them.**
+
+Skills and `AGENTS.md` naturally live with the repository, yet a flat `.agents/skills/` folder hits two real limits:
+
+1. **Shipped skills vs. Dev skills** — Just as `npm` separates `dependencies` from `devDependencies`, skills a project *delivers* to users should not be mixed with workflow skills (`tdd`, `code-review`, `grilling`, `retro`) used to *develop* the project.
+2. **Flat discovery confuses agents** — Exposing every skill and rule at the repo root forces planning, coding, reviewing, and ops onto one bloated harness, causing trigger collisions and leaky permissions.
+
+Traditional engineering solved complexity with **Code Architecture** (DDD, FSD). In the vibe coding era, humans architect one layer higher: **Harness Engineering**—where a **Bot** is an isolated harness unit (`context + rules + abilities`).
+
+| Problem | Software Engineering | Harness Engineering (`herdr-bots`) |
+| --- | --- | --- |
+| Product vs. Dev tooling mixed | `dependencies` vs. `devDependencies` | Shipped skills stay clean in `skills/` / `.agents/skills/`; dev skills live inside `.herdr-bots/bots/<name>/skills/` |
+| Flat scope causes confusion | **DDD** (Bounded Context) / **FSD** (Feature Slices) | **Isolated Bot Harnesses** — task-scoped context, rules, skill allowlist, and tool guardrails |
+
+Read the full rationale in [`docs/PARADIGM.md`](docs/PARADIGM.md).
+
+---
+
+## How It Works
+
+```text
+  cwd  (target repo / worktree)   ──▶  AGENTS.md + .agents/skills/         (domain truth)
+  bot  (.herdr-bots/bots/<name>)  ──▶  AGENTS.md + memory.local.md + skills/
+  repo (.herdr-bots/repos/<id>)   ──▶  AGENTS.md + skills/                 (auto-traced via git common-dir)
+                                                │
+                                                ▼
+                                bots run <bot-ref> [--cwd <dir>] [--bg]
+                                                │
+                                                ▼
+                                  pi · agy · codex · claude · custom
+```
+
+Zero global state: active workspace resolves strictly from `--home` → process-scoped `$HERDR_BOTS_HOME` → nearest ancestor `.herdr-bots/`.
+
+---
+
+## Quick Start
+
+Requires **Node.js `>= 20`**, **`hc`** (for `--bg`), and at least one coding CLI.
+
+Copy [the skill](skills/herdr-bots/) to `.agents/skills/herdr-bots/` and run these commands from the project root.
+
+```bash
+bash .agents/skills/herdr-bots/scripts/install.sh
+./.herdr-bots/bin/bots setup --with-coordinator
+# Configure .herdr-bots/routing.jsonc for your coding CLI
+./.herdr-bots/bin/bots doctor
+./.herdr-bots/bin/bots coord
+```
+
+**No global install required.** In your shell, use `./.herdr-bots/bin/bots` or skip installation with `node .agents/skills/herdr-bots/scripts/bots.mjs`. Agents launched by `coord` or `run` inherit the caller’s CLI on `PATH` and its workspace, even in external worktrees and via `hc run --bg`. For a user-wide link, see [installation scopes](skills/herdr-bots/references/install-and-setup.md) or use `install.sh --global`.
+
+---
+
+## Workspace
+
+```text
+<repo>/.herdr-bots/
+├── .gitignore                 # Self-managed: routing.jsonc, bin/, runtime/, bots.local/, *.local.* (+ repos/)
+├── bin/bots                   # [Ignored] Optional project CLI link
+├── bots/<name>/               # [Tracked] bot.jsonc, AGENTS.md, skills/, optional memory.local.md [Ignored]
+├── bots.local/<name>/         # [Ignored] Machine-local private bots (overrides bots/<name>/)
+├── adapters/<cli>.mjs         # [Optional] Custom CLI adapters (or ignored <cli>.local.mjs)
+├── repos/<repo-path>/         # [Optional] Target-repo local memory (AGENTS.md + skills/)
+├── peers(.local).jsonc        # [Optional] Named cross-repo peer aliases
+├── routing.example.jsonc      # [Tracked] Model-routing template
+├── routing.jsonc              # [Ignored] Local CLI/model bindings (supports "extends")
+└── runtime/                   # [Ignored] CLI shim, sessions and composed prompts
+```
+
+**Cross-repo bots**: call another repo's bot directly (`bots run ../coordinator-home:reviewer --cwd .`) or via an alias in `peers(.local).jsonc` (`bots run coord:reviewer --cwd .`). Sessions stay isolated in the caller's `runtime/sessions/`.
+
+**Custom CLIs**: drop an ESM adapter into `.herdr-bots/adapters/<cli>.mjs` and reference `"cli": "<cli>"` in `routing.jsonc`—no rebuild needed. See [`how-to-adapt-new-cli.md`](skills/herdr-bots/references/how-to-adapt-new-cli.md).
+
+---
+
+## Commands
+
+Run `bots --skill` for the live agent manual, or `bots <cmd> --help` for full options.
+
+| Command | Purpose |
+| --- | --- |
+| `bots setup` | Initialize `.herdr-bots/` (`--with-coordinator`, `--extends`, `--ignore-repos`) |
+| `bots coord` | Quick-launch root `coordinator` in current `cwd` (`--bot <ref>`, `--resolve`, `--bg`) |
+| `bots doctor` / `bots adapters` | Verify workspace, `hc`, routing, bots, peers, and CLI adapters |
+| `bots ls` / `bots peers` | List bots (with resolved routes) and peer workspace aliases |
+| `bots init <name>` | Scaffold a bot (`--template coordinator`, `--local`) |
+| `bots resolve` / `bots run <bot-ref>` | Preview or launch a local/peer bot (foreground or `--bg` via `hc`) |
+| `bots repo <ls\|path\|read\|write>` | Manage target-repo local memory (`.herdr-bots/repos/<repo-path>/`) |
+| `bots memory <path\|read\|write>` | Manage bot local memory (`<bot>/memory.local.md`) |
+| `bots doc <read\|write> <bot-ref>` | Read/edit bot docs (writing shared `bots/` requires its owning repo `cwd`) |
+
+---
+
+## Docs & Skill
+
+- **Paradigm**: [`docs/PARADIGM.md`](docs/PARADIGM.md)
+- **Self-contained Agent Skill**: [`skills/herdr-bots/`](skills/herdr-bots/SKILL.md) — ships `SKILL.md`, `scripts/bots.mjs`, standalone `scripts/adapters/*.mjs`, `scripts/assets/`, `scripts/install.sh`, and [`references/`](skills/herdr-bots/references/install-and-setup.md)
+- **Development**: `npm install && npm run typecheck && npm test && npm run build`
+
+## License
+
+MIT

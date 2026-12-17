@@ -1,0 +1,176 @@
+import test, { type TestContext } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import {
+  copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync,
+  rmSync, symlinkSync, writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
+import { PACKAGE_ROOT } from "../dist/core/paths.js";
+import { encodeRepoPath } from "../dist/core/repo-docs.js";
+
+const skillSource = join(PACKAGE_ROOT, "skills", "herdr-bots");
+const hc = spawnSync("which", ["hc"], { encoding: "utf8" }).stdout?.trim();
+const version = JSON.parse(readFileSync(join(PACKAGE_ROOT, "package.json"), "utf8")).version;
+
+function sandbox(t: TestContext) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "hb-cli-")));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const user = join(root, "user");
+  const home = join(root, "project's workspace");
+  const meta = join(home, ".herdr-bots");
+  const local = join(meta, "bin", "bots");
+  const global = join(user, ".local", "bin", "bots");
+  const skill = join(home, ".agents", "skills", "herdr-bots");
+  mkdirSync(user);
+  cpSync(skillSource, skill, { recursive: true });
+  assert.equal(existsSync(join(skill, "node_modules")), false);
+  const env: NodeJS.ProcessEnv = { ...process.env, HOME: user };
+  delete env.HERDR_BOTS_HOME;
+  delete env.HERDR_BOTS_BIN_DIR;
+  delete env.BOTS_CURRENT_BOT;
+  delete env.BOTS_CURRENT_REPO;
+
+  // Invoke from outside the project to exercise location-based scope detection.
+  function install(dir: string, ...args: string[]) {
+    return execFileSync("bash", [join(dir, "scripts", "install.sh"), ...args], {
+      cwd: root, env, encoding: "utf8",
+    });
+  }
+  function checkLink(bin: string, dir: string) {
+    assert.equal(realpathSync(bin), join(dir, "scripts", "bots.mjs"));
+    assert.equal(execFileSync(bin, ["--version"], { env, encoding: "utf8" }).trim(), version);
+  }
+  return { root, user, home, meta, local, global, skill, env, install, checkLink };
+}
+
+test("project install is idempotent and preserves user and repository files", (t) => {
+  const { home, meta, local, global, skill, env, install, checkLink } = sandbox(t);
+  mkdirSync(meta);
+  writeFileSync(join(home, ".gitignore"), "existing");
+  writeFileSync(join(meta, ".gitignore"), "custom/");
+  env.HERDR_BOTS_BIN_DIR = join(home, "global-override");
+  assert.match(install(skill), /\.\/\.herdr-bots\/bin\/bots setup/);
+  assert.match(install(skill), /--global/);
+  checkLink(local, skill);
+  assert.equal(readFileSync(join(meta, ".gitignore"), "utf8"), "custom/\nbin/\n");
+  assert.equal(readFileSync(join(home, ".gitignore"), "utf8"), "existing");
+  assert.equal(existsSync(global), false);
+  assert.equal(existsSync(env.HERDR_BOTS_BIN_DIR), false);
+});
+
+test("user skills and --global install a working user link, with explicit destination overrides", (t) => {
+  const { root, user, skill, global, meta, env, install, checkLink } = sandbox(t);
+  for (const base of [".agents", ".claude", ".gemini", ".codex", ".pi/agent"]) {
+    const userSkill = join(user, base, "skills", "herdr-bots");
+    cpSync(skill, userSkill, { recursive: true });
+    install(userSkill);
+    checkLink(global, userSkill);
+  }
+  install(skill, "--global");
+  checkLink(global, skill);
+  env.HERDR_BOTS_BIN_DIR = join(root, "global-bin");
+  install(skill, "--global");
+  checkLink(join(env.HERDR_BOTS_BIN_DIR, "bots"), skill);
+  install(skill, "--bin-dir", join(root, "custom"));
+  checkLink(join(root, "custom", "bots"), skill);
+  install(join(user, ".agents/skills/herdr-bots"), "--home", join(root, "other"));
+  checkLink(join(root, "other/.herdr-bots/bin/bots"), join(user, ".agents/skills/herdr-bots"));
+  assert.equal(existsSync(meta), false);
+});
+
+function smokeWorkspace(t: TestContext, installed = true) {
+  const { root, home, meta, local, global, skill, env, install } = sandbox(t);
+  if (installed) install(skill);
+  const tools = join(home, "tools");
+  const nodeBin = join(home, "node-bin");
+  mkdirSync(tools);
+  mkdirSync(nodeBin);
+  for (const tool of ["which", "git"]) {
+    symlinkSync(execFileSync("which", [tool], { encoding: "utf8" }).trim(), join(tools, tool));
+  }
+  if (hc) symlinkSync(hc, join(tools, "hc"));
+  symlinkSync(process.execPath, join(nodeBin, "node"));
+  env.PATH = [nodeBin, tools].join(delimiter);
+  assert.equal(spawnSync("bots", ["--version"], { env }).error?.code, "ENOENT");
+  assert.equal(existsSync(global), false);
+  const options = { cwd: home, env, encoding: "utf8" as const, timeout: 30000 };
+  const entry = join(skill, "scripts", "bots.mjs");
+  function bots(...args: string[]) {
+    return installed ? execFileSync(local, args, options) : execFileSync(process.execPath, [entry, ...args], options);
+  }
+  bots("setup", "--with-coordinator", "--ignore-repos");
+  bots("init", "helper");
+  const adapters = join(meta, "adapters");
+  mkdirSync(adapters);
+  const fixture = join(home, "agent.mjs");
+  copyFileSync(join(PACKAGE_ROOT, "test/fixtures/local-cli-agent.mjs"), fixture);
+  writeFileSync(join(adapters, "smoke.mjs"), `export default {
+    name: "smoke", binary: process.execPath, capabilities: [],
+    build: ({ bot, cwd }) => ({ args: [${JSON.stringify(fixture)}, bot.home, bot.name, cwd, "${version}"] })
+  }`);
+  writeFileSync(join(meta, "routing.jsonc"), JSON.stringify({
+    bots: { coordinator: { cli: "smoke" }, helper: { cli: "smoke" } },
+  }));
+  const target = join(root, "target");
+  const git = (...args: string[]) => execFileSync("git", ["-C", target, ...args], options);
+  mkdirSync(target);
+  git("init", "-q");
+  const repoMemory = join(meta, "repos", encodeRepoPath(target), "AGENTS.md");
+  return { root, home, meta, local, bots, target, git, repoMemory, options };
+}
+
+test("local coord and its child use the caller's CLI and canonical memory in an external worktree", (t) => {
+  const { root, home, meta, bots, target, git, repoMemory } = smokeWorkspace(t);
+  git("-c", "user.name=Smoke", "-c", "user.email=smoke@example.invalid", "commit", "--allow-empty", "-qm", "init");
+  const worktree = join(root, "linked worktree");
+  git("worktree", "add", "-q", "--detach", worktree);
+  const runtime = join(meta, "runtime", "bin");
+  const tracked = join(meta, "bots", "coordinator", "AGENTS.md");
+  const original = readFileSync(tracked, "utf8");
+  for (const args of [["coord", "--resolve"], ["resolve", "helper", "--bg"]]) {
+    const plan = JSON.parse(bots(...args, "--cwd", worktree, "--json"));
+    assert.equal(plan.childEnvVars.PATH.split(delimiter)[0], runtime);
+    assert.equal(existsSync(runtime), false);
+  }
+  bots("coord", "--cwd", worktree);
+  for (const name of ["coordinator", "helper"]) {
+    assert.equal(readFileSync(join(home, `${name}.done`), "utf8"), target);
+  }
+  assert.equal(readFileSync(repoMemory, "utf8"), "repo memory from coordinator");
+  assert.equal(existsSync(join(meta, "repos", encodeRepoPath(worktree))), false);
+  assert.equal(readFileSync(join(meta, "bots/coordinator/memory.local.md"), "utf8"), "coordinator memory");
+  assert.equal(readFileSync(tracked, "utf8"), original);
+});
+
+test("direct Node entrypoint provides bots to an agent without install.sh", (t) => {
+  const { bots, local, target, repoMemory } = smokeWorkspace(t, false);
+  bots("run", "helper", "--cwd", target);
+  assert.equal(existsSync(local), false);
+  assert.equal(readFileSync(repoMemory, "utf8"), "repo memory from helper");
+});
+
+test("hc run --bg propagates the project CLI and workspace to an external repo", {
+  skip: hc ? false : "hc is absent from PATH",
+}, (t) => {
+  const { home, bots, target, repoMemory, options } = smokeWorkspace(t);
+  const name = `hb-smoke-${randomUUID().slice(0, 16)}`;
+  let launched = false;
+  try {
+    bots("run", "helper", "--bg", "--cwd", target, "--name", name, "--scope", "smoke-bg");
+    launched = true;
+    const result = JSON.parse(execFileSync("hc", ["wait", name, "--timeout", "20", "--json"], options));
+    assert.equal(result.exit_code, 0, JSON.stringify(result));
+    assert.equal(readFileSync(join(home, "helper.done"), "utf8"), target);
+    assert.equal(readFileSync(repoMemory, "utf8"), "repo memory from helper");
+  } catch (err) {
+    t.diagnostic(spawnSync("hc", ["read", name], options).stdout || "No terminal output");
+    throw err;
+  } finally {
+    spawnSync("hc", ["kill", name], options);
+    const removed = spawnSync("hc", ["rm", name], options);
+    if (launched) assert.equal(removed.status, 0, removed.stderr || removed.stdout);
+  }
+});

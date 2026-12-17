@@ -1,0 +1,28 @@
+import type { Command } from "commander";
+import pc from "picocolors";
+import { runDoctor } from "../core/runner.js";
+import { makeHomeOpts } from "./shared.js";
+
+export function registerDoctorCommand(program: Command): void {
+  program
+    .command("doctor")
+    .description("Verify .herdr-bots/, hc, routing, CLIs, bots, peers, and repos")
+    .option("--home <dir>", "Explicit workspace directory")
+    .option("--json", "Output JSON", false)
+    .action(async (opts) => {
+      const report = await runDoctor(makeHomeOpts(opts.home));
+      if (opts.json) {
+        console.log(JSON.stringify(report, null, 2));
+      } else {
+        console.log(`${pc.dim("herdr-bots package:")} ${report.packageRoot}`);
+        console.log(`${pc.dim("bots home:")}          ${report.home} (${report.homeResolvedBy})`);
+        for (const check of report.checks) {
+          const badge = check.ok ? pc.green("[OK]") : pc.red("[FAIL]");
+          console.log(`  ${badge} ${check.name}: ${check.detail}`);
+        }
+      }
+      if (!report.ok) {
+        process.exitCode = 1;
+      }
+    });
+}

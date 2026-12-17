@@ -1,0 +1,71 @@
+# The `herdr-bots` Paradigm: Harness Engineering
+
+> **LLMs don't need bots. Agents need isolated harnesses — the discoverable context, rules, and abilities that define them.**
+
+## 1. What Actually Defines an Agent
+
+A foundation model (LLM) is a general reasoning engine; it does not need a persona or a "bot" wrapper. What turns an LLM into a reliable **Agent** is the **Harness** surrounding it:
+
+```text
+Agent   = LLM + Harness
+Harness = Discoverable Context + Rules + Abilities (skills, tools, guardrails)
+```
+
+These three ingredients sit at the same level as one cohesive unit. Isolating only one while leaking the rest breaks the agent: a reviewer told to be read-only still degrades if its context is flooded with 40 unrelated skills or if it still holds `edit`/`write` tools.
+
+What must be isolated is **the entire harness**.
+
+## 2. Two Real-World Cracks in Repo-Colocated Skills
+
+The skill format naturally led to colocating `AGENTS.md` and `.agents/skills/` with each repository. Domain truth belongs with the code—that default is right. Yet putting everything flat under `.agents/skills/` breaks down in two concrete ways:
+
+### Crack 1: Shipped Skills vs. Dev Skills (`dependencies` vs. `devDependencies`)
+
+Package managers like `npm` learned decades ago to separate what a project **ships** (`dependencies`) from what you use **to build it** (`devDependencies`).
+
+Skills have the exact same split:
+- **Shipped / Deliverable skills** are part of the project's public interface—guides and workflows meant for consumers or external agents operating the project.
+- **Development / Workflow skills** (`tdd`, `code-review`, `grilling`, `domain-modeling`, `diagnosing-bugs`, `retro`) are craft tools used to *develop* the project.
+
+Mixing both in one `.agents/skills/` directory pollutes the project's exported skill surface with internal development tooling.
+
+### Crack 2: Flat `.agents/skills/` Causes Agent Confusion
+
+Even within the same repository, different tasks require incompatible harnesses:
+- **Planning / Modeling**: domain glossary, ADRs, grilling & prototyping skills; no code edits.
+- **Implementation**: writable worktree, spec/tickets, TDD loop, build/test commands, subagent delegation.
+- **Code Review**: clean independent context, review standards, strict read-only tools.
+- **Diagnostics / Local Ops**: debugging baselines and machine-local operational runbooks that must stay out of Git.
+
+Dropping every skill flat into `.agents/skills/` exposes all of them to every session at once—causing trigger collisions between similar skills, diluted attention, and leaky permissions. It is the agentic equivalent of a **Big Ball of Mud**.
+
+## 3. Moving One Layer Above Code Engineering
+
+When humans authored every line of code, engineering discipline focused on **Code Architecture**—controlling boundaries, dependencies, and discoverability across modules:
+- `dependencies` vs. `devDependencies` separated deliverables from build tooling.
+- Backend evolved **DDD** (Bounded Contexts); frontend evolved **FSD** (Feature-Sliced Design).
+
+In the **vibe coding** era, agents increasingly write and refactor the code itself. The highest-leverage architectural work for humans moves one level up: **Harness Engineering**—architecting the boundaries, discoverability, and isolation of the harnesses that drive agents.
+
+| Problem | Software Engineering | Harness Engineering (`herdr-bots`) |
+| --- | --- | --- |
+| Product vs. Dev tooling mixed | `dependencies` vs. `devDependencies` | Shipped skills stay clean in `skills/` / `.agents/skills/`; dev & workflow skills live inside `.herdr-bots/bots/<name>/skills/` |
+| Flat global scope causes confusion | **DDD** (Bounded Context) / **FSD** (Feature Slices) | **Isolated Bot Harnesses** — each bot mounts only its task-scoped context, rules, skill allowlist, and tool guardrails |
+
+In `herdr-bots`, a **Bot** is not a role-playing character—it is a **modular, isolated harness unit**.
+
+## 4. Five Design Principles
+
+1. **Isolate the Whole Harness**
+   Scope discoverable context, rules, and abilities together. Each bot carries its own `AGENTS.md`, explicit `skills/` allowlist, and tool/mode policy rather than inheriting an unfiltered global pool.
+2. **Separate Shipped Skills from Dev Harnesses**
+   Keep `.agents/skills/` (or `skills/`) strictly for deliverable skills meant for consumers. Move development, review, planning, and operational craft into task-scoped `.herdr-bots/bots/<name>/` bundles.
+3. **Keep Four Axes Orthogonal**
+   - **Domain Truth (`cwd`)**: target repository code, `AGENTS.md`, and `.agents/skills/` (highest source of truth).
+   - **Task Harness (`bots/<name>/`)**: portable rules, workflow skills, and tool boundaries (versioned in Git).
+   - **Machine Memory (`repos/` + `memory.local.md`)**: durable local operational knowledge and lessons (isolated from target repo history).
+   - **Execution Engine (`routing.jsonc` + `adapters/*`)**: swappable CLI, provider, model, and effort bindings.
+4. **Enforce Guardrails by Construction**
+   A read-only reviewer should not merely be *asked* not to edit files—its adapter removes write tools or engages a read-only sandbox. An external workspace should not merely be *asked* not to mutate shared bot definitions—the CLI rejects tracked `.herdr-bots/bots/` writes outside the owning repository.
+5. **Plain Files, Zero Global State, Swappable Engines**
+   Harness engineering should yield transparent, versionable filesystem assets rather than lock-in to a proprietary ADE or single vendor CLI. One self-contained `.herdr-bots/` directory per workspace, zero global config, cross-repo peer calls (`<peer>:<bot>`), and pluggable CLI adapters—**Simple Harness, Bots Anywhere.**

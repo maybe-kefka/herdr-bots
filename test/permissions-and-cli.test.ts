@@ -1,0 +1,231 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { readBotDoc, readBotMemory, writeBotDoc, writeBotMemory } from "../dist/core/docs-store.js";
+import { PACKAGE_ROOT } from "../dist/core/paths.js";
+import { readRepoDoc, writeRepoDoc } from "../dist/core/repo-docs.js";
+import { initBot, setupHome } from "../dist/core/runner.js";
+
+const BIN_PATH = join(PACKAGE_ROOT, "bin", "bots.js");
+
+function makeTempRoot(prefix = "hb-cli-") {
+  return mkdtempSync(join(tmpdir(), prefix));
+}
+
+function runBin(args: string[], cwd: string, envOverrides: Record<string, string | undefined> = {}) {
+  const env = { ...process.env };
+  delete env.HERDR_BOTS_HOME;
+  for (const [k, v] of Object.entries(envOverrides)) {
+    if (v === undefined) delete env[k];
+    else env[k] = v;
+  }
+  return spawnSync(process.execPath, [BIN_PATH, ...args], {
+    cwd,
+    env,
+    encoding: "utf8",
+  });
+}
+
+test("memory *.local.* naming guard and cwd write boundaries enforce ownership", () => {
+  const home = makeTempRoot("hb-perm-");
+  const outside = makeTempRoot("hb-outside-");
+  try {
+    setupHome({ homeDir: home });
+    assert.throws(
+      () => initBot("shared-bot", { homeOpts: home, callerCwd: outside }),
+      /Permission denied/
+    );
+    initBot("shared-bot", { homeOpts: home, callerCwd: home, mode: "ro" });
+
+    writeBotDoc("shared-bot", {
+      file: "AGENTS.md",
+      content: "# Updated\n",
+      callerCwd: home,
+      homeOpts: home,
+    });
+    assert.equal(readBotDoc("shared-bot", { homeOpts: home }).content, "# Updated\n");
+
+    assert.throws(
+      () => writeBotMemory("shared-bot", { file: "AGENTS.md", content: "x", homeOpts: home }),
+      /\*\.local\.\*/
+    );
+    writeBotMemory("shared-bot", { content: "- note 1\n", homeOpts: home });
+    writeBotMemory("shared-bot", { content: "- note 2\n", append: true, homeOpts: home });
+    assert.equal(readBotMemory("shared-bot", { homeOpts: home }).content, "- note 1\n- note 2\n");
+
+    writeRepoDoc({ cwd: outside, content: "line 1\n", homeOpts: home });
+    assert.equal(readRepoDoc({ cwd: outside, homeOpts: home }).content, "line 1\n");
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+    rmSync(outside, { recursive: true, force: true });
+  }
+});
+
+test("commander CLI end-to-end: --version, --skill, setup, init, resolve --fallback, and guard", () => {
+  const home = makeTempRoot("hb-e2e-home-");
+  const outside = makeTempRoot("hb-e2e-out-");
+  try {
+    const ver = runBin(["--version"], outside);
+    assert.equal(ver.status, 0);
+    assert.match(ver.stdout.trim(), /^\d+\.\d+\.\d+$/);
+
+    const skill = runBin(["--skill"], outside);
+    assert.equal(skill.status, 0);
+    assert.ok(skill.stdout.includes("# bots manual (herdr-bots)"));
+
+    const builtins = runBin(["adapters", "--json"], outside);
+    assert.equal(builtins.status, 0, builtins.stderr);
+    assert.deepEqual(JSON.parse(builtins.stdout).map((a) => a.name), ["agy", "claude", "codex", "pi"]);
+
+    const setupRes = runBin(["setup", "--ignore-repos"], home);
+    assert.equal(setupRes.status, 0);
+
+    // Missing coordinator gives clear setup hint
+    const missingCoord = runBin(["coord", "--resolve"], home);
+    assert.equal(missingCoord.status, 1);
+    assert.match(missingCoord.stderr, /bots init coordinator --template coordinator/);
+
+    // Template init creates root coordinator (rw + spawn=allowed)
+    const initCoord = runBin(["init", "coordinator", "--template", "coordinator"], home);
+    assert.equal(initCoord.status, 0);
+    const coordPlanRes = runBin(["coord", "--resolve", "--json"], home);
+    assert.equal(coordPlanRes.status, 0, coordPlanRes.stderr);
+    const coordPlan = JSON.parse(coordPlanRes.stdout);
+    assert.equal(coordPlan.bot.name, "coordinator");
+    assert.equal(coordPlan.mode, "rw");
+    assert.equal(coordPlan.bot.spawn, "allowed");
+    assert.equal(coordPlan.cwd, home);
+
+    writeFileSync(
+      join(home, ".herdr-bots", "routing.jsonc"),
+      `{
+        "routes": {
+          "work": {
+            "cli": "pi",
+            "provider": "p1",
+            "model": "m1",
+            "thinking": "max",
+            "fallback": [{ "cli": "pi", "provider": "p2", "model": "m2", "thinking": "high" }]
+          }
+        }
+      }`
+    );
+
+    const initRes = runBin(["init", "reviewer", "--mode", "ro"], home);
+    assert.equal(initRes.status, 0);
+
+    const resolveFb = runBin(["resolve", "reviewer", "--fallback", "--json"], home);
+    assert.equal(resolveFb.status, 0);
+    const parsed = JSON.parse(resolveFb.stdout);
+    assert.equal(parsed.route.matchedBy, "routes.work.fallback[0]");
+    assert.equal(parsed.route.provider, "p2");
+
+    // External workspace blocked from editing tracked bot doc
+    const blocked = runBin(["doc", "write", "reviewer", "--content", "x"], outside, {
+      HERDR_BOTS_HOME: home,
+    });
+    assert.equal(blocked.status, 1);
+    assert.match(blocked.stderr, /Permission denied/);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+    rmSync(outside, { recursive: true, force: true });
+  }
+});
+
+test("bundled skill scripts/bots.mjs runs completely standalone when copied outside repo", () => {
+  const isolatedSkill = makeTempRoot("hb-standalone-skill-");
+  const workspace = makeTempRoot("hb-standalone-ws-");
+  try {
+    cpSync(join(PACKAGE_ROOT, "skills", "herdr-bots"), isolatedSkill, { recursive: true });
+    const standaloneBin = join(isolatedSkill, "scripts", "bots.mjs");
+    const env = { ...process.env };
+    delete env.HERDR_BOTS_HOME;
+
+    const ver = spawnSync(process.execPath, [standaloneBin, "--version"], { cwd: workspace, env, encoding: "utf8" });
+    assert.equal(ver.status, 0);
+    assert.match(ver.stdout.trim(), /^\d+\.\d+\.\d+$/);
+
+    const setupRes = spawnSync(
+      process.execPath,
+      [standaloneBin, "setup", "--ignore-repos", "--with-coordinator"],
+      {
+        cwd: workspace,
+        env,
+        encoding: "utf8",
+      }
+    );
+    assert.equal(setupRes.status, 0);
+
+    const coordRes = spawnSync(process.execPath, [standaloneBin, "coord", "--resolve", "--json"], {
+      cwd: workspace,
+      env,
+      encoding: "utf8",
+    });
+    assert.equal(coordRes.status, 0, coordRes.stderr);
+    const coordPlan = JSON.parse(coordRes.stdout);
+    assert.equal(coordPlan.bot.name, "coordinator");
+    assert.equal(coordPlan.mode, "rw");
+    assert.equal(coordPlan.bot.spawn, "allowed");
+    assert.equal(coordPlan.cwd, workspace);
+
+    const initRes = spawnSync(process.execPath, [standaloneBin, "init", "helper"], {
+      cwd: workspace,
+      env,
+      encoding: "utf8",
+    });
+    assert.equal(initRes.status, 0);
+
+    const resolveRes = spawnSync(process.execPath, [standaloneBin, "resolve", "helper", "--json"], {
+      cwd: workspace,
+      env,
+      encoding: "utf8",
+    });
+    assert.equal(resolveRes.status, 0);
+    const plan = JSON.parse(resolveRes.stdout);
+    // Bundled bots-cli pointer skill resolves directly from the copied skill's scripts/assets/
+    assert.ok(plan.cliCommand.context.skillPaths.includes(join(isolatedSkill, "scripts", "assets", "bots-cli")));
+    assert.equal(existsSync(join(isolatedSkill, "node_modules")), false);
+
+    function query(...args: string[]) {
+      const result = spawnSync(process.execPath, [standaloneBin, ...args, "--json"], {
+        cwd: workspace, env, encoding: "utf8",
+      });
+      assert.equal(result.status, 0, result.stderr);
+      return JSON.parse(result.stdout);
+    }
+    const adapters = query("adapters");
+    assert.deepEqual(adapters.map((a) => a.name), ["agy", "claude", "codex", "pi"]);
+    for (const { name, source, binary, capabilities } of adapters) {
+      assert.equal(source, "builtin");
+      assert.equal(binary, name);
+      assert.ok(capabilities.includes("model"));
+      assert.equal(query("resolve", "helper", "--cli", name).cliCommand.cmd, name);
+    }
+
+    // Changing only a sibling file changes the resolved command in a fresh process.
+    const scripts = join(isolatedSkill, "scripts", "adapters");
+    const local = join(workspace, ".herdr-bots", "adapters");
+    mkdirSync(local);
+    function install(dir: string, name: string, binary: string) {
+      writeFileSync(join(dir, `${name}.mjs`), `export default {
+        name: "${name}", binary: "${binary}", capabilities: ["model"],
+        build: ({ route }) => ({ args: [route.model] })
+      }`);
+    }
+    install(scripts, "pi", "replacement");
+    assert.equal(query("resolve", "helper").cliCommand.cmd, "replacement");
+    install(local, "pi", "override");
+    assert.equal(query("resolve", "helper").cliCommand.cmd, "override");
+    install(local, "custom", "custom-agent");
+    const custom = query("resolve", "helper", "--cli", "custom", "--model", "test");
+    assert.equal(custom.cliCommand.cmd, "custom-agent");
+    assert.deepEqual(custom.cliCommand.args, ["test"]);
+    assert.deepEqual(query("adapters").filter((a) => a.source === "workspace").map((a) => a.name), ["custom", "pi"]);
+  } finally {
+    rmSync(isolatedSkill, { recursive: true, force: true });
+    rmSync(workspace, { recursive: true, force: true });
+  }
+});

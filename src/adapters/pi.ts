@@ -1,0 +1,57 @@
+import type { AdapterBuildInput, AdapterCommand, AgentAdapter } from "../types.js";
+
+function build({ bot, route, context, mode, sessionsDir, ephemeral }: AdapterBuildInput): AdapterCommand {
+  const args: string[] = [];
+  const notes = context.missingSkillPaths.map((p) => `Skipped missing skill path: ${p}`);
+
+  if (route.provider) {
+    args.push("--provider", route.provider);
+  }
+  if (route.model) {
+    args.push("--model", route.model);
+  }
+  if (route.thinking) {
+    args.push("--thinking", route.thinking);
+  }
+
+  for (const pf of context.promptFiles) {
+    args.push("--append-system-prompt", pf.path);
+  }
+
+  args.push("--no-skills");
+  for (const skillPath of context.skillPaths) {
+    args.push("--skill", skillPath);
+  }
+
+  if (ephemeral) {
+    args.push("--no-session");
+  } else {
+    args.push("--session-dir", sessionsDir);
+  }
+
+  if (!bot.inheritCwdContext) {
+    args.push("--no-context-files");
+  }
+
+  if (bot.tools && bot.tools.length > 0) {
+    args.push("--tools", bot.tools.join(","));
+  }
+
+  const excluded = new Set(bot.excludeTools);
+  if (mode === "ro" && (!bot.tools || bot.tools.length === 0)) {
+    excluded.add("edit");
+    excluded.add("write");
+  }
+  if (excluded.size > 0) {
+    args.push("--exclude-tools", [...excluded].join(","));
+  }
+
+  return { args, sessionsDir, notes };
+}
+
+export default {
+  name: "pi",
+  binary: "pi",
+  capabilities: ["provider", "model", "thinking", "prompt-files", "skills", "sessions", "ephemeral", "tool-exclusions"],
+  build,
+} satisfies AgentAdapter;

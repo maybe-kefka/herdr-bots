@@ -1,0 +1,52 @@
+# herdr-bots · Agent 开发指南
+
+本仓库是 `herdr-bots`（`Simple Harness, Bots Anywhere.`）的源码仓与自包含 Agent Skill 分发仓。
+
+## 核心理念与架构不变量
+
+所有设计与改动必须守住以下红线（完整范式见 [`docs/PARADIGM.md`](docs/PARADIGM.md)）：
+
+1. **Harness 工程化边界**：`Agent = LLM + Harness`，Harness 由**可发现上下文 + 规则 + 能力**整体构成，按任务边界隔离在 `.herdr-bots/bots/<name>/` 中。本仓对外交付的唯一公开 Skill 是 [`skills/herdr-bots/`](skills/herdr-bots/)；内部注入的指针 Skill（`assets/bots-cli/`）与内置 Bot 模板（`assets/templates/`）作为运行时资产随包打包，不平铺到公开 `skills/` 根目录。
+2. **Zero Global State（零全局状态）**：工作区解析严格按 `--home` → 进程级 `$HERDR_BOTS_HOME` → 最近祖先 `.herdr-bots/`；绝不读写 `~/.config/herdr-bots` 等全局配置文件，绝不静默回退到 `~/.herdr-bots`。
+3. **Zero Global Install（零全局安装）**：项目内运行 `install.sh` 默认仅链接 `<project>/.herdr-bots/bin/bots` 并维护 `.herdr-bots/.gitignore`，绝不修改宿主根 `.gitignore` 或写入 `~/.local/bin/bots`（仅用户全局 skill 目录或显式 `--global` 时链接用户级目录）。`run` / `coord` 启动子进程时通过 `<callerHome>/.herdr-bots/runtime/bin/bots` 原子 shim 与 `PATH` 前置透传（覆盖前台与 `hc run --bg`），`--resolve` 干跑保持严格只读。
+4. **不劫持编码 CLI 全局配置**：适配任何 Agent CLI 时，绝不覆盖 `HOME` 或全局配置目录（如 `PI_CODING_AGENT_DIR` / `--agent-dir`），以免丢失用户鉴权、模型配置与 MCP；应使用正交 CLI 参数或隔离的会话目录/合成提示文件。
+5. **三层上下文与写权限边界**：严格维护 `cwd`（目标仓最高事实源）+ `bot`（`AGENTS.md` / `memory.local.md` / `skills/`）+ `repo`（`.herdr-bots/repos/<repo-path>/`，穿透 Git worktree 定位主仓）三层合成。受控 `bots/` 写操作仅允许在所属仓库 `cwd` 内执行；`bots memory` 强制 `*.local.*` 命名；跨仓调用 `<peer>:<bot>` 的会话必须隔离在调用方的 `runtime/sessions/`。
+
+## 源码与构建产物映射（重要）
+
+| 路径 | 角色 | 维护规则 |
+| --- | --- | --- |
+| `src/` | TypeScript ESM 源码（`cli.ts`、`commands/`、`core/`、`adapters/`、`types.ts`） | 唯一代码事实源 |
+| `assets/` | 随包资产（`bots-cli/SKILL.md`、`routing.example.jsonc`、`templates/coordinator/`） | 唯一资产事实源 |
+| `skills/herdr-bots/SKILL.md`、`references/`、`scripts/install.sh` | 手写 Skill 说明与离线安装脚本 | 直接编辑维护 |
+| `dist/` | `tsc` 编译输出（已 `.gitignore`） | 由 `npm run build` 生成 |
+| `skills/herdr-bots/scripts/bots.mjs`、`scripts/adapters/*.mjs`、`scripts/assets/` | 受版本管理的零依赖离线分发包 | **禁止手改**；改动 `src/` 或 `assets/` 后必须运行 `npm run build` 重新生成并一并提交 |
+
+> 注意：`scripts/bundle-skill.mjs` 使用 `esbuild`（`mainFields: ["module", "main"]`，避免 `jsonc-parser` 落入 UMD 分支）打包单文件 `bots.mjs`、独立零共享 chunk 的 `scripts/adapters/*.mjs`，并镜像同步 `assets/`。
+
+## 改动联动清单
+
+- **新增/修改 CLI 命令或选项**：同步更新 `src/commands/`、`src/core/skill-manual.ts`（`bots --skill`）、`skills/herdr-bots/SKILL.md`、`skills/herdr-bots/references/`；涉及核心用法时同步精简更新 `README.md` 与 `README.en.md`。
+- **新增/修改内置 CLI Adapter**：在 `src/adapters/<cli>.ts` 实现 `AgentAdapter` 接口（遵循动态加载优先级：`.herdr-bots/adapters/<cli>.local.{mjs,js}` → `<cli>.{mjs,js}` → 内置 adapter），补齐 `test/adapter-registry.test.ts` 与 `test/repo-and-adapters.test.ts`，接口或前提条件变更时同步 [`skills/herdr-bots/references/how-to-adapt-new-cli.md`](skills/herdr-bots/references/how-to-adapt-new-cli.md)。
+- **修改 `assets/bots-cli/`、`assets/templates/`、`assets/routing.example.jsonc`**：改动源目录后执行 `npm run build`，确保 `skills/herdr-bots/scripts/assets/` 与源文件完全一致。
+
+## 开发与验证标准
+
+环境要求：Node.js `>= 20`（当前采用 Node 原生 `node:test` 与 TypeScript ESM）；后台 E2E 测试在宿主机存在 `hc` 时自动运行。
+
+```bash
+npm run typecheck   # tsc --noEmit 类型检查
+npm run build       # 编译 dist/ + 打包自包含 skill (bots.mjs / adapters / assets)
+npm test            # 自动 build 后运行 test/*.test.ts 全部单测与 E2E smoke
+```
+
+测试与卫生纪律：
+- 修改 `install.sh`、`runner.ts`、adapter 或打包脚本后，必须确保 `test/local-cli-e2e.test.ts`（脱离仓库副本、清洗 `PATH` 零全局 `bots`、worktree 穿透、真实 `hc run --bg`）与独立副本测试全部通过。
+- 任何调用 `hc` 启动的测试终端必须在 `finally` 中 `hc kill` + `hc rm`，验证结束后确认 `hc ls --all --table` 无测试残留。
+- 临时 scratch 或 worktree（如 `.scratch/`、`.worktrees/`）只能写入本机 `.git/info/exclude`，禁止写入仓库 `.gitignore` 或进入受控文件。
+- 受版本管理文件必须保持完全通用与项目无关，禁止混入本机绝对路径、私有代理/模型服务名或业务项目名。
+
+## 协作与交付风格
+
+- **语言**：面向中文用户的分析、说明、注释与默认 [`README.md`](README.md) 使用简体中文，[`README.en.md`](README.en.md) 保持英文同步；CLI 输出、测试、代码标识符、配置键与路径保持英文原文。
+- **No Negative Echo**：最终代码注释、文档、commit 信息与交付说明只从正向描述当前采用的设计与真实行为，不残留会话中的否决记录或中间试错。

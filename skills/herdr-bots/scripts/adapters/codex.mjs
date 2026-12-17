@@ -1,0 +1,32 @@
+// src/adapters/codex.ts
+function build({ bot, route, mode, planSinglePromptFile }) {
+  const args = ["--no-daemon"];
+  const notes = [];
+  if (route.model) {
+    args.push("-m", route.model);
+  }
+  if (route.thinking) {
+    args.push("-c", `model_reasoning_effort=${route.thinking}`);
+  }
+  const promptPlan = planSinglePromptFile();
+  if (promptPlan.path) {
+    args.push("-c", `model_instructions_file=${promptPlan.path}`);
+  }
+  if (!bot.inheritCwdContext) {
+    args.push("--no-project-doc");
+  }
+  if (mode === "ro") {
+    args.push("--sandbox", "read-only");
+    notes.push("Codex read-only sandbox may block hc send; collect output via hc wait + hc read.");
+  }
+  return { args, composedPrompt: promptPlan.composed, notes };
+}
+var codex_default = {
+  name: "codex",
+  binary: "codex",
+  capabilities: ["model", "thinking", "prompt-file", "read-only-sandbox"],
+  build
+};
+export {
+  codex_default as default
+};

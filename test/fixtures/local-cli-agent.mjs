@@ -1,0 +1,34 @@
+// Copied beside the workspace adapter, outside the package and its node_modules.
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { writeFileSync } from "node:fs";
+import { delimiter, join } from "node:path";
+
+const [home, bot, cwd, version] = process.argv.slice(2);
+const runtimeBin = join(home, ".herdr-bots", "runtime", "bin");
+const tools = join(home, "tools");
+const path = process.env.PATH.split(delimiter);
+assert.equal(process.cwd(), cwd);
+assert.equal(process.env.HERDR_BOTS_HOME, home);
+assert.equal(process.env.BOTS_CURRENT_BOT, bot);
+assert.equal(path[0], runtimeBin);
+assert.equal(path.filter((p) => p === runtimeBin).length, 1);
+assert.ok(path.includes(tools));
+
+// A shell or daemon might not have the caller's Node version manager on PATH.
+process.env.PATH = [runtimeBin, tools].join(delimiter);
+const run = (cmd, ...args) => execFileSync(cmd, args, { encoding: "utf8" }).trim();
+assert.equal(run("which", "bots"), join(runtimeBin, "bots"));
+assert.equal(spawnSync("node", ["--version"]).error?.code, "ENOENT");
+assert.equal(run("bots", "--version"), version);
+assert.ok(JSON.parse(run("bots", "ls", "--json")).some((row) => row.name === bot));
+
+if (bot === "coordinator") {
+  run("bots", "memory", "write", bot, "--content", "coordinator memory");
+  const denied = spawnSync("bots", ["doc", "write", bot, "--content", "blocked"], { encoding: "utf8" });
+  assert.equal(denied.status, 1);
+  assert.match(denied.stderr, /Permission denied/);
+  run("bots", "run", "helper", "--cwd", cwd);
+}
+run("bots", "repo", "write", "--content", `repo memory from ${bot}`);
+writeFileSync(join(home, `${bot}.done`), process.env.BOTS_CURRENT_REPO);

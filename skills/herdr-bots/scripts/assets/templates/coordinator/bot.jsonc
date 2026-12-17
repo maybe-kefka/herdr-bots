@@ -1,0 +1,9 @@
+{
+  "description": "Root coordinator agent holding the task-to-bot router and orchestrating delegated bots",
+  "role": "coordinator",
+  "taskType": "architecture",
+  "mode": "rw",
+  "spawn": "allowed",
+  "inheritCwdContext": true,
+  "skills": []
+}

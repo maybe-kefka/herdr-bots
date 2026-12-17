@@ -1,0 +1,125 @@
+import { existsSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { basename, dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import type { BotsPaths, HomeInput, HomeOptions, HomeResolutionSource } from "../types.js";
+
+const MODULE_DIR = dirname(fileURLToPath(import.meta.url));
+
+function isDir(p: string): boolean {
+  return existsSync(p) && statSync(p).isDirectory();
+}
+
+/**
+ * Locate bundled assets whether running from:
+ *   1. Self-contained skill bundle: <skill>/scripts/bots.mjs  -> <skill>/scripts/assets/
+ *   2. Standard compiled package:   <pkg>/dist/core/paths.js  -> <pkg>/assets/
+ */
+function resolveAssetsRoot(): { packageRoot: string; assetsDir: string } {
+  const siblingAssets = resolve(MODULE_DIR, "assets");
+  if (isDir(siblingAssets)) {
+    return { packageRoot: MODULE_DIR, assetsDir: siblingAssets };
+  }
+  const repoRoot = resolve(MODULE_DIR, "..", "..");
+  return { packageRoot: repoRoot, assetsDir: resolve(repoRoot, "assets") };
+}
+
+const RESOLVED_PACKAGE = resolveAssetsRoot();
+
+export const PACKAGE_ROOT = RESOLVED_PACKAGE.packageRoot;
+export const ASSETS_DIR = RESOLVED_PACKAGE.assetsDir;
+export const HERDR_BOTS_DIR_NAME = ".herdr-bots";
+
+export function expandTilde(inputPath: string): string {
+  if (inputPath === "~") return homedir();
+  if (inputPath.startsWith("~/") || inputPath.startsWith("~\\")) {
+    return join(homedir(), inputPath.slice(2));
+  }
+  return inputPath;
+}
+
+export function normalizeHomePath(inputPath: string): string {
+  const abs = resolve(expandTilde(inputPath));
+  if (basename(abs) === HERDR_BOTS_DIR_NAME) {
+    return dirname(abs);
+  }
+  return abs;
+}
+
+export function isBotsHomeCandidate(dir: string): boolean {
+  return isDir(join(dir, HERDR_BOTS_DIR_NAME));
+}
+
+export function findAncestorBotsHome(startDir: string): string | null {
+  let current = resolve(startDir);
+  while (true) {
+    if (isBotsHomeCandidate(current)) {
+      return current;
+    }
+    const parent = dirname(current);
+    if (parent === current) {
+      return null;
+    }
+    current = parent;
+  }
+}
+
+/**
+ * Zero-global-state workspace resolution:
+ *   1. Explicit --home / homeDir
+ *   2. Process-scoped $HERDR_BOTS_HOME (propagated into spawned bots)
+ *   3. Nearest ancestor of callerCwd containing `.herdr-bots/`
+ */
+export function findHomeDir({
+  homeDir = null,
+  callerCwd = process.cwd(),
+}: HomeOptions = {}): { home: string; resolvedBy: HomeResolutionSource } | null {
+  if (homeDir) {
+    return { home: normalizeHomePath(homeDir), resolvedBy: "explicit" };
+  }
+  if (process.env.HERDR_BOTS_HOME && process.env.HERDR_BOTS_HOME.trim()) {
+    return { home: normalizeHomePath(process.env.HERDR_BOTS_HOME.trim()), resolvedBy: "env" };
+  }
+  const ancestor = findAncestorBotsHome(callerCwd);
+  if (ancestor) {
+    return { home: ancestor, resolvedBy: "ancestor" };
+  }
+  return null;
+}
+
+export function resolveHomeDir(options: HomeOptions = {}): { home: string; resolvedBy: HomeResolutionSource } {
+  const found = findHomeDir(options);
+  if (found) return found;
+  throw new Error(
+    `No ${HERDR_BOTS_DIR_NAME}/ workspace found from "${resolve(options.callerCwd ?? process.cwd())}".\n` +
+      `Run from inside a workspace initialized with "bots setup", pass "--home <dir>", or set $HERDR_BOTS_HOME.`
+  );
+}
+
+export function resolveBotsPaths(options?: HomeInput): BotsPaths {
+  const opts: HomeOptions = typeof options === "string" ? { homeDir: options } : (options ?? {});
+  const { home, resolvedBy } = resolveHomeDir(opts);
+  const metaDir = resolve(home, HERDR_BOTS_DIR_NAME);
+  return {
+    packageRoot: PACKAGE_ROOT,
+    root: home,
+    home,
+    resolvedBy,
+    metaDir,
+    gitignoreFile: resolve(metaDir, ".gitignore"),
+    botsDir: resolve(metaDir, "bots"),
+    localBotsDir: resolve(metaDir, "bots.local"),
+    repoDocsDir: resolve(metaDir, "repos"),
+    peersFile: resolve(metaDir, "peers.jsonc"),
+    localPeersFile: resolve(metaDir, "peers.local.jsonc"),
+    routingFile: resolve(metaDir, "routing.jsonc"),
+    routingExampleFile: resolve(metaDir, "routing.example.jsonc"),
+    runtimeDir: resolve(metaDir, "runtime"),
+    runtimeBinDir: resolve(metaDir, "runtime", "bin"),
+    sessionsDir: resolve(metaDir, "runtime", "sessions"),
+    composedDir: resolve(metaDir, "runtime", "composed"),
+    packageRoutingExample: resolve(ASSETS_DIR, "routing.example.jsonc"),
+    botsCliSkillDir: resolve(ASSETS_DIR, "bots-cli"),
+    templatesDir: resolve(ASSETS_DIR, "templates"),
+  };
+}

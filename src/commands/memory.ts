@@ -1,0 +1,64 @@
+import type { Command } from "commander";
+import { readBotMemory, resolveMemoryFile, writeBotMemory } from "../core/docs-store.js";
+import { parseBotRef } from "../core/peers.js";
+import { getBot } from "../core/registry.js";
+import { makeHomeOpts, readContentInput } from "./shared.js";
+
+function resolveRef(rawRef: string | undefined, explicitHome?: string) {
+  const chosen = rawRef ?? process.env.BOTS_CURRENT_BOT;
+  if (!chosen) {
+    throw new Error("Missing <bot-ref> (or set $BOTS_CURRENT_BOT).");
+  }
+  return parseBotRef(chosen, {
+    homeOpts: makeHomeOpts(explicitHome),
+    callerCwd: process.cwd(),
+  });
+}
+
+export function registerMemoryCommand(program: Command): void {
+  const memory = program
+    .command("memory")
+    .description("Manage bot machine-local memory (<bot>/memory.local.md)");
+
+  memory
+    .command("path [bot-ref]")
+    .description("Print the resolved bot local memory file path")
+    .option("--home <dir>", "Explicit workspace directory")
+    .option("--file <relPath>", 'Relative "*.local.*" file inside bot dir', "memory.local.md")
+    .action((botRef: string | undefined, opts) => {
+      const ref = resolveRef(botRef, opts.home);
+      const bot = getBot(ref.botName, ref.targetHome);
+      console.log(resolveMemoryFile(bot, opts.file));
+    });
+
+  memory
+    .command("read [bot-ref]")
+    .description("Read bot local memory")
+    .option("--home <dir>", "Explicit workspace directory")
+    .option("--file <relPath>", 'Relative "*.local.*" file inside bot dir', "memory.local.md")
+    .action((botRef: string | undefined, opts) => {
+      const ref = resolveRef(botRef, opts.home);
+      const result = readBotMemory(ref.botName, { file: opts.file, homeOpts: ref.targetHome });
+      process.stdout.write(result.content);
+      if (!result.content.endsWith("\n")) process.stdout.write("\n");
+    });
+
+  memory
+    .command("write [bot-ref]")
+    .description("Write or append bot local memory")
+    .option("--home <dir>", "Explicit workspace directory")
+    .option("--file <relPath>", 'Relative "*.local.*" file inside bot dir', "memory.local.md")
+    .option("--content <text>", "Content to write (otherwise read from stdin)")
+    .option("--append", "Append instead of overwriting", false)
+    .action((botRef: string | undefined, opts) => {
+      const ref = resolveRef(botRef, opts.home);
+      const content = readContentInput(opts.content);
+      const result = writeBotMemory(ref.botName, {
+        file: opts.file,
+        content,
+        append: Boolean(opts.append),
+        homeOpts: ref.targetHome,
+      });
+      console.log(`${result.append ? "Appended" : "Wrote"} ${result.file}`);
+    });
+}
