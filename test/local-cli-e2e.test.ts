@@ -30,8 +30,7 @@ function sandbox(t: TestContext) {
   const env: NodeJS.ProcessEnv = { ...process.env, HOME: user };
   delete env.HERDR_BOTS_HOME;
   delete env.HERDR_BOTS_BIN_DIR;
-  delete env.BOTS_CURRENT_BOT;
-  delete env.BOTS_CURRENT_REPO;
+  for (const key of Object.keys(env)) if (key.startsWith("BOTS_")) delete env[key];
 
   // Invoke from outside the project to exercise location-based scope detection.
   function install(dir: string, ...args: string[]) {
@@ -141,7 +140,7 @@ test("local coord and its child use the caller's CLI and canonical memory in an 
   }
   assert.equal(readFileSync(repoMemory, "utf8"), "repo memory from coordinator");
   assert.equal(existsSync(join(meta, "repos", encodeRepoPath(worktree))), false);
-  assert.equal(readFileSync(join(meta, "bots/coordinator/memory.local.md"), "utf8"), "coordinator memory");
+  assert.equal(readFileSync(join(meta, "bots/coordinator/AGENTS.local.md"), "utf8"), "coordinator memory");
   assert.equal(readFileSync(tracked, "utf8"), original);
 });
 
@@ -152,25 +151,122 @@ test("direct Node entrypoint provides bots to an agent without install.sh", (t) 
   assert.equal(readFileSync(repoMemory, "utf8"), "repo memory from helper");
 });
 
-test("hc run --bg propagates the project CLI and workspace to an external repo", {
-  skip: hc ? false : "hc is absent from PATH",
-}, (t) => {
-  const { home, bots, target, repoMemory, options } = smokeWorkspace(t);
-  const name = `hb-smoke-${randomUUID().slice(0, 16)}`;
-  let launched = false;
-  try {
-    bots("run", "helper", "--bg", "--cwd", target, "--name", name, "--scope", "smoke-bg");
-    launched = true;
-    const result = JSON.parse(execFileSync("hc", ["wait", name, "--timeout", "20", "--json"], options));
-    assert.equal(result.exit_code, 0, JSON.stringify(result));
-    assert.equal(readFileSync(join(home, "helper.done"), "utf8"), target);
-    assert.equal(readFileSync(repoMemory, "utf8"), "repo memory from helper");
-  } catch (err) {
-    t.diagnostic(spawnSync("hc", ["read", name], options).stdout || "No terminal output");
-    throw err;
-  } finally {
-    spawnSync("hc", ["kill", name], options);
-    const removed = spawnSync("hc", ["rm", name], options);
-    if (launched) assert.equal(removed.status, 0, removed.stderr || removed.stdout);
-  }
-});
+for (const scenario of ["handoff", "blocked", "early exit", "silent success", "dispatch failure"]) {
+  test(`async delivery returns before readiness and handles ${scenario}`, {
+    skip: hc ? false : "hc is absent from PATH",
+  }, (t) => {
+    const { meta, bots, target, options } = smokeWorkspace(t);
+    const name = `hb-async-${randomUUID().slice(0, 12)}`;
+    const ready = join(target, "ready");
+    const result = join(target, "result.md");
+    const blocked = join(target, "blocked.md");
+    const fixture = join(target, "agent.cjs");
+    writeFileSync(fixture, `
+      const fs = require("node:fs");
+      const status = state => process.stdout.write("\\x1b]7501;state=" + state + ":app=fixture\\x07");
+      const watcher = fs.watch(".", check);
+      function check() {
+        if (!fs.existsSync("ready")) return;
+        watcher.close();
+        if (["early exit", "dispatch failure"].includes("${scenario}")) process.exit(1);
+        process.stdin.on("data", data => {
+          if (!data.toString().includes("[TASK]")) return;
+          status("working");
+          if ("${scenario}" === "blocked") {
+            status("blocked");
+            return;
+          }
+          fs.writeFileSync("result.md", data);
+          status("done");
+        });
+        status("idle");
+      }
+      check();
+    `);
+    writeFileSync(join(meta, "adapters/smoke.mjs"), `export default {
+      name: "smoke", binary: process.execPath, capabilities: [],
+      build: () => ({ args: [${JSON.stringify(fixture)}] })
+    }`);
+    const direct = scenario === "silent success" || scenario === "dispatch failure";
+    const args = ["helper", "--cwd", target, "--bg", "--async", "--name", name, "--task", "check delivery",
+      "--scope", "async-smoke"];
+    const ids = [name];
+    try {
+      if (direct) {
+        // 隔离接收回报的终端，避免测试消息打进使用者的会话。
+        const parent = JSON.parse(execFileSync("hc", ["run", "--bg", "--no-notify", "--json", "--",
+          process.execPath, "-e", "process.stdin.resume()"], options)).address;
+        ids.push(parent);
+        options.env.HC_TERMINAL_ID = parent;
+      } else args.push("--watch", result, "--watch", blocked);
+      const preview = JSON.parse(bots("resolve", ...args, "--json"));
+      assert.deepEqual(preview.watcher.files, direct ? [] : [result, blocked]);
+      assert.equal(preview.watcher.notifyOnFailure, direct ? options.env.HC_TERMINAL_ID : undefined);
+      assert.equal(existsSync(join(meta, "runtime", "bin")), false);
+      const launch = JSON.parse(bots("run", ...args));
+      ids.unshift(launch.watcher);
+      assert.equal(launch.delivery, "pending");
+      assert.equal(existsSync(result), false);
+      const get = id => JSON.parse(execFileSync("hc", ["get", id, "--json"], options));
+      assert.equal(get(launch.watcher).labels.target, launch.target);
+      assert.equal(get(launch.watcher).labels.kind, "watcher");
+      assert.equal(get(launch.watcher).notify, !direct);
+      writeFileSync(ready, "go");
+      const completion = JSON.parse(execFileSync("hc", ["wait", launch.watcher, "--timeout", "15", "--json"], options));
+      if (direct) {
+        const failure = scenario === "dispatch failure";
+        assert.equal(completion.exit_code, failure ? 1 : 0, JSON.stringify(completion));
+        const screen = execFileSync("hc", ["read", ids.at(-1)!], options);
+        assert.equal(screen.includes("[DISPATCH]"), failure, screen);
+        if (!failure) assert.equal(get(launch.target).labels.delivery, "sent");
+        return;
+      }
+      if (scenario !== "handoff") {
+        assert.equal(completion.exit_code, 1, JSON.stringify(completion));
+        assert.equal(existsSync(result), false);
+        if (scenario === "blocked") assert.equal(get(launch.target).labels.delivery, "sent");
+        return;
+      }
+      assert.equal(completion.exit_code, 0, JSON.stringify(completion));
+      assert.match(readFileSync(result, "utf8"), /check delivery/);
+      assert.equal(get(launch.target).labels.delivery, "sent");
+      assert.throws(() => bots("resolve", ...args), /already exists/);
+    } catch (error) {
+      for (const id of ids) t.diagnostic(spawnSync("hc", ["read", id], options).stdout || "No terminal output");
+      throw error;
+    } finally {
+      for (const id of ids) {
+        spawnSync("hc", ["kill", id], options);
+        spawnSync("hc", ["rm", id], options);
+      }
+    }
+  });
+}
+
+for (const team of [false, true]) {
+  test(`hc run --bg propagates the project CLI and ${team ? "team role" : "workspace"} to an external repo`, {
+    skip: hc ? false : "hc is absent from PATH",
+  }, (t) => {
+    const { home, bots, target, repoMemory, options } = smokeWorkspace(t);
+    const name = `hb-smoke-${randomUUID().slice(0, 16)}`;
+    let launched = false;
+    try {
+      if (team) bots("team", "init", "smoke", "--bot", "helper");
+      const command = team ? ["team", "run", "smoke"] : ["run", "helper"];
+      bots(...command, "--bg", "--cwd", target, "--name", name, "--scope", "smoke-bg");
+      launched = true;
+      const result = JSON.parse(execFileSync("hc", ["wait", name, "--timeout", "20", "--json"], options));
+      assert.equal(result.exit_code, 0, JSON.stringify(result));
+      assert.equal(readFileSync(join(home, "helper.done"), "utf8"), target);
+      if (team) assert.match(readFileSync(join(home, "team.done"), "utf8"), /^smoke:leader:[0-9a-f-]{36}$/);
+      assert.equal(readFileSync(repoMemory, "utf8"), "repo memory from helper");
+    } catch (err) {
+      t.diagnostic(spawnSync("hc", ["read", name], options).stdout || "No terminal output");
+      throw err;
+    } finally {
+      spawnSync("hc", ["kill", name], options);
+      const removed = spawnSync("hc", ["rm", name], options);
+      if (launched) assert.equal(removed.status, 0, removed.stderr || removed.stdout);
+    }
+  });
+}

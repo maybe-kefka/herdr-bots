@@ -1,5 +1,5 @@
 // src/adapters/agy.ts
-function build({ bot, route, context, mode, repoContext }) {
+function build({ bot, route, context, mode, repoContext, team }) {
   const args = [];
   const notes = [];
   if (route.model) {
@@ -9,6 +9,7 @@ function build({ bot, route, context, mode, repoContext }) {
     args.push("--effort", route.thinking);
   }
   args.push("--add-dir", bot.dir);
+  if (team) args.push("--add-dir", team.dir);
   if (repoContext?.exists) {
     args.push("--add-dir", repoContext.dir);
   }

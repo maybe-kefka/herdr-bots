@@ -18,6 +18,7 @@ import { isInsideBotsHome } from "../core/repo-docs.js";
 import { AdapterRegistry } from "../core/adapter-registry.js";
 
 export interface AdapterBuildOptions {
+  team?: import("../core/teams.js").TeamMember;
   settings?: LocalSettings;
   mode?: BotMode;
   cwd?: string;
@@ -95,7 +96,7 @@ export function composeContext({
     promptFiles.push({ layer: "bot", label: "Bot Persona", path: bot.agentsFile });
   }
   if (settings.context?.bot !== false && bot.memoryFile) {
-    promptFiles.push({ layer: "bot-memory", label: "Bot Local Memory", path: bot.memoryFile });
+    promptFiles.push({ layer: "bot-memory", label: "Bot Local Instructions", path: bot.memoryFile });
   }
   if (settings.context?.repo !== false && repoContext?.agentsFile) {
     promptFiles.push({
@@ -163,7 +164,12 @@ export async function buildCliCommand(
   const settings = options.settings ?? resolveSettings(loadConfig(home), bot, bot.name, cwd);
   const repoContext = options.repoContext ?? null;
   const context = composeContext({ bot, cwd, repoContext, settings, homeOpts: home });
+  if (options.team) {
+    context.promptFiles.push(...options.team.promptFiles);
+    for (const path of options.team.skillPaths) addUnique(context.skillPaths, path);
+  }
   const command = await adapter.build({
+    team: options.team,
     bot: { ...bot, inheritCwdContext: settings.context?.cwd ?? bot.inheritCwdContext },
     route,
     mode: options.mode ?? bot.mode,

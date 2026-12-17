@@ -1,0 +1,163 @@
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import type { BotMode, BotSource, BotsPaths, PromptFileEntry } from "../types.js";
+import { assertCanWriteTracked } from "./docs-store.js";
+import { readJsoncFile } from "./jsonc.js";
+import { loadConfig, roleOverrides, type LoadedConfig, type RoleKey } from "./local-config.js";
+import { parseBotRef } from "./peers.js";
+import { getBot, LOCAL_INSTRUCTIONS } from "./registry.js";
+
+interface Role {
+  bot: string;
+  mode: BotMode;
+  spawn: string[];
+  skills: string[];
+}
+export interface TeamMember extends RoleKey, Role {
+  dir: string;
+  runId: string;
+  promptFiles: PromptFileEntry[];
+  skillPaths: string[];
+}
+
+function checkName(name: unknown, kind: string): asserts name is string {
+  if (typeof name !== "string" || !/^[a-z0-9][a-z0-9_-]*$/.test(name)) {
+    throw new Error(`Invalid ${kind} name: ${String(name)}`);
+  }
+}
+
+function fields(raw: unknown, where: string, allowed?: string[]) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error(`${where}: expected an object`);
+  const extra = allowed && Object.keys(raw).find(k => !allowed.includes(k));
+  if (extra !== undefined) throw new Error(`${where}: unknown property "${extra}"`);
+  return raw as Record<string, unknown>;
+}
+
+function names(value: unknown, field: string): string[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) throw new Error(`${field}: expected an array`);
+  for (const item of value) checkName(item, field);
+  return [...new Set(value)];
+}
+
+function root(paths: BotsPaths, source: BotSource) {
+  return join(paths.metaDir, source === "local" ? "teams.local" : "teams");
+}
+
+export function teamNames(paths: BotsPaths) {
+  const result = new Set<string>();
+  for (const source of ["shared", "local"] as const) {
+    const dir = root(paths, source);
+    if (!existsSync(dir)) continue;
+    for (const item of readdirSync(dir, { withFileTypes: true })) {
+      if (item.isDirectory() && !item.name.startsWith(".") && existsSync(join(dir, item.name, "team.jsonc"))) {
+        result.add(item.name);
+      }
+    }
+  }
+  return [...result].sort();
+}
+
+export function loadTeam(paths: BotsPaths, name: string, config = loadConfig(paths.home)) {
+  checkName(name, "team");
+  const source = existsSync(join(root(paths, "local"), name, "team.jsonc")) ? "local" : "shared";
+  const dir = join(root(paths, source), name);
+  const file = join(dir, "team.jsonc");
+  if (!existsSync(file)) throw new Error(`Unknown team "${name}". Run bots team ls.`);
+  const raw = fields(readJsoncFile(file), file, ["$schema", "description", "leader", "roles"]);
+  const { leader, description = "" } = raw;
+  checkName(leader, "leader");
+  if (typeof description !== "string") throw new Error(`${file}: invalid description`);
+  const definitions = fields(raw.roles, `${file} roles`);
+  if (!Object.hasOwn(definitions, leader)) throw new Error(`${file}: unknown leader "${leader}"`);
+  const roles: Record<string, Role> = Object.create(null);
+  for (const layer of config.layers) {
+    for (const key of Object.keys(layer.teams?.[name]?.roles ?? {})) {
+      if (!Object.hasOwn(definitions, key)) throw new Error(`${layer.file}: unknown role ${name}.${key}`);
+    }
+  }
+  for (const [role, value] of Object.entries(definitions)) {
+    checkName(role, "role");
+    const where = `${file} roles.${role}`;
+    const spec = fields(value, where, ["bot", "mode", "spawn", "skills"]);
+    if (typeof spec.bot !== "string" || !spec.bot.trim()) throw new Error(`${where}: expected a bot reference`);
+    let bot = spec.bot;
+    for (const { entry } of roleOverrides(config, { team: name, role })) bot = entry.bot ?? bot;
+    // 路径型成员引用固定相对团队工作区，避免成员切换工作树后解析到别处。
+    const ref = parseBotRef(bot, { homeOpts: paths.home, callerCwd: paths.home });
+    const member = getBot(ref.botName, ref.targetHome);
+    const mode = spec.mode ?? member.mode;
+    if (mode !== "rw" && mode !== "ro") throw new Error(`${where}: invalid mode`);
+    if (mode === "rw" && member.mode === "ro") throw new Error(`${where}: cannot widen read-only bot ${bot}`);
+    const spawn = names(spec.spawn, where + ".spawn");
+    if (spawn.length && member.spawn === "forbidden") throw new Error(`${where}: spawn forbidden for ${bot}`);
+    for (const child of spawn) {
+      if (!Object.hasOwn(definitions, child)) throw new Error(`${where}: unknown child role ${child}`);
+    }
+    const skills = names(spec.skills, where + ".skills");
+    for (const skill of skills) {
+      const path = join(dir, "skills", skill, "SKILL.md");
+      if (!statSync(path, { throwIfNoEntry: false })?.isFile()) throw new Error(`${where}: missing ${path}`);
+    }
+    roles[role] = { bot, mode, spawn, skills };
+  }
+  const visited = new Set<string>();
+  function visit(key: string) {
+    if (visited.has(key)) return;
+    visited.add(key);
+    roles[key].spawn.forEach(visit);
+  }
+  visit(leader);
+  const orphan = Object.keys(roles).find(role => !visited.has(role));
+  if (orphan) throw new Error(`${file}: role ${orphan} is unreachable from ${leader}`);
+  return { name, dir, source, description, leader, roles };
+}
+
+export function resolveMember(paths: BotsPaths, config: LoadedConfig, teamName?: string, requestedRole?: string): TeamMember {
+  const inherited = !teamName;
+  const name = teamName ?? process.env.BOTS_CURRENT_TEAM;
+  if (!name) throw new Error("--role requires a team session. Preview with bots team resolve <team> --role <role>.");
+  const team = loadTeam(paths, name, config);
+  const role = requestedRole ?? team.leader;
+  const member = team.roles[role];
+  if (!member) throw new Error(`Unknown role ${name}.${role}`);
+  const runId = inherited ? process.env.BOTS_TEAM_RUN_ID : randomUUID();
+  if (!runId || !/^[a-f0-9-]{36}$/.test(runId)) throw new Error("Invalid team run ID");
+  if (inherited) {
+    const parent = process.env.BOTS_CURRENT_ROLE ?? "";
+    const allowed = process.env.BOTS_TEAM_SPAWN?.split(",") ?? [];
+    if (paths.home !== process.env.HERDR_BOTS_HOME || !team.roles[parent]?.spawn.includes(role) || !allowed.includes(role)) {
+      throw new Error(`Team ${name}: ${parent} cannot spawn ${role}`);
+    }
+  }
+  const promptFiles: PromptFileEntry[] = [];
+  for (const layer of ["team", "role"] as const) {
+    const dir = layer === "team" ? team.dir : join(team.dir, "roles", role);
+    const label = layer === "team" ? `Team ${name}` : `Role ${role}`;
+    const shared = join(dir, "AGENTS.md");
+    const local = join(dir, LOCAL_INSTRUCTIONS);
+    if (existsSync(shared)) promptFiles.push({ layer, label, path: shared });
+    if (existsSync(local)) promptFiles.push({ layer: `${layer}-local`, label: `${label} local`, path: local });
+  }
+  const skillPaths = member.skills.map(skill => join(team.dir, "skills", skill));
+  return { ...member, team: name, dir: team.dir, role, runId, promptFiles, skillPaths };
+}
+
+export function initTeam(paths: BotsPaths, name: string, bot: string, local: boolean) {
+  checkName(name, "team");
+  if (!local) assertCanWriteTracked(process.cwd(), paths.home, `creating shared team "${name}"`);
+  const ref = parseBotRef(bot, { homeOpts: paths.home, callerCwd: paths.home });
+  getBot(ref.botName, ref.targetHome);
+  const base = root(paths, local ? "local" : "shared");
+  const dir = join(base, name);
+  mkdirSync(base, { recursive: true });
+  mkdirSync(dir);
+  const config = { $schema: "../../runtime/schemas/team.schema.json", leader: "leader", roles: { leader: { bot, spawn: [], skills: [] } } };
+  writeFileSync(join(dir, "team.jsonc"), JSON.stringify(config, null, 2) + "\n");
+  writeFileSync(join(dir, "AGENTS.md"), `# ${name}\n\nFollow the target project's instructions and the assigned role.\n`);
+  mkdirSync(join(dir, "roles/leader"), { recursive: true });
+  writeFileSync(join(dir, "roles/leader/AGENTS.md"), "# Leader\n\nCoordinate this team's work and verify the result.\n");
+  mkdirSync(join(dir, "skills"));
+  return dir;
+}

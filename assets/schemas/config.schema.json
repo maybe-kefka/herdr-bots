@@ -26,6 +26,49 @@
         "skills": { "$ref": "#/definitions/skills" }
       }
     },
+    "teams": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9_-]*$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "roles"
+        ],
+        "properties": {
+          "roles": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9_-]*$"
+            },
+            "additionalProperties": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "bot": {
+                  "type": "string",
+                  "pattern": "\\S",
+                  "description": "Local replacement bot reference."
+                },
+                "route": {
+                  "$ref": "#/definitions/route"
+                },
+                "context": {
+                  "$ref": "#/definitions/context"
+                },
+                "skills": {
+                  "$ref": "#/definitions/skills"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "bots": {
       "type": "object",
       "description": "Overrides by exact bot reference, including peer:bot. Each scope replaces its workspace default.",
@@ -62,7 +105,7 @@
       "additionalProperties": false,
       "properties": {
         "cwd": { "type": "boolean", "description": "Native project instructions such as AGENTS.md, where supported by the CLI." },
-        "bot": { "type": "boolean", "description": "Bot AGENTS.md and memory.local.md." },
+        "bot": { "type": "boolean", "description": "Bot AGENTS.md and AGENTS.local.md." },
         "repo": { "type": "boolean", "description": "Saved repository instructions under .herdr-bots/repos/." }
       }
     },

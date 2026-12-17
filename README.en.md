@@ -44,7 +44,7 @@ Read the full rationale in [`docs/PARADIGM.md`](docs/PARADIGM.md).
 
 ```text
   cwd  (target repo / worktree)   ──▶  AGENTS.md + .agents/skills/         (domain truth)
-  bot  (.herdr-bots/bots/<name>)  ──▶  AGENTS.md + memory.local.md + skills/
+  bot  (.herdr-bots/bots/<name>)  ──▶  AGENTS.md + AGENTS.local.md + skills/
   repo (.herdr-bots/repos/<id>)   ──▶  AGENTS.md + skills/                 (auto-traced via git common-dir)
                                                 │
                                                 ▼
@@ -80,9 +80,11 @@ bash .agents/skills/herdr-bots/scripts/install.sh
 
 ```text
 <repo>/.herdr-bots/
-├── .gitignore                 # Self-managed: routing.jsonc, bin/, runtime/, bots.local/, *.local.* (+ repos/)
+├── .gitignore                 # Self-managed: routing.jsonc, bin/, runtime/, bots.local/, teams.local/, *.local.* (+ repos/)
 ├── bin/bots                   # [Ignored] Optional project CLI link
-├── bots/<name>/               # [Tracked] bot.jsonc, AGENTS.md, skills/, optional memory.local.md [Ignored]
+├── bots/<name>/               # [Tracked] bot.jsonc, AGENTS.md, skills/, optional AGENTS.local.md [Ignored]
+├── teams/<name>/              # Team definition, instructions, roles, skills and contracts
+├── teams.local/<name>/        # [Ignored] Private teams override shared teams
 ├── bots.local/<name>/         # [Ignored] Machine-local private bots (overrides bots/<name>/)
 ├── adapters/<cli>.mjs         # [Optional] Custom CLI adapters (or ignored <cli>.local.mjs)
 ├── repos/<repo-path>/         # [Optional] Target-repo local memory (AGENTS.md + skills/)
@@ -91,6 +93,8 @@ bash .agents/skills/herdr-bots/scripts/install.sh
 ├── config.local.jsonc         # [Ignored] Routing, defaults and per-bot overrides
 └── runtime/                   # [Ignored] CLI shim, sessions and composed prompts
 ```
+
+Bots run independently. A [team](skills/herdr-bots/references/teams.md) binds bots to roles and starts with its leader. Each role loads its selected team skills. The [iteration team](.herdr-bots/teams/iteration/README.md) delegates a round to one implementer and uses two independent read-only sessions for standards and spec review. Preview with `./.herdr-bots/bin/bots team resolve iteration --cwd <target>`.
 
 **Cross-repo bots**: call another repo's bot directly (`bots run ../coordinator-home:reviewer --cwd .`) or via an alias in `peers(.local).jsonc` (`bots run coord:reviewer --cwd .`). Sessions stay isolated in the caller's `runtime/sessions/`.
 
@@ -112,11 +116,24 @@ bash .agents/skills/herdr-bots/scripts/install.sh
 
 Use `routes` for task types. Both `context` and `skills` accept boolean switches for `cwd`, `bot` and `repo`. Skills also accept lists of directory names. Inspect effective values and sources with `bots resolve <bot-ref> --json`.
 
+Bots, teams and roles use `AGENTS.local.md` for local instructions. A bot with only `memory.local.md` keeps using it until `bots setup --migrate` backs it up and migrates it. The new file takes precedence if both exist.
+
 Existing workspaces with `routing.jsonc` keep working. Run `bots doctor`, then `bots setup --migrate` to back up and combine legacy settings. See [migration details](skills/herdr-bots/references/install-and-setup.md#upgrade-an-existing-workspace).
 
 **Custom CLIs**: drop an ESM adapter into `.herdr-bots/adapters/<cli>.mjs` and reference `"cli": "<cli>"` in `config.local.jsonc`—no rebuild needed. See [`how-to-adapt-new-cli.md`](skills/herdr-bots/references/how-to-adapt-new-cli.md).
 
 ---
+
+## Asynchronous handoff
+
+Keep the user terminal available. Preview with `bots resolve` and launch with identical flags. Use an existing handoff directory and fresh file paths.
+
+```bash
+bots run implementer --bg --async --cwd "$WT" --scope "$ROUND" \
+  --brief "$SCRATCH/handoff.md"
+```
+
+The target and watcher IDs identify a queued task. A background watcher waits for readiness and sends once. Inside hc, delivery-only watchers stay silent on success and report dispatch failures to the creator. Team leaders handle internal acceptance and report verified results or escalated blockers. Reserve `--watch <file>` for direct handoffs without a reply channel. With files it signals the first nonempty file, target blockage, error or exit. On notification check the delivery label and evidence. See [asynchronous handoff](skills/herdr-bots/references/teams.md#asynchronous-handoff).
 
 ## Commands
 
@@ -125,13 +142,14 @@ Run `bots --skill` for the live agent manual, or `bots <cmd> --help` for full op
 | Command | Purpose |
 | --- | --- |
 | `bots setup` | Initialize `.herdr-bots/` (`--with-coordinator`, `--extends`, `--migrate`, `--ignore-repos`) |
+| `bots team ls / show / init / resolve / run` | Manage teams, preview roles and start the leader. Members use `bots resolve --role <role>` and `bots run --role <role>` for dispatch. |
 | `bots coord` | Quick-launch root `coordinator` in current `cwd` (`--bot <ref>`, `--resolve`, `--bg`) |
 | `bots doctor` / `bots adapters` | Verify workspace, `hc`, routing, bots, peers, and CLI adapters |
 | `bots ls` / `bots peers` | List bots (with resolved routes) and peer workspace aliases |
 | `bots init <name>` | Scaffold a bot (`--template coordinator`, `--local`) |
 | `bots resolve` / `bots run <bot-ref>` | Preview or launch a local/peer bot (foreground or `--bg` via `hc`) |
 | `bots repo <ls\|path\|read\|write>` | Manage target-repo local memory (`.herdr-bots/repos/<repo-path>/`) |
-| `bots memory <path\|read\|write>` | Manage bot local memory (`<bot>/memory.local.md`) |
+| `bots memory <path\|read\|write>` | Manage bot local memory (`<bot>/AGENTS.local.md`) |
 | `bots doc <read\|write> <bot-ref>` | Read/edit bot docs (writing shared `bots/` requires its owning repo `cwd`) |
 
 ---

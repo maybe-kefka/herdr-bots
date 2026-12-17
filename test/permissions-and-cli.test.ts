@@ -30,6 +30,34 @@ function runBin(args: string[], cwd: string, envOverrides: Record<string, string
   });
 }
 
+test("AGENTS.local.md and legacy memory share one active path with explicit backed-up migration", t => {
+  const home = makeTempRoot();
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  setupHome({ homeDir: home, withCoordinator: true });
+  const dir = join(home, ".herdr-bots/bots/coordinator");
+  const legacy = join(dir, "memory.local.md");
+  const current = join(dir, "AGENTS.local.md");
+  const path = () => runBin(["memory", "path", "coordinator"], home).stdout.trim();
+  assert.equal(path(), current);
+  writeFileSync(legacy, "legacy");
+  setupHome({ homeDir: home });
+  assert.equal(path(), legacy);
+  assert.equal(runBin(["memory", "write", "coordinator", "--append", "--content", "note"], home).status, 0);
+  const { migratedInstructions } = setupHome({ homeDir: home, migrate: true });
+  assert.equal(path(), current);
+  assert.equal(existsSync(legacy), false);
+  assert.equal(readFileSync(migratedInstructions[0].backup, "utf8"), "legacy\nnote");
+  writeFileSync(legacy, "other");
+  assert.deepEqual(setupHome({ homeDir: home, migrate: true }).migratedInstructions, []);
+  assert.equal(readBotMemory("coordinator", { homeOpts: home }).content, "legacy\nnote");
+  const plan = JSON.parse(runBin(["coord", "--resolve", "--json"], home).stdout);
+  assert.deepEqual(plan.cliCommand.context.promptFiles.filter(p => p.layer === "bot-memory").map(p => p.path), [current]);
+  assert.equal(readFileSync(legacy, "utf8"), "other");
+  assert.throws(() => writeBotMemory("coordinator", {
+    homeOpts: home, file: "notes.local.dir/../AGENTS.md", content: "bad",
+  }), /naming convention/);
+});
+
 test("memory *.local.* naming guard and cwd write boundaries enforce ownership", () => {
   const home = makeTempRoot("hb-perm-");
   const outside = makeTempRoot("hb-outside-");

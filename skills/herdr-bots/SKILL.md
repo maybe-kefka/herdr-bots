@@ -8,12 +8,14 @@ description: Install, initialize, author, and run the `herdr-bots` (`bots`) syst
 `herdr-bots` turns self-contained `.herdr-bots/` directories in any repository into CLI-agnostic bot workspaces managed over `herdr-core` (`hc`), with zero global config. Every launch composes three orthogonal layers:
 
 1. **`cwd`** (target repository — highest source of truth): target repo `AGENTS.md` and `<cwd>/.agents/skills/`.
-2. **`bot`** (role bundle): `.herdr-bots/bots/<name>/` (or `bots.local/<name>/`, or a peer repo via `<peer>:<name>` / `<path>:<name>`) providing `bot.jsonc`, `AGENTS.md`, `skills/`, and optional `memory.local.md`.
+2. **`bot`** (role bundle): `.herdr-bots/bots/<name>/` (or `bots.local/<name>/`, or a peer repo via `<peer>:<name>` / `<path>:<name>`) providing `bot.jsonc`, `AGENTS.md`, `skills/`, and optional `AGENTS.local.md`.
 3. **`repo`** (cross-session target repo memory): `.herdr-bots/repos/<repo-path>/` providing `AGENTS.md` and `skills/`, automatically tracing Git worktrees back to their canonical repository root.
 
 Use the caller's Git-ignored `.herdr-bots/config.local.jsonc` to select instructions and skills independently. Set `"defaults": { "skills": { "cwd": false } }` to skip target skill injection or use a list of skill directory names. See [scope and bot overrides](references/authoring-bots.md#local-context-and-skill-filters). Run `bots setup` to refresh the included offline JSON schemas.
 
 Run **`bots --skill`** for live syntax. In a project shell, substitute `./.herdr-bots/bin/bots` for `bots` below. Inside agents launched by `coord` or `run`, use `bots` directly. They inherit the caller’s CLI on `PATH` and `$HERDR_BOTS_HOME` across repositories, worktrees and `hc run --bg`.
+
+For multi-bot workflows read [Teams and roles](references/teams.md). `bots team init <team>` binds an existing coordinator. Use `bots team show`, `bots team resolve` and `bots team run` to inspect and launch it. Inside a team use `bots resolve --role <role>` and `bots run --role <role>` for authorized child roles.
 
 ## Choose Your Branch
 
@@ -40,10 +42,10 @@ Read [How to adapt a new CLI](references/how-to-adapt-new-cli.md) for the adapte
 2. Run `bots resolve <bot-ref> [--cwd <target-dir>] [--bg --scope <slug> --brief <file>]` before dispatching new bots, peer calls, worktrees, or fallback routes.
 3. Launch interactively in foreground (`bots run <bot-ref> [--cwd <dir>]`) or managed in background via `hc` (`bots run <bot-ref> --bg --cwd <worktree> --scope <slug> --brief <abs-brief-path>`).
 4. On systemic provider errors (`401`/`429`/unavailable model), retry with `--fallback` (or `--fallback <index>`).
-5. **Completion check**: foreground session opens cleanly, or `--bg` terminal reaches `idle` and receives the `[TASK]` envelope.
+5. For a user-facing coordinator use `--bg --async` with `--task` or `--brief` on preview and launch. Record the target and watcher IDs, then yield. Accept a team leader’s verified result or escalation. Reserve `--watch <file>` for direct handoffs without an active reply channel and [verify delivery and results on notification](references/teams.md#asynchronous-handoff). Plain `--bg` waits for initial task delivery.
 
 ### 5. Read or update memories and bot docs (`repo` / `memory` / `doc`)
 Run `bots --skill` for exact flags and enforce the ownership boundary:
 - **Target repo memory** (`bots repo ls|path|read|write`): allowed from any `cwd`; writes to `.herdr-bots/repos/<repo-path>/` with automatic worktree → canonical root resolution.
-- **Bot local memory** (`bots memory path|read|write`): allowed from any `cwd`; writes to `<bot>/memory.local.md` (auto-ignored via `*.local.*`, auto-injected on future runs).
+- **Bot local memory** (`bots memory path|read|write`): allowed from any `cwd`; writes to `<bot>/AGENTS.local.md` (auto-ignored via `*.local.*`, auto-injected on future runs).
 - **Tracked bot definitions** (`bots doc read|write`): writing shared `bots/<name>/` files is permitted only when invoked from inside the repository that owns that bot.

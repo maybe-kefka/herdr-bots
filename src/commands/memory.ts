@@ -18,13 +18,13 @@ function resolveRef(rawRef: string | undefined, explicitHome?: string) {
 export function registerMemoryCommand(program: Command): void {
   const memory = program
     .command("memory")
-    .description("Manage bot machine-local memory (<bot>/memory.local.md)");
+    .description("Manage bot machine-local memory (<bot>/AGENTS.local.md)");
 
   memory
     .command("path [bot-ref]")
     .description("Print the resolved bot local memory file path")
     .option("--home <dir>", "Explicit workspace directory")
-    .option("--file <relPath>", 'Relative "*.local.*" file inside bot dir', "memory.local.md")
+    .option("--file <relPath>", 'Relative "*.local.*" file inside bot dir')
     .action((botRef: string | undefined, opts) => {
       const ref = resolveRef(botRef, opts.home);
       const bot = getBot(ref.botName, ref.targetHome);
@@ -35,7 +35,7 @@ export function registerMemoryCommand(program: Command): void {
     .command("read [bot-ref]")
     .description("Read bot local memory")
     .option("--home <dir>", "Explicit workspace directory")
-    .option("--file <relPath>", 'Relative "*.local.*" file inside bot dir', "memory.local.md")
+    .option("--file <relPath>", 'Relative "*.local.*" file inside bot dir')
     .action((botRef: string | undefined, opts) => {
       const ref = resolveRef(botRef, opts.home);
       const result = readBotMemory(ref.botName, { file: opts.file, homeOpts: ref.targetHome });
@@ -47,7 +47,7 @@ export function registerMemoryCommand(program: Command): void {
     .command("write [bot-ref]")
     .description("Write or append bot local memory")
     .option("--home <dir>", "Explicit workspace directory")
-    .option("--file <relPath>", 'Relative "*.local.*" file inside bot dir', "memory.local.md")
+    .option("--file <relPath>", 'Relative "*.local.*" file inside bot dir')
     .option("--content <text>", "Content to write (otherwise read from stdin)")
     .option("--append", "Append instead of overwriting", false)
     .action((botRef: string | undefined, opts) => {

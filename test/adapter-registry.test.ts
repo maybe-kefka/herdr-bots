@@ -20,7 +20,7 @@ function workspace(t) {
   function run(args: string[], status = 0) {
     const result = spawnSync(process.execPath, [join(PACKAGE_ROOT, "bin", "bots.js"), ...args], {
       cwd: home,
-      env: { ...process.env, HERDR_BOTS_HOME: home, PATH: `${home}${delimiter}${process.env.PATH}` },
+      env: { ...process.env, BOTS_CURRENT_TEAM: undefined, HERDR_BOTS_HOME: home, PATH: `${home}${delimiter}${process.env.PATH}` },
       encoding: "utf8",
     });
     assert.equal(result.status, status, result.stderr || result.stdout);

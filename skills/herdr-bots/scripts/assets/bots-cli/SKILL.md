@@ -10,9 +10,13 @@ Use `bots` directly in agents launched by `bots coord` or `bots run`. The caller
 Reach for `bots` in these situations:
 
 1. **Durable target-repo memory** (access workflows, dual remotes, environment quirks, local helper skills) → `bots repo`.
-2. **Durable role-specific bot memory** (`<bot>/memory.local.md`) → `bots memory`.
+2. **Durable role-specific bot memory** (`<bot>/AGENTS.local.md`) → `bots memory`.
 3. **Dispatching local or peer bots** (when `spawn=allowed`, supports `<bot>` or `<peer>:<bot>`) → `bots resolve` / `bots run`.
 4. **Creating or editing bot definitions inside their owning repository** → `bots doc` / `bots init`.
+
+Inside a team check `BOTS_CURRENT_ROLE`, `BOTS_TEAM_SPAWN` and `bots team show "$BOTS_CURRENT_TEAM"`. Preview and launch only allowed members with `bots resolve --role <role>` and `bots run --role <role>`. Use `BOTS_TEAM_DIR` to locate team contracts. Keep team-specific instructions in the team or role AGENTS.local.md.
+
+Keep the coordinator available. For background tasks preview and launch with `--bg --async`. Record the target and watcher IDs and yield to the user. Successful submission is silent inside hc. Expect a final result, escalation or failure from the direct assignee. Use `--watch <new-file>` only for a direct handoff without a reply channel. Leave internal team milestones to the leader. Keep waiting and long checks in background terminals.
 
 ## Rules
 

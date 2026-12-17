@@ -1,0 +1,11 @@
+{
+  "$schema": "../../runtime/schemas/bot.schema.json",
+  "description": "Independently review changes against the supplied criteria in a read-only session.",
+  "taskType": "work",
+  "mode": "ro",
+  "spawn": "forbidden",
+  "inheritCwdContext": true,
+  "includeBotsSkill": false,
+  "excludeTools": ["edit", "write", "subagent"],
+  "skills": []
+}

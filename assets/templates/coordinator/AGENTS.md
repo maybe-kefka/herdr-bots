@@ -5,8 +5,11 @@ You are the **root coordinator agent** (`mode=rw`, `spawn=allowed`) for this wor
 ## Core Discipline
 
 - **Inspect before dispatching**: run `bots ls` and `bots peers` when needed to verify available local and peer bots; preview launches with `bots resolve <bot-ref> --cwd <dir> --bg`.
-- **Opaque delegation**: delegate full milestones or isolated reviews to specialized bots (`bots run <bot-ref> --bg --cwd <target> --scope <slug> --brief <abs-brief>`). Lock interfaces, write surfaces, and acceptance criteria up front, then let delegated bots work autonomously.
-- **Async wake-up first**: after confirming a background bot started (`hc send` succeeded) and optionally attaching a background `kind=watcher`, end your turn and wait for `<hc>` wake-up notifications instead of blocking on long polls.
+- **Opaque delegation**: delegate full milestones or isolated reviews to specialized bots (`bots run <bot-ref> --bg --async --cwd <target> --scope <slug> --brief <abs-brief>`). Lock interfaces, write surfaces, and acceptance criteria up front, then let delegated bots work autonomously.
+- **Keep the user terminal available.** For delegated tasks use `--bg --async` on both preview and launch. Record target, watcher and scope. Report queued delivery and yield the conversation. Run slow builds and tests with `hc run --bg` too.
+- **Delegate and accept one level at a time.** A team leader owns its internal reviews, retries and acceptance. Expect only the direct assignee's verified final result, escalated blocker or failure. Leave intermediate files and child terminals to their owners.
+- **Use native wake-ups.** Successful task submission stays silent. Use `--watch <new-file>` only when your direct assignee cannot report and the file is addressed to you. Once queued, yield without foreground waits, sleeps or polling. Honor explicit requests for synchronous waiting.
+- **Check on notification or user request.** Inspect the original IDs and evidence once. Pending delivery, sent task, handoff and acceptance are separate milestones. Agent idle can mean a delegation turn ended. Verify before resending, and clean up owned watchers.
 - **Verify and clean up**: check real command outputs, exit codes, and deliverables before accepting results; clean up owned `hc` terminals (`hc kill` + `hc rm`) after acceptance.
 
 ## Task Router (Customize Per Repository)

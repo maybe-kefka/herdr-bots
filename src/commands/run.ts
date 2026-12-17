@@ -2,6 +2,8 @@ import type { Command } from "commander";
 import pc from "picocolors";
 import type { BotMode, LaunchPlan } from "../types.js";
 import { buildLaunchPlan, executeLaunchPlan, formatCommand } from "../core/runner.js";
+import { resolveBotsPaths } from "../core/paths.js";
+import { initTeam, loadTeam, teamNames } from "../core/teams.js";
 import { makeHomeOpts, parseFallbackOption } from "./shared.js";
 
 function addCommonLaunchOptions(cmd: Command, defaultCwdDesc: string): Command {
@@ -11,6 +13,9 @@ function addCommonLaunchOptions(cmd: Command, defaultCwdDesc: string): Command {
     .option("--repo <path>", "Explicit target repository path for repo memory injection")
     .option("--no-repo", "Disable repo memory/skills injection")
     .option("--bg", "Launch managed in background via hc run --bg", false)
+    .option("--async", "Deliver [TASK] via a background watcher (requires --bg and --brief or --task)")
+    .option("--watch <file>", "Notify on the first new handoff file (repeatable, requires --async)",
+      (file: string, files: string[]) => [...files, file], [] as string[])
     .option("--name <name>", "hc terminal name (with --bg)")
     .option("--scope <slug>", "Task scope label (with --bg)")
     .option("--brief <file>", "Brief file path; waits until idle and sends [TASK] (with --bg)")
@@ -25,14 +30,19 @@ function addCommonLaunchOptions(cmd: Command, defaultCwdDesc: string): Command {
     .option("--ephemeral", "Request a temporary session where supported", false);
 }
 
-function buildPlanFromOpts(botRef: string, opts: Record<string, unknown>, fallbackCwd?: string) {
-  return buildLaunchPlan(botRef, {
+function buildPlanFromOpts(botRef: string | undefined, opts: Record<string, unknown>, fallbackCwd?: string, team?: string) {
+  if (!botRef && !team && !opts.role) throw new Error("Expected <bot-ref> or --role <role>.");
+  return buildLaunchPlan(botRef ?? "", {
+    team,
+    role: opts.role as string | undefined,
     homeOpts: makeHomeOpts(opts.home as string | undefined),
     callerCwd: process.cwd(),
     cwd: (opts.cwd as string | undefined) ?? fallbackCwd,
     repo: (opts.repo as string | boolean | undefined) === false ? null : (opts.repo as string | undefined),
     noRepo: opts.repo === false,
     bg: Boolean(opts.bg),
+    asyncDelivery: Boolean(opts.async),
+    watch: opts.watch as string[] | undefined,
     name: opts.name as string | undefined,
     scope: opts.scope as string | undefined,
     brief: opts.brief as string | undefined,
@@ -55,6 +65,10 @@ function printLaunchPlan(plan: LaunchPlan, asJson: boolean): void {
   }
 
   console.log(`${pc.dim("home:")}     ${plan.home}`);
+  if (plan.team) {
+    const { team, role, runId, spawn } = plan.team;
+    console.log(`${pc.dim("team:")}     ${team} / ${role} | run=${runId} | spawn=[${spawn.join(", ")}]`);
+  }
   if (plan.isExternalPeer) {
     console.log(`${pc.dim("peer:")}     ${plan.peerLabel} -> ${plan.botHome}`);
   }
@@ -82,6 +96,9 @@ function printLaunchPlan(plan: LaunchPlan, asJson: boolean): void {
   if (plan.hcCommand) {
     console.log(`${pc.dim("hc:")}       ${formatCommand(plan.hcCommand.cmd, plan.hcCommand.args)}`);
   }
+  if (plan.watcher) {
+    console.log(`${pc.dim("watcher:")}  ${plan.watcher.name} | async delivery | ${plan.watcher.files.join(" or ") || (plan.watcher.notifyOnFailure ? "delivery errors only" : "delivery only")}`);
+  }
   if (plan.taskEnvelope) {
     console.log(`${pc.dim("envelope:")} ${plan.taskEnvelope}`);
   }
@@ -90,10 +107,53 @@ function printLaunchPlan(plan: LaunchPlan, asJson: boolean): void {
   }
 }
 
+function registerTeamCommands(program: Command) {
+  const team = program.command("team").description("Compose bots as a team with role-specific instructions and dispatch rules");
+  team.command("init <team>").description("Create a team with one leader")
+    .option("--home <dir>", "Workspace directory")
+    .option("--bot <bot-ref>", "Existing leader bot", "coordinator")
+    .option("--local", "Create a private team in teams.local/")
+    .action((name, opts) => {
+      const dir = initTeam(resolveBotsPaths(makeHomeOpts(opts.home)), name, opts.bot, !!opts.local);
+      console.log(`Created team ${name} at ${dir}`);
+    });
+  team.command("ls").description("List teams and leaders")
+    .option("--home <dir>", "Workspace directory").option("--json", "Output JSON")
+    .action(opts => {
+      const paths = resolveBotsPaths(makeHomeOpts(opts.home));
+      const teams = teamNames(paths).map(name => loadTeam(paths, name));
+      if (opts.json) console.log(JSON.stringify(teams, null, 2));
+      else if (!teams.length) console.log("No teams found. Create one with bots team init <name>.");
+      else for (const t of teams) console.log(`${t.name} (${t.source}) leader=${t.leader}  ${t.description}`);
+    });
+  team.command("show <team>").description("Show effective role bindings and dispatch rules")
+    .option("--home <dir>", "Workspace directory").option("--json", "Output JSON")
+    .action((name, opts) => {
+      const t = loadTeam(resolveBotsPaths(makeHomeOpts(opts.home)), name);
+      if (opts.json) return console.log(JSON.stringify(t, null, 2));
+      console.log(`${name} (${t.source}) leader=${t.leader}  ${t.dir}`);
+      for (const [role, member] of Object.entries(t.roles)) {
+        console.log(`${role} -> ${member.bot} (${member.mode}) spawn=[${member.spawn.join(", ")}] skills=[${member.skills.join(", ")}]`);
+      }
+    });
+  addCommonLaunchOptions(team.command("resolve <team>").description("Preview the leader or a specific role")
+    .option("--role <role>", "Preview this role").option("--json", "Output JSON"), "Target cwd (default: current directory)")
+    .action(async (name, opts) => {
+      printLaunchPlan(await buildPlanFromOpts(undefined, opts, process.cwd(), name), !!opts.json);
+    });
+  addCommonLaunchOptions(team.command("run <team>").description("Start a new team run at the leader"),
+    "Target cwd (default: current directory)")
+    .action(async (name, opts) => {
+      process.exitCode = executeLaunchPlan(await buildPlanFromOpts(undefined, opts, process.cwd(), name));
+    });
+}
+
 export function registerRunCommands(program: Command): void {
+  registerTeamCommands(program);
   addCommonLaunchOptions(
     program
-      .command("resolve <bot-ref>")
+      .command("resolve [bot-ref]")
+      .option("--role <role>", "Preview an allowed child role in the current team")
       .description("Dry-run: show composed cwd+bot+repo context, route, and exact command")
       .option("--json", "Output JSON", false),
     "Working directory for the launched agent (defaults to bot dir)"
@@ -104,7 +164,8 @@ export function registerRunCommands(program: Command): void {
 
   addCommonLaunchOptions(
     program
-      .command("run <bot-ref>")
+      .command("run [bot-ref]")
+      .option("--role <role>", "Launch an allowed child role in the current team")
       .description("Launch a bot interactively or managed in background via hc (--bg)"),
     "Working directory for the launched agent (defaults to bot dir)"
   ).action(async (botRef: string, opts: Record<string, unknown>) => {

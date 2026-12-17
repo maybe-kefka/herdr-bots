@@ -1,4 +1,4 @@
-import { loadConfig, type LoadedConfig } from "./local-config.js";
+import { loadConfig, type RoleKey, type LoadedConfig } from "./local-config.js";
 import type { HomeInput, LoadedRouting, ResolvedRoute, RouteEntry, RouteOverrides } from "../types.js";
 
 function normalizeProvider(provider: unknown): string | null {
@@ -33,7 +33,7 @@ export function configuredClis(routing: LoadedRouting): Set<string> {
     names.add(entry.cli);
     entry.fallback.forEach(visit);
   }
-  for (const section of ["routes", "bots"] as const) {
+  for (const section of ["routes", "bots", "roles"] as const) {
     for (const [key, value] of Object.entries(routing[section])) {
       visit(normalizeEntry(value, `${section}.${key}`));
     }
@@ -44,8 +44,17 @@ export function configuredClis(routing: LoadedRouting): Set<string> {
 export function loadModelRouting(homeOpts?: HomeInput, config = loadConfig(homeOpts)): LoadedRouting {
   const routes: Record<string, unknown> = Object.create(null);
   const bots: Record<string, unknown> = Object.create(null);
+  const roles: Record<string, unknown> = Object.create(null);
   const sources: Record<string, string> = {};
   for (const layer of config.layers) {
+    for (const [team, section] of Object.entries(layer.teams ?? {})) {
+      for (const [role, entry] of Object.entries(section.roles)) {
+        if (!entry.route) continue;
+        const key = `teams.${team}.roles.${role}`;
+        roles[key] = entry.route;
+        sources[key] = layer.file;
+      }
+    }
     for (const [name, entry] of Object.entries(layer.routes ?? {})) {
       routes[name] = entry;
       sources[`routes.${name}`] = layer.file;
@@ -56,11 +65,12 @@ export function loadModelRouting(homeOpts?: HomeInput, config = loadConfig(homeO
       sources[`bots.${name}`] = layer.file;
     }
   }
-  return { file: config.file, chain: config.layers.map((layer) => layer.file), routes, bots, sources };
+  return { file: config.file, chain: config.layers.map((layer) => layer.file), routes, bots, roles, sources };
 }
 
 export function resolveRoute({
   botName,
+  role,
   botRef,
   config,
   taskType,
@@ -70,6 +80,7 @@ export function resolveRoute({
   fallbackHomeOpts = null,
 }: {
   botName?: string;
+  role?: RoleKey;
   botRef?: string;
   config?: LoadedConfig;
   taskType?: string;
@@ -85,11 +96,16 @@ export function resolveRoute({
 
   if (!hasFullExplicit) {
     let routing = loadModelRouting(homeOpts, config);
-    if (fallbackHomeOpts && !Object.keys(routing.routes).length && !Object.keys(routing.bots).length) {
+    const roleKey = role && `teams.${role.team}.roles.${role.role}`;
+    const roleRoute = roleKey && routing.roles[roleKey];
+    if (!roleRoute && fallbackHomeOpts && !Object.keys(routing.routes).length && !Object.keys(routing.bots).length) {
       routing = loadModelRouting(fallbackHomeOpts);
     }
     const key = botRef && routing.bots[botRef] ? botRef : botName;
-    if (key && routing.bots[key]) {
+    if (roleKey && roleRoute) {
+      matchedBy = roleKey;
+      base = normalizeEntry(roleRoute, matchedBy);
+    } else if (key && routing.bots[key]) {
       matchedBy = `bots.${key}`;
       base = normalizeEntry(routing.bots[key], matchedBy);
     } else if (taskType && routing.routes[taskType]) {

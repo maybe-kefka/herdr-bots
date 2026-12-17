@@ -44,7 +44,7 @@ Skill 与 `AGENTS.md` 跟着项目走是正确的默认实践，但把所有技�
 
 ```text
   cwd  (目标仓 / worktree)        ──▶  AGENTS.md + .agents/skills/         (领域最高事实源)
-  bot  (.herdr-bots/bots/<name>)  ──▶  AGENTS.md + memory.local.md + skills/
+  bot  (.herdr-bots/bots/<name>)  ──▶  AGENTS.md + AGENTS.local.md + skills/
   repo (.herdr-bots/repos/<id>)   ──▶  AGENTS.md + skills/                 (自动穿透 worktree 命中主仓)
                                                 │
                                                 ▼
@@ -80,9 +80,11 @@ bash .agents/skills/herdr-bots/scripts/install.sh
 
 ```text
 <repo>/.herdr-bots/
-├── .gitignore                 # 自管理忽略规则：routing.jsonc, bin/, runtime/, bots.local/, *.local.* (+ repos/)
+├── .gitignore                 # 自管理忽略规则：routing.jsonc, bin/, runtime/, bots.local/, teams.local/, *.local.* (+ repos/)
 ├── bin/bots                   # [忽略] 可选的项目 CLI 链接
-├── bots/<name>/               # [受控] bot.jsonc、AGENTS.md、skills/，可选 memory.local.md [忽略]
+├── bots/<name>/               # [受控] bot.jsonc、AGENTS.md、skills/，可选 AGENTS.local.md [忽略]
+├── teams/<name>/              # 团队定义、公共指令、角色、技能与契约
+├── teams.local/<name>/        # [忽略] 同名本机团队优先
 ├── bots.local/<name>/         # [忽略] 本机私有 Bot（同名覆盖 bots/<name>/）
 ├── adapters/<cli>.mjs         # [可选] 自定义 CLI 适配器（或忽略的 <cli>.local.mjs）
 ├── repos/<repo-path>/         # [可选] 外部目标仓跨会话记忆（AGENTS.md + skills/）
@@ -91,6 +93,8 @@ bash .agents/skills/herdr-bots/scripts/install.sh
 ├── config.local.jsonc         # [忽略] 路由、运行默认值和单个 Bot 的覆盖
 └── runtime/                   # [忽略] CLI 启动脚本、会话历史与合成指令缓存
 ```
+
+Bot 可以独立运行，Team 将它们绑定到角色。每次启动从 leader 开始，各角色只加载所选团队技能。参见[团队配置指南](skills/herdr-bots/references/teams.md)。本仓的[迭代团队](.herdr-bots/teams/iteration/README.md)展示主控如何将一轮工作交给一个实现者，再由两个独立只读会话核对规范和需求。可用 `./.herdr-bots/bin/bots team resolve iteration --cwd <目标仓>` 预览。
 
 **跨仓调用 Bot**：直接按路径调用（`bots run ../coordinator-home:reviewer --cwd .`）或在 `peers(.local).jsonc` 定义别名（`bots run coord:reviewer --cwd .`），会话自动隔离在调用方的 `runtime/sessions/`。
 
@@ -112,11 +116,24 @@ bash .agents/skills/herdr-bots/scripts/install.sh
 
 用 `routes` 按任务类型配置模型。`context` 和 `skills` 按 `cwd`、`bot`、`repo` 分别设置开关，技能还支持目录名列表。用 `bots resolve <bot-ref> --json` 查看生效值和来源。
 
+Bot、Team 和角色的本机补充指令使用 `AGENTS.local.md`。Bot 仍兼容 `memory.local.md`，两者并存时优先新版。`bots setup --migrate` 备份并迁移仅有旧文件的 Bot。
+
 已有 `routing.jsonc` 的工作区可继续使用。先运行 `bots doctor`，再用 `bots setup --migrate` 备份并合并旧配置。详见[继承与迁移说明](skills/herdr-bots/references/install-and-setup.md#upgrade-an-existing-workspace)。
 
 **适配新 CLI**：在 `.herdr-bots/adapters/<cli>.mjs` 放入 ESM 适配器并在 `config.local.jsonc` 指定 `"cli": "<cli>"`，无需重新打包。接口规范与前提条件见 [`how-to-adapt-new-cli.md`](skills/herdr-bots/references/how-to-adapt-new-cli.md)。
 
 ---
+
+## 协调器异步交接
+
+前台保持可对话。使用 `bots resolve` 预览，确认参数后派发。以下示例中的交接目录须已存在，监听文件须是本轮新文件。
+
+```bash
+bots run implementer --bg --async --cwd "$WT" --scope "$ROUND" \
+  --brief "$SCRATCH/handoff.md"
+```
+
+返回的 target 和 watcher ID 表示已排队。后台 watcher 等待 Agent 就绪并投递一次。在 hc 内省略 `--watch` 时，投递成功静默，投递异常回报创建者。团队由 leader 验收内部交付，向委托方汇报最终结果或需要上级决定的阻塞。仅当直接受托方缺少回报渠道时才用 `--watch <文件>` 监听本级交付。此时首个非空文件出现、目标阻塞、报错或退出会触发通知。收到通知再核对目标的 delivery 标签和交付证据。详见[异步交接](skills/herdr-bots/references/teams.md#asynchronous-handoff)。
 
 ## 常用命令
 
@@ -125,13 +142,14 @@ bash .agents/skills/herdr-bots/scripts/install.sh
 | 命令 | 说明 |
 | --- | --- |
 | `bots setup` | 初始化 `.herdr-bots/`（`--with-coordinator`、`--extends`、`--migrate`、`--ignore-repos`） |
+| `bots team ls / show / init / resolve / run` | 管理团队、预览角色、启动 leader。成员通过 `bots resolve --role <角色>` 和 `bots run --role <角色>` 派发 |
 | `bots coord` | 快捷在当前目录启动 root `coordinator`（`--bot <ref>`、`--resolve`、`--bg`） |
 | `bots doctor` / `bots adapters` | 检查工作区、`hc`、路由、Bot、Peer 与全部 CLI 适配器 |
 | `bots ls` / `bots peers` | 查看 Bot 清单（含解析后路由）与跨仓别名 |
 | `bots init <name>` | 创建 Bot 骨架（`--template coordinator`、`--local`） |
 | `bots resolve` / `bots run <bot-ref>` | 预览或启动本地/跨仓 Bot（前景交互或 `--bg` 经 `hc` 托管） |
 | `bots repo <ls\|path\|read\|write>` | 读写目标仓跨会话记忆（`.herdr-bots/repos/<repo-path>/`） |
-| `bots memory <path\|read\|write>` | 读写 Bot 本机长期记忆（`<bot>/memory.local.md`） |
+| `bots memory <path\|read\|write>` | 读写 Bot 本机长期记忆（`<bot>/AGENTS.local.md`） |
 | `bots doc <read\|write> <bot-ref>` | 读写 Bot 定义文档（修改受控 `bots/` 需在其所属仓库内执行） |
 
 ---

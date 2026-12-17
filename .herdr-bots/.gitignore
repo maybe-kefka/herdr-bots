@@ -4,3 +4,4 @@ runtime/
 bots.local/
 *.local.*
 repos/
+teams.local/

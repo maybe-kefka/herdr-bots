@@ -23,6 +23,10 @@ assert.equal(spawnSync("node", ["--version"]).error?.code, "ENOENT");
 assert.equal(run("bots", "--version"), version);
 assert.ok(JSON.parse(run("bots", "ls", "--json")).some((row) => row.name === bot));
 
+if (process.env.BOTS_CURRENT_TEAM) {
+  const { BOTS_CURRENT_TEAM, BOTS_CURRENT_ROLE, BOTS_TEAM_RUN_ID } = process.env;
+  writeFileSync(join(home, "team.done"), [BOTS_CURRENT_TEAM, BOTS_CURRENT_ROLE, BOTS_TEAM_RUN_ID].join(":"));
+}
 if (bot === "coordinator") {
   run("bots", "memory", "write", bot, "--content", "coordinator memory");
   const denied = spawnSync("bots", ["doc", "write", bot, "--content", "blocked"], { encoding: "utf8" });

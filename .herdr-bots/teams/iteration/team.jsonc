@@ -1,0 +1,29 @@
+{
+  "$schema": "../../runtime/schemas/team.schema.json",
+  "description": "One iteration with a single writer and independent standards and specification reviews.",
+  "leader": "leader",
+  "roles": {
+    "leader": {
+      "bot": "coordinator",
+      "spawn": ["developer"],
+      "skills": ["iteration-coordination"]
+    },
+    "developer": {
+      "bot": "implementer",
+      "spawn": ["standards-reviewer", "spec-reviewer"],
+      "skills": ["iteration-implementation"]
+    },
+    "standards-reviewer": {
+      "bot": "reviewer",
+      "mode": "ro",
+      "spawn": [],
+      "skills": ["iteration-review"]
+    },
+    "spec-reviewer": {
+      "bot": "reviewer",
+      "mode": "ro",
+      "spawn": [],
+      "skills": ["iteration-review"]
+    }
+  }
+}

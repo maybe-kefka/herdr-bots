@@ -24,11 +24,19 @@ export interface EffectiveSettings {
 interface BotOverride extends LocalSettings {
   route?: Record<string, unknown>;
 }
+interface RoleOverride extends BotOverride {
+  bot?: string;
+}
+export interface RoleKey {
+  team: string;
+  role: string;
+}
 interface ConfigDocument {
   extends?: string | string[];
   routes?: Record<string, Record<string, unknown>>;
   defaults?: LocalSettings;
   bots?: Record<string, BotOverride>;
+  teams?: Record<string, { roles: Record<string, RoleOverride> }>;
 }
 interface Layer extends ConfigDocument {
   file: string;
@@ -80,7 +88,7 @@ function parseConfig(file: string) {
     return entry;
   }
 
-  const { $schema, extends: parents, routes, bots, defaults, ...flat } = object(readJsoncFile(file), "root");
+  const { $schema, extends: parents, routes, bots, teams, defaults, ...flat } = object(readJsoncFile(file), "root");
   if ($schema !== undefined && typeof $schema !== "string") invalid("$schema", "expected a string");
   const doc: ConfigDocument = {};
   if (parents !== undefined) {
@@ -108,6 +116,27 @@ function parseConfig(file: string) {
       const override: BotOverride = settings(rest, `${field}.`);
       if (binding !== undefined) override.route = route(binding, `${field}.route`);
       return [key, override];
+    }));
+  }
+  if (teams !== undefined) {
+    const name = /^[a-z0-9][a-z0-9_-]*$/;
+    doc.teams = Object.fromEntries(Object.entries(object(teams, "teams")).map(([team, value]) => {
+      const prefix = `teams.${team}`;
+      const section = object(value, prefix);
+      if (!name.test(team) || Object.keys(section).some(k => k !== "roles")) invalid(prefix, "expected a team name and roles");
+      const roles = Object.entries(object(section.roles, prefix + ".roles")).map(([key, raw]) => {
+        const field = `${prefix}.roles.${key}`;
+        if (!name.test(key)) invalid(field, "invalid role name");
+        const { bot, route: binding, ...rest } = object(raw, field);
+        const override: RoleOverride = settings(rest, field + ".");
+        if (bot !== undefined) {
+          if (typeof bot !== "string" || !bot.trim()) invalid(field, "expected a bot reference");
+          override.bot = bot;
+        }
+        if (binding !== undefined) override.route = route(binding, field + ".route");
+        return [key, override];
+      });
+      return [team, { roles: Object.fromEntries(roles) }];
     }));
   }
   return { doc, legacyDefaults };
@@ -139,27 +168,35 @@ export function loadConfig(homeOpts?: HomeInput): LoadedConfig {
   return { file, layers, legacy, legacyDefaults: !!local?.legacyDefaults };
 }
 
-export function resolveSettings(config: LoadedConfig, bot: BotDefinition, ref: string, cwd: string): EffectiveSettings {
+export function roleOverrides(config: LoadedConfig, { team, role }: RoleKey) {
+  return config.layers.flatMap(layer => {
+    const entry = layer.teams?.[team]?.roles?.[role];
+    return entry ? [{ entry, file: layer.file, key: `teams.${team}.roles.${role}` }] : [];
+  });
+}
+
+export function resolveSettings(config: LoadedConfig, bot: BotDefinition, ref: string, cwd: string, role?: RoleKey): EffectiveSettings {
   const context = { cwd: bot.inheritCwdContext, bot: true, repo: true };
   const skills: Record<Scope, SkillSelection> = {
     cwd: bot.inheritCwdContext && !isInsideBotsHome(cwd, bot.home), bot: true, repo: true,
   };
   const sources: EffectiveSettings["sources"] = {};
-  // 先合并所有默认值，再应用精确 Bot 引用的覆盖。数组按来源整体替换。
-  for (const perBot of [false, true]) {
-    for (const layer of config.layers) {
-      const entry = perBot ? layer.bots?.[ref] : layer.defaults;
-      if (!entry) continue;
-      for (const scope of scopes) {
-        for (const key of ["context", "skills"] as const) {
-          if (entry[key]?.[scope] === undefined) continue;
-          const field = `${key}.${scope}`;
-          sources[field] = { file: layer.file, key: `${perBot ? `bots.${ref}` : "defaults"}.${field}` };
-        }
+  const overrides = [
+    ...config.layers.map(layer => ({ entry: layer.defaults, file: layer.file, key: "defaults" })),
+    ...config.layers.map(layer => ({ entry: layer.bots?.[ref], file: layer.file, key: `bots.${ref}` })),
+    ...(role ? roleOverrides(config, role) : []),
+  ];
+  for (const { entry, file, key: prefix } of overrides) {
+    if (!entry) continue;
+    for (const scope of scopes) {
+      for (const key of ["context", "skills"] as const) {
+        if (entry[key]?.[scope] === undefined) continue;
+        const field = `${key}.${scope}`;
+        sources[field] = { file, key: `${prefix}.${field}` };
       }
-      Object.assign(context, entry.context);
-      Object.assign(skills, entry.skills);
     }
+    Object.assign(context, entry.context);
+    Object.assign(skills, entry.skills);
   }
   return { chain: config.layers.map((layer) => layer.file), context, skills, sources };
 }
@@ -181,6 +218,7 @@ export function migrateConfig(paths: BotsPaths): string | null {
     extends: legacy?.extends ?? local?.extends,
     routes: legacy ? legacy.routes ?? {} : local?.routes,
     defaults: local?.defaults,
+    teams: local?.teams,
     bots,
   };
   const data = JSON.stringify({ $schema: "./runtime/schemas/config.schema.json", ...output }, null, 2);

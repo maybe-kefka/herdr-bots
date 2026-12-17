@@ -1,4 +1,5 @@
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { constants, copyFileSync, existsSync, lstatSync, readdirSync, statSync, unlinkSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import type { BotDefinition, BotMode, BotSource, BotsPaths, HomeInput, SpawnPolicy } from "../types.js";
 import { readJsoncFile } from "./jsonc.js";
@@ -28,6 +29,29 @@ function resolveSkillPath(botDir: string, entry: string): string {
   return isAbsolute(entry) ? entry : resolve(botDir, entry);
 }
 
+export const LOCAL_INSTRUCTIONS = "AGENTS.local.md";
+const LEGACY_MEMORY = "memory.local.md";
+
+export function migrateBotInstructions(paths: BotsPaths) {
+  const migrated: { from: string; to: string; backup: string }[] = [];
+  for (const root of [paths.botsDir, paths.localBotsDir]) {
+    if (!isDir(root)) continue;
+    for (const entry of readdirSync(root, { withFileTypes: true })) {
+      if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
+      const dir = join(root, entry.name);
+      const from = join(dir, LEGACY_MEMORY);
+      const to = join(dir, LOCAL_INSTRUCTIONS);
+      if (!lstatSync(from, { throwIfNoEntry: false })?.isFile() || existsSync(to)) continue;
+      const backup = join(paths.runtimeDir, `instructions-${entry.name}-${randomUUID()}.local.md`);
+      copyFileSync(from, backup, constants.COPYFILE_EXCL);
+      copyFileSync(from, to, constants.COPYFILE_EXCL);
+      unlinkSync(from);
+      migrated.push({ from, to, backup });
+    }
+  }
+  return migrated;
+}
+
 export function loadBotFromDir(
   botDir: string,
   name: string,
@@ -37,7 +61,9 @@ export function loadBotFromDir(
   const configFile = join(botDir, "bot.jsonc");
   const agentsFile = join(botDir, "AGENTS.md");
   const localSkillsDir = join(botDir, "skills");
-  const memoryFile = join(botDir, "memory.local.md");
+  const local = join(botDir, LOCAL_INSTRUCTIONS);
+  const legacy = join(botDir, LEGACY_MEMORY);
+  const memoryFile = !existsSync(local) && isFile(legacy) ? legacy : local;
 
   const hasConfig = isFile(configFile);
   const hasAgents = isFile(agentsFile);

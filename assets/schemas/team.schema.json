@@ -1,0 +1,69 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "herdr-bots team",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "leader",
+    "roles"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "description": {
+      "type": "string"
+    },
+    "leader": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_-]*$",
+      "description": "Entry role for each new run."
+    },
+    "roles": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9_-]*$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "bot"
+        ],
+        "properties": {
+          "bot": {
+            "type": "string",
+            "pattern": "\\S",
+            "description": "Local bot, peer:bot, or workspace path:bot."
+          },
+          "mode": {
+            "enum": [
+              "ro",
+              "rw"
+            ],
+            "description": "May narrow the bot's mode."
+          },
+          "spawn": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9_-]*$"
+            },
+            "uniqueItems": true,
+            "description": "Allowed child role names. Defaults to none."
+          },
+          "skills": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9_-]*$"
+            },
+            "uniqueItems": true,
+            "description": "Team skills selected by directory name for this role."
+          }
+        }
+      }
+    }
+  }
+}

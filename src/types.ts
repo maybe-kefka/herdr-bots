@@ -71,6 +71,7 @@ export interface LoadedRouting {
   sources: Record<string, string>;
   routes: Record<string, unknown>;
   bots: Record<string, unknown>;
+  roles: Record<string, unknown>;
 }
 
 export interface ResolvedRoute extends RouteEntry {
@@ -104,7 +105,7 @@ export interface RepoContext {
 }
 
 export interface PromptFileEntry {
-  layer: "bot" | "bot-memory" | "repo";
+  layer: "bot" | "bot-memory" | "repo" | "team" | "team-local" | "role" | "role-local";
   label: string;
   path: string;
 }
@@ -121,6 +122,7 @@ export interface ComposedPromptPlan {
 }
 
 export interface AdapterBuildInput {
+  team?: import("./core/teams.js").TeamMember;
   bot: BotDefinition;
   route: ResolvedRoute;
   mode: BotMode;
@@ -160,6 +162,7 @@ export interface BuiltCliCommand {
 }
 
 export interface LaunchPlan {
+  team?: import("./core/teams.js").TeamMember;
   config: import("./core/local-config.js").EffectiveSettings;
   home: string;
   botHome: string;
@@ -176,6 +179,7 @@ export interface LaunchPlan {
   cliCommand: BuiltCliCommand;
   hcCommand: { cmd: string; args: string[] } | null;
   taskEnvelope: string | null;
+  watcher?: { name: string; files: string[]; labels: string[]; notifyOnFailure?: string };
 }
 
 export interface DoctorCheck {

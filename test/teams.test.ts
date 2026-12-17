@@ -1,0 +1,124 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { PACKAGE_ROOT } from "../dist/core/paths.js";
+import { initBot, setupHome } from "../dist/core/runner.js";
+
+function workspace(t) {
+  const root = mkdtempSync(join(tmpdir(), "hb-team-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const home = join(root, "caller");
+  const target = join(root, "target");
+  mkdirSync(target);
+  const { metaDir: meta, localConfigFile: config } = setupHome({ homeDir: home, withCoordinator: true });
+  const team = join(meta, "teams/example");
+  const bin = join(PACKAGE_ROOT, "skills/herdr-bots/scripts/bots.mjs");
+  const env = { ...process.env, HERDR_BOTS_HOME: home };
+  for (const k of Object.keys(env)) if (k.startsWith("BOTS_")) delete env[k];
+  function run(args: string[], error?: RegExp, cwd = home) {
+    const res = spawnSync(process.execPath, [bin, ...args], { cwd, env, encoding: "utf8" });
+    if (error) {
+      assert.equal(res.status, 1, res.stdout);
+      assert.match(res.stderr, error);
+    } else assert.equal(res.status, 0, res.stderr);
+    return res.stdout;
+  }
+  const json = (...args: string[]) => JSON.parse(run([...args, "--json"]));
+  const save = (roles: object) => writeFileSync(join(team, "team.jsonc"), JSON.stringify({ leader: "lead", roles }));
+  run(["team", "init", "example"]);
+  return { root, home, target, meta, config, team, run, json, save };
+}
+
+test("team discovery, schema, private precedence, workspace ownership and invalid roles", t => {
+  const { meta, team, run, json, save, target, home } = workspace(t);
+  assert.ok(existsSync(join(team, JSON.parse(readFileSync(join(team, "team.jsonc"), "utf8")).$schema)));
+  assert.match(readFileSync(join(meta, ".gitignore"), "utf8"), /teams\.local\//);
+  run(["team", "init", "external"], /Permission denied/, target);
+  run(["team", "init", "../bad"], /Invalid team/);
+  initBot("reader", { homeOpts: home, callerCwd: home, mode: "ro", spawn: "forbidden" });
+  for (const [role, error] of [
+    [{ bot: "reader", mode: "rw" }, /cannot widen/],
+    [{ bot: "reader", spawn: ["lead"] }, /spawn forbidden/],
+    [{ bot: "coordinator", spawn: ["absent"] }, /unknown child/],
+    [{ bot: "coordinator", skills: ["../other"] }, /Invalid/],
+    [{ bot: "coordinator", skills: ["absent"] }, /missing/],
+    [{ bot: "absent" }, /Unknown bot/],
+  ] as const) {
+    save({ lead: role });
+    run(["team", "show", "example"], error);
+  }
+  const report = JSON.parse(run(["doctor", "--json"], /(?:)/));
+  assert.equal(report.checks.find(c => c.name === "team:example").ok, false);
+  run(["team", "init", "example", "--local", "--bot", "reader"]);
+  assert.equal(json("team", "ls")[0].source, "local");
+  assert.equal(json("team", "show", "example").roles.leader.bot, "reader");
+  run(["team", "resolve", "example", "--mode", "rw"], /Cannot widen/);
+  run(["resolve", "--role", "leader"], /requires a team session/);
+  run(["resolve", "reader", "--role", "leader"], /either/);
+});
+
+test("role overrides compose with peer bot settings, inherited routing and local instructions", t => {
+  const { root, meta, team, config, json, target } = workspace(t);
+  const peer = join(root, "peer");
+  setupHome({ homeDir: peer });
+  initBot("helper", { homeOpts: peer, callerCwd: peer });
+  writeFileSync(join(meta, "peers.jsonc"), JSON.stringify({ other: peer }));
+  writeFileSync(join(team, "AGENTS.local.md"), "Team-local");
+  writeFileSync(join(team, "roles/leader/AGENTS.local.md"), "Role-local");
+  writeFileSync(join(meta, "base.jsonc"), JSON.stringify({
+    bots: { "other:helper": { route: { cli: "pi", model: "bot" }, skills: { cwd: true, repo: false } } },
+    teams: { example: { roles: { leader: {
+      bot: "other:helper", route: { cli: "pi", model: "lead", fallback: [{ cli: "pi", model: "fallback" }] },
+      context: { repo: false },
+    } } } },
+  }));
+  writeFileSync(config, JSON.stringify({ extends: "./base.jsonc", teams: { example: { roles: { leader: { skills: { cwd: false } } } } } }));
+  const plan = json("team", "resolve", "example", "--cwd", target, "--fallback");
+  assert.equal(plan.route.model, "fallback");
+  assert.equal(plan.route.routingFile, join(meta, "base.jsonc"));
+  assert.equal(plan.config.sources["skills.cwd"].key, "teams.example.roles.leader.skills.cwd");
+  assert.deepEqual(plan.config.skills, { bot: true, cwd: false, repo: false });
+  assert.equal(plan.config.context.repo, false);
+  assert.equal(plan.botHome, peer);
+  assert.equal(plan.childEnvVars.BOTS_CURRENT_BOT, "other:helper");
+  assert.deepEqual(plan.cliCommand.context.promptFiles.map(p => p.layer), ["bot", "team", "team-local", "role", "role-local"]);
+  assert.ok(plan.cliCommand.sessionsDir.startsWith(join(meta, "runtime/sessions/teams/example")));
+  assert.equal(existsSync(plan.cliCommand.sessionsDir), false);
+  assert.equal(json("resolve", "other:helper").route.model, "bot");
+});
+
+test("real child processes inherit team roles and cannot dispatch siblings, raw bots or another team", t => {
+  const { meta, config, target, save, run } = workspace(t);
+  save({ lead: { bot: "coordinator", spawn: ["audit"] }, audit: { bot: "coordinator", mode: "ro" } });
+  writeFileSync(config, JSON.stringify({ routes: { architecture: { cli: "fixture" } } }));
+  mkdirSync(join(meta, "adapters"));
+  const agent = join(meta, "fixture.cjs");
+  writeFileSync(join(meta, "adapters/fixture.mjs"), `export default {
+    name: 'fixture', binary: process.execPath, capabilities: [],
+    build: ({team, mode, bot}) => ({args:[${JSON.stringify(agent)}, team?.role ?? 'none', mode, bot.spawn]})
+  }`);
+  writeFileSync(agent, `
+    const assert = require('node:assert/strict');
+    const {spawnSync} = require('node:child_process');
+    const [role, mode, spawn] = process.argv.slice(2);
+    assert.equal(role, process.env.BOTS_CURRENT_ROLE);
+    assert.equal(process.cwd(), ${JSON.stringify(target)});
+    const run = (...args) => spawnSync('bots', args, { encoding:'utf8' });
+    if (role === 'lead') {
+      const res = run('run', '--role', 'audit');
+      assert.equal(res.status, 0, res.stderr);
+      assert.equal(res.stdout.trim(), process.env.BOTS_TEAM_RUN_ID);
+    } else {
+      assert.deepEqual([role, mode, spawn], ['audit','ro','forbidden']);
+      assert.match(run('run', '--role', 'lead').stderr, /cannot spawn/);
+      assert.match(run('run', 'coordinator').stderr, /only dispatch/);
+      assert.match(run('team', 'run', 'example').stderr, /only dispatch/);
+    }
+    console.log(process.env.BOTS_TEAM_RUN_ID);
+  `);
+  const launch = () => run(["team", "run", "example", "--cwd", target]).trim();
+  assert.notEqual(launch(), launch());
+});

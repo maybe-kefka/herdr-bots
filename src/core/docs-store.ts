@@ -20,8 +20,9 @@ export function assertCanWriteTracked(
   }
 }
 
-export function resolveMemoryFile(bot: BotDefinition, file = "memory.local.md"): string {
-  if (!file.includes(".local.")) {
+export function resolveMemoryFile(bot: BotDefinition, file?: string): string {
+  if (file === undefined) return bot.memoryPath;
+  if (!basename(file).includes(".local.")) {
     throw new Error(
       `Bot memory files must follow the "*.local.*" naming convention (got "${file}") so they stay ignored by .herdr-bots/.gitignore.`
     );
@@ -31,7 +32,7 @@ export function resolveMemoryFile(bot: BotDefinition, file = "memory.local.md"):
 
 export function readBotMemory(
   botName: string,
-  { file = "memory.local.md", homeOpts }: { file?: string; homeOpts?: HomeInput } = {}
+  { file, homeOpts }: { file?: string; homeOpts?: HomeInput } = {}
 ) {
   const bot = getBot(botName, homeOpts);
   const targetFile = resolveMemoryFile(bot, file);
@@ -49,7 +50,7 @@ export function readBotMemory(
 export function writeBotMemory(
   botName: string,
   {
-    file = "memory.local.md",
+    file,
     content,
     append = false,
     homeOpts,

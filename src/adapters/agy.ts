@@ -1,6 +1,6 @@
 import type { AdapterBuildInput, AdapterCommand, AgentAdapter } from "../types.js";
 
-function build({ bot, route, context, mode, repoContext }: AdapterBuildInput): AdapterCommand {
+function build({ bot, route, context, mode, repoContext, team }: AdapterBuildInput): AdapterCommand {
   const args: string[] = [];
   const notes: string[] = [];
 
@@ -12,6 +12,7 @@ function build({ bot, route, context, mode, repoContext }: AdapterBuildInput): A
   }
 
   args.push("--add-dir", bot.dir);
+  if (team) args.push("--add-dir", team.dir);
   if (repoContext?.exists) {
     args.push("--add-dir", repoContext.dir);
   }

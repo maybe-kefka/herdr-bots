@@ -54,6 +54,14 @@ In the **vibe coding** era, agents increasingly write and refactor the code itse
 
 In `herdr-bots`, a **Bot** is not a role-playing character—it is a **modular, isolated harness unit**.
 
+## Teams and roles
+
+A bot is independently usable. A team binds bots to roles and owns orchestration, contracts and verification scripts. A run starts at its leader and shares a run ID across child roles. The CLI verifies declared permissions and composes only the selected role instructions and team skills. Agents advance the workflow. Team membership adds common and role-specific context to the base layers. Each instruction directory can have a private AGENTS.local.md.
+
+### Responsive coordination
+
+Each coordinator delegates to and accepts work from its direct assignees. Team leaders own internal milestones, reviews, retries and cleanup. They report a verified result or escalate a blocker that needs the caller. A user-facing coordinator yields after dispatch and resumes on a direct report or an exceptional condition. File notifications are reserved for agreed deliverables from direct assignees without a reply channel.
+
 ## 4. Five Design Principles
 
 1. **Isolate the Whole Harness**
@@ -63,7 +71,7 @@ In `herdr-bots`, a **Bot** is not a role-playing character—it is a **modular, 
 3. **Keep Four Axes Orthogonal**
    - **Domain Truth (`cwd`)**: target repository code, `AGENTS.md`, and `.agents/skills/` (highest source of truth).
    - **Task Harness (`bots/<name>/`)**: portable rules, workflow skills, and tool boundaries (versioned in Git).
-   - **Machine Memory (`repos/` + `memory.local.md`)**: durable local operational knowledge and lessons (isolated from target repo history).
+   - **Machine Memory (`repos/` + `AGENTS.local.md`)**: durable local operational knowledge and lessons (isolated from target repo history).
    - **Execution Engine (`config.local.jsonc` + `adapters/*`)**: swappable CLI, provider, model, and effort bindings.
 4. **Enforce Guardrails by Construction**
    A read-only reviewer should not merely be *asked* not to edit files—its adapter removes write tools or engages a read-only sandbox. An external workspace should not merely be *asked* not to mutate shared bot definitions—the CLI rejects tracked `.herdr-bots/bots/` writes outside the owning repository.

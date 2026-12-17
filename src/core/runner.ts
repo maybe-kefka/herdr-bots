@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
-  copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync,
+  copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync,
 } from "node:fs";
 import { spawnSync, type SpawnSyncOptions } from "node:child_process";
 import { delimiter, dirname, join, resolve } from "node:path";
@@ -18,8 +18,9 @@ import { AdapterRegistry } from "./adapter-registry.js";
 import { assertCanWriteTracked } from "./docs-store.js";
 import { ASSETS_DIR, resolveBotsPaths } from "./paths.js";
 import { loadConfig, migrateConfig, resolveSettings } from "./local-config.js";
+import { loadTeam, resolveMember, teamNames } from "./teams.js";
 import { loadPeers, parseBotRef } from "./peers.js";
-import { getBot, listBots, validateBotName } from "./registry.js";
+import { getBot, listBots, migrateBotInstructions, validateBotName } from "./registry.js";
 import { listRepoDocs, resolveRepoContext } from "./repo-docs.js";
 import { configuredClis, loadModelRouting, resolveRoute } from "./routing.js";
 
@@ -52,7 +53,7 @@ export function setupHome({
   mkdirSync(paths.botsDir, { recursive: true });
   mkdirSync(paths.runtimeDir, { recursive: true });
 
-  const requiredIgnoreLines = ["routing.jsonc", "bin/", "runtime/", "bots.local/", "*.local.*"];
+  const requiredIgnoreLines = ["routing.jsonc", "bin/", "runtime/", "bots.local/", "teams.local/", "*.local.*"];
   if (ignoreRepos) {
     requiredIgnoreLines.push("repos/");
   }
@@ -106,6 +107,7 @@ export function setupHome({
     gitignoreFile: paths.gitignoreFile,
     configExampleFile: paths.configExampleFile,
     backupFile,
+    migratedInstructions: migrate ? migrateBotInstructions(paths) : [],
     localConfigFile: paths.localConfigFile,
     createdLocalConfig,
     createdExample,
@@ -115,12 +117,16 @@ export function setupHome({
 }
 
 export interface LaunchPlanOptions {
+  team?: string;
+  role?: string;
   homeOpts?: HomeInput;
   callerCwd?: string;
   cwd?: string;
   repo?: string | null;
   noRepo?: boolean;
   bg?: boolean;
+  asyncDelivery?: boolean;
+  watch?: string[];
   name?: string;
   scope?: string;
   brief?: string;
@@ -138,12 +144,27 @@ export interface LaunchPlanOptions {
 
 export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOptions = {}): Promise<LaunchPlan> {
   const callerCwd = options.callerCwd ?? process.cwd();
-  const ref = parseBotRef(rawBotRef, { homeOpts: options.homeOpts, callerCwd });
-  const callerPaths = resolveBotsPaths(ref.callerHome);
+  const isTeam = options.team !== undefined || options.role !== undefined;
+  if (isTeam && rawBotRef) throw new Error("Choose either a bot reference or a team role.");
+  const teamPaths = isTeam ? resolveBotsPaths(options.homeOpts) : undefined;
+  const teamConfig = teamPaths && loadConfig(teamPaths.home);
+  const team = teamPaths && teamConfig
+    ? resolveMember(teamPaths, teamConfig, options.team, options.role)
+    : undefined;
+  const ref = parseBotRef(team?.bot ?? rawBotRef, {
+    homeOpts: options.homeOpts, callerCwd: teamPaths?.home ?? callerCwd,
+  });
+  const callerPaths = teamPaths ?? resolveBotsPaths(ref.callerHome);
   const botPaths = resolveBotsPaths(ref.targetHome);
   const bot = getBot(ref.botName, botPaths.home);
-  const mode = options.mode ?? bot.mode;
-  const cwd = options.cwd ? resolve(options.cwd) : bot.dir;
+  if (options.mode !== undefined && !["ro", "rw"].includes(options.mode)) throw new Error("Expected --mode ro or rw");
+  if (team) {
+    if (team.mode === "ro" && options.mode === "rw") throw new Error("Cannot widen a read-only role");
+    bot.spawn = team.spawn.length ? "allowed" : "forbidden";
+    bot.role = team.role;
+  }
+  const mode = options.mode ?? team?.mode ?? bot.mode;
+  const cwd = options.cwd ? resolve(options.cwd) : team ? callerCwd : bot.dir;
 
   let repoContext = resolveRepoContext({
     cwd,
@@ -163,10 +184,11 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
     }
   }
 
-  const config = loadConfig(callerPaths.home);
-  const settings = resolveSettings(config, bot, ref.raw, cwd);
+  const config = teamConfig ?? loadConfig(callerPaths.home);
+  const settings = resolveSettings(config, bot, ref.raw, cwd, team);
   const route = resolveRoute({
     config,
+    role: team,
     botRef: ref.raw,
     botName: bot.name,
     taskType: options.taskType ?? bot.taskType,
@@ -181,14 +203,14 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
     fallbackHomeOpts: ref.isExternalPeer ? botPaths.home : null,
   });
 
-  const sessionsDir = ref.isExternalPeer
-    ? join(
-        callerPaths.sessionsDir,
-        `${(ref.peerLabel ?? "peer").replace(/[^a-zA-Z0-9_-]+/g, "_")}--${bot.name}`
-      )
-    : bot.sessionsDir;
+  const sessionsDir = team
+    ? join(callerPaths.sessionsDir, "teams", team.team, team.runId, team.role)
+    : ref.isExternalPeer
+      ? join(callerPaths.sessionsDir, `${(ref.peerLabel ?? "peer").replace(/[^a-zA-Z0-9_-]+/g, "_")}--${bot.name}`)
+      : bot.sessionsDir;
 
   const cliCommand = await buildCliCommand(bot, route, {
+    team,
     settings,
     mode,
     cwd,
@@ -203,15 +225,29 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
   const childEnvVars: Record<string, string> = {
     PATH: [callerPaths.runtimeBinDir, ...inheritedPath.filter((p) => p !== callerPaths.runtimeBinDir)].join(delimiter),
     HERDR_BOTS_HOME: callerPaths.home,
-    BOTS_CURRENT_BOT: ref.isExternalPeer ? ref.raw : bot.name,
+    BOTS_CURRENT_BOT: ref.isExternalPeer && team && ref.peerLabel?.startsWith(".")
+      ? `${ref.targetHome}:${bot.name}` : ref.isExternalPeer ? ref.raw : bot.name,
+    ...(team ? {
+      BOTS_CURRENT_TEAM: team.team,
+      BOTS_CURRENT_ROLE: team.role,
+      BOTS_TEAM_DIR: team.dir,
+      BOTS_TEAM_RUN_ID: team.runId,
+      BOTS_TEAM_SPAWN: team.spawn.join(","),
+    } : {}),
     ...(repoContext ? { BOTS_CURRENT_REPO: repoContext.repoRoot } : {}),
   };
 
   const terminalName =
-    options.name ?? (options.scope ? `${bot.name}-${options.scope}` : `bot-${bot.name}`);
+    options.name ?? (team ? `${team.role}-${team.runId.slice(0, 8)}`
+      : options.scope ? `${bot.name}-${options.scope}` : `bot-${bot.name}`);
 
   let hcCommand: { cmd: string; args: string[] } | null = null;
   let taskEnvelope: string | null = null;
+  let watcher: LaunchPlan["watcher"];
+  if (options.watch?.length && !options.asyncDelivery) throw new Error("--watch requires --async.");
+  if (options.asyncDelivery && (!options.bg || !(options.brief || options.task))) {
+    throw new Error("--async requires --bg and --brief or --task.");
+  }
 
   if (options.bg) {
     const hcArgs = [
@@ -233,6 +269,7 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
       `spawn=${bot.spawn}`,
     ];
 
+    if (team) hcArgs.push("--label", `team=${team.team}`, "--label", `run=${team.runId}`);
     if (options.scope) {
       hcArgs.push("--label", `scope=${options.scope}`);
     }
@@ -241,6 +278,23 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
       hcArgs.push("--label", `owner=${owner}`);
     }
 
+    if (options.asyncDelivery) {
+      const files = [...new Set((options.watch ?? []).map(file => resolve(callerCwd, file)))];
+      for (const file of files) {
+        if (existsSync(file)) throw new Error(`Watch file already exists: ${file}. Use a fresh handoff path.`);
+        if (!statSync(dirname(file), { throwIfNoEntry: false })?.isDirectory()) {
+          throw new Error(`Missing watch directory: ${dirname(file)}`);
+        }
+      }
+      const labels = ["kind=watcher"];
+      if (owner) labels.push(`owner=${owner}`);
+      if (options.scope) labels.push(`scope=${options.scope}`);
+      if (team) labels.push(`team=${team.team}`, `run=${team.runId}`);
+      // 直接回报的 Agent 由其负责人交付。投递成功不占用父会话，只上报异常。
+      const notifyOnFailure = !files.length && owner === process.env.HC_TERMINAL_ID ? owner : undefined;
+      watcher = { name: `watch-${randomUUID().slice(0, 12)}`, files, labels, notifyOnFailure };
+      hcArgs.push("--json", "--label", "delivery=pending");
+    }
     hcArgs.push("--");
     if (process.platform === "win32") {
       // Windows lacks env(1). Pass data as argv to avoid cmd.exe expansion.
@@ -261,7 +315,7 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
       if (options.scope) parts.push(`scope=${options.scope}`);
       for (const pf of cliCommand.inlinePromptFiles) {
         const key =
-          pf.layer === "bot" ? "persona" : pf.layer === "repo" ? "repo_memory" : "bot_memory";
+          pf.layer === "bot" ? "persona" : pf.layer === "repo" ? "repo_memory" : pf.layer === "bot-memory" ? "bot_memory" : pf.layer;
         parts.push(`${key}=${pf.path}`);
       }
       parts.push(options.task || `Run ${bot.name} task`);
@@ -277,6 +331,7 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
 
   return {
     home: callerPaths.home,
+    team,
     config: settings,
     botHome: botPaths.home,
     peerLabel: ref.peerLabel,
@@ -292,6 +347,7 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
     cliCommand,
     hcCommand,
     taskEnvelope,
+    watcher,
   };
 }
 
@@ -335,6 +391,9 @@ function materializeRuntimeCli(binDir: string): void {
 }
 
 export function executeLaunchPlan(plan: LaunchPlan): number {
+  if (process.env.BOTS_CURRENT_TEAM && (!plan.team || plan.team.runId !== process.env.BOTS_TEAM_RUN_ID)) {
+    throw new Error("Team sessions may only dispatch allowed members with bots run --role <role>.");
+  }
   materializeRuntimeCli(resolveBotsPaths(plan.home).runtimeBinDir);
   if (plan.cliCommand.needsSessionDir && plan.cliCommand.sessionsDir) {
     mkdirSync(plan.cliCommand.sessionsDir, { recursive: true });
@@ -360,6 +419,26 @@ export function executeLaunchPlan(plan: LaunchPlan): number {
     return res.status ?? 0;
   }
 
+  if (plan.hcCommand && plan.watcher && plan.taskEnvelope) {
+    // 只在前台登记两个终端。投递锁定本次返回的 ID，避免同名终端重启后误投。
+    const launch = spawnSync("hc", plan.hcCommand.args, { env: childEnv, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
+    if (launch.error) throw launch.error;
+    if (launch.status !== 0) throw new Error(`Failed to launch ${plan.terminalName}. Check hc ls before retrying.`);
+    const target = JSON.parse(launch.stdout).address;
+    if (typeof target !== "string" || !target) throw new Error(`Missing hc terminal ID for ${plan.terminalName}`);
+    const { name, labels, files, notifyOnFailure } = plan.watcher;
+    const result = spawnSync("hc", [
+      "run", "--bg", "--json", "--name", name,
+      ...(notifyOnFailure ? ["--no-notify"] : []),
+      ...[...labels, `target=${target}`].flatMap(label => ["--label", label]),
+      "--", process.execPath, join(ASSETS_DIR, "dispatch-watcher.mjs"), target, plan.taskEnvelope, notifyOnFailure ?? "-", ...files,
+    ], { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
+    if (result.error || result.status !== 0) {
+      throw new Error(`Started ${target}, watcher launch failed. Inspect hc get ${target} and hc ls before retrying.`);
+    }
+    console.log(JSON.stringify({ target, watcher: JSON.parse(result.stdout).address, delivery: "pending", files }));
+    return 0;
+  }
   if (plan.hcCommand) {
     runChecked(plan.hcCommand.cmd, plan.hcCommand.args, { env: childEnv });
   }
@@ -504,7 +583,7 @@ export async function runDoctor(homeOpts?: HomeInput): Promise<DoctorReport> {
     checks.push({
       name: "routing",
       ok: configured.size > 0,
-      detail: `${Object.keys(routing.routes).length} task routes, ${Object.keys(routing.bots).length} bot routes`,
+      detail: `${Object.keys(routing.routes).length} task routes, ${Object.keys(routing.bots).length} bot routes, ${Object.keys(routing.roles).length} role routes`,
     });
   } catch (err) {
     checks.push({ name: "config", ok: false, detail: err instanceof Error ? err.message : String(err) });
@@ -529,6 +608,12 @@ export async function runDoctor(homeOpts?: HomeInput): Promise<DoctorReport> {
 
   const bots = listBots(homeOpts);
   for (const bot of bots) {
+    const legacy = join(bot.dir, "memory.local.md");
+    if (existsSync(legacy)) {
+      checks.push({ name: `instructions:${bot.name}`, ok: true, detail: bot.memoryFile === legacy
+        ? "Using memory.local.md. Run bots setup --migrate to rename it."
+        : "AGENTS.local.md takes precedence. Check memory.local.md for any remaining notes." });
+    }
     const missingSkills = bot.skillPaths.filter((p) => !existsSync(p));
     checks.push({
       name: `bot:${bot.name}`,
@@ -538,6 +623,15 @@ export async function runDoctor(homeOpts?: HomeInput): Promise<DoctorReport> {
           ? `${bot.source} (${bot.taskType}, ${bot.mode})`
           : `missing skills: ${missingSkills.join(", ")}`,
     });
+  }
+
+  for (const name of teamNames(paths)) {
+    try {
+      const team = loadTeam(paths, name);
+      checks.push({ name: `team:${name}`, ok: true, detail: `${team.source}, leader=${team.leader}, ${Object.keys(team.roles).length} roles` });
+    } catch (err) {
+      checks.push({ name: `team:${name}`, ok: false, detail: err instanceof Error ? err.message : String(err) });
+    }
   }
 
   const peers = loadPeers(homeOpts);

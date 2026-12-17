@@ -47,10 +47,10 @@ bots coord
 ```
 
 What `bots setup` creates strictly inside `<home>/.herdr-bots/`:
-1. `.herdr-bots/.gitignore` ignoring `routing.jsonc`, `bin/`, `runtime/`, `bots.local/`, `*.local.*` (plus `repos/` when `--ignore-repos` is passed)—host repo root `.gitignore` stays untouched.
+1. `.herdr-bots/.gitignore` ignoring `routing.jsonc`, `bin/`, `runtime/`, `bots.local/`, `teams.local/`, `*.local.*` (plus `repos/` when `--ignore-repos` is passed)—host repo root `.gitignore` stays untouched.
 2. `.herdr-bots/bots/` and `.herdr-bots/runtime/`.
 3. A shared `config.example.jsonc` template and a Git-ignored `config.local.jsonc` that extends it on new installs. Use `--extends <configPath>` during initial setup to select a different parent. Existing files are preserved.
-4. Offline JSON schemas in `.herdr-bots/runtime/schemas/`, refreshed on each setup. Generated configs and bot manifests include relative `$schema` links. See [IDE completion](authoring-bots.md#ide-completion).
+4. Offline JSON schemas in `.herdr-bots/runtime/schemas/`, refreshed on each setup. Generated configs, bot manifests and team manifests include relative `$schema` links. See [IDE completion](authoring-bots.md#ide-completion).
 
 ### Workspace Resolution (Zero Global State)
 
@@ -98,6 +98,8 @@ bots coord --resolve --json
 Migration combines the active legacy file and local settings. It retains routing inheritance, moves flat bot bindings under `bots.<name>.route`, and places old root filters under `defaults`. Existing local settings are copied to the reported backup path in `runtime/` before the atomic replacement. Comments remain in the originals. The old routing file stays in place for workspaces that extend it. Repeating migration on an upgraded workspace leaves its configuration intact.
 
 Inspect available local models via `pi --list-models [query]`, `agy models`, or `pi auth check --provider <p>`.
+
+Bot-local instructions use AGENTS.local.md. When only memory.local.md exists, injection and default `bots memory` operations use that file. `bots setup --migrate` backs up each legacy file under runtime/ before moving it in both bots/ and bots.local/. When both exist, the new file takes precedence and migration preserves both. Restart affected sessions after a path change so their launch arguments reference the new file.
 
 ## 5. Verify End-to-End
 

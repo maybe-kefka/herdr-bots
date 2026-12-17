@@ -30,7 +30,7 @@ function build({ bot, route, context, mode, sessionsDir, ephemeral }) {
     args.push("--tools", bot.tools.join(","));
   }
   const excluded = new Set(bot.excludeTools);
-  if (mode === "ro" && (!bot.tools || bot.tools.length === 0)) {
+  if (mode === "ro") {
     excluded.add("edit");
     excluded.add("write");
   }

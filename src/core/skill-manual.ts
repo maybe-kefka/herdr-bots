@@ -21,10 +21,12 @@ Every repository initialized with \`bots setup\` is completely self-contained (z
 
 \`\`\`text
 <repo>/.herdr-bots/
-├── .gitignore              # Self-contained ignore rules: routing.jsonc, bin/, runtime/, bots.local/, *.local.* (+ repos/ if --ignore-repos)
+├── .gitignore              # Self-contained ignore rules: routing.jsonc, bin/, runtime/, bots.local/, teams.local/, *.local.* (+ repos/ if --ignore-repos)
 ├── bin/bots                # Optional project CLI link (ignored)
 ├── adapters/<cli>.mjs      # Shared adapter or ignored <cli>.local.mjs override
-├── bots/<name>/            # Tracked shared bots (bot.jsonc, AGENTS.md, skills/, optional memory.local.md)
+├── bots/<name>/            # Tracked shared bots (bot.jsonc, AGENTS.md, skills/, optional AGENTS.local.md)
+├── teams/<name>/           # team.jsonc, AGENTS.md, roles/, skills/ and contracts
+├── teams.local/<name>/     # Private teams override entire shared teams
 ├── bots.local/<name>/      # Machine-local private bots (ignored; overrides bots/<name>/)
 ├── repos/<repo-path>/      # Cross-session memory & local skills for external target repos (AGENTS.md, skills/)
 ├── peers.jsonc             # Optional tracked peer aliases { "peers": { "coord": "../coordinator-home" } }
@@ -33,6 +35,16 @@ Every repository initialized with \`bots setup\` is completely self-contained (z
 ├── config.local.jsonc      # Ignored routing, defaults and per-bot overrides
 └── runtime/                # CLI shim, sessions & composed prompt cache (ignored)
 \`\`\`
+
+## Teams
+
+A team binds bots to roles. Start at the leader. In a team session check BOTS_CURRENT_TEAM, BOTS_CURRENT_ROLE, BOTS_TEAM_RUN_ID, BOTS_TEAM_DIR and BOTS_TEAM_SPAWN. Only dispatch allowed roles. Preview with the same flags before launching. The caller's teams.<team>.roles.<role> may override bot, route, context and skills. Role skills in team.jsonc select explicit team skill directories. Team and role AGENTS.md and optional AGENTS.local.md are appended after normal context.
+Bot-local instructions prefer AGENTS.local.md. Existing memory.local.md stays active until explicit setup --migrate backs it up and renames it. If both exist, only AGENTS.local.md is loaded.
+
+## Asynchronous handoff
+
+Use --bg --async with --brief or --task for a coordinator. Preview with the same flags. A successful launch prints target and watcher IDs and delivery=pending. Record them and yield the user terminal. The watcher waits for readiness and sends once. Check the target's delivery label (sent, failed or unknown) and watcher output on native notification. Verify original state before resending.
+Inside hc, delivery-only watchers stay silent on success and send [DISPATCH] on failure. Accept the direct assignee’s verified result or escalated blocker. Team leaders own internal handoffs. Only when a direct assignee lacks a reply channel, repeat --watch <file> for agreed new handoff files in existing directories. The watcher exits on the first nonempty file, blocked/error state or target exit. Without files it ends after delivery. Verify evidence and clean up both owned terminals. Normal --bg retains synchronous task delivery.
 
 ## Local configuration
 
@@ -65,7 +77,7 @@ Edit the caller's \`.herdr-bots/config.local.jsonc\`. Use \`extends\` for one or
 ## Write Permission Boundary (by caller \`cwd\`)
 
 - **Tracked \`bots/<name>/\` writes** (\`bots doc write\`, \`bots init\` without \`--local\`): permitted **only** when invoked from inside the repository that owns that bot.
-- **Local memory writes** (\`bots memory write\` -> \`memory.local.md\`, \`bots repo write\` -> \`.herdr-bots/repos/\`): permitted from any workspace.
+- **Local memory writes** (\`bots memory write\` -> \`AGENTS.local.md\`, \`bots repo write\` -> \`.herdr-bots/repos/\`): permitted from any workspace.
 
 ## CLI adapters
 
@@ -75,6 +87,13 @@ Use \`bots adapters --json\` to inspect names, binaries, sources and capabilitie
 
 \`\`\`sh
 bots setup [--home <dir>] [--extends <configPath> | --migrate] [--ignore-repos] [--with-coordinator]
+bots team ls [--json]
+bots team show <team> [--json]
+bots team init <team> [--bot <bot-ref>] [--local]
+bots team resolve <team> [--role <role>] [--cwd <dir>] [--json]
+bots team run <team> [--cwd <dir>] [--bg ...]
+bots resolve --role <role> [--cwd <dir>] [--bg ...] [--json]
+bots run --role <role> [--cwd <dir>] [--bg ...]
 bots coord [--cwd <dir>] [--bot <bot-ref>] [--resolve] [--bg ...]
 bots ls [--home <dir>] [--json]
 bots peers [--home <dir>] [--json]
@@ -83,16 +102,16 @@ bots doctor [--home <dir>] [--json]
 
 bots resolve <bot-ref> [--cwd <dir>] [--repo <path> | --no-repo] [--bg] [--scope <slug>] [--brief <file>] [--fallback [N]] [--json]
 bots run <bot-ref> [--cwd <dir>] [--repo <path> | --no-repo] [--mode ro|rw] [--cli <c>] [--model <m>] [--fallback [N]]
-bots run <bot-ref> --bg --cwd <worktree> --scope <slug> --brief <abs-brief-path> [--name <t>] [--task "<summary>"]
+bots run <bot-ref> --bg [--async [--watch <file>...]] --cwd <worktree> --scope <slug> --brief <abs-brief-path> [--name <t>] [--task "<summary>"]
 
 bots repo ls [--json]
 bots repo path [--cwd <dir> | --repo <path>] [--json]
 bots repo read [--cwd <dir> | --repo <path>] [--file AGENTS.md]
 bots repo write [--cwd <dir> | --repo <path>] [--file AGENTS.md] [--append] [--content "..."]
 
-bots memory path [<bot-ref>] [--file memory.local.md]
-bots memory read [<bot-ref>] [--file memory.local.md]
-bots memory write [<bot-ref>] [--file memory.local.md] [--append] [--content "..."]
+bots memory path [<bot-ref>] [--file AGENTS.local.md]
+bots memory read [<bot-ref>] [--file AGENTS.local.md]
+bots memory write [<bot-ref>] [--file AGENTS.local.md] [--append] [--content "..."]
 
 bots init <name> [--template coordinator] [--local] [--task-type <type>] [--mode ro|rw] [--spawn allowed|forbidden] [--description "<text>"]
 bots doc read <bot-ref> [--file AGENTS.md]

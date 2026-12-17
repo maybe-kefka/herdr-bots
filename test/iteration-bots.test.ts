@@ -1,0 +1,159 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, dirname, join, resolve, sep } from "node:path";
+import test, { type TestContext } from "node:test";
+import { PACKAGE_ROOT } from "../dist/core/paths.js";
+
+const workspace = join(PACKAGE_ROOT, ".herdr-bots");
+const bots = ["coordinator", "implementer", "reviewer"];
+const team = join(workspace, "teams", "iteration");
+const contracts = join(team, "contracts");
+const bin = join(PACKAGE_ROOT, "skills/herdr-bots/scripts/bots.mjs");
+
+function temporary(t: TestContext) {
+  const root = mkdtempSync(join(tmpdir(), "hb-iteration-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  return root;
+}
+
+test("iteration role instructions and shared contracts have valid relative links", () => {
+  const roots = [team, ...bots.map(role => join(workspace, "bots", role))];
+  for (const root of roots) {
+    for (const name of readdirSync(root, { recursive: true })) {
+      if (!name.endsWith(".md") || name.includes(".local.")) continue;
+      const file = join(root, name);
+      const text = readFileSync(file, "utf8");
+      if (basename(file) === "SKILL.md") {
+        assert.ok(text.startsWith(`---\nname: ${basename(dirname(file))}\ndescription: `));
+      }
+      for (const [, link] of text.matchAll(/\]\(([^)#]+)(?:#[^)]*)?\)/g)) {
+        const target = resolve(dirname(file), link);
+        assert.ok(existsSync(target), `${file} -> ${link}`);
+        assert.ok(target.startsWith(root + sep), `External dependency: ${file} -> ${link}`);
+      }
+    }
+  }
+});
+
+test("standalone CLI plans one writer and two separate single-axis review tasks", t => {
+  const root = temporary(t);
+  const home = join(root, "project");
+  const meta = join(home, ".herdr-bots");
+  const target = join(root, "target");
+  const skills = join(target, ".agents", "skills");
+  mkdirSync(skills, { recursive: true });
+  mkdirSync(meta, { recursive: true });
+  for (const name of [...bots.map(bot => join("bots", bot)), "teams/iteration", "config.example.jsonc"]) {
+    cpSync(join(workspace, name), join(meta, name), { recursive: true, filter: path => !basename(path).includes(".local.") });
+  }
+  let parent = {};
+  function cli(...args: string[]) {
+    return JSON.parse(execFileSync(process.execPath, [bin, ...args, "--home", home, "--json"], {
+      cwd: home, encoding: "utf8", env: { ...process.env, HC_TERMINAL_ID: "t123", ...parent },
+    }));
+  }
+  cli("setup");
+  writeFileSync(join(meta, "config.local.jsonc"), JSON.stringify({
+    extends: "./config.example.jsonc", defaults: { skills: { cwd: false } },
+  }));
+  for (const bot of bots) {
+    const plan = cli("resolve", bot, "--cwd", target);
+    assert.equal(plan.team, undefined);
+    assert.deepEqual(plan.cliCommand.context.missingSkillPaths, []);
+    assert.ok(plan.cliCommand.context.skillPaths.every(path => !path.includes("/teams/")));
+    assert.deepEqual(plan.cliCommand.context.promptFiles.map(p => p.layer), ["bot"]);
+  }
+  const coord = cli("team", "resolve", "iteration", "--cwd", target);
+  assert.deepEqual([coord.bot.taskType, coord.mode, coord.bot.spawn], ["architecture", "rw", "allowed"]);
+  const plans = [coord];
+  parent = coord.childEnvVars;
+  for (const [role, name, task, brief] of [
+    ["developer", "impl-r1", "iteration-implementation", "handoff.md"],
+    ["standards-reviewer", "review-std-r1", "Standards", "review-std-brief.md"],
+    ["spec-reviewer", "review-spec-r1", "Spec", "review-spec-brief.md"],
+  ]) {
+    const file = join(root, brief);
+    writeFileSync(file, task);
+    const plan = cli("resolve", "--role", role, "--cwd", target, "--bg", "--scope", "r1", "--name", name, "--task", task, "--brief", file);
+    plans.push(plan);
+    assert.equal(plan.terminalName, name);
+    assert.ok(plan.taskEnvelope.includes(`${task} | ref=${file} | reply="hc send t123"`));
+    assert.ok(plan.hcCommand.args.includes("scope=r1"));
+    assert.ok(plan.hcCommand.args.includes("owner=t123"));
+    assert.ok(plan.hcCommand.args.includes("BOTS_CURRENT_ROLE=" + role));
+    assert.ok(plan.hcCommand.args.includes("run=" + coord.team.runId));
+    if (role === "developer") {
+      assert.deepEqual([plan.mode, plan.bot.spawn], ["rw", "allowed"]);
+      parent = plan.childEnvVars;
+    } else {
+      assert.deepEqual([plan.mode, plan.bot.spawn], ["ro", "forbidden"]);
+      assert.ok(plan.cliCommand.args.includes("edit,write,subagent"));
+      assert.equal(plan.cliCommand.context.skillPaths.length, 2);
+    }
+  }
+  for (const plan of plans) {
+    assert.equal(plan.cwd, target);
+    const { skillPaths, missingSkillPaths, promptFiles } = plan.cliCommand.context;
+    assert.deepEqual(missingSkillPaths, []);
+    assert.deepEqual(promptFiles.map(p => p.layer), ["bot", "team", "role"]);
+    assert.equal(promptFiles.at(-1).path, join(meta, "teams/iteration/roles", plan.team.role, "AGENTS.md"));
+    assert.ok(skillPaths.includes(join(plan.bot.dir, "skills")));
+    assert.ok(!skillPaths.includes(skills));
+    assert.deepEqual(skillPaths.filter(p => p.startsWith(plan.team.dir)), plan.team.skillPaths);
+    assert.equal(plan.cliCommand.sessionsDir, join(meta, "runtime/sessions/teams/iteration", coord.team.runId, plan.team.role));
+    assert.ok(!existsSync(plan.cliCommand.sessionsDir));
+  }
+  assert.ok(!existsSync(join(meta, "runtime", "bin")));
+});
+
+test("review receipts require distinct participants and the same final clean worktree commit", t => {
+  const root = temporary(t);
+  const repo = join(root, "repo");
+  const wt = join(root, "worktree");
+  mkdirSync(repo);
+  const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, "-c", "user.name=Test",
+    "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", ...args], { encoding: "utf8" }).trim();
+  git(repo, "init", "-q");
+  git(repo, "commit", "--allow-empty", "-qm", "base");
+  const base = git(repo, "rev-parse", "HEAD");
+  git(repo, "worktree", "add", "-q", "-b", "feat/test", wt);
+  const commit = (body: string) => {
+    writeFileSync(join(wt, "feature"), body);
+    git(wt, "add", "feature");
+    git(wt, "commit", "-qm", body);
+    return git(wt, "rev-parse", "HEAD");
+  };
+  const first = commit("feature");
+  function receipt(axis: string, id: string, sha: string, verdict = "pass") {
+    writeFileSync(join(root, axis === "Spec" ? "review-spec.md" : "review-std.md"),
+      `axis: ${axis}\nreviewer: ${id}\nbase: ${base}\nhead: ${sha}\nverdict: ${verdict}\n\nEvidence\n`);
+  }
+  function check(head: string, failure?: RegExp) {
+    const run = spawnSync(process.execPath, [join(contracts, "check-review.mjs"), wt, "feat/test", base, head, root, "t1"], { encoding: "utf8" });
+    if (failure) {
+      assert.equal(run.status, 1);
+      assert.match(run.stderr, failure);
+    } else assert.equal(run.status, 0, run.stderr);
+  }
+  receipt("Standards", "t2", first);
+  check(first, /review-spec/);
+  receipt("Spec", "t1", first);
+  check(first, /independent/);
+  receipt("Spec", "t2", first);
+  check(first, /independent/);
+  receipt("Spec", "t3", first, "needs-fix");
+  check(first, /expected Spec pass/);
+  receipt("Spec", "t3", first);
+  check(first);
+  writeFileSync(join(wt, "feature"), "pending");
+  check(first, /dirty/);
+  const final = commit("fix");
+  check(first, /HEAD changed/);
+  check(final, /expected Standards pass/);
+  receipt("Standards", "t4", final);
+  check(final, /expected Spec pass/);
+  receipt("Spec", "t5", final);
+  check(final);
+});

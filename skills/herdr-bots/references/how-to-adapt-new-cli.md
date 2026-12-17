@@ -65,7 +65,7 @@ interface ComposedContext {
   missingSkillPaths: string[];
 }
 interface PromptFileEntry {
-  layer: "bot" | "bot-memory" | "repo";
+  layer: "bot" | "bot-memory" | "repo" | "team" | "team-local" | "role" | "role-local";
   label: string;
   path: string;
 }
@@ -81,6 +81,8 @@ interface ComposedPromptPlan {
 - `context.promptFiles` contains available persona, bot memory and repo memory files in order. `planSinglePromptFile()` returns a null path for zero files, the original path for one, or a planned cache path for multiple files. Pass `path` to the CLI and return `composed` as `composedPrompt`. Only `run` writes the combined file, just before launch.
 - For a first-turn fallback, return `inlinePromptFiles: context.promptFiles`. The runner adds `persona`, `bot_memory` and `repo_memory` pointers to `[TASK]` only with `--bg` and `--task` or `--brief`. For interactive launches, supply these paths manually in the first message.
 - If the CLI accepts a session directory, use the supplied `sessionsDir` to preserve peer isolation and return it so the runner creates it. For `ephemeral`, disable persistence via CLI flags. The runner skips directory creation. Omitted optional fields default to `null` for paths and plans or `[]` for lists.
+
+Team launches expose optional `input.team` with the run ID, role and directory. Preserve the ordered `context.promptFiles` and selected `context.skillPaths`, including role instructions and team skills. Honor `mode` and caller-owned `sessionsDir` where supported.
 
 ## Add a workspace adapter
 
