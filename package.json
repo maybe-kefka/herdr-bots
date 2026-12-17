@@ -18,6 +18,8 @@
   "scripts": {
     "build": "tsc -p tsconfig.json && node ./scripts/bundle-skill.mjs",
     "bundle:skill": "node ./scripts/bundle-skill.mjs",
+    "check:bundle": "node ./scripts/check-bundle.mjs",
+    "hooks:install": "node ./scripts/install-hooks.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "prepare": "npm run build",
     "test": "npm run build && node --test test/*.test.ts",

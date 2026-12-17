@@ -1,0 +1,30 @@
+name: Skill bundle
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      # Both prepare and test build in place. Check the original index, then the generated tree.
+      - run: npm run check:bundle
+      - name: Check for changed or untracked distribution files
+        run: |
+          changes=$(git status --porcelain --untracked-files=all -- skills/herdr-bots/scripts)
+          if [ -n "$changes" ]; then
+            echo "$changes"
+            echo 'Run npm run build and include the matching distribution files in your commit.'
+            exit 1
+          fi

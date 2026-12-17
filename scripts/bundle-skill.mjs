@@ -40,6 +40,7 @@ await build({
 chmodSync(bundleOut, 0o755);
 
 // Each adapter is a separate entry point with no shared chunks or runtime dependencies.
+rmSync(bundledAdaptersDir, { recursive: true, force: true });
 await build({
   entryPoints: readdirSync(sourceAdaptersDir)
     .filter((file) => file.endsWith(".ts") && file !== "index.ts")

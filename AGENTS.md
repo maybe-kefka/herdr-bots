@@ -45,6 +45,13 @@ Console 负责长期对话、消歧、明确授权、补齐验收条件和核实
 
 > 注意：`scripts/bundle-skill.mjs` 使用 `esbuild`（`mainFields: ["module", "main"]`，避免 `jsonc-parser` 落入 UMD 分支）打包单文件 `bots.mjs`、独立零共享 chunk 的 `scripts/adapters/*.mjs`，并镜像同步 `assets/`。
 
+## 分发包一致性
+
+- 开发仓用 `npm ci` 安装锁定依赖。经授权执行 `npm run hooks:install` 显式启用本仓 `.githooks/pre-commit`，安装前核对 `git config --show-origin --get-all core.hooksPath` 和默认 hooks 目录。遇到冲突保留已有配置，手动整合。恢复默认配置用 `git config --local --unset core.hooksPath`。
+- 涉及源码、资产、打包脚本、版本与依赖清单、锁文件、TypeScript 配置或分发脚本目录的提交会触发校验。`npm run check:bundle` 可独立执行同一校验，使用现有依赖与 Git 当前索引在临时目录重建，比对 CLI、独立 Adapter 和镜像资产。校验全程离线，保留工作树和索引。
+- 改动后运行 `npm run build`，核对新增、修改、删除的产物，按授权与对应输入一起暂存。部分暂存时以 `git diff --cached` 和 `npm run check:bundle` 为准。调整构建输入或输出路径时同步维护 hook 触发范围、校验脚本、工作流和 `test/skill-bundle.test.ts`。
+- push 和 PR 的 GitHub Actions 在干净检出上执行 `npm ci`、类型检查和全量测试。安装与测试都会构建，因此 CI 还会从原始索引重新校验，并核查构建后分发目录的变更和未跟踪文件。
+
 ## 改动联动清单
 
 - **新增/修改 CLI 命令或选项**：同步更新 `src/commands/`、`src/core/skill-manual.ts`（`bots --skill`）、`skills/herdr-bots/SKILL.md`、`skills/herdr-bots/references/`；涉及核心用法时同步精简更新 `README.md` 与 `README.en.md`。

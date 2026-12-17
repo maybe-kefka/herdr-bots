@@ -173,7 +173,14 @@ bots run implementer --bg --async --cwd "$WT" --scope "$ROUND" \
 
 - **范式设计**：[`docs/PARADIGM.md`](docs/PARADIGM.md)
 - **自包含 Agent Skill**：[`skills/herdr-bots/`](skills/herdr-bots/SKILL.md) — 内置 `SKILL.md`、`scripts/bots.mjs`、独立 `scripts/adapters/*.mjs`、`scripts/assets/`、`scripts/install.sh` 与 [`references/`](skills/herdr-bots/references/install-and-setup.md)
-- **开发验证**：`npm install && npm run typecheck && npm test && npm run build`
+
+## 开发与分发包校验
+
+在开发仓执行 `npm ci`、`npm run typecheck` 和 `npm test`。安装依赖时的 `prepare` 和测试都会重建分发包。执行一次 `npm run hooks:install` 可在本仓启用 `.githooks/pre-commit`。安装可重复执行，遇到已有的其他 `core.hooksPath` 或自定义 Git hooks 会停止，方便手动整合。恢复默认配置可执行 `git config --local --unset core.hooksPath`。
+
+提交涉及 `src/`、`assets/`、打包脚本、`tsconfig.json`、版本或依赖清单、锁文件、`skills/herdr-bots/scripts/` 时，hook 使用已安装的依赖，在临时目录离线重建 Git 暂存快照。它只报告差异，保留索引和工作树。也可随时执行 `npm run check:bundle` 校验暂存内容。
+
+若校验失败，先确认本次要提交的输入，运行 `npm run build`，核对并暂存对应的 `bots.mjs`、`adapters/` 和 `assets/` 的新增、修改及删除。部分暂存时请用 `git diff --cached` 确认源码与产物属于同一版本。GitHub Actions 在 push 和 PR 时校验原始索引，并检查构建后分发目录里的修改和未跟踪文件。
 
 ## License
 

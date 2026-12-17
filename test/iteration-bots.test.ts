@@ -48,6 +48,8 @@ test("standalone CLI plans one writer and two separate single-axis review tasks"
   for (const name of [...bots.map(bot => join("bots", bot)), "teams/iteration", "config.example.jsonc"]) {
     cpSync(join(workspace, name), join(meta, name), { recursive: true, filter: path => !basename(path).includes(".local.") });
   }
+  // Git does not preserve the empty skills directory created by bot setup.
+  mkdirSync(join(meta, "bots/coordinator/skills"), { recursive: true });
   let parent = {};
   function cli(...args: string[]) {
     return JSON.parse(execFileSync(process.execPath, [bin, ...args, "--home", home, "--json"], {

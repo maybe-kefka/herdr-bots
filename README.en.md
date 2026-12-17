@@ -173,7 +173,14 @@ Run `bots --skill` for the live agent manual, or `bots <cmd> --help` for full op
 
 - **Paradigm**: [`docs/PARADIGM.md`](docs/PARADIGM.md)
 - **Self-contained Agent Skill**: [`skills/herdr-bots/`](skills/herdr-bots/SKILL.md) — ships `SKILL.md`, `scripts/bots.mjs`, standalone `scripts/adapters/*.mjs`, `scripts/assets/`, `scripts/install.sh`, and [`references/`](skills/herdr-bots/references/install-and-setup.md)
-- **Development**: `npm install && npm run typecheck && npm test && npm run build`
+
+## Development and bundle checks
+
+Run `npm ci`, `npm run typecheck` and `npm test` in the development checkout. Both the install-time `prepare` script and the tests rebuild the bundle. Run `npm run hooks:install` once to enable `.githooks/pre-commit` for this repository. Repeating the command is safe. It stops if another `core.hooksPath` or custom Git hooks need manual integration. To restore the default, run `git config --local --unset core.hooksPath`.
+
+For commits touching `src/`, `assets/`, the bundler, `tsconfig.json`, version or dependency manifests, lockfiles or `skills/herdr-bots/scripts/`, the hook rebuilds the staged snapshot offline in a temporary directory using installed dependencies. It reports differences and leaves the index and working tree intact. Run `npm run check:bundle` anytime to check the index directly.
+
+If the check fails, confirm the intended inputs, run `npm run build`, then review and stage matching additions, edits and deletions in `bots.mjs`, `adapters/` and `assets/`. For partial commits, use `git diff --cached` to verify that staged sources and outputs match. On pushes and pull requests, GitHub Actions checks the original index and looks for changed and untracked files in the rebuilt distribution.
 
 ## License
 

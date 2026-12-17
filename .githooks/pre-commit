@@ -1,0 +1,10 @@
+#!/bin/sh
+# Let Git select the index (including the temporary index for git commit --only).
+git diff --cached --quiet --no-renames --no-ext-diff -- \
+  src assets scripts/bundle-skill.mjs package.json package-lock.json npm-shrinkwrap.json \
+  tsconfig.json skills/herdr-bots/scripts
+case $? in
+  0) exit 0 ;;
+  1) exec node scripts/check-bundle.mjs ;;
+  *) echo "Cannot inspect the staged changes. Check git status and retry." >&2; exit 1 ;;
+esac

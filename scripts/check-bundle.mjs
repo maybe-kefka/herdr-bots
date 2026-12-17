@@ -1,0 +1,46 @@
+import { execFileSync, spawnSync } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const output = "skills/herdr-bots/scripts";
+const inputs = ["src", "assets", "scripts/bundle-skill.mjs", "package.json", "package-lock.json", "npm-shrinkwrap.json", "tsconfig.json"];
+const products = [`${output}/bots.mjs`, `${output}/adapters`, `${output}/assets`];
+
+function check(dir) {
+  // Read the index Git supplied, including a temporary index for a path-limited commit.
+  const entries = execFileSync("git", ["ls-files", "--stage", "-z", "--", ...inputs, ...products], { encoding: "utf8" });
+  const files = entries.split("\0").filter(Boolean).map(entry => {
+    const file = entry.slice(entry.indexOf("\t") + 1);
+    if (!/^100(644|755) \w+ 0\t/.test(entry)) throw new Error(`Expected a regular staged file: ${file}`);
+    return file;
+  });
+  execFileSync("git", ["-c", "core.autocrlf=false", "checkout-index", "--ignore-skip-worktree-bits",
+    `--prefix=${dir}/`, "--stdin", "-z"], { input: files.join("\0") + "\0" });
+
+  // Start with empty output directories so stale and missing files are both visible.
+  const staged = join(dir, "staged");
+  mkdirSync(join(dir, output), { recursive: true });
+  renameSync(join(dir, output), staged);
+  if (!existsSync("node_modules")) throw new Error("Missing dependencies. Run npm ci before committing.");
+  // esbuild emits relative module paths in the bundle. Keep the same dependency layout.
+  cpSync(realpathSync("node_modules"), join(dir, "node_modules"), { recursive: true, verbatimSymlinks: true });
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
+  execFileSync(process.execPath, ["scripts/bundle-skill.mjs"], { cwd: dir, env, stdio: ["ignore", "ignore", "inherit"] });
+  const diff = spawnSync("git", ["diff", "--no-index", "--no-renames", "--name-status", "--", "staged", output],
+    { cwd: dir, env, encoding: "utf8" });
+  if (diff.error) throw diff.error;
+  if (diff.status === 1) throw new Error(`Staged ${output} differs from a clean rebuild:\n${diff.stdout}`);
+  if (diff.status !== 0) throw new Error(diff.stderr);
+}
+
+const dir = mkdtempSync(join(tmpdir(), "herdr-bundle-"));
+try {
+  check(dir);
+} catch (error) {
+  console.error(error.message);
+  console.error(`Check staged inputs and dependencies (npm ci), run npm run build, then review and stage matching changes under ${output} with git add -A before retrying.`);
+  process.exitCode = 1;
+} finally {
+  rmSync(dir, { recursive: true, force: true });
+}
