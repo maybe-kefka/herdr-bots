@@ -281,7 +281,7 @@ test("bundled skill scripts/bots.mjs runs completely standalone when copied outs
     function install(dir: string, name: string, binary: string) {
       writeFileSync(join(dir, `${name}.mjs`), `export default {
         name: "${name}", binary: "${binary}", capabilities: ["model"],
-        build: ({ route }) => ({ args: [route.model] })
+        build: ({ route, context }) => ({ args: [route.model, context.promptFiles[0].path] })
       }`);
     }
     install(scripts, "pi", "replacement");
@@ -291,8 +291,23 @@ test("bundled skill scripts/bots.mjs runs completely standalone when copied outs
     install(local, "custom", "custom-agent");
     const custom = query("resolve", "helper", "--cli", "custom", "--model", "test");
     assert.equal(custom.cliCommand.cmd, "custom-agent");
-    assert.deepEqual(custom.cliCommand.args, ["test"]);
+    assert.deepEqual(custom.cliCommand.args, ["test", join(isolatedSkill, "scripts/assets/session-rules.md")]);
     assert.deepEqual(query("adapters").filter((a) => a.source === "workspace").map((a) => a.name), ["custom", "pi"]);
+
+    const rules = join(isolatedSkill, "scripts/assets/session-rules.md");
+    for (const contents of ["  \n", null]) {
+      if (contents === null) rmSync(rules);
+      else writeFileSync(rules, contents);
+      const check = (...args: string[]) => spawnSync(process.execPath, [standaloneBin, ...args], {
+        cwd: workspace, env, encoding: "utf8",
+      });
+      const doctor = check("doctor", "--json");
+      assert.equal(doctor.status, 1);
+      assert.equal(JSON.parse(doctor.stdout).checks.find(c => c.name === "session-rules").ok, false);
+      const blocked = check("resolve", "helper", "--json");
+      assert.equal(blocked.status, 1);
+      assert.match(blocked.stderr, /session-rules\.md/);
+    }
   } finally {
     rmSync(isolatedSkill, { recursive: true, force: true });
     rmSync(workspace, { recursive: true, force: true });

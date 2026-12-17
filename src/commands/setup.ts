@@ -10,7 +10,8 @@ export function registerSetupCommand(program: Command): void {
     .option("--extends <configPath>", "Inherit a config file when creating config.local.jsonc")
     .option("--migrate", "Migrate legacy configuration and bot memory.local.md files with backups", false)
     .option("--ignore-repos", "Add repos/ to .herdr-bots/.gitignore (recommended for public repos)", false)
-    .option("--with-coordinator", "Scaffold the built-in root coordinator bot (mode=rw, spawn=allowed)", false)
+    .option("--with-console", "Scaffold the user-facing console bot (mode=rw, spawn=allowed)", false)
+    .option("--with-coordinator", "Scaffold the project coordinator bot (mode=rw, spawn=allowed)", false)
     .option("--json", "Output JSON", false)
     .action((opts) => {
       const result = setupHome({
@@ -18,6 +19,7 @@ export function registerSetupCommand(program: Command): void {
         extendsConfig: opts.extends ?? null,
         migrate: Boolean(opts.migrate),
         ignoreRepos: Boolean(opts.ignoreRepos),
+        withConsole: Boolean(opts.withConsole),
         withCoordinator: Boolean(opts.withCoordinator),
       });
 
@@ -36,6 +38,9 @@ export function registerSetupCommand(program: Command): void {
       }
       const action = result.createdLocalConfig ? "Created" : result.backupFile ? "Migrated" : "Kept";
       console.log(`${action} local configuration: ${result.localConfigFile}`);
+      if (result.createdConsole) {
+        console.log(`Created console bot: ${result.botsDir}/console`);
+      }
       if (result.createdCoordinator) {
         console.log(`Created root coordinator bot: ${result.botsDir}/coordinator`);
       }

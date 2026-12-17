@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { copyFileSync, existsSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import type { BotDefinition, BotsPaths, HomeInput } from "../types.js";
+import type { BotDefinition, BotsPaths, HomeInput, TrustPolicy } from "../types.js";
 import { readJsoncFile } from "./jsonc.js";
 import { expandTilde, resolveBotsPaths } from "./paths.js";
 import { isInsideBotsHome } from "./repo-docs.js";
@@ -10,12 +10,15 @@ const scopes = ["cwd", "bot", "repo"] as const;
 type Scope = (typeof scopes)[number];
 export type SkillSelection = boolean | string[];
 export interface LocalSettings {
+  trust?: TrustPolicy;
   context?: Partial<Record<Scope, boolean>>;
   skills?: Partial<Record<Scope, SkillSelection>>;
 }
 
 export interface EffectiveSettings {
   chain: string[];
+  trust: TrustPolicy;
+  trustedRoots: string[];
   context: Record<Scope, boolean>;
   skills: Record<Scope, SkillSelection>;
   sources: Record<string, { file: string; key: string }>;
@@ -32,6 +35,7 @@ export interface RoleKey {
   role: string;
 }
 interface ConfigDocument {
+  trustedRoots?: string[];
   extends?: string | string[];
   routes?: Record<string, Record<string, unknown>>;
   defaults?: LocalSettings;
@@ -60,6 +64,12 @@ function parseConfig(file: string) {
   }
   function settings(raw: Record<string, unknown>, prefix: string): LocalSettings {
     for (const [key, value] of Object.entries(raw)) {
+      if (key === "trust") {
+        if (value !== "inherit" && value !== "always" && value !== "never") {
+          invalid(prefix + key, "expected inherit, always or never");
+        }
+        continue;
+      }
       if (key !== "skills" && key !== "context") invalid(prefix + key, "unknown setting");
       const section = prefix + key;
       for (const [scope, selection] of Object.entries(object(value, section))) {
@@ -88,9 +98,16 @@ function parseConfig(file: string) {
     return entry;
   }
 
-  const { $schema, extends: parents, routes, bots, teams, defaults, ...flat } = object(readJsoncFile(file), "root");
+  const { $schema, extends: parents, routes, bots, teams, defaults, trustedRoots, ...flat } = object(readJsoncFile(file), "root");
   if ($schema !== undefined && typeof $schema !== "string") invalid("$schema", "expected a string");
   const doc: ConfigDocument = {};
+  if (trustedRoots !== undefined) {
+    if (!Array.isArray(trustedRoots) || trustedRoots.some(root =>
+      typeof root !== "string" || !root.trim() || root !== root.trim() || root.includes("\0")
+    )) invalid("trustedRoots", "expected a list of non-empty directory paths");
+    doc.trustedRoots = trustedRoots;
+  }
+  if (Object.hasOwn(flat, "trust")) invalid("trust", "use defaults.trust");
   if (parents !== undefined) {
     for (const path of Array.isArray(parents) ? parents : [parents]) {
       if (typeof path !== "string" || !path.trim()) invalid("extends", "expected non-empty file paths");
@@ -175,12 +192,23 @@ export function roleOverrides(config: LoadedConfig, { team, role }: RoleKey) {
   });
 }
 
+export function trustedRoots(config: LoadedConfig) {
+  const layer = [...config.layers].reverse().find(layer => layer.trustedRoots !== undefined);
+  return {
+    file: layer?.file,
+    paths: layer?.trustedRoots?.map(root => resolve(dirname(layer.file), expandTilde(root))) ?? [],
+  };
+}
+
 export function resolveSettings(config: LoadedConfig, bot: BotDefinition, ref: string, cwd: string, role?: RoleKey): EffectiveSettings {
   const context = { cwd: bot.inheritCwdContext, bot: true, repo: true };
   const skills: Record<Scope, SkillSelection> = {
     cwd: bot.inheritCwdContext && !isInsideBotsHome(cwd, bot.home), bot: true, repo: true,
   };
   const sources: EffectiveSettings["sources"] = {};
+  let trust: TrustPolicy = "inherit";
+  const roots = trustedRoots(config);
+  if (roots.file) sources.trustedRoots = { file: roots.file, key: "trustedRoots" };
   const overrides = [
     ...config.layers.map(layer => ({ entry: layer.defaults, file: layer.file, key: "defaults" })),
     ...config.layers.map(layer => ({ entry: layer.bots?.[ref], file: layer.file, key: `bots.${ref}` })),
@@ -188,6 +216,10 @@ export function resolveSettings(config: LoadedConfig, bot: BotDefinition, ref: s
   ];
   for (const { entry, file, key: prefix } of overrides) {
     if (!entry) continue;
+    if (entry.trust !== undefined) {
+      trust = entry.trust;
+      sources.trust = { file, key: `${prefix}.trust` };
+    }
     for (const scope of scopes) {
       for (const key of ["context", "skills"] as const) {
         if (entry[key]?.[scope] === undefined) continue;
@@ -198,7 +230,7 @@ export function resolveSettings(config: LoadedConfig, bot: BotDefinition, ref: s
     Object.assign(context, entry.context);
     Object.assign(skills, entry.skills);
   }
-  return { chain: config.layers.map((layer) => layer.file), context, skills, sources };
+  return { chain: config.layers.map((layer) => layer.file), context, skills, trust, trustedRoots: roots.paths, sources };
 }
 
 export function migrateConfig(paths: BotsPaths): string | null {
@@ -217,6 +249,7 @@ export function migrateConfig(paths: BotsPaths): string | null {
   const output: ConfigDocument = {
     extends: legacy?.extends ?? local?.extends,
     routes: legacy ? legacy.routes ?? {} : local?.routes,
+    trustedRoots: local?.trustedRoots ?? legacy?.trustedRoots,
     defaults: local?.defaults,
     teams: local?.teams,
     bots,

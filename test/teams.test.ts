@@ -69,22 +69,25 @@ test("role overrides compose with peer bot settings, inherited routing and local
   writeFileSync(join(team, "AGENTS.local.md"), "Team-local");
   writeFileSync(join(team, "roles/leader/AGENTS.local.md"), "Role-local");
   writeFileSync(join(meta, "base.jsonc"), JSON.stringify({
-    bots: { "other:helper": { route: { cli: "pi", model: "bot" }, skills: { cwd: true, repo: false } } },
+    bots: { "other:helper": { trust: "always", route: { cli: "pi", model: "bot" }, skills: { cwd: true, repo: false } } },
     teams: { example: { roles: { leader: {
       bot: "other:helper", route: { cli: "pi", model: "lead", fallback: [{ cli: "pi", model: "fallback" }] },
       context: { repo: false },
     } } } },
   }));
-  writeFileSync(config, JSON.stringify({ extends: "./base.jsonc", teams: { example: { roles: { leader: { skills: { cwd: false } } } } } }));
+  writeFileSync(config, JSON.stringify({ extends: "./base.jsonc", teams: { example: { roles: { leader: { trust: "never", skills: { cwd: false } } } } } }));
   const plan = json("team", "resolve", "example", "--cwd", target, "--fallback");
   assert.equal(plan.route.model, "fallback");
+  assert.equal(plan.config.sources.trust.key, "teams.example.roles.leader.trust");
+  assert.ok(plan.cliCommand.args.includes("--no-approve"));
+  assert.ok(json("resolve", "other:helper").cliCommand.args.includes("--approve"));
   assert.equal(plan.route.routingFile, join(meta, "base.jsonc"));
   assert.equal(plan.config.sources["skills.cwd"].key, "teams.example.roles.leader.skills.cwd");
   assert.deepEqual(plan.config.skills, { bot: true, cwd: false, repo: false });
   assert.equal(plan.config.context.repo, false);
   assert.equal(plan.botHome, peer);
   assert.equal(plan.childEnvVars.BOTS_CURRENT_BOT, "other:helper");
-  assert.deepEqual(plan.cliCommand.context.promptFiles.map(p => p.layer), ["bot", "team", "team-local", "role", "role-local"]);
+  assert.deepEqual(plan.cliCommand.context.promptFiles.map(p => p.layer), ["session", "bot", "team", "team-local", "role", "role-local"]);
   assert.ok(plan.cliCommand.sessionsDir.startsWith(join(meta, "runtime/sessions/teams/example")));
   assert.equal(existsSync(plan.cliCommand.sessionsDir), false);
   assert.equal(json("resolve", "other:helper").route.model, "bot");
@@ -98,12 +101,13 @@ test("real child processes inherit team roles and cannot dispatch siblings, raw 
   const agent = join(meta, "fixture.cjs");
   writeFileSync(join(meta, "adapters/fixture.mjs"), `export default {
     name: 'fixture', binary: process.execPath, capabilities: [],
-    build: ({team, mode, bot}) => ({args:[${JSON.stringify(agent)}, team?.role ?? 'none', mode, bot.spawn]})
+    build: ({team, mode, bot, context}) => ({args:[${JSON.stringify(agent)}, team?.role ?? 'none', mode, bot.spawn, context.promptFiles[0].path]})
   }`);
   writeFileSync(agent, `
     const assert = require('node:assert/strict');
     const {spawnSync} = require('node:child_process');
-    const [role, mode, spawn] = process.argv.slice(2);
+    const [role, mode, spawn, session] = process.argv.slice(2);
+    assert.match(require('node:fs').readFileSync(session, 'utf8'), /hc run --bg/);
     assert.equal(role, process.env.BOTS_CURRENT_ROLE);
     assert.equal(process.cwd(), ${JSON.stringify(target)});
     const run = (...args) => spawnSync('bots', args, { encoding:'utf8' });

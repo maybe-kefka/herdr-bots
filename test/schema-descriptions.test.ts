@@ -1,0 +1,30 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { PACKAGE_ROOT } from "../dist/core/paths.js";
+
+test("all offline schema properties provide editor documentation", () => {
+  const dir = join(PACKAGE_ROOT, "skills/herdr-bots/scripts/assets/schemas");
+  const files = readdirSync(dir).filter(name => name.endsWith(".schema.json"));
+  assert.ok(files.length > 0);
+
+  function check(node: unknown, path: string) {
+    if (!node || typeof node !== "object") return;
+    if ("properties" in node && node.properties && typeof node.properties === "object") {
+      for (const [name, field] of Object.entries(node.properties)) {
+        const key = `${path}.properties.${name}`;
+        assert.ok(typeof field.description === "string" && field.description.trim(), key);
+        // Draft 7 忽略 $ref 的同级说明。用 allOf 引用公共定义，让属性保留独立提示。
+        assert.ok(!("$ref" in field), key);
+      }
+    }
+    for (const [name, child] of Object.entries(node)) check(child, `${path}.${name}`);
+  }
+
+  for (const file of files) {
+    const bundled = readFileSync(join(dir, file), "utf8");
+    assert.equal(bundled, readFileSync(join(PACKAGE_ROOT, "assets/schemas", file), "utf8"));
+    check(JSON.parse(bundled), file);
+  }
+});

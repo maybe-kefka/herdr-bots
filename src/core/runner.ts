@@ -13,11 +13,12 @@ import type {
   LaunchPlan,
   SpawnPolicy,
 } from "../types.js";
-import { buildCliCommand } from "../adapters/index.js";
+import { buildCliCommand, readSessionRules, SESSION_RULES_PATH } from "../adapters/index.js";
 import { AdapterRegistry } from "./adapter-registry.js";
 import { assertCanWriteTracked } from "./docs-store.js";
 import { ASSETS_DIR, resolveBotsPaths } from "./paths.js";
-import { loadConfig, migrateConfig, resolveSettings } from "./local-config.js";
+import { canonicalDirectory, supportsProjectTrust } from "./project-trust.js";
+import { loadConfig, migrateConfig, resolveSettings, trustedRoots } from "./local-config.js";
 import { loadTeam, resolveMember, teamNames } from "./teams.js";
 import { loadPeers, parseBotRef } from "./peers.js";
 import { getBot, listBots, migrateBotInstructions, validateBotName } from "./registry.js";
@@ -38,12 +39,14 @@ export function setupHome({
   extendsConfig = null,
   migrate = false,
   ignoreRepos = false,
+  withConsole = false,
   withCoordinator = false,
 }: {
   homeDir?: string;
   extendsConfig?: string | null;
   migrate?: boolean;
   ignoreRepos?: boolean;
+  withConsole?: boolean;
   withCoordinator?: boolean;
 } = {}) {
   const paths = resolveBotsPaths({ homeDir: homeDir ?? process.cwd() });
@@ -87,18 +90,14 @@ export function setupHome({
     writeFileSync(paths.localConfigFile, JSON.stringify(config, null, 2) + "\n", { flag: "wx", mode: 0o600 });
   }
 
-  let createdCoordinator = false;
-  if (withCoordinator) {
-    const coordDir = join(paths.botsDir, "coordinator");
-    if (!existsSync(coordDir)) {
-      initBot("coordinator", {
-        homeOpts: targetHome,
-        callerCwd: targetHome,
-        template: "coordinator",
-      });
-      createdCoordinator = true;
-    }
+  function scaffold(name: "console" | "coordinator"): boolean {
+    if (existsSync(join(paths.botsDir, name))) return false;
+    initBot(name, { homeOpts: targetHome, callerCwd: targetHome, template: name });
+    return true;
   }
+
+  const createdConsole = withConsole && scaffold("console");
+  const createdCoordinator = withCoordinator && scaffold("coordinator");
 
   return {
     home: targetHome,
@@ -111,6 +110,7 @@ export function setupHome({
     localConfigFile: paths.localConfigFile,
     createdLocalConfig,
     createdExample,
+    ...(withConsole ? { createdConsole } : {}),
     createdCoordinator,
     updatedGitignore,
   };
@@ -126,6 +126,7 @@ export interface LaunchPlanOptions {
   noRepo?: boolean;
   bg?: boolean;
   asyncDelivery?: boolean;
+  blockedTimeout?: number;
   watch?: string[];
   name?: string;
   scope?: string;
@@ -209,7 +210,9 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
       ? join(callerPaths.sessionsDir, `${(ref.peerLabel ?? "peer").replace(/[^a-zA-Z0-9_-]+/g, "_")}--${bot.name}`)
       : bot.sessionsDir;
 
+  const hasTaskEnvelope = Boolean(options.bg && (options.brief || options.task));
   const cliCommand = await buildCliCommand(bot, route, {
+    hasTaskEnvelope,
     team,
     settings,
     mode,
@@ -244,6 +247,11 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
   let hcCommand: { cmd: string; args: string[] } | null = null;
   let taskEnvelope: string | null = null;
   let watcher: LaunchPlan["watcher"];
+  const blockedTimeout = options.blockedTimeout ?? 300;
+  if (options.blockedTimeout !== undefined && !options.asyncDelivery) throw new Error("--blocked-timeout requires --async.");
+  if (!Number.isInteger(blockedTimeout) || blockedTimeout < 1 || blockedTimeout > 86400) {
+    throw new Error("--blocked-timeout must be an integer from 1 to 86400 seconds.");
+  }
   if (options.watch?.length && !options.asyncDelivery) throw new Error("--watch requires --async.");
   if (options.asyncDelivery && (!options.bg || !(options.brief || options.task))) {
     throw new Error("--async requires --bg and --brief or --task.");
@@ -292,7 +300,7 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
       if (team) labels.push(`team=${team.team}`, `run=${team.runId}`);
       // 直接回报的 Agent 由其负责人交付。投递成功不占用父会话，只上报异常。
       const notifyOnFailure = !files.length && owner === process.env.HC_TERMINAL_ID ? owner : undefined;
-      watcher = { name: `watch-${randomUUID().slice(0, 12)}`, files, labels, notifyOnFailure };
+      watcher = { name: `watch-${randomUUID().slice(0, 12)}`, blockedTimeout, files, labels, notifyOnFailure };
       hcArgs.push("--json", "--label", "delivery=pending");
     }
     hcArgs.push("--");
@@ -310,9 +318,12 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
     hcArgs.push(cliCommand.cmd, ...cliCommand.args);
     hcCommand = { cmd: "hc", args: hcArgs };
 
-    if (options.brief || options.task) {
+    if (hasTaskEnvelope) {
       const parts: string[] = [];
       if (options.scope) parts.push(`scope=${options.scope}`);
+      if (cliCommand.inlineSessionRules) {
+        parts.push(`Session rules: ${cliCommand.inlineSessionRules.replace(/\s+/g, " ")}`);
+      }
       for (const pf of cliCommand.inlinePromptFiles) {
         const key =
           pf.layer === "bot" ? "persona" : pf.layer === "repo" ? "repo_memory" : pf.layer === "bot-memory" ? "bot_memory" : pf.layer;
@@ -394,6 +405,7 @@ export function executeLaunchPlan(plan: LaunchPlan): number {
   if (process.env.BOTS_CURRENT_TEAM && (!plan.team || plan.team.runId !== process.env.BOTS_TEAM_RUN_ID)) {
     throw new Error("Team sessions may only dispatch allowed members with bots run --role <role>.");
   }
+  if (plan.cliCommand.trust.warning) console.error(`Warning: ${plan.cliCommand.trust.warning}`);
   materializeRuntimeCli(resolveBotsPaths(plan.home).runtimeBinDir);
   if (plan.cliCommand.needsSessionDir && plan.cliCommand.sessionsDir) {
     mkdirSync(plan.cliCommand.sessionsDir, { recursive: true });
@@ -426,12 +438,13 @@ export function executeLaunchPlan(plan: LaunchPlan): number {
     if (launch.status !== 0) throw new Error(`Failed to launch ${plan.terminalName}. Check hc ls before retrying.`);
     const target = JSON.parse(launch.stdout).address;
     if (typeof target !== "string" || !target) throw new Error(`Missing hc terminal ID for ${plan.terminalName}`);
-    const { name, labels, files, notifyOnFailure } = plan.watcher;
+    const { name, labels, files, notifyOnFailure, blockedTimeout } = plan.watcher;
     const result = spawnSync("hc", [
       "run", "--bg", "--json", "--name", name,
       ...(notifyOnFailure ? ["--no-notify"] : []),
       ...[...labels, `target=${target}`].flatMap(label => ["--label", label]),
-      "--", process.execPath, join(ASSETS_DIR, "dispatch-watcher.mjs"), target, plan.taskEnvelope, notifyOnFailure ?? "-", ...files,
+      "--", process.execPath, join(ASSETS_DIR, "dispatch-watcher.mjs"), target, plan.taskEnvelope, notifyOnFailure ?? "-",
+      `--blocked-timeout=${blockedTimeout}`, ...files,
     ], { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
     if (result.error || result.status !== 0) {
       throw new Error(`Started ${target}, watcher launch failed. Inspect hc get ${target} and hc ls before retrying.`);
@@ -482,7 +495,7 @@ export function initBot(
     const templateDir = join(paths.templatesDir, options.template);
     if (!existsSync(templateDir)) {
       throw new Error(
-        `Unknown bot template "${options.template}" (looked in ${paths.templatesDir}). Available templates: coordinator`
+        `Unknown bot template "${options.template}" (looked in ${paths.templatesDir}). Available templates: console, coordinator`
       );
     }
     mkdirSync(join(botDir, "skills"), { recursive: true });
@@ -548,6 +561,13 @@ export async function runDoctor(homeOpts?: HomeInput): Promise<DoctorReport> {
       : `missing ${paths.gitignoreFile} (run "bots setup")`,
   });
 
+  try {
+    readSessionRules();
+    checks.push({ name: "session-rules", ok: true, detail: SESSION_RULES_PATH });
+  } catch (error) {
+    checks.push({ name: "session-rules", ok: false, detail: String(error) });
+  }
+
   const hcPath = commandExists("hc");
   checks.push({
     name: "hc",
@@ -566,6 +586,10 @@ export async function runDoctor(homeOpts?: HomeInput): Promise<DoctorReport> {
     const config = loadConfig(homeOpts);
     const routing = loadModelRouting(homeOpts, config);
     configured = configuredClis(routing);
+    for (const root of trustedRoots(config).paths) {
+      const canonical = canonicalDirectory(root);
+      checks.push({ name: "trustedRoot", ok: !!canonical, detail: canonical ?? `Not an accessible directory: ${root}` });
+    }
     const legacy = config.legacy === "active" || config.legacyDefaults;
     checks.push({
       name: "config",
@@ -596,6 +620,13 @@ export async function runDoctor(homeOpts?: HomeInput): Promise<DoctorReport> {
       const { adapter, source } = await registry.load(cli);
       const found = adapter.probe ? await adapter.probe(adapter.binary) : commandExists(adapter.binary);
       const required = configured.has(cli);
+      if (required) {
+        checks.push({
+          name: `trust:${cli}`, ok: true,
+          detail: supportsProjectTrust(adapter) ? "Per-launch project trust (always, never)" :
+            "Native trust only. Automatic trust may prompt, trust=never is unsupported.",
+        });
+      }
       checks.push({
         name,
         ok: Boolean(found) || !required,

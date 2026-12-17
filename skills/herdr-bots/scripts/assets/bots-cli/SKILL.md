@@ -5,7 +5,9 @@ description: Use the `bots` CLI to read or update target repo memory (`bots repo
 
 # `bots` CLI Pointer
 
-Use `bots` directly in agents launched by `bots coord` or `bots run`. The caller supplies its CLI on `PATH` and its workspace via `HERDR_BOTS_HOME`, including in external worktrees and `hc run --bg` sessions. No global installation is required.
+Use `bots` directly in agents launched by `bots console`, `bots coord` or `bots run`. The caller supplies its CLI on `PATH` and its workspace via `HERDR_BOTS_HOME`, including in external worktrees and `hc run --bg` sessions. No global installation is required.
+
+Console clarifies the request and checks direct reports. Coordinator owns one project's execution. For an assigned task, reply to the verified existing owner with `hc send`. Keep follow-ups with the same assignee and delegate distinct subtasks only when authorized.
 
 Reach for `bots` in these situations:
 
@@ -16,7 +18,7 @@ Reach for `bots` in these situations:
 
 Inside a team check `BOTS_CURRENT_ROLE`, `BOTS_TEAM_SPAWN` and `bots team show "$BOTS_CURRENT_TEAM"`. Preview and launch only allowed members with `bots resolve --role <role>` and `bots run --role <role>`. Use `BOTS_TEAM_DIR` to locate team contracts. Keep team-specific instructions in the team or role AGENTS.local.md.
 
-Keep the coordinator available. For background tasks preview and launch with `--bg --async`. Record the target and watcher IDs and yield to the user. Successful submission is silent inside hc. Expect a final result, escalation or failure from the direct assignee. Use `--watch <new-file>` only for a direct handoff without a reply channel. Leave internal team milestones to the leader. Keep waiting and long checks in background terminals.
+For background tasks preview and launch with `--bg --async`. Record the target and watcher IDs. Successful submission is silent inside hc. For `delivery=blocked` during startup, inspect the original prompt and allow the original watcher to resume on idle (`--blocked-timeout` defaults to 300 seconds). Check `cliCommand.trust` in the launch preview for per-process project trust. Expect a final result, escalation or failure from the direct assignee. Use `--watch <new-file>` only for a direct handoff without a reply channel. Leave internal team milestones to the leader.
 
 ## Rules
 

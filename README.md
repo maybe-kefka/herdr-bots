@@ -66,15 +66,27 @@ Skill 与 `AGENTS.md` 跟着项目走是正确的默认实践，但把所有技�
 
 ```bash
 bash .agents/skills/herdr-bots/scripts/install.sh
-./.herdr-bots/bin/bots setup --with-coordinator
+./.herdr-bots/bin/bots setup --with-console --with-coordinator
 # 根据所用编码 CLI 配置 .herdr-bots/config.local.jsonc
 ./.herdr-bots/bin/bots doctor
-./.herdr-bots/bin/bots coord
+./.herdr-bots/bin/bots console --resolve
+./.herdr-bots/bin/bots console
 ```
 
-**无需全局安装。** 在终端使用 `./.herdr-bots/bin/bots`，也可跳过安装，直接执行 `node .agents/skills/herdr-bots/scripts/bots.mjs`。`coord` 和 `run` 会把调用方的 CLI 加入子进程的 `PATH` 并传递工作区，跨仓、worktree 和 `hc run --bg` 会话中都能直接使用 `bots`。如需用户级链接，可用 `install.sh --global`，详见[安装说明](skills/herdr-bots/references/install-and-setup.md)。
+**无需全局安装。** 在终端使用 `./.herdr-bots/bin/bots`，也可跳过安装，直接执行 `node .agents/skills/herdr-bots/scripts/bots.mjs`。`console`、`coord` 和 `run` 会把调用方的 CLI 加入子进程的 `PATH` 并传递工作区，跨仓、worktree 和 `hc run --bg` 会话中都能直接使用 `bots`。如需用户级链接，可用 `install.sh --global`，详见[安装说明](skills/herdr-bots/references/install-and-setup.md)。
 
 ---
+
+每次启动都会注入随 CLI 分发的会话规则，提示所有 Bot 将耗时命令放到后台、按通知恢复。用 `bots resolve` 查看 `[session]`。关闭上下文或技能仍保留这层规则。规则通过提示词生效，命令调度由 Bot 执行。
+
+由模型引导 setup 时，会检查仓库已有的脚本入口并给出对应包管理器的启动命令。需要新增时先展示目标文件和命令，获得明确同意后才编辑。没有脚本机制则跳过。`bots setup` 自身保持非交互，保留宿主清单。详见[可选脚本](skills/herdr-bots/references/install-and-setup.md#optional-repository-scripts)。
+
+### 选择入口
+
+- **`bots console`** 开启长期对话。Console 消除歧义，补齐验收条件，获准后直接异步派给执行者、Coordinator 或 Team 的 leader。确认排队后立即交还对话，收到回报再核实证据并向用户交付。
+- **`bots coord`** 直接推进一个项目。Coordinator 先读目标仓规则，按风险选择 L0–L3，直接执行或组织获准协作。在本仓的 iteration Team 中，它仍是 leader。
+
+两个开关可单独使用。已有工作区用 `bots setup --with-console` 增加入口，已有 Bot 目录和本地记忆保持原样。Pi 分别使用 `runtime/sessions/console/` 和 `runtime/sessions/coordinator/`，保留历史会话。两个 Bot 默认使用 `architecture` 路由，本机覆盖写入 `config.local.jsonc` 的 `bots.console.route` 和 `bots.coordinator.route`。更新后重新启动相应入口。裸 `bots` 显示帮助。
 
 ## 工作区结构
 
@@ -120,20 +132,22 @@ Bot、Team 和角色的本机补充指令使用 `AGENTS.local.md`。Bot 仍兼�
 
 已有 `routing.jsonc` 的工作区可继续使用。先运行 `bots doctor`，再用 `bots setup --migrate` 备份并合并旧配置。详见[继承与迁移说明](skills/herdr-bots/references/install-and-setup.md#upgrade-an-existing-workspace)。
 
+**项目目录信任**。在调用方的 `config.local.jsonc` 中加入 `"trustedRoots": ["~/projects/example"]`，即可覆盖该目录下的仓库和工作树。请先核实这些目录中的扩展和项目配置。Pi 只在本次启动使用 `--approve`，全局配置和工具权限保持原样。用 `bots doctor` 检查目录和适配器，`bots resolve --json` 查看 `cliCommand.trust`。[按 Bot 和角色设置策略](skills/herdr-bots/references/install-and-setup.md#project-trust)。
+
 **适配新 CLI**：在 `.herdr-bots/adapters/<cli>.mjs` 放入 ESM 适配器并在 `config.local.jsonc` 指定 `"cli": "<cli>"`，无需重新打包。接口规范与前提条件见 [`how-to-adapt-new-cli.md`](skills/herdr-bots/references/how-to-adapt-new-cli.md)。
 
 ---
 
-## 协调器异步交接
+## 异步交接
 
-前台保持可对话。使用 `bots resolve` 预览，确认参数后派发。以下示例中的交接目录须已存在，监听文件须是本轮新文件。
+同一任务由原负责人继续推进。子级用 `hc get` 核实 owner，向现有终端 `hc send` 回报结果或阻塞。使用 `bots resolve` 预览，确认参数后派发。以下示例中的交接目录须已存在，监听文件须是本轮新文件。
 
 ```bash
 bots run implementer --bg --async --cwd "$WT" --scope "$ROUND" \
   --brief "$SCRATCH/handoff.md"
 ```
 
-返回的 target 和 watcher ID 表示已排队。后台 watcher 等待 Agent 就绪并投递一次。在 hc 内省略 `--watch` 时，投递成功静默，投递异常回报创建者。团队由 leader 验收内部交付，向委托方汇报最终结果或需要上级决定的阻塞。仅当直接受托方缺少回报渠道时才用 `--watch <文件>` 监听本级交付。此时首个非空文件出现、目标阻塞、报错或退出会触发通知。收到通知再核对目标的 delivery 标签和交付证据。详见[异步交接](skills/herdr-bots/references/teams.md#asynchronous-handoff)。
+返回的 target 和 watcher ID 表示已排队。启动遇到确认提示时，目标标记为 `delivery=blocked`。在原终端处理提示，watcher 会在恢复就绪后自动投递一次。默认保留 300 秒，可用 `--blocked-timeout <秒>` 调整。在 hc 内省略 `--watch` 时，投递成功静默，投递异常回报创建者。团队由 leader 验收内部交付，向委托方汇报最终结果或需要上级决定的阻塞。仅当直接受托方缺少回报渠道时才用 `--watch <文件>` 监听本级交付。投递后首个非空文件出现、目标阻塞、报错或退出会触发通知。收到通知再核对目标的 delivery 标签和交付证据。详见[异步交接](skills/herdr-bots/references/teams.md#asynchronous-handoff)。
 
 ## 常用命令
 
@@ -141,12 +155,13 @@ bots run implementer --bg --async --cwd "$WT" --scope "$ROUND" \
 
 | 命令 | 说明 |
 | --- | --- |
-| `bots setup` | 初始化 `.herdr-bots/`（`--with-coordinator`、`--extends`、`--migrate`、`--ignore-repos`） |
+| `bots setup` | 初始化 `.herdr-bots/`（`--with-console`、`--with-coordinator`、`--extends`、`--migrate`、`--ignore-repos`） |
 | `bots team ls / show / init / resolve / run` | 管理团队、预览角色、启动 leader。成员通过 `bots resolve --role <角色>` 和 `bots run --role <角色>` 派发 |
-| `bots coord` | 快捷在当前目录启动 root `coordinator`（`--bot <ref>`、`--resolve`、`--bg`） |
+| `bots console` | 在当前目录启动长期对话（`--bot <ref>`、`--resolve`、`--bg`） |
+| `bots coord` | 启动项目协调器（`bots coord --resolve` 预览，别名 `bots coordinator`） |
 | `bots doctor` / `bots adapters` | 检查工作区、`hc`、路由、Bot、Peer 与全部 CLI 适配器 |
 | `bots ls` / `bots peers` | 查看 Bot 清单（含解析后路由）与跨仓别名 |
-| `bots init <name>` | 创建 Bot 骨架（`--template coordinator`、`--local`） |
+| `bots init <name>` | 创建 Bot 骨架（`--template console`、`--template coordinator`、`--local`） |
 | `bots resolve` / `bots run <bot-ref>` | 预览或启动本地/跨仓 Bot（前景交互或 `--bg` 经 `hc` 托管） |
 | `bots repo <ls\|path\|read\|write>` | 读写目标仓跨会话记忆（`.herdr-bots/repos/<repo-path>/`） |
 | `bots memory <path\|read\|write>` | 读写 Bot 本机长期记忆（`<bot>/AGENTS.local.md`） |

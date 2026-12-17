@@ -66,15 +66,27 @@ Copy [the skill](skills/herdr-bots/) to `.agents/skills/herdr-bots/` and run the
 
 ```bash
 bash .agents/skills/herdr-bots/scripts/install.sh
-./.herdr-bots/bin/bots setup --with-coordinator
+./.herdr-bots/bin/bots setup --with-console --with-coordinator
 # Configure .herdr-bots/config.local.jsonc for your coding CLI
 ./.herdr-bots/bin/bots doctor
-./.herdr-bots/bin/bots coord
+./.herdr-bots/bin/bots console --resolve
+./.herdr-bots/bin/bots console
 ```
 
-**No global install required.** In your shell, use `./.herdr-bots/bin/bots` or skip installation with `node .agents/skills/herdr-bots/scripts/bots.mjs`. Agents launched by `coord` or `run` inherit the caller’s CLI on `PATH` and its workspace, even in external worktrees and via `hc run --bg`. For a user-wide link, see [installation scopes](skills/herdr-bots/references/install-and-setup.md) or use `install.sh --global`.
+**No global install required.** In your shell, use `./.herdr-bots/bin/bots` or skip installation with `node .agents/skills/herdr-bots/scripts/bots.mjs`. Agents launched by `console`, `coord` or `run` inherit the caller’s CLI on `PATH` and its workspace, even in external worktrees and via `hc run --bg`. For a user-wide link, see [installation scopes](skills/herdr-bots/references/install-and-setup.md) or use `install.sh --global`.
 
 ---
+
+Each launch injects bundled session rules that tell every bot to run long commands in the background and resume on notification. Inspect `[session]` in `bots resolve`. Context and skill filters preserve these instructions. The bot schedules its own commands.
+
+During guided setup, the agent checks for existing scripts and gives the command for the project's package manager. It shows the file and proposed command and asks for explicit consent before adding a script. It skips projects without a script mechanism. `bots setup` stays non-interactive and leaves host manifests untouched. See [optional scripts](skills/herdr-bots/references/install-and-setup.md#optional-repository-scripts).
+
+### Choose an entry point
+
+- **`bots console`** starts an ongoing conversation. Console clarifies intent and acceptance criteria. With permission, it dispatches directly to an executor, Coordinator or a team leader, yields as soon as the task is queued and verifies the evidence before reporting to the user.
+- **`bots coord`** starts one project. Coordinator reads the target repository rules, chooses L0–L3 by risk and works directly or organizes authorized collaboration. It remains the leader of this repository's iteration team.
+
+Use either setup flag independently. Add Console to an existing workspace with `bots setup --with-console`. Existing bot directories and local memories stay intact. Pi keeps separate histories under `runtime/sessions/console/` and `runtime/sessions/coordinator/`. Both bots use the `architecture` route by default. Set machine preferences in `config.local.jsonc` under `bots.console.route` and `bots.coordinator.route`. Restart the affected entry point to load changes. Bare `bots` prints help.
 
 ## Workspace
 
@@ -120,20 +132,22 @@ Bots, teams and roles use `AGENTS.local.md` for local instructions. A bot with o
 
 Existing workspaces with `routing.jsonc` keep working. Run `bots doctor`, then `bots setup --migrate` to back up and combine legacy settings. See [migration details](skills/herdr-bots/references/install-and-setup.md#upgrade-an-existing-workspace).
 
+**Project trust**. Add `"trustedRoots": ["~/projects/example"]` in the caller's `config.local.jsonc` to cover repositories and worktrees under a reviewed directory. Project resources can run code. Pi receives `--approve` for one launch, preserving global settings and tool permissions. Check roots and adapters with `bots doctor` and inspect `cliCommand.trust` in `bots resolve --json`. See [per-bot and role policies](skills/herdr-bots/references/install-and-setup.md#project-trust).
+
 **Custom CLIs**: drop an ESM adapter into `.herdr-bots/adapters/<cli>.mjs` and reference `"cli": "<cli>"` in `config.local.jsonc`—no rebuild needed. See [`how-to-adapt-new-cli.md`](skills/herdr-bots/references/how-to-adapt-new-cli.md).
 
 ---
 
 ## Asynchronous handoff
 
-Keep the user terminal available. Preview with `bots resolve` and launch with identical flags. Use an existing handoff directory and fresh file paths.
+Keep follow-ups with the same assignee. Children verify the owner with `hc get` and use `hc send` to report results or blockers to the existing terminal. Preview with `bots resolve` and launch with identical flags. Use an existing handoff directory and fresh file paths.
 
 ```bash
 bots run implementer --bg --async --cwd "$WT" --scope "$ROUND" \
   --brief "$SCRATCH/handoff.md"
 ```
 
-The target and watcher IDs identify a queued task. A background watcher waits for readiness and sends once. Inside hc, delivery-only watchers stay silent on success and report dispatch failures to the creator. Team leaders handle internal acceptance and report verified results or escalated blockers. Reserve `--watch <file>` for direct handoffs without a reply channel. With files it signals the first nonempty file, target blockage, error or exit. On notification check the delivery label and evidence. See [asynchronous handoff](skills/herdr-bots/references/teams.md#asynchronous-handoff).
+The target and watcher IDs identify a queued task. A startup prompt sets `delivery=blocked`. Resolve it in the original terminal and the watcher sends once when the target becomes idle. Set `--blocked-timeout <seconds>` to change the 300-second grace period. Inside hc, delivery-only watchers stay silent on success and report dispatch failures to the creator. Team leaders handle internal acceptance and report verified results or escalated blockers. Reserve `--watch <file>` for direct handoffs without a reply channel. After submission the file watcher signals the first nonempty file, target blockage, error or exit. On notification check the delivery label and evidence. See [asynchronous handoff](skills/herdr-bots/references/teams.md#asynchronous-handoff).
 
 ## Commands
 
@@ -141,12 +155,13 @@ Run `bots --skill` for the live agent manual, or `bots <cmd> --help` for full op
 
 | Command | Purpose |
 | --- | --- |
-| `bots setup` | Initialize `.herdr-bots/` (`--with-coordinator`, `--extends`, `--migrate`, `--ignore-repos`) |
+| `bots setup` | Initialize `.herdr-bots/` (`--with-console`, `--with-coordinator`, `--extends`, `--migrate`, `--ignore-repos`) |
 | `bots team ls / show / init / resolve / run` | Manage teams, preview roles and start the leader. Members use `bots resolve --role <role>` and `bots run --role <role>` for dispatch. |
-| `bots coord` | Quick-launch root `coordinator` in current `cwd` (`--bot <ref>`, `--resolve`, `--bg`) |
+| `bots console` | Start a conversation in the current directory (`--bot <ref>`, `--resolve`, `--bg`) |
+| `bots coord` | Start the project coordinator (preview with `bots coord --resolve`, alias `bots coordinator`) |
 | `bots doctor` / `bots adapters` | Verify workspace, `hc`, routing, bots, peers, and CLI adapters |
 | `bots ls` / `bots peers` | List bots (with resolved routes) and peer workspace aliases |
-| `bots init <name>` | Scaffold a bot (`--template coordinator`, `--local`) |
+| `bots init <name>` | Scaffold a bot (`--template console`, `--template coordinator`, `--local`) |
 | `bots resolve` / `bots run <bot-ref>` | Preview or launch a local/peer bot (foreground or `--bg` via `hc`) |
 | `bots repo <ls\|path\|read\|write>` | Manage target-repo local memory (`.herdr-bots/repos/<repo-path>/`) |
 | `bots memory <path\|read\|write>` | Manage bot local memory (`<bot>/AGENTS.local.md`) |

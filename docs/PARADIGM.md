@@ -58,9 +58,13 @@ In `herdr-bots`, a **Bot** is not a role-playing character—it is a **modular, 
 
 A bot is independently usable. A team binds bots to roles and owns orchestration, contracts and verification scripts. A run starts at its leader and shares a run ID across child roles. The CLI verifies declared permissions and composes only the selected role instructions and team skills. Agents advance the workflow. Team membership adds common and role-specific context to the base layers. Each instruction directory can have a private AGENTS.local.md.
 
-### Responsive coordination
+### Responsive sessions
 
-Each coordinator delegates to and accepts work from its direct assignees. Team leaders own internal milestones, reviews, retries and cleanup. They report a verified result or escalate a blocker that needs the caller. A user-facing coordinator yields after dispatch and resumes on a direct report or an exceptional condition. File notifications are reserved for agreed deliverables from direct assignees without a reply channel.
+Every launch starts with the caller CLI's bundled session rules. They apply to standalone bots, Console, Coordinator, peer bots, and all team roles even when context filters and skill selection omit every optional source. The rules guide command scheduling and notification handling. The adapter carries the rules into the session. The host still controls actual process execution.
+
+The caller resolves per-launch project trust from its own settings and the canonical working directory. Project trust controls loading project resources independently of tool permissions and role restrictions. Adapters declare support for per-process trust flags. Global CLI state remains with the user. During asynchronous startup, a prompt can suspend delivery. The original watcher resumes on idle within a bounded interval and leaves the decision to the operator.
+
+Console keeps the user conversation open, resolves intent and defines acceptance. With permission it hands off directly to an executor, Coordinator or a team leader. Coordinator owns one project, checks its rules and scales verification from L0 to L3. It can work directly or organize authorized subtasks. Each caller accepts work from its direct assignees. Team leaders own internal milestones, reviews, retries and cleanup. They report a verified result or escalate a blocker that needs the caller. Console yields after queueing and resumes on a direct report, user request or exception. Children message their verified existing owner. Keep the same assignment with its active owner. File notifications are reserved for agreed deliverables from direct assignees without a reply channel.
 
 ## 4. Five Design Principles
 

@@ -1,5 +1,5 @@
 {
-  "description": "Root coordinator agent holding the task-to-bot router and orchestrating delegated bots",
+  "description": "Own delivery and verification for one project, independently or as a team leader",
   "role": "coordinator",
   "taskType": "architecture",
   "mode": "rw",

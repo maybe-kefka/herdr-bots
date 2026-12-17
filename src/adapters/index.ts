@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import type {
   BotDefinition,
@@ -13,13 +13,23 @@ import type {
   ResolvedRoute,
 } from "../types.js";
 import { loadConfig, resolveSettings, type LocalSettings, type SkillSelection } from "../core/local-config.js";
-import { resolveBotsPaths } from "../core/paths.js";
+import { ASSETS_DIR, resolveBotsPaths } from "../core/paths.js";
 import { isInsideBotsHome } from "../core/repo-docs.js";
+import { resolveProjectTrust } from "../core/project-trust.js";
 import { AdapterRegistry } from "../core/adapter-registry.js";
 
+export const SESSION_RULES_PATH = join(ASSETS_DIR, "session-rules.md");
+
+export function readSessionRules(): string {
+  const rules = readFileSync(SESSION_RULES_PATH, "utf8").trim();
+  if (!rules) throw new Error(`Empty session rules: ${SESSION_RULES_PATH}`);
+  return rules;
+}
+
 export interface AdapterBuildOptions {
+  hasTaskEnvelope?: boolean;
   team?: import("../core/teams.js").TeamMember;
-  settings?: LocalSettings;
+  settings?: LocalSettings & { trustedRoots?: string[] };
   mode?: BotMode;
   cwd?: string;
   repoContext?: RepoContext | null;
@@ -88,7 +98,10 @@ export function composeContext({
   homeOpts?: HomeInput;
 }): ComposedContext {
   const paths = resolveBotsPaths(homeOpts);
-  const promptFiles: PromptFileEntry[] = [];
+  // 所有调用方共用当前 CLI 的规则，独立于工作区上下文筛选和技能发现。
+  const promptFiles: PromptFileEntry[] = [
+    { layer: "session", label: "Session rules", path: SESSION_RULES_PATH },
+  ];
   const skillPaths: string[] = [];
   const missingSkillPaths: string[] = [];
 
@@ -168,7 +181,13 @@ export async function buildCliCommand(
     context.promptFiles.push(...options.team.promptFiles);
     for (const path of options.team.skillPaths) addUnique(context.skillPaths, path);
   }
+  const trust = resolveProjectTrust(adapter, cwd, settings.trust, settings.trustedRoots);
+  const sessionRules = readSessionRules();
+  const hasTaskEnvelope = Boolean(options.hasTaskEnvelope);
   const command = await adapter.build({
+    hasTaskEnvelope,
+    sessionRules,
+    trust: trust.effective,
     team: options.team,
     bot: { ...bot, inheritCwdContext: settings.context?.cwd ?? bot.inheritCwdContext },
     route,
@@ -183,14 +202,24 @@ export async function buildCliCommand(
   if (!Array.isArray(command?.args) || !command.args.every((arg) => typeof arg === "string")) {
     throw new Error(`Adapter "${route.cli}" must return args: string[].`);
   }
+  // 优先使用原生指令通道。只有实际投递任务时才能用首条消息兜底。
+  const composed = command.composedPrompt;
+  const passesFile = (path: string) => command.args.some(arg => arg === path || arg.endsWith("=" + path));
+  const carriesRules = passesFile(SESSION_RULES_PATH) || command.args.some(arg => arg.includes(sessionRules)) ||
+    (composed?.sources.some(src => src.path === SESSION_RULES_PATH) && passesFile(composed.outputPath));
+  if (!carriesRules && !hasTaskEnvelope) {
+    throw new Error(`Adapter "${route.cli}" must pass the session rules via prompt files or sessionRules for interactive launches. See the adapter guide.`);
+  }
   return {
+    trust,
     cmd: adapter.binary,
     args: command.args,
     needsSessionDir: Boolean(command.sessionsDir && !options.ephemeral),
     sessionsDir: command.sessionsDir ?? null,
     composedPrompt: command.composedPrompt ?? null,
-    inlinePromptFiles: command.inlinePromptFiles ?? [],
-    notes: command.notes ?? [],
+    inlinePromptFiles: (command.inlinePromptFiles ?? []).filter(file => file.layer !== "session"),
+    inlineSessionRules: carriesRules ? undefined : sessionRules,
+    notes: [...(command.notes ?? []), ...(trust.warning ? [trust.warning] : [])],
     context,
   };
 }

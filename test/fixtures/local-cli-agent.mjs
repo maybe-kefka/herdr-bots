@@ -1,10 +1,12 @@
 // Copied beside the workspace adapter, outside the package and its node_modules.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 
-const [home, bot, cwd, version] = process.argv.slice(2);
+const [home, bot, cwd, version, rules] = process.argv.slice(2);
+assert.equal(rules, join(home, ".agents/skills/herdr-bots/scripts/assets/session-rules.md"));
+assert.match(readFileSync(rules, "utf8"), /hc run --bg/);
 const runtimeBin = join(home, ".herdr-bots", "runtime", "bin");
 const tools = join(home, "tools");
 const path = process.env.PATH.split(delimiter);

@@ -5,8 +5,11 @@ import { dirname } from "node:path";
 import { createInterface } from "node:readline";
 
 const [target, task, notifyOnFailure, ...files] = process.argv.slice(2);
+const blockedTimeout = files[0]?.startsWith("--blocked-timeout=")
+  ? Number(files.shift().split("=")[1]) : 300;
 const watchers = [];
 let events;
+let deadline;
 let finished = false;
 let delivery = "failed";
 
@@ -19,6 +22,7 @@ function hc(...args) {
 function finish(message, code = 0) {
   if (finished) return;
   finished = true;
+  clearTimeout(deadline);
   console.log(`${target} delivery=${delivery} ${message}`);
   for (const watcher of watchers) watcher.close();
   events?.kill();
@@ -48,28 +52,54 @@ function checkFiles() {
   } catch (error) { fail(error); }
 }
 
-function monitor() {
-  for (const dir of new Set(files.map(dirname))) {
-    watchers.push(watch(dir, checkFiles).on("error", fail));
-  }
-  // 订阅后再检查当前状态，覆盖投递与开始监听之间已写入的文件。
+// 订阅后立即读一次当前状态，避免错过启动、解除阻塞或文件生成。
+function subscribe() {
+  if (events) return;
   events = spawn("hc", ["events", "--terminal", target, "--json"], { stdio: ["ignore", "pipe", "inherit"] });
   events.on("error", fail);
   events.on("exit", () => fail(new Error("Terminal event stream closed")));
-  function checkTarget() {
-    if (finished) return;
-    checkFiles();
-    if (finished) return;
-    try {
-      const current = JSON.parse(hc("get", target, "--json"));
-      if (current.state !== "live" || ["blocked", "error"].includes(current.status?.state)) {
-        finish(`target=${current.status?.state ?? current.state} before handoff`, 1);
-      }
-    } catch (error) { fail(error); }
-  }
   createInterface({ input: events.stdout }).on("line", line => {
-    if (/blocked|error|exited|ended|removed|lost|finished/i.test(line)) checkTarget();
+    if (deadline || /blocked|error|exited|ended|removed|lost|finished/i.test(line)) checkTarget();
   });
+}
+
+function checkTarget() {
+  if (finished) return;
+  try {
+    if (delivery === "sent") checkFiles();
+    if (finished) return;
+    const current = JSON.parse(hc("get", target, "--json"));
+    const state = current.status?.state;
+    if (delivery === "sent") {
+      if (current.state !== "live" || state === "blocked" || state === "error") {
+        finish(`target=${state ?? current.state} before handoff`, 1);
+      }
+      return;
+    }
+    if (current.state !== "live" || state === "error") throw new Error(`Target unavailable (${state ?? current.state})`);
+    if (current.labels.delivery !== "blocked" || current.turn > 0) {
+      delivery = "unknown";
+      throw new Error("Target changed during startup");
+    }
+    if (state === "idle") sendTask();
+  } catch (error) { fail(error); }
+}
+
+function sendTask() {
+  clearTimeout(deadline);
+  deadline = undefined;
+  // 只有明确回执才标记成功。发送后即使回执丢失也不自动重试。
+  delivery = "unknown";
+  const receipt = JSON.parse(hc("send", target, task, "--if", "idle", "--json"));
+  if (!receipt.started) throw new Error("Task delivery unconfirmed");
+  delivery = "sent";
+  hc("label", target, "delivery=sent");
+  console.log(`Sent [TASK] to ${target}`);
+  if (!files.length) return finish("delivery only");
+  for (const dir of new Set(files.map(dirname))) {
+    watchers.push(watch(dir, checkFiles).on("error", fail));
+  }
+  subscribe();
   checkTarget();
 }
 
@@ -78,13 +108,16 @@ try {
     if (statSync(file, { throwIfNoEntry: false })) throw new Error(`Watch file already exists: ${file}`);
   }
   const ready = JSON.parse(hc("wait", target, "--timeout", "60", "--json"));
-  if (!ready.ended || ready.status !== "idle") throw new Error(`Target not ready (${ready.status})`);
-  delivery = "unknown";
-  const receipt = JSON.parse(hc("send", target, task, "--if", "idle", "--json"));
-  if (!receipt.started) throw new Error("Task delivery unconfirmed");
-  delivery = "sent";
-  hc("label", target, "delivery=sent");
-  console.log(`Sent [TASK] to ${target}`);
-  if (files.length) monitor();
-  else finish("delivery only");
+  if (ready.status === "blocked") {
+    // 提示由操作者处理。原 watcher 仅等待同一终端恢复 idle。
+    subscribe();
+    hc("label", target, "delivery=blocked");
+    console.log(`${target} delivery=blocked waiting up to ${blockedTimeout}s for idle`);
+    deadline = setTimeout(() => fail(new Error("Startup blocked timeout")), blockedTimeout * 1000);
+    checkTarget();
+  } else if (ready.ended && ready.status === "idle") {
+    sendTask();
+  } else {
+    throw new Error(`Target not ready (${ready.status})`);
+  }
 } catch (error) { fail(error); }

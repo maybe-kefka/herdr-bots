@@ -60,7 +60,7 @@ test("repo-docs traces git worktrees to canonical root and composes cwd + bot + 
     const plan = await buildLaunchPlan("builder", { cwd: wtDir, homeOpts: home });
     assert.deepEqual(
       plan.cliCommand.context.promptFiles.map((p) => p.layer),
-      ["bot", "bot-memory", "repo"]
+      ["session", "bot", "bot-memory", "repo"]
     );
     assert.ok(plan.cliCommand.context.skillPaths.includes(join(PACKAGE_ROOT, "assets", "bots-cli")));
     assert.ok(plan.cliCommand.context.skillPaths.includes(join(home, ".herdr-bots", "bots", "builder", "skills")));
@@ -87,7 +87,9 @@ test("adapters build correct CLI flags for pi, agy, codex, and claude", async ()
       { cli: "pi", provider: "p", model: "m", thinking: "max", fallback: [], matchedBy: "routes.work", routingFile: null },
       { cwd: repoDir, repoContext, homeOpts: home }
     );
-    assert.equal(piCmd.args.filter((a) => a === "--append-system-prompt").length, 2);
+    assert.equal(piCmd.args.filter((a) => a === "--append-system-prompt").length, 3);
+    const session = piCmd.context.promptFiles[0];
+    assert.equal(piCmd.args[piCmd.args.indexOf("--append-system-prompt") + 1], session.path);
     assert.equal(piCmd.args[piCmd.args.indexOf("--exclude-tools") + 1], "edit,write");
 
     const agyCmd = await buildCliCommand(
@@ -97,6 +99,13 @@ test("adapters build correct CLI flags for pi, agy, codex, and claude", async ()
     );
     assert.equal(agyCmd.args.filter((a) => a === "--add-dir").length, 2);
     assert.equal(agyCmd.inlinePromptFiles.length, 2);
+    assert.match(agyCmd.args[agyCmd.args.indexOf("--prompt-interactive") + 1], /hc run --bg/);
+    const task = await buildLaunchPlan("auditor", {
+      homeOpts: home, cwd: repoDir, cli: "agy", bg: true, task: "audit", asyncDelivery: true,
+    });
+    assert.ok(!task.cliCommand.args.includes("--prompt-interactive"));
+    assert.equal(task.taskEnvelope!.split("hc run --bg").length, 2);
+    assert.match(task.taskEnvelope!, /Session rules: .*persona=.*audit/);
 
     const codexCmd = await buildCliCommand(
       bot,
@@ -112,7 +121,29 @@ test("adapters build correct CLI flags for pi, agy, codex, and claude", async ()
       { cwd: repoDir, repoContext, homeOpts: home }
     );
     assert.ok(claudeCmd.args.includes("--append-system-prompt-file"));
+    for (const cmd of [codexCmd, claudeCmd]) {
+      assert.deepEqual(cmd.composedPrompt?.sources.map(f => f.layer), ["session", "bot", "repo"]);
+      assert.ok(cmd.args.some(arg => arg.includes(cmd.composedPrompt!.outputPath)));
+    }
     assert.ok(claudeCmd.args.includes("--permission-mode"));
+    assert.equal(piCmd.trust.effective, "inherit");
+    assert.ok(!piCmd.args.includes("--approve") && !piCmd.args.includes("--no-approve"));
+    for (const [cli, guard] of [["pi", "--exclude-tools"], ["agy", "--mode"], ["codex", "--sandbox"], ["claude", "--permission-mode"]]) {
+      const build = trust => buildCliCommand(bot, {
+        cli, provider: null, model: null, thinking: null, fallback: [], matchedBy: "test", routingFile: null,
+      }, { cwd: repoDir, homeOpts: home, settings: { trust } });
+      const approved = await build("always");
+      assert.ok(approved.args.includes(guard));
+      assert.equal(approved.args.includes("--approve"), cli === "pi");
+      assert.ok(!approved.args.some(flag => flag.includes("dangerously")));
+      if (cli === "pi") {
+        assert.ok((await build("never")).args.includes("--no-approve"));
+        assert.equal(approved.args[approved.args.indexOf(guard) + 1], "edit,write");
+      } else {
+        assert.match(approved.trust.warning, /does not support/);
+        await assert.rejects(build("never"), /Cannot enforce/);
+      }
+    }
   } finally {
     rmSync(home, { recursive: true, force: true });
     rmSync(repoDir, { recursive: true, force: true });

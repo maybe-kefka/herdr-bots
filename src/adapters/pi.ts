@@ -1,8 +1,11 @@
 import type { AdapterBuildInput, AdapterCommand, AgentAdapter } from "../types.js";
 
-function build({ bot, route, context, mode, sessionsDir, ephemeral }: AdapterBuildInput): AdapterCommand {
+function build({ bot, route, context, mode, sessionsDir, ephemeral, trust }: AdapterBuildInput): AdapterCommand {
   const args: string[] = [];
   const notes = context.missingSkillPaths.map((p) => `Skipped missing skill path: ${p}`);
+
+  if (trust === "always") args.push("--approve");
+  if (trust === "never") args.push("--no-approve");
 
   if (route.provider) {
     args.push("--provider", route.provider);
@@ -52,6 +55,6 @@ function build({ bot, route, context, mode, sessionsDir, ephemeral }: AdapterBui
 export default {
   name: "pi",
   binary: "pi",
-  capabilities: ["provider", "model", "thinking", "prompt-files", "skills", "sessions", "ephemeral", "tool-exclusions"],
+  capabilities: ["provider", "model", "thinking", "prompt-files", "skills", "sessions", "ephemeral", "tool-exclusions", "project-trust"],
   build,
 } satisfies AgentAdapter;

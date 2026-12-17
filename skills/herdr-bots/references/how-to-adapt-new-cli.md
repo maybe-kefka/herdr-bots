@@ -40,6 +40,9 @@ interface AgentAdapter {
 }
 
 interface AdapterBuildInput {
+  hasTaskEnvelope: boolean;
+  sessionRules: string;
+  trust: "inherit" | "always" | "never";
   bot: BotDefinition;
   route: ResolvedRoute;
   mode: BotMode;
@@ -65,7 +68,7 @@ interface ComposedContext {
   missingSkillPaths: string[];
 }
 interface PromptFileEntry {
-  layer: "bot" | "bot-memory" | "repo" | "team" | "team-local" | "role" | "role-local";
+  layer: "session" | "bot" | "bot-memory" | "repo" | "team" | "team-local" | "role" | "role-local";
   label: string;
   path: string;
 }
@@ -78,11 +81,18 @@ interface ComposedPromptPlan {
 - `name` must match the lookup key. `binary` is the executable name or absolute path. Supply each argument as a separate string without shell quoting. `capabilities` are descriptive strings shown by `bots adapters`.
 - `doctor` probes the binary on `PATH` by default. A custom `probe(binary)` returns a path or diagnostic string on success, `null` when unavailable. A thrown error fails the check. `resolve` works without an installed binary.
 - `bot` includes the bot's name, `dir`, `tools`, `excludeTools` and `inheritCwdContext`. `route` contains `cli` plus nullable `provider`, `model` and `thinking` after overrides and fallback selection. `mode` is `"ro"` or `"rw"`. `repoContext` includes the canonical `repoRoot`, local memory `dir` and `exists` when a repo is identified.
-- `context.promptFiles` contains available persona, bot memory and repo memory files in order. `planSinglePromptFile()` returns a null path for zero files, the original path for one, or a planned cache path for multiple files. Pass `path` to the CLI and return `composed` as `composedPrompt`. Only `run` writes the combined file, just before launch.
-- For a first-turn fallback, return `inlinePromptFiles: context.promptFiles`. The runner adds `persona`, `bot_memory` and `repo_memory` pointers to `[TASK]` only with `--bg` and `--task` or `--brief`. For interactive launches, supply these paths manually in the first message.
+- `context.promptFiles` starts with the caller CLI's mandatory `session` rules, followed by the selected persona, memory, team and role files. Pass all paths in order. For single-file CLIs, `planSinglePromptFile()` returns the original path for one file or a planned cache path for multiple files. Pass `path` to the CLI and return `composed` as `composedPrompt`. Only execution writes the combined file.
+- A text-only adapter can pass the exact `sessionRules` text in a native prompt argument. Without a task envelope, the launch plan must carry the rules in its arguments as a file path, a composed prompt path, or the literal text. Supply a path as a separate argument or as the value after `=`. Check that your CLI actually consumes that argument. `bots doctor` checks the bundled file, while `bots resolve` verifies the planned delivery channel. AGY uses `--prompt-interactive` for a startup turn in this case.
+- `hasTaskEnvelope` is true only with `--bg` and a task or brief. If the command lacks a prompt channel, the runner inserts the rules directly into that message. Return `inlinePromptFiles: context.promptFiles` for additional persona and memory pointers. Avoid an extra startup turn before asynchronous delivery.
 - If the CLI accepts a session directory, use the supplied `sessionsDir` to preserve peer isolation and return it so the runner creates it. For `ephemeral`, disable persistence via CLI flags. The runner skips directory creation. Omitted optional fields default to `null` for paths and plans or `[]` for lists.
 
 Team launches expose optional `input.team` with the run ID, role and directory. Preserve the ordered `context.promptFiles` and selected `context.skillPaths`, including role instructions and team skills. Honor `mode` and caller-owned `sessionsDir` where supported.
+
+## Per-launch project trust
+
+Declare `project-trust` in `capabilities` only if the adapter can implement both grant and deny for one launch. The caller resolves root matches and supplies `trust` to `build`. Use no override for `inherit`. The Pi adapter maps `always` to `--approve` and `never` to `--no-approve`. Keep tool permissions, hook approvals, sandbox settings and user configuration intact. Test the actual CLI in a fresh working directory and keep previews side-effect free.
+
+An adapter without this capability receives `inherit` for a requested grant, with a diagnostic in the preview and at launch. A requested denial fails before build. The selected adapter controls support, including workspace overrides and fallback routes.
 
 ## Add a workspace adapter
 

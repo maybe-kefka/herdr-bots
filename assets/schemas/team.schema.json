@@ -9,24 +9,29 @@
   ],
   "properties": {
     "$schema": {
-      "type": "string"
+      "type": "string",
+      "description": "供编辑器加载的离线 JSON Schema 路径，用于字段补全和格式校验。"
     },
     "description": {
-      "type": "string"
+      "type": "string",
+      "description": "团队的用途简介，显示在 bots team ls 的列表中。"
     },
     "leader": {
       "type": "string",
       "pattern": "^[a-z0-9][a-z0-9_-]*$",
-      "description": "Entry role for each new run."
+      "description": "启动团队时首先运行的角色，必须是 roles 中定义的角色名。"
     },
     "roles": {
       "type": "object",
+      "description": "按角色名定义成员、权限、可派发的下级和团队技能。所有角色都必须能从 leader 直接或间接派发。",
       "propertyNames": {
         "type": "string",
+        "description": "团队内唯一的角色名，用于 leader 和 spawn。",
         "pattern": "^[a-z0-9][a-z0-9_-]*$"
       },
       "additionalProperties": {
         "type": "object",
+        "description": "当前角色的 Bot 绑定和协作权限。",
         "additionalProperties": false,
         "required": [
           "bot"
@@ -35,32 +40,34 @@
           "bot": {
             "type": "string",
             "pattern": "\\S",
-            "description": "Local bot, peer:bot, or workspace path:bot."
+            "description": "承担该角色的 Bot。可填本地名称、别名:Bot 或工作区路径:Bot。"
           },
           "mode": {
             "enum": [
               "ro",
               "rw"
             ],
-            "description": "May narrow the bot's mode."
+            "description": "省略时沿用 Bot 权限。可将 rw 收窄为 ro，只读 Bot 保持 ro。"
           },
           "spawn": {
             "type": "array",
             "items": {
+              "description": "roles 中定义的一个下级角色名。",
               "type": "string",
               "pattern": "^[a-z0-9][a-z0-9_-]*$"
             },
             "uniqueItems": true,
-            "description": "Allowed child role names. Defaults to none."
+            "description": "此角色可以直接派发的角色名列表。省略或留空表示没有下级，且 Bot 本身须允许派发才能配置下级。"
           },
           "skills": {
             "type": "array",
             "items": {
+              "description": "团队 skills/ 下包含 SKILL.md 的子目录名。",
               "type": "string",
               "pattern": "^[a-z0-9][a-z0-9_-]*$"
             },
             "uniqueItems": true,
-            "description": "Team skills selected by directory name for this role."
+            "description": "分配给此角色的团队技能目录名列表。只加载列出的团队技能。"
           }
         }
       }

@@ -74,7 +74,7 @@ VERSION="$("$BIN_DIR/bots" --version)"
 echo "Linked bots $VERSION: $BIN_DIR/bots -> $BUNDLE_PATH"
 
 if [[ "$GLOBAL" == false && "$BIN_DIR" == "$PROJECT/.herdr-bots/bin" ]]; then
-  echo "From $PROJECT run: ./.herdr-bots/bin/bots setup --with-coordinator"
+  echo "From $PROJECT run: ./.herdr-bots/bin/bots setup --with-console --with-coordinator"
   echo 'Launched agents can use bots directly. Use --global for an optional user-wide link.'
 else
   printf 'Run %q --help or add %q to PATH.\n' "$BIN_DIR/bots" "$BIN_DIR"

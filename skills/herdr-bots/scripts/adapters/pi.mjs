@@ -1,7 +1,9 @@
 // src/adapters/pi.ts
-function build({ bot, route, context, mode, sessionsDir, ephemeral }) {
+function build({ bot, route, context, mode, sessionsDir, ephemeral, trust }) {
   const args = [];
   const notes = context.missingSkillPaths.map((p) => `Skipped missing skill path: ${p}`);
+  if (trust === "always") args.push("--approve");
+  if (trust === "never") args.push("--no-approve");
   if (route.provider) {
     args.push("--provider", route.provider);
   }
@@ -42,7 +44,7 @@ function build({ bot, route, context, mode, sessionsDir, ephemeral }) {
 var pi_default = {
   name: "pi",
   binary: "pi",
-  capabilities: ["provider", "model", "thinking", "prompt-files", "skills", "sessions", "ephemeral", "tool-exclusions"],
+  capabilities: ["provider", "model", "thinking", "prompt-files", "skills", "sessions", "ephemeral", "tool-exclusions", "project-trust"],
   build
 };
 export {

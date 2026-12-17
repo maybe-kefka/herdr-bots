@@ -1,5 +1,7 @@
 # 工程迭代团队
 
+Coordinator 担任 leader。Console 获准后可直接用 `bots team run iteration --bg --async` 配合 `--task` 或 `--brief` 派发，leader 向原 owner 回报。也可由用户直接启动团队。
+
 在本仓根目录完成安装与 setup，设置 TARGET 为目标仓绝对路径。用项目 CLI 检查角色、模型、技能和工作目录。
 
 ```bash

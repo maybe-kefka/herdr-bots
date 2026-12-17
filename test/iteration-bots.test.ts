@@ -7,7 +7,7 @@ import test, { type TestContext } from "node:test";
 import { PACKAGE_ROOT } from "../dist/core/paths.js";
 
 const workspace = join(PACKAGE_ROOT, ".herdr-bots");
-const bots = ["coordinator", "implementer", "reviewer"];
+const bots = ["console", "coordinator", "implementer", "reviewer"];
 const team = join(workspace, "teams", "iteration");
 const contracts = join(team, "contracts");
 const bin = join(PACKAGE_ROOT, "skills/herdr-bots/scripts/bots.mjs");
@@ -63,9 +63,11 @@ test("standalone CLI plans one writer and two separate single-axis review tasks"
     assert.equal(plan.team, undefined);
     assert.deepEqual(plan.cliCommand.context.missingSkillPaths, []);
     assert.ok(plan.cliCommand.context.skillPaths.every(path => !path.includes("/teams/")));
-    assert.deepEqual(plan.cliCommand.context.promptFiles.map(p => p.layer), ["bot"]);
+    assert.deepEqual(plan.cliCommand.context.promptFiles.map(p => p.layer), ["session", "bot"]);
   }
   const coord = cli("team", "resolve", "iteration", "--cwd", target);
+  assert.equal(coord.bot.name, "coordinator");
+  assert.equal(coord.team.role, "leader");
   assert.deepEqual([coord.bot.taskType, coord.mode, coord.bot.spawn], ["architecture", "rw", "allowed"]);
   const plans = [coord];
   parent = coord.childEnvVars;
@@ -97,7 +99,7 @@ test("standalone CLI plans one writer and two separate single-axis review tasks"
     assert.equal(plan.cwd, target);
     const { skillPaths, missingSkillPaths, promptFiles } = plan.cliCommand.context;
     assert.deepEqual(missingSkillPaths, []);
-    assert.deepEqual(promptFiles.map(p => p.layer), ["bot", "team", "role"]);
+    assert.deepEqual(promptFiles.map(p => p.layer), ["session", "bot", "team", "role"]);
     assert.equal(promptFiles.at(-1).path, join(meta, "teams/iteration/roles", plan.team.role, "AGENTS.md"));
     assert.ok(skillPaths.includes(join(plan.bot.dir, "skills")));
     assert.ok(!skillPaths.includes(skills));

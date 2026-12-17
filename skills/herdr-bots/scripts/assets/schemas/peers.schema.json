@@ -3,12 +3,12 @@
   "title": "herdr-bots peer aliases",
   "type": "object",
   "properties": {
-    "$schema": { "type": "string" },
+    "$schema": { "type": "string", "description": "供编辑器加载的离线 JSON Schema 路径，用于字段补全和格式校验。" },
     "peers": {
       "type": "object",
-      "description": "Aliases mapped to workspace paths relative to the caller home, absolute, or starting with ~/.",
-      "additionalProperties": { "type": "string", "pattern": "\\S" }
+      "description": "将别名映射到其他工作区。配置后可用 别名:Bot 引用成员，peers.local.jsonc 中的同名别名优先。",
+      "additionalProperties": { "type": "string", "pattern": "\\S", "description": "目标工作区路径。支持绝对路径、~/ 和相对调用方工作区根目录的路径。" }
     }
   },
-  "additionalProperties": { "type": "string", "pattern": "\\S" }
+  "additionalProperties": { "type": "string", "pattern": "\\S", "description": "平铺写法的工作区别名。值为目标工作区路径，使用 peers 对象时以其中的映射为准。" }
 }

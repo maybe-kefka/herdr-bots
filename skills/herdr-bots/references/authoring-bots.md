@@ -14,9 +14,24 @@ Split a new bot when tasks diverge along at least one boundary:
 
 Place each piece of knowledge in its matching layer:
 - **Shared domain truth** (codebase rules, ADRs, build commands) → target repository's `AGENTS.md` / `.agents/skills/`.
-- **Root coordination & task router** (routing tasks to specialized bots, locking shared boundaries, final verification) → `.herdr-bots/bots/coordinator/` (`mode: "rw"`, `spawn: "allowed"`, scaffolded via `bots init coordinator --template coordinator` and launched via `bots coord`).
+- **Conversation and acceptance** → `.herdr-bots/bots/console/` (`bots init console --template console`, `bots console`).
+- **Project delivery** → `.herdr-bots/bots/coordinator/` (`bots init coordinator --template coordinator`, `bots coord`).
 - **Task-specific craft** (role workflow, checklists, specialized skills) → `.herdr-bots/bots/<name>/`.
 - **Machine-local repo knowledge** (bastion access, dual remotes, local helper skills) → `.herdr-bots/repos/<repo-path>/`.
+
+### Console and Coordinator defaults
+
+Console resolves shorthand and identifies the goal, authority, evidence and stop conditions. With permission it can send a bounded request directly to an executor, a project to Coordinator or an agreed workflow to a team leader. It yields after queueing, verifies the report and sends follow-ups to the same owner.
+
+Coordinator reads the target repository rules and chooses the lightest sufficient workflow. L0 checks a fact, L1 uses a single writer with targeted verification, L2 adds regression coverage and authorized independent review, and L3 covers integration and recovery with an authorized team where available. Coordinator can work directly at any level within the agreed scope. The levels grant no permissions. Both built-ins default to `mode=rw` and `spawn=allowed`.
+
+For example, given an approved revision and destination, “merge and push” can become a single task.
+
+> Merge the accepted revision <sha> into <branch> in <repo> and push <remote>/<branch>. Follow the repository rules, preserve unrelated changes and stop on unexpected divergence. Report the verified remote SHA and any remaining work. Leave deployment untouched.
+
+The framing questions draw on [in-your-own-words](https://github.com/cursor/plugins/tree/main/pstack/skills/in-your-own-words), [reframe](https://github.com/cursor/plugins/tree/main/pstack/skills/reframe) and [sharpen](https://github.com/cursor/plugins/tree/main/pstack/skills/sharpen) from Lauren Tan’s pstack. The template works offline without installing or invoking these commands.
+
+Keep reusable decision rules in each bot's `AGENTS.md`, individual preferences in `AGENTS.local.md`, mandatory checks in the target repo, and team-specific processes in the team. For an existing bot, compare its instructions with `scripts/assets/templates/<name>/AGENTS.md` in the installed skill and merge the relevant sections. Setup preserves existing bots.
 
 ## Self-Contained `.herdr-bots/` Layout
 
@@ -74,7 +89,7 @@ All fields are optional:
 
 ## Local context and skill filters
 
-Edit `.herdr-bots/config.local.jsonc` in the **caller workspace**. This applies to `resolve`, `run`, and `coord`, including peer bots, worktrees, explicit model overrides and background launches. See [configuration inheritance and migration](install-and-setup.md#4-configure-configlocaljsonc).
+Edit `.herdr-bots/config.local.jsonc` in the **caller workspace**. This applies to `resolve`, `run`, `console` and `coord`, including peer bots, worktrees, explicit model overrides and background launches. See [configuration inheritance and migration](install-and-setup.md#4-configure-configlocaljsonc).
 
 ```jsonc
 {

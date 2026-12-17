@@ -108,10 +108,10 @@ function smokeWorkspace(t: TestContext, installed = true) {
   copyFileSync(join(PACKAGE_ROOT, "test/fixtures/local-cli-agent.mjs"), fixture);
   writeFileSync(join(adapters, "smoke.mjs"), `export default {
     name: "smoke", binary: process.execPath, capabilities: [],
-    build: ({ bot, cwd }) => ({ args: [${JSON.stringify(fixture)}, bot.home, bot.name, cwd, "${version}"] })
+    build: ({ bot, cwd, context }) => ({ args: [${JSON.stringify(fixture)}, bot.home, bot.name, cwd, "${version}", context.promptFiles[0].path] })
   }`);
   writeFileSync(join(meta, "config.local.jsonc"), JSON.stringify({
-    bots: { coordinator: { route: { cli: "smoke" } }, helper: { route: { cli: "smoke" } } },
+    bots: { console: { route: { cli: "smoke" } }, coordinator: { route: { cli: "smoke" } }, helper: { route: { cli: "smoke" } } },
   }));
   const target = join(root, "target");
   const git = (...args: string[]) => execFileSync("git", ["-C", target, ...args], options);
@@ -120,6 +120,170 @@ function smokeWorkspace(t: TestContext, installed = true) {
   const repoMemory = join(meta, "repos", encodeRepoPath(target), "AGENTS.md");
   return { root, home, meta, local, bots, target, git, repoMemory, options };
 }
+
+test("setup keeps script discovery in the agent guide and leaves host scripts untouched", t => {
+  const { home, local, skill, env, install } = sandbox(t);
+  const manifest = join(home, "package.json");
+  const marker = join(home, "script-ran");
+  const trap = `node -e "require('node:fs').writeFileSync('script-ran','ran')"`;
+  const original = JSON.stringify({
+    packageManager: "npm@10.0.0",
+    scripts: { bots: trap, prebots: trap, setup: trap, other: "./.herdr-bots/bin/bots" },
+  }, null, 4);
+  writeFileSync(manifest, original);
+  install(skill);
+  const options = { cwd: home, env, encoding: "utf8" as const, timeout: 5000, input: "" };
+  const cli = (...args: string[]) => execFileSync(local, args, options);
+  const legacy = JSON.parse(cli("setup", "--with-coordinator", "--json"));
+  assert.equal(legacy.createdCoordinator, true);
+  assert.equal("createdConsole" in legacy, false);
+  assert.equal("scripts" in legacy, false);
+  assert.doesNotMatch(cli("setup", "--with-console"), /package\.json|\[y\/n\]/i);
+  assert.equal(readFileSync(manifest, "utf8"), original);
+  assert.equal(existsSync(marker), false);
+  rmSync(manifest);
+  const bare = JSON.parse(cli("setup", "--json"));
+  assert.deepEqual(Object.keys(bare), Object.keys(legacy));
+  assert.equal(existsSync(manifest), false);
+  const guide = readFileSync(join(skill, "references/install-and-setup.md"), "utf8");
+  const entry = readFileSync(join(skill, "SKILL.md"), "utf8");
+  for (const text of [entry, guide, cli("--skill")]) {
+    for (const term of ["package.json", "scripts", "explicit consent", "npm run bots -- console", "--with-console"]) {
+      assert.ok(text.includes(term), term);
+    }
+  }
+  for (const tool of ["pnpm", "yarn", "bun"]) assert.ok(guide.includes(tool + " run bots console"));
+});
+
+test("console setup is independent, preserves existing bots and isolates Pi sessions", t => {
+  const { home, meta, local, global, skill, env, install } = sandbox(t);
+  install(skill);
+  const options = { cwd: home, env, encoding: "utf8" as const, timeout: 10000 };
+  const bots = (...args: string[]) => execFileSync(local, args, options);
+  const setup = (...args: string[]) => JSON.parse(bots("setup", ...args, "--json"));
+  const preview = (cmd: string, ...args: string[]) => JSON.parse(bots(cmd, "--resolve", "--json", ...args));
+  assert.match(bots(), /Usage: bots/);
+  assert.equal(existsSync(join(meta, "runtime")), false);
+  setup();
+  const missing = spawnSync(local, ["console", "--resolve"], options);
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /bots setup --with-console/);
+  assert.equal(setup("--with-console").createdConsole, true);
+  assert.equal(existsSync(join(meta, "bots/coordinator")), false);
+  const both = setup("--with-console", "--with-coordinator");
+  assert.equal(both.createdConsole, false);
+  assert.equal(both.createdCoordinator, true);
+  const config = join(meta, "config.local.jsonc");
+  const route = { cli: "pi", model: "test-model", thinking: "high" };
+  const settings = JSON.stringify({ bots: { console: { route }, coordinator: { route } } });
+  writeFileSync(config, settings);
+  const history = join(meta, "runtime/sessions/coordinator");
+  mkdirSync(history, { recursive: true });
+  writeFileSync(join(history, "old.jsonl"), "history");
+  const legacy = join(meta, "bots/coordinator/memory.local.md");
+  writeFileSync(legacy, "private");
+  for (const [cmd, name] of [["console", "console"], ["coord", "coordinator"], ["coordinator", "coordinator"]]) {
+    const plan = preview(cmd);
+    assert.equal(plan.cwd, home);
+    assert.equal(plan.bot.name, name);
+    assert.equal(plan.childEnvVars.BOTS_CURRENT_BOT, name);
+    assert.equal(plan.route.matchedBy, "bots." + name);
+    assert.equal(plan.route.model, route.model);
+    assert.equal(plan.route.thinking, route.thinking);
+    assert.equal(plan.bot.spawn, "allowed");
+    const dir = join(meta, "runtime/sessions", name);
+    assert.equal(plan.cliCommand.sessionsDir, dir);
+    const args = plan.cliCommand.args;
+    assert.equal(args[args.indexOf("--session-dir") + 1], dir);
+    assert.equal(args.includes(legacy), name === "coordinator");
+    assert.ok(args.includes(join(meta, "bots", name, "AGENTS.md")));
+  }
+  assert.equal(preview("console", "--bot", "coordinator").bot.name, "coordinator");
+  assert.equal(existsSync(join(meta, "runtime/sessions/console")), false);
+  assert.equal(existsSync(join(meta, "runtime/bin")), false);
+  assert.equal(existsSync(global), false);
+  const dir = join(meta, "bots/console");
+  assert.equal(existsSync(join(dir, "AGENTS.local.md")), false);
+  for (const file of ["AGENTS.md", "bot.jsonc"]) {
+    assert.equal(readFileSync(join(dir, file), "utf8"),
+      readFileSync(join(PACKAGE_ROOT, "assets/templates/console", file), "utf8"));
+  }
+  const custom = { "AGENTS.md": "custom", "AGENTS.local.md": "personal", "bot.jsonc": '{"spawn":"forbidden"}' };
+  for (const [file, value] of Object.entries(custom)) writeFileSync(join(dir, file), value);
+  setup("--with-coordinator", "--with-console");
+  for (const [file, value] of Object.entries(custom)) assert.equal(readFileSync(join(dir, file), "utf8"), value);
+  assert.equal(readFileSync(config, "utf8"), settings);
+  assert.equal(readFileSync(legacy, "utf8"), "private");
+  assert.equal(readFileSync(join(history, "old.jsonl"), "utf8"), "history");
+  assert.equal(preview("console").bot.spawn, "forbidden");
+});
+
+test("console launches with the caller CLI and dispatch plans address its direct owner", t => {
+  const { home, meta, bots, target, options } = smokeWorkspace(t);
+  assert.equal(existsSync(join(meta, "bots/console")), false);
+  bots("setup", "--with-console");
+  options.env.HC_TERMINAL_ID = "t123";
+  for (const name of ["helper", "coordinator"]) {
+    const plan = JSON.parse(bots("resolve", name, "--cwd", target, "--bg", "--async",
+      "--task", "Check revision", "--scope", "verify", "--json"));
+    assert.match(plan.taskEnvelope, /reply="hc send t123"/);
+    assert.ok(plan.hcCommand.args.includes("owner=t123"));
+    const rules = readFileSync(plan.cliCommand.context.promptFiles[0].path, "utf8");
+    for (const marker of ["hc get", "hc send", "[RESULT]", "[BLOCKED]"]) assert.ok(rules.includes(marker), marker);
+  }
+  bots("console", "--cwd", target);
+  assert.equal(readFileSync(join(home, "console.done"), "utf8"), target);
+});
+
+test("console and coordinator separate intake from project execution in both distributions", () => {
+  for (const base of ["skills/herdr-bots/scripts/assets/templates", ".herdr-bots/bots"]) {
+    const instructions = (name: string) => readFileSync(join(PACKAGE_ROOT, base, name, "AGENTS.md"), "utf8");
+    const intake = instructions("console");
+    const project = instructions("coordinator");
+    assert.doesNotMatch(intake, /\bL[0-3]\b/);
+    for (const marker of ["--bg --async", "bots team run", "bots run", "Coordinator", "owner", "scope"]) {
+      assert.ok(intake.includes(marker), marker);
+    }
+    assert.match(intake, /yield immediately|立即交还对话/);
+    assert.match(project, /target repository|目标仓/);
+    assert.match(project, /directly|直接执行/);
+    assert.match(project, /hc send/);
+  }
+});
+
+test("coordinator setup installs workflow guidance and preserves workspace and personal instructions", t => {
+  const { meta, bots } = smokeWorkspace(t);
+  const shared = join(meta, "bots/coordinator/AGENTS.md");
+  const personal = join(meta, "bots/coordinator/AGENTS.local.md");
+  const template = readFileSync(join(PACKAGE_ROOT, "assets/templates/coordinator/AGENTS.md"), "utf8");
+  assert.equal(readFileSync(shared, "utf8"), template);
+  const project = readFileSync(join(PACKAGE_ROOT, ".herdr-bots/bots/coordinator/AGENTS.md"), "utf8");
+  for (const text of [template, project]) {
+    assert.deepEqual(text.match(/\bL[0-3]\b/g), ["L0", "L1", "L2", "L3"]);
+  }
+  // 预览直接委托给项目协调器的任务。
+  const task = "Merge the accepted revision into main, verify the remote SHA and stop on divergence.";
+  const handoff = JSON.parse(bots("resolve", "coordinator", "--cli", "pi", "--bg", "--async",
+    "--scope", "merge-check", "--task", task, "--json"));
+  assert.ok(handoff.taskEnvelope.startsWith("[TASK] scope=merge-check | " + task));
+  assert.deepEqual(handoff.watcher.files, []);
+  assert.equal(handoff.team, undefined);
+  assert.ok(handoff.cliCommand.args.includes(shared));
+  for (const text of [template, project]) {
+    for (const marker of ["[TASK]", "--task", "--bg --async"]) assert.ok(text.includes(marker));
+  }
+  assert.equal(existsSync(personal), false);
+  writeFileSync(shared, "Custom workspace workflow");
+  writeFileSync(personal, "Private preference");
+  bots("setup", "--with-coordinator");
+  const plan = JSON.parse(bots("coord", "--resolve", "--json"));
+  const prompts = plan.cliCommand.context.promptFiles.map(({ path }: { path: string }) => readFileSync(path, "utf8"));
+  assert.deepEqual(prompts, [
+    readFileSync(join(PACKAGE_ROOT, "assets/session-rules.md"), "utf8"),
+    "Custom workspace workflow", "Private preference",
+  ]);
+  assert.doesNotMatch(template + project, /hc wait|hc run --bg|polling|轮询/);
+});
 
 test("local coord and its child use the caller's CLI and canonical memory in an external worktree", (t) => {
   const { root, home, meta, bots, target, git, repoMemory } = smokeWorkspace(t);
@@ -151,7 +315,7 @@ test("direct Node entrypoint provides bots to an agent without install.sh", (t) 
   assert.equal(readFileSync(repoMemory, "utf8"), "repo memory from helper");
 });
 
-for (const scenario of ["handoff", "blocked", "early exit", "silent success", "dispatch failure"]) {
+for (const scenario of ["handoff", "blocked", "early exit", "silent success", "dispatch failure", "resume", "resume direct", "startup timeout", "exit while blocked"]) {
   test(`async delivery returns before readiness and handles ${scenario}`, {
     skip: hc ? false : "hc is absent from PATH",
   }, (t) => {
@@ -169,17 +333,24 @@ for (const scenario of ["handoff", "blocked", "early exit", "silent success", "d
         if (!fs.existsSync("ready")) return;
         watcher.close();
         if (["early exit", "dispatch failure"].includes("${scenario}")) process.exit(1);
+        const needsInput = ${JSON.stringify(["resume", "resume direct", "startup timeout", "exit while blocked"].includes(scenario))};
         process.stdin.on("data", data => {
+          if (needsInput && data.toString().includes("continue-startup")) {
+            if ("${scenario}" === "exit while blocked") process.exit(1);
+            status("idle");
+            status("idle");
+            return;
+          }
           if (!data.toString().includes("[TASK]")) return;
           status("working");
           if ("${scenario}" === "blocked") {
             status("blocked");
             return;
           }
-          fs.writeFileSync("result.md", data);
+          fs.appendFileSync("result.md", data);
           status("done");
         });
-        status("idle");
+        status(needsInput ? "blocked" : "idle");
       }
       check();
     `);
@@ -187,9 +358,10 @@ for (const scenario of ["handoff", "blocked", "early exit", "silent success", "d
       name: "smoke", binary: process.execPath, capabilities: [],
       build: () => ({ args: [${JSON.stringify(fixture)}] })
     }`);
-    const direct = scenario === "silent success" || scenario === "dispatch failure";
+    const direct = ["silent success", "dispatch failure", "resume direct"].includes(scenario);
     const args = ["helper", "--cwd", target, "--bg", "--async", "--name", name, "--task", "check delivery",
       "--scope", "async-smoke"];
+    if (scenario === "startup timeout") args.push("--blocked-timeout", "1");
     const ids = [name];
     try {
       if (direct) {
@@ -200,6 +372,7 @@ for (const scenario of ["handoff", "blocked", "early exit", "silent success", "d
         options.env.HC_TERMINAL_ID = parent;
       } else args.push("--watch", result, "--watch", blocked);
       const preview = JSON.parse(bots("resolve", ...args, "--json"));
+      assert.match(preview.taskEnvelope, /Session rules: .*hc run --bg/);
       assert.deepEqual(preview.watcher.files, direct ? [] : [result, blocked]);
       assert.equal(preview.watcher.notifyOnFailure, direct ? options.env.HC_TERMINAL_ID : undefined);
       assert.equal(existsSync(join(meta, "runtime", "bin")), false);
@@ -211,7 +384,15 @@ for (const scenario of ["handoff", "blocked", "early exit", "silent success", "d
       assert.equal(get(launch.watcher).labels.target, launch.target);
       assert.equal(get(launch.watcher).labels.kind, "watcher");
       assert.equal(get(launch.watcher).notify, !direct);
+      assert.equal(preview.watcher.blockedTimeout, scenario === "startup timeout" ? 1 : 300);
       writeFileSync(ready, "go");
+      if (["resume", "resume direct", "exit while blocked"].includes(scenario)) {
+        execFileSync("hc", ["wait", launch.watcher, "--output", "delivery=blocked", "--timeout", "3", "--json"], options);
+        assert.equal(get(launch.target).labels.delivery, "blocked");
+        assert.equal(existsSync(result), false);
+        // 模拟操作者在测试程序中解除阻塞，产品 watcher 不回答确认框。
+        execFileSync("hc", ["send", launch.target, "continue-startup", "--force"], options);
+      }
       const completion = JSON.parse(execFileSync("hc", ["wait", launch.watcher, "--timeout", "15", "--json"], options));
       if (direct) {
         const failure = scenario === "dispatch failure";
@@ -221,14 +402,16 @@ for (const scenario of ["handoff", "blocked", "early exit", "silent success", "d
         if (!failure) assert.equal(get(launch.target).labels.delivery, "sent");
         return;
       }
-      if (scenario !== "handoff") {
+      if (scenario !== "handoff" && scenario !== "resume") {
         assert.equal(completion.exit_code, 1, JSON.stringify(completion));
         assert.equal(existsSync(result), false);
-        if (scenario === "blocked") assert.equal(get(launch.target).labels.delivery, "sent");
+        assert.equal(get(launch.target).labels.delivery, scenario === "blocked" ? "sent" : "failed");
         return;
       }
       assert.equal(completion.exit_code, 0, JSON.stringify(completion));
       assert.match(readFileSync(result, "utf8"), /check delivery/);
+      assert.equal(readFileSync(result, "utf8").split("hc run --bg").length, 2);
+      assert.equal(readFileSync(result, "utf8").split("[TASK]").length, 2);
       assert.equal(get(launch.target).labels.delivery, "sent");
       assert.throws(() => bots("resolve", ...args), /already exists/);
     } catch (error) {

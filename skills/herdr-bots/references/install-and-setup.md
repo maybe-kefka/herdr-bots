@@ -33,24 +33,49 @@ For the examples below, replace `bots` with the project link or Node command abo
 Every project repo, coordinator repo, or optional user-level directory (such as `~/.config/.herdr-bots`) uses the exact same `.herdr-bots/` layout:
 
 ```sh
-# Standard project repository with built-in root coordinator bot (mode=rw, spawn=allowed)
+# Optional built-in bots for conversation and project delivery
 cd ~/projects/my-app
-bots setup --with-coordinator
+bots setup --with-console --with-coordinator
 
 # Optional: extract common routing/bots into ~/.config/.herdr-bots when sharing across repos
 bots setup --home ~/.config/.herdr-bots
 cd ~/projects/my-app
 bots setup --with-coordinator --extends ~/.config/.herdr-bots/config.local.jsonc
 
-# Quick-launch the root coordinator in the current repository:
-bots coord
+# Configure local routes before launching
+bots console --resolve --json
+bots coord --resolve --json
+bots console
 ```
+
+Plain `bots` prints help. Plain `bots setup` installs neither bot. Use `bots setup --with-console` to add Console to a Coordinator workspace, or `bots setup --with-coordinator` to add Coordinator independently. Start one project directly with `bots coord` (alias `bots coordinator`). Both shortcuts use the current directory and accept `--bot <ref>`.
+
+Setup skips existing bot directories. Compare custom instructions against the installed skill's `scripts/assets/templates/<name>/AGENTS.md` and merge selected changes manually. Each bot keeps its own local memory. Pi uses separate `runtime/sessions/console/` and `runtime/sessions/coordinator/` directories. Setup leaves history in place. Start a new session to load updated launch options and instructions.
 
 What `bots setup` creates strictly inside `<home>/.herdr-bots/`:
 1. `.herdr-bots/.gitignore` ignoring `routing.jsonc`, `bin/`, `runtime/`, `bots.local/`, `teams.local/`, `*.local.*` (plus `repos/` when `--ignore-repos` is passed)—host repo root `.gitignore` stays untouched.
 2. `.herdr-bots/bots/` and `.herdr-bots/runtime/`.
 3. A shared `config.example.jsonc` template and a Git-ignored `config.local.jsonc` that extends it on new installs. Use `--extends <configPath>` during initial setup to select a different parent. Existing files are preserved.
 4. Offline JSON schemas in `.herdr-bots/runtime/schemas/`, refreshed on each setup. Generated configs, bot manifests and team manifests include relative `$schema` links. See [IDE completion](authoring-bots.md#ide-completion).
+
+### Optional repository scripts
+
+The model guiding setup performs this check in the conversation. `bots setup` stays non-interactive, keeps its JSON output independent of script discovery and never runs package scripts or edits the host manifest.
+
+1. Inspect the target workspace root, including when using `--home`. Read the root `package.json` and its `scripts` object. Respect any other established task runner. If there is no usable script mechanism, skip this step without asking or creating a manifest.
+2. Identify the package manager from `packageManager`, repository instructions and lockfiles. Match `package-lock.json` or `npm-shrinkwrap.json` to npm, `pnpm-lock.yaml` to pnpm, `yarn.lock` to Yarn and `bun.lock` or `bun.lockb` to Bun. Resolve contradictory signals from documented repository practice before recommending a command.
+3. Inspect existing commands and any pre/post hooks as text. Reuse an equivalent entry under any name, including a wrapper that forwards arguments to the CLI. Give its actual startup and preview commands. For example, a forwarding npm script named `agents` uses `npm run agents -- console`. A script named `chat` already launching Console uses `npm run chat` and `npm run chat -- --resolve`. Leave both unchanged. Never run a script to discover what it does.
+4. If the project supports scripts and lacks an equivalent entry, show the target file and exact proposed addition. For example, offer `"bots": "./.herdr-bots/bin/bots"` under root `package.json` → `scripts` when the project link exists. For a direct Node install, use the actual repository-relative CLI path. Protect existing names and hooks. If `bots` is taken, propose an unused name such as `herdr-bots` and substitute it in the usage examples.
+5. Show the matching launch and preview commands below. Ask “Would you like me to add this script to package.json?” Wait for explicit consent to that change. Setup authorization alone, silence or a decline leaves the file unchanged. After approval recheck for conflicts, edit only that entry, preserve formatting and verify by reading the diff. Leave execution of user scripts to a separate request.
+
+| Forwarding script named `bots` | Start Console | Preview |
+| --- | --- | --- |
+| npm | `npm run bots -- console` | `npm run bots -- console --resolve` |
+| pnpm | `pnpm run bots console` | `pnpm run bots console --resolve` |
+| Yarn | `yarn run bots console` | `yarn run bots console --resolve` |
+| Bun | `bun run bots console` | `bun run bots console --resolve` |
+
+Use `coord` in place of `console` for a forwarding script targeting Coordinator.
 
 ### Workspace Resolution (Zero Global State)
 
@@ -59,11 +84,11 @@ What `bots setup` creates strictly inside `<home>/.herdr-bots/`:
 2. Process-scoped `$HERDR_BOTS_HOME` environment variable
 3. Nearest ancestor of current `cwd` containing `.herdr-bots/`
 
-`bots run` and `bots coord` put the caller’s `.herdr-bots/runtime/bin/` first on the child’s `PATH` and set `HERDR_BOTS_HOME`. The `bots` shim uses the same Node executable and CLI entrypoint even in external repositories, worktrees and `hc run --bg` terminals. This works with direct Node invocation too. `bots resolve` and `bots coord --resolve` leave the shim untouched.
+`bots run`, `bots console` and `bots coord` put the caller’s `.herdr-bots/runtime/bin/` first on the child’s `PATH` and set `HERDR_BOTS_HOME`. The `bots` shim uses the same Node executable and CLI entrypoint even in external repositories, worktrees and `hc run --bg` terminals. This works with direct Node invocation too. `bots resolve`, `bots console --resolve` and `bots coord --resolve` leave the shim untouched.
 
 ## 4. Configure `config.local.jsonc`
 
-Edit `.herdr-bots/config.local.jsonc` in the caller workspace. This example keeps shared routes, selects a local model for the work task type, and configures the reviewer's model and skills together.
+Edit `.herdr-bots/config.local.jsonc` in the caller workspace. Both built-ins use `routes.architecture` by default. Set `bots.console.route` and `bots.coordinator.route` independently in this ignored file. A workspace with only a Coordinator override needs a route for Console too. This example keeps shared routes, selects a local model for the work task type, and configures the reviewer's model and skills together.
 
 ```jsonc
 {
@@ -84,6 +109,24 @@ Edit `.herdr-bots/config.local.jsonc` in the caller workspace. This example keep
 - Each route replaces the previous binding including its fallback list. The CLI uses an exact bot reference first, then the bot name, then its task type. Explicit launch flags take precedence.
 - [Context and skills](authoring-bots.md#local-context-and-skill-filters) merge by scope within defaults and within each bot. A bot override takes precedence over every default. Lists replace earlier lists.
 - `bots resolve <bot-ref> --json` shows the caller's file order in `config.chain`, effective selections in `config.context` and `config.skills`, and the origin of file overrides in `config.sources`. `route.matchedBy` and `route.routingFile` identify the selected binding. A fully explicit CLI and model have no route file.
+
+### Project trust
+
+Use the caller's ignored `.herdr-bots/config.local.jsonc` to choose where a launch may load project resources. Trust can enable executable extensions, package installation and project MCP servers. Review a directory and its descendants before adding it.
+
+```jsonc
+{
+  "extends": "./config.example.jsonc",
+  "trustedRoots": ["~/projects/example"],
+  "defaults": { "trust": "inherit" },
+  "bots": { "external:reader": { "trust": "never" } }
+}
+```
+
+- `inherit` (default) requests one-launch trust when the real working directory equals or is below a listed root. Else it keeps the CLI's native decision. An empty list clears inherited roots. Paths are absolute, home-relative or relative to the declaring config file. Later lists replace earlier ones. Missing directories grant nothing. Symlinks resolve before comparison. A worktree is evaluated at its actual location, independently of the Git main checkout, `--repo` and peer routing.
+- `always` trusts **every** working directory for that launch, including paths outside the roots. `never` skips trust-gated project resources for that launch. The last applicable setting wins in order of defaults, exact bot reference, then team role. Explicitly supplied skill paths and native instructions are separate controls.
+- Pi uses `--approve` or `--no-approve`, which override saved Pi decisions for this process. The runner leaves global settings and trust records untouched. Other built-ins preserve native trust and warn on requested grants. Unsupported `never` fails before launch. All modes preserve tool approval and sandbox settings.
+- Run `bots doctor` for roots and adapter compatibility. Use `bots resolve <bot-ref> --cwd <dir> --json` to see `config.sources` and `cliCommand.trust` (requested policy, matched root, support, effective flag policy and any warning). `inherit` in the effective field means the runner supplies no trust flag. Native decisions may still prompt. See [asynchronous handoff](teams.md#asynchronous-handoff) for recovery.
 
 ### Upgrade an existing workspace
 

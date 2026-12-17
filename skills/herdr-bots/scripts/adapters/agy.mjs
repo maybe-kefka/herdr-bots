@@ -1,5 +1,5 @@
 // src/adapters/agy.ts
-function build({ bot, route, context, mode, repoContext, team }) {
+function build({ bot, route, context, mode, repoContext, team, hasTaskEnvelope, sessionRules }) {
   const args = [];
   const notes = [];
   if (route.model) {
@@ -16,7 +16,12 @@ function build({ bot, route, context, mode, repoContext, team }) {
   if (mode === "ro") {
     args.push("--mode", "plan");
   }
+  if (!hasTaskEnvelope) {
+    args.push("--prompt-interactive", `${sessionRules} Acknowledge these rules and await the user's task.`);
+    notes.push("AGY starts an interactive turn to receive the session rules.");
+  }
   for (const pf of context.promptFiles) {
+    if (pf.layer === "session") continue;
     notes.push(`Reference ${pf.layer} instructions in first prompt: ${pf.path}`);
   }
   return { args, inlinePromptFiles: context.promptFiles, notes };

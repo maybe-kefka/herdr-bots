@@ -67,7 +67,10 @@
       ]
     }
   },
+  // In config.local.jsonc, select only directories whose project resources you trust.
+  // "trustedRoots": ["~/projects/example"],
   "defaults": {
+    // "trust": "inherit",
     // "context": { "cwd": true, "bot": true, "repo": true },
     // "skills": { "cwd": false, "bot": true, "repo": ["helper"] }
   },

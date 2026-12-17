@@ -8,16 +8,19 @@
 
 ```bash
 bash skills/herdr-bots/scripts/install.sh
-./.herdr-bots/bin/bots setup --with-coordinator --ignore-repos --extends ./config.example.jsonc
+./.herdr-bots/bin/bots setup --with-console --with-coordinator --ignore-repos --extends ./config.example.jsonc
 ./.herdr-bots/bin/bots doctor
+./.herdr-bots/bin/bots console --resolve
 ./.herdr-bots/bin/bots coord --resolve
 ```
 
-预览通过后，用 `./.herdr-bots/bin/bots coord` 启动协调器。项目共享的 Bot 和配置示例维护在 `.herdr-bots/bots/` 与 `.herdr-bots/config.example.jsonc`，本机覆盖放在 Git 忽略的 `.herdr-bots/config.local.jsonc`。改动源码或随包资产后先执行 `npm run build`，再用项目 CLI 复验受影响的流程。
+本仓已有 `package.json` 的 `bots` 脚本，开发构建后可用 `npm run bots -- console --resolve` 预览，`npm run bots -- console` 启动。用户流程验收仍使用打包 CLI。
+
+预览通过后，用 `./.herdr-bots/bin/bots console` 启动长期对话，或用 `./.herdr-bots/bin/bots coord` 直接推进单个项目。项目共享的 Bot 和配置示例维护在 `.herdr-bots/bots/` 与 `.herdr-bots/config.example.jsonc`，本机覆盖放在 Git 忽略的 `.herdr-bots/config.local.jsonc`。改动源码或随包资产后先执行 `npm run build`，再用项目 CLI 复验受影响的流程。
 
 ## 项目任务分配
 
-协调器负责拆解任务、协调边界、直接处理小改动和最终验收。仅在用户授权委派时派发。独立运行时可用 `matt` 的 `ask-matt` 澄清需求、选择工程流程、建模、诊断、TDD 与重构，咨询和独立审查使用 `--mode ro`。整轮工程迭代通过 [iteration Team](.herdr-bots/teams/iteration/README.md) 启动。团队内按当前角色的派发列表执行。
+Console 负责长期对话、消歧、明确授权、补齐验收条件和核实交付。仅在用户授权委派时，用 `--bg --async` 直接派给执行者、Coordinator 或 Team，登记后立即交还对话。Coordinator 读目标仓规则，按风险选择 L0–L3，直接执行或组织获准协作，继续担任 iteration 的 leader。同一任务由原负责人推进，子级用 `hc send` 向核实后的现有 owner 回报。独立运行时可用 `matt` 的 `ask-matt` 澄清需求、选择工程流程、建模、诊断、TDD 与重构，咨询和独立审查使用 `--mode ro`。整轮工程迭代通过 [iteration Team](.herdr-bots/teams/iteration/README.md) 启动。团队内按当前角色的派发列表执行。
 
 ## 核心理念与架构不变量
 
@@ -25,7 +28,7 @@ bash skills/herdr-bots/scripts/install.sh
 
 1. **Harness 工程化边界**：`Agent = LLM + Harness`，Harness 由**可发现上下文 + 规则 + 能力**整体构成，按任务边界隔离在 `.herdr-bots/bots/<name>/` 中。本仓对外交付的唯一公开 Skill 是 [`skills/herdr-bots/`](skills/herdr-bots/)；内部注入的指针 Skill（`assets/bots-cli/`）与内置 Bot 模板（`assets/templates/`）作为运行时资产随包打包，不平铺到公开 `skills/` 根目录。
 2. **Zero Global State（零全局状态）**：工作区解析严格按 `--home` → 进程级 `$HERDR_BOTS_HOME` → 最近祖先 `.herdr-bots/`；绝不读写 `~/.config/herdr-bots` 等全局配置文件，绝不静默回退到 `~/.herdr-bots`。
-3. **Zero Global Install（零全局安装）**：项目内运行 `install.sh` 默认仅链接 `<project>/.herdr-bots/bin/bots` 并维护 `.herdr-bots/.gitignore`，绝不修改宿主根 `.gitignore` 或写入 `~/.local/bin/bots`（仅用户全局 skill 目录或显式 `--global` 时链接用户级目录）。`run` / `coord` 启动子进程时通过 `<callerHome>/.herdr-bots/runtime/bin/bots` 原子 shim 与 `PATH` 前置透传（覆盖前台与 `hc run --bg`），`--resolve` 干跑保持严格只读。
+3. **Zero Global Install（零全局安装）**：项目内运行 `install.sh` 默认仅链接 `<project>/.herdr-bots/bin/bots` 并维护 `.herdr-bots/.gitignore`，绝不修改宿主根 `.gitignore` 或写入 `~/.local/bin/bots`（仅用户全局 skill 目录或显式 `--global` 时链接用户级目录）。`run` / `console` / `coord` 启动子进程时通过 `<callerHome>/.herdr-bots/runtime/bin/bots` 原子 shim 与 `PATH` 前置透传（覆盖前台与 `hc run --bg`），`--resolve` 干跑保持严格只读。
 4. **不劫持编码 CLI 全局配置**：适配任何 Agent CLI 时，绝不覆盖 `HOME` 或全局配置目录（如 `PI_CODING_AGENT_DIR` / `--agent-dir`），以免丢失用户鉴权、模型配置与 MCP；应使用正交 CLI 参数或隔离的会话目录/合成提示文件。
 5. **基础上下文与写权限边界**：严格维护 `cwd`（目标仓最高事实源）+ `bot`（`AGENTS.md` / `AGENTS.local.md` / `skills/`）+ `repo`（`.herdr-bots/repos/<repo-path>/`，穿透 Git worktree 定位主仓）三层合成。受控 `bots/` 写操作仅允许在所属仓库 `cwd` 内执行；`bots memory` 强制 `*.local.*` 命名；跨仓调用 `<peer>:<bot>` 的会话必须隔离在调用方的 `runtime/sessions/`。
 6. **Bot 与 Team**：Bot 应能独立运行。编排、协作契约和验收脚本归属 `teams/<name>/`。团队运行叠加 Team 和当前 Role 指令及显式选中的团队技能，权限只可收窄。`teams.local/` 同名覆盖共享团队。Bot、Team 和 Role 的本地指令统一使用 `AGENTS.local.md`。
@@ -35,7 +38,7 @@ bash skills/herdr-bots/scripts/install.sh
 | 路径 | 角色 | 维护规则 |
 | --- | --- | --- |
 | `src/` | TypeScript ESM 源码（`cli.ts`、`commands/`、`core/`、`adapters/`、`types.ts`） | 唯一代码事实源 |
-| `assets/` | 随包资产（`bots-cli/SKILL.md`、`config.example.jsonc`、`templates/coordinator/`） | 唯一资产事实源 |
+| `assets/` | 随包资产（`bots-cli/SKILL.md`、`config.example.jsonc`、`templates/console/`、`templates/coordinator/`） | 唯一资产事实源 |
 | `skills/herdr-bots/SKILL.md`、`references/`、`scripts/install.sh` | 手写 Skill 说明与离线安装脚本 | 直接编辑维护 |
 | `dist/` | `tsc` 编译输出（已 `.gitignore`） | 由 `npm run build` 生成 |
 | `skills/herdr-bots/scripts/bots.mjs`、`scripts/adapters/*.mjs`、`scripts/assets/` | 受版本管理的零依赖离线分发包 | **禁止手改**；改动 `src/` 或 `assets/` 后必须运行 `npm run build` 重新生成并一并提交 |

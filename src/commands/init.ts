@@ -10,7 +10,7 @@ export function registerInitCommand(program: Command): void {
     .description("Scaffold a new bot under .herdr-bots/bots/ (or bots.local/ with --local)")
     .option("--home <dir>", "Explicit workspace directory")
     .option("--local", "Create in ignored bots.local/ instead of tracked bots/", false)
-    .option("--template <name>", "Initialize from a built-in template (e.g. coordinator)")
+    .option("--template <name>", "Initialize from a built-in template (console or coordinator)")
     .option("--task-type <type>", "Default taskType route key", "work")
     .option("--mode <mode>", "Default permission mode (ro|rw)", "rw")
     .option("--spawn <policy>", "Subagent spawn policy (allowed|forbidden)", "forbidden")

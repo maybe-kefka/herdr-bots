@@ -1,4 +1,13 @@
 export type BotMode = "ro" | "rw";
+export type TrustPolicy = "inherit" | "always" | "never";
+export interface ProjectTrust {
+  requested: TrustPolicy;
+  matchedRoot: string | null;
+  supported: boolean;
+  effective: TrustPolicy;
+  warning?: string;
+}
+
 export type SpawnPolicy = "allowed" | "forbidden";
 export type BotSource = "shared" | "local";
 export type HomeResolutionSource = "explicit" | "env" | "ancestor";
@@ -105,7 +114,7 @@ export interface RepoContext {
 }
 
 export interface PromptFileEntry {
-  layer: "bot" | "bot-memory" | "repo" | "team" | "team-local" | "role" | "role-local";
+  layer: "session" | "bot" | "bot-memory" | "repo" | "team" | "team-local" | "role" | "role-local";
   label: string;
   path: string;
 }
@@ -122,6 +131,9 @@ export interface ComposedPromptPlan {
 }
 
 export interface AdapterBuildInput {
+  hasTaskEnvelope: boolean;
+  sessionRules: string;
+  trust: TrustPolicy;
   team?: import("./core/teams.js").TeamMember;
   bot: BotDefinition;
   route: ResolvedRoute;
@@ -151,12 +163,14 @@ export interface AgentAdapter {
 }
 
 export interface BuiltCliCommand {
+  trust: ProjectTrust;
   cmd: string;
   args: string[];
   needsSessionDir: boolean;
   sessionsDir: string | null;
   composedPrompt: ComposedPromptPlan | null;
   inlinePromptFiles: PromptFileEntry[];
+  inlineSessionRules?: string;
   notes: string[];
   context: ComposedContext;
 }
@@ -179,7 +193,7 @@ export interface LaunchPlan {
   cliCommand: BuiltCliCommand;
   hcCommand: { cmd: string; args: string[] } | null;
   taskEnvelope: string | null;
-  watcher?: { name: string; files: string[]; labels: string[]; notifyOnFailure?: string };
+  watcher?: { name: string; blockedTimeout: number; files: string[]; labels: string[]; notifyOnFailure?: string };
 }
 
 export interface DoctorCheck {

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import assert from "node:assert/strict";
@@ -27,6 +27,64 @@ function fixture(t: TestContext) {
   const plan = () => buildLaunchPlan("reviewer", { homeOpts: home, cwd, repo: cwd });
   return { root, home, cwd, meta, bot, native, skill, config, configure, plan };
 }
+
+test("trust matches real working directories from the caller, including worktrees and inherited roots", async t => {
+  const { root, home, meta, cwd, config, plan } = fixture(t);
+  const base = join(meta, "shared", "base.jsonc");
+  mkdirSync(join(meta, "shared"));
+  writeFileSync(base, JSON.stringify({
+    extends: "../config.example.jsonc", trustedRoots: ["../../../target"], defaults: { trust: "inherit" },
+  }));
+  const update = extra => writeFileSync(config, JSON.stringify({ extends: "./shared/base.jsonc", ...extra }));
+  update({});
+  const p = await plan();
+  assert.equal(p.cliCommand.trust.matchedRoot, realpathSync.native(cwd));
+  assert.equal(p.config.sources.trustedRoots.file, base);
+  assert.ok(p.cliCommand.args.includes("--approve"));
+  const preview = dir => buildLaunchPlan("reviewer", { homeOpts: home, cwd: dir, repo: cwd, bg: true });
+  const worktree = join(cwd, ".worktrees", "task");
+  const sibling = join(root, "target-copy");
+  mkdirSync(worktree, { recursive: true });
+  mkdirSync(sibling);
+  const escape = join(cwd, "escape");
+  symlinkSync(sibling, escape, "junction");
+  assert.ok((await preview(worktree)).hcCommand!.args.includes("--approve"));
+  for (const outside of [sibling, escape, join(cwd, "missing")]) {
+    assert.equal((await preview(outside)).cliCommand.trust.effective, "inherit");
+  }
+  update({ trustedRoots: [] });
+  assert.equal((await plan()).cliCommand.trust.effective, "inherit");
+  update({ bots: { reviewer: { trust: "never" } } });
+  assert.ok((await plan()).cliCommand.args.includes("--no-approve"));
+  update({ trustedRoots: [join(root, "missing")] });
+  assert.ok((await runDoctor(home)).checks.some(c => c.name === "trustedRoot" && !c.ok));
+  for (const bad of [{ trustedRoots: "anything" }, { trustedRoots: [" "] }, { defaults: { trust: true } },
+    { bots: { reviewer: { trust: "yes" } } }, { trust: "always" }]) {
+    update(bad);
+    await assert.rejects(plan(), /Invalid config.*trust/);
+  }
+});
+
+test("session rules survive all optional context and skill filters in every built-in adapter", async t => {
+  const { home, cwd, bot, configure } = fixture(t);
+  const off = { cwd: false, bot: false, repo: false };
+  configure({ context: off, skills: off });
+  writeFileSync(join(bot, "bot.jsonc"), '{"includeBotsSkill":false}');
+  rmSync(join(bot, "AGENTS.md"));
+  for (const cli of ["pi", "claude", "codex", "agy"]) {
+    for (const bg of [false, true]) {
+      const { cliCommand: cmd, hcCommand, taskEnvelope } = await buildLaunchPlan("reviewer", {
+        homeOpts: home, cli, cwd, bg, noRepo: true, ephemeral: true,
+      });
+      assert.deepEqual(cmd.context.promptFiles.map(f => f.layer), ["session"]);
+      assert.deepEqual(cmd.context.skillPaths, []);
+      assert.equal(cmd.composedPrompt, null);
+      assert.equal(taskEnvelope, null);
+      const args = bg ? hcCommand!.args : cmd.args;
+      assert.equal(args.filter(arg => arg.includes(cli === "agy" ? "hc run --bg" : cmd.context.promptFiles[0].path)).length, 1);
+    }
+  }
+});
 
 test("cwd skills are independent of native instructions and can be selected per bot", async t => {
   const { home, cwd, native, configure, plan } = fixture(t);
@@ -64,14 +122,14 @@ test("scope filters cover skill roots, explicit bot paths and repo memory indepe
     bots: { reviewer: { context: { bot: false } } },
   });
   const p = await plan();
-  assert.deepEqual(p.cliCommand.context.promptFiles, []);
+  assert.deepEqual(p.cliCommand.context.promptFiles.map(f => f.layer), ["session"]);
   assert.ok(!p.cliCommand.args.includes("--no-context-files"));
   assert.deepEqual(p.cliCommand.context.skillPaths, [
     join(PACKAGE_ROOT, "assets", "bots-cli"), join(roots, "local"), join(bot, "direct"), join(p.repoContext!.skillsDir!, "helper"),
   ]);
   configure({ skills: { bot: false, repo: false } });
   const { context } = (await plan()).cliCommand;
-  assert.deepEqual(context.promptFiles.map(f => f.layer), ["bot", "bot-memory", "repo"]);
+  assert.deepEqual(context.promptFiles.map(f => f.layer), ["session", "bot", "bot-memory", "repo"]);
   assert.deepEqual(context.skillPaths, [join(PACKAGE_ROOT, "assets", "bots-cli")]);
 });
 
@@ -86,7 +144,7 @@ test("explicit cwd selection works in the home project and peers use caller sett
   const peer = join(root, "peer");
   const { metaDir } = setupHome({ homeDir: peer });
   initBot("reviewer", { homeOpts: peer, callerCwd: peer });
-  writeFileSync(join(metaDir, "config.local.jsonc"), '{"skills":{"cwd":false}}');
+  writeFileSync(join(metaDir, "config.local.jsonc"), '{"defaults":{"trust":"always","skills":{"cwd":false}}}');
   writeFileSync(join(home, ".herdr-bots", "peers.jsonc"), JSON.stringify({ peers: { team: peer } }));
   const localRoute = (await plan()).route;
   configure({ skills: { cwd: true }, bots: {
@@ -94,6 +152,9 @@ test("explicit cwd selection works in the home project and peers use caller sett
   } });
   const p = await buildLaunchPlan("team:reviewer", { homeOpts: home, cwd });
   assert.equal(p.route.model, "peer-only");
+  assert.deepEqual(p.cliCommand.context.promptFiles.map(f => f.layer), ["session", "bot"]);
+  assert.equal(p.cliCommand.context.promptFiles[0].path, join(PACKAGE_ROOT, "assets/session-rules.md"));
+  assert.equal(p.cliCommand.trust.effective, "inherit");
   assert.equal(p.route.matchedBy, "bots.team:reviewer");
   assert.deepEqual((await plan()).route, localRoute);
   assert.ok(p.cliCommand.args.includes(join(native, "one")));

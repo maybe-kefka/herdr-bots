@@ -22,7 +22,7 @@ function build({ bot, route, mode, planSinglePromptFile }: AdapterBuildInput): A
 
   if (mode === "ro") {
     args.push("--sandbox", "read-only");
-    notes.push("Codex read-only sandbox may block hc send; collect output via hc wait + hc read.");
+    notes.push("Codex read-only sandbox may block hc send. Inspect hc read on notification.");
   }
 
   return { args, composedPrompt: promptPlan.composed, notes };

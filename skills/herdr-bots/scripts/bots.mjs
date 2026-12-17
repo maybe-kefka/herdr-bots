@@ -104,7 +104,7 @@ var require_picocolors = __commonJS({
 });
 
 // src/cli.ts
-import { readFileSync as readFileSync6 } from "node:fs";
+import { readFileSync as readFileSync7 } from "node:fs";
 import { join as join9 } from "node:path";
 
 // node_modules/commander/lib/error.js
@@ -4897,8 +4897,8 @@ function writeRepoDoc({
   mkdirSync(dirname2(targetFile), { recursive: true });
   if (append && existsSync4(targetFile)) {
     const existing = readFileSync2(targetFile, "utf8");
-    const sep = existing.length === 0 || existing.endsWith("\n") ? "" : "\n";
-    writeFileSync(targetFile, `${existing}${sep}${content}`, "utf8");
+    const sep2 = existing.length === 0 || existing.endsWith("\n") ? "" : "\n";
+    writeFileSync(targetFile, `${existing}${sep2}${content}`, "utf8");
   } else {
     writeFileSync(targetFile, content, "utf8");
   }
@@ -4954,8 +4954,8 @@ function writeBotMemory(botName, {
   mkdirSync2(dirname3(targetFile), { recursive: true });
   if (append && existsSync5(targetFile)) {
     const existing = readFileSync3(targetFile, "utf8");
-    const sep = existing.length === 0 || existing.endsWith("\n") ? "" : "\n";
-    writeFileSync2(targetFile, `${existing}${sep}${content}`, "utf8");
+    const sep2 = existing.length === 0 || existing.endsWith("\n") ? "" : "\n";
+    writeFileSync2(targetFile, `${existing}${sep2}${content}`, "utf8");
   } else {
     writeFileSync2(targetFile, content, "utf8");
   }
@@ -4997,8 +4997,8 @@ function writeBotDoc(botName, {
   const targetFile = safeJoinInside(bot.dir, file);
   const nextContent = append && existsSync5(targetFile) ? (() => {
     const existing = readFileSync3(targetFile, "utf8");
-    const sep = existing.length === 0 || existing.endsWith("\n") ? "" : "\n";
-    return `${existing}${sep}${content}`;
+    const sep2 = existing.length === 0 || existing.endsWith("\n") ? "" : "\n";
+    return `${existing}${sep2}${content}`;
   })() : content;
   if (basename3(targetFile) === "bot.jsonc") {
     const parsed = parseJsonc(nextContent, targetFile);
@@ -5172,11 +5172,11 @@ import {
   cpSync,
   existsSync as existsSync10,
   mkdirSync as mkdirSync4,
-  readFileSync as readFileSync5,
-  realpathSync as realpathSync2,
+  readFileSync as readFileSync6,
+  realpathSync as realpathSync3,
   renameSync as renameSync2,
   rmSync as rmSync2,
-  statSync as statSync6,
+  statSync as statSync7,
   writeFileSync as writeFileSync5
 } from "node:fs";
 import { spawnSync as spawnSync2 } from "node:child_process";
@@ -5184,7 +5184,7 @@ import { delimiter, dirname as dirname6, join as join8, resolve as resolve6 } fr
 
 // src/adapters/index.ts
 import { createHash } from "node:crypto";
-import { existsSync as existsSync8, statSync as statSync4 } from "node:fs";
+import { existsSync as existsSync8, readFileSync as readFileSync5, statSync as statSync5 } from "node:fs";
 import { basename as basename4, dirname as dirname5, join as join6 } from "node:path";
 
 // src/core/local-config.ts
@@ -5203,6 +5203,12 @@ function parseConfig(file) {
   }
   function settings(raw, prefix) {
     for (const [key, value] of Object.entries(raw)) {
+      if (key === "trust") {
+        if (value !== "inherit" && value !== "always" && value !== "never") {
+          invalid(prefix + key, "expected inherit, always or never");
+        }
+        continue;
+      }
       if (key !== "skills" && key !== "context") invalid(prefix + key, "unknown setting");
       const section = prefix + key;
       for (const [scope, selection] of Object.entries(object(value, section))) {
@@ -5230,9 +5236,16 @@ function parseConfig(file) {
     }
     return entry;
   }
-  const { $schema, extends: parents, routes, bots, teams, defaults, ...flat } = object(readJsoncFile(file), "root");
+  const { $schema, extends: parents, routes, bots, teams, defaults, trustedRoots: trustedRoots2, ...flat } = object(readJsoncFile(file), "root");
   if ($schema !== void 0 && typeof $schema !== "string") invalid("$schema", "expected a string");
   const doc = {};
+  if (trustedRoots2 !== void 0) {
+    if (!Array.isArray(trustedRoots2) || trustedRoots2.some(
+      (root2) => typeof root2 !== "string" || !root2.trim() || root2 !== root2.trim() || root2.includes("\0")
+    )) invalid("trustedRoots", "expected a list of non-empty directory paths");
+    doc.trustedRoots = trustedRoots2;
+  }
+  if (Object.hasOwn(flat, "trust")) invalid("trust", "use defaults.trust");
   if (parents !== void 0) {
     for (const path2 of Array.isArray(parents) ? parents : [parents]) {
       if (typeof path2 !== "string" || !path2.trim()) invalid("extends", "expected non-empty file paths");
@@ -5309,6 +5322,13 @@ function roleOverrides(config, { team, role }) {
     return entry ? [{ entry, file: layer.file, key: `teams.${team}.roles.${role}` }] : [];
   });
 }
+function trustedRoots(config) {
+  const layer = [...config.layers].reverse().find((layer2) => layer2.trustedRoots !== void 0);
+  return {
+    file: layer?.file,
+    paths: layer?.trustedRoots?.map((root2) => resolve5(dirname4(layer.file), expandTilde(root2))) ?? []
+  };
+}
 function resolveSettings(config, bot, ref, cwd, role) {
   const context = { cwd: bot.inheritCwdContext, bot: true, repo: true };
   const skills = {
@@ -5317,6 +5337,9 @@ function resolveSettings(config, bot, ref, cwd, role) {
     repo: true
   };
   const sources = {};
+  let trust = "inherit";
+  const roots = trustedRoots(config);
+  if (roots.file) sources.trustedRoots = { file: roots.file, key: "trustedRoots" };
   const overrides = [
     ...config.layers.map((layer) => ({ entry: layer.defaults, file: layer.file, key: "defaults" })),
     ...config.layers.map((layer) => ({ entry: layer.bots?.[ref], file: layer.file, key: `bots.${ref}` })),
@@ -5324,6 +5347,10 @@ function resolveSettings(config, bot, ref, cwd, role) {
   ];
   for (const { entry, file, key: prefix } of overrides) {
     if (!entry) continue;
+    if (entry.trust !== void 0) {
+      trust = entry.trust;
+      sources.trust = { file, key: `${prefix}.trust` };
+    }
     for (const scope of scopes) {
       for (const key of ["context", "skills"]) {
         if (entry[key]?.[scope] === void 0) continue;
@@ -5334,7 +5361,7 @@ function resolveSettings(config, bot, ref, cwd, role) {
     Object.assign(context, entry.context);
     Object.assign(skills, entry.skills);
   }
-  return { chain: config.layers.map((layer) => layer.file), context, skills, sources };
+  return { chain: config.layers.map((layer) => layer.file), context, skills, trust, trustedRoots: roots.paths, sources };
 }
 function migrateConfig(paths) {
   const config = loadConfig(paths.home);
@@ -5349,6 +5376,7 @@ function migrateConfig(paths) {
   const output = {
     extends: legacy?.extends ?? local?.extends,
     routes: legacy ? legacy.routes ?? {} : local?.routes,
+    trustedRoots: local?.trustedRoots ?? legacy?.trustedRoots,
     defaults: local?.defaults,
     teams: local?.teams,
     bots
@@ -5368,9 +5396,59 @@ function migrateConfig(paths) {
   return backup;
 }
 
+// src/core/project-trust.ts
+import { realpathSync as realpathSync2, statSync as statSync4 } from "node:fs";
+import { isAbsolute as isAbsolute4, relative as relative2, sep } from "node:path";
+function canonicalDirectory(path2) {
+  try {
+    const real = realpathSync2.native(path2);
+    return statSync4(real).isDirectory() ? real : null;
+  } catch {
+    return null;
+  }
+}
+function matchRoot(cwd, roots) {
+  if (!roots.length) return null;
+  const target = canonicalDirectory(cwd);
+  if (!target) return null;
+  for (const path2 of roots) {
+    const root2 = canonicalDirectory(path2);
+    if (!root2) continue;
+    const rel = relative2(root2, target);
+    if (!isAbsolute4(rel) && rel !== ".." && !rel.startsWith(".." + sep)) return root2;
+  }
+  return null;
+}
+function supportsProjectTrust(adapter) {
+  return adapter.capabilities.includes("project-trust");
+}
+function resolveProjectTrust(adapter, cwd, requested = "inherit", roots = []) {
+  const matchedRoot = requested === "inherit" ? matchRoot(cwd, roots) : null;
+  const supported = supportsProjectTrust(adapter);
+  const decision = matchedRoot ? "always" : requested;
+  if (!supported && decision !== "inherit") {
+    const reason = `Adapter "${adapter.name}" does not support per-launch project trust`;
+    if (decision === "never") throw new Error(`${reason}. Cannot enforce trust=never.`);
+    return {
+      requested,
+      matchedRoot,
+      supported,
+      effective: "inherit",
+      warning: `${reason}. Using native project trust. A prompt may require manual approval.`
+    };
+  }
+  return { requested, matchedRoot, supported, effective: decision };
+}
+
 // src/adapters/index.ts
+var SESSION_RULES_PATH = join6(ASSETS_DIR, "session-rules.md");
+function readSessionRules() {
+  const rules = readFileSync5(SESSION_RULES_PATH, "utf8").trim();
+  if (!rules) throw new Error(`Empty session rules: ${SESSION_RULES_PATH}`);
+  return rules;
+}
 function isDir3(targetPath) {
-  return Boolean(targetPath && existsSync8(targetPath) && statSync4(targetPath).isDirectory());
+  return Boolean(targetPath && existsSync8(targetPath) && statSync5(targetPath).isDirectory());
 }
 function addUnique(list, item) {
   if (item && !list.includes(item)) {
@@ -5378,7 +5456,7 @@ function addUnique(list, item) {
   }
 }
 function hasSkillFile(directory) {
-  return statSync4(join6(directory, "SKILL.md"), { throwIfNoEntry: false })?.isFile() ?? false;
+  return statSync5(join6(directory, "SKILL.md"), { throwIfNoEntry: false })?.isFile() ?? false;
 }
 function addSkills(paths, missing, roots, selection = true) {
   if (!selection) return;
@@ -5412,7 +5490,9 @@ function composeContext({
   homeOpts
 }) {
   const paths = resolveBotsPaths(homeOpts);
-  const promptFiles = [];
+  const promptFiles = [
+    { layer: "session", label: "Session rules", path: SESSION_RULES_PATH }
+  ];
   const skillPaths = [];
   const missingSkillPaths = [];
   if (settings.context?.bot !== false && bot.agentsFile) {
@@ -5474,7 +5554,13 @@ async function buildCliCommand(bot, route, options = {}) {
     context.promptFiles.push(...options.team.promptFiles);
     for (const path2 of options.team.skillPaths) addUnique(context.skillPaths, path2);
   }
+  const trust = resolveProjectTrust(adapter, cwd, settings.trust, settings.trustedRoots);
+  const sessionRules = readSessionRules();
+  const hasTaskEnvelope = Boolean(options.hasTaskEnvelope);
   const command = await adapter.build({
+    hasTaskEnvelope,
+    sessionRules,
+    trust: trust.effective,
     team: options.team,
     bot: { ...bot, inheritCwdContext: settings.context?.cwd ?? bot.inheritCwdContext },
     route,
@@ -5489,21 +5575,29 @@ async function buildCliCommand(bot, route, options = {}) {
   if (!Array.isArray(command?.args) || !command.args.every((arg) => typeof arg === "string")) {
     throw new Error(`Adapter "${route.cli}" must return args: string[].`);
   }
+  const composed = command.composedPrompt;
+  const passesFile = (path2) => command.args.some((arg) => arg === path2 || arg.endsWith("=" + path2));
+  const carriesRules = passesFile(SESSION_RULES_PATH) || command.args.some((arg) => arg.includes(sessionRules)) || composed?.sources.some((src) => src.path === SESSION_RULES_PATH) && passesFile(composed.outputPath);
+  if (!carriesRules && !hasTaskEnvelope) {
+    throw new Error(`Adapter "${route.cli}" must pass the session rules via prompt files or sessionRules for interactive launches. See the adapter guide.`);
+  }
   return {
+    trust,
     cmd: adapter.binary,
     args: command.args,
     needsSessionDir: Boolean(command.sessionsDir && !options.ephemeral),
     sessionsDir: command.sessionsDir ?? null,
     composedPrompt: command.composedPrompt ?? null,
-    inlinePromptFiles: command.inlinePromptFiles ?? [],
-    notes: command.notes ?? [],
+    inlinePromptFiles: (command.inlinePromptFiles ?? []).filter((file) => file.layer !== "session"),
+    inlineSessionRules: carriesRules ? void 0 : sessionRules,
+    notes: [...command.notes ?? [], ...trust.warning ? [trust.warning] : []],
     context
   };
 }
 
 // src/core/teams.ts
 import { randomUUID as randomUUID3 } from "node:crypto";
-import { existsSync as existsSync9, mkdirSync as mkdirSync3, readdirSync as readdirSync4, statSync as statSync5, writeFileSync as writeFileSync4 } from "node:fs";
+import { existsSync as existsSync9, mkdirSync as mkdirSync3, readdirSync as readdirSync4, statSync as statSync6, writeFileSync as writeFileSync4 } from "node:fs";
 import { join as join7 } from "node:path";
 function checkName(name, kind) {
   if (typeof name !== "string" || !/^[a-z0-9][a-z0-9_-]*$/.test(name)) {
@@ -5576,7 +5670,7 @@ function loadTeam(paths, name, config = loadConfig(paths.home)) {
     const skills = names(spec.skills, where + ".skills");
     for (const skill of skills) {
       const path2 = join7(dir, "skills", skill, "SKILL.md");
-      if (!statSync5(path2, { throwIfNoEntry: false })?.isFile()) throw new Error(`${where}: missing ${path2}`);
+      if (!statSync6(path2, { throwIfNoEntry: false })?.isFile()) throw new Error(`${where}: missing ${path2}`);
     }
     roles[role] = { bot, mode, spawn, skills };
   }
@@ -5787,6 +5881,7 @@ function setupHome({
   extendsConfig = null,
   migrate = false,
   ignoreRepos = false,
+  withConsole = false,
   withCoordinator = false
 } = {}) {
   const paths = resolveBotsPaths({ homeDir: homeDir ?? process.cwd() });
@@ -5799,12 +5894,12 @@ function setupHome({
     requiredIgnoreLines.push("repos/");
   }
   let updatedGitignore = false;
-  const existingIgnore = existsSync10(paths.gitignoreFile) ? readFileSync5(paths.gitignoreFile, "utf8") : "";
+  const existingIgnore = existsSync10(paths.gitignoreFile) ? readFileSync6(paths.gitignoreFile, "utf8") : "";
   const existingLines = new Set(existingIgnore.split(/\r?\n/).map((l) => l.trim()));
   const toAppend = requiredIgnoreLines.filter((line) => !existingLines.has(line));
   if (toAppend.length > 0) {
-    const sep = existingIgnore.length === 0 || existingIgnore.endsWith("\n") ? "" : "\n";
-    writeFileSync5(paths.gitignoreFile, `${existingIgnore}${sep}${toAppend.join("\n")}
+    const sep2 = existingIgnore.length === 0 || existingIgnore.endsWith("\n") ? "" : "\n";
+    writeFileSync5(paths.gitignoreFile, `${existingIgnore}${sep2}${toAppend.join("\n")}
 `, "utf8");
     updatedGitignore = true;
   }
@@ -5823,18 +5918,13 @@ function setupHome({
     const config = { $schema: "./runtime/schemas/config.schema.json", extends: parent };
     writeFileSync5(paths.localConfigFile, JSON.stringify(config, null, 2) + "\n", { flag: "wx", mode: 384 });
   }
-  let createdCoordinator = false;
-  if (withCoordinator) {
-    const coordDir = join8(paths.botsDir, "coordinator");
-    if (!existsSync10(coordDir)) {
-      initBot("coordinator", {
-        homeOpts: targetHome,
-        callerCwd: targetHome,
-        template: "coordinator"
-      });
-      createdCoordinator = true;
-    }
+  function scaffold(name) {
+    if (existsSync10(join8(paths.botsDir, name))) return false;
+    initBot(name, { homeOpts: targetHome, callerCwd: targetHome, template: name });
+    return true;
   }
+  const createdConsole = withConsole && scaffold("console");
+  const createdCoordinator = withCoordinator && scaffold("coordinator");
   return {
     home: targetHome,
     metaDir: paths.metaDir,
@@ -5846,6 +5936,7 @@ function setupHome({
     localConfigFile: paths.localConfigFile,
     createdLocalConfig,
     createdExample,
+    ...withConsole ? { createdConsole } : {},
     createdCoordinator,
     updatedGitignore
   };
@@ -5908,7 +5999,9 @@ async function buildLaunchPlan(rawBotRef, options = {}) {
     fallbackHomeOpts: ref.isExternalPeer ? botPaths.home : null
   });
   const sessionsDir = team ? join8(callerPaths.sessionsDir, "teams", team.team, team.runId, team.role) : ref.isExternalPeer ? join8(callerPaths.sessionsDir, `${(ref.peerLabel ?? "peer").replace(/[^a-zA-Z0-9_-]+/g, "_")}--${bot.name}`) : bot.sessionsDir;
+  const hasTaskEnvelope = Boolean(options.bg && (options.brief || options.task));
   const cliCommand = await buildCliCommand(bot, route, {
+    hasTaskEnvelope,
     team,
     settings,
     mode,
@@ -5936,6 +6029,11 @@ async function buildLaunchPlan(rawBotRef, options = {}) {
   let hcCommand = null;
   let taskEnvelope = null;
   let watcher;
+  const blockedTimeout = options.blockedTimeout ?? 300;
+  if (options.blockedTimeout !== void 0 && !options.asyncDelivery) throw new Error("--blocked-timeout requires --async.");
+  if (!Number.isInteger(blockedTimeout) || blockedTimeout < 1 || blockedTimeout > 86400) {
+    throw new Error("--blocked-timeout must be an integer from 1 to 86400 seconds.");
+  }
   if (options.watch?.length && !options.asyncDelivery) throw new Error("--watch requires --async.");
   if (options.asyncDelivery && (!options.bg || !(options.brief || options.task))) {
     throw new Error("--async requires --bg and --brief or --task.");
@@ -5971,7 +6069,7 @@ async function buildLaunchPlan(rawBotRef, options = {}) {
       const files = [...new Set((options.watch ?? []).map((file) => resolve6(callerCwd, file)))];
       for (const file of files) {
         if (existsSync10(file)) throw new Error(`Watch file already exists: ${file}. Use a fresh handoff path.`);
-        if (!statSync6(dirname6(file), { throwIfNoEntry: false })?.isDirectory()) {
+        if (!statSync7(dirname6(file), { throwIfNoEntry: false })?.isDirectory()) {
           throw new Error(`Missing watch directory: ${dirname6(file)}`);
         }
       }
@@ -5980,7 +6078,7 @@ async function buildLaunchPlan(rawBotRef, options = {}) {
       if (options.scope) labels.push(`scope=${options.scope}`);
       if (team) labels.push(`team=${team.team}`, `run=${team.runId}`);
       const notifyOnFailure = !files.length && owner === process.env.HC_TERMINAL_ID ? owner : void 0;
-      watcher = { name: `watch-${randomUUID4().slice(0, 12)}`, files, labels, notifyOnFailure };
+      watcher = { name: `watch-${randomUUID4().slice(0, 12)}`, blockedTimeout, files, labels, notifyOnFailure };
       hcArgs.push("--json", "--label", "delivery=pending");
     }
     hcArgs.push("--");
@@ -5996,9 +6094,12 @@ async function buildLaunchPlan(rawBotRef, options = {}) {
     }
     hcArgs.push(cliCommand.cmd, ...cliCommand.args);
     hcCommand = { cmd: "hc", args: hcArgs };
-    if (options.brief || options.task) {
+    if (hasTaskEnvelope) {
       const parts = [];
       if (options.scope) parts.push(`scope=${options.scope}`);
+      if (cliCommand.inlineSessionRules) {
+        parts.push(`Session rules: ${cliCommand.inlineSessionRules.replace(/\s+/g, " ")}`);
+      }
       for (const pf of cliCommand.inlinePromptFiles) {
         const key = pf.layer === "bot" ? "persona" : pf.layer === "repo" ? "repo_memory" : pf.layer === "bot-memory" ? "bot_memory" : pf.layer;
         parts.push(`${key}=${pf.path}`);
@@ -6037,7 +6138,7 @@ async function buildLaunchPlan(rawBotRef, options = {}) {
 function materializeComposedPrompt(composed) {
   mkdirSync4(dirname6(composed.outputPath), { recursive: true });
   const sections = composed.sources.map((src) => {
-    const body = readFileSync5(src.path, "utf8").trim();
+    const body = readFileSync6(src.path, "utf8").trim();
     return `<!-- source: ${src.path} -->
 ## ${src.label}
 
@@ -6056,7 +6157,7 @@ function runChecked(cmd, args, opts = {}) {
   }
 }
 function materializeRuntimeCli(binDir) {
-  const entry = realpathSync2(process.argv[1]);
+  const entry = realpathSync3(process.argv[1]);
   const windows = process.platform === "win32";
   const cmdQuote = (s) => `"${s.replaceAll("%", "%%")}"`;
   const script = windows ? `@${cmdQuote(process.execPath)} ${cmdQuote(entry)} %*\r
@@ -6077,6 +6178,7 @@ function executeLaunchPlan(plan) {
   if (process.env.BOTS_CURRENT_TEAM && (!plan.team || plan.team.runId !== process.env.BOTS_TEAM_RUN_ID)) {
     throw new Error("Team sessions may only dispatch allowed members with bots run --role <role>.");
   }
+  if (plan.cliCommand.trust.warning) console.error(`Warning: ${plan.cliCommand.trust.warning}`);
   materializeRuntimeCli(resolveBotsPaths(plan.home).runtimeBinDir);
   if (plan.cliCommand.needsSessionDir && plan.cliCommand.sessionsDir) {
     mkdirSync4(plan.cliCommand.sessionsDir, { recursive: true });
@@ -6105,7 +6207,7 @@ function executeLaunchPlan(plan) {
     if (launch.status !== 0) throw new Error(`Failed to launch ${plan.terminalName}. Check hc ls before retrying.`);
     const target = JSON.parse(launch.stdout).address;
     if (typeof target !== "string" || !target) throw new Error(`Missing hc terminal ID for ${plan.terminalName}`);
-    const { name, labels, files, notifyOnFailure } = plan.watcher;
+    const { name, labels, files, notifyOnFailure, blockedTimeout } = plan.watcher;
     const result = spawnSync2("hc", [
       "run",
       "--bg",
@@ -6120,6 +6222,7 @@ function executeLaunchPlan(plan) {
       target,
       plan.taskEnvelope,
       notifyOnFailure ?? "-",
+      `--blocked-timeout=${blockedTimeout}`,
       ...files
     ], { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
     if (result.error || result.status !== 0) {
@@ -6153,7 +6256,7 @@ function initBot(name, options = {}) {
     const templateDir = join8(paths.templatesDir, options.template);
     if (!existsSync10(templateDir)) {
       throw new Error(
-        `Unknown bot template "${options.template}" (looked in ${paths.templatesDir}). Available templates: coordinator`
+        `Unknown bot template "${options.template}" (looked in ${paths.templatesDir}). Available templates: console, coordinator`
       );
     }
     mkdirSync4(join8(botDir, "skills"), { recursive: true });
@@ -6206,6 +6309,12 @@ async function runDoctor(homeOpts) {
     ok: existsSync10(paths.gitignoreFile),
     detail: existsSync10(paths.gitignoreFile) ? paths.gitignoreFile : `missing ${paths.gitignoreFile} (run "bots setup")`
   });
+  try {
+    readSessionRules();
+    checks.push({ name: "session-rules", ok: true, detail: SESSION_RULES_PATH });
+  } catch (error) {
+    checks.push({ name: "session-rules", ok: false, detail: String(error) });
+  }
   const hcPath = commandExists("hc");
   checks.push({
     name: "hc",
@@ -6222,6 +6331,10 @@ async function runDoctor(homeOpts) {
     const config = loadConfig(homeOpts);
     const routing = loadModelRouting(homeOpts, config);
     configured = configuredClis(routing);
+    for (const root2 of trustedRoots(config).paths) {
+      const canonical = canonicalDirectory(root2);
+      checks.push({ name: "trustedRoot", ok: !!canonical, detail: canonical ?? `Not an accessible directory: ${root2}` });
+    }
     const legacy = config.legacy === "active" || config.legacyDefaults;
     checks.push({
       name: "config",
@@ -6250,6 +6363,13 @@ async function runDoctor(homeOpts) {
       const { adapter, source } = await registry.load(cli);
       const found = adapter.probe ? await adapter.probe(adapter.binary) : commandExists(adapter.binary);
       const required = configured.has(cli);
+      if (required) {
+        checks.push({
+          name: `trust:${cli}`,
+          ok: true,
+          detail: supportsProjectTrust(adapter) ? "Per-launch project trust (always, never)" : "Native trust only. Automatic trust may prompt, trust=never is unsupported."
+        });
+      }
       checks.push({
         name,
         ok: Boolean(found) || !required,
@@ -6327,7 +6447,7 @@ function registerDoctorCommand(program2) {
 // src/commands/init.ts
 var import_picocolors2 = __toESM(require_picocolors(), 1);
 function registerInitCommand(program2) {
-  program2.command("init <name>").description("Scaffold a new bot under .herdr-bots/bots/ (or bots.local/ with --local)").option("--home <dir>", "Explicit workspace directory").option("--local", "Create in ignored bots.local/ instead of tracked bots/", false).option("--template <name>", "Initialize from a built-in template (e.g. coordinator)").option("--task-type <type>", "Default taskType route key", "work").option("--mode <mode>", "Default permission mode (ro|rw)", "rw").option("--spawn <policy>", "Subagent spawn policy (allowed|forbidden)", "forbidden").option("--description <text>", "Short bot description").action((name, opts) => {
+  program2.command("init <name>").description("Scaffold a new bot under .herdr-bots/bots/ (or bots.local/ with --local)").option("--home <dir>", "Explicit workspace directory").option("--local", "Create in ignored bots.local/ instead of tracked bots/", false).option("--template <name>", "Initialize from a built-in template (console or coordinator)").option("--task-type <type>", "Default taskType route key", "work").option("--mode <mode>", "Default permission mode (ro|rw)", "rw").option("--spawn <policy>", "Subagent spawn policy (allowed|forbidden)", "forbidden").option("--description <text>", "Short bot description").action((name, opts) => {
     const created = initBot(name, {
       homeOpts: makeHomeOpts(opts.home),
       local: Boolean(opts.local),
@@ -6503,7 +6623,7 @@ function registerRepoCommand(program2) {
 // src/commands/run.ts
 var import_picocolors4 = __toESM(require_picocolors(), 1);
 function addCommonLaunchOptions(cmd, defaultCwdDesc) {
-  return cmd.option("--home <dir>", "Explicit workspace directory").option("--cwd <dir>", defaultCwdDesc).option("--repo <path>", "Explicit target repository path for repo memory injection").option("--no-repo", "Disable repo memory/skills injection").option("--bg", "Launch managed in background via hc run --bg", false).option("--async", "Deliver [TASK] via a background watcher (requires --bg and --brief or --task)").option(
+  return cmd.option("--home <dir>", "Explicit workspace directory").option("--cwd <dir>", defaultCwdDesc).option("--repo <path>", "Explicit target repository path for repo memory injection").option("--no-repo", "Disable repo memory/skills injection").option("--bg", "Launch managed in background via hc run --bg", false).option("--async", "Deliver [TASK] via a background watcher (requires --bg and --brief or --task)").option("--blocked-timeout <seconds>", "Async startup grace period after a blocked prompt (default: 300)", Number).option(
     "--watch <file>",
     "Notify on the first new handoff file (repeatable, requires --async)",
     (file, files) => [...files, file],
@@ -6522,6 +6642,7 @@ function buildPlanFromOpts(botRef, opts, fallbackCwd, team) {
     noRepo: opts.repo === false,
     bg: Boolean(opts.bg),
     asyncDelivery: Boolean(opts.async),
+    blockedTimeout: opts.blockedTimeout,
     watch: opts.watch,
     name: opts.name,
     scope: opts.scope,
@@ -6557,6 +6678,9 @@ function printLaunchPlan(plan, asJson) {
   if (plan.route.routingFile) console.log(`${import_picocolors4.default.dim("source:")}   ${plan.route.routingFile}`);
   console.log(`${import_picocolors4.default.dim("mode:")}     ${plan.mode} | spawn=${plan.bot.spawn}`);
   console.log(`${import_picocolors4.default.dim("cwd:")}      ${plan.cwd}`);
+  const { requested, effective, matchedRoot, supported } = plan.cliCommand.trust;
+  const origin = plan.config.sources.trust;
+  console.log(`${import_picocolors4.default.dim("trust:")}    ${requested} -> ${effective} (${supported ? "per-launch" : "native only"})` + (matchedRoot ? ` root=${matchedRoot}` : "") + (origin ? ` via ${origin.key} in ${origin.file}` : ""));
   if (plan.repoContext) {
     console.log(
       `${import_picocolors4.default.dim("repo:")}     ${plan.repoContext.repoRoot} -> ${plan.repoContext.dir} (${plan.repoContext.exists ? "found" : "none"})`
@@ -6575,7 +6699,7 @@ function printLaunchPlan(plan, asJson) {
     console.log(`${import_picocolors4.default.dim("hc:")}       ${formatCommand(plan.hcCommand.cmd, plan.hcCommand.args)}`);
   }
   if (plan.watcher) {
-    console.log(`${import_picocolors4.default.dim("watcher:")}  ${plan.watcher.name} | async delivery | ${plan.watcher.files.join(" or ") || (plan.watcher.notifyOnFailure ? "delivery errors only" : "delivery only")}`);
+    console.log(`${import_picocolors4.default.dim("watcher:")}  ${plan.watcher.name} | async delivery | blocked timeout=${plan.watcher.blockedTimeout}s | ${plan.watcher.files.join(" or ") || (plan.watcher.notifyOnFailure ? "delivery errors only" : "delivery only")}`);
   }
   if (plan.taskEnvelope) {
     console.log(`${import_picocolors4.default.dim("envelope:")} ${plan.taskEnvelope}`);
@@ -6632,42 +6756,42 @@ function registerRunCommands(program2) {
     const exitCode = executeLaunchPlan(plan);
     process.exitCode = exitCode;
   });
+  registerShortcut(program2.command("console").description("Start the user-facing Console in the current directory"), "console");
+  registerShortcut(program2.command("coord").alias("coordinator").description("Start the project Coordinator in the current directory"), "coordinator");
+}
+function registerShortcut(command, name) {
   addCommonLaunchOptions(
-    program2.command("coord").alias("coordinator").description("Quick-launch the root coordinator bot in the current directory (defaults to --cwd .)").option("--bot <bot-ref>", "Coordinator bot reference (e.g. coordinator or std:coordinator)", "coordinator").option("--resolve", "Preview launch plan without executing", false).option("--json", "Output JSON (with --resolve)", false),
-    "Working directory for the coordinator (defaults to current cwd)"
+    command.option("--bot <bot-ref>", `Bot reference (e.g. ${name} or std:${name})`, name).option("--resolve", "Preview launch plan without executing", false).option("--json", "Output JSON (with --resolve)", false),
+    "Working directory for the launched agent (defaults to current cwd)"
   ).action(async (opts) => {
-    const botRef = opts.bot || "coordinator";
+    const botRef = opts.bot || name;
     let plan;
     try {
       plan = await buildPlanFromOpts(botRef, opts, process.cwd());
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      if (botRef === "coordinator" && msg.includes('Unknown bot "coordinator"')) {
+      if (botRef === name && err instanceof Error && err.message.includes(`Unknown bot "${name}"`)) {
         throw new Error(
-          `Coordinator bot not found in this workspace.
-Create one from the built-in template with: bots init coordinator --template coordinator`
+          `${name === "console" ? "Console" : "Coordinator"} bot not found in this workspace.
+Run bots setup --with-${name} or bots init ${name} --template ${name}.`
         );
       }
       throw err;
     }
-    if (opts.resolve) {
-      printLaunchPlan(plan, Boolean(opts.json));
-      return;
-    }
-    const exitCode = executeLaunchPlan(plan);
-    process.exitCode = exitCode;
+    if (opts.resolve) return printLaunchPlan(plan, Boolean(opts.json));
+    process.exitCode = executeLaunchPlan(plan);
   });
 }
 
 // src/commands/setup.ts
 var import_picocolors5 = __toESM(require_picocolors(), 1);
 function registerSetupCommand(program2) {
-  program2.command("setup").description("Initialize self-contained .herdr-bots/ in a workspace (zero global state)").option("--home <dir>", "Target workspace directory (defaults to current cwd)").option("--extends <configPath>", "Inherit a config file when creating config.local.jsonc").option("--migrate", "Migrate legacy configuration and bot memory.local.md files with backups", false).option("--ignore-repos", "Add repos/ to .herdr-bots/.gitignore (recommended for public repos)", false).option("--with-coordinator", "Scaffold the built-in root coordinator bot (mode=rw, spawn=allowed)", false).option("--json", "Output JSON", false).action((opts) => {
+  program2.command("setup").description("Initialize self-contained .herdr-bots/ in a workspace (zero global state)").option("--home <dir>", "Target workspace directory (defaults to current cwd)").option("--extends <configPath>", "Inherit a config file when creating config.local.jsonc").option("--migrate", "Migrate legacy configuration and bot memory.local.md files with backups", false).option("--ignore-repos", "Add repos/ to .herdr-bots/.gitignore (recommended for public repos)", false).option("--with-console", "Scaffold the user-facing console bot (mode=rw, spawn=allowed)", false).option("--with-coordinator", "Scaffold the project coordinator bot (mode=rw, spawn=allowed)", false).option("--json", "Output JSON", false).action((opts) => {
     const result = setupHome({
       homeDir: opts.home ?? process.cwd(),
       extendsConfig: opts.extends ?? null,
       migrate: Boolean(opts.migrate),
       ignoreRepos: Boolean(opts.ignoreRepos),
+      withConsole: Boolean(opts.withConsole),
       withCoordinator: Boolean(opts.withCoordinator)
     });
     if (opts.json) {
@@ -6684,6 +6808,9 @@ function registerSetupCommand(program2) {
     }
     const action = result.createdLocalConfig ? "Created" : result.backupFile ? "Migrated" : "Kept";
     console.log(`${action} local configuration: ${result.localConfigFile}`);
+    if (result.createdConsole) {
+      console.log(`Created console bot: ${result.botsDir}/console`);
+    }
     if (result.createdCoordinator) {
       console.log(`Created root coordinator bot: ${result.botsDir}/coordinator`);
     }
@@ -6717,7 +6844,7 @@ var BOTS_SKILL_MANUAL = `# bots manual (herdr-bots)
 
 From the project root, use \`./.herdr-bots/bin/bots\` after running \`bash .agents/skills/herdr-bots/scripts/install.sh\`, or skip installation with \`node .agents/skills/herdr-bots/scripts/bots.mjs\`. User skills and \`install.sh --global\` default to \`~/.local/bin/bots\`.
 
-Inside agents, use \`bots\` directly. Both \`run\` and \`coord\` prepend the caller\u2019s \`.herdr-bots/runtime/bin/\` to the child\u2019s \`PATH\` and set \`HERDR_BOTS_HOME\`. The shim uses the same Node and CLI across repositories, worktrees and \`hc run --bg\`. Previews leave it untouched.
+Inside agents, use \`bots\` directly. \`console\`, \`coord\` and \`run\` prepend the caller\u2019s \`.herdr-bots/runtime/bin/\` to the child\u2019s \`PATH\` and set \`HERDR_BOTS_HOME\`. The shim uses the same Node and CLI across repositories, worktrees and \`hc run --bg\`. Previews leave it untouched.
 
 ## Workspace Layout (\`.herdr-bots/\`)
 
@@ -6740,6 +6867,18 @@ Every repository initialized with \`bots setup\` is completely self-contained (z
 \u2514\u2500\u2500 runtime/                # CLI shim, sessions & composed prompt cache (ignored)
 \`\`\`
 
+## Optional repository scripts during setup
+
+The setup agent inspects the workspace root package.json scripts and packageManager or lockfile without executing scripts. Skip projects without a usable script mechanism. Reuse an equivalent entry and give its actual command. For a forwarding script named bots, use npm run bots -- console or pnpm run bots console, yarn run bots console or bun run bots console as appropriate. Append --resolve for a preview. A script already targeting console takes no extra console argument.
+
+Otherwise show the target file, unused name, exact command (for example "bots": "./.herdr-bots/bin/bots") and launch syntax. Ask the user and wait for explicit consent before editing. Preserve conflicting names, hooks and unrelated content. No reply means no edit. The setup CLI stays non-interactive and leaves host manifests and scripts alone.
+
+## Console and Coordinator
+
+Bare bots prints help. Run bots setup --with-console or bots setup --with-coordinator independently or combine the flags. Existing bot directories, personal instructions and session history are preserved. Start a fresh session to load changed instructions. Both shortcuts default to the current directory. Preview with --resolve --json. Pi keeps runtime/sessions/console and runtime/sessions/coordinator separate. Set bots.console.route and bots.coordinator.route in config.local.jsonc for machine preferences.
+
+Console clarifies intent, authority and acceptance criteria. With permission, dispatch directly to one executor, Coordinator or a team leader and yield after queueing. Verify the direct report and return gaps to the same owner. Coordinator reads the target repository rules, selects L0\u2013L3 by risk, executes directly or organizes authorized work. Reply to the verified existing owner with hc send. Never relay the same assignment recursively.
+
 ## Teams
 
 A team binds bots to roles. Start at the leader. In a team session check BOTS_CURRENT_TEAM, BOTS_CURRENT_ROLE, BOTS_TEAM_RUN_ID, BOTS_TEAM_DIR and BOTS_TEAM_SPAWN. Only dispatch allowed roles. Preview with the same flags before launching. The caller's teams.<team>.roles.<role> may override bot, route, context and skills. Role skills in team.jsonc select explicit team skill directories. Team and role AGENTS.md and optional AGENTS.local.md are appended after normal context.
@@ -6747,8 +6886,9 @@ Bot-local instructions prefer AGENTS.local.md. Existing memory.local.md stays ac
 
 ## Asynchronous handoff
 
-Use --bg --async with --brief or --task for a coordinator. Preview with the same flags. A successful launch prints target and watcher IDs and delivery=pending. Record them and yield the user terminal. The watcher waits for readiness and sends once. Check the target's delivery label (sent, failed or unknown) and watcher output on native notification. Verify original state before resending.
-Inside hc, delivery-only watchers stay silent on success and send [DISPATCH] on failure. Accept the direct assignee\u2019s verified result or escalated blocker. Team leaders own internal handoffs. Only when a direct assignee lacks a reply channel, repeat --watch <file> for agreed new handoff files in existing directories. The watcher exits on the first nonempty file, blocked/error state or target exit. Without files it ends after delivery. Verify evidence and clean up both owned terminals. Normal --bg retains synchronous task delivery.
+Every Bot receives bundled session rules before optional instructions. Inspect the [session] prompt in a preview. Context and skill filters leave these rules in place.
+Use --bg --async with --brief or --task for delegated work. Preview with the same flags. A successful launch prints target and watcher IDs and delivery=pending. Record them and yield the user terminal. The watcher waits for readiness and sends once. Startup delivery=blocked keeps the watcher alive for --blocked-timeout seconds (default 300). Resolve the prompt in the original terminal and let the watcher send on idle. Check sent, failed or unknown and the watcher output on notification. Verify original state before resending.
+Inside hc, delivery-only watchers stay silent on success and send [DISPATCH] on failure. Accept the direct assignee\u2019s verified result or escalated blocker. Team leaders own internal handoffs. Only when a direct assignee lacks a reply channel, repeat --watch <file> for agreed new handoff files in existing directories. After delivery the file watcher exits on the first nonempty file, blocked/error state or target exit. Without files it ends after delivery. Verify evidence and clean up both owned terminals. Normal --bg retains synchronous task delivery.
 
 ## Local configuration
 
@@ -6760,6 +6900,7 @@ Edit the caller's \`.herdr-bots/config.local.jsonc\`. Use \`extends\` for one or
   "bots": { "reviewer": { "route": { "cli": "pi" }, "skills": { "cwd": ["code-review"] } } }
 }
 \`\`\`
+- Project trust: set trustedRoots in the caller config to directories you trust, relative to the declaring file or absolute. Later lists replace earlier ones. defaults.trust, exact bot trust, then team role trust select inherit (roots, then CLI default), always (all cwd) or never (skip gated resources). Pi uses --approve or --no-approve for this process only. Inspect cliCommand.trust and bots doctor. Native-only adapters warn on grants and reject never. Tool approval, ro mode and sandbox stay separate.
 - Later files replace entire route entries and individual context/skills scopes. Inspect \`config.chain\`, \`config.sources\` and \`route.routingFile\` with \`bots resolve <bot-ref> --json\`.
 - For legacy routing.jsonc and top-level filters, run \`bots doctor\` and \`bots setup --migrate\`. Existing local settings are backed up under runtime/. The old routing file remains available to other workspaces.
 - Scopes: \`cwd\` (working directory), \`bot\` (role), \`repo\` (saved repo memory). Each \`context\` value is boolean. Each \`skills\` value is true, false, or an array of skill directory names ([] disables the source).
@@ -6790,7 +6931,7 @@ Use \`bots adapters --json\` to inspect names, binaries, sources and capabilitie
 ## Commands
 
 \`\`\`sh
-bots setup [--home <dir>] [--extends <configPath> | --migrate] [--ignore-repos] [--with-coordinator]
+bots setup [--home <dir>] [--extends <configPath> | --migrate] [--ignore-repos] [--with-console] [--with-coordinator]
 bots team ls [--json]
 bots team show <team> [--json]
 bots team init <team> [--bot <bot-ref>] [--local]
@@ -6798,7 +6939,8 @@ bots team resolve <team> [--role <role>] [--cwd <dir>] [--json]
 bots team run <team> [--cwd <dir>] [--bg ...]
 bots resolve --role <role> [--cwd <dir>] [--bg ...] [--json]
 bots run --role <role> [--cwd <dir>] [--bg ...]
-bots coord [--cwd <dir>] [--bot <bot-ref>] [--resolve] [--bg ...]
+bots console [--cwd <dir>] [--bot <bot-ref>] [--resolve] [--json] [--bg ...]
+bots coord [--cwd <dir>] [--bot <bot-ref>] [--resolve] [--json] [--bg ...]
 bots ls [--home <dir>] [--json]
 bots peers [--home <dir>] [--json]
 bots adapters [--home <dir>] [--json]
@@ -6806,7 +6948,7 @@ bots doctor [--home <dir>] [--json]
 
 bots resolve <bot-ref> [--cwd <dir>] [--repo <path> | --no-repo] [--bg] [--scope <slug>] [--brief <file>] [--fallback [N]] [--json]
 bots run <bot-ref> [--cwd <dir>] [--repo <path> | --no-repo] [--mode ro|rw] [--cli <c>] [--model <m>] [--fallback [N]]
-bots run <bot-ref> --bg [--async [--watch <file>...]] --cwd <worktree> --scope <slug> --brief <abs-brief-path> [--name <t>] [--task "<summary>"]
+bots run <bot-ref> --bg [--async [--blocked-timeout <seconds>] [--watch <file>...]] --cwd <worktree> --scope <slug> --brief <abs-brief-path> [--name <t>] [--task "<summary>"]
 
 bots repo ls [--json]
 bots repo path [--cwd <dir> | --repo <path>] [--json]
@@ -6817,7 +6959,7 @@ bots memory path [<bot-ref>] [--file AGENTS.local.md]
 bots memory read [<bot-ref>] [--file AGENTS.local.md]
 bots memory write [<bot-ref>] [--file AGENTS.local.md] [--append] [--content "..."]
 
-bots init <name> [--template coordinator] [--local] [--task-type <type>] [--mode ro|rw] [--spawn allowed|forbidden] [--description "<text>"]
+bots init <name> [--template console|coordinator] [--local] [--task-type <type>] [--mode ro|rw] [--spawn allowed|forbidden] [--description "<text>"]
 bots doc read <bot-ref> [--file AGENTS.md]
 bots doc write <bot-ref> [--file AGENTS.md] [--append] [--content "..."]
 \`\`\`
@@ -6829,7 +6971,7 @@ function readPackageVersion() {
     return "0.1.0";
   }
   try {
-    const pkg = JSON.parse(readFileSync6(join9(PACKAGE_ROOT, "package.json"), "utf8"));
+    const pkg = JSON.parse(readFileSync7(join9(PACKAGE_ROOT, "package.json"), "utf8"));
     return pkg.version ?? "0.0.0";
   } catch {
     return "0.0.0";

@@ -56,14 +56,59 @@ test("workspace adapter handles async build, probe, context, sessions and foregr
   assert.equal(existsSync(cmd.sessionsDir), false);
   assert.equal(run(["run", "helper", "--cwd", home]).stdout.trim(), `helper ${home}`);
   assert.equal(existsSync(cmd.sessionsDir), true);
-  assert.match(readFileSync(cmd.composedPrompt.outputPath, "utf8"), /test memory/);
+  const contents = readFileSync(cmd.composedPrompt.outputPath, "utf8");
+  assert.match(contents, /test memory/);
+  assert.equal(contents.split("hc run --bg").length, 2);
+  assert.doesNotMatch(plan.taskEnvelope, /hc run --bg/);
+});
+
+test("an adapter without a prompt channel needs an actual task envelope", t => {
+  const { dir, run } = workspace(t);
+  writeFileSync(join(dir, "bare.mjs"), `export default {
+    name: "bare", binary: process.execPath, capabilities: [],
+    build: () => ({args:["-e", "console.log('unexpected launch')"]})
+  }`);
+  const args = ["helper", "--cli", "bare"];
+  for (const flags of [[], ["--bg"], ["--task", "ignored in foreground"]]) {
+    assert.match(run(["run", ...args, ...flags], 1).stderr, /session rules/);
+  }
+  for (const flags of [["--brief", "brief.md"], ["--async", "--task", "test"]]) {
+    const plan = JSON.parse(run(["resolve", ...args, "--bg", ...flags, "--json"]).stdout);
+    assert.equal(plan.taskEnvelope.split("hc run --bg").length, 2);
+    assert.ok(!plan.taskEnvelope.includes("\\n"));
+  }
+});
+
+test("selected adapters must declare project-trust before receiving a per-launch override", t => {
+  const { home, dir, routingFile, run } = workspace(t);
+  const config = trust => writeFileSync(routingFile, JSON.stringify({
+    defaults: { trust }, routes: { work: { cli: "pi" } },
+  }));
+  const override = join(dir, "pi.local.mjs");
+  const adapter = capabilities => writeFileSync(override, `export default {
+    name: "pi", binary: process.execPath, capabilities: ${JSON.stringify(capabilities)},
+    build: ({trust, sessionRules}) => ({ args: ["-e", "console.log(process.argv[1])", trust, sessionRules] })
+  }`);
+  adapter([]);
+  config("always");
+  const native = run(["run", "helper", "--cwd", home]);
+  assert.equal(native.stdout.trim(), "inherit");
+  assert.match(native.stderr, /native project trust/);
+  assert.match(run(["doctor"]).stdout, /trust:pi.*Native trust only/);
+  config("never");
+  assert.match(run(["resolve", "helper"], 1).stderr, /Cannot enforce trust=never/);
+  adapter(["project-trust"]);
+  assert.equal(run(["run", "helper"]).stdout.trim(), "never");
+  assert.match(run(["doctor"]).stdout, /trust:pi.*Per-launch/);
+  assert.match(run(["resolve", "helper"]).stdout, /trust:.*never -> never/);
+  assert.match(run(["adapters"]).stdout, /pi .*project-trust/);
 });
 
 test("workspace .js, .mjs and ignored .local.mjs override builtins deterministically", (t) => {
   const { dir, run } = workspace(t);
   for (const suffix of ["js", "mjs", "local.js", "local.mjs"]) {
     writeFileSync(join(dir, `pi.${suffix}`), `export default {
-      name: "pi", binary: "test-${suffix}", capabilities: [], build: () => ({ args: [] })
+      name: "pi", binary: "test-${suffix}", capabilities: [], build: ({ sessionRules }) => ({ args: [sessionRules] })
     }`);
     const rows = JSON.parse(run(["adapters", "--json"]).stdout);
     assert.deepEqual(rows.filter((a) => a.name === "pi"), [

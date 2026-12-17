@@ -14,6 +14,7 @@ function addCommonLaunchOptions(cmd: Command, defaultCwdDesc: string): Command {
     .option("--no-repo", "Disable repo memory/skills injection")
     .option("--bg", "Launch managed in background via hc run --bg", false)
     .option("--async", "Deliver [TASK] via a background watcher (requires --bg and --brief or --task)")
+    .option("--blocked-timeout <seconds>", "Async startup grace period after a blocked prompt (default: 300)", Number)
     .option("--watch <file>", "Notify on the first new handoff file (repeatable, requires --async)",
       (file: string, files: string[]) => [...files, file], [] as string[])
     .option("--name <name>", "hc terminal name (with --bg)")
@@ -42,6 +43,7 @@ function buildPlanFromOpts(botRef: string | undefined, opts: Record<string, unkn
     noRepo: opts.repo === false,
     bg: Boolean(opts.bg),
     asyncDelivery: Boolean(opts.async),
+    blockedTimeout: opts.blockedTimeout as number | undefined,
     watch: opts.watch as string[] | undefined,
     name: opts.name as string | undefined,
     scope: opts.scope as string | undefined,
@@ -79,6 +81,10 @@ function printLaunchPlan(plan: LaunchPlan, asJson: boolean): void {
   if (plan.route.routingFile) console.log(`${pc.dim("source:")}   ${plan.route.routingFile}`);
   console.log(`${pc.dim("mode:")}     ${plan.mode} | spawn=${plan.bot.spawn}`);
   console.log(`${pc.dim("cwd:")}      ${plan.cwd}`);
+  const { requested, effective, matchedRoot, supported } = plan.cliCommand.trust;
+  const origin = plan.config.sources.trust;
+  console.log(`${pc.dim("trust:")}    ${requested} -> ${effective} (${supported ? "per-launch" : "native only"})` +
+    (matchedRoot ? ` root=${matchedRoot}` : "") + (origin ? ` via ${origin.key} in ${origin.file}` : ""));
   if (plan.repoContext) {
     console.log(
       `${pc.dim("repo:")}     ${plan.repoContext.repoRoot} -> ${plan.repoContext.dir} (${plan.repoContext.exists ? "found" : "none"})`
@@ -97,7 +103,7 @@ function printLaunchPlan(plan: LaunchPlan, asJson: boolean): void {
     console.log(`${pc.dim("hc:")}       ${formatCommand(plan.hcCommand.cmd, plan.hcCommand.args)}`);
   }
   if (plan.watcher) {
-    console.log(`${pc.dim("watcher:")}  ${plan.watcher.name} | async delivery | ${plan.watcher.files.join(" or ") || (plan.watcher.notifyOnFailure ? "delivery errors only" : "delivery only")}`);
+    console.log(`${pc.dim("watcher:")}  ${plan.watcher.name} | async delivery | blocked timeout=${plan.watcher.blockedTimeout}s | ${plan.watcher.files.join(" or ") || (plan.watcher.notifyOnFailure ? "delivery errors only" : "delivery only")}`);
   }
   if (plan.taskEnvelope) {
     console.log(`${pc.dim("envelope:")} ${plan.taskEnvelope}`);
@@ -174,37 +180,33 @@ export function registerRunCommands(program: Command): void {
     process.exitCode = exitCode;
   });
 
+  registerShortcut(program.command("console").description("Start the user-facing Console in the current directory"), "console");
+  registerShortcut(program.command("coord").alias("coordinator")
+    .description("Start the project Coordinator in the current directory"), "coordinator");
+}
+
+function registerShortcut(command: Command, name: "console" | "coordinator"): void {
   addCommonLaunchOptions(
-    program
-      .command("coord")
-      .alias("coordinator")
-      .description("Quick-launch the root coordinator bot in the current directory (defaults to --cwd .)")
-      .option("--bot <bot-ref>", "Coordinator bot reference (e.g. coordinator or std:coordinator)", "coordinator")
+    command
+      .option("--bot <bot-ref>", `Bot reference (e.g. ${name} or std:${name})`, name)
       .option("--resolve", "Preview launch plan without executing", false)
       .option("--json", "Output JSON (with --resolve)", false),
-    "Working directory for the coordinator (defaults to current cwd)"
+    "Working directory for the launched agent (defaults to current cwd)"
   ).action(async (opts: Record<string, unknown>) => {
-    const botRef = (opts.bot as string) || "coordinator";
+    const botRef = (opts.bot as string) || name;
     let plan: LaunchPlan;
     try {
       plan = await buildPlanFromOpts(botRef, opts, process.cwd());
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      if (botRef === "coordinator" && msg.includes('Unknown bot "coordinator"')) {
+      if (botRef === name && err instanceof Error && err.message.includes(`Unknown bot "${name}"`)) {
         throw new Error(
-          `Coordinator bot not found in this workspace.\n` +
-            `Create one from the built-in template with: bots init coordinator --template coordinator`
+          `${name === "console" ? "Console" : "Coordinator"} bot not found in this workspace.\n` +
+          `Run bots setup --with-${name} or bots init ${name} --template ${name}.`
         );
       }
       throw err;
     }
-
-    if (opts.resolve) {
-      printLaunchPlan(plan, Boolean(opts.json));
-      return;
-    }
-
-    const exitCode = executeLaunchPlan(plan);
-    process.exitCode = exitCode;
+    if (opts.resolve) return printLaunchPlan(plan, Boolean(opts.json));
+    process.exitCode = executeLaunchPlan(plan);
   });
 }
