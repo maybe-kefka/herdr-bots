@@ -24,7 +24,7 @@ import { loadPeers, parseBotRef } from "./peers.js";
 import { getBot, listBots, migrateBotInstructions, validateBotName } from "./registry.js";
 import { listRepoDocs, resolveRepoContext } from "./repo-docs.js";
 import { configuredClis, loadModelRouting, resolveRoute } from "./routing.js";
-import { launcherFiles } from "./global-install.js";
+import { launcherFiles } from "./launchers.js";
 
 export function shellQuote(arg: string): string {
   if (/^[a-zA-Z0-9_./:=+-]+$/.test(arg)) return arg;
@@ -399,7 +399,7 @@ export function materializeRuntimeCli(
   const written: string[] = [];
   for (const file of files) {
     const dest = join(binDir, file.name);
-    // Publish atomically so concurrent agents never read a partial script.
+    // Publish each generated file atomically; concurrent refreshes may briefly mix generations.
     const temp = `${dest}.${randomUUID()}.tmp`;
     try {
       writeFileSync(temp, file.content, { mode: 0o755, flag: "wx" });

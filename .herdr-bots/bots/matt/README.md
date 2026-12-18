@@ -2,12 +2,11 @@
 
 `matt` 用 [ask-matt](skills/ask-matt/SKILL.md) 根据当前任务选择工程流程。可以直接描述情况，例如“我想增加一个 CLI 适配器，哪些问题该先确认？”也可以点名使用 `tdd`、`code-review` 等技能。
 
-在仓库根目录运行以下命令。新克隆的仓库先执行前两行，安装项目内的 CLI 并初始化本机路由。
+在仓库根目录运行以下命令。不需要项目安装器或项目 bin，直接运行打包 Skill 的 Node 入口。
 
 ```sh
-bash skills/herdr-bots/scripts/install.sh
-./.herdr-bots/bin/bots setup --with-coordinator --ignore-repos --extends ./config.example.jsonc
-./.herdr-bots/bin/bots run matt --cwd .
+node skills/herdr-bots/scripts/bots.mjs setup --with-coordinator --ignore-repos --extends ./config.example.jsonc
+node skills/herdr-bots/scripts/bots.mjs run matt --cwd .
 ```
 
 `--cwd .` 将当前仓库作为工作目录。默认路由沿用 Pi 的模型配置，个人设置放在 `.herdr-bots/config.local.jsonc`。在 Pi 会话中也可以用 `/skill:ask-matt` 显式调用。需要对接事项跟踪、分诊标签和领域文档时，运行 `/skill:setup-matt-pocock-skills`。

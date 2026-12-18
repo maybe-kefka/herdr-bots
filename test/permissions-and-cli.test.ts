@@ -169,6 +169,9 @@ test("bundled skill scripts/bots.mjs runs completely standalone when copied outs
   const workspace = makeTempRoot("hb-standalone-ws-");
   try {
     cpSync(join(PACKAGE_ROOT, "skills", "herdr-bots"), isolatedSkill, { recursive: true });
+    assert.equal(existsSync(join(isolatedSkill, "package.json")), true);
+    assert.equal(existsSync(join(isolatedSkill, "scripts", "install.mjs")), false);
+    assert.equal(existsSync(join(isolatedSkill, "scripts", "install.sh")), false);
     const standaloneBin = join(isolatedSkill, "scripts", "bots.mjs");
     const env = { ...process.env };
     delete env.HERDR_BOTS_HOME;

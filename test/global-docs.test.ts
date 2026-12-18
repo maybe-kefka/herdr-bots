@@ -11,7 +11,7 @@ function optionFlags(cmd: { options: Array<{ short?: string; long?: string }> })
   return new Set(cmd.options.flatMap(option => [option.short, option.long].filter((v): v is string => Boolean(v))));
 }
 
-test("every home-capable command supports -g/--global and uninstall is exposed", () => {
+test("every home-capable command supports -g/--global and the removed uninstall command is absent", () => {
   const program = createProgram();
   let homeCommands = 0;
   function visit(command: any) {
@@ -20,75 +20,95 @@ test("every home-capable command supports -g/--global and uninstall is exposed",
       homeCommands += 1;
       assert.ok(flags.has("-g") && flags.has("--global"), `${command.name()} exposes --home without -g/--global`);
     }
-    if (command.name() === "uninstall") {
-      assert.ok(flags.has("-g") && flags.has("--global"));
-      assert.ok(flags.has("--bin-dir"));
-    }
+    assert.notEqual(command.name(), "uninstall", "self-built bots uninstall command must be removed");
     for (const child of command.commands) visit(child);
   }
   visit(program);
   assert.ok(homeCommands >= 15, `expected home-capable commands, got ${homeCommands}`);
   const help = spawnSync(process.execPath, [join(PACKAGE_ROOT, "bin", "bots.js"), "--help"], { encoding: "utf8" });
   assert.equal(help.status, 0, help.stderr);
-  assert.match(help.stdout, /uninstall/);
+  assert.doesNotMatch(help.stdout, /\buninstall\b/);
 });
 
-test("manual, Skill docs, bilingual README and parity docs explain entry, personal and project workspaces", () => {
+test("manual, Skill docs, bilingual README and parity docs explain direct Node, optional npm global and personal workspace", () => {
   const skill = join(PACKAGE_ROOT, "skills", "herdr-bots");
-  for (const file of [
+  const skillDocs = [
     join(skill, "SKILL.md"),
     join(skill, "references", "install-and-setup.md"),
     join(skill, "scripts", "assets", "bots-cli", "SKILL.md"),
-  ]) {
+  ];
+  for (const file of skillDocs) {
     const text = readFileSync(file, "utf8");
-    for (const marker of ["-g/--global", "~/.herdr-bots", "install.mjs", "bots.cmd", "uninstall"]) {
+    for (const marker of [
+      "-g/--global", "~/.herdr-bots", "scripts/bots.mjs", "npm install -g --install-links",
+      "npm uninstall -g herdr-bots", "bots.cmd", "herdr-bots-launcher.ps1", "code-page", "console", "runtime",
+    ]) {
       assert.ok(text.includes(marker), `${file} missing ${marker}`);
     }
-  }
-  for (const file of [
-    join(skill, "SKILL.md"),
-    join(skill, "references", "install-and-setup.md"),
-    join(skill, "scripts", "assets", "bots-cli", "SKILL.md"),
-  ]) {
-    const text = readFileSync(file, "utf8");
-    for (const marker of ["herdr-bots-launcher.ps1", "code-page", "console"]) {
-      assert.ok(text.includes(marker), `${file} missing ${marker}`);
+    for (const forbidden of ["install.sh", "install.mjs", "bots uninstall -g", "HERDR_BOTS_BIN_DIR"]) {
+      assert.ok(!text.includes(forbidden), `${file} still documents removed ${forbidden}`);
     }
   }
   const manual = BOTS_SKILL_MANUAL;
   for (const marker of [
-    "bots uninstall -g", "install.mjs", "~/.herdr-bots/", "personal workspace", "bots.cmd",
-    "do not hand-write launchers", "-g|--global", "HERDR_BOTS_BIN_DIR", "herdr-bots-launcher.ps1", "%%",
+    "node .agents/skills/herdr-bots/scripts/bots.mjs", "~/.herdr-bots/", "personal workspace", "bots.cmd",
+    "-g|--global", "npm install -g --install-links", "npm uninstall -g herdr-bots", "--force",
+    "herdr-bots-launcher.ps1", "runtime/bin/bots", "workspace selection",
   ]) {
     assert.ok(manual.includes(marker), `bots --skill missing ${marker}`);
   }
+  for (const forbidden of ["install.sh", "install.mjs", "bots uninstall -g", "HERDR_BOTS_BIN_DIR"]) {
+    assert.ok(!manual.includes(forbidden), `bots --skill still contains removed ${forbidden}`);
+  }
   const setupGuide = readFileSync(join(skill, "references", "install-and-setup.md"), "utf8");
   for (const marker of [
-    "--uninstall", "manifest.json", "Modified", "modified", "hand-written", "rerun",
-    "caller’s cwd", "skipped", "shared-bot writes", "herdr-bots-launcher.ps1", "code-page independent",
-    "Update (cmd)", "Update (.cmd file)", "Update (PowerShell)", "%%", "active code page",
+    "zero project install", "npm install -g --install-links", "npm uninstall -g herdr-bots", "npm prefix -g",
+    "node_modules/herdr-bots", "EEXIST", "--force", "npm pack", ".herdr-bots/bin/bots", "migration",
+    "caller’s cwd", "skipped", "shared-bot writes", "herdr-bots-launcher.ps1", "code-page-independent", "runtime/bin/bots",
   ]) {
     assert.ok(setupGuide.toLowerCase().includes(marker.toLowerCase()), `setup guide missing ${marker}`);
   }
   const readmeZh = readFileSync(join(PACKAGE_ROOT, "README.md"), "utf8");
   const readmeEn = readFileSync(join(PACKAGE_ROOT, "README.en.md"), "utf8");
-  for (const marker of ["bots uninstall -g", "install.mjs", "bots.cmd", "~/.herdr-bots", "-g", "--global", "不要手写启动器", "herdr-bots-launcher.ps1", "%%"]) {
+  for (const marker of [
+    "node .agents/skills/herdr-bots/scripts/bots.mjs", "npm install -g --install-links", "npm uninstall -g herdr-bots",
+    "~/.herdr-bots", "-g", "--global", "bots.cmd", "herdr-bots-launcher.ps1", "不要手写启动器",
+  ]) {
     assert.ok(readmeZh.includes(marker), `README.md missing ${marker}`);
   }
-  for (const marker of ["bots uninstall -g", "install.mjs", "bots.cmd", "~/.herdr-bots", "-g", "--global", "do not hand-write launchers", "herdr-bots-launcher.ps1", "%%"]) {
+  for (const marker of [
+    "node .agents/skills/herdr-bots/scripts/bots.mjs", "npm install -g --install-links", "npm uninstall -g herdr-bots",
+    "~/.herdr-bots", "-g", "--global", "bots.cmd", "herdr-bots-launcher.ps1", "do not hand-write launchers",
+  ]) {
     assert.ok(readmeEn.includes(marker), `README.en.md missing ${marker}`);
   }
+  for (const text of [readmeZh, readmeEn]) {
+    for (const forbidden of ["install.sh", "install.mjs", "bots uninstall -g", "herdr-bots-install", "HERDR_BOTS_BIN_DIR"]) {
+      assert.ok(!text.includes(forbidden), `README still contains removed ${forbidden}`);
+    }
+  }
   const agents = readFileSync(join(PACKAGE_ROOT, "AGENTS.md"), "utf8");
-  for (const marker of ["scripts/install.mjs", "global-install.test.ts", "个人工作区", "herdr-bots-launcher.ps1"]) {
+  for (const marker of [
+    "skills/herdr-bots/scripts/bots.mjs", "skills/herdr-bots/package.json", "src/core/launchers.ts",
+    "test/skill-package.test.ts", "test/windows-regression.mjs", "个人工作区", "herdr-bots-launcher.ps1",
+  ]) {
     assert.ok(agents.includes(marker), `AGENTS.md missing ${marker}`);
   }
+  for (const forbidden of ["scripts/install.sh", "scripts/install.mjs", "global-install.test.ts", "global-install.ts"]) {
+    assert.ok(!agents.includes(forbidden), `AGENTS.md still contains removed ${forbidden}`);
+  }
   const paradigm = readFileSync(join(PACKAGE_ROOT, "docs", "PARADIGM.md"), "utf8");
-  for (const marker of ["global executable entry", "personal workspace", "project workspace", "bots.cmd", "herdr-bots-launcher.ps1"]) {
+  for (const marker of [
+    "personal workspace", "project workspace", "npm install -g --install-links", "bots.cmd",
+    "herdr-bots-launcher.ps1", "runtime shim", "direct Node",
+  ]) {
     assert.ok(paradigm.includes(marker), `PARADIGM.md missing ${marker}`);
   }
   assert.equal(
     readFileSync(join(skill, "scripts", "assets", "bots-cli", "SKILL.md"), "utf8"),
     readFileSync(join(PACKAGE_ROOT, "assets", "bots-cli", "SKILL.md"), "utf8"),
   );
-  assert.equal(existsSync(join(skill, "scripts", "install.mjs")), true);
+  assert.equal(existsSync(join(skill, "package.json")), true);
+  assert.equal(existsSync(join(skill, "scripts", "install.mjs")), false);
+  assert.equal(existsSync(join(skill, "scripts", "install.sh")), false);
 });

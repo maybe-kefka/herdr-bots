@@ -21,7 +21,6 @@ function sandbox(t: TestContext) {
   mkdirSync(project, { recursive: true });
   const env: NodeJS.ProcessEnv = { ...process.env, HOME: user, USERPROFILE: user };
   delete env.HERDR_BOTS_HOME;
-  delete env.HERDR_BOTS_BIN_DIR;
   for (const key of Object.keys(env)) if (key.startsWith("BOTS_")) delete env[key];
   function bots(args: string[], options: { cwd?: string; env?: NodeJS.ProcessEnv } = {}) {
     return spawnSync(process.execPath, [cli, ...args], {

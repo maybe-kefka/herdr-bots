@@ -33,12 +33,13 @@ From your project root, install the Skill with the [skills.sh CLI](https://skill
 npx skills add maybe-kefka/herdr-bots --skill herdr-bots
 ```
 
-Once the Skill is loaded, ask your agent to “Use herdr-bots to set up Console and Coordinator in this project and check the configuration.” Or run the commands below yourself, replacing the `install.sh` path if the Skill lives elsewhere.
+Project use needs zero installation: no installer script, no project bin, no project `npm install -D` and no `npx` download path. After adding the Skill, run the bundled CLI directly from the project root with Node:
 
 ```bash
-bash .agents/skills/herdr-bots/scripts/install.sh
-./.herdr-bots/bin/bots setup --with-console --with-coordinator
+node .agents/skills/herdr-bots/scripts/bots.mjs setup --with-console --with-coordinator
 ```
+
+If the Skill lives elsewhere, adjust `node <actual-skill-path>/scripts/bots.mjs`; on Windows cmd/PowerShell and paths with spaces the same direct `node <skill-dir>\scripts\bots.mjs` form works. You do not need a global `bots` command: from a project root use `node .agents/skills/herdr-bots/scripts/bots.mjs`, and inside agent sessions launched by `console`/`coord`/`run` use `bots` directly because the internal runtime shim prepends `.herdr-bots/runtime/bin/` to `PATH`. Install a global command only when you want `bots` outside projects, using the optional local npm package below.
 
 A new `.herdr-bots/config.local.jsonc` inherits an example configuration with placeholder model names. For a fresh Pi setup, replace the contents of that local file with the following configuration. If you already have settings there, keep them and check the two routes.
 
@@ -55,21 +56,26 @@ A new `.herdr-bots/config.local.jsonc` inherits an example configuration with pl
 Save the file and check your environment. Both `--resolve` commands preview the launch without starting a session.
 
 ```bash
-./.herdr-bots/bin/bots doctor
-./.herdr-bots/bin/bots console --resolve
-./.herdr-bots/bin/bots coord --resolve
+node .agents/skills/herdr-bots/scripts/bots.mjs doctor
+node .agents/skills/herdr-bots/scripts/bots.mjs console --resolve
+node .agents/skills/herdr-bots/scripts/bots.mjs coord --resolve
 ```
 
-Run `./.herdr-bots/bin/bots console` to start a conversation. With your permission, Console can delegate a task and take your next request as soon as the task is queued. To work directly with the Coordinator on one project, run `./.herdr-bots/bin/bots coord`. Both use the `architecture` route by default. Pi keeps their sessions separate.
+Run `node .agents/skills/herdr-bots/scripts/bots.mjs console` to start a conversation. With your permission, Console can delegate a task and take your next request as soon as the task is queued. To work directly with the Coordinator on one project, run `node .agents/skills/herdr-bots/scripts/bots.mjs coord`. Both use the `architecture` route by default. Pi keeps their sessions separate.
 
-You can use either `--with-*` flag on its own. Running `bots setup` alone initializes the workspace and preserves existing bots, settings and sessions. Below, `bots` is shorthand for `./.herdr-bots/bin/bots`.
+You can use either `--with-*` flag on its own. Running `setup` alone initializes the workspace and preserves existing bots, settings and sessions. Below, `bots` stands for `node .agents/skills/herdr-bots/scripts/bots.mjs` (or the `bots` command inside an agent session or optional global install).
 
 ## How it works
 
 ### Global entry, personal workspace and project workspace
 
-The official installer stays offline and dependency-free. In a project, `bash .agents/skills/herdr-bots/scripts/install.sh` maintains `./.herdr-bots/bin/bots`; on Windows run `node .agents\skills\herdr-bots\scripts\install.mjs`. A user-level Skill location or `--global` / `-g` copies the CLI into a dedicated user directory and creates `bots` in `${HERDR_BOTS_BIN_DIR:-$HOME/.local/bin}` (plus `bots.cmd` in the same directory on Windows; both target the same CLI). The copied global entry keeps working after the temporary source Skill is deleted, and rerunning the installer from an updated Skill updates it. Project launchers keep a `.herdr-bots-install.json` manifest in their launcher directory; global launchers and copied assets keep `manifest.json` in the dedicated install directory. `bots uninstall -g` (`--global`) and `install.sh --uninstall --global` remove only manifest-verified unmodified launchers and dedicated assets, with one compatibility exception for known legacy global official symlinks pointing to `herdr-bots/.../scripts/bots.mjs` (the Skill target itself is left untouched), while protecting foreign same-name files, modified targets, workspaces, memory, the Skill source and `PATH`. On a conflict, back up or move the reported path before retrying. Launchers pin the Node executable used at install time; rerun the installer after switching or removing that Node version. In the same directory on Windows, `bots` is the POSIX shell shim for Git Bash, `bots.cmd` serves cmd/PowerShell and an internal helper `herdr-bots-launcher.ps1` accompanies them; all target the same CLI. `bots.cmd` is code-page independent, preserves console code page/environment/cwd, forwards arguments and real exit codes, and exits cleanly after self-deleting `bots uninstall -g`. The Windows installer prints separate Update/Uninstall hints for interactive cmd, batch `.cmd` files (use `%%` only inside `.cmd` files) and PowerShell; save `.cmd` files containing non-ASCII paths in cmd's active code page. Use only supported official entry points; do not hand-write launchers on unsupported platforms.
+This repository uses **zero project install**: the complete Skill directory is the offline zero-dependency bundled CLI; there is no project installer script, no project bin such as `.herdr-bots/bin/bots`, no project `npm install -D` and no `npx` download path. `setup` only initializes the `.herdr-bots/` workspace and never writes host `package.json`, lockfiles, `node_modules`, persistent `PATH`, project bins or global directories. Existing old project entries such as `.herdr-bots/bin/bots`, configuration and user files are preserved; migration removes old entries manually after inspection and backup.
 
+`-g/--global` is the bots **personal workspace** selector (`~/.herdr-bots/`) and is completely independent of npm's `-g` install scope. The personal workspace lives at `~/.herdr-bots/` and is selected explicitly with `-g` / `--global` on `setup`, `ls`, `peers`, `adapters`, `doctor`, `init`, `repo`, `memory`, `doc`, `resolve`, `run`, `console`, `coord` and `team` subcommands. It is mutually exclusive with `--home` and takes precedence over `$HERDR_BOTS_HOME`. `bots run <bot> -g` and `bots resolve <bot> -g` default to the caller's cwd; `--cwd` overrides it. Existing `~/.herdr-bots/` is never inherited implicitly by ordinary projects under home, and the personal workspace does not grant shared-bot write access to the entire home directory; edit shared bots from inside `~/.herdr-bots/`.
+
+If you do want a `bots` command outside projects, install the local Skill directory as a private npm package offline: `npm install -g --install-links <local Skill directory>`, then uninstall with `npm uninstall -g herdr-bots`. The Skill ships a minimal `package.json` (`name=herdr-bots`, `private=true`, `bin.bots=./scripts/bots.mjs`, no dependencies or install hooks; never publish it). `--install-links` copies the package into the npm prefix so it survives source deletion/movement and uninstalls cleanly; a plain local directory install may link the source, break after source movement and leave a dangling bin link on uninstall, while offline `npm pack` plus installing the local `.tgz` is an equivalent copy. Before installing, inspect `npm prefix -g` for existing `bin/bots*` launchers and `node_modules/herdr-bots`: npm reports `EEXIST` and preserves a hand-written launcher, while a foreign package directory can be replaced/deleted by npm (verified on npm 11), so back up or move conflicts first and never use `--force`. Legacy global artifacts from earlier development builds are not cleaned automatically; inspect, back up and remove old entries manually so PATH has only one `bots`. npm global installation only provides the command and does not select a workspace; selection remains independent through `--home`, `-g/--global` (personal workspace), `$HERDR_BOTS_HOME` or ancestor discovery. Use only supported entry points; do not hand-write launchers on unsupported platforms.
+
+Launching child bots still creates the internal runtime shim at `<caller>/.herdr-bots/runtime/bin/bots` and prepends it to the child `PATH`. On Windows it creates `bots` (Git Bash/POSIX), code-page-independent `bots.cmd` (cmd/PowerShell) and the internal ASCII helper `herdr-bots-launcher.ps1`, preserving console code page/environment/cwd, arguments and real exit codes. Dry-run `--resolve` commands stay strictly read-only.
 The personal workspace lives at `~/.herdr-bots/` and is selected explicitly with `-g` / `--global` on `setup`, `ls`, `peers`, `adapters`, `doctor`, `init`, `repo`, `memory`, `doc`, `resolve`, `run`, `console`, `coord` and `team` subcommands. It is mutually exclusive with `--home` and takes precedence over `$HERDR_BOTS_HOME`. `bots run <bot> -g` and `bots resolve <bot> -g` default to the caller's cwd; `--cwd` overrides it. Existing `~/.herdr-bots/` is never inherited implicitly by ordinary projects under home, and the personal workspace does not grant shared-bot write access to the entire home directory; edit shared bots from inside `~/.herdr-bots/`.
 
 ### Create a reviewer
@@ -77,8 +83,8 @@ The personal workspace lives at `~/.herdr-bots/` and is selected explicitly with
 Create a bot named `reviewer` for your own use. The second command appends a rule to `.herdr-bots/bots.local/reviewer/AGENTS.md`. You can also edit the file directly.
 
 ```bash
-./.herdr-bots/bin/bots init reviewer --local --mode ro --spawn forbidden
-./.herdr-bots/bin/bots doc write reviewer --append --content 'Compare the changes with the tests. Flag changes in behavior that lack test coverage. Cite the file, line number and steps to reproduce each issue. Only read files and query Git. Leave the working tree untouched.'
+node .agents/skills/herdr-bots/scripts/bots.mjs init reviewer --local --mode ro --spawn forbidden
+node .agents/skills/herdr-bots/scripts/bots.mjs doc write reviewer --append --content 'Compare the changes with the tests. Flag changes in behavior that lack test coverage. Cite the file, line number and steps to reproduce each issue. Only read files and query Git. Leave the working tree untouched.'
 ```
 
 How `--mode ro` works depends on the adapter. Pi disables its edit and write tools, for example, but can still run shell commands. Use an OS sandbox if you need to enforce filesystem restrictions.
@@ -88,15 +94,15 @@ Omit `--local` when creating a bot to put it in `.herdr-bots/bots/` and share it
 Preview the instructions and skills the bot will load, then start your review.
 
 ```bash
-./.herdr-bots/bin/bots resolve reviewer --cwd .
-./.herdr-bots/bin/bots run reviewer --cwd .
+node .agents/skills/herdr-bots/scripts/bots.mjs resolve reviewer --cwd .
+node .agents/skills/herdr-bots/scripts/bots.mjs run reviewer --cwd .
 ```
 
 ### What the reviewer loads
 
 The reviewer follows the target project’s `AGENTS.md` alongside its own review instructions, skills and local notes. It can also reuse project notes saved with `bots repo`. You can [select instructions and skills by source](skills/herdr-bots/references/authoring-bots.md#local-context-and-skill-filters).
 
-The CLI checks explicit `--home` or `-g/--global` first, then the `HERDR_BOTS_HOME` environment variable. Otherwise, it looks for the nearest `.herdr-bots/` starting in the current directory and working up, skipping the personal workspace at `~/.herdr-bots/` for ordinary projects. A project installation keeps its files inside `.herdr-bots/` and leaves the repository’s root `.gitignore` alone.
+The CLI checks explicit `--home` or `-g/--global` first, then the `HERDR_BOTS_HOME` environment variable. Otherwise, it looks for the nearest `.herdr-bots/` starting in the current directory and working up, skipping the personal workspace at `~/.herdr-bots/` for ordinary projects. Running the bundled Skill directly keeps workspace files inside `.herdr-bots/` and leaves the repository’s root `.gitignore` alone.
 
 For bots in another repository, put peer aliases in the caller's `peers(.local).jsonc` or use `<path>:<bot>`. Sessions stay in the caller's `runtime/sessions/`.
 

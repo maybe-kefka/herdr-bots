@@ -40,12 +40,13 @@ function fixture(t: TestContext) {
   mkdirSync(path("src/adapters"), { recursive: true });
   mkdirSync(path("assets"));
   write("src/entry.ts", 'import colors from "picocolors"; console.log(colors.green(__HERDR_BOTS_VERSION__));');
-  write("src/install.ts", 'console.log("installer");');
   write("src/adapters/old.ts", "export default 1;");
   write("assets/a file", "original");
   bundle();
   git("add", ".");
   git("commit", "-qm", "baseline");
+  assert.equal(JSON.parse(readFileSync(path("skills/herdr-bots/package.json"), "utf8")).version,
+    JSON.parse(readFileSync(path("package.json"), "utf8")).version);
   function reject(expected: RegExp) {
     const before = git("ls-files", "--stage");
     const diff = git("diff", "--binary");
@@ -150,4 +151,8 @@ test("real commits catch missing, extra, deleted and version-dependent bundle fi
   write("package.json", JSON.stringify({ ...pkg, version: "99.0.0" }));
   git("add", "package.json");
   reject(/bots.mjs/);
+  git("restore", "--source=HEAD", "--staged", "--worktree", "package.json");
+  write("skills/herdr-bots/package.json", "{}");
+  git("add", "skills/herdr-bots/package.json");
+  reject(/package\.json/);
 });

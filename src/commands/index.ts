@@ -8,7 +8,6 @@ import { registerMemoryCommand } from "./memory.js";
 import { registerRepoCommand } from "./repo.js";
 import { registerRunCommands } from "./run.js";
 import { registerSetupCommand } from "./setup.js";
-import { registerUninstallCommand } from "./uninstall.js";
 
 export function registerCommands(program: Command): void {
   registerSetupCommand(program);
@@ -20,5 +19,4 @@ export function registerCommands(program: Command): void {
   registerMemoryCommand(program);
   registerDocCommand(program);
   registerDoctorCommand(program);
-  registerUninstallCommand(program);
 }

@@ -11,25 +11,48 @@ hc --version   # required for --bg managed subagent launches
 
 Verify at least one coding CLI is installed and authenticated. Use `bots adapters` to list built-ins and workspace modules, or [add a new CLI](how-to-adapt-new-cli.md).
 
-## 2. Install the Bundled `bots` CLI (Zero Dependencies, Offline)
+## 2. Use the Bundled `bots` CLI (Zero Project Install)
 
-Copy the whole skill to `.agents/skills/herdr-bots/` so `scripts/adapters/`, `scripts/assets/`, `scripts/install.sh`, `scripts/install.mjs` and `scripts/bots.mjs` stay together. From the project root, run
+Copy the whole Skill directory to `.agents/skills/herdr-bots/` (or any path) so `package.json`, `scripts/adapters/`, `scripts/assets/`, `scripts/bots.mjs`, `references/` and `SKILL.md` stay together. There is **zero project install**: no project installer script, no project bin such as `.herdr-bots/bin/bots`, no project `npm install -D` or `npx` download path, and no Bash installer. From the project root run the packaged CLI directly with Node:
 
 ```sh
-bash .agents/skills/herdr-bots/scripts/install.sh
-./.herdr-bots/bin/bots --version
-# Alternatively, skip the installer entirely
 node .agents/skills/herdr-bots/scripts/bots.mjs --version
+node .agents/skills/herdr-bots/scripts/bots.mjs setup --with-console --with-coordinator
 ```
 
-The Bash entry delegates to the same zero-dependency Node installer (`scripts/install.mjs`). On Windows use `node .agents\skills\herdr-bots\scripts\install.mjs`. The installer chooses scope from the Skill location unless you pass options:
+On Windows the same direct `node <skill-dir>\scripts\bots.mjs` form works in cmd and PowerShell; quote paths containing spaces. This repository uses `node skills/herdr-bots/scripts/bots.mjs`.
 
-- A project skill creates `<project>/.herdr-bots/bin/bots` as a link to the Skill bundle (Unix; Windows creates `bots`, `bots.cmd` and the internal helper `herdr-bots-launcher.ps1` in the same directory pointing to the same CLI) and records managed launchers with hashes in `<bin-dir>/.herdr-bots-install.json`. It adds `bin/` to the workspace ignore file. Use `--home <project>` to select another project. Logical paths are preserved, so a Skill symlinked into `.agents/skills/herdr-bots/` stays project-local. Links to a different Skill copy are protected as foreign; reruns with the same or moved/updated Skill path refresh silently via the project manifest. Older unmanifested project launchers are recognized only when they link to the current Skill bundle or match the current generated launcher content; other launchers are protected as foreign.
-- A user skill under `~/.agents/skills/`, `~/.claude/skills/`, `~/.gemini/skills/`, `~/.codex/skills/` or `~/.pi/agent/skills/` defaults to the global executable entry. Pass `-g` / `--global` to opt into it from a project Skill.
-- Global installation copies the bundled CLI, adapters, assets and references into a dedicated user directory (`~/.local/share/herdr-bots/global` on Linux, `~/Library/Application Support/herdr-bots/global` on macOS, `~/AppData/Local/herdr-bots/global` on Windows) and writes `manifest.json` with the source Skill path and managed file hashes. It creates one launcher `bots` on Unix, or `bots`, `bots.cmd` and the internal ASCII helper `herdr-bots-launcher.ps1` in the same directory on Windows (the extensionless `bots` is a POSIX shell shim for Git Bash; `bots.cmd` serves cmd/PowerShell), all pointing to the same copied CLI. `bots.cmd` is code-page independent: it calls the ASCII helper via `%~dp0`, which resolves the real Unicode Node/CLI paths out of band and launches Node with the exact raw arguments, cwd, environment and exit code without changing the console code page or persistent shell state. Because the PowerShell call and `exit /b` share the final parsed batch line, a successful self-deleting `bots uninstall -g` exits `0` without a missing-batch-file error; failures return their real nonzero code. The default launcher directory is `${HERDR_BOTS_BIN_DIR:-$HOME/.local/bin}`; `--bin-dir <dir>` overrides it. The installed entry keeps working after the temporary source Skill is removed or moved. Launchers pin the Node executable used at install time; after switching or removing that Node version, rerun the installer to refresh them. Existing launcher and copied-asset directories may be symlinks to real directories; the installer follows them without replacing the links.
-- Re-run the installer from an updated Skill to update the copied files. The output prints the source Skill path, installed asset directory and exact executable update/uninstall `node` commands, always including `--bin-dir` (quoted when paths need it) so paths with spaces and custom destinations work directly. On Windows the output prints six labeled lines: `Update (cmd)`, `Uninstall (cmd)`, `Update (.cmd file)`, `Uninstall (.cmd file)`, `Update (PowerShell)` and `Uninstall (PowerShell)`. The interactive cmd form is an ASCII encoded PowerShell command so defined environment variables such as `pair` cannot expand `%pair%` in the path; the PowerShell form single-quotes paths; the `.cmd` form uses `%%` for literal percent signs and double-quoted paths, and that `%%` rule applies only inside `.cmd` files. Save a `.cmd` file containing non-ASCII paths in cmd's active code page. Existing managed entries and copied files are verified before replacement; manifest-owned launchers update across Node or Skill path changes, while foreign or modified targets cause a conflict with no partial changes and a backup-or-move instruction.
-- Install, update and uninstall validate ownership before touching files, then apply changes transactionally: if a write, deletion or post-write verification fails, prior launchers, managed files, manifest and source bundle mode are restored so an existing install remains usable and can be retried after the filesystem error is resolved. Filesystem-wide failures that also prevent restoration are reported as rollback errors; resolve the underlying permission/disk issue and retry.
-- Uninstall with `bots uninstall -g` (alias `--global`, optional `--bin-dir`) or `install.sh --uninstall --global` (Node: `install.mjs --uninstall --global`). When scope is omitted the installer derives it from the Skill location or an existing manifest record for the selected bin directory. Uninstall removes only manifest-verified unmodified launchers and dedicated CLI assets. It protects foreign same-name files, modified targets, personal/project workspaces, memory, the Skill source and PATH; conflicting or modified files cause a refusal with no deletion, while missing targets still clean up cleanly. As an explicit compatibility exception, known older global official symlinks pointing at `herdr-bots/.../scripts/bots.mjs` are migrated on install and removed safely on uninstall without touching the Skill target; in project scope, links to another Skill copy are protected as foreign. For hand-written `bots` + `bots.cmd` pairs or partial conflicts, inspect the reported paths, back them up or move them, then rerun. Use only the official installer/entry points; do not hand-write launchers on unsupported platforms.
+`setup` is idempotent and only initializes `<project>/.herdr-bots/` (see below). It never writes the host `package.json`, lockfile, `node_modules`, persistent `PATH`, project bin or any global directory, and it preserves existing bots, config, sessions and user files. Old project entries from earlier versions (for example `.herdr-bots/bin/bots` launchers or `.herdr-bots-install.json`) are not scanned or deleted by `setup`; migration is manual: inspect, back up and remove legacy project launchers/manifests when convenient, then use the direct Node command above.
+
+### Optional global `bots` command via local npm package
+
+Only install a global command when you want `bots` available outside a project. The Skill directory is also a private, dependency-free npm package (`skills/herdr-bots/package.json`: `name = herdr-bots`, `private: true`, `bin.bots = ./scripts/bots.mjs`, version synced with the product, no install hooks, no dependencies). Never publish it, never fetch a registry package, and never use `--force`.
+
+Recommended offline local install (copies the Skill into npm's prefix so it survives source movement/deletion and uninstalls cleanly):
+
+```sh
+npm install -g --install-links /path/to/herdr-bots
+npm uninstall -g herdr-bots
+```
+
+A plain `npm install -g /path/to/herdr-bots` without `--install-links` may create a symlink to the source directory: moving or deleting the source breaks the command, and `npm uninstall -g herdr-bots` can leave a dangling `bin/bots` symlink. If `--install-links` is unavailable in your npm, an offline copy is equivalent: run `npm pack` inside the Skill directory, install the resulting `.tgz` with `npm install -g ./herdr-bots-<version>.tgz`, and uninstall with `npm uninstall -g herdr-bots`. Rerunning `--install-links` from an updated Skill refreshes copied files even when the version is unchanged.
+
+Safety preflight and conflict guidance before a global install:
+
+```sh
+prefix="$(npm prefix -g)"
+ls -ld "$prefix/bin/bots" "$prefix/bin/bots.cmd" "$prefix/bin/bots.ps1" "$prefix/lib/node_modules/herdr-bots" 2>/dev/null || true
+npm ls -g herdr-bots --depth=0
+```
+
+In PowerShell run `$prefix = npm prefix -g`, inspect `Get-Item "$prefix\bots","$prefix\bots.cmd","$prefix\bots.ps1","$prefix\node_modules\herdr-bots" -ErrorAction SilentlyContinue`, and check `npm ls -g herdr-bots --depth=0`. Then:
+
+- Existing hand-written `bots*` launchers are protected: npm fails with `EEXIST` and leaves the file unchanged. Back up or move the reported file yourself before retrying; do not use `--force`.
+- A foreign `node_modules/herdr-bots` directory (or `lib/node_modules/herdr-bots` on Unix) can be replaced or deleted by npm (verified on npm 11), including its files. Back up or move any non-npm/foreign directory before installing; updating a previous npm-owned `herdr-bots` install is safe.
+- Legacy global artifacts from earlier development builds (old self-built launcher/data paths such as `~/.local/bin/bots*`, `~/.local/share/herdr-bots/global`, `~/Library/Application Support/herdr-bots/global`, `~/AppData/Local/herdr-bots/global`) are not managed by this package. Inspect, back up and remove old entries so PATH has only one `bots`; migration is manual and existing workspaces, memory and Skill files are preserved.
+- npm global installation scope only makes the command reachable. The `-g/--global` CLI flag selects the personal workspace `~/.herdr-bots/`; it is independent of npm's `-g` install scope.
+
+Update by rerunning `npm install -g --install-links <updated Skill dir>` (or installing a new `.tgz`). Uninstall with `npm uninstall -g herdr-bots`; it removes only the npm-owned command and package copy, leaving workspaces, memory, personal configs, the Skill source and PATH intact.
 
 ## 3. Initialize `.herdr-bots/` in Any Workspace (`bots setup`)
 
@@ -73,7 +96,7 @@ The model guiding setup performs this check in the conversation. `bots setup` st
 1. Inspect the target workspace root, including when using `--home`. Read the root `package.json` and its `scripts` object. Respect any other established task runner. If there is no usable script mechanism, skip this step without asking or creating a manifest.
 2. Identify the package manager from `packageManager`, repository instructions and lockfiles. Match `package-lock.json` or `npm-shrinkwrap.json` to npm, `pnpm-lock.yaml` to pnpm, `yarn.lock` to Yarn and `bun.lock` or `bun.lockb` to Bun. Resolve contradictory signals from documented repository practice before recommending a command.
 3. Inspect existing commands and any pre/post hooks as text. Reuse an equivalent entry under any name, including a wrapper that forwards arguments to the CLI. Give its actual startup and preview commands. For example, a forwarding npm script named `agents` uses `npm run agents -- console`. A script named `chat` already launching Console uses `npm run chat` and `npm run chat -- --resolve`. Leave both unchanged. Never run a script to discover what it does.
-4. If the project supports scripts and lacks an equivalent entry, show the target file and exact proposed addition. For example, offer `"bots": "./.herdr-bots/bin/bots"` under root `package.json` → `scripts` when the project link exists. For a direct Node install, use the actual repository-relative CLI path. Protect existing names and hooks. If `bots` is taken, propose an unused name such as `herdr-bots` and substitute it in the usage examples.
+4. If the project supports scripts and lacks an equivalent entry, show the target file and exact proposed addition. For example, offer `"bots": "node .agents/skills/herdr-bots/scripts/bots.mjs"` under root `package.json` → `scripts` (direct Node packaged Skill, no project install or `node_modules`). Protect existing names and hooks. If `bots` is taken, propose an unused name such as `herdr-bots` and substitute it in the usage examples.
 5. Show the matching launch and preview commands below. Ask “Would you like me to add this script to package.json?” Wait for explicit consent to that change. Setup authorization alone, silence or a decline leaves the file unchanged. After approval recheck for conflicts, edit only that entry, preserve formatting and verify by reading the diff. Leave execution of user scripts to a separate request.
 
 | Forwarding script named `bots` | Start Console | Preview |
@@ -100,7 +123,7 @@ The executable entry, the personal workspace and project workspaces are separate
 
 Explicit selection overrides `$HERDR_BOTS_HOME`. `bots run <bot> -g` and `bots resolve <bot> -g` default to the caller’s cwd; `--cwd <dir>` overrides it. Projects under the home directory keep their own workspace, cwd skills and repo memory and do not inherit `~/.herdr-bots/` implicitly. Shared-bot writes in the personal workspace are restricted to a `cwd` inside `~/.herdr-bots/` (not the entire home directory); private `--local` bots and `bots memory` remain available from other workspaces. Preview commands stay read-only.
 
-`bots run`, `bots console` and `bots coord` put the caller’s `.herdr-bots/runtime/bin/` first on the child’s `PATH` and set `HERDR_BOTS_HOME`. The `bots` shim uses the same Node executable and CLI entrypoint even in external repositories, worktrees and `hc run --bg` terminals. On Windows the runtime shim uses the same `bots`, code-page-independent `bots.cmd` and helper trio as the installed launchers. This works with direct Node invocation too. `bots resolve`, `bots console --resolve` and `bots coord --resolve` leave the shim untouched.
+`bots run`, `bots console` and `bots coord` put the caller’s `.herdr-bots/runtime/bin/bots` (the internal `runtime/bin/bots` shim directory) first on the child’s `PATH` and set `HERDR_BOTS_HOME`. The runtime shim uses the same Node executable and CLI entrypoint even in external repositories, worktrees and `hc run --bg` terminals; on Windows it creates `bots` (Git Bash/POSIX), a code-page-independent `bots.cmd` and its internal ASCII helper `herdr-bots-launcher.ps1`, preserving console state, arguments, cwd and exit codes. This works with direct Node invocation too and requires no project or global install. `bots resolve`, `bots console --resolve` and `bots coord --resolve` leave the shim untouched.
 
 ## 4. Configure `config.local.jsonc`
 

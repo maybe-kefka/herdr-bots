@@ -1,4 +1,4 @@
-import { chmodSync, cpSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { chmodSync, cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
@@ -6,9 +6,10 @@ import { build } from "esbuild";
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const pkg = JSON.parse(readFileSync(resolve(ROOT, "package.json"), "utf8"));
 
-const skillScriptsDir = resolve(ROOT, "skills", "herdr-bots", "scripts");
+const skillDir = resolve(ROOT, "skills", "herdr-bots");
+const skillScriptsDir = resolve(skillDir, "scripts");
 const bundleOut = resolve(skillScriptsDir, "bots.mjs");
-const installOut = resolve(skillScriptsDir, "install.mjs");
+const skillPackageOut = resolve(skillDir, "package.json");
 const sourceAdaptersDir = resolve(ROOT, "src", "adapters");
 const bundledAdaptersDir = resolve(skillScriptsDir, "adapters");
 const bundledAssetsDir = resolve(skillScriptsDir, "assets");
@@ -40,23 +41,14 @@ await build({
 
 chmodSync(bundleOut, 0o755);
 
-await build({
-  entryPoints: [resolve(ROOT, "src", "install.ts")],
-  outfile: installOut,
-  bundle: true,
-  platform: "node",
-  target: "node20",
-  format: "esm",
-  mainFields: ["module", "main"],
-  minify: false,
-  legalComments: "inline",
-  banner: { js: "#!/usr/bin/env node" },
-  define: {
-    __HERDR_BOTS_VERSION__: JSON.stringify(pkg.version),
-  },
-});
-
-chmodSync(installOut, 0o755);
+// The Skill directory is an optional private local npm package for a global `bots` command.
+const skillPackage = {
+  name: "herdr-bots",
+  version: pkg.version,
+  private: true,
+  bin: { bots: "./scripts/bots.mjs" },
+};
+writeFileSync(skillPackageOut, `${JSON.stringify(skillPackage, null, 2)}\n`, "utf8");
 
 // Each adapter is a separate entry point with no shared chunks or runtime dependencies.
 rmSync(bundledAdaptersDir, { recursive: true, force: true });
@@ -76,6 +68,6 @@ rmSync(bundledAssetsDir, { recursive: true, force: true });
 cpSync(sourceAssetsDir, bundledAssetsDir, { recursive: true });
 
 console.log(`Bundled self-contained CLI: ${bundleOut}`);
-console.log(`Bundled installer entry:    ${installOut}`);
+console.log(`Generated Skill manifest:   ${skillPackageOut}`);
 console.log(`Bundled standalone adapters: ${bundledAdaptersDir}`);
 console.log(`Synced skill assets:        ${bundledAssetsDir}`);

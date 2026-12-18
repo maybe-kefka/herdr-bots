@@ -1,0 +1,8 @@
+{
+  "name": "herdr-bots",
+  "version": "0.1.0",
+  "private": true,
+  "bin": {
+    "bots": "./scripts/bots.mjs"
+  }
+}

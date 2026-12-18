@@ -2,20 +2,20 @@
 
 Coordinator 担任 leader。Console 获准后可直接用 `bots team run iteration --bg --async` 配合 `--task` 或 `--brief` 派发，leader 向原 owner 回报。也可由用户直接启动团队。
 
-在本仓根目录完成安装与 setup，设置 TARGET 为目标仓绝对路径。用项目 CLI 检查角色、模型、技能和工作目录。
+在本仓根目录直接运行打包 Skill（无需项目安装），设置 TARGET 为目标仓绝对路径。用打包 CLI 检查角色、模型、技能和工作目录。
 
 ```bash
-B=./.herdr-bots/bin/bots
-"$B" team show iteration
-"$B" team resolve iteration --cwd "$TARGET"
-"$B" team resolve iteration --role spec-reviewer --cwd "$TARGET"
+B="node skills/herdr-bots/scripts/bots.mjs"
+$B team show iteration
+$B team resolve iteration --cwd "$TARGET"
+$B team resolve iteration --role spec-reviewer --cwd "$TARGET"
 ```
 
-在 hc 管理的终端执行 `"$B" team run iteration --cwd "$TARGET"`。普通终端可以通过以下命令让主控获得 hc 回报地址。终端名须未被占用。
+在 hc 管理的终端执行 `$B team run iteration --cwd "$TARGET"`。普通终端可以通过以下命令让主控获得 hc 回报地址。终端名须未被占用。
 
 ```bash
-"$B" team resolve iteration --cwd "$TARGET" --bg --name iteration-lead
-"$B" team run iteration --cwd "$TARGET" --bg --name iteration-lead
+$B team resolve iteration --cwd "$TARGET" --bg --name iteration-lead
+$B team run iteration --cwd "$TARGET" --bg --name iteration-lead
 hc attach iteration-lead
 ```
 

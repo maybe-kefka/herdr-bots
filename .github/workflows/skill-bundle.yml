@@ -22,7 +22,7 @@ jobs:
       - run: npm run check:bundle
       - name: Check for changed or untracked distribution files
         run: |
-          changes=$(git status --porcelain --untracked-files=all -- skills/herdr-bots/scripts)
+          changes=$(git status --porcelain --untracked-files=all -- skills/herdr-bots/scripts skills/herdr-bots/package.json)
           if [ -n "$changes" ]; then
             echo "$changes"
             echo 'Run npm run build and include the matching distribution files in your commit.'

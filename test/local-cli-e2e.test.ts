@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
-  copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync,
+  copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync,
   rmSync, symlinkSync, writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -21,91 +21,120 @@ function sandbox(t: TestContext) {
   const user = join(root, "user");
   const home = join(root, "project's workspace");
   const meta = join(home, ".herdr-bots");
-  const local = join(meta, "bin", "bots");
-  const global = join(user, ".local", "bin", "bots");
   const skill = join(home, ".agents", "skills", "herdr-bots");
   mkdirSync(user);
+  mkdirSync(home, { recursive: true });
   cpSync(skillSource, skill, { recursive: true });
   assert.equal(existsSync(join(skill, "node_modules")), false);
-  const env: NodeJS.ProcessEnv = { ...process.env, HOME: user };
+  const env: NodeJS.ProcessEnv = { ...process.env, HOME: user, USERPROFILE: user };
   delete env.HERDR_BOTS_HOME;
-  delete env.HERDR_BOTS_BIN_DIR;
   for (const key of Object.keys(env)) if (key.startsWith("BOTS_")) delete env[key];
-
-  // Invoke from outside the project to exercise location-based scope detection.
-  function install(dir: string, ...args: string[]) {
-    return execFileSync("bash", [join(dir, "scripts", "install.sh"), ...args], {
-      cwd: root, env, encoding: "utf8",
+  const entry = join(skill, "scripts", "bots.mjs");
+  function runSkill(args: string[], options: { cwd?: string; env?: NodeJS.ProcessEnv } = {}) {
+    return spawnSync(process.execPath, [entry, ...args], {
+      cwd: options.cwd ?? home, env: options.env ?? env, encoding: "utf8", timeout: 30000,
     });
   }
-  function checkLink(bin: string, dir: string) {
-    assert.equal(realpathSync(bin), join(dir, "scripts", "bots.mjs"));
-    assert.equal(execFileSync(bin, ["--version"], { env, encoding: "utf8" }).trim(), version);
+  function bots(args: string[], options: { cwd?: string; env?: NodeJS.ProcessEnv } = {}) {
+    return runSkill(args, options);
   }
-  function checkGlobal(bin: string, sourceSkill: string) {
-    const manifest = JSON.parse(readFileSync(join(user, ".local/share/herdr-bots/global/manifest.json"), "utf8"));
-    assert.equal(manifest.sourceSkillDir, sourceSkill);
-    assert.equal(execFileSync(bin, ["--version"], { env, encoding: "utf8" }).trim(), version);
+  function json(args: string[], options: { cwd?: string; env?: NodeJS.ProcessEnv } = {}) {
+    const result = runSkill([...args, "--json"], options);
+    assert.equal(result.status, 0, `${args.join(" ")}\n${result.stderr}\n${result.stdout}`);
+    return JSON.parse(result.stdout);
   }
-  return { root, user, home, meta, local, global, skill, env, install, checkLink, checkGlobal };
+  return { root, user, home, meta, skill, entry, env, runSkill, bots, json };
 }
 
-test("project install is idempotent and preserves user and repository files", (t) => {
-  const { home, meta, local, global, skill, env, install, checkLink } = sandbox(t);
-  mkdirSync(meta);
-  writeFileSync(join(home, ".gitignore"), "existing");
-  writeFileSync(join(meta, ".gitignore"), "custom/");
-  env.HERDR_BOTS_BIN_DIR = join(home, "global-override");
-  assert.match(install(skill), /\.\/\.herdr-bots\/bin\/bots setup/);
-  assert.match(install(skill), /--global/);
-  checkLink(local, skill);
-  assert.doesNotMatch(install(skill), /Migrated/);
-  checkLink(local, skill);
-  assert.equal(readFileSync(join(meta, ".gitignore"), "utf8"), "custom/\nbin/\n");
-  assert.equal(readFileSync(join(home, ".gitignore"), "utf8"), "existing");
-  assert.equal(existsSync(global), false);
-  assert.equal(existsSync(env.HERDR_BOTS_BIN_DIR), false);
+test("direct Node packaged Skill runs with zero project install and preserves host and legacy files", t => {
+  const { root, user, home, meta, skill, entry, runSkill, json } = sandbox(t);
+  const manifest = join(home, "package.json");
+  const lockfile = join(home, "package-lock.json");
+  const rootIgnore = join(home, ".gitignore");
+  const manifestText = JSON.stringify({ name: "host-project", scripts: { bots: "echo trap" } }, null, 2);
+  writeFileSync(manifest, manifestText);
+  writeFileSync(lockfile, "lock\n");
+  writeFileSync(rootIgnore, "custom-ignore\n");
+  const versionResult = runSkill(["--version"], { cwd: root });
+  assert.equal(versionResult.status, 0, versionResult.stderr);
+  assert.equal(versionResult.stdout.trim(), version);
+  const first = json(["setup", "--ignore-repos"], { cwd: home });
+  assert.equal(first.home, home);
+  assert.equal(first.metaDir, meta);
+  assert.equal(existsSync(join(meta, ".gitignore")), true);
+  assert.equal(existsSync(join(meta, "config.local.jsonc")), true);
+  assert.equal(existsSync(join(meta, "bin")), false, "setup must not create a project bin");
+  assert.equal(existsSync(join(home, "node_modules")), false);
+  assert.equal(existsSync(join(user, ".local", "bin")), false);
+  assert.equal(existsSync(join(user, ".local", "share", "herdr-bots", "global")), false);
+
+  // Existing legacy project entries, config and user files survive repeated setup unchanged.
+  const legacyBin = join(meta, "bin");
+  mkdirSync(legacyBin, { recursive: true });
+  const legacyLauncher = join(legacyBin, "bots");
+  symlinkSync(entry, legacyLauncher);
+  const legacyManifest = join(legacyBin, ".herdr-bots-install.json");
+  writeFileSync(legacyManifest, '{"product":"herdr-bots","legacy":true}\n');
+  const customConfig = join(meta, "config.local.jsonc");
+  const configText = "{ // user config\n }\n";
+  writeFileSync(customConfig, configText);
+  const userFile = join(meta, "bots", "user-note.txt");
+  mkdirSync(join(meta, "bots"), { recursive: true });
+  writeFileSync(userFile, "keep\n");
+  const entriesBefore = readFileSync(join(meta, ".gitignore"), "utf8");
+  const second = json(["setup", "--ignore-repos"], { cwd: home });
+  assert.equal(second.createdLocalConfig, false);
+  assert.equal(lstatSync(legacyLauncher).isSymbolicLink(), true);
+  assert.equal(readFileSync(legacyManifest, "utf8"), '{"product":"herdr-bots","legacy":true}\n');
+  assert.equal(readFileSync(customConfig, "utf8"), configText);
+  assert.equal(readFileSync(userFile, "utf8"), "keep\n");
+  assert.equal(readFileSync(join(meta, ".gitignore"), "utf8"), entriesBefore);
+  assert.equal(readFileSync(manifest, "utf8"), manifestText);
+  assert.equal(readFileSync(lockfile, "utf8"), "lock\n");
+  assert.equal(readFileSync(rootIgnore, "utf8"), "custom-ignore\n");
+  assert.deepEqual(readdirSync(legacyBin).sort(), [".herdr-bots-install.json", "bots"]);
+  assert.equal(existsSync(join(skill, "package.json")), true);
+  assert.equal(runSkill(["ls", "--json"], { cwd: home }).status, 0);
 });
 
-test("user skills and --global install a working user entry, with explicit destination overrides", (t) => {
-  const { root, user, skill, global, meta, env, install, checkLink, checkGlobal } = sandbox(t);
-  for (const base of [".agents", ".claude", ".gemini", ".codex", ".pi/agent"]) {
-    const userSkill = join(user, base, "skills", "herdr-bots");
-    cpSync(skill, userSkill, { recursive: true });
-    install(userSkill);
-    checkGlobal(global, userSkill);
-  }
-  install(skill, "--global");
-  checkGlobal(global, skill);
-  env.HERDR_BOTS_BIN_DIR = join(root, "global-bin");
-  install(skill, "--global");
-  checkGlobal(join(env.HERDR_BOTS_BIN_DIR, "bots"), skill);
-  install(skill, "--bin-dir", join(root, "custom"));
-  checkLink(join(root, "custom", "bots"), skill);
-  install(join(user, ".agents/skills/herdr-bots"), "--home", join(root, "other"));
-  checkLink(join(root, "other/.herdr-bots/bin/bots"), join(user, ".agents/skills/herdr-bots"));
-  assert.equal(existsSync(meta), false);
+test("direct Node works when the complete Skill lives in a Chinese, space and percent path", t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "hb-cli-tricky-")));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const trickySkill = join(root, "中文 100% %pair%", "skill dir", "herdr-bots");
+  mkdirSync(join(root, "中文 100% %pair%", "skill dir"), { recursive: true });
+  cpSync(skillSource, trickySkill, { recursive: true });
+  const project = join(root, "中文 project 100% %pair%");
+  mkdirSync(project, { recursive: true });
+  const env: NodeJS.ProcessEnv = { ...process.env, HOME: join(root, "home"), USERPROFILE: join(root, "home"), pair: "expanded" };
+  mkdirSync(join(root, "home"));
+  delete env.HERDR_BOTS_HOME;
+  const run = (args: string[]) => spawnSync(process.execPath, [join(trickySkill, "scripts", "bots.mjs"), ...args], {
+    cwd: project, env, encoding: "utf8", timeout: 30000,
+  });
+  const ver = run(["--version"]);
+  assert.equal(ver.status, 0, ver.stderr);
+  assert.equal(ver.stdout.trim(), version);
+  const setup = run(["setup", "--ignore-repos", "--json"]);
+  assert.equal(setup.status, 0, setup.stderr);
+  assert.equal(JSON.parse(setup.stdout).home, project);
+  assert.equal(existsSync(join(project, ".herdr-bots", "config.local.jsonc")), true);
+  assert.equal(existsSync(join(project, ".herdr-bots", "bin")), false);
+  const skillText = run(["--skill"]).stdout;
+  assert.ok(skillText.includes("node .agents/skills/herdr-bots/scripts/bots.mjs"));
 });
 
-function smokeWorkspace(t: TestContext, installed = true) {
-  const { root, home, meta, local, global, skill, env, install } = sandbox(t);
-  if (installed) install(skill);
+function smokeWorkspace(t: TestContext) {
+  const { root, home, meta, skill, entry, env, runSkill } = sandbox(t);
   const tools = join(home, "tools");
-  const nodeBin = join(home, "node-bin");
   mkdirSync(tools);
-  mkdirSync(nodeBin);
   for (const tool of ["which", "git"]) {
     symlinkSync(execFileSync("which", [tool], { encoding: "utf8" }).trim(), join(tools, tool));
   }
   if (hc) symlinkSync(hc, join(tools, "hc"));
-  symlinkSync(process.execPath, join(nodeBin, "node"));
-  env.PATH = [nodeBin, tools].join(delimiter);
-  assert.equal(spawnSync("bots", ["--version"], { env }).error?.code, "ENOENT");
-  assert.equal(existsSync(global), false);
+  env.PATH = tools;
   const options = { cwd: home, env, encoding: "utf8" as const, timeout: 30000 };
-  const entry = join(skill, "scripts", "bots.mjs");
   function bots(...args: string[]) {
-    return installed ? execFileSync(local, args, options) : execFileSync(process.execPath, [entry, ...args], options);
+    return execFileSync(process.execPath, [entry, ...args], options);
   }
   bots("setup", "--with-coordinator", "--ignore-repos");
   bots("init", "helper");
@@ -125,22 +154,21 @@ function smokeWorkspace(t: TestContext, installed = true) {
   mkdirSync(target);
   git("init", "-q");
   const repoMemory = join(meta, "repos", encodeRepoPath(target), "AGENTS.md");
-  return { root, home, meta, local, bots, target, git, repoMemory, options };
+  return { root, home, meta, skill, entry, bots, target, git, repoMemory, options, runSkill };
 }
 
 test("setup keeps script discovery in the agent guide and leaves host scripts untouched", t => {
-  const { home, local, skill, env, install } = sandbox(t);
+  const { home, skill, env, entry } = sandbox(t);
   const manifest = join(home, "package.json");
   const marker = join(home, "script-ran");
   const trap = `node -e "require('node:fs').writeFileSync('script-ran','ran')"`;
   const original = JSON.stringify({
     packageManager: "npm@10.0.0",
-    scripts: { bots: trap, prebots: trap, setup: trap, other: "./.herdr-bots/bin/bots" },
+    scripts: { bots: trap, prebots: trap, setup: trap, other: "node .agents/skills/herdr-bots/scripts/bots.mjs" },
   }, null, 4);
   writeFileSync(manifest, original);
-  install(skill);
   const options = { cwd: home, env, encoding: "utf8" as const, timeout: 5000, input: "" };
-  const cli = (...args: string[]) => execFileSync(local, args, options);
+  const cli = (...args: string[]) => execFileSync(process.execPath, [entry, ...args], options);
   const legacy = JSON.parse(cli("setup", "--with-coordinator", "--json"));
   assert.equal(legacy.createdCoordinator, true);
   assert.equal("createdConsole" in legacy, false);
@@ -153,8 +181,8 @@ test("setup keeps script discovery in the agent guide and leaves host scripts un
   assert.deepEqual(Object.keys(bare), Object.keys(legacy));
   assert.equal(existsSync(manifest), false);
   const guide = readFileSync(join(skill, "references/install-and-setup.md"), "utf8");
-  const entry = readFileSync(join(skill, "SKILL.md"), "utf8");
-  for (const text of [entry, guide, cli("--skill")]) {
+  const entryText = readFileSync(join(skill, "SKILL.md"), "utf8");
+  for (const text of [entryText, guide, cli("--skill")]) {
     for (const term of ["package.json", "scripts", "explicit consent", "npm run bots -- console", "--with-console"]) {
       assert.ok(text.includes(term), term);
     }
@@ -163,16 +191,16 @@ test("setup keeps script discovery in the agent guide and leaves host scripts un
 });
 
 test("console setup is independent, preserves existing bots and isolates Pi sessions", t => {
-  const { home, meta, local, global, skill, env, install } = sandbox(t);
-  install(skill);
+  const { home, meta, skill, env, entry } = sandbox(t);
+  const global = join(env.HOME!, ".local", "bin", "bots");
   const options = { cwd: home, env, encoding: "utf8" as const, timeout: 10000 };
-  const bots = (...args: string[]) => execFileSync(local, args, options);
+  const bots = (...args: string[]) => execFileSync(process.execPath, [entry, ...args], options);
   const setup = (...args: string[]) => JSON.parse(bots("setup", ...args, "--json"));
   const preview = (cmd: string, ...args: string[]) => JSON.parse(bots(cmd, "--resolve", "--json", ...args));
   assert.match(bots(), /Usage: bots/);
   assert.equal(existsSync(join(meta, "runtime")), false);
   setup();
-  const missing = spawnSync(local, ["console", "--resolve"], options);
+  const missing = spawnSync(process.execPath, [entry, "console", "--resolve"], options);
   assert.equal(missing.status, 1);
   assert.match(missing.stderr, /bots setup --with-console/);
   assert.equal(setup("--with-console").createdConsole, true);
@@ -315,10 +343,11 @@ test("local coord and its child use the caller's CLI and canonical memory in an 
   assert.equal(readFileSync(tracked, "utf8"), original);
 });
 
-test("direct Node entrypoint provides bots to an agent without install.sh", (t) => {
-  const { bots, local, target, repoMemory } = smokeWorkspace(t, false);
+test("direct Node entrypoint provides runtime bots without any project bin", (t) => {
+  const { bots, meta, target, repoMemory } = smokeWorkspace(t);
   bots("run", "helper", "--cwd", target);
-  assert.equal(existsSync(local), false);
+  assert.equal(existsSync(join(meta, "bin")), false);
+  assert.equal(existsSync(join(meta, "runtime", "bin", "bots")), true);
   assert.equal(readFileSync(repoMemory, "utf8"), "repo memory from helper");
 });
 

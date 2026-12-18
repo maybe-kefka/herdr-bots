@@ -104,8 +104,8 @@ var require_picocolors = __commonJS({
 });
 
 // src/cli.ts
-import { readFileSync as readFileSync8 } from "node:fs";
-import { join as join11 } from "node:path";
+import { readFileSync as readFileSync7 } from "node:fs";
+import { join as join10 } from "node:path";
 
 // node_modules/commander/lib/error.js
 var CommanderError = class extends Error {
@@ -4958,8 +4958,8 @@ function writeRepoDoc({
   mkdirSync(dirname2(targetFile), { recursive: true });
   if (append && existsSync4(targetFile)) {
     const existing = readFileSync3(targetFile, "utf8");
-    const sep3 = existing.length === 0 || existing.endsWith("\n") ? "" : "\n";
-    writeFileSync(targetFile, `${existing}${sep3}${content}`, "utf8");
+    const sep2 = existing.length === 0 || existing.endsWith("\n") ? "" : "\n";
+    writeFileSync(targetFile, `${existing}${sep2}${content}`, "utf8");
   } else {
     writeFileSync(targetFile, content, "utf8");
   }
@@ -5016,8 +5016,8 @@ function writeBotMemory(botName, {
   mkdirSync2(dirname3(targetFile), { recursive: true });
   if (append && existsSync5(targetFile)) {
     const existing = readFileSync4(targetFile, "utf8");
-    const sep3 = existing.length === 0 || existing.endsWith("\n") ? "" : "\n";
-    writeFileSync2(targetFile, `${existing}${sep3}${content}`, "utf8");
+    const sep2 = existing.length === 0 || existing.endsWith("\n") ? "" : "\n";
+    writeFileSync2(targetFile, `${existing}${sep2}${content}`, "utf8");
   } else {
     writeFileSync2(targetFile, content, "utf8");
   }
@@ -5059,8 +5059,8 @@ function writeBotDoc(botName, {
   const targetFile = safeJoinInside(bot.dir, file);
   const nextContent = append && existsSync5(targetFile) ? (() => {
     const existing = readFileSync4(targetFile, "utf8");
-    const sep3 = existing.length === 0 || existing.endsWith("\n") ? "" : "\n";
-    return `${existing}${sep3}${content}`;
+    const sep2 = existing.length === 0 || existing.endsWith("\n") ? "" : "\n";
+    return `${existing}${sep2}${content}`;
   })() : content;
   if (basename3(targetFile) === "bot.jsonc") {
     const parsed = parseJsonc(nextContent, targetFile);
@@ -5206,21 +5206,21 @@ function registerDocCommand(program2) {
 var import_picocolors = __toESM(require_picocolors(), 1);
 
 // src/core/runner.ts
-import { randomUUID as randomUUID5 } from "node:crypto";
+import { randomUUID as randomUUID4 } from "node:crypto";
 import {
   copyFileSync as copyFileSync3,
   cpSync,
-  existsSync as existsSync11,
-  mkdirSync as mkdirSync5,
-  readFileSync as readFileSync7,
-  realpathSync as realpathSync5,
-  renameSync as renameSync3,
-  rmSync as rmSync3,
-  statSync as statSync8,
-  writeFileSync as writeFileSync6
+  existsSync as existsSync10,
+  mkdirSync as mkdirSync4,
+  readFileSync as readFileSync6,
+  realpathSync as realpathSync4,
+  renameSync as renameSync2,
+  rmSync as rmSync2,
+  statSync as statSync7,
+  writeFileSync as writeFileSync5
 } from "node:fs";
 import { spawnSync as spawnSync2 } from "node:child_process";
-import { delimiter, dirname as dirname7, join as join10, resolve as resolve7 } from "node:path";
+import { delimiter, dirname as dirname6, join as join9, resolve as resolve6 } from "node:path";
 
 // src/adapters/index.ts
 import { createHash } from "node:crypto";
@@ -5908,67 +5908,11 @@ function resolveRoute({
   };
 }
 
-// src/core/global-install.ts
-import { createHash as createHash2, randomUUID as randomUUID4 } from "node:crypto";
-import {
-  chmodSync,
-  existsSync as existsSync10,
-  lstatSync as lstatSync2,
-  mkdirSync as mkdirSync4,
-  readFileSync as readFileSync6,
-  readdirSync as readdirSync5,
-  readlinkSync,
-  realpathSync as realpathSync4,
-  renameSync as renameSync2,
-  rmdirSync,
-  rmSync as rmSync2,
-  statSync as statSync7,
-  symlinkSync,
-  unlinkSync as unlinkSync2,
-  writeFileSync as writeFileSync5
-} from "node:fs";
-import { homedir as homedir3 } from "node:os";
-import { basename as basename5, dirname as dirname6, join as join9, relative as relative4, resolve as resolve6, sep as sep2, win32 } from "node:path";
-var GLOBAL_PRODUCT = "herdr-bots";
-var GLOBAL_SCHEMA_VERSION = 1;
+// src/core/launchers.ts
+import { createHash as createHash2 } from "node:crypto";
 var WINDOWS_LAUNCHER_HELPER = "herdr-bots-launcher.ps1";
-function slash(value) {
-  return value.replace(/\\/g, "/");
-}
-function platformHomeFromEnv(env = process.env, platform = process.platform) {
-  if (platform === "win32") {
-    const fromEnv2 = env.USERPROFILE?.trim() || env.HOME?.trim();
-    return fromEnv2 ? resolve6(fromEnv2) : homedir3();
-  }
-  const fromEnv = env.HOME?.trim();
-  return fromEnv ? resolve6(fromEnv) : homedir3();
-}
-function dataRootFor(home, platform) {
-  if (platform === "win32") return resolve6(home, "AppData", "Local", "herdr-bots", "global");
-  if (platform === "darwin") return resolve6(home, "Library", "Application Support", "herdr-bots", "global");
-  return resolve6(home, ".local", "share", "herdr-bots", "global");
-}
-function resolveGlobalLayout(options = {}) {
-  const env = options.env ?? process.env;
-  const platform = options.platform ?? process.platform;
-  const cwd = options.cwd ?? process.cwd();
-  const home = resolve6(options.home ?? platformHomeFromEnv(env, platform));
-  const installRoot = dataRootFor(home, platform);
-  const explicitBin = options.binDir?.trim() || env.HERDR_BOTS_BIN_DIR?.trim();
-  const binDir = explicitBin ? resolve6(cwd, explicitBin) : resolve6(home, ".local", "bin");
-  return {
-    home,
-    installRoot,
-    manifestFile: join9(installRoot, "manifest.json"),
-    cliPath: join9(installRoot, "scripts", "bots.mjs"),
-    binDir
-  };
-}
 function sha256(data) {
   return createHash2("sha256").update(data).digest("hex");
-}
-function fileHash(filePath) {
-  return sha256(readFileSync6(filePath));
 }
 function shellQuote(value) {
   if (/^[a-zA-Z0-9_./:=+-]+$/.test(value)) return value;
@@ -5976,6 +5920,12 @@ function shellQuote(value) {
 }
 function launcherMarker(nodePath, cliPath) {
   return `HERDR_BOTS_ARGS_${sha256(`${nodePath}\0${cliPath}`).slice(0, 16)}`;
+}
+function shellLauncherPath(value, platform) {
+  if (platform !== "win32") return value;
+  const normalized = value.replace(/\\/g, "/");
+  const drive = /^([A-Za-z]):\/(.*)$/.exec(normalized);
+  return drive ? `/${drive[1].toLowerCase()}/${drive[2]}` : normalized;
 }
 function buildLauncherContent(nodePath, cliPath) {
   return `#!/bin/sh
@@ -6029,7 +5979,10 @@ function buildCmdLauncherHelperContent(nodePath, cliPath) {
 `;
 }
 function launcherFiles(platform, nodePath, cliPath) {
-  const files = [{ name: "bots", content: buildLauncherContent(nodePath, cliPath) }];
+  const files = [{
+    name: "bots",
+    content: buildLauncherContent(shellLauncherPath(nodePath, platform), shellLauncherPath(cliPath, platform))
+  }];
   if (platform === "win32") {
     files.push({ name: "bots.cmd", content: buildCmdLauncherContent(nodePath, cliPath) });
     files.push({
@@ -6039,303 +5992,6 @@ function launcherFiles(platform, nodePath, cliPath) {
     });
   }
   return files;
-}
-function atomicWrite(filePath, content, mode = 420) {
-  mkdirSync4(dirname6(filePath), { recursive: true });
-  const temp = `${filePath}.${randomUUID4()}.tmp`;
-  try {
-    writeFileSync5(temp, content, { mode, flag: "wx" });
-    if (process.platform !== "win32") chmodSync(temp, mode);
-    renameSync2(temp, filePath);
-  } finally {
-    rmSync2(temp, { force: true });
-  }
-}
-var MutationTransaction = class {
-  snapshots = /* @__PURE__ */ new Map();
-  track(filePath) {
-    const key = resolve6(filePath);
-    if (this.snapshots.has(key)) return;
-    const stat = lstatSync2(key, { throwIfNoEntry: false });
-    if (!stat) {
-      this.snapshots.set(key, { kind: "missing" });
-      return;
-    }
-    if (stat.isSymbolicLink()) {
-      this.snapshots.set(key, { kind: "symlink", target: readlinkSync(key) });
-      return;
-    }
-    if (stat.isFile()) {
-      this.snapshots.set(key, { kind: "file", content: readFileSync6(key), mode: stat.mode & 511 });
-      return;
-    }
-    this.snapshots.set(key, { kind: "missing" });
-  }
-  rollback() {
-    const errors = [];
-    for (const [key, snapshot] of [...this.snapshots.entries()].reverse()) {
-      try {
-        const stat = lstatSync2(key, { throwIfNoEntry: false });
-        if (snapshot.kind === "missing") {
-          if (!stat) continue;
-          if (stat.isDirectory()) {
-            errors.push(`${key}: unexpected directory at managed file path`);
-            continue;
-          }
-          rmSync2(key, { force: true });
-          continue;
-        }
-        if (stat?.isDirectory()) {
-          errors.push(`${key}: unexpected directory at managed file path`);
-          continue;
-        }
-        if (snapshot.kind === "file") {
-          const mode = snapshot.mode ?? 420;
-          if (stat?.isFile() && readFileSync6(key).equals(snapshot.content)) {
-            if ((stat.mode & 511) !== mode) chmodSync(key, mode);
-            continue;
-          }
-          mkdirSync4(dirname6(key), { recursive: true });
-          atomicWrite(key, snapshot.content, mode);
-          continue;
-        }
-        if (stat?.isSymbolicLink() && readlinkSync(key) === snapshot.target) continue;
-        mkdirSync4(dirname6(key), { recursive: true });
-        const temp = `${key}.${randomUUID4()}.restore.tmp`;
-        try {
-          symlinkSync(snapshot.target, temp);
-          renameSync2(temp, key);
-        } finally {
-          rmSync2(temp, { force: true });
-        }
-      } catch (err) {
-        errors.push(`${key}: ${err instanceof Error ? err.message : String(err)}`);
-      }
-    }
-    return errors;
-  }
-};
-function errorWithRollback(err, rollbackErrors) {
-  const message = err instanceof Error ? err.message : String(err);
-  return new Error(
-    rollbackErrors.length ? `${message}
-Rollback incomplete: ${rollbackErrors.join("; ")}` : message
-  );
-}
-function isKnownOldOfficialLink(linkPath) {
-  try {
-    if (!lstatSync2(linkPath).isSymbolicLink()) return false;
-    const raw = readlinkSync(linkPath);
-    const target = slash(resolve6(dirname6(linkPath), raw)).toLowerCase();
-    return /(?:^|\/)herdr-bots\/scripts\/bots\.mjs$/.test(target);
-  } catch {
-    return false;
-  }
-}
-function validateManifest(raw, file) {
-  const fail = (reason) => {
-    throw new Error(`Invalid install manifest ${file}: ${reason}`);
-  };
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) fail("expected an object");
-  const data = raw;
-  if (data.product !== GLOBAL_PRODUCT) fail("unexpected product ownership");
-  if (data.schemaVersion !== GLOBAL_SCHEMA_VERSION) fail("unsupported schema version");
-  if (typeof data.version !== "string" || typeof data.sourceSkillDir !== "string" || typeof data.updatedAt !== "string" || typeof data.platform !== "string") fail("missing metadata");
-  const files = data.files;
-  if (!files || typeof files !== "object" || Array.isArray(files) || Object.entries(files).some(
-    ([rel, value]) => typeof value !== "string" || !rel || rel.startsWith("/") || rel.includes("\\") || rel.split("/").some((segment) => !segment || segment === "." || segment === ".." || segment.includes(":"))
-  )) fail("invalid files list");
-  const bins = data.bins;
-  if (!bins || typeof bins !== "object" || Array.isArray(bins)) fail("invalid bins list");
-  for (const [dir, record] of Object.entries(bins)) {
-    if (!dir || !record || typeof record !== "object" || Array.isArray(record)) fail("invalid bin record");
-    const entries = record.entries;
-    if (!Array.isArray(entries)) fail("invalid bin entries");
-    for (const entry of entries) {
-      if (!entry || typeof entry !== "object" || Array.isArray(entry)) fail("invalid entry");
-      const item = entry;
-      if (typeof item.name !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(item.name) || typeof item.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(item.sha256)) fail("invalid entry");
-    }
-  }
-  return data;
-}
-function readGlobalManifest(file) {
-  if (!existsSync10(file)) return null;
-  if (!statSync7(file).isFile()) throw new Error(`Install manifest is not a file: ${file}`);
-  let raw;
-  try {
-    raw = JSON.parse(readFileSync6(file, "utf8"));
-  } catch (err) {
-    throw new Error(`Invalid install manifest ${file}: ${err instanceof Error ? err.message : String(err)}`);
-  }
-  return validateManifest(raw, file);
-}
-function pruneManagedDirectories(root2, files) {
-  const rootAbs = resolve6(root2);
-  const dirs = /* @__PURE__ */ new Set([rootAbs]);
-  for (const rel of Object.keys(files)) {
-    let current = dirname6(join9(rootAbs, ...rel.split("/")));
-    while (current !== rootAbs && current.startsWith(rootAbs)) {
-      dirs.add(current);
-      const parent = dirname6(current);
-      if (parent === current) break;
-      current = parent;
-    }
-  }
-  const depth = (value) => value.split(/[\\/]+/).filter(Boolean).length;
-  const sorted = [...dirs].sort((a, b) => depth(b) - depth(a) || b.length - a.length);
-  for (const dir of sorted) {
-    try {
-      rmdirSync(dir);
-    } catch {
-    }
-  }
-}
-function uninstallGlobal(options = {}) {
-  const env = options.env ?? process.env;
-  const platform = options.platform ?? process.platform;
-  const cwd = options.cwd ?? process.cwd();
-  const layout = resolveGlobalLayout({ ...options, env, platform, cwd });
-  const result = {
-    status: "nothing",
-    binDir: layout.binDir,
-    installRoot: layout.installRoot,
-    manifestFile: layout.manifestFile,
-    removed: [],
-    missing: [],
-    protected: [],
-    installRootRemoved: false,
-    notes: []
-  };
-  if (!existsSync10(layout.manifestFile)) {
-    for (const name of ["bots", "bots.cmd"]) {
-      const dest = join9(layout.binDir, name);
-      if (isKnownOldOfficialLink(dest)) {
-        unlinkSync2(dest);
-        result.removed.push(dest);
-      }
-    }
-    if (result.removed.length > 0) {
-      result.status = "removed";
-    } else {
-      result.notes.push(`No owned herdr-bots global installation found for ${layout.binDir}.`);
-      for (const name of ["bots", "bots.cmd"]) {
-        const dest = join9(layout.binDir, name);
-        if (lstatSync2(dest, { throwIfNoEntry: false })) {
-          result.notes.push(
-            `Left unrecognized ${dest} untouched (not verified as owned by herdr-bots). Back up or remove a hand-written launcher manually before reinstalling.`
-          );
-        }
-      }
-    }
-    return result;
-  }
-  const manifestStat = lstatSync2(layout.manifestFile);
-  if (!manifestStat.isFile()) {
-    result.status = "blocked";
-    result.protected.push(layout.manifestFile);
-    result.notes.push(
-      `Install manifest is not a regular file: ${layout.manifestFile}. Inspect and back up ${layout.installRoot} before manual cleanup.`
-    );
-    return result;
-  }
-  let manifest;
-  try {
-    manifest = readGlobalManifest(layout.manifestFile);
-  } catch (err) {
-    result.status = "blocked";
-    result.protected.push(layout.manifestFile);
-    result.notes.push(
-      `${err instanceof Error ? err.message : String(err)} Inspect and back up ${layout.installRoot} before manual cleanup.`
-    );
-    return result;
-  }
-  const binKey = layout.binDir;
-  const binRecord = manifest.bins[binKey];
-  if (!binRecord) {
-    let legacyRemoved = false;
-    for (const name of ["bots", "bots.cmd"]) {
-      const dest = join9(layout.binDir, name);
-      if (isKnownOldOfficialLink(dest)) {
-        unlinkSync2(dest);
-        result.removed.push(dest);
-        legacyRemoved = true;
-      } else if (lstatSync2(dest, { throwIfNoEntry: false })) {
-        result.notes.push(
-          `Left unrecognized ${dest} untouched because it is not recorded as owned. Back up or remove a hand-written launcher manually before reinstalling.`
-        );
-      }
-    }
-    if (legacyRemoved) result.status = "removed";
-    else result.notes.push(`No owned herdr-bots launchers recorded for ${layout.binDir}.`);
-    return result;
-  }
-  const verifiedEntries = [];
-  const verifiedFiles = [];
-  for (const entry of binRecord.entries) {
-    const dest = join9(layout.binDir, entry.name);
-    const stat = lstatSync2(dest, { throwIfNoEntry: false });
-    if (!stat) {
-      result.missing.push(dest);
-      continue;
-    }
-    if (!stat.isFile() || fileHash(dest) !== entry.sha256) {
-      result.protected.push(dest);
-      result.notes.push(`Protected modified or foreign launcher: ${dest}`);
-    } else {
-      verifiedEntries.push(dest);
-    }
-  }
-  for (const [rel, expectedHash] of Object.entries(manifest.files)) {
-    const dest = join9(layout.installRoot, ...rel.split("/"));
-    const stat = lstatSync2(dest, { throwIfNoEntry: false });
-    if (!stat) {
-      result.missing.push(dest);
-      continue;
-    }
-    if (!stat.isFile() || fileHash(dest) !== expectedHash) {
-      result.protected.push(dest);
-      result.notes.push(`Protected modified managed file: ${dest}`);
-    } else {
-      verifiedFiles.push(dest);
-    }
-  }
-  if (result.protected.length > 0) {
-    result.status = "blocked";
-    result.notes.push("Uninstall refused without deleting anything. Back up or remove conflicting files manually, then retry.");
-    return result;
-  }
-  const transaction = new MutationTransaction();
-  for (const dest of verifiedEntries) transaction.track(dest);
-  for (const dest of verifiedFiles) transaction.track(dest);
-  transaction.track(layout.manifestFile);
-  try {
-    for (const dest of verifiedEntries) unlinkSync2(dest);
-    result.removed.push(...verifiedEntries);
-    const remainingBins = { ...manifest.bins };
-    delete remainingBins[binKey];
-    if (Object.keys(remainingBins).length > 0) {
-      atomicWrite(layout.manifestFile, `${JSON.stringify({ ...manifest, bins: remainingBins }, null, 2)}
-`);
-      result.status = "removed";
-      return result;
-    }
-    for (const dest of verifiedFiles) rmSync2(dest, { force: true });
-    result.removed.push(...verifiedFiles);
-    rmSync2(layout.manifestFile, { force: true });
-    result.removed.push(layout.manifestFile);
-    pruneManagedDirectories(layout.installRoot, manifest.files);
-    result.installRootRemoved = !existsSync10(layout.installRoot);
-    if (!result.installRootRemoved) {
-      const rootLink = lstatSync2(layout.installRoot, { throwIfNoEntry: false });
-      result.notes.push(rootLink?.isSymbolicLink() ? `Kept directory link ${layout.installRoot} in place.` : `Kept unmanaged files or directories in ${layout.installRoot}.`);
-    }
-    result.status = "removed";
-    return result;
-  } catch (err) {
-    const rollbackErrors = transaction.rollback();
-    throw errorWithRollback(err, rollbackErrors);
-  }
 }
 
 // src/core/runner.ts
@@ -6357,39 +6013,39 @@ function setupHome({
   const paths = resolveBotsPaths({ homeDir: homeDir ?? process.cwd() });
   const targetHome = paths.home;
   if (migrate && extendsConfig) throw new Error("Choose either --migrate or --extends.");
-  mkdirSync5(paths.botsDir, { recursive: true });
-  mkdirSync5(paths.runtimeDir, { recursive: true });
+  mkdirSync4(paths.botsDir, { recursive: true });
+  mkdirSync4(paths.runtimeDir, { recursive: true });
   const requiredIgnoreLines = ["routing.jsonc", "bin/", "runtime/", "bots.local/", "teams.local/", "*.local.*"];
   if (ignoreRepos) {
     requiredIgnoreLines.push("repos/");
   }
   let updatedGitignore = false;
-  const existingIgnore = existsSync11(paths.gitignoreFile) ? readFileSync7(paths.gitignoreFile, "utf8") : "";
+  const existingIgnore = existsSync10(paths.gitignoreFile) ? readFileSync6(paths.gitignoreFile, "utf8") : "";
   const existingLines = new Set(existingIgnore.split(/\r?\n/).map((l) => l.trim()));
   const toAppend = requiredIgnoreLines.filter((line) => !existingLines.has(line));
   if (toAppend.length > 0) {
-    const sep3 = existingIgnore.length === 0 || existingIgnore.endsWith("\n") ? "" : "\n";
-    writeFileSync6(paths.gitignoreFile, `${existingIgnore}${sep3}${toAppend.join("\n")}
+    const sep2 = existingIgnore.length === 0 || existingIgnore.endsWith("\n") ? "" : "\n";
+    writeFileSync5(paths.gitignoreFile, `${existingIgnore}${sep2}${toAppend.join("\n")}
 `, "utf8");
     updatedGitignore = true;
   }
-  const legacySchema = join10(ASSETS_DIR, "schemas", "routing.schema.json");
-  const hasLegacyRouting = existsSync11(paths.routingFile) || existsSync11(join10(paths.metaDir, "routing.example.jsonc"));
-  cpSync(join10(ASSETS_DIR, "schemas"), join10(paths.runtimeDir, "schemas"), {
+  const legacySchema = join9(ASSETS_DIR, "schemas", "routing.schema.json");
+  const hasLegacyRouting = existsSync10(paths.routingFile) || existsSync10(join9(paths.metaDir, "routing.example.jsonc"));
+  cpSync(join9(ASSETS_DIR, "schemas"), join9(paths.runtimeDir, "schemas"), {
     recursive: true,
     filter: (source) => source !== legacySchema || hasLegacyRouting
   });
-  const createdLocalConfig = !existsSync11(paths.localConfigFile);
+  const createdLocalConfig = !existsSync10(paths.localConfigFile);
   const backupFile = migrate ? migrateConfig(paths) : null;
-  const createdExample = !existsSync11(paths.configExampleFile);
+  const createdExample = !existsSync10(paths.configExampleFile);
   if (createdExample) copyFileSync3(paths.packageConfigExample, paths.configExampleFile);
-  if (!existsSync11(paths.localConfigFile)) {
-    const parent = extendsConfig ?? (existsSync11(paths.routingFile) ? void 0 : "./config.example.jsonc");
+  if (!existsSync10(paths.localConfigFile)) {
+    const parent = extendsConfig ?? (existsSync10(paths.routingFile) ? void 0 : "./config.example.jsonc");
     const config = { $schema: "./runtime/schemas/config.schema.json", extends: parent };
-    writeFileSync6(paths.localConfigFile, JSON.stringify(config, null, 2) + "\n", { flag: "wx", mode: 384 });
+    writeFileSync5(paths.localConfigFile, JSON.stringify(config, null, 2) + "\n", { flag: "wx", mode: 384 });
   }
   function scaffold(name) {
-    if (existsSync11(join10(paths.botsDir, name))) return false;
+    if (existsSync10(join9(paths.botsDir, name))) return false;
     initBot(name, {
       homeOpts: targetHome,
       callerCwd: isPersonalWorkspace(targetHome) ? paths.metaDir : targetHome,
@@ -6436,7 +6092,7 @@ async function buildLaunchPlan(rawBotRef, options = {}) {
     bot.role = team.role;
   }
   const mode = options.mode ?? team?.mode ?? bot.mode;
-  const cwd = options.cwd ? resolve7(options.cwd) : team ? callerCwd : bot.dir;
+  const cwd = options.cwd ? resolve6(options.cwd) : team ? callerCwd : bot.dir;
   let repoContext = resolveRepoContext({
     cwd,
     repo: options.repo ?? null,
@@ -6472,7 +6128,7 @@ async function buildLaunchPlan(rawBotRef, options = {}) {
     homeOpts: callerPaths.home,
     fallbackHomeOpts: ref.isExternalPeer ? botPaths.home : null
   });
-  const sessionsDir = team ? join10(callerPaths.sessionsDir, "teams", team.team, team.runId, team.role) : ref.isExternalPeer ? join10(callerPaths.sessionsDir, `${(ref.peerLabel ?? "peer").replace(/[^a-zA-Z0-9_-]+/g, "_")}--${bot.name}`) : bot.sessionsDir;
+  const sessionsDir = team ? join9(callerPaths.sessionsDir, "teams", team.team, team.runId, team.role) : ref.isExternalPeer ? join9(callerPaths.sessionsDir, `${(ref.peerLabel ?? "peer").replace(/[^a-zA-Z0-9_-]+/g, "_")}--${bot.name}`) : bot.sessionsDir;
   const hasTaskEnvelope = Boolean(options.bg && (options.brief || options.task));
   const cliCommand = await buildCliCommand(bot, route, {
     hasTaskEnvelope,
@@ -6540,11 +6196,11 @@ async function buildLaunchPlan(rawBotRef, options = {}) {
       hcArgs.push("--label", `owner=${owner}`);
     }
     if (options.asyncDelivery) {
-      const files = [...new Set((options.watch ?? []).map((file) => resolve7(callerCwd, file)))];
+      const files = [...new Set((options.watch ?? []).map((file) => resolve6(callerCwd, file)))];
       for (const file of files) {
-        if (existsSync11(file)) throw new Error(`Watch file already exists: ${file}. Use a fresh handoff path.`);
-        if (!statSync8(dirname7(file), { throwIfNoEntry: false })?.isDirectory()) {
-          throw new Error(`Missing watch directory: ${dirname7(file)}`);
+        if (existsSync10(file)) throw new Error(`Watch file already exists: ${file}. Use a fresh handoff path.`);
+        if (!statSync7(dirname6(file), { throwIfNoEntry: false })?.isDirectory()) {
+          throw new Error(`Missing watch directory: ${dirname6(file)}`);
         }
       }
       const labels = ["kind=watcher"];
@@ -6552,7 +6208,7 @@ async function buildLaunchPlan(rawBotRef, options = {}) {
       if (options.scope) labels.push(`scope=${options.scope}`);
       if (team) labels.push(`team=${team.team}`, `run=${team.runId}`);
       const notifyOnFailure = !files.length && owner === process.env.HC_TERMINAL_ID ? owner : void 0;
-      watcher = { name: `watch-${randomUUID5().slice(0, 12)}`, blockedTimeout, files, labels, notifyOnFailure };
+      watcher = { name: `watch-${randomUUID4().slice(0, 12)}`, blockedTimeout, files, labels, notifyOnFailure };
       hcArgs.push("--json", "--label", "delivery=pending");
     }
     hcArgs.push("--");
@@ -6580,7 +6236,7 @@ async function buildLaunchPlan(rawBotRef, options = {}) {
       }
       parts.push(options.task || `Run ${bot.name} task`);
       if (options.brief) {
-        parts.push(`ref=${resolve7(options.brief)}`);
+        parts.push(`ref=${resolve6(options.brief)}`);
       }
       if (owner) {
         parts.push(`reply="hc send ${owner}"`);
@@ -6610,15 +6266,15 @@ async function buildLaunchPlan(rawBotRef, options = {}) {
   };
 }
 function materializeComposedPrompt(composed) {
-  mkdirSync5(dirname7(composed.outputPath), { recursive: true });
+  mkdirSync4(dirname6(composed.outputPath), { recursive: true });
   const sections = composed.sources.map((src) => {
-    const body = readFileSync7(src.path, "utf8").trim();
+    const body = readFileSync6(src.path, "utf8").trim();
     return `<!-- source: ${src.path} -->
 ## ${src.label}
 
 ${body}`;
   });
-  writeFileSync6(composed.outputPath, `${sections.join("\n\n---\n\n")}
+  writeFileSync5(composed.outputPath, `${sections.join("\n\n---\n\n")}
 `, "utf8");
 }
 function runChecked(cmd, args, opts = {}) {
@@ -6633,18 +6289,18 @@ function runChecked(cmd, args, opts = {}) {
 function materializeRuntimeCli(binDir, options = {}) {
   const platform = options.platform ?? process.platform;
   const nodePath = options.nodePath ?? process.execPath;
-  const entry = options.entryPath ?? realpathSync5(process.argv[1]);
+  const entry = options.entryPath ?? realpathSync4(process.argv[1]);
   const files = launcherFiles(platform, nodePath, entry);
-  mkdirSync5(binDir, { recursive: true });
+  mkdirSync4(binDir, { recursive: true });
   const written = [];
   for (const file of files) {
-    const dest = join10(binDir, file.name);
-    const temp = `${dest}.${randomUUID5()}.tmp`;
+    const dest = join9(binDir, file.name);
+    const temp = `${dest}.${randomUUID4()}.tmp`;
     try {
-      writeFileSync6(temp, file.content, { mode: 493, flag: "wx" });
-      renameSync3(temp, dest);
+      writeFileSync5(temp, file.content, { mode: 493, flag: "wx" });
+      renameSync2(temp, dest);
     } finally {
-      rmSync3(temp, { force: true });
+      rmSync2(temp, { force: true });
     }
     written.push(dest);
   }
@@ -6657,7 +6313,7 @@ function executeLaunchPlan(plan) {
   if (plan.cliCommand.trust.warning) console.error(`Warning: ${plan.cliCommand.trust.warning}`);
   materializeRuntimeCli(resolveBotsPaths(plan.home).runtimeBinDir);
   if (plan.cliCommand.needsSessionDir && plan.cliCommand.sessionsDir) {
-    mkdirSync5(plan.cliCommand.sessionsDir, { recursive: true });
+    mkdirSync4(plan.cliCommand.sessionsDir, { recursive: true });
   }
   if (plan.cliCommand.composedPrompt) {
     materializeComposedPrompt(plan.cliCommand.composedPrompt);
@@ -6694,7 +6350,7 @@ function executeLaunchPlan(plan) {
       ...[...labels, `target=${target}`].flatMap((label) => ["--label", label]),
       "--",
       process.execPath,
-      join10(ASSETS_DIR, "dispatch-watcher.mjs"),
+      join9(ASSETS_DIR, "dispatch-watcher.mjs"),
       target,
       plan.taskEnvelope,
       notifyOnFailure ?? "-",
@@ -6724,18 +6380,18 @@ function initBot(name, options = {}) {
     assertCanWriteTracked(callerCwd, paths.home, `creating shared bot "${name}"`);
   }
   const baseDir = options.local ? paths.localBotsDir : paths.botsDir;
-  const botDir = join10(baseDir, name);
-  if (existsSync11(botDir)) {
+  const botDir = join9(baseDir, name);
+  if (existsSync10(botDir)) {
     throw new Error(`Bot directory already exists: ${botDir}`);
   }
   if (options.template) {
-    const templateDir = join10(paths.templatesDir, options.template);
-    if (!existsSync11(templateDir)) {
+    const templateDir = join9(paths.templatesDir, options.template);
+    if (!existsSync10(templateDir)) {
       throw new Error(
         `Unknown bot template "${options.template}" (looked in ${paths.templatesDir}). Available templates: console, coordinator`
       );
     }
-    mkdirSync5(join10(botDir, "skills"), { recursive: true });
+    mkdirSync4(join9(botDir, "skills"), { recursive: true });
     cpSync(templateDir, botDir, { recursive: true });
     return { name, dir: botDir, local: Boolean(options.local), template: options.template };
   }
@@ -6743,7 +6399,7 @@ function initBot(name, options = {}) {
   const mode = options.mode ?? "rw";
   const spawn = options.spawn ?? "forbidden";
   const description = options.description ?? `${name} bot`;
-  mkdirSync5(join10(botDir, "skills"), { recursive: true });
+  mkdirSync4(join9(botDir, "skills"), { recursive: true });
   const configContent = `{
   "$schema": "../../runtime/schemas/bot.schema.json",
   "description": ${JSON.stringify(description)},
@@ -6764,8 +6420,8 @@ ${description}.
 - Operate within the assigned working directory and mode (\`${mode}\`).
 - When durable repository or role lessons emerge, record them with \`bots\` (run \`bots --skill\` for syntax).
 `;
-  writeFileSync6(join10(botDir, "bot.jsonc"), configContent, "utf8");
-  writeFileSync6(join10(botDir, "AGENTS.md"), agentsContent, "utf8");
+  writeFileSync5(join9(botDir, "bot.jsonc"), configContent, "utf8");
+  writeFileSync5(join9(botDir, "AGENTS.md"), agentsContent, "utf8");
   return { name, dir: botDir, local: Boolean(options.local), template: null };
 }
 function commandExists(cmd) {
@@ -6777,13 +6433,13 @@ async function runDoctor(homeOpts) {
   const checks = [];
   checks.push({
     name: "home",
-    ok: existsSync11(paths.metaDir),
+    ok: existsSync10(paths.metaDir),
     detail: `${paths.home} (resolved by: ${paths.resolvedBy})`
   });
   checks.push({
     name: "gitignore",
-    ok: existsSync11(paths.gitignoreFile),
-    detail: existsSync11(paths.gitignoreFile) ? paths.gitignoreFile : `missing ${paths.gitignoreFile} (run "bots setup")`
+    ok: existsSync10(paths.gitignoreFile),
+    detail: existsSync10(paths.gitignoreFile) ? paths.gitignoreFile : `missing ${paths.gitignoreFile} (run "bots setup")`
   });
   try {
     readSessionRules();
@@ -6799,7 +6455,7 @@ async function runDoctor(homeOpts) {
   });
   checks.push({
     name: "bots-cli-skill",
-    ok: existsSync11(join10(paths.botsCliSkillDir, "SKILL.md")),
+    ok: existsSync10(join9(paths.botsCliSkillDir, "SKILL.md")),
     detail: paths.botsCliSkillDir
   });
   let configured = /* @__PURE__ */ new Set();
@@ -6857,11 +6513,11 @@ async function runDoctor(homeOpts) {
   }
   const bots = listBots(homeOpts);
   for (const bot of bots) {
-    const legacy = join10(bot.dir, "memory.local.md");
-    if (existsSync11(legacy)) {
+    const legacy = join9(bot.dir, "memory.local.md");
+    if (existsSync10(legacy)) {
       checks.push({ name: `instructions:${bot.name}`, ok: true, detail: bot.memoryFile === legacy ? "Using memory.local.md. Run bots setup --migrate to rename it." : "AGENTS.local.md takes precedence. Check memory.local.md for any remaining notes." });
     }
-    const missingSkills = bot.skillPaths.filter((p) => !existsSync11(p));
+    const missingSkills = bot.skillPaths.filter((p) => !existsSync10(p));
     checks.push({
       name: `bot:${bot.name}`,
       ok: missingSkills.length === 0,
@@ -6878,7 +6534,7 @@ async function runDoctor(homeOpts) {
   }
   const peers = loadPeers(homeOpts);
   for (const [alias, target] of Object.entries(peers)) {
-    const hasMeta = existsSync11(join10(target, ".herdr-bots"));
+    const hasMeta = existsSync10(join9(target, ".herdr-bots"));
     checks.push({
       name: `peer:${alias}`,
       ok: hasMeta,
@@ -7297,40 +6953,6 @@ function registerSetupCommand(program2) {
   });
 }
 
-// src/commands/uninstall.ts
-function registerUninstallCommand(program2) {
-  program2.command("uninstall").description("Uninstall user-level herdr-bots launchers and copied CLI assets").option("-g, --global", "Uninstall the global user-level installation").option("--bin-dir <dir>", "Launcher directory (defaults to $HERDR_BOTS_BIN_DIR or ~/.local/bin)").option("--json", "Output JSON", false).action((opts) => {
-    if (!opts.global) {
-      throw new Error("Pass -g or --global to uninstall the user-level herdr-bots installation.");
-    }
-    const result = uninstallGlobal({ binDir: opts.binDir });
-    if (result.status === "blocked") {
-      if (opts.json) console.log(JSON.stringify(result, null, 2));
-      for (const note of result.notes) console.error(note);
-      for (const path2 of result.protected) console.error(`Protected: ${path2}`);
-      process.exitCode = 1;
-      return;
-    }
-    if (opts.json) {
-      console.log(JSON.stringify(result, null, 2));
-      return;
-    }
-    if (result.status === "nothing") {
-      const notes = result.notes.length ? result.notes : [`No owned herdr-bots installation found in ${result.binDir}.`];
-      for (const note of notes) console.log(note);
-      return;
-    }
-    console.log(`Removed herdr-bots global launchers from ${result.binDir}`);
-    for (const path2 of result.removed) console.log(`  removed ${path2}`);
-    for (const path2 of result.missing) console.log(`  already missing ${path2}`);
-    if (result.installRootRemoved) console.log(`Removed copied CLI assets: ${result.installRoot}`);
-    else if (result.removed.includes(result.manifestFile)) {
-      console.log(`Removed copied CLI assets under ${result.installRoot}.`);
-    }
-    for (const note of result.notes) console.log(note);
-  });
-}
-
 // src/commands/index.ts
 function registerCommands(program2) {
   registerSetupCommand(program2);
@@ -7342,7 +6964,6 @@ function registerCommands(program2) {
   registerMemoryCommand(program2);
   registerDocCommand(program2);
   registerDoctorCommand(program2);
-  registerUninstallCommand(program2);
 }
 
 // src/core/skill-manual.ts
@@ -7356,18 +6977,18 @@ var BOTS_SKILL_MANUAL = `# bots manual (herdr-bots)
 
 ## Running the CLI
 
-From the project root, use \`./.herdr-bots/bin/bots\` after running \`bash .agents/skills/herdr-bots/scripts/install.sh\` (or \`node .agents/skills/herdr-bots/scripts/install.mjs\`), or skip installation with \`node .agents/skills/herdr-bots/scripts/bots.mjs\`. User skill locations and explicit \`-g/--global\` installs copy the bundled CLI into a dedicated user directory and create \`\${HERDR_BOTS_BIN_DIR:-$HOME/.local/bin}/bots\` (plus \`bots.cmd\` on Windows) by default; use \`--bin-dir <dir>\` or \`HERDR_BOTS_BIN_DIR\` to override the launcher directory. The installed global entry keeps working after the source Skill is removed or moved. Rerun the installer from an updated Skill to update the copied CLI; remove it with \`bots uninstall -g\` / \`bots uninstall --global\` or \`install.sh --uninstall --global\` (Node: \`node scripts/install.mjs --uninstall --global\`). Project launchers store a \`.herdr-bots-install.json\` manifest in their launcher directory and global installs store \`manifest.json\` in the dedicated asset directory. Uninstall removes only manifest-verified unmodified launchers and dedicated CLI assets, plus the legacy compatibility exception for global official symlinks pointing at \`herdr-bots/.../scripts/bots.mjs\` (without touching the Skill target); it protects foreign files, modified targets, workspaces, memory, the Skill source and PATH. Installer output prints executable \`node ... --bin-dir ...\` update/uninstall commands with safe quoting, broken down on Windows into interactive cmd, batch \`.cmd\` (literal percent signs doubled as \`%%\`) and PowerShell forms. Ownership is validated first and writes/deletions roll back on mid-operation or verification failure, keeping the prior install usable for a clean retry. Resolve conflicts by backing up or moving the reported file before retrying. Launchers pin the Node executable used at install time; rerun the installer after switching or removing that Node version. Windows creates \`bots\` (POSIX shell shim for Git Bash), \`bots.cmd\` (cmd/PowerShell) and an internal ASCII helper \`herdr-bots-launcher.ps1\` in the same directory targeting the same CLI; \`bots.cmd\` is code-page independent, leaves console code page/environment/cwd unchanged and forwards arguments and exit codes, including self-deleting \`bots uninstall -g\`. Apply the batch \`%%\` form only inside \`.cmd\` files, and save a \`.cmd\` file with non-ASCII paths in cmd's active code page. On platforms without a supported official entry, use the Node installer and do not hand-write launchers.
+From the project root, add the complete Skill (for example \`.agents/skills/herdr-bots/\`) and run the packaged CLI directly with Node: \`node .agents/skills/herdr-bots/scripts/bots.mjs <command>\`. Project-level installation is zero-install: there is no project installer, no project bin, no project \`npm install -D\` step and no \`npx\` download path; the Skill is self-contained with zero dependencies. On Windows run the same direct \`node <skill-dir>\\scripts\\bots.mjs\` form from cmd or PowerShell and quote paths containing spaces. \`.herdr-bots/\` is still the workspace directory; \`bots setup\` only initializes it and never writes host manifests, lockfiles, node_modules, project bins or global directories. Existing old \`.herdr-bots/bin/bots\` entries are left untouched for manual migration.
 
-Inside agents, use \`bots\` directly. \`console\`, \`coord\` and \`run\` prepend the caller\u2019s \`.herdr-bots/runtime/bin/\` to the child\u2019s \`PATH\` and set \`HERDR_BOTS_HOME\`. The shim uses the same Node and CLI across repositories, worktrees and \`hc run --bg\` (on Windows it uses the same code-page-independent \`bots.cmd\` and helper). Previews leave it untouched.
+Inside agents, use \`bots\` directly. \`console\`, \`coord\` and \`run\` prepend the caller\u2019s \`.herdr-bots/runtime/bin/bots\` to the child\u2019s \`PATH\` and set \`HERDR_BOTS_HOME\`. The internal runtime shim uses the same Node and CLI across repositories, worktrees and \`hc run --bg\`; on Windows it creates the POSIX shim \`bots\`, the code-page-independent \`bots.cmd\` and its internal ASCII helper \`herdr-bots-launcher.ps1\`, preserving console state, arguments, cwd and exit codes. Previews leave the shim untouched.
+
+A global \`bots\` command is optional and independent of workspace selection. Only install it when you want the command available outside a project; use the local Skill directory as a private zero-dependency npm package: \`npm install -g --install-links <local Skill directory>\`, update by rerunning that command from the updated Skill, and uninstall with \`npm uninstall -g herdr-bots\`. The package is private with no install hooks. \`--install-links\` copies the package into the npm prefix so the installed entry keeps working after the source Skill is moved or deleted and uninstalls cleanly; a plain local directory install may symlink the source, break after moving it and leave a dangling bin link on uninstall. Offline \`npm pack\` plus installing the local \`.tgz\` is an equivalent copy. npm global scope only controls command availability; workspace selection stays independent through \`--home\`, \`-g/--global\` (personal workspace \`~/.herdr-bots/\`), \`$HERDR_BOTS_HOME\` or ancestor discovery. Before a global npm install, inspect \`npm prefix -g\` for existing \`bin/bots*\` launchers and \`node_modules/herdr-bots\`: npm reports EEXIST and preserves a hand-written launcher, but may replace a foreign package directory, so back up or move conflicts first and never use \`--force\`. Legacy development artifacts or old project entries are not removed automatically; inspect, back up and remove them manually before switching.
 
 ## Global Entry, Personal Workspace and Project Workspace
 
 Three separate choices are involved:
-- The **global executable entry** is an optional user command installed by the official installer (for example \`~/.local/bin/bots\`). It only makes the CLI reachable and does not select a workspace.
-- The **personal workspace** is \`~/.herdr-bots/\`, selected explicitly with \`-g\` or \`--global\` on home-capable commands: \`setup\`, \`ls\`, \`peers\`, \`adapters\`, \`doctor\`, \`init\`, \`repo\`, \`memory\`, \`doc\`, \`resolve\`, \`run\`, \`console\`, \`coord\` and \`team\` subcommands. It holds independent config, bots, teams, memory, sessions and repo docs.
-- A **project workspace** is \`<project>/.herdr-bots/\`, created with \`bots setup\` and optionally linked at \`./.herdr-bots/bin/bots\`.
-
-\`-g/--global\` is mutually exclusive with \`--home\`, and explicit selection overrides \`$HERDR_BOTS_HOME\`. \`bots run <bot> -g\` and \`bots resolve <bot> -g\` default their working directory to the caller\u2019s cwd; \`--cwd <dir>\` overrides it. A personal workspace is not inherited implicitly by ordinary projects under the home directory, and tracked shared-bot writes in \`~/.herdr-bots/\` are permitted only from inside \`~/.herdr-bots/\` (or use \`--local\` for private bots and memory commands for local notes). Other projects under home keep their own workspace and cwd/repo context.
+- The **global executable entry** is an optional local npm package installed with \`npm install -g --install-links <Skill dir>\` (removed with \`npm uninstall -g herdr-bots\`). It only makes the CLI reachable; npm global installation scope does not select a workspace.
+- The **personal workspace** is \`~/.herdr-bots/\`, selected explicitly with \`-g\` or \`--global\` on home-capable commands: \`setup\`, \`ls\`, \`peers\`, \`adapters\`, \`doctor\`, \`init\`, \`repo\`, \`memory\`, \`doc\`, \`resolve\`, \`run\`, \`console\`, \`coord\` and \`team\` subcommands. It holds independent config, bots, teams, memory, sessions and repo docs. This \`-g/--global\` CLI flag is separate from npm's \`-g\` install scope.
+- A **project workspace** is \`<project>/.herdr-bots/\`, created with \`bots setup\` (or \`node <skill>/scripts/bots.mjs setup\`); no project bin or installer is required.
 
 ## Workspace Layout (\`.herdr-bots/\`)
 
@@ -7376,7 +6997,6 @@ Every repository initialized with \`bots setup\` is completely self-contained (z
 \`\`\`text
 <repo>/.herdr-bots/
 \u251C\u2500\u2500 .gitignore              # Self-contained ignore rules: routing.jsonc, bin/, runtime/, bots.local/, teams.local/, *.local.* (+ repos/ if --ignore-repos)
-\u251C\u2500\u2500 bin/bots                # Optional project CLI link (ignored)
 \u251C\u2500\u2500 adapters/<cli>.mjs      # Shared adapter or ignored <cli>.local.mjs override
 \u251C\u2500\u2500 bots/<name>/            # Tracked shared bots (bot.jsonc, AGENTS.md, skills/, optional AGENTS.local.md)
 \u251C\u2500\u2500 teams/<name>/           # team.jsonc, AGENTS.md, roles/, skills/ and contracts
@@ -7390,13 +7010,13 @@ Every repository initialized with \`bots setup\` is completely self-contained (z
 \u2514\u2500\u2500 runtime/                # CLI shim, sessions & composed prompt cache (ignored)
 \`\`\`
 
-The personal workspace uses the same layout at \`~/.herdr-bots/\`. A global installation keeps its copied CLI outside workspaces (Linux \`~/.local/share/herdr-bots/global\`, macOS \`~/Library/Application Support/herdr-bots/global\`, Windows \`~/AppData/Local/herdr-bots/global\`) with a \`manifest.json\` recording the source Skill path and managed file hashes. Project launcher directories keep \`.herdr-bots-install.json\` with the same ownership data for project-scope uninstall/update.
+The personal workspace uses the same layout at \`~/.herdr-bots/\`. Project workspaces need no installed CLI entry; agents inside a session receive the internal runtime shim at \`.herdr-bots/runtime/bin/\` on \`PATH\`. An optional npm global install lives in the user's npm prefix and is independent of every workspace. Old project \`bin/\` entries and legacy global artifacts from earlier development builds are left in place for manual migration.
 
 ## Optional repository scripts during setup
 
 The setup agent inspects the workspace root package.json scripts and packageManager or lockfile without executing scripts. Skip projects without a usable script mechanism. Reuse an equivalent entry and give its actual command. For a forwarding script named bots, use npm run bots -- console or pnpm run bots console, yarn run bots console or bun run bots console as appropriate. Append --resolve for a preview. A script already targeting console takes no extra console argument.
 
-Otherwise show the target file, unused name, exact command (for example "bots": "./.herdr-bots/bin/bots") and launch syntax. Ask the user and wait for explicit consent before editing. Preserve conflicting names, hooks and unrelated content. No reply means no edit. The setup CLI stays non-interactive and leaves host manifests and scripts alone.
+Otherwise show the target file, unused name, exact command (for example "bots": "node .agents/skills/herdr-bots/scripts/bots.mjs") and launch syntax. Ask the user and wait for explicit consent before editing. Preserve conflicting names, hooks and unrelated content. No reply means no edit. The setup CLI stays non-interactive and leaves host manifests and scripts alone.
 
 ## Console and Coordinator
 
@@ -7457,7 +7077,6 @@ Use \`bots adapters --json\` to inspect names, binaries, sources and capabilitie
 
 \`\`\`sh
 bots setup [--home <dir> | -g|--global] [--extends <configPath> | --migrate] [--ignore-repos] [--with-console] [--with-coordinator]
-bots uninstall -g|--global [--bin-dir <dir>] [--json]
 bots team ls [--home <dir> | -g|--global] [--json]
 bots team show <team> [--home <dir> | -g|--global] [--json]
 bots team init <team> [--home <dir> | -g|--global] [--bot <bot-ref>] [--local]
@@ -7497,7 +7116,7 @@ function readPackageVersion() {
     return "0.1.0";
   }
   try {
-    const pkg = JSON.parse(readFileSync8(join11(PACKAGE_ROOT, "package.json"), "utf8"));
+    const pkg = JSON.parse(readFileSync7(join10(PACKAGE_ROOT, "package.json"), "utf8"));
     return pkg.version ?? "0.0.0";
   } catch {
     return "0.0.0";

@@ -4,8 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const output = "skills/herdr-bots/scripts";
+const manifest = "skills/herdr-bots/package.json";
 const inputs = ["src", "assets", "scripts/bundle-skill.mjs", "package.json", "package-lock.json", "npm-shrinkwrap.json", "tsconfig.json"];
-const products = [`${output}/bots.mjs`, `${output}/install.mjs`, `${output}/adapters`, `${output}/assets`];
+const products = [`${output}/bots.mjs`, `${output}/adapters`, `${output}/assets`, manifest];
 
 function check(dir) {
   // Read the index Git supplied, including a temporary index for a path-limited commit.
@@ -18,10 +19,12 @@ function check(dir) {
   execFileSync("git", ["-c", "core.autocrlf=false", "checkout-index", "--ignore-skip-worktree-bits",
     `--prefix=${dir}/`, "--stdin", "-z"], { input: files.join("\0") + "\0" });
 
-  // Start with empty output directories so stale and missing files are both visible.
+  // Start with empty generated outputs so stale and missing files are both visible.
   const staged = join(dir, "staged");
+  const stagedManifest = join(dir, "staged-package.json");
   mkdirSync(join(dir, output), { recursive: true });
   renameSync(join(dir, output), staged);
+  if (existsSync(join(dir, manifest))) renameSync(join(dir, manifest), stagedManifest);
   if (!existsSync("node_modules")) throw new Error("Missing dependencies. Run npm ci before committing.");
   // esbuild emits relative module paths in the bundle. Keep the same dependency layout.
   cpSync(realpathSync("node_modules"), join(dir, "node_modules"), { recursive: true, verbatimSymlinks: true });
@@ -32,6 +35,12 @@ function check(dir) {
   if (diff.error) throw diff.error;
   if (diff.status === 1) throw new Error(`Staged ${output} differs from a clean rebuild:\n${diff.stdout}`);
   if (diff.status !== 0) throw new Error(diff.stderr);
+  if (!existsSync(stagedManifest)) throw new Error(`Missing staged ${manifest}. Run npm run build and stage it.`);
+  const built = spawnSync("git", ["diff", "--no-index", "--no-renames", "--", "staged-package.json", manifest],
+    { cwd: dir, env, encoding: "utf8" });
+  if (built.error) throw built.error;
+  if (built.status === 1) throw new Error(`Staged ${manifest} differs from a clean rebuild:\n${built.stdout}`);
+  if (built.status !== 0) throw new Error(built.stderr);
 }
 
 const dir = mkdtempSync(join(tmpdir(), "herdr-bundle-"));

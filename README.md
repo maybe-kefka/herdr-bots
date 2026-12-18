@@ -33,12 +33,13 @@
 npx skills add maybe-kefka/herdr-bots --skill herdr-bots
 ```
 
-安装后可以让 Agent「用 herdr-bots 在当前项目初始化 Console 和 Coordinator，并检查配置」，或者手动运行下面的命令。如果 Skill 装在其他位置，按实际位置调整 `install.sh` 的路径。
+项目级不需要任何安装器、项目 bin 或 `npm install -D`。把 Skill 放到项目后，直接从项目根目录用 Node 运行打包好的 CLI：
 
 ```bash
-bash .agents/skills/herdr-bots/scripts/install.sh
-./.herdr-bots/bin/bots setup --with-console --with-coordinator
+node .agents/skills/herdr-bots/scripts/bots.mjs setup --with-console --with-coordinator
 ```
+
+如果 Skill 放在其他位置，只需调整 `node <实际 Skill 路径>/scripts/bots.mjs`；Windows cmd/PowerShell 与含空格路径同样直接运行 `node <skill-dir>\scripts\bots.mjs`。没有全局 `bots` 命令也能正常使用：在项目根目录用 `node .agents/skills/herdr-bots/scripts/bots.mjs`，在 `console`/`coord`/`run` 启动的 Agent 子会话内直接用 `bots`（内部 runtime shim 已把 `.herdr-bots/runtime/bin/` 放到 `PATH`）。只有想在项目外也有 `bots` 命令时，才选择下文的本地 npm 全局安装。
 
 新建的 `.herdr-bots/config.local.jsonc` 默认继承一份示例配置，其中的模型名是占位符。首次使用 Pi 时，可以把这个本地文件的内容换成下面几行。已有自己的配置时，只需核对对应的路由。
 
@@ -55,21 +56,26 @@ bash .agents/skills/herdr-bots/scripts/install.sh
 保存后，检查环境和启动参数。两条 `--resolve` 命令只显示启动计划。
 
 ```bash
-./.herdr-bots/bin/bots doctor
-./.herdr-bots/bin/bots console --resolve
-./.herdr-bots/bin/bots coord --resolve
+node .agents/skills/herdr-bots/scripts/bots.mjs doctor
+node .agents/skills/herdr-bots/scripts/bots.mjs console --resolve
+node .agents/skills/herdr-bots/scripts/bots.mjs coord --resolve
 ```
 
-用 `./.herdr-bots/bin/bots console` 开始对话。经你授权，Console 可以把任务交给其他 Bot，排队后就能接收你的下一条消息。如果想直接和负责推进项目的 Coordinator 对话，用 `./.herdr-bots/bin/bots coord`。两者默认都用 `architecture` 路由，Pi 分开保存会话。
+用 `node .agents/skills/herdr-bots/scripts/bots.mjs console` 开始对话。经你授权，Console 可以把任务交给其他 Bot，排队后就能接收你的下一条消息。如果想直接和负责推进项目的 Coordinator 对话，用 `node .agents/skills/herdr-bots/scripts/bots.mjs coord`。两者默认都用 `architecture` 路由，Pi 分开保存会话。
 
-上面的两个 `--with-*` 选项可以单独用。只运行 `bots setup` 会初始化工作区，保留已有 Bot、配置和会话。下文用 `bots` 简写项目里的 `./.herdr-bots/bin/bots`。
+上面的两个 `--with-*` 选项可以单独用。只运行 `setup` 会初始化工作区，保留已有 Bot、配置和会话。下文用 `bots` 代表 `node .agents/skills/herdr-bots/scripts/bots.mjs`（在 Agent 子会话或可选全局安装中则是 `bots` 命令）。
 
 ## 工作方式
 
 ### 全局入口、个人工作区与项目工作区
 
-官方安装器仍是离线、零第三方依赖的。项目里运行 `bash .agents/skills/herdr-bots/scripts/install.sh` 会维护 `./.herdr-bots/bin/bots`；Windows 可直接运行 `node .agents\skills\herdr-bots\scripts\install.mjs`。用户级 Skill 目录或 `--global` / `-g` 会把 CLI 复制到用户专用目录，并在 `${HERDR_BOTS_BIN_DIR:-$HOME/.local/bin}` 生成 `bots`（Windows 同目录还有 `bots.cmd`，两者指向同一 CLI）。复制后的全局入口在临时来源 Skill 删除后仍可工作；用新版本 Skill 重跑安装器即可更新。项目入口在其启动器目录记录 `.herdr-bots-install.json` 清单，全局入口和复制资产记录在专用目录的 `manifest.json`。`bots uninstall -g`（或 `--global`）及 `install.sh --uninstall --global` 只移除清单确认且未改动的入口和专用资产，并仅对全局旧版指向 `herdr-bots/.../scripts/bots.mjs` 的官方符号链接按兼容例外移除（不触碰目标 Skill），保护外来同名文件、修改过的文件、工作区、记忆、Skill 本体和 `PATH`；遇到冲突时先按提示备份或移动，不要覆盖。启动器固定安装时的 Node 可执行路径，切换或移除该 Node 版本后重跑安装器即可刷新。Windows 同目录的 `bots` 是供 Git Bash/POSIX shell 使用的启动脚本，`bots.cmd` 供 cmd/PowerShell 使用，内部辅助脚本 `herdr-bots-launcher.ps1` 与二者一起指向同一 CLI。`bots.cmd` 与代码页无关，保留控制台代码页/环境/cwd 并透传参数与真实退出码，`bots uninstall -g` 自我删除后仍正常退出；Windows 安装器分别输出交互 cmd、批处理 `.cmd`（仅在 `.cmd` 中使用 `%%` 表示字面百分号）和 PowerShell 的 Update/Uninstall 提示，含非 ASCII 路径的 `.cmd` 文件需按 cmd 当前代码页保存。平台不支持时只使用官方入口，不要手写启动器。
+本仓采用**项目零安装**：完整 Skill 目录本身即离线、零第三方依赖的打包 CLI，不需要项目安装脚本、项目 bin（例如 `.herdr-bots/bin/bots`）、项目 `npm install -D` 或 `npx` 下载路径。`setup` 只初始化 `.herdr-bots/` 工作区，不写宿主 `package.json`、锁文件、`node_modules`、持久 `PATH`、项目 bin 或全局目录；旧项目已有的 `.herdr-bots/bin/bots` 入口、配置和用户文件会保留，迁移时人工检查、备份并移除旧入口即可。
 
+`-g/--global` 是 bots 的**个人工作区**开关（选择 `~/.herdr-bots/`），与 npm 的 `-g` 安装范围完全独立。个人工作区位于 `~/.herdr-bots/`，用 `-g` / `--global` 显式选择，适用于 `setup`、`ls`、`peers`、`adapters`、`doctor`、`init`、`repo`、`memory`、`doc`、`resolve`、`run`、`console`、`coord` 和 `team` 子命令。它与 `--home` 互斥并优先于 `$HERDR_BOTS_HOME`。`bots run <bot> -g` 和 `bots resolve <bot> -g` 默认使用调用时目录，`--cwd` 可覆盖。家目录下已有 `~/.herdr-bots/` 不会让普通项目自动继承；个人工作区也不授予整个家目录的共享 Bot 写权限，共享 Bot 编辑需在 `~/.herdr-bots/` 内执行。
+
+如果确实需要项目外的 `bots` 命令，可把本地 Skill 目录作为私有 npm 包离线安装：`npm install -g --install-links <本地 Skill 目录>`，用 `npm uninstall -g herdr-bots` 卸载。Skill 自带最小 `package.json`（`name=herdr-bots`、`private=true`、`bin.bots=./scripts/bots.mjs`，无依赖/无安装钩子，禁止发布）。`--install-links` 会把包复制进 npm prefix，源 Skill 删除或移动后仍可用且卸载干净；直接目录安装可能链接源目录，移源后会失效且卸载可能留下悬空 bin 链接；离线 `npm pack` 后安装 `.tgz` 是等效的复制方式。安装前先检查 `npm prefix -g` 下已有的 `bin/bots*` 启动器和 `node_modules/herdr-bots`：手写启动器会被 npm 以 `EEXIST` 拒绝并保留，外来 package 目录可能被 npm 替换/删除（已实测 npm 11），务必先备份或移动冲突文件，绝不使用 `--force`。旧开发版全局遗留（旧自建启动器/数据目录）不会被自动清理，请手工检查、备份并移除，避免 PATH 中出现两个 `bots`。npm 全局安装只提供命令，不选择工作区；工作区仍由 `--home`、`-g/--global`（个人工作区）、`$HERDR_BOTS_HOME` 或祖先发现决定。平台不支持时只使用受支持的入口，不要手写启动器。
+
+启动子 Bot 时，内部 runtime shim 仍会生成 `<caller>/.herdr-bots/runtime/bin/bots` 并把目录前置到子进程 `PATH`；Windows 同时生成 `bots`（Git Bash/POSIX）、代码页无关的 `bots.cmd`（cmd/PowerShell）与内部 ASCII 辅助脚本 `herdr-bots-launcher.ps1`，保留控制台代码页/环境/cwd、特殊参数与真实退出码。`--resolve` 干跑保持严格只读。
 个人工作区位于 `~/.herdr-bots/`，用 `-g` / `--global` 显式选择，适用于 `setup`、`ls`、`peers`、`adapters`、`doctor`、`init`、`repo`、`memory`、`doc`、`resolve`、`run`、`console`、`coord` 和 `team` 子命令。它与 `--home` 互斥并优先于 `$HERDR_BOTS_HOME`。`bots run <bot> -g` 和 `bots resolve <bot> -g` 默认使用调用时目录，`--cwd` 可覆盖。家目录下已有 `~/.herdr-bots/` 不会让普通项目自动继承；个人工作区也不授予整个家目录的共享 Bot 写权限，共享 Bot 编辑需在 `~/.herdr-bots/` 内执行。
 
 ### 创建一个审查 Bot
@@ -77,8 +83,8 @@ bash .agents/skills/herdr-bots/scripts/install.sh
 先给自己建一个叫 `reviewer` 的 Bot。第二条命令把审查要求追加到 `.herdr-bots/bots.local/reviewer/AGENTS.md`，你也可以直接编辑这个文件。
 
 ```bash
-./.herdr-bots/bin/bots init reviewer --local --mode ro --spawn forbidden
-./.herdr-bots/bin/bots doc write reviewer --append --content '对照本次改动和测试，找出哪些行为变了却没有相应的测试。列出文件、行号和复现条件。只读文件和查询 Git，保留工作区原样。'
+node .agents/skills/herdr-bots/scripts/bots.mjs init reviewer --local --mode ro --spawn forbidden
+node .agents/skills/herdr-bots/scripts/bots.mjs doc write reviewer --append --content '对照本次改动和测试，找出哪些行为变了却没有相应的测试。列出文件、行号和复现条件。只读文件和查询 Git，保留工作区原样。'
 ```
 
 `--mode ro` 的效果取决于适配器。比如 Pi 会禁用编辑和写入工具，但仍能运行 shell 命令。需要严格限制文件写入时，请另用系统沙箱。
@@ -88,15 +94,15 @@ bash .agents/skills/herdr-bots/scripts/install.sh
 先预览实际加载的指令和技能，再启动审查。
 
 ```bash
-./.herdr-bots/bin/bots resolve reviewer --cwd .
-./.herdr-bots/bin/bots run reviewer --cwd .
+node .agents/skills/herdr-bots/scripts/bots.mjs resolve reviewer --cwd .
+node .agents/skills/herdr-bots/scripts/bots.mjs run reviewer --cwd .
 ```
 
 ### 启动时会加载什么
 
 `reviewer` 在目标项目里工作，遵循该项目的 `AGENTS.md`。它还会读取自己的审查规则、技能和本机补充指令。用 `bots repo` 保存过的项目记忆也可以跨会话复用。各来源的指令和技能可以[分别选择](skills/herdr-bots/references/authoring-bots.md#local-context-and-skill-filters)。
 
-工作区按显式 `--home` 或 `-g/--global`、环境变量 `HERDR_BOTS_HOME`、从当前目录向上找到的第一个 `.herdr-bots/` 的顺序确定；向上查找会跳过 `~/.herdr-bots/` 个人工作区。项目安装只维护 `.herdr-bots/` 下的文件，保留仓库根目录的 `.gitignore`。
+工作区按显式 `--home` 或 `-g/--global`、环境变量 `HERDR_BOTS_HOME`、从当前目录向上找到的第一个 `.herdr-bots/` 的顺序确定；向上查找会跳过 `~/.herdr-bots/` 个人工作区。直接运行打包 Skill 只维护 `.herdr-bots/` 下的文件，保留仓库根目录的 `.gitignore`。
 
 跨仓调用在调用方配置的 `peers(.local).jsonc` 里写别名，也可以用 `<路径>:<bot>`，会话留在调用方的 `runtime/sessions/`。
 
