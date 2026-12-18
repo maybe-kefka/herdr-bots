@@ -1,0 +1,72 @@
+#!/bin/sh
+# Local entrypoint for the pinned Impeccable engine stored inside this Bot.
+# All mutable engine state stays under the Bot's gitignored scripts/bin/ tree.
+set -eu
+
+case $0 in
+  */*) script_dir=${0%/*} ;;
+  *) script_dir=. ;;
+esac
+script_dir=$(CDPATH= cd -- "$script_dir" && pwd)
+bot_dir=$(CDPATH= cd -- "$script_dir/.." && pwd)
+
+launcher="$bot_dir/skills/impeccable/scripts/impeccable"
+engine_dir="$bot_dir/skills/impeccable/scripts/bin"
+engine="$engine_dir/linux-x64/impeccable"
+version_file="$bot_dir/skills/impeccable/scripts/VERSION"
+
+sys_os=$(uname -s 2>/dev/null || echo unknown)
+sys_arch=$(uname -m 2>/dev/null || echo unknown)
+if [ "$sys_os" != Linux ] || { [ "$sys_arch" != x86_64 ] && [ "$sys_arch" != amd64 ]; }; then
+  echo "impeccable-local: this Bot ships a linux-x64 engine only (host is $sys_os-$sys_arch)" >&2
+  exit 127
+fi
+
+if [ ! -f "$version_file" ]; then
+  echo "impeccable-local: missing version file: $version_file" >&2
+  exit 127
+fi
+read -r expected_version _ < "$version_file" || :
+if [ -z "${expected_version:-}" ]; then
+  echo "impeccable-local: empty version file: $version_file" >&2
+  exit 127
+fi
+
+if [ ! -f "$launcher" ] || [ ! -x "$launcher" ]; then
+  echo "impeccable-local: missing upstream launcher: $launcher" >&2
+  exit 127
+fi
+if [ ! -f "$engine" ] || [ -L "$engine" ] || [ ! -x "$engine" ]; then
+  echo "impeccable-local: missing local linux-x64 engine: $engine" >&2
+  exit 127
+fi
+
+private_home="$engine_dir/home"
+private_tmp="$engine_dir/tmp"
+private_cache="$engine_dir/cache"
+mkdir -p "$private_home" "$private_tmp" "$private_cache"
+chmod 700 "$private_home" "$private_tmp" "$private_cache" 2>/dev/null || :
+
+export IMPECCABLE_HOME="$private_home"
+export TMPDIR="$private_tmp"
+export XDG_CACHE_HOME="$private_cache"
+unset IMPECCABLE_BIN IMPECCABLE_DOWNLOAD_BASE IMPECCABLE_LAUNCHER_PROBE \
+  IMPECCABLE_SKILL_DIR IMPECCABLE_SELF IMPECCABLE_BIN_LAUNCHER_GUARD
+
+probe_out=$(IMPECCABLE_LAUNCHER_PROBE=1 "$engine" engine-probe 2>/dev/null) || {
+  echo "impeccable-local: local engine failed engine-probe: $engine" >&2
+  exit 127
+}
+case "$probe_out" in
+  "impeccable-engine $expected_version") ;;
+  "impeccable-engine "*)
+    echo "impeccable-local: local engine reports ${probe_out#impeccable-engine } but this Bot pins $expected_version" >&2
+    exit 127
+    ;;
+  *)
+    echo "impeccable-local: unexpected engine-probe output from $engine" >&2
+    exit 127
+    ;;
+esac
+
+exec "$launcher" "$@"
