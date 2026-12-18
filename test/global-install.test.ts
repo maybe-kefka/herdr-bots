@@ -8,7 +8,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { PACKAGE_ROOT } from "../dist/core/paths.js";
-import { installGlobal, uninstallGlobal } from "../dist/core/global-install.js";
+import { installGlobal, installProject, uninstallGlobal, uninstallProject } from "../dist/core/global-install.js";
 
 const sourceSkill = join(PACKAGE_ROOT, "skills", "herdr-bots");
 
@@ -18,7 +18,12 @@ function sandbox(t: TestContext) {
   const user = join(root, "user home");
   const bin = join(user, ".local", "bin");
   mkdirSync(user, { recursive: true });
-  const env: NodeJS.ProcessEnv = { ...process.env, HOME: user, USERPROFILE: user };
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    HOME: user,
+    USERPROFILE: user,
+    PATH: [dirname(process.execPath), "/usr/bin", "/bin"].join(":"),
+  };
   delete env.HERDR_BOTS_HOME;
   delete env.HERDR_BOTS_BIN_DIR;
   for (const key of Object.keys(env)) if (key.startsWith("BOTS_")) delete env[key];
@@ -88,6 +93,8 @@ test("project and global Node installers preserve logical path scope and compati
   const custom = join(root, "custom bin with spaces");
   const globalRes = node(skill, ["--global", "--bin-dir", custom]);
   assert.equal(globalRes.status, 0, globalRes.stderr);
+  assert.match(globalRes.stdout, /--bin-dir/);
+  assert.ok(globalRes.stdout.includes(custom));
   assert.equal(existsSync(join(custom, "bots")), true);
   const envBin = join(root, "env bin");
   const envRes = node(skill, ["--global"], { env: { ...env, HERDR_BOTS_BIN_DIR: envBin } });
@@ -388,4 +395,142 @@ test("uninstall rejects a manifest that escapes the install root", t => {
   assert.equal(readFileSync(outside, "utf8"), "keep");
   assert.equal(existsSync(join(bin, "bots")), true);
   assert.equal(existsSync(join(dataRoot, "scripts", "bots.mjs")), true);
+});
+
+test("installer follows symlinked launcher and copied-asset directories without replacing them", t => {
+  const { root, user, env, copySkill, node, runBin } = sandbox(t);
+  const skill = copySkill();
+  const realBin = join(root, "dotfiles bin");
+  mkdirSync(realBin);
+  mkdirSync(join(user, ".local"), { recursive: true });
+  symlinkSync(realBin, join(user, ".local", "bin"), "dir");
+  const result = node(skill, ["--global"]);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(lstatSync(join(user, ".local", "bin")).isSymbolicLink(), true);
+  assert.equal(existsSync(join(realBin, "bots")), true);
+  assert.equal(runBin(join(realBin, "bots"), ["--version"]).status, 0);
+
+  const user2 = join(root, "symlinked assets user");
+  mkdirSync(user2, { recursive: true });
+  const env2 = { ...env, HOME: user2, USERPROFILE: user2 };
+  const realAssets = join(root, "external assets root");
+  mkdirSync(realAssets);
+  const shareParent = join(user2, ".local", "share", "herdr-bots");
+  mkdirSync(shareParent, { recursive: true });
+  const installLink = join(shareParent, "global");
+  symlinkSync(realAssets, installLink, "dir");
+  const installed = node(skill, ["--global"], { env: env2 });
+  assert.equal(installed.status, 0, installed.stderr);
+  const manifest = join(realAssets, "manifest.json");
+  assert.equal(existsSync(manifest), true);
+  const launcher = join(user2, ".local", "bin", "bots");
+  assert.equal(runBin(launcher, ["--version"], { env: env2 }).status, 0);
+  const uninstalled = runBin(launcher, ["uninstall", "-g"], { env: env2 });
+  assert.equal(uninstalled.status, 0, uninstalled.stderr);
+  assert.equal(lstatSync(installLink).isSymbolicLink(), true);
+  assert.equal(existsSync(manifest), false);
+  assert.equal(existsSync(join(realAssets, "scripts", "bots.mjs")), false);
+  assert.equal(lstatSync(join(user, ".local", "bin")).isSymbolicLink(), true);
+  assert.equal(existsSync(join(realBin, "bots")), true);
+  assert.equal(existsSync(join(user, ".local", "share", "herdr-bots", "global", "manifest.json")), true);
+});
+
+test("project installs keep a manifest-based ownership record across Node and Skill moves", t => {
+  const { root, env, copySkill, node } = sandbox(t);
+  const skillA = copySkill();
+  const skillB = copySkill();
+  const project = join(root, "manifest project");
+  mkdirSync(project);
+  const nodeA = join(root, "node a", "node");
+  const nodeB = join(root, "node b", "node");
+  mkdirSync(dirname(nodeA), { recursive: true });
+  mkdirSync(dirname(nodeB), { recursive: true });
+  symlinkSync(process.execPath, nodeA);
+  symlinkSync(process.execPath, nodeB);
+
+  const first = installProject({
+    skillDir: skillA, projectHome: project, env, platform: "win32", nodePath: nodeA,
+  });
+  const bin = join(project, ".herdr-bots", "bin");
+  const manifestFile = join(bin, ".herdr-bots-install.json");
+  assert.deepEqual(first.launchers.map(p => p.slice(bin.length + 1)).sort(), ["bots", "bots.cmd"]);
+  assert.equal(existsSync(manifestFile), true);
+  const firstBots = readFileSync(join(bin, "bots"), "utf8");
+  const firstCmd = readFileSync(join(bin, "bots.cmd"), "utf8");
+  assert.ok(firstBots.includes(nodeA) && firstBots.includes(join(skillA, "scripts", "bots.mjs")));
+  assert.ok(firstCmd.includes(nodeA) && firstCmd.includes(join(skillA, "scripts", "bots.mjs")));
+
+  // Changing both the Node path and the Skill path still updates manifest-owned launchers.
+  const updated = installProject({
+    skillDir: skillB, projectHome: project, env, platform: "win32", nodePath: nodeB,
+  });
+  assert.equal(updated.updated, true);
+  const secondBots = readFileSync(join(bin, "bots"), "utf8");
+  const secondCmd = readFileSync(join(bin, "bots.cmd"), "utf8");
+  assert.ok(secondBots.includes(nodeB) && secondBots.includes(join(skillB, "scripts", "bots.mjs")));
+  assert.ok(secondCmd.includes(nodeB) && secondCmd.includes(join(skillB, "scripts", "bots.mjs")));
+
+  // Modified managed launchers are protected with zero deletion.
+  writeFileSync(join(bin, "bots.cmd"), "foreign change");
+  const blocked = uninstallProject({
+    skillDir: skillB, projectHome: project, env, platform: "win32", nodePath: nodeB,
+  });
+  assert.equal(blocked.status, "blocked");
+  assert.equal(readFileSync(join(bin, "bots.cmd"), "utf8"), "foreign change");
+  assert.equal(existsSync(join(bin, "bots")), true);
+  assert.equal(existsSync(manifestFile), true);
+
+  writeFileSync(join(bin, "bots.cmd"), secondCmd);
+  writeFileSync(join(bin, "keep.txt"), "keep");
+  const removed = uninstallProject({
+    skillDir: skillB, projectHome: project, env, platform: "win32", nodePath: nodeB,
+  });
+  assert.equal(removed.status, "removed");
+  assert.equal(existsSync(join(bin, "bots")), false);
+  assert.equal(existsSync(join(bin, "bots.cmd")), false);
+  assert.equal(existsSync(manifestFile), false);
+  assert.equal(readFileSync(join(bin, "keep.txt"), "utf8"), "keep");
+
+  // Unix project reruns are silent refreshes, while links to another Skill copy are protected.
+  const unixProject = join(root, "unix project");
+  mkdirSync(unixProject);
+  const firstUnix = node(skillA, ["--home", unixProject]);
+  assert.equal(firstUnix.status, 0, firstUnix.stderr);
+  assert.doesNotMatch(firstUnix.stdout, /Migrated/);
+  const secondUnix = node(skillA, ["--home", unixProject]);
+  assert.equal(secondUnix.status, 0, secondUnix.stderr);
+  assert.doesNotMatch(secondUnix.stdout, /Migrated/);
+  const unixManifest = join(unixProject, ".herdr-bots", "bin", ".herdr-bots-install.json");
+  assert.equal(existsSync(unixManifest), true);
+
+  const foreignProject = join(root, "foreign project");
+  mkdirSync(join(foreignProject, ".herdr-bots", "bin"), { recursive: true });
+  const foreignLink = join(foreignProject, ".herdr-bots", "bin", "bots");
+  symlinkSync(join(skillB, "scripts", "bots.mjs"), foreignLink);
+  const rejected = node(skillA, ["--home", foreignProject]);
+  assert.equal(rejected.status, 1);
+  assert.match(rejected.stderr, /Conflict/);
+  assert.equal(readlinkSync(foreignLink), join(skillB, "scripts", "bots.mjs"));
+  const uninstallRefused = node(skillA, ["--uninstall", "--home", foreignProject]);
+  assert.equal(uninstallRefused.status, 1);
+  assert.match(uninstallRefused.stderr, /Protected|protected/);
+  assert.equal(readlinkSync(foreignLink), join(skillB, "scripts", "bots.mjs"));
+});
+
+test("uninstall with a manifest for another bin dir still cleans known legacy official links", t => {
+  const { root, env, copySkill, node, manifestFile } = sandbox(t);
+  const skill = copySkill();
+  assert.equal(node(skill, ["--global"]).status, 0);
+  const otherBin = join(root, "legacy other bin");
+  mkdirSync(otherBin);
+  const target = join(skill, "scripts", "bots.mjs");
+  symlinkSync(target, join(otherBin, "bots"));
+  const cleaned = node(skill, ["--uninstall", "--global", "--bin-dir", otherBin]);
+  assert.equal(cleaned.status, 0, cleaned.stderr);
+  assert.equal(existsSync(join(otherBin, "bots")), false);
+  assert.equal(existsSync(target), true);
+  assert.equal(existsSync(manifestFile), true);
+  assert.equal(existsSync(join(skill, "scripts", "bots.mjs")), true);
+  const defaultBin = join(env.HOME!, ".local", "bin", "bots");
+  assert.equal(existsSync(defaultBin), true);
 });

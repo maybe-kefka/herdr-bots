@@ -3595,9 +3595,9 @@ function isInsidePath(targetPath, baseDir) {
   return rel === "" || !rel.startsWith("..") && !isAbsolute(rel);
 }
 function findAncestorBotsHome(startDir) {
-  let current = resolve(startDir);
-  const personalMeta = personalWorkspaceMetaDir();
   const start = resolve(startDir);
+  let current = start;
+  const personalMeta = personalWorkspaceMetaDir();
   while (true) {
     if (isBotsHomeCandidate(current)) {
       if (!isPersonalWorkspace(current) || isInsidePath(start, personalMeta)) {
@@ -5960,7 +5960,11 @@ function setupHome({
   }
   function scaffold(name) {
     if (existsSync10(join9(paths.botsDir, name))) return false;
-    initBot(name, { homeOpts: targetHome, callerCwd: paths.metaDir, template: name });
+    initBot(name, {
+      homeOpts: targetHome,
+      callerCwd: isPersonalWorkspace(targetHome) ? paths.metaDir : targetHome,
+      template: name
+    });
     return true;
   }
   const createdConsole = withConsole && scaffold("console");
@@ -6862,7 +6866,7 @@ function registerSetupCommand(program2) {
 }
 
 // src/core/global-install.ts
-import { createHash as createHash2 } from "node:crypto";
+import { createHash as createHash2, randomUUID as randomUUID5 } from "node:crypto";
 import {
   chmodSync,
   existsSync as existsSync11,
@@ -6880,7 +6884,6 @@ import {
   unlinkSync as unlinkSync2,
   writeFileSync as writeFileSync6
 } from "node:fs";
-import { randomUUID as randomUUID5 } from "node:crypto";
 import { homedir as homedir3 } from "node:os";
 import { basename as basename5, dirname as dirname7, join as join10, relative as relative4, resolve as resolve7, sep as sep2 } from "node:path";
 var GLOBAL_PRODUCT = "herdr-bots";
@@ -6966,7 +6969,7 @@ function validateManifest(raw, file) {
     for (const entry of entries) {
       if (!entry || typeof entry !== "object" || Array.isArray(entry)) fail("invalid entry");
       const item = entry;
-      if (typeof item.name !== "string" || !item.name || item.name.includes("/") || item.name.includes("\\") || typeof item.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(item.sha256)) fail("invalid entry");
+      if (typeof item.name !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(item.name) || typeof item.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(item.sha256)) fail("invalid entry");
     }
   }
   return data;
@@ -7068,13 +7071,19 @@ function uninstallGlobal(options = {}) {
   const binKey = layout.binDir;
   const binRecord = manifest.bins[binKey];
   if (!binRecord) {
-    result.notes.push(`No owned herdr-bots launchers recorded for ${layout.binDir}.`);
+    let legacyRemoved = false;
     for (const name of ["bots", "bots.cmd"]) {
       const dest = join10(layout.binDir, name);
-      if (lstatSync2(dest, { throwIfNoEntry: false })) {
+      if (isKnownOldOfficialLink(dest)) {
+        unlinkSync2(dest);
+        result.removed.push(dest);
+        legacyRemoved = true;
+      } else if (lstatSync2(dest, { throwIfNoEntry: false })) {
         result.notes.push(`Left unrecognized ${dest} untouched because it is not recorded as owned.`);
       }
     }
+    if (legacyRemoved) result.status = "removed";
+    else result.notes.push(`No owned herdr-bots launchers recorded for ${layout.binDir}.`);
     return result;
   }
   const verifiedEntries = [];
@@ -7128,6 +7137,10 @@ function uninstallGlobal(options = {}) {
   result.removed.push(layout.manifestFile);
   pruneEmptyDirectories(layout.installRoot);
   result.installRootRemoved = !existsSync11(layout.installRoot);
+  if (!result.installRootRemoved) {
+    const rootLink = lstatSync2(layout.installRoot, { throwIfNoEntry: false });
+    result.notes.push(rootLink?.isSymbolicLink() ? `Kept directory link ${layout.installRoot} in place.` : `Kept unmanaged files in ${layout.installRoot}.`);
+  }
   result.status = "removed";
   return result;
 }
@@ -7160,7 +7173,7 @@ function registerUninstallCommand(program2) {
     for (const path2 of result.missing) console.log(`  already missing ${path2}`);
     if (result.installRootRemoved) console.log(`Removed copied CLI assets: ${result.installRoot}`);
     else if (result.removed.includes(result.manifestFile)) {
-      console.log(`Kept unmanaged files in ${result.installRoot}.`);
+      console.log(`Removed copied CLI assets under ${result.installRoot}.`);
     }
     for (const note of result.notes) console.log(note);
   });
@@ -7191,7 +7204,7 @@ var BOTS_SKILL_MANUAL = `# bots manual (herdr-bots)
 
 ## Running the CLI
 
-From the project root, use \`./.herdr-bots/bin/bots\` after running \`bash .agents/skills/herdr-bots/scripts/install.sh\` (or \`node .agents/skills/herdr-bots/scripts/install.mjs\`), or skip installation with \`node .agents/skills/herdr-bots/scripts/bots.mjs\`. User skill locations and explicit \`-g/--global\` installs copy the bundled CLI into a dedicated user directory and create \`\${HERDR_BOTS_BIN_DIR:-$HOME/.local/bin}/bots\` (plus \`bots.cmd\` on Windows) by default; use \`--bin-dir <dir>\` or \`HERDR_BOTS_BIN_DIR\` to override the launcher directory. The installed global entry keeps working after the source Skill is removed or moved. Rerun the installer from an updated Skill to update the copied CLI; remove it with \`bots uninstall -g\` / \`bots uninstall --global\` or \`install.sh --uninstall --global\` (Node: \`node scripts/install.mjs --uninstall --global\`). Uninstall removes only manifest-verified unmodified launchers and dedicated CLI assets and protects foreign files, modified targets, workspaces, memory, the Skill source and PATH. Resolve conflicts by backing up or moving the reported file before retrying. On platforms without a supported official entry, use the Node installer and do not hand-write launchers.
+From the project root, use \`./.herdr-bots/bin/bots\` after running \`bash .agents/skills/herdr-bots/scripts/install.sh\` (or \`node .agents/skills/herdr-bots/scripts/install.mjs\`), or skip installation with \`node .agents/skills/herdr-bots/scripts/bots.mjs\`. User skill locations and explicit \`-g/--global\` installs copy the bundled CLI into a dedicated user directory and create \`\${HERDR_BOTS_BIN_DIR:-$HOME/.local/bin}/bots\` (plus \`bots.cmd\` on Windows) by default; use \`--bin-dir <dir>\` or \`HERDR_BOTS_BIN_DIR\` to override the launcher directory. The installed global entry keeps working after the source Skill is removed or moved. Rerun the installer from an updated Skill to update the copied CLI; remove it with \`bots uninstall -g\` / \`bots uninstall --global\` or \`install.sh --uninstall --global\` (Node: \`node scripts/install.mjs --uninstall --global\`). Project launchers store a \`.herdr-bots-install.json\` manifest in their launcher directory and global installs store \`manifest.json\` in the dedicated asset directory. Uninstall removes only manifest-verified unmodified launchers and dedicated CLI assets, plus the legacy compatibility exception for global official symlinks pointing at \`herdr-bots/.../scripts/bots.mjs\` (without touching the Skill target); it protects foreign files, modified targets, workspaces, memory, the Skill source and PATH. Resolve conflicts by backing up or moving the reported file before retrying. Launchers pin the Node executable used at install time; rerun the installer after switching or removing that Node version. Windows creates \`bots\` (POSIX shell shim for Git Bash) and \`bots.cmd\` (cmd/PowerShell) in the same directory targeting the same CLI. On platforms without a supported official entry, use the Node installer and do not hand-write launchers.
 
 Inside agents, use \`bots\` directly. \`console\`, \`coord\` and \`run\` prepend the caller\u2019s \`.herdr-bots/runtime/bin/\` to the child\u2019s \`PATH\` and set \`HERDR_BOTS_HOME\`. The shim uses the same Node and CLI across repositories, worktrees and \`hc run --bg\`. Previews leave it untouched.
 
@@ -7225,7 +7238,7 @@ Every repository initialized with \`bots setup\` is completely self-contained (z
 \u2514\u2500\u2500 runtime/                # CLI shim, sessions & composed prompt cache (ignored)
 \`\`\`
 
-The personal workspace uses the same layout at \`~/.herdr-bots/\`. A global installation keeps its copied CLI outside workspaces (Linux \`~/.local/share/herdr-bots/global\`, macOS \`~/Library/Application Support/herdr-bots/global\`, Windows \`~/AppData/Local/herdr-bots/global\`) with a \`manifest.json\` recording the source Skill path and managed file hashes.
+The personal workspace uses the same layout at \`~/.herdr-bots/\`. A global installation keeps its copied CLI outside workspaces (Linux \`~/.local/share/herdr-bots/global\`, macOS \`~/Library/Application Support/herdr-bots/global\`, Windows \`~/AppData/Local/herdr-bots/global\`) with a \`manifest.json\` recording the source Skill path and managed file hashes. Project launcher directories keep \`.herdr-bots-install.json\` with the same ownership data for project-scope uninstall/update.
 
 ## Optional repository scripts during setup
 

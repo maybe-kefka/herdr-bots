@@ -34,7 +34,7 @@ export function registerUninstallCommand(program: Command): void {
       for (const path of result.missing) console.log(`  already missing ${path}`);
       if (result.installRootRemoved) console.log(`Removed copied CLI assets: ${result.installRoot}`);
       else if (result.removed.includes(result.manifestFile)) {
-        console.log(`Kept unmanaged files in ${result.installRoot}.`);
+        console.log(`Removed copied CLI assets under ${result.installRoot}.`);
       }
       for (const note of result.notes) console.log(note);
     });

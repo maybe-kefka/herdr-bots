@@ -77,9 +77,9 @@ function isInsidePath(targetPath: string, baseDir: string): boolean {
 }
 
 export function findAncestorBotsHome(startDir: string): string | null {
-  let current = resolve(startDir);
-  const personalMeta = personalWorkspaceMetaDir();
   const start = resolve(startDir);
+  let current = start;
+  const personalMeta = personalWorkspaceMetaDir();
   while (true) {
     if (isBotsHomeCandidate(current)) {
       if (!isPersonalWorkspace(current) || isInsidePath(start, personalMeta)) {

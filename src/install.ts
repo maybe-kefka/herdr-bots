@@ -23,6 +23,11 @@ function fail(message: string): never {
   process.exit(1);
 }
 
+function quoteArg(value: string): string {
+  if (/^[a-zA-Z0-9_./:=+-]+$/.test(value)) return value;
+  return `'${value.replace(/'/g, "'\\''")}'`;
+}
+
 function helpText(name: string): string {
   return [
     `Usage: ${name} [--home <project> | -g|--global] [--bin-dir <dir>] [--uninstall]`,
@@ -116,7 +121,7 @@ function main(): void {
         for (const path of result.missing) console.log(`  already missing ${path}`);
         if (result.installRootRemoved) console.log(`Removed copied CLI assets: ${result.installRoot}`);
         else if (result.removed.includes(result.manifestFile)) {
-          console.log(`Kept unmanaged files in ${result.installRoot}.`);
+          console.log(`Removed copied CLI assets under ${result.installRoot}.`);
         }
         for (const note of result.notes) console.log(note);
         return;
@@ -149,8 +154,11 @@ function main(): void {
       for (const launcher of result.launchers) console.log(`  Launcher: ${launcher} -> ${result.cliPath}`);
       for (const link of result.migratedOldLinks) console.log(`  Migrated old official link: ${link}`);
       const script = platform === "win32" ? "install.mjs" : "install.sh";
-      console.log(`Update: rerun ${join(result.sourceSkillDir, "scripts", script)} --global (or node scripts/install.mjs --global).`);
-      console.log('Uninstall: run "bots uninstall --global" or rerun the installer with --uninstall --global.');
+      const defaultBin = resolve(result.home, ".local", "bin");
+      const binFlag = result.binDir === defaultBin ? "" : ` --bin-dir ${quoteArg(result.binDir)}`;
+      const installerPath = quoteArg(join(result.sourceSkillDir, "scripts", script));
+      console.log(`Update: rerun ${installerPath} --global${binFlag} (or node scripts/install.mjs --global${binFlag}).`);
+      console.log(`Uninstall: run "bots uninstall --global${binFlag}" or rerun the installer with --uninstall --global${binFlag}.`);
       console.log(`Add ${result.binDir} to PATH if it is not already listed.`);
       return;
     }

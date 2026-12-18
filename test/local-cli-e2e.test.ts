@@ -59,6 +59,8 @@ test("project install is idempotent and preserves user and repository files", (t
   assert.match(install(skill), /\.\/\.herdr-bots\/bin\/bots setup/);
   assert.match(install(skill), /--global/);
   checkLink(local, skill);
+  assert.doesNotMatch(install(skill), /Migrated/);
+  checkLink(local, skill);
   assert.equal(readFileSync(join(meta, ".gitignore"), "utf8"), "custom/\nbin/\n");
   assert.equal(readFileSync(join(home, ".gitignore"), "utf8"), "existing");
   assert.equal(existsSync(global), false);

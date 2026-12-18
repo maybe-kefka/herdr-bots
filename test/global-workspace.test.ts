@@ -2,7 +2,7 @@ import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
-  cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync,
+  cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -165,9 +165,6 @@ test("personal workspace is not an implicit ancestor and projects under home kee
   const personal = join(user, ".herdr-bots");
   assert.equal(bots(["setup", "-g", "--with-console", "--with-coordinator"]).status, 0);
   assert.equal(bots(["init", "helper", "-g"], { cwd: personal }).status, 0);
-  writeFileSync(join(personal, "config.local.jsonc"), JSON.stringify({
-    routes: { work: { cli: "pi", model: "personal-model" } },
-  }));
   assert.equal(bots(["init", "runner", "-g"], { cwd: personal }).status, 0);
   writeFileSync(join(personal, "config.local.jsonc"), JSON.stringify({
     routes: { work: { cli: "pi", model: "personal-model" } },
@@ -213,6 +210,24 @@ test("personal workspace is not an implicit ancestor and projects under home kee
   assert.equal(plan.route.model, "personal-model");
   assert.equal(plan.repoContext.dir, join(personal, "repos", encodeRepoPath(project)));
   assert.equal(plan.bot.dir, join(personal, "bots/helper"));
-  assert.ok(plan.cliCommand.context.skillPaths.includes(join(project, ".agents", "skills")) || true);
+  mkdirSync(join(project, ".agents", "skills", "project-skill"), { recursive: true });
+  writeFileSync(join(project, ".agents", "skills", "project-skill", "SKILL.md"), "# Project\n");
+  const withSkills = json(["resolve", "helper", "-g"], { cwd: project });
+  assert.ok(withSkills.cliCommand.context.skillPaths.includes(join(project, ".agents", "skills")));
   assert.equal(json(["ls", "--home", project], { env: { ...env, HERDR_BOTS_HOME: personal } }).length, 1);
+});
+
+test("project setup preserves .herdr-bots symlinks to an external shared directory", t => {
+  const { root, project, bots, json } = sandbox(t);
+  const shared = join(root, "shared workspace meta");
+  mkdirSync(shared, { recursive: true });
+  symlinkSync(shared, join(project, ".herdr-bots"), "dir");
+  const setup = bots(["setup", "--with-console", "--with-coordinator", "--json"], { cwd: project });
+  assert.equal(setup.status, 0, setup.stderr);
+  const result = JSON.parse(setup.stdout);
+  assert.equal(result.createdConsole, true);
+  assert.equal(result.createdCoordinator, true);
+  assert.equal(existsSync(join(shared, "bots/console/bot.jsonc")), true);
+  assert.equal(existsSync(join(shared, "bots/coordinator/bot.jsonc")), true);
+  assert.equal(json(["ls"], { cwd: project }).map((row: { name: string }) => row.name).join(","), "console,coordinator");
 });

@@ -5,7 +5,7 @@ import { dirname as dirname2, join as join2, resolve as resolve2 } from "node:pa
 import { fileURLToPath } from "node:url";
 
 // src/core/global-install.ts
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   chmodSync,
   existsSync,
@@ -23,14 +23,13 @@ import {
   unlinkSync,
   writeFileSync
 } from "node:fs";
-import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { spawnSync } from "node:child_process";
 var GLOBAL_PRODUCT = "herdr-bots";
 var GLOBAL_SCHEMA_VERSION = 1;
 function toPosixPath(value) {
-  return value.split(sep).join("/").replace(/\\/g, "/");
+  return value.split(sep).join("/");
 }
 function slash(value) {
   return value.replace(/\\/g, "/");
@@ -87,7 +86,7 @@ function shellQuote(value) {
 function cmdQuote(value) {
   return `"${value.replaceAll("%", "%%")}"`;
 }
-function buildLauncherContent(_platform, nodePath, cliPath) {
+function buildLauncherContent(nodePath, cliPath) {
   return `#!/bin/sh
 exec ${shellQuote(nodePath)} ${shellQuote(cliPath)} "$@"
 `;
@@ -98,11 +97,27 @@ ${cmdQuote(nodePath)} ${cmdQuote(cliPath)} %*\r
 `;
 }
 function launcherFiles(platform, nodePath, cliPath) {
-  const files = [{ name: "bots", content: buildLauncherContent(platform, nodePath, cliPath) }];
+  const files = [{ name: "bots", content: buildLauncherContent(nodePath, cliPath) }];
   if (platform === "win32") {
     files.push({ name: "bots.cmd", content: buildCmdLauncherContent(nodePath, cliPath) });
   }
   return files;
+}
+function pathStatus(targetPath) {
+  const link = lstatSync(targetPath, { throwIfNoEntry: false });
+  if (!link) return "missing";
+  const stat = statSync(targetPath, { throwIfNoEntry: false });
+  return stat?.isDirectory() ? "dir" : "blocked";
+}
+function symlinkHash(targetPath) {
+  return sha256(`symlink:${readlinkSync(targetPath)}`);
+}
+function ownedEntryHash(targetPath) {
+  const stat = lstatSync(targetPath, { throwIfNoEntry: false });
+  if (!stat) return null;
+  if (stat.isSymbolicLink()) return symlinkHash(targetPath);
+  if (stat.isFile()) return fileHash(targetPath);
+  return null;
 }
 function atomicWrite(filePath, content, mode = 420) {
   mkdirSync(dirname(filePath), { recursive: true });
@@ -182,7 +197,7 @@ function validateManifest(raw, file) {
     for (const entry of entries) {
       if (!entry || typeof entry !== "object" || Array.isArray(entry)) fail2("invalid entry");
       const item = entry;
-      if (typeof item.name !== "string" || !item.name || item.name.includes("/") || item.name.includes("\\") || typeof item.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(item.sha256)) fail2("invalid entry");
+      if (typeof item.name !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(item.name) || typeof item.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(item.sha256)) fail2("invalid entry");
     }
   }
   return data;
@@ -199,12 +214,12 @@ function readGlobalManifest(file) {
   return validateManifest(raw, file);
 }
 function preflightInstallRoot(installRoot, manifestFile, existing) {
-  const rootStat = lstatSync(installRoot, { throwIfNoEntry: false });
-  if (!rootStat) {
+  const rootStatus = pathStatus(installRoot);
+  if (rootStatus === "missing") {
     if (existing) throw new Error(`Existing install manifest has no install directory: ${installRoot}`);
     return;
   }
-  if (!rootStat.isDirectory()) {
+  if (rootStatus !== "dir") {
     throw new Error(`Conflict: ${installRoot} exists and is not a directory. Back up or remove it before installing.`);
   }
   if (!existing && readdirSync(installRoot).length > 0) {
@@ -219,11 +234,12 @@ function preflightInstallRoot(installRoot, manifestFile, existing) {
 function checkNoBlockingParent(filePath) {
   let current = dirname(filePath);
   while (current && current !== dirname(current)) {
-    const stat = lstatSync(current, { throwIfNoEntry: false });
-    if (stat && !stat.isDirectory()) {
+    const link = lstatSync(current, { throwIfNoEntry: false });
+    if (!link) break;
+    const stat = statSync(current, { throwIfNoEntry: false });
+    if (!stat?.isDirectory()) {
       throw new Error(`Conflict: ${current} is not a directory. Inspect and back up the path before installing.`);
     }
-    if (!stat) break;
     current = dirname(current);
   }
 }
@@ -263,7 +279,7 @@ function installGlobal(options) {
     }
     checkNoBlockingParent(dest);
   }
-  if (lstatSync(layout.binDir, { throwIfNoEntry: false }) && !lstatSync(layout.binDir).isDirectory()) {
+  if (pathStatus(layout.binDir) === "blocked") {
     throw new Error(`Conflict: launcher directory ${layout.binDir} is not a directory. Inspect or back it up first.`);
   }
   const desired = launcherFiles(platform, nodePath, layout.cliPath);
@@ -455,13 +471,19 @@ function uninstallGlobal(options = {}) {
   const binKey = layout.binDir;
   const binRecord = manifest.bins[binKey];
   if (!binRecord) {
-    result.notes.push(`No owned herdr-bots launchers recorded for ${layout.binDir}.`);
+    let legacyRemoved = false;
     for (const name of ["bots", "bots.cmd"]) {
       const dest = join(layout.binDir, name);
-      if (lstatSync(dest, { throwIfNoEntry: false })) {
+      if (isKnownOldOfficialLink(dest)) {
+        unlinkSync(dest);
+        result.removed.push(dest);
+        legacyRemoved = true;
+      } else if (lstatSync(dest, { throwIfNoEntry: false })) {
         result.notes.push(`Left unrecognized ${dest} untouched because it is not recorded as owned.`);
       }
     }
+    if (legacyRemoved) result.status = "removed";
+    else result.notes.push(`No owned herdr-bots launchers recorded for ${layout.binDir}.`);
     return result;
   }
   const verifiedEntries = [];
@@ -515,6 +537,10 @@ function uninstallGlobal(options = {}) {
   result.removed.push(layout.manifestFile);
   pruneEmptyDirectories(layout.installRoot);
   result.installRootRemoved = !existsSync(layout.installRoot);
+  if (!result.installRootRemoved) {
+    const rootLink = lstatSync(layout.installRoot, { throwIfNoEntry: false });
+    result.notes.push(rootLink?.isSymbolicLink() ? `Kept directory link ${layout.installRoot} in place.` : `Kept unmanaged files in ${layout.installRoot}.`);
+  }
   result.status = "removed";
   return result;
 }
@@ -539,6 +565,39 @@ function updateProjectIgnore(binDir) {
 `, "utf8");
   return true;
 }
+function projectManifestFile(binDir) {
+  return join(binDir, ".herdr-bots-install.json");
+}
+function validateProjectManifest(raw, file) {
+  const fail2 = (reason) => {
+    throw new Error(`Invalid project install manifest ${file}: ${reason}`);
+  };
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) fail2("expected an object");
+  const data = raw;
+  if (data.product !== GLOBAL_PRODUCT) fail2("unexpected product ownership");
+  if (data.schemaVersion !== GLOBAL_SCHEMA_VERSION) fail2("unsupported schema version");
+  if (data.scope !== "project") fail2("unexpected scope");
+  if (typeof data.sourceSkillDir !== "string" || typeof data.updatedAt !== "string" || typeof data.binDir !== "string") fail2("missing metadata");
+  if (!Array.isArray(data.entries)) fail2("invalid entries");
+  for (const entry of data.entries) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) fail2("invalid entry");
+    const item = entry;
+    if (typeof item.name !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(item.name) || typeof item.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(item.sha256)) fail2("invalid entry");
+  }
+  return data;
+}
+function readProjectManifest(file) {
+  const stat = lstatSync(file, { throwIfNoEntry: false });
+  if (!stat) return null;
+  if (!stat.isFile()) throw new Error(`Invalid project install manifest ${file}: expected a regular file`);
+  let raw;
+  try {
+    raw = JSON.parse(readFileSync(file, "utf8"));
+  } catch (err) {
+    throw new Error(`Invalid project install manifest ${file}: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  return validateProjectManifest(raw, file);
+}
 function installProject(options) {
   const env = options.env ?? process.env;
   const platform = options.platform ?? process.platform;
@@ -551,60 +610,83 @@ function installProject(options) {
   if (!statSync(bundlePath, { throwIfNoEntry: false })?.isFile()) {
     throw new Error(`Bundled CLI not found at ${bundlePath}`);
   }
-  if (platform !== "win32") chmodSync(bundlePath, 493);
-  if (lstatSync(binDir, { throwIfNoEntry: false }) && !lstatSync(binDir).isDirectory()) {
+  if (pathStatus(binDir) === "blocked") {
     throw new Error(`Conflict: launcher directory ${binDir} is not a directory.`);
   }
-  const migratedOldLinks = [];
-  const launchers = [];
-  const updated = existsSync(join(binDir, "bots"));
-  mkdirSync(binDir, { recursive: true });
-  if (platform === "win32") {
-    const desired = launcherFiles(platform, nodePath, bundlePath);
-    for (const item of desired) {
-      const dest = join(binDir, item.name);
-      const stat = lstatSync(dest, { throwIfNoEntry: false });
-      if (stat?.isSymbolicLink() && isKnownOldOfficialLink(dest)) {
-        migratedOldLinks.push(dest);
-      } else if (stat && (!stat.isFile() || readFileSync(dest, "utf8") !== item.content)) {
-        throw new Error(
-          `Conflict: ${dest} exists and differs from the herdr-bots launcher. Back up or move it before installing.`
-        );
-      }
-    }
-    for (const item of desired) {
-      const dest = join(binDir, item.name);
-      if (lstatSync(dest, { throwIfNoEntry: false })?.isSymbolicLink()) unlinkSync(dest);
-      atomicWrite(dest, item.content, 493);
-      launchers.push(dest);
-    }
-  } else {
-    const dest = join(binDir, "bots");
+  if (platform !== "win32") chmodSync(bundlePath, 493);
+  const manifestFile = projectManifestFile(binDir);
+  const existing = readProjectManifest(manifestFile);
+  const oldEntries = new Map((existing?.entries ?? []).map((entry) => [entry.name, entry.sha256]));
+  const desired = platform === "win32" ? launcherFiles(platform, nodePath, bundlePath) : [{ name: "bots", symlink: true }];
+  const replace = [];
+  const removeEntries = [];
+  for (const item of desired) {
+    const dest = join(binDir, item.name);
     const stat = lstatSync(dest, { throwIfNoEntry: false });
+    const oldHash = oldEntries.get(item.name);
     if (stat) {
       if (stat.isSymbolicLink()) {
-        if (!isKnownOldOfficialLink(dest)) {
-          const target = resolve(dirname(dest), readlinkSync(dest));
-          if (!samePath(target, bundlePath)) {
-            throw new Error(
-              `Conflict: ${dest} is a symlink to ${target}. Back up or remove it before installing.`
-            );
-          }
+        const rawTarget = resolve(dirname(dest), readlinkSync(dest));
+        const currentHash = symlinkHash(dest);
+        if (oldHash && currentHash === oldHash) {
+        } else if (samePath(rawTarget, bundlePath)) {
+        } else if (platform !== "win32" && oldHash && currentHash !== oldHash) {
+          throw new Error(
+            `Conflict: modified managed launcher ${dest}. Back up your changes or remove the installation manually.`
+          );
         } else {
-          migratedOldLinks.push(dest);
+          throw new Error(
+            `Conflict: ${dest} is a symlink to ${rawTarget} and is not owned by this herdr-bots project install. Back up or remove it, then rerun the installer.`
+          );
         }
-        unlinkSync(dest);
-      } else if (stat.isFile() && readFileSync(dest, "utf8") === buildLauncherContent(platform, nodePath, bundlePath)) {
-        rmSync(dest);
+      } else if (stat.isFile()) {
+        const currentHash = fileHash(dest);
+        if (oldHash && currentHash === oldHash) {
+        } else if (!oldHash && item.content !== void 0 && readFileSync(dest, "utf8") === item.content) {
+        } else {
+          throw new Error(
+            `Conflict: ${dest} exists and is not owned by this herdr-bots project install. Back up or move the file, then rerun the installer.`
+          );
+        }
       } else {
         throw new Error(
-          `Conflict: ${dest} exists and is not a herdr-bots launcher. Back up or move it before installing.`
+          `Conflict: ${dest} exists and is not a managed launcher. Back up or move it, then rerun the installer.`
         );
       }
     }
-    symlinkSync(bundlePath, dest);
-    launchers.push(dest);
+    const nextHash = item.symlink ? sha256(`symlink:${bundlePath}`) : sha256(item.content);
+    replace.push({ ...item, dest, sha256: nextHash });
   }
+  for (const [name, oldHash] of oldEntries) {
+    if (desired.some((item) => item.name === name)) continue;
+    const dest = join(binDir, name);
+    const stat = lstatSync(dest, { throwIfNoEntry: false });
+    if (!stat) continue;
+    if (ownedEntryHash(dest) === oldHash) removeEntries.push(dest);
+    else {
+      throw new Error(
+        `Conflict: modified managed launcher ${dest}. Back up your changes or remove the installation manually.`
+      );
+    }
+  }
+  mkdirSync(binDir, { recursive: true });
+  for (const dest of removeEntries) rmSync(dest, { force: true });
+  for (const item of replace) {
+    if (lstatSync(item.dest, { throwIfNoEntry: false })) rmSync(item.dest, { force: true });
+    if (item.symlink) symlinkSync(bundlePath, item.dest);
+    else atomicWrite(item.dest, item.content, 493);
+  }
+  const manifest = {
+    product: GLOBAL_PRODUCT,
+    schemaVersion: GLOBAL_SCHEMA_VERSION,
+    scope: "project",
+    sourceSkillDir: skillDir,
+    updatedAt: (/* @__PURE__ */ new Date()).toISOString(),
+    binDir,
+    entries: replace.map((item) => ({ name: item.name, sha256: item.sha256 }))
+  };
+  atomicWrite(manifestFile, `${JSON.stringify(manifest, null, 2)}
+`);
   updateProjectIgnore(binDir);
   const versionRun = spawnSync(nodePath, [bundlePath, "--version"], { env, encoding: "utf8" });
   if (versionRun.error || versionRun.status !== 0) {
@@ -618,9 +700,9 @@ function installProject(options) {
     projectHome,
     binDir,
     bundlePath,
-    launchers,
-    updated,
-    migratedOldLinks
+    launchers: replace.map((item) => item.dest),
+    updated: Boolean(existing),
+    migratedOldLinks: []
   };
 }
 function uninstallProject(options) {
@@ -639,10 +721,47 @@ function uninstallProject(options) {
     protected: [],
     notes: []
   };
+  const manifestFile = projectManifestFile(binDir);
+  let manifest = null;
+  try {
+    manifest = readProjectManifest(manifestFile);
+  } catch (err) {
+    result.status = "blocked";
+    result.protected.push(manifestFile);
+    result.notes.push(err instanceof Error ? err.message : String(err));
+    return result;
+  }
+  if (manifest) {
+    const verifiedEntries = [];
+    for (const entry of manifest.entries) {
+      const dest = join(binDir, entry.name);
+      const stat = lstatSync(dest, { throwIfNoEntry: false });
+      if (!stat) {
+        result.missing.push(dest);
+        continue;
+      }
+      if (ownedEntryHash(dest) !== entry.sha256) {
+        result.protected.push(dest);
+        result.notes.push(`Protected modified or foreign launcher: ${dest}`);
+      } else {
+        verifiedEntries.push(dest);
+      }
+    }
+    if (result.protected.length > 0) {
+      result.status = "blocked";
+      result.notes.push("Project uninstall refused without deleting anything.");
+      return result;
+    }
+    for (const dest of verifiedEntries) unlinkSync(dest);
+    result.removed.push(...verifiedEntries);
+    rmSync(manifestFile, { force: true });
+    result.removed.push(manifestFile);
+    result.status = "removed";
+    return result;
+  }
   const expected = launcherFiles(platform, nodePath, bundlePath);
-  const candidates = ["bots", "bots.cmd"];
   const verified = [];
-  for (const name of candidates) {
+  for (const name of ["bots", "bots.cmd"]) {
     const dest = join(binDir, name);
     const stat = lstatSync(dest, { throwIfNoEntry: false });
     if (!stat) continue;
@@ -651,11 +770,11 @@ function uninstallProject(options) {
       const target = resolve(dirname(dest), raw);
       if (samePath(target, bundlePath)) {
         verified.push(dest);
-      } else if (isKnownOldOfficialLink(dest)) {
-        verified.push(dest);
       } else {
         result.protected.push(dest);
-        result.notes.push(`Protected foreign symlink: ${dest}`);
+        result.notes.push(
+          `Protected foreign symlink: ${dest} -> ${target}. Back up or remove it manually if it is an older launcher.`
+        );
       }
     } else if (stat.isFile()) {
       const match = expected.find((item) => item.name === name && item.content === readFileSync(dest, "utf8"));
@@ -693,6 +812,10 @@ function programName() {
 function fail(message) {
   console.error(`${programName()}: ${message}`);
   process.exit(1);
+}
+function quoteArg(value) {
+  if (/^[a-zA-Z0-9_./:=+-]+$/.test(value)) return value;
+  return `'${value.replace(/'/g, "'\\''")}'`;
 }
 function helpText(name) {
   return [
@@ -781,7 +904,7 @@ function main() {
         for (const path of result3.missing) console.log(`  already missing ${path}`);
         if (result3.installRootRemoved) console.log(`Removed copied CLI assets: ${result3.installRoot}`);
         else if (result3.removed.includes(result3.manifestFile)) {
-          console.log(`Kept unmanaged files in ${result3.installRoot}.`);
+          console.log(`Removed copied CLI assets under ${result3.installRoot}.`);
         }
         for (const note of result3.notes) console.log(note);
         return;
@@ -825,8 +948,11 @@ function main() {
       for (const launcher of result2.launchers) console.log(`  Launcher: ${launcher} -> ${result2.cliPath}`);
       for (const link of result2.migratedOldLinks) console.log(`  Migrated old official link: ${link}`);
       const script = platform === "win32" ? "install.mjs" : "install.sh";
-      console.log(`Update: rerun ${join2(result2.sourceSkillDir, "scripts", script)} --global (or node scripts/install.mjs --global).`);
-      console.log('Uninstall: run "bots uninstall --global" or rerun the installer with --uninstall --global.');
+      const defaultBin = resolve2(result2.home, ".local", "bin");
+      const binFlag = result2.binDir === defaultBin ? "" : ` --bin-dir ${quoteArg(result2.binDir)}`;
+      const installerPath = quoteArg(join2(result2.sourceSkillDir, "scripts", script));
+      console.log(`Update: rerun ${installerPath} --global${binFlag} (or node scripts/install.mjs --global${binFlag}).`);
+      console.log(`Uninstall: run "bots uninstall --global${binFlag}" or rerun the installer with --uninstall --global${binFlag}.`);
       console.log(`Add ${result2.binDir} to PATH if it is not already listed.`);
       return;
     }

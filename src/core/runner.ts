@@ -16,7 +16,7 @@ import type {
 import { buildCliCommand, readSessionRules, SESSION_RULES_PATH } from "../adapters/index.js";
 import { AdapterRegistry } from "./adapter-registry.js";
 import { assertCanWriteTracked } from "./docs-store.js";
-import { ASSETS_DIR, resolveBotsPaths } from "./paths.js";
+import { ASSETS_DIR, isPersonalWorkspace, resolveBotsPaths } from "./paths.js";
 import { canonicalDirectory, supportsProjectTrust } from "./project-trust.js";
 import { loadConfig, migrateConfig, resolveSettings, trustedRoots } from "./local-config.js";
 import { loadTeam, resolveMember, teamNames } from "./teams.js";
@@ -92,7 +92,11 @@ export function setupHome({
 
   function scaffold(name: "console" | "coordinator"): boolean {
     if (existsSync(join(paths.botsDir, name))) return false;
-    initBot(name, { homeOpts: targetHome, callerCwd: paths.metaDir, template: name });
+    initBot(name, {
+      homeOpts: targetHome,
+      callerCwd: isPersonalWorkspace(targetHome) ? paths.metaDir : targetHome,
+      template: name,
+    });
     return true;
   }
 
