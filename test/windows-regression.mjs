@@ -6,7 +6,7 @@
 import { spawnSync } from "node:child_process";
 import {
   appendFileSync, copyFileSync, cpSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync,
-  readdirSync, realpathSync, renameSync, rmSync, writeFileSync,
+  readdirSync, realpathSync, rmSync, writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
@@ -284,10 +284,13 @@ function copySkill(name, parentRoot = sandbox) {
 }
 
 function findGitBash() {
+  const localPrograms = process.env.LOCALAPPDATA || join(process.env.USERPROFILE || "C:\\Users\\Default", "AppData", "Local");
   const candidates = [
     join(process.env.ProgramFiles || "C:\\Program Files", "Git", "bin", "bash.exe"),
     join(process.env.ProgramFiles || "C:\\Program Files", "Git", "usr", "bin", "bash.exe"),
     join(process.env["ProgramFiles(x86)"] || "C:\\Program Files (x86)", "Git", "bin", "bash.exe"),
+    join(localPrograms, "Programs", "Git", "bin", "bash.exe"),
+    join(localPrograms, "Programs", "Git", "usr", "bin", "bash.exe"),
   ];
   for (const dir of (process.env.PATH || "").split(";")) {
     if (dir) candidates.push(join(dir, "bash.exe"));
@@ -534,7 +537,7 @@ function run() {
   name: "smoke",
   binary: process.execPath,
   capabilities: [],
-  build: ({ bot, cwd }) => ({ args: [${JSON.stringify(agentPath)}, bot.home, bot.name, cwd] }),
+  build: ({ bot, cwd, context }) => ({ args: [${JSON.stringify(agentPath)}, bot.home, bot.name, cwd, context.promptFiles[0].path] }),
 };
 `, "utf8");
     writeFileSync(join(meta, "config.local.jsonc"),

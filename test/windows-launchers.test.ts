@@ -94,7 +94,7 @@ test("Windows regression script stays ASCII, syntax-valid and can run only on Wi
   for (const marker of [
     "herdr-bots-launcher.ps1", "PAIR_ENV_SHOULD_NOT_BE_EXPANDED", "npm", "--install-links",
     "herdr-bots", "scripts/bots.mjs", "runtime", "powershell.exe", "summary.json", "--evidence-dir",
-    "USERPROFILE", "LOCALAPPDATA", "packagedSkill", "cmdCodePage", "uninstall",
+    "USERPROFILE", "LOCALAPPDATA", "packagedSkill", "cmdCodePage", "uninstall", "context.promptFiles[0].path",
   ]) {
     assert.ok(script.includes(marker), `windows regression script missing ${marker}`);
   }

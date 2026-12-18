@@ -48,7 +48,7 @@ try {
   check(dir);
 } catch (error) {
   console.error(error.message);
-  console.error(`Check staged inputs and dependencies (npm ci), run npm run build, then review and stage matching changes under ${output} with git add -A before retrying.`);
+  console.error(`Check staged inputs and dependencies (npm ci), run npm run build, then review and stage matching changes under ${output} and ${manifest} with git add -A before retrying.`);
   process.exitCode = 1;
 } finally {
   rmSync(dir, { recursive: true, force: true });
