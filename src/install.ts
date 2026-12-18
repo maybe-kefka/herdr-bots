@@ -1,7 +1,8 @@
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  hasGlobalBinRecord, installGlobal, installProject, platformHomeFromEnv, uninstallGlobal, uninstallProject,
+  formatGlobalInstallHints, hasGlobalBinRecord, installGlobal, installProject, platformHomeFromEnv, uninstallGlobal,
+  uninstallProject,
 } from "./core/global-install.js";
 
 declare const __HERDR_BOTS_VERSION__: string | undefined;
@@ -21,11 +22,6 @@ function programName(): string {
 function fail(message: string): never {
   console.error(`${programName()}: ${message}`);
   process.exit(1);
-}
-
-function quoteArg(value: string): string {
-  if (/^[a-zA-Z0-9_./:=+-]+$/.test(value)) return value;
-  return `'${value.replace(/'/g, "'\\''")}'`;
 }
 
 function helpText(name: string): string {
@@ -153,12 +149,13 @@ function main(): void {
       console.log(`  CLI assets: ${result.installRoot} (copied; keeps working after the source Skill is removed or moved)`);
       for (const launcher of result.launchers) console.log(`  Launcher: ${launcher} -> ${result.cliPath}`);
       for (const link of result.migratedOldLinks) console.log(`  Migrated old official link: ${link}`);
-      const script = platform === "win32" ? "install.mjs" : "install.sh";
-      const defaultBin = resolve(result.home, ".local", "bin");
-      const binFlag = result.binDir === defaultBin ? "" : ` --bin-dir ${quoteArg(result.binDir)}`;
-      const installerPath = quoteArg(join(result.sourceSkillDir, "scripts", script));
-      console.log(`Update: rerun ${installerPath} --global${binFlag} (or node scripts/install.mjs --global${binFlag}).`);
-      console.log(`Uninstall: run "bots uninstall --global${binFlag}" or rerun the installer with --uninstall --global${binFlag}.`);
+      const hints = formatGlobalInstallHints({
+        sourceSkillDir: result.sourceSkillDir,
+        binDir: result.binDir,
+        platform,
+      });
+      console.log(`Update: ${hints.update}`);
+      console.log(`Uninstall: ${hints.uninstall}`);
       console.log(`Add ${result.binDir} to PATH if it is not already listed.`);
       return;
     }

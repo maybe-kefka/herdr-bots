@@ -4,7 +4,7 @@ import {
   renameSync, rmdirSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, join, relative, resolve, sep, win32 } from "node:path";
 import { spawnSync } from "node:child_process";
 
 export const GLOBAL_PRODUCT = "herdr-bots";
@@ -203,6 +203,25 @@ export function launcherFiles(platform: NodeJS.Platform, nodePath: string, cliPa
   return files;
 }
 
+export function formatGlobalInstallHints(options: {
+  sourceSkillDir: string;
+  binDir: string;
+  platform?: NodeJS.Platform;
+}): { update: string; uninstall: string } {
+  const platform = options.platform ?? process.platform;
+  const script = platform === "win32"
+    ? win32.join(options.sourceSkillDir, "scripts", "install.mjs")
+    : join(options.sourceSkillDir, "scripts", "install.mjs");
+  const quote = platform === "win32"
+    ? (value: string) => `"${value.replace(/"/g, '""')}"`
+    : shellQuote;
+  const binArg = ` --bin-dir ${quote(options.binDir)}`;
+  return {
+    update: `node ${quote(script)} --global${binArg}`,
+    uninstall: `node ${quote(script)} --uninstall --global${binArg}`,
+  };
+}
+
 function pathStatus(targetPath: string): "missing" | "dir" | "blocked" {
   const link = lstatSync(targetPath, { throwIfNoEntry: false });
   if (!link) return "missing";
@@ -232,6 +251,65 @@ function atomicWrite(filePath: string, content: string | Buffer, mode = 0o644): 
   } finally {
     rmSync(temp, { force: true });
   }
+}
+
+interface PathSnapshot {
+  kind: "missing" | "file" | "symlink";
+  content?: Buffer;
+  mode?: number;
+  target?: string;
+}
+
+class MutationTransaction {
+  private readonly snapshots = new Map<string, PathSnapshot>();
+
+  track(filePath: string): void {
+    const key = resolve(filePath);
+    if (this.snapshots.has(key)) return;
+    const stat = lstatSync(key, { throwIfNoEntry: false });
+    if (!stat) {
+      this.snapshots.set(key, { kind: "missing" });
+      return;
+    }
+    if (stat.isSymbolicLink()) {
+      this.snapshots.set(key, { kind: "symlink", target: readlinkSync(key) });
+      return;
+    }
+    if (stat.isFile()) {
+      this.snapshots.set(key, { kind: "file", content: readFileSync(key), mode: stat.mode & 0o777 });
+      return;
+    }
+    this.snapshots.set(key, { kind: "missing" });
+  }
+
+  rollback(): string[] {
+    const errors: string[] = [];
+    for (const [key, snapshot] of [...this.snapshots.entries()].reverse()) {
+      try {
+        const stat = lstatSync(key, { throwIfNoEntry: false });
+        if (stat && !stat.isDirectory()) rmSync(key, { force: true });
+        if (snapshot.kind === "file") {
+          mkdirSync(dirname(key), { recursive: true });
+          atomicWrite(key, snapshot.content!, snapshot.mode ?? 0o644);
+        } else if (snapshot.kind === "symlink") {
+          mkdirSync(dirname(key), { recursive: true });
+          symlinkSync(snapshot.target!, key);
+        }
+      } catch (err) {
+        errors.push(`${key}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+    return errors;
+  }
+}
+
+function errorWithRollback(err: unknown, rollbackErrors: string[]): Error {
+  const message = err instanceof Error ? err.message : String(err);
+  return new Error(
+    rollbackErrors.length
+      ? `${message}\nRollback incomplete: ${rollbackErrors.join("; ")}`
+      : message
+  );
 }
 
 function walkFiles(root: string, current: string, out: Map<string, Buffer>): void {
@@ -445,43 +523,58 @@ export function installGlobal(options: GlobalInstallOptions): GlobalInstallResul
     }
   }
 
-  // Apply only after every target has been verified.
-  mkdirSync(layout.installRoot, { recursive: true });
-  for (const [rel, data] of files) {
-    const dest = join(layout.installRoot, ...rel.split("/"));
-    const mode = rel === "scripts/bots.mjs" ? 0o755 : 0o644;
-    atomicWrite(dest, data, mode);
-  }
-  for (const rel of staleManaged) rmSync(join(layout.installRoot, ...rel.split("/")), { force: true });
-  mkdirSync(layout.binDir, { recursive: true });
-  for (const dest of removeEntries) rmSync(dest, { force: true });
-  for (const item of replaceEntries) {
-    if (lstatSync(item.dest, { throwIfNoEntry: false })?.isSymbolicLink()) unlinkSync(item.dest);
-    atomicWrite(item.dest, item.content, 0o755);
-  }
+  // Apply only after every target has been verified, rolling back on any write or verification failure.
+  const transaction = new MutationTransaction();
+  for (const rel of files.keys()) transaction.track(join(layout.installRoot, ...rel.split("/")));
+  for (const rel of staleManaged) transaction.track(join(layout.installRoot, ...rel.split("/")));
+  for (const item of replaceEntries) transaction.track(item.dest);
+  for (const dest of removeEntries) transaction.track(dest);
+  transaction.track(layout.manifestFile);
+  const hadInstallRoot = pathStatus(layout.installRoot) !== "missing";
+  const hadBinDir = pathStatus(layout.binDir) !== "missing";
+  try {
+    mkdirSync(layout.installRoot, { recursive: true });
+    for (const [rel, data] of files) {
+      const dest = join(layout.installRoot, ...rel.split("/"));
+      const mode = rel === "scripts/bots.mjs" ? 0o755 : 0o644;
+      atomicWrite(dest, data, mode);
+    }
+    for (const rel of staleManaged) rmSync(join(layout.installRoot, ...rel.split("/")), { force: true });
+    mkdirSync(layout.binDir, { recursive: true });
+    for (const dest of removeEntries) rmSync(dest, { force: true });
+    for (const item of replaceEntries) {
+      if (lstatSync(item.dest, { throwIfNoEntry: false })?.isSymbolicLink()) unlinkSync(item.dest);
+      atomicWrite(item.dest, item.content, 0o755);
+    }
 
-  const bins: GlobalManifest["bins"] = { ...(existing?.bins ?? {}) };
-  bins[layout.binDir] = {
-    entries: replaceEntries.map(item => ({ name: item.name, sha256: item.sha256 })),
-  };
-  const manifest: GlobalManifest = {
-    product: GLOBAL_PRODUCT,
-    schemaVersion: GLOBAL_SCHEMA_VERSION,
-    version,
-    sourceSkillDir: skillDir,
-    updatedAt: new Date().toISOString(),
-    platform,
-    files: newHashes,
-    bins,
-  };
-  atomicWrite(layout.manifestFile, `${JSON.stringify(manifest, null, 2)}\n`);
+    const bins: GlobalManifest["bins"] = { ...(existing?.bins ?? {}) };
+    bins[layout.binDir] = {
+      entries: replaceEntries.map(item => ({ name: item.name, sha256: item.sha256 })),
+    };
+    const manifest: GlobalManifest = {
+      product: GLOBAL_PRODUCT,
+      schemaVersion: GLOBAL_SCHEMA_VERSION,
+      version,
+      sourceSkillDir: skillDir,
+      updatedAt: new Date().toISOString(),
+      platform,
+      files: newHashes,
+      bins,
+    };
+    atomicWrite(layout.manifestFile, `${JSON.stringify(manifest, null, 2)}\n`);
 
-  const verify = spawnSync(nodePath, [layout.cliPath, "--version"], { env, encoding: "utf8" });
-  if (verify.error || verify.status !== 0) {
-    throw new Error(
-      `Installed files at ${layout.installRoot} could not be verified: ` +
-        (verify.error?.message || verify.stderr || `exit ${verify.status}`)
-    );
+    const verify = spawnSync(nodePath, [layout.cliPath, "--version"], { env, encoding: "utf8" });
+    if (verify.error || verify.status !== 0) {
+      throw new Error(
+        `Installed files at ${layout.installRoot} could not be verified: ` +
+          (verify.error?.message || verify.stderr || `exit ${verify.status}`)
+      );
+    }
+  } catch (err) {
+    const rollbackErrors = transaction.rollback();
+    if (!hadInstallRoot) pruneEmptyDirectories(layout.installRoot);
+    if (!hadBinDir) pruneEmptyDirectories(layout.binDir);
+    throw errorWithRollback(err, rollbackErrors);
   }
 
   return {
@@ -588,7 +681,10 @@ export function uninstallGlobal(options: GlobalUninstallOptions = {}): GlobalUni
   if (!manifestStat.isFile()) {
     result.status = "blocked";
     result.protected.push(layout.manifestFile);
-    result.notes.push(`Install manifest is not a regular file: ${layout.manifestFile}`);
+    result.notes.push(
+      `Install manifest is not a regular file: ${layout.manifestFile}. ` +
+        `Inspect and back up ${layout.installRoot} before manual cleanup.`
+    );
     return result;
   }
   let manifest: GlobalManifest;
@@ -597,7 +693,10 @@ export function uninstallGlobal(options: GlobalUninstallOptions = {}): GlobalUni
   } catch (err) {
     result.status = "blocked";
     result.protected.push(layout.manifestFile);
-    result.notes.push(err instanceof Error ? err.message : String(err));
+    result.notes.push(
+      `${err instanceof Error ? err.message : String(err)} ` +
+        `Inspect and back up ${layout.installRoot} before manual cleanup.`
+    );
     return result;
   }
 
@@ -612,7 +711,10 @@ export function uninstallGlobal(options: GlobalUninstallOptions = {}): GlobalUni
         result.removed.push(dest);
         legacyRemoved = true;
       } else if (lstatSync(dest, { throwIfNoEntry: false })) {
-        result.notes.push(`Left unrecognized ${dest} untouched because it is not recorded as owned.`);
+        result.notes.push(
+          `Left unrecognized ${dest} untouched because it is not recorded as owned. ` +
+            `Back up or remove a hand-written launcher manually before reinstalling.`
+        );
       }
     }
     if (legacyRemoved) result.status = "removed";
@@ -656,30 +758,39 @@ export function uninstallGlobal(options: GlobalUninstallOptions = {}): GlobalUni
     return result;
   }
 
-  for (const dest of verifiedEntries) unlinkSync(dest);
-  result.removed.push(...verifiedEntries);
-  const remainingBins = { ...manifest.bins };
-  delete remainingBins[binKey];
-  if (Object.keys(remainingBins).length > 0) {
-    atomicWrite(layout.manifestFile, `${JSON.stringify({ ...manifest, bins: remainingBins }, null, 2)}\n`);
+  const transaction = new MutationTransaction();
+  for (const dest of verifiedEntries) transaction.track(dest);
+  for (const dest of verifiedFiles) transaction.track(dest);
+  transaction.track(layout.manifestFile);
+  try {
+    for (const dest of verifiedEntries) unlinkSync(dest);
+    result.removed.push(...verifiedEntries);
+    const remainingBins = { ...manifest.bins };
+    delete remainingBins[binKey];
+    if (Object.keys(remainingBins).length > 0) {
+      atomicWrite(layout.manifestFile, `${JSON.stringify({ ...manifest, bins: remainingBins }, null, 2)}\n`);
+      result.status = "removed";
+      return result;
+    }
+
+    for (const dest of verifiedFiles) rmSync(dest, { force: true });
+    result.removed.push(...verifiedFiles);
+    rmSync(layout.manifestFile, { force: true });
+    result.removed.push(layout.manifestFile);
+    pruneEmptyDirectories(layout.installRoot);
+    result.installRootRemoved = !existsSync(layout.installRoot);
+    if (!result.installRootRemoved) {
+      const rootLink = lstatSync(layout.installRoot, { throwIfNoEntry: false });
+      result.notes.push(rootLink?.isSymbolicLink()
+        ? `Kept directory link ${layout.installRoot} in place.`
+        : `Kept unmanaged files in ${layout.installRoot}.`);
+    }
     result.status = "removed";
     return result;
+  } catch (err) {
+    const rollbackErrors = transaction.rollback();
+    throw errorWithRollback(err, rollbackErrors);
   }
-
-  for (const dest of verifiedFiles) rmSync(dest, { force: true });
-  result.removed.push(...verifiedFiles);
-  rmSync(layout.manifestFile, { force: true });
-  result.removed.push(layout.manifestFile);
-  pruneEmptyDirectories(layout.installRoot);
-  result.installRootRemoved = !existsSync(layout.installRoot);
-  if (!result.installRootRemoved) {
-    const rootLink = lstatSync(layout.installRoot, { throwIfNoEntry: false });
-    result.notes.push(rootLink?.isSymbolicLink()
-      ? `Kept directory link ${layout.installRoot} in place.`
-      : `Kept unmanaged files in ${layout.installRoot}.`);
-  }
-  result.status = "removed";
-  return result;
 }
 
 function normalizeProjectHome(input: string, cwd: string): string {
@@ -758,7 +869,6 @@ export function installProject(options: ProjectInstallOptions): ProjectInstallRe
   if (pathStatus(binDir) === "blocked") {
     throw new Error(`Conflict: launcher directory ${binDir} is not a directory.`);
   }
-  if (platform !== "win32") chmodSync(bundlePath, 0o755);
 
   const manifestFile = projectManifestFile(binDir);
   const existing = readProjectManifest(manifestFile);
@@ -827,40 +937,62 @@ export function installProject(options: ProjectInstallOptions): ProjectInstallRe
     }
   }
 
-  mkdirSync(binDir, { recursive: true });
-  for (const dest of removeEntries) rmSync(dest, { force: true });
-  for (const item of replace) {
-    if (lstatSync(item.dest, { throwIfNoEntry: false })) rmSync(item.dest, { force: true });
-    if (item.symlink) symlinkSync(bundlePath, item.dest);
-    else atomicWrite(item.dest, item.content!, 0o755);
+  const transaction = new MutationTransaction();
+  for (const item of replace) transaction.track(item.dest);
+  for (const dest of removeEntries) transaction.track(dest);
+  transaction.track(manifestFile);
+  const ignoreFile = /[\\/]\.herdr-bots[\\/]bin$/.test(binDir) ? join(dirname(binDir), ".gitignore") : null;
+  if (ignoreFile) transaction.track(ignoreFile);
+  const hadBinDir = pathStatus(binDir) !== "missing";
+  const originalMode = statSync(bundlePath).mode & 0o777;
+  try {
+    if (platform !== "win32") chmodSync(bundlePath, 0o755);
+    mkdirSync(binDir, { recursive: true });
+    for (const dest of removeEntries) rmSync(dest, { force: true });
+    for (const item of replace) {
+      if (lstatSync(item.dest, { throwIfNoEntry: false })) rmSync(item.dest, { force: true });
+      if (item.symlink) symlinkSync(bundlePath, item.dest);
+      else atomicWrite(item.dest, item.content!, 0o755);
+    }
+    const manifest: ProjectManifest = {
+      product: GLOBAL_PRODUCT,
+      schemaVersion: GLOBAL_SCHEMA_VERSION,
+      scope: "project",
+      sourceSkillDir: skillDir,
+      updatedAt: new Date().toISOString(),
+      binDir,
+      entries: replace.map(item => ({ name: item.name, sha256: item.sha256 })),
+    };
+    atomicWrite(manifestFile, `${JSON.stringify(manifest, null, 2)}\n`);
+    updateProjectIgnore(binDir);
+    const versionRun = spawnSync(nodePath, [bundlePath, "--version"], { env, encoding: "utf8" });
+    if (versionRun.error || versionRun.status !== 0) {
+      throw new Error(
+        `Installed project CLI could not be verified: ` + (versionRun.error?.message || versionRun.stderr || `exit ${versionRun.status}`)
+      );
+    }
+    return {
+      scope: "project",
+      version: versionRun.stdout.trim(),
+      projectHome,
+      binDir,
+      bundlePath,
+      launchers: replace.map(item => item.dest),
+      updated: Boolean(existing),
+      migratedOldLinks: [],
+    };
+  } catch (err) {
+    const rollbackErrors = transaction.rollback();
+    if (platform !== "win32") {
+      try {
+        chmodSync(bundlePath, originalMode);
+      } catch (chmodErr) {
+        rollbackErrors.push(`restore mode ${bundlePath}: ${chmodErr instanceof Error ? chmodErr.message : String(chmodErr)}`);
+      }
+    }
+    if (!hadBinDir) pruneEmptyDirectories(binDir);
+    throw errorWithRollback(err, rollbackErrors);
   }
-  const manifest: ProjectManifest = {
-    product: GLOBAL_PRODUCT,
-    schemaVersion: GLOBAL_SCHEMA_VERSION,
-    scope: "project",
-    sourceSkillDir: skillDir,
-    updatedAt: new Date().toISOString(),
-    binDir,
-    entries: replace.map(item => ({ name: item.name, sha256: item.sha256 })),
-  };
-  atomicWrite(manifestFile, `${JSON.stringify(manifest, null, 2)}\n`);
-  updateProjectIgnore(binDir);
-  const versionRun = spawnSync(nodePath, [bundlePath, "--version"], { env, encoding: "utf8" });
-  if (versionRun.error || versionRun.status !== 0) {
-    throw new Error(
-      `Installed project CLI could not be verified: ` + (versionRun.error?.message || versionRun.stderr || `exit ${versionRun.status}`)
-    );
-  }
-  return {
-    scope: "project",
-    version: versionRun.stdout.trim(),
-    projectHome,
-    binDir,
-    bundlePath,
-    launchers: replace.map(item => item.dest),
-    updated: Boolean(existing),
-    migratedOldLinks: [],
-  };
 }
 
 export function uninstallProject(options: ProjectUninstallOptions): ProjectUninstallResult {
@@ -886,7 +1018,10 @@ export function uninstallProject(options: ProjectUninstallOptions): ProjectUnins
   } catch (err) {
     result.status = "blocked";
     result.protected.push(manifestFile);
-    result.notes.push(err instanceof Error ? err.message : String(err));
+    result.notes.push(
+      `${err instanceof Error ? err.message : String(err)} ` +
+        `Inspect and back up ${binDir} before manual cleanup.`
+    );
     return result;
   }
   if (manifest) {
@@ -907,15 +1042,23 @@ export function uninstallProject(options: ProjectUninstallOptions): ProjectUnins
     }
     if (result.protected.length > 0) {
       result.status = "blocked";
-      result.notes.push("Project uninstall refused without deleting anything.");
+      result.notes.push("Project uninstall refused without deleting anything. Back up or remove conflicting files manually, then retry.");
       return result;
     }
-    for (const dest of verifiedEntries) unlinkSync(dest);
-    result.removed.push(...verifiedEntries);
-    rmSync(manifestFile, { force: true });
-    result.removed.push(manifestFile);
-    result.status = "removed";
-    return result;
+    const transaction = new MutationTransaction();
+    for (const dest of verifiedEntries) transaction.track(dest);
+    transaction.track(manifestFile);
+    try {
+      for (const dest of verifiedEntries) unlinkSync(dest);
+      result.removed.push(...verifiedEntries);
+      rmSync(manifestFile, { force: true });
+      result.removed.push(manifestFile);
+      result.status = "removed";
+      return result;
+    } catch (err) {
+      const rollbackErrors = transaction.rollback();
+      throw errorWithRollback(err, rollbackErrors);
+    }
   }
 
   const expected = launcherFiles(platform, nodePath, bundlePath);
@@ -949,17 +1092,24 @@ export function uninstallProject(options: ProjectUninstallOptions): ProjectUnins
   }
   if (result.protected.length > 0) {
     result.status = "blocked";
-    result.notes.push("Project uninstall refused without deleting anything.");
+    result.notes.push("Project uninstall refused without deleting anything. Back up or remove conflicting files manually, then retry.");
     return result;
   }
   if (verified.length === 0) {
     result.notes.push(`No owned herdr-bots project launcher found in ${binDir}.`);
     return result;
   }
-  for (const dest of verified) {
-    unlinkSync(dest);
-    result.removed.push(dest);
+  const transaction = new MutationTransaction();
+  for (const dest of verified) transaction.track(dest);
+  try {
+    for (const dest of verified) {
+      unlinkSync(dest);
+      result.removed.push(dest);
+    }
+    result.status = "removed";
+    return result;
+  } catch (err) {
+    const rollbackErrors = transaction.rollback();
+    throw errorWithRollback(err, rollbackErrors);
   }
-  result.status = "removed";
-  return result;
 }

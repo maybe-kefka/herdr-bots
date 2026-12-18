@@ -6885,7 +6885,7 @@ import {
   writeFileSync as writeFileSync6
 } from "node:fs";
 import { homedir as homedir3 } from "node:os";
-import { basename as basename5, dirname as dirname7, join as join10, relative as relative4, resolve as resolve7, sep as sep2 } from "node:path";
+import { basename as basename5, dirname as dirname7, join as join10, relative as relative4, resolve as resolve7, sep as sep2, win32 } from "node:path";
 var GLOBAL_PRODUCT = "herdr-bots";
 var GLOBAL_SCHEMA_VERSION = 1;
 function slash(value) {
@@ -6936,6 +6936,53 @@ function atomicWrite(filePath, content, mode = 420) {
   } finally {
     rmSync3(temp, { force: true });
   }
+}
+var MutationTransaction = class {
+  snapshots = /* @__PURE__ */ new Map();
+  track(filePath) {
+    const key = resolve7(filePath);
+    if (this.snapshots.has(key)) return;
+    const stat = lstatSync2(key, { throwIfNoEntry: false });
+    if (!stat) {
+      this.snapshots.set(key, { kind: "missing" });
+      return;
+    }
+    if (stat.isSymbolicLink()) {
+      this.snapshots.set(key, { kind: "symlink", target: readlinkSync(key) });
+      return;
+    }
+    if (stat.isFile()) {
+      this.snapshots.set(key, { kind: "file", content: readFileSync7(key), mode: stat.mode & 511 });
+      return;
+    }
+    this.snapshots.set(key, { kind: "missing" });
+  }
+  rollback() {
+    const errors = [];
+    for (const [key, snapshot] of [...this.snapshots.entries()].reverse()) {
+      try {
+        const stat = lstatSync2(key, { throwIfNoEntry: false });
+        if (stat && !stat.isDirectory()) rmSync3(key, { force: true });
+        if (snapshot.kind === "file") {
+          mkdirSync5(dirname7(key), { recursive: true });
+          atomicWrite(key, snapshot.content, snapshot.mode ?? 420);
+        } else if (snapshot.kind === "symlink") {
+          mkdirSync5(dirname7(key), { recursive: true });
+          symlinkSync(snapshot.target, key);
+        }
+      } catch (err) {
+        errors.push(`${key}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+    return errors;
+  }
+};
+function errorWithRollback(err, rollbackErrors) {
+  const message = err instanceof Error ? err.message : String(err);
+  return new Error(
+    rollbackErrors.length ? `${message}
+Rollback incomplete: ${rollbackErrors.join("; ")}` : message
+  );
 }
 function isKnownOldOfficialLink(linkPath) {
   try {
@@ -7056,7 +7103,9 @@ function uninstallGlobal(options = {}) {
   if (!manifestStat.isFile()) {
     result.status = "blocked";
     result.protected.push(layout.manifestFile);
-    result.notes.push(`Install manifest is not a regular file: ${layout.manifestFile}`);
+    result.notes.push(
+      `Install manifest is not a regular file: ${layout.manifestFile}. Inspect and back up ${layout.installRoot} before manual cleanup.`
+    );
     return result;
   }
   let manifest;
@@ -7065,7 +7114,9 @@ function uninstallGlobal(options = {}) {
   } catch (err) {
     result.status = "blocked";
     result.protected.push(layout.manifestFile);
-    result.notes.push(err instanceof Error ? err.message : String(err));
+    result.notes.push(
+      `${err instanceof Error ? err.message : String(err)} Inspect and back up ${layout.installRoot} before manual cleanup.`
+    );
     return result;
   }
   const binKey = layout.binDir;
@@ -7079,7 +7130,9 @@ function uninstallGlobal(options = {}) {
         result.removed.push(dest);
         legacyRemoved = true;
       } else if (lstatSync2(dest, { throwIfNoEntry: false })) {
-        result.notes.push(`Left unrecognized ${dest} untouched because it is not recorded as owned.`);
+        result.notes.push(
+          `Left unrecognized ${dest} untouched because it is not recorded as owned. Back up or remove a hand-written launcher manually before reinstalling.`
+        );
       }
     }
     if (legacyRemoved) result.status = "removed";
@@ -7121,28 +7174,37 @@ function uninstallGlobal(options = {}) {
     result.notes.push("Uninstall refused without deleting anything. Back up or remove conflicting files manually, then retry.");
     return result;
   }
-  for (const dest of verifiedEntries) unlinkSync2(dest);
-  result.removed.push(...verifiedEntries);
-  const remainingBins = { ...manifest.bins };
-  delete remainingBins[binKey];
-  if (Object.keys(remainingBins).length > 0) {
-    atomicWrite(layout.manifestFile, `${JSON.stringify({ ...manifest, bins: remainingBins }, null, 2)}
+  const transaction = new MutationTransaction();
+  for (const dest of verifiedEntries) transaction.track(dest);
+  for (const dest of verifiedFiles) transaction.track(dest);
+  transaction.track(layout.manifestFile);
+  try {
+    for (const dest of verifiedEntries) unlinkSync2(dest);
+    result.removed.push(...verifiedEntries);
+    const remainingBins = { ...manifest.bins };
+    delete remainingBins[binKey];
+    if (Object.keys(remainingBins).length > 0) {
+      atomicWrite(layout.manifestFile, `${JSON.stringify({ ...manifest, bins: remainingBins }, null, 2)}
 `);
+      result.status = "removed";
+      return result;
+    }
+    for (const dest of verifiedFiles) rmSync3(dest, { force: true });
+    result.removed.push(...verifiedFiles);
+    rmSync3(layout.manifestFile, { force: true });
+    result.removed.push(layout.manifestFile);
+    pruneEmptyDirectories(layout.installRoot);
+    result.installRootRemoved = !existsSync11(layout.installRoot);
+    if (!result.installRootRemoved) {
+      const rootLink = lstatSync2(layout.installRoot, { throwIfNoEntry: false });
+      result.notes.push(rootLink?.isSymbolicLink() ? `Kept directory link ${layout.installRoot} in place.` : `Kept unmanaged files in ${layout.installRoot}.`);
+    }
     result.status = "removed";
     return result;
+  } catch (err) {
+    const rollbackErrors = transaction.rollback();
+    throw errorWithRollback(err, rollbackErrors);
   }
-  for (const dest of verifiedFiles) rmSync3(dest, { force: true });
-  result.removed.push(...verifiedFiles);
-  rmSync3(layout.manifestFile, { force: true });
-  result.removed.push(layout.manifestFile);
-  pruneEmptyDirectories(layout.installRoot);
-  result.installRootRemoved = !existsSync11(layout.installRoot);
-  if (!result.installRootRemoved) {
-    const rootLink = lstatSync2(layout.installRoot, { throwIfNoEntry: false });
-    result.notes.push(rootLink?.isSymbolicLink() ? `Kept directory link ${layout.installRoot} in place.` : `Kept unmanaged files in ${layout.installRoot}.`);
-  }
-  result.status = "removed";
-  return result;
 }
 
 // src/commands/uninstall.ts
@@ -7204,7 +7266,7 @@ var BOTS_SKILL_MANUAL = `# bots manual (herdr-bots)
 
 ## Running the CLI
 
-From the project root, use \`./.herdr-bots/bin/bots\` after running \`bash .agents/skills/herdr-bots/scripts/install.sh\` (or \`node .agents/skills/herdr-bots/scripts/install.mjs\`), or skip installation with \`node .agents/skills/herdr-bots/scripts/bots.mjs\`. User skill locations and explicit \`-g/--global\` installs copy the bundled CLI into a dedicated user directory and create \`\${HERDR_BOTS_BIN_DIR:-$HOME/.local/bin}/bots\` (plus \`bots.cmd\` on Windows) by default; use \`--bin-dir <dir>\` or \`HERDR_BOTS_BIN_DIR\` to override the launcher directory. The installed global entry keeps working after the source Skill is removed or moved. Rerun the installer from an updated Skill to update the copied CLI; remove it with \`bots uninstall -g\` / \`bots uninstall --global\` or \`install.sh --uninstall --global\` (Node: \`node scripts/install.mjs --uninstall --global\`). Project launchers store a \`.herdr-bots-install.json\` manifest in their launcher directory and global installs store \`manifest.json\` in the dedicated asset directory. Uninstall removes only manifest-verified unmodified launchers and dedicated CLI assets, plus the legacy compatibility exception for global official symlinks pointing at \`herdr-bots/.../scripts/bots.mjs\` (without touching the Skill target); it protects foreign files, modified targets, workspaces, memory, the Skill source and PATH. Resolve conflicts by backing up or moving the reported file before retrying. Launchers pin the Node executable used at install time; rerun the installer after switching or removing that Node version. Windows creates \`bots\` (POSIX shell shim for Git Bash) and \`bots.cmd\` (cmd/PowerShell) in the same directory targeting the same CLI. On platforms without a supported official entry, use the Node installer and do not hand-write launchers.
+From the project root, use \`./.herdr-bots/bin/bots\` after running \`bash .agents/skills/herdr-bots/scripts/install.sh\` (or \`node .agents/skills/herdr-bots/scripts/install.mjs\`), or skip installation with \`node .agents/skills/herdr-bots/scripts/bots.mjs\`. User skill locations and explicit \`-g/--global\` installs copy the bundled CLI into a dedicated user directory and create \`\${HERDR_BOTS_BIN_DIR:-$HOME/.local/bin}/bots\` (plus \`bots.cmd\` on Windows) by default; use \`--bin-dir <dir>\` or \`HERDR_BOTS_BIN_DIR\` to override the launcher directory. The installed global entry keeps working after the source Skill is removed or moved. Rerun the installer from an updated Skill to update the copied CLI; remove it with \`bots uninstall -g\` / \`bots uninstall --global\` or \`install.sh --uninstall --global\` (Node: \`node scripts/install.mjs --uninstall --global\`). Project launchers store a \`.herdr-bots-install.json\` manifest in their launcher directory and global installs store \`manifest.json\` in the dedicated asset directory. Uninstall removes only manifest-verified unmodified launchers and dedicated CLI assets, plus the legacy compatibility exception for global official symlinks pointing at \`herdr-bots/.../scripts/bots.mjs\` (without touching the Skill target); it protects foreign files, modified targets, workspaces, memory, the Skill source and PATH. Installer output prints executable \`node ... --bin-dir ...\` update/uninstall commands with safe quoting. Ownership is validated first and writes/deletions roll back on mid-operation or verification failure, keeping the prior install usable for a clean retry. Resolve conflicts by backing up or moving the reported file before retrying. Launchers pin the Node executable used at install time; rerun the installer after switching or removing that Node version. Windows creates \`bots\` (POSIX shell shim for Git Bash) and \`bots.cmd\` (cmd/PowerShell) in the same directory targeting the same CLI. On platforms without a supported official entry, use the Node installer and do not hand-write launchers.
 
 Inside agents, use \`bots\` directly. \`console\`, \`coord\` and \`run\` prepend the caller\u2019s \`.herdr-bots/runtime/bin/\` to the child\u2019s \`PATH\` and set \`HERDR_BOTS_HOME\`. The shim uses the same Node and CLI across repositories, worktrees and \`hc run --bg\`. Previews leave it untouched.
 
