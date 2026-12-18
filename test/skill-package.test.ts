@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
   cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync,
-  rmSync, writeFileSync,
+  rmSync, symlinkSync, readlinkSync, writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
@@ -224,14 +224,65 @@ test("plain local directory install links the source and documents dangling-bin 
   assert.equal(uninstall.status, 0, uninstall.stderr);
   assert.equal(existsSync(sb.installedPackage()), false);
   // npm 11 can leave a dangling bin symlink when the linked source was moved/deleted before uninstall.
-  let danglingBin = true;
+  // If a future npm cleans it up, that is safe too; a regular file would be unexpected residue.
+  let remainingBin = false;
   try {
-    lstatSync(sb.installedBin());
+    const stat = lstatSync(sb.installedBin());
+    remainingBin = true;
+    assert.equal(stat.isSymbolicLink(), true, "uninstall left a non-symlink bin file behind");
   } catch {
-    danglingBin = false;
+    remainingBin = false;
   }
-  assert.equal(danglingBin, true, "expected the documented npm dangling bin residue");
-  assert.equal(lstatSync(sb.installedBin()).isSymbolicLink(), true);
+  t.diagnostic(remainingBin ? "npm left the documented dangling bin symlink" : "npm removed the bin link cleanly");
+});
+
+test("partial npm conflicts: fresh conflicts abort cleanly, reinstall can overwrite an edited launcher", t => {
+  // Combined fresh conflict: hand-written regular bin + foreign package directory.
+  const combined = sandbox(t);
+  const sourceA = combined.copySkill();
+  mkdirSync(join(combined.prefix, "bin"), { recursive: true });
+  mkdirSync(combined.installedPackage(), { recursive: true });
+  writeFileSync(combined.installedBin(), "#!/bin/sh\necho user-owned\n", "utf8");
+  writeFileSync(join(combined.installedPackage(), "keep.txt"), "keep\n", "utf8");
+  let result = combined.npm(["install", "-g", "--install-links", sourceA]);
+  assert.notEqual(result.status, 0);
+  assert.match(`${result.stdout}\n${result.stderr}`, /EEXIST/i);
+  assert.equal(readFileSync(combined.installedBin(), "utf8"), "#!/bin/sh\necho user-owned\n");
+  assert.equal(readFileSync(join(combined.installedPackage(), "keep.txt"), "utf8"), "keep\n");
+
+  // Fresh conflict with a foreign symlink (including a dangling target) preserves the link and adds no package.
+  const foreignLink = sandbox(t);
+  const sourceB = foreignLink.copySkill();
+  mkdirSync(join(foreignLink.prefix, "bin"), { recursive: true });
+  const otherTarget = join(foreignLink.root, "other", "bots.mjs");
+  mkdirSync(join(foreignLink.root, "other"), { recursive: true });
+  writeFileSync(otherTarget, "// foreign\n", "utf8");
+  symlinkSync(otherTarget, foreignLink.installedBin());
+  result = foreignLink.npm(["install", "-g", "--install-links", sourceB]);
+  assert.notEqual(result.status, 0);
+  assert.match(`${result.stdout}\n${result.stderr}`, /EEXIST/i);
+  assert.equal(readlinkSync(foreignLink.installedBin()), otherTarget);
+  assert.equal(existsSync(foreignLink.installedPackage()), false);
+  rmSync(foreignLink.installedBin());
+  symlinkSync(join(foreignLink.root, "missing", "bots.mjs"), foreignLink.installedBin());
+  result = foreignLink.npm(["install", "-g", "--install-links", sourceB]);
+  assert.notEqual(result.status, 0);
+  assert.match(`${result.stdout}\n${result.stderr}`, /EEXIST/i);
+  assert.equal(readlinkSync(foreignLink.installedBin()), join(foreignLink.root, "missing", "bots.mjs"));
+  assert.equal(existsSync(foreignLink.installedPackage()), false);
+
+  // Partial update risk: with an existing npm-owned package, a hand-replaced launcher is overwritten on reinstall.
+  const update = sandbox(t);
+  const sourceC = update.copySkill();
+  installLinks(update, "update setup", sourceC);
+  rmSync(update.installedBin());
+  writeFileSync(update.installedBin(), "#!/bin/sh\necho user-edited\n", "utf8");
+  result = update.npm(["install", "-g", "--install-links", sourceC]);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(lstatSync(update.installedBin()).isSymbolicLink(), true,
+    "npm 11 overwrites an edited launcher when the package is already installed");
+  assert.equal(readFileSync(update.installedBin(), "utf8").includes("echo user-edited"), false);
+  assert.equal(update.runInstalled().status, 0);
 });
 
 test("hand-written global launcher is protected; npm package-directory replacement is verified as a risk", t => {

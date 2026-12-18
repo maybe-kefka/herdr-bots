@@ -45,7 +45,10 @@ test("manual, Skill docs, bilingual README and parity docs explain direct Node, 
     ]) {
       assert.ok(text.includes(marker), `${file} missing ${marker}`);
     }
-    for (const forbidden of ["install.sh", "install.mjs", "bots uninstall -g", "HERDR_BOTS_BIN_DIR"]) {
+    for (const forbidden of [
+      "install.sh", "install.mjs", "bots uninstall -g", "HERDR_BOTS_BIN_DIR",
+      "official installer", "the installer", "安装脚本", "Optional project CLI link",
+    ]) {
       assert.ok(!text.includes(forbidden), `${file} still documents removed ${forbidden}`);
     }
   }
@@ -57,7 +60,10 @@ test("manual, Skill docs, bilingual README and parity docs explain direct Node, 
   ]) {
     assert.ok(manual.includes(marker), `bots --skill missing ${marker}`);
   }
-  for (const forbidden of ["install.sh", "install.mjs", "bots uninstall -g", "HERDR_BOTS_BIN_DIR"]) {
+  for (const forbidden of [
+    "install.sh", "install.mjs", "bots uninstall -g", "HERDR_BOTS_BIN_DIR",
+    "official installer", "the installer", "安装脚本",
+  ]) {
     assert.ok(!manual.includes(forbidden), `bots --skill still contains removed ${forbidden}`);
   }
   const setupGuide = readFileSync(join(skill, "references", "install-and-setup.md"), "utf8");
@@ -83,9 +89,21 @@ test("manual, Skill docs, bilingual README and parity docs explain direct Node, 
     assert.ok(readmeEn.includes(marker), `README.en.md missing ${marker}`);
   }
   for (const text of [readmeZh, readmeEn]) {
-    for (const forbidden of ["install.sh", "install.mjs", "bots uninstall -g", "herdr-bots-install", "HERDR_BOTS_BIN_DIR"]) {
+    for (const forbidden of [
+      "install.sh", "install.mjs", "bots uninstall -g", "herdr-bots-install", "HERDR_BOTS_BIN_DIR",
+      "安装脚本", "the installer", "official installer",
+    ]) {
       assert.ok(!text.includes(forbidden), `README still contains removed ${forbidden}`);
     }
+  }
+  for (const [text, marker] of [
+    [readmeZh, "个人工作区位于"], [readmeEn, "The personal workspace lives at"],
+  ] as const) {
+    assert.equal(text.split(marker).length - 1, 1, `README repeats the personal workspace paragraph: ${marker}`);
+  }
+  const authoring = readFileSync(join(skill, "references", "authoring-bots.md"), "utf8");
+  for (const forbidden of ["Optional project CLI link", "bin/bots"]) {
+    assert.ok(!authoring.includes(forbidden), `authoring-bots.md still contains removed ${forbidden}`);
   }
   const agents = readFileSync(join(PACKAGE_ROOT, "AGENTS.md"), "utf8");
   for (const marker of [

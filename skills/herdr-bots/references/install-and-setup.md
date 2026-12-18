@@ -47,8 +47,9 @@ npm ls -g herdr-bots --depth=0
 
 In PowerShell run `$prefix = npm prefix -g`, inspect `Get-Item "$prefix\bots","$prefix\bots.cmd","$prefix\bots.ps1","$prefix\node_modules\herdr-bots" -ErrorAction SilentlyContinue`, and check `npm ls -g herdr-bots --depth=0`. Then:
 
-- Existing hand-written `bots*` launchers are protected: npm fails with `EEXIST` and leaves the file unchanged. Back up or move the reported file yourself before retrying; do not use `--force`.
-- A foreign `node_modules/herdr-bots` directory (or `lib/node_modules/herdr-bots` on Unix) can be replaced or deleted by npm (verified on npm 11), including its files. Back up or move any non-npm/foreign directory before installing; updating a previous npm-owned `herdr-bots` install is safe.
+- Existing hand-written `bots*` launchers, foreign symlinks or dangling bin symlinks at the target are protected on a fresh install: npm fails with `EEXIST` and leaves the launcher and any foreign package directory untouched (verified on npm 11; on Windows npm checks all `bots`/`bots.cmd`/`bots.ps1` shim paths as a set). Back up or move the reported file yourself before retrying; do not use `--force`.
+- A foreign `node_modules/herdr-bots` directory (or `lib/node_modules/herdr-bots` on Unix) with no launcher conflict can be replaced or deleted by npm (verified on npm 11), including its files. Back up or move any non-npm/foreign directory before installing.
+- Partial-conflict warning: on a reinstall/update of an existing npm-owned `herdr-bots` package, npm may overwrite a launcher you replaced or hand-edited in the prefix bin directory without reporting `EEXIST` (verified on npm 11). Before rerunning npm install, inspect existing `bots*` entries: if any is a regular file, hand-edited shim, or symlink not pointing into the `herdr-bots` package, back it up or move it first. Do not hand-edit npm-owned shims; if npm overwrites or leaves a partial entry during a failed conflict, restore your backup and remove only the conflicting `bots*`/`node_modules/herdr-bots` paths before retrying.
 - Legacy global artifacts from earlier development builds (old self-built launcher/data paths such as `~/.local/bin/bots*`, `~/.local/share/herdr-bots/global`, `~/Library/Application Support/herdr-bots/global`, `~/AppData/Local/herdr-bots/global`) are not managed by this package. Inspect, back up and remove old entries so PATH has only one `bots`; migration is manual and existing workspaces, memory and Skill files are preserved.
 - npm global installation scope only makes the command reachable. The `-g/--global` CLI flag selects the personal workspace `~/.herdr-bots/`; it is independent of npm's `-g` install scope.
 
@@ -79,7 +80,7 @@ bots coord --resolve --json
 bots console
 ```
 
-Plain `bots` prints help. Plain `bots setup` installs neither bot. Use `bots setup --with-console` to add Console to a Coordinator workspace, or `bots setup --with-coordinator` to add Coordinator independently. Start one project directly with `bots coord` (alias `bots coordinator`). Both shortcuts use the current directory and accept `--bot <ref>`.
+In a project shell without the optional global command or an agent runtime shim, substitute `node .agents/skills/herdr-bots/scripts/bots.mjs` for `bots` in the examples below. Plain `bots` prints help. Plain `bots setup` installs neither bot. Use `bots setup --with-console` to add Console to a Coordinator workspace, or `bots setup --with-coordinator` to add Coordinator independently. Start one project directly with `bots coord` (alias `bots coordinator`). Both shortcuts use the current directory and accept `--bot <ref>`.
 
 Setup skips existing bot directories. Compare custom instructions against the installed skill's `scripts/assets/templates/<name>/AGENTS.md` and merge selected changes manually. Each bot keeps its own local memory. Pi uses separate `runtime/sessions/console/` and `runtime/sessions/coordinator/` directories. Setup leaves history in place. Start a new session to load updated launch options and instructions.
 
@@ -114,7 +115,7 @@ The executable entry, the personal workspace and project workspaces are separate
 
 - **Project workspace**: `<project>/.herdr-bots/`, initialized with `bots setup`; discovered from the nearest ancestor of `cwd`.
 - **Personal workspace**: `~/.herdr-bots/`, selected explicitly with `-g` / `--global` on every home-capable command (`setup`, `ls`, `peers`, `adapters`, `doctor`, `init`, `repo`, `memory`, `doc`, `resolve`, `run`, `console`, `coord` and `team` subcommands). It owns independent config, bots, teams, memory, sessions and repo memory.
-- **Global executable entry**: the optional user command installed by the official installer; it does not choose a workspace by itself.
+- **Global executable entry**: an optional local private npm package installed with `npm install -g --install-links <local Skill directory>` and removed with `npm uninstall -g herdr-bots`; npm global installation scope does not choose a workspace by itself.
 
 `bots` resolves the active workspace strictly in this order:
 1. Explicit `--home <dir>` or `-g/--global` (mutually exclusive; `-g/--global` selects `~/.herdr-bots/`; `--home` also accepts paths ending in `.herdr-bots`, e.g. `--home ~/.config/.herdr-bots`)

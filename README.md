@@ -69,14 +69,13 @@ node .agents/skills/herdr-bots/scripts/bots.mjs coord --resolve
 
 ### 全局入口、个人工作区与项目工作区
 
-本仓采用**项目零安装**：完整 Skill 目录本身即离线、零第三方依赖的打包 CLI，不需要项目安装脚本、项目 bin（例如 `.herdr-bots/bin/bots`）、项目 `npm install -D` 或 `npx` 下载路径。`setup` 只初始化 `.herdr-bots/` 工作区，不写宿主 `package.json`、锁文件、`node_modules`、持久 `PATH`、项目 bin 或全局目录；旧项目已有的 `.herdr-bots/bin/bots` 入口、配置和用户文件会保留，迁移时人工检查、备份并移除旧入口即可。
+本仓采用**项目零安装**：完整 Skill 目录本身即离线、零第三方依赖的打包 CLI，不需要项目安装程序、项目 bin（例如 `.herdr-bots/bin/bots`）、项目 `npm install -D` 或 `npx` 下载路径。`setup` 只初始化 `.herdr-bots/` 工作区，不写宿主 `package.json`、锁文件、`node_modules`、持久 `PATH`、项目 bin 或全局目录；旧项目已有的 `.herdr-bots/bin/bots` 入口、配置和用户文件会保留，迁移时人工检查、备份并移除旧入口即可。
 
 `-g/--global` 是 bots 的**个人工作区**开关（选择 `~/.herdr-bots/`），与 npm 的 `-g` 安装范围完全独立。个人工作区位于 `~/.herdr-bots/`，用 `-g` / `--global` 显式选择，适用于 `setup`、`ls`、`peers`、`adapters`、`doctor`、`init`、`repo`、`memory`、`doc`、`resolve`、`run`、`console`、`coord` 和 `team` 子命令。它与 `--home` 互斥并优先于 `$HERDR_BOTS_HOME`。`bots run <bot> -g` 和 `bots resolve <bot> -g` 默认使用调用时目录，`--cwd` 可覆盖。家目录下已有 `~/.herdr-bots/` 不会让普通项目自动继承；个人工作区也不授予整个家目录的共享 Bot 写权限，共享 Bot 编辑需在 `~/.herdr-bots/` 内执行。
 
-如果确实需要项目外的 `bots` 命令，可把本地 Skill 目录作为私有 npm 包离线安装：`npm install -g --install-links <本地 Skill 目录>`，用 `npm uninstall -g herdr-bots` 卸载。Skill 自带最小 `package.json`（`name=herdr-bots`、`private=true`、`bin.bots=./scripts/bots.mjs`，无依赖/无安装钩子，禁止发布）。`--install-links` 会把包复制进 npm prefix，源 Skill 删除或移动后仍可用且卸载干净；直接目录安装可能链接源目录，移源后会失效且卸载可能留下悬空 bin 链接；离线 `npm pack` 后安装 `.tgz` 是等效的复制方式。安装前先检查 `npm prefix -g` 下已有的 `bin/bots*` 启动器和 `node_modules/herdr-bots`：手写启动器会被 npm 以 `EEXIST` 拒绝并保留，外来 package 目录可能被 npm 替换/删除（已实测 npm 11），务必先备份或移动冲突文件，绝不使用 `--force`。旧开发版全局遗留（旧自建启动器/数据目录）不会被自动清理，请手工检查、备份并移除，避免 PATH 中出现两个 `bots`。npm 全局安装只提供命令，不选择工作区；工作区仍由 `--home`、`-g/--global`（个人工作区）、`$HERDR_BOTS_HOME` 或祖先发现决定。平台不支持时只使用受支持的入口，不要手写启动器。
+如果确实需要项目外的 `bots` 命令，可把本地 Skill 目录作为私有 npm 包离线安装：`npm install -g --install-links <本地 Skill 目录>`，用 `npm uninstall -g herdr-bots` 卸载。Skill 自带最小 `package.json`（`name=herdr-bots`、`private=true`、`bin.bots=./scripts/bots.mjs`，无依赖/无安装钩子，禁止发布）。`--install-links` 会把包复制进 npm prefix，源 Skill 删除或移动后仍可用且卸载干净；直接目录安装可能链接源目录，移源后会失效且卸载可能留下悬空 bin 链接；离线 `npm pack` 后安装 `.tgz` 是等效的复制方式。安装前先检查 `npm prefix -g` 下已有的 `bin/bots*` 启动器和 `node_modules/herdr-bots`：新建安装遇到手写启动器时 npm 会以 `EEXIST` 拒绝并保留（与外来 package 目录同时存在时两者都保留），外来 package 目录可能被 npm 替换/删除；已有 npm 安装更新时也可能覆盖被手改的启动器（均实测 npm 11），务必先检查备份/移动冲突文件，绝不使用 `--force`。旧开发版全局遗留（旧自建启动器/数据目录）不会被自动清理，请手工检查、备份并移除，避免 PATH 中出现两个 `bots`。npm 全局安装只提供命令，不选择工作区；工作区仍由 `--home`、`-g/--global`（个人工作区）、`$HERDR_BOTS_HOME` 或祖先发现决定。平台不支持时只使用受支持的入口，不要手写启动器。
 
 启动子 Bot 时，内部 runtime shim 仍会生成 `<caller>/.herdr-bots/runtime/bin/bots` 并把目录前置到子进程 `PATH`；Windows 同时生成 `bots`（Git Bash/POSIX）、代码页无关的 `bots.cmd`（cmd/PowerShell）与内部 ASCII 辅助脚本 `herdr-bots-launcher.ps1`，保留控制台代码页/环境/cwd、特殊参数与真实退出码。`--resolve` 干跑保持严格只读。
-个人工作区位于 `~/.herdr-bots/`，用 `-g` / `--global` 显式选择，适用于 `setup`、`ls`、`peers`、`adapters`、`doctor`、`init`、`repo`、`memory`、`doc`、`resolve`、`run`、`console`、`coord` 和 `team` 子命令。它与 `--home` 互斥并优先于 `$HERDR_BOTS_HOME`。`bots run <bot> -g` 和 `bots resolve <bot> -g` 默认使用调用时目录，`--cwd` 可覆盖。家目录下已有 `~/.herdr-bots/` 不会让普通项目自动继承；个人工作区也不授予整个家目录的共享 Bot 写权限，共享 Bot 编辑需在 `~/.herdr-bots/` 内执行。
 
 ### 创建一个审查 Bot
 
@@ -123,7 +122,7 @@ Console 和 Coordinator 默认可读写，获准后可以派发任务。普通 `
 ## 更多文档
 
 - 范式设计与设计原则：[`docs/PARADIGM.md`](docs/PARADIGM.md)
-- 自包含 Agent Skill：[`skills/herdr-bots/`](skills/herdr-bots/SKILL.md) 随包提供 `SKILL.md`、`scripts/bots.mjs`、独立适配器、资产和安装脚本。项目里运行 `bots --skill` 查看 Agent 手册，`bots <cmd> --help` 查看完整参数。
+- 自包含 Agent Skill：[`skills/herdr-bots/`](skills/herdr-bots/SKILL.md) 随包提供 `SKILL.md`、`references/`、`scripts/bots.mjs`、独立适配器、资产和生成的私有 npm 包清单 `package.json`。项目里运行 `bots --skill` 查看 Agent 手册，`bots <cmd> --help` 查看完整参数。
 - 详细设置：[安装与设置](skills/herdr-bots/references/install-and-setup.md)、[团队与角色](skills/herdr-bots/references/teams.md)、[Bot 配置](skills/herdr-bots/references/authoring-bots.md)、[适配新 CLI](skills/herdr-bots/references/how-to-adapt-new-cli.md)
 
 ## 开发

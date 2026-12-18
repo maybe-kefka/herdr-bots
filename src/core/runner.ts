@@ -24,7 +24,7 @@ import { loadPeers, parseBotRef } from "./peers.js";
 import { getBot, listBots, migrateBotInstructions, validateBotName } from "./registry.js";
 import { listRepoDocs, resolveRepoContext } from "./repo-docs.js";
 import { configuredClis, loadModelRouting, resolveRoute } from "./routing.js";
-import { launcherFiles } from "./launchers.js";
+import { launcherFiles, WINDOWS_LAUNCHER_HELPER } from "./launchers.js";
 
 export function shellQuote(arg: string): string {
   if (/^[a-zA-Z0-9_./:=+-]+$/.test(arg)) return arg;
@@ -394,12 +394,16 @@ export function materializeRuntimeCli(
   const platform = options.platform ?? process.platform;
   const nodePath = options.nodePath ?? process.execPath;
   const entry = options.entryPath ?? realpathSync(process.argv[1]);
-  const files = launcherFiles(platform, nodePath, entry);
+  const generated = launcherFiles(platform, nodePath, entry);
+  // Publish the marker-tolerant helper before the launchers it serves so a refresh never pairs new launchers with an old exact-marker helper.
+  const files = platform === "win32"
+    ? [...generated].sort((a, b) => Number(b.name === WINDOWS_LAUNCHER_HELPER) - Number(a.name === WINDOWS_LAUNCHER_HELPER))
+    : generated;
   mkdirSync(binDir, { recursive: true });
   const written: string[] = [];
   for (const file of files) {
     const dest = join(binDir, file.name);
-    // Publish each generated file atomically; concurrent refreshes may briefly mix generations.
+    // Publish each generated file atomically; the helper-first order keeps concurrent refreshes usable.
     const temp = `${dest}.${randomUUID()}.tmp`;
     try {
       writeFileSync(temp, file.content, { mode: 0o755, flag: "wx" });

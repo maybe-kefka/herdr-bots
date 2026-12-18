@@ -5,7 +5,6 @@ export const WINDOWS_LAUNCHER_HELPER = "herdr-bots-launcher.ps1";
 export interface LauncherFile {
   name: string;
   content: string;
-  internal?: boolean;
 }
 
 function sha256(data: Buffer | string): string {
@@ -44,18 +43,16 @@ export function buildCmdLauncherContent(nodePath: string, cliPath: string): stri
 }
 
 export function buildCmdLauncherHelperContent(nodePath: string, cliPath: string): string {
-  const marker = launcherMarker(nodePath, cliPath);
   const nodeEncoded = Buffer.from(nodePath, "utf8").toString("base64");
   const cliEncoded = Buffer.from(cliPath, "utf8").toString("base64");
   const lines = [
     "$ErrorActionPreference = 'Stop'",
     `$node = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${nodeEncoded}'))`,
     `$cli = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${cliEncoded}'))`,
-    `$marker = '${marker}'`,
     "$commandLine = [Environment]::CommandLine",
-    "$index = $commandLine.IndexOf($marker, [StringComparison]::Ordinal)",
-    "if ($index -lt 0) { [Console]::Error.WriteLine('herdr-bots launcher: missing argument marker'); exit 1 }",
-    "$rest = $commandLine.Substring($index + $marker.Length)",
+    "$match = [regex]::Match($commandLine, 'HERDR_BOTS_ARGS_[0-9a-f]{16}')",
+    "if (-not $match.Success) { [Console]::Error.WriteLine('herdr-bots launcher: missing argument marker'); exit 1 }",
+    "$rest = $commandLine.Substring($match.Index + $match.Length)",
     "if ($rest.StartsWith(' ')) { $rest = $rest.Substring(1) }",
     "$arguments = '\"' + $cli + '\"'",
     "if ($rest.Length -gt 0) { $arguments = $arguments + ' ' + $rest }",
@@ -84,11 +81,7 @@ export function launcherFiles(platform: NodeJS.Platform, nodePath: string, cliPa
   }];
   if (platform === "win32") {
     files.push({ name: "bots.cmd", content: buildCmdLauncherContent(nodePath, cliPath) });
-    files.push({
-      name: WINDOWS_LAUNCHER_HELPER,
-      content: buildCmdLauncherHelperContent(nodePath, cliPath),
-      internal: true,
-    });
+    files.push({ name: WINDOWS_LAUNCHER_HELPER, content: buildCmdLauncherHelperContent(nodePath, cliPath) });
   }
   return files;
 }

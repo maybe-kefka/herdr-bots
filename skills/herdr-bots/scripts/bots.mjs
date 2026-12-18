@@ -5945,18 +5945,16 @@ ${buildCmdLauncherBody(marker)}\r
 `;
 }
 function buildCmdLauncherHelperContent(nodePath, cliPath) {
-  const marker = launcherMarker(nodePath, cliPath);
   const nodeEncoded = Buffer.from(nodePath, "utf8").toString("base64");
   const cliEncoded = Buffer.from(cliPath, "utf8").toString("base64");
   const lines = [
     "$ErrorActionPreference = 'Stop'",
     `$node = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${nodeEncoded}'))`,
     `$cli = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${cliEncoded}'))`,
-    `$marker = '${marker}'`,
     "$commandLine = [Environment]::CommandLine",
-    "$index = $commandLine.IndexOf($marker, [StringComparison]::Ordinal)",
-    "if ($index -lt 0) { [Console]::Error.WriteLine('herdr-bots launcher: missing argument marker'); exit 1 }",
-    "$rest = $commandLine.Substring($index + $marker.Length)",
+    "$match = [regex]::Match($commandLine, 'HERDR_BOTS_ARGS_[0-9a-f]{16}')",
+    "if (-not $match.Success) { [Console]::Error.WriteLine('herdr-bots launcher: missing argument marker'); exit 1 }",
+    "$rest = $commandLine.Substring($match.Index + $match.Length)",
     "if ($rest.StartsWith(' ')) { $rest = $rest.Substring(1) }",
     `$arguments = '"' + $cli + '"'`,
     "if ($rest.Length -gt 0) { $arguments = $arguments + ' ' + $rest }",
@@ -5985,11 +5983,7 @@ function launcherFiles(platform, nodePath, cliPath) {
   }];
   if (platform === "win32") {
     files.push({ name: "bots.cmd", content: buildCmdLauncherContent(nodePath, cliPath) });
-    files.push({
-      name: WINDOWS_LAUNCHER_HELPER,
-      content: buildCmdLauncherHelperContent(nodePath, cliPath),
-      internal: true
-    });
+    files.push({ name: WINDOWS_LAUNCHER_HELPER, content: buildCmdLauncherHelperContent(nodePath, cliPath) });
   }
   return files;
 }
@@ -6290,7 +6284,8 @@ function materializeRuntimeCli(binDir, options = {}) {
   const platform = options.platform ?? process.platform;
   const nodePath = options.nodePath ?? process.execPath;
   const entry = options.entryPath ?? realpathSync4(process.argv[1]);
-  const files = launcherFiles(platform, nodePath, entry);
+  const generated = launcherFiles(platform, nodePath, entry);
+  const files = platform === "win32" ? [...generated].sort((a, b) => Number(b.name === WINDOWS_LAUNCHER_HELPER) - Number(a.name === WINDOWS_LAUNCHER_HELPER)) : generated;
   mkdirSync4(binDir, { recursive: true });
   const written = [];
   for (const file of files) {

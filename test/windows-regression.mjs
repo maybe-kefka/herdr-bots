@@ -765,9 +765,35 @@ function run() {
     expect(!existsSync(globalPaths.packageDir), "failed npm install left a package directory");
     rmSync(globalPaths.bin);
 
-    // Foreign package directory: record whether npm replaces it (preflight backup guidance is required).
+    // Partial Windows shim conflict: only bots.ps1 exists as a hand-written file; npm checks the shim set and aborts.
+    writeFileSync(globalPaths.psBin, "# user-owned ps1\n", "utf8");
+    result = runNpm("npm-partial-shim-conflict", ["install", "-g", "--install-links", sourceB], { cwd: sandbox, env: npmEnv });
+    expect(result.status !== 0, "npm install should fail on a partial hand-written shim set");
+    expect(`${result.stdout}\n${result.stderr}`.toLowerCase().includes("eexist"), "partial shim conflict did not report EEXIST");
+    expect(readFileSync(globalPaths.psBin, "utf8") === "# user-owned ps1\n", "npm changed a hand-written bots.ps1");
+    expect(!existsSync(globalPaths.bin), "failed partial shim install created bots.cmd");
+    expect(!existsSync(globalPaths.shellBin), "failed partial shim install created bots");
+    expect(!existsSync(globalPaths.packageDir), "failed partial shim install left a package directory");
+    rmSync(globalPaths.psBin);
+
+    // Combined conflict: hand-written bots.cmd plus a foreign package directory; both stay untouched on failure.
     mkdirSync(globalPaths.packageDir, { recursive: true });
     const foreignFile = join(globalPaths.packageDir, "keep.txt");
+    writeFileSync(foreignFile, "user-owned\n", "utf8");
+    writeFileSync(globalPaths.bin, "@echo off\r\necho user-owned\r\n", "utf8");
+    result = runNpm("npm-combined-conflict", ["install", "-g", "--install-links", sourceB], { cwd: sandbox, env: npmEnv });
+    expect(result.status !== 0, "npm install should fail on combined launcher/package conflicts");
+    expect(`${result.stdout}\n${result.stderr}`.toLowerCase().includes("eexist"), "combined conflict did not report EEXIST");
+    expect(readFileSync(globalPaths.bin, "utf8") === "@echo off\r\necho user-owned\r\n",
+      "combined conflict changed the hand-written bots.cmd");
+    const combinedPreserved = existsSync(foreignFile);
+    observations.push({ id: "combined-launcher-package-conflict", preserved: combinedPreserved });
+    expect(combinedPreserved, "combined conflict removed a file from the foreign package directory");
+    rmSync(globalPaths.bin);
+    rmSync(globalPaths.packageDir, { recursive: true, force: true });
+
+    // Foreign package directory without a launcher conflict: record whether npm replaces it.
+    mkdirSync(globalPaths.packageDir, { recursive: true });
     writeFileSync(foreignFile, "user-owned\n", "utf8");
     result = runNpm("npm-foreign-package-dir", ["install", "-g", "--install-links", sourceB], { cwd: sandbox, env: npmEnv });
     expectOk(result, "npm install over a foreign package directory failed");
@@ -779,6 +805,28 @@ function run() {
     expectOk(runNpm("npm-cleanup-conflict", ["uninstall", "-g", "herdr-bots"], { cwd: sandbox, env: npmEnv }),
       "npm cleanup uninstall failed");
     expect(entries(npmPrefix).length === 0, `unexpected npm prefix residue after cleanup: ${entries(npmPrefix).join(", ")}`);
+
+    // Partial update risk: with npm-owned package installed, replacing bots.cmd by hand and reinstalling may overwrite it.
+    expectOk(runNpm("npm-partial-update-install", ["install", "-g", "--install-links", sourceB], { cwd: sandbox, env: npmEnv }),
+      "npm install for partial update risk failed");
+    writeFileSync(globalPaths.bin, "@echo off\r\necho user-edited\r\n", "utf8");
+    result = runNpm("npm-partial-update-reinstall", ["install", "-g", "--install-links", sourceB], { cwd: sandbox, env: npmEnv });
+    const overwritten = result.status === 0 && readFileSync(globalPaths.bin, "utf8") !== "@echo off\r\necho user-edited\r\n";
+    observations.push({ id: "reinstall-modified-launcher", status: result.status, overwritten });
+    logLine(`OBSERVATION reinstall-modified-launcher status=${result.status} overwritten=${overwritten}`);
+    if (result.status === 0) {
+      expectOk(runCmd("npm-partial-update-version", "bots.cmd --version", { cwd: sandbox, env: npmPathEnv }),
+        "npm-installed entry failed after partial update");
+    } else {
+      expect(readFileSync(globalPaths.bin, "utf8") === "@echo off\r\necho user-edited\r\n",
+        "failed partial update did not preserve the hand-written launcher");
+    }
+    result = runNpm("npm-partial-update-cleanup", ["uninstall", "-g", "herdr-bots"], { cwd: sandbox, env: npmEnv });
+    expectOk(result, "npm partial-update cleanup uninstall failed");
+    for (const leftover of [globalPaths.bin, globalPaths.shellBin, globalPaths.psBin]) {
+      if (existsSync(leftover)) rmSync(leftover);
+    }
+    expect(entries(npmPrefix).length === 0, `unexpected npm prefix residue after partial update cleanup: ${entries(npmPrefix).join(", ")}`);
   });
 
   step("host-console-state", () => {

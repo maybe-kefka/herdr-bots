@@ -21,8 +21,6 @@ test("Windows runtime launchers are pure ASCII and carry Unicode and percent pat
   const bots = files.find(file => file.name === "bots")!;
   const cmd = files.find(file => file.name === "bots.cmd")!;
   const helper = files.find(file => file.name === WINDOWS_LAUNCHER_HELPER)!;
-  assert.equal(cmd.internal, undefined);
-  assert.equal(helper.internal, true);
   assert.match(bots.content, /^#!\/bin\/sh\nexec /);
   assert.ok(bots.content.includes("/c/Users/张三/Program Files/node 100% %pair%/node.exe"));
   assert.ok(bots.content.includes("/c/Users/张三/Projects/workspace 100% %pair%/.herdr-bots/runtime/bin/../bots.mjs"));
@@ -50,10 +48,11 @@ test("Windows runtime launchers are pure ASCII and carry Unicode and percent pat
   assert.ok(helper.content.includes("ExitCode"));
   assert.equal(helper.content.includes("chcp"), false);
 
-  const marker = /HERDR_BOTS_ARGS_[0-9a-f]{16}/.exec(helper.content)?.[0];
+  const marker = /HERDR_BOTS_ARGS_[0-9a-f]{16}/.exec(cmd.content)?.[0];
   assert.ok(marker);
-  assert.equal(helper.content.split(marker).length - 1, 1);
   assert.equal(cmd.content.split(marker).length - 1, 1);
+  assert.ok(helper.content.includes("HERDR_BOTS_ARGS_[0-9a-f]{16}"));
+  assert.ok(helper.content.includes("[regex]::Match"));
 
   assert.equal(buildCmdLauncherContent(nodePath, cliPath), cmd.content);
   assert.equal(buildCmdLauncherHelperContent(nodePath, cliPath), helper.content);

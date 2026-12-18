@@ -38,7 +38,6 @@ Keep reusable decision rules in each bot's `AGENTS.md`, individual preferences i
 ```text
 <repo>/.herdr-bots/
 ├── .gitignore                 # Self-managed ignore rules (never modifies host root .gitignore)
-├── bin/bots                   # [Git-ignored] Optional project CLI link
 ├── adapters/<cli>.mjs         # [Optional] Custom CLI adapter (or ignored <cli>.local.mjs)
 ├── bots/                      # [Git-tracked] Shared bot assets (project-specific or reusable roles)
 │   └── <name>/
@@ -55,7 +54,7 @@ Keep reusable decision rules in each bot's `AGENTS.md`, individual preferences i
 ├── peers.local.jsonc          # [Optional, ignored] Machine-local peer aliases (overrides peers.jsonc)
 ├── config.example.jsonc       # [Git-tracked] Shared configuration template
 ├── config.local.jsonc         # [Git-ignored] Routing, defaults and bot overrides
-└── runtime/                   # [Git-ignored] CLI shim in bin/, sessions/<bot>/ and composed/ cache
+└── runtime/                   # [Git-ignored] runtime/bin/ CLI shim, sessions/<bot>/ and composed/ cache
 ```
 
 ### Git Tracking Boundary (One Rule)
@@ -63,7 +62,7 @@ Keep reusable decision rules in each bot's `AGENTS.md`, individual preferences i
 Ask: *"If another person clones this repository on another machine, is this file useful and safe?"*
 
 - **Always tracked**: `bots/<name>/{bot.jsonc, AGENTS.md, skills/}`, `config.example.jsonc`, `.herdr-bots/.gitignore`, optional `peers.jsonc`.
-- **Always local (ignored)**: `config.local.jsonc`, `bin/`, `runtime/`, `bots.local/`, `teams.local/`, `*.local.*` (`AGENTS.local.md`, `peers.local.jsonc`).
+- **Always local (ignored)**: `config.local.jsonc`, `runtime/`, `bots.local/`, `teams.local/`, `*.local.*` (`AGENTS.local.md`, `peers.local.jsonc`); an old legacy `bin/` directory from earlier versions is ignored and left for manual migration if present.
 - **Per-repo choice**: `repos/`—ignore it (`bots setup --ignore-repos`) in public generic coordinator repos; optionally track it in private personal coordinator repos if you want cross-machine sync.
 
 ## `bot.jsonc` Contract
