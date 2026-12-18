@@ -28,6 +28,7 @@ import { basename, dirname, join, relative, resolve, sep, win32 } from "node:pat
 import { spawnSync } from "node:child_process";
 var GLOBAL_PRODUCT = "herdr-bots";
 var GLOBAL_SCHEMA_VERSION = 1;
+var WINDOWS_LAUNCHER_HELPER = "herdr-bots-launcher.ps1";
 function toPosixPath(value) {
   return value.split(sep).join("/");
 }
@@ -83,35 +84,133 @@ function shellQuote(value) {
   if (/^[a-zA-Z0-9_./:=+-]+$/.test(value)) return value;
   return `'${value.replace(/'/g, "'\\''")}'`;
 }
-function cmdQuote(value) {
-  return `"${value.replaceAll("%", "%%")}"`;
+function launcherMarker(nodePath, cliPath) {
+  return `HERDR_BOTS_ARGS_${sha256(`${nodePath}\0${cliPath}`).slice(0, 16)}`;
+}
+function psSingleQuote(value) {
+  return `'${value.replaceAll("'", "''")}'`;
+}
+function encodePowerShellCommand(script) {
+  return Buffer.from(script, "utf16le").toString("base64");
 }
 function buildLauncherContent(nodePath, cliPath) {
   return `#!/bin/sh
 exec ${shellQuote(nodePath)} ${shellQuote(cliPath)} "$@"
 `;
 }
+function buildCmdLauncherBody(marker) {
+  const powershell = `"%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"`;
+  const args = `-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%~dp0${WINDOWS_LAUNCHER_HELPER}" ${marker} %*`;
+  return `${powershell} ${args} & exit /b`;
+}
 function buildCmdLauncherContent(nodePath, cliPath) {
+  const marker = launcherMarker(nodePath, cliPath);
   return `@echo off\r
-${cmdQuote(nodePath)} ${cmdQuote(cliPath)} %*\r
+setlocal DisableDelayedExpansion\r
+${buildCmdLauncherBody(marker)}\r
+`;
+}
+function buildCmdLauncherHelperContent(nodePath, cliPath) {
+  const marker = launcherMarker(nodePath, cliPath);
+  const nodeEncoded = Buffer.from(nodePath, "utf8").toString("base64");
+  const cliEncoded = Buffer.from(cliPath, "utf8").toString("base64");
+  const lines = [
+    "$ErrorActionPreference = 'Stop'",
+    `$node = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${nodeEncoded}'))`,
+    `$cli = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${cliEncoded}'))`,
+    `$marker = '${marker}'`,
+    "$commandLine = [Environment]::CommandLine",
+    "$index = $commandLine.IndexOf($marker, [StringComparison]::Ordinal)",
+    "if ($index -lt 0) { [Console]::Error.WriteLine('herdr-bots launcher: missing argument marker'); exit 1 }",
+    "$rest = $commandLine.Substring($index + $marker.Length)",
+    "if ($rest.StartsWith(' ')) { $rest = $rest.Substring(1) }",
+    `$arguments = '"' + $cli + '"'`,
+    "if ($rest.Length -gt 0) { $arguments = $arguments + ' ' + $rest }",
+    "$startInfo = New-Object System.Diagnostics.ProcessStartInfo",
+    "$startInfo.FileName = $node",
+    "$startInfo.Arguments = $arguments",
+    "$startInfo.WorkingDirectory = [Environment]::CurrentDirectory",
+    "$startInfo.UseShellExecute = $false",
+    "$startInfo.CreateNoWindow = $false",
+    "try {",
+    "  $process = [System.Diagnostics.Process]::Start($startInfo)",
+    "  $process.WaitForExit()",
+    "  exit $process.ExitCode",
+    "} catch {",
+    "  [Console]::Error.WriteLine('herdr-bots launcher: ' + $_.Exception.Message)",
+    "  exit 1",
+    "}"
+  ];
+  return `${lines.join("\r\n")}\r
 `;
 }
 function launcherFiles(platform, nodePath, cliPath) {
   const files = [{ name: "bots", content: buildLauncherContent(nodePath, cliPath) }];
   if (platform === "win32") {
     files.push({ name: "bots.cmd", content: buildCmdLauncherContent(nodePath, cliPath) });
+    files.push({
+      name: WINDOWS_LAUNCHER_HELPER,
+      content: buildCmdLauncherHelperContent(nodePath, cliPath),
+      internal: true
+    });
   }
   return files;
+}
+function escapeCmdFilePercent(value) {
+  return value.replaceAll("%", "%%");
+}
+function formatPowerShellHint(script, binDir, uninstall) {
+  return `node ${psSingleQuote(script)}${uninstall ? " --uninstall" : ""} --global --bin-dir ${psSingleQuote(binDir)}`;
+}
+function formatCmdFileHint(script, binDir, uninstall) {
+  return `node "${escapeCmdFilePercent(script)}"${uninstall ? " --uninstall" : ""} --global --bin-dir "${escapeCmdFilePercent(binDir)}"`;
+}
+function formatCmdPromptHint(script, binDir, uninstall) {
+  const command = `& node ${psSingleQuote(script)}${uninstall ? " --uninstall" : ""} --global --bin-dir ${psSingleQuote(binDir)}; exit $LASTEXITCODE`;
+  return `powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ${encodePowerShellCommand(command)}`;
 }
 function formatGlobalInstallHints(options) {
   const platform = options.platform ?? process.platform;
   const script = platform === "win32" ? win32.join(options.sourceSkillDir, "scripts", "install.mjs") : join(options.sourceSkillDir, "scripts", "install.mjs");
-  const quote = platform === "win32" ? (value) => `"${value.replace(/"/g, '""')}"` : shellQuote;
-  const binArg = ` --bin-dir ${quote(options.binDir)}`;
-  return {
-    update: `node ${quote(script)} --global${binArg}`,
-    uninstall: `node ${quote(script)} --uninstall --global${binArg}`
+  if (platform !== "win32") {
+    const binArg = ` --bin-dir ${shellQuote(options.binDir)}`;
+    return {
+      update: `node ${shellQuote(script)} --global${binArg}`,
+      uninstall: `node ${shellQuote(script)} --uninstall --global${binArg}`
+    };
+  }
+  const hints = {
+    update: formatPowerShellHint(script, options.binDir, false),
+    uninstall: formatPowerShellHint(script, options.binDir, true),
+    windows: {
+      cmdPrompt: {
+        update: formatCmdPromptHint(script, options.binDir, false),
+        uninstall: formatCmdPromptHint(script, options.binDir, true)
+      },
+      cmdFile: {
+        update: formatCmdFileHint(script, options.binDir, false),
+        uninstall: formatCmdFileHint(script, options.binDir, true)
+      },
+      powershell: {
+        update: formatPowerShellHint(script, options.binDir, false),
+        uninstall: formatPowerShellHint(script, options.binDir, true)
+      }
+    }
   };
+  return hints;
+}
+function formatGlobalHintLines(hints, platform) {
+  if (platform === "win32" && hints.windows) {
+    return [
+      `Update (cmd): ${hints.windows.cmdPrompt.update}`,
+      `Uninstall (cmd): ${hints.windows.cmdPrompt.uninstall}`,
+      `Update (.cmd file): ${hints.windows.cmdFile.update}`,
+      `Uninstall (.cmd file): ${hints.windows.cmdFile.uninstall}`,
+      `Update (PowerShell): ${hints.windows.powershell.update}`,
+      `Uninstall (PowerShell): ${hints.windows.powershell.uninstall}`
+    ];
+  }
+  return [`Update: ${hints.update}`, `Uninstall: ${hints.uninstall}`];
 }
 function pathStatus(targetPath) {
   const link = lstatSync(targetPath, { throwIfNoEntry: false });
@@ -469,7 +568,7 @@ function installGlobal(options) {
     manifestFile: layout.manifestFile,
     cliPath: layout.cliPath,
     sourceSkillDir: skillDir,
-    launchers: replaceEntries.map((item) => item.dest),
+    launchers: replaceEntries.filter((item) => !item.internal).map((item) => item.dest),
     updated: Boolean(existing),
     migratedOldLinks
   };
@@ -873,7 +972,7 @@ function installProject(options) {
       projectHome,
       binDir,
       bundlePath,
-      launchers: replace.map((item) => item.dest),
+      launchers: replace.filter((item) => !item.internal).map((item) => item.dest),
       updated: Boolean(existing),
       migratedOldLinks: []
     };
@@ -956,7 +1055,7 @@ function uninstallProject(options) {
   }
   const expected = launcherFiles(platform, nodePath, bundlePath);
   const verified = [];
-  for (const name of ["bots", "bots.cmd"]) {
+  for (const name of expected.map((item) => item.name)) {
     const dest = join(binDir, name);
     const stat = lstatSync(dest, { throwIfNoEntry: false });
     if (!stat) continue;
@@ -1150,8 +1249,7 @@ function main() {
         binDir: result2.binDir,
         platform
       });
-      console.log(`Update: ${hints.update}`);
-      console.log(`Uninstall: ${hints.uninstall}`);
+      for (const line of formatGlobalHintLines(hints, platform)) console.log(line);
       console.log(`Add ${result2.binDir} to PATH if it is not already listed.`);
       return;
     }

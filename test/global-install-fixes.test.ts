@@ -71,28 +71,31 @@ test("global install hints execute with spaces and custom bin-dir on POSIX and W
   assert.equal(existsSync(join(dataRoot, "scripts", "bots.mjs")), false);
   assert.equal(existsSync(bin), false);
 
-  const formatHints = (installCore as unknown as {
-    formatGlobalInstallHints?: (options: { sourceSkillDir: string; binDir: string; platform?: NodeJS.Platform }) =>
-      { update: string; uninstall: string };
-  }).formatGlobalInstallHints;
-  assert.equal(typeof formatHints, "function");
-  const windows = formatHints!({
+  const formatHints = installCore.formatGlobalInstallHints;
+  const windows = formatHints({
     sourceSkillDir: "C:\\Users\\Some User\\skill dir",
     binDir: "C:\\Tools\\bots bin",
     platform: "win32",
   });
+  assert.ok(windows.windows);
   assert.equal(
-    windows.update,
+    windows.windows!.powershell.update,
+    "node 'C:\\Users\\Some User\\skill dir\\scripts\\install.mjs' --global --bin-dir 'C:\\Tools\\bots bin'"
+  );
+  assert.equal(
+    windows.windows!.powershell.uninstall,
+    "node 'C:\\Users\\Some User\\skill dir\\scripts\\install.mjs' --uninstall --global --bin-dir 'C:\\Tools\\bots bin'"
+  );
+  assert.equal(
+    windows.windows!.cmdFile.update,
     'node "C:\\Users\\Some User\\skill dir\\scripts\\install.mjs" --global --bin-dir "C:\\Tools\\bots bin"'
   );
-  assert.equal(
-    windows.uninstall,
-    'node "C:\\Users\\Some User\\skill dir\\scripts\\install.mjs" --uninstall --global --bin-dir "C:\\Tools\\bots bin"'
-  );
-  const posix = formatHints!({ sourceSkillDir: "/tmp/skill source", binDir: "/tmp/bin dir", platform: "linux" });
+  assert.match(windows.windows!.cmdPrompt.update, /^powershell\.exe .* -EncodedCommand [A-Za-z0-9+/=]+$/);
+  const posix = formatHints({ sourceSkillDir: "/tmp/skill source", binDir: "/tmp/bin dir", platform: "linux" });
   assert.match(posix.update, /^node '/);
   assert.ok(posix.update.includes("'/tmp/skill source/scripts/install.mjs'"));
   assert.ok(posix.update.includes("--bin-dir '/tmp/bin dir'"));
+  assert.equal(posix.windows, undefined);
 });
 
 test("foreign conflicts keep another bin record and give safe migration guidance", t => {

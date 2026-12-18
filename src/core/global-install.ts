@@ -9,6 +9,7 @@ import { spawnSync } from "node:child_process";
 
 export const GLOBAL_PRODUCT = "herdr-bots";
 export const GLOBAL_SCHEMA_VERSION = 1;
+export const WINDOWS_LAUNCHER_HELPER = "herdr-bots-launcher.ps1";
 
 export interface GlobalContextOptions {
   home?: string;
@@ -183,43 +184,162 @@ function shellQuote(value: string): string {
   return `'${value.replace(/'/g, "'\\''")}'`;
 }
 
-function cmdQuote(value: string): string {
-  return `"${value.replaceAll("%", "%%")}"`;
+export interface LauncherFile {
+  name: string;
+  content: string;
+  internal?: boolean;
+}
+
+export interface GlobalInstallHints {
+  update: string;
+  uninstall: string;
+  windows?: {
+    cmdPrompt: { update: string; uninstall: string };
+    cmdFile: { update: string; uninstall: string };
+    powershell: { update: string; uninstall: string };
+  };
+}
+
+function launcherMarker(nodePath: string, cliPath: string): string {
+  return `HERDR_BOTS_ARGS_${sha256(`${nodePath}\0${cliPath}`).slice(0, 16)}`;
+}
+
+function psSingleQuote(value: string): string {
+  return `'${value.replaceAll("'", "''")}'`;
+}
+
+function encodePowerShellCommand(script: string): string {
+  return Buffer.from(script, "utf16le").toString("base64");
 }
 
 export function buildLauncherContent(nodePath: string, cliPath: string): string {
   return `#!/bin/sh\nexec ${shellQuote(nodePath)} ${shellQuote(cliPath)} "$@"\n`;
 }
 
-export function buildCmdLauncherContent(nodePath: string, cliPath: string): string {
-  return `@echo off\r\n${cmdQuote(nodePath)} ${cmdQuote(cliPath)} %*\r\n`;
+function buildCmdLauncherBody(marker: string): string {
+  const powershell = `"%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"`;
+  const args = `-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%~dp0${WINDOWS_LAUNCHER_HELPER}" ${marker} %*`;
+  return `${powershell} ${args} & exit /b`;
 }
 
-export function launcherFiles(platform: NodeJS.Platform, nodePath: string, cliPath: string): { name: string; content: string }[] {
-  const files = [{ name: "bots", content: buildLauncherContent(nodePath, cliPath) }];
+export function buildCmdLauncherContent(nodePath: string, cliPath: string): string {
+  const marker = launcherMarker(nodePath, cliPath);
+  return `@echo off\r\nsetlocal DisableDelayedExpansion\r\n${buildCmdLauncherBody(marker)}\r\n`;
+}
+
+export function buildCmdLauncherHelperContent(nodePath: string, cliPath: string): string {
+  const marker = launcherMarker(nodePath, cliPath);
+  const nodeEncoded = Buffer.from(nodePath, "utf8").toString("base64");
+  const cliEncoded = Buffer.from(cliPath, "utf8").toString("base64");
+  const lines = [
+    "$ErrorActionPreference = 'Stop'",
+    `$node = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${nodeEncoded}'))`,
+    `$cli = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${cliEncoded}'))`,
+    `$marker = '${marker}'`,
+    "$commandLine = [Environment]::CommandLine",
+    "$index = $commandLine.IndexOf($marker, [StringComparison]::Ordinal)",
+    "if ($index -lt 0) { [Console]::Error.WriteLine('herdr-bots launcher: missing argument marker'); exit 1 }",
+    "$rest = $commandLine.Substring($index + $marker.Length)",
+    "if ($rest.StartsWith(' ')) { $rest = $rest.Substring(1) }",
+    "$arguments = '\"' + $cli + '\"'",
+    "if ($rest.Length -gt 0) { $arguments = $arguments + ' ' + $rest }",
+    "$startInfo = New-Object System.Diagnostics.ProcessStartInfo",
+    "$startInfo.FileName = $node",
+    "$startInfo.Arguments = $arguments",
+    "$startInfo.WorkingDirectory = [Environment]::CurrentDirectory",
+    "$startInfo.UseShellExecute = $false",
+    "$startInfo.CreateNoWindow = $false",
+    "try {",
+    "  $process = [System.Diagnostics.Process]::Start($startInfo)",
+    "  $process.WaitForExit()",
+    "  exit $process.ExitCode",
+    "} catch {",
+    "  [Console]::Error.WriteLine('herdr-bots launcher: ' + $_.Exception.Message)",
+    "  exit 1",
+    "}",
+  ];
+  return `${lines.join("\r\n")}\r\n`;
+}
+
+export function launcherFiles(platform: NodeJS.Platform, nodePath: string, cliPath: string): LauncherFile[] {
+  const files: LauncherFile[] = [{ name: "bots", content: buildLauncherContent(nodePath, cliPath) }];
   if (platform === "win32") {
     files.push({ name: "bots.cmd", content: buildCmdLauncherContent(nodePath, cliPath) });
+    files.push({
+      name: WINDOWS_LAUNCHER_HELPER,
+      content: buildCmdLauncherHelperContent(nodePath, cliPath),
+      internal: true,
+    });
   }
   return files;
+}
+
+function escapeCmdFilePercent(value: string): string {
+  return value.replaceAll("%", "%%");
+}
+
+function formatPowerShellHint(script: string, binDir: string, uninstall: boolean): string {
+  return `node ${psSingleQuote(script)}${uninstall ? " --uninstall" : ""} --global --bin-dir ${psSingleQuote(binDir)}`;
+}
+
+function formatCmdFileHint(script: string, binDir: string, uninstall: boolean): string {
+  return `node "${escapeCmdFilePercent(script)}"${uninstall ? " --uninstall" : ""} --global --bin-dir "${escapeCmdFilePercent(binDir)}"`;
+}
+
+function formatCmdPromptHint(script: string, binDir: string, uninstall: boolean): string {
+  const command = `& node ${psSingleQuote(script)}${uninstall ? " --uninstall" : ""} --global --bin-dir ${psSingleQuote(binDir)}; exit $LASTEXITCODE`;
+  return `powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ${encodePowerShellCommand(command)}`;
 }
 
 export function formatGlobalInstallHints(options: {
   sourceSkillDir: string;
   binDir: string;
   platform?: NodeJS.Platform;
-}): { update: string; uninstall: string } {
+}): GlobalInstallHints {
   const platform = options.platform ?? process.platform;
   const script = platform === "win32"
     ? win32.join(options.sourceSkillDir, "scripts", "install.mjs")
     : join(options.sourceSkillDir, "scripts", "install.mjs");
-  const quote = platform === "win32"
-    ? (value: string) => `"${value.replace(/"/g, '""')}"`
-    : shellQuote;
-  const binArg = ` --bin-dir ${quote(options.binDir)}`;
-  return {
-    update: `node ${quote(script)} --global${binArg}`,
-    uninstall: `node ${quote(script)} --uninstall --global${binArg}`,
+  if (platform !== "win32") {
+    const binArg = ` --bin-dir ${shellQuote(options.binDir)}`;
+    return {
+      update: `node ${shellQuote(script)} --global${binArg}`,
+      uninstall: `node ${shellQuote(script)} --uninstall --global${binArg}`,
+    };
+  }
+  const hints: GlobalInstallHints = {
+    update: formatPowerShellHint(script, options.binDir, false),
+    uninstall: formatPowerShellHint(script, options.binDir, true),
+    windows: {
+      cmdPrompt: {
+        update: formatCmdPromptHint(script, options.binDir, false),
+        uninstall: formatCmdPromptHint(script, options.binDir, true),
+      },
+      cmdFile: {
+        update: formatCmdFileHint(script, options.binDir, false),
+        uninstall: formatCmdFileHint(script, options.binDir, true),
+      },
+      powershell: {
+        update: formatPowerShellHint(script, options.binDir, false),
+        uninstall: formatPowerShellHint(script, options.binDir, true),
+      },
+    },
   };
+  return hints;
+}
+
+export function formatGlobalHintLines(hints: GlobalInstallHints, platform: NodeJS.Platform): string[] {
+  if (platform === "win32" && hints.windows) {
+    return [
+      `Update (cmd): ${hints.windows.cmdPrompt.update}`,
+      `Uninstall (cmd): ${hints.windows.cmdPrompt.uninstall}`,
+      `Update (.cmd file): ${hints.windows.cmdFile.update}`,
+      `Uninstall (.cmd file): ${hints.windows.cmdFile.uninstall}`,
+      `Update (PowerShell): ${hints.windows.powershell.update}`,
+      `Uninstall (PowerShell): ${hints.windows.powershell.uninstall}`,
+    ];
+  }
+  return [`Update: ${hints.update}`, `Uninstall: ${hints.uninstall}`];
 }
 
 function pathStatus(targetPath: string): "missing" | "dir" | "blocked" {
@@ -516,7 +636,7 @@ export function installGlobal(options: GlobalInstallOptions): GlobalInstallResul
   const oldBin = existing?.bins[layout.binDir]?.entries ?? [];
   const oldEntries = new Map(oldBin.map(entry => [entry.name, entry.sha256]));
   const migratedOldLinks: string[] = [];
-  const replaceEntries: { name: string; content: string; sha256: string; dest: string }[] = [];
+  const replaceEntries: { name: string; content: string; sha256: string; dest: string; internal?: boolean }[] = [];
   const removeEntries: string[] = [];
   for (const item of desired) {
     const dest = join(layout.binDir, item.name);
@@ -617,7 +737,7 @@ export function installGlobal(options: GlobalInstallOptions): GlobalInstallResul
     manifestFile: layout.manifestFile,
     cliPath: layout.cliPath,
     sourceSkillDir: skillDir,
-    launchers: replaceEntries.map(item => item.dest),
+    launchers: replaceEntries.filter(item => !item.internal).map(item => item.dest),
     updated: Boolean(existing),
     migratedOldLinks,
   };
@@ -955,10 +1075,10 @@ export function installProject(options: ProjectInstallOptions): ProjectInstallRe
     );
   }
   const oldEntries = new Map((existing?.entries ?? []).map(entry => [entry.name, entry.sha256]));
-  const desired: Array<{ name: string; content?: string; symlink?: boolean }> = platform === "win32"
+  const desired: Array<{ name: string; content?: string; symlink?: boolean; internal?: boolean }> = platform === "win32"
     ? launcherFiles(platform, nodePath, bundlePath)
     : [{ name: "bots", symlink: true }];
-  const replace: Array<{ name: string; dest: string; content?: string; symlink?: boolean; sha256: string }> = [];
+  const replace: Array<{ name: string; dest: string; content?: string; symlink?: boolean; sha256: string; internal?: boolean }> = [];
   const removeEntries: string[] = [];
 
   for (const item of desired) {
@@ -1059,7 +1179,7 @@ export function installProject(options: ProjectInstallOptions): ProjectInstallRe
       projectHome,
       binDir,
       bundlePath,
-      launchers: replace.map(item => item.dest),
+      launchers: replace.filter(item => !item.internal).map(item => item.dest),
       updated: Boolean(existing),
       migratedOldLinks: [],
     };
@@ -1145,7 +1265,7 @@ export function uninstallProject(options: ProjectUninstallOptions): ProjectUnins
 
   const expected = launcherFiles(platform, nodePath, bundlePath);
   const verified: string[] = [];
-  for (const name of ["bots", "bots.cmd"]) {
+  for (const name of expected.map(item => item.name)) {
     const dest = join(binDir, name);
     const stat = lstatSync(dest, { throwIfNoEntry: false });
     if (!stat) continue;

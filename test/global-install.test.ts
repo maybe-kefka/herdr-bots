@@ -225,11 +225,15 @@ test("Windows install creates bots and bots.cmd pointing to the same copied CLI"
   assert.deepEqual(result.launchers.map(p => p.slice(bin.length + 1)).sort(), ["bots", "bots.cmd"]);
   const bots = readFileSync(join(bin, "bots"), "utf8");
   const cmd = readFileSync(join(bin, "bots.cmd"), "utf8");
+  const helper = readFileSync(join(bin, "herdr-bots-launcher.ps1"), "utf8");
   assert.ok(bots.includes(cliPath));
-  assert.ok(cmd.includes(cliPath));
   assert.ok(bots.includes(process.execPath));
-  assert.ok(cmd.includes(process.execPath));
+  assert.match(cmd, /^[\x00-\x7F]*$/);
   assert.match(cmd, /\r\n/);
+  assert.ok(cmd.includes("herdr-bots-launcher.ps1"));
+  assert.ok(cmd.includes("%* & exit /b"));
+  assert.ok(helper.includes(Buffer.from(cliPath, "utf8").toString("base64")));
+  assert.ok(helper.includes(Buffer.from(process.execPath, "utf8").toString("base64")));
   assert.equal(existsSync(join(user, "AppData", "Local", "herdr-bots", "global", "manifest.json")), true);
 
   const blockedBin = join(root, "win partial");
@@ -248,6 +252,7 @@ test("Windows install creates bots and bots.cmd pointing to the same copied CLI"
   assert.equal(uninstalled.status, "removed");
   assert.equal(existsSync(join(bin, "bots")), false);
   assert.equal(existsSync(join(bin, "bots.cmd")), false);
+  assert.equal(existsSync(join(bin, "herdr-bots-launcher.ps1")), false);
   assert.equal(existsSync(join(user, "AppData", "Local", "herdr-bots", "global")), false);
 });
 
@@ -457,8 +462,10 @@ test("project installs keep a manifest-based ownership record across Node and Sk
   assert.equal(existsSync(manifestFile), true);
   const firstBots = readFileSync(join(bin, "bots"), "utf8");
   const firstCmd = readFileSync(join(bin, "bots.cmd"), "utf8");
+  const firstHelper = readFileSync(join(bin, "herdr-bots-launcher.ps1"), "utf8");
   assert.ok(firstBots.includes(nodeA) && firstBots.includes(join(skillA, "scripts", "bots.mjs")));
-  assert.ok(firstCmd.includes(nodeA) && firstCmd.includes(join(skillA, "scripts", "bots.mjs")));
+  assert.ok(firstHelper.includes(Buffer.from(nodeA, "utf8").toString("base64")));
+  assert.ok(firstHelper.includes(Buffer.from(join(skillA, "scripts", "bots.mjs"), "utf8").toString("base64")));
 
   // Changing both the Node path and the Skill path still updates manifest-owned launchers.
   const updated = installProject({
@@ -467,8 +474,11 @@ test("project installs keep a manifest-based ownership record across Node and Sk
   assert.equal(updated.updated, true);
   const secondBots = readFileSync(join(bin, "bots"), "utf8");
   const secondCmd = readFileSync(join(bin, "bots.cmd"), "utf8");
+  const secondHelper = readFileSync(join(bin, "herdr-bots-launcher.ps1"), "utf8");
   assert.ok(secondBots.includes(nodeB) && secondBots.includes(join(skillB, "scripts", "bots.mjs")));
-  assert.ok(secondCmd.includes(nodeB) && secondCmd.includes(join(skillB, "scripts", "bots.mjs")));
+  assert.notEqual(secondCmd, firstCmd);
+  assert.ok(secondHelper.includes(Buffer.from(nodeB, "utf8").toString("base64")));
+  assert.ok(secondHelper.includes(Buffer.from(join(skillB, "scripts", "bots.mjs"), "utf8").toString("base64")));
 
   // Modified managed launchers are protected with zero deletion.
   writeFileSync(join(bin, "bots.cmd"), "foreign change");
@@ -488,6 +498,7 @@ test("project installs keep a manifest-based ownership record across Node and Sk
   assert.equal(removed.status, "removed");
   assert.equal(existsSync(join(bin, "bots")), false);
   assert.equal(existsSync(join(bin, "bots.cmd")), false);
+  assert.equal(existsSync(join(bin, "herdr-bots-launcher.ps1")), false);
   assert.equal(existsSync(manifestFile), false);
   assert.equal(readFileSync(join(bin, "keep.txt"), "utf8"), "keep");
 

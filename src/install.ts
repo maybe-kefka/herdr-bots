@@ -1,8 +1,8 @@
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  formatGlobalInstallHints, hasGlobalBinRecord, installGlobal, installProject, platformHomeFromEnv, uninstallGlobal,
-  uninstallProject,
+  formatGlobalHintLines, formatGlobalInstallHints, hasGlobalBinRecord, installGlobal, installProject, platformHomeFromEnv,
+  uninstallGlobal, uninstallProject,
 } from "./core/global-install.js";
 
 declare const __HERDR_BOTS_VERSION__: string | undefined;
@@ -154,8 +154,7 @@ function main(): void {
         binDir: result.binDir,
         platform,
       });
-      console.log(`Update: ${hints.update}`);
-      console.log(`Uninstall: ${hints.uninstall}`);
+      for (const line of formatGlobalHintLines(hints, platform)) console.log(line);
       console.log(`Add ${result.binDir} to PATH if it is not already listed.`);
       return;
     }

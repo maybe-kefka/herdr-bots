@@ -24,6 +24,7 @@ import { loadPeers, parseBotRef } from "./peers.js";
 import { getBot, listBots, migrateBotInstructions, validateBotName } from "./registry.js";
 import { listRepoDocs, resolveRepoContext } from "./repo-docs.js";
 import { configuredClis, loadModelRouting, resolveRoute } from "./routing.js";
+import { launcherFiles } from "./global-install.js";
 
 export function shellQuote(arg: string): string {
   if (/^[a-zA-Z0-9_./:=+-]+$/.test(arg)) return arg;
@@ -385,24 +386,30 @@ function runChecked(cmd: string, args: string[], opts: SpawnSyncOptions = {}): v
   }
 }
 
-function materializeRuntimeCli(binDir: string): void {
+export function materializeRuntimeCli(
+  binDir: string,
+  options: { platform?: NodeJS.Platform; nodePath?: string; entryPath?: string } = {},
+): string[] {
   // Resolve the install symlink and pin Node even when hc uses a different PATH.
-  const entry = realpathSync(process.argv[1]);
-  const windows = process.platform === "win32";
-  const cmdQuote = (s: string) => `"${s.replaceAll("%", "%%")}"`;
-  const script = windows
-    ? `@${cmdQuote(process.execPath)} ${cmdQuote(entry)} %*\r\n`
-    : `#!/bin/sh\nexec ${shellQuote(process.execPath)} ${shellQuote(entry)} "$@"\n`;
+  const platform = options.platform ?? process.platform;
+  const nodePath = options.nodePath ?? process.execPath;
+  const entry = options.entryPath ?? realpathSync(process.argv[1]);
+  const files = launcherFiles(platform, nodePath, entry);
   mkdirSync(binDir, { recursive: true });
-  const dest = join(binDir, windows ? "bots.cmd" : "bots");
-  // Publish atomically so concurrent agents never read a partial script.
-  const temp = `${dest}.${randomUUID()}.tmp`;
-  try {
-    writeFileSync(temp, script, { mode: 0o755, flag: "wx" });
-    renameSync(temp, dest);
-  } finally {
-    rmSync(temp, { force: true });
+  const written: string[] = [];
+  for (const file of files) {
+    const dest = join(binDir, file.name);
+    // Publish atomically so concurrent agents never read a partial script.
+    const temp = `${dest}.${randomUUID()}.tmp`;
+    try {
+      writeFileSync(temp, file.content, { mode: 0o755, flag: "wx" });
+      renameSync(temp, dest);
+    } finally {
+      rmSync(temp, { force: true });
+    }
+    written.push(dest);
   }
+  return written;
 }
 
 export function executeLaunchPlan(plan: LaunchPlan): number {
