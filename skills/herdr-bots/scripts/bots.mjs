@@ -6962,13 +6962,37 @@ var MutationTransaction = class {
     for (const [key, snapshot] of [...this.snapshots.entries()].reverse()) {
       try {
         const stat = lstatSync2(key, { throwIfNoEntry: false });
-        if (stat && !stat.isDirectory()) rmSync3(key, { force: true });
+        if (snapshot.kind === "missing") {
+          if (!stat) continue;
+          if (stat.isDirectory()) {
+            errors.push(`${key}: unexpected directory at managed file path`);
+            continue;
+          }
+          rmSync3(key, { force: true });
+          continue;
+        }
+        if (stat?.isDirectory()) {
+          errors.push(`${key}: unexpected directory at managed file path`);
+          continue;
+        }
         if (snapshot.kind === "file") {
+          const mode = snapshot.mode ?? 420;
+          if (stat?.isFile() && readFileSync7(key).equals(snapshot.content)) {
+            if ((stat.mode & 511) !== mode) chmodSync(key, mode);
+            continue;
+          }
           mkdirSync5(dirname7(key), { recursive: true });
-          atomicWrite(key, snapshot.content, snapshot.mode ?? 420);
-        } else if (snapshot.kind === "symlink") {
-          mkdirSync5(dirname7(key), { recursive: true });
-          symlinkSync(snapshot.target, key);
+          atomicWrite(key, snapshot.content, mode);
+          continue;
+        }
+        if (stat?.isSymbolicLink() && readlinkSync(key) === snapshot.target) continue;
+        mkdirSync5(dirname7(key), { recursive: true });
+        const temp = `${key}.${randomUUID5()}.restore.tmp`;
+        try {
+          symlinkSync(snapshot.target, temp);
+          renameSync3(temp, key);
+        } finally {
+          rmSync3(temp, { force: true });
         }
       } catch (err) {
         errors.push(`${key}: ${err instanceof Error ? err.message : String(err)}`);
@@ -7032,16 +7056,16 @@ function readGlobalManifest(file) {
   }
   return validateManifest(raw, file);
 }
-function pruneEmptyDirectories(root2) {
+function pruneEmptyDirectories(root2, removeRoot = true) {
   function visit2(dir) {
-    let entries;
+    let entries2;
     try {
-      entries = readdirSync5(dir, { withFileTypes: true });
+      entries2 = readdirSync5(dir, { withFileTypes: true });
     } catch {
       return false;
     }
     let empty = true;
-    for (const entry of entries) {
+    for (const entry of entries2) {
       if (entry.isDirectory()) {
         if (!visit2(join10(dir, entry.name))) empty = false;
       } else {
@@ -7058,7 +7082,20 @@ function pruneEmptyDirectories(root2) {
     }
     return false;
   }
-  if (existsSync11(root2)) visit2(root2);
+  if (!existsSync11(root2)) return;
+  if (removeRoot) {
+    visit2(root2);
+    return;
+  }
+  let entries;
+  try {
+    entries = readdirSync5(root2, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const entry of entries) {
+    if (entry.isDirectory()) visit2(join10(root2, entry.name));
+  }
 }
 function uninstallGlobal(options = {}) {
   const env = options.env ?? process.env;

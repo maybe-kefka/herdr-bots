@@ -165,13 +165,37 @@ var MutationTransaction = class {
     for (const [key, snapshot] of [...this.snapshots.entries()].reverse()) {
       try {
         const stat = lstatSync(key, { throwIfNoEntry: false });
-        if (stat && !stat.isDirectory()) rmSync(key, { force: true });
+        if (snapshot.kind === "missing") {
+          if (!stat) continue;
+          if (stat.isDirectory()) {
+            errors.push(`${key}: unexpected directory at managed file path`);
+            continue;
+          }
+          rmSync(key, { force: true });
+          continue;
+        }
+        if (stat?.isDirectory()) {
+          errors.push(`${key}: unexpected directory at managed file path`);
+          continue;
+        }
         if (snapshot.kind === "file") {
+          const mode = snapshot.mode ?? 420;
+          if (stat?.isFile() && readFileSync(key).equals(snapshot.content)) {
+            if ((stat.mode & 511) !== mode) chmodSync(key, mode);
+            continue;
+          }
           mkdirSync(dirname(key), { recursive: true });
-          atomicWrite(key, snapshot.content, snapshot.mode ?? 420);
-        } else if (snapshot.kind === "symlink") {
-          mkdirSync(dirname(key), { recursive: true });
-          symlinkSync(snapshot.target, key);
+          atomicWrite(key, snapshot.content, mode);
+          continue;
+        }
+        if (stat?.isSymbolicLink() && readlinkSync(key) === snapshot.target) continue;
+        mkdirSync(dirname(key), { recursive: true });
+        const temp = `${key}.${randomUUID()}.restore.tmp`;
+        try {
+          symlinkSync(snapshot.target, temp);
+          renameSync(temp, key);
+        } finally {
+          rmSync(temp, { force: true });
         }
       } catch (err) {
         errors.push(`${key}: ${err instanceof Error ? err.message : String(err)}`);
@@ -308,7 +332,14 @@ function installGlobal(options) {
   const skillDir = resolve(options.skillDir);
   const version = options.version ?? "0.0.0";
   const layout = resolveGlobalLayout({ ...options, env, platform, cwd });
-  const existing = readGlobalManifest(layout.manifestFile);
+  let existing;
+  try {
+    existing = readGlobalManifest(layout.manifestFile);
+  } catch (err) {
+    throw new Error(
+      `${err instanceof Error ? err.message : String(err)} Inspect and back up ${layout.installRoot} before reinstalling.`
+    );
+  }
   preflightInstallRoot(layout.installRoot, layout.manifestFile, existing);
   const files = collectInstalledFiles(skillDir);
   const newHashes = Object.fromEntries([...files.entries()].map(([rel, data]) => [rel, sha256(data)]));
@@ -426,8 +457,8 @@ function installGlobal(options) {
     }
   } catch (err) {
     const rollbackErrors = transaction.rollback();
-    if (!hadInstallRoot) pruneEmptyDirectories(layout.installRoot);
-    if (!hadBinDir) pruneEmptyDirectories(layout.binDir);
+    pruneEmptyDirectories(layout.installRoot, !hadInstallRoot);
+    pruneEmptyDirectories(layout.binDir, !hadBinDir);
     throw errorWithRollback(err, rollbackErrors);
   }
   return {
@@ -444,16 +475,16 @@ function installGlobal(options) {
     migratedOldLinks
   };
 }
-function pruneEmptyDirectories(root) {
+function pruneEmptyDirectories(root, removeRoot = true) {
   function visit(dir) {
-    let entries;
+    let entries2;
     try {
-      entries = readdirSync(dir, { withFileTypes: true });
+      entries2 = readdirSync(dir, { withFileTypes: true });
     } catch {
       return false;
     }
     let empty = true;
-    for (const entry of entries) {
+    for (const entry of entries2) {
       if (entry.isDirectory()) {
         if (!visit(join(dir, entry.name))) empty = false;
       } else {
@@ -470,7 +501,20 @@ function pruneEmptyDirectories(root) {
     }
     return false;
   }
-  if (existsSync(root)) visit(root);
+  if (!existsSync(root)) return;
+  if (removeRoot) {
+    visit(root);
+    return;
+  }
+  let entries;
+  try {
+    entries = readdirSync(root, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const entry of entries) {
+    if (entry.isDirectory()) visit(join(root, entry.name));
+  }
 }
 function hasGlobalBinRecord(options = {}) {
   const env = options.env ?? process.env;
@@ -698,10 +742,17 @@ function installProject(options) {
     throw new Error(`Bundled CLI not found at ${bundlePath}`);
   }
   if (pathStatus(binDir) === "blocked") {
-    throw new Error(`Conflict: launcher directory ${binDir} is not a directory.`);
+    throw new Error(`Conflict: launcher directory ${binDir} is not a directory. Inspect or back it up first.`);
   }
   const manifestFile = projectManifestFile(binDir);
-  const existing = readProjectManifest(manifestFile);
+  let existing;
+  try {
+    existing = readProjectManifest(manifestFile);
+  } catch (err) {
+    throw new Error(
+      `${err instanceof Error ? err.message : String(err)} Inspect and back up ${binDir} before reinstalling.`
+    );
+  }
   const oldEntries = new Map((existing?.entries ?? []).map((entry) => [entry.name, entry.sha256]));
   const desired = platform === "win32" ? launcherFiles(platform, nodePath, bundlePath) : [{ name: "bots", symlink: true }];
   const replace = [];
@@ -809,7 +860,7 @@ function installProject(options) {
         rollbackErrors.push(`restore mode ${bundlePath}: ${chmodErr instanceof Error ? chmodErr.message : String(chmodErr)}`);
       }
     }
-    if (!hadBinDir) pruneEmptyDirectories(binDir);
+    pruneEmptyDirectories(binDir, !hadBinDir);
     throw errorWithRollback(err, rollbackErrors);
   }
 }

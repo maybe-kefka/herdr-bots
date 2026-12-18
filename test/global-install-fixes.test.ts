@@ -2,8 +2,8 @@ import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
-  chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync,
-  statSync, symlinkSync, writeFileSync,
+  chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync,
+  realpathSync, rmSync, statSync, symlinkSync, writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -173,11 +173,17 @@ test("failed updates roll back managed files and allow a clean retry", t => {
   writeFileSync(join(skillB, "references", "how-to-adapt-new-cli.md"), `${originalGuide}\nnew guide marker\n`);
   writeFileSync(join(skillB, "scripts/assets/session-rules.md"), `${originalSession}\nnew session marker\n`);
   const lockedDir = join(dataRoot, "scripts", "assets", "templates", "console");
+  const lockedFile = join(lockedDir, "AGENTS.md");
+  const lockedBefore = statSync(lockedFile).mtimeMs;
+  const lockedContent = readFileSync(lockedFile, "utf8");
   chmodSync(lockedDir, 0o555);
   try {
     const failed = node(skillB, ["--global"]);
     assert.equal(failed.status, 1);
     assert.match(failed.stderr, /EACCES|permission denied/i);
+    assert.doesNotMatch(failed.stderr, /Rollback incomplete/i);
+    assert.equal(statSync(lockedFile).mtimeMs, lockedBefore);
+    assert.equal(readFileSync(lockedFile, "utf8"), lockedContent);
     const manifest = JSON.parse(readFileSync(manifestFile, "utf8"));
     assert.equal(manifest.sourceSkillDir, skillA);
     assert.equal(readFileSync(join(dataRoot, "SKILL.md"), "utf8"), originalSkill);
@@ -220,9 +226,17 @@ test("multi-entry install/update verification failures and uninstall failures ro
   assert.equal(first.launchers.length, 2);
 
   // Post-write verification failure rolls back both launchers, copied files and the manifest.
-  assert.throws(() => formatHints.installGlobal({
-    skillDir: skillB, version: "0.1.0", binDir: winBin, env, platform: "win32", nodePath: nodeMissing,
-  }), /verify|ENOENT|no such file/i);
+  let verifyFailure: unknown;
+  try {
+    formatHints.installGlobal({
+      skillDir: skillB, version: "0.1.0", binDir: winBin, env, platform: "win32", nodePath: nodeMissing,
+    });
+  } catch (err) {
+    verifyFailure = err;
+  }
+  assert.ok(verifyFailure instanceof Error);
+  assert.match(verifyFailure.message, /verify|ENOENT|no such file/i);
+  assert.doesNotMatch(verifyFailure.message, /Rollback incomplete/i);
   assert.equal(JSON.parse(readFileSync(manifestFile, "utf8")).sourceSkillDir, skillA);
   assert.equal(readFileSync(join(dataRoot, "SKILL.md"), "utf8"), originalSkill);
   assert.equal(readFileSync(join(winBin, "bots"), "utf8"), originalBots);
@@ -252,11 +266,22 @@ test("multi-entry install/update verification failures and uninstall failures ro
 
   // Mid-deletion failure restores both launchers and every managed file before retry.
   const lockedDir = join(dataRoot, "scripts", "assets", "templates", "coordinator");
+  const lockedFile = join(lockedDir, "AGENTS.md");
+  const lockedBefore = statSync(lockedFile).mtimeMs;
+  const lockedContent = readFileSync(lockedFile, "utf8");
   chmodSync(lockedDir, 0o555);
   try {
-    assert.throws(() => formatHints.uninstallGlobal({
-      binDir: winBin, env, platform: "win32",
-    }), /EACCES|permission denied/i);
+    let uninstallFailure: unknown;
+    try {
+      formatHints.uninstallGlobal({ binDir: winBin, env, platform: "win32" });
+    } catch (err) {
+      uninstallFailure = err;
+    }
+    assert.ok(uninstallFailure instanceof Error);
+    assert.match(uninstallFailure.message, /EACCES|permission denied/i);
+    assert.doesNotMatch(uninstallFailure.message, /Rollback incomplete/i);
+    assert.equal(statSync(lockedFile).mtimeMs, lockedBefore);
+    assert.equal(readFileSync(lockedFile, "utf8"), lockedContent);
     assert.equal(existsSync(join(winBin, "bots")), true);
     assert.equal(existsSync(join(winBin, "bots.cmd")), true);
     assert.equal(existsSync(manifestFile), true);
@@ -273,4 +298,89 @@ test("multi-entry install/update verification failures and uninstall failures ro
   assert.equal(existsSync(join(winBin, "bots.cmd")), false);
   assert.equal(existsSync(manifestFile), false);
   assert.equal(lstatSync(winBin).isDirectory(), true);
+});
+
+test("failed fresh install into an existing empty install root removes its subdirectories", t => {
+  const { root, env, copySkill, user } = sandbox(t);
+  const dataRoot = join(user, ".local", "share", "herdr-bots", "global");
+  mkdirSync(dataRoot, { recursive: true });
+  const skill = copySkill();
+  const bin = join(root, "empty root bin");
+  const nodeMissing = join(root, "missing node path", "node");
+  let failure: unknown;
+  try {
+    installCore.installGlobal({
+      skillDir: skill, version: "0.1.0", binDir: bin, env, platform: "linux", nodePath: nodeMissing,
+    });
+  } catch (err) {
+    failure = err;
+  }
+  assert.ok(failure instanceof Error);
+  assert.match(failure.message, /verify|ENOENT|no such file/i);
+  assert.doesNotMatch(failure.message, /Rollback incomplete/i);
+  assert.equal(existsSync(dataRoot), true);
+  assert.deepEqual(readdirSync(dataRoot), []);
+  const retry = installCore.installGlobal({
+    skillDir: skill, version: "0.1.0", binDir: bin, env, platform: "linux", nodePath: process.execPath,
+  });
+  assert.equal(retry.launchers.length, 1);
+  assert.equal(existsSync(join(dataRoot, "manifest.json")), true);
+
+  // The same holds when the existing empty install root is a directory symlink.
+  const user2 = join(root, "symlink root user");
+  mkdirSync(user2, { recursive: true });
+  const env2 = { ...env, HOME: user2, USERPROFILE: user2 };
+  const realRoot = join(root, "real empty root");
+  mkdirSync(realRoot);
+  const shareParent = join(user2, ".local", "share", "herdr-bots");
+  mkdirSync(shareParent, { recursive: true });
+  const rootLink = join(shareParent, "global");
+  symlinkSync(realRoot, rootLink, "dir");
+  let linkFailure: unknown;
+  try {
+    installCore.installGlobal({
+      skillDir: skill, version: "0.1.0", binDir: join(root, "symlink root bin"), env: env2,
+      platform: "linux", nodePath: nodeMissing,
+    });
+  } catch (err) {
+    linkFailure = err;
+  }
+  assert.ok(linkFailure instanceof Error);
+  assert.doesNotMatch(linkFailure.message, /Rollback incomplete/i);
+  assert.equal(lstatSync(rootLink).isSymbolicLink(), true);
+  assert.deepEqual(readdirSync(realRoot), []);
+  const linkRetry = installCore.installGlobal({
+    skillDir: skill, version: "0.1.0", binDir: join(root, "symlink root bin"), env: env2,
+    platform: "linux", nodePath: process.execPath,
+  });
+  assert.equal(linkRetry.launchers.length, 1);
+  assert.equal(existsSync(join(realRoot, "manifest.json")), true);
+});
+
+test("foreign manifest and launcher-directory conflicts include safe migration guidance", t => {
+  const { root, user, copySkill, node, dataRoot, manifestFile } = sandbox(t);
+  const skill = copySkill();
+  mkdirSync(dataRoot, { recursive: true });
+  writeFileSync(manifestFile, "{not json");
+  const invalidGlobal = node(skill, ["--global"]);
+  assert.equal(invalidGlobal.status, 1);
+  assert.match(invalidGlobal.stderr, /Invalid install manifest/i);
+  assert.match(invalidGlobal.stderr, /Inspect and back up/i);
+
+  const project = join(root, "invalid manifest project");
+  const projectBin = join(project, ".herdr-bots", "bin");
+  mkdirSync(projectBin, { recursive: true });
+  writeFileSync(join(projectBin, ".herdr-bots-install.json"), "{not json");
+  const invalidProject = node(skill, ["--home", project]);
+  assert.equal(invalidProject.status, 1);
+  assert.match(invalidProject.stderr, /Invalid project install manifest/i);
+  assert.match(invalidProject.stderr, /Inspect and back up/i);
+
+  const occupiedBin = join(root, "occupied bin file");
+  writeFileSync(occupiedBin, "not a directory");
+  const occupied = node(skill, ["--home", join(root, "other project"), "--bin-dir", occupiedBin]);
+  assert.equal(occupied.status, 1);
+  assert.match(occupied.stderr, /Conflict: launcher directory/i);
+  assert.match(occupied.stderr, /Inspect or back it up/i);
+  assert.equal(readFileSync(occupiedBin, "utf8"), "not a directory");
 });
