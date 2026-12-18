@@ -98,9 +98,9 @@ sha256sum -c UPSTREAM.sha256
 test "$(sha256sum skills/impeccable/scripts/bin/linux-x64/impeccable | awk '{print $1}')" = "0354725e3ddf16801514decb27d0a21d41c2451b524608065f07689cfa57c3d8"
 BOTS_HOME="$HOME/projects/herdr-bots"   # 替换为 Bot 所在工作区实际路径
 cd "$BOTS_HOME"
-./.herdr-bots/bin/bots ls
-./.herdr-bots/bin/bots doctor
-./.herdr-bots/bin/bots resolve frontend-designer --json
+node skills/herdr-bots/scripts/bots.mjs ls
+node skills/herdr-bots/scripts/bots.mjs doctor
+node skills/herdr-bots/scripts/bots.mjs resolve frontend-designer --json
 git check-ignore -v .herdr-bots/bots/frontend-designer/skills/impeccable/scripts/impeccable
 git check-ignore -v .herdr-bots/bots/frontend-designer/skills/impeccable/scripts/bin/linux-x64/impeccable
 ./.herdr-bots/bots/frontend-designer/scripts/impeccable-local engine-probe

@@ -5,7 +5,7 @@ import {
   cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { PACKAGE_ROOT } from "../dist/core/paths.js";
 import { encodeRepoPath } from "../dist/core/repo-docs.js";
 
@@ -19,7 +19,21 @@ function sandbox(t: TestContext) {
   const other = join(root, "other workspace");
   mkdirSync(user, { recursive: true });
   mkdirSync(project, { recursive: true });
-  const env: NodeJS.ProcessEnv = { ...process.env, HOME: user, USERPROFILE: user };
+  // doctor only probes command presence; keep that lookup independent of host-installed tools
+  // and isolated from real hc E2E tests.
+  const fixtureBin = join(root, "fixture bin");
+  mkdirSync(fixtureBin, { recursive: true });
+  for (const name of ["hc", "pi", "agy", "claude", "codex"]) {
+    writeFileSync(join(fixtureBin, process.platform === "win32" ? `${name}.exe` : name), "", { mode: 0o755 });
+  }
+  const systemPath = process.platform === "win32"
+    ? [dirname(process.execPath), join(process.env.SystemRoot ?? "C:\\Windows", "System32"),
+        process.env.SystemRoot ?? "C:\\Windows"].join(delimiter)
+    : [dirname(process.execPath), "/usr/bin", "/bin"].join(delimiter);
+  const env: NodeJS.ProcessEnv = {
+    ...process.env, HOME: user, USERPROFILE: user, PATH: `${fixtureBin}${delimiter}${systemPath}`,
+  };
+  const noToolsEnv: NodeJS.ProcessEnv = { ...env, PATH: systemPath };
   delete env.HERDR_BOTS_HOME;
   for (const key of Object.keys(env)) if (key.startsWith("BOTS_")) delete env[key];
   function bots(args: string[], options: { cwd?: string; env?: NodeJS.ProcessEnv } = {}) {
@@ -32,11 +46,11 @@ function sandbox(t: TestContext) {
     assert.equal(res.status, 0, `${args.join(" ")}\n${res.stderr}\n${res.stdout}`);
     return JSON.parse(res.stdout);
   }
-  return { root, user, project, other, env, bots, json };
+  return { root, user, project, other, env, noToolsEnv, bots, json };
 }
 
 test("global workspace commands share -g/--global, reject --home conflicts and override env", t => {
-  const { root, user, project, other, env, bots, json } = sandbox(t);
+  const { root, user, project, other, env, noToolsEnv, bots, json } = sandbox(t);
   const meta = join(user, ".herdr-bots");
   assert.match(bots(["ls"]).stderr, /No \.herdr-bots\/ workspace found/);
   const setup = json(["setup", "-g", "--with-console", "--with-coordinator"], { cwd: root });
@@ -71,9 +85,25 @@ test("global workspace commands share -g/--global, reject --home conflicts and o
       architecture: { cli: "pi", model: "personal-arch" },
     },
   }));
+  const missingTools = bots(["doctor", "-g", "--json"], { env: noToolsEnv });
+  assert.equal(missingTools.status, 1, missingTools.stdout || missingTools.stderr);
+  const missingReport = JSON.parse(missingTools.stdout);
+  assert.equal(missingReport.ok, false);
+  assert.equal(missingReport.home, user);
+  assert.equal(missingReport.homeResolvedBy, "explicit");
+  assert.deepEqual(missingReport.checks.find((check: { name: string }) => check.name === "hc"), {
+    name: "hc", ok: false, detail: "not found in PATH",
+  });
+  assert.deepEqual(missingReport.checks.find((check: { name: string }) => check.name === "cli:pi"), {
+    name: "cli:pi", ok: false, detail: "builtin (pi): not found",
+  });
+
   const doctor = json(["doctor", "-g"]);
+  assert.equal(doctor.ok, true);
   assert.equal(doctor.home, user);
   assert.equal(doctor.homeResolvedBy, "explicit");
+  assert.equal(doctor.checks.find((check: { name: string }) => check.name === "hc").ok, true);
+  assert.equal(doctor.checks.find((check: { name: string }) => check.name === "cli:pi").ok, true);
   assert.equal(json(["adapters", "-g"]).length, 4);
   assert.deepEqual(json(["peers", "-g"]), {});
 
@@ -181,7 +211,9 @@ test("personal workspace is not an implicit ancestor and projects under home kee
   const projectMeta = join(project, ".herdr-bots");
   assert.equal(json(["ls"], { cwd: project }).map((row: { name: string }) => row.name).join(","), "coordinator");
   const doctorRun = bots(["doctor", "--json"], { cwd: project });
+  assert.equal(doctorRun.status, 0, doctorRun.stderr);
   const doctor = JSON.parse(doctorRun.stdout);
+  assert.equal(doctor.ok, true);
   assert.equal(doctor.home, project);
   assert.equal(doctor.homeResolvedBy, "ancestor");
   assert.equal(doctor.checks.find((check: { name: string }) => check.name === "home").ok, true);

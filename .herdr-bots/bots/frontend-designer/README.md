@@ -4,21 +4,21 @@
 
 ## 使用
 
-从拥有该 Bot 的工作区根目录运行，`--cwd` 指向业务仓：
+以下示例直接从 Bot 所在工作区运行项目 Skill，不需要项目安装器或全局 `bots` 命令；`--home` 选择 Bot 所在工作区，`--cwd` 指定业务仓工作目录。从拥有该 Bot 的工作区根目录运行，`--cwd` 指向业务仓：
 
 ```bash
 BOTS_HOME="$HOME/projects/herdr-bots"   # 替换为 Bot 所在工作区实际路径
 WEB_REPO="/path/to/business-repo"       # 替换为业务仓实际路径
 
 cd "$BOTS_HOME"
-./.herdr-bots/bin/bots run frontend-designer --cwd "$WEB_REPO"
+node skills/herdr-bots/scripts/bots.mjs run frontend-designer --cwd "$WEB_REPO"
 ```
 
 只读设计评审可显式加 `--mode ro`（Bot 默认 `rw`，也可在请求中限定只读）：
 
 ```bash
 cd "$BOTS_HOME"
-./.herdr-bots/bin/bots run frontend-designer --mode ro --cwd "$WEB_REPO"
+node skills/herdr-bots/scripts/bots.mjs run frontend-designer --mode ro --cwd "$WEB_REPO"
 ```
 
 也可以从业务仓显式用 `--home` 指向 Bot 所在工作区；路由与 Bot 配置由 `--home` 指向的调用工作区提供，工作目录仍是业务仓：
@@ -26,7 +26,7 @@ cd "$BOTS_HOME"
 ```bash
 BOTS_HOME="/path/to/herdr-bots"         # 替换为 Bot 所在工作区实际路径
 cd "/path/to/business-repo"             # 或先 cd 到目标业务仓
-"$BOTS_HOME/.herdr-bots/bin/bots" run frontend-designer --home "$BOTS_HOME" --cwd "$PWD"
+node "$BOTS_HOME/skills/herdr-bots/scripts/bots.mjs" run frontend-designer --home "$BOTS_HOME" --cwd "$PWD"
 ```
 
 模型由调用工作区的 `routes.work` 选择，默认 `pi`；未配置 Bot 专属路由。示例：
@@ -66,12 +66,14 @@ Bot 私有且 Git 忽略的 `skills/impeccable/scripts/bin/linux-x64/impeccable`
 
 来源 commit、npx 安装命令（固定 commit 路径、保留默认审计）、裁剪/保留说明和复现步骤记录在 [SOURCES.md](SOURCES.md)。`UPSTREAM.sha256` 记录 89 个受清单管理的上游技能文件的 SHA-256 清单（不含 Git 忽略的 `skills/impeccable/scripts/bin/` 本地引擎与私有状态），可在 Bot 根目录用 `sha256sum -c UPSTREAM.sha256`（macOS 可用 `shasum -a 256 -c UPSTREAM.sha256`）核对完整性。更新时在隔离临时目录执行 SOURCES 中的 `npx skills add ...` 命令，核对新 commit、许可与上游文件清单后同步文件、更新来源记录和清单，并运行：
 
+在工作区根目录运行：
+
 ```bash
-./.herdr-bots/bin/bots ls
-./.herdr-bots/bin/bots doctor
-./.herdr-bots/bin/bots resolve frontend-designer --json
+node skills/herdr-bots/scripts/bots.mjs ls
+node skills/herdr-bots/scripts/bots.mjs doctor
+node skills/herdr-bots/scripts/bots.mjs resolve frontend-designer --json
 git check-ignore -v .herdr-bots/bots/frontend-designer/skills/impeccable/scripts/impeccable
 ./.herdr-bots/bots/frontend-designer/scripts/impeccable-local engine-probe
 ```
 
-确认五个技能无重复名称、无失效软链、无嵌套 `.git` 或本机绝对路径，且关键文件未被 `.gitignore` 排除。`bots run` 会调用真实模型；无模型验证时用 `resolve --json` 检查注入路径，并在临时副本中用 Pi 的技能发现逻辑确认五个 `skills/<name>/SKILL.md` 均可见。
+确认五个技能无重复名称、无失效软链、无嵌套 `.git` 或本机绝对路径，且关键文件未被 `.gitignore` 排除。`run` 子命令会调用真实模型；无模型验证时用 `resolve frontend-designer --json` 检查注入路径，并在临时副本中用 Pi 的技能发现逻辑确认五个 `skills/<name>/SKILL.md` 均可见。
