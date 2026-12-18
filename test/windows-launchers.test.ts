@@ -29,12 +29,14 @@ test("Windows runtime launchers are pure ASCII and carry Unicode and percent pat
   assert.match(cmd.content, ASCII);
   assert.match(cmd.content, /\r\n/);
   const cmdLines = cmd.content.split("\r\n").filter(Boolean);
-  assert.equal(cmdLines.length, 3);
+  assert.equal(cmdLines.length, 4);
   assert.equal(cmdLines[0], "@echo off");
   assert.equal(cmdLines[1], "setlocal DisableDelayedExpansion");
   assert.ok(cmdLines[2].includes(`"%~dp0${WINDOWS_LAUNCHER_HELPER}"`));
-  assert.ok(cmdLines[2].includes(" %* & exit /b"));
+  assert.ok(cmdLines[2].includes(" %*"));
+  assert.equal(cmdLines[2].includes("exit /b"), false, "powershell line must end before a separate exit line");
   assert.ok(cmdLines[2].includes("WindowsPowerShell"));
+  assert.equal(cmdLines[3], "exit /b %ERRORLEVEL%");
   assert.equal(cmd.content.includes(nodePath), false);
   assert.equal(cmd.content.includes(cliPath), false);
   assert.equal(cmd.content.includes("chcp"), false);
@@ -95,11 +97,14 @@ test("Windows regression script stays ASCII, syntax-valid and can run only on Wi
     "herdr-bots-launcher.ps1", "PAIR_ENV_SHOULD_NOT_BE_EXPANDED", "npm", "--install-links",
     "herdr-bots", "scripts/bots.mjs", "runtime", "powershell.exe", "summary.json", "--evidence-dir",
     "USERPROFILE", "LOCALAPPDATA", "packagedSkill", "cmdCodePage", "uninstall", "context.promptFiles[0].path",
+    "prepareEvidenceDir", "cleanupSandbox", "hb-win-regression-evidence-",
+    "fail 42", "fail 3", "HB_AFTER_FAIL", "PS_PARENT_OK",
   ]) {
     assert.ok(script.includes(marker), `windows regression script missing ${marker}`);
   }
   assert.equal(script.includes("scripts/install.mjs"), false, "regression must not use removed project installer");
   assert.equal(script.includes("scripts/install.sh"), false, "regression must not use removed project installer");
+  assert.equal(script.includes("rmSync(logsDir"), false, "regression must not delete existing evidence logs");
   const syntax = spawnSync(process.execPath, ["--check", scriptPath], { encoding: "utf8" });
   assert.equal(syntax.status, 0, syntax.stderr);
   const help = spawnSync(process.execPath, [scriptPath, "--help"], { encoding: "utf8" });

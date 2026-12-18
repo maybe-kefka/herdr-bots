@@ -11,6 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { cleanupSandbox, prepareEvidenceDir } from "./windows-regression-fs.mjs";
 
 const CN = "\u4e2d\u6587";
 const TRICKY = `${CN} 100% %pair%`;
@@ -55,13 +56,6 @@ writeFileSync(process.env.HB_AGENT_OUT, JSON.stringify({
 const __filename = fileURLToPath(import.meta.url);
 const defaultRepo = resolve(dirname(__filename), "..");
 const originalTemp = tmpdir();
-const PACKAGE_VERSION = (() => {
-  try {
-    return JSON.parse(readFileSync(join(defaultRepo, "package.json"), "utf8")).version;
-  } catch {
-    return "0.0.0";
-  }
-})();
 
 function usage() {
   return [
@@ -70,7 +64,8 @@ function usage() {
     "Prerequisites: Windows 10/11, cmd console code page 936 (CP936), Node.js >= 20 with npm on PATH,",
     "Windows PowerShell 5.1, Git for Windows (bash.exe), and the packaged Skill under skills/herdr-bots/",
     "with scripts/bots.mjs and package.json. The script does not require dist/, node_modules or network.",
-    "Default evidence directory: <TEMP>/herdr-bots-win-regression-evidence",
+    "Default: each run creates a fresh exclusive <TEMP>/hb-win-regression-evidence-<random> directory.",
+    "--evidence-dir <dir> must point to a new directory; an existing path is refused and left untouched.",
   ].join("\n");
 }
 
@@ -112,13 +107,20 @@ if (process.platform !== "win32") {
 
 const repo = options.repo;
 const packagedSkill = join(repo, "skills", "herdr-bots");
-const evidenceDir = options.evidenceDir ?? join(originalTemp, "herdr-bots-win-regression-evidence");
+let preparedEvidence;
+try {
+  preparedEvidence = prepareEvidenceDir({ tempRoot: originalTemp, evidenceDir: options.evidenceDir });
+} catch (err) {
+  console.error(err instanceof Error ? err.message : String(err));
+  process.exit(2);
+}
+const evidenceDir = preparedEvidence.dir;
+const evidenceMode = preparedEvidence.mode;
 const logsDir = join(evidenceDir, "logs");
 const systemRoot = process.env.SystemRoot || "C:\\Windows";
 const cmdExe = join(systemRoot, "System32", "cmd.exe");
 const powershellExe = join(systemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
 
-rmSync(logsDir, { recursive: true, force: true });
 mkdirSync(logsDir, { recursive: true });
 writeFileSync(join(evidenceDir, "transcript.log"), "", "utf8");
 
@@ -332,10 +334,6 @@ function cmdQuote(value) {
 
 function cmdBatchCommand(binExpr, argsText = "") {
   return `""${binExpr}\\bots.cmd"${argsText ? ` ${argsText}` : ""}"`;
-}
-
-function cmdFileCommand(fileExpr) {
-  return `""${fileExpr}""`;
 }
 
 function cmdQuotedCommand(inner) {
@@ -622,12 +620,34 @@ function run() {
     expect(JSON.stringify(percentData.args) === JSON.stringify(["probe", "100% %pair%", "literal%single"]),
       `runtime percent args mismatch: ${JSON.stringify(percentData.args)}`);
 
-    result = runCmd("runtime-cmd-fail", "bots fail 7", { cwd: probeCwd, env: probePathEnv });
-    expectStatus(result, 7, "runtime cmd failure exit code");
-    result = runPowerShell("runtime-ps-fail", "& bots fail 7; exit $LASTEXITCODE", { cwd: probeCwd, env: psPathEnv });
-    expectStatus(result, 7, "runtime PowerShell failure exit code");
-
     const gitEnv = { ...childEnv, HB_BOTS_POSIX: msysPath(join(runtimeBin, "bots")) };
+    result = runCmd("runtime-cmd-fail", "bots fail 7", { cwd: probeCwd, env: probePathEnv });
+    expectStatus(result, 7, "runtime cmd PATH failure exit code");
+    result = runCmd("runtime-cmd-fail-explicit", cmdBatchCommand("%HB_BIN%", "fail 42"),
+      { cwd: probeCwd, env: probeEnv });
+    expectStatus(result, 42, "runtime cmd explicit failure exit code");
+    result = runPowerShell("runtime-ps-fail", "& bots fail 7; exit $LASTEXITCODE", { cwd: probeCwd, env: psPathEnv });
+    expectStatus(result, 7, "runtime PowerShell PATH failure exit code");
+    result = runPowerShell("runtime-ps-fail-explicit",
+      '& (Join-Path $env:HB_BIN "bots.cmd") fail 42; exit $LASTEXITCODE',
+      { cwd: probeCwd, env: { ...psEnv, HB_BIN: runtimeBin } });
+    expectStatus(result, 42, "runtime PowerShell explicit failure exit code");
+    result = invoke("runtime-gitbash-fail", bashExe, ["-c", 'exec /bin/sh "$HB_BOTS_POSIX" fail 3'],
+      { cwd: probeCwd, env: gitEnv });
+    expectStatus(result, 3, "runtime Git Bash failure exit code");
+
+    // Parent shells must continue after the launcher returns a real nonzero exit code.
+    result = runCmd("runtime-cmd-parent-continue",
+      "bots fail 7 & if errorlevel 7 (echo HB_AFTER_FAIL & exit /b 7) else exit /b 99",
+      { cwd: probeCwd, env: probePathEnv });
+    expectStatus(result, 7, "runtime cmd parent shell continuation exit code");
+    expect(result.stdout.includes("HB_AFTER_FAIL"), `runtime cmd parent did not continue: ${result.stdout}`);
+    result = runPowerShell("runtime-ps-parent-continue",
+      '& bots fail 7; $code = $LASTEXITCODE; if ($code -eq 7) { Write-Output "PS_PARENT_OK" }; exit $code',
+      { cwd: probeCwd, env: psPathEnv });
+    expectStatus(result, 7, "runtime PowerShell parent shell continuation exit code");
+    expect(result.stdout.includes("PS_PARENT_OK"), `runtime PowerShell parent did not continue: ${result.stdout}`);
+
     result = invoke("runtime-gitbash-version", bashExe, ["-c", 'exec /bin/sh "$HB_BOTS_POSIX" --version'],
       { cwd: probeCwd, env: gitEnv });
     expectOk(result, "runtime POSIX shim via Git Bash --version failed");
@@ -849,15 +869,7 @@ try {
   steps.push({ id: "fatal", status: "fail", error: fatalError });
   logLine(`FATAL: ${fatalError}`);
 } finally {
-  const cleanup = { requested: !options.keepSandbox, removed: false, sandboxExists: false, error: null };
-  if (!options.keepSandbox && sandboxBase) {
-    try {
-      rmSync(sandboxBase, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
-    } catch (err) {
-      cleanup.error = err instanceof Error ? err.message : String(err);
-    }
-  }
-  cleanup.sandboxExists = Boolean(sandboxBase) && existsSync(sandboxBase);
+  const cleanup = cleanupSandbox({ sandboxBase, keepSandbox: options.keepSandbox });
   if (!options.keepSandbox && (cleanup.sandboxExists || cleanup.error)) {
     steps.push({ id: "cleanup", status: "fail", error: cleanup.error ?? `sandbox still exists at ${sandboxBase}` });
   }
@@ -873,6 +885,7 @@ try {
     cmdCodePage: consoleCodePage,
     repo,
     evidenceDir,
+    evidenceMode,
     sandboxBase,
     keepSandbox: options.keepSandbox,
     observations,

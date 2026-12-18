@@ -5932,16 +5932,17 @@ function buildLauncherContent(nodePath, cliPath) {
 exec ${shellQuote(nodePath)} ${shellQuote(cliPath)} "$@"
 `;
 }
-function buildCmdLauncherBody(marker) {
+function buildCmdLauncherInvocation(marker) {
   const powershell = `"%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"`;
   const args = `-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%~dp0${WINDOWS_LAUNCHER_HELPER}" ${marker} %*`;
-  return `${powershell} ${args} & exit /b`;
+  return `${powershell} ${args}`;
 }
 function buildCmdLauncherContent(nodePath, cliPath) {
   const marker = launcherMarker(nodePath, cliPath);
   return `@echo off\r
 setlocal DisableDelayedExpansion\r
-${buildCmdLauncherBody(marker)}\r
+${buildCmdLauncherInvocation(marker)}\r
+exit /b %ERRORLEVEL%\r
 `;
 }
 function buildCmdLauncherHelperContent(nodePath, cliPath) {
