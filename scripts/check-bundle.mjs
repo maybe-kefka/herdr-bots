@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 const output = "skills/herdr-bots/scripts";
 const inputs = ["src", "assets", "scripts/bundle-skill.mjs", "package.json", "package-lock.json", "npm-shrinkwrap.json", "tsconfig.json"];
-const products = [`${output}/bots.mjs`, `${output}/adapters`, `${output}/assets`];
+const products = [`${output}/bots.mjs`, `${output}/install.mjs`, `${output}/adapters`, `${output}/assets`];
 
 function check(dir) {
   // Read the index Git supplied, including a temporary index for a path-limited commit.

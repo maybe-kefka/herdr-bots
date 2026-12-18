@@ -27,8 +27,8 @@ Console 负责长期对话、消歧、明确授权、补齐验收条件和核实
 所有设计与改动必须守住以下红线（完整范式见 [`docs/PARADIGM.md`](docs/PARADIGM.md)）：
 
 1. **Harness 工程化边界**：`Agent = LLM + Harness`，Harness 由**可发现上下文 + 规则 + 能力**整体构成，按任务边界隔离在 `.herdr-bots/bots/<name>/` 中。本仓对外交付的唯一公开 Skill 是 [`skills/herdr-bots/`](skills/herdr-bots/)；内部注入的指针 Skill（`assets/bots-cli/`）与内置 Bot 模板（`assets/templates/`）作为运行时资产随包打包，不平铺到公开 `skills/` 根目录。
-2. **Zero Global State（零全局状态）**：工作区解析严格按 `--home` → 进程级 `$HERDR_BOTS_HOME` → 最近祖先 `.herdr-bots/`；绝不读写 `~/.config/herdr-bots` 等全局配置文件，绝不静默回退到 `~/.herdr-bots`。
-3. **Zero Global Install（零全局安装）**：项目内运行 `install.sh` 默认仅链接 `<project>/.herdr-bots/bin/bots` 并维护 `.herdr-bots/.gitignore`，绝不修改宿主根 `.gitignore` 或写入 `~/.local/bin/bots`（仅用户全局 skill 目录或显式 `--global` 时链接用户级目录）。`run` / `console` / `coord` 启动子进程时通过 `<callerHome>/.herdr-bots/runtime/bin/bots` 原子 shim 与 `PATH` 前置透传（覆盖前台与 `hc run --bg`），`--resolve` 干跑保持严格只读。
+2. **Zero Global State（零全局状态）**：工作区解析严格按显式 `--home` 或 `-g/--global`（二者互斥）→ 进程级 `$HERDR_BOTS_HOME` → 最近祖先 `.herdr-bots/`；家目录下的 `~/.herdr-bots/` 是显式个人工作区，普通项目的祖先发现跳过它，绝不读写 `~/.config/herdr-bots` 等全局配置文件，绝不静默回退到 `~/.herdr-bots`。个人工作区的共享 Bot 写边界限于 `~/.herdr-bots/` 内，不扩展到整个家目录。
+3. **Zero Global Install（零全局安装）**：项目内运行 `install.sh`/`install.mjs` 默认仅链接 `<project>/.herdr-bots/bin/bots` 并维护 `.herdr-bots/.gitignore`，绝不修改宿主根 `.gitignore` 或写入 `~/.local/bin/bots`（仅用户级 Skill 目录或显式 `-g`/`--global` 时启用用户入口）。全局安装由官方 Node/Bash 安装器把 CLI、adapters、assets 与 references 复制到用户专用目录并记录来源清单，源 Skill 删除后入口仍可用，重跑安装器更新，Unix 生成一个 `bots`、Windows 同目录生成 `bots` 与 `bots.cmd` 指向同一 CLI；卸载只删除清单确认且未改动的入口与专用资产，保护外来同名文件、修改过的文件、工作区、记忆、Skill 本体与 `PATH`。`run` / `console` / `coord` 启动子进程时通过 `<callerHome>/.herdr-bots/runtime/bin/bots` 原子 shim 与 `PATH` 前置透传（覆盖前台与 `hc run --bg`），`--resolve` 干跑保持严格只读。
 4. **不劫持编码 CLI 全局配置**：适配任何 Agent CLI 时，绝不覆盖 `HOME` 或全局配置目录（如 `PI_CODING_AGENT_DIR` / `--agent-dir`），以免丢失用户鉴权、模型配置与 MCP；应使用正交 CLI 参数或隔离的会话目录/合成提示文件。
 5. **基础上下文与写权限边界**：严格维护 `cwd`（目标仓最高事实源）+ `bot`（`AGENTS.md` / `AGENTS.local.md` / `skills/`）+ `repo`（`.herdr-bots/repos/<repo-path>/`，穿透 Git worktree 定位主仓）三层合成。受控 `bots/` 写操作仅允许在所属仓库 `cwd` 内执行；`bots memory` 强制 `*.local.*` 命名；跨仓调用 `<peer>:<bot>` 的会话必须隔离在调用方的 `runtime/sessions/`。
 6. **Bot 与 Team**：Bot 应能独立运行。编排、协作契约和验收脚本归属 `teams/<name>/`。团队运行叠加 Team 和当前 Role 指令及显式选中的团队技能，权限只可收窄。`teams.local/` 同名覆盖共享团队。Bot、Team 和 Role 的本地指令统一使用 `AGENTS.local.md`。
@@ -37,13 +37,13 @@ Console 负责长期对话、消歧、明确授权、补齐验收条件和核实
 
 | 路径 | 角色 | 维护规则 |
 | --- | --- | --- |
-| `src/` | TypeScript ESM 源码（`cli.ts`、`commands/`、`core/`、`adapters/`、`types.ts`） | 唯一代码事实源 |
+| `src/` | TypeScript ESM 源码（`cli.ts`、`install.ts`、`commands/`、`core/`、`adapters/`、`types.ts`） | 唯一代码事实源 |
 | `assets/` | 随包资产（`bots-cli/SKILL.md`、`config.example.jsonc`、`templates/console/`、`templates/coordinator/`） | 唯一资产事实源 |
-| `skills/herdr-bots/SKILL.md`、`references/`、`scripts/install.sh` | 手写 Skill 说明与离线安装脚本 | 直接编辑维护 |
+| `skills/herdr-bots/SKILL.md`、`references/`、`scripts/install.sh` | 手写 Skill 说明与离线安装 Bash 入口 | 直接编辑维护 |
 | `dist/` | `tsc` 编译输出（已 `.gitignore`） | 由 `npm run build` 生成 |
-| `skills/herdr-bots/scripts/bots.mjs`、`scripts/adapters/*.mjs`、`scripts/assets/` | 受版本管理的零依赖离线分发包 | **禁止手改**；改动 `src/` 或 `assets/` 后必须运行 `npm run build` 重新生成并一并提交 |
+| `skills/herdr-bots/scripts/bots.mjs`、`scripts/install.mjs`、`scripts/adapters/*.mjs`、`scripts/assets/` | 受版本管理的零依赖离线分发包 | **禁止手改**；改动 `src/` 或 `assets/` 后必须运行 `npm run build` 重新生成并一并提交 |
 
-> 注意：`scripts/bundle-skill.mjs` 使用 `esbuild`（`mainFields: ["module", "main"]`，避免 `jsonc-parser` 落入 UMD 分支）打包单文件 `bots.mjs`、独立零共享 chunk 的 `scripts/adapters/*.mjs`，并镜像同步 `assets/`。
+> 注意：`scripts/bundle-skill.mjs` 使用 `esbuild`（`mainFields: ["module", "main"]`，避免 `jsonc-parser` 落入 UMD 分支）打包单文件 `bots.mjs`、跨平台安装器 `install.mjs`、独立零共享 chunk 的 `scripts/adapters/*.mjs`，并镜像同步 `assets/`。`scripts/install.sh` 委托同目录 `install.mjs`，保留 Bash 兼容选项与逻辑路径语义。
 
 ## 分发包一致性
 
@@ -69,7 +69,7 @@ npm test            # 自动 build 后运行 test/*.test.ts 全部单测与 E2E 
 ```
 
 测试与卫生纪律：
-- 修改 `install.sh`、`runner.ts`、adapter 或打包脚本后，必须确保 `test/local-cli-e2e.test.ts`（脱离仓库副本、清洗 `PATH` 零全局 `bots`、worktree 穿透、真实 `hc run --bg`）与独立副本测试全部通过。
+- 修改 `install.sh`、`install.ts`、`global-install.ts`、`runner.ts`、`paths.ts`、adapter 或打包脚本后，必须确保 `test/local-cli-e2e.test.ts`（脱离仓库副本、清洗 `PATH` 零全局 `bots`、worktree 穿透、真实 `hc run --bg`）、`test/global-install.test.ts`、`test/global-workspace.test.ts` 与独立副本测试全部通过。
 - 任何调用 `hc` 启动的测试终端必须在 `finally` 中 `hc kill` + `hc rm`，验证结束后确认 `hc ls --all --table` 无测试残留。
 - 临时 scratch 或 worktree（如 `.scratch/`、`.worktrees/`）只能写入本机 `.git/info/exclude`，禁止写入仓库 `.gitignore` 或进入受控文件。
 - 受版本管理文件必须保持完全通用与项目无关，禁止混入本机绝对路径、私有代理/模型服务名或业务项目名。

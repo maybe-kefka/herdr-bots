@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname } from "node:path";
 import type { BotDefinition, HomeInput } from "../types.js";
 import { parseJsonc } from "./jsonc.js";
-import { resolveBotsPaths } from "./paths.js";
+import { isPersonalWorkspace, resolveBotsPaths } from "./paths.js";
 import { getBot } from "./registry.js";
 import { isInsideBotsHome, safeJoinInside } from "./repo-docs.js";
 
@@ -13,8 +13,9 @@ export function assertCanWriteTracked(
 ): void {
   const paths = resolveBotsPaths(homeOpts);
   if (!isInsideBotsHome(callerCwd, paths.home)) {
+    const boundary = isPersonalWorkspace(paths.home) ? paths.metaDir : paths.home;
     throw new Error(
-      `Permission denied: ${actionDescription} modifies tracked files under "${paths.home}" and is only allowed when invoked inside that workspace (current cwd: ${callerCwd}). ` +
+      `Permission denied: ${actionDescription} modifies tracked files under "${boundary}" and is only allowed when invoked inside that workspace (current cwd: ${callerCwd}). ` +
         `From external workspaces, use "bots memory" or "bots repo" to update local memory.`
     );
   }

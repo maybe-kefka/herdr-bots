@@ -11,9 +11,18 @@ export const BOTS_SKILL_MANUAL = `# bots manual (herdr-bots)
 
 ## Running the CLI
 
-From the project root, use \`./.herdr-bots/bin/bots\` after running \`bash .agents/skills/herdr-bots/scripts/install.sh\`, or skip installation with \`node .agents/skills/herdr-bots/scripts/bots.mjs\`. User skills and \`install.sh --global\` default to \`~/.local/bin/bots\`.
+From the project root, use \`./.herdr-bots/bin/bots\` after running \`bash .agents/skills/herdr-bots/scripts/install.sh\` (or \`node .agents/skills/herdr-bots/scripts/install.mjs\`), or skip installation with \`node .agents/skills/herdr-bots/scripts/bots.mjs\`. User skill locations and explicit \`-g/--global\` installs copy the bundled CLI into a dedicated user directory and create \`\${HERDR_BOTS_BIN_DIR:-$HOME/.local/bin}/bots\` (plus \`bots.cmd\` on Windows) by default; use \`--bin-dir <dir>\` or \`HERDR_BOTS_BIN_DIR\` to override the launcher directory. The installed global entry keeps working after the source Skill is removed or moved. Rerun the installer from an updated Skill to update the copied CLI; remove it with \`bots uninstall -g\` / \`bots uninstall --global\` or \`install.sh --uninstall --global\` (Node: \`node scripts/install.mjs --uninstall --global\`). Uninstall removes only manifest-verified unmodified launchers and dedicated CLI assets and protects foreign files, modified targets, workspaces, memory, the Skill source and PATH. Resolve conflicts by backing up or moving the reported file before retrying. On platforms without a supported official entry, use the Node installer and do not hand-write launchers.
 
 Inside agents, use \`bots\` directly. \`console\`, \`coord\` and \`run\` prepend the caller’s \`.herdr-bots/runtime/bin/\` to the child’s \`PATH\` and set \`HERDR_BOTS_HOME\`. The shim uses the same Node and CLI across repositories, worktrees and \`hc run --bg\`. Previews leave it untouched.
+
+## Global Entry, Personal Workspace and Project Workspace
+
+Three separate choices are involved:
+- The **global executable entry** is an optional user command installed by the official installer (for example \`~/.local/bin/bots\`). It only makes the CLI reachable and does not select a workspace.
+- The **personal workspace** is \`~/.herdr-bots/\`, selected explicitly with \`-g\` or \`--global\` on home-capable commands: \`setup\`, \`ls\`, \`peers\`, \`adapters\`, \`doctor\`, \`init\`, \`repo\`, \`memory\`, \`doc\`, \`resolve\`, \`run\`, \`console\`, \`coord\` and \`team\` subcommands. It holds independent config, bots, teams, memory, sessions and repo docs.
+- A **project workspace** is \`<project>/.herdr-bots/\`, created with \`bots setup\` and optionally linked at \`./.herdr-bots/bin/bots\`.
+
+\`-g/--global\` is mutually exclusive with \`--home\`, and explicit selection overrides \`$HERDR_BOTS_HOME\`. \`bots run <bot> -g\` and \`bots resolve <bot> -g\` default their working directory to the caller’s cwd; \`--cwd <dir>\` overrides it. A personal workspace is not inherited implicitly by ordinary projects under the home directory, and tracked shared-bot writes in \`~/.herdr-bots/\` are permitted only from inside \`~/.herdr-bots/\` (or use \`--local\` for private bots and memory commands for local notes). Other projects under home keep their own workspace and cwd/repo context.
 
 ## Workspace Layout (\`.herdr-bots/\`)
 
@@ -36,6 +45,8 @@ Every repository initialized with \`bots setup\` is completely self-contained (z
 └── runtime/                # CLI shim, sessions & composed prompt cache (ignored)
 \`\`\`
 
+The personal workspace uses the same layout at \`~/.herdr-bots/\`. A global installation keeps its copied CLI outside workspaces (Linux \`~/.local/share/herdr-bots/global\`, macOS \`~/Library/Application Support/herdr-bots/global\`, Windows \`~/AppData/Local/herdr-bots/global\`) with a \`manifest.json\` recording the source Skill path and managed file hashes.
+
 ## Optional repository scripts during setup
 
 The setup agent inspects the workspace root package.json scripts and packageManager or lockfile without executing scripts. Skip projects without a usable script mechanism. Reuse an equivalent entry and give its actual command. For a forwarding script named bots, use npm run bots -- console or pnpm run bots console, yarn run bots console or bun run bots console as appropriate. Append --resolve for a preview. A script already targeting console takes no extra console argument.
@@ -44,7 +55,7 @@ Otherwise show the target file, unused name, exact command (for example "bots": 
 
 ## Console and Coordinator
 
-Bare bots prints help. Run bots setup --with-console or bots setup --with-coordinator independently or combine the flags. Existing bot directories, personal instructions and session history are preserved. Start a fresh session to load changed instructions. Both shortcuts default to the current directory. Preview with --resolve --json. Pi keeps runtime/sessions/console and runtime/sessions/coordinator separate. Set bots.console.route and bots.coordinator.route in config.local.jsonc for machine preferences.
+Bare bots prints help. Run bots setup --with-console or bots setup --with-coordinator independently or combine the flags. \`-g/--global\` initializes or starts them in the personal workspace. Existing bot directories, personal instructions and session history are preserved. Start a fresh session to load changed instructions. Both shortcuts default to the current directory. Preview with --resolve --json. Pi keeps runtime/sessions/console and runtime/sessions/coordinator separate. Set bots.console.route and bots.coordinator.route in config.local.jsonc for machine preferences.
 
 Console clarifies intent, authority and acceptance criteria. With permission, dispatch directly to one executor, Coordinator or a team leader and yield after queueing. Verify the direct report and return gaps to the same owner. Coordinator reads the target repository rules, selects L0–L3 by risk, executes directly or organizes authorized work. Reply to the verified existing owner with hc send. Never relay the same assignment recursively.
 
@@ -76,11 +87,11 @@ Edit the caller's \`.herdr-bots/config.local.jsonc\`. Use \`extends\` for one or
 - Exact \`bots["<bot-ref>"]\` settings override workspace defaults by scope. Omitted scopes preserve discovery defaults. Check the selected paths with \`bots resolve <bot-ref> --cwd <dir>\`. Native discovery varies by CLI.
 - \`bots setup\` refreshes offline JSON schemas in \`runtime/schemas/\` and preserves existing settings.
 
-## Home Resolution Order (Zero Global State)
+## Home Resolution Order (Zero Implicit Global State)
 
-1. \`--home <dir>\` CLI flag (also accepts paths ending with \`.herdr-bots\`, e.g. \`~/.config/.herdr-bots\`)
+1. Explicit \`--home <dir>\` or \`-g/--global\` (mutually exclusive; \`-g/--global\` selects \`~/.herdr-bots/\`). Paths ending with \`.herdr-bots\`, e.g. \`~/.config/.herdr-bots\`, resolve to their parent workspace.
 2. Process-scoped \`$HERDR_BOTS_HOME\` (automatically propagated into every bot launched by \`bots run\`, including \`--bg\` over \`hc\`)
-3. Nearest ancestor of current \`cwd\` containing \`.herdr-bots/\`
+3. Nearest ancestor of current \`cwd\` containing \`.herdr-bots/\`; the personal workspace at \`~/.herdr-bots/\` is skipped for ordinary projects and selected implicitly only from inside \`~/.herdr-bots/\`
 
 ## Cross-Repo Bot Addressing (\`<bot-ref>\`)
 
@@ -90,7 +101,7 @@ Edit the caller's \`.herdr-bots/config.local.jsonc\`. Use \`extends\` for one or
 
 ## Write Permission Boundary (by caller \`cwd\`)
 
-- **Tracked \`bots/<name>/\` writes** (\`bots doc write\`, \`bots init\` without \`--local\`): permitted **only** when invoked from inside the repository that owns that bot.
+- **Tracked \`bots/<name>/\` writes** (\`bots doc write\`, \`bots init\` without \`--local\`): permitted **only** when invoked from inside the repository that owns that bot. For the personal workspace, this means inside \`~/.herdr-bots/\`, not anywhere under the home directory.
 - **Local memory writes** (\`bots memory write\` -> \`AGENTS.local.md\`, \`bots repo write\` -> \`.herdr-bots/repos/\`): permitted from any workspace.
 
 ## CLI adapters
@@ -100,36 +111,37 @@ Use \`bots adapters --json\` to inspect names, binaries, sources and capabilitie
 ## Commands
 
 \`\`\`sh
-bots setup [--home <dir>] [--extends <configPath> | --migrate] [--ignore-repos] [--with-console] [--with-coordinator]
-bots team ls [--json]
-bots team show <team> [--json]
-bots team init <team> [--bot <bot-ref>] [--local]
-bots team resolve <team> [--role <role>] [--cwd <dir>] [--json]
-bots team run <team> [--cwd <dir>] [--bg ...]
-bots resolve --role <role> [--cwd <dir>] [--bg ...] [--json]
-bots run --role <role> [--cwd <dir>] [--bg ...]
-bots console [--cwd <dir>] [--bot <bot-ref>] [--resolve] [--json] [--bg ...]
-bots coord [--cwd <dir>] [--bot <bot-ref>] [--resolve] [--json] [--bg ...]
-bots ls [--home <dir>] [--json]
-bots peers [--home <dir>] [--json]
-bots adapters [--home <dir>] [--json]
-bots doctor [--home <dir>] [--json]
+bots setup [--home <dir> | -g|--global] [--extends <configPath> | --migrate] [--ignore-repos] [--with-console] [--with-coordinator]
+bots uninstall -g|--global [--bin-dir <dir>] [--json]
+bots team ls [--home <dir> | -g|--global] [--json]
+bots team show <team> [--home <dir> | -g|--global] [--json]
+bots team init <team> [--home <dir> | -g|--global] [--bot <bot-ref>] [--local]
+bots team resolve <team> [--home <dir> | -g|--global] [--role <role>] [--cwd <dir>] [--json]
+bots team run <team> [--home <dir> | -g|--global] [--cwd <dir>] [--bg ...]
+bots resolve --role <role> [--home <dir> | -g|--global] [--cwd <dir>] [--bg ...] [--json]
+bots run --role <role> [--home <dir> | -g|--global] [--cwd <dir>] [--bg ...]
+bots console [--home <dir> | -g|--global] [--cwd <dir>] [--bot <bot-ref>] [--resolve] [--json] [--bg ...]
+bots coord [--home <dir> | -g|--global] [--cwd <dir>] [--bot <bot-ref>] [--resolve] [--json] [--bg ...]
+bots ls [--home <dir> | -g|--global] [--json]
+bots peers [--home <dir> | -g|--global] [--json]
+bots adapters [--home <dir> | -g|--global] [--json]
+bots doctor [--home <dir> | -g|--global] [--json]
 
-bots resolve <bot-ref> [--cwd <dir>] [--repo <path> | --no-repo] [--bg] [--scope <slug>] [--brief <file>] [--fallback [N]] [--json]
-bots run <bot-ref> [--cwd <dir>] [--repo <path> | --no-repo] [--mode ro|rw] [--cli <c>] [--model <m>] [--fallback [N]]
+bots resolve <bot-ref> [--home <dir> | -g|--global] [--cwd <dir>] [--repo <path> | --no-repo] [--bg] [--scope <slug>] [--brief <file>] [--fallback [N]] [--json]
+bots run <bot-ref> [--home <dir> | -g|--global] [--cwd <dir>] [--repo <path> | --no-repo] [--mode ro|rw] [--cli <c>] [--model <m>] [--fallback [N]]
 bots run <bot-ref> --bg [--async [--blocked-timeout <seconds>] [--watch <file>...]] --cwd <worktree> --scope <slug> --brief <abs-brief-path> [--name <t>] [--task "<summary>"]
 
-bots repo ls [--json]
-bots repo path [--cwd <dir> | --repo <path>] [--json]
-bots repo read [--cwd <dir> | --repo <path>] [--file AGENTS.md]
-bots repo write [--cwd <dir> | --repo <path>] [--file AGENTS.md] [--append] [--content "..."]
+bots repo ls [--home <dir> | -g|--global] [--json]
+bots repo path [--home <dir> | -g|--global] [--cwd <dir> | --repo <path>] [--json]
+bots repo read [--home <dir> | -g|--global] [--cwd <dir> | --repo <path>] [--file AGENTS.md]
+bots repo write [--home <dir> | -g|--global] [--cwd <dir> | --repo <path>] [--file AGENTS.md] [--append] [--content "..."]
 
-bots memory path [<bot-ref>] [--file AGENTS.local.md]
-bots memory read [<bot-ref>] [--file AGENTS.local.md]
-bots memory write [<bot-ref>] [--file AGENTS.local.md] [--append] [--content "..."]
+bots memory path [<bot-ref>] [--home <dir> | -g|--global] [--file AGENTS.local.md]
+bots memory read [<bot-ref>] [--home <dir> | -g|--global] [--file AGENTS.local.md]
+bots memory write [<bot-ref>] [--home <dir> | -g|--global] [--file AGENTS.local.md] [--append] [--content "..."]
 
-bots init <name> [--template console|coordinator] [--local] [--task-type <type>] [--mode ro|rw] [--spawn allowed|forbidden] [--description "<text>"]
-bots doc read <bot-ref> [--file AGENTS.md]
-bots doc write <bot-ref> [--file AGENTS.md] [--append] [--content "..."]
+bots init <name> [--home <dir> | -g|--global] [--template console|coordinator] [--local] [--task-type <type>] [--mode ro|rw] [--spawn allowed|forbidden] [--description "<text>"]
+bots doc read <bot-ref> [--home <dir> | -g|--global] [--file AGENTS.md]
+bots doc write <bot-ref> [--home <dir> | -g|--global] [--file AGENTS.md] [--append] [--content "..."]
 \`\`\`
 `;

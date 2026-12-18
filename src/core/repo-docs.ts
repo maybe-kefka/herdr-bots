@@ -10,7 +10,7 @@ import {
 import { spawnSync } from "node:child_process";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { HomeInput, RepoContext } from "../types.js";
-import { resolveBotsPaths } from "./paths.js";
+import { isPersonalWorkspace, resolveBotsPaths } from "./paths.js";
 
 function realOrResolve(targetPath: string): string {
   const abs = resolve(targetPath);
@@ -28,7 +28,7 @@ export function isInsideDir(targetPath: string, baseDir: string): boolean {
 
 export function isInsideBotsHome(targetPath: string, homeOpts?: HomeInput): boolean {
   const paths = resolveBotsPaths(homeOpts);
-  return isInsideDir(targetPath, paths.home);
+  return isInsideDir(targetPath, isPersonalWorkspace(paths.home) ? paths.metaDir : paths.home);
 }
 
 export function safeJoinInside(baseDir: string, relPath: string): string {

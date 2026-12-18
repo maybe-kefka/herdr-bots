@@ -1,12 +1,14 @@
 import type { Command } from "commander";
 import pc from "picocolors";
 import { setupHome } from "../core/runner.js";
+import { workspaceHomeOpts } from "./shared.js";
 
 export function registerSetupCommand(program: Command): void {
   program
     .command("setup")
     .description("Initialize self-contained .herdr-bots/ in a workspace (zero global state)")
     .option("--home <dir>", "Target workspace directory (defaults to current cwd)")
+    .option("-g, --global", "Use the personal workspace ~/.herdr-bots/")
     .option("--extends <configPath>", "Inherit a config file when creating config.local.jsonc")
     .option("--migrate", "Migrate legacy configuration and bot memory.local.md files with backups", false)
     .option("--ignore-repos", "Add repos/ to .herdr-bots/.gitignore (recommended for public repos)", false)
@@ -14,8 +16,9 @@ export function registerSetupCommand(program: Command): void {
     .option("--with-coordinator", "Scaffold the project coordinator bot (mode=rw, spawn=allowed)", false)
     .option("--json", "Output JSON", false)
     .action((opts) => {
+      const homeOpts = workspaceHomeOpts(opts);
       const result = setupHome({
-        homeDir: opts.home ?? process.cwd(),
+        homeDir: homeOpts.homeDir ?? process.cwd(),
         extendsConfig: opts.extends ?? null,
         migrate: Boolean(opts.migrate),
         ignoreRepos: Boolean(opts.ignoreRepos),

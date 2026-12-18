@@ -42,7 +42,12 @@ function sandbox(t: TestContext) {
     assert.equal(realpathSync(bin), join(dir, "scripts", "bots.mjs"));
     assert.equal(execFileSync(bin, ["--version"], { env, encoding: "utf8" }).trim(), version);
   }
-  return { root, user, home, meta, local, global, skill, env, install, checkLink };
+  function checkGlobal(bin: string, sourceSkill: string) {
+    const manifest = JSON.parse(readFileSync(join(user, ".local/share/herdr-bots/global/manifest.json"), "utf8"));
+    assert.equal(manifest.sourceSkillDir, sourceSkill);
+    assert.equal(execFileSync(bin, ["--version"], { env, encoding: "utf8" }).trim(), version);
+  }
+  return { root, user, home, meta, local, global, skill, env, install, checkLink, checkGlobal };
 }
 
 test("project install is idempotent and preserves user and repository files", (t) => {
@@ -60,19 +65,19 @@ test("project install is idempotent and preserves user and repository files", (t
   assert.equal(existsSync(env.HERDR_BOTS_BIN_DIR), false);
 });
 
-test("user skills and --global install a working user link, with explicit destination overrides", (t) => {
-  const { root, user, skill, global, meta, env, install, checkLink } = sandbox(t);
+test("user skills and --global install a working user entry, with explicit destination overrides", (t) => {
+  const { root, user, skill, global, meta, env, install, checkLink, checkGlobal } = sandbox(t);
   for (const base of [".agents", ".claude", ".gemini", ".codex", ".pi/agent"]) {
     const userSkill = join(user, base, "skills", "herdr-bots");
     cpSync(skill, userSkill, { recursive: true });
     install(userSkill);
-    checkLink(global, userSkill);
+    checkGlobal(global, userSkill);
   }
   install(skill, "--global");
-  checkLink(global, skill);
+  checkGlobal(global, skill);
   env.HERDR_BOTS_BIN_DIR = join(root, "global-bin");
   install(skill, "--global");
-  checkLink(join(env.HERDR_BOTS_BIN_DIR, "bots"), skill);
+  checkGlobal(join(env.HERDR_BOTS_BIN_DIR, "bots"), skill);
   install(skill, "--bin-dir", join(root, "custom"));
   checkLink(join(root, "custom", "bots"), skill);
   install(join(user, ".agents/skills/herdr-bots"), "--home", join(root, "other"));

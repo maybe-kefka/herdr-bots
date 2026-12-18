@@ -1,6 +1,6 @@
 import type { Command } from "commander";
 import { listRepoDocs, readRepoDoc, resolveRepoContext, writeRepoDoc } from "../core/repo-docs.js";
-import { makeHomeOpts, readContentInput } from "./shared.js";
+import { readContentInput, workspaceHomeOpts } from "./shared.js";
 
 export function registerRepoCommand(program: Command): void {
   const repo = program
@@ -12,9 +12,10 @@ export function registerRepoCommand(program: Command): void {
     .alias("list")
     .description("List stored target repository memories")
     .option("--home <dir>", "Explicit workspace directory")
+    .option("-g, --global", "Use the personal workspace ~/.herdr-bots/")
     .option("--json", "Output JSON", false)
     .action((opts) => {
-      const items = listRepoDocs(makeHomeOpts(opts.home));
+      const items = listRepoDocs(workspaceHomeOpts(opts));
       if (opts.json) {
         console.log(JSON.stringify(items, null, 2));
         return;
@@ -34,6 +35,7 @@ export function registerRepoCommand(program: Command): void {
     .command("path")
     .description("Resolve the .herdr-bots/repos/<repo-path>/ directory for a target repo or worktree")
     .option("--home <dir>", "Explicit workspace directory")
+    .option("-g, --global", "Use the personal workspace ~/.herdr-bots/")
     .option("--cwd <dir>", "Target working directory (defaults to current cwd)")
     .option("--repo <path>", "Explicit target repository path")
     .option("--json", "Output JSON", false)
@@ -41,7 +43,7 @@ export function registerRepoCommand(program: Command): void {
       const ctx = resolveRepoContext({
         cwd: opts.cwd ?? process.cwd(),
         repo: opts.repo ?? null,
-        homeOpts: makeHomeOpts(opts.home),
+        homeOpts: workspaceHomeOpts(opts),
       });
       if (!ctx) {
         throw new Error(
@@ -55,6 +57,7 @@ export function registerRepoCommand(program: Command): void {
     .command("read")
     .description("Read a file from .herdr-bots/repos/<repo-path>/")
     .option("--home <dir>", "Explicit workspace directory")
+    .option("-g, --global", "Use the personal workspace ~/.herdr-bots/")
     .option("--cwd <dir>", "Target working directory (defaults to current cwd)")
     .option("--repo <path>", "Explicit target repository path")
     .option("--file <relPath>", "Relative file path inside repo memory dir", "AGENTS.md")
@@ -63,7 +66,7 @@ export function registerRepoCommand(program: Command): void {
         cwd: opts.cwd ?? process.cwd(),
         repo: opts.repo ?? null,
         file: opts.file,
-        homeOpts: makeHomeOpts(opts.home),
+        homeOpts: workspaceHomeOpts(opts),
       });
       process.stdout.write(result.content);
       if (!result.content.endsWith("\n")) process.stdout.write("\n");
@@ -73,6 +76,7 @@ export function registerRepoCommand(program: Command): void {
     .command("write")
     .description("Write or append a file in .herdr-bots/repos/<repo-path>/")
     .option("--home <dir>", "Explicit workspace directory")
+    .option("-g, --global", "Use the personal workspace ~/.herdr-bots/")
     .option("--cwd <dir>", "Target working directory (defaults to current cwd)")
     .option("--repo <path>", "Explicit target repository path")
     .option("--file <relPath>", "Relative file path inside repo memory dir", "AGENTS.md")
@@ -86,7 +90,7 @@ export function registerRepoCommand(program: Command): void {
         file: opts.file,
         content,
         append: Boolean(opts.append),
-        homeOpts: makeHomeOpts(opts.home),
+        homeOpts: workspaceHomeOpts(opts),
       });
       console.log(`${result.append ? "Appended" : "Wrote"} ${result.file}`);
     });

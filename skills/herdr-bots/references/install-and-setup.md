@@ -13,7 +13,7 @@ Verify at least one coding CLI is installed and authenticated. Use `bots adapter
 
 ## 2. Install the Bundled `bots` CLI (Zero Dependencies, Offline)
 
-Copy the whole skill to `.agents/skills/herdr-bots/` so `scripts/adapters/` and `scripts/assets/` stay beside `scripts/bots.mjs`. From the project root, run
+Copy the whole skill to `.agents/skills/herdr-bots/` so `scripts/adapters/`, `scripts/assets/`, `scripts/install.sh`, `scripts/install.mjs` and `scripts/bots.mjs` stay together. From the project root, run
 
 ```sh
 bash .agents/skills/herdr-bots/scripts/install.sh
@@ -22,11 +22,13 @@ bash .agents/skills/herdr-bots/scripts/install.sh
 node .agents/skills/herdr-bots/scripts/bots.mjs --version
 ```
 
-For the examples below, replace `bots` with the project link or Node command above. The installer chooses the destination from the skill location.
+The Bash entry delegates to the same zero-dependency Node installer (`scripts/install.mjs`). On Windows use `node .agents\skills\herdr-bots\scripts\install.mjs`. The installer chooses scope from the Skill location unless you pass options:
 
-- A project skill creates `<project>/.herdr-bots/bin/bots` and adds `bin/` to the workspace ignore file. Use `--home <project>` to select a different project.
-- A user skill under `~/.agents/skills/`, `~/.claude/skills/`, `~/.gemini/skills/`, `~/.codex/skills/` or `~/.pi/agent/skills/` defaults to `~/.local/bin/bots`. Pass `--global` to opt into this scope from a project. Set `HERDR_BOTS_BIN_DIR` to change the global destination.
-- `--bin-dir <dir>` overrides either destination. Use the full path if the directory is outside your shell’s `PATH`.
+- A project skill creates `<project>/.herdr-bots/bin/bots` as a link to the Skill bundle (Unix; Windows creates `bots` and `bots.cmd` in the same directory pointing to the same CLI) and adds `bin/` to the workspace ignore file. Use `--home <project>` to select another project. Logical paths are preserved, so a Skill symlinked into `.agents/skills/herdr-bots/` stays project-local.
+- A user skill under `~/.agents/skills/`, `~/.claude/skills/`, `~/.gemini/skills/`, `~/.codex/skills/` or `~/.pi/agent/skills/` defaults to the global executable entry. Pass `-g` / `--global` to opt into it from a project Skill.
+- Global installation copies the bundled CLI, adapters, assets and references into a dedicated user directory (`~/.local/share/herdr-bots/global` on Linux, `~/Library/Application Support/herdr-bots/global` on macOS, `~/AppData/Local/herdr-bots/global` on Windows) and writes `manifest.json` with the source Skill path and managed file hashes. It creates one launcher `bots` on Unix, or `bots` and `bots.cmd` in the same directory on Windows, pointing to the same copied CLI. The default launcher directory is `${HERDR_BOTS_BIN_DIR:-$HOME/.local/bin}`; `--bin-dir <dir>` overrides it. The installed entry keeps working after the temporary source Skill is removed or moved.
+- Re-run the installer from an updated Skill to update the copied files. The output prints the source Skill path, installed asset directory and exact update/uninstall relationship. Existing managed entries and copied files are verified before replacement; foreign or modified targets cause a conflict with no partial changes and a backup-or-move instruction.
+- Uninstall with `bots uninstall -g` (alias `--global`, optional `--bin-dir`) or `install.sh --uninstall --global` (Node: `install.mjs --uninstall --global`). Uninstall removes only manifest-verified unmodified launchers and dedicated CLI assets. It protects foreign same-name files, modified targets, personal/project workspaces, memory, the Skill source and PATH; conflicting or modified files cause a refusal with no deletion, while missing targets still clean up cleanly. Known older official symlinks pointing at `herdr-bots/.../scripts/bots.mjs` are migrated on install and removed safely on uninstall without touching the Skill target. For hand-written `bots` + `bots.cmd` pairs or partial conflicts, inspect the reported paths, back them up or move them, then rerun. Use only the official installer/entry points; do not hand-write launchers on unsupported platforms.
 
 ## 3. Initialize `.herdr-bots/` in Any Workspace (`bots setup`)
 
@@ -36,6 +38,11 @@ Every project repo, coordinator repo, or optional user-level directory (such as 
 # Optional built-in bots for conversation and project delivery
 cd ~/projects/my-app
 bots setup --with-console --with-coordinator
+
+# Optional personal workspace under ~/.herdr-bots/ (explicit -g / --global)
+bots setup -g --with-console --with-coordinator
+bots ls -g
+bots coord -g --resolve
 
 # Optional: extract common routing/bots into ~/.config/.herdr-bots when sharing across repos
 bots setup --home ~/.config/.herdr-bots
@@ -77,12 +84,20 @@ The model guiding setup performs this check in the conversation. `bots setup` st
 
 Use `coord` in place of `console` for a forwarding script targeting Coordinator.
 
-### Workspace Resolution (Zero Global State)
+### Workspace Resolution and the Personal Workspace
+
+The executable entry, the personal workspace and project workspaces are separate concepts:
+
+- **Project workspace**: `<project>/.herdr-bots/`, initialized with `bots setup`; discovered from the nearest ancestor of `cwd`.
+- **Personal workspace**: `~/.herdr-bots/`, selected explicitly with `-g` / `--global` on every home-capable command (`setup`, `ls`, `peers`, `adapters`, `doctor`, `init`, `repo`, `memory`, `doc`, `resolve`, `run`, `console`, `coord` and `team` subcommands). It owns independent config, bots, teams, memory, sessions and repo memory.
+- **Global executable entry**: the optional user command installed by the official installer; it does not choose a workspace by itself.
 
 `bots` resolves the active workspace strictly in this order:
-1. `--home <dir>` CLI flag (accepts paths ending in `.herdr-bots`, e.g. `--home ~/.config/.herdr-bots`)
+1. Explicit `--home <dir>` or `-g/--global` (mutually exclusive; `-g/--global` selects `~/.herdr-bots/`; `--home` also accepts paths ending in `.herdr-bots`, e.g. `--home ~/.config/.herdr-bots`)
 2. Process-scoped `$HERDR_BOTS_HOME` environment variable
-3. Nearest ancestor of current `cwd` containing `.herdr-bots/`
+3. Nearest ancestor of current `cwd` containing `.herdr-bots/` — the personal workspace at `~/.herdr-bots/` is skipped for ordinary projects and selected implicitly only when `cwd` is already inside `~/.herdr-bots/`
+
+Explicit selection overrides `$HERDR_BOTS_HOME`. `bots run <bot> -g` and `bots resolve <bot> -g` default to the caller’s cwd; `--cwd <dir>` overrides it. Projects under the home directory keep their own workspace, cwd skills and repo memory and do not inherit `~/.herdr-bots/` implicitly. Shared-bot writes in the personal workspace are restricted to a `cwd` inside `~/.herdr-bots/` (not the entire home directory); private `--local` bots and `bots memory` remain available from other workspaces. Preview commands stay read-only.
 
 `bots run`, `bots console` and `bots coord` put the caller’s `.herdr-bots/runtime/bin/` first on the child’s `PATH` and set `HERDR_BOTS_HOME`. The `bots` shim uses the same Node executable and CLI entrypoint even in external repositories, worktrees and `hc run --bg` terminals. This works with direct Node invocation too. `bots resolve`, `bots console --resolve` and `bots coord --resolve` leave the shim untouched.
 

@@ -5,7 +5,7 @@ description: Use the `bots` CLI to read or update target repo memory (`bots repo
 
 # `bots` CLI Pointer
 
-Use `bots` directly in agents launched by `bots console`, `bots coord` or `bots run`. The caller supplies its CLI on `PATH` and its workspace via `HERDR_BOTS_HOME`, including in external worktrees and `hc run --bg` sessions. No global installation is required.
+Use `bots` directly in agents launched by `bots console`, `bots coord` or `bots run`. The caller supplies its CLI on `PATH` and its workspace via `HERDR_BOTS_HOME`, including in external worktrees and `hc run --bg` sessions. The CLI entry and the workspace are separate: a project link (`./.herdr-bots/bin/bots`) or the official user-level installation (`install.sh`/`install.mjs`; `~/.local/bin/bots` plus `bots.cmd` on Windows) only provides the command, while `--home`, `-g/--global` (`~/.herdr-bots/`) or workspace discovery selects the workspace. Use only supported official entries and do not hand-write launchers on unsupported platforms. Global installs copy the CLI to a user-owned directory, survive source removal, update by rerunning the installer, and uninstall with `bots uninstall -g/--global` or `--uninstall --global`.
 
 Console clarifies the request and checks direct reports. Coordinator owns one project's execution. For an assigned task, reply to the verified existing owner with `hc send`. Keep follow-ups with the same assignee and delegate distinct subtasks only when authorized.
 
@@ -23,5 +23,6 @@ For background tasks preview and launch with `--bg --async`. Record the target a
 ## Rules
 
 - Run **`bots --skill`** before using unfamiliar subcommands or flags—treat its output as the live syntax reference.
-- Writing shared `.herdr-bots/bots/` files requires invoking `bots` from inside that bot's owning repository; external workspaces may write only local memory (`bots repo` / `bots memory`).
+- Writing shared `.herdr-bots/bots/` files requires invoking `bots` from inside that bot's owning repository; external workspaces may write only local memory (`bots repo` / `bots memory`). For the personal workspace `~/.herdr-bots/`, shared writes require a `cwd` inside `~/.herdr-bots/`, not anywhere under the home directory.
+- Ordinary projects under the home directory do not inherit `~/.herdr-bots/` implicitly; pass `-g/--global` explicitly to use the personal workspace. `-g/--global` and `--home` are mutually exclusive.
 - Keep credentials, tokens, private keys, PII, and single-round scratch notes out of all memory files.

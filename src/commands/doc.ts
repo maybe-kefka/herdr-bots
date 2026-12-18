@@ -1,7 +1,7 @@
 import type { Command } from "commander";
 import { readBotDoc, writeBotDoc } from "../core/docs-store.js";
 import { parseBotRef } from "../core/peers.js";
-import { makeHomeOpts, readContentInput } from "./shared.js";
+import { readContentInput, workspaceHomeOpts } from "./shared.js";
 
 export function registerDocCommand(program: Command): void {
   const doc = program
@@ -12,10 +12,11 @@ export function registerDocCommand(program: Command): void {
     .command("read <bot-ref>")
     .description("Read a document inside a bot directory")
     .option("--home <dir>", "Explicit workspace directory")
+    .option("-g, --global", "Use the personal workspace ~/.herdr-bots/")
     .option("--file <relPath>", "Relative file inside bot directory", "AGENTS.md")
     .action((botRef: string, opts) => {
       const ref = parseBotRef(botRef, {
-        homeOpts: makeHomeOpts(opts.home),
+        homeOpts: workspaceHomeOpts(opts),
         callerCwd: process.cwd(),
       });
       const result = readBotDoc(ref.botName, { file: opts.file, homeOpts: ref.targetHome });
@@ -27,12 +28,13 @@ export function registerDocCommand(program: Command): void {
     .command("write <bot-ref>")
     .description("Write or append a file inside a bot directory (validates bot.jsonc)")
     .option("--home <dir>", "Explicit workspace directory")
+    .option("-g, --global", "Use the personal workspace ~/.herdr-bots/")
     .option("--file <relPath>", "Relative file inside bot directory", "AGENTS.md")
     .option("--content <text>", "Content to write (otherwise read from stdin)")
     .option("--append", "Append instead of overwriting", false)
     .action((botRef: string, opts) => {
       const ref = parseBotRef(botRef, {
-        homeOpts: makeHomeOpts(opts.home),
+        homeOpts: workspaceHomeOpts(opts),
         callerCwd: process.cwd(),
       });
       const content = readContentInput(opts.content);

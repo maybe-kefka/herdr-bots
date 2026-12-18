@@ -3,17 +3,16 @@ import pc from "picocolors";
 import { loadPeers } from "../core/peers.js";
 import { listBots } from "../core/registry.js";
 import { resolveRoute } from "../core/routing.js";
-import { makeHomeOpts } from "./shared.js";
+import { addWorkspaceOption, workspaceHomeOpts } from "./shared.js";
 
 export function registerListCommands(program: Command): void {
-  program
+  addWorkspaceOption(program
     .command("ls")
     .alias("list")
-    .description("List bots in .herdr-bots/bots/ and bots.local/")
-    .option("--home <dir>", "Explicit workspace directory")
+    .description("List bots in .herdr-bots/bots/ and bots.local/"))
     .option("--json", "Output JSON", false)
     .action((opts) => {
-      const homeOpts = makeHomeOpts(opts.home);
+      const homeOpts = workspaceHomeOpts(opts);
       const bots = listBots(homeOpts);
       const rows = bots.map((bot) => {
         let routeSummary = "(unconfigured)";
@@ -58,13 +57,12 @@ export function registerListCommands(program: Command): void {
       });
     });
 
-  program
+  addWorkspaceOption(program
     .command("peers")
-    .description("List peer workspace aliases from peers.jsonc / peers.local.jsonc")
-    .option("--home <dir>", "Explicit workspace directory")
+    .description("List peer workspace aliases from peers.jsonc / peers.local.jsonc"))
     .option("--json", "Output JSON", false)
     .action((opts) => {
-      const peers = loadPeers(makeHomeOpts(opts.home));
+      const peers = loadPeers(workspaceHomeOpts(opts));
       if (opts.json) {
         console.log(JSON.stringify(peers, null, 2));
         return;

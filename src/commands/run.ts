@@ -4,11 +4,12 @@ import type { BotMode, LaunchPlan } from "../types.js";
 import { buildLaunchPlan, executeLaunchPlan, formatCommand } from "../core/runner.js";
 import { resolveBotsPaths } from "../core/paths.js";
 import { initTeam, loadTeam, teamNames } from "../core/teams.js";
-import { makeHomeOpts, parseFallbackOption } from "./shared.js";
+import { parseFallbackOption, workspaceHomeOpts } from "./shared.js";
 
 function addCommonLaunchOptions(cmd: Command, defaultCwdDesc: string): Command {
   return cmd
     .option("--home <dir>", "Explicit workspace directory")
+    .option("-g, --global", "Use the personal workspace ~/.herdr-bots/; run and resolve default to the caller cwd")
     .option("--cwd <dir>", defaultCwdDesc)
     .option("--repo <path>", "Explicit target repository path for repo memory injection")
     .option("--no-repo", "Disable repo memory/skills injection")
@@ -33,12 +34,14 @@ function addCommonLaunchOptions(cmd: Command, defaultCwdDesc: string): Command {
 
 function buildPlanFromOpts(botRef: string | undefined, opts: Record<string, unknown>, fallbackCwd?: string, team?: string) {
   if (!botRef && !team && !opts.role) throw new Error("Expected <bot-ref> or --role <role>.");
+  const homeOpts = workspaceHomeOpts({ home: opts.home as string | undefined, global: Boolean(opts.global) });
+  const effectiveFallback = opts.global ? process.cwd() : fallbackCwd;
   return buildLaunchPlan(botRef ?? "", {
     team,
     role: opts.role as string | undefined,
-    homeOpts: makeHomeOpts(opts.home as string | undefined),
+    homeOpts,
     callerCwd: process.cwd(),
-    cwd: (opts.cwd as string | undefined) ?? fallbackCwd,
+    cwd: (opts.cwd as string | undefined) ?? effectiveFallback,
     repo: (opts.repo as string | boolean | undefined) === false ? null : (opts.repo as string | undefined),
     noRepo: opts.repo === false,
     bg: Boolean(opts.bg),
@@ -117,25 +120,30 @@ function registerTeamCommands(program: Command) {
   const team = program.command("team").description("Compose bots as a team with role-specific instructions and dispatch rules");
   team.command("init <team>").description("Create a team with one leader")
     .option("--home <dir>", "Workspace directory")
+    .option("-g, --global", "Use the personal workspace ~/.herdr-bots/")
     .option("--bot <bot-ref>", "Existing leader bot", "coordinator")
     .option("--local", "Create a private team in teams.local/")
     .action((name, opts) => {
-      const dir = initTeam(resolveBotsPaths(makeHomeOpts(opts.home)), name, opts.bot, !!opts.local);
+      const dir = initTeam(resolveBotsPaths(workspaceHomeOpts(opts)), name, opts.bot, !!opts.local);
       console.log(`Created team ${name} at ${dir}`);
     });
   team.command("ls").description("List teams and leaders")
-    .option("--home <dir>", "Workspace directory").option("--json", "Output JSON")
+    .option("--home <dir>", "Workspace directory")
+    .option("-g, --global", "Use the personal workspace ~/.herdr-bots/")
+    .option("--json", "Output JSON")
     .action(opts => {
-      const paths = resolveBotsPaths(makeHomeOpts(opts.home));
+      const paths = resolveBotsPaths(workspaceHomeOpts(opts));
       const teams = teamNames(paths).map(name => loadTeam(paths, name));
       if (opts.json) console.log(JSON.stringify(teams, null, 2));
       else if (!teams.length) console.log("No teams found. Create one with bots team init <name>.");
       else for (const t of teams) console.log(`${t.name} (${t.source}) leader=${t.leader}  ${t.description}`);
     });
   team.command("show <team>").description("Show effective role bindings and dispatch rules")
-    .option("--home <dir>", "Workspace directory").option("--json", "Output JSON")
+    .option("--home <dir>", "Workspace directory")
+    .option("-g, --global", "Use the personal workspace ~/.herdr-bots/")
+    .option("--json", "Output JSON")
     .action((name, opts) => {
-      const t = loadTeam(resolveBotsPaths(makeHomeOpts(opts.home)), name);
+      const t = loadTeam(resolveBotsPaths(workspaceHomeOpts(opts)), name);
       if (opts.json) return console.log(JSON.stringify(t, null, 2));
       console.log(`${name} (${t.source}) leader=${t.leader}  ${t.dir}`);
       for (const [role, member] of Object.entries(t.roles)) {

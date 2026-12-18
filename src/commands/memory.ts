@@ -1,16 +1,17 @@
 import type { Command } from "commander";
+import type { HomeOptions } from "../types.js";
 import { readBotMemory, resolveMemoryFile, writeBotMemory } from "../core/docs-store.js";
 import { parseBotRef } from "../core/peers.js";
 import { getBot } from "../core/registry.js";
-import { makeHomeOpts, readContentInput } from "./shared.js";
+import { readContentInput, workspaceHomeOpts } from "./shared.js";
 
-function resolveRef(rawRef: string | undefined, explicitHome?: string) {
+function resolveRef(rawRef: string | undefined, homeOpts: HomeOptions) {
   const chosen = rawRef ?? process.env.BOTS_CURRENT_BOT;
   if (!chosen) {
     throw new Error("Missing <bot-ref> (or set $BOTS_CURRENT_BOT).");
   }
   return parseBotRef(chosen, {
-    homeOpts: makeHomeOpts(explicitHome),
+    homeOpts,
     callerCwd: process.cwd(),
   });
 }
@@ -24,9 +25,10 @@ export function registerMemoryCommand(program: Command): void {
     .command("path [bot-ref]")
     .description("Print the resolved bot local memory file path")
     .option("--home <dir>", "Explicit workspace directory")
+    .option("-g, --global", "Use the personal workspace ~/.herdr-bots/")
     .option("--file <relPath>", 'Relative "*.local.*" file inside bot dir')
     .action((botRef: string | undefined, opts) => {
-      const ref = resolveRef(botRef, opts.home);
+      const ref = resolveRef(botRef, workspaceHomeOpts(opts));
       const bot = getBot(ref.botName, ref.targetHome);
       console.log(resolveMemoryFile(bot, opts.file));
     });
@@ -35,9 +37,10 @@ export function registerMemoryCommand(program: Command): void {
     .command("read [bot-ref]")
     .description("Read bot local memory")
     .option("--home <dir>", "Explicit workspace directory")
+    .option("-g, --global", "Use the personal workspace ~/.herdr-bots/")
     .option("--file <relPath>", 'Relative "*.local.*" file inside bot dir')
     .action((botRef: string | undefined, opts) => {
-      const ref = resolveRef(botRef, opts.home);
+      const ref = resolveRef(botRef, workspaceHomeOpts(opts));
       const result = readBotMemory(ref.botName, { file: opts.file, homeOpts: ref.targetHome });
       process.stdout.write(result.content);
       if (!result.content.endsWith("\n")) process.stdout.write("\n");
@@ -47,11 +50,12 @@ export function registerMemoryCommand(program: Command): void {
     .command("write [bot-ref]")
     .description("Write or append bot local memory")
     .option("--home <dir>", "Explicit workspace directory")
+    .option("-g, --global", "Use the personal workspace ~/.herdr-bots/")
     .option("--file <relPath>", 'Relative "*.local.*" file inside bot dir')
     .option("--content <text>", "Content to write (otherwise read from stdin)")
     .option("--append", "Append instead of overwriting", false)
     .action((botRef: string | undefined, opts) => {
-      const ref = resolveRef(botRef, opts.home);
+      const ref = resolveRef(botRef, workspaceHomeOpts(opts));
       const content = readContentInput(opts.content);
       const result = writeBotMemory(ref.botName, {
         file: opts.file,

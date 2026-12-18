@@ -1,16 +1,17 @@
 import type { Command } from "commander";
 import pc from "picocolors";
 import { runDoctor } from "../core/runner.js";
-import { makeHomeOpts } from "./shared.js";
+import { workspaceHomeOpts } from "./shared.js";
 
 export function registerDoctorCommand(program: Command): void {
   program
     .command("doctor")
     .description("Verify .herdr-bots/, hc, routing, CLIs, bots, peers, and repos")
     .option("--home <dir>", "Explicit workspace directory")
+    .option("-g, --global", "Use the personal workspace ~/.herdr-bots/")
     .option("--json", "Output JSON", false)
     .action(async (opts) => {
-      const report = await runDoctor(makeHomeOpts(opts.home));
+      const report = await runDoctor(workspaceHomeOpts(opts));
       if (opts.json) {
         console.log(JSON.stringify(report, null, 2));
       } else {

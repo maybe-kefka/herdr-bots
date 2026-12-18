@@ -1,6 +1,6 @@
-import { existsSync, statSync } from "node:fs";
+import { existsSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { BotsPaths, HomeInput, HomeOptions, HomeResolutionSource } from "../types.js";
 
@@ -50,11 +50,41 @@ export function isBotsHomeCandidate(dir: string): boolean {
   return isDir(join(dir, HERDR_BOTS_DIR_NAME));
 }
 
+function canonicalOrResolve(targetPath: string): string {
+  const abs = resolve(targetPath);
+  try {
+    return realpathSync(abs);
+  } catch {
+    return abs;
+  }
+}
+
+export function isSamePath(a: string, b: string): boolean {
+  return canonicalOrResolve(a) === canonicalOrResolve(b);
+}
+
+export function isPersonalWorkspace(home: string): boolean {
+  return isSamePath(home, homedir());
+}
+
+export function personalWorkspaceMetaDir(): string {
+  return resolve(homedir(), HERDR_BOTS_DIR_NAME);
+}
+
+function isInsidePath(targetPath: string, baseDir: string): boolean {
+  const rel = relative(canonicalOrResolve(baseDir), canonicalOrResolve(targetPath));
+  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+}
+
 export function findAncestorBotsHome(startDir: string): string | null {
   let current = resolve(startDir);
+  const personalMeta = personalWorkspaceMetaDir();
+  const start = resolve(startDir);
   while (true) {
     if (isBotsHomeCandidate(current)) {
-      return current;
+      if (!isPersonalWorkspace(current) || isInsidePath(start, personalMeta)) {
+        return current;
+      }
     }
     const parent = dirname(current);
     if (parent === current) {
@@ -92,7 +122,7 @@ export function resolveHomeDir(options: HomeOptions = {}): { home: string; resol
   if (found) return found;
   throw new Error(
     `No ${HERDR_BOTS_DIR_NAME}/ workspace found from "${resolve(options.callerCwd ?? process.cwd())}".\n` +
-      `Run from inside a workspace initialized with "bots setup", pass "--home <dir>", or set $HERDR_BOTS_HOME.`
+      `Run from inside a workspace initialized with "bots setup", pass "--home <dir>", use "-g/--global" for the personal workspace, or set $HERDR_BOTS_HOME.`
   );
 }
 

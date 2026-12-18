@@ -92,7 +92,7 @@ export function setupHome({
 
   function scaffold(name: "console" | "coordinator"): boolean {
     if (existsSync(join(paths.botsDir, name))) return false;
-    initBot(name, { homeOpts: targetHome, callerCwd: targetHome, template: name });
+    initBot(name, { homeOpts: targetHome, callerCwd: paths.metaDir, template: name });
     return true;
   }
 

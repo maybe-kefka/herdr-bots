@@ -2,13 +2,14 @@ import type { Command } from "commander";
 import pc from "picocolors";
 import type { BotMode, SpawnPolicy } from "../types.js";
 import { initBot } from "../core/runner.js";
-import { makeHomeOpts } from "./shared.js";
+import { workspaceHomeOpts } from "./shared.js";
 
 export function registerInitCommand(program: Command): void {
   program
     .command("init <name>")
     .description("Scaffold a new bot under .herdr-bots/bots/ (or bots.local/ with --local)")
     .option("--home <dir>", "Explicit workspace directory")
+    .option("-g, --global", "Use the personal workspace ~/.herdr-bots/")
     .option("--local", "Create in ignored bots.local/ instead of tracked bots/", false)
     .option("--template <name>", "Initialize from a built-in template (console or coordinator)")
     .option("--task-type <type>", "Default taskType route key", "work")
@@ -17,7 +18,7 @@ export function registerInitCommand(program: Command): void {
     .option("--description <text>", "Short bot description")
     .action((name: string, opts) => {
       const created = initBot(name, {
-        homeOpts: makeHomeOpts(opts.home),
+        homeOpts: workspaceHomeOpts(opts),
         local: Boolean(opts.local),
         template: opts.template,
         taskType: opts.taskType,

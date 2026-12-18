@@ -40,6 +40,7 @@ function fixture(t: TestContext) {
   mkdirSync(path("src/adapters"), { recursive: true });
   mkdirSync(path("assets"));
   write("src/entry.ts", 'import colors from "picocolors"; console.log(colors.green(__HERDR_BOTS_VERSION__));');
+  write("src/install.ts", 'console.log("installer");');
   write("src/adapters/old.ts", "export default 1;");
   write("assets/a file", "original");
   bundle();

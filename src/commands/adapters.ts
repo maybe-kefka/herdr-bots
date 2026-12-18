@@ -1,16 +1,18 @@
 import type { Command } from "commander";
 import { AdapterRegistry } from "../core/adapter-registry.js";
 import { findHomeDir, resolveBotsPaths } from "../core/paths.js";
+import { workspaceHomeOpts } from "./shared.js";
 
 export function registerAdaptersCommand(program: Command): void {
   program
     .command("adapters")
     .description("List available CLI adapters and their capabilities")
     .option("--home <dir>", "Explicit workspace directory")
+    .option("-g, --global", "Use the personal workspace ~/.herdr-bots/")
     .option("--json", "Output JSON", false)
     .action(async (opts) => {
       // Outside a workspace, show just the installed adapters.
-      const workspace = findHomeDir({ homeDir: opts.home });
+      const workspace = findHomeDir(workspaceHomeOpts(opts));
       const registry = new AdapterRegistry(workspace ? resolveBotsPaths(workspace.home).metaDir : undefined);
       const rows = [];
       for (const name of registry.names) {

@@ -66,6 +66,12 @@ bash .agents/skills/herdr-bots/scripts/install.sh
 
 ## 工作方式
 
+### 全局入口、个人工作区与项目工作区
+
+官方安装器仍是离线、零第三方依赖的。项目里运行 `bash .agents/skills/herdr-bots/scripts/install.sh` 会维护 `./.herdr-bots/bin/bots`；Windows 可直接运行 `node .agents\skills\herdr-bots\scripts\install.mjs`。用户级 Skill 目录或 `--global` / `-g` 会把 CLI 复制到用户专用目录，并在 `${HERDR_BOTS_BIN_DIR:-$HOME/.local/bin}` 生成 `bots`（Windows 同目录还有 `bots.cmd`，两者指向同一 CLI）。复制后的全局入口在临时来源 Skill 删除后仍可工作；用新版本 Skill 重跑安装器即可更新。`bots uninstall -g`（或 `--global`）及 `install.sh --uninstall --global` 只移除清单确认且未改动的入口和专用资产，保护外来同名文件、修改过的文件、工作区、记忆、Skill 本体和 `PATH`；遇到冲突时先按提示备份或移动，不要覆盖。平台不支持时只使用官方入口，不要手写启动器。
+
+个人工作区位于 `~/.herdr-bots/`，用 `-g` / `--global` 显式选择，适用于 `setup`、`ls`、`peers`、`adapters`、`doctor`、`init`、`repo`、`memory`、`doc`、`resolve`、`run`、`console`、`coord` 和 `team` 子命令。它与 `--home` 互斥并优先于 `$HERDR_BOTS_HOME`。`bots run <bot> -g` 和 `bots resolve <bot> -g` 默认使用调用时目录，`--cwd` 可覆盖。家目录下已有 `~/.herdr-bots/` 不会让普通项目自动继承；个人工作区也不授予整个家目录的共享 Bot 写权限，共享 Bot 编辑需在 `~/.herdr-bots/` 内执行。
+
 ### 创建一个审查 Bot
 
 先给自己建一个叫 `reviewer` 的 Bot。第二条命令把审查要求追加到 `.herdr-bots/bots.local/reviewer/AGENTS.md`，你也可以直接编辑这个文件。
@@ -90,7 +96,7 @@ bash .agents/skills/herdr-bots/scripts/install.sh
 
 `reviewer` 在目标项目里工作，遵循该项目的 `AGENTS.md`。它还会读取自己的审查规则、技能和本机补充指令。用 `bots repo` 保存过的项目记忆也可以跨会话复用。各来源的指令和技能可以[分别选择](skills/herdr-bots/references/authoring-bots.md#local-context-and-skill-filters)。
 
-工作区按 `--home`、环境变量 `HERDR_BOTS_HOME`、从当前目录向上找到的第一个 `.herdr-bots/` 的顺序确定。项目安装只维护 `.herdr-bots/` 下的文件，保留仓库根目录的 `.gitignore`。
+工作区按显式 `--home` 或 `-g/--global`、环境变量 `HERDR_BOTS_HOME`、从当前目录向上找到的第一个 `.herdr-bots/` 的顺序确定；向上查找会跳过 `~/.herdr-bots/` 个人工作区。项目安装只维护 `.herdr-bots/` 下的文件，保留仓库根目录的 `.gitignore`。
 
 跨仓调用在调用方配置的 `peers(.local).jsonc` 里写别名，也可以用 `<路径>:<bot>`，会话留在调用方的 `runtime/sessions/`。
 
