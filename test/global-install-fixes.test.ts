@@ -147,6 +147,8 @@ test("project install conflicts do not chmod the source bundle or touch existing
     skillDir: skill, projectHome: cleanProject, env, platform: "linux", nodePath: process.execPath,
   });
   assert.equal(installed.launchers.length, 1);
+  const projectEmpty = join(cleanProject, ".herdr-bots", "bin", "user empty dir");
+  mkdirSync(projectEmpty);
   const stateBefore = readFileSync(join(cleanProject, ".herdr-bots", "bin", ".herdr-bots-install.json"), "utf8");
   const targetBefore = readlinkSync(join(cleanProject, ".herdr-bots", "bin", "bots"));
   const updatedSkill = copySkill();
@@ -159,6 +161,8 @@ test("project install conflicts do not chmod the source bundle or touch existing
   assert.equal(readFileSync(join(cleanProject, ".herdr-bots", "bin", ".herdr-bots-install.json"), "utf8"), stateBefore);
   assert.equal(readlinkSync(join(cleanProject, ".herdr-bots", "bin", "bots")), targetBefore);
   assert.equal(statSync(updatedBundle).mode & 0o777, 0o600);
+  assert.equal(existsSync(projectEmpty), true);
+  assert.deepEqual(readdirSync(projectEmpty), []);
 });
 
 test("failed updates roll back managed files and allow a clean retry", t => {
@@ -168,6 +172,8 @@ test("failed updates roll back managed files and allow a clean retry", t => {
   const originalGuide = readFileSync(join(skillA, "references", "how-to-adapt-new-cli.md"), "utf8");
   const originalSession = readFileSync(join(skillA, "scripts/assets/session-rules.md"), "utf8");
   assert.equal(node(skillA, ["--global"]).status, 0);
+  const existingEmpty = join(dataRoot, "user empty dir");
+  mkdirSync(existingEmpty);
   const skillB = copySkill();
   writeFileSync(join(skillB, "SKILL.md"), `${originalSkill}\nnew version marker\n`);
   writeFileSync(join(skillB, "references", "how-to-adapt-new-cli.md"), `${originalGuide}\nnew guide marker\n`);
@@ -189,6 +195,8 @@ test("failed updates roll back managed files and allow a clean retry", t => {
     assert.equal(readFileSync(join(dataRoot, "SKILL.md"), "utf8"), originalSkill);
     assert.equal(readFileSync(join(dataRoot, "references", "how-to-adapt-new-cli.md"), "utf8"), originalGuide);
     assert.equal(readFileSync(join(dataRoot, "scripts/assets/session-rules.md"), "utf8"), originalSession);
+    assert.equal(existsSync(existingEmpty), true);
+    assert.deepEqual(readdirSync(existingEmpty), []);
     const launcher = spawnSync(join(bin, "bots"), ["--version"], { env, encoding: "utf8" });
     assert.equal(launcher.status, 0, launcher.stderr);
   } finally {
@@ -198,6 +206,7 @@ test("failed updates roll back managed files and allow a clean retry", t => {
   assert.equal(retry.status, 0, retry.stderr);
   assert.equal(JSON.parse(readFileSync(manifestFile, "utf8")).sourceSkillDir, skillB);
   assert.equal(readFileSync(join(dataRoot, "SKILL.md"), "utf8"), `${originalSkill}\nnew version marker\n`);
+  assert.equal(existsSync(existingEmpty), true);
 });
 
 test("multi-entry install/update verification failures and uninstall failures roll back consistently", t => {
@@ -306,6 +315,8 @@ test("failed fresh install into an existing empty install root removes its subdi
   mkdirSync(dataRoot, { recursive: true });
   const skill = copySkill();
   const bin = join(root, "empty root bin");
+  const binEmpty = join(bin, "user empty bin dir");
+  mkdirSync(binEmpty, { recursive: true });
   const nodeMissing = join(root, "missing node path", "node");
   let failure: unknown;
   try {
@@ -320,11 +331,20 @@ test("failed fresh install into an existing empty install root removes its subdi
   assert.doesNotMatch(failure.message, /Rollback incomplete/i);
   assert.equal(existsSync(dataRoot), true);
   assert.deepEqual(readdirSync(dataRoot), []);
+  assert.equal(existsSync(binEmpty), true);
+  assert.deepEqual(readdirSync(binEmpty), []);
   const retry = installCore.installGlobal({
     skillDir: skill, version: "0.1.0", binDir: bin, env, platform: "linux", nodePath: process.execPath,
   });
   assert.equal(retry.launchers.length, 1);
   assert.equal(existsSync(join(dataRoot, "manifest.json")), true);
+  const uninstallEmpty = join(dataRoot, "user empty after install");
+  mkdirSync(uninstallEmpty);
+  const cleaned = installCore.uninstallGlobal({ binDir: bin, env, platform: "linux" });
+  assert.equal(cleaned.status, "removed");
+  assert.equal(existsSync(binEmpty), true);
+  assert.equal(existsSync(uninstallEmpty), true);
+  assert.equal(existsSync(join(dataRoot, "manifest.json")), false);
 
   // The same holds when the existing empty install root is a directory symlink.
   const user2 = join(root, "symlink root user");

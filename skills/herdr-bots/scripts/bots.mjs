@@ -7056,45 +7056,25 @@ function readGlobalManifest(file) {
   }
   return validateManifest(raw, file);
 }
-function pruneEmptyDirectories(root2, removeRoot = true) {
-  function visit2(dir) {
-    let entries2;
+function pruneManagedDirectories(root2, files) {
+  const rootAbs = resolve7(root2);
+  const dirs = /* @__PURE__ */ new Set([rootAbs]);
+  for (const rel of Object.keys(files)) {
+    let current = dirname7(join10(rootAbs, ...rel.split("/")));
+    while (current !== rootAbs && current.startsWith(rootAbs)) {
+      dirs.add(current);
+      const parent = dirname7(current);
+      if (parent === current) break;
+      current = parent;
+    }
+  }
+  const depth = (value) => value.split(/[\\/]+/).filter(Boolean).length;
+  const sorted = [...dirs].sort((a, b) => depth(b) - depth(a) || b.length - a.length);
+  for (const dir of sorted) {
     try {
-      entries2 = readdirSync5(dir, { withFileTypes: true });
+      rmdirSync(dir);
     } catch {
-      return false;
     }
-    let empty = true;
-    for (const entry of entries2) {
-      if (entry.isDirectory()) {
-        if (!visit2(join10(dir, entry.name))) empty = false;
-      } else {
-        empty = false;
-      }
-    }
-    if (empty) {
-      try {
-        rmdirSync(dir);
-        return true;
-      } catch {
-        return false;
-      }
-    }
-    return false;
-  }
-  if (!existsSync11(root2)) return;
-  if (removeRoot) {
-    visit2(root2);
-    return;
-  }
-  let entries;
-  try {
-    entries = readdirSync5(root2, { withFileTypes: true });
-  } catch {
-    return;
-  }
-  for (const entry of entries) {
-    if (entry.isDirectory()) visit2(join10(root2, entry.name));
   }
 }
 function uninstallGlobal(options = {}) {
@@ -7230,11 +7210,11 @@ function uninstallGlobal(options = {}) {
     result.removed.push(...verifiedFiles);
     rmSync3(layout.manifestFile, { force: true });
     result.removed.push(layout.manifestFile);
-    pruneEmptyDirectories(layout.installRoot);
+    pruneManagedDirectories(layout.installRoot, manifest.files);
     result.installRootRemoved = !existsSync11(layout.installRoot);
     if (!result.installRootRemoved) {
       const rootLink = lstatSync2(layout.installRoot, { throwIfNoEntry: false });
-      result.notes.push(rootLink?.isSymbolicLink() ? `Kept directory link ${layout.installRoot} in place.` : `Kept unmanaged files in ${layout.installRoot}.`);
+      result.notes.push(rootLink?.isSymbolicLink() ? `Kept directory link ${layout.installRoot} in place.` : `Kept unmanaged files or directories in ${layout.installRoot}.`);
     }
     result.status = "removed";
     return result;

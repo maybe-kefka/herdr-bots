@@ -417,8 +417,7 @@ function installGlobal(options) {
   for (const item of replaceEntries) transaction.track(item.dest);
   for (const dest of removeEntries) transaction.track(dest);
   transaction.track(layout.manifestFile);
-  const hadInstallRoot = pathStatus(layout.installRoot) !== "missing";
-  const hadBinDir = pathStatus(layout.binDir) !== "missing";
+  const existingDirs = /* @__PURE__ */ new Set([...snapshotDirectories(layout.installRoot), ...snapshotDirectories(layout.binDir)]);
   try {
     mkdirSync(layout.installRoot, { recursive: true });
     for (const [rel, data] of files) {
@@ -457,8 +456,8 @@ function installGlobal(options) {
     }
   } catch (err) {
     const rollbackErrors = transaction.rollback();
-    pruneEmptyDirectories(layout.installRoot, !hadInstallRoot);
-    pruneEmptyDirectories(layout.binDir, !hadBinDir);
+    pruneCreatedEmptyDirectories(layout.installRoot, existingDirs);
+    pruneCreatedEmptyDirectories(layout.binDir, existingDirs);
     throw errorWithRollback(err, rollbackErrors);
   }
   return {
@@ -475,45 +474,72 @@ function installGlobal(options) {
     migratedOldLinks
   };
 }
-function pruneEmptyDirectories(root, removeRoot = true) {
-  function visit(dir) {
-    let entries2;
+function snapshotDirectories(root) {
+  const dirs = /* @__PURE__ */ new Set();
+  if (!lstatSync(root, { throwIfNoEntry: false })) return dirs;
+  if (!statSync(root, { throwIfNoEntry: false })?.isDirectory()) return dirs;
+  function walk(dir) {
+    dirs.add(resolve(dir));
+    let entries;
     try {
-      entries2 = readdirSync(dir, { withFileTypes: true });
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (entry.isDirectory()) walk(join(dir, entry.name));
+    }
+  }
+  walk(root);
+  return dirs;
+}
+function pruneCreatedEmptyDirectories(root, existing) {
+  if (!existsSync(root)) return;
+  function visit(dir) {
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
     } catch {
       return false;
     }
     let empty = true;
-    for (const entry of entries2) {
+    for (const entry of entries) {
       if (entry.isDirectory()) {
         if (!visit(join(dir, entry.name))) empty = false;
       } else {
         empty = false;
       }
     }
-    if (empty) {
-      try {
-        rmdirSync(dir);
-        return true;
-      } catch {
-        return false;
-      }
+    if (!empty || existing.has(resolve(dir))) return false;
+    try {
+      if (lstatSync(dir).isSymbolicLink()) return false;
+      rmdirSync(dir);
+      return true;
+    } catch {
+      return false;
     }
-    return false;
   }
-  if (!existsSync(root)) return;
-  if (removeRoot) {
-    visit(root);
-    return;
+  visit(root);
+}
+function pruneManagedDirectories(root, files) {
+  const rootAbs = resolve(root);
+  const dirs = /* @__PURE__ */ new Set([rootAbs]);
+  for (const rel of Object.keys(files)) {
+    let current = dirname(join(rootAbs, ...rel.split("/")));
+    while (current !== rootAbs && current.startsWith(rootAbs)) {
+      dirs.add(current);
+      const parent = dirname(current);
+      if (parent === current) break;
+      current = parent;
+    }
   }
-  let entries;
-  try {
-    entries = readdirSync(root, { withFileTypes: true });
-  } catch {
-    return;
-  }
-  for (const entry of entries) {
-    if (entry.isDirectory()) visit(join(root, entry.name));
+  const depth = (value) => value.split(/[\\/]+/).filter(Boolean).length;
+  const sorted = [...dirs].sort((a, b) => depth(b) - depth(a) || b.length - a.length);
+  for (const dir of sorted) {
+    try {
+      rmdirSync(dir);
+    } catch {
+    }
   }
 }
 function hasGlobalBinRecord(options = {}) {
@@ -662,11 +688,11 @@ function uninstallGlobal(options = {}) {
     result.removed.push(...verifiedFiles);
     rmSync(layout.manifestFile, { force: true });
     result.removed.push(layout.manifestFile);
-    pruneEmptyDirectories(layout.installRoot);
+    pruneManagedDirectories(layout.installRoot, manifest.files);
     result.installRootRemoved = !existsSync(layout.installRoot);
     if (!result.installRootRemoved) {
       const rootLink = lstatSync(layout.installRoot, { throwIfNoEntry: false });
-      result.notes.push(rootLink?.isSymbolicLink() ? `Kept directory link ${layout.installRoot} in place.` : `Kept unmanaged files in ${layout.installRoot}.`);
+      result.notes.push(rootLink?.isSymbolicLink() ? `Kept directory link ${layout.installRoot} in place.` : `Kept unmanaged files or directories in ${layout.installRoot}.`);
     }
     result.status = "removed";
     return result;
@@ -812,7 +838,7 @@ function installProject(options) {
   transaction.track(manifestFile);
   const ignoreFile = /[\\/]\.herdr-bots[\\/]bin$/.test(binDir) ? join(dirname(binDir), ".gitignore") : null;
   if (ignoreFile) transaction.track(ignoreFile);
-  const hadBinDir = pathStatus(binDir) !== "missing";
+  const existingDirs = snapshotDirectories(binDir);
   const originalMode = statSync(bundlePath).mode & 511;
   try {
     if (platform !== "win32") chmodSync(bundlePath, 493);
@@ -860,7 +886,7 @@ function installProject(options) {
         rollbackErrors.push(`restore mode ${bundlePath}: ${chmodErr instanceof Error ? chmodErr.message : String(chmodErr)}`);
       }
     }
-    pruneEmptyDirectories(binDir, !hadBinDir);
+    pruneCreatedEmptyDirectories(binDir, existingDirs);
     throw errorWithRollback(err, rollbackErrors);
   }
 }
