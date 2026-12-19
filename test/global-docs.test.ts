@@ -25,7 +25,7 @@ test("every home-capable command supports -g/--global and the removed uninstall 
   }
   visit(program);
   assert.ok(homeCommands >= 15, `expected home-capable commands, got ${homeCommands}`);
-  const help = spawnSync(process.execPath, [join(PACKAGE_ROOT, "bin", "bots.js"), "--help"], { encoding: "utf8" });
+  const help = spawnSync(process.execPath, [join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "bots.mjs"), "--help"], { encoding: "utf8" });
   assert.equal(help.status, 0, help.stderr);
   assert.doesNotMatch(help.stdout, /\buninstall\b/);
 });

@@ -1,9 +1,9 @@
-const adapterGuide = new URL(
-  import.meta.url.endsWith(".mjs")
-    ? "../references/how-to-adapt-new-cli.md"
-    : "../../skills/herdr-bots/references/how-to-adapt-new-cli.md",
+const references = new URL(
+  import.meta.url.endsWith(".mjs") ? "../references/" : "../../skills/herdr-bots/references/",
   import.meta.url
 );
+const adapterGuide = new URL("how-to-adapt-new-cli.md", references);
+const teamGuide = new URL("choosing-a-team.md", references);
 
 export const BOTS_SKILL_MANUAL = `# bots manual (herdr-bots)
 
@@ -11,7 +11,7 @@ export const BOTS_SKILL_MANUAL = `# bots manual (herdr-bots)
 
 ## Running the CLI
 
-From the project root, add the complete Skill (for example \`.agents/skills/herdr-bots/\`) and run the packaged CLI directly with Node: \`node .agents/skills/herdr-bots/scripts/bots.mjs <command>\`. Project-level installation is zero-install: there is no project installer, no project bin, no project \`npm install -D\` step and no \`npx\` download path; the Skill is self-contained with zero dependencies. On Windows run the same direct \`node <skill-dir>\\scripts\\bots.mjs\` form from cmd or PowerShell and quote paths containing spaces. \`.herdr-bots/\` is still the workspace directory; \`bots setup\` only initializes it and never writes host manifests, lockfiles, node_modules, project bins or global directories. Existing old \`.herdr-bots/bin/bots\` entries are left untouched for manual migration.
+From the project root, add the complete Skill (for example \`.agents/skills/herdr-bots/\`) and run the packaged CLI directly with Node: \`node .agents/skills/herdr-bots/scripts/bots.mjs <command>\`. Project-level installation is zero-install: there is no project installer, no project bin, no project \`npm install -D\` step and no \`npx\` download path; the Skill is self-contained with zero dependencies. On Windows run the same direct \`node <skill-dir>\\scripts\\bots.mjs\` form from cmd or PowerShell and quote paths containing spaces. \`.herdr-bots/\` is still the workspace directory; \`bots setup\` only initializes it and never writes host manifests, lockfiles, node_modules, project bins or global directories. Existing old \`.herdr-bots/bin/bots\` entries are left untouched for manual migration. In the herdr-bots development repository, \`npm run bots -- <command>\` uses \`scripts.bots\` and local \`npx --offline --no --ignore-scripts bots <command>\` uses \`bin.bots\`; both resolve to \`skills/herdr-bots/scripts/bots.mjs\`. Ordinary projects still copy the complete Skill and run its Node entry (\`node <Skill>/scripts/bots.mjs\`).
 
 Inside agents, use \`bots\` directly. \`console\`, \`coord\` and \`run\` prepend the caller’s \`.herdr-bots/runtime/bin/bots\` to the child’s \`PATH\` and set \`HERDR_BOTS_HOME\`. The internal runtime shim uses the same Node and CLI across repositories, worktrees and \`hc run --bg\`; on Windows it creates the POSIX shim \`bots\`, the code-page-independent \`bots.cmd\` and its internal ASCII helper \`herdr-bots-launcher.ps1\`, preserving console state, arguments, cwd and exit codes. Previews leave the shim untouched.
 
@@ -60,13 +60,15 @@ Console clarifies intent, authority and acceptance criteria. With permission, di
 
 ## Teams
 
-A team binds bots to roles. Start at the leader. In a team session check BOTS_CURRENT_TEAM, BOTS_CURRENT_ROLE, BOTS_TEAM_RUN_ID, BOTS_TEAM_DIR and BOTS_TEAM_SPAWN. Only dispatch allowed roles. Preview with the same flags before launching. The caller's teams.<team>.roles.<role> may override bot, route, context and skills. Role skills in team.jsonc select explicit team skill directories. Team and role AGENTS.md and optional AGENTS.local.md are appended after normal context.
+[Choosing a team](${teamGuide.href}) covers when to split work, a two-role example, contract checks and partial handoffs. Already in a team? Skip setup and use [First assignment](${teamGuide.href}#first-assignment) with an allowed role in the current run.
+
+A team binds bots to roles. Use bots team resolve <team> --all --json for a read-only summary of roles, routes, modes, spawn lists and trust at one cwd. Preview individual assignments with their exact cwd and flags. Start at the leader. In a team session check BOTS_CURRENT_TEAM, BOTS_CURRENT_ROLE, BOTS_TEAM_RUN_ID, BOTS_TEAM_DIR and BOTS_TEAM_SPAWN. Only dispatch allowed roles. Preview with the same flags before launching. The caller's teams.<team>.roles.<role> may override bot, route, context and skills. Role skills in team.jsonc select explicit team skill directories. Team and role AGENTS.md and optional AGENTS.local.md are appended after normal context.
 Bot-local instructions prefer AGENTS.local.md. Existing memory.local.md stays active until explicit setup --migrate backs it up and renames it. If both exist, only AGENTS.local.md is loaded.
 
 ## Asynchronous handoff
 
 Every Bot receives bundled session rules before optional instructions. Inspect the [session] prompt in a preview. Context and skill filters leave these rules in place.
-Use --bg --async with --brief or --task for delegated work. Preview with the same flags. A successful launch prints target and watcher IDs and delivery=pending. Record them and yield the user terminal. The watcher waits for readiness and sends once. Startup delivery=blocked keeps the watcher alive for --blocked-timeout seconds (default 300). Resolve the prompt in the original terminal and let the watcher send on idle. Check sent, failed or unknown and the watcher output on notification. Verify original state before resending.
+Use --bg --async with --brief or --task for delegated work. Preview with the same flags. A successful launch prints target and watcher IDs and delivery=pending. Add --json on both calls for a preview followed by a detailed queue receipt with scope, owner, team, actual runId, role, bot, mode, cwd, trust, selected route and queuedAt (UTC). Top-level preview IDs are provisional. Record the launch receipt and yield the user terminal. Finish and verify files before reporting. Keep receipts separate from those files. The watcher waits for readiness and sends once. Startup delivery=blocked keeps the watcher alive for --blocked-timeout seconds (default 300). Resolve the prompt in the original terminal and let the watcher send on idle. Check sent, failed or unknown and the watcher output on notification. Verify original state before resending.
 Inside hc, delivery-only watchers stay silent on success and send [DISPATCH] on failure. Accept the direct assignee’s verified result or escalated blocker. Team leaders own internal handoffs. Only when a direct assignee lacks a reply channel, repeat --watch <file> for agreed new handoff files in existing directories. After delivery the file watcher exits on the first nonempty file, blocked/error state or target exit. Without files it ends after delivery. Verify evidence and clean up both owned terminals. Normal --bg retains synchronous task delivery.
 
 ## Local configuration
@@ -114,10 +116,10 @@ bots setup [--home <dir> | -g|--global] [--extends <configPath> | --migrate] [--
 bots team ls [--home <dir> | -g|--global] [--json]
 bots team show <team> [--home <dir> | -g|--global] [--json]
 bots team init <team> [--home <dir> | -g|--global] [--bot <bot-ref>] [--local]
-bots team resolve <team> [--home <dir> | -g|--global] [--role <role>] [--cwd <dir>] [--json]
-bots team run <team> [--home <dir> | -g|--global] [--cwd <dir>] [--bg ...]
+bots team resolve <team> [--home <dir> | -g|--global] [--role <role> | --all] [--cwd <dir>] [--json]
+bots team run <team> [--home <dir> | -g|--global] [--cwd <dir>] [--bg [--async [--json]] ...]
 bots resolve --role <role> [--home <dir> | -g|--global] [--cwd <dir>] [--bg ...] [--json]
-bots run --role <role> [--home <dir> | -g|--global] [--cwd <dir>] [--bg ...]
+bots run --role <role> [--home <dir> | -g|--global] [--cwd <dir>] [--bg [--async [--json]] ...]
 bots console [--home <dir> | -g|--global] [--cwd <dir>] [--bot <bot-ref>] [--resolve] [--json] [--bg ...]
 bots coord [--home <dir> | -g|--global] [--cwd <dir>] [--bot <bot-ref>] [--resolve] [--json] [--bg ...]
 bots ls [--home <dir> | -g|--global] [--json]
@@ -127,7 +129,7 @@ bots doctor [--home <dir> | -g|--global] [--json]
 
 bots resolve <bot-ref> [--home <dir> | -g|--global] [--cwd <dir>] [--repo <path> | --no-repo] [--bg] [--scope <slug>] [--brief <file>] [--fallback [N]] [--json]
 bots run <bot-ref> [--home <dir> | -g|--global] [--cwd <dir>] [--repo <path> | --no-repo] [--mode ro|rw] [--cli <c>] [--model <m>] [--fallback [N]]
-bots run <bot-ref> --bg [--async [--blocked-timeout <seconds>] [--watch <file>...]] --cwd <worktree> --scope <slug> --brief <abs-brief-path> [--name <t>] [--task "<summary>"]
+bots run <bot-ref> --bg [--async [--json] [--blocked-timeout <seconds>] [--watch <file>...]] --cwd <worktree> --scope <slug> --brief <abs-brief-path> [--name <t>] [--task "<summary>"]
 
 bots repo ls [--home <dir> | -g|--global] [--json]
 bots repo path [--home <dir> | -g|--global] [--cwd <dir> | --repo <path>] [--json]

@@ -305,7 +305,7 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
       if (team) labels.push(`team=${team.team}`, `run=${team.runId}`);
       // 直接回报的 Agent 由其负责人交付。投递成功不占用父会话，只上报异常。
       const notifyOnFailure = !files.length && owner === process.env.HC_TERMINAL_ID ? owner : undefined;
-      watcher = { name: `watch-${randomUUID().slice(0, 12)}`, blockedTimeout, files, labels, notifyOnFailure };
+      watcher = { name: `watch-${randomUUID().slice(0, 12)}`, blockedTimeout, files, labels, notifyOnFailure, owner, scope: options.scope };
       hcArgs.push("--json", "--label", "delivery=pending");
     }
     hcArgs.push("--");
@@ -416,7 +416,21 @@ export function materializeRuntimeCli(
   return written;
 }
 
-export function executeLaunchPlan(plan: LaunchPlan): number {
+// 仅投影调度与核验所需字段，完整预览还包含环境、提示词和本地配置。
+export function launchSummary(plan: LaunchPlan) {
+  const { cli, provider, model, thinking } = plan.route;
+  return {
+    bot: plan.team?.bot ?? plan.childEnvVars.BOTS_CURRENT_BOT,
+    role: plan.bot.role,
+    mode: plan.mode,
+    cwd: plan.cwd,
+    trust: plan.cliCommand.trust.effective,
+    route: { cli, provider, model, thinking },
+  };
+}
+
+export function executeLaunchPlan(plan: LaunchPlan, jsonReceipt = false): number {
+  if (jsonReceipt && !plan.watcher) throw new Error("A JSON launch receipt requires --bg --async with --task or --brief.");
   if (process.env.BOTS_CURRENT_TEAM && (!plan.team || plan.team.runId !== process.env.BOTS_TEAM_RUN_ID)) {
     throw new Error("Team sessions may only dispatch allowed members with bots run --role <role>.");
   }
@@ -464,7 +478,20 @@ export function executeLaunchPlan(plan: LaunchPlan): number {
     if (result.error || result.status !== 0) {
       throw new Error(`Started ${target}, watcher launch failed. Inspect hc get ${target} and hc ls before retrying.`);
     }
-    console.log(JSON.stringify({ target, watcher: JSON.parse(result.stdout).address, delivery: "pending", files }));
+    const watcher = JSON.parse(result.stdout).address;
+    if (typeof watcher !== "string" || !watcher) {
+      throw new Error(`Started ${target}, missing watcher ID. Inspect hc get ${target} and hc ls before retrying.`);
+    }
+    const receipt = { target, watcher, delivery: "pending", files };
+    console.log(JSON.stringify(jsonReceipt ? {
+      ...receipt,
+      ...launchSummary(plan),
+      team: plan.team?.team ?? null,
+      runId: plan.team?.runId ?? null,
+      scope: plan.watcher.scope || null,
+      owner: plan.watcher.owner || null,
+      queuedAt: new Date().toISOString(),
+    } : receipt));
     return 0;
   }
   if (plan.hcCommand) {

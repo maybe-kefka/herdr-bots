@@ -1,0 +1,14 @@
+{
+  "workers": ["lee", "sam"],
+  "units": ["a", "b", "c", "d"],
+  "events": [
+    { "send": "lee", "items": ["a", "b"] },
+    { "send": "sam", "items": ["c"] },
+    { "finish": "sam", "done": ["c"] },
+    { "finish": "lee", "done": ["a"], "rest": ["b"], "to": "sam" },
+    { "send": "sam", "items": ["b"] },
+    { "send": "lee", "items": ["d"] },
+    { "finish": "lee", "done": ["d"] },
+    { "finish": "sam", "done": ["b"] }
+  ]
+}

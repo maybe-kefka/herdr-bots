@@ -93,6 +93,32 @@ test("role overrides compose with peer bot settings, inherited routing and local
   assert.equal(json("resolve", "other:helper").route.model, "bot");
 });
 
+test("team preview summarizes every effective role without starting a session", t => {
+  const { meta, config, target, save, run, json } = workspace(t);
+  save({ lead: { bot: "coordinator", spawn: ["audit"] }, audit: { bot: "coordinator", mode: "ro" } });
+  writeFileSync(config, JSON.stringify({
+    routes: { architecture: { cli: "pi", model: "primary" } },
+    teams: { example: { roles: { audit: { trust: "never", route: { cli: "pi", model: "review", thinking: "high" } } } } },
+  }));
+  const args = ["team", "resolve", "example", "--all", "--cwd", target];
+  const roster = json(...args);
+  assert.equal(roster.leader, "lead");
+  assert.equal(roster.team, "example");
+  assert.deepEqual(roster.roles.map(r => [r.role, r.mode, r.spawn, r.route.model]), [
+    ["lead", "rw", ["audit"], "primary"], ["audit", "ro", [], "review"],
+  ]);
+  assert.equal(roster.roles[1].trust, "never");
+  assert.equal(roster.roles[1].route.thinking, "high");
+  assert.equal(roster.roles[1].cwd, target);
+  assert.doesNotMatch(JSON.stringify(roster), /runId|childEnvVars|taskEnvelope/);
+  assert.match(run(args), /audit.*review/);
+  run([...args, "--role", "lead"], /--all.*--role/);
+  run([...args, "--mode", "rw"], /Cannot widen/);
+  run(["team", "run", "example", "--json"], /--bg --async/);
+  run(["run", "coordinator", "--json", "--bg"], /--bg --async/);
+  for (const dir of ["sessions", "bin"]) assert.equal(existsSync(join(meta, "runtime", dir)), false);
+});
+
 test("real child processes inherit team roles and cannot dispatch siblings, raw bots or another team", t => {
   const { meta, config, target, save, run } = workspace(t);
   save({ lead: { bot: "coordinator", spawn: ["audit"] }, audit: { bot: "coordinator", mode: "ro" } });

@@ -18,7 +18,7 @@ function workspace(t) {
   // doctor only needs to locate hc. Keep this test independent of the host installation.
   writeFileSync(join(home, process.platform === "win32" ? "hc.exe" : "hc"), "", { mode: 0o755 });
   function run(args: string[], status = 0) {
-    const result = spawnSync(process.execPath, [join(PACKAGE_ROOT, "bin", "bots.js"), ...args], {
+    const result = spawnSync(process.execPath, [join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "bots.mjs"), ...args], {
       cwd: home,
       env: { ...process.env, BOTS_CURRENT_TEAM: undefined, HERDR_BOTS_HOME: home, PATH: `${home}${delimiter}${process.env.PATH}` },
       encoding: "utf8",

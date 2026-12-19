@@ -193,7 +193,15 @@ export interface LaunchPlan {
   cliCommand: BuiltCliCommand;
   hcCommand: { cmd: string; args: string[] } | null;
   taskEnvelope: string | null;
-  watcher?: { name: string; blockedTimeout: number; files: string[]; labels: string[]; notifyOnFailure?: string };
+  watcher?: {
+    name: string;
+    blockedTimeout: number;
+    files: string[];
+    labels: string[];
+    notifyOnFailure?: string;
+    owner?: string;
+    scope?: string;
+  };
 }
 
 export interface DoctorCheck {

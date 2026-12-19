@@ -113,7 +113,11 @@ Console 和 Coordinator 默认可读写，获准后可以派发任务。普通 `
 
 [团队](skills/herdr-bots/references/teams.md)把已有的 Bot 绑定到不同角色。负责人按团队声明的关系逐级派发和验收，角色只能收窄原有权限。例如，本仓的[迭代团队](.herdr-bots/teams/iteration/README.md)由 Coordinator 交给一个实现者开发，再由实现者请两名审查者分别核对需求和工程规范。
 
-加上 `--bg --async` 和 `--task` 或 `--brief` 可以把任务交给后台会话。看到 `target` 和 `watcher` 两个 ID 时，任务已经排队。等执行者回报后，再核对结果。只用 `--bg` 时，命令会等目标就绪并投递任务。
+先用[组队与首派指南](skills/herdr-bots/references/choosing-a-team.md)判断哪些工作适合并行、何时收回给单人完成。新项目可复制“一人写、一人试读”的模板。已在团队中时，直接按[首派示例](skills/herdr-bots/references/choosing-a-team.md#first-assignment)预览获准角色。需要转交未完成事项时，可用指南中的项目脚本核对归属和接手顺序。
+
+用 `bots team resolve <team> --all` 可以一次核对当前目录下所有角色的模型、权限、信任设置和派发关系。分配到不同工作树时，再按各自的 `--cwd` 预览具体任务。
+
+加上 `--bg --async` 和 `--task` 或 `--brief` 可以把任务交给后台会话。看到 `target` 和 `watcher` 两个 ID 时，任务已经排队。预览和启动都可加 `--json`。启动回执包含本次 Team 的实际 `runId`、角色、负责人、路由和入队时间，便于关联各次交接。等执行者回报后，再核对结果。只用 `--bg` 时，命令会等目标就绪并投递任务。
 
 如果看到 `delivery=blocked`，到目标终端处理确认提示。watcher 会等它恢复空闲再投递一次，默认等 300 秒，可用 `--blocked-timeout` 调整。只有执行者无法主动回报时，才需要用 `--watch` 监听交付文件。选一个已有目录下尚不存在的文件名。详见[异步交接](skills/herdr-bots/references/teams.md#asynchronous-handoff)。
 
@@ -121,13 +125,14 @@ Console 和 Coordinator 默认可读写，获准后可以派发任务。普通 `
 
 ## 更多文档
 
+- [herdr-bots 协作实测](docs/team-experiments.html)（下载后用浏览器离线打开）与[两轮实测记录](docs/team-experiments.md)对照单人与团队的用时、用量和验收结果。
 - 范式设计与设计原则：[`docs/PARADIGM.md`](docs/PARADIGM.md)
 - 自包含 Agent Skill：[`skills/herdr-bots/`](skills/herdr-bots/SKILL.md) 随包提供 `SKILL.md`、`references/`、`scripts/bots.mjs`、独立适配器、资产和生成的私有 npm 包清单 `package.json`。项目里运行 `bots --skill` 查看 Agent 手册，`bots <cmd> --help` 查看完整参数。
 - 详细设置：[安装与设置](skills/herdr-bots/references/install-and-setup.md)、[团队与角色](skills/herdr-bots/references/teams.md)、[Bot 配置](skills/herdr-bots/references/authoring-bots.md)、[适配新 CLI](skills/herdr-bots/references/how-to-adapt-new-cli.md)
 
 ## 开发
 
-开发仓执行 `npm ci`、`npm run typecheck` 和 `npm test`，依赖安装和测试都会重新打包。`npm run hooks:install` 启用本仓的 `.githooks/pre-commit`，`npm run check:bundle` 校验暂存内容和分发包是否一致，失败后运行 `npm run build` 重建并暂存对应产物。提交范围、hook 行为和校验步骤见 [AGENTS.md](AGENTS.md)。GitHub Actions 在 push 和 PR 时检查原始索引。
+开发仓执行 `npm ci`、`npm run typecheck` 和 `npm test`，依赖安装和测试都会重新打包。根 `package.json` 的 `bin.bots` 与 `scripts.bots` 均指向打包入口 `skills/herdr-bots/scripts/bots.mjs`：构建后用 `npm run bots -- console --resolve` 预览、`npm run bots -- console` 启动；本地 `npx --offline --no --ignore-scripts bots --version` 请用隔离缓存（如 `npm_config_cache=<临时目录>`）验证，或直接运行 `node skills/herdr-bots/scripts/bots.mjs --version`。旧 npm 11 本地 npx 缓存可能仍指向旧根启动器且不会自动刷新。普通项目只复制 Skill 并直接运行 `node .agents/skills/herdr-bots/scripts/bots.mjs`，没有项目 bin，也不使用 `npx` 下载 CLI。`npm run hooks:install` 启用 `.githooks/pre-commit`，`npm run check:bundle` 校验暂存内容和分发包；失败后运行 `npm run build` 重建并暂存对应产物。提交范围、hook 行为和校验步骤见 [AGENTS.md](AGENTS.md)。GitHub Actions 在 push 和 PR 时检查原始索引。
 
 ## License
 

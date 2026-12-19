@@ -1,0 +1,570 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#122b42">
+<title>herdr-bots 协作实测</title>
+<style>
+:root {
+  --ink:#122b42; --text:#243d51; --muted:#506577; --rule:#d4dfe5;
+  --blue:#1358a6; --wash:#eff5f8; --green:#006b60; --red:#a43d16;
+  --mint:#79ebd0; --apricot:#ffb488;
+  font:100%/1.7 "Helvetica Neue",Arial,"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;
+  color:var(--text); font-variant-numeric:tabular-nums; overflow-wrap:anywhere;
+}
+* { box-sizing:border-box; }
+::selection { color:white; background:#2150a3; }
+body,h1,h2,h3,h4,p,figure,dl,dd { margin:0; }
+h1,h2,h3,h4,strong,b,summary { color:var(--ink); }
+h1,h2,h3,h4 { line-height:1.35; text-wrap:balance; }
+h2 { font-size:2rem; letter-spacing:-.025em; }
+h3 { font-size:1.38rem; }
+h4 { font-size:1.07rem; }
+p+p { margin-top:.65rem; }
+a { color:var(--blue); text-underline-offset:.23em; }
+a:hover { text-decoration-thickness:2px; }
+a,summary,label { touch-action:manipulation; -webkit-tap-highlight-color:#81bbff55; }
+:focus-visible, label:has(input:focus-visible) { outline:3px solid #2072d3; outline-offset:4px; }
+[id] { scroll-margin-top:1.5rem; }
+.skip,.sr,input[type=radio] { position:absolute; width:1px; height:1px; clip-path:inset(50%); overflow:hidden; white-space:nowrap; }
+.skip:focus { width:auto; height:auto; padding:.5rem; background:white; z-index:1; clip-path:none; }
+.wrap { width:min(70rem,90%); margin:auto; }
+header,.lead { background:var(--ink); color:#e3edf6; }
+header .wrap,nav,.brand,.head,.tools,footer .wrap { display:flex; align-items:center; flex-wrap:wrap; justify-content:space-between; gap:1rem; }
+header .wrap { border-bottom:1px solid #40576b; padding:1rem 0; }
+.brand { gap:.65rem; font-weight:bold; font-size:1.15rem; color:white; }
+.brand svg { width:2.25rem; height:2rem; }
+nav { gap:1.8rem; font-size:.95rem; }
+nav a { padding:.55rem 0; color:inherit; text-decoration:none; }
+nav a:hover,nav a:active { color:var(--mint); text-decoration:underline; }
+header a:focus-visible,.lead label:has(input:focus-visible) { outline-color:var(--mint); }
+.lead .wrap { display:grid; grid-template-columns:2fr 3fr; gap:6%; align-items:center; padding:3.6rem 0 3.25rem; }
+h1 { font-size:clamp(3rem,5vw,4.4rem); line-height:1.17; letter-spacing:-.035em; color:white; margin-bottom:1.45rem; }
+.lead p { max-width:25em; line-height:1.8; }
+.lead strong,.lead b { color:white; }
+.note,figcaption,small,footer { font-size:.9rem; color:var(--muted); }
+.lead figcaption { color:#c2d1df; margin-top:1rem; }
+.choices { display:flex; flex-wrap:wrap; font-size:.93rem; gap:.25rem; }
+label { position:relative; display:flex; align-items:center; justify-content:center; min-height:2.65rem; padding:.42rem .95rem; border-radius:.45rem; cursor:pointer; color:var(--text); }
+label:hover { background:#dfeaf1; }
+label:has(input:checked) { color:white; background:var(--blue); font-weight:700; }
+.lead label { color:#e3edf6; }
+.lead label:hover { background:#314f66; }
+.lead label:has(input:checked) { color:var(--ink); background:#eef5fa; }
+label:active,summary:active { opacity:.8; }
+.plot { margin-top:1rem; }
+.comparison { position:relative; padding:.8rem 0 .25rem; }
+.positive { color:var(--apricot); }
+.negative { color:var(--mint); }
+.comparison .head { font-size:1.08rem; gap:.3rem; }
+.delta { font-size:1.86rem; line-height:1.2; font-weight:700; letter-spacing:-.015em; }
+.vector { position:relative; height:2.5rem; margin:.45rem .18rem; background:linear-gradient(#5c7489,#5c7489) center/100% 1px no-repeat; }
+.ticks { position:absolute; inset:0; display:flex; justify-content:space-between; align-items:center; }
+.ticks i { height:32%; border-left:1px solid #91a6b8; }
+.ticks i:nth-child(3) { height:100%; border-width:2px; border-color:white; }
+.arrow { position:absolute; height:55%; top:22.5%; left:50%; background:currentColor; clip-path:polygon(0 0,calc(100% - .55rem) 0,100% 50%,calc(100% - .55rem) 100%,0 100%); }
+.negative .arrow { left:auto; right:50%; transform:scaleX(-1); }
+.axis { display:flex; justify-content:space-between; font-size:.84rem; color:#c2d1df; }
+.raw { font-size:.94rem; color:#d6e4ee; }
+.context { background:var(--wash); }
+.context .wrap { display:flex; align-items:baseline; gap:1rem 2.5rem; padding:1.3rem 0; font-size:.96rem; }
+.context b { flex:none; }
+section.wrap { padding:4rem 0; }
+section+section { border-top:1px solid var(--rule); }
+.intro { margin:.7rem 0 1.8rem; max-width:55em; }
+.split { display:grid; grid-template-columns:minmax(0,2fr) minmax(16rem,1fr); gap:5%; align-items:start; }
+.split>* { min-width:0; }
+.tools { margin-bottom:.7rem; gap:.5rem; }
+.tools .choices { background:var(--wash); padding:.25rem; border-radius:.65rem; }
+.chart { border-top:1px solid var(--rule); margin:.75rem 0; }
+.row { display:grid; grid-template-columns:10rem minmax(0,1fr) 7rem; gap:.4rem 1rem; align-items:center; padding:.85rem 0; border-bottom:1px solid var(--rule); }
+.row strong { font-size:.97rem; }
+.row small { display:block; font-size:.83rem; }
+.track { height:.85rem; background:#e9eff3; border-radius:2px; }
+.fill { height:100%; background:var(--blue); border-radius:2px; }
+.solo .fill { background:#556d82; }
+.rejected .fill { background:repeating-linear-gradient(120deg,var(--red) 0 4px,#ffdac7 4px 6px); }
+.rejected small,.rejected .amount { color:var(--red); }
+.amount { font-weight:bold; color:var(--ink); text-align:right; white-space:nowrap; }
+.side { background:var(--wash); padding:1.55rem; border-radius:.8rem; }
+.side h3,.side h4 { margin-bottom:.8rem; }
+.ratio { display:grid; grid-template-columns:3.7rem 1fr; align-items:baseline; margin-top:1.15rem; }
+.ratio b { color:var(--blue); font-size:1.52rem; line-height:1; }
+.ratio p,.side p { font-size:.96rem; }
+.side .note { font-size:.87rem; margin-top:1rem; }
+details { border-bottom:1px solid var(--rule); }
+summary { padding:.95rem 0; font-weight:700; cursor:pointer; }
+summary::marker { color:var(--blue); }
+summary:focus-visible { outline-offset:0; }
+summary:hover { color:var(--blue); }
+details[open] { padding-bottom:1.1rem; }
+details p { max-width:54em; }
+.pairs { margin-top:3.3rem; }
+.pair { display:grid; grid-template-columns:1.05fr 1.45fr 1.35fr; gap:1.5rem; padding:1.5rem 0; align-items:center; border-top:1px solid var(--rule); }
+.pair h4 { margin-bottom:.3rem; }
+.pair p { font-size:.95rem; }
+.pair b { display:block; margin-top:.4rem; }
+.gain { color:var(--green); }
+.loss { color:var(--red); }
+table { border-collapse:collapse; width:100%; font-size:.94rem; }
+th,td { text-align:right; padding:.38rem .3rem; }
+th { font-weight:500; color:var(--muted); }
+th:first-child,td:first-child { text-align:left; }
+tbody tr+tr { border-top:1px solid var(--rule); }
+caption { text-align:left; font-weight:bold; color:var(--ink); }
+.total { padding:1rem 1.3rem; background:var(--wash); border-radius:.5rem; }
+.cases { gap:.35rem; padding-bottom:.85rem; border-bottom:1px solid var(--rule); margin-bottom:1.65rem; }
+.cases label { font-size:1.05rem; font-weight:700; }
+#case-title { margin-bottom:.45rem; }
+#finding { margin-bottom:1.3rem; }
+#runs .row { grid-template-columns:12rem minmax(0,1fr) 7rem; }
+#case-notes b { display:block; margin:.95rem 0 .2rem; }
+#case-notes b:first-child { margin-top:0; }
+#all { margin-top:1rem; }
+#all table { margin-top:1.2rem; }
+#all th:first-child { width:23%; }
+#all td { white-space:nowrap; }
+#transfer table { margin-top:.9rem; }
+#transfer td,#transfer th { padding:.65rem .35rem; }
+#transfer td { font-weight:bold; }
+.match td { font-size:1.5rem; color:var(--blue); }
+.methods { background:var(--wash); }
+.methods .wrap { padding:3.5rem 0; }
+.methods summary { font-size:1.06rem; }
+.methods .side { background:white; }
+.methods p strong { margin-right:.6rem; }
+footer .wrap { padding:1.45rem 0; }
+footer a { padding:.4rem 0; }
+@media(max-width:63rem) {
+  .wrap { width:92%; }
+  .lead .wrap { gap:4%; }
+  .split { grid-template-columns:minmax(0,1fr); gap:1.5rem; }
+  .pair { grid-template-columns:1fr 1.6fr; gap:.7rem 1.5rem; }
+  .pair p { grid-column:1/-1; }
+  .side { max-width:100%; }
+  #all thead { display:none; }
+  #all tr { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); padding:.75rem 0; }
+  #all th:first-child { width:auto; grid-column:1/-1; font-weight:bold; color:var(--ink); }
+  #all td { text-align:left; white-space:normal; }
+  #all td::before { content:attr(data-key); display:block; color:var(--muted); font-size:.84rem; }
+}
+@media(max-width:48rem) {
+  header .wrap { gap:.35rem; padding:.8rem 0 .4rem; }
+  nav { width:100%; gap:.25rem; font-size:.9rem; }
+  .lead .wrap { grid-template-columns:100%; gap:1.4rem; padding:2.2rem 0 1.6rem; }
+  .lead p { max-width:100%; }
+  h1 { margin-bottom:.85rem; font-size:2.55rem; }
+  h1 br { display:none; }
+  h2 { font-size:1.62rem; }
+  h3 { font-size:1.25rem; }
+  .context .wrap { display:block; padding:1rem 0; }
+  .context b { display:block; margin-bottom:.3rem; }
+  section.wrap,.methods .wrap { padding:2.5rem 0; }
+  .pair { grid-template-columns:100%; }
+  .pair h4 { display:inline; margin-right:.5rem; }
+  .pairs { margin-top:2.5rem; }
+  .side { padding:1.15rem; }
+  .row,#runs .row { grid-template-columns:minmax(0,1fr) auto; gap:.45rem; }
+  .track { grid-row:2; grid-column:1/-1; height:.68rem; }
+  .row small { display:inline-block; margin-left:.5rem; }
+  .cases label { flex:auto; font-size:1rem; }
+  label { padding:.4rem .7rem; min-height:2.75rem; }
+  .comparison .head { font-size:1rem; }
+  .delta { font-size:1.6rem; }
+  .plot { margin-top:.35rem; }
+  #all tr { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}
+@media(max-width:37rem) {
+  .cases,#work-metric { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); width:100%; }
+  .cases label,#work-metric label { grid-column:span 2; padding-inline:.15rem; }
+  .cases label:nth-last-child(-n+2) { grid-column:span 3; }
+  .cases { margin-bottom:1.1rem; }
+}
+@media(max-width:32rem) {
+  .wrap { width:90%; }
+  h1 { font-size:2.18rem; }
+  h1 br { display:inline; }
+  .lead .head { gap:.3rem; }
+  .lead label { padding:.3rem .6rem; }
+  .row small { display:block; margin:0; }
+  .choices { font-size:.9rem; }
+  .amount { font-size:.94rem; }
+  .raw { font-size:.87rem; }
+  table { font-size:.88rem; }
+  #transfer td,#transfer th { padding:.65rem .12rem; }
+  #transfer-title span { display:block; }
+  .tools .choices { flex:auto; }
+  .tools label { flex:auto; padding-inline:.45rem; }
+}
+@media(forced-colors:active) {
+  label:has(input:checked) { border:2px solid Highlight; }
+  .fill,.arrow { background:CanvasText; forced-color-adjust:none; }
+}
+</style>
+</head>
+<body id="top">
+<a class="skip" href="#main">跳到正文</a>
+<header>
+  <div class="wrap">
+    <div class="brand">
+      <svg viewBox="0 0 40 32" aria-hidden="true" fill="none" stroke-width="3.5">
+        <path d="M5 16H12C22 16 18 5 28 5H35" stroke="#79ebd0"/>
+        <path d="M5 16H12C22 16 18 27 28 27H35" stroke="#ffb488"/>
+        <circle cx="5" cy="16" r="4" fill="white"/><circle cx="35" cy="5" r="4" fill="#79ebd0"/><circle cx="35" cy="27" r="4" fill="#ffb488"/>
+      </svg>
+      <span><span translate="no">herdr-bots</span> 协作实测</span>
+    </div>
+    <nav aria-label="报告目录">
+      <a href="#first">第一轮</a><a href="#second">第二轮</a><a href="#transfer">迁移复测</a><a href="#guide">怎么组队</a>
+    </nav>
+  </div>
+</header>
+<main id="main">
+  <div class="lead">
+    <div class="wrap">
+      <div>
+        <h1>三人并行，<br>一快一慢。</h1>
+        <p>仓配修复，三人早 <strong>140.236&nbsp;秒</strong>通过验收。漂流书局，三人多用 <strong>296.415&nbsp;秒</strong>。两题的三人组都用了更多 token。</p>
+        <p>拆分前，先问每一份能否单独验收，再估算交接和复核要花多久。</p>
+      </div>
+      <figure aria-label="仓配与书局的同题对比">
+        <div class="head">
+          <b>三人相对单人的变化</b>
+          <div class="choices" id="change" role="radiogroup" aria-label="对比指标"></div>
+        </div>
+        <div class="plot" id="plot" aria-live="polite" aria-atomic="true"></div>
+        <figcaption>每题只测一对。仓配先跑单人，书局先跑三人。图中只比较各题内部的相对变化，两轮绝对用时不可直接比较。</figcaption>
+      </figure>
+    </div>
+  </div>
+  <div class="context">
+    <div class="wrap"><b>读图边界</b><p>两轮均在本机离线运行合成任务，作者、读者与学生均为模型会话。样本少，顺序和负载未完全控制。数据描述本次结果，不能证明某种分工普遍更快。总 token 含缓存读取，不能折算为费用。</p></div>
+  </div>
+
+  <section class="wrap" id="first" aria-labelledby="first-title">
+    <h2 id="first-title">第一轮 · 同一份夜班表，七种组织方式</h2>
+    <p class="intro">第一轮共 13 个项目、28 个被试会话。先让七组审核相同的 48 班，再换两份留出题和一道仓配修复题。七组中，单人最早通过验收，协作组里主管复核最快。</p>
+    <div class="split">
+      <div>
+        <div class="tools">
+          <h3>夜班审核</h3>
+          <div class="choices" id="night-metric" role="radiogroup" aria-label="夜班审核指标"></div>
+        </div>
+        <figure>
+          <figcaption id="night-unit" aria-live="polite"></figcaption>
+          <div id="night" class="chart" aria-live="polite" aria-atomic="true"></div>
+        </figure>
+        <p class="note">从调用 <code>team run</code> 前计时。首查指首次独立检查，含启动、收报到审阅的间隔。全程到终验，含返工和复核。退回只计负责人发回。七组滚动并发，报告长度有差异。</p>
+      </div>
+      <aside class="side">
+        <h3>同一批结果，三种检查</h3>
+        <div class="ratio"><b>7/7</b><p>首查时六个数据字段都正确。6 班暂缓、22 班放行、20 班人工复核。</p></div>
+        <div class="ratio"><b>5/7</b><p>组内初检通过。单人和动态认领各漏交一次报告。</p></div>
+        <div class="ratio"><b>4/7</b><p>连同报告与协作复核直接通过。其余三组各退回一次。</p></div>
+        <p class="note">三项分别统计，不合成一个通过率。</p>
+        <details>
+          <summary>主表正确，报告错在哪？</summary>
+          <p>分层组写错复核建议，互审组旁注多报一项命中，辩论组算错末尾的派生范围。流水组还在内部质检中发现两个计数对调。</p>
+          <p>验收时要回到冻结数据复算每个数字，再核对正文、旁注和交接记录。</p>
+        </details>
+      </aside>
+    </div>
+
+    <div class="pairs" id="pairs">
+      <h3>两份留出题，首查领先的一方都在终验时落后</h3>
+      <p class="intro">两对结果逐项一致，差距出在文字验收。下表列出首查和全程秒数。加速比用单人全程除以协作全程，大于 1 表示协作更快。</p>
+      <div id="pair-list"></div>
+      <p class="total"><strong>只合计两份留出题</strong>　单人 359.982 秒，双人 369.136 秒，加速比 0.975×。双人共用 1,404,944 token，单人共用 750,800。单看 B 的 1.28×，无法判断减少重复计算的作用。</p>
+    </div>
+  </section>
+
+  <section class="wrap" id="second" aria-labelledby="second-title">
+    <h2 id="second-title">第二轮 · 五道题，逐题看交付与验收</h2>
+    <p class="intro"><strong>计时表的 10 行含 8 次团队运行和 2 次单人运行。</strong>这 8 次团队运行加上单列的 <a href="#transfer">2 次迁移</a>，构成第二轮的 10 次正式 Team 运行。广播剧要看统一盲评的等待，录音目录要看两次错派为何未通过。</p>
+    <div class="choices cases" id="case" role="radiogroup" aria-label="选择任务"></div>
+    <div class="split">
+      <div>
+        <h3 id="case-title" aria-live="polite"></h3>
+        <p id="finding"></p>
+        <div class="tools">
+          <div class="choices" id="work-metric" role="radiogroup" aria-label="第二轮指标"></div>
+        </div>
+        <figure>
+          <figcaption id="work-unit" aria-live="polite"></figcaption>
+          <div id="runs" class="chart" aria-live="polite" aria-atomic="true"></div>
+        </figure>
+        <p class="note">从正式排队回执 <code>queuedAt</code> 计时。首交是负责人发出首份可检验版本的时刻，含需冻结才能继续的申请。第一轮首查记录的是检查方的动作。各图从零起，按当前题目和指标单独缩放。</p>
+      </div>
+      <aside class="side" id="case-notes"></aside>
+    </div>
+    <details id="all">
+      <summary>核对 10 行原始计时与用量</summary>
+      <p>首交、终版候选和验收均为从排队起算的累计秒数。等待只列等另一稿、统一盲评、变更通知或外部输入的阶段，含书局初验退回前的复核。扣等待验收保留其余返工和外验。未通过的组没有同质量完工时间，缺项用“—”标示。</p>
+      <p>第二轮共 42 个下级会话，其中 33 个是被试与模拟读者，另有 9 个负责命题、测量、工具、工程与审查。表中用量按作者团队完整会话统计，含课内模拟学生。命题、外部读者、外验、工程与主持另计。各组缓存写入均为 0。</p>
+      <div id="tables"></div>
+    </details>
+  </section>
+
+  <section class="wrap" id="transfer" aria-labelledby="transfer-title">
+    <h2 id="transfer-title">迁移复测 · 匹配改善，<span>首派多用 26.918&nbsp;秒</span></h2>
+    <p class="intro">失物招领题两次都从独立的完整 Skill 启动全新两人团队，只给业务题和验收要求，由团队自行分工。计时覆盖已建团队内的选型与首派，不含创建工作区。</p>
+    <div class="split">
+      <div>
+        <table>
+          <caption>失物招领 · 从排队起算</caption>
+          <thead><tr><th scope="col">指标</th><th scope="col">首轮</th><th scope="col">修订后</th></tr></thead>
+          <tbody>
+            <tr class="match"><th scope="row">按 scope 匹配回执</th><td>0/2</td><td>2/2</td></tr>
+            <tr><th scope="row">首派（秒）</th><td>108.781</td><td>135.699</td></tr>
+            <tr><th scope="row">负责人回报（秒）</th><td>301.548</td><td>313.175</td></tr>
+            <tr><th scope="row">外部检查（秒）</th><td>约 323</td><td>约 325</td></tr>
+            <tr><th scope="row">总 token</th><td>1,212,363</td><td>1,526,238</td></tr>
+          </tbody>
+        </table>
+        <p class="note">首轮两人独立推导、主编整合。父子任务同名且共用工作目录，需按直接负责人和接收者追溯，仍能按目录合计用量。修订后一人写、组长独立验收，同一运行编号下使用两个不同的 scope。</p>
+      </div>
+      <aside class="side">
+        <h3>两次都通过 12 行复核</h3>
+        <p>两组都无需额外解释或业务返工。首轮自写脚本误报覆盖问题，复测脚本遇到纯冲突行漏键，组长修正后复验。独立脚本和逐行复核都保留。</p>
+        <p>这两次观察支持用不同作用域追溯回执，未显示提速。唯一命名仍需派发者核对，长期复用效果未知。</p>
+      </aside>
+    </div>
+  </section>
+
+  <section class="methods" id="guide" aria-labelledby="guide-title">
+    <div class="wrap">
+      <h2 id="guide-title">怎么组队？先写下一个可能失败的检查</h2>
+      <p class="intro">从一人写起。只有能单独验收的产物，或作者无法自己解决的问题，才值得增加角色。下面是依据案例整理的选择建议，实际取舍还要看交接、等待和返工。</p>
+      <div class="split">
+        <div>
+          <details open>
+            <summary>模块能独立测，还是要反复改同一份契约？</summary>
+            <p><strong>分配</strong>像仓配那样，各模块能独立运行和测试时，可按文件分工，每个工作树只留一位写者。若像书局那样跨仓协作，先冻结一个正例和一个拒绝样例，指定一人负责契约与集成。</p>
+            <p><strong>收缩</strong>两端仍频繁互改时，先交给一人收束契约。用干净副本分别测试，再做端到端复验。</p>
+          </details>
+          <details>
+            <summary>多人要共享剧情、对象状态或时间线？</summary>
+            <p><strong>信息交换</strong>让一位主编管共享事实。每次交接记录版本、对象状态、谁知道什么、已用时间与未决输入的负责人。</p>
+            <p><strong>收缩</strong>后一段反复推翻前一段时，改由主编按顺序整合。像广播剧那样，逐场核对下一场仍须在场的人物。</p>
+          </details>
+          <details>
+            <summary>任务很多，固定分片还是动态领取？</summary>
+            <p><strong>派发</strong>工作量可预测时固定分片。长尾明显且能安全转手时再试动态领取。由一人记账，发送前按最新事件重放，每人先处理自己的最早退件，再领新包。</p>
+            <p><strong>收缩</strong>出现录音题的重复错派，先停发、核清归属、补失败检查。交接比余项更费时时，冻结新领取，一次分完余项。</p>
+          </details>
+          <details>
+            <summary>有两套可行方案，谁来拍板？</summary>
+            <p><strong>决策权</strong>约定一名裁决者、候选上限和同分规则。像音乐节那样，先用同一组硬约束独立检查，再按次级指标选案。</p>
+            <p><strong>收缩</strong>封存基准后再引入变化。小改动交回原负责人，记录重排项、剩余余量和未用准备。</p>
+          </details>
+          <details>
+            <summary>自测通过，怎样确认陌生读者也能用？</summary>
+            <p><strong>验收</strong>把答案和评分标准移出试读材料，请新读者独立尝试。分别核对数据、文字主张与实际协作记录。角色声明只说明允许派给谁，采用情况要看版本和消息。</p>
+            <p><strong>返工</strong>保留退回版，向原负责人交代输入、预期和实际差异，复跑新旧检查。像推理课一样，最终印本也需要检查。模型模拟不能代替真人试用。</p>
+          </details>
+        </div>
+        <aside class="side">
+          <h3>实验怎样改变了产品</h3>
+          <p>第一轮后，<code>team resolve --all</code> 可批量预览角色。三成员团队交替测 8 轮，逐角色预览中位数为 192.03 毫秒，批量为 73.00 毫秒。这里只测本地调用与解析。</p>
+          <p>异步启动提供 JSON 回执，记录运行编号、作用域、负责人和排队时间等。回报前冻结文件，发送回执另存，避免改变验收哈希。</p>
+          <p>第二轮把首派、交接和验收写进组队指南、模板与项目级交接回放示例。新项目明确指定工作区，返工沿用原作用域。指南补入拆分取舍、共享状态、失效收缩和分阶段计时。</p>
+        </aside>
+      </div>
+    </div>
+  </section>
+</main>
+<footer>
+  <div class="wrap"><span>数据依据《协作实测记录》与《组队与首派指南》　2026 年 12 月 18–19 日（UTC）</span><a href="#top">返回顶部</a></div>
+</footer>
+<script>
+"use strict";
+// 字段依次为组织方式、会话、首查、全程、负责人退回、总 token。
+const night = [
+  ["单人",1,117.85,127.79,0,188280],
+  ["主管复核",3,184.35,191.62,0,608103],
+  ["分层",3,199.72,260.71,1,924852],
+  ["动态认领",3,214.27,222.79,0,881288],
+  ["横向互审",3,247.67,297.95,1,1568203],
+  ["版本流水",3,346.48,359.89,0,1384709],
+  ["独立辩论",2,301.80,359.38,1,1300474]
+];
+// 每对按单人、协作排列，字段为首查、全程与总 token。
+const pairs = [
+  {name:"夜班审核留出 A",order:"先单人后双人",team:"双人",data:[[189.21,206.105,443632],[182.71,248.782,885571]],
+   text:"双人首查早约 6.5 秒，报告却把相邻车次的 8 班写成 4 班，退回一次。"},
+  {name:"夜班审核留出 B",order:"先双人后单人",team:"双人",data:[[109.66,153.877,307168],[113.19,120.354,519373]],
+   text:"单人首查早 3.53 秒，报告写错司机，退回一次。双人组长也复算了成员负责的两条算法。"},
+  {name:"三模块仓配修复",order:"先单人后三人",team:"三人",data:[[426.92,517.934,829509],[238.07,377.698,1301222]],
+   text:"三个模块能独立运行、测试和写文档。双方审计各退回一次，三人首查后用时更长，全程仍少 27.1%，总 token 多 56.9%。单人通过 198 个参考输入与 23 个本地测试，审计仍算错跨午夜的天数和分钟。"}
+];
+// 第二轮五题的 10 行。字段为组别、会话、首交、终版候选、验收、等待、扣等待验收、总 token。
+// null 表示未通过时没有对应的验收或等待数据。两次迁移独立计量。
+const works = [
+  {
+    name:"广播剧", title:"广播剧编排", finding:"首交只差 4.947 秒。扣除统一盲评等待，分场组的用时优势从 1876.172 秒缩小到 278.062 秒。",
+    rows:[
+      ["单人统一编辑",1,1580.328,4174.434,4391.018,1708.035,2682.983,10025216],
+      ["三人分场共享事实板",3,1585.275,2217.093,2514.846,109.925,2404.921,14566900]
+    ],
+    evidence:"单人先跑，等统一盲评 1708.035 秒，分场组等 109.925 秒。两稿封存后各由一名独立模型读者盲评，均退回小修一次。分场组还在内部返工，开场让下一场需要的人物提前离场。",
+    inference:"实际差距主要出现在修订和收束。共享事实板应记录交接时的人物状态、知情范围和实际时长。",
+    limit:"只有一对，顺序固定，分场用量更高。未做真人围读，不能把差距全部归因于分场。"
+  },
+  {
+    name:"录音目录", title:"录音目录整理", finding:"四份目录字节相同，均从 28 条来源整理出 15 条馆藏。原指令动态领取两次都在第 6 步错派，流程未通过。",
+    rows:[
+      ["动态领取首试",3,248.906,248.906,null,null,null,1363281],
+      ["固定分片",3,507.386,507.386,514.698,0,514.698,2108968],
+      ["动态领取复测",3,426.270,426.270,null,null,null,1903929],
+      ["动态领取加交接工具",3,402.687,402.687,411.853,0,411.853,2485351]
+    ],
+    evidence:"修复员 B 交件后已经空闲，应先接退件 1b。组长沿用旧决定，把普通包 3 派给 B。两次错派分别发生在交件后 20.121 和 51.571 秒。首试自验写死顺序，复测只查结构，都漏掉了优先级。",
+    inference:"复测后停止按原指令重试。发送前要重放最新状态，核对空闲与退件优先级。两次失败没有同质量完工时间。",
+    limit:"辅助组加了交接工具，现场又是 A 先退回、B 尚忙，顺序不同。工具能拒绝旧错例，仍无法单独解释这次通过。故障回收和租约未测。"
+  },
+  {
+    name:"漂流书局", title:"漂流书局三仓契约", finding:"三人先定契约再并行，单人使用共享契约模块。三人终验慢 296.415 秒，用时约为单人的 1.25 倍。",
+    rows:[
+      ["三人并行、先定契约",3,455.409,1442.041,1465.081,43.514,1421.567,5437112],
+      ["单人加共享契约模块",1,348.957,1142.108,1168.666,54.896,1113.770,5150880]
+    ],
+    evidence:"双方通过同样的 6 个正例、24 个反例的新建与覆盖检查，以及 4 组冻结旧写新读检查。组内审读发现三人组把参数形状当成非法字段值。干净副本暴露单人测试依赖父目录样例。双方修正后复验。",
+    inference:"契约审读和副本隔离能发现不同缺口。拆成三个仓库后，仍要为接口协商和集成留出时间。",
+    limit:"只有一个题目，三人固定先跑，实现方式也有差异。仓配的提速不能外推到书局，这里也无法单独量出协调开销。"
+  },
+  {
+    name:"推理课", title:"推理课材料", finding:"主讲、设计与课内模拟学生协作，另有一名外部模型读者。首交与终版候选时间相同，后续打印、版式和安全修订计入验收。",
+    rows:[["主讲、设计、模拟学生",3,2204.414,2204.414,3159.802,0,3159.802,19855499]],
+    evidence:"盲解暴露了泵的另一种解释、无线充电误读、一处缺证和损坏电芯的安全建议问题。修订后复验印本和口径，学生页 9 页，教师合订 25 页。",
+    inference:"让陌生读者独立解题，有助于找出创作者默认成立的前提。修订后还需检查交付版式。",
+    limit:"单组过程记录，无单人或重写对照，未做真人课堂验证。外部读者用量另计。"
+  },
+  {
+    name:"音乐节", title:"音乐节排程", finding:"两案都得 265 分，基准案凭 20 分钟最小余量胜出。冻结基准后遇到停航，10 项中调整 7 项。",
+    rows:[["并行两案与裁决",3,111.850,289.155,387.124,15.714,371.410,1316673]],
+    evidence:"排程成本从 325 降到 304，最小余量也降到 5 分钟。落选案有 3 项独有准备。现场表曾把上下表误标为左右列，文档返工后通过。",
+    inference:"事先写明同分时的裁决条件，冻结基准后再引入变化，才能跟踪重排与余量损失。",
+    limit:"单组过程记录，无单人对照或真人执行。3 项独有准备未折算为工时，排程成本也不代表模型用量。"
+  }
+];
+const $ = id => document.getElementById(id);
+const number = value => value.toLocaleString("zh-CN");
+const metrics = ["首交","终版候选","验收","阶段等待","扣等待验收","总 token"];
+const definitions = [
+  "负责人发出首份可检验版本的时间（秒）",
+  "提交终版候选的时间（秒）",
+  "独立验证完成或确认的总用时，含等待（秒）",
+  "等待另一稿、统一盲评、变更通知或外部输入（秒）",
+  "原始验收总用时减去已记录的阶段等待，保留其余返工与外验（秒）",
+  "作者团队完整会话用量，含缓存读取和课内模拟学生，外部评估另计（token）"
+];
+const states = {};
+function choices(id, labels, initial, render) {
+  const group = $(id);
+  states[id] = initial;
+  labels.forEach((title,index) => {
+    const label = document.createElement("label");
+    const input = document.createElement("input");
+    input.type = "radio";
+    input.name = id;
+    input.value = index;
+    input.checked = index === initial;
+    input.addEventListener("change", () => {
+      states[id] = index;
+      render();
+    });
+    label.append(input,title);
+    group.append(label);
+  });
+}
+
+function compare() {
+  const usage = states.change === 1;
+  const warehouse = pairs[2].data;
+  const [team,solo] = works[2].rows;
+  const data = [
+    ["仓配修复",warehouse[0][usage ? 2 : 1],warehouse[1][usage ? 2 : 1]],
+    ["漂流书局",solo[usage ? 7 : 4],team[usage ? 7 : 4]]
+  ];
+  const max = usage ? 60 : 30;
+  $("plot").innerHTML = data.map(([task,a,b]) => {
+    const delta = (b/a - 1)*100;
+    const raw = x => usage ? number(x) : x.toFixed(3);
+    return `<div class="comparison ${delta < 0 ? "negative" : "positive"}">
+      <div class="head"><strong>${task}</strong><span class="delta">${delta < 0 ? "−" : "+"}${Math.abs(delta).toFixed(1)}%</span></div>
+      <div class="raw">单人 ${raw(a)}　 三人 ${raw(b)}&nbsp;${usage ? "token" : "秒"}</div>
+      <div class="vector" aria-hidden="true"><div class="ticks"><i></i><i></i><i></i><i></i><i></i></div>
+        <div class="arrow" style="width:${50*Math.abs(delta)/max}%"></div>
+      </div>
+    </div>`;
+  }).join("") + `<div class="axis"><span>少 ${max}%</span><span>单人基准</span><span>多 ${max}%</span></div>`;
+}
+
+function bars(rows, field, decimals, isNight) {
+  const max = Math.max(0,...rows.map(row => row[field] ?? 0));
+  return rows.map(row => {
+    const failed = !isNight && row[4] === null;
+    const status = isNight ? "退回 " + row[4] + " 次" : failed ? "未通过" : "通过";
+    const n = row[field];
+    const width = max && n !== null ? 100*n/max : 0;
+    const amount = n === null ? "—" : decimals ? n.toFixed(decimals) : number(n);
+    const auxiliary = row[0] === "动态领取加交接工具" ? "（辅助）" : "";
+    return `<div class="row ${failed ? "rejected" : row[1] === 1 ? "solo" : ""}">
+      <div><strong>${row[0]}${auxiliary}</strong><small>${row[1]} 会话 · ${status}</small></div>
+      <div class="track" aria-hidden="true"><div class="fill" style="width:${width}%"></div></div>
+      <span class="amount">${amount}</span>
+    </div>`;
+  }).join("");
+}
+function renderNight() {
+  const i = states["night-metric"];
+  $("night-unit").textContent = ["派发到首次独立检查（秒）","派发到通过终验（秒）","会话总用量，含缓存读取（token）"][i];
+  $("night").innerHTML = bars(night,[2,3,5][i],i === 2 ? 0 : 2,true);
+}
+function renderPairs() {
+  $("pair-list").innerHTML = pairs.map(({name,order,team,data,text}) => {
+    const ratio = data[0][1]/data[1][1];
+    return `<div class="pair">
+      <div><h4>${name}</h4><small>${order}</small>
+      <b class="${ratio > 1 ? "gain" : "loss"}">${ratio.toFixed(2)}×　${team}${ratio > 1 ? "更快" : "更慢"}</b></div>
+      <table aria-label="${name}计时与用量"><thead><tr><th>组织</th><th>首查</th><th>全程</th><th>总 token</th></tr></thead>
+      <tbody>${data.map(([first,end,cost],i) => `<tr><th scope="row">${i ? team : "单人"}</th><td>${first.toFixed(2)}</td><td>${end.toFixed(3)}</td><td>${number(cost)}</td></tr>`).join("")}</tbody></table>
+      <p>${text}</p>
+    </div>`;
+  }).join("");
+}
+function renderWork() {
+  const item = works[states.case];
+  const i = states["work-metric"];
+  $("case-title").textContent = item.title;
+  $("finding").textContent = item.finding;
+  $("work-unit").textContent = definitions[i] + (item.rows.length === 1 ? "。本题仅一组。" : "");
+  $("runs").innerHTML = bars(item.rows,i+2,i === 5 ? 0 : 3,false);
+  $("case-notes").innerHTML = `<b>现场记录</b><p>${item.evidence}</p>
+    <b>组队建议</b><p>${item.inference}</p><b>结论边界</b><p>${item.limit}</p>`;
+}
+function renderTables() {
+  const headers = ["会话",...metrics];
+  $("tables").innerHTML = works.map(item => `
+    <table><caption>${item.title}</caption>
+      <thead><tr><th scope="col">组别</th>${headers.map(h => `<th scope="col">${h}</th>`).join("")}</tr></thead>
+      <tbody>${item.rows.map(([name,...values]) => `
+        <tr><th scope="row">${name}</th>${values.map((n,i) => {
+          const value = n === null ? (i === 3 ? "未通过" : "—") : i === 0 || i === 6 ? number(n) : n.toFixed(3);
+          return `<td data-key="${headers[i]}">${value}</td>`;
+        }).join("")}</tr>`).join("")}</tbody>
+    </table>`).join("");
+}
+choices("change",["验收用时","总 token"],0,compare);
+choices("night-metric",["首查","全程","总 token"],1,renderNight);
+choices("case",works.map(item => item.name),0,renderWork);
+choices("work-metric",metrics,2,renderWork);
+compare();
+renderNight();
+renderPairs();
+renderWork();
+renderTables();
+</script>
+</body>
+</html>

@@ -9,7 +9,7 @@ import { delimiter, dirname, join } from "node:path";
 import { PACKAGE_ROOT } from "../dist/core/paths.js";
 import { encodeRepoPath } from "../dist/core/repo-docs.js";
 
-const cli = join(PACKAGE_ROOT, "bin", "bots.js");
+const cli = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "bots.mjs");
 
 function sandbox(t: TestContext) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "hb-global-ws-")));

@@ -20,7 +20,7 @@ node .agents/skills/herdr-bots/scripts/bots.mjs --version
 node .agents/skills/herdr-bots/scripts/bots.mjs setup --with-console --with-coordinator
 ```
 
-On Windows the same direct `node <skill-dir>\scripts\bots.mjs` form works in cmd and PowerShell; quote paths containing spaces. This repository uses `node skills/herdr-bots/scripts/bots.mjs`.
+On Windows the same direct `node <skill-dir>\scripts\bots.mjs` form works in cmd and PowerShell; quote paths containing spaces. This repository's development checkout uses `node skills/herdr-bots/scripts/bots.mjs`; its root package `bin.bots` and `scripts.bots` point to that same built entry, so after a build `npm run bots -- <command>` and local `npx --offline --no --ignore-scripts bots <command>` (resolved from the root package bin on npm 11) run the identical CLI. Ordinary host projects still only copy the Skill and run direct Node — no project bin and no `npx` CLI download.
 
 `setup` is idempotent and only initializes `<project>/.herdr-bots/` (see below). It never writes the host `package.json`, lockfile, `node_modules`, persistent `PATH`, project bin or any global directory, and it preserves existing bots, config, sessions and user files. Old project entries from earlier versions (for example `.herdr-bots/bin/bots` launchers or `.herdr-bots-install.json`) are not scanned or deleted by `setup`; migration is manual: inspect, back up and remove legacy project launchers/manifests when convenient, then use the direct Node command above.
 

@@ -395,7 +395,10 @@ for (const scenario of ["handoff", "blocked", "early exit", "silent success", "d
       build: () => ({ args: [${JSON.stringify(fixture)}] })
     }`);
     const direct = ["silent success", "dispatch failure", "resume direct"].includes(scenario);
-    const args = ["helper", "--cwd", target, "--bg", "--async", "--name", name, "--task", "check delivery",
+    const teamLaunch = scenario === "silent success";
+    if (teamLaunch) bots("team", "init", "delivery", "--bot", "helper");
+    const prefix = teamLaunch ? ["team"] : [];
+    const args = [teamLaunch ? "delivery" : "helper", "--cwd", target, "--bg", "--async", "--name", name, "--task", "check delivery",
       "--scope", "async-smoke"];
     if (scenario === "startup timeout") args.push("--blocked-timeout", "1");
     const ids = [name];
@@ -407,16 +410,36 @@ for (const scenario of ["handoff", "blocked", "early exit", "silent success", "d
         ids.push(parent);
         options.env.HC_TERMINAL_ID = parent;
       } else args.push("--watch", result, "--watch", blocked);
-      const preview = JSON.parse(bots("resolve", ...args, "--json"));
+      const preview = JSON.parse(bots(...prefix, "resolve", ...args, "--json"));
       assert.match(preview.taskEnvelope, /Session rules: .*hc run --bg/);
       assert.deepEqual(preview.watcher.files, direct ? [] : [result, blocked]);
       assert.equal(preview.watcher.notifyOnFailure, direct ? options.env.HC_TERMINAL_ID : undefined);
       assert.equal(existsSync(join(meta, "runtime", "bin")), false);
-      const launch = JSON.parse(bots("run", ...args));
+      const launch = JSON.parse(bots(...prefix, "run", ...args, ...(direct ? ["--json"] : [])));
       ids.unshift(launch.watcher);
       assert.equal(launch.delivery, "pending");
       assert.equal(existsSync(result), false);
       const get = id => JSON.parse(execFileSync("hc", ["get", id, "--json"], options));
+      if (direct) {
+        const { labels } = get(launch.target);
+        assert.equal(launch.scope, "async-smoke");
+        assert.equal(launch.owner, options.env.HC_TERMINAL_ID);
+        assert.equal(launch.bot, "helper");
+        assert.equal(launch.role, labels.role);
+        assert.equal(launch.mode, labels.mode);
+        assert.equal(launch.team, labels.team ?? null);
+        assert.equal(launch.runId, labels.run ?? null);
+        if (teamLaunch) {
+          assert.equal(launch.team, "delivery");
+          assert.notEqual(launch.runId, preview.team.runId);
+          assert.equal(launch.runId, get(launch.watcher).labels.run);
+        }
+        assert.equal(launch.route.cli, "smoke");
+        assert.equal(new Date(launch.queuedAt).toISOString(), launch.queuedAt);
+        assert.doesNotMatch(JSON.stringify(launch), /check delivery|childEnvVars|taskEnvelope|routingFile/);
+      } else {
+        assert.deepEqual(Object.keys(launch).sort(), ["delivery", "files", "target", "watcher"]);
+      }
       assert.equal(get(launch.watcher).labels.target, launch.target);
       assert.equal(get(launch.watcher).labels.kind, "watcher");
       assert.equal(get(launch.watcher).notify, !direct);

@@ -1,7 +1,7 @@
 import type { Command } from "commander";
 import pc from "picocolors";
 import type { BotMode, LaunchPlan } from "../types.js";
-import { buildLaunchPlan, executeLaunchPlan, formatCommand } from "../core/runner.js";
+import { buildLaunchPlan, executeLaunchPlan, formatCommand, launchSummary } from "../core/runner.js";
 import { resolveBotsPaths } from "../core/paths.js";
 import { initTeam, loadTeam, teamNames } from "../core/teams.js";
 import { parseFallbackOption, workspaceHomeOpts } from "./shared.js";
@@ -151,14 +151,32 @@ function registerTeamCommands(program: Command) {
       }
     });
   addCommonLaunchOptions(team.command("resolve <team>").description("Preview the leader or a specific role")
-    .option("--role <role>", "Preview this role").option("--json", "Output JSON"), "Target cwd (default: current directory)")
+    .option("--role <role>", "Preview this role")
+    .option("--all", "Summarize all effective roles for this cwd")
+    .option("--json", "Output JSON"), "Target cwd (default: current directory)")
     .action(async (name, opts) => {
+      if (opts.all) {
+        if (opts.role !== undefined) throw new Error("Choose either --all or --role.");
+        const t = loadTeam(resolveBotsPaths(workspaceHomeOpts(opts)), name);
+        const roles = [];
+        for (const role of Object.keys(t.roles)) {
+          const plan = await buildPlanFromOpts(undefined, { ...opts, role }, process.cwd(), name);
+          roles.push({ ...launchSummary(plan), spawn: t.roles[role].spawn });
+        }
+        if (opts.json) return console.log(JSON.stringify({ team: name, leader: t.leader, roles }, null, 2));
+        console.log(`${name} leader=${t.leader} cwd=${roles[0].cwd}`);
+        for (const { role, bot, mode, spawn, route, trust } of roles) {
+          console.log(`${role} -> ${bot} (${mode}) spawn=[${spawn.join(", ")}] ${route.cli}/${route.provider ?? "default"}/${route.model ?? "default"} (${route.thinking ?? "-"}) trust=${trust}`);
+        }
+        return;
+      }
       printLaunchPlan(await buildPlanFromOpts(undefined, opts, process.cwd(), name), !!opts.json);
     });
-  addCommonLaunchOptions(team.command("run <team>").description("Start a new team run at the leader"),
+  addCommonLaunchOptions(team.command("run <team>").description("Start a new team run at the leader")
+    .option("--json", "Include launch metadata in the --bg --async receipt"),
     "Target cwd (default: current directory)")
     .action(async (name, opts) => {
-      process.exitCode = executeLaunchPlan(await buildPlanFromOpts(undefined, opts, process.cwd(), name));
+      process.exitCode = executeLaunchPlan(await buildPlanFromOpts(undefined, opts, process.cwd(), name), !!opts.json);
     });
 }
 
@@ -180,12 +198,12 @@ export function registerRunCommands(program: Command): void {
     program
       .command("run [bot-ref]")
       .option("--role <role>", "Launch an allowed child role in the current team")
-      .description("Launch a bot interactively or managed in background via hc (--bg)"),
+      .description("Launch a bot interactively or managed in background via hc (--bg)")
+      .option("--json", "Include launch metadata in the --bg --async receipt"),
     "Working directory for the launched agent (defaults to bot dir)"
   ).action(async (botRef: string, opts: Record<string, unknown>) => {
     const plan = await buildPlanFromOpts(botRef, opts);
-    const exitCode = executeLaunchPlan(plan);
-    process.exitCode = exitCode;
+    process.exitCode = executeLaunchPlan(plan, Boolean(opts.json));
   });
 
   registerShortcut(program.command("console").description("Start the user-facing Console in the current directory"), "console");
@@ -198,7 +216,7 @@ function registerShortcut(command: Command, name: "console" | "coordinator"): vo
     command
       .option("--bot <bot-ref>", `Bot reference (e.g. ${name} or std:${name})`, name)
       .option("--resolve", "Preview launch plan without executing", false)
-      .option("--json", "Output JSON (with --resolve)", false),
+      .option("--json", "Output JSON with --resolve or include launch metadata with --bg --async", false),
     "Working directory for the launched agent (defaults to current cwd)"
   ).action(async (opts: Record<string, unknown>) => {
     const botRef = (opts.bot as string) || name;
@@ -215,6 +233,6 @@ function registerShortcut(command: Command, name: "console" | "coordinator"): vo
       throw err;
     }
     if (opts.resolve) return printLaunchPlan(plan, Boolean(opts.json));
-    process.exitCode = executeLaunchPlan(plan);
+    process.exitCode = executeLaunchPlan(plan, Boolean(opts.json && opts.async));
   });
 }

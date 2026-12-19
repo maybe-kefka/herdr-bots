@@ -113,7 +113,11 @@ Console and Coordinator default to read/write access and can delegate work with 
 
 A [team](skills/herdr-bots/references/teams.md) assigns existing bots to roles. Each role can delegate only to its designated roles and can only narrow the bot’s permissions. In this repository’s [iteration team](.herdr-bots/teams/iteration/README.md), the Coordinator assigns the work to one developer. The developer asks two reviewers to check the requirements and engineering standards separately. Each assignee reports back to whoever assigned the task.
 
-Use `--bg --async` with `--task` or `--brief` to send work to a background session. The `target` and `watcher` IDs confirm the task is queued. Check the result when the assignee reports back. With `--bg` alone, the command waits for the session to become ready and delivers the task before returning.
+Use the [team guide](skills/herdr-bots/references/choosing-a-team.md) to decide when to split work and when to finish with one writer. Copy the writer and reader example for a new project. In an active team, [preview the first assignment](skills/herdr-bots/references/choosing-a-team.md#first-assignment) for an allowed role. The guide includes a project script to check ownership and the order of partial handoffs.
+
+Run `bots team resolve <team> --all` to check every role’s model, permissions, trust and dispatch rules in the current directory. Preview individual assignments with their own `--cwd` when using separate worktrees.
+
+Use `--bg --async` with `--task` or `--brief` to send work to a background session. The `target` and `watcher` IDs confirm the task is queued. Add `--json` to both preview and launch to get a plan followed by a receipt with the actual team `runId`, role, owner, route and queue timestamp. Check the result when the assignee reports back. With `--bg` alone, the command waits for the session to become ready and delivers the task before returning.
 
 If you see `delivery=blocked`, answer the prompt in the target terminal. The watcher waits up to 300 seconds by default and delivers the task once the session is idle. Adjust that limit with `--blocked-timeout`. Use `--watch` only when the assignee cannot report back directly. Choose a new file in an existing directory. See [asynchronous handoff](skills/herdr-bots/references/teams.md#asynchronous-handoff).
 
@@ -121,13 +125,14 @@ Project resources and adapters can execute code. To trust a directory tree, add 
 
 ## More docs
 
+- [Interactive collaboration study](docs/team-experiments.html) (download and open offline in a browser) and [records from both rounds](docs/team-experiments.md) compare time, usage and acceptance for solo and team runs. Both are in Simplified Chinese.
 - Paradigm and design principles: [`docs/PARADIGM.md`](docs/PARADIGM.md)
 - Self-contained Agent Skill: [`skills/herdr-bots/`](skills/herdr-bots/SKILL.md) ships `SKILL.md`, `references/`, `scripts/bots.mjs`, standalone adapters, assets and the generated private npm package manifest `package.json`. Run `bots --skill` for the agent manual or `bots <cmd> --help` for full flags.
 - Detailed settings: [installation](skills/herdr-bots/references/install-and-setup.md), [teams and roles](skills/herdr-bots/references/teams.md), [authoring bots](skills/herdr-bots/references/authoring-bots.md), [adapting a new CLI](skills/herdr-bots/references/how-to-adapt-new-cli.md).
 
 ## Development
 
-Run `npm ci`, `npm run typecheck` and `npm test` in the development checkout. Installing dependencies and running tests both rebuild the bundle. `npm run hooks:install` enables the repository's `.githooks/pre-commit`, and `npm run check:bundle` checks staged content against the distribution. If it fails, run `npm run build` and stage the matching artifacts. Commit scope, hook behavior and verification steps are in [AGENTS.md](AGENTS.md). GitHub Actions checks the original index on pushes and pull requests.
+Run `npm ci`, `npm run typecheck` and `npm test` in the development checkout; dependency installation and tests rebuild the bundle. The root `package.json` points `bin.bots` and `scripts.bots` at the built entry `skills/herdr-bots/scripts/bots.mjs`: after a build, use `npm run bots -- console --resolve` or `npm run bots -- console`, and verify local `npx --offline --no --ignore-scripts bots --version` with an isolated cache (for example `npm_config_cache=<temp dir>`) or run `node skills/herdr-bots/scripts/bots.mjs --version` directly. Old npm 11 local npx caches may still point at the previous root launcher and do not refresh automatically. Ordinary projects only copy the Skill and run `node .agents/skills/herdr-bots/scripts/bots.mjs` directly, with no project bin and no `npx` CLI download. `npm run hooks:install` enables `.githooks/pre-commit`, and `npm run check:bundle` checks staged content against the distribution; if it fails, run `npm run build` and stage the matching artifacts. Commit scope, hook behavior and verification steps are in [AGENTS.md](AGENTS.md). GitHub Actions checks the original index on pushes and pull requests.
 
 ## License
 

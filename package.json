@@ -4,10 +4,9 @@
   "description": "Simple Harness, Bots Anywhere — self-contained .herdr-bots/ multi-agent runner for herdr-core (hc)",
   "type": "module",
   "bin": {
-    "bots": "./bin/bots.js"
+    "bots": "./skills/herdr-bots/scripts/bots.mjs"
   },
   "files": [
-    "bin/",
     "dist/",
     "assets/",
     "docs/",
@@ -23,7 +22,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "prepare": "npm run build",
     "test": "npm run build && node --test test/*.test.ts",
-    "bots": "node ./bin/bots.js"
+    "bots": "node ./skills/herdr-bots/scripts/bots.mjs"
   },
   "engines": {
     "node": ">=20.0.0"

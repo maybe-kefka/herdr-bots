@@ -1,0 +1,8 @@
+{
+  "$schema": "../../runtime/schemas/team.schema.json",
+  "leader": "leader",
+  "roles": {
+    "leader": { "bot": "coordinator", "spawn": ["reader"] },
+    "reader": { "bot": "reader", "mode": "ro", "spawn": [] }
+  }
+}

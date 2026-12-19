@@ -10,7 +10,7 @@ import { PACKAGE_ROOT } from "../dist/core/paths.js";
 import { readRepoDoc, writeRepoDoc } from "../dist/core/repo-docs.js";
 import { initBot, setupHome } from "../dist/core/runner.js";
 
-const BIN_PATH = join(PACKAGE_ROOT, "bin", "bots.js");
+const BIN_PATH = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "bots.mjs");
 
 function makeTempRoot(prefix = "hb-cli-") {
   return mkdtempSync(join(tmpdir(), prefix));

@@ -13,7 +13,7 @@ node skills/herdr-bots/scripts/bots.mjs console --resolve
 node skills/herdr-bots/scripts/bots.mjs coord --resolve
 ```
 
-本仓已有 `package.json` 的 `bots` 脚本，开发构建后可用 `npm run bots -- console --resolve` 预览，`npm run bots -- console` 启动。用户流程验收仍使用打包 Skill（含独立副本）。只有需要全局 `bots` 命令时才可选本地 npm 私有包：`npm install -g --install-links <本地 Skill 目录>`、`npm uninstall -g herdr-bots`；npm 安装范围与 `-g/--global` 个人工作区选择独立。
+本仓根 `package.json` 的 `bin.bots` 与 `scripts.bots` 统一指向打包后的 `./skills/herdr-bots/scripts/bots.mjs`（`files` 保留 `skills/`、不包含旧 `bin/`）。开发构建后可用 `npm run bots -- console --resolve` 预览、`npm run bots -- console` 启动；在仓库根目录运行本地 `npx --offline --no --ignore-scripts bots --version` 会解析根包声明的 `bots` bin，旧 npm 11 缓存可能仍指向旧根启动器且不会自动刷新，可用隔离缓存验证或直接使用 Node 入口。这些是本开发仓的本地入口；普通宿主项目只复制完整 Skill 并直接运行 `node <Skill>/scripts/bots.mjs`，没有项目 bin，也不使用 `npx` 下载 CLI。用户流程验收仍使用打包 Skill（含独立副本）。只有需要全局 `bots` 命令时才可选本地 npm 私有包：`npm install -g --install-links <本地 Skill 目录>`、`npm uninstall -g herdr-bots`；npm 安装范围与 `-g/--global` 个人工作区选择独立。
 
 预览通过后，用 `node skills/herdr-bots/scripts/bots.mjs console` 启动长期对话，或用 `node skills/herdr-bots/scripts/bots.mjs coord` 直接推进单个项目。项目共享的 Bot 和配置示例维护在 `.herdr-bots/bots/` 与 `.herdr-bots/config.example.jsonc`，本机覆盖放在 Git 忽略的 `.herdr-bots/config.local.jsonc`。改动源码或随包资产后先执行 `npm run build`，再用打包 Skill 复验受影响的流程。
 
@@ -42,7 +42,7 @@ Console 负责长期对话、消歧、明确授权、补齐验收条件和核实
 | `dist/` | `tsc` 编译输出（已 `.gitignore`） | 由 `npm run build` 生成 |
 | `skills/herdr-bots/scripts/bots.mjs`、`scripts/adapters/*.mjs`、`scripts/assets/`、`skills/herdr-bots/package.json` | 受版本管理的零依赖离线分发包与私有 npm 包清单 | **禁止手改**；改动 `src/`、`assets/` 或根 `package.json` 版本后必须运行 `npm run build` 重新生成并一并提交 |
 
-> 注意：`scripts/bundle-skill.mjs` 使用 `esbuild`（`mainFields: ["module", "main"]`，避免 `jsonc-parser` 落入 UMD 分支）打包单文件 `bots.mjs`、独立零共享 chunk 的 `scripts/adapters/*.mjs`，同步 `assets/` 并按根 `package.json` 版本生成 `skills/herdr-bots/package.json`。项目不生成安装器或项目 bin；`src/core/launchers.ts` 只服务内部 runtime shim。
+> 注意：`scripts/bundle-skill.mjs` 使用 `esbuild`（`mainFields: ["module", "main"]`，避免 `jsonc-parser` 落入 UMD 分支）打包单文件 `bots.mjs`、独立零共享 chunk 的 `scripts/adapters/*.mjs`，同步 `assets/` 并按根 `package.json` 版本生成 `skills/herdr-bots/package.json`。根 `package.json` 的 `bin.bots` 与 `scripts.bots` 指向打包后的 `./skills/herdr-bots/scripts/bots.mjs`，项目不生成安装器或项目 bin；`src/core/launchers.ts` 只服务内部 runtime shim。
 
 ## 分发包一致性
 
@@ -58,6 +58,8 @@ Console 负责长期对话、消歧、明确授权、补齐验收条件和核实
 - **修改 `assets/bots-cli/`、`assets/templates/`、`assets/config.example.jsonc`**：改动源目录后执行 `npm run build`，确保 `skills/herdr-bots/scripts/assets/` 与源文件完全一致。
 - **修改 `src/core/launchers.ts`、`src/core/runner.ts`**：同步运行 `test/windows-launchers.test.ts`、`test/local-cli-e2e.test.ts` 与 `test/global-workspace.test.ts`；Windows 真机行为由 `test/windows-regression.mjs` 覆盖。
 - **修改 `skills/herdr-bots/` npm 包清单或 npm 相关文档**：同步运行 `test/skill-package.test.ts`、`test/global-docs.test.ts`、`npm run build` 与 `npm run check:bundle`，确保版本、隔离离线生命周期、冲突保护说明与安全前置检查一致。
+- **修改根 `package.json` 的 `bin.bots`、`scripts.bots`、`files` 或根锁文件**：保持统一指向 `./skills/herdr-bots/scripts/bots.mjs`，同步 `package-lock.json`、双语 README/AGENTS 说明并运行 `test/entry.test.ts`；普通宿主项目仅复制 Skill 的零安装行为保持不变。
+- **入口与本地 npx 缓存验证**：用干净 `PATH` 排除继承的 runtime shim 与缓存 `.bin` 假阳性，并可用只读 `NODE_OPTIONS=--require` 跟踪脚本核对 `process.argv[1]` 的真实解析路径；覆盖直接 Node、`npm run bots`、已有本地 npx 缓存、隔离新缓存与独立 Skill 副本。
 
 ## 开发与验证标准
 
