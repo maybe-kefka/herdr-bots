@@ -143,7 +143,6 @@ export function resolveBotsPaths(options?: HomeInput): BotsPaths {
     peersFile: resolve(metaDir, "peers.jsonc"),
     localPeersFile: resolve(metaDir, "peers.local.jsonc"),
     localConfigFile: resolve(metaDir, "config.local.jsonc"),
-    routingFile: resolve(metaDir, "routing.jsonc"),
     configExampleFile: resolve(metaDir, "config.example.jsonc"),
     runtimeDir: resolve(metaDir, "runtime"),
     runtimeBinDir: resolve(metaDir, "runtime", "bin"),

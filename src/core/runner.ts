@@ -18,7 +18,7 @@ import { AdapterRegistry } from "./adapter-registry.js";
 import { assertCanWriteTracked } from "./docs-store.js";
 import { ASSETS_DIR, isPersonalWorkspace, resolveBotsPaths } from "./paths.js";
 import { canonicalDirectory, supportsProjectTrust } from "./project-trust.js";
-import { loadConfig, migrateConfig, resolveSettings, trustedRoots } from "./local-config.js";
+import { loadConfig, resolveSettings, trustedRoots } from "./local-config.js";
 import { loadTeam, resolveMember, teamNames } from "./teams.js";
 import { loadPeers, parseBotRef } from "./peers.js";
 import { getBot, listBots, migrateBotInstructions, validateBotName } from "./registry.js";
@@ -52,12 +52,11 @@ export function setupHome({
 } = {}) {
   const paths = resolveBotsPaths({ homeDir: homeDir ?? process.cwd() });
   const targetHome = paths.home;
-  if (migrate && extendsConfig) throw new Error("Choose either --migrate or --extends.");
 
   mkdirSync(paths.botsDir, { recursive: true });
   mkdirSync(paths.runtimeDir, { recursive: true });
 
-  const requiredIgnoreLines = ["routing.jsonc", "bin/", "runtime/", "bots.local/", "teams.local/", "*.local.*"];
+  const requiredIgnoreLines = ["bin/", "runtime/", "bots.local/", "teams.local/", "*.local.*"];
   if (ignoreRepos) {
     requiredIgnoreLines.push("repos/");
   }
@@ -74,20 +73,13 @@ export function setupHome({
     updatedGitignore = true;
   }
 
-  const legacySchema = join(ASSETS_DIR, "schemas", "routing.schema.json");
-  const hasLegacyRouting = existsSync(paths.routingFile) || existsSync(join(paths.metaDir, "routing.example.jsonc"));
-  cpSync(join(ASSETS_DIR, "schemas"), join(paths.runtimeDir, "schemas"), {
-    recursive: true,
-    filter: (source) => source !== legacySchema || hasLegacyRouting,
-  });
+  cpSync(join(ASSETS_DIR, "schemas"), join(paths.runtimeDir, "schemas"), { recursive: true });
   const createdLocalConfig = !existsSync(paths.localConfigFile);
-  const backupFile = migrate ? migrateConfig(paths) : null;
   const createdExample = !existsSync(paths.configExampleFile);
   if (createdExample) copyFileSync(paths.packageConfigExample, paths.configExampleFile);
 
-  if (!existsSync(paths.localConfigFile)) {
-    const parent = extendsConfig ?? (existsSync(paths.routingFile) ? undefined : "./config.example.jsonc");
-    const config = { $schema: "./runtime/schemas/config.schema.json", extends: parent };
+  if (createdLocalConfig) {
+    const config = { $schema: "./runtime/schemas/config.schema.json", extends: extendsConfig ?? "./config.example.jsonc" };
     writeFileSync(paths.localConfigFile, JSON.stringify(config, null, 2) + "\n", { flag: "wx", mode: 0o600 });
   }
 
@@ -110,7 +102,6 @@ export function setupHome({
     botsDir: paths.botsDir,
     gitignoreFile: paths.gitignoreFile,
     configExampleFile: paths.configExampleFile,
-    backupFile,
     migratedInstructions: migrate ? migrateBotInstructions(paths) : [],
     localConfigFile: paths.localConfigFile,
     createdLocalConfig,
@@ -632,20 +623,11 @@ export async function runDoctor(homeOpts?: HomeInput): Promise<DoctorReport> {
       const canonical = canonicalDirectory(root);
       checks.push({ name: "trustedRoot", ok: !!canonical, detail: canonical ?? `Not an accessible directory: ${root}` });
     }
-    const legacy = config.legacy === "active" || config.legacyDefaults;
     checks.push({
       name: "config",
       ok: config.layers.length > 0,
       detail: config.layers.length ? routing.chain.join(" -> ") : `missing ${config.file} (run "bots setup")`,
     });
-    if (legacy || config.legacy === "ignored") {
-      checks.push({
-        name: "migration",
-        ok: true,
-        detail: legacy ? "Legacy configuration in use. Run bots setup --migrate." :
-          "Both configurations exist. Automatic routing.jsonc loading is ignored in favor of config.local.jsonc.",
-      });
-    }
     checks.push({
       name: "routing",
       ok: configured.size > 0,

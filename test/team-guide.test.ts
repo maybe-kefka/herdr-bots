@@ -65,9 +65,7 @@ test("the copied review team stays in the nested project even with an inherited 
   for (const [, path] of guide.matchAll(/\]\((examples\/[^)]+)\)/g)) {
     assert.ok(existsSync(join(skill, "references", path)), path);
   }
-  const config = guide.match(/```json\n([\s\S]+?)\n```/);
-  assert.ok(config);
-  writeFileSync(join(meta, "config.local.jsonc"), config[1]);
+  assert.equal(JSON.parse(readFileSync(join(meta, "config.local.jsonc"), "utf8")).extends, "./config.example.jsonc");
   const preview = ["team", "resolve", "first-review", "--cwd", ".", "--json", "--home", cwd];
   const roster = JSON.parse(cli([...preview, "--all"]));
   assert.deepEqual(roster.roles.map(r => [r.role, r.mode, r.spawn, r.route.cli]), [

@@ -32,7 +32,6 @@ export interface BotsPaths {
   peersFile: string;
   localPeersFile: string;
   localConfigFile: string;
-  routingFile: string;
   configExampleFile: string;
   runtimeDir: string;
   runtimeBinDir: string;

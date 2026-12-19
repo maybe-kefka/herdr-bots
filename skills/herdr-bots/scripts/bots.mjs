@@ -105,7 +105,7 @@ var require_picocolors = __commonJS({
 
 // src/cli.ts
 import { readFileSync as readFileSync7 } from "node:fs";
-import { join as join10 } from "node:path";
+import { join as join9 } from "node:path";
 
 // node_modules/commander/lib/error.js
 var CommanderError = class extends Error {
@@ -3652,7 +3652,6 @@ function resolveBotsPaths(options) {
     peersFile: resolve(metaDir, "peers.jsonc"),
     localPeersFile: resolve(metaDir, "peers.local.jsonc"),
     localConfigFile: resolve(metaDir, "config.local.jsonc"),
-    routingFile: resolve(metaDir, "routing.jsonc"),
     configExampleFile: resolve(metaDir, "config.example.jsonc"),
     runtimeDir: resolve(metaDir, "runtime"),
     runtimeBinDir: resolve(metaDir, "runtime", "bin"),
@@ -5206,31 +5205,30 @@ function registerDocCommand(program2) {
 var import_picocolors = __toESM(require_picocolors(), 1);
 
 // src/core/runner.ts
-import { randomUUID as randomUUID4 } from "node:crypto";
+import { randomUUID as randomUUID3 } from "node:crypto";
 import {
-  copyFileSync as copyFileSync3,
+  copyFileSync as copyFileSync2,
   cpSync,
   existsSync as existsSync10,
   mkdirSync as mkdirSync4,
   readFileSync as readFileSync6,
   realpathSync as realpathSync4,
-  renameSync as renameSync2,
-  rmSync as rmSync2,
+  renameSync,
+  rmSync,
   statSync as statSync7,
-  writeFileSync as writeFileSync5
+  writeFileSync as writeFileSync4
 } from "node:fs";
 import { spawnSync as spawnSync2 } from "node:child_process";
-import { delimiter, dirname as dirname6, join as join9, resolve as resolve6 } from "node:path";
+import { delimiter, dirname as dirname6, join as join8, resolve as resolve6 } from "node:path";
 
 // src/adapters/index.ts
 import { createHash } from "node:crypto";
 import { existsSync as existsSync8, readFileSync as readFileSync5, statSync as statSync5 } from "node:fs";
-import { basename as basename4, dirname as dirname5, join as join7 } from "node:path";
+import { basename as basename4, dirname as dirname5, join as join6 } from "node:path";
 
 // src/core/local-config.ts
-import { randomUUID as randomUUID2 } from "node:crypto";
-import { copyFileSync as copyFileSync2, existsSync as existsSync7, renameSync, rmSync, writeFileSync as writeFileSync3 } from "node:fs";
-import { dirname as dirname4, join as join6, resolve as resolve5 } from "node:path";
+import { existsSync as existsSync7 } from "node:fs";
+import { dirname as dirname4, resolve as resolve5 } from "node:path";
 var scopes = ["cwd", "bot", "repo"];
 var skillName = /^[^\s./\\:*?"<>|\x00-\x1f][^/\\:*?"<>|\x00-\x1f]*$/u;
 function parseConfig(file) {
@@ -5276,7 +5274,7 @@ function parseConfig(file) {
     }
     return entry;
   }
-  const { $schema, extends: parents, routes, bots, teams, defaults, trustedRoots: trustedRoots2, ...flat } = object(readJsoncFile(file), "root");
+  const { $schema, extends: parents, routes, bots, teams, defaults, trustedRoots: trustedRoots2, ...unknown } = object(readJsoncFile(file), "root");
   if ($schema !== void 0 && typeof $schema !== "string") invalid("$schema", "expected a string");
   const doc = {};
   if (trustedRoots2 !== void 0) {
@@ -5285,7 +5283,7 @@ function parseConfig(file) {
     )) invalid("trustedRoots", "expected a list of non-empty directory paths");
     doc.trustedRoots = trustedRoots2;
   }
-  if (Object.hasOwn(flat, "trust")) invalid("trust", "use defaults.trust");
+  for (const key of Object.keys(unknown)) invalid(key, "unknown setting");
   if (parents !== void 0) {
     for (const path2 of Array.isArray(parents) ? parents : [parents]) {
       if (typeof path2 !== "string" || !path2.trim()) invalid("extends", "expected non-empty file paths");
@@ -5295,15 +5293,11 @@ function parseConfig(file) {
   if (routes !== void 0) {
     doc.routes = Object.fromEntries(Object.entries(object(routes, "routes")).map(([key, value]) => [key, route(value, `routes.${key}`)]));
   }
-  const legacyDefaults = Object.keys(flat).length > 0;
-  if (legacyDefaults && defaults !== void 0) invalid("defaults", "move top-level context and skills into defaults");
-  if (legacyDefaults) doc.defaults = settings(flat, "");
   if (defaults !== void 0) doc.defaults = settings(object(defaults, "defaults"), "defaults.");
   if (bots !== void 0) {
     doc.bots = Object.fromEntries(Object.entries(object(bots, "bots")).map(([key, value]) => {
       const field = `bots.${key}`;
       const entry = object(value, field);
-      if (Object.hasOwn(entry, "cli")) return [key, { route: route(entry, field) }];
       const { route: binding, ...rest } = entry;
       const override = settings(rest, `${field}.`);
       if (binding !== void 0) override.route = route(binding, `${field}.route`);
@@ -5331,30 +5325,26 @@ function parseConfig(file) {
       return [team, { roles: Object.fromEntries(roles) }];
     }));
   }
-  return { doc, legacyDefaults };
+  return doc;
 }
-function collect(file, doc, layers, visiting = /* @__PURE__ */ new Set()) {
+function collect(file, layers, visiting = /* @__PURE__ */ new Set()) {
   if (visiting.has(file)) throw new Error(`Circular "extends" detected in config: ${file}`);
   visiting.add(file);
+  const doc = parseConfig(file);
   const parents = doc.extends ?? [];
   for (const spec of Array.isArray(parents) ? parents : [parents]) {
     const path2 = resolve5(dirname4(file), expandTilde(spec.trim()));
     if (!existsSync7(path2)) throw new Error(`Config file not found: ${path2} (extended by ${file})`);
-    collect(path2, parseConfig(path2).doc, layers, visiting);
+    collect(path2, layers, visiting);
   }
   visiting.delete(file);
   layers.push({ ...doc, file });
 }
 function loadConfig(homeOpts) {
-  const { localConfigFile: file, routingFile } = resolveBotsPaths(homeOpts);
-  const local = existsSync7(file) ? parseConfig(file) : null;
-  const doc = local?.doc;
-  const hasRouting = doc?.extends !== void 0 || doc?.routes !== void 0 || Object.values(doc?.bots ?? {}).some((bot) => bot.route);
-  const legacy = existsSync7(routingFile) ? hasRouting ? "ignored" : "active" : null;
+  const { localConfigFile: file } = resolveBotsPaths(homeOpts);
   const layers = [];
-  if (legacy === "active") collect(routingFile, parseConfig(routingFile).doc, layers);
-  if (doc) collect(file, doc, layers);
-  return { file, layers, legacy, legacyDefaults: !!local?.legacyDefaults };
+  if (existsSync7(file)) collect(file, layers);
+  return { file, layers };
 }
 function roleOverrides(config, { team, role }) {
   return config.layers.flatMap((layer) => {
@@ -5403,38 +5393,6 @@ function resolveSettings(config, bot, ref, cwd, role) {
   }
   return { chain: config.layers.map((layer) => layer.file), context, skills, trust, trustedRoots: roots.paths, sources };
 }
-function migrateConfig(paths) {
-  const config = loadConfig(paths.home);
-  if (config.legacy !== "active" && !config.legacyDefaults) return null;
-  const file = paths.localConfigFile;
-  const local = config.layers.find((layer) => layer.file === file);
-  const legacy = config.legacy === "active" ? config.layers.find((layer) => layer.file === paths.routingFile) : void 0;
-  const bots = { ...legacy?.bots };
-  for (const [name, value] of Object.entries(local?.bots ?? {})) {
-    bots[name] = { ...bots[name], ...value };
-  }
-  const output = {
-    extends: legacy?.extends ?? local?.extends,
-    routes: legacy ? legacy.routes ?? {} : local?.routes,
-    trustedRoots: local?.trustedRoots ?? legacy?.trustedRoots,
-    defaults: local?.defaults,
-    teams: local?.teams,
-    bots
-  };
-  const data = JSON.stringify({ $schema: "./runtime/schemas/config.schema.json", ...output }, null, 2);
-  const id = randomUUID2();
-  const backup = existsSync7(file) ? join6(paths.runtimeDir, `config-${id}.local.jsonc`) : null;
-  if (backup) copyFileSync2(file, backup);
-  const temp = `${file}.${id}`;
-  try {
-    writeFileSync3(temp, `${data}
-`, { flag: "wx", mode: 384 });
-    renameSync(temp, file);
-  } finally {
-    rmSync(temp, { force: true });
-  }
-  return backup;
-}
 
 // src/core/project-trust.ts
 import { realpathSync as realpathSync3, statSync as statSync4 } from "node:fs";
@@ -5481,7 +5439,7 @@ function resolveProjectTrust(adapter, cwd, requested = "inherit", roots = []) {
 }
 
 // src/adapters/index.ts
-var SESSION_RULES_PATH = join7(ASSETS_DIR, "session-rules.md");
+var SESSION_RULES_PATH = join6(ASSETS_DIR, "session-rules.md");
 function readSessionRules() {
   const rules = readFileSync5(SESSION_RULES_PATH, "utf8").trim();
   if (!rules) throw new Error(`Empty session rules: ${SESSION_RULES_PATH}`);
@@ -5496,7 +5454,7 @@ function addUnique(list, item) {
   }
 }
 function hasSkillFile(directory) {
-  return statSync5(join7(directory, "SKILL.md"), { throwIfNoEntry: false })?.isFile() ?? false;
+  return statSync5(join6(directory, "SKILL.md"), { throwIfNoEntry: false })?.isFile() ?? false;
 }
 function addSkills(paths, missing, roots, selection = true) {
   if (!selection) return;
@@ -5513,14 +5471,14 @@ function addSkills(paths, missing, roots, selection = true) {
       continue;
     }
     for (const name of pending) {
-      const dir = join7(root2, name);
+      const dir = join6(root2, name);
       if (hasSkillFile(dir)) {
         addUnique(paths, dir);
         pending.delete(name);
       }
     }
   }
-  for (const name of pending) addUnique(missing, roots.length ? join7(roots[0], name) : name);
+  for (const name of pending) addUnique(missing, roots.length ? join6(roots[0], name) : name);
 }
 function composeContext({
   bot,
@@ -5553,12 +5511,12 @@ function composeContext({
   }
   addSkills(skillPaths, missingSkillPaths, bot.skillPaths, settings.skills?.bot);
   if (repoContext && (repoContext.skillsDir || Array.isArray(settings.skills?.repo))) {
-    const dir = repoContext.skillsDir ?? join7(repoContext.dir, "skills");
+    const dir = repoContext.skillsDir ?? join6(repoContext.dir, "skills");
     addSkills(skillPaths, missingSkillPaths, [dir], settings.skills?.repo);
   }
   if (cwd) {
     const selection = settings.skills?.cwd ?? (bot.inheritCwdContext && !isInsideBotsHome(cwd, bot.home));
-    const dir = join7(cwd, ".agents", "skills");
+    const dir = join6(cwd, ".agents", "skills");
     if (selection && (Array.isArray(selection) || isDir3(dir))) {
       addSkills(skillPaths, missingSkillPaths, [dir], selection);
     }
@@ -5574,7 +5532,7 @@ function planSinglePromptFile(bot, promptFiles, homeOpts) {
   }
   const paths = resolveBotsPaths(homeOpts);
   const hash = createHash("sha256").update(promptFiles.map((f) => f.path).join("\n")).digest("hex").slice(0, 12);
-  const outPath = join7(paths.composedDir, `composed-${bot.name}-${hash}.md`);
+  const outPath = join6(paths.composedDir, `composed-${bot.name}-${hash}.md`);
   return {
     path: outPath,
     composed: {
@@ -5636,9 +5594,9 @@ async function buildCliCommand(bot, route, options = {}) {
 }
 
 // src/core/teams.ts
-import { randomUUID as randomUUID3 } from "node:crypto";
-import { existsSync as existsSync9, mkdirSync as mkdirSync3, readdirSync as readdirSync4, statSync as statSync6, writeFileSync as writeFileSync4 } from "node:fs";
-import { join as join8 } from "node:path";
+import { randomUUID as randomUUID2 } from "node:crypto";
+import { existsSync as existsSync9, mkdirSync as mkdirSync3, readdirSync as readdirSync4, statSync as statSync6, writeFileSync as writeFileSync3 } from "node:fs";
+import { join as join7 } from "node:path";
 function checkName(name, kind) {
   if (typeof name !== "string" || !/^[a-z0-9][a-z0-9_-]*$/.test(name)) {
     throw new Error(`Invalid ${kind} name: ${String(name)}`);
@@ -5657,7 +5615,7 @@ function names(value, field) {
   return [...new Set(value)];
 }
 function root(paths, source) {
-  return join8(paths.metaDir, source === "local" ? "teams.local" : "teams");
+  return join7(paths.metaDir, source === "local" ? "teams.local" : "teams");
 }
 function teamNames(paths) {
   const result = /* @__PURE__ */ new Set();
@@ -5665,7 +5623,7 @@ function teamNames(paths) {
     const dir = root(paths, source);
     if (!existsSync9(dir)) continue;
     for (const item of readdirSync4(dir, { withFileTypes: true })) {
-      if (item.isDirectory() && !item.name.startsWith(".") && existsSync9(join8(dir, item.name, "team.jsonc"))) {
+      if (item.isDirectory() && !item.name.startsWith(".") && existsSync9(join7(dir, item.name, "team.jsonc"))) {
         result.add(item.name);
       }
     }
@@ -5674,9 +5632,9 @@ function teamNames(paths) {
 }
 function loadTeam(paths, name, config = loadConfig(paths.home)) {
   checkName(name, "team");
-  const source = existsSync9(join8(root(paths, "local"), name, "team.jsonc")) ? "local" : "shared";
-  const dir = join8(root(paths, source), name);
-  const file = join8(dir, "team.jsonc");
+  const source = existsSync9(join7(root(paths, "local"), name, "team.jsonc")) ? "local" : "shared";
+  const dir = join7(root(paths, source), name);
+  const file = join7(dir, "team.jsonc");
   if (!existsSync9(file)) throw new Error(`Unknown team "${name}". Run bots team ls.`);
   const raw = fields(readJsoncFile(file), file, ["$schema", "description", "leader", "roles"]);
   const { leader, description = "" } = raw;
@@ -5709,7 +5667,7 @@ function loadTeam(paths, name, config = loadConfig(paths.home)) {
     }
     const skills = names(spec.skills, where + ".skills");
     for (const skill of skills) {
-      const path2 = join8(dir, "skills", skill, "SKILL.md");
+      const path2 = join7(dir, "skills", skill, "SKILL.md");
       if (!statSync6(path2, { throwIfNoEntry: false })?.isFile()) throw new Error(`${where}: missing ${path2}`);
     }
     roles[role] = { bot, mode, spawn, skills };
@@ -5733,7 +5691,7 @@ function resolveMember(paths, config, teamName, requestedRole) {
   const role = requestedRole ?? team.leader;
   const member = team.roles[role];
   if (!member) throw new Error(`Unknown role ${name}.${role}`);
-  const runId = inherited ? process.env.BOTS_TEAM_RUN_ID : randomUUID3();
+  const runId = inherited ? process.env.BOTS_TEAM_RUN_ID : randomUUID2();
   if (!runId || !/^[a-f0-9-]{36}$/.test(runId)) throw new Error("Invalid team run ID");
   if (inherited) {
     const parent = process.env.BOTS_CURRENT_ROLE ?? "";
@@ -5744,14 +5702,14 @@ function resolveMember(paths, config, teamName, requestedRole) {
   }
   const promptFiles = [];
   for (const layer of ["team", "role"]) {
-    const dir = layer === "team" ? team.dir : join8(team.dir, "roles", role);
+    const dir = layer === "team" ? team.dir : join7(team.dir, "roles", role);
     const label = layer === "team" ? `Team ${name}` : `Role ${role}`;
-    const shared = join8(dir, "AGENTS.md");
-    const local = join8(dir, LOCAL_INSTRUCTIONS);
+    const shared = join7(dir, "AGENTS.md");
+    const local = join7(dir, LOCAL_INSTRUCTIONS);
     if (existsSync9(shared)) promptFiles.push({ layer, label, path: shared });
     if (existsSync9(local)) promptFiles.push({ layer: `${layer}-local`, label: `${label} local`, path: local });
   }
-  const skillPaths = member.skills.map((skill) => join8(team.dir, "skills", skill));
+  const skillPaths = member.skills.map((skill) => join7(team.dir, "skills", skill));
   return { ...member, team: name, dir: team.dir, role, runId, promptFiles, skillPaths };
 }
 function initTeam(paths, name, bot, local) {
@@ -5760,18 +5718,18 @@ function initTeam(paths, name, bot, local) {
   const ref = parseBotRef(bot, { homeOpts: paths.home, callerCwd: paths.home });
   getBot(ref.botName, ref.targetHome);
   const base = root(paths, local ? "local" : "shared");
-  const dir = join8(base, name);
+  const dir = join7(base, name);
   mkdirSync3(base, { recursive: true });
   mkdirSync3(dir);
   const config = { $schema: "../../runtime/schemas/team.schema.json", leader: "leader", roles: { leader: { bot, spawn: [], skills: [] } } };
-  writeFileSync4(join8(dir, "team.jsonc"), JSON.stringify(config, null, 2) + "\n");
-  writeFileSync4(join8(dir, "AGENTS.md"), `# ${name}
+  writeFileSync3(join7(dir, "team.jsonc"), JSON.stringify(config, null, 2) + "\n");
+  writeFileSync3(join7(dir, "AGENTS.md"), `# ${name}
 
 Follow the target project's instructions and the assigned role.
 `);
-  mkdirSync3(join8(dir, "roles/leader"), { recursive: true });
-  writeFileSync4(join8(dir, "roles/leader/AGENTS.md"), "# Leader\n\nCoordinate this team's work and verify the result.\n");
-  mkdirSync3(join8(dir, "skills"));
+  mkdirSync3(join7(dir, "roles/leader"), { recursive: true });
+  writeFileSync3(join7(dir, "roles/leader/AGENTS.md"), "# Leader\n\nCoordinate this team's work and verify the result.\n");
+  mkdirSync3(join7(dir, "skills"));
   return dir;
 }
 
@@ -6007,10 +5965,9 @@ function setupHome({
 } = {}) {
   const paths = resolveBotsPaths({ homeDir: homeDir ?? process.cwd() });
   const targetHome = paths.home;
-  if (migrate && extendsConfig) throw new Error("Choose either --migrate or --extends.");
   mkdirSync4(paths.botsDir, { recursive: true });
   mkdirSync4(paths.runtimeDir, { recursive: true });
-  const requiredIgnoreLines = ["routing.jsonc", "bin/", "runtime/", "bots.local/", "teams.local/", "*.local.*"];
+  const requiredIgnoreLines = ["bin/", "runtime/", "bots.local/", "teams.local/", "*.local.*"];
   if (ignoreRepos) {
     requiredIgnoreLines.push("repos/");
   }
@@ -6020,27 +5977,20 @@ function setupHome({
   const toAppend = requiredIgnoreLines.filter((line) => !existingLines.has(line));
   if (toAppend.length > 0) {
     const sep2 = existingIgnore.length === 0 || existingIgnore.endsWith("\n") ? "" : "\n";
-    writeFileSync5(paths.gitignoreFile, `${existingIgnore}${sep2}${toAppend.join("\n")}
+    writeFileSync4(paths.gitignoreFile, `${existingIgnore}${sep2}${toAppend.join("\n")}
 `, "utf8");
     updatedGitignore = true;
   }
-  const legacySchema = join9(ASSETS_DIR, "schemas", "routing.schema.json");
-  const hasLegacyRouting = existsSync10(paths.routingFile) || existsSync10(join9(paths.metaDir, "routing.example.jsonc"));
-  cpSync(join9(ASSETS_DIR, "schemas"), join9(paths.runtimeDir, "schemas"), {
-    recursive: true,
-    filter: (source) => source !== legacySchema || hasLegacyRouting
-  });
+  cpSync(join8(ASSETS_DIR, "schemas"), join8(paths.runtimeDir, "schemas"), { recursive: true });
   const createdLocalConfig = !existsSync10(paths.localConfigFile);
-  const backupFile = migrate ? migrateConfig(paths) : null;
   const createdExample = !existsSync10(paths.configExampleFile);
-  if (createdExample) copyFileSync3(paths.packageConfigExample, paths.configExampleFile);
-  if (!existsSync10(paths.localConfigFile)) {
-    const parent = extendsConfig ?? (existsSync10(paths.routingFile) ? void 0 : "./config.example.jsonc");
-    const config = { $schema: "./runtime/schemas/config.schema.json", extends: parent };
-    writeFileSync5(paths.localConfigFile, JSON.stringify(config, null, 2) + "\n", { flag: "wx", mode: 384 });
+  if (createdExample) copyFileSync2(paths.packageConfigExample, paths.configExampleFile);
+  if (createdLocalConfig) {
+    const config = { $schema: "./runtime/schemas/config.schema.json", extends: extendsConfig ?? "./config.example.jsonc" };
+    writeFileSync4(paths.localConfigFile, JSON.stringify(config, null, 2) + "\n", { flag: "wx", mode: 384 });
   }
   function scaffold(name) {
-    if (existsSync10(join9(paths.botsDir, name))) return false;
+    if (existsSync10(join8(paths.botsDir, name))) return false;
     initBot(name, {
       homeOpts: targetHome,
       callerCwd: isPersonalWorkspace(targetHome) ? paths.metaDir : targetHome,
@@ -6056,7 +6006,6 @@ function setupHome({
     botsDir: paths.botsDir,
     gitignoreFile: paths.gitignoreFile,
     configExampleFile: paths.configExampleFile,
-    backupFile,
     migratedInstructions: migrate ? migrateBotInstructions(paths) : [],
     localConfigFile: paths.localConfigFile,
     createdLocalConfig,
@@ -6123,7 +6072,7 @@ async function buildLaunchPlan(rawBotRef, options = {}) {
     homeOpts: callerPaths.home,
     fallbackHomeOpts: ref.isExternalPeer ? botPaths.home : null
   });
-  const sessionsDir = team ? join9(callerPaths.sessionsDir, "teams", team.team, team.runId, team.role) : ref.isExternalPeer ? join9(callerPaths.sessionsDir, `${(ref.peerLabel ?? "peer").replace(/[^a-zA-Z0-9_-]+/g, "_")}--${bot.name}`) : bot.sessionsDir;
+  const sessionsDir = team ? join8(callerPaths.sessionsDir, "teams", team.team, team.runId, team.role) : ref.isExternalPeer ? join8(callerPaths.sessionsDir, `${(ref.peerLabel ?? "peer").replace(/[^a-zA-Z0-9_-]+/g, "_")}--${bot.name}`) : bot.sessionsDir;
   const hasTaskEnvelope = Boolean(options.bg && (options.brief || options.task));
   const cliCommand = await buildCliCommand(bot, route, {
     hasTaskEnvelope,
@@ -6203,7 +6152,7 @@ async function buildLaunchPlan(rawBotRef, options = {}) {
       if (options.scope) labels.push(`scope=${options.scope}`);
       if (team) labels.push(`team=${team.team}`, `run=${team.runId}`);
       const notifyOnFailure = !files.length && owner === process.env.HC_TERMINAL_ID ? owner : void 0;
-      watcher = { name: `watch-${randomUUID4().slice(0, 12)}`, blockedTimeout, files, labels, notifyOnFailure, owner, scope: options.scope };
+      watcher = { name: `watch-${randomUUID3().slice(0, 12)}`, blockedTimeout, files, labels, notifyOnFailure, owner, scope: options.scope };
       hcArgs.push("--json", "--label", "delivery=pending");
     }
     hcArgs.push("--");
@@ -6269,7 +6218,7 @@ function materializeComposedPrompt(composed) {
 
 ${body}`;
   });
-  writeFileSync5(composed.outputPath, `${sections.join("\n\n---\n\n")}
+  writeFileSync4(composed.outputPath, `${sections.join("\n\n---\n\n")}
 `, "utf8");
 }
 function runChecked(cmd, args, opts = {}) {
@@ -6290,13 +6239,13 @@ function materializeRuntimeCli(binDir, options = {}) {
   mkdirSync4(binDir, { recursive: true });
   const written = [];
   for (const file of files) {
-    const dest = join9(binDir, file.name);
-    const temp = `${dest}.${randomUUID4()}.tmp`;
+    const dest = join8(binDir, file.name);
+    const temp = `${dest}.${randomUUID3()}.tmp`;
     try {
-      writeFileSync5(temp, file.content, { mode: 493, flag: "wx" });
-      renameSync2(temp, dest);
+      writeFileSync4(temp, file.content, { mode: 493, flag: "wx" });
+      renameSync(temp, dest);
     } finally {
-      rmSync2(temp, { force: true });
+      rmSync(temp, { force: true });
     }
     written.push(dest);
   }
@@ -6358,7 +6307,7 @@ function executeLaunchPlan(plan, jsonReceipt = false) {
       ...[...labels, `target=${target}`].flatMap((label) => ["--label", label]),
       "--",
       process.execPath,
-      join9(ASSETS_DIR, "dispatch-watcher.mjs"),
+      join8(ASSETS_DIR, "dispatch-watcher.mjs"),
       target,
       plan.taskEnvelope,
       notifyOnFailure ?? "-",
@@ -6401,18 +6350,18 @@ function initBot(name, options = {}) {
     assertCanWriteTracked(callerCwd, paths.home, `creating shared bot "${name}"`);
   }
   const baseDir = options.local ? paths.localBotsDir : paths.botsDir;
-  const botDir = join9(baseDir, name);
+  const botDir = join8(baseDir, name);
   if (existsSync10(botDir)) {
     throw new Error(`Bot directory already exists: ${botDir}`);
   }
   if (options.template) {
-    const templateDir = join9(paths.templatesDir, options.template);
+    const templateDir = join8(paths.templatesDir, options.template);
     if (!existsSync10(templateDir)) {
       throw new Error(
         `Unknown bot template "${options.template}" (looked in ${paths.templatesDir}). Available templates: console, coordinator`
       );
     }
-    mkdirSync4(join9(botDir, "skills"), { recursive: true });
+    mkdirSync4(join8(botDir, "skills"), { recursive: true });
     cpSync(templateDir, botDir, { recursive: true });
     return { name, dir: botDir, local: Boolean(options.local), template: options.template };
   }
@@ -6420,7 +6369,7 @@ function initBot(name, options = {}) {
   const mode = options.mode ?? "rw";
   const spawn = options.spawn ?? "forbidden";
   const description = options.description ?? `${name} bot`;
-  mkdirSync4(join9(botDir, "skills"), { recursive: true });
+  mkdirSync4(join8(botDir, "skills"), { recursive: true });
   const configContent = `{
   "$schema": "../../runtime/schemas/bot.schema.json",
   "description": ${JSON.stringify(description)},
@@ -6441,8 +6390,8 @@ ${description}.
 - Operate within the assigned working directory and mode (\`${mode}\`).
 - When durable repository or role lessons emerge, record them with \`bots\` (run \`bots --skill\` for syntax).
 `;
-  writeFileSync5(join9(botDir, "bot.jsonc"), configContent, "utf8");
-  writeFileSync5(join9(botDir, "AGENTS.md"), agentsContent, "utf8");
+  writeFileSync4(join8(botDir, "bot.jsonc"), configContent, "utf8");
+  writeFileSync4(join8(botDir, "AGENTS.md"), agentsContent, "utf8");
   return { name, dir: botDir, local: Boolean(options.local), template: null };
 }
 function commandExists(cmd) {
@@ -6476,7 +6425,7 @@ async function runDoctor(homeOpts) {
   });
   checks.push({
     name: "bots-cli-skill",
-    ok: existsSync10(join9(paths.botsCliSkillDir, "SKILL.md")),
+    ok: existsSync10(join8(paths.botsCliSkillDir, "SKILL.md")),
     detail: paths.botsCliSkillDir
   });
   let configured = /* @__PURE__ */ new Set();
@@ -6488,19 +6437,11 @@ async function runDoctor(homeOpts) {
       const canonical = canonicalDirectory(root2);
       checks.push({ name: "trustedRoot", ok: !!canonical, detail: canonical ?? `Not an accessible directory: ${root2}` });
     }
-    const legacy = config.legacy === "active" || config.legacyDefaults;
     checks.push({
       name: "config",
       ok: config.layers.length > 0,
       detail: config.layers.length ? routing.chain.join(" -> ") : `missing ${config.file} (run "bots setup")`
     });
-    if (legacy || config.legacy === "ignored") {
-      checks.push({
-        name: "migration",
-        ok: true,
-        detail: legacy ? "Legacy configuration in use. Run bots setup --migrate." : "Both configurations exist. Automatic routing.jsonc loading is ignored in favor of config.local.jsonc."
-      });
-    }
     checks.push({
       name: "routing",
       ok: configured.size > 0,
@@ -6534,7 +6475,7 @@ async function runDoctor(homeOpts) {
   }
   const bots = listBots(homeOpts);
   for (const bot of bots) {
-    const legacy = join9(bot.dir, "memory.local.md");
+    const legacy = join8(bot.dir, "memory.local.md");
     if (existsSync10(legacy)) {
       checks.push({ name: `instructions:${bot.name}`, ok: true, detail: bot.memoryFile === legacy ? "Using memory.local.md. Run bots setup --migrate to rename it." : "AGENTS.local.md takes precedence. Check memory.local.md for any remaining notes." });
     }
@@ -6555,7 +6496,7 @@ async function runDoctor(homeOpts) {
   }
   const peers = loadPeers(homeOpts);
   for (const [alias, target] of Object.entries(peers)) {
-    const hasMeta = existsSync10(join9(target, ".herdr-bots"));
+    const hasMeta = existsSync10(join8(target, ".herdr-bots"));
     checks.push({
       name: `peer:${alias}`,
       ok: hasMeta,
@@ -6954,7 +6895,7 @@ Run bots setup --with-${name} or bots init ${name} --template ${name}.`
 // src/commands/setup.ts
 var import_picocolors5 = __toESM(require_picocolors(), 1);
 function registerSetupCommand(program2) {
-  program2.command("setup").description("Initialize self-contained .herdr-bots/ in a workspace (zero global state)").option("--home <dir>", "Target workspace directory (defaults to current cwd)").option("-g, --global", "Use the personal workspace ~/.herdr-bots/").option("--extends <configPath>", "Inherit a config file when creating config.local.jsonc").option("--migrate", "Migrate legacy configuration and bot memory.local.md files with backups", false).option("--ignore-repos", "Add repos/ to .herdr-bots/.gitignore (recommended for public repos)", false).option("--with-console", "Scaffold the user-facing console bot (mode=rw, spawn=allowed)", false).option("--with-coordinator", "Scaffold the project coordinator bot (mode=rw, spawn=allowed)", false).option("--json", "Output JSON", false).action((opts) => {
+  program2.command("setup").description("Initialize self-contained .herdr-bots/ in a workspace (zero global state)").option("--home <dir>", "Target workspace directory (defaults to current cwd)").option("-g, --global", "Use the personal workspace ~/.herdr-bots/").option("--extends <configPath>", "Inherit a config file when creating config.local.jsonc").option("--migrate", "Back up and rename bot memory.local.md files to AGENTS.local.md", false).option("--ignore-repos", "Add repos/ to .herdr-bots/.gitignore (recommended for public repos)", false).option("--with-console", "Scaffold the user-facing console bot (mode=rw, spawn=allowed)", false).option("--with-coordinator", "Scaffold the project coordinator bot (mode=rw, spawn=allowed)", false).option("--json", "Output JSON", false).action((opts) => {
     const homeOpts = workspaceHomeOpts(opts);
     const result = setupHome({
       homeDir: homeOpts.homeDir ?? process.cwd(),
@@ -6972,11 +6913,10 @@ function registerSetupCommand(program2) {
     if (result.updatedGitignore) {
       console.log(`Updated ignore rules: ${result.gitignoreFile}`);
     }
-    if (result.backupFile) console.log(`Backed up local settings: ${result.backupFile}`);
     for (const { from, to, backup } of result.migratedInstructions) {
       console.log(`Migrated ${from} -> ${to} (backup: ${backup})`);
     }
-    const action = result.createdLocalConfig ? "Created" : result.backupFile ? "Migrated" : "Kept";
+    const action = result.createdLocalConfig ? "Created" : "Kept";
     console.log(`${action} local configuration: ${result.localConfigFile}`);
     if (result.createdConsole) {
       console.log(`Created console bot: ${result.botsDir}/console`);
@@ -7008,145 +6948,101 @@ var references = new URL(
 );
 var adapterGuide = new URL("how-to-adapt-new-cli.md", references);
 var teamGuide = new URL("choosing-a-team.md", references);
+var setupGuide = new URL("install-and-setup.md", references);
+var botGuide = new URL("authoring-bots.md", references);
+var teamsGuide = new URL("teams.md", references);
 var BOTS_SKILL_MANUAL = `# bots manual (herdr-bots)
 
-\`bots\` manages self-contained \`.herdr-bots/\` workspaces, three-layer context composition (\`cwd + bot + repo\`), cross-repo peer bot calls, and local memory for \`herdr-core\` (\`hc\`).
+Use \`bots <command> --help\` for exact flags. In a launched session, run \`bots\` directly. In a project shell, substitute \`node .agents/skills/herdr-bots/scripts/bots.mjs\`. Review workspace adapter code before diagnostics or previews. Node executes it with your permissions.
 
-## Running the CLI
+## Choose the next command
 
-From the project root, add the complete Skill (for example \`.agents/skills/herdr-bots/\`) and run the packaged CLI directly with Node: \`node .agents/skills/herdr-bots/scripts/bots.mjs <command>\`. Project-level installation is zero-install: there is no project installer, no project bin, no project \`npm install -D\` step and no \`npx\` download path; the Skill is self-contained with zero dependencies. On Windows run the same direct \`node <skill-dir>\\scripts\\bots.mjs\` form from cmd or PowerShell and quote paths containing spaces. \`.herdr-bots/\` is still the workspace directory; \`bots setup\` only initializes it and never writes host manifests, lockfiles, node_modules, project bins or global directories. Existing old \`.herdr-bots/bin/bots\` entries are left untouched for manual migration. In the herdr-bots development repository, \`npm run bots -- <command>\` uses \`scripts.bots\` and local \`npx --offline --no --ignore-scripts bots <command>\` uses \`bin.bots\`; both resolve to \`skills/herdr-bots/scripts/bots.mjs\`. Ordinary projects still copy the complete Skill and run its Node entry (\`node <Skill>/scripts/bots.mjs\`).
+| Task | Inspect first | Act |
+| --- | --- | --- |
+| Ongoing conversation | \`bots console --resolve --json\` | \`bots console\` |
+| One project | \`bots coord --resolve --json\` | \`bots coord\` |
+| Local or peer bot | \`bots resolve <bot-ref> --cwd . --json\` | \`bots run <bot-ref> --cwd .\` |
+| Team | \`bots team resolve <team> --all --cwd . --json\`, then preview the leader without \`--all\` | \`bots team run <team> --cwd .\` |
+| Allowed child in this run | \`bots resolve --role <role> --cwd . --json\` | \`bots run --role <role> --cwd .\` |
 
-Inside agents, use \`bots\` directly. \`console\`, \`coord\` and \`run\` prepend the caller\u2019s \`.herdr-bots/runtime/bin/bots\` to the child\u2019s \`PATH\` and set \`HERDR_BOTS_HOME\`. The internal runtime shim uses the same Node and CLI across repositories, worktrees and \`hc run --bg\`; on Windows it creates the POSIX shim \`bots\`, the code-page-independent \`bots.cmd\` and its internal ASCII helper \`herdr-bots-launcher.ps1\`, preserving console state, arguments, cwd and exit codes. Previews leave the shim untouched.
+These examples start interactive sessions. For delegated work, add the handoff flags below to **both** commands. Check the plan before launching. Bare \`bots\` prints help.
 
-A global \`bots\` command is optional and independent of workspace selection. Only install it when you want the command available outside a project; use the local Skill directory as a private zero-dependency npm package: \`npm install -g --install-links <local Skill directory>\`, update by rerunning that command from the updated Skill, and uninstall with \`npm uninstall -g herdr-bots\`. The package is private with no install hooks. \`--install-links\` copies the package into the npm prefix so the installed entry keeps working after the source Skill is moved or deleted and uninstalls cleanly; a plain local directory install may symlink the source, break after moving it and leave a dangling bin link on uninstall. Offline \`npm pack\` plus installing the local \`.tgz\` is an equivalent copy. npm global scope only controls command availability; workspace selection stays independent through \`--home\`, \`-g/--global\` (personal workspace \`~/.herdr-bots/\`), \`$HERDR_BOTS_HOME\` or ancestor discovery. Before a global npm install, inspect \`npm prefix -g\` for existing launchers (Unix \`bin/bots*\`; Windows \`bots\`/\`bots.cmd\`/\`bots.ps1\` in the prefix root) and package directories (Unix \`lib/node_modules/herdr-bots\`; Windows \`node_modules/herdr-bots\`): a fresh install reports EEXIST and preserves a hand-written launcher (and a foreign package directory alongside it), while a foreign package directory alone or an edited launcher on update may be replaced/overwritten (verified on npm 11), so back up or move conflicts first and never use \`--force\`. Legacy development artifacts or old project entries are not removed automatically; inspect, back up and remove them manually before switching.
+## Delegate and verify
 
-## Global Entry, Personal Workspace and Project Workspace
+Confirm authorization, a direct owner and one writer per worktree. Console clarifies intent and verifies reports. Coordinator reads the target repository rules, executes directly or organizes permitted subtasks. Keep rework with the original assignee and scope.
 
-Three separate choices are involved:
-- The **global executable entry** is an optional local npm package installed with \`npm install -g --install-links <Skill dir>\` (removed with \`npm uninstall -g herdr-bots\`). It only makes the CLI reachable; npm global installation scope does not select a workspace.
-- The **personal workspace** is \`~/.herdr-bots/\`, selected explicitly with \`-g\` or \`--global\` on home-capable commands: \`setup\`, \`ls\`, \`peers\`, \`adapters\`, \`doctor\`, \`init\`, \`repo\`, \`memory\`, \`doc\`, \`resolve\`, \`run\`, \`console\`, \`coord\` and \`team\` subcommands. It holds independent config, bots, teams, memory, sessions and repo docs. This \`-g/--global\` CLI flag is separate from npm's \`-g\` install scope.
-- A **project workspace** is \`<project>/.herdr-bots/\`, created with \`bots setup\` (or \`node <skill>/scripts/bots.mjs setup\`); no project bin or installer is required.
-
-## Workspace Layout (\`.herdr-bots/\`)
-
-Every repository initialized with \`bots setup\` is completely self-contained (zero global config, zero edits to host root \`.gitignore\`):
-
-\`\`\`text
-<repo>/.herdr-bots/
-\u251C\u2500\u2500 .gitignore              # Self-contained ignore rules: routing.jsonc, bin/, runtime/, bots.local/, teams.local/, *.local.* (+ repos/ if --ignore-repos)
-\u251C\u2500\u2500 adapters/<cli>.mjs      # Shared adapter or ignored <cli>.local.mjs override
-\u251C\u2500\u2500 bots/<name>/            # Tracked shared bots (bot.jsonc, AGENTS.md, skills/, optional AGENTS.local.md)
-\u251C\u2500\u2500 teams/<name>/           # team.jsonc, AGENTS.md, roles/, skills/ and contracts
-\u251C\u2500\u2500 teams.local/<name>/     # Private teams override entire shared teams
-\u251C\u2500\u2500 bots.local/<name>/      # Machine-local private bots (ignored; overrides bots/<name>/)
-\u251C\u2500\u2500 repos/<repo-path>/      # Cross-session memory & local skills for external target repos (AGENTS.md, skills/)
-\u251C\u2500\u2500 peers.jsonc             # Optional tracked peer aliases { "peers": { "coord": "../coordinator-home" } }
-\u251C\u2500\u2500 peers.local.jsonc       # Optional machine-local peer aliases (ignored; overrides peers.jsonc)
-\u251C\u2500\u2500 config.example.jsonc    # Shared configuration template
-\u251C\u2500\u2500 config.local.jsonc      # Ignored routing, defaults and per-bot overrides
-\u2514\u2500\u2500 runtime/                # CLI shim, sessions & composed prompt cache (ignored)
-\`\`\`
-
-The personal workspace uses the same layout at \`~/.herdr-bots/\`. Project workspaces need no installed CLI entry; agents inside a session receive the internal runtime shim at \`.herdr-bots/runtime/bin/\` on \`PATH\`. An optional npm global install lives in the user's npm prefix and is independent of every workspace. Old project \`bin/\` entries and legacy global artifacts from earlier development builds are left in place for manual migration.
-
-## Optional repository scripts during setup
-
-The setup agent inspects the workspace root package.json scripts and packageManager or lockfile without executing scripts. Skip projects without a usable script mechanism. Reuse an equivalent entry and give its actual command. For a forwarding script named bots, use npm run bots -- console or pnpm run bots console, yarn run bots console or bun run bots console as appropriate. Append --resolve for a preview. A script already targeting console takes no extra console argument.
-
-Otherwise show the target file, unused name, exact command (for example "bots": "node .agents/skills/herdr-bots/scripts/bots.mjs") and launch syntax. Ask the user and wait for explicit consent before editing. Preserve conflicting names, hooks and unrelated content. No reply means no edit. The setup CLI stays non-interactive and leaves host manifests and scripts alone.
-
-## Console and Coordinator
-
-Bare bots prints help. Run bots setup --with-console or bots setup --with-coordinator independently or combine the flags. \`-g/--global\` initializes or starts them in the personal workspace. Existing bot directories, personal instructions and session history are preserved. Start a fresh session to load changed instructions. Both shortcuts default to the current directory. Preview with --resolve --json. Pi keeps runtime/sessions/console and runtime/sessions/coordinator separate. Set bots.console.route and bots.coordinator.route in config.local.jsonc for machine preferences.
-
-Console clarifies intent, authority and acceptance criteria. With permission, dispatch directly to one executor, Coordinator or a team leader and yield after queueing. Verify the direct report and return gaps to the same owner. Coordinator reads the target repository rules, selects L0\u2013L3 by risk, executes directly or organizes authorized work. Reply to the verified existing owner with hc send. Never relay the same assignment recursively.
-
-## Teams
-
-[Choosing a team](${teamGuide.href}) covers when to split work, a two-role example, contract checks and partial handoffs. Already in a team? Skip setup and use [First assignment](${teamGuide.href}#first-assignment) with an allowed role in the current run.
-
-A team binds bots to roles. Use bots team resolve <team> --all --json for a read-only summary of roles, routes, modes, spawn lists and trust at one cwd. Preview individual assignments with their exact cwd and flags. Start at the leader. In a team session check BOTS_CURRENT_TEAM, BOTS_CURRENT_ROLE, BOTS_TEAM_RUN_ID, BOTS_TEAM_DIR and BOTS_TEAM_SPAWN. Only dispatch allowed roles. Preview with the same flags before launching. The caller's teams.<team>.roles.<role> may override bot, route, context and skills. Role skills in team.jsonc select explicit team skill directories. Team and role AGENTS.md and optional AGENTS.local.md are appended after normal context.
-Bot-local instructions prefer AGENTS.local.md. Existing memory.local.md stays active until explicit setup --migrate backs it up and renames it. If both exist, only AGENTS.local.md is loaded.
-
-## Asynchronous handoff
-
-Every Bot receives bundled session rules before optional instructions. Inspect the [session] prompt in a preview. Context and skill filters leave these rules in place.
-Use --bg --async with --brief or --task for delegated work. Preview with the same flags. A successful launch prints target and watcher IDs and delivery=pending. Add --json on both calls for a preview followed by a detailed queue receipt with scope, owner, team, actual runId, role, bot, mode, cwd, trust, selected route and queuedAt (UTC). Top-level preview IDs are provisional. Record the launch receipt and yield the user terminal. Finish and verify files before reporting. Keep receipts separate from those files. The watcher waits for readiness and sends once. Startup delivery=blocked keeps the watcher alive for --blocked-timeout seconds (default 300). Resolve the prompt in the original terminal and let the watcher send on idle. Check sent, failed or unknown and the watcher output on notification. Verify original state before resending.
-Inside hc, delivery-only watchers stay silent on success and send [DISPATCH] on failure. Accept the direct assignee\u2019s verified result or escalated blocker. Team leaders own internal handoffs. Only when a direct assignee lacks a reply channel, repeat --watch <file> for agreed new handoff files in existing directories. After delivery the file watcher exits on the first nonempty file, blocked/error state or target exit. Without files it ends after delivery. Verify evidence and clean up both owned terminals. Normal --bg retains synchronous task delivery.
-
-## Local configuration
-
-Edit the caller's \`.herdr-bots/config.local.jsonc\`. Use \`extends\` for one or more parent files, \`routes\` for task types, \`defaults\` for context and skills, and \`bots.<name>\` for overrides. The following example enables one project skill for the reviewer.
-\`\`\`jsonc
-{
-  "extends": "./config.example.jsonc",
-  "defaults": { "skills": { "cwd": false } },
-  "bots": { "reviewer": { "route": { "cli": "pi" }, "skills": { "cwd": ["code-review"] } } }
-}
-\`\`\`
-- Project trust: set trustedRoots in the caller config to directories you trust, relative to the declaring file or absolute. Later lists replace earlier ones. defaults.trust, exact bot trust, then team role trust select inherit (roots, then CLI default), always (all cwd) or never (skip gated resources). Pi uses --approve or --no-approve for this process only. Inspect cliCommand.trust and bots doctor. Native-only adapters warn on grants and reject never. Tool approval, ro mode and sandbox stay separate.
-- Later files replace entire route entries and individual context/skills scopes. Inspect \`config.chain\`, \`config.sources\` and \`route.routingFile\` with \`bots resolve <bot-ref> --json\`.
-- For legacy routing.jsonc and top-level filters, run \`bots doctor\` and \`bots setup --migrate\`. Existing local settings are backed up under runtime/. The old routing file remains available to other workspaces.
-- Scopes: \`cwd\` (working directory), \`bot\` (role), \`repo\` (saved repo memory). Each \`context\` value is boolean. Each \`skills\` value is true, false, or an array of skill directory names ([] disables the source).
-- Exact \`bots["<bot-ref>"]\` settings override workspace defaults by scope. Omitted scopes preserve discovery defaults. Check the selected paths with \`bots resolve <bot-ref> --cwd <dir>\`. Native discovery varies by CLI.
-- \`bots setup\` refreshes offline JSON schemas in \`runtime/schemas/\` and preserves existing settings.
-
-## Home Resolution Order (Zero Implicit Global State)
-
-1. Explicit \`--home <dir>\` or \`-g/--global\` (mutually exclusive; \`-g/--global\` selects \`~/.herdr-bots/\`). Paths ending with \`.herdr-bots\`, e.g. \`~/.config/.herdr-bots\`, resolve to their parent workspace.
-2. Process-scoped \`$HERDR_BOTS_HOME\` (automatically propagated into every bot launched by \`bots run\`, including \`--bg\` over \`hc\`)
-3. Nearest ancestor of current \`cwd\` containing \`.herdr-bots/\`; the personal workspace at \`~/.herdr-bots/\` is skipped for ordinary projects and selected implicitly only from inside \`~/.herdr-bots/\`
-
-## Cross-Repo Bot Addressing (\`<bot-ref>\`)
-
-- \`reviewer\` \u2014 bot in current workspace
-- \`coord:reviewer\` \u2014 bot in peer alias \`coord\` from \`.herdr-bots/peers.jsonc\` or \`peers.local.jsonc\`
-- \`../coordinator-home:reviewer\` or \`~/.config/.herdr-bots:reviewer\` \u2014 bot in an explicit workspace path
-
-## Write Permission Boundary (by caller \`cwd\`)
-
-- **Tracked \`bots/<name>/\` writes** (\`bots doc write\`, \`bots init\` without \`--local\`): permitted **only** when invoked from inside the repository that owns that bot. For the personal workspace, this means inside \`~/.herdr-bots/\`, not anywhere under the home directory.
-- **Local memory writes** (\`bots memory write\` -> \`AGENTS.local.md\`, \`bots repo write\` -> \`.herdr-bots/repos/\`): permitted from any workspace.
-
-## CLI adapters
-
-Use \`bots adapters --json\` to inspect names, binaries, sources and capabilities. The caller's workspace adapters override built-ins. Review these modules before discovery or dry runs because Node executes their code. See [How to adapt a new CLI](${adapterGuide.href}) for the contract and examples.
-
-## Commands
+[Choosing a team](${teamGuide.href}) covers when to split, how to check contracts and how to recover a partial delivery. In an active team, skip setup and follow [First assignment](${teamGuide.href}#first-assignment). Check \`bots team show "$BOTS_CURRENT_TEAM"\`, \`BOTS_CURRENT_ROLE\`, \`BOTS_TEAM_SPAWN\` and \`BOTS_TEAM_RUN_ID\`. Use only allowed roles. Find contracts in \`BOTS_TEAM_DIR\`.
 
 \`\`\`sh
-bots setup [--home <dir> | -g|--global] [--extends <configPath> | --migrate] [--ignore-repos] [--with-console] [--with-coordinator]
-bots team ls [--home <dir> | -g|--global] [--json]
-bots team show <team> [--home <dir> | -g|--global] [--json]
-bots team init <team> [--home <dir> | -g|--global] [--bot <bot-ref>] [--local]
-bots team resolve <team> [--home <dir> | -g|--global] [--role <role> | --all] [--cwd <dir>] [--json]
-bots team run <team> [--home <dir> | -g|--global] [--cwd <dir>] [--bg [--async [--json]] ...]
-bots resolve --role <role> [--home <dir> | -g|--global] [--cwd <dir>] [--bg ...] [--json]
-bots run --role <role> [--home <dir> | -g|--global] [--cwd <dir>] [--bg [--async [--json]] ...]
-bots console [--home <dir> | -g|--global] [--cwd <dir>] [--bot <bot-ref>] [--resolve] [--json] [--bg ...]
-bots coord [--home <dir> | -g|--global] [--cwd <dir>] [--bot <bot-ref>] [--resolve] [--json] [--bg ...]
-bots ls [--home <dir> | -g|--global] [--json]
-bots peers [--home <dir> | -g|--global] [--json]
-bots adapters [--home <dir> | -g|--global] [--json]
-bots doctor [--home <dir> | -g|--global] [--json]
-
-bots resolve <bot-ref> [--home <dir> | -g|--global] [--cwd <dir>] [--repo <path> | --no-repo] [--bg] [--scope <slug>] [--brief <file>] [--fallback [N]] [--json]
-bots run <bot-ref> [--home <dir> | -g|--global] [--cwd <dir>] [--repo <path> | --no-repo] [--mode ro|rw] [--cli <c>] [--model <m>] [--fallback [N]]
-bots run <bot-ref> --bg [--async [--json] [--blocked-timeout <seconds>] [--watch <file>...]] --cwd <worktree> --scope <slug> --brief <abs-brief-path> [--name <t>] [--task "<summary>"]
-
-bots repo ls [--home <dir> | -g|--global] [--json]
-bots repo path [--home <dir> | -g|--global] [--cwd <dir> | --repo <path>] [--json]
-bots repo read [--home <dir> | -g|--global] [--cwd <dir> | --repo <path>] [--file AGENTS.md]
-bots repo write [--home <dir> | -g|--global] [--cwd <dir> | --repo <path>] [--file AGENTS.md] [--append] [--content "..."]
-
-bots memory path [<bot-ref>] [--home <dir> | -g|--global] [--file AGENTS.local.md]
-bots memory read [<bot-ref>] [--home <dir> | -g|--global] [--file AGENTS.local.md]
-bots memory write [<bot-ref>] [--home <dir> | -g|--global] [--file AGENTS.local.md] [--append] [--content "..."]
-
-bots init <name> [--home <dir> | -g|--global] [--template console|coordinator] [--local] [--task-type <type>] [--mode ro|rw] [--spawn allowed|forbidden] [--description "<text>"]
-bots doc read <bot-ref> [--home <dir> | -g|--global] [--file AGENTS.md]
-bots doc write <bot-ref> [--home <dir> | -g|--global] [--file AGENTS.md] [--append] [--content "..."]
+bots resolve reviewer --cwd . --bg --async --scope review-v1 --task "Check the diff and report evidence" --json
+bots run reviewer --cwd . --bg --async --scope review-v1 --task "Check the diff and report evidence" --json
 \`\`\`
+
+1. Check \`home\`, \`cwd\`, \`mode\`, \`route\`, \`cliCommand.trust\`, \`cliCommand.context\` and \`watcher.owner\`. Use \`--brief <file>\` for longer instructions. Keep secrets out of arguments.
+2. Save the launch receipt separately. Record \`scope\`, \`owner\`, \`target\`, \`watcher\` and actual team \`runId\`. A top-level preview ID is provisional. \`pending\` means queued. Yield when only waiting remains.
+3. On notification, inspect \`hc get <target>\` and \`hc read <watcher>\`. Successful submission is silent inside hc. \`sent\` confirms delivery. For \`delivery=blocked\`, let the operator handle the prompt in the original terminal. The watcher resumes on idle within \`--blocked-timeout\` (default 300 seconds). Inspect the original IDs before retrying failed or uncertain delivery.
+4. Finish and verify agreed files before reporting. Match the reply address to \`labels.owner\` from \`hc get "$HC_TERMINAL_ID"\`. Use \`hc send "$OWNER" "$MESSAGE"\` for one scoped \`[RESULT]\` with evidence and limits or a \`[BLOCKED]\` escalation. Keep the same owner.
+5. Verify actual outputs and exit codes. Leaders own internal reviews and cleanup. After acceptance, remove owned terminals and watchers with \`hc kill\` and \`hc rm\`.
+
+Plain \`--bg\` waits for initial task delivery. With \`--async\`, use \`--watch <new-file>\` only when the direct assignee cannot reply. The first nonempty handoff file wakes the owner. See [delivery states, receipts and file handoffs](${teamsGuide.href}#asynchronous-handoff).
+
+## Set up and select a workspace
+
+\`\`\`sh
+bots setup --home . --with-console --with-coordinator
+bots doctor --home .
+bots ls --home .
+\`\`\`
+
+Use Node.js 20+, hc and an authenticated coding CLI. Each template flag works independently. Plain setup creates the workspace alone. Setup refreshes offline schemas under \`runtime/schemas/\` and preserves existing configuration, bots and sessions. Use \`--extends <path>\` for a different initial parent or \`--ignore-repos\` to ignore repository memory.
+
+- **Workspace selection.** Choose \`--home <dir>\` or \`-g|--global\` for the personal workspace \`~/.herdr-bots/\`. The two flags are mutually exclusive. Otherwise \`setup\` targets the current directory. Existing workspace selection uses \`$HERDR_BOTS_HOME\` then the nearest ancestor with \`.herdr-bots/\`. Ordinary projects skip the personal workspace.
+- **Execution directory.** \`--cwd\` sets where the agent works. An ordinary bot defaults to its bot directory. Console, Coordinator, teams, child roles and calls with \`-g\` use the caller's cwd. The shortcuts accept \`--bot <ref>\`.
+- **Runtime.** Agents inherit \`HERDR_BOTS_HOME\` and the caller's \`.herdr-bots/runtime/bin/bots\` on \`PATH\`. Windows uses \`bots\` for Git Bash and code-page-independent \`bots.cmd\` with \`herdr-bots-launcher.ps1\` for cmd and PowerShell. Previews leave the shim untouched.
+- **Repository scripts.** During guided setup, read \`package.json\` scripts, hooks and package manager details without executing them. Reuse an equivalent entry such as \`npm run bots -- console\`. Skip projects without scripts support. Show the exact file, unused name and commands and get explicit consent before editing.
+- **Optional global command.** Follow the [npm preflight](${setupGuide.href}#optional-global-command). Inspect \`npm prefix -g\` and back up conflicting launchers or package directories. npm may replace files on update. Never use \`--force\`. Copy with \`npm install -g --install-links <local Skill directory>\` and remove with \`npm uninstall -g herdr-bots\`. npm's install scope leaves workspace selection unchanged.
+
+## Trace a launch
+
+- **Bot source.** Try \`reviewer\`, a peer alias such as \`tools:reviewer\` or a direct path such as \`../tools:reviewer\`. Inspect \`bots peers\` and \`bot.dir\`. Private \`bots.local/\` and \`teams.local/\` override shared definitions. Managed peer sessions stay in the caller's \`runtime/sessions/\`.
+- **Route.** The caller reads \`.herdr-bots/config.local.jsonc\`. New workspaces extend \`./config.example.jsonc\` for Pi's default model on \`architecture\` and \`work\`. Inspect \`config.chain\`, \`route.matchedBy\` and \`route.routingFile\`. Later files replace whole routes. A role route wins over exact bot reference, bot name and task type. [Configure routes](${setupGuide.href}#4-configure-configlocaljsonc).
+- **Overrides.** Preview \`--cli\`, \`--provider\`, \`--model\`, \`--thinking\`, \`--task-type\`, \`--fallback [index]\` (first is 0), \`--mode ro\` or \`--ephemeral\` with the intended launch flags. Supplying both CLI and model bypasses route lookup.
+- **Context.** Session rules always load. Inspect \`cliCommand.context.promptFiles\`, \`skillPaths\` and \`missingSkillPaths\`. The target repository supplies project rules. Bot and saved repository instructions follow. A team adds team and role instructions and selected team skills. Use \`--repo <path>\` to select saved memory or \`--no-repo\` to skip it.
+- **Filters.** Check \`config.sources\`. Set \`defaults.context\` and \`defaults.skills\` by scope (\`cwd\`, \`bot\`, \`repo\`). Override by exact bot reference, then team role. Context takes booleans. Skills take booleans or directory names in a list. Empty lists disable the source. [Filter examples](${botGuide.href}#local-context-and-skill-filters).
+- **Trust.** Review project code before setting \`trustedRoots\`. Policies are \`inherit\`, \`always\` and \`never\`. Pi uses per-process flags. Unsupported grants warn and unsupported denials stop the launch. Tool permissions remain separate. [Check project trust](${setupGuide.href}#project-trust).
+- **Adapters.** \`bots adapters --json\` shows sources, binaries and capabilities. \`bots doctor\` checks configured binaries including fallbacks. [How to adapt a new CLI](${adapterGuide.href}).
+
+## Create bots and teams
+
+\`\`\`sh
+bots init <name> [--local] [--template console|coordinator] [--task-type <type>] [--mode ro|rw] [--spawn allowed|forbidden] [--description <text>]
+bots team ls [--json]
+bots team init <team> [--bot <bot-ref>] [--local]
+bots team show <team> [--json]
+bots team resolve <team> [--role <role> | --all] [--cwd <dir>] [--json]
+\`\`\`
+
+[Author a bot](${botGuide.href}) for reusable instructions and skills. [Configure a team](${teamsGuide.href}) to bind existing bots to roles. Roles can narrow permissions. Each child must be reachable from the leader. Use \`teams.<team>.roles.<role>\` in local config to override the bot, route, trust or base context.
+
+## Read and write durable knowledge
+
+\`\`\`sh
+bots repo ls [--json]
+bots repo path [--cwd <dir> | --repo <path>] [--json]
+bots repo read [--cwd <dir> | --repo <path>] [--file AGENTS.md]
+bots repo write [--cwd <dir> | --repo <path>] [--file AGENTS.md] [--append] [--content <text>]
+bots memory path [<bot-ref>] [--file AGENTS.local.md]
+bots memory read [<bot-ref>] [--file AGENTS.local.md]
+bots memory write [<bot-ref>] [--file AGENTS.local.md] [--append] [--content <text>]
+bots doc read <bot-ref> [--file AGENTS.md]
+bots doc write <bot-ref> [--file AGENTS.md] [--append] [--content <text>]
+\`\`\`
+
+Read first. Writes replace content unless \`--append\` is set. Omit \`--content\` to read stdin. Exclude secrets, personal information and scratch notes.
+
+- \`repo\` stores target knowledge in the caller's \`repos/<repo-path>/\`. Git worktrees share the main checkout's memory. Inside the caller's workspace, use \`--repo .\` on both memory commands and launches to include the current project.
+- \`memory\` stores one bot's local notes. Custom files must match \`*.local.*\`. \`AGENTS.local.md\` wins when both memory files exist. \`setup --migrate\` backs up and renames a lone \`memory.local.md\`.
+- \`doc\` manages bot definitions. Shared writes and shared \`init\` require a cwd inside the owning repository. Personal shared writes require a cwd inside \`~/.herdr-bots/\`. Repository and bot memory can be written from another workspace.
 `;
 
 // src/cli.ts
@@ -7155,7 +7051,7 @@ function readPackageVersion() {
     return "0.1.0";
   }
   try {
-    const pkg = JSON.parse(readFileSync7(join10(PACKAGE_ROOT, "package.json"), "utf8"));
+    const pkg = JSON.parse(readFileSync7(join9(PACKAGE_ROOT, "package.json"), "utf8"));
     return pkg.version ?? "0.0.0";
   } catch {
     return "0.0.0";

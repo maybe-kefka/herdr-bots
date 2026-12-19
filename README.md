@@ -41,19 +41,9 @@ node .agents/skills/herdr-bots/scripts/bots.mjs setup --with-console --with-coor
 
 如果 Skill 放在其他位置，只需调整 `node <实际 Skill 路径>/scripts/bots.mjs`；Windows cmd/PowerShell 与含空格路径同样直接运行 `node <skill-dir>\scripts\bots.mjs`。没有全局 `bots` 命令也能正常使用：在项目根目录用 `node .agents/skills/herdr-bots/scripts/bots.mjs`，在 `console`/`coord`/`run` 启动的 Agent 子会话内直接用 `bots`（内部 runtime shim 已把 `.herdr-bots/runtime/bin/` 放到 `PATH`）。只有想在项目外也有 `bots` 命令时，才选择下文的本地 npm 全局安装。
 
-新建的 `.herdr-bots/config.local.jsonc` 默认继承一份示例配置，其中的模型名是占位符。首次使用 Pi 时，可以把这个本地文件的内容换成下面几行。已有自己的配置时，只需核对对应的路由。
+新建的 `.herdr-bots/config.local.jsonc` 通过 `extends` 继承同目录的 `config.example.jsonc`。`architecture` 和 `work` 两条路由都使用 Pi 已配置的默认模型。要换 CLI 或模型，可在本机配置中[覆盖对应路由](skills/herdr-bots/references/install-and-setup.md#4-configure-configlocaljsonc)。已有配置会保留。
 
-```jsonc
-{
-  "$schema": "./runtime/schemas/config.schema.json",
-  "routes": {
-    "architecture": { "cli": "pi" },
-    "work": { "cli": "pi" }
-  }
-}
-```
-
-保存后，检查环境和启动参数。两条 `--resolve` 命令只显示启动计划。
+直接检查环境和启动参数。两条 `--resolve` 命令只显示启动计划。
 
 ```bash
 node .agents/skills/herdr-bots/scripts/bots.mjs doctor

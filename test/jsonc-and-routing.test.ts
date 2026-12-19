@@ -40,7 +40,7 @@ test("setupHome creates self-contained .herdr-bots/, supports trailing .herdr-bo
     assert.ok(!existsSync(join(homeA, ".gitignore")), "root .gitignore should stay untouched");
 
     const igA = readFileSync(join(homeA, ".herdr-bots", ".gitignore"), "utf8");
-    assert.ok(igA.includes("routing.jsonc"));
+    assert.ok(!igA.includes("routing.jsonc"));
     assert.ok(igA.includes("bin/"));
     assert.ok(igA.includes("runtime/"));
     assert.ok(igA.includes("bots.local/"));
@@ -79,13 +79,13 @@ test("setupHome creates self-contained .herdr-bots/, supports trailing .herdr-bo
   }
 });
 
-test("routing.jsonc supports extends inheritance, overrides, fallback, and cycle detection", () => {
+test("config.local.jsonc supports extends inheritance, overrides, fallback, and cycle detection", () => {
   const baseHome = makeTempRoot("hb-route-base-");
   const childHome = makeTempRoot("hb-route-child-");
   try {
     setupHome({ homeDir: baseHome });
     writeFileSync(
-      join(baseHome, ".herdr-bots", "routing.jsonc"),
+      join(baseHome, ".herdr-bots", "config.local.jsonc"),
       `{
         "routes": {
           "work": {
@@ -100,18 +100,16 @@ test("routing.jsonc supports extends inheritance, overrides, fallback, and cycle
           "research": { "cli": "agy", "model": "research-model", "thinking": "high" }
         },
         "bots": {
-          "reviewer": { "cli": "agy", "model": "review-model", "thinking": "high" }
+          "reviewer": { "route": { "cli": "agy", "model": "review-model", "thinking": "high" } }
         }
       }`
     );
 
     setupHome({ homeDir: childHome });
-    rmSync(join(baseHome, ".herdr-bots", "config.local.jsonc"));
-    rmSync(join(childHome, ".herdr-bots", "config.local.jsonc"));
     writeFileSync(
-      join(childHome, ".herdr-bots", "routing.jsonc"),
+      join(childHome, ".herdr-bots", "config.local.jsonc"),
       `{
-        "extends": ${JSON.stringify(join(baseHome, ".herdr-bots", "routing.jsonc"))},
+        "extends": ${JSON.stringify(join(baseHome, ".herdr-bots", "config.local.jsonc"))},
         "routes": {
           "research": { "cli": "pi", "provider": "provider-c", "model": "child-research", "thinking": "medium" }
         }
@@ -128,8 +126,8 @@ test("routing.jsonc supports extends inheritance, overrides, fallback, and cycle
     assert.equal(resolveRoute({ botName: "reviewer", taskType: "work", homeOpts: childHome }).matchedBy, "bots.reviewer");
 
     writeFileSync(
-      join(baseHome, ".herdr-bots", "routing.jsonc"),
-      `{ "extends": ${JSON.stringify(join(childHome, ".herdr-bots", "routing.jsonc"))} }`
+      join(baseHome, ".herdr-bots", "config.local.jsonc"),
+      `{ "extends": ${JSON.stringify(join(childHome, ".herdr-bots", "config.local.jsonc"))} }`
     );
     assert.throws(() => loadModelRouting(childHome), /Circular "extends"/);
   } finally {

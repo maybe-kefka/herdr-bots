@@ -1,163 +1,144 @@
-# Authoring Bots, Harness Boundaries & Cross-Repo Peers
+# Create a bot and call it across repositories
 
-Reference for designing isolated bot harnesses, `.herdr-bots/` layout, Git tracking boundaries, `bot.jsonc` schema, and calling bots across repositories.
+Use a bot for work that needs its own instructions, skills, permissions or task route. Keep the bot useful on its own. Put collaboration rules in a [team](teams.md) and machine preferences in [local configuration](install-and-setup.md#4-configure-configlocaljsonc).
 
-## Designing Bot Boundaries (Harness Isolation)
+The commands below use `bots` as shorthand for `node .agents/skills/herdr-bots/scripts/bots.mjs` in a [configured workspace](install-and-setup.md).
 
-An agent is defined by its **harness**—its discoverable context, rules, and abilities as a whole. Treat each Bot as an **isolated harness unit** (analogous to a DDD Bounded Context or FSD Slice), not an anthropomorphic persona.
+## Create a reviewer
 
-Split a new bot when tasks diverge along at least one boundary:
-1. **Permission boundary**: writable implementation (`mode: "rw"`) vs read-only review, diagnostics, or blind evaluation (`mode: "ro"`).
-2. **Rule tension**: exploration/planning vs implementation, or blind evaluation vs development context (`inheritCwdContext: false`).
-3. **Ability / skill scope**: keeping each bot's `skills/` tight and task-specific rather than loading every repository skill into every session.
-4. **Capability tier**: tasks requiring distinct `taskType` routes (e.g., `architecture` vs `design` vs `work` vs `research`).
+From the owning project root, create a read-only reviewer and inspect its launch plan.
 
-Place each piece of knowledge in its matching layer:
-- **Shared domain truth** (codebase rules, ADRs, build commands) → target repository's `AGENTS.md` / `.agents/skills/`.
-- **Conversation and acceptance** → `.herdr-bots/bots/console/` (`bots init console --template console`, `bots console`).
-- **Project delivery** → `.herdr-bots/bots/coordinator/` (`bots init coordinator --template coordinator`, `bots coord`).
-- **Task-specific craft** (role workflow, checklists, specialized skills) → `.herdr-bots/bots/<name>/`.
-- **Machine-local repo knowledge** (bastion access, dual remotes, local helper skills) → `.herdr-bots/repos/<repo-path>/`.
-
-### Console and Coordinator defaults
-
-Console resolves shorthand and identifies the goal, authority, evidence and stop conditions. With permission it can send a bounded request directly to an executor, a project to Coordinator or an agreed workflow to a team leader. It yields after queueing, verifies the report and sends follow-ups to the same owner.
-
-Coordinator reads the target repository rules and chooses the lightest sufficient workflow. L0 checks a fact, L1 uses a single writer with targeted verification, L2 adds regression coverage and authorized independent review, and L3 covers integration and recovery with an authorized team where available. Coordinator can work directly at any level within the agreed scope. The levels grant no permissions. Both built-ins default to `mode=rw` and `spawn=allowed`.
-
-For example, given an approved revision and destination, “merge and push” can become a single task.
-
-> Merge the accepted revision <sha> into <branch> in <repo> and push <remote>/<branch>. Follow the repository rules, preserve unrelated changes and stop on unexpected divergence. Report the verified remote SHA and any remaining work. Leave deployment untouched.
-
-The framing questions draw on [in-your-own-words](https://github.com/cursor/plugins/tree/main/pstack/skills/in-your-own-words), [reframe](https://github.com/cursor/plugins/tree/main/pstack/skills/reframe) and [sharpen](https://github.com/cursor/plugins/tree/main/pstack/skills/sharpen) from Lauren Tan’s pstack. The template works offline without installing or invoking these commands.
-
-Keep reusable decision rules in each bot's `AGENTS.md`, individual preferences in `AGENTS.local.md`, mandatory checks in the target repo, and team-specific processes in the team. For an existing bot, compare its instructions with `scripts/assets/templates/<name>/AGENTS.md` in the installed skill and merge the relevant sections. Setup preserves existing bots.
-
-## Self-Contained `.herdr-bots/` Layout
-
-```text
-<repo>/.herdr-bots/
-├── .gitignore                 # Self-managed ignore rules (never modifies host root .gitignore)
-├── adapters/<cli>.mjs         # [Optional] Custom CLI adapter (or ignored <cli>.local.mjs)
-├── bots/                      # [Git-tracked] Shared bot assets (project-specific or reusable roles)
-│   └── <name>/
-│       ├── bot.jsonc          # Structured manifest (model-agnostic)
-│       ├── AGENTS.md          # Pure-Markdown role instructions
-│       ├── skills/            # Bot-private skills (<skill>/SKILL.md)
-│       └── AGENTS.local.md    # [Git-ignored via *.local.*] Durable bot memory (auto-injected)
-├── bots.local/                # [Git-ignored] Machine-local private bots (overrides bots/<name>/)
-├── repos/                     # [Optional] Cross-session memory for external target repos
-│   └── <repo-path>/
-│       ├── AGENTS.md          # Auto-injected when running against that repo or its worktrees
-│       └── skills/            # Auto-injected repo-local skills
-├── peers.jsonc                # [Optional, tracked] Named peer workspace aliases
-├── peers.local.jsonc          # [Optional, ignored] Machine-local peer aliases (overrides peers.jsonc)
-├── config.example.jsonc       # [Git-tracked] Shared configuration template
-├── config.local.jsonc         # [Git-ignored] Routing, defaults and bot overrides
-└── runtime/                   # [Git-ignored] runtime/bin/ CLI shim, sessions/<bot>/ and composed/ cache
+```sh
+bots init reviewer --mode ro --spawn forbidden
+bots doc read reviewer
+bots resolve reviewer --cwd . --json
 ```
 
-### Git Tracking Boundary (One Rule)
+Expect `mode` to be `ro`, `bot.spawn` to be `forbidden` and `cwd` to be the project root. On a fresh workspace the route is `routes.work`. After checking the plan, use `bots run reviewer --cwd .`. Without `--cwd .` an ordinary bot starts in its own directory.
 
-Ask: *"If another person clones this repository on another machine, is this file useful and safe?"*
+Edit `.herdr-bots/bots/reviewer/AGENTS.md` to define review behavior. A useful instruction names the inputs, check, evidence and stopping point.
 
-- **Always tracked**: `bots/<name>/{bot.jsonc, AGENTS.md, skills/}`, `config.example.jsonc`, `.herdr-bots/.gitignore`, optional `peers.jsonc`.
-- **Always local (ignored)**: `config.local.jsonc`, `runtime/`, `bots.local/`, `teams.local/`, `*.local.*` (`AGENTS.local.md`, `peers.local.jsonc`); an old legacy `bin/` directory from earlier versions is ignored and left for manual migration if present.
-- **Per-repo choice**: `repos/`—ignore it (`bots setup --ignore-repos`) in public generic coordinator repos; optionally track it in private personal coordinator repos if you want cross-machine sync.
+> Review the requested diff against the acceptance criteria. For each regression, cite the changed line and a reproducer. If you find none, list the checks you ran and gaps in coverage. Leave the worktree unchanged.
 
-## `bot.jsonc` Contract
+Use `--local` on `init` to create a private bot. A matching `bots.local/<name>/` takes precedence over the shared directory. Inspect `bots ls` before editing. Shared `init` and `doc write` require a cwd inside the owning repository. For a personal workspace that means inside `~/.herdr-bots/`.
 
-All fields are optional:
+## Decide what belongs in a bot
+
+| When the requirement changes | Where it belongs |
+| --- | --- |
+| Every contributor must follow a build or safety rule | Target repository `AGENTS.md` and `.agents/skills/` |
+| A reviewer needs different tools or independent instructions | Bot `bot.jsonc`, `AGENTS.md` and `skills/<name>/SKILL.md` |
+| Only the model, CLI or local filters change | Caller `config.local.jsonc` |
+| One machine has a different workflow | [Bot or repository memory](#save-memory) |
+| Two roles exchange work and share acceptance rules | Team `AGENTS.md`, role instructions and project checks |
+
+**Console** keeps the conversation, clarifies authority and checks the result. It can send a bounded task to one executor, a project to Coordinator or an agreed workflow to a team leader. **Coordinator** owns one project's execution, reads the repository rules and chooses checks based on risk. Both default to `rw` and `spawn=allowed`. Delegation still requires authorization.
+
+For example, after confirming the revision, destination and authority to push, Console can send this request.
+
+> Merge the accepted revision `<sha>` into `<branch>` in `<repo>` and push to `<remote>`. Preserve unrelated changes. Stop on unexpected divergence. Report the verified remote SHA. Leave deployment untouched.
+
+Use `bots setup --with-console --with-coordinator` to add missing templates. Existing bots keep their instructions. Compare them with `scripts/assets/templates/<name>/AGENTS.md` before adopting changes.
+
+The templates draw on Lauren Tan's [in-your-own-words](https://github.com/cursor/plugins/tree/main/pstack/skills/in-your-own-words), [reframe](https://github.com/cursor/plugins/tree/main/pstack/skills/reframe) and [sharpen](https://github.com/cursor/plugins/tree/main/pstack/skills/sharpen). They work offline.
+
+## Bot manifest
+
+A reviewer needs only two overrides in `bot.jsonc`. All fields are optional.
 
 ```jsonc
 {
-  "description": "Independent read-only code reviewer",
-  "role": "reviewer",              // hc role label (defaults to directory name)
-  "taskType": "work",              // route key looked up in config.local.jsonc (default: "work")
-  "mode": "ro",                    // "ro" | "rw" (default: "rw")
-  "spawn": "forbidden",            // "allowed" | "forbidden" (default: "forbidden")
-  "inheritCwdContext": true,       // keep target repo AGENTS.md & .agents/skills (default: true)
-  "includeBotsSkill": true,        // auto-inject bundled bots-cli pointer skill (default: true)
-  "skills": [                      // extra shared skill directories (relative to bot dir or absolute)
-    "../../../.agents/skills/code-review"
-  ],
-  "tools": null,                   // optional pi --tools allowlist
-  "excludeTools": []               // optional pi --exclude-tools additions (ro adds edit,write automatically)
+  "$schema": "../../runtime/schemas/bot.schema.json",
+  "mode": "ro",
+  "spawn": "forbidden"
 }
 ```
 
+| Field | Default and use |
+| --- | --- |
+| `description`, `role` | Description for `bots ls` and hc label. The label defaults to the directory name. A team supplies its own role. |
+| `taskType` | `work`. Define a matching route before using a custom task type. |
+| `mode`, `spawn` | `rw` and `forbidden`. Use `ro` for review. Enable `allowed` only for bots that need to delegate. |
+| `inheritCwdContext` | `true`. Controls native project instructions and default discovery of external project skills. |
+| `includeBotsSkill` | `true`. Loads the bundled `bots-cli` pointer independently of `skills.bot`. |
+| `skills` | Extra skill directories, collections or `SKILL.md` paths. Relative paths start in the bot directory. |
+| `tools`, `excludeTools` | Pi tool allowlist and exclusions. A missing, null or empty allowlist uses Pi's default tools. Pi also excludes `edit` and `write` in `ro`. |
+
+Adapters implement tool restrictions differently. A shell can still change files. Use an OS sandbox when you need enforced isolation.
+
 ## Local context and skill filters
 
-Edit `.herdr-bots/config.local.jsonc` in the **caller workspace**. This applies to `resolve`, `run`, `console` and `coord`, including peer bots, worktrees, explicit model overrides and background launches. See [configuration inheritance and migration](install-and-setup.md#4-configure-configlocaljsonc).
+In the **caller** workspace, merge filters into `.herdr-bots/config.local.jsonc`. This example skips saved repository instructions, disables project skill injection by default and enables one project skill for the local reviewer.
 
 ```jsonc
 {
-  "$schema": "./runtime/schemas/config.schema.json",
   "extends": "./config.example.jsonc",
   "defaults": {
-    "context": { "cwd": true, "repo": false },
-    "skills": { "cwd": false, "repo": ["helper"] }
+    "context": { "repo": false },
+    "skills": { "cwd": false }
   },
   "bots": {
-    "reviewer": { "route": { "cli": "pi" }, "skills": { "cwd": ["code-review"] } },
-    "team:builder": { "skills": { "cwd": true, "bot": ["tdd"] } }
+    "reviewer": { "skills": { "cwd": ["code-review"] } }
   }
 }
 ```
 
-Each exact bot reference overrides only the specified scopes. Arrays replace the previous selection. An omitted source keeps its previous default.
-
-| Scope | `context` (boolean) | `skills` (boolean or directory names) |
+| Scope | `context` selects instructions | `skills` selects skills |
 | --- | --- | --- |
-| `cwd` | Native CLI project instructions such as AGENTS.md | `<cwd>/.agents/skills/` |
-| `bot` | Role AGENTS.md and AGENTS.local.md | Bot skills/ plus extra paths in bot.jsonc |
-| `repo` | Saved repository AGENTS.md | Saved repository skills/ under .herdr-bots/repos/ |
+| `cwd` | Native project instructions such as `AGENTS.md` | `<cwd>/.agents/skills/` |
+| `bot` | Bot `AGENTS.md` and `AGENTS.local.md` | Bot `skills/` plus extra manifest paths |
+| `repo` | Saved repository `AGENTS.md` | Saved repository `skills/` |
 
-- `true` selects the whole source. `false` and empty skill lists disable it. Use immediate directory names containing `SKILL.md`. Paths and globs are invalid. Missing names appear in `cliCommand.context.missingSkillPaths` and Pi preview notes. An unmatched list loads zero skills from that source.
-- By default, `inheritCwdContext` controls project instructions and discovery of skills outside the bot's home workspace. Explicit `defaults.skills.cwd` or `bots.<name>.skills.cwd` also works inside the home project. Each local switch overrides its own default independently.
-- The bundled `bots-cli` skill follows `includeBotsSkill`. `--no-repo` skips both saved repo sources. Selective loading governs the injected paths. Pi uses `--no-skills` and explicit paths. Other clients may still discover their own skills or project instructions.
-- Run `bots doctor` to check settings and `bots resolve <bot-ref> --cwd <dir> --json` to inspect the actual command and selected files.
+Each `context` value is a boolean. Each `skills` value can be `true` for all, `false` or `[]` for none, or a list of immediate directory names containing `SKILL.md`. Paths and globs are invalid here. Lists replace earlier lists. An unmatched list loads nothing from that scope.
 
-For reusable coordination, [bind independent bots to team roles](teams.md). Each bot should remain usable when copied on its own. Keep collaboration contracts and coordination skills inside the team.
+Settings apply by scope from defaults to the **exact bot reference** to the [team role](teams.md#local-role-bindings). To filter `tools:reviewer`, use that full key. Omitted fields keep their prior values. Project skills default to discovery outside the bot's home workspace when `inheritCwdContext` is enabled. An explicit `skills.cwd` also works inside it.
+
+Run `bots resolve reviewer --cwd . --json`. Check `config.sources`, `cliCommand.context.promptFiles`, `skillPaths` and `missingSkillPaths`. The session rules always load first. `--no-repo` skips both saved repository sources. Pi uses `--no-skills` plus explicit paths. Other clients may also discover native resources.
+
+## Call a peer bot
+
+Suppose the neighboring project `../tools` owns the reviewer. From the caller project root, preview `bots resolve ../tools:reviewer --cwd . --json`. A direct relative path starts at the invoking directory. For a stable alias, add this to the caller's `.herdr-bots/peers.jsonc`.
+
+```jsonc
+{
+  "$schema": "./runtime/schemas/peers.schema.json",
+  "peers": { "tools": "../tools" }
+}
+```
+
+Alias paths start at the workspace root. `peers.local.jsonc` overrides individual aliases. Confirm the target with `bots peers` and `bots resolve tools:reviewer --cwd . --json`. Launch with `bots run tools:reviewer --cwd .`.
+
+- The peer supplies the bot manifest, instructions, memory and skills. Inspect `bot.dir`.
+- The caller supplies filters, trust and adapters. Routing uses the caller's matching role, bot or task route. The peer supplies routing only when the caller has no task or bot routes and no matching role route.
+- The target cwd supplies project rules. The caller holds managed sessions under `.herdr-bots/runtime/sessions/`.
+
+## Save memory
+
+Use durable notes that will help a later session. Keep credentials, personal information and one-off task notes out of memory.
+
+| Scope | Inspect first | Destination |
+| --- | --- | --- |
+| Target repository across bots and worktrees | `bots repo path --repo .` | Caller `.herdr-bots/repos/<repo-path>/AGENTS.md`, keyed by the main checkout |
+| One bot across projects | `bots memory path reviewer` | Selected bot's `AGENTS.local.md` |
+| Shared role instructions | `bots doc read reviewer` | Bot `AGENTS.md` in its owning workspace |
+
+Automatic repository memory lookup skips targets inside the caller's workspace. To use saved notes for the current project, specify `--repo .` on both memory commands and the launch. Preview with `bots resolve reviewer --cwd . --repo . --json` and check `repoContext.dir`. For external targets, a peer's existing repository memory can supply the context when the caller has none.
+
+Read existing content before writing. `write` replaces it by default. Supply `--content` or stdin and use `--append` for additions. For example, `bots memory write reviewer --append --content "Include a reproducer for each regression."` adds a bot note. Verify with `bots memory read reviewer`. Custom filenames passed to `bots memory write --file` must match `*.local.*`.
+
+If only `memory.local.md` exists, it remains active. `bots setup --migrate` backs it up under `runtime/` and renames it in shared and private bot directories. If both files exist, `AGENTS.local.md` wins and both stay in place. Restart affected sessions.
+
+### What to commit
+
+Share portable bot and team definitions, `config.example.jsonc`, `.herdr-bots/.gitignore` and optional portable aliases or adapters. The workspace ignores `runtime/`, `bots.local/`, `teams.local/` and `*.local.*`. Check `repos/` before committing. Use `bots setup --ignore-repos` for private notes and verify any previously tracked files separately.
 
 ## IDE completion
 
-Run `bots setup` after updating the Skill. It refreshes the JSON Schema files under the ignored runtime directory and preserves existing configs. Editors with JSONC support can use these relative `$schema` values even offline.
+Rerun `bots setup` after updating the Skill to refresh offline schemas. Paths are relative to the file that declares `$schema`.
 
-| File under .herdr-bots/ | `$schema` |
+| File under `.herdr-bots/` | `$schema` |
 | --- | --- |
-| config.local.jsonc, config.example.jsonc | `./runtime/schemas/config.schema.json` |
-| bots/<name>/bot.jsonc, bots.local/<name>/bot.jsonc | `../../runtime/schemas/bot.schema.json` |
-| teams/<name>/team.jsonc, teams.local/<name>/team.jsonc | `../../runtime/schemas/team.schema.json` |
-| peers.jsonc, peers.local.jsonc | `./runtime/schemas/peers.schema.json` |
-
-## Cross-Repo Bot Calls (`<peer>:<bot>` and `<path>:<bot>`)
-
-Any repository's `.herdr-bots/` can invoke bots defined in another repository without global configuration:
-
-1. **Direct path reference**:
-   ```sh
-   bots run ../coordinator-home:reviewer --cwd .
-   bots run ~/projects/coordinator-home:implementer --bg --cwd .worktrees/feat --scope feat --brief /abs/brief.md
-   ```
-2. **Named peer aliases** in `.herdr-bots/peers.jsonc` (or machine-local `peers.local.jsonc`):
-   ```jsonc
-   {
-     "$schema": "./runtime/schemas/peers.schema.json",
-     "peers": {
-       "coord": "../coordinator-home",
-       "design": "../design-kit"
-     }
-   }
-   ```
-   Then invoke by alias:
-   ```sh
-   bots run coord:reviewer --cwd .
-   bots resolve design:ui-auditor --cwd .
-   ```
-
-Resolution behavior for cross-repo calls:
-- **Bot bundle** (`bot.jsonc`, `AGENTS.md`, `skills/`, `AGENTS.local.md`) loads from the target peer workspace.
-- **Model routing** uses the caller's configuration. When the caller has no routing entries the peer supplies the route. Context and skill preferences always come from the caller.
-- **Sessions** stay in the caller workspace's `.herdr-bots/runtime/sessions/` so calling a peer bot never pollutes the peer repo.
-- **Write governance**: `bots doc write` on any shared `bots/<name>/` succeeds only when invoked from inside the repository that owns that bot.
+| `config.local.jsonc`, `config.example.jsonc` | `./runtime/schemas/config.schema.json` |
+| `bots/<name>/bot.jsonc` and private equivalents | `../../runtime/schemas/bot.schema.json` |
+| `teams/<name>/team.jsonc` and private equivalents | `../../runtime/schemas/team.schema.json` |
+| `peers.jsonc`, `peers.local.jsonc` | `./runtime/schemas/peers.schema.json` |

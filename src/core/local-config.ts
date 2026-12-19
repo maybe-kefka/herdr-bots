@@ -1,7 +1,6 @@
-import { randomUUID } from "node:crypto";
-import { copyFileSync, existsSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
-import type { BotDefinition, BotsPaths, HomeInput, TrustPolicy } from "../types.js";
+import { existsSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import type { BotDefinition, HomeInput, TrustPolicy } from "../types.js";
 import { readJsoncFile } from "./jsonc.js";
 import { expandTilde, resolveBotsPaths } from "./paths.js";
 import { isInsideBotsHome } from "./repo-docs.js";
@@ -48,13 +47,11 @@ interface Layer extends ConfigDocument {
 export interface LoadedConfig {
   file: string;
   layers: Layer[];
-  legacy: "active" | "ignored" | null;
-  legacyDefaults: boolean;
 }
 
 const skillName = /^[^\s./\\:*?"<>|\x00-\x1f][^/\\:*?"<>|\x00-\x1f]*$/u;
 
-function parseConfig(file: string) {
+function parseConfig(file: string): ConfigDocument {
   function invalid(key: string, reason: string): never {
     throw new Error(`Invalid config (${file}) ${key}: ${reason}`);
   }
@@ -98,7 +95,7 @@ function parseConfig(file: string) {
     return entry;
   }
 
-  const { $schema, extends: parents, routes, bots, teams, defaults, trustedRoots, ...flat } = object(readJsoncFile(file), "root");
+  const { $schema, extends: parents, routes, bots, teams, defaults, trustedRoots, ...unknown } = object(readJsoncFile(file), "root");
   if ($schema !== undefined && typeof $schema !== "string") invalid("$schema", "expected a string");
   const doc: ConfigDocument = {};
   if (trustedRoots !== undefined) {
@@ -107,7 +104,7 @@ function parseConfig(file: string) {
     )) invalid("trustedRoots", "expected a list of non-empty directory paths");
     doc.trustedRoots = trustedRoots;
   }
-  if (Object.hasOwn(flat, "trust")) invalid("trust", "use defaults.trust");
+  for (const key of Object.keys(unknown)) invalid(key, "unknown setting");
   if (parents !== undefined) {
     for (const path of Array.isArray(parents) ? parents : [parents]) {
       if (typeof path !== "string" || !path.trim()) invalid("extends", "expected non-empty file paths");
@@ -118,17 +115,11 @@ function parseConfig(file: string) {
     doc.routes = Object.fromEntries(Object.entries(object(routes, "routes")).map(([key, value]) =>
       [key, route(value, `routes.${key}`)]));
   }
-  // 旧版 config.local.jsonc 把 context 和 skills 放在顶层。
-  const legacyDefaults = Object.keys(flat).length > 0;
-  if (legacyDefaults && defaults !== undefined) invalid("defaults", "move top-level context and skills into defaults");
-  if (legacyDefaults) doc.defaults = settings(flat, "");
   if (defaults !== undefined) doc.defaults = settings(object(defaults, "defaults"), "defaults.");
   if (bots !== undefined) {
     doc.bots = Object.fromEntries(Object.entries(object(bots, "bots")).map(([key, value]) => {
       const field = `bots.${key}`;
       const entry = object(value, field);
-      // 兼容 routing.jsonc 和任意文件名的旧版路由片段。
-      if (Object.hasOwn(entry, "cli")) return [key, { route: route(entry, field) }];
       const { route: binding, ...rest } = entry;
       const override: BotOverride = settings(rest, `${field}.`);
       if (binding !== undefined) override.route = route(binding, `${field}.route`);
@@ -156,33 +147,28 @@ function parseConfig(file: string) {
       return [team, { roles: Object.fromEntries(roles) }];
     }));
   }
-  return { doc, legacyDefaults };
+  return doc;
 }
 
-function collect(file: string, doc: ConfigDocument, layers: Layer[], visiting = new Set<string>()): void {
+function collect(file: string, layers: Layer[], visiting = new Set<string>()): void {
   if (visiting.has(file)) throw new Error(`Circular "extends" detected in config: ${file}`);
   visiting.add(file);
+  const doc = parseConfig(file);
   const parents = doc.extends ?? [];
   for (const spec of Array.isArray(parents) ? parents : [parents]) {
     const path = resolve(dirname(file), expandTilde(spec.trim()));
     if (!existsSync(path)) throw new Error(`Config file not found: ${path} (extended by ${file})`);
-    collect(path, parseConfig(path).doc, layers, visiting);
+    collect(path, layers, visiting);
   }
   visiting.delete(file);
   layers.push({ ...doc, file });
 }
 
 export function loadConfig(homeOpts?: HomeInput): LoadedConfig {
-  const { localConfigFile: file, routingFile } = resolveBotsPaths(homeOpts);
-  const local = existsSync(file) ? parseConfig(file) : null;
-  const doc = local?.doc;
-  const hasRouting = doc?.extends !== undefined || doc?.routes !== undefined ||
-    Object.values(doc?.bots ?? {}).some((bot) => bot.route);
-  const legacy = existsSync(routingFile) ? (hasRouting ? "ignored" : "active") : null;
+  const { localConfigFile: file } = resolveBotsPaths(homeOpts);
   const layers: Layer[] = [];
-  if (legacy === "active") collect(routingFile, parseConfig(routingFile).doc, layers);
-  if (doc) collect(file, doc, layers);
-  return { file, layers, legacy, legacyDefaults: !!local?.legacyDefaults };
+  if (existsSync(file)) collect(file, layers);
+  return { file, layers };
 }
 
 export function roleOverrides(config: LoadedConfig, { team, role }: RoleKey) {
@@ -231,39 +217,4 @@ export function resolveSettings(config: LoadedConfig, bot: BotDefinition, ref: s
     Object.assign(skills, entry.skills);
   }
   return { chain: config.layers.map((layer) => layer.file), context, skills, trust, trustedRoots: roots.paths, sources };
-}
-
-export function migrateConfig(paths: BotsPaths): string | null {
-  const config = loadConfig(paths.home);
-  if (config.legacy !== "active" && !config.legacyDefaults) return null;
-  const file = paths.localConfigFile;
-  // 使用已经过校验的配置快照，保留相对继承路径和完整的路由条目。
-  const local = config.layers.find((layer) => layer.file === file);
-  const legacy = config.legacy === "active"
-    ? config.layers.find((layer) => layer.file === paths.routingFile)
-    : undefined;
-  const bots: Record<string, BotOverride> = { ...legacy?.bots };
-  for (const [name, value] of Object.entries(local?.bots ?? {})) {
-    bots[name] = { ...bots[name], ...value };
-  }
-  const output: ConfigDocument = {
-    extends: legacy?.extends ?? local?.extends,
-    routes: legacy ? legacy.routes ?? {} : local?.routes,
-    trustedRoots: local?.trustedRoots ?? legacy?.trustedRoots,
-    defaults: local?.defaults,
-    teams: local?.teams,
-    bots,
-  };
-  const data = JSON.stringify({ $schema: "./runtime/schemas/config.schema.json", ...output }, null, 2);
-  const id = randomUUID();
-  const backup = existsSync(file) ? join(paths.runtimeDir, `config-${id}.local.jsonc`) : null;
-  if (backup) copyFileSync(file, backup);
-  const temp = `${file}.${id}`;
-  try {
-    writeFileSync(temp, `${data}\n`, { flag: "wx", mode: 0o600 });
-    renameSync(temp, file);
-  } finally {
-    rmSync(temp, { force: true });
-  }
-  return backup;
 }

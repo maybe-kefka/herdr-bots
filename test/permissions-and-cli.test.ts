@@ -238,6 +238,17 @@ test("bundled skill scripts/bots.mjs runs completely standalone when copied outs
       assert.equal(ref, join(meta, "runtime", "schemas", schema + ".schema.json"));
       assert.equal(JSON.parse(readFileSync(ref, "utf8")).type, "object");
     }
+    assert.deepEqual(readJsoncFile(join(meta, "config.example.jsonc")), {
+      $schema: "./runtime/schemas/config.schema.json",
+      routes: { architecture: { cli: "pi" }, work: { cli: "pi" } },
+    });
+    for (const p of [coordPlan, plan]) {
+      assert.equal(p.route.cli, "pi");
+      assert.equal(p.route.model, null);
+      assert.equal(p.route.provider, null);
+      assert.deepEqual(p.route.fallback, []);
+      assert.equal(p.route.routingFile, join(meta, "config.example.jsonc"));
+    }
     const peers = { "$schema": "./runtime/schemas/peers.schema.json", team: "../workspace" };
     writeFileSync(join(meta, "peers.local.jsonc"), JSON.stringify(peers));
     assert.ok(existsSync(join(meta, peers.$schema)));
@@ -255,18 +266,6 @@ test("bundled skill scripts/bots.mjs runs completely standalone when copied outs
     assert.deepEqual(query("resolve", "helper").cliCommand.context.skillPaths, [
       join(isolatedSkill, "scripts", "assets", "bots-cli"),
     ]);
-
-    // Exercise the public migration path using only the offline Skill.
-    const legacy = join(meta, "routing.jsonc");
-    writeFileSync(legacy, '{"bots":{"helper":{"cli":"pi","model":"test-model"}}}');
-    writeFileSync(join(meta, "config.local.jsonc"), '{"skills":{"bot":false}}');
-    const migrated = query("setup", "--migrate");
-    assert.ok(existsSync(migrated.backupFile));
-    const upgraded = query("resolve", "helper");
-    assert.equal(upgraded.route.routingFile, join(meta, "config.local.jsonc"));
-    assert.equal(upgraded.route.model, "test-model");
-    assert.equal(upgraded.config.skills.bot, false);
-    assert.equal(query("setup", "--migrate").backupFile, null);
 
     const adapters = query("adapters");
     assert.deepEqual(adapters.map((a) => a.name), ["agy", "claude", "codex", "pi"]);

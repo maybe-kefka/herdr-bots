@@ -1,6 +1,15 @@
 # First review
 
-- The leader owns the final copy. Freeze the input version, define the check and prepare a directory containing only reader material. With authorization, preview and launch the reader on that directory. Give the reader a scope distinct from the parent and every other assignment. Record its target, watcher and direct owner under the shared run ID. Keep the answer key and other reviews private.
-- The reader uses only the assigned material. Work through the steps in order. Report the first obstacle, quote the relevant line and give a plausible alternative reading, or explain how each step succeeds. Write no files. Stop after one pass.
-- Reply with the scope you received. Verify the reply address against `labels.owner` from `hc get "$HC_TERMINAL_ID"` before replying with `hc send "$OWNER" "$MESSAGE"`. Include version, observations, evidence and limits in one [RESULT]. Escalate a missing decision or inaccessible input with [BLOCKED].
-- The leader checks the claims against the frozen source, resolves discrepancies, revises a separate copy and repeats the acceptance check. Use the existing assignee terminal and scope for rechecks or rework. Record the version actually tested and any remaining uncertainty.
+## Leader
+
+1. Freeze the input version and define the acceptance check. Put only the reader's material in the assigned directory. Exclude the answer key and other reviews from the reader's context.
+2. With authorization, preview and launch one reader pass. Choose a scope distinct from the parent and siblings. Record the scope, target, watcher and direct owner under the shared run ID.
+3. Verify the report against the frozen source. Resolve discrepancies, revise a separate copy and repeat the check. Send any rework to the same assignee under the same scope. Record the tested version and limits.
+
+## Reader
+
+Use only the assigned material. Try the steps in order once. Quote the first obstacle and give a plausible alternative reading. If every step works, explain how. Leave files unchanged.
+
+## Reply
+
+Keep the assigned scope. Match the reply address to `labels.owner` from `hc get "$HC_TERMINAL_ID"` before using `hc send "$OWNER" "$MESSAGE"`. Send one `[RESULT]` with version, observations, evidence and limits. Use `[BLOCKED]` for inaccessible input or a missing decision.

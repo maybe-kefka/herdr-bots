@@ -41,19 +41,9 @@ node .agents/skills/herdr-bots/scripts/bots.mjs setup --with-console --with-coor
 
 If the Skill lives elsewhere, adjust `node <actual-skill-path>/scripts/bots.mjs`; on Windows cmd/PowerShell and paths with spaces the same direct `node <skill-dir>\scripts\bots.mjs` form works. You do not need a global `bots` command: from a project root use `node .agents/skills/herdr-bots/scripts/bots.mjs`, and inside agent sessions launched by `console`/`coord`/`run` use `bots` directly because the internal runtime shim prepends `.herdr-bots/runtime/bin/` to `PATH`. Install a global command only when you want `bots` outside projects, using the optional local npm package below.
 
-A new `.herdr-bots/config.local.jsonc` inherits an example configuration with placeholder model names. For a fresh Pi setup, replace the contents of that local file with the following configuration. If you already have settings there, keep them and check the two routes.
+A new `.herdr-bots/config.local.jsonc` extends the adjacent `config.example.jsonc`. Both `architecture` and `work` use Pi’s configured default model. To select another CLI or model, [override the route locally](skills/herdr-bots/references/install-and-setup.md#4-configure-configlocaljsonc). Setup preserves existing settings.
 
-```jsonc
-{
-  "$schema": "./runtime/schemas/config.schema.json",
-  "routes": {
-    "architecture": { "cli": "pi" },
-    "work": { "cli": "pi" }
-  }
-}
-```
-
-Save the file and check your environment. Both `--resolve` commands preview the launch without starting a session.
+Check your environment. Both `--resolve` commands preview the launch without starting a session.
 
 ```bash
 node .agents/skills/herdr-bots/scripts/bots.mjs doctor

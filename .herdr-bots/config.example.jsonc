@@ -1,7 +1,5 @@
 {
   "$schema": "./runtime/schemas/config.schema.json",
-  // Use Pi's configured default model. Keep machine-specific overrides in config.local.jsonc.
-  // Optional in config.local.jsonc: "trustedRoots": ["~/projects/example"]
   "routes": {
     "architecture": { "cli": "pi" },
     "work": { "cli": "pi" }

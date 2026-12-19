@@ -56,50 +56,41 @@ test("unified config inherits scopes independently and replaces routes and array
   await assert.rejects(resolve(), /Circular/);
 });
 
-test("split config migration preserves inherited routing, local filters, originals and idempotence", async t => {
+test("setup uses only the two Pi defaults and leaves unrelated files untouched", async t => {
   const { home, meta, config, legacy, resolve } = fixture(t);
-  const oldSettings = '{ // preserved in backup\n "skills":{"cwd":false},"bots":{"helper":{"context":{"bot":false}}}}';
-  writeFileSync(config, oldSettings);
-  const oldRouting = '{"extends":"./base.jsonc","bots":{"helper":{"cli":"pi","model":"same"}}}';
-  writeFileSync(legacy, oldRouting);
-  writeFileSync(join(meta, "base.jsonc"), '{"routes":{"work":{"cli":"agy"}}}');
-  setupHome({ homeDir: home });
+  writeFileSync(legacy, '{"routes":{"work":{"cli":"agy"}}}');
+  assert.throws(() => resolveRoute({ homeOpts: home, taskType: "work" }), /No route found/);
+  const { configExampleFile } = setupHome({ homeDir: home, withConsole: true });
   initBot("helper", { homeOpts: home, callerCwd: home });
-  assert.ok(existsSync(join(meta, "runtime", "schemas", "routing.schema.json")));
-  const before = await resolve();
-  assert.equal(before.route.model, "same");
-  assert.equal(readFileSync(config, "utf8"), oldSettings);
-  assert.ok((await runDoctor(home)).checks.some(check => check.detail.includes("--migrate")));
-  const result = setupHome({ homeDir: home, migrate: true });
-  assert.equal(readFileSync(result.backupFile!, "utf8"), oldSettings);
-  assert.equal(readFileSync(legacy, "utf8"), oldRouting);
-  const migrated = readFileSync(config, "utf8");
-  const data = JSON.parse(migrated);
-  assert.equal(data.defaults.skills.cwd, false);
-  assert.equal(data.bots.helper.route.model, "same");
-  assert.equal(data.extends, "./base.jsonc");
-  assert.deepEqual((await resolve()).cliCommand, before.cliCommand);
-  assert.equal(resolveRoute({ taskType: "work", homeOpts: home }).cli, "agy");
-  setupHome({ homeDir: home, migrate: true });
-  assert.equal(readFileSync(config, "utf8"), migrated);
-  writeFileSync(legacy, "invalid inactive legacy config");
-  assert.equal((await resolve()).route.model, "same");
-  assert.ok((await runDoctor(home)).checks.some(check => check.detail.includes("ignored")));
+  assert.deepEqual(JSON.parse(readFileSync(config, "utf8")), {
+    $schema: "./runtime/schemas/config.schema.json", extends: "./config.example.jsonc",
+  });
+  assert.deepEqual((await resolve()).config.chain, [configExampleFile, config]);
+  assert.equal((await resolve()).route.cli, "pi");
+  writeFileSync(legacy, "invalid JSONC");
+  setupHome({ homeDir: home });
+  assert.equal(readFileSync(legacy, "utf8"), "invalid JSONC");
+  assert.equal(existsSync(join(meta, "runtime", "schemas", "routing.schema.json")), false);
+  assert.equal((await runDoctor(home)).checks.find(c => c.name === "config")?.ok, true);
+  writeFileSync(config, "{}");
+  await assert.rejects(resolve(), /No route found/);
 });
 
-test("legacy routing alone works without setup and invalid migration keeps the original", () => {
-  const home = mkdtempSync(join(tmpdir(), "hb-only-"));
-  try {
-    const meta = join(home, ".herdr-bots");
-    mkdirSync(meta);
-    const legacy = join(meta, "routing.jsonc");
-    writeFileSync(legacy, '{"bots":{"helper":{"cli":"pi","model":"old"}}}');
-    assert.equal(resolveRoute({ botName: "helper", homeOpts: home }).model, "old");
-    assert.ok(!existsSync(join(meta, "config.local.jsonc")));
-    writeFileSync(legacy, '{"routes":{"work":{"model":"bad"}}}');
-    assert.throws(() => setupHome({ homeDir: home, migrate: true }), /cli/);
-    assert.ok(!existsSync(join(meta, "config.local.jsonc")));
-  } finally {
-    rmSync(home, { recursive: true, force: true });
+test("config requires scoped defaults and nested bot routes at every level", async t => {
+  const { home, meta, config, resolve } = fixture(t);
+  setupHome({ homeDir: home });
+  initBot("helper", { homeOpts: home, callerCwd: home });
+  for (const [input, field] of [
+    [{ context: { bot: false } }, "context"],
+    [{ skills: { cwd: false } }, "skills"],
+    [{ bots: { helper: { cli: "pi" } } }, "bots.helper.cli"],
+  ] as const) {
+    for (const name of ["config.local.jsonc", "parent.jsonc"]) {
+      if (name === "parent.jsonc") writeFileSync(config, '{"extends":"./parent.jsonc"}');
+      const path = join(meta, name);
+      writeFileSync(path, JSON.stringify({ routes: { work: { cli: "pi" } }, ...input }));
+      await assert.rejects(resolve(), (err: Error) => err.message.includes(path) && err.message.includes(field));
+      assert.ok((await runDoctor(home)).checks.some(c => !c.ok && c.detail.includes(field)));
+    }
   }
 });

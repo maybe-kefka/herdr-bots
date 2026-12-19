@@ -1,5 +1,4 @@
 bin/
-routing.jsonc
 runtime/
 bots.local/
 *.local.*

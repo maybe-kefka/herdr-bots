@@ -10,7 +10,7 @@ export function registerSetupCommand(program: Command): void {
     .option("--home <dir>", "Target workspace directory (defaults to current cwd)")
     .option("-g, --global", "Use the personal workspace ~/.herdr-bots/")
     .option("--extends <configPath>", "Inherit a config file when creating config.local.jsonc")
-    .option("--migrate", "Migrate legacy configuration and bot memory.local.md files with backups", false)
+    .option("--migrate", "Back up and rename bot memory.local.md files to AGENTS.local.md", false)
     .option("--ignore-repos", "Add repos/ to .herdr-bots/.gitignore (recommended for public repos)", false)
     .option("--with-console", "Scaffold the user-facing console bot (mode=rw, spawn=allowed)", false)
     .option("--with-coordinator", "Scaffold the project coordinator bot (mode=rw, spawn=allowed)", false)
@@ -35,11 +35,10 @@ export function registerSetupCommand(program: Command): void {
       if (result.updatedGitignore) {
         console.log(`Updated ignore rules: ${result.gitignoreFile}`);
       }
-      if (result.backupFile) console.log(`Backed up local settings: ${result.backupFile}`);
       for (const { from, to, backup } of result.migratedInstructions) {
         console.log(`Migrated ${from} -> ${to} (backup: ${backup})`);
       }
-      const action = result.createdLocalConfig ? "Created" : result.backupFile ? "Migrated" : "Kept";
+      const action = result.createdLocalConfig ? "Created" : "Kept";
       console.log(`${action} local configuration: ${result.localConfigFile}`);
       if (result.createdConsole) {
         console.log(`Created console bot: ${result.botsDir}/console`);

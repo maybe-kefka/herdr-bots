@@ -1,31 +1,22 @@
-# Teams and roles
+# Configure a team and verify delivery
 
-A bot owns its general instructions and professional skills. A team owns collaboration rules, role assignments, selected team skills, contracts and scripts. Keep each bot independently usable. Supply all referenced bots when moving a team, or bind alternatives in the caller's configuration.
+Use this page to bind roles, check permissions and recover a launch. For workflow selection or a ready-made team, see [Choosing a team](choosing-a-team.md). In a running team, [dispatch an allowed child](choosing-a-team.md#first-assignment) without starting another leader.
 
-## Choose a workflow
-
-[Choose a split and a stopping point](choosing-a-team.md), then copy the [two-role example](examples/first-review/team.jsonc) with its [instructions](examples/first-review/AGENTS.md). In an active team, skip setup and [dispatch an allowed role](choosing-a-team.md#first-assignment). For partial deliveries, [replay the handoff](choosing-a-team.md#recover-a-partial-handoff) before assigning more work.
-
-Start with the smallest independently verifiable deliverable. Use one bot for a short script or tightly coupled edit. When independent work is expensive, give the leader a concrete piece as well as responsibility for integration. Use a separate worktree for each concurrent writer. Keep reusable permissions in `team.jsonc`, handoff rules in team or role instructions and task-specific checks in a brief or a script.
-
-| Work shape | Organize it | Evidence to keep |
-| --- | --- | --- |
-| Parallel modules | A supervisor assigns disjoint outputs to siblings | Per-module tests, source versions and integrated checks |
-| Subsystems with their own owners | A lead delegates a branch to a manager who can dispatch its specialists | A reviewed result per branch, returned one level at a time |
-| Many uneven independent items | A swarm claims work from a shared queue | Atomic claim, ownership, completion and recovery rules for abandoned items |
-| Related judgments | Mesh peers publish drafts to isolated directories and read each other’s versions | Peer observations tied to versions and a recorded decision on disagreements |
-| Ordered dependencies | A pipeline consumes each accepted stage in order | Input and output versions at each handoff |
-| One consequential disputed claim | A second bot challenges the claim with a counterexample | The disputed fact, reproducible check and final decision |
-
-`spawn` grants permission to start roles. The leader still decides when to start each role. A queue, peer workspace or version checkpoint belongs to the project. Keep one direct owner for each assignment, even when peers read each other’s work.
-
-To compare approaches, give a single bot and a team the same fresh inputs and checks. Alternate the launch order on new cases. Measure dispatch through acceptance, including review and rework. Record tool setup time and model usage separately. Inspect data, written claims and handoffs independently. A correct result file can come with an incorrect example in the report.
+A bot supplies reusable skills and instructions. A team binds bots to roles and owns the collaboration rules, shared contracts and checks. When copying a team, supply its bots or [bind local alternatives](#local-role-bindings).
 
 ## Create and inspect
 
-Run `bots setup --with-coordinator`, then `bots team init delivery`. This creates `.herdr-bots/teams/delivery/` with an existing `coordinator` as leader. Choose another leader bot with `--bot <bot-ref>`. Creating a shared team requires a working directory inside its workspace. `--local` creates an ignored `teams.local/` definition that takes precedence as a whole.
+From the project root, use `bots` for the [packaged Node entry](install-and-setup.md). Add Coordinator, create a reviewer if needed, then scaffold a team named `delivery`.
 
-For a two-role team create `bots init reviewer --mode ro --spawn forbidden`. Use the following `team.jsonc` and add `roles/auditor/AGENTS.md` describing the checks and expected reply.
+```sh
+bots setup --with-coordinator
+bots init reviewer --mode ro --spawn forbidden
+bots team init delivery
+```
+
+`team init` binds an existing `coordinator` as leader. Use `--bot <bot-ref>` for another leader. Creating a shared team requires a cwd inside its workspace. A private `--local` team in `teams.local/` replaces the entire shared definition of the same name.
+
+In the new `.herdr-bots/teams/delivery/team.jsonc`, allow the leader to send work to one auditor.
 
 ```jsonc
 {
@@ -38,59 +29,83 @@ For a two-role team create `bots init reviewer --mode ro --spawn forbidden`. Use
 }
 ```
 
-```bash
+Put the review criteria and reply format in `roles/auditor/AGENTS.md` under the team directory. Then check the declaration and effective settings.
+
+```sh
 bots team ls
 bots team show delivery --json
 bots doctor
 bots team resolve delivery --all --cwd . --json
 bots team resolve delivery --role auditor --cwd . --json
-bots team resolve delivery --cwd .
-bots team run delivery --cwd .
+bots team resolve delivery --cwd . --json
 ```
 
-`--all` gives a read-only roster with `team`, `leader` and a `roles` array. Each role has `role`, `bot`, `spawn`, `mode`, `cwd`, effective `trust` and the selected `route`. All roles use the supplied directory and flags. Use `--role` separately for a full preview, especially for per-role worktrees or overrides. An invalid role fails the whole roster check before any output.
+| Preview | What to verify |
+| --- | --- |
+| `--all` | Check every role's bot, mode, spawn list, cwd, trust and route at one directory. An invalid role fails the whole preview. |
+| `--role auditor` | Check the full command, instructions and skills at the auditor's actual cwd. Expect `ro` and no child roles. |
+| No role flag | Check the leader and its allowed children. Expect only `auditor` in `spawn`. |
 
-Only the leader starts automatically. An authorized leader uses the following commands for a child. Set `TARGET` and `BRIEF` to absolute paths. Run inside an hc terminal to receive replies.
-
-```bash
-bots resolve --role auditor --cwd "$TARGET" --bg --brief "$BRIEF" --json
-bots run --role auditor --cwd "$TARGET" --bg --brief "$BRIEF"
-```
-
-`bots team resolve` can preview any role. Each top-level preview gets a provisional run ID and creates no runtime state. `bots resolve --role` and `bots run --role` inherit the active run, check the allowed child list and default to the current cwd. A team session cannot launch an unrelated bot or a nested team through these CLI commands.
+When authorized, start the leader with `bots team run delivery --cwd .`. Only the leader starts. Top-level previews generate provisional run IDs and leave runtime state untouched. Inside the run, `bots resolve --role auditor` and `bots run --role auditor` inherit the run ID and enforce the child list. The team CLI prevents members from launching unrelated bots or nested teams.
 
 ## Asynchronous handoff
 
-Console can hand an authorized team assignment directly to its leader with `bots team resolve <team>` and `bots team run <team>`. Coordinator remains the default leader. Members send results to their verified direct owner. Check the owner label with `hc get "$HC_TERMINAL_ID"` before using `hc send "$OWNER" "$MESSAGE"` for a scoped `[RESULT]` or `[BLOCKED]`. Follow the team's message format. Keep corrections with the original assignee and avoid recursive handoffs.
+Use a parent hc terminal with notifications enabled. Confirm delegation authority, the target directory, write limits, scope, check and stop condition. Keep sensitive material in a protected brief. Task text and paths are visible in terminal arguments.
 
-For delegated work use `--bg --async` with `--brief` or `--task` on both preview and launch. This works with bots, team leaders and authorized child roles. Use a short task summary and put private details in a protected brief. The task summary and paths are visible in terminal arguments. Use a parent hc terminal with notifications enabled for automatic wake-up.
+For example, in the authorized leader's Bash session, set `TARGET` and `BRIEF` to absolute paths. Choose a scope unique within the run.
 
 ```bash
-bots resolve --role auditor --bg --async --cwd "$TARGET" --brief "$BRIEF" --json
-bots run --role auditor --bg --async --cwd "$TARGET" --brief "$BRIEF" --json
+args=(--role auditor --cwd "$TARGET" --scope review-v1 --brief "$BRIEF" --bg --async --json)
+bots resolve "${args[@]}"
 ```
 
-An async launch returns `target`, `watcher`, `delivery` and `files`. Add `--json` on `run`, `team run`, `console` or `coord` with `--bg --async` to also get `scope`, `owner`, `team`, `runId`, `role`, `bot`, `mode`, `cwd`, `trust`, `route` and `queuedAt`. The timestamp is the local CLI’s UTC time after both registrations. `route` contains the selected `cli`, `provider`, `model` and `thinking`. Check the agent session for actual model use. Absent scope, owner, team or run ID appears as `null`. Use the launch `runId` to join team records across roles. Keep that receipt in a separate log. Finish the agreed files and capture their version before sending `[RESULT]` so the owner can review stable evidence.
+Check the team, role, cwd, mode, route, trust, run ID and `watcher.owner`. Use `bots run "${args[@]}"` in the same shell after verifying the preview. For a short task use `--task "$TASK"` in place of `--brief "$BRIEF"`. Keep preview and launch arguments identical.
 
-The CLI registers the target and an hc terminal labeled `kind=watcher`. Record both IDs, then yield the user terminal. The watcher waits up to 60 seconds for initial readiness and sends once to the original ID. Its sender ID differs from the owner in the task envelope. Verify the target and owner labels before replying.
+The same flags work for standalone `bots resolve <bot>` and `bots run <bot>`, or `bots team resolve <team>` and `bots team run <team>` from outside a team. Plain `--bg` waits for initial task delivery.
 
-- The launch receipt says `pending`. On notification use `hc get <target>` to inspect the delivery label and `hc read <watcher>` for details. A `sent` label confirms submission. With `failed`, `unknown`, or a missing receipt, inspect the original target before considering a resend.
-- If startup encounters a prompt, the target gets `delivery=blocked`. The original watcher subscribes to hc events for up to 300 additional seconds. Set `--blocked-timeout <seconds>` (integer 1–86400, requires `--async`) on both preview and launch to change the grace period. Inspect the prompt in the original terminal. Once an operator resolves it and the target is idle, the watcher submits the task automatically. Leave the original submission in place. The watcher never answers a prompt or retries an uncertain send. An exit, error or expired grace period before submission fails the dispatch.
-- Each role reports only to its direct owner. The leader accepts and cleans up internal work before returning a final result to the caller. Escalate blockers only when they require a higher-level decision. Callers leave the developer’s internal results and review files to the leader.
-- Only if your direct assignee lacks an active reply channel and writes designated handoff files for you, add `--watch "$SCRATCH/result.md" --watch "$SCRATCH/blocked.md"`. Use fresh paths, relative to the invoking directory or absolute, with existing parent directories. Publish complete files by atomic rename. The first nonempty file wakes the parent. After submission a blocked, failed or exited target also ends the file watcher. Agent idle may only mark an intermediate turn.
-- Without watch paths the watcher exits after delivery. Inside hc, successful delivery is silent. On a detected delivery failure it sends `[DISPATCH]` to its creator. The target still sends its own result or blocker. The child remains available for replies. After notification verify scope, actual artifacts and exit codes. A watcher notification alone does not prove acceptance. Clean up owned target and watcher terminals after verification. Plain `--bg` preserves synchronous initial delivery.
+### Read the receipt
+
+Save the launch receipt separately from the work under review. Yield the caller's terminal when only waiting remains.
+
+| Field | Meaning |
+| --- | --- |
+| `target`, `watcher` | hc IDs for the assignee and delivery process. The watcher sends the first task. Replies go to the owner. |
+| `delivery`, `files` | Initially `pending` and the list of optional watch paths. |
+| `scope`, `owner`, `team`, `runId`, `role`, `bot` | With `--json`, join each assignment to its direct owner and actual run. Absent scope, owner, team or run ID is `null`. |
+| `cwd`, `mode`, `trust`, `route`, `queuedAt` | With `--json`, the launch settings and UTC registration time. Verify actual model use in the agent session. |
+
+### Check delivery
+
+On notification, inspect `hc get <target>` and `hc read <watcher>` using the original IDs. The watcher waits up to 60 seconds for initial readiness and attempts one send.
+
+| State | Action |
+| --- | --- |
+| `pending` | The terminals are registered. Keep the original assignment in place. |
+| `delivery=blocked` | Inspect the startup prompt in the target terminal. Once the operator resolves it, the watcher sends on idle. Default grace is 300 seconds. Set `--blocked-timeout <seconds>` on both commands for 1–86400 seconds with `--async`. |
+| `sent` | The task reached the assignee. Expect a result or blocker from that assignee. Idle can mark an intermediate turn. |
+| `failed`, `unknown` or missing receipt | Inspect the original target and watcher before any resend. The target may already be running. A watcher never answers a prompt or retries an uncertain send. |
+
+Inside hc, a delivery-only watcher exits silently on success and reports detected failures with `[DISPATCH]`. A startup error, exit or expired grace period can end delivery.
+
+### Accept a result
+
+The assignee verifies the files, compares the reply address to `labels.owner` in `hc get "$HC_TERMINAL_ID"` and uses `hc send "$OWNER" "$MESSAGE"`. Send one scoped `[RESULT]` with the version, evidence and limits, or `[BLOCKED]` with the decision or failure. Follow any agreed team format.
+
+The direct owner checks outputs and exit codes against the requested version. Send corrections to the original assignee under the same scope. The leader handles internal reviews, retries and [partial deliveries](choosing-a-team.md#recover-a-partial-handoff). After acceptance, clean up owned targets and watchers with `hc kill` and `hc rm`.
+
+**File handoff.** If a direct assignee cannot reply, add `--watch "$SCRATCH/result.md" --watch "$SCRATCH/blocked.md"` to preview and launch. Choose new paths with existing parents. Relative paths start in the invoking directory. Publish a complete file by atomic rename. The first nonempty file wakes the parent. A blocked, failed or exited target after submission also ends the file watcher. Check the file contents and terminal before accepting.
 
 ## Context and permissions
 
-- Use lowercase letters, digits, underscores and hyphens for team, role and team skill names. Start with a letter or digit. A role's `bot` can use a local name, peer alias or workspace path. Relative peer paths in team bindings resolve from the caller workspace root.
-- Every role must be reachable from the leader. `spawn` lists permitted child roles and defaults to `[]`. A bot with forbidden spawn can only be a leaf. A role may narrow `rw` to `ro`. Adapters implement specific tool restrictions. Shell access, external programs and environment variables remain under control of the running agent, so use an OS sandbox when required.
-- The standard cwd, bot and repo context is followed by team `AGENTS.md`, then `roles/<role>/AGENTS.md`. Each shared instruction file can have an adjacent Git-ignored `AGENTS.local.md` loaded immediately after it. `bots memory` manages bot-local instructions. Team and role files are edited in their own directories.
-- Add `"skills": ["handoff"]` to a role to load `skills/handoff/SKILL.md` from this team. Omitted lists load no team skills. Other roles' instructions and unselected team skills stay outside the launch context. Choose a CLI supporting the required context and skill controls.
-- Use `BOTS_CURRENT_TEAM`, `BOTS_CURRENT_ROLE`, `BOTS_TEAM_DIR`, `BOTS_TEAM_SPAWN` (comma-separated) and `BOTS_TEAM_RUN_ID` in launched processes. Session directories use `runtime/sessions/teams/<team>/<run-id>/<role>/` in the caller workspace where supported. Use distinct `--name` values for concurrent instances of the same role.
+- Use lowercase letters, digits, underscores and hyphens for team, role and team skill names. Start with a letter or digit. A role can bind a local bot, peer alias or workspace path. Relative binding paths start at the caller's workspace root.
+- Every role must be reachable from the leader. `spawn` defaults to `[]`. A bot with forbidden spawn must be a leaf. Roles can narrow `rw` to `ro`. Tool restrictions depend on the adapter. Use OS isolation for shell access, external programs and environment variables when needed.
+- After the base context, the runner adds team `AGENTS.md` and then `roles/<role>/AGENTS.md`. Each can have an adjacent `AGENTS.local.md` loaded immediately afterward. Edit those files in place. `bots memory` manages the underlying bot's instructions.
+- A role with `"skills": ["handoff"]` loads this team's `skills/handoff/SKILL.md`. Omit the list to load no team skills. Other roles' instructions stay outside this role's injected context.
+- Check `BOTS_CURRENT_TEAM`, `BOTS_CURRENT_ROLE`, `BOTS_TEAM_DIR`, `BOTS_TEAM_SPAWN` (comma-separated) and `BOTS_TEAM_RUN_ID`. Supported adapters store sessions in the caller's `runtime/sessions/teams/<team>/<run-id>/<role>/`. Give concurrent instances of the same role distinct `--name` values.
 
 ## Local role bindings
 
-Merge settings into the caller's `.herdr-bots/config.local.jsonc`. A role override can replace the bot, route, [project trust](install-and-setup.md#project-trust), context or skills. The `skills` object here selects base sources. The team manifest selects team skills.
+Merge overrides into the caller's `.herdr-bots/config.local.jsonc`. This example keeps saved instructions and project or repository skills out of the auditor's injected context. The team manifest still controls team skills.
 
 ```jsonc
 {
@@ -110,4 +125,4 @@ Merge settings into the caller's `.herdr-bots/config.local.jsonc`. A role overri
 }
 ```
 
-Settings apply in order from workspace defaults to exact bot reference to team role. A role route takes priority over bot and task routes. Explicit launch flags apply last. Verify the source file and effective values with `bots team resolve delivery --role auditor --json`.
+The role can override the bot, route, [trust](install-and-setup.md#project-trust), context and skills. Settings apply from workspace defaults to exact bot reference to role. A role route wins over bot and task routes. Explicit launch flags apply last. Check `config.sources` and `route` with `bots team resolve delivery --role auditor --cwd . --json`.
