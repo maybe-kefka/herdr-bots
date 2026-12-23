@@ -7017,7 +7017,7 @@ import {
   writeFileSync as writeFileSync5
 } from "node:fs";
 import { spawnSync as spawnSync3 } from "node:child_process";
-import { delimiter, dirname as dirname7, join as join8, resolve as resolve8 } from "node:path";
+import { basename as basename5, delimiter, dirname as dirname7, join as join8, resolve as resolve8 } from "node:path";
 
 // src/adapters/index.ts
 import { createHash } from "node:crypto";
@@ -7345,7 +7345,7 @@ async function buildCliCommand(bot, launch, options = {}) {
   checkEnv(env, `Adapter "${launch.cli}" env`);
   const composed = command.composedPrompt;
   const passesFile = (path2) => command.args.some((arg) => arg === path2 || arg.endsWith("=" + path2));
-  const passesComposedDir = composed && command.args.some((arg) => {
+  const passesComposedDir = composed && basename4(composed.outputPath) === "AGENTS.md" && command.args.some((arg) => {
     const bundleDir = dirname6(composed.outputPath);
     return arg === bundleDir || arg.endsWith("=" + bundleDir);
   });
@@ -7787,13 +7787,24 @@ async function buildLaunchPlan(rawBotRef, options = {}) {
   };
 }
 function materializeComposedPrompt(composed) {
-  mkdirSync4(dirname7(composed.outputPath), { recursive: true });
+  const bundleDir = dirname7(composed.outputPath);
+  mkdirSync4(bundleDir, { recursive: true });
   writeFileSync5(composed.outputPath, renderComposedPrompt(composed), "utf8");
+  if (basename5(composed.outputPath) === "AGENTS.md") {
+    rmSync2(join8(bundleDir, "resources"), { recursive: true, force: true });
+  }
   for (const copy of composed.resourceCopies ?? []) {
     mkdirSync4(dirname7(copy.destination), { recursive: true });
-    copyFileSync2(copy.source, copy.destination);
-    if (process.platform !== "win32") {
-      chmodSync(copy.destination, statSync7(copy.source).mode & 511);
+    const temp = `${copy.destination}.${randomUUID4()}.tmp`;
+    try {
+      copyFileSync2(copy.source, temp);
+      if (process.platform !== "win32") {
+        chmodSync(temp, statSync7(copy.source).mode & 511 | 384);
+      }
+      rmSync2(copy.destination, { force: true });
+      renameSync2(temp, copy.destination);
+    } finally {
+      rmSync2(temp, { force: true });
     }
   }
 }
@@ -8568,7 +8579,7 @@ Use Node.js 20+, hc and an authenticated coding CLI. Each template flag works in
 - **Overrides.** Preview \`--launch <name>\` (exclusive with \`--cli\`), \`--cli\`, \`--provider\`, \`--model\`, \`--thinking\`, \`--fallback [index]\` (first is 0), \`--mode ro\` or \`--ephemeral\` with the intended launch flags. An unknown launch name fails. Switching CLI discards the previous launch's options.
 - **Context.** Session rules always load. Inspect \`cliCommand.context.promptFiles\`, \`skillPaths\` and \`missingSkillPaths\`. The target repository supplies project rules. Bot and saved repository instructions follow. A team adds team and role instructions and selected team skills. Use \`--repo <path>\` to select saved memory or \`--no-repo\` to skip it.
 - **Filters.** Check \`config.sources\`. Set \`defaults.context\` and \`defaults.skills\` by scope (\`cwd\`, \`bot\`, \`repo\`). Override by exact bot reference, then team role. Context takes booleans. Skills take booleans or directory names in a list. Empty lists disable the source. [Filter examples](${botGuide.href}#local-context-and-skill-filters).
-- **Trust.** Review project code before setting \`trustedRoots\`. Policies are \`inherit\`, \`always\` and \`never\`. Pi accepts grants and denials. AGY grants trust to the current directory for one session. Unsupported grants warn and unsupported denials stop the launch. Tool permissions remain separate. [Check project trust](${setupGuide.href}#project-trust).
+- **Trust.** Review project code before setting \`trustedRoots\`. Policies are \`inherit\`, \`always\` and \`never\`. Pi accepts grants and denials. AGY grants trust to the current directory for one session. Codex marks the current directory trusted or untrusted with a per-launch override. Unsupported grants warn and unsupported denials stop the launch. Tool permissions remain separate. [Check project trust](${setupGuide.href}#project-trust).
 - **Adapters.** \`bots adapters --json\` shows sources, binaries and capabilities. \`bots doctor\` checks configured binaries including fallbacks. [How to adapt a new CLI](${adapterGuide.href}).
 
 ## Create bots and teams

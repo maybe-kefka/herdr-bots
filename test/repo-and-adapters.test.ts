@@ -272,6 +272,7 @@ test("AGY run materializes the tagged bundle and exposes root-level Bot, Team an
     const botDir = join(home, ".herdr-bots", "bots", "auditor");
     writeFileSync(join(botDir, "helper.sh"), "#!/bin/sh\necho bot-helper\n", { mode: 0o755 });
     writeFileSync(join(botDir, "README.md"), "# Auditor Root README\n");
+    writeFileSync(join(botDir, "read-only.txt"), "read-only root note\n", { mode: 0o444 });
     mkdirSync(join(botDir, "scripts"), { recursive: true });
     writeFileSync(join(botDir, "scripts", "tool.sh"), "#!/bin/sh\necho tool\n", { mode: 0o755 });
     initTeam(resolveBotPaths(home), "crew", "auditor", true);
@@ -288,7 +289,10 @@ test("AGY run materializes the tagged bundle and exposes root-level Bot, Team an
     const bundleDir = composed.outputPath.replace(/[\\/]AGENTS\.md$/, "");
     const copies = composed.resourceCopies ?? [];
     const copySources = copies.map(copy => copy.source);
-    for (const rootFile of [join(botDir, "helper.sh"), join(botDir, "README.md"), join(teamDir, "team-extra.sh"), join(repoContext.dir, "repo-note.txt")]) {
+    for (const rootFile of [
+      join(botDir, "helper.sh"), join(botDir, "README.md"), join(botDir, "read-only.txt"),
+      join(teamDir, "team-extra.sh"), join(repoContext.dir, "repo-note.txt"),
+    ]) {
       assert.ok(copySources.includes(rootFile), `missing root resource copy for ${rootFile}`);
     }
     assert.ok(copies.every(copy => !copy.source.endsWith("AGENTS.md")));
@@ -325,7 +329,12 @@ test("AGY run materializes the tagged bundle and exposes root-level Bot, Team an
     assert.equal(readFileSync(helperCopy.destination, "utf8"), "#!/bin/sh\necho bot-helper\n");
     if (process.platform !== "win32") {
       assert.ok((statSync(helperCopy.destination).mode & 0o111) !== 0, "copied script keeps executable mode");
+      assert.ok((statSync(helperCopy.destination).mode & 0o200) !== 0, "copied resource stays writable for repeat launch");
     }
+    const readOnlyCopy = copies.find(copy => copy.source === join(botDir, "read-only.txt"))!;
+    assert.equal(readFileSync(readOnlyCopy.destination, "utf8"), "read-only root note\n");
+    executeLaunchPlan(plan);
+    assert.equal(readFileSync(readOnlyCopy.destination, "utf8"), "read-only root note\n");
     assert.ok(addedDirs.includes(bundleDir), "resource copies live inside the already-added bundle folder");
   } finally {
     if (originalTeam === undefined) delete process.env.BOTS_CURRENT_TEAM;

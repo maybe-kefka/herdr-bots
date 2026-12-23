@@ -4,7 +4,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { spawnSync, type SpawnSyncOptions } from "node:child_process";
-import { delimiter, dirname, join, resolve } from "node:path";
+import { basename, delimiter, dirname, join, resolve } from "node:path";
 import type {
   BotMode,
   ComposedPromptPlan,
@@ -365,13 +365,24 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
 }
 
 export function materializeComposedPrompt(composed: ComposedPromptPlan): void {
-  mkdirSync(dirname(composed.outputPath), { recursive: true });
+  const bundleDir = dirname(composed.outputPath);
+  mkdirSync(bundleDir, { recursive: true });
   writeFileSync(composed.outputPath, renderComposedPrompt(composed), "utf8");
+  if (basename(composed.outputPath) === "AGENTS.md") {
+    rmSync(join(bundleDir, "resources"), { recursive: true, force: true });
+  }
   for (const copy of composed.resourceCopies ?? []) {
     mkdirSync(dirname(copy.destination), { recursive: true });
-    copyFileSync(copy.source, copy.destination);
-    if (process.platform !== "win32") {
-      chmodSync(copy.destination, statSync(copy.source).mode & 0o777);
+    const temp = `${copy.destination}.${randomUUID()}.tmp`;
+    try {
+      copyFileSync(copy.source, temp);
+      if (process.platform !== "win32") {
+        chmodSync(temp, (statSync(copy.source).mode & 0o777) | 0o600);
+      }
+      rmSync(copy.destination, { force: true });
+      renameSync(temp, copy.destination);
+    } finally {
+      rmSync(temp, { force: true });
     }
   }
 }

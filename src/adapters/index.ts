@@ -357,7 +357,7 @@ export async function buildCliCommand(
   // 优先使用原生指令通道。只有实际投递任务时才能用首条消息兜底。
   const composed = command.composedPrompt;
   const passesFile = (path: string) => command.args.some(arg => arg === path || arg.endsWith("=" + path));
-  const passesComposedDir = composed && command.args.some(arg => {
+  const passesComposedDir = composed && basename(composed.outputPath) === "AGENTS.md" && command.args.some(arg => {
     const bundleDir = dirname(composed.outputPath);
     return arg === bundleDir || arg.endsWith("=" + bundleDir);
   });
