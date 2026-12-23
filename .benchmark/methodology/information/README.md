@@ -10,6 +10,8 @@
 
 ## 信息粒度、证据溯源与交付/核验分离
 
+第六轮信息粒度实验的[成绩与机制说明](granularity/findings.md)汇总了 dev 6.1 与封存 holdout 6.2 的 Stage A 五组和 Stage B 三组对照、dev 6.0 的提示契约修正及公开 Skill 采纳建议。
+
 [第六轮实验协议](granularity/protocol.md)把执行者信息粒度和评审可见材料分开。Stage A 固定权威事实、权限和验收要求，只改变执行者视图（`full`、`summary`、`summary-index`、`catalog`、`role-facts-index`），评审统一查看冻结完整原件；Stage B 固定执行者成稿，只改变评审材料（`summary-only`、`full-sources`、`full-sources-with-trace`），并预留异模型与人工抽检校准字段。
 
 [任务集](granularity/tasks.mjs)包含 `dev` 与独立封存的 `holdout` 各 8 题，各覆盖四类场景：摘要遗漏关键细节、同级权威冲突须 HOLD 并路由裁定人、混入过时/无关历史背景防跨期外推，以及任务中途变更版本或适用范围须重检证据。`frozen.json` 冻结任务与协议 SHA-256 指纹及预算/请求上限。
