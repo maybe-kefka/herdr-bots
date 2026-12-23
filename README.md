@@ -7,7 +7,7 @@
 [![skills.sh · herdr-bots](https://img.shields.io/badge/skills.sh-herdr--bots-111111)](https://skills.sh/maybe-kefka/herdr-bots/herdr-bots)
 ![Node.js >= 20](https://img.shields.io/badge/node-%3E%3D20-339933?logo=node.js&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-ESM-3178C6?logo=typescript&logoColor=white)
-![Agents](https://img.shields.io/badge/agents-pi%20%7C%20agy%20%7C%20codex%20%7C%20claude%20%7C%20custom-6E56CF)
+![Agents](https://img.shields.io/badge/agents-pi%20%7C%20agy%20%7C%20codex%20%7C%20custom-6E56CF)
 ![Zero Global State](https://img.shields.io/badge/state-zero%20global%20config-0EA5E9)
 ![License: MIT](https://img.shields.io/badge/license-MIT-green)
 
@@ -25,7 +25,7 @@
 
 ## 快速开始
 
-下面的例子使用 [Pi](https://pi.dev/) 和它已配置好的默认模型。请先准备 Node.js 20+ 和 [herdr-core](https://github.com/herdrdev/herdr-core)（`hc`）。后台任务依赖 `hc`，`bots doctor` 也会检查它。你也可以换用 Codex、Claude Code、AGY 或[自定义适配器](skills/herdr-bots/references/how-to-adapt-new-cli.md)。
+下面的例子使用 [Pi](https://pi.dev/) 和它已配置好的默认模型。请先准备 Node.js 20+ 和 [herdr-core](https://github.com/herdrdev/herdr-core)（`hc`）。后台任务依赖 `hc`，`bots doctor` 也会检查它。你也可以换用 Codex、AGY 或[自定义适配器](skills/herdr-bots/references/how-to-adapt-new-cli.md)。
 
 在项目根目录用 [skills.sh CLI](https://skills.sh/docs/cli) 安装 Skill，按提示选择编码 Agent 和项目级安装；离线时直接把 [Skill 目录](skills/herdr-bots/) 完整复制到 `.agents/skills/herdr-bots/`。
 
@@ -122,7 +122,7 @@ Console 和 Coordinator 默认可读写，获准后可派发任务；普通 `bot
 
 如果看到 `delivery=blocked`，请到目标终端处理确认提示。watcher 会等它恢复空闲后再投递一次，默认等待 300 秒，可用 `--blocked-timeout` 调整。只有执行者无法主动回报时，才用 `--watch` 监听交付文件，并选择已有目录下尚不存在的新文件名。详见[异步交接](skills/herdr-bots/references/teams.md#asynchronous-handoff)。
 
-项目目录里的资源和自定义适配器可能执行代码。确认目录内容安全后，可在调用方 `config.local.jsonc` 的顶层配置 `trustedRoots`，或在 `defaults`、具体 Bot（`bots[ref]`）或角色（`roles[team/role]`）下与 `launch` 同级配置 `trust`。Pi 支持单次授权（`--approve`）和拒绝（`--no-approve`）；AGY 通过 `--settings` 为实际工作目录授予单次会话级信任（不支持 `trust=never`，强制设为 `never` 会中止启动）。两者都只影响本次启动，不修改全局设置和工具权限。其他内置适配器沿用原生信任机制，遇到不支持的授权会发出警告，不支持的拒绝会中止启动。用 `bots doctor` 检查目录、启动配置和适配器，详见[项目信任](skills/herdr-bots/references/install-and-setup.md#project-trust)。
+项目目录里的资源和自定义适配器可能执行代码。确认目录内容安全后，可在调用方 `config.local.jsonc` 的顶层配置 `trustedRoots`，或在 `defaults`、具体 Bot（`bots[ref]`）或角色（`roles[team/role]`）下与 `launch` 同级配置 `trust`。Pi 支持单次授权（`--approve`）和拒绝（`--no-approve`）；AGY 通过 `--settings` 为实际工作目录授予单次会话级信任（不支持 `trust=never`，强制设为 `never` 会中止启动）；Codex 通过单次配置覆盖把实际工作目录标记为 `trusted` 或 `untrusted`。它们都只影响本次启动，不修改全局设置和工具权限。自定义适配器未声明对应能力时沿用原生信任机制，遇到不支持的授权会发出警告，不支持的拒绝会中止启动。用 `bots doctor` 检查目录、启动配置和适配器，详见[项目信任](skills/herdr-bots/references/install-and-setup.md#project-trust)。
 
 ## 更多文档
 

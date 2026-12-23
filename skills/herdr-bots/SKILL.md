@@ -9,7 +9,7 @@ description: Set up a .herdr-bots workspace, configure coding agents, launch Con
 
 ## Set up a project
 
-Use Node.js 20+, `hc` and an authenticated coding CLI. The defaults use Pi's configured model. Copy the whole Skill to `.agents/skills/herdr-bots/`. From the project root run the following commands. Review any existing `.herdr-bots/adapters/` first. Node executes adapter code during diagnostics and previews.
+Use Node.js 20+, `hc` and an authenticated coding CLI. The defaults use Pi's configured model; built-in adapters are Pi, AGY and Codex. Copy the whole Skill to `.agents/skills/herdr-bots/`. From the project root run the following commands. Review any existing `.herdr-bots/adapters/` first. Node executes adapter code during diagnostics and previews.
 
 ```sh
 node .agents/skills/herdr-bots/scripts/bots.mjs setup --home . --with-console --with-coordinator

@@ -7,7 +7,7 @@
 [![skills.sh · herdr-bots](https://img.shields.io/badge/skills.sh-herdr--bots-111111)](https://skills.sh/maybe-kefka/herdr-bots/herdr-bots)
 ![Node.js >= 20](https://img.shields.io/badge/node-%3E%3D20-339933?logo=node.js&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-ESM-3178C6?logo=typescript&logoColor=white)
-![Agents](https://img.shields.io/badge/agents-pi%20%7C%20agy%20%7C%20codex%20%7C%20claude%20%7C%20custom-6E56CF)
+![Agents](https://img.shields.io/badge/agents-pi%20%7C%20agy%20%7C%20codex%20%7C%20custom-6E56CF)
 ![Zero Global State](https://img.shields.io/badge/state-zero%20global%20config-0EA5E9)
 ![License: MIT](https://img.shields.io/badge/license-MIT-green)
 
@@ -25,7 +25,7 @@ With `herdr-bots`, you can save each setup as a bot with its own instructions, s
 
 ## Quick Start
 
-The example uses [Pi](https://pi.dev/) with its default model already configured. Install Node.js 20+ and [herdr-core](https://github.com/herdrdev/herdr-core) (`hc`). Background tasks rely on `hc`, and `bots doctor` checks for it. You can also switch to Codex, Claude Code, AGY or a [custom adapter](skills/herdr-bots/references/how-to-adapt-new-cli.md).
+The example uses [Pi](https://pi.dev/) with its default model already configured. Install Node.js 20+ and [herdr-core](https://github.com/herdrdev/herdr-core) (`hc`). Background tasks rely on `hc`, and `bots doctor` checks for it. You can also switch to Codex, AGY or a [custom adapter](skills/herdr-bots/references/how-to-adapt-new-cli.md).
 
 From your project root, install the Skill with the [skills.sh CLI](https://skills.sh/docs/cli), choosing your coding agent and project scope if prompted. For an offline install, copy the entire [Skill directory](skills/herdr-bots/) to `.agents/skills/herdr-bots/`.
 
@@ -122,7 +122,7 @@ Check `terminalName` in the background preview. For generated names over 32 char
 
 If you see `delivery=blocked`, answer the prompt in the target terminal. The watcher waits up to 300 seconds by default and retries delivery once the session is idle; adjust this limit with `--blocked-timeout`. Use `--watch` only when the assignee cannot report back directly, picking a new file name in an existing directory. See [asynchronous handoff](skills/herdr-bots/references/teams.md#asynchronous-handoff).
 
-Project resources and custom adapters can execute code. After reviewing a directory tree, set top-level `trustedRoots` in the caller's `config.local.jsonc`, or set `trust` alongside `launch` under `defaults`, a specific bot (`bots[ref]`) or a role (`roles[team/role]`). Pi supports per-launch grant (`--approve`) and denial (`--no-approve`); AGY grants single-session trust to the resolved working directory via `--settings` (and rejects `trust=never`). Both apply to one launch only and leave global settings and tool permissions unchanged. Other built-in adapters keep native trust behavior, warning on unsupported grants and failing on unsupported denials. Run `bots doctor` to check directories, launch settings and adapters, and see [project trust](skills/herdr-bots/references/install-and-setup.md#project-trust).
+Project resources and custom adapters can execute code. After reviewing a directory tree, set top-level `trustedRoots` in the caller's `config.local.jsonc`, or set `trust` alongside `launch` under `defaults`, a specific bot (`bots[ref]`) or a role (`roles[team/role]`). Pi supports per-launch grant (`--approve`) and denial (`--no-approve`); AGY grants single-session trust to the resolved working directory via `--settings` (and rejects `trust=never`); Codex marks the resolved working directory as `trusted` or `untrusted` with a per-launch config override. All apply to one launch only and leave global settings and tool permissions unchanged. Custom adapters without those capabilities keep native trust behavior, warning on unsupported grants and failing on unsupported denials. Run `bots doctor` to check directories, launch settings and adapters, and see [project trust](skills/herdr-bots/references/install-and-setup.md#project-trust).
 
 ## More docs
 

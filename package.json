@@ -46,8 +46,7 @@
     "cli",
     "pi",
     "agy",
-    "codex",
-    "claude"
+    "codex"
   ],
   "license": "MIT"
 }

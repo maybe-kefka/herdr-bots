@@ -14,7 +14,7 @@ import type {
   LaunchPlan,
   SpawnPolicy,
 } from "../types.js";
-import { buildCliCommand, readSessionRules, SESSION_RULES_PATH } from "../adapters/index.js";
+import { buildCliCommand, readSessionRules, renderComposedPrompt, SESSION_RULES_PATH } from "../adapters/index.js";
 import { AdapterRegistry } from "./adapter-registry.js";
 import { assertCanWriteTracked } from "./docs-store.js";
 import { ASSETS_DIR, PACKAGE_ROOT, isPersonalWorkspace, resolveBotsPaths } from "./paths.js";
@@ -222,6 +222,7 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
   // Nested launches inherit this directory already. Keep it first, exactly once.
   const inheritedPath = process.env.PATH ? process.env.PATH.split(delimiter) : [];
   const childEnvVars: Record<string, string> = {
+    ...cliCommand.env,
     PATH: [callerPaths.runtimeBinDir, ...inheritedPath.filter((p) => p !== callerPaths.runtimeBinDir)].join(delimiter),
     HERDR_BOTS_HOME: callerPaths.home,
     BOTS_CURRENT_BOT: ref.isExternalPeer && team && ref.peerLabel?.startsWith(".")
@@ -364,11 +365,7 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
 
 function materializeComposedPrompt(composed: ComposedPromptPlan): void {
   mkdirSync(dirname(composed.outputPath), { recursive: true });
-  const sections = composed.sources.map((src) => {
-    const body = readFileSync(src.path, "utf8").trim();
-    return `<!-- source: ${src.path} -->\n## ${src.label}\n\n${body}`;
-  });
-  writeFileSync(composed.outputPath, `${sections.join("\n\n---\n\n")}\n`, "utf8");
+  writeFileSync(composed.outputPath, renderComposedPrompt(composed), "utf8");
 }
 
 function runChecked(cmd: string, args: string[], opts: SpawnSyncOptions = {}): void {

@@ -23,7 +23,7 @@ function sandbox(t: TestContext) {
   // and isolated from real hc E2E tests.
   const fixtureBin = join(root, "fixture bin");
   mkdirSync(fixtureBin, { recursive: true });
-  for (const name of ["hc", "pi", "agy", "claude", "codex"]) {
+  for (const name of ["hc", "pi", "agy", "codex"]) {
     writeFileSync(join(fixtureBin, process.platform === "win32" ? `${name}.exe` : name), "", { mode: 0o755 });
   }
   const systemPath = process.platform === "win32"
@@ -102,7 +102,7 @@ test("global workspace commands share -g/--global, reject --home conflicts and o
   assert.equal(doctor.homeResolvedBy, "explicit");
   assert.equal(doctor.checks.find((check: { name: string }) => check.name === "hc").ok, true);
   assert.equal(doctor.checks.find((check: { name: string }) => check.name === "cli:pi").ok, true);
-  assert.equal(json(["adapters", "-g"]).length, 4);
+  assert.equal(json(["adapters", "-g"]).length, 3);
   assert.deepEqual(json(["peers", "-g"]), {});
 
   // repo, memory and doc subcommands honour the personal workspace.

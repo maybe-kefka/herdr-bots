@@ -82,17 +82,15 @@ export function checkEnv(value: unknown, label: string): asserts value is Record
   }
 }
 
-// 与模型、信任、工具权限和会话隔离相关的参数由适配器生成。
+// 与模型、信任、工具权限、上下文注入和会话/目录隔离相关的参数由适配器生成。
 const managedFlags = new Set([
   "--", "--cli", "--provider", "--model", "-m", "--thinking", "--effort", "--mode", "--sandbox", "-s",
-  "--permission-mode", "--dangerously-skip-permissions", "--dangerously-bypass-approvals-and-sandbox",
+  "--dangerously-skip-permissions", "--dangerously-bypass-approvals-and-sandbox", "--dangerously-bypass-hook-trust",
   "--approve", "--no-approve", "-na", "--ask-for-approval", "-a", "--full-auto", "--yolo",
-  "--tools", "--exclude-tools", "--allowedTools", "--disallowedTools", "--allowed-tools", "--disallowed-tools",
+  "--tools", "--exclude-tools",
   "--agent-dir", "--session", "--session-dir", "--session-id", "--resume", "--continue", "--fork",
   "--no-session", "--no-daemon", "--cd", "-C", "--add-dir", "--config", "-c", "--settings",
-  "--append-system-prompt", "--append-system-prompt-file", "--system-prompt", "--system-prompt-file",
-  "--prompt-interactive", "--prompt", "--print", "-p", "--no-context-files", "--no-project-doc",
-  "--no-skills", "--skill", "--output-format", "--input-format",
+  "--append-system-prompt", "--prompt", "--print", "-p", "--no-context-files", "--no-skills", "--skill",
 ]);
 
 function parseConfig(file: string, content?: string): ConfigDocument {

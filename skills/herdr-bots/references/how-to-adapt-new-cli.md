@@ -36,7 +36,7 @@ Run `bots setup` if needed. Create `.herdr-bots/adapters/` and save this example
 export default {
   name: "acme",
   binary: "acme-agent",
-  capabilities: ["model", "provider", "thinking", "prompt-file", "skills", "read-only-sandbox", "sessions", "ephemeral"],
+  capabilities: ["model", "provider", "thinking", "prompt-file", "skills", "cwd-context-control", "read-only-sandbox", "sessions", "ephemeral"],
   build({ launch, mode, context, sessionsDir, ephemeral, planSinglePromptFile }) {
     const args = ["chat"];
     if (launch.model) args.push("--model", launch.model);
@@ -110,7 +110,8 @@ interface AdapterBuildInput {
   sessionsDir: string;
   ephemeral: boolean;
   context: ComposedContext;
-  planSinglePromptFile(): { path: string | null; composed: ComposedPromptPlan | null };
+  planSinglePromptFile(options?: ComposedPromptOptions): { path: string | null; composed: ComposedPromptPlan | null };
+  renderComposedPrompt(plan: ComposedPromptPlan): string;
 }
 
 interface AdapterCommand {
@@ -119,12 +120,24 @@ interface AdapterCommand {
   composedPrompt?: ComposedPromptPlan | null;
   inlinePromptFiles?: PromptFileEntry[];
   notes?: string[];
+  env?: Record<string, string>;
+  rulesDelivered?: boolean;
 }
 
 interface ComposedContext {
   promptFiles: PromptFileEntry[];
   skillPaths: string[];
   missingSkillPaths: string[];
+}
+interface ComposedPromptOptions {
+  always?: boolean;
+  includeSkills?: boolean;
+  layout?: "file" | "agy";
+}
+interface SkillIndexEntry {
+  name: string;
+  description: string;
+  location: string;
 }
 interface PromptFileEntry {
   layer: "session" | "bot" | "bot-memory" | "repo" | "team" | "team-local" | "role" | "role-local";
@@ -134,14 +147,16 @@ interface PromptFileEntry {
 interface ComposedPromptPlan {
   outputPath: string;
   sources: PromptFileEntry[];
+  skills?: SkillIndexEntry[];
 }
 ```
 
 ### Build arguments
 
-- `name` must match the lookup key. `binary` is an executable name or absolute path. Supply each argument as a separate string without shell quoting. `capabilities` describe what the adapter supports.
+- `name` must match the lookup key. `binary` is an executable name or absolute path. Supply each argument as a separate string without shell quoting. `capabilities` declare supported features: `provider`, `model`, `thinking`, `prompt-files`, `prompt-file`, `skills`, `skill-index`, `sessions`, `ephemeral`, `tool-exclusions`, `cwd-context-control`, `project-trust` or `project-trust-grant`. The runner uses them to emit consistent capability notes instead of silently dropping requested settings.
 - By default `doctor` looks for the binary on `PATH`. A custom `probe` returns a path or diagnostic string on success and `null` when unavailable. Throwing fails the check.
 - The runner applies the launch `command` and appends extra `args` after `build`. It reads `env` values in the target process. `launch` holds the selected CLI and nullable provider, model and thinking values after fallback and overrides. `mode` is the effective `ro` or `rw`. `bot` includes the name, directory, tool settings and effective `inheritCwdContext`.
+- `env` supplies non-secret default variables for this adapter process (for example disabling auto-update). They are merged into `childEnvVars`; configured `launch.env` values keep their existing isolation.
 - `repoContext` supplies the canonical `repoRoot`, memory `dir` and `exists` when identified. In team sessions `team` includes the run ID, role and directory.
 - If the CLI supports session directories, use the caller's `sessionsDir` and return it for creation at launch. For `ephemeral`, disable persistence with native flags. The runner skips directory creation.
 
@@ -153,12 +168,13 @@ Preserve `context.promptFiles` order. Mandatory session rules come first, follow
 | --- | --- |
 | Multiple prompt files | Pass each path in order as a separate argument or the value after `=`. |
 | One prompt file | Call `planSinglePromptFile()`. Pass `path` and return `composed` as `composedPrompt`. A single source uses its original path. The runner materializes a combined file only at launch. |
+| Tagged composed prompt | Call `planSinglePromptFile({ always: true, includeSkills: !capabilities.includes("skills") })`. Composed output contains `<herdr_bots_context>` sections in `context.promptFiles` order with `source` attributes plus `<available_skills>` when requested. Use `renderComposedPrompt(plan)` when a CLI needs the text itself rather than a path. `layout: "agy"` writes `composed/agy-<hash>/AGENTS.md`. |
 | Text only | Include the exact `sessionRules` text in a native prompt argument for interactive launches. Verify that the executable consumes it. |
 
-`hasTaskEnvelope` is true for `--bg` with a task or brief. If the command lacks a rules channel, the runner includes the rules in that message. Return `inlinePromptFiles: context.promptFiles` for additional instruction pointers. Avoid an extra startup turn before delivery. Without an envelope, a missing rules channel fails the preview.
+`hasTaskEnvelope` is true for `--bg` with a task or brief. If the command lacks a rules channel, the runner includes the rules in that message. Return `inlinePromptFiles: context.promptFiles` for additional instruction pointers. Avoid an extra startup turn before delivery. Without an envelope, a missing rules channel fails the preview. When an adapter injects the composed prompt through an escaped or encoded config value, return `rulesDelivered: true` so the runner recognizes the rules channel. The runner also reports `context.missingSkillPaths` and all unsupported capability requests in `notes`.
 
 ## Per-launch project trust
 
-Declare `project-trust` when the adapter supports both grants and denials for one process. Use `project-trust-grant` for grants alone. AGY passes the canonical cwd in `--settings` under `trustedWorkspaces` for that session. The caller resolves [trusted roots](install-and-setup.md#project-trust) and supplies effective `trust`. Map `inherit` to no flag. Pi maps `always` to `--approve` and `never` to `--no-approve`. Preserve sandbox, tool approvals and saved settings.
+Declare `project-trust` when the adapter supports both grants and denials for one process. Use `project-trust-grant` for grants alone. AGY passes the canonical cwd in `--settings` under `trustedWorkspaces` for that session. Codex uses a per-launch inline `projects` config override to mark the canonical cwd `trusted` or `untrusted` without touching `~/.codex/config.toml`. The caller resolves [trusted roots](install-and-setup.md#project-trust) and supplies effective `trust`. Map `inherit` to no flag. Pi maps `always` to `--approve` and `never` to `--no-approve`. Preserve sandbox, tool approvals and saved settings.
 
 With neither capability, a requested grant becomes `inherit` with a warning. A denial requires `project-trust` and otherwise fails before `build`. Verify all three policies in a fresh directory, including any fallback or workspace override.
