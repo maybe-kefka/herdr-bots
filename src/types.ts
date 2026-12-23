@@ -82,6 +82,7 @@ export interface ResolvedLaunch extends LaunchEntry {
 }
 
 export interface LaunchOverrides {
+  launch?: string;
   cli?: string;
   provider?: string;
   model?: string;

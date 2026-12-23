@@ -39,19 +39,19 @@ npx skills add maybe-kefka/herdr-bots --skill herdr-bots
 node .agents/skills/herdr-bots/scripts/bots.mjs setup --with-console --with-coordinator
 ```
 
-如果 Skill 在其他目录，把路径替换成 `node <实际 Skill 路径>/scripts/bots.mjs`；Windows cmd/PowerShell 和含空格路径同样直接运行 `node <skill-dir>\scripts\bots.mjs`。日常使用不需要全局 `bots` 命令：在项目根目录用 `node .agents/skills/herdr-bots/scripts/bots.mjs`，在 `console`/`coord`/`run` 启动的 Agent 子会话内直接用 `bots`（内部 runtime shim 会把 `.herdr-bots/runtime/bin/` 加到 `PATH` 最前面）。只有想在项目外也使用 `bots` 命令时，才需要下文的本地 npm 全局安装。
+如果 Skill 在其他目录，把路径替换成 `node <实际 Skill 路径>/scripts/bots.mjs`；Windows cmd/PowerShell 和含空格路径同样直接运行 `node <skill-dir>\scripts\bots.mjs`。日常使用不需要全局 `bots` 命令：在项目根目录用 `node .agents/skills/herdr-bots/scripts/bots.mjs`，在 `run` 启动的 Agent 子会话内直接用 `bots`（内部 runtime shim 会把 `.herdr-bots/runtime/bin/` 加到 `PATH` 最前面）。只有想在项目外也使用 `bots` 命令时，才需要下文的本地 npm 全局安装。
 
 首次新建 `.herdr-bots/config.local.jsonc` 时，`setup` 会写入默认 `defaults.launch`（使用 Pi 已配置的模型）；若配置文件已存在，则保留原内容。运行 `node .agents/skills/herdr-bots/scripts/bots.mjs config --edit` 可交互修改；用 `config console --json` 查看刚创建的 Console 启动设置，或查看已配置团队的角色（例如本仓自带团队的 `config --role iteration/spec-reviewer`）。工作区可通过 `extends` 显式继承共享配置。详见[启动配置和代理说明](skills/herdr-bots/references/install-and-setup.md#4-configure-configlocaljsonc)。
 
-先检查环境和启动计划。两条 `--resolve` 命令只做只读预览，不会启动会话：
+先检查环境和启动计划。`resolve` 只读预览，`--cwd .` 让 Bot 在当前项目工作。省略该参数时，以下两个 Bot 和其他本地 Bot 一样默认在各自的 Bot 目录工作。
 
 ```bash
 node .agents/skills/herdr-bots/scripts/bots.mjs doctor
-node .agents/skills/herdr-bots/scripts/bots.mjs console --resolve
-node .agents/skills/herdr-bots/scripts/bots.mjs coord --resolve
+node .agents/skills/herdr-bots/scripts/bots.mjs resolve console --cwd .
+node .agents/skills/herdr-bots/scripts/bots.mjs resolve coordinator --cwd .
 ```
 
-用 `node .agents/skills/herdr-bots/scripts/bots.mjs console` 开始对话。经你授权，Console 可以把任务交给其他 Bot，排队后就能接收你的下一条消息。如果想直接和推进单个项目的 Coordinator 对话，用 `node .agents/skills/herdr-bots/scripts/bots.mjs coord`。Pi 会分开保存两者的会话。
+用 `node .agents/skills/herdr-bots/scripts/bots.mjs run console --cwd .` 开始对话。经你授权，Console 可以把任务交给其他 Bot，排队后就能接收你的下一条消息。如果想直接和推进单个项目的 Coordinator 对话，用 `node .agents/skills/herdr-bots/scripts/bots.mjs run coordinator --cwd .`。Pi 会分开保存两者的会话。
 
 两个 `--with-*` 选项可单独使用。只运行 `setup` 会初始化工作区，保留已有 Bot、配置和会话。下文用 `bots` 指代 `node .agents/skills/herdr-bots/scripts/bots.mjs`（在 Agent 子会话或可选全局安装中可直接运行 `bots`）。
 
@@ -61,7 +61,7 @@ node .agents/skills/herdr-bots/scripts/bots.mjs coord --resolve
 
 本仓采用**项目零安装**：完整 Skill 目录本身就是离线、零第三方依赖的打包 CLI。`setup` 只维护 `.herdr-bots/` 工作区，不改动宿主 `package.json`、锁文件、`node_modules`、持久 `PATH`、项目 bin（如 `.herdr-bots/bin/bots`）或全局目录；旧项目已有的 `.herdr-bots/bin/bots`、配置和用户文件都会保留，迁移时手工检查、备份并移除旧入口即可。
 
-`-g/--global` 是 bots 的**个人工作区**开关，与 npm 的 `-g` 安装范围相互独立。个人工作区位于 `~/.herdr-bots/`，用 `-g` / `--global` 显式选择，适用于 `setup`、`config`、`ls`、`peers`、`adapters`、`doctor`、`init`、`repo`、`memory`、`doc`、`resolve`、`run`、`console`、`coord` 和 `team` 子命令。它与 `--home` 互斥，且优先于 `$HERDR_BOTS_HOME`。带 `-g` 运行 `bots run <bot>` 或 `bots resolve <bot>` 时，默认以调用时目录为工作目录，可用 `--cwd` 覆盖。家目录下已有 `~/.herdr-bots/` 不会让普通项目自动继承；个人工作区也不授予整个家目录的共享 Bot 写权限，编辑共享 Bot 必须在 `~/.herdr-bots/` 内执行。
+`-g/--global` 是 bots 的**个人工作区**开关，与 npm 的 `-g` 安装范围相互独立。个人工作区位于 `~/.herdr-bots/`，用 `-g` / `--global` 显式选择，适用于 `setup`、`config`、`ls`、`peers`、`adapters`、`doctor`、`init`、`repo`、`memory`、`doc`、`resolve`、`run` 和 `team` 子命令。它与 `--home` 互斥，且优先于 `$HERDR_BOTS_HOME`。带 `-g` 运行 `bots run <bot>` 或 `bots resolve <bot>` 时，默认以调用时目录为工作目录，可用 `--cwd` 覆盖。家目录下已有 `~/.herdr-bots/` 不会让普通项目自动继承；个人工作区也不授予整个家目录的共享 Bot 写权限，编辑共享 Bot 必须在 `~/.herdr-bots/` 内执行。
 
 如果确实需要在项目外使用 `bots` 命令，可以把本地 Skill 目录作为私有 npm 包离线安装。Skill 自带最小 `package.json`（`name=herdr-bots`、`private=true`、`bin.bots=./scripts/bots.mjs`，无依赖、无安装钩子，禁止发布）。安装前先检查 `npm prefix -g` 下的启动器（Unix 为 `bin/bots*`，Windows 为 prefix 根目录的 `bots`/`bots.cmd`/`bots.ps1`）和包目录（Unix 为 `lib/node_modules/herdr-bots`，Windows 为 `node_modules/herdr-bots`）。根据 npm 11 实测：全新安装遇到手写启动器时会报 `EEXIST` 并保留该启动器（若同时存在外来包目录，两者都会保留）；但只有外来包目录时，npm 可能直接替换或删除它；更新已有 npm 安装时也可能覆盖被手改的启动器。遇到冲突请先备份或移走，绝不使用 `--force`。旧开发版遗留的全局启动器或数据目录不会自动清理，请手工检查、备份并移除，避免 `PATH` 中出现多个 `bots`。
 
@@ -74,7 +74,7 @@ npm uninstall -g herdr-bots
 
 `--install-links` 会把包复制进 npm prefix，源目录删除或移动后仍可用且卸载干净；不带 `--install-links` 的目录安装可能只建符号链接，移源后会失效且卸载可能留下悬空 bin 链接。离线 `npm pack` 后安装本地 `.tgz` 与 `--install-links` 效果相同。npm 全局安装只提供命令，不决定工作区；工作区仍按 `--home`、`-g/--global`、`$HERDR_BOTS_HOME` 或祖先发现确定。平台不支持时只使用受支持的入口，不要手写启动器。
 
-启动子 Bot 时，内部 runtime shim 会生成 `<caller>/.herdr-bots/runtime/bin/bots` 并将其所在目录前置到子进程 `PATH`；Windows 同时生成 `bots`（Git Bash/POSIX）、代码页无关的 `bots.cmd`（cmd/PowerShell）与内部 ASCII 辅助脚本 `herdr-bots-launcher.ps1`，保留控制台代码页、环境、cwd、特殊参数和真实退出码。`--resolve` 干跑保持严格只读。
+启动子 Bot 时，内部 runtime shim 会生成 `<caller>/.herdr-bots/runtime/bin/bots` 并将其所在目录前置到子进程 `PATH`；Windows 同时生成 `bots`（Git Bash/POSIX）、代码页无关的 `bots.cmd`（cmd/PowerShell）与内部 ASCII 辅助脚本 `herdr-bots-launcher.ps1`，保留控制台代码页、环境、cwd、特殊参数和真实退出码。`resolve` 干跑保持严格只读。
 
 ### 创建一个审查 Bot
 
@@ -135,7 +135,7 @@ Console 和 Coordinator 默认可读写，获准后可派发任务；普通 `bot
 
 ## 开发
 
-在开发仓执行 `npm ci`、`npm run typecheck` 和 `npm test`（安装依赖和运行测试都会触发重新打包）。根 `package.json` 的 `bin.bots` 与 `scripts.bots` 均指向打包入口 `skills/herdr-bots/scripts/bots.mjs`：构建后可用 `npm run bots -- console --resolve` 预览、`npm run bots -- console` 启动；本地验证 `npx --offline --no --ignore-scripts bots --version` 时请使用隔离缓存（例如 `npm_config_cache=<临时目录>`），或直接运行 `node skills/herdr-bots/scripts/bots.mjs --version`，避免 npm 11 旧缓存残留旧启动器路径。普通项目只需复制 Skill 并直接运行 `node .agents/skills/herdr-bots/scripts/bots.mjs`，没有项目 bin，也不通过 `npx` 下载 CLI。
+在开发仓执行 `npm ci`、`npm run typecheck` 和 `npm test`（安装依赖和运行测试都会触发重新打包）。根 `package.json` 的 `bin.bots` 与 `scripts.bots` 均指向打包入口 `skills/herdr-bots/scripts/bots.mjs`：构建后可用 `npm run bots -- resolve console --cwd .` 预览、`npm run bots -- run console --cwd .` 启动；本地验证 `npx --offline --no --ignore-scripts bots --version` 时请使用隔离缓存（例如 `npm_config_cache=<临时目录>`），或直接运行 `node skills/herdr-bots/scripts/bots.mjs --version`，避免 npm 11 旧缓存残留旧启动器路径。普通项目只需复制 Skill 并直接运行 `node .agents/skills/herdr-bots/scripts/bots.mjs`，没有项目 bin，也不通过 `npx` 下载 CLI。
 
 运行 `npm run hooks:install` 可启用 `.githooks/pre-commit`，`npm run check:bundle` 用于校验暂存内容与分发包是否一致；若校验失败，运行 `npm run build` 重建并暂存对应产物。提交范围、hook 行为和校验步骤见 [AGENTS.md](AGENTS.md)。GitHub Actions 会在 push 和 PR 时基于原始索引执行校验。
 

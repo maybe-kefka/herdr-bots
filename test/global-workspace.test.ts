@@ -118,7 +118,7 @@ test("global workspace commands share -g/--global, reject --home conflicts and o
   assert.equal(docDenied.status, 1);
   assert.match(docDenied.stderr, /Permission denied/);
 
-  // Teams and shortcuts resolve personal bots and use the invocation cwd unless --cwd overrides.
+  // Teams and bot commands resolve personal bots and use the invocation cwd unless --cwd overrides.
   assert.equal(bots(["team", "init", "solo", "-g", "--bot", "helper", "--local"], { cwd: project }).status, 0);
   assert.equal(json(["team", "ls", "-g"])[0].name, "solo");
   assert.equal(json(["team", "show", "solo", "-g"]).leader, "leader");
@@ -143,12 +143,12 @@ test("global workspace commands share -g/--global, reject --home conflicts and o
   assert.equal(resolve.bot.mode, "ro");
   const overridden = json(["resolve", "helper", "-g", "--cwd", explicitCwd]);
   assert.equal(overridden.cwd, explicitCwd);
-  const consolePlan = json(["console", "-g", "--resolve"]);
+  const consolePlan = json(["resolve", "console", "-g"]);
   assert.equal(consolePlan.home, user);
   assert.equal(consolePlan.cwd, project);
   assert.equal(consolePlan.bot.dir, join(meta, "bots/console"));
   assert.equal(consolePlan.cliCommand.sessionsDir, join(meta, "runtime", "sessions", "console"));
-  const coordPlan = json(["coord", "-g", "--resolve"], { cwd: project });
+  const coordPlan = json(["resolve", "coordinator", "-g"], { cwd: project });
   assert.equal(coordPlan.home, user);
   assert.equal(coordPlan.cwd, project);
   assert.equal(coordPlan.bot.dir, join(meta, "bots/coordinator"));

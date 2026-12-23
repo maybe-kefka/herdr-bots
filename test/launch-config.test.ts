@@ -126,6 +126,78 @@ test("mixed fallbacks resolve each environment and command from its defining fil
   assert.doesNotMatch(JSON.stringify(launch), /private-/);
 });
 
+test("explicit --launch selects a complete named launch with env and layered overrides", t => {
+  const { meta, write, call, json, fail } = fixture(t);
+  call("team", "init", "review", "--bot", "reader");
+  const base = join(meta, "base.jsonc");
+  writeFileSync(base, JSON.stringify({
+    launches: {
+      astra: {
+        cli: "pi", provider: "magpie", model: "astra-model", thinking: "high",
+        env: { EXAMPLE: "private-astra" },
+        fallback: [
+          "neon",
+          { cli: "codex", model: "inline-model", env: { EXAMPLE: "private-inline" } },
+        ],
+      },
+      neon: {
+        cli: "agy", model: "neon-model", thinking: "medium",
+        env: { EXAMPLE: "private-neon" },
+        fallback: [{ cli: "pi", model: "neon-backup" }],
+      },
+    },
+    defaults: { launch: { cli: "pi", model: "default-model" } },
+    bots: { reader: { launch: { cli: "pi", model: "bot-model" } } },
+  }));
+  write({ extends: "./base.jsonc", roles: { "review/leader": { launch: { cli: "codex", model: "role-model" } } } });
+
+  const plan = json("resolve", "reader", "--launch", "astra");
+  assert.equal(plan.launch.matchedBy, "explicit");
+  assert.equal(plan.launch.name, "astra");
+  assert.equal(plan.launch.cli, "pi");
+  assert.equal(plan.launch.provider, "magpie");
+  assert.equal(plan.launch.model, "astra-model");
+  assert.equal(plan.launch.thinking, "high");
+  assert.equal(plan.launch.sourceFile, base);
+  assert.deepEqual(plan.launch.envKeys, ["EXAMPLE"]);
+  assert.deepEqual(plan.launch.envSource, { file: base, path: ["launches", "astra", "env"] });
+  assert.equal(launchEnvironment(plan.launch.envSource, {}).EXAMPLE, "private-astra");
+  assert.doesNotMatch(JSON.stringify(plan), /private-astra/);
+
+  assert.equal(json("team", "resolve", "review", "--role", "leader").launch.model, "role-model");
+  const teamPlan = json("team", "resolve", "review", "--role", "leader", "--launch", "astra");
+  assert.equal(teamPlan.launch.matchedBy, "explicit");
+  assert.equal(teamPlan.launch.name, "astra");
+  assert.equal(teamPlan.launch.model, "astra-model");
+
+  const namedFallback = json("resolve", "reader", "--launch", "astra", "--fallback", "--provider", "override-provider",
+    "--model", "override-model", "--thinking", "low");
+  assert.equal(namedFallback.launch.matchedBy, "explicit.fallback[0]");
+  assert.equal(namedFallback.launch.name, "neon");
+  assert.equal(namedFallback.launch.cli, "agy");
+  assert.equal(namedFallback.launch.provider, "override-provider");
+  assert.equal(namedFallback.launch.model, "override-model");
+  assert.equal(namedFallback.launch.thinking, "low");
+  assert.deepEqual(namedFallback.launch.envSource, { file: base, path: ["launches", "neon", "env"] });
+  assert.equal(launchEnvironment(namedFallback.launch.envSource, {}).EXAMPLE, "private-neon");
+
+  const inlineFallback = json("resolve", "reader", "--launch", "astra", "--fallback", "1", "--model", "override-model",
+    "--thinking", "medium");
+  assert.equal(inlineFallback.launch.matchedBy, "explicit.fallback[1]");
+  assert.equal(inlineFallback.launch.cli, "codex");
+  assert.equal(inlineFallback.launch.model, "override-model");
+  assert.equal(inlineFallback.launch.thinking, "medium");
+  assert.deepEqual(inlineFallback.launch.envSource, { file: base, path: ["launches", "astra", "fallback", 1, "env"] });
+  assert.equal(launchEnvironment(inlineFallback.launch.envSource, {}).EXAMPLE, "private-inline");
+
+  assert.match(fail("resolve", "reader", "--launch", "absent"), /Unknown launch "absent"/);
+  assert.match(fail("team", "resolve", "review", "--launch", "absent"), /Unknown launch "absent"/);
+  for (const command of [["resolve", "reader"], ["run", "reader"], ["team", "resolve", "review"], ["team", "run", "review"]]) {
+    assert.match(fail(...command, "--launch", "astra", "--cli", "codex"), /Choose either --launch or --cli/);
+  }
+  assert.match(fail("resolve", "reader", "--launch", "astra", "--fallback", "2"), /Fallback index 2 out of range/);
+});
+
 test("launch references reject invalid names, missing definitions and cycles even before binding", t => {
   const { home } = fixture(t);
   const parse = input => loadConfig(home, JSON.stringify(input));

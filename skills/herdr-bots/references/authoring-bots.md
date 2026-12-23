@@ -14,7 +14,7 @@ bots doc read reviewer
 bots resolve reviewer --cwd . --json
 ```
 
-Expect `mode` to be `ro`, `bot.spawn` to be `forbidden` and `cwd` to be the project root. On a fresh workspace the launch comes from `defaults`. After checking the plan, use `bots run reviewer --cwd .`. Without `--cwd .` an ordinary bot starts in its own directory.
+Expect `mode` to be `ro`, `bot.spawn` to be `forbidden` and `cwd` to be the project root. On a fresh workspace the launch comes from `defaults`. After checking the plan, use `bots run reviewer --cwd .`. Local bots default to their own directories, including bots created from templates.
 
 Edit `.herdr-bots/bots/reviewer/AGENTS.md` to define review behavior. A useful instruction names the inputs, check, evidence and stopping point.
 
@@ -38,7 +38,7 @@ For example, after confirming the revision, destination and authority to push, C
 
 > Merge the accepted revision `<sha>` into `<branch>` in `<repo>` and push to `<remote>`. Preserve unrelated changes. Stop on unexpected divergence. Report the verified remote SHA. Leave deployment untouched.
 
-Use `bots setup --with-console --with-coordinator` to add missing templates. Existing bots keep their instructions. Compare them with `scripts/assets/templates/<name>/AGENTS.md` before adopting changes.
+Use `bots setup --with-console --with-coordinator` to add missing templates. To create one bot, use `bots init console --template console` or `bots init coordinator --template coordinator`. Preview with `bots resolve coordinator --cwd .` and start with `bots run coordinator --cwd .`. Existing bots keep their instructions. Compare them with `scripts/assets/templates/<name>/AGENTS.md` before adopting changes.
 
 The templates draw on Lauren Tan's [in-your-own-words](https://github.com/cursor/plugins/tree/main/pstack/skills/in-your-own-words), [reframe](https://github.com/cursor/plugins/tree/main/pstack/skills/reframe) and [sharpen](https://github.com/cursor/plugins/tree/main/pstack/skills/sharpen). They work offline.
 

@@ -50,7 +50,7 @@ test("AGENTS.local.md and legacy memory share one active path with explicit back
   writeFileSync(legacy, "other");
   assert.deepEqual(setupHome({ homeDir: home, migrate: true }).migratedInstructions, []);
   assert.equal(readBotMemory("coordinator", { homeOpts: home }).content, "legacy\nnote");
-  const plan = JSON.parse(runBin(["coord", "--resolve", "--json"], home).stdout);
+  const plan = JSON.parse(runBin(["resolve", "coordinator", "--cwd", home, "--json"], home).stdout);
   assert.deepEqual(plan.cliCommand.context.promptFiles.filter(p => p.layer === "bot-memory").map(p => p.path), [current]);
   assert.equal(readFileSync(legacy, "utf8"), "other");
   assert.throws(() => writeBotMemory("coordinator", {
@@ -112,15 +112,22 @@ test("commander CLI end-to-end: --version, --skill, setup, init, resolve --fallb
     const setupRes = runBin(["setup", "--ignore-repos"], home);
     assert.equal(setupRes.status, 0);
 
-    // Missing coordinator gives clear setup hint
-    const missingCoord = runBin(["coord", "--resolve"], home);
+    // Removed top-level shortcuts are rejected.
+    for (const shortcut of ["console", "coord", "coordinator"]) {
+      const rejected = runBin([shortcut, "--resolve"], home);
+      assert.equal(rejected.status, 1, shortcut);
+      assert.match(rejected.stderr, /unknown option|too many arguments/);
+    }
+
+    // Missing coordinator fails through the normal bot lookup.
+    const missingCoord = runBin(["resolve", "coordinator", "--json"], home);
     assert.equal(missingCoord.status, 1);
-    assert.match(missingCoord.stderr, /bots init coordinator --template coordinator/);
+    assert.match(missingCoord.stderr, /Unknown bot "coordinator"/);
 
     // Template init creates root coordinator (rw + spawn=allowed)
     const initCoord = runBin(["init", "coordinator", "--template", "coordinator"], home);
     assert.equal(initCoord.status, 0);
-    const coordPlanRes = runBin(["coord", "--resolve", "--json"], home);
+    const coordPlanRes = runBin(["resolve", "coordinator", "--cwd", home, "--json"], home);
     assert.equal(coordPlanRes.status, 0, coordPlanRes.stderr);
     const coordPlan = JSON.parse(coordPlanRes.stdout);
     assert.equal(coordPlan.bot.name, "coordinator");
@@ -191,7 +198,7 @@ test("bundled skill scripts/bots.mjs runs completely standalone when copied outs
     );
     assert.equal(setupRes.status, 0);
 
-    const coordRes = spawnSync(process.execPath, [standaloneBin, "coord", "--resolve", "--json"], {
+    const coordRes = spawnSync(process.execPath, [standaloneBin, "resolve", "coordinator", "--cwd", workspace, "--json"], {
       cwd: workspace,
       env,
       encoding: "utf8",

@@ -23,6 +23,7 @@ function addCommonLaunchOptions(cmd: Command, defaultCwdDesc: string): Command {
     .option("--brief <file>", "Brief file path; waits until idle and sends [TASK] (with --bg)")
     .option("--task <text>", "Task summary text for [TASK] envelope (with --bg)")
     .option("--mode <mode>", "Override bot mode (ro|rw)")
+    .option("--launch <name>", "Use launches.<name> instead of role, bot or default bindings (exclusive with --cli)")
     .option("--cli <name>", "Explicit adapter name (see bots adapters)")
     .option("--provider <name>", "Explicit provider override")
     .option("--model <id>", "Explicit model override")
@@ -52,6 +53,7 @@ function buildPlanFromOpts(botRef: string | undefined, opts: Record<string, unkn
     brief: opts.brief as string | undefined,
     task: opts.task as string | undefined,
     mode: opts.mode as BotMode | undefined,
+    launch: opts.launch as string | undefined,
     cli: opts.cli as string | undefined,
     provider: opts.provider as string | undefined,
     model: opts.model as string | undefined,
@@ -203,35 +205,5 @@ export function registerRunCommands(program: Command): void {
   ).action(async (botRef: string, opts: Record<string, unknown>) => {
     const plan = await buildPlanFromOpts(botRef, opts);
     process.exitCode = executeLaunchPlan(plan, Boolean(opts.json));
-  });
-
-  registerShortcut(program.command("console").description("Start the user-facing Console in the current directory"), "console");
-  registerShortcut(program.command("coord").alias("coordinator")
-    .description("Start the project Coordinator in the current directory"), "coordinator");
-}
-
-function registerShortcut(command: Command, name: "console" | "coordinator"): void {
-  addCommonLaunchOptions(
-    command
-      .option("--bot <bot-ref>", `Bot reference (e.g. ${name} or std:${name})`, name)
-      .option("--resolve", "Preview launch plan without executing", false)
-      .option("--json", "Output JSON with --resolve or include launch metadata with --bg --async", false),
-    "Working directory for the launched agent (defaults to current cwd)"
-  ).action(async (opts: Record<string, unknown>) => {
-    const botRef = (opts.bot as string) || name;
-    let plan: LaunchPlan;
-    try {
-      plan = await buildPlanFromOpts(botRef, opts, process.cwd());
-    } catch (err) {
-      if (botRef === name && err instanceof Error && err.message.includes(`Unknown bot "${name}"`)) {
-        throw new Error(
-          `${name === "console" ? "Console" : "Coordinator"} bot not found in this workspace.\n` +
-          `Run bots setup --with-${name} or bots init ${name} --template ${name}.`
-        );
-      }
-      throw err;
-    }
-    if (opts.resolve) return printLaunchPlan(plan, Boolean(opts.json));
-    process.exitCode = executeLaunchPlan(plan, Boolean(opts.json && opts.async));
   });
 }

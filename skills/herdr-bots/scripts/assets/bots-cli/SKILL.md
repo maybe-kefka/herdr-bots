@@ -5,9 +5,9 @@ description: Use bots to inspect or launch agents, dispatch allowed team roles, 
 
 # Use bots in this session
 
-Run `bots --skill` for the manual or `bots <command> --help` for flags. `bots console`, `bots coord` and `bots run` supply `bots` through the runtime shim and select the caller's workspace through `HERDR_BOTS_HOME`, even in another repository or worktree. Set `--cwd` to the target directory.
+Run `bots --skill` for the manual or `bots <command> --help` for flags. `bots run` supplies `bots` through the runtime shim and selects the caller's workspace through `HERDR_BOTS_HOME`, even in another repository or worktree. Preview with `bots resolve console --cwd .` and start with `bots run console --cwd .`. Substitute `coordinator` or any other bot reference as needed.
 
-Inspect `bots config`, `bots config <bot> --json` or `bots config --role <team/role>` for the effective launch. Use `bots config --edit` only in an interactive terminal. Keep environment values and credentials out of task arguments.
+Inspect `bots config`, `bots config <bot> --json` or `bots config --role <team/role>` for the effective launch. Use `bots config --edit` only in an interactive terminal. On bot and team previews and runs, `--launch <name>` selects a complete `launches.<name>` ahead of role, bot and default bindings. Choose either `--launch` or `--cli`. Apply `--fallback [index]`, `--provider`, `--model` and `--thinking` as needed. Keep environment values and credentials out of task arguments.
 
 ## Delegate within your authority
 

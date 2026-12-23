@@ -5836,8 +5836,16 @@ function resolveLaunch(config, {
   overrides = {},
   fallbackIndex = null
 } = {}) {
-  const { launches } = config;
-  let base = (role && launches.get(`roles.${role.team}/${role.role}`)) ?? (botRef ? launches.get("bots." + botRef) : void 0) ?? launches.get("defaults");
+  const { launches, namedLaunches } = config;
+  let base;
+  if (overrides.launch !== void 0) {
+    if (overrides.cli !== void 0) throw new Error("Choose either --launch or --cli.");
+    const named = namedLaunches.get(overrides.launch);
+    if (!named) throw new Error(`Unknown launch "${overrides.launch}". Define it in launches or check --launch.`);
+    base = { ...named, matchedBy: "explicit" };
+  } else {
+    base = (role && launches.get(`roles.${role.team}/${role.role}`)) ?? (botRef ? launches.get("bots." + botRef) : void 0) ?? launches.get("defaults");
+  }
   if (fallbackIndex !== null) {
     const next = base?.fallback[fallbackIndex];
     if (!base || !next) throw new Error(`Fallback index ${fallbackIndex} out of range for ${base?.matchedBy ?? "defaults"} (available: ${base?.fallback.length ?? 0}).`);
@@ -7460,12 +7468,7 @@ async function buildLaunchPlan(rawBotRef, options = {}) {
   const launch = resolveLaunch(config, {
     role: team,
     botRef: ref.raw,
-    overrides: {
-      cli: options.cli,
-      provider: options.provider,
-      model: options.model,
-      thinking: options.thinking
-    },
+    overrides: options,
     fallbackIndex: options.fallbackIndex
   });
   const sessionsDir = team ? join8(callerPaths.sessionsDir, "teams", team.team, team.runId, team.role) : ref.isExternalPeer ? join8(callerPaths.sessionsDir, `${(ref.peerLabel ?? "peer").replace(/[^a-zA-Z0-9_-]+/g, "_")}--${bot.name}`) : bot.sessionsDir;
@@ -8126,7 +8129,7 @@ function addCommonLaunchOptions(cmd, defaultCwdDesc) {
     "Notify on the first new handoff file (repeatable, requires --async)",
     (file, files) => [...files, file],
     []
-  ).option("--name <name>", "Exact hc name with --bg (1-32 [a-z0-9._-], alphanumeric start, avoid IDs like t7)").option("--scope <slug>", "Task scope label (with --bg)").option("--brief <file>", "Brief file path; waits until idle and sends [TASK] (with --bg)").option("--task <text>", "Task summary text for [TASK] envelope (with --bg)").option("--mode <mode>", "Override bot mode (ro|rw)").option("--cli <name>", "Explicit adapter name (see bots adapters)").option("--provider <name>", "Explicit provider override").option("--model <id>", "Explicit model override").option("--thinking <level>", "Explicit thinking / effort override").option("--fallback [index]", "Use fallback launch entry (default index: 0)").option("--ephemeral", "Request a temporary session where supported", false);
+  ).option("--name <name>", "Exact hc name with --bg (1-32 [a-z0-9._-], alphanumeric start, avoid IDs like t7)").option("--scope <slug>", "Task scope label (with --bg)").option("--brief <file>", "Brief file path; waits until idle and sends [TASK] (with --bg)").option("--task <text>", "Task summary text for [TASK] envelope (with --bg)").option("--mode <mode>", "Override bot mode (ro|rw)").option("--launch <name>", "Use launches.<name> instead of role, bot or default bindings (exclusive with --cli)").option("--cli <name>", "Explicit adapter name (see bots adapters)").option("--provider <name>", "Explicit provider override").option("--model <id>", "Explicit model override").option("--thinking <level>", "Explicit thinking / effort override").option("--fallback [index]", "Use fallback launch entry (default index: 0)").option("--ephemeral", "Request a temporary session where supported", false);
 }
 function buildPlanFromOpts(botRef, opts, fallbackCwd, team) {
   if (!botRef && !team && !opts.role) throw new Error("Expected <bot-ref> or --role <role>.");
@@ -8149,6 +8152,7 @@ function buildPlanFromOpts(botRef, opts, fallbackCwd, team) {
     brief: opts.brief,
     task: opts.task,
     mode: opts.mode,
+    launch: opts.launch,
     cli: opts.cli,
     provider: opts.provider,
     model: opts.model,
@@ -8270,30 +8274,6 @@ function registerRunCommands(program2) {
     const plan = await buildPlanFromOpts(botRef, opts);
     process.exitCode = executeLaunchPlan(plan, Boolean(opts.json));
   });
-  registerShortcut(program2.command("console").description("Start the user-facing Console in the current directory"), "console");
-  registerShortcut(program2.command("coord").alias("coordinator").description("Start the project Coordinator in the current directory"), "coordinator");
-}
-function registerShortcut(command, name) {
-  addCommonLaunchOptions(
-    command.option("--bot <bot-ref>", `Bot reference (e.g. ${name} or std:${name})`, name).option("--resolve", "Preview launch plan without executing", false).option("--json", "Output JSON with --resolve or include launch metadata with --bg --async", false),
-    "Working directory for the launched agent (defaults to current cwd)"
-  ).action(async (opts) => {
-    const botRef = opts.bot || name;
-    let plan;
-    try {
-      plan = await buildPlanFromOpts(botRef, opts, process.cwd());
-    } catch (err) {
-      if (botRef === name && err instanceof Error && err.message.includes(`Unknown bot "${name}"`)) {
-        throw new Error(
-          `${name === "console" ? "Console" : "Coordinator"} bot not found in this workspace.
-Run bots setup --with-${name} or bots init ${name} --template ${name}.`
-        );
-      }
-      throw err;
-    }
-    if (opts.resolve) return printLaunchPlan(plan, Boolean(opts.json));
-    process.exitCode = executeLaunchPlan(plan, Boolean(opts.json && opts.async));
-  });
 }
 
 // src/commands/setup.ts
@@ -8364,8 +8344,8 @@ Use \`bots <command> --help\` for exact flags. In a launched session, run \`bots
 
 | Task | Inspect first | Act |
 | --- | --- | --- |
-| Ongoing conversation | \`bots console --resolve --json\` | \`bots console\` |
-| One project | \`bots coord --resolve --json\` | \`bots coord\` |
+| Ongoing conversation | \`bots resolve console --cwd . --json\` | \`bots run console --cwd .\` |
+| One project | \`bots resolve coordinator --cwd . --json\` | \`bots run coordinator --cwd .\` |
 | Local or peer bot | \`bots resolve <bot-ref> --cwd . --json\` | \`bots run <bot-ref> --cwd .\` |
 | Team | \`bots team resolve <team> --all --cwd . --json\`, then preview the leader without \`--all\` | \`bots team run <team> --cwd .\` |
 | Allowed child in this run | \`bots resolve --role <role> --cwd . --json\` | \`bots run --role <role> --cwd .\` |
@@ -8404,16 +8384,16 @@ bots ls --home .
 Use Node.js 20+, hc and an authenticated coding CLI. Each template flag works independently. Plain setup creates the workspace alone. Setup refreshes offline schemas under \`runtime/schemas/\` and preserves existing configuration, bots and sessions. Use \`--extends <path>\` for a different initial parent or \`--ignore-repos\` to ignore repository memory.
 
 - **Workspace selection.** Choose \`--home <dir>\` or \`-g|--global\` for the personal workspace \`~/.herdr-bots/\`. The two flags are mutually exclusive. Otherwise \`setup\` targets the current directory. Existing workspace selection uses \`$HERDR_BOTS_HOME\` then the nearest ancestor with \`.herdr-bots/\`. Ordinary projects skip the personal workspace.
-- **Execution directory.** \`--cwd\` sets where the agent works. An ordinary bot defaults to its bot directory. Console, Coordinator, teams, child roles and calls with \`-g\` use the caller's cwd. The shortcuts accept \`--bot <ref>\`.
+- **Execution directory.** \`--cwd\` sets where the agent works. An ordinary bot, including the Console and Coordinator templates, defaults to its bot directory. Teams, child roles and calls with \`-g\` use the caller's cwd. Pass \`--cwd .\` for the current project.
 - **Runtime.** Agents inherit \`HERDR_BOTS_HOME\` and the caller's \`.herdr-bots/runtime/bin/bots\` on \`PATH\`. Windows uses \`bots\` for Git Bash and code-page-independent \`bots.cmd\` with \`herdr-bots-launcher.ps1\` for cmd and PowerShell. Previews leave the shim untouched.
-- **Repository scripts.** During guided setup, read \`package.json\` scripts, hooks and package manager details without executing them. Reuse an equivalent entry such as \`npm run bots -- console\`. Skip projects without scripts support. Show the exact file, unused name and commands and get explicit consent before editing.
+- **Repository scripts.** During guided setup, read \`package.json\` scripts, hooks and package manager details without executing them. Reuse an equivalent entry such as \`npm run bots -- run console --cwd .\`. Skip projects without scripts support. Show the exact file, unused name and commands and get explicit consent before editing.
 - **Optional global command.** Follow the [npm preflight](${setupGuide.href}#optional-global-command). Inspect \`npm prefix -g\` and back up conflicting launchers or package directories. npm may replace files on update. Never use \`--force\`. Copy with \`npm install -g --install-links <local Skill directory>\` and remove with \`npm uninstall -g herdr-bots\`. npm's install scope leaves workspace selection unchanged.
 
 ## Trace a launch
 
 - **Bot source.** Try \`reviewer\`, a peer alias such as \`tools:reviewer\` or a direct path such as \`../tools:reviewer\`. Inspect \`bots peers\` and \`bot.dir\`. Private \`bots.local/\` and \`teams.local/\` override shared definitions. Managed peer sessions stay in the caller's \`runtime/sessions/\`.
-- **Launch.** The caller reads \`.herdr-bots/config.local.jsonc\`. A new workspace sets \`defaults.launch\` to Pi. Use \`bots config [bot-ref] --json\` or \`bots config --role <team/role>\` to inspect the selected launch. Use \`bots config --edit\` in a terminal to create or edit \`launches.<name>\` and select a launch for a target. A role wins over the exact bot reference and then the workspace default. Each launch and its fallback entries can use inline settings or a name from \`launches\`. Command, env and args stay with their defining launch. Keep secrets out of settings and arguments. [Configure launches](${setupGuide.href}#4-configure-configlocaljsonc).
-- **Overrides.** Preview \`--cli\`, \`--provider\`, \`--model\`, \`--thinking\`, \`--fallback [index]\` (first is 0), \`--mode ro\` or \`--ephemeral\` with the intended launch flags. Switching CLI discards the previous launch's options.
+- **Launch.** The caller reads \`.herdr-bots/config.local.jsonc\`. A new workspace sets \`defaults.launch\` to Pi. Use \`bots config [bot-ref] --json\` or \`bots config --role <team/role>\` to inspect the selected launch. Use \`bots config --edit\` in a terminal to create or edit \`launches.<name>\` and select a launch for a target. Explicit \`--launch <name>\` wins over a role, the exact bot reference and the workspace default. Each launch and its fallback entries can use inline settings or a name from \`launches\`. Command, env and args stay with their defining launch. Keep secrets out of settings and arguments. [Configure launches](${setupGuide.href}#4-configure-configlocaljsonc).
+- **Overrides.** Preview \`--launch <name>\` (exclusive with \`--cli\`), \`--cli\`, \`--provider\`, \`--model\`, \`--thinking\`, \`--fallback [index]\` (first is 0), \`--mode ro\` or \`--ephemeral\` with the intended launch flags. An unknown launch name fails. Switching CLI discards the previous launch's options.
 - **Context.** Session rules always load. Inspect \`cliCommand.context.promptFiles\`, \`skillPaths\` and \`missingSkillPaths\`. The target repository supplies project rules. Bot and saved repository instructions follow. A team adds team and role instructions and selected team skills. Use \`--repo <path>\` to select saved memory or \`--no-repo\` to skip it.
 - **Filters.** Check \`config.sources\`. Set \`defaults.context\` and \`defaults.skills\` by scope (\`cwd\`, \`bot\`, \`repo\`). Override by exact bot reference, then team role. Context takes booleans. Skills take booleans or directory names in a list. Empty lists disable the source. [Filter examples](${botGuide.href}#local-context-and-skill-filters).
 - **Trust.** Review project code before setting \`trustedRoots\`. Policies are \`inherit\`, \`always\` and \`never\`. Pi accepts grants and denials. AGY grants trust to the current directory for one session. Unsupported grants warn and unsupported denials stop the launch. Tool permissions remain separate. [Check project trust](${setupGuide.href}#project-trust).

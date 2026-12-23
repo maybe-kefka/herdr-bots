@@ -464,6 +464,10 @@ function run() {
     let result = runCmd("direct-cmd-version", directCmd("--version"), { cwd: project, env: pairEnv });
     expectOk(result, "direct Node --version via cmd failed");
     expect(result.stdout.trim() === expectedVersion, `direct cmd version: ${result.stdout}`);
+    for (const shortcut of ["console", "coord"]) {
+      result = runCmd(`direct-cmd-removed-${shortcut}`, directCmd(`${shortcut} --resolve`), { cwd: project, env: pairEnv });
+      expect(result.status !== 0, `removed ${shortcut} shortcut must fail`);
+    }
     result = runCmd("direct-cmd-setup", directCmd("setup --ignore-repos --json"), { cwd: project, env: pairEnv });
     expectOk(result, "direct Node setup via cmd failed");
     const setup = JSON.parse(result.stdout);

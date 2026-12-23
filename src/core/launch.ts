@@ -96,10 +96,18 @@ export function resolveLaunch(config: LoadedConfig, {
   overrides?: LaunchOverrides;
   fallbackIndex?: number | null;
 } = {}): ResolvedLaunch {
-  const { launches } = config;
-  let base = (role && launches.get(`roles.${role.team}/${role.role}`))
-    ?? (botRef ? launches.get("bots." + botRef) : undefined)
-    ?? launches.get("defaults");
+  const { launches, namedLaunches } = config;
+  let base: ResolvedLaunch | undefined;
+  if (overrides.launch !== undefined) {
+    if (overrides.cli !== undefined) throw new Error("Choose either --launch or --cli.");
+    const named = namedLaunches.get(overrides.launch);
+    if (!named) throw new Error(`Unknown launch "${overrides.launch}". Define it in launches or check --launch.`);
+    base = { ...named, matchedBy: "explicit" };
+  } else {
+    base = (role && launches.get(`roles.${role.team}/${role.role}`))
+      ?? (botRef ? launches.get("bots." + botRef) : undefined)
+      ?? launches.get("defaults");
+  }
   if (fallbackIndex !== null) {
     const next = base?.fallback[fallbackIndex];
     if (!base || !next) throw new Error(`Fallback index ${fallbackIndex} out of range for ${base?.matchedBy ?? "defaults"} (available: ${base?.fallback.length ?? 0}).`);

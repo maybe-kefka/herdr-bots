@@ -28,10 +28,10 @@ The same command works in PowerShell and cmd. Quote paths with spaces. In the he
 ```sh
 node .agents/skills/herdr-bots/scripts/bots.mjs setup --home . --with-console --with-coordinator
 node .agents/skills/herdr-bots/scripts/bots.mjs doctor --home .
-node .agents/skills/herdr-bots/scripts/bots.mjs console --home . --resolve --json
+node .agents/skills/herdr-bots/scripts/bots.mjs resolve console --home . --cwd . --json
 ```
 
-Expect `doctor` to exit 0. Confirm that `home` and `cwd` name this project and that `launch.matchedBy` is `defaults` on a fresh setup. Start an ongoing conversation with the last command minus `--resolve --json`. Substitute `coord` for `console` to work on one project.
+Expect `doctor` to exit 0. Confirm that `home` and `cwd` name this project and that `launch.matchedBy` is `defaults` on a fresh setup. Start an ongoing conversation with `node .agents/skills/herdr-bots/scripts/bots.mjs run console --home . --cwd .`. Substitute `coordinator` for `console` to work on one project.
 
 In the remaining examples, `bots` means the Node command above. Launched agents can use `bots` directly. Keep `--home .` on commands targeting this project if your shell inherited another workspace.
 
@@ -48,7 +48,7 @@ Setup writes only under `.herdr-bots/`. It leaves host manifests, lockfiles, `no
 
 ### Choose a workspace
 
-**`--home` selects the workspace that supplies bots and configuration. `--cwd` selects where the agent works.** For example, from a project root, `bots coord -g --cwd . --resolve` previews the personal Coordinator working in this project.
+**`--home` selects the workspace that supplies bots and configuration. `--cwd` selects where the agent works.** For example, from a project root, `bots resolve coordinator -g --cwd .` previews the personal Coordinator working in this project.
 
 `setup` initializes the current directory unless you specify `--home <dir>` or `-g/--global`. For existing workspaces, selection proceeds in this order.
 
@@ -60,8 +60,10 @@ Initialize the personal workspace with `bots setup -g --with-coordinator` and in
 
 | Command | Default execution directory |
 | --- | --- |
-| `bots resolve <bot>` or `bots run <bot>`, including peers | Bot directory |
-| `console`, `coord`, team launches, child roles or calls with `-g` | Caller’s cwd |
+| `bots resolve <bot>` or `bots run <bot>`, including peers and the Console and Coordinator templates | Bot directory |
+| Team launches, child roles or calls with `-g` | Caller’s cwd |
+
+Pass `--cwd .` when a local bot should work in the current project.
 
 A launch prepends the directory containing `.herdr-bots/runtime/bin/bots` to the child's `PATH` and sets `HERDR_BOTS_HOME`. The shim keeps the same Node and CLI in worktrees and `hc run --bg` terminals. Windows uses `bots` for Git Bash and code-page-independent `bots.cmd` with `herdr-bots-launcher.ps1` for cmd and PowerShell. Previews leave the shim untouched.
 
@@ -134,9 +136,9 @@ Keep machine-specific settings in the caller's local config. For example, to sen
 ```
 
 1. `extends` accepts one file or an ordered list. Each path starts at its declaring file. Parents load first, local settings last. Later definitions replace each named launch or target binding as a whole. [Context and skills](authoring-bots.md#local-context-and-skill-filters) merge by scope.
-2. Choose the first defined launch in this order — `roles["team/role"].launch`, `bots["exact-ref"].launch`, `defaults.launch`. Each binding accepts an inline object or a name from `launches`. Names must match `^[a-z0-9][a-z0-9_-]*$`. Only the selected launch supplies its command, arguments, environment and alternatives.
-3. Each `fallback` list can mix names and inline objects. References resolve after inheritance. Unknown names and reference cycles fail validation, including in unused definitions. Relative commands and environment values come from the file defining each entry. Select a fallback explicitly with `bots console --resolve --fallback 0`. Model overrides apply to that selection. Switching CLI with `--cli` starts with that adapter's own defaults and drops the previous CLI's launch settings.
-4. Check `bots config console --json` for the chosen launch and its config chain. In `resolve --json`, `launch.name` identifies a named launch, `launch.matchedBy` identifies the binding and `launch.sourceFile` gives the file defining the launch. Check `cliCommand` for the final arguments and trust decision.
+2. Choose the first defined launch in this order — explicit `--launch <name>`, `roles["team/role"].launch`, `bots["exact-ref"].launch`, `defaults.launch`. Each binding accepts an inline object or a name from `launches`. Names must match `^[a-z0-9][a-z0-9_-]*$`. Only the selected launch supplies its command, arguments, environment and alternatives. `--launch <name>` selects one complete named launch, rejects unknown names and is exclusive with `--cli`; combine it with `--fallback`, `--provider`, `--model` and `--thinking` as needed.
+3. Each `fallback` list can mix names and inline objects. References resolve after inheritance. Unknown names and reference cycles fail validation, including in unused definitions. Relative commands and environment values come from the file defining each entry. Select a fallback explicitly with `bots resolve console --cwd . --fallback 0`. Model overrides apply to that selection. Switching CLI with `--cli` starts with that adapter's own defaults and drops the previous CLI's launch settings.
+4. Check `bots config console --json` for the chosen launch and its config chain. In `resolve --json`, `launch.name` identifies a named launch, `launch.matchedBy` identifies the binding (`explicit` for `--launch` or `--cli`) and `launch.sourceFile` gives the file defining the launch. Check `cliCommand` for the final arguments and trust decision.
 
 Use the same version of the Skill, adapters and tools that read previews or receipts across all participating workspaces.
 
@@ -179,16 +181,16 @@ Run `bots doctor` and preview the command you intend to run. Check the selected 
 During guided setup, inspect the target workspace root, including when selected with `--home`. The CLI never runs scripts or edits the host manifest.
 
 1. Read repository instructions, `package.json` scripts, pre/post hooks, `packageManager` and lockfiles as text. Follow established project practice if signals conflict. Skip projects without a suitable script mechanism.
-2. Reuse an equivalent entry under any name. A forwarding script named `agents` takes `npm run agents -- console`. A script named `chat` already targeting Console takes `npm run chat` or `npm run chat -- --resolve`.
+2. Reuse an equivalent entry under any name. A forwarding script named `agents` takes `npm run agents -- run console --cwd .`. A script named `chat` already running Console takes `npm run chat` or `npm run chat -- --launch <name>`.
 3. If needed, propose an unused name and show the exact file, addition and commands. For example, add `"bots": "node .agents/skills/herdr-bots/scripts/bots.mjs"` under root `package.json` → `scripts`. Check for conflicting names and hooks.
 4. Get explicit consent for that edit. Recheck conflicts, preserve formatting and verify the diff. Leave the file untouched without approval. Run user scripts only when requested.
 
 | Package manager | Preview | Launch |
 | --- | --- | --- |
-| npm | `npm run bots -- console --resolve` | `npm run bots -- console` |
-| pnpm | `pnpm run bots console --resolve` | `pnpm run bots console` |
-| Yarn | `yarn run bots console --resolve` | `yarn run bots console` |
-| Bun | `bun run bots console --resolve` | `bun run bots console` |
+| npm | `npm run bots -- resolve console --cwd .` | `npm run bots -- run console --cwd .` |
+| pnpm | `pnpm run bots resolve console --cwd .` | `pnpm run bots run console --cwd .` |
+| Yarn | `yarn run bots resolve console --cwd .` | `yarn run bots run console --cwd .` |
+| Bun | `bun run bots resolve console --cwd .` | `bun run bots run console --cwd .` |
 
 ## Optional global command
 

@@ -183,11 +183,11 @@ test("setup keeps script discovery in the agent guide and leaves host scripts un
   const guide = readFileSync(join(skill, "references/install-and-setup.md"), "utf8");
   const entryText = readFileSync(join(skill, "SKILL.md"), "utf8");
   for (const text of [entryText, guide, cli("--skill")]) {
-    for (const term of ["package.json", "scripts", "explicit consent", "npm run bots -- console", "--with-console"]) {
+    for (const term of ["package.json", "scripts", "explicit consent", "npm run bots -- run console --cwd .", "--with-console"]) {
       assert.ok(text.includes(term), term);
     }
   }
-  for (const tool of ["pnpm", "yarn", "bun"]) assert.ok(guide.includes(tool + " run bots console"));
+  for (const tool of ["pnpm", "yarn", "bun"]) assert.ok(guide.includes(tool + " run bots run console"));
 });
 
 test("console setup is independent, preserves existing bots and isolates Pi sessions", t => {
@@ -196,13 +196,18 @@ test("console setup is independent, preserves existing bots and isolates Pi sess
   const options = { cwd: home, env, encoding: "utf8" as const, timeout: 10000 };
   const bots = (...args: string[]) => execFileSync(process.execPath, [entry, ...args], options);
   const setup = (...args: string[]) => JSON.parse(bots("setup", ...args, "--json"));
-  const preview = (cmd: string, ...args: string[]) => JSON.parse(bots(cmd, "--resolve", "--json", ...args));
+  const preview = (bot: string, ...args: string[]) => JSON.parse(bots("resolve", bot, "--json", ...args));
   assert.match(bots(), /Usage: bots/);
   assert.equal(existsSync(join(meta, "runtime")), false);
   setup();
-  const missing = spawnSync(process.execPath, [entry, "console", "--resolve"], options);
+  const missing = spawnSync(process.execPath, [entry, "resolve", "console", "--json"], options);
   assert.equal(missing.status, 1);
-  assert.match(missing.stderr, /bots setup --with-console/);
+  assert.match(missing.stderr, /Unknown bot "console"/);
+  for (const shortcut of ["console", "coord", "coordinator"]) {
+    const rejected = spawnSync(process.execPath, [entry, shortcut, "--resolve"], options);
+    assert.equal(rejected.status, 1, shortcut);
+    assert.match(rejected.stderr, /unknown option|too many arguments/);
+  }
   assert.equal(setup("--with-console").createdConsole, true);
   assert.equal(existsSync(join(meta, "bots/coordinator")), false);
   const both = setup("--with-console", "--with-coordinator");
@@ -217,8 +222,8 @@ test("console setup is independent, preserves existing bots and isolates Pi sess
   writeFileSync(join(history, "old.jsonl"), "history");
   const legacy = join(meta, "bots/coordinator/memory.local.md");
   writeFileSync(legacy, "private");
-  for (const [cmd, name] of [["console", "console"], ["coord", "coordinator"], ["coordinator", "coordinator"]]) {
-    const plan = preview(cmd);
+  for (const name of ["console", "coordinator"]) {
+    const plan = preview(name, "--cwd", home);
     assert.equal(plan.cwd, home);
     assert.equal(plan.bot.name, name);
     assert.equal(plan.childEnvVars.BOTS_CURRENT_BOT, name);
@@ -233,7 +238,6 @@ test("console setup is independent, preserves existing bots and isolates Pi sess
     assert.equal(args.includes(legacy), name === "coordinator");
     assert.ok(args.includes(join(meta, "bots", name, "AGENTS.md")));
   }
-  assert.equal(preview("console", "--bot", "coordinator").bot.name, "coordinator");
   assert.equal(existsSync(join(meta, "runtime/sessions/console")), false);
   assert.equal(existsSync(join(meta, "runtime/bin")), false);
   assert.equal(existsSync(global), false);
@@ -250,7 +254,7 @@ test("console setup is independent, preserves existing bots and isolates Pi sess
   assert.equal(readFileSync(config, "utf8"), settings);
   assert.equal(readFileSync(legacy, "utf8"), "private");
   assert.equal(readFileSync(join(history, "old.jsonl"), "utf8"), "history");
-  assert.equal(preview("console").bot.spawn, "forbidden");
+  assert.equal(preview("console", "--cwd", home).bot.spawn, "forbidden");
 });
 
 test("console launches with the caller CLI and dispatch plans address its direct owner", t => {
@@ -266,7 +270,7 @@ test("console launches with the caller CLI and dispatch plans address its direct
     const rules = readFileSync(plan.cliCommand.context.promptFiles[0].path, "utf8");
     for (const marker of ["hc get", "hc send", "[RESULT]", "[BLOCKED]"]) assert.ok(rules.includes(marker), marker);
   }
-  bots("console", "--cwd", target);
+  bots("run", "console", "--cwd", target);
   assert.equal(readFileSync(join(home, "console.done"), "utf8"), target);
 });
 
@@ -287,7 +291,7 @@ test("console and coordinator separate intake from project execution in both dis
 });
 
 test("coordinator setup installs workflow guidance and preserves workspace and personal instructions", t => {
-  const { meta, bots } = smokeWorkspace(t);
+  const { home, meta, bots } = smokeWorkspace(t);
   const shared = join(meta, "bots/coordinator/AGENTS.md");
   const personal = join(meta, "bots/coordinator/AGENTS.local.md");
   const template = readFileSync(join(PACKAGE_ROOT, "assets/templates/coordinator/AGENTS.md"), "utf8");
@@ -311,7 +315,7 @@ test("coordinator setup installs workflow guidance and preserves workspace and p
   writeFileSync(shared, "Custom workspace workflow");
   writeFileSync(personal, "Private preference");
   bots("setup", "--with-coordinator");
-  const plan = JSON.parse(bots("coord", "--resolve", "--json"));
+  const plan = JSON.parse(bots("resolve", "coordinator", "--cwd", home, "--json"));
   const prompts = plan.cliCommand.context.promptFiles.map(({ path }: { path: string }) => readFileSync(path, "utf8"));
   assert.deepEqual(prompts, [
     readFileSync(join(PACKAGE_ROOT, "assets/session-rules.md"), "utf8"),
@@ -328,12 +332,12 @@ test("local coord and its child use the caller's CLI and canonical memory in an 
   const runtime = join(meta, "runtime", "bin");
   const tracked = join(meta, "bots", "coordinator", "AGENTS.md");
   const original = readFileSync(tracked, "utf8");
-  for (const args of [["coord", "--resolve"], ["resolve", "helper", "--bg"]]) {
+  for (const args of [["resolve", "coordinator"], ["resolve", "helper", "--bg"]]) {
     const plan = JSON.parse(bots(...args, "--cwd", worktree, "--json"));
     assert.equal(plan.childEnvVars.PATH.split(delimiter)[0], runtime);
     assert.equal(existsSync(runtime), false);
   }
-  bots("coord", "--cwd", worktree);
+  bots("run", "coordinator", "--cwd", worktree);
   for (const name of ["coordinator", "helper"]) {
     assert.equal(readFileSync(join(home, `${name}.done`), "utf8"), target);
   }

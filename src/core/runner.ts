@@ -10,6 +10,7 @@ import type {
   DoctorCheck,
   DoctorReport,
   HomeInput,
+  LaunchOverrides,
   LaunchPlan,
   SpawnPolicy,
 } from "../types.js";
@@ -126,7 +127,7 @@ function hcTerminalName(generated: string, explicit?: string): string {
   return `${prefix.slice(0, 23) || "bot"}-${hash}`;
 }
 
-export interface LaunchPlanOptions {
+export interface LaunchPlanOptions extends LaunchOverrides {
   team?: string;
   role?: string;
   homeOpts?: HomeInput;
@@ -144,10 +145,6 @@ export interface LaunchPlanOptions {
   task?: string;
   owner?: string;
   mode?: BotMode;
-  cli?: string;
-  provider?: string;
-  model?: string;
-  thinking?: string;
   fallbackIndex?: number | null;
   ephemeral?: boolean;
 }
@@ -199,12 +196,7 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
   const launch = resolveLaunch(config, {
     role: team,
     botRef: ref.raw,
-    overrides: {
-      cli: options.cli,
-      provider: options.provider,
-      model: options.model,
-      thinking: options.thinking,
-    },
+    overrides: options,
     fallbackIndex: options.fallbackIndex,
   });
 
