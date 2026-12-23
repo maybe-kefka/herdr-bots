@@ -119,9 +119,33 @@ export interface ComposedContext {
   missingSkillPaths: string[];
 }
 
+export interface SkillIndexEntry {
+  name: string;
+  description: string;
+  location: string;
+}
+
+export interface ComposedPromptOptions {
+  /** Always create a composed file, even with a single source prompt file. */
+  always?: boolean;
+  /** Append an `<available_skills>` index for adapters without native skill injection. */
+  includeSkills?: boolean;
+  /** `agy` writes a directory bundle with AGENTS.md instead of a standalone markdown file. */
+  layout?: "file" | "agy";
+}
+
+export interface ResourceCopy {
+  source: string;
+  destination: string;
+}
+
 export interface ComposedPromptPlan {
   outputPath: string;
   sources: PromptFileEntry[];
+  /** Present when the adapter requested an `<available_skills>` index; an empty array still creates the section. */
+  skills?: SkillIndexEntry[];
+  /** Root-level auxiliary files copied into the composed bundle at launch time. */
+  resourceCopies?: ResourceCopy[];
 }
 
 export interface AdapterBuildInput {
@@ -137,7 +161,8 @@ export interface AdapterBuildInput {
   sessionsDir: string;
   ephemeral: boolean;
   context: ComposedContext;
-  planSinglePromptFile(): { path: string | null; composed: ComposedPromptPlan | null };
+  planSinglePromptFile(options?: ComposedPromptOptions): { path: string | null; composed: ComposedPromptPlan | null };
+  renderComposedPrompt(plan: ComposedPromptPlan): string;
 }
 
 export interface AdapterCommand {
@@ -146,6 +171,9 @@ export interface AdapterCommand {
   composedPrompt?: ComposedPromptPlan | null;
   inlinePromptFiles?: PromptFileEntry[];
   notes?: string[];
+  env?: Record<string, string>;
+  /** Set when the adapter injects the rendered composed prompt through a non-literal channel such as an escaped config value. */
+  rulesDelivered?: boolean;
 }
 
 export interface AgentAdapter {
@@ -166,6 +194,7 @@ export interface BuiltCliCommand {
   inlinePromptFiles: PromptFileEntry[];
   inlineSessionRules?: string;
   notes: string[];
+  env: Record<string, string>;
   context: ComposedContext;
 }
 

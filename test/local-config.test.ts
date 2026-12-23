@@ -5,6 +5,8 @@ import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { buildLaunchPlan, initBot, runDoctor, setupHome } from "../dist/core/runner.js";
 import { writeRepoDoc } from "../dist/core/repo-docs.js";
+import { initTeam } from "../dist/core/teams.js";
+import { resolveBotsPaths } from "../dist/core/paths.js";
 import { PACKAGE_ROOT } from "../dist/core/paths.js";
 
 function fixture(t: TestContext) {
@@ -100,17 +102,33 @@ test("session rules survive all optional context and skill filters in every buil
   configure({ context: off, skills: off });
   writeFileSync(join(bot, "bot.jsonc"), '{"includeBotsSkill":false}');
   rmSync(join(bot, "AGENTS.md"));
-  for (const cli of ["pi", "claude", "codex", "agy"]) {
+  for (const cli of ["pi", "codex", "agy"]) {
     for (const bg of [false, true]) {
       const { cliCommand: cmd, hcCommand, taskEnvelope } = await buildLaunchPlan("reviewer", {
         homeOpts: home, cli, cwd, bg, noRepo: true, ephemeral: true,
       });
       assert.deepEqual(cmd.context.promptFiles.map(f => f.layer), ["session"]);
       assert.deepEqual(cmd.context.skillPaths, []);
-      assert.equal(cmd.composedPrompt, null);
       assert.equal(taskEnvelope, null);
       const args = bg ? hcCommand!.args : cmd.args;
-      assert.equal(args.filter(arg => arg.includes(cli === "agy" ? "hc run --bg" : cmd.context.promptFiles[0].path)).length, 1);
+      if (cli === "pi") {
+        assert.equal(cmd.composedPrompt, null);
+        assert.equal(args.filter(arg => arg.includes(cmd.context.promptFiles[0].path)).length, 1);
+      } else {
+        assert.deepEqual(cmd.composedPrompt?.sources.map(f => f.layer), ["session"]);
+        assert.equal(existsSync(cmd.composedPrompt!.outputPath), false);
+        if (cli === "codex") {
+          const instructions = args.filter(arg => arg.startsWith("developer_instructions="));
+          assert.equal(instructions.length, 1);
+          assert.ok(instructions[0].includes("<session_rules source="));
+          assert.ok(instructions[0].includes("Keep this session responsive."));
+        } else {
+          const bundleDir = cmd.composedPrompt!.outputPath.replace(/[\\/]AGENTS\.md$/, "");
+          assert.ok(cmd.composedPrompt!.outputPath.endsWith("AGENTS.md"));
+          assert.equal(args.filter((arg, i) => arg === "--add-dir" && args[i + 1] === bundleDir).length, 1);
+          assert.ok(!args.includes("--prompt-interactive"));
+        }
+      }
     }
   }
 });
@@ -131,7 +149,8 @@ test("cwd skills are independent of native instructions and can be selected per 
   configure({ context: { cwd: false }, skills: { cwd: true } });
   assert.ok((await plan()).cliCommand.args.includes("--no-context-files"));
   assert.ok((await plan()).cliCommand.args.includes(native));
-  assert.ok((await buildLaunchPlan("worker", { homeOpts: home, cwd, cli: "codex" })).cliCommand.args.includes("--no-project-doc"));
+  const codexArgs = (await buildLaunchPlan("worker", { homeOpts: home, cwd, cli: "codex" })).cliCommand.args;
+  assert.ok(codexArgs.some((arg, i) => arg === "-c" && codexArgs[i + 1] === "project_doc_max_bytes=0"));
 });
 
 test("scope filters cover skill roots, explicit bot paths and repo memory independently", async t => {
@@ -215,4 +234,71 @@ test("invalid local filters fail closed with a config path and field", async t =
   await assert.rejects(plan(), /bots\.other\.context\.cwd/);
   configure({ skills: { cww: false } });
   assert.ok((await runDoctor(home)).checks.some(c => !c.ok && c.detail.includes("skills.cww")));
+});
+
+test("capability degradation notes cover every unsupported request while Pi stays silent", async t => {
+  const { home, cwd, bot, configure, meta } = fixture(t);
+  configure({});
+  const piPlan = await buildLaunchPlan("reviewer", {
+    homeOpts: home, cwd, repo: cwd, cli: "pi", provider: "p", model: "m", thinking: "high", ephemeral: true,
+  });
+  assert.deepEqual(piPlan.cliCommand.notes, []);
+
+  writeFileSync(join(bot, "bot.jsonc"), JSON.stringify({
+    mode: "rw", tools: ["read"], excludeTools: ["write"], skills: ["missing-skill"], includeBotsSkill: true,
+  }));
+  configure({ context: { cwd: false } });
+  const agyPlan = await buildLaunchPlan("reviewer", {
+    homeOpts: home, cwd, repo: cwd, cli: "agy", provider: "provider-x", thinking: "high", ephemeral: true,
+  });
+  const agyNotes = agyPlan.cliCommand.notes.join("\n");
+  assert.match(agyNotes, /Provider "provider-x" is ignored/);
+  assert.doesNotMatch(agyNotes, /Thinking level/);
+  assert.match(agyNotes, /Tool allow\/exclude settings are ignored/);
+  assert.match(agyNotes, /cannot disable native directory context discovery/);
+  assert.match(agyNotes, /available_skills/);
+  assert.match(agyNotes, /does not support --ephemeral/);
+  assert.match(agyNotes, /Skipped missing skill path: .*missing-skill/);
+  assert.equal(agyPlan.cliCommand.env.AGY_CLI_DISABLE_AUTO_UPDATE, "true");
+  assert.equal(agyPlan.childEnvVars.AGY_CLI_DISABLE_AUTO_UPDATE, "true");
+
+  const codexPlan = await buildLaunchPlan("reviewer", {
+    homeOpts: home, cwd, repo: cwd, cli: "codex", provider: "provider-x", thinking: "high",
+  });
+  const codexNotes = codexPlan.cliCommand.notes.join("\n");
+  assert.match(codexNotes, /Provider "provider-x" is ignored/);
+  assert.match(codexNotes, /Tool allow\/exclude settings are ignored/);
+  assert.match(codexNotes, /available_skills/);
+  assert.doesNotMatch(codexNotes, /directory context discovery/);
+  assert.doesNotMatch(codexNotes, /--ephemeral/);
+  assert.doesNotMatch(codexNotes, /custom session directories/);
+  assert.equal(codexPlan.childEnvVars.AGY_CLI_DISABLE_AUTO_UPDATE, undefined);
+
+  initTeam(resolveBotsPaths(home), "crew", "reviewer", true);
+  const teamPlan = await buildLaunchPlan("", {
+    homeOpts: home, team: "crew", cwd, cli: "codex", provider: "p",
+  });
+  assert.match(teamPlan.cliCommand.notes.join("\n"), /does not support custom session directories/);
+
+  writeFileSync(join(bot, "bot.jsonc"), JSON.stringify({ mode: "rw", includeBotsSkill: true }));
+  configure({ context: { cwd: false } });
+  mkdirSync(join(meta, "adapters"));
+  writeFileSync(join(meta, "adapters", "plain.mjs"), `export default {
+    name: "plain", binary: process.execPath, capabilities: ["model"],
+    build: ({ context }) => ({ args: [context.promptFiles[0].path] })
+  }`);
+  const plainPlan = await buildLaunchPlan("reviewer", {
+    homeOpts: home, cwd, repo: cwd, cli: "plain", provider: "p", thinking: "high", ephemeral: true,
+  });
+  const plainNotes = plainPlan.cliCommand.notes.join("\n");
+  assert.match(plainNotes, /Provider "p" is ignored/);
+  assert.match(plainNotes, /Thinking level "high" is ignored/);
+  assert.match(plainNotes, /does not inject native skills/);
+  assert.match(plainNotes, /cannot disable native directory context discovery/);
+  assert.match(plainNotes, /does not support --ephemeral/);
+  writeFileSync(join(bot, "bot.jsonc"), JSON.stringify({ mode: "rw", includeBotsSkill: true, skills: ["missing-skill"] }));
+  const missingPi = await buildLaunchPlan("reviewer", {
+    homeOpts: home, cwd, repo: cwd, cli: "pi",
+  });
+  assert.ok(missingPi.cliCommand.notes.some(note => note.startsWith("Skipped missing skill path: ")));
 });

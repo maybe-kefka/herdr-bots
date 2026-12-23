@@ -71,7 +71,7 @@ test("one launch per target, named launches, role selection and CLI changes keep
 test("invalid launches fail with a field path and protect runner-managed inputs", t => {
   const { write, fail } = fixture(t);
   for (const launch of [{ env: { HOME: "/tmp" } }, { env: { bots_current_team: "bad" } },
-    { env: { NODE_OPTIONS: "bad" } }, { env: { X: 1 } }, { args: "--bad" }, { args: ["--mode=auto"] },
+    { env: { NODE_OPTIONS: "bad" } }, { env: { GEMINI_HOME: "/tmp" } }, { env: { X: 1 } }, { args: "--bad" }, { args: ["--mode=auto"] },
     { args: ["--settings={}"] }, { args: ["--approve"] }, { args: ["--model", "other"] }, { args: ["--session-dir", "."] },
     { command: "" }]) {
     write({ defaults: { launch: { cli: "pi", ...launch } } });
@@ -83,6 +83,21 @@ test("invalid launches fail with a field path and protect runner-managed inputs"
     write(input);
     assert.match(fail("config"), /unknown setting/);
   }
+});
+
+test("managed flags keep trust, permission, directory and session boundaries while allowing non-security options", t => {
+  const { write, fail, json } = fixture(t);
+  for (const args of [
+    ["--dangerously-skip-permissions"], ["--dangerously-bypass-approvals-and-sandbox"], ["--dangerously-bypass-hook-trust"],
+    ["--approve"], ["--no-approve"], ["--settings={}"], ["--session-dir", "."], ["--session-id", "x"],
+    ["--add-dir", "."], ["--agent-dir", "."], ["--cd", "."], ["-C", "."], ["--tools", "bash"],
+    ["--no-skills"], ["--config", "x"], ["-c", "x"], ["--append-system-prompt", "x"],
+  ]) {
+    write({ defaults: { launch: { cli: "pi", args } } });
+    assert.match(fail("resolve", "reader"), /defaults\.launch\.args/, args.join(" "));
+  }
+  write({ defaults: { launch: { cli: "pi", args: ["--permission-mode", "plan"] } } });
+  assert.ok(json("resolve", "reader").cliCommand.args.includes("--permission-mode"));
 });
 
 test("mixed fallbacks resolve each environment and command from its defining file", t => {

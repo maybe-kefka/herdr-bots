@@ -1,9 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
-  cpSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync,
+  chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync,
+  writeFileSync,
 } from "node:fs";
 import { spawnSync, type SpawnSyncOptions } from "node:child_process";
-import { delimiter, dirname, join, resolve } from "node:path";
+import { basename, delimiter, dirname, join, resolve } from "node:path";
 import type {
   BotMode,
   ComposedPromptPlan,
@@ -14,7 +15,7 @@ import type {
   LaunchPlan,
   SpawnPolicy,
 } from "../types.js";
-import { buildCliCommand, readSessionRules, SESSION_RULES_PATH } from "../adapters/index.js";
+import { buildCliCommand, readSessionRules, renderComposedPrompt, SESSION_RULES_PATH } from "../adapters/index.js";
 import { AdapterRegistry } from "./adapter-registry.js";
 import { assertCanWriteTracked } from "./docs-store.js";
 import { ASSETS_DIR, PACKAGE_ROOT, isPersonalWorkspace, resolveBotsPaths } from "./paths.js";
@@ -222,6 +223,7 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
   // Nested launches inherit this directory already. Keep it first, exactly once.
   const inheritedPath = process.env.PATH ? process.env.PATH.split(delimiter) : [];
   const childEnvVars: Record<string, string> = {
+    ...cliCommand.env,
     PATH: [callerPaths.runtimeBinDir, ...inheritedPath.filter((p) => p !== callerPaths.runtimeBinDir)].join(delimiter),
     HERDR_BOTS_HOME: callerPaths.home,
     BOTS_CURRENT_BOT: ref.isExternalPeer && team && ref.peerLabel?.startsWith(".")
@@ -362,13 +364,27 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
   };
 }
 
-function materializeComposedPrompt(composed: ComposedPromptPlan): void {
-  mkdirSync(dirname(composed.outputPath), { recursive: true });
-  const sections = composed.sources.map((src) => {
-    const body = readFileSync(src.path, "utf8").trim();
-    return `<!-- source: ${src.path} -->\n## ${src.label}\n\n${body}`;
-  });
-  writeFileSync(composed.outputPath, `${sections.join("\n\n---\n\n")}\n`, "utf8");
+export function materializeComposedPrompt(composed: ComposedPromptPlan): void {
+  const bundleDir = dirname(composed.outputPath);
+  mkdirSync(bundleDir, { recursive: true });
+  writeFileSync(composed.outputPath, renderComposedPrompt(composed), "utf8");
+  if (basename(composed.outputPath) === "AGENTS.md") {
+    rmSync(join(bundleDir, "resources"), { recursive: true, force: true });
+  }
+  for (const copy of composed.resourceCopies ?? []) {
+    mkdirSync(dirname(copy.destination), { recursive: true });
+    const temp = `${copy.destination}.${randomUUID()}.tmp`;
+    try {
+      copyFileSync(copy.source, temp);
+      if (process.platform !== "win32") {
+        chmodSync(temp, (statSync(copy.source).mode & 0o777) | 0o600);
+      }
+      rmSync(copy.destination, { force: true });
+      renameSync(temp, copy.destination);
+    } finally {
+      rmSync(temp, { force: true });
+    }
+  }
 }
 
 function runChecked(cmd: string, args: string[], opts: SpawnSyncOptions = {}): void {

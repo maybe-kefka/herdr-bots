@@ -6077,7 +6077,7 @@ function checkEnv(value, label) {
   const names2 = /* @__PURE__ */ new Set();
   for (const [name, v2] of Object.entries(value)) {
     const upper = name.toUpperCase();
-    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) || names2.has(upper) || /^(?:BOTS_|HC_|HERDR_BOTS_|LD_|DYLD_|PI_CODING_AGENT_|(?:HOME|PATH|USERPROFILE|NODE_OPTIONS|NODE_PATH|CODEX_HOME|CLAUDE_CONFIG_DIR|XDG_CONFIG_HOME|__PROTO__)$)/.test(upper)) {
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) || names2.has(upper) || /^(?:BOTS_|HC_|HERDR_BOTS_|LD_|DYLD_|PI_CODING_AGENT_|(?:HOME|PATH|USERPROFILE|NODE_OPTIONS|NODE_PATH|CODEX_HOME|CLAUDE_CONFIG_DIR|GEMINI_HOME|XDG_CONFIG_HOME|__PROTO__)$)/.test(upper)) {
       throw new Error(`${label}: invalid, repeated or reserved variable "${name}"`);
     }
     if (typeof v2 !== "string" || v2.includes("\0")) throw new Error(`${label}.${name}: expected a string without NUL`);
@@ -6095,9 +6095,9 @@ var managedFlags = /* @__PURE__ */ new Set([
   "--mode",
   "--sandbox",
   "-s",
-  "--permission-mode",
   "--dangerously-skip-permissions",
   "--dangerously-bypass-approvals-and-sandbox",
+  "--dangerously-bypass-hook-trust",
   "--approve",
   "--no-approve",
   "-na",
@@ -6107,10 +6107,6 @@ var managedFlags = /* @__PURE__ */ new Set([
   "--yolo",
   "--tools",
   "--exclude-tools",
-  "--allowedTools",
-  "--disallowedTools",
-  "--allowed-tools",
-  "--disallowed-tools",
   "--agent-dir",
   "--session",
   "--session-dir",
@@ -6127,19 +6123,12 @@ var managedFlags = /* @__PURE__ */ new Set([
   "-c",
   "--settings",
   "--append-system-prompt",
-  "--append-system-prompt-file",
-  "--system-prompt",
-  "--system-prompt-file",
-  "--prompt-interactive",
   "--prompt",
   "--print",
   "-p",
   "--no-context-files",
-  "--no-project-doc",
   "--no-skills",
-  "--skill",
-  "--output-format",
-  "--input-format"
+  "--skill"
 ]);
 function parseConfig(file, content) {
   function invalid(key, reason) {
@@ -7015,6 +7004,8 @@ var import_picocolors3 = __toESM(require_picocolors(), 1);
 // src/core/runner.ts
 import { createHash as createHash3, randomUUID as randomUUID4 } from "node:crypto";
 import {
+  chmodSync,
+  copyFileSync as copyFileSync2,
   cpSync,
   existsSync as existsSync10,
   mkdirSync as mkdirSync4,
@@ -7026,12 +7017,12 @@ import {
   writeFileSync as writeFileSync5
 } from "node:fs";
 import { spawnSync as spawnSync3 } from "node:child_process";
-import { delimiter, dirname as dirname7, join as join8, resolve as resolve7 } from "node:path";
+import { basename as basename5, delimiter, dirname as dirname7, join as join8, resolve as resolve8 } from "node:path";
 
 // src/adapters/index.ts
 import { createHash } from "node:crypto";
-import { existsSync as existsSync9, readFileSync as readFileSync6, statSync as statSync6 } from "node:fs";
-import { basename as basename4, dirname as dirname6, join as join7 } from "node:path";
+import { existsSync as existsSync9, readFileSync as readFileSync6, readdirSync as readdirSync5, statSync as statSync6 } from "node:fs";
+import { basename as basename4, dirname as dirname6, join as join7, resolve as resolve7 } from "node:path";
 
 // src/core/project-trust.ts
 import { realpathSync as realpathSync3, statSync as statSync5 } from "node:fs";
@@ -7097,6 +7088,123 @@ function addUnique(list, item) {
 }
 function hasSkillFile(directory) {
   return statSync6(join7(directory, "SKILL.md"), { throwIfNoEntry: false })?.isFile() ?? false;
+}
+function parseSkillFrontmatter(text) {
+  const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text);
+  if (!match) return {};
+  const fields2 = {};
+  const lines = match[1].split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const kv = /^([A-Za-z0-9_-]+):\s*(.*)$/.exec(lines[i]);
+    if (!kv) continue;
+    const key = kv[1];
+    let value = kv[2].trim();
+    if (/^[>|][+-]?$/.test(value) || value === "") {
+      const folded = value.startsWith(">");
+      const parts = [];
+      while (i + 1 < lines.length && /^\s+/.test(lines[i + 1])) {
+        i++;
+        const line = lines[i].trim();
+        if (line) parts.push(line);
+      }
+      value = parts.join(folded || value === "" ? " " : "\n");
+    } else if (value.startsWith('"') && value.endsWith('"') || value.startsWith("'") && value.endsWith("'")) {
+      value = value.slice(1, -1);
+    }
+    fields2[key] = value.replace(/\s+/g, " ").trim();
+  }
+  return fields2;
+}
+function discoverSkillIndex(skillPaths) {
+  const entries = [];
+  const seen = /* @__PURE__ */ new Set();
+  function addSkill(file, directory) {
+    const location = resolve7(file);
+    if (seen.has(location)) return;
+    seen.add(location);
+    let frontmatter = {};
+    try {
+      frontmatter = parseSkillFrontmatter(readFileSync6(location, "utf8"));
+    } catch {
+    }
+    const fallback = basename4(directory);
+    entries.push({
+      name: frontmatter.name || fallback,
+      description: frontmatter.description || fallback,
+      location
+    });
+  }
+  for (const root2 of skillPaths) {
+    const target2 = resolve7(root2);
+    const info = statSync6(target2, { throwIfNoEntry: false });
+    if (!info) continue;
+    if (info.isFile()) {
+      if (basename4(target2) === "SKILL.md") addSkill(target2, dirname6(target2));
+      continue;
+    }
+    if (!info.isDirectory()) continue;
+    if (hasSkillFile(target2)) {
+      addSkill(join7(target2, "SKILL.md"), target2);
+      continue;
+    }
+    let children;
+    try {
+      children = readdirSync5(target2, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const child of children.sort((a, b3) => a.name.localeCompare(b3.name))) {
+      if (!child.isDirectory()) continue;
+      const directory = join7(target2, child.name);
+      if (hasSkillFile(directory)) addSkill(join7(directory, "SKILL.md"), directory);
+    }
+  }
+  return entries;
+}
+var PROMPT_TAGS = {
+  session: "session_rules",
+  bot: "bot_instructions",
+  "bot-memory": "bot_local_memory",
+  repo: "repo_memory",
+  team: "team_instructions",
+  "team-local": "team_local_instructions",
+  role: "role_instructions",
+  "role-local": "role_local_instructions"
+};
+function xmlEscape(value) {
+  return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");
+}
+function renderComposedPrompt(plan) {
+  const sections = plan.sources.map((source) => {
+    const tag = PROMPT_TAGS[source.layer];
+    const body = readFileSync6(source.path, "utf8").trim();
+    return `<${tag} source="${xmlEscape(source.path)}">
+${body}
+</${tag}>`;
+  });
+  let rendered = `<herdr_bots_context>
+${sections.join("\n")}
+</herdr_bots_context>
+`;
+  if (plan.skills !== void 0) {
+    const entries = plan.skills.map(
+      (skill) => [
+        "  <skill>",
+        `    <name>${xmlEscape(skill.name)}</name>`,
+        `    <description>${xmlEscape(skill.description)}</description>`,
+        `    <location>${xmlEscape(skill.location)}</location>`,
+        "  </skill>"
+      ].join("\n")
+    );
+    rendered += [
+      "<available_skills>",
+      "Read a skill's SKILL.md only when a task matches its description; load skills progressively instead of loading every file up front.",
+      ...entries,
+      "</available_skills>",
+      ""
+    ].join("\n");
+  }
+  return rendered;
 }
 function addSkills(paths, missing, roots, selection = true) {
   if (!selection) return;
@@ -7165,21 +7273,29 @@ function composeContext({
   }
   return { promptFiles, skillPaths, missingSkillPaths };
 }
-function planSinglePromptFile(bot, promptFiles, homeOpts) {
+function planSinglePromptFile(bot, promptFiles, homeOpts, options = {}) {
   if (promptFiles.length === 0) {
     return { path: null, composed: null };
   }
-  if (promptFiles.length === 1) {
+  const includeSkills = Boolean(options.includeSkills);
+  if (!options.always && !includeSkills && promptFiles.length === 1) {
     return { path: promptFiles[0].path, composed: null };
   }
   const paths = resolveBotsPaths(homeOpts);
-  const hash = createHash("sha256").update(promptFiles.map((f) => f.path).join("\n")).digest("hex").slice(0, 12);
-  const outPath = join7(paths.composedDir, `composed-${bot.name}-${hash}.md`);
+  const hash = createHash("sha256").update(JSON.stringify({
+    bot: bot.name,
+    layout: options.layout ?? "file",
+    sources: promptFiles.map((f) => [f.layer, f.path]),
+    skills: includeSkills ? options.skillPaths ?? [] : null
+  })).digest("hex").slice(0, 12);
+  const outPath = options.layout === "agy" ? join7(paths.composedDir, `agy-${hash}`, "AGENTS.md") : join7(paths.composedDir, `composed-${bot.name}-${hash}.md`);
+  const skills = includeSkills ? discoverSkillIndex(options.skillPaths ?? []) : void 0;
   return {
     path: outPath,
     composed: {
       outputPath: outPath,
-      sources: promptFiles
+      sources: promptFiles,
+      ...skills !== void 0 ? { skills } : {}
     }
   };
 }
@@ -7197,40 +7313,96 @@ async function buildCliCommand(bot, launch, options = {}) {
   const trust = resolveProjectTrust(adapter, cwd, settings.trust, settings.trustedRoots);
   const sessionRules = readSessionRules();
   const hasTaskEnvelope = Boolean(options.hasTaskEnvelope);
+  const effectiveBot = { ...bot, inheritCwdContext: settings.context?.cwd ?? bot.inheritCwdContext };
+  const sessionsDir = options.sessionsDir ?? bot.sessionsDir;
+  const ephemeral = Boolean(options.ephemeral);
   const command = await adapter.build({
     hasTaskEnvelope,
     sessionRules,
     trust: trust.effective,
     team: options.team,
-    bot: { ...bot, inheritCwdContext: settings.context?.cwd ?? bot.inheritCwdContext },
+    bot: effectiveBot,
     launch,
     mode: options.mode ?? bot.mode,
     cwd,
     repoContext,
-    sessionsDir: options.sessionsDir ?? bot.sessionsDir,
-    ephemeral: Boolean(options.ephemeral),
+    sessionsDir,
+    ephemeral,
     context,
-    planSinglePromptFile: () => planSinglePromptFile(bot, context.promptFiles, home)
+    planSinglePromptFile: (promptOptions) => planSinglePromptFile(bot, context.promptFiles, home, { ...promptOptions, skillPaths: context.skillPaths }),
+    renderComposedPrompt
   });
   if (!Array.isArray(command?.args) || !command.args.every((arg) => typeof arg === "string")) {
     throw new Error(`Adapter "${launch.cli}" must return args: string[].`);
   }
+  const env = {};
+  for (const [key, value] of Object.entries(command.env ?? {})) {
+    if (typeof value !== "string" || value.includes("\0")) {
+      throw new Error(`Adapter "${launch.cli}" returned an invalid environment value for ${key}.`);
+    }
+    env[key] = value;
+  }
+  checkEnv(env, `Adapter "${launch.cli}" env`);
   const composed = command.composedPrompt;
   const passesFile = (path2) => command.args.some((arg) => arg === path2 || arg.endsWith("=" + path2));
-  const carriesRules = passesFile(SESSION_RULES_PATH) || command.args.some((arg) => arg.includes(sessionRules)) || composed?.sources.some((src) => src.path === SESSION_RULES_PATH) && passesFile(composed.outputPath);
+  const passesComposedDir = composed && basename4(composed.outputPath) === "AGENTS.md" && command.args.some((arg) => {
+    const bundleDir = dirname6(composed.outputPath);
+    return arg === bundleDir || arg.endsWith("=" + bundleDir);
+  });
+  const carriesRules = Boolean(command.rulesDelivered) || passesFile(SESSION_RULES_PATH) || command.args.some((arg) => arg.includes(sessionRules)) || composed?.sources.some((src) => src.path === SESSION_RULES_PATH) && (passesFile(composed.outputPath) || Boolean(passesComposedDir));
   if (!carriesRules && !hasTaskEnvelope) {
     throw new Error(`Adapter "${launch.cli}" must pass the session rules via prompt files or sessionRules for interactive launches. See the adapter guide.`);
+  }
+  const capabilities = new Set(adapter.capabilities);
+  const degradationNotes = [];
+  for (const missing of context.missingSkillPaths) {
+    degradationNotes.push(`Skipped missing skill path: ${missing}`);
+  }
+  if (launch.provider && !capabilities.has("provider")) {
+    degradationNotes.push(
+      `Provider "${launch.provider}" is ignored: adapter "${launch.cli}" does not support provider selection.`
+    );
+  }
+  if (launch.thinking && !capabilities.has("thinking")) {
+    degradationNotes.push(
+      `Thinking level "${launch.thinking}" is ignored: adapter "${launch.cli}" does not support thinking selection.`
+    );
+  }
+  if ((Boolean(bot.tools?.length) || bot.excludeTools.length > 0) && !capabilities.has("tool-exclusions")) {
+    degradationNotes.push(
+      `Tool allow/exclude settings are ignored: adapter "${launch.cli}" does not support tool exclusions.`
+    );
+  }
+  if (!effectiveBot.inheritCwdContext && !capabilities.has("cwd-context-control")) {
+    degradationNotes.push(
+      `Adapter "${launch.cli}" cannot disable native directory context discovery; target repository instructions may still load.`
+    );
+  }
+  if (context.skillPaths.length > 0 && !capabilities.has("skills")) {
+    degradationNotes.push(composed?.skills !== void 0 ? `Skills are provided in the composed prompt <available_skills> index; native CLI skill discovery remains enabled.` : `Adapter "${launch.cli}" does not inject native skills; native CLI skill discovery remains enabled.`);
+  }
+  if (ephemeral && !capabilities.has("ephemeral")) {
+    degradationNotes.push(
+      `Adapter "${launch.cli}" does not support --ephemeral; the session will use the CLI's default storage.`
+    );
+  }
+  const isolatedSession = sessionsDir !== bot.sessionsDir;
+  if (!ephemeral && isolatedSession && !capabilities.has("sessions")) {
+    degradationNotes.push(
+      `Adapter "${launch.cli}" does not support custom session directories; the session will use the CLI's default storage instead of ${sessionsDir}.`
+    );
   }
   return {
     trust,
     cmd: launch.command ?? adapter.binary,
     args: [...command.args, ...launch.args ?? []],
-    needsSessionDir: Boolean(command.sessionsDir && !options.ephemeral),
+    needsSessionDir: Boolean(command.sessionsDir && !ephemeral),
     sessionsDir: command.sessionsDir ?? null,
     composedPrompt: command.composedPrompt ?? null,
     inlinePromptFiles: (command.inlinePromptFiles ?? []).filter((file) => file.layer !== "session"),
     inlineSessionRules: carriesRules ? void 0 : sessionRules,
-    notes: [...command.notes ?? [], ...trust.warning ? [trust.warning] : []],
+    notes: [...degradationNotes, ...command.notes ?? [], ...trust.warning ? [trust.warning] : []],
+    env,
     context
   };
 }
@@ -7445,7 +7617,7 @@ async function buildLaunchPlan(rawBotRef, options = {}) {
     bot.role = team.role;
   }
   const mode = options.mode ?? team?.mode ?? bot.mode;
-  const cwd = options.cwd ? resolve7(options.cwd) : team ? callerCwd : bot.dir;
+  const cwd = options.cwd ? resolve8(options.cwd) : team ? callerCwd : bot.dir;
   let repoContext = resolveRepoContext({
     cwd,
     repo: options.repo ?? null,
@@ -7486,6 +7658,7 @@ async function buildLaunchPlan(rawBotRef, options = {}) {
   });
   const inheritedPath = process.env.PATH ? process.env.PATH.split(delimiter) : [];
   const childEnvVars = {
+    ...cliCommand.env,
     PATH: [callerPaths.runtimeBinDir, ...inheritedPath.filter((p2) => p2 !== callerPaths.runtimeBinDir)].join(delimiter),
     HERDR_BOTS_HOME: callerPaths.home,
     BOTS_CURRENT_BOT: ref.isExternalPeer && team && ref.peerLabel?.startsWith(".") ? `${ref.targetHome}:${bot.name}` : ref.isExternalPeer ? ref.raw : bot.name,
@@ -7540,7 +7713,7 @@ async function buildLaunchPlan(rawBotRef, options = {}) {
       hcArgs.push("--label", `owner=${owner}`);
     }
     if (options.asyncDelivery) {
-      const files = [...new Set((options.watch ?? []).map((file) => resolve7(callerCwd, file)))];
+      const files = [...new Set((options.watch ?? []).map((file) => resolve8(callerCwd, file)))];
       for (const file of files) {
         if (existsSync10(file)) throw new Error(`Watch file already exists: ${file}. Use a fresh handoff path.`);
         if (!statSync7(dirname7(file), { throwIfNoEntry: false })?.isDirectory()) {
@@ -7584,7 +7757,7 @@ async function buildLaunchPlan(rawBotRef, options = {}) {
       }
       parts.push(options.task || `Run ${bot.name} task`);
       if (options.brief) {
-        parts.push(`ref=${resolve7(options.brief)}`);
+        parts.push(`ref=${resolve8(options.brief)}`);
       }
       if (owner) {
         parts.push(`reply="hc send ${owner}"`);
@@ -7614,16 +7787,26 @@ async function buildLaunchPlan(rawBotRef, options = {}) {
   };
 }
 function materializeComposedPrompt(composed) {
-  mkdirSync4(dirname7(composed.outputPath), { recursive: true });
-  const sections = composed.sources.map((src) => {
-    const body = readFileSync7(src.path, "utf8").trim();
-    return `<!-- source: ${src.path} -->
-## ${src.label}
-
-${body}`;
-  });
-  writeFileSync5(composed.outputPath, `${sections.join("\n\n---\n\n")}
-`, "utf8");
+  const bundleDir = dirname7(composed.outputPath);
+  mkdirSync4(bundleDir, { recursive: true });
+  writeFileSync5(composed.outputPath, renderComposedPrompt(composed), "utf8");
+  if (basename5(composed.outputPath) === "AGENTS.md") {
+    rmSync2(join8(bundleDir, "resources"), { recursive: true, force: true });
+  }
+  for (const copy of composed.resourceCopies ?? []) {
+    mkdirSync4(dirname7(copy.destination), { recursive: true });
+    const temp = `${copy.destination}.${randomUUID4()}.tmp`;
+    try {
+      copyFileSync2(copy.source, temp);
+      if (process.platform !== "win32") {
+        chmodSync(temp, statSync7(copy.source).mode & 511 | 384);
+      }
+      rmSync2(copy.destination, { force: true });
+      renameSync2(temp, copy.destination);
+    } finally {
+      rmSync2(temp, { force: true });
+    }
+  }
 }
 function runChecked(cmd, args, opts = {}) {
   const res = spawnSync3(cmd, args, { stdio: "inherit", ...opts });
@@ -8396,7 +8579,7 @@ Use Node.js 20+, hc and an authenticated coding CLI. Each template flag works in
 - **Overrides.** Preview \`--launch <name>\` (exclusive with \`--cli\`), \`--cli\`, \`--provider\`, \`--model\`, \`--thinking\`, \`--fallback [index]\` (first is 0), \`--mode ro\` or \`--ephemeral\` with the intended launch flags. An unknown launch name fails. Switching CLI discards the previous launch's options.
 - **Context.** Session rules always load. Inspect \`cliCommand.context.promptFiles\`, \`skillPaths\` and \`missingSkillPaths\`. The target repository supplies project rules. Bot and saved repository instructions follow. A team adds team and role instructions and selected team skills. Use \`--repo <path>\` to select saved memory or \`--no-repo\` to skip it.
 - **Filters.** Check \`config.sources\`. Set \`defaults.context\` and \`defaults.skills\` by scope (\`cwd\`, \`bot\`, \`repo\`). Override by exact bot reference, then team role. Context takes booleans. Skills take booleans or directory names in a list. Empty lists disable the source. [Filter examples](${botGuide.href}#local-context-and-skill-filters).
-- **Trust.** Review project code before setting \`trustedRoots\`. Policies are \`inherit\`, \`always\` and \`never\`. Pi accepts grants and denials. AGY grants trust to the current directory for one session. Unsupported grants warn and unsupported denials stop the launch. Tool permissions remain separate. [Check project trust](${setupGuide.href}#project-trust).
+- **Trust.** Review project code before setting \`trustedRoots\`. Policies are \`inherit\`, \`always\` and \`never\`. Pi accepts grants and denials. AGY grants trust to the current directory for one session. Codex marks the current directory trusted or untrusted with a per-launch override. Unsupported grants warn and unsupported denials stop the launch. Tool permissions remain separate. [Check project trust](${setupGuide.href}#project-trust).
 - **Adapters.** \`bots adapters --json\` shows sources, binaries and capabilities. \`bots doctor\` checks configured binaries including fallbacks. [How to adapt a new CLI](${adapterGuide.href}).
 
 ## Create bots and teams

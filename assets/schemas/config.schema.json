@@ -242,7 +242,6 @@
               "enum": [
                 "pi",
                 "codex",
-                "claude",
                 "agy"
               ]
             },

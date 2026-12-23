@@ -107,7 +107,7 @@ test("commander CLI end-to-end: --version, --skill, setup, init, resolve --fallb
 
     const builtins = runBin(["adapters", "--json"], outside);
     assert.equal(builtins.status, 0, builtins.stderr);
-    assert.deepEqual(JSON.parse(builtins.stdout).map((a) => a.name), ["agy", "claude", "codex", "pi"]);
+    assert.deepEqual(JSON.parse(builtins.stdout).map((a) => a.name), ["agy", "codex", "pi"]);
 
     const setupRes = runBin(["setup", "--ignore-repos"], home);
     assert.equal(setupRes.status, 0);
@@ -274,7 +274,7 @@ test("bundled skill scripts/bots.mjs runs completely standalone when copied outs
     ]);
 
     const adapters = query("adapters");
-    assert.deepEqual(adapters.map((a) => a.name), ["agy", "claude", "codex", "pi"]);
+    assert.deepEqual(adapters.map((a) => a.name), ["agy", "codex", "pi"]);
     for (const { name, source, binary, capabilities } of adapters) {
       assert.equal(source, "builtin");
       assert.equal(binary, name);

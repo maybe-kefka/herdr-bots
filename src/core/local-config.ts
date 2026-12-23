@@ -74,7 +74,7 @@ export function checkEnv(value: unknown, label: string): asserts value is Record
   for (const [name, v] of Object.entries(value)) {
     const upper = name.toUpperCase();
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) || names.has(upper) ||
-        /^(?:BOTS_|HC_|HERDR_BOTS_|LD_|DYLD_|PI_CODING_AGENT_|(?:HOME|PATH|USERPROFILE|NODE_OPTIONS|NODE_PATH|CODEX_HOME|CLAUDE_CONFIG_DIR|XDG_CONFIG_HOME|__PROTO__)$)/.test(upper)) {
+        /^(?:BOTS_|HC_|HERDR_BOTS_|LD_|DYLD_|PI_CODING_AGENT_|(?:HOME|PATH|USERPROFILE|NODE_OPTIONS|NODE_PATH|CODEX_HOME|CLAUDE_CONFIG_DIR|GEMINI_HOME|XDG_CONFIG_HOME|__PROTO__)$)/.test(upper)) {
       throw new Error(`${label}: invalid, repeated or reserved variable "${name}"`);
     }
     if (typeof v !== "string" || v.includes("\0")) throw new Error(`${label}.${name}: expected a string without NUL`);
@@ -82,17 +82,15 @@ export function checkEnv(value: unknown, label: string): asserts value is Record
   }
 }
 
-// 与模型、信任、工具权限和会话隔离相关的参数由适配器生成。
+// 与模型、信任、工具权限、上下文注入和会话/目录隔离相关的参数由适配器生成。
 const managedFlags = new Set([
   "--", "--cli", "--provider", "--model", "-m", "--thinking", "--effort", "--mode", "--sandbox", "-s",
-  "--permission-mode", "--dangerously-skip-permissions", "--dangerously-bypass-approvals-and-sandbox",
+  "--dangerously-skip-permissions", "--dangerously-bypass-approvals-and-sandbox", "--dangerously-bypass-hook-trust",
   "--approve", "--no-approve", "-na", "--ask-for-approval", "-a", "--full-auto", "--yolo",
-  "--tools", "--exclude-tools", "--allowedTools", "--disallowedTools", "--allowed-tools", "--disallowed-tools",
+  "--tools", "--exclude-tools",
   "--agent-dir", "--session", "--session-dir", "--session-id", "--resume", "--continue", "--fork",
   "--no-session", "--no-daemon", "--cd", "-C", "--add-dir", "--config", "-c", "--settings",
-  "--append-system-prompt", "--append-system-prompt-file", "--system-prompt", "--system-prompt-file",
-  "--prompt-interactive", "--prompt", "--print", "-p", "--no-context-files", "--no-project-doc",
-  "--no-skills", "--skill", "--output-format", "--input-format",
+  "--append-system-prompt", "--prompt", "--print", "-p", "--no-context-files", "--no-skills", "--skill",
 ]);
 
 function parseConfig(file: string, content?: string): ConfigDocument {

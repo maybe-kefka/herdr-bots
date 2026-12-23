@@ -2,7 +2,7 @@ import type { AdapterBuildInput, AdapterCommand, AgentAdapter } from "../types.j
 
 function build({ bot, launch, context, mode, sessionsDir, ephemeral, trust }: AdapterBuildInput): AdapterCommand {
   const args: string[] = [];
-  const notes = context.missingSkillPaths.map((p) => `Skipped missing skill path: ${p}`);
+  const notes: string[] = [];
 
   if (trust === "always") args.push("--approve");
   if (trust === "never") args.push("--no-approve");
@@ -55,6 +55,6 @@ function build({ bot, launch, context, mode, sessionsDir, ephemeral, trust }: Ad
 export default {
   name: "pi",
   binary: "pi",
-  capabilities: ["provider", "model", "thinking", "prompt-files", "skills", "sessions", "ephemeral", "tool-exclusions", "project-trust"],
+  capabilities: ["provider", "model", "thinking", "prompt-files", "skills", "sessions", "ephemeral", "tool-exclusions", "project-trust", "cwd-context-control"],
   build,
 } satisfies AgentAdapter;

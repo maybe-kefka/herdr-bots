@@ -15,13 +15,13 @@
     "README.en.md"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.json && node ./scripts/bundle-skill.mjs",
+    "build": "node ./scripts/clean-dist.mjs && tsc -p tsconfig.json && node ./scripts/bundle-skill.mjs",
     "bundle:skill": "node ./scripts/bundle-skill.mjs",
     "check:bundle": "node ./scripts/check-bundle.mjs",
     "hooks:install": "node ./scripts/install-hooks.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "prepare": "npm run build",
-    "test": "npm run build && node --test test/*.test.ts",
+    "test": "npm run build && node --import ./test/support/isolated-env.mjs --test test/*.test.ts",
     "bots": "node ./skills/herdr-bots/scripts/bots.mjs"
   },
   "engines": {
@@ -46,8 +46,7 @@
     "cli",
     "pi",
     "agy",
-    "codex",
-    "claude"
+    "codex"
   ],
   "license": "MIT"
 }

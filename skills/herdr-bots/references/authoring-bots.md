@@ -102,7 +102,7 @@ Each `context` value is a boolean. Each `skills` value can be `true` for all, `f
 
 Settings apply by scope from defaults to the **exact bot reference** to the [team role](teams.md#local-role-bindings). To filter `tools:reviewer`, use that full key. Omitted fields keep their prior values. Project skills default to discovery outside the bot's home workspace when `inheritCwdContext` is enabled. An explicit `skills.cwd` also works inside it.
 
-Run `bots resolve reviewer --cwd . --json`. Check `config.sources`, `cliCommand.context.promptFiles`, `skillPaths` and `missingSkillPaths`. The session rules always load first. `--no-repo` skips both saved repository sources. Pi uses `--no-skills` plus explicit paths. Other clients may also discover native resources.
+Run `bots resolve reviewer --cwd . --json`. Check `config.sources`, `cliCommand.context.promptFiles`, `skillPaths` and `missingSkillPaths`. The session rules always load first. `--no-repo` skips both saved repository sources. Pi uses `--no-skills` plus explicit paths. AGY and Codex receive a tagged composed prompt whose `<available_skills>` index lists each selected skill's name, description and `SKILL.md` path for progressive reading. Check `cliCommand.notes` for capability degradation messages.
 
 ## Call a peer bot
 

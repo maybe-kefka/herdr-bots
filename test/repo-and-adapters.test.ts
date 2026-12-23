@@ -1,15 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildCliCommand } from "../dist/adapters/index.js";
+import { buildCliCommand, renderComposedPrompt } from "../dist/adapters/index.js";
 import { writeBotMemory } from "../dist/core/docs-store.js";
 import { PACKAGE_ROOT } from "../dist/core/paths.js";
 import { getBot } from "../dist/core/registry.js";
+import { resolveBotsPaths as resolveBotPaths } from "../dist/core/paths.js";
 import { encodeRepoPath, resolveRepoContext, writeRepoDoc } from "../dist/core/repo-docs.js";
-import { buildLaunchPlan, initBot, setupHome } from "../dist/core/runner.js";
+import { initTeam } from "../dist/core/teams.js";
+import { buildLaunchPlan, executeLaunchPlan, initBot, setupHome } from "../dist/core/runner.js";
 
 function makeTempRoot(prefix = "hb-repo-") {
   return mkdtempSync(join(tmpdir(), prefix));
@@ -72,7 +74,7 @@ test("repo-docs traces git worktrees to canonical root and composes cwd + bot + 
   }
 });
 
-test("adapters build correct CLI flags for pi, agy, codex, and claude", async () => {
+test("adapters build correct CLI flags for pi, agy, and codex", async () => {
   const home = makeTempRoot("hb-adapter-home-");
   const repoDir = makeTempRoot("hb-adapter-repo-");
   try {
@@ -91,66 +93,252 @@ test("adapters build correct CLI flags for pi, agy, codex, and claude", async ()
     const session = piCmd.context.promptFiles[0];
     assert.equal(piCmd.args[piCmd.args.indexOf("--append-system-prompt") + 1], session.path);
     assert.equal(piCmd.args[piCmd.args.indexOf("--exclude-tools") + 1], "edit,write");
+    assert.deepEqual(piCmd.notes, []);
 
     const agyCmd = await buildCliCommand(
       bot,
       { cli: "agy", provider: null, model: "m", thinking: "high", fallback: [], matchedBy: "defaults", sourceFile: null },
       { cwd: repoDir, repoContext, homeOpts: home }
     );
-    assert.equal(agyCmd.args.filter((a) => a === "--add-dir").length, 2);
-    assert.equal(agyCmd.inlinePromptFiles.length, 2);
-    assert.match(agyCmd.args[agyCmd.args.indexOf("--prompt-interactive") + 1], /hc run --bg/);
+    assert.equal(agyCmd.args[agyCmd.args.indexOf("--model") + 1], "m");
+    assert.equal(agyCmd.args[agyCmd.args.indexOf("--effort") + 1], "high");
+    assert.equal(agyCmd.args[agyCmd.args.indexOf("--mode") + 1], "plan");
+    assert.ok(!agyCmd.args.includes("--prompt-interactive"));
+    const composedRoot = join(home, ".herdr-bots", "runtime", "composed");
+    assert.ok(agyCmd.composedPrompt?.outputPath.endsWith(join("AGENTS.md")));
+    assert.ok(agyCmd.composedPrompt!.outputPath.startsWith(composedRoot));
+    const agyBundleDir = agyCmd.composedPrompt!.outputPath.replace(/[\\/]AGENTS\.md$/, "");
+    const addedDirs = agyCmd.args.flatMap((arg, i) => arg === "--add-dir" ? [agyCmd.args[i + 1]] : []);
+    assert.equal(addedDirs.filter(d => d === agyBundleDir).length, 1);
+    assert.ok(!addedDirs.includes(bot.dir), "bot dir with AGENTS.md must not be added twice");
+    assert.ok(addedDirs.includes(join(bot.dir, "skills")));
+    assert.deepEqual(agyCmd.composedPrompt?.sources.map(f => f.layer), ["session", "bot", "repo"]);
+    assert.ok(agyCmd.composedPrompt?.skills?.some(s => s.location === join(PACKAGE_ROOT, "assets", "bots-cli", "SKILL.md")));
+    assert.equal(agyCmd.env.AGY_CLI_DISABLE_AUTO_UPDATE, "true");
+    assert.equal(existsSync(agyCmd.composedPrompt!.outputPath), false, "resolve must not create the agy bundle");
     const task = await buildLaunchPlan("auditor", {
       homeOpts: home, cwd: repoDir, cli: "agy", bg: true, task: "audit", asyncDelivery: true,
     });
     assert.ok(!task.cliCommand.args.includes("--prompt-interactive"));
-    assert.equal(task.taskEnvelope!.split("hc run --bg").length, 2);
-    assert.match(task.taskEnvelope!, /Session rules: .*persona=.*audit/);
+    assert.equal(task.childEnvVars.AGY_CLI_DISABLE_AUTO_UPDATE, "true");
+    assert.equal(task.taskEnvelope!.split("audit").length, 2);
+    assert.ok(task.hcCommand!.args.includes(task.cliCommand.composedPrompt!.outputPath.replace(/[\\/]AGENTS\.md$/, "")));
 
     const codexCmd = await buildCliCommand(
       bot,
       { cli: "codex", provider: null, model: "m", thinking: "high", fallback: [], matchedBy: "defaults", sourceFile: null },
-      { cwd: repoDir, repoContext, homeOpts: home }
+      { cwd: repoDir, repoContext, homeOpts: home, settings: { context: { cwd: false } } }
     );
     assert.equal(codexCmd.args[0], "--no-daemon");
+    assert.equal(codexCmd.args[codexCmd.args.indexOf("-m") + 1], "m");
+    assert.ok(codexCmd.args.includes("model_reasoning_effort=high"));
+    assert.ok(!codexCmd.args.includes("--no-project-doc"));
+    assert.ok(codexCmd.args.includes("project_doc_max_bytes=0"));
     assert.ok(codexCmd.composedPrompt?.outputPath.startsWith(join(home, ".herdr-bots", "runtime", "composed")));
+    assert.deepEqual(codexCmd.composedPrompt?.sources.map(f => f.layer), ["session", "bot", "repo"]);
+    assert.ok(codexCmd.composedPrompt?.skills?.some(s => s.location === join(PACKAGE_ROOT, "assets", "bots-cli", "SKILL.md")));
+    const instruction = codexCmd.args.find(arg => arg.startsWith("developer_instructions="));
+    assert.ok(instruction);
+    assert.ok(instruction!.includes("<herdr_bots_context>"));
+    assert.ok(instruction!.includes("<session_rules source="));
+    assert.ok(instruction!.includes("hc run --bg"));
+    assert.ok(renderComposedPrompt(codexCmd.composedPrompt!).includes(readFileSync(session.path, "utf8").trim()));
+    assert.equal(existsSync(codexCmd.composedPrompt!.outputPath), false, "resolve must not create the codex composed file");
 
-    const claudeCmd = await buildCliCommand(
-      bot,
-      { cli: "claude", provider: null, model: "m", thinking: null, fallback: [], matchedBy: "defaults", sourceFile: null },
-      { cwd: repoDir, repoContext, homeOpts: home }
-    );
-    assert.ok(claudeCmd.args.includes("--append-system-prompt-file"));
-    for (const cmd of [codexCmd, claudeCmd]) {
-      assert.deepEqual(cmd.composedPrompt?.sources.map(f => f.layer), ["session", "bot", "repo"]);
-      assert.ok(cmd.args.some(arg => arg.includes(cmd.composedPrompt!.outputPath)));
-    }
-    assert.ok(claudeCmd.args.includes("--permission-mode"));
     assert.equal(piCmd.trust.effective, "inherit");
     assert.ok(!piCmd.args.includes("--approve") && !piCmd.args.includes("--no-approve"));
-    for (const [cli, guard] of [["pi", "--exclude-tools"], ["agy", "--mode"], ["codex", "--sandbox"], ["claude", "--permission-mode"]]) {
+    for (const cli of ["pi", "agy", "codex"]) {
       const build = trust => buildCliCommand(bot, {
         cli, provider: null, model: null, thinking: null, fallback: [], matchedBy: "test", sourceFile: null,
       }, { cwd: repoDir, homeOpts: home, settings: { trust } });
       const approved = await build("always");
-      assert.ok(approved.args.includes(guard));
-      assert.equal(approved.args.includes("--approve"), cli === "pi");
       assert.ok(!approved.args.some(flag => flag.includes("dangerously")));
+      assert.equal(approved.trust.warning, undefined);
+      assert.equal(approved.trust.effective, "always");
       if (cli === "pi") {
+        assert.ok(approved.args.includes("--approve"));
         assert.ok((await build("never")).args.includes("--no-approve"));
-        assert.equal(approved.args[approved.args.indexOf(guard) + 1], "edit,write");
-      } else {
-        if (cli === "agy") {
-          assert.equal(approved.trust.warning, undefined);
-          assert.equal(approved.trust.effective, "always");
-          assert.ok(approved.args.includes("--settings"));
-        } else {
-          assert.match(approved.trust.warning, /does not support/);
-        }
+        assert.ok(approved.args.includes("--exclude-tools"));
+      } else if (cli === "agy") {
+        assert.ok(approved.args.includes("--settings"));
         await assert.rejects(build("never"), /Cannot enforce/);
+      } else {
+        assert.ok(approved.args.includes("--sandbox"));
+        assert.ok(approved.args.some(arg => arg.includes("projects=") && arg.includes("trusted")));
+        const denied = await build("never");
+        assert.equal(denied.trust.effective, "never");
+        assert.ok(denied.args.some(arg => arg.includes("projects=") && arg.includes("untrusted")));
       }
     }
   } finally {
+    rmSync(home, { recursive: true, force: true });
+    rmSync(repoDir, { recursive: true, force: true });
+  }
+});
+
+test("tagged composed prompt keeps layer order, source paths and skill index", async () => {
+  const home = makeTempRoot("hb-compose-home-");
+  const repoDir = makeTempRoot("hb-compose-repo-");
+  try {
+    setupHome({ homeDir: home });
+    initBot("writer", { homeOpts: home, callerCwd: home, mode: "rw" });
+    const botDir = join(home, ".herdr-bots", "bots", "writer");
+    writeFileSync(join(botDir, "AGENTS.md"), "# Writer Persona\n");
+    writeFileSync(join(botDir, "AGENTS.local.md"), "# Writer Local Memory\n");
+    writeRepoDoc({ repo: repoDir, content: "# Repo Memory\n", homeOpts: home });
+    writeRepoDoc({ repo: repoDir, file: "skills/repo-skill/SKILL.md", content: "---\nname: repo-skill\ndescription: Repo skill helper\n---\n# Repo\n", homeOpts: home });
+    const repoContext = resolveRepoContext({ repo: repoDir, homeOpts: home });
+    const botSkills = join(botDir, "skills");
+    mkdirSync(join(botSkills, "bot-skill"), { recursive: true });
+    writeFileSync(join(botSkills, "bot-skill", "SKILL.md"), "---\nname: bot-skill\ndescription: >-\n  Handles bot\n  tasks\n---\n# Bot skill\n");
+    mkdirSync(join(repoDir, ".agents", "skills", "native-skill"), { recursive: true });
+    writeFileSync(join(repoDir, ".agents", "skills", "native-skill", "SKILL.md"), "---\nname: native-skill\n---\n# Native\n");
+    initTeam(resolveBotPaths(home), "crew", "writer", true);
+    const teamDir = join(home, ".herdr-bots", "teams.local", "crew");
+    const teamJson = JSON.parse(readFileSync(join(teamDir, "team.jsonc"), "utf8"));
+    teamJson.roles.leader.skills = ["team-skill"];
+    writeFileSync(join(teamDir, "team.jsonc"), JSON.stringify(teamJson, null, 2));
+    mkdirSync(join(teamDir, "skills", "team-skill"), { recursive: true });
+    writeFileSync(join(teamDir, "skills", "team-skill", "SKILL.md"), "---\nname: team-skill\ndescription: Team skill helper\n---\n# Team\n");
+    writeFileSync(join(teamDir, "AGENTS.local.md"), "# Team Local\n");
+    writeFileSync(join(teamDir, "roles", "leader", "AGENTS.local.md"), "# Role Local\n");
+
+    const plan = await buildLaunchPlan("", {
+      homeOpts: home, team: "crew", cwd: repoDir, cli: "codex",
+    });
+    const composed = plan.cliCommand.composedPrompt!;
+    assert.deepEqual(composed.sources.map(f => f.layer), [
+      "session", "bot", "bot-memory", "repo", "team", "team-local", "role", "role-local",
+    ]);
+    const rendered = renderComposedPrompt(composed);
+    const order = ["session_rules", "bot_instructions", "bot_local_memory", "repo_memory",
+      "team_instructions", "team_local_instructions", "role_instructions", "role_local_instructions"];
+    let previous = -1;
+    for (const tag of order) {
+      const at = rendered.indexOf(`<${tag} source="`);
+      assert.ok(at > previous, `${tag} must follow previous tags`);
+      previous = at;
+    }
+    assert.match(rendered, new RegExp(`<bot_instructions source="${botDir.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[\\/]AGENTS\\.md">`));
+    assert.ok(rendered.includes("<available_skills>"));
+    assert.ok(rendered.includes("<name>bot-skill</name>"));
+    assert.ok(rendered.includes("<description>Handles bot tasks</description>"));
+    assert.ok(rendered.includes("<location>" + join(botSkills, "bot-skill", "SKILL.md") + "</location>"));
+    assert.ok(rendered.includes("<name>repo-skill</name>"));
+    assert.ok(rendered.includes("<name>team-skill</name>"));
+    assert.ok(rendered.includes("<name>native-skill</name>"));
+    assert.ok(rendered.includes("<name>bots-cli</name>"));
+    assert.ok(rendered.includes("load skills progressively"));
+    assert.equal(existsSync(composed.outputPath), false, "resolve preview must stay read-only");
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+    rmSync(repoDir, { recursive: true, force: true });
+  }
+});
+
+test("codex guardrails reject oversized developer instructions and use dotted canonical trust paths", async () => {
+  const home = makeTempRoot("hb-codex-home-");
+  const repoDir = join(makeTempRoot("hb-codex-repo-"), "repo.with.dots");
+  try {
+    mkdirSync(repoDir, { recursive: true });
+    setupHome({ homeDir: home });
+    initBot("big", { homeOpts: home, callerCwd: home, mode: "rw" });
+    const bot = getBot("big", home);
+    const plan = await buildCliCommand(bot, {
+      cli: "codex", provider: null, model: null, thinking: null, fallback: [], matchedBy: "defaults", sourceFile: null,
+    }, { cwd: repoDir, homeOpts: home, settings: { trust: "always" } });
+    assert.ok(plan.args.some(arg => arg.includes(`projects={${JSON.stringify(realpathSync.native(repoDir))}={trust_level="trusted"}}`)));
+    writeFileSync(join(bot.dir, "AGENTS.local.md"), "x".repeat(130000));
+    const bigBot = getBot("big", home);
+    await assert.rejects(
+      buildCliCommand(bigBot, {
+        cli: "codex", provider: null, model: null, thinking: null, fallback: [], matchedBy: "defaults", sourceFile: null,
+      }, { cwd: repoDir, homeOpts: home }),
+      /command-line limit/
+    );
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+    rmSync(join(repoDir, ".."), { recursive: true, force: true });
+  }
+});
+
+test("AGY run materializes the tagged bundle and exposes root-level Bot, Team and Repo files", async () => {
+  const home = makeTempRoot("hb-agy-home-");
+  const repoDir = makeTempRoot("hb-agy-repo-");
+  const originalTeam = process.env.BOTS_CURRENT_TEAM;
+  try {
+    setupHome({ homeDir: home });
+    initBot("auditor", { homeOpts: home, callerCwd: home, mode: "ro" });
+    const botDir = join(home, ".herdr-bots", "bots", "auditor");
+    writeFileSync(join(botDir, "helper.sh"), "#!/bin/sh\necho bot-helper\n", { mode: 0o755 });
+    writeFileSync(join(botDir, "README.md"), "# Auditor Root README\n");
+    writeFileSync(join(botDir, "read-only.txt"), "read-only root note\n", { mode: 0o444 });
+    mkdirSync(join(botDir, "scripts"), { recursive: true });
+    writeFileSync(join(botDir, "scripts", "tool.sh"), "#!/bin/sh\necho tool\n", { mode: 0o755 });
+    initTeam(resolveBotPaths(home), "crew", "auditor", true);
+    const teamDir = join(home, ".herdr-bots", "teams.local", "crew");
+    writeFileSync(join(teamDir, "team-extra.sh"), "#!/bin/sh\necho team-extra\n", { mode: 0o755 });
+    writeRepoDoc({ repo: repoDir, content: "# Repo Memory\n", homeOpts: home });
+    const repoContext = resolveRepoContext({ repo: repoDir, homeOpts: home })!;
+    writeFileSync(join(repoContext.dir, "repo-note.txt"), "repo root note\n");
+
+    const plan = await buildLaunchPlan("", {
+      homeOpts: home, team: "crew", cwd: repoDir, repo: repoDir, cli: "agy",
+    });
+    const composed = plan.cliCommand.composedPrompt!;
+    const bundleDir = composed.outputPath.replace(/[\\/]AGENTS\.md$/, "");
+    const copies = composed.resourceCopies ?? [];
+    const copySources = copies.map(copy => copy.source);
+    for (const rootFile of [
+      join(botDir, "helper.sh"), join(botDir, "README.md"), join(botDir, "read-only.txt"),
+      join(teamDir, "team-extra.sh"), join(repoContext.dir, "repo-note.txt"),
+    ]) {
+      assert.ok(copySources.includes(rootFile), `missing root resource copy for ${rootFile}`);
+    }
+    assert.ok(copies.every(copy => !copy.source.endsWith("AGENTS.md")));
+    assert.ok(copies.every(copy => copy.destination.startsWith(join(bundleDir, "resources"))));
+    assert.equal(new Set(copies.map(copy => copy.destination)).size, copies.length);
+    assert.equal(existsSync(composed.outputPath), false, "resolve must not write the AGY bundle");
+    assert.ok(copies.every(copy => !existsSync(copy.destination)), "resolve must not copy resources");
+    const addedDirs = plan.cliCommand.args.flatMap((arg, i) => arg === "--add-dir" ? [plan.cliCommand.args[i + 1]] : []);
+    assert.equal(addedDirs.filter(dir => dir === bundleDir).length, 1);
+    assert.ok(!addedDirs.includes(botDir) && !addedDirs.includes(teamDir) && !addedDirs.includes(repoContext.dir));
+    assert.ok(addedDirs.includes(join(botDir, "scripts")));
+
+    plan.cliCommand.cmd = process.execPath;
+    plan.cliCommand.args = ["-e", "process.exit(0)"];
+    plan.cliCommand.needsSessionDir = false;
+    plan.cliCommand.sessionsDir = null;
+    plan.bg = false;
+    plan.hcCommand = null;
+    plan.taskEnvelope = null;
+    plan.launch.envSource = undefined;
+    delete process.env.BOTS_CURRENT_TEAM;
+    executeLaunchPlan(plan);
+
+    const promptText = readFileSync(composed.outputPath, "utf8");
+    for (const tag of ["session_rules", "bot_instructions", "repo_memory", "team_instructions", "role_instructions"]) {
+      assert.ok(promptText.includes(`<${tag} source=`), `missing ${tag} in materialized AGY bundle`);
+    }
+    assert.ok(promptText.includes("<available_skills>"));
+    assert.ok(promptText.includes("<name>bots-cli</name>"));
+    for (const copy of copies) {
+      assert.equal(existsSync(copy.destination), true, `missing copied resource ${copy.destination}`);
+    }
+    const helperCopy = copies.find(copy => copy.source === join(botDir, "helper.sh"))!;
+    assert.equal(readFileSync(helperCopy.destination, "utf8"), "#!/bin/sh\necho bot-helper\n");
+    if (process.platform !== "win32") {
+      assert.ok((statSync(helperCopy.destination).mode & 0o111) !== 0, "copied script keeps executable mode");
+      assert.ok((statSync(helperCopy.destination).mode & 0o200) !== 0, "copied resource stays writable for repeat launch");
+    }
+    const readOnlyCopy = copies.find(copy => copy.source === join(botDir, "read-only.txt"))!;
+    assert.equal(readFileSync(readOnlyCopy.destination, "utf8"), "read-only root note\n");
+    executeLaunchPlan(plan);
+    assert.equal(readFileSync(readOnlyCopy.destination, "utf8"), "read-only root note\n");
+    assert.ok(addedDirs.includes(bundleDir), "resource copies live inside the already-added bundle folder");
+  } finally {
+    if (originalTeam === undefined) delete process.env.BOTS_CURRENT_TEAM;
+    else process.env.BOTS_CURRENT_TEAM = originalTeam;
     rmSync(home, { recursive: true, force: true });
     rmSync(repoDir, { recursive: true, force: true });
   }

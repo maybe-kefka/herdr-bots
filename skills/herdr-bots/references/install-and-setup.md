@@ -115,7 +115,7 @@ Keep machine-specific settings in the caller's local config. For example, to sen
 ```
 
 - `cli` chooses the adapter. `command` can replace its executable with a compatible name or path. Relative paths resolve from the declaring config. No shell parses the command.
-- `args` appends individual strings after adapter arguments. For example, Pi accepts `["--name", "Code review"]`. Use dedicated fields for the model, provider and thinking. The runner rejects conflicting managed flags. Arguments are visible in the process list.
+- `args` appends individual strings after adapter arguments. For example, Pi accepts `["--name", "Code review"]`. Use dedicated fields for the model, provider and thinking. The runner rejects conflicting managed flags for trust, permissions, model selection, context injection and directory/session isolation. Arguments are visible in the process list.
 - `env` takes string values. Previews show variable names. The target reads the values at startup, including under hc. A nested Bot launch drops the parent's configured variables. Other subprocesses of the agent can inherit them. Keep secrets out of configuration and arguments. Masked entry still stores plain text on disk.
 - Review files you inherit and any command or adapter they reference. A custom executable runs with your permissions and must honor the adapter's restrictions. The config cannot replace the runner's identity, PATH, HOME or agent config directories.
 
@@ -162,7 +162,7 @@ Trust can enable executable extensions, package installation and project MCP ser
 
 Roots may be absolute, home-relative or relative to the declaring file. A later list replaces the whole list. Use `[]` to clear it. Missing directories grant nothing. Matching follows symlinks and uses the worktree's actual location, independent of `--repo` or the main checkout.
 
-Set `defaults.trust`, then override by exact bot reference or [team role](teams.md#local-role-bindings). Inspect `cliCommand.trust` in a preview for the requested policy, matched root, adapter support and effective flag. Pi uses `--approve` or `--no-approve` for this process. For a grant, AGY receives only the real working directory in `--settings` under `trustedWorkspaces`. The setting lasts for this session. AGY cannot enforce `never`, so that policy stops the launch. Other built-ins keep native trust and warn on unsupported grants. Effective `inherit` means the CLI may still prompt. Tool approvals, sandbox controls and explicit skill paths are separate.
+Set `defaults.trust`, then override by exact bot reference or [team role](teams.md#local-role-bindings). Inspect `cliCommand.trust` in a preview for the requested policy, matched root, adapter support and effective flag. Pi uses `--approve` or `--no-approve` for this process. For a grant, AGY receives only the real working directory in `--settings` under `trustedWorkspaces`. The setting lasts for this session. AGY cannot enforce `never`, so that policy stops the launch. Codex marks the real working directory `trusted` or `untrusted` with a per-launch config override and leaves `~/.codex/config.toml` untouched. Custom adapters without per-launch trust keep native behavior and warn on unsupported grants. Effective `inherit` means the CLI may still prompt. Tool approvals, sandbox controls and explicit skill paths are separate.
 
 ## 5. Verify the launch
 
