@@ -48,7 +48,7 @@ node "$cli" team resolve first-review --all --cwd . --json --home "$PWD"
 node "$cli" team resolve first-review --cwd . --json --home "$PWD"
 ```
 
-Expect a successful diagnostic and two roles using Pi's default model. Only `leader` can dispatch `reader`. The reader has `mode=ro` and an empty child list. Verify cwd, route and trust. Start the leader with `node "$cli" team run first-review --cwd . --home "$PWD"`. If authorized, give it this task.
+Expect a successful diagnostic and two roles using Pi's default model. Only `leader` can dispatch `reader`. The reader has `mode=ro` and an empty child list. Verify cwd, launch settings and trust. Start the leader with `node "$cli" team run first-review --cwd . --home "$PWD"`. If authorized, give it this task.
 
 > I authorize one reader pass on public/steps.md v1. Follow the first assignment in .agents/skills/herdr-bots/references/choosing-a-team.md. Verify the finding against v1. Write corrected instructions to steps-v2.md and check that each prerequisite is available before use. Report both versions and any untested assumptions.
 
@@ -76,7 +76,7 @@ args=(--role "$role" --cwd "$target" --scope "$scope" --task "$task" --bg --asyn
 bots resolve "${args[@]}"
 ```
 
-Check the role, mode, route, trust, context, run ID and `watcher.owner`. Verify the reader receives only the intended material. Keep the answer key and other reviews outside its directory and injected context. Use an OS sandbox when isolation must be enforced.
+Check the role, mode, launch settings, trust, context, run ID and `watcher.owner`. Verify the reader receives only the intended material. Keep the answer key and other reviews outside its directory and injected context. Use an OS sandbox when isolation must be enforced.
 
 Launch in the same Bash session. If each command gets a fresh shell, repeat the variable definitions through `args=(...)` before launch.
 

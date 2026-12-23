@@ -4,139 +4,301 @@
   "type": "object",
   "additionalProperties": false,
   "properties": {
-    "$schema": { "type": "string", "description": "供编辑器加载的离线 JSON Schema 路径，用于字段补全和格式校验。" },
+    "$schema": {
+      "type": "string",
+      "description": "供编辑器加载的离线 JSON Schema 路径，用于字段补全和格式校验。"
+    },
     "extends": {
       "description": "继承一个或多个配置文件。相对路径从当前文件所在目录解析，后列的文件优先，当前文件最后生效。",
       "oneOf": [
-        { "type": "string", "minLength": 1 },
-        { "type": "array", "items": { "type": "string", "minLength": 1, "description": "要继承的配置文件路径。" } }
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "description": "要继承的配置文件路径。"
+          }
+        }
       ]
     },
-    "trustedRoots": {
-      "type": "array",
-      "description": "trust 为 inherit 时，对这些目录及其子目录授予单次项目信任。按真实工作目录匹配，列表整体替换，[] 清空继承的目录。请仅添加允许加载项目扩展的目录。",
-      "items": { "type": "string", "pattern": "^\\S(?:.*\\S)?$", "description": "可信目录路径。支持绝对路径、~/ 和相对当前配置文件所在目录的路径。" }
-    },
-    "routes": {
-      "type": "object",
-      "description": "按 Bot 的 taskType 指定默认 CLI 和模型。Bot 或团队角色指定的路由优先。",
-      "additionalProperties": { "$ref": "#/definitions/route" }
-    },
     "defaults": {
+      "description": "工作区默认设置。新项目使用 Pi 已配置的默认模型。",
+      "allOf": [
+        {
+          "$ref": "#/definitions/settings"
+        }
+      ]
+    },
+    "bots": {
       "type": "object",
-      "description": "当前工作区内所有 Bot 共用的默认设置，包括项目信任、上下文和技能。bots 可单独覆盖，teams 中的角色设置优先级更高。",
-      "additionalProperties": false,
-      "properties": {
-        "trust": { "description": "工作区默认项目信任策略。inherit 匹配 trustedRoots，未命中时沿用 CLI 设置。always 信任任意启动目录，never 跳过受信任机制保护的项目资源。仅影响本次启动。", "allOf": [{ "$ref": "#/definitions/trust" }] },
-        "context": { "description": "设置所有 Bot 默认加载的指令来源。cwd、bot 和 repo 可独立开关，技能由 skills 控制。", "allOf": [{ "$ref": "#/definitions/context" }] },
-        "skills": { "description": "设置每个来源默认加载的技能。true 加载全部，false 或 [] 关闭，名称列表仅加载指定技能。", "allOf": [{ "$ref": "#/definitions/skills" }] }
+      "description": "按 Bot 名称或完整跨仓引用设置，例如 reviewer 或 tools:reviewer。",
+      "additionalProperties": {
+        "$ref": "#/definitions/settings"
       }
     },
-    "teams": {
+    "roles": {
       "type": "object",
-      "description": "按团队名覆盖角色配置，仅在团队运行时生效。",
+      "description": "按 团队名/角色名 设置，例如 iteration/spec-reviewer。",
       "propertyNames": {
-        "type": "string",
-        "description": "已定义的团队名，对应 teams/ 或 teams.local/ 下的目录名。",
-        "pattern": "^[a-z0-9][a-z0-9_-]*$"
+        "pattern": "^[a-z0-9][a-z0-9_-]*/[a-z0-9][a-z0-9_-]*$"
       },
       "additionalProperties": {
         "type": "object",
         "additionalProperties": false,
-        "description": "指定团队的本地角色配置。",
-        "required": [
-          "roles"
-        ],
         "properties": {
-          "roles": {
-            "type": "object",
-            "description": "按 team.jsonc 中的角色名覆盖成员、模型路由、信任、指令和技能。",
-            "propertyNames": {
-              "type": "string",
-              "description": "团队中已有的角色名。",
-              "pattern": "^[a-z0-9][a-z0-9_-]*$"
-            },
-            "additionalProperties": {
-              "type": "object",
-              "description": "当前角色专用的设置，优先于 Bot 和工作区默认值。",
-              "additionalProperties": false,
-              "properties": {
-                "bot": {
-                  "type": "string",
-                  "pattern": "\\S",
-                  "description": "替换该角色绑定的 Bot。可填本地名称、别名:Bot 或工作区路径:Bot，省略时使用团队原绑定。"
-                },
-                "route": { "description": "此角色的模型路由，优先于 Bot 路由和任务路由。整条替换，包括 fallback。", "allOf": [{ "$ref": "#/definitions/route" }] },
-                "trust": { "description": "此角色的项目信任策略。inherit 匹配 trustedRoots，未命中时沿用 CLI 设置。always 信任任意启动目录，never 跳过受信任机制保护的项目资源。仅影响本次启动。", "allOf": [{ "$ref": "#/definitions/trust" }] },
-                "context": { "description": "按来源覆盖此角色的指令设置，优先于 Bot 配置。cwd、bot 和 repo 可独立开关，技能由 skills 控制。", "allOf": [{ "$ref": "#/definitions/context" }] },
-                "skills": { "description": "覆盖此角色的基础技能来源。团队技能由 team.jsonc 分配。true 加载全部，false 或 [] 关闭，名称列表仅加载指定技能。", "allOf": [{ "$ref": "#/definitions/skills" }] }
+          "bot": {
+            "type": "string",
+            "pattern": "\\S",
+            "description": "替换该角色绑定的 Bot。可填本地名称、别名:Bot 或工作区路径:Bot，省略时使用团队原绑定。"
+          },
+          "launch": {
+            "description": "填写完整的启动配置，或引用 profiles 中的名称。优先使用角色设置，其次是完整 Bot 引用，最后是工作区默认值。每次选一套，包含环境、参数和备选项。",
+            "oneOf": [
+              {
+                "$ref": "#/definitions/launch"
+              },
+              {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9_-]*$"
               }
-            }
+            ]
+          },
+          "trust": {
+            "description": "指定本次启动的项目信任策略。",
+            "allOf": [
+              {
+                "$ref": "#/definitions/trust"
+              }
+            ]
+          },
+          "context": {
+            "description": "按来源选择指令。",
+            "allOf": [
+              {
+                "$ref": "#/definitions/context"
+              }
+            ]
+          },
+          "skills": {
+            "description": "按来源选择技能。",
+            "allOf": [
+              {
+                "$ref": "#/definitions/skills"
+              }
+            ]
           }
         }
       }
     },
-    "bots": {
+    "profiles": {
       "type": "object",
-      "description": "按 Bot 名称或完整引用（如 peer:bot）覆盖设置。信任、上下文和技能按完整引用精确匹配。",
+      "description": "命名可复用的启动配置。用 launch 引用，名称之间不互相继承。",
+      "propertyNames": {
+        "pattern": "^[a-z0-9][a-z0-9_-]*$"
+      },
       "additionalProperties": {
-        "type": "object",
-        "additionalProperties": false,
-        "description": "此 Bot 的模型路由和启动设置。未指定的选项沿用默认配置。",
-        "properties": {
-          "route": { "description": "此 Bot 的模型路由，优先于 taskType 路由。整条替换，包括 fallback。", "allOf": [{ "$ref": "#/definitions/route" }] },
-          "trust": { "description": "此 Bot 的项目信任策略。inherit 匹配 trustedRoots，未命中时沿用 CLI 设置。always 信任任意启动目录，never 跳过受信任机制保护的项目资源。仅影响本次启动。", "allOf": [{ "$ref": "#/definitions/trust" }] },
-          "context": { "description": "按来源覆盖此 Bot 的默认指令设置。cwd、bot 和 repo 可独立开关，技能由 skills 控制。", "allOf": [{ "$ref": "#/definitions/context" }] },
-          "skills": { "description": "按来源覆盖此 Bot 的技能选择。true 加载全部，false 或 [] 关闭，名称列表仅加载指定技能。", "allOf": [{ "$ref": "#/definitions/skills" }] }
-        }
+        "$ref": "#/definitions/launch"
+      }
+    },
+    "trustedRoots": {
+      "type": "array",
+      "description": "trust 为 inherit 时，对这些目录及其子目录授予单次项目信任。按真实工作目录匹配，列表整体替换，[] 清空继承的目录。请仅添加允许加载项目扩展的目录。",
+      "items": {
+        "type": "string",
+        "pattern": "^\\S(?:.*\\S)?$",
+        "description": "可信目录路径。支持绝对路径、~/ 和相对当前配置文件所在目录的路径。"
       }
     }
   },
   "definitions": {
     "trust": {
-      "enum": ["inherit", "always", "never"],
+      "enum": [
+        "inherit",
+        "always",
+        "never"
+      ],
       "description": "仅影响本次启动的项目信任，工具权限独立设置。默认 inherit 先匹配 trustedRoots，未命中时沿用 CLI 设置。always 信任任意工作目录，never 跳过受信任机制保护的项目资源。"
-    },
-    "route": {
-      "type": "object",
-      "description": "一条完整的模型路由。cli 必填，其他参数可按需指定。角色路由优先于 Bot 路由，其次是任务路由。覆盖时整条替换，包括 fallback。",
-      "additionalProperties": false,
-      "required": ["cli"],
-      "properties": {
-        "cli": {
-          "description": "启动 Bot 的 CLI 适配器名称。可使用内置名称或工作区自定义适配器，运行 bots adapters 查看。",
-          "anyOf": [{ "enum": ["pi", "codex", "claude", "agy"] }, { "type": "string", "pattern": "\\S" }]
-        },
-        "provider": { "type": ["string", "null"], "description": "模型提供方标识。省略、null 或 default 时使用 CLI 默认提供方。" },
-        "model": { "type": ["string", "null"], "description": "传给 CLI 的模型标识。省略或填 null 时由 CLI 选择默认模型。" },
-        "thinking": { "type": ["string", "null"], "description": "模型推理强度，例如 high。可用值取决于 CLI 和模型。" },
-        "fallback": { "type": "array", "description": "备用路由列表。启动时用 --fallback 选择第一条，或用 --fallback 1 选择第二条。", "items": { "$ref": "#/definitions/route" } }
-      }
     },
     "context": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "cwd": { "type": "boolean", "description": "是否加载启动目录的原生项目指令（如 AGENTS.md），取决于 CLI 支持。" },
-        "bot": { "type": "boolean", "description": "是否注入 Bot 的 AGENTS.md 和本地指令 AGENTS.local.md。" },
-        "repo": { "type": "boolean", "description": "是否注入 .herdr-bots/repos/ 下为目标仓库保存的指令。" }
+        "cwd": {
+          "type": "boolean",
+          "description": "是否加载启动目录的原生项目指令（如 AGENTS.md），取决于 CLI 支持。"
+        },
+        "bot": {
+          "type": "boolean",
+          "description": "是否注入 Bot 的 AGENTS.md 和本地指令 AGENTS.local.md。"
+        },
+        "repo": {
+          "type": "boolean",
+          "description": "是否注入 .herdr-bots/repos/ 下为目标仓库保存的指令。"
+        }
       }
     },
     "skills": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "cwd": { "description": "启动目录 .agents/skills/ 中的技能。true 全部加载，false 或 [] 关闭，也可填写目录名列表。", "allOf": [{ "$ref": "#/definitions/selection" }] },
-        "bot": { "description": "Bot 的 skills/ 和 bot.jsonc 中的额外技能。true 全部加载，false 或 [] 关闭，也可填写目录名列表。", "allOf": [{ "$ref": "#/definitions/selection" }] },
-        "repo": { "description": "目标仓库在 .herdr-bots/repos/ 中保存的技能。true 全部加载，false 或 [] 关闭，也可填写目录名列表。", "allOf": [{ "$ref": "#/definitions/selection" }] }
+        "cwd": {
+          "description": "启动目录 .agents/skills/ 中的技能。true 全部加载，false 或 [] 关闭，也可填写目录名列表。",
+          "allOf": [
+            {
+              "$ref": "#/definitions/selection"
+            }
+          ]
+        },
+        "bot": {
+          "description": "Bot 的 skills/ 和 bot.jsonc 中的额外技能。true 全部加载，false 或 [] 关闭，也可填写目录名列表。",
+          "allOf": [
+            {
+              "$ref": "#/definitions/selection"
+            }
+          ]
+        },
+        "repo": {
+          "description": "目标仓库在 .herdr-bots/repos/ 中保存的技能。true 全部加载，false 或 [] 关闭，也可填写目录名列表。",
+          "allOf": [
+            {
+              "$ref": "#/definitions/selection"
+            }
+          ]
+        }
       }
     },
     "selection": {
-      "type": ["boolean", "array"],
+      "type": [
+        "boolean",
+        "array"
+      ],
       "items": {
         "type": "string",
         "pattern": "^[^\\s./\\\\:*?\"<>|\\x00-\\x1f](?:[^/\\\\:*?\"<>|\\x00-\\x1f]*[^\\s/\\\\:*?\"<>|\\x00-\\x1f])?$",
         "description": "含 SKILL.md 的技能目录名，例如 code-review。填写名称，省略路径。"
+      }
+    },
+    "settings": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "launch": {
+          "description": "填写完整的启动配置，或引用 profiles 中的名称。优先使用角色设置，其次是完整 Bot 引用，最后是工作区默认值。每次选一套，包含环境、参数和备选项。",
+          "oneOf": [
+            {
+              "$ref": "#/definitions/launch"
+            },
+            {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9_-]*$"
+            }
+          ]
+        },
+        "trust": {
+          "description": "指定本次启动的项目信任策略。",
+          "allOf": [
+            {
+              "$ref": "#/definitions/trust"
+            }
+          ]
+        },
+        "context": {
+          "description": "按来源选择指令。",
+          "allOf": [
+            {
+              "$ref": "#/definitions/context"
+            }
+          ]
+        },
+        "skills": {
+          "description": "按来源选择技能。",
+          "allOf": [
+            {
+              "$ref": "#/definitions/skills"
+            }
+          ]
+        }
+      }
+    },
+    "launch": {
+      "type": "object",
+      "description": "选择 CLI 适配器。可按需设置模型、可执行文件、环境和额外参数。",
+      "additionalProperties": false,
+      "required": [
+        "cli"
+      ],
+      "properties": {
+        "cli": {
+          "description": "启动 Bot 的 CLI 适配器名称。可使用内置名称或工作区自定义适配器，运行 bots adapters 查看。",
+          "anyOf": [
+            {
+              "enum": [
+                "pi",
+                "codex",
+                "claude",
+                "agy"
+              ]
+            },
+            {
+              "type": "string",
+              "pattern": "\\S"
+            }
+          ]
+        },
+        "provider": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "模型提供方标识。省略、null 或 default 时使用 CLI 默认提供方。"
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "传给 CLI 的模型标识。省略或填 null 时由 CLI 选择默认模型。"
+        },
+        "thinking": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "模型推理强度，例如 high。可用值取决于 CLI 和模型。"
+        },
+        "fallback": {
+          "type": "array",
+          "description": "备选启动配置。--fallback 选择第一项，--fallback 1 选择第二项。",
+          "items": {
+            "$ref": "#/definitions/launch"
+          }
+        },
+        "command": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "替换适配器的可执行文件名或路径。相对路径以声明文件所在目录为准，不经过 shell。"
+        },
+        "args": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "按数组顺序附加 CLI 参数，每个元素是一个独立参数。命令行可见，避免填写凭据。"
+        },
+        "env": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+          },
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "为目标 CLI 设置进程环境变量。使用字符串值，保留系统目录、会话身份和权限设置。"
+        }
       }
     }
   }

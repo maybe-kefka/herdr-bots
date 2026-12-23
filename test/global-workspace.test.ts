@@ -80,10 +80,8 @@ test("global workspace commands share -g/--global, reject --home conflicts and o
   assert.equal(existsSync(join(meta, "bots.local/local-helper/bot.jsonc")), true);
 
   writeFileSync(join(meta, "config.local.jsonc"), JSON.stringify({
-    routes: {
-      work: { cli: "pi", model: "personal-model" },
-      architecture: { cli: "pi", model: "personal-arch" },
-    },
+    defaults: { launch: { cli: "pi", model: "personal-model" } },
+    bots: { coordinator: { launch: { cli: "pi", model: "personal-arch" } } },
   }));
   const missingTools = bots(["doctor", "-g", "--json"], { env: noToolsEnv });
   assert.equal(missingTools.status, 1, missingTools.stdout || missingTools.stderr);
@@ -175,7 +173,7 @@ test("run -g uses the invocation cwd and --cwd overrides it", t => {
     })
   }`);
   writeFileSync(join(meta, "config.local.jsonc"), JSON.stringify({
-    bots: { "runner-bot": { route: { cli: "smoke" } } },
+    bots: { "runner-bot": { launch: { cli: "smoke" } } },
   }));
   assert.equal(json(["resolve", "runner-bot", "-g"]).cwd, project);
   const run = bots(["run", "runner-bot", "-g"]);
@@ -196,7 +194,7 @@ test("personal workspace is not an implicit ancestor and projects under home kee
   assert.equal(bots(["init", "helper", "-g"], { cwd: personal }).status, 0);
   assert.equal(bots(["init", "runner", "-g"], { cwd: personal }).status, 0);
   writeFileSync(join(personal, "config.local.jsonc"), JSON.stringify({
-    routes: { work: { cli: "pi", model: "personal-model" } },
+    defaults: { launch: { cli: "pi", model: "personal-model" } },
   }));
 
   // A plain project without a workspace must not inherit ~/.herdr-bots/.
@@ -238,7 +236,7 @@ test("personal workspace is not an implicit ancestor and projects under home kee
   const plan = json(["resolve", "helper", "-g"], { cwd: project });
   assert.equal(plan.home, user);
   assert.equal(plan.cwd, project);
-  assert.equal(plan.route.model, "personal-model");
+  assert.equal(plan.launch.model, "personal-model");
   assert.equal(plan.repoContext.dir, join(personal, "repos", encodeRepoPath(project)));
   assert.equal(plan.bot.dir, join(personal, "bots/helper"));
   mkdirSync(join(project, ".agents", "skills", "project-skill"), { recursive: true });

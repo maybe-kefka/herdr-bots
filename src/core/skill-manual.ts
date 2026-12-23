@@ -35,7 +35,7 @@ bots resolve reviewer --cwd . --bg --async --scope review-v1 --task "Check the d
 bots run reviewer --cwd . --bg --async --scope review-v1 --task "Check the diff and report evidence" --json
 \`\`\`
 
-1. Check \`home\`, \`cwd\`, \`mode\`, \`route\`, \`cliCommand.trust\`, \`cliCommand.context\` and \`watcher.owner\`. Use \`--brief <file>\` for longer instructions. Keep secrets out of arguments.
+1. Check \`home\`, \`cwd\`, \`mode\`, \`launch\`, \`cliCommand.trust\`, \`cliCommand.context\` and \`watcher.owner\`. Use \`--brief <file>\` for longer instructions. Keep secrets out of arguments.
 2. Save the launch receipt separately. Record \`scope\`, \`owner\`, \`target\`, \`watcher\` and actual team \`runId\`. A top-level preview ID is provisional. \`pending\` means queued. Yield when only waiting remains.
 3. On notification, inspect \`hc get <target>\` and \`hc read <watcher>\`. Successful submission is silent inside hc. \`sent\` confirms delivery. For \`delivery=blocked\`, let the operator handle the prompt in the original terminal. The watcher resumes on idle within \`--blocked-timeout\` (default 300 seconds). Inspect the original IDs before retrying failed or uncertain delivery.
 4. Finish and verify agreed files before reporting. Match the reply address to \`labels.owner\` from \`hc get "$HC_TERMINAL_ID"\`. Use \`hc send "$OWNER" "$MESSAGE"\` for one scoped \`[RESULT]\` with evidence and limits or a \`[BLOCKED]\` escalation. Keep the same owner.
@@ -62,24 +62,24 @@ Use Node.js 20+, hc and an authenticated coding CLI. Each template flag works in
 ## Trace a launch
 
 - **Bot source.** Try \`reviewer\`, a peer alias such as \`tools:reviewer\` or a direct path such as \`../tools:reviewer\`. Inspect \`bots peers\` and \`bot.dir\`. Private \`bots.local/\` and \`teams.local/\` override shared definitions. Managed peer sessions stay in the caller's \`runtime/sessions/\`.
-- **Route.** The caller reads \`.herdr-bots/config.local.jsonc\`. New workspaces extend \`./config.example.jsonc\` for Pi's default model on \`architecture\` and \`work\`. Inspect \`config.chain\`, \`route.matchedBy\` and \`route.routingFile\`. Later files replace whole routes. A role route wins over exact bot reference, bot name and task type. [Configure routes](${setupGuide.href}#4-configure-configlocaljsonc).
-- **Overrides.** Preview \`--cli\`, \`--provider\`, \`--model\`, \`--thinking\`, \`--task-type\`, \`--fallback [index]\` (first is 0), \`--mode ro\` or \`--ephemeral\` with the intended launch flags. Supplying both CLI and model bypasses route lookup.
+- **Launch.** The caller reads \`.herdr-bots/config.local.jsonc\`. A new workspace sets \`defaults.launch\` to Pi. Use \`bots config [bot-ref] --json\` or \`bots config --role <team/role>\` to inspect the selected launch. Use \`bots config --edit\` in a terminal to change a local launch after confirmation. A role wins over the exact bot reference and then the workspace default. The selected launch can reference a named profile. Its command, env, args and fallbacks stay together. Keep secrets out of settings and arguments. [Configure launches](${setupGuide.href}#4-configure-configlocaljsonc).
+- **Overrides.** Preview \`--cli\`, \`--provider\`, \`--model\`, \`--thinking\`, \`--fallback [index]\` (first is 0), \`--mode ro\` or \`--ephemeral\` with the intended launch flags. Switching CLI discards the previous launch's options.
 - **Context.** Session rules always load. Inspect \`cliCommand.context.promptFiles\`, \`skillPaths\` and \`missingSkillPaths\`. The target repository supplies project rules. Bot and saved repository instructions follow. A team adds team and role instructions and selected team skills. Use \`--repo <path>\` to select saved memory or \`--no-repo\` to skip it.
 - **Filters.** Check \`config.sources\`. Set \`defaults.context\` and \`defaults.skills\` by scope (\`cwd\`, \`bot\`, \`repo\`). Override by exact bot reference, then team role. Context takes booleans. Skills take booleans or directory names in a list. Empty lists disable the source. [Filter examples](${botGuide.href}#local-context-and-skill-filters).
-- **Trust.** Review project code before setting \`trustedRoots\`. Policies are \`inherit\`, \`always\` and \`never\`. Pi uses per-process flags. Unsupported grants warn and unsupported denials stop the launch. Tool permissions remain separate. [Check project trust](${setupGuide.href}#project-trust).
+- **Trust.** Review project code before setting \`trustedRoots\`. Policies are \`inherit\`, \`always\` and \`never\`. Pi accepts grants and denials. AGY grants trust to the current directory for one session. Unsupported grants warn and unsupported denials stop the launch. Tool permissions remain separate. [Check project trust](${setupGuide.href}#project-trust).
 - **Adapters.** \`bots adapters --json\` shows sources, binaries and capabilities. \`bots doctor\` checks configured binaries including fallbacks. [How to adapt a new CLI](${adapterGuide.href}).
 
 ## Create bots and teams
 
 \`\`\`sh
-bots init <name> [--local] [--template console|coordinator] [--task-type <type>] [--mode ro|rw] [--spawn allowed|forbidden] [--description <text>]
+bots init <name> [--local] [--template console|coordinator] [--mode ro|rw] [--spawn allowed|forbidden] [--description <text>]
 bots team ls [--json]
 bots team init <team> [--bot <bot-ref>] [--local]
 bots team show <team> [--json]
 bots team resolve <team> [--role <role> | --all] [--cwd <dir>] [--json]
 \`\`\`
 
-[Author a bot](${botGuide.href}) for reusable instructions and skills. [Configure a team](${teamsGuide.href}) to bind existing bots to roles. Roles can narrow permissions. Each child must be reachable from the leader. Use \`teams.<team>.roles.<role>\` in local config to override the bot, route, trust or base context.
+[Author a bot](${botGuide.href}) for reusable instructions and skills. [Configure a team](${teamsGuide.href}) to bind existing bots to roles. Roles can narrow permissions. Each child must be reachable from the leader. Use \`roles["team/role"]\` in local config to override the bot, launch, trust or base context.
 
 ## Read and write durable knowledge
 

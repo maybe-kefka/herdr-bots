@@ -1,7 +1,0 @@
-{
-  "$schema": "./runtime/schemas/config.schema.json",
-  "routes": {
-    "architecture": { "cli": "pi" },
-    "work": { "cli": "pi" }
-  }
-}

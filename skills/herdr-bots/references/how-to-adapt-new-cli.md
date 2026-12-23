@@ -24,7 +24,7 @@ For `"cli": "acme"`, the first matching file wins.
 2. Caller `.herdr-bots/adapters/acme.mjs` or `acme.js`.
 3. Bundled `scripts/adapters/acme.mjs` or compiled `dist/adapters/acme.js`.
 
-Peer bots and inherited routes still use the caller's adapters. A broken override fails discovery of that adapter. Remove the override to restore the next candidate. Use an ignored `*.local.*` module for a private override and a shared workspace module for portable code.
+Peer bots and inherited launch settings still use the caller's adapters. A broken override fails discovery of that adapter. Remove the override to restore the next candidate. Use an ignored `*.local.*` module for a private override and a shared workspace module for portable code.
 
 Prefer `.mjs`. For `.js` use a package with `"type": "module"`. Put helpers in a subdirectory because discovery scans the top level. Bundled modules affect every workspace using that Skill. Keep them self-contained for offline copies.
 
@@ -37,11 +37,11 @@ export default {
   name: "acme",
   binary: "acme-agent",
   capabilities: ["model", "provider", "thinking", "prompt-file", "skills", "read-only-sandbox", "sessions", "ephemeral"],
-  build({ route, mode, context, sessionsDir, ephemeral, planSinglePromptFile }) {
+  build({ launch, mode, context, sessionsDir, ephemeral, planSinglePromptFile }) {
     const args = ["chat"];
-    if (route.model) args.push("--model", route.model);
-    if (route.provider) args.push("--provider", route.provider);
-    if (route.thinking) args.push("--effort", route.thinking);
+    if (launch.model) args.push("--model", launch.model);
+    if (launch.provider) args.push("--provider", launch.provider);
+    if (launch.thinking) args.push("--effort", launch.thinking);
     if (mode === "ro") args.push("--read-only");
     const { path, composed } = planSinglePromptFile();
     if (path) args.push("--instructions-file", path);
@@ -57,10 +57,10 @@ Test the adapter on a private bot. Merge this entry into the caller's `config.lo
 
 ```jsonc
 {
-  "extends": "./config.example.jsonc",
+  "defaults": { "launch": { "cli": "pi" } },
   "bots": {
     "acme-check": {
-      "route": { "cli": "acme", "provider": "example", "model": "example-model", "thinking": "high" }
+      "launch": { "cli": "acme", "provider": "example", "model": "example-model", "thinking": "high" }
     }
   }
 }
@@ -69,7 +69,7 @@ Test the adapter on a private bot. Merge this entry into the caller's `config.lo
 ## Verify discovery and launch
 
 ```sh
-bots init acme-check --local --task-type work --mode ro
+bots init acme-check --local --mode ro
 bots adapters --json
 bots resolve acme-check --cwd . --ephemeral --json
 bots resolve acme-check --cwd . --bg --async --scope acme-test --task "Describe the working directory" --json
@@ -78,7 +78,7 @@ bots doctor --json
 
 Look for one `acme` row with source `workspace`. Inspect `cliCommand.args` for the actual read-only flag, instructions, skills and session settings. The second preview should include the correct `hcCommand` and task. Neither preview should create a session or prompt cache.
 
-`resolve` works without the executable. Expect `doctor` to fail `cli:acme` until the configured binary is available. It checks every configured route and fallback. Missing unused binaries are informational.
+`resolve` works without the executable. Expect `doctor` to fail `cli:acme` until the configured binary is available. It checks every configured launch and fallback. Missing unused binaries are informational.
 
 ### Run a live check
 
@@ -103,7 +103,7 @@ interface AdapterBuildInput {
   trust: "inherit" | "always" | "never";
   team?: TeamMember;
   bot: BotDefinition;
-  route: ResolvedRoute;
+  launch: ResolvedLaunch;
   mode: BotMode;
   cwd: string;
   repoContext: RepoContext | null;
@@ -141,7 +141,7 @@ interface ComposedPromptPlan {
 
 - `name` must match the lookup key. `binary` is an executable name or absolute path. Supply each argument as a separate string without shell quoting. `capabilities` describe what the adapter supports.
 - By default `doctor` looks for the binary on `PATH`. A custom `probe` returns a path or diagnostic string on success and `null` when unavailable. Throwing fails the check.
-- `route` holds the selected CLI and nullable provider, model and thinking values after fallback and overrides. `mode` is the effective `ro` or `rw`. `bot` includes the name, directory, tool settings and effective `inheritCwdContext`.
+- The runner applies the launch `command` and appends extra `args` after `build`. It reads `env` values in the target process. `launch` holds the selected CLI and nullable provider, model and thinking values after fallback and overrides. `mode` is the effective `ro` or `rw`. `bot` includes the name, directory, tool settings and effective `inheritCwdContext`.
 - `repoContext` supplies the canonical `repoRoot`, memory `dir` and `exists` when identified. In team sessions `team` includes the run ID, role and directory.
 - If the CLI supports session directories, use the caller's `sessionsDir` and return it for creation at launch. For `ephemeral`, disable persistence with native flags. The runner skips directory creation.
 
@@ -159,6 +159,6 @@ Preserve `context.promptFiles` order. Mandatory session rules come first, follow
 
 ## Per-launch project trust
 
-Declare `project-trust` only when the adapter supports both grants and denials for one process. The caller resolves [trusted roots](install-and-setup.md#project-trust) and supplies effective `trust`. Map `inherit` to no flag. Pi maps `always` to `--approve` and `never` to `--no-approve`. Preserve sandbox, tool approvals and saved settings.
+Declare `project-trust` when the adapter supports both grants and denials for one process. Use `project-trust-grant` for grants alone. AGY passes the canonical cwd in `--settings` under `trustedWorkspaces` for that session. The caller resolves [trusted roots](install-and-setup.md#project-trust) and supplies effective `trust`. Map `inherit` to no flag. Pi maps `always` to `--approve` and `never` to `--no-approve`. Preserve sandbox, tool approvals and saved settings.
 
-Without this capability, a requested grant becomes `inherit` with a warning. A denial fails before `build`. Verify all three policies in a fresh directory, including any fallback or workspace override.
+With neither capability, a requested grant becomes `inherit` with a warning. A denial requires `project-trust` and otherwise fails before `build`. Verify all three policies in a fresh directory, including any fallback or workspace override.

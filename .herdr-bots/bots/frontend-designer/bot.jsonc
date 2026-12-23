@@ -1,7 +1,6 @@
 {
   "$schema": "../../runtime/schemas/bot.schema.json",
   "description": "Design and review frontend interfaces, implement UI changes, and verify responsive, accessible states in the browser.",
-  "taskType": "work",
   "mode": "rw",
   "spawn": "forbidden",
   "inheritCwdContext": true,

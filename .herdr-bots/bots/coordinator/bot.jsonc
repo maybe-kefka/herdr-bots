@@ -1,7 +1,6 @@
 {
   "description": "Own delivery and verification for one project, independently or as a team leader",
   "role": "coordinator",
-  "taskType": "architecture",
   "mode": "rw",
   "spawn": "allowed",
   "inheritCwdContext": true,

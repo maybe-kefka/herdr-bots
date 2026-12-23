@@ -45,7 +45,7 @@ test("standalone CLI plans one writer and two separate single-axis review tasks"
   const skills = join(target, ".agents", "skills");
   mkdirSync(skills, { recursive: true });
   mkdirSync(meta, { recursive: true });
-  for (const name of [...bots.map(bot => join("bots", bot)), "teams/iteration", "config.example.jsonc"]) {
+  for (const name of [...bots.map(bot => join("bots", bot)), "teams/iteration"]) {
     cpSync(join(workspace, name), join(meta, name), { recursive: true, filter: path => !basename(path).includes(".local.") });
   }
   // Git does not preserve the empty skills directory created by bot setup.
@@ -58,7 +58,7 @@ test("standalone CLI plans one writer and two separate single-axis review tasks"
   }
   cli("setup");
   writeFileSync(join(meta, "config.local.jsonc"), JSON.stringify({
-    extends: "./config.example.jsonc", defaults: { skills: { cwd: false } },
+    defaults: { launch: { cli: "pi" }, skills: { cwd: false } },
   }));
   for (const bot of bots) {
     const plan = cli("resolve", bot, "--cwd", target);
@@ -70,7 +70,8 @@ test("standalone CLI plans one writer and two separate single-axis review tasks"
   const coord = cli("team", "resolve", "iteration", "--cwd", target);
   assert.equal(coord.bot.name, "coordinator");
   assert.equal(coord.team.role, "leader");
-  assert.deepEqual([coord.bot.taskType, coord.mode, coord.bot.spawn], ["architecture", "rw", "allowed"]);
+  assert.ok(!("taskType" in coord.bot));
+  assert.deepEqual([coord.mode, coord.bot.spawn], ["rw", "allowed"]);
   const plans = [coord];
   parent = coord.childEnvVars;
   for (const [role, name, task, brief] of [

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
-  copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync,
+  cpSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync,
 } from "node:fs";
 import { spawnSync, type SpawnSyncOptions } from "node:child_process";
 import { delimiter, dirname, join, resolve } from "node:path";
@@ -16,14 +16,15 @@ import type {
 import { buildCliCommand, readSessionRules, SESSION_RULES_PATH } from "../adapters/index.js";
 import { AdapterRegistry } from "./adapter-registry.js";
 import { assertCanWriteTracked } from "./docs-store.js";
-import { ASSETS_DIR, isPersonalWorkspace, resolveBotsPaths } from "./paths.js";
-import { canonicalDirectory, supportsProjectTrust } from "./project-trust.js";
+import { ASSETS_DIR, PACKAGE_ROOT, isPersonalWorkspace, resolveBotsPaths } from "./paths.js";
+import { canonicalDirectory, projectTrustSupport } from "./project-trust.js";
 import { loadConfig, resolveSettings, trustedRoots } from "./local-config.js";
 import { loadTeam, resolveMember, teamNames } from "./teams.js";
 import { loadPeers, parseBotRef } from "./peers.js";
 import { getBot, listBots, migrateBotInstructions, validateBotName } from "./registry.js";
 import { listRepoDocs, resolveRepoContext } from "./repo-docs.js";
-import { configuredClis, loadModelRouting, resolveRoute } from "./routing.js";
+import { launchEnvironment, parentEnvironment } from "./launch-env.js";
+import { configuredCommands, resolveLaunch } from "./launch.js";
 import { launcherFiles, WINDOWS_LAUNCHER_HELPER } from "./launchers.js";
 
 export function shellQuote(arg: string): string {
@@ -75,12 +76,12 @@ export function setupHome({
 
   cpSync(join(ASSETS_DIR, "schemas"), join(paths.runtimeDir, "schemas"), { recursive: true });
   const createdLocalConfig = !existsSync(paths.localConfigFile);
-  const createdExample = !existsSync(paths.configExampleFile);
-  if (createdExample) copyFileSync(paths.packageConfigExample, paths.configExampleFile);
-
   if (createdLocalConfig) {
-    const config = { $schema: "./runtime/schemas/config.schema.json", extends: extendsConfig ?? "./config.example.jsonc" };
-    writeFileSync(paths.localConfigFile, JSON.stringify(config, null, 2) + "\n", { flag: "wx", mode: 0o600 });
+    const binding = extendsConfig
+      ? `"extends": ${JSON.stringify(extendsConfig)}`
+      : '"defaults": { "launch": { "cli": "pi" } }';
+    const config = `{\n  "$schema": "./runtime/schemas/config.schema.json",\n  ${binding}\n}\n`;
+    writeFileSync(paths.localConfigFile, config, { flag: "wx", mode: 0o600 });
   }
 
   function scaffold(name: "console" | "coordinator"): boolean {
@@ -101,11 +102,9 @@ export function setupHome({
     metaDir: paths.metaDir,
     botsDir: paths.botsDir,
     gitignoreFile: paths.gitignoreFile,
-    configExampleFile: paths.configExampleFile,
     migratedInstructions: migrate ? migrateBotInstructions(paths) : [],
     localConfigFile: paths.localConfigFile,
     createdLocalConfig,
-    createdExample,
     ...(withConsole ? { createdConsole } : {}),
     createdCoordinator,
     updatedGitignore,
@@ -130,7 +129,6 @@ export interface LaunchPlanOptions {
   task?: string;
   owner?: string;
   mode?: BotMode;
-  taskType?: string;
   cli?: string;
   provider?: string;
   model?: string;
@@ -183,21 +181,16 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
 
   const config = teamConfig ?? loadConfig(callerPaths.home);
   const settings = resolveSettings(config, bot, ref.raw, cwd, team);
-  const route = resolveRoute({
-    config,
+  const launch = resolveLaunch(config, {
     role: team,
     botRef: ref.raw,
-    botName: bot.name,
-    taskType: options.taskType ?? bot.taskType,
     overrides: {
       cli: options.cli,
       provider: options.provider,
       model: options.model,
       thinking: options.thinking,
     },
-    fallbackIndex: options.fallbackIndex ?? null,
-    homeOpts: callerPaths.home,
-    fallbackHomeOpts: ref.isExternalPeer ? botPaths.home : null,
+    fallbackIndex: options.fallbackIndex,
   });
 
   const sessionsDir = team
@@ -207,7 +200,7 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
       : bot.sessionsDir;
 
   const hasTaskEnvelope = Boolean(options.bg && (options.brief || options.task));
-  const cliCommand = await buildCliCommand(bot, route, {
+  const cliCommand = await buildCliCommand(bot, launch, {
     hasTaskEnvelope,
     team,
     settings,
@@ -311,6 +304,10 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
     } else {
       hcArgs.push("env", ...Object.entries(childEnvVars).map(([k, v]) => `${k}=${v}`));
     }
+    if (launch.envSource) {
+      const entry = join(PACKAGE_ROOT, import.meta.url.endsWith(".mjs") ? "bots.mjs" : "dist/entry.js");
+      hcArgs.push(process.execPath, entry, "--internal-launch-env", JSON.stringify(launch.envSource));
+    }
     hcArgs.push(cliCommand.cmd, ...cliCommand.args);
     hcCommand = { cmd: "hc", args: hcArgs };
 
@@ -344,7 +341,7 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
     peerLabel: ref.peerLabel,
     isExternalPeer: ref.isExternalPeer,
     bot,
-    route,
+    launch,
     mode,
     cwd,
     repoContext,
@@ -409,14 +406,14 @@ export function materializeRuntimeCli(
 
 // 仅投影调度与核验所需字段，完整预览还包含环境、提示词和本地配置。
 export function launchSummary(plan: LaunchPlan) {
-  const { cli, provider, model, thinking } = plan.route;
+  const { cli, provider, model, thinking } = plan.launch;
   return {
     bot: plan.team?.bot ?? plan.childEnvVars.BOTS_CURRENT_BOT,
     role: plan.bot.role,
     mode: plan.mode,
     cwd: plan.cwd,
     trust: plan.cliCommand.trust.effective,
-    route: { cli, provider, model, thinking },
+    launch: { cli, provider, model, thinking },
   };
 }
 
@@ -435,14 +432,14 @@ export function executeLaunchPlan(plan: LaunchPlan, jsonReceipt = false): number
   }
 
   const childEnv = {
-    ...process.env,
+    ...parentEnvironment(),
     ...plan.childEnvVars,
   };
 
   if (!plan.bg) {
     const res = spawnSync(plan.cliCommand.cmd, plan.cliCommand.args, {
       cwd: plan.cwd,
-      env: childEnv,
+      env: plan.launch.envSource ? launchEnvironment(plan.launch.envSource, childEnv) : childEnv,
       stdio: "inherit",
     });
     if (res.error) {
@@ -502,7 +499,6 @@ export function initBot(
     homeOpts?: HomeInput;
     local?: boolean;
     template?: string;
-    taskType?: string;
     mode?: BotMode;
     spawn?: SpawnPolicy;
     description?: string;
@@ -536,7 +532,6 @@ export function initBot(
     return { name, dir: botDir, local: Boolean(options.local), template: options.template };
   }
 
-  const taskType = options.taskType ?? "work";
   const mode = options.mode ?? "rw";
   const spawn = options.spawn ?? "forbidden";
   const description = options.description ?? `${name} bot`;
@@ -546,7 +541,6 @@ export function initBot(
   const configContent = `{
   "$schema": "../../runtime/schemas/bot.schema.json",
   "description": ${JSON.stringify(description)},
-  "taskType": ${JSON.stringify(taskType)},
   "mode": ${JSON.stringify(mode)},
   "spawn": ${JSON.stringify(spawn)},
   "inheritCwdContext": true,
@@ -614,11 +608,10 @@ export async function runDoctor(homeOpts?: HomeInput): Promise<DoctorReport> {
     detail: paths.botsCliSkillDir,
   });
 
-  let configured = new Set<string>();
+  let configured = new Map<string, Set<string | undefined>>();
   try {
     const config = loadConfig(homeOpts);
-    const routing = loadModelRouting(homeOpts, config);
-    configured = configuredClis(routing);
+    configured = configuredCommands(config);
     for (const root of trustedRoots(config).paths) {
       const canonical = canonicalDirectory(root);
       checks.push({ name: "trustedRoot", ok: !!canonical, detail: canonical ?? `Not an accessible directory: ${root}` });
@@ -626,36 +619,42 @@ export async function runDoctor(homeOpts?: HomeInput): Promise<DoctorReport> {
     checks.push({
       name: "config",
       ok: config.layers.length > 0,
-      detail: config.layers.length ? routing.chain.join(" -> ") : `missing ${config.file} (run "bots setup")`,
+      detail: config.layers.length ? config.layers.map(layer => layer.file).join(" -> ") : `missing ${config.file} (run "bots setup")`,
     });
     checks.push({
-      name: "routing",
+      name: "launch",
       ok: configured.size > 0,
-      detail: `${Object.keys(routing.routes).length} task routes, ${Object.keys(routing.bots).length} bot routes, ${Object.keys(routing.roles).length} role routes`,
+      detail: `default: ${config.launches.get("defaults")?.cli ?? "none"}, ${config.launches.size} launch settings`,
     });
   } catch (err) {
     checks.push({ name: "config", ok: false, detail: err instanceof Error ? err.message : String(err) });
   }
 
   const registry = new AdapterRegistry(paths.metaDir);
-  for (const cli of new Set([...registry.names, ...configured])) {
+  for (const cli of new Set([...registry.names, ...configured.keys()])) {
     const name = `cli:${cli}`;
     try {
       const { adapter, source } = await registry.load(cli);
-      const found = adapter.probe ? await adapter.probe(adapter.binary) : commandExists(adapter.binary);
       const required = configured.has(cli);
       if (required) {
         checks.push({
           name: `trust:${cli}`, ok: true,
-          detail: supportsProjectTrust(adapter) ? "Per-launch project trust (always, never)" :
-            "Native trust only. Automatic trust may prompt, trust=never is unsupported.",
+          detail: {
+            full: "Per-launch project trust (always, never)",
+            grant: "Per-launch project trust (always only). Cannot enforce trust=never.",
+            native: "Native trust only. Automatic trust may prompt, trust=never is unsupported.",
+          }[projectTrustSupport(adapter)],
         });
       }
-      checks.push({
-        name,
-        ok: Boolean(found) || !required,
-        detail: `${source} (${adapter.binary}): ${found || (required ? "not found" : "not installed, unused")}`,
-      });
+      for (const override of configured.get(cli) ?? [undefined]) {
+        const binary = override ?? adapter.binary;
+        const found = adapter.probe ? await adapter.probe(binary) : commandExists(binary);
+        checks.push({
+          name,
+          ok: Boolean(found) || !required,
+          detail: `${source} (${binary}): ${found || (required ? "not found" : "not installed, unused")}`,
+        });
+      }
     } catch (err) {
       checks.push({ name, ok: false, detail: err instanceof Error ? err.message : String(err) });
     }
@@ -675,7 +674,7 @@ export async function runDoctor(homeOpts?: HomeInput): Promise<DoctorReport> {
       ok: missingSkills.length === 0,
       detail:
         missingSkills.length === 0
-          ? `${bot.source} (${bot.taskType}, ${bot.mode})`
+          ? `${bot.source} (${bot.mode})`
           : `missing skills: ${missingSkills.join(", ")}`,
     });
   }

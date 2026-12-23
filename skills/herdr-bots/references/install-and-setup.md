@@ -1,10 +1,10 @@
 # Set up herdr-bots
 
-Start here for a new project. For an existing workspace, jump to [workspace selection](#choose-a-workspace), [routing](#4-configure-configlocaljsonc), [project trust](#project-trust) or [diagnostics](#5-verify-the-launch). A [global command](#optional-global-command) is optional.
+Start here for a new project. For an existing workspace, jump to [workspace selection](#choose-a-workspace), [launch settings](#4-configure-configlocaljsonc), [project trust](#project-trust) or [diagnostics](#5-verify-the-launch). A [global command](#optional-global-command) is optional.
 
 ## 1. Check prerequisites
 
-Use Node.js 20 or later, herdr-core (`hc`) for background sessions, and an authenticated coding CLI. The starter routes use Pi's configured default model. For a different CLI, [set both routes](#4-configure-configlocaljsonc) before running `doctor`.
+Use Node.js 20 or later, herdr-core (`hc`) for background sessions, and an authenticated coding CLI. The default launch uses Pi's configured default model. For a different CLI, [set the default launch](#4-configure-configlocaljsonc) before running `doctor`.
 
 ```sh
 node --version
@@ -31,7 +31,7 @@ node .agents/skills/herdr-bots/scripts/bots.mjs doctor --home .
 node .agents/skills/herdr-bots/scripts/bots.mjs console --home . --resolve --json
 ```
 
-Expect `doctor` to exit 0. Confirm that `home` and `cwd` name this project and that `route.matchedBy` is `routes.architecture` on a fresh setup. Start an ongoing conversation with the last command minus `--resolve --json`. Substitute `coord` for `console` to work on one project.
+Expect `doctor` to exit 0. Confirm that `home` and `cwd` name this project and that `launch.matchedBy` is `defaults` on a fresh setup. Start an ongoing conversation with the last command minus `--resolve --json`. Substitute `coord` for `console` to work on one project.
 
 In the remaining examples, `bots` means the Node command above. Launched agents can use `bots` directly. Keep `--home .` on commands targeting this project if your shell inherited another workspace.
 
@@ -67,27 +67,75 @@ A launch prepends the directory containing `.herdr-bots/runtime/bin/bots` to the
 
 ## 4. Configure `config.local.jsonc`
 
-The caller reads `.herdr-bots/config.local.jsonc`. A new file extends `./config.example.jsonc`. Console and Coordinator use `architecture`. Other bots default to `work`. Both routes use Pi. To use Codex throughout a fresh project, merge these settings into the local file.
+The caller reads `.herdr-bots/config.local.jsonc`. A fresh setup writes one default. All bots use Pi's configured model until you choose another launch.
 
 ```jsonc
 {
   "$schema": "./runtime/schemas/config.schema.json",
-  "extends": "./config.example.jsonc",
-  "routes": {
-    "architecture": { "cli": "codex" },
-    "work": { "cli": "codex" }
+  "defaults": { "launch": { "cli": "pi" } }
+}
+```
+
+### Inspect or edit one launch
+
+```sh
+bots config
+bots config reviewer --json
+bots config --role delivery/auditor
+bots config --edit
+```
+
+The first three commands are read-only. Substitute your own bot and team names. The interactive editor requires a terminal. Choose a target, then an adapter or existing profile. Review the launch and confirm before saving. To go straight to a bot, use `bots config reviewer --edit`. Use `bots config --role delivery/auditor --edit` for one role. The editor writes only the selected local launch. If the file changes during editing, reopen it and review those changes. Use a text editor for profiles, fallbacks, trust and context filters. Changes apply to new launches.
+
+### Give a bot its own environment
+
+Keep machine-specific settings in the caller's local config. For example, to send only AGY's HTTP traffic through a local proxy, replace the sample address with the actual listener. The optional `--no-server` flag asks AGY to run its own embedded server.
+
+```jsonc
+{
+  "defaults": { "launch": { "cli": "pi" } },
+  "bots": {
+    "reviewer": {
+      "launch": {
+        "cli": "agy",
+        "env": {
+          "HTTP_PROXY": "http://127.0.0.1:7890",
+          "HTTPS_PROXY": "http://127.0.0.1:7890",
+          "NO_PROXY": "localhost,127.0.0.1,::1"
+        },
+        "args": ["--no-server"]
+      }
+    }
   }
 }
 ```
 
-To change just one bot, add `"bots": { "reviewer": { "route": { "cli": "pi", "thinking": "high" } } }` at the top level. To add an alternative, put `"fallback": [{ "cli": "codex" }]` inside its route. Preview the first alternative with `bots resolve reviewer --cwd . --fallback 0 --json`. Fallback selection is manual.
+- `cli` chooses the adapter. `command` can replace its executable with a compatible name or path. Relative paths resolve from the declaring config. No shell parses the command.
+- `args` appends individual strings after adapter arguments. For example, Pi accepts `["--name", "Code review"]`. Use dedicated fields for the model, provider and thinking. The runner rejects conflicting managed flags. Arguments are visible in the process list.
+- `env` takes string values. Previews show variable names. The target reads the values at startup, including under hc. A nested Bot launch drops the parent's configured variables. Other subprocesses of the agent can inherit them. Keep secrets out of configuration and arguments. Masked entry still stores plain text on disk.
+- Review files you inherit and any command or adapter they reference. A custom executable runs with your permissions and must honor the adapter's restrictions. The config cannot replace the runner's identity, PATH, HOME or agent config directories.
 
-### Trace a route
+### Reuse and trace settings
 
-1. `extends` accepts one path or a list. Relative paths start at the declaring file. Parents load in order, then the local file. Inspect `config.chain` and `config.sources`.
-2. Later files replace a whole route, including its fallback list. [Context and skills](authoring-bots.md#local-context-and-skill-filters) merge by scope. Lists replace earlier lists.
-3. The first matching route wins in this order — team role, exact bot reference, bot name, task type. Launch flags override the result. Specifying both `--cli` and `--model` bypasses route lookup.
-4. Inspect `route.matchedBy` and `route.routingFile`. A fully explicit selection has no source file. Use `bots adapters --json` to inspect available adapters and your coding CLI to check model access.
+```jsonc
+{
+  "defaults": { "launch": { "cli": "pi" } },
+  "profiles": {
+    "deep": { "cli": "pi", "thinking": "high", "fallback": [{ "cli": "codex" }] }
+  },
+  "bots": {
+    "console": { "launch": "deep" },
+    "coordinator": { "launch": "deep" }
+  }
+}
+```
+
+1. `extends` accepts one file or an ordered list. Each path starts at its declaring file. Parents load first, local settings last. Later definitions replace complete profiles and launches. [Context and skills](authoring-bots.md#local-context-and-skill-filters) merge by scope.
+2. Choose the first defined launch in this order — `roles["team/role"].launch`, `bots["exact-ref"].launch`, `defaults.launch`. A profile name refers to one complete launch. Only the selected launch supplies its command, arguments, environment and alternatives.
+3. Select a fallback explicitly with `bots console --resolve --fallback 0`. Model overrides apply to that selection. Switching CLI with `--cli` starts with that adapter's own defaults and drops the previous CLI's launch settings.
+4. Check `bots config console --json` for the chosen launch and its config chain. In `resolve --json`, `launch.matchedBy` identifies the binding and `launch.sourceFile` gives the file defining the launch. Check `cliCommand` for the final arguments and trust decision.
+
+Use the same version of the Skill, adapters and tools that read previews or receipts across all participating workspaces.
 
 ### Project trust
 
@@ -95,7 +143,7 @@ Trust can enable executable extensions, package installation and project MCP ser
 
 ```jsonc
 {
-  "extends": "./config.example.jsonc",
+  "defaults": { "launch": { "cli": "pi" } },
   "trustedRoots": ["~/projects/example"],
   "bots": { "external:reader": { "trust": "never" } }
 }
@@ -109,17 +157,17 @@ Trust can enable executable extensions, package installation and project MCP ser
 
 Roots may be absolute, home-relative or relative to the declaring file. A later list replaces the whole list. Use `[]` to clear it. Missing directories grant nothing. Matching follows symlinks and uses the worktree's actual location, independent of `--repo` or the main checkout.
 
-Set `defaults.trust`, then override by exact bot reference or [team role](teams.md#local-role-bindings). Inspect `cliCommand.trust` in a preview for the requested policy, matched root, adapter support and effective flag. Pi uses `--approve` or `--no-approve` for this process. Other built-ins keep native trust and warn on unsupported grants. Effective `inherit` means the CLI may still prompt. Tool approvals, sandbox controls and explicit skill paths are separate.
+Set `defaults.trust`, then override by exact bot reference or [team role](teams.md#local-role-bindings). Inspect `cliCommand.trust` in a preview for the requested policy, matched root, adapter support and effective flag. Pi uses `--approve` or `--no-approve` for this process. For a grant, AGY receives only the real working directory in `--settings` under `trustedWorkspaces`. The setting lasts for this session. AGY cannot enforce `never`, so that policy stops the launch. Other built-ins keep native trust and warn on unsupported grants. Effective `inherit` means the CLI may still prompt. Tool approvals, sandbox controls and explicit skill paths are separate.
 
 ## 5. Verify the launch
 
-Run `bots doctor` and preview the command you intend to run. Check the selected directory, mode, context, trust and route before launching. A preview can succeed even when the binary is missing.
+Run `bots doctor` and preview the command you intend to run. Check the selected directory, mode, context, trust and launch settings before launching. A preview can succeed even when the binary is missing.
 
 | Symptom | First check |
 | --- | --- |
 | Wrong workspace or bot | Inspect `home`, `$HERDR_BOTS_HOME`, `bots ls` and any `bots.local/` override. |
-| Missing route | Check `config.local.jsonc`, its parents and the bot's `taskType`. |
-| Failed `cli:<name>` check | Check every configured executable on `PATH`, including fallback routes. Authenticate separately. |
+| Missing launch | Check `defaults.launch`, the exact bot reference and the role's profile name. |
+| Failed `cli:<name>` check | Check every configured executable on `PATH`, including fallbacks. Authenticate separately. |
 | Missing skills | Inspect `cliCommand.context.missingSkillPaths` and the caller's [filters](authoring-bots.md#local-context-and-skill-filters). |
 | Startup prompt | [Inspect the original target](teams.md#asynchronous-handoff) before retrying. |
 

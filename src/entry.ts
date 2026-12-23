@@ -1,3 +1,14 @@
 import { runCli } from "./cli.js";
 
-await runCli(process.argv);
+import { runWithEnvironment } from "./core/launch-env.js";
+
+if (process.argv[2] === "--internal-launch-env") {
+  try {
+    process.exitCode = runWithEnvironment(process.argv.slice(3));
+  } catch (err) {
+    console.error(err instanceof Error ? err.message : String(err));
+    process.exitCode = 1;
+  }
+} else {
+  await runCli(process.argv);
+}

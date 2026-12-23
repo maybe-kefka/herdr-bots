@@ -1,14 +1,19 @@
+import { realpathSync } from "node:fs";
 import type { AdapterBuildInput, AdapterCommand, AgentAdapter } from "../types.js";
 
-function build({ bot, route, context, mode, repoContext, team, hasTaskEnvelope, sessionRules }: AdapterBuildInput): AdapterCommand {
+function build({ bot, launch, context, mode, cwd, trust, repoContext, team, hasTaskEnvelope, sessionRules }: AdapterBuildInput): AdapterCommand {
   const args: string[] = [];
   const notes: string[] = [];
 
-  if (route.model) {
-    args.push("--model", route.model);
+  if (launch.model) {
+    args.push("--model", launch.model);
   }
-  if (route.thinking) {
-    args.push("--effort", route.thinking);
+  if (launch.thinking) {
+    args.push("--effort", launch.thinking);
+  }
+
+  if (trust === "always") {
+    args.push("--settings", JSON.stringify({ trustedWorkspaces: [realpathSync.native(cwd)] }));
   }
 
   args.push("--add-dir", bot.dir);
@@ -37,6 +42,6 @@ function build({ bot, route, context, mode, repoContext, team, hasTaskEnvelope, 
 export default {
   name: "agy",
   binary: "agy",
-  capabilities: ["model", "thinking", "inline-prompts", "add-dir", "plan-mode"],
+  capabilities: ["model", "thinking", "inline-prompts", "add-dir", "plan-mode", "project-trust-grant"],
   build,
 } satisfies AgentAdapter;

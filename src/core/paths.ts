@@ -143,12 +143,10 @@ export function resolveBotsPaths(options?: HomeInput): BotsPaths {
     peersFile: resolve(metaDir, "peers.jsonc"),
     localPeersFile: resolve(metaDir, "peers.local.jsonc"),
     localConfigFile: resolve(metaDir, "config.local.jsonc"),
-    configExampleFile: resolve(metaDir, "config.example.jsonc"),
     runtimeDir: resolve(metaDir, "runtime"),
     runtimeBinDir: resolve(metaDir, "runtime", "bin"),
     sessionsDir: resolve(metaDir, "runtime", "sessions"),
     composedDir: resolve(metaDir, "runtime", "composed"),
-    packageConfigExample: resolve(ASSETS_DIR, "config.example.jsonc"),
     botsCliSkillDir: resolve(ASSETS_DIR, "bots-cli"),
     templatesDir: resolve(ASSETS_DIR, "templates"),
   };

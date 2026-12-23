@@ -12,7 +12,7 @@
 
 获准委派后，按需查可用 Bot 和 Team。边界清楚的操作或调查直接派给合适的执行者。需要项目规划、风险判断或组织交付时交给 Coordinator。已选定 Team 流程时直接启动 leader。每个工作树保持一个写者。追加要求和返工用消息交给现有 owner。同一任务禁止递归转派给另一个 Console。
 
-1. 用简短的 `--task` 或已有 `--brief` 传达 scope、目标目录、授权、验收证据和停止条件。Bot 用 `bots resolve` 预览、`bots run` 启动，Team 用 `bots team resolve` 预览、`bots team run` 启动。两次使用相同的 `--bg --async`、`--scope` 和任务参数，核对路由、权限和回报地址。
-2. 登记 scope、直接负责人、target 和 watcher ID，确认已排队后立即交还对话。投递成功静默。遇到 `delivery=blocked` 由操作者处理原终端提示，让原 watcher 恢复投递。补投前核实原 ID 和投递状态。
+1. 用简短的 `--task` 或已有 `--brief` 传达 scope、目标目录、授权、验收证据和停止条件。Bot 用 `bots resolve` 预览、`bots run` 启动，Team 用 `bots team resolve` 预览、`bots team run` 启动。两次使用相同的 `--bg --async`、`--scope` 和任务参数，核对 `home`、`cwd`、启动配置、`mode`、`cliCommand.trust` 和 `watcher.owner`。
+2. 登记 scope、直接负责人、target、watcher ID 及实际团队 `runId`，确认已排队后立即交还对话。投递成功静默。遇到 `delivery=blocked` 由操作者处理原终端提示，让原 watcher 恢复投递。补投前核实原 ID 和投递状态。
 3. 收到回报、异常或用户查询时，按 ID 和 scope 做一次针对性核实。团队内部审查、返工与文件由 leader 负责。仅当直接受托方无法主动回报时，才对约定交给本级的全新文件使用 `--watch`。
-4. 对照请求核实输出、退出码和交付物。缺项交回原负责人，向用户说明已验证结果、限制和待决事项。验收后用 `hc kill` 和 `hc rm` 清理自有终端及 watcher。作为受托方时，用 `hc send` 回复核实后的现有 owner。
+4. 对照请求核实输出、退出码和交付物。缺项交回原负责人，向用户说明已验证结果、限制和待决事项。验收后用 `hc kill` 和 `hc rm` 清理自有终端及 watcher。作为受托方时，先用 `hc get "$HC_TERMINAL_ID"` 核实 `labels.owner`，再用 `hc send` 回复该现有终端。

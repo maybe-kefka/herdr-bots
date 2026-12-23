@@ -1,8 +1,8 @@
 # editor
 
-在目标项目中运行 `bots run editor`。先试稿可以用 `bots run editor --mode ro`。例如「把 README 开头改给第一次打开仓库的人看，先给我试稿，保留命令和使用限制」。需要落盘时明确文件与范围。
+在工作区根目录用 `node skills/herdr-bots/scripts/bots.mjs run editor --cwd .` 启动（在已启动的 Agent 会话或可选全局安装中可直接用 `bots run editor --cwd .`）。普通 Bot 不传 `--cwd` 时默认落在 Bot 自身目录，操作其他项目时请把 `--cwd` 指向目标目录。Bot 默认 `rw`、禁止派发；先试稿或只做点评时建议加 `--mode ro`，例如「把 README 开头改给第一次打开仓库的人看，先给我试稿，保留命令和使用限制」。需要落盘时明确文件与范围。
 
-技能与 Bot 一起分发。模型由调用方的 `bots.editor.route` 选择，未配置时沿用 `work`。
+技能随 Bot 一起分发。启动配置由调用方的 `bots.editor.launch` 指定，未配置时沿用 `defaults.launch`。
 
 | 技能 | 适用范围 | 来源 |
 | --- | --- | --- |

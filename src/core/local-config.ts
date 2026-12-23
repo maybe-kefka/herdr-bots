@@ -1,7 +1,8 @@
 import { existsSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import type { BotDefinition, HomeInput, TrustPolicy } from "../types.js";
-import { readJsoncFile } from "./jsonc.js";
+import type { BotDefinition, HomeInput, ResolvedLaunch, TrustPolicy } from "../types.js";
+import { collectLaunches } from "./launch.js";
+import { readJsoncFile, parseJsonc } from "./jsonc.js";
 import { expandTilde, resolveBotsPaths } from "./paths.js";
 import { isInsideBotsHome } from "./repo-docs.js";
 
@@ -23,8 +24,19 @@ export interface EffectiveSettings {
   sources: Record<string, { file: string; key: string }>;
 }
 
+export interface LaunchConfig {
+  cli: string;
+  model?: string | null;
+  provider?: string | null;
+  thinking?: string | null;
+  command?: string;
+  env?: Record<string, string>;
+  args?: string[];
+  fallback?: LaunchConfig[];
+}
+
 interface BotOverride extends LocalSettings {
-  route?: Record<string, unknown>;
+  launch?: LaunchConfig | string;
 }
 interface RoleOverride extends BotOverride {
   bot?: string;
@@ -36,10 +48,10 @@ export interface RoleKey {
 interface ConfigDocument {
   trustedRoots?: string[];
   extends?: string | string[];
-  routes?: Record<string, Record<string, unknown>>;
-  defaults?: LocalSettings;
+  profiles?: Record<string, LaunchConfig>;
+  defaults?: BotOverride;
   bots?: Record<string, BotOverride>;
-  teams?: Record<string, { roles: Record<string, RoleOverride> }>;
+  roles?: Record<string, RoleOverride>;
 }
 interface Layer extends ConfigDocument {
   file: string;
@@ -47,11 +59,42 @@ interface Layer extends ConfigDocument {
 export interface LoadedConfig {
   file: string;
   layers: Layer[];
+  launches: Map<string, ResolvedLaunch>;
 }
 
 const skillName = /^[^\s./\\:*?"<>|\x00-\x1f][^/\\:*?"<>|\x00-\x1f]*$/u;
 
-function parseConfig(file: string): ConfigDocument {
+const profileName = /^[a-z0-9][a-z0-9_-]*$/;
+const roleId = /^[a-z0-9][a-z0-9_-]*\/[a-z0-9][a-z0-9_-]*$/;
+
+export function checkEnv(value: unknown, label: string): asserts value is Record<string, string> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error(`${label}: expected an environment object`);
+  const names = new Set<string>();
+  for (const [name, v] of Object.entries(value)) {
+    const upper = name.toUpperCase();
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) || names.has(upper) ||
+        /^(?:BOTS_|HC_|HERDR_BOTS_|LD_|DYLD_|PI_CODING_AGENT_|(?:HOME|PATH|USERPROFILE|NODE_OPTIONS|NODE_PATH|CODEX_HOME|CLAUDE_CONFIG_DIR|XDG_CONFIG_HOME|__PROTO__)$)/.test(upper)) {
+      throw new Error(`${label}: invalid, repeated or reserved variable "${name}"`);
+    }
+    if (typeof v !== "string" || v.includes("\0")) throw new Error(`${label}.${name}: expected a string without NUL`);
+    names.add(upper);
+  }
+}
+
+// 与模型、信任、工具权限和会话隔离相关的参数由适配器生成。
+const managedFlags = new Set([
+  "--", "--cli", "--provider", "--model", "-m", "--thinking", "--effort", "--mode", "--sandbox", "-s",
+  "--permission-mode", "--dangerously-skip-permissions", "--dangerously-bypass-approvals-and-sandbox",
+  "--approve", "--no-approve", "-na", "--ask-for-approval", "-a", "--full-auto", "--yolo",
+  "--tools", "--exclude-tools", "--allowedTools", "--disallowedTools", "--allowed-tools", "--disallowed-tools",
+  "--agent-dir", "--session", "--session-dir", "--session-id", "--resume", "--continue", "--fork",
+  "--no-session", "--no-daemon", "--cd", "-C", "--add-dir", "--config", "-c", "--settings",
+  "--append-system-prompt", "--append-system-prompt-file", "--system-prompt", "--system-prompt-file",
+  "--prompt-interactive", "--prompt", "--print", "-p", "--no-context-files", "--no-project-doc",
+  "--no-skills", "--skill", "--output-format", "--input-format",
+]);
+
+function parseConfig(file: string, content?: string): ConfigDocument {
   function invalid(key: string, reason: string): never {
     throw new Error(`Invalid config (${file}) ${key}: ${reason}`);
   }
@@ -81,21 +124,48 @@ function parseConfig(file: string): ConfigDocument {
     }
     return raw;
   }
-  function route(value: unknown, key: string): Record<string, unknown> {
+  function launch(value: unknown, key: string): LaunchConfig {
     const entry = object(value, key);
     if (typeof entry.cli !== "string" || !entry.cli.trim()) invalid(key, 'missing "cli"');
     for (const [name, field] of Object.entries(entry)) {
+      const at = `${key}.${name}`;
       if (name === "fallback") {
-        if (!Array.isArray(field)) invalid(`${key}.fallback`, "expected an array");
-        field.forEach((item, i) => route(item, `${key}.fallback[${i}]`));
+        if (!Array.isArray(field)) invalid(at, "expected an array");
+        field.forEach((item, i) => launch(item, `${at}[${i}]`));
+      } else if (name === "env") {
+        checkEnv(field, `Invalid config (${file}) ${at}`);
+      } else if (name === "args") {
+        if (!Array.isArray(field) || field.some(v => typeof v !== "string" || v.includes("\0"))) {
+          invalid(at, "expected an array of argument strings");
+        }
+        for (const arg of field) {
+          const flag = arg.split("=", 1)[0];
+          if (managedFlags.has(flag) || /^-[acCmps].+/.test(flag)) invalid(at, `managed argument "${flag}"`);
+        }
+      } else if (name === "command") {
+        if (typeof field !== "string" || !field.trim() || /[\r\n\0]/.test(field)) invalid(at, "expected an executable name or path");
       } else if (!["cli", "provider", "model", "thinking"].includes(name)) {
-        invalid(`${key}.${name}`, "unknown route setting");
-      } else if (field !== null && typeof field !== "string") invalid(`${key}.${name}`, "expected a string");
+        invalid(at, "unknown launch setting");
+      } else if ((name === "cli" || field !== null) && (typeof field !== "string" || field.includes("\0"))) {
+        invalid(at, "expected a string");
+      }
     }
-    return entry;
+    return entry as unknown as LaunchConfig;
+  }
+  function override(raw: Record<string, unknown>, key: string): BotOverride {
+    const { launch: binding, ...rest } = raw;
+    const result: BotOverride = settings(rest, key + ".");
+    if (typeof binding === "string") {
+      if (!profileName.test(binding)) invalid(key + ".launch", "expected a profile name");
+      result.launch = binding;
+    } else if (binding !== undefined) {
+      result.launch = launch(binding, key + ".launch");
+    }
+    return result;
   }
 
-  const { $schema, extends: parents, routes, bots, teams, defaults, trustedRoots, ...unknown } = object(readJsoncFile(file), "root");
+  const input = content === undefined ? readJsoncFile(file) : parseJsonc(content, file);
+  const { $schema, extends: parents, profiles, bots, roles, defaults, trustedRoots, ...unknown } = object(input, "root");
   if ($schema !== undefined && typeof $schema !== "string") invalid("$schema", "expected a string");
   const doc: ConfigDocument = {};
   if (trustedRoots !== undefined) {
@@ -111,49 +181,39 @@ function parseConfig(file: string): ConfigDocument {
     }
     doc.extends = parents as string | string[];
   }
-  if (routes !== undefined) {
-    doc.routes = Object.fromEntries(Object.entries(object(routes, "routes")).map(([key, value]) =>
-      [key, route(value, `routes.${key}`)]));
-  }
-  if (defaults !== undefined) doc.defaults = settings(object(defaults, "defaults"), "defaults.");
-  if (bots !== undefined) {
-    doc.bots = Object.fromEntries(Object.entries(object(bots, "bots")).map(([key, value]) => {
-      const field = `bots.${key}`;
-      const entry = object(value, field);
-      const { route: binding, ...rest } = entry;
-      const override: BotOverride = settings(rest, `${field}.`);
-      if (binding !== undefined) override.route = route(binding, `${field}.route`);
-      return [key, override];
+  if (profiles !== undefined) {
+    doc.profiles = Object.fromEntries(Object.entries(object(profiles, "profiles")).map(([key, value]) => {
+      if (!profileName.test(key)) invalid("profiles." + key, "invalid profile name");
+      return [key, launch(value, "profiles." + key)];
     }));
   }
-  if (teams !== undefined) {
-    const name = /^[a-z0-9][a-z0-9_-]*$/;
-    doc.teams = Object.fromEntries(Object.entries(object(teams, "teams")).map(([team, value]) => {
-      const prefix = `teams.${team}`;
-      const section = object(value, prefix);
-      if (!name.test(team) || Object.keys(section).some(k => k !== "roles")) invalid(prefix, "expected a team name and roles");
-      const roles = Object.entries(object(section.roles, prefix + ".roles")).map(([key, raw]) => {
-        const field = `${prefix}.roles.${key}`;
-        if (!name.test(key)) invalid(field, "invalid role name");
-        const { bot, route: binding, ...rest } = object(raw, field);
-        const override: RoleOverride = settings(rest, field + ".");
-        if (bot !== undefined) {
-          if (typeof bot !== "string" || !bot.trim()) invalid(field, "expected a bot reference");
-          override.bot = bot;
-        }
-        if (binding !== undefined) override.route = route(binding, field + ".route");
-        return [key, override];
-      });
-      return [team, { roles: Object.fromEntries(roles) }];
+  if (defaults !== undefined) doc.defaults = override(object(defaults, "defaults"), "defaults");
+  if (bots !== undefined) {
+    doc.bots = Object.fromEntries(Object.entries(object(bots, "bots")).map(([key, value]) => {
+      const field = "bots." + key;
+      return [key, override(object(value, field), field)];
+    }));
+  }
+  if (roles !== undefined) {
+    doc.roles = Object.fromEntries(Object.entries(object(roles, "roles")).map(([id, value]) => {
+      const field = "roles." + id;
+      if (!roleId.test(id)) invalid(field, "expected team/role");
+      const { bot, ...rest } = object(value, field);
+      const entry: RoleOverride = override(rest, field);
+      if (bot !== undefined) {
+        if (typeof bot !== "string" || !bot.trim()) invalid(field + ".bot", "expected a bot reference");
+        entry.bot = bot;
+      }
+      return [id, entry];
     }));
   }
   return doc;
 }
 
-function collect(file: string, layers: Layer[], visiting = new Set<string>()): void {
+function collect(file: string, layers: Layer[], visiting = new Set<string>(), content?: string): void {
   if (visiting.has(file)) throw new Error(`Circular "extends" detected in config: ${file}`);
   visiting.add(file);
-  const doc = parseConfig(file);
+  const doc = parseConfig(file, content);
   const parents = doc.extends ?? [];
   for (const spec of Array.isArray(parents) ? parents : [parents]) {
     const path = resolve(dirname(file), expandTilde(spec.trim()));
@@ -164,17 +224,17 @@ function collect(file: string, layers: Layer[], visiting = new Set<string>()): v
   layers.push({ ...doc, file });
 }
 
-export function loadConfig(homeOpts?: HomeInput): LoadedConfig {
+export function loadConfig(homeOpts?: HomeInput, candidate?: string): LoadedConfig {
   const { localConfigFile: file } = resolveBotsPaths(homeOpts);
   const layers: Layer[] = [];
-  if (existsSync(file)) collect(file, layers);
-  return { file, layers };
+  if (candidate !== undefined || existsSync(file)) collect(file, layers, new Set(), candidate);
+  return { file, layers, launches: collectLaunches(layers) };
 }
 
 export function roleOverrides(config: LoadedConfig, { team, role }: RoleKey) {
   return config.layers.flatMap(layer => {
-    const entry = layer.teams?.[team]?.roles?.[role];
-    return entry ? [{ entry, file: layer.file, key: `teams.${team}.roles.${role}` }] : [];
+    const entry = layer.roles?.[team + "/" + role];
+    return entry ? [{ entry, file: layer.file, key: `roles.${team}/${role}` }] : [];
   });
 }
 

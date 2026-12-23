@@ -10,7 +10,7 @@ import { initBot, setupHome } from "../dist/core/runner.js";
 function workspace(t) {
   const home = mkdtempSync(join(tmpdir(), "hb-adapter #"));
   t.after(() => rmSync(home, { recursive: true, force: true }));
-  const { metaDir, localConfigFile: routingFile } = setupHome({ homeDir: home });
+  const { metaDir, localConfigFile: sourceFile } = setupHome({ homeDir: home });
   initBot("helper", { homeOpts: home, callerCwd: home, mode: "ro" });
   const dir = join(metaDir, "adapters");
   mkdirSync(dir);
@@ -26,20 +26,20 @@ function workspace(t) {
     assert.equal(result.status, status, result.stderr || result.stdout);
     return result;
   }
-  return { home, dir, routingFile, run };
+  return { home, dir, sourceFile, run };
 }
 
 test("workspace adapter handles async build, probe, context, sessions and foreground execution", (t) => {
-  const { home, dir, routingFile, run } = workspace(t);
-  writeFileSync(routingFile, '{"routes":{"work":{"cli":"sample","model":"test-model"}}}');
+  const { home, dir, sourceFile, run } = workspace(t);
+  writeFileSync(sourceFile, '{"defaults":{"launch":{"cli":"sample","model":"test-model"}}}');
   writeFileSync(join(home, ".herdr-bots", "bots", "helper", "memory.local.md"), "test memory");
   writeFileSync(join(dir, "sample.mjs"), `export default {
     name: "sample", binary: process.execPath, capabilities: ["model", "sessions"],
     async probe(binary) { return "probed " + binary; },
-    async build({ mode, route, sessionsDir, context, planSinglePromptFile }) {
+    async build({ mode, launch, sessionsDir, context, planSinglePromptFile }) {
       const prompt = planSinglePromptFile();
       return {
-        args: ["-e", "console.log(process.env.BOTS_CURRENT_BOT, process.cwd())", mode, route.model, prompt.path],
+        args: ["-e", "console.log(process.env.BOTS_CURRENT_BOT, process.cwd())", mode, launch.model, prompt.path],
         sessionsDir, composedPrompt: prompt.composed, inlinePromptFiles: context.promptFiles
       };
     }
@@ -80,9 +80,9 @@ test("an adapter without a prompt channel needs an actual task envelope", t => {
 });
 
 test("selected adapters must declare project-trust before receiving a per-launch override", t => {
-  const { home, dir, routingFile, run } = workspace(t);
-  const config = trust => writeFileSync(routingFile, JSON.stringify({
-    defaults: { trust }, routes: { work: { cli: "pi" } },
+  const { home, dir, sourceFile, run } = workspace(t);
+  const config = trust => writeFileSync(sourceFile, JSON.stringify({
+    defaults: { trust, launch: { cli: "pi" } },
   }));
   const override = join(dir, "pi.local.mjs");
   const adapter = capabilities => writeFileSync(override, `export default {
@@ -119,13 +119,13 @@ test("workspace .js, .mjs and ignored .local.mjs override builtins deterministic
 });
 
 test("doctor reports invalid overrides and missing fallback adapters without breaking unrelated launches", (t) => {
-  const { dir, routingFile, run } = workspace(t);
+  const { dir, sourceFile, run } = workspace(t);
   writeFileSync(join(dir, "pi.mjs"), 'export default { name: "wrong" }');
   writeFileSync(join(dir, "offline.mjs"), `export default {
     name: "offline", binary: "missing", capabilities: [], probe: () => null, build: () => ({ args: [42] })
   }`);
-  writeFileSync(routingFile, JSON.stringify({
-    bots: { helper: { route: { cli: "pi", fallback: [{ cli: "offline", fallback: [{ cli: "absent" }] }] } } },
+  writeFileSync(sourceFile, JSON.stringify({
+    bots: { helper: { launch: { cli: "pi", fallback: [{ cli: "offline", fallback: [{ cli: "absent" }] }] } } },
   }));
   const report = JSON.parse(run(["doctor", "--json"], 1).stdout);
   for (const name of ["pi", "offline", "absent"]) {

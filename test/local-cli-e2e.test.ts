@@ -147,7 +147,7 @@ function smokeWorkspace(t: TestContext) {
     build: ({ bot, cwd, context }) => ({ args: [${JSON.stringify(fixture)}, bot.home, bot.name, cwd, "${version}", context.promptFiles[0].path] })
   }`);
   writeFileSync(join(meta, "config.local.jsonc"), JSON.stringify({
-    bots: { console: { route: { cli: "smoke" } }, coordinator: { route: { cli: "smoke" } }, helper: { route: { cli: "smoke" } } },
+    bots: { console: { launch: { cli: "smoke" } }, coordinator: { launch: { cli: "smoke" } }, helper: { launch: { cli: "smoke" } } },
   }));
   const target = join(root, "target");
   const git = (...args: string[]) => execFileSync("git", ["-C", target, ...args], options);
@@ -209,8 +209,8 @@ test("console setup is independent, preserves existing bots and isolates Pi sess
   assert.equal(both.createdConsole, false);
   assert.equal(both.createdCoordinator, true);
   const config = join(meta, "config.local.jsonc");
-  const route = { cli: "pi", model: "test-model", thinking: "high" };
-  const settings = JSON.stringify({ bots: { console: { route }, coordinator: { route } } });
+  const launch = { cli: "pi", model: "test-model", thinking: "high" };
+  const settings = JSON.stringify({ bots: { console: { launch }, coordinator: { launch } } });
   writeFileSync(config, settings);
   const history = join(meta, "runtime/sessions/coordinator");
   mkdirSync(history, { recursive: true });
@@ -222,9 +222,9 @@ test("console setup is independent, preserves existing bots and isolates Pi sess
     assert.equal(plan.cwd, home);
     assert.equal(plan.bot.name, name);
     assert.equal(plan.childEnvVars.BOTS_CURRENT_BOT, name);
-    assert.equal(plan.route.matchedBy, "bots." + name);
-    assert.equal(plan.route.model, route.model);
-    assert.equal(plan.route.thinking, route.thinking);
+    assert.equal(plan.launch.matchedBy, "bots." + name);
+    assert.equal(plan.launch.model, launch.model);
+    assert.equal(plan.launch.thinking, launch.thinking);
     assert.equal(plan.bot.spawn, "allowed");
     const dir = join(meta, "runtime/sessions", name);
     assert.equal(plan.cliCommand.sessionsDir, dir);
@@ -415,63 +415,64 @@ for (const scenario of ["handoff", "blocked", "early exit", "silent success", "d
       assert.deepEqual(preview.watcher.files, direct ? [] : [result, blocked]);
       assert.equal(preview.watcher.notifyOnFailure, direct ? options.env.HC_TERMINAL_ID : undefined);
       assert.equal(existsSync(join(meta, "runtime", "bin")), false);
-      const launch = JSON.parse(bots(...prefix, "run", ...args, ...(direct ? ["--json"] : [])));
-      ids.unshift(launch.watcher);
-      assert.equal(launch.delivery, "pending");
+      const receipt = JSON.parse(bots(...prefix, "run", ...args, ...(direct ? ["--json"] : [])));
+      ids.unshift(receipt.watcher);
+      assert.equal(receipt.delivery, "pending");
       assert.equal(existsSync(result), false);
       const get = id => JSON.parse(execFileSync("hc", ["get", id, "--json"], options));
       if (direct) {
-        const { labels } = get(launch.target);
-        assert.equal(launch.scope, "async-smoke");
-        assert.equal(launch.owner, options.env.HC_TERMINAL_ID);
-        assert.equal(launch.bot, "helper");
-        assert.equal(launch.role, labels.role);
-        assert.equal(launch.mode, labels.mode);
-        assert.equal(launch.team, labels.team ?? null);
-        assert.equal(launch.runId, labels.run ?? null);
+        const { labels } = get(receipt.target);
+        assert.equal(receipt.scope, "async-smoke");
+        assert.equal(receipt.owner, options.env.HC_TERMINAL_ID);
+        assert.equal(receipt.bot, "helper");
+        assert.equal(receipt.role, labels.role);
+        assert.equal(receipt.mode, labels.mode);
+        assert.equal(receipt.team, labels.team ?? null);
+        assert.equal(receipt.runId, labels.run ?? null);
         if (teamLaunch) {
-          assert.equal(launch.team, "delivery");
-          assert.notEqual(launch.runId, preview.team.runId);
-          assert.equal(launch.runId, get(launch.watcher).labels.run);
+          assert.equal(receipt.team, "delivery");
+          assert.notEqual(receipt.runId, preview.team.runId);
+          assert.equal(receipt.runId, get(receipt.watcher).labels.run);
         }
-        assert.equal(launch.route.cli, "smoke");
-        assert.equal(new Date(launch.queuedAt).toISOString(), launch.queuedAt);
-        assert.doesNotMatch(JSON.stringify(launch), /check delivery|childEnvVars|taskEnvelope|routingFile/);
+        assert.equal(receipt.launch.cli, "smoke");
+        assert.ok(!Object.hasOwn(receipt, "route"));
+        assert.equal(new Date(receipt.queuedAt).toISOString(), receipt.queuedAt);
+        assert.doesNotMatch(JSON.stringify(receipt), /check delivery|childEnvVars|taskEnvelope|sourceFile/);
       } else {
-        assert.deepEqual(Object.keys(launch).sort(), ["delivery", "files", "target", "watcher"]);
+        assert.deepEqual(Object.keys(receipt).sort(), ["delivery", "files", "target", "watcher"]);
       }
-      assert.equal(get(launch.watcher).labels.target, launch.target);
-      assert.equal(get(launch.watcher).labels.kind, "watcher");
-      assert.equal(get(launch.watcher).notify, !direct);
+      assert.equal(get(receipt.watcher).labels.target, receipt.target);
+      assert.equal(get(receipt.watcher).labels.kind, "watcher");
+      assert.equal(get(receipt.watcher).notify, !direct);
       assert.equal(preview.watcher.blockedTimeout, scenario === "startup timeout" ? 1 : 300);
       writeFileSync(ready, "go");
       if (["resume", "resume direct", "exit while blocked"].includes(scenario)) {
-        execFileSync("hc", ["wait", launch.watcher, "--output", "delivery=blocked", "--timeout", "3", "--json"], options);
-        assert.equal(get(launch.target).labels.delivery, "blocked");
+        execFileSync("hc", ["wait", receipt.watcher, "--output", "delivery=blocked", "--timeout", "3", "--json"], options);
+        assert.equal(get(receipt.target).labels.delivery, "blocked");
         assert.equal(existsSync(result), false);
         // 模拟操作者在测试程序中解除阻塞，产品 watcher 不回答确认框。
-        execFileSync("hc", ["send", launch.target, "continue-startup", "--force"], options);
+        execFileSync("hc", ["send", receipt.target, "continue-startup", "--force"], options);
       }
-      const completion = JSON.parse(execFileSync("hc", ["wait", launch.watcher, "--timeout", "15", "--json"], options));
+      const completion = JSON.parse(execFileSync("hc", ["wait", receipt.watcher, "--timeout", "15", "--json"], options));
       if (direct) {
         const failure = scenario === "dispatch failure";
         assert.equal(completion.exit_code, failure ? 1 : 0, JSON.stringify(completion));
         const screen = execFileSync("hc", ["read", ids.at(-1)!], options);
         assert.equal(screen.includes("[DISPATCH]"), failure, screen);
-        if (!failure) assert.equal(get(launch.target).labels.delivery, "sent");
+        if (!failure) assert.equal(get(receipt.target).labels.delivery, "sent");
         return;
       }
       if (scenario !== "handoff" && scenario !== "resume") {
         assert.equal(completion.exit_code, 1, JSON.stringify(completion));
         assert.equal(existsSync(result), false);
-        assert.equal(get(launch.target).labels.delivery, scenario === "blocked" ? "sent" : "failed");
+        assert.equal(get(receipt.target).labels.delivery, scenario === "blocked" ? "sent" : "failed");
         return;
       }
       assert.equal(completion.exit_code, 0, JSON.stringify(completion));
       assert.match(readFileSync(result, "utf8"), /check delivery/);
       assert.equal(readFileSync(result, "utf8").split("hc run --bg").length, 2);
       assert.equal(readFileSync(result, "utf8").split("[TASK]").length, 2);
-      assert.equal(get(launch.target).labels.delivery, "sent");
+      assert.equal(get(receipt.target).labels.delivery, "sent");
       assert.throws(() => bots("resolve", ...args), /already exists/);
     } catch (error) {
       for (const id of ids) t.diagnostic(spawnSync("hc", ["read", id], options).stdout || "No terminal output");

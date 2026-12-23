@@ -1,14 +1,14 @@
 import type { AdapterBuildInput, AdapterCommand, AgentAdapter } from "../types.js";
 
-function build({ bot, route, mode, planSinglePromptFile }: AdapterBuildInput): AdapterCommand {
+function build({ bot, launch, mode, planSinglePromptFile }: AdapterBuildInput): AdapterCommand {
   const args: string[] = ["--no-daemon"];
   const notes: string[] = [];
 
-  if (route.model) {
-    args.push("-m", route.model);
+  if (launch.model) {
+    args.push("-m", launch.model);
   }
-  if (route.thinking) {
-    args.push("-c", `model_reasoning_effort=${route.thinking}`);
+  if (launch.thinking) {
+    args.push("-c", `model_reasoning_effort=${launch.thinking}`);
   }
 
   const promptPlan = planSinglePromptFile();

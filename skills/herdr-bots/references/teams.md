@@ -42,7 +42,7 @@ bots team resolve delivery --cwd . --json
 
 | Preview | What to verify |
 | --- | --- |
-| `--all` | Check every role's bot, mode, spawn list, cwd, trust and route at one directory. An invalid role fails the whole preview. |
+| `--all` | Check every role's bot, mode, spawn list, cwd, trust and launch settings at one directory. An invalid role fails the whole preview. |
 | `--role auditor` | Check the full command, instructions and skills at the auditor's actual cwd. Expect `ro` and no child roles. |
 | No role flag | Check the leader and its allowed children. Expect only `auditor` in `spawn`. |
 
@@ -59,7 +59,7 @@ args=(--role auditor --cwd "$TARGET" --scope review-v1 --brief "$BRIEF" --bg --a
 bots resolve "${args[@]}"
 ```
 
-Check the team, role, cwd, mode, route, trust, run ID and `watcher.owner`. Use `bots run "${args[@]}"` in the same shell after verifying the preview. For a short task use `--task "$TASK"` in place of `--brief "$BRIEF"`. Keep preview and launch arguments identical.
+Check the team, role, cwd, mode, launch settings, trust, run ID and `watcher.owner`. Use `bots run "${args[@]}"` in the same shell after verifying the preview. For a short task use `--task "$TASK"` in place of `--brief "$BRIEF"`. Keep preview and launch arguments identical.
 
 The same flags work for standalone `bots resolve <bot>` and `bots run <bot>`, or `bots team resolve <team>` and `bots team run <team>` from outside a team. Plain `--bg` waits for initial task delivery.
 
@@ -72,7 +72,7 @@ Save the launch receipt separately from the work under review. Yield the caller'
 | `target`, `watcher` | hc IDs for the assignee and delivery process. The watcher sends the first task. Replies go to the owner. |
 | `delivery`, `files` | Initially `pending` and the list of optional watch paths. |
 | `scope`, `owner`, `team`, `runId`, `role`, `bot` | With `--json`, join each assignment to its direct owner and actual run. Absent scope, owner, team or run ID is `null`. |
-| `cwd`, `mode`, `trust`, `route`, `queuedAt` | With `--json`, the launch settings and UTC registration time. Verify actual model use in the agent session. |
+| `cwd`, `mode`, `trust`, `launch`, `queuedAt` | With `--json`, the launch settings and UTC registration time. Verify actual model use in the agent session. |
 
 ### Check delivery
 
@@ -109,20 +109,16 @@ Merge overrides into the caller's `.herdr-bots/config.local.jsonc`. This example
 
 ```jsonc
 {
-  "extends": "./config.example.jsonc",
-  "teams": {
-    "delivery": {
-      "roles": {
-        "auditor": {
-          "bot": "reviewer",
-          "route": { "cli": "pi" },
-          "context": { "repo": false },
-          "skills": { "cwd": false, "repo": false }
-        }
-      }
+  "defaults": { "launch": { "cli": "pi" } },
+  "roles": {
+    "delivery/auditor": {
+      "bot": "reviewer",
+      "launch": { "cli": "codex" },
+      "context": { "repo": false },
+      "skills": { "cwd": false, "repo": false }
     }
   }
 }
 ```
 
-The role can override the bot, route, [trust](install-and-setup.md#project-trust), context and skills. Settings apply from workspace defaults to exact bot reference to role. A role route wins over bot and task routes. Explicit launch flags apply last. Check `config.sources` and `route` with `bots team resolve delivery --role auditor --cwd . --json`.
+The role can override its bot, launch, [trust](install-and-setup.md#project-trust), context and skills. A role without a launch inherits the selected bot's launch or the workspace default. Setting a launch replaces it in full. Use `bots config --role delivery/auditor` to inspect it and `bots team resolve delivery --role auditor --json` to check the effective permissions and context.

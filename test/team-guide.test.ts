@@ -65,10 +65,10 @@ test("the copied review team stays in the nested project even with an inherited 
   for (const [, path] of guide.matchAll(/\]\((examples\/[^)]+)\)/g)) {
     assert.ok(existsSync(join(skill, "references", path)), path);
   }
-  assert.equal(JSON.parse(readFileSync(join(meta, "config.local.jsonc"), "utf8")).extends, "./config.example.jsonc");
+  assert.equal(JSON.parse(readFileSync(join(meta, "config.local.jsonc"), "utf8")).defaults.launch.cli, "pi");
   const preview = ["team", "resolve", "first-review", "--cwd", ".", "--json", "--home", cwd];
   const roster = JSON.parse(cli([...preview, "--all"]));
-  assert.deepEqual(roster.roles.map(r => [r.role, r.mode, r.spawn, r.route.cli]), [
+  assert.deepEqual(roster.roles.map(r => [r.role, r.mode, r.spawn, r.launch.cli]), [
     ["leader", "rw", ["reader"], "pi"], ["reader", "ro", [], "pi"],
   ]);
   const parentScope = "steps-v1";

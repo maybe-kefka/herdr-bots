@@ -1,17 +1,17 @@
 // src/adapters/pi.ts
-function build({ bot, route, context, mode, sessionsDir, ephemeral, trust }) {
+function build({ bot, launch, context, mode, sessionsDir, ephemeral, trust }) {
   const args = [];
   const notes = context.missingSkillPaths.map((p) => `Skipped missing skill path: ${p}`);
   if (trust === "always") args.push("--approve");
   if (trust === "never") args.push("--no-approve");
-  if (route.provider) {
-    args.push("--provider", route.provider);
+  if (launch.provider) {
+    args.push("--provider", launch.provider);
   }
-  if (route.model) {
-    args.push("--model", route.model);
+  if (launch.model) {
+    args.push("--model", launch.model);
   }
-  if (route.thinking) {
-    args.push("--thinking", route.thinking);
+  if (launch.thinking) {
+    args.push("--thinking", launch.thinking);
   }
   for (const pf of context.promptFiles) {
     args.push("--append-system-prompt", pf.path);

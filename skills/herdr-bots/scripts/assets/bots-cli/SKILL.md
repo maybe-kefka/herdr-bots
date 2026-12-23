@@ -7,11 +7,13 @@ description: Use bots to inspect or launch agents, dispatch allowed team roles, 
 
 Run `bots --skill` for the manual or `bots <command> --help` for flags. `bots console`, `bots coord` and `bots run` supply `bots` through the runtime shim and select the caller's workspace through `HERDR_BOTS_HOME`, even in another repository or worktree. Set `--cwd` to the target directory.
 
+Inspect `bots config`, `bots config <bot> --json` or `bots config --role <team/role>` for the effective launch. Use `bots config --edit` only in an interactive terminal. Keep environment values and credentials out of task arguments.
+
 ## Delegate within your authority
 
 - **In a team**, check `bots team show "$BOTS_CURRENT_TEAM"`, `BOTS_CURRENT_ROLE` and `BOTS_TEAM_SPAWN`. Read contracts in `BOTS_TEAM_DIR`. Use `bots resolve --role <role>` and `bots run --role <role>` only for allowed children. See **First assignment** in `references/choosing-a-team.md` via `bots --skill`.
 - **Outside a team**, check spawn permission. Preview `bots resolve <bot>` or `bots resolve <peer>:<bot>`, then use `bots run`. For a team, inspect `bots team resolve <team> --all --json` and preview the leader separately.
-- On preview and launch, match `--cwd`, `--scope`, `--bg --async --json` and `--task` or `--brief`. Verify mode, route, `cliCommand.trust` and reply address. Record the actual launch IDs, including the team's `runId`. For `delivery=blocked`, let the operator handle the original prompt. The watcher resumes on idle within `--blocked-timeout` (default 300 seconds).
+- On preview and launch, match `--cwd`, `--scope`, `--bg --async --json` and `--task` or `--brief`. Verify `home`, `cwd`, `mode`, launch settings, `cliCommand.trust` and `watcher.owner`. Record `scope`, `owner`, `target`, `watcher` and the actual team `runId`. For `delivery=blocked`, let the operator handle the original prompt. The watcher resumes on idle within `--blocked-timeout` (default 300 seconds).
 - Keep one direct owner and send corrections to the active assignee. Verify the output before accepting it. Use `--watch` only for a new file addressed to you when the assignee cannot reply.
 
 ## Choose where to write

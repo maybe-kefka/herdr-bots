@@ -23,12 +23,11 @@ function addCommonLaunchOptions(cmd: Command, defaultCwdDesc: string): Command {
     .option("--brief <file>", "Brief file path; waits until idle and sends [TASK] (with --bg)")
     .option("--task <text>", "Task summary text for [TASK] envelope (with --bg)")
     .option("--mode <mode>", "Override bot mode (ro|rw)")
-    .option("--task-type <type>", "Override taskType for route lookup")
     .option("--cli <name>", "Explicit adapter name (see bots adapters)")
     .option("--provider <name>", "Explicit provider override")
     .option("--model <id>", "Explicit model override")
     .option("--thinking <level>", "Explicit thinking / effort override")
-    .option("--fallback [index]", "Use fallback route entry (default index: 0)")
+    .option("--fallback [index]", "Use fallback launch entry (default index: 0)")
     .option("--ephemeral", "Request a temporary session where supported", false);
 }
 
@@ -53,7 +52,6 @@ function buildPlanFromOpts(botRef: string | undefined, opts: Record<string, unkn
     brief: opts.brief as string | undefined,
     task: opts.task as string | undefined,
     mode: opts.mode as BotMode | undefined,
-    taskType: opts.taskType as string | undefined,
     cli: opts.cli as string | undefined,
     provider: opts.provider as string | undefined,
     model: opts.model as string | undefined,
@@ -79,9 +77,10 @@ function printLaunchPlan(plan: LaunchPlan, asJson: boolean): void {
   }
   console.log(`${pc.dim("bot:")}      ${plan.bot.name} (${plan.bot.source}) -> ${plan.bot.dir}`);
   console.log(
-    `${pc.dim("route:")}    ${plan.route.matchedBy} -> ${plan.route.cli} / ${plan.route.provider ?? "default"} / ${plan.route.model ?? "(default)"} (${plan.route.thinking ?? "-"})`
+    `${pc.dim("launch:")}    ${plan.launch.matchedBy} -> ${plan.launch.cli} / ${plan.launch.provider ?? "default"} / ${plan.launch.model ?? "(default)"} (${plan.launch.thinking ?? "-"})`
   );
-  if (plan.route.routingFile) console.log(`${pc.dim("source:")}   ${plan.route.routingFile}`);
+  if (plan.launch.envKeys?.length) console.log(`${pc.dim("env keys:")}  ${plan.launch.envKeys.join(", ")}`);
+  if (plan.launch.sourceFile) console.log(`${pc.dim("source:")}   ${plan.launch.sourceFile}`);
   console.log(`${pc.dim("mode:")}     ${plan.mode} | spawn=${plan.bot.spawn}`);
   console.log(`${pc.dim("cwd:")}      ${plan.cwd}`);
   const { requested, effective, matchedRoot, supported } = plan.cliCommand.trust;
@@ -165,8 +164,8 @@ function registerTeamCommands(program: Command) {
         }
         if (opts.json) return console.log(JSON.stringify({ team: name, leader: t.leader, roles }, null, 2));
         console.log(`${name} leader=${t.leader} cwd=${roles[0].cwd}`);
-        for (const { role, bot, mode, spawn, route, trust } of roles) {
-          console.log(`${role} -> ${bot} (${mode}) spawn=[${spawn.join(", ")}] ${route.cli}/${route.provider ?? "default"}/${route.model ?? "default"} (${route.thinking ?? "-"}) trust=${trust}`);
+        for (const { role, bot, mode, spawn, launch, trust } of roles) {
+          console.log(`${role} -> ${bot} (${mode}) spawn=[${spawn.join(", ")}] ${launch.cli}/${launch.provider ?? "default"}/${launch.model ?? "default"} (${launch.thinking ?? "-"}) trust=${trust}`);
         }
         return;
       }
@@ -186,7 +185,7 @@ export function registerRunCommands(program: Command): void {
     program
       .command("resolve [bot-ref]")
       .option("--role <role>", "Preview an allowed child role in the current team")
-      .description("Dry-run: show composed cwd+bot+repo context, route, and exact command")
+      .description("Dry-run: show composed cwd+bot+repo context, launch, and exact command")
       .option("--json", "Output JSON", false),
     "Working directory for the launched agent (defaults to bot dir)"
   ).action(async (botRef: string, opts: Record<string, unknown>) => {

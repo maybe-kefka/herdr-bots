@@ -1,6 +1,6 @@
 # Create a bot and call it across repositories
 
-Use a bot for work that needs its own instructions, skills, permissions or task route. Keep the bot useful on its own. Put collaboration rules in a [team](teams.md) and machine preferences in [local configuration](install-and-setup.md#4-configure-configlocaljsonc).
+Use a bot for work that needs its own instructions, skills or permissions. Keep the bot useful on its own. Put collaboration rules in a [team](teams.md) and machine preferences in [local configuration](install-and-setup.md#4-configure-configlocaljsonc).
 
 The commands below use `bots` as shorthand for `node .agents/skills/herdr-bots/scripts/bots.mjs` in a [configured workspace](install-and-setup.md).
 
@@ -14,7 +14,7 @@ bots doc read reviewer
 bots resolve reviewer --cwd . --json
 ```
 
-Expect `mode` to be `ro`, `bot.spawn` to be `forbidden` and `cwd` to be the project root. On a fresh workspace the route is `routes.work`. After checking the plan, use `bots run reviewer --cwd .`. Without `--cwd .` an ordinary bot starts in its own directory.
+Expect `mode` to be `ro`, `bot.spawn` to be `forbidden` and `cwd` to be the project root. On a fresh workspace the launch comes from `defaults`. After checking the plan, use `bots run reviewer --cwd .`. Without `--cwd .` an ordinary bot starts in its own directory.
 
 Edit `.herdr-bots/bots/reviewer/AGENTS.md` to define review behavior. A useful instruction names the inputs, check, evidence and stopping point.
 
@@ -57,7 +57,6 @@ A reviewer needs only two overrides in `bot.jsonc`. All fields are optional.
 | Field | Default and use |
 | --- | --- |
 | `description`, `role` | Description for `bots ls` and hc label. The label defaults to the directory name. A team supplies its own role. |
-| `taskType` | `work`. Define a matching route before using a custom task type. |
 | `mode`, `spawn` | `rw` and `forbidden`. Use `ro` for review. Enable `allowed` only for bots that need to delegate. |
 | `inheritCwdContext` | `true`. Controls native project instructions and default discovery of external project skills. |
 | `includeBotsSkill` | `true`. Loads the bundled `bots-cli` pointer independently of `skills.bot`. |
@@ -72,8 +71,8 @@ In the **caller** workspace, merge filters into `.herdr-bots/config.local.jsonc`
 
 ```jsonc
 {
-  "extends": "./config.example.jsonc",
   "defaults": {
+    "launch": { "cli": "pi" },
     "context": { "repo": false },
     "skills": { "cwd": false }
   },
@@ -109,7 +108,7 @@ Suppose the neighboring project `../tools` owns the reviewer. From the caller pr
 Alias paths start at the workspace root. `peers.local.jsonc` overrides individual aliases. Confirm the target with `bots peers` and `bots resolve tools:reviewer --cwd . --json`. Launch with `bots run tools:reviewer --cwd .`.
 
 - The peer supplies the bot manifest, instructions, memory and skills. Inspect `bot.dir`.
-- The caller supplies filters, trust and adapters. Routing uses the caller's matching role, bot or task route. The peer supplies routing only when the caller has no task or bot routes and no matching role route.
+- The caller supplies filters, trust, launch settings and adapters. Use the exact reference `tools:reviewer` for a peer override. Check it with `bots config tools:reviewer`.
 - The target cwd supplies project rules. The caller holds managed sessions under `.herdr-bots/runtime/sessions/`.
 
 ## Save memory
@@ -130,7 +129,7 @@ If only `memory.local.md` exists, it remains active. `bots setup --migrate` back
 
 ### What to commit
 
-Share portable bot and team definitions, `config.example.jsonc`, `.herdr-bots/.gitignore` and optional portable aliases or adapters. The workspace ignores `runtime/`, `bots.local/`, `teams.local/` and `*.local.*`. Check `repos/` before committing. Use `bots setup --ignore-repos` for private notes and verify any previously tracked files separately.
+Share portable bot and team definitions, `.herdr-bots/.gitignore` and optional portable aliases or adapters. The workspace ignores `runtime/`, `bots.local/`, `teams.local/` and `*.local.*`. Check `repos/` before committing. Use `bots setup --ignore-repos` for private notes and verify any previously tracked files separately.
 
 ## IDE completion
 
@@ -138,7 +137,7 @@ Rerun `bots setup` after updating the Skill to refresh offline schemas. Paths ar
 
 | File under `.herdr-bots/` | `$schema` |
 | --- | --- |
-| `config.local.jsonc`, `config.example.jsonc` | `./runtime/schemas/config.schema.json` |
+| `config.local.jsonc` | `./runtime/schemas/config.schema.json` |
 | `bots/<name>/bot.jsonc` and private equivalents | `../../runtime/schemas/bot.schema.json` |
 | `teams/<name>/team.jsonc` and private equivalents | `../../runtime/schemas/team.schema.json` |
 | `peers.jsonc`, `peers.local.jsonc` | `./runtime/schemas/peers.schema.json` |

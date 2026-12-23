@@ -1,6 +1,5 @@
 {
   "description": "Use ask-matt to choose a workflow and apply Matt Pocock's engineering skills.",
-  "taskType": "work",
   "mode": "rw",
   "spawn": "forbidden",
   "inheritCwdContext": true,

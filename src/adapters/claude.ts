@@ -1,11 +1,11 @@
 import type { AdapterBuildInput, AdapterCommand, AgentAdapter } from "../types.js";
 
-function build({ route, context, mode, planSinglePromptFile }: AdapterBuildInput): AdapterCommand {
+function build({ launch, context, mode, planSinglePromptFile }: AdapterBuildInput): AdapterCommand {
   const args: string[] = [];
   const notes: string[] = [];
 
-  if (route.model) {
-    args.push("--model", route.model);
+  if (launch.model) {
+    args.push("--model", launch.model);
   }
 
   const promptPlan = planSinglePromptFile();

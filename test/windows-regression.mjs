@@ -539,7 +539,7 @@ function run() {
 };
 `, "utf8");
     writeFileSync(join(meta, "config.local.jsonc"),
-      JSON.stringify({ bots: { helper: { route: { cli: "smoke" } } } }), "utf8");
+      JSON.stringify({ bots: { helper: { launch: { cli: "smoke" } } } }), "utf8");
     const runtimeBin = join(meta, "runtime", "bin");
 
     // Dry-run resolve stays strictly read-only.

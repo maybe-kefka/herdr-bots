@@ -2,7 +2,6 @@
   "$schema": "../../runtime/schemas/bot.schema.json",
   "description": "Clarify user requests, dispatch authorized work and verify direct reports",
   "role": "console",
-  "taskType": "architecture",
   "mode": "rw",
   "spawn": "allowed",
   "inheritCwdContext": true,

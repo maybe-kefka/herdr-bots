@@ -12,7 +12,6 @@ export function registerInitCommand(program: Command): void {
     .option("-g, --global", "Use the personal workspace ~/.herdr-bots/")
     .option("--local", "Create in ignored bots.local/ instead of tracked bots/", false)
     .option("--template <name>", "Initialize from a built-in template (console or coordinator)")
-    .option("--task-type <type>", "Default taskType route key", "work")
     .option("--mode <mode>", "Default permission mode (ro|rw)", "rw")
     .option("--spawn <policy>", "Subagent spawn policy (allowed|forbidden)", "forbidden")
     .option("--description <text>", "Short bot description")
@@ -21,7 +20,6 @@ export function registerInitCommand(program: Command): void {
         homeOpts: workspaceHomeOpts(opts),
         local: Boolean(opts.local),
         template: opts.template,
-        taskType: opts.taskType,
         mode: opts.mode as BotMode,
         spawn: opts.spawn as SpawnPolicy,
         description: opts.description,

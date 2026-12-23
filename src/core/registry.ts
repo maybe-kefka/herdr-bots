@@ -122,7 +122,6 @@ export function loadBotFromDir(
     sessionsDir: join(paths.sessionsDir, name),
     description: typeof raw.description === "string" ? raw.description : "",
     role: typeof raw.role === "string" && raw.role.trim() ? raw.role.trim() : name,
-    taskType: typeof raw.taskType === "string" && raw.taskType.trim() ? raw.taskType.trim() : "work",
     mode: modeRaw as BotMode,
     spawn: spawnRaw as SpawnPolicy,
     inheritCwdContext: raw.inheritCwdContext !== false,

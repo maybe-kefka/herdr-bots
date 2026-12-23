@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseJsonc } from "../dist/core/jsonc.js";
 import { resolveHomeDir } from "../dist/core/paths.js";
-import { loadModelRouting, resolveRoute } from "../dist/core/routing.js";
+import { loadConfig } from "../dist/core/local-config.js";
+import { resolveLaunch } from "../dist/core/launch.js";
 import { setupHome } from "../dist/core/runner.js";
 
 function makeTempRoot(prefix = "hb-test-") {
@@ -35,12 +36,11 @@ test("setupHome creates self-contained .herdr-bots/, supports trailing .herdr-bo
   try {
     const resA = setupHome({ homeDir: homeA, ignoreRepos: true });
     assert.equal(resA.createdLocalConfig, true);
-    assert.ok(existsSync(resA.configExampleFile));
+    assert.ok(!existsSync(join(resA.metaDir, "config.example.jsonc")));
     assert.equal(resA.updatedGitignore, true);
     assert.ok(!existsSync(join(homeA, ".gitignore")), "root .gitignore should stay untouched");
 
     const igA = readFileSync(join(homeA, ".herdr-bots", ".gitignore"), "utf8");
-    assert.ok(!igA.includes("routing.jsonc"));
     assert.ok(igA.includes("bin/"));
     assert.ok(igA.includes("runtime/"));
     assert.ok(igA.includes("bots.local/"));
@@ -64,7 +64,7 @@ test("setupHome creates self-contained .herdr-bots/, supports trailing .herdr-bo
     assert.equal(resolveHomeDir({ callerCwd: nestedA }).home, homeA);
     assert.equal(resolveHomeDir({ callerCwd: homeB }).home, homeB);
 
-    const custom = '{ "routes": { "custom": { "cli": "pi" } } }\n';
+    const custom = '{ "profiles": { "custom": { "cli": "pi" } } }\n';
     writeFileSync(resA.localConfigFile, custom);
     const second = setupHome({ homeDir: homeA, ignoreRepos: true });
     assert.equal(readFileSync(resA.localConfigFile, "utf8"), custom);
@@ -80,15 +80,15 @@ test("setupHome creates self-contained .herdr-bots/, supports trailing .herdr-bo
 });
 
 test("config.local.jsonc supports extends inheritance, overrides, fallback, and cycle detection", () => {
-  const baseHome = makeTempRoot("hb-route-base-");
-  const childHome = makeTempRoot("hb-route-child-");
+  const baseHome = makeTempRoot("hb-launch-base-");
+  const childHome = makeTempRoot("hb-launch-child-");
   try {
     setupHome({ homeDir: baseHome });
     writeFileSync(
       join(baseHome, ".herdr-bots", "config.local.jsonc"),
       `{
-        "routes": {
-          "work": {
+        "defaults": {
+          "launch": {
             "cli": "pi",
             "provider": "provider-a",
             "model": "coding-model",
@@ -96,11 +96,12 @@ test("config.local.jsonc supports extends inheritance, overrides, fallback, and 
             "fallback": [
               { "cli": "pi", "provider": "provider-b", "model": "coding-backup", "thinking": "high" }
             ]
-          },
-          "research": { "cli": "agy", "model": "research-model", "thinking": "high" }
+          }
         },
+        "profiles": { "research": { "cli": "agy", "model": "research-model", "thinking": "high" } },
         "bots": {
-          "reviewer": { "route": { "cli": "agy", "model": "review-model", "thinking": "high" } }
+          "scout": { "launch": "research" },
+          "reviewer": { "launch": { "cli": "agy", "model": "review-model", "thinking": "high" } }
         }
       }`
     );
@@ -110,26 +111,27 @@ test("config.local.jsonc supports extends inheritance, overrides, fallback, and 
       join(childHome, ".herdr-bots", "config.local.jsonc"),
       `{
         "extends": ${JSON.stringify(join(baseHome, ".herdr-bots", "config.local.jsonc"))},
-        "routes": {
+        "profiles": {
           "research": { "cli": "pi", "provider": "provider-c", "model": "child-research", "thinking": "medium" }
         }
       }`
     );
 
-    assert.equal(loadModelRouting(childHome).chain.length, 2);
-    assert.equal(resolveRoute({ botName: "implementer", taskType: "work", homeOpts: childHome }).provider, "provider-a");
+    const config = loadConfig(childHome);
+    assert.equal(config.layers.length, 2);
+    assert.equal(resolveLaunch(config, { botRef: "implementer" }).provider, "provider-a");
     assert.equal(
-      resolveRoute({ botName: "implementer", taskType: "work", fallbackIndex: 0, homeOpts: childHome }).provider,
+      resolveLaunch(config, { botRef: "implementer", fallbackIndex: 0 }).provider,
       "provider-b"
     );
-    assert.equal(resolveRoute({ botName: "scout", taskType: "research", homeOpts: childHome }).model, "child-research");
-    assert.equal(resolveRoute({ botName: "reviewer", taskType: "work", homeOpts: childHome }).matchedBy, "bots.reviewer");
+    assert.equal(resolveLaunch(config, { botRef: "scout" }).model, "child-research");
+    assert.equal(resolveLaunch(config, { botRef: "reviewer" }).matchedBy, "bots.reviewer");
 
     writeFileSync(
       join(baseHome, ".herdr-bots", "config.local.jsonc"),
       `{ "extends": ${JSON.stringify(join(childHome, ".herdr-bots", "config.local.jsonc"))} }`
     );
-    assert.throws(() => loadModelRouting(childHome), /Circular "extends"/);
+    assert.throws(() => loadConfig(childHome), /Circular "extends"/);
   } finally {
     rmSync(baseHome, { recursive: true, force: true });
     rmSync(childHome, { recursive: true, force: true });

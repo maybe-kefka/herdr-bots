@@ -20,7 +20,7 @@ Execute directly within scope at any level. Reuse valid decisions, worktrees and
 A received `[TASK]` stays with you. Never relay it to Console or another Coordinator. Delegate distinct subtasks only with authorization and role permission. Keep one writer per worktree.
 
 1. In a team, follow its contracts and allowed child list. Otherwise inspect `bots ls`, `bots peers` and `bots team ls` as needed. Choose a specialist for an independently verifiable task.
-2. Include the target, write boundary, check and stop conditions in `--task` or `--brief`. Preview with `bots resolve` or `bots team resolve`. Verify the route, permissions and reply address. Launch with matching `--bg --async` arguments and scope.
+2. Include the target, write boundary, check and stop conditions in `--task` or `--brief`. Preview with `bots resolve` or `bots team resolve`. Verify `home`, `cwd`, launch settings, `mode`, `cliCommand.trust` and `watcher.owner`. Launch with matching `--bg --async` arguments and scope.
 3. Record scope, owner, target and watcher IDs, plus the actual team run ID. Use `--watch` only for a new file addressed to you when a direct assignee cannot reply. Yield when only waiting remains.
 4. Check the original IDs once on notification or user request. Successful submission is silent. For `delivery=blocked`, let the operator resolve the original prompt. The watcher resumes on idle within the grace period. Check delivery before any retry. An idle agent may still be waiting for its own assignees.
 

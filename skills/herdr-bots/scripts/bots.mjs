@@ -10,8 +10,8 @@ var __hasOwnProp = Object.prototype.hasOwnProperty;
 var __commonJS = (cb, mod) => function __require() {
   try {
     return mod || (0, cb[__getOwnPropNames(cb)[0]])((mod = { exports: {} }).exports, mod), mod.exports;
-  } catch (e) {
-    throw mod = 0, e;
+  } catch (e2) {
+    throw mod = 0, e2;
   }
 };
 var __copyProps = (to, from, except, desc) => {
@@ -22,22 +22,22 @@ var __copyProps = (to, from, except, desc) => {
   }
   return to;
 };
-var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__getProtoOf(mod)) : {}, __copyProps(
+var __toESM = (mod, isNodeMode, target2) => (target2 = mod != null ? __create(__getProtoOf(mod)) : {}, __copyProps(
   // If the importer is in node compatibility mode or this is not an ESM
   // file that has been converted to a CommonJS file using a Babel-
   // compatible transform (i.e. "__esModule" has not been set), then set
   // "default" to the CommonJS "module.exports" for node compatibility.
-  isNodeMode || !mod || !mod.__esModule ? __defProp(target, "default", { value: mod, enumerable: true }) : target,
+  isNodeMode || !mod || !mod.__esModule ? __defProp(target2, "default", { value: mod, enumerable: true }) : target2,
   mod
 ));
 
 // node_modules/picocolors/picocolors.js
 var require_picocolors = __commonJS({
   "node_modules/picocolors/picocolors.js"(exports, module) {
-    var p = process || {};
-    var argv = p.argv || [];
-    var env = p.env || {};
-    var isColorSupported = !(!!env.NO_COLOR || argv.includes("--no-color")) && (!!env.FORCE_COLOR || argv.includes("--color") || p.platform === "win32" || (p.stdout || {}).isTTY && env.TERM !== "dumb" || !!env.CI);
+    var p2 = process || {};
+    var argv = p2.argv || [];
+    var env = p2.env || {};
+    var isColorSupported = !(!!env.NO_COLOR || argv.includes("--no-color")) && (!!env.FORCE_COLOR || argv.includes("--color") || p2.platform === "win32" || (p2.stdout || {}).isTTY && env.TERM !== "dumb" || !!env.CI);
     var formatter = (open, close, replace = open) => (input) => {
       let string = "" + input, index = string.indexOf(close, open.length);
       return ~index ? open + replaceClose(string, close, replace, index) + close : open + string + close;
@@ -103,8 +103,64 @@ var require_picocolors = __commonJS({
   }
 });
 
+// node_modules/sisteransi/src/index.js
+var require_src = __commonJS({
+  "node_modules/sisteransi/src/index.js"(exports, module) {
+    "use strict";
+    var ESC = "\x1B";
+    var CSI = `${ESC}[`;
+    var beep = "\x07";
+    var cursor = {
+      to(x2, y3) {
+        if (!y3) return `${CSI}${x2 + 1}G`;
+        return `${CSI}${y3 + 1};${x2 + 1}H`;
+      },
+      move(x2, y3) {
+        let ret = "";
+        if (x2 < 0) ret += `${CSI}${-x2}D`;
+        else if (x2 > 0) ret += `${CSI}${x2}C`;
+        if (y3 < 0) ret += `${CSI}${-y3}A`;
+        else if (y3 > 0) ret += `${CSI}${y3}B`;
+        return ret;
+      },
+      up: (count = 1) => `${CSI}${count}A`,
+      down: (count = 1) => `${CSI}${count}B`,
+      forward: (count = 1) => `${CSI}${count}C`,
+      backward: (count = 1) => `${CSI}${count}D`,
+      nextLine: (count = 1) => `${CSI}E`.repeat(count),
+      prevLine: (count = 1) => `${CSI}F`.repeat(count),
+      left: `${CSI}G`,
+      hide: `${CSI}?25l`,
+      show: `${CSI}?25h`,
+      save: `${ESC}7`,
+      restore: `${ESC}8`
+    };
+    var scroll = {
+      up: (count = 1) => `${CSI}S`.repeat(count),
+      down: (count = 1) => `${CSI}T`.repeat(count)
+    };
+    var erase = {
+      screen: `${CSI}2J`,
+      up: (count = 1) => `${CSI}1J`.repeat(count),
+      down: (count = 1) => `${CSI}J`.repeat(count),
+      line: `${CSI}2K`,
+      lineEnd: `${CSI}K`,
+      lineStart: `${CSI}1K`,
+      lines(count) {
+        let clear = "";
+        for (let i = 0; i < count; i++)
+          clear += this.line + (i < count - 1 ? cursor.up() : "");
+        if (count)
+          clear += cursor.left;
+        return clear;
+      }
+    };
+    module.exports = { cursor, scroll, erase, beep };
+  }
+});
+
 // src/cli.ts
-import { readFileSync as readFileSync7 } from "node:fs";
+import { readFileSync as readFileSync8 } from "node:fs";
 import { join as join9 } from "node:path";
 
 // node_modules/commander/lib/error.js
@@ -299,8 +355,8 @@ var Help = class {
       visibleCommands.push(helpCommand);
     }
     if (this.sortSubcommands) {
-      visibleCommands.sort((a, b) => {
-        return a.name().localeCompare(b.name());
+      visibleCommands.sort((a, b3) => {
+        return a.name().localeCompare(b3.name());
       });
     }
     return visibleCommands;
@@ -312,11 +368,11 @@ var Help = class {
    * @param {Option} b
    * @returns {number}
    */
-  compareOptions(a, b) {
+  compareOptions(a, b3) {
     const getSortKey = (option) => {
       return option.short ? option.short.replace(/^-/, "") : option.long.replace(/^--/, "");
     };
-    return getSortKey(a).localeCompare(getSortKey(b));
+    return getSortKey(a).localeCompare(getSortKey(b3));
   }
   /**
    * Get an array of the visible options. Includes a placeholder for the implicit help option, if there is one.
@@ -1165,38 +1221,38 @@ function splitOptionFlags(flags) {
 
 // node_modules/commander/lib/suggestSimilar.js
 var maxDistance = 3;
-function editDistance(a, b) {
-  if (Math.abs(a.length - b.length) > maxDistance)
-    return Math.max(a.length, b.length);
-  const d = [];
+function editDistance(a, b3) {
+  if (Math.abs(a.length - b3.length) > maxDistance)
+    return Math.max(a.length, b3.length);
+  const d3 = [];
   for (let i = 0; i <= a.length; i++) {
-    d[i] = [i];
+    d3[i] = [i];
   }
-  for (let j = 0; j <= b.length; j++) {
-    d[0][j] = j;
+  for (let j2 = 0; j2 <= b3.length; j2++) {
+    d3[0][j2] = j2;
   }
-  for (let j = 1; j <= b.length; j++) {
+  for (let j2 = 1; j2 <= b3.length; j2++) {
     for (let i = 1; i <= a.length; i++) {
       let cost;
-      if (a[i - 1] === b[j - 1]) {
+      if (a[i - 1] === b3[j2 - 1]) {
         cost = 0;
       } else {
         cost = 1;
       }
-      d[i][j] = Math.min(
-        d[i - 1][j] + 1,
+      d3[i][j2] = Math.min(
+        d3[i - 1][j2] + 1,
         // deletion
-        d[i][j - 1] + 1,
+        d3[i][j2 - 1] + 1,
         // insertion
-        d[i - 1][j - 1] + cost
+        d3[i - 1][j2 - 1] + cost
         // substitution
       );
-      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
-        d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
+      if (i > 1 && j2 > 1 && a[i - 1] === b3[j2 - 2] && a[i - 2] === b3[j2 - 1]) {
+        d3[i][j2] = Math.min(d3[i][j2], d3[i - 2][j2 - 2] + 1);
       }
     }
   }
-  return d[a.length][b.length];
+  return d3[a.length][b3.length];
 }
 function suggestSimilar(word, candidates) {
   if (!candidates || candidates.length === 0) return "";
@@ -1223,7 +1279,7 @@ function suggestSimilar(word, candidates) {
       }
     }
   });
-  similar.sort((a, b) => a.localeCompare(b));
+  similar.sort((a, b3) => a.localeCompare(b3));
   if (searchingOptions) {
     similar = similar.map((candidate) => `--${candidate}`);
   }
@@ -1733,9 +1789,9 @@ Expecting one of '${allowedValues.join("', '")}'`);
    * @param {string} invalidArgumentMessage
    * @private
    */
-  _callParseArg(target, value, previous, invalidArgumentMessage) {
+  _callParseArg(target2, value, previous, invalidArgumentMessage) {
     try {
-      return target.parseArg(value, previous);
+      return target2.parseArg(value, previous);
     } catch (err) {
       if (err.code === "commander.invalidArgument") {
         const message = `${invalidArgumentMessage} ${err.message}`;
@@ -1850,8 +1906,8 @@ Expecting one of '${allowedValues.join("', '")}'`);
     } else if (fn instanceof RegExp) {
       const regex = fn;
       fn = (val, def) => {
-        const m = regex.exec(val);
-        return m ? m[0] : def;
+        const m2 = regex.exec(val);
+        return m2 ? m2[0] : def;
       };
       option.default(defaultValue).argParser(fn);
     } else {
@@ -2443,8 +2499,8 @@ Expecting one of '${allowedValues.join("', '")}'`);
         if (index < this.args.length) {
           value = this.args.slice(index);
           if (declaredArg.parseArg) {
-            value = value.reduce((processed, v) => {
-              return myParseArg(declaredArg, v, processed);
+            value = value.reduce((processed, v2) => {
+              return myParseArg(declaredArg, v2, processed);
             }, declaredArg.defaultValue);
           }
         } else if (value === void 0) {
@@ -2924,10 +2980,10 @@ Expecting one of '${allowedValues.join("', '")}'`);
       const optionKey = option2.attributeName();
       const optionValue = this.getOptionValue(optionKey);
       const negativeOption = this.options.find(
-        (target) => target.negate && optionKey === target.attributeName()
+        (target2) => target2.negate && optionKey === target2.attributeName()
       );
       const positiveOption = this.options.find(
-        (target) => !target.negate && optionKey === target.attributeName()
+        (target2) => !target2.negate && optionKey === target2.attributeName()
       );
       if (negativeOption && (negativeOption.presetArg === void 0 && optionValue === false || negativeOption.presetArg !== void 0 && optionValue === negativeOption.presetArg)) {
         return negativeOption;
@@ -3480,7 +3536,7 @@ function useColor() {
 var program = new Command();
 
 // src/cli.ts
-var import_picocolors6 = __toESM(require_picocolors(), 1);
+var import_picocolors8 = __toESM(require_picocolors(), 1);
 
 // src/core/adapter-registry.ts
 import { existsSync, readdirSync } from "node:fs";
@@ -3541,8 +3597,8 @@ import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join as join2, relative, resolve } from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 var MODULE_DIR = dirname(fileURLToPath2(import.meta.url));
-function isDir(p) {
-  return existsSync2(p) && statSync(p).isDirectory();
+function isDir(p2) {
+  return existsSync2(p2) && statSync(p2).isDirectory();
 }
 function resolveAssetsRoot() {
   const siblingAssets = resolve(MODULE_DIR, "assets");
@@ -3581,8 +3637,8 @@ function canonicalOrResolve(targetPath) {
     return abs;
   }
 }
-function isSamePath(a, b) {
-  return canonicalOrResolve(a) === canonicalOrResolve(b);
+function isSamePath(a, b3) {
+  return canonicalOrResolve(a) === canonicalOrResolve(b3);
 }
 function isPersonalWorkspace(home) {
   return isSamePath(home, homedir());
@@ -3652,12 +3708,10 @@ function resolveBotsPaths(options) {
     peersFile: resolve(metaDir, "peers.jsonc"),
     localPeersFile: resolve(metaDir, "peers.local.jsonc"),
     localConfigFile: resolve(metaDir, "config.local.jsonc"),
-    configExampleFile: resolve(metaDir, "config.example.jsonc"),
     runtimeDir: resolve(metaDir, "runtime"),
     runtimeBinDir: resolve(metaDir, "runtime", "bin"),
     sessionsDir: resolve(metaDir, "runtime", "sessions"),
     composedDir: resolve(metaDir, "runtime", "composed"),
-    packageConfigExample: resolve(ASSETS_DIR, "config.example.jsonc"),
     botsCliSkillDir: resolve(ASSETS_DIR, "bots-cli"),
     templatesDir: resolve(ASSETS_DIR, "templates")
   };
@@ -3725,12 +3779,9 @@ function registerAdaptersCommand(program2) {
   });
 }
 
-// src/core/docs-store.ts
-import { existsSync as existsSync5, mkdirSync as mkdirSync2, readFileSync as readFileSync4, writeFileSync as writeFileSync2 } from "node:fs";
-import { basename as basename3, dirname as dirname3 } from "node:path";
-
-// src/core/jsonc.ts
-import { readFileSync as readFileSync2 } from "node:fs";
+// src/commands/config.ts
+import { randomUUID as randomUUID3 } from "node:crypto";
+import { lstatSync as lstatSync2, readFileSync as readFileSync5, renameSync, rmSync, writeFileSync as writeFileSync4 } from "node:fs";
 
 // node_modules/jsonc-parser/lib/esm/impl/scanner.js
 function createScanner(text, ignoreTrivia = false) {
@@ -4154,34 +4205,271 @@ var CharacterCodes;
 })(CharacterCodes || (CharacterCodes = {}));
 
 // node_modules/jsonc-parser/lib/esm/impl/string-intern.js
-var cachedSpaces = new Array(20).fill(0).map((_, index) => {
+var cachedSpaces = new Array(20).fill(0).map((_3, index) => {
   return " ".repeat(index);
 });
 var maxCachedValues = 200;
 var cachedBreakLinesWithSpaces = {
   " ": {
-    "\n": new Array(maxCachedValues).fill(0).map((_, index) => {
+    "\n": new Array(maxCachedValues).fill(0).map((_3, index) => {
       return "\n" + " ".repeat(index);
     }),
-    "\r": new Array(maxCachedValues).fill(0).map((_, index) => {
+    "\r": new Array(maxCachedValues).fill(0).map((_3, index) => {
       return "\r" + " ".repeat(index);
     }),
-    "\r\n": new Array(maxCachedValues).fill(0).map((_, index) => {
+    "\r\n": new Array(maxCachedValues).fill(0).map((_3, index) => {
       return "\r\n" + " ".repeat(index);
     })
   },
   "	": {
-    "\n": new Array(maxCachedValues).fill(0).map((_, index) => {
+    "\n": new Array(maxCachedValues).fill(0).map((_3, index) => {
       return "\n" + "	".repeat(index);
     }),
-    "\r": new Array(maxCachedValues).fill(0).map((_, index) => {
+    "\r": new Array(maxCachedValues).fill(0).map((_3, index) => {
       return "\r" + "	".repeat(index);
     }),
-    "\r\n": new Array(maxCachedValues).fill(0).map((_, index) => {
+    "\r\n": new Array(maxCachedValues).fill(0).map((_3, index) => {
       return "\r\n" + "	".repeat(index);
     })
   }
 };
+var supportedEols = ["\n", "\r", "\r\n"];
+
+// node_modules/jsonc-parser/lib/esm/impl/format.js
+function format(documentText, range, options) {
+  let initialIndentLevel;
+  let formatText;
+  let formatTextStart;
+  let rangeStart;
+  let rangeEnd;
+  if (range) {
+    rangeStart = range.offset;
+    rangeEnd = rangeStart + range.length;
+    formatTextStart = rangeStart;
+    while (formatTextStart > 0 && !isEOL(documentText, formatTextStart - 1)) {
+      formatTextStart--;
+    }
+    let endOffset = rangeEnd;
+    while (endOffset < documentText.length && !isEOL(documentText, endOffset)) {
+      endOffset++;
+    }
+    formatText = documentText.substring(formatTextStart, endOffset);
+    initialIndentLevel = computeIndentLevel(formatText, options);
+  } else {
+    formatText = documentText;
+    initialIndentLevel = 0;
+    formatTextStart = 0;
+    rangeStart = 0;
+    rangeEnd = documentText.length;
+  }
+  const eol = getEOL(options, documentText);
+  const eolFastPathSupported = supportedEols.includes(eol);
+  let numberLineBreaks = 0;
+  let indentLevel = 0;
+  let indentValue;
+  if (options.insertSpaces) {
+    indentValue = cachedSpaces[options.tabSize || 4] ?? repeat(cachedSpaces[1], options.tabSize || 4);
+  } else {
+    indentValue = "	";
+  }
+  const indentType = indentValue === "	" ? "	" : " ";
+  let scanner = createScanner(formatText, false);
+  let hasError = false;
+  function newLinesAndIndent() {
+    if (numberLineBreaks > 1) {
+      return repeat(eol, numberLineBreaks) + repeat(indentValue, initialIndentLevel + indentLevel);
+    }
+    const amountOfSpaces = indentValue.length * (initialIndentLevel + indentLevel);
+    if (!eolFastPathSupported || amountOfSpaces > cachedBreakLinesWithSpaces[indentType][eol].length) {
+      return eol + repeat(indentValue, initialIndentLevel + indentLevel);
+    }
+    if (amountOfSpaces <= 0) {
+      return eol;
+    }
+    return cachedBreakLinesWithSpaces[indentType][eol][amountOfSpaces];
+  }
+  function scanNext() {
+    let token = scanner.scan();
+    numberLineBreaks = 0;
+    while (token === 15 || token === 14) {
+      if (token === 14 && options.keepLines) {
+        numberLineBreaks += 1;
+      } else if (token === 14) {
+        numberLineBreaks = 1;
+      }
+      token = scanner.scan();
+    }
+    hasError = token === 16 || scanner.getTokenError() !== 0;
+    return token;
+  }
+  const editOperations = [];
+  function addEdit(text, startOffset, endOffset) {
+    if (!hasError && (!range || startOffset < rangeEnd && endOffset > rangeStart) && documentText.substring(startOffset, endOffset) !== text) {
+      editOperations.push({ offset: startOffset, length: endOffset - startOffset, content: text });
+    }
+  }
+  let firstToken = scanNext();
+  if (options.keepLines && numberLineBreaks > 0) {
+    addEdit(repeat(eol, numberLineBreaks), 0, 0);
+  }
+  if (firstToken !== 17) {
+    let firstTokenStart = scanner.getTokenOffset() + formatTextStart;
+    let initialIndent = indentValue.length * initialIndentLevel < 20 && options.insertSpaces ? cachedSpaces[indentValue.length * initialIndentLevel] : repeat(indentValue, initialIndentLevel);
+    addEdit(initialIndent, formatTextStart, firstTokenStart);
+  }
+  while (firstToken !== 17) {
+    let firstTokenEnd = scanner.getTokenOffset() + scanner.getTokenLength() + formatTextStart;
+    let secondToken = scanNext();
+    let replaceContent = "";
+    let needsLineBreak = false;
+    while (numberLineBreaks === 0 && (secondToken === 12 || secondToken === 13)) {
+      let commentTokenStart = scanner.getTokenOffset() + formatTextStart;
+      addEdit(cachedSpaces[1], firstTokenEnd, commentTokenStart);
+      firstTokenEnd = scanner.getTokenOffset() + scanner.getTokenLength() + formatTextStart;
+      needsLineBreak = secondToken === 12;
+      replaceContent = needsLineBreak ? newLinesAndIndent() : "";
+      secondToken = scanNext();
+    }
+    if (secondToken === 2) {
+      if (firstToken !== 1) {
+        indentLevel--;
+      }
+      ;
+      if (options.keepLines && numberLineBreaks > 0 || !options.keepLines && firstToken !== 1) {
+        replaceContent = newLinesAndIndent();
+      } else if (options.keepLines) {
+        replaceContent = cachedSpaces[1];
+      }
+    } else if (secondToken === 4) {
+      if (firstToken !== 3) {
+        indentLevel--;
+      }
+      ;
+      if (options.keepLines && numberLineBreaks > 0 || !options.keepLines && firstToken !== 3) {
+        replaceContent = newLinesAndIndent();
+      } else if (options.keepLines) {
+        replaceContent = cachedSpaces[1];
+      }
+    } else {
+      switch (firstToken) {
+        case 3:
+        case 1:
+          indentLevel++;
+          if (options.keepLines && numberLineBreaks > 0 || !options.keepLines) {
+            replaceContent = newLinesAndIndent();
+          } else {
+            replaceContent = cachedSpaces[1];
+          }
+          break;
+        case 5:
+          if (options.keepLines && numberLineBreaks > 0 || !options.keepLines) {
+            replaceContent = newLinesAndIndent();
+          } else {
+            replaceContent = cachedSpaces[1];
+          }
+          break;
+        case 12:
+          replaceContent = newLinesAndIndent();
+          break;
+        case 13:
+          if (numberLineBreaks > 0) {
+            replaceContent = newLinesAndIndent();
+          } else if (!needsLineBreak) {
+            replaceContent = cachedSpaces[1];
+          }
+          break;
+        case 6:
+          if (options.keepLines && numberLineBreaks > 0) {
+            replaceContent = newLinesAndIndent();
+          } else if (!needsLineBreak) {
+            replaceContent = cachedSpaces[1];
+          }
+          break;
+        case 10:
+          if (options.keepLines && numberLineBreaks > 0) {
+            replaceContent = newLinesAndIndent();
+          } else if (secondToken === 6 && !needsLineBreak) {
+            replaceContent = "";
+          }
+          break;
+        case 7:
+        case 8:
+        case 9:
+        case 11:
+        case 2:
+        case 4:
+          if (options.keepLines && numberLineBreaks > 0) {
+            replaceContent = newLinesAndIndent();
+          } else {
+            if ((secondToken === 12 || secondToken === 13) && !needsLineBreak) {
+              replaceContent = cachedSpaces[1];
+            } else if (secondToken !== 5 && secondToken !== 17) {
+              hasError = true;
+            }
+          }
+          break;
+        case 16:
+          hasError = true;
+          break;
+      }
+      if (numberLineBreaks > 0 && (secondToken === 12 || secondToken === 13)) {
+        replaceContent = newLinesAndIndent();
+      }
+    }
+    if (secondToken === 17) {
+      if (options.keepLines && numberLineBreaks > 0) {
+        replaceContent = newLinesAndIndent();
+      } else {
+        replaceContent = options.insertFinalNewline ? eol : "";
+      }
+    }
+    const secondTokenStart = scanner.getTokenOffset() + formatTextStart;
+    addEdit(replaceContent, firstTokenEnd, secondTokenStart);
+    firstToken = secondToken;
+  }
+  return editOperations;
+}
+function repeat(s, count) {
+  let result = "";
+  for (let i = 0; i < count; i++) {
+    result += s;
+  }
+  return result;
+}
+function computeIndentLevel(content, options) {
+  let i = 0;
+  let nChars = 0;
+  const tabSize = options.tabSize || 4;
+  while (i < content.length) {
+    let ch = content.charAt(i);
+    if (ch === cachedSpaces[1]) {
+      nChars++;
+    } else if (ch === "	") {
+      nChars += tabSize;
+    } else {
+      break;
+    }
+    i++;
+  }
+  return Math.floor(nChars / tabSize);
+}
+function getEOL(options, text) {
+  for (let i = 0; i < text.length; i++) {
+    const ch = text.charAt(i);
+    if (ch === "\r") {
+      if (i + 1 < text.length && text.charAt(i + 1) === "\n") {
+        return "\r\n";
+      }
+      return "\r";
+    } else if (ch === "\n") {
+      return "\n";
+    }
+  }
+  return options && options.eol || "\n";
+}
+function isEOL(text, offset) {
+  return "\r\n".indexOf(text.charAt(offset)) !== -1;
+}
 
 // node_modules/jsonc-parser/lib/esm/impl/parser.js
 var ParseOptions;
@@ -4232,6 +4520,95 @@ function parse(text, errors = [], options = ParseOptions.DEFAULT) {
   };
   visit(text, visitor, options);
   return currentParent[0];
+}
+function parseTree(text, errors = [], options = ParseOptions.DEFAULT) {
+  let currentParent = { type: "array", offset: -1, length: -1, children: [], parent: void 0 };
+  function ensurePropertyComplete(endOffset) {
+    if (currentParent.type === "property") {
+      currentParent.length = endOffset - currentParent.offset;
+      currentParent = currentParent.parent;
+    }
+  }
+  function onValue(valueNode) {
+    currentParent.children.push(valueNode);
+    return valueNode;
+  }
+  const visitor = {
+    onObjectBegin: (offset) => {
+      currentParent = onValue({ type: "object", offset, length: -1, parent: currentParent, children: [] });
+    },
+    onObjectProperty: (name, offset, length) => {
+      currentParent = onValue({ type: "property", offset, length: -1, parent: currentParent, children: [] });
+      currentParent.children.push({ type: "string", value: name, offset, length, parent: currentParent });
+    },
+    onObjectEnd: (offset, length) => {
+      ensurePropertyComplete(offset + length);
+      currentParent.length = offset + length - currentParent.offset;
+      currentParent = currentParent.parent;
+      ensurePropertyComplete(offset + length);
+    },
+    onArrayBegin: (offset, length) => {
+      currentParent = onValue({ type: "array", offset, length: -1, parent: currentParent, children: [] });
+    },
+    onArrayEnd: (offset, length) => {
+      currentParent.length = offset + length - currentParent.offset;
+      currentParent = currentParent.parent;
+      ensurePropertyComplete(offset + length);
+    },
+    onLiteralValue: (value, offset, length) => {
+      onValue({ type: getNodeType(value), offset, length, parent: currentParent, value });
+      ensurePropertyComplete(offset + length);
+    },
+    onSeparator: (sep2, offset, length) => {
+      if (currentParent.type === "property") {
+        if (sep2 === ":") {
+          currentParent.colonOffset = offset;
+        } else if (sep2 === ",") {
+          ensurePropertyComplete(offset);
+        }
+      }
+    },
+    onError: (error, offset, length) => {
+      errors.push({ error, offset, length });
+    }
+  };
+  visit(text, visitor, options);
+  const result = currentParent.children[0];
+  if (result) {
+    delete result.parent;
+  }
+  return result;
+}
+function findNodeAtLocation(root2, path2) {
+  if (!root2) {
+    return void 0;
+  }
+  let node = root2;
+  for (let segment of path2) {
+    if (typeof segment === "string") {
+      if (node.type !== "object" || !Array.isArray(node.children)) {
+        return void 0;
+      }
+      let found = false;
+      for (const propertyNode of node.children) {
+        if (Array.isArray(propertyNode.children) && propertyNode.children[0].value === segment && propertyNode.children.length === 2) {
+          node = propertyNode.children[1];
+          found = true;
+          break;
+        }
+      }
+      if (!found) {
+        return void 0;
+      }
+    } else {
+      const index = segment;
+      if (node.type !== "array" || index < 0 || !Array.isArray(node.children) || index >= node.children.length) {
+        return void 0;
+      }
+      node = node.children[index];
+    }
+  }
+  return node;
 }
 function visit(text, visitor, options = ParseOptions.DEFAULT) {
   const _scanner = createScanner(text, false);
@@ -4538,6 +4915,170 @@ function visit(text, visitor, options = ParseOptions.DEFAULT) {
   }
   return true;
 }
+function getNodeType(value) {
+  switch (typeof value) {
+    case "boolean":
+      return "boolean";
+    case "number":
+      return "number";
+    case "string":
+      return "string";
+    case "object": {
+      if (!value) {
+        return "null";
+      } else if (Array.isArray(value)) {
+        return "array";
+      }
+      return "object";
+    }
+    default:
+      return "null";
+  }
+}
+
+// node_modules/jsonc-parser/lib/esm/impl/edit.js
+function setProperty(text, originalPath, value, options) {
+  const path2 = originalPath.slice();
+  const errors = [];
+  const root2 = parseTree(text, errors);
+  let parent = void 0;
+  let lastSegment = void 0;
+  while (path2.length > 0) {
+    lastSegment = path2.pop();
+    parent = findNodeAtLocation(root2, path2);
+    if (parent === void 0 && value !== void 0) {
+      if (typeof lastSegment === "string") {
+        value = { [lastSegment]: value };
+      } else {
+        value = [value];
+      }
+    } else {
+      break;
+    }
+  }
+  if (!parent) {
+    if (value === void 0) {
+      throw new Error("Can not delete in empty document");
+    }
+    return withFormatting(text, { offset: root2 ? root2.offset : 0, length: root2 ? root2.length : 0, content: JSON.stringify(value) }, options);
+  } else if (parent.type === "object" && typeof lastSegment === "string" && Array.isArray(parent.children)) {
+    const existing = findNodeAtLocation(parent, [lastSegment]);
+    if (existing !== void 0) {
+      if (value === void 0) {
+        if (!existing.parent) {
+          throw new Error("Malformed AST");
+        }
+        const propertyIndex = parent.children.indexOf(existing.parent);
+        let removeBegin;
+        let removeEnd = existing.parent.offset + existing.parent.length;
+        if (propertyIndex > 0) {
+          let previous = parent.children[propertyIndex - 1];
+          removeBegin = previous.offset + previous.length;
+        } else {
+          removeBegin = parent.offset + 1;
+          if (parent.children.length > 1) {
+            let next = parent.children[1];
+            removeEnd = next.offset;
+          }
+        }
+        return withFormatting(text, { offset: removeBegin, length: removeEnd - removeBegin, content: "" }, options);
+      } else {
+        return withFormatting(text, { offset: existing.offset, length: existing.length, content: JSON.stringify(value) }, options);
+      }
+    } else {
+      if (value === void 0) {
+        return [];
+      }
+      const newProperty = `${JSON.stringify(lastSegment)}: ${JSON.stringify(value)}`;
+      const index = options.getInsertionIndex ? options.getInsertionIndex(parent.children.map((p2) => p2.children[0].value)) : parent.children.length;
+      let edit2;
+      if (index > 0) {
+        let previous = parent.children[index - 1];
+        edit2 = { offset: previous.offset + previous.length, length: 0, content: "," + newProperty };
+      } else if (parent.children.length === 0) {
+        edit2 = { offset: parent.offset + 1, length: 0, content: newProperty };
+      } else {
+        edit2 = { offset: parent.offset + 1, length: 0, content: newProperty + "," };
+      }
+      return withFormatting(text, edit2, options);
+    }
+  } else if (parent.type === "array" && typeof lastSegment === "number" && Array.isArray(parent.children)) {
+    const insertIndex = lastSegment;
+    if (insertIndex === -1) {
+      const newProperty = `${JSON.stringify(value)}`;
+      let edit2;
+      if (parent.children.length === 0) {
+        edit2 = { offset: parent.offset + 1, length: 0, content: newProperty };
+      } else {
+        const previous = parent.children[parent.children.length - 1];
+        edit2 = { offset: previous.offset + previous.length, length: 0, content: "," + newProperty };
+      }
+      return withFormatting(text, edit2, options);
+    } else if (value === void 0 && parent.children.length >= 0) {
+      const removalIndex = lastSegment;
+      const toRemove = parent.children[removalIndex];
+      let edit2;
+      if (parent.children.length === 1) {
+        edit2 = { offset: parent.offset + 1, length: parent.length - 2, content: "" };
+      } else if (parent.children.length - 1 === removalIndex) {
+        let previous = parent.children[removalIndex - 1];
+        let offset = previous.offset + previous.length;
+        let parentEndOffset = parent.offset + parent.length;
+        edit2 = { offset, length: parentEndOffset - 2 - offset, content: "" };
+      } else {
+        edit2 = { offset: toRemove.offset, length: parent.children[removalIndex + 1].offset - toRemove.offset, content: "" };
+      }
+      return withFormatting(text, edit2, options);
+    } else if (value !== void 0) {
+      let edit2;
+      const newProperty = `${JSON.stringify(value)}`;
+      if (!options.isArrayInsertion && parent.children.length > lastSegment) {
+        const toModify = parent.children[lastSegment];
+        edit2 = { offset: toModify.offset, length: toModify.length, content: newProperty };
+      } else if (parent.children.length === 0 || lastSegment === 0) {
+        edit2 = { offset: parent.offset + 1, length: 0, content: parent.children.length === 0 ? newProperty : newProperty + "," };
+      } else {
+        const index = lastSegment > parent.children.length ? parent.children.length : lastSegment;
+        const previous = parent.children[index - 1];
+        edit2 = { offset: previous.offset + previous.length, length: 0, content: "," + newProperty };
+      }
+      return withFormatting(text, edit2, options);
+    } else {
+      throw new Error(`Can not ${value === void 0 ? "remove" : options.isArrayInsertion ? "insert" : "modify"} Array index ${insertIndex} as length is not sufficient`);
+    }
+  } else {
+    throw new Error(`Can not add ${typeof lastSegment !== "number" ? "index" : "property"} to parent of type ${parent.type}`);
+  }
+}
+function withFormatting(text, edit2, options) {
+  if (!options.formattingOptions) {
+    return [edit2];
+  }
+  let newText = applyEdit(text, edit2);
+  let begin = edit2.offset;
+  let end = edit2.offset + edit2.content.length;
+  if (edit2.length === 0 || edit2.content.length === 0) {
+    while (begin > 0 && !isEOL(newText, begin - 1)) {
+      begin--;
+    }
+    while (end < newText.length && !isEOL(newText, end)) {
+      end++;
+    }
+  }
+  const edits = format(newText, { offset: begin, length: end - begin }, { ...options.formattingOptions, keepLines: false });
+  for (let i = edits.length - 1; i >= 0; i--) {
+    const edit3 = edits[i];
+    newText = applyEdit(newText, edit3);
+    begin = Math.min(begin, edit3.offset);
+    end = Math.max(end, edit3.offset + edit3.length);
+    end += edit3.content.length - edit3.length;
+  }
+  const editLength = text.length - (newText.length - end) - begin;
+  return [{ offset: begin, length: editLength, content: newText.substring(begin, end) }];
+}
+function applyEdit(text, edit2) {
+  return text.substring(0, edit2.offset) + edit2.content + text.substring(edit2.offset + edit2.length);
+}
 
 // node_modules/jsonc-parser/lib/esm/main.js
 var ScanError;
@@ -4627,8 +5168,677 @@ function printParseErrorCode(code) {
   }
   return "<unknown ParseErrorCode>";
 }
+function modify(text, path2, value, options) {
+  return setProperty(text, path2, value, options);
+}
+function applyEdits(text, edits) {
+  let sortedEdits = edits.slice(0).sort((a, b3) => {
+    const diff = a.offset - b3.offset;
+    if (diff === 0) {
+      return a.length - b3.length;
+    }
+    return diff;
+  });
+  let lastModifiedOffset = text.length;
+  for (let i = sortedEdits.length - 1; i >= 0; i--) {
+    let e2 = sortedEdits[i];
+    if (e2.offset + e2.length <= lastModifiedOffset) {
+      text = applyEdit(text, e2);
+    } else {
+      throw new Error("Overlapping edit");
+    }
+    lastModifiedOffset = e2.offset;
+  }
+  return text;
+}
+
+// node_modules/@clack/core/dist/index.mjs
+var import_sisteransi = __toESM(require_src(), 1);
+import { stdin as j, stdout as M } from "node:process";
+var import_picocolors = __toESM(require_picocolors(), 1);
+import O from "node:readline";
+import { Writable as X } from "node:stream";
+function DD({ onlyFirst: e2 = false } = {}) {
+  const t = ["[\\u001B\\u009B][[\\]()#;?]*(?:(?:(?:(?:;[-a-zA-Z\\d\\/#&.:=?%@~_]+)*|[a-zA-Z\\d]+(?:;[-a-zA-Z\\d\\/#&.:=?%@~_]*)*)?(?:\\u0007|\\u001B\\u005C|\\u009C))", "(?:(?:\\d{1,4}(?:;\\d{0,4})*)?[\\dA-PR-TZcf-nq-uy=><~]))"].join("|");
+  return new RegExp(t, e2 ? void 0 : "g");
+}
+var uD = DD();
+function P(e2) {
+  if (typeof e2 != "string") throw new TypeError(`Expected a \`string\`, got \`${typeof e2}\``);
+  return e2.replace(uD, "");
+}
+function L(e2) {
+  return e2 && e2.__esModule && Object.prototype.hasOwnProperty.call(e2, "default") ? e2.default : e2;
+}
+var W = { exports: {} };
+(function(e2) {
+  var u2 = {};
+  e2.exports = u2, u2.eastAsianWidth = function(F2) {
+    var s = F2.charCodeAt(0), i = F2.length == 2 ? F2.charCodeAt(1) : 0, D2 = s;
+    return 55296 <= s && s <= 56319 && 56320 <= i && i <= 57343 && (s &= 1023, i &= 1023, D2 = s << 10 | i, D2 += 65536), D2 == 12288 || 65281 <= D2 && D2 <= 65376 || 65504 <= D2 && D2 <= 65510 ? "F" : D2 == 8361 || 65377 <= D2 && D2 <= 65470 || 65474 <= D2 && D2 <= 65479 || 65482 <= D2 && D2 <= 65487 || 65490 <= D2 && D2 <= 65495 || 65498 <= D2 && D2 <= 65500 || 65512 <= D2 && D2 <= 65518 ? "H" : 4352 <= D2 && D2 <= 4447 || 4515 <= D2 && D2 <= 4519 || 4602 <= D2 && D2 <= 4607 || 9001 <= D2 && D2 <= 9002 || 11904 <= D2 && D2 <= 11929 || 11931 <= D2 && D2 <= 12019 || 12032 <= D2 && D2 <= 12245 || 12272 <= D2 && D2 <= 12283 || 12289 <= D2 && D2 <= 12350 || 12353 <= D2 && D2 <= 12438 || 12441 <= D2 && D2 <= 12543 || 12549 <= D2 && D2 <= 12589 || 12593 <= D2 && D2 <= 12686 || 12688 <= D2 && D2 <= 12730 || 12736 <= D2 && D2 <= 12771 || 12784 <= D2 && D2 <= 12830 || 12832 <= D2 && D2 <= 12871 || 12880 <= D2 && D2 <= 13054 || 13056 <= D2 && D2 <= 19903 || 19968 <= D2 && D2 <= 42124 || 42128 <= D2 && D2 <= 42182 || 43360 <= D2 && D2 <= 43388 || 44032 <= D2 && D2 <= 55203 || 55216 <= D2 && D2 <= 55238 || 55243 <= D2 && D2 <= 55291 || 63744 <= D2 && D2 <= 64255 || 65040 <= D2 && D2 <= 65049 || 65072 <= D2 && D2 <= 65106 || 65108 <= D2 && D2 <= 65126 || 65128 <= D2 && D2 <= 65131 || 110592 <= D2 && D2 <= 110593 || 127488 <= D2 && D2 <= 127490 || 127504 <= D2 && D2 <= 127546 || 127552 <= D2 && D2 <= 127560 || 127568 <= D2 && D2 <= 127569 || 131072 <= D2 && D2 <= 194367 || 177984 <= D2 && D2 <= 196605 || 196608 <= D2 && D2 <= 262141 ? "W" : 32 <= D2 && D2 <= 126 || 162 <= D2 && D2 <= 163 || 165 <= D2 && D2 <= 166 || D2 == 172 || D2 == 175 || 10214 <= D2 && D2 <= 10221 || 10629 <= D2 && D2 <= 10630 ? "Na" : D2 == 161 || D2 == 164 || 167 <= D2 && D2 <= 168 || D2 == 170 || 173 <= D2 && D2 <= 174 || 176 <= D2 && D2 <= 180 || 182 <= D2 && D2 <= 186 || 188 <= D2 && D2 <= 191 || D2 == 198 || D2 == 208 || 215 <= D2 && D2 <= 216 || 222 <= D2 && D2 <= 225 || D2 == 230 || 232 <= D2 && D2 <= 234 || 236 <= D2 && D2 <= 237 || D2 == 240 || 242 <= D2 && D2 <= 243 || 247 <= D2 && D2 <= 250 || D2 == 252 || D2 == 254 || D2 == 257 || D2 == 273 || D2 == 275 || D2 == 283 || 294 <= D2 && D2 <= 295 || D2 == 299 || 305 <= D2 && D2 <= 307 || D2 == 312 || 319 <= D2 && D2 <= 322 || D2 == 324 || 328 <= D2 && D2 <= 331 || D2 == 333 || 338 <= D2 && D2 <= 339 || 358 <= D2 && D2 <= 359 || D2 == 363 || D2 == 462 || D2 == 464 || D2 == 466 || D2 == 468 || D2 == 470 || D2 == 472 || D2 == 474 || D2 == 476 || D2 == 593 || D2 == 609 || D2 == 708 || D2 == 711 || 713 <= D2 && D2 <= 715 || D2 == 717 || D2 == 720 || 728 <= D2 && D2 <= 731 || D2 == 733 || D2 == 735 || 768 <= D2 && D2 <= 879 || 913 <= D2 && D2 <= 929 || 931 <= D2 && D2 <= 937 || 945 <= D2 && D2 <= 961 || 963 <= D2 && D2 <= 969 || D2 == 1025 || 1040 <= D2 && D2 <= 1103 || D2 == 1105 || D2 == 8208 || 8211 <= D2 && D2 <= 8214 || 8216 <= D2 && D2 <= 8217 || 8220 <= D2 && D2 <= 8221 || 8224 <= D2 && D2 <= 8226 || 8228 <= D2 && D2 <= 8231 || D2 == 8240 || 8242 <= D2 && D2 <= 8243 || D2 == 8245 || D2 == 8251 || D2 == 8254 || D2 == 8308 || D2 == 8319 || 8321 <= D2 && D2 <= 8324 || D2 == 8364 || D2 == 8451 || D2 == 8453 || D2 == 8457 || D2 == 8467 || D2 == 8470 || 8481 <= D2 && D2 <= 8482 || D2 == 8486 || D2 == 8491 || 8531 <= D2 && D2 <= 8532 || 8539 <= D2 && D2 <= 8542 || 8544 <= D2 && D2 <= 8555 || 8560 <= D2 && D2 <= 8569 || D2 == 8585 || 8592 <= D2 && D2 <= 8601 || 8632 <= D2 && D2 <= 8633 || D2 == 8658 || D2 == 8660 || D2 == 8679 || D2 == 8704 || 8706 <= D2 && D2 <= 8707 || 8711 <= D2 && D2 <= 8712 || D2 == 8715 || D2 == 8719 || D2 == 8721 || D2 == 8725 || D2 == 8730 || 8733 <= D2 && D2 <= 8736 || D2 == 8739 || D2 == 8741 || 8743 <= D2 && D2 <= 8748 || D2 == 8750 || 8756 <= D2 && D2 <= 8759 || 8764 <= D2 && D2 <= 8765 || D2 == 8776 || D2 == 8780 || D2 == 8786 || 8800 <= D2 && D2 <= 8801 || 8804 <= D2 && D2 <= 8807 || 8810 <= D2 && D2 <= 8811 || 8814 <= D2 && D2 <= 8815 || 8834 <= D2 && D2 <= 8835 || 8838 <= D2 && D2 <= 8839 || D2 == 8853 || D2 == 8857 || D2 == 8869 || D2 == 8895 || D2 == 8978 || 9312 <= D2 && D2 <= 9449 || 9451 <= D2 && D2 <= 9547 || 9552 <= D2 && D2 <= 9587 || 9600 <= D2 && D2 <= 9615 || 9618 <= D2 && D2 <= 9621 || 9632 <= D2 && D2 <= 9633 || 9635 <= D2 && D2 <= 9641 || 9650 <= D2 && D2 <= 9651 || 9654 <= D2 && D2 <= 9655 || 9660 <= D2 && D2 <= 9661 || 9664 <= D2 && D2 <= 9665 || 9670 <= D2 && D2 <= 9672 || D2 == 9675 || 9678 <= D2 && D2 <= 9681 || 9698 <= D2 && D2 <= 9701 || D2 == 9711 || 9733 <= D2 && D2 <= 9734 || D2 == 9737 || 9742 <= D2 && D2 <= 9743 || 9748 <= D2 && D2 <= 9749 || D2 == 9756 || D2 == 9758 || D2 == 9792 || D2 == 9794 || 9824 <= D2 && D2 <= 9825 || 9827 <= D2 && D2 <= 9829 || 9831 <= D2 && D2 <= 9834 || 9836 <= D2 && D2 <= 9837 || D2 == 9839 || 9886 <= D2 && D2 <= 9887 || 9918 <= D2 && D2 <= 9919 || 9924 <= D2 && D2 <= 9933 || 9935 <= D2 && D2 <= 9953 || D2 == 9955 || 9960 <= D2 && D2 <= 9983 || D2 == 10045 || D2 == 10071 || 10102 <= D2 && D2 <= 10111 || 11093 <= D2 && D2 <= 11097 || 12872 <= D2 && D2 <= 12879 || 57344 <= D2 && D2 <= 63743 || 65024 <= D2 && D2 <= 65039 || D2 == 65533 || 127232 <= D2 && D2 <= 127242 || 127248 <= D2 && D2 <= 127277 || 127280 <= D2 && D2 <= 127337 || 127344 <= D2 && D2 <= 127386 || 917760 <= D2 && D2 <= 917999 || 983040 <= D2 && D2 <= 1048573 || 1048576 <= D2 && D2 <= 1114109 ? "A" : "N";
+  }, u2.characterLength = function(F2) {
+    var s = this.eastAsianWidth(F2);
+    return s == "F" || s == "W" || s == "A" ? 2 : 1;
+  };
+  function t(F2) {
+    return F2.match(/[\uD800-\uDBFF][\uDC00-\uDFFF]|[^\uD800-\uDFFF]/g) || [];
+  }
+  u2.length = function(F2) {
+    for (var s = t(F2), i = 0, D2 = 0; D2 < s.length; D2++) i = i + this.characterLength(s[D2]);
+    return i;
+  }, u2.slice = function(F2, s, i) {
+    textLen = u2.length(F2), s = s || 0, i = i || 1, s < 0 && (s = textLen + s), i < 0 && (i = textLen + i);
+    for (var D2 = "", C2 = 0, n = t(F2), E = 0; E < n.length; E++) {
+      var a = n[E], o2 = u2.length(a);
+      if (C2 >= s - (o2 == 2 ? 1 : 0)) if (C2 + o2 <= i) D2 += a;
+      else break;
+      C2 += o2;
+    }
+    return D2;
+  };
+})(W);
+var tD = W.exports;
+var eD = L(tD);
+var FD = function() {
+  return /\uD83C\uDFF4\uDB40\uDC67\uDB40\uDC62(?:\uDB40\uDC77\uDB40\uDC6C\uDB40\uDC73|\uDB40\uDC73\uDB40\uDC63\uDB40\uDC74|\uDB40\uDC65\uDB40\uDC6E\uDB40\uDC67)\uDB40\uDC7F|(?:\uD83E\uDDD1\uD83C\uDFFF\u200D\u2764\uFE0F\u200D(?:\uD83D\uDC8B\u200D)?\uD83E\uDDD1|\uD83D\uDC69\uD83C\uDFFF\u200D\uD83E\uDD1D\u200D(?:\uD83D[\uDC68\uDC69]))(?:\uD83C[\uDFFB-\uDFFE])|(?:\uD83E\uDDD1\uD83C\uDFFE\u200D\u2764\uFE0F\u200D(?:\uD83D\uDC8B\u200D)?\uD83E\uDDD1|\uD83D\uDC69\uD83C\uDFFE\u200D\uD83E\uDD1D\u200D(?:\uD83D[\uDC68\uDC69]))(?:\uD83C[\uDFFB-\uDFFD\uDFFF])|(?:\uD83E\uDDD1\uD83C\uDFFD\u200D\u2764\uFE0F\u200D(?:\uD83D\uDC8B\u200D)?\uD83E\uDDD1|\uD83D\uDC69\uD83C\uDFFD\u200D\uD83E\uDD1D\u200D(?:\uD83D[\uDC68\uDC69]))(?:\uD83C[\uDFFB\uDFFC\uDFFE\uDFFF])|(?:\uD83E\uDDD1\uD83C\uDFFC\u200D\u2764\uFE0F\u200D(?:\uD83D\uDC8B\u200D)?\uD83E\uDDD1|\uD83D\uDC69\uD83C\uDFFC\u200D\uD83E\uDD1D\u200D(?:\uD83D[\uDC68\uDC69]))(?:\uD83C[\uDFFB\uDFFD-\uDFFF])|(?:\uD83E\uDDD1\uD83C\uDFFB\u200D\u2764\uFE0F\u200D(?:\uD83D\uDC8B\u200D)?\uD83E\uDDD1|\uD83D\uDC69\uD83C\uDFFB\u200D\uD83E\uDD1D\u200D(?:\uD83D[\uDC68\uDC69]))(?:\uD83C[\uDFFC-\uDFFF])|\uD83D\uDC68(?:\uD83C\uDFFB(?:\u200D(?:\u2764\uFE0F\u200D(?:\uD83D\uDC8B\u200D\uD83D\uDC68(?:\uD83C[\uDFFB-\uDFFF])|\uD83D\uDC68(?:\uD83C[\uDFFB-\uDFFF]))|\uD83E\uDD1D\u200D\uD83D\uDC68(?:\uD83C[\uDFFC-\uDFFF])|[\u2695\u2696\u2708]\uFE0F|\uD83C[\uDF3E\uDF73\uDF7C\uDF93\uDFA4\uDFA8\uDFEB\uDFED]|\uD83D[\uDCBB\uDCBC\uDD27\uDD2C\uDE80\uDE92]|\uD83E[\uDDAF-\uDDB3\uDDBC\uDDBD]))?|(?:\uD83C[\uDFFC-\uDFFF])\u200D\u2764\uFE0F\u200D(?:\uD83D\uDC8B\u200D\uD83D\uDC68(?:\uD83C[\uDFFB-\uDFFF])|\uD83D\uDC68(?:\uD83C[\uDFFB-\uDFFF]))|\u200D(?:\u2764\uFE0F\u200D(?:\uD83D\uDC8B\u200D)?\uD83D\uDC68|(?:\uD83D[\uDC68\uDC69])\u200D(?:\uD83D\uDC66\u200D\uD83D\uDC66|\uD83D\uDC67\u200D(?:\uD83D[\uDC66\uDC67]))|\uD83D\uDC66\u200D\uD83D\uDC66|\uD83D\uDC67\u200D(?:\uD83D[\uDC66\uDC67])|\uD83C[\uDF3E\uDF73\uDF7C\uDF93\uDFA4\uDFA8\uDFEB\uDFED]|\uD83D[\uDCBB\uDCBC\uDD27\uDD2C\uDE80\uDE92]|\uD83E[\uDDAF-\uDDB3\uDDBC\uDDBD])|\uD83C\uDFFF\u200D(?:\uD83E\uDD1D\u200D\uD83D\uDC68(?:\uD83C[\uDFFB-\uDFFE])|\uD83C[\uDF3E\uDF73\uDF7C\uDF93\uDFA4\uDFA8\uDFEB\uDFED]|\uD83D[\uDCBB\uDCBC\uDD27\uDD2C\uDE80\uDE92]|\uD83E[\uDDAF-\uDDB3\uDDBC\uDDBD])|\uD83C\uDFFE\u200D(?:\uD83E\uDD1D\u200D\uD83D\uDC68(?:\uD83C[\uDFFB-\uDFFD\uDFFF])|\uD83C[\uDF3E\uDF73\uDF7C\uDF93\uDFA4\uDFA8\uDFEB\uDFED]|\uD83D[\uDCBB\uDCBC\uDD27\uDD2C\uDE80\uDE92]|\uD83E[\uDDAF-\uDDB3\uDDBC\uDDBD])|\uD83C\uDFFD\u200D(?:\uD83E\uDD1D\u200D\uD83D\uDC68(?:\uD83C[\uDFFB\uDFFC\uDFFE\uDFFF])|\uD83C[\uDF3E\uDF73\uDF7C\uDF93\uDFA4\uDFA8\uDFEB\uDFED]|\uD83D[\uDCBB\uDCBC\uDD27\uDD2C\uDE80\uDE92]|\uD83E[\uDDAF-\uDDB3\uDDBC\uDDBD])|\uD83C\uDFFC\u200D(?:\uD83E\uDD1D\u200D\uD83D\uDC68(?:\uD83C[\uDFFB\uDFFD-\uDFFF])|\uD83C[\uDF3E\uDF73\uDF7C\uDF93\uDFA4\uDFA8\uDFEB\uDFED]|\uD83D[\uDCBB\uDCBC\uDD27\uDD2C\uDE80\uDE92]|\uD83E[\uDDAF-\uDDB3\uDDBC\uDDBD])|(?:\uD83C\uDFFF\u200D[\u2695\u2696\u2708]|\uD83C\uDFFE\u200D[\u2695\u2696\u2708]|\uD83C\uDFFD\u200D[\u2695\u2696\u2708]|\uD83C\uDFFC\u200D[\u2695\u2696\u2708]|\u200D[\u2695\u2696\u2708])\uFE0F|\u200D(?:(?:\uD83D[\uDC68\uDC69])\u200D(?:\uD83D[\uDC66\uDC67])|\uD83D[\uDC66\uDC67])|\uD83C\uDFFF|\uD83C\uDFFE|\uD83C\uDFFD|\uD83C\uDFFC)?|(?:\uD83D\uDC69(?:\uD83C\uDFFB\u200D\u2764\uFE0F\u200D(?:\uD83D\uDC8B\u200D(?:\uD83D[\uDC68\uDC69])|\uD83D[\uDC68\uDC69])|(?:\uD83C[\uDFFC-\uDFFF])\u200D\u2764\uFE0F\u200D(?:\uD83D\uDC8B\u200D(?:\uD83D[\uDC68\uDC69])|\uD83D[\uDC68\uDC69]))|\uD83E\uDDD1(?:\uD83C[\uDFFB-\uDFFF])\u200D\uD83E\uDD1D\u200D\uD83E\uDDD1)(?:\uD83C[\uDFFB-\uDFFF])|\uD83D\uDC69\u200D\uD83D\uDC69\u200D(?:\uD83D\uDC66\u200D\uD83D\uDC66|\uD83D\uDC67\u200D(?:\uD83D[\uDC66\uDC67]))|\uD83D\uDC69(?:\u200D(?:\u2764\uFE0F\u200D(?:\uD83D\uDC8B\u200D(?:\uD83D[\uDC68\uDC69])|\uD83D[\uDC68\uDC69])|\uD83C[\uDF3E\uDF73\uDF7C\uDF93\uDFA4\uDFA8\uDFEB\uDFED]|\uD83D[\uDCBB\uDCBC\uDD27\uDD2C\uDE80\uDE92]|\uD83E[\uDDAF-\uDDB3\uDDBC\uDDBD])|\uD83C\uDFFF\u200D(?:\uD83C[\uDF3E\uDF73\uDF7C\uDF93\uDFA4\uDFA8\uDFEB\uDFED]|\uD83D[\uDCBB\uDCBC\uDD27\uDD2C\uDE80\uDE92]|\uD83E[\uDDAF-\uDDB3\uDDBC\uDDBD])|\uD83C\uDFFE\u200D(?:\uD83C[\uDF3E\uDF73\uDF7C\uDF93\uDFA4\uDFA8\uDFEB\uDFED]|\uD83D[\uDCBB\uDCBC\uDD27\uDD2C\uDE80\uDE92]|\uD83E[\uDDAF-\uDDB3\uDDBC\uDDBD])|\uD83C\uDFFD\u200D(?:\uD83C[\uDF3E\uDF73\uDF7C\uDF93\uDFA4\uDFA8\uDFEB\uDFED]|\uD83D[\uDCBB\uDCBC\uDD27\uDD2C\uDE80\uDE92]|\uD83E[\uDDAF-\uDDB3\uDDBC\uDDBD])|\uD83C\uDFFC\u200D(?:\uD83C[\uDF3E\uDF73\uDF7C\uDF93\uDFA4\uDFA8\uDFEB\uDFED]|\uD83D[\uDCBB\uDCBC\uDD27\uDD2C\uDE80\uDE92]|\uD83E[\uDDAF-\uDDB3\uDDBC\uDDBD])|\uD83C\uDFFB\u200D(?:\uD83C[\uDF3E\uDF73\uDF7C\uDF93\uDFA4\uDFA8\uDFEB\uDFED]|\uD83D[\uDCBB\uDCBC\uDD27\uDD2C\uDE80\uDE92]|\uD83E[\uDDAF-\uDDB3\uDDBC\uDDBD]))|\uD83E\uDDD1(?:\u200D(?:\uD83E\uDD1D\u200D\uD83E\uDDD1|\uD83C[\uDF3E\uDF73\uDF7C\uDF84\uDF93\uDFA4\uDFA8\uDFEB\uDFED]|\uD83D[\uDCBB\uDCBC\uDD27\uDD2C\uDE80\uDE92]|\uD83E[\uDDAF-\uDDB3\uDDBC\uDDBD])|\uD83C\uDFFF\u200D(?:\uD83C[\uDF3E\uDF73\uDF7C\uDF84\uDF93\uDFA4\uDFA8\uDFEB\uDFED]|\uD83D[\uDCBB\uDCBC\uDD27\uDD2C\uDE80\uDE92]|\uD83E[\uDDAF-\uDDB3\uDDBC\uDDBD])|\uD83C\uDFFE\u200D(?:\uD83C[\uDF3E\uDF73\uDF7C\uDF84\uDF93\uDFA4\uDFA8\uDFEB\uDFED]|\uD83D[\uDCBB\uDCBC\uDD27\uDD2C\uDE80\uDE92]|\uD83E[\uDDAF-\uDDB3\uDDBC\uDDBD])|\uD83C\uDFFD\u200D(?:\uD83C[\uDF3E\uDF73\uDF7C\uDF84\uDF93\uDFA4\uDFA8\uDFEB\uDFED]|\uD83D[\uDCBB\uDCBC\uDD27\uDD2C\uDE80\uDE92]|\uD83E[\uDDAF-\uDDB3\uDDBC\uDDBD])|\uD83C\uDFFC\u200D(?:\uD83C[\uDF3E\uDF73\uDF7C\uDF84\uDF93\uDFA4\uDFA8\uDFEB\uDFED]|\uD83D[\uDCBB\uDCBC\uDD27\uDD2C\uDE80\uDE92]|\uD83E[\uDDAF-\uDDB3\uDDBC\uDDBD])|\uD83C\uDFFB\u200D(?:\uD83C[\uDF3E\uDF73\uDF7C\uDF84\uDF93\uDFA4\uDFA8\uDFEB\uDFED]|\uD83D[\uDCBB\uDCBC\uDD27\uDD2C\uDE80\uDE92]|\uD83E[\uDDAF-\uDDB3\uDDBC\uDDBD]))|\uD83D\uDC69\u200D\uD83D\uDC66\u200D\uD83D\uDC66|\uD83D\uDC69\u200D\uD83D\uDC69\u200D(?:\uD83D[\uDC66\uDC67])|\uD83D\uDC69\u200D\uD83D\uDC67\u200D(?:\uD83D[\uDC66\uDC67])|(?:\uD83D\uDC41\uFE0F\u200D\uD83D\uDDE8|\uD83E\uDDD1(?:\uD83C\uDFFF\u200D[\u2695\u2696\u2708]|\uD83C\uDFFE\u200D[\u2695\u2696\u2708]|\uD83C\uDFFD\u200D[\u2695\u2696\u2708]|\uD83C\uDFFC\u200D[\u2695\u2696\u2708]|\uD83C\uDFFB\u200D[\u2695\u2696\u2708]|\u200D[\u2695\u2696\u2708])|\uD83D\uDC69(?:\uD83C\uDFFF\u200D[\u2695\u2696\u2708]|\uD83C\uDFFE\u200D[\u2695\u2696\u2708]|\uD83C\uDFFD\u200D[\u2695\u2696\u2708]|\uD83C\uDFFC\u200D[\u2695\u2696\u2708]|\uD83C\uDFFB\u200D[\u2695\u2696\u2708]|\u200D[\u2695\u2696\u2708])|\uD83D\uDE36\u200D\uD83C\uDF2B|\uD83C\uDFF3\uFE0F\u200D\u26A7|\uD83D\uDC3B\u200D\u2744|(?:(?:\uD83C[\uDFC3\uDFC4\uDFCA]|\uD83D[\uDC6E\uDC70\uDC71\uDC73\uDC77\uDC81\uDC82\uDC86\uDC87\uDE45-\uDE47\uDE4B\uDE4D\uDE4E\uDEA3\uDEB4-\uDEB6]|\uD83E[\uDD26\uDD35\uDD37-\uDD39\uDD3D\uDD3E\uDDB8\uDDB9\uDDCD-\uDDCF\uDDD4\uDDD6-\uDDDD])(?:\uD83C[\uDFFB-\uDFFF])|\uD83D\uDC6F|\uD83E[\uDD3C\uDDDE\uDDDF])\u200D[\u2640\u2642]|(?:\u26F9|\uD83C[\uDFCB\uDFCC]|\uD83D\uDD75)(?:\uFE0F|\uD83C[\uDFFB-\uDFFF])\u200D[\u2640\u2642]|\uD83C\uDFF4\u200D\u2620|(?:\uD83C[\uDFC3\uDFC4\uDFCA]|\uD83D[\uDC6E\uDC70\uDC71\uDC73\uDC77\uDC81\uDC82\uDC86\uDC87\uDE45-\uDE47\uDE4B\uDE4D\uDE4E\uDEA3\uDEB4-\uDEB6]|\uD83E[\uDD26\uDD35\uDD37-\uDD39\uDD3D\uDD3E\uDDB8\uDDB9\uDDCD-\uDDCF\uDDD4\uDDD6-\uDDDD])\u200D[\u2640\u2642]|[\xA9\xAE\u203C\u2049\u2122\u2139\u2194-\u2199\u21A9\u21AA\u2328\u23CF\u23ED-\u23EF\u23F1\u23F2\u23F8-\u23FA\u24C2\u25AA\u25AB\u25B6\u25C0\u25FB\u25FC\u2600-\u2604\u260E\u2611\u2618\u2620\u2622\u2623\u2626\u262A\u262E\u262F\u2638-\u263A\u2640\u2642\u265F\u2660\u2663\u2665\u2666\u2668\u267B\u267E\u2692\u2694-\u2697\u2699\u269B\u269C\u26A0\u26A7\u26B0\u26B1\u26C8\u26CF\u26D1\u26D3\u26E9\u26F0\u26F1\u26F4\u26F7\u26F8\u2702\u2708\u2709\u270F\u2712\u2714\u2716\u271D\u2721\u2733\u2734\u2744\u2747\u2763\u27A1\u2934\u2935\u2B05-\u2B07\u3030\u303D\u3297\u3299]|\uD83C[\uDD70\uDD71\uDD7E\uDD7F\uDE02\uDE37\uDF21\uDF24-\uDF2C\uDF36\uDF7D\uDF96\uDF97\uDF99-\uDF9B\uDF9E\uDF9F\uDFCD\uDFCE\uDFD4-\uDFDF\uDFF5\uDFF7]|\uD83D[\uDC3F\uDCFD\uDD49\uDD4A\uDD6F\uDD70\uDD73\uDD76-\uDD79\uDD87\uDD8A-\uDD8D\uDDA5\uDDA8\uDDB1\uDDB2\uDDBC\uDDC2-\uDDC4\uDDD1-\uDDD3\uDDDC-\uDDDE\uDDE1\uDDE3\uDDE8\uDDEF\uDDF3\uDDFA\uDECB\uDECD-\uDECF\uDEE0-\uDEE5\uDEE9\uDEF0\uDEF3])\uFE0F|\uD83C\uDFF3\uFE0F\u200D\uD83C\uDF08|\uD83D\uDC69\u200D\uD83D\uDC67|\uD83D\uDC69\u200D\uD83D\uDC66|\uD83D\uDE35\u200D\uD83D\uDCAB|\uD83D\uDE2E\u200D\uD83D\uDCA8|\uD83D\uDC15\u200D\uD83E\uDDBA|\uD83E\uDDD1(?:\uD83C\uDFFF|\uD83C\uDFFE|\uD83C\uDFFD|\uD83C\uDFFC|\uD83C\uDFFB)?|\uD83D\uDC69(?:\uD83C\uDFFF|\uD83C\uDFFE|\uD83C\uDFFD|\uD83C\uDFFC|\uD83C\uDFFB)?|\uD83C\uDDFD\uD83C\uDDF0|\uD83C\uDDF6\uD83C\uDDE6|\uD83C\uDDF4\uD83C\uDDF2|\uD83D\uDC08\u200D\u2B1B|\u2764\uFE0F\u200D(?:\uD83D\uDD25|\uD83E\uDE79)|\uD83D\uDC41\uFE0F|\uD83C\uDFF3\uFE0F|\uD83C\uDDFF(?:\uD83C[\uDDE6\uDDF2\uDDFC])|\uD83C\uDDFE(?:\uD83C[\uDDEA\uDDF9])|\uD83C\uDDFC(?:\uD83C[\uDDEB\uDDF8])|\uD83C\uDDFB(?:\uD83C[\uDDE6\uDDE8\uDDEA\uDDEC\uDDEE\uDDF3\uDDFA])|\uD83C\uDDFA(?:\uD83C[\uDDE6\uDDEC\uDDF2\uDDF3\uDDF8\uDDFE\uDDFF])|\uD83C\uDDF9(?:\uD83C[\uDDE6\uDDE8\uDDE9\uDDEB-\uDDED\uDDEF-\uDDF4\uDDF7\uDDF9\uDDFB\uDDFC\uDDFF])|\uD83C\uDDF8(?:\uD83C[\uDDE6-\uDDEA\uDDEC-\uDDF4\uDDF7-\uDDF9\uDDFB\uDDFD-\uDDFF])|\uD83C\uDDF7(?:\uD83C[\uDDEA\uDDF4\uDDF8\uDDFA\uDDFC])|\uD83C\uDDF5(?:\uD83C[\uDDE6\uDDEA-\uDDED\uDDF0-\uDDF3\uDDF7-\uDDF9\uDDFC\uDDFE])|\uD83C\uDDF3(?:\uD83C[\uDDE6\uDDE8\uDDEA-\uDDEC\uDDEE\uDDF1\uDDF4\uDDF5\uDDF7\uDDFA\uDDFF])|\uD83C\uDDF2(?:\uD83C[\uDDE6\uDDE8-\uDDED\uDDF0-\uDDFF])|\uD83C\uDDF1(?:\uD83C[\uDDE6-\uDDE8\uDDEE\uDDF0\uDDF7-\uDDFB\uDDFE])|\uD83C\uDDF0(?:\uD83C[\uDDEA\uDDEC-\uDDEE\uDDF2\uDDF3\uDDF5\uDDF7\uDDFC\uDDFE\uDDFF])|\uD83C\uDDEF(?:\uD83C[\uDDEA\uDDF2\uDDF4\uDDF5])|\uD83C\uDDEE(?:\uD83C[\uDDE8-\uDDEA\uDDF1-\uDDF4\uDDF6-\uDDF9])|\uD83C\uDDED(?:\uD83C[\uDDF0\uDDF2\uDDF3\uDDF7\uDDF9\uDDFA])|\uD83C\uDDEC(?:\uD83C[\uDDE6\uDDE7\uDDE9-\uDDEE\uDDF1-\uDDF3\uDDF5-\uDDFA\uDDFC\uDDFE])|\uD83C\uDDEB(?:\uD83C[\uDDEE-\uDDF0\uDDF2\uDDF4\uDDF7])|\uD83C\uDDEA(?:\uD83C[\uDDE6\uDDE8\uDDEA\uDDEC\uDDED\uDDF7-\uDDFA])|\uD83C\uDDE9(?:\uD83C[\uDDEA\uDDEC\uDDEF\uDDF0\uDDF2\uDDF4\uDDFF])|\uD83C\uDDE8(?:\uD83C[\uDDE6\uDDE8\uDDE9\uDDEB-\uDDEE\uDDF0-\uDDF5\uDDF7\uDDFA-\uDDFF])|\uD83C\uDDE7(?:\uD83C[\uDDE6\uDDE7\uDDE9-\uDDEF\uDDF1-\uDDF4\uDDF6-\uDDF9\uDDFB\uDDFC\uDDFE\uDDFF])|\uD83C\uDDE6(?:\uD83C[\uDDE8-\uDDEC\uDDEE\uDDF1\uDDF2\uDDF4\uDDF6-\uDDFA\uDDFC\uDDFD\uDDFF])|[#\*0-9]\uFE0F\u20E3|\u2764\uFE0F|(?:\uD83C[\uDFC3\uDFC4\uDFCA]|\uD83D[\uDC6E\uDC70\uDC71\uDC73\uDC77\uDC81\uDC82\uDC86\uDC87\uDE45-\uDE47\uDE4B\uDE4D\uDE4E\uDEA3\uDEB4-\uDEB6]|\uD83E[\uDD26\uDD35\uDD37-\uDD39\uDD3D\uDD3E\uDDB8\uDDB9\uDDCD-\uDDCF\uDDD4\uDDD6-\uDDDD])(?:\uD83C[\uDFFB-\uDFFF])|(?:\u26F9|\uD83C[\uDFCB\uDFCC]|\uD83D\uDD75)(?:\uFE0F|\uD83C[\uDFFB-\uDFFF])|\uD83C\uDFF4|(?:[\u270A\u270B]|\uD83C[\uDF85\uDFC2\uDFC7]|\uD83D[\uDC42\uDC43\uDC46-\uDC50\uDC66\uDC67\uDC6B-\uDC6D\uDC72\uDC74-\uDC76\uDC78\uDC7C\uDC83\uDC85\uDC8F\uDC91\uDCAA\uDD7A\uDD95\uDD96\uDE4C\uDE4F\uDEC0\uDECC]|\uD83E[\uDD0C\uDD0F\uDD18-\uDD1C\uDD1E\uDD1F\uDD30-\uDD34\uDD36\uDD77\uDDB5\uDDB6\uDDBB\uDDD2\uDDD3\uDDD5])(?:\uD83C[\uDFFB-\uDFFF])|(?:[\u261D\u270C\u270D]|\uD83D[\uDD74\uDD90])(?:\uFE0F|\uD83C[\uDFFB-\uDFFF])|[\u270A\u270B]|\uD83C[\uDF85\uDFC2\uDFC7]|\uD83D[\uDC08\uDC15\uDC3B\uDC42\uDC43\uDC46-\uDC50\uDC66\uDC67\uDC6B-\uDC6D\uDC72\uDC74-\uDC76\uDC78\uDC7C\uDC83\uDC85\uDC8F\uDC91\uDCAA\uDD7A\uDD95\uDD96\uDE2E\uDE35\uDE36\uDE4C\uDE4F\uDEC0\uDECC]|\uD83E[\uDD0C\uDD0F\uDD18-\uDD1C\uDD1E\uDD1F\uDD30-\uDD34\uDD36\uDD77\uDDB5\uDDB6\uDDBB\uDDD2\uDDD3\uDDD5]|\uD83C[\uDFC3\uDFC4\uDFCA]|\uD83D[\uDC6E\uDC70\uDC71\uDC73\uDC77\uDC81\uDC82\uDC86\uDC87\uDE45-\uDE47\uDE4B\uDE4D\uDE4E\uDEA3\uDEB4-\uDEB6]|\uD83E[\uDD26\uDD35\uDD37-\uDD39\uDD3D\uDD3E\uDDB8\uDDB9\uDDCD-\uDDCF\uDDD4\uDDD6-\uDDDD]|\uD83D\uDC6F|\uD83E[\uDD3C\uDDDE\uDDDF]|[\u231A\u231B\u23E9-\u23EC\u23F0\u23F3\u25FD\u25FE\u2614\u2615\u2648-\u2653\u267F\u2693\u26A1\u26AA\u26AB\u26BD\u26BE\u26C4\u26C5\u26CE\u26D4\u26EA\u26F2\u26F3\u26F5\u26FA\u26FD\u2705\u2728\u274C\u274E\u2753-\u2755\u2757\u2795-\u2797\u27B0\u27BF\u2B1B\u2B1C\u2B50\u2B55]|\uD83C[\uDC04\uDCCF\uDD8E\uDD91-\uDD9A\uDE01\uDE1A\uDE2F\uDE32-\uDE36\uDE38-\uDE3A\uDE50\uDE51\uDF00-\uDF20\uDF2D-\uDF35\uDF37-\uDF7C\uDF7E-\uDF84\uDF86-\uDF93\uDFA0-\uDFC1\uDFC5\uDFC6\uDFC8\uDFC9\uDFCF-\uDFD3\uDFE0-\uDFF0\uDFF8-\uDFFF]|\uD83D[\uDC00-\uDC07\uDC09-\uDC14\uDC16-\uDC3A\uDC3C-\uDC3E\uDC40\uDC44\uDC45\uDC51-\uDC65\uDC6A\uDC79-\uDC7B\uDC7D-\uDC80\uDC84\uDC88-\uDC8E\uDC90\uDC92-\uDCA9\uDCAB-\uDCFC\uDCFF-\uDD3D\uDD4B-\uDD4E\uDD50-\uDD67\uDDA4\uDDFB-\uDE2D\uDE2F-\uDE34\uDE37-\uDE44\uDE48-\uDE4A\uDE80-\uDEA2\uDEA4-\uDEB3\uDEB7-\uDEBF\uDEC1-\uDEC5\uDED0-\uDED2\uDED5-\uDED7\uDEEB\uDEEC\uDEF4-\uDEFC\uDFE0-\uDFEB]|\uD83E[\uDD0D\uDD0E\uDD10-\uDD17\uDD1D\uDD20-\uDD25\uDD27-\uDD2F\uDD3A\uDD3F-\uDD45\uDD47-\uDD76\uDD78\uDD7A-\uDDB4\uDDB7\uDDBA\uDDBC-\uDDCB\uDDD0\uDDE0-\uDDFF\uDE70-\uDE74\uDE78-\uDE7A\uDE80-\uDE86\uDE90-\uDEA8\uDEB0-\uDEB6\uDEC0-\uDEC2\uDED0-\uDED6]|(?:[\u231A\u231B\u23E9-\u23EC\u23F0\u23F3\u25FD\u25FE\u2614\u2615\u2648-\u2653\u267F\u2693\u26A1\u26AA\u26AB\u26BD\u26BE\u26C4\u26C5\u26CE\u26D4\u26EA\u26F2\u26F3\u26F5\u26FA\u26FD\u2705\u270A\u270B\u2728\u274C\u274E\u2753-\u2755\u2757\u2795-\u2797\u27B0\u27BF\u2B1B\u2B1C\u2B50\u2B55]|\uD83C[\uDC04\uDCCF\uDD8E\uDD91-\uDD9A\uDDE6-\uDDFF\uDE01\uDE1A\uDE2F\uDE32-\uDE36\uDE38-\uDE3A\uDE50\uDE51\uDF00-\uDF20\uDF2D-\uDF35\uDF37-\uDF7C\uDF7E-\uDF93\uDFA0-\uDFCA\uDFCF-\uDFD3\uDFE0-\uDFF0\uDFF4\uDFF8-\uDFFF]|\uD83D[\uDC00-\uDC3E\uDC40\uDC42-\uDCFC\uDCFF-\uDD3D\uDD4B-\uDD4E\uDD50-\uDD67\uDD7A\uDD95\uDD96\uDDA4\uDDFB-\uDE4F\uDE80-\uDEC5\uDECC\uDED0-\uDED2\uDED5-\uDED7\uDEEB\uDEEC\uDEF4-\uDEFC\uDFE0-\uDFEB]|\uD83E[\uDD0C-\uDD3A\uDD3C-\uDD45\uDD47-\uDD78\uDD7A-\uDDCB\uDDCD-\uDDFF\uDE70-\uDE74\uDE78-\uDE7A\uDE80-\uDE86\uDE90-\uDEA8\uDEB0-\uDEB6\uDEC0-\uDEC2\uDED0-\uDED6])|(?:[#\*0-9\xA9\xAE\u203C\u2049\u2122\u2139\u2194-\u2199\u21A9\u21AA\u231A\u231B\u2328\u23CF\u23E9-\u23F3\u23F8-\u23FA\u24C2\u25AA\u25AB\u25B6\u25C0\u25FB-\u25FE\u2600-\u2604\u260E\u2611\u2614\u2615\u2618\u261D\u2620\u2622\u2623\u2626\u262A\u262E\u262F\u2638-\u263A\u2640\u2642\u2648-\u2653\u265F\u2660\u2663\u2665\u2666\u2668\u267B\u267E\u267F\u2692-\u2697\u2699\u269B\u269C\u26A0\u26A1\u26A7\u26AA\u26AB\u26B0\u26B1\u26BD\u26BE\u26C4\u26C5\u26C8\u26CE\u26CF\u26D1\u26D3\u26D4\u26E9\u26EA\u26F0-\u26F5\u26F7-\u26FA\u26FD\u2702\u2705\u2708-\u270D\u270F\u2712\u2714\u2716\u271D\u2721\u2728\u2733\u2734\u2744\u2747\u274C\u274E\u2753-\u2755\u2757\u2763\u2764\u2795-\u2797\u27A1\u27B0\u27BF\u2934\u2935\u2B05-\u2B07\u2B1B\u2B1C\u2B50\u2B55\u3030\u303D\u3297\u3299]|\uD83C[\uDC04\uDCCF\uDD70\uDD71\uDD7E\uDD7F\uDD8E\uDD91-\uDD9A\uDDE6-\uDDFF\uDE01\uDE02\uDE1A\uDE2F\uDE32-\uDE3A\uDE50\uDE51\uDF00-\uDF21\uDF24-\uDF93\uDF96\uDF97\uDF99-\uDF9B\uDF9E-\uDFF0\uDFF3-\uDFF5\uDFF7-\uDFFF]|\uD83D[\uDC00-\uDCFD\uDCFF-\uDD3D\uDD49-\uDD4E\uDD50-\uDD67\uDD6F\uDD70\uDD73-\uDD7A\uDD87\uDD8A-\uDD8D\uDD90\uDD95\uDD96\uDDA4\uDDA5\uDDA8\uDDB1\uDDB2\uDDBC\uDDC2-\uDDC4\uDDD1-\uDDD3\uDDDC-\uDDDE\uDDE1\uDDE3\uDDE8\uDDEF\uDDF3\uDDFA-\uDE4F\uDE80-\uDEC5\uDECB-\uDED2\uDED5-\uDED7\uDEE0-\uDEE5\uDEE9\uDEEB\uDEEC\uDEF0\uDEF3-\uDEFC\uDFE0-\uDFEB]|\uD83E[\uDD0C-\uDD3A\uDD3C-\uDD45\uDD47-\uDD78\uDD7A-\uDDCB\uDDCD-\uDDFF\uDE70-\uDE74\uDE78-\uDE7A\uDE80-\uDE86\uDE90-\uDEA8\uDEB0-\uDEB6\uDEC0-\uDEC2\uDED0-\uDED6])\uFE0F|(?:[\u261D\u26F9\u270A-\u270D]|\uD83C[\uDF85\uDFC2-\uDFC4\uDFC7\uDFCA-\uDFCC]|\uD83D[\uDC42\uDC43\uDC46-\uDC50\uDC66-\uDC78\uDC7C\uDC81-\uDC83\uDC85-\uDC87\uDC8F\uDC91\uDCAA\uDD74\uDD75\uDD7A\uDD90\uDD95\uDD96\uDE45-\uDE47\uDE4B-\uDE4F\uDEA3\uDEB4-\uDEB6\uDEC0\uDECC]|\uD83E[\uDD0C\uDD0F\uDD18-\uDD1F\uDD26\uDD30-\uDD39\uDD3C-\uDD3E\uDD77\uDDB5\uDDB6\uDDB8\uDDB9\uDDBB\uDDCD-\uDDCF\uDDD1-\uDDDD])/g;
+};
+var sD = L(FD);
+function p(e2, u2 = {}) {
+  if (typeof e2 != "string" || e2.length === 0 || (u2 = { ambiguousIsNarrow: true, ...u2 }, e2 = P(e2), e2.length === 0)) return 0;
+  e2 = e2.replace(sD(), "  ");
+  const t = u2.ambiguousIsNarrow ? 1 : 2;
+  let F2 = 0;
+  for (const s of e2) {
+    const i = s.codePointAt(0);
+    if (i <= 31 || i >= 127 && i <= 159 || i >= 768 && i <= 879) continue;
+    switch (eD.eastAsianWidth(s)) {
+      case "F":
+      case "W":
+        F2 += 2;
+        break;
+      case "A":
+        F2 += t;
+        break;
+      default:
+        F2 += 1;
+    }
+  }
+  return F2;
+}
+var w = 10;
+var N = (e2 = 0) => (u2) => `\x1B[${u2 + e2}m`;
+var I = (e2 = 0) => (u2) => `\x1B[${38 + e2};5;${u2}m`;
+var R = (e2 = 0) => (u2, t, F2) => `\x1B[${38 + e2};2;${u2};${t};${F2}m`;
+var r = { modifier: { reset: [0, 0], bold: [1, 22], dim: [2, 22], italic: [3, 23], underline: [4, 24], overline: [53, 55], inverse: [7, 27], hidden: [8, 28], strikethrough: [9, 29] }, color: { black: [30, 39], red: [31, 39], green: [32, 39], yellow: [33, 39], blue: [34, 39], magenta: [35, 39], cyan: [36, 39], white: [37, 39], blackBright: [90, 39], gray: [90, 39], grey: [90, 39], redBright: [91, 39], greenBright: [92, 39], yellowBright: [93, 39], blueBright: [94, 39], magentaBright: [95, 39], cyanBright: [96, 39], whiteBright: [97, 39] }, bgColor: { bgBlack: [40, 49], bgRed: [41, 49], bgGreen: [42, 49], bgYellow: [43, 49], bgBlue: [44, 49], bgMagenta: [45, 49], bgCyan: [46, 49], bgWhite: [47, 49], bgBlackBright: [100, 49], bgGray: [100, 49], bgGrey: [100, 49], bgRedBright: [101, 49], bgGreenBright: [102, 49], bgYellowBright: [103, 49], bgBlueBright: [104, 49], bgMagentaBright: [105, 49], bgCyanBright: [106, 49], bgWhiteBright: [107, 49] } };
+Object.keys(r.modifier);
+var iD = Object.keys(r.color);
+var CD = Object.keys(r.bgColor);
+[...iD, ...CD];
+function rD() {
+  const e2 = /* @__PURE__ */ new Map();
+  for (const [u2, t] of Object.entries(r)) {
+    for (const [F2, s] of Object.entries(t)) r[F2] = { open: `\x1B[${s[0]}m`, close: `\x1B[${s[1]}m` }, t[F2] = r[F2], e2.set(s[0], s[1]);
+    Object.defineProperty(r, u2, { value: t, enumerable: false });
+  }
+  return Object.defineProperty(r, "codes", { value: e2, enumerable: false }), r.color.close = "\x1B[39m", r.bgColor.close = "\x1B[49m", r.color.ansi = N(), r.color.ansi256 = I(), r.color.ansi16m = R(), r.bgColor.ansi = N(w), r.bgColor.ansi256 = I(w), r.bgColor.ansi16m = R(w), Object.defineProperties(r, { rgbToAnsi256: { value: (u2, t, F2) => u2 === t && t === F2 ? u2 < 8 ? 16 : u2 > 248 ? 231 : Math.round((u2 - 8) / 247 * 24) + 232 : 16 + 36 * Math.round(u2 / 255 * 5) + 6 * Math.round(t / 255 * 5) + Math.round(F2 / 255 * 5), enumerable: false }, hexToRgb: { value: (u2) => {
+    const t = /[a-f\d]{6}|[a-f\d]{3}/i.exec(u2.toString(16));
+    if (!t) return [0, 0, 0];
+    let [F2] = t;
+    F2.length === 3 && (F2 = [...F2].map((i) => i + i).join(""));
+    const s = Number.parseInt(F2, 16);
+    return [s >> 16 & 255, s >> 8 & 255, s & 255];
+  }, enumerable: false }, hexToAnsi256: { value: (u2) => r.rgbToAnsi256(...r.hexToRgb(u2)), enumerable: false }, ansi256ToAnsi: { value: (u2) => {
+    if (u2 < 8) return 30 + u2;
+    if (u2 < 16) return 90 + (u2 - 8);
+    let t, F2, s;
+    if (u2 >= 232) t = ((u2 - 232) * 10 + 8) / 255, F2 = t, s = t;
+    else {
+      u2 -= 16;
+      const C2 = u2 % 36;
+      t = Math.floor(u2 / 36) / 5, F2 = Math.floor(C2 / 6) / 5, s = C2 % 6 / 5;
+    }
+    const i = Math.max(t, F2, s) * 2;
+    if (i === 0) return 30;
+    let D2 = 30 + (Math.round(s) << 2 | Math.round(F2) << 1 | Math.round(t));
+    return i === 2 && (D2 += 60), D2;
+  }, enumerable: false }, rgbToAnsi: { value: (u2, t, F2) => r.ansi256ToAnsi(r.rgbToAnsi256(u2, t, F2)), enumerable: false }, hexToAnsi: { value: (u2) => r.ansi256ToAnsi(r.hexToAnsi256(u2)), enumerable: false } }), r;
+}
+var ED = rD();
+var d = /* @__PURE__ */ new Set(["\x1B", "\x9B"]);
+var oD = 39;
+var y = "\x07";
+var V = "[";
+var nD = "]";
+var G = "m";
+var _ = `${nD}8;;`;
+var z = (e2) => `${d.values().next().value}${V}${e2}${G}`;
+var K = (e2) => `${d.values().next().value}${_}${e2}${y}`;
+var aD = (e2) => e2.split(" ").map((u2) => p(u2));
+var k = (e2, u2, t) => {
+  const F2 = [...u2];
+  let s = false, i = false, D2 = p(P(e2[e2.length - 1]));
+  for (const [C2, n] of F2.entries()) {
+    const E = p(n);
+    if (D2 + E <= t ? e2[e2.length - 1] += n : (e2.push(n), D2 = 0), d.has(n) && (s = true, i = F2.slice(C2 + 1).join("").startsWith(_)), s) {
+      i ? n === y && (s = false, i = false) : n === G && (s = false);
+      continue;
+    }
+    D2 += E, D2 === t && C2 < F2.length - 1 && (e2.push(""), D2 = 0);
+  }
+  !D2 && e2[e2.length - 1].length > 0 && e2.length > 1 && (e2[e2.length - 2] += e2.pop());
+};
+var hD = (e2) => {
+  const u2 = e2.split(" ");
+  let t = u2.length;
+  for (; t > 0 && !(p(u2[t - 1]) > 0); ) t--;
+  return t === u2.length ? e2 : u2.slice(0, t).join(" ") + u2.slice(t).join("");
+};
+var lD = (e2, u2, t = {}) => {
+  if (t.trim !== false && e2.trim() === "") return "";
+  let F2 = "", s, i;
+  const D2 = aD(e2);
+  let C2 = [""];
+  for (const [E, a] of e2.split(" ").entries()) {
+    t.trim !== false && (C2[C2.length - 1] = C2[C2.length - 1].trimStart());
+    let o2 = p(C2[C2.length - 1]);
+    if (E !== 0 && (o2 >= u2 && (t.wordWrap === false || t.trim === false) && (C2.push(""), o2 = 0), (o2 > 0 || t.trim === false) && (C2[C2.length - 1] += " ", o2++)), t.hard && D2[E] > u2) {
+      const c = u2 - o2, f = 1 + Math.floor((D2[E] - c - 1) / u2);
+      Math.floor((D2[E] - 1) / u2) < f && C2.push(""), k(C2, a, u2);
+      continue;
+    }
+    if (o2 + D2[E] > u2 && o2 > 0 && D2[E] > 0) {
+      if (t.wordWrap === false && o2 < u2) {
+        k(C2, a, u2);
+        continue;
+      }
+      C2.push("");
+    }
+    if (o2 + D2[E] > u2 && t.wordWrap === false) {
+      k(C2, a, u2);
+      continue;
+    }
+    C2[C2.length - 1] += a;
+  }
+  t.trim !== false && (C2 = C2.map((E) => hD(E)));
+  const n = [...C2.join(`
+`)];
+  for (const [E, a] of n.entries()) {
+    if (F2 += a, d.has(a)) {
+      const { groups: c } = new RegExp(`(?:\\${V}(?<code>\\d+)m|\\${_}(?<uri>.*)${y})`).exec(n.slice(E).join("")) || { groups: {} };
+      if (c.code !== void 0) {
+        const f = Number.parseFloat(c.code);
+        s = f === oD ? void 0 : f;
+      } else c.uri !== void 0 && (i = c.uri.length === 0 ? void 0 : c.uri);
+    }
+    const o2 = ED.codes.get(Number(s));
+    n[E + 1] === `
+` ? (i && (F2 += K("")), s && o2 && (F2 += z(o2))) : a === `
+` && (s && o2 && (F2 += z(s)), i && (F2 += K(i)));
+  }
+  return F2;
+};
+function Y(e2, u2, t) {
+  return String(e2).normalize().replace(/\r\n/g, `
+`).split(`
+`).map((F2) => lD(F2, u2, t)).join(`
+`);
+}
+var xD = ["up", "down", "left", "right", "space", "enter", "cancel"];
+var B = { actions: new Set(xD), aliases: /* @__PURE__ */ new Map([["k", "up"], ["j", "down"], ["h", "left"], ["l", "right"], ["", "cancel"], ["escape", "cancel"]]) };
+function $(e2, u2) {
+  if (typeof e2 == "string") return B.aliases.get(e2) === u2;
+  for (const t of e2) if (t !== void 0 && $(t, u2)) return true;
+  return false;
+}
+function BD(e2, u2) {
+  if (e2 === u2) return;
+  const t = e2.split(`
+`), F2 = u2.split(`
+`), s = [];
+  for (let i = 0; i < Math.max(t.length, F2.length); i++) t[i] !== F2[i] && s.push(i);
+  return s;
+}
+var AD = globalThis.process.platform.startsWith("win");
+var S = /* @__PURE__ */ Symbol("clack:cancel");
+function pD(e2) {
+  return e2 === S;
+}
+function m(e2, u2) {
+  const t = e2;
+  t.isTTY && t.setRawMode(u2);
+}
+var gD = Object.defineProperty;
+var vD = (e2, u2, t) => u2 in e2 ? gD(e2, u2, { enumerable: true, configurable: true, writable: true, value: t }) : e2[u2] = t;
+var h = (e2, u2, t) => (vD(e2, typeof u2 != "symbol" ? u2 + "" : u2, t), t);
+var x = class {
+  constructor(u2, t = true) {
+    h(this, "input"), h(this, "output"), h(this, "_abortSignal"), h(this, "rl"), h(this, "opts"), h(this, "_render"), h(this, "_track", false), h(this, "_prevFrame", ""), h(this, "_subscribers", /* @__PURE__ */ new Map()), h(this, "_cursor", 0), h(this, "state", "initial"), h(this, "error", ""), h(this, "value");
+    const { input: F2 = j, output: s = M, render: i, signal: D2, ...C2 } = u2;
+    this.opts = C2, this.onKeypress = this.onKeypress.bind(this), this.close = this.close.bind(this), this.render = this.render.bind(this), this._render = i.bind(this), this._track = t, this._abortSignal = D2, this.input = F2, this.output = s;
+  }
+  unsubscribe() {
+    this._subscribers.clear();
+  }
+  setSubscriber(u2, t) {
+    const F2 = this._subscribers.get(u2) ?? [];
+    F2.push(t), this._subscribers.set(u2, F2);
+  }
+  on(u2, t) {
+    this.setSubscriber(u2, { cb: t });
+  }
+  once(u2, t) {
+    this.setSubscriber(u2, { cb: t, once: true });
+  }
+  emit(u2, ...t) {
+    const F2 = this._subscribers.get(u2) ?? [], s = [];
+    for (const i of F2) i.cb(...t), i.once && s.push(() => F2.splice(F2.indexOf(i), 1));
+    for (const i of s) i();
+  }
+  prompt() {
+    return new Promise((u2, t) => {
+      if (this._abortSignal) {
+        if (this._abortSignal.aborted) return this.state = "cancel", this.close(), u2(S);
+        this._abortSignal.addEventListener("abort", () => {
+          this.state = "cancel", this.close();
+        }, { once: true });
+      }
+      const F2 = new X();
+      F2._write = (s, i, D2) => {
+        this._track && (this.value = this.rl?.line.replace(/\t/g, ""), this._cursor = this.rl?.cursor ?? 0, this.emit("value", this.value)), D2();
+      }, this.input.pipe(F2), this.rl = O.createInterface({ input: this.input, output: F2, tabSize: 2, prompt: "", escapeCodeTimeout: 50, terminal: true }), O.emitKeypressEvents(this.input, this.rl), this.rl.prompt(), this.opts.initialValue !== void 0 && this._track && this.rl.write(this.opts.initialValue), this.input.on("keypress", this.onKeypress), m(this.input, true), this.output.on("resize", this.render), this.render(), this.once("submit", () => {
+        this.output.write(import_sisteransi.cursor.show), this.output.off("resize", this.render), m(this.input, false), u2(this.value);
+      }), this.once("cancel", () => {
+        this.output.write(import_sisteransi.cursor.show), this.output.off("resize", this.render), m(this.input, false), u2(S);
+      });
+    });
+  }
+  onKeypress(u2, t) {
+    if (this.state === "error" && (this.state = "active"), t?.name && (!this._track && B.aliases.has(t.name) && this.emit("cursor", B.aliases.get(t.name)), B.actions.has(t.name) && this.emit("cursor", t.name)), u2 && (u2.toLowerCase() === "y" || u2.toLowerCase() === "n") && this.emit("confirm", u2.toLowerCase() === "y"), u2 === "	" && this.opts.placeholder && (this.value || (this.rl?.write(this.opts.placeholder), this.emit("value", this.opts.placeholder))), u2 && this.emit("key", u2.toLowerCase()), t?.name === "return") {
+      if (this.opts.validate) {
+        const F2 = this.opts.validate(this.value);
+        F2 && (this.error = F2 instanceof Error ? F2.message : F2, this.state = "error", this.rl?.write(this.value));
+      }
+      this.state !== "error" && (this.state = "submit");
+    }
+    $([u2, t?.name, t?.sequence], "cancel") && (this.state = "cancel"), (this.state === "submit" || this.state === "cancel") && this.emit("finalize"), this.render(), (this.state === "submit" || this.state === "cancel") && this.close();
+  }
+  close() {
+    this.input.unpipe(), this.input.removeListener("keypress", this.onKeypress), this.output.write(`
+`), m(this.input, false), this.rl?.close(), this.rl = void 0, this.emit(`${this.state}`, this.value), this.unsubscribe();
+  }
+  restoreCursor() {
+    const u2 = Y(this._prevFrame, process.stdout.columns, { hard: true }).split(`
+`).length - 1;
+    this.output.write(import_sisteransi.cursor.move(-999, u2 * -1));
+  }
+  render() {
+    const u2 = Y(this._render(this) ?? "", process.stdout.columns, { hard: true });
+    if (u2 !== this._prevFrame) {
+      if (this.state === "initial") this.output.write(import_sisteransi.cursor.hide);
+      else {
+        const t = BD(this._prevFrame, u2);
+        if (this.restoreCursor(), t && t?.length === 1) {
+          const F2 = t[0];
+          this.output.write(import_sisteransi.cursor.move(0, F2)), this.output.write(import_sisteransi.erase.lines(1));
+          const s = u2.split(`
+`);
+          this.output.write(s[F2]), this._prevFrame = u2, this.output.write(import_sisteransi.cursor.move(0, s.length - F2 - 1));
+          return;
+        }
+        if (t && t?.length > 1) {
+          const F2 = t[0];
+          this.output.write(import_sisteransi.cursor.move(0, F2)), this.output.write(import_sisteransi.erase.down());
+          const s = u2.split(`
+`).slice(F2);
+          this.output.write(s.join(`
+`)), this._prevFrame = u2;
+          return;
+        }
+        this.output.write(import_sisteransi.erase.down());
+      }
+      this.output.write(u2), this.state === "initial" && (this.state = "active"), this._prevFrame = u2;
+    }
+  }
+};
+var dD = class extends x {
+  get cursor() {
+    return this.value ? 0 : 1;
+  }
+  get _value() {
+    return this.cursor === 0;
+  }
+  constructor(u2) {
+    super(u2, false), this.value = !!u2.initialValue, this.on("value", () => {
+      this.value = this._value;
+    }), this.on("confirm", (t) => {
+      this.output.write(import_sisteransi.cursor.move(0, -1)), this.value = t, this.state = "submit", this.close();
+    }), this.on("cursor", () => {
+      this.value = !this.value;
+    });
+  }
+};
+var A;
+A = /* @__PURE__ */ new WeakMap();
+var TD = Object.defineProperty;
+var jD = (e2, u2, t) => u2 in e2 ? TD(e2, u2, { enumerable: true, configurable: true, writable: true, value: t }) : e2[u2] = t;
+var U = (e2, u2, t) => (jD(e2, typeof u2 != "symbol" ? u2 + "" : u2, t), t);
+var MD = class extends x {
+  constructor({ mask: u2, ...t }) {
+    super(t), U(this, "valueWithCursor", ""), U(this, "_mask", "\u2022"), this._mask = u2 ?? "\u2022", this.on("finalize", () => {
+      this.valueWithCursor = this.masked;
+    }), this.on("value", () => {
+      if (this.cursor >= this.value.length) this.valueWithCursor = `${this.masked}${import_picocolors.default.inverse(import_picocolors.default.hidden("_"))}`;
+      else {
+        const F2 = this.masked.slice(0, this.cursor), s = this.masked.slice(this.cursor);
+        this.valueWithCursor = `${F2}${import_picocolors.default.inverse(s[0])}${s.slice(1)}`;
+      }
+    });
+  }
+  get cursor() {
+    return this._cursor;
+  }
+  get masked() {
+    return this.value.replaceAll(/./g, this._mask);
+  }
+};
+var OD = Object.defineProperty;
+var PD = (e2, u2, t) => u2 in e2 ? OD(e2, u2, { enumerable: true, configurable: true, writable: true, value: t }) : e2[u2] = t;
+var J = (e2, u2, t) => (PD(e2, typeof u2 != "symbol" ? u2 + "" : u2, t), t);
+var LD = class extends x {
+  constructor(u2) {
+    super(u2, false), J(this, "options"), J(this, "cursor", 0), this.options = u2.options, this.cursor = this.options.findIndex(({ value: t }) => t === u2.initialValue), this.cursor === -1 && (this.cursor = 0), this.changeValue(), this.on("cursor", (t) => {
+      switch (t) {
+        case "left":
+        case "up":
+          this.cursor = this.cursor === 0 ? this.options.length - 1 : this.cursor - 1;
+          break;
+        case "down":
+        case "right":
+          this.cursor = this.cursor === this.options.length - 1 ? 0 : this.cursor + 1;
+          break;
+      }
+      this.changeValue();
+    });
+  }
+  get _value() {
+    return this.options[this.cursor];
+  }
+  changeValue() {
+    this.value = this._value.value;
+  }
+};
+var RD = class extends x {
+  get valueWithCursor() {
+    if (this.state === "submit") return this.value;
+    if (this.cursor >= this.value.length) return `${this.value}\u2588`;
+    const u2 = this.value.slice(0, this.cursor), [t, ...F2] = this.value.slice(this.cursor);
+    return `${u2}${import_picocolors.default.inverse(t)}${F2.join("")}`;
+  }
+  get cursor() {
+    return this._cursor;
+  }
+  constructor(u2) {
+    super(u2), this.on("finalize", () => {
+      this.value || (this.value = u2.defaultValue);
+    });
+  }
+};
+
+// node_modules/@clack/prompts/dist/index.mjs
+var import_picocolors2 = __toESM(require_picocolors(), 1);
+var import_sisteransi2 = __toESM(require_src(), 1);
+import y2 from "node:process";
+function ce() {
+  return y2.platform !== "win32" ? y2.env.TERM !== "linux" : !!y2.env.CI || !!y2.env.WT_SESSION || !!y2.env.TERMINUS_SUBLIME || y2.env.ConEmuTask === "{cmd::Cmder}" || y2.env.TERM_PROGRAM === "Terminus-Sublime" || y2.env.TERM_PROGRAM === "vscode" || y2.env.TERM === "xterm-256color" || y2.env.TERM === "alacritty" || y2.env.TERMINAL_EMULATOR === "JetBrains-JediTerm";
+}
+var V2 = ce();
+var u = (t, n) => V2 ? t : n;
+var le = u("\u25C6", "*");
+var L2 = u("\u25A0", "x");
+var W2 = u("\u25B2", "x");
+var C = u("\u25C7", "o");
+var ue = u("\u250C", "T");
+var o = u("\u2502", "|");
+var d2 = u("\u2514", "\u2014");
+var k2 = u("\u25CF", ">");
+var P2 = u("\u25CB", " ");
+var A2 = u("\u25FB", "[\u2022]");
+var T = u("\u25FC", "[+]");
+var F = u("\u25FB", "[ ]");
+var $e = u("\u25AA", "\u2022");
+var _2 = u("\u2500", "-");
+var me = u("\u256E", "+");
+var de = u("\u251C", "+");
+var pe = u("\u256F", "+");
+var q = u("\u25CF", "\u2022");
+var D = u("\u25C6", "*");
+var U2 = u("\u25B2", "!");
+var K2 = u("\u25A0", "x");
+var b2 = (t) => {
+  switch (t) {
+    case "initial":
+    case "active":
+      return import_picocolors2.default.cyan(le);
+    case "cancel":
+      return import_picocolors2.default.red(L2);
+    case "error":
+      return import_picocolors2.default.yellow(W2);
+    case "submit":
+      return import_picocolors2.default.green(C);
+  }
+};
+var G2 = (t) => {
+  const { cursor: n, options: r2, style: i } = t, s = t.maxItems ?? Number.POSITIVE_INFINITY, c = Math.max(process.stdout.rows - 4, 0), a = Math.min(c, Math.max(s, 5));
+  let l2 = 0;
+  n >= l2 + a - 3 ? l2 = Math.max(Math.min(n - a + 3, r2.length - a), 0) : n < l2 + 2 && (l2 = Math.max(n - 2, 0));
+  const $2 = a < r2.length && l2 > 0, g = a < r2.length && l2 + a < r2.length;
+  return r2.slice(l2, l2 + a).map((p2, v2, f) => {
+    const j2 = v2 === 0 && $2, E = v2 === f.length - 1 && g;
+    return j2 || E ? import_picocolors2.default.dim("...") : i(p2, v2 + l2 === n);
+  });
+};
+var he = (t) => new RD({ validate: t.validate, placeholder: t.placeholder, defaultValue: t.defaultValue, initialValue: t.initialValue, render() {
+  const n = `${import_picocolors2.default.gray(o)}
+${b2(this.state)}  ${t.message}
+`, r2 = t.placeholder ? import_picocolors2.default.inverse(t.placeholder[0]) + import_picocolors2.default.dim(t.placeholder.slice(1)) : import_picocolors2.default.inverse(import_picocolors2.default.hidden("_")), i = this.value ? this.valueWithCursor : r2;
+  switch (this.state) {
+    case "error":
+      return `${n.trim()}
+${import_picocolors2.default.yellow(o)}  ${i}
+${import_picocolors2.default.yellow(d2)}  ${import_picocolors2.default.yellow(this.error)}
+`;
+    case "submit":
+      return `${n}${import_picocolors2.default.gray(o)}  ${import_picocolors2.default.dim(this.value || t.placeholder)}`;
+    case "cancel":
+      return `${n}${import_picocolors2.default.gray(o)}  ${import_picocolors2.default.strikethrough(import_picocolors2.default.dim(this.value ?? ""))}${this.value?.trim() ? `
+${import_picocolors2.default.gray(o)}` : ""}`;
+    default:
+      return `${n}${import_picocolors2.default.cyan(o)}  ${i}
+${import_picocolors2.default.cyan(d2)}
+`;
+  }
+} }).prompt();
+var ge = (t) => new MD({ validate: t.validate, mask: t.mask ?? $e, render() {
+  const n = `${import_picocolors2.default.gray(o)}
+${b2(this.state)}  ${t.message}
+`, r2 = this.valueWithCursor, i = this.masked;
+  switch (this.state) {
+    case "error":
+      return `${n.trim()}
+${import_picocolors2.default.yellow(o)}  ${i}
+${import_picocolors2.default.yellow(d2)}  ${import_picocolors2.default.yellow(this.error)}
+`;
+    case "submit":
+      return `${n}${import_picocolors2.default.gray(o)}  ${import_picocolors2.default.dim(i)}`;
+    case "cancel":
+      return `${n}${import_picocolors2.default.gray(o)}  ${import_picocolors2.default.strikethrough(import_picocolors2.default.dim(i ?? ""))}${i ? `
+${import_picocolors2.default.gray(o)}` : ""}`;
+    default:
+      return `${n}${import_picocolors2.default.cyan(o)}  ${r2}
+${import_picocolors2.default.cyan(d2)}
+`;
+  }
+} }).prompt();
+var ye = (t) => {
+  const n = t.active ?? "Yes", r2 = t.inactive ?? "No";
+  return new dD({ active: n, inactive: r2, initialValue: t.initialValue ?? true, render() {
+    const i = `${import_picocolors2.default.gray(o)}
+${b2(this.state)}  ${t.message}
+`, s = this.value ? n : r2;
+    switch (this.state) {
+      case "submit":
+        return `${i}${import_picocolors2.default.gray(o)}  ${import_picocolors2.default.dim(s)}`;
+      case "cancel":
+        return `${i}${import_picocolors2.default.gray(o)}  ${import_picocolors2.default.strikethrough(import_picocolors2.default.dim(s))}
+${import_picocolors2.default.gray(o)}`;
+      default:
+        return `${i}${import_picocolors2.default.cyan(o)}  ${this.value ? `${import_picocolors2.default.green(k2)} ${n}` : `${import_picocolors2.default.dim(P2)} ${import_picocolors2.default.dim(n)}`} ${import_picocolors2.default.dim("/")} ${this.value ? `${import_picocolors2.default.dim(P2)} ${import_picocolors2.default.dim(r2)}` : `${import_picocolors2.default.green(k2)} ${r2}`}
+${import_picocolors2.default.cyan(d2)}
+`;
+    }
+  } }).prompt();
+};
+var ve = (t) => {
+  const n = (r2, i) => {
+    const s = r2.label ?? String(r2.value);
+    switch (i) {
+      case "selected":
+        return `${import_picocolors2.default.dim(s)}`;
+      case "active":
+        return `${import_picocolors2.default.green(k2)} ${s} ${r2.hint ? import_picocolors2.default.dim(`(${r2.hint})`) : ""}`;
+      case "cancelled":
+        return `${import_picocolors2.default.strikethrough(import_picocolors2.default.dim(s))}`;
+      default:
+        return `${import_picocolors2.default.dim(P2)} ${import_picocolors2.default.dim(s)}`;
+    }
+  };
+  return new LD({ options: t.options, initialValue: t.initialValue, render() {
+    const r2 = `${import_picocolors2.default.gray(o)}
+${b2(this.state)}  ${t.message}
+`;
+    switch (this.state) {
+      case "submit":
+        return `${r2}${import_picocolors2.default.gray(o)}  ${n(this.options[this.cursor], "selected")}`;
+      case "cancel":
+        return `${r2}${import_picocolors2.default.gray(o)}  ${n(this.options[this.cursor], "cancelled")}
+${import_picocolors2.default.gray(o)}`;
+      default:
+        return `${r2}${import_picocolors2.default.cyan(o)}  ${G2({ cursor: this.cursor, options: this.options, maxItems: t.maxItems, style: (i, s) => n(i, s ? "active" : "inactive") }).join(`
+${import_picocolors2.default.cyan(o)}  `)}
+${import_picocolors2.default.cyan(d2)}
+`;
+    }
+  } }).prompt();
+};
+var xe = (t = "") => {
+  process.stdout.write(`${import_picocolors2.default.gray(d2)}  ${import_picocolors2.default.red(t)}
+
+`);
+};
+var Ie = (t = "") => {
+  process.stdout.write(`${import_picocolors2.default.gray(ue)}  ${t}
+`);
+};
+var Se = (t = "") => {
+  process.stdout.write(`${import_picocolors2.default.gray(o)}
+${import_picocolors2.default.gray(d2)}  ${t}
+
+`);
+};
+var J2 = `${import_picocolors2.default.gray(o)}  `;
+
+// src/core/local-config.ts
+import { existsSync as existsSync4 } from "node:fs";
+import { dirname as dirname4, resolve as resolve4 } from "node:path";
+
+// src/core/launch.ts
+import { dirname as dirname2, isAbsolute as isAbsolute2, resolve as resolve2 } from "node:path";
+function normalizeProvider(provider) {
+  const value = provider?.trim();
+  return !value || value === "default" || value === "\u9ED8\u8BA4" ? null : value;
+}
+function normalize(entry, file, path2) {
+  const envKeys = Object.keys(entry.env ?? {});
+  const command = entry.command && expandTilde(entry.command);
+  return {
+    cli: entry.cli.trim(),
+    provider: normalizeProvider(entry.provider),
+    model: entry.model?.trim() || null,
+    thinking: entry.thinking?.trim() || null,
+    fallback: (entry.fallback ?? []).map((item, index) => normalize(item, file, [...path2, "fallback", index])),
+    ...command && { command: !isAbsolute2(command) && /[/\\]/.test(command) ? resolve2(dirname2(file), command) : command },
+    ...entry.args?.length && { args: entry.args },
+    // 启动计划可序列化。环境值只在实际启动目标进程时读取。
+    ...envKeys.length && { envKeys, envSource: { file, path: [...path2, "env"] } }
+  };
+}
+function configuredCommands(config) {
+  const commands = /* @__PURE__ */ new Map();
+  function visit2(entry) {
+    if (!commands.has(entry.cli)) commands.set(entry.cli, /* @__PURE__ */ new Set());
+    commands.get(entry.cli).add(entry.command);
+    entry.fallback.forEach(visit2);
+  }
+  config.launches.forEach(visit2);
+  return commands;
+}
+function collectLaunches(layers) {
+  const bindings = /* @__PURE__ */ new Map();
+  const profiles = /* @__PURE__ */ new Map();
+  for (const { file, defaults, bots, roles, profiles: definitions } of layers) {
+    let bind2 = function(path2, entry) {
+      if (entry) bindings.set(path2.join("."), { entry, file, path: [...path2, "launch"] });
+    };
+    var bind = bind2;
+    for (const [name, entry] of Object.entries(definitions ?? {})) profiles.set(name, { entry, file });
+    bind2(["defaults"], defaults?.launch);
+    for (const [ref, bot] of Object.entries(bots ?? {})) bind2(["bots", ref], bot.launch);
+    for (const [id, role] of Object.entries(roles ?? {})) bind2(["roles", id], role.launch);
+  }
+  const launches = /* @__PURE__ */ new Map();
+  for (const [matchedBy, { entry, file, path: path2 }] of bindings) {
+    if (typeof entry === "string") {
+      const profile = profiles.get(entry);
+      if (!profile) throw new Error(`Invalid config (${file}) ${matchedBy}.launch: unknown profile "${entry}"`);
+      launches.set(matchedBy, {
+        ...normalize(profile.entry, profile.file, ["profiles", entry]),
+        matchedBy,
+        profile: entry,
+        sourceFile: profile.file
+      });
+    } else {
+      launches.set(matchedBy, { ...normalize(entry, file, path2), matchedBy, sourceFile: file });
+    }
+  }
+  return launches;
+}
+function resolveLaunch(config, {
+  role,
+  botRef,
+  overrides = {},
+  fallbackIndex = null
+} = {}) {
+  const { launches } = config;
+  let base = (role && launches.get(`roles.${role.team}/${role.role}`)) ?? (botRef ? launches.get("bots." + botRef) : void 0) ?? launches.get("defaults");
+  if (fallbackIndex !== null) {
+    const next = base?.fallback[fallbackIndex];
+    if (!base || !next) throw new Error(`Fallback index ${fallbackIndex} out of range for ${base?.matchedBy ?? "defaults"} (available: ${base?.fallback.length ?? 0}).`);
+    base = { ...next, sourceFile: base.sourceFile, matchedBy: `${base.matchedBy}.fallback[${fallbackIndex}]` };
+  }
+  if (overrides.cli && overrides.cli !== base?.cli) {
+    base = { ...normalize({ cli: overrides.cli }, config.file, []), matchedBy: "explicit", sourceFile: null };
+  }
+  if (!base) throw new Error(`No launch found for "${botRef ?? "defaults"}" in ${config.file}. Set defaults.launch or a specific launch.`);
+  return {
+    ...base,
+    provider: overrides.provider !== void 0 ? normalizeProvider(overrides.provider) : base.provider,
+    model: overrides.model ?? base.model,
+    thinking: overrides.thinking ?? base.thinking
+  };
+}
 
 // src/core/jsonc.ts
+import { readFileSync as readFileSync2 } from "node:fs";
 function parseJsonc(source, label = "<jsonc>") {
   const errors = [];
   const parsed = parse2(source, errors, {
@@ -4647,10 +5857,449 @@ function readJsoncFile(filePath) {
   return parseJsonc(raw, filePath);
 }
 
+// src/core/repo-docs.ts
+import {
+  existsSync as existsSync3,
+  mkdirSync,
+  readdirSync as readdirSync2,
+  readFileSync as readFileSync3,
+  realpathSync as realpathSync2,
+  statSync as statSync2,
+  writeFileSync
+} from "node:fs";
+import { spawnSync } from "node:child_process";
+import { basename as basename2, dirname as dirname3, isAbsolute as isAbsolute3, join as join4, relative as relative2, resolve as resolve3 } from "node:path";
+function realOrResolve(targetPath) {
+  const abs = resolve3(targetPath);
+  try {
+    return realpathSync2(abs);
+  } catch {
+    return abs;
+  }
+}
+function isInsideDir(targetPath, baseDir) {
+  const rel = relative2(realOrResolve(baseDir), realOrResolve(targetPath));
+  return rel === "" || !rel.startsWith("..") && !isAbsolute3(rel);
+}
+function isInsideBotsHome(targetPath, homeOpts) {
+  const paths = resolveBotsPaths(homeOpts);
+  return isInsideDir(targetPath, isPersonalWorkspace(paths.home) ? paths.metaDir : paths.home);
+}
+function safeJoinInside(baseDir, relPath) {
+  if (!relPath || typeof relPath !== "string") {
+    throw new Error("Expected a non-empty relative file path.");
+  }
+  if (isAbsolute3(relPath)) {
+    throw new Error(`Path must be relative, got absolute path: "${relPath}"`);
+  }
+  const base = resolve3(baseDir);
+  const full = resolve3(base, relPath);
+  const rel = relative2(base, full);
+  if (rel === "" || rel.startsWith("..") || isAbsolute3(rel)) {
+    throw new Error(`Path escapes target directory: "${relPath}"`);
+  }
+  return full;
+}
+function encodeRepoPath(absPath) {
+  const trimmed = resolve3(absPath).replace(/[/\\]+$/, "");
+  let encoded = trimmed.replace(/[:/\\]+/g, "--");
+  if (!encoded.startsWith("--")) {
+    encoded = `--${encoded}`;
+  }
+  if (!encoded.endsWith("--")) {
+    encoded = `${encoded}--`;
+  }
+  return encoded;
+}
+function resolveCanonicalRepoRoot(targetDir) {
+  const abs = realOrResolve(targetDir);
+  if (!existsSync3(abs)) {
+    return abs;
+  }
+  const probeDir = statSync2(abs).isDirectory() ? abs : dirname3(abs);
+  const res = spawnSync(
+    "git",
+    ["-C", probeDir, "rev-parse", "--path-format=absolute", "--git-common-dir"],
+    { encoding: "utf8" }
+  );
+  let gitCommonDir = res.status === 0 ? res.stdout.trim() : "";
+  if (!gitCommonDir) {
+    const fallback = spawnSync("git", ["-C", probeDir, "rev-parse", "--git-common-dir"], {
+      encoding: "utf8"
+    });
+    if (fallback.status === 0 && fallback.stdout.trim()) {
+      gitCommonDir = resolve3(probeDir, fallback.stdout.trim());
+    }
+  }
+  if (!gitCommonDir) {
+    return probeDir;
+  }
+  const resolvedGitDir = realOrResolve(gitCommonDir);
+  if (basename2(resolvedGitDir) === ".git") {
+    return dirname3(resolvedGitDir);
+  }
+  return resolvedGitDir;
+}
+function resolveRepoContext({
+  cwd,
+  repo = null,
+  noRepo = false,
+  homeOpts
+} = {}) {
+  if (noRepo) return null;
+  const paths = resolveBotsPaths(homeOpts);
+  const rawTarget = repo ? resolve3(repo) : cwd ? resolve3(cwd) : null;
+  if (!rawTarget) return null;
+  if (!repo && isInsideBotsHome(rawTarget, paths.home)) {
+    return null;
+  }
+  const repoRoot = resolveCanonicalRepoRoot(rawTarget);
+  const encoded = encodeRepoPath(repoRoot);
+  const dir = join4(paths.repoDocsDir, encoded);
+  const agentsPath = join4(dir, "AGENTS.md");
+  const skillsPath = join4(dir, "skills");
+  return {
+    repoRoot,
+    encoded,
+    dir,
+    exists: existsSync3(dir) && statSync2(dir).isDirectory(),
+    agentsFile: existsSync3(agentsPath) && statSync2(agentsPath).isFile() ? agentsPath : null,
+    skillsDir: existsSync3(skillsPath) && statSync2(skillsPath).isDirectory() ? skillsPath : null
+  };
+}
+function listRepoDocs(homeOpts) {
+  const paths = resolveBotsPaths(homeOpts);
+  if (!existsSync3(paths.repoDocsDir)) return [];
+  const items = [];
+  for (const entry of readdirSync2(paths.repoDocsDir, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const dir = join4(paths.repoDocsDir, entry.name);
+    const agentsPath = join4(dir, "AGENTS.md");
+    const skillsPath = join4(dir, "skills");
+    const skillNames = existsSync3(skillsPath) && statSync2(skillsPath).isDirectory() ? readdirSync2(skillsPath, { withFileTypes: true }).filter((d3) => d3.isDirectory()).map((d3) => d3.name).sort() : [];
+    items.push({
+      encoded: entry.name,
+      dir,
+      hasAgents: existsSync3(agentsPath) && statSync2(agentsPath).isFile(),
+      skills: skillNames
+    });
+  }
+  return items.sort((a, b3) => a.encoded.localeCompare(b3.encoded));
+}
+function readRepoDoc({
+  cwd,
+  repo,
+  file = "AGENTS.md",
+  homeOpts
+} = {}) {
+  const ctx = resolveRepoContext({ cwd, repo, homeOpts });
+  if (!ctx) {
+    throw new Error(
+      "Could not resolve a target repository. Pass --repo <path> or run from inside a target repository."
+    );
+  }
+  const targetFile = safeJoinInside(ctx.dir, file);
+  if (!existsSync3(targetFile)) {
+    throw new Error(`Repo memory file not found: ${targetFile}`);
+  }
+  return {
+    ...ctx,
+    file: targetFile,
+    content: readFileSync3(targetFile, "utf8")
+  };
+}
+function writeRepoDoc({
+  cwd,
+  repo,
+  file = "AGENTS.md",
+  content,
+  append = false,
+  homeOpts
+}) {
+  if (typeof content !== "string") {
+    throw new Error("Missing content to write.");
+  }
+  const ctx = resolveRepoContext({ cwd, repo, homeOpts });
+  if (!ctx) {
+    throw new Error(
+      "Could not resolve a target repository. Pass --repo <path> or run from inside a target repository."
+    );
+  }
+  const targetFile = safeJoinInside(ctx.dir, file);
+  mkdirSync(dirname3(targetFile), { recursive: true });
+  if (append && existsSync3(targetFile)) {
+    const existing = readFileSync3(targetFile, "utf8");
+    const sep2 = existing.length === 0 || existing.endsWith("\n") ? "" : "\n";
+    writeFileSync(targetFile, `${existing}${sep2}${content}`, "utf8");
+  } else {
+    writeFileSync(targetFile, content, "utf8");
+  }
+  return {
+    ...ctx,
+    file: targetFile,
+    append: Boolean(append)
+  };
+}
+
+// src/core/local-config.ts
+var scopes = ["cwd", "bot", "repo"];
+var skillName = /^[^\s./\\:*?"<>|\x00-\x1f][^/\\:*?"<>|\x00-\x1f]*$/u;
+var profileName = /^[a-z0-9][a-z0-9_-]*$/;
+var roleId = /^[a-z0-9][a-z0-9_-]*\/[a-z0-9][a-z0-9_-]*$/;
+function checkEnv(value, label) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error(`${label}: expected an environment object`);
+  const names2 = /* @__PURE__ */ new Set();
+  for (const [name, v2] of Object.entries(value)) {
+    const upper = name.toUpperCase();
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) || names2.has(upper) || /^(?:BOTS_|HC_|HERDR_BOTS_|LD_|DYLD_|PI_CODING_AGENT_|(?:HOME|PATH|USERPROFILE|NODE_OPTIONS|NODE_PATH|CODEX_HOME|CLAUDE_CONFIG_DIR|XDG_CONFIG_HOME|__PROTO__)$)/.test(upper)) {
+      throw new Error(`${label}: invalid, repeated or reserved variable "${name}"`);
+    }
+    if (typeof v2 !== "string" || v2.includes("\0")) throw new Error(`${label}.${name}: expected a string without NUL`);
+    names2.add(upper);
+  }
+}
+var managedFlags = /* @__PURE__ */ new Set([
+  "--",
+  "--cli",
+  "--provider",
+  "--model",
+  "-m",
+  "--thinking",
+  "--effort",
+  "--mode",
+  "--sandbox",
+  "-s",
+  "--permission-mode",
+  "--dangerously-skip-permissions",
+  "--dangerously-bypass-approvals-and-sandbox",
+  "--approve",
+  "--no-approve",
+  "-na",
+  "--ask-for-approval",
+  "-a",
+  "--full-auto",
+  "--yolo",
+  "--tools",
+  "--exclude-tools",
+  "--allowedTools",
+  "--disallowedTools",
+  "--allowed-tools",
+  "--disallowed-tools",
+  "--agent-dir",
+  "--session",
+  "--session-dir",
+  "--session-id",
+  "--resume",
+  "--continue",
+  "--fork",
+  "--no-session",
+  "--no-daemon",
+  "--cd",
+  "-C",
+  "--add-dir",
+  "--config",
+  "-c",
+  "--settings",
+  "--append-system-prompt",
+  "--append-system-prompt-file",
+  "--system-prompt",
+  "--system-prompt-file",
+  "--prompt-interactive",
+  "--prompt",
+  "--print",
+  "-p",
+  "--no-context-files",
+  "--no-project-doc",
+  "--no-skills",
+  "--skill",
+  "--output-format",
+  "--input-format"
+]);
+function parseConfig(file, content) {
+  function invalid(key, reason) {
+    throw new Error(`Invalid config (${file}) ${key}: ${reason}`);
+  }
+  function object(value, key) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) invalid(key, "expected an object");
+    return value;
+  }
+  function settings(raw, prefix) {
+    for (const [key, value] of Object.entries(raw)) {
+      if (key === "trust") {
+        if (value !== "inherit" && value !== "always" && value !== "never") {
+          invalid(prefix + key, "expected inherit, always or never");
+        }
+        continue;
+      }
+      if (key !== "skills" && key !== "context") invalid(prefix + key, "unknown setting");
+      const section = prefix + key;
+      for (const [scope, selection] of Object.entries(object(value, section))) {
+        const field = `${section}.${scope}`;
+        if (!scopes.some((name) => name === scope)) invalid(field, "expected cwd, bot or repo");
+        if (typeof selection === "boolean") continue;
+        if (key === "context") invalid(field, "expected a boolean");
+        if (!Array.isArray(selection) || selection.some(
+          (name) => typeof name !== "string" || !skillName.test(name) || name !== name.trim()
+        )) invalid(field, "expected a boolean or a list of skill directory names");
+      }
+    }
+    return raw;
+  }
+  function launch(value, key) {
+    const entry = object(value, key);
+    if (typeof entry.cli !== "string" || !entry.cli.trim()) invalid(key, 'missing "cli"');
+    for (const [name, field] of Object.entries(entry)) {
+      const at = `${key}.${name}`;
+      if (name === "fallback") {
+        if (!Array.isArray(field)) invalid(at, "expected an array");
+        field.forEach((item, i) => launch(item, `${at}[${i}]`));
+      } else if (name === "env") {
+        checkEnv(field, `Invalid config (${file}) ${at}`);
+      } else if (name === "args") {
+        if (!Array.isArray(field) || field.some((v2) => typeof v2 !== "string" || v2.includes("\0"))) {
+          invalid(at, "expected an array of argument strings");
+        }
+        for (const arg of field) {
+          const flag = arg.split("=", 1)[0];
+          if (managedFlags.has(flag) || /^-[acCmps].+/.test(flag)) invalid(at, `managed argument "${flag}"`);
+        }
+      } else if (name === "command") {
+        if (typeof field !== "string" || !field.trim() || /[\r\n\0]/.test(field)) invalid(at, "expected an executable name or path");
+      } else if (!["cli", "provider", "model", "thinking"].includes(name)) {
+        invalid(at, "unknown launch setting");
+      } else if ((name === "cli" || field !== null) && (typeof field !== "string" || field.includes("\0"))) {
+        invalid(at, "expected a string");
+      }
+    }
+    return entry;
+  }
+  function override(raw, key) {
+    const { launch: binding, ...rest } = raw;
+    const result = settings(rest, key + ".");
+    if (typeof binding === "string") {
+      if (!profileName.test(binding)) invalid(key + ".launch", "expected a profile name");
+      result.launch = binding;
+    } else if (binding !== void 0) {
+      result.launch = launch(binding, key + ".launch");
+    }
+    return result;
+  }
+  const input = content === void 0 ? readJsoncFile(file) : parseJsonc(content, file);
+  const { $schema, extends: parents, profiles, bots, roles, defaults, trustedRoots: trustedRoots2, ...unknown } = object(input, "root");
+  if ($schema !== void 0 && typeof $schema !== "string") invalid("$schema", "expected a string");
+  const doc = {};
+  if (trustedRoots2 !== void 0) {
+    if (!Array.isArray(trustedRoots2) || trustedRoots2.some(
+      (root2) => typeof root2 !== "string" || !root2.trim() || root2 !== root2.trim() || root2.includes("\0")
+    )) invalid("trustedRoots", "expected a list of non-empty directory paths");
+    doc.trustedRoots = trustedRoots2;
+  }
+  for (const key of Object.keys(unknown)) invalid(key, "unknown setting");
+  if (parents !== void 0) {
+    for (const path2 of Array.isArray(parents) ? parents : [parents]) {
+      if (typeof path2 !== "string" || !path2.trim()) invalid("extends", "expected non-empty file paths");
+    }
+    doc.extends = parents;
+  }
+  if (profiles !== void 0) {
+    doc.profiles = Object.fromEntries(Object.entries(object(profiles, "profiles")).map(([key, value]) => {
+      if (!profileName.test(key)) invalid("profiles." + key, "invalid profile name");
+      return [key, launch(value, "profiles." + key)];
+    }));
+  }
+  if (defaults !== void 0) doc.defaults = override(object(defaults, "defaults"), "defaults");
+  if (bots !== void 0) {
+    doc.bots = Object.fromEntries(Object.entries(object(bots, "bots")).map(([key, value]) => {
+      const field = "bots." + key;
+      return [key, override(object(value, field), field)];
+    }));
+  }
+  if (roles !== void 0) {
+    doc.roles = Object.fromEntries(Object.entries(object(roles, "roles")).map(([id, value]) => {
+      const field = "roles." + id;
+      if (!roleId.test(id)) invalid(field, "expected team/role");
+      const { bot, ...rest } = object(value, field);
+      const entry = override(rest, field);
+      if (bot !== void 0) {
+        if (typeof bot !== "string" || !bot.trim()) invalid(field + ".bot", "expected a bot reference");
+        entry.bot = bot;
+      }
+      return [id, entry];
+    }));
+  }
+  return doc;
+}
+function collect(file, layers, visiting = /* @__PURE__ */ new Set(), content) {
+  if (visiting.has(file)) throw new Error(`Circular "extends" detected in config: ${file}`);
+  visiting.add(file);
+  const doc = parseConfig(file, content);
+  const parents = doc.extends ?? [];
+  for (const spec of Array.isArray(parents) ? parents : [parents]) {
+    const path2 = resolve4(dirname4(file), expandTilde(spec.trim()));
+    if (!existsSync4(path2)) throw new Error(`Config file not found: ${path2} (extended by ${file})`);
+    collect(path2, layers, visiting);
+  }
+  visiting.delete(file);
+  layers.push({ ...doc, file });
+}
+function loadConfig(homeOpts, candidate) {
+  const { localConfigFile: file } = resolveBotsPaths(homeOpts);
+  const layers = [];
+  if (candidate !== void 0 || existsSync4(file)) collect(file, layers, /* @__PURE__ */ new Set(), candidate);
+  return { file, layers, launches: collectLaunches(layers) };
+}
+function roleOverrides(config, { team, role }) {
+  return config.layers.flatMap((layer) => {
+    const entry = layer.roles?.[team + "/" + role];
+    return entry ? [{ entry, file: layer.file, key: `roles.${team}/${role}` }] : [];
+  });
+}
+function trustedRoots(config) {
+  const layer = [...config.layers].reverse().find((layer2) => layer2.trustedRoots !== void 0);
+  return {
+    file: layer?.file,
+    paths: layer?.trustedRoots?.map((root2) => resolve4(dirname4(layer.file), expandTilde(root2))) ?? []
+  };
+}
+function resolveSettings(config, bot, ref, cwd, role) {
+  const context = { cwd: bot.inheritCwdContext, bot: true, repo: true };
+  const skills = {
+    cwd: bot.inheritCwdContext && !isInsideBotsHome(cwd, bot.home),
+    bot: true,
+    repo: true
+  };
+  const sources = {};
+  let trust = "inherit";
+  const roots = trustedRoots(config);
+  if (roots.file) sources.trustedRoots = { file: roots.file, key: "trustedRoots" };
+  const overrides = [
+    ...config.layers.map((layer) => ({ entry: layer.defaults, file: layer.file, key: "defaults" })),
+    ...config.layers.map((layer) => ({ entry: layer.bots?.[ref], file: layer.file, key: `bots.${ref}` })),
+    ...role ? roleOverrides(config, role) : []
+  ];
+  for (const { entry, file, key: prefix } of overrides) {
+    if (!entry) continue;
+    if (entry.trust !== void 0) {
+      trust = entry.trust;
+      sources.trust = { file, key: `${prefix}.trust` };
+    }
+    for (const scope of scopes) {
+      for (const key of ["context", "skills"]) {
+        if (entry[key]?.[scope] === void 0) continue;
+        const field = `${key}.${scope}`;
+        sources[field] = { file, key: `${prefix}.${field}` };
+      }
+    }
+    Object.assign(context, entry.context);
+    Object.assign(skills, entry.skills);
+  }
+  return { chain: config.layers.map((layer) => layer.file), context, skills, trust, trustedRoots: roots.paths, sources };
+}
+
 // src/core/registry.ts
 import { randomUUID } from "node:crypto";
-import { constants, copyFileSync, existsSync as existsSync3, lstatSync, readdirSync as readdirSync2, statSync as statSync2, unlinkSync } from "node:fs";
-import { isAbsolute as isAbsolute2, join as join4, resolve as resolve2 } from "node:path";
+import { constants, copyFileSync, existsSync as existsSync5, lstatSync, readdirSync as readdirSync3, statSync as statSync3, unlinkSync } from "node:fs";
+import { isAbsolute as isAbsolute4, join as join5, resolve as resolve5 } from "node:path";
 var VALID_MODES = /* @__PURE__ */ new Set(["ro", "rw"]);
 var VALID_SPAWN = /* @__PURE__ */ new Set(["allowed", "forbidden"]);
 var BOT_NAME_RE = /^[a-z0-9][a-z0-9_-]*$/;
@@ -4662,13 +6311,13 @@ function validateBotName(name) {
   }
 }
 function isDir2(targetPath) {
-  return existsSync3(targetPath) && statSync2(targetPath).isDirectory();
+  return existsSync5(targetPath) && statSync3(targetPath).isDirectory();
 }
 function isFile(targetPath) {
-  return existsSync3(targetPath) && statSync2(targetPath).isFile();
+  return existsSync5(targetPath) && statSync3(targetPath).isFile();
 }
 function resolveSkillPath(botDir, entry) {
-  return isAbsolute2(entry) ? entry : resolve2(botDir, entry);
+  return isAbsolute4(entry) ? entry : resolve5(botDir, entry);
 }
 var LOCAL_INSTRUCTIONS = "AGENTS.local.md";
 var LEGACY_MEMORY = "memory.local.md";
@@ -4676,13 +6325,13 @@ function migrateBotInstructions(paths) {
   const migrated = [];
   for (const root2 of [paths.botsDir, paths.localBotsDir]) {
     if (!isDir2(root2)) continue;
-    for (const entry of readdirSync2(root2, { withFileTypes: true })) {
+    for (const entry of readdirSync3(root2, { withFileTypes: true })) {
       if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
-      const dir = join4(root2, entry.name);
-      const from = join4(dir, LEGACY_MEMORY);
-      const to = join4(dir, LOCAL_INSTRUCTIONS);
-      if (!lstatSync(from, { throwIfNoEntry: false })?.isFile() || existsSync3(to)) continue;
-      const backup = join4(paths.runtimeDir, `instructions-${entry.name}-${randomUUID()}.local.md`);
+      const dir = join5(root2, entry.name);
+      const from = join5(dir, LEGACY_MEMORY);
+      const to = join5(dir, LOCAL_INSTRUCTIONS);
+      if (!lstatSync(from, { throwIfNoEntry: false })?.isFile() || existsSync5(to)) continue;
+      const backup = join5(paths.runtimeDir, `instructions-${entry.name}-${randomUUID()}.local.md`);
       copyFileSync(from, backup, constants.COPYFILE_EXCL);
       copyFileSync(from, to, constants.COPYFILE_EXCL);
       unlinkSync(from);
@@ -4692,12 +6341,12 @@ function migrateBotInstructions(paths) {
   return migrated;
 }
 function loadBotFromDir(botDir, name, source, paths) {
-  const configFile = join4(botDir, "bot.jsonc");
-  const agentsFile = join4(botDir, "AGENTS.md");
-  const localSkillsDir = join4(botDir, "skills");
-  const local = join4(botDir, LOCAL_INSTRUCTIONS);
-  const legacy = join4(botDir, LEGACY_MEMORY);
-  const memoryFile = !existsSync3(local) && isFile(legacy) ? legacy : local;
+  const configFile = join5(botDir, "bot.jsonc");
+  const agentsFile = join5(botDir, "AGENTS.md");
+  const localSkillsDir = join5(botDir, "skills");
+  const local = join5(botDir, LOCAL_INSTRUCTIONS);
+  const legacy = join5(botDir, LEGACY_MEMORY);
+  const memoryFile = !existsSync5(local) && isFile(legacy) ? legacy : local;
   const hasConfig = isFile(configFile);
   const hasAgents = isFile(agentsFile);
   const hasLocalSkills = isDir2(localSkillsDir);
@@ -4743,10 +6392,9 @@ function loadBotFromDir(botDir, name, source, paths) {
     skillsDir: hasLocalSkills ? localSkillsDir : null,
     memoryPath: memoryFile,
     memoryFile: isFile(memoryFile) ? memoryFile : null,
-    sessionsDir: join4(paths.sessionsDir, name),
+    sessionsDir: join5(paths.sessionsDir, name),
     description: typeof raw.description === "string" ? raw.description : "",
     role: typeof raw.role === "string" && raw.role.trim() ? raw.role.trim() : name,
-    taskType: typeof raw.taskType === "string" && raw.taskType.trim() ? raw.taskType.trim() : "work",
     mode: modeRaw,
     spawn: spawnRaw,
     inheritCwdContext: raw.inheritCwdContext !== false,
@@ -4758,10 +6406,10 @@ function loadBotFromDir(botDir, name, source, paths) {
 }
 function scanBotsRoot(dirPath, source, paths, resultMap) {
   if (!isDir2(dirPath)) return;
-  for (const entry of readdirSync2(dirPath, { withFileTypes: true })) {
+  for (const entry of readdirSync3(dirPath, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue;
     if (entry.name.startsWith(".")) continue;
-    const botDir = join4(dirPath, entry.name);
+    const botDir = join5(dirPath, entry.name);
     const bot = loadBotFromDir(botDir, entry.name, source, paths);
     if (bot) {
       resultMap.set(entry.name, bot);
@@ -4773,203 +6421,26 @@ function listBots(homeOpts) {
   const byName = /* @__PURE__ */ new Map();
   scanBotsRoot(paths.botsDir, "shared", paths, byName);
   scanBotsRoot(paths.localBotsDir, "local", paths, byName);
-  return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
+  return [...byName.values()].sort((a, b3) => a.name.localeCompare(b3.name));
 }
 function getBot(name, homeOpts) {
   const bots = listBots(homeOpts);
-  const found = bots.find((b) => b.name === name);
+  const found = bots.find((b3) => b3.name === name);
   if (!found) {
-    const available = bots.map((b) => b.name).join(", ") || "(none)";
+    const available = bots.map((b3) => b3.name).join(", ") || "(none)";
     throw new Error(`Unknown bot "${name}". Available bots: ${available}`);
   }
   return found;
 }
 
-// src/core/repo-docs.ts
-import {
-  existsSync as existsSync4,
-  mkdirSync,
-  readdirSync as readdirSync3,
-  readFileSync as readFileSync3,
-  realpathSync as realpathSync2,
-  statSync as statSync3,
-  writeFileSync
-} from "node:fs";
-import { spawnSync } from "node:child_process";
-import { basename as basename2, dirname as dirname2, isAbsolute as isAbsolute3, join as join5, relative as relative2, resolve as resolve3 } from "node:path";
-function realOrResolve(targetPath) {
-  const abs = resolve3(targetPath);
-  try {
-    return realpathSync2(abs);
-  } catch {
-    return abs;
-  }
-}
-function isInsideDir(targetPath, baseDir) {
-  const rel = relative2(realOrResolve(baseDir), realOrResolve(targetPath));
-  return rel === "" || !rel.startsWith("..") && !isAbsolute3(rel);
-}
-function isInsideBotsHome(targetPath, homeOpts) {
-  const paths = resolveBotsPaths(homeOpts);
-  return isInsideDir(targetPath, isPersonalWorkspace(paths.home) ? paths.metaDir : paths.home);
-}
-function safeJoinInside(baseDir, relPath) {
-  if (!relPath || typeof relPath !== "string") {
-    throw new Error("Expected a non-empty relative file path.");
-  }
-  if (isAbsolute3(relPath)) {
-    throw new Error(`Path must be relative, got absolute path: "${relPath}"`);
-  }
-  const base = resolve3(baseDir);
-  const full = resolve3(base, relPath);
-  const rel = relative2(base, full);
-  if (rel === "" || rel.startsWith("..") || isAbsolute3(rel)) {
-    throw new Error(`Path escapes target directory: "${relPath}"`);
-  }
-  return full;
-}
-function encodeRepoPath(absPath) {
-  const trimmed = resolve3(absPath).replace(/[/\\]+$/, "");
-  let encoded = trimmed.replace(/[:/\\]+/g, "--");
-  if (!encoded.startsWith("--")) {
-    encoded = `--${encoded}`;
-  }
-  if (!encoded.endsWith("--")) {
-    encoded = `${encoded}--`;
-  }
-  return encoded;
-}
-function resolveCanonicalRepoRoot(targetDir) {
-  const abs = realOrResolve(targetDir);
-  if (!existsSync4(abs)) {
-    return abs;
-  }
-  const probeDir = statSync3(abs).isDirectory() ? abs : dirname2(abs);
-  const res = spawnSync(
-    "git",
-    ["-C", probeDir, "rev-parse", "--path-format=absolute", "--git-common-dir"],
-    { encoding: "utf8" }
-  );
-  let gitCommonDir = res.status === 0 ? res.stdout.trim() : "";
-  if (!gitCommonDir) {
-    const fallback = spawnSync("git", ["-C", probeDir, "rev-parse", "--git-common-dir"], {
-      encoding: "utf8"
-    });
-    if (fallback.status === 0 && fallback.stdout.trim()) {
-      gitCommonDir = resolve3(probeDir, fallback.stdout.trim());
-    }
-  }
-  if (!gitCommonDir) {
-    return probeDir;
-  }
-  const resolvedGitDir = realOrResolve(gitCommonDir);
-  if (basename2(resolvedGitDir) === ".git") {
-    return dirname2(resolvedGitDir);
-  }
-  return resolvedGitDir;
-}
-function resolveRepoContext({
-  cwd,
-  repo = null,
-  noRepo = false,
-  homeOpts
-} = {}) {
-  if (noRepo) return null;
-  const paths = resolveBotsPaths(homeOpts);
-  const rawTarget = repo ? resolve3(repo) : cwd ? resolve3(cwd) : null;
-  if (!rawTarget) return null;
-  if (!repo && isInsideBotsHome(rawTarget, paths.home)) {
-    return null;
-  }
-  const repoRoot = resolveCanonicalRepoRoot(rawTarget);
-  const encoded = encodeRepoPath(repoRoot);
-  const dir = join5(paths.repoDocsDir, encoded);
-  const agentsPath = join5(dir, "AGENTS.md");
-  const skillsPath = join5(dir, "skills");
-  return {
-    repoRoot,
-    encoded,
-    dir,
-    exists: existsSync4(dir) && statSync3(dir).isDirectory(),
-    agentsFile: existsSync4(agentsPath) && statSync3(agentsPath).isFile() ? agentsPath : null,
-    skillsDir: existsSync4(skillsPath) && statSync3(skillsPath).isDirectory() ? skillsPath : null
-  };
-}
-function listRepoDocs(homeOpts) {
-  const paths = resolveBotsPaths(homeOpts);
-  if (!existsSync4(paths.repoDocsDir)) return [];
-  const items = [];
-  for (const entry of readdirSync3(paths.repoDocsDir, { withFileTypes: true })) {
-    if (!entry.isDirectory()) continue;
-    const dir = join5(paths.repoDocsDir, entry.name);
-    const agentsPath = join5(dir, "AGENTS.md");
-    const skillsPath = join5(dir, "skills");
-    const skillNames = existsSync4(skillsPath) && statSync3(skillsPath).isDirectory() ? readdirSync3(skillsPath, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort() : [];
-    items.push({
-      encoded: entry.name,
-      dir,
-      hasAgents: existsSync4(agentsPath) && statSync3(agentsPath).isFile(),
-      skills: skillNames
-    });
-  }
-  return items.sort((a, b) => a.encoded.localeCompare(b.encoded));
-}
-function readRepoDoc({
-  cwd,
-  repo,
-  file = "AGENTS.md",
-  homeOpts
-} = {}) {
-  const ctx = resolveRepoContext({ cwd, repo, homeOpts });
-  if (!ctx) {
-    throw new Error(
-      "Could not resolve a target repository. Pass --repo <path> or run from inside a target repository."
-    );
-  }
-  const targetFile = safeJoinInside(ctx.dir, file);
-  if (!existsSync4(targetFile)) {
-    throw new Error(`Repo memory file not found: ${targetFile}`);
-  }
-  return {
-    ...ctx,
-    file: targetFile,
-    content: readFileSync3(targetFile, "utf8")
-  };
-}
-function writeRepoDoc({
-  cwd,
-  repo,
-  file = "AGENTS.md",
-  content,
-  append = false,
-  homeOpts
-}) {
-  if (typeof content !== "string") {
-    throw new Error("Missing content to write.");
-  }
-  const ctx = resolveRepoContext({ cwd, repo, homeOpts });
-  if (!ctx) {
-    throw new Error(
-      "Could not resolve a target repository. Pass --repo <path> or run from inside a target repository."
-    );
-  }
-  const targetFile = safeJoinInside(ctx.dir, file);
-  mkdirSync(dirname2(targetFile), { recursive: true });
-  if (append && existsSync4(targetFile)) {
-    const existing = readFileSync3(targetFile, "utf8");
-    const sep2 = existing.length === 0 || existing.endsWith("\n") ? "" : "\n";
-    writeFileSync(targetFile, `${existing}${sep2}${content}`, "utf8");
-  } else {
-    writeFileSync(targetFile, content, "utf8");
-  }
-  return {
-    ...ctx,
-    file: targetFile,
-    append: Boolean(append)
-  };
-}
+// src/core/teams.ts
+import { randomUUID as randomUUID2 } from "node:crypto";
+import { existsSync as existsSync8, mkdirSync as mkdirSync3, readdirSync as readdirSync4, statSync as statSync4, writeFileSync as writeFileSync3 } from "node:fs";
+import { join as join6 } from "node:path";
 
 // src/core/docs-store.ts
+import { existsSync as existsSync6, mkdirSync as mkdirSync2, readFileSync as readFileSync4, writeFileSync as writeFileSync2 } from "node:fs";
+import { basename as basename3, dirname as dirname5 } from "node:path";
 function assertCanWriteTracked(callerCwd, homeOpts, actionDescription) {
   const paths = resolveBotsPaths(homeOpts);
   if (!isInsideBotsHome(callerCwd, paths.home)) {
@@ -4991,7 +6462,7 @@ function resolveMemoryFile(bot, file) {
 function readBotMemory(botName, { file, homeOpts } = {}) {
   const bot = getBot(botName, homeOpts);
   const targetFile = resolveMemoryFile(bot, file);
-  if (!existsSync5(targetFile)) {
+  if (!existsSync6(targetFile)) {
     throw new Error(`Bot memory file not found: ${targetFile}`);
   }
   return {
@@ -5012,8 +6483,8 @@ function writeBotMemory(botName, {
   }
   const bot = getBot(botName, homeOpts);
   const targetFile = resolveMemoryFile(bot, file);
-  mkdirSync2(dirname3(targetFile), { recursive: true });
-  if (append && existsSync5(targetFile)) {
+  mkdirSync2(dirname5(targetFile), { recursive: true });
+  if (append && existsSync6(targetFile)) {
     const existing = readFileSync4(targetFile, "utf8");
     const sep2 = existing.length === 0 || existing.endsWith("\n") ? "" : "\n";
     writeFileSync2(targetFile, `${existing}${sep2}${content}`, "utf8");
@@ -5030,7 +6501,7 @@ function writeBotMemory(botName, {
 function readBotDoc(botName, { file = "AGENTS.md", homeOpts } = {}) {
   const bot = getBot(botName, homeOpts);
   const targetFile = safeJoinInside(bot.dir, file);
-  if (!existsSync5(targetFile)) {
+  if (!existsSync6(targetFile)) {
     throw new Error(`Bot document not found: ${targetFile}`);
   }
   return {
@@ -5056,7 +6527,7 @@ function writeBotDoc(botName, {
     assertCanWriteTracked(callerCwd, bot.home, `writing "${file}" in shared bot "${bot.name}"`);
   }
   const targetFile = safeJoinInside(bot.dir, file);
-  const nextContent = append && existsSync5(targetFile) ? (() => {
+  const nextContent = append && existsSync6(targetFile) ? (() => {
     const existing = readFileSync4(targetFile, "utf8");
     const sep2 = existing.length === 0 || existing.endsWith("\n") ? "" : "\n";
     return `${existing}${sep2}${content}`;
@@ -5067,7 +6538,7 @@ function writeBotDoc(botName, {
       throw new Error("Invalid bot.jsonc content: expected a JSON object.");
     }
   }
-  mkdirSync2(dirname3(targetFile), { recursive: true });
+  mkdirSync2(dirname5(targetFile), { recursive: true });
   writeFileSync2(targetFile, nextContent, "utf8");
   return {
     bot: bot.name,
@@ -5079,23 +6550,23 @@ function writeBotDoc(botName, {
 }
 
 // src/core/peers.ts
-import { existsSync as existsSync6 } from "node:fs";
-import { isAbsolute as isAbsolute4, resolve as resolve4 } from "node:path";
+import { existsSync as existsSync7 } from "node:fs";
+import { isAbsolute as isAbsolute5, resolve as resolve6 } from "node:path";
 function readPeersFile(filePath, baseHome) {
-  if (!existsSync6(filePath)) return {};
+  if (!existsSync7(filePath)) return {};
   const raw = readJsoncFile(filePath);
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     throw new Error(`Invalid peers config (${filePath}): expected a JSON object.`);
   }
   const map = raw.peers && typeof raw.peers === "object" && !Array.isArray(raw.peers) ? raw.peers : raw;
   const out = {};
-  for (const [alias, target] of Object.entries(map)) {
+  for (const [alias, target2] of Object.entries(map)) {
     if (alias === "peers" || map === raw && alias === "$schema") continue;
-    if (typeof target !== "string" || !target.trim()) {
+    if (typeof target2 !== "string" || !target2.trim()) {
       throw new Error(`Invalid peer target for "${alias}" in ${filePath}: expected non-empty string.`);
     }
-    const expanded = expandTilde(target.trim());
-    const abs = isAbsolute4(expanded) ? expanded : resolve4(baseHome, expanded);
+    const expanded = expandTilde(target2.trim());
+    const abs = isAbsolute5(expanded) ? expanded : resolve6(baseHome, expanded);
     out[alias] = normalizeHomePath(abs);
   }
   return out;
@@ -5155,7 +6626,7 @@ function parseBotRef(rawRef, { homeOpts, callerCwd = process.cwd() } = {}) {
   }
   if (looksLikePath(targetSpec)) {
     const expanded = expandTilde(targetSpec);
-    const abs = isAbsolute4(expanded) ? expanded : resolve4(callerCwd, expanded);
+    const abs = isAbsolute5(expanded) ? expanded : resolve6(callerCwd, expanded);
     const peerHome = normalizeHomePath(abs);
     return {
       raw: rawRef,
@@ -5172,431 +6643,7 @@ function parseBotRef(rawRef, { homeOpts, callerCwd = process.cwd() } = {}) {
   );
 }
 
-// src/commands/doc.ts
-function registerDocCommand(program2) {
-  const doc = program2.command("doc").description("Read or edit bot definition files (writing shared bots/ requires its repo cwd)");
-  doc.command("read <bot-ref>").description("Read a document inside a bot directory").option("--home <dir>", "Explicit workspace directory").option("-g, --global", "Use the personal workspace ~/.herdr-bots/").option("--file <relPath>", "Relative file inside bot directory", "AGENTS.md").action((botRef, opts) => {
-    const ref = parseBotRef(botRef, {
-      homeOpts: workspaceHomeOpts(opts),
-      callerCwd: process.cwd()
-    });
-    const result = readBotDoc(ref.botName, { file: opts.file, homeOpts: ref.targetHome });
-    process.stdout.write(result.content);
-    if (!result.content.endsWith("\n")) process.stdout.write("\n");
-  });
-  doc.command("write <bot-ref>").description("Write or append a file inside a bot directory (validates bot.jsonc)").option("--home <dir>", "Explicit workspace directory").option("-g, --global", "Use the personal workspace ~/.herdr-bots/").option("--file <relPath>", "Relative file inside bot directory", "AGENTS.md").option("--content <text>", "Content to write (otherwise read from stdin)").option("--append", "Append instead of overwriting", false).action((botRef, opts) => {
-    const ref = parseBotRef(botRef, {
-      homeOpts: workspaceHomeOpts(opts),
-      callerCwd: process.cwd()
-    });
-    const content = readContentInput(opts.content);
-    const result = writeBotDoc(ref.botName, {
-      file: opts.file,
-      content,
-      append: Boolean(opts.append),
-      callerCwd: process.cwd(),
-      homeOpts: ref.targetHome
-    });
-    console.log(`${result.append ? "Appended" : "Wrote"} ${result.file}`);
-  });
-}
-
-// src/commands/doctor.ts
-var import_picocolors = __toESM(require_picocolors(), 1);
-
-// src/core/runner.ts
-import { randomUUID as randomUUID3 } from "node:crypto";
-import {
-  copyFileSync as copyFileSync2,
-  cpSync,
-  existsSync as existsSync10,
-  mkdirSync as mkdirSync4,
-  readFileSync as readFileSync6,
-  realpathSync as realpathSync4,
-  renameSync,
-  rmSync,
-  statSync as statSync7,
-  writeFileSync as writeFileSync4
-} from "node:fs";
-import { spawnSync as spawnSync2 } from "node:child_process";
-import { delimiter, dirname as dirname6, join as join8, resolve as resolve6 } from "node:path";
-
-// src/adapters/index.ts
-import { createHash } from "node:crypto";
-import { existsSync as existsSync8, readFileSync as readFileSync5, statSync as statSync5 } from "node:fs";
-import { basename as basename4, dirname as dirname5, join as join6 } from "node:path";
-
-// src/core/local-config.ts
-import { existsSync as existsSync7 } from "node:fs";
-import { dirname as dirname4, resolve as resolve5 } from "node:path";
-var scopes = ["cwd", "bot", "repo"];
-var skillName = /^[^\s./\\:*?"<>|\x00-\x1f][^/\\:*?"<>|\x00-\x1f]*$/u;
-function parseConfig(file) {
-  function invalid(key, reason) {
-    throw new Error(`Invalid config (${file}) ${key}: ${reason}`);
-  }
-  function object(value, key) {
-    if (!value || typeof value !== "object" || Array.isArray(value)) invalid(key, "expected an object");
-    return value;
-  }
-  function settings(raw, prefix) {
-    for (const [key, value] of Object.entries(raw)) {
-      if (key === "trust") {
-        if (value !== "inherit" && value !== "always" && value !== "never") {
-          invalid(prefix + key, "expected inherit, always or never");
-        }
-        continue;
-      }
-      if (key !== "skills" && key !== "context") invalid(prefix + key, "unknown setting");
-      const section = prefix + key;
-      for (const [scope, selection] of Object.entries(object(value, section))) {
-        const field = `${section}.${scope}`;
-        if (!scopes.some((name) => name === scope)) invalid(field, "expected cwd, bot or repo");
-        if (typeof selection === "boolean") continue;
-        if (key === "context") invalid(field, "expected a boolean");
-        if (!Array.isArray(selection) || selection.some(
-          (name) => typeof name !== "string" || !skillName.test(name) || name !== name.trim()
-        )) invalid(field, "expected a boolean or a list of skill directory names");
-      }
-    }
-    return raw;
-  }
-  function route(value, key) {
-    const entry = object(value, key);
-    if (typeof entry.cli !== "string" || !entry.cli.trim()) invalid(key, 'missing "cli"');
-    for (const [name, field] of Object.entries(entry)) {
-      if (name === "fallback") {
-        if (!Array.isArray(field)) invalid(`${key}.fallback`, "expected an array");
-        field.forEach((item, i) => route(item, `${key}.fallback[${i}]`));
-      } else if (!["cli", "provider", "model", "thinking"].includes(name)) {
-        invalid(`${key}.${name}`, "unknown route setting");
-      } else if (field !== null && typeof field !== "string") invalid(`${key}.${name}`, "expected a string");
-    }
-    return entry;
-  }
-  const { $schema, extends: parents, routes, bots, teams, defaults, trustedRoots: trustedRoots2, ...unknown } = object(readJsoncFile(file), "root");
-  if ($schema !== void 0 && typeof $schema !== "string") invalid("$schema", "expected a string");
-  const doc = {};
-  if (trustedRoots2 !== void 0) {
-    if (!Array.isArray(trustedRoots2) || trustedRoots2.some(
-      (root2) => typeof root2 !== "string" || !root2.trim() || root2 !== root2.trim() || root2.includes("\0")
-    )) invalid("trustedRoots", "expected a list of non-empty directory paths");
-    doc.trustedRoots = trustedRoots2;
-  }
-  for (const key of Object.keys(unknown)) invalid(key, "unknown setting");
-  if (parents !== void 0) {
-    for (const path2 of Array.isArray(parents) ? parents : [parents]) {
-      if (typeof path2 !== "string" || !path2.trim()) invalid("extends", "expected non-empty file paths");
-    }
-    doc.extends = parents;
-  }
-  if (routes !== void 0) {
-    doc.routes = Object.fromEntries(Object.entries(object(routes, "routes")).map(([key, value]) => [key, route(value, `routes.${key}`)]));
-  }
-  if (defaults !== void 0) doc.defaults = settings(object(defaults, "defaults"), "defaults.");
-  if (bots !== void 0) {
-    doc.bots = Object.fromEntries(Object.entries(object(bots, "bots")).map(([key, value]) => {
-      const field = `bots.${key}`;
-      const entry = object(value, field);
-      const { route: binding, ...rest } = entry;
-      const override = settings(rest, `${field}.`);
-      if (binding !== void 0) override.route = route(binding, `${field}.route`);
-      return [key, override];
-    }));
-  }
-  if (teams !== void 0) {
-    const name = /^[a-z0-9][a-z0-9_-]*$/;
-    doc.teams = Object.fromEntries(Object.entries(object(teams, "teams")).map(([team, value]) => {
-      const prefix = `teams.${team}`;
-      const section = object(value, prefix);
-      if (!name.test(team) || Object.keys(section).some((k) => k !== "roles")) invalid(prefix, "expected a team name and roles");
-      const roles = Object.entries(object(section.roles, prefix + ".roles")).map(([key, raw]) => {
-        const field = `${prefix}.roles.${key}`;
-        if (!name.test(key)) invalid(field, "invalid role name");
-        const { bot, route: binding, ...rest } = object(raw, field);
-        const override = settings(rest, field + ".");
-        if (bot !== void 0) {
-          if (typeof bot !== "string" || !bot.trim()) invalid(field, "expected a bot reference");
-          override.bot = bot;
-        }
-        if (binding !== void 0) override.route = route(binding, field + ".route");
-        return [key, override];
-      });
-      return [team, { roles: Object.fromEntries(roles) }];
-    }));
-  }
-  return doc;
-}
-function collect(file, layers, visiting = /* @__PURE__ */ new Set()) {
-  if (visiting.has(file)) throw new Error(`Circular "extends" detected in config: ${file}`);
-  visiting.add(file);
-  const doc = parseConfig(file);
-  const parents = doc.extends ?? [];
-  for (const spec of Array.isArray(parents) ? parents : [parents]) {
-    const path2 = resolve5(dirname4(file), expandTilde(spec.trim()));
-    if (!existsSync7(path2)) throw new Error(`Config file not found: ${path2} (extended by ${file})`);
-    collect(path2, layers, visiting);
-  }
-  visiting.delete(file);
-  layers.push({ ...doc, file });
-}
-function loadConfig(homeOpts) {
-  const { localConfigFile: file } = resolveBotsPaths(homeOpts);
-  const layers = [];
-  if (existsSync7(file)) collect(file, layers);
-  return { file, layers };
-}
-function roleOverrides(config, { team, role }) {
-  return config.layers.flatMap((layer) => {
-    const entry = layer.teams?.[team]?.roles?.[role];
-    return entry ? [{ entry, file: layer.file, key: `teams.${team}.roles.${role}` }] : [];
-  });
-}
-function trustedRoots(config) {
-  const layer = [...config.layers].reverse().find((layer2) => layer2.trustedRoots !== void 0);
-  return {
-    file: layer?.file,
-    paths: layer?.trustedRoots?.map((root2) => resolve5(dirname4(layer.file), expandTilde(root2))) ?? []
-  };
-}
-function resolveSettings(config, bot, ref, cwd, role) {
-  const context = { cwd: bot.inheritCwdContext, bot: true, repo: true };
-  const skills = {
-    cwd: bot.inheritCwdContext && !isInsideBotsHome(cwd, bot.home),
-    bot: true,
-    repo: true
-  };
-  const sources = {};
-  let trust = "inherit";
-  const roots = trustedRoots(config);
-  if (roots.file) sources.trustedRoots = { file: roots.file, key: "trustedRoots" };
-  const overrides = [
-    ...config.layers.map((layer) => ({ entry: layer.defaults, file: layer.file, key: "defaults" })),
-    ...config.layers.map((layer) => ({ entry: layer.bots?.[ref], file: layer.file, key: `bots.${ref}` })),
-    ...role ? roleOverrides(config, role) : []
-  ];
-  for (const { entry, file, key: prefix } of overrides) {
-    if (!entry) continue;
-    if (entry.trust !== void 0) {
-      trust = entry.trust;
-      sources.trust = { file, key: `${prefix}.trust` };
-    }
-    for (const scope of scopes) {
-      for (const key of ["context", "skills"]) {
-        if (entry[key]?.[scope] === void 0) continue;
-        const field = `${key}.${scope}`;
-        sources[field] = { file, key: `${prefix}.${field}` };
-      }
-    }
-    Object.assign(context, entry.context);
-    Object.assign(skills, entry.skills);
-  }
-  return { chain: config.layers.map((layer) => layer.file), context, skills, trust, trustedRoots: roots.paths, sources };
-}
-
-// src/core/project-trust.ts
-import { realpathSync as realpathSync3, statSync as statSync4 } from "node:fs";
-import { isAbsolute as isAbsolute5, relative as relative3, sep } from "node:path";
-function canonicalDirectory(path2) {
-  try {
-    const real = realpathSync3.native(path2);
-    return statSync4(real).isDirectory() ? real : null;
-  } catch {
-    return null;
-  }
-}
-function matchRoot(cwd, roots) {
-  if (!roots.length) return null;
-  const target = canonicalDirectory(cwd);
-  if (!target) return null;
-  for (const path2 of roots) {
-    const root2 = canonicalDirectory(path2);
-    if (!root2) continue;
-    const rel = relative3(root2, target);
-    if (!isAbsolute5(rel) && rel !== ".." && !rel.startsWith(".." + sep)) return root2;
-  }
-  return null;
-}
-function supportsProjectTrust(adapter) {
-  return adapter.capabilities.includes("project-trust");
-}
-function resolveProjectTrust(adapter, cwd, requested = "inherit", roots = []) {
-  const matchedRoot = requested === "inherit" ? matchRoot(cwd, roots) : null;
-  const supported = supportsProjectTrust(adapter);
-  const decision = matchedRoot ? "always" : requested;
-  if (!supported && decision !== "inherit") {
-    const reason = `Adapter "${adapter.name}" does not support per-launch project trust`;
-    if (decision === "never") throw new Error(`${reason}. Cannot enforce trust=never.`);
-    return {
-      requested,
-      matchedRoot,
-      supported,
-      effective: "inherit",
-      warning: `${reason}. Using native project trust. A prompt may require manual approval.`
-    };
-  }
-  return { requested, matchedRoot, supported, effective: decision };
-}
-
-// src/adapters/index.ts
-var SESSION_RULES_PATH = join6(ASSETS_DIR, "session-rules.md");
-function readSessionRules() {
-  const rules = readFileSync5(SESSION_RULES_PATH, "utf8").trim();
-  if (!rules) throw new Error(`Empty session rules: ${SESSION_RULES_PATH}`);
-  return rules;
-}
-function isDir3(targetPath) {
-  return Boolean(targetPath && existsSync8(targetPath) && statSync5(targetPath).isDirectory());
-}
-function addUnique(list, item) {
-  if (item && !list.includes(item)) {
-    list.push(item);
-  }
-}
-function hasSkillFile(directory) {
-  return statSync5(join6(directory, "SKILL.md"), { throwIfNoEntry: false })?.isFile() ?? false;
-}
-function addSkills(paths, missing, roots, selection = true) {
-  if (!selection) return;
-  if (selection === true) {
-    for (const root2 of roots) addUnique(existsSync8(root2) ? paths : missing, root2);
-    return;
-  }
-  const pending = new Set(selection);
-  for (const root2 of roots) {
-    if (pending.size === 0) break;
-    const directory = basename4(root2) === "SKILL.md" ? dirname5(root2) : root2;
-    if (hasSkillFile(directory)) {
-      if (pending.delete(basename4(directory))) addUnique(paths, root2);
-      continue;
-    }
-    for (const name of pending) {
-      const dir = join6(root2, name);
-      if (hasSkillFile(dir)) {
-        addUnique(paths, dir);
-        pending.delete(name);
-      }
-    }
-  }
-  for (const name of pending) addUnique(missing, roots.length ? join6(roots[0], name) : name);
-}
-function composeContext({
-  bot,
-  cwd,
-  repoContext = null,
-  settings = {},
-  homeOpts
-}) {
-  const paths = resolveBotsPaths(homeOpts);
-  const promptFiles = [
-    { layer: "session", label: "Session rules", path: SESSION_RULES_PATH }
-  ];
-  const skillPaths = [];
-  const missingSkillPaths = [];
-  if (settings.context?.bot !== false && bot.agentsFile) {
-    promptFiles.push({ layer: "bot", label: "Bot Persona", path: bot.agentsFile });
-  }
-  if (settings.context?.bot !== false && bot.memoryFile) {
-    promptFiles.push({ layer: "bot-memory", label: "Bot Local Instructions", path: bot.memoryFile });
-  }
-  if (settings.context?.repo !== false && repoContext?.agentsFile) {
-    promptFiles.push({
-      layer: "repo",
-      label: "Target Repo Local Memory (Secondary to Target Repo Docs)",
-      path: repoContext.agentsFile
-    });
-  }
-  if (bot.includeBotsSkill && isDir3(paths.botsCliSkillDir)) {
-    addUnique(skillPaths, paths.botsCliSkillDir);
-  }
-  addSkills(skillPaths, missingSkillPaths, bot.skillPaths, settings.skills?.bot);
-  if (repoContext && (repoContext.skillsDir || Array.isArray(settings.skills?.repo))) {
-    const dir = repoContext.skillsDir ?? join6(repoContext.dir, "skills");
-    addSkills(skillPaths, missingSkillPaths, [dir], settings.skills?.repo);
-  }
-  if (cwd) {
-    const selection = settings.skills?.cwd ?? (bot.inheritCwdContext && !isInsideBotsHome(cwd, bot.home));
-    const dir = join6(cwd, ".agents", "skills");
-    if (selection && (Array.isArray(selection) || isDir3(dir))) {
-      addSkills(skillPaths, missingSkillPaths, [dir], selection);
-    }
-  }
-  return { promptFiles, skillPaths, missingSkillPaths };
-}
-function planSinglePromptFile(bot, promptFiles, homeOpts) {
-  if (promptFiles.length === 0) {
-    return { path: null, composed: null };
-  }
-  if (promptFiles.length === 1) {
-    return { path: promptFiles[0].path, composed: null };
-  }
-  const paths = resolveBotsPaths(homeOpts);
-  const hash = createHash("sha256").update(promptFiles.map((f) => f.path).join("\n")).digest("hex").slice(0, 12);
-  const outPath = join6(paths.composedDir, `composed-${bot.name}-${hash}.md`);
-  return {
-    path: outPath,
-    composed: {
-      outputPath: outPath,
-      sources: promptFiles
-    }
-  };
-}
-async function buildCliCommand(bot, route, options = {}) {
-  const { home, metaDir } = resolveBotsPaths(options.homeOpts ?? bot.home);
-  const { adapter } = await new AdapterRegistry(metaDir).load(route.cli);
-  const cwd = options.cwd ?? bot.dir;
-  const settings = options.settings ?? resolveSettings(loadConfig(home), bot, bot.name, cwd);
-  const repoContext = options.repoContext ?? null;
-  const context = composeContext({ bot, cwd, repoContext, settings, homeOpts: home });
-  if (options.team) {
-    context.promptFiles.push(...options.team.promptFiles);
-    for (const path2 of options.team.skillPaths) addUnique(context.skillPaths, path2);
-  }
-  const trust = resolveProjectTrust(adapter, cwd, settings.trust, settings.trustedRoots);
-  const sessionRules = readSessionRules();
-  const hasTaskEnvelope = Boolean(options.hasTaskEnvelope);
-  const command = await adapter.build({
-    hasTaskEnvelope,
-    sessionRules,
-    trust: trust.effective,
-    team: options.team,
-    bot: { ...bot, inheritCwdContext: settings.context?.cwd ?? bot.inheritCwdContext },
-    route,
-    mode: options.mode ?? bot.mode,
-    cwd,
-    repoContext,
-    sessionsDir: options.sessionsDir ?? bot.sessionsDir,
-    ephemeral: Boolean(options.ephemeral),
-    context,
-    planSinglePromptFile: () => planSinglePromptFile(bot, context.promptFiles, home)
-  });
-  if (!Array.isArray(command?.args) || !command.args.every((arg) => typeof arg === "string")) {
-    throw new Error(`Adapter "${route.cli}" must return args: string[].`);
-  }
-  const composed = command.composedPrompt;
-  const passesFile = (path2) => command.args.some((arg) => arg === path2 || arg.endsWith("=" + path2));
-  const carriesRules = passesFile(SESSION_RULES_PATH) || command.args.some((arg) => arg.includes(sessionRules)) || composed?.sources.some((src) => src.path === SESSION_RULES_PATH) && passesFile(composed.outputPath);
-  if (!carriesRules && !hasTaskEnvelope) {
-    throw new Error(`Adapter "${route.cli}" must pass the session rules via prompt files or sessionRules for interactive launches. See the adapter guide.`);
-  }
-  return {
-    trust,
-    cmd: adapter.binary,
-    args: command.args,
-    needsSessionDir: Boolean(command.sessionsDir && !options.ephemeral),
-    sessionsDir: command.sessionsDir ?? null,
-    composedPrompt: command.composedPrompt ?? null,
-    inlinePromptFiles: (command.inlinePromptFiles ?? []).filter((file) => file.layer !== "session"),
-    inlineSessionRules: carriesRules ? void 0 : sessionRules,
-    notes: [...command.notes ?? [], ...trust.warning ? [trust.warning] : []],
-    context
-  };
-}
-
 // src/core/teams.ts
-import { randomUUID as randomUUID2 } from "node:crypto";
-import { existsSync as existsSync9, mkdirSync as mkdirSync3, readdirSync as readdirSync4, statSync as statSync6, writeFileSync as writeFileSync3 } from "node:fs";
-import { join as join7 } from "node:path";
 function checkName(name, kind) {
   if (typeof name !== "string" || !/^[a-z0-9][a-z0-9_-]*$/.test(name)) {
     throw new Error(`Invalid ${kind} name: ${String(name)}`);
@@ -5604,7 +6651,7 @@ function checkName(name, kind) {
 }
 function fields(raw, where, allowed) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error(`${where}: expected an object`);
-  const extra = allowed && Object.keys(raw).find((k) => !allowed.includes(k));
+  const extra = allowed && Object.keys(raw).find((k3) => !allowed.includes(k3));
   if (extra !== void 0) throw new Error(`${where}: unknown property "${extra}"`);
   return raw;
 }
@@ -5615,15 +6662,15 @@ function names(value, field) {
   return [...new Set(value)];
 }
 function root(paths, source) {
-  return join7(paths.metaDir, source === "local" ? "teams.local" : "teams");
+  return join6(paths.metaDir, source === "local" ? "teams.local" : "teams");
 }
 function teamNames(paths) {
   const result = /* @__PURE__ */ new Set();
   for (const source of ["shared", "local"]) {
     const dir = root(paths, source);
-    if (!existsSync9(dir)) continue;
+    if (!existsSync8(dir)) continue;
     for (const item of readdirSync4(dir, { withFileTypes: true })) {
-      if (item.isDirectory() && !item.name.startsWith(".") && existsSync9(join7(dir, item.name, "team.jsonc"))) {
+      if (item.isDirectory() && !item.name.startsWith(".") && existsSync8(join6(dir, item.name, "team.jsonc"))) {
         result.add(item.name);
       }
     }
@@ -5632,10 +6679,10 @@ function teamNames(paths) {
 }
 function loadTeam(paths, name, config = loadConfig(paths.home)) {
   checkName(name, "team");
-  const source = existsSync9(join7(root(paths, "local"), name, "team.jsonc")) ? "local" : "shared";
-  const dir = join7(root(paths, source), name);
-  const file = join7(dir, "team.jsonc");
-  if (!existsSync9(file)) throw new Error(`Unknown team "${name}". Run bots team ls.`);
+  const source = existsSync8(join6(root(paths, "local"), name, "team.jsonc")) ? "local" : "shared";
+  const dir = join6(root(paths, source), name);
+  const file = join6(dir, "team.jsonc");
+  if (!existsSync8(file)) throw new Error(`Unknown team "${name}". Run bots team ls.`);
   const raw = fields(readJsoncFile(file), file, ["$schema", "description", "leader", "roles"]);
   const { leader, description = "" } = raw;
   checkName(leader, "leader");
@@ -5644,7 +6691,9 @@ function loadTeam(paths, name, config = loadConfig(paths.home)) {
   if (!Object.hasOwn(definitions, leader)) throw new Error(`${file}: unknown leader "${leader}"`);
   const roles = /* @__PURE__ */ Object.create(null);
   for (const layer of config.layers) {
-    for (const key of Object.keys(layer.teams?.[name]?.roles ?? {})) {
+    for (const id of Object.keys(layer.roles ?? {})) {
+      const [teamName, key] = id.split("/");
+      if (teamName !== name) continue;
       if (!Object.hasOwn(definitions, key)) throw new Error(`${layer.file}: unknown role ${name}.${key}`);
     }
   }
@@ -5667,8 +6716,8 @@ function loadTeam(paths, name, config = loadConfig(paths.home)) {
     }
     const skills = names(spec.skills, where + ".skills");
     for (const skill of skills) {
-      const path2 = join7(dir, "skills", skill, "SKILL.md");
-      if (!statSync6(path2, { throwIfNoEntry: false })?.isFile()) throw new Error(`${where}: missing ${path2}`);
+      const path2 = join6(dir, "skills", skill, "SKILL.md");
+      if (!statSync4(path2, { throwIfNoEntry: false })?.isFile()) throw new Error(`${where}: missing ${path2}`);
     }
     roles[role] = { bot, mode, spawn, skills };
   }
@@ -5702,14 +6751,14 @@ function resolveMember(paths, config, teamName, requestedRole) {
   }
   const promptFiles = [];
   for (const layer of ["team", "role"]) {
-    const dir = layer === "team" ? team.dir : join7(team.dir, "roles", role);
+    const dir = layer === "team" ? team.dir : join6(team.dir, "roles", role);
     const label = layer === "team" ? `Team ${name}` : `Role ${role}`;
-    const shared = join7(dir, "AGENTS.md");
-    const local = join7(dir, LOCAL_INSTRUCTIONS);
-    if (existsSync9(shared)) promptFiles.push({ layer, label, path: shared });
-    if (existsSync9(local)) promptFiles.push({ layer: `${layer}-local`, label: `${label} local`, path: local });
+    const shared = join6(dir, "AGENTS.md");
+    const local = join6(dir, LOCAL_INSTRUCTIONS);
+    if (existsSync8(shared)) promptFiles.push({ layer, label, path: shared });
+    if (existsSync8(local)) promptFiles.push({ layer: `${layer}-local`, label: `${label} local`, path: local });
   }
-  const skillPaths = member.skills.map((skill) => join7(team.dir, "skills", skill));
+  const skillPaths = member.skills.map((skill) => join6(team.dir, "skills", skill));
   return { ...member, team: name, dir: team.dir, role, runId, promptFiles, skillPaths };
 }
 function initTeam(paths, name, bot, local) {
@@ -5718,152 +6767,453 @@ function initTeam(paths, name, bot, local) {
   const ref = parseBotRef(bot, { homeOpts: paths.home, callerCwd: paths.home });
   getBot(ref.botName, ref.targetHome);
   const base = root(paths, local ? "local" : "shared");
-  const dir = join7(base, name);
+  const dir = join6(base, name);
   mkdirSync3(base, { recursive: true });
   mkdirSync3(dir);
   const config = { $schema: "../../runtime/schemas/team.schema.json", leader: "leader", roles: { leader: { bot, spawn: [], skills: [] } } };
-  writeFileSync3(join7(dir, "team.jsonc"), JSON.stringify(config, null, 2) + "\n");
-  writeFileSync3(join7(dir, "AGENTS.md"), `# ${name}
+  writeFileSync3(join6(dir, "team.jsonc"), JSON.stringify(config, null, 2) + "\n");
+  writeFileSync3(join6(dir, "AGENTS.md"), `# ${name}
 
 Follow the target project's instructions and the assigned role.
 `);
-  mkdirSync3(join7(dir, "roles/leader"), { recursive: true });
-  writeFileSync3(join7(dir, "roles/leader/AGENTS.md"), "# Leader\n\nCoordinate this team's work and verify the result.\n");
-  mkdirSync3(join7(dir, "skills"));
+  mkdirSync3(join6(dir, "roles/leader"), { recursive: true });
+  writeFileSync3(join6(dir, "roles/leader/AGENTS.md"), "# Leader\n\nCoordinate this team's work and verify the result.\n");
+  mkdirSync3(join6(dir, "skills"));
   return dir;
 }
 
-// src/core/routing.ts
-function normalizeProvider(provider) {
-  if (!provider || typeof provider !== "string") return null;
-  const trimmed = provider.trim();
-  if (!trimmed || trimmed === "default" || trimmed === "\u9ED8\u8BA4") return null;
-  return trimmed;
+// src/commands/config.ts
+function target(paths, config, bot, id) {
+  if (!id) return { path: bot ? ["bots", bot, "launch"] : ["defaults", "launch"], botRef: bot };
+  const [team, role, ...extra] = id.split("/");
+  if (!role || extra.length) throw new Error("Expected --role <team/role>.");
+  const member = loadTeam(paths, team, config).roles[role];
+  if (!member) throw new Error(`Unknown role ${id}`);
+  return { path: ["roles", id, "launch"], botRef: member.bot, role: { team, role } };
 }
-function normalizeEntry(entry, label) {
-  if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
-    throw new Error(`Invalid route entry (${label}): expected an object.`);
-  }
-  const obj = entry;
-  if (typeof obj.cli !== "string" || !obj.cli.trim()) {
-    throw new Error(`Invalid route entry (${label}): missing "cli".`);
-  }
-  return {
-    cli: obj.cli.trim(),
-    provider: normalizeProvider(obj.provider),
-    model: typeof obj.model === "string" && obj.model.trim() ? obj.model.trim() : null,
-    thinking: typeof obj.thinking === "string" && obj.thinking.trim() ? obj.thinking.trim() : null,
-    fallback: Array.isArray(obj.fallback) ? obj.fallback.map((fb, idx) => normalizeEntry(fb, `${label}.fallback[${idx}]`)) : []
-  };
+function describe(paths, config, bot, id) {
+  const selected = target(paths, config, bot, id);
+  const { envSource, ...launch } = resolveLaunch(config, selected);
+  return { file: config.file, chain: config.layers.map((l2) => l2.file), target: selected.path.join("."), launch };
 }
-function configuredClis(routing) {
-  const names2 = /* @__PURE__ */ new Set();
-  function visit2(entry) {
-    names2.add(entry.cli);
-    entry.fallback.forEach(visit2);
-  }
-  for (const section of ["routes", "bots", "roles"]) {
-    for (const [key, value] of Object.entries(routing[section])) {
-      visit2(normalizeEntry(value, `${section}.${key}`));
+function printSummary({ target: target2, launch }) {
+  const { matchedBy, sourceFile, profile, ...settings } = launch;
+  const via = target2 === matchedBy + ".launch" ? "" : " via " + matchedBy + ".launch";
+  console.log(`${target2}${via}${profile ? " \u2192 profiles." + profile : ""}`);
+  if (sourceFile) console.log(`Source: ${sourceFile}`);
+  console.log(JSON.stringify(settings, (key, v2) => {
+    if (key === "envSource" || v2 === null || Array.isArray(v2) && !v2.length) return void 0;
+    return v2;
+  }, 2));
+}
+function editLaunch(paths, before, path2, value) {
+  const edits = modify(before, path2, value, {
+    formattingOptions: { insertSpaces: true, tabSize: 2, eol: before.includes("\r\n") ? "\r\n" : "\n" }
+  });
+  const after = applyEdits(before, edits);
+  const config = loadConfig(paths.home, after);
+  return { after, config };
+}
+function saveConfig(file, before, after) {
+  const temp = file + "." + randomUUID3() + ".tmp";
+  try {
+    writeFileSync4(temp, after, { mode: 384, flag: "wx" });
+    if (!lstatSync2(file).isFile() || readFileSync5(file, "utf8") !== before) {
+      throw new Error("Config changed or is a symlink. Review the file and try again.");
     }
+    renameSync(temp, file);
+  } finally {
+    rmSync(temp, { force: true });
   }
-  return names2;
 }
-function loadModelRouting(homeOpts, config = loadConfig(homeOpts)) {
-  const routes = /* @__PURE__ */ Object.create(null);
-  const bots = /* @__PURE__ */ Object.create(null);
-  const roles = /* @__PURE__ */ Object.create(null);
-  const sources = {};
-  for (const layer of config.layers) {
-    for (const [team, section] of Object.entries(layer.teams ?? {})) {
-      for (const [role, entry] of Object.entries(section.roles)) {
-        if (!entry.route) continue;
-        const key = `teams.${team}.roles.${role}`;
-        roles[key] = entry.route;
-        sources[key] = layer.file;
+var aborted = /* @__PURE__ */ Symbol("cancelled");
+async function ask(answer) {
+  const value = await answer;
+  if (pD(value)) throw aborted;
+  return value;
+}
+async function edit(paths, bot, id) {
+  if (!process.stdin.isTTY || !process.stdout.isTTY) throw new Error("config --edit requires an interactive terminal.");
+  const file = paths.localConfigFile;
+  const before = readFileSync5(file, "utf8");
+  const config = loadConfig(paths.home, before);
+  Ie(`Edit launch in ${file}`);
+  if (!bot && !id) {
+    const selection = await ask(ve({
+      message: "Choose a launch to configure",
+      options: [
+        { label: "Workspace default", value: "default" },
+        ...listBots(paths.home).map((b3) => ({ label: "Bot \xB7 " + b3.name, value: "bot:" + b3.name })),
+        ...teamNames(paths).flatMap((name) => Object.keys(loadTeam(paths, name, config).roles).map((role) => ({ label: "Role \xB7 " + name + "/" + role, value: "role:" + name + "/" + role })))
+      ]
+    }));
+    if (selection.startsWith("bot:")) bot = selection.slice(4);
+    if (selection.startsWith("role:")) id = selection.slice(5);
+  }
+  const { path: path2 } = target(paths, config, bot, id);
+  const local = config.layers.at(-1);
+  const old = (id ? local.roles?.[id] : bot ? local.bots?.[bot] : local.defaults)?.launch;
+  const profiles = new Set(config.layers.flatMap((layer) => Object.keys(layer.profiles ?? {})));
+  const choice = await ask(ve({
+    message: `Set ${path2.join(".")} (replaces the whole launch)`,
+    initialValue: typeof old === "string" ? "profile:" + old : old?.cli,
+    options: [
+      ...new AdapterRegistry(paths.metaDir).names.map((value) => ({ label: value, value })),
+      ...[...profiles].map((name) => ({ label: "Profile \xB7 " + name, value: "profile:" + name }))
+    ]
+  }));
+  let binding;
+  if (choice.startsWith("profile:")) binding = choice.slice(8);
+  else {
+    const launch = typeof old === "object" && old.cli === choice ? { ...old } : { cli: choice };
+    for (const field of ["model", "provider", "thinking", "command"]) {
+      const value = (await ask(he({ message: field + " (optional)", initialValue: launch[field] ?? "", defaultValue: "" })) ?? "").trim();
+      if (value) launch[field] = value;
+      else delete launch[field];
+    }
+    const args = await ask(he({
+      message: "Additional arguments as a JSON array (visible in process listings)",
+      initialValue: JSON.stringify(launch.args ?? []),
+      validate: (raw) => {
+        try {
+          const a = JSON.parse(raw);
+          if (Array.isArray(a) && a.every((v2) => typeof v2 === "string")) return;
+        } catch {
+        }
+        return 'Use an array of strings, e.g. ["--verbose"]';
       }
-    }
-    for (const [name, entry] of Object.entries(layer.routes ?? {})) {
-      routes[name] = entry;
-      sources[`routes.${name}`] = layer.file;
-    }
-    for (const [name, entry] of Object.entries(layer.bots ?? {})) {
-      if (!entry.route) continue;
-      bots[name] = entry.route;
-      sources[`bots.${name}`] = layer.file;
-    }
-  }
-  return { file: config.file, chain: config.layers.map((layer) => layer.file), routes, bots, roles, sources };
-}
-function resolveRoute({
-  botName,
-  role,
-  botRef,
-  config,
-  taskType,
-  overrides = {},
-  fallbackIndex = null,
-  homeOpts,
-  fallbackHomeOpts = null
-}) {
-  const hasFullExplicit = Boolean(overrides.cli && overrides.model);
-  let base;
-  let matchedBy = "explicit";
-  let routingFile = null;
-  if (!hasFullExplicit) {
-    let routing = loadModelRouting(homeOpts, config);
-    const roleKey = role && `teams.${role.team}.roles.${role.role}`;
-    const roleRoute = roleKey && routing.roles[roleKey];
-    if (!roleRoute && fallbackHomeOpts && !Object.keys(routing.routes).length && !Object.keys(routing.bots).length) {
-      routing = loadModelRouting(fallbackHomeOpts);
-    }
-    const key = botRef && routing.bots[botRef] ? botRef : botName;
-    if (roleKey && roleRoute) {
-      matchedBy = roleKey;
-      base = normalizeEntry(roleRoute, matchedBy);
-    } else if (key && routing.bots[key]) {
-      matchedBy = `bots.${key}`;
-      base = normalizeEntry(routing.bots[key], matchedBy);
-    } else if (taskType && routing.routes[taskType]) {
-      matchedBy = `routes.${taskType}`;
-      base = normalizeEntry(routing.routes[taskType], matchedBy);
-    } else {
-      const available = Object.keys(routing.routes).join(", ") || "(none)";
-      throw new Error(
-        `No route found for bot="${botName ?? ""}" taskType="${taskType ?? ""}" in ${routing.file}. Available task types: ${available}`
-      );
-    }
-    routingFile = routing.sources[matchedBy];
-    if (fallbackIndex !== null && fallbackIndex !== void 0) {
-      const idx = Number(fallbackIndex);
-      if (!Number.isInteger(idx) || idx < 0 || idx >= base.fallback.length) {
-        throw new Error(
-          `Fallback index ${fallbackIndex} out of range for ${matchedBy} (available: ${base.fallback.length}).`
-        );
+    }));
+    const extra = JSON.parse(args);
+    if (extra.length) launch.args = extra;
+    else delete launch.args;
+    const keys = Object.keys(launch.env ?? {});
+    if (await ask(ye({ message: `Replace environment variables (${keys.join(", ") || "none"})?`, initialValue: false }))) {
+      const environment = /* @__PURE__ */ Object.create(null);
+      while (true) {
+        const name = (await ask(he({ message: "Variable name (empty to finish)", defaultValue: "" })) ?? "").trim();
+        if (!name) break;
+        const value = await ask(ge({
+          message: `${name} (stored in plain text in local config)`,
+          mask: "*",
+          validate: (value2) => value2 ? void 0 : "Enter a value"
+        }));
+        environment[name] = value;
       }
-      base = base.fallback[idx];
-      matchedBy = `${matchedBy}.fallback[${idx}]`;
+      if (Object.keys(environment).length) launch.env = environment;
+      else delete launch.env;
     }
-  } else {
-    base = {
-      cli: overrides.cli,
-      provider: null,
-      model: overrides.model,
-      thinking: null,
-      fallback: []
+    binding = launch;
+  }
+  const { after, config: candidate } = editLaunch(paths, before, path2, binding);
+  const summary = describe(paths, candidate, bot, id);
+  printSummary(summary);
+  if (!await ask(ye({ message: "Save this launch?", initialValue: false }))) throw aborted;
+  saveConfig(file, before, after);
+  Se("Saved. Start a new session to use the change.");
+}
+function registerConfigCommand(program2) {
+  addWorkspaceOption(program2.command("config [bot-ref]").description("Inspect the default, bot or team launch. Use --edit for interactive changes.")).option("--role <team/role>", "Select a team role").option("--edit", "Edit a local launch interactively with confirmation").option("--json", "Show the effective launch and source without environment values").action(async (bot, opts) => {
+    if (bot && opts.role) throw new Error("Choose a bot or --role.");
+    if (opts.edit && opts.json) throw new Error("Choose --edit or --json.");
+    const paths = resolveBotsPaths(workspaceHomeOpts(opts));
+    if (opts.edit) {
+      try {
+        await edit(paths, bot, opts.role);
+      } catch (error) {
+        if (error !== aborted) throw error;
+        xe("No changes saved.");
+      }
+      return;
+    }
+    const config = loadConfig(paths.home);
+    const summary = describe(paths, config, bot, opts.role);
+    if (opts.json) return console.log(JSON.stringify(summary, null, 2));
+    printSummary(summary);
+    console.log("Use bots config --edit to configure a launch.");
+  });
+}
+
+// src/commands/doc.ts
+function registerDocCommand(program2) {
+  const doc = program2.command("doc").description("Read or edit bot definition files (writing shared bots/ requires its repo cwd)");
+  doc.command("read <bot-ref>").description("Read a document inside a bot directory").option("--home <dir>", "Explicit workspace directory").option("-g, --global", "Use the personal workspace ~/.herdr-bots/").option("--file <relPath>", "Relative file inside bot directory", "AGENTS.md").action((botRef, opts) => {
+    const ref = parseBotRef(botRef, {
+      homeOpts: workspaceHomeOpts(opts),
+      callerCwd: process.cwd()
+    });
+    const result = readBotDoc(ref.botName, { file: opts.file, homeOpts: ref.targetHome });
+    process.stdout.write(result.content);
+    if (!result.content.endsWith("\n")) process.stdout.write("\n");
+  });
+  doc.command("write <bot-ref>").description("Write or append a file inside a bot directory (validates bot.jsonc)").option("--home <dir>", "Explicit workspace directory").option("-g, --global", "Use the personal workspace ~/.herdr-bots/").option("--file <relPath>", "Relative file inside bot directory", "AGENTS.md").option("--content <text>", "Content to write (otherwise read from stdin)").option("--append", "Append instead of overwriting", false).action((botRef, opts) => {
+    const ref = parseBotRef(botRef, {
+      homeOpts: workspaceHomeOpts(opts),
+      callerCwd: process.cwd()
+    });
+    const content = readContentInput(opts.content);
+    const result = writeBotDoc(ref.botName, {
+      file: opts.file,
+      content,
+      append: Boolean(opts.append),
+      callerCwd: process.cwd(),
+      homeOpts: ref.targetHome
+    });
+    console.log(`${result.append ? "Appended" : "Wrote"} ${result.file}`);
+  });
+}
+
+// src/commands/doctor.ts
+var import_picocolors3 = __toESM(require_picocolors(), 1);
+
+// src/core/runner.ts
+import { randomUUID as randomUUID4 } from "node:crypto";
+import {
+  cpSync,
+  existsSync as existsSync10,
+  mkdirSync as mkdirSync4,
+  readFileSync as readFileSync7,
+  realpathSync as realpathSync4,
+  renameSync as renameSync2,
+  rmSync as rmSync2,
+  statSync as statSync7,
+  writeFileSync as writeFileSync5
+} from "node:fs";
+import { spawnSync as spawnSync3 } from "node:child_process";
+import { delimiter, dirname as dirname7, join as join8, resolve as resolve7 } from "node:path";
+
+// src/adapters/index.ts
+import { createHash } from "node:crypto";
+import { existsSync as existsSync9, readFileSync as readFileSync6, statSync as statSync6 } from "node:fs";
+import { basename as basename4, dirname as dirname6, join as join7 } from "node:path";
+
+// src/core/project-trust.ts
+import { realpathSync as realpathSync3, statSync as statSync5 } from "node:fs";
+import { isAbsolute as isAbsolute6, relative as relative3, sep } from "node:path";
+function canonicalDirectory(path2) {
+  try {
+    const real = realpathSync3.native(path2);
+    return statSync5(real).isDirectory() ? real : null;
+  } catch {
+    return null;
+  }
+}
+function matchRoot(cwd, roots) {
+  if (!roots.length) return null;
+  const target2 = canonicalDirectory(cwd);
+  if (!target2) return null;
+  for (const path2 of roots) {
+    const root2 = canonicalDirectory(path2);
+    if (!root2) continue;
+    const rel = relative3(root2, target2);
+    if (!isAbsolute6(rel) && rel !== ".." && !rel.startsWith(".." + sep)) return root2;
+  }
+  return null;
+}
+function projectTrustSupport(adapter) {
+  if (adapter.capabilities.includes("project-trust")) return "full";
+  if (adapter.capabilities.includes("project-trust-grant")) return "grant";
+  return "native";
+}
+function resolveProjectTrust(adapter, cwd, requested = "inherit", roots = []) {
+  const matchedRoot = requested === "inherit" ? matchRoot(cwd, roots) : null;
+  const decision = matchedRoot ? "always" : requested;
+  const support = projectTrustSupport(adapter);
+  const supported = support === "full" || support === "grant" && decision !== "never";
+  if (!supported && decision !== "inherit") {
+    const reason = `Adapter "${adapter.name}" does not support per-launch project trust`;
+    if (decision === "never") throw new Error(`Adapter "${adapter.name}": Cannot enforce trust=never.`);
+    return {
+      requested,
+      matchedRoot,
+      supported,
+      effective: "inherit",
+      warning: `${reason}. Using native project trust. A prompt may require manual approval.`
     };
   }
-  const cli = overrides.cli ?? base.cli;
-  const cliChanged = Boolean(overrides.cli && overrides.cli !== base.cli);
+  return { requested, matchedRoot, supported, effective: decision };
+}
+
+// src/adapters/index.ts
+var SESSION_RULES_PATH = join7(ASSETS_DIR, "session-rules.md");
+function readSessionRules() {
+  const rules = readFileSync6(SESSION_RULES_PATH, "utf8").trim();
+  if (!rules) throw new Error(`Empty session rules: ${SESSION_RULES_PATH}`);
+  return rules;
+}
+function isDir3(targetPath) {
+  return Boolean(targetPath && existsSync9(targetPath) && statSync6(targetPath).isDirectory());
+}
+function addUnique(list, item) {
+  if (item && !list.includes(item)) {
+    list.push(item);
+  }
+}
+function hasSkillFile(directory) {
+  return statSync6(join7(directory, "SKILL.md"), { throwIfNoEntry: false })?.isFile() ?? false;
+}
+function addSkills(paths, missing, roots, selection = true) {
+  if (!selection) return;
+  if (selection === true) {
+    for (const root2 of roots) addUnique(existsSync9(root2) ? paths : missing, root2);
+    return;
+  }
+  const pending = new Set(selection);
+  for (const root2 of roots) {
+    if (pending.size === 0) break;
+    const directory = basename4(root2) === "SKILL.md" ? dirname6(root2) : root2;
+    if (hasSkillFile(directory)) {
+      if (pending.delete(basename4(directory))) addUnique(paths, root2);
+      continue;
+    }
+    for (const name of pending) {
+      const dir = join7(root2, name);
+      if (hasSkillFile(dir)) {
+        addUnique(paths, dir);
+        pending.delete(name);
+      }
+    }
+  }
+  for (const name of pending) addUnique(missing, roots.length ? join7(roots[0], name) : name);
+}
+function composeContext({
+  bot,
+  cwd,
+  repoContext = null,
+  settings = {},
+  homeOpts
+}) {
+  const paths = resolveBotsPaths(homeOpts);
+  const promptFiles = [
+    { layer: "session", label: "Session rules", path: SESSION_RULES_PATH }
+  ];
+  const skillPaths = [];
+  const missingSkillPaths = [];
+  if (settings.context?.bot !== false && bot.agentsFile) {
+    promptFiles.push({ layer: "bot", label: "Bot Persona", path: bot.agentsFile });
+  }
+  if (settings.context?.bot !== false && bot.memoryFile) {
+    promptFiles.push({ layer: "bot-memory", label: "Bot Local Instructions", path: bot.memoryFile });
+  }
+  if (settings.context?.repo !== false && repoContext?.agentsFile) {
+    promptFiles.push({
+      layer: "repo",
+      label: "Target Repo Local Memory (Secondary to Target Repo Docs)",
+      path: repoContext.agentsFile
+    });
+  }
+  if (bot.includeBotsSkill && isDir3(paths.botsCliSkillDir)) {
+    addUnique(skillPaths, paths.botsCliSkillDir);
+  }
+  addSkills(skillPaths, missingSkillPaths, bot.skillPaths, settings.skills?.bot);
+  if (repoContext && (repoContext.skillsDir || Array.isArray(settings.skills?.repo))) {
+    const dir = repoContext.skillsDir ?? join7(repoContext.dir, "skills");
+    addSkills(skillPaths, missingSkillPaths, [dir], settings.skills?.repo);
+  }
+  if (cwd) {
+    const selection = settings.skills?.cwd ?? (bot.inheritCwdContext && !isInsideBotsHome(cwd, bot.home));
+    const dir = join7(cwd, ".agents", "skills");
+    if (selection && (Array.isArray(selection) || isDir3(dir))) {
+      addSkills(skillPaths, missingSkillPaths, [dir], selection);
+    }
+  }
+  return { promptFiles, skillPaths, missingSkillPaths };
+}
+function planSinglePromptFile(bot, promptFiles, homeOpts) {
+  if (promptFiles.length === 0) {
+    return { path: null, composed: null };
+  }
+  if (promptFiles.length === 1) {
+    return { path: promptFiles[0].path, composed: null };
+  }
+  const paths = resolveBotsPaths(homeOpts);
+  const hash = createHash("sha256").update(promptFiles.map((f) => f.path).join("\n")).digest("hex").slice(0, 12);
+  const outPath = join7(paths.composedDir, `composed-${bot.name}-${hash}.md`);
   return {
-    cli,
-    provider: overrides.provider !== void 0 ? normalizeProvider(overrides.provider) : cliChanged ? null : base.provider,
-    model: overrides.model ?? (cliChanged ? null : base.model),
-    thinking: overrides.thinking ?? base.thinking,
-    fallback: base.fallback ?? [],
-    matchedBy,
-    routingFile
+    path: outPath,
+    composed: {
+      outputPath: outPath,
+      sources: promptFiles
+    }
   };
+}
+async function buildCliCommand(bot, launch, options = {}) {
+  const { home, metaDir } = resolveBotsPaths(options.homeOpts ?? bot.home);
+  const { adapter } = await new AdapterRegistry(metaDir).load(launch.cli);
+  const cwd = options.cwd ?? bot.dir;
+  const settings = options.settings ?? resolveSettings(loadConfig(home), bot, bot.name, cwd);
+  const repoContext = options.repoContext ?? null;
+  const context = composeContext({ bot, cwd, repoContext, settings, homeOpts: home });
+  if (options.team) {
+    context.promptFiles.push(...options.team.promptFiles);
+    for (const path2 of options.team.skillPaths) addUnique(context.skillPaths, path2);
+  }
+  const trust = resolveProjectTrust(adapter, cwd, settings.trust, settings.trustedRoots);
+  const sessionRules = readSessionRules();
+  const hasTaskEnvelope = Boolean(options.hasTaskEnvelope);
+  const command = await adapter.build({
+    hasTaskEnvelope,
+    sessionRules,
+    trust: trust.effective,
+    team: options.team,
+    bot: { ...bot, inheritCwdContext: settings.context?.cwd ?? bot.inheritCwdContext },
+    launch,
+    mode: options.mode ?? bot.mode,
+    cwd,
+    repoContext,
+    sessionsDir: options.sessionsDir ?? bot.sessionsDir,
+    ephemeral: Boolean(options.ephemeral),
+    context,
+    planSinglePromptFile: () => planSinglePromptFile(bot, context.promptFiles, home)
+  });
+  if (!Array.isArray(command?.args) || !command.args.every((arg) => typeof arg === "string")) {
+    throw new Error(`Adapter "${launch.cli}" must return args: string[].`);
+  }
+  const composed = command.composedPrompt;
+  const passesFile = (path2) => command.args.some((arg) => arg === path2 || arg.endsWith("=" + path2));
+  const carriesRules = passesFile(SESSION_RULES_PATH) || command.args.some((arg) => arg.includes(sessionRules)) || composed?.sources.some((src) => src.path === SESSION_RULES_PATH) && passesFile(composed.outputPath);
+  if (!carriesRules && !hasTaskEnvelope) {
+    throw new Error(`Adapter "${launch.cli}" must pass the session rules via prompt files or sessionRules for interactive launches. See the adapter guide.`);
+  }
+  return {
+    trust,
+    cmd: launch.command ?? adapter.binary,
+    args: [...command.args, ...launch.args ?? []],
+    needsSessionDir: Boolean(command.sessionsDir && !options.ephemeral),
+    sessionsDir: command.sessionsDir ?? null,
+    composedPrompt: command.composedPrompt ?? null,
+    inlinePromptFiles: (command.inlinePromptFiles ?? []).filter((file) => file.layer !== "session"),
+    inlineSessionRules: carriesRules ? void 0 : sessionRules,
+    notes: [...command.notes ?? [], ...trust.warning ? [trust.warning] : []],
+    context
+  };
+}
+
+// src/core/launch-env.ts
+import { spawnSync as spawnSync2 } from "node:child_process";
+function launchEnvironment(source, parent) {
+  let value = readJsoncFile(source.file);
+  for (const key of source.path) {
+    if (!value || typeof value !== "object" || !Object.hasOwn(value, key)) {
+      throw new Error("Launch environment changed. Preview again.");
+    }
+    value = value[key];
+  }
+  checkEnv(value, "launch.env");
+  return { ...parent, ...value, BOTS_LAUNCH_ENV: Object.keys(value).join(",") };
+}
+function parentEnvironment() {
+  const env = { ...process.env };
+  for (const key of (env.BOTS_LAUNCH_ENV ?? "").split(",")) {
+    if (key) delete env[key];
+  }
+  delete env.BOTS_LAUNCH_ENV;
+  return env;
+}
+function runWithEnvironment([spec, command, ...args]) {
+  const env = launchEnvironment(JSON.parse(spec), parentEnvironment());
+  const result = spawnSync2(command, args, { env, stdio: "inherit" });
+  if (result.error) throw result.error;
+  return result.status ?? 1;
 }
 
 // src/core/launchers.ts
@@ -5972,22 +7322,25 @@ function setupHome({
     requiredIgnoreLines.push("repos/");
   }
   let updatedGitignore = false;
-  const existingIgnore = existsSync10(paths.gitignoreFile) ? readFileSync6(paths.gitignoreFile, "utf8") : "";
-  const existingLines = new Set(existingIgnore.split(/\r?\n/).map((l) => l.trim()));
+  const existingIgnore = existsSync10(paths.gitignoreFile) ? readFileSync7(paths.gitignoreFile, "utf8") : "";
+  const existingLines = new Set(existingIgnore.split(/\r?\n/).map((l2) => l2.trim()));
   const toAppend = requiredIgnoreLines.filter((line) => !existingLines.has(line));
   if (toAppend.length > 0) {
     const sep2 = existingIgnore.length === 0 || existingIgnore.endsWith("\n") ? "" : "\n";
-    writeFileSync4(paths.gitignoreFile, `${existingIgnore}${sep2}${toAppend.join("\n")}
+    writeFileSync5(paths.gitignoreFile, `${existingIgnore}${sep2}${toAppend.join("\n")}
 `, "utf8");
     updatedGitignore = true;
   }
   cpSync(join8(ASSETS_DIR, "schemas"), join8(paths.runtimeDir, "schemas"), { recursive: true });
   const createdLocalConfig = !existsSync10(paths.localConfigFile);
-  const createdExample = !existsSync10(paths.configExampleFile);
-  if (createdExample) copyFileSync2(paths.packageConfigExample, paths.configExampleFile);
   if (createdLocalConfig) {
-    const config = { $schema: "./runtime/schemas/config.schema.json", extends: extendsConfig ?? "./config.example.jsonc" };
-    writeFileSync4(paths.localConfigFile, JSON.stringify(config, null, 2) + "\n", { flag: "wx", mode: 384 });
+    const binding = extendsConfig ? `"extends": ${JSON.stringify(extendsConfig)}` : '"defaults": { "launch": { "cli": "pi" } }';
+    const config = `{
+  "$schema": "./runtime/schemas/config.schema.json",
+  ${binding}
+}
+`;
+    writeFileSync5(paths.localConfigFile, config, { flag: "wx", mode: 384 });
   }
   function scaffold(name) {
     if (existsSync10(join8(paths.botsDir, name))) return false;
@@ -6005,11 +7358,9 @@ function setupHome({
     metaDir: paths.metaDir,
     botsDir: paths.botsDir,
     gitignoreFile: paths.gitignoreFile,
-    configExampleFile: paths.configExampleFile,
     migratedInstructions: migrate ? migrateBotInstructions(paths) : [],
     localConfigFile: paths.localConfigFile,
     createdLocalConfig,
-    createdExample,
     ...withConsole ? { createdConsole } : {},
     createdCoordinator,
     updatedGitignore
@@ -6036,7 +7387,7 @@ async function buildLaunchPlan(rawBotRef, options = {}) {
     bot.role = team.role;
   }
   const mode = options.mode ?? team?.mode ?? bot.mode;
-  const cwd = options.cwd ? resolve6(options.cwd) : team ? callerCwd : bot.dir;
+  const cwd = options.cwd ? resolve7(options.cwd) : team ? callerCwd : bot.dir;
   let repoContext = resolveRepoContext({
     cwd,
     repo: options.repo ?? null,
@@ -6056,25 +7407,20 @@ async function buildLaunchPlan(rawBotRef, options = {}) {
   }
   const config = teamConfig ?? loadConfig(callerPaths.home);
   const settings = resolveSettings(config, bot, ref.raw, cwd, team);
-  const route = resolveRoute({
-    config,
+  const launch = resolveLaunch(config, {
     role: team,
     botRef: ref.raw,
-    botName: bot.name,
-    taskType: options.taskType ?? bot.taskType,
     overrides: {
       cli: options.cli,
       provider: options.provider,
       model: options.model,
       thinking: options.thinking
     },
-    fallbackIndex: options.fallbackIndex ?? null,
-    homeOpts: callerPaths.home,
-    fallbackHomeOpts: ref.isExternalPeer ? botPaths.home : null
+    fallbackIndex: options.fallbackIndex
   });
   const sessionsDir = team ? join8(callerPaths.sessionsDir, "teams", team.team, team.runId, team.role) : ref.isExternalPeer ? join8(callerPaths.sessionsDir, `${(ref.peerLabel ?? "peer").replace(/[^a-zA-Z0-9_-]+/g, "_")}--${bot.name}`) : bot.sessionsDir;
   const hasTaskEnvelope = Boolean(options.bg && (options.brief || options.task));
-  const cliCommand = await buildCliCommand(bot, route, {
+  const cliCommand = await buildCliCommand(bot, launch, {
     hasTaskEnvelope,
     team,
     settings,
@@ -6087,7 +7433,7 @@ async function buildLaunchPlan(rawBotRef, options = {}) {
   });
   const inheritedPath = process.env.PATH ? process.env.PATH.split(delimiter) : [];
   const childEnvVars = {
-    PATH: [callerPaths.runtimeBinDir, ...inheritedPath.filter((p) => p !== callerPaths.runtimeBinDir)].join(delimiter),
+    PATH: [callerPaths.runtimeBinDir, ...inheritedPath.filter((p2) => p2 !== callerPaths.runtimeBinDir)].join(delimiter),
     HERDR_BOTS_HOME: callerPaths.home,
     BOTS_CURRENT_BOT: ref.isExternalPeer && team && ref.peerLabel?.startsWith(".") ? `${ref.targetHome}:${bot.name}` : ref.isExternalPeer ? ref.raw : bot.name,
     ...team ? {
@@ -6140,11 +7486,11 @@ async function buildLaunchPlan(rawBotRef, options = {}) {
       hcArgs.push("--label", `owner=${owner}`);
     }
     if (options.asyncDelivery) {
-      const files = [...new Set((options.watch ?? []).map((file) => resolve6(callerCwd, file)))];
+      const files = [...new Set((options.watch ?? []).map((file) => resolve7(callerCwd, file)))];
       for (const file of files) {
         if (existsSync10(file)) throw new Error(`Watch file already exists: ${file}. Use a fresh handoff path.`);
-        if (!statSync7(dirname6(file), { throwIfNoEntry: false })?.isDirectory()) {
-          throw new Error(`Missing watch directory: ${dirname6(file)}`);
+        if (!statSync7(dirname7(file), { throwIfNoEntry: false })?.isDirectory()) {
+          throw new Error(`Missing watch directory: ${dirname7(file)}`);
         }
       }
       const labels = ["kind=watcher"];
@@ -6152,7 +7498,7 @@ async function buildLaunchPlan(rawBotRef, options = {}) {
       if (options.scope) labels.push(`scope=${options.scope}`);
       if (team) labels.push(`team=${team.team}`, `run=${team.runId}`);
       const notifyOnFailure = !files.length && owner === process.env.HC_TERMINAL_ID ? owner : void 0;
-      watcher = { name: `watch-${randomUUID3().slice(0, 12)}`, blockedTimeout, files, labels, notifyOnFailure, owner, scope: options.scope };
+      watcher = { name: `watch-${randomUUID4().slice(0, 12)}`, blockedTimeout, files, labels, notifyOnFailure, owner, scope: options.scope };
       hcArgs.push("--json", "--label", "delivery=pending");
     }
     hcArgs.push("--");
@@ -6164,7 +7510,11 @@ async function buildLaunchPlan(rawBotRef, options = {}) {
         "process.exitCode = result.status ?? 1;"
       ].join("\n"), "--", JSON.stringify(childEnvVars));
     } else {
-      hcArgs.push("env", ...Object.entries(childEnvVars).map(([k, v]) => `${k}=${v}`));
+      hcArgs.push("env", ...Object.entries(childEnvVars).map(([k3, v2]) => `${k3}=${v2}`));
+    }
+    if (launch.envSource) {
+      const entry = join8(PACKAGE_ROOT, import.meta.url.endsWith(".mjs") ? "bots.mjs" : "dist/entry.js");
+      hcArgs.push(process.execPath, entry, "--internal-launch-env", JSON.stringify(launch.envSource));
     }
     hcArgs.push(cliCommand.cmd, ...cliCommand.args);
     hcCommand = { cmd: "hc", args: hcArgs };
@@ -6180,7 +7530,7 @@ async function buildLaunchPlan(rawBotRef, options = {}) {
       }
       parts.push(options.task || `Run ${bot.name} task`);
       if (options.brief) {
-        parts.push(`ref=${resolve6(options.brief)}`);
+        parts.push(`ref=${resolve7(options.brief)}`);
       }
       if (owner) {
         parts.push(`reply="hc send ${owner}"`);
@@ -6196,7 +7546,7 @@ async function buildLaunchPlan(rawBotRef, options = {}) {
     peerLabel: ref.peerLabel,
     isExternalPeer: ref.isExternalPeer,
     bot,
-    route,
+    launch,
     mode,
     cwd,
     repoContext,
@@ -6210,19 +7560,19 @@ async function buildLaunchPlan(rawBotRef, options = {}) {
   };
 }
 function materializeComposedPrompt(composed) {
-  mkdirSync4(dirname6(composed.outputPath), { recursive: true });
+  mkdirSync4(dirname7(composed.outputPath), { recursive: true });
   const sections = composed.sources.map((src) => {
-    const body = readFileSync6(src.path, "utf8").trim();
+    const body = readFileSync7(src.path, "utf8").trim();
     return `<!-- source: ${src.path} -->
 ## ${src.label}
 
 ${body}`;
   });
-  writeFileSync4(composed.outputPath, `${sections.join("\n\n---\n\n")}
+  writeFileSync5(composed.outputPath, `${sections.join("\n\n---\n\n")}
 `, "utf8");
 }
 function runChecked(cmd, args, opts = {}) {
-  const res = spawnSync2(cmd, args, { stdio: "inherit", ...opts });
+  const res = spawnSync3(cmd, args, { stdio: "inherit", ...opts });
   if (res.error) {
     throw new Error(`Failed to execute "${cmd}": ${res.error.message}`);
   }
@@ -6235,31 +7585,31 @@ function materializeRuntimeCli(binDir, options = {}) {
   const nodePath = options.nodePath ?? process.execPath;
   const entry = options.entryPath ?? realpathSync4(process.argv[1]);
   const generated = launcherFiles(platform, nodePath, entry);
-  const files = platform === "win32" ? [...generated].sort((a, b) => Number(b.name === WINDOWS_LAUNCHER_HELPER) - Number(a.name === WINDOWS_LAUNCHER_HELPER)) : generated;
+  const files = platform === "win32" ? [...generated].sort((a, b3) => Number(b3.name === WINDOWS_LAUNCHER_HELPER) - Number(a.name === WINDOWS_LAUNCHER_HELPER)) : generated;
   mkdirSync4(binDir, { recursive: true });
   const written = [];
   for (const file of files) {
     const dest = join8(binDir, file.name);
-    const temp = `${dest}.${randomUUID3()}.tmp`;
+    const temp = `${dest}.${randomUUID4()}.tmp`;
     try {
-      writeFileSync4(temp, file.content, { mode: 493, flag: "wx" });
-      renameSync(temp, dest);
+      writeFileSync5(temp, file.content, { mode: 493, flag: "wx" });
+      renameSync2(temp, dest);
     } finally {
-      rmSync(temp, { force: true });
+      rmSync2(temp, { force: true });
     }
     written.push(dest);
   }
   return written;
 }
 function launchSummary(plan) {
-  const { cli, provider, model, thinking } = plan.route;
+  const { cli, provider, model, thinking } = plan.launch;
   return {
     bot: plan.team?.bot ?? plan.childEnvVars.BOTS_CURRENT_BOT,
     role: plan.bot.role,
     mode: plan.mode,
     cwd: plan.cwd,
     trust: plan.cliCommand.trust.effective,
-    route: { cli, provider, model, thinking }
+    launch: { cli, provider, model, thinking }
   };
 }
 function executeLaunchPlan(plan, jsonReceipt = false) {
@@ -6276,13 +7626,13 @@ function executeLaunchPlan(plan, jsonReceipt = false) {
     materializeComposedPrompt(plan.cliCommand.composedPrompt);
   }
   const childEnv = {
-    ...process.env,
+    ...parentEnvironment(),
     ...plan.childEnvVars
   };
   if (!plan.bg) {
-    const res = spawnSync2(plan.cliCommand.cmd, plan.cliCommand.args, {
+    const res = spawnSync3(plan.cliCommand.cmd, plan.cliCommand.args, {
       cwd: plan.cwd,
-      env: childEnv,
+      env: plan.launch.envSource ? launchEnvironment(plan.launch.envSource, childEnv) : childEnv,
       stdio: "inherit"
     });
     if (res.error) {
@@ -6291,37 +7641,37 @@ function executeLaunchPlan(plan, jsonReceipt = false) {
     return res.status ?? 0;
   }
   if (plan.hcCommand && plan.watcher && plan.taskEnvelope) {
-    const launch = spawnSync2("hc", plan.hcCommand.args, { env: childEnv, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
+    const launch = spawnSync3("hc", plan.hcCommand.args, { env: childEnv, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
     if (launch.error) throw launch.error;
     if (launch.status !== 0) throw new Error(`Failed to launch ${plan.terminalName}. Check hc ls before retrying.`);
-    const target = JSON.parse(launch.stdout).address;
-    if (typeof target !== "string" || !target) throw new Error(`Missing hc terminal ID for ${plan.terminalName}`);
+    const target2 = JSON.parse(launch.stdout).address;
+    if (typeof target2 !== "string" || !target2) throw new Error(`Missing hc terminal ID for ${plan.terminalName}`);
     const { name, labels, files, notifyOnFailure, blockedTimeout } = plan.watcher;
-    const result = spawnSync2("hc", [
+    const result = spawnSync3("hc", [
       "run",
       "--bg",
       "--json",
       "--name",
       name,
       ...notifyOnFailure ? ["--no-notify"] : [],
-      ...[...labels, `target=${target}`].flatMap((label) => ["--label", label]),
+      ...[...labels, `target=${target2}`].flatMap((label) => ["--label", label]),
       "--",
       process.execPath,
       join8(ASSETS_DIR, "dispatch-watcher.mjs"),
-      target,
+      target2,
       plan.taskEnvelope,
       notifyOnFailure ?? "-",
       `--blocked-timeout=${blockedTimeout}`,
       ...files
     ], { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
     if (result.error || result.status !== 0) {
-      throw new Error(`Started ${target}, watcher launch failed. Inspect hc get ${target} and hc ls before retrying.`);
+      throw new Error(`Started ${target2}, watcher launch failed. Inspect hc get ${target2} and hc ls before retrying.`);
     }
     const watcher = JSON.parse(result.stdout).address;
     if (typeof watcher !== "string" || !watcher) {
-      throw new Error(`Started ${target}, missing watcher ID. Inspect hc get ${target} and hc ls before retrying.`);
+      throw new Error(`Started ${target2}, missing watcher ID. Inspect hc get ${target2} and hc ls before retrying.`);
     }
-    const receipt = { target, watcher, delivery: "pending", files };
+    const receipt = { target: target2, watcher, delivery: "pending", files };
     console.log(JSON.stringify(jsonReceipt ? {
       ...receipt,
       ...launchSummary(plan),
@@ -6365,7 +7715,6 @@ function initBot(name, options = {}) {
     cpSync(templateDir, botDir, { recursive: true });
     return { name, dir: botDir, local: Boolean(options.local), template: options.template };
   }
-  const taskType = options.taskType ?? "work";
   const mode = options.mode ?? "rw";
   const spawn = options.spawn ?? "forbidden";
   const description = options.description ?? `${name} bot`;
@@ -6373,7 +7722,6 @@ function initBot(name, options = {}) {
   const configContent = `{
   "$schema": "../../runtime/schemas/bot.schema.json",
   "description": ${JSON.stringify(description)},
-  "taskType": ${JSON.stringify(taskType)},
   "mode": ${JSON.stringify(mode)},
   "spawn": ${JSON.stringify(spawn)},
   "inheritCwdContext": true,
@@ -6390,12 +7738,12 @@ ${description}.
 - Operate within the assigned working directory and mode (\`${mode}\`).
 - When durable repository or role lessons emerge, record them with \`bots\` (run \`bots --skill\` for syntax).
 `;
-  writeFileSync4(join8(botDir, "bot.jsonc"), configContent, "utf8");
-  writeFileSync4(join8(botDir, "AGENTS.md"), agentsContent, "utf8");
+  writeFileSync5(join8(botDir, "bot.jsonc"), configContent, "utf8");
+  writeFileSync5(join8(botDir, "AGENTS.md"), agentsContent, "utf8");
   return { name, dir: botDir, local: Boolean(options.local), template: null };
 }
 function commandExists(cmd) {
-  const res = spawnSync2(process.platform === "win32" ? "where.exe" : "which", [cmd], { encoding: "utf8" });
+  const res = spawnSync3(process.platform === "win32" ? "where.exe" : "which", [cmd], { encoding: "utf8" });
   return res.status === 0 ? res.stdout.trim() : null;
 }
 async function runDoctor(homeOpts) {
@@ -6428,11 +7776,10 @@ async function runDoctor(homeOpts) {
     ok: existsSync10(join8(paths.botsCliSkillDir, "SKILL.md")),
     detail: paths.botsCliSkillDir
   });
-  let configured = /* @__PURE__ */ new Set();
+  let configured = /* @__PURE__ */ new Map();
   try {
     const config = loadConfig(homeOpts);
-    const routing = loadModelRouting(homeOpts, config);
-    configured = configuredClis(routing);
+    configured = configuredCommands(config);
     for (const root2 of trustedRoots(config).paths) {
       const canonical = canonicalDirectory(root2);
       checks.push({ name: "trustedRoot", ok: !!canonical, detail: canonical ?? `Not an accessible directory: ${root2}` });
@@ -6440,35 +7787,42 @@ async function runDoctor(homeOpts) {
     checks.push({
       name: "config",
       ok: config.layers.length > 0,
-      detail: config.layers.length ? routing.chain.join(" -> ") : `missing ${config.file} (run "bots setup")`
+      detail: config.layers.length ? config.layers.map((layer) => layer.file).join(" -> ") : `missing ${config.file} (run "bots setup")`
     });
     checks.push({
-      name: "routing",
+      name: "launch",
       ok: configured.size > 0,
-      detail: `${Object.keys(routing.routes).length} task routes, ${Object.keys(routing.bots).length} bot routes, ${Object.keys(routing.roles).length} role routes`
+      detail: `default: ${config.launches.get("defaults")?.cli ?? "none"}, ${config.launches.size} launch settings`
     });
   } catch (err) {
     checks.push({ name: "config", ok: false, detail: err instanceof Error ? err.message : String(err) });
   }
   const registry = new AdapterRegistry(paths.metaDir);
-  for (const cli of /* @__PURE__ */ new Set([...registry.names, ...configured])) {
+  for (const cli of /* @__PURE__ */ new Set([...registry.names, ...configured.keys()])) {
     const name = `cli:${cli}`;
     try {
       const { adapter, source } = await registry.load(cli);
-      const found = adapter.probe ? await adapter.probe(adapter.binary) : commandExists(adapter.binary);
       const required = configured.has(cli);
       if (required) {
         checks.push({
           name: `trust:${cli}`,
           ok: true,
-          detail: supportsProjectTrust(adapter) ? "Per-launch project trust (always, never)" : "Native trust only. Automatic trust may prompt, trust=never is unsupported."
+          detail: {
+            full: "Per-launch project trust (always, never)",
+            grant: "Per-launch project trust (always only). Cannot enforce trust=never.",
+            native: "Native trust only. Automatic trust may prompt, trust=never is unsupported."
+          }[projectTrustSupport(adapter)]
         });
       }
-      checks.push({
-        name,
-        ok: Boolean(found) || !required,
-        detail: `${source} (${adapter.binary}): ${found || (required ? "not found" : "not installed, unused")}`
-      });
+      for (const override of configured.get(cli) ?? [void 0]) {
+        const binary = override ?? adapter.binary;
+        const found = adapter.probe ? await adapter.probe(binary) : commandExists(binary);
+        checks.push({
+          name,
+          ok: Boolean(found) || !required,
+          detail: `${source} (${binary}): ${found || (required ? "not found" : "not installed, unused")}`
+        });
+      }
     } catch (err) {
       checks.push({ name, ok: false, detail: err instanceof Error ? err.message : String(err) });
     }
@@ -6479,11 +7833,11 @@ async function runDoctor(homeOpts) {
     if (existsSync10(legacy)) {
       checks.push({ name: `instructions:${bot.name}`, ok: true, detail: bot.memoryFile === legacy ? "Using memory.local.md. Run bots setup --migrate to rename it." : "AGENTS.local.md takes precedence. Check memory.local.md for any remaining notes." });
     }
-    const missingSkills = bot.skillPaths.filter((p) => !existsSync10(p));
+    const missingSkills = bot.skillPaths.filter((p2) => !existsSync10(p2));
     checks.push({
       name: `bot:${bot.name}`,
       ok: missingSkills.length === 0,
-      detail: missingSkills.length === 0 ? `${bot.source} (${bot.taskType}, ${bot.mode})` : `missing skills: ${missingSkills.join(", ")}`
+      detail: missingSkills.length === 0 ? `${bot.source} (${bot.mode})` : `missing skills: ${missingSkills.join(", ")}`
     });
   }
   for (const name of teamNames(paths)) {
@@ -6495,12 +7849,12 @@ async function runDoctor(homeOpts) {
     }
   }
   const peers = loadPeers(homeOpts);
-  for (const [alias, target] of Object.entries(peers)) {
-    const hasMeta = existsSync10(join8(target, ".herdr-bots"));
+  for (const [alias, target2] of Object.entries(peers)) {
+    const hasMeta = existsSync10(join8(target2, ".herdr-bots"));
     checks.push({
       name: `peer:${alias}`,
       ok: hasMeta,
-      detail: hasMeta ? target : `${target} (missing .herdr-bots/)`
+      detail: hasMeta ? target2 : `${target2} (missing .herdr-bots/)`
     });
   }
   const repoDocs = listRepoDocs(homeOpts);
@@ -6520,15 +7874,15 @@ async function runDoctor(homeOpts) {
 
 // src/commands/doctor.ts
 function registerDoctorCommand(program2) {
-  program2.command("doctor").description("Verify .herdr-bots/, hc, routing, CLIs, bots, peers, and repos").option("--home <dir>", "Explicit workspace directory").option("-g, --global", "Use the personal workspace ~/.herdr-bots/").option("--json", "Output JSON", false).action(async (opts) => {
+  program2.command("doctor").description("Verify .herdr-bots/, hc, launch settings, CLIs, bots, peers, and repos").option("--home <dir>", "Explicit workspace directory").option("-g, --global", "Use the personal workspace ~/.herdr-bots/").option("--json", "Output JSON", false).action(async (opts) => {
     const report = await runDoctor(workspaceHomeOpts(opts));
     if (opts.json) {
       console.log(JSON.stringify(report, null, 2));
     } else {
-      console.log(`${import_picocolors.default.dim("herdr-bots package:")} ${report.packageRoot}`);
-      console.log(`${import_picocolors.default.dim("bots home:")}          ${report.home} (${report.homeResolvedBy})`);
+      console.log(`${import_picocolors3.default.dim("herdr-bots package:")} ${report.packageRoot}`);
+      console.log(`${import_picocolors3.default.dim("bots home:")}          ${report.home} (${report.homeResolvedBy})`);
       for (const check of report.checks) {
-        const badge = check.ok ? import_picocolors.default.green("[OK]") : import_picocolors.default.red("[FAIL]");
+        const badge = check.ok ? import_picocolors3.default.green("[OK]") : import_picocolors3.default.red("[FAIL]");
         console.log(`  ${badge} ${check.name}: ${check.detail}`);
       }
     }
@@ -6539,14 +7893,13 @@ function registerDoctorCommand(program2) {
 }
 
 // src/commands/init.ts
-var import_picocolors2 = __toESM(require_picocolors(), 1);
+var import_picocolors4 = __toESM(require_picocolors(), 1);
 function registerInitCommand(program2) {
-  program2.command("init <name>").description("Scaffold a new bot under .herdr-bots/bots/ (or bots.local/ with --local)").option("--home <dir>", "Explicit workspace directory").option("-g, --global", "Use the personal workspace ~/.herdr-bots/").option("--local", "Create in ignored bots.local/ instead of tracked bots/", false).option("--template <name>", "Initialize from a built-in template (console or coordinator)").option("--task-type <type>", "Default taskType route key", "work").option("--mode <mode>", "Default permission mode (ro|rw)", "rw").option("--spawn <policy>", "Subagent spawn policy (allowed|forbidden)", "forbidden").option("--description <text>", "Short bot description").action((name, opts) => {
+  program2.command("init <name>").description("Scaffold a new bot under .herdr-bots/bots/ (or bots.local/ with --local)").option("--home <dir>", "Explicit workspace directory").option("-g, --global", "Use the personal workspace ~/.herdr-bots/").option("--local", "Create in ignored bots.local/ instead of tracked bots/", false).option("--template <name>", "Initialize from a built-in template (console or coordinator)").option("--mode <mode>", "Default permission mode (ro|rw)", "rw").option("--spawn <policy>", "Subagent spawn policy (allowed|forbidden)", "forbidden").option("--description <text>", "Short bot description").action((name, opts) => {
     const created = initBot(name, {
       homeOpts: workspaceHomeOpts(opts),
       local: Boolean(opts.local),
       template: opts.template,
-      taskType: opts.taskType,
       mode: opts.mode,
       spawn: opts.spawn,
       description: opts.description,
@@ -6554,33 +7907,33 @@ function registerInitCommand(program2) {
     });
     const tplNote = created.template ? ` from template "${created.template}"` : "";
     console.log(
-      `${import_picocolors2.default.green("Created")} ${created.local ? "local" : "shared"} bot "${created.name}"${tplNote} at ${created.dir}`
+      `${import_picocolors4.default.green("Created")} ${created.local ? "local" : "shared"} bot "${created.name}"${tplNote} at ${created.dir}`
     );
   });
 }
 
 // src/commands/ls.ts
-var import_picocolors3 = __toESM(require_picocolors(), 1);
+var import_picocolors5 = __toESM(require_picocolors(), 1);
 function registerListCommands(program2) {
   addWorkspaceOption(program2.command("ls").alias("list").description("List bots in .herdr-bots/bots/ and bots.local/")).option("--json", "Output JSON", false).action((opts) => {
     const homeOpts = workspaceHomeOpts(opts);
     const bots = listBots(homeOpts);
+    const config = loadConfig(homeOpts);
     const rows = bots.map((bot) => {
-      let routeSummary = "(unconfigured)";
+      let summary = "(unconfigured)";
       try {
-        const route = resolveRoute({ botName: bot.name, taskType: bot.taskType, homeOpts });
-        routeSummary = [route.cli, route.provider, route.model].filter(Boolean).join("/");
-        if (route.thinking) routeSummary += ` (${route.thinking})`;
+        const launch = resolveLaunch(config, { botRef: bot.name });
+        summary = [launch.cli, launch.provider, launch.model].filter(Boolean).join("/");
+        if (launch.thinking) summary += ` (${launch.thinking})`;
       } catch (err) {
-        routeSummary = `error: ${err instanceof Error ? err.message.split("\n")[0] : String(err)}`;
+        summary = `error: ${err instanceof Error ? err.message.split("\n")[0] : String(err)}`;
       }
       return {
         name: bot.name,
         source: bot.source,
-        taskType: bot.taskType,
         mode: bot.mode,
         spawn: bot.spawn,
-        route: routeSummary,
+        launch: summary,
         description: bot.description,
         dir: bot.dir
       };
@@ -6593,15 +7946,15 @@ function registerListCommands(program2) {
       console.log("No bots found in .herdr-bots/bots/ or bots.local/. Create one with: bots init <name>");
       return;
     }
-    const header = ["NAME", "SOURCE", "TASK-TYPE", "MODE", "ROUTE", "DESCRIPTION"];
+    const header = ["NAME", "SOURCE", "MODE", "LAUNCH", "DESCRIPTION"];
     const table = [
       header,
-      ...rows.map((r) => [r.name, r.source, r.taskType, r.mode, r.route, r.description])
+      ...rows.map((r2) => [r2.name, r2.source, r2.mode, r2.launch, r2.description])
     ];
-    const widths = header.map((_, col) => Math.max(...table.map((row) => row[col].length)));
+    const widths = header.map((_3, col) => Math.max(...table.map((row) => row[col].length)));
     table.forEach((row, idx) => {
       const line = row.map((cell, col) => cell.padEnd(widths[col])).join("  ").trimEnd();
-      console.log(idx === 0 ? import_picocolors3.default.bold(line) : line);
+      console.log(idx === 0 ? import_picocolors5.default.bold(line) : line);
     });
   });
   addWorkspaceOption(program2.command("peers").description("List peer workspace aliases from peers.jsonc / peers.local.jsonc")).option("--json", "Output JSON", false).action((opts) => {
@@ -6615,8 +7968,8 @@ function registerListCommands(program2) {
       console.log("No peer aliases configured in .herdr-bots/peers.jsonc or peers.local.jsonc.");
       return;
     }
-    for (const [alias, target] of entries) {
-      console.log(`${import_picocolors3.default.cyan(alias)} -> ${target}`);
+    for (const [alias, target2] of entries) {
+      console.log(`${import_picocolors5.default.cyan(alias)} -> ${target2}`);
     }
   });
 }
@@ -6715,14 +8068,14 @@ function registerRepoCommand(program2) {
 }
 
 // src/commands/run.ts
-var import_picocolors4 = __toESM(require_picocolors(), 1);
+var import_picocolors6 = __toESM(require_picocolors(), 1);
 function addCommonLaunchOptions(cmd, defaultCwdDesc) {
   return cmd.option("--home <dir>", "Explicit workspace directory").option("-g, --global", "Use the personal workspace ~/.herdr-bots/; run and resolve default to the caller cwd").option("--cwd <dir>", defaultCwdDesc).option("--repo <path>", "Explicit target repository path for repo memory injection").option("--no-repo", "Disable repo memory/skills injection").option("--bg", "Launch managed in background via hc run --bg", false).option("--async", "Deliver [TASK] via a background watcher (requires --bg and --brief or --task)").option("--blocked-timeout <seconds>", "Async startup grace period after a blocked prompt (default: 300)", Number).option(
     "--watch <file>",
     "Notify on the first new handoff file (repeatable, requires --async)",
     (file, files) => [...files, file],
     []
-  ).option("--name <name>", "hc terminal name (with --bg)").option("--scope <slug>", "Task scope label (with --bg)").option("--brief <file>", "Brief file path; waits until idle and sends [TASK] (with --bg)").option("--task <text>", "Task summary text for [TASK] envelope (with --bg)").option("--mode <mode>", "Override bot mode (ro|rw)").option("--task-type <type>", "Override taskType for route lookup").option("--cli <name>", "Explicit adapter name (see bots adapters)").option("--provider <name>", "Explicit provider override").option("--model <id>", "Explicit model override").option("--thinking <level>", "Explicit thinking / effort override").option("--fallback [index]", "Use fallback route entry (default index: 0)").option("--ephemeral", "Request a temporary session where supported", false);
+  ).option("--name <name>", "hc terminal name (with --bg)").option("--scope <slug>", "Task scope label (with --bg)").option("--brief <file>", "Brief file path; waits until idle and sends [TASK] (with --bg)").option("--task <text>", "Task summary text for [TASK] envelope (with --bg)").option("--mode <mode>", "Override bot mode (ro|rw)").option("--cli <name>", "Explicit adapter name (see bots adapters)").option("--provider <name>", "Explicit provider override").option("--model <id>", "Explicit model override").option("--thinking <level>", "Explicit thinking / effort override").option("--fallback [index]", "Use fallback launch entry (default index: 0)").option("--ephemeral", "Request a temporary session where supported", false);
 }
 function buildPlanFromOpts(botRef, opts, fallbackCwd, team) {
   if (!botRef && !team && !opts.role) throw new Error("Expected <bot-ref> or --role <role>.");
@@ -6745,7 +8098,6 @@ function buildPlanFromOpts(botRef, opts, fallbackCwd, team) {
     brief: opts.brief,
     task: opts.task,
     mode: opts.mode,
-    taskType: opts.taskType,
     cli: opts.cli,
     provider: opts.provider,
     model: opts.model,
@@ -6759,49 +8111,50 @@ function printLaunchPlan(plan, asJson) {
     console.log(JSON.stringify(plan, null, 2));
     return;
   }
-  console.log(`${import_picocolors4.default.dim("home:")}     ${plan.home}`);
+  console.log(`${import_picocolors6.default.dim("home:")}     ${plan.home}`);
   if (plan.team) {
     const { team, role, runId, spawn } = plan.team;
-    console.log(`${import_picocolors4.default.dim("team:")}     ${team} / ${role} | run=${runId} | spawn=[${spawn.join(", ")}]`);
+    console.log(`${import_picocolors6.default.dim("team:")}     ${team} / ${role} | run=${runId} | spawn=[${spawn.join(", ")}]`);
   }
   if (plan.isExternalPeer) {
-    console.log(`${import_picocolors4.default.dim("peer:")}     ${plan.peerLabel} -> ${plan.botHome}`);
+    console.log(`${import_picocolors6.default.dim("peer:")}     ${plan.peerLabel} -> ${plan.botHome}`);
   }
-  console.log(`${import_picocolors4.default.dim("bot:")}      ${plan.bot.name} (${plan.bot.source}) -> ${plan.bot.dir}`);
+  console.log(`${import_picocolors6.default.dim("bot:")}      ${plan.bot.name} (${plan.bot.source}) -> ${plan.bot.dir}`);
   console.log(
-    `${import_picocolors4.default.dim("route:")}    ${plan.route.matchedBy} -> ${plan.route.cli} / ${plan.route.provider ?? "default"} / ${plan.route.model ?? "(default)"} (${plan.route.thinking ?? "-"})`
+    `${import_picocolors6.default.dim("launch:")}    ${plan.launch.matchedBy} -> ${plan.launch.cli} / ${plan.launch.provider ?? "default"} / ${plan.launch.model ?? "(default)"} (${plan.launch.thinking ?? "-"})`
   );
-  if (plan.route.routingFile) console.log(`${import_picocolors4.default.dim("source:")}   ${plan.route.routingFile}`);
-  console.log(`${import_picocolors4.default.dim("mode:")}     ${plan.mode} | spawn=${plan.bot.spawn}`);
-  console.log(`${import_picocolors4.default.dim("cwd:")}      ${plan.cwd}`);
+  if (plan.launch.envKeys?.length) console.log(`${import_picocolors6.default.dim("env keys:")}  ${plan.launch.envKeys.join(", ")}`);
+  if (plan.launch.sourceFile) console.log(`${import_picocolors6.default.dim("source:")}   ${plan.launch.sourceFile}`);
+  console.log(`${import_picocolors6.default.dim("mode:")}     ${plan.mode} | spawn=${plan.bot.spawn}`);
+  console.log(`${import_picocolors6.default.dim("cwd:")}      ${plan.cwd}`);
   const { requested, effective, matchedRoot, supported } = plan.cliCommand.trust;
   const origin = plan.config.sources.trust;
-  console.log(`${import_picocolors4.default.dim("trust:")}    ${requested} -> ${effective} (${supported ? "per-launch" : "native only"})` + (matchedRoot ? ` root=${matchedRoot}` : "") + (origin ? ` via ${origin.key} in ${origin.file}` : ""));
+  console.log(`${import_picocolors6.default.dim("trust:")}    ${requested} -> ${effective} (${supported ? "per-launch" : "native only"})` + (matchedRoot ? ` root=${matchedRoot}` : "") + (origin ? ` via ${origin.key} in ${origin.file}` : ""));
   if (plan.repoContext) {
     console.log(
-      `${import_picocolors4.default.dim("repo:")}     ${plan.repoContext.repoRoot} -> ${plan.repoContext.dir} (${plan.repoContext.exists ? "found" : "none"})`
+      `${import_picocolors6.default.dim("repo:")}     ${plan.repoContext.repoRoot} -> ${plan.repoContext.dir} (${plan.repoContext.exists ? "found" : "none"})`
     );
   }
   if (plan.cliCommand.context.promptFiles.length > 0) {
     console.log(
-      `${import_picocolors4.default.dim("prompts:")}  ${plan.cliCommand.context.promptFiles.map((p) => `[${p.layer}] ${p.path}`).join(", ")}`
+      `${import_picocolors6.default.dim("prompts:")}  ${plan.cliCommand.context.promptFiles.map((p2) => `[${p2.layer}] ${p2.path}`).join(", ")}`
     );
   }
   if (plan.cliCommand.context.skillPaths.length > 0) {
-    console.log(`${import_picocolors4.default.dim("skills:")}   ${plan.cliCommand.context.skillPaths.join(", ")}`);
+    console.log(`${import_picocolors6.default.dim("skills:")}   ${plan.cliCommand.context.skillPaths.join(", ")}`);
   }
-  console.log(`${import_picocolors4.default.dim("command:")}  ${formatCommand(plan.cliCommand.cmd, plan.cliCommand.args)}`);
+  console.log(`${import_picocolors6.default.dim("command:")}  ${formatCommand(plan.cliCommand.cmd, plan.cliCommand.args)}`);
   if (plan.hcCommand) {
-    console.log(`${import_picocolors4.default.dim("hc:")}       ${formatCommand(plan.hcCommand.cmd, plan.hcCommand.args)}`);
+    console.log(`${import_picocolors6.default.dim("hc:")}       ${formatCommand(plan.hcCommand.cmd, plan.hcCommand.args)}`);
   }
   if (plan.watcher) {
-    console.log(`${import_picocolors4.default.dim("watcher:")}  ${plan.watcher.name} | async delivery | blocked timeout=${plan.watcher.blockedTimeout}s | ${plan.watcher.files.join(" or ") || (plan.watcher.notifyOnFailure ? "delivery errors only" : "delivery only")}`);
+    console.log(`${import_picocolors6.default.dim("watcher:")}  ${plan.watcher.name} | async delivery | blocked timeout=${plan.watcher.blockedTimeout}s | ${plan.watcher.files.join(" or ") || (plan.watcher.notifyOnFailure ? "delivery errors only" : "delivery only")}`);
   }
   if (plan.taskEnvelope) {
-    console.log(`${import_picocolors4.default.dim("envelope:")} ${plan.taskEnvelope}`);
+    console.log(`${import_picocolors6.default.dim("envelope:")} ${plan.taskEnvelope}`);
   }
   for (const note of plan.cliCommand.notes) {
-    console.log(`${import_picocolors4.default.yellow("note:")}     ${note}`);
+    console.log(`${import_picocolors6.default.yellow("note:")}     ${note}`);
   }
 }
 function registerTeamCommands(program2) {
@@ -6836,8 +8189,8 @@ function registerTeamCommands(program2) {
       }
       if (opts.json) return console.log(JSON.stringify({ team: name, leader: t.leader, roles }, null, 2));
       console.log(`${name} leader=${t.leader} cwd=${roles[0].cwd}`);
-      for (const { role, bot, mode, spawn, route, trust } of roles) {
-        console.log(`${role} -> ${bot} (${mode}) spawn=[${spawn.join(", ")}] ${route.cli}/${route.provider ?? "default"}/${route.model ?? "default"} (${route.thinking ?? "-"}) trust=${trust}`);
+      for (const { role, bot, mode, spawn, launch, trust } of roles) {
+        console.log(`${role} -> ${bot} (${mode}) spawn=[${spawn.join(", ")}] ${launch.cli}/${launch.provider ?? "default"}/${launch.model ?? "default"} (${launch.thinking ?? "-"}) trust=${trust}`);
       }
       return;
     }
@@ -6853,7 +8206,7 @@ function registerTeamCommands(program2) {
 function registerRunCommands(program2) {
   registerTeamCommands(program2);
   addCommonLaunchOptions(
-    program2.command("resolve [bot-ref]").option("--role <role>", "Preview an allowed child role in the current team").description("Dry-run: show composed cwd+bot+repo context, route, and exact command").option("--json", "Output JSON", false),
+    program2.command("resolve [bot-ref]").option("--role <role>", "Preview an allowed child role in the current team").description("Dry-run: show composed cwd+bot+repo context, launch, and exact command").option("--json", "Output JSON", false),
     "Working directory for the launched agent (defaults to bot dir)"
   ).action(async (botRef, opts) => {
     const plan = await buildPlanFromOpts(botRef, opts);
@@ -6893,7 +8246,7 @@ Run bots setup --with-${name} or bots init ${name} --template ${name}.`
 }
 
 // src/commands/setup.ts
-var import_picocolors5 = __toESM(require_picocolors(), 1);
+var import_picocolors7 = __toESM(require_picocolors(), 1);
 function registerSetupCommand(program2) {
   program2.command("setup").description("Initialize self-contained .herdr-bots/ in a workspace (zero global state)").option("--home <dir>", "Target workspace directory (defaults to current cwd)").option("-g, --global", "Use the personal workspace ~/.herdr-bots/").option("--extends <configPath>", "Inherit a config file when creating config.local.jsonc").option("--migrate", "Back up and rename bot memory.local.md files to AGENTS.local.md", false).option("--ignore-repos", "Add repos/ to .herdr-bots/.gitignore (recommended for public repos)", false).option("--with-console", "Scaffold the user-facing console bot (mode=rw, spawn=allowed)", false).option("--with-coordinator", "Scaffold the project coordinator bot (mode=rw, spawn=allowed)", false).option("--json", "Output JSON", false).action((opts) => {
     const homeOpts = workspaceHomeOpts(opts);
@@ -6909,7 +8262,7 @@ function registerSetupCommand(program2) {
       console.log(JSON.stringify(result, null, 2));
       return;
     }
-    console.log(`${import_picocolors5.default.green("Initialized")} .herdr-bots/ in: ${result.home}`);
+    console.log(`${import_picocolors7.default.green("Initialized")} .herdr-bots/ in: ${result.home}`);
     if (result.updatedGitignore) {
       console.log(`Updated ignore rules: ${result.gitignoreFile}`);
     }
@@ -6924,13 +8277,14 @@ function registerSetupCommand(program2) {
     if (result.createdCoordinator) {
       console.log(`Created root coordinator bot: ${result.botsDir}/coordinator`);
     }
-    console.log(import_picocolors5.default.dim("Run bots doctor to check configuration and CLI availability."));
+    console.log(import_picocolors7.default.dim("Run bots doctor to check configuration and CLI availability."));
   });
 }
 
 // src/commands/index.ts
 function registerCommands(program2) {
   registerSetupCommand(program2);
+  registerConfigCommand(program2);
   registerListCommands(program2);
   registerAdaptersCommand(program2);
   registerRunCommands(program2);
@@ -6978,7 +8332,7 @@ bots resolve reviewer --cwd . --bg --async --scope review-v1 --task "Check the d
 bots run reviewer --cwd . --bg --async --scope review-v1 --task "Check the diff and report evidence" --json
 \`\`\`
 
-1. Check \`home\`, \`cwd\`, \`mode\`, \`route\`, \`cliCommand.trust\`, \`cliCommand.context\` and \`watcher.owner\`. Use \`--brief <file>\` for longer instructions. Keep secrets out of arguments.
+1. Check \`home\`, \`cwd\`, \`mode\`, \`launch\`, \`cliCommand.trust\`, \`cliCommand.context\` and \`watcher.owner\`. Use \`--brief <file>\` for longer instructions. Keep secrets out of arguments.
 2. Save the launch receipt separately. Record \`scope\`, \`owner\`, \`target\`, \`watcher\` and actual team \`runId\`. A top-level preview ID is provisional. \`pending\` means queued. Yield when only waiting remains.
 3. On notification, inspect \`hc get <target>\` and \`hc read <watcher>\`. Successful submission is silent inside hc. \`sent\` confirms delivery. For \`delivery=blocked\`, let the operator handle the prompt in the original terminal. The watcher resumes on idle within \`--blocked-timeout\` (default 300 seconds). Inspect the original IDs before retrying failed or uncertain delivery.
 4. Finish and verify agreed files before reporting. Match the reply address to \`labels.owner\` from \`hc get "$HC_TERMINAL_ID"\`. Use \`hc send "$OWNER" "$MESSAGE"\` for one scoped \`[RESULT]\` with evidence and limits or a \`[BLOCKED]\` escalation. Keep the same owner.
@@ -7005,24 +8359,24 @@ Use Node.js 20+, hc and an authenticated coding CLI. Each template flag works in
 ## Trace a launch
 
 - **Bot source.** Try \`reviewer\`, a peer alias such as \`tools:reviewer\` or a direct path such as \`../tools:reviewer\`. Inspect \`bots peers\` and \`bot.dir\`. Private \`bots.local/\` and \`teams.local/\` override shared definitions. Managed peer sessions stay in the caller's \`runtime/sessions/\`.
-- **Route.** The caller reads \`.herdr-bots/config.local.jsonc\`. New workspaces extend \`./config.example.jsonc\` for Pi's default model on \`architecture\` and \`work\`. Inspect \`config.chain\`, \`route.matchedBy\` and \`route.routingFile\`. Later files replace whole routes. A role route wins over exact bot reference, bot name and task type. [Configure routes](${setupGuide.href}#4-configure-configlocaljsonc).
-- **Overrides.** Preview \`--cli\`, \`--provider\`, \`--model\`, \`--thinking\`, \`--task-type\`, \`--fallback [index]\` (first is 0), \`--mode ro\` or \`--ephemeral\` with the intended launch flags. Supplying both CLI and model bypasses route lookup.
+- **Launch.** The caller reads \`.herdr-bots/config.local.jsonc\`. A new workspace sets \`defaults.launch\` to Pi. Use \`bots config [bot-ref] --json\` or \`bots config --role <team/role>\` to inspect the selected launch. Use \`bots config --edit\` in a terminal to change a local launch after confirmation. A role wins over the exact bot reference and then the workspace default. The selected launch can reference a named profile. Its command, env, args and fallbacks stay together. Keep secrets out of settings and arguments. [Configure launches](${setupGuide.href}#4-configure-configlocaljsonc).
+- **Overrides.** Preview \`--cli\`, \`--provider\`, \`--model\`, \`--thinking\`, \`--fallback [index]\` (first is 0), \`--mode ro\` or \`--ephemeral\` with the intended launch flags. Switching CLI discards the previous launch's options.
 - **Context.** Session rules always load. Inspect \`cliCommand.context.promptFiles\`, \`skillPaths\` and \`missingSkillPaths\`. The target repository supplies project rules. Bot and saved repository instructions follow. A team adds team and role instructions and selected team skills. Use \`--repo <path>\` to select saved memory or \`--no-repo\` to skip it.
 - **Filters.** Check \`config.sources\`. Set \`defaults.context\` and \`defaults.skills\` by scope (\`cwd\`, \`bot\`, \`repo\`). Override by exact bot reference, then team role. Context takes booleans. Skills take booleans or directory names in a list. Empty lists disable the source. [Filter examples](${botGuide.href}#local-context-and-skill-filters).
-- **Trust.** Review project code before setting \`trustedRoots\`. Policies are \`inherit\`, \`always\` and \`never\`. Pi uses per-process flags. Unsupported grants warn and unsupported denials stop the launch. Tool permissions remain separate. [Check project trust](${setupGuide.href}#project-trust).
+- **Trust.** Review project code before setting \`trustedRoots\`. Policies are \`inherit\`, \`always\` and \`never\`. Pi accepts grants and denials. AGY grants trust to the current directory for one session. Unsupported grants warn and unsupported denials stop the launch. Tool permissions remain separate. [Check project trust](${setupGuide.href}#project-trust).
 - **Adapters.** \`bots adapters --json\` shows sources, binaries and capabilities. \`bots doctor\` checks configured binaries including fallbacks. [How to adapt a new CLI](${adapterGuide.href}).
 
 ## Create bots and teams
 
 \`\`\`sh
-bots init <name> [--local] [--template console|coordinator] [--task-type <type>] [--mode ro|rw] [--spawn allowed|forbidden] [--description <text>]
+bots init <name> [--local] [--template console|coordinator] [--mode ro|rw] [--spawn allowed|forbidden] [--description <text>]
 bots team ls [--json]
 bots team init <team> [--bot <bot-ref>] [--local]
 bots team show <team> [--json]
 bots team resolve <team> [--role <role> | --all] [--cwd <dir>] [--json]
 \`\`\`
 
-[Author a bot](${botGuide.href}) for reusable instructions and skills. [Configure a team](${teamsGuide.href}) to bind existing bots to roles. Roles can narrow permissions. Each child must be reachable from the leader. Use \`teams.<team>.roles.<role>\` in local config to override the bot, route, trust or base context.
+[Author a bot](${botGuide.href}) for reusable instructions and skills. [Configure a team](${teamsGuide.href}) to bind existing bots to roles. Roles can narrow permissions. Each child must be reachable from the leader. Use \`roles["team/role"]\` in local config to override the bot, launch, trust or base context.
 
 ## Read and write durable knowledge
 
@@ -7051,7 +8405,7 @@ function readPackageVersion() {
     return "0.1.0";
   }
   try {
-    const pkg = JSON.parse(readFileSync7(join9(PACKAGE_ROOT, "package.json"), "utf8"));
+    const pkg = JSON.parse(readFileSync8(join9(PACKAGE_ROOT, "package.json"), "utf8"));
     return pkg.version ?? "0.0.0";
   } catch {
     return "0.0.0";
@@ -7080,10 +8434,19 @@ async function runCli(argv = process.argv) {
     await program2.parseAsync(argv);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    console.error(`${import_picocolors6.default.red("bots:")} ${message}`);
+    console.error(`${import_picocolors8.default.red("bots:")} ${message}`);
     process.exit(1);
   }
 }
 
 // src/entry.ts
-await runCli(process.argv);
+if (process.argv[2] === "--internal-launch-env") {
+  try {
+    process.exitCode = runWithEnvironment(process.argv.slice(3));
+  } catch (err) {
+    console.error(err instanceof Error ? err.message : String(err));
+    process.exitCode = 1;
+  }
+} else {
+  await runCli(process.argv);
+}

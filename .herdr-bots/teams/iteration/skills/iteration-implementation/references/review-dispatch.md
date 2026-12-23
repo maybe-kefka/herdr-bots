@@ -1,8 +1,8 @@
 # 组织双轴独立审查
 
 1. 锁定决策提交 BASE 与已提交的候选 HEAD_SHA。用 `git merge-base --is-ancestor "$BASE" "$HEAD_SHA"` 验证范围。检查工作区干净、比较非空。两轴都使用 `git diff "$BASE...$HEAD_SHA"` 和 `git log --oneline "$BASE..$HEAD_SHA"`。版本固定后暂停改动，直到两轴都交付或明确失败。
-2. 按[审查契约](../../../contracts/review.md)分别写 review-std-brief.md 和 review-spec-brief.md。每份只含本轴的材料，附目标仓必要规则和自己的回报 ID。确认角色授权和模型可用。
-3. 按[终端约定](../../../contracts/lifecycle.md)分别预览两次 `bots resolve`。两次都用 `MODE=ro`。核对身份、工作树、scope、独立终端名和 brief。按下面两行的参数分别执行 `bots run`，第一名排队后即启动第二名，无需等待第一份报告。
+2. 按[审查契约](../../../contracts/review.md)分别写 review-std-brief.md 和 review-spec-brief.md。每份只含本轴的材料，附目标仓必要规则和自己的回报 ID。确认角色授权与启动配置可用。
+3. 按[终端约定](../../../contracts/lifecycle.md)分别预览两次 `bots resolve`。两次都用 `MODE=ro`。核对角色、`mode=ro`、工作树、启动配置、`cliCommand.trust`、scope、独立终端名、brief 和 `watcher.owner`。按下面两行的参数分别执行 `bots run`，第一名排队后即启动第二名，无需等待第一份报告。
 
 | ROLE | NAME | TASK | BRIEF |
 | --- | --- | --- | --- |

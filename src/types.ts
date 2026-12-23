@@ -32,12 +32,10 @@ export interface BotsPaths {
   peersFile: string;
   localPeersFile: string;
   localConfigFile: string;
-  configExampleFile: string;
   runtimeDir: string;
   runtimeBinDir: string;
   sessionsDir: string;
   composedDir: string;
-  packageConfigExample: string;
   botsCliSkillDir: string;
   templatesDir: string;
 }
@@ -55,7 +53,6 @@ export interface BotDefinition {
   sessionsDir: string;
   description: string;
   role: string;
-  taskType: string;
   mode: BotMode;
   spawn: SpawnPolicy;
   inheritCwdContext: boolean;
@@ -65,29 +62,25 @@ export interface BotDefinition {
   excludeTools: string[];
 }
 
-export interface RouteEntry {
+export interface LaunchEntry {
   cli: string;
   provider: string | null;
   model: string | null;
   thinking: string | null;
-  fallback: RouteEntry[];
+  fallback: LaunchEntry[];
+  command?: string;
+  args?: string[];
+  envKeys?: string[];
+  envSource?: { file: string; path: (string | number)[] };
 }
 
-export interface LoadedRouting {
-  file: string;
-  chain: string[];
-  sources: Record<string, string>;
-  routes: Record<string, unknown>;
-  bots: Record<string, unknown>;
-  roles: Record<string, unknown>;
-}
-
-export interface ResolvedRoute extends RouteEntry {
+export interface ResolvedLaunch extends LaunchEntry {
+  profile?: string;
   matchedBy: string;
-  routingFile: string | null;
+  sourceFile: string | null;
 }
 
-export interface RouteOverrides {
+export interface LaunchOverrides {
   cli?: string;
   provider?: string;
   model?: string;
@@ -135,7 +128,7 @@ export interface AdapterBuildInput {
   trust: TrustPolicy;
   team?: import("./core/teams.js").TeamMember;
   bot: BotDefinition;
-  route: ResolvedRoute;
+  launch: ResolvedLaunch;
   mode: BotMode;
   cwd: string;
   repoContext: RepoContext | null;
@@ -182,7 +175,7 @@ export interface LaunchPlan {
   peerLabel: string | null;
   isExternalPeer: boolean;
   bot: BotDefinition;
-  route: ResolvedRoute;
+  launch: ResolvedLaunch;
   mode: BotMode;
   cwd: string;
   repoContext: RepoContext | null;

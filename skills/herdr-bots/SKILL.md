@@ -17,7 +17,7 @@ node .agents/skills/herdr-bots/scripts/bots.mjs doctor --home .
 node .agents/skills/herdr-bots/scripts/bots.mjs console --home . --resolve --json
 ```
 
-Check that `doctor` exits 0 and the preview shows the intended `home`, `cwd`, `route`, `mode` and `cliCommand.trust`. To start Console, repeat the last command without `--resolve --json`. For another CLI, [set both routes](references/install-and-setup.md#4-configure-configlocaljsonc) before running diagnostics.
+Check that `doctor` exits 0 and the preview shows the intended `home`, `cwd`, `launch`, `mode` and `cliCommand.trust`. To start Console, repeat the last command without `--resolve --json`. For another CLI, [set the default launch](references/install-and-setup.md#4-configure-configlocaljsonc) before running diagnostics.
 
 `setup` writes only inside `.herdr-bots/` and preserves existing bots and settings. During guided setup, [inspect optional repository scripts](references/install-and-setup.md#optional-repository-scripts) without running them. Reuse an equivalent command such as `npm run bots -- console`. If a project supports scripts and needs a new entry, show the exact `package.json` change and get explicit consent before editing.
 
@@ -31,6 +31,7 @@ In a project shell, replace `bots` with `node .agents/skills/herdr-bots/scripts/
 | Deliver one project | `bots coord --resolve` | `bots coord` |
 | [Create a bot or call a peer](references/authoring-bots.md) | `bots resolve reviewer --cwd . --json` | `bots run reviewer --cwd .`. A peer reference looks like `tools:reviewer`. |
 | [Choose a workflow](references/choosing-a-team.md) | `bots team resolve delivery --all --cwd . --json` | [Preview and start the leader](references/teams.md#create-and-inspect). |
+| [Configure a launch](references/install-and-setup.md#4-configure-configlocaljsonc) | `bots config reviewer --json` or `bots config --role delivery/auditor` | Use `bots config --edit` in a terminal. The caller supplies `command`, `env` and `args`. |
 | [Select instructions and skills](references/authoring-bots.md#local-context-and-skill-filters) | Inspect `config.sources` and `cliCommand.context` | Adjust the caller's `config.local.jsonc`, then preview again. |
 | [Save durable knowledge](references/authoring-bots.md#save-memory) | `bots repo path --repo .` or `bots memory path reviewer` | Use `repo` for the target project and `memory` for one bot. Shared `doc` writes require the owning repository. |
 | [Add a CLI](references/how-to-adapt-new-cli.md) | Review the module, then run `bots adapters --json` | Check the binary with `bots doctor` and inspect a read-only preview. |
@@ -45,6 +46,6 @@ For ordinary bot calls, set `--cwd` explicitly. It defaults to the bot directory
 
 ## Select a workspace
 
-Choose `--home <dir>` or `-g/--global` (personal workspace `~/.herdr-bots/`). Otherwise, existing workspace lookup uses `$HERDR_BOTS_HOME` then the nearest project ancestor. Ordinary projects skip the personal workspace. Shared writes there require a cwd inside `~/.herdr-bots/`.
+Choose `--home <dir>` or `-g/--global` (mutually exclusive; `-g/--global` selects the personal workspace `~/.herdr-bots/`). Otherwise, existing workspace lookup uses `$HERDR_BOTS_HOME` then the nearest project ancestor. Ordinary projects skip the personal workspace. Shared writes there require a cwd inside `~/.herdr-bots/`.
 
 The runtime shim includes `bots` and, on Windows, code-page-independent `bots.cmd` backed by `herdr-bots-launcher.ps1`. For an optional system command, [check npm conflicts first](references/install-and-setup.md#optional-global-command). Use `npm install -g --install-links <local Skill directory>` to copy it and `npm uninstall -g herdr-bots` to remove it. npm's install scope leaves workspace selection unchanged.

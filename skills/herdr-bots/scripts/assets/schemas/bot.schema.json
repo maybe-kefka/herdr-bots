@@ -7,7 +7,6 @@
     "$schema": { "type": "string", "description": "供编辑器加载的离线 JSON Schema 路径，用于字段补全和格式校验。" },
     "description": { "type": "string", "description": "Bot 的用途简介，显示在 bots ls 的列表中。" },
     "role": { "type": "string", "description": "独立运行时使用的 hc 角色标签，默认为 Bot 目录名。团队运行时使用团队角色名。" },
-    "taskType": { "type": "string", "default": "work", "description": "选择工作区 routes 中的任务路由，默认为 work。单独指定的 Bot 路由优先。" },
     "mode": { "enum": ["ro", "rw"], "default": "rw", "description": "默认权限模式。ro 用于只读审查，rw 用于读写任务。具体限制由 CLI 适配器实现。" },
     "spawn": { "enum": ["allowed", "forbidden"], "default": "forbidden", "description": "是否允许派发子任务。forbidden 禁止派发，allowed 允许派发。团队角色还需在 spawn 中列出允许的下级。" },
     "inheritCwdContext": { "type": "boolean", "default": true, "description": "控制目标目录原生指令和外部项目技能的默认加载行为。可在工作区配置中分别用 context.cwd 和 skills.cwd 覆盖。" },

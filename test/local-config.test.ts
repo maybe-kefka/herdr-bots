@@ -23,7 +23,7 @@ function fixture(t: TestContext) {
   skill(join(native, "two"));
   const config = join(meta, "config.local.jsonc");
   const configure = ({ bots, ...defaults }: Record<string, unknown>) =>
-    writeFileSync(config, JSON.stringify({ extends: "./config.example.jsonc", defaults, bots }));
+    writeFileSync(config, JSON.stringify({ defaults: { launch: { cli: "pi" }, ...defaults }, bots }));
   const plan = () => buildLaunchPlan("reviewer", { homeOpts: home, cwd, repo: cwd });
   return { root, home, cwd, meta, bot, native, skill, config, configure, plan };
 }
@@ -33,7 +33,7 @@ test("trust matches real working directories from the caller, including worktree
   const base = join(meta, "shared", "base.jsonc");
   mkdirSync(join(meta, "shared"));
   writeFileSync(base, JSON.stringify({
-    extends: "../config.example.jsonc", trustedRoots: ["../../../target"], defaults: { trust: "inherit" },
+    trustedRoots: ["../../../target"], defaults: { launch: { cli: "pi" }, trust: "inherit" },
   }));
   const update = extra => writeFileSync(config, JSON.stringify({ extends: "./shared/base.jsonc", ...extra }));
   update({});
@@ -63,6 +63,35 @@ test("trust matches real working directories from the caller, including worktree
     update(bad);
     await assert.rejects(plan(), /Invalid config.*trust/);
   }
+});
+
+test("AGY trusts only the real cwd for one launch and keeps tool permissions separate", async t => {
+  const { root, home, cwd, config } = fixture(t);
+  const target = join(cwd, ".worktrees", "one task");
+  mkdirSync(target, { recursive: true });
+  const alias = join(root, "alias");
+  symlinkSync(target, alias, "junction");
+  const configure = (trust = "inherit") => writeFileSync(config, JSON.stringify({
+    trustedRoots: [cwd], defaults: { launch: { cli: "agy" }, trust },
+  }));
+  const preview = (dir, bg = false) => buildLaunchPlan("reviewer", { homeOpts: home, cwd: dir, mode: "ro", bg });
+  configure();
+  for (const bg of [true, false]) {
+    const p = await preview(alias, bg);
+    const args = bg ? p.hcCommand!.args : p.cliCommand.args;
+    assert.equal(p.cliCommand.trust.effective, "always");
+    assert.equal(p.cliCommand.trust.matchedRoot, realpathSync.native(cwd));
+    assert.equal(args.filter(a => a === "--settings").length, 1);
+    assert.deepEqual(JSON.parse(args[args.indexOf("--settings") + 1]), { trustedWorkspaces: [realpathSync.native(target)] });
+    assert.ok(!args.includes("--dangerously-skip-permissions"));
+    assert.equal(args[args.indexOf("--mode") + 1], "plan");
+  }
+  assert.ok(!(await preview(home)).cliCommand.args.includes("--settings"));
+  assert.match((await runDoctor(home)).checks.find(c => c.name === "trust:agy")!.detail, /always only/);
+  configure("always");
+  assert.ok((await preview(home)).cliCommand.args.includes("--settings"));
+  configure("never");
+  await assert.rejects(preview(target), /Cannot enforce trust=never/);
 });
 
 test("session rules survive all optional context and skill filters in every built-in adapter", async t => {
@@ -146,17 +175,17 @@ test("explicit cwd selection works in the home project and peers use caller sett
   initBot("reviewer", { homeOpts: peer, callerCwd: peer });
   writeFileSync(join(metaDir, "config.local.jsonc"), '{"defaults":{"trust":"always","skills":{"cwd":false}}}');
   writeFileSync(join(home, ".herdr-bots", "peers.jsonc"), JSON.stringify({ peers: { team: peer } }));
-  const localRoute = (await plan()).route;
+  const localLaunch = (await plan()).launch;
   configure({ skills: { cwd: true }, bots: {
-    "team:reviewer": { route: { cli: "pi", model: "peer-only" }, skills: { cwd: ["one"] } },
+    "team:reviewer": { launch: { cli: "pi", model: "peer-only" }, skills: { cwd: ["one"] } },
   } });
   const p = await buildLaunchPlan("team:reviewer", { homeOpts: home, cwd });
-  assert.equal(p.route.model, "peer-only");
+  assert.equal(p.launch.model, "peer-only");
   assert.deepEqual(p.cliCommand.context.promptFiles.map(f => f.layer), ["session", "bot"]);
   assert.equal(p.cliCommand.context.promptFiles[0].path, join(PACKAGE_ROOT, "assets/session-rules.md"));
   assert.equal(p.cliCommand.trust.effective, "inherit");
-  assert.equal(p.route.matchedBy, "bots.team:reviewer");
-  assert.deepEqual((await plan()).route, localRoute);
+  assert.equal(p.launch.matchedBy, "bots.team:reviewer");
+  assert.deepEqual((await plan()).launch, localLaunch);
   assert.ok(p.cliCommand.args.includes(join(native, "one")));
   assert.ok(!p.cliCommand.args.includes(native));
   assert.ok((await plan()).cliCommand.args.includes(native));

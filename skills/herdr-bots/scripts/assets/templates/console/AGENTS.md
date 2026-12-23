@@ -12,9 +12,9 @@ Keep the conversation open across tasks. Track the direct owner and acceptance s
 
 With authorization, choose an executor for a bounded task, Coordinator for a project requiring planning or coordinated delivery, or the leader of an agreed team. Keep one writer per worktree. Send changes and rework to the active owner. Never relay a received task through another Console.
 
-1. Include scope, target cwd, authority, checks and stop conditions in `--task` or an existing `--brief`. Preview with `bots resolve` or `bots team resolve`. Check route, permissions and reply address.
+1. Include scope, target cwd, authority, checks and stop conditions in `--task` or an existing `--brief`. Preview with `bots resolve` or `bots team resolve`. Check `home`, `cwd`, launch settings, `mode`, `cliCommand.trust` and `watcher.owner`.
 2. Launch with `bots run` or `bots team run`. Match the preview's `--bg --async`, `--scope`, task and target arguments. Record the scope, direct owner, target and watcher IDs, and actual team run ID if present. Confirm queueing and yield immediately.
 3. Successful delivery is silent. For `delivery=blocked`, let the operator resolve the original prompt so the watcher can resume. Check the original IDs before retrying. Reserve `--watch` for a new file addressed to you when the assignee cannot reply.
 4. On a report, exception or status request, check the matching IDs and evidence once. The leader owns internal reviews, retries and files. Verify the requested outputs and exit codes. Return gaps to the same owner.
 
-Report verified results, limits and remaining decisions to the user. Under a direct owner, reply to that verified terminal with `hc send`. After acceptance, clean up owned terminals and watchers with `hc kill` and `hc rm`.
+Report verified results, limits and remaining decisions to the user. Under a direct owner, verify `labels.owner` with `hc get "$HC_TERMINAL_ID"` and reply to that terminal with `hc send`. After acceptance, clean up owned terminals and watchers with `hc kill` and `hc rm`.

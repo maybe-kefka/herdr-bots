@@ -2,7 +2,8 @@ import type { Command } from "commander";
 import pc from "picocolors";
 import { loadPeers } from "../core/peers.js";
 import { listBots } from "../core/registry.js";
-import { resolveRoute } from "../core/routing.js";
+import { loadConfig } from "../core/local-config.js";
+import { resolveLaunch } from "../core/launch.js";
 import { addWorkspaceOption, workspaceHomeOpts } from "./shared.js";
 
 export function registerListCommands(program: Command): void {
@@ -14,22 +15,22 @@ export function registerListCommands(program: Command): void {
     .action((opts) => {
       const homeOpts = workspaceHomeOpts(opts);
       const bots = listBots(homeOpts);
+      const config = loadConfig(homeOpts);
       const rows = bots.map((bot) => {
-        let routeSummary = "(unconfigured)";
+        let summary = "(unconfigured)";
         try {
-          const route = resolveRoute({ botName: bot.name, taskType: bot.taskType, homeOpts });
-          routeSummary = [route.cli, route.provider, route.model].filter(Boolean).join("/");
-          if (route.thinking) routeSummary += ` (${route.thinking})`;
+          const launch = resolveLaunch(config, { botRef: bot.name });
+          summary = [launch.cli, launch.provider, launch.model].filter(Boolean).join("/");
+          if (launch.thinking) summary += ` (${launch.thinking})`;
         } catch (err) {
-          routeSummary = `error: ${err instanceof Error ? err.message.split("\n")[0] : String(err)}`;
+          summary = `error: ${err instanceof Error ? err.message.split("\n")[0] : String(err)}`;
         }
         return {
           name: bot.name,
           source: bot.source,
-          taskType: bot.taskType,
           mode: bot.mode,
           spawn: bot.spawn,
-          route: routeSummary,
+          launch: summary,
           description: bot.description,
           dir: bot.dir,
         };
@@ -45,10 +46,10 @@ export function registerListCommands(program: Command): void {
         return;
       }
 
-      const header = ["NAME", "SOURCE", "TASK-TYPE", "MODE", "ROUTE", "DESCRIPTION"];
+      const header = ["NAME", "SOURCE", "MODE", "LAUNCH", "DESCRIPTION"];
       const table = [
         header,
-        ...rows.map((r) => [r.name, r.source, r.taskType, r.mode, r.route, r.description]),
+        ...rows.map((r) => [r.name, r.source, r.mode, r.launch, r.description]),
       ];
       const widths = header.map((_, col) => Math.max(...table.map((row) => row[col].length)));
       table.forEach((row, idx) => {

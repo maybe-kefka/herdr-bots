@@ -5,11 +5,11 @@
 在仓库根目录运行以下命令。不需要项目安装器或项目 bin，直接运行打包 Skill 的 Node 入口。
 
 ```sh
-node skills/herdr-bots/scripts/bots.mjs setup --with-coordinator --ignore-repos --extends ./config.example.jsonc
+node skills/herdr-bots/scripts/bots.mjs setup --with-coordinator --ignore-repos
 node skills/herdr-bots/scripts/bots.mjs run matt --cwd .
 ```
 
-`--cwd .` 将当前仓库作为工作目录。默认路由沿用 Pi 的模型配置，个人设置放在 `.herdr-bots/config.local.jsonc`。在 Pi 会话中也可以用 `/skill:ask-matt` 显式调用。需要对接事项跟踪、分诊标签和领域文档时，运行 `/skill:setup-matt-pocock-skills`。
+`--cwd .` 将当前仓库作为工作目录。Bot 默认 `rw`、禁止派发；仅做咨询或只读审查时可加 `--mode ro`。默认沿用工作区的 `defaults.launch`（新项目为 Pi 已配置的模型），可在 `.herdr-bots/config.local.jsonc` 的 `bots.matt.launch` 单独配置。在 Pi 会话中也可用 `/skill:ask-matt` 显式调用；需要对接事项跟踪、分诊标签和领域文档时，运行 `/skill:setup-matt-pocock-skills`。
 
 ## 技能来源
 

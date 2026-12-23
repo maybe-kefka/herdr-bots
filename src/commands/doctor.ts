@@ -6,7 +6,7 @@ import { workspaceHomeOpts } from "./shared.js";
 export function registerDoctorCommand(program: Command): void {
   program
     .command("doctor")
-    .description("Verify .herdr-bots/, hc, routing, CLIs, bots, peers, and repos")
+    .description("Verify .herdr-bots/, hc, launch settings, CLIs, bots, peers, and repos")
     .option("--home <dir>", "Explicit workspace directory")
     .option("-g, --global", "Use the personal workspace ~/.herdr-bots/")
     .option("--json", "Output JSON", false)

@@ -22,10 +22,10 @@ test("repo-docs traces git worktrees to canonical root and composes cwd + bot + 
     setupHome({ homeDir: home, ignoreRepos: true });
     writeFileSync(
       join(home, ".herdr-bots", "config.local.jsonc"),
-      `{ "routes": { "work": { "cli": "pi", "provider": "p", "model": "m", "thinking": "high" } } }`
+      `{ "defaults": { "launch": { "cli": "pi", "provider": "p", "model": "m", "thinking": "high" } } }`
     );
 
-    initBot("builder", { homeOpts: home, callerCwd: home, taskType: "work", mode: "rw" });
+    initBot("builder", { homeOpts: home, callerCwd: home, mode: "rw" });
     writeBotMemory("builder", { homeOpts: home, content: "- Remember tests\n" });
 
     assert.equal(spawnSync("git", ["-C", targetRepo, "init", "-q"]).status, 0);
@@ -84,7 +84,7 @@ test("adapters build correct CLI flags for pi, agy, codex, and claude", async ()
 
     const piCmd = await buildCliCommand(
       bot,
-      { cli: "pi", provider: "p", model: "m", thinking: "max", fallback: [], matchedBy: "routes.work", routingFile: null },
+      { cli: "pi", provider: "p", model: "m", thinking: "max", fallback: [], matchedBy: "defaults", sourceFile: null },
       { cwd: repoDir, repoContext, homeOpts: home }
     );
     assert.equal(piCmd.args.filter((a) => a === "--append-system-prompt").length, 3);
@@ -94,7 +94,7 @@ test("adapters build correct CLI flags for pi, agy, codex, and claude", async ()
 
     const agyCmd = await buildCliCommand(
       bot,
-      { cli: "agy", provider: null, model: "m", thinking: "high", fallback: [], matchedBy: "routes.work", routingFile: null },
+      { cli: "agy", provider: null, model: "m", thinking: "high", fallback: [], matchedBy: "defaults", sourceFile: null },
       { cwd: repoDir, repoContext, homeOpts: home }
     );
     assert.equal(agyCmd.args.filter((a) => a === "--add-dir").length, 2);
@@ -109,7 +109,7 @@ test("adapters build correct CLI flags for pi, agy, codex, and claude", async ()
 
     const codexCmd = await buildCliCommand(
       bot,
-      { cli: "codex", provider: null, model: "m", thinking: "high", fallback: [], matchedBy: "routes.work", routingFile: null },
+      { cli: "codex", provider: null, model: "m", thinking: "high", fallback: [], matchedBy: "defaults", sourceFile: null },
       { cwd: repoDir, repoContext, homeOpts: home }
     );
     assert.equal(codexCmd.args[0], "--no-daemon");
@@ -117,7 +117,7 @@ test("adapters build correct CLI flags for pi, agy, codex, and claude", async ()
 
     const claudeCmd = await buildCliCommand(
       bot,
-      { cli: "claude", provider: null, model: "m", thinking: null, fallback: [], matchedBy: "routes.work", routingFile: null },
+      { cli: "claude", provider: null, model: "m", thinking: null, fallback: [], matchedBy: "defaults", sourceFile: null },
       { cwd: repoDir, repoContext, homeOpts: home }
     );
     assert.ok(claudeCmd.args.includes("--append-system-prompt-file"));
@@ -130,7 +130,7 @@ test("adapters build correct CLI flags for pi, agy, codex, and claude", async ()
     assert.ok(!piCmd.args.includes("--approve") && !piCmd.args.includes("--no-approve"));
     for (const [cli, guard] of [["pi", "--exclude-tools"], ["agy", "--mode"], ["codex", "--sandbox"], ["claude", "--permission-mode"]]) {
       const build = trust => buildCliCommand(bot, {
-        cli, provider: null, model: null, thinking: null, fallback: [], matchedBy: "test", routingFile: null,
+        cli, provider: null, model: null, thinking: null, fallback: [], matchedBy: "test", sourceFile: null,
       }, { cwd: repoDir, homeOpts: home, settings: { trust } });
       const approved = await build("always");
       assert.ok(approved.args.includes(guard));
@@ -140,7 +140,13 @@ test("adapters build correct CLI flags for pi, agy, codex, and claude", async ()
         assert.ok((await build("never")).args.includes("--no-approve"));
         assert.equal(approved.args[approved.args.indexOf(guard) + 1], "edit,write");
       } else {
-        assert.match(approved.trust.warning, /does not support/);
+        if (cli === "agy") {
+          assert.equal(approved.trust.warning, undefined);
+          assert.equal(approved.trust.effective, "always");
+          assert.ok(approved.args.includes("--settings"));
+        } else {
+          assert.match(approved.trust.warning, /does not support/);
+        }
         await assert.rejects(build("never"), /Cannot enforce/);
       }
     }

@@ -19,14 +19,14 @@ test("registry scans .herdr-bots/bots and lets bots.local override", () => {
     mkdirSync(join(home, ".herdr-bots", "bots", "reviewer", "skills"), { recursive: true });
     writeFileSync(
       join(home, ".herdr-bots", "bots", "reviewer", "bot.jsonc"),
-      `{ "description": "shared reviewer", "taskType": "work", "mode": "ro" }\n`
+      `{ "description": "shared reviewer", "mode": "ro" }\n`
     );
     writeFileSync(join(home, ".herdr-bots", "bots", "reviewer", "AGENTS.md"), "# Reviewer\n");
 
     mkdirSync(join(home, ".herdr-bots", "bots.local", "reviewer"), { recursive: true });
     writeFileSync(
       join(home, ".herdr-bots", "bots.local", "reviewer", "bot.jsonc"),
-      `{ "description": "local override", "taskType": "architecture", "mode": "ro" }\n`
+      `{ "description": "local override", "mode": "ro" }\n`
     );
     mkdirSync(join(home, ".herdr-bots", "bots.local", "ops", "skills"), { recursive: true });
 
@@ -52,9 +52,9 @@ test("cross-repo peer addressing supports <peer>:<bot> and <path>:<bot> with iso
     setupHome({ homeDir: coordHome, ignoreRepos: true });
     writeFileSync(
       join(coordHome, ".herdr-bots", "config.local.jsonc"),
-      `{ "routes": { "work": { "cli": "pi", "provider": "provider-a", "model": "coding-model", "thinking": "max" } } }`
+      `{ "defaults": { "launch": { "cli": "pi", "provider": "provider-a", "model": "coding-model", "thinking": "max" } } }`
     );
-    initBot("reviewer", { homeOpts: coordHome, callerCwd: coordHome, taskType: "work", mode: "ro" });
+    initBot("reviewer", { homeOpts: coordHome, callerCwd: coordHome, mode: "ro" });
 
     setupHome({
       homeDir: projectHome,
@@ -66,7 +66,7 @@ test("cross-repo peer addressing supports <peer>:<bot> and <path>:<bot> with iso
     );
 
     assert.equal(loadPeers(projectHome).coord, coordHome);
-    // Inheriting a route and selecting a peer bot must not execute the peer's adapter code.
+    // Peer launches use the caller's adapter registry.
     mkdirSync(join(coordHome, ".herdr-bots", "adapters"));
     writeFileSync(join(coordHome, ".herdr-bots", "adapters", "pi.mjs"), 'throw new Error("peer override")');
 
@@ -79,7 +79,7 @@ test("cross-repo peer addressing supports <peer>:<bot> and <path>:<bot> with iso
       owner: "t1",
     });
     assert.equal(plan.isExternalPeer, true);
-    assert.equal(plan.route.model, "coding-model");
+    assert.equal(plan.launch.model, "coding-model");
     assert.equal(plan.home, projectHome);
     assert.equal(plan.botHome, coordHome);
     assert.equal(plan.bot.dir, join(coordHome, ".herdr-bots", "bots", "reviewer"));

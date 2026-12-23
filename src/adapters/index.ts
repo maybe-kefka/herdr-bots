@@ -10,7 +10,7 @@ import type {
   HomeInput,
   PromptFileEntry,
   RepoContext,
-  ResolvedRoute,
+  ResolvedLaunch,
 } from "../types.js";
 import { loadConfig, resolveSettings, type LocalSettings, type SkillSelection } from "../core/local-config.js";
 import { ASSETS_DIR, resolveBotsPaths } from "../core/paths.js";
@@ -168,11 +168,11 @@ export function planSinglePromptFile(
 
 export async function buildCliCommand(
   bot: BotDefinition,
-  route: ResolvedRoute,
+  launch: ResolvedLaunch,
   options: AdapterBuildOptions = {}
 ): Promise<BuiltCliCommand> {
   const { home, metaDir } = resolveBotsPaths(options.homeOpts ?? bot.home);
-  const { adapter } = await new AdapterRegistry(metaDir).load(route.cli);
+  const { adapter } = await new AdapterRegistry(metaDir).load(launch.cli);
   const cwd = options.cwd ?? bot.dir;
   const settings = options.settings ?? resolveSettings(loadConfig(home), bot, bot.name, cwd);
   const repoContext = options.repoContext ?? null;
@@ -190,7 +190,7 @@ export async function buildCliCommand(
     trust: trust.effective,
     team: options.team,
     bot: { ...bot, inheritCwdContext: settings.context?.cwd ?? bot.inheritCwdContext },
-    route,
+    launch,
     mode: options.mode ?? bot.mode,
     cwd,
     repoContext,
@@ -200,7 +200,7 @@ export async function buildCliCommand(
     planSinglePromptFile: () => planSinglePromptFile(bot, context.promptFiles, home),
   });
   if (!Array.isArray(command?.args) || !command.args.every((arg) => typeof arg === "string")) {
-    throw new Error(`Adapter "${route.cli}" must return args: string[].`);
+    throw new Error(`Adapter "${launch.cli}" must return args: string[].`);
   }
   // 优先使用原生指令通道。只有实际投递任务时才能用首条消息兜底。
   const composed = command.composedPrompt;
@@ -208,12 +208,12 @@ export async function buildCliCommand(
   const carriesRules = passesFile(SESSION_RULES_PATH) || command.args.some(arg => arg.includes(sessionRules)) ||
     (composed?.sources.some(src => src.path === SESSION_RULES_PATH) && passesFile(composed.outputPath));
   if (!carriesRules && !hasTaskEnvelope) {
-    throw new Error(`Adapter "${route.cli}" must pass the session rules via prompt files or sessionRules for interactive launches. See the adapter guide.`);
+    throw new Error(`Adapter "${launch.cli}" must pass the session rules via prompt files or sessionRules for interactive launches. See the adapter guide.`);
   }
   return {
     trust,
-    cmd: adapter.binary,
-    args: command.args,
+    cmd: launch.command ?? adapter.binary,
+    args: [...command.args, ...(launch.args ?? [])],
     needsSessionDir: Boolean(command.sessionsDir && !options.ephemeral),
     sessionsDir: command.sessionsDir ?? null,
     composedPrompt: command.composedPrompt ?? null,

@@ -1,9 +1,9 @@
 // src/adapters/claude.ts
-function build({ route, context, mode, planSinglePromptFile }) {
+function build({ launch, context, mode, planSinglePromptFile }) {
   const args = [];
   const notes = [];
-  if (route.model) {
-    args.push("--model", route.model);
+  if (launch.model) {
+    args.push("--model", launch.model);
   }
   const promptPlan = planSinglePromptFile();
   if (promptPlan.path) {

@@ -131,8 +131,8 @@ test("commander CLI end-to-end: --version, --skill, setup, init, resolve --fallb
     writeFileSync(
       join(home, ".herdr-bots", "config.local.jsonc"),
       `{
-        "routes": {
-          "work": {
+        "defaults": {
+          "launch": {
             "cli": "pi",
             "provider": "p1",
             "model": "m1",
@@ -149,8 +149,8 @@ test("commander CLI end-to-end: --version, --skill, setup, init, resolve --fallb
     const resolveFb = runBin(["resolve", "reviewer", "--fallback", "--json"], home);
     assert.equal(resolveFb.status, 0);
     const parsed = JSON.parse(resolveFb.stdout);
-    assert.equal(parsed.route.matchedBy, "routes.work.fallback[0]");
-    assert.equal(parsed.route.provider, "p2");
+    assert.equal(parsed.launch.matchedBy, "defaults.fallback[0]");
+    assert.equal(parsed.launch.provider, "p2");
 
     // External workspace blocked from editing tracked bot doc
     const blocked = runBin(["doc", "write", "reviewer", "--content", "x"], outside, {
@@ -230,7 +230,7 @@ test("bundled skill scripts/bots.mjs runs completely standalone when copied outs
     }
     const meta = join(workspace, ".herdr-bots");
     for (const [name, schema] of [
-      ["config.local.jsonc", "config"], ["config.example.jsonc", "config"],
+      ["config.local.jsonc", "config"],
       ["bots/coordinator/bot.jsonc", "bot"], ["bots/helper/bot.jsonc", "bot"],
     ]) {
       const file = join(meta, name);
@@ -238,16 +238,16 @@ test("bundled skill scripts/bots.mjs runs completely standalone when copied outs
       assert.equal(ref, join(meta, "runtime", "schemas", schema + ".schema.json"));
       assert.equal(JSON.parse(readFileSync(ref, "utf8")).type, "object");
     }
-    assert.deepEqual(readJsoncFile(join(meta, "config.example.jsonc")), {
+    assert.deepEqual(readJsoncFile(join(meta, "config.local.jsonc")), {
       $schema: "./runtime/schemas/config.schema.json",
-      routes: { architecture: { cli: "pi" }, work: { cli: "pi" } },
+      defaults: { launch: { cli: "pi" } },
     });
     for (const p of [coordPlan, plan]) {
-      assert.equal(p.route.cli, "pi");
-      assert.equal(p.route.model, null);
-      assert.equal(p.route.provider, null);
-      assert.deepEqual(p.route.fallback, []);
-      assert.equal(p.route.routingFile, join(meta, "config.example.jsonc"));
+      assert.equal(p.launch.cli, "pi");
+      assert.equal(p.launch.model, null);
+      assert.equal(p.launch.provider, null);
+      assert.deepEqual(p.launch.fallback, []);
+      assert.equal(p.launch.sourceFile, join(meta, "config.local.jsonc"));
     }
     const peers = { "$schema": "./runtime/schemas/peers.schema.json", team: "../workspace" };
     writeFileSync(join(meta, "peers.local.jsonc"), JSON.stringify(peers));
@@ -255,14 +255,13 @@ test("bundled skill scripts/bots.mjs runs completely standalone when copied outs
     assert.doesNotMatch(JSON.stringify(query("peers")), /\$schema/);
 
     const filters = JSON.stringify({
-      extends: "./config.example.jsonc",
-      defaults: { skills: { bot: false } },
-      bots: { helper: { route: { cli: "pi", model: "test-model" } } },
+      defaults: { launch: { cli: "pi" }, skills: { bot: false } },
+      bots: { helper: { launch: { cli: "pi", model: "test-model" } } },
     });
     writeFileSync(join(meta, "config.local.jsonc"), filters);
     query("setup");
     assert.equal(readFileSync(join(meta, "config.local.jsonc"), "utf8"), filters);
-    assert.equal(query("resolve", "helper").route.model, "test-model");
+    assert.equal(query("resolve", "helper").launch.model, "test-model");
     assert.deepEqual(query("resolve", "helper").cliCommand.context.skillPaths, [
       join(isolatedSkill, "scripts", "assets", "bots-cli"),
     ]);
@@ -283,7 +282,7 @@ test("bundled skill scripts/bots.mjs runs completely standalone when copied outs
     function install(dir: string, name: string, binary: string) {
       writeFileSync(join(dir, `${name}.mjs`), `export default {
         name: "${name}", binary: "${binary}", capabilities: ["model"],
-        build: ({ route, context }) => ({ args: [route.model, context.promptFiles[0].path] })
+        build: ({ launch, context }) => ({ args: [launch.model, context.promptFiles[0].path] })
       }`);
     }
     install(scripts, "pi", "replacement");

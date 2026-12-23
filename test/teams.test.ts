@@ -60,7 +60,7 @@ test("team discovery, schema, private precedence, workspace ownership and invali
   run(["resolve", "reader", "--role", "leader"], /either/);
 });
 
-test("role overrides compose with peer bot settings, inherited routing and local instructions", t => {
+test("role overrides compose with peer bot settings, inherited launches and local instructions", t => {
   const { root, meta, team, config, json, target } = workspace(t);
   const peer = join(root, "peer");
   setupHome({ homeDir: peer });
@@ -69,20 +69,20 @@ test("role overrides compose with peer bot settings, inherited routing and local
   writeFileSync(join(team, "AGENTS.local.md"), "Team-local");
   writeFileSync(join(team, "roles/leader/AGENTS.local.md"), "Role-local");
   writeFileSync(join(meta, "base.jsonc"), JSON.stringify({
-    bots: { "other:helper": { trust: "always", route: { cli: "pi", model: "bot" }, skills: { cwd: true, repo: false } } },
-    teams: { example: { roles: { leader: {
-      bot: "other:helper", route: { cli: "pi", model: "lead", fallback: [{ cli: "pi", model: "fallback" }] },
+    bots: { "other:helper": { trust: "always", launch: { cli: "pi", model: "bot" }, skills: { cwd: true, repo: false } } },
+    roles: { "example/leader": {
+      bot: "other:helper", launch: { cli: "pi", model: "lead", fallback: [{ cli: "pi", model: "fallback" }] },
       context: { repo: false },
-    } } } },
+    } },
   }));
-  writeFileSync(config, JSON.stringify({ extends: "./base.jsonc", teams: { example: { roles: { leader: { trust: "never", skills: { cwd: false } } } } } }));
+  writeFileSync(config, JSON.stringify({ extends: "./base.jsonc", roles: { "example/leader": { trust: "never", skills: { cwd: false } } } }));
   const plan = json("team", "resolve", "example", "--cwd", target, "--fallback");
-  assert.equal(plan.route.model, "fallback");
-  assert.equal(plan.config.sources.trust.key, "teams.example.roles.leader.trust");
+  assert.equal(plan.launch.model, "fallback");
+  assert.equal(plan.config.sources.trust.key, "roles.example/leader.trust");
   assert.ok(plan.cliCommand.args.includes("--no-approve"));
   assert.ok(json("resolve", "other:helper").cliCommand.args.includes("--approve"));
-  assert.equal(plan.route.routingFile, join(meta, "base.jsonc"));
-  assert.equal(plan.config.sources["skills.cwd"].key, "teams.example.roles.leader.skills.cwd");
+  assert.equal(plan.launch.sourceFile, join(meta, "base.jsonc"));
+  assert.equal(plan.config.sources["skills.cwd"].key, "roles.example/leader.skills.cwd");
   assert.deepEqual(plan.config.skills, { bot: true, cwd: false, repo: false });
   assert.equal(plan.config.context.repo, false);
   assert.equal(plan.botHome, peer);
@@ -90,25 +90,25 @@ test("role overrides compose with peer bot settings, inherited routing and local
   assert.deepEqual(plan.cliCommand.context.promptFiles.map(p => p.layer), ["session", "bot", "team", "team-local", "role", "role-local"]);
   assert.ok(plan.cliCommand.sessionsDir.startsWith(join(meta, "runtime/sessions/teams/example")));
   assert.equal(existsSync(plan.cliCommand.sessionsDir), false);
-  assert.equal(json("resolve", "other:helper").route.model, "bot");
+  assert.equal(json("resolve", "other:helper").launch.model, "bot");
 });
 
 test("team preview summarizes every effective role without starting a session", t => {
   const { meta, config, target, save, run, json } = workspace(t);
   save({ lead: { bot: "coordinator", spawn: ["audit"] }, audit: { bot: "coordinator", mode: "ro" } });
   writeFileSync(config, JSON.stringify({
-    routes: { architecture: { cli: "pi", model: "primary" } },
-    teams: { example: { roles: { audit: { trust: "never", route: { cli: "pi", model: "review", thinking: "high" } } } } },
+    defaults: { launch: { cli: "pi", model: "primary" } },
+    roles: { "example/audit": { trust: "never", launch: { cli: "pi", model: "review", thinking: "high" } } },
   }));
   const args = ["team", "resolve", "example", "--all", "--cwd", target];
   const roster = json(...args);
   assert.equal(roster.leader, "lead");
   assert.equal(roster.team, "example");
-  assert.deepEqual(roster.roles.map(r => [r.role, r.mode, r.spawn, r.route.model]), [
+  assert.deepEqual(roster.roles.map(r => [r.role, r.mode, r.spawn, r.launch.model]), [
     ["lead", "rw", ["audit"], "primary"], ["audit", "ro", [], "review"],
   ]);
   assert.equal(roster.roles[1].trust, "never");
-  assert.equal(roster.roles[1].route.thinking, "high");
+  assert.equal(roster.roles[1].launch.thinking, "high");
   assert.equal(roster.roles[1].cwd, target);
   assert.doesNotMatch(JSON.stringify(roster), /runId|childEnvVars|taskEnvelope/);
   assert.match(run(args), /audit.*review/);
@@ -122,7 +122,7 @@ test("team preview summarizes every effective role without starting a session", 
 test("real child processes inherit team roles and cannot dispatch siblings, raw bots or another team", t => {
   const { meta, config, target, save, run } = workspace(t);
   save({ lead: { bot: "coordinator", spawn: ["audit"] }, audit: { bot: "coordinator", mode: "ro" } });
-  writeFileSync(config, JSON.stringify({ routes: { architecture: { cli: "fixture" } } }));
+  writeFileSync(config, JSON.stringify({ defaults: { launch: { cli: "fixture" } } }));
   mkdirSync(join(meta, "adapters"));
   const agent = join(meta, "fixture.cjs");
   writeFileSync(join(meta, "adapters/fixture.mjs"), `export default {

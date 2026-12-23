@@ -73,7 +73,9 @@ export function loadTeam(paths: BotsPaths, name: string, config = loadConfig(pat
   if (!Object.hasOwn(definitions, leader)) throw new Error(`${file}: unknown leader "${leader}"`);
   const roles: Record<string, Role> = Object.create(null);
   for (const layer of config.layers) {
-    for (const key of Object.keys(layer.teams?.[name]?.roles ?? {})) {
+    for (const id of Object.keys(layer.roles ?? {})) {
+      const [teamName, key] = id.split("/");
+      if (teamName !== name) continue;
       if (!Object.hasOwn(definitions, key)) throw new Error(`${layer.file}: unknown role ${name}.${key}`);
     }
   }

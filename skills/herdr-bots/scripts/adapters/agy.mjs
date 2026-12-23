@@ -1,12 +1,16 @@
 // src/adapters/agy.ts
-function build({ bot, route, context, mode, repoContext, team, hasTaskEnvelope, sessionRules }) {
+import { realpathSync } from "node:fs";
+function build({ bot, launch, context, mode, cwd, trust, repoContext, team, hasTaskEnvelope, sessionRules }) {
   const args = [];
   const notes = [];
-  if (route.model) {
-    args.push("--model", route.model);
+  if (launch.model) {
+    args.push("--model", launch.model);
   }
-  if (route.thinking) {
-    args.push("--effort", route.thinking);
+  if (launch.thinking) {
+    args.push("--effort", launch.thinking);
+  }
+  if (trust === "always") {
+    args.push("--settings", JSON.stringify({ trustedWorkspaces: [realpathSync.native(cwd)] }));
   }
   args.push("--add-dir", bot.dir);
   if (team) args.push("--add-dir", team.dir);
@@ -29,7 +33,7 @@ function build({ bot, route, context, mode, repoContext, team, hasTaskEnvelope, 
 var agy_default = {
   name: "agy",
   binary: "agy",
-  capabilities: ["model", "thinking", "inline-prompts", "add-dir", "plan-mode"],
+  capabilities: ["model", "thinking", "inline-prompts", "add-dir", "plan-mode", "project-trust-grant"],
   build
 };
 export {
