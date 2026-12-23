@@ -1,0 +1,16 @@
+{
+  "$schema": "../../runtime/schemas/team.schema.json",
+  "description": "Test a research hypothesis, compare candidate changes against a fixed baseline and independently review the evidence.",
+  "leader": "leader",
+  "roles": {
+    "leader": {
+      "bot": "researcher",
+      "spawn": ["architect", "developer", "editor", "evaluator"],
+      "skills": ["evolution-study"]
+    },
+    "architect": { "bot": "matt", "mode": "ro", "spawn": [] },
+    "developer": { "bot": "implementer", "mode": "rw", "spawn": [] },
+    "editor": { "bot": "editor", "mode": "rw", "spawn": [] },
+    "evaluator": { "bot": "reviewer", "mode": "ro", "spawn": [] }
+  }
+}

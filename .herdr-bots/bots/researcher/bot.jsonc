@@ -1,0 +1,8 @@
+{
+  "$schema": "../../runtime/schemas/bot.schema.json",
+  "description": "Design controlled experiments, maintain benchmarks and evaluate Agent workflows against reproducible evidence.",
+  "mode": "rw",
+  "spawn": "allowed",
+  "inheritCwdContext": true,
+  "skills": []
+}

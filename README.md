@@ -124,6 +124,7 @@ Console 和 Coordinator 默认可读写，获准后可派发任务；普通 `bot
 
 ## 更多文档
 
+- 本仓的 [Researcher](.herdr-bots/bots/researcher/README.md) 可以独立设计实验和复核结果。需要改进候选方案并独立评估时，使用 [Evolution 团队](.herdr-bots/teams/evolution/README.md)。
 - [herdr-bots 协作实测](docs/team-experiments.html)（下载后用浏览器离线打开）与[两轮实测记录](docs/team-experiments.md)：对照单人与团队的用时、用量和验收结果。
 - 范式与设计原则：[`docs/PARADIGM.md`](docs/PARADIGM.md)
 - 自包含 Agent Skill：[`skills/herdr-bots/`](skills/herdr-bots/SKILL.md) 包含 `SKILL.md`、`references/`、`scripts/bots.mjs`、独立适配器、随包资产和生成的私有 npm 包清单 `package.json`。运行 `bots --skill` 查看 Agent 手册，`bots <cmd> --help` 查看完整参数。

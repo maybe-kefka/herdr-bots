@@ -4,7 +4,7 @@
 
 ## 在本仓库使用 herdr-bots
 
-日常使用遵循普通项目的零安装流程。从仓库根目录直接用 Node 运行对外交付的 `skills/herdr-bots/scripts/bots.mjs` 管理工作区、创建和运行 Bot，不需要项目安装器、项目 `.herdr-bots/bin/` 或全局命令。由它启动的 Agent 通过内部 runtime shim 直接使用 `bots`。源码入口和 `dist/` 用于开发调试，用户流程验收以打包后的 Skill 和直接 Node 入口为准。
+从仓库根目录直接用 Node 运行对外交付的 `skills/herdr-bots/scripts/bots.mjs`，遵循普通项目的零安装流程。由它启动的 Agent 通过内部 runtime shim 直接运行 `bots`。源码与 `dist/` 仅用于开发调试；用户流程验收以打包 Skill（含独立副本）和直接 Node 入口为准。
 
 ```bash
 node skills/herdr-bots/scripts/bots.mjs setup --with-console --with-coordinator --ignore-repos
@@ -13,27 +13,32 @@ node skills/herdr-bots/scripts/bots.mjs console --resolve
 node skills/herdr-bots/scripts/bots.mjs coord --resolve
 ```
 
-本仓根 `package.json` 的 `bin.bots` 与 `scripts.bots` 统一指向打包后的 `./skills/herdr-bots/scripts/bots.mjs`（`files` 保留 `skills/`、不包含旧 `bin/`）。开发构建后可用 `npm run bots -- console --resolve` 预览、`npm run bots -- console` 启动；在仓库根目录运行本地 `npx --offline --no --ignore-scripts bots --version` 会解析根包声明的 `bots` bin，旧 npm 11 缓存可能仍指向旧根启动器且不会自动刷新，可用隔离缓存验证或直接使用 Node 入口。这些是本开发仓的本地入口；普通宿主项目只复制完整 Skill 并直接运行 `node <Skill>/scripts/bots.mjs`，没有项目 bin，也不使用 `npx` 下载 CLI。用户流程验收仍使用打包 Skill（含独立副本）。只有需要全局 `bots` 命令时才可选本地 npm 私有包：`npm install -g --install-links <本地 Skill 目录>`、`npm uninstall -g herdr-bots`；npm 安装范围与 `-g/--global` 个人工作区选择独立。
+根 `package.json` 的 `bin.bots` 与 `scripts.bots` 统一指向 `./skills/herdr-bots/scripts/bots.mjs`（`files` 保留 `skills/`）。构建后可用 `npm run bots -- console --resolve` 预览、`npm run bots -- console` 启动；验证本地 `npx --offline --no --ignore-scripts bots --version` 时使用隔离缓存或直接运行 Node 入口，避免 npm 11 旧缓存残留旧启动器路径。
 
 预览通过后，用 `node skills/herdr-bots/scripts/bots.mjs console` 启动长期对话，或用 `node skills/herdr-bots/scripts/bots.mjs coord` 直接推进单个项目。共享 Bot 维护在 `.herdr-bots/bots/`，本机启动配置位于 Git 忽略的 `.herdr-bots/config.local.jsonc`，统一通过 `launch` 接口配置。用 `bots config` 查看生效配置，`bots config --edit` 在交互终端修改。改动源码或随包资产后，先运行 `npm run build`，再用打包 Skill 复验受影响的流程。
 
 ## 项目任务分配
 
-Console 负责长期对话、消歧、明确授权、补齐验收条件和核实交付。仅在用户授权委派时，用 `--bg --async` 直接派给执行者、Coordinator 或 Team，登记后立即交还对话。Coordinator 读目标仓规则，按风险选择 L0–L3，直接执行或组织获准协作，继续担任 iteration 的 leader。同一任务由原负责人推进，子级用 `hc send` 向核实后的现有 owner 回报。独立运行时可用 `matt` 的 `ask-matt` 澄清需求、选择工程流程、建模、诊断、TDD 与重构，咨询和独立审查使用 `--mode ro`。整轮工程迭代通过 [iteration Team](.herdr-bots/teams/iteration/README.md) 启动。团队内按当前角色的派发列表执行。
+- **Console**：负责长期对话、消歧、确认授权、补齐验收条件和核实交付。仅在用户授权委派时，用 `--bg --async` 派给执行者、Coordinator 或 Team，登记回执后立即交还对话。
+- **Coordinator**：读目标仓规则，按风险选择 L0–L3，直接执行或组织获准协作，并担任 iteration 团队的 leader。
+- **独立咨询与审查**：调用 `matt`（`ask-matt`）澄清需求、选择工程流程、建模、诊断、TDD 与重构；咨询和独立审查使用 `--mode ro`。
+- **研究与评测**交给 [researcher](.herdr-bots/bots/researcher/README.md) 独立调查、设计对照或复核结果。需要组织候选改动与独立评估时，获准后启动 [evolution Team](.herdr-bots/teams/evolution/README.md)。评测基础设施保留在 [`.benchmark/`](.benchmark/README.md)，按同一判卷版本复验对照与候选。
+- **整轮工程迭代**通过 [iteration Team](.herdr-bots/teams/iteration/README.md) 启动，团队内严格按当前角色的派发列表执行。
+- **归属与回报**：同一任务由原负责人推进；子级用 `hc send` 向 `hc get "$HC_TERMINAL_ID"` 核实后的现有 owner 回报。
 
 ## 核心理念与架构不变量
 
 所有设计与改动必须守住以下红线（完整范式见 [`docs/PARADIGM.md`](docs/PARADIGM.md)）：
 
-1. **Harness 工程化边界**：`Agent = LLM + Harness`，Harness 由**可发现上下文 + 规则 + 能力**整体构成，按任务边界隔离在 `.herdr-bots/bots/<name>/` 中。本仓对外交付的唯一公开 Skill 是 [`skills/herdr-bots/`](skills/herdr-bots/)；内部注入的指针 Skill（`assets/bots-cli/`）与内置 Bot 模板（`assets/templates/`）作为运行时资产随包打包，不平铺到公开 `skills/` 根目录。
-2. **Zero Global State（零全局状态）**：工作区解析严格按显式 `--home` 或 `-g/--global`（二者互斥）→ 进程级 `$HERDR_BOTS_HOME` → 最近祖先 `.herdr-bots/`；家目录下的 `~/.herdr-bots/` 是显式个人工作区，普通项目的祖先发现跳过它，绝不读写 `~/.config/herdr-bots` 等全局配置文件，绝不静默回退到 `~/.herdr-bots`。个人工作区的共享 Bot 写边界限于 `~/.herdr-bots/` 内，不扩展到整个家目录。
-3. **Zero Project Install（项目零安装）与可选全局命令**：项目只添加完整 Skill，直接 `node <Skill>/scripts/bots.mjs` 运行；不提供项目安装器、项目 `.herdr-bots/bin/bots`、项目 `npm install -D` 或 `npx` 下载路径，不改宿主 `package.json`/锁文件/`node_modules`/持久 `PATH`/全局目录，`setup` 幂等且只初始化 `.herdr-bots/`，保留旧项目入口、配置与用户文件并给出人工迁移说明。只有需要项目外 `bots` 命令时才使用本地 Skill 私有 npm 包：`skills/herdr-bots/package.json` 固定 `name=herdr-bots`、`private=true`、`bin.bots=./scripts/bots.mjs`、版本与产品同步、无依赖无安装钩子、禁止发布；推荐离线 `npm install -g --install-links <本地 Skill 目录>` 与 `npm uninstall -g herdr-bots`，并说明直接目录链接的源删除/移动与卸载残留风险、替代离线 `.tgz`、手写启动器 `EEXIST` 保护与外来 package 目录被替换风险的安全前置检查/迁移指引，禁止 `--force`。`-g/--global` 是 bots 个人工作区开关，与 npm 安装范围独立。`run` / `console` / `coord` 启动子进程时通过 `<callerHome>/.herdr-bots/runtime/bin/bots` 内部 shim 与 `PATH` 前置透传（覆盖前台与 `hc run --bg`；Windows 用 `bots`（Git Bash/POSIX）、代码页无关 `bots.cmd` 与内部 ASCII 辅助脚本 `herdr-bots-launcher.ps1`，保持控制台/参数/cwd/真实退出码），`--resolve` 干跑保持严格只读。
+1. **Harness 工程化边界**：`Agent = LLM + Harness`，Harness 由可发现上下文 + 规则 + 能力整体构成，按任务边界隔离在 `.herdr-bots/bots/<name>/`。对外交付的唯一公开 Skill 是 [`skills/herdr-bots/`](skills/herdr-bots/)；内部指针 Skill（`assets/bots-cli/`）与内置模板（`assets/templates/`）作为运行时资产随包打包，不平铺到公开 `skills/` 根目录。
+2. **Zero Global State（零全局状态）**：工作区解析严格按显式 `--home` 或 `-g/--global`（二者互斥）→ `$HERDR_BOTS_HOME` → 最近祖先 `.herdr-bots/`。家目录下的 `~/.herdr-bots/` 是显式个人工作区，普通项目的祖先发现跳过它，绝不读写 `~/.config/herdr-bots` 等全局配置，绝不静默回退到 `~/.herdr-bots`。个人工作区的共享 Bot 写边界限于 `~/.herdr-bots/` 内，不扩展到整个家目录。
+3. **Zero Project Install（项目零安装）与可选全局命令**：宿主项目只复制完整 Skill 并直接运行 `node <Skill>/scripts/bots.mjs`，无项目安装器、项目 `.herdr-bots/bin/bots`、项目 `npm install -D` 或 `npx` 下载路径。`setup` 幂等且只初始化 `.herdr-bots/`，不改宿主 `package.json`、锁文件、`node_modules`、持久 `PATH` 或全局目录，保留旧项目入口、配置与用户文件并给出人工迁移说明。仅当需要项目外 `bots` 命令时，使用本地 Skill 私有 npm 包：`skills/herdr-bots/package.json` 固定 `name=herdr-bots`、`private=true`、`bin.bots=./scripts/bots.mjs`、版本与根包同步、无依赖无安装钩子、禁止发布；推荐离线 `npm install -g --install-links <本地 Skill 目录>` 与 `npm uninstall -g herdr-bots`，并说明目录链接风险、离线 `.tgz` 替代方案、手写启动器 `EEXIST` 保护与外来包目录替换风险的前置检查，禁止 `--force`。npm 安装范围与 `-g/--global` 个人工作区选择独立。启动子进程时通过 `<callerHome>/.herdr-bots/runtime/bin/bots` 内部 shim 前置到 `PATH`（覆盖前台与 `hc run --bg`；Windows 生成 `bots`、代码页无关的 `bots.cmd` 与内部 ASCII 辅助脚本 `herdr-bots-launcher.ps1`，保持控制台、参数、cwd 和真实退出码）；`--resolve` 保持严格只读。
 4. **不劫持编码 CLI 全局配置**：适配任何 Agent CLI 时，绝不覆盖 `HOME` 或全局配置目录（如 `PI_CODING_AGENT_DIR`、`--agent-dir`），以免丢失用户鉴权、模型配置与 MCP；使用正交 CLI 参数或隔离会话目录/合成提示文件。`launch.env` 校验同样拦截系统目录、会话身份与权限相关保留变量。
 5. **单一 `launch` 接口与会话级项目信任**：顶层 `profiles.<name>` 直接存放一整套启动配置（含 `cli` 与可选 `provider`/`model`/`thinking`/`command`/`env`/`args`/`fallback`）；`defaults.launch`、`bots[ref].launch`、`roles[team/role].launch` 可直接写启动配置对象，或引用 `profiles` 中的名称，按 `roles[team/role].launch` → `bots[ref].launch` → `defaults.launch` 整套命中。项目信任由调用方配置独立控制：顶层 `trustedRoots` 声明可信目录，与 `launch` 同级的 `trust` 只能设在 `defaults`、具体 Bot（`bots[ref]`）或角色（`roles[team/role]`）。Pi 支持单次授权（`--approve`）与拒绝（`--no-approve`）；AGY 通过 `--settings` 仅为实际 `cwd` 授予单次会话级信任并拒绝 `trust=never`；工具权限独立生效。
 6. **基础上下文与写权限边界**：维护 `cwd`（目标仓最高事实源）+ `bot`（`AGENTS.md` / `AGENTS.local.md` / `skills/`）+ `repo`（`.herdr-bots/repos/<repo-path>/`，穿透 Git worktree 定位主仓）三层合成。受控 `bots/` 写操作仅允许在所属仓库 `cwd` 内执行；`bots memory` 强制 `*.local.*` 命名；跨仓调用 `<peer>:<bot>` 的会话隔离在调用方的 `runtime/sessions/`。
 7. **Bot 与 Team**：Bot 必须能独立运行。编排、协作契约和验收脚本归属 `teams/<name>/`。团队运行叠加 Team、当前 Role 指令和显式选中的团队技能，权限只可收窄。`teams.local/` 同名覆盖共享团队。Bot、Team、Role 的本地指令统一使用 `AGENTS.local.md`。
 
-## 源码与构建产物映射（重要）
+## 源码与构建产物映射
 
 | 路径 | 角色 | 维护规则 |
 | --- | --- | --- |
@@ -43,14 +48,14 @@ Console 负责长期对话、消歧、明确授权、补齐验收条件和核实
 | `dist/` | `tsc` 编译输出（已 `.gitignore`） | 由 `npm run build` 生成 |
 | `skills/herdr-bots/scripts/bots.mjs`、`scripts/adapters/*.mjs`、`scripts/assets/`、`skills/herdr-bots/package.json` | 受版本管理的零依赖离线分发包与私有 npm 包清单 | **禁止手改**；改动 `src/`、`assets/` 或根 `package.json` 版本后必须运行 `npm run build` 重新生成并一并提交 |
 
-> 注意：`scripts/bundle-skill.mjs` 使用 `esbuild`（`mainFields: ["module", "main"]`，避免 `jsonc-parser` 落入 UMD 分支）打包单文件 `bots.mjs`、独立零共享 chunk 的 `scripts/adapters/*.mjs`，同步 `assets/` 并按根 `package.json` 版本生成 `skills/herdr-bots/package.json`。根 `package.json` 的 `bin.bots` 与 `scripts.bots` 指向打包后的 `./skills/herdr-bots/scripts/bots.mjs`，项目不生成安装器或项目 bin；`src/core/launchers.ts` 只服务内部 runtime shim。
+> `scripts/bundle-skill.mjs` 用 `esbuild`（`mainFields: ["module", "main"]`，避免 `jsonc-parser` 落入 UMD 分支）打包单文件 `bots.mjs`、独立零共享 chunk 的 `scripts/adapters/*.mjs`，同步 `assets/` 并按根 `package.json` 版本生成 `skills/herdr-bots/package.json`。`src/core/launchers.ts` 只服务内部 runtime shim。
 
 ## 分发包一致性
 
-- 开发仓用 `npm ci` 安装锁定依赖。经授权执行 `npm run hooks:install` 显式启用本仓 `.githooks/pre-commit`，安装前核对 `git config --show-origin --get-all core.hooksPath` 和默认 hooks 目录。遇到冲突保留已有配置，手动整合。恢复默认配置用 `git config --local --unset core.hooksPath`。
-- 涉及源码、资产、打包脚本、版本与依赖清单、锁文件、TypeScript 配置或分发脚本目录的提交会触发校验。`npm run check:bundle` 可独立执行同一校验，使用现有依赖与 Git 当前索引在临时目录重建，比对 CLI、独立 Adapter、镜像资产与生成的 `skills/herdr-bots/package.json`。校验全程离线，保留工作树和索引。
-- 改动后运行 `npm run build`，核对新增、修改、删除的产物，按授权与对应输入一起暂存。部分暂存时以 `git diff --cached` 和 `npm run check:bundle` 为准。调整构建输入或输出路径时同步维护 hook 触发范围、校验脚本、工作流和 `test/skill-bundle.test.ts`。
-- push 和 PR 的 GitHub Actions 在干净检出上执行 `npm ci`、类型检查和全量测试。安装与测试都会构建，因此 CI 还会从原始索引重新校验，并核查构建后分发目录的变更和未跟踪文件。
+- 开发仓用 `npm ci` 安装锁定依赖。经授权执行 `npm run hooks:install` 启用 `.githooks/pre-commit`；安装前核对 `git config --show-origin --get-all core.hooksPath` 和默认 hooks 目录，有冲突时保留已有配置并手动整合。恢复默认用 `git config --local --unset core.hooksPath`。
+- 涉及源码、资产、打包脚本、版本与依赖清单、锁文件、TypeScript 配置或分发脚本目录的提交会触发校验。`npm run check:bundle` 可独立离线校验：从 Git 索引在临时目录重建，比对 CLI、独立 Adapter、镜像资产与 `skills/herdr-bots/package.json`，保留工作树和索引。
+- 改动后运行 `npm run build`，核对新增、修改、删除的产物，按授权与对应输入一起暂存；部分暂存时以 `git diff --cached` 和 `npm run check:bundle` 为准。调整构建输入或输出路径时同步维护 hook 触发范围、校验脚本、工作流和 `test/skill-bundle.test.ts`。
+- push 和 PR 的 GitHub Actions 在干净检出上执行 `npm ci`、类型检查和全量测试，并从原始索引重新校验分发目录无漂移或未跟踪文件。
 
 ## 改动联动清单
 
@@ -59,13 +64,13 @@ Console 负责长期对话、消歧、明确授权、补齐验收条件和核实
 - **新增/修改内置 CLI Adapter**：在 `src/adapters/<cli>.ts` 实现 `AgentAdapter`（加载顺序：`.herdr-bots/adapters/<cli>.local.{mjs,js}` → `<cli>.{mjs,js}` → 内置），补齐 `test/adapter-registry.test.ts` 与 `test/repo-and-adapters.test.ts`，接口或前提变更时同步 [`skills/herdr-bots/references/how-to-adapt-new-cli.md`](skills/herdr-bots/references/how-to-adapt-new-cli.md)。
 - **修改 `assets/bots-cli/`、`assets/templates/`、`assets/schemas/`**：改动后运行 `npm run build`，确认 `skills/herdr-bots/scripts/assets/` 与源文件完全一致。
 - **修改 `src/core/launchers.ts`、`src/core/runner.ts`**：运行 `test/windows-launchers.test.ts`、`test/local-cli-e2e.test.ts`、`test/global-workspace.test.ts`；Windows 真机行为由 `test/windows-regression.mjs` 覆盖。
-- **修改 `skills/herdr-bots/` npm 包清单或 npm 相关文档**：同步运行 `test/skill-package.test.ts`、`test/global-docs.test.ts`、`npm run build` 与 `npm run check:bundle`，确保版本、隔离离线生命周期、冲突保护说明与安全前置检查一致。
-- **修改根 `package.json` 的 `bin.bots`、`scripts.bots`、`files` 或根锁文件**：保持统一指向 `./skills/herdr-bots/scripts/bots.mjs`，同步 `package-lock.json`、双语 README/AGENTS 说明并运行 `test/entry.test.ts`；普通宿主项目仅复制 Skill 的零安装行为保持不变。
-- **入口与本地 npx 缓存验证**：用干净 `PATH` 排除继承的 runtime shim 与缓存 `.bin` 假阳性，并可用只读 `NODE_OPTIONS=--require` 跟踪脚本核对 `process.argv[1]` 的真实解析路径；覆盖直接 Node、`npm run bots`、已有本地 npx 缓存、隔离新缓存与独立 Skill 副本。
+- **修改 `skills/herdr-bots/` npm 包清单或 npm 文档**：运行 `test/skill-package.test.ts`、`test/global-docs.test.ts`、`npm run build`、`npm run check:bundle`。
+- **修改根 `package.json` 的 `bin.bots`、`scripts.bots`、`files` 或锁文件**：保持指向 `./skills/herdr-bots/scripts/bots.mjs`，同步 `package-lock.json`、双语 README 与本文件，运行 `test/entry.test.ts`。
+- **入口与本地 npx 缓存验证**：用干净 `PATH` 排除继承的 runtime shim 与缓存 `.bin` 假阳性，可用只读 `NODE_OPTIONS=--require` 核对 `process.argv[1]` 真实路径，覆盖直接 Node、`npm run bots`、已有本地 npx 缓存、隔离新缓存和独立 Skill 副本。
 
 ## 开发与验证标准
 
-环境要求：Node.js `>= 20`（当前采用 Node 原生 `node:test` 与 TypeScript ESM）；后台 E2E 测试在宿主机存在 `hc` 时自动运行。
+环境要求：Node.js `>= 20`（Node 原生 `node:test` + TypeScript ESM）；宿主机存在 `hc` 时自动运行后台 E2E 测试。
 
 ```bash
 npm run typecheck   # tsc --noEmit 类型检查
@@ -74,12 +79,12 @@ npm test            # 自动 build 后运行 test/*.test.ts 全部单测与 E2E 
 ```
 
 测试与卫生纪律：
-- 修改 `src/core/launchers.ts`、`src/core/runner.ts`、`src/core/paths.ts`、adapter、打包脚本或 Skill npm 清单/文档后，必须确保 `test/local-cli-e2e.test.ts`（脱离仓库副本、清洗 `PATH` 零全局/项目 `bots`、直接 Node 打包 Skill、worktree 穿透、真实 `hc run --bg`）、`test/skill-package.test.ts`、`test/windows-launchers.test.ts`、`test/global-workspace.test.ts` 与独立副本测试全部通过。
+- 改动 `src/core/launchers.ts`、`src/core/runner.ts`、`src/core/paths.ts`、adapter、打包脚本或 Skill npm 清单/文档后，确保 `test/local-cli-e2e.test.ts`（脱离仓库副本、清洗 `PATH` 零全局/项目 `bots`、直接 Node 打包 Skill、worktree 穿透、真实 `hc run --bg`）、`test/skill-package.test.ts`、`test/windows-launchers.test.ts`、`test/global-workspace.test.ts` 与独立副本测试全部通过。
 - 任何调用 `hc` 启动的测试终端必须在 `finally` 中 `hc kill` + `hc rm`，验证结束后确认 `hc ls --all --table` 无测试残留。
-- 临时 scratch 或 worktree（如 `.scratch/`、`.worktrees/`）只能写入本机 `.git/info/exclude`，禁止写入仓库 `.gitignore` 或进入受控文件。
-- 受版本管理文件必须保持完全通用与项目无关，禁止混入本机绝对路径、私有代理/模型服务名或业务项目名。
+- `.worktrees/` 仅存放 Git 工作树，`.scratch/` 仅存放过程文档、简报、回执和临时草稿；两者都只写入本机 `.git/info/exclude`，不写入仓库 `.gitignore`，不进入受控文件。
+- 受版本管理文件必须通用且项目无关，不混入本机绝对路径、私有代理/模型服务名或业务项目名。
 
 ## 协作与交付风格
 
 - **语言**：面向中文用户的分析、说明、注释与默认 [`README.md`](README.md) 使用简体中文，[`README.en.md`](README.en.md) 保持英文同步；CLI 输出、测试、代码标识符、配置键与路径保持英文原文。
-- **No Negative Echo**：最终代码注释、文档、commit 信息与交付说明只从正向描述当前采用的设计与真实行为，不残留会话中的否决记录或中间试错。
+- **No Negative Echo**：代码注释、文档、commit 信息与交付说明只正向描述当前设计与真实行为，不残留会话中的否决记录或中间试错。
