@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
-  cpSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync,
+  chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync,
+  writeFileSync,
 } from "node:fs";
 import { spawnSync, type SpawnSyncOptions } from "node:child_process";
 import { delimiter, dirname, join, resolve } from "node:path";
@@ -363,9 +364,16 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
   };
 }
 
-function materializeComposedPrompt(composed: ComposedPromptPlan): void {
+export function materializeComposedPrompt(composed: ComposedPromptPlan): void {
   mkdirSync(dirname(composed.outputPath), { recursive: true });
   writeFileSync(composed.outputPath, renderComposedPrompt(composed), "utf8");
+  for (const copy of composed.resourceCopies ?? []) {
+    mkdirSync(dirname(copy.destination), { recursive: true });
+    copyFileSync(copy.source, copy.destination);
+    if (process.platform !== "win32") {
+      chmodSync(copy.destination, statSync(copy.source).mode & 0o777);
+    }
+  }
 }
 
 function runChecked(cmd: string, args: string[], opts: SpawnSyncOptions = {}): void {

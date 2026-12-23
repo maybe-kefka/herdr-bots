@@ -3,7 +3,7 @@ import { realpathSync } from "node:fs";
 var WINDOWS_INSTRUCTION_LIMIT = 3e4;
 var POSIX_INSTRUCTION_LIMIT = 12e4;
 function tomlMultilineString(value) {
-  const escaped = value.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\r/g, "\\r").replace(/\t/g, "\\t").replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`);
+  const escaped = value.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\r/g, "\\r").replace(/\t/g, "\\t").replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`);
   return `"""${escaped}"""`;
 }
 function projectTrustOverride(cwd, value) {

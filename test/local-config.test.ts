@@ -238,9 +238,6 @@ test("invalid local filters fail closed with a config path and field", async t =
 
 test("capability degradation notes cover every unsupported request while Pi stays silent", async t => {
   const { home, cwd, bot, configure, meta } = fixture(t);
-  const plain = async (options = {}) => buildLaunchPlan("reviewer", {
-    homeOpts: home, cwd, repo: cwd, noRepo: false, ...options,
-  });
   configure({});
   const piPlan = await buildLaunchPlan("reviewer", {
     homeOpts: home, cwd, repo: cwd, cli: "pi", provider: "p", model: "m", thinking: "high", ephemeral: true,
@@ -304,5 +301,4 @@ test("capability degradation notes cover every unsupported request while Pi stay
     homeOpts: home, cwd, repo: cwd, cli: "pi",
   });
   assert.ok(missingPi.cliCommand.notes.some(note => note.startsWith("Skipped missing skill path: ")));
-  assert.ok(plain);
 });

@@ -37,7 +37,7 @@ export default {
   name: "acme",
   binary: "acme-agent",
   capabilities: ["model", "provider", "thinking", "prompt-file", "skills", "cwd-context-control", "read-only-sandbox", "sessions", "ephemeral"],
-  build({ launch, mode, context, sessionsDir, ephemeral, planSinglePromptFile }) {
+  build({ bot, launch, mode, context, sessionsDir, ephemeral, planSinglePromptFile }) {
     const args = ["chat"];
     if (launch.model) args.push("--model", launch.model);
     if (launch.provider) args.push("--provider", launch.provider);
@@ -48,6 +48,7 @@ export default {
     for (const dir of context.skillPaths) args.push("--skill-dir", dir);
     if (ephemeral) args.push("--no-session");
     else args.push("--session-dir", sessionsDir);
+    if (!bot.inheritCwdContext) args.push("--no-context-files");
     return { args, sessionsDir, composedPrompt: composed };
   },
 };
@@ -144,10 +145,15 @@ interface PromptFileEntry {
   label: string;
   path: string;
 }
+interface ResourceCopy {
+  source: string;
+  destination: string;
+}
 interface ComposedPromptPlan {
   outputPath: string;
   sources: PromptFileEntry[];
   skills?: SkillIndexEntry[];
+  resourceCopies?: ResourceCopy[];
 }
 ```
 

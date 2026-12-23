@@ -6077,7 +6077,7 @@ function checkEnv(value, label) {
   const names2 = /* @__PURE__ */ new Set();
   for (const [name, v2] of Object.entries(value)) {
     const upper = name.toUpperCase();
-    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) || names2.has(upper) || /^(?:BOTS_|HC_|HERDR_BOTS_|LD_|DYLD_|PI_CODING_AGENT_|(?:HOME|PATH|USERPROFILE|NODE_OPTIONS|NODE_PATH|CODEX_HOME|CLAUDE_CONFIG_DIR|XDG_CONFIG_HOME|__PROTO__)$)/.test(upper)) {
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) || names2.has(upper) || /^(?:BOTS_|HC_|HERDR_BOTS_|LD_|DYLD_|PI_CODING_AGENT_|(?:HOME|PATH|USERPROFILE|NODE_OPTIONS|NODE_PATH|CODEX_HOME|CLAUDE_CONFIG_DIR|GEMINI_HOME|XDG_CONFIG_HOME|__PROTO__)$)/.test(upper)) {
       throw new Error(`${label}: invalid, repeated or reserved variable "${name}"`);
     }
     if (typeof v2 !== "string" || v2.includes("\0")) throw new Error(`${label}.${name}: expected a string without NUL`);
@@ -7004,6 +7004,8 @@ var import_picocolors3 = __toESM(require_picocolors(), 1);
 // src/core/runner.ts
 import { createHash as createHash3, randomUUID as randomUUID4 } from "node:crypto";
 import {
+  chmodSync,
+  copyFileSync as copyFileSync2,
   cpSync,
   existsSync as existsSync10,
   mkdirSync as mkdirSync4,
@@ -7787,6 +7789,13 @@ async function buildLaunchPlan(rawBotRef, options = {}) {
 function materializeComposedPrompt(composed) {
   mkdirSync4(dirname7(composed.outputPath), { recursive: true });
   writeFileSync5(composed.outputPath, renderComposedPrompt(composed), "utf8");
+  for (const copy of composed.resourceCopies ?? []) {
+    mkdirSync4(dirname7(copy.destination), { recursive: true });
+    copyFileSync2(copy.source, copy.destination);
+    if (process.platform !== "win32") {
+      chmodSync(copy.destination, statSync7(copy.source).mode & 511);
+    }
+  }
 }
 function runChecked(cmd, args, opts = {}) {
   const res = spawnSync3(cmd, args, { stdio: "inherit", ...opts });

@@ -74,7 +74,7 @@ export function checkEnv(value: unknown, label: string): asserts value is Record
   for (const [name, v] of Object.entries(value)) {
     const upper = name.toUpperCase();
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) || names.has(upper) ||
-        /^(?:BOTS_|HC_|HERDR_BOTS_|LD_|DYLD_|PI_CODING_AGENT_|(?:HOME|PATH|USERPROFILE|NODE_OPTIONS|NODE_PATH|CODEX_HOME|CLAUDE_CONFIG_DIR|XDG_CONFIG_HOME|__PROTO__)$)/.test(upper)) {
+        /^(?:BOTS_|HC_|HERDR_BOTS_|LD_|DYLD_|PI_CODING_AGENT_|(?:HOME|PATH|USERPROFILE|NODE_OPTIONS|NODE_PATH|CODEX_HOME|CLAUDE_CONFIG_DIR|GEMINI_HOME|XDG_CONFIG_HOME|__PROTO__)$)/.test(upper)) {
       throw new Error(`${label}: invalid, repeated or reserved variable "${name}"`);
     }
     if (typeof v !== "string" || v.includes("\0")) throw new Error(`${label}.${name}: expected a string without NUL`);

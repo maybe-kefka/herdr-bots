@@ -134,11 +134,18 @@ export interface ComposedPromptOptions {
   layout?: "file" | "agy";
 }
 
+export interface ResourceCopy {
+  source: string;
+  destination: string;
+}
+
 export interface ComposedPromptPlan {
   outputPath: string;
   sources: PromptFileEntry[];
   /** Present when the adapter requested an `<available_skills>` index; an empty array still creates the section. */
   skills?: SkillIndexEntry[];
+  /** Root-level auxiliary files copied into the composed bundle at launch time. */
+  resourceCopies?: ResourceCopy[];
 }
 
 export interface AdapterBuildInput {
