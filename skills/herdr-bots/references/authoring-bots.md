@@ -42,6 +42,16 @@ Use `bots setup --with-console --with-coordinator` to add missing templates. Exi
 
 The templates draw on Lauren Tan's [in-your-own-words](https://github.com/cursor/plugins/tree/main/pstack/skills/in-your-own-words), [reframe](https://github.com/cursor/plugins/tree/main/pstack/skills/reframe) and [sharpen](https://github.com/cursor/plugins/tree/main/pstack/skills/sharpen). They work offline.
 
+## Design what a role sees and delivers
+
+Start from what the role owes the receiver: the deliverable, the permissions it holds and the receiver's format. Work back to the facts that can change the result, then to the sources that establish them.
+
+Give the role a light starting view: a catalog index or role-relevant facts with `sourceId`, `version` and `scope` trace identifiers. Preload only short material that every path needs and that stays reusable at the same version. Keep old versions, background and branch-only sources discoverable, and fetch the smallest authoritative source when a stated trigger fires. A pointer locates evidence; only a fetched version supports a claim.
+
+State the receiver's structured contract explicitly: fields, types, enums, patterns and whether extra fields are allowed. Deliver only that contract. Keep verification notes, evidence mappings, source versions and hold reasons in a separate internal field for the caller or reviewer.
+
+State the completion and handoff conditions. Stop once the required checks pass and the role can deliver in the receiver's format. When equally authoritative current sources conflict, a required source is missing or the role lacks access, hold only the affected action, name the gap and the source versions involved, and route one answerable question to the named decision owner. After a version or scope change, fetch the same identifier again, cite the current version and scope, and recompute the result.
+
 ## Bot manifest
 
 A reviewer needs only two overrides in `bot.jsonc`. All fields are optional.

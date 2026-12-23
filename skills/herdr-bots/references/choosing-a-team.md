@@ -110,7 +110,7 @@ Reply with scope, version, paths, checks, exit codes, limits and decisions neede
 
 For competing plans, screen for feasibility first. Rank by the agreed score and break ties by a stated rule such as largest minimum margin. After a constraint changes, check feasibility, changed decisions, unused preparation and remaining margin.
 
-For independent reviews, retain dissent and verify quotes against the frozen source. Label simulations. Check the delivered format, including printed pages where relevant.
+For independent reviews, retain dissent and verify quotes against the frozen source. Label simulations. Check the delivered format, including printed pages where relevant. Give the reviewer and the executor the same frozen originals, version and scope, and receiver format constraints. Keep the finished draft in its own section, separate from reference summaries.
 
 ## Check a contract across repositories
 
@@ -154,6 +154,8 @@ node "$kit/check.mjs" "$kit/example.json" check
 The assignee finishes and freezes the files. Verify the reply address against `labels.owner` from `hc get "$HC_TERMINAL_ID"` before `hc send "$OWNER" "$MESSAGE"`. Send one scoped `[RESULT]` or escalate a decision or failure with `[BLOCKED]`. Keep delivery records separate.
 
 The owner reruns the checks and inspects the usable output. Return the failing input, expected behavior and observed result to the same assignee. Recheck the revision and adjoining parts. Accept when every item is accounted for, checks pass and limits are recorded. Clean up owned terminals after acceptance.
+
+Check evidence in three separate steps: the cited original exists and the role is authorized to read it; the role fetched that exact version and scope; and the fetched original supports the claim. Review approval leaves missing or unfetched evidence open. When a premise or version changes, fetch the same source identifier again and reopen only the judgments it affects.
 
 If a failure repeats, fix the brief, contract or checker before another attempt. If the script passes but a claim fails, add that counterexample. When integration or waiting costs exceed the work left, reduce concurrent writers, narrow the contract or freeze new claims and assign the remainder once.
 
