@@ -6966,7 +6966,7 @@ function registerDocCommand(program2) {
 var import_picocolors3 = __toESM(require_picocolors(), 1);
 
 // src/core/runner.ts
-import { randomUUID as randomUUID4 } from "node:crypto";
+import { createHash as createHash3, randomUUID as randomUUID4 } from "node:crypto";
 import {
   cpSync,
   existsSync as existsSync10,
@@ -7366,6 +7366,17 @@ function setupHome({
     updatedGitignore
   };
 }
+var HC_ID = /^t[1-9][0-9bcdfghjkmnpqrstvwxyz]*$/;
+function hcTerminalName(generated, explicit) {
+  const name = explicit ?? generated;
+  if (/^[a-z0-9][a-z0-9._-]{0,31}$/.test(name) && !HC_ID.test(name)) return name;
+  if (explicit !== void 0) {
+    throw new Error(`Invalid hc --name ${JSON.stringify(name)}. Use 1-32 characters [a-z0-9._-], start with a letter or digit and avoid terminal IDs like t7.`);
+  }
+  const prefix = name.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^[^a-z0-9]+/, "");
+  const hash = createHash3("sha256").update(name).digest("hex").slice(0, 8);
+  return `${prefix.slice(0, 23) || "bot"}-${hash}`;
+}
 async function buildLaunchPlan(rawBotRef, options = {}) {
   const callerCwd = options.callerCwd ?? process.cwd();
   const isTeam = options.team !== void 0 || options.role !== void 0;
@@ -7445,7 +7456,8 @@ async function buildLaunchPlan(rawBotRef, options = {}) {
     } : {},
     ...repoContext ? { BOTS_CURRENT_REPO: repoContext.repoRoot } : {}
   };
-  const terminalName = options.name ?? (team ? `${team.role}-${team.runId.slice(0, 8)}` : options.scope ? `${bot.name}-${options.scope}` : `bot-${bot.name}`);
+  const generatedName = team ? `${team.role}-${team.runId.slice(0, 8)}` : options.scope ? `${bot.name}-${options.scope}` : `bot-${bot.name}`;
+  const terminalName = options.bg ? hcTerminalName(generatedName, options.name) : options.name ?? generatedName;
   let hcCommand = null;
   let taskEnvelope = null;
   let watcher;
@@ -8075,7 +8087,7 @@ function addCommonLaunchOptions(cmd, defaultCwdDesc) {
     "Notify on the first new handoff file (repeatable, requires --async)",
     (file, files) => [...files, file],
     []
-  ).option("--name <name>", "hc terminal name (with --bg)").option("--scope <slug>", "Task scope label (with --bg)").option("--brief <file>", "Brief file path; waits until idle and sends [TASK] (with --bg)").option("--task <text>", "Task summary text for [TASK] envelope (with --bg)").option("--mode <mode>", "Override bot mode (ro|rw)").option("--cli <name>", "Explicit adapter name (see bots adapters)").option("--provider <name>", "Explicit provider override").option("--model <id>", "Explicit model override").option("--thinking <level>", "Explicit thinking / effort override").option("--fallback [index]", "Use fallback launch entry (default index: 0)").option("--ephemeral", "Request a temporary session where supported", false);
+  ).option("--name <name>", "Exact hc name with --bg (1-32 [a-z0-9._-], alphanumeric start, avoid IDs like t7)").option("--scope <slug>", "Task scope label (with --bg)").option("--brief <file>", "Brief file path; waits until idle and sends [TASK] (with --bg)").option("--task <text>", "Task summary text for [TASK] envelope (with --bg)").option("--mode <mode>", "Override bot mode (ro|rw)").option("--cli <name>", "Explicit adapter name (see bots adapters)").option("--provider <name>", "Explicit provider override").option("--model <id>", "Explicit model override").option("--thinking <level>", "Explicit thinking / effort override").option("--fallback [index]", "Use fallback launch entry (default index: 0)").option("--ephemeral", "Request a temporary session where supported", false);
 }
 function buildPlanFromOpts(botRef, opts, fallbackCwd, team) {
   if (!botRef && !team && !opts.role) throw new Error("Expected <bot-ref> or --role <role>.");
@@ -8337,6 +8349,8 @@ bots run reviewer --cwd . --bg --async --scope review-v1 --task "Check the diff 
 3. On notification, inspect \`hc get <target>\` and \`hc read <watcher>\`. Successful submission is silent inside hc. \`sent\` confirms delivery. For \`delivery=blocked\`, let the operator handle the prompt in the original terminal. The watcher resumes on idle within \`--blocked-timeout\` (default 300 seconds). Inspect the original IDs before retrying failed or uncertain delivery.
 4. Finish and verify agreed files before reporting. Match the reply address to \`labels.owner\` from \`hc get "$HC_TERMINAL_ID"\`. Use \`hc send "$OWNER" "$MESSAGE"\` for one scoped \`[RESULT]\` with evidence and limits or a \`[BLOCKED]\` escalation. Keep the same owner.
 5. Verify actual outputs and exit codes. Leaders own internal reviews and cleanup. After acceptance, remove owned terminals and watchers with \`hc kill\` and \`hc rm\`.
+
+Check \`terminalName\` in the background preview. Generated names that exceed 32 characters or violate hc syntax get a readable prefix and a short hash. The original \`--scope\` stays intact. An invalid explicit \`--name\` fails during preview.
 
 Plain \`--bg\` waits for initial task delivery. With \`--async\`, use \`--watch <new-file>\` only when the direct assignee cannot reply. The first nonempty handoff file wakes the owner. See [delivery states, receipts and file handoffs](${teamsGuide.href}#asynchronous-handoff).
 

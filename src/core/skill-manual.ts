@@ -41,6 +41,8 @@ bots run reviewer --cwd . --bg --async --scope review-v1 --task "Check the diff 
 4. Finish and verify agreed files before reporting. Match the reply address to \`labels.owner\` from \`hc get "$HC_TERMINAL_ID"\`. Use \`hc send "$OWNER" "$MESSAGE"\` for one scoped \`[RESULT]\` with evidence and limits or a \`[BLOCKED]\` escalation. Keep the same owner.
 5. Verify actual outputs and exit codes. Leaders own internal reviews and cleanup. After acceptance, remove owned terminals and watchers with \`hc kill\` and \`hc rm\`.
 
+Check \`terminalName\` in the background preview. Generated names that exceed 32 characters or violate hc syntax get a readable prefix and a short hash. The original \`--scope\` stays intact. An invalid explicit \`--name\` fails during preview.
+
 Plain \`--bg\` waits for initial task delivery. With \`--async\`, use \`--watch <new-file>\` only when the direct assignee cannot reply. The first nonempty handoff file wakes the owner. See [delivery states, receipts and file handoffs](${teamsGuide.href}#asynchronous-handoff).
 
 ## Set up and select a workspace

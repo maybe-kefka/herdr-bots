@@ -12,6 +12,43 @@ function makeTempRoot(prefix = "hb-peer-") {
   return mkdtempSync(join(tmpdir(), prefix));
 }
 
+test("background plans fit hc names while preserving the original scope", async t => {
+  const home = makeTempRoot();
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  setupHome({ homeDir: home });
+  initBot("reviewer", { homeOpts: home, callerCwd: home });
+  const preview = (scope?: string, name?: string) => buildLaunchPlan("reviewer", {
+    homeOpts: home, bg: true, asyncDelivery: true, task: "Check", scope, name,
+  });
+  assert.equal((await preview()).terminalName, "bot-reviewer");
+  const exact = "a".repeat(23);
+  assert.equal((await preview(exact)).terminalName, `reviewer-${exact}`);
+  const scope = exact + "1";
+  const plan = await preview(scope);
+  assert.match(plan.terminalName, /^reviewer-a{14}-[0-9a-f]{8}$/);
+  assert.equal((await preview(scope)).terminalName, plan.terminalName);
+  assert.notEqual((await preview(exact + "2")).terminalName, plan.terminalName);
+  const args = plan.hcCommand!.args;
+  assert.equal(args[args.indexOf("--name") + 1], plan.terminalName);
+  assert.ok(args.includes(`scope=${scope}`));
+  assert.ok(plan.taskEnvelope!.includes(`scope=${scope} |`));
+  assert.equal(plan.watcher!.scope, scope);
+  const mixed = await preview("PR/修复 A");
+  assert.match(mixed.terminalName, /^reviewer-pr-a-[0-9a-f]{8}$/);
+  assert.ok(mixed.watcher!.labels.includes("scope=PR/修复 A"));
+  assert.notEqual((await preview("pr/a")).terminalName, mixed.terminalName);
+  const longBot = "x".repeat(32);
+  initBot(longBot, { homeOpts: home, callerCwd: home });
+  assert.match((await buildLaunchPlan(longBot, { homeOpts: home, bg: true })).terminalName, /^bot-x{19}-[0-9a-f]{8}$/);
+
+  for (const name of ["x", "1.a_b-c", "t0", "test", "t7a", "a".repeat(32)]) {
+    assert.equal((await preview(scope, name)).terminalName, name);
+  }
+  for (const name of ["", "A", "_bad", "-bad", ".bad", "bad/slug", "t7", "t7z", "a".repeat(33)]) {
+    await assert.rejects(preview(scope, name), /Invalid hc --name .*1-32.*t7/);
+  }
+});
+
 test("registry scans .herdr-bots/bots and lets bots.local override", () => {
   const home = makeTempRoot();
   try {

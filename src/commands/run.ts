@@ -18,7 +18,7 @@ function addCommonLaunchOptions(cmd: Command, defaultCwdDesc: string): Command {
     .option("--blocked-timeout <seconds>", "Async startup grace period after a blocked prompt (default: 300)", Number)
     .option("--watch <file>", "Notify on the first new handoff file (repeatable, requires --async)",
       (file: string, files: string[]) => [...files, file], [] as string[])
-    .option("--name <name>", "hc terminal name (with --bg)")
+    .option("--name <name>", "Exact hc name with --bg (1-32 [a-z0-9._-], alphanumeric start, avoid IDs like t7)")
     .option("--scope <slug>", "Task scope label (with --bg)")
     .option("--brief <file>", "Brief file path; waits until idle and sends [TASK] (with --bg)")
     .option("--task <text>", "Task summary text for [TASK] envelope (with --bg)")

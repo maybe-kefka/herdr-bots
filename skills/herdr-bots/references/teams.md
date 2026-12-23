@@ -63,6 +63,12 @@ Check the team, role, cwd, mode, launch settings, trust, run ID and `watcher.own
 
 The same flags work for standalone `bots resolve <bot>` and `bots run <bot>`, or `bots team resolve <team>` and `bots team run <team>` from outside a team. Plain `--bg` waits for initial task delivery.
 
+### Check the terminal name
+
+In a background preview, `terminalName` is the name passed to hc. Standalone bots use `<bot>-<scope>` or `bot-<bot>` without a scope. Team roles use `<role>-<first 8 characters of runId>`. A new top-level run gets a fresh ID. When a generated name exceeds 32 characters or contains unsupported characters, bots uses up to 23 sanitized characters and appends a hyphen and eight hex digits from the SHA-256 of the original name. Labels, task text and receipts retain the full scope.
+
+For an exact name, use `--name` with 1–32 characters from `[a-z0-9._-]`, starting with a lowercase letter or digit. Avoid hc IDs such as `t7` and `t7z`. Preview and launch reject invalid explicit names. Choose a unique name for each live terminal.
+
 ### Read the receipt
 
 Save the launch receipt separately from the work under review. Yield the caller's terminal when only waiting remains.

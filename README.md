@@ -118,6 +118,8 @@ Console 和 Coordinator 默认可读写，获准后可派发任务；普通 `bot
 
 加上 `--bg --async` 和 `--task` 或 `--brief` 会把任务交给后台会话。看到 `target` 和 `watcher` 两个 ID，说明任务已排队。预览和启动都支持 `--json`；启动回执包含本次团队运行的实际 `runId`、角色、负责人、启动配置和入队时间，便于追踪各次交接。等执行者回报后再核对结果。只用 `--bg`（不加 `--async`）时，命令会等待目标就绪并完成投递后再返回。
 
+后台预览的 `terminalName` 显示传给 hc 的终端名。自动生成的名称超出 32 个字符或含有非法字符时，bots 会保留可读前缀并附加短哈希，完整的 `--scope` 仍用于标签和回执。显式指定的 `--name` 会在预览时校验。[查看命名规则](skills/herdr-bots/references/teams.md#check-the-terminal-name)。
+
 如果看到 `delivery=blocked`，请到目标终端处理确认提示。watcher 会等它恢复空闲后再投递一次，默认等待 300 秒，可用 `--blocked-timeout` 调整。只有执行者无法主动回报时，才用 `--watch` 监听交付文件，并选择已有目录下尚不存在的新文件名。详见[异步交接](skills/herdr-bots/references/teams.md#asynchronous-handoff)。
 
 项目目录里的资源和自定义适配器可能执行代码。确认目录内容安全后，可在调用方 `config.local.jsonc` 的顶层配置 `trustedRoots`，或在 `defaults`、具体 Bot（`bots[ref]`）或角色（`roles[team/role]`）下与 `launch` 同级配置 `trust`。Pi 支持单次授权（`--approve`）和拒绝（`--no-approve`）；AGY 通过 `--settings` 为实际工作目录授予单次会话级信任（不支持 `trust=never`，强制设为 `never` 会中止启动）。两者都只影响本次启动，不修改全局设置和工具权限。其他内置适配器沿用原生信任机制，遇到不支持的授权会发出警告，不支持的拒绝会中止启动。用 `bots doctor` 检查目录、启动配置和适配器，详见[项目信任](skills/herdr-bots/references/install-and-setup.md#project-trust)。

@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   cpSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync,
 } from "node:fs";
@@ -109,6 +109,21 @@ export function setupHome({
     createdCoordinator,
     updatedGitignore,
   };
+}
+
+// hc 的终端 ID 以 t 和非零数字开头，后续字符使用 hc 的地址字母表。
+const HC_ID = /^t[1-9][0-9bcdfghjkmnpqrstvwxyz]*$/;
+
+function hcTerminalName(generated: string, explicit?: string): string {
+  const name = explicit ?? generated;
+  if (/^[a-z0-9][a-z0-9._-]{0,31}$/.test(name) && !HC_ID.test(name)) return name;
+  if (explicit !== undefined) {
+    throw new Error(`Invalid hc --name ${JSON.stringify(name)}. Use 1-32 characters [a-z0-9._-], start with a letter or digit and avoid terminal IDs like t7.`);
+  }
+  // 保留原始名称的摘要，区分截断或替换后前缀相同的任务。
+  const prefix = name.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^[^a-z0-9]+/, "");
+  const hash = createHash("sha256").update(name).digest("hex").slice(0, 8);
+  return `${prefix.slice(0, 23) || "bot"}-${hash}`;
 }
 
 export interface LaunchPlanOptions {
@@ -229,9 +244,9 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
     ...(repoContext ? { BOTS_CURRENT_REPO: repoContext.repoRoot } : {}),
   };
 
-  const terminalName =
-    options.name ?? (team ? `${team.role}-${team.runId.slice(0, 8)}`
-      : options.scope ? `${bot.name}-${options.scope}` : `bot-${bot.name}`);
+  const generatedName = team ? `${team.role}-${team.runId.slice(0, 8)}`
+    : options.scope ? `${bot.name}-${options.scope}` : `bot-${bot.name}`;
+  const terminalName = options.bg ? hcTerminalName(generatedName, options.name) : options.name ?? generatedName;
 
   let hcCommand: { cmd: string; args: string[] } | null = null;
   let taskEnvelope: string | null = null;

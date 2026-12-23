@@ -93,6 +93,20 @@ test("role overrides compose with peer bot settings, inherited launches and loca
   assert.equal(json("resolve", "other:helper").launch.model, "bot");
 });
 
+test("background team previews shorten long role names and validate explicit hc names before launch", t => {
+  const { team, run, json, meta } = workspace(t);
+  const leader = "reviewer-" + "x".repeat(24);
+  writeFileSync(join(team, "team.jsonc"), JSON.stringify({ leader, roles: { [leader]: { bot: "coordinator" } } }));
+  const plan = json("team", "resolve", "example", "--bg", "--scope", "review");
+  assert.match(plan.terminalName, /^reviewer-x{14}-[0-9a-f]{8}$/);
+  assert.ok(plan.hcCommand.args.includes(`role=${leader}`));
+  assert.ok(plan.hcCommand.args.includes(`run=${plan.team.runId}`));
+  for (const action of ["resolve", "run"]) {
+    run(["team", action, "example", "--bg", "--name", "t7"], /Invalid hc --name/);
+  }
+  assert.equal(existsSync(join(meta, "runtime/bin")), false);
+});
+
 test("team preview summarizes every effective role without starting a session", t => {
   const { meta, config, target, save, run, json } = workspace(t);
   save({ lead: { bot: "coordinator", spawn: ["audit"] }, audit: { bot: "coordinator", mode: "ro" } });

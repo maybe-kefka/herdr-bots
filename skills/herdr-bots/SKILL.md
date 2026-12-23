@@ -40,7 +40,7 @@ For ordinary bot calls, set `--cwd` explicitly. It defaults to the bot directory
 
 ## Delegate and verify
 
-1. Confirm authority, one owner per task and one writer per worktree. Preview the exact target, role, scope and flags. For delegated work use `--bg --async --json` with `--task` or `--brief` on both preview and launch.
+1. Confirm authority, one owner per task and one writer per worktree. Preview the exact target, role, scope and flags. Check `terminalName` for the generated hc name or pass a valid `--name` (up to 32 characters). For delegated work use `--bg --async --json` with `--task` or `--brief` on both preview and launch.
 2. Record the launch receipt's `target`, `watcher`, `owner`, `scope` and team `runId`. Yield when only waiting remains. For `delivery=blocked`, handle the prompt in the original terminal and let the watcher resume.
 3. [Verify delivery and the result](references/teams.md#asynchronous-handoff). Check the version, artifacts and exit codes. Return gaps to the same assignee. Send replies to the verified direct owner.
 
