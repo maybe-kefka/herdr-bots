@@ -1,8 +1,8 @@
 {
   "schema": 1,
-  "version": "granularity-6",
+  "version": "granularity-6.2",
   "fingerprints": {
-    "protocol": "c39cd41e0adcb5095496a87c450708edc112dde8136d78d8998da7ab6c92ad3b",
+    "protocol": "35aa85c3c64a4c4ee8c6fd203f79e1f659b8ec07c3de396b798db9da487ae360",
     "tasks": {
       "dev": "347d8e20a465e72bcb75503227721ae2c33194a03a01bea4b6ac0a011c9f36d8",
       "holdout": "97342de93d464240a8b87c03878876a8f38b4f21514ef6fb8f2a9c29b93083d3"

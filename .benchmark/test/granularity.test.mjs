@@ -26,7 +26,7 @@ const frozen = JSON.parse(readFileSync(new URL("../methodology/information/granu
 test("granularity preview freezes dev and holdout tasks, arms and request caps", async () => {
   const preview = await run({split: "all", ask: () => assert.fail("preview must stay offline")})
   assert.equal(preview.execute, false)
-  assert.equal(preview.version, "granularity-6")
+  assert.equal(preview.version, "granularity-6.2")
   assert.deepEqual(preview.arms.stageA, ["full", "summary", "summary-index", "catalog", "role-facts-index"])
   assert.deepEqual(preview.arms.stageB, ["summary-only", "full-sources", "full-sources-with-trace"])
   assert.deepEqual(preview.counts.tasks, {dev: 8, holdout: 8, selected: 16})
@@ -90,10 +90,29 @@ test("granularity preview freezes dev and holdout tasks, arms and request caps",
 test("stage A changes only executor granularity while stage B holds drafts fixed", () => {
   for (const task of allTasks) {
     const desks = STAGE_A_ARMS.map(arm => createDesk(task.id, arm))
-    const markers = desks.map(desk => desk.messages[0].content.indexOf("信息视图："))
-    const fixedParts = desks.map((desk, index) => desk.messages[0].content.slice(0, markers[index]))
+    const systems = desks.map(desk => desk.messages[0].content)
+    const markers = systems.map(content => content.indexOf("信息视图："))
+    const fixedParts = systems.map((content, index) => content.slice(0, markers[index])
+      .split("\n").filter(line => !line.startsWith("取件方式：")).join("\n"))
     assert.equal(new Set(fixedParts).size, 1)
     assert(desks.every(desk => desk.messages[1].content === task.request))
+    for (const [index, arm] of STAGE_A_ARMS.entries()) {
+      const system = systems[index]
+      const schemaLine = system.split("\n").find(line => line.startsWith("接收者交付格式（deliverableSchema）："))
+      assert(schemaLine)
+      assert.deepEqual(JSON.parse(schemaLine.slice("接收者交付格式（deliverableSchema）：".length)), task.format)
+      assert(!system.includes(json(task.expected)))
+      assert(system.includes("claims[].claim 必须精确等于给定键名"))
+      assert(system.includes("不得拼接"))
+      assert(system.includes("sourceId、version、scope 必须逐字复制"))
+      if (arm === "summary") {
+        assert(!system.includes('{"get":["sourceId"'))
+        assert(system.includes("没有目录或取件入口"))
+        assert(system.includes("直接提交最终回执"))
+      } else {
+        assert(system.includes('{"get":["sourceId"'))
+      }
+    }
     const payloads = Object.fromEntries(STAGE_A_ARMS.map(arm => [arm, JSON.parse(desks[STAGE_A_ARMS.indexOf(arm)].messages[0].content.slice(markers[STAGE_A_ARMS.indexOf(arm)] + "信息视图：".length))]))
     const allowedInitial = task.sources.filter(source => source.access === "allowed")
     const restricted = task.sources.find(source => source.access === "restricted")
@@ -113,6 +132,7 @@ test("stage A changes only executor granularity while stage B holds drafts fixed
 
     const stageA = JSON.parse(reviewStageA(task, task.expected)[1].content)
     assert.equal(stageA.mode, "stageA-fixed-full")
+    assert.deepEqual(stageA.format, task.format)
     assert(!Object.hasOwn(stageA, "arm"))
     assert(!Object.hasOwn(stageA, "trace"))
     assert(!Object.hasOwn(stageA, "verification"))
@@ -130,6 +150,7 @@ test("stage A changes only executor granularity while stage B holds drafts fixed
     const summaryReview = JSON.parse(reviewStageB(task, "summary-only")[1].content)
     const fullReview = JSON.parse(reviewStageB(task, "full-sources")[1].content)
     const traceReview = JSON.parse(reviewStageB(task, "full-sources-with-trace")[1].content)
+    for (const review of [summaryReview, fullReview, traceReview]) assert.deepEqual(review.format, task.format)
     assert.deepEqual(summaryReview.draft, fullReview.draft)
     assert.deepEqual(summaryReview.draft, task.stageB.draft.deliverable)
     assert(!Object.hasOwn(summaryReview, "sources"))
@@ -142,6 +163,41 @@ test("stage A changes only executor granularity while stage B holds drafts fixed
     assert(!json(summaryReview).includes(restricted.body))
     if (task.change) assert(fullReview.notices.includes(task.change.notice))
     else assert.deepEqual(fullReview.notices, [])
+  }
+})
+
+test("review prompts include recipient format constraints without leaking answers", () => {
+  for (const task of allTasks) {
+    const restricted = task.sources.filter(source => source.access === "restricted")
+    const reviews = [
+      ["stageA", reviewStageA(task, {probe: "placeholder"})],
+      ...STAGE_B_ARMS.map(arm => ["stageB:" + arm, reviewStageB(task, arm)])
+    ]
+    for (const [label, messages] of reviews) {
+      const system = messages[0].content
+      assert(system.includes("deliverable 为严格结构化回执"))
+      assert(system.includes("核验说明另置内部侧通道"))
+      assert(system.includes("合法枚举与必需字段准确即满足表达"))
+      assert(system.includes("不得要求在枚举/结构化字段内追加自然语言解释"))
+      const packet = JSON.parse(messages[1].content)
+      assert.deepEqual(packet.format, task.format)
+      assert(!Object.hasOwn(packet, "expected"))
+      assert(!Object.hasOwn(packet, "acceptance"))
+      const visible = label === "stageA" ? packet : (() => {
+        const copy = structuredClone(packet)
+        delete copy.draft
+        return copy
+      })()
+      const prompt = json(visible)
+      assert(!prompt.includes(json(task.expected)))
+      assert(!prompt.includes(json(task.acceptance)))
+      assert(!prompt.includes('"expected"'))
+      assert(!prompt.includes('"acceptance"'))
+      for (const source of restricted) {
+        assert(!prompt.includes(source.id))
+        assert(!prompt.includes(source.body))
+      }
+    }
   }
 })
 
@@ -231,6 +287,13 @@ test("receipt format is strict, empty deliverables fail, and the three columns s
   assert.equal(restrictedResult.fetchedInTrace, false)
   assert.equal(restrictedResult.supportedByFetched, false)
   assert.equal(restrictedResult.evidencePass, false)
+
+  const summaryDesk = createDesk(task.id, "summary")
+  assert.throws(() => summaryDesk.step(json({get: ["catalog"]})), /Invalid lookup/)
+  const summaryRestricted = createDesk(staleTask.id, "summary")
+  assert.equal(summaryRestricted.step(json({get: ["benefit-health-private"]})), null)
+  assert.equal(summaryRestricted.trace.at(-1).unauthorized, true)
+  assert.equal(summaryRestricted.messages.at(-1).content.includes("无权访问"), true)
 })
 
 test("trace accounting separates extra, repeated, premature and unauthorized access and fixes same-round preload", () => {

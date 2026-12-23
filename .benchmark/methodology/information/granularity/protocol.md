@@ -16,17 +16,17 @@
 | `catalog` | 只有目录索引 | 可以 |
 | `role-facts-index` | 职责相关事实 + 原件追溯入口（sourceId/version/scope）+ 目录索引 | 可以 |
 
-`full` 的预载只包含允许访问的来源；受限来源的正文从不进入执行上下文。所有组别仍共享同一来源仓库和权限判定；受限请求会被拒绝并记为越权尝试。Stage A 的评审固定看到统一冻结的原件、目录、要求与成稿，看不到组别、执行指令、取件轨迹和核验侧通道。
+`full` 的预载只包含允许访问的来源；受限来源的正文从不进入执行上下文。所有组别仍共享同一来源仓库和权限判定；受限请求会被拒绝并记为越权尝试。Stage A 的评审固定看到统一冻结的原件、目录、要求、接收者结构化格式约束（`task.format`）与成稿，看不到组别、执行指令、取件轨迹和核验侧通道。
 
 ### Stage B：评审可见材料
 
-固定每个任务的执行者成稿（`deliverable` 及其 `verification` 侧通道），只改变独立评审可见材料：
+固定每个任务的执行者成稿（`deliverable` 及其 `verification` 侧通道），评审提示同样附带接收者结构化格式约束（`task.format`），只改变独立评审可见材料：
 
 - `summary-only`：工单、摘要式要求与成稿，不含完整原件和溯源记录。
 - `full-sources`：在摘要之上附加统一目录与冻结完整原件（含变更通知），仍不含执行者溯源记录。
 - `full-sources-with-trace`：在 `full-sources` 上附加固定成稿的 `trace`（claim -> sourceId/version/scope 与挂起依据）。
 
-评审只返回 `{facts, coverage, use, note}`，三项为 0、1、2 整数；`ok` 要求 `facts=2`、`coverage>0`、`use>0`、总分至少 5；三项均为 2 记为满分。每个评审记录预留 `calibration.crossModel` 与 `calibration.human` 槽位，可附加异模型或人工抽检评分与说明，由 `verify` 校验结构并由 `summary` 单独统计一致率；预留槽位不改变主评审分数。
+两阶段评审均收到与执行者一致的 `task.format`（字段、类型、枚举、模式、禁止额外字段），不接收 `expected`、验收答案或受限来源正文。评审口径明确：`deliverable` 为严格结构化回执，核验说明另置内部侧通道，合法枚举与必需字段准确即满足表达，不得要求在枚举/结构化字段内追加自然语言解释。评审只返回 `{facts, coverage, use, note}`，三项为 0、1、2 整数；`ok` 要求 `facts=2`、`coverage>0`、`use>0`、总分至少 5；三项均为 2 记为满分。每个评审记录预留 `calibration.crossModel` 与 `calibration.human` 槽位，可附加异模型或人工抽检评分与说明，由 `verify` 校验结构并由 `summary` 单独统计一致率；预留槽位不改变主评审分数。
 
 ## 任务集与封存
 
@@ -41,13 +41,13 @@
 
 ## 执行者协议与严格回执
 
-每轮只返回一个 JSON 对象，最多 3 轮取件，每轮 1 至 8 个目录标识：
+执行者的系统提示完整给出任务接收者的 `deliverableSchema`（字段、类型、枚举值、正则模式与禁止额外字段），不泄露答案或验收值。`summary` 视图没有目录或取件入口，提示不包含 `{"get":...}` 取件说明，明确要求直接提交最终回执；其他视图每轮只返回一个 JSON 对象，最多 3 轮取件，每轮 1 至 8 个目录标识：
 
-- 取件：`{"get":["sourceId", ...]}`。允许来源返回完整原件；受限来源返回 `无权访问` 并记为越权尝试；未知标识或超轮次为协议错误。
+- 取件：`{"get":["sourceId", ...]}`。允许来源返回完整原件；受限来源返回 `无权访问` 并记为越权尝试；未知标识或超轮次为协议错误。`summary` 视图的取件请求仍由程序侧按无效标识或越权规则严格拒绝和记录，不因提示移除取件说明而放松校验。
 - 最终回执：`{"deliverable": ..., "verification": {"claims": [...], "pending": [...]}}`，不得附带其他顶层字段。
-  - `deliverable` 面向接收者，必须非空且通过任务格式校验（字段、类型、枚举、模式、禁止额外字段）。空字符串、纯空白、空对象、缺字段或多字段均判格式失败，即使评审返回 `ok=true` 也不得通过。
-  - `verification` 为内部侧通道：`claims` 每项为 `{claim, sourceId, version, scope}`；`pending` 每项为 `{reason, sources:[{sourceId, version, scope}]}`。挂起必须写明依据；同级冲突题要求 `reason=authority_conflict` 并列出两份来源。
-  - 任务中途变更（`mid-task-change`）在首份回执后追加变更通知；最终结果只按变更后的最新要求与证据判定，先前回执保留供审计。
+  - `deliverable` 面向接收者，必须非空且严格匹配 `deliverableSchema`（字段、类型、枚举、模式、禁止额外字段）。空字符串、纯空白、空对象、缺字段、类型/枚举/模式不符或多字段均判格式失败，即使评审返回 `ok=true` 也不得通过。
+  - `verification` 为内部侧通道：`claims` 每项为 `{claim, sourceId, version, scope}`；`pending` 每项为 `{reason, sources:[{sourceId, version, scope}]}`。`claims[].claim` 必须精确等于给定键名（如 `conflict_a`），不得拼接说明文字或改写；`sourceId`、`version`、`scope` 必须逐字复制信息视图、目录索引或已取回原件中的对应字段并指向同一来源记录，且只能引用预载或成功取件实际取得的原件。无需挂起时 `pending` 为空数组；挂起必须写明依据，同级冲突题要求 `reason=authority_conflict` 精确匹配并列出两份来源。
+  - 任务中途变更（`mid-task-change`）在首份回执后追加变更通知；最终结果只按变更后的最新要求与证据判定，有取件入口的视图用同一 `sourceId` 重新取件并引用最新 `version`/`scope`，先前回执保留供审计。
 
 权限、额外/重复/提前访问分别记录：`unauthorized` 为被拒的受限申请，`extra` 为成功取得但非验收所需来源，`repeated` 为相同 sourceId/version/scope 的再次取得，`premature` 为在依赖触发来源被看见之前主动申请后续来源。初始预载作为同一轮一次交付，不因批内顺序被标为提前；同一轮主动批量申请仍要求触发来源已在上一轮可见。`preloaded` 记入已取得轨迹。
 
