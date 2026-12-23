@@ -31,7 +31,7 @@ In a project shell, replace `bots` with `node .agents/skills/herdr-bots/scripts/
 | Deliver one project | `bots coord --resolve` | `bots coord` |
 | [Create a bot or call a peer](references/authoring-bots.md) | `bots resolve reviewer --cwd . --json` | `bots run reviewer --cwd .`. A peer reference looks like `tools:reviewer`. |
 | [Choose a workflow](references/choosing-a-team.md) | `bots team resolve delivery --all --cwd . --json` | [Preview and start the leader](references/teams.md#create-and-inspect). |
-| [Configure a launch](references/install-and-setup.md#4-configure-configlocaljsonc) | `bots config reviewer --json` or `bots config --role delivery/auditor` | Use `bots config --edit` in a terminal. The caller supplies `command`, `env` and `args`. |
+| [Configure a launch](references/install-and-setup.md#4-configure-configlocaljsonc) | `bots config reviewer --json` or `bots config --role delivery/auditor` | Use `bots config --edit` to create, edit or select `launches.<name>`. Fallbacks accept names and inline launches. The caller supplies `command`, `env` and `args`. |
 | [Select instructions and skills](references/authoring-bots.md#local-context-and-skill-filters) | Inspect `config.sources` and `cliCommand.context` | Adjust the caller's `config.local.jsonc`, then preview again. |
 | [Save durable knowledge](references/authoring-bots.md#save-memory) | `bots repo path --repo .` or `bots memory path reviewer` | Use `repo` for the target project and `memory` for one bot. Shared `doc` writes require the owning repository. |
 | [Add a CLI](references/how-to-adapt-new-cli.md) | Review the module, then run `bots adapters --json` | Check the binary with `bots doctor` and inspect a read-only preview. |

@@ -4,7 +4,7 @@ import { lstatSync, readFileSync, renameSync, rmSync, writeFileSync } from "node
 import { applyEdits, modify } from "jsonc-parser";
 import { cancel, confirm, intro, isCancel, outro, password, select, text } from "@clack/prompts";
 import { AdapterRegistry } from "../core/adapter-registry.js";
-import { loadConfig, type LaunchConfig, type LoadedConfig } from "../core/local-config.js";
+import { launchName, loadConfig, type LaunchConfig, type LoadedConfig } from "../core/local-config.js";
 import { resolveBotsPaths } from "../core/paths.js";
 import { resolveLaunch } from "../core/launch.js";
 import { listBots } from "../core/registry.js";
@@ -27,10 +27,11 @@ function describe(paths: BotsPaths, config: LoadedConfig, bot?: string, id?: str
   return { file: config.file, chain: config.layers.map(l => l.file), target: selected.path.join("."), launch };
 }
 
-function printSummary({ target, launch }: ReturnType<typeof describe>) {
-  const { matchedBy, sourceFile, profile, ...settings } = launch;
-  const via = target === matchedBy + ".launch" ? "" : " via " + matchedBy + ".launch";
-  console.log(`${target}${via}${profile ? " → profiles." + profile : ""}`);
+function printSummary({ target, launch }: Pick<ReturnType<typeof describe>, "target" | "launch">) {
+  const { matchedBy, sourceFile, name, ...settings } = launch;
+  const via = target === matchedBy || target === matchedBy + ".launch" ? "" : " via " + matchedBy + ".launch";
+  const reference = name && target !== "launches." + name ? " → launches." + name : "";
+  console.log(target + via + reference);
   if (sourceFile) console.log(`Source: ${sourceFile}`);
   console.log(JSON.stringify(settings, (key, v) => {
     if (key === "envSource" || v === null || (Array.isArray(v) && !v.length)) return undefined;
@@ -67,39 +68,58 @@ async function ask<T>(answer: Promise<T | symbol>): Promise<T> {
   return value;
 }
 
+export function validateNewLaunch(config: LoadedConfig, name: string) {
+  if (!launchName.test(name)) return "Use lowercase letters, digits, _ or - and start with a letter or digit.";
+  if (config.namedLaunches.has(name)) return `launches.${name} already exists.`;
+}
+
+export function launchOptions(config: LoadedConfig, editDefinitions = false) {
+  return [...config.namedLaunches.keys()].sort().map(name => ({
+    label: "launches." + name, value: "launch:" + name,
+    ...(editDefinitions && { hint: config.namedLaunches.get(name)!.sourceFile === config.file ? "edit" : "override locally" }),
+  }));
+}
+
 async function edit(paths: BotsPaths, bot?: string, id?: string) {
   if (!process.stdin.isTTY || !process.stdout.isTTY) throw new Error("config --edit requires an interactive terminal.");
   const file = paths.localConfigFile;
   const before = readFileSync(file, "utf8");
   const config = loadConfig(paths.home, before);
+  const local = config.layers.at(-1)!;
+  let definition: string | undefined;
   intro(`Edit launch in ${file}`);
   if (!bot && !id) {
     const selection = await ask(select({
       message: "Choose a launch to configure",
       options: [
         { label: "Workspace default", value: "default" },
+        { label: "Create named launch", value: "new" },
+        ...launchOptions(config, true),
         ...listBots(paths.home).map(b => ({ label: "Bot · " + b.name, value: "bot:" + b.name })),
         ...teamNames(paths).flatMap(name => Object.keys(loadTeam(paths, name, config).roles)
           .map(role => ({ label: "Role · " + name + "/" + role, value: "role:" + name + "/" + role }))),
       ],
     }));
+    if (selection === "new") {
+      definition = await ask(text({ message: "Launch name", validate: name => validateNewLaunch(config, name) }));
+    }
+    if (selection.startsWith("launch:")) definition = selection.slice(7);
     if (selection.startsWith("bot:")) bot = selection.slice(4);
     if (selection.startsWith("role:")) id = selection.slice(5);
   }
-  const { path } = target(paths, config, bot, id);
-  const local = config.layers.at(-1)!;
-  const old = (id ? local.roles?.[id] : bot ? local.bots?.[bot] : local.defaults)?.launch;
-  const profiles = new Set(config.layers.flatMap(layer => Object.keys(layer.profiles ?? {})));
+  const path = definition ? ["launches", definition] : target(paths, config, bot, id).path;
+  const old = definition ? local.launches?.[definition]
+    : (id ? local.roles?.[id] : bot ? local.bots?.[bot] : local.defaults)?.launch;
   const choice = await ask(select({
     message: `Set ${path.join(".")} (replaces the whole launch)`,
-    initialValue: typeof old === "string" ? "profile:" + old : old?.cli,
+    initialValue: typeof old === "string" ? "launch:" + old : old?.cli,
     options: [
       ...new AdapterRegistry(paths.metaDir).names.map(value => ({ label: value, value })),
-      ...[...profiles].map(name => ({ label: "Profile · " + name, value: "profile:" + name })),
+      ...(definition ? [] : launchOptions(config)),
     ],
   }));
   let binding: LaunchConfig | string;
-  if (choice.startsWith("profile:")) binding = choice.slice(8);
+  if (choice.startsWith("launch:")) binding = choice.slice(7);
   else {
     const launch: LaunchConfig = typeof old === "object" && old.cli === choice ? { ...old } : { cli: choice };
     for (const field of ["model", "provider", "thinking", "command"] as const) {
@@ -135,8 +155,11 @@ async function edit(paths: BotsPaths, bot?: string, id?: string) {
     binding = launch;
   }
   const { after, config: candidate } = editLaunch(paths, before, path, binding);
-  const summary = describe(paths, candidate, bot, id);
-  printSummary(summary);
+  if (definition) {
+    printSummary({ target: path.join("."), launch: candidate.namedLaunches.get(definition)! });
+  } else {
+    printSummary(describe(paths, candidate, bot, id));
+  }
   if (!(await ask(confirm({ message: "Save this launch?", initialValue: false })))) throw aborted;
   saveConfig(file, before, after);
   outro("Saved. Start a new session to use the change.");
@@ -146,7 +169,7 @@ export function registerConfigCommand(program: Command) {
   addWorkspaceOption(program.command("config [bot-ref]")
     .description("Inspect the default, bot or team launch. Use --edit for interactive changes."))
     .option("--role <team/role>", "Select a team role")
-    .option("--edit", "Edit a local launch interactively with confirmation")
+    .option("--edit", "Create, edit or select a launch interactively with confirmation")
     .option("--json", "Show the effective launch and source without environment values")
     .action(async (bot, opts) => {
       if (bot && opts.role) throw new Error("Choose a bot or --role.");

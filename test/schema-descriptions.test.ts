@@ -4,6 +4,21 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { PACKAGE_ROOT } from "../dist/core/paths.js";
 
+test("launch bindings and fallback items share the same Draft-07 reference", () => {
+  const schema = JSON.parse(readFileSync(join(PACKAGE_ROOT, "assets/schemas/config.schema.json"), "utf8"));
+  const { properties, definitions } = schema;
+  const ref = { $ref: "#/definitions/launchRef" };
+  assert.deepEqual(properties.launches.additionalProperties, { $ref: "#/definitions/launch" });
+  assert.deepEqual(definitions.launchRef.oneOf, [
+    properties.launches.additionalProperties, { type: "string", pattern: "^[a-z0-9][a-z0-9_-]*$" },
+  ]);
+  assert.equal(properties.launches.propertyNames.pattern, definitions.launchRef.oneOf[1].pattern);
+  assert.deepEqual(properties.defaults.allOf, [properties.bots.additionalProperties]);
+  assert.deepEqual(definitions.settings.properties.launch.allOf, [ref]);
+  assert.deepEqual(properties.roles.additionalProperties.properties.launch.allOf, [ref]);
+  assert.deepEqual(definitions.launch.properties.fallback.items, ref);
+});
+
 test("all offline schema properties provide editor documentation", () => {
   const dir = join(PACKAGE_ROOT, "skills/herdr-bots/scripts/assets/schemas");
   const files = readdirSync(dir).filter(name => name.endsWith(".schema.json"));

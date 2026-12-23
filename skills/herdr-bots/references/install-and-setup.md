@@ -85,7 +85,9 @@ bots config --role delivery/auditor
 bots config --edit
 ```
 
-The first three commands are read-only. Substitute your own bot and team names. The interactive editor requires a terminal. Choose a target, then an adapter or existing profile. Review the launch and confirm before saving. To go straight to a bot, use `bots config reviewer --edit`. Use `bots config --role delivery/auditor --edit` for one role. The editor writes only the selected local launch. If the file changes during editing, reopen it and review those changes. Use a text editor for profiles, fallbacks, trust and context filters. Changes apply to new launches.
+The first three commands are read-only. Substitute your own bot and team names. Run `bots config --edit` in a terminal and choose **Create named launch** or an existing `launches.<name>`. Selecting an inherited definition creates a local replacement when you save. For a workspace default, bot or role, choose an adapter for inline settings or select an existing named launch. To go straight to a bot, use `bots config reviewer --edit`. Use `bots config --role delivery/auditor --edit` for one role.
+
+Review the summary and confirm to save the selected entry. Editing a named launch affects every reference to it on the next launch. If the file changes during editing, reopen it and review those changes. Use a text editor for fallback lists, trust and context filters.
 
 ### Give a bot its own environment
 
@@ -120,8 +122,9 @@ Keep machine-specific settings in the caller's local config. For example, to sen
 ```jsonc
 {
   "defaults": { "launch": { "cli": "pi" } },
-  "profiles": {
-    "deep": { "cli": "pi", "thinking": "high", "fallback": [{ "cli": "codex" }] }
+  "launches": {
+    "backup": { "cli": "codex" },
+    "deep": { "cli": "pi", "thinking": "high", "fallback": ["backup", { "cli": "pi" }] }
   },
   "bots": {
     "console": { "launch": "deep" },
@@ -130,10 +133,10 @@ Keep machine-specific settings in the caller's local config. For example, to sen
 }
 ```
 
-1. `extends` accepts one file or an ordered list. Each path starts at its declaring file. Parents load first, local settings last. Later definitions replace complete profiles and launches. [Context and skills](authoring-bots.md#local-context-and-skill-filters) merge by scope.
-2. Choose the first defined launch in this order — `roles["team/role"].launch`, `bots["exact-ref"].launch`, `defaults.launch`. A profile name refers to one complete launch. Only the selected launch supplies its command, arguments, environment and alternatives.
-3. Select a fallback explicitly with `bots console --resolve --fallback 0`. Model overrides apply to that selection. Switching CLI with `--cli` starts with that adapter's own defaults and drops the previous CLI's launch settings.
-4. Check `bots config console --json` for the chosen launch and its config chain. In `resolve --json`, `launch.matchedBy` identifies the binding and `launch.sourceFile` gives the file defining the launch. Check `cliCommand` for the final arguments and trust decision.
+1. `extends` accepts one file or an ordered list. Each path starts at its declaring file. Parents load first, local settings last. Later definitions replace each named launch or target binding as a whole. [Context and skills](authoring-bots.md#local-context-and-skill-filters) merge by scope.
+2. Choose the first defined launch in this order — `roles["team/role"].launch`, `bots["exact-ref"].launch`, `defaults.launch`. Each binding accepts an inline object or a name from `launches`. Names must match `^[a-z0-9][a-z0-9_-]*$`. Only the selected launch supplies its command, arguments, environment and alternatives.
+3. Each `fallback` list can mix names and inline objects. References resolve after inheritance. Unknown names and reference cycles fail validation, including in unused definitions. Relative commands and environment values come from the file defining each entry. Select a fallback explicitly with `bots console --resolve --fallback 0`. Model overrides apply to that selection. Switching CLI with `--cli` starts with that adapter's own defaults and drops the previous CLI's launch settings.
+4. Check `bots config console --json` for the chosen launch and its config chain. In `resolve --json`, `launch.name` identifies a named launch, `launch.matchedBy` identifies the binding and `launch.sourceFile` gives the file defining the launch. Check `cliCommand` for the final arguments and trust decision.
 
 Use the same version of the Skill, adapters and tools that read previews or receipts across all participating workspaces.
 
@@ -166,7 +169,7 @@ Run `bots doctor` and preview the command you intend to run. Check the selected 
 | Symptom | First check |
 | --- | --- |
 | Wrong workspace or bot | Inspect `home`, `$HERDR_BOTS_HOME`, `bots ls` and any `bots.local/` override. |
-| Missing launch | Check `defaults.launch`, the exact bot reference and the role's profile name. |
+| Missing launch | Check `defaults.launch`, the exact bot reference and the role's launch name. |
 | Failed `cli:<name>` check | Check every configured executable on `PATH`, including fallbacks. Authenticate separately. |
 | Missing skills | Inspect `cliCommand.context.missingSkillPaths` and the caller's [filters](authoring-bots.md#local-context-and-skill-filters). |
 | Startup prompt | [Inspect the original target](teams.md#asynchronous-handoff) before retrying. |

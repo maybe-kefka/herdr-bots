@@ -32,7 +32,7 @@ export interface LaunchConfig {
   command?: string;
   env?: Record<string, string>;
   args?: string[];
-  fallback?: LaunchConfig[];
+  fallback?: Array<LaunchConfig | string>;
 }
 
 interface BotOverride extends LocalSettings {
@@ -48,7 +48,7 @@ export interface RoleKey {
 interface ConfigDocument {
   trustedRoots?: string[];
   extends?: string | string[];
-  profiles?: Record<string, LaunchConfig>;
+  launches?: Record<string, LaunchConfig>;
   defaults?: BotOverride;
   bots?: Record<string, BotOverride>;
   roles?: Record<string, RoleOverride>;
@@ -60,11 +60,12 @@ export interface LoadedConfig {
   file: string;
   layers: Layer[];
   launches: Map<string, ResolvedLaunch>;
+  namedLaunches: Map<string, ResolvedLaunch>;
 }
 
 const skillName = /^[^\s./\\:*?"<>|\x00-\x1f][^/\\:*?"<>|\x00-\x1f]*$/u;
 
-const profileName = /^[a-z0-9][a-z0-9_-]*$/;
+export const launchName = /^[a-z0-9][a-z0-9_-]*$/;
 const roleId = /^[a-z0-9][a-z0-9_-]*\/[a-z0-9][a-z0-9_-]*$/;
 
 export function checkEnv(value: unknown, label: string): asserts value is Record<string, string> {
@@ -124,6 +125,11 @@ function parseConfig(file: string, content?: string): ConfigDocument {
     }
     return raw;
   }
+  function launchRef(value: unknown, key: string): LaunchConfig | string {
+    if (typeof value !== "string") return launch(value, key);
+    if (!launchName.test(value)) invalid(key, "expected a launch name");
+    return value;
+  }
   function launch(value: unknown, key: string): LaunchConfig {
     const entry = object(value, key);
     if (typeof entry.cli !== "string" || !entry.cli.trim()) invalid(key, 'missing "cli"');
@@ -131,7 +137,7 @@ function parseConfig(file: string, content?: string): ConfigDocument {
       const at = `${key}.${name}`;
       if (name === "fallback") {
         if (!Array.isArray(field)) invalid(at, "expected an array");
-        field.forEach((item, i) => launch(item, `${at}[${i}]`));
+        field.forEach((item, i) => launchRef(item, `${at}[${i}]`));
       } else if (name === "env") {
         checkEnv(field, `Invalid config (${file}) ${at}`);
       } else if (name === "args") {
@@ -155,17 +161,12 @@ function parseConfig(file: string, content?: string): ConfigDocument {
   function override(raw: Record<string, unknown>, key: string): BotOverride {
     const { launch: binding, ...rest } = raw;
     const result: BotOverride = settings(rest, key + ".");
-    if (typeof binding === "string") {
-      if (!profileName.test(binding)) invalid(key + ".launch", "expected a profile name");
-      result.launch = binding;
-    } else if (binding !== undefined) {
-      result.launch = launch(binding, key + ".launch");
-    }
+    if (binding !== undefined) result.launch = launchRef(binding, key + ".launch");
     return result;
   }
 
   const input = content === undefined ? readJsoncFile(file) : parseJsonc(content, file);
-  const { $schema, extends: parents, profiles, bots, roles, defaults, trustedRoots, ...unknown } = object(input, "root");
+  const { $schema, extends: parents, launches, bots, roles, defaults, trustedRoots, ...unknown } = object(input, "root");
   if ($schema !== undefined && typeof $schema !== "string") invalid("$schema", "expected a string");
   const doc: ConfigDocument = {};
   if (trustedRoots !== undefined) {
@@ -181,10 +182,10 @@ function parseConfig(file: string, content?: string): ConfigDocument {
     }
     doc.extends = parents as string | string[];
   }
-  if (profiles !== undefined) {
-    doc.profiles = Object.fromEntries(Object.entries(object(profiles, "profiles")).map(([key, value]) => {
-      if (!profileName.test(key)) invalid("profiles." + key, "invalid profile name");
-      return [key, launch(value, "profiles." + key)];
+  if (launches !== undefined) {
+    doc.launches = Object.fromEntries(Object.entries(object(launches, "launches")).map(([key, value]) => {
+      if (!launchName.test(key)) invalid("launches." + key, "invalid launch name");
+      return [key, launch(value, "launches." + key)];
     }));
   }
   if (defaults !== undefined) doc.defaults = override(object(defaults, "defaults"), "defaults");
@@ -228,7 +229,7 @@ export function loadConfig(homeOpts?: HomeInput, candidate?: string): LoadedConf
   const { localConfigFile: file } = resolveBotsPaths(homeOpts);
   const layers: Layer[] = [];
   if (candidate !== undefined || existsSync(file)) collect(file, layers, new Set(), candidate);
-  return { file, layers, launches: collectLaunches(layers) };
+  return { file, layers, ...collectLaunches(layers) };
 }
 
 export function roleOverrides(config: LoadedConfig, { team, role }: RoleKey) {

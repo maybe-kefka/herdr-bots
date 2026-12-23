@@ -56,14 +56,10 @@
             "description": "替换该角色绑定的 Bot。可填本地名称、别名:Bot 或工作区路径:Bot，省略时使用团队原绑定。"
           },
           "launch": {
-            "description": "填写完整的启动配置，或引用 profiles 中的名称。优先使用角色设置，其次是完整 Bot 引用，最后是工作区默认值。每次选一套，包含环境、参数和备选项。",
-            "oneOf": [
+            "description": "填写完整的启动配置，或引用 launches 中的名称。优先使用角色设置，其次是完整 Bot 引用，最后是工作区默认值。每次选一套，包含环境、参数和备选项。",
+            "allOf": [
               {
-                "$ref": "#/definitions/launch"
-              },
-              {
-                "type": "string",
-                "pattern": "^[a-z0-9][a-z0-9_-]*$"
+                "$ref": "#/definitions/launchRef"
               }
             ]
           },
@@ -94,9 +90,9 @@
         }
       }
     },
-    "profiles": {
+    "launches": {
       "type": "object",
-      "description": "命名可复用的启动配置。用 launch 引用，名称之间不互相继承。",
+      "description": "可复用的完整启动配置。launch 和 fallback 项均可引用这里的名称。",
       "propertyNames": {
         "pattern": "^[a-z0-9][a-z0-9_-]*$"
       },
@@ -187,14 +183,10 @@
       "additionalProperties": false,
       "properties": {
         "launch": {
-          "description": "填写完整的启动配置，或引用 profiles 中的名称。优先使用角色设置，其次是完整 Bot 引用，最后是工作区默认值。每次选一套，包含环境、参数和备选项。",
-          "oneOf": [
+          "description": "填写完整的启动配置，或引用 launches 中的名称。优先使用角色设置，其次是完整 Bot 引用，最后是工作区默认值。每次选一套，包含环境、参数和备选项。",
+          "allOf": [
             {
-              "$ref": "#/definitions/launch"
-            },
-            {
-              "type": "string",
-              "pattern": "^[a-z0-9][a-z0-9_-]*$"
+              "$ref": "#/definitions/launchRef"
             }
           ]
         },
@@ -223,6 +215,17 @@
           ]
         }
       }
+    },
+    "launchRef": {
+      "oneOf": [
+        {
+          "$ref": "#/definitions/launch"
+        },
+        {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]*$"
+        }
+      ]
     },
     "launch": {
       "type": "object",
@@ -272,9 +275,9 @@
         },
         "fallback": {
           "type": "array",
-          "description": "备选启动配置。--fallback 选择第一项，--fallback 1 选择第二项。",
+          "description": "备选项可混用完整启动配置和 launches 中的名称。--fallback 选择第一项，--fallback 1 选择第二项。",
           "items": {
-            "$ref": "#/definitions/launch"
+            "$ref": "#/definitions/launchRef"
           }
         },
         "command": {

@@ -87,7 +87,7 @@ node .agents/skills/herdr-bots/scripts/bots.mjs doc write reviewer --append --co
 
 How `--mode ro` works depends on the adapter. Pi disables its `edit` and `write` tools, for example, but can still run shell commands. Use an OS sandbox if you need strict filesystem write restrictions.
 
-Omit `--local` to create the bot in `.herdr-bots/bots/` and share it through Git. In your local config, store a reusable launch configuration directly under top-level `profiles.<name>`, then set `defaults.launch`, `bots[ref].launch` (such as `bots.reviewer.launch`) or `roles[team/role].launch` to either a launch object (`cli`, `model`, `command`, `env`, `args`, `fallback`) or a profile name while keeping the same bot definition as your teammates.
+Omit `--local` to create the bot in `.herdr-bots/bots/` and share it through Git. Use `bots config --edit` to create or edit a local `launches.<name>`, then select it for the workspace, a bot or a role. Each of `defaults.launch`, `bots[ref].launch` and `roles[team/role].launch` also accepts a complete inline launch. A `fallback` array can mix names and inline launches, such as `["backup", { "cli": "pi" }]`. Each entry supplies its own command, environment and arguments.
 
 Preview the instructions and skills the bot will load, then start your review:
 

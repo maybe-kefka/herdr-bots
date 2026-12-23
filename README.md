@@ -87,7 +87,7 @@ node .agents/skills/herdr-bots/scripts/bots.mjs doc write reviewer --append --co
 
 `--mode ro` 的限制取决于适配器。例如 Pi 会禁用 `edit` 和 `write` 工具，但仍能运行 shell 命令。需要严格阻止文件写入时，请另用系统沙箱。
 
-去掉 `--local` 会把新 Bot 建在 `.herdr-bots/bots/`，随仓库分享给同事。你可以在本机配置的顶层 `profiles.<name>` 中直接存放一整套可复用启动配置，再在 `defaults.launch`、`bots[ref].launch`（如 `bots.reviewer.launch`）或 `roles[team/role].launch` 中直接写启动配置对象（`cli`、`model`、`command`、`env`、`args`、`fallback`）或引用 `profiles` 名称，团队成员仍共用同一份 Bot 定义。
+去掉 `--local` 会把新 Bot 建在 `.herdr-bots/bots/`，随仓库分享给同事。用 `bots config --edit` 在本机新建或编辑 `launches.<name>`，再为工作区、Bot 或角色选择该名称。`defaults.launch`、`bots[ref].launch` 和 `roles[team/role].launch` 也可直接填写完整启动配置。`fallback` 数组可混用名称和内联配置，例如 `["backup", { "cli": "pi" }]`。每项使用自身定义的命令、环境和参数。
 
 先预览实际加载的指令和技能，再启动审查：
 

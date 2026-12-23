@@ -77,7 +77,7 @@ function printLaunchPlan(plan: LaunchPlan, asJson: boolean): void {
   }
   console.log(`${pc.dim("bot:")}      ${plan.bot.name} (${plan.bot.source}) -> ${plan.bot.dir}`);
   console.log(
-    `${pc.dim("launch:")}    ${plan.launch.matchedBy} -> ${plan.launch.cli} / ${plan.launch.provider ?? "default"} / ${plan.launch.model ?? "(default)"} (${plan.launch.thinking ?? "-"})`
+    `${pc.dim("launch:")}    ${plan.launch.matchedBy}${plan.launch.name ? " -> launches." + plan.launch.name : ""} -> ${plan.launch.cli} / ${plan.launch.provider ?? "default"} / ${plan.launch.model ?? "(default)"} (${plan.launch.thinking ?? "-"})`
   );
   if (plan.launch.envKeys?.length) console.log(`${pc.dim("env keys:")}  ${plan.launch.envKeys.join(", ")}`);
   if (plan.launch.sourceFile) console.log(`${pc.dim("source:")}   ${plan.launch.sourceFile}`);

@@ -63,6 +63,8 @@ export interface BotDefinition {
 }
 
 export interface LaunchEntry {
+  name?: string;
+  sourceFile?: string | null;
   cli: string;
   provider: string | null;
   model: string | null;
@@ -75,7 +77,6 @@ export interface LaunchEntry {
 }
 
 export interface ResolvedLaunch extends LaunchEntry {
-  profile?: string;
   matchedBy: string;
   sourceFile: string | null;
 }

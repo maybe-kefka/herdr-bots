@@ -8,7 +8,9 @@ function normalizeProvider(provider?: string | null): string | null {
   return !value || value === "default" || value === "默认" ? null : value;
 }
 
-function normalize(entry: LaunchConfig, file: string, path: (string | number)[]): LaunchEntry {
+type ConfigPath = (string | number)[];
+
+function normalize(entry: LaunchConfig, file: string, path: ConfigPath, fallback: LaunchEntry[]): LaunchEntry {
   const envKeys = Object.keys(entry.env ?? {});
   const command = entry.command && expandTilde(entry.command);
   return {
@@ -16,7 +18,7 @@ function normalize(entry: LaunchConfig, file: string, path: (string | number)[])
     provider: normalizeProvider(entry.provider),
     model: entry.model?.trim() || null,
     thinking: entry.thinking?.trim() || null,
-    fallback: (entry.fallback ?? []).map((item, index) => normalize(item, file, [...path, "fallback", index])),
+    fallback,
     ...(command && { command: !isAbsolute(command) && /[/\\]/.test(command) ? resolve(dirname(file), command) : command }),
     ...(entry.args?.length && { args: entry.args }),
     // 启动计划可序列化。环境值只在实际启动目标进程时读取。
@@ -37,9 +39,9 @@ export function configuredCommands(config: LoadedConfig): Map<string, Set<string
 
 export function collectLaunches(layers: LoadedConfig["layers"]) {
   const bindings = new Map<string, { entry: LaunchConfig | string; file: string; path: string[] }>();
-  const profiles = new Map<string, { entry: LaunchConfig; file: string }>();
-  for (const { file, defaults, bots, roles, profiles: definitions } of layers) {
-    for (const [name, entry] of Object.entries(definitions ?? {})) profiles.set(name, { entry, file });
+  const definitions = new Map<string, { entry: LaunchConfig; file: string }>();
+  for (const { file, defaults, bots, roles, launches } of layers) {
+    for (const [name, entry] of Object.entries(launches ?? {})) definitions.set(name, { entry, file });
     function bind(path: string[], entry?: LaunchConfig | string) {
       if (entry) bindings.set(path.join("."), { entry, file, path: [...path, "launch"] });
     }
@@ -47,20 +49,43 @@ export function collectLaunches(layers: LoadedConfig["layers"]) {
     for (const [ref, bot] of Object.entries(bots ?? {})) bind(["bots", ref], bot.launch);
     for (const [id, role] of Object.entries(roles ?? {})) bind(["roles", id], role.launch);
   }
+  const namedLaunches = new Map<string, ResolvedLaunch>();
+  const visiting = new Set<string>();
+
+  function expand(entry: LaunchConfig | string, file: string, path: ConfigPath): LaunchEntry {
+    if (typeof entry === "string") return named(entry, file, path);
+    const fallback = (entry.fallback ?? []).map((item, index) => expand(item, file, [...path, "fallback", index]));
+    return normalize(entry, file, path, fallback);
+  }
+
+  function named(name: string, file: string, path: ConfigPath): ResolvedLaunch {
+    const cached = namedLaunches.get(name);
+    if (cached) return cached;
+    const definition = definitions.get(name);
+    if (!definition || visiting.has(name)) {
+      const key = path.map((part, i) => typeof part === "number" ? `[${part}]` : (i ? "." : "") + part).join("");
+      const reason = definition
+        ? `circular launch reference: ${[...visiting, name].join(" -> ")}`
+        : `unknown launch "${name}"`;
+      throw new Error(`Invalid config (${file}) ${key}: ${reason}`);
+    }
+    visiting.add(name);
+    const launch = {
+      ...expand(definition.entry, definition.file, ["launches", name]),
+      name, matchedBy: "launches." + name, sourceFile: definition.file,
+    };
+    visiting.delete(name);
+    namedLaunches.set(name, launch);
+    return launch;
+  }
+
+  for (const [name, { file }] of definitions) named(name, file, ["launches", name]);
   const launches = new Map<string, ResolvedLaunch>();
   for (const [matchedBy, { entry, file, path }] of bindings) {
-    if (typeof entry === "string") {
-      const profile = profiles.get(entry);
-      if (!profile) throw new Error(`Invalid config (${file}) ${matchedBy}.launch: unknown profile "${entry}"`);
-      launches.set(matchedBy, {
-        ...normalize(profile.entry, profile.file, ["profiles", entry]),
-        matchedBy, profile: entry, sourceFile: profile.file,
-      });
-    } else {
-      launches.set(matchedBy, { ...normalize(entry, file, path), matchedBy, sourceFile: file });
-    }
+    const launch = expand(entry, file, path);
+    launches.set(matchedBy, { ...launch, matchedBy, sourceFile: launch.sourceFile ?? file });
   }
-  return launches;
+  return { launches, namedLaunches };
 }
 
 export function resolveLaunch(config: LoadedConfig, {
@@ -78,10 +103,10 @@ export function resolveLaunch(config: LoadedConfig, {
   if (fallbackIndex !== null) {
     const next = base?.fallback[fallbackIndex];
     if (!base || !next) throw new Error(`Fallback index ${fallbackIndex} out of range for ${base?.matchedBy ?? "defaults"} (available: ${base?.fallback.length ?? 0}).`);
-    base = { ...next, sourceFile: base.sourceFile, matchedBy: `${base.matchedBy}.fallback[${fallbackIndex}]` };
+    base = { ...next, sourceFile: next.sourceFile ?? base.sourceFile, matchedBy: `${base.matchedBy}.fallback[${fallbackIndex}]` };
   }
   if (overrides.cli && overrides.cli !== base?.cli) {
-    base = { ...normalize({ cli: overrides.cli }, config.file, []), matchedBy: "explicit", sourceFile: null };
+    base = { ...normalize({ cli: overrides.cli }, config.file, [], []), matchedBy: "explicit", sourceFile: null };
   }
   if (!base) throw new Error(`No launch found for "${botRef ?? "defaults"}" in ${config.file}. Set defaults.launch or a specific launch.`);
   return {

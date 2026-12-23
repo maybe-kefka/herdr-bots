@@ -99,7 +99,7 @@ The assignee verifies the files, compares the reply address to `labels.owner` in
 
 The direct owner checks outputs and exit codes against the requested version. Send corrections to the original assignee under the same scope. The leader handles internal reviews, retries and [partial deliveries](choosing-a-team.md#recover-a-partial-handoff). After acceptance, clean up owned targets and watchers with `hc kill` and `hc rm`.
 
-**File handoff.** If a direct assignee cannot reply, add `--watch "$SCRATCH/result.md" --watch "$SCRATCH/blocked.md"` to preview and launch. Choose new paths with existing parents. Relative paths start in the invoking directory. Publish a complete file by atomic rename. The first nonempty file wakes the parent. A blocked, failed or exited target after submission also ends the file watcher. Check the file contents and terminal before accepting.
+**File handoff.** If a direct assignee cannot reply, add `--watch "$SCRATCH/result.md" --watch "$SCRATCH/blocked.md"` to preview and launch. Choose new paths with existing parents. Relative paths start in the invoking directory. Publish a complete file by atomic rename. The first nonempty file wakes the parent. If the host runs out of directory watches during registration, the watcher checks the requested paths every 250 ms. A blocked, failed or exited target after submission also ends the file watcher. Check the file contents and terminal before accepting.
 
 ## Context and permissions
 

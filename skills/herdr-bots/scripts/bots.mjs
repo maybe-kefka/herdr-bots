@@ -5757,7 +5757,7 @@ function normalizeProvider(provider) {
   const value = provider?.trim();
   return !value || value === "default" || value === "\u9ED8\u8BA4" ? null : value;
 }
-function normalize(entry, file, path2) {
+function normalize(entry, file, path2, fallback) {
   const envKeys = Object.keys(entry.env ?? {});
   const command = entry.command && expandTilde(entry.command);
   return {
@@ -5765,7 +5765,7 @@ function normalize(entry, file, path2) {
     provider: normalizeProvider(entry.provider),
     model: entry.model?.trim() || null,
     thinking: entry.thinking?.trim() || null,
-    fallback: (entry.fallback ?? []).map((item, index) => normalize(item, file, [...path2, "fallback", index])),
+    fallback,
     ...command && { command: !isAbsolute2(command) && /[/\\]/.test(command) ? resolve2(dirname2(file), command) : command },
     ...entry.args?.length && { args: entry.args },
     // 启动计划可序列化。环境值只在实际启动目标进程时读取。
@@ -5784,33 +5784,51 @@ function configuredCommands(config) {
 }
 function collectLaunches(layers) {
   const bindings = /* @__PURE__ */ new Map();
-  const profiles = /* @__PURE__ */ new Map();
-  for (const { file, defaults, bots, roles, profiles: definitions } of layers) {
+  const definitions = /* @__PURE__ */ new Map();
+  for (const { file, defaults, bots, roles, launches: launches2 } of layers) {
     let bind2 = function(path2, entry) {
       if (entry) bindings.set(path2.join("."), { entry, file, path: [...path2, "launch"] });
     };
     var bind = bind2;
-    for (const [name, entry] of Object.entries(definitions ?? {})) profiles.set(name, { entry, file });
+    for (const [name, entry] of Object.entries(launches2 ?? {})) definitions.set(name, { entry, file });
     bind2(["defaults"], defaults?.launch);
     for (const [ref, bot] of Object.entries(bots ?? {})) bind2(["bots", ref], bot.launch);
     for (const [id, role] of Object.entries(roles ?? {})) bind2(["roles", id], role.launch);
   }
+  const namedLaunches = /* @__PURE__ */ new Map();
+  const visiting = /* @__PURE__ */ new Set();
+  function expand(entry, file, path2) {
+    if (typeof entry === "string") return named(entry, file, path2);
+    const fallback = (entry.fallback ?? []).map((item, index) => expand(item, file, [...path2, "fallback", index]));
+    return normalize(entry, file, path2, fallback);
+  }
+  function named(name, file, path2) {
+    const cached = namedLaunches.get(name);
+    if (cached) return cached;
+    const definition = definitions.get(name);
+    if (!definition || visiting.has(name)) {
+      const key = path2.map((part, i) => typeof part === "number" ? `[${part}]` : (i ? "." : "") + part).join("");
+      const reason = definition ? `circular launch reference: ${[...visiting, name].join(" -> ")}` : `unknown launch "${name}"`;
+      throw new Error(`Invalid config (${file}) ${key}: ${reason}`);
+    }
+    visiting.add(name);
+    const launch = {
+      ...expand(definition.entry, definition.file, ["launches", name]),
+      name,
+      matchedBy: "launches." + name,
+      sourceFile: definition.file
+    };
+    visiting.delete(name);
+    namedLaunches.set(name, launch);
+    return launch;
+  }
+  for (const [name, { file }] of definitions) named(name, file, ["launches", name]);
   const launches = /* @__PURE__ */ new Map();
   for (const [matchedBy, { entry, file, path: path2 }] of bindings) {
-    if (typeof entry === "string") {
-      const profile = profiles.get(entry);
-      if (!profile) throw new Error(`Invalid config (${file}) ${matchedBy}.launch: unknown profile "${entry}"`);
-      launches.set(matchedBy, {
-        ...normalize(profile.entry, profile.file, ["profiles", entry]),
-        matchedBy,
-        profile: entry,
-        sourceFile: profile.file
-      });
-    } else {
-      launches.set(matchedBy, { ...normalize(entry, file, path2), matchedBy, sourceFile: file });
-    }
+    const launch = expand(entry, file, path2);
+    launches.set(matchedBy, { ...launch, matchedBy, sourceFile: launch.sourceFile ?? file });
   }
-  return launches;
+  return { launches, namedLaunches };
 }
 function resolveLaunch(config, {
   role,
@@ -5823,10 +5841,10 @@ function resolveLaunch(config, {
   if (fallbackIndex !== null) {
     const next = base?.fallback[fallbackIndex];
     if (!base || !next) throw new Error(`Fallback index ${fallbackIndex} out of range for ${base?.matchedBy ?? "defaults"} (available: ${base?.fallback.length ?? 0}).`);
-    base = { ...next, sourceFile: base.sourceFile, matchedBy: `${base.matchedBy}.fallback[${fallbackIndex}]` };
+    base = { ...next, sourceFile: next.sourceFile ?? base.sourceFile, matchedBy: `${base.matchedBy}.fallback[${fallbackIndex}]` };
   }
   if (overrides.cli && overrides.cli !== base?.cli) {
-    base = { ...normalize({ cli: overrides.cli }, config.file, []), matchedBy: "explicit", sourceFile: null };
+    base = { ...normalize({ cli: overrides.cli }, config.file, [], []), matchedBy: "explicit", sourceFile: null };
   }
   if (!base) throw new Error(`No launch found for "${botRef ?? "defaults"}" in ${config.file}. Set defaults.launch or a specific launch.`);
   return {
@@ -6044,7 +6062,7 @@ function writeRepoDoc({
 // src/core/local-config.ts
 var scopes = ["cwd", "bot", "repo"];
 var skillName = /^[^\s./\\:*?"<>|\x00-\x1f][^/\\:*?"<>|\x00-\x1f]*$/u;
-var profileName = /^[a-z0-9][a-z0-9_-]*$/;
+var launchName = /^[a-z0-9][a-z0-9_-]*$/;
 var roleId = /^[a-z0-9][a-z0-9_-]*\/[a-z0-9][a-z0-9_-]*$/;
 function checkEnv(value, label) {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error(`${label}: expected an environment object`);
@@ -6145,6 +6163,11 @@ function parseConfig(file, content) {
     }
     return raw;
   }
+  function launchRef(value, key) {
+    if (typeof value !== "string") return launch(value, key);
+    if (!launchName.test(value)) invalid(key, "expected a launch name");
+    return value;
+  }
   function launch(value, key) {
     const entry = object(value, key);
     if (typeof entry.cli !== "string" || !entry.cli.trim()) invalid(key, 'missing "cli"');
@@ -6152,7 +6175,7 @@ function parseConfig(file, content) {
       const at = `${key}.${name}`;
       if (name === "fallback") {
         if (!Array.isArray(field)) invalid(at, "expected an array");
-        field.forEach((item, i) => launch(item, `${at}[${i}]`));
+        field.forEach((item, i) => launchRef(item, `${at}[${i}]`));
       } else if (name === "env") {
         checkEnv(field, `Invalid config (${file}) ${at}`);
       } else if (name === "args") {
@@ -6176,16 +6199,11 @@ function parseConfig(file, content) {
   function override(raw, key) {
     const { launch: binding, ...rest } = raw;
     const result = settings(rest, key + ".");
-    if (typeof binding === "string") {
-      if (!profileName.test(binding)) invalid(key + ".launch", "expected a profile name");
-      result.launch = binding;
-    } else if (binding !== void 0) {
-      result.launch = launch(binding, key + ".launch");
-    }
+    if (binding !== void 0) result.launch = launchRef(binding, key + ".launch");
     return result;
   }
   const input = content === void 0 ? readJsoncFile(file) : parseJsonc(content, file);
-  const { $schema, extends: parents, profiles, bots, roles, defaults, trustedRoots: trustedRoots2, ...unknown } = object(input, "root");
+  const { $schema, extends: parents, launches, bots, roles, defaults, trustedRoots: trustedRoots2, ...unknown } = object(input, "root");
   if ($schema !== void 0 && typeof $schema !== "string") invalid("$schema", "expected a string");
   const doc = {};
   if (trustedRoots2 !== void 0) {
@@ -6201,10 +6219,10 @@ function parseConfig(file, content) {
     }
     doc.extends = parents;
   }
-  if (profiles !== void 0) {
-    doc.profiles = Object.fromEntries(Object.entries(object(profiles, "profiles")).map(([key, value]) => {
-      if (!profileName.test(key)) invalid("profiles." + key, "invalid profile name");
-      return [key, launch(value, "profiles." + key)];
+  if (launches !== void 0) {
+    doc.launches = Object.fromEntries(Object.entries(object(launches, "launches")).map(([key, value]) => {
+      if (!launchName.test(key)) invalid("launches." + key, "invalid launch name");
+      return [key, launch(value, "launches." + key)];
     }));
   }
   if (defaults !== void 0) doc.defaults = override(object(defaults, "defaults"), "defaults");
@@ -6246,7 +6264,7 @@ function loadConfig(homeOpts, candidate) {
   const { localConfigFile: file } = resolveBotsPaths(homeOpts);
   const layers = [];
   if (candidate !== void 0 || existsSync4(file)) collect(file, layers, /* @__PURE__ */ new Set(), candidate);
-  return { file, layers, launches: collectLaunches(layers) };
+  return { file, layers, ...collectLaunches(layers) };
 }
 function roleOverrides(config, { team, role }) {
   return config.layers.flatMap((layer) => {
@@ -6797,9 +6815,10 @@ function describe(paths, config, bot, id) {
   return { file: config.file, chain: config.layers.map((l2) => l2.file), target: selected.path.join("."), launch };
 }
 function printSummary({ target: target2, launch }) {
-  const { matchedBy, sourceFile, profile, ...settings } = launch;
-  const via = target2 === matchedBy + ".launch" ? "" : " via " + matchedBy + ".launch";
-  console.log(`${target2}${via}${profile ? " \u2192 profiles." + profile : ""}`);
+  const { matchedBy, sourceFile, name, ...settings } = launch;
+  const via = target2 === matchedBy || target2 === matchedBy + ".launch" ? "" : " via " + matchedBy + ".launch";
+  const reference = name && target2 !== "launches." + name ? " \u2192 launches." + name : "";
+  console.log(target2 + via + reference);
   if (sourceFile) console.log(`Source: ${sourceFile}`);
   console.log(JSON.stringify(settings, (key, v2) => {
     if (key === "envSource" || v2 === null || Array.isArray(v2) && !v2.length) return void 0;
@@ -6832,38 +6851,55 @@ async function ask(answer) {
   if (pD(value)) throw aborted;
   return value;
 }
+function validateNewLaunch(config, name) {
+  if (!launchName.test(name)) return "Use lowercase letters, digits, _ or - and start with a letter or digit.";
+  if (config.namedLaunches.has(name)) return `launches.${name} already exists.`;
+}
+function launchOptions(config, editDefinitions = false) {
+  return [...config.namedLaunches.keys()].sort().map((name) => ({
+    label: "launches." + name,
+    value: "launch:" + name,
+    ...editDefinitions && { hint: config.namedLaunches.get(name).sourceFile === config.file ? "edit" : "override locally" }
+  }));
+}
 async function edit(paths, bot, id) {
   if (!process.stdin.isTTY || !process.stdout.isTTY) throw new Error("config --edit requires an interactive terminal.");
   const file = paths.localConfigFile;
   const before = readFileSync5(file, "utf8");
   const config = loadConfig(paths.home, before);
+  const local = config.layers.at(-1);
+  let definition;
   Ie(`Edit launch in ${file}`);
   if (!bot && !id) {
     const selection = await ask(ve({
       message: "Choose a launch to configure",
       options: [
         { label: "Workspace default", value: "default" },
+        { label: "Create named launch", value: "new" },
+        ...launchOptions(config, true),
         ...listBots(paths.home).map((b3) => ({ label: "Bot \xB7 " + b3.name, value: "bot:" + b3.name })),
         ...teamNames(paths).flatMap((name) => Object.keys(loadTeam(paths, name, config).roles).map((role) => ({ label: "Role \xB7 " + name + "/" + role, value: "role:" + name + "/" + role })))
       ]
     }));
+    if (selection === "new") {
+      definition = await ask(he({ message: "Launch name", validate: (name) => validateNewLaunch(config, name) }));
+    }
+    if (selection.startsWith("launch:")) definition = selection.slice(7);
     if (selection.startsWith("bot:")) bot = selection.slice(4);
     if (selection.startsWith("role:")) id = selection.slice(5);
   }
-  const { path: path2 } = target(paths, config, bot, id);
-  const local = config.layers.at(-1);
-  const old = (id ? local.roles?.[id] : bot ? local.bots?.[bot] : local.defaults)?.launch;
-  const profiles = new Set(config.layers.flatMap((layer) => Object.keys(layer.profiles ?? {})));
+  const path2 = definition ? ["launches", definition] : target(paths, config, bot, id).path;
+  const old = definition ? local.launches?.[definition] : (id ? local.roles?.[id] : bot ? local.bots?.[bot] : local.defaults)?.launch;
   const choice = await ask(ve({
     message: `Set ${path2.join(".")} (replaces the whole launch)`,
-    initialValue: typeof old === "string" ? "profile:" + old : old?.cli,
+    initialValue: typeof old === "string" ? "launch:" + old : old?.cli,
     options: [
       ...new AdapterRegistry(paths.metaDir).names.map((value) => ({ label: value, value })),
-      ...[...profiles].map((name) => ({ label: "Profile \xB7 " + name, value: "profile:" + name }))
+      ...definition ? [] : launchOptions(config)
     ]
   }));
   let binding;
-  if (choice.startsWith("profile:")) binding = choice.slice(8);
+  if (choice.startsWith("launch:")) binding = choice.slice(7);
   else {
     const launch = typeof old === "object" && old.cli === choice ? { ...old } : { cli: choice };
     for (const field of ["model", "provider", "thinking", "command"]) {
@@ -6905,14 +6941,17 @@ async function edit(paths, bot, id) {
     binding = launch;
   }
   const { after, config: candidate } = editLaunch(paths, before, path2, binding);
-  const summary = describe(paths, candidate, bot, id);
-  printSummary(summary);
+  if (definition) {
+    printSummary({ target: path2.join("."), launch: candidate.namedLaunches.get(definition) });
+  } else {
+    printSummary(describe(paths, candidate, bot, id));
+  }
   if (!await ask(ye({ message: "Save this launch?", initialValue: false }))) throw aborted;
   saveConfig(file, before, after);
   Se("Saved. Start a new session to use the change.");
 }
 function registerConfigCommand(program2) {
-  addWorkspaceOption(program2.command("config [bot-ref]").description("Inspect the default, bot or team launch. Use --edit for interactive changes.")).option("--role <team/role>", "Select a team role").option("--edit", "Edit a local launch interactively with confirmation").option("--json", "Show the effective launch and source without environment values").action(async (bot, opts) => {
+  addWorkspaceOption(program2.command("config [bot-ref]").description("Inspect the default, bot or team launch. Use --edit for interactive changes.")).option("--role <team/role>", "Select a team role").option("--edit", "Create, edit or select a launch interactively with confirmation").option("--json", "Show the effective launch and source without environment values").action(async (bot, opts) => {
     if (bot && opts.role) throw new Error("Choose a bot or --role.");
     if (opts.edit && opts.json) throw new Error("Choose --edit or --json.");
     const paths = resolveBotsPaths(workspaceHomeOpts(opts));
@@ -8133,7 +8172,7 @@ function printLaunchPlan(plan, asJson) {
   }
   console.log(`${import_picocolors6.default.dim("bot:")}      ${plan.bot.name} (${plan.bot.source}) -> ${plan.bot.dir}`);
   console.log(
-    `${import_picocolors6.default.dim("launch:")}    ${plan.launch.matchedBy} -> ${plan.launch.cli} / ${plan.launch.provider ?? "default"} / ${plan.launch.model ?? "(default)"} (${plan.launch.thinking ?? "-"})`
+    `${import_picocolors6.default.dim("launch:")}    ${plan.launch.matchedBy}${plan.launch.name ? " -> launches." + plan.launch.name : ""} -> ${plan.launch.cli} / ${plan.launch.provider ?? "default"} / ${plan.launch.model ?? "(default)"} (${plan.launch.thinking ?? "-"})`
   );
   if (plan.launch.envKeys?.length) console.log(`${import_picocolors6.default.dim("env keys:")}  ${plan.launch.envKeys.join(", ")}`);
   if (plan.launch.sourceFile) console.log(`${import_picocolors6.default.dim("source:")}   ${plan.launch.sourceFile}`);
@@ -8373,7 +8412,7 @@ Use Node.js 20+, hc and an authenticated coding CLI. Each template flag works in
 ## Trace a launch
 
 - **Bot source.** Try \`reviewer\`, a peer alias such as \`tools:reviewer\` or a direct path such as \`../tools:reviewer\`. Inspect \`bots peers\` and \`bot.dir\`. Private \`bots.local/\` and \`teams.local/\` override shared definitions. Managed peer sessions stay in the caller's \`runtime/sessions/\`.
-- **Launch.** The caller reads \`.herdr-bots/config.local.jsonc\`. A new workspace sets \`defaults.launch\` to Pi. Use \`bots config [bot-ref] --json\` or \`bots config --role <team/role>\` to inspect the selected launch. Use \`bots config --edit\` in a terminal to change a local launch after confirmation. A role wins over the exact bot reference and then the workspace default. The selected launch can reference a named profile. Its command, env, args and fallbacks stay together. Keep secrets out of settings and arguments. [Configure launches](${setupGuide.href}#4-configure-configlocaljsonc).
+- **Launch.** The caller reads \`.herdr-bots/config.local.jsonc\`. A new workspace sets \`defaults.launch\` to Pi. Use \`bots config [bot-ref] --json\` or \`bots config --role <team/role>\` to inspect the selected launch. Use \`bots config --edit\` in a terminal to create or edit \`launches.<name>\` and select a launch for a target. A role wins over the exact bot reference and then the workspace default. Each launch and its fallback entries can use inline settings or a name from \`launches\`. Command, env and args stay with their defining launch. Keep secrets out of settings and arguments. [Configure launches](${setupGuide.href}#4-configure-configlocaljsonc).
 - **Overrides.** Preview \`--cli\`, \`--provider\`, \`--model\`, \`--thinking\`, \`--fallback [index]\` (first is 0), \`--mode ro\` or \`--ephemeral\` with the intended launch flags. Switching CLI discards the previous launch's options.
 - **Context.** Session rules always load. Inspect \`cliCommand.context.promptFiles\`, \`skillPaths\` and \`missingSkillPaths\`. The target repository supplies project rules. Bot and saved repository instructions follow. A team adds team and role instructions and selected team skills. Use \`--repo <path>\` to select saved memory or \`--no-repo\` to skip it.
 - **Filters.** Check \`config.sources\`. Set \`defaults.context\` and \`defaults.skills\` by scope (\`cwd\`, \`bot\`, \`repo\`). Override by exact bot reference, then team role. Context takes booleans. Skills take booleans or directory names in a list. Empty lists disable the source. [Filter examples](${botGuide.href}#local-context-and-skill-filters).

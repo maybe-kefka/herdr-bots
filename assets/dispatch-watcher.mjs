@@ -10,6 +10,7 @@ const blockedTimeout = files[0]?.startsWith("--blocked-timeout=")
 const watchers = [];
 let events;
 let deadline;
+let filePoll;
 let finished = false;
 let delivery = "failed";
 
@@ -23,6 +24,7 @@ function finish(message, code = 0) {
   if (finished) return;
   finished = true;
   clearTimeout(deadline);
+  clearInterval(filePoll);
   console.log(`${target} delivery=${delivery} ${message}`);
   for (const watcher of watchers) watcher.close();
   events?.kill();
@@ -96,8 +98,15 @@ function sendTask() {
   hc("label", target, "delivery=sent");
   console.log(`Sent [TASK] to ${target}`);
   if (!files.length) return finish("delivery only");
-  for (const dir of new Set(files.map(dirname))) {
-    watchers.push(watch(dir, checkFiles).on("error", fail));
+  try {
+    for (const dir of new Set(files.map(dirname))) {
+      watchers.push(watch(dir, checkFiles).on("error", fail));
+    }
+  } catch (error) {
+    if (error.code !== "ENOSPC") throw error;
+    // 共享主机耗尽目录监听配额时，仅轮询指定的交付路径。
+    for (const watcher of watchers.splice(0)) watcher.close();
+    filePoll = setInterval(checkFiles, 250);
   }
   subscribe();
   checkTarget();

@@ -64,7 +64,7 @@ test("setupHome creates self-contained .herdr-bots/, supports trailing .herdr-bo
     assert.equal(resolveHomeDir({ callerCwd: nestedA }).home, homeA);
     assert.equal(resolveHomeDir({ callerCwd: homeB }).home, homeB);
 
-    const custom = '{ "profiles": { "custom": { "cli": "pi" } } }\n';
+    const custom = '{ "launches": { "custom": { "cli": "pi" } } }\n';
     writeFileSync(resA.localConfigFile, custom);
     const second = setupHome({ homeDir: homeA, ignoreRepos: true });
     assert.equal(readFileSync(resA.localConfigFile, "utf8"), custom);
@@ -98,7 +98,7 @@ test("config.local.jsonc supports extends inheritance, overrides, fallback, and 
             ]
           }
         },
-        "profiles": { "research": { "cli": "agy", "model": "research-model", "thinking": "high" } },
+        "launches": { "research": { "cli": "agy", "model": "research-model", "thinking": "high" } },
         "bots": {
           "scout": { "launch": "research" },
           "reviewer": { "launch": { "cli": "agy", "model": "review-model", "thinking": "high" } }
@@ -111,7 +111,7 @@ test("config.local.jsonc supports extends inheritance, overrides, fallback, and 
       join(childHome, ".herdr-bots", "config.local.jsonc"),
       `{
         "extends": ${JSON.stringify(join(baseHome, ".herdr-bots", "config.local.jsonc"))},
-        "profiles": {
+        "launches": {
           "research": { "cli": "pi", "provider": "provider-c", "model": "child-research", "thinking": "medium" }
         }
       }`

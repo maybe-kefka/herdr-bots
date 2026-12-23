@@ -364,10 +364,11 @@ for (const scenario of ["handoff", "blocked", "early exit", "silent success", "d
     writeFileSync(fixture, `
       const fs = require("node:fs");
       const status = state => process.stdout.write("\\x1b]7501;state=" + state + ":app=fixture\\x07");
-      const watcher = fs.watch(".", check);
+      // 就绪信号只涉及一个文件，使用 stat 轮询以适应共享主机的 inotify 配额。
+      fs.watchFile("ready", { interval: 25 }, check);
       function check() {
         if (!fs.existsSync("ready")) return;
-        watcher.close();
+        fs.unwatchFile("ready", check);
         if (["early exit", "dispatch failure"].includes("${scenario}")) process.exit(1);
         const needsInput = ${JSON.stringify(["resume", "resume direct", "startup timeout", "exit while blocked"].includes(scenario))};
         process.stdin.on("data", data => {
