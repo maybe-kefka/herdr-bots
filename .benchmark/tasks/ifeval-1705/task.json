@@ -1,0 +1,6 @@
+{
+  "title": "邮件末句与附言",
+  "domain": "instruction",
+  "output": "reply.txt",
+  "timeout": 120
+}

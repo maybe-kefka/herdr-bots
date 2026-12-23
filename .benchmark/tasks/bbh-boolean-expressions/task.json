@@ -1,0 +1,6 @@
+{
+  "title": "布尔表达式",
+  "domain": "reasoning",
+  "output": "answer.json",
+  "timeout": 120
+}

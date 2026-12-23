@@ -1,0 +1,6 @@
+{
+  "title": "审查目录信任判断",
+  "domain": "review",
+  "output": "answer.json",
+  "timeout": 120
+}

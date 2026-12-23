@@ -1,0 +1,23 @@
+[
+  ["valid ISBN",["3-598-21508-8"],true],
+  ["invalid ISBN check digit",["3-598-21508-9"],false],
+  ["valid ISBN with a check digit of 10",["3-598-21507-X"],true],
+  ["check digit is a character other than X",["3-598-21507-A"],false],
+  ["invalid check digit in ISBN is not treated as zero",["4-598-21507-B"],false],
+  ["invalid character in ISBN is not treated as zero",["3-598-P1581-X"],false],
+  ["X is only valid as a check digit",["3-598-2X507-9"],false],
+  ["only one check digit is allowed",["3-598-21508-96"],false],
+  ["X is not substituted by the value 10",["3-598-2X507-5"],false],
+  ["valid ISBN without separating dashes",["3598215088"],true],
+  ["ISBN without separating dashes and X as check digit",["359821507X"],true],
+  ["ISBN without check digit and dashes",["359821507"],false],
+  ["too long ISBN and no dashes",["3598215078X"],false],
+  ["too short ISBN",["00"],false],
+  ["ISBN without check digit",["3-598-21507"],false],
+  ["check digit of X should not be used for 0",["3-598-21515-X"],false],
+  ["empty ISBN",[""],false],
+  ["input is 9 characters",["134456729"],false],
+  ["invalid characters are not ignored after checking length",["3132P34035"],false],
+  ["invalid characters are not ignored before checking length",["3598P215088"],false],
+  ["input is too long but contains a valid ISBN",["98245726788"],false]
+]

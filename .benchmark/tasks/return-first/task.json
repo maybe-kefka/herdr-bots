@@ -1,0 +1,6 @@
+{
+  "title": "重放退回与领取顺序",
+  "domain": "collaboration",
+  "output": "answer.json",
+  "timeout": 120
+}

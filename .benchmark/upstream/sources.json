@@ -1,0 +1,93 @@
+{
+  "exercism": {
+    "repo": "exercism/problem-specifications",
+    "revision": "b16732a05e6796c6873c302e6df2a56d5fab140c",
+    "license": "MIT",
+    "selection": [
+      "matching-brackets",
+      "flatten-array",
+      "game-of-life",
+      "word-count",
+      "knapsack",
+      "saddle-points",
+      "sum-of-multiples",
+      "spiral-matrix",
+      "isbn-verifier",
+      "sublist"
+    ],
+    "files": {
+      "LICENSE": "564d81b4e8fa0a816529287256d25d477106e540682003a718140eb7cf913601",
+      "exercises/matching-brackets/canonical-data.json": "02e422009e4ee8fc7622c6d2dfa505fa8760d64230433d761ecb1f32a0dc1a3a",
+      "exercises/flatten-array/canonical-data.json": "0e38f1fc38befce3748ca2e97e1c8f831b587a2ae4812646d7e4e9fc11a2de16",
+      "exercises/game-of-life/canonical-data.json": "eb09d20472b472af797b4c335a90fd9c053fef03957431acf48bb3a7ba1f0efb",
+      "exercises/word-count/canonical-data.json": "896f79beea5c9d327f812ab5196e1d791576185d4eb64ae19c1e2a94b9d7dccb",
+      "exercises/knapsack/canonical-data.json": "e31ce5a2d0d25f533ce61852ad1ca71a7b3987c7a6ceec177ae6671f0fda46d4",
+      "exercises/saddle-points/canonical-data.json": "14e1afb6ddca2a09417ec065e909b4148c535d9937d902a5ff62257de4dc7cac",
+      "exercises/sum-of-multiples/canonical-data.json": "937d208704d20a6caee9c6151ce14d8f7b7e0d10b594f863fcb72adbdbb61347",
+      "exercises/spiral-matrix/canonical-data.json": "8e8ed900c27010863b29837ca48458bac717dd86c100c97cd1e7db50534d4f53",
+      "exercises/isbn-verifier/canonical-data.json": "cd7a1751e66046533efca7eb2678227b8730bd433167b62be0149382b09eb5dc",
+      "exercises/sublist/canonical-data.json": "17ecae26a93dcfb21c0516fd5f9c174111e535dfff5bfb3d2eac6cc615f44e00"
+    }
+  },
+  "bbh": {
+    "repo": "suzgunmirac/BIG-Bench-Hard",
+    "revision": "9ee07bd481feebf959a6b59d61ea57bdcf30964d",
+    "license": "MIT",
+    "selection": [
+      "boolean_expressions",
+      "date_understanding",
+      "logical_deduction_five_objects",
+      "multistep_arithmetic_two",
+      "object_counting",
+      "tracking_shuffled_objects_five_objects"
+    ],
+    "files": {
+      "LICENSE": "4ef2ff4295d26ab6211235039c132697408cec5391d2c091b41e983771978db8",
+      "bbh/boolean_expressions.json": "ea6c754ec005e2d3f2d085d349a740f593b5764f32ea4638ffed4cfc0061b12a",
+      "bbh/date_understanding.json": "0148d4ac5fca05b2f82373e5fef7208e15363b9c6079493034d77b3dab496bf5",
+      "bbh/logical_deduction_five_objects.json": "d2df31394b903b7f0e085d42a69572a092987856eac076799017d70ef266fa8f",
+      "bbh/multistep_arithmetic_two.json": "c9d5a6433c9b78256422a15c78463949c8bec8d85607aa28b52d7234ad4a8595",
+      "bbh/object_counting.json": "8acef14dbbdd40d2326ef7755750b6b5fe919fef06276af1bab3f1c297f022ff",
+      "bbh/tracking_shuffled_objects_five_objects.json": "2063a46a4fb484236ed4310523606543a3e1dd4a4dc34eda65d407910ece25a5"
+    }
+  },
+  "ifeval": {
+    "repo": "google-research/google-research",
+    "revision": "b58316bfe718ba898b4a6f332624186b17140061",
+    "license": "Apache-2.0",
+    "selection": [
+      1107,
+      1305,
+      1609,
+      1619,
+      1705
+    ],
+    "files": {
+      "LICENSE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "instruction_following_eval/data/input_data.jsonl": "67ffeee0fcb87c317c5b08a2de85557b4a7e96ada6178aa645b4954fe4b53d49"
+    }
+  },
+  "terminal-bench": {
+    "repo": "harbor-framework/terminal-bench-1",
+    "revision": "d28711d0da2675d0bb1d56de45ae5df6082438a3",
+    "license": "Apache-2.0",
+    "selection": [
+      "analyze-access-logs",
+      "bank-trans-filter",
+      "organization-json-generator"
+    ],
+    "files": {
+      "LICENSE": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "original-tasks/analyze-access-logs/access_log": "5ea8e59da0c170821199d40f02df47bfd53d6ee04479cafc92a05405620b3679",
+      "original-tasks/analyze-access-logs/task.yaml": "bf6b6c9196482097491fb4736985780cdddc0e075257cc1e5e6d62449c02a8cd",
+      "original-tasks/bank-trans-filter/data/bank_transactions.csv": "bbd95ce563a4f053817a61ca6f2b7f9623bdfa093b9fa39463f947f95efb2f9f",
+      "original-tasks/bank-trans-filter/task.yaml": "c5a29c7a01e891024da3fa7bac6f03678c23a1869ef956bf598875689f3b02ce",
+      "original-tasks/bank-trans-filter/tests/test_outputs.py": "c66afe78c0cae8edc745f18e0f7969b2b09eccc4a342ae3da51426cb6f791a1c",
+      "original-tasks/organization-json-generator/departments.csv": "3510c090be52aca39c07bfe6ad26aabe4bd978a1d3d97c885c7a92b7cd499793",
+      "original-tasks/organization-json-generator/employees.csv": "c7b25ed63b4e8713ed5009f2e8dc53e953e4f99aad895e42b37e476335990d48",
+      "original-tasks/organization-json-generator/projects.csv": "014a754a9c4eccc5ab52973ffcb94483d2a38afea84ec851cfe1893f45689334",
+      "original-tasks/organization-json-generator/schema.json": "7fbdfb390166f75bf96982562443aecb6cce5e176dc881b35911275ec8b5bfc8",
+      "original-tasks/organization-json-generator/task.yaml": "cd91ea479494646b725603019cd1090703ba1f2ac12fed1e5bac8fbb0659f50f"
+    }
+  }
+}

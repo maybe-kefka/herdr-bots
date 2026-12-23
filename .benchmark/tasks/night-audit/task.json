@@ -1,0 +1,6 @@
+{
+  "title": "夜班重叠审核与汇总",
+  "domain": "reasoning",
+  "output": "answer.json",
+  "timeout": 120
+}

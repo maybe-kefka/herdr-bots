@@ -1,0 +1,1 @@
+只读审查 queue.mjs。busy 是正在处理任务的人，returns 与 fresh 都按最早到达排序。忙碌者不能领任务。空闲者必须先领退回给自己的最早一项，否则领最早的新任务。不得改动输入。只报告违反约定的根因，每类一次，按可执行行定位。返回 JSON 数组，每项 {"line":行号,"issue":类别}，从 busy、owner、order、mutation、empty、duplicate 中选择。

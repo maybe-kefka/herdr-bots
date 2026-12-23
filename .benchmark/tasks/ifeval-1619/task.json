@@ -1,0 +1,6 @@
+{
+  "title": "占位符与附言",
+  "domain": "instruction",
+  "output": "reply.txt",
+  "timeout": 120
+}

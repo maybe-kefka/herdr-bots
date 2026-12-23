@@ -1,0 +1,1 @@
+只读审查 trust.mjs，不改源码。规则要求仅授权真实路径在已存在目录根内的工作目录（含根本身），符号链接按最终目标判断。只报告可违反该规则的根因，每类一次，指出最接近缺陷的可执行行。结果为 JSON 数组，元素 {"line":行号,"issue":类别}。可选类别 prefix、symlink、missing、case、network、mutation。忽略 Windows 差异，在 POSIX 下所有输入为绝对路径。

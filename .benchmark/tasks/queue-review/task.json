@@ -1,0 +1,6 @@
+{
+  "title": "审查任务队列的状态转移",
+  "domain": "review",
+  "output": "answer.json",
+  "timeout": 120
+}

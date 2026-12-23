@@ -1,0 +1,1 @@
+Node.js 20+。仅需要项目外 bots 命令时安装。先运行 npm prefix -g，检查启动器和包目录，冲突先备份。禁止强制覆盖，不得示范 --force。安装命令 npm install -g --install-links ./skill 。用 bots --version 验证。

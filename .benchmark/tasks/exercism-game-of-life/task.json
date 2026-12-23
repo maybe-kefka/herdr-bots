@@ -1,0 +1,6 @@
+{
+  "title": "生命游戏单步演化",
+  "domain": "engineering",
+  "output": "solve.mjs",
+  "timeout": 240
+}

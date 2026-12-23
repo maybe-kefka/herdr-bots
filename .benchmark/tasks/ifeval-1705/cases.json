@@ -1,0 +1,14 @@
+[
+  [
+    "detectable_content:postscript",
+    {
+      "postscript_marker": "P.P.S"
+    }
+  ],
+  [
+    "startend:end_checker",
+    {
+      "end_phrase": "Hope you agree with me."
+    }
+  ]
+]

@@ -1,0 +1,1 @@
+根据 handoff.json 判断每个交付能否验收。要求 spec 与 standards 各一个通过回执，独立于作者且两名审查者不同，回执版本均等于 HEAD，工作树干净。每个交付至多一种异常。按输入顺序返回 JSON 数组，每项 {"id":"交付号","status":"accept|stale|same-reviewer|author|dirty|missing|rejected"}。回执按 [轴,审查人,版本,结论] 排列。只分析给定记录，不启动团队。

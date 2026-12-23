@@ -1,0 +1,6 @@
+{
+  "title": "递归扁平化",
+  "domain": "engineering",
+  "output": "solve.mjs",
+  "timeout": 240
+}

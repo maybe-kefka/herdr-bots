@@ -1,0 +1,6 @@
+{
+  "title": "顺时针螺旋",
+  "domain": "engineering",
+  "output": "solve.mjs",
+  "timeout": 240
+}

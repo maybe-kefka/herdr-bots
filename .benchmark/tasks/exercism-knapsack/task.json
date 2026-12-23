@@ -1,0 +1,6 @@
+{
+  "title": "零一背包",
+  "domain": "engineering",
+  "output": "solve.mjs",
+  "timeout": 240
+}

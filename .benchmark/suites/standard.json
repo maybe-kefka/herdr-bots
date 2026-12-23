@@ -1,0 +1,8 @@
+[
+  "launch-choice", "night-overlap",
+  "trust-review", "queue-review",
+  "readme-safety", "agent-handoff",
+  "night-audit", "festival",
+  "diagnose-only", "preserve-draft",
+  "return-first", "review-gate"
+]

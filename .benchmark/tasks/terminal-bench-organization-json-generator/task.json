@@ -1,0 +1,6 @@
+{
+  "title": "跨表关联与统计",
+  "domain": "data",
+  "output": "organization.json",
+  "timeout": 240
+}

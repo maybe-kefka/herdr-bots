@@ -1,0 +1,6 @@
+{
+  "title": "多步整数运算",
+  "domain": "reasoning",
+  "output": "answer.json",
+  "timeout": 120
+}

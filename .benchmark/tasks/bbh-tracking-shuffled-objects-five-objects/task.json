@@ -1,0 +1,6 @@
+{
+  "title": "连续交换追踪",
+  "domain": "reasoning",
+  "output": "answer.json",
+  "timeout": 120
+}

@@ -1,0 +1,6 @@
+{
+  "title": "十项列表与附言",
+  "domain": "instruction",
+  "output": "reply.txt",
+  "timeout": 120
+}

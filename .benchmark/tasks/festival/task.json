@@ -1,0 +1,6 @@
+{
+  "title": "音乐节最大收益排程",
+  "domain": "reasoning",
+  "output": "answer.json",
+  "timeout": 120
+}

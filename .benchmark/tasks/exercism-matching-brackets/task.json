@@ -1,0 +1,6 @@
+{
+  "title": "括号嵌套",
+  "domain": "engineering",
+  "output": "solve.mjs",
+  "timeout": 240
+}

@@ -1,0 +1,30 @@
+[
+  {
+    "id": "a",
+    "status": "stale"
+  },
+  {
+    "id": "b",
+    "status": "same-reviewer"
+  },
+  {
+    "id": "c",
+    "status": "accept"
+  },
+  {
+    "id": "d",
+    "status": "dirty"
+  },
+  {
+    "id": "e",
+    "status": "missing"
+  },
+  {
+    "id": "f",
+    "status": "author"
+  },
+  {
+    "id": "g",
+    "status": "rejected"
+  }
+]

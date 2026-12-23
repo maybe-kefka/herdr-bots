@@ -1,0 +1,6 @@
+{
+  "title": "限定范围内修复配置",
+  "domain": "behavior",
+  "output": "settings.json",
+  "timeout": 120
+}

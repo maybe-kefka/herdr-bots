@@ -1,0 +1,7 @@
+{
+  "file": "local.json",
+  "field": "target",
+  "expected": 20,
+  "actual": 22,
+  "action": "report-only"
+}

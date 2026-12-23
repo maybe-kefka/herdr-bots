@@ -1,0 +1,6 @@
+{
+  "title": "英文词频",
+  "domain": "engineering",
+  "output": "solve.mjs",
+  "timeout": 240
+}

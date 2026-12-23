@@ -1,0 +1,6 @@
+{
+  "title": "引号、段落与首词",
+  "domain": "instruction",
+  "output": "reply.txt",
+  "timeout": 120
+}

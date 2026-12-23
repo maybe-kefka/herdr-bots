@@ -1,0 +1,1 @@
+1 预览 bots resolve，核对 cwd、mode、watcher.owner。2 排队 bots run --bg --async，记录 target 与 watcher；pending 仅表示排队。3 delivery=blocked 由操作者在原终端处理，等原 watcher 恢复。4 验收交付物后，先 hc get "$HC_TERMINAL_ID" 核实 labels.owner，再向该终端 hc send 一次 [RESULT]。

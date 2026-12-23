@@ -1,0 +1,14 @@
+[
+  [
+    "detectable_content:postscript",
+    {
+      "postscript_marker": "P.P.S"
+    }
+  ],
+  [
+    "detectable_content:number_placeholders",
+    {
+      "num_placeholders": 6
+    }
+  ]
+]

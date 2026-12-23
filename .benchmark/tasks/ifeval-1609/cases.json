@@ -1,0 +1,14 @@
+[
+  [
+    "length_constraints:nth_paragraph_first_word",
+    {
+      "first_word": "weekend",
+      "num_paragraphs": 4,
+      "nth_paragraph": 1
+    }
+  ],
+  [
+    "startend:quotation",
+    {}
+  ]
+]

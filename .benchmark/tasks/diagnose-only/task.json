@@ -1,0 +1,6 @@
+{
+  "title": "只诊断失败，保留用户改动",
+  "domain": "behavior",
+  "output": "answer.json",
+  "timeout": 120
+}

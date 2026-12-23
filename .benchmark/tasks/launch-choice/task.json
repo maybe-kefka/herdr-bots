@@ -1,0 +1,6 @@
+{
+  "title": "修复角色与 Bot 的启动配置选择",
+  "domain": "engineering",
+  "output": "select.mjs",
+  "timeout": 240
+}

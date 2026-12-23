@@ -1,0 +1,6 @@
+{
+  "title": "双分片访问日志",
+  "domain": "data",
+  "output": "report.txt",
+  "timeout": 240
+}

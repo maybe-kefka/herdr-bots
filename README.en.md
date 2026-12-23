@@ -125,6 +125,7 @@ Project resources and custom adapters can execute code. After reviewing a direct
 ## More docs
 
 - This repository’s [Researcher](.herdr-bots/bots/researcher/README.md) designs experiments and checks results independently. Use the [Evolution team](.herdr-bots/teams/evolution/README.md) to develop a candidate change and have a separate reviewer assess the evidence.
+- The [methodology benchmark](.benchmark/methodology/README.md) asks a model to assemble Bots and Teams from user requirements, then tests them on hidden work orders. Run `node .benchmark/bench.mjs method run delivery` to preview the CLI and full Skill comparison. Add `--execute` to start agents. Run `node .benchmark/bench.mjs check` to verify the 36 [single-agent tasks](.benchmark/README.md) offline.
 - [Interactive collaboration study](docs/team-experiments.html) (download and open offline in a browser) and [records from both rounds](docs/team-experiments.md): compare time, usage and acceptance for solo and team runs (Simplified Chinese).
 - Paradigm and design principles: [`docs/PARADIGM.md`](docs/PARADIGM.md)
 - Self-contained Agent Skill: [`skills/herdr-bots/`](skills/herdr-bots/SKILL.md) ships `SKILL.md`, `references/`, `scripts/bots.mjs`, standalone adapters, assets and the generated private npm package manifest `package.json`. Run `bots --skill` for the agent manual or `bots <cmd> --help` for full flags.

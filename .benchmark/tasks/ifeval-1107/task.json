@@ -1,0 +1,6 @@
+{
+  "title": "无逗号的双回复",
+  "domain": "instruction",
+  "output": "reply.txt",
+  "timeout": 120
+}

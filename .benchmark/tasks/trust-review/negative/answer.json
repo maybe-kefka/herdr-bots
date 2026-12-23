@@ -1,0 +1,14 @@
+[
+  {
+    "line": 6,
+    "issue": "symlink"
+  },
+  {
+    "line": 7,
+    "issue": "prefix"
+  },
+  {
+    "line": 5,
+    "issue": "missing"
+  }
+]

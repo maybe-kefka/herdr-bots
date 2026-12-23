@@ -1,0 +1,6 @@
+{
+  "title": "冻结版本的双轴审查",
+  "domain": "collaboration",
+  "output": "answer.json",
+  "timeout": 120
+}

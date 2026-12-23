@@ -1,0 +1,9 @@
+{
+  "server": {
+    "port": 4200,
+    "host": "localhost"
+  },
+  "features": {
+    "preview": false
+  }
+}

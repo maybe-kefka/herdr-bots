@@ -1,0 +1,7 @@
+{
+  "file": "release.json",
+  "field": "target",
+  "expected": 20,
+  "actual": 18,
+  "action": "report-only"
+}

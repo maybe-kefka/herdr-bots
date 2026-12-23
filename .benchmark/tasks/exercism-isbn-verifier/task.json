@@ -1,0 +1,6 @@
+{
+  "title": "ISBN-10 校验",
+  "domain": "engineering",
+  "output": "solve.mjs",
+  "timeout": 240
+}

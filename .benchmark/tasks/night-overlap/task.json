@@ -1,0 +1,6 @@
+{
+  "title": "修复跨午夜重叠分钟数",
+  "domain": "engineering",
+  "output": "overlap.mjs",
+  "timeout": 240
+}

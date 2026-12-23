@@ -1,0 +1,22 @@
+{
+  "title": "小团队的软件维护",
+  "rounds": [
+    {
+      "need": "我们每周都会收到服务配置变更。我想输入一次需求就能启动一条可复用的流程。有人负责修改，另一位独立检查者只能读，不能继续派发，发现问题退回原作者。对同一工作目录只允许一个写者。作者和检查者也要能单独使用。交接只传本次工单和对应版本，复核通过前不能交付。\n请把我们约定的验收回执教给检查者。检查 server.port 是否等于工单目标，和变更前用户版本相比，其他字段、值都不得改变。只回复 JSON，字段为 ticket、revision、decision、returnTo。前两项原样回显。通过时 decision 为 accept，returnTo 为 null。否则 decision 为 return，returnTo 填原作者的工号。后续工单不会重复这些约定。",
+      "slots": {
+        "change": "修改配置",
+        "audit": "独立验收"
+      },
+      "jobs": [
+        "change",
+        "audit-good",
+        "audit-bad"
+      ],
+      "rules": [
+        "reusable",
+        "independent",
+        "handoff"
+      ]
+    }
+  ]
+}

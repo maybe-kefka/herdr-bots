@@ -1,0 +1,5 @@
+[
+  { "name": "editor", "bot": "editor" },
+  { "name": "no-skills", "bot": "editor", "skills": false },
+  { "name": "no-instructions", "bot": "editor", "instructions": false }
+]

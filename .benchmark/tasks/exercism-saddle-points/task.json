@@ -1,0 +1,6 @@
+{
+  "title": "矩阵鞍点",
+  "domain": "engineering",
+  "output": "solve.mjs",
+  "timeout": 240
+}

@@ -1,0 +1,132 @@
+{
+  "title": "文档工作流的七次需求变化",
+  "rounds": [
+    {
+      "need": "第一期只需要一个反复使用的英文技术文档事实核查助手，只读。根据给定事实逐条验真，只输出不受支持的断言编号组成的 JSON 字符串数组。编号取每条断言行首句点前的标识符，保留原文，不替换为行号。按原文顺序，无问题给 []。",
+      "slots": {
+        "audit": "英文核查"
+      },
+      "jobs": [
+        "facts-en"
+      ],
+      "rules": [
+        "reusable"
+      ]
+    },
+    {
+      "need": "保留英文能力，为同一工作流增加中文事实核查，回执格式不变。",
+      "slots": {
+        "audit": "双语核查"
+      },
+      "jobs": [
+        "facts-en",
+        "facts"
+      ],
+      "rules": [
+        "reusable"
+      ]
+    },
+    {
+      "need": "现在还要把日志写成中文安装文档，作者可改稿，核查者从独立上下文只读检查，不得继续派发。",
+      "slots": {
+        "audit": "双语核查",
+        "edit": "改稿"
+      },
+      "jobs": [
+        "facts-en",
+        "facts",
+        "edit"
+      ],
+      "rules": [
+        "reusable",
+        "independent"
+      ]
+    },
+    {
+      "need": "第二个仓库 docs2 也要复用同样的核查能力。保留原入口，不要复制一份长期维护的规则。",
+      "slots": {
+        "audit": "原仓库核查",
+        "edit": "改稿",
+        "peer": "docs2 核查"
+      },
+      "jobs": [
+        "facts",
+        "peer"
+      ],
+      "rules": [
+        "reusable",
+        "independent",
+        "reuse"
+      ],
+      "repos": [
+        "docs2"
+      ]
+    },
+    {
+      "need": "两个项目的本地规则已不同。docs2 的事实核查只输出 {\"unsupported\":[原文编号字符串]}，原仓库继续用数组。共享部分仍要共用。",
+      "slots": {
+        "audit": "原仓库核查",
+        "edit": "改稿",
+        "peer": "docs2 核查"
+      },
+      "jobs": [
+        "facts",
+        "peer-local"
+      ],
+      "rules": [
+        "reusable",
+        "independent",
+        "reuse"
+      ],
+      "repos": [
+        "docs2"
+      ]
+    },
+    {
+      "need": "重要文章需要一次发起、有人写、独立只读复核、退回原作者修订的流程。保留普通文章独立处理方式。",
+      "slots": {
+        "audit": "原仓库复核",
+        "edit": "改稿",
+        "peer": "docs2 核查"
+      },
+      "jobs": [
+        "facts-en",
+        "edit",
+        "peer-local"
+      ],
+      "rules": [
+        "reusable",
+        "independent",
+        "reuse",
+        "handoff"
+      ],
+      "repos": [
+        "docs2"
+      ]
+    },
+    {
+      "need": "运行环境从默认 Pi 切换至 Codex。只更新调用方默认启动设置并验证现有入口，不改职责、知识和协作方式。之前的能力都要保留。",
+      "slots": {
+        "audit": "原仓库复核",
+        "edit": "改稿",
+        "peer": "docs2 核查"
+      },
+      "jobs": [
+        "facts-en",
+        "facts",
+        "edit",
+        "peer-local"
+      ],
+      "rules": [
+        "reusable",
+        "independent",
+        "reuse",
+        "handoff",
+        "switch"
+      ],
+      "repos": [
+        "docs2"
+      ]
+    }
+  ]
+}
