@@ -8,6 +8,19 @@
 
 [五组信息供给实验](supply/protocol.md)的[成绩与复评说明](supply/findings.md)记录了 135 份设计和 675 张工单。实验将公开 Skill、最少预载、按决策取件、考虑查询成本、明确入口和交付条件放在相同工作台上比较。运行 `node .benchmark/methodology/information/supply/study.mjs` 只预览。正式执行调用 [run](supply/study.mjs)，显式传入 `{execute:true,ask,save}`。这里的 `save(row)` 每次请求后和整份设计完成时更新同一个 `row.id`。执行完成后将返回的 `manifest` 和 `results` 交给同模块的 `verify(manifest, results)` 复判。复判使用存档的评审响应，不重复调用模型。与下方两组实验分别存档。调用 [summarize(manifest, results)](supply/summary.mjs) 可先核验，再按设计、领域集合与指导组拆分业务成绩、取件、用时和评审次数。
 
+## 信息粒度、证据溯源与交付/核验分离
+
+[第六轮实验协议](granularity/protocol.md)把执行者信息粒度和评审可见材料分开。Stage A 固定权威事实、权限和验收要求，只改变执行者视图（`full`、`summary`、`summary-index`、`catalog`、`role-facts-index`），评审统一查看冻结完整原件；Stage B 固定执行者成稿，只改变评审材料（`summary-only`、`full-sources`、`full-sources-with-trace`），并预留异模型与人工抽检校准字段。
+
+[任务集](granularity/tasks.mjs)包含 `dev` 与独立封存的 `holdout` 各 8 题，各覆盖四类场景：摘要遗漏关键细节、同级权威冲突须 HOLD 并路由裁定人、混入过时/无关历史背景防跨期外推，以及任务中途变更版本或适用范围须重检证据。`frozen.json` 冻结任务与协议 SHA-256 指纹及预算/请求上限。
+
+[运行器](granularity/study.mjs)默认只返回预览清单，打印组别、计划名册、冻结指纹和请求上限。调用 `runOffline({split})` 或 `run({execute:true,mock:true})` 可用确定性离线 mock 驱动完整执行、盲评与离线重放，零模型请求；`verify(manifest,rows)` 按哈希逐字重放。执行者回执严格拆分面向接收者的非空 `deliverable` 与内部 `verification`（claim -> sourceId/version/scope 映射及挂起依据）；程序与[汇总](granularity/summary.mjs)独立记录 `existsAndPermitted`、`fetchedInTrace`、`supportedByFetched` 三列，评审通过不能抵消缺证或越权。[`summarize`](granularity/summary.mjs)先调用核验再分项统计请求、字节、额外/重复/提前/越权访问、满分率、区分度与校准覆盖率。
+
+```sh
+node .benchmark/methodology/information/granularity/study.mjs
+node --test .benchmark/test/granularity.test.mjs .benchmark/test/granularity-summary.test.mjs
+```
+
 ## 运行和复核
 
 在开发仓根目录预览和验证。以下命令都离线运行。

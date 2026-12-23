@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "version": "granularity-6",
+  "fingerprints": {
+    "protocol": "c39cd41e0adcb5095496a87c450708edc112dde8136d78d8998da7ab6c92ad3b",
+    "tasks": {
+      "dev": "347d8e20a465e72bcb75503227721ae2c33194a03a01bea4b6ac0a011c9f36d8",
+      "holdout": "97342de93d464240a8b87c03878876a8f38b4f21514ef6fb8f2a9c29b93083d3"
+    }
+  },
+  "caps": {
+    "maxTurnsPerPhase": 4,
+    "maxLookupRounds": 3,
+    "maxLookupKeysPerTurn": 8
+  },
+  "budget": {
+    "maxRequests": 528,
+    "maxRequestsStageA": 480,
+    "maxRequestsStageB": 48,
+    "maxTurnsPerPhase": 4,
+    "maxLookupRounds": 3,
+    "maxLookupKeysPerTurn": 8,
+    "maxExecutorRequestsPerJob": {
+      "normal": 4,
+      "change": 8
+    }
+  }
+}
