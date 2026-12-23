@@ -141,7 +141,6 @@ export function resolveBotsPaths(options?: HomeInput): BotsPaths {
     localBotsDir: resolve(metaDir, "bots.local"),
     repoDocsDir: resolve(metaDir, "repos"),
     peersFile: resolve(metaDir, "peers.jsonc"),
-    localPeersFile: resolve(metaDir, "peers.local.jsonc"),
     localConfigFile: resolve(metaDir, "config.local.jsonc"),
     runtimeDir: resolve(metaDir, "runtime"),
     runtimeBinDir: resolve(metaDir, "runtime", "bin"),

@@ -711,14 +711,18 @@ export async function runDoctor(homeOpts?: HomeInput): Promise<DoctorReport> {
     }
   }
 
-  const peers = loadPeers(homeOpts);
-  for (const [alias, target] of Object.entries(peers)) {
-    const hasMeta = existsSync(join(target, ".herdr-bots"));
-    checks.push({
-      name: `peer:${alias}`,
-      ok: hasMeta,
-      detail: hasMeta ? target : `${target} (missing .herdr-bots/)`,
-    });
+  try {
+    const peers = loadPeers(homeOpts);
+    for (const [alias, target] of Object.entries(peers)) {
+      const hasMeta = existsSync(join(target, ".herdr-bots"));
+      checks.push({
+        name: `peer:${alias}`,
+        ok: hasMeta,
+        detail: hasMeta ? target : `${target} (missing .herdr-bots/)`,
+      });
+    }
+  } catch (err) {
+    checks.push({ name: "peers", ok: false, detail: err instanceof Error ? err.message : String(err) });
   }
 
   const repoDocs = listRepoDocs(homeOpts);

@@ -160,7 +160,7 @@ var require_src = __commonJS({
 });
 
 // src/cli.ts
-import { readFileSync as readFileSync8 } from "node:fs";
+import { readFileSync as readFileSync9 } from "node:fs";
 import { join as join9 } from "node:path";
 
 // node_modules/commander/lib/error.js
@@ -3706,7 +3706,6 @@ function resolveBotsPaths(options) {
     localBotsDir: resolve(metaDir, "bots.local"),
     repoDocsDir: resolve(metaDir, "repos"),
     peersFile: resolve(metaDir, "peers.jsonc"),
-    localPeersFile: resolve(metaDir, "peers.local.jsonc"),
     localConfigFile: resolve(metaDir, "config.local.jsonc"),
     runtimeDir: resolve(metaDir, "runtime"),
     runtimeBinDir: resolve(metaDir, "runtime", "bin"),
@@ -3781,7 +3780,7 @@ function registerAdaptersCommand(program2) {
 
 // src/commands/config.ts
 import { randomUUID as randomUUID3 } from "node:crypto";
-import { lstatSync as lstatSync2, readFileSync as readFileSync5, renameSync, rmSync, writeFileSync as writeFileSync4 } from "node:fs";
+import { lstatSync as lstatSync2, readFileSync as readFileSync6, renameSync, rmSync, writeFileSync as writeFileSync4 } from "node:fs";
 
 // node_modules/jsonc-parser/lib/esm/impl/scanner.js
 function createScanner(text, ignoreTrivia = false) {
@@ -5112,6 +5111,7 @@ var SyntaxKind;
   SyntaxKind2[SyntaxKind2["EOF"] = 17] = "EOF";
 })(SyntaxKind || (SyntaxKind = {}));
 var parse2 = parse;
+var parseTree2 = parseTree;
 var ParseErrorCode;
 (function(ParseErrorCode2) {
   ParseErrorCode2[ParseErrorCode2["InvalidSymbol"] = 1] = "InvalidSymbol";
@@ -5748,7 +5748,7 @@ ${import_picocolors2.default.gray(d2)}  ${t}
 var J2 = `${import_picocolors2.default.gray(o)}  `;
 
 // src/core/local-config.ts
-import { existsSync as existsSync4 } from "node:fs";
+import { existsSync as existsSync4, readFileSync as readFileSync4 } from "node:fs";
 import { dirname as dirname4, resolve as resolve4 } from "node:path";
 
 // src/core/launch.ts
@@ -6070,6 +6070,8 @@ function writeRepoDoc({
 // src/core/local-config.ts
 var scopes = ["cwd", "bot", "repo"];
 var skillName = /^[^\s./\\:*?"<>|\x00-\x1f][^/\\:*?"<>|\x00-\x1f]*$/u;
+var peerAlias = /^[^\s:/\\\x00-\x1f\x7f]+$/u;
+var reservedPeerAliases = /* @__PURE__ */ new Set(["__proto__", "prototype", "constructor", ".", ".."]);
 var launchName = /^[a-z0-9][a-z0-9_-]*$/;
 var roleId = /^[a-z0-9][a-z0-9_-]*\/[a-z0-9][a-z0-9_-]*$/;
 function checkEnv(value, label) {
@@ -6130,6 +6132,13 @@ var managedFlags = /* @__PURE__ */ new Set([
   "--no-skills",
   "--skill"
 ]);
+function hasProtoPeersKey(source) {
+  const root2 = parseTree2(source);
+  if (!root2 || root2.type !== "object" || !root2.children) return false;
+  const peersNode = root2.children.find((node) => node.type === "property" && node.children?.[0]?.value === "peers")?.children?.[1];
+  if (!peersNode || peersNode.type !== "object" || !peersNode.children) return false;
+  return peersNode.children.some((node) => node.type === "property" && node.children?.[0]?.value === "__proto__");
+}
 function parseConfig(file, content) {
   function invalid(key, reason) {
     throw new Error(`Invalid config (${file}) ${key}: ${reason}`);
@@ -6199,8 +6208,9 @@ function parseConfig(file, content) {
     if (binding !== void 0) result.launch = launchRef(binding, key + ".launch");
     return result;
   }
-  const input = content === void 0 ? readJsoncFile(file) : parseJsonc(content, file);
-  const { $schema, extends: parents, launches, bots, roles, defaults, trustedRoots: trustedRoots2, ...unknown } = object(input, "root");
+  const source = content === void 0 ? readFileSync4(file, "utf8") : content;
+  const input = parseJsonc(source, file);
+  const { $schema, extends: parents, launches, bots, roles, defaults, trustedRoots: trustedRoots2, peers, ...unknown } = object(input, "root");
   if ($schema !== void 0 && typeof $schema !== "string") invalid("$schema", "expected a string");
   const doc = {};
   if (trustedRoots2 !== void 0) {
@@ -6208,6 +6218,20 @@ function parseConfig(file, content) {
       (root2) => typeof root2 !== "string" || !root2.trim() || root2 !== root2.trim() || root2.includes("\0")
     )) invalid("trustedRoots", "expected a list of non-empty directory paths");
     doc.trustedRoots = trustedRoots2;
+  }
+  if (peers !== void 0) {
+    const entries = object(peers, "peers");
+    const resolved = {};
+    if (hasProtoPeersKey(source)) invalid("peers.__proto__", "invalid peer alias");
+    for (const [alias, target2] of Object.entries(entries)) {
+      const field = "peers." + alias;
+      if (!peerAlias.test(alias) || reservedPeerAliases.has(alias)) invalid(field, "invalid peer alias");
+      if (typeof target2 !== "string" || !target2.trim() || target2.includes("\0")) {
+        invalid(field, "expected a non-empty path string without NUL");
+      }
+      resolved[alias] = target2;
+    }
+    doc.peers = resolved;
   }
   for (const key of Object.keys(unknown)) invalid(key, "unknown setting");
   if (parents !== void 0) {
@@ -6454,7 +6478,7 @@ import { existsSync as existsSync8, mkdirSync as mkdirSync3, readdirSync as read
 import { join as join6 } from "node:path";
 
 // src/core/docs-store.ts
-import { existsSync as existsSync6, mkdirSync as mkdirSync2, readFileSync as readFileSync4, writeFileSync as writeFileSync2 } from "node:fs";
+import { existsSync as existsSync6, mkdirSync as mkdirSync2, readFileSync as readFileSync5, writeFileSync as writeFileSync2 } from "node:fs";
 import { basename as basename3, dirname as dirname5 } from "node:path";
 function assertCanWriteTracked(callerCwd, homeOpts, actionDescription) {
   const paths = resolveBotsPaths(homeOpts);
@@ -6484,7 +6508,7 @@ function readBotMemory(botName, { file, homeOpts } = {}) {
     bot: bot.name,
     home: bot.home,
     file: targetFile,
-    content: readFileSync4(targetFile, "utf8")
+    content: readFileSync5(targetFile, "utf8")
   };
 }
 function writeBotMemory(botName, {
@@ -6500,7 +6524,7 @@ function writeBotMemory(botName, {
   const targetFile = resolveMemoryFile(bot, file);
   mkdirSync2(dirname5(targetFile), { recursive: true });
   if (append && existsSync6(targetFile)) {
-    const existing = readFileSync4(targetFile, "utf8");
+    const existing = readFileSync5(targetFile, "utf8");
     const sep2 = existing.length === 0 || existing.endsWith("\n") ? "" : "\n";
     writeFileSync2(targetFile, `${existing}${sep2}${content}`, "utf8");
   } else {
@@ -6524,7 +6548,7 @@ function readBotDoc(botName, { file = "AGENTS.md", homeOpts } = {}) {
     source: bot.source,
     home: bot.home,
     file: targetFile,
-    content: readFileSync4(targetFile, "utf8")
+    content: readFileSync5(targetFile, "utf8")
   };
 }
 function writeBotDoc(botName, {
@@ -6543,7 +6567,7 @@ function writeBotDoc(botName, {
   }
   const targetFile = safeJoinInside(bot.dir, file);
   const nextContent = append && existsSync6(targetFile) ? (() => {
-    const existing = readFileSync4(targetFile, "utf8");
+    const existing = readFileSync5(targetFile, "utf8");
     const sep2 = existing.length === 0 || existing.endsWith("\n") ? "" : "\n";
     return `${existing}${sep2}${content}`;
   })() : content;
@@ -6566,7 +6590,17 @@ function writeBotDoc(botName, {
 
 // src/core/peers.ts
 import { existsSync as existsSync7 } from "node:fs";
-import { isAbsolute as isAbsolute5, resolve as resolve6 } from "node:path";
+import { basename as basename4, dirname as dirname6, isAbsolute as isAbsolute5, resolve as resolve6 } from "node:path";
+function pathsForRef(homeOpts, callerCwd) {
+  if (typeof homeOpts === "string") return resolveBotsPaths({ homeDir: homeOpts, callerCwd });
+  if (homeOpts && typeof homeOpts === "object") return resolveBotsPaths({ callerCwd, ...homeOpts });
+  return resolveBotsPaths({ callerCwd });
+}
+function resolvePeerTarget(target2, baseDir) {
+  const expanded = expandTilde(target2.trim());
+  const abs = isAbsolute5(expanded) ? expanded : resolve6(baseDir, expanded);
+  return normalizeHomePath(abs);
+}
 function readPeersFile(filePath, baseHome) {
   if (!existsSync7(filePath)) return {};
   const raw = readJsoncFile(filePath);
@@ -6580,18 +6614,31 @@ function readPeersFile(filePath, baseHome) {
     if (typeof target2 !== "string" || !target2.trim()) {
       throw new Error(`Invalid peer target for "${alias}" in ${filePath}: expected non-empty string.`);
     }
-    const expanded = expandTilde(target2.trim());
-    const abs = isAbsolute5(expanded) ? expanded : resolve6(baseHome, expanded);
-    out[alias] = normalizeHomePath(abs);
+    out[alias] = resolvePeerTarget(target2, baseHome);
+  }
+  return out;
+}
+function configPeerBase(file) {
+  const dir = dirname6(file);
+  return basename4(dir) === ".herdr-bots" ? dirname6(dir) : dir;
+}
+function readConfigPeers(peers, file) {
+  if (!peers) return {};
+  const base = configPeerBase(file);
+  const out = {};
+  for (const [alias, target2] of Object.entries(peers)) {
+    out[alias] = resolvePeerTarget(target2, base);
   }
   return out;
 }
 function loadPeers(homeOpts) {
   const paths = resolveBotsPaths(homeOpts);
-  return {
-    ...readPeersFile(paths.peersFile, paths.home),
-    ...readPeersFile(paths.localPeersFile, paths.home)
-  };
+  const config = loadConfig(homeOpts);
+  const out = readPeersFile(paths.peersFile, paths.home);
+  for (const layer of config.layers) {
+    Object.assign(out, readConfigPeers(layer.peers, layer.file));
+  }
+  return out;
 }
 function looksLikePath(spec) {
   return spec.startsWith(".") || spec.startsWith("/") || spec.startsWith("~") || spec.includes("/") || spec.includes("\\");
@@ -6602,7 +6649,7 @@ function parseBotRef(rawRef, { homeOpts, callerCwd = process.cwd() } = {}) {
   }
   const colonIdx = rawRef.lastIndexOf(":");
   if (colonIdx === -1) {
-    const current = resolveBotsPaths(homeOpts);
+    const current = pathsForRef(homeOpts, callerCwd);
     return {
       raw: rawRef,
       botName: rawRef,
@@ -6620,9 +6667,9 @@ function parseBotRef(rawRef, { homeOpts, callerCwd = process.cwd() } = {}) {
   let callerHome = null;
   let peers = {};
   try {
-    const current = resolveBotsPaths(homeOpts);
+    const current = pathsForRef(homeOpts, callerCwd);
     callerHome = current.home;
-    peers = loadPeers(homeOpts);
+    peers = loadPeers(homeOpts ?? { callerCwd });
   } catch (err) {
     if (!looksLikePath(targetSpec)) {
       throw err;
@@ -6654,7 +6701,7 @@ function parseBotRef(rawRef, { homeOpts, callerCwd = process.cwd() } = {}) {
   }
   const availablePeers = Object.keys(peers).join(", ") || "(none)";
   throw new Error(
-    `Unknown peer alias "${targetSpec}" in "${rawRef}". Available peers: ${availablePeers}. Define aliases in .herdr-bots/peers.jsonc (or peers.local.jsonc), or pass a path like "../other-repo:${botName}".`
+    `Unknown peer alias "${targetSpec}" in "${rawRef}". Available peers: ${availablePeers}. Define aliases in .herdr-bots/peers.jsonc or peers in .herdr-bots/config.local.jsonc, or pass a path like "../other-repo:${botName}".`
   );
 }
 
@@ -6834,7 +6881,7 @@ function saveConfig(file, before, after) {
   const temp = file + "." + randomUUID3() + ".tmp";
   try {
     writeFileSync4(temp, after, { mode: 384, flag: "wx" });
-    if (!lstatSync2(file).isFile() || readFileSync5(file, "utf8") !== before) {
+    if (!lstatSync2(file).isFile() || readFileSync6(file, "utf8") !== before) {
       throw new Error("Config changed or is a symlink. Review the file and try again.");
     }
     renameSync(temp, file);
@@ -6862,7 +6909,7 @@ function launchOptions(config, editDefinitions = false) {
 async function edit(paths, bot, id) {
   if (!process.stdin.isTTY || !process.stdout.isTTY) throw new Error("config --edit requires an interactive terminal.");
   const file = paths.localConfigFile;
-  const before = readFileSync5(file, "utf8");
+  const before = readFileSync6(file, "utf8");
   const config = loadConfig(paths.home, before);
   const local = config.layers.at(-1);
   let definition;
@@ -7009,7 +7056,7 @@ import {
   cpSync,
   existsSync as existsSync10,
   mkdirSync as mkdirSync4,
-  readFileSync as readFileSync7,
+  readFileSync as readFileSync8,
   realpathSync as realpathSync4,
   renameSync as renameSync2,
   rmSync as rmSync2,
@@ -7017,12 +7064,12 @@ import {
   writeFileSync as writeFileSync5
 } from "node:fs";
 import { spawnSync as spawnSync3 } from "node:child_process";
-import { basename as basename5, delimiter, dirname as dirname7, join as join8, resolve as resolve8 } from "node:path";
+import { basename as basename6, delimiter, dirname as dirname8, join as join8, resolve as resolve8 } from "node:path";
 
 // src/adapters/index.ts
 import { createHash } from "node:crypto";
-import { existsSync as existsSync9, readFileSync as readFileSync6, readdirSync as readdirSync5, statSync as statSync6 } from "node:fs";
-import { basename as basename4, dirname as dirname6, join as join7, resolve as resolve7 } from "node:path";
+import { existsSync as existsSync9, readFileSync as readFileSync7, readdirSync as readdirSync5, statSync as statSync6 } from "node:fs";
+import { basename as basename5, dirname as dirname7, join as join7, resolve as resolve7 } from "node:path";
 
 // src/core/project-trust.ts
 import { realpathSync as realpathSync3, statSync as statSync5 } from "node:fs";
@@ -7074,7 +7121,7 @@ function resolveProjectTrust(adapter, cwd, requested = "inherit", roots = []) {
 // src/adapters/index.ts
 var SESSION_RULES_PATH = join7(ASSETS_DIR, "session-rules.md");
 function readSessionRules() {
-  const rules = readFileSync6(SESSION_RULES_PATH, "utf8").trim();
+  const rules = readFileSync7(SESSION_RULES_PATH, "utf8").trim();
   if (!rules) throw new Error(`Empty session rules: ${SESSION_RULES_PATH}`);
   return rules;
 }
@@ -7124,10 +7171,10 @@ function discoverSkillIndex(skillPaths) {
     seen.add(location);
     let frontmatter = {};
     try {
-      frontmatter = parseSkillFrontmatter(readFileSync6(location, "utf8"));
+      frontmatter = parseSkillFrontmatter(readFileSync7(location, "utf8"));
     } catch {
     }
-    const fallback = basename4(directory);
+    const fallback = basename5(directory);
     entries.push({
       name: frontmatter.name || fallback,
       description: frontmatter.description || fallback,
@@ -7139,7 +7186,7 @@ function discoverSkillIndex(skillPaths) {
     const info = statSync6(target2, { throwIfNoEntry: false });
     if (!info) continue;
     if (info.isFile()) {
-      if (basename4(target2) === "SKILL.md") addSkill(target2, dirname6(target2));
+      if (basename5(target2) === "SKILL.md") addSkill(target2, dirname7(target2));
       continue;
     }
     if (!info.isDirectory()) continue;
@@ -7177,7 +7224,7 @@ function xmlEscape(value) {
 function renderComposedPrompt(plan) {
   const sections = plan.sources.map((source) => {
     const tag = PROMPT_TAGS[source.layer];
-    const body = readFileSync6(source.path, "utf8").trim();
+    const body = readFileSync7(source.path, "utf8").trim();
     return `<${tag} source="${xmlEscape(source.path)}">
 ${body}
 </${tag}>`;
@@ -7215,9 +7262,9 @@ function addSkills(paths, missing, roots, selection = true) {
   const pending = new Set(selection);
   for (const root2 of roots) {
     if (pending.size === 0) break;
-    const directory = basename4(root2) === "SKILL.md" ? dirname6(root2) : root2;
+    const directory = basename5(root2) === "SKILL.md" ? dirname7(root2) : root2;
     if (hasSkillFile(directory)) {
-      if (pending.delete(basename4(directory))) addUnique(paths, root2);
+      if (pending.delete(basename5(directory))) addUnique(paths, root2);
       continue;
     }
     for (const name of pending) {
@@ -7345,8 +7392,8 @@ async function buildCliCommand(bot, launch, options = {}) {
   checkEnv(env, `Adapter "${launch.cli}" env`);
   const composed = command.composedPrompt;
   const passesFile = (path2) => command.args.some((arg) => arg === path2 || arg.endsWith("=" + path2));
-  const passesComposedDir = composed && basename4(composed.outputPath) === "AGENTS.md" && command.args.some((arg) => {
-    const bundleDir = dirname6(composed.outputPath);
+  const passesComposedDir = composed && basename5(composed.outputPath) === "AGENTS.md" && command.args.some((arg) => {
+    const bundleDir = dirname7(composed.outputPath);
     return arg === bundleDir || arg.endsWith("=" + bundleDir);
   });
   const carriesRules = Boolean(command.rulesDelivered) || passesFile(SESSION_RULES_PATH) || command.args.some((arg) => arg.includes(sessionRules)) || composed?.sources.some((src) => src.path === SESSION_RULES_PATH) && (passesFile(composed.outputPath) || Boolean(passesComposedDir));
@@ -7541,7 +7588,7 @@ function setupHome({
     requiredIgnoreLines.push("repos/");
   }
   let updatedGitignore = false;
-  const existingIgnore = existsSync10(paths.gitignoreFile) ? readFileSync7(paths.gitignoreFile, "utf8") : "";
+  const existingIgnore = existsSync10(paths.gitignoreFile) ? readFileSync8(paths.gitignoreFile, "utf8") : "";
   const existingLines = new Set(existingIgnore.split(/\r?\n/).map((l2) => l2.trim()));
   const toAppend = requiredIgnoreLines.filter((line) => !existingLines.has(line));
   if (toAppend.length > 0) {
@@ -7716,8 +7763,8 @@ async function buildLaunchPlan(rawBotRef, options = {}) {
       const files = [...new Set((options.watch ?? []).map((file) => resolve8(callerCwd, file)))];
       for (const file of files) {
         if (existsSync10(file)) throw new Error(`Watch file already exists: ${file}. Use a fresh handoff path.`);
-        if (!statSync7(dirname7(file), { throwIfNoEntry: false })?.isDirectory()) {
-          throw new Error(`Missing watch directory: ${dirname7(file)}`);
+        if (!statSync7(dirname8(file), { throwIfNoEntry: false })?.isDirectory()) {
+          throw new Error(`Missing watch directory: ${dirname8(file)}`);
         }
       }
       const labels = ["kind=watcher"];
@@ -7787,14 +7834,14 @@ async function buildLaunchPlan(rawBotRef, options = {}) {
   };
 }
 function materializeComposedPrompt(composed) {
-  const bundleDir = dirname7(composed.outputPath);
+  const bundleDir = dirname8(composed.outputPath);
   mkdirSync4(bundleDir, { recursive: true });
   writeFileSync5(composed.outputPath, renderComposedPrompt(composed), "utf8");
-  if (basename5(composed.outputPath) === "AGENTS.md") {
+  if (basename6(composed.outputPath) === "AGENTS.md") {
     rmSync2(join8(bundleDir, "resources"), { recursive: true, force: true });
   }
   for (const copy of composed.resourceCopies ?? []) {
-    mkdirSync4(dirname7(copy.destination), { recursive: true });
+    mkdirSync4(dirname8(copy.destination), { recursive: true });
     const temp = `${copy.destination}.${randomUUID4()}.tmp`;
     try {
       copyFileSync2(copy.source, temp);
@@ -8085,14 +8132,18 @@ async function runDoctor(homeOpts) {
       checks.push({ name: `team:${name}`, ok: false, detail: err instanceof Error ? err.message : String(err) });
     }
   }
-  const peers = loadPeers(homeOpts);
-  for (const [alias, target2] of Object.entries(peers)) {
-    const hasMeta = existsSync10(join8(target2, ".herdr-bots"));
-    checks.push({
-      name: `peer:${alias}`,
-      ok: hasMeta,
-      detail: hasMeta ? target2 : `${target2} (missing .herdr-bots/)`
-    });
+  try {
+    const peers = loadPeers(homeOpts);
+    for (const [alias, target2] of Object.entries(peers)) {
+      const hasMeta = existsSync10(join8(target2, ".herdr-bots"));
+      checks.push({
+        name: `peer:${alias}`,
+        ok: hasMeta,
+        detail: hasMeta ? target2 : `${target2} (missing .herdr-bots/)`
+      });
+    }
+  } catch (err) {
+    checks.push({ name: "peers", ok: false, detail: err instanceof Error ? err.message : String(err) });
   }
   const repoDocs = listRepoDocs(homeOpts);
   checks.push({
@@ -8194,7 +8245,7 @@ function registerListCommands(program2) {
       console.log(idx === 0 ? import_picocolors5.default.bold(line) : line);
     });
   });
-  addWorkspaceOption(program2.command("peers").description("List peer workspace aliases from peers.jsonc / peers.local.jsonc")).option("--json", "Output JSON", false).action((opts) => {
+  addWorkspaceOption(program2.command("peers").description("List peer workspace aliases from peers.jsonc and config.local.jsonc peers")).option("--json", "Output JSON", false).action((opts) => {
     const peers = loadPeers(workspaceHomeOpts(opts));
     if (opts.json) {
       console.log(JSON.stringify(peers, null, 2));
@@ -8202,7 +8253,7 @@ function registerListCommands(program2) {
     }
     const entries = Object.entries(peers);
     if (entries.length === 0) {
-      console.log("No peer aliases configured in .herdr-bots/peers.jsonc or peers.local.jsonc.");
+      console.log("No peer aliases configured in .herdr-bots/peers.jsonc or config.local.jsonc peers.");
       return;
     }
     for (const [alias, target2] of entries) {
@@ -8574,7 +8625,7 @@ Use Node.js 20+, hc and an authenticated coding CLI. Each template flag works in
 
 ## Trace a launch
 
-- **Bot source.** Try \`reviewer\`, a peer alias such as \`tools:reviewer\` or a direct path such as \`../tools:reviewer\`. Inspect \`bots peers\` and \`bot.dir\`. Private \`bots.local/\` and \`teams.local/\` override shared definitions. Managed peer sessions stay in the caller's \`runtime/sessions/\`.
+- **Bot source.** Try \`reviewer\`, a peer alias such as \`tools:reviewer\` or a direct path such as \`../tools:reviewer\`. Inspect \`bots peers\` and \`bot.dir\`. Shared aliases live in \`.herdr-bots/peers.jsonc\`; local top-level \`peers\` in \`.herdr-bots/config.local.jsonc\` override individual aliases. Private \`bots.local/\` and \`teams.local/\` override shared definitions. Managed peer sessions stay in the caller's \`runtime/sessions/\`.
 - **Launch.** The caller reads \`.herdr-bots/config.local.jsonc\`. A new workspace sets \`defaults.launch\` to Pi. Use \`bots config [bot-ref] --json\` or \`bots config --role <team/role>\` to inspect the selected launch. Use \`bots config --edit\` in a terminal to create or edit \`launches.<name>\` and select a launch for a target. Explicit \`--launch <name>\` wins over a role, the exact bot reference and the workspace default. Each launch and its fallback entries can use inline settings or a name from \`launches\`. Command, env and args stay with their defining launch. Keep secrets out of settings and arguments. [Configure launches](${setupGuide.href}#4-configure-configlocaljsonc).
 - **Overrides.** Preview \`--launch <name>\` (exclusive with \`--cli\`), \`--cli\`, \`--provider\`, \`--model\`, \`--thinking\`, \`--fallback [index]\` (first is 0), \`--mode ro\` or \`--ephemeral\` with the intended launch flags. An unknown launch name fails. Switching CLI discards the previous launch's options.
 - **Context.** Session rules always load. Inspect \`cliCommand.context.promptFiles\`, \`skillPaths\` and \`missingSkillPaths\`. The target repository supplies project rules. Bot and saved repository instructions follow. A team adds team and role instructions and selected team skills. Use \`--repo <path>\` to select saved memory or \`--no-repo\` to skip it.
@@ -8621,7 +8672,7 @@ function readPackageVersion() {
     return "0.1.0";
   }
   try {
-    const pkg = JSON.parse(readFileSync8(join9(PACKAGE_ROOT, "package.json"), "utf8"));
+    const pkg = JSON.parse(readFileSync9(join9(PACKAGE_ROOT, "package.json"), "utf8"));
     return pkg.version ?? "0.0.0";
   } catch {
     return "0.0.0";

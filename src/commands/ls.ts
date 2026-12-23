@@ -60,7 +60,7 @@ export function registerListCommands(program: Command): void {
 
   addWorkspaceOption(program
     .command("peers")
-    .description("List peer workspace aliases from peers.jsonc / peers.local.jsonc"))
+    .description("List peer workspace aliases from peers.jsonc and config.local.jsonc peers"))
     .option("--json", "Output JSON", false)
     .action((opts) => {
       const peers = loadPeers(workspaceHomeOpts(opts));
@@ -70,7 +70,7 @@ export function registerListCommands(program: Command): void {
       }
       const entries = Object.entries(peers);
       if (entries.length === 0) {
-        console.log("No peer aliases configured in .herdr-bots/peers.jsonc or peers.local.jsonc.");
+        console.log("No peer aliases configured in .herdr-bots/peers.jsonc or config.local.jsonc peers.");
         return;
       }
       for (const [alias, target] of entries) {

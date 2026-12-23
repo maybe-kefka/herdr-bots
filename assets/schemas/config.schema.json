@@ -108,6 +108,27 @@
         "pattern": "^\\S(?:.*\\S)?$",
         "description": "可信目录路径。支持绝对路径、~/ 和相对当前配置文件所在目录的路径。"
       }
+    },
+    "peers": {
+      "type": "object",
+      "description": "本机 peer 工作区别名表。按别名逐项覆盖 .herdr-bots/peers.jsonc 与 extends 父层，后声明的配置优先；相对路径在 .herdr-bots/ 下的配置文件中从工作区根目录解析，外部父文件从其所在目录解析。",
+      "propertyNames": {
+        "pattern": "^[^\\s:/\\\\\\x00-\\x1f\\x7f]+$",
+        "not": {
+          "enum": [
+            "__proto__",
+            "prototype",
+            "constructor",
+            ".",
+            ".."
+          ]
+        }
+      },
+      "additionalProperties": {
+        "type": "string",
+        "pattern": "^(?=[^\\u0000]*\\S)[^\\u0000]+$",
+        "description": "目标工作区路径。支持绝对路径、~/ 与相对路径，不能包含 NUL。"
+      }
     }
   },
   "definitions": {

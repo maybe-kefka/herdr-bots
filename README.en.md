@@ -102,7 +102,7 @@ The reviewer follows the target project’s `AGENTS.md` alongside its own review
 
 The CLI resolves the workspace in order: explicit `--home` or `-g/--global`, then `HERDR_BOTS_HOME`, then the nearest `.herdr-bots/` walking up from the current directory (skipping the personal workspace at `~/.herdr-bots/` for ordinary projects). Running the bundled Skill directly keeps workspace files inside `.herdr-bots/` and leaves the repository’s root `.gitignore` alone.
 
-For bots in another repository, define peer aliases in the caller's `peers(.local).jsonc` or use `<path>:<bot>`. Sessions stay isolated in the caller's `runtime/sessions/`.
+For bots in another repository, define shared peer aliases in `.herdr-bots/peers.jsonc`, override individual aliases under top-level `peers` in the caller's `.herdr-bots/config.local.jsonc`, or use `<path>:<bot>`. Sessions stay isolated in the caller's `runtime/sessions/`.
 
 Each launch also injects bundled session rules telling the bot to run slow commands in the background, resume on notifications and stay available for messages. These rules are prompt instructions and remain active even when context or skill filters are disabled.
 

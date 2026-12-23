@@ -89,6 +89,8 @@ bots config --edit
 
 The first three commands are read-only. Substitute your own bot and team names. Run `bots config --edit` in a terminal and choose **Create named launch** or an existing `launches.<name>`. Selecting an inherited definition creates a local replacement when you save. For a workspace default, bot or role, choose an adapter for inline settings or select an existing named launch. To go straight to a bot, use `bots config reviewer --edit`. Use `bots config --role delivery/auditor --edit` for one role.
 
+- **Local peer aliases.** Set top-level `peers` in `.herdr-bots/config.local.jsonc` to map aliases to neighboring workspaces. Entries merge by alias over `.herdr-bots/peers.jsonc` and each `extends` layer from parent to child. Relative paths in files under `.herdr-bots/` resolve from that workspace root; relative paths in external `extends` files resolve from the declaring file's directory. `~/` and absolute paths are also supported. Inspect the merged table with `bots peers`.
+
 Review the summary and confirm to save the selected entry. Editing a named launch affects every reference to it on the next launch. If the file changes during editing, reopen it and review those changes. Use a text editor for fallback lists, trust and context filters.
 
 ### Give a bot its own environment

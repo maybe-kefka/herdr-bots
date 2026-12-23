@@ -256,9 +256,11 @@ test("bundled skill scripts/bots.mjs runs completely standalone when copied outs
       assert.deepEqual(p.launch.fallback, []);
       assert.equal(p.launch.sourceFile, join(meta, "config.local.jsonc"));
     }
-    const peers = { "$schema": "./runtime/schemas/peers.schema.json", team: "../workspace" };
-    writeFileSync(join(meta, "peers.local.jsonc"), JSON.stringify(peers));
+    const peers = { "$schema": "./runtime/schemas/peers.schema.json", peers: { team: "." } };
+    const initialConfig = readJsoncFile(join(meta, "config.local.jsonc"));
+    writeFileSync(join(meta, "config.local.jsonc"), JSON.stringify({ ...initialConfig, ...peers }));
     assert.ok(existsSync(join(meta, peers.$schema)));
+    assert.ok(query("peers").team);
     assert.doesNotMatch(JSON.stringify(query("peers")), /\$schema/);
 
     const filters = JSON.stringify({

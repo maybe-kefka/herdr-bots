@@ -30,7 +30,6 @@ export interface BotsPaths {
   localBotsDir: string;
   repoDocsDir: string;
   peersFile: string;
-  localPeersFile: string;
   localConfigFile: string;
   runtimeDir: string;
   runtimeBinDir: string;
