@@ -102,7 +102,7 @@ node .agents/skills/herdr-bots/scripts/bots.mjs run reviewer --cwd .
 
 工作区按显式 `--home` 或 `-g/--global`、环境变量 `HERDR_BOTS_HOME`、从当前目录向上找到的第一个 `.herdr-bots/` 的顺序解析；向上查找会跳过 `~/.herdr-bots/` 个人工作区。直接运行打包 Skill 只维护 `.herdr-bots/` 下的文件，不修改仓库根目录的 `.gitignore`。
 
-跨仓调用可在调用方的 `peers(.local).jsonc` 配置别名，或直接使用 `<路径>:<bot>`；会话隔离在调用方的 `runtime/sessions/`。
+跨仓调用可在 `.herdr-bots/peers.jsonc` 定义共享别名，并在本机 `.herdr-bots/config.local.jsonc` 顶层 `peers` 中按别名覆盖，或直接使用 `<路径>:<bot>`；会话隔离在调用方的 `runtime/sessions/`。
 
 每次启动还会先注入随包的会话规则，提醒 Bot 把耗时命令放到后台、按通知恢复并保持可接收消息。这些规则通过提示词注入，关闭上下文或技能筛选后依然生效。
 

@@ -115,7 +115,7 @@ Suppose the neighboring project `../tools` owns the reviewer. From the caller pr
 }
 ```
 
-Alias paths start at the workspace root. `peers.local.jsonc` overrides individual aliases. Confirm the target with `bots peers` and `bots resolve tools:reviewer --cwd . --json`. Launch with `bots run tools:reviewer --cwd .`.
+Shared alias paths start at the workspace root. In `.herdr-bots/config.local.jsonc`, set top-level `peers` to override individual aliases locally; relative paths in workspace configuration files resolve from the workspace root, while those in external `extends` files resolve from that file's directory. Later `extends` layers override earlier ones by alias without replacing the whole table. Confirm the target with `bots peers` and `bots resolve tools:reviewer --cwd . --json`. Launch with `bots run tools:reviewer --cwd .`.
 
 - The peer supplies the bot manifest, instructions, memory and skills. Inspect `bot.dir`.
 - The caller supplies filters, trust, launch settings and adapters. Use the exact reference `tools:reviewer` for a peer override. Check it with `bots config tools:reviewer`.
@@ -150,4 +150,4 @@ Rerun `bots setup` after updating the Skill to refresh offline schemas. Paths ar
 | `config.local.jsonc` | `./runtime/schemas/config.schema.json` |
 | `bots/<name>/bot.jsonc` and private equivalents | `../../runtime/schemas/bot.schema.json` |
 | `teams/<name>/team.jsonc` and private equivalents | `../../runtime/schemas/team.schema.json` |
-| `peers.jsonc`, `peers.local.jsonc` | `./runtime/schemas/peers.schema.json` |
+| `peers.jsonc` | `./runtime/schemas/peers.schema.json` |

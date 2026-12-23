@@ -1,8 +1,9 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
+import { parseTree } from "jsonc-parser";
 import type { BotDefinition, HomeInput, ResolvedLaunch, TrustPolicy } from "../types.js";
 import { collectLaunches } from "./launch.js";
-import { readJsoncFile, parseJsonc } from "./jsonc.js";
+import { parseJsonc } from "./jsonc.js";
 import { expandTilde, resolveBotsPaths } from "./paths.js";
 import { isInsideBotsHome } from "./repo-docs.js";
 
@@ -47,6 +48,7 @@ export interface RoleKey {
 }
 interface ConfigDocument {
   trustedRoots?: string[];
+  peers?: Record<string, string>;
   extends?: string | string[];
   launches?: Record<string, LaunchConfig>;
   defaults?: BotOverride;
@@ -64,6 +66,8 @@ export interface LoadedConfig {
 }
 
 const skillName = /^[^\s./\\:*?"<>|\x00-\x1f][^/\\:*?"<>|\x00-\x1f]*$/u;
+const peerAlias = /^[^\s:/\\\x00-\x1f\x7f]+$/u;
+const reservedPeerAliases = new Set(["__proto__", "prototype", "constructor", ".", ".."]);
 
 export const launchName = /^[a-z0-9][a-z0-9_-]*$/;
 const roleId = /^[a-z0-9][a-z0-9_-]*\/[a-z0-9][a-z0-9_-]*$/;
@@ -92,6 +96,16 @@ const managedFlags = new Set([
   "--no-session", "--no-daemon", "--cd", "-C", "--add-dir", "--config", "-c", "--settings",
   "--append-system-prompt", "--prompt", "--print", "-p", "--no-context-files", "--no-skills", "--skill",
 ]);
+
+// jsonc-parser 建对象时会忽略 __proto__ 键，需从语法树确认并拒绝该保留名。
+function hasProtoPeersKey(source: string): boolean {
+  const root = parseTree(source);
+  if (!root || root.type !== "object" || !root.children) return false;
+  const peersNode = root.children
+    .find(node => node.type === "property" && node.children?.[0]?.value === "peers")?.children?.[1];
+  if (!peersNode || peersNode.type !== "object" || !peersNode.children) return false;
+  return peersNode.children.some(node => node.type === "property" && node.children?.[0]?.value === "__proto__");
+}
 
 function parseConfig(file: string, content?: string): ConfigDocument {
   function invalid(key: string, reason: string): never {
@@ -163,8 +177,9 @@ function parseConfig(file: string, content?: string): ConfigDocument {
     return result;
   }
 
-  const input = content === undefined ? readJsoncFile(file) : parseJsonc(content, file);
-  const { $schema, extends: parents, launches, bots, roles, defaults, trustedRoots, ...unknown } = object(input, "root");
+  const source = content === undefined ? readFileSync(file, "utf8") : content;
+  const input = parseJsonc(source, file);
+  const { $schema, extends: parents, launches, bots, roles, defaults, trustedRoots, peers, ...unknown } = object(input, "root");
   if ($schema !== undefined && typeof $schema !== "string") invalid("$schema", "expected a string");
   const doc: ConfigDocument = {};
   if (trustedRoots !== undefined) {
@@ -172,6 +187,20 @@ function parseConfig(file: string, content?: string): ConfigDocument {
       typeof root !== "string" || !root.trim() || root !== root.trim() || root.includes("\0")
     )) invalid("trustedRoots", "expected a list of non-empty directory paths");
     doc.trustedRoots = trustedRoots;
+  }
+  if (peers !== undefined) {
+    const entries = object(peers, "peers");
+    const resolved: Record<string, string> = {};
+    if (hasProtoPeersKey(source)) invalid("peers.__proto__", "invalid peer alias");
+    for (const [alias, target] of Object.entries(entries)) {
+      const field = "peers." + alias;
+      if (!peerAlias.test(alias) || reservedPeerAliases.has(alias)) invalid(field, "invalid peer alias");
+      if (typeof target !== "string" || !target.trim() || target.includes("\0")) {
+        invalid(field, "expected a non-empty path string without NUL");
+      }
+      resolved[alias] = target;
+    }
+    doc.peers = resolved;
   }
   for (const key of Object.keys(unknown)) invalid(key, "unknown setting");
   if (parents !== undefined) {
