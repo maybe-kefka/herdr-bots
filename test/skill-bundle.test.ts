@@ -70,6 +70,23 @@ test("bundling removes obsolete adapters after a rename and deletion", t => {
   assert.equal(existsSync(path(`${output}/adapters/new.mjs`)), false);
 });
 
+test("npm run build cleans stale dist files before compiling current sources", t => {
+  const { path, write, run } = fixture(t);
+  write("src/entry.ts", 'export const value = 1;\n');
+  mkdirSync(path("dist/adapters"), { recursive: true });
+  write("dist/adapters/stale.js", "stale");
+  write("dist/entry.js", "stale");
+  run(true, "npm", "run", "build");
+  assert.equal(existsSync(path("dist/adapters/stale.js")), false);
+  assert.equal(existsSync(path("dist/entry.js")), true);
+  assert.ok(readFileSync(path("dist/entry.js"), "utf8").includes("value"));
+  assert.equal(existsSync(path("dist/adapters/old.js")), true);
+  rmSync(path("src/adapters/old.ts"));
+  run(true, "npm", "run", "build");
+  assert.equal(existsSync(path("dist/adapters/old.js")), false);
+  assert.equal(existsSync(path("dist/adapters/stale.js")), false);
+});
+
 test("hook installation respects configured paths and custom hooks, and is local and idempotent", t => {
   const { git, install, write, path, run } = fixture(t);
   git("config", "--global", "core.hooksPath", "shared");
@@ -121,7 +138,7 @@ test("real commits check staged inputs and bundles independently of unstaged edi
   git("commit", "-qm", "docs only", "--", "README.md");
   assert.equal(git("diff", "--cached", "--name-only"), "src/entry.ts");
   git("restore", "--staged", "src");
-  for (const file of ["package-lock.json", "scripts/bundle-skill.mjs", "tsconfig.json"]) {
+  for (const file of ["package-lock.json", "scripts/bundle-skill.mjs", "scripts/clean-dist.mjs", "tsconfig.json"]) {
     write(file, "{}");
     git("add", file);
     assert.match(run(false, "git", "commit", "-qm", "missing dependencies"), /npm ci/);

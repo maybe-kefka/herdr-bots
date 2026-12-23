@@ -1,7 +1,7 @@
 #!/bin/sh
 # Let Git select the index (including the temporary index for git commit --only).
 git diff --cached --quiet --no-renames --no-ext-diff -- \
-  src assets scripts/bundle-skill.mjs package.json package-lock.json npm-shrinkwrap.json \
+  src assets scripts/bundle-skill.mjs scripts/clean-dist.mjs package.json package-lock.json npm-shrinkwrap.json \
   tsconfig.json skills/herdr-bots/scripts skills/herdr-bots/package.json
 case $? in
   0) exit 0 ;;

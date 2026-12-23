@@ -48,7 +48,7 @@ node skills/herdr-bots/scripts/bots.mjs resolve coordinator --cwd .
 | `dist/` | `tsc` 编译输出（已 `.gitignore`） | 由 `npm run build` 生成 |
 | `skills/herdr-bots/scripts/bots.mjs`、`scripts/adapters/*.mjs`、`scripts/assets/`、`skills/herdr-bots/package.json` | 受版本管理的零依赖离线分发包与私有 npm 包清单 | **禁止手改**；改动 `src/`、`assets/` 或根 `package.json` 版本后必须运行 `npm run build` 重新生成并一并提交 |
 
-> `scripts/bundle-skill.mjs` 用 `esbuild`（`mainFields: ["module", "main"]`，避免 `jsonc-parser` 落入 UMD 分支）打包单文件 `bots.mjs`、独立零共享 chunk 的 `scripts/adapters/*.mjs`，同步 `assets/` 并按根 `package.json` 版本生成 `skills/herdr-bots/package.json`。`src/core/launchers.ts` 只服务内部 runtime shim。
+> `scripts/bundle-skill.mjs` 用 `esbuild`（`mainFields: ["module", "main"]`，避免 `jsonc-parser` 落入 UMD 分支）打包单文件 `bots.mjs`、独立零共享 chunk 的 `scripts/adapters/*.mjs`，同步 `assets/` 并按根 `package.json` 版本生成 `skills/herdr-bots/package.json`。`scripts/clean-dist.mjs` 让 `npm run build` 在 `tsc` 编译前跨平台清空旧 `dist/`，删除源文件后不残留旧编译产物。`src/core/launchers.ts` 只服务内部 runtime shim。
 
 ## 分发包一致性
 
@@ -74,11 +74,12 @@ node skills/herdr-bots/scripts/bots.mjs resolve coordinator --cwd .
 
 ```bash
 npm run typecheck   # tsc --noEmit 类型检查
-npm run build       # 编译 dist/ + 打包自包含 skill (bots.mjs / adapters / assets)
+npm run build       # 清理旧 dist/ 后编译 + 打包自包含 skill (bots.mjs / adapters / assets)
 npm test            # 自动 build 后运行 test/*.test.ts 全部单测与 E2E smoke
 ```
 
 测试与卫生纪律：
+- `npm test` 通过 `test/support/isolated-env.mjs` 预载自动清除测试进程继承的 `BOTS_*`（含 `BOTS_CURRENT_*`、`BOTS_TEAM_*`、`BOTS_LAUNCH_ENV`）与 `HERDR_BOTS_HOME`，因此可在团队/Bot 会话内直接运行；测试内部显式设置的环境变量与真实团队子进程继承行为保持不变。
 - 改动 `src/core/launchers.ts`、`src/core/runner.ts`、`src/core/paths.ts`、adapter、打包脚本或 Skill npm 清单/文档后，确保 `test/local-cli-e2e.test.ts`（脱离仓库副本、清洗 `PATH` 零全局/项目 `bots`、直接 Node 打包 Skill、worktree 穿透、真实 `hc run --bg`）、`test/skill-package.test.ts`、`test/windows-launchers.test.ts`、`test/global-workspace.test.ts` 与独立副本测试全部通过。
 - 任何调用 `hc` 启动的测试终端必须在 `finally` 中 `hc kill` + `hc rm`，验证结束后确认 `hc ls --all --table` 无测试残留。
 - `.worktrees/` 仅存放 Git 工作树，`.scratch/` 仅存放过程文档、简报、回执和临时草稿；两者都只写入本机 `.git/info/exclude`，不写入仓库 `.gitignore`，不进入受控文件。
