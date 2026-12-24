@@ -152,17 +152,17 @@ test("real child processes inherit team roles and cannot dispatch siblings, raw 
     assert.equal(process.cwd(), ${JSON.stringify(target)});
     const run = (...args) => spawnSync('bots', args, { encoding:'utf8' });
     if (role === 'lead') {
-      const res = run('run', '--role', 'audit');
+      const res = run('run', '--role', 'audit', '--no-board');
       assert.equal(res.status, 0, res.stderr);
       assert.equal(res.stdout.trim(), process.env.BOTS_TEAM_RUN_ID);
     } else {
       assert.deepEqual([role, mode, spawn], ['audit','ro','forbidden']);
-      assert.match(run('run', '--role', 'lead').stderr, /cannot spawn/);
-      assert.match(run('run', 'coordinator').stderr, /only dispatch/);
-      assert.match(run('team', 'run', 'example').stderr, /only dispatch/);
+      assert.match(run('run', '--role', 'lead', '--no-board').stderr, /cannot spawn/);
+      assert.match(run('run', 'coordinator', '--no-board').stderr, /only dispatch/);
+      assert.match(run('team', 'run', 'example', '--no-board').stderr, /only dispatch/);
     }
     console.log(process.env.BOTS_TEAM_RUN_ID);
   `);
-  const launch = () => run(["team", "run", "example", "--cwd", target]).trim();
+  const launch = () => run(["team", "run", "example", "--cwd", target, "--no-board"]).trim();
   assert.notEqual(launch(), launch());
 });

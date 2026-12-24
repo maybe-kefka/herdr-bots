@@ -56,7 +56,7 @@ export interface BotDefinition {
   spawn: SpawnPolicy;
   inheritCwdContext: boolean;
   includeBotsSkill: boolean;
-  board: boolean;
+  board: boolean | null;
   skillPaths: string[];
   tools: string[] | null;
   excludeTools: string[];
@@ -226,6 +226,10 @@ export interface LaunchPlan {
     scope?: string;
   };
   board: import("./core/board.js").BoardPlanState;
+  topLevel: boolean;
+  boardMount: boolean;
+  scope?: string;
+  owner?: string;
 }
 
 export interface DoctorCheck {

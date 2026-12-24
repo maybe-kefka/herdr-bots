@@ -397,9 +397,10 @@ function ensureBoardRunningSyncInternal(options: BoardStartOptions): BoardStatus
 
   let discovery = discoverBoardSync(home, hcOptions);
   if (discovery.running && discovery.info) {
+    const hcTerminal = discovery.hcTerminal ?? (hcAvailable(hcOptions) ? findBoardHcTerminal(discovery.info, hcOptions) : null);
     const registered = registerBoardWorkspaceSync(discovery.info, home);
     return syncRunningReport(discovery.info, home, {
-      hcTerminal: discovery.hcTerminal ?? null,
+      hcTerminal,
       source: discovery.source ?? null,
       started: false,
       reused: true,
@@ -430,9 +431,10 @@ function ensureBoardRunningSyncInternal(options: BoardStartOptions): BoardStatus
       sleepSync(300);
       discovery = discoverBoardSync(home, hcOptions);
       if (discovery.running && discovery.info) {
+        const hcTerminal = discovery.hcTerminal ?? findBoardHcTerminal(discovery.info, hcOptions);
         const registered = registerBoardWorkspaceSync(discovery.info, home);
         return syncRunningReport(discovery.info, home, {
-          hcTerminal: discovery.hcTerminal ?? null,
+          hcTerminal,
           source: discovery.source ?? null,
           started: false,
           reused: true,
@@ -482,6 +484,7 @@ export async function stopBoard(options: BoardStartOptions): Promise<StopBoardRe
     };
   }
   const info = discovery.info;
+  const hcTerminal = discovery.hcTerminal ?? (hcAvailable(hcOptions) ? findBoardHcTerminal(info, hcOptions) : null);
   const response = await postBoardJson(info, "POST", "/api/shutdown");
   if (!response.ok && isPidAlive(info.pid)) {
     // 健康探测成功但 API 拒绝/超时：退回到已核实的 PID 优雅终止。
@@ -520,14 +523,14 @@ export async function stopBoard(options: BoardStartOptions): Promise<StopBoardRe
     }
     cleanupStaleLock(home);
   }
-  if (discovery.hcTerminal) {
-    const after = hcRun(["get", discovery.hcTerminal, "--json"], hcOptions);
+  if (hcTerminal) {
+    const after = hcRun(["get", hcTerminal, "--json"], hcOptions);
     if (after.status === 0) {
       let detail: Record<string, unknown> = {};
       try { detail = JSON.parse(after.stdout) as Record<string, unknown>; } catch { /* ignore */ }
       const finished = detail.state !== "live" ||
         (detail.name === BOARD_TERMINAL_NAME && typeof detail.pid === "number" && !isPidAlive(detail.pid));
-      if (finished) hcRun(["rm", discovery.hcTerminal], hcOptions);
+      if (finished) hcRun(["rm", hcTerminal], hcOptions);
     }
   }
   cleanupFinishedBoardTerminals(hcOptions);
@@ -564,9 +567,17 @@ export async function boardPlanState(options: {
   host?: string;
   port?: number;
   env?: NodeJS.ProcessEnv;
+  topLevel?: boolean;
+  bg?: boolean;
+  reason?: BoardPlanState["reason"];
 }): Promise<BoardPlanState> {
   const host = options.host ?? DEFAULT_BOARD_HOST;
   const port = validatePort(options.port ?? DEFAULT_BOARD_PORT);
+  const env = options.env ?? process.env;
+  const topLevel = options.topLevel ?? true;
+  const bg = options.bg ?? false;
+  const hcOk = hcAvailable({ env });
+  const reason = options.reason ?? "default";
   if (!options.enabled) {
     return {
       enabled: false,
@@ -577,10 +588,26 @@ export async function boardPlanState(options: {
       host,
       port,
       sources: options.sources ?? null,
+      reason,
+      topLevel,
+      mount: null,
+      parent: null,
+      attach: false,
+      attachCommand: null,
     };
   }
-  const discovery = await discoverBoard(options.home, { env: options.env ?? process.env });
+  const attach = topLevel && !bg && hcOk;
+  const mountFor = (boardTerminal: string | null | undefined) => {
+    if (topLevel) {
+      if (!hcOk) return { mount: null as BoardPlanState["mount"], parent: null as string | null };
+      return { mount: "board" as const, parent: boardTerminal ?? BOARD_TERMINAL_NAME };
+    }
+    return { mount: hcOk ? "agent" as const : null, parent: hcOk ? (env.HC_TERMINAL_ID ?? null) : null };
+  };
+  const discovery = await discoverBoard(options.home, { env });
   if (discovery.running && discovery.info) {
+    const hcTerminal = discovery.hcTerminal ?? (hcOk ? findBoardHcTerminal(discovery.info, { env }) : null);
+    const { mount, parent } = mountFor(hcTerminal);
     return {
       enabled: true,
       action: "reuse",
@@ -590,11 +617,18 @@ export async function boardPlanState(options: {
       host: discovery.info.host,
       port: discovery.info.port,
       pid: discovery.info.pid,
-      hcTerminal: discovery.hcTerminal ?? null,
+      hcTerminal,
       source: discovery.source ?? undefined,
       sources: options.sources ?? null,
+      reason,
+      topLevel,
+      mount,
+      parent,
+      attach,
+      attachCommand: attach ? "hc attach --history 200 <id>" : null,
     };
   }
+  const { mount, parent } = mountFor(null);
   return {
     enabled: true,
     action: "will-start",
@@ -604,5 +638,11 @@ export async function boardPlanState(options: {
     host,
     port,
     sources: options.sources ?? null,
+    reason,
+    topLevel,
+    mount,
+    parent,
+    attach,
+    attachCommand: attach ? "hc attach --history 200 <id>" : null,
   };
 }

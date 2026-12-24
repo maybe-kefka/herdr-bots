@@ -130,7 +130,7 @@ export function loadBotFromDir(
     spawn: spawnRaw as SpawnPolicy,
     inheritCwdContext: raw.inheritCwdContext !== false,
     includeBotsSkill: raw.includeBotsSkill !== false,
-    board: raw.board === true,
+    board: typeof raw.board === "boolean" ? raw.board : null,
     skillPaths,
     tools,
     excludeTools,

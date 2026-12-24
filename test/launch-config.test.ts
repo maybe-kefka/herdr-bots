@@ -297,7 +297,7 @@ for (const bg of [false, true]) test(`command, argv and private env reach the ${
     const fs = require("node:fs");
     const { execFileSync } = require("node:child_process");
     if (process.env.BOTS_CURRENT_BOT === "reader") {
-      const nested = execFileSync("bots", ["run", "coordinator"], { encoding: "utf8" });
+      const nested = execFileSync("bots", ["run", "coordinator", "--no-board"], { encoding: "utf8" });
       fs.writeFileSync(${JSON.stringify(evidence)}, JSON.stringify({
         value: process.env.HB_PRIVATE_EXAMPLE, args: process.argv.slice(3), nested
       }));
@@ -310,7 +310,7 @@ for (const bg of [false, true]) test(`command, argv and private env reach the ${
   const launch = { cli: "probe", command: process.execPath };
   write({ defaults: { launch }, bots: { reader: { launch: { ...launch, env: { HB_PRIVATE_EXAMPLE: secret }, args } } } });
   const name = "hb-launch-" + randomUUID().slice(0, 8);
-  const flags = ["reader", "--cwd", home, ...(bg ? ["--bg", "--name", name] : [])];
+  const flags = ["reader", "--cwd", home, "--no-board", ...(bg ? ["--bg", "--name", name] : [])];
   const p = json("resolve", ...flags);
   assert.equal(p.cliCommand.cmd, process.execPath);
   assert.equal(JSON.stringify(p).includes(secret), false);

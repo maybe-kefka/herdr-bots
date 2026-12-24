@@ -73,7 +73,7 @@
           },
           "board": {
             "type": "boolean",
-            "description": "是否在 bots run 启动前幂等确保单实例 board 已运行，并向子进程透传不含 Token 的 BOTS_BOARD_URL。按 defaults、bots 与 roles 依次覆盖。"
+            "description": "是否启用单实例 board：true 强制启用，false 禁用，省略时顶层启动在本机 hc 可用下默认启用并挂载到 bots-board，并向子进程透传不含 Token 的 BOTS_BOARD_URL。按 defaults、bots 与 roles 依次覆盖。"
           },
           "context": {
             "description": "按来源选择指令。",
@@ -225,7 +225,7 @@
         },
         "board": {
           "type": "boolean",
-          "description": "是否在 bots run 启动前幂等确保单实例 board 已运行，并向子进程透传不含 Token 的 BOTS_BOARD_URL。按 defaults、bots 与 roles 依次覆盖。"
+          "description": "是否启用单实例 board：true 强制启用，false 禁用，省略时顶层启动在本机 hc 可用下默认启用并挂载到 bots-board，并向子进程透传不含 Token 的 BOTS_BOARD_URL。按 defaults、bots 与 roles 依次覆盖。"
         },
         "context": {
           "description": "按来源选择指令。",

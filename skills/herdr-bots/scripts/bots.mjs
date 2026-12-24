@@ -4202,6 +4202,15 @@ function validateFields(fields2) {
   });
   return result;
 }
+function normalizeSpecDefault(field, raw, where) {
+  if (field.type === "boolean") {
+    const lower = raw.trim().toLowerCase();
+    if (lower === "true") return true;
+    if (lower === "false") return false;
+    throw new Error(`${where}: default value must be boolean (true or false)`);
+  }
+  return normalizeFieldValue(field, raw, where);
+}
 function parseFieldSpec(spec) {
   const text = spec.trim();
   if (!text) throw new Error("Empty --field specification");
@@ -4220,6 +4229,7 @@ function parseFieldSpec(spec) {
     throw new Error(`Unsupported --field type "${type}" for "${name}" (use text, textarea, select, multiselect, boolean)`);
   }
   const field = { name, type, label: label.trim() || name };
+  const needsOptions = field.type === "select" || field.type === "multiselect";
   let optionsSeen = false;
   for (let i = 0; i < tokens.length; i++) {
     const token = tokens[i].trim();
@@ -4230,11 +4240,15 @@ function parseFieldSpec(spec) {
       continue;
     }
     if (lower.startsWith("default=")) {
-      const defaultValueRaw = [token.slice(token.indexOf("=") + 1), ...tokens.slice(i + 1)].join(":");
-      field.defaultValue = normalizeFieldValue(field, defaultValueRaw, `--field ${name}`);
+      const remainder = [token.slice(token.indexOf("=") + 1), ...tokens.slice(i + 1)];
+      while (remainder.length > 1 && /^(required|req)$/i.test(remainder[remainder.length - 1].trim())) {
+        field.required = true;
+        remainder.pop();
+      }
+      field.defaultValue = normalizeSpecDefault(field, remainder.join(":"), `--field ${name}`);
       break;
     }
-    if ((field.type === "select" || field.type === "multiselect") && !optionsSeen) {
+    if (needsOptions && !optionsSeen) {
       const options = token.split(",").map((item) => item.trim()).filter(Boolean);
       if (options.length === 0) throw new Error(`--field ${name}: expected options after label`);
       field.options = [...new Set(options)];
@@ -4243,7 +4257,7 @@ function parseFieldSpec(spec) {
     }
     throw new Error(`Invalid --field token "${token}" for "${name}"`);
   }
-  if ((field.type === "select" || field.type === "multiselect") && !field.options?.length) {
+  if (needsOptions && !field.options?.length) {
     throw new Error(`--field ${name}: ${field.type} requires options (name:type:label:opt1,opt2)`);
   }
   return field;
@@ -4551,7 +4565,10 @@ function spawnDetachedDelivery(home, id) {
   child.unref();
 }
 function boardAssetsDir() {
-  return join4(ASSETS_DIR, "board");
+  const bundled2 = join4(ASSETS_DIR, "board");
+  if (existsSync3(bundled2)) return bundled2;
+  const built = join4(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "assets", "board");
+  return existsSync3(built) ? built : bundled2;
 }
 function readBoardAsset(name) {
   const safe = /* @__PURE__ */ new Set(["index.html", "app.js", "styles.css"]);
@@ -4620,7 +4637,7 @@ function classifyTerminal(terminal, openTargets) {
   if (status === "working") return "working";
   return "idle";
 }
-function buildTerminalView(raw, detail, openTargets, hostHome) {
+function buildTerminalView(raw, detail, openTargets, hostHome, workspaceRoots = [hostHome]) {
   const rawLabels = isRecord(raw.labels) ? raw.labels : {};
   const detailLabels = detail && isRecord(detail.labels) ? detail.labels : {};
   const labels = {};
@@ -4629,6 +4646,13 @@ function buildTerminalView(raw, detail, openTargets, hostHome) {
   }
   const address = String(raw.address ?? "");
   const cwd = typeof raw.cwd === "string" ? raw.cwd : null;
+  let workspace = null;
+  if (cwd) {
+    for (const root2 of workspaceRoots) {
+      if (!root2 || !isInsideDir(cwd, root2)) continue;
+      if (!workspace || root2.length > workspace.length) workspace = root2;
+    }
+  }
   const base = {
     address,
     name: typeof raw.name === "string" && raw.name ? raw.name : null,
@@ -4641,7 +4665,9 @@ function buildTerminalView(raw, detail, openTargets, hostHome) {
     parent: typeof raw.parent === "string" ? raw.parent : null,
     exitCode: typeof raw.exit_code === "number" ? raw.exit_code : typeof raw.exitCode === "number" ? raw.exitCode : null,
     labels,
-    workspaceMatch: cwd ? isInsideDir(cwd, hostHome) : false,
+    workspaceMatch: workspace !== null,
+    workspace,
+    kind: labels.kind ?? null,
     group: "idle"
   };
   base.group = classifyTerminal(base, openTargets);
@@ -4874,7 +4900,7 @@ data: ${JSON.stringify(data)}
     for (const raw of rawTerminals) {
       const address = String(raw.address ?? "");
       const detail = hcGetTerminal(address, { ...hcOptions, timeout: 2e3 });
-      const view = buildTerminalView(raw, detail, openTargets, home);
+      const view = buildTerminalView(raw, detail, openTargets, home, workspaces);
       if (view.labels.kind === "board") continue;
       views.push(view);
     }
@@ -5819,9 +5845,10 @@ function ensureBoardRunningSyncInternal(options) {
   const publicUrl = options.publicUrl ?? null;
   let discovery = discoverBoardSync(home, hcOptions);
   if (discovery.running && discovery.info) {
+    const hcTerminal = discovery.hcTerminal ?? (hcAvailable(hcOptions) ? findBoardHcTerminal(discovery.info, hcOptions) : null);
     const registered2 = registerBoardWorkspaceSync(discovery.info, home);
     return syncRunningReport(discovery.info, home, {
-      hcTerminal: discovery.hcTerminal ?? null,
+      hcTerminal,
       source: discovery.source ?? null,
       started: false,
       reused: true,
@@ -5854,9 +5881,10 @@ function ensureBoardRunningSyncInternal(options) {
       sleepSync(300);
       discovery = discoverBoardSync(home, hcOptions);
       if (discovery.running && discovery.info) {
+        const hcTerminal = discovery.hcTerminal ?? findBoardHcTerminal(discovery.info, hcOptions);
         const registered2 = registerBoardWorkspaceSync(discovery.info, home);
         return syncRunningReport(discovery.info, home, {
-          hcTerminal: discovery.hcTerminal ?? null,
+          hcTerminal,
           source: discovery.source ?? null,
           started: false,
           reused: true,
@@ -5902,6 +5930,7 @@ async function stopBoard(options) {
     };
   }
   const info = discovery.info;
+  const hcTerminal = discovery.hcTerminal ?? (hcAvailable(hcOptions) ? findBoardHcTerminal(info, hcOptions) : null);
   const response = await postBoardJson(info, "POST", "/api/shutdown");
   if (!response.ok && isPidAlive(info.pid)) {
     try {
@@ -5942,8 +5971,8 @@ async function stopBoard(options) {
     }
     cleanupStaleLock(home);
   }
-  if (discovery.hcTerminal) {
-    const after = hcRun(["get", discovery.hcTerminal, "--json"], hcOptions);
+  if (hcTerminal) {
+    const after = hcRun(["get", hcTerminal, "--json"], hcOptions);
     if (after.status === 0) {
       let detail = {};
       try {
@@ -5951,7 +5980,7 @@ async function stopBoard(options) {
       } catch {
       }
       const finished = detail.state !== "live" || detail.name === BOARD_TERMINAL_NAME && typeof detail.pid === "number" && !isPidAlive(detail.pid);
-      if (finished) hcRun(["rm", discovery.hcTerminal], hcOptions);
+      if (finished) hcRun(["rm", hcTerminal], hcOptions);
     }
   }
   cleanupFinishedBoardTerminals(hcOptions);
@@ -5984,6 +6013,11 @@ function cleanupStaleLock(home) {
 async function boardPlanState(options) {
   const host = options.host ?? DEFAULT_BOARD_HOST;
   const port = validatePort(options.port ?? DEFAULT_BOARD_PORT);
+  const env = options.env ?? process.env;
+  const topLevel = options.topLevel ?? true;
+  const bg = options.bg ?? false;
+  const hcOk = hcAvailable({ env });
+  const reason = options.reason ?? "default";
   if (!options.enabled) {
     return {
       enabled: false,
@@ -5993,11 +6027,27 @@ async function boardPlanState(options) {
       hostHome: null,
       host,
       port,
-      sources: options.sources ?? null
+      sources: options.sources ?? null,
+      reason,
+      topLevel,
+      mount: null,
+      parent: null,
+      attach: false,
+      attachCommand: null
     };
   }
-  const discovery = await discoverBoard(options.home, { env: options.env ?? process.env });
+  const attach = topLevel && !bg && hcOk;
+  const mountFor = (boardTerminal) => {
+    if (topLevel) {
+      if (!hcOk) return { mount: null, parent: null };
+      return { mount: "board", parent: boardTerminal ?? BOARD_TERMINAL_NAME };
+    }
+    return { mount: hcOk ? "agent" : null, parent: hcOk ? env.HC_TERMINAL_ID ?? null : null };
+  };
+  const discovery = await discoverBoard(options.home, { env });
   if (discovery.running && discovery.info) {
+    const hcTerminal = discovery.hcTerminal ?? (hcOk ? findBoardHcTerminal(discovery.info, { env }) : null);
+    const { mount: mount2, parent: parent2 } = mountFor(hcTerminal);
     return {
       enabled: true,
       action: "reuse",
@@ -6007,11 +6057,18 @@ async function boardPlanState(options) {
       host: discovery.info.host,
       port: discovery.info.port,
       pid: discovery.info.pid,
-      hcTerminal: discovery.hcTerminal ?? null,
+      hcTerminal,
       source: discovery.source ?? void 0,
-      sources: options.sources ?? null
+      sources: options.sources ?? null,
+      reason,
+      topLevel,
+      mount: mount2,
+      parent: parent2,
+      attach,
+      attachCommand: attach ? "hc attach --history 200 <id>" : null
     };
   }
+  const { mount, parent } = mountFor(null);
   return {
     enabled: true,
     action: "will-start",
@@ -6020,7 +6077,13 @@ async function boardPlanState(options) {
     hostHome: null,
     host,
     port,
-    sources: options.sources ?? null
+    sources: options.sources ?? null,
+    reason,
+    topLevel,
+    mount,
+    parent,
+    attach,
+    attachCommand: attach ? "hc attach --history 200 <id>" : null
   };
 }
 
@@ -8797,7 +8860,7 @@ function resolveSettings(config, bot, ref, cwd, role) {
   };
   const sources = {};
   let trust = "inherit";
-  let board = bot.board ?? false;
+  let board = bot.board;
   const roots = trustedRoots(config);
   if (roots.file) sources.trustedRoots = { file: roots.file, key: "trustedRoots" };
   const overrides = [
@@ -8934,7 +8997,7 @@ function loadBotFromDir(botDir, name, source, paths) {
     spawn: spawnRaw,
     inheritCwdContext: raw.inheritCwdContext !== false,
     includeBotsSkill: raw.includeBotsSkill !== false,
-    board: raw.board === true,
+    board: typeof raw.board === "boolean" ? raw.board : null,
     skillPaths,
     tools,
     excludeTools
@@ -10140,6 +10203,67 @@ function hcTerminalName(generated, explicit) {
   const hash = createHash3("sha256").update(name).digest("hex").slice(0, 8);
   return `${prefix.slice(0, 23) || "bot"}-${hash}`;
 }
+function isChildAgentLaunch(env = process.env) {
+  if (env.BOTS_CURRENT_BOT || env.BOTS_CURRENT_TEAM || env.BOTS_CURRENT_ROLE) return true;
+  const terminalId = env.HC_TERMINAL_ID;
+  if (!terminalId || terminalId.includes("/")) return false;
+  const detail = hcGetTerminal(terminalId, { env, timeout: 2500 });
+  const labels = isRecord(detail?.labels) ? detail.labels : {};
+  return labels.kind === "agent";
+}
+function isTopLevelLaunch(env = process.env) {
+  return !isChildAgentLaunch(env);
+}
+function buildAgentHcRunArgs(fields2, options) {
+  const { bot, mode, team, cwd, childEnvVars, cliCommand } = fields2;
+  const args = ["run", "--bg"];
+  if (options.json) args.push("--json");
+  if (options.name) args.push("--name", options.name);
+  if (options.parentId) args.push("--parent", options.parentId, "--outlive-parent", "--no-notify");
+  args.push(
+    "--cwd",
+    cwd,
+    "--label",
+    "kind=agent",
+    "--label",
+    `bot=${bot.name}`,
+    "--label",
+    `role=${bot.role}`,
+    "--label",
+    `mode=${mode}`,
+    "--label",
+    `spawn=${bot.spawn}`
+  );
+  if (team) args.push("--label", `team=${team.team}`, "--label", `run=${team.runId}`);
+  if (fields2.scope) args.push("--label", `scope=${fields2.scope}`);
+  if (fields2.owner) args.push("--label", `owner=${fields2.owner}`);
+  if (fields2.watcher) args.push("--label", "delivery=pending");
+  args.push("--");
+  if (process.platform === "win32") {
+    args.push(process.execPath, "-e", [
+      "Object.assign(process.env, JSON.parse(process.argv[1]));",
+      "const result = require('node:child_process').spawnSync(process.argv[2], process.argv.slice(3), {stdio:'inherit'});",
+      "if (result.error) throw result.error;",
+      "process.exitCode = result.status ?? 1;"
+    ].join("\n"), "--", JSON.stringify(childEnvVars));
+  } else {
+    args.push("env", ...Object.entries(childEnvVars).map(([k3, v2]) => `${k3}=${v2}`));
+  }
+  if (fields2.launch.envSource) {
+    const entry = join10(PACKAGE_ROOT, import.meta.url.endsWith(".mjs") ? "bots.mjs" : "dist/entry.js");
+    args.push(process.execPath, entry, "--internal-launch-env", JSON.stringify(fields2.launch.envSource));
+  }
+  args.push(cliCommand.cmd, ...cliCommand.args);
+  return args;
+}
+function insertParentFlags(args, boardId) {
+  if (args.includes("--parent")) return args;
+  const delimiterIndex = args.indexOf("--");
+  const next = [...args];
+  if (delimiterIndex === -1) next.push("--parent", boardId, "--outlive-parent", "--no-notify");
+  else next.splice(delimiterIndex, 0, "--parent", boardId, "--outlive-parent", "--no-notify");
+  return next;
+}
 async function buildLaunchPlan(rawBotRef, options = {}) {
   const callerCwd = options.callerCwd ?? process.cwd();
   const isTeam = options.team !== void 0 || options.role !== void 0;
@@ -10181,11 +10305,38 @@ async function buildLaunchPlan(rawBotRef, options = {}) {
   }
   const config = teamConfig ?? loadConfig(callerPaths.home);
   const settings = resolveSettings(config, bot, ref.raw, cwd, team);
-  const boardEnabled = options.board === true || settings.board === true;
+  const env = options.env ?? process.env;
+  const hcOk = hcAvailable({ env });
+  const topLevel = isTopLevelLaunch(env);
+  let boardEnabled;
+  let boardReason;
+  if (options.board === false) {
+    boardEnabled = false;
+    boardReason = "--no-board";
+  } else if (options.board === true) {
+    boardEnabled = true;
+    boardReason = "--board";
+  } else if (settings.board === false) {
+    boardEnabled = false;
+    boardReason = "config";
+  } else if (settings.board === true) {
+    boardEnabled = true;
+    boardReason = "config";
+  } else if (hcOk) {
+    boardEnabled = true;
+    boardReason = "default";
+  } else {
+    boardEnabled = false;
+    boardReason = "hc-unavailable";
+  }
   const board = await boardPlanState({
     home: callerPaths.home,
     enabled: boardEnabled,
-    sources: settings.sources.board ?? null
+    sources: settings.sources.board ?? null,
+    topLevel,
+    bg: Boolean(options.bg),
+    reason: boardReason,
+    env
   });
   const launch = resolveLaunch(config, {
     role: team,
@@ -10206,7 +10357,7 @@ async function buildLaunchPlan(rawBotRef, options = {}) {
     ephemeral: Boolean(options.ephemeral),
     homeOpts: callerPaths.home
   });
-  const inheritedPath = process.env.PATH ? process.env.PATH.split(delimiter) : [];
+  const inheritedPath = (env.PATH ?? process.env.PATH ?? "").split(delimiter).filter(Boolean);
   const childEnvVars = {
     ...cliCommand.env,
     PATH: [callerPaths.runtimeBinDir, ...inheritedPath.filter((p2) => p2 !== callerPaths.runtimeBinDir)].join(delimiter),
@@ -10224,7 +10375,6 @@ async function buildLaunchPlan(rawBotRef, options = {}) {
   };
   const generatedName = team ? `${team.role}-${team.runId.slice(0, 8)}` : options.scope ? `${bot.name}-${options.scope}` : `bot-${bot.name}`;
   const terminalName = options.bg ? hcTerminalName(generatedName, options.name) : options.name ?? generatedName;
-  let hcCommand = null;
   let taskEnvelope = null;
   let watcher;
   const blockedTimeout = options.blockedTimeout ?? 300;
@@ -10236,33 +10386,8 @@ async function buildLaunchPlan(rawBotRef, options = {}) {
   if (options.asyncDelivery && (!options.bg || !(options.brief || options.task))) {
     throw new Error("--async requires --bg and --brief or --task.");
   }
+  const owner = options.owner ?? env.HC_TERMINAL_ID;
   if (options.bg) {
-    const hcArgs = [
-      "run",
-      "--bg",
-      "--name",
-      terminalName,
-      "--cwd",
-      cwd,
-      "--label",
-      "kind=agent",
-      "--label",
-      `bot=${bot.name}`,
-      "--label",
-      `role=${bot.role}`,
-      "--label",
-      `mode=${mode}`,
-      "--label",
-      `spawn=${bot.spawn}`
-    ];
-    if (team) hcArgs.push("--label", `team=${team.team}`, "--label", `run=${team.runId}`);
-    if (options.scope) {
-      hcArgs.push("--label", `scope=${options.scope}`);
-    }
-    const owner = options.owner ?? process.env.HC_TERMINAL_ID;
-    if (owner) {
-      hcArgs.push("--label", `owner=${owner}`);
-    }
     if (options.asyncDelivery) {
       const files = [...new Set((options.watch ?? []).map((file) => resolve11(callerCwd, file)))];
       for (const file of files) {
@@ -10275,27 +10400,9 @@ async function buildLaunchPlan(rawBotRef, options = {}) {
       if (owner) labels.push(`owner=${owner}`);
       if (options.scope) labels.push(`scope=${options.scope}`);
       if (team) labels.push(`team=${team.team}`, `run=${team.runId}`);
-      const notifyOnFailure = !files.length && owner === process.env.HC_TERMINAL_ID ? owner : void 0;
+      const notifyOnFailure = !files.length && owner === env.HC_TERMINAL_ID ? owner : void 0;
       watcher = { name: `watch-${randomUUID4().slice(0, 12)}`, blockedTimeout, files, labels, notifyOnFailure, owner, scope: options.scope };
-      hcArgs.push("--json", "--label", "delivery=pending");
     }
-    hcArgs.push("--");
-    if (process.platform === "win32") {
-      hcArgs.push(process.execPath, "-e", [
-        "Object.assign(process.env, JSON.parse(process.argv[1]));",
-        "const result = require('node:child_process').spawnSync(process.argv[2], process.argv.slice(3), {stdio:'inherit'});",
-        "if (result.error) throw result.error;",
-        "process.exitCode = result.status ?? 1;"
-      ].join("\n"), "--", JSON.stringify(childEnvVars));
-    } else {
-      hcArgs.push("env", ...Object.entries(childEnvVars).map(([k3, v2]) => `${k3}=${v2}`));
-    }
-    if (launch.envSource) {
-      const entry = join10(PACKAGE_ROOT, import.meta.url.endsWith(".mjs") ? "bots.mjs" : "dist/entry.js");
-      hcArgs.push(process.execPath, entry, "--internal-launch-env", JSON.stringify(launch.envSource));
-    }
-    hcArgs.push(cliCommand.cmd, ...cliCommand.args);
-    hcCommand = { cmd: "hc", args: hcArgs };
     if (hasTaskEnvelope) {
       const parts = [];
       if (options.scope) parts.push(`scope=${options.scope}`);
@@ -10316,7 +10423,7 @@ async function buildLaunchPlan(rawBotRef, options = {}) {
       taskEnvelope = `[TASK] ${parts.join(" | ")}`;
     }
   }
-  return {
+  const plan = {
     home: callerPaths.home,
     team,
     config: settings,
@@ -10332,11 +10439,27 @@ async function buildLaunchPlan(rawBotRef, options = {}) {
     bg: Boolean(options.bg),
     terminalName,
     cliCommand,
-    hcCommand,
+    hcCommand: null,
     taskEnvelope,
     watcher,
-    board
+    board,
+    topLevel,
+    boardMount: board.enabled && topLevel && hcOk,
+    ...options.scope ? { scope: options.scope } : {},
+    ...owner ? { owner } : {}
   };
+  if (options.bg) {
+    const existingBoardId = board.enabled && topLevel && board.mount === "board" ? board.hcTerminal ?? null : null;
+    plan.hcCommand = {
+      cmd: "hc",
+      args: buildAgentHcRunArgs(plan, {
+        name: terminalName,
+        json: Boolean(options.asyncDelivery),
+        parentId: existingBoardId
+      })
+    };
+  }
+  return plan;
 }
 function materializeComposedPrompt(composed) {
   const bundleDir = dirname10(composed.outputPath);
@@ -10420,7 +10543,69 @@ function refreshHcBackgroundEnv(args, childEnvVars) {
   }
   return next;
 }
-function executeLaunchPlan(plan, jsonReceipt = false) {
+function parseHcRunAddress(stdout) {
+  const lines = stdout.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  const candidates = [...lines.reverse(), stdout];
+  for (const candidate of candidates) {
+    try {
+      const parsed = JSON.parse(candidate);
+      if (isRecord(parsed) && typeof parsed.address === "string" && parsed.address) return parsed.address;
+      if (isRecord(parsed) && typeof parsed.id === "string" && parsed.id) return parsed.id;
+    } catch {
+    }
+  }
+  return null;
+}
+function terminalExitCode(detail) {
+  if (!detail) return null;
+  const raw = detail.exit_code ?? detail.exitCode;
+  return typeof raw === "number" ? raw : null;
+}
+function readHcTerminalText(id, env) {
+  const res = hcRun(["read", id, "--lines", "200"], { env, timeout: 8e3 });
+  const raw = res.stdout ?? "";
+  if (res.error || res.status !== 0) return `${raw}${res.stderr ?? ""}`.trim();
+  try {
+    const parsed = JSON.parse(raw);
+    if (typeof parsed.text === "string") return parsed.text;
+  } catch {
+  }
+  return raw;
+}
+function executeForegroundAttach(plan, childEnv) {
+  const boardId = plan.board.hcTerminal;
+  if (!boardId) throw new Error("Board terminal ID is unavailable for foreground attach.");
+  const args = buildAgentHcRunArgs(plan, { json: true, parentId: boardId });
+  const launch = spawnSync4("hc", args, { env: childEnv, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
+  if (launch.error) throw launch.error;
+  if (launch.status !== 0) {
+    throw new Error(`Failed to launch ${plan.terminalName}. Check hc ls before retrying.`);
+  }
+  const id = parseHcRunAddress(launch.stdout ?? "");
+  if (!id) throw new Error(`Missing hc terminal ID for ${plan.terminalName}`);
+  const before = hcGetTerminal(id, { env: childEnv, timeout: 4e3 });
+  if (!before || before.state !== "live") {
+    const output = readHcTerminalText(id, childEnv);
+    if (output) process.stdout.write(output.endsWith("\n") ? output : `${output}
+`);
+    return terminalExitCode(before) ?? 1;
+  }
+  const attached = spawnSync4("hc", ["attach", "--history", "200", id], { env: childEnv, stdio: "inherit" });
+  if (attached.error) throw attached.error;
+  const after = hcGetTerminal(id, { env: childEnv, timeout: 4e3 });
+  if (after && after.state === "live") {
+    process.stdout.write(`Detached from ${plan.bot.name} (${id}). Reattach with: hc attach ${id}
+`);
+    return 0;
+  }
+  if (after) {
+    const code = terminalExitCode(after);
+    if (code !== null) return code;
+  }
+  if (typeof attached.status === "number" && attached.status !== 0) return attached.status;
+  return 0;
+}
+function executeLaunchPlan(plan, jsonReceipt = false, runtime = {}) {
   if (jsonReceipt && !plan.watcher) throw new Error("A JSON launch receipt requires --bg --async with --task or --brief.");
   if (process.env.BOTS_CURRENT_TEAM && (!plan.team || plan.team.runId !== process.env.BOTS_TEAM_RUN_ID)) {
     throw new Error("Team sessions may only dispatch allowed members with bots run --role <role>.");
@@ -10428,6 +10613,9 @@ function executeLaunchPlan(plan, jsonReceipt = false) {
   if (plan.cliCommand.trust.warning) console.error(`Warning: ${plan.cliCommand.trust.warning}`);
   if (plan.board.enabled) {
     const running = ensureBoardRunningSync({ home: plan.home });
+    const boardTerminal = running.hcTerminal ?? plan.board.hcTerminal ?? null;
+    const mount = plan.topLevel ? boardTerminal ? "board" : null : plan.board.mount ?? "agent";
+    const parent = mount === "board" ? boardTerminal : mount === "agent" ? plan.board.parent ?? process.env.HC_TERMINAL_ID ?? null : null;
     plan.board = {
       ...plan.board,
       action: "reuse",
@@ -10437,11 +10625,16 @@ function executeLaunchPlan(plan, jsonReceipt = false) {
       host: running.host,
       port: running.port,
       pid: running.pid ?? void 0,
-      hcTerminal: running.hcTerminal,
-      source: running.source ?? plan.board.source
+      hcTerminal: boardTerminal,
+      source: running.source ?? plan.board.source,
+      mount,
+      parent
     };
     if (running.url) plan.childEnvVars.BOTS_BOARD_URL = running.url;
-    if (plan.hcCommand) plan.hcCommand.args = refreshHcBackgroundEnv(plan.hcCommand.args, plan.childEnvVars);
+    if (plan.hcCommand) {
+      if (plan.boardMount && boardTerminal) plan.hcCommand.args = insertParentFlags(plan.hcCommand.args, boardTerminal);
+      plan.hcCommand.args = refreshHcBackgroundEnv(plan.hcCommand.args, plan.childEnvVars);
+    }
   }
   materializeRuntimeCli(resolveBotsPaths(plan.home).runtimeBinDir);
   if (plan.cliCommand.needsSessionDir && plan.cliCommand.sessionsDir) {
@@ -10455,6 +10648,10 @@ function executeLaunchPlan(plan, jsonReceipt = false) {
     ...plan.childEnvVars
   };
   if (!plan.bg) {
+    const interactive = runtime.isTTY ?? (Boolean(process.stdin.isTTY) && Boolean(process.stdout.isTTY));
+    if (plan.topLevel && plan.board.enabled && plan.board.hcTerminal && interactive && hcAvailable({ env: childEnv })) {
+      return executeForegroundAttach(plan, childEnv);
+    }
     const res = spawnSync4(plan.cliCommand.cmd, plan.cliCommand.args, {
       cwd: plan.cwd,
       env: plan.launch.envSource ? launchEnvironment(plan.launch.envSource, childEnv) : childEnv,
@@ -11021,7 +11218,7 @@ function addCommonLaunchOptions(cmd, defaultCwdDesc) {
     "Notify on the first new handoff file (repeatable, requires --async)",
     (file, files) => [...files, file],
     []
-  ).option("--name <name>", "Exact hc name with --bg (1-32 [a-z0-9._-], alphanumeric start, avoid IDs like t7)").option("--scope <slug>", "Task scope label (with --bg)").option("--brief <file>", "Brief file path; waits until idle and sends [TASK] (with --bg)").option("--task <text>", "Task summary text for [TASK] envelope (with --bg)").option("--mode <mode>", "Override bot mode (ro|rw)").option("--launch <name>", "Use launches.<name> instead of role, bot or default bindings (exclusive with --cli)").option("--cli <name>", "Explicit adapter name (see bots adapters)").option("--provider <name>", "Explicit provider override").option("--model <id>", "Explicit model override").option("--thinking <level>", "Explicit thinking / effort override").option("--fallback [index]", "Use fallback launch entry (default index: 0)").option("--ephemeral", "Request a temporary session where supported", false).option("--board", "Ensure the single-instance board is running and expose BOTS_BOARD_URL", false);
+  ).option("--name <name>", "Exact hc name with --bg (1-32 [a-z0-9._-], alphanumeric start, avoid IDs like t7)").option("--scope <slug>", "Task scope label (with --bg)").option("--brief <file>", "Brief file path; waits until idle and sends [TASK] (with --bg)").option("--task <text>", "Task summary text for [TASK] envelope (with --bg)").option("--mode <mode>", "Override bot mode (ro|rw)").option("--launch <name>", "Use launches.<name> instead of role, bot or default bindings (exclusive with --cli)").option("--cli <name>", "Explicit adapter name (see bots adapters)").option("--provider <name>", "Explicit provider override").option("--model <id>", "Explicit model override").option("--thinking <level>", "Explicit thinking / effort override").option("--fallback [index]", "Use fallback launch entry (default index: 0)").option("--ephemeral", "Request a temporary session where supported", false).option("--board", "Force the single-instance board on and expose BOTS_BOARD_URL (top-level launches mount under it)").option("--no-board", "Disable the board for this launch even when enabled by default or config");
 }
 function buildPlanFromOpts(botRef, opts, fallbackCwd, team) {
   if (!botRef && !team && !opts.role) throw new Error("Expected <bot-ref> or --role <role>.");
@@ -11051,8 +11248,15 @@ function buildPlanFromOpts(botRef, opts, fallbackCwd, team) {
     thinking: opts.thinking,
     fallbackIndex: parseFallbackOption(opts.fallback),
     ephemeral: Boolean(opts.ephemeral),
-    board: Boolean(opts.board)
+    board: opts.board
   });
+}
+function boardReasonLabel(reason) {
+  if (reason === "--no-board") return "--no-board";
+  if (reason === "--board") return "--board";
+  if (reason === "config") return "config board=false";
+  if (reason === "hc-unavailable") return "hc unavailable";
+  return reason ?? "disabled";
 }
 function printLaunchPlan(plan, asJson) {
   if (asJson) {
@@ -11093,8 +11297,13 @@ function printLaunchPlan(plan, asJson) {
   }
   if (plan.board.enabled) {
     const board = plan.board;
+    const parent = board.mount === "board" ? `parent=${board.parent ?? "bots-board"} (outlive-parent, no-notify)` : board.mount === "agent" ? `parent=${board.parent ?? "-"} (preserved)` : "parent=-";
+    const attach = board.attach ? `attach=${board.attachCommand ?? "hc attach --history 200 <id>"}` : "attach=off";
     const state = board.action === "reuse" ? `reuse ${board.url}${board.hostHome ? ` (hostHome=${board.hostHome})` : ""}` : `will-start http://${board.host}:${board.port} on run`;
-    console.log(`${import_picocolors7.default.dim("board:")}    ${state}`);
+    console.log(`${import_picocolors7.default.dim("board:")}    ${state} [${parent}; ${attach}]`);
+  } else {
+    const why = boardReasonLabel(plan.board.reason);
+    console.log(`${import_picocolors7.default.dim("board:")}    disabled (${why})`);
   }
   console.log(`${import_picocolors7.default.dim("command:")}  ${formatCommand(plan.cliCommand.cmd, plan.cliCommand.args)}`);
   if (plan.hcCommand) {
@@ -11143,7 +11352,7 @@ function registerTeamCommands(program2) {
       if (opts.json) return console.log(JSON.stringify({ team: name, leader: t.leader, roles }, null, 2));
       console.log(`${name} leader=${t.leader} cwd=${roles[0].cwd}`);
       for (const { role, bot, mode, spawn: spawn4, launch, trust, board } of roles) {
-        const boardText = board.enabled ? ` board=${board.action}${board.url ? ` ${board.url}` : ""}` : " board=disabled";
+        const boardText = board.enabled ? ` board=${board.action}${board.url ? ` ${board.url}` : ""}[parent=${board.parent ?? "-"};attach=${board.attach ? "on" : "off"};mount=${board.mount ?? "-"}]` : ` board=disabled(${boardReasonLabel(board.reason)})`;
         console.log(`${role} -> ${bot} (${mode}) spawn=[${spawn4.join(", ")}] ${launch.cli}/${launch.provider ?? "default"}/${launch.model ?? "default"} (${launch.thinking ?? "-"}) trust=${trust}${boardText}`);
       }
       return;
@@ -11252,7 +11461,7 @@ Use \`bots <command> --help\` for exact flags. In a launched session, run \`bots
 | Local or peer bot | \`bots resolve <bot-ref> --cwd . --json\` | \`bots run <bot-ref> --cwd .\` |
 | Team | \`bots team resolve <team> --all --cwd . --json\`, then preview the leader without \`--all\` | \`bots team run <team> --cwd .\` |
 | Allowed child in this run | \`bots resolve --role <role> --cwd . --json\` | \`bots run --role <role> --cwd .\` |
-| User decision or form | \`bots board status --json\` / \`bots resolve <bot> --board --json\` | \`bots ask ...\` or \`bots run <bot> --board\` |
+| User decision or form | \`bots board status --json\` / \`bots resolve <bot> --json\` | \`bots ask ...\` or \`bots run <bot>\` (top-level runs auto-mount \`bots-board\` when \`hc\` is available) |
 
 These examples start interactive sessions. For delegated work, add the handoff flags below to **both** commands. Check the plan before launching. Bare \`bots\` prints help.
 
@@ -11305,7 +11514,7 @@ Use Node.js 20+, hc and an authenticated coding CLI. Each template flag works in
 
 ## Ask the user on the board
 
-\`bots board [start]\` (or \`--bg\`) runs the unique local Kanban and ask board; \`bots board status --json\` and \`bots board stop --json\` inspect or stop it. For parallel tasks waiting on a decision, structured choice, approval or form, use \`bots ask\` with \`--title\`, optional \`--summary\`, \`--scope\`, \`--reply-to\`, repeatable \`--field\`, \`--file\` and \`--spec\`. Its text and \`--json\` output contain \`id\`, \`url\`, \`boardRunning\`, \`replyTo\` and \`nextStep\`/\`guidance\`: send the direct URL to the user and wait for the \`[BOARD_REPLY]\` message after they submit. \`--field\` uses \`name:type:label[:opts][:required][:default=value]\` with \`text\`, \`textarea\`, \`select\`, \`multiselect\` and \`boolean\`. Use \`bots inbox ls/show/reply\` when no browser is available; it shares validation, atomic save and \`hc send\` delivery with the web form. Add \`--board\` (or \`board: true\` in \`bot.jsonc\`/\`config.local.jsonc\`) to preview read-only board state with \`resolve\` and ensure the unique instance with \`run\`, which passes the non-sensitive \`BOTS_BOARD_URL\`. The token stays in \`0600\` \`server.json\`, never in \`hc\` labels or arguments. [Board guide](${boardGuide.href}) covers the Web UI, multi-workspace registration, delivery retry/forwarding and security guardrails.
+\`bots board [start]\` (or \`--bg\`) runs the unique local Kanban and ask board; \`bots board status --json\` and \`bots board stop --json\` inspect or stop it. For parallel tasks waiting on a decision, structured choice, approval or form, use \`bots ask\` with \`--title\`, optional \`--summary\`, \`--scope\`, \`--reply-to\`, repeatable \`--field\`, \`--file\` and \`--spec\`. Its text and \`--json\` output contain \`id\`, \`url\`, \`boardRunning\`, \`replyTo\` and \`nextStep\`/\`guidance\`: send the direct URL to the user and wait for the \`[BOARD_REPLY]\` message after they submit. \`--field\` uses \`name:type:label[:opts][:required][:default=value]\` with \`text\`, \`textarea\`, \`select\`, \`multiselect\` and \`boolean\`; non-option types may omit options and order \`required\`/\`default=\` freely, and default values may contain colons. Use \`bots inbox ls/show/reply\` when no browser is available; it shares validation, atomic save and \`hc send\` delivery with the web form. Top-level \`run\` / \`team run\` auto-detect or start the unique \`bots-board\` when local \`hc\` is available, mount with \`--parent <boardId> --outlive-parent --no-notify\`, and pass the non-sensitive \`BOTS_BOARD_URL\`; child derivations keep their original parent/owner, foreground TTY launches auto \`hc run --bg\` + \`hc attach --history 200\`, and \`--no-board\` or config \`board: false\` disables. \`resolve\` stays strictly read-only and shows mount, parent and attach plans. The token stays in \`0600\` \`server.json\`, never in \`hc\` labels or arguments. [Board guide](${boardGuide.href}) covers the refined three-pane Web UI, terminal drawer, Markdown safety, multi-workspace registration, delivery retry/forwarding and security guardrails.
 
 ## Create bots and teams
 

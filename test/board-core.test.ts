@@ -94,6 +94,63 @@ test("field specifications, defaults and answer validation cover all five types"
   assert.equal(reply, "[BOARD_REPLY] id=q-1 scope=release | Release? | name=Ada | notes=line1\\nline2\\|pipe\\\\slash | channel=beta | checks=lint, tests | approve=true");
 });
 
+test("--field shorthand accepts omitted options with ordered required/default and colon values", () => {
+  const cases: Array<[string, Partial<ReturnType<typeof parseFieldSpec>>]> = [
+    ["confirm_clean:boolean:已确认:default=true", { type: "boolean", defaultValue: true, required: undefined }],
+    ["confirm_clean:boolean:已确认:required:default=false", { required: true, defaultValue: false }],
+    ["confirm_clean:boolean:已确认:default=true:required", { required: true, defaultValue: true }],
+    ["confirm_clean:boolean:已确认::required:default=true", { required: true, defaultValue: true }],
+    ["tag_note:text:备注:required:default=v1", { required: true, defaultValue: "v1" }],
+    ["tag_note:text:备注:default=v1:required", { required: true, defaultValue: "v1" }],
+    ["tag_note:textarea:备注:default=v1", { defaultValue: "v1" }],
+    ["tag_note:textarea:备注::default=a:b:c:required", { required: true, defaultValue: "a:b:c" }],
+    ["url:text:URL:default=https://example.com:8080", { defaultValue: "https://example.com:8080" }],
+    ["url:text:URL:default=https://example.com:8080:required", { required: true, defaultValue: "https://example.com:8080" }],
+    ["ts:text:TS:default=12:30:45", { defaultValue: "12:30:45" }],
+    ["pick:select:选项:stable,beta:required:default=beta", { options: ["stable", "beta"], required: true, defaultValue: "beta" }],
+    ["pick:select:选项::stable,beta:default=stable", { options: ["stable", "beta"], defaultValue: "stable" }],
+    ["checks:multiselect:检查:lint,tests:default=lint,tests", { options: ["lint", "tests"], defaultValue: ["lint", "tests"] }],
+  ];
+  for (const [spec, expected] of cases) {
+    const field = parseFieldSpec(spec);
+    for (const [key, value] of Object.entries(expected)) {
+      assert.deepEqual((field as unknown as Record<string, unknown>)[key], value, `${spec} -> ${key}`);
+    }
+  }
+  assert.throws(() => parseFieldSpec("confirm_clean:boolean:已确认:default=maybe"), /default value must be boolean/);
+  assert.deepEqual(parseFieldSpec("empty:text:空:default=").defaultValue, "");
+  assert.deepEqual(
+    validateAnswers([parseFieldSpec("confirm_clean:boolean:已确认:required:default=false")], {}),
+    { confirm_clean: false },
+  );
+  assert.deepEqual(
+    validateAnswers([parseFieldSpec("url:text:URL:default=https://example.com:8080:required")], {}),
+    { url: "https://example.com:8080" },
+  );
+});
+
+test("bots ask --field accepts concise boolean and text shorthand end to end", t => {
+  const { home } = fixture(t);
+  const nodeOnly = dirname(process.execPath);
+  const env = cleanEnv(process.env, nodeOnly);
+  const res = runCli([
+    "ask", "--home", home, "--title", "Shorthand", "--reply-to", "t-reply",
+    "--field", "confirm_clean:boolean:已确认:required:default=true",
+    "--field", "tag_note:text:备注:default=v1:required",
+    "--field", "when:textarea:时间:default=12:30:45",
+    "--field", "pick:select:选择:a,b:default=b",
+    "--json",
+  ], home, env);
+  assert.equal(res.status, 0, res.stderr);
+  const item = JSON.parse(res.stdout).item;
+  assert.deepEqual(item.fields, [
+    { name: "confirm_clean", type: "boolean", label: "已确认", required: true, defaultValue: true },
+    { name: "tag_note", type: "text", label: "备注", required: true, defaultValue: "v1" },
+    { name: "when", type: "textarea", label: "时间", defaultValue: "12:30:45" },
+    { name: "pick", type: "select", label: "选择", defaultValue: "b", options: ["a", "b"] },
+  ]);
+});
+
 test("file attachments require existing regular files and store canonical real paths", t => {
   const { root } = fixture(t);
   const file = join(root, "notes.md");

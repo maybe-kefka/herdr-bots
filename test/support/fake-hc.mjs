@@ -212,7 +212,21 @@ if (command === "send") {
 
 if (command === "read") {
   const target = args.find(arg => !arg.startsWith("-") && !/^\d+$/.test(arg));
-  process.stdout.write(JSON.stringify({ complete: true, how: "history", text: "fake output for " + target })+ "\n");
+  const state = readState();
+  const terminal = state.terminals.find(item => item.address === target || item.name === target);
+  const output = terminal && typeof terminal.output === "string" ? terminal.output : "fake output for " + target;
+  process.stdout.write(JSON.stringify({ complete: true, how: "history", text: output }) + "\n");
+  process.exit(0);
+}
+
+if (command === "attach") {
+  const target = args.filter(arg => !arg.startsWith("-") && !/^\d+$/.test(arg)).pop();
+  if (!target) die("hc attach needs a terminal");
+  const state = readState();
+  const terminal = state.terminals.find(item => item.address === target || item.name === target);
+  if (!terminal) die("no terminal " + target);
+  if (terminal.state !== "live") die("terminal " + target + " is not live");
+  process.stdout.write(JSON.stringify({ attached: target }) + "\n");
   process.exit(0);
 }
 
@@ -260,26 +274,45 @@ if (command === "run") {
       }
       state.seq += 1;
       const address = "t" + state.seq;
-      const child = spawn(options.command[0], options.command.slice(1), {
-        cwd: options.flags.cwd || process.cwd(),
-        detached: true,
-        stdio: "ignore",
-        env: process.env,
-      });
-      child.unref();
-      const terminal = {
-        address,
-        name,
-        agent: "node",
-        cwd: options.flags.cwd || process.cwd(),
-        state: "live",
-        status: null,
-        turn: 0,
-        exit_code: null,
-        pid: child.pid,
-        argv: options.command,
-        labels: options.labels,
-      };
+      const fakeExit = process.env.FAKE_HC_RUN_FAKE_EXIT;
+      let terminal;
+      if (fakeExit !== undefined && fakeExit !== "") {
+        terminal = {
+          address,
+          name,
+          agent: "node",
+          cwd: options.flags.cwd || process.cwd(),
+          state: "finished",
+          status: null,
+          turn: 0,
+          exit_code: Number(fakeExit),
+          pid: null,
+          argv: options.command,
+          labels: options.labels,
+          output: process.env.FAKE_HC_RUN_FAKE_OUTPUT || ("fake output for " + address),
+        };
+      } else {
+        const child = spawn(options.command[0], options.command.slice(1), {
+          cwd: options.flags.cwd || process.cwd(),
+          detached: true,
+          stdio: "ignore",
+          env: process.env,
+        });
+        child.unref();
+        terminal = {
+          address,
+          name,
+          agent: "node",
+          cwd: options.flags.cwd || process.cwd(),
+          state: "live",
+          status: null,
+          turn: 0,
+          exit_code: null,
+          pid: child.pid,
+          argv: options.command,
+          labels: options.labels,
+        };
+      }
       state.terminals.push(terminal);
       writeState(state);
       return { terminal };

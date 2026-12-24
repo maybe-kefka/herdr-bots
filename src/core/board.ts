@@ -73,6 +73,9 @@ export interface BoardDiscovery {
   staleServerFile?: string | null;
 }
 
+export type BoardPlanReason = "default" | "--board" | "--no-board" | "config" | "hc-unavailable";
+export type BoardMountMode = "board" | "agent" | null;
+
 export interface BoardPlanState {
   enabled: boolean;
   action: "disabled" | "reuse" | "will-start";
@@ -85,6 +88,12 @@ export interface BoardPlanState {
   hcTerminal?: string | null;
   source?: string;
   sources?: { file: string; key: string } | null;
+  reason?: BoardPlanReason;
+  topLevel?: boolean;
+  mount?: BoardMountMode;
+  parent?: string | null;
+  attach?: boolean;
+  attachCommand?: string | null;
 }
 
 export function boardPaths(home: string) {
@@ -528,6 +537,16 @@ export function validateFields(fields: unknown): BoardField[] {
   return result;
 }
 
+function normalizeSpecDefault(field: BoardField, raw: string, where: string): string | boolean | string[] {
+  if (field.type === "boolean") {
+    const lower = raw.trim().toLowerCase();
+    if (lower === "true") return true;
+    if (lower === "false") return false;
+    throw new Error(`${where}: default value must be boolean (true or false)`);
+  }
+  return normalizeFieldValue(field, raw, where);
+}
+
 export function parseFieldSpec(spec: string): BoardField {
   const text = spec.trim();
   if (!text) throw new Error("Empty --field specification");
@@ -546,6 +565,7 @@ export function parseFieldSpec(spec: string): BoardField {
     throw new Error(`Unsupported --field type "${type}" for "${name}" (use text, textarea, select, multiselect, boolean)`);
   }
   const field: BoardField = { name, type: type as BoardFieldType, label: label.trim() || name };
+  const needsOptions = field.type === "select" || field.type === "multiselect";
   let optionsSeen = false;
   for (let i = 0; i < tokens.length; i++) {
     const token = tokens[i].trim();
@@ -556,11 +576,16 @@ export function parseFieldSpec(spec: string): BoardField {
       continue;
     }
     if (lower.startsWith("default=")) {
-      const defaultValueRaw = [token.slice(token.indexOf("=") + 1), ...tokens.slice(i + 1)].join(":");
-      field.defaultValue = normalizeFieldValue(field, defaultValueRaw, `--field ${name}`);
+      // default= 值可包含冒号（URL、时间戳等），末尾的 :required/:req 仍作为必填修饰符。
+      const remainder = [token.slice(token.indexOf("=") + 1), ...tokens.slice(i + 1)];
+      while (remainder.length > 1 && /^(required|req)$/i.test(remainder[remainder.length - 1].trim())) {
+        field.required = true;
+        remainder.pop();
+      }
+      field.defaultValue = normalizeSpecDefault(field, remainder.join(":"), `--field ${name}`);
       break;
     }
-    if ((field.type === "select" || field.type === "multiselect") && !optionsSeen) {
+    if (needsOptions && !optionsSeen) {
       const options = token.split(",").map(item => item.trim()).filter(Boolean);
       if (options.length === 0) throw new Error(`--field ${name}: expected options after label`);
       field.options = [...new Set(options)];
@@ -569,7 +594,7 @@ export function parseFieldSpec(spec: string): BoardField {
     }
     throw new Error(`Invalid --field token "${token}" for "${name}"`);
   }
-  if ((field.type === "select" || field.type === "multiselect") && !field.options?.length) {
+  if (needsOptions && !field.options?.length) {
     throw new Error(`--field ${name}: ${field.type} requires options (name:type:label:opt1,opt2)`);
   }
   return field;
@@ -920,7 +945,11 @@ export function spawnDetachedDelivery(home: string, id: string): void {
 }
 
 export function boardAssetsDir(): string {
-  return join(ASSETS_DIR, "board");
+  const bundled = join(ASSETS_DIR, "board");
+  if (existsSync(bundled)) return bundled;
+  // dist/ 源码运行模式：静态产物统一构建到随包 Skill 资产目录，避免维护第二份手写副本。
+  const built = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "assets", "board");
+  return existsSync(built) ? built : bundled;
 }
 
 export function readBoardAsset(name: "index.html" | "app.js" | "styles.css"): string | null {

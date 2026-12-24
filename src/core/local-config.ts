@@ -12,7 +12,7 @@ type Scope = (typeof scopes)[number];
 export type SkillSelection = boolean | string[];
 export interface LocalSettings {
   trust?: TrustPolicy;
-  board?: boolean;
+  board?: boolean | null;
   context?: Partial<Record<Scope, boolean>>;
   skills?: Partial<Record<Scope, SkillSelection>>;
 }
@@ -20,7 +20,7 @@ export interface LocalSettings {
 export interface EffectiveSettings {
   chain: string[];
   trust: TrustPolicy;
-  board: boolean;
+  board: boolean | null;
   trustedRoots: string[];
   context: Record<Scope, boolean>;
   skills: Record<Scope, SkillSelection>;
@@ -287,7 +287,7 @@ export function resolveSettings(config: LoadedConfig, bot: BotDefinition, ref: s
   };
   const sources: EffectiveSettings["sources"] = {};
   let trust: TrustPolicy = "inherit";
-  let board = bot.board ?? false;
+  let board: boolean | null = bot.board;
   const roots = trustedRoots(config);
   if (roots.file) sources.trustedRoots = { file: roots.file, key: "trustedRoots" };
   const overrides = [

@@ -56,24 +56,40 @@ function snapshot(dir: string): Array<[string, number, string]> {
   return rows;
 }
 
-test("board config defaults false and layers bot, defaults, bots and roles with strict validation", async t => {
-  const { home, botConfig, config } = fixture(t);
-  const plan = () => buildLaunchPlan("helper", { homeOpts: home, cwd: home });
+test("board config defaults to auto and layers bot, defaults, bots and roles with strict validation", async t => {
+  const { root, home, botConfig, config } = fixture(t);
+  const env = cleanEnv();
+  const plan = () => buildLaunchPlan("helper", { homeOpts: home, cwd: home, env });
   let p = await plan();
-  assert.equal(p.board.enabled, false);
-  assert.equal(p.board.action, "disabled");
-  assert.equal(p.childEnvVars.BOTS_BOARD_URL, undefined);
-  assert.equal(p.config.board, false);
+  assert.equal(p.board.enabled, true);
+  assert.equal(p.board.action, "will-start");
+  assert.equal(p.board.reason, "default");
+  assert.equal(p.board.topLevel, true);
+  assert.equal(p.board.mount, "board");
+  assert.equal(p.board.parent, "bots-board");
+  assert.equal(p.board.attach, true);
+  assert.equal(p.board.attachCommand, "hc attach --history 200 <id>");
+  assert.equal(p.childEnvVars.BOTS_BOARD_URL, "http://127.0.0.1:4317");
+  assert.equal(p.config.board, null);
+  assert.equal(p.config.sources.board, undefined);
+
+  const noHc = cleanEnv(process.env, dirname(process.execPath));
+  const noHcPlan = await buildLaunchPlan("helper", { homeOpts: home, cwd: home, env: noHc });
+  assert.equal(noHcPlan.board.enabled, false);
+  assert.equal(noHcPlan.board.reason, "hc-unavailable");
+  assert.equal(noHcPlan.childEnvVars.BOTS_BOARD_URL, undefined);
 
   writeFileSync(botConfig, JSON.stringify({ board: true }));
   p = await plan();
   assert.equal(p.board.enabled, true);
   assert.equal(p.board.action, "will-start");
-  assert.equal(p.childEnvVars.BOTS_BOARD_URL, "http://127.0.0.1:4317");
+  assert.equal(p.board.reason, "config");
+  assert.equal(p.config.board, true);
 
   writeFileSync(config, JSON.stringify({ defaults: { launch: { cli: "pi" }, board: false } }));
   p = await plan();
   assert.equal(p.board.enabled, false);
+  assert.equal(p.board.reason, "config");
   assert.equal(p.config.board, false);
   assert.equal(p.config.sources.board.file, config);
 
@@ -91,7 +107,7 @@ test("board config defaults false and layers bot, defaults, bots and roles with 
   assert.equal(p.board.action, "will-start");
 
   writeFileSync(config, JSON.stringify({ defaults: { launch: { cli: "pi" }, board: true }, bots: { helper: { board: false } } }));
-  p = await buildLaunchPlan("", { homeOpts: home, role: "helper", cwd: home }).catch(() => null) as typeof p | null;
+  p = await buildLaunchPlan("", { homeOpts: home, role: "helper", cwd: home, env }).catch(() => null) as typeof p | null;
   // Role-only resolution needs a team; create one to verify role precedence.
   assert.equal(p, null);
   mkdirSync(join(home, ".herdr-bots", "teams", "crew"), { recursive: true });
@@ -103,7 +119,7 @@ test("board config defaults false and layers bot, defaults, bots and roles with 
     bots: { helper: { board: false } },
     roles: { "crew/member": { board: true } },
   }));
-  const teamPlan = await buildLaunchPlan("", { homeOpts: home, team: "crew", cwd: home });
+  const teamPlan = await buildLaunchPlan("", { homeOpts: home, team: "crew", cwd: home, env });
   assert.equal(teamPlan.board.enabled, true);
   assert.equal(teamPlan.config.board, true);
 
@@ -112,6 +128,19 @@ test("board config defaults false and layers bot, defaults, bots and roles with 
   writeFileSync(botConfig, JSON.stringify({ board: "yes" }));
   writeFileSync(config, JSON.stringify({ defaults: { launch: { cli: "pi" } } }));
   await assert.rejects(plan(), /Invalid board/);
+
+  // CLI flags override config: --no-board disables explicit true, --board re-enables explicit false.
+  writeFileSync(botConfig, JSON.stringify({}));
+  const disabled = await buildLaunchPlan("helper", { homeOpts: home, cwd: home, env, board: false });
+  assert.equal(disabled.board.enabled, false);
+  assert.equal(disabled.board.reason, "--no-board");
+  writeFileSync(config, JSON.stringify({ defaults: { launch: { cli: "pi" }, board: false } }));
+  const forced = await buildLaunchPlan("helper", { homeOpts: home, cwd: home, env, board: true });
+  assert.equal(forced.board.enabled, true);
+  assert.equal(forced.board.reason, "--board");
+  writeFileSync(botConfig, JSON.stringify({}));
+  writeFileSync(config, JSON.stringify({ defaults: { launch: { cli: "pi" } } }));
+  assert.ok(root);
 });
 
 test("resolve --board is strictly read-only and reports disabled, will-start and reuse", async t => {

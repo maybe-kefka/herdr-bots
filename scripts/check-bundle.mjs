@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 const output = "skills/herdr-bots/scripts";
 const manifest = "skills/herdr-bots/package.json";
-const inputs = ["src", "assets", "scripts/bundle-skill.mjs", "scripts/clean-dist.mjs", "package.json", "package-lock.json", "npm-shrinkwrap.json", "tsconfig.json"];
+const inputs = ["src", "assets", "scripts/bundle-skill.mjs", "scripts/clean-dist.mjs", "package.json", "package-lock.json", "npm-shrinkwrap.json", "tsconfig.json", "tsconfig.board-ui.json"];
 const products = [`${output}/bots.mjs`, `${output}/adapters`, `${output}/assets`, manifest];
 
 function check(dir) {

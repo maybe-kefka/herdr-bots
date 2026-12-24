@@ -18,7 +18,7 @@ Inspect `bots config`, `bots config <bot> --json` or `bots config --role <team/r
 
 ## Ask the user on the board
 
-When you need a structured decision, approval or filled form from the user, use `bots ask` to place a card on the single-instance Kanban and ask board. The command returns `id`, `url`, `boardRunning`, `replyTo` and `nextStep`/`guidance` in text and `--json` output. Send the direct URL to the user and wait for the `[BOARD_REPLY]` message after they submit the form. Attach reference files with `--file` (only whitelisted real files are previewed). Use `bots inbox ls/show/reply` when no browser is available. Manage the board with `bots board [start]`, `bots board status --json` and `bots board stop --json`; pass `--board` to `bots run` or `bots team run` to ensure the unique instance is running and advertise `BOTS_BOARD_URL`. See the board guide in `bots --skill`.
+When you need a structured decision, approval or filled form from the user, use `bots ask` to place a card on the single-instance Kanban and ask board. The command returns `id`, `url`, `boardRunning`, `replyTo` and `nextStep`/`guidance` in text and `--json` output. Send the direct URL to the user and wait for the `[BOARD_REPLY]` message after they submit the form. Attach reference files with `--file` (only whitelisted real files are previewed). Use `bots inbox ls/show/reply` when no browser is available. Manage the board with `bots board [start]`, `bots board status --json` and `bots board stop --json`. Top-level `bots run` / `bots team run` auto-enable the unique instance when `hc` is available and advertise `BOTS_BOARD_URL`; use `--no-board` or `board: false` to opt out. See the board guide in `bots --skill`.
 
 ## Choose where to write
 

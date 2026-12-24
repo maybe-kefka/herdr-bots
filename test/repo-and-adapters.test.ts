@@ -283,7 +283,7 @@ test("AGY run materializes the tagged bundle and exposes root-level Bot, Team an
     writeFileSync(join(repoContext.dir, "repo-note.txt"), "repo root note\n");
 
     const plan = await buildLaunchPlan("", {
-      homeOpts: home, team: "crew", cwd: repoDir, repo: repoDir, cli: "agy",
+      homeOpts: home, team: "crew", cwd: repoDir, repo: repoDir, cli: "agy", board: false,
     });
     const composed = plan.cliCommand.composedPrompt!;
     const bundleDir = composed.outputPath.replace(/[\\/]AGENTS\.md$/, "");

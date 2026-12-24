@@ -34,7 +34,7 @@ if (bot === "coordinator") {
   const denied = spawnSync("bots", ["doc", "write", bot, "--content", "blocked"], { encoding: "utf8" });
   assert.equal(denied.status, 1);
   assert.match(denied.stderr, /Permission denied/);
-  run("bots", "run", "helper", "--cwd", cwd);
+  run("bots", "run", "helper", "--cwd", cwd, "--no-board");
 }
 run("bots", "repo", "write", "--content", `repo memory from ${bot}`);
 writeFileSync(join(home, `${bot}.done`), process.env.BOTS_CURRENT_REPO);

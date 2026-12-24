@@ -32,7 +32,7 @@ function fixture(t: TestContext) {
   git("init", "-q", "--template=");
   git("config", "user.name", "Test");
   git("config", "user.email", "test@example.org");
-  for (const file of [".githooks", "scripts", "package.json", "package-lock.json", "tsconfig.json"]) {
+  for (const file of [".githooks", "scripts", "package.json", "package-lock.json", "tsconfig.json", "tsconfig.board-ui.json"]) {
     cpSync(file, path(file), { recursive: true });
   }
   cpSync("node_modules", path("node_modules"), { recursive: true, verbatimSymlinks: true });
@@ -42,6 +42,10 @@ function fixture(t: TestContext) {
   write("src/entry.ts", 'import colors from "picocolors"; console.log(colors.green(__HERDR_BOTS_VERSION__));');
   write("src/adapters/old.ts", "export default 1;");
   write("assets/a file", "original");
+  mkdirSync(path("src/board-ui"), { recursive: true });
+  write("src/board-ui/index.html", "<!doctype html><title>fixture board</title><div id=\"app-root\"></div>");
+  write("src/board-ui/main.tsx", 'import { render } from "preact";\nrender(<div class="fixture">board</div>, document.getElementById("app-root")!);\n');
+  write("src/board-ui/styles.css", '@import "@xterm/xterm/css/xterm.css";\n.fixture { color: #111; }\n');
   bundle();
   git("add", ".");
   git("commit", "-qm", "baseline");
@@ -138,7 +142,7 @@ test("real commits check staged inputs and bundles independently of unstaged edi
   git("commit", "-qm", "docs only", "--", "README.md");
   assert.equal(git("diff", "--cached", "--name-only"), "src/entry.ts");
   git("restore", "--staged", "src");
-  for (const file of ["package-lock.json", "scripts/bundle-skill.mjs", "scripts/clean-dist.mjs", "tsconfig.json"]) {
+  for (const file of ["package-lock.json", "scripts/bundle-skill.mjs", "scripts/clean-dist.mjs", "tsconfig.json", "tsconfig.board-ui.json"]) {
     write(file, "{}");
     git("add", file);
     assert.match(run(false, "git", "commit", "-qm", "missing dependencies"), /npm ci/);
@@ -172,4 +176,15 @@ test("real commits catch missing, extra, deleted and version-dependent bundle fi
   write("skills/herdr-bots/package.json", "{}");
   git("add", "skills/herdr-bots/package.json");
   reject(/package\.json/);
+});
+
+test("frontend source changes participate in staged bundle verification", t => {
+  const { git, install, write, reject, bundle } = fixture(t);
+  install();
+  write("src/board-ui/main.tsx", 'import { render } from "preact";\nrender(<div class="changed">changed</div>, document.body);\n');
+  git("add", "src/board-ui/main.tsx");
+  reject(/assets\/board\/app\.js|assets\/board/);
+  bundle();
+  git("add", ".");
+  git("commit", "-qm", "update board ui");
 });

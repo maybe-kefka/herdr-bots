@@ -30,7 +30,8 @@ function addCommonLaunchOptions(cmd: Command, defaultCwdDesc: string): Command {
     .option("--thinking <level>", "Explicit thinking / effort override")
     .option("--fallback [index]", "Use fallback launch entry (default index: 0)")
     .option("--ephemeral", "Request a temporary session where supported", false)
-    .option("--board", "Ensure the single-instance board is running and expose BOTS_BOARD_URL", false);
+    .option("--board", "Force the single-instance board on and expose BOTS_BOARD_URL (top-level launches mount under it)")
+    .option("--no-board", "Disable the board for this launch even when enabled by default or config");
 }
 
 function buildPlanFromOpts(botRef: string | undefined, opts: Record<string, unknown>, fallbackCwd?: string, team?: string) {
@@ -61,8 +62,16 @@ function buildPlanFromOpts(botRef: string | undefined, opts: Record<string, unkn
     thinking: opts.thinking as string | undefined,
     fallbackIndex: parseFallbackOption(opts.fallback as boolean | string | undefined),
     ephemeral: Boolean(opts.ephemeral),
-    board: Boolean(opts.board),
+    board: opts.board as boolean | undefined,
   });
+}
+
+function boardReasonLabel(reason: string | undefined): string {
+  if (reason === "--no-board") return "--no-board";
+  if (reason === "--board") return "--board";
+  if (reason === "config") return "config board=false";
+  if (reason === "hc-unavailable") return "hc unavailable";
+  return reason ?? "disabled";
 }
 
 function printLaunchPlan(plan: LaunchPlan, asJson: boolean): void {
@@ -106,10 +115,19 @@ function printLaunchPlan(plan: LaunchPlan, asJson: boolean): void {
   }
   if (plan.board.enabled) {
     const board = plan.board;
+    const parent = board.mount === "board"
+      ? `parent=${board.parent ?? "bots-board"} (outlive-parent, no-notify)`
+      : board.mount === "agent"
+        ? `parent=${board.parent ?? "-"} (preserved)`
+        : "parent=-";
+    const attach = board.attach ? `attach=${board.attachCommand ?? "hc attach --history 200 <id>"}` : "attach=off";
     const state = board.action === "reuse"
       ? `reuse ${board.url}${board.hostHome ? ` (hostHome=${board.hostHome})` : ""}`
       : `will-start http://${board.host}:${board.port} on run`;
-    console.log(`${pc.dim("board:")}    ${state}`);
+    console.log(`${pc.dim("board:")}    ${state} [${parent}; ${attach}]`);
+  } else {
+    const why = boardReasonLabel(plan.board.reason);
+    console.log(`${pc.dim("board:")}    disabled (${why})`);
   }
   console.log(`${pc.dim("command:")}  ${formatCommand(plan.cliCommand.cmd, plan.cliCommand.args)}`);
   if (plan.hcCommand) {
@@ -177,8 +195,8 @@ function registerTeamCommands(program: Command) {
         console.log(`${name} leader=${t.leader} cwd=${roles[0].cwd}`);
         for (const { role, bot, mode, spawn, launch, trust, board } of roles) {
           const boardText = board.enabled
-            ? ` board=${board.action}${board.url ? ` ${board.url}` : ""}`
-            : " board=disabled";
+            ? ` board=${board.action}${board.url ? ` ${board.url}` : ""}[parent=${board.parent ?? "-"};attach=${board.attach ? "on" : "off"};mount=${board.mount ?? "-"}]`
+            : ` board=disabled(${boardReasonLabel(board.reason)})`;
           console.log(`${role} -> ${bot} (${mode}) spawn=[${spawn.join(", ")}] ${launch.cli}/${launch.provider ?? "default"}/${launch.model ?? "default"} (${launch.thinking ?? "-"}) trust=${trust}${boardText}`);
         }
         return;

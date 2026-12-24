@@ -27,6 +27,8 @@ export interface BoardTerminalView {
   labels: Record<string, string>;
   group: BoardTerminalGroup;
   workspaceMatch: boolean;
+  workspace: string | null;
+  kind: string | null;
 }
 
 export interface BoardTerminalSnapshot {
@@ -115,6 +117,7 @@ export function buildTerminalView(
   detail: Record<string, unknown> | null,
   openTargets: Set<string>,
   hostHome: string,
+  workspaceRoots: string[] = [hostHome],
 ): BoardTerminalView {
   const rawLabels = isRecord(raw.labels) ? raw.labels : {};
   const detailLabels = detail && isRecord(detail.labels) ? detail.labels : {};
@@ -124,6 +127,13 @@ export function buildTerminalView(
   }
   const address = String(raw.address ?? "");
   const cwd = typeof raw.cwd === "string" ? raw.cwd : null;
+  let workspace: string | null = null;
+  if (cwd) {
+    for (const root of workspaceRoots) {
+      if (!root || !isInsideDir(cwd, root)) continue;
+      if (!workspace || root.length > workspace.length) workspace = root;
+    }
+  }
   const base = {
     address,
     name: typeof raw.name === "string" && raw.name ? raw.name : null,
@@ -136,7 +146,9 @@ export function buildTerminalView(
     parent: typeof raw.parent === "string" ? raw.parent : null,
     exitCode: typeof raw.exit_code === "number" ? raw.exit_code : (typeof raw.exitCode === "number" ? raw.exitCode : null),
     labels,
-    workspaceMatch: cwd ? isInsideDir(cwd, hostHome) : false,
+    workspaceMatch: workspace !== null,
+    workspace,
+    kind: labels.kind ?? null,
     group: "idle" as BoardTerminalGroup,
   };
   base.group = classifyTerminal(base, openTargets);
@@ -375,7 +387,7 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
     for (const raw of rawTerminals) {
       const address = String(raw.address ?? "");
       const detail = hcGetTerminal(address, { ...hcOptions, timeout: 2000 });
-      const view = buildTerminalView(raw, detail, openTargets, home);
+      const view = buildTerminalView(raw, detail, openTargets, home, workspaces);
       // 看板不展示单个 board 服务终端自身，避免用户误 kill 唯一实例。
       if (view.labels.kind === "board") continue;
       views.push(view);
