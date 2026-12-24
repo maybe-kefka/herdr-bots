@@ -47,11 +47,158 @@ async function waitFor<T>(fn: () => Promise<T>, predicate: (value: T) => boolean
   return last;
 }
 
+function attachTestEnv(fake: ReturnType<typeof installFakeHc>, extra: Record<string, string> = {}): NodeJS.ProcessEnv {
+  const base = cleanEnv();
+  for (const key of Object.keys(base)) {
+    if (key.startsWith("FAKE_HC_ATTACH_")) delete base[key];
+  }
+  return fake.env({ ...base, ...extra });
+}
+
 async function startController(t: TestContext, options: Parameters<typeof createBoardServer>[0]) {
   const controller = createBoardServer({ host: "127.0.0.1", port: 0, ...options });
   const info = await controller.start();
   t.after(async () => { await controller.stop(); });
   return { controller, info };
+}
+
+interface SseFrame {
+  event: string;
+  data: string;
+  json: unknown;
+}
+
+function parseSseFrames(text: string): SseFrame[] {
+  const frames: SseFrame[] = [];
+  for (const block of text.split(/\n\n/)) {
+    let event = "message";
+    const data: string[] = [];
+    for (const line of block.split(/\r?\n/)) {
+      if (line.startsWith("event:")) event = line.slice(6).trim();
+      else if (line.startsWith("data:")) data.push(line.slice(5).trimStart());
+    }
+    if (!data.length) continue;
+    const raw = data.join("\n");
+    let json: unknown = null;
+    try { json = JSON.parse(raw); } catch { /* non-json payload */ }
+    frames.push({ event, data: raw, json });
+  }
+  return frames;
+}
+
+async function fullStream(info: { url: string; token: string }, path: string) {
+  const response = await request(info, path);
+  const text = await response.text();
+  return { response, events: parseSseFrames(text), text };
+}
+
+async function openSse(info: { url: string; token: string }, path: string) {
+  const abort = new AbortController();
+  const response = await fetch(`${info.url}${path}`, {
+    headers: { Authorization: `Bearer ${info.token}` },
+    signal: abort.signal,
+  });
+  const reader = response.body!.getReader();
+  const decoder = new TextDecoder();
+  const events: SseFrame[] = [];
+  let buffer = "";
+  let pings = 0;
+  let ended = false;
+  let cursor = 0;
+  const consume = () => {
+    let index: number;
+    while ((index = buffer.indexOf("\n\n")) >= 0) {
+      const block = buffer.slice(0, index);
+      buffer = buffer.slice(index + 2);
+      let event = "message";
+      const data: string[] = [];
+      for (const line of block.split("\n")) {
+        if (line.startsWith(":")) { pings += 1; continue; }
+        if (line.startsWith("event:")) event = line.slice(6).trim();
+        else if (line.startsWith("data:")) data.push(line.slice(5).trimStart());
+      }
+      if (!data.length) continue;
+      const raw = data.join("\n");
+      let json: unknown = null;
+      try { json = JSON.parse(raw); } catch { /* non-json payload */ }
+      events.push({ event, data: raw, json });
+    }
+  };
+  void (async () => {
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) { ended = true; return; }
+        buffer += decoder.decode(value, { stream: true });
+        consume();
+      }
+    } catch { /* aborted or closed */ }
+  })();
+  const sleep = (ms: number) => new Promise(resolvePromise => setTimeout(resolvePromise, ms));
+  return {
+    response,
+    events,
+    get pings() { return pings; },
+    get ended() { return ended; },
+    async nextEvent(name: string, predicate: (frame: SseFrame) => boolean = () => true, timeoutMs = 4000) {
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        while (cursor < events.length) {
+          const frame = events[cursor++];
+          if (frame.event === name && predicate(frame)) return frame;
+        }
+        await sleep(15);
+      }
+      throw new Error(`timed out waiting for SSE ${name}; events=${JSON.stringify(events)} pings=${pings} ended=${ended}`);
+    },
+    async waitForPing(timeoutMs = 2000) {
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        if (pings > 0) return;
+        await sleep(15);
+      }
+      throw new Error(`timed out waiting for SSE heartbeat; pings=${pings}`);
+    },
+    async waitEnded(timeoutMs = 3000) {
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        if (ended) return;
+        await sleep(15);
+      }
+      throw new Error("timed out waiting for SSE stream to end");
+    },
+    close() { try { abort.abort(); } catch { /* already closed */ } },
+  };
+}
+
+async function waitForPid(pidFile: string, timeoutMs = 3000): Promise<number> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (existsSync(pidFile)) {
+      const raw = readFileSync(pidFile, "utf8").trim();
+      if (/^\d+$/.test(raw)) return Number(raw);
+    }
+    await new Promise(resolvePromise => setTimeout(resolvePromise, 20));
+  }
+  throw new Error(`timed out waiting for pid file ${pidFile}`);
+}
+
+function processAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function waitForProcessExit(pid: number, timeoutMs = 3000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (!processAlive(pid)) return;
+    await new Promise(resolvePromise => setTimeout(resolvePromise, 20));
+  }
+  throw new Error(`process ${pid} is still alive after ${timeoutMs}ms`);
 }
 
 test("health is minimal, browser auth exchanges token for an HttpOnly cookie, and api routes require auth", async t => {
@@ -339,7 +486,7 @@ test("terminal snapshots group live hc terminals, filter the current workspace a
   const env = fake.env(cleanEnv());
   fake.update(state => {
     state.terminals.push(
-      { address: "t1", name: "working-one", agent: "pi", cwd: home, state: "live", status: { app: "pi", state: "working" }, labels: { bot: "worker" } },
+      { address: "t1", name: "working-one", agent: "pi", cwd: home, state: "live", status: { app: "pi", state: "working" }, cols: 132, rows: 43, labels: { bot: "worker" } },
       { address: "t2", name: "blocked-one", agent: "pi", cwd: home, state: "live", status: { app: "pi", state: "blocked" }, labels: {} },
       { address: "t3", name: "outside-one", agent: "pi", cwd: outside, state: "live", status: { app: "pi", state: "done" }, labels: {} },
       { address: "t4", name: "finished-one", agent: "bash", cwd: home, state: "finished", status: null, exit_code: 0, labels: {} },
@@ -368,6 +515,11 @@ test("terminal snapshots group live hc terminals, filter the current workspace a
   assert.equal(t1.labels.bot, "worker");
   assert.equal(t1.name, "working-one");
   assert.equal(t1.status, "working");
+  assert.equal(t1.cols, 132);
+  assert.equal(t1.rows, 43);
+  const t2View = current.terminals.find((terminal: { address: string }) => terminal.address === "t2");
+  assert.equal(t2View.cols, null);
+  assert.equal(t2View.rows, null);
 
   const all = await request(info, "/api/terminals?scope=all").then(response => response.json());
   assert.equal(all.scope, "all");
@@ -380,6 +532,12 @@ test("terminal snapshots group live hc terminals, filter the current workspace a
 
   const output = await request(info, "/api/terminals/read?id=t1&lines=50").then(response => response.json());
   assert.equal(output.output, "fake output for t1");
+  assert.equal(output.cols, 132);
+  assert.equal(output.rows, 43);
+  const outputWithoutDims = await request(info, "/api/terminals/read?id=t2&lines=50").then(response => response.json());
+  assert.equal(outputWithoutDims.output, "fake output for t2");
+  assert.equal(outputWithoutDims.cols, null);
+  assert.equal(outputWithoutDims.rows, null);
   const kill = await request(info, "/api/terminals/kill", {
     method: "POST", headers: { Origin: info.url }, body: JSON.stringify({ id: "t2" }),
   });
@@ -404,6 +562,217 @@ test("terminal snapshots group live hc terminals, filter the current workspace a
   assert.equal(missingKill.status, 404);
   assert.equal(fake.readState().terminals.find((terminal: { address: string }) => terminal.address === "t7").state, "live");
   assert.ok(fake.readState().terminals.some((terminal: { address: string }) => terminal.address === "machine/t8"));
+});
+
+test("terminal stream enforces auth and validation and clamps history", async t => {
+  const { root, home } = fixture(t);
+  const fake = installFakeHc(root);
+  const env = attachTestEnv(fake, { FAKE_HC_ATTACH_EXIT_CODE: "0" });
+  fake.update(state => {
+    state.terminals.push({ address: "t1", name: "live-one", cwd: home, state: "live", cols: 132, rows: 43, labels: {} });
+  });
+  const { info } = await startController(t, { home, hcEnabled: true, pollIntervalMs: 5000, deliveryIntervalMs: 5000, env });
+
+  const unauthorized = await fetch(`${info.url}/api/terminals/stream?id=t1`);
+  assert.equal(unauthorized.status, 401);
+  const invalid = await request(info, "/api/terminals/stream?id=bad%20id");
+  assert.equal(invalid.status, 400);
+  const malformed = await request(info, "/api/terminals/stream?id=bad!id");
+  assert.equal(malformed.status, 400);
+  const missing = await request(info, "/api/terminals/stream?id=t-missing");
+  assert.equal(missing.status, 404);
+
+  const exchange = await fetch(`${info.url}/?token=${encodeURIComponent(info.token)}`, { redirect: "manual" });
+  const cookie = exchange.headers.get("set-cookie")?.split(";")[0] ?? "";
+  assert.ok(cookie.includes("bots_board_token="));
+  const cookieStream = await fetch(`${info.url}/api/terminals/stream?id=t1&history=42`, { headers: { Cookie: cookie } });
+  assert.equal(cookieStream.status, 200);
+  assert.match(cookieStream.headers.get("content-type") ?? "", /text\/event-stream/);
+  await cookieStream.text();
+
+  const high = await fullStream(info, "/api/terminals/stream?id=t1&history=99999");
+  assert.equal(high.response.status, 200);
+  assert.match(high.response.headers.get("content-type") ?? "", /text\/event-stream/);
+  assert.equal(high.events[0]?.event, "meta");
+  const low = await fullStream(info, "/api/terminals/stream?id=t1&history=-9");
+  assert.equal(low.response.status, 200);
+  const invalidHistory = await fullStream(info, "/api/terminals/stream?id=t1&history=abc");
+  assert.equal(invalidHistory.response.status, 200);
+  const defaultHistory = await fullStream(info, "/api/terminals/stream?id=t1");
+  assert.equal(defaultHistory.response.status, 200);
+
+  const histories = fake.logs()
+    .filter(entry => entry.cmd === "attach")
+    .map(entry => entry.args[entry.args.indexOf("--history") + 1]);
+  assert.deepEqual(histories, ["42", "2000", "0", "200", "200"]);
+
+  const disabled = fixture(t);
+  const disabledServer = await startController(t, { home: disabled.home, hcEnabled: false, env: cleanEnv() });
+  const unavailable = await request(disabledServer.info, "/api/terminals/stream?id=t1");
+  assert.equal(unavailable.status, 503);
+});
+
+test("terminal stream live pushes lossless base64 chunks, size updates and heartbeats", async t => {
+  const { root, home } = fixture(t);
+  const fake = installFakeHc(root);
+  const pidFile = join(root, "observer.pid");
+  const first = Buffer.concat([Buffer.from("\x1b[32mhi "), Buffer.from([0xe4, 0xbd])]);
+  const second = Buffer.concat([Buffer.from([0xa0]), Buffer.from(" 世界\x1b[0m\r\n")]);
+  const raw = Buffer.concat([first, second]);
+  const env = attachTestEnv(fake, {
+    FAKE_HC_ATTACH_CHUNKS_B64: `${first.toString("base64")},${second.toString("base64")}`,
+    FAKE_HC_ATTACH_CHUNK_DELAY_MS: "120",
+    FAKE_HC_ATTACH_HOLD: "1",
+    FAKE_HC_ATTACH_PID_FILE: pidFile,
+  });
+  fake.update(state => {
+    state.terminals.push({ address: "t-live", name: "live-stream", cwd: home, state: "live", cols: 132, rows: 43, labels: {} });
+  });
+  const { controller, info } = await startController(t, {
+    home, hcEnabled: true, pollIntervalMs: 5000, deliveryIntervalMs: 5000, env,
+    terminalStreamHeartbeatMs: 40, terminalObserverKillGraceMs: 100,
+  });
+  const stream = await openSse(info, "/api/terminals/stream?id=t-live&history=150");
+  t.after(() => stream.close());
+  assert.equal(stream.response.status, 200);
+  assert.match(stream.response.headers.get("content-type") ?? "", /text\/event-stream/);
+
+  const meta = await stream.nextEvent("meta");
+  assert.deepEqual(meta.json, { id: "t-live", mode: "live", cols: 132, rows: 43, state: "live" });
+  const chunks: Buffer[] = [];
+  let total = 0;
+  while (total < raw.length) {
+    const frame = await stream.nextEvent("chunk");
+    const bytes = Buffer.from((frame.json as { data: string }).data, "base64");
+    chunks.push(bytes);
+    total += bytes.length;
+  }
+  assert.deepEqual(Buffer.concat(chunks), raw, "chunk events must preserve every raw byte including split UTF-8 and ANSI");
+  assert.ok(chunks.length >= 2, "split stdout chunks must arrive as base64 chunk events");
+
+  const attachLog = fake.logs().find(entry => entry.cmd === "attach");
+  assert.ok(attachLog, "live stream must spawn hc attach");
+  assert.ok(attachLog.args.includes("--observe"));
+  assert.equal(attachLog.args[attachLog.args.indexOf("--history") + 1], "150");
+  assert.equal(attachLog.args[attachLog.args.length - 1], "t-live");
+
+  await stream.waitForPing(1500);
+  fake.update(state => {
+    const terminal = state.terminals.find((entry: { address: string }) => entry.address === "t-live");
+    terminal.cols = 140;
+    terminal.rows = 50;
+  });
+  controller.refreshTerminals("stream-size-test");
+  const size = await stream.nextEvent("size");
+  assert.deepEqual(size.json, { id: "t-live", cols: 140, rows: 50 });
+
+  const pid = await waitForPid(pidFile);
+  t.after(() => { if (processAlive(pid)) { try { process.kill(pid, "SIGKILL"); } catch { /* exited */ } } });
+  stream.close();
+  await waitForProcessExit(pid, 2500);
+});
+
+test("terminal stream ends cleanly when observer exits and falls back to 80x24 dimensions", async t => {
+  const { root, home } = fixture(t);
+  const fake = installFakeHc(root);
+  const raw = Buffer.from("\x1b[35mbye\x1b[0m\r\n");
+  const env = attachTestEnv(fake, {
+    FAKE_HC_ATTACH_CHUNKS_B64: raw.toString("base64"),
+    FAKE_HC_ATTACH_CHUNK_DELAY_MS: "30",
+    FAKE_HC_ATTACH_EXIT_CODE: "0",
+  });
+  fake.update(state => {
+    state.terminals.push({ address: "t-exit", name: "exiting", cwd: home, state: "live", labels: {} });
+  });
+  const { info } = await startController(t, { home, hcEnabled: true, pollIntervalMs: 5000, deliveryIntervalMs: 5000, env });
+  const { response, events } = await fullStream(info, "/api/terminals/stream?id=t-exit&history=200");
+  assert.equal(response.status, 200);
+  const meta = events.find(frame => frame.event === "meta");
+  assert.deepEqual(meta?.json, { id: "t-exit", mode: "live", cols: 80, rows: 24, state: "live" });
+  const decoded = Buffer.concat(events
+    .filter(frame => frame.event === "chunk")
+    .map(frame => Buffer.from((frame.json as { data: string }).data, "base64")));
+  assert.deepEqual(decoded, raw);
+  const end = events.find(frame => frame.event === "end");
+  assert.ok(end, "observer exit must emit an end event");
+  assert.deepEqual(end.json, { id: "t-exit", reason: "finished" });
+  assert.equal(events[events.length - 1]?.event, "end");
+});
+
+test("terminal stream returns snapshot meta and end for finished terminals without attaching", async t => {
+  const { root, home } = fixture(t);
+  const fake = installFakeHc(root);
+  fake.update(state => {
+    state.terminals.push({ address: "t-fin", name: "finished-one", cwd: home, state: "finished", exit_code: 0, cols: 100, rows: 30, output: "done", labels: {} });
+  });
+  const env = attachTestEnv(fake);
+  const { info } = await startController(t, { home, hcEnabled: true, pollIntervalMs: 5000, deliveryIntervalMs: 5000, env });
+  const { response, events } = await fullStream(info, "/api/terminals/stream?id=t-fin&history=500");
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("content-type") ?? "", /text\/event-stream/);
+  assert.deepEqual(events.map(frame => frame.event), ["meta", "end"]);
+  assert.deepEqual(events[0]?.json, { id: "t-fin", mode: "snapshot", cols: 100, rows: 30, state: "finished" });
+  assert.deepEqual(events[1]?.json, { id: "t-fin", reason: "finished" });
+  assert.equal(fake.logs().filter(entry => entry.cmd === "attach").length, 0, "finished snapshots must not spawn hc attach");
+});
+
+test("terminal stream kills observer on client disconnect and controller stop", async t => {
+  for (const mode of ["disconnect", "stop"] as const) {
+    const { root, home } = fixture(t);
+    const fake = installFakeHc(root);
+    const pidFile = join(root, `observer-${mode}.pid`);
+    const env = attachTestEnv(fake, {
+      FAKE_HC_ATTACH_HOLD: "1",
+      FAKE_HC_ATTACH_PID_FILE: pidFile,
+    });
+    fake.update(state => {
+      state.terminals.push({ address: "t-live", name: "live-hold", cwd: home, state: "live", cols: 90, rows: 28, labels: {} });
+    });
+    const { controller, info } = await startController(t, {
+      home, hcEnabled: true, pollIntervalMs: 5000, deliveryIntervalMs: 5000, env,
+      terminalObserverKillGraceMs: 100,
+    });
+    const stream = await openSse(info, "/api/terminals/stream?id=t-live");
+    t.after(() => stream.close());
+    await stream.nextEvent("meta");
+    const pid = await waitForPid(pidFile);
+    t.after(() => { if (processAlive(pid)) { try { process.kill(pid, "SIGKILL"); } catch { /* exited */ } } });
+    assert.ok(processAlive(pid));
+    if (mode === "disconnect") {
+      stream.close();
+      await waitForProcessExit(pid, 2500);
+    } else {
+      await controller.stop();
+      await waitForProcessExit(pid, 1000);
+      await stream.waitEnded(1500);
+    }
+  }
+});
+
+test("terminal stream escalates observer termination to SIGKILL after the grace timeout", async t => {
+  const { root, home } = fixture(t);
+  const fake = installFakeHc(root);
+  const pidFile = join(root, "observer-ignore-term.pid");
+  const env = attachTestEnv(fake, {
+    FAKE_HC_ATTACH_HOLD: "1",
+    FAKE_HC_ATTACH_IGNORE_TERM: "1",
+    FAKE_HC_ATTACH_PID_FILE: pidFile,
+  });
+  fake.update(state => {
+    state.terminals.push({ address: "t-live", name: "live-stubborn", cwd: home, state: "live", cols: 90, rows: 28, labels: {} });
+  });
+  const { info } = await startController(t, {
+    home, hcEnabled: true, pollIntervalMs: 5000, deliveryIntervalMs: 5000, env,
+    terminalObserverKillGraceMs: 60,
+  });
+  const stream = await openSse(info, "/api/terminals/stream?id=t-live");
+  t.after(() => stream.close());
+  await stream.nextEvent("meta");
+  const pid = await waitForPid(pidFile);
+  t.after(() => { if (processAlive(pid)) { try { process.kill(pid, "SIGKILL"); } catch { /* exited */ } } });
+  assert.ok(processAlive(pid));
+  stream.close();
+  await waitForProcessExit(pid, 3000);
 });
 
 test("stop removes server.json and shutdown route closes the instance", async t => {

@@ -179,7 +179,6 @@ function App() {
   const [anchorId, setAnchorId] = useState<string | null>(null);
   const [splitFile, setSplitFile] = useState<SplitFile | null>(null);
   const [selectedTerminalId, setSelectedTerminalId] = useState<string | null>(null);
-  const [terminalOutput, setTerminalOutput] = useState("");
   const [forwardTargets, setForwardTargets] = useState<Record<string, string>>({});
   const [, setDraftVersion] = useState(0);
   const [toast, setToast] = useState<{ id: number; message: string; kind: "ok" | "error" } | null>(null);
@@ -233,16 +232,6 @@ function App() {
     }
   };
 
-  const loadTerminalOutput = async (id: string) => {
-    setTerminalOutput("加载中…");
-    try {
-      const data = await api<{ output?: string }>(`/api/terminals/read?id=${encodeURIComponent(id)}&lines=200`);
-      setTerminalOutput(data.output || "（无输出）");
-    } catch (error) {
-      setTerminalOutput(`读取失败: ${error instanceof Error ? error.message : String(error)}`);
-    }
-  };
-
   const openTerminal = (idOrName: string | null) => {
     if (!idOrName) return;
     const terminal = terminals.find(entry => entry.address === idOrName || entry.name === idOrName);
@@ -251,7 +240,6 @@ function App() {
       return;
     }
     setSelectedTerminalId(terminal.address);
-    void loadTerminalOutput(terminal.address);
   };
 
   useEffect(() => {
@@ -467,7 +455,6 @@ function App() {
       await api("/api/terminals/kill", { method: "POST", body: { id: address } });
       showToast(`已发送 kill: ${address}`);
       await refreshTerminals();
-      await loadTerminalOutput(address);
     } catch (error) {
       reportApiError(error);
     }
@@ -1194,11 +1181,10 @@ function App() {
 
       {selectedTerminal ? (
         <TerminalDrawer
+          key={selectedTerminal.address}
           terminal={selectedTerminal}
-          output={terminalOutput}
           linkedAskId={linkedAskFor(selectedTerminal)}
           onClose={() => setSelectedTerminalId(null)}
-          onRefresh={() => void loadTerminalOutput(selectedTerminal.address)}
           onKill={() => void killTerminal(selectedTerminal.address)}
           onRm={() => void rmTerminal(selectedTerminal.address)}
           onJumpItem={id => {

@@ -107,7 +107,7 @@ test("board UI terminal drawer and brand header keep their refined layout contra
   const wrapRule = cssRuleBody(css, ".terminal-surface-wrap");
   assert.match(wrapRule, /padding\s*:\s*12px 12px 16px 14px/, "terminal wrapper owns the drawer padding");
   assert.match(wrapRule, /background\s*:\s*#0c1017/, "terminal wrapper keeps the dark surface");
-  assert.match(wrapRule, /overflow\s*:\s*hidden/, "terminal wrapper clips overflow");
+  assert.match(wrapRule, /overflow\s*:\s*auto/, "terminal wrapper scrolls overflow");
   const hostRule = cssRuleBody(css, ".terminal-surface");
   assert.match(hostRule, /padding\s*:\s*0/, "fit host must not carry padding");
   assert.match(hostRule, /margin\s*:\s*0/, "fit host must not carry margin");
@@ -135,7 +135,7 @@ test("board UI terminal drawer and brand header keep their refined layout contra
   assert.match(terminalSource, /document\.fonts\?\.ready/, "xterm must refit when fonts become ready");
   assert.doesNotMatch(terminalSource, /setTimeout\([\s\S]{0,120}?fit\(\)[\s\S]{0,40}?\},\s*30\)/, "output update must not rely on a delayed fit timer");
   assert.doesNotMatch(terminalSource, /fontSize:\s*\d+\.\d+/, "xterm fontSize must stay integer");
-  assert.match(cssRuleBody(css, ".inspector"), /width\s*:\s*min\(760px,\s*94vw\)/, "inspector drawer widens to 760px");
+  assert.match(cssRuleBody(css, ".inspector"), /width\s*:\s*min\(920px,\s*92vw\)/, "inspector drawer widens to 920px");
 
   // Brand header: 52px heights on both sides, centered brand content, inline geometric SVG badge.
   assert.match(cssRuleBody(css, ".c-side-brand"), /height\s*:\s*52px/, "brand header height matches the top strip");
@@ -146,4 +146,89 @@ test("board UI terminal drawer and brand header keep their refined layout contra
   assert.match(mainSource, /class="c-side-brand"[\s\S]*?<svg class="c-brand-mark"[\s\S]*?viewBox="0 0 22 22"/, "brand header must include an inline 22px SVG badge");
   assert.match(mainSource, /class="c-brand-title">herdr-bots<\/span>[\s\S]*?class="c-brand-sub">board<\/span>/, "brand typography keeps herdr-bots and board labels");
   assert.ok(js.includes("c-brand-mark") && js.includes("terminal-surface-wrap"), "bundled app.js must include the refined brand and terminal wrapper");
+});
+
+test("board UI terminal drawer streams live ANSI output with true dimensions and honest status", () => {
+  const css = readFileSync(join(bundledDir, "styles.css"), "utf8");
+  const js = readFileSync(join(bundledDir, "app.js"), "utf8");
+  const terminalSource = readFileSync(join(PACKAGE_ROOT, "src", "board-ui", "terminal.tsx"), "utf8");
+  const mainSource = readFileSync(join(PACKAGE_ROOT, "src", "board-ui", "main.tsx"), "utf8");
+
+  // Live stream client: authenticated EventSource URL, event handlers, base64 decode and cleanup.
+  assert.match(terminalSource, /new EventSource\(/, "drawer must open an EventSource for live terminals");
+  assert.ok(terminalSource.includes("/api/terminals/stream?id="), "drawer must connect to /api/terminals/stream?id=");
+  assert.ok(terminalSource.includes("history=200"), "live stream must request history=200");
+  for (const eventName of ["meta", "chunk", "size", "end"]) {
+    assert.ok(terminalSource.includes(`addEventListener("${eventName}"`), `drawer must handle SSE ${eventName} events`);
+  }
+  assert.match(terminalSource, /atob\(data\)/, "chunk payloads must decode base64 with atob");
+  assert.match(terminalSource, /new Uint8Array\(/, "base64 payloads must decode to Uint8Array");
+  assert.match(terminalSource, /term\.write\(bytes/, "decoded bytes must be written directly to xterm");
+  assert.match(terminalSource, /source\.close\(\)/, "previous EventSource must be closed on cleanup");
+  assert.match(terminalSource, /\/api\/terminals\/read\?id=/, "finished or ended streams must fall back to /api/terminals/read");
+  assert.match(terminalSource, /setReloadNonce\(/, "refresh button must restart the active stream or snapshot read");
+  assert.match(terminalSource, /controller\.abort\(\)/, "in-flight snapshot fetch must abort on cleanup/switch");
+  assert.equal(/terminalOutput|loadTerminalOutput/.test(mainSource), false, "drawer owns stream and snapshot loading instead of parent output state");
+  assert.match(mainSource, /key=\{selectedTerminal\.address\}/, "drawer must remount cleanly on terminal switch");
+
+  // Real cols x rows sizing, scroll container and auto-scroll unless the user scrolled up.
+  assert.match(terminalSource, /term\.resize\(targetCols, targetRows\)/, "drawer must resize xterm to real cols/rows");
+  assert.match(terminalSource, /mode === "snapshot"[\s\S]*Math\.max\(targetCols, proposed\.cols\)/, "finished snapshots protect wide rules with max(fitCols, cols)");
+  assert.match(terminalSource, /syncHostToScreen\(\)/, "terminal host must expand to real pixel dimensions");
+  assert.match(terminalSource, /function scrollTerminalToCursor\(term: Terminal, wrap: HTMLDivElement \| null\)/, "new chunks must scroll the wrapper to follow the terminal cursor");
+  assert.match(terminalSource, /buffer\.cursorY/, "auto-scroll must track the xterm cursor row");
+  assert.match(terminalSource, /wrap\.scrollTop = Math\.min\(maxScroll/, "auto-scroll must clamp wrapper scrollTop to real content bounds");
+  assert.match(terminalSource, /stickToBottomRef/, "drawer must track whether the user scrolled up");
+  assert.match(terminalSource, /handleWrapScroll/, "wrapper scroll events must update sticky-bottom state");
+  assert.match(terminalSource, /term\.scrollToBottom\(\)/, "auto-scroll must also move xterm scrollback to bottom");
+
+  // Honest stream status states and full-width expand/collapse toggle.
+  assert.ok(terminalSource.includes("LIVE · "), "live status must show LIVE · cols×rows");
+  assert.ok(terminalSource.includes("×"), "live status must include the multiplication sign");
+  for (const label of ["CONNECTING", "RECONNECTING", "SNAPSHOT"]) {
+    assert.ok(terminalSource.includes(label), `drawer must render ${label} status`);
+  }
+  assert.match(terminalSource, /class=\{`inspector\$\{expanded \? " expanded" : ""\}`\}/, "expanded toggle must add the full-width drawer class");
+  assert.ok(terminalSource.includes("展开") && terminalSource.includes("收起"), "header must offer 展开 / 收起 toggle labels");
+  const inspectorRule = cssRuleBody(css, ".inspector");
+  assert.match(inspectorRule, /width\s*:\s*min\(920px,\s*92vw\)/, ".inspector default desktop width widens to min(920px, 92vw)");
+  const expandedRule = cssRuleBody(css, ".inspector.expanded");
+  assert.match(expandedRule, /width\s*:\s*100vw/, ".inspector.expanded must span the full viewport width");
+  const wrapRule = cssRuleBody(css, ".terminal-surface-wrap");
+  assert.match(wrapRule, /overflow\s*:\s*auto/, ".terminal-surface-wrap must scroll overflow");
+  assert.match(wrapRule, /overflow-x\s*:\s*auto/, ".terminal-surface-wrap must allow horizontal scrolling");
+  assert.match(wrapRule, /overflow-y\s*:\s*auto/, ".terminal-surface-wrap must allow vertical scrolling");
+  assert.match(wrapRule, /-webkit-overflow-scrolling\s*:\s*touch/, ".terminal-surface-wrap must keep smooth touch scrolling");
+  assert.match(css, /\.terminal-vp-state\.live[^{]*\{[^}]*color\s*:\s*#34d399/, "LIVE status must be green");
+  assert.match(css, /\.terminal-vp-state\.connecting[^{]*\{[^}]*color\s*:\s*#fbbf24/, "CONNECTING status must be amber");
+  assert.match(css, /\.terminal-vp-state\.reconnecting[^{]*\{[^}]*color\s*:\s*#fbbf24/, "RECONNECTING status must be amber");
+  assert.match(css, /\.terminal-vp-state\.snapshot[^{]*\{[^}]*color\s*:\s*#94a3b8/, "SNAPSHOT status must be neutral");
+
+  // Local Nerd Font fallbacks in both xterm and CSS while keeping true monospace priority.
+  const nerdFonts = ["JetBrainsMono Nerd Font", "JetBrainsMono Nerd Font Mono", "CaskaydiaCove Nerd Font", "MesloLGS NF", "FiraCode Nerd Font", "Symbols Nerd Font Mono"];
+  const fontFamily = /fontFamily:\s*'([^']+)'/.exec(terminalSource)?.[1] ?? "";
+  const fontMono = /--font-mono:\s*([^;]+);/.exec(css)?.[1]?.trim() ?? "";
+  assert.ok(fontFamily, "xterm fontFamily must be declared");
+  assert.ok(fontMono, "--font-mono must be declared");
+  for (const face of nerdFonts) {
+    assert.ok(fontFamily.includes(face), `xterm fontFamily must include local ${face}`);
+    assert.ok(fontMono.includes(face), `--font-mono must include local ${face}`);
+  }
+  assert.equal(/^ui-monospace\b/.test(fontFamily), false, "xterm fontFamily must not prioritize ui-monospace");
+  assert.equal(/\bui-monospace\b/.test(fontMono), false, "--font-mono must not include ui-monospace");
+  assert.match(fontFamily, /monospace$/, "xterm fontFamily must end with generic monospace");
+  assert.match(fontMono, /\bmonospace$/, "--font-mono must end with generic monospace");
+  assert.doesNotMatch(terminalSource, /https?:\/\//, "terminal drawer must not reference external URLs");
+
+  // Bundled offline assets carry stream, sizing, toggle and font behavior.
+  for (const marker of [
+    "/api/terminals/stream?id=", "history=200", "atob", "Uint8Array", "term.resize(",
+    "CONNECTING", "RECONNECTING", "SNAPSHOT",
+    "JetBrainsMono Nerd Font", "CaskaydiaCove Nerd Font", ".inspector.expanded", ".terminal-vp-state.reconnecting",
+  ]) {
+    assert.ok(js.includes(marker) || css.includes(marker), `bundled board assets missing ${marker}`);
+  }
+  assert.match(js, /LIVE \\xB7 /, "bundled app.js must carry the LIVE · status label");
+  assert.match(js, /\\u5C55\\u5F00/i, "bundled app.js must carry the 展开 toggle label");
+  assert.match(js, /\\u6536\\u8D77/i, "bundled app.js must carry the 收起 toggle label");
 });

@@ -24,6 +24,8 @@ export interface BoardTerminalView {
   where: string | null;
   parent: string | null;
   exitCode: number | null;
+  cols: number | null;
+  rows: number | null;
   labels: Record<string, string>;
   group: BoardTerminalGroup;
   workspaceMatch: boolean;
@@ -48,6 +50,14 @@ export interface CreateBoardServerOptions {
   env?: NodeJS.ProcessEnv;
   pollIntervalMs?: number;
   deliveryIntervalMs?: number;
+  terminalStreamHeartbeatMs?: number;
+  terminalObserverKillGraceMs?: number;
+}
+
+interface TerminalStreamSession {
+  readonly terminalId: string;
+  notifySize(cols: number, rows: number): void;
+  close(): Promise<void>;
 }
 
 export interface BoardServerController {
@@ -88,6 +98,18 @@ function tokenEquals(candidate: string, expected: string): boolean {
   const a = Buffer.from(candidate);
   const b = Buffer.from(expected);
   return a.length === b.length && timingSafeEqual(a, b);
+}
+
+function parseDimension(value: unknown): number | null {
+  const numeric = typeof value === "number" ? value : typeof value === "string" && value.trim() ? Number(value) : NaN;
+  return Number.isFinite(numeric) && numeric > 0 ? Math.floor(numeric) : null;
+}
+
+function terminalDimensions(raw: Record<string, unknown>, detail: Record<string, unknown> | null): { cols: number | null; rows: number | null } {
+  return {
+    cols: parseDimension(detail?.cols) ?? parseDimension(raw.cols),
+    rows: parseDimension(detail?.rows) ?? parseDimension(raw.rows),
+  };
 }
 
 function normalizedStatus(raw: Record<string, unknown>, detail: Record<string, unknown> | null): string | null {
@@ -134,6 +156,7 @@ export function buildTerminalView(
       if (!workspace || root.length > workspace.length) workspace = root;
     }
   }
+  const dimensions = terminalDimensions(raw, detail);
   const base = {
     address,
     name: typeof raw.name === "string" && raw.name ? raw.name : null,
@@ -145,6 +168,8 @@ export function buildTerminalView(
     where: typeof raw.where === "string" ? raw.where : null,
     parent: typeof raw.parent === "string" ? raw.parent : null,
     exitCode: typeof raw.exit_code === "number" ? raw.exit_code : (typeof raw.exitCode === "number" ? raw.exitCode : null),
+    cols: dimensions.cols,
+    rows: dimensions.rows,
     labels,
     workspaceMatch: workspace !== null,
     workspace,
@@ -239,6 +264,8 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
   const hcEnabled = options.hcEnabled !== false;
   const env = options.env ?? process.env;
   const hcOptions: HcExecOptions = { env };
+  const streamHeartbeatMs = Math.max(10, Math.floor(options.terminalStreamHeartbeatMs ?? 15000));
+  const observerKillGraceMs = Math.max(10, Math.floor(options.terminalObserverKillGraceMs ?? 500));
   const paths = boardPaths(home);
   const token = randomBytes(32).toString("base64url");
   const startedAt = nowIso();
@@ -257,6 +284,7 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
 
   const workspaces: string[] = [home];
   const stopHooks: Array<() => void> = [];
+  const terminalStreams = new Set<TerminalStreamSession>();
   const sseClients = new Set<ServerResponse>();
   const sseTimers = new Map<ServerResponse, NodeJS.Timeout>();
   let httpServer: Server | null = null;
@@ -391,6 +419,10 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
       // 看板不展示单个 board 服务终端自身，避免用户误 kill 唯一实例。
       if (view.labels.kind === "board") continue;
       views.push(view);
+    }
+    for (const session of [...terminalStreams]) {
+      const view = views.find(entry => entry.address === session.terminalId || entry.name === session.terminalId);
+      if (view && view.cols !== null && view.rows !== null) session.notifySize(view.cols, view.rows);
     }
     const next: BoardTerminalSnapshot = {
       available: true,
@@ -780,6 +812,192 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
         return;
       }
 
+      if (pathname === "/api/terminals/stream" && method === "GET") {
+        const id = validateTerminalId(url.searchParams.get("id"));
+        const rawHistory = url.searchParams.get("history");
+        const parsedHistory = rawHistory === null || rawHistory.trim() === "" ? 200 : Number(rawHistory);
+        const history = Number.isFinite(parsedHistory) ? Math.max(0, Math.min(2000, Math.floor(parsedHistory))) : 200;
+        if (!hcEnabled) { sendJson(res, 503, { error: "hc unavailable" }); return; }
+        const detailResult = hcRun(["get", id, "--json"], { ...hcOptions, timeout: 3000 });
+        if (detailResult.error) {
+          const code = (detailResult.error as NodeJS.ErrnoException).code;
+          sendJson(res, code === "ENOENT" ? 503 : 502, { error: code === "ENOENT" ? "hc unavailable" : "hc get failed" });
+          return;
+        }
+        if (detailResult.status !== 0) { sendJson(res, 404, { error: "Terminal not found" }); return; }
+        let detail: Record<string, unknown> | null = null;
+        try {
+          const parsed = JSON.parse(detailResult.stdout);
+          if (isRecord(parsed)) detail = parsed;
+        } catch { /* invalid hc output */ }
+        if (!detail) { sendJson(res, 502, { error: "hc get failed" }); return; }
+        const state = typeof detail.state === "string" ? detail.state : "unknown";
+        const dimensions = terminalDimensions({}, detail);
+        res.writeHead(200, {
+          ...SSE_HEADERS,
+          "X-Content-Type-Options": "nosniff",
+          "X-Frame-Options": "DENY",
+          "Referrer-Policy": "no-referrer",
+        });
+        if (state !== "live") {
+          res.write(`event: meta\ndata: ${JSON.stringify({ id, mode: "snapshot", cols: dimensions.cols, rows: dimensions.rows, state })}\n\n`);
+          res.write(`event: end\ndata: ${JSON.stringify({ id, reason: "finished" })}\n\n`);
+          res.end();
+          return;
+        }
+
+        const cols = dimensions.cols ?? 80;
+        const rows = dimensions.rows ?? 24;
+        let cleaned = false;
+        let child: ChildProcess | null = null;
+        let heartbeat: NodeJS.Timeout | null = null;
+        let killTimer: NodeJS.Timeout | null = null;
+        let stopPromise: Promise<void> | null = null;
+        let lastCols = cols;
+        let lastRows = rows;
+        let session: TerminalStreamSession;
+
+        function writeEvent(event: string, payload: unknown): boolean {
+          if (cleaned || res.writableEnded || res.writableFinished) return false;
+          try {
+            res.write(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`);
+            return true;
+          } catch {
+            teardown();
+            return false;
+          }
+        }
+
+        function teardown(closeResponse = false): void {
+          if (cleaned) return;
+          cleaned = true;
+          if (heartbeat) { clearInterval(heartbeat); heartbeat = null; }
+          if (killTimer) { clearTimeout(killTimer); killTimer = null; }
+          terminalStreams.delete(session);
+          req.removeListener("close", onRequestClose);
+          res.removeListener("close", onResponseClose);
+          res.removeListener("error", onResponseError);
+          if (closeResponse && !res.writableEnded) {
+            try { res.end(); } catch { /* already closed */ }
+          }
+        }
+
+        function stopChild(): Promise<void> {
+          const proc = child;
+          if (!proc || proc.exitCode !== null || proc.signalCode !== null) return Promise.resolve();
+          if (stopPromise) return stopPromise;
+          stopPromise = new Promise<void>((resolveStop) => {
+            let settled = false;
+            const settle = () => {
+              if (settled) return;
+              settled = true;
+              if (killTimer) { clearTimeout(killTimer); killTimer = null; }
+              resolveStop();
+            };
+            proc.once("exit", settle);
+            proc.once("error", settle);
+            try { proc.kill("SIGTERM"); } catch { settle(); return; }
+            killTimer = setTimeout(() => {
+              killTimer = null;
+              try {
+                if (proc.exitCode === null && proc.signalCode === null) proc.kill("SIGKILL");
+              } catch { /* already exited */ }
+              setTimeout(settle, 500).unref?.();
+            }, observerKillGraceMs);
+            killTimer.unref?.();
+          });
+          return stopPromise;
+        }
+
+        function onRequestClose(): void {
+          teardown();
+          void stopChild();
+        }
+
+        function onResponseClose(): void {
+          teardown();
+          void stopChild();
+        }
+
+        function onResponseError(): void {
+          teardown();
+          void stopChild();
+        }
+
+        function onChildStdout(chunk: Buffer): void {
+          if (!writeEvent("chunk", { data: chunk.toString("base64") })) {
+            teardown();
+            void stopChild();
+          }
+        }
+
+        function onChildError(): void {
+          if (cleaned) return;
+          writeEvent("end", { id, reason: "observer-error" });
+          teardown(true);
+        }
+
+        function onChildExit(code: number | null): void {
+          if (cleaned) return;
+          const reason = code === 0 ? "finished" : "observer-exit";
+          writeEvent("end", { id, reason });
+          teardown(true);
+        }
+
+        session = {
+          terminalId: id,
+          notifySize(nextCols: number, nextRows: number) {
+            if (cleaned) return;
+            if (nextCols === lastCols && nextRows === lastRows) return;
+            lastCols = nextCols;
+            lastRows = nextRows;
+            if (!writeEvent("size", { id, cols: nextCols, rows: nextRows })) {
+              teardown();
+              void stopChild();
+            }
+          },
+          async close() {
+            teardown(true);
+            await stopChild();
+          },
+        };
+        terminalStreams.add(session);
+        try {
+          res.write(`event: meta\ndata: ${JSON.stringify({ id, mode: "live", cols, rows, state })}\n\n`);
+        } catch {
+          teardown(true);
+          return;
+        }
+        req.on("close", onRequestClose);
+        res.on("close", onResponseClose);
+        res.on("error", onResponseError);
+        heartbeat = setInterval(() => {
+          if (cleaned || res.writableEnded) return;
+          try {
+            res.write(": ping\n\n");
+          } catch {
+            teardown();
+            void stopChild();
+          }
+        }, streamHeartbeatMs);
+        heartbeat.unref?.();
+        try {
+          child = spawn("hc", ["attach", "--observe", "--history", String(history), id], {
+            env,
+            stdio: ["ignore", "pipe", "pipe"],
+          });
+        } catch {
+          writeEvent("end", { id, reason: "observer-error" });
+          teardown(true);
+          return;
+        }
+        child.stdout?.on("data", onChildStdout);
+        child.stderr?.on("data", () => { /* observer notices are not streamed */ });
+        child.on("error", onChildError);
+        child.on("exit", onChildExit);
+        return;
+      }
+
       if (pathname === "/api/terminals/read" && method === "GET") {
         const id = validateTerminalId(url.searchParams.get("id"));
         const rawLines = Number(url.searchParams.get("lines") ?? 200);
@@ -797,7 +1015,9 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
           if (typeof parsed.text === "string") output = parsed.text;
           complete = parsed.complete ?? null;
         } catch { /* plain text output */ }
-        sendJson(res, 200, { id, output, complete });
+        const detail = hcGetTerminal(id, { ...hcOptions, timeout: 2000 });
+        const dimensions = detail ? terminalDimensions({}, detail) : { cols: null, rows: null };
+        sendJson(res, 200, { id, output, complete, cols: dimensions.cols, rows: dimensions.rows });
         return;
       }
 
@@ -928,6 +1148,7 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
         hcEventsChild = null;
       }
       hcEventsAlive = false;
+      await Promise.all([...terminalStreams].map(session => session.close().catch(() => undefined)));
       for (const client of [...sseClients]) {
         try { client.end(); } catch { /* closed */ }
         const timer = sseTimers.get(client);
