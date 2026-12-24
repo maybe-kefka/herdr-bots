@@ -203,8 +203,9 @@ function registerTeamCommands(program: Command, passthrough: string[]) {
         if (opts.json) return console.log(JSON.stringify({ team: name, leader: t.leader, roles }, null, 2));
         console.log(`${name} leader=${t.leader} cwd=${roles[0].cwd}`);
         for (const { role, bot, mode, spawn, launch, trust, board } of roles) {
+          const boardAttach = board.attach ? (board.attachCommand ?? "hc attach --history 200 <id>") : "off";
           const boardText = board.enabled
-            ? ` board=${board.action}${board.url ? ` ${board.url}` : ""}[parent=${board.parent ?? "-"};attach=${board.attach ? "on" : "off"};mount=${board.mount ?? "-"};board-parent=${board.boardParent ?? "-"}]`
+            ? ` board=${board.action}${board.url ? ` ${board.url}` : ""}[parent=${board.parent ?? "-"};attach=${boardAttach};mount=${board.mount ?? "-"};board-parent=${board.boardParent ?? "-"}]`
             : ` board=disabled(${boardReasonLabel(board.reason)})`;
           console.log(`${role} -> ${bot} (${mode}) spawn=[${spawn.join(", ")}] ${launch.cli}/${launch.provider ?? "default"}/${launch.model ?? "default"} (${launch.thinking ?? "-"}) trust=${trust}${boardText}`);
         }

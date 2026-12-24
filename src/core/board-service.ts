@@ -197,7 +197,7 @@ function labelForegroundTerminal(
   info: BoardServerInfo,
   env: NodeJS.ProcessEnv | undefined,
 ): string | null {
-  const terminalId = (env ?? process.env).HC_TERMINAL_ID ?? process.env.HC_TERMINAL_ID;
+  const terminalId = (env ?? process.env).HC_TERMINAL_ID;
   if (!terminalId || terminalId.includes("/") || !hcAvailable({ env })) return null;
   const prior = hcGetTerminal(terminalId, { env, timeout: 2000 });
   const priorLabels = prior && isRecord(prior.labels) ? prior.labels : {};

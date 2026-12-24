@@ -5658,7 +5658,7 @@ function acquireStartLock(home, host, port) {
   return null;
 }
 function labelForegroundTerminal(controller, info, env) {
-  const terminalId = (env ?? process.env).HC_TERMINAL_ID ?? process.env.HC_TERMINAL_ID;
+  const terminalId = (env ?? process.env).HC_TERMINAL_ID;
   if (!terminalId || terminalId.includes("/") || !hcAvailable({ env })) return null;
   const prior = hcGetTerminal(terminalId, { env, timeout: 2e3 });
   const priorLabels = prior && isRecord(prior.labels) ? prior.labels : {};
@@ -10426,7 +10426,6 @@ async function buildLaunchPlan(rawBotRef, options = {}) {
   const settings = resolveSettings(config, bot, ref.raw, cwd, team);
   const env = options.env ?? process.env;
   const topLevel = isTopLevelLaunch(env);
-  const herdrTab = topLevel && detectHerdrTabId(env) !== null;
   let boardEnabled;
   let boardReason;
   if (options.board === false) {
@@ -10448,6 +10447,7 @@ async function buildLaunchPlan(rawBotRef, options = {}) {
     boardEnabled = false;
     boardReason = "hc-unavailable";
   }
+  const herdrTab = boardEnabled && topLevel && detectHerdrTabId(env) !== null;
   const board = await boardPlanState({
     home: callerPaths.home,
     enabled: boardEnabled,
@@ -10741,11 +10741,12 @@ function executeLaunchPlan(plan, jsonReceipt = false, runtime = {}) {
   }
   if (plan.cliCommand.trust.warning) console.error(`Warning: ${plan.cliCommand.trust.warning}`);
   if (plan.board.enabled) {
+    const boardParent = plan.board.boardParent ?? (plan.topLevel && plan.board.mount === "agent" ? plan.board.parent ?? null : null);
     const running = ensureBoardRunningSync({
       home: plan.home,
       env: runtimeEnv,
       port: plan.board.port,
-      boardParent: plan.board.boardParent ?? null
+      boardParent
     });
     const boardTerminal = running.hcTerminal ?? plan.board.hcTerminal ?? null;
     const keepAgentMount = !plan.topLevel || plan.board.mount === "agent";
@@ -11490,7 +11491,8 @@ function registerTeamCommands(program2, passthrough) {
       if (opts.json) return console.log(JSON.stringify({ team: name, leader: t.leader, roles }, null, 2));
       console.log(`${name} leader=${t.leader} cwd=${roles[0].cwd}`);
       for (const { role, bot, mode, spawn: spawn4, launch, trust, board } of roles) {
-        const boardText = board.enabled ? ` board=${board.action}${board.url ? ` ${board.url}` : ""}[parent=${board.parent ?? "-"};attach=${board.attach ? "on" : "off"};mount=${board.mount ?? "-"};board-parent=${board.boardParent ?? "-"}]` : ` board=disabled(${boardReasonLabel(board.reason)})`;
+        const boardAttach = board.attach ? board.attachCommand ?? "hc attach --history 200 <id>" : "off";
+        const boardText = board.enabled ? ` board=${board.action}${board.url ? ` ${board.url}` : ""}[parent=${board.parent ?? "-"};attach=${boardAttach};mount=${board.mount ?? "-"};board-parent=${board.boardParent ?? "-"}]` : ` board=disabled(${boardReasonLabel(board.reason)})`;
         console.log(`${role} -> ${bot} (${mode}) spawn=[${spawn4.join(", ")}] ${launch.cli}/${launch.provider ?? "default"}/${launch.model ?? "default"} (${launch.thinking ?? "-"}) trust=${trust}${boardText}`);
       }
       return;

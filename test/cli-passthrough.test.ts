@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { buildLaunchPlan, initBot, setupHome } from "../dist/core/runner.js";
 import { PACKAGE_ROOT } from "../dist/core/paths.js";
+import { installFakeHc } from "./support/fake-hc.mjs";
 
 const BIN = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "bots.mjs");
 
@@ -258,4 +259,41 @@ test("team run and team resolve forward passthrough and npm keeps the second del
   assert.ok(start >= 0, npmRes.stdout);
   const npmPlan = JSON.parse(npmRes.stdout.slice(start));
   assert.equal(npmPlan.cliCommand.args.at(-1), "--continue");
+
+  const npmRun = spawnSync(process.execPath, [
+    npmCli, "run", "bots", "--", "run", "worker", "--home", home, "--cwd", home, "--no-board",
+    "--", "--continue",
+  ], {
+    cwd: PACKAGE_ROOT,
+    env,
+    encoding: "utf8",
+    timeout: 30000,
+  });
+  assert.equal(npmRun.status, 0, npmRun.stderr || npmRun.stdout);
+  const runArgs = JSON.parse(readFileSync(marker, "utf8")) as string[];
+  assert.equal(runArgs.at(-1), "--continue");
+});
+
+test("--bg passthrough travels into the actual hc run command", async t => {
+  const { root, home } = fixture(t);
+  const marker = join(root, "bg-args.json");
+  writeEchoAdapter(home, marker);
+  writeConfig(home, { cli: "echo" });
+  const fake = installFakeHc(root);
+  const env = fake.env(cleanEnv(process.env));
+  const res = await cliRun([
+    "run", "worker", "--home", home, "--cwd", home, "--no-board", "--bg", "--name", "bg-passthrough",
+    "--", "--continue", "--resume", "abc",
+  ], home, env);
+  assert.equal(res.status, 0, res.stderr);
+  const runs = fake.logs().filter(entry => entry.cmd === "run");
+  assert.equal(runs.length, 1);
+  assert.deepEqual(runs[0].args.slice(-3), ["--continue", "--resume", "abc"]);
+  assert.equal(runs[0].args[runs[0].args.indexOf("--name") + 1], "bg-passthrough");
+  const deadline = Date.now() + 3000;
+  while (!existsSync(marker) && Date.now() < deadline) {
+    await new Promise(resolvePromise => setTimeout(resolvePromise, 25));
+  }
+  const received = JSON.parse(readFileSync(marker, "utf8")) as string[];
+  assert.deepEqual(received.slice(-3), ["--continue", "--resume", "abc"]);
 });

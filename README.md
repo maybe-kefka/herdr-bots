@@ -76,7 +76,7 @@ npm uninstall -g herdr-bots
 
 启动子 Bot 时，内部 runtime shim 会生成 `<caller>/.herdr-bots/runtime/bin/bots` 并将其所在目录前置到子进程 `PATH`；Windows 同时生成 `bots`（Git Bash/POSIX）、代码页无关的 `bots.cmd`（cmd/PowerShell）与内部 ASCII 辅助脚本 `herdr-bots-launcher.ps1`，保留控制台代码页、环境、cwd、特殊参数和真实退出码。`resolve` 干跑保持严格只读。
 
-需要为单次启动追加原生 CLI 参数时，在 `bots run`、`bots resolve`、`bots team run` 或 `bots team resolve` 尾部使用 `-- <cli-args...>`，也支持 `npm run bots -- run console --cwd . -- --continue`。运行时可透传会话延续参数（Pi/AGY `--continue`/`-c`/`--resume`/`-r`/`--session`/`--fork`/`--conversation`，Codex `resume --last`/`resume <id>`/`fork`）与常规非托管参数，并拒绝绕过信任、权限、沙箱、工具、模型、上下文与会话隔离边界的参数（`-c` 在 Pi/AGY 为 `--continue`，在 Codex 为 `--config`）、NUL 字节以及 `--ephemeral` 与会话延续的组合；静态 `launch.args` 校验保持严格不变。最终命令与 `--bg` 的 `hc` 命令都会在 `resolve` 中完整显示。
+需要为单次启动追加原生 CLI 参数时，在 `bots run`、`bots resolve`、`bots team run` 或 `bots team resolve` 尾部使用 `-- <cli-args...>`，也支持 `npm run bots -- run console --cwd . -- --continue`。运行时可透传会话延续参数（Pi/AGY `--continue`/`-c`/`--resume`/`-r`/`--session`/`--session-id`/`--fork`/`--conversation`，Codex `resume --last`/`resume <id>`/`fork`）与常规非托管参数，并拒绝绕过信任、权限、沙箱、工具、模型、上下文与会话隔离边界的参数（`-c` 在 Pi/AGY 为 `--continue`，在 Codex 为 `--config`）、NUL 字节以及 `--ephemeral` 与会话延续的组合；静态 `launch.args` 校验保持严格不变。最终命令与 `--bg` 的 `hc` 命令都会在 `resolve` 中完整显示。
 
 ### 创建一个审查 Bot
 

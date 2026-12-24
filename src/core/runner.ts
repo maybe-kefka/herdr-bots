@@ -272,7 +272,6 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
   const settings = resolveSettings(config, bot, ref.raw, cwd, team);
   const env = options.env ?? process.env;
   const topLevel = isTopLevelLaunch(env);
-  const herdrTab = topLevel && detectHerdrTabId(env) !== null;
   let boardEnabled: boolean;
   let boardReason: NonNullable<LaunchPlan["board"]["reason"]>;
   if (options.board === false) {
@@ -294,6 +293,7 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
     boardEnabled = false;
     boardReason = "hc-unavailable";
   }
+  const herdrTab = boardEnabled && topLevel && detectHerdrTabId(env) !== null;
   const board = await boardPlanState({
     home: callerPaths.home,
     enabled: boardEnabled,
@@ -630,11 +630,13 @@ export function executeLaunchPlan(plan: LaunchPlan, jsonReceipt = false, runtime
   }
   if (plan.cliCommand.trust.warning) console.error(`Warning: ${plan.cliCommand.trust.warning}`);
   if (plan.board.enabled) {
+    const boardParent = plan.board.boardParent
+      ?? (plan.topLevel && plan.board.mount === "agent" ? (plan.board.parent ?? null) : null);
     const running = ensureBoardRunningSync({
       home: plan.home,
       env: runtimeEnv,
       port: plan.board.port,
-      boardParent: plan.board.boardParent ?? null,
+      boardParent,
     });
     const boardTerminal = running.hcTerminal ?? plan.board.hcTerminal ?? null;
     const keepAgentMount = !plan.topLevel || plan.board.mount === "agent";

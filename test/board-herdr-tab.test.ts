@@ -183,6 +183,42 @@ test("herdr-app Tab reuses a healthy board without starting a second instance", 
   await stopBoard({ home, env: fakeEnv });
 });
 
+test("herdr-app Tab plan created during reuse still starts a missing board parented to the Tab", async t => {
+  const { root, home, fake } = fixture(t);
+  initBot("echoer", { homeOpts: home, callerCwd: home });
+  writeFileSync(join(home, ".herdr-bots", "config.local.jsonc"), JSON.stringify({
+    defaults: { launch: { cli: "echo" } },
+  }));
+  const marker = join(root, "race-marker.txt");
+  writeAdapter(home, "echo", `process.getBuiltinModule("node:fs").writeFileSync(${JSON.stringify(marker)}, process.env.BOTS_BOARD_URL || "missing")`);
+  const tabId = addHerdrTab(fake, home);
+  const fakeEnv = fake.env(cleanEnv());
+  const tabEnv = { ...fakeEnv, HC_TERMINAL_ID: tabId };
+
+  const started = await startBoardBackground({ home, env: fakeEnv });
+  assert.equal(started.running, true);
+  const plan = await buildLaunchPlan("echoer", { homeOpts: home, cwd: home, bg: false, env: tabEnv });
+  assert.equal(plan.board.action, "reuse");
+  assert.equal(plan.board.boardParent, null);
+  assert.equal(plan.board.mount, "agent");
+  assert.equal(plan.board.parent, tabId);
+
+  // The board disappears between planning and execution; the missing board must still mount under the Tab.
+  await stopBoard({ home, env: fakeEnv });
+  fake.clearLogs();
+  await withProcessEnv(fakePatch(fakeEnv, { HC_TERMINAL_ID: tabId }), async () => {
+    assert.equal(executeLaunchPlan(plan, false, { isTTY: true }), 0);
+  });
+  assert.equal(readFileSync(marker, "utf8"), `http://127.0.0.1:${Number(fakeEnv.BOTS_BOARD_PORT)}`);
+  const runs = fake.logs().filter(entry => entry.cmd === "run");
+  assert.equal(runs.length, 1);
+  assert.ok(runs[0].args.includes("bots-board"));
+  assert.equal(runs[0].args[runs[0].args.indexOf("--parent") + 1], tabId);
+  assert.equal(runs[0].args.includes("--no-parent"), false);
+  assert.equal(fake.logs().filter(entry => entry.cmd === "attach").length, 0);
+  await stopBoard({ home, env: fakeEnv });
+});
+
 test("herdr-app Tab explicit --bg keeps the caller Tab as parent", async t => {
   const { root, home, fake } = fixture(t);
   initBot("echoer", { homeOpts: home, callerCwd: home });
@@ -285,6 +321,12 @@ test("plain terminals without herdr.tab keep the board mount and resolve reports
   assert.equal(teamPlan.board.parent, tabId);
   assert.equal(teamPlan.board.attach, false);
   assert.equal(teamPlan.board.boardParent, tabId);
+
+  const teamText = await cliRun(["team", "resolve", "crew", "--all", "--home", home, "--cwd", home, "--board"], home, fakeEnv);
+  assert.equal(teamText.status, 0, teamText.stderr);
+  assert.match(teamText.stdout, /attach=hc attach --history 200 <id>/);
+  assert.match(teamText.stdout, /mount=board/);
+  assert.match(teamText.stdout, /board-parent=-/);
 });
 
 test("foreground bots board reports hcTerminal and SIGHUP cleans up and restores labels", async t => {
