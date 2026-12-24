@@ -1,7 +1,7 @@
 {
   "name": "herdr-bots",
   "version": "0.1.0",
-  "description": "Simple Harness, Bots Anywhere \u2014 self-contained .herdr-bots/ multi-agent runner for herdr-core (hc)",
+  "description": "Simple Harness, Bots Anywhere — self-contained .herdr-bots/ multi-agent runner for herdr-core (hc)",
   "type": "module",
   "bin": {
     "bots": "./skills/herdr-bots/scripts/bots.mjs"

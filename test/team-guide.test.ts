@@ -29,7 +29,15 @@ test("the copied review team stays in the nested project even with an inherited 
   const meta = join(cwd, ".herdr-bots");
   const target = join(cwd, "public");
   mkdirSync(target);
-  const env = { ...process.env, HC_TERMINAL_ID: "test-owner" };
+  const stubBin = join(parent, "stub-bin");
+  mkdirSync(stubBin, { recursive: true });
+  writeFileSync(join(stubBin, process.platform === "win32" ? "hc.cmd" : "hc"),
+    process.platform === "win32" ? "@exit /b 1\r\n" : "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  const env = {
+    ...process.env,
+    PATH: `${stubBin}${process.platform === "win32" ? ";" : ":"}${process.env.PATH ?? ""}`,
+    HC_TERMINAL_ID: "test-owner",
+  };
   for (const key of Object.keys(env)) if (/^(BOTS_|HERDR_BOTS_)/.test(key)) delete env[key];
   function cli(args: string[], failure?: RegExp) {
     const result = spawnSync(process.execPath, [join(skill, "scripts/bots.mjs"), ...args], {

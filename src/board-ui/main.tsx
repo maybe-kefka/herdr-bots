@@ -363,12 +363,6 @@ function App() {
     }
   };
 
-  const getDraftValue = (item: BoardItem, field: BoardField): unknown => {
-    const draft = draftsRef.current.get(itemKey(item));
-    if (draft && Object.prototype.hasOwnProperty.call(draft, field.name)) return draft[field.name];
-    return field.defaultValue;
-  };
-
   const writeDraft = (key: string, fieldName: string, value: unknown) => {
     let draft = draftsRef.current.get(key);
     if (!draft) {

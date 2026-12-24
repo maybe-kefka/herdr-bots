@@ -16,7 +16,11 @@ function workspace(t) {
   const { metaDir: meta, localConfigFile: config } = setupHome({ homeDir: home, withCoordinator: true });
   const team = join(meta, "teams/example");
   const bin = join(PACKAGE_ROOT, "skills/herdr-bots/scripts/bots.mjs");
-  const env = { ...process.env, HERDR_BOTS_HOME: home };
+  const stubBin = join(root, "stub-bin");
+  mkdirSync(stubBin, { recursive: true });
+  writeFileSync(join(stubBin, process.platform === "win32" ? "hc.cmd" : "hc"),
+    process.platform === "win32" ? "@exit /b 1\r\n" : "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  const env = { ...process.env, HERDR_BOTS_HOME: home, PATH: `${stubBin}${process.platform === "win32" ? ";" : ":"}${process.env.PATH ?? ""}` };
   for (const k of Object.keys(env)) if (k.startsWith("BOTS_")) delete env[k];
   function run(args: string[], error?: RegExp, cwd = home) {
     const res = spawnSync(process.execPath, [bin, ...args], { cwd, env, encoding: "utf8" });

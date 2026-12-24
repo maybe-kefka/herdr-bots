@@ -117,7 +117,7 @@ test("adapters build correct CLI flags for pi, agy, and codex", async () => {
     assert.equal(agyCmd.env.AGY_CLI_DISABLE_AUTO_UPDATE, "true");
     assert.equal(existsSync(agyCmd.composedPrompt!.outputPath), false, "resolve must not create the agy bundle");
     const task = await buildLaunchPlan("auditor", {
-      homeOpts: home, cwd: repoDir, cli: "agy", bg: true, task: "audit", asyncDelivery: true,
+      homeOpts: home, cwd: repoDir, cli: "agy", bg: true, task: "audit", asyncDelivery: true, board: false,
     });
     assert.ok(!task.cliCommand.args.includes("--prompt-interactive"));
     assert.equal(task.childEnvVars.AGY_CLI_DISABLE_AUTO_UPDATE, "true");
@@ -204,7 +204,7 @@ test("tagged composed prompt keeps layer order, source paths and skill index", a
     writeFileSync(join(teamDir, "roles", "leader", "AGENTS.local.md"), "# Role Local\n");
 
     const plan = await buildLaunchPlan("", {
-      homeOpts: home, team: "crew", cwd: repoDir, cli: "codex",
+      homeOpts: home, team: "crew", cwd: repoDir, cli: "codex", board: false,
     });
     const composed = plan.cliCommand.composedPrompt!;
     assert.deepEqual(composed.sources.map(f => f.layer), [

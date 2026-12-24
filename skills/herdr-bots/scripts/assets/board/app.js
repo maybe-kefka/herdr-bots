@@ -12252,11 +12252,6 @@ ${h4.join(`
         showToast(message, "error");
       }
     };
-    const getDraftValue = (item, field) => {
-      const draft = draftsRef.current.get(itemKey(item));
-      if (draft && Object.prototype.hasOwnProperty.call(draft, field.name)) return draft[field.name];
-      return field.defaultValue;
-    };
     const writeDraft = (key, fieldName, value) => {
       let draft = draftsRef.current.get(key);
       if (!draft) {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import test from "node:test";
@@ -46,7 +46,15 @@ test("the standalone researcher gains a team procedure and four direct, non-dele
   const botDir = join(meta, "bots", "researcher");
   const teamDir = join(meta, "teams", "evolution");
   const bin = join(PACKAGE_ROOT, "skills/herdr-bots/scripts/bots.mjs");
-  const env = { ...process.env, HC_TERMINAL_ID: "t123" };
+  const stubBin = join(home, "stub-bin");
+  mkdirSync(stubBin, { recursive: true });
+  writeFileSync(join(stubBin, process.platform === "win32" ? "hc.cmd" : "hc"),
+    process.platform === "win32" ? "@exit /b 1\r\n" : "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  const env = {
+    ...process.env,
+    PATH: `${stubBin}${process.platform === "win32" ? ";" : ":"}${process.env.PATH ?? ""}`,
+    HC_TERMINAL_ID: "t123",
+  };
   function invoke(parent: NodeJS.ProcessEnv, ...args: string[]) {
     return spawnSync(process.execPath, [bin, ...args, "--home", home, "--json"], {
       cwd: home, env: { ...env, ...parent }, encoding: "utf8", timeout: 10000,

@@ -578,7 +578,6 @@ export async function boardPlanState(options: {
   const port = validatePort(options.port ?? defaultBoardPort(env));
   const topLevel = options.topLevel ?? true;
   const bg = options.bg ?? false;
-  const hcOk = hcAvailable({ env });
   const reason = options.reason ?? "default";
   if (!options.enabled) {
     return {
@@ -598,10 +597,12 @@ export async function boardPlanState(options: {
       attachCommand: null,
     };
   }
-  const attach = topLevel && !bg && hcOk;
-  const mountFor = (boardTerminal: string | null | undefined) => {
+  const hcOk = hcAvailable({ env });
+  const mountFor = (boardTerminal: string | null | undefined, reused: boolean) => {
     if (topLevel) {
       if (!hcOk) return { mount: null as BoardPlanState["mount"], parent: null as string | null };
+      // 复用不经 hc 启动的前台看板时没有可挂载的 hc 终端 ID，预览与执行都按直跑回退。
+      if (reused && !boardTerminal) return { mount: null as BoardPlanState["mount"], parent: null as string | null };
       return { mount: "board" as const, parent: boardTerminal ?? BOARD_TERMINAL_NAME };
     }
     return { mount: hcOk ? "agent" as const : null, parent: hcOk ? (env.HC_TERMINAL_ID ?? null) : null };
@@ -609,7 +610,8 @@ export async function boardPlanState(options: {
   const discovery = await discoverBoard(options.home, { env });
   if (discovery.running && discovery.info) {
     const hcTerminal = discovery.hcTerminal ?? (hcOk ? findBoardHcTerminal(discovery.info, { env }) : null);
-    const { mount, parent } = mountFor(hcTerminal);
+    const { mount, parent } = mountFor(hcTerminal, true);
+    const attach = topLevel && !bg && hcOk && hcTerminal !== null;
     return {
       enabled: true,
       action: "reuse",
@@ -630,7 +632,8 @@ export async function boardPlanState(options: {
       attachCommand: attach ? "hc attach --history 200 <id>" : null,
     };
   }
-  const { mount, parent } = mountFor(null);
+  const attach = topLevel && !bg && hcOk;
+  const { mount, parent } = mountFor(null, false);
   return {
     enabled: true,
     action: "will-start",

@@ -6026,7 +6026,6 @@ async function boardPlanState(options) {
   const port = validatePort(options.port ?? defaultBoardPort(env));
   const topLevel = options.topLevel ?? true;
   const bg = options.bg ?? false;
-  const hcOk = hcAvailable({ env });
   const reason = options.reason ?? "default";
   if (!options.enabled) {
     return {
@@ -6046,10 +6045,11 @@ async function boardPlanState(options) {
       attachCommand: null
     };
   }
-  const attach = topLevel && !bg && hcOk;
-  const mountFor = (boardTerminal) => {
+  const hcOk = hcAvailable({ env });
+  const mountFor = (boardTerminal, reused) => {
     if (topLevel) {
       if (!hcOk) return { mount: null, parent: null };
+      if (reused && !boardTerminal) return { mount: null, parent: null };
       return { mount: "board", parent: boardTerminal ?? BOARD_TERMINAL_NAME };
     }
     return { mount: hcOk ? "agent" : null, parent: hcOk ? env.HC_TERMINAL_ID ?? null : null };
@@ -6057,7 +6057,8 @@ async function boardPlanState(options) {
   const discovery = await discoverBoard(options.home, { env });
   if (discovery.running && discovery.info) {
     const hcTerminal = discovery.hcTerminal ?? (hcOk ? findBoardHcTerminal(discovery.info, { env }) : null);
-    const { mount: mount2, parent: parent2 } = mountFor(hcTerminal);
+    const { mount: mount2, parent: parent2 } = mountFor(hcTerminal, true);
+    const attach2 = topLevel && !bg && hcOk && hcTerminal !== null;
     return {
       enabled: true,
       action: "reuse",
@@ -6074,11 +6075,12 @@ async function boardPlanState(options) {
       topLevel,
       mount: mount2,
       parent: parent2,
-      attach,
-      attachCommand: attach ? "hc attach --history 200 <id>" : null
+      attach: attach2,
+      attachCommand: attach2 ? "hc attach --history 200 <id>" : null
     };
   }
-  const { mount, parent } = mountFor(null);
+  const attach = topLevel && !bg && hcOk;
+  const { mount, parent } = mountFor(null, false);
   return {
     enabled: true,
     action: "will-start",
@@ -10316,7 +10318,6 @@ async function buildLaunchPlan(rawBotRef, options = {}) {
   const config = teamConfig ?? loadConfig(callerPaths.home);
   const settings = resolveSettings(config, bot, ref.raw, cwd, team);
   const env = options.env ?? process.env;
-  const hcOk = hcAvailable({ env });
   const topLevel = isTopLevelLaunch(env);
   let boardEnabled;
   let boardReason;
@@ -10332,7 +10333,7 @@ async function buildLaunchPlan(rawBotRef, options = {}) {
   } else if (settings.board === true) {
     boardEnabled = true;
     boardReason = "config";
-  } else if (hcOk) {
+  } else if (hcAvailable({ env })) {
     boardEnabled = true;
     boardReason = "default";
   } else {
@@ -10454,7 +10455,7 @@ async function buildLaunchPlan(rawBotRef, options = {}) {
     watcher,
     board,
     topLevel,
-    boardMount: board.enabled && topLevel && hcOk,
+    boardMount: board.enabled && topLevel && board.mount === "board",
     ...options.scope ? { scope: options.scope } : {},
     ...owner ? { owner } : {}
   };
@@ -10620,13 +10621,14 @@ function executeForegroundAttach(plan, childEnv) {
   return after ? 0 : 1;
 }
 function executeLaunchPlan(plan, jsonReceipt = false, runtime = {}) {
+  const runtimeEnv = runtime.env ?? process.env;
   if (jsonReceipt && !plan.watcher) throw new Error("A JSON launch receipt requires --bg --async with --task or --brief.");
   if (process.env.BOTS_CURRENT_TEAM && (!plan.team || plan.team.runId !== process.env.BOTS_TEAM_RUN_ID)) {
     throw new Error("Team sessions may only dispatch allowed members with bots run --role <role>.");
   }
   if (plan.cliCommand.trust.warning) console.error(`Warning: ${plan.cliCommand.trust.warning}`);
   if (plan.board.enabled) {
-    const running = ensureBoardRunningSync({ home: plan.home });
+    const running = ensureBoardRunningSync({ home: plan.home, env: runtimeEnv, port: plan.board.port });
     const boardTerminal = running.hcTerminal ?? plan.board.hcTerminal ?? null;
     const mount = plan.topLevel ? boardTerminal ? "board" : null : plan.board.mount ?? "agent";
     const parent = mount === "board" ? boardTerminal : mount === "agent" ? plan.board.parent ?? process.env.HC_TERMINAL_ID ?? null : null;
