@@ -106,7 +106,7 @@ export function registerBoardCommand(program: Command): void {
       url: info.url,
       openUrl: `${info.url}/?token=${encodeURIComponent(info.token)}`,
       pid: info.pid,
-      hcTerminal: null,
+      hcTerminal: result.hcTerminal ?? null,
       hostHome: info.home,
       home,
       host: info.host,
@@ -127,5 +127,6 @@ export function registerBoardCommand(program: Command): void {
     };
     process.once("SIGINT", () => { void shutdown(); });
     process.once("SIGTERM", () => { void shutdown(); });
+    process.once("SIGHUP", () => { void shutdown(); });
   });
 }

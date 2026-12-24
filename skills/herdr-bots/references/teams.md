@@ -48,7 +48,7 @@ bots team resolve delivery --cwd . --json
 
 When authorized, start the leader with `bots team run delivery --cwd .`. Only the leader starts. Top-level previews generate provisional run IDs and leave runtime state untouched. Inside the run, `bots resolve --role auditor` and `bots run --role auditor` inherit the run ID and enforce the child list. The team CLI prevents members from launching unrelated bots or nested teams.
 
-Top-level `bots team run` auto-enables the single-instance board when `hc` is available and mounts under `bots-board`; `--no-board` or config `board: false` disables it. Child roles keep their original parent and can use `bots ask` with the exposed `BOTS_BOARD_URL`; preview mount/parent/attach expectations read-only via `bots team resolve`. See [Kanban and ask board](board.md).
+Top-level `bots team run` auto-enables the single-instance board when `hc` is available and mounts under `bots-board`; in a `herdr-app` Tab the leader runs directly in the current Tab and a missing board starts parented to that Tab. `--no-board` or config `board: false` disables it. Child roles keep their original parent and can use `bots ask` with the exposed `BOTS_BOARD_URL`; preview mount/parent/attach and `boardParent` expectations read-only via `bots team resolve`. Pass native CLI arguments after `--` on `bots team run`/`bots team resolve`. See [Kanban and ask board](board.md).
 
 ## Asynchronous handoff
 

@@ -4062,6 +4062,14 @@ async function discoverBoard(home, options = {}) {
   if (portDiscovery) return { ...portDiscovery, staleServerFile: stale };
   return { running: false, staleServerFile: stale, hcTerminal: null };
 }
+function detectHerdrTabId(env = process.env) {
+  const terminalId = env.HC_TERMINAL_ID;
+  if (!terminalId || terminalId.includes("/")) return null;
+  const detail = hcGetTerminal(terminalId, { env, timeout: 2500 });
+  const labels = isRecord(detail?.labels) ? detail.labels : {};
+  const tab = labels["herdr.tab"];
+  return typeof tab === "string" && tab.trim() !== "" ? terminalId : null;
+}
 function findBoardHcTerminal(info, options = {}) {
   const terminals = hcBoardTerminals(options);
   if (!terminals) return null;
@@ -5650,8 +5658,8 @@ function acquireStartLock(home, host, port) {
   return null;
 }
 function labelForegroundTerminal(controller, info, env) {
-  const terminalId = process.env.HC_TERMINAL_ID;
-  if (!terminalId || terminalId.includes("/") || !hcAvailable({ env })) return;
+  const terminalId = (env ?? process.env).HC_TERMINAL_ID;
+  if (!terminalId || terminalId.includes("/") || !hcAvailable({ env })) return null;
   const prior = hcGetTerminal(terminalId, { env, timeout: 2e3 });
   const priorLabels = prior && isRecord(prior.labels) ? prior.labels : {};
   const keys = ["kind", "board_home", "board_port", "board_host", "board_mode"];
@@ -5665,7 +5673,7 @@ function labelForegroundTerminal(controller, info, env) {
     "board_mode=foreground"
   ];
   const result = hcRun(labels, { env, timeout: 3e3 });
-  if (result.error || result.status !== 0) return;
+  if (result.error || result.status !== 0) return null;
   controller.addStopHook(() => {
     const restore = keys.map((key) => {
       const previous = priorLabels[key];
@@ -5673,6 +5681,7 @@ function labelForegroundTerminal(controller, info, env) {
     });
     hcRun(["label", terminalId, ...restore], { env, timeout: 3e3 });
   });
+  return terminalId;
 }
 async function reuseForeground(home, info, discovery, env) {
   const registered = await registerBoardWorkspace(info, home);
@@ -5720,8 +5729,8 @@ async function startBoardForeground(options) {
   const controller = createBoardServer({ home, host, port, publicUrl, env: options.env });
   try {
     const info = await controller.start();
-    if (!options.internalServe) labelForegroundTerminal(controller, info, options.env);
-    return { mode: "serve", info, controller };
+    const hcTerminal = options.internalServe ? null : labelForegroundTerminal(controller, info, options.env);
+    return { mode: "serve", info, controller, hcTerminal };
   } catch (error) {
     release();
     if (error.code === "EADDRINUSE") {
@@ -5766,7 +5775,7 @@ function cleanupFinishedBoardTerminals(options) {
     hcRun(["rm", terminal.address], { ...options, timeout: 4e3 });
   }
 }
-function hcBackgroundArgs(home, host, port, publicUrl) {
+function hcBackgroundArgs(home, host, port, publicUrl, boardParent) {
   const args = [
     "run",
     "--bg",
@@ -5775,9 +5784,9 @@ function hcBackgroundArgs(home, host, port, publicUrl) {
     BOARD_TERMINAL_NAME,
     "--cwd",
     home,
-    "--no-parent",
-    "--no-notify",
+    ...boardParent ? ["--parent", boardParent] : ["--no-parent"],
     "--outlive-parent",
+    "--no-notify",
     "--rm",
     "--label",
     "kind=board",
@@ -5869,7 +5878,7 @@ function ensureBoardRunningSyncInternal(options) {
     let lastError = "";
     for (let attempt = 0; attempt < 5; attempt++) {
       cleanupFinishedBoardTerminals(hcOptions);
-      const res = hcRun(hcBackgroundArgs(home, host, port, publicUrl), { env, timeout: 15e3 });
+      const res = hcRun(hcBackgroundArgs(home, host, port, publicUrl, options.boardParent ?? null), { env, timeout: 15e3 });
       if (res.status === 0) {
         const info2 = waitForLocalHealthSync(home, 15e3);
         if (info2) {
@@ -6027,6 +6036,8 @@ async function boardPlanState(options) {
   const topLevel = options.topLevel ?? true;
   const bg = options.bg ?? false;
   const reason = options.reason ?? "default";
+  const herdrTab = topLevel && Boolean(options.herdrTab);
+  const callerTabId = herdrTab ? env.HC_TERMINAL_ID ?? null : null;
   if (!options.enabled) {
     return {
       enabled: false,
@@ -6042,11 +6053,15 @@ async function boardPlanState(options) {
       mount: null,
       parent: null,
       attach: false,
-      attachCommand: null
+      attachCommand: null,
+      boardParent: null
     };
   }
   const hcOk = hcAvailable({ env });
   const mountFor = (boardTerminal, reused) => {
+    if (herdrTab) {
+      return { mount: "agent", parent: callerTabId };
+    }
     if (topLevel) {
       if (!hcOk) return { mount: null, parent: null };
       if (reused && !boardTerminal) return { mount: null, parent: null };
@@ -6058,7 +6073,7 @@ async function boardPlanState(options) {
   if (discovery.running && discovery.info) {
     const hcTerminal = discovery.hcTerminal ?? (hcOk ? findBoardHcTerminal(discovery.info, { env }) : null);
     const { mount: mount2, parent: parent2 } = mountFor(hcTerminal, true);
-    const attach2 = topLevel && !bg && hcOk && hcTerminal !== null;
+    const attach2 = topLevel && !herdrTab && !bg && hcOk && hcTerminal !== null;
     return {
       enabled: true,
       action: "reuse",
@@ -6076,10 +6091,11 @@ async function boardPlanState(options) {
       mount: mount2,
       parent: parent2,
       attach: attach2,
-      attachCommand: attach2 ? "hc attach --history 200 <id>" : null
+      attachCommand: attach2 ? "hc attach --history 200 <id>" : null,
+      boardParent: null
     };
   }
-  const attach = topLevel && !bg && hcOk;
+  const attach = topLevel && !herdrTab && !bg && hcOk;
   const { mount, parent } = mountFor(null, false);
   return {
     enabled: true,
@@ -6095,7 +6111,8 @@ async function boardPlanState(options) {
     mount,
     parent,
     attach,
-    attachCommand: attach ? "hc attach --history 200 <id>" : null
+    attachCommand: attach ? "hc attach --history 200 <id>" : null,
+    boardParent: herdrTab ? callerTabId : null
   };
 }
 
@@ -7739,7 +7756,7 @@ function registerBoardCommand(program2) {
       url: info.url,
       openUrl: `${info.url}/?token=${encodeURIComponent(info.token)}`,
       pid: info.pid,
-      hcTerminal: null,
+      hcTerminal: result.hcTerminal ?? null,
       hostHome: info.home,
       home,
       host: info.host,
@@ -7762,6 +7779,9 @@ function registerBoardCommand(program2) {
       void shutdown();
     });
     process.once("SIGTERM", () => {
+      void shutdown();
+    });
+    process.once("SIGHUP", () => {
       void shutdown();
     });
   });
@@ -10135,6 +10155,93 @@ function launcherFiles(platform, nodePath, cliPath) {
   return files;
 }
 
+// src/core/passthrough.ts
+var MANAGED_LONG_FLAGS = /* @__PURE__ */ new Set([
+  "--dangerously-skip-permissions",
+  "--dangerously-bypass-approvals-and-sandbox",
+  "--dangerously-bypass-hook-trust",
+  "--yolo",
+  "--full-auto",
+  "--approve",
+  "--no-approve",
+  "--ask-for-approval",
+  "--sandbox",
+  "--mode",
+  "--tools",
+  "--exclude-tools",
+  "--agent-dir",
+  "--session-dir",
+  "--no-session",
+  "--no-daemon",
+  "--cd",
+  "--add-dir",
+  "--config",
+  "--settings",
+  "--append-system-prompt",
+  "--prompt",
+  "--print",
+  "--no-context-files",
+  "--no-skills",
+  "--skill",
+  "--cli",
+  "--provider",
+  "--model",
+  "--thinking",
+  "--effort"
+]);
+var CONTINUATION_LONG_FLAGS = /* @__PURE__ */ new Set([
+  "--continue",
+  "--resume",
+  "--conversation",
+  "--session",
+  "--session-id",
+  "--fork"
+]);
+function managedShortFlag(cli, token) {
+  if (token === "-na" || token.startsWith("-na=")) return "-na";
+  if (token === "-c") {
+    return cli === "pi" || cli === "agy" ? null : token;
+  }
+  if (/^-[acCmps]/.test(token)) return token.slice(0, 2);
+  return null;
+}
+function isSessionContinuationArg(cli, token) {
+  if (token.startsWith("--")) {
+    return CONTINUATION_LONG_FLAGS.has(token.split("=", 1)[0]);
+  }
+  if ((cli === "pi" || cli === "agy") && token === "-c") return true;
+  if (token === "-r" || token.startsWith("-r=")) return true;
+  if (cli === "codex" && (token === "resume" || token === "fork")) return true;
+  return false;
+}
+function validatePassthroughArgs(cli, args, options = {}) {
+  for (const token of args) {
+    if (token.includes("\0")) {
+      throw new Error("Runtime CLI arguments after -- must not contain NUL bytes.");
+    }
+    if (token.startsWith("--")) {
+      const flag = token.split("=", 1)[0];
+      if (MANAGED_LONG_FLAGS.has(flag)) {
+        throw new Error(`Managed argument "${flag}" cannot be passed after --; configure it through bots options or config.`);
+      }
+      continue;
+    }
+    if (token.startsWith("-") && token.length > 1) {
+      const managed = managedShortFlag(cli, token);
+      if (managed) {
+        const reason = managed === "-c" && cli === "codex" ? " (codex uses -c for config)" : "";
+        throw new Error(`Managed argument "${managed}"${reason} cannot be passed after --; configure it through bots options or config.`);
+      }
+    }
+  }
+  if (options.ephemeral) {
+    const continuation = args.filter((token) => isSessionContinuationArg(cli, token));
+    if (continuation.length > 0) {
+      throw new Error(`--ephemeral cannot be combined with session continuation arguments after --: ${continuation.join(" ")}`);
+    }
+  }
+}
+
 // src/core/runner.ts
 function shellQuote2(arg) {
   if (/^[a-zA-Z0-9_./:=+-]+$/.test(arg)) return arg;
@@ -10340,6 +10447,7 @@ async function buildLaunchPlan(rawBotRef, options = {}) {
     boardEnabled = false;
     boardReason = "hc-unavailable";
   }
+  const herdrTab = boardEnabled && topLevel && detectHerdrTabId(env) !== null;
   const board = await boardPlanState({
     home: callerPaths.home,
     enabled: boardEnabled,
@@ -10347,6 +10455,7 @@ async function buildLaunchPlan(rawBotRef, options = {}) {
     topLevel,
     bg: Boolean(options.bg),
     reason: boardReason,
+    herdrTab,
     env
   });
   const launch = resolveLaunch(config, {
@@ -10355,6 +10464,8 @@ async function buildLaunchPlan(rawBotRef, options = {}) {
     overrides: options,
     fallbackIndex: options.fallbackIndex
   });
+  const passthrough = options.passthrough ?? [];
+  validatePassthroughArgs(launch.cli, passthrough, { ephemeral: Boolean(options.ephemeral) });
   const sessionsDir = team ? join10(callerPaths.sessionsDir, "teams", team.team, team.runId, team.role) : ref.isExternalPeer ? join10(callerPaths.sessionsDir, `${(ref.peerLabel ?? "peer").replace(/[^a-zA-Z0-9_-]+/g, "_")}--${bot.name}`) : bot.sessionsDir;
   const hasTaskEnvelope = Boolean(options.bg && (options.brief || options.task));
   const cliCommand = await buildCliCommand(bot, launch, {
@@ -10368,6 +10479,7 @@ async function buildLaunchPlan(rawBotRef, options = {}) {
     ephemeral: Boolean(options.ephemeral),
     homeOpts: callerPaths.home
   });
+  if (passthrough.length > 0) cliCommand.args = [...cliCommand.args, ...passthrough];
   const inheritedPath = (env.PATH ?? process.env.PATH ?? "").split(delimiter).filter(Boolean);
   const childEnvVars = {
     ...cliCommand.env,
@@ -10461,12 +10573,13 @@ async function buildLaunchPlan(rawBotRef, options = {}) {
   };
   if (options.bg) {
     const existingBoardId = board.enabled && topLevel && board.mount === "board" ? board.hcTerminal ?? null : null;
+    const tabParentId = board.enabled && topLevel && board.mount === "agent" ? board.parent ?? null : null;
     plan.hcCommand = {
       cmd: "hc",
       args: buildAgentHcRunArgs(plan, {
         name: terminalName,
         json: Boolean(options.asyncDelivery),
-        parentId: existingBoardId
+        parentId: existingBoardId ?? tabParentId
       })
     };
   }
@@ -10628,9 +10741,16 @@ function executeLaunchPlan(plan, jsonReceipt = false, runtime = {}) {
   }
   if (plan.cliCommand.trust.warning) console.error(`Warning: ${plan.cliCommand.trust.warning}`);
   if (plan.board.enabled) {
-    const running = ensureBoardRunningSync({ home: plan.home, env: runtimeEnv, port: plan.board.port });
+    const boardParent = plan.board.boardParent ?? (plan.topLevel && plan.board.mount === "agent" ? plan.board.parent ?? null : null);
+    const running = ensureBoardRunningSync({
+      home: plan.home,
+      env: runtimeEnv,
+      port: plan.board.port,
+      boardParent
+    });
     const boardTerminal = running.hcTerminal ?? plan.board.hcTerminal ?? null;
-    const mount = plan.topLevel ? boardTerminal ? "board" : null : plan.board.mount ?? "agent";
+    const keepAgentMount = !plan.topLevel || plan.board.mount === "agent";
+    const mount = keepAgentMount ? plan.board.mount ?? (plan.topLevel ? null : "agent") : boardTerminal ? "board" : null;
     const parent = mount === "board" ? boardTerminal : mount === "agent" ? plan.board.parent ?? process.env.HC_TERMINAL_ID ?? null : null;
     plan.board = {
       ...plan.board,
@@ -10665,7 +10785,7 @@ function executeLaunchPlan(plan, jsonReceipt = false, runtime = {}) {
   };
   if (!plan.bg) {
     const interactive = runtime.isTTY ?? (Boolean(process.stdin.isTTY) && Boolean(process.stdout.isTTY));
-    if (plan.topLevel && plan.board.enabled && plan.board.hcTerminal && interactive && hcAvailable({ env: childEnv })) {
+    if (plan.topLevel && plan.board.enabled && plan.board.mount === "board" && plan.board.hcTerminal && interactive && hcAvailable({ env: childEnv })) {
       return executeForegroundAttach(plan, childEnv);
     }
     const res = spawnSync4(plan.cliCommand.cmd, plan.cliCommand.args, {
@@ -11236,7 +11356,7 @@ function addCommonLaunchOptions(cmd, defaultCwdDesc) {
     []
   ).option("--name <name>", "Exact hc name with --bg (1-32 [a-z0-9._-], alphanumeric start, avoid IDs like t7)").option("--scope <slug>", "Task scope label (with --bg)").option("--brief <file>", "Brief file path; waits until idle and sends [TASK] (with --bg)").option("--task <text>", "Task summary text for [TASK] envelope (with --bg)").option("--mode <mode>", "Override bot mode (ro|rw)").option("--launch <name>", "Use launches.<name> instead of role, bot or default bindings (exclusive with --cli)").option("--cli <name>", "Explicit adapter name (see bots adapters)").option("--provider <name>", "Explicit provider override").option("--model <id>", "Explicit model override").option("--thinking <level>", "Explicit thinking / effort override").option("--fallback [index]", "Use fallback launch entry (default index: 0)").option("--ephemeral", "Request a temporary session where supported", false).option("--board", "Force the single-instance board on and expose BOTS_BOARD_URL (top-level launches mount under it)").option("--no-board", "Disable the board for this launch even when enabled by default or config");
 }
-function buildPlanFromOpts(botRef, opts, fallbackCwd, team) {
+function buildPlanFromOpts(botRef, opts, passthrough = [], fallbackCwd, team) {
   if (!botRef && !team && !opts.role) throw new Error("Expected <bot-ref> or --role <role>.");
   const homeOpts = workspaceHomeOpts({ home: opts.home, global: Boolean(opts.global) });
   const effectiveFallback = opts.global ? process.cwd() : fallbackCwd;
@@ -11264,7 +11384,8 @@ function buildPlanFromOpts(botRef, opts, fallbackCwd, team) {
     thinking: opts.thinking,
     fallbackIndex: parseFallbackOption(opts.fallback),
     ephemeral: Boolean(opts.ephemeral),
-    board: opts.board
+    board: opts.board,
+    passthrough
   });
 }
 function boardReasonLabel(reason) {
@@ -11315,8 +11436,10 @@ function printLaunchPlan(plan, asJson) {
     const board = plan.board;
     const parent = board.mount === "board" ? `parent=${board.parent ?? "bots-board"} (outlive-parent, no-notify)` : board.mount === "agent" ? `parent=${board.parent ?? "-"} (preserved)` : "parent=-";
     const attach = board.attach ? `attach=${board.attachCommand ?? "hc attach --history 200 <id>"}` : "attach=off";
+    const boardParent = `board-parent=${board.boardParent ?? "-"}`;
+    const mount = `mount=${board.mount ?? "-"}`;
     const state = board.action === "reuse" ? `reuse ${board.url}${board.hostHome ? ` (hostHome=${board.hostHome})` : ""}` : `will-start http://${board.host}:${board.port} on run`;
-    console.log(`${import_picocolors7.default.dim("board:")}    ${state} [${parent}; ${attach}]`);
+    console.log(`${import_picocolors7.default.dim("board:")}    ${state} [${parent}; ${attach}; ${mount}; ${boardParent}]`);
   } else {
     const why = boardReasonLabel(plan.board.reason);
     console.log(`${import_picocolors7.default.dim("board:")}    disabled (${why})`);
@@ -11335,7 +11458,7 @@ function printLaunchPlan(plan, asJson) {
     console.log(`${import_picocolors7.default.yellow("note:")}     ${note}`);
   }
 }
-function registerTeamCommands(program2) {
+function registerTeamCommands(program2, passthrough) {
   const team = program2.command("team").description("Compose bots as a team with role-specific instructions and dispatch rules");
   team.command("init <team>").description("Create a team with one leader").option("--home <dir>", "Workspace directory").option("-g, --global", "Use the personal workspace ~/.herdr-bots/").option("--bot <bot-ref>", "Existing leader bot", "coordinator").option("--local", "Create a private team in teams.local/").action((name, opts) => {
     const dir = initTeam(resolveBotsPaths(workspaceHomeOpts(opts)), name, opts.bot, !!opts.local);
@@ -11362,40 +11485,41 @@ function registerTeamCommands(program2) {
       const t = loadTeam(resolveBotsPaths(workspaceHomeOpts(opts)), name);
       const roles = [];
       for (const role of Object.keys(t.roles)) {
-        const plan = await buildPlanFromOpts(void 0, { ...opts, role }, process.cwd(), name);
+        const plan = await buildPlanFromOpts(void 0, { ...opts, role }, passthrough, process.cwd(), name);
         roles.push({ ...launchSummary(plan), spawn: t.roles[role].spawn });
       }
       if (opts.json) return console.log(JSON.stringify({ team: name, leader: t.leader, roles }, null, 2));
       console.log(`${name} leader=${t.leader} cwd=${roles[0].cwd}`);
       for (const { role, bot, mode, spawn: spawn4, launch, trust, board } of roles) {
-        const boardText = board.enabled ? ` board=${board.action}${board.url ? ` ${board.url}` : ""}[parent=${board.parent ?? "-"};attach=${board.attach ? "on" : "off"};mount=${board.mount ?? "-"}]` : ` board=disabled(${boardReasonLabel(board.reason)})`;
+        const boardAttach = board.attach ? board.attachCommand ?? "hc attach --history 200 <id>" : "off";
+        const boardText = board.enabled ? ` board=${board.action}${board.url ? ` ${board.url}` : ""}[parent=${board.parent ?? "-"};attach=${boardAttach};mount=${board.mount ?? "-"};board-parent=${board.boardParent ?? "-"}]` : ` board=disabled(${boardReasonLabel(board.reason)})`;
         console.log(`${role} -> ${bot} (${mode}) spawn=[${spawn4.join(", ")}] ${launch.cli}/${launch.provider ?? "default"}/${launch.model ?? "default"} (${launch.thinking ?? "-"}) trust=${trust}${boardText}`);
       }
       return;
     }
-    printLaunchPlan(await buildPlanFromOpts(void 0, opts, process.cwd(), name), !!opts.json);
+    printLaunchPlan(await buildPlanFromOpts(void 0, opts, passthrough, process.cwd(), name), !!opts.json);
   });
   addCommonLaunchOptions(
     team.command("run <team>").description("Start a new team run at the leader").option("--json", "Include launch metadata in the --bg --async receipt"),
     "Target cwd (default: current directory)"
   ).action(async (name, opts) => {
-    process.exitCode = executeLaunchPlan(await buildPlanFromOpts(void 0, opts, process.cwd(), name), !!opts.json);
+    process.exitCode = executeLaunchPlan(await buildPlanFromOpts(void 0, opts, passthrough, process.cwd(), name), !!opts.json);
   });
 }
-function registerRunCommands(program2) {
-  registerTeamCommands(program2);
+function registerRunCommands(program2, passthrough = []) {
+  registerTeamCommands(program2, passthrough);
   addCommonLaunchOptions(
-    program2.command("resolve [bot-ref]").option("--role <role>", "Preview an allowed child role in the current team").description("Dry-run: show composed cwd+bot+repo context, launch, and exact command").option("--json", "Output JSON", false),
+    program2.command("resolve [bot-ref]").option("--role <role>", "Preview an allowed child role in the current team").description("Dry-run: show composed cwd+bot+repo context, launch, and exact command; forward native CLI args after --").option("--json", "Output JSON", false),
     "Working directory for the launched agent (defaults to bot dir)"
   ).action(async (botRef, opts) => {
-    const plan = await buildPlanFromOpts(botRef, opts);
+    const plan = await buildPlanFromOpts(botRef, opts, passthrough);
     printLaunchPlan(plan, Boolean(opts.json));
   });
   addCommonLaunchOptions(
-    program2.command("run [bot-ref]").option("--role <role>", "Launch an allowed child role in the current team").description("Launch a bot interactively or managed in background via hc (--bg)").option("--json", "Include launch metadata in the --bg --async receipt"),
+    program2.command("run [bot-ref]").option("--role <role>", "Launch an allowed child role in the current team").description("Launch a bot interactively or managed in background via hc (--bg); forward native CLI args after --").option("--json", "Include launch metadata in the --bg --async receipt"),
     "Working directory for the launched agent (defaults to bot dir)"
   ).action(async (botRef, opts) => {
-    const plan = await buildPlanFromOpts(botRef, opts);
+    const plan = await buildPlanFromOpts(botRef, opts, passthrough);
     process.exitCode = executeLaunchPlan(plan, Boolean(opts.json));
   });
 }
@@ -11437,7 +11561,7 @@ function registerSetupCommand(program2) {
 }
 
 // src/commands/index.ts
-function registerCommands(program2) {
+function registerCommands(program2, passthrough = []) {
   registerSetupCommand(program2);
   registerConfigCommand(program2);
   registerListCommands(program2);
@@ -11445,7 +11569,7 @@ function registerCommands(program2) {
   registerBoardCommand(program2);
   registerAskCommand(program2);
   registerInboxCommand(program2);
-  registerRunCommands(program2);
+  registerRunCommands(program2, passthrough);
   registerInitCommand(program2);
   registerRepoCommand(program2);
   registerMemoryCommand(program2);
@@ -11522,7 +11646,7 @@ Use Node.js 20+, hc and an authenticated coding CLI. Each template flag works in
 
 - **Bot source.** Try \`reviewer\`, a peer alias such as \`tools:reviewer\` or a direct path such as \`../tools:reviewer\`. Inspect \`bots peers\` and \`bot.dir\`. Shared aliases live in \`.herdr-bots/peers.jsonc\`; local top-level \`peers\` in \`.herdr-bots/config.local.jsonc\` override individual aliases. Private \`bots.local/\` and \`teams.local/\` override shared definitions. Managed peer sessions stay in the caller's \`runtime/sessions/\`.
 - **Launch.** The caller reads \`.herdr-bots/config.local.jsonc\`. A new workspace sets \`defaults.launch\` to Pi. Use \`bots config [bot-ref] --json\` or \`bots config --role <team/role>\` to inspect the selected launch. Use \`bots config --edit\` in a terminal to create or edit \`launches.<name>\` and select a launch for a target. Explicit \`--launch <name>\` wins over a role, the exact bot reference and the workspace default. Each launch and its fallback entries can use inline settings or a name from \`launches\`. Command, env and args stay with their defining launch. Keep secrets out of settings and arguments. [Configure launches](${setupGuide.href}#4-configure-configlocaljsonc).
-- **Overrides.** Preview \`--launch <name>\` (exclusive with \`--cli\`), \`--cli\`, \`--provider\`, \`--model\`, \`--thinking\`, \`--fallback [index]\` (first is 0), \`--mode ro\` or \`--ephemeral\` with the intended launch flags. An unknown launch name fails. Switching CLI discards the previous launch's options.
+- **Overrides.** Preview \`--launch <name>\` (exclusive with \`--cli\`), \`--cli\`, \`--provider\`, \`--model\`, \`--thinking\`, \`--fallback [index]\` (first is 0), \`--mode ro\` or \`--ephemeral\` with the intended launch flags. An unknown launch name fails. Switching CLI discards the previous launch's options. Pass one-off native CLI arguments after \`--\` on \`run\`, \`resolve\`, \`team run\` and \`team resolve\` (for example \`bots run console --cwd . -- --continue\`); runtime passthrough allows session continuation flags and ordinary arguments while rejecting managed trust, permission, sandbox, tool, model, context and session-isolation flags, NUL bytes and \`--ephemeral\` combined with continuation.
 - **Context.** Session rules always load. Inspect \`cliCommand.context.promptFiles\`, \`skillPaths\` and \`missingSkillPaths\`. The target repository supplies project rules. Bot and saved repository instructions follow. A team adds team and role instructions and selected team skills. Use \`--repo <path>\` to select saved memory or \`--no-repo\` to skip it.
 - **Filters.** Check \`config.sources\`. Set \`defaults.context\` and \`defaults.skills\` by scope (\`cwd\`, \`bot\`, \`repo\`). Override by exact bot reference, then team role. Context takes booleans. Skills take booleans or directory names in a list. Empty lists disable the source. [Filter examples](${botGuide.href}#local-context-and-skill-filters).
 - **Trust.** Review project code before setting \`trustedRoots\`. Policies are \`inherit\`, \`always\` and \`never\`. Pi accepts grants and denials. AGY grants trust to the current directory for one session. Codex marks the current directory trusted or untrusted with a per-launch override. Unsupported grants warn and unsupported denials stop the launch. Tool permissions remain separate. [Check project trust](${setupGuide.href}#project-trust).
@@ -11530,7 +11654,7 @@ Use Node.js 20+, hc and an authenticated coding CLI. Each template flag works in
 
 ## Ask the user on the board
 
-\`bots board [start]\` (or \`--bg\`) runs the unique local Kanban and ask board; \`bots board status --json\` and \`bots board stop --json\` inspect or stop it. For parallel tasks waiting on a decision, structured choice, approval or form, use \`bots ask\` with \`--title\`, optional \`--summary\`, \`--scope\`, \`--reply-to\`, repeatable \`--field\`, \`--file\` and \`--spec\`. Its text and \`--json\` output contain \`id\`, \`url\`, \`boardRunning\`, \`replyTo\` and \`nextStep\`/\`guidance\`: send the direct URL to the user and wait for the \`[BOARD_REPLY]\` message after they submit. \`--field\` uses \`name:type:label[:opts][:required][:default=value]\` with \`text\`, \`textarea\`, \`select\`, \`multiselect\` and \`boolean\`; non-option types may omit options and order \`required\`/\`default=\` freely, and default values may contain colons. Use \`bots inbox ls/show/reply\` when no browser is available; it shares validation, atomic save and \`hc send\` delivery with the web form. Top-level \`run\` / \`team run\` auto-detect or start the unique \`bots-board\` when local \`hc\` is available, mount with \`--parent <boardId> --outlive-parent --no-notify\`, and pass the non-sensitive \`BOTS_BOARD_URL\`; child derivations keep their original parent/owner, foreground TTY launches auto \`hc run --bg\` + \`hc attach --history 200\`, and \`--no-board\` or config \`board: false\` disables. \`resolve\` stays strictly read-only and shows mount, parent and attach plans. The token stays in \`0600\` \`server.json\`, never in \`hc\` labels or arguments. [Board guide](${boardGuide.href}) covers the refined three-pane Web UI, terminal drawer, Markdown safety, multi-workspace registration, delivery retry/forwarding and security guardrails.
+\`bots board [start]\` (or \`--bg\`) runs the unique local Kanban and ask board; \`bots board status --json\` and \`bots board stop --json\` inspect or stop it. For parallel tasks waiting on a decision, structured choice, approval or form, use \`bots ask\` with \`--title\`, optional \`--summary\`, \`--scope\`, \`--reply-to\`, repeatable \`--field\`, \`--file\` and \`--spec\`. Its text and \`--json\` output contain \`id\`, \`url\`, \`boardRunning\`, \`replyTo\` and \`nextStep\`/\`guidance\`: send the direct URL to the user and wait for the \`[BOARD_REPLY]\` message after they submit. \`--field\` uses \`name:type:label[:opts][:required][:default=value]\` with \`text\`, \`textarea\`, \`select\`, \`multiselect\` and \`boolean\`; non-option types may omit options and order \`required\`/\`default=\` freely, and default values may contain colons. Use \`bots inbox ls/show/reply\` when no browser is available; it shares validation, atomic save and \`hc send\` delivery with the web form. Top-level \`run\` / \`team run\` auto-detect or start the unique \`bots-board\` when local \`hc\` is available, mount with \`--parent <boardId> --outlive-parent --no-notify\`, and pass the non-sensitive \`BOTS_BOARD_URL\`; in a \`herdr-app\` Tab (caller terminal has non-empty \`labels["herdr.tab"]\`) the bot runs directly in the current Tab, a missing board starts with \`--parent <callerTabId> --outlive-parent --no-notify --rm\`, and an existing healthy board is reused. Child derivations keep their original parent/owner, explicit \`--bg\` in a herdr Tab keeps \`--parent <callerTabId>\`, plain terminals keep the board mount and foreground TTY \`hc run --bg\` + \`hc attach --history 200\`, and \`--no-board\` or config \`board: false\` disables. Foreground \`bots board\` reports its labeled \`hcTerminal\` and handles \`SIGHUP\` with the same graceful cleanup as \`SIGINT\`/\`SIGTERM\`. \`resolve\` stays strictly read-only and shows mount, parent, attach and \`boardParent\` plans. The token stays in \`0600\` \`server.json\`, never in \`hc\` labels or arguments. [Board guide](${boardGuide.href}) covers the refined three-pane Web UI, terminal drawer, Markdown safety, multi-workspace registration, delivery retry/forwarding and security guardrails.
 
 ## Create bots and teams
 
@@ -11577,10 +11701,10 @@ function readPackageVersion() {
     return "0.0.0";
   }
 }
-function createProgram() {
+function createProgram(passthrough = []) {
   const program2 = new Command();
   program2.name("bots").description("Simple Harness, Bots Anywhere \u2014 self-contained .herdr-bots/ runner for herdr-core (hc)").version(readPackageVersion(), "-V, --version", "Show CLI version").option("--skill", "Print full agent usage manual (Markdown)").showHelpAfterError("(add --help for usage information)");
-  registerCommands(program2);
+  registerCommands(program2, passthrough);
   program2.action((opts) => {
     if (opts.skill) {
       process.stdout.write(BOTS_SKILL_MANUAL);
@@ -11590,14 +11714,25 @@ function createProgram() {
   });
   return program2;
 }
+function supportsPassthrough(argv) {
+  const command = argv[2];
+  if (command === "run" || command === "resolve") return true;
+  return command === "team" && (argv[3] === "run" || argv[3] === "resolve");
+}
 async function runCli(argv = process.argv) {
   if (argv.slice(2).length === 1 && argv[2] === "--skill") {
     process.stdout.write(BOTS_SKILL_MANUAL);
     return;
   }
-  const program2 = createProgram();
   try {
-    await program2.parseAsync(argv);
+    const delimiter2 = argv.indexOf("--", 2);
+    const mainArgv = delimiter2 === -1 ? argv : argv.slice(0, delimiter2);
+    const passthrough = delimiter2 === -1 ? [] : argv.slice(delimiter2 + 1);
+    if (passthrough.length > 0 && !supportsPassthrough(mainArgv)) {
+      throw new Error('Arguments after "--" are only supported for run, resolve, team run and team resolve.');
+    }
+    const program2 = createProgram(passthrough);
+    await program2.parseAsync(mainArgv);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     console.error(`${import_picocolors9.default.red("bots:")} ${message}`);

@@ -76,6 +76,8 @@ npm uninstall -g herdr-bots
 
 启动子 Bot 时，内部 runtime shim 会生成 `<caller>/.herdr-bots/runtime/bin/bots` 并将其所在目录前置到子进程 `PATH`；Windows 同时生成 `bots`（Git Bash/POSIX）、代码页无关的 `bots.cmd`（cmd/PowerShell）与内部 ASCII 辅助脚本 `herdr-bots-launcher.ps1`，保留控制台代码页、环境、cwd、特殊参数和真实退出码。`resolve` 干跑保持严格只读。
 
+需要为单次启动追加原生 CLI 参数时，在 `bots run`、`bots resolve`、`bots team run` 或 `bots team resolve` 尾部使用 `-- <cli-args...>`，也支持 `npm run bots -- run console --cwd . -- --continue`。运行时可透传会话延续参数（Pi/AGY `--continue`/`-c`/`--resume`/`-r`/`--session`/`--session-id`/`--fork`/`--conversation`，Codex `resume --last`/`resume <id>`/`fork`）与常规非托管参数，并拒绝绕过信任、权限、沙箱、工具、模型、上下文与会话隔离边界的参数（`-c` 在 Pi/AGY 为 `--continue`，在 Codex 为 `--config`）、NUL 字节以及 `--ephemeral` 与会话延续的组合；静态 `launch.args` 校验保持严格不变。最终命令与 `--bg` 的 `hc` 命令都会在 `resolve` 中完整显示。
+
 ### 创建一个审查 Bot
 
 先给自己建一个叫 `reviewer` 的 Bot。第二条命令把审查要求追加到 `.herdr-bots/bots.local/reviewer/AGENTS.md`，你也可以直接编辑该文件。
@@ -112,7 +114,7 @@ node .agents/skills/herdr-bots/scripts/bots.mjs run reviewer --cwd .
 
 结构化问题、审批或填表用 `bots ask` 挂到交流板：支持 `--title`、`--summary`、`--scope`、`--reply-to`、重复 `--field`（`text`/`textarea`/`select`/`multiselect`/`boolean`；`text`/`textarea`/`boolean` 可省略 options 段并自由排列 `required`/`default=value`，支持含冒号默认值与末尾 `:required`，如 `confirm_clean:boolean:已确认:required:default=true`）、`--spec` 与只读参考文件 `--file`。输出（含 `--json`）包含 `id`、`url`、`boardRunning`、`replyTo` 与明确的下一步指引；把带 `#item=<id>` 的直达 URL 发给用户即可。浏览器首访用 `?token=` 换取 `HttpOnly; SameSite=Strict` Cookie 后去掉查询串，除最小化 `/api/health` 外全部 API 需要鉴权，写接口校验 `Origin` / `Sec-Fetch-Site`，文件预览严格按卡片白名单校验真实路径与大小上限。用户提交后答案原子落盘并通过 `hc send` 投递 `[BOARD_REPLY]` 回原终端；终端忙时排队等空闲，失败可重试或转发到其他存活终端。没有浏览器时可用 `bots inbox ls/show/reply` 作为纯 CLI 兜底。
 
-顶层 `bots run <bot>` / `bots team run <team>` 在本机 `hc` 可用、未传 `--no-board` 且配置未显式设 `board: false` 时默认自动检测/启动唯一 `bots-board`，以 `--parent <boardTerminalId> --outlive-parent --no-notify` 挂载目标 Bot 并透传不含 Token 的 `BOTS_BOARD_URL`；由 `kind=agent` 父终端或团队内派生的子代理绝不抢占 `parent`，保留原父 Agent、`owner` 与父子通知。顶层前台 TTY 启动会自动 `hc run --bg --json ...` 后 `hc attach --history 200 <id>`，秒崩时打印真实 `hc read` 输出并返回真实退出码，`Ctrl+\` detach 返回 0 并打印重连提示，非 TTY 回退直接前台运行。`--board`、`--no-board` 与 `bot.jsonc`/`config.local.jsonc` 的 `board: true|false` 逐层覆盖；`resolve` 严格只读并展示 `reuse`/`will-start`/`disabled`、`mount`/`parent`/`attach` 预期。停止或重启 `bots-board` 不杀存活 Bot，看板按注册工作区、`kind=agent` 与父子关系继续聚合。详见[交流板指南](skills/herdr-bots/references/board.md)。
+顶层 `bots run <bot>` / `bots team run <team>` 在本机 `hc` 可用、未传 `--no-board` 且配置未显式设 `board: false` 时默认自动检测/启动唯一 `bots-board`，以 `--parent <boardTerminalId> --outlive-parent --no-notify` 挂载目标 Bot 并透传不含 Token 的 `BOTS_BOARD_URL`；在 `herdr-app` Tab（调用终端 `labels["herdr.tab"]` 非空）中，顶层前台启动直接在当前 Tab 运行 Bot（不包 `hc run --bg`、不执行 `hc attach`），缺失的看板以 `--parent <callerTabId> --outlive-parent --no-notify --rm` 启动，已有健康实例严格复用；显式 `--bg` 保留 `--parent <callerTabId>`。由 `kind=agent` 父终端或团队内派生的子代理绝不抢占 `parent`，保留原父 Agent、`owner` 与父子通知。普通终端顶层前台 TTY 启动保持自动 `hc run --bg --json ...` 后 `hc attach --history 200 <id>`，秒崩时打印真实 `hc read` 输出并返回真实退出码，`Ctrl+\` detach 返回 0 并打印重连提示，非 TTY 回退直接前台运行。前台 `bots board` 在成功打标时报告真实 `hcTerminal`，并为 `SIGHUP` 注册与 `SIGINT`/`SIGTERM` 一致的优雅关停。`--board`、`--no-board` 与 `bot.jsonc`/`config.local.jsonc` 的 `board: true|false` 逐层覆盖；`resolve` 严格只读并展示 `reuse`/`will-start`/`disabled`、`mount`/`parent`/`attach`/`boardParent` 预期。停止或重启 `bots-board` 不杀存活 Bot，看板按注册工作区、`kind=agent` 与父子关系继续聚合。详见[交流板指南](skills/herdr-bots/references/board.md)。
 
 ## 团队与异步交接
 

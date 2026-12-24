@@ -34,7 +34,13 @@ function addCommonLaunchOptions(cmd: Command, defaultCwdDesc: string): Command {
     .option("--no-board", "Disable the board for this launch even when enabled by default or config");
 }
 
-function buildPlanFromOpts(botRef: string | undefined, opts: Record<string, unknown>, fallbackCwd?: string, team?: string) {
+function buildPlanFromOpts(
+  botRef: string | undefined,
+  opts: Record<string, unknown>,
+  passthrough: string[] = [],
+  fallbackCwd?: string,
+  team?: string,
+) {
   if (!botRef && !team && !opts.role) throw new Error("Expected <bot-ref> or --role <role>.");
   const homeOpts = workspaceHomeOpts({ home: opts.home as string | undefined, global: Boolean(opts.global) });
   const effectiveFallback = opts.global ? process.cwd() : fallbackCwd;
@@ -63,6 +69,7 @@ function buildPlanFromOpts(botRef: string | undefined, opts: Record<string, unkn
     fallbackIndex: parseFallbackOption(opts.fallback as boolean | string | undefined),
     ephemeral: Boolean(opts.ephemeral),
     board: opts.board as boolean | undefined,
+    passthrough,
   });
 }
 
@@ -121,10 +128,12 @@ function printLaunchPlan(plan: LaunchPlan, asJson: boolean): void {
         ? `parent=${board.parent ?? "-"} (preserved)`
         : "parent=-";
     const attach = board.attach ? `attach=${board.attachCommand ?? "hc attach --history 200 <id>"}` : "attach=off";
+    const boardParent = `board-parent=${board.boardParent ?? "-"}`;
+    const mount = `mount=${board.mount ?? "-"}`;
     const state = board.action === "reuse"
       ? `reuse ${board.url}${board.hostHome ? ` (hostHome=${board.hostHome})` : ""}`
       : `will-start http://${board.host}:${board.port} on run`;
-    console.log(`${pc.dim("board:")}    ${state} [${parent}; ${attach}]`);
+    console.log(`${pc.dim("board:")}    ${state} [${parent}; ${attach}; ${mount}; ${boardParent}]`);
   } else {
     const why = boardReasonLabel(plan.board.reason);
     console.log(`${pc.dim("board:")}    disabled (${why})`);
@@ -144,7 +153,7 @@ function printLaunchPlan(plan: LaunchPlan, asJson: boolean): void {
   }
 }
 
-function registerTeamCommands(program: Command) {
+function registerTeamCommands(program: Command, passthrough: string[]) {
   const team = program.command("team").description("Compose bots as a team with role-specific instructions and dispatch rules");
   team.command("init <team>").description("Create a team with one leader")
     .option("--home <dir>", "Workspace directory")
@@ -188,40 +197,41 @@ function registerTeamCommands(program: Command) {
         const t = loadTeam(resolveBotsPaths(workspaceHomeOpts(opts)), name);
         const roles = [];
         for (const role of Object.keys(t.roles)) {
-          const plan = await buildPlanFromOpts(undefined, { ...opts, role }, process.cwd(), name);
+          const plan = await buildPlanFromOpts(undefined, { ...opts, role }, passthrough, process.cwd(), name);
           roles.push({ ...launchSummary(plan), spawn: t.roles[role].spawn });
         }
         if (opts.json) return console.log(JSON.stringify({ team: name, leader: t.leader, roles }, null, 2));
         console.log(`${name} leader=${t.leader} cwd=${roles[0].cwd}`);
         for (const { role, bot, mode, spawn, launch, trust, board } of roles) {
+          const boardAttach = board.attach ? (board.attachCommand ?? "hc attach --history 200 <id>") : "off";
           const boardText = board.enabled
-            ? ` board=${board.action}${board.url ? ` ${board.url}` : ""}[parent=${board.parent ?? "-"};attach=${board.attach ? "on" : "off"};mount=${board.mount ?? "-"}]`
+            ? ` board=${board.action}${board.url ? ` ${board.url}` : ""}[parent=${board.parent ?? "-"};attach=${boardAttach};mount=${board.mount ?? "-"};board-parent=${board.boardParent ?? "-"}]`
             : ` board=disabled(${boardReasonLabel(board.reason)})`;
           console.log(`${role} -> ${bot} (${mode}) spawn=[${spawn.join(", ")}] ${launch.cli}/${launch.provider ?? "default"}/${launch.model ?? "default"} (${launch.thinking ?? "-"}) trust=${trust}${boardText}`);
         }
         return;
       }
-      printLaunchPlan(await buildPlanFromOpts(undefined, opts, process.cwd(), name), !!opts.json);
+      printLaunchPlan(await buildPlanFromOpts(undefined, opts, passthrough, process.cwd(), name), !!opts.json);
     });
   addCommonLaunchOptions(team.command("run <team>").description("Start a new team run at the leader")
     .option("--json", "Include launch metadata in the --bg --async receipt"),
     "Target cwd (default: current directory)")
     .action(async (name, opts) => {
-      process.exitCode = executeLaunchPlan(await buildPlanFromOpts(undefined, opts, process.cwd(), name), !!opts.json);
+      process.exitCode = executeLaunchPlan(await buildPlanFromOpts(undefined, opts, passthrough, process.cwd(), name), !!opts.json);
     });
 }
 
-export function registerRunCommands(program: Command): void {
-  registerTeamCommands(program);
+export function registerRunCommands(program: Command, passthrough: string[] = []): void {
+  registerTeamCommands(program, passthrough);
   addCommonLaunchOptions(
     program
       .command("resolve [bot-ref]")
       .option("--role <role>", "Preview an allowed child role in the current team")
-      .description("Dry-run: show composed cwd+bot+repo context, launch, and exact command")
+      .description("Dry-run: show composed cwd+bot+repo context, launch, and exact command; forward native CLI args after --")
       .option("--json", "Output JSON", false),
     "Working directory for the launched agent (defaults to bot dir)"
   ).action(async (botRef: string, opts: Record<string, unknown>) => {
-    const plan = await buildPlanFromOpts(botRef, opts);
+    const plan = await buildPlanFromOpts(botRef, opts, passthrough);
     printLaunchPlan(plan, Boolean(opts.json));
   });
 
@@ -229,11 +239,11 @@ export function registerRunCommands(program: Command): void {
     program
       .command("run [bot-ref]")
       .option("--role <role>", "Launch an allowed child role in the current team")
-      .description("Launch a bot interactively or managed in background via hc (--bg)")
+      .description("Launch a bot interactively or managed in background via hc (--bg); forward native CLI args after --")
       .option("--json", "Include launch metadata in the --bg --async receipt"),
     "Working directory for the launched agent (defaults to bot dir)"
   ).action(async (botRef: string, opts: Record<string, unknown>) => {
-    const plan = await buildPlanFromOpts(botRef, opts);
+    const plan = await buildPlanFromOpts(botRef, opts, passthrough);
     process.exitCode = executeLaunchPlan(plan, Boolean(opts.json));
   });
 }

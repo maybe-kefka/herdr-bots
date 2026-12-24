@@ -22,7 +22,7 @@ function readPackageVersion(): string {
   }
 }
 
-export function createProgram(): Command {
+export function createProgram(passthrough: string[] = []): Command {
   const program = new Command();
 
   program
@@ -32,7 +32,7 @@ export function createProgram(): Command {
     .option("--skill", "Print full agent usage manual (Markdown)")
     .showHelpAfterError("(add --help for usage information)");
 
-  registerCommands(program);
+  registerCommands(program, passthrough);
 
   program.action((opts) => {
     if (opts.skill) {
@@ -45,15 +45,27 @@ export function createProgram(): Command {
   return program;
 }
 
+function supportsPassthrough(argv: string[]): boolean {
+  const command = argv[2];
+  if (command === "run" || command === "resolve") return true;
+  return command === "team" && (argv[3] === "run" || argv[3] === "resolve");
+}
+
 export async function runCli(argv: string[] = process.argv): Promise<void> {
   if (argv.slice(2).length === 1 && argv[2] === "--skill") {
     process.stdout.write(BOTS_SKILL_MANUAL);
     return;
   }
 
-  const program = createProgram();
   try {
-    await program.parseAsync(argv);
+    const delimiter = argv.indexOf("--", 2);
+    const mainArgv = delimiter === -1 ? argv : argv.slice(0, delimiter);
+    const passthrough = delimiter === -1 ? [] : argv.slice(delimiter + 1);
+    if (passthrough.length > 0 && !supportsPassthrough(mainArgv)) {
+      throw new Error('Arguments after "--" are only supported for run, resolve, team run and team resolve.');
+    }
+    const program = createProgram(passthrough);
+    await program.parseAsync(mainArgv);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     console.error(`${pc.red("bots:")} ${message}`);
