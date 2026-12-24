@@ -11,14 +11,40 @@ bots board status --json
 bots board stop --json
 ```
 
-Options for `start` (default) are `--home <dir>`, `-g/--global`, `--host <addr>` (default `127.0.0.1`), `--port <number>` (default `4317`), `--bg`, `--public-url <baseUrl>` and `--json`. `status` and `stop` accept workspace selection and `--json`.
+Options for `start` (default) are `--home <dir>`, `-g/--global`, `--host <addr>`, `--port <number>`, `--bg`, `--public-url <baseUrl>` and `--json`. `status` and `stop` accept workspace selection, the board address flags and `--json`.
 
-- The board listens on `127.0.0.1:4317` by default (or `$BOTS_BOARD_PORT` when set as a process-scoped override for isolated workspaces/tests). Use `--public-url` when a reverse proxy or SSH tunnel exposes another base URL for direct item links.
+- **Workspace `board` config**: `config.local.jsonc` (and `extends` layers) accepts a top-level object:
+
+  ```jsonc
+  {
+    "board": {
+      "host": "iface:tailscale0",
+      "port": 4317,
+      "publicUrl": "http://my-host:4317"
+    }
+  }
+  ```
+
+  Layers merge field by field (child overrides parent); `"publicUrl": null` clears an inherited value. Validation rejects non-objects, unknown keys, `board.__proto__`, empty or whitespace/control `host`, non-integer or out-of-range `port` (`0..65535`), and non-`http:`/`https:` `publicUrl`. Existing boolean switches (`defaults.board`, `bots[ref].board`, `roles[id].board`) keep their per-bot enable/disable behavior.
+- **`iface:<name>` hosts**: `host` accepts a literal address/hostname or `iface:<name>` (for example `iface:tailscale0` or `iface:eth0`). Resolution reads Node `os.networkInterfaces()`, picks the interface's first non-internal IPv4 address, falls back to its first IPv4 address, and throws an actionable error naming the interface and available interfaces. Resolution is read-only for `resolve`, `config`, `doctor` and `board status`.
+- **Precedence**: `bots board` flags (`--host`/`--port`/`--public-url`) > `BOTS_BOARD_HOST`/`BOTS_BOARD_PORT`/`BOTS_BOARD_PUBLIC_URL` > workspace top-level `board` (with `extends`) > defaults (`127.0.0.1`, `4317`, `null`). The same resolver feeds `board`, `run`, `resolve`, `team run`, `team resolve`, `ask` and `inbox`; `BOTS_BOARD_URL` and token links use `baseUrlFor`/`tokenUrlFor` with `publicUrl` when set, otherwise `http://<resolvedHost>:<port>` (mapping only `0.0.0.0`/`::` to `127.0.0.1`).
+- **Non-loopback bind & discovery**: the server binds the resolved host and discovery probes the configured host plus `127.0.0.1` when distinct. Auth cookies, CSRF `Origin`/`Sec-Fetch-Site` checks (including the `publicUrl` origin), `/api/events` SSE, `/api/terminals/stream` and direct item links work over non-loopback IPs and `publicUrl`.
 - Only one healthy board runs on the machine. Discovery checks the current workspace `.herdr-bots/runtime/board/server.json` and `GET /api/health`, then uses `hc ls --label kind=board --json` plus `hc get` to locate a live board in another workspace and read its `0600` `server.json`. If neither finds an instance, the default port health endpoint is probed for a foreground board started outside `hc`.
 - A foreground board started inside an `hc` terminal temporarily labels that terminal with `kind=board`, `board_home`, `board_port`, `board_host` and `board_mode=foreground` so other workspaces reuse and register with it; the report populates `hcTerminal` with the labeled terminal ID. `SIGINT`, `SIGTERM` and `SIGHUP` (including `hc kill` and terminal close) trigger the same graceful shutdown: closing the `hc events` child and HTTP/SSE connections, removing `server.json` and `start.lock`, restoring the previous terminal labels and exiting cleanly. A port conflict waits briefly for the winning instance and reuses it instead of reporting a second board.
 - Multiple workspaces register with the single instance through `POST /api/workspaces/register`. Card files stay in each workspace at `.herdr-bots/runtime/board/items/<id>.json`, and each terminal snapshot records its `workspace` (matching a registered workspace) plus `parent`/`kind` metadata so restarted boards still aggregate live bots and their children.
 - The background process uses the fixed `hc` terminal name `bots-board` with `--no-parent --no-notify --outlive-parent --rm`; when a top-level launch from a `herdr-app` Tab auto-starts it, the board uses `--parent <callerTabId> --outlive-parent --no-notify --rm` so it is visible under that Tab while surviving Tab exit. The auth token stays in `0600` `server.json` and is never placed in `hc` labels or process arguments. Stopping the board never kills live agent terminals.
 - `--bg` without `hc` falls back to a detached Node process. `stop` calls the authenticated shutdown endpoint, waits for the process to exit, removes stale `server.json` files and cleans up finished board terminals. If the board process is still running and healthy after the timeout, `stop` keeps `server.json` and returns `stopped: false`, `running: true` with the pending PID.
+
+## Session leases and auto-shutdown
+
+- **Persistent vs auto-managed**: explicit `bots board` / `bots board --bg` runs in persistent mode (`autoShutdown: false`). Boards auto-started by `bots run` / `bots team run` pass the internal `--internal-auto` flag and run in auto-managed mode (`autoShutdown: true`) with an idle grace of `30_000` ms, overridable by the non-negative integer environment variable `BOTS_BOARD_IDLE_GRACE_MS`. Reusing an auto-managed board through an explicit `bots board` / `--bg` promotes it via `POST /api/lifecycle/persist` and cancels any pending idle timer.
+- **Authenticated lease endpoints** (Bearer or cookie, CSRF for browser origins):
+  - `POST /api/sessions/acquire` with `{ sessionId, pid?, hcTerminal?, home, bot? }` registers or refreshes a lease, sets `everAcquired`, cancels the idle timer, and returns `{ ok: true, sessionId, activeSessions, autoShutdown }`.
+  - `POST /api/sessions/release` with `{ sessionId }` removes the lease and starts the idle timer when `autoShutdown && everAcquired && activeSessions === 0`.
+  - `POST /api/lifecycle/persist` switches `autoShutdown` to `false` and clears the idle timer. `POST /api/workspaces/register` also accepts `{ persist: true }`.
+  - `GET /api/health` and `bots board status --json` report `autoShutdown` and `activeSessions`.
+- **Runner binding**: foreground direct runs (for example inside a `herdr-app` Tab or the non-`hc` fallback) acquire a lease bound to the wrapper `bots.mjs` PID, release it in `finally` when the child CLI exits, and are reclaimed by PID liveness if the wrapper is force-closed. Managed `hc run --bg` runs (explicit `--bg`, async watcher launches and plain-terminal foreground `hc run --bg --json` + `hc attach`) acquire a lease bound to the spawned agent `hcTerminal` and PID after the launch returns, so the board follows the agent terminal until it finishes or is removed.
+- **Reclamation**: the server checks leases on `hc events` (`finished`/`removed`) and on a periodic sweep whose interval shortens for small grace values. `hcTerminal` leases are reclaimed when the terminal is finished, removed or absent from live terminals (when `hc` is available); PID-only leases are reclaimed when the PID is gone. When the last lease ends, the idle timer runs and its expiry invokes `controller.stop()`, closing HTTP/SSE/`hc events`, clearing timers, removing `server.json` and the start lock, and exiting `0` so `hc --rm` removes the board terminal.
 
 ## Ask for a decision
 

@@ -27,6 +27,28 @@ export interface EffectiveSettings {
   sources: Record<string, { file: string; key: string }>;
 }
 
+export interface BoardConfigLayer {
+  host?: string;
+  port?: number;
+  publicUrl?: string | null;
+}
+
+export interface BoardConfigSource {
+  file: string;
+  key: string;
+}
+
+export interface WorkspaceBoardConfig {
+  host?: string;
+  port?: number;
+  publicUrl?: string | null;
+  sources: {
+    host?: BoardConfigSource;
+    port?: BoardConfigSource;
+    publicUrl?: BoardConfigSource;
+  };
+}
+
 export interface LaunchConfig {
   cli: string;
   model?: string | null;
@@ -51,6 +73,7 @@ export interface RoleKey {
 interface ConfigDocument {
   trustedRoots?: string[];
   peers?: Record<string, string>;
+  board?: BoardConfigLayer;
   extends?: string | string[];
   launches?: Record<string, LaunchConfig>;
   defaults?: BotOverride;
@@ -100,14 +123,16 @@ const managedFlags = new Set([
 ]);
 
 // jsonc-parser 建对象时会忽略 __proto__ 键，需从语法树确认并拒绝该保留名。
-function hasProtoPeersKey(source: string): boolean {
+function hasProtoKey(source: string, property: string): boolean {
   const root = parseTree(source);
   if (!root || root.type !== "object" || !root.children) return false;
-  const peersNode = root.children
-    .find(node => node.type === "property" && node.children?.[0]?.value === "peers")?.children?.[1];
-  if (!peersNode || peersNode.type !== "object" || !peersNode.children) return false;
-  return peersNode.children.some(node => node.type === "property" && node.children?.[0]?.value === "__proto__");
+  const node = root.children
+    .find(child => child.type === "property" && child.children?.[0]?.value === property)?.children?.[1];
+  if (!node || node.type !== "object" || !node.children) return false;
+  return node.children.some(child => child.type === "property" && child.children?.[0]?.value === "__proto__");
 }
+
+const boardHost = /^[^\s\x00-\x1f\x7f]+$/u;
 
 function parseConfig(file: string, content?: string): ConfigDocument {
   function invalid(key: string, reason: string): never {
@@ -142,6 +167,39 @@ function parseConfig(file: string, content?: string): ConfigDocument {
       }
     }
     return raw;
+  }
+  function boardLayer(value: unknown, key: string): BoardConfigLayer {
+    const entry = object(value, key);
+    const result: BoardConfigLayer = {};
+    for (const [name, field] of Object.entries(entry)) {
+      const at = `${key}.${name}`;
+      if (name === "host") {
+        if (typeof field !== "string" || !boardHost.test(field) || (field.startsWith("iface:") && field.length === "iface:".length)) {
+          invalid(at, "expected a non-empty host or iface:<name>");
+        }
+        result.host = field;
+      } else if (name === "port") {
+        if (typeof field !== "number" || !Number.isInteger(field) || field < 0 || field > 65535) {
+          invalid(at, "expected an integer from 0 to 65535");
+        }
+        result.port = field;
+      } else if (name === "publicUrl") {
+        if (field === null) {
+          result.publicUrl = null;
+        } else {
+          if (typeof field !== "string" || !field || /[\s\x00-\x1f\x7f]/.test(field)) {
+            invalid(at, "expected an http(s) URL or null");
+          }
+          let parsed: URL;
+          try { parsed = new URL(field); } catch { invalid(at, "expected an http(s) URL or null"); }
+          if (parsed.protocol !== "http:" && parsed.protocol !== "https:") invalid(at, "expected an http(s) URL or null");
+          result.publicUrl = field;
+        }
+      } else {
+        invalid(at, "unknown setting");
+      }
+    }
+    return result;
   }
   function launchRef(value: unknown, key: string): LaunchConfig | string {
     if (typeof value !== "string") return launch(value, key);
@@ -185,7 +243,7 @@ function parseConfig(file: string, content?: string): ConfigDocument {
 
   const source = content === undefined ? readFileSync(file, "utf8") : content;
   const input = parseJsonc(source, file);
-  const { $schema, extends: parents, launches, bots, roles, defaults, trustedRoots, peers, ...unknown } = object(input, "root");
+  const { $schema, extends: parents, launches, bots, roles, defaults, trustedRoots, peers, board, ...unknown } = object(input, "root");
   if ($schema !== undefined && typeof $schema !== "string") invalid("$schema", "expected a string");
   const doc: ConfigDocument = {};
   if (trustedRoots !== undefined) {
@@ -194,10 +252,14 @@ function parseConfig(file: string, content?: string): ConfigDocument {
     )) invalid("trustedRoots", "expected a list of non-empty directory paths");
     doc.trustedRoots = trustedRoots;
   }
+  if (board !== undefined) {
+    if (hasProtoKey(source, "board")) invalid("board.__proto__", "reserved property");
+    doc.board = boardLayer(board, "board");
+  }
   if (peers !== undefined) {
     const entries = object(peers, "peers");
     const resolved: Record<string, string> = {};
-    if (hasProtoPeersKey(source)) invalid("peers.__proto__", "invalid peer alias");
+    if (hasProtoKey(source, "peers")) invalid("peers.__proto__", "invalid peer alias");
     for (const [alias, target] of Object.entries(entries)) {
       const field = "peers." + alias;
       if (!peerAlias.test(alias) || reservedPeerAliases.has(alias)) invalid(field, "invalid peer alias");
@@ -263,6 +325,27 @@ export function loadConfig(homeOpts?: HomeInput, candidate?: string): LoadedConf
   const layers: Layer[] = [];
   if (candidate !== undefined || existsSync(file)) collect(file, layers, new Set(), candidate);
   return { file, layers, ...collectLaunches(layers) };
+}
+
+export function resolveBoardConfig(config: LoadedConfig): WorkspaceBoardConfig {
+  const result: WorkspaceBoardConfig = { sources: {} };
+  for (const layer of config.layers) {
+    const entry = layer.board;
+    if (!entry) continue;
+    if (Object.hasOwn(entry, "host")) {
+      result.host = entry.host;
+      result.sources.host = { file: layer.file, key: "board.host" };
+    }
+    if (Object.hasOwn(entry, "port")) {
+      result.port = entry.port;
+      result.sources.port = { file: layer.file, key: "board.port" };
+    }
+    if (Object.hasOwn(entry, "publicUrl")) {
+      result.publicUrl = entry.publicUrl;
+      result.sources.publicUrl = { file: layer.file, key: "board.publicUrl" };
+    }
+  }
+  return result;
 }
 
 export function roleOverrides(config: LoadedConfig, { team, role }: RoleKey) {

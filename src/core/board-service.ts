@@ -1,11 +1,12 @@
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import {
-  BOARD_TERMINAL_NAME, DEFAULT_BOARD_HOST, baseUrlFor, boardPaths, cliEntryPath, defaultBoardPort,
+  BOARD_TERMINAL_NAME, baseUrlFor, boardPaths, cliEntryPath,
   discoverBoard, discoverBoardSync, findBoardHcTerminal, hcAvailable, hcGetTerminal, hcRun, isPidAlive, isRecord,
   postBoardJson, postBoardJsonSync, probeBoardHealth, probeBoardHealthSync, readBoardServerInfo, tokenUrlFor,
-  type BoardPlanState, type BoardServerInfo, type HcExecOptions,
+  type BoardDiscoveryOptions, type BoardPlanState, type BoardServerInfo, type HcExecOptions,
 } from "./board.js";
+import { boardIdleGraceMs, resolveBoardSettings } from "./board-config.js";
 import { createBoardServer, type BoardServerController } from "./board-server.js";
 
 export interface BoardStartOptions {
@@ -16,6 +17,17 @@ export interface BoardStartOptions {
   env?: NodeJS.ProcessEnv;
   stopTimeoutMs?: number;
   boardParent?: string | null;
+  resolved?: boolean;
+  autoManaged?: boolean;
+  idleGraceMs?: number;
+}
+
+export interface BoardSessionLeasePayload {
+  sessionId: string;
+  pid?: number;
+  hcTerminal?: string | null;
+  home: string;
+  bot?: string | null;
 }
 
 export interface BoardStatusReport {
@@ -31,6 +43,8 @@ export interface BoardStatusReport {
   publicUrl: string | null;
   workspaces: string[];
   source: string | null;
+  autoShutdown: boolean;
+  activeSessions: number;
   started?: boolean;
   reused?: boolean;
   registered?: boolean;
@@ -60,6 +74,88 @@ function validatePort(port: number): number {
   return port;
 }
 
+interface ResolvedBoardOptions {
+  home: string;
+  host: string;
+  port: number;
+  publicUrl: string | null;
+  env: NodeJS.ProcessEnv;
+}
+
+function resolveBoardOptions(options: BoardStartOptions): ResolvedBoardOptions {
+  const env = options.env ?? process.env;
+  if (options.resolved && options.host !== undefined && options.port !== undefined) {
+    return {
+      home: options.home,
+      host: options.host,
+      port: validatePort(options.port),
+      publicUrl: options.publicUrl ?? null,
+      env,
+    };
+  }
+  const resolved = resolveBoardSettings({
+    home: options.home,
+    env,
+    host: options.host,
+    port: options.port,
+    publicUrl: options.publicUrl,
+    publicUrlSpecified: options.publicUrl !== undefined,
+  });
+  return {
+    home: options.home,
+    host: resolved.host,
+    port: validatePort(resolved.port),
+    publicUrl: resolved.publicUrl,
+    env,
+  };
+}
+
+function discoveryOptions(resolved: ResolvedBoardOptions): BoardDiscoveryOptions {
+  return { env: resolved.env, host: resolved.host, port: resolved.port, publicUrl: resolved.publicUrl };
+}
+
+function lifecycleFromHealth(data: unknown): { autoShutdown: boolean; activeSessions: number } {
+  return {
+    autoShutdown: isRecord(data) && typeof data.autoShutdown === "boolean" ? data.autoShutdown : false,
+    activeSessions: isRecord(data) && typeof data.activeSessions === "number" ? data.activeSessions : 0,
+  };
+}
+
+function lifecycleSnapshotSync(info: BoardServerInfo): { autoShutdown: boolean; activeSessions: number } {
+  const response = postBoardJsonSync(info, "GET", "/api/health");
+  return response.ok ? lifecycleFromHealth(response.data) : { autoShutdown: false, activeSessions: 0 };
+}
+
+function resolveBoardTarget(target: BoardServerInfo | string): BoardServerInfo | null {
+  if (typeof target !== "string") return target;
+  return readBoardServerInfo(target);
+}
+
+export async function persistBoardInstance(target: BoardServerInfo | string): Promise<boolean> {
+  const info = resolveBoardTarget(target);
+  if (!info) return false;
+  const result = await postBoardJson(info, "POST", "/api/lifecycle/persist", {});
+  return result.ok;
+}
+
+export function persistBoardInstanceSync(target: BoardServerInfo | string): boolean {
+  const info = resolveBoardTarget(target);
+  if (!info) return false;
+  return postBoardJsonSync(info, "POST", "/api/lifecycle/persist", {}).ok;
+}
+
+export function acquireBoardSessionSync(target: BoardServerInfo | string, lease: BoardSessionLeasePayload): boolean {
+  const info = resolveBoardTarget(target);
+  if (!info) return false;
+  return postBoardJsonSync(info, "POST", "/api/sessions/acquire", lease).ok;
+}
+
+export function releaseBoardSessionSync(target: BoardServerInfo | string, sessionId: string): boolean {
+  const info = resolveBoardTarget(target);
+  if (!info) return false;
+  return postBoardJsonSync(info, "POST", "/api/sessions/release", { sessionId }).ok;
+}
+
 function runningReport(
   info: BoardServerInfo,
   requestedHome: string,
@@ -67,6 +163,8 @@ function runningReport(
     workspaces: string[];
     hcTerminal: string | null;
     source: string | null;
+    autoShutdown?: boolean;
+    activeSessions?: number;
     started?: boolean;
     reused?: boolean;
     registered?: boolean;
@@ -85,6 +183,8 @@ function runningReport(
     publicUrl: info.publicUrl,
     workspaces: fields.workspaces,
     source: fields.source,
+    autoShutdown: fields.autoShutdown ?? false,
+    activeSessions: fields.activeSessions ?? 0,
     ...(fields.started !== undefined ? { started: fields.started } : {}),
     ...(fields.reused !== undefined ? { reused: fields.reused } : {}),
     ...(fields.registered !== undefined ? { registered: fields.registered } : {}),
@@ -101,17 +201,20 @@ export async function describeBoardInstance(
   if (result.ok && isRecord(result.data) && Array.isArray(result.data.workspaces)) {
     workspaces = result.data.workspaces.filter((item): item is string => typeof item === "string");
   }
+  const health = await postBoardJson(info, "GET", "/api/health");
+  const lifecycle = health.ok ? lifecycleFromHealth(health.data) : { autoShutdown: false, activeSessions: 0 };
   return runningReport(info, options.requestedHome, {
     workspaces,
     hcTerminal,
     source: options.source ?? null,
+    ...lifecycle,
   });
 }
 
 export async function boardStatus(options: BoardStartOptions): Promise<BoardStatusReport> {
-  const home = options.home;
-  const env = options.env ?? process.env;
-  const discovery = await discoverBoard(home, { env });
+  const resolved = resolveBoardOptions(options);
+  const { home, env, host, port, publicUrl } = resolved;
+  const discovery = await discoverBoard(home, discoveryOptions(resolved));
   if (!discovery.running || !discovery.info) {
     return {
       running: false,
@@ -121,11 +224,13 @@ export async function boardStatus(options: BoardStartOptions): Promise<BoardStat
       hcTerminal: null,
       hostHome: null,
       home,
-      host: options.host ?? DEFAULT_BOARD_HOST,
-      port: validatePort(options.port ?? defaultBoardPort(env)),
-      publicUrl: options.publicUrl ?? null,
+      host,
+      port,
+      publicUrl,
       workspaces: [],
       source: null,
+      autoShutdown: false,
+      activeSessions: 0,
       staleServerFile: discovery.staleServerFile ?? null,
     };
   }
@@ -133,7 +238,7 @@ export async function boardStatus(options: BoardStartOptions): Promise<BoardStat
     requestedHome: home,
     hcTerminal: discovery.hcTerminal ?? null,
     source: discovery.source ?? null,
-    env: options.env,
+    env,
   });
 }
 
@@ -154,6 +259,8 @@ export interface ForegroundStartResult {
   report?: BoardStatusReport;
   registered?: boolean;
   hcTerminal?: string | null;
+  autoShutdown?: boolean;
+  activeSessions?: number;
 }
 
 function acquireStartLock(home: string, host: string, port: number): (() => void) | null {
@@ -227,7 +334,9 @@ async function reuseForeground(
   info: BoardServerInfo,
   discovery: { hcTerminal?: string | null; source?: string | null },
   env: NodeJS.ProcessEnv | undefined,
+  persist: boolean,
 ): Promise<ForegroundStartResult> {
+  if (persist) await persistBoardInstance(info);
   const registered = await registerBoardWorkspace(info, home);
   return {
     mode: "reuse",
@@ -242,22 +351,25 @@ async function reuseForeground(
   };
 }
 
-export async function startBoardForeground(options: BoardStartOptions & { internalServe?: boolean }): Promise<ForegroundStartResult> {
-  const home = options.home;
-  const host = options.host ?? DEFAULT_BOARD_HOST;
-  const env = options.env ?? process.env;
-  const port = validatePort(options.port ?? defaultBoardPort(env));
-  const publicUrl = options.publicUrl ?? null;
+export async function startBoardForeground(options: BoardStartOptions & { internalServe?: boolean; internalAuto?: boolean }): Promise<ForegroundStartResult> {
+  const resolved = resolveBoardOptions(options);
+  const { home, host, port, publicUrl, env } = resolved;
+  const idleGraceMs = options.idleGraceMs ?? boardIdleGraceMs(env);
+  if (!Number.isInteger(idleGraceMs) || idleGraceMs < 0) {
+    throw new Error(`Invalid board idle grace "${String(options.idleGraceMs)}": expected a non-negative integer.`);
+  }
+  const internalAuto = Boolean(options.internalAuto);
+  const persistOnReuse = !internalAuto;
 
   if (!options.internalServe) {
-    const discovery = await discoverBoard(home, { env: options.env });
+    const discovery = await discoverBoard(home, discoveryOptions(resolved));
     if (discovery.running && discovery.info) {
-      return reuseForeground(home, discovery.info, discovery, options.env);
+      return reuseForeground(home, discovery.info, discovery, env, persistOnReuse);
     }
   } else {
     const local = readBoardServerInfo(home);
     if (local && probeBoardHealthSync(local)) {
-      return reuseForeground(home, local, { hcTerminal: null, source: "workspace" }, options.env);
+      return reuseForeground(home, local, { hcTerminal: null, source: "workspace" }, env, persistOnReuse);
     }
   }
 
@@ -267,30 +379,37 @@ export async function startBoardForeground(options: BoardStartOptions & { intern
     while (Date.now() < deadline) {
       const local = readBoardServerInfo(home);
       if (local && probeBoardHealthSync(local)) {
-        return reuseForeground(home, local, { hcTerminal: null, source: "workspace" }, options.env);
+        return reuseForeground(home, local, { hcTerminal: null, source: "workspace" }, env, persistOnReuse);
       }
       await sleep(200);
     }
     throw new Error("Another board process holds the start lock and did not become healthy. Inspect .herdr-bots/runtime/board/start.lock.");
   }
 
-  const controller = createBoardServer({ home, host, port, publicUrl, env: options.env });
+  const controller = createBoardServer({
+    home, host, port, publicUrl, env: options.env,
+    autoShutdown: internalAuto,
+    idleGraceMs,
+  });
   try {
     const info = await controller.start();
     const hcTerminal = options.internalServe ? null : labelForegroundTerminal(controller, info, options.env);
-    return { mode: "serve", info, controller, hcTerminal };
+    return {
+      mode: "serve", info, controller, hcTerminal,
+      autoShutdown: internalAuto, activeSessions: 0,
+    };
   } catch (error) {
     release();
     if ((error as NodeJS.ErrnoException).code === "EADDRINUSE") {
       const deadline = Date.now() + 4000;
       while (Date.now() < deadline) {
-        const discovery = await discoverBoard(home, { env: options.env });
+        const discovery = await discoverBoard(home, discoveryOptions(resolved));
         if (discovery.running && discovery.info) {
-          return reuseForeground(home, discovery.info, discovery, options.env);
+          return reuseForeground(home, discovery.info, discovery, env, persistOnReuse);
         }
         const local = readBoardServerInfo(home);
         if (local && await probeBoardHealth(local)) {
-          return reuseForeground(home, local, { hcTerminal: null, source: "workspace" }, options.env);
+          return reuseForeground(home, local, { hcTerminal: null, source: "workspace" }, env, persistOnReuse);
         }
         await sleep(150);
       }
@@ -334,7 +453,10 @@ function cleanupFinishedBoardTerminals(options: HcExecOptions): void {
   }
 }
 
-function hcBackgroundArgs(home: string, host: string, port: number, publicUrl: string | null, boardParent: string | null): string[] {
+function hcBackgroundArgs(
+  home: string, host: string, port: number, publicUrl: string | null,
+  boardParent: string | null, internalAuto: boolean, idleGraceMs: number,
+): string[] {
   const args = [
     "run", "--bg", "--json", "--name", BOARD_TERMINAL_NAME, "--cwd", home,
     ...(boardParent ? ["--parent", boardParent] : ["--no-parent"]),
@@ -350,14 +472,21 @@ function hcBackgroundArgs(home: string, host: string, port: number, publicUrl: s
     "--home", home, "--host", host, "--port", String(port),
     ...(publicUrl ? ["--public-url", publicUrl] : []),
     "--internal-serve",
+    ...(internalAuto ? ["--internal-auto"] : []),
+    "--internal-idle-grace-ms", String(idleGraceMs),
   );
   return args;
 }
 
-function spawnDetachedBoard(home: string, host: string, port: number, publicUrl: string | null, env: NodeJS.ProcessEnv): void {
+function spawnDetachedBoard(
+  home: string, host: string, port: number, publicUrl: string | null,
+  env: NodeJS.ProcessEnv, internalAuto: boolean, idleGraceMs: number,
+): void {
   const args = [
     cliEntryPath(), "board", "start", "--home", home, "--host", host, "--port", String(port),
     ...(publicUrl ? ["--public-url", publicUrl] : []), "--internal-serve",
+    ...(internalAuto ? ["--internal-auto"] : []),
+    "--internal-idle-grace-ms", String(idleGraceMs),
   ];
   const child = spawn(process.execPath, args, { detached: true, stdio: "ignore", env });
   child.unref();
@@ -389,21 +518,23 @@ function syncRunningReport(
 ): BoardStatusReport {
   return runningReport(info, home, {
     ...fields,
+    ...lifecycleSnapshotSync(info),
     workspaces: registeredWorkspacesSync(info, home),
   });
 }
 
 function ensureBoardRunningSyncInternal(options: BoardStartOptions): BoardStatusReport {
-  const home = options.home;
-  const env = options.env ?? process.env;
+  const resolved = resolveBoardOptions(options);
+  const { home, host, port, publicUrl, env } = resolved;
+  const idleGraceMs = boardIdleGraceMs(env);
+  const autoManaged = Boolean(options.autoManaged);
   const hcOptions: HcExecOptions = { env };
-  const host = options.host ?? DEFAULT_BOARD_HOST;
-  const port = validatePort(options.port ?? defaultBoardPort(env));
-  const publicUrl = options.publicUrl ?? null;
+  const discoverOptions = discoveryOptions(resolved);
 
-  let discovery = discoverBoardSync(home, hcOptions);
+  let discovery = discoverBoardSync(home, discoverOptions);
   if (discovery.running && discovery.info) {
     const hcTerminal = discovery.hcTerminal ?? (hcAvailable(hcOptions) ? findBoardHcTerminal(discovery.info, hcOptions) : null);
+    if (!autoManaged) persistBoardInstanceSync(discovery.info);
     const registered = registerBoardWorkspaceSync(discovery.info, home);
     return syncRunningReport(discovery.info, home, {
       hcTerminal,
@@ -418,11 +549,14 @@ function ensureBoardRunningSyncInternal(options: BoardStartOptions): BoardStatus
     let lastError = "";
     for (let attempt = 0; attempt < 5; attempt++) {
       cleanupFinishedBoardTerminals(hcOptions);
-      const res = hcRun(hcBackgroundArgs(home, host, port, publicUrl, options.boardParent ?? null), { env, timeout: 15000 });
+      const res = hcRun(
+        hcBackgroundArgs(home, host, port, publicUrl, options.boardParent ?? null, autoManaged, idleGraceMs),
+        { env, timeout: 15000 },
+      );
       if (res.status === 0) {
         const info = waitForLocalHealthSync(home, 15000);
         if (info) {
-          discovery = discoverBoardSync(home, hcOptions);
+          discovery = discoverBoardSync(home, discoverOptions);
           const hcTerminal = discovery.hcTerminal ?? findBoardHcTerminal(info, hcOptions);
           const registered = registerBoardWorkspaceSync(info, home);
           return syncRunningReport(info, home, {
@@ -435,9 +569,10 @@ function ensureBoardRunningSyncInternal(options: BoardStartOptions): BoardStatus
       }
       // 竞态：另一工作区可能刚启动了唯一实例，复用并注册当前工作区。
       sleepSync(300);
-      discovery = discoverBoardSync(home, hcOptions);
+      discovery = discoverBoardSync(home, discoverOptions);
       if (discovery.running && discovery.info) {
         const hcTerminal = discovery.hcTerminal ?? findBoardHcTerminal(discovery.info, hcOptions);
+        if (!autoManaged) persistBoardInstanceSync(discovery.info);
         const registered = registerBoardWorkspaceSync(discovery.info, home);
         return syncRunningReport(discovery.info, home, {
           hcTerminal,
@@ -451,7 +586,7 @@ function ensureBoardRunningSyncInternal(options: BoardStartOptions): BoardStatus
     throw new Error(`Failed to start background board via hc: ${lastError}`);
   }
 
-  spawnDetachedBoard(home, host, port, publicUrl, env);
+  spawnDetachedBoard(home, host, port, publicUrl, env, autoManaged, idleGraceMs);
   const info = waitForLocalHealthSync(home, 10000);
   if (!info) throw new Error("Board process did not become healthy");
   const registered = registerBoardWorkspaceSync(info, home);
@@ -467,10 +602,10 @@ export async function startBoardBackground(options: BoardStartOptions): Promise<
 }
 
 export async function stopBoard(options: BoardStartOptions): Promise<StopBoardResult> {
-  const home = options.home;
-  const env = options.env ?? process.env;
+  const resolved = resolveBoardOptions(options);
+  const { home, env } = resolved;
   const hcOptions: HcExecOptions = { env };
-  const discovery = await discoverBoard(home, hcOptions);
+  const discovery = await discoverBoard(home, discoveryOptions(resolved));
   let removedServerFile: string | null = null;
   if (!discovery.running || !discovery.info) {
     const stale = discovery.staleServerFile;
@@ -572,15 +707,26 @@ export async function boardPlanState(options: {
   sources?: { file: string; key: string } | null;
   host?: string;
   port?: number;
+  publicUrl?: string | null;
+  resolved?: boolean;
   env?: NodeJS.ProcessEnv;
   topLevel?: boolean;
   bg?: boolean;
   reason?: BoardPlanState["reason"];
   herdrTab?: boolean;
 }): Promise<BoardPlanState> {
-  const host = options.host ?? DEFAULT_BOARD_HOST;
   const env = options.env ?? process.env;
-  const port = validatePort(options.port ?? defaultBoardPort(env));
+  const resolved = options.resolved && options.host !== undefined && options.port !== undefined
+    ? { host: options.host, port: validatePort(options.port), publicUrl: options.publicUrl ?? null }
+    : resolveBoardSettings({
+      home: options.home,
+      env,
+      host: options.host,
+      port: options.port,
+      publicUrl: options.publicUrl,
+      publicUrlSpecified: options.publicUrl !== undefined,
+    });
+  const { host, port, publicUrl } = resolved;
   const topLevel = options.topLevel ?? true;
   const bg = options.bg ?? false;
   const reason = options.reason ?? "default";
@@ -595,6 +741,7 @@ export async function boardPlanState(options: {
       hostHome: null,
       host,
       port,
+      publicUrl,
       sources: options.sources ?? null,
       reason,
       topLevel,
@@ -619,7 +766,7 @@ export async function boardPlanState(options: {
     }
     return { mount: hcOk ? "agent" as const : null, parent: hcOk ? (env.HC_TERMINAL_ID ?? null) : null };
   };
-  const discovery = await discoverBoard(options.home, { env });
+  const discovery = await discoverBoard(options.home, { env, host, port, publicUrl });
   if (discovery.running && discovery.info) {
     const hcTerminal = discovery.hcTerminal ?? (hcOk ? findBoardHcTerminal(discovery.info, { env }) : null);
     const { mount, parent } = mountFor(hcTerminal, true);
@@ -632,6 +779,7 @@ export async function boardPlanState(options: {
       hostHome: discovery.info.home,
       host: discovery.info.host,
       port: discovery.info.port,
+      publicUrl: discovery.info.publicUrl,
       pid: discovery.info.pid,
       hcTerminal,
       source: discovery.source ?? undefined,
@@ -655,6 +803,7 @@ export async function boardPlanState(options: {
     hostHome: null,
     host,
     port,
+    publicUrl,
     sources: options.sources ?? null,
     reason,
     topLevel,

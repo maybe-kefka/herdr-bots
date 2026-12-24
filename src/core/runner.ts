@@ -29,7 +29,10 @@ import { launchEnvironment, parentEnvironment } from "./launch-env.js";
 import { configuredCommands, resolveLaunch } from "./launch.js";
 import { launcherFiles, WINDOWS_LAUNCHER_HELPER } from "./launchers.js";
 import { baseUrlFor, BOARD_TERMINAL_NAME, detectHerdrTabId, hcAvailable, hcGetTerminal, hcRun, isRecord } from "./board.js";
-import { boardPlanState, ensureBoardRunningSync } from "./board-service.js";
+import { resolveBoardSettings } from "./board-config.js";
+import {
+  acquireBoardSessionSync, boardPlanState, ensureBoardRunningSync, releaseBoardSessionSync,
+} from "./board-service.js";
 import { validatePassthroughArgs } from "./passthrough.js";
 
 export function shellQuote(arg: string): string {
@@ -294,10 +297,15 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
     boardReason = "hc-unavailable";
   }
   const herdrTab = boardEnabled && topLevel && detectHerdrTabId(env) !== null;
+  const boardSettings = resolveBoardSettings({ config, env, home: callerPaths.home });
   const board = await boardPlanState({
     home: callerPaths.home,
     enabled: boardEnabled,
     sources: settings.sources.board ?? null,
+    host: boardSettings.host,
+    port: boardSettings.port,
+    publicUrl: boardSettings.publicUrl,
+    resolved: true,
     topLevel,
     bg: Boolean(options.bg),
     reason: boardReason,
@@ -339,7 +347,7 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
     ...cliCommand.env,
     PATH: [callerPaths.runtimeBinDir, ...inheritedPath.filter((p) => p !== callerPaths.runtimeBinDir)].join(delimiter),
     HERDR_BOTS_HOME: callerPaths.home,
-    ...(board.enabled ? { BOTS_BOARD_URL: board.url ?? baseUrlFor(board.host, board.port) } : {}),
+    ...(board.enabled ? { BOTS_BOARD_URL: board.url ?? baseUrlFor(board.host, board.port, board.publicUrl) } : {}),
     BOTS_CURRENT_BOT: ref.isExternalPeer && team && ref.peerLabel?.startsWith(".")
       ? `${ref.targetHome}:${bot.name}` : ref.isExternalPeer ? ref.raw : bot.name,
     ...(team ? {
@@ -586,6 +594,42 @@ function writeTerminalReadOutput(id: string, childEnv: NodeJS.ProcessEnv): void 
   if (output) process.stdout.write(output.endsWith("\n") ? output : `${output}\n`);
 }
 
+function acquireForegroundBoardLease(plan: LaunchPlan): string | null {
+  if (!plan.board.enabled || !plan.board.hostHome) return null;
+  const sessionId = randomUUID();
+  acquireBoardSessionSync(plan.board.hostHome, {
+    sessionId,
+    pid: process.pid,
+    home: plan.home,
+    bot: plan.bot.name,
+  });
+  return sessionId;
+}
+
+function releaseForegroundBoardLease(plan: LaunchPlan, sessionId: string | null): void {
+  if (!sessionId || !plan.board.hostHome) return;
+  releaseBoardSessionSync(plan.board.hostHome, sessionId);
+}
+
+function acquireManagedBoardLease(
+  plan: LaunchPlan,
+  terminalRef: string,
+  env: NodeJS.ProcessEnv,
+  detail?: Record<string, unknown> | null,
+): void {
+  if (!plan.board.enabled || !plan.board.hostHome) return;
+  const raw = detail === undefined ? hcGetTerminal(terminalRef, { env, timeout: 4000 }) : detail;
+  const hcTerminal = typeof raw?.address === "string" && raw.address ? raw.address : terminalRef;
+  const pid = typeof raw?.pid === "number" && Number.isInteger(raw.pid) && raw.pid > 0 ? raw.pid : undefined;
+  acquireBoardSessionSync(plan.board.hostHome, {
+    sessionId: randomUUID(),
+    ...(pid !== undefined ? { pid } : {}),
+    hcTerminal,
+    home: plan.home,
+    bot: plan.bot.name,
+  });
+}
+
 function executeForegroundAttach(plan: LaunchPlan, childEnv: NodeJS.ProcessEnv): number {
   const boardId = plan.board.hcTerminal;
   if (!boardId) throw new Error("Board terminal ID is unavailable for foreground attach.");
@@ -599,6 +643,7 @@ function executeForegroundAttach(plan: LaunchPlan, childEnv: NodeJS.ProcessEnv):
   if (!id) throw new Error(`Missing hc terminal ID for ${plan.terminalName}`);
 
   const before = hcGetTerminal(id, { env: childEnv, timeout: 4000 });
+  acquireManagedBoardLease(plan, id, childEnv, before);
   if (!before || before.state !== "live") {
     writeTerminalReadOutput(id, childEnv);
     return terminalExitCode(before) ?? 1;
@@ -634,8 +679,12 @@ export function executeLaunchPlan(plan: LaunchPlan, jsonReceipt = false, runtime
       ?? (plan.topLevel && plan.board.mount === "agent" ? (plan.board.parent ?? null) : null);
     const running = ensureBoardRunningSync({
       home: plan.home,
-      env: runtimeEnv,
+      host: plan.board.host,
       port: plan.board.port,
+      publicUrl: plan.board.publicUrl,
+      env: runtimeEnv,
+      resolved: true,
+      autoManaged: true,
       boardParent,
     });
     const boardTerminal = running.hcTerminal ?? plan.board.hcTerminal ?? null;
@@ -654,6 +703,7 @@ export function executeLaunchPlan(plan: LaunchPlan, jsonReceipt = false, runtime
       hostHome: running.hostHome,
       host: running.host,
       port: running.port,
+      publicUrl: running.publicUrl,
       pid: running.pid ?? undefined,
       hcTerminal: boardTerminal,
       source: running.source ?? plan.board.source,
@@ -684,15 +734,20 @@ export function executeLaunchPlan(plan: LaunchPlan, jsonReceipt = false, runtime
     if (plan.topLevel && plan.board.enabled && plan.board.mount === "board" && plan.board.hcTerminal && interactive && hcAvailable({ env: childEnv })) {
       return executeForegroundAttach(plan, childEnv);
     }
-    const res = spawnSync(plan.cliCommand.cmd, plan.cliCommand.args, {
-      cwd: plan.cwd,
-      env: plan.launch.envSource ? launchEnvironment(plan.launch.envSource, childEnv) : childEnv,
-      stdio: "inherit",
-    });
-    if (res.error) {
-      throw new Error(`Failed to launch "${plan.cliCommand.cmd}": ${res.error.message}`);
+    const leaseId = acquireForegroundBoardLease(plan);
+    try {
+      const res = spawnSync(plan.cliCommand.cmd, plan.cliCommand.args, {
+        cwd: plan.cwd,
+        env: plan.launch.envSource ? launchEnvironment(plan.launch.envSource, childEnv) : childEnv,
+        stdio: "inherit",
+      });
+      if (res.error) {
+        throw new Error(`Failed to launch "${plan.cliCommand.cmd}": ${res.error.message}`);
+      }
+      return res.status ?? 0;
+    } finally {
+      releaseForegroundBoardLease(plan, leaseId);
     }
-    return res.status ?? 0;
   }
 
   if (plan.hcCommand && plan.watcher && plan.taskEnvelope) {
@@ -702,6 +757,7 @@ export function executeLaunchPlan(plan: LaunchPlan, jsonReceipt = false, runtime
     if (launch.status !== 0) throw new Error(`Failed to launch ${plan.terminalName}. Check hc ls before retrying.`);
     const target = JSON.parse(launch.stdout).address;
     if (typeof target !== "string" || !target) throw new Error(`Missing hc terminal ID for ${plan.terminalName}`);
+    acquireManagedBoardLease(plan, target, childEnv);
     const { name, labels, files, notifyOnFailure, blockedTimeout } = plan.watcher;
     const result = spawnSync("hc", [
       "run", "--bg", "--json", "--name", name,
@@ -731,6 +787,7 @@ export function executeLaunchPlan(plan: LaunchPlan, jsonReceipt = false, runtime
   }
   if (plan.hcCommand) {
     runChecked(plan.hcCommand.cmd, plan.hcCommand.args, { env: childEnv });
+    acquireManagedBoardLease(plan, plan.terminalName, childEnv);
   }
 
   if (plan.taskEnvelope) {
@@ -873,6 +930,20 @@ export async function runDoctor(homeOpts?: HomeInput): Promise<DoctorReport> {
       ok: configured.size > 0,
       detail: `default: ${config.launches.get("defaults")?.cli ?? "none"}, ${config.launches.size} launch settings`,
     });
+    try {
+      const board = resolveBoardSettings({ config, env: process.env });
+      checks.push({
+        name: "board",
+        ok: true,
+        detail: `${board.host}:${board.port}${board.publicUrl ? ` (${board.publicUrl})` : ""}`,
+      });
+    } catch (err) {
+      checks.push({
+        name: "board",
+        ok: false,
+        detail: err instanceof Error ? err.message : String(err),
+      });
+    }
   } catch (err) {
     checks.push({ name: "config", ok: false, detail: err instanceof Error ? err.message : String(err) });
   }

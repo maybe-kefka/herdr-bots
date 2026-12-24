@@ -5,6 +5,7 @@ import {
   createBoardItem, discoverBoard, parseFieldSpec, parseSpecFields, tokenUrlFor, validateFields,
   type BoardField, type BoardItem,
 } from "../core/board.js";
+import { resolveBoardSettings } from "../core/board-config.js";
 import { registerBoardWorkspace } from "../core/board-service.js";
 import { parseJsonc } from "../core/jsonc.js";
 import { resolveBotsPaths } from "../core/paths.js";
@@ -116,7 +117,13 @@ export function registerAskCommand(program: Command): void {
         env: process.env,
       });
 
-      const discovery = await discoverBoard(home);
+      const boardSettings = resolveBoardSettings({ home, env: process.env });
+      const discovery = await discoverBoard(home, {
+        env: process.env,
+        host: boardSettings.host,
+        port: boardSettings.port,
+        publicUrl: boardSettings.publicUrl,
+      });
       const boardRunning = Boolean(discovery.running && discovery.info);
       if (boardRunning && discovery.info) {
         await registerBoardWorkspace(discovery.info, home);

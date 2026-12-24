@@ -113,6 +113,36 @@
         "description": "可信目录路径。支持绝对路径、~/ 和相对当前配置文件所在目录的路径。"
       }
     },
+    "board": {
+      "type": "object",
+      "description": "工作区看板监听地址与对外链接。按 extends 逐字段覆盖，子层优先；publicUrl 设为 null 可清除继承值。",
+      "additionalProperties": false,
+      "properties": {
+        "host": {
+          "type": "string",
+          "description": "监听主机地址、IP 或 iface:<name> 接口名；省略时默认 127.0.0.1。",
+          "pattern": "^(?!iface:$)[^\\s\\x00-\\x1f\\x7f]+$"
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535,
+          "description": "监听端口，0 由系统分配，省略时默认 4317。"
+        },
+        "publicUrl": {
+          "description": "浏览器访问看板使用的 http(s) 基础 URL；null 清除继承值。",
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^https?://\\S+$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
     "peers": {
       "type": "object",
       "description": "本机 peer 工作区别名表。按别名逐项覆盖 .herdr-bots/peers.jsonc 与 extends 父层，后声明的配置优先；相对路径在 .herdr-bots/ 下的配置文件中从工作区根目录解析，外部父文件从其所在目录解析。",

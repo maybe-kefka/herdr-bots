@@ -5,9 +5,9 @@ import {
 } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { ASSETS_DIR, PACKAGE_ROOT } from "./paths.js";
+import { DEFAULT_BOARD_HOST, DEFAULT_BOARD_PORT, resolveBoardHost, resolveBoardSettings } from "./board-config.js";
 
-export const DEFAULT_BOARD_HOST = "127.0.0.1";
-export const DEFAULT_BOARD_PORT = 4317;
+export { DEFAULT_BOARD_HOST, DEFAULT_BOARD_PORT } from "./board-config.js";
 export const BOARD_TERMINAL_NAME = "bots-board";
 export const BOARD_PREVIEW_LIMIT = 256 * 1024;
 
@@ -84,6 +84,7 @@ export interface BoardPlanState {
   hostHome: string | null;
   host: string;
   port: number;
+  publicUrl: string | null;
   pid?: number;
   hcTerminal?: string | null;
   source?: string;
@@ -190,7 +191,9 @@ export function readBoardServerInfo(home: string): BoardServerInfo | null {
     home: raw.home,
     publicUrl: typeof raw.publicUrl === "string" && raw.publicUrl ? raw.publicUrl : null,
     startedAt: raw.startedAt,
-    url: typeof raw.url === "string" ? raw.url : baseUrlFor(raw.host, raw.port, null),
+    url: typeof raw.url === "string"
+      ? raw.url
+      : baseUrlFor(raw.host, raw.port, typeof raw.publicUrl === "string" && raw.publicUrl ? raw.publicUrl : null),
   };
 }
 
@@ -277,6 +280,12 @@ export interface HcExecOptions {
   timeout?: number;
 }
 
+export interface BoardDiscoveryOptions extends HcExecOptions {
+  host?: string;
+  port?: number;
+  publicUrl?: string | null;
+}
+
 export function hcRun(args: string[], options: HcExecOptions = {}) {
   return spawnSync("hc", args, {
     encoding: "utf8",
@@ -319,25 +328,62 @@ export function hcGetTerminal(id: string, options: HcExecOptions = {}): Record<s
   return isRecord(parsed) ? parsed : null;
 }
 
-function discoverViaDefaultPortSync(env: NodeJS.ProcessEnv = process.env): BoardDiscovery | null {
-  const port = defaultBoardPort(env);
-  const data = fetchBoardHealthSync("127.0.0.1", port, 800);
-  if (!isRecord(data) || data.ok !== true || typeof data.home !== "string") return null;
-  const info = readBoardServerInfo(data.home);
-  if (!info || !healthMatches(data, info) || !probeBoardHealthSync(info, 1000)) return null;
-  return { running: true, info, source: "port", hcTerminal: null };
+function discoveryHosts(host: string): string[] {
+  const literal = resolveBoardHost(host);
+  const display = literal === "0.0.0.0" || literal === "::" ? "127.0.0.1" : literal;
+  return display === "127.0.0.1" ? ["127.0.0.1"] : [display, "127.0.0.1"];
 }
 
-async function discoverViaDefaultPort(env: NodeJS.ProcessEnv = process.env): Promise<BoardDiscovery | null> {
-  const port = defaultBoardPort(env);
-  const data = await fetchBoardHealth("127.0.0.1", port, 800);
-  if (!isRecord(data) || data.ok !== true || typeof data.home !== "string") return null;
-  const info = readBoardServerInfo(data.home);
-  if (!info || !healthMatches(data, info) || !await probeBoardHealth(info, 1000)) return null;
-  return { running: true, info, source: "port", hcTerminal: null };
+function discoveryPort(options: BoardDiscoveryOptions): number {
+  return options.port ?? defaultBoardPort(options.env);
 }
 
-export function discoverBoardSync(home: string, options: HcExecOptions = {}): BoardDiscovery {
+function discoveryHost(options: BoardDiscoveryOptions): string {
+  return options.host ?? DEFAULT_BOARD_HOST;
+}
+
+function resolveDiscoveryOptions(home: string, options: BoardDiscoveryOptions): BoardDiscoveryOptions {
+  if (options.host !== undefined && options.port !== undefined) return options;
+  const env = options.env ?? process.env;
+  const resolved = resolveBoardSettings({
+    home,
+    env,
+    host: options.host,
+    port: options.port,
+    publicUrl: options.publicUrl,
+    publicUrlSpecified: options.publicUrl !== undefined,
+  });
+  return { ...options, host: resolved.host, port: resolved.port, publicUrl: resolved.publicUrl };
+}
+
+function discoverViaDefaultPortSync(options: BoardDiscoveryOptions = {}): BoardDiscovery | null {
+  const port = discoveryPort(options);
+  if (!Number.isInteger(port) || port <= 0 || port > 65535) return null;
+  for (const host of discoveryHosts(discoveryHost(options))) {
+    const data = fetchBoardHealthSync(host, port, 800);
+    if (!isRecord(data) || data.ok !== true || typeof data.home !== "string") continue;
+    const info = readBoardServerInfo(data.home);
+    if (!info || !healthMatches(data, info) || !probeBoardHealthSync(info, 1000)) continue;
+    return { running: true, info, source: "port", hcTerminal: null };
+  }
+  return null;
+}
+
+async function discoverViaDefaultPort(options: BoardDiscoveryOptions = {}): Promise<BoardDiscovery | null> {
+  const port = discoveryPort(options);
+  if (!Number.isInteger(port) || port <= 0 || port > 65535) return null;
+  for (const host of discoveryHosts(discoveryHost(options))) {
+    const data = await fetchBoardHealth(host, port, 800);
+    if (!isRecord(data) || data.ok !== true || typeof data.home !== "string") continue;
+    const info = readBoardServerInfo(data.home);
+    if (!info || !healthMatches(data, info) || !await probeBoardHealth(info, 1000)) continue;
+    return { running: true, info, source: "port", hcTerminal: null };
+  }
+  return null;
+}
+
+export function discoverBoardSync(home: string, options: BoardDiscoveryOptions = {}): BoardDiscovery {
+  options = resolveDiscoveryOptions(home, options);
   const paths = boardPaths(home);
   const local = readBoardServerInfo(home);
   if (local && probeBoardHealthSync(local)) {
@@ -359,12 +405,13 @@ export function discoverBoardSync(home: string, options: HcExecOptions = {}): Bo
       }
     }
   }
-  const portDiscovery = discoverViaDefaultPortSync(options.env);
+  const portDiscovery = discoverViaDefaultPortSync(options);
   if (portDiscovery) return { ...portDiscovery, staleServerFile: stale };
   return { running: false, staleServerFile: stale, hcTerminal: null };
 }
 
-export async function discoverBoard(home: string, options: HcExecOptions = {}): Promise<BoardDiscovery> {
+export async function discoverBoard(home: string, options: BoardDiscoveryOptions = {}): Promise<BoardDiscovery> {
+  options = resolveDiscoveryOptions(home, options);
   const paths = boardPaths(home);
   const local = readBoardServerInfo(home);
   if (local && await probeBoardHealth(local)) {
@@ -386,7 +433,7 @@ export async function discoverBoard(home: string, options: HcExecOptions = {}): 
       }
     }
   }
-  const portDiscovery = await discoverViaDefaultPort(options.env);
+  const portDiscovery = await discoverViaDefaultPort(options);
   if (portDiscovery) return { ...portDiscovery, staleServerFile: stale };
   return { running: false, staleServerFile: stale, hcTerminal: null };
 }
