@@ -11772,6 +11772,32 @@ ${h4.join(`
     }
   };
 
+  // src/core/terminal-scroll.ts
+  function cursorScrollTop(input) {
+    const rows = Math.max(1, Math.floor(input.rows));
+    const rowHeight = input.screenHeight > 0 ? input.screenHeight / rows : 0;
+    const cursorRow = Math.max(0, Math.min(rows - 1, Math.floor(input.cursorY)));
+    const maxScroll = Math.max(0, input.scrollHeight - input.clientHeight);
+    if (rowHeight <= 0) return maxScroll;
+    const cursorTop = cursorRow * rowHeight;
+    const cursorBottom = cursorTop + rowHeight;
+    const viewBottom = input.scrollTop + input.clientHeight;
+    if (cursorBottom > viewBottom) {
+      return Math.min(maxScroll, Math.max(0, cursorBottom - input.clientHeight));
+    }
+    if (cursorTop < input.scrollTop) {
+      return Math.min(maxScroll, Math.max(0, cursorTop - rowHeight));
+    }
+    return Math.min(maxScroll, Math.max(0, input.scrollTop));
+  }
+  function resolveFollowAfterScroll(params) {
+    const threshold = params.threshold ?? 24;
+    if (Math.abs(params.nextTop - params.previousTop) < 1) return null;
+    if (params.nextTop < params.previousTop) return false;
+    const followTarget = Math.min(params.maxScroll, params.targetTop);
+    return params.nextTop >= followTarget - threshold || params.maxScroll - params.nextTop <= threshold;
+  }
+
   // src/board-ui/terminal.tsx
   var GROUP_LABELS = {
     working: "Working",
@@ -11779,34 +11805,85 @@ ${h4.join(`
     idle: "Idle",
     finished: "Finished"
   };
+  function positiveInt(value) {
+    return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.floor(value) : null;
+  }
+  function decodeBase64Chunk(data) {
+    const binary = atob(data);
+    const bytes = new Uint8Array(binary.length);
+    for (let index = 0; index < binary.length; index += 1) {
+      bytes[index] = binary.charCodeAt(index);
+    }
+    return bytes;
+  }
+  function parseEventPayload(event) {
+    try {
+      return JSON.parse(event.data);
+    } catch {
+      return null;
+    }
+  }
+  function normalizeSnapshotText(source) {
+    return String(source ?? "").replace(/\r\n/g, "\n").replace(/\r/g, "\n").replace(/\n/g, "\r\n");
+  }
+  function screenHeightFor(term) {
+    const screen = term.element?.querySelector(".xterm-screen");
+    return Number.parseFloat(screen?.style.height ?? "") || screen?.offsetHeight || 0;
+  }
+  function scrollTerminalToCursor(term, wrap, onScrollTop) {
+    if (!wrap) return;
+    const buffer = term.buffer.active;
+    const nextTop = cursorScrollTop({
+      screenHeight: screenHeightFor(term),
+      rows: term.rows,
+      cursorY: buffer.cursorY,
+      scrollTop: wrap.scrollTop,
+      clientHeight: wrap.clientHeight,
+      scrollHeight: wrap.scrollHeight
+    });
+    if (Math.abs(nextTop - wrap.scrollTop) >= 0.5) {
+      wrap.scrollTop = nextTop;
+      onScrollTop?.(nextTop);
+    }
+  }
   function baseName(path) {
     const parts = String(path ?? "").split(/[\\/]/).filter(Boolean);
     return parts[parts.length - 1] || path || "-";
   }
   function TerminalDrawer({
     terminal,
-    output,
     linkedAskId,
     onClose,
-    onRefresh,
     onKill,
     onRm,
     onJumpItem,
     onToast
   }) {
     const hostRef = _2(null);
+    const wrapRef = _2(null);
     const termRef = _2(null);
     const fitNowRef = _2(null);
+    const applyFixedSizeRef = _2(null);
+    const clearFixedSizeRef = _2(null);
+    const fixedSizeRef = _2(null);
+    const stickToBottomRef = _2(true);
+    const observedScrollTopRef = _2(0);
+    const [phase, setPhase] = s2(terminal.state === "live" ? "connecting" : "snapshot");
+    const [dims, setDims] = s2(null);
+    const [lineCount, setLineCount] = s2(0);
+    const [expanded, setExpanded] = s2(false);
+    const [reloadNonce, setReloadNonce] = s2(0);
     y2(() => {
       const host = hostRef.current;
       if (!host) return;
       let disposed = false;
+      let sizeRaf = 0;
       const term = new Dl({
         disableStdin: true,
         convertEol: false,
         cursorBlink: false,
         cursorStyle: "bar",
-        fontFamily: '"JetBrains Mono", "SFMono-Regular", Menlo, Monaco, Consolas, "DejaVu Sans Mono", "Liberation Mono", "Noto Sans Mono CJK SC", "PingFang SC", "Microsoft YaHei", monospace',
+        fontFamily: '"JetBrains Mono", "JetBrainsMono Nerd Font", "JetBrainsMono Nerd Font Mono", "CaskaydiaCove Nerd Font", "MesloLGS NF", "FiraCode Nerd Font", "SFMono-Regular", Menlo, Monaco, Consolas, "DejaVu Sans Mono", "Liberation Mono", "Symbols Nerd Font Mono", "Noto Sans Mono CJK SC", "PingFang SC", "Microsoft YaHei", monospace',
         fontSize: 13,
         lineHeight: 1.4,
         rescaleOverlappingGlyphs: true,
@@ -11838,19 +11915,83 @@ ${h4.join(`
       term.loadAddon(fit);
       term.open(host);
       termRef.current = term;
-      const fitNow = () => {
-        if (disposed) return;
+      fixedSizeRef.current = null;
+      host.style.width = "";
+      host.style.height = "";
+      const proposedDimensions = () => {
         try {
-          const dims = fit.proposeDimensions();
-          if (dims && Number.isFinite(dims.cols) && Number.isFinite(dims.rows) && dims.cols > 0 && dims.rows > 0) {
-            fit.fit();
+          const proposed = fit.proposeDimensions();
+          if (proposed && Number.isFinite(proposed.cols) && Number.isFinite(proposed.rows) && proposed.cols > 0 && proposed.rows > 0) {
+            return { cols: proposed.cols, rows: proposed.rows };
           }
         } catch {
         }
+        return null;
+      };
+      const fitToContainer = () => {
+        if (disposed) return;
+        const proposed = proposedDimensions();
+        if (!proposed) return;
+        try {
+          fit.fit();
+        } catch {
+        }
+      };
+      const fitNow = () => {
+        if (disposed) return;
+        if (fixedSizeRef.current) return;
+        fitToContainer();
       };
       fitNowRef.current = fitNow;
+      const syncHostToScreen = () => {
+        if (disposed) return;
+        const screen = host.querySelector(".xterm-screen");
+        if (!screen) return;
+        const width = Number.parseFloat(screen.style.width) || screen.offsetWidth;
+        const height = Number.parseFloat(screen.style.height) || screen.offsetHeight;
+        if (width > 0) host.style.width = `${Math.ceil(width)}px`;
+        if (height > 0) host.style.height = `${Math.ceil(height)}px`;
+        const wrap = wrapRef.current;
+        if (wrap) observedScrollTopRef.current = wrap.scrollTop;
+      };
+      const scheduleScrollToCursor = () => {
+        cancelAnimationFrame(sizeRaf);
+        sizeRaf = requestAnimationFrame(() => {
+          if (disposed) return;
+          syncHostToScreen();
+          if (!stickToBottomRef.current) return;
+          scrollTerminalToCursor(term, wrapRef.current, (top) => {
+            observedScrollTopRef.current = top;
+          });
+        });
+      };
+      const applyFixedSize = (cols, rows, mode = "live") => {
+        if (disposed) return;
+        let targetCols = Math.max(2, Math.floor(cols));
+        const targetRows = Math.max(1, Math.floor(rows));
+        if (mode === "snapshot") {
+          const proposed = proposedDimensions();
+          if (proposed) targetCols = Math.max(targetCols, proposed.cols);
+        }
+        fixedSizeRef.current = { cols: targetCols, rows: targetRows };
+        try {
+          term.resize(targetCols, targetRows);
+        } catch {
+        }
+        syncHostToScreen();
+        scheduleScrollToCursor();
+      };
+      applyFixedSizeRef.current = applyFixedSize;
+      const clearFixedSize = () => {
+        if (disposed) return;
+        fixedSizeRef.current = null;
+        host.style.width = "";
+        host.style.height = "";
+        fitToContainer();
+      };
+      clearFixedSizeRef.current = clearFixedSize;
       fitNow();
-      const raf = requestAnimationFrame(fitNow);
+      const initialRaf = requestAnimationFrame(fitNow);
       window.addEventListener("resize", fitNow);
       let observer = null;
       if (typeof ResizeObserver !== "undefined") {
@@ -11860,16 +12001,32 @@ ${h4.join(`
       const fontsReady = typeof document !== "undefined" ? document.fonts?.ready : void 0;
       if (fontsReady) {
         void fontsReady.then(() => {
-          if (!disposed) fitNow();
+          if (disposed) return;
+          const fixed = fixedSizeRef.current;
+          if (fixed) {
+            try {
+              term.resize(fixed.cols, fixed.rows);
+            } catch {
+            }
+            scheduleScrollToCursor();
+          } else {
+            fitNow();
+          }
         }).catch(() => {
         });
       }
       return () => {
         disposed = true;
-        cancelAnimationFrame(raf);
+        cancelAnimationFrame(initialRaf);
+        cancelAnimationFrame(sizeRaf);
         window.removeEventListener("resize", fitNow);
         observer?.disconnect();
         fitNowRef.current = null;
+        applyFixedSizeRef.current = null;
+        clearFixedSizeRef.current = null;
+        fixedSizeRef.current = null;
+        host.style.width = "";
+        host.style.height = "";
         term.dispose();
         termRef.current = null;
       };
@@ -11877,19 +12034,186 @@ ${h4.join(`
     y2(() => {
       const term = termRef.current;
       if (!term) return;
-      const normalized = String(output ?? "").replace(/\r\n/g, "\n").replace(/\r/g, "\n").replace(/\n/g, "\r\n");
-      fitNowRef.current?.();
-      term.reset();
-      if (normalized) {
-        term.write(normalized, () => {
-          if (termRef.current !== term) return;
-          fitNowRef.current?.();
-          term.scrollToBottom();
+      const address = terminal.address;
+      let disposed = false;
+      let source = null;
+      let snapshotRequested = false;
+      const controller = new AbortController();
+      stickToBottomRef.current = true;
+      const closeSource = () => {
+        if (!source) return;
+        try {
+          source.close();
+        } catch {
+        }
+        source = null;
+      };
+      const scrollToCursor = () => {
+        if (disposed) return;
+        term.scrollToBottom();
+        scrollTerminalToCursor(term, wrapRef.current, (top) => {
+          observedScrollTopRef.current = top;
+        });
+      };
+      const loadSnapshot = async () => {
+        setPhase("snapshot");
+        try {
+          const response = await fetch(`/api/terminals/read?id=${encodeURIComponent(address)}&lines=200`, {
+            credentials: "same-origin",
+            signal: controller.signal
+          });
+          if (!response.ok) throw new Error(`HTTP ${response.status}`);
+          const payload = await response.json();
+          if (disposed) return;
+          const output = typeof payload.output === "string" && payload.output ? payload.output : "\uFF08\u65E0\u8F93\u51FA\uFF09";
+          const cols = positiveInt(payload.cols);
+          const rows = positiveInt(payload.rows);
+          term.reset();
+          clearFixedSizeRef.current?.();
+          if (cols !== null && rows !== null) {
+            setDims({ cols, rows });
+            applyFixedSizeRef.current?.(cols, rows, "snapshot");
+          } else {
+            setDims(null);
+          }
+          setLineCount(output.split(/\r?\n/).length);
+          term.write(normalizeSnapshotText(output), () => {
+            if (disposed || termRef.current !== term) return;
+            stickToBottomRef.current = true;
+            scrollToCursor();
+          });
+        } catch (error) {
+          if (disposed || error?.name === "AbortError") return;
+          setLineCount(0);
+          term.reset();
+          term.write(`\u8BFB\u53D6\u5931\u8D25: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      };
+      const requestSnapshot = () => {
+        if (disposed || snapshotRequested) return;
+        snapshotRequested = true;
+        closeSource();
+        void loadSnapshot();
+      };
+      clearFixedSizeRef.current?.();
+      const wrap = wrapRef.current;
+      if (wrap) {
+        wrap.scrollTop = 0;
+        observedScrollTopRef.current = 0;
+      }
+      setDims(null);
+      setLineCount(0);
+      if (terminal.state !== "live") {
+        requestSnapshot();
+      } else {
+        setPhase("connecting");
+        term.reset();
+        fitNowRef.current?.();
+        if (typeof EventSource === "undefined") {
+          requestSnapshot();
+        } else {
+          source = new EventSource(`/api/terminals/stream?id=${encodeURIComponent(address)}&history=200`);
+          let gotMeta = false;
+          source.onopen = () => {
+            if (!disposed && !gotMeta) setPhase("connecting");
+          };
+          source.onerror = () => {
+            if (disposed || snapshotRequested || !source) return;
+            setPhase("reconnecting");
+          };
+          source.addEventListener("meta", (event) => {
+            if (disposed) return;
+            const meta2 = parseEventPayload(event);
+            if (!meta2) return;
+            if (meta2.mode === "snapshot") {
+              requestSnapshot();
+              return;
+            }
+            if (meta2.mode !== "live") return;
+            const reconnected = gotMeta;
+            gotMeta = true;
+            if (reconnected) {
+              term.reset();
+              stickToBottomRef.current = true;
+              const wrap2 = wrapRef.current;
+              if (wrap2) {
+                wrap2.scrollTop = 0;
+                observedScrollTopRef.current = 0;
+              }
+            }
+            const cols = positiveInt(meta2.cols) ?? 80;
+            const rows = positiveInt(meta2.rows) ?? 24;
+            setDims({ cols, rows });
+            setPhase("live");
+            applyFixedSizeRef.current?.(cols, rows, "live");
+          });
+          source.addEventListener("chunk", (event) => {
+            if (disposed) return;
+            const payload = parseEventPayload(event);
+            if (!payload || typeof payload.data !== "string") return;
+            let bytes;
+            try {
+              bytes = decodeBase64Chunk(payload.data);
+            } catch {
+              return;
+            }
+            term.write(bytes, () => {
+              if (disposed || termRef.current !== term) return;
+              if (stickToBottomRef.current) scrollToCursor();
+            });
+          });
+          source.addEventListener("size", (event) => {
+            if (disposed) return;
+            const payload = parseEventPayload(event);
+            if (!payload) return;
+            const cols = positiveInt(payload.cols);
+            const rows = positiveInt(payload.rows);
+            if (cols === null || rows === null) return;
+            setDims({ cols, rows });
+            applyFixedSizeRef.current?.(cols, rows, "live");
+          });
+          source.addEventListener("end", () => {
+            if (disposed) return;
+            requestSnapshot();
+          });
+        }
+      }
+      return () => {
+        disposed = true;
+        closeSource();
+        controller.abort();
+      };
+    }, [terminal.address, terminal.state, reloadNonce]);
+    const handleWrapScroll = () => {
+      const wrap = wrapRef.current;
+      if (!wrap) return;
+      const top = wrap.scrollTop;
+      const previous = observedScrollTopRef.current;
+      const term = termRef.current;
+      let targetTop = top;
+      if (term) {
+        const buffer = term.buffer.active;
+        targetTop = cursorScrollTop({
+          screenHeight: screenHeightFor(term),
+          rows: term.rows,
+          cursorY: buffer.cursorY,
+          scrollTop: top,
+          clientHeight: wrap.clientHeight,
+          scrollHeight: wrap.scrollHeight
         });
       }
-    }, [output, terminal.address]);
+      const following = resolveFollowAfterScroll({
+        previousTop: previous,
+        nextTop: top,
+        targetTop,
+        maxScroll: Math.max(0, wrap.scrollHeight - wrap.clientHeight)
+      });
+      if (following === null) return;
+      observedScrollTopRef.current = top;
+      stickToBottomRef.current = following;
+    };
+    const statusLabel = phase === "live" ? dims ? `LIVE \xB7 ${dims.cols}\xD7${dims.rows}` : "LIVE" : phase === "reconnecting" ? "RECONNECTING" : phase === "connecting" ? "CONNECTING" : "SNAPSHOT";
     const labels = Object.entries(terminal.labels ?? {});
-    const lineCount = String(output ?? "").split(/\r?\n/).length;
     const meta = [terminal.agent, terminal.cwd].filter(Boolean).join(" \xB7 ");
     const copyCommand = async () => {
       const command = `hc attach ${terminal.address}`;
@@ -11902,7 +12226,7 @@ ${h4.join(`
     };
     return /* @__PURE__ */ a3($, { children: [
       /* @__PURE__ */ a3("div", { class: "drawer-backdrop", "aria-hidden": "true", onClick: onClose }),
-      /* @__PURE__ */ a3("div", { class: "inspector", role: "dialog", "aria-modal": "false", "aria-label": "\u7EC8\u7AEF\u68C0\u89C6\u5668", children: [
+      /* @__PURE__ */ a3("div", { class: `inspector${expanded ? " expanded" : ""}`, role: "dialog", "aria-modal": "false", "aria-label": "\u7EC8\u7AEF\u68C0\u89C6\u5668", children: [
         /* @__PURE__ */ a3("header", { class: "inspector-head", children: [
           /* @__PURE__ */ a3("div", { class: "inspector-head-main", children: [
             /* @__PURE__ */ a3("h2", { class: "inspector-title", children: [
@@ -11922,7 +12246,20 @@ ${h4.join(`
               ] }) : null
             ] })
           ] }),
-          /* @__PURE__ */ a3("button", { type: "button", class: "btn btn-ghost btn-sm inspector-close", "aria-label": "\u5173\u95ED\u7EC8\u7AEF\u68C0\u89C6\u5668", onClick: onClose, children: /* @__PURE__ */ a3(Icon, { name: "close", size: 15 }) })
+          /* @__PURE__ */ a3("div", { class: "inspector-head-actions", children: [
+            /* @__PURE__ */ a3(
+              "button",
+              {
+                type: "button",
+                class: "btn btn-ghost btn-sm inspector-expand",
+                "aria-pressed": expanded,
+                "aria-label": expanded ? "\u6536\u8D77\u7EC8\u7AEF\u68C0\u89C6\u5668" : "\u5C55\u5F00\u7EC8\u7AEF\u68C0\u89C6\u5668",
+                onClick: () => setExpanded((value) => !value),
+                children: /* @__PURE__ */ a3("span", { children: expanded ? "\u6536\u8D77" : "\u5C55\u5F00" })
+              }
+            ),
+            /* @__PURE__ */ a3("button", { type: "button", class: "btn btn-ghost btn-sm inspector-close", "aria-label": "\u5173\u95ED\u7EC8\u7AEF\u68C0\u89C6\u5668", onClick: onClose, children: /* @__PURE__ */ a3(Icon, { name: "close", size: 15 }) })
+          ] })
         ] }),
         /* @__PURE__ */ a3("div", { class: "inspector-toolbar", children: [
           /* @__PURE__ */ a3("div", { class: "inspector-cmd-bar", children: [
@@ -11937,7 +12274,7 @@ ${h4.join(`
             ] })
           ] }),
           /* @__PURE__ */ a3("div", { class: "inspector-actions-group", children: [
-            /* @__PURE__ */ a3("button", { type: "button", class: "btn btn-sm", onClick: onRefresh, children: [
+            /* @__PURE__ */ a3("button", { type: "button", class: "btn btn-sm", onClick: () => setReloadNonce((value) => value + 1), children: [
               /* @__PURE__ */ a3(Icon, { name: "refresh", size: 13 }),
               /* @__PURE__ */ a3("span", { children: "\u5237\u65B0" })
             ] }),
@@ -11964,15 +12301,11 @@ ${h4.join(`
           /* @__PURE__ */ a3("div", { class: "terminal-viewport-bar", children: [
             /* @__PURE__ */ a3("span", { class: "terminal-vp-title mono", children: [
               /* @__PURE__ */ a3(Icon, { name: "terminal", size: 12 }),
-              " hc read ",
-              terminal.address,
-              " \xB7 ",
-              lineCount,
-              " lines"
+              phase === "snapshot" ? `hc read ${terminal.address} \xB7 ${lineCount} lines` : `hc attach --observe ${terminal.address}`
             ] }),
-            /* @__PURE__ */ a3("div", { class: "terminal-vp-meta mono", children: /* @__PURE__ */ a3("span", { class: `terminal-vp-state ${terminal.state === "live" ? "live" : "exited"}`, children: terminal.state === "live" ? "LIVE STREAM" : "EXITED" }) })
+            /* @__PURE__ */ a3("div", { class: "terminal-vp-meta mono", children: /* @__PURE__ */ a3("span", { class: `terminal-vp-state ${phase}`, children: statusLabel }) })
           ] }),
-          /* @__PURE__ */ a3("div", { class: "terminal-surface-wrap", children: /* @__PURE__ */ a3("div", { class: "terminal-surface", ref: hostRef, role: "log", "aria-label": "\u7EC8\u7AEF\u8F93\u51FA\u65E5\u5FD7" }) })
+          /* @__PURE__ */ a3("div", { class: "terminal-surface-wrap", ref: wrapRef, onScroll: handleWrapScroll, children: /* @__PURE__ */ a3("div", { class: "terminal-surface", ref: hostRef, role: "log", "aria-label": "\u7EC8\u7AEF\u8F93\u51FA\u65E5\u5FD7" }) })
         ] })
       ] })
     ] });
@@ -12087,7 +12420,6 @@ ${h4.join(`
     const [anchorId, setAnchorId] = s2(null);
     const [splitFile, setSplitFile] = s2(null);
     const [selectedTerminalId, setSelectedTerminalId] = s2(null);
-    const [terminalOutput, setTerminalOutput] = s2("");
     const [forwardTargets, setForwardTargets] = s2({});
     const [, setDraftVersion] = s2(0);
     const [toast, setToast] = s2(null);
@@ -12133,15 +12465,6 @@ ${h4.join(`
       } catch {
       }
     };
-    const loadTerminalOutput = async (id) => {
-      setTerminalOutput("\u52A0\u8F7D\u4E2D\u2026");
-      try {
-        const data = await api(`/api/terminals/read?id=${encodeURIComponent(id)}&lines=200`);
-        setTerminalOutput(data.output || "\uFF08\u65E0\u8F93\u51FA\uFF09");
-      } catch (error) {
-        setTerminalOutput(`\u8BFB\u53D6\u5931\u8D25: ${error instanceof Error ? error.message : String(error)}`);
-      }
-    };
     const openTerminal = (idOrName) => {
       if (!idOrName) return;
       const terminal = terminals.find((entry) => entry.address === idOrName || entry.name === idOrName);
@@ -12150,7 +12473,6 @@ ${h4.join(`
         return;
       }
       setSelectedTerminalId(terminal.address);
-      void loadTerminalOutput(terminal.address);
     };
     y2(() => {
       let disposed = false;
@@ -12357,7 +12679,6 @@ ${h4.join(`
         await api("/api/terminals/kill", { method: "POST", body: { id: address } });
         showToast(`\u5DF2\u53D1\u9001 kill: ${address}`);
         await refreshTerminals();
-        await loadTerminalOutput(address);
       } catch (error) {
         reportApiError(error);
       }
@@ -13085,10 +13406,8 @@ ${h4.join(`
         TerminalDrawer,
         {
           terminal: selectedTerminal,
-          output: terminalOutput,
           linkedAskId: linkedAskFor(selectedTerminal),
           onClose: () => setSelectedTerminalId(null),
-          onRefresh: () => void loadTerminalOutput(selectedTerminal.address),
           onKill: () => void killTerminal(selectedTerminal.address),
           onRm: () => void rmTerminal(selectedTerminal.address),
           onJumpItem: (id) => {
@@ -13096,7 +13415,8 @@ ${h4.join(`
             jumpToItem(id);
           },
           onToast: (message) => showToast(message)
-        }
+        },
+        selectedTerminal.address
       ) : null,
       toast ? /* @__PURE__ */ a3("div", { class: `toast${toast.kind === "error" ? " is-error" : ""}`, role: "status", "aria-live": "polite", children: [
         /* @__PURE__ */ a3(Icon, { name: toast.kind === "error" ? "alert" : "checkCircle", size: 15 }),

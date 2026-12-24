@@ -226,7 +226,52 @@ if (command === "attach") {
   const terminal = state.terminals.find(item => item.address === target || item.name === target);
   if (!terminal) die("no terminal " + target);
   if (terminal.state !== "live") die("terminal " + target + " is not live");
-  if (process.env.FAKE_HC_ATTACH_FINISH === "1") {
+  if (process.env.FAKE_HC_ATTACH_PID_FILE) {
+    const pidFile = process.env.FAKE_HC_ATTACH_PID_FILE;
+    fs.mkdirSync(path.dirname(pidFile), { recursive: true });
+    fs.writeFileSync(pidFile, String(process.pid));
+  }
+  const chunksRaw = process.env.FAKE_HC_ATTACH_CHUNKS_B64;
+  const hold = process.env.FAKE_HC_ATTACH_HOLD === "1";
+  if (chunksRaw !== undefined || hold) {
+    if (process.env.FAKE_HC_ATTACH_IGNORE_TERM === "1") {
+      process.on("SIGTERM", () => {});
+    }
+    const chunks = (chunksRaw || "").split(",").filter(Boolean).map(entry => Buffer.from(entry, "base64"));
+    const delay = Number(process.env.FAKE_HC_ATTACH_CHUNK_DELAY_MS || 0);
+    const finish = () => {
+      if (hold) {
+        setInterval(() => {}, 60000);
+        return;
+      }
+      process.exit(Number(process.env.FAKE_HC_ATTACH_EXIT_CODE || 0));
+    };
+    let index = 0;
+    const writeNext = () => {
+      if (index >= chunks.length) {
+        if (delay > 0) setTimeout(finish, delay);
+        else finish();
+        return;
+      }
+      const chunk = chunks[index++];
+      process.stdout.write(chunk, () => {
+        if (index < chunks.length) {
+          if (delay > 0) setTimeout(writeNext, delay);
+          else setImmediate(writeNext);
+        } else if (delay > 0) {
+          setTimeout(finish, delay);
+        } else {
+          finish();
+        }
+      });
+    };
+    if (chunks.length === 0) {
+      if (delay > 0) setTimeout(finish, delay);
+      else finish();
+    } else {
+      writeNext();
+    }
+  } else if (process.env.FAKE_HC_ATTACH_FINISH === "1") {
     withLock(() => {
       const next = readState();
       const entry = next.terminals.find(item => item.address === target || item.name === target);
@@ -240,12 +285,13 @@ if (command === "attach") {
     });
     process.stdout.write(JSON.stringify({ attached: target }) + "\n");
     process.exit(Number(process.env.FAKE_HC_ATTACH_EXIT_CODE || 1));
-  }
-  if (process.env.FAKE_HC_ATTACH_EXIT_CODE !== undefined) {
+  } else if (process.env.FAKE_HC_ATTACH_EXIT_CODE !== undefined) {
     process.exit(Number(process.env.FAKE_HC_ATTACH_EXIT_CODE));
+  } else {
+    process.stdout.write(JSON.stringify({ attached: target }) + "\n");
+    process.exit(0);
   }
-  process.stdout.write(JSON.stringify({ attached: target }) + "\n");
-  process.exit(0);
+  return;
 }
 
 if (command === "kill") {

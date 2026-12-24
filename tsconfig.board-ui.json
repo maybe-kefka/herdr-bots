@@ -12,5 +12,5 @@
     "noEmit": true,
     "types": []
   },
-  "include": ["src/board-ui/**/*.ts", "src/board-ui/**/*.tsx", "src/board-ui/**/*.d.ts", "src/core/board-markdown.ts"]
+  "include": ["src/board-ui/**/*.ts", "src/board-ui/**/*.tsx", "src/board-ui/**/*.d.ts", "src/core/board-markdown.ts", "src/core/terminal-scroll.ts"]
 }
