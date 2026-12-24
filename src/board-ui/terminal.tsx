@@ -94,7 +94,6 @@ function scrollTerminalToCursor(term: Terminal, wrap: HTMLDivElement | null, onS
   const nextTop = cursorScrollTop({
     screenHeight: screenHeightFor(term),
     rows: term.rows,
-    baseY: buffer.baseY,
     cursorY: buffer.cursorY,
     scrollTop: wrap.scrollTop,
     clientHeight: wrap.clientHeight,
@@ -406,7 +405,7 @@ export function TerminalDrawer({
         };
         source.onerror = () => {
           if (disposed || snapshotRequested || !source) return;
-          setPhase(current => current === "live" ? "reconnecting" : "connecting");
+          setPhase("reconnecting");
         };
         source.addEventListener("meta", event => {
           if (disposed) return;
@@ -485,7 +484,6 @@ export function TerminalDrawer({
       targetTop = cursorScrollTop({
         screenHeight: screenHeightFor(term),
         rows: term.rows,
-        baseY: buffer.baseY,
         cursorY: buffer.cursorY,
         scrollTop: top,
         clientHeight: wrap.clientHeight,

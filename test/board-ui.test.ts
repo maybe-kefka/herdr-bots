@@ -170,6 +170,7 @@ test("board UI terminal drawer streams live ANSI output with true dimensions and
   assert.match(terminalSource, /setReloadNonce\(/, "refresh button must restart the active stream or snapshot read");
   assert.match(terminalSource, /controller\.abort\(\)/, "in-flight snapshot fetch must abort on cleanup/switch");
   assert.match(terminalSource, /const reconnected = gotMeta;[\s\S]{0,220}term\.reset\(\)/, "reconnecting live meta must reset the terminal before replaying history");
+  assert.match(terminalSource, /source\.onerror = \(\) => \{[\s\S]{0,240}setPhase\("reconnecting"\)/, "EventSource errors must show RECONNECTING while the browser retries");
   assert.equal(/terminalOutput|loadTerminalOutput/.test(mainSource), false, "drawer owns stream and snapshot loading instead of parent output state");
   assert.match(mainSource, /key=\{selectedTerminal\.address\}/, "drawer must remount cleanly on terminal switch");
 
@@ -243,6 +244,10 @@ test("terminal scroll follow ignores programmatic and horizontal scroll while pa
   assert.equal(cursorScrollTop({ screenHeight: 2400, rows: 120, baseY: 0, cursorY: 50, scrollTop: 0, clientHeight: 600, scrollHeight: 2400 }), 420);
   assert.equal(cursorScrollTop({ screenHeight: 2400, rows: 120, baseY: 0, cursorY: 50, scrollTop: 420, clientHeight: 600, scrollHeight: 2400 }), 420);
   assert.equal(cursorScrollTop({ screenHeight: 2400, rows: 120, baseY: 0, cursorY: 119, scrollTop: 300, clientHeight: 600, scrollHeight: 2400 }), 1800);
+  // xterm cursorY is already viewport-relative; scrollback baseY must not shift the wrapper pixel target.
+  assert.equal(cursorScrollTop({ screenHeight: 2520, rows: 120, baseY: 30, cursorY: 0, scrollTop: 1825, clientHeight: 695, scrollHeight: 2520 }), 0);
+  assert.equal(cursorScrollTop({ screenHeight: 2520, rows: 120, baseY: 30, cursorY: 1, scrollTop: 1825, clientHeight: 695, scrollHeight: 2520 }), 0);
+  assert.equal(cursorScrollTop({ screenHeight: 2400, rows: 120, baseY: 30, cursorY: 50, scrollTop: 0, clientHeight: 600, scrollHeight: 2400 }), 420);
 
   // Programmatic scroll application and horizontal-only scrolling keep the same scrollTop and never pause follow.
   assert.equal(resolveFollowAfterScroll({ previousTop: 420, nextTop: 420, targetTop: 420, maxScroll: 1800 }), null);
