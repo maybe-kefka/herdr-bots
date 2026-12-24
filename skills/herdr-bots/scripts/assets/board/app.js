@@ -11806,9 +11806,10 @@ ${h4.join(`
         convertEol: false,
         cursorBlink: false,
         cursorStyle: "bar",
-        fontFamily: 'ui-monospace, "JetBrains Mono", "SFMono-Regular", Menlo, Monaco, Consolas, "Noto Sans Mono CJK SC", "PingFang SC", "Microsoft YaHei", monospace',
+        fontFamily: '"JetBrains Mono", "SFMono-Regular", Menlo, Monaco, Consolas, "DejaVu Sans Mono", "Liberation Mono", "Noto Sans Mono CJK SC", "PingFang SC", "Microsoft YaHei", monospace',
         fontSize: 13,
         lineHeight: 1.4,
+        rescaleOverlappingGlyphs: true,
         scrollback: 2e3,
         theme: {
           background: "#0c1017",
