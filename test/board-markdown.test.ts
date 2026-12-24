@@ -42,6 +42,7 @@ test("markdown sanitizer blocks raw HTML, scripts, iframes, event handlers and d
     "",
     "[js](javascript:alert(1)) and [data](data:text/html,<script>alert(1)</script>)",
     "[vb](vbscript:msgbox) [file](file:///etc/passwd) [proto](//evil.example/x)",
+    "[back](/\\evil.example/x) [back2](\\evil.example/x)",
     "[safe](https://example.com/a?x=1) [mail](mailto:dev@example.com) [anchor](#section) [rel](/docs/guide)",
   ].join("\n");
   const result = collect(renderSafeMarkdown(source));
@@ -57,6 +58,8 @@ test("markdown sanitizer blocks raw HTML, scripts, iframes, event handlers and d
   assert.ok(hrefs.every(href => typeof href === "string"));
   assert.equal(hrefs.some(href => /^(javascript|data|vbscript|file):/i.test(href!)), false);
   assert.equal(hrefs.some(href => href!.startsWith("//")), false);
+  assert.equal(hrefs.some(href => href!.includes("\\")), false, "backslash paths must never become anchors");
+  assert.equal(hrefs.some(href => href!.startsWith("/") && href!.startsWith("//")), false);
   assert.ok(hrefs.includes("https://example.com/a?x=1"));
   assert.ok(hrefs.includes("mailto:dev@example.com"));
   assert.ok(hrefs.includes("#section"));
@@ -110,6 +113,10 @@ test("anchor sanitizer accepts only safe protocols and relative anchors", () => 
     "vbscript:msgbox",
     "file:///etc/passwd",
     "//evil.example/x",
+    "/\\evil.example/x",
+    "\\/evil.example/x",
+    "\\\\evil.example/x",
+    "/\\\\evil.example/x",
     "", "   ",
   ]) {
     assert.equal(sanitizeMarkdownHref(bad), null, bad);

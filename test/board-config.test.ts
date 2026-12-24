@@ -7,6 +7,7 @@ import test, { type TestContext } from "node:test";
 import { buildLaunchPlan, initBot, setupHome } from "../dist/core/runner.js";
 import { createBoardServer } from "../dist/core/board-server.js";
 import { PACKAGE_ROOT } from "../dist/core/paths.js";
+import { installFakeHc } from "./support/fake-hc.mjs";
 
 const BIN = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "bots.mjs");
 
@@ -18,14 +19,17 @@ function fixture(t: TestContext) {
   initBot("helper", { homeOpts: home, callerCwd: home });
   const config = join(home, ".herdr-bots", "config.local.jsonc");
   const botConfig = join(home, ".herdr-bots", "bots", "helper", "bot.jsonc");
-  return { root, home, config, botConfig };
+  const fake = installFakeHc(root);
+  return { root, home, config, botConfig, fake };
 }
 
 function cleanEnv(base: NodeJS.ProcessEnv = process.env, path?: string): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...base };
+  const isolatedBoardPort = base.BOTS_BOARD_PORT;
   for (const key of Object.keys(env)) {
     if (/^BOTS_/i.test(key) || key === "HERDR_BOTS_HOME" || /^HC_/i.test(key)) delete env[key];
   }
+  if (isolatedBoardPort) env.BOTS_BOARD_PORT = isolatedBoardPort;
   if (path !== undefined) env.PATH = path;
   return env;
 }
@@ -57,8 +61,9 @@ function snapshot(dir: string): Array<[string, number, string]> {
 }
 
 test("board config defaults to auto and layers bot, defaults, bots and roles with strict validation", async t => {
-  const { root, home, botConfig, config } = fixture(t);
-  const env = cleanEnv();
+  const { root, home, botConfig, config, fake } = fixture(t);
+  const env = fake.env(cleanEnv());
+  const expectedBoardUrl = `http://127.0.0.1:${env.BOTS_BOARD_PORT}`;
   const plan = () => buildLaunchPlan("helper", { homeOpts: home, cwd: home, env });
   let p = await plan();
   assert.equal(p.board.enabled, true);
@@ -69,7 +74,8 @@ test("board config defaults to auto and layers bot, defaults, bots and roles wit
   assert.equal(p.board.parent, "bots-board");
   assert.equal(p.board.attach, true);
   assert.equal(p.board.attachCommand, "hc attach --history 200 <id>");
-  assert.equal(p.childEnvVars.BOTS_BOARD_URL, "http://127.0.0.1:4317");
+  assert.equal(p.board.port, Number(env.BOTS_BOARD_PORT));
+  assert.equal(p.childEnvVars.BOTS_BOARD_URL, expectedBoardUrl);
   assert.equal(p.config.board, null);
   assert.equal(p.config.sources.board, undefined);
 
@@ -146,6 +152,7 @@ test("board config defaults to auto and layers bot, defaults, bots and roles wit
 test("resolve --board is strictly read-only and reports disabled, will-start and reuse", async t => {
   const { root, home } = fixture(t);
   const nodeOnlyPath = dirname(process.execPath);
+  const isolatedPort = cleanEnv(process.env, nodeOnlyPath).BOTS_BOARD_PORT;
   const boardDir = join(home, ".herdr-bots", "runtime", "board");
   const before = snapshot(join(home, ".herdr-bots"));
 
@@ -167,7 +174,8 @@ test("resolve --board is strictly read-only and reports disabled, will-start and
   assert.equal(willStartPlan.board.action, "will-start");
   assert.equal(willStartPlan.board.running, false);
   assert.equal(willStartPlan.board.url, null);
-  assert.equal(willStartPlan.childEnvVars.BOTS_BOARD_URL, "http://127.0.0.1:4317");
+  assert.equal(willStartPlan.board.port, Number(isolatedPort));
+  assert.equal(willStartPlan.childEnvVars.BOTS_BOARD_URL, `http://127.0.0.1:${isolatedPort}`);
   assert.equal(existsSync(boardDir), false);
   assert.deepEqual(snapshot(join(home, ".herdr-bots")), before);
 

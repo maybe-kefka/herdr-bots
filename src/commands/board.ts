@@ -3,7 +3,7 @@ import pc from "picocolors";
 import {
   boardStatus, startBoardBackground, startBoardForeground, stopBoard, type BoardStatusReport,
 } from "../core/board-service.js";
-import { DEFAULT_BOARD_HOST, DEFAULT_BOARD_PORT } from "../core/board.js";
+import { DEFAULT_BOARD_HOST, defaultBoardPort } from "../core/board.js";
 import { resolveBotsPaths } from "../core/paths.js";
 import { workspaceHomeOpts } from "./shared.js";
 
@@ -34,7 +34,7 @@ export function registerBoardCommand(program: Command): void {
     .option("--home <dir>", "Explicit workspace directory")
     .option("-g, --global", "Use the personal workspace ~/.herdr-bots/")
     .option("--host <addr>", "Bind address", DEFAULT_BOARD_HOST)
-    .option("--port <number>", "Listen port", String(DEFAULT_BOARD_PORT))
+    .option("--port <number>", "Listen port (default: BOTS_BOARD_PORT or 4317)")
     .option("--bg", "Start managed in background via hc run --bg", false)
     .option("--public-url <baseUrl>", "External base URL used to build direct item links")
     .option("--json", "Output JSON", false)
@@ -49,7 +49,7 @@ export function registerBoardCommand(program: Command): void {
     const home = paths.home;
     const host = String(opts.host ?? DEFAULT_BOARD_HOST).trim();
     if (!host || /\s/.test(host)) throw new Error(`Invalid --host "${String(opts.host)}".`);
-    const port = Number(opts.port ?? DEFAULT_BOARD_PORT);
+    const port = Number(opts.port ?? defaultBoardPort(process.env));
     if (!Number.isInteger(port) || port < 0 || port > 65535) {
       throw new Error(`Invalid --port "${String(opts.port)}": expected an integer from 0 to 65535.`);
     }

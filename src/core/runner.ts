@@ -348,7 +348,7 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
 
   const generatedName = team ? `${team.role}-${team.runId.slice(0, 8)}`
     : options.scope ? `${bot.name}-${options.scope}` : `bot-${bot.name}`;
-  const terminalName = options.bg ? hcTerminalName(generatedName, options.name) : options.name ?? generatedName;
+  const terminalName = hcTerminalName(generatedName, options.name);
 
   let taskEnvelope: string | null = null;
   let watcher: LaunchPlan["watcher"];
@@ -573,10 +573,15 @@ function readHcTerminalText(id: string, env: NodeJS.ProcessEnv): string {
   return raw;
 }
 
+function writeTerminalReadOutput(id: string, childEnv: NodeJS.ProcessEnv): void {
+  const output = readHcTerminalText(id, childEnv);
+  if (output) process.stdout.write(output.endsWith("\n") ? output : `${output}\n`);
+}
+
 function executeForegroundAttach(plan: LaunchPlan, childEnv: NodeJS.ProcessEnv): number {
   const boardId = plan.board.hcTerminal;
   if (!boardId) throw new Error("Board terminal ID is unavailable for foreground attach.");
-  const args = buildAgentHcRunArgs(plan, { json: true, parentId: boardId });
+  const args = buildAgentHcRunArgs(plan, { name: plan.terminalName, json: true, parentId: boardId });
   const launch = spawnSync("hc", args, { env: childEnv, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
   if (launch.error) throw launch.error;
   if (launch.status !== 0) {
@@ -587,25 +592,26 @@ function executeForegroundAttach(plan: LaunchPlan, childEnv: NodeJS.ProcessEnv):
 
   const before = hcGetTerminal(id, { env: childEnv, timeout: 4000 });
   if (!before || before.state !== "live") {
-    const output = readHcTerminalText(id, childEnv);
-    if (output) process.stdout.write(output.endsWith("\n") ? output : `${output}\n`);
+    writeTerminalReadOutput(id, childEnv);
     return terminalExitCode(before) ?? 1;
   }
 
   const attached = spawnSync("hc", ["attach", "--history", "200", id], { env: childEnv, stdio: "inherit" });
   if (attached.error) throw attached.error;
+  const attachStatus = typeof attached.status === "number" ? attached.status : 1;
 
   const after = hcGetTerminal(id, { env: childEnv, timeout: 4000 });
   if (after && after.state === "live") {
+    if (attachStatus !== 0) return attachStatus;
     process.stdout.write(`Detached from ${plan.bot.name} (${id}). Reattach with: hc attach ${id}\n`);
     return 0;
   }
-  if (after) {
-    const code = terminalExitCode(after);
-    if (code !== null) return code;
-  }
-  if (typeof attached.status === "number" && attached.status !== 0) return attached.status;
-  return 0;
+  // 终端在预检后、attach 期间退出（或 attach 后发现已退出）：输出真实记录并返回真实退出码。
+  writeTerminalReadOutput(id, childEnv);
+  const exitCode = terminalExitCode(after);
+  if (exitCode !== null) return exitCode;
+  if (attachStatus !== 0) return attachStatus;
+  return after ? 0 : 1;
 }
 
 export function executeLaunchPlan(plan: LaunchPlan, jsonReceipt = false, runtime: LaunchRuntime = {}): number {

@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import {
-  BOARD_TERMINAL_NAME, DEFAULT_BOARD_HOST, DEFAULT_BOARD_PORT, baseUrlFor, boardPaths, cliEntryPath,
+  BOARD_TERMINAL_NAME, DEFAULT_BOARD_HOST, baseUrlFor, boardPaths, cliEntryPath, defaultBoardPort,
   discoverBoard, discoverBoardSync, findBoardHcTerminal, hcAvailable, hcGetTerminal, hcRun, isPidAlive, isRecord,
   postBoardJson, postBoardJsonSync, probeBoardHealth, probeBoardHealthSync, readBoardServerInfo, tokenUrlFor,
   type BoardPlanState, type BoardServerInfo, type HcExecOptions,
@@ -109,7 +109,8 @@ export async function describeBoardInstance(
 
 export async function boardStatus(options: BoardStartOptions): Promise<BoardStatusReport> {
   const home = options.home;
-  const discovery = await discoverBoard(home, { env: options.env });
+  const env = options.env ?? process.env;
+  const discovery = await discoverBoard(home, { env });
   if (!discovery.running || !discovery.info) {
     return {
       running: false,
@@ -120,7 +121,7 @@ export async function boardStatus(options: BoardStartOptions): Promise<BoardStat
       hostHome: null,
       home,
       host: options.host ?? DEFAULT_BOARD_HOST,
-      port: validatePort(options.port ?? DEFAULT_BOARD_PORT),
+      port: validatePort(options.port ?? defaultBoardPort(env)),
       publicUrl: options.publicUrl ?? null,
       workspaces: [],
       source: null,
@@ -241,7 +242,8 @@ async function reuseForeground(
 export async function startBoardForeground(options: BoardStartOptions & { internalServe?: boolean }): Promise<ForegroundStartResult> {
   const home = options.home;
   const host = options.host ?? DEFAULT_BOARD_HOST;
-  const port = validatePort(options.port ?? DEFAULT_BOARD_PORT);
+  const env = options.env ?? process.env;
+  const port = validatePort(options.port ?? defaultBoardPort(env));
   const publicUrl = options.publicUrl ?? null;
 
   if (!options.internalServe) {
@@ -392,7 +394,7 @@ function ensureBoardRunningSyncInternal(options: BoardStartOptions): BoardStatus
   const env = options.env ?? process.env;
   const hcOptions: HcExecOptions = { env };
   const host = options.host ?? DEFAULT_BOARD_HOST;
-  const port = validatePort(options.port ?? DEFAULT_BOARD_PORT);
+  const port = validatePort(options.port ?? defaultBoardPort(env));
   const publicUrl = options.publicUrl ?? null;
 
   let discovery = discoverBoardSync(home, hcOptions);
@@ -572,8 +574,8 @@ export async function boardPlanState(options: {
   reason?: BoardPlanState["reason"];
 }): Promise<BoardPlanState> {
   const host = options.host ?? DEFAULT_BOARD_HOST;
-  const port = validatePort(options.port ?? DEFAULT_BOARD_PORT);
   const env = options.env ?? process.env;
+  const port = validatePort(options.port ?? defaultBoardPort(env));
   const topLevel = options.topLevel ?? true;
   const bg = options.bg ?? false;
   const hcOk = hcAvailable({ env });

@@ -226,6 +226,24 @@ if (command === "attach") {
   const terminal = state.terminals.find(item => item.address === target || item.name === target);
   if (!terminal) die("no terminal " + target);
   if (terminal.state !== "live") die("terminal " + target + " is not live");
+  if (process.env.FAKE_HC_ATTACH_FINISH === "1") {
+    withLock(() => {
+      const next = readState();
+      const entry = next.terminals.find(item => item.address === target || item.name === target);
+      if (entry) {
+        entry.state = "finished";
+        entry.reason = "exited";
+        entry.exit_code = Number(process.env.FAKE_HC_ATTACH_FINISH_EXIT || 1);
+        entry.output = process.env.FAKE_HC_ATTACH_FINISH_OUTPUT || ("fake output for " + target);
+        writeState(next);
+      }
+    });
+    process.stdout.write(JSON.stringify({ attached: target }) + "\n");
+    process.exit(Number(process.env.FAKE_HC_ATTACH_EXIT_CODE || 1));
+  }
+  if (process.env.FAKE_HC_ATTACH_EXIT_CODE !== undefined) {
+    process.exit(Number(process.env.FAKE_HC_ATTACH_EXIT_CODE));
+  }
   process.stdout.write(JSON.stringify({ attached: target }) + "\n");
   process.exit(0);
 }

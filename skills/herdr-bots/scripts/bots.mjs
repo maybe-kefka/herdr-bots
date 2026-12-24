@@ -3802,6 +3802,12 @@ var DEFAULT_BOARD_HOST = "127.0.0.1";
 var DEFAULT_BOARD_PORT = 4317;
 var BOARD_TERMINAL_NAME = "bots-board";
 var BOARD_PREVIEW_LIMIT = 256 * 1024;
+function defaultBoardPort(env = process.env) {
+  const raw = env.BOTS_BOARD_PORT;
+  if (typeof raw !== "string" || !raw.trim()) return DEFAULT_BOARD_PORT;
+  const value = Number(raw.trim());
+  return Number.isInteger(value) && value >= 1 && value <= 65535 ? value : DEFAULT_BOARD_PORT;
+}
 function boardPaths(home) {
   const dir = join4(resolve2(home), ".herdr-bots", "runtime", "board");
   return {
@@ -3988,15 +3994,17 @@ function hcGetTerminal(id, options = {}) {
   const parsed = parseHcJson(res.stdout);
   return isRecord(parsed) ? parsed : null;
 }
-function discoverViaDefaultPortSync() {
-  const data = fetchBoardHealthSync("127.0.0.1", DEFAULT_BOARD_PORT, 800);
+function discoverViaDefaultPortSync(env = process.env) {
+  const port = defaultBoardPort(env);
+  const data = fetchBoardHealthSync("127.0.0.1", port, 800);
   if (!isRecord(data) || data.ok !== true || typeof data.home !== "string") return null;
   const info = readBoardServerInfo(data.home);
   if (!info || !healthMatches(data, info) || !probeBoardHealthSync(info, 1e3)) return null;
   return { running: true, info, source: "port", hcTerminal: null };
 }
-async function discoverViaDefaultPort() {
-  const data = await fetchBoardHealth("127.0.0.1", DEFAULT_BOARD_PORT, 800);
+async function discoverViaDefaultPort(env = process.env) {
+  const port = defaultBoardPort(env);
+  const data = await fetchBoardHealth("127.0.0.1", port, 800);
   if (!isRecord(data) || data.ok !== true || typeof data.home !== "string") return null;
   const info = readBoardServerInfo(data.home);
   if (!info || !healthMatches(data, info) || !await probeBoardHealth(info, 1e3)) return null;
@@ -4024,7 +4032,7 @@ function discoverBoardSync(home, options = {}) {
       }
     }
   }
-  const portDiscovery = discoverViaDefaultPortSync();
+  const portDiscovery = discoverViaDefaultPortSync(options.env);
   if (portDiscovery) return { ...portDiscovery, staleServerFile: stale };
   return { running: false, staleServerFile: stale, hcTerminal: null };
 }
@@ -4050,7 +4058,7 @@ async function discoverBoard(home, options = {}) {
       }
     }
   }
-  const portDiscovery = await discoverViaDefaultPort();
+  const portDiscovery = await discoverViaDefaultPort(options.env);
   if (portDiscovery) return { ...portDiscovery, staleServerFile: stale };
   return { running: false, staleServerFile: stale, hcTerminal: null };
 }
@@ -5572,7 +5580,8 @@ async function describeBoardInstance(info, options = { requestedHome: info.home 
 }
 async function boardStatus(options) {
   const home = options.home;
-  const discovery = await discoverBoard(home, { env: options.env });
+  const env = options.env ?? process.env;
+  const discovery = await discoverBoard(home, { env });
   if (!discovery.running || !discovery.info) {
     return {
       running: false,
@@ -5583,7 +5592,7 @@ async function boardStatus(options) {
       hostHome: null,
       home,
       host: options.host ?? DEFAULT_BOARD_HOST,
-      port: validatePort(options.port ?? DEFAULT_BOARD_PORT),
+      port: validatePort(options.port ?? defaultBoardPort(env)),
       publicUrl: options.publicUrl ?? null,
       workspaces: [],
       source: null,
@@ -5682,7 +5691,8 @@ async function reuseForeground(home, info, discovery, env) {
 async function startBoardForeground(options) {
   const home = options.home;
   const host = options.host ?? DEFAULT_BOARD_HOST;
-  const port = validatePort(options.port ?? DEFAULT_BOARD_PORT);
+  const env = options.env ?? process.env;
+  const port = validatePort(options.port ?? defaultBoardPort(env));
   const publicUrl = options.publicUrl ?? null;
   if (!options.internalServe) {
     const discovery = await discoverBoard(home, { env: options.env });
@@ -5841,7 +5851,7 @@ function ensureBoardRunningSyncInternal(options) {
   const env = options.env ?? process.env;
   const hcOptions = { env };
   const host = options.host ?? DEFAULT_BOARD_HOST;
-  const port = validatePort(options.port ?? DEFAULT_BOARD_PORT);
+  const port = validatePort(options.port ?? defaultBoardPort(env));
   const publicUrl = options.publicUrl ?? null;
   let discovery = discoverBoardSync(home, hcOptions);
   if (discovery.running && discovery.info) {
@@ -6012,8 +6022,8 @@ function cleanupStaleLock(home) {
 }
 async function boardPlanState(options) {
   const host = options.host ?? DEFAULT_BOARD_HOST;
-  const port = validatePort(options.port ?? DEFAULT_BOARD_PORT);
   const env = options.env ?? process.env;
+  const port = validatePort(options.port ?? defaultBoardPort(env));
   const topLevel = options.topLevel ?? true;
   const bg = options.bg ?? false;
   const hcOk = hcAvailable({ env });
@@ -7661,7 +7671,7 @@ function printBoardReport(report, asJson, title) {
   if (report.staleServerFile) console.log(`stale:      ${report.staleServerFile}`);
 }
 function registerBoardCommand(program2) {
-  const board = program2.command("board [action]").description("Run, inspect or stop the single-instance Kanban and ask board (default action: start)").option("--home <dir>", "Explicit workspace directory").option("-g, --global", "Use the personal workspace ~/.herdr-bots/").option("--host <addr>", "Bind address", DEFAULT_BOARD_HOST).option("--port <number>", "Listen port", String(DEFAULT_BOARD_PORT)).option("--bg", "Start managed in background via hc run --bg", false).option("--public-url <baseUrl>", "External base URL used to build direct item links").option("--json", "Output JSON", false).addOption(new Option("--internal-serve", "Internal foreground server used by --bg").hideHelp());
+  const board = program2.command("board [action]").description("Run, inspect or stop the single-instance Kanban and ask board (default action: start)").option("--home <dir>", "Explicit workspace directory").option("-g, --global", "Use the personal workspace ~/.herdr-bots/").option("--host <addr>", "Bind address", DEFAULT_BOARD_HOST).option("--port <number>", "Listen port (default: BOTS_BOARD_PORT or 4317)").option("--bg", "Start managed in background via hc run --bg", false).option("--public-url <baseUrl>", "External base URL used to build direct item links").option("--json", "Output JSON", false).addOption(new Option("--internal-serve", "Internal foreground server used by --bg").hideHelp());
   board.action(async (actionRaw, opts) => {
     const action = actionRaw ?? "start";
     if (!["start", "status", "stop"].includes(action)) {
@@ -7671,7 +7681,7 @@ function registerBoardCommand(program2) {
     const home = paths.home;
     const host = String(opts.host ?? DEFAULT_BOARD_HOST).trim();
     if (!host || /\s/.test(host)) throw new Error(`Invalid --host "${String(opts.host)}".`);
-    const port = Number(opts.port ?? DEFAULT_BOARD_PORT);
+    const port = Number(opts.port ?? defaultBoardPort(process.env));
     if (!Number.isInteger(port) || port < 0 || port > 65535) {
       throw new Error(`Invalid --port "${String(opts.port)}": expected an integer from 0 to 65535.`);
     }
@@ -10374,7 +10384,7 @@ async function buildLaunchPlan(rawBotRef, options = {}) {
     ...repoContext ? { BOTS_CURRENT_REPO: repoContext.repoRoot } : {}
   };
   const generatedName = team ? `${team.role}-${team.runId.slice(0, 8)}` : options.scope ? `${bot.name}-${options.scope}` : `bot-${bot.name}`;
-  const terminalName = options.bg ? hcTerminalName(generatedName, options.name) : options.name ?? generatedName;
+  const terminalName = hcTerminalName(generatedName, options.name);
   let taskEnvelope = null;
   let watcher;
   const blockedTimeout = options.blockedTimeout ?? 300;
@@ -10572,10 +10582,15 @@ function readHcTerminalText(id, env) {
   }
   return raw;
 }
+function writeTerminalReadOutput(id, childEnv) {
+  const output = readHcTerminalText(id, childEnv);
+  if (output) process.stdout.write(output.endsWith("\n") ? output : `${output}
+`);
+}
 function executeForegroundAttach(plan, childEnv) {
   const boardId = plan.board.hcTerminal;
   if (!boardId) throw new Error("Board terminal ID is unavailable for foreground attach.");
-  const args = buildAgentHcRunArgs(plan, { json: true, parentId: boardId });
+  const args = buildAgentHcRunArgs(plan, { name: plan.terminalName, json: true, parentId: boardId });
   const launch = spawnSync4("hc", args, { env: childEnv, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
   if (launch.error) throw launch.error;
   if (launch.status !== 0) {
@@ -10585,25 +10600,24 @@ function executeForegroundAttach(plan, childEnv) {
   if (!id) throw new Error(`Missing hc terminal ID for ${plan.terminalName}`);
   const before = hcGetTerminal(id, { env: childEnv, timeout: 4e3 });
   if (!before || before.state !== "live") {
-    const output = readHcTerminalText(id, childEnv);
-    if (output) process.stdout.write(output.endsWith("\n") ? output : `${output}
-`);
+    writeTerminalReadOutput(id, childEnv);
     return terminalExitCode(before) ?? 1;
   }
   const attached = spawnSync4("hc", ["attach", "--history", "200", id], { env: childEnv, stdio: "inherit" });
   if (attached.error) throw attached.error;
+  const attachStatus = typeof attached.status === "number" ? attached.status : 1;
   const after = hcGetTerminal(id, { env: childEnv, timeout: 4e3 });
   if (after && after.state === "live") {
+    if (attachStatus !== 0) return attachStatus;
     process.stdout.write(`Detached from ${plan.bot.name} (${id}). Reattach with: hc attach ${id}
 `);
     return 0;
   }
-  if (after) {
-    const code = terminalExitCode(after);
-    if (code !== null) return code;
-  }
-  if (typeof attached.status === "number" && attached.status !== 0) return attached.status;
-  return 0;
+  writeTerminalReadOutput(id, childEnv);
+  const exitCode = terminalExitCode(after);
+  if (exitCode !== null) return exitCode;
+  if (attachStatus !== 0) return attachStatus;
+  return after ? 0 : 1;
 }
 function executeLaunchPlan(plan, jsonReceipt = false, runtime = {}) {
   if (jsonReceipt && !plan.watcher) throw new Error("A JSON launch receipt requires --bg --async with --task or --brief.");

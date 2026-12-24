@@ -22,11 +22,20 @@ const LINK_PROTOCOLS = new Set(["http:", "https:", "mailto:"]);
 export function sanitizeMarkdownHref(raw: unknown): string | null {
   if (typeof raw !== "string") return null;
   const value = raw.trim();
-  if (!value || /[\u0000-\u001f\u007f]/.test(value)) return null;
+  if (!value || /[\u0000-\u001f\u007f]/.test(value) || value.includes("\\")) return null;
   const compact = value.replace(/[\s\u0000-\u001f\u007f]+/g, "");
   if (/^(javascript|vbscript|data|file):/i.test(compact)) return null;
   if (compact.startsWith("#") || compact.startsWith("./") || compact.startsWith("../")) return value;
-  if (compact.startsWith("/") && !compact.startsWith("//")) return value;
+  if (compact.startsWith("/") && !compact.startsWith("//")) {
+    // WHATWG 会把反斜杠视作斜杠；以固定看板 origin 解析，拒绝任何滑向站外的相对路径。
+    try {
+      const resolved = new URL(value, "http://127.0.0.1:4317/");
+      if (resolved.origin !== "http://127.0.0.1:4317") return null;
+    } catch {
+      return null;
+    }
+    return value;
+  }
   try {
     const parsed = new URL(value);
     return LINK_PROTOCOLS.has(parsed.protocol) ? value : null;

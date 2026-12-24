@@ -82,7 +82,7 @@ npm test            # 自动 build 后串行运行 test/*.test.ts 全部单测�
 ```
 
 测试与卫生纪律：
-- `npm test` 通过 `test/support/isolated-env.mjs` 预载自动清除测试进程继承的 `BOTS_*`（含 `BOTS_CURRENT_*`、`BOTS_TEAM_*`、`BOTS_LAUNCH_ENV`）与 `HERDR_BOTS_HOME`，因此可在团队/Bot 会话内直接运行；测试内部显式设置的环境变量与真实团队子进程继承行为保持不变。
+- `npm test` 通过 `test/support/isolated-env.mjs` 预载自动清除测试进程继承的 `BOTS_*`（含 `BOTS_CURRENT_*`、`BOTS_TEAM_*`、`BOTS_LAUNCH_ENV`）、`HERDR_BOTS_HOME` 与 `HC_TERMINAL_ID`/`HC_SCOPE`，并为本测试进程设置隔离的 `BOTS_BOARD_PORT`，因此可在团队/Bot 会话内或宿主已运行真实 `bots-board` 时稳定运行；测试内部显式设置的环境变量与真实团队子进程继承行为保持不变。
 - 改动 `src/core/launchers.ts`、`src/core/runner.ts`、`src/core/paths.ts`、adapter、打包脚本或 Skill npm 清单/文档后，确保 `test/local-cli-e2e.test.ts`（脱离仓库副本、清洗 `PATH` 零全局/项目 `bots`、直接 Node 打包 Skill、worktree 穿透、真实 `hc run --bg`）、`test/skill-package.test.ts`、`test/windows-launchers.test.ts`、`test/global-workspace.test.ts` 与独立副本测试全部通过。
 - 任何调用 `hc` 启动的测试终端必须在 `finally` 中 `hc kill` + `hc rm`，验证结束后确认 `hc ls --all --table` 无测试残留。默认顶层 board 启用后，不测试 board 的真实 `hc` E2E 启动需显式传 `--no-board` 或隔离 PATH；`npm test` 使用 `--test-concurrency=1` 避免多个测试文件争用默认 `4317` 单实例端口。
 - `.worktrees/` 仅存放 Git 工作树，`.scratch/` 仅存放过程文档、简报、回执和临时草稿；两者都只写入本机 `.git/info/exclude`，不写入仓库 `.gitignore`，不进入受控文件。

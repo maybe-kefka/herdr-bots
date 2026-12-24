@@ -2448,11 +2448,19 @@ Please report this to https://github.com/markedjs/marked.`;
   function sanitizeMarkdownHref(raw) {
     if (typeof raw !== "string") return null;
     const value = raw.trim();
-    if (!value || /[\u0000-\u001f\u007f]/.test(value)) return null;
+    if (!value || /[\u0000-\u001f\u007f]/.test(value) || value.includes("\\")) return null;
     const compact = value.replace(/[\s\u0000-\u001f\u007f]+/g, "");
     if (/^(javascript|vbscript|data|file):/i.test(compact)) return null;
     if (compact.startsWith("#") || compact.startsWith("./") || compact.startsWith("../")) return value;
-    if (compact.startsWith("/") && !compact.startsWith("//")) return value;
+    if (compact.startsWith("/") && !compact.startsWith("//")) {
+      try {
+        const resolved = new URL(value, "http://127.0.0.1:4317/");
+        if (resolved.origin !== "http://127.0.0.1:4317") return null;
+      } catch {
+        return null;
+      }
+      return value;
+    }
     try {
       const parsed = new URL(value);
       return LINK_PROTOCOLS.has(parsed.protocol) ? value : null;

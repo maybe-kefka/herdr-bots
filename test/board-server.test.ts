@@ -22,9 +22,11 @@ function fixture(t: TestContext) {
 
 function cleanEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...base };
+  const isolatedBoardPort = base.BOTS_BOARD_PORT;
   for (const key of Object.keys(env)) {
     if (/^BOTS_/i.test(key) || key === "HERDR_BOTS_HOME" || /^HC_/i.test(key)) delete env[key];
   }
+  if (isolatedBoardPort) env.BOTS_BOARD_PORT = isolatedBoardPort;
   return env;
 }
 

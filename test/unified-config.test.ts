@@ -14,7 +14,7 @@ function fixture(t: TestContext) {
   mkdirSync(meta);
   const config = join(meta, "config.local.jsonc");
   const unrelated = join(meta, "other.jsonc");
-  const resolve = () => buildLaunchPlan("helper", { homeOpts: home, cwd: home });
+  const resolve = () => buildLaunchPlan("helper", { homeOpts: home, cwd: home, board: false });
   return { home, meta, config, unrelated, resolve };
 }
 

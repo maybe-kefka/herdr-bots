@@ -31,9 +31,11 @@ function fixture(t: TestContext, names: string[] = ["home"]) {
 
 function cleanEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...base };
+  const isolatedBoardPort = base.BOTS_BOARD_PORT;
   for (const key of Object.keys(env)) {
     if (/^BOTS_/i.test(key) || key === "HERDR_BOTS_HOME" || /^HC_/i.test(key)) delete env[key];
   }
+  if (isolatedBoardPort) env.BOTS_BOARD_PORT = isolatedBoardPort;
   return env;
 }
 
@@ -352,7 +354,9 @@ test("bots run --bg refreshes BOTS_BOARD_URL in hc argv after ensuring the board
   try {
     const plan = await buildLaunchPlan("echoer", { homeOpts: homeB, cwd: homeB, bg: true, board: true });
     assert.equal(plan.board.action, "will-start");
-    assert.equal(plan.childEnvVars.BOTS_BOARD_URL, "http://127.0.0.1:4317");
+    const isolatedPort = Number(fakeEnv.BOTS_BOARD_PORT);
+    assert.equal(plan.board.port, isolatedPort);
+    assert.equal(plan.childEnvVars.BOTS_BOARD_URL, `http://127.0.0.1:${isolatedPort}`);
 
     const startedA = await cliRun(["board", "start", "--home", homeA, "--port", "0", "--bg", "--json"], homeA, fakeEnv);
     assert.equal(startedA.status, 0, startedA.stderr);
@@ -369,7 +373,7 @@ test("bots run --bg refreshes BOTS_BOARD_URL in hc argv after ensuring the board
     const runLogs = fake.logs().filter(entry => entry.cmd === "run");
     assert.equal(runLogs.length, 1);
     assert.ok(runLogs[0].args.includes(`BOTS_BOARD_URL=${infoA!.url}`), JSON.stringify(runLogs[0].args));
-    assert.ok(!runLogs[0].args.includes("BOTS_BOARD_URL=http://127.0.0.1:4317"));
+    assert.ok(!runLogs[0].args.includes(`BOTS_BOARD_URL=http://127.0.0.1:${isolatedPort}`));
     assert.ok(!JSON.stringify(runLogs[0].args).includes(infoA!.token));
   } finally {
     for (const [key, value] of Object.entries(saved)) {

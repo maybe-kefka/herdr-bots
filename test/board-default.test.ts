@@ -36,9 +36,11 @@ function fixture(t: TestContext, names: string[] = ["home"]) {
 
 function cleanEnv(base: NodeJS.ProcessEnv = process.env, path?: string): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...base };
+  const isolatedBoardPort = base.BOTS_BOARD_PORT;
   for (const key of Object.keys(env)) {
     if (/^BOTS_/i.test(key) || key === "HERDR_BOTS_HOME" || /^HC_/i.test(key)) delete env[key];
   }
+  if (isolatedBoardPort) env.BOTS_BOARD_PORT = isolatedBoardPort;
   if (path !== undefined) env.PATH = path;
   return env;
 }
@@ -78,6 +80,10 @@ function fakePatch(fakeEnv: NodeJS.ProcessEnv): Record<string, string | undefine
     FAKE_HC_LOG: fakeEnv.FAKE_HC_LOG,
     FAKE_HC_RUN_FAKE_EXIT: undefined,
     FAKE_HC_RUN_FAKE_OUTPUT: undefined,
+    FAKE_HC_ATTACH_FINISH: undefined,
+    FAKE_HC_ATTACH_FINISH_EXIT: undefined,
+    FAKE_HC_ATTACH_FINISH_OUTPUT: undefined,
+    FAKE_HC_ATTACH_EXIT_CODE: undefined,
   };
 }
 
@@ -124,7 +130,10 @@ test("top-level launch defaults to mounting under the single bots-board and --no
   assert.equal(plan.board.mount, "board");
   assert.equal(plan.board.parent, "bots-board");
   assert.equal(plan.boardMount, true);
-  assert.equal(plan.childEnvVars.BOTS_BOARD_URL, "http://127.0.0.1:4317");
+  const isolatedPort = Number(fakeEnv.BOTS_BOARD_PORT);
+  assert.notEqual(isolatedPort, 4317);
+  assert.equal(plan.board.port, isolatedPort);
+  assert.equal(plan.childEnvVars.BOTS_BOARD_URL, `http://127.0.0.1:${isolatedPort}`);
 
   await withProcessEnv(fakePatch(fakeEnv), async () => {
     const code = executeLaunchPlan(plan);
@@ -330,6 +339,7 @@ test("foreground TTY launch runs via hc run --bg and hc attach --history 200, re
     const agentRun = runLogs.find(entry => entry !== boardRun && entry.args.includes("kind=agent"));
     assert.ok(agentRun);
     assert.ok(agentRun.args.includes("--json"));
+    assert.equal(agentRun.args[agentRun.args.indexOf("--name") + 1], plan.terminalName);
     assert.equal(agentRun.args[agentRun.args.indexOf("--parent") + 1], boardTerminal.address);
     assert.ok(agentRun.args.includes("--outlive-parent"));
     assert.ok(agentRun.args.includes("--no-notify"));
@@ -422,7 +432,8 @@ test("resolve is strictly read-only and reports default mount, parent, attach an
 
   const text = await cliRun(["resolve", "echoer", "--home", home, "--cwd", home], home, fakeEnv);
   assert.equal(text.status, 0, text.stderr);
-  assert.match(text.stdout, /board:\s+will-start http:\/\/127\.0\.0\.1:4317 .*parent=bots-board.*attach=hc attach --history 200 <id>/);
+  const isolatedPort = cleanEnv(process.env, dirname(process.execPath)).BOTS_BOARD_PORT;
+  assert.match(text.stdout, new RegExp(`board:\\s+will-start http://127\\.0\\.0\\.1:${isolatedPort} .*parent=bots-board.*attach=hc attach --history 200 <id>`));
 
   const disabled = await cliRun(["resolve", "echoer", "--home", home, "--cwd", home, "--no-board", "--json"], home, fakeEnv);
   assert.equal(disabled.status, 0, disabled.stderr);
@@ -455,6 +466,116 @@ test("resolve is strictly read-only and reports default mount, parent, attach an
   await withProcessEnv(fakePatch(fakeEnv), async () => {
     await stopBoard({ home, env: fakeEnv });
   });
+});
+
+test("foreground TTY prints post-attach crash output and distinguishes attach failure from detach", async t => {
+  const { homes, fake } = fixture(t);
+  const [home] = homes;
+  initBot("echoer", { homeOpts: home, callerCwd: home });
+  writeFileSync(join(home, ".herdr-bots", "config.local.jsonc"), JSON.stringify({
+    defaults: { launch: { cli: "echo" } },
+  }));
+  writeAdapter(home, "echo", "process.exit(0)");
+  const fakeEnv = fake.env(cleanEnv());
+  await withProcessEnv(fakePatch(fakeEnv), async () => {
+    const started = await startBoardBackground({ home, env: fakeEnv });
+    assert.equal(started.running, true);
+    const plan = await buildLaunchPlan("echoer", { homeOpts: home, cwd: home, bg: false, env: fakeEnv });
+
+    const crashed = await withProcessEnv({
+      FAKE_HC_ATTACH_FINISH: "1",
+      FAKE_HC_ATTACH_FINISH_EXIT: "9",
+      FAKE_HC_ATTACH_FINISH_OUTPUT: "crash output after live precheck",
+      FAKE_HC_ATTACH_EXIT_CODE: "1",
+    }, () => {
+      const captured = captureStdout(() => executeLaunchPlan(plan, false, { isTTY: true }));
+      assert.ok(captured.output.includes("crash output after live precheck"), captured.output);
+      return captured;
+    });
+    assert.equal(crashed.result, 9);
+    const attachLogs = fake.logs().filter(entry => entry.cmd === "attach");
+    assert.equal(attachLogs.length, 1);
+
+    const failedAttach = await withProcessEnv({
+      FAKE_HC_ATTACH_EXIT_CODE: "4",
+    }, () => captureStdout(() => executeLaunchPlan(plan, false, { isTTY: true })));
+    assert.equal(failedAttach.result, 4);
+    assert.equal(failedAttach.output.includes("Detached from"), false);
+    assert.equal(failedAttach.output.includes("Reattach with"), false);
+    await stopBoard({ home, env: fakeEnv });
+  });
+});
+
+test("foreground TTY uses normalized long hc names and rejects invalid explicit names", async t => {
+  const { homes, fake } = fixture(t);
+  const [home] = homes;
+  const longBot = "x".repeat(32);
+  initBot(longBot, { homeOpts: home, callerCwd: home });
+  initBot("echoer", { homeOpts: home, callerCwd: home });
+  writeFileSync(join(home, ".herdr-bots", "config.local.jsonc"), JSON.stringify({
+    defaults: { launch: { cli: "echo" } },
+  }));
+  writeAdapter(home, "echo", "process.exit(0)");
+  const fakeEnv = fake.env(cleanEnv());
+  await assert.rejects(
+    buildLaunchPlan("echoer", { homeOpts: home, cwd: home, bg: false, name: "t7", env: fakeEnv }),
+    /Invalid hc --name/,
+  );
+  await withProcessEnv(fakePatch(fakeEnv), async () => {
+    const plan = await buildLaunchPlan(longBot, { homeOpts: home, cwd: home, bg: false, env: fakeEnv });
+    assert.match(plan.terminalName, /^bot-x{19}-[0-9a-f]{8}$/);
+    assert.equal(plan.terminalName.length, 32);
+    assert.equal(executeLaunchPlan(plan, false, { isTTY: true }), 0);
+    const agent = fake.readState().terminals.find((entry: { labels?: { kind?: string } }) => entry.labels?.kind === "agent");
+    assert.ok(agent);
+    assert.equal(agent.name, plan.terminalName);
+    assert.equal(/^[a-z0-9][a-z0-9._-]{0,31}$/.test(agent.name), true);
+    await stopBoard({ home, env: fakeEnv });
+  });
+});
+
+test("isolated BOTS_BOARD_PORT ignores a live board on the host default port", async t => {
+  const { root, homes, fake } = fixture(t);
+  const [home] = homes;
+  initBot("echoer", { homeOpts: home, callerCwd: home });
+  writeFileSync(join(home, ".herdr-bots", "config.local.jsonc"), JSON.stringify({
+    defaults: { launch: { cli: "echo" } },
+  }));
+  writeAdapter(home, "echo", "process.exit(0)");
+  const fakeEnv = fake.env(cleanEnv());
+  const isolatedPort = Number(fakeEnv.BOTS_BOARD_PORT);
+  assert.notEqual(isolatedPort, 4317);
+  const foreignHome = join(root, "foreign-home");
+  let foreign: ReturnType<typeof createBoardServer> | null = null;
+  let foreignInfo: { url: string; token: string } | null = null;
+  try {
+    foreign = createBoardServer({ home: foreignHome, host: "127.0.0.1", port: 4317, hcEnabled: false, env: fakeEnv });
+    foreignInfo = await foreign.start();
+  } catch {
+    foreign = null; // 宿主已有真实看板占用 4317 时同样构成“存在活看板”的场景。
+  }
+  try {
+    const plan = await buildLaunchPlan("echoer", { homeOpts: home, cwd: home, bg: true, env: fakeEnv });
+    assert.equal(plan.board.action, "will-start");
+    assert.equal(plan.board.port, isolatedPort);
+    assert.equal(plan.childEnvVars.BOTS_BOARD_URL, `http://127.0.0.1:${isolatedPort}`);
+    await withProcessEnv(fakePatch(fakeEnv), async () => {
+      assert.equal(executeLaunchPlan(plan), 0);
+    });
+    const isolated = readBoardServerInfo(home);
+    assert.ok(isolated);
+    assert.equal(isolated.port, isolatedPort);
+    if (foreignInfo) {
+      const response = await fetch(`${foreignInfo.url}/api/workspaces`, {
+        headers: { Authorization: `Bearer ${foreignInfo.token}` },
+      });
+      const data = await response.json() as { workspaces: string[] };
+      assert.equal(data.workspaces.includes(home), false, "isolated tests must not register into the foreign board");
+    }
+    await stopBoard({ home, env: fakeEnv });
+  } finally {
+    if (foreign) await foreign.stop();
+  }
 });
 
 test("board aggregation includes registered workspaces and child terminals with old parent ids", async t => {

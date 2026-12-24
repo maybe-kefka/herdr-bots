@@ -59,7 +59,7 @@ test("repo-docs traces git worktrees to canonical root and composes cwd + bot + 
     assert.ok(repoCtx.agentsFile);
     assert.ok(repoCtx.skillsDir);
 
-    const plan = await buildLaunchPlan("builder", { cwd: wtDir, homeOpts: home });
+    const plan = await buildLaunchPlan("builder", { cwd: wtDir, homeOpts: home, board: false });
     assert.deepEqual(
       plan.cliCommand.context.promptFiles.map((p) => p.layer),
       ["session", "bot", "bot-memory", "repo"]
