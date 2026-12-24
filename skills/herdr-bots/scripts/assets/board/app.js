@@ -11772,7 +11772,7 @@ ${h4.join(`
     }
   };
 
-  // src/board-ui/terminal-scroll.ts
+  // src/core/terminal-scroll.ts
   function cursorScrollTop(input) {
     const rows = Math.max(1, Math.floor(input.rows));
     const rowHeight = input.screenHeight > 0 ? input.screenHeight / rows : 0;
@@ -11952,6 +11952,8 @@ ${h4.join(`
         const height = Number.parseFloat(screen.style.height) || screen.offsetHeight;
         if (width > 0) host.style.width = `${Math.ceil(width)}px`;
         if (height > 0) host.style.height = `${Math.ceil(height)}px`;
+        const wrap = wrapRef.current;
+        if (wrap) observedScrollTopRef.current = wrap.scrollTop;
       };
       const scheduleScrollToCursor = () => {
         cancelAnimationFrame(sizeRaf);
@@ -12129,7 +12131,17 @@ ${h4.join(`
               return;
             }
             if (meta2.mode !== "live") return;
+            const reconnected = gotMeta;
             gotMeta = true;
+            if (reconnected) {
+              term.reset();
+              stickToBottomRef.current = true;
+              const wrap2 = wrapRef.current;
+              if (wrap2) {
+                wrap2.scrollTop = 0;
+                observedScrollTopRef.current = 0;
+              }
+            }
             const cols = positiveInt(meta2.cols) ?? 80;
             const rows = positiveInt(meta2.rows) ?? 24;
             setDims({ cols, rows });

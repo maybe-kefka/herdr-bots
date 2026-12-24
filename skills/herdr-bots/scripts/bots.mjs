@@ -5394,6 +5394,12 @@ data: ${JSON.stringify(payload)}
                 clearTimeout(killTimer);
                 killTimer = null;
               }
+              if (settleTimer) {
+                clearTimeout(settleTimer);
+                settleTimer = null;
+              }
+              proc.removeListener("exit", settle);
+              proc.removeListener("error", settle);
               resolveStop();
             };
             proc.once("exit", settle);
@@ -5410,7 +5416,8 @@ data: ${JSON.stringify(payload)}
                 if (proc.exitCode === null && proc.signalCode === null) proc.kill("SIGKILL");
               } catch {
               }
-              setTimeout(settle, 500).unref?.();
+              settleTimer = setTimeout(settle, 500);
+              settleTimer.unref?.();
             }, observerKillGraceMs);
             killTimer.unref?.();
           });
@@ -5494,6 +5501,7 @@ data: ${JSON.stringify({ id, reason: "finished" })}
         let child = null;
         let heartbeat = null;
         let killTimer = null;
+        let settleTimer = null;
         let stopPromise = null;
         let lastCols = cols;
         let lastRows = rows;

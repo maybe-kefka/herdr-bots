@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { Icon } from "./icons.js";
-import { cursorScrollTop, resolveFollowAfterScroll } from "./terminal-scroll.js";
+import { cursorScrollTop, resolveFollowAfterScroll } from "../core/terminal-scroll.js";
 
 export type TerminalGroup = "working" | "needs_attention" | "idle" | "finished";
 
@@ -227,6 +227,8 @@ export function TerminalDrawer({
       const height = Number.parseFloat(screen.style.height) || screen.offsetHeight;
       if (width > 0) host.style.width = `${Math.ceil(width)}px`;
       if (height > 0) host.style.height = `${Math.ceil(height)}px`;
+      const wrap = wrapRef.current;
+      if (wrap) observedScrollTopRef.current = wrap.scrollTop;
     };
 
     const scheduleScrollToCursor = () => {
@@ -415,7 +417,17 @@ export function TerminalDrawer({
             return;
           }
           if (meta.mode !== "live") return;
+          const reconnected = gotMeta;
           gotMeta = true;
+          if (reconnected) {
+            term.reset();
+            stickToBottomRef.current = true;
+            const wrap = wrapRef.current;
+            if (wrap) {
+              wrap.scrollTop = 0;
+              observedScrollTopRef.current = 0;
+            }
+          }
           const cols = positiveInt(meta.cols) ?? 80;
           const rows = positiveInt(meta.rows) ?? 24;
           setDims({ cols, rows });

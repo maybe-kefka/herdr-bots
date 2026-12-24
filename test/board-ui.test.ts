@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { PACKAGE_ROOT } from "../dist/core/paths.js";
-import { cursorScrollTop, resolveFollowAfterScroll } from "../src/board-ui/terminal-scroll.ts";
+import { cursorScrollTop, resolveFollowAfterScroll } from "../dist/core/terminal-scroll.js";
 
 const bundledDir = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "assets", "board");
 
@@ -169,6 +169,7 @@ test("board UI terminal drawer streams live ANSI output with true dimensions and
   assert.match(terminalSource, /\/api\/terminals\/read\?id=/, "finished or ended streams must fall back to /api/terminals/read");
   assert.match(terminalSource, /setReloadNonce\(/, "refresh button must restart the active stream or snapshot read");
   assert.match(terminalSource, /controller\.abort\(\)/, "in-flight snapshot fetch must abort on cleanup/switch");
+  assert.match(terminalSource, /const reconnected = gotMeta;[\s\S]{0,220}term\.reset\(\)/, "reconnecting live meta must reset the terminal before replaying history");
   assert.equal(/terminalOutput|loadTerminalOutput/.test(mainSource), false, "drawer owns stream and snapshot loading instead of parent output state");
   assert.match(mainSource, /key=\{selectedTerminal\.address\}/, "drawer must remount cleanly on terminal switch");
 

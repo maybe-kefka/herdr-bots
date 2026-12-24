@@ -852,6 +852,7 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
         let child: ChildProcess | null = null;
         let heartbeat: NodeJS.Timeout | null = null;
         let killTimer: NodeJS.Timeout | null = null;
+        let settleTimer: NodeJS.Timeout | null = null;
         let stopPromise: Promise<void> | null = null;
         let lastCols = cols;
         let lastRows = rows;
@@ -892,6 +893,9 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
               if (settled) return;
               settled = true;
               if (killTimer) { clearTimeout(killTimer); killTimer = null; }
+              if (settleTimer) { clearTimeout(settleTimer); settleTimer = null; }
+              proc.removeListener("exit", settle);
+              proc.removeListener("error", settle);
               resolveStop();
             };
             proc.once("exit", settle);
@@ -902,7 +906,8 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
               try {
                 if (proc.exitCode === null && proc.signalCode === null) proc.kill("SIGKILL");
               } catch { /* already exited */ }
-              setTimeout(settle, 500).unref?.();
+              settleTimer = setTimeout(settle, 500);
+              settleTimer.unref?.();
             }, observerKillGraceMs);
             killTimer.unref?.();
           });
