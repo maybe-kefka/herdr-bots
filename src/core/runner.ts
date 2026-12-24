@@ -28,8 +28,9 @@ import { listRepoDocs, resolveRepoContext } from "./repo-docs.js";
 import { launchEnvironment, parentEnvironment } from "./launch-env.js";
 import { configuredCommands, resolveLaunch } from "./launch.js";
 import { launcherFiles, WINDOWS_LAUNCHER_HELPER } from "./launchers.js";
-import { baseUrlFor, BOARD_TERMINAL_NAME, hcAvailable, hcGetTerminal, hcRun, isRecord } from "./board.js";
+import { baseUrlFor, BOARD_TERMINAL_NAME, detectHerdrTabId, hcAvailable, hcGetTerminal, hcRun, isRecord } from "./board.js";
 import { boardPlanState, ensureBoardRunningSync } from "./board-service.js";
+import { validatePassthroughArgs } from "./passthrough.js";
 
 export function shellQuote(arg: string): string {
   if (/^[a-zA-Z0-9_./:=+-]+$/.test(arg)) return arg;
@@ -151,6 +152,7 @@ export interface LaunchPlanOptions extends LaunchOverrides {
   fallbackIndex?: number | null;
   ephemeral?: boolean;
   board?: boolean;
+  passthrough?: string[];
   env?: NodeJS.ProcessEnv;
 }
 
@@ -270,6 +272,7 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
   const settings = resolveSettings(config, bot, ref.raw, cwd, team);
   const env = options.env ?? process.env;
   const topLevel = isTopLevelLaunch(env);
+  const herdrTab = topLevel && detectHerdrTabId(env) !== null;
   let boardEnabled: boolean;
   let boardReason: NonNullable<LaunchPlan["board"]["reason"]>;
   if (options.board === false) {
@@ -298,6 +301,7 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
     topLevel,
     bg: Boolean(options.bg),
     reason: boardReason,
+    herdrTab,
     env,
   });
   const launch = resolveLaunch(config, {
@@ -306,6 +310,8 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
     overrides: options,
     fallbackIndex: options.fallbackIndex,
   });
+  const passthrough = options.passthrough ?? [];
+  validatePassthroughArgs(launch.cli, passthrough, { ephemeral: Boolean(options.ephemeral) });
 
   const sessionsDir = team
     ? join(callerPaths.sessionsDir, "teams", team.team, team.runId, team.role)
@@ -325,6 +331,7 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
     ephemeral: Boolean(options.ephemeral),
     homeOpts: callerPaths.home,
   });
+  if (passthrough.length > 0) cliCommand.args = [...cliCommand.args, ...passthrough];
 
   // Nested launches inherit this directory already. Keep it first, exactly once.
   const inheritedPath = (env.PATH ?? process.env.PATH ?? "").split(delimiter).filter(Boolean);
@@ -429,12 +436,13 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
   };
   if (options.bg) {
     const existingBoardId = board.enabled && topLevel && board.mount === "board" ? (board.hcTerminal ?? null) : null;
+    const tabParentId = board.enabled && topLevel && board.mount === "agent" ? (board.parent ?? null) : null;
     plan.hcCommand = {
       cmd: "hc",
       args: buildAgentHcRunArgs(plan, {
         name: terminalName,
         json: Boolean(options.asyncDelivery),
-        parentId: existingBoardId,
+        parentId: existingBoardId ?? tabParentId,
       }),
     };
   }
@@ -622,9 +630,17 @@ export function executeLaunchPlan(plan: LaunchPlan, jsonReceipt = false, runtime
   }
   if (plan.cliCommand.trust.warning) console.error(`Warning: ${plan.cliCommand.trust.warning}`);
   if (plan.board.enabled) {
-    const running = ensureBoardRunningSync({ home: plan.home, env: runtimeEnv, port: plan.board.port });
+    const running = ensureBoardRunningSync({
+      home: plan.home,
+      env: runtimeEnv,
+      port: plan.board.port,
+      boardParent: plan.board.boardParent ?? null,
+    });
     const boardTerminal = running.hcTerminal ?? plan.board.hcTerminal ?? null;
-    const mount = plan.topLevel ? (boardTerminal ? "board" as const : null) : (plan.board.mount ?? "agent");
+    const keepAgentMount = !plan.topLevel || plan.board.mount === "agent";
+    const mount = keepAgentMount
+      ? (plan.board.mount ?? (plan.topLevel ? null : "agent"))
+      : (boardTerminal ? "board" as const : null);
     const parent = mount === "board"
       ? boardTerminal
       : mount === "agent" ? (plan.board.parent ?? process.env.HC_TERMINAL_ID ?? null) : null;
@@ -663,7 +679,7 @@ export function executeLaunchPlan(plan: LaunchPlan, jsonReceipt = false, runtime
 
   if (!plan.bg) {
     const interactive = runtime.isTTY ?? (Boolean(process.stdin.isTTY) && Boolean(process.stdout.isTTY));
-    if (plan.topLevel && plan.board.enabled && plan.board.hcTerminal && interactive && hcAvailable({ env: childEnv })) {
+    if (plan.topLevel && plan.board.enabled && plan.board.mount === "board" && plan.board.hcTerminal && interactive && hcAvailable({ env: childEnv })) {
       return executeForegroundAttach(plan, childEnv);
     }
     const res = spawnSync(plan.cliCommand.cmd, plan.cliCommand.args, {

@@ -13,7 +13,7 @@ import { registerRepoCommand } from "./repo.js";
 import { registerRunCommands } from "./run.js";
 import { registerSetupCommand } from "./setup.js";
 
-export function registerCommands(program: Command): void {
+export function registerCommands(program: Command, passthrough: string[] = []): void {
   registerSetupCommand(program);
   registerConfigCommand(program);
   registerListCommands(program);
@@ -21,7 +21,7 @@ export function registerCommands(program: Command): void {
   registerBoardCommand(program);
   registerAskCommand(program);
   registerInboxCommand(program);
-  registerRunCommands(program);
+  registerRunCommands(program, passthrough);
   registerInitCommand(program);
   registerRepoCommand(program);
   registerMemoryCommand(program);

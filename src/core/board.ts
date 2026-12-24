@@ -94,6 +94,7 @@ export interface BoardPlanState {
   parent?: string | null;
   attach?: boolean;
   attachCommand?: string | null;
+  boardParent?: string | null;
 }
 
 export function defaultBoardPort(env: NodeJS.ProcessEnv = process.env): number {
@@ -388,6 +389,16 @@ export async function discoverBoard(home: string, options: HcExecOptions = {}): 
   const portDiscovery = await discoverViaDefaultPort(options.env);
   if (portDiscovery) return { ...portDiscovery, staleServerFile: stale };
   return { running: false, staleServerFile: stale, hcTerminal: null };
+}
+
+// herdr-app Tab 的调用终端带有非空 labels["herdr.tab"]；普通终端、SSH 与 tmux 没有该标签。
+export function detectHerdrTabId(env: NodeJS.ProcessEnv = process.env): string | null {
+  const terminalId = env.HC_TERMINAL_ID;
+  if (!terminalId || terminalId.includes("/")) return null;
+  const detail = hcGetTerminal(terminalId, { env, timeout: 2500 });
+  const labels = isRecord(detail?.labels) ? detail.labels : {};
+  const tab = labels["herdr.tab"];
+  return typeof tab === "string" && tab.trim() !== "" ? terminalId : null;
 }
 
 export function findBoardHcTerminal(info: BoardServerInfo, options: HcExecOptions = {}): string | null {

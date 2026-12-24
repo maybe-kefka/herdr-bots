@@ -15,6 +15,7 @@ export interface BoardStartOptions {
   publicUrl?: string | null;
   env?: NodeJS.ProcessEnv;
   stopTimeoutMs?: number;
+  boardParent?: string | null;
 }
 
 export interface BoardStatusReport {
@@ -152,6 +153,7 @@ export interface ForegroundStartResult {
   controller?: BoardServerController;
   report?: BoardStatusReport;
   registered?: boolean;
+  hcTerminal?: string | null;
 }
 
 function acquireStartLock(home: string, host: string, port: number): (() => void) | null {
@@ -194,9 +196,9 @@ function labelForegroundTerminal(
   controller: BoardServerController,
   info: BoardServerInfo,
   env: NodeJS.ProcessEnv | undefined,
-): void {
-  const terminalId = process.env.HC_TERMINAL_ID;
-  if (!terminalId || terminalId.includes("/") || !hcAvailable({ env })) return;
+): string | null {
+  const terminalId = (env ?? process.env).HC_TERMINAL_ID ?? process.env.HC_TERMINAL_ID;
+  if (!terminalId || terminalId.includes("/") || !hcAvailable({ env })) return null;
   const prior = hcGetTerminal(terminalId, { env, timeout: 2000 });
   const priorLabels = prior && isRecord(prior.labels) ? prior.labels : {};
   const keys = ["kind", "board_home", "board_port", "board_host", "board_mode"];
@@ -209,7 +211,7 @@ function labelForegroundTerminal(
     "board_mode=foreground",
   ];
   const result = hcRun(labels, { env, timeout: 3000 });
-  if (result.error || result.status !== 0) return;
+  if (result.error || result.status !== 0) return null;
   controller.addStopHook(() => {
     const restore = keys.map(key => {
       const previous = priorLabels[key];
@@ -217,6 +219,7 @@ function labelForegroundTerminal(
     });
     hcRun(["label", terminalId, ...restore], { env, timeout: 3000 });
   });
+  return terminalId;
 }
 
 async function reuseForeground(
@@ -274,8 +277,8 @@ export async function startBoardForeground(options: BoardStartOptions & { intern
   const controller = createBoardServer({ home, host, port, publicUrl, env: options.env });
   try {
     const info = await controller.start();
-    if (!options.internalServe) labelForegroundTerminal(controller, info, options.env);
-    return { mode: "serve", info, controller };
+    const hcTerminal = options.internalServe ? null : labelForegroundTerminal(controller, info, options.env);
+    return { mode: "serve", info, controller, hcTerminal };
   } catch (error) {
     release();
     if ((error as NodeJS.ErrnoException).code === "EADDRINUSE") {
@@ -331,10 +334,11 @@ function cleanupFinishedBoardTerminals(options: HcExecOptions): void {
   }
 }
 
-function hcBackgroundArgs(home: string, host: string, port: number, publicUrl: string | null): string[] {
+function hcBackgroundArgs(home: string, host: string, port: number, publicUrl: string | null, boardParent: string | null): string[] {
   const args = [
     "run", "--bg", "--json", "--name", BOARD_TERMINAL_NAME, "--cwd", home,
-    "--no-parent", "--no-notify", "--outlive-parent", "--rm",
+    ...(boardParent ? ["--parent", boardParent] : ["--no-parent"]),
+    "--outlive-parent", "--no-notify", "--rm",
     "--label", "kind=board",
     "--label", `board_home=${home}`,
     "--label", `board_port=${port}`,
@@ -414,7 +418,7 @@ function ensureBoardRunningSyncInternal(options: BoardStartOptions): BoardStatus
     let lastError = "";
     for (let attempt = 0; attempt < 5; attempt++) {
       cleanupFinishedBoardTerminals(hcOptions);
-      const res = hcRun(hcBackgroundArgs(home, host, port, publicUrl), { env, timeout: 15000 });
+      const res = hcRun(hcBackgroundArgs(home, host, port, publicUrl, options.boardParent ?? null), { env, timeout: 15000 });
       if (res.status === 0) {
         const info = waitForLocalHealthSync(home, 15000);
         if (info) {
@@ -572,6 +576,7 @@ export async function boardPlanState(options: {
   topLevel?: boolean;
   bg?: boolean;
   reason?: BoardPlanState["reason"];
+  herdrTab?: boolean;
 }): Promise<BoardPlanState> {
   const host = options.host ?? DEFAULT_BOARD_HOST;
   const env = options.env ?? process.env;
@@ -579,6 +584,8 @@ export async function boardPlanState(options: {
   const topLevel = options.topLevel ?? true;
   const bg = options.bg ?? false;
   const reason = options.reason ?? "default";
+  const herdrTab = topLevel && Boolean(options.herdrTab);
+  const callerTabId = herdrTab ? (env.HC_TERMINAL_ID ?? null) : null;
   if (!options.enabled) {
     return {
       enabled: false,
@@ -595,10 +602,15 @@ export async function boardPlanState(options: {
       parent: null,
       attach: false,
       attachCommand: null,
+      boardParent: null,
     };
   }
   const hcOk = hcAvailable({ env });
   const mountFor = (boardTerminal: string | null | undefined, reused: boolean) => {
+    if (herdrTab) {
+      // herdr-app Tab 顶层的 Bot 直接以当前 Tab 为根，看板也挂到同一 Tab。
+      return { mount: "agent" as const, parent: callerTabId };
+    }
     if (topLevel) {
       if (!hcOk) return { mount: null as BoardPlanState["mount"], parent: null as string | null };
       // 复用不经 hc 启动的前台看板时没有可挂载的 hc 终端 ID，预览与执行都按直跑回退。
@@ -611,7 +623,7 @@ export async function boardPlanState(options: {
   if (discovery.running && discovery.info) {
     const hcTerminal = discovery.hcTerminal ?? (hcOk ? findBoardHcTerminal(discovery.info, { env }) : null);
     const { mount, parent } = mountFor(hcTerminal, true);
-    const attach = topLevel && !bg && hcOk && hcTerminal !== null;
+    const attach = topLevel && !herdrTab && !bg && hcOk && hcTerminal !== null;
     return {
       enabled: true,
       action: "reuse",
@@ -630,9 +642,10 @@ export async function boardPlanState(options: {
       parent,
       attach,
       attachCommand: attach ? "hc attach --history 200 <id>" : null,
+      boardParent: null,
     };
   }
-  const attach = topLevel && !bg && hcOk;
+  const attach = topLevel && !herdrTab && !bg && hcOk;
   const { mount, parent } = mountFor(null, false);
   return {
     enabled: true,
@@ -649,5 +662,6 @@ export async function boardPlanState(options: {
     parent,
     attach,
     attachCommand: attach ? "hc attach --history 200 <id>" : null,
+    boardParent: herdrTab ? callerTabId : null,
   };
 }
