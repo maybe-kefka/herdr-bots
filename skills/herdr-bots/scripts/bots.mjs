@@ -5433,13 +5433,13 @@ data: ${JSON.stringify(payload)}
           if (cleaned) return;
           writeEvent2("end", { id, reason: "observer-error" });
           teardown2(true);
-        }, onChildExit2 = function(code) {
+        }, onChildClose2 = function(code) {
           if (cleaned) return;
           const reason = code === 0 ? "finished" : "observer-exit";
           writeEvent2("end", { id, reason });
           teardown2(true);
         };
-        var writeEvent = writeEvent2, teardown = teardown2, stopChild = stopChild2, onRequestClose = onRequestClose2, onResponseClose = onResponseClose2, onResponseError = onResponseError2, onChildStdout = onChildStdout2, onChildError = onChildError2, onChildExit = onChildExit2;
+        var writeEvent = writeEvent2, teardown = teardown2, stopChild = stopChild2, onRequestClose = onRequestClose2, onResponseClose = onResponseClose2, onResponseError = onResponseError2, onChildStdout = onChildStdout2, onChildError = onChildError2, onChildClose = onChildClose2;
         const id = validateTerminalId(url.searchParams.get("id"));
         const rawHistory = url.searchParams.get("history");
         const parsedHistory = rawHistory === null || rawHistory.trim() === "" ? 200 : Number(rawHistory);
@@ -5552,7 +5552,7 @@ data: ${JSON.stringify({ id, mode: "live", cols, rows, state })}
         child.stderr?.on("data", () => {
         });
         child.on("error", onChildError2);
-        child.on("exit", onChildExit2);
+        child.on("close", onChildClose2);
         return;
       }
       if (pathname === "/api/terminals/read" && method === "GET") {

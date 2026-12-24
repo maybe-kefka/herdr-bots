@@ -937,7 +937,7 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
           teardown(true);
         }
 
-        function onChildExit(code: number | null): void {
+        function onChildClose(code: number | null): void {
           if (cleaned) return;
           const reason = code === 0 ? "finished" : "observer-exit";
           writeEvent("end", { id, reason });
@@ -994,7 +994,7 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
         child.stdout?.on("data", onChildStdout);
         child.stderr?.on("data", () => { /* observer notices are not streamed */ });
         child.on("error", onChildError);
-        child.on("exit", onChildExit);
+        child.on("close", onChildClose);
         return;
       }
 

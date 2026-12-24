@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { PACKAGE_ROOT } from "../dist/core/paths.js";
+import { cursorScrollTop, resolveFollowAfterScroll } from "../src/board-ui/terminal-scroll.ts";
 
 const bundledDir = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "assets", "board");
 
@@ -175,9 +176,10 @@ test("board UI terminal drawer streams live ANSI output with true dimensions and
   assert.match(terminalSource, /term\.resize\(targetCols, targetRows\)/, "drawer must resize xterm to real cols/rows");
   assert.match(terminalSource, /mode === "snapshot"[\s\S]*Math\.max\(targetCols, proposed\.cols\)/, "finished snapshots protect wide rules with max(fitCols, cols)");
   assert.match(terminalSource, /syncHostToScreen\(\)/, "terminal host must expand to real pixel dimensions");
-  assert.match(terminalSource, /function scrollTerminalToCursor\(term: Terminal, wrap: HTMLDivElement \| null\)/, "new chunks must scroll the wrapper to follow the terminal cursor");
+  assert.match(terminalSource, /function scrollTerminalToCursor\(term: Terminal, wrap: HTMLDivElement \| null, onScrollTop\?: \(top: number\) => void\)/, "new chunks must scroll the wrapper to follow the terminal cursor");
   assert.match(terminalSource, /buffer\.cursorY/, "auto-scroll must track the xterm cursor row");
-  assert.match(terminalSource, /wrap\.scrollTop = Math\.min\(maxScroll/, "auto-scroll must clamp wrapper scrollTop to real content bounds");
+  assert.match(terminalSource, /resolveFollowAfterScroll\(/, "wrapper scroll events must resolve follow state against the cursor target");
+  assert.match(terminalSource, /observedScrollTopRef/, "programmatic and horizontal scroll events must be distinguished from user vertical scrolling");
   assert.match(terminalSource, /stickToBottomRef/, "drawer must track whether the user scrolled up");
   assert.match(terminalSource, /handleWrapScroll/, "wrapper scroll events must update sticky-bottom state");
   assert.match(terminalSource, /term\.scrollToBottom\(\)/, "auto-scroll must also move xterm scrollback to bottom");
@@ -231,4 +233,21 @@ test("board UI terminal drawer streams live ANSI output with true dimensions and
   assert.match(js, /LIVE \\xB7 /, "bundled app.js must carry the LIVE · status label");
   assert.match(js, /\\u5C55\\u5F00/i, "bundled app.js must carry the 展开 toggle label");
   assert.match(js, /\\u6536\\u8D77/i, "bundled app.js must carry the 收起 toggle label");
+});
+
+test("terminal scroll follow ignores programmatic and horizontal scroll while pausing only on upward user scrolling", () => {
+  // A tall fixed host with output near the top stays at the top rather than jumping to the blank bottom rows.
+  assert.equal(cursorScrollTop({ screenHeight: 2400, rows: 120, baseY: 0, cursorY: 3, scrollTop: 0, clientHeight: 695, scrollHeight: 2400 }), 0);
+  // Output past the visible viewport follows the cursor row and clamps to real scroll bounds.
+  assert.equal(cursorScrollTop({ screenHeight: 2400, rows: 120, baseY: 0, cursorY: 50, scrollTop: 0, clientHeight: 600, scrollHeight: 2400 }), 420);
+  assert.equal(cursorScrollTop({ screenHeight: 2400, rows: 120, baseY: 0, cursorY: 50, scrollTop: 420, clientHeight: 600, scrollHeight: 2400 }), 420);
+  assert.equal(cursorScrollTop({ screenHeight: 2400, rows: 120, baseY: 0, cursorY: 119, scrollTop: 300, clientHeight: 600, scrollHeight: 2400 }), 1800);
+
+  // Programmatic scroll application and horizontal-only scrolling keep the same scrollTop and never pause follow.
+  assert.equal(resolveFollowAfterScroll({ previousTop: 420, nextTop: 420, targetTop: 420, maxScroll: 1800 }), null);
+  // Genuine upward user scrolling pauses follow.
+  assert.equal(resolveFollowAfterScroll({ previousTop: 420, nextTop: 300, targetTop: 420, maxScroll: 1800 }), false);
+  // Scrolling down to the cursor follow target or the content bottom resumes follow.
+  assert.equal(resolveFollowAfterScroll({ previousTop: 300, nextTop: 420, targetTop: 420, maxScroll: 1800 }), true);
+  assert.equal(resolveFollowAfterScroll({ previousTop: 300, nextTop: 1780, targetTop: 420, maxScroll: 1800 }), true);
 });

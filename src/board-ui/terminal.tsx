@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { Icon } from "./icons.js";
+import { cursorScrollTop, resolveFollowAfterScroll } from "./terminal-scroll.js";
 
 export type TerminalGroup = "working" | "needs_attention" | "idle" | "finished";
 
@@ -82,25 +83,26 @@ function normalizeSnapshotText(source: string): string {
     .replace(/\n/g, "\r\n");
 }
 
-function scrollTerminalToCursor(term: Terminal, wrap: HTMLDivElement | null): void {
-  if (!wrap) return;
+function screenHeightFor(term: Terminal): number {
   const screen = term.element?.querySelector(".xterm-screen") as HTMLElement | null;
-  const screenHeight = Number.parseFloat(screen?.style.height ?? "") || screen?.offsetHeight || 0;
-  const rows = Math.max(1, term.rows);
-  const rowHeight = screenHeight > 0 ? screenHeight / rows : 0;
+  return Number.parseFloat(screen?.style.height ?? "") || screen?.offsetHeight || 0;
+}
+
+function scrollTerminalToCursor(term: Terminal, wrap: HTMLDivElement | null, onScrollTop?: (top: number) => void): void {
+  if (!wrap) return;
   const buffer = term.buffer.active;
-  const cursorRow = Math.max(0, Math.min(rows - 1, buffer.cursorY));
-  const cursorTop = (buffer.baseY + cursorRow) * rowHeight;
-  const cursorBottom = cursorTop + rowHeight;
-  const maxScroll = Math.max(0, wrap.scrollHeight - wrap.clientHeight);
-  const viewTop = wrap.scrollTop;
-  const viewBottom = viewTop + wrap.clientHeight;
-  if (rowHeight <= 0) {
-    wrap.scrollTop = maxScroll;
-  } else if (cursorBottom > viewBottom) {
-    wrap.scrollTop = Math.min(maxScroll, Math.max(0, cursorBottom - wrap.clientHeight));
-  } else if (cursorTop < viewTop) {
-    wrap.scrollTop = Math.min(maxScroll, Math.max(0, cursorTop));
+  const nextTop = cursorScrollTop({
+    screenHeight: screenHeightFor(term),
+    rows: term.rows,
+    baseY: buffer.baseY,
+    cursorY: buffer.cursorY,
+    scrollTop: wrap.scrollTop,
+    clientHeight: wrap.clientHeight,
+    scrollHeight: wrap.scrollHeight,
+  });
+  if (Math.abs(nextTop - wrap.scrollTop) >= 0.5) {
+    wrap.scrollTop = nextTop;
+    onScrollTop?.(nextTop);
   }
 }
 
@@ -134,6 +136,7 @@ export function TerminalDrawer({
   const clearFixedSizeRef = useRef<(() => void) | null>(null);
   const fixedSizeRef = useRef<{ cols: number; rows: number } | null>(null);
   const stickToBottomRef = useRef(true);
+  const observedScrollTopRef = useRef(0);
   const [phase, setPhase] = useState<StreamPhase>(terminal.state === "live" ? "connecting" : "snapshot");
   const [dims, setDims] = useState<{ cols: number; rows: number } | null>(null);
   const [lineCount, setLineCount] = useState(0);
@@ -232,7 +235,7 @@ export function TerminalDrawer({
         if (disposed) return;
         syncHostToScreen();
         if (!stickToBottomRef.current) return;
-        scrollTerminalToCursor(term, wrapRef.current);
+        scrollTerminalToCursor(term, wrapRef.current, top => { observedScrollTopRef.current = top; });
       });
     };
 
@@ -331,7 +334,7 @@ export function TerminalDrawer({
     const scrollToCursor = () => {
       if (disposed) return;
       term.scrollToBottom();
-      scrollTerminalToCursor(term, wrapRef.current);
+      scrollTerminalToCursor(term, wrapRef.current, top => { observedScrollTopRef.current = top; });
     };
 
     const loadSnapshot = async () => {
@@ -377,6 +380,11 @@ export function TerminalDrawer({
     };
 
     clearFixedSizeRef.current?.();
+    const wrap = wrapRef.current;
+    if (wrap) {
+      wrap.scrollTop = 0;
+      observedScrollTopRef.current = 0;
+    }
     setDims(null);
     setLineCount(0);
 
@@ -424,10 +432,9 @@ export function TerminalDrawer({
           } catch {
             return;
           }
-          const stick = stickToBottomRef.current;
           term.write(bytes, () => {
             if (disposed || termRef.current !== term) return;
-            if (stick && stickToBottomRef.current) scrollToCursor();
+            if (stickToBottomRef.current) scrollToCursor();
           });
         });
         source.addEventListener("size", event => {
@@ -457,8 +464,31 @@ export function TerminalDrawer({
   const handleWrapScroll = () => {
     const wrap = wrapRef.current;
     if (!wrap) return;
-    const distance = wrap.scrollHeight - wrap.scrollTop - wrap.clientHeight;
-    stickToBottomRef.current = distance <= 24;
+    const top = wrap.scrollTop;
+    const previous = observedScrollTopRef.current;
+    const term = termRef.current;
+    let targetTop = top;
+    if (term) {
+      const buffer = term.buffer.active;
+      targetTop = cursorScrollTop({
+        screenHeight: screenHeightFor(term),
+        rows: term.rows,
+        baseY: buffer.baseY,
+        cursorY: buffer.cursorY,
+        scrollTop: top,
+        clientHeight: wrap.clientHeight,
+        scrollHeight: wrap.scrollHeight,
+      });
+    }
+    const following = resolveFollowAfterScroll({
+      previousTop: previous,
+      nextTop: top,
+      targetTop,
+      maxScroll: Math.max(0, wrap.scrollHeight - wrap.clientHeight),
+    });
+    if (following === null) return;
+    observedScrollTopRef.current = top;
+    stickToBottomRef.current = following;
   };
 
   const statusLabel = phase === "live"

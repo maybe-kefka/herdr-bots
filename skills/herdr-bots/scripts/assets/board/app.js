@@ -11772,6 +11772,32 @@ ${h4.join(`
     }
   };
 
+  // src/board-ui/terminal-scroll.ts
+  function cursorScrollTop(input) {
+    const rows = Math.max(1, Math.floor(input.rows));
+    const rowHeight = input.screenHeight > 0 ? input.screenHeight / rows : 0;
+    const cursorRow = Math.max(0, Math.min(rows - 1, Math.floor(input.cursorY)));
+    const maxScroll = Math.max(0, input.scrollHeight - input.clientHeight);
+    if (rowHeight <= 0) return maxScroll;
+    const cursorTop = (Math.max(0, input.baseY) + cursorRow) * rowHeight;
+    const cursorBottom = cursorTop + rowHeight;
+    const viewBottom = input.scrollTop + input.clientHeight;
+    if (cursorBottom > viewBottom) {
+      return Math.min(maxScroll, Math.max(0, cursorBottom - input.clientHeight));
+    }
+    if (cursorTop < input.scrollTop) {
+      return Math.min(maxScroll, Math.max(0, cursorTop));
+    }
+    return Math.min(maxScroll, Math.max(0, input.scrollTop));
+  }
+  function resolveFollowAfterScroll(params) {
+    const threshold = params.threshold ?? 24;
+    if (Math.abs(params.nextTop - params.previousTop) < 1) return null;
+    if (params.nextTop < params.previousTop) return false;
+    const followTarget = Math.min(params.maxScroll, params.targetTop);
+    return params.nextTop >= followTarget - threshold || params.maxScroll - params.nextTop <= threshold;
+  }
+
   // src/board-ui/terminal.tsx
   var GROUP_LABELS = {
     working: "Working",
@@ -11800,25 +11826,25 @@ ${h4.join(`
   function normalizeSnapshotText(source) {
     return String(source ?? "").replace(/\r\n/g, "\n").replace(/\r/g, "\n").replace(/\n/g, "\r\n");
   }
-  function scrollTerminalToCursor(term, wrap) {
-    if (!wrap) return;
+  function screenHeightFor(term) {
     const screen = term.element?.querySelector(".xterm-screen");
-    const screenHeight = Number.parseFloat(screen?.style.height ?? "") || screen?.offsetHeight || 0;
-    const rows = Math.max(1, term.rows);
-    const rowHeight = screenHeight > 0 ? screenHeight / rows : 0;
+    return Number.parseFloat(screen?.style.height ?? "") || screen?.offsetHeight || 0;
+  }
+  function scrollTerminalToCursor(term, wrap, onScrollTop) {
+    if (!wrap) return;
     const buffer = term.buffer.active;
-    const cursorRow = Math.max(0, Math.min(rows - 1, buffer.cursorY));
-    const cursorTop = (buffer.baseY + cursorRow) * rowHeight;
-    const cursorBottom = cursorTop + rowHeight;
-    const maxScroll = Math.max(0, wrap.scrollHeight - wrap.clientHeight);
-    const viewTop = wrap.scrollTop;
-    const viewBottom = viewTop + wrap.clientHeight;
-    if (rowHeight <= 0) {
-      wrap.scrollTop = maxScroll;
-    } else if (cursorBottom > viewBottom) {
-      wrap.scrollTop = Math.min(maxScroll, Math.max(0, cursorBottom - wrap.clientHeight));
-    } else if (cursorTop < viewTop) {
-      wrap.scrollTop = Math.min(maxScroll, Math.max(0, cursorTop));
+    const nextTop = cursorScrollTop({
+      screenHeight: screenHeightFor(term),
+      rows: term.rows,
+      baseY: buffer.baseY,
+      cursorY: buffer.cursorY,
+      scrollTop: wrap.scrollTop,
+      clientHeight: wrap.clientHeight,
+      scrollHeight: wrap.scrollHeight
+    });
+    if (Math.abs(nextTop - wrap.scrollTop) >= 0.5) {
+      wrap.scrollTop = nextTop;
+      onScrollTop?.(nextTop);
     }
   }
   function baseName(path) {
@@ -11842,6 +11868,7 @@ ${h4.join(`
     const clearFixedSizeRef = _2(null);
     const fixedSizeRef = _2(null);
     const stickToBottomRef = _2(true);
+    const observedScrollTopRef = _2(0);
     const [phase, setPhase] = s2(terminal.state === "live" ? "connecting" : "snapshot");
     const [dims, setDims] = s2(null);
     const [lineCount, setLineCount] = s2(0);
@@ -11932,7 +11959,9 @@ ${h4.join(`
           if (disposed) return;
           syncHostToScreen();
           if (!stickToBottomRef.current) return;
-          scrollTerminalToCursor(term, wrapRef.current);
+          scrollTerminalToCursor(term, wrapRef.current, (top) => {
+            observedScrollTopRef.current = top;
+          });
         });
       };
       const applyFixedSize = (cols, rows, mode = "live") => {
@@ -12021,7 +12050,9 @@ ${h4.join(`
       const scrollToCursor = () => {
         if (disposed) return;
         term.scrollToBottom();
-        scrollTerminalToCursor(term, wrapRef.current);
+        scrollTerminalToCursor(term, wrapRef.current, (top) => {
+          observedScrollTopRef.current = top;
+        });
       };
       const loadSnapshot = async () => {
         setPhase("snapshot");
@@ -12064,6 +12095,11 @@ ${h4.join(`
         void loadSnapshot();
       };
       clearFixedSizeRef.current?.();
+      const wrap = wrapRef.current;
+      if (wrap) {
+        wrap.scrollTop = 0;
+        observedScrollTopRef.current = 0;
+      }
       setDims(null);
       setLineCount(0);
       if (terminal.state !== "live") {
@@ -12110,10 +12146,9 @@ ${h4.join(`
             } catch {
               return;
             }
-            const stick = stickToBottomRef.current;
             term.write(bytes, () => {
               if (disposed || termRef.current !== term) return;
-              if (stick && stickToBottomRef.current) scrollToCursor();
+              if (stickToBottomRef.current) scrollToCursor();
             });
           });
           source.addEventListener("size", (event) => {
@@ -12141,8 +12176,31 @@ ${h4.join(`
     const handleWrapScroll = () => {
       const wrap = wrapRef.current;
       if (!wrap) return;
-      const distance = wrap.scrollHeight - wrap.scrollTop - wrap.clientHeight;
-      stickToBottomRef.current = distance <= 24;
+      const top = wrap.scrollTop;
+      const previous = observedScrollTopRef.current;
+      const term = termRef.current;
+      let targetTop = top;
+      if (term) {
+        const buffer = term.buffer.active;
+        targetTop = cursorScrollTop({
+          screenHeight: screenHeightFor(term),
+          rows: term.rows,
+          baseY: buffer.baseY,
+          cursorY: buffer.cursorY,
+          scrollTop: top,
+          clientHeight: wrap.clientHeight,
+          scrollHeight: wrap.scrollHeight
+        });
+      }
+      const following = resolveFollowAfterScroll({
+        previousTop: previous,
+        nextTop: top,
+        targetTop,
+        maxScroll: Math.max(0, wrap.scrollHeight - wrap.clientHeight)
+      });
+      if (following === null) return;
+      observedScrollTopRef.current = top;
+      stickToBottomRef.current = following;
     };
     const statusLabel = phase === "live" ? dims ? `LIVE \xB7 ${dims.cols}\xD7${dims.rows}` : "LIVE" : phase === "reconnecting" ? "RECONNECTING" : phase === "connecting" ? "CONNECTING" : "SNAPSHOT";
     const labels = Object.entries(terminal.labels ?? {});
