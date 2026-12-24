@@ -140,6 +140,30 @@ if (command === "ls") {
   process.exit(0);
 }
 
+if (command === "label") {
+  const target = args[0];
+  const pairs = args.slice(1);
+  if (!target || !pairs.length) die("hc label needs terminal and labels");
+  withLock(() => {
+    const state = readState();
+    const terminal = state.terminals.find(item => item.address === target || item.name === target);
+    if (!terminal) die("no terminal " + target);
+    terminal.labels = terminal.labels && typeof terminal.labels === "object" ? terminal.labels : {};
+    for (const pair of pairs) {
+      const index = pair.indexOf("=");
+      if (index <= 0) die("invalid label " + pair);
+      const key = pair.slice(0, index);
+      const value = pair.slice(index + 1);
+      if (value === "") delete terminal.labels[key];
+      else terminal.labels[key] = value;
+    }
+    writeState(state);
+  });
+  log({ cmd: "label", target, pairs });
+  process.stdout.write(JSON.stringify({ ok: true }) + "\n");
+  process.exit(0);
+}
+
 if (command === "get") {
   const id = args.find(arg => !arg.startsWith("-"));
   const state = readState();

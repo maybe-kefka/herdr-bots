@@ -13,6 +13,8 @@
     activeItemId: null,
     selectedTerminal: null,
     filePreview: new Map(),
+    drafts: new Map(),
+    openCards: new Set(),
     sseConnected: false,
   };
 
@@ -239,25 +241,27 @@
     els.drawer.setAttribute("aria-hidden", "true");
   }
 
-  function fieldMarkup(field, index) {
+  function fieldMarkup(field, index, draft) {
     const id = "field-" + index;
+    const hasDraft = draft && Object.prototype.hasOwnProperty.call(draft, field.name);
+    const draftValue = hasDraft ? draft[field.name] : field.defaultValue;
     const label = '<label class="field-label" for="' + id + '">' + escapeHtml(field.label || field.name) +
       (field.required ? ' <span class="hint">（必填）</span>' : "") +
       ' <span class="hint">' + escapeHtml(field.name) + "</span></label>";
     const required = field.required ? " required" : "";
     if (field.type === "textarea") {
-      const value = field.defaultValue !== undefined && typeof field.defaultValue === "string" ? field.defaultValue : "";
+      const value = typeof draftValue === "string" ? draftValue : "";
       return '<div class="field">' + label + '<textarea id="' + id + '" data-field="' + escapeHtml(field.name) + '" data-type="textarea"' + required + ">" + escapeHtml(value) + "</textarea></div>";
     }
     if (field.type === "select") {
       const options = ['<option value="">请选择…</option>'].concat((field.options || []).map(function (option) {
-        const selected = field.defaultValue === option ? " selected" : "";
+        const selected = draftValue === option ? " selected" : "";
         return '<option value="' + escapeHtml(option) + '"' + selected + ">" + escapeHtml(option) + "</option>";
       }));
       return '<div class="field">' + label + '<select id="' + id + '" data-field="' + escapeHtml(field.name) + '" data-type="select"' + required + ">" + options.join("") + "</select></div>";
     }
     if (field.type === "multiselect") {
-      const defaults = Array.isArray(field.defaultValue) ? field.defaultValue : [];
+      const defaults = Array.isArray(draftValue) ? draftValue : [];
       const checks = (field.options || []).map(function (option) {
         const checked = defaults.indexOf(option) >= 0 ? " checked" : "";
         return '<label><input type="checkbox" data-field="' + escapeHtml(field.name) + '" data-type="multiselect" value="' +
@@ -266,13 +270,35 @@
       return '<div class="field">' + label + '<div class="check-group">' + checks + "</div></div>";
     }
     if (field.type === "boolean") {
-      const checked = field.defaultValue === true ? " checked" : "";
+      const checked = draftValue === true ? " checked" : "";
       return '<div class="field">' + label + '<label><input type="checkbox" id="' + id + '" data-field="' + escapeHtml(field.name) +
         '" data-type="boolean"' + checked + "> " + escapeHtml(field.label || field.name) + "</label></div>";
     }
-    const value = field.defaultValue !== undefined && typeof field.defaultValue === "string" ? field.defaultValue : "";
+    const value = typeof draftValue === "string" ? draftValue : "";
     return '<div class="field">' + label + '<input type="text" id="' + id + '" data-field="' + escapeHtml(field.name) +
       '" data-type="text" value="' + escapeHtml(value) + '"' + required + "></div>";
+  }
+
+  function captureFormDraft(form, fields) {
+    const draft = {};
+    const inputs = form.querySelectorAll("[data-field]");
+    const values = new Map();
+    inputs.forEach(function (input) {
+      const name = input.getAttribute("data-field");
+      if (!values.has(name)) values.set(name, []);
+      values.get(name).push(input);
+    });
+    fields.forEach(function (field) {
+      const nodes = values.get(field.name) || [];
+      if (field.type === "boolean") {
+        draft[field.name] = Boolean(nodes[0] && nodes[0].checked);
+      } else if (field.type === "multiselect") {
+        draft[field.name] = nodes.filter(function (node) { return node.checked; }).map(function (node) { return node.value; });
+      } else if (nodes[0]) {
+        draft[field.name] = nodes[0].value;
+      }
+    });
+    return draft;
   }
 
   function collectAnswers(card) {
@@ -353,7 +379,10 @@
     if ((item.files || []).length) body += '<div class="files-row">' + filesMarkup + "</div>";
 
     if (item.status === "open") {
-      const fields = (item.fields || []).map(fieldMarkup).join("");
+      const draft = state.drafts.get(item.home + "|" + item.id);
+      const fields = (item.fields || []).map(function (field, index) {
+        return fieldMarkup(field, index, draft);
+      }).join("");
       body += '<form class="ask-form"><div class="form-grid">' + fields + "</div>" +
         '<div class="actions-row" style="margin-top:10px"><button type="submit" class="btn primary">提交回答并回传</button></div></form>';
     } else {
@@ -373,9 +402,11 @@
         "</div>";
     }
 
+    const cardKey = item.home + "|" + item.id;
+    const isOpen = active || item.status === "open" || state.openCards.has(cardKey);
     return '<details class="icard' + (pinned ? " pinned" : "") + (active ? " active" : "") + (failed ? " failed" : "") + '"' +
       ' data-item-id="' + escapeHtml(item.id) + '" data-home="' + escapeHtml(item.home) + '"' +
-      (active || item.status === "open" ? " open" : "") + ">" +
+      (isOpen ? " open" : "") + ">" +
       '<summary><div class="icard-head"><div><h3>' + escapeHtml(item.title) + "</h3>" +
       '<div class="icard-meta"><span>' + escapeHtml(item.id) + "</span>" +
       meta.map(function (part) { return "<span>" + escapeHtml(part) + "</span>"; }).join("") + "</div></div>" +
@@ -399,6 +430,19 @@
 
   function bindAskEvents() {
     document.querySelectorAll(".ask-form").forEach(function (form) {
+      const draftCard = form.closest(".icard");
+      const draftItem = draftCard
+        ? state.items.find(function (entry) {
+          return entry.id === draftCard.getAttribute("data-item-id") && entry.home === draftCard.getAttribute("data-home");
+        })
+        : null;
+      const saveDraft = function () {
+        if (!draftCard || !draftItem) return;
+        const fields = draftItem.fields || [];
+        state.drafts.set(draftItem.home + "|" + draftItem.id, captureFormDraft(form, fields));
+      };
+      form.addEventListener("input", saveDraft);
+      form.addEventListener("change", saveDraft);
       form.addEventListener("submit", async function (event) {
         event.preventDefault();
         const card = form.closest(".icard");
@@ -413,6 +457,7 @@
         if (button) button.disabled = true;
         try {
           const data = await api("/api/items/submit", { method: "POST", body: { home: home, id: id, answers: answers } });
+          state.drafts.delete(home + "|" + id);
           if (data && data.item) updateItem(data.item);
           toast("已保存答案并开始投递");
           renderAsk();
@@ -466,10 +511,11 @@
         const card = summary.closest(".icard");
         if (event.target && event.target.closest("button")) return;
         const id = card.getAttribute("data-item-id");
-        if (state.activeItemId === id) {
-          state.activeItemId = null;
-        }
-        // Let native details toggle; hash highlight updates on next navigation or manual selection.
+        const key = card.getAttribute("data-home") + "|" + id;
+        const details = card;
+        if (details.open) state.openCards.add(key);
+        else state.openCards.delete(key);
+        if (state.activeItemId === id) state.activeItemId = null;
       });
     });
   }

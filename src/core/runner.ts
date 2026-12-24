@@ -448,7 +448,27 @@ export function launchSummary(plan: LaunchPlan) {
     cwd: plan.cwd,
     trust: plan.cliCommand.trust.effective,
     launch: { cli, provider, model, thinking },
+    board: plan.board,
   };
+}
+
+function refreshHcBackgroundEnv(args: string[], childEnvVars: Record<string, string>): string[] {
+  const next = [...args];
+  const delimiterIndex = next.indexOf("--");
+  if (delimiterIndex === -1) return next;
+  if (next[delimiterIndex + 1] === "env") {
+    const start = delimiterIndex + 2;
+    let end = start;
+    while (end < next.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(next[end])) end++;
+    const entries = Object.entries(childEnvVars).map(([key, value]) => `${key}=${value}`);
+    next.splice(start, end - start, ...entries);
+  } else if (process.platform === "win32") {
+    const payloadMarker = next.indexOf("--", delimiterIndex + 1);
+    if (payloadMarker !== -1 && payloadMarker + 1 < next.length) {
+      next[payloadMarker + 1] = JSON.stringify(childEnvVars);
+    }
+  }
+  return next;
 }
 
 export function executeLaunchPlan(plan: LaunchPlan, jsonReceipt = false): number {
@@ -472,6 +492,7 @@ export function executeLaunchPlan(plan: LaunchPlan, jsonReceipt = false): number
       source: running.source ?? plan.board.source,
     };
     if (running.url) plan.childEnvVars.BOTS_BOARD_URL = running.url;
+    if (plan.hcCommand) plan.hcCommand.args = refreshHcBackgroundEnv(plan.hcCommand.args, plan.childEnvVars);
   }
   materializeRuntimeCli(resolveBotsPaths(plan.home).runtimeBinDir);
   if (plan.cliCommand.needsSessionDir && plan.cliCommand.sessionsDir) {

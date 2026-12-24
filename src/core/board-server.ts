@@ -55,6 +55,7 @@ export interface BoardServerController {
   stop(): Promise<void>;
   refreshTerminals(reason?: string): BoardTerminalSnapshot;
   processDeliveries(): void;
+  addStopHook(hook: () => void): void;
   clientCount(): number;
 }
 
@@ -243,6 +244,7 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
   };
 
   const workspaces: string[] = [home];
+  const stopHooks: Array<() => void> = [];
   const sseClients = new Set<ServerResponse>();
   const sseTimers = new Map<ServerResponse, NodeJS.Timeout>();
   let httpServer: Server | null = null;
@@ -523,6 +525,20 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
     return id;
   }
 
+  function validateManageableTerminal(idValue: unknown): string {
+    const id = validateTerminalId(idValue);
+    if (id.includes("/")) {
+      throw Object.assign(new Error("Remote terminals are not managed by this board"), { statusCode: 400 });
+    }
+    const raw = hcGetTerminal(id, { ...hcOptions, timeout: 2000 });
+    if (!raw) throw Object.assign(new Error("Terminal not found"), { statusCode: 404 });
+    const labels = isRecord(raw.labels) ? raw.labels : {};
+    if (labels.kind === "board") {
+      throw Object.assign(new Error("The board terminal cannot be managed through the board API"), { statusCode: 403 });
+    }
+    return id;
+  }
+
   function registerWorkspace(rawHome: unknown): string {
     if (typeof rawHome !== "string" || !rawHome.trim() || rawHome.includes("\0")) {
       throw Object.assign(new Error("Expected a non-empty workspace path"), { statusCode: 400 });
@@ -609,8 +625,8 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
         const body = await readJsonBody(req);
         registerWorkspace(body.home);
         broadcastItems();
-        processDeliveries();
         sendJson(res, 200, { hostHome: home, workspaces: [...workspaces] });
+        setImmediate(() => processDeliveries());
         return;
       }
 
@@ -775,8 +791,8 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
 
       if ((pathname === "/api/terminals/kill" || pathname === "/api/terminals/rm") && method === "POST") {
         const body = await readJsonBody(req);
-        const id = validateTerminalId(body.id);
         if (!hcEnabled) { sendJson(res, 503, { error: "hc unavailable" }); return; }
+        const id = validateManageableTerminal(body.id);
         const action = pathname.endsWith("/kill") ? "kill" : "rm";
         const result = hcRun([action, id], { env, timeout: 8000 });
         if (result.error || result.status !== 0) {
@@ -851,6 +867,9 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
       await new Promise<void>((resolvePromise, reject) => {
         const onError = (error: Error) => {
           httpServer?.removeListener("listening", onListening);
+          const failed = httpServer;
+          httpServer = null;
+          failed?.close();
           reject(error);
         };
         const onListening = () => {
@@ -920,9 +939,13 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
         const lock = JSON.parse(readFileSync(paths.lockFile, "utf8")) as { pid?: number };
         if (lock.pid === process.pid) rmSync(paths.lockFile, { force: true });
       } catch { /* no lock file */ }
+      for (const hook of stopHooks.splice(0)) {
+        try { hook(); } catch { /* cleanup best-effort */ }
+      }
     },
     refreshTerminals,
     processDeliveries,
+    addStopHook(hook: () => void) { stopHooks.push(hook); },
     clientCount: () => sseClients.size,
   };
 

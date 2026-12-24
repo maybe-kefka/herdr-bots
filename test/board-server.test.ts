@@ -2,11 +2,13 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createServer } from "node:http";
 import test, { type TestContext } from "node:test";
 import {
   BOARD_PREVIEW_LIMIT, createBoardItem, parseFieldSpec, readBoardServerInfo,
 } from "../dist/core/board.js";
 import { createBoardServer, type BoardServerController } from "../dist/core/board-server.js";
+import { stopBoard } from "../dist/core/board-service.js";
 import { setupHome } from "../dist/core/runner.js";
 import { installFakeHc } from "./support/fake-hc.mjs";
 
@@ -270,7 +272,11 @@ test("background delivery queues working terminals, retries blocked/exited targe
     return data.items.find((entry: { id: string }) => entry.id === workingItem.id);
   }, (entry: { delivery?: { status: string } } | undefined) => entry?.delivery?.status === "delivering");
   assert.equal(queued.delivery.status, "delivering");
+  assert.equal(queued.delivery.attempts, 0);
   await new Promise(resolvePromise => setTimeout(resolvePromise, 250));
+  const stillQueued = (await request(info, "/api/items").then(response => response.json())).items
+    .find((entry: { id: string }) => entry.id === workingItem.id);
+  assert.equal(stillQueued.delivery.attempts, 0, "polling a busy terminal must not rewrite attempts");
   assert.equal(fake.logs().filter(entry => entry.cmd === "send-delivered" && entry.target === "t-work").length, 0);
   fake.update(state => {
     const terminal = state.terminals.find((entry: { address: string }) => entry.address === "t-work");
@@ -281,6 +287,7 @@ test("background delivery queues working terminals, retries blocked/exited targe
     return data.items.find((entry: { id: string }) => entry.id === workingItem.id);
   }, (entry: { delivery?: { status: string } } | undefined) => entry?.delivery?.status === "delivered");
   assert.equal(workingDone.delivery.status, "delivered");
+  assert.equal(workingDone.delivery.attempts, 1);
   assert.equal(fake.logs().filter(entry => entry.cmd === "send-delivered" && entry.target === "t-work").length, 1);
 
   const blockedItem = createBoardItem({
@@ -381,6 +388,20 @@ test("terminal snapshots group live hc terminals, filter the current workspace a
   });
   assert.equal(rm.status, 200);
   assert.equal(fake.readState().terminals.some((terminal: { address: string }) => terminal.address === "t3"), false);
+  const boardKill = await request(info, "/api/terminals/kill", {
+    method: "POST", headers: { Origin: info.url }, body: JSON.stringify({ id: "t7" }),
+  });
+  assert.equal(boardKill.status, 403);
+  const remoteRm = await request(info, "/api/terminals/rm", {
+    method: "POST", headers: { Origin: info.url }, body: JSON.stringify({ id: "machine/t8" }),
+  });
+  assert.equal(remoteRm.status, 400);
+  const missingKill = await request(info, "/api/terminals/kill", {
+    method: "POST", headers: { Origin: info.url }, body: JSON.stringify({ id: "t999" }),
+  });
+  assert.equal(missingKill.status, 404);
+  assert.equal(fake.readState().terminals.find((terminal: { address: string }) => terminal.address === "t7").state, "live");
+  assert.ok(fake.readState().terminals.some((terminal: { address: string }) => terminal.address === "machine/t8"));
 });
 
 test("stop removes server.json and shutdown route closes the instance", async t => {
@@ -394,4 +415,48 @@ test("stop removes server.json and shutdown route closes the instance", async t 
   assert.equal(readBoardServerInfo(home), null);
   await controller.stop();
   assert.equal(existsSync(join(home, ".herdr-bots", "runtime", "board", "server.json")), false);
+});
+
+test("stop keeps server.json and reports running when the board process refuses to exit", async t => {
+  const { home } = fixture(t);
+  const token = "hung-token";
+  const fakeHealth = { ok: true, pid: process.pid, home, port: 0 };
+  const http = createServer((req, res) => {
+    if (req.url === "/api/health") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(fakeHealth));
+      return;
+    }
+    if (req.url === "/api/shutdown") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ ok: true, pid: process.pid, home }));
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  await new Promise<void>(resolvePromise => http.listen(0, "127.0.0.1", resolvePromise));
+  const address = http.address();
+  const port = typeof address === "object" && address ? address.port : 0;
+  fakeHealth.port = port;
+  const boardDir = join(home, ".herdr-bots", "runtime", "board");
+  mkdirSync(join(boardDir, "items"), { recursive: true });
+  const serverFile = join(boardDir, "server.json");
+  writeFileSync(serverFile, JSON.stringify({
+    token, pid: process.pid, host: "127.0.0.1", port, home,
+    publicUrl: null, startedAt: new Date().toISOString(), url: `http://127.0.0.1:${port}`,
+  }, null, 2), { mode: 0o600 });
+  try {
+    const result = await stopBoard({ home, env: cleanEnv(), stopTimeoutMs: 300 });
+    assert.equal(result.stopped, false);
+    assert.equal(result.running, true);
+    assert.equal(result.cleaned, false);
+    assert.equal(result.pid, process.pid);
+    assert.match(result.error ?? "", /still running/);
+    assert.equal(existsSync(serverFile), true, "server.json must be kept while the board still responds");
+  } finally {
+    http.closeAllConnections?.();
+    await new Promise<void>(resolvePromise => http.close(() => resolvePromise()));
+    rmSync(serverFile, { force: true });
+  }
 });

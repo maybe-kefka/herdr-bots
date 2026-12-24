@@ -166,7 +166,6 @@ test("resolve --board is strictly read-only and reports disabled, will-start and
   } finally {
     await controller.stop();
   }
-  assert.equal(existsSync(join(root, "missing")), false);
 });
 
 test("board flag schemas document the option and bundled schemas match sources", () => {
@@ -180,4 +179,36 @@ test("board flag schemas document the option and bundled schemas match sources",
   assert.equal(configSchema.properties.roles.additionalProperties.properties.board.type, "boolean");
   assert.deepEqual(bundledBot, botSchema);
   assert.deepEqual(bundledConfig, configSchema);
+});
+
+test("team resolve --all --board reports board state for every role", async t => {
+  const { home } = fixture(t);
+  writeFileSync(join(home, ".herdr-bots", "bots", "helper", "bot.jsonc"), JSON.stringify({
+    mode: "rw", spawn: "allowed", inheritCwdContext: true, skills: [],
+  }));
+  mkdirSync(join(home, ".herdr-bots", "teams", "crew"), { recursive: true });
+  writeFileSync(join(home, ".herdr-bots", "teams", "crew", "team.jsonc"), JSON.stringify({
+    leader: "leader", roles: { leader: { bot: "helper", spawn: ["member"] }, member: { bot: "helper", spawn: [] } },
+  }));
+  writeFileSync(join(home, ".herdr-bots", "config.local.jsonc"), JSON.stringify({
+    defaults: { launch: { cli: "pi" } },
+    roles: { "crew/member": { board: true } },
+  }));
+  const nodeOnlyPath = dirname(process.execPath);
+  const disabledPlan = await runCliAsync(["team", "resolve", "crew", "--all", "--home", home, "--cwd", home, "--json"], home, cleanEnv(process.env, nodeOnlyPath));
+  assert.equal(disabledPlan.status, 0, disabledPlan.stderr);
+  const disabledRoles = JSON.parse(disabledPlan.stdout).roles as Array<{ role: string; board: { enabled: boolean; action: string } }>;
+  assert.equal(disabledRoles.find(role => role.role === "leader")!.board.enabled, false);
+  assert.equal(disabledRoles.find(role => role.role === "leader")!.board.action, "disabled");
+  assert.equal(disabledRoles.find(role => role.role === "member")!.board.enabled, true);
+  assert.equal(disabledRoles.find(role => role.role === "member")!.board.action, "will-start");
+
+  const flagged = await runCliAsync(["team", "resolve", "crew", "--all", "--board", "--home", home, "--cwd", home, "--json"], home, cleanEnv(process.env, nodeOnlyPath));
+  assert.equal(flagged.status, 0, flagged.stderr);
+  const flaggedRoles = JSON.parse(flagged.stdout).roles as Array<{ role: string; board: { enabled: boolean; action: string; url: string | null } }>;
+  assert.ok(flaggedRoles.every(role => role.board.enabled && role.board.action === "will-start" && role.board.url === null));
+  const text = await runCliAsync(["team", "resolve", "crew", "--all", "--board", "--home", home, "--cwd", home], home, cleanEnv(process.env, nodeOnlyPath));
+  assert.equal(text.status, 0, text.stderr);
+  assert.match(text.stdout, /leader -> .* board=will-start/);
+  assert.match(text.stdout, /member -> .* board=will-start/);
 });

@@ -35,7 +35,7 @@ test("board web UI is a zero-dependency native page mirrored into the packaged a
     "/api/terminals", "/api/terminals/read", "/api/terminals/kill", "/api/terminals/rm",
     "/api/items/submit", "/api/items/file", "/api/items/deliver",
     "hc attach ", "window.location.hash", "item=", "delivery_failed", "retry-delivery", "forward-delivery",
-    "multiselect", "boolean", "required", "file-preview", "workspaceMatch",
+    "multiselect", "boolean", "required", "file-preview", "workspaceMatch", "state.drafts", "captureFormDraft", "form.addEventListener(\"input\"",
   ]) {
     assert.ok(js.includes(marker), `app.js missing ${marker}`);
   }

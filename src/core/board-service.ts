@@ -2,9 +2,9 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import {
   BOARD_TERMINAL_NAME, DEFAULT_BOARD_HOST, DEFAULT_BOARD_PORT, baseUrlFor, boardPaths, cliEntryPath,
-  discoverBoard, discoverBoardSync, findBoardHcTerminal, hcAvailable, hcRun, isPidAlive, isRecord, postBoardJson,
-  postBoardJsonSync, probeBoardHealthSync, readBoardServerInfo, tokenUrlFor, type BoardPlanState,
-  type BoardServerInfo, type HcExecOptions,
+  discoverBoard, discoverBoardSync, findBoardHcTerminal, hcAvailable, hcGetTerminal, hcRun, isPidAlive, isRecord,
+  postBoardJson, postBoardJsonSync, probeBoardHealth, probeBoardHealthSync, readBoardServerInfo, tokenUrlFor,
+  type BoardPlanState, type BoardServerInfo, type HcExecOptions,
 } from "./board.js";
 import { createBoardServer, type BoardServerController } from "./board-server.js";
 
@@ -14,6 +14,7 @@ export interface BoardStartOptions {
   port?: number;
   publicUrl?: string | null;
   env?: NodeJS.ProcessEnv;
+  stopTimeoutMs?: number;
 }
 
 export interface BoardStatusReport {
@@ -35,6 +36,16 @@ export interface BoardStatusReport {
   staleServerFile?: string | null;
 }
 
+export interface StopBoardResult {
+  stopped: boolean;
+  running: boolean;
+  cleaned: boolean;
+  hostHome: string | null;
+  pid: number | null;
+  removedServerFile: string | null;
+  error?: string;
+}
+
 function sleepSync(ms: number): void {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
@@ -48,6 +59,37 @@ function validatePort(port: number): number {
   return port;
 }
 
+function runningReport(
+  info: BoardServerInfo,
+  requestedHome: string,
+  fields: {
+    workspaces: string[];
+    hcTerminal: string | null;
+    source: string | null;
+    started?: boolean;
+    reused?: boolean;
+    registered?: boolean;
+  },
+): BoardStatusReport {
+  return {
+    running: true,
+    url: info.url,
+    openUrl: tokenUrlFor(info),
+    pid: info.pid,
+    hcTerminal: fields.hcTerminal,
+    hostHome: info.home,
+    home: requestedHome,
+    host: info.host,
+    port: info.port,
+    publicUrl: info.publicUrl,
+    workspaces: fields.workspaces,
+    source: fields.source,
+    ...(fields.started !== undefined ? { started: fields.started } : {}),
+    ...(fields.reused !== undefined ? { reused: fields.reused } : {}),
+    ...(fields.registered !== undefined ? { registered: fields.registered } : {}),
+  };
+}
+
 export async function describeBoardInstance(
   info: BoardServerInfo,
   options: { requestedHome: string; hcTerminal?: string | null; source?: string | null; env?: NodeJS.ProcessEnv } = { requestedHome: info.home },
@@ -55,23 +97,14 @@ export async function describeBoardInstance(
   const hcTerminal = options.hcTerminal ?? findBoardHcTerminal(info, { env: options.env });
   let workspaces = [info.home];
   const result = await postBoardJson(info, "GET", "/api/workspaces");
-  if (result.ok && result.data && typeof result.data === "object" && Array.isArray((result.data as { workspaces?: unknown }).workspaces)) {
-    workspaces = ((result.data as { workspaces: unknown[] }).workspaces).filter((item): item is string => typeof item === "string");
+  if (result.ok && isRecord(result.data) && Array.isArray(result.data.workspaces)) {
+    workspaces = result.data.workspaces.filter((item): item is string => typeof item === "string");
   }
-  return {
-    running: true,
-    url: info.url,
-    openUrl: tokenUrlFor(info),
-    pid: info.pid,
-    hcTerminal,
-    hostHome: info.home,
-    home: options.requestedHome,
-    host: info.host,
-    port: info.port,
-    publicUrl: info.publicUrl,
+  return runningReport(info, options.requestedHome, {
     workspaces,
+    hcTerminal,
     source: options.source ?? null,
-  };
+  });
 }
 
 export async function boardStatus(options: BoardStartOptions): Promise<BoardStatusReport> {
@@ -117,18 +150,14 @@ export interface ForegroundStartResult {
   info?: BoardServerInfo;
   controller?: BoardServerController;
   report?: BoardStatusReport;
+  registered?: boolean;
 }
 
 function acquireStartLock(home: string, host: string, port: number): (() => void) | null {
   const paths = boardPaths(home);
   for (let attempt = 0; attempt < 5; attempt++) {
     try {
-      const payload = {
-        pid: process.pid,
-        host,
-        port,
-        startedAt: new Date().toISOString(),
-      };
+      const payload = { pid: process.pid, host, port, startedAt: new Date().toISOString() };
       mkdirSync(paths.dir, { recursive: true, mode: 0o700 });
       writeFileSync(paths.lockFile, JSON.stringify(payload), { encoding: "utf8", flag: "wx", mode: 0o600 });
       return () => {
@@ -158,6 +187,57 @@ function acquireStartLock(home: string, host: string, port: number): (() => void
   return null;
 }
 
+// 前台实例在 hc 终端内运行时临时标记当前终端，供其他工作区经 hc 标签发现；
+// 正常停止时恢复原有标签。默认端口上的实例还有 /api/health 兜底发现。
+function labelForegroundTerminal(
+  controller: BoardServerController,
+  info: BoardServerInfo,
+  env: NodeJS.ProcessEnv | undefined,
+): void {
+  const terminalId = process.env.HC_TERMINAL_ID;
+  if (!terminalId || terminalId.includes("/") || !hcAvailable({ env })) return;
+  const prior = hcGetTerminal(terminalId, { env, timeout: 2000 });
+  const priorLabels = prior && isRecord(prior.labels) ? prior.labels : {};
+  const keys = ["kind", "board_home", "board_port", "board_host", "board_mode"];
+  const labels = [
+    "label", terminalId,
+    "kind=board",
+    `board_home=${info.home}`,
+    `board_port=${info.port}`,
+    `board_host=${info.host}`,
+    "board_mode=foreground",
+  ];
+  const result = hcRun(labels, { env, timeout: 3000 });
+  if (result.error || result.status !== 0) return;
+  controller.addStopHook(() => {
+    const restore = keys.map(key => {
+      const previous = priorLabels[key];
+      return typeof previous === "string" ? `${key}=${previous}` : `${key}=`;
+    });
+    hcRun(["label", terminalId, ...restore], { env, timeout: 3000 });
+  });
+}
+
+async function reuseForeground(
+  home: string,
+  info: BoardServerInfo,
+  discovery: { hcTerminal?: string | null; source?: string | null },
+  env: NodeJS.ProcessEnv | undefined,
+): Promise<ForegroundStartResult> {
+  const registered = await registerBoardWorkspace(info, home);
+  return {
+    mode: "reuse",
+    info,
+    registered,
+    report: await describeBoardInstance(info, {
+      requestedHome: home,
+      hcTerminal: discovery.hcTerminal ?? null,
+      source: discovery.source ?? null,
+      env,
+    }),
+  };
+}
+
 export async function startBoardForeground(options: BoardStartOptions & { internalServe?: boolean }): Promise<ForegroundStartResult> {
   const home = options.home;
   const host = options.host ?? DEFAULT_BOARD_HOST;
@@ -167,59 +247,50 @@ export async function startBoardForeground(options: BoardStartOptions & { intern
   if (!options.internalServe) {
     const discovery = await discoverBoard(home, { env: options.env });
     if (discovery.running && discovery.info) {
-      const registered = await registerBoardWorkspace(discovery.info, home);
-      return {
-        mode: "reuse",
-        info: discovery.info,
-        report: await describeBoardInstance(discovery.info, {
-          requestedHome: home,
-          hcTerminal: discovery.hcTerminal ?? null,
-          source: discovery.source ?? null,
-          env: options.env,
-        }),
-      };
+      return reuseForeground(home, discovery.info, discovery, options.env);
     }
   } else {
     const local = readBoardServerInfo(home);
     if (local && probeBoardHealthSync(local)) {
-      return {
-        mode: "reuse",
-        info: local,
-        report: await describeBoardInstance(local, { requestedHome: home, env: options.env }),
-      };
+      return reuseForeground(home, local, { hcTerminal: null, source: "workspace" }, options.env);
     }
   }
 
   const release = acquireStartLock(home, host, port);
   if (!release) {
-    // Another process is starting the same workspace; wait for its health endpoint.
     const deadline = Date.now() + 15000;
     while (Date.now() < deadline) {
       const local = readBoardServerInfo(home);
       if (local && probeBoardHealthSync(local)) {
-        return {
-          mode: "reuse",
-          info: local,
-          report: await describeBoardInstance(local, { requestedHome: home, env: options.env }),
-        };
+        return reuseForeground(home, local, { hcTerminal: null, source: "workspace" }, options.env);
       }
       await sleep(200);
     }
     throw new Error("Another board process holds the start lock and did not become healthy. Inspect .herdr-bots/runtime/board/start.lock.");
   }
 
-  const controller = createBoardServer({
-    home,
-    host,
-    port,
-    publicUrl,
-    env: options.env,
-  });
+  const controller = createBoardServer({ home, host, port, publicUrl, env: options.env });
   try {
     const info = await controller.start();
+    if (!options.internalServe) labelForegroundTerminal(controller, info, options.env);
     return { mode: "serve", info, controller };
   } catch (error) {
     release();
+    if ((error as NodeJS.ErrnoException).code === "EADDRINUSE") {
+      const deadline = Date.now() + 4000;
+      while (Date.now() < deadline) {
+        const discovery = await discoverBoard(home, { env: options.env });
+        if (discovery.running && discovery.info) {
+          return reuseForeground(home, discovery.info, discovery, options.env);
+        }
+        const local = readBoardServerInfo(home);
+        if (local && await probeBoardHealth(local)) {
+          return reuseForeground(home, local, { hcTerminal: null, source: "workspace" }, options.env);
+        }
+        await sleep(150);
+      }
+      throw new Error(`Board port ${host}:${port} is already in use and no healthy board instance was discovered.`);
+    }
     throw error;
   }
 }
@@ -260,39 +331,17 @@ function cleanupFinishedBoardTerminals(options: HcExecOptions): void {
 
 function hcBackgroundArgs(home: string, host: string, port: number, publicUrl: string | null): string[] {
   const args = [
-    "run",
-    "--bg",
-    "--json",
-    "--name",
-    BOARD_TERMINAL_NAME,
-    "--cwd",
-    home,
-    "--no-parent",
-    "--no-notify",
-    "--outlive-parent",
-    "--rm",
-    "--label",
-    "kind=board",
-    "--label",
-    `board_home=${home}`,
-    "--label",
-    `board_port=${port}`,
-    "--label",
-    `board_host=${host}`,
+    "run", "--bg", "--json", "--name", BOARD_TERMINAL_NAME, "--cwd", home,
+    "--no-parent", "--no-notify", "--outlive-parent", "--rm",
+    "--label", "kind=board",
+    "--label", `board_home=${home}`,
+    "--label", `board_port=${port}`,
+    "--label", `board_host=${host}`,
   ];
   if (publicUrl) args.push("--label", `board_public_url=${publicUrl}`);
   args.push(
-    "--",
-    process.execPath,
-    cliEntryPath(),
-    "board",
-    "start",
-    "--home",
-    home,
-    "--host",
-    host,
-    "--port",
-    String(port),
+    "--", process.execPath, cliEntryPath(), "board", "start",
+    "--home", home, "--host", host, "--port", String(port),
     ...(publicUrl ? ["--public-url", publicUrl] : []),
     "--internal-serve",
   );
@@ -301,26 +350,12 @@ function hcBackgroundArgs(home: string, host: string, port: number, publicUrl: s
 
 function spawnDetachedBoard(home: string, host: string, port: number, publicUrl: string | null, env: NodeJS.ProcessEnv): void {
   const args = [
-    cliEntryPath(),
-    "board",
-    "start",
-    "--home",
-    home,
-    "--host",
-    host,
-    "--port",
-    String(port),
-    ...(publicUrl ? ["--public-url", publicUrl] : []),
-    "--internal-serve",
+    cliEntryPath(), "board", "start", "--home", home, "--host", host, "--port", String(port),
+    ...(publicUrl ? ["--public-url", publicUrl] : []), "--internal-serve",
   ];
-  const child = spawn(process.execPath, args, {
-    detached: true,
-    stdio: "ignore",
-    env,
-  });
+  const child = spawn(process.execPath, args, { detached: true, stdio: "ignore", env });
   child.unref();
 }
-
 
 function registeredWorkspacesSync(info: BoardServerInfo, requestedHome: string): string[] {
   const response = postBoardJsonSync(info, "GET", "/api/workspaces");
@@ -341,6 +376,17 @@ function waitForLocalHealthSync(home: string, timeoutMs = 15000): BoardServerInf
   return null;
 }
 
+function syncRunningReport(
+  info: BoardServerInfo,
+  home: string,
+  fields: { hcTerminal: string | null; source: string | null; started?: boolean; reused?: boolean; registered?: boolean },
+): BoardStatusReport {
+  return runningReport(info, home, {
+    ...fields,
+    workspaces: registeredWorkspacesSync(info, home),
+  });
+}
+
 function ensureBoardRunningSyncInternal(options: BoardStartOptions): BoardStatusReport {
   const home = options.home;
   const env = options.env ?? process.env;
@@ -352,27 +398,16 @@ function ensureBoardRunningSyncInternal(options: BoardStartOptions): BoardStatus
   let discovery = discoverBoardSync(home, hcOptions);
   if (discovery.running && discovery.info) {
     const registered = registerBoardWorkspaceSync(discovery.info, home);
-    return {
-      running: true,
-      url: discovery.info.url,
-      openUrl: tokenUrlFor(discovery.info),
-      pid: discovery.info.pid,
+    return syncRunningReport(discovery.info, home, {
       hcTerminal: discovery.hcTerminal ?? null,
-      hostHome: discovery.info.home,
-      home,
-      host: discovery.info.host,
-      port: discovery.info.port,
-      publicUrl: discovery.info.publicUrl,
-      workspaces: registeredWorkspacesSync(discovery.info, home),
       source: discovery.source ?? null,
       started: false,
       reused: true,
       registered,
-    };
+    });
   }
 
-  const hasHc = hcAvailable(hcOptions);
-  if (hasHc) {
+  if (hcAvailable(hcOptions)) {
     let lastError = "";
     for (let attempt = 0; attempt < 5; attempt++) {
       cleanupFinishedBoardTerminals(hcOptions);
@@ -383,23 +418,9 @@ function ensureBoardRunningSyncInternal(options: BoardStartOptions): BoardStatus
           discovery = discoverBoardSync(home, hcOptions);
           const hcTerminal = discovery.hcTerminal ?? findBoardHcTerminal(info, hcOptions);
           const registered = registerBoardWorkspaceSync(info, home);
-          return {
-            running: true,
-            url: info.url,
-            openUrl: tokenUrlFor(info),
-            pid: info.pid,
-            hcTerminal,
-            hostHome: info.home,
-            home,
-            host: info.host,
-            port: info.port,
-            publicUrl: info.publicUrl,
-            workspaces: registeredWorkspacesSync(info, home),
-            source: "hc",
-            started: true,
-            reused: false,
-            registered,
-          };
+          return syncRunningReport(info, home, {
+            hcTerminal, source: "hc", started: true, reused: false, registered,
+          });
         }
         lastError = "board terminal started but did not become healthy";
       } else {
@@ -410,23 +431,13 @@ function ensureBoardRunningSyncInternal(options: BoardStartOptions): BoardStatus
       discovery = discoverBoardSync(home, hcOptions);
       if (discovery.running && discovery.info) {
         const registered = registerBoardWorkspaceSync(discovery.info, home);
-        return {
-          running: true,
-          url: discovery.info.url,
-          openUrl: tokenUrlFor(discovery.info),
-          pid: discovery.info.pid,
+        return syncRunningReport(discovery.info, home, {
           hcTerminal: discovery.hcTerminal ?? null,
-          hostHome: discovery.info.home,
-          home,
-          host: discovery.info.host,
-          port: discovery.info.port,
-          publicUrl: discovery.info.publicUrl,
-          workspaces: registeredWorkspacesSync(discovery.info, home),
           source: discovery.source ?? null,
           started: false,
           reused: true,
           registered,
-        };
+        });
       }
     }
     throw new Error(`Failed to start background board via hc: ${lastError}`);
@@ -436,23 +447,7 @@ function ensureBoardRunningSyncInternal(options: BoardStartOptions): BoardStatus
   const info = waitForLocalHealthSync(home, 10000);
   if (!info) throw new Error("Board process did not become healthy");
   const registered = registerBoardWorkspaceSync(info, home);
-  return {
-    running: true,
-    url: info.url,
-    openUrl: tokenUrlFor(info),
-    pid: info.pid,
-    hcTerminal: null,
-    hostHome: info.home,
-    home,
-    host: info.host,
-    port: info.port,
-    publicUrl: info.publicUrl,
-    workspaces: registeredWorkspacesSync(info, home),
-    source: "process",
-    started: true,
-    reused: false,
-    registered,
-  };
+  return syncRunningReport(info, home, { hcTerminal: null, source: "process", started: true, reused: false, registered });
 }
 
 export function ensureBoardRunningSync(options: BoardStartOptions): BoardStatusReport {
@@ -463,18 +458,7 @@ export async function startBoardBackground(options: BoardStartOptions): Promise<
   return ensureBoardRunningSyncInternal(options);
 }
 
-export async function ensureBoardRunning(options: BoardStartOptions): Promise<BoardStatusReport> {
-  return startBoardBackground(options);
-}
-
-export async function stopBoard(options: BoardStartOptions): Promise<{
-  stopped: boolean;
-  running: boolean;
-  cleaned: boolean;
-  hostHome: string | null;
-  pid: number | null;
-  removedServerFile: string | null;
-}> {
+export async function stopBoard(options: BoardStartOptions): Promise<StopBoardResult> {
   const home = options.home;
   const env = options.env ?? process.env;
   const hcOptions: HcExecOptions = { env };
@@ -499,30 +483,33 @@ export async function stopBoard(options: BoardStartOptions): Promise<{
   }
   const info = discovery.info;
   const response = await postBoardJson(info, "POST", "/api/shutdown");
-  let stopped = response.ok;
-  if (!stopped) {
+  if (!response.ok && isPidAlive(info.pid)) {
     // 健康探测成功但 API 拒绝/超时：退回到已核实的 PID 优雅终止。
-    if (isPidAlive(info.pid)) {
-      try { process.kill(info.pid, "SIGTERM"); stopped = true; } catch { /* ignore */ }
-    }
+    try { process.kill(info.pid, "SIGTERM"); } catch { /* ignore */ }
   }
-  const deadline = Date.now() + 6000;
-  while (Date.now() < deadline) {
-    if (!isPidAlive(info.pid)) break;
-    const local = readBoardServerInfo(info.home);
-    if (!local) break;
-    await sleep(150);
+  const deadline = Date.now() + (options.stopTimeoutMs ?? 6000);
+  let alive = isPidAlive(info.pid);
+  while (alive && Date.now() < deadline) {
+    await sleep(100);
+    alive = isPidAlive(info.pid);
   }
+  const healthy = alive ? await probeBoardHealth(info, 800) : false;
+  if (alive && healthy) {
+    return {
+      stopped: false,
+      running: true,
+      cleaned: false,
+      hostHome: info.home,
+      pid: info.pid,
+      removedServerFile: null,
+      error: `Board process ${info.pid} is still running after shutdown; inspect pid ${info.pid} and retry.`,
+    };
+  }
+  const stopped = !alive;
   const local = readBoardServerInfo(info.home);
   if (local && local.pid === info.pid && local.token === info.token) {
     rmSync(boardPaths(info.home).serverFile, { force: true });
     removedServerFile = boardPaths(info.home).serverFile;
-  }
-  if (discovery.hcTerminal) {
-    const after = hcRun(["get", discovery.hcTerminal, "--json"], hcOptions);
-    if (after.status === 0) {
-      hcRun(["rm", discovery.hcTerminal], hcOptions);
-    }
   }
   cleanupStaleLock(info.home);
   if (home !== info.home) {
@@ -533,6 +520,16 @@ export async function stopBoard(options: BoardStartOptions): Promise<{
     }
     cleanupStaleLock(home);
   }
+  if (discovery.hcTerminal) {
+    const after = hcRun(["get", discovery.hcTerminal, "--json"], hcOptions);
+    if (after.status === 0) {
+      let detail: Record<string, unknown> = {};
+      try { detail = JSON.parse(after.stdout) as Record<string, unknown>; } catch { /* ignore */ }
+      const finished = detail.state !== "live" ||
+        (detail.name === BOARD_TERMINAL_NAME && typeof detail.pid === "number" && !isPidAlive(detail.pid));
+      if (finished) hcRun(["rm", discovery.hcTerminal], hcOptions);
+    }
+  }
   cleanupFinishedBoardTerminals(hcOptions);
   return {
     stopped,
@@ -541,6 +538,7 @@ export async function stopBoard(options: BoardStartOptions): Promise<{
     hostHome: info.home,
     pid: info.pid,
     removedServerFile,
+    ...(alive ? { error: `Board process ${info.pid} is no longer healthy but still alive.` } : {}),
   };
 }
 
@@ -557,56 +555,6 @@ function cleanupStaleLock(home: string): void {
       try { rmSync(lockFile, { force: true }); } catch { /* ignore */ }
     }
   }
-}
-
-export function boardPlanStateSync(options: {
-  home: string;
-  enabled: boolean;
-  sources?: { file: string; key: string } | null;
-  host?: string;
-  port?: number;
-  env?: NodeJS.ProcessEnv;
-}): BoardPlanState {
-  const host = options.host ?? DEFAULT_BOARD_HOST;
-  const port = validatePort(options.port ?? DEFAULT_BOARD_PORT);
-  if (!options.enabled) {
-    return {
-      enabled: false,
-      action: "disabled",
-      running: false,
-      url: null,
-      hostHome: null,
-      host,
-      port,
-      sources: options.sources ?? null,
-    };
-  }
-  const discovery = discoverBoardSync(options.home, { env: options.env ?? process.env });
-  if (discovery.running && discovery.info) {
-    return {
-      enabled: true,
-      action: "reuse",
-      running: true,
-      url: baseUrlFor(discovery.info.host, discovery.info.port, discovery.info.publicUrl),
-      hostHome: discovery.info.home,
-      host: discovery.info.host,
-      port: discovery.info.port,
-      pid: discovery.info.pid,
-      hcTerminal: discovery.hcTerminal ?? null,
-      source: discovery.source ?? undefined,
-      sources: options.sources ?? null,
-    };
-  }
-  return {
-    enabled: true,
-    action: "will-start",
-    running: false,
-    url: null,
-    hostHome: null,
-    host,
-    port,
-    sources: options.sources ?? null,
-  };
 }
 
 export async function boardPlanState(options: {
@@ -657,8 +605,4 @@ export async function boardPlanState(options: {
     port,
     sources: options.sources ?? null,
   };
-}
-
-export function boardEntryExists(): boolean {
-  return existsSync(cliEntryPath());
 }

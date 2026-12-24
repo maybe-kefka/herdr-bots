@@ -175,8 +175,11 @@ function registerTeamCommands(program: Command) {
         }
         if (opts.json) return console.log(JSON.stringify({ team: name, leader: t.leader, roles }, null, 2));
         console.log(`${name} leader=${t.leader} cwd=${roles[0].cwd}`);
-        for (const { role, bot, mode, spawn, launch, trust } of roles) {
-          console.log(`${role} -> ${bot} (${mode}) spawn=[${spawn.join(", ")}] ${launch.cli}/${launch.provider ?? "default"}/${launch.model ?? "default"} (${launch.thinking ?? "-"}) trust=${trust}`);
+        for (const { role, bot, mode, spawn, launch, trust, board } of roles) {
+          const boardText = board.enabled
+            ? ` board=${board.action}${board.url ? ` ${board.url}` : ""}`
+            : " board=disabled";
+          console.log(`${role} -> ${bot} (${mode}) spawn=[${spawn.join(", ")}] ${launch.cli}/${launch.provider ?? "default"}/${launch.model ?? "default"} (${launch.thinking ?? "-"}) trust=${trust}${boardText}`);
         }
         return;
       }

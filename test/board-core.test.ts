@@ -86,12 +86,12 @@ test("field specifications, defaults and answer validation cover all five types"
   const item = {
     id: "q-1", home: "/tmp/h", title: "Release?", summary: "", scope: "release", replyTo: "t1",
     bot: null, team: null, role: null, runId: null, status: "answered" as const, fields, files: [],
-    answers: { name: "Ada", notes: "line1\nline2", channel: "beta", checks: ["lint", "tests"], approve: true },
+    answers: { name: "Ada", notes: "line1\nline2|pipe\\slash", channel: "beta", checks: ["lint", "tests"], approve: true },
     createdAt: new Date().toISOString(),
     delivery: { status: "pending" as const, target: "t1", attempts: 0 },
   };
   const reply = formatBoardReply(item);
-  assert.match(reply, /^\[BOARD_REPLY\] id=q-1 scope=release \| Release\? \| name=Ada \| notes=line1\\nline2 \| channel=beta \| checks=lint, tests \| approve=true$/);
+  assert.equal(reply, "[BOARD_REPLY] id=q-1 scope=release | Release? | name=Ada | notes=line1\\nline2\\|pipe\\\\slash | channel=beta | checks=lint, tests | approve=true");
 });
 
 test("file attachments require existing regular files and store canonical real paths", t => {
@@ -285,6 +285,10 @@ test("bots inbox reads, validates, saves and delivers answers through shared log
   saveBoardAnswers(home, workingItem.id, { ok: true });
   let state = tryDeliverBoardItem(home, workingItem.id, { env });
   assert.equal(state.delivery.status, "delivering");
+  assert.equal(state.delivery.attempts, 0);
+  state = tryDeliverBoardItem(home, workingItem.id, { env });
+  assert.equal(state.delivery.status, "delivering");
+  assert.equal(state.delivery.attempts, 0, "waiting for a busy terminal must not count as an attempt");
   assert.equal(fake.logs().filter(entry => entry.cmd === "send-delivered").length, 1);
   fake.update(next => {
     const terminal = next.terminals.find((entry: { address: string }) => entry.address === "t-work");
@@ -292,6 +296,7 @@ test("bots inbox reads, validates, saves and delivers answers through shared log
   });
   state = tryDeliverBoardItem(home, workingItem.id, { env });
   assert.equal(state.delivery.status, "delivered");
+  assert.equal(state.delivery.attempts, 1);
   assert.equal(fake.logs().filter(entry => entry.cmd === "send-delivered").length, 2);
 
   // Blocked and exited targets fail; forwarding to a live terminal succeeds.
@@ -299,9 +304,11 @@ test("bots inbox reads, validates, saves and delivers answers through shared log
   saveBoardAnswers(home, blockedItem.id, { ok: true });
   state = tryDeliverBoardItem(home, blockedItem.id, { env });
   assert.equal(state.delivery.status, "delivery_failed");
+  assert.equal(state.delivery.attempts, 1);
   assert.match(state.delivery.error ?? "", /blocked/);
   state = tryDeliverBoardItem(home, blockedItem.id, { env, target: "t-idle" });
   assert.equal(state.delivery.status, "delivered");
+  assert.equal(state.delivery.attempts, 2);
   assert.equal(state.delivery.target, "t-idle");
 
   const deadItem = createBoardItem({ home, title: "Dead target", scope: "dead", replyTo: "t-dead", fields: [parseFieldSpec("ok:boolean:OK:required")], env });

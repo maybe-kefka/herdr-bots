@@ -68,7 +68,7 @@ export interface BoardServerInfo {
 export interface BoardDiscovery {
   running: boolean;
   info?: BoardServerInfo;
-  source?: "workspace" | "hc";
+  source?: "workspace" | "hc" | "port";
   hcTerminal?: string | null;
   staleServerFile?: string | null;
 }
@@ -200,24 +200,30 @@ export function isPidAlive(pid: number): boolean {
   }
 }
 
-function healthUrl(info: BoardServerInfo): string {
-  return `${baseUrlFor(info.host, info.port)}/api/health`;
+function healthMatches(data: unknown, info: BoardServerInfo): boolean {
+  if (!isRecord(data)) return false;
+  return data.ok === true && data.pid === info.pid && typeof data.home === "string" &&
+    sameBoardHome(data.home, info.home) && data.port === info.port;
 }
 
-export async function probeBoardHealth(info: BoardServerInfo, timeoutMs = 1500): Promise<boolean> {
+async function fetchBoardHealth(host: string, port: number, timeoutMs: number): Promise<unknown> {
   try {
-    const response = await fetch(healthUrl(info), { signal: AbortSignal.timeout(timeoutMs) });
-    if (!response.ok) return false;
-    const data = await response.json() as Record<string, unknown>;
-    return data.ok === true && data.pid === info.pid && typeof data.home === "string" &&
-      sameBoardHome(data.home, info.home) && data.port === info.port;
+    const response = await fetch(`http://${displayHost(host)}:${port}/api/health`, {
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!response.ok) return null;
+    return await response.json();
   } catch {
-    return false;
+    return null;
   }
 }
 
-// resolve/run 的同步探测使用短命 Node 子进程执行 GET，避免引入任何外部工具。
-export function probeBoardHealthSync(info: BoardServerInfo, timeoutMs = 2000): boolean {
+function displayHost(host: string): string {
+  const display = host === "0.0.0.0" || host === "::" ? "127.0.0.1" : host;
+  return display.includes(":") && !display.startsWith("[") ? `[${display}]` : display;
+}
+
+function fetchBoardHealthSync(host: string, port: number, timeoutMs: number): unknown {
   const script = [
     "const url = process.argv[1];",
     "const controller = new AbortController();",
@@ -227,17 +233,26 @@ export function probeBoardHealthSync(info: BoardServerInfo, timeoutMs = 2000): b
     "  const data = await r.json(); process.stdout.write(JSON.stringify(data));",
     "}).catch(() => process.exit(1));",
   ].join("\n");
-  const res = spawnSync(process.execPath, ["-e", script, healthUrl(info), String(timeoutMs)], {
+  const res = spawnSync(process.execPath, [
+    "-e", script, `http://${displayHost(host)}:${port}/api/health`, String(timeoutMs),
+  ], {
     encoding: "utf8", timeout: timeoutMs + 1000, stdio: ["ignore", "pipe", "ignore"],
   });
-  if (res.status !== 0 || !res.stdout) return false;
+  if (res.status !== 0 || !res.stdout) return null;
   try {
-    const data = JSON.parse(res.stdout) as Record<string, unknown>;
-    return data.ok === true && data.pid === info.pid && typeof data.home === "string" &&
-      sameBoardHome(data.home, info.home) && data.port === info.port;
+    return JSON.parse(res.stdout);
   } catch {
-    return false;
+    return null;
   }
+}
+
+export async function probeBoardHealth(info: BoardServerInfo, timeoutMs = 1500): Promise<boolean> {
+  return healthMatches(await fetchBoardHealth(info.host, info.port, timeoutMs), info);
+}
+
+// resolve/run 的同步探测使用短命 Node 子进程执行 GET，避免引入任何外部工具。
+export function probeBoardHealthSync(info: BoardServerInfo, timeoutMs = 2000): boolean {
+  return healthMatches(fetchBoardHealthSync(info.host, info.port, timeoutMs), info);
 }
 
 export interface HcExecOptions {
@@ -256,10 +271,7 @@ export function hcRun(args: string[], options: HcExecOptions = {}) {
 
 export function hcAvailable(options: HcExecOptions = {}): boolean {
   const res = hcRun(["--version"], { ...options, timeout: 2000 });
-  if (res.error) return false;
-  if (res.status === 0) return true;
-  const fallback = hcRun(["ls", "--label", "kind=board", "--json"], { ...options, timeout: 3000 });
-  return !fallback.error && fallback.status === 0;
+  return !res.error && res.status === 0;
 }
 
 function parseHcJson<T>(stdout: string): T | null {
@@ -290,6 +302,22 @@ export function hcGetTerminal(id: string, options: HcExecOptions = {}): Record<s
   return isRecord(parsed) ? parsed : null;
 }
 
+function discoverViaDefaultPortSync(): BoardDiscovery | null {
+  const data = fetchBoardHealthSync("127.0.0.1", DEFAULT_BOARD_PORT, 800);
+  if (!isRecord(data) || data.ok !== true || typeof data.home !== "string") return null;
+  const info = readBoardServerInfo(data.home);
+  if (!info || !healthMatches(data, info) || !probeBoardHealthSync(info, 1000)) return null;
+  return { running: true, info, source: "port", hcTerminal: null };
+}
+
+async function discoverViaDefaultPort(): Promise<BoardDiscovery | null> {
+  const data = await fetchBoardHealth("127.0.0.1", DEFAULT_BOARD_PORT, 800);
+  if (!isRecord(data) || data.ok !== true || typeof data.home !== "string") return null;
+  const info = readBoardServerInfo(data.home);
+  if (!info || !healthMatches(data, info) || !await probeBoardHealth(info, 1000)) return null;
+  return { running: true, info, source: "port", hcTerminal: null };
+}
+
 export function discoverBoardSync(home: string, options: HcExecOptions = {}): BoardDiscovery {
   const paths = boardPaths(home);
   const local = readBoardServerInfo(home);
@@ -312,6 +340,8 @@ export function discoverBoardSync(home: string, options: HcExecOptions = {}): Bo
       }
     }
   }
+  const portDiscovery = discoverViaDefaultPortSync();
+  if (portDiscovery) return { ...portDiscovery, staleServerFile: stale };
   return { running: false, staleServerFile: stale, hcTerminal: null };
 }
 
@@ -337,6 +367,8 @@ export async function discoverBoard(home: string, options: HcExecOptions = {}): 
       }
     }
   }
+  const portDiscovery = await discoverViaDefaultPort();
+  if (portDiscovery) return { ...portDiscovery, staleServerFile: stale };
   return { running: false, staleServerFile: stale, hcTerminal: null };
 }
 
@@ -707,9 +739,9 @@ export function writeBoardItem(home: string, item: BoardItem): BoardItem {
 }
 
 export function formatAnswerValue(value: unknown): string {
-  if (Array.isArray(value)) return value.join(", ");
+  if (Array.isArray(value)) return value.map(item => formatAnswerValue(item)).join(", ");
   if (typeof value === "boolean") return value ? "true" : "false";
-  return String(value ?? "").replace(/\r?\n/g, "\\n");
+  return String(value ?? "").replace(/\\/g, "\\\\").replace(/\r?\n/g, "\\n").replace(/\|/g, "\\|");
 }
 
 export function formatBoardReply(item: BoardItem): string {
@@ -792,33 +824,43 @@ export function tryDeliverBoardItem(
   try {
     let item = readBoardItem(home, id);
     if (item.status !== "answered") return item;
-    const target = (options.target ?? item.delivery?.target ?? item.replyTo ?? "").trim();
-    const attempts = (item.delivery?.attempts ?? 0) + 1;
+    const previous = item.delivery ?? { status: "pending", target: null, attempts: 0 };
+    const target = (options.target ?? previous.target ?? item.replyTo ?? "").trim();
     const now = new Date().toISOString();
-    const write = (delivery: BoardDelivery) => {
-      item = writeBoardItem(home, { ...item, delivery: { ...delivery, target: target || null, attempts, lastAttemptAt: now } });
+    const failed = (error: string) => {
+      item = writeBoardItem(home, {
+        ...item,
+        delivery: {
+          status: "delivery_failed",
+          target: target || null,
+          attempts: (previous.attempts ?? 0) + 1,
+          lastAttemptAt: now,
+          error,
+        },
+      });
       return item;
     };
-    if (!target) {
-      return write({ status: "delivery_failed", target: null, attempts, error: "No reply target configured" });
-    }
-    if (options.hc === false) {
-      return write({ status: "delivery_failed", target, attempts, error: "hc is not available" });
-    }
+    if (!target) return failed("No reply target configured");
+    if (options.hc === false) return failed("hc is not available");
     const raw = hcGetTerminal(target, { env: options.env });
     const { readiness, detail } = terminalReadiness(raw);
     if (readiness === "working") {
-      return write({ status: "delivering", target, attempts });
+      // 等待忙终端时只保持 delivering，不按轮询次数递增 attempts 或重写卡片。
+      if (previous.status === "delivering" && previous.target === target) return item;
+      item = writeBoardItem(home, {
+        ...item,
+        delivery: {
+          status: "delivering",
+          target,
+          attempts: previous.attempts ?? 0,
+          ...(previous.lastAttemptAt ? { lastAttemptAt: previous.lastAttemptAt } : {}),
+        },
+      });
+      return item;
     }
-    if (readiness === "blocked") {
-      return write({ status: "delivery_failed", target, attempts, error: `Terminal "${target}" is ${detail ?? "blocked"}` });
-    }
-    if (readiness === "exited") {
-      return write({ status: "delivery_failed", target, attempts, error: `Terminal "${target}" is not live` });
-    }
-    if (readiness === "missing") {
-      return write({ status: "delivery_failed", target, attempts, error: `Terminal "${target}" not found` });
-    }
+    if (readiness === "blocked") return failed(`Terminal "${target}" is ${detail ?? "blocked"}`);
+    if (readiness === "exited") return failed(`Terminal "${target}" is not live`);
+    if (readiness === "missing") return failed(`Terminal "${target}" not found`);
     const message = formatBoardReply(item);
     const sent = hcRun(["send", "--json", target, message], { env: options.env, timeout: 15000 });
     if (sent.error || sent.status !== 0) {
@@ -828,19 +870,24 @@ export function tryDeliverBoardItem(
       if (parsed && isRecord(parsed.error) && typeof parsed.error.message === "string") {
         messageError = parsed.error.message;
       }
-      return write({ status: "delivery_failed", target, attempts, error: messageError });
+      return failed(messageError);
     }
     const parsed = parseHcJson<Record<string, unknown>>(sent.stdout ?? "");
     if (parsed && isRecord(parsed.error)) {
       const msg = typeof parsed.error.message === "string" ? parsed.error.message : "hc send failed";
-      return write({ status: "delivery_failed", target, attempts, error: msg });
+      return failed(msg);
     }
-    return write({
-      status: "delivered",
-      target,
-      attempts,
-      deliveredAt: now,
+    item = writeBoardItem(home, {
+      ...item,
+      delivery: {
+        status: "delivered",
+        target,
+        attempts: (previous.attempts ?? 0) + 1,
+        lastAttemptAt: now,
+        deliveredAt: now,
+      },
     });
+    return item;
   } finally {
     release();
   }

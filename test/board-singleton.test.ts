@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { readBoardServerInfo } from "../dist/core/board.js";
-import { initBot, setupHome } from "../dist/core/runner.js";
+import { buildLaunchPlan, executeLaunchPlan, initBot, setupHome } from "../dist/core/runner.js";
 import { PACKAGE_ROOT } from "../dist/core/paths.js";
 import { installFakeHc } from "./support/fake-hc.mjs";
 
@@ -246,4 +246,135 @@ test("bots run --board starts the unique board and passes BOTS_BOARD_URL without
   const stop = await cliRun(["board", "stop", "--home", home, "--json"], home, env);
   assert.equal(stop.status, 0, stop.stderr);
   await waitDead(server!.pid);
+});
+
+test("foreground board labels its hc terminal for cross-workspace discovery and cleans labels on stop", async t => {
+  const { homes, fake } = fixture(t, ["fgA", "fgB"]);
+  const [homeA, homeB] = homes;
+  fake.update(state => {
+    state.terminals.push({ address: "t-fg", name: "fg-shell", agent: "bash", cwd: homeA, state: "live", status: null, labels: {} });
+  });
+  const env = fake.env(cleanEnv());
+  env.HC_TERMINAL_ID = "t-fg";
+  const child = spawn(process.execPath, [BIN, "board", "start", "--home", homeA, "--port", "0", "--json"], {
+    cwd: homeA, env, stdio: ["ignore", "pipe", "pipe"],
+  });
+  let childStderr = "";
+  child.stderr.on("data", chunk => { childStderr += chunk; });
+  t.after(() => { if (child.exitCode === null) child.kill("SIGKILL"); });
+
+  let info = readBoardServerInfo(homeA);
+  const deadline = Date.now() + 8000;
+  while (Date.now() < deadline) {
+    const terminal = fake.readState().terminals.find((entry: { address: string }) => entry.address === "t-fg");
+    if (info && terminal?.labels?.kind === "board" && terminal.labels.board_home === homeA) break;
+    await new Promise(resolvePromise => setTimeout(resolvePromise, 80));
+    info = readBoardServerInfo(homeA);
+  }
+  assert.ok(info, `foreground board failed to start: ${childStderr}`);
+  const labeled = fake.readState().terminals.find((entry: { address: string }) => entry.address === "t-fg");
+  assert.equal(labeled.labels.kind, "board");
+  assert.equal(labeled.labels.board_home, homeA);
+  assert.equal(labeled.labels.board_port, String(info!.port));
+  assert.equal(labeled.labels.board_mode, "foreground");
+
+  const statusB = await cliRun(["board", "status", "--home", homeB, "--json"], homeB, env);
+  assert.equal(statusB.status, 0, statusB.stderr);
+  const status = JSON.parse(statusB.stdout);
+  assert.equal(status.running, true);
+  assert.equal(status.hostHome, homeA);
+  assert.equal(status.hcTerminal, "t-fg");
+  assert.equal(status.url, info!.url);
+
+  const foregroundReuse = await cliRun(["board", "start", "--home", homeB, "--port", "0", "--json"], homeB, env);
+  assert.equal(foregroundReuse.status, 0, foregroundReuse.stderr);
+  const reuseReport = JSON.parse(foregroundReuse.stdout);
+  assert.equal(reuseReport.running, true);
+  assert.equal(reuseReport.reused, true);
+  assert.equal(reuseReport.hostHome, homeA);
+  assert.equal(readBoardServerInfo(homeB), null);
+
+  const backgroundReuse = await cliRun(["board", "--bg", "--home", homeB, "--port", "0", "--json"], homeB, env);
+  assert.equal(backgroundReuse.status, 0, backgroundReuse.stderr);
+  assert.equal(JSON.parse(backgroundReuse.stdout).reused, true);
+  assert.equal(fake.logs().filter(entry => entry.cmd === "run").length, 0, "reused foreground board must not start hc background");
+
+  const askB = await cliRun([
+    "ask", "--home", homeB, "--title", "Foreground cross workspace", "--reply-to", "t-reply", "--json",
+  ], homeB, env);
+  assert.equal(askB.status, 0, askB.stderr);
+  const asked = JSON.parse(askB.stdout);
+  assert.equal(asked.boardRunning, true);
+  assert.equal(asked.url, `${info!.url}/?token=${encodeURIComponent(info!.token)}#item=${encodeURIComponent(asked.id)}`);
+  assert.equal(existsSync(join(homeB, ".herdr-bots", "runtime", "board", "items", `${asked.id}.json`)), true);
+
+  const stop = await cliRun(["board", "stop", "--home", homeB, "--json"], homeB, env);
+  assert.equal(stop.status, 0, stop.stderr);
+  assert.equal(JSON.parse(stop.stdout).stopped, true);
+  const exitCode = child.exitCode !== null ? child.exitCode : await new Promise<number | null>((resolvePromise) => {
+    const timer = setTimeout(() => resolvePromise(child.exitCode), 4000);
+    child.once("close", code => { clearTimeout(timer); resolvePromise(code); });
+  });
+  assert.equal(exitCode, 0, childStderr);
+  assert.equal(readBoardServerInfo(homeA), null);
+  const unlabeled = fake.readState().terminals.find((entry: { address: string }) => entry.address === "t-fg");
+  assert.equal(unlabeled.labels.kind, undefined);
+  assert.equal(unlabeled.labels.board_home, undefined);
+  assert.equal(unlabeled.labels.board_mode, undefined);
+});
+
+test("bots run --bg refreshes BOTS_BOARD_URL in hc argv after ensuring the board", async t => {
+  const { homes, fake } = fixture(t, ["bgA", "bgB"]);
+  const [homeA, homeB] = homes;
+  initBot("echoer", { homeOpts: homeB, callerCwd: homeB });
+  writeFileSync(join(homeB, ".herdr-bots", "config.local.jsonc"), JSON.stringify({
+    defaults: { launch: { cli: "echo" } },
+  }));
+  const adaptersDir = join(homeB, ".herdr-bots", "adapters");
+  mkdirSync(adaptersDir, { recursive: true });
+  writeFileSync(join(adaptersDir, "echo.mjs"), `export default {
+    name: "echo",
+    binary: process.execPath,
+    capabilities: [],
+    build: ({ context }) => ({
+      args: ["-e", "console.log(JSON.stringify({ boardUrl: process.env.BOTS_BOARD_URL || null }))", context.promptFiles[0].path],
+    }),
+  };`);
+  const fakeEnv = fake.env(cleanEnv());
+  const saved = {
+    PATH: process.env.PATH,
+    FAKE_HC_STATE: process.env.FAKE_HC_STATE,
+    FAKE_HC_LOG: process.env.FAKE_HC_LOG,
+  };
+  process.env.PATH = fakeEnv.PATH;
+  process.env.FAKE_HC_STATE = fakeEnv.FAKE_HC_STATE;
+  process.env.FAKE_HC_LOG = fakeEnv.FAKE_HC_LOG;
+  try {
+    const plan = await buildLaunchPlan("echoer", { homeOpts: homeB, cwd: homeB, bg: true, board: true });
+    assert.equal(plan.board.action, "will-start");
+    assert.equal(plan.childEnvVars.BOTS_BOARD_URL, "http://127.0.0.1:4317");
+
+    const startedA = await cliRun(["board", "start", "--home", homeA, "--port", "0", "--bg", "--json"], homeA, fakeEnv);
+    assert.equal(startedA.status, 0, startedA.stderr);
+    const infoA = readBoardServerInfo(homeA);
+    assert.ok(infoA);
+    assert.notEqual(infoA!.port, 4317);
+    fake.clearLogs();
+
+    const code = executeLaunchPlan(plan);
+    assert.equal(code, 0);
+    assert.equal(plan.board.action, "reuse");
+    assert.equal(plan.board.url, infoA!.url);
+    assert.equal(plan.childEnvVars.BOTS_BOARD_URL, infoA!.url);
+    const runLogs = fake.logs().filter(entry => entry.cmd === "run");
+    assert.equal(runLogs.length, 1);
+    assert.ok(runLogs[0].args.includes(`BOTS_BOARD_URL=${infoA!.url}`), JSON.stringify(runLogs[0].args));
+    assert.ok(!runLogs[0].args.includes("BOTS_BOARD_URL=http://127.0.0.1:4317"));
+    assert.ok(!JSON.stringify(runLogs[0].args).includes(infoA!.token));
+  } finally {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
 });

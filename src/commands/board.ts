@@ -97,7 +97,7 @@ export function registerBoardCommand(program: Command): void {
       internalServe: Boolean(opts.internalServe),
     });
     if (result.mode === "reuse" && result.report) {
-      printBoardReport({ ...result.report, reused: true, registered: true }, Boolean(opts.json), "Board already running (reused)");
+      printBoardReport({ ...result.report, reused: true, registered: Boolean(result.registered) }, Boolean(opts.json), "Board already running (reused)");
       return;
     }
     const info = result.info!;

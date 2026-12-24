@@ -14,10 +14,11 @@ bots board stop --json
 Options for `start` (default) are `--home <dir>`, `-g/--global`, `--host <addr>` (default `127.0.0.1`), `--port <number>` (default `4317`), `--bg`, `--public-url <baseUrl>` and `--json`. `status` and `stop` accept workspace selection and `--json`.
 
 - The board listens on `127.0.0.1:4317` by default. Use `--public-url` when a reverse proxy or SSH tunnel exposes another base URL for direct item links.
-- Only one healthy board runs on the machine. Discovery first checks the current workspace `.herdr-bots/runtime/board/server.json` and `GET /api/health`, then uses `hc ls --label kind=board --json` plus `hc get` to locate a live board in another workspace and read its `0600` `server.json`.
+- Only one healthy board runs on the machine. Discovery first checks the current workspace `.herdr-bots/runtime/board/server.json` and `GET /api/health`, then uses `hc ls --label kind=board --json` plus `hc get` to locate a live board in another workspace and read its `0600` `server.json`. If neither finds an instance, the default port health endpoint is probed for a foreground board started outside `hc`.
+- A foreground board started inside an `hc` terminal temporarily labels that terminal with `kind=board`, `board_home`, `board_port`, `board_host` and `board_mode=foreground` so other workspaces reuse and register with it; graceful stop restores the previous labels. A port conflict waits briefly for the winning instance and reuses it instead of reporting a second board.
 - Multiple workspaces register with the single instance through `POST /api/workspaces/register`. Card files stay in each workspace at `.herdr-bots/runtime/board/items/<id>.json`.
 - The background process uses the fixed `hc` terminal name `bots-board` with `--no-parent --no-notify --outlive-parent --rm`. The auth token stays in `0600` `server.json` and is never placed in `hc` labels or process arguments.
-- `--bg` without `hc` falls back to a detached Node process. `stop` calls the authenticated shutdown endpoint, removes stale `server.json` files and cleans up the board terminal.
+- `--bg` without `hc` falls back to a detached Node process. `stop` calls the authenticated shutdown endpoint, waits for the process to exit, removes stale `server.json` files and cleans up finished board terminals. If the board process is still running and healthy after the timeout, `stop` keeps `server.json` and returns `stopped: false`, `running: true` with the pending PID.
 
 ## Ask for a decision
 
@@ -57,7 +58,7 @@ bots inbox reply <id> --answer "channel=stable" --answer "notes=Looks good" --an
 bots inbox reply <id> --answers-json '{"channel":"beta","notes":"Later","checks":["tests"],"approve":false}' --no-send
 ```
 
-`bots inbox reply` uses the same validation, atomic save and `hc send` delivery path as the web form. `--no-send` saves the answers without delivering. The delivered message starts with `[BOARD_REPLY] id=<id> scope=<scope>` and includes each answered field. If `replyTo` is busy (`working`), delivery stays queued until the terminal becomes idle; if it is blocked or exited, the card becomes `delivery_failed` and can be retried or forwarded to another live terminal.
+`bots inbox reply` uses the same validation, atomic save and `hc send` delivery path as the web form. `--no-send` saves the answers without delivering. The delivered message starts with `[BOARD_REPLY] id=<id> scope=<scope>` and includes each answered field; newlines, backslashes and pipes in values are escaped as `\n`, `\\` and `\|`. If `replyTo` is busy (`working`), delivery stays queued without counting polling ticks as attempts; if it is blocked or exited, the card becomes `delivery_failed` and can be retried or forwarded to another live terminal.
 
 ## Web UI
 
@@ -78,7 +79,7 @@ The single-page app lives in `assets/board/` and is mirrored into `skills/herdr-
 
 - Default bind address `127.0.0.1`; high-entropy token stored with mode `0600`.
 - Browser authentication exchanges `?token=` for an `HttpOnly; SameSite=Strict` cookie and redirects to `/` while keeping the fragment.
-- Every `/api/*` route except the minimal `GET /api/health` (`{ ok, pid, home, port }`) requires a valid cookie or `Authorization: Bearer <token>`.
+- Every `/api/*` route except the minimal `GET /api/health` (`{ ok, pid, home, port }`) requires a valid cookie or `Authorization: Bearer <token>`. Terminal kill/rm endpoints reject remote addresses and the board terminal itself, in addition to the UI hiding them.
 - Mutating requests check `Origin` and `Sec-Fetch-Site` against the local origin (`publicUrl` origin is also allowed) to prevent cross-site request forgery from another page.
 - File previews accept only paths listed in the card's `files` whitelist, re-check `realpath` equality and enforce the preview size limit.
 - All `hc` invocations use argument arrays; no command string is assembled through a shell.
