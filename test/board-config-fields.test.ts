@@ -157,6 +157,8 @@ test("resolveBoardHost uses pure networkInterfaces data deterministically and re
   assert.equal(resolveBoardHost(" 127.0.0.1 ", map), "127.0.0.1");
   assert.equal(resolveBoardHost("iface:eth0", () => map), "10.0.0.2");
   assert.throws(() => resolveBoardHost("iface:missing0", map), /missing0.*eth0, lo, only6/);
+  assert.throws(() => resolveBoardHost("iface:toString", map), /toString.*eth0, lo, only6/);
+  assert.throws(() => resolveBoardHost("iface:__proto__", map), /__proto__.*eth0, lo, only6/);
   assert.throws(() => resolveBoardHost("iface:only6", map), /only6.*no IPv4.*eth0, lo, only6/);
 });
 

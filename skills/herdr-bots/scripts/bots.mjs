@@ -3823,7 +3823,7 @@ function normalizeBoardPort(value) {
 }
 function normalizeBoardPublicUrl(value) {
   if (value === null) return null;
-  if (typeof value !== "string" || !value || /[\s\x00-\x1f\x7f]/.test(value)) {
+  if (typeof value !== "string" || !/^[hH][tT][tT][pP][sS]?:\/\//.test(value) || /[\s\x00-\x1f\x7f]/.test(value)) {
     throw new Error(invalidPublicUrlReason);
   }
   let parsed;
@@ -3881,7 +3881,7 @@ function resolveBoardHost(host, interfaces = networkInterfaces) {
   const name = value.slice("iface:".length);
   const available = interfaceMap(interfaces);
   const names2 = Object.keys(available).sort();
-  const entries = name && interfaceName.test(name) ? available[name] : void 0;
+  const entries = name && interfaceName.test(name) && Object.hasOwn(available, name) ? available[name] : void 0;
   if (!entries) {
     throw new Error(
       `Board host interface "${name}" was not found. Available interfaces: ${names2.length ? names2.join(", ") : "(none)"}.`

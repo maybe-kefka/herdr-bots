@@ -36,7 +36,8 @@ export function normalizeBoardPort(value: unknown): number {
 
 export function normalizeBoardPublicUrl(value: unknown): string | null {
   if (value === null) return null;
-  if (typeof value !== "string" || !value || /[\s\x00-\x1f\x7f]/.test(value)) {
+  if (typeof value !== "string" || !/^[hH][tT][tT][pP][sS]?:\/\//.test(value) ||
+      /[\s\x00-\x1f\x7f]/.test(value)) {
     throw new Error(invalidPublicUrlReason);
   }
   let parsed: URL;
@@ -96,7 +97,9 @@ export function resolveBoardHost(host: string, interfaces: BoardNetworkInterface
   const name = value.slice("iface:".length);
   const available = interfaceMap(interfaces);
   const names = Object.keys(available).sort();
-  const entries = name && interfaceName.test(name) ? available[name] : undefined;
+  const entries = name && interfaceName.test(name) && Object.hasOwn(available, name)
+    ? available[name]
+    : undefined;
   if (!entries) {
     throw new Error(
       `Board host interface "${name}" was not found. Available interfaces: ${names.length ? names.join(", ") : "(none)"}.`
