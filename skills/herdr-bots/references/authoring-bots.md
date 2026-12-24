@@ -151,3 +151,7 @@ Rerun `bots setup` after updating the Skill to refresh offline schemas. Paths ar
 | `bots/<name>/bot.jsonc` and private equivalents | `../../runtime/schemas/bot.schema.json` |
 | `teams/<name>/team.jsonc` and private equivalents | `../../runtime/schemas/team.schema.json` |
 | `peers.jsonc` | `./runtime/schemas/peers.schema.json` |
+
+## Board integration
+
+By default a top-level `bots run` / `bots team run` ensures the single-instance board when local `hc` is available, mounts under `bots-board`, and advertises `BOTS_BOARD_URL`; child derivations keep their original parent. Set `"board": false` in `bot.jsonc` (or under `defaults`, `bots[ref]` or `roles[team/role]` in `config.local.jsonc`) or pass `--no-board` to opt out; `"board": true` and `--board` force it. `bots resolve` stays read-only and previews `reuse`/`will-start`/`disabled`, `mount`, `parent` and `attach`. See [Kanban and ask board](board.md).

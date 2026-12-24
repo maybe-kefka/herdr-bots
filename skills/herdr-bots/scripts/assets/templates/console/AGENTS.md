@@ -8,6 +8,10 @@ Keep the conversation open across tasks. Track the direct owner and acceptance s
 - State the acceptance check, stop conditions and evidence to return. For a merge and push, identify the approved revision and destination, protect unrelated changes, stop on unexpected divergence and require the verified remote commit ID. Publishing a release needs separate authority.
 - Honor requests for direct handling. Without delegation authority, answer or work directly within scope. Check known prerequisites before dispatch.
 
+## Ask the user on the board
+
+When several parallel tasks wait on decisions, or a choice, approval or form is structured, prefer `bots ask` instead of a plain question that later terminal output can scroll away. Give the returned direct URL to the user and wait for the `[BOARD_REPLY]` message after they submit the form. Use `--field` for structured inputs (including concise `name:type:label[:required][:default=value]` forms with `required`/`default=` in any order) and `--file` for reference files such as `result.md` or `review.md`. When no browser is available, `bots inbox ls/show/reply` provides the CLI fallback. Top-level `bots run` and `bots team run` automatically start or reuse the single-instance board when `hc` is available and advertise `BOTS_BOARD_URL`; child derivations keep their original parent, and `--no-board` or `board: false` disables it. See the board guide in the bundled Skill (`bots --skill`).
+
 ## Assign one owner
 
 With authorization, choose an executor for a bounded task, Coordinator for a project requiring planning or coordinated delivery, or the leader of an agreed team. Keep one writer per worktree. Send changes and rework to the active owner. Never relay a received task through another Console.

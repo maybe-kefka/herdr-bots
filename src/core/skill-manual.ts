@@ -7,6 +7,7 @@ const teamGuide = new URL("choosing-a-team.md", references);
 const setupGuide = new URL("install-and-setup.md", references);
 const botGuide = new URL("authoring-bots.md", references);
 const teamsGuide = new URL("teams.md", references);
+const boardGuide = new URL("board.md", references);
 
 export const BOTS_SKILL_MANUAL = `# bots manual (herdr-bots)
 
@@ -21,6 +22,7 @@ Use \`bots <command> --help\` for exact flags. In a launched session, run \`bots
 | Local or peer bot | \`bots resolve <bot-ref> --cwd . --json\` | \`bots run <bot-ref> --cwd .\` |
 | Team | \`bots team resolve <team> --all --cwd . --json\`, then preview the leader without \`--all\` | \`bots team run <team> --cwd .\` |
 | Allowed child in this run | \`bots resolve --role <role> --cwd . --json\` | \`bots run --role <role> --cwd .\` |
+| User decision or form | \`bots board status --json\` / \`bots resolve <bot> --json\` | \`bots ask ...\` or \`bots run <bot>\` (top-level runs auto-mount \`bots-board\` when \`hc\` is available) |
 
 These examples start interactive sessions. For delegated work, add the handoff flags below to **both** commands. Check the plan before launching. Bare \`bots\` prints help.
 
@@ -70,6 +72,10 @@ Use Node.js 20+, hc and an authenticated coding CLI. Each template flag works in
 - **Filters.** Check \`config.sources\`. Set \`defaults.context\` and \`defaults.skills\` by scope (\`cwd\`, \`bot\`, \`repo\`). Override by exact bot reference, then team role. Context takes booleans. Skills take booleans or directory names in a list. Empty lists disable the source. [Filter examples](${botGuide.href}#local-context-and-skill-filters).
 - **Trust.** Review project code before setting \`trustedRoots\`. Policies are \`inherit\`, \`always\` and \`never\`. Pi accepts grants and denials. AGY grants trust to the current directory for one session. Codex marks the current directory trusted or untrusted with a per-launch override. Unsupported grants warn and unsupported denials stop the launch. Tool permissions remain separate. [Check project trust](${setupGuide.href}#project-trust).
 - **Adapters.** \`bots adapters --json\` shows sources, binaries and capabilities. \`bots doctor\` checks configured binaries including fallbacks. [How to adapt a new CLI](${adapterGuide.href}).
+
+## Ask the user on the board
+
+\`bots board [start]\` (or \`--bg\`) runs the unique local Kanban and ask board; \`bots board status --json\` and \`bots board stop --json\` inspect or stop it. For parallel tasks waiting on a decision, structured choice, approval or form, use \`bots ask\` with \`--title\`, optional \`--summary\`, \`--scope\`, \`--reply-to\`, repeatable \`--field\`, \`--file\` and \`--spec\`. Its text and \`--json\` output contain \`id\`, \`url\`, \`boardRunning\`, \`replyTo\` and \`nextStep\`/\`guidance\`: send the direct URL to the user and wait for the \`[BOARD_REPLY]\` message after they submit. \`--field\` uses \`name:type:label[:opts][:required][:default=value]\` with \`text\`, \`textarea\`, \`select\`, \`multiselect\` and \`boolean\`; non-option types may omit options and order \`required\`/\`default=\` freely, and default values may contain colons. Use \`bots inbox ls/show/reply\` when no browser is available; it shares validation, atomic save and \`hc send\` delivery with the web form. Top-level \`run\` / \`team run\` auto-detect or start the unique \`bots-board\` when local \`hc\` is available, mount with \`--parent <boardId> --outlive-parent --no-notify\`, and pass the non-sensitive \`BOTS_BOARD_URL\`; child derivations keep their original parent/owner, foreground TTY launches auto \`hc run --bg\` + \`hc attach --history 200\`, and \`--no-board\` or config \`board: false\` disables. \`resolve\` stays strictly read-only and shows mount, parent and attach plans. The token stays in \`0600\` \`server.json\`, never in \`hc\` labels or arguments. [Board guide](${boardGuide.href}) covers the refined three-pane Web UI, terminal drawer, Markdown safety, multi-workspace registration, delivery retry/forwarding and security guardrails.
 
 ## Create bots and teams
 

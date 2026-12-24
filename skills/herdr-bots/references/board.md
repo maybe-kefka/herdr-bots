@@ -1,0 +1,90 @@
+# Kanban and ask board
+
+The board is a single-instance local web UI with an Inbox-First Focus layout: a refined three-pane inbox and form canvas, plus a full terminal Kanban view. It works with Node.js 20+ and `hc`; no browser is required because `bots inbox` provides the full CLI fallback.
+
+## Start, inspect and stop
+
+```sh
+bots board            # start in foreground (default action: start)
+bots board --bg       # start or reuse via hc run --bg
+bots board status --json
+bots board stop --json
+```
+
+Options for `start` (default) are `--home <dir>`, `-g/--global`, `--host <addr>` (default `127.0.0.1`), `--port <number>` (default `4317`), `--bg`, `--public-url <baseUrl>` and `--json`. `status` and `stop` accept workspace selection and `--json`.
+
+- The board listens on `127.0.0.1:4317` by default (or `$BOTS_BOARD_PORT` when set as a process-scoped override for isolated workspaces/tests). Use `--public-url` when a reverse proxy or SSH tunnel exposes another base URL for direct item links.
+- Only one healthy board runs on the machine. Discovery checks the current workspace `.herdr-bots/runtime/board/server.json` and `GET /api/health`, then uses `hc ls --label kind=board --json` plus `hc get` to locate a live board in another workspace and read its `0600` `server.json`. If neither finds an instance, the default port health endpoint is probed for a foreground board started outside `hc`.
+- A foreground board started inside an `hc` terminal temporarily labels that terminal with `kind=board`, `board_home`, `board_port`, `board_host` and `board_mode=foreground` so other workspaces reuse and register with it; graceful stop restores the previous labels. A port conflict waits briefly for the winning instance and reuses it instead of reporting a second board.
+- Multiple workspaces register with the single instance through `POST /api/workspaces/register`. Card files stay in each workspace at `.herdr-bots/runtime/board/items/<id>.json`, and each terminal snapshot records its `workspace` (matching a registered workspace) plus `parent`/`kind` metadata so restarted boards still aggregate live bots and their children.
+- The background process uses the fixed `hc` terminal name `bots-board` with `--no-parent --no-notify --outlive-parent --rm`. The auth token stays in `0600` `server.json` and is never placed in `hc` labels or process arguments. Stopping the board never kills live agent terminals.
+- `--bg` without `hc` falls back to a detached Node process. `stop` calls the authenticated shutdown endpoint, waits for the process to exit, removes stale `server.json` files and cleans up finished board terminals. If the board process is still running and healthy after the timeout, `stop` keeps `server.json` and returns `stopped: false`, `running: true` with the pending PID.
+
+## Ask for a decision
+
+```sh
+bots ask \
+  --title "Choose the release scope" \
+  --summary "Two options are ready for review." \
+  --scope release-1 \
+  --field "channel:select:Channel:stable,beta:required" \
+  --field "notes:textarea:Notes:required" \
+  --field "checks:multiselect:Checks:lint,tests:required" \
+  --field "approve:boolean:Approve release:required" \
+  --field "confirm_clean:boolean:已确认:required:default=true" \
+  --field "tag_note:text:备注:default=v1:required" \
+  --file .scratch/release/summary.md \
+  --reply-to "$HC_TERMINAL_ID"
+```
+
+`--field` uses `name:type:label[:opt1,opt2][:required][:default=value]`. Supported types are `text`, `textarea`, `select`, `multiselect` and `boolean`. Select and multiselect fields require options; `text`, `textarea` and `boolean` accept an omitted options segment, empty `::` placeholder, and `required` / `default=value` in either order. `default=` values may contain colons (URLs, timestamps); a trailing `:required` or `:req` still marks the field required, and boolean defaults accept `true`/`false`. Defaults are validated against the field type and options. `--spec <file-or-json>` accepts a complete JSON form `{ "title", "summary", "scope", "replyTo", "fields": [...], "files": [...] }`; `fields` entries accept `name`, `type`, `label`, `required`, `options` and `defaultValue`. CLI options override scalar values from the spec and append additional fields.
+
+`--file` validates that each path is an existing regular file and stores its canonical real path. The card preview endpoint only reads paths listed in that whitelist and caps each preview at 256 KiB.
+
+`bots ask` writes the card atomically with mode `0600`, registers the current workspace with a running board and prints both text and `--json` output containing:
+
+- `id` and `item` (the stored card),
+- `url`: the direct `?token=<token>#item=<id>` link when the board is running, otherwise `null`,
+- `boardRunning` and `replyTo`,
+- `nextStep` and `guidance`: send the direct URL to the user, then wait for the `[BOARD_REPLY]` message.
+
+When `url` is `null`, start the board with `bots board` (or `bots board --bg`) and share the printed link. Give the direct URL to the user as-is; the browser exchanges the token for an `HttpOnly; SameSite=Strict` cookie and removes the token from the address bar while keeping `#item=<id>`.
+
+## CLI fallback: inbox
+
+```sh
+bots inbox ls [--status open|answered|all] [--json]
+bots inbox show <id> [--json]
+bots inbox reply <id> --answer "channel=stable" --answer "notes=Looks good" --answer "checks=lint,tests" --answer "approve=true" --json
+bots inbox reply <id> --answers-json '{"channel":"beta","notes":"Later","checks":["tests"],"approve":false}' --no-send
+```
+
+`bots inbox reply` uses the same validation, atomic save and `hc send` delivery path as the web form. `--no-send` saves the answers without delivering. The delivered message starts with `[BOARD_REPLY] id=<id> scope=<scope>` and includes each answered field; newlines, backslashes and pipes in values are escaped as `\n`, `\\` and `\|`. If `replyTo` is busy (`working`), delivery stays queued without counting polling ticks as attempts; if it is blocked or exited, the card becomes `delivery_failed` and can be retried or forwarded to another live terminal.
+
+## Web UI
+
+The frontend source lives in `src/board-ui/` (Preact, `@xterm/xterm` + `@xterm/addon-fit`, and `marked` through a strict allowlist renderer in `src/core/board-markdown.ts`). `npm run build` bundles it offline into `skills/herdr-bots/scripts/assets/board/{index.html,app.js,styles.css}`; `assets/board/` is not maintained. Preact, xterm and marked are development dependencies only, so the packaged Skill remains zero-runtime-dependency and fully offline with no CDN fonts, scripts or styles.
+
+- **Refined three-pane shell (Inbox-First Focus)**: a minimal top strip shows the current workspace/view title, SSE status dot, an "all hc terminals" switch and the inbox/Kanban toggle. The left sidebar keeps four core views (pending, delivery failed, archived, all), workspace filtering and a blocked-terminal quick link that appears only when blocked terminals exist. The middle column lists compact two-line cards (status dot + title; workspace · bot · time/delivery state) navigable with `j`/`k`. The right focus canvas shows the card title, metadata, summary, and either the five-type decision form or the answered delivery receipt; `#item=<id>` selects the card and highlights it.
+- **Forms and Markdown preview**: fields use hairline borders and `:focus-visible` rings without machine schema field-name noise. Attached files stay collapsed as chips; selecting one loads the whitelisted preview into a side-by-side Markdown pane in the focus canvas. The renderer accepts only safe semantic Markdown nodes and `http:`/`https:`/`mailto:`/relative links; raw HTML, scripts, iframes, event handlers and `javascript:`/`data:`/`vbscript:`/`file:` URLs never become DOM elements or attributes. Drafts survive SSE re-renders and are keyed per workspace/item.
+- **Full Kanban**: four status columns (Working, Needs Attention, Idle, Finished) with compact two-line terminal cards (plus optional Team/Run grouping). Terminal data comes from `hc ls --all --json` plus `hc get` labels and `hc events --json` updates over SSE; registered workspace membership and parent links are retained so a restarted board still lists live bots.
+- **Terminal inspector drawer**: uses `@xterm/xterm` with `disableStdin: true` and `@xterm/addon-fit` to render `hc read --lines 200` (`\n` normalized to `\r\n`), auto-fitting on open/resize and scrolling to the bottom, with a copyable `$ hc attach <id> | 复制` command bar, lightweight label metadata, manual refresh, and restrained `kill`/`rm` actions guarded by the backend. Press `Esc` to close the drawer or split preview.
+
+## Launch integration
+
+`bots resolve`, `bots run`, `bots team resolve` and `bots team run` accept `--board` and `--no-board`. `bot.jsonc` and `config.local.jsonc` settings (`defaults`, `bots[ref]`, `roles[team/role]`) accept `board?: boolean`; unset means automatic. CLI flags override configuration: `--no-board` disables and `--board` enables (when both are supplied the last one wins), then explicit config `false`/`true` for `defaults`, `bots[ref]` and `roles[team/role]`, then default automatic, which enables the board when a local `hc` is available. Without `hc`, or when disabled, launches fall back to the previous no-board behavior without error.
+
+- **Top-level Bot mounting**: when enabled at top level, `bots run <bot>` / `bots team run <team>` ensures the unique `bots-board` is running and mounts the launched `hc` terminal with `--parent <boardTerminalId> --outlive-parent --no-notify` (both for `--bg` and foreground TTY launches), passing the non-sensitive base URL in `BOTS_BOARD_URL`. Stopping/restarting `bots-board` leaves these bots alive.
+- **Child agent derivation**: launches detected inside a Bot/Team session (`BOTS_CURRENT_BOT`/`BOTS_CURRENT_TEAM`/`BOTS_CURRENT_ROLE`, or an `$HC_TERMINAL_ID` terminal whose `labels.kind` is `agent`) never override `parent` with the board. They keep the original parent Agent, `owner` label, and parent-child notifications, while still reusing the board and `BOTS_BOARD_URL`.
+- **Foreground TTY auto attach**: a top-level launch without `--bg` in an interactive TTY (`process.stdin.isTTY && process.stdout.isTTY`) starts the agent via `hc run --bg --json --parent <boardId> --outlive-parent --no-notify ...` and immediately runs `hc attach --history 200 <id>` with inherited stdio. If the target exits immediately (`hc get` not live), its real output is printed from `hc read` and its real exit code returned. If `hc attach` returns while the terminal is still `live` (user `Ctrl+\` detach), the command returns 0 and prints a one-line reconnect hint with `<id>` and `hc attach <id>`. Non-TTY launches fall back to direct foreground spawn.
+- **`resolve` stays strictly read-only**: it reports `board.action` (`reuse`, `will-start`, `disabled`), `reason`, `topLevel`, `mount` (`board`/`agent`/`null`), `parent`, `attach`, `attachCommand` and the `hcTerminal` id when reusing, without spawning processes or writing files.
+
+## Security model
+
+- Default bind address `127.0.0.1`; high-entropy token stored with mode `0600`.
+- Browser authentication exchanges `?token=` for an `HttpOnly; SameSite=Strict` cookie and redirects to `/` while keeping the fragment.
+- Every `/api/*` route except the minimal `GET /api/health` (`{ ok, pid, home, port }`) requires a valid cookie or `Authorization: Bearer <token>`. Terminal kill/rm endpoints reject remote addresses and the board terminal itself, in addition to the UI hiding them.
+- Mutating requests check `Origin` and `Sec-Fetch-Site` against the local origin (`publicUrl` origin is also allowed) to prevent cross-site request forgery from another page.
+- File previews accept only paths listed in the card's `files` whitelist, re-check `realpath` equality and enforce the preview size limit. Markdown documents render through an allowlisted node renderer with no unsanitized HTML injection.
+- All `hc` invocations use argument arrays; no command string is assembled through a shell.
+- No global configuration files are read or written. State stays inside the selected workspace `.herdr-bots/` directory; the board never falls back to `~/.config/herdr-bots` or silently to `~/.herdr-bots`.

@@ -34,9 +34,14 @@ In a project shell, replace `bots` with `node .agents/skills/herdr-bots/scripts/
 | [Configure a launch](references/install-and-setup.md#4-configure-configlocaljsonc) | `bots config reviewer --json` or `bots config --role delivery/auditor` | Use `bots config --edit` to create, edit or select `launches.<name>`. Previews and runs accept `--launch <name>` to select one complete named launch ahead of role, bot and default bindings; it is exclusive with `--cli` and combines with `--fallback`, `--provider`, `--model` and `--thinking`. Fallbacks accept names and inline launches. The caller supplies `command`, `env` and `args`. |
 | [Select instructions and skills](references/authoring-bots.md#local-context-and-skill-filters) | Inspect `config.sources` and `cliCommand.context` | Adjust the caller's `config.local.jsonc`, then preview again. |
 | [Save durable knowledge](references/authoring-bots.md#save-memory) | `bots repo path --repo .` or `bots memory path reviewer` | Use `repo` for the target project and `memory` for one bot. Shared `doc` writes require the owning repository. |
+| [Ask the user on the board](references/board.md) | `bots board status --json` or `bots resolve <bot> --json` | Top-level runs auto-mount the unique `bots-board` when `hc` is available (`--no-board` disables); use `bots ask` and share the direct URL; `bots inbox` is the CLI fallback. |
 | [Add a CLI](references/how-to-adapt-new-cli.md) | Review the module, then run `bots adapters --json` | Check the binary with `bots doctor` and inspect a read-only preview. |
 
 For ordinary bot calls, set `--cwd` explicitly. It defaults to the bot directory. The target repository supplies project rules. The bot supplies its own instructions and skills. Saved repository memory follows Git worktrees to the main checkout.
+
+## Ask the user on the board
+
+Use `bots ask` for parallel decisions, approvals and structured forms so questions do not scroll away in terminal output. `--field` accepts `name:type:label[:opt1,opt2][:required][:default=value]`; `text`/`textarea`/`boolean` may omit options and order `required`/`default=` freely (`confirm_clean:boolean:已确认:required:default=true`). Send the returned direct URL to the user and wait for the `[BOARD_REPLY]` reply. `bots board [start]` / `--bg`, `status` and `stop` manage the single-instance board; `bots inbox` is the no-browser CLI fallback. Top-level `run` / `team run` auto-mount the unique `bots-board` when `hc` is available and pass `BOTS_BOARD_URL`; child-agent derivations keep their original parent, and foreground TTY launches auto `hc run --bg` + `hc attach --history 200`. Use `--no-board` or config `board: false` to opt out; `resolve` stays strictly read-only. See [the board guide](references/board.md).
 
 ## Delegate and verify
 

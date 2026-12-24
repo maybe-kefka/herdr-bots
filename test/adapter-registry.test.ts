@@ -15,8 +15,9 @@ function workspace(t) {
   const dir = join(metaDir, "adapters");
   mkdirSync(dir);
   writeFileSync(join(dir, "package.json"), '{"type":"module"}');
-  // doctor only needs to locate hc. Keep this test independent of the host installation.
-  writeFileSync(join(home, process.platform === "win32" ? "hc.exe" : "hc"), "", { mode: 0o755 });
+  // doctor only locates hc; --version fails so board auto-detection treats hc as unavailable.
+  writeFileSync(join(home, process.platform === "win32" ? "hc.exe" : "hc"),
+    process.platform === "win32" ? "@exit /b 1\r\n" : "#!/bin/sh\nexit 1\n", { mode: 0o755 });
   function run(args: string[], status = 0) {
     const result = spawnSync(process.execPath, [join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "bots.mjs"), ...args], {
       cwd: home,

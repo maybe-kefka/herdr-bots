@@ -50,10 +50,15 @@ test("standalone CLI plans one writer and two separate single-axis review tasks"
   }
   // Git does not preserve the empty skills directory created by bot setup.
   mkdirSync(join(meta, "bots/coordinator/skills"), { recursive: true });
+  const stubBin = join(root, "stub-bin");
+  mkdirSync(stubBin, { recursive: true });
+  writeFileSync(join(stubBin, process.platform === "win32" ? "hc.cmd" : "hc"),
+    process.platform === "win32" ? "@exit /b 1\r\n" : "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  const basePath = `${stubBin}${process.platform === "win32" ? ";" : ":"}${process.env.PATH ?? ""}`;
   let parent = {};
   function cli(...args: string[]) {
     return JSON.parse(execFileSync(process.execPath, [bin, ...args, "--home", home, "--json"], {
-      cwd: home, encoding: "utf8", env: { ...process.env, HC_TERMINAL_ID: "t123", ...parent },
+      cwd: home, encoding: "utf8", env: { ...process.env, PATH: basePath, HC_TERMINAL_ID: "t123", ...parent },
     }));
   }
   cli("setup");

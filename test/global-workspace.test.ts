@@ -24,7 +24,11 @@ function sandbox(t: TestContext) {
   const fixtureBin = join(root, "fixture bin");
   mkdirSync(fixtureBin, { recursive: true });
   for (const name of ["hc", "pi", "agy", "codex"]) {
-    writeFileSync(join(fixtureBin, process.platform === "win32" ? `${name}.exe` : name), "", { mode: 0o755 });
+    writeFileSync(
+      join(fixtureBin, process.platform === "win32" ? `${name}.exe` : name),
+      name === "hc" && process.platform !== "win32" ? "#!/bin/sh\nexit 1\n" : "",
+      { mode: 0o755 },
+    );
   }
   const systemPath = process.platform === "win32"
     ? [dirname(process.execPath), join(process.env.SystemRoot ?? "C:\\Windows", "System32"),

@@ -1,8 +1,11 @@
 import type { Command } from "commander";
 import { registerAdaptersCommand } from "./adapters.js";
+import { registerAskCommand } from "./ask.js";
+import { registerBoardCommand } from "./board.js";
 import { registerConfigCommand } from "./config.js";
 import { registerDocCommand } from "./doc.js";
 import { registerDoctorCommand } from "./doctor.js";
+import { registerInboxCommand } from "./inbox.js";
 import { registerInitCommand } from "./init.js";
 import { registerListCommands } from "./ls.js";
 import { registerMemoryCommand } from "./memory.js";
@@ -15,6 +18,9 @@ export function registerCommands(program: Command): void {
   registerConfigCommand(program);
   registerListCommands(program);
   registerAdaptersCommand(program);
+  registerBoardCommand(program);
+  registerAskCommand(program);
+  registerInboxCommand(program);
   registerRunCommands(program);
   registerInitCommand(program);
   registerRepoCommand(program);

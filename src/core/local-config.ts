@@ -12,6 +12,7 @@ type Scope = (typeof scopes)[number];
 export type SkillSelection = boolean | string[];
 export interface LocalSettings {
   trust?: TrustPolicy;
+  board?: boolean | null;
   context?: Partial<Record<Scope, boolean>>;
   skills?: Partial<Record<Scope, SkillSelection>>;
 }
@@ -19,6 +20,7 @@ export interface LocalSettings {
 export interface EffectiveSettings {
   chain: string[];
   trust: TrustPolicy;
+  board: boolean | null;
   trustedRoots: string[];
   context: Record<Scope, boolean>;
   skills: Record<Scope, SkillSelection>;
@@ -121,6 +123,10 @@ function parseConfig(file: string, content?: string): ConfigDocument {
         if (value !== "inherit" && value !== "always" && value !== "never") {
           invalid(prefix + key, "expected inherit, always or never");
         }
+        continue;
+      }
+      if (key === "board") {
+        if (typeof value !== "boolean") invalid(prefix + key, "expected a boolean");
         continue;
       }
       if (key !== "skills" && key !== "context") invalid(prefix + key, "unknown setting");
@@ -281,6 +287,7 @@ export function resolveSettings(config: LoadedConfig, bot: BotDefinition, ref: s
   };
   const sources: EffectiveSettings["sources"] = {};
   let trust: TrustPolicy = "inherit";
+  let board: boolean | null = bot.board;
   const roots = trustedRoots(config);
   if (roots.file) sources.trustedRoots = { file: roots.file, key: "trustedRoots" };
   const overrides = [
@@ -294,6 +301,10 @@ export function resolveSettings(config: LoadedConfig, bot: BotDefinition, ref: s
       trust = entry.trust;
       sources.trust = { file, key: `${prefix}.trust` };
     }
+    if (entry.board !== undefined) {
+      board = entry.board;
+      sources.board = { file, key: `${prefix}.board` };
+    }
     for (const scope of scopes) {
       for (const key of ["context", "skills"] as const) {
         if (entry[key]?.[scope] === undefined) continue;
@@ -304,5 +315,5 @@ export function resolveSettings(config: LoadedConfig, bot: BotDefinition, ref: s
     Object.assign(context, entry.context);
     Object.assign(skills, entry.skills);
   }
-  return { chain: config.layers.map((layer) => layer.file), context, skills, trust, trustedRoots: roots.paths, sources };
+  return { chain: config.layers.map((layer) => layer.file), context, skills, trust, board, trustedRoots: roots.paths, sources };
 }

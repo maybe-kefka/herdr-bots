@@ -16,7 +16,24 @@ function fixture(t: TestContext) {
   const skill = join(home, "isolated skill");
   cpSync(join(PACKAGE_ROOT, "skills/herdr-bots"), skill, { recursive: true });
   const entry = join(skill, "scripts/bots.mjs");
-  const opts = { cwd: home, env: { ...process.env, HERDR_BOTS_HOME: home }, encoding: "utf8" as const, timeout: 8000 };
+  const realHc = spawnSync(process.platform === "win32" ? "where" : "which", ["hc"], { encoding: "utf8" }).stdout?.trim().split(/\r?\n/)[0] ?? "";
+  const stubBin = join(home, "hc-mask-bin");
+  const env: NodeJS.ProcessEnv = { ...process.env, HERDR_BOTS_HOME: home };
+  if (realHc) {
+    mkdirSync(stubBin, { recursive: true });
+    const wrapper = join(stubBin, "hc");
+    writeFileSync(wrapper, `#!/usr/bin/env node
+const { spawnSync } = require("node:child_process");
+const args = process.argv.slice(2);
+if (args[0] === "--version" || (args[0] === "ls" && args.includes("--label") && args.includes("kind=board"))) process.exit(1);
+const res = spawnSync(${JSON.stringify(realHc)}, args, { stdio: "inherit" });
+if (res.error) { console.error(res.error.message); process.exit(1); }
+process.exit(res.status ?? 1);
+`, { mode: 0o755 });
+    if (process.platform === "win32") writeFileSync(join(stubBin, "hc.cmd"), `@echo off\r\nnode "%~dp0hc" %*\r\n`);
+    env.PATH = `${stubBin}${process.platform === "win32" ? ";" : ":"}${env.PATH ?? ""}`;
+  }
+  const opts = { cwd: home, env, encoding: "utf8" as const, timeout: 8000 };
   const call = (...args: string[]) => execFileSync(process.execPath, [entry, ...args], opts);
   const json = (...args: string[]) => JSON.parse(call(...args, "--json"));
   const fail = (...args: string[]) => {
@@ -297,7 +314,7 @@ for (const bg of [false, true]) test(`command, argv and private env reach the ${
     const fs = require("node:fs");
     const { execFileSync } = require("node:child_process");
     if (process.env.BOTS_CURRENT_BOT === "reader") {
-      const nested = execFileSync("bots", ["run", "coordinator"], { encoding: "utf8" });
+      const nested = execFileSync("bots", ["run", "coordinator", "--no-board"], { encoding: "utf8" });
       fs.writeFileSync(${JSON.stringify(evidence)}, JSON.stringify({
         value: process.env.HB_PRIVATE_EXAMPLE, args: process.argv.slice(3), nested
       }));
@@ -310,7 +327,7 @@ for (const bg of [false, true]) test(`command, argv and private env reach the ${
   const launch = { cli: "probe", command: process.execPath };
   write({ defaults: { launch }, bots: { reader: { launch: { ...launch, env: { HB_PRIVATE_EXAMPLE: secret }, args } } } });
   const name = "hb-launch-" + randomUUID().slice(0, 8);
-  const flags = ["reader", "--cwd", home, ...(bg ? ["--bg", "--name", name] : [])];
+  const flags = ["reader", "--cwd", home, "--no-board", ...(bg ? ["--bg", "--name", name] : [])];
   const p = json("resolve", ...flags);
   assert.equal(p.cliCommand.cmd, process.execPath);
   assert.equal(JSON.stringify(p).includes(secret), false);

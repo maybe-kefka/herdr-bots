@@ -16,6 +16,10 @@ Inspect `bots config`, `bots config <bot> --json` or `bots config --role <team/r
 - On preview and launch, match `--cwd`, `--scope`, `--bg --async --json` and `--task` or `--brief`. Verify `home`, `cwd`, `mode`, launch settings, `cliCommand.trust` and `watcher.owner`. Record `scope`, `owner`, `target`, `watcher` and the actual team `runId`. For `delivery=blocked`, let the operator handle the original prompt. The watcher resumes on idle within `--blocked-timeout` (default 300 seconds).
 - Keep one direct owner and send corrections to the active assignee. Verify the output before accepting it. Use `--watch` only for a new file addressed to you when the assignee cannot reply.
 
+## Ask the user on the board
+
+When you need a structured decision, approval or filled form from the user, use `bots ask` to place a card on the single-instance Kanban and ask board. The command returns `id`, `url`, `boardRunning`, `replyTo` and `nextStep`/`guidance` in text and `--json` output. Send the direct URL to the user and wait for the `[BOARD_REPLY]` message after they submit the form. Attach reference files with `--file` (only whitelisted real files are previewed). Use `bots inbox ls/show/reply` when no browser is available. Manage the board with `bots board [start]`, `bots board status --json` and `bots board stop --json`. Top-level `bots run` / `bots team run` auto-enable the unique instance when `hc` is available and advertise `BOTS_BOARD_URL`; use `--no-board` or `board: false` to opt out. See the board guide in `bots --skill`.
+
 ## Choose where to write
 
 | Durable information | Check the destination | Write |

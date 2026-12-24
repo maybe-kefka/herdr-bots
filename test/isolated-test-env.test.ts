@@ -71,3 +71,25 @@ test("npm test preloads the isolated environment before running test files", () 
   assert.match(pkg.scripts.test, /--import(?:=|\s+)\.\/test\/support\/isolated-env\.mjs/);
   assert.match(pkg.scripts.test, /node .*--test test\/\*\.test\.ts/);
 });
+
+test("preload clears inherited hc terminal identity and isolates the board port", () => {
+  const preload = join(PACKAGE_ROOT, "test/support/isolated-env.mjs");
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    HC_TERMINAL_ID: "t-inherited",
+    HC_SCOPE: "scope-inherited",
+    BOTS_BOARD_PORT: "4317",
+    HB_TEST_SENTINEL: "kept",
+  };
+  const result = spawnSync(process.execPath, ["--import", pathToFileURL(preload).href, "-e",
+    "console.log(JSON.stringify({hc:process.env.HC_TERMINAL_ID??null,scope:process.env.HC_SCOPE??null,port:process.env.BOTS_BOARD_PORT??null,kept:process.env.HB_TEST_SENTINEL}))"
+  ], { cwd: PACKAGE_ROOT, env, encoding: "utf8", timeout: 10000 });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  const parsed = JSON.parse(result.stdout.trim());
+  assert.equal(parsed.hc, null);
+  assert.equal(parsed.scope, null);
+  assert.equal(parsed.kept, "kept");
+  const port = Number(parsed.port);
+  assert.ok(Number.isInteger(port) && port >= 20000 && port <= 59999 && port !== 4317, parsed.port);
+});

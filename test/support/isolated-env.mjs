@@ -13,3 +13,7 @@ export function cleanInheritedEnv(env = process.env) {
 }
 
 cleanInheritedEnv();
+// 隔离宿主终端身份与默认看板端口，使 Bot 会话内和宿主已有真实看板时的单测保持确定性。
+delete process.env.HC_TERMINAL_ID;
+delete process.env.HC_SCOPE;
+process.env.BOTS_BOARD_PORT = String(20000 + (process.pid % 40000));

@@ -11,6 +11,7 @@
     "spawn": { "enum": ["allowed", "forbidden"], "default": "forbidden", "description": "是否允许派发子任务。forbidden 禁止派发，allowed 允许派发。团队角色还需在 spawn 中列出允许的下级。" },
     "inheritCwdContext": { "type": "boolean", "default": true, "description": "控制目标目录原生指令和外部项目技能的默认加载行为。可在工作区配置中分别用 context.cwd 和 skills.cwd 覆盖。" },
     "includeBotsSkill": { "type": "boolean", "default": true, "description": "是否注入随包提供的 bots-cli 技能，独立于 skills.bot 开关。" },
+    "board": { "type": "boolean", "description": "是否启用单实例 board：true 强制启用，false 禁用，省略时顶层启动在本机 hc 可用下默认启用并挂载到 bots-board（--parent <id> --outlive-parent --no-notify），向子进程透传不含 Token 的 BOTS_BOARD_URL。" },
     "skills": {
       "type": "array",
       "description": "除 Bot 自带 skills/ 外，额外加载的技能路径。支持绝对路径和相对 Bot 目录的路径。",

@@ -1,4 +1,4 @@
-import { chmodSync, cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
@@ -14,6 +14,8 @@ const sourceAdaptersDir = resolve(ROOT, "src", "adapters");
 const bundledAdaptersDir = resolve(skillScriptsDir, "adapters");
 const bundledAssetsDir = resolve(skillScriptsDir, "assets");
 const sourceAssetsDir = resolve(ROOT, "assets");
+const boardUiDir = resolve(ROOT, "src", "board-ui");
+const boardOutDir = resolve(bundledAssetsDir, "board");
 
 mkdirSync(skillScriptsDir, { recursive: true });
 
@@ -67,7 +69,34 @@ await build({
 rmSync(bundledAssetsDir, { recursive: true, force: true });
 cpSync(sourceAssetsDir, bundledAssetsDir, { recursive: true });
 
+// 前端源码统一由 esbuild 离线编译为静态产物，随 Skill 分发，不保留手写副本。
+mkdirSync(boardOutDir, { recursive: true });
+await build({
+  entryPoints: [resolve(boardUiDir, "main.tsx")],
+  outfile: resolve(boardOutDir, "app.js"),
+  bundle: true,
+  platform: "browser",
+  target: ["es2022"],
+  format: "iife",
+  jsx: "automatic",
+  jsxImportSource: "preact",
+  minify: false,
+  sourcemap: false,
+  legalComments: "inline",
+  define: { "process.env.NODE_ENV": JSON.stringify("production") },
+});
+await build({
+  entryPoints: [resolve(boardUiDir, "styles.css")],
+  outfile: resolve(boardOutDir, "styles.css"),
+  bundle: true,
+  minify: false,
+  sourcemap: false,
+  legalComments: "inline",
+});
+copyFileSync(resolve(boardUiDir, "index.html"), resolve(boardOutDir, "index.html"));
+
 console.log(`Bundled self-contained CLI: ${bundleOut}`);
 console.log(`Generated Skill manifest:   ${skillPackageOut}`);
 console.log(`Bundled standalone adapters: ${bundledAdaptersDir}`);
 console.log(`Synced skill assets:        ${bundledAssetsDir}`);
+console.log(`Bundled offline board UI:   ${boardOutDir}`);

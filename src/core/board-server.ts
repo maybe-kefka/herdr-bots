@@ -1,0 +1,965 @@
+import { randomBytes, timingSafeEqual } from "node:crypto";
+import { spawn, type ChildProcess } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, type Stats } from "node:fs";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { createInterface } from "node:readline";
+import { join, resolve } from "node:path";
+import {
+  BOARD_PREVIEW_LIMIT, DEFAULT_BOARD_HOST, DEFAULT_BOARD_PORT, atomicWriteJson, baseUrlFor, boardPaths,
+  isInsideDir, isRecord, readBoardAsset, listBoardItems, readBoardItem, readBoardServerInfo,
+  sameBoardHome, saveBoardAnswers, tryDeliverBoardItem, writeBoardItem, hcRun, hcGetTerminal, type HcExecOptions,
+  type BoardItem, type BoardServerInfo,
+} from "./board.js";
+
+export type BoardTerminalGroup = "working" | "needs_attention" | "idle" | "finished";
+
+export interface BoardTerminalView {
+  address: string;
+  name: string | null;
+  agent: string | null;
+  cwd: string | null;
+  state: string;
+  status: string | null;
+  turn: number | null;
+  where: string | null;
+  parent: string | null;
+  exitCode: number | null;
+  labels: Record<string, string>;
+  group: BoardTerminalGroup;
+  workspaceMatch: boolean;
+  workspace: string | null;
+  kind: string | null;
+}
+
+export interface BoardTerminalSnapshot {
+  available: boolean;
+  terminals: BoardTerminalView[];
+  hostHome: string;
+  events: boolean;
+  updatedAt: string;
+}
+
+export interface CreateBoardServerOptions {
+  home: string;
+  host?: string;
+  port?: number;
+  publicUrl?: string | null;
+  hcEnabled?: boolean;
+  env?: NodeJS.ProcessEnv;
+  pollIntervalMs?: number;
+  deliveryIntervalMs?: number;
+}
+
+export interface BoardServerController {
+  readonly home: string;
+  readonly info: BoardServerInfo;
+  start(): Promise<BoardServerInfo>;
+  stop(): Promise<void>;
+  refreshTerminals(reason?: string): BoardTerminalSnapshot;
+  processDeliveries(): void;
+  addStopHook(hook: () => void): void;
+  clientCount(): number;
+}
+
+const SSE_HEADERS = {
+  "Content-Type": "text/event-stream; charset=utf-8",
+  "Cache-Control": "no-cache, no-transform",
+  Connection: "keep-alive",
+  "X-Accel-Buffering": "no",
+};
+
+function nowIso(): string {
+  return new Date().toISOString();
+}
+
+function parseCookies(header: string | undefined): Map<string, string> {
+  const cookies = new Map<string, string>();
+  for (const part of (header ?? "").split(";")) {
+    const index = part.indexOf("=");
+    if (index <= 0) continue;
+    const key = part.slice(0, index).trim();
+    const value = part.slice(index + 1).trim();
+    try { cookies.set(key, decodeURIComponent(value)); } catch { cookies.set(key, value); }
+  }
+  return cookies;
+}
+
+function tokenEquals(candidate: string, expected: string): boolean {
+  const a = Buffer.from(candidate);
+  const b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+function normalizedStatus(raw: Record<string, unknown>, detail: Record<string, unknown> | null): string | null {
+  if (typeof raw.status === "string") return raw.status;
+  if (isRecord(raw.status) && typeof raw.status.state === "string") return raw.status.state;
+  if (detail && isRecord(detail.status) && typeof detail.status.state === "string") return detail.status.state;
+  if (detail && typeof detail.status === "string") return detail.status;
+  return null;
+}
+
+export function classifyTerminal(
+  terminal: Pick<BoardTerminalView, "address" | "name" | "state" | "status" | "labels" | "exitCode">,
+  openTargets: Set<string>,
+): BoardTerminalGroup {
+  const status = terminal.status?.toLowerCase() ?? "";
+  const blocked = status === "blocked" || status === "error";
+  const deliveryBlocked = terminal.labels.delivery === "blocked";
+  const linked = openTargets.has(terminal.address) || (terminal.name !== null && openTargets.has(terminal.name));
+  if (linked || blocked || deliveryBlocked) return "needs_attention";
+  if (terminal.state !== "live" || terminal.exitCode !== null) return "finished";
+  if (status === "working") return "working";
+  return "idle";
+}
+
+export function buildTerminalView(
+  raw: Record<string, unknown>,
+  detail: Record<string, unknown> | null,
+  openTargets: Set<string>,
+  hostHome: string,
+  workspaceRoots: string[] = [hostHome],
+): BoardTerminalView {
+  const rawLabels = isRecord(raw.labels) ? raw.labels : {};
+  const detailLabels = detail && isRecord(detail.labels) ? detail.labels : {};
+  const labels: Record<string, string> = {};
+  for (const [key, value] of [...Object.entries(rawLabels), ...Object.entries(detailLabels)]) {
+    labels[key] = String(value);
+  }
+  const address = String(raw.address ?? "");
+  const cwd = typeof raw.cwd === "string" ? raw.cwd : null;
+  let workspace: string | null = null;
+  if (cwd) {
+    for (const root of workspaceRoots) {
+      if (!root || !isInsideDir(cwd, root)) continue;
+      if (!workspace || root.length > workspace.length) workspace = root;
+    }
+  }
+  const base = {
+    address,
+    name: typeof raw.name === "string" && raw.name ? raw.name : null,
+    agent: typeof raw.agent === "string" ? raw.agent : null,
+    cwd,
+    state: String(raw.state ?? "unknown"),
+    status: normalizedStatus(raw, detail),
+    turn: typeof raw.turn === "number" ? raw.turn : null,
+    where: typeof raw.where === "string" ? raw.where : null,
+    parent: typeof raw.parent === "string" ? raw.parent : null,
+    exitCode: typeof raw.exit_code === "number" ? raw.exit_code : (typeof raw.exitCode === "number" ? raw.exitCode : null),
+    labels,
+    workspaceMatch: workspace !== null,
+    workspace,
+    kind: labels.kind ?? null,
+    group: "idle" as BoardTerminalGroup,
+  };
+  base.group = classifyTerminal(base, openTargets);
+  return base;
+}
+
+function readBody(req: IncomingMessage, limit = 1_000_000): Promise<string> {
+  return new Promise((resolvePromise, reject) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    req.on("data", (chunk: Buffer) => {
+      size += chunk.length;
+      if (size > limit) {
+        reject(Object.assign(new Error("Request body too large"), { statusCode: 413 }));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => resolvePromise(Buffer.concat(chunks).toString("utf8")));
+    req.on("error", reject);
+  });
+}
+
+async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
+  const text = await readBody(req);
+  if (!text.trim()) return {};
+  let parsed: unknown;
+  try { parsed = JSON.parse(text); } catch {
+    throw Object.assign(new Error("Invalid JSON body"), { statusCode: 400 });
+  }
+  if (!isRecord(parsed)) throw Object.assign(new Error("Expected a JSON object body"), { statusCode: 400 });
+  return parsed;
+}
+
+function sendJson(res: ServerResponse, status: number, payload: unknown): void {
+  if (res.writableEnded) return;
+  const body = `${JSON.stringify(payload)}\n`;
+  res.writeHead(status, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
+    "Content-Length": Buffer.byteLength(body).toString(),
+  });
+  res.end(body);
+}
+
+function sendText(res: ServerResponse, status: number, text: string): void {
+  if (res.writableEnded) return;
+  res.writeHead(status, {
+    "Content-Type": "text/plain; charset=utf-8",
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+  });
+  res.end(text);
+}
+
+function serveAsset(res: ServerResponse, name: "index.html" | "app.js" | "styles.css"): void {
+  const files: Record<string, string> = {
+    "index.html": "text/html; charset=utf-8",
+    "app.js": "text/javascript; charset=utf-8",
+    "styles.css": "text/css; charset=utf-8",
+  };
+  const content = readBoardAsset(name);
+  if (content === null) {
+    sendText(res, 404, "Board asset missing. Run npm run build.\n");
+    return;
+  }
+  res.writeHead(200, {
+    "Content-Type": files[name],
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
+    "Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'",
+    "Content-Length": Buffer.byteLength(content).toString(),
+  });
+  res.end(content);
+}
+
+export function createBoardServer(options: CreateBoardServerOptions): BoardServerController {
+  const home = resolve(options.home);
+  const host = options.host ?? DEFAULT_BOARD_HOST;
+  const requestedPort = options.port ?? DEFAULT_BOARD_PORT;
+  const publicUrl = options.publicUrl ? options.publicUrl.replace(/\/+$/, "") : null;
+  const hcEnabled = options.hcEnabled !== false;
+  const env = options.env ?? process.env;
+  const hcOptions: HcExecOptions = { env };
+  const paths = boardPaths(home);
+  const token = randomBytes(32).toString("base64url");
+  const startedAt = nowIso();
+
+  let actualPort = requestedPort;
+  let serverInfo: BoardServerInfo = {
+    token,
+    pid: process.pid,
+    host,
+    port: actualPort,
+    home,
+    publicUrl,
+    startedAt,
+    url: baseUrlFor(host, actualPort, publicUrl),
+  };
+
+  const workspaces: string[] = [home];
+  const stopHooks: Array<() => void> = [];
+  const sseClients = new Set<ServerResponse>();
+  const sseTimers = new Map<ServerResponse, NodeJS.Timeout>();
+  let httpServer: Server | null = null;
+  let scheduler: NodeJS.Timeout | null = null;
+  let poller: NodeJS.Timeout | null = null;
+  let hcEventsChild: ChildProcess | null = null;
+  let hcEventsAlive = false;
+  let refreshTimer: NodeJS.Timeout | null = null;
+  let refreshPending = false;
+  let deliveryRunning = false;
+  let deliveryQueued = false;
+  let stopped = false;
+  let lastTerminalSignature = "";
+  let terminalSnapshot: BoardTerminalSnapshot = {
+    available: false,
+    terminals: [],
+    hostHome: home,
+    events: false,
+    updatedAt: startedAt,
+  };
+
+  function sameWorkspace(a: string, b: string): boolean {
+    return sameBoardHome(a, b);
+  }
+
+  function findRegistered(homePath: string): string | null {
+    return workspaces.find(workspace => sameWorkspace(workspace, homePath)) ?? null;
+  }
+
+  function loadWorkspaces(): void {
+    const parsed = (() => {
+      try { return JSON.parse(readFileSync(paths.workspacesFile, "utf8")) as unknown; } catch { return null; }
+    })();
+    if (!isRecord(parsed) || !Array.isArray(parsed.workspaces)) return;
+    for (const entry of parsed.workspaces) {
+      if (typeof entry !== "string" || !entry.trim()) continue;
+      const candidate = resolve(entry);
+      if (!existsSync(candidate) || findRegistered(candidate)) continue;
+      workspaces.push(candidate);
+    }
+  }
+
+  function persistWorkspaces(): void {
+    atomicWriteJson(paths.workspacesFile, { workspaces }, 0o600);
+  }
+
+  function collectItems(): BoardItem[] {
+    const result: BoardItem[] = [];
+    for (const workspace of workspaces) {
+      for (const item of listBoardItems(workspace)) {
+        result.push({ ...item, home: workspace });
+      }
+    }
+    return result.sort((a, b) => (b.createdAt.localeCompare(a.createdAt)) || a.id.localeCompare(b.id));
+  }
+
+  function collectOpenTargets(): Set<string> {
+    const targets = new Set<string>();
+    for (const item of collectItems()) {
+      if (item.status !== "open") continue;
+      if (item.replyTo) targets.add(item.replyTo);
+      if (item.delivery?.target) targets.add(item.delivery.target);
+    }
+    return targets;
+  }
+
+  function broadcast(event: string, data: unknown): void {
+    const frame = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+    for (const client of [...sseClients]) {
+      try {
+        if (client.writableEnded) throw new Error("closed");
+        client.write(frame);
+      } catch {
+        sseClients.delete(client);
+        const timer = sseTimers.get(client);
+        if (timer) clearInterval(timer);
+        sseTimers.delete(client);
+      }
+    }
+  }
+
+  function broadcastItems(): void {
+    broadcast("items", { hostHome: home, items: collectItems() });
+  }
+
+  function broadcastWorkspaces(): void {
+    broadcast("workspaces", { hostHome: home, workspaces: [...workspaces] });
+  }
+
+  function broadcastTerminals(): void {
+    broadcast("terminals", terminalSnapshot);
+  }
+
+  function hcLsLocal(): Array<Record<string, unknown>> | null {
+    if (!hcEnabled) return null;
+    const res = hcRun(["ls", "--all", "--json"], { ...hcOptions, timeout: 5000 });
+    if (res.error || res.status !== 0) return null;
+    let parsed: unknown;
+    try { parsed = JSON.parse(res.stdout); } catch { return null; }
+    if (!isRecord(parsed) || !Array.isArray(parsed.terminals)) return null;
+    return parsed.terminals.filter(isRecord).filter(terminal => {
+      const address = String(terminal.address ?? "");
+      return address.length > 0 && !address.includes("/");
+    });
+  }
+
+  function refreshTerminals(_reason?: string): BoardTerminalSnapshot {
+    if (stopped) return terminalSnapshot;
+    const rawTerminals = hcLsLocal();
+    if (!rawTerminals) {
+      const next: BoardTerminalSnapshot = {
+        available: false,
+        terminals: [],
+        hostHome: home,
+        events: hcEventsAlive,
+        updatedAt: nowIso(),
+      };
+      const signature = JSON.stringify({ available: next.available, terminals: next.terminals, events: next.events });
+      terminalSnapshot = next;
+      if (signature !== lastTerminalSignature) {
+        lastTerminalSignature = signature;
+        broadcastTerminals();
+      }
+      return terminalSnapshot;
+    }
+    const openTargets = collectOpenTargets();
+    const views: BoardTerminalView[] = [];
+    for (const raw of rawTerminals) {
+      const address = String(raw.address ?? "");
+      const detail = hcGetTerminal(address, { ...hcOptions, timeout: 2000 });
+      const view = buildTerminalView(raw, detail, openTargets, home, workspaces);
+      // 看板不展示单个 board 服务终端自身，避免用户误 kill 唯一实例。
+      if (view.labels.kind === "board") continue;
+      views.push(view);
+    }
+    const next: BoardTerminalSnapshot = {
+      available: true,
+      terminals: views,
+      hostHome: home,
+      events: hcEventsAlive,
+      updatedAt: nowIso(),
+    };
+    const signature = JSON.stringify({
+      available: next.available,
+      events: next.events,
+      terminals: next.terminals,
+    });
+    terminalSnapshot = next;
+    if (signature !== lastTerminalSignature) {
+      lastTerminalSignature = signature;
+      broadcastTerminals();
+    }
+    return terminalSnapshot;
+  }
+
+  function scheduleRefresh(delay = 75): void {
+    if (refreshPending || stopped) return;
+    refreshPending = true;
+    refreshTimer = setTimeout(() => {
+      refreshPending = false;
+      refreshTimer = null;
+      refreshTerminals("events");
+    }, delay);
+    refreshTimer.unref?.();
+  }
+
+  function startHcEvents(): void {
+    if (!hcEnabled || !existsSync(join(home, ".herdr-bots"))) return;
+    try {
+      const child = spawn("hc", ["events", "--json"], {
+        env,
+        stdio: ["ignore", "pipe", "ignore"],
+      });
+      hcEventsChild = child;
+      hcEventsAlive = true;
+      child.on("error", () => {
+        hcEventsAlive = false;
+        if (hcEventsChild === child) hcEventsChild = null;
+        scheduleRefresh();
+      });
+      child.on("exit", () => {
+        hcEventsAlive = false;
+        if (hcEventsChild === child) hcEventsChild = null;
+        scheduleRefresh();
+      });
+      if (child.stdout) {
+        const lines = createInterface({ input: child.stdout });
+        lines.on("line", (line) => {
+          if (!line.trim()) return;
+          scheduleRefresh();
+        });
+      }
+    } catch {
+      hcEventsAlive = false;
+    }
+  }
+
+  function processOnce(): void {
+    for (const workspace of [...workspaces]) {
+      let items: BoardItem[];
+      try { items = listBoardItems(workspace); } catch { continue; }
+      for (const item of items) {
+        if (item.status !== "answered") continue;
+        if (item.delivery?.status !== "delivering") continue;
+        let updated: BoardItem;
+        try {
+          updated = tryDeliverBoardItem(workspace, item.id, { env, hc: hcEnabled });
+        } catch {
+          continue;
+        }
+        if (updated.delivery.status !== item.delivery.status ||
+            updated.delivery.attempts !== item.delivery.attempts ||
+            updated.delivery.deliveredAt !== item.delivery.deliveredAt ||
+            updated.delivery.error !== item.delivery.error) {
+          broadcastItems();
+        }
+      }
+    }
+  }
+
+  function processDeliveries(): void {
+    if (stopped) return;
+    if (deliveryRunning) {
+      deliveryQueued = true;
+      return;
+    }
+    deliveryRunning = true;
+    try {
+      do {
+        deliveryQueued = false;
+        processOnce();
+      } while (deliveryQueued && !stopped);
+    } finally {
+      deliveryRunning = false;
+    }
+  }
+
+  function isAuthorized(req: IncomingMessage): boolean {
+    const header = req.headers.authorization;
+    if (typeof header === "string" && header.startsWith("Bearer ")) {
+      if (tokenEquals(header.slice(7).trim(), token)) return true;
+    }
+    const cookies = parseCookies(req.headers.cookie);
+    const cookieToken = cookies.get("bots_board_token");
+    return Boolean(cookieToken && tokenEquals(cookieToken, token));
+  }
+
+  function allowedOrigins(req: IncomingMessage): Set<string> {
+    const allowed = new Set<string>();
+    if (req.headers.host) {
+      try { allowed.add(new URL(`http://${req.headers.host}`).origin); } catch { /* ignore */ }
+    }
+    if (publicUrl) {
+      try { allowed.add(new URL(publicUrl).origin); } catch { /* ignore */ }
+    }
+    return allowed;
+  }
+
+  function csrfAllowed(req: IncomingMessage): boolean {
+    const origin = req.headers.origin;
+    if (typeof origin === "string" && origin) {
+      let originNorm: string;
+      try { originNorm = new URL(origin).origin; } catch { return false; }
+      if (!allowedOrigins(req).has(originNorm)) return false;
+    }
+    const site = req.headers["sec-fetch-site"];
+    if (typeof site === "string" && site) {
+      const normalized = site.toLowerCase();
+      if (normalized !== "same-origin" && normalized !== "none") return false;
+    }
+    return true;
+  }
+
+  function validateTerminalId(id: unknown): string {
+    if (typeof id !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(id)) {
+      throw Object.assign(new Error("Invalid terminal id"), { statusCode: 400 });
+    }
+    return id;
+  }
+
+  function validateManageableTerminal(idValue: unknown): string {
+    const id = validateTerminalId(idValue);
+    if (id.includes("/")) {
+      throw Object.assign(new Error("Remote terminals are not managed by this board"), { statusCode: 400 });
+    }
+    const raw = hcGetTerminal(id, { ...hcOptions, timeout: 2000 });
+    if (!raw) throw Object.assign(new Error("Terminal not found"), { statusCode: 404 });
+    const labels = isRecord(raw.labels) ? raw.labels : {};
+    if (labels.kind === "board") {
+      throw Object.assign(new Error("The board terminal cannot be managed through the board API"), { statusCode: 403 });
+    }
+    return id;
+  }
+
+  function registerWorkspace(rawHome: unknown): string {
+    if (typeof rawHome !== "string" || !rawHome.trim() || rawHome.includes("\0")) {
+      throw Object.assign(new Error("Expected a non-empty workspace path"), { statusCode: 400 });
+    }
+    const candidate = resolve(rawHome.trim());
+    let real: string;
+    try { real = realpathSync(candidate); } catch {
+      throw Object.assign(new Error(`Workspace directory not found: ${candidate}`), { statusCode: 400 });
+    }
+    if (!statSync(real).isDirectory()) {
+      throw Object.assign(new Error(`Workspace is not a directory: ${real}`), { statusCode: 400 });
+    }
+    const existing = findRegistered(real);
+    if (!existing) {
+      workspaces.push(real);
+      persistWorkspaces();
+      broadcastWorkspaces();
+    }
+    return existing ?? real;
+  }
+
+  async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const method = (req.method ?? "GET").toUpperCase();
+    const url = new URL(req.url ?? "/", "http://127.0.0.1");
+    const pathname = url.pathname;
+
+    if (pathname === "/api/health") {
+      if (method !== "GET") { sendJson(res, 405, { error: "method not allowed" }); return; }
+      sendJson(res, 200, { ok: true, pid: process.pid, home, port: actualPort });
+      return;
+    }
+
+    if (pathname === "/" || pathname === "/index.html") {
+      if (method !== "GET" && method !== "HEAD") { sendText(res, 405, "Method not allowed\n"); return; }
+      const queryToken = url.searchParams.get("token");
+      if (queryToken !== null) {
+        if (!tokenEquals(queryToken, token)) { sendText(res, 401, "Invalid board token\n"); return; }
+        const cookie = `bots_board_token=${encodeURIComponent(token)}; HttpOnly; SameSite=Strict; Path=/`;
+        res.writeHead(302, {
+          Location: "/",
+          "Set-Cookie": cookie,
+          "Cache-Control": "no-store",
+          "Referrer-Policy": "no-referrer",
+        });
+        res.end();
+        return;
+      }
+      if (!isAuthorized(req)) {
+        sendText(res, 401, 'Board authorization required. Open the direct URL printed by "bots board" or "bots ask".\n');
+        return;
+      }
+      serveAsset(res, "index.html");
+      return;
+    }
+    if (pathname === "/app.js" || pathname === "/styles.css") {
+      if (method !== "GET" && method !== "HEAD") { sendText(res, 405, "Method not allowed\n"); return; }
+      serveAsset(res, pathname === "/app.js" ? "app.js" : "styles.css");
+      return;
+    }
+
+    if (!pathname.startsWith("/api/")) {
+      sendText(res, 404, "Not found\n");
+      return;
+    }
+
+    if (!isAuthorized(req)) {
+      sendJson(res, 401, { error: "unauthorized" });
+      return;
+    }
+
+    const mutating = method === "POST" || method === "PUT" || method === "PATCH" || method === "DELETE";
+    if (mutating && !csrfAllowed(req)) {
+      sendJson(res, 403, { error: "forbidden" });
+      return;
+    }
+
+    try {
+      if (pathname === "/api/workspaces" && method === "GET") {
+        sendJson(res, 200, { hostHome: home, workspaces: [...workspaces] });
+        return;
+      }
+
+      if (pathname === "/api/workspaces/register" && method === "POST") {
+        const body = await readJsonBody(req);
+        registerWorkspace(body.home);
+        broadcastItems();
+        sendJson(res, 200, { hostHome: home, workspaces: [...workspaces] });
+        setImmediate(() => processDeliveries());
+        return;
+      }
+
+      if (pathname === "/api/items" && method === "GET") {
+        const filterHome = url.searchParams.get("home");
+        let items = collectItems();
+        if (filterHome) {
+          const registered = findRegistered(filterHome);
+          items = registered ? items.filter(item => sameWorkspace(item.home, registered)) : [];
+        }
+        sendJson(res, 200, { hostHome: home, workspaces: [...workspaces], items });
+        return;
+      }
+
+      if (pathname === "/api/items/submit" && method === "POST") {
+        const body = await readJsonBody(req);
+        const registered = typeof body.home === "string" ? findRegistered(body.home) : null;
+        if (!registered) { sendJson(res, 400, { error: "workspace not registered" }); return; }
+        if (typeof body.id !== "string" || !body.id) { sendJson(res, 400, { error: "missing item id" }); return; }
+        let item: BoardItem;
+        try {
+          item = saveBoardAnswers(registered, body.id, body.answers);
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          const status = /not found/i.test(message) ? 404 : 400;
+          sendJson(res, status, { error: message });
+          return;
+        }
+        broadcastItems();
+        sendJson(res, 200, { item, saved: true });
+        setImmediate(() => processDeliveries());
+        return;
+      }
+
+      if (pathname === "/api/items/deliver" && method === "POST") {
+        const body = await readJsonBody(req);
+        const registered = typeof body.home === "string" ? findRegistered(body.home) : null;
+        if (!registered) { sendJson(res, 400, { error: "workspace not registered" }); return; }
+        if (typeof body.id !== "string" || !body.id) { sendJson(res, 400, { error: "missing item id" }); return; }
+        let item: BoardItem;
+        try {
+          item = readBoardItem(registered, body.id);
+        } catch {
+          sendJson(res, 404, { error: "item not found" });
+          return;
+        }
+        if (item.status !== "answered") {
+          sendJson(res, 409, { error: "item has not been answered yet" });
+          return;
+        }
+        if (body.replyTo !== undefined) {
+          if (typeof body.replyTo !== "string" || !body.replyTo.trim() ||
+              !/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(body.replyTo.trim())) {
+            sendJson(res, 400, { error: "invalid replyTo terminal" });
+            return;
+          }
+          item = {
+            ...item,
+            delivery: {
+              status: "delivering",
+              target: body.replyTo.trim(),
+              attempts: item.delivery?.attempts ?? 0,
+            },
+          };
+        } else {
+          item = {
+            ...item,
+            delivery: {
+              status: "delivering",
+              target: item.delivery?.target ?? item.replyTo ?? null,
+              attempts: item.delivery?.attempts ?? 0,
+            },
+          };
+        }
+        const updated = writeBoardItem(registered, item);
+        broadcastItems();
+        sendJson(res, 200, { item: updated });
+        setImmediate(() => processDeliveries());
+        return;
+      }
+
+      if (pathname === "/api/items/file" && method === "GET") {
+        const homeParam = url.searchParams.get("home");
+        const idParam = url.searchParams.get("id");
+        const fileParam = url.searchParams.get("path");
+        const registered = homeParam ? findRegistered(homeParam) : null;
+        if (!registered || !idParam || !fileParam) {
+          sendJson(res, 400, { error: "missing file preview parameters" });
+          return;
+        }
+        let item: BoardItem;
+        try { item = readBoardItem(registered, idParam); } catch {
+          sendJson(res, 404, { error: "item not found" });
+          return;
+        }
+        if (!item.files.includes(fileParam)) {
+          sendJson(res, 403, { error: "file is not in the item whitelist" });
+          return;
+        }
+        let canonical: string;
+        try { canonical = realpathSync(fileParam); } catch {
+          sendJson(res, 404, { error: "file not found" });
+          return;
+        }
+        if (canonical !== fileParam || !item.files.includes(canonical)) {
+          sendJson(res, 403, { error: "file path is no longer permitted" });
+          return;
+        }
+        let info: Stats;
+        try { info = statSync(canonical); } catch {
+          sendJson(res, 404, { error: "file not found" });
+          return;
+        }
+        if (!info.isFile()) { sendJson(res, 403, { error: "not a regular file" }); return; }
+        if (info.size > BOARD_PREVIEW_LIMIT) {
+          sendJson(res, 413, { error: "file too large", limit: BOARD_PREVIEW_LIMIT });
+          return;
+        }
+        const content = readFileSync(canonical, "utf8");
+        sendJson(res, 200, { path: canonical, content, size: info.size });
+        return;
+      }
+
+      if (pathname === "/api/terminals" && method === "GET") {
+        const snapshot = refreshTerminals("api");
+        const scope = url.searchParams.get("scope") === "all" ? "all" : "current";
+        const terminals = scope === "all"
+          ? snapshot.terminals
+          : snapshot.terminals.filter(terminal => terminal.workspaceMatch);
+        sendJson(res, 200, {
+          available: snapshot.available,
+          events: snapshot.events,
+          hostHome: home,
+          scope,
+          total: snapshot.terminals.length,
+          terminals,
+          updatedAt: snapshot.updatedAt,
+        });
+        return;
+      }
+
+      if (pathname === "/api/terminals/read" && method === "GET") {
+        const id = validateTerminalId(url.searchParams.get("id"));
+        const rawLines = Number(url.searchParams.get("lines") ?? 200);
+        const lines = Number.isFinite(rawLines) ? Math.max(1, Math.min(2000, Math.floor(rawLines))) : 200;
+        if (!hcEnabled) { sendJson(res, 503, { error: "hc unavailable" }); return; }
+        const result = hcRun(["read", id, "--lines", String(lines), "--json"], { env, timeout: 8000 });
+        if (result.error || result.status !== 0) {
+          sendJson(res, 502, { error: `${result.stdout ?? ""}${result.stderr ?? ""}`.trim() || "hc read failed" });
+          return;
+        }
+        let output = result.stdout;
+        let complete: unknown = null;
+        try {
+          const parsed = JSON.parse(result.stdout) as Record<string, unknown>;
+          if (typeof parsed.text === "string") output = parsed.text;
+          complete = parsed.complete ?? null;
+        } catch { /* plain text output */ }
+        sendJson(res, 200, { id, output, complete });
+        return;
+      }
+
+      if ((pathname === "/api/terminals/kill" || pathname === "/api/terminals/rm") && method === "POST") {
+        const body = await readJsonBody(req);
+        if (!hcEnabled) { sendJson(res, 503, { error: "hc unavailable" }); return; }
+        const id = validateManageableTerminal(body.id);
+        const action = pathname.endsWith("/kill") ? "kill" : "rm";
+        const result = hcRun([action, id], { env, timeout: 8000 });
+        if (result.error || result.status !== 0) {
+          sendJson(res, 502, { error: `${result.stdout ?? ""}${result.stderr ?? ""}`.trim() || `hc ${action} failed` });
+          return;
+        }
+        setTimeout(() => refreshTerminals("after-terminal-action"), 100).unref?.();
+        sendJson(res, 200, { ok: true, action, id });
+        return;
+      }
+
+      if (pathname === "/api/events" && method === "GET") {
+        res.writeHead(200, {
+          ...SSE_HEADERS,
+          "X-Content-Type-Options": "nosniff",
+          "X-Frame-Options": "DENY",
+          "Referrer-Policy": "no-referrer",
+        });
+        refreshTerminals("sse-initial");
+        res.write(`event: ready\ndata: ${JSON.stringify({ pid: process.pid, home, hostHome: home })}\n\n`);
+        res.write(`event: workspaces\ndata: ${JSON.stringify({ hostHome: home, workspaces: [...workspaces] })}\n\n`);
+        res.write(`event: items\ndata: ${JSON.stringify({ hostHome: home, items: collectItems() })}\n\n`);
+        res.write(`event: terminals\ndata: ${JSON.stringify(terminalSnapshot)}\n\n`);
+        sseClients.add(res);
+        const heartbeat = setInterval(() => {
+          try { res.write(": ping\n\n"); } catch { /* closed */ }
+        }, 15000);
+        heartbeat.unref?.();
+        sseTimers.set(res, heartbeat);
+        const cleanup = () => {
+          sseClients.delete(res);
+          const timer = sseTimers.get(res);
+          if (timer) clearInterval(timer);
+          sseTimers.delete(res);
+        };
+        req.on("close", cleanup);
+        res.on("close", cleanup);
+        res.on("error", cleanup);
+        return;
+      }
+
+      if (pathname === "/api/shutdown" && method === "POST") {
+        sendJson(res, 200, { ok: true, pid: process.pid, home });
+        setImmediate(() => { void controller.stop(); });
+        return;
+      }
+
+      sendJson(res, 404, { error: "not found" });
+    } catch (error) {
+      const statusCode = (error as { statusCode?: number }).statusCode ?? 500;
+      const message = error instanceof Error ? error.message : String(error);
+      sendJson(res, statusCode, { error: message });
+    }
+  }
+
+  const controller: BoardServerController = {
+    home,
+    get info() { return serverInfo; },
+    async start(): Promise<BoardServerInfo> {
+      if (httpServer) return serverInfo;
+      mkdirSync(paths.dir, { recursive: true, mode: 0o700 });
+      mkdirSync(paths.itemsDir, { recursive: true, mode: 0o700 });
+      loadWorkspaces();
+      persistWorkspaces();
+      httpServer = createServer((req, res) => {
+        void handleRequest(req, res).catch((error) => {
+          const message = error instanceof Error ? error.message : String(error);
+          if (!res.headersSent) sendJson(res, 500, { error: message });
+          else res.end();
+        });
+      });
+      await new Promise<void>((resolvePromise, reject) => {
+        const onError = (error: Error) => {
+          httpServer?.removeListener("listening", onListening);
+          const failed = httpServer;
+          httpServer = null;
+          failed?.close();
+          reject(error);
+        };
+        const onListening = () => {
+          httpServer?.removeListener("error", onError);
+          resolvePromise();
+        };
+        httpServer!.once("error", onError);
+        httpServer!.once("listening", onListening);
+        httpServer!.listen(requestedPort, host);
+      });
+      const address = httpServer.address();
+      if (address && typeof address === "object") actualPort = address.port;
+      serverInfo = {
+        token,
+        pid: process.pid,
+        host,
+        port: actualPort,
+        home,
+        publicUrl,
+        startedAt,
+        url: baseUrlFor(host, actualPort, publicUrl),
+      };
+      atomicWriteJson(paths.serverFile, serverInfo, 0o600);
+      startHcEvents();
+      refreshTerminals("startup");
+      scheduler = setInterval(() => processDeliveries(), options.deliveryIntervalMs ?? 1000);
+      scheduler.unref?.();
+      poller = setInterval(() => refreshTerminals("poll"), options.pollIntervalMs ?? 5000);
+      poller.unref?.();
+      setImmediate(() => processDeliveries());
+      return serverInfo;
+    },
+    async stop(): Promise<void> {
+      if (stopped) return;
+      stopped = true;
+      if (scheduler) clearInterval(scheduler);
+      if (poller) clearInterval(poller);
+      if (refreshTimer) clearTimeout(refreshTimer);
+      scheduler = null;
+      poller = null;
+      refreshTimer = null;
+      if (hcEventsChild) {
+        try { hcEventsChild.kill("SIGTERM"); } catch { /* already exited */ }
+        hcEventsChild = null;
+      }
+      hcEventsAlive = false;
+      for (const client of [...sseClients]) {
+        try { client.end(); } catch { /* closed */ }
+        const timer = sseTimers.get(client);
+        if (timer) clearInterval(timer);
+        sseTimers.delete(client);
+      }
+      sseClients.clear();
+      if (httpServer) {
+        const server = httpServer;
+        httpServer = null;
+        await new Promise<void>((resolvePromise) => {
+          server.close(() => resolvePromise());
+          server.closeAllConnections?.();
+        });
+      }
+      const current = readBoardServerInfo(home);
+      if (current && current.pid === process.pid && current.token === token) {
+        rmSync(paths.serverFile, { force: true });
+      }
+      try {
+        const lock = JSON.parse(readFileSync(paths.lockFile, "utf8")) as { pid?: number };
+        if (lock.pid === process.pid) rmSync(paths.lockFile, { force: true });
+      } catch { /* no lock file */ }
+      for (const hook of stopHooks.splice(0)) {
+        try { hook(); } catch { /* cleanup best-effort */ }
+      }
+    },
+    refreshTerminals,
+    processDeliveries,
+    addStopHook(hook: () => void) { stopHooks.push(hook); },
+    clientCount: () => sseClients.size,
+  };
+
+  return controller;
+}

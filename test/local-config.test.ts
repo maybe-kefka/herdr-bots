@@ -26,7 +26,7 @@ function fixture(t: TestContext) {
   const config = join(meta, "config.local.jsonc");
   const configure = ({ bots, ...defaults }: Record<string, unknown>) =>
     writeFileSync(config, JSON.stringify({ defaults: { launch: { cli: "pi" }, ...defaults }, bots }));
-  const plan = () => buildLaunchPlan("reviewer", { homeOpts: home, cwd, repo: cwd });
+  const plan = () => buildLaunchPlan("reviewer", { board: false, homeOpts: home, cwd, repo: cwd });
   return { root, home, cwd, meta, bot, native, skill, config, configure, plan };
 }
 
@@ -43,7 +43,7 @@ test("trust matches real working directories from the caller, including worktree
   assert.equal(p.cliCommand.trust.matchedRoot, realpathSync.native(cwd));
   assert.equal(p.config.sources.trustedRoots.file, base);
   assert.ok(p.cliCommand.args.includes("--approve"));
-  const preview = dir => buildLaunchPlan("reviewer", { homeOpts: home, cwd: dir, repo: cwd, bg: true });
+  const preview = dir => buildLaunchPlan("reviewer", { board: false, homeOpts: home, cwd: dir, repo: cwd, bg: true });
   const worktree = join(cwd, ".worktrees", "task");
   const sibling = join(root, "target-copy");
   mkdirSync(worktree, { recursive: true });
@@ -76,7 +76,7 @@ test("AGY trusts only the real cwd for one launch and keeps tool permissions sep
   const configure = (trust = "inherit") => writeFileSync(config, JSON.stringify({
     trustedRoots: [cwd], defaults: { launch: { cli: "agy" }, trust },
   }));
-  const preview = (dir, bg = false) => buildLaunchPlan("reviewer", { homeOpts: home, cwd: dir, mode: "ro", bg });
+  const preview = (dir, bg = false) => buildLaunchPlan("reviewer", { board: false, homeOpts: home, cwd: dir, mode: "ro", bg });
   configure();
   for (const bg of [true, false]) {
     const p = await preview(alias, bg);
@@ -105,6 +105,7 @@ test("session rules survive all optional context and skill filters in every buil
   for (const cli of ["pi", "codex", "agy"]) {
     for (const bg of [false, true]) {
       const { cliCommand: cmd, hcCommand, taskEnvelope } = await buildLaunchPlan("reviewer", {
+        board: false,
         homeOpts: home, cli, cwd, bg, noRepo: true, ephemeral: true,
       });
       assert.deepEqual(cmd.context.promptFiles.map(f => f.layer), ["session"]);
@@ -143,13 +144,13 @@ test("cwd skills are independent of native instructions and can be selected per 
   assert.ok(!cmd.args.includes(join(native, "one")));
   assert.deepEqual(cmd.context.missingSkillPaths, [join(native, "absent")]);
   initBot("worker", { homeOpts: home, callerCwd: home });
-  const worker = await buildLaunchPlan("worker", { homeOpts: home, cwd, bg: true, cli: "pi", model: "m" });
+  const worker = await buildLaunchPlan("worker", { board: false, homeOpts: home, cwd, bg: true, cli: "pi", model: "m" });
   assert.ok(!worker.hcCommand!.args.includes(native));
   assert.ok(!worker.cliCommand.args.includes("--no-context-files"));
   configure({ context: { cwd: false }, skills: { cwd: true } });
   assert.ok((await plan()).cliCommand.args.includes("--no-context-files"));
   assert.ok((await plan()).cliCommand.args.includes(native));
-  const codexArgs = (await buildLaunchPlan("worker", { homeOpts: home, cwd, cli: "codex" })).cliCommand.args;
+  const codexArgs = (await buildLaunchPlan("worker", { board: false, homeOpts: home, cwd, cli: "codex" })).cliCommand.args;
   assert.ok(codexArgs.some((arg, i) => arg === "-c" && codexArgs[i + 1] === "project_doc_max_bytes=0"));
 });
 
@@ -185,7 +186,7 @@ test("explicit cwd selection works in the home project and peers use caller sett
   const { home, root, cwd, native, skill, configure, plan } = fixture(t);
   const local = join(home, ".agents", "skills");
   skill(join(local, "one"));
-  const atHome = () => buildLaunchPlan("reviewer", { homeOpts: home, cwd: home });
+  const atHome = () => buildLaunchPlan("reviewer", { board: false, homeOpts: home, cwd: home });
   assert.ok(!(await atHome()).cliCommand.args.includes(local));
   configure({ skills: { cwd: true } });
   assert.ok((await atHome()).cliCommand.args.includes(local));
@@ -198,7 +199,7 @@ test("explicit cwd selection works in the home project and peers use caller sett
   configure({ skills: { cwd: true }, bots: {
     "team:reviewer": { launch: { cli: "pi", model: "peer-only" }, skills: { cwd: ["one"] } },
   } });
-  const p = await buildLaunchPlan("team:reviewer", { homeOpts: home, cwd });
+  const p = await buildLaunchPlan("team:reviewer", { board: false, homeOpts: home, cwd });
   assert.equal(p.launch.model, "peer-only");
   assert.deepEqual(p.cliCommand.context.promptFiles.map(f => f.layer), ["session", "bot"]);
   assert.equal(p.cliCommand.context.promptFiles[0].path, join(PACKAGE_ROOT, "assets/session-rules.md"));
@@ -220,7 +221,7 @@ test("missing selections stay visible without broadening to a parent directory",
     join(p.repoContext!.dir, "skills", "missing"), join(native, "incomplete"),
   ]);
   assert.ok(p.cliCommand.context.skillPaths.every(path => !path.startsWith(cwd)));
-  const noRepo = await buildLaunchPlan("reviewer", { homeOpts: home, cwd, noRepo: true });
+  const noRepo = await buildLaunchPlan("reviewer", { board: false, homeOpts: home, cwd, noRepo: true });
   assert.deepEqual(noRepo.cliCommand.context.missingSkillPaths, [join(native, "incomplete")]);
 });
 
@@ -240,6 +241,7 @@ test("capability degradation notes cover every unsupported request while Pi stay
   const { home, cwd, bot, configure, meta } = fixture(t);
   configure({});
   const piPlan = await buildLaunchPlan("reviewer", {
+    board: false,
     homeOpts: home, cwd, repo: cwd, cli: "pi", provider: "p", model: "m", thinking: "high", ephemeral: true,
   });
   assert.deepEqual(piPlan.cliCommand.notes, []);
@@ -249,6 +251,7 @@ test("capability degradation notes cover every unsupported request while Pi stay
   }));
   configure({ context: { cwd: false } });
   const agyPlan = await buildLaunchPlan("reviewer", {
+    board: false,
     homeOpts: home, cwd, repo: cwd, cli: "agy", provider: "provider-x", thinking: "high", ephemeral: true,
   });
   const agyNotes = agyPlan.cliCommand.notes.join("\n");
@@ -263,6 +266,7 @@ test("capability degradation notes cover every unsupported request while Pi stay
   assert.equal(agyPlan.childEnvVars.AGY_CLI_DISABLE_AUTO_UPDATE, "true");
 
   const codexPlan = await buildLaunchPlan("reviewer", {
+    board: false,
     homeOpts: home, cwd, repo: cwd, cli: "codex", provider: "provider-x", thinking: "high",
   });
   const codexNotes = codexPlan.cliCommand.notes.join("\n");
@@ -276,6 +280,7 @@ test("capability degradation notes cover every unsupported request while Pi stay
 
   initTeam(resolveBotsPaths(home), "crew", "reviewer", true);
   const teamPlan = await buildLaunchPlan("", {
+    board: false,
     homeOpts: home, team: "crew", cwd, cli: "codex", provider: "p",
   });
   assert.match(teamPlan.cliCommand.notes.join("\n"), /does not support custom session directories/);
@@ -288,6 +293,7 @@ test("capability degradation notes cover every unsupported request while Pi stay
     build: ({ context }) => ({ args: [context.promptFiles[0].path] })
   }`);
   const plainPlan = await buildLaunchPlan("reviewer", {
+    board: false,
     homeOpts: home, cwd, repo: cwd, cli: "plain", provider: "p", thinking: "high", ephemeral: true,
   });
   const plainNotes = plainPlan.cliCommand.notes.join("\n");
@@ -298,6 +304,7 @@ test("capability degradation notes cover every unsupported request while Pi stay
   assert.match(plainNotes, /does not support --ephemeral/);
   writeFileSync(join(bot, "bot.jsonc"), JSON.stringify({ mode: "rw", includeBotsSkill: true, skills: ["missing-skill"] }));
   const missingPi = await buildLaunchPlan("reviewer", {
+    board: false,
     homeOpts: home, cwd, repo: cwd, cli: "pi",
   });
   assert.ok(missingPi.cliCommand.notes.some(note => note.startsWith("Skipped missing skill path: ")));

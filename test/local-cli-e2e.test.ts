@@ -270,7 +270,7 @@ test("console launches with the caller CLI and dispatch plans address its direct
     const rules = readFileSync(plan.cliCommand.context.promptFiles[0].path, "utf8");
     for (const marker of ["hc get", "hc send", "[RESULT]", "[BLOCKED]"]) assert.ok(rules.includes(marker), marker);
   }
-  bots("run", "console", "--cwd", target);
+  bots("run", "console", "--cwd", target, "--no-board");
   assert.equal(readFileSync(join(home, "console.done"), "utf8"), target);
 });
 
@@ -337,7 +337,7 @@ test("local coord and its child use the caller's CLI and canonical memory in an 
     assert.equal(plan.childEnvVars.PATH.split(delimiter)[0], runtime);
     assert.equal(existsSync(runtime), false);
   }
-  bots("run", "coordinator", "--cwd", worktree);
+  bots("run", "coordinator", "--cwd", worktree, "--no-board");
   for (const name of ["coordinator", "helper"]) {
     assert.equal(readFileSync(join(home, `${name}.done`), "utf8"), target);
   }
@@ -349,7 +349,7 @@ test("local coord and its child use the caller's CLI and canonical memory in an 
 
 test("direct Node entrypoint provides runtime bots without any project bin", (t) => {
   const { bots, meta, target, repoMemory } = smokeWorkspace(t);
-  bots("run", "helper", "--cwd", target);
+  bots("run", "helper", "--cwd", target, "--no-board");
   assert.equal(existsSync(join(meta, "bin")), false);
   assert.equal(existsSync(join(meta, "runtime", "bin", "bots")), true);
   assert.equal(readFileSync(repoMemory, "utf8"), "repo memory from helper");
@@ -403,7 +403,7 @@ for (const scenario of ["handoff", "blocked", "early exit", "silent success", "d
     const teamLaunch = scenario === "silent success";
     if (teamLaunch) bots("team", "init", "delivery", "--bot", "helper");
     const prefix = teamLaunch ? ["team"] : [];
-    const args = [teamLaunch ? "delivery" : "helper", "--cwd", target, "--bg", "--async", "--name", name, "--task", "check delivery",
+    const args = [teamLaunch ? "delivery" : "helper", "--cwd", target, "--bg", "--async", "--no-board", "--name", name, "--task", "check delivery",
       "--scope", "async-smoke"];
     if (scenario === "startup timeout") args.push("--blocked-timeout", "1");
     const ids = [name];
@@ -501,7 +501,7 @@ for (const team of [false, true]) {
     try {
       if (team) bots("team", "init", "smoke", "--bot", "helper");
       const command = team ? ["team", "run", "smoke"] : ["run", "helper"];
-      bots(...command, "--bg", "--cwd", target, "--name", name, "--scope", "smoke-bg");
+      bots(...command, "--bg", "--cwd", target, "--no-board", "--name", name, "--scope", "smoke-bg");
       launched = true;
       const result = JSON.parse(execFileSync("hc", ["wait", name, "--timeout", "20", "--json"], options));
       assert.equal(result.exit_code, 0, JSON.stringify(result));

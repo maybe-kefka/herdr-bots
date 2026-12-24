@@ -28,6 +28,8 @@ import { listRepoDocs, resolveRepoContext } from "./repo-docs.js";
 import { launchEnvironment, parentEnvironment } from "./launch-env.js";
 import { configuredCommands, resolveLaunch } from "./launch.js";
 import { launcherFiles, WINDOWS_LAUNCHER_HELPER } from "./launchers.js";
+import { baseUrlFor, BOARD_TERMINAL_NAME, hcAvailable, hcGetTerminal, hcRun, isRecord } from "./board.js";
+import { boardPlanState, ensureBoardRunningSync } from "./board-service.js";
 
 export function shellQuote(arg: string): string {
   if (/^[a-zA-Z0-9_./:=+-]+$/.test(arg)) return arg;
@@ -148,6 +150,78 @@ export interface LaunchPlanOptions extends LaunchOverrides {
   mode?: BotMode;
   fallbackIndex?: number | null;
   ephemeral?: boolean;
+  board?: boolean;
+  env?: NodeJS.ProcessEnv;
+}
+
+// 顶层 Bot 由用户或外部调度直接启动；Bot/Team 会话内派生的子代理必须保留原父 Agent 关系。
+export function isChildAgentLaunch(env: NodeJS.ProcessEnv = process.env): boolean {
+  if (env.BOTS_CURRENT_BOT || env.BOTS_CURRENT_TEAM || env.BOTS_CURRENT_ROLE) return true;
+  const terminalId = env.HC_TERMINAL_ID;
+  if (!terminalId || terminalId.includes("/")) return false;
+  const detail = hcGetTerminal(terminalId, { env, timeout: 2500 });
+  const labels = isRecord(detail?.labels) ? detail.labels : {};
+  return labels.kind === "agent";
+}
+
+export function isTopLevelLaunch(env: NodeJS.ProcessEnv = process.env): boolean {
+  return !isChildAgentLaunch(env);
+}
+
+type AgentHcFields = Pick<LaunchPlan, "bot" | "mode" | "team" | "cwd" | "childEnvVars" | "launch" | "cliCommand"> & {
+  scope?: string;
+  owner?: string;
+  watcher?: LaunchPlan["watcher"];
+};
+
+function buildAgentHcRunArgs(
+  fields: AgentHcFields,
+  options: { name?: string; json: boolean; parentId?: string | null },
+): string[] {
+  const { bot, mode, team, cwd, childEnvVars, cliCommand } = fields;
+  const args = ["run", "--bg"];
+  if (options.json) args.push("--json");
+  if (options.name) args.push("--name", options.name);
+  if (options.parentId) args.push("--parent", options.parentId, "--outlive-parent", "--no-notify");
+  args.push(
+    "--cwd", cwd,
+    "--label", "kind=agent",
+    "--label", `bot=${bot.name}`,
+    "--label", `role=${bot.role}`,
+    "--label", `mode=${mode}`,
+    "--label", `spawn=${bot.spawn}`,
+  );
+  if (team) args.push("--label", `team=${team.team}`, "--label", `run=${team.runId}`);
+  if (fields.scope) args.push("--label", `scope=${fields.scope}`);
+  if (fields.owner) args.push("--label", `owner=${fields.owner}`);
+  if (fields.watcher) args.push("--label", "delivery=pending");
+  args.push("--");
+  if (process.platform === "win32") {
+    // Windows lacks env(1). Pass data as argv to avoid cmd.exe expansion.
+    args.push(process.execPath, "-e", [
+      "Object.assign(process.env, JSON.parse(process.argv[1]));",
+      "const result = require('node:child_process').spawnSync(process.argv[2], process.argv.slice(3), {stdio:'inherit'});",
+      "if (result.error) throw result.error;",
+      "process.exitCode = result.status ?? 1;",
+    ].join("\n"), "--", JSON.stringify(childEnvVars));
+  } else {
+    args.push("env", ...Object.entries(childEnvVars).map(([k, v]) => `${k}=${v}`));
+  }
+  if (fields.launch.envSource) {
+    const entry = join(PACKAGE_ROOT, import.meta.url.endsWith(".mjs") ? "bots.mjs" : "dist/entry.js");
+    args.push(process.execPath, entry, "--internal-launch-env", JSON.stringify(fields.launch.envSource));
+  }
+  args.push(cliCommand.cmd, ...cliCommand.args);
+  return args;
+}
+
+function insertParentFlags(args: string[], boardId: string): string[] {
+  if (args.includes("--parent")) return args;
+  const delimiterIndex = args.indexOf("--");
+  const next = [...args];
+  if (delimiterIndex === -1) next.push("--parent", boardId, "--outlive-parent", "--no-notify");
+  else next.splice(delimiterIndex, 0, "--parent", boardId, "--outlive-parent", "--no-notify");
+  return next;
 }
 
 export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOptions = {}): Promise<LaunchPlan> {
@@ -194,6 +268,38 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
 
   const config = teamConfig ?? loadConfig(callerPaths.home);
   const settings = resolveSettings(config, bot, ref.raw, cwd, team);
+  const env = options.env ?? process.env;
+  const topLevel = isTopLevelLaunch(env);
+  let boardEnabled: boolean;
+  let boardReason: NonNullable<LaunchPlan["board"]["reason"]>;
+  if (options.board === false) {
+    boardEnabled = false;
+    boardReason = "--no-board";
+  } else if (options.board === true) {
+    boardEnabled = true;
+    boardReason = "--board";
+  } else if (settings.board === false) {
+    boardEnabled = false;
+    boardReason = "config";
+  } else if (settings.board === true) {
+    boardEnabled = true;
+    boardReason = "config";
+  } else if (hcAvailable({ env })) {
+    boardEnabled = true;
+    boardReason = "default";
+  } else {
+    boardEnabled = false;
+    boardReason = "hc-unavailable";
+  }
+  const board = await boardPlanState({
+    home: callerPaths.home,
+    enabled: boardEnabled,
+    sources: settings.sources.board ?? null,
+    topLevel,
+    bg: Boolean(options.bg),
+    reason: boardReason,
+    env,
+  });
   const launch = resolveLaunch(config, {
     role: team,
     botRef: ref.raw,
@@ -221,11 +327,12 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
   });
 
   // Nested launches inherit this directory already. Keep it first, exactly once.
-  const inheritedPath = process.env.PATH ? process.env.PATH.split(delimiter) : [];
+  const inheritedPath = (env.PATH ?? process.env.PATH ?? "").split(delimiter).filter(Boolean);
   const childEnvVars: Record<string, string> = {
     ...cliCommand.env,
     PATH: [callerPaths.runtimeBinDir, ...inheritedPath.filter((p) => p !== callerPaths.runtimeBinDir)].join(delimiter),
     HERDR_BOTS_HOME: callerPaths.home,
+    ...(board.enabled ? { BOTS_BOARD_URL: board.url ?? baseUrlFor(board.host, board.port) } : {}),
     BOTS_CURRENT_BOT: ref.isExternalPeer && team && ref.peerLabel?.startsWith(".")
       ? `${ref.targetHome}:${bot.name}` : ref.isExternalPeer ? ref.raw : bot.name,
     ...(team ? {
@@ -240,9 +347,8 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
 
   const generatedName = team ? `${team.role}-${team.runId.slice(0, 8)}`
     : options.scope ? `${bot.name}-${options.scope}` : `bot-${bot.name}`;
-  const terminalName = options.bg ? hcTerminalName(generatedName, options.name) : options.name ?? generatedName;
+  const terminalName = hcTerminalName(generatedName, options.name);
 
-  let hcCommand: { cmd: string; args: string[] } | null = null;
   let taskEnvelope: string | null = null;
   let watcher: LaunchPlan["watcher"];
   const blockedTimeout = options.blockedTimeout ?? 300;
@@ -255,35 +361,8 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
     throw new Error("--async requires --bg and --brief or --task.");
   }
 
+  const owner = options.owner ?? env.HC_TERMINAL_ID;
   if (options.bg) {
-    const hcArgs = [
-      "run",
-      "--bg",
-      "--name",
-      terminalName,
-      "--cwd",
-      cwd,
-      "--label",
-      "kind=agent",
-      "--label",
-      `bot=${bot.name}`,
-      "--label",
-      `role=${bot.role}`,
-      "--label",
-      `mode=${mode}`,
-      "--label",
-      `spawn=${bot.spawn}`,
-    ];
-
-    if (team) hcArgs.push("--label", `team=${team.team}`, "--label", `run=${team.runId}`);
-    if (options.scope) {
-      hcArgs.push("--label", `scope=${options.scope}`);
-    }
-    const owner = options.owner ?? process.env.HC_TERMINAL_ID;
-    if (owner) {
-      hcArgs.push("--label", `owner=${owner}`);
-    }
-
     if (options.asyncDelivery) {
       const files = [...new Set((options.watch ?? []).map(file => resolve(callerCwd, file)))];
       for (const file of files) {
@@ -297,28 +376,9 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
       if (options.scope) labels.push(`scope=${options.scope}`);
       if (team) labels.push(`team=${team.team}`, `run=${team.runId}`);
       // 直接回报的 Agent 由其负责人交付。投递成功不占用父会话，只上报异常。
-      const notifyOnFailure = !files.length && owner === process.env.HC_TERMINAL_ID ? owner : undefined;
+      const notifyOnFailure = !files.length && owner === env.HC_TERMINAL_ID ? owner : undefined;
       watcher = { name: `watch-${randomUUID().slice(0, 12)}`, blockedTimeout, files, labels, notifyOnFailure, owner, scope: options.scope };
-      hcArgs.push("--json", "--label", "delivery=pending");
     }
-    hcArgs.push("--");
-    if (process.platform === "win32") {
-      // Windows lacks env(1). Pass data as argv to avoid cmd.exe expansion.
-      hcArgs.push(process.execPath, "-e", [
-        "Object.assign(process.env, JSON.parse(process.argv[1]));",
-        "const result = require('node:child_process').spawnSync(process.argv[2], process.argv.slice(3), {stdio:'inherit'});",
-        "if (result.error) throw result.error;",
-        "process.exitCode = result.status ?? 1;",
-      ].join("\n"), "--", JSON.stringify(childEnvVars));
-    } else {
-      hcArgs.push("env", ...Object.entries(childEnvVars).map(([k, v]) => `${k}=${v}`));
-    }
-    if (launch.envSource) {
-      const entry = join(PACKAGE_ROOT, import.meta.url.endsWith(".mjs") ? "bots.mjs" : "dist/entry.js");
-      hcArgs.push(process.execPath, entry, "--internal-launch-env", JSON.stringify(launch.envSource));
-    }
-    hcArgs.push(cliCommand.cmd, ...cliCommand.args);
-    hcCommand = { cmd: "hc", args: hcArgs };
 
     if (hasTaskEnvelope) {
       const parts: string[] = [];
@@ -342,7 +402,7 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
     }
   }
 
-  return {
+  const plan: LaunchPlan = {
     home: callerPaths.home,
     team,
     config: settings,
@@ -358,10 +418,28 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
     bg: Boolean(options.bg),
     terminalName,
     cliCommand,
-    hcCommand,
+    hcCommand: null,
     taskEnvelope,
     watcher,
+    board,
+    topLevel,
+    boardMount: board.enabled && topLevel && board.mount === "board",
+    ...(options.scope ? { scope: options.scope } : {}),
+    ...(owner ? { owner } : {}),
   };
+  if (options.bg) {
+    const existingBoardId = board.enabled && topLevel && board.mount === "board" ? (board.hcTerminal ?? null) : null;
+    plan.hcCommand = {
+      cmd: "hc",
+      args: buildAgentHcRunArgs(plan, {
+        name: terminalName,
+        json: Boolean(options.asyncDelivery),
+        parentId: existingBoardId,
+      }),
+    };
+  }
+
+  return plan;
 }
 
 export function materializeComposedPrompt(composed: ComposedPromptPlan): void {
@@ -437,15 +515,139 @@ export function launchSummary(plan: LaunchPlan) {
     cwd: plan.cwd,
     trust: plan.cliCommand.trust.effective,
     launch: { cli, provider, model, thinking },
+    board: plan.board,
   };
 }
 
-export function executeLaunchPlan(plan: LaunchPlan, jsonReceipt = false): number {
+function refreshHcBackgroundEnv(args: string[], childEnvVars: Record<string, string>): string[] {
+  const next = [...args];
+  const delimiterIndex = next.indexOf("--");
+  if (delimiterIndex === -1) return next;
+  if (next[delimiterIndex + 1] === "env") {
+    const start = delimiterIndex + 2;
+    let end = start;
+    while (end < next.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(next[end])) end++;
+    const entries = Object.entries(childEnvVars).map(([key, value]) => `${key}=${value}`);
+    next.splice(start, end - start, ...entries);
+  } else if (process.platform === "win32") {
+    const payloadMarker = next.indexOf("--", delimiterIndex + 1);
+    if (payloadMarker !== -1 && payloadMarker + 1 < next.length) {
+      next[payloadMarker + 1] = JSON.stringify(childEnvVars);
+    }
+  }
+  return next;
+}
+
+export interface LaunchRuntime {
+  isTTY?: boolean;
+  env?: NodeJS.ProcessEnv;
+}
+
+function parseHcRunAddress(stdout: string): string | null {
+  const lines = stdout.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  const candidates = [...lines.reverse(), stdout];
+  for (const candidate of candidates) {
+    try {
+      const parsed = JSON.parse(candidate) as Record<string, unknown>;
+      if (isRecord(parsed) && typeof parsed.address === "string" && parsed.address) return parsed.address;
+      if (isRecord(parsed) && typeof parsed.id === "string" && parsed.id) return parsed.id;
+    } catch { /* try next line */ }
+  }
+  return null;
+}
+
+function terminalExitCode(detail: Record<string, unknown> | null): number | null {
+  if (!detail) return null;
+  const raw = detail.exit_code ?? detail.exitCode;
+  return typeof raw === "number" ? raw : null;
+}
+
+function readHcTerminalText(id: string, env: NodeJS.ProcessEnv): string {
+  const res = hcRun(["read", id, "--lines", "200"], { env, timeout: 8000 });
+  const raw = res.stdout ?? "";
+  if (res.error || res.status !== 0) return `${raw}${res.stderr ?? ""}`.trim();
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (typeof parsed.text === "string") return parsed.text;
+  } catch { /* plain output */ }
+  return raw;
+}
+
+function writeTerminalReadOutput(id: string, childEnv: NodeJS.ProcessEnv): void {
+  const output = readHcTerminalText(id, childEnv);
+  if (output) process.stdout.write(output.endsWith("\n") ? output : `${output}\n`);
+}
+
+function executeForegroundAttach(plan: LaunchPlan, childEnv: NodeJS.ProcessEnv): number {
+  const boardId = plan.board.hcTerminal;
+  if (!boardId) throw new Error("Board terminal ID is unavailable for foreground attach.");
+  const args = buildAgentHcRunArgs(plan, { name: plan.terminalName, json: true, parentId: boardId });
+  const launch = spawnSync("hc", args, { env: childEnv, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
+  if (launch.error) throw launch.error;
+  if (launch.status !== 0) {
+    throw new Error(`Failed to launch ${plan.terminalName}. Check hc ls before retrying.`);
+  }
+  const id = parseHcRunAddress(launch.stdout ?? "");
+  if (!id) throw new Error(`Missing hc terminal ID for ${plan.terminalName}`);
+
+  const before = hcGetTerminal(id, { env: childEnv, timeout: 4000 });
+  if (!before || before.state !== "live") {
+    writeTerminalReadOutput(id, childEnv);
+    return terminalExitCode(before) ?? 1;
+  }
+
+  const attached = spawnSync("hc", ["attach", "--history", "200", id], { env: childEnv, stdio: "inherit" });
+  if (attached.error) throw attached.error;
+  const attachStatus = typeof attached.status === "number" ? attached.status : 1;
+
+  const after = hcGetTerminal(id, { env: childEnv, timeout: 4000 });
+  if (after && after.state === "live") {
+    if (attachStatus !== 0) return attachStatus;
+    process.stdout.write(`Detached from ${plan.bot.name} (${id}). Reattach with: hc attach ${id}\n`);
+    return 0;
+  }
+  // 终端在预检后、attach 期间退出（或 attach 后发现已退出）：输出真实记录并返回真实退出码。
+  writeTerminalReadOutput(id, childEnv);
+  const exitCode = terminalExitCode(after);
+  if (exitCode !== null) return exitCode;
+  if (attachStatus !== 0) return attachStatus;
+  return after ? 0 : 1;
+}
+
+export function executeLaunchPlan(plan: LaunchPlan, jsonReceipt = false, runtime: LaunchRuntime = {}): number {
+  const runtimeEnv = runtime.env ?? process.env;
   if (jsonReceipt && !plan.watcher) throw new Error("A JSON launch receipt requires --bg --async with --task or --brief.");
   if (process.env.BOTS_CURRENT_TEAM && (!plan.team || plan.team.runId !== process.env.BOTS_TEAM_RUN_ID)) {
     throw new Error("Team sessions may only dispatch allowed members with bots run --role <role>.");
   }
   if (plan.cliCommand.trust.warning) console.error(`Warning: ${plan.cliCommand.trust.warning}`);
+  if (plan.board.enabled) {
+    const running = ensureBoardRunningSync({ home: plan.home, env: runtimeEnv, port: plan.board.port });
+    const boardTerminal = running.hcTerminal ?? plan.board.hcTerminal ?? null;
+    const mount = plan.topLevel ? (boardTerminal ? "board" as const : null) : (plan.board.mount ?? "agent");
+    const parent = mount === "board"
+      ? boardTerminal
+      : mount === "agent" ? (plan.board.parent ?? process.env.HC_TERMINAL_ID ?? null) : null;
+    plan.board = {
+      ...plan.board,
+      action: "reuse",
+      running: true,
+      url: running.url,
+      hostHome: running.hostHome,
+      host: running.host,
+      port: running.port,
+      pid: running.pid ?? undefined,
+      hcTerminal: boardTerminal,
+      source: running.source ?? plan.board.source,
+      mount,
+      parent,
+    };
+    if (running.url) plan.childEnvVars.BOTS_BOARD_URL = running.url;
+    if (plan.hcCommand) {
+      if (plan.boardMount && boardTerminal) plan.hcCommand.args = insertParentFlags(plan.hcCommand.args, boardTerminal);
+      plan.hcCommand.args = refreshHcBackgroundEnv(plan.hcCommand.args, plan.childEnvVars);
+    }
+  }
   materializeRuntimeCli(resolveBotsPaths(plan.home).runtimeBinDir);
   if (plan.cliCommand.needsSessionDir && plan.cliCommand.sessionsDir) {
     mkdirSync(plan.cliCommand.sessionsDir, { recursive: true });
@@ -460,6 +662,10 @@ export function executeLaunchPlan(plan: LaunchPlan, jsonReceipt = false): number
   };
 
   if (!plan.bg) {
+    const interactive = runtime.isTTY ?? (Boolean(process.stdin.isTTY) && Boolean(process.stdout.isTTY));
+    if (plan.topLevel && plan.board.enabled && plan.board.hcTerminal && interactive && hcAvailable({ env: childEnv })) {
+      return executeForegroundAttach(plan, childEnv);
+    }
     const res = spawnSync(plan.cliCommand.cmd, plan.cliCommand.args, {
       cwd: plan.cwd,
       env: plan.launch.envSource ? launchEnvironment(plan.launch.envSource, childEnv) : childEnv,

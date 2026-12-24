@@ -104,6 +104,10 @@ export function loadBotFromDir(
     }
   }
 
+  if (raw.board !== undefined && typeof raw.board !== "boolean") {
+    throw new Error(`Invalid board in ${configFile}: expected a boolean.`);
+  }
+
   const tools = Array.isArray(raw.tools) ? (raw.tools as string[]).map(String) : null;
   const excludeTools = Array.isArray(raw.excludeTools)
     ? (raw.excludeTools as string[]).map(String)
@@ -126,6 +130,7 @@ export function loadBotFromDir(
     spawn: spawnRaw as SpawnPolicy,
     inheritCwdContext: raw.inheritCwdContext !== false,
     includeBotsSkill: raw.includeBotsSkill !== false,
+    board: typeof raw.board === "boolean" ? raw.board : null,
     skillPaths,
     tools,
     excludeTools,

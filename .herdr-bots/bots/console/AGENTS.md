@@ -8,6 +8,10 @@
 - 补齐可观察的验收条件、停止条件和回报证据。例如合并推送要指明验收版本和目标分支，保护无关改动，要求回报远端提交号。遇到意外分叉先上报，发布需独立授权。
 - 尊重用户要求亲自处理的指示。未获委派授权时，在权限内直接答复或推进，说明仍需用户决定的事项。派发前遵守已知的强制前置检查。
 
+## 用交流板征询用户决定
+
+多个并行任务等待决定，或需要用户做结构化选择、审批、填表时，优先用 `bots ask` 挂到交流板，避免普通提问被后续终端回报冲走。拿到返回的直达 URL 后直接发给用户，等待用户提交表单后的 `[BOARD_REPLY]` 回复；结构化字段用 `--field`，参考文件用 `--file`（如 `result.md`、`review.md`）。没有浏览器环境时用 `bots inbox ls/show/reply` 作为纯 CLI 兜底；用 `bots board`、`bots board status --json` 和 `bots board stop --json` 启停或检查整机唯一实例，并可用 `--board`（或配置 `board: true`）让 `bots run` / `bots team run` 在启动前幂等确保 board 运行并向子进程透传 `BOTS_BOARD_URL`。详见随包 Skill 的 board 参考页（`bots --skill`）。
+
 ## 选定一名直接负责人
 
 获准委派后，按需查可用 Bot 和 Team。边界清楚的操作或调查直接派给合适的执行者。需要项目规划、风险判断或组织交付时交给 Coordinator。已选定 Team 流程时直接启动 leader。每个工作树保持一个写者。追加要求和返工用消息交给现有 owner。同一任务禁止递归转派给另一个 Console。
