@@ -106,6 +106,14 @@ For bots in another repository, define shared peer aliases in `.herdr-bots/peers
 
 Each launch also injects bundled session rules telling the bot to run slow commands in the background, resume on notifications and stay available for messages. These rules are prompt instructions and remain active even when context or skill filters are disabled.
 
+### Kanban and ask board
+
+When parallel tasks wait on a user decision, `bots board` runs the unique local Kanban and ask board (default `127.0.0.1:4317`, native Node.js APIs and SSE, no new dependencies). `bots board [start] [--bg]`, `bots board status --json` and `bots board stop --json` manage the single instance. It reads no global config: discovery checks the current workspace `0600` `runtime/board/server.json` and `hc ls --label kind=board`, registering additional workspaces with the same page while card files stay under each workspace's `runtime/board/items/`.
+
+Use `bots ask` for structured questions, approvals and forms: `--title`, `--summary`, `--scope`, `--reply-to`, repeatable `--field` (`text`, `textarea`, `select`, `multiselect`, `boolean`), `--spec` and read-only `--file` references. Text and `--json` output include `id`, `url`, `boardRunning`, `replyTo` and next-step guidance; send the direct URL with `#item=<id>` to the user. The first browser visit exchanges `?token=` for an `HttpOnly; SameSite=Strict` cookie and removes the query string while keeping the fragment. Every API route except the minimal `/api/health` requires authentication, mutating requests validate `Origin` / `Sec-Fetch-Site`, and file previews re-check canonical whitelisted paths and a size limit. Submitted answers are saved atomically and `hc send` delivers `[BOARD_REPLY]` back to the reply terminal, queueing while it is busy and offering retry or forwarding to another live terminal on failure. `bots inbox ls/show/reply` is the CLI fallback when no browser is available.
+
+`bots resolve`, `bots run`, `bots team resolve` and `bots team run` accept `--board`, and `bot.jsonc` / `config.local.jsonc` accept `board: true`. `resolve --board` stays strictly read-only and reports `reuse` or `will-start`; `run --board` idempotently ensures the unique instance and passes the non-sensitive `BOTS_BOARD_URL` to the child. See the [board guide](skills/herdr-bots/references/board.md).
+
 ## Teams and async handoff
 
 Console and Coordinator default to read/write access and can delegate work with your permission. A bot created with plain `bots init` defaults to read/write access and cannot delegate.
@@ -131,7 +139,7 @@ Project resources and custom adapters can execute code. After reviewing a direct
 - [Interactive collaboration study](docs/team-experiments.html) (download and open offline in a browser) and [records from both rounds](docs/team-experiments.md): compare time, usage and acceptance for solo and team runs (Simplified Chinese).
 - Paradigm and design principles: [`docs/PARADIGM.md`](docs/PARADIGM.md)
 - Self-contained Agent Skill: [`skills/herdr-bots/`](skills/herdr-bots/SKILL.md) ships `SKILL.md`, `references/`, `scripts/bots.mjs`, standalone adapters, assets and the generated private npm package manifest `package.json`. Run `bots --skill` for the agent manual or `bots <cmd> --help` for full flags.
-- Detailed guides: [installation](skills/herdr-bots/references/install-and-setup.md), [teams and roles](skills/herdr-bots/references/teams.md), [authoring bots](skills/herdr-bots/references/authoring-bots.md), [adapting a new CLI](skills/herdr-bots/references/how-to-adapt-new-cli.md).
+- Detailed guides: [installation](skills/herdr-bots/references/install-and-setup.md), [teams and roles](skills/herdr-bots/references/teams.md), [authoring bots](skills/herdr-bots/references/authoring-bots.md), [Kanban and ask board](skills/herdr-bots/references/board.md), [adapting a new CLI](skills/herdr-bots/references/how-to-adapt-new-cli.md).
 
 ## Development
 

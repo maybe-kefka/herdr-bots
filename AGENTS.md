@@ -42,8 +42,8 @@ node skills/herdr-bots/scripts/bots.mjs resolve coordinator --cwd .
 
 | 路径 | 角色 | 维护规则 |
 | --- | --- | --- |
-| `src/` | TypeScript ESM 源码（`cli.ts`、`commands/`、`core/`、`adapters/`、`types.ts`） | 唯一代码事实源 |
-| `assets/` | 随包资产（`bots-cli/SKILL.md`、`schemas/`、`templates/console/`、`templates/coordinator/`） | 唯一资产事实源 |
+| `src/` | TypeScript ESM 源码（`cli.ts`、`commands/`、`core/`、`adapters/`、`types.ts`；含 `core/board*.ts` 与 `commands/board.ts`/`ask.ts`/`inbox.ts`） | 唯一代码事实源 |
+| `assets/` | 随包资产（`bots-cli/SKILL.md`、`schemas/`、`templates/console/`、`templates/coordinator/`、`board/` Web UI） | 唯一资产事实源 |
 | `skills/herdr-bots/SKILL.md`、`references/` | 手写 Skill 说明与参考文档 | 直接编辑维护 |
 | `dist/` | `tsc` 编译输出（已 `.gitignore`） | 由 `npm run build` 生成 |
 | `skills/herdr-bots/scripts/bots.mjs`、`scripts/adapters/*.mjs`、`scripts/assets/`、`skills/herdr-bots/package.json` | 受版本管理的零依赖离线分发包与私有 npm 包清单 | **禁止手改**；改动 `src/`、`assets/` 或根 `package.json` 版本后必须运行 `npm run build` 重新生成并一并提交 |
@@ -63,8 +63,9 @@ node skills/herdr-bots/scripts/bots.mjs resolve coordinator --cwd .
 - **修改 `launch` / `config` / `project-trust`**：同步 `src/core/launch.ts`、`src/core/launch-env.ts`、`src/core/local-config.ts`、`src/core/project-trust.ts`、`src/commands/config.ts`、`assets/schemas/config.schema.json`，并运行 `test/launch-config.test.ts`、`test/jsonc-and-launch.test.ts`、`test/local-config.test.ts`、`test/unified-config.test.ts`。
 - **新增/修改内置 CLI Adapter**：在 `src/adapters/<cli>.ts` 实现 `AgentAdapter`（加载顺序：`.herdr-bots/adapters/<cli>.local.{mjs,js}` → `<cli>.{mjs,js}` → 内置），补齐 `test/adapter-registry.test.ts` 与 `test/repo-and-adapters.test.ts`，接口或前提变更时同步 [`skills/herdr-bots/references/how-to-adapt-new-cli.md`](skills/herdr-bots/references/how-to-adapt-new-cli.md)。
 - **修改 `assets/bots-cli/`、`assets/templates/`、`assets/schemas/`**：改动后运行 `npm run build`，确认 `skills/herdr-bots/scripts/assets/` 与源文件完全一致。
+- **修改 `board` / `ask` / `inbox`、`assets/board/` 或 `--board` 配置**：同步 `src/core/board*.ts`、`src/core/runner.ts`、`src/commands/board.ts`/`ask.ts`/`inbox.ts`、`assets/board/`、相关 Schema 与手册，运行 `test/board-*.test.ts`、`npm run build` 与 `npm run check:bundle`。
 - **修改 `src/core/launchers.ts`、`src/core/runner.ts`**：运行 `test/windows-launchers.test.ts`、`test/local-cli-e2e.test.ts`、`test/global-workspace.test.ts`；Windows 真机行为由 `test/windows-regression.mjs` 覆盖。
-- **修改 `skills/herdr-bots/` npm 包清单或 npm 文档**：运行 `test/skill-package.test.ts`、`test/global-docs.test.ts`、`npm run build`、`npm run check:bundle`。
+- **修改 `skills/herdr-bots/` npm 包清单、Skill 文档或 `assets/board/`**：运行 `test/skill-package.test.ts`、`test/global-docs.test.ts`、`test/board-*.test.ts`、`npm run build`、`npm run check:bundle`。
 - **修改根 `package.json` 的 `bin.bots`、`scripts.bots`、`files` 或锁文件**：保持指向 `./skills/herdr-bots/scripts/bots.mjs`，同步 `package-lock.json`、双语 README 与本文件，运行 `test/entry.test.ts`。
 - **入口与本地 npx 缓存验证**：用干净 `PATH` 排除继承的 runtime shim 与缓存 `.bin` 假阳性，可用只读 `NODE_OPTIONS=--require` 核对 `process.argv[1]` 真实路径，覆盖直接 Node、`npm run bots`、已有本地 npx 缓存、隔离新缓存和独立 Skill 副本。
 

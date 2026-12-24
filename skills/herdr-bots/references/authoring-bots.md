@@ -151,3 +151,7 @@ Rerun `bots setup` after updating the Skill to refresh offline schemas. Paths ar
 | `bots/<name>/bot.jsonc` and private equivalents | `../../runtime/schemas/bot.schema.json` |
 | `teams/<name>/team.jsonc` and private equivalents | `../../runtime/schemas/team.schema.json` |
 | `peers.jsonc` | `./runtime/schemas/peers.schema.json` |
+
+## Board integration
+
+Set `"board": true` in `bot.jsonc` (or in `config.local.jsonc` under `defaults`, `bots[ref]` or `roles[team/role]`) to ensure the single-instance board starts before `bots run` and to advertise `BOTS_BOARD_URL`. The CLI flag `--board` enables it explicitly; `bots resolve --board` only previews `reuse` or `will-start`. See [Kanban and ask board](board.md).

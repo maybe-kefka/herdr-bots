@@ -48,6 +48,8 @@ bots team resolve delivery --cwd . --json
 
 When authorized, start the leader with `bots team run delivery --cwd .`. Only the leader starts. Top-level previews generate provisional run IDs and leave runtime state untouched. Inside the run, `bots resolve --role auditor` and `bots run --role auditor` inherit the run ID and enforce the child list. The team CLI prevents members from launching unrelated bots or nested teams.
 
+For team launches that ask the user for decisions, add `--board` to `bots team resolve` and `bots team run` to ensure the single-instance board and expose `BOTS_BOARD_URL`; inside the run use `bots ask` and share the direct URL. See [Kanban and ask board](board.md).
+
 ## Asynchronous handoff
 
 Use a parent hc terminal with notifications enabled. Confirm delegation authority, the target directory, write limits, scope, check and stop condition. Keep sensitive material in a protected brief. Task text and paths are visible in terminal arguments.

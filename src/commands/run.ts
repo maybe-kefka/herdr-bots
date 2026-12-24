@@ -29,7 +29,8 @@ function addCommonLaunchOptions(cmd: Command, defaultCwdDesc: string): Command {
     .option("--model <id>", "Explicit model override")
     .option("--thinking <level>", "Explicit thinking / effort override")
     .option("--fallback [index]", "Use fallback launch entry (default index: 0)")
-    .option("--ephemeral", "Request a temporary session where supported", false);
+    .option("--ephemeral", "Request a temporary session where supported", false)
+    .option("--board", "Ensure the single-instance board is running and expose BOTS_BOARD_URL", false);
 }
 
 function buildPlanFromOpts(botRef: string | undefined, opts: Record<string, unknown>, fallbackCwd?: string, team?: string) {
@@ -60,6 +61,7 @@ function buildPlanFromOpts(botRef: string | undefined, opts: Record<string, unkn
     thinking: opts.thinking as string | undefined,
     fallbackIndex: parseFallbackOption(opts.fallback as boolean | string | undefined),
     ephemeral: Boolean(opts.ephemeral),
+    board: Boolean(opts.board),
   });
 }
 
@@ -101,6 +103,13 @@ function printLaunchPlan(plan: LaunchPlan, asJson: boolean): void {
   }
   if (plan.cliCommand.context.skillPaths.length > 0) {
     console.log(`${pc.dim("skills:")}   ${plan.cliCommand.context.skillPaths.join(", ")}`);
+  }
+  if (plan.board.enabled) {
+    const board = plan.board;
+    const state = board.action === "reuse"
+      ? `reuse ${board.url}${board.hostHome ? ` (hostHome=${board.hostHome})` : ""}`
+      : `will-start http://${board.host}:${board.port} on run`;
+    console.log(`${pc.dim("board:")}    ${state}`);
   }
   console.log(`${pc.dim("command:")}  ${formatCommand(plan.cliCommand.cmd, plan.cliCommand.args)}`);
   if (plan.hcCommand) {

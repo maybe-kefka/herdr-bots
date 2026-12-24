@@ -28,6 +28,8 @@ import { listRepoDocs, resolveRepoContext } from "./repo-docs.js";
 import { launchEnvironment, parentEnvironment } from "./launch-env.js";
 import { configuredCommands, resolveLaunch } from "./launch.js";
 import { launcherFiles, WINDOWS_LAUNCHER_HELPER } from "./launchers.js";
+import { baseUrlFor } from "./board.js";
+import { boardPlanState, ensureBoardRunningSync } from "./board-service.js";
 
 export function shellQuote(arg: string): string {
   if (/^[a-zA-Z0-9_./:=+-]+$/.test(arg)) return arg;
@@ -148,6 +150,7 @@ export interface LaunchPlanOptions extends LaunchOverrides {
   mode?: BotMode;
   fallbackIndex?: number | null;
   ephemeral?: boolean;
+  board?: boolean;
 }
 
 export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOptions = {}): Promise<LaunchPlan> {
@@ -194,6 +197,12 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
 
   const config = teamConfig ?? loadConfig(callerPaths.home);
   const settings = resolveSettings(config, bot, ref.raw, cwd, team);
+  const boardEnabled = options.board === true || settings.board === true;
+  const board = await boardPlanState({
+    home: callerPaths.home,
+    enabled: boardEnabled,
+    sources: settings.sources.board ?? null,
+  });
   const launch = resolveLaunch(config, {
     role: team,
     botRef: ref.raw,
@@ -226,6 +235,7 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
     ...cliCommand.env,
     PATH: [callerPaths.runtimeBinDir, ...inheritedPath.filter((p) => p !== callerPaths.runtimeBinDir)].join(delimiter),
     HERDR_BOTS_HOME: callerPaths.home,
+    ...(board.enabled ? { BOTS_BOARD_URL: board.url ?? baseUrlFor(board.host, board.port) } : {}),
     BOTS_CURRENT_BOT: ref.isExternalPeer && team && ref.peerLabel?.startsWith(".")
       ? `${ref.targetHome}:${bot.name}` : ref.isExternalPeer ? ref.raw : bot.name,
     ...(team ? {
@@ -361,6 +371,7 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
     hcCommand,
     taskEnvelope,
     watcher,
+    board,
   };
 }
 
@@ -446,6 +457,22 @@ export function executeLaunchPlan(plan: LaunchPlan, jsonReceipt = false): number
     throw new Error("Team sessions may only dispatch allowed members with bots run --role <role>.");
   }
   if (plan.cliCommand.trust.warning) console.error(`Warning: ${plan.cliCommand.trust.warning}`);
+  if (plan.board.enabled) {
+    const running = ensureBoardRunningSync({ home: plan.home });
+    plan.board = {
+      ...plan.board,
+      action: "reuse",
+      running: true,
+      url: running.url,
+      hostHome: running.hostHome,
+      host: running.host,
+      port: running.port,
+      pid: running.pid ?? undefined,
+      hcTerminal: running.hcTerminal,
+      source: running.source ?? plan.board.source,
+    };
+    if (running.url) plan.childEnvVars.BOTS_BOARD_URL = running.url;
+  }
   materializeRuntimeCli(resolveBotsPaths(plan.home).runtimeBinDir);
   if (plan.cliCommand.needsSessionDir && plan.cliCommand.sessionsDir) {
     mkdirSync(plan.cliCommand.sessionsDir, { recursive: true });

@@ -160,8 +160,8 @@ var require_src = __commonJS({
 });
 
 // src/cli.ts
-import { readFileSync as readFileSync9 } from "node:fs";
-import { join as join9 } from "node:path";
+import { readFileSync as readFileSync14 } from "node:fs";
+import { join as join11 } from "node:path";
 
 // node_modules/commander/lib/error.js
 var CommanderError = class extends Error {
@@ -3536,7 +3536,7 @@ function useColor() {
 var program = new Command();
 
 // src/cli.ts
-var import_picocolors8 = __toESM(require_picocolors(), 1);
+var import_picocolors9 = __toESM(require_picocolors(), 1);
 
 // src/core/adapter-registry.ts
 import { existsSync, readdirSync } from "node:fs";
@@ -3778,9 +3778,2177 @@ function registerAdaptersCommand(program2) {
   });
 }
 
-// src/commands/config.ts
-import { randomUUID as randomUUID3 } from "node:crypto";
-import { lstatSync as lstatSync2, readFileSync as readFileSync6, renameSync, rmSync, writeFileSync as writeFileSync4 } from "node:fs";
+// src/commands/ask.ts
+import { existsSync as existsSync6, readFileSync as readFileSync6 } from "node:fs";
+import { dirname as dirname3, resolve as resolve4 } from "node:path";
+
+// src/core/board.ts
+import { randomBytes } from "node:crypto";
+import { spawn, spawnSync } from "node:child_process";
+import {
+  chmodSync,
+  existsSync as existsSync3,
+  mkdirSync,
+  readdirSync as readdirSync2,
+  readFileSync as readFileSync2,
+  realpathSync as realpathSync2,
+  renameSync,
+  rmSync,
+  statSync as statSync2,
+  writeFileSync
+} from "node:fs";
+import { dirname as dirname2, join as join4, relative as relative2, resolve as resolve2, sep } from "node:path";
+var DEFAULT_BOARD_HOST = "127.0.0.1";
+var DEFAULT_BOARD_PORT = 4317;
+var BOARD_TERMINAL_NAME = "bots-board";
+var BOARD_PREVIEW_LIMIT = 256 * 1024;
+function boardPaths(home) {
+  const dir = join4(resolve2(home), ".herdr-bots", "runtime", "board");
+  return {
+    dir,
+    itemsDir: join4(dir, "items"),
+    serverFile: join4(dir, "server.json"),
+    lockFile: join4(dir, "start.lock"),
+    workspacesFile: join4(dir, "workspaces.json")
+  };
+}
+function boardItemFile(home, id) {
+  if (!/^[A-Za-z0-9_-]{1,80}$/.test(id)) throw new Error(`Invalid board item id "${id}"`);
+  return join4(boardPaths(home).itemsDir, `${id}.json`);
+}
+function boardItemDeliveryLock(home, id) {
+  return join4(boardPaths(home).itemsDir, `${id}.deliver.lock`);
+}
+function atomicWriteJson(file, value, mode = 384) {
+  mkdirSync(dirname2(file), { recursive: true, mode: 448 });
+  const temp = `${file}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
+  try {
+    writeFileSync(temp, `${JSON.stringify(value, null, 2)}
+`, { encoding: "utf8", flag: "wx", mode });
+    if (process.platform !== "win32") chmodSync(temp, mode);
+    renameSync(temp, file);
+    if (process.platform !== "win32") chmodSync(file, mode);
+  } finally {
+    rmSync(temp, { force: true });
+  }
+}
+function readJsonFile(file) {
+  try {
+    if (!existsSync3(file)) return null;
+    return JSON.parse(readFileSync2(file, "utf8"));
+  } catch {
+    return null;
+  }
+}
+function isRecord(value) {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+function isDirectory(path2) {
+  try {
+    return statSync2(path2).isDirectory();
+  } catch {
+    return false;
+  }
+}
+function canonicalPath(path2) {
+  try {
+    return realpathSync2(path2);
+  } catch {
+    return resolve2(path2);
+  }
+}
+function sameBoardHome(a, b3) {
+  return canonicalPath(a) === canonicalPath(b3);
+}
+function isInsideDir(target2, baseDir) {
+  const rel = relative2(canonicalPath(baseDir), canonicalPath(target2));
+  return rel === "" || !rel.startsWith("..") && !rel.startsWith(`..${sep}`);
+}
+function readBoardServerInfo(home) {
+  const raw = readJsonFile(boardPaths(home).serverFile);
+  if (!raw || typeof raw.token !== "string" || typeof raw.pid !== "number" || typeof raw.host !== "string" || typeof raw.port !== "number" || typeof raw.home !== "string" || typeof raw.startedAt !== "string") {
+    return null;
+  }
+  return {
+    token: raw.token,
+    pid: raw.pid,
+    host: raw.host,
+    port: raw.port,
+    home: raw.home,
+    publicUrl: typeof raw.publicUrl === "string" && raw.publicUrl ? raw.publicUrl : null,
+    startedAt: raw.startedAt,
+    url: typeof raw.url === "string" ? raw.url : baseUrlFor(raw.host, raw.port, null)
+  };
+}
+function baseUrlFor(host, port, publicUrl = null) {
+  if (publicUrl) return publicUrl.replace(/\/+$/, "");
+  const displayHost = host === "0.0.0.0" || host === "::" ? "127.0.0.1" : host;
+  const normalized = displayHost.includes(":") && !displayHost.startsWith("[") ? `[${displayHost}]` : displayHost;
+  return `http://${normalized}:${port}`;
+}
+function tokenUrlFor(info, id) {
+  const base = info.publicUrl ? info.publicUrl.replace(/\/+$/, "") : baseUrlFor(info.host, info.port);
+  const frag = id ? `#item=${encodeURIComponent(id)}` : "";
+  return `${base}/?token=${encodeURIComponent(info.token)}${frag}`;
+}
+function isPidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code === "EPERM";
+  }
+}
+function healthUrl(info) {
+  return `${baseUrlFor(info.host, info.port)}/api/health`;
+}
+async function probeBoardHealth(info, timeoutMs = 1500) {
+  try {
+    const response = await fetch(healthUrl(info), { signal: AbortSignal.timeout(timeoutMs) });
+    if (!response.ok) return false;
+    const data = await response.json();
+    return data.ok === true && data.pid === info.pid && typeof data.home === "string" && sameBoardHome(data.home, info.home) && data.port === info.port;
+  } catch {
+    return false;
+  }
+}
+function probeBoardHealthSync(info, timeoutMs = 2e3) {
+  const script = [
+    "const url = process.argv[1];",
+    "const controller = new AbortController();",
+    "const timer = setTimeout(() => controller.abort(), Number(process.argv[2]));",
+    "fetch(url, { signal: controller.signal }).then(async r => { clearTimeout(timer);",
+    "  if (!r.ok) process.exit(1);",
+    "  const data = await r.json(); process.stdout.write(JSON.stringify(data));",
+    "}).catch(() => process.exit(1));"
+  ].join("\n");
+  const res = spawnSync(process.execPath, ["-e", script, healthUrl(info), String(timeoutMs)], {
+    encoding: "utf8",
+    timeout: timeoutMs + 1e3,
+    stdio: ["ignore", "pipe", "ignore"]
+  });
+  if (res.status !== 0 || !res.stdout) return false;
+  try {
+    const data = JSON.parse(res.stdout);
+    return data.ok === true && data.pid === info.pid && typeof data.home === "string" && sameBoardHome(data.home, info.home) && data.port === info.port;
+  } catch {
+    return false;
+  }
+}
+function hcRun(args, options = {}) {
+  return spawnSync("hc", args, {
+    encoding: "utf8",
+    env: options.env ?? process.env,
+    timeout: options.timeout ?? 1e4,
+    stdio: ["ignore", "pipe", "pipe"]
+  });
+}
+function hcAvailable(options = {}) {
+  const res = hcRun(["--version"], { ...options, timeout: 2e3 });
+  if (res.error) return false;
+  if (res.status === 0) return true;
+  const fallback = hcRun(["ls", "--label", "kind=board", "--json"], { ...options, timeout: 3e3 });
+  return !fallback.error && fallback.status === 0;
+}
+function parseHcJson(stdout) {
+  try {
+    return JSON.parse(stdout);
+  } catch {
+    return null;
+  }
+}
+function parseTerminalList(output) {
+  const parsed = parseHcJson(output);
+  if (!parsed || !Array.isArray(parsed.terminals)) return null;
+  return parsed.terminals.filter(isRecord);
+}
+function hcBoardTerminals(options = {}) {
+  const res = hcRun(["ls", "--label", "kind=board", "--json"], options);
+  if (res.error || res.status !== 0) return null;
+  return parseTerminalList(res.stdout);
+}
+function hcGetTerminal(id, options = {}) {
+  if (!/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(id)) return null;
+  const res = hcRun(["get", id, "--json"], options);
+  if (res.error || res.status !== 0) return null;
+  const parsed = parseHcJson(res.stdout);
+  return isRecord(parsed) ? parsed : null;
+}
+function discoverBoardSync(home, options = {}) {
+  const paths = boardPaths(home);
+  const local = readBoardServerInfo(home);
+  if (local && probeBoardHealthSync(local)) {
+    return { running: true, info: local, source: "workspace", hcTerminal: null };
+  }
+  const stale = local ? paths.serverFile : null;
+  const terminals = hcBoardTerminals(options);
+  if (terminals) {
+    for (const terminal of terminals) {
+      const address = String(terminal.address ?? "");
+      if (!address || address.includes("/") || terminal.state === "finished") continue;
+      const detail = hcGetTerminal(address, options);
+      const labels = isRecord(detail?.labels) ? detail.labels : isRecord(terminal.labels) ? terminal.labels : {};
+      if (labels.kind !== "board" || typeof labels.board_home !== "string") continue;
+      const info = readBoardServerInfo(labels.board_home);
+      if (!info) continue;
+      if (probeBoardHealthSync(info)) {
+        return { running: true, info, source: "hc", hcTerminal: address, staleServerFile: stale };
+      }
+    }
+  }
+  return { running: false, staleServerFile: stale, hcTerminal: null };
+}
+async function discoverBoard(home, options = {}) {
+  const paths = boardPaths(home);
+  const local = readBoardServerInfo(home);
+  if (local && await probeBoardHealth(local)) {
+    return { running: true, info: local, source: "workspace", hcTerminal: null };
+  }
+  const stale = local ? paths.serverFile : null;
+  const terminals = hcBoardTerminals(options);
+  if (terminals) {
+    for (const terminal of terminals) {
+      const address = String(terminal.address ?? "");
+      if (!address || address.includes("/") || terminal.state === "finished") continue;
+      const detail = hcGetTerminal(address, options);
+      const labels = isRecord(detail?.labels) ? detail.labels : isRecord(terminal.labels) ? terminal.labels : {};
+      if (labels.kind !== "board" || typeof labels.board_home !== "string") continue;
+      const info = readBoardServerInfo(labels.board_home);
+      if (!info) continue;
+      if (await probeBoardHealth(info)) {
+        return { running: true, info, source: "hc", hcTerminal: address, staleServerFile: stale };
+      }
+    }
+  }
+  return { running: false, staleServerFile: stale, hcTerminal: null };
+}
+function findBoardHcTerminal(info, options = {}) {
+  const terminals = hcBoardTerminals(options);
+  if (!terminals) return null;
+  for (const terminal of terminals) {
+    const address = String(terminal.address ?? "");
+    if (!address || address.includes("/") || terminal.state === "finished") continue;
+    const detail = hcGetTerminal(address, options);
+    const labels = isRecord(detail?.labels) ? detail.labels : isRecord(terminal.labels) ? terminal.labels : {};
+    if (labels.kind === "board" && typeof labels.board_home === "string" && sameBoardHome(labels.board_home, info.home)) {
+      return address;
+    }
+  }
+  return null;
+}
+async function postBoardJson(info, method, path2, body, timeoutMs = 4e3) {
+  try {
+    const response = await fetch(`${baseUrlFor(info.host, info.port)}${path2}`, {
+      method,
+      headers: {
+        Authorization: `Bearer ${info.token}`,
+        ...body !== void 0 ? { "Content-Type": "application/json" } : {}
+      },
+      body: body !== void 0 ? JSON.stringify(body) : void 0,
+      signal: AbortSignal.timeout(timeoutMs)
+    });
+    const text = await response.text();
+    let data;
+    try {
+      data = text ? JSON.parse(text) : void 0;
+    } catch {
+      data = text;
+    }
+    return { ok: response.ok, status: response.status, data };
+  } catch (error) {
+    return { ok: false, status: 0, error: error instanceof Error ? error.message : String(error) };
+  }
+}
+function postBoardJsonSync(info, method, path2, body, timeoutMs = 4e3) {
+  const script = [
+    "const [method, url, body] = process.argv.slice(1, 4);",
+    "const token = process.env.BOTS_BOARD_REQUEST_TOKEN || '';",
+    "fetch(url, { method, headers: { Authorization: 'Bearer ' + token, ...(body !== '-' ? { 'Content-Type': 'application/json' } : {}) },",
+    "  body: body !== '-' ? body : undefined, signal: AbortSignal.timeout(Number(process.argv[4])) })",
+    "  .then(async r => { const text = await r.text(); process.stdout.write(JSON.stringify({ status: r.status, ok: r.ok, text })); })",
+    "  .catch(err => { process.stdout.write(JSON.stringify({ status: 0, ok: false, error: String(err) })); });"
+  ].join("\n");
+  const res = spawnSync(process.execPath, [
+    "-e",
+    script,
+    method,
+    `${baseUrlFor(info.host, info.port)}${path2}`,
+    body === void 0 ? "-" : JSON.stringify(body),
+    String(timeoutMs)
+  ], {
+    encoding: "utf8",
+    timeout: timeoutMs + 1500,
+    env: { ...process.env, BOTS_BOARD_REQUEST_TOKEN: info.token },
+    stdio: ["ignore", "pipe", "ignore"]
+  });
+  if (res.status !== 0 || !res.stdout) return { ok: false, status: 0, error: "request failed" };
+  try {
+    const parsed = JSON.parse(res.stdout);
+    let data;
+    if (parsed.text) {
+      try {
+        data = JSON.parse(parsed.text);
+      } catch {
+        data = parsed.text;
+      }
+    }
+    return { ok: parsed.ok, status: parsed.status, data, error: parsed.error };
+  } catch {
+    return { ok: false, status: 0, error: "invalid response" };
+  }
+}
+var FIELD_TYPES = /* @__PURE__ */ new Set(["text", "textarea", "select", "multiselect", "boolean"]);
+var FIELD_NAME = /^[A-Za-z_][A-Za-z0-9_-]*$/;
+function normalizeField(raw, where) {
+  if (!isRecord(raw)) throw new Error(`${where}: expected a field object`);
+  const allowed = /* @__PURE__ */ new Set(["name", "type", "label", "required", "options", "defaultValue", "default"]);
+  const extra = Object.keys(raw).find((key) => !allowed.has(key));
+  if (extra) throw new Error(`${where}: unknown property "${extra}"`);
+  const name = raw.name;
+  const type = raw.type;
+  if (typeof name !== "string" || !FIELD_NAME.test(name)) throw new Error(`${where}: invalid field name "${String(name)}"`);
+  if (typeof type !== "string" || !FIELD_TYPES.has(type)) {
+    throw new Error(`${where}: unsupported field type "${String(type)}"`);
+  }
+  const label = typeof raw.label === "string" && raw.label.trim() ? raw.label.trim() : name;
+  if (raw.label !== void 0 && typeof raw.label !== "string") throw new Error(`${where}: label must be a string`);
+  if (raw.required !== void 0 && typeof raw.required !== "boolean") throw new Error(`${where}: required must be boolean`);
+  let options;
+  if (raw.options !== void 0) {
+    if (!Array.isArray(raw.options) || raw.options.some((option) => typeof option !== "string" || !option.trim())) {
+      throw new Error(`${where}: options must be a list of non-empty strings`);
+    }
+    options = [...new Set(raw.options.map((option) => option.trim()))];
+  }
+  if ((type === "select" || type === "multiselect") && (!options || options.length === 0)) {
+    throw new Error(`${where}: ${type} requires options`);
+  }
+  if ((type === "text" || type === "textarea" || type === "boolean") && options) {
+    throw new Error(`${where}: ${type} does not accept options`);
+  }
+  const field = {
+    name,
+    type,
+    label,
+    ...raw.required ? { required: true } : {},
+    ...options ? { options } : {}
+  };
+  const defaultValueRaw = raw.defaultValue !== void 0 ? raw.defaultValue : raw.default;
+  if (defaultValueRaw !== void 0) {
+    field.defaultValue = normalizeFieldValue(field, defaultValueRaw, where);
+  }
+  return field;
+}
+function normalizeFieldValue(field, value, where) {
+  if (field.type === "boolean") {
+    if (typeof value !== "boolean") throw new Error(`${where}: default value must be boolean`);
+    return value;
+  }
+  if (field.type === "multiselect") {
+    const list = typeof value === "string" ? value.split(",").map((item) => item.trim()).filter(Boolean) : value;
+    if (!Array.isArray(list) || list.some((item) => typeof item !== "string" || !field.options?.includes(item))) {
+      throw new Error(`${where}: default value must select from options`);
+    }
+    return [...new Set(list)];
+  }
+  if (typeof value !== "string") throw new Error(`${where}: default value must be a string`);
+  if (field.type === "select") {
+    if (!field.options?.includes(value)) throw new Error(`${where}: default value must select from options`);
+    return value;
+  }
+  return value;
+}
+function validateFields(fields2) {
+  if (!Array.isArray(fields2)) throw new Error("Board fields must be an array");
+  const result = [];
+  const seen = /* @__PURE__ */ new Set();
+  fields2.forEach((raw, index) => {
+    const field = normalizeField(raw, `fields[${index}]`);
+    if (seen.has(field.name)) throw new Error(`Duplicate board field "${field.name}"`);
+    seen.add(field.name);
+    result.push(field);
+  });
+  return result;
+}
+function parseFieldSpec(spec) {
+  const text = spec.trim();
+  if (!text) throw new Error("Empty --field specification");
+  const first = text.indexOf(":");
+  const second = first === -1 ? -1 : text.indexOf(":", first + 1);
+  if (first <= 0 || second <= first + 1) {
+    throw new Error(`Invalid --field "${spec}": expected name:type:label[:options][:required][:default=value]`);
+  }
+  const name = text.slice(0, first).trim();
+  const type = text.slice(first + 1, second).trim();
+  const rest = text.slice(second + 1);
+  const tokens = rest.split(":");
+  const label = tokens.shift() ?? "";
+  if (!FIELD_NAME.test(name)) throw new Error(`Invalid --field name "${name}"`);
+  if (!FIELD_TYPES.has(type)) {
+    throw new Error(`Unsupported --field type "${type}" for "${name}" (use text, textarea, select, multiselect, boolean)`);
+  }
+  const field = { name, type, label: label.trim() || name };
+  let optionsSeen = false;
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i].trim();
+    if (!token) continue;
+    const lower = token.toLowerCase();
+    if (lower === "required" || lower === "req") {
+      field.required = true;
+      continue;
+    }
+    if (lower.startsWith("default=")) {
+      const defaultValueRaw = [token.slice(token.indexOf("=") + 1), ...tokens.slice(i + 1)].join(":");
+      field.defaultValue = normalizeFieldValue(field, defaultValueRaw, `--field ${name}`);
+      break;
+    }
+    if ((field.type === "select" || field.type === "multiselect") && !optionsSeen) {
+      const options = token.split(",").map((item) => item.trim()).filter(Boolean);
+      if (options.length === 0) throw new Error(`--field ${name}: expected options after label`);
+      field.options = [...new Set(options)];
+      optionsSeen = true;
+      continue;
+    }
+    throw new Error(`Invalid --field token "${token}" for "${name}"`);
+  }
+  if ((field.type === "select" || field.type === "multiselect") && !field.options?.length) {
+    throw new Error(`--field ${name}: ${field.type} requires options (name:type:label:opt1,opt2)`);
+  }
+  return field;
+}
+function validateAnswers(fields2, rawAnswers) {
+  if (!isRecord(rawAnswers)) throw new Error("Answers must be a JSON object");
+  const byName = new Map(fields2.map((field) => [field.name, field]));
+  for (const key of Object.keys(rawAnswers)) {
+    if (!byName.has(key)) throw new Error(`Unknown answer field "${key}"`);
+  }
+  const normalized = {};
+  for (const field of fields2) {
+    let value = rawAnswers[field.name];
+    if (value === void 0 && field.defaultValue !== void 0) value = field.defaultValue;
+    const empty = value === void 0 || value === null || typeof value === "string" && value.trim() === "" || Array.isArray(value) && value.length === 0;
+    if (empty) {
+      if (field.required) throw new Error(`Missing required field "${field.label}" (${field.name})`);
+      if (value !== void 0 && value !== null) normalized[field.name] = value;
+      continue;
+    }
+    if (field.type === "boolean") {
+      if (typeof value !== "boolean") throw new Error(`Field "${field.name}" expects a boolean`);
+      normalized[field.name] = value;
+    } else if (field.type === "text" || field.type === "textarea") {
+      if (typeof value !== "string") throw new Error(`Field "${field.name}" expects a string`);
+      normalized[field.name] = value;
+    } else if (field.type === "select") {
+      if (typeof value !== "string" || !field.options?.includes(value)) {
+        throw new Error(`Field "${field.name}" expects one of: ${field.options?.join(", ")}`);
+      }
+      normalized[field.name] = value;
+    } else {
+      if (!Array.isArray(value) || value.some((item) => typeof item !== "string" || !field.options?.includes(item))) {
+        throw new Error(`Field "${field.name}" expects a list from: ${field.options?.join(", ")}`);
+      }
+      normalized[field.name] = [...new Set(value)];
+    }
+  }
+  return normalized;
+}
+function coerceAnswerValue(field, raw) {
+  if (field.type === "boolean") {
+    if (raw === "true") return true;
+    if (raw === "false") return false;
+    throw new Error(`Field "${field.name}" expects true or false`);
+  }
+  if (field.type === "multiselect") {
+    return raw.trim() === "" ? [] : raw.split(",").map((item) => item.trim()).filter(Boolean);
+  }
+  return raw;
+}
+function answersFromPairs(fields2, pairs) {
+  const byName = new Map(fields2.map((field) => [field.name, field]));
+  const answers = {};
+  for (const pair of pairs) {
+    const index = pair.indexOf("=");
+    if (index <= 0) throw new Error(`Invalid --answer "${pair}": expected field=value`);
+    const name = pair.slice(0, index).trim();
+    const raw = pair.slice(index + 1);
+    const field = byName.get(name);
+    if (!field) throw new Error(`Unknown answer field "${name}"`);
+    answers[name] = coerceAnswerValue(field, raw);
+  }
+  return answers;
+}
+function parseSpecFields(value) {
+  if (value === void 0) return [];
+  return validateFields(value);
+}
+function canonicalizeFiles(files, cwd = process.cwd()) {
+  if (files === void 0) return [];
+  if (!Array.isArray(files)) throw new Error("files must be an array of paths");
+  const result = [];
+  for (const item of files) {
+    if (typeof item !== "string" || !item.trim() || item.includes("\0")) {
+      throw new Error("file paths must be non-empty strings");
+    }
+    const abs = resolve2(cwd, item);
+    let real;
+    try {
+      real = realpathSync2(abs);
+    } catch {
+      throw new Error(`File not found: ${item}`);
+    }
+    if (!statSync2(real).isFile()) throw new Error(`Not a regular file: ${item}`);
+    if (!result.includes(real)) result.push(real);
+  }
+  return result;
+}
+function createBoardItem(options) {
+  const home = resolve2(options.home);
+  const title = options.title?.trim();
+  if (!title) throw new Error("Board item title is required");
+  const fields2 = validateFields(options.fields ?? []);
+  const files = canonicalizeFiles(options.files ?? [], options.cwd ?? process.cwd());
+  const env = options.env ?? process.env;
+  const now = (/* @__PURE__ */ new Date()).toISOString();
+  const id = `q-${Date.now().toString(36)}-${randomBytes(4).toString("hex")}`;
+  const replyTo = options.replyTo?.trim() || null;
+  const item = {
+    id,
+    home,
+    title,
+    summary: options.summary ?? "",
+    scope: options.scope?.trim() || null,
+    replyTo,
+    bot: env.BOTS_CURRENT_BOT ?? null,
+    team: env.BOTS_CURRENT_TEAM ?? null,
+    role: env.BOTS_CURRENT_ROLE ?? null,
+    runId: env.BOTS_TEAM_RUN_ID ?? null,
+    status: "open",
+    fields: fields2,
+    files,
+    createdAt: now,
+    delivery: {
+      status: "pending",
+      target: replyTo,
+      attempts: 0
+    }
+  };
+  atomicWriteJson(boardItemFile(home, id), item, 384);
+  return item;
+}
+function listBoardItems(home) {
+  const dir = boardPaths(home).itemsDir;
+  if (!isDirectory(dir)) return [];
+  const items = [];
+  for (const entry of readdirSync2(dir, { withFileTypes: true })) {
+    if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
+    const parsed = readJsonFile(join4(dir, entry.name));
+    if (!parsed || typeof parsed.id !== "string" || typeof parsed.title !== "string") continue;
+    items.push(parsed);
+  }
+  return items.sort((a, b3) => b3.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b3.id));
+}
+function readBoardItem(home, id) {
+  const file = boardItemFile(home, id);
+  const parsed = readJsonFile(file);
+  if (!parsed || typeof parsed.id !== "string") throw new Error(`Board item not found: ${id}`);
+  return parsed;
+}
+function writeBoardItem(home, item) {
+  const next = { ...item, updatedAt: (/* @__PURE__ */ new Date()).toISOString() };
+  atomicWriteJson(boardItemFile(home, next.id), next, 384);
+  return next;
+}
+function formatAnswerValue(value) {
+  if (Array.isArray(value)) return value.join(", ");
+  if (typeof value === "boolean") return value ? "true" : "false";
+  return String(value ?? "").replace(/\r?\n/g, "\\n");
+}
+function formatBoardReply(item) {
+  const answers = item.answers ?? {};
+  const rendered = item.fields.filter((field) => Object.hasOwn(answers, field.name)).map((field) => `${field.name}=${formatAnswerValue(answers[field.name])}`);
+  const parts = [
+    `[BOARD_REPLY] id=${item.id} scope=${item.scope ?? "-"}`,
+    item.title,
+    ...rendered
+  ];
+  return parts.join(" | ");
+}
+function saveBoardAnswers(home, id, rawAnswers, options = {}) {
+  const item = readBoardItem(home, id);
+  const answers = validateAnswers(item.fields, rawAnswers);
+  const now = (/* @__PURE__ */ new Date()).toISOString();
+  const next = {
+    ...item,
+    status: "answered",
+    answers,
+    answeredAt: now,
+    delivery: {
+      status: options.noSend ? "pending" : "delivering",
+      target: item.delivery?.target ?? item.replyTo ?? null,
+      attempts: item.delivery?.attempts ?? 0
+    }
+  };
+  return writeBoardItem(home, next);
+}
+function terminalReadiness(raw) {
+  if (!raw) return { readiness: "missing" };
+  if (raw.state !== "live") return { readiness: "exited", detail: String(raw.reason ?? raw.state ?? "finished") };
+  const status = raw.status;
+  const state = isRecord(status) ? String(status.state ?? "") : String(status ?? "");
+  if (state === "working") return { readiness: "working" };
+  if (state === "blocked" || state === "error") return { readiness: "blocked", detail: state };
+  return { readiness: "idle" };
+}
+function acquireDeliveryLock(lockFile) {
+  mkdirSync(dirname2(lockFile), { recursive: true, mode: 448 });
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      writeFileSync(lockFile, JSON.stringify({
+        pid: process.pid,
+        at: Date.now()
+      }), { encoding: "utf8", flag: "wx", mode: 384 });
+      return () => rmSync(lockFile, { force: true });
+    } catch (error) {
+      if (error.code !== "EEXIST") return null;
+      const holder = readJsonFile(lockFile);
+      const stale = !holder || typeof holder.pid !== "number" || !isPidAlive(holder.pid) || Date.now() - Number(holder.at ?? 0) > 5 * 6e4;
+      if (!stale) return null;
+      rmSync(lockFile, { force: true });
+    }
+  }
+  return null;
+}
+function tryDeliverBoardItem(home, id, options = {}) {
+  const release = acquireDeliveryLock(boardItemDeliveryLock(home, id));
+  if (!release) return readBoardItem(home, id);
+  try {
+    let item = readBoardItem(home, id);
+    if (item.status !== "answered") return item;
+    const target2 = (options.target ?? item.delivery?.target ?? item.replyTo ?? "").trim();
+    const attempts = (item.delivery?.attempts ?? 0) + 1;
+    const now = (/* @__PURE__ */ new Date()).toISOString();
+    const write = (delivery) => {
+      item = writeBoardItem(home, { ...item, delivery: { ...delivery, target: target2 || null, attempts, lastAttemptAt: now } });
+      return item;
+    };
+    if (!target2) {
+      return write({ status: "delivery_failed", target: null, attempts, error: "No reply target configured" });
+    }
+    if (options.hc === false) {
+      return write({ status: "delivery_failed", target: target2, attempts, error: "hc is not available" });
+    }
+    const raw = hcGetTerminal(target2, { env: options.env });
+    const { readiness, detail } = terminalReadiness(raw);
+    if (readiness === "working") {
+      return write({ status: "delivering", target: target2, attempts });
+    }
+    if (readiness === "blocked") {
+      return write({ status: "delivery_failed", target: target2, attempts, error: `Terminal "${target2}" is ${detail ?? "blocked"}` });
+    }
+    if (readiness === "exited") {
+      return write({ status: "delivery_failed", target: target2, attempts, error: `Terminal "${target2}" is not live` });
+    }
+    if (readiness === "missing") {
+      return write({ status: "delivery_failed", target: target2, attempts, error: `Terminal "${target2}" not found` });
+    }
+    const message = formatBoardReply(item);
+    const sent = hcRun(["send", "--json", target2, message], { env: options.env, timeout: 15e3 });
+    if (sent.error || sent.status !== 0) {
+      const rawError = `${sent.stdout ?? ""}${sent.stderr ?? ""}`.trim();
+      let messageError = rawError || (sent.error ? sent.error.message : `hc send exited with code ${sent.status}`);
+      const parsed2 = parseHcJson(sent.stdout ?? "");
+      if (parsed2 && isRecord(parsed2.error) && typeof parsed2.error.message === "string") {
+        messageError = parsed2.error.message;
+      }
+      return write({ status: "delivery_failed", target: target2, attempts, error: messageError });
+    }
+    const parsed = parseHcJson(sent.stdout ?? "");
+    if (parsed && isRecord(parsed.error)) {
+      const msg = typeof parsed.error.message === "string" ? parsed.error.message : "hc send failed";
+      return write({ status: "delivery_failed", target: target2, attempts, error: msg });
+    }
+    return write({
+      status: "delivered",
+      target: target2,
+      attempts,
+      deliveredAt: now
+    });
+  } finally {
+    release();
+  }
+}
+function runDeliveryLoop(home, id, options = {}) {
+  const timeoutMs = options.timeoutMs ?? Number(process.env.BOTS_BOARD_DELIVERY_TIMEOUT_MS ?? 10 * 6e4);
+  const intervalMs = options.intervalMs ?? 1e3;
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    let item;
+    try {
+      item = tryDeliverBoardItem(home, id);
+    } catch {
+      return;
+    }
+    if (item.delivery.status !== "delivering") return;
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, intervalMs);
+  }
+}
+function cliEntryPath() {
+  if (import.meta.url.endsWith(".mjs")) return join4(PACKAGE_ROOT, "bots.mjs");
+  return join4(PACKAGE_ROOT, "dist", "entry.js");
+}
+function spawnDetachedDelivery(home, id) {
+  const child = spawn(process.execPath, [cliEntryPath(), "--internal-board-deliver", resolve2(home), id], {
+    detached: true,
+    stdio: "ignore",
+    env: process.env
+  });
+  child.unref();
+}
+function boardAssetsDir() {
+  return join4(ASSETS_DIR, "board");
+}
+function readBoardAsset(name) {
+  const safe = /* @__PURE__ */ new Set(["index.html", "app.js", "styles.css"]);
+  if (!safe.has(name)) return null;
+  try {
+    return readFileSync2(join4(boardAssetsDir(), name), "utf8");
+  } catch {
+    return null;
+  }
+}
+
+// src/core/board-service.ts
+import { spawn as spawn3 } from "node:child_process";
+import { existsSync as existsSync5, mkdirSync as mkdirSync3, readFileSync as readFileSync4, rmSync as rmSync3, writeFileSync as writeFileSync2 } from "node:fs";
+
+// src/core/board-server.ts
+import { randomBytes as randomBytes2, timingSafeEqual } from "node:crypto";
+import { spawn as spawn2 } from "node:child_process";
+import { existsSync as existsSync4, mkdirSync as mkdirSync2, readFileSync as readFileSync3, realpathSync as realpathSync3, rmSync as rmSync2, statSync as statSync3 } from "node:fs";
+import { createServer } from "node:http";
+import { createInterface } from "node:readline";
+import { join as join5, resolve as resolve3 } from "node:path";
+var SSE_HEADERS = {
+  "Content-Type": "text/event-stream; charset=utf-8",
+  "Cache-Control": "no-cache, no-transform",
+  Connection: "keep-alive",
+  "X-Accel-Buffering": "no"
+};
+function nowIso() {
+  return (/* @__PURE__ */ new Date()).toISOString();
+}
+function parseCookies(header) {
+  const cookies = /* @__PURE__ */ new Map();
+  for (const part of (header ?? "").split(";")) {
+    const index = part.indexOf("=");
+    if (index <= 0) continue;
+    const key = part.slice(0, index).trim();
+    const value = part.slice(index + 1).trim();
+    try {
+      cookies.set(key, decodeURIComponent(value));
+    } catch {
+      cookies.set(key, value);
+    }
+  }
+  return cookies;
+}
+function tokenEquals(candidate, expected) {
+  const a = Buffer.from(candidate);
+  const b3 = Buffer.from(expected);
+  return a.length === b3.length && timingSafeEqual(a, b3);
+}
+function normalizedStatus(raw, detail) {
+  if (typeof raw.status === "string") return raw.status;
+  if (isRecord(raw.status) && typeof raw.status.state === "string") return raw.status.state;
+  if (detail && isRecord(detail.status) && typeof detail.status.state === "string") return detail.status.state;
+  if (detail && typeof detail.status === "string") return detail.status;
+  return null;
+}
+function classifyTerminal(terminal, openTargets) {
+  const status = terminal.status?.toLowerCase() ?? "";
+  const blocked = status === "blocked" || status === "error";
+  const deliveryBlocked = terminal.labels.delivery === "blocked";
+  const linked = openTargets.has(terminal.address) || terminal.name !== null && openTargets.has(terminal.name);
+  if (linked || blocked || deliveryBlocked) return "needs_attention";
+  if (terminal.state !== "live" || terminal.exitCode !== null) return "finished";
+  if (status === "working") return "working";
+  return "idle";
+}
+function buildTerminalView(raw, detail, openTargets, hostHome) {
+  const rawLabels = isRecord(raw.labels) ? raw.labels : {};
+  const detailLabels = detail && isRecord(detail.labels) ? detail.labels : {};
+  const labels = {};
+  for (const [key, value] of [...Object.entries(rawLabels), ...Object.entries(detailLabels)]) {
+    labels[key] = String(value);
+  }
+  const address = String(raw.address ?? "");
+  const cwd = typeof raw.cwd === "string" ? raw.cwd : null;
+  const base = {
+    address,
+    name: typeof raw.name === "string" && raw.name ? raw.name : null,
+    agent: typeof raw.agent === "string" ? raw.agent : null,
+    cwd,
+    state: String(raw.state ?? "unknown"),
+    status: normalizedStatus(raw, detail),
+    turn: typeof raw.turn === "number" ? raw.turn : null,
+    where: typeof raw.where === "string" ? raw.where : null,
+    parent: typeof raw.parent === "string" ? raw.parent : null,
+    exitCode: typeof raw.exit_code === "number" ? raw.exit_code : typeof raw.exitCode === "number" ? raw.exitCode : null,
+    labels,
+    workspaceMatch: cwd ? isInsideDir(cwd, hostHome) : false,
+    group: "idle"
+  };
+  base.group = classifyTerminal(base, openTargets);
+  return base;
+}
+function readBody(req, limit = 1e6) {
+  return new Promise((resolvePromise, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on("data", (chunk) => {
+      size += chunk.length;
+      if (size > limit) {
+        reject(Object.assign(new Error("Request body too large"), { statusCode: 413 }));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => resolvePromise(Buffer.concat(chunks).toString("utf8")));
+    req.on("error", reject);
+  });
+}
+async function readJsonBody(req) {
+  const text = await readBody(req);
+  if (!text.trim()) return {};
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw Object.assign(new Error("Invalid JSON body"), { statusCode: 400 });
+  }
+  if (!isRecord(parsed)) throw Object.assign(new Error("Expected a JSON object body"), { statusCode: 400 });
+  return parsed;
+}
+function sendJson(res, status, payload) {
+  if (res.writableEnded) return;
+  const body = `${JSON.stringify(payload)}
+`;
+  res.writeHead(status, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
+    "Content-Length": Buffer.byteLength(body).toString()
+  });
+  res.end(body);
+}
+function sendText(res, status, text) {
+  if (res.writableEnded) return;
+  res.writeHead(status, {
+    "Content-Type": "text/plain; charset=utf-8",
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff"
+  });
+  res.end(text);
+}
+function serveAsset(res, name) {
+  const files = {
+    "index.html": "text/html; charset=utf-8",
+    "app.js": "text/javascript; charset=utf-8",
+    "styles.css": "text/css; charset=utf-8"
+  };
+  const content = readBoardAsset(name);
+  if (content === null) {
+    sendText(res, 404, "Board asset missing. Run npm run build.\n");
+    return;
+  }
+  res.writeHead(200, {
+    "Content-Type": files[name],
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
+    "Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'",
+    "Content-Length": Buffer.byteLength(content).toString()
+  });
+  res.end(content);
+}
+function createBoardServer(options) {
+  const home = resolve3(options.home);
+  const host = options.host ?? DEFAULT_BOARD_HOST;
+  const requestedPort = options.port ?? DEFAULT_BOARD_PORT;
+  const publicUrl = options.publicUrl ? options.publicUrl.replace(/\/+$/, "") : null;
+  const hcEnabled = options.hcEnabled !== false;
+  const env = options.env ?? process.env;
+  const hcOptions = { env };
+  const paths = boardPaths(home);
+  const token = randomBytes2(32).toString("base64url");
+  const startedAt = nowIso();
+  let actualPort = requestedPort;
+  let serverInfo = {
+    token,
+    pid: process.pid,
+    host,
+    port: actualPort,
+    home,
+    publicUrl,
+    startedAt,
+    url: baseUrlFor(host, actualPort, publicUrl)
+  };
+  const workspaces = [home];
+  const sseClients = /* @__PURE__ */ new Set();
+  const sseTimers = /* @__PURE__ */ new Map();
+  let httpServer = null;
+  let scheduler = null;
+  let poller = null;
+  let hcEventsChild = null;
+  let hcEventsAlive = false;
+  let refreshTimer = null;
+  let refreshPending = false;
+  let deliveryRunning = false;
+  let deliveryQueued = false;
+  let stopped = false;
+  let lastTerminalSignature = "";
+  let terminalSnapshot = {
+    available: false,
+    terminals: [],
+    hostHome: home,
+    events: false,
+    updatedAt: startedAt
+  };
+  function sameWorkspace(a, b3) {
+    return sameBoardHome(a, b3);
+  }
+  function findRegistered(homePath) {
+    return workspaces.find((workspace) => sameWorkspace(workspace, homePath)) ?? null;
+  }
+  function loadWorkspaces() {
+    const parsed = (() => {
+      try {
+        return JSON.parse(readFileSync3(paths.workspacesFile, "utf8"));
+      } catch {
+        return null;
+      }
+    })();
+    if (!isRecord(parsed) || !Array.isArray(parsed.workspaces)) return;
+    for (const entry of parsed.workspaces) {
+      if (typeof entry !== "string" || !entry.trim()) continue;
+      const candidate = resolve3(entry);
+      if (!existsSync4(candidate) || findRegistered(candidate)) continue;
+      workspaces.push(candidate);
+    }
+  }
+  function persistWorkspaces() {
+    atomicWriteJson(paths.workspacesFile, { workspaces }, 384);
+  }
+  function collectItems() {
+    const result = [];
+    for (const workspace of workspaces) {
+      for (const item of listBoardItems(workspace)) {
+        result.push({ ...item, home: workspace });
+      }
+    }
+    return result.sort((a, b3) => b3.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b3.id));
+  }
+  function collectOpenTargets() {
+    const targets = /* @__PURE__ */ new Set();
+    for (const item of collectItems()) {
+      if (item.status !== "open") continue;
+      if (item.replyTo) targets.add(item.replyTo);
+      if (item.delivery?.target) targets.add(item.delivery.target);
+    }
+    return targets;
+  }
+  function broadcast(event, data) {
+    const frame = `event: ${event}
+data: ${JSON.stringify(data)}
+
+`;
+    for (const client of [...sseClients]) {
+      try {
+        if (client.writableEnded) throw new Error("closed");
+        client.write(frame);
+      } catch {
+        sseClients.delete(client);
+        const timer = sseTimers.get(client);
+        if (timer) clearInterval(timer);
+        sseTimers.delete(client);
+      }
+    }
+  }
+  function broadcastItems() {
+    broadcast("items", { hostHome: home, items: collectItems() });
+  }
+  function broadcastWorkspaces() {
+    broadcast("workspaces", { hostHome: home, workspaces: [...workspaces] });
+  }
+  function broadcastTerminals() {
+    broadcast("terminals", terminalSnapshot);
+  }
+  function hcLsLocal() {
+    if (!hcEnabled) return null;
+    const res = hcRun(["ls", "--all", "--json"], { ...hcOptions, timeout: 5e3 });
+    if (res.error || res.status !== 0) return null;
+    let parsed;
+    try {
+      parsed = JSON.parse(res.stdout);
+    } catch {
+      return null;
+    }
+    if (!isRecord(parsed) || !Array.isArray(parsed.terminals)) return null;
+    return parsed.terminals.filter(isRecord).filter((terminal) => {
+      const address = String(terminal.address ?? "");
+      return address.length > 0 && !address.includes("/");
+    });
+  }
+  function refreshTerminals(_reason) {
+    if (stopped) return terminalSnapshot;
+    const rawTerminals = hcLsLocal();
+    if (!rawTerminals) {
+      const next2 = {
+        available: false,
+        terminals: [],
+        hostHome: home,
+        events: hcEventsAlive,
+        updatedAt: nowIso()
+      };
+      const signature2 = JSON.stringify({ available: next2.available, terminals: next2.terminals, events: next2.events });
+      terminalSnapshot = next2;
+      if (signature2 !== lastTerminalSignature) {
+        lastTerminalSignature = signature2;
+        broadcastTerminals();
+      }
+      return terminalSnapshot;
+    }
+    const openTargets = collectOpenTargets();
+    const views = [];
+    for (const raw of rawTerminals) {
+      const address = String(raw.address ?? "");
+      const detail = hcGetTerminal(address, { ...hcOptions, timeout: 2e3 });
+      const view = buildTerminalView(raw, detail, openTargets, home);
+      if (view.labels.kind === "board") continue;
+      views.push(view);
+    }
+    const next = {
+      available: true,
+      terminals: views,
+      hostHome: home,
+      events: hcEventsAlive,
+      updatedAt: nowIso()
+    };
+    const signature = JSON.stringify({
+      available: next.available,
+      events: next.events,
+      terminals: next.terminals
+    });
+    terminalSnapshot = next;
+    if (signature !== lastTerminalSignature) {
+      lastTerminalSignature = signature;
+      broadcastTerminals();
+    }
+    return terminalSnapshot;
+  }
+  function scheduleRefresh(delay = 75) {
+    if (refreshPending || stopped) return;
+    refreshPending = true;
+    refreshTimer = setTimeout(() => {
+      refreshPending = false;
+      refreshTimer = null;
+      refreshTerminals("events");
+    }, delay);
+    refreshTimer.unref?.();
+  }
+  function startHcEvents() {
+    if (!hcEnabled || !existsSync4(join5(home, ".herdr-bots"))) return;
+    try {
+      const child = spawn2("hc", ["events", "--json"], {
+        env,
+        stdio: ["ignore", "pipe", "ignore"]
+      });
+      hcEventsChild = child;
+      hcEventsAlive = true;
+      child.on("error", () => {
+        hcEventsAlive = false;
+        if (hcEventsChild === child) hcEventsChild = null;
+        scheduleRefresh();
+      });
+      child.on("exit", () => {
+        hcEventsAlive = false;
+        if (hcEventsChild === child) hcEventsChild = null;
+        scheduleRefresh();
+      });
+      if (child.stdout) {
+        const lines = createInterface({ input: child.stdout });
+        lines.on("line", (line) => {
+          if (!line.trim()) return;
+          scheduleRefresh();
+        });
+      }
+    } catch {
+      hcEventsAlive = false;
+    }
+  }
+  function processOnce() {
+    for (const workspace of [...workspaces]) {
+      let items;
+      try {
+        items = listBoardItems(workspace);
+      } catch {
+        continue;
+      }
+      for (const item of items) {
+        if (item.status !== "answered") continue;
+        if (item.delivery?.status !== "delivering") continue;
+        let updated;
+        try {
+          updated = tryDeliverBoardItem(workspace, item.id, { env, hc: hcEnabled });
+        } catch {
+          continue;
+        }
+        if (updated.delivery.status !== item.delivery.status || updated.delivery.attempts !== item.delivery.attempts || updated.delivery.deliveredAt !== item.delivery.deliveredAt || updated.delivery.error !== item.delivery.error) {
+          broadcastItems();
+        }
+      }
+    }
+  }
+  function processDeliveries() {
+    if (stopped) return;
+    if (deliveryRunning) {
+      deliveryQueued = true;
+      return;
+    }
+    deliveryRunning = true;
+    try {
+      do {
+        deliveryQueued = false;
+        processOnce();
+      } while (deliveryQueued && !stopped);
+    } finally {
+      deliveryRunning = false;
+    }
+  }
+  function isAuthorized(req) {
+    const header = req.headers.authorization;
+    if (typeof header === "string" && header.startsWith("Bearer ")) {
+      if (tokenEquals(header.slice(7).trim(), token)) return true;
+    }
+    const cookies = parseCookies(req.headers.cookie);
+    const cookieToken = cookies.get("bots_board_token");
+    return Boolean(cookieToken && tokenEquals(cookieToken, token));
+  }
+  function allowedOrigins(req) {
+    const allowed = /* @__PURE__ */ new Set();
+    if (req.headers.host) {
+      try {
+        allowed.add(new URL(`http://${req.headers.host}`).origin);
+      } catch {
+      }
+    }
+    if (publicUrl) {
+      try {
+        allowed.add(new URL(publicUrl).origin);
+      } catch {
+      }
+    }
+    return allowed;
+  }
+  function csrfAllowed(req) {
+    const origin = req.headers.origin;
+    if (typeof origin === "string" && origin) {
+      let originNorm;
+      try {
+        originNorm = new URL(origin).origin;
+      } catch {
+        return false;
+      }
+      if (!allowedOrigins(req).has(originNorm)) return false;
+    }
+    const site = req.headers["sec-fetch-site"];
+    if (typeof site === "string" && site) {
+      const normalized = site.toLowerCase();
+      if (normalized !== "same-origin" && normalized !== "none") return false;
+    }
+    return true;
+  }
+  function validateTerminalId(id) {
+    if (typeof id !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(id)) {
+      throw Object.assign(new Error("Invalid terminal id"), { statusCode: 400 });
+    }
+    return id;
+  }
+  function registerWorkspace(rawHome) {
+    if (typeof rawHome !== "string" || !rawHome.trim() || rawHome.includes("\0")) {
+      throw Object.assign(new Error("Expected a non-empty workspace path"), { statusCode: 400 });
+    }
+    const candidate = resolve3(rawHome.trim());
+    let real;
+    try {
+      real = realpathSync3(candidate);
+    } catch {
+      throw Object.assign(new Error(`Workspace directory not found: ${candidate}`), { statusCode: 400 });
+    }
+    if (!statSync3(real).isDirectory()) {
+      throw Object.assign(new Error(`Workspace is not a directory: ${real}`), { statusCode: 400 });
+    }
+    const existing = findRegistered(real);
+    if (!existing) {
+      workspaces.push(real);
+      persistWorkspaces();
+      broadcastWorkspaces();
+    }
+    return existing ?? real;
+  }
+  async function handleRequest(req, res) {
+    const method = (req.method ?? "GET").toUpperCase();
+    const url = new URL(req.url ?? "/", "http://127.0.0.1");
+    const pathname = url.pathname;
+    if (pathname === "/api/health") {
+      if (method !== "GET") {
+        sendJson(res, 405, { error: "method not allowed" });
+        return;
+      }
+      sendJson(res, 200, { ok: true, pid: process.pid, home, port: actualPort });
+      return;
+    }
+    if (pathname === "/" || pathname === "/index.html") {
+      if (method !== "GET" && method !== "HEAD") {
+        sendText(res, 405, "Method not allowed\n");
+        return;
+      }
+      const queryToken = url.searchParams.get("token");
+      if (queryToken !== null) {
+        if (!tokenEquals(queryToken, token)) {
+          sendText(res, 401, "Invalid board token\n");
+          return;
+        }
+        const cookie = `bots_board_token=${encodeURIComponent(token)}; HttpOnly; SameSite=Strict; Path=/`;
+        res.writeHead(302, {
+          Location: "/",
+          "Set-Cookie": cookie,
+          "Cache-Control": "no-store",
+          "Referrer-Policy": "no-referrer"
+        });
+        res.end();
+        return;
+      }
+      if (!isAuthorized(req)) {
+        sendText(res, 401, 'Board authorization required. Open the direct URL printed by "bots board" or "bots ask".\n');
+        return;
+      }
+      serveAsset(res, "index.html");
+      return;
+    }
+    if (pathname === "/app.js" || pathname === "/styles.css") {
+      if (method !== "GET" && method !== "HEAD") {
+        sendText(res, 405, "Method not allowed\n");
+        return;
+      }
+      serveAsset(res, pathname === "/app.js" ? "app.js" : "styles.css");
+      return;
+    }
+    if (!pathname.startsWith("/api/")) {
+      sendText(res, 404, "Not found\n");
+      return;
+    }
+    if (!isAuthorized(req)) {
+      sendJson(res, 401, { error: "unauthorized" });
+      return;
+    }
+    const mutating = method === "POST" || method === "PUT" || method === "PATCH" || method === "DELETE";
+    if (mutating && !csrfAllowed(req)) {
+      sendJson(res, 403, { error: "forbidden" });
+      return;
+    }
+    try {
+      if (pathname === "/api/workspaces" && method === "GET") {
+        sendJson(res, 200, { hostHome: home, workspaces: [...workspaces] });
+        return;
+      }
+      if (pathname === "/api/workspaces/register" && method === "POST") {
+        const body = await readJsonBody(req);
+        registerWorkspace(body.home);
+        broadcastItems();
+        processDeliveries();
+        sendJson(res, 200, { hostHome: home, workspaces: [...workspaces] });
+        return;
+      }
+      if (pathname === "/api/items" && method === "GET") {
+        const filterHome = url.searchParams.get("home");
+        let items = collectItems();
+        if (filterHome) {
+          const registered = findRegistered(filterHome);
+          items = registered ? items.filter((item) => sameWorkspace(item.home, registered)) : [];
+        }
+        sendJson(res, 200, { hostHome: home, workspaces: [...workspaces], items });
+        return;
+      }
+      if (pathname === "/api/items/submit" && method === "POST") {
+        const body = await readJsonBody(req);
+        const registered = typeof body.home === "string" ? findRegistered(body.home) : null;
+        if (!registered) {
+          sendJson(res, 400, { error: "workspace not registered" });
+          return;
+        }
+        if (typeof body.id !== "string" || !body.id) {
+          sendJson(res, 400, { error: "missing item id" });
+          return;
+        }
+        let item;
+        try {
+          item = saveBoardAnswers(registered, body.id, body.answers);
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          const status = /not found/i.test(message) ? 404 : 400;
+          sendJson(res, status, { error: message });
+          return;
+        }
+        broadcastItems();
+        sendJson(res, 200, { item, saved: true });
+        setImmediate(() => processDeliveries());
+        return;
+      }
+      if (pathname === "/api/items/deliver" && method === "POST") {
+        const body = await readJsonBody(req);
+        const registered = typeof body.home === "string" ? findRegistered(body.home) : null;
+        if (!registered) {
+          sendJson(res, 400, { error: "workspace not registered" });
+          return;
+        }
+        if (typeof body.id !== "string" || !body.id) {
+          sendJson(res, 400, { error: "missing item id" });
+          return;
+        }
+        let item;
+        try {
+          item = readBoardItem(registered, body.id);
+        } catch {
+          sendJson(res, 404, { error: "item not found" });
+          return;
+        }
+        if (item.status !== "answered") {
+          sendJson(res, 409, { error: "item has not been answered yet" });
+          return;
+        }
+        if (body.replyTo !== void 0) {
+          if (typeof body.replyTo !== "string" || !body.replyTo.trim() || !/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(body.replyTo.trim())) {
+            sendJson(res, 400, { error: "invalid replyTo terminal" });
+            return;
+          }
+          item = {
+            ...item,
+            delivery: {
+              status: "delivering",
+              target: body.replyTo.trim(),
+              attempts: item.delivery?.attempts ?? 0
+            }
+          };
+        } else {
+          item = {
+            ...item,
+            delivery: {
+              status: "delivering",
+              target: item.delivery?.target ?? item.replyTo ?? null,
+              attempts: item.delivery?.attempts ?? 0
+            }
+          };
+        }
+        const updated = writeBoardItem(registered, item);
+        broadcastItems();
+        sendJson(res, 200, { item: updated });
+        setImmediate(() => processDeliveries());
+        return;
+      }
+      if (pathname === "/api/items/file" && method === "GET") {
+        const homeParam = url.searchParams.get("home");
+        const idParam = url.searchParams.get("id");
+        const fileParam = url.searchParams.get("path");
+        const registered = homeParam ? findRegistered(homeParam) : null;
+        if (!registered || !idParam || !fileParam) {
+          sendJson(res, 400, { error: "missing file preview parameters" });
+          return;
+        }
+        let item;
+        try {
+          item = readBoardItem(registered, idParam);
+        } catch {
+          sendJson(res, 404, { error: "item not found" });
+          return;
+        }
+        if (!item.files.includes(fileParam)) {
+          sendJson(res, 403, { error: "file is not in the item whitelist" });
+          return;
+        }
+        let canonical;
+        try {
+          canonical = realpathSync3(fileParam);
+        } catch {
+          sendJson(res, 404, { error: "file not found" });
+          return;
+        }
+        if (canonical !== fileParam || !item.files.includes(canonical)) {
+          sendJson(res, 403, { error: "file path is no longer permitted" });
+          return;
+        }
+        let info;
+        try {
+          info = statSync3(canonical);
+        } catch {
+          sendJson(res, 404, { error: "file not found" });
+          return;
+        }
+        if (!info.isFile()) {
+          sendJson(res, 403, { error: "not a regular file" });
+          return;
+        }
+        if (info.size > BOARD_PREVIEW_LIMIT) {
+          sendJson(res, 413, { error: "file too large", limit: BOARD_PREVIEW_LIMIT });
+          return;
+        }
+        const content = readFileSync3(canonical, "utf8");
+        sendJson(res, 200, { path: canonical, content, size: info.size });
+        return;
+      }
+      if (pathname === "/api/terminals" && method === "GET") {
+        const snapshot = refreshTerminals("api");
+        const scope = url.searchParams.get("scope") === "all" ? "all" : "current";
+        const terminals = scope === "all" ? snapshot.terminals : snapshot.terminals.filter((terminal) => terminal.workspaceMatch);
+        sendJson(res, 200, {
+          available: snapshot.available,
+          events: snapshot.events,
+          hostHome: home,
+          scope,
+          total: snapshot.terminals.length,
+          terminals,
+          updatedAt: snapshot.updatedAt
+        });
+        return;
+      }
+      if (pathname === "/api/terminals/read" && method === "GET") {
+        const id = validateTerminalId(url.searchParams.get("id"));
+        const rawLines = Number(url.searchParams.get("lines") ?? 200);
+        const lines = Number.isFinite(rawLines) ? Math.max(1, Math.min(2e3, Math.floor(rawLines))) : 200;
+        if (!hcEnabled) {
+          sendJson(res, 503, { error: "hc unavailable" });
+          return;
+        }
+        const result = hcRun(["read", id, "--lines", String(lines), "--json"], { env, timeout: 8e3 });
+        if (result.error || result.status !== 0) {
+          sendJson(res, 502, { error: `${result.stdout ?? ""}${result.stderr ?? ""}`.trim() || "hc read failed" });
+          return;
+        }
+        let output = result.stdout;
+        let complete = null;
+        try {
+          const parsed = JSON.parse(result.stdout);
+          if (typeof parsed.text === "string") output = parsed.text;
+          complete = parsed.complete ?? null;
+        } catch {
+        }
+        sendJson(res, 200, { id, output, complete });
+        return;
+      }
+      if ((pathname === "/api/terminals/kill" || pathname === "/api/terminals/rm") && method === "POST") {
+        const body = await readJsonBody(req);
+        const id = validateTerminalId(body.id);
+        if (!hcEnabled) {
+          sendJson(res, 503, { error: "hc unavailable" });
+          return;
+        }
+        const action = pathname.endsWith("/kill") ? "kill" : "rm";
+        const result = hcRun([action, id], { env, timeout: 8e3 });
+        if (result.error || result.status !== 0) {
+          sendJson(res, 502, { error: `${result.stdout ?? ""}${result.stderr ?? ""}`.trim() || `hc ${action} failed` });
+          return;
+        }
+        setTimeout(() => refreshTerminals("after-terminal-action"), 100).unref?.();
+        sendJson(res, 200, { ok: true, action, id });
+        return;
+      }
+      if (pathname === "/api/events" && method === "GET") {
+        res.writeHead(200, {
+          ...SSE_HEADERS,
+          "X-Content-Type-Options": "nosniff",
+          "X-Frame-Options": "DENY",
+          "Referrer-Policy": "no-referrer"
+        });
+        refreshTerminals("sse-initial");
+        res.write(`event: ready
+data: ${JSON.stringify({ pid: process.pid, home, hostHome: home })}
+
+`);
+        res.write(`event: workspaces
+data: ${JSON.stringify({ hostHome: home, workspaces: [...workspaces] })}
+
+`);
+        res.write(`event: items
+data: ${JSON.stringify({ hostHome: home, items: collectItems() })}
+
+`);
+        res.write(`event: terminals
+data: ${JSON.stringify(terminalSnapshot)}
+
+`);
+        sseClients.add(res);
+        const heartbeat = setInterval(() => {
+          try {
+            res.write(": ping\n\n");
+          } catch {
+          }
+        }, 15e3);
+        heartbeat.unref?.();
+        sseTimers.set(res, heartbeat);
+        const cleanup = () => {
+          sseClients.delete(res);
+          const timer = sseTimers.get(res);
+          if (timer) clearInterval(timer);
+          sseTimers.delete(res);
+        };
+        req.on("close", cleanup);
+        res.on("close", cleanup);
+        res.on("error", cleanup);
+        return;
+      }
+      if (pathname === "/api/shutdown" && method === "POST") {
+        sendJson(res, 200, { ok: true, pid: process.pid, home });
+        setImmediate(() => {
+          void controller.stop();
+        });
+        return;
+      }
+      sendJson(res, 404, { error: "not found" });
+    } catch (error) {
+      const statusCode = error.statusCode ?? 500;
+      const message = error instanceof Error ? error.message : String(error);
+      sendJson(res, statusCode, { error: message });
+    }
+  }
+  const controller = {
+    home,
+    get info() {
+      return serverInfo;
+    },
+    async start() {
+      if (httpServer) return serverInfo;
+      mkdirSync2(paths.dir, { recursive: true, mode: 448 });
+      mkdirSync2(paths.itemsDir, { recursive: true, mode: 448 });
+      loadWorkspaces();
+      persistWorkspaces();
+      httpServer = createServer((req, res) => {
+        void handleRequest(req, res).catch((error) => {
+          const message = error instanceof Error ? error.message : String(error);
+          if (!res.headersSent) sendJson(res, 500, { error: message });
+          else res.end();
+        });
+      });
+      await new Promise((resolvePromise, reject) => {
+        const onError = (error) => {
+          httpServer?.removeListener("listening", onListening);
+          reject(error);
+        };
+        const onListening = () => {
+          httpServer?.removeListener("error", onError);
+          resolvePromise();
+        };
+        httpServer.once("error", onError);
+        httpServer.once("listening", onListening);
+        httpServer.listen(requestedPort, host);
+      });
+      const address = httpServer.address();
+      if (address && typeof address === "object") actualPort = address.port;
+      serverInfo = {
+        token,
+        pid: process.pid,
+        host,
+        port: actualPort,
+        home,
+        publicUrl,
+        startedAt,
+        url: baseUrlFor(host, actualPort, publicUrl)
+      };
+      atomicWriteJson(paths.serverFile, serverInfo, 384);
+      startHcEvents();
+      refreshTerminals("startup");
+      scheduler = setInterval(() => processDeliveries(), options.deliveryIntervalMs ?? 1e3);
+      scheduler.unref?.();
+      poller = setInterval(() => refreshTerminals("poll"), options.pollIntervalMs ?? 5e3);
+      poller.unref?.();
+      setImmediate(() => processDeliveries());
+      return serverInfo;
+    },
+    async stop() {
+      if (stopped) return;
+      stopped = true;
+      if (scheduler) clearInterval(scheduler);
+      if (poller) clearInterval(poller);
+      if (refreshTimer) clearTimeout(refreshTimer);
+      scheduler = null;
+      poller = null;
+      refreshTimer = null;
+      if (hcEventsChild) {
+        try {
+          hcEventsChild.kill("SIGTERM");
+        } catch {
+        }
+        hcEventsChild = null;
+      }
+      hcEventsAlive = false;
+      for (const client of [...sseClients]) {
+        try {
+          client.end();
+        } catch {
+        }
+        const timer = sseTimers.get(client);
+        if (timer) clearInterval(timer);
+        sseTimers.delete(client);
+      }
+      sseClients.clear();
+      if (httpServer) {
+        const server = httpServer;
+        httpServer = null;
+        await new Promise((resolvePromise) => {
+          server.close(() => resolvePromise());
+          server.closeAllConnections?.();
+        });
+      }
+      const current = readBoardServerInfo(home);
+      if (current && current.pid === process.pid && current.token === token) {
+        rmSync2(paths.serverFile, { force: true });
+      }
+      try {
+        const lock = JSON.parse(readFileSync3(paths.lockFile, "utf8"));
+        if (lock.pid === process.pid) rmSync2(paths.lockFile, { force: true });
+      } catch {
+      }
+    },
+    refreshTerminals,
+    processDeliveries,
+    clientCount: () => sseClients.size
+  };
+  return controller;
+}
+
+// src/core/board-service.ts
+function sleepSync(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+function sleep(ms) {
+  return new Promise((resolvePromise) => setTimeout(resolvePromise, ms));
+}
+function validatePort(port) {
+  if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error(`Invalid board port ${port}`);
+  return port;
+}
+async function describeBoardInstance(info, options = { requestedHome: info.home }) {
+  const hcTerminal = options.hcTerminal ?? findBoardHcTerminal(info, { env: options.env });
+  let workspaces = [info.home];
+  const result = await postBoardJson(info, "GET", "/api/workspaces");
+  if (result.ok && result.data && typeof result.data === "object" && Array.isArray(result.data.workspaces)) {
+    workspaces = result.data.workspaces.filter((item) => typeof item === "string");
+  }
+  return {
+    running: true,
+    url: info.url,
+    openUrl: tokenUrlFor(info),
+    pid: info.pid,
+    hcTerminal,
+    hostHome: info.home,
+    home: options.requestedHome,
+    host: info.host,
+    port: info.port,
+    publicUrl: info.publicUrl,
+    workspaces,
+    source: options.source ?? null
+  };
+}
+async function boardStatus(options) {
+  const home = options.home;
+  const discovery = await discoverBoard(home, { env: options.env });
+  if (!discovery.running || !discovery.info) {
+    return {
+      running: false,
+      url: null,
+      openUrl: null,
+      pid: null,
+      hcTerminal: null,
+      hostHome: null,
+      home,
+      host: options.host ?? DEFAULT_BOARD_HOST,
+      port: validatePort(options.port ?? DEFAULT_BOARD_PORT),
+      publicUrl: options.publicUrl ?? null,
+      workspaces: [],
+      source: null,
+      staleServerFile: discovery.staleServerFile ?? null
+    };
+  }
+  return describeBoardInstance(discovery.info, {
+    requestedHome: home,
+    hcTerminal: discovery.hcTerminal ?? null,
+    source: discovery.source ?? null,
+    env: options.env
+  });
+}
+async function registerBoardWorkspace(info, home) {
+  const result = await postBoardJson(info, "POST", "/api/workspaces/register", { home });
+  return result.ok;
+}
+function registerBoardWorkspaceSync(info, home) {
+  const result = postBoardJsonSync(info, "POST", "/api/workspaces/register", { home });
+  return result.ok;
+}
+function acquireStartLock(home, host, port) {
+  const paths = boardPaths(home);
+  for (let attempt = 0; attempt < 5; attempt++) {
+    try {
+      const payload = {
+        pid: process.pid,
+        host,
+        port,
+        startedAt: (/* @__PURE__ */ new Date()).toISOString()
+      };
+      mkdirSync3(paths.dir, { recursive: true, mode: 448 });
+      writeFileSync2(paths.lockFile, JSON.stringify(payload), { encoding: "utf8", flag: "wx", mode: 384 });
+      return () => {
+        try {
+          const current = JSON.parse(readFileSync4(paths.lockFile, "utf8"));
+          if (current.pid === process.pid && current.startedAt === payload.startedAt) {
+            rmSync3(paths.lockFile, { force: true });
+          }
+        } catch {
+        }
+      };
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+      let holder = null;
+      try {
+        holder = JSON.parse(readFileSync4(paths.lockFile, "utf8"));
+      } catch {
+        holder = null;
+      }
+      const started = holder?.startedAt ? Date.parse(holder.startedAt) : 0;
+      const stale = !holder || typeof holder.pid !== "number" || !isPidAlive(holder.pid) || Number.isFinite(started) && Date.now() - started > 6e4;
+      if (stale) {
+        rmSync3(paths.lockFile, { force: true });
+        continue;
+      }
+      return null;
+    }
+  }
+  return null;
+}
+async function startBoardForeground(options) {
+  const home = options.home;
+  const host = options.host ?? DEFAULT_BOARD_HOST;
+  const port = validatePort(options.port ?? DEFAULT_BOARD_PORT);
+  const publicUrl = options.publicUrl ?? null;
+  if (!options.internalServe) {
+    const discovery = await discoverBoard(home, { env: options.env });
+    if (discovery.running && discovery.info) {
+      const registered = await registerBoardWorkspace(discovery.info, home);
+      return {
+        mode: "reuse",
+        info: discovery.info,
+        report: await describeBoardInstance(discovery.info, {
+          requestedHome: home,
+          hcTerminal: discovery.hcTerminal ?? null,
+          source: discovery.source ?? null,
+          env: options.env
+        })
+      };
+    }
+  } else {
+    const local = readBoardServerInfo(home);
+    if (local && probeBoardHealthSync(local)) {
+      return {
+        mode: "reuse",
+        info: local,
+        report: await describeBoardInstance(local, { requestedHome: home, env: options.env })
+      };
+    }
+  }
+  const release = acquireStartLock(home, host, port);
+  if (!release) {
+    const deadline = Date.now() + 15e3;
+    while (Date.now() < deadline) {
+      const local = readBoardServerInfo(home);
+      if (local && probeBoardHealthSync(local)) {
+        return {
+          mode: "reuse",
+          info: local,
+          report: await describeBoardInstance(local, { requestedHome: home, env: options.env })
+        };
+      }
+      await sleep(200);
+    }
+    throw new Error("Another board process holds the start lock and did not become healthy. Inspect .herdr-bots/runtime/board/start.lock.");
+  }
+  const controller = createBoardServer({
+    home,
+    host,
+    port,
+    publicUrl,
+    env: options.env
+  });
+  try {
+    const info = await controller.start();
+    return { mode: "serve", info, controller };
+  } catch (error) {
+    release();
+    throw error;
+  }
+}
+function boardHcTerminals(options) {
+  const res = hcRun(["ls", "--all", "--json"], { ...options, timeout: 4e3 });
+  if (res.error || res.status !== 0) return null;
+  try {
+    const parsed = JSON.parse(res.stdout);
+    if (!Array.isArray(parsed.terminals)) return null;
+    return parsed.terminals.filter((terminal) => !String(terminal.address ?? "").includes("/")).map((terminal) => ({
+      address: String(terminal.address ?? ""),
+      name: typeof terminal.name === "string" ? terminal.name : void 0,
+      state: typeof terminal.state === "string" ? terminal.state : void 0
+    }));
+  } catch {
+    return null;
+  }
+}
+function cleanupFinishedBoardTerminals(options) {
+  const terminals = boardHcTerminals(options);
+  if (!terminals) return;
+  for (const terminal of terminals) {
+    if (terminal.name !== BOARD_TERMINAL_NAME) continue;
+    if (terminal.state === "live") continue;
+    hcRun(["rm", terminal.address], { ...options, timeout: 4e3 });
+  }
+}
+function hcBackgroundArgs(home, host, port, publicUrl) {
+  const args = [
+    "run",
+    "--bg",
+    "--json",
+    "--name",
+    BOARD_TERMINAL_NAME,
+    "--cwd",
+    home,
+    "--no-parent",
+    "--no-notify",
+    "--outlive-parent",
+    "--rm",
+    "--label",
+    "kind=board",
+    "--label",
+    `board_home=${home}`,
+    "--label",
+    `board_port=${port}`,
+    "--label",
+    `board_host=${host}`
+  ];
+  if (publicUrl) args.push("--label", `board_public_url=${publicUrl}`);
+  args.push(
+    "--",
+    process.execPath,
+    cliEntryPath(),
+    "board",
+    "start",
+    "--home",
+    home,
+    "--host",
+    host,
+    "--port",
+    String(port),
+    ...publicUrl ? ["--public-url", publicUrl] : [],
+    "--internal-serve"
+  );
+  return args;
+}
+function spawnDetachedBoard(home, host, port, publicUrl, env) {
+  const args = [
+    cliEntryPath(),
+    "board",
+    "start",
+    "--home",
+    home,
+    "--host",
+    host,
+    "--port",
+    String(port),
+    ...publicUrl ? ["--public-url", publicUrl] : [],
+    "--internal-serve"
+  ];
+  const child = spawn3(process.execPath, args, {
+    detached: true,
+    stdio: "ignore",
+    env
+  });
+  child.unref();
+}
+function registeredWorkspacesSync(info, requestedHome) {
+  const response = postBoardJsonSync(info, "GET", "/api/workspaces");
+  if (response.ok && isRecord(response.data) && Array.isArray(response.data.workspaces)) {
+    const list = response.data.workspaces.filter((entry) => typeof entry === "string");
+    if (list.length) return list;
+  }
+  return [info.home, ...requestedHome !== info.home ? [requestedHome] : []];
+}
+function waitForLocalHealthSync(home, timeoutMs = 15e3) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const local = readBoardServerInfo(home);
+    if (local && probeBoardHealthSync(local)) return local;
+    sleepSync(150);
+  }
+  return null;
+}
+function ensureBoardRunningSyncInternal(options) {
+  const home = options.home;
+  const env = options.env ?? process.env;
+  const hcOptions = { env };
+  const host = options.host ?? DEFAULT_BOARD_HOST;
+  const port = validatePort(options.port ?? DEFAULT_BOARD_PORT);
+  const publicUrl = options.publicUrl ?? null;
+  let discovery = discoverBoardSync(home, hcOptions);
+  if (discovery.running && discovery.info) {
+    const registered2 = registerBoardWorkspaceSync(discovery.info, home);
+    return {
+      running: true,
+      url: discovery.info.url,
+      openUrl: tokenUrlFor(discovery.info),
+      pid: discovery.info.pid,
+      hcTerminal: discovery.hcTerminal ?? null,
+      hostHome: discovery.info.home,
+      home,
+      host: discovery.info.host,
+      port: discovery.info.port,
+      publicUrl: discovery.info.publicUrl,
+      workspaces: registeredWorkspacesSync(discovery.info, home),
+      source: discovery.source ?? null,
+      started: false,
+      reused: true,
+      registered: registered2
+    };
+  }
+  const hasHc = hcAvailable(hcOptions);
+  if (hasHc) {
+    let lastError = "";
+    for (let attempt = 0; attempt < 5; attempt++) {
+      cleanupFinishedBoardTerminals(hcOptions);
+      const res = hcRun(hcBackgroundArgs(home, host, port, publicUrl), { env, timeout: 15e3 });
+      if (res.status === 0) {
+        const info2 = waitForLocalHealthSync(home, 15e3);
+        if (info2) {
+          discovery = discoverBoardSync(home, hcOptions);
+          const hcTerminal = discovery.hcTerminal ?? findBoardHcTerminal(info2, hcOptions);
+          const registered2 = registerBoardWorkspaceSync(info2, home);
+          return {
+            running: true,
+            url: info2.url,
+            openUrl: tokenUrlFor(info2),
+            pid: info2.pid,
+            hcTerminal,
+            hostHome: info2.home,
+            home,
+            host: info2.host,
+            port: info2.port,
+            publicUrl: info2.publicUrl,
+            workspaces: registeredWorkspacesSync(info2, home),
+            source: "hc",
+            started: true,
+            reused: false,
+            registered: registered2
+          };
+        }
+        lastError = "board terminal started but did not become healthy";
+      } else {
+        lastError = `${res.stdout ?? ""}${res.stderr ?? ""}`.trim() || (res.error ? res.error.message : "hc run failed");
+      }
+      sleepSync(300);
+      discovery = discoverBoardSync(home, hcOptions);
+      if (discovery.running && discovery.info) {
+        const registered2 = registerBoardWorkspaceSync(discovery.info, home);
+        return {
+          running: true,
+          url: discovery.info.url,
+          openUrl: tokenUrlFor(discovery.info),
+          pid: discovery.info.pid,
+          hcTerminal: discovery.hcTerminal ?? null,
+          hostHome: discovery.info.home,
+          home,
+          host: discovery.info.host,
+          port: discovery.info.port,
+          publicUrl: discovery.info.publicUrl,
+          workspaces: registeredWorkspacesSync(discovery.info, home),
+          source: discovery.source ?? null,
+          started: false,
+          reused: true,
+          registered: registered2
+        };
+      }
+    }
+    throw new Error(`Failed to start background board via hc: ${lastError}`);
+  }
+  spawnDetachedBoard(home, host, port, publicUrl, env);
+  const info = waitForLocalHealthSync(home, 1e4);
+  if (!info) throw new Error("Board process did not become healthy");
+  const registered = registerBoardWorkspaceSync(info, home);
+  return {
+    running: true,
+    url: info.url,
+    openUrl: tokenUrlFor(info),
+    pid: info.pid,
+    hcTerminal: null,
+    hostHome: info.home,
+    home,
+    host: info.host,
+    port: info.port,
+    publicUrl: info.publicUrl,
+    workspaces: registeredWorkspacesSync(info, home),
+    source: "process",
+    started: true,
+    reused: false,
+    registered
+  };
+}
+function ensureBoardRunningSync(options) {
+  return ensureBoardRunningSyncInternal(options);
+}
+async function startBoardBackground(options) {
+  return ensureBoardRunningSyncInternal(options);
+}
+async function stopBoard(options) {
+  const home = options.home;
+  const env = options.env ?? process.env;
+  const hcOptions = { env };
+  const discovery = await discoverBoard(home, hcOptions);
+  let removedServerFile = null;
+  if (!discovery.running || !discovery.info) {
+    const stale = discovery.staleServerFile;
+    if (stale && existsSync5(stale)) {
+      rmSync3(stale, { force: true });
+      removedServerFile = stale;
+    }
+    cleanupStaleLock(home);
+    cleanupFinishedBoardTerminals(hcOptions);
+    return {
+      stopped: false,
+      running: false,
+      cleaned: Boolean(removedServerFile),
+      hostHome: null,
+      pid: null,
+      removedServerFile
+    };
+  }
+  const info = discovery.info;
+  const response = await postBoardJson(info, "POST", "/api/shutdown");
+  let stopped = response.ok;
+  if (!stopped) {
+    if (isPidAlive(info.pid)) {
+      try {
+        process.kill(info.pid, "SIGTERM");
+        stopped = true;
+      } catch {
+      }
+    }
+  }
+  const deadline = Date.now() + 6e3;
+  while (Date.now() < deadline) {
+    if (!isPidAlive(info.pid)) break;
+    const local2 = readBoardServerInfo(info.home);
+    if (!local2) break;
+    await sleep(150);
+  }
+  const local = readBoardServerInfo(info.home);
+  if (local && local.pid === info.pid && local.token === info.token) {
+    rmSync3(boardPaths(info.home).serverFile, { force: true });
+    removedServerFile = boardPaths(info.home).serverFile;
+  }
+  if (discovery.hcTerminal) {
+    const after = hcRun(["get", discovery.hcTerminal, "--json"], hcOptions);
+    if (after.status === 0) {
+      hcRun(["rm", discovery.hcTerminal], hcOptions);
+    }
+  }
+  cleanupStaleLock(info.home);
+  if (home !== info.home) {
+    const stale = boardPaths(home).serverFile;
+    if (existsSync5(stale)) {
+      rmSync3(stale, { force: true });
+      removedServerFile = stale;
+    }
+    cleanupStaleLock(home);
+  }
+  cleanupFinishedBoardTerminals(hcOptions);
+  return {
+    stopped,
+    running: false,
+    cleaned: true,
+    hostHome: info.home,
+    pid: info.pid,
+    removedServerFile
+  };
+}
+function cleanupStaleLock(home) {
+  const lockFile = boardPaths(home).lockFile;
+  try {
+    const holder = JSON.parse(readFileSync4(lockFile, "utf8"));
+    const started = holder.startedAt ? Date.parse(holder.startedAt) : 0;
+    const stale = typeof holder.pid !== "number" || !isPidAlive(holder.pid) || Number.isFinite(started) && Date.now() - started > 6e4;
+    if (stale) rmSync3(lockFile, { force: true });
+  } catch {
+    if (existsSync5(lockFile)) {
+      try {
+        rmSync3(lockFile, { force: true });
+      } catch {
+      }
+    }
+  }
+}
+async function boardPlanState(options) {
+  const host = options.host ?? DEFAULT_BOARD_HOST;
+  const port = validatePort(options.port ?? DEFAULT_BOARD_PORT);
+  if (!options.enabled) {
+    return {
+      enabled: false,
+      action: "disabled",
+      running: false,
+      url: null,
+      hostHome: null,
+      host,
+      port,
+      sources: options.sources ?? null
+    };
+  }
+  const discovery = await discoverBoard(options.home, { env: options.env ?? process.env });
+  if (discovery.running && discovery.info) {
+    return {
+      enabled: true,
+      action: "reuse",
+      running: true,
+      url: baseUrlFor(discovery.info.host, discovery.info.port, discovery.info.publicUrl),
+      hostHome: discovery.info.home,
+      host: discovery.info.host,
+      port: discovery.info.port,
+      pid: discovery.info.pid,
+      hcTerminal: discovery.hcTerminal ?? null,
+      source: discovery.source ?? void 0,
+      sources: options.sources ?? null
+    };
+  }
+  return {
+    enabled: true,
+    action: "will-start",
+    running: false,
+    url: null,
+    hostHome: null,
+    host,
+    port,
+    sources: options.sources ?? null
+  };
+}
+
+// src/core/jsonc.ts
+import { readFileSync as readFileSync5 } from "node:fs";
 
 // node_modules/jsonc-parser/lib/esm/impl/scanner.js
 function createScanner(text, ignoreTrivia = false) {
@@ -4558,11 +6726,11 @@ function parseTree(text, errors = [], options = ParseOptions.DEFAULT) {
       onValue({ type: getNodeType(value), offset, length, parent: currentParent, value });
       ensurePropertyComplete(offset + length);
     },
-    onSeparator: (sep2, offset, length) => {
+    onSeparator: (sep3, offset, length) => {
       if (currentParent.type === "property") {
-        if (sep2 === ":") {
+        if (sep3 === ":") {
           currentParent.colonOffset = offset;
-        } else if (sep2 === ",") {
+        } else if (sep3 === ",") {
           ensurePropertyComplete(offset);
         }
       }
@@ -5192,10 +7360,269 @@ function applyEdits(text, edits) {
   return text;
 }
 
+// src/core/jsonc.ts
+function parseJsonc(source, label = "<jsonc>") {
+  const errors = [];
+  const parsed = parse2(source, errors, {
+    allowTrailingComma: true,
+    disallowComments: false
+  });
+  if (errors.length > 0) {
+    const first = errors[0];
+    const code = printParseErrorCode(first.error);
+    throw new Error(`Failed to parse JSONC (${label}): ${code} at offset ${first.offset}`);
+  }
+  return parsed;
+}
+function readJsoncFile(filePath) {
+  const raw = readFileSync5(filePath, "utf8");
+  return parseJsonc(raw, filePath);
+}
+
+// src/commands/ask.ts
+function readSpec(raw, cwd) {
+  const trimmed = raw.trim();
+  let text;
+  let baseDir = cwd;
+  if (trimmed.startsWith("{")) {
+    text = trimmed;
+  } else {
+    const file = resolve4(cwd, trimmed);
+    if (!existsSync6(file)) throw new Error(`--spec file not found: ${trimmed}`);
+    text = readFileSync6(file, "utf8");
+    baseDir = dirname3(file);
+  }
+  let parsed;
+  try {
+    parsed = parseJsonc(text, "ask spec");
+  } catch (error) {
+    throw new Error(`Invalid --spec: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("Invalid --spec: expected a JSON object");
+  }
+  const record = parsed;
+  const allowed = /* @__PURE__ */ new Set(["title", "summary", "scope", "replyTo", "fields", "files"]);
+  const extra = Object.keys(record).find((key) => !allowed.has(key));
+  if (extra) throw new Error(`Invalid --spec: unknown property "${extra}"`);
+  for (const key of ["title", "summary", "scope", "replyTo"]) {
+    if (record[key] !== void 0 && typeof record[key] !== "string") {
+      throw new Error(`Invalid --spec: "${key}" must be a string`);
+    }
+  }
+  if (record.files !== void 0 && (!Array.isArray(record.files) || record.files.some((item) => typeof item !== "string"))) {
+    throw new Error('Invalid --spec: "files" must be a list of file paths');
+  }
+  return {
+    spec: {
+      title: record.title,
+      summary: record.summary,
+      scope: record.scope,
+      replyTo: record.replyTo,
+      fields: parseSpecFields(record.fields),
+      files: record.files?.map((file) => resolve4(baseDir, file))
+    }
+  };
+}
+function registerAskCommand(program2) {
+  addWorkspaceOption(program2.command("ask").description("Create a structured question or form item on the board and print its direct URL")).option("--title <text>", "Question title (required unless supplied by --spec)").option("--summary <text>", "Background or acceptance summary").option("--scope <slug>", "Task scope label").option("--reply-to <terminal>", "Terminal that receives [BOARD_REPLY] (default: $HC_TERMINAL_ID)").option(
+    "--field <spec>",
+    "Field definition name:type:label[:options][:required][:default=value] (repeatable)",
+    (value, list) => [...list, value],
+    []
+  ).option("--spec <file-or-json>", "Full JSON form definition (file path or inline JSON object)").option(
+    "--file <path>",
+    "Read-only reference file attached to the card (repeatable)",
+    (value, list) => [...list, value],
+    []
+  ).option("--json", "Output JSON", false).action(async (opts) => {
+    const cwd = process.cwd();
+    const specRaw = typeof opts.spec === "string" ? opts.spec : null;
+    const loaded = specRaw ? readSpec(specRaw, cwd) : { spec: {} };
+    const fields2 = [...loaded.spec.fields ?? []];
+    const seen = new Set(fields2.map((field) => field.name));
+    for (const fieldSpec of opts.field ?? []) {
+      const field = parseFieldSpec(fieldSpec);
+      if (seen.has(field.name)) throw new Error(`Duplicate board field "${field.name}"`);
+      seen.add(field.name);
+      fields2.push(field);
+    }
+    validateFields(fields2);
+    const title = typeof opts.title === "string" && opts.title.trim() || loaded.spec.title?.trim() || "";
+    if (!title) throw new Error("Missing --title (or title in --spec).");
+    const summary = typeof opts.summary === "string" ? opts.summary : loaded.spec.summary ?? "";
+    const scope = typeof opts.scope === "string" ? opts.scope : loaded.spec.scope ?? null;
+    const replyTo = (typeof opts.replyTo === "string" ? opts.replyTo : null) ?? loaded.spec.replyTo ?? process.env.HC_TERMINAL_ID ?? null;
+    const cliFiles = (opts.file ?? []).map((file) => resolve4(cwd, file));
+    const files = [...loaded.spec.files ?? [], ...cliFiles];
+    const paths = resolveBotsPaths(workspaceHomeOpts(opts));
+    const home = paths.home;
+    const item = createBoardItem({
+      home,
+      title,
+      summary,
+      scope,
+      replyTo,
+      fields: fields2,
+      files,
+      cwd,
+      env: process.env
+    });
+    const discovery = await discoverBoard(home);
+    const boardRunning = Boolean(discovery.running && discovery.info);
+    if (boardRunning && discovery.info) {
+      await registerBoardWorkspace(discovery.info, home);
+    }
+    const url = boardRunning && discovery.info ? tokenUrlFor(discovery.info, item.id) : null;
+    const guidance = url ? "Send the item URL above directly to the user, then wait for the [BOARD_REPLY] message after they submit the form." : 'The board is not running. Start it with "bots board" (or "bots board --bg"), then send the item URL to the user and wait for [BOARD_REPLY].';
+    const payload = {
+      id: item.id,
+      url,
+      boardRunning,
+      replyTo: item.replyTo,
+      nextStep: guidance,
+      guidance,
+      home,
+      item
+    };
+    if (opts.json) {
+      console.log(JSON.stringify(payload, null, 2));
+      return;
+    }
+    console.log(`Created board item: ${item.id}`);
+    console.log(`title: ${item.title}`);
+    console.log(`url: ${url ?? "(board not running; start it with: bots board)"}`);
+    console.log(`boardRunning: ${boardRunning}`);
+    console.log(`replyTo: ${item.replyTo ?? "-"}`);
+    console.log(`home: ${home}`);
+    console.log(`Next step: ${guidance}`);
+  });
+}
+
+// src/commands/board.ts
+var import_picocolors = __toESM(require_picocolors(), 1);
+function printBoardReport(report, asJson, title) {
+  if (asJson) {
+    console.log(JSON.stringify(report, null, 2));
+    return;
+  }
+  if (title) console.log(import_picocolors.default.bold(title));
+  console.log(`board:      ${report.running ? import_picocolors.default.green("running") : import_picocolors.default.dim("stopped")}`);
+  if (report.running) {
+    console.log(`url:        ${report.url}`);
+    if (report.openUrl) console.log(`open:       ${report.openUrl}`);
+    console.log(`pid:        ${report.pid}`);
+    console.log(`hcTerminal: ${report.hcTerminal ?? "-"}`);
+    console.log(`hostHome:   ${report.hostHome}`);
+    console.log(`workspaces: ${report.workspaces.join(", ")}`);
+  } else {
+    console.log(`home:       ${report.home}`);
+  }
+  if (report.staleServerFile) console.log(`stale:      ${report.staleServerFile}`);
+}
+function registerBoardCommand(program2) {
+  const board = program2.command("board [action]").description("Run, inspect or stop the single-instance Kanban and ask board (default action: start)").option("--home <dir>", "Explicit workspace directory").option("-g, --global", "Use the personal workspace ~/.herdr-bots/").option("--host <addr>", "Bind address", DEFAULT_BOARD_HOST).option("--port <number>", "Listen port", String(DEFAULT_BOARD_PORT)).option("--bg", "Start managed in background via hc run --bg", false).option("--public-url <baseUrl>", "External base URL used to build direct item links").option("--json", "Output JSON", false).addOption(new Option("--internal-serve", "Internal foreground server used by --bg").hideHelp());
+  board.action(async (actionRaw, opts) => {
+    const action = actionRaw ?? "start";
+    if (!["start", "status", "stop"].includes(action)) {
+      throw new Error(`Unknown board action "${action}". Use start, status or stop.`);
+    }
+    const paths = resolveBotsPaths(workspaceHomeOpts(opts));
+    const home = paths.home;
+    const host = String(opts.host ?? DEFAULT_BOARD_HOST).trim();
+    if (!host || /\s/.test(host)) throw new Error(`Invalid --host "${String(opts.host)}".`);
+    const port = Number(opts.port ?? DEFAULT_BOARD_PORT);
+    if (!Number.isInteger(port) || port < 0 || port > 65535) {
+      throw new Error(`Invalid --port "${String(opts.port)}": expected an integer from 0 to 65535.`);
+    }
+    const publicUrlRaw = typeof opts.publicUrl === "string" ? opts.publicUrl.trim() : null;
+    let publicUrl = null;
+    if (publicUrlRaw) {
+      let parsed;
+      try {
+        parsed = new URL(publicUrlRaw);
+      } catch {
+        throw new Error(`Invalid --public-url "${publicUrlRaw}".`);
+      }
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+        throw new Error(`Invalid --public-url "${publicUrlRaw}": expected http(s) URL.`);
+      }
+      publicUrl = publicUrlRaw.replace(/\/+$/, "");
+    }
+    if (action === "status") {
+      const report2 = await boardStatus({ home, host, port, publicUrl, env: process.env });
+      printBoardReport(report2, Boolean(opts.json));
+      return;
+    }
+    if (action === "stop") {
+      const result2 = await stopBoard({ home, host, port, publicUrl, env: process.env });
+      if (opts.json) {
+        console.log(JSON.stringify(result2, null, 2));
+      } else {
+        console.log(result2.stopped ? `Stopped board instance${result2.hostHome ? ` (${result2.hostHome})` : ""}.` : "Board is not running.");
+        if (result2.removedServerFile) console.log(`Removed stale server file: ${result2.removedServerFile}`);
+      }
+      return;
+    }
+    if (opts.bg) {
+      const report2 = await startBoardBackground({ home, host, port, publicUrl, env: process.env });
+      printBoardReport(report2, Boolean(opts.json), report2.reused ? "Board already running (reused)" : "Board started in background");
+      return;
+    }
+    const result = await startBoardForeground({
+      home,
+      host,
+      port,
+      publicUrl,
+      env: process.env,
+      internalServe: Boolean(opts.internalServe)
+    });
+    if (result.mode === "reuse" && result.report) {
+      printBoardReport({ ...result.report, reused: true, registered: true }, Boolean(opts.json), "Board already running (reused)");
+      return;
+    }
+    const info = result.info;
+    const report = {
+      running: true,
+      url: info.url,
+      openUrl: `${info.url}/?token=${encodeURIComponent(info.token)}`,
+      pid: info.pid,
+      hcTerminal: null,
+      hostHome: info.home,
+      home,
+      host: info.host,
+      port: info.port,
+      publicUrl: info.publicUrl,
+      workspaces: [info.home],
+      source: "foreground",
+      started: true
+    };
+    printBoardReport(report, Boolean(opts.json), "Board listening");
+    const controller = result.controller;
+    let closing = false;
+    const shutdown = async () => {
+      if (closing) return;
+      closing = true;
+      await controller.stop();
+      process.exit(0);
+    };
+    process.once("SIGINT", () => {
+      void shutdown();
+    });
+    process.once("SIGTERM", () => {
+      void shutdown();
+    });
+  });
+}
+
+// src/commands/config.ts
+import { randomUUID as randomUUID3 } from "node:crypto";
+import { lstatSync as lstatSync2, readFileSync as readFileSync10, renameSync as renameSync2, rmSync as rmSync4, writeFileSync as writeFileSync6 } from "node:fs";
+
 // node_modules/@clack/core/dist/index.mjs
 var import_sisteransi = __toESM(require_src(), 1);
 import { stdin as j, stdout as M } from "node:process";
-var import_picocolors = __toESM(require_picocolors(), 1);
+var import_picocolors2 = __toESM(require_picocolors(), 1);
 import O from "node:readline";
 import { Writable as X } from "node:stream";
 function DD({ onlyFirst: e2 = false } = {}) {
@@ -5527,10 +7954,10 @@ var MD = class extends x {
     super(t), U(this, "valueWithCursor", ""), U(this, "_mask", "\u2022"), this._mask = u2 ?? "\u2022", this.on("finalize", () => {
       this.valueWithCursor = this.masked;
     }), this.on("value", () => {
-      if (this.cursor >= this.value.length) this.valueWithCursor = `${this.masked}${import_picocolors.default.inverse(import_picocolors.default.hidden("_"))}`;
+      if (this.cursor >= this.value.length) this.valueWithCursor = `${this.masked}${import_picocolors2.default.inverse(import_picocolors2.default.hidden("_"))}`;
       else {
         const F2 = this.masked.slice(0, this.cursor), s = this.masked.slice(this.cursor);
-        this.valueWithCursor = `${F2}${import_picocolors.default.inverse(s[0])}${s.slice(1)}`;
+        this.valueWithCursor = `${F2}${import_picocolors2.default.inverse(s[0])}${s.slice(1)}`;
       }
     });
   }
@@ -5572,7 +7999,7 @@ var RD = class extends x {
     if (this.state === "submit") return this.value;
     if (this.cursor >= this.value.length) return `${this.value}\u2588`;
     const u2 = this.value.slice(0, this.cursor), [t, ...F2] = this.value.slice(this.cursor);
-    return `${u2}${import_picocolors.default.inverse(t)}${F2.join("")}`;
+    return `${u2}${import_picocolors2.default.inverse(t)}${F2.join("")}`;
   }
   get cursor() {
     return this._cursor;
@@ -5585,7 +8012,7 @@ var RD = class extends x {
 };
 
 // node_modules/@clack/prompts/dist/index.mjs
-var import_picocolors2 = __toESM(require_picocolors(), 1);
+var import_picocolors3 = __toESM(require_picocolors(), 1);
 var import_sisteransi2 = __toESM(require_src(), 1);
 import y2 from "node:process";
 function ce() {
@@ -5618,13 +8045,13 @@ var b2 = (t) => {
   switch (t) {
     case "initial":
     case "active":
-      return import_picocolors2.default.cyan(le);
+      return import_picocolors3.default.cyan(le);
     case "cancel":
-      return import_picocolors2.default.red(L2);
+      return import_picocolors3.default.red(L2);
     case "error":
-      return import_picocolors2.default.yellow(W2);
+      return import_picocolors3.default.yellow(W2);
     case "submit":
-      return import_picocolors2.default.green(C);
+      return import_picocolors3.default.green(C);
   }
 };
 var G2 = (t) => {
@@ -5634,66 +8061,66 @@ var G2 = (t) => {
   const $2 = a < r2.length && l2 > 0, g = a < r2.length && l2 + a < r2.length;
   return r2.slice(l2, l2 + a).map((p2, v2, f) => {
     const j2 = v2 === 0 && $2, E = v2 === f.length - 1 && g;
-    return j2 || E ? import_picocolors2.default.dim("...") : i(p2, v2 + l2 === n);
+    return j2 || E ? import_picocolors3.default.dim("...") : i(p2, v2 + l2 === n);
   });
 };
 var he = (t) => new RD({ validate: t.validate, placeholder: t.placeholder, defaultValue: t.defaultValue, initialValue: t.initialValue, render() {
-  const n = `${import_picocolors2.default.gray(o)}
+  const n = `${import_picocolors3.default.gray(o)}
 ${b2(this.state)}  ${t.message}
-`, r2 = t.placeholder ? import_picocolors2.default.inverse(t.placeholder[0]) + import_picocolors2.default.dim(t.placeholder.slice(1)) : import_picocolors2.default.inverse(import_picocolors2.default.hidden("_")), i = this.value ? this.valueWithCursor : r2;
+`, r2 = t.placeholder ? import_picocolors3.default.inverse(t.placeholder[0]) + import_picocolors3.default.dim(t.placeholder.slice(1)) : import_picocolors3.default.inverse(import_picocolors3.default.hidden("_")), i = this.value ? this.valueWithCursor : r2;
   switch (this.state) {
     case "error":
       return `${n.trim()}
-${import_picocolors2.default.yellow(o)}  ${i}
-${import_picocolors2.default.yellow(d2)}  ${import_picocolors2.default.yellow(this.error)}
+${import_picocolors3.default.yellow(o)}  ${i}
+${import_picocolors3.default.yellow(d2)}  ${import_picocolors3.default.yellow(this.error)}
 `;
     case "submit":
-      return `${n}${import_picocolors2.default.gray(o)}  ${import_picocolors2.default.dim(this.value || t.placeholder)}`;
+      return `${n}${import_picocolors3.default.gray(o)}  ${import_picocolors3.default.dim(this.value || t.placeholder)}`;
     case "cancel":
-      return `${n}${import_picocolors2.default.gray(o)}  ${import_picocolors2.default.strikethrough(import_picocolors2.default.dim(this.value ?? ""))}${this.value?.trim() ? `
-${import_picocolors2.default.gray(o)}` : ""}`;
+      return `${n}${import_picocolors3.default.gray(o)}  ${import_picocolors3.default.strikethrough(import_picocolors3.default.dim(this.value ?? ""))}${this.value?.trim() ? `
+${import_picocolors3.default.gray(o)}` : ""}`;
     default:
-      return `${n}${import_picocolors2.default.cyan(o)}  ${i}
-${import_picocolors2.default.cyan(d2)}
+      return `${n}${import_picocolors3.default.cyan(o)}  ${i}
+${import_picocolors3.default.cyan(d2)}
 `;
   }
 } }).prompt();
 var ge = (t) => new MD({ validate: t.validate, mask: t.mask ?? $e, render() {
-  const n = `${import_picocolors2.default.gray(o)}
+  const n = `${import_picocolors3.default.gray(o)}
 ${b2(this.state)}  ${t.message}
 `, r2 = this.valueWithCursor, i = this.masked;
   switch (this.state) {
     case "error":
       return `${n.trim()}
-${import_picocolors2.default.yellow(o)}  ${i}
-${import_picocolors2.default.yellow(d2)}  ${import_picocolors2.default.yellow(this.error)}
+${import_picocolors3.default.yellow(o)}  ${i}
+${import_picocolors3.default.yellow(d2)}  ${import_picocolors3.default.yellow(this.error)}
 `;
     case "submit":
-      return `${n}${import_picocolors2.default.gray(o)}  ${import_picocolors2.default.dim(i)}`;
+      return `${n}${import_picocolors3.default.gray(o)}  ${import_picocolors3.default.dim(i)}`;
     case "cancel":
-      return `${n}${import_picocolors2.default.gray(o)}  ${import_picocolors2.default.strikethrough(import_picocolors2.default.dim(i ?? ""))}${i ? `
-${import_picocolors2.default.gray(o)}` : ""}`;
+      return `${n}${import_picocolors3.default.gray(o)}  ${import_picocolors3.default.strikethrough(import_picocolors3.default.dim(i ?? ""))}${i ? `
+${import_picocolors3.default.gray(o)}` : ""}`;
     default:
-      return `${n}${import_picocolors2.default.cyan(o)}  ${r2}
-${import_picocolors2.default.cyan(d2)}
+      return `${n}${import_picocolors3.default.cyan(o)}  ${r2}
+${import_picocolors3.default.cyan(d2)}
 `;
   }
 } }).prompt();
 var ye = (t) => {
   const n = t.active ?? "Yes", r2 = t.inactive ?? "No";
   return new dD({ active: n, inactive: r2, initialValue: t.initialValue ?? true, render() {
-    const i = `${import_picocolors2.default.gray(o)}
+    const i = `${import_picocolors3.default.gray(o)}
 ${b2(this.state)}  ${t.message}
 `, s = this.value ? n : r2;
     switch (this.state) {
       case "submit":
-        return `${i}${import_picocolors2.default.gray(o)}  ${import_picocolors2.default.dim(s)}`;
+        return `${i}${import_picocolors3.default.gray(o)}  ${import_picocolors3.default.dim(s)}`;
       case "cancel":
-        return `${i}${import_picocolors2.default.gray(o)}  ${import_picocolors2.default.strikethrough(import_picocolors2.default.dim(s))}
-${import_picocolors2.default.gray(o)}`;
+        return `${i}${import_picocolors3.default.gray(o)}  ${import_picocolors3.default.strikethrough(import_picocolors3.default.dim(s))}
+${import_picocolors3.default.gray(o)}`;
       default:
-        return `${i}${import_picocolors2.default.cyan(o)}  ${this.value ? `${import_picocolors2.default.green(k2)} ${n}` : `${import_picocolors2.default.dim(P2)} ${import_picocolors2.default.dim(n)}`} ${import_picocolors2.default.dim("/")} ${this.value ? `${import_picocolors2.default.dim(P2)} ${import_picocolors2.default.dim(r2)}` : `${import_picocolors2.default.green(k2)} ${r2}`}
-${import_picocolors2.default.cyan(d2)}
+        return `${i}${import_picocolors3.default.cyan(o)}  ${this.value ? `${import_picocolors3.default.green(k2)} ${n}` : `${import_picocolors3.default.dim(P2)} ${import_picocolors3.default.dim(n)}`} ${import_picocolors3.default.dim("/")} ${this.value ? `${import_picocolors3.default.dim(P2)} ${import_picocolors3.default.dim(r2)}` : `${import_picocolors3.default.green(k2)} ${r2}`}
+${import_picocolors3.default.cyan(d2)}
 `;
     }
   } }).prompt();
@@ -5703,56 +8130,56 @@ var ve = (t) => {
     const s = r2.label ?? String(r2.value);
     switch (i) {
       case "selected":
-        return `${import_picocolors2.default.dim(s)}`;
+        return `${import_picocolors3.default.dim(s)}`;
       case "active":
-        return `${import_picocolors2.default.green(k2)} ${s} ${r2.hint ? import_picocolors2.default.dim(`(${r2.hint})`) : ""}`;
+        return `${import_picocolors3.default.green(k2)} ${s} ${r2.hint ? import_picocolors3.default.dim(`(${r2.hint})`) : ""}`;
       case "cancelled":
-        return `${import_picocolors2.default.strikethrough(import_picocolors2.default.dim(s))}`;
+        return `${import_picocolors3.default.strikethrough(import_picocolors3.default.dim(s))}`;
       default:
-        return `${import_picocolors2.default.dim(P2)} ${import_picocolors2.default.dim(s)}`;
+        return `${import_picocolors3.default.dim(P2)} ${import_picocolors3.default.dim(s)}`;
     }
   };
   return new LD({ options: t.options, initialValue: t.initialValue, render() {
-    const r2 = `${import_picocolors2.default.gray(o)}
+    const r2 = `${import_picocolors3.default.gray(o)}
 ${b2(this.state)}  ${t.message}
 `;
     switch (this.state) {
       case "submit":
-        return `${r2}${import_picocolors2.default.gray(o)}  ${n(this.options[this.cursor], "selected")}`;
+        return `${r2}${import_picocolors3.default.gray(o)}  ${n(this.options[this.cursor], "selected")}`;
       case "cancel":
-        return `${r2}${import_picocolors2.default.gray(o)}  ${n(this.options[this.cursor], "cancelled")}
-${import_picocolors2.default.gray(o)}`;
+        return `${r2}${import_picocolors3.default.gray(o)}  ${n(this.options[this.cursor], "cancelled")}
+${import_picocolors3.default.gray(o)}`;
       default:
-        return `${r2}${import_picocolors2.default.cyan(o)}  ${G2({ cursor: this.cursor, options: this.options, maxItems: t.maxItems, style: (i, s) => n(i, s ? "active" : "inactive") }).join(`
-${import_picocolors2.default.cyan(o)}  `)}
-${import_picocolors2.default.cyan(d2)}
+        return `${r2}${import_picocolors3.default.cyan(o)}  ${G2({ cursor: this.cursor, options: this.options, maxItems: t.maxItems, style: (i, s) => n(i, s ? "active" : "inactive") }).join(`
+${import_picocolors3.default.cyan(o)}  `)}
+${import_picocolors3.default.cyan(d2)}
 `;
     }
   } }).prompt();
 };
 var xe = (t = "") => {
-  process.stdout.write(`${import_picocolors2.default.gray(d2)}  ${import_picocolors2.default.red(t)}
+  process.stdout.write(`${import_picocolors3.default.gray(d2)}  ${import_picocolors3.default.red(t)}
 
 `);
 };
 var Ie = (t = "") => {
-  process.stdout.write(`${import_picocolors2.default.gray(ue)}  ${t}
+  process.stdout.write(`${import_picocolors3.default.gray(ue)}  ${t}
 `);
 };
 var Se = (t = "") => {
-  process.stdout.write(`${import_picocolors2.default.gray(o)}
-${import_picocolors2.default.gray(d2)}  ${t}
+  process.stdout.write(`${import_picocolors3.default.gray(o)}
+${import_picocolors3.default.gray(d2)}  ${t}
 
 `);
 };
-var J2 = `${import_picocolors2.default.gray(o)}  `;
+var J2 = `${import_picocolors3.default.gray(o)}  `;
 
 // src/core/local-config.ts
-import { existsSync as existsSync4, readFileSync as readFileSync4 } from "node:fs";
-import { dirname as dirname4, resolve as resolve4 } from "node:path";
+import { existsSync as existsSync8, readFileSync as readFileSync8 } from "node:fs";
+import { dirname as dirname6, resolve as resolve7 } from "node:path";
 
 // src/core/launch.ts
-import { dirname as dirname2, isAbsolute as isAbsolute2, resolve as resolve2 } from "node:path";
+import { dirname as dirname4, isAbsolute as isAbsolute2, resolve as resolve5 } from "node:path";
 function normalizeProvider(provider) {
   const value = provider?.trim();
   return !value || value === "default" || value === "\u9ED8\u8BA4" ? null : value;
@@ -5766,7 +8193,7 @@ function normalize(entry, file, path2, fallback) {
     model: entry.model?.trim() || null,
     thinking: entry.thinking?.trim() || null,
     fallback,
-    ...command && { command: !isAbsolute2(command) && /[/\\]/.test(command) ? resolve2(dirname2(file), command) : command },
+    ...command && { command: !isAbsolute2(command) && /[/\\]/.test(command) ? resolve5(dirname4(file), command) : command },
     ...entry.args?.length && { args: entry.args },
     // 启动计划可序列化。环境值只在实际启动目标进程时读取。
     ...envKeys.length && { envKeys, envSource: { file, path: [...path2, "env"] } }
@@ -5863,53 +8290,33 @@ function resolveLaunch(config, {
   };
 }
 
-// src/core/jsonc.ts
-import { readFileSync as readFileSync2 } from "node:fs";
-function parseJsonc(source, label = "<jsonc>") {
-  const errors = [];
-  const parsed = parse2(source, errors, {
-    allowTrailingComma: true,
-    disallowComments: false
-  });
-  if (errors.length > 0) {
-    const first = errors[0];
-    const code = printParseErrorCode(first.error);
-    throw new Error(`Failed to parse JSONC (${label}): ${code} at offset ${first.offset}`);
-  }
-  return parsed;
-}
-function readJsoncFile(filePath) {
-  const raw = readFileSync2(filePath, "utf8");
-  return parseJsonc(raw, filePath);
-}
-
 // src/core/repo-docs.ts
 import {
-  existsSync as existsSync3,
-  mkdirSync,
-  readdirSync as readdirSync2,
-  readFileSync as readFileSync3,
-  realpathSync as realpathSync2,
-  statSync as statSync2,
-  writeFileSync
+  existsSync as existsSync7,
+  mkdirSync as mkdirSync4,
+  readdirSync as readdirSync3,
+  readFileSync as readFileSync7,
+  realpathSync as realpathSync4,
+  statSync as statSync4,
+  writeFileSync as writeFileSync3
 } from "node:fs";
-import { spawnSync } from "node:child_process";
-import { basename as basename2, dirname as dirname3, isAbsolute as isAbsolute3, join as join4, relative as relative2, resolve as resolve3 } from "node:path";
+import { spawnSync as spawnSync2 } from "node:child_process";
+import { basename as basename2, dirname as dirname5, isAbsolute as isAbsolute3, join as join6, relative as relative3, resolve as resolve6 } from "node:path";
 function realOrResolve(targetPath) {
-  const abs = resolve3(targetPath);
+  const abs = resolve6(targetPath);
   try {
-    return realpathSync2(abs);
+    return realpathSync4(abs);
   } catch {
     return abs;
   }
 }
-function isInsideDir(targetPath, baseDir) {
-  const rel = relative2(realOrResolve(baseDir), realOrResolve(targetPath));
+function isInsideDir2(targetPath, baseDir) {
+  const rel = relative3(realOrResolve(baseDir), realOrResolve(targetPath));
   return rel === "" || !rel.startsWith("..") && !isAbsolute3(rel);
 }
 function isInsideBotsHome(targetPath, homeOpts) {
   const paths = resolveBotsPaths(homeOpts);
-  return isInsideDir(targetPath, isPersonalWorkspace(paths.home) ? paths.metaDir : paths.home);
+  return isInsideDir2(targetPath, isPersonalWorkspace(paths.home) ? paths.metaDir : paths.home);
 }
 function safeJoinInside(baseDir, relPath) {
   if (!relPath || typeof relPath !== "string") {
@@ -5918,16 +8325,16 @@ function safeJoinInside(baseDir, relPath) {
   if (isAbsolute3(relPath)) {
     throw new Error(`Path must be relative, got absolute path: "${relPath}"`);
   }
-  const base = resolve3(baseDir);
-  const full = resolve3(base, relPath);
-  const rel = relative2(base, full);
+  const base = resolve6(baseDir);
+  const full = resolve6(base, relPath);
+  const rel = relative3(base, full);
   if (rel === "" || rel.startsWith("..") || isAbsolute3(rel)) {
     throw new Error(`Path escapes target directory: "${relPath}"`);
   }
   return full;
 }
 function encodeRepoPath(absPath) {
-  const trimmed = resolve3(absPath).replace(/[/\\]+$/, "");
+  const trimmed = resolve6(absPath).replace(/[/\\]+$/, "");
   let encoded = trimmed.replace(/[:/\\]+/g, "--");
   if (!encoded.startsWith("--")) {
     encoded = `--${encoded}`;
@@ -5939,22 +8346,22 @@ function encodeRepoPath(absPath) {
 }
 function resolveCanonicalRepoRoot(targetDir) {
   const abs = realOrResolve(targetDir);
-  if (!existsSync3(abs)) {
+  if (!existsSync7(abs)) {
     return abs;
   }
-  const probeDir = statSync2(abs).isDirectory() ? abs : dirname3(abs);
-  const res = spawnSync(
+  const probeDir = statSync4(abs).isDirectory() ? abs : dirname5(abs);
+  const res = spawnSync2(
     "git",
     ["-C", probeDir, "rev-parse", "--path-format=absolute", "--git-common-dir"],
     { encoding: "utf8" }
   );
   let gitCommonDir = res.status === 0 ? res.stdout.trim() : "";
   if (!gitCommonDir) {
-    const fallback = spawnSync("git", ["-C", probeDir, "rev-parse", "--git-common-dir"], {
+    const fallback = spawnSync2("git", ["-C", probeDir, "rev-parse", "--git-common-dir"], {
       encoding: "utf8"
     });
     if (fallback.status === 0 && fallback.stdout.trim()) {
-      gitCommonDir = resolve3(probeDir, fallback.stdout.trim());
+      gitCommonDir = resolve6(probeDir, fallback.stdout.trim());
     }
   }
   if (!gitCommonDir) {
@@ -5962,7 +8369,7 @@ function resolveCanonicalRepoRoot(targetDir) {
   }
   const resolvedGitDir = realOrResolve(gitCommonDir);
   if (basename2(resolvedGitDir) === ".git") {
-    return dirname3(resolvedGitDir);
+    return dirname5(resolvedGitDir);
   }
   return resolvedGitDir;
 }
@@ -5974,39 +8381,39 @@ function resolveRepoContext({
 } = {}) {
   if (noRepo) return null;
   const paths = resolveBotsPaths(homeOpts);
-  const rawTarget = repo ? resolve3(repo) : cwd ? resolve3(cwd) : null;
+  const rawTarget = repo ? resolve6(repo) : cwd ? resolve6(cwd) : null;
   if (!rawTarget) return null;
   if (!repo && isInsideBotsHome(rawTarget, paths.home)) {
     return null;
   }
   const repoRoot = resolveCanonicalRepoRoot(rawTarget);
   const encoded = encodeRepoPath(repoRoot);
-  const dir = join4(paths.repoDocsDir, encoded);
-  const agentsPath = join4(dir, "AGENTS.md");
-  const skillsPath = join4(dir, "skills");
+  const dir = join6(paths.repoDocsDir, encoded);
+  const agentsPath = join6(dir, "AGENTS.md");
+  const skillsPath = join6(dir, "skills");
   return {
     repoRoot,
     encoded,
     dir,
-    exists: existsSync3(dir) && statSync2(dir).isDirectory(),
-    agentsFile: existsSync3(agentsPath) && statSync2(agentsPath).isFile() ? agentsPath : null,
-    skillsDir: existsSync3(skillsPath) && statSync2(skillsPath).isDirectory() ? skillsPath : null
+    exists: existsSync7(dir) && statSync4(dir).isDirectory(),
+    agentsFile: existsSync7(agentsPath) && statSync4(agentsPath).isFile() ? agentsPath : null,
+    skillsDir: existsSync7(skillsPath) && statSync4(skillsPath).isDirectory() ? skillsPath : null
   };
 }
 function listRepoDocs(homeOpts) {
   const paths = resolveBotsPaths(homeOpts);
-  if (!existsSync3(paths.repoDocsDir)) return [];
+  if (!existsSync7(paths.repoDocsDir)) return [];
   const items = [];
-  for (const entry of readdirSync2(paths.repoDocsDir, { withFileTypes: true })) {
+  for (const entry of readdirSync3(paths.repoDocsDir, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue;
-    const dir = join4(paths.repoDocsDir, entry.name);
-    const agentsPath = join4(dir, "AGENTS.md");
-    const skillsPath = join4(dir, "skills");
-    const skillNames = existsSync3(skillsPath) && statSync2(skillsPath).isDirectory() ? readdirSync2(skillsPath, { withFileTypes: true }).filter((d3) => d3.isDirectory()).map((d3) => d3.name).sort() : [];
+    const dir = join6(paths.repoDocsDir, entry.name);
+    const agentsPath = join6(dir, "AGENTS.md");
+    const skillsPath = join6(dir, "skills");
+    const skillNames = existsSync7(skillsPath) && statSync4(skillsPath).isDirectory() ? readdirSync3(skillsPath, { withFileTypes: true }).filter((d3) => d3.isDirectory()).map((d3) => d3.name).sort() : [];
     items.push({
       encoded: entry.name,
       dir,
-      hasAgents: existsSync3(agentsPath) && statSync2(agentsPath).isFile(),
+      hasAgents: existsSync7(agentsPath) && statSync4(agentsPath).isFile(),
       skills: skillNames
     });
   }
@@ -6025,13 +8432,13 @@ function readRepoDoc({
     );
   }
   const targetFile = safeJoinInside(ctx.dir, file);
-  if (!existsSync3(targetFile)) {
+  if (!existsSync7(targetFile)) {
     throw new Error(`Repo memory file not found: ${targetFile}`);
   }
   return {
     ...ctx,
     file: targetFile,
-    content: readFileSync3(targetFile, "utf8")
+    content: readFileSync7(targetFile, "utf8")
   };
 }
 function writeRepoDoc({
@@ -6052,13 +8459,13 @@ function writeRepoDoc({
     );
   }
   const targetFile = safeJoinInside(ctx.dir, file);
-  mkdirSync(dirname3(targetFile), { recursive: true });
-  if (append && existsSync3(targetFile)) {
-    const existing = readFileSync3(targetFile, "utf8");
-    const sep2 = existing.length === 0 || existing.endsWith("\n") ? "" : "\n";
-    writeFileSync(targetFile, `${existing}${sep2}${content}`, "utf8");
+  mkdirSync4(dirname5(targetFile), { recursive: true });
+  if (append && existsSync7(targetFile)) {
+    const existing = readFileSync7(targetFile, "utf8");
+    const sep3 = existing.length === 0 || existing.endsWith("\n") ? "" : "\n";
+    writeFileSync3(targetFile, `${existing}${sep3}${content}`, "utf8");
   } else {
-    writeFileSync(targetFile, content, "utf8");
+    writeFileSync3(targetFile, content, "utf8");
   }
   return {
     ...ctx,
@@ -6155,6 +8562,10 @@ function parseConfig(file, content) {
         }
         continue;
       }
+      if (key === "board") {
+        if (typeof value !== "boolean") invalid(prefix + key, "expected a boolean");
+        continue;
+      }
       if (key !== "skills" && key !== "context") invalid(prefix + key, "unknown setting");
       const section = prefix + key;
       for (const [scope, selection] of Object.entries(object(value, section))) {
@@ -6208,7 +8619,7 @@ function parseConfig(file, content) {
     if (binding !== void 0) result.launch = launchRef(binding, key + ".launch");
     return result;
   }
-  const source = content === void 0 ? readFileSync4(file, "utf8") : content;
+  const source = content === void 0 ? readFileSync8(file, "utf8") : content;
   const input = parseJsonc(source, file);
   const { $schema, extends: parents, launches, bots, roles, defaults, trustedRoots: trustedRoots2, peers, ...unknown } = object(input, "root");
   if ($schema !== void 0 && typeof $schema !== "string") invalid("$schema", "expected a string");
@@ -6274,8 +8685,8 @@ function collect(file, layers, visiting = /* @__PURE__ */ new Set(), content) {
   const doc = parseConfig(file, content);
   const parents = doc.extends ?? [];
   for (const spec of Array.isArray(parents) ? parents : [parents]) {
-    const path2 = resolve4(dirname4(file), expandTilde(spec.trim()));
-    if (!existsSync4(path2)) throw new Error(`Config file not found: ${path2} (extended by ${file})`);
+    const path2 = resolve7(dirname6(file), expandTilde(spec.trim()));
+    if (!existsSync8(path2)) throw new Error(`Config file not found: ${path2} (extended by ${file})`);
     collect(path2, layers, visiting);
   }
   visiting.delete(file);
@@ -6284,7 +8695,7 @@ function collect(file, layers, visiting = /* @__PURE__ */ new Set(), content) {
 function loadConfig(homeOpts, candidate) {
   const { localConfigFile: file } = resolveBotsPaths(homeOpts);
   const layers = [];
-  if (candidate !== void 0 || existsSync4(file)) collect(file, layers, /* @__PURE__ */ new Set(), candidate);
+  if (candidate !== void 0 || existsSync8(file)) collect(file, layers, /* @__PURE__ */ new Set(), candidate);
   return { file, layers, ...collectLaunches(layers) };
 }
 function roleOverrides(config, { team, role }) {
@@ -6297,7 +8708,7 @@ function trustedRoots(config) {
   const layer = [...config.layers].reverse().find((layer2) => layer2.trustedRoots !== void 0);
   return {
     file: layer?.file,
-    paths: layer?.trustedRoots?.map((root2) => resolve4(dirname4(layer.file), expandTilde(root2))) ?? []
+    paths: layer?.trustedRoots?.map((root2) => resolve7(dirname6(layer.file), expandTilde(root2))) ?? []
   };
 }
 function resolveSettings(config, bot, ref, cwd, role) {
@@ -6309,6 +8720,7 @@ function resolveSettings(config, bot, ref, cwd, role) {
   };
   const sources = {};
   let trust = "inherit";
+  let board = bot.board ?? false;
   const roots = trustedRoots(config);
   if (roots.file) sources.trustedRoots = { file: roots.file, key: "trustedRoots" };
   const overrides = [
@@ -6322,6 +8734,10 @@ function resolveSettings(config, bot, ref, cwd, role) {
       trust = entry.trust;
       sources.trust = { file, key: `${prefix}.trust` };
     }
+    if (entry.board !== void 0) {
+      board = entry.board;
+      sources.board = { file, key: `${prefix}.board` };
+    }
     for (const scope of scopes) {
       for (const key of ["context", "skills"]) {
         if (entry[key]?.[scope] === void 0) continue;
@@ -6332,13 +8748,13 @@ function resolveSettings(config, bot, ref, cwd, role) {
     Object.assign(context, entry.context);
     Object.assign(skills, entry.skills);
   }
-  return { chain: config.layers.map((layer) => layer.file), context, skills, trust, trustedRoots: roots.paths, sources };
+  return { chain: config.layers.map((layer) => layer.file), context, skills, trust, board, trustedRoots: roots.paths, sources };
 }
 
 // src/core/registry.ts
 import { randomUUID } from "node:crypto";
-import { constants, copyFileSync, existsSync as existsSync5, lstatSync, readdirSync as readdirSync3, statSync as statSync3, unlinkSync } from "node:fs";
-import { isAbsolute as isAbsolute4, join as join5, resolve as resolve5 } from "node:path";
+import { constants, copyFileSync, existsSync as existsSync9, lstatSync, readdirSync as readdirSync4, statSync as statSync5, unlinkSync } from "node:fs";
+import { isAbsolute as isAbsolute4, join as join7, resolve as resolve8 } from "node:path";
 var VALID_MODES = /* @__PURE__ */ new Set(["ro", "rw"]);
 var VALID_SPAWN = /* @__PURE__ */ new Set(["allowed", "forbidden"]);
 var BOT_NAME_RE = /^[a-z0-9][a-z0-9_-]*$/;
@@ -6350,13 +8766,13 @@ function validateBotName(name) {
   }
 }
 function isDir2(targetPath) {
-  return existsSync5(targetPath) && statSync3(targetPath).isDirectory();
+  return existsSync9(targetPath) && statSync5(targetPath).isDirectory();
 }
 function isFile(targetPath) {
-  return existsSync5(targetPath) && statSync3(targetPath).isFile();
+  return existsSync9(targetPath) && statSync5(targetPath).isFile();
 }
 function resolveSkillPath(botDir, entry) {
-  return isAbsolute4(entry) ? entry : resolve5(botDir, entry);
+  return isAbsolute4(entry) ? entry : resolve8(botDir, entry);
 }
 var LOCAL_INSTRUCTIONS = "AGENTS.local.md";
 var LEGACY_MEMORY = "memory.local.md";
@@ -6364,13 +8780,13 @@ function migrateBotInstructions(paths) {
   const migrated = [];
   for (const root2 of [paths.botsDir, paths.localBotsDir]) {
     if (!isDir2(root2)) continue;
-    for (const entry of readdirSync3(root2, { withFileTypes: true })) {
+    for (const entry of readdirSync4(root2, { withFileTypes: true })) {
       if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
-      const dir = join5(root2, entry.name);
-      const from = join5(dir, LEGACY_MEMORY);
-      const to = join5(dir, LOCAL_INSTRUCTIONS);
-      if (!lstatSync(from, { throwIfNoEntry: false })?.isFile() || existsSync5(to)) continue;
-      const backup = join5(paths.runtimeDir, `instructions-${entry.name}-${randomUUID()}.local.md`);
+      const dir = join7(root2, entry.name);
+      const from = join7(dir, LEGACY_MEMORY);
+      const to = join7(dir, LOCAL_INSTRUCTIONS);
+      if (!lstatSync(from, { throwIfNoEntry: false })?.isFile() || existsSync9(to)) continue;
+      const backup = join7(paths.runtimeDir, `instructions-${entry.name}-${randomUUID()}.local.md`);
       copyFileSync(from, backup, constants.COPYFILE_EXCL);
       copyFileSync(from, to, constants.COPYFILE_EXCL);
       unlinkSync(from);
@@ -6380,12 +8796,12 @@ function migrateBotInstructions(paths) {
   return migrated;
 }
 function loadBotFromDir(botDir, name, source, paths) {
-  const configFile = join5(botDir, "bot.jsonc");
-  const agentsFile = join5(botDir, "AGENTS.md");
-  const localSkillsDir = join5(botDir, "skills");
-  const local = join5(botDir, LOCAL_INSTRUCTIONS);
-  const legacy = join5(botDir, LEGACY_MEMORY);
-  const memoryFile = !existsSync5(local) && isFile(legacy) ? legacy : local;
+  const configFile = join7(botDir, "bot.jsonc");
+  const agentsFile = join7(botDir, "AGENTS.md");
+  const localSkillsDir = join7(botDir, "skills");
+  const local = join7(botDir, LOCAL_INSTRUCTIONS);
+  const legacy = join7(botDir, LEGACY_MEMORY);
+  const memoryFile = !existsSync9(local) && isFile(legacy) ? legacy : local;
   const hasConfig = isFile(configFile);
   const hasAgents = isFile(agentsFile);
   const hasLocalSkills = isDir2(localSkillsDir);
@@ -6419,6 +8835,9 @@ function loadBotFromDir(botDir, name, source, paths) {
       }
     }
   }
+  if (raw.board !== void 0 && typeof raw.board !== "boolean") {
+    throw new Error(`Invalid board in ${configFile}: expected a boolean.`);
+  }
   const tools = Array.isArray(raw.tools) ? raw.tools.map(String) : null;
   const excludeTools = Array.isArray(raw.excludeTools) ? raw.excludeTools.map(String) : [];
   return {
@@ -6431,13 +8850,14 @@ function loadBotFromDir(botDir, name, source, paths) {
     skillsDir: hasLocalSkills ? localSkillsDir : null,
     memoryPath: memoryFile,
     memoryFile: isFile(memoryFile) ? memoryFile : null,
-    sessionsDir: join5(paths.sessionsDir, name),
+    sessionsDir: join7(paths.sessionsDir, name),
     description: typeof raw.description === "string" ? raw.description : "",
     role: typeof raw.role === "string" && raw.role.trim() ? raw.role.trim() : name,
     mode: modeRaw,
     spawn: spawnRaw,
     inheritCwdContext: raw.inheritCwdContext !== false,
     includeBotsSkill: raw.includeBotsSkill !== false,
+    board: raw.board === true,
     skillPaths,
     tools,
     excludeTools
@@ -6445,10 +8865,10 @@ function loadBotFromDir(botDir, name, source, paths) {
 }
 function scanBotsRoot(dirPath, source, paths, resultMap) {
   if (!isDir2(dirPath)) return;
-  for (const entry of readdirSync3(dirPath, { withFileTypes: true })) {
+  for (const entry of readdirSync4(dirPath, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue;
     if (entry.name.startsWith(".")) continue;
-    const botDir = join5(dirPath, entry.name);
+    const botDir = join7(dirPath, entry.name);
     const bot = loadBotFromDir(botDir, entry.name, source, paths);
     if (bot) {
       resultMap.set(entry.name, bot);
@@ -6474,12 +8894,12 @@ function getBot(name, homeOpts) {
 
 // src/core/teams.ts
 import { randomUUID as randomUUID2 } from "node:crypto";
-import { existsSync as existsSync8, mkdirSync as mkdirSync3, readdirSync as readdirSync4, statSync as statSync4, writeFileSync as writeFileSync3 } from "node:fs";
-import { join as join6 } from "node:path";
+import { existsSync as existsSync12, mkdirSync as mkdirSync6, readdirSync as readdirSync5, statSync as statSync6, writeFileSync as writeFileSync5 } from "node:fs";
+import { join as join8 } from "node:path";
 
 // src/core/docs-store.ts
-import { existsSync as existsSync6, mkdirSync as mkdirSync2, readFileSync as readFileSync5, writeFileSync as writeFileSync2 } from "node:fs";
-import { basename as basename3, dirname as dirname5 } from "node:path";
+import { existsSync as existsSync10, mkdirSync as mkdirSync5, readFileSync as readFileSync9, writeFileSync as writeFileSync4 } from "node:fs";
+import { basename as basename3, dirname as dirname7 } from "node:path";
 function assertCanWriteTracked(callerCwd, homeOpts, actionDescription) {
   const paths = resolveBotsPaths(homeOpts);
   if (!isInsideBotsHome(callerCwd, paths.home)) {
@@ -6501,14 +8921,14 @@ function resolveMemoryFile(bot, file) {
 function readBotMemory(botName, { file, homeOpts } = {}) {
   const bot = getBot(botName, homeOpts);
   const targetFile = resolveMemoryFile(bot, file);
-  if (!existsSync6(targetFile)) {
+  if (!existsSync10(targetFile)) {
     throw new Error(`Bot memory file not found: ${targetFile}`);
   }
   return {
     bot: bot.name,
     home: bot.home,
     file: targetFile,
-    content: readFileSync5(targetFile, "utf8")
+    content: readFileSync9(targetFile, "utf8")
   };
 }
 function writeBotMemory(botName, {
@@ -6522,13 +8942,13 @@ function writeBotMemory(botName, {
   }
   const bot = getBot(botName, homeOpts);
   const targetFile = resolveMemoryFile(bot, file);
-  mkdirSync2(dirname5(targetFile), { recursive: true });
-  if (append && existsSync6(targetFile)) {
-    const existing = readFileSync5(targetFile, "utf8");
-    const sep2 = existing.length === 0 || existing.endsWith("\n") ? "" : "\n";
-    writeFileSync2(targetFile, `${existing}${sep2}${content}`, "utf8");
+  mkdirSync5(dirname7(targetFile), { recursive: true });
+  if (append && existsSync10(targetFile)) {
+    const existing = readFileSync9(targetFile, "utf8");
+    const sep3 = existing.length === 0 || existing.endsWith("\n") ? "" : "\n";
+    writeFileSync4(targetFile, `${existing}${sep3}${content}`, "utf8");
   } else {
-    writeFileSync2(targetFile, content, "utf8");
+    writeFileSync4(targetFile, content, "utf8");
   }
   return {
     bot: bot.name,
@@ -6540,7 +8960,7 @@ function writeBotMemory(botName, {
 function readBotDoc(botName, { file = "AGENTS.md", homeOpts } = {}) {
   const bot = getBot(botName, homeOpts);
   const targetFile = safeJoinInside(bot.dir, file);
-  if (!existsSync6(targetFile)) {
+  if (!existsSync10(targetFile)) {
     throw new Error(`Bot document not found: ${targetFile}`);
   }
   return {
@@ -6548,7 +8968,7 @@ function readBotDoc(botName, { file = "AGENTS.md", homeOpts } = {}) {
     source: bot.source,
     home: bot.home,
     file: targetFile,
-    content: readFileSync5(targetFile, "utf8")
+    content: readFileSync9(targetFile, "utf8")
   };
 }
 function writeBotDoc(botName, {
@@ -6566,10 +8986,10 @@ function writeBotDoc(botName, {
     assertCanWriteTracked(callerCwd, bot.home, `writing "${file}" in shared bot "${bot.name}"`);
   }
   const targetFile = safeJoinInside(bot.dir, file);
-  const nextContent = append && existsSync6(targetFile) ? (() => {
-    const existing = readFileSync5(targetFile, "utf8");
-    const sep2 = existing.length === 0 || existing.endsWith("\n") ? "" : "\n";
-    return `${existing}${sep2}${content}`;
+  const nextContent = append && existsSync10(targetFile) ? (() => {
+    const existing = readFileSync9(targetFile, "utf8");
+    const sep3 = existing.length === 0 || existing.endsWith("\n") ? "" : "\n";
+    return `${existing}${sep3}${content}`;
   })() : content;
   if (basename3(targetFile) === "bot.jsonc") {
     const parsed = parseJsonc(nextContent, targetFile);
@@ -6577,8 +8997,8 @@ function writeBotDoc(botName, {
       throw new Error("Invalid bot.jsonc content: expected a JSON object.");
     }
   }
-  mkdirSync2(dirname5(targetFile), { recursive: true });
-  writeFileSync2(targetFile, nextContent, "utf8");
+  mkdirSync5(dirname7(targetFile), { recursive: true });
+  writeFileSync4(targetFile, nextContent, "utf8");
   return {
     bot: bot.name,
     source: bot.source,
@@ -6589,8 +9009,8 @@ function writeBotDoc(botName, {
 }
 
 // src/core/peers.ts
-import { existsSync as existsSync7 } from "node:fs";
-import { basename as basename4, dirname as dirname6, isAbsolute as isAbsolute5, resolve as resolve6 } from "node:path";
+import { existsSync as existsSync11 } from "node:fs";
+import { basename as basename4, dirname as dirname8, isAbsolute as isAbsolute5, resolve as resolve9 } from "node:path";
 function pathsForRef(homeOpts, callerCwd) {
   if (typeof homeOpts === "string") return resolveBotsPaths({ homeDir: homeOpts, callerCwd });
   if (homeOpts && typeof homeOpts === "object") return resolveBotsPaths({ callerCwd, ...homeOpts });
@@ -6598,11 +9018,11 @@ function pathsForRef(homeOpts, callerCwd) {
 }
 function resolvePeerTarget(target2, baseDir) {
   const expanded = expandTilde(target2.trim());
-  const abs = isAbsolute5(expanded) ? expanded : resolve6(baseDir, expanded);
+  const abs = isAbsolute5(expanded) ? expanded : resolve9(baseDir, expanded);
   return normalizeHomePath(abs);
 }
 function readPeersFile(filePath, baseHome) {
-  if (!existsSync7(filePath)) return {};
+  if (!existsSync11(filePath)) return {};
   const raw = readJsoncFile(filePath);
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     throw new Error(`Invalid peers config (${filePath}): expected a JSON object.`);
@@ -6619,8 +9039,8 @@ function readPeersFile(filePath, baseHome) {
   return out;
 }
 function configPeerBase(file) {
-  const dir = dirname6(file);
-  return basename4(dir) === ".herdr-bots" ? dirname6(dir) : dir;
+  const dir = dirname8(file);
+  return basename4(dir) === ".herdr-bots" ? dirname8(dir) : dir;
 }
 function readConfigPeers(peers, file) {
   if (!peers) return {};
@@ -6688,7 +9108,7 @@ function parseBotRef(rawRef, { homeOpts, callerCwd = process.cwd() } = {}) {
   }
   if (looksLikePath(targetSpec)) {
     const expanded = expandTilde(targetSpec);
-    const abs = isAbsolute5(expanded) ? expanded : resolve6(callerCwd, expanded);
+    const abs = isAbsolute5(expanded) ? expanded : resolve9(callerCwd, expanded);
     const peerHome = normalizeHomePath(abs);
     return {
       raw: rawRef,
@@ -6724,15 +9144,15 @@ function names(value, field) {
   return [...new Set(value)];
 }
 function root(paths, source) {
-  return join6(paths.metaDir, source === "local" ? "teams.local" : "teams");
+  return join8(paths.metaDir, source === "local" ? "teams.local" : "teams");
 }
 function teamNames(paths) {
   const result = /* @__PURE__ */ new Set();
   for (const source of ["shared", "local"]) {
     const dir = root(paths, source);
-    if (!existsSync8(dir)) continue;
-    for (const item of readdirSync4(dir, { withFileTypes: true })) {
-      if (item.isDirectory() && !item.name.startsWith(".") && existsSync8(join6(dir, item.name, "team.jsonc"))) {
+    if (!existsSync12(dir)) continue;
+    for (const item of readdirSync5(dir, { withFileTypes: true })) {
+      if (item.isDirectory() && !item.name.startsWith(".") && existsSync12(join8(dir, item.name, "team.jsonc"))) {
         result.add(item.name);
       }
     }
@@ -6741,10 +9161,10 @@ function teamNames(paths) {
 }
 function loadTeam(paths, name, config = loadConfig(paths.home)) {
   checkName(name, "team");
-  const source = existsSync8(join6(root(paths, "local"), name, "team.jsonc")) ? "local" : "shared";
-  const dir = join6(root(paths, source), name);
-  const file = join6(dir, "team.jsonc");
-  if (!existsSync8(file)) throw new Error(`Unknown team "${name}". Run bots team ls.`);
+  const source = existsSync12(join8(root(paths, "local"), name, "team.jsonc")) ? "local" : "shared";
+  const dir = join8(root(paths, source), name);
+  const file = join8(dir, "team.jsonc");
+  if (!existsSync12(file)) throw new Error(`Unknown team "${name}". Run bots team ls.`);
   const raw = fields(readJsoncFile(file), file, ["$schema", "description", "leader", "roles"]);
   const { leader, description = "" } = raw;
   checkName(leader, "leader");
@@ -6771,17 +9191,17 @@ function loadTeam(paths, name, config = loadConfig(paths.home)) {
     const mode = spec.mode ?? member.mode;
     if (mode !== "rw" && mode !== "ro") throw new Error(`${where}: invalid mode`);
     if (mode === "rw" && member.mode === "ro") throw new Error(`${where}: cannot widen read-only bot ${bot}`);
-    const spawn = names(spec.spawn, where + ".spawn");
-    if (spawn.length && member.spawn === "forbidden") throw new Error(`${where}: spawn forbidden for ${bot}`);
-    for (const child of spawn) {
+    const spawn4 = names(spec.spawn, where + ".spawn");
+    if (spawn4.length && member.spawn === "forbidden") throw new Error(`${where}: spawn forbidden for ${bot}`);
+    for (const child of spawn4) {
       if (!Object.hasOwn(definitions, child)) throw new Error(`${where}: unknown child role ${child}`);
     }
     const skills = names(spec.skills, where + ".skills");
     for (const skill of skills) {
-      const path2 = join6(dir, "skills", skill, "SKILL.md");
-      if (!statSync4(path2, { throwIfNoEntry: false })?.isFile()) throw new Error(`${where}: missing ${path2}`);
+      const path2 = join8(dir, "skills", skill, "SKILL.md");
+      if (!statSync6(path2, { throwIfNoEntry: false })?.isFile()) throw new Error(`${where}: missing ${path2}`);
     }
-    roles[role] = { bot, mode, spawn, skills };
+    roles[role] = { bot, mode, spawn: spawn4, skills };
   }
   const visited = /* @__PURE__ */ new Set();
   function visit2(key) {
@@ -6813,14 +9233,14 @@ function resolveMember(paths, config, teamName, requestedRole) {
   }
   const promptFiles = [];
   for (const layer of ["team", "role"]) {
-    const dir = layer === "team" ? team.dir : join6(team.dir, "roles", role);
+    const dir = layer === "team" ? team.dir : join8(team.dir, "roles", role);
     const label = layer === "team" ? `Team ${name}` : `Role ${role}`;
-    const shared = join6(dir, "AGENTS.md");
-    const local = join6(dir, LOCAL_INSTRUCTIONS);
-    if (existsSync8(shared)) promptFiles.push({ layer, label, path: shared });
-    if (existsSync8(local)) promptFiles.push({ layer: `${layer}-local`, label: `${label} local`, path: local });
+    const shared = join8(dir, "AGENTS.md");
+    const local = join8(dir, LOCAL_INSTRUCTIONS);
+    if (existsSync12(shared)) promptFiles.push({ layer, label, path: shared });
+    if (existsSync12(local)) promptFiles.push({ layer: `${layer}-local`, label: `${label} local`, path: local });
   }
-  const skillPaths = member.skills.map((skill) => join6(team.dir, "skills", skill));
+  const skillPaths = member.skills.map((skill) => join8(team.dir, "skills", skill));
   return { ...member, team: name, dir: team.dir, role, runId, promptFiles, skillPaths };
 }
 function initTeam(paths, name, bot, local) {
@@ -6829,18 +9249,18 @@ function initTeam(paths, name, bot, local) {
   const ref = parseBotRef(bot, { homeOpts: paths.home, callerCwd: paths.home });
   getBot(ref.botName, ref.targetHome);
   const base = root(paths, local ? "local" : "shared");
-  const dir = join6(base, name);
-  mkdirSync3(base, { recursive: true });
-  mkdirSync3(dir);
+  const dir = join8(base, name);
+  mkdirSync6(base, { recursive: true });
+  mkdirSync6(dir);
   const config = { $schema: "../../runtime/schemas/team.schema.json", leader: "leader", roles: { leader: { bot, spawn: [], skills: [] } } };
-  writeFileSync3(join6(dir, "team.jsonc"), JSON.stringify(config, null, 2) + "\n");
-  writeFileSync3(join6(dir, "AGENTS.md"), `# ${name}
+  writeFileSync5(join8(dir, "team.jsonc"), JSON.stringify(config, null, 2) + "\n");
+  writeFileSync5(join8(dir, "AGENTS.md"), `# ${name}
 
 Follow the target project's instructions and the assigned role.
 `);
-  mkdirSync3(join6(dir, "roles/leader"), { recursive: true });
-  writeFileSync3(join6(dir, "roles/leader/AGENTS.md"), "# Leader\n\nCoordinate this team's work and verify the result.\n");
-  mkdirSync3(join6(dir, "skills"));
+  mkdirSync6(join8(dir, "roles/leader"), { recursive: true });
+  writeFileSync5(join8(dir, "roles/leader/AGENTS.md"), "# Leader\n\nCoordinate this team's work and verify the result.\n");
+  mkdirSync6(join8(dir, "skills"));
   return dir;
 }
 
@@ -6880,13 +9300,13 @@ function editLaunch(paths, before, path2, value) {
 function saveConfig(file, before, after) {
   const temp = file + "." + randomUUID3() + ".tmp";
   try {
-    writeFileSync4(temp, after, { mode: 384, flag: "wx" });
-    if (!lstatSync2(file).isFile() || readFileSync6(file, "utf8") !== before) {
+    writeFileSync6(temp, after, { mode: 384, flag: "wx" });
+    if (!lstatSync2(file).isFile() || readFileSync10(file, "utf8") !== before) {
       throw new Error("Config changed or is a symlink. Review the file and try again.");
     }
-    renameSync(temp, file);
+    renameSync2(temp, file);
   } finally {
-    rmSync(temp, { force: true });
+    rmSync4(temp, { force: true });
   }
 }
 var aborted = /* @__PURE__ */ Symbol("cancelled");
@@ -6909,7 +9329,7 @@ function launchOptions(config, editDefinitions = false) {
 async function edit(paths, bot, id) {
   if (!process.stdin.isTTY || !process.stdout.isTTY) throw new Error("config --edit requires an interactive terminal.");
   const file = paths.localConfigFile;
-  const before = readFileSync6(file, "utf8");
+  const before = readFileSync10(file, "utf8");
   const config = loadConfig(paths.home, before);
   const local = config.layers.at(-1);
   let definition;
@@ -7046,38 +9466,38 @@ function registerDocCommand(program2) {
 }
 
 // src/commands/doctor.ts
-var import_picocolors3 = __toESM(require_picocolors(), 1);
+var import_picocolors4 = __toESM(require_picocolors(), 1);
 
 // src/core/runner.ts
 import { createHash as createHash3, randomUUID as randomUUID4 } from "node:crypto";
 import {
-  chmodSync,
+  chmodSync as chmodSync2,
   copyFileSync as copyFileSync2,
   cpSync,
-  existsSync as existsSync10,
-  mkdirSync as mkdirSync4,
-  readFileSync as readFileSync8,
-  realpathSync as realpathSync4,
-  renameSync as renameSync2,
-  rmSync as rmSync2,
-  statSync as statSync7,
-  writeFileSync as writeFileSync5
+  existsSync as existsSync14,
+  mkdirSync as mkdirSync7,
+  readFileSync as readFileSync12,
+  realpathSync as realpathSync6,
+  renameSync as renameSync3,
+  rmSync as rmSync5,
+  statSync as statSync9,
+  writeFileSync as writeFileSync7
 } from "node:fs";
-import { spawnSync as spawnSync3 } from "node:child_process";
-import { basename as basename6, delimiter, dirname as dirname8, join as join8, resolve as resolve8 } from "node:path";
+import { spawnSync as spawnSync4 } from "node:child_process";
+import { basename as basename6, delimiter, dirname as dirname10, join as join10, resolve as resolve11 } from "node:path";
 
 // src/adapters/index.ts
 import { createHash } from "node:crypto";
-import { existsSync as existsSync9, readFileSync as readFileSync7, readdirSync as readdirSync5, statSync as statSync6 } from "node:fs";
-import { basename as basename5, dirname as dirname7, join as join7, resolve as resolve7 } from "node:path";
+import { existsSync as existsSync13, readFileSync as readFileSync11, readdirSync as readdirSync6, statSync as statSync8 } from "node:fs";
+import { basename as basename5, dirname as dirname9, join as join9, resolve as resolve10 } from "node:path";
 
 // src/core/project-trust.ts
-import { realpathSync as realpathSync3, statSync as statSync5 } from "node:fs";
-import { isAbsolute as isAbsolute6, relative as relative3, sep } from "node:path";
+import { realpathSync as realpathSync5, statSync as statSync7 } from "node:fs";
+import { isAbsolute as isAbsolute6, relative as relative4, sep as sep2 } from "node:path";
 function canonicalDirectory(path2) {
   try {
-    const real = realpathSync3.native(path2);
-    return statSync5(real).isDirectory() ? real : null;
+    const real = realpathSync5.native(path2);
+    return statSync7(real).isDirectory() ? real : null;
   } catch {
     return null;
   }
@@ -7089,8 +9509,8 @@ function matchRoot(cwd, roots) {
   for (const path2 of roots) {
     const root2 = canonicalDirectory(path2);
     if (!root2) continue;
-    const rel = relative3(root2, target2);
-    if (!isAbsolute6(rel) && rel !== ".." && !rel.startsWith(".." + sep)) return root2;
+    const rel = relative4(root2, target2);
+    if (!isAbsolute6(rel) && rel !== ".." && !rel.startsWith(".." + sep2)) return root2;
   }
   return null;
 }
@@ -7119,14 +9539,14 @@ function resolveProjectTrust(adapter, cwd, requested = "inherit", roots = []) {
 }
 
 // src/adapters/index.ts
-var SESSION_RULES_PATH = join7(ASSETS_DIR, "session-rules.md");
+var SESSION_RULES_PATH = join9(ASSETS_DIR, "session-rules.md");
 function readSessionRules() {
-  const rules = readFileSync7(SESSION_RULES_PATH, "utf8").trim();
+  const rules = readFileSync11(SESSION_RULES_PATH, "utf8").trim();
   if (!rules) throw new Error(`Empty session rules: ${SESSION_RULES_PATH}`);
   return rules;
 }
 function isDir3(targetPath) {
-  return Boolean(targetPath && existsSync9(targetPath) && statSync6(targetPath).isDirectory());
+  return Boolean(targetPath && existsSync13(targetPath) && statSync8(targetPath).isDirectory());
 }
 function addUnique(list, item) {
   if (item && !list.includes(item)) {
@@ -7134,7 +9554,7 @@ function addUnique(list, item) {
   }
 }
 function hasSkillFile(directory) {
-  return statSync6(join7(directory, "SKILL.md"), { throwIfNoEntry: false })?.isFile() ?? false;
+  return statSync8(join9(directory, "SKILL.md"), { throwIfNoEntry: false })?.isFile() ?? false;
 }
 function parseSkillFrontmatter(text) {
   const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text);
@@ -7166,12 +9586,12 @@ function discoverSkillIndex(skillPaths) {
   const entries = [];
   const seen = /* @__PURE__ */ new Set();
   function addSkill(file, directory) {
-    const location = resolve7(file);
+    const location = resolve10(file);
     if (seen.has(location)) return;
     seen.add(location);
     let frontmatter = {};
     try {
-      frontmatter = parseSkillFrontmatter(readFileSync7(location, "utf8"));
+      frontmatter = parseSkillFrontmatter(readFileSync11(location, "utf8"));
     } catch {
     }
     const fallback = basename5(directory);
@@ -7182,28 +9602,28 @@ function discoverSkillIndex(skillPaths) {
     });
   }
   for (const root2 of skillPaths) {
-    const target2 = resolve7(root2);
-    const info = statSync6(target2, { throwIfNoEntry: false });
+    const target2 = resolve10(root2);
+    const info = statSync8(target2, { throwIfNoEntry: false });
     if (!info) continue;
     if (info.isFile()) {
-      if (basename5(target2) === "SKILL.md") addSkill(target2, dirname7(target2));
+      if (basename5(target2) === "SKILL.md") addSkill(target2, dirname9(target2));
       continue;
     }
     if (!info.isDirectory()) continue;
     if (hasSkillFile(target2)) {
-      addSkill(join7(target2, "SKILL.md"), target2);
+      addSkill(join9(target2, "SKILL.md"), target2);
       continue;
     }
     let children;
     try {
-      children = readdirSync5(target2, { withFileTypes: true });
+      children = readdirSync6(target2, { withFileTypes: true });
     } catch {
       continue;
     }
     for (const child of children.sort((a, b3) => a.name.localeCompare(b3.name))) {
       if (!child.isDirectory()) continue;
-      const directory = join7(target2, child.name);
-      if (hasSkillFile(directory)) addSkill(join7(directory, "SKILL.md"), directory);
+      const directory = join9(target2, child.name);
+      if (hasSkillFile(directory)) addSkill(join9(directory, "SKILL.md"), directory);
     }
   }
   return entries;
@@ -7224,7 +9644,7 @@ function xmlEscape(value) {
 function renderComposedPrompt(plan) {
   const sections = plan.sources.map((source) => {
     const tag = PROMPT_TAGS[source.layer];
-    const body = readFileSync7(source.path, "utf8").trim();
+    const body = readFileSync11(source.path, "utf8").trim();
     return `<${tag} source="${xmlEscape(source.path)}">
 ${body}
 </${tag}>`;
@@ -7256,26 +9676,26 @@ ${sections.join("\n")}
 function addSkills(paths, missing, roots, selection = true) {
   if (!selection) return;
   if (selection === true) {
-    for (const root2 of roots) addUnique(existsSync9(root2) ? paths : missing, root2);
+    for (const root2 of roots) addUnique(existsSync13(root2) ? paths : missing, root2);
     return;
   }
   const pending = new Set(selection);
   for (const root2 of roots) {
     if (pending.size === 0) break;
-    const directory = basename5(root2) === "SKILL.md" ? dirname7(root2) : root2;
+    const directory = basename5(root2) === "SKILL.md" ? dirname9(root2) : root2;
     if (hasSkillFile(directory)) {
       if (pending.delete(basename5(directory))) addUnique(paths, root2);
       continue;
     }
     for (const name of pending) {
-      const dir = join7(root2, name);
+      const dir = join9(root2, name);
       if (hasSkillFile(dir)) {
         addUnique(paths, dir);
         pending.delete(name);
       }
     }
   }
-  for (const name of pending) addUnique(missing, roots.length ? join7(roots[0], name) : name);
+  for (const name of pending) addUnique(missing, roots.length ? join9(roots[0], name) : name);
 }
 function composeContext({
   bot,
@@ -7308,12 +9728,12 @@ function composeContext({
   }
   addSkills(skillPaths, missingSkillPaths, bot.skillPaths, settings.skills?.bot);
   if (repoContext && (repoContext.skillsDir || Array.isArray(settings.skills?.repo))) {
-    const dir = repoContext.skillsDir ?? join7(repoContext.dir, "skills");
+    const dir = repoContext.skillsDir ?? join9(repoContext.dir, "skills");
     addSkills(skillPaths, missingSkillPaths, [dir], settings.skills?.repo);
   }
   if (cwd) {
     const selection = settings.skills?.cwd ?? (bot.inheritCwdContext && !isInsideBotsHome(cwd, bot.home));
-    const dir = join7(cwd, ".agents", "skills");
+    const dir = join9(cwd, ".agents", "skills");
     if (selection && (Array.isArray(selection) || isDir3(dir))) {
       addSkills(skillPaths, missingSkillPaths, [dir], selection);
     }
@@ -7335,7 +9755,7 @@ function planSinglePromptFile(bot, promptFiles, homeOpts, options = {}) {
     sources: promptFiles.map((f) => [f.layer, f.path]),
     skills: includeSkills ? options.skillPaths ?? [] : null
   })).digest("hex").slice(0, 12);
-  const outPath = options.layout === "agy" ? join7(paths.composedDir, `agy-${hash}`, "AGENTS.md") : join7(paths.composedDir, `composed-${bot.name}-${hash}.md`);
+  const outPath = options.layout === "agy" ? join9(paths.composedDir, `agy-${hash}`, "AGENTS.md") : join9(paths.composedDir, `composed-${bot.name}-${hash}.md`);
   const skills = includeSkills ? discoverSkillIndex(options.skillPaths ?? []) : void 0;
   return {
     path: outPath,
@@ -7393,7 +9813,7 @@ async function buildCliCommand(bot, launch, options = {}) {
   const composed = command.composedPrompt;
   const passesFile = (path2) => command.args.some((arg) => arg === path2 || arg.endsWith("=" + path2));
   const passesComposedDir = composed && basename5(composed.outputPath) === "AGENTS.md" && command.args.some((arg) => {
-    const bundleDir = dirname7(composed.outputPath);
+    const bundleDir = dirname9(composed.outputPath);
     return arg === bundleDir || arg.endsWith("=" + bundleDir);
   });
   const carriesRules = Boolean(command.rulesDelivered) || passesFile(SESSION_RULES_PATH) || command.args.some((arg) => arg.includes(sessionRules)) || composed?.sources.some((src) => src.path === SESSION_RULES_PATH) && (passesFile(composed.outputPath) || Boolean(passesComposedDir));
@@ -7455,7 +9875,7 @@ async function buildCliCommand(bot, launch, options = {}) {
 }
 
 // src/core/launch-env.ts
-import { spawnSync as spawnSync2 } from "node:child_process";
+import { spawnSync as spawnSync3 } from "node:child_process";
 function launchEnvironment(source, parent) {
   let value = readJsoncFile(source.file);
   for (const key of source.path) {
@@ -7477,7 +9897,7 @@ function parentEnvironment() {
 }
 function runWithEnvironment([spec, command, ...args]) {
   const env = launchEnvironment(JSON.parse(spec), parentEnvironment());
-  const result = spawnSync2(command, args, { env, stdio: "inherit" });
+  const result = spawnSync3(command, args, { env, stdio: "inherit" });
   if (result.error) throw result.error;
   return result.status ?? 1;
 }
@@ -7581,24 +10001,24 @@ function setupHome({
 } = {}) {
   const paths = resolveBotsPaths({ homeDir: homeDir ?? process.cwd() });
   const targetHome = paths.home;
-  mkdirSync4(paths.botsDir, { recursive: true });
-  mkdirSync4(paths.runtimeDir, { recursive: true });
+  mkdirSync7(paths.botsDir, { recursive: true });
+  mkdirSync7(paths.runtimeDir, { recursive: true });
   const requiredIgnoreLines = ["bin/", "runtime/", "bots.local/", "teams.local/", "*.local.*"];
   if (ignoreRepos) {
     requiredIgnoreLines.push("repos/");
   }
   let updatedGitignore = false;
-  const existingIgnore = existsSync10(paths.gitignoreFile) ? readFileSync8(paths.gitignoreFile, "utf8") : "";
+  const existingIgnore = existsSync14(paths.gitignoreFile) ? readFileSync12(paths.gitignoreFile, "utf8") : "";
   const existingLines = new Set(existingIgnore.split(/\r?\n/).map((l2) => l2.trim()));
   const toAppend = requiredIgnoreLines.filter((line) => !existingLines.has(line));
   if (toAppend.length > 0) {
-    const sep2 = existingIgnore.length === 0 || existingIgnore.endsWith("\n") ? "" : "\n";
-    writeFileSync5(paths.gitignoreFile, `${existingIgnore}${sep2}${toAppend.join("\n")}
+    const sep3 = existingIgnore.length === 0 || existingIgnore.endsWith("\n") ? "" : "\n";
+    writeFileSync7(paths.gitignoreFile, `${existingIgnore}${sep3}${toAppend.join("\n")}
 `, "utf8");
     updatedGitignore = true;
   }
-  cpSync(join8(ASSETS_DIR, "schemas"), join8(paths.runtimeDir, "schemas"), { recursive: true });
-  const createdLocalConfig = !existsSync10(paths.localConfigFile);
+  cpSync(join10(ASSETS_DIR, "schemas"), join10(paths.runtimeDir, "schemas"), { recursive: true });
+  const createdLocalConfig = !existsSync14(paths.localConfigFile);
   if (createdLocalConfig) {
     const binding = extendsConfig ? `"extends": ${JSON.stringify(extendsConfig)}` : '"defaults": { "launch": { "cli": "pi" } }';
     const config = `{
@@ -7606,10 +10026,10 @@ function setupHome({
   ${binding}
 }
 `;
-    writeFileSync5(paths.localConfigFile, config, { flag: "wx", mode: 384 });
+    writeFileSync7(paths.localConfigFile, config, { flag: "wx", mode: 384 });
   }
   function scaffold(name) {
-    if (existsSync10(join8(paths.botsDir, name))) return false;
+    if (existsSync14(join10(paths.botsDir, name))) return false;
     initBot(name, {
       homeOpts: targetHome,
       callerCwd: isPersonalWorkspace(targetHome) ? paths.metaDir : targetHome,
@@ -7664,7 +10084,7 @@ async function buildLaunchPlan(rawBotRef, options = {}) {
     bot.role = team.role;
   }
   const mode = options.mode ?? team?.mode ?? bot.mode;
-  const cwd = options.cwd ? resolve8(options.cwd) : team ? callerCwd : bot.dir;
+  const cwd = options.cwd ? resolve11(options.cwd) : team ? callerCwd : bot.dir;
   let repoContext = resolveRepoContext({
     cwd,
     repo: options.repo ?? null,
@@ -7684,13 +10104,19 @@ async function buildLaunchPlan(rawBotRef, options = {}) {
   }
   const config = teamConfig ?? loadConfig(callerPaths.home);
   const settings = resolveSettings(config, bot, ref.raw, cwd, team);
+  const boardEnabled = options.board === true || settings.board === true;
+  const board = await boardPlanState({
+    home: callerPaths.home,
+    enabled: boardEnabled,
+    sources: settings.sources.board ?? null
+  });
   const launch = resolveLaunch(config, {
     role: team,
     botRef: ref.raw,
     overrides: options,
     fallbackIndex: options.fallbackIndex
   });
-  const sessionsDir = team ? join8(callerPaths.sessionsDir, "teams", team.team, team.runId, team.role) : ref.isExternalPeer ? join8(callerPaths.sessionsDir, `${(ref.peerLabel ?? "peer").replace(/[^a-zA-Z0-9_-]+/g, "_")}--${bot.name}`) : bot.sessionsDir;
+  const sessionsDir = team ? join10(callerPaths.sessionsDir, "teams", team.team, team.runId, team.role) : ref.isExternalPeer ? join10(callerPaths.sessionsDir, `${(ref.peerLabel ?? "peer").replace(/[^a-zA-Z0-9_-]+/g, "_")}--${bot.name}`) : bot.sessionsDir;
   const hasTaskEnvelope = Boolean(options.bg && (options.brief || options.task));
   const cliCommand = await buildCliCommand(bot, launch, {
     hasTaskEnvelope,
@@ -7708,6 +10134,7 @@ async function buildLaunchPlan(rawBotRef, options = {}) {
     ...cliCommand.env,
     PATH: [callerPaths.runtimeBinDir, ...inheritedPath.filter((p2) => p2 !== callerPaths.runtimeBinDir)].join(delimiter),
     HERDR_BOTS_HOME: callerPaths.home,
+    ...board.enabled ? { BOTS_BOARD_URL: board.url ?? baseUrlFor(board.host, board.port) } : {},
     BOTS_CURRENT_BOT: ref.isExternalPeer && team && ref.peerLabel?.startsWith(".") ? `${ref.targetHome}:${bot.name}` : ref.isExternalPeer ? ref.raw : bot.name,
     ...team ? {
       BOTS_CURRENT_TEAM: team.team,
@@ -7760,11 +10187,11 @@ async function buildLaunchPlan(rawBotRef, options = {}) {
       hcArgs.push("--label", `owner=${owner}`);
     }
     if (options.asyncDelivery) {
-      const files = [...new Set((options.watch ?? []).map((file) => resolve8(callerCwd, file)))];
+      const files = [...new Set((options.watch ?? []).map((file) => resolve11(callerCwd, file)))];
       for (const file of files) {
-        if (existsSync10(file)) throw new Error(`Watch file already exists: ${file}. Use a fresh handoff path.`);
-        if (!statSync7(dirname8(file), { throwIfNoEntry: false })?.isDirectory()) {
-          throw new Error(`Missing watch directory: ${dirname8(file)}`);
+        if (existsSync14(file)) throw new Error(`Watch file already exists: ${file}. Use a fresh handoff path.`);
+        if (!statSync9(dirname10(file), { throwIfNoEntry: false })?.isDirectory()) {
+          throw new Error(`Missing watch directory: ${dirname10(file)}`);
         }
       }
       const labels = ["kind=watcher"];
@@ -7787,7 +10214,7 @@ async function buildLaunchPlan(rawBotRef, options = {}) {
       hcArgs.push("env", ...Object.entries(childEnvVars).map(([k3, v2]) => `${k3}=${v2}`));
     }
     if (launch.envSource) {
-      const entry = join8(PACKAGE_ROOT, import.meta.url.endsWith(".mjs") ? "bots.mjs" : "dist/entry.js");
+      const entry = join10(PACKAGE_ROOT, import.meta.url.endsWith(".mjs") ? "bots.mjs" : "dist/entry.js");
       hcArgs.push(process.execPath, entry, "--internal-launch-env", JSON.stringify(launch.envSource));
     }
     hcArgs.push(cliCommand.cmd, ...cliCommand.args);
@@ -7804,7 +10231,7 @@ async function buildLaunchPlan(rawBotRef, options = {}) {
       }
       parts.push(options.task || `Run ${bot.name} task`);
       if (options.brief) {
-        parts.push(`ref=${resolve8(options.brief)}`);
+        parts.push(`ref=${resolve11(options.brief)}`);
       }
       if (owner) {
         parts.push(`reply="hc send ${owner}"`);
@@ -7830,33 +10257,34 @@ async function buildLaunchPlan(rawBotRef, options = {}) {
     cliCommand,
     hcCommand,
     taskEnvelope,
-    watcher
+    watcher,
+    board
   };
 }
 function materializeComposedPrompt(composed) {
-  const bundleDir = dirname8(composed.outputPath);
-  mkdirSync4(bundleDir, { recursive: true });
-  writeFileSync5(composed.outputPath, renderComposedPrompt(composed), "utf8");
+  const bundleDir = dirname10(composed.outputPath);
+  mkdirSync7(bundleDir, { recursive: true });
+  writeFileSync7(composed.outputPath, renderComposedPrompt(composed), "utf8");
   if (basename6(composed.outputPath) === "AGENTS.md") {
-    rmSync2(join8(bundleDir, "resources"), { recursive: true, force: true });
+    rmSync5(join10(bundleDir, "resources"), { recursive: true, force: true });
   }
   for (const copy of composed.resourceCopies ?? []) {
-    mkdirSync4(dirname8(copy.destination), { recursive: true });
+    mkdirSync7(dirname10(copy.destination), { recursive: true });
     const temp = `${copy.destination}.${randomUUID4()}.tmp`;
     try {
       copyFileSync2(copy.source, temp);
       if (process.platform !== "win32") {
-        chmodSync(temp, statSync7(copy.source).mode & 511 | 384);
+        chmodSync2(temp, statSync9(copy.source).mode & 511 | 384);
       }
-      rmSync2(copy.destination, { force: true });
-      renameSync2(temp, copy.destination);
+      rmSync5(copy.destination, { force: true });
+      renameSync3(temp, copy.destination);
     } finally {
-      rmSync2(temp, { force: true });
+      rmSync5(temp, { force: true });
     }
   }
 }
 function runChecked(cmd, args, opts = {}) {
-  const res = spawnSync3(cmd, args, { stdio: "inherit", ...opts });
+  const res = spawnSync4(cmd, args, { stdio: "inherit", ...opts });
   if (res.error) {
     throw new Error(`Failed to execute "${cmd}": ${res.error.message}`);
   }
@@ -7867,19 +10295,19 @@ function runChecked(cmd, args, opts = {}) {
 function materializeRuntimeCli(binDir, options = {}) {
   const platform = options.platform ?? process.platform;
   const nodePath = options.nodePath ?? process.execPath;
-  const entry = options.entryPath ?? realpathSync4(process.argv[1]);
+  const entry = options.entryPath ?? realpathSync6(process.argv[1]);
   const generated = launcherFiles(platform, nodePath, entry);
   const files = platform === "win32" ? [...generated].sort((a, b3) => Number(b3.name === WINDOWS_LAUNCHER_HELPER) - Number(a.name === WINDOWS_LAUNCHER_HELPER)) : generated;
-  mkdirSync4(binDir, { recursive: true });
+  mkdirSync7(binDir, { recursive: true });
   const written = [];
   for (const file of files) {
-    const dest = join8(binDir, file.name);
+    const dest = join10(binDir, file.name);
     const temp = `${dest}.${randomUUID4()}.tmp`;
     try {
-      writeFileSync5(temp, file.content, { mode: 493, flag: "wx" });
-      renameSync2(temp, dest);
+      writeFileSync7(temp, file.content, { mode: 493, flag: "wx" });
+      renameSync3(temp, dest);
     } finally {
-      rmSync2(temp, { force: true });
+      rmSync5(temp, { force: true });
     }
     written.push(dest);
   }
@@ -7902,9 +10330,25 @@ function executeLaunchPlan(plan, jsonReceipt = false) {
     throw new Error("Team sessions may only dispatch allowed members with bots run --role <role>.");
   }
   if (plan.cliCommand.trust.warning) console.error(`Warning: ${plan.cliCommand.trust.warning}`);
+  if (plan.board.enabled) {
+    const running = ensureBoardRunningSync({ home: plan.home });
+    plan.board = {
+      ...plan.board,
+      action: "reuse",
+      running: true,
+      url: running.url,
+      hostHome: running.hostHome,
+      host: running.host,
+      port: running.port,
+      pid: running.pid ?? void 0,
+      hcTerminal: running.hcTerminal,
+      source: running.source ?? plan.board.source
+    };
+    if (running.url) plan.childEnvVars.BOTS_BOARD_URL = running.url;
+  }
   materializeRuntimeCli(resolveBotsPaths(plan.home).runtimeBinDir);
   if (plan.cliCommand.needsSessionDir && plan.cliCommand.sessionsDir) {
-    mkdirSync4(plan.cliCommand.sessionsDir, { recursive: true });
+    mkdirSync7(plan.cliCommand.sessionsDir, { recursive: true });
   }
   if (plan.cliCommand.composedPrompt) {
     materializeComposedPrompt(plan.cliCommand.composedPrompt);
@@ -7914,7 +10358,7 @@ function executeLaunchPlan(plan, jsonReceipt = false) {
     ...plan.childEnvVars
   };
   if (!plan.bg) {
-    const res = spawnSync3(plan.cliCommand.cmd, plan.cliCommand.args, {
+    const res = spawnSync4(plan.cliCommand.cmd, plan.cliCommand.args, {
       cwd: plan.cwd,
       env: plan.launch.envSource ? launchEnvironment(plan.launch.envSource, childEnv) : childEnv,
       stdio: "inherit"
@@ -7925,13 +10369,13 @@ function executeLaunchPlan(plan, jsonReceipt = false) {
     return res.status ?? 0;
   }
   if (plan.hcCommand && plan.watcher && plan.taskEnvelope) {
-    const launch = spawnSync3("hc", plan.hcCommand.args, { env: childEnv, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
+    const launch = spawnSync4("hc", plan.hcCommand.args, { env: childEnv, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
     if (launch.error) throw launch.error;
     if (launch.status !== 0) throw new Error(`Failed to launch ${plan.terminalName}. Check hc ls before retrying.`);
     const target2 = JSON.parse(launch.stdout).address;
     if (typeof target2 !== "string" || !target2) throw new Error(`Missing hc terminal ID for ${plan.terminalName}`);
     const { name, labels, files, notifyOnFailure, blockedTimeout } = plan.watcher;
-    const result = spawnSync3("hc", [
+    const result = spawnSync4("hc", [
       "run",
       "--bg",
       "--json",
@@ -7941,7 +10385,7 @@ function executeLaunchPlan(plan, jsonReceipt = false) {
       ...[...labels, `target=${target2}`].flatMap((label) => ["--label", label]),
       "--",
       process.execPath,
-      join8(ASSETS_DIR, "dispatch-watcher.mjs"),
+      join10(ASSETS_DIR, "dispatch-watcher.mjs"),
       target2,
       plan.taskEnvelope,
       notifyOnFailure ?? "-",
@@ -7984,30 +10428,30 @@ function initBot(name, options = {}) {
     assertCanWriteTracked(callerCwd, paths.home, `creating shared bot "${name}"`);
   }
   const baseDir = options.local ? paths.localBotsDir : paths.botsDir;
-  const botDir = join8(baseDir, name);
-  if (existsSync10(botDir)) {
+  const botDir = join10(baseDir, name);
+  if (existsSync14(botDir)) {
     throw new Error(`Bot directory already exists: ${botDir}`);
   }
   if (options.template) {
-    const templateDir = join8(paths.templatesDir, options.template);
-    if (!existsSync10(templateDir)) {
+    const templateDir = join10(paths.templatesDir, options.template);
+    if (!existsSync14(templateDir)) {
       throw new Error(
         `Unknown bot template "${options.template}" (looked in ${paths.templatesDir}). Available templates: console, coordinator`
       );
     }
-    mkdirSync4(join8(botDir, "skills"), { recursive: true });
+    mkdirSync7(join10(botDir, "skills"), { recursive: true });
     cpSync(templateDir, botDir, { recursive: true });
     return { name, dir: botDir, local: Boolean(options.local), template: options.template };
   }
   const mode = options.mode ?? "rw";
-  const spawn = options.spawn ?? "forbidden";
+  const spawn4 = options.spawn ?? "forbidden";
   const description = options.description ?? `${name} bot`;
-  mkdirSync4(join8(botDir, "skills"), { recursive: true });
+  mkdirSync7(join10(botDir, "skills"), { recursive: true });
   const configContent = `{
   "$schema": "../../runtime/schemas/bot.schema.json",
   "description": ${JSON.stringify(description)},
   "mode": ${JSON.stringify(mode)},
-  "spawn": ${JSON.stringify(spawn)},
+  "spawn": ${JSON.stringify(spawn4)},
   "inheritCwdContext": true,
   // Extra shared skill paths (relative to this bot directory or absolute)
   "skills": []
@@ -8022,12 +10466,12 @@ ${description}.
 - Operate within the assigned working directory and mode (\`${mode}\`).
 - When durable repository or role lessons emerge, record them with \`bots\` (run \`bots --skill\` for syntax).
 `;
-  writeFileSync5(join8(botDir, "bot.jsonc"), configContent, "utf8");
-  writeFileSync5(join8(botDir, "AGENTS.md"), agentsContent, "utf8");
+  writeFileSync7(join10(botDir, "bot.jsonc"), configContent, "utf8");
+  writeFileSync7(join10(botDir, "AGENTS.md"), agentsContent, "utf8");
   return { name, dir: botDir, local: Boolean(options.local), template: null };
 }
 function commandExists(cmd) {
-  const res = spawnSync3(process.platform === "win32" ? "where.exe" : "which", [cmd], { encoding: "utf8" });
+  const res = spawnSync4(process.platform === "win32" ? "where.exe" : "which", [cmd], { encoding: "utf8" });
   return res.status === 0 ? res.stdout.trim() : null;
 }
 async function runDoctor(homeOpts) {
@@ -8035,13 +10479,13 @@ async function runDoctor(homeOpts) {
   const checks = [];
   checks.push({
     name: "home",
-    ok: existsSync10(paths.metaDir),
+    ok: existsSync14(paths.metaDir),
     detail: `${paths.home} (resolved by: ${paths.resolvedBy})`
   });
   checks.push({
     name: "gitignore",
-    ok: existsSync10(paths.gitignoreFile),
-    detail: existsSync10(paths.gitignoreFile) ? paths.gitignoreFile : `missing ${paths.gitignoreFile} (run "bots setup")`
+    ok: existsSync14(paths.gitignoreFile),
+    detail: existsSync14(paths.gitignoreFile) ? paths.gitignoreFile : `missing ${paths.gitignoreFile} (run "bots setup")`
   });
   try {
     readSessionRules();
@@ -8057,7 +10501,7 @@ async function runDoctor(homeOpts) {
   });
   checks.push({
     name: "bots-cli-skill",
-    ok: existsSync10(join8(paths.botsCliSkillDir, "SKILL.md")),
+    ok: existsSync14(join10(paths.botsCliSkillDir, "SKILL.md")),
     detail: paths.botsCliSkillDir
   });
   let configured = /* @__PURE__ */ new Map();
@@ -8113,11 +10557,11 @@ async function runDoctor(homeOpts) {
   }
   const bots = listBots(homeOpts);
   for (const bot of bots) {
-    const legacy = join8(bot.dir, "memory.local.md");
-    if (existsSync10(legacy)) {
+    const legacy = join10(bot.dir, "memory.local.md");
+    if (existsSync14(legacy)) {
       checks.push({ name: `instructions:${bot.name}`, ok: true, detail: bot.memoryFile === legacy ? "Using memory.local.md. Run bots setup --migrate to rename it." : "AGENTS.local.md takes precedence. Check memory.local.md for any remaining notes." });
     }
-    const missingSkills = bot.skillPaths.filter((p2) => !existsSync10(p2));
+    const missingSkills = bot.skillPaths.filter((p2) => !existsSync14(p2));
     checks.push({
       name: `bot:${bot.name}`,
       ok: missingSkills.length === 0,
@@ -8135,7 +10579,7 @@ async function runDoctor(homeOpts) {
   try {
     const peers = loadPeers(homeOpts);
     for (const [alias, target2] of Object.entries(peers)) {
-      const hasMeta = existsSync10(join8(target2, ".herdr-bots"));
+      const hasMeta = existsSync14(join10(target2, ".herdr-bots"));
       checks.push({
         name: `peer:${alias}`,
         ok: hasMeta,
@@ -8167,10 +10611,10 @@ function registerDoctorCommand(program2) {
     if (opts.json) {
       console.log(JSON.stringify(report, null, 2));
     } else {
-      console.log(`${import_picocolors3.default.dim("herdr-bots package:")} ${report.packageRoot}`);
-      console.log(`${import_picocolors3.default.dim("bots home:")}          ${report.home} (${report.homeResolvedBy})`);
+      console.log(`${import_picocolors4.default.dim("herdr-bots package:")} ${report.packageRoot}`);
+      console.log(`${import_picocolors4.default.dim("bots home:")}          ${report.home} (${report.homeResolvedBy})`);
       for (const check of report.checks) {
-        const badge = check.ok ? import_picocolors3.default.green("[OK]") : import_picocolors3.default.red("[FAIL]");
+        const badge = check.ok ? import_picocolors4.default.green("[OK]") : import_picocolors4.default.red("[FAIL]");
         console.log(`  ${badge} ${check.name}: ${check.detail}`);
       }
     }
@@ -8180,8 +10624,125 @@ function registerDoctorCommand(program2) {
   });
 }
 
+// src/commands/inbox.ts
+import { existsSync as existsSync15, readFileSync as readFileSync13 } from "node:fs";
+import { resolve as resolve12 } from "node:path";
+function printItemSummary(item) {
+  console.log(`${item.id}  ${item.status}/${item.delivery?.status ?? "pending"}  ${item.scope ?? "-"}  ${item.title}`);
+}
+function printItem(item) {
+  console.log(`id:        ${item.id}`);
+  console.log(`title:     ${item.title}`);
+  console.log(`status:    ${item.status}`);
+  console.log(`delivery:  ${item.delivery?.status ?? "pending"}${item.delivery?.target ? ` -> ${item.delivery.target}` : ""}${item.delivery?.error ? ` (${item.delivery.error})` : ""}`);
+  console.log(`scope:     ${item.scope ?? "-"}`);
+  console.log(`replyTo:   ${item.replyTo ?? "-"}`);
+  console.log(`home:      ${item.home}`);
+  console.log(`createdAt: ${item.createdAt}`);
+  if (item.summary) console.log(`summary:   ${item.summary}`);
+  if (item.fields.length) {
+    console.log("fields:");
+    for (const field of item.fields) {
+      const options = field.options?.length ? ` [${field.options.join(", ")}]` : "";
+      const required = field.required ? " *" : "";
+      const defaultValue = field.defaultValue !== void 0 ? ` default=${formatAnswerValue(field.defaultValue)}` : "";
+      console.log(`  - ${field.name}: ${field.type} "${field.label}"${options}${required}${defaultValue}`);
+    }
+  }
+  if (item.files.length) {
+    console.log("files:");
+    for (const file of item.files) console.log(`  - ${file}`);
+  }
+  if (item.answers) {
+    console.log("answers:");
+    for (const field of item.fields) {
+      if (Object.hasOwn(item.answers, field.name)) {
+        console.log(`  ${field.name}: ${formatAnswerValue(item.answers[field.name])}`);
+      }
+    }
+  }
+}
+function parseAnswersJson(raw, cwd) {
+  const trimmed = raw.trim();
+  let text = trimmed;
+  if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) {
+    const file = resolve12(cwd, trimmed);
+    if (existsSync15(file)) text = readFileSync13(file, "utf8");
+  }
+  try {
+    return JSON.parse(text);
+  } catch (error) {
+    throw new Error(`Invalid --answers-json: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+function registerInboxCommand(program2) {
+  const inbox = program2.command("inbox").description("List, inspect and answer board items from the CLI");
+  addWorkspaceOption(inbox.command("ls").description("List board items").option("--status <status>", "Filter by item status: open, answered or all", "all").option("--json", "Output JSON", false)).action((opts) => {
+    const status = String(opts.status ?? "all");
+    if (!["open", "answered", "all"].includes(status)) {
+      throw new Error(`Invalid --status "${status}": use open, answered or all.`);
+    }
+    const paths = resolveBotsPaths(workspaceHomeOpts(opts));
+    let items = listBoardItems(paths.home);
+    if (status !== "all") items = items.filter((item) => item.status === status);
+    if (opts.json) {
+      console.log(JSON.stringify(items, null, 2));
+      return;
+    }
+    if (items.length === 0) {
+      console.log("No board items.");
+      return;
+    }
+    for (const item of items) printItemSummary(item);
+  });
+  addWorkspaceOption(inbox.command("show <id>").description("Show one board item").option("--json", "Output JSON", false)).action((id, opts) => {
+    const paths = resolveBotsPaths(workspaceHomeOpts(opts));
+    const item = readBoardItem(paths.home, id);
+    if (opts.json) {
+      console.log(JSON.stringify(item, null, 2));
+      return;
+    }
+    printItem(item);
+  });
+  addWorkspaceOption(inbox.command("reply <id>").description("Save answers and deliver [BOARD_REPLY] to the card's reply terminal").option(
+    "--answer <pair>",
+    "Answer as field=value (repeatable)",
+    (value, list) => [...list, value],
+    []
+  ).option("--answers-json <json>", "Complete answers as a JSON object (inline JSON or a file path)").option("--no-send", "Save answers without sending [BOARD_REPLY]").option("--json", "Output JSON", false)).action(async (id, opts) => {
+    const paths = resolveBotsPaths(workspaceHomeOpts(opts));
+    const home = paths.home;
+    const item = readBoardItem(home, id);
+    const pairs = opts.answer ?? [];
+    const answersJson = typeof opts.answersJson === "string" ? opts.answersJson : null;
+    if (answersJson && pairs.length) throw new Error("Choose either --answer or --answers-json.");
+    if (!answersJson && !pairs.length) throw new Error("Provide --answer field=value or --answers-json <json>.");
+    const answers = answersJson ? parseAnswersJson(answersJson, process.cwd()) : answersFromPairs(item.fields, pairs);
+    let saved = saveBoardAnswers(home, id, answers, { noSend: opts.send === false });
+    if (opts.send !== false) {
+      saved = tryDeliverBoardItem(home, id);
+      if (saved.delivery.status === "delivering") {
+        const discovery = await discoverBoard(home);
+        if (discovery.running && discovery.info) {
+          await registerBoardWorkspace(discovery.info, home);
+        } else {
+          spawnDetachedDelivery(home, id);
+        }
+      }
+    }
+    if (opts.json) {
+      console.log(JSON.stringify(saved, null, 2));
+      return;
+    }
+    printItem(saved);
+    if (saved.delivery.status === "delivering") {
+      console.log("Delivery is queued until the reply terminal becomes idle.");
+    }
+  });
+}
+
 // src/commands/init.ts
-var import_picocolors4 = __toESM(require_picocolors(), 1);
+var import_picocolors5 = __toESM(require_picocolors(), 1);
 function registerInitCommand(program2) {
   program2.command("init <name>").description("Scaffold a new bot under .herdr-bots/bots/ (or bots.local/ with --local)").option("--home <dir>", "Explicit workspace directory").option("-g, --global", "Use the personal workspace ~/.herdr-bots/").option("--local", "Create in ignored bots.local/ instead of tracked bots/", false).option("--template <name>", "Initialize from a built-in template (console or coordinator)").option("--mode <mode>", "Default permission mode (ro|rw)", "rw").option("--spawn <policy>", "Subagent spawn policy (allowed|forbidden)", "forbidden").option("--description <text>", "Short bot description").action((name, opts) => {
     const created = initBot(name, {
@@ -8195,13 +10756,13 @@ function registerInitCommand(program2) {
     });
     const tplNote = created.template ? ` from template "${created.template}"` : "";
     console.log(
-      `${import_picocolors4.default.green("Created")} ${created.local ? "local" : "shared"} bot "${created.name}"${tplNote} at ${created.dir}`
+      `${import_picocolors5.default.green("Created")} ${created.local ? "local" : "shared"} bot "${created.name}"${tplNote} at ${created.dir}`
     );
   });
 }
 
 // src/commands/ls.ts
-var import_picocolors5 = __toESM(require_picocolors(), 1);
+var import_picocolors6 = __toESM(require_picocolors(), 1);
 function registerListCommands(program2) {
   addWorkspaceOption(program2.command("ls").alias("list").description("List bots in .herdr-bots/bots/ and bots.local/")).option("--json", "Output JSON", false).action((opts) => {
     const homeOpts = workspaceHomeOpts(opts);
@@ -8242,7 +10803,7 @@ function registerListCommands(program2) {
     const widths = header.map((_3, col) => Math.max(...table.map((row) => row[col].length)));
     table.forEach((row, idx) => {
       const line = row.map((cell, col) => cell.padEnd(widths[col])).join("  ").trimEnd();
-      console.log(idx === 0 ? import_picocolors5.default.bold(line) : line);
+      console.log(idx === 0 ? import_picocolors6.default.bold(line) : line);
     });
   });
   addWorkspaceOption(program2.command("peers").description("List peer workspace aliases from peers.jsonc and config.local.jsonc peers")).option("--json", "Output JSON", false).action((opts) => {
@@ -8257,7 +10818,7 @@ function registerListCommands(program2) {
       return;
     }
     for (const [alias, target2] of entries) {
-      console.log(`${import_picocolors5.default.cyan(alias)} -> ${target2}`);
+      console.log(`${import_picocolors6.default.cyan(alias)} -> ${target2}`);
     }
   });
 }
@@ -8356,14 +10917,14 @@ function registerRepoCommand(program2) {
 }
 
 // src/commands/run.ts
-var import_picocolors6 = __toESM(require_picocolors(), 1);
+var import_picocolors7 = __toESM(require_picocolors(), 1);
 function addCommonLaunchOptions(cmd, defaultCwdDesc) {
   return cmd.option("--home <dir>", "Explicit workspace directory").option("-g, --global", "Use the personal workspace ~/.herdr-bots/; run and resolve default to the caller cwd").option("--cwd <dir>", defaultCwdDesc).option("--repo <path>", "Explicit target repository path for repo memory injection").option("--no-repo", "Disable repo memory/skills injection").option("--bg", "Launch managed in background via hc run --bg", false).option("--async", "Deliver [TASK] via a background watcher (requires --bg and --brief or --task)").option("--blocked-timeout <seconds>", "Async startup grace period after a blocked prompt (default: 300)", Number).option(
     "--watch <file>",
     "Notify on the first new handoff file (repeatable, requires --async)",
     (file, files) => [...files, file],
     []
-  ).option("--name <name>", "Exact hc name with --bg (1-32 [a-z0-9._-], alphanumeric start, avoid IDs like t7)").option("--scope <slug>", "Task scope label (with --bg)").option("--brief <file>", "Brief file path; waits until idle and sends [TASK] (with --bg)").option("--task <text>", "Task summary text for [TASK] envelope (with --bg)").option("--mode <mode>", "Override bot mode (ro|rw)").option("--launch <name>", "Use launches.<name> instead of role, bot or default bindings (exclusive with --cli)").option("--cli <name>", "Explicit adapter name (see bots adapters)").option("--provider <name>", "Explicit provider override").option("--model <id>", "Explicit model override").option("--thinking <level>", "Explicit thinking / effort override").option("--fallback [index]", "Use fallback launch entry (default index: 0)").option("--ephemeral", "Request a temporary session where supported", false);
+  ).option("--name <name>", "Exact hc name with --bg (1-32 [a-z0-9._-], alphanumeric start, avoid IDs like t7)").option("--scope <slug>", "Task scope label (with --bg)").option("--brief <file>", "Brief file path; waits until idle and sends [TASK] (with --bg)").option("--task <text>", "Task summary text for [TASK] envelope (with --bg)").option("--mode <mode>", "Override bot mode (ro|rw)").option("--launch <name>", "Use launches.<name> instead of role, bot or default bindings (exclusive with --cli)").option("--cli <name>", "Explicit adapter name (see bots adapters)").option("--provider <name>", "Explicit provider override").option("--model <id>", "Explicit model override").option("--thinking <level>", "Explicit thinking / effort override").option("--fallback [index]", "Use fallback launch entry (default index: 0)").option("--ephemeral", "Request a temporary session where supported", false).option("--board", "Ensure the single-instance board is running and expose BOTS_BOARD_URL", false);
 }
 function buildPlanFromOpts(botRef, opts, fallbackCwd, team) {
   if (!botRef && !team && !opts.role) throw new Error("Expected <bot-ref> or --role <role>.");
@@ -8392,7 +10953,8 @@ function buildPlanFromOpts(botRef, opts, fallbackCwd, team) {
     model: opts.model,
     thinking: opts.thinking,
     fallbackIndex: parseFallbackOption(opts.fallback),
-    ephemeral: Boolean(opts.ephemeral)
+    ephemeral: Boolean(opts.ephemeral),
+    board: Boolean(opts.board)
   });
 }
 function printLaunchPlan(plan, asJson) {
@@ -8400,50 +10962,55 @@ function printLaunchPlan(plan, asJson) {
     console.log(JSON.stringify(plan, null, 2));
     return;
   }
-  console.log(`${import_picocolors6.default.dim("home:")}     ${plan.home}`);
+  console.log(`${import_picocolors7.default.dim("home:")}     ${plan.home}`);
   if (plan.team) {
-    const { team, role, runId, spawn } = plan.team;
-    console.log(`${import_picocolors6.default.dim("team:")}     ${team} / ${role} | run=${runId} | spawn=[${spawn.join(", ")}]`);
+    const { team, role, runId, spawn: spawn4 } = plan.team;
+    console.log(`${import_picocolors7.default.dim("team:")}     ${team} / ${role} | run=${runId} | spawn=[${spawn4.join(", ")}]`);
   }
   if (plan.isExternalPeer) {
-    console.log(`${import_picocolors6.default.dim("peer:")}     ${plan.peerLabel} -> ${plan.botHome}`);
+    console.log(`${import_picocolors7.default.dim("peer:")}     ${plan.peerLabel} -> ${plan.botHome}`);
   }
-  console.log(`${import_picocolors6.default.dim("bot:")}      ${plan.bot.name} (${plan.bot.source}) -> ${plan.bot.dir}`);
+  console.log(`${import_picocolors7.default.dim("bot:")}      ${plan.bot.name} (${plan.bot.source}) -> ${plan.bot.dir}`);
   console.log(
-    `${import_picocolors6.default.dim("launch:")}    ${plan.launch.matchedBy}${plan.launch.name ? " -> launches." + plan.launch.name : ""} -> ${plan.launch.cli} / ${plan.launch.provider ?? "default"} / ${plan.launch.model ?? "(default)"} (${plan.launch.thinking ?? "-"})`
+    `${import_picocolors7.default.dim("launch:")}    ${plan.launch.matchedBy}${plan.launch.name ? " -> launches." + plan.launch.name : ""} -> ${plan.launch.cli} / ${plan.launch.provider ?? "default"} / ${plan.launch.model ?? "(default)"} (${plan.launch.thinking ?? "-"})`
   );
-  if (plan.launch.envKeys?.length) console.log(`${import_picocolors6.default.dim("env keys:")}  ${plan.launch.envKeys.join(", ")}`);
-  if (plan.launch.sourceFile) console.log(`${import_picocolors6.default.dim("source:")}   ${plan.launch.sourceFile}`);
-  console.log(`${import_picocolors6.default.dim("mode:")}     ${plan.mode} | spawn=${plan.bot.spawn}`);
-  console.log(`${import_picocolors6.default.dim("cwd:")}      ${plan.cwd}`);
+  if (plan.launch.envKeys?.length) console.log(`${import_picocolors7.default.dim("env keys:")}  ${plan.launch.envKeys.join(", ")}`);
+  if (plan.launch.sourceFile) console.log(`${import_picocolors7.default.dim("source:")}   ${plan.launch.sourceFile}`);
+  console.log(`${import_picocolors7.default.dim("mode:")}     ${plan.mode} | spawn=${plan.bot.spawn}`);
+  console.log(`${import_picocolors7.default.dim("cwd:")}      ${plan.cwd}`);
   const { requested, effective, matchedRoot, supported } = plan.cliCommand.trust;
   const origin = plan.config.sources.trust;
-  console.log(`${import_picocolors6.default.dim("trust:")}    ${requested} -> ${effective} (${supported ? "per-launch" : "native only"})` + (matchedRoot ? ` root=${matchedRoot}` : "") + (origin ? ` via ${origin.key} in ${origin.file}` : ""));
+  console.log(`${import_picocolors7.default.dim("trust:")}    ${requested} -> ${effective} (${supported ? "per-launch" : "native only"})` + (matchedRoot ? ` root=${matchedRoot}` : "") + (origin ? ` via ${origin.key} in ${origin.file}` : ""));
   if (plan.repoContext) {
     console.log(
-      `${import_picocolors6.default.dim("repo:")}     ${plan.repoContext.repoRoot} -> ${plan.repoContext.dir} (${plan.repoContext.exists ? "found" : "none"})`
+      `${import_picocolors7.default.dim("repo:")}     ${plan.repoContext.repoRoot} -> ${plan.repoContext.dir} (${plan.repoContext.exists ? "found" : "none"})`
     );
   }
   if (plan.cliCommand.context.promptFiles.length > 0) {
     console.log(
-      `${import_picocolors6.default.dim("prompts:")}  ${plan.cliCommand.context.promptFiles.map((p2) => `[${p2.layer}] ${p2.path}`).join(", ")}`
+      `${import_picocolors7.default.dim("prompts:")}  ${plan.cliCommand.context.promptFiles.map((p2) => `[${p2.layer}] ${p2.path}`).join(", ")}`
     );
   }
   if (plan.cliCommand.context.skillPaths.length > 0) {
-    console.log(`${import_picocolors6.default.dim("skills:")}   ${plan.cliCommand.context.skillPaths.join(", ")}`);
+    console.log(`${import_picocolors7.default.dim("skills:")}   ${plan.cliCommand.context.skillPaths.join(", ")}`);
   }
-  console.log(`${import_picocolors6.default.dim("command:")}  ${formatCommand(plan.cliCommand.cmd, plan.cliCommand.args)}`);
+  if (plan.board.enabled) {
+    const board = plan.board;
+    const state = board.action === "reuse" ? `reuse ${board.url}${board.hostHome ? ` (hostHome=${board.hostHome})` : ""}` : `will-start http://${board.host}:${board.port} on run`;
+    console.log(`${import_picocolors7.default.dim("board:")}    ${state}`);
+  }
+  console.log(`${import_picocolors7.default.dim("command:")}  ${formatCommand(plan.cliCommand.cmd, plan.cliCommand.args)}`);
   if (plan.hcCommand) {
-    console.log(`${import_picocolors6.default.dim("hc:")}       ${formatCommand(plan.hcCommand.cmd, plan.hcCommand.args)}`);
+    console.log(`${import_picocolors7.default.dim("hc:")}       ${formatCommand(plan.hcCommand.cmd, plan.hcCommand.args)}`);
   }
   if (plan.watcher) {
-    console.log(`${import_picocolors6.default.dim("watcher:")}  ${plan.watcher.name} | async delivery | blocked timeout=${plan.watcher.blockedTimeout}s | ${plan.watcher.files.join(" or ") || (plan.watcher.notifyOnFailure ? "delivery errors only" : "delivery only")}`);
+    console.log(`${import_picocolors7.default.dim("watcher:")}  ${plan.watcher.name} | async delivery | blocked timeout=${plan.watcher.blockedTimeout}s | ${plan.watcher.files.join(" or ") || (plan.watcher.notifyOnFailure ? "delivery errors only" : "delivery only")}`);
   }
   if (plan.taskEnvelope) {
-    console.log(`${import_picocolors6.default.dim("envelope:")} ${plan.taskEnvelope}`);
+    console.log(`${import_picocolors7.default.dim("envelope:")} ${plan.taskEnvelope}`);
   }
   for (const note of plan.cliCommand.notes) {
-    console.log(`${import_picocolors6.default.yellow("note:")}     ${note}`);
+    console.log(`${import_picocolors7.default.yellow("note:")}     ${note}`);
   }
 }
 function registerTeamCommands(program2) {
@@ -8478,8 +11045,8 @@ function registerTeamCommands(program2) {
       }
       if (opts.json) return console.log(JSON.stringify({ team: name, leader: t.leader, roles }, null, 2));
       console.log(`${name} leader=${t.leader} cwd=${roles[0].cwd}`);
-      for (const { role, bot, mode, spawn, launch, trust } of roles) {
-        console.log(`${role} -> ${bot} (${mode}) spawn=[${spawn.join(", ")}] ${launch.cli}/${launch.provider ?? "default"}/${launch.model ?? "default"} (${launch.thinking ?? "-"}) trust=${trust}`);
+      for (const { role, bot, mode, spawn: spawn4, launch, trust } of roles) {
+        console.log(`${role} -> ${bot} (${mode}) spawn=[${spawn4.join(", ")}] ${launch.cli}/${launch.provider ?? "default"}/${launch.model ?? "default"} (${launch.thinking ?? "-"}) trust=${trust}`);
       }
       return;
     }
@@ -8511,7 +11078,7 @@ function registerRunCommands(program2) {
 }
 
 // src/commands/setup.ts
-var import_picocolors7 = __toESM(require_picocolors(), 1);
+var import_picocolors8 = __toESM(require_picocolors(), 1);
 function registerSetupCommand(program2) {
   program2.command("setup").description("Initialize self-contained .herdr-bots/ in a workspace (zero global state)").option("--home <dir>", "Target workspace directory (defaults to current cwd)").option("-g, --global", "Use the personal workspace ~/.herdr-bots/").option("--extends <configPath>", "Inherit a config file when creating config.local.jsonc").option("--migrate", "Back up and rename bot memory.local.md files to AGENTS.local.md", false).option("--ignore-repos", "Add repos/ to .herdr-bots/.gitignore (recommended for public repos)", false).option("--with-console", "Scaffold the user-facing console bot (mode=rw, spawn=allowed)", false).option("--with-coordinator", "Scaffold the project coordinator bot (mode=rw, spawn=allowed)", false).option("--json", "Output JSON", false).action((opts) => {
     const homeOpts = workspaceHomeOpts(opts);
@@ -8527,7 +11094,7 @@ function registerSetupCommand(program2) {
       console.log(JSON.stringify(result, null, 2));
       return;
     }
-    console.log(`${import_picocolors7.default.green("Initialized")} .herdr-bots/ in: ${result.home}`);
+    console.log(`${import_picocolors8.default.green("Initialized")} .herdr-bots/ in: ${result.home}`);
     if (result.updatedGitignore) {
       console.log(`Updated ignore rules: ${result.gitignoreFile}`);
     }
@@ -8542,7 +11109,7 @@ function registerSetupCommand(program2) {
     if (result.createdCoordinator) {
       console.log(`Created root coordinator bot: ${result.botsDir}/coordinator`);
     }
-    console.log(import_picocolors7.default.dim("Run bots doctor to check configuration and CLI availability."));
+    console.log(import_picocolors8.default.dim("Run bots doctor to check configuration and CLI availability."));
   });
 }
 
@@ -8552,6 +11119,9 @@ function registerCommands(program2) {
   registerConfigCommand(program2);
   registerListCommands(program2);
   registerAdaptersCommand(program2);
+  registerBoardCommand(program2);
+  registerAskCommand(program2);
+  registerInboxCommand(program2);
   registerRunCommands(program2);
   registerInitCommand(program2);
   registerRepoCommand(program2);
@@ -8570,6 +11140,7 @@ var teamGuide = new URL("choosing-a-team.md", references);
 var setupGuide = new URL("install-and-setup.md", references);
 var botGuide = new URL("authoring-bots.md", references);
 var teamsGuide = new URL("teams.md", references);
+var boardGuide = new URL("board.md", references);
 var BOTS_SKILL_MANUAL = `# bots manual (herdr-bots)
 
 Use \`bots <command> --help\` for exact flags. In a launched session, run \`bots\` directly. In a project shell, substitute \`node .agents/skills/herdr-bots/scripts/bots.mjs\`. Review workspace adapter code before diagnostics or previews. Node executes it with your permissions.
@@ -8583,6 +11154,7 @@ Use \`bots <command> --help\` for exact flags. In a launched session, run \`bots
 | Local or peer bot | \`bots resolve <bot-ref> --cwd . --json\` | \`bots run <bot-ref> --cwd .\` |
 | Team | \`bots team resolve <team> --all --cwd . --json\`, then preview the leader without \`--all\` | \`bots team run <team> --cwd .\` |
 | Allowed child in this run | \`bots resolve --role <role> --cwd . --json\` | \`bots run --role <role> --cwd .\` |
+| User decision or form | \`bots board status --json\` / \`bots resolve <bot> --board --json\` | \`bots ask ...\` or \`bots run <bot> --board\` |
 
 These examples start interactive sessions. For delegated work, add the handoff flags below to **both** commands. Check the plan before launching. Bare \`bots\` prints help.
 
@@ -8633,6 +11205,10 @@ Use Node.js 20+, hc and an authenticated coding CLI. Each template flag works in
 - **Trust.** Review project code before setting \`trustedRoots\`. Policies are \`inherit\`, \`always\` and \`never\`. Pi accepts grants and denials. AGY grants trust to the current directory for one session. Codex marks the current directory trusted or untrusted with a per-launch override. Unsupported grants warn and unsupported denials stop the launch. Tool permissions remain separate. [Check project trust](${setupGuide.href}#project-trust).
 - **Adapters.** \`bots adapters --json\` shows sources, binaries and capabilities. \`bots doctor\` checks configured binaries including fallbacks. [How to adapt a new CLI](${adapterGuide.href}).
 
+## Ask the user on the board
+
+\`bots board [start]\` (or \`--bg\`) runs the unique local Kanban and ask board; \`bots board status --json\` and \`bots board stop --json\` inspect or stop it. For parallel tasks waiting on a decision, structured choice, approval or form, use \`bots ask\` with \`--title\`, optional \`--summary\`, \`--scope\`, \`--reply-to\`, repeatable \`--field\`, \`--file\` and \`--spec\`. Its text and \`--json\` output contain \`id\`, \`url\`, \`boardRunning\`, \`replyTo\` and \`nextStep\`/\`guidance\`: send the direct URL to the user and wait for the \`[BOARD_REPLY]\` message after they submit. \`--field\` uses \`name:type:label[:opts][:required][:default=value]\` with \`text\`, \`textarea\`, \`select\`, \`multiselect\` and \`boolean\`. Use \`bots inbox ls/show/reply\` when no browser is available; it shares validation, atomic save and \`hc send\` delivery with the web form. Add \`--board\` (or \`board: true\` in \`bot.jsonc\`/\`config.local.jsonc\`) to preview read-only board state with \`resolve\` and ensure the unique instance with \`run\`, which passes the non-sensitive \`BOTS_BOARD_URL\`. The token stays in \`0600\` \`server.json\`, never in \`hc\` labels or arguments. [Board guide](${boardGuide.href}) covers the Web UI, multi-workspace registration, delivery retry/forwarding and security guardrails.
+
 ## Create bots and teams
 
 \`\`\`sh
@@ -8672,7 +11248,7 @@ function readPackageVersion() {
     return "0.1.0";
   }
   try {
-    const pkg = JSON.parse(readFileSync9(join9(PACKAGE_ROOT, "package.json"), "utf8"));
+    const pkg = JSON.parse(readFileSync14(join11(PACKAGE_ROOT, "package.json"), "utf8"));
     return pkg.version ?? "0.0.0";
   } catch {
     return "0.0.0";
@@ -8701,13 +11277,20 @@ async function runCli(argv = process.argv) {
     await program2.parseAsync(argv);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    console.error(`${import_picocolors8.default.red("bots:")} ${message}`);
+    console.error(`${import_picocolors9.default.red("bots:")} ${message}`);
     process.exit(1);
   }
 }
 
 // src/entry.ts
-if (process.argv[2] === "--internal-launch-env") {
+if (process.argv[2] === "--internal-board-deliver") {
+  try {
+    runDeliveryLoop(process.argv[3], process.argv[4]);
+  } catch (err) {
+    console.error(err instanceof Error ? err.message : String(err));
+    process.exitCode = 1;
+  }
+} else if (process.argv[2] === "--internal-launch-env") {
   try {
     process.exitCode = runWithEnvironment(process.argv.slice(3));
   } catch (err) {

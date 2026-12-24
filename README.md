@@ -106,6 +106,14 @@ node .agents/skills/herdr-bots/scripts/bots.mjs run reviewer --cwd .
 
 每次启动还会先注入随包的会话规则，提醒 Bot 把耗时命令放到后台、按通知恢复并保持可接收消息。这些规则通过提示词注入，关闭上下文或技能筛选后依然生效。
 
+### Kanban 与交流板
+
+并行任务等待用户决定时，用 `bots board` 启动整机唯一的本地 Kanban 与交流板服务（默认 `127.0.0.1:4317`，原生 Node.js API 与 SSE，零新增依赖）。`bots board [start] [--bg]`、`bots board status --json` 与 `bots board stop --json` 管理唯一实例；它不读写任何全局配置，按当前工作区 `0600` 的 `runtime/board/server.json` 与 `hc ls --label kind=board` 两层发现复用已有实例，多工作区通过注册共享同一页面，卡片仍保存在各自工作区 `runtime/board/items/`。
+
+结构化问题、审批或填表用 `bots ask` 挂到交流板：支持 `--title`、`--summary`、`--scope`、`--reply-to`、重复 `--field`（`text`/`textarea`/`select`/`multiselect`/`boolean`）、`--spec` 与只读参考文件 `--file`。输出（含 `--json`）包含 `id`、`url`、`boardRunning`、`replyTo` 与明确的下一步指引；把带 `#item=<id>` 的直达 URL 发给用户即可。浏览器首访用 `?token=` 换取 `HttpOnly; SameSite=Strict` Cookie 后去掉查询串，除最小化 `/api/health` 外全部 API 需要鉴权，写接口校验 `Origin` / `Sec-Fetch-Site`，文件预览严格按卡片白名单校验真实路径与大小上限。用户提交后答案原子落盘并通过 `hc send` 投递 `[BOARD_REPLY]` 回原终端；终端忙时排队等空闲，失败可重试或转发到其他存活终端。没有浏览器时可用 `bots inbox ls/show/reply` 作为纯 CLI 兜底。
+
+`bots resolve`、`bots run`、`bots team resolve` 与 `bots team run` 支持 `--board`，`bot.jsonc` 与 `config.local.jsonc` 也支持 `board: true`。`resolve --board` 严格只读并展示 `reuse` 或 `will-start`；`run --board` 幂等确保唯一实例运行，并向子进程透传不含 Token 的 `BOTS_BOARD_URL`。详见[交流板指南](skills/herdr-bots/references/board.md)。
+
 ## 团队与异步交接
 
 Console 和 Coordinator 默认可读写，获准后可派发任务；普通 `bots init` 创建的 Bot 默认可读写、禁止派发。
@@ -131,7 +139,7 @@ Console 和 Coordinator 默认可读写，获准后可派发任务；普通 `bot
 - [herdr-bots 协作实测](docs/team-experiments.html)（下载后用浏览器离线打开）与[两轮实测记录](docs/team-experiments.md)：对照单人与团队的用时、用量和验收结果。
 - 范式与设计原则：[`docs/PARADIGM.md`](docs/PARADIGM.md)
 - 自包含 Agent Skill：[`skills/herdr-bots/`](skills/herdr-bots/SKILL.md) 包含 `SKILL.md`、`references/`、`scripts/bots.mjs`、独立适配器、随包资产和生成的私有 npm 包清单 `package.json`。运行 `bots --skill` 查看 Agent 手册，`bots <cmd> --help` 查看完整参数。
-- 详细指南：[安装与设置](skills/herdr-bots/references/install-and-setup.md)、[团队与角色](skills/herdr-bots/references/teams.md)、[Bot 配置](skills/herdr-bots/references/authoring-bots.md)、[适配新 CLI](skills/herdr-bots/references/how-to-adapt-new-cli.md)
+- 详细指南：[安装与设置](skills/herdr-bots/references/install-and-setup.md)、[团队与角色](skills/herdr-bots/references/teams.md)、[Bot 配置](skills/herdr-bots/references/authoring-bots.md)、[Kanban 与交流板](skills/herdr-bots/references/board.md)、[适配新 CLI](skills/herdr-bots/references/how-to-adapt-new-cli.md)
 
 ## 开发
 

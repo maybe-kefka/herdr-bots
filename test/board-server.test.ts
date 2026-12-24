@@ -1,0 +1,397 @@
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test, { type TestContext } from "node:test";
+import {
+  BOARD_PREVIEW_LIMIT, createBoardItem, parseFieldSpec, readBoardServerInfo,
+} from "../dist/core/board.js";
+import { createBoardServer, type BoardServerController } from "../dist/core/board-server.js";
+import { setupHome } from "../dist/core/runner.js";
+import { installFakeHc } from "./support/fake-hc.mjs";
+
+function fixture(t: TestContext) {
+  const root = mkdtempSync(join(tmpdir(), "hb-board-server-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const home = join(root, "home");
+  setupHome({ homeDir: home });
+  return { root, home };
+}
+
+function cleanEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...base };
+  for (const key of Object.keys(env)) {
+    if (/^BOTS_/i.test(key) || key === "HERDR_BOTS_HOME" || /^HC_/i.test(key)) delete env[key];
+  }
+  return env;
+}
+
+async function request(info: { url: string; token: string }, path: string, init: RequestInit = {}) {
+  const headers = new Headers(init.headers);
+  if (!headers.has("Authorization")) headers.set("Authorization", `Bearer ${info.token}`);
+  if (init.body !== undefined && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
+  return fetch(`${info.url}${path}`, { ...init, headers });
+}
+
+async function waitFor<T>(fn: () => Promise<T>, predicate: (value: T) => boolean, timeoutMs = 4000): Promise<T> {
+  const deadline = Date.now() + timeoutMs;
+  let last = await fn();
+  while (!predicate(last) && Date.now() < deadline) {
+    await new Promise(resolvePromise => setTimeout(resolvePromise, 80));
+    last = await fn();
+  }
+  return last;
+}
+
+async function startController(t: TestContext, options: Parameters<typeof createBoardServer>[0]) {
+  const controller = createBoardServer({ host: "127.0.0.1", port: 0, ...options });
+  const info = await controller.start();
+  t.after(async () => { await controller.stop(); });
+  return { controller, info };
+}
+
+test("health is minimal, browser auth exchanges token for an HttpOnly cookie, and api routes require auth", async t => {
+  const { home } = fixture(t);
+  const { info } = await startController(t, { home, hcEnabled: false, env: cleanEnv() });
+  const health = await fetch(`${info.url}/api/health`).then(response => response.json());
+  assert.deepEqual(Object.keys(health).sort(), ["home", "ok", "pid", "port"]);
+  assert.equal(health.ok, true);
+  assert.equal(health.home, home);
+  assert.equal(health.port, info.port);
+
+  const unauthorized = await fetch(`${info.url}/api/items`);
+  assert.equal(unauthorized.status, 401);
+  const rootUnauthorized = await fetch(`${info.url}/`);
+  assert.equal(rootUnauthorized.status, 401);
+  const badToken = await fetch(`${info.url}/?token=wrong`, { redirect: "manual" });
+  assert.equal(badToken.status, 401);
+
+  const exchange = await fetch(`${info.url}/?token=${encodeURIComponent(info.token)}`, { redirect: "manual" });
+  assert.equal(exchange.status, 302);
+  assert.equal(exchange.headers.get("location"), "/");
+  const cookie = exchange.headers.get("set-cookie") ?? "";
+  assert.match(cookie, /HttpOnly/i);
+  assert.match(cookie, /SameSite=Strict/i);
+  assert.ok(cookie.includes(`bots_board_token=${encodeURIComponent(info.token)}`));
+
+  const root = await fetch(`${info.url}/`, { headers: { Cookie: cookie.split(";")[0] } });
+  assert.equal(root.status, 200);
+  assert.match(await root.text(), /herdr-bots board/);
+  const app = await fetch(`${info.url}/app.js`);
+  assert.equal(app.status, 200);
+  assert.match(await app.text(), /EventSource/);
+  const styles = await fetch(`${info.url}/styles.css`);
+  assert.equal(styles.status, 200);
+  assert.match(styles.headers.get("content-type") ?? "", /text\/css/);
+
+  const viaCookie = await fetch(`${info.url}/api/items`, { headers: { Cookie: cookie.split(";")[0] } });
+  assert.equal(viaCookie.status, 200);
+  const viaBearer = await request(info, "/api/items");
+  assert.equal(viaBearer.status, 200);
+});
+
+test("mutating API routes enforce Origin and Sec-Fetch-Site while CLI Bearer requests work", async t => {
+  const { root, home } = fixture(t);
+  const second = join(root, "second");
+  mkdirSync(second);
+  const { info } = await startController(t, { home, hcEnabled: false, env: cleanEnv() });
+  const body = JSON.stringify({ home: second });
+
+  const evil = await request(info, "/api/workspaces/register", {
+    method: "POST", body, headers: { Origin: "https://evil.example" },
+  });
+  assert.equal(evil.status, 403);
+  const crossSite = await request(info, "/api/workspaces/register", {
+    method: "POST", body, headers: { "Sec-Fetch-Site": "cross-site" },
+  });
+  assert.equal(crossSite.status, 403);
+  const sameOrigin = await request(info, "/api/workspaces/register", {
+    method: "POST", body, headers: { Origin: info.url, "Sec-Fetch-Site": "same-origin" },
+  });
+  assert.equal(sameOrigin.status, 200);
+  const cli = await request(info, "/api/workspaces/register", { method: "POST", body });
+  assert.equal(cli.status, 200);
+  const workspaces = await request(info, "/api/workspaces").then(response => response.json());
+  assert.ok(workspaces.workspaces.includes(second));
+});
+
+test("multi-workspace cards persist per workspace and file previews enforce the whitelist and size limit", async t => {
+  const { root, home } = fixture(t);
+  const second = join(root, "second");
+  mkdirSync(second);
+  const allowedFile = join(root, "allowed.md");
+  writeFileSync(allowedFile, "allowed content");
+  const outsideFile = join(root, "outside.md");
+  writeFileSync(outsideFile, "secret");
+  const hugeFile = join(root, "huge.txt");
+  writeFileSync(hugeFile, "x".repeat(BOARD_PREVIEW_LIMIT + 10));
+  const symlinkFile = join(root, "link.md");
+  symlinkSync(allowedFile, symlinkFile);
+
+  const { info, controller } = await startController(t, { home, hcEnabled: false, env: cleanEnv() });
+  assert.equal((await request(info, "/api/workspaces/register", { method: "POST", body: JSON.stringify({ home: second }) })).status, 200);
+  const itemA = createBoardItem({
+    home, title: "Home item", files: [allowedFile, hugeFile], env: cleanEnv(),
+    fields: [parseFieldSpec("note:text:Note:required"), parseFieldSpec("pick:select:Pick:a,b:required"), parseFieldSpec("ok:boolean:OK:required")],
+  });
+  const itemB = createBoardItem({ home: second, title: "Second item", files: [symlinkFile], env: cleanEnv() });
+  assert.equal(JSON.parse(readFileSync(join(second, ".herdr-bots", "runtime", "board", "items", `${itemB.id}.json`), "utf8")).title, "Second item");
+
+  const items = await request(info, "/api/items").then(response => response.json());
+  assert.deepEqual(items.workspaces.sort(), [home, second].sort());
+  assert.deepEqual(items.items.map((item: { id: string }) => item.id).sort(), [itemA.id, itemB.id].sort());
+
+  const preview = await request(info, `/api/items/file?home=${encodeURIComponent(home)}&id=${itemA.id}&path=${encodeURIComponent(allowedFile)}`);
+  assert.equal(preview.status, 200);
+  assert.equal((await preview.json()).content, "allowed content");
+  const notListed = await request(info, `/api/items/file?home=${encodeURIComponent(home)}&id=${itemA.id}&path=${encodeURIComponent(outsideFile)}`);
+  assert.equal(notListed.status, 403);
+  const traversal = await request(info, `/api/items/file?home=${encodeURIComponent(home)}&id=${itemA.id}&path=${encodeURIComponent(join(root, "..", "outside.md"))}`);
+  assert.equal(traversal.status, 403);
+  const huge = await request(info, `/api/items/file?home=${encodeURIComponent(home)}&id=${itemA.id}&path=${encodeURIComponent(hugeFile)}`);
+  assert.equal(huge.status, 413);
+  const symlinkPath = await request(info, `/api/items/file?home=${encodeURIComponent(second)}&id=${itemB.id}&path=${encodeURIComponent(symlinkFile)}`);
+  assert.equal(symlinkPath.status, 403);
+  const canonical = await request(info, `/api/items/file?home=${encodeURIComponent(second)}&id=${itemB.id}&path=${encodeURIComponent(itemB.files[0])}`);
+  assert.equal(canonical.status, 200);
+
+  if (process.platform !== "win32") {
+    rmSync(allowedFile);
+    symlinkSync(outsideFile, allowedFile);
+    const swapped = await request(info, `/api/items/file?home=${encodeURIComponent(home)}&id=${itemA.id}&path=${encodeURIComponent(allowedFile)}`);
+    assert.equal(swapped.status, 403);
+  }
+  assert.equal(controller.clientCount(), 0);
+});
+
+test("item submit validates answers, saves atomically and SSE pushes item updates", async t => {
+  const { home } = fixture(t);
+  const { info } = await startController(t, { home, hcEnabled: false, env: cleanEnv() });
+  const item = createBoardItem({
+    home, title: "Submit me", scope: "s", replyTo: "t1", env: cleanEnv(),
+    fields: [parseFieldSpec("note:text:Note:required"), parseFieldSpec("pick:select:Pick:a,b:required"), parseFieldSpec("ok:boolean:OK:required")],
+  });
+  const abort = new AbortController();
+  const streamResponse = await fetch(`${info.url}/api/events`, {
+    headers: { Authorization: `Bearer ${info.token}` },
+    signal: abort.signal,
+  });
+  assert.equal(streamResponse.status, 200);
+  assert.match(streamResponse.headers.get("content-type") ?? "", /text\/event-stream/);
+  const reader = streamResponse.body!.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  async function readUntil(marker: string) {
+    const deadline = Date.now() + 4000;
+    while (!buffer.includes(marker) && Date.now() < deadline) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+    }
+    assert.ok(buffer.includes(marker), `SSE missing ${marker}; got:\n${buffer}`);
+  }
+  await readUntil("event: ready");
+  await readUntil("event: terminals");
+
+  const invalid = await request(info, "/api/items/submit", {
+    method: "POST", body: JSON.stringify({ home, id: item.id, answers: { note: "hello", pick: "a" } }),
+  });
+  assert.equal(invalid.status, 400);
+  const wrongOption = await request(info, "/api/items/submit", {
+    method: "POST", body: JSON.stringify({ home, id: item.id, answers: { note: "hello", pick: "z", ok: true } }),
+  });
+  assert.equal(wrongOption.status, 400);
+  const notAnswered = createBoardItem({ home, title: "Still open", env: cleanEnv() });
+  const deliverOpen = await request(info, "/api/items/deliver", {
+    method: "POST", body: JSON.stringify({ home, id: notAnswered.id }),
+  });
+  assert.equal(deliverOpen.status, 409);
+
+  const valid = await request(info, "/api/items/submit", {
+    method: "POST", body: JSON.stringify({ home, id: item.id, answers: { note: "hello", pick: "b", ok: false } }),
+  });
+  assert.equal(valid.status, 200);
+  const saved = await valid.json();
+  assert.equal(saved.item.status, "answered");
+  assert.deepEqual(saved.item.answers, { note: "hello", pick: "b", ok: false });
+  assert.equal(existsSync(join(home, ".herdr-bots", "runtime", "board", "items", `${item.id}.json`)), true);
+  await readUntil('"status":"answered"');
+
+  const failed = await waitFor(async () => {
+    const data = await request(info, "/api/items").then(response => response.json());
+    return data.items.find((entry: { id: string }) => entry.id === item.id);
+  }, (entry: { delivery: { status: string } } | undefined) => entry?.delivery.status === "delivery_failed");
+  assert.equal(failed.delivery.status, "delivery_failed");
+  assert.match(failed.delivery.error, /hc is not available/);
+  abort.abort();
+});
+
+test("background delivery queues working terminals, retries blocked/exited targets and forwards", async t => {
+  const { root, home } = fixture(t);
+  const fake = installFakeHc(root);
+  const env = fake.env(cleanEnv());
+  fake.update(state => {
+    state.terminals.push(
+      { address: "t-idle", name: "idle", cwd: home, state: "live", status: { app: "pi", state: "done" }, labels: {} },
+      { address: "t-work", name: "work", cwd: home, state: "live", status: { app: "pi", state: "working" }, labels: {} },
+      { address: "t-blocked", name: "blocked", cwd: home, state: "live", status: { app: "pi", state: "blocked" }, labels: {} },
+      { address: "t-dead", name: "dead", cwd: home, state: "finished", status: null, labels: {} },
+      { address: "t-forward", name: "forward", cwd: home, state: "live", status: { app: "pi", state: "done" }, labels: {} },
+    );
+  });
+  const { info } = await startController(t, { home, hcEnabled: true, deliveryIntervalMs: 80, pollIntervalMs: 5000, env });
+
+  const deliveredItem = createBoardItem({
+    home, title: "Idle delivery", scope: "idle", replyTo: "t-idle",
+    fields: [parseFieldSpec("note:text:Note:required")], env,
+  });
+  const submit = await request(info, "/api/items/submit", {
+    method: "POST", body: JSON.stringify({ home, id: deliveredItem.id, answers: { note: "ok" } }),
+  });
+  assert.equal(submit.status, 200);
+  const delivered = await waitFor(async () => {
+    const data = await request(info, "/api/items").then(response => response.json());
+    return data.items.find((entry: { id: string }) => entry.id === deliveredItem.id);
+  }, (entry: { delivery?: { status: string } } | undefined) => entry?.delivery?.status === "delivered");
+  assert.equal(delivered.delivery.status, "delivered");
+  const firstSend = fake.logs().find(entry => entry.cmd === "send-delivered");
+  assert.equal(firstSend.target, "t-idle");
+  assert.match(firstSend.text, new RegExp(`^\\[BOARD_REPLY\\] id=${deliveredItem.id} scope=idle \\| Idle delivery \\| note=ok$`));
+
+  const workingItem = createBoardItem({
+    home, title: "Slow delivery", scope: "work", replyTo: "t-work",
+    fields: [parseFieldSpec("note:text:Note:required")], env,
+  });
+  await request(info, "/api/items/submit", {
+    method: "POST", body: JSON.stringify({ home, id: workingItem.id, answers: { note: "later" } }),
+  });
+  const queued = await waitFor(async () => {
+    const data = await request(info, "/api/items").then(response => response.json());
+    return data.items.find((entry: { id: string }) => entry.id === workingItem.id);
+  }, (entry: { delivery?: { status: string } } | undefined) => entry?.delivery?.status === "delivering");
+  assert.equal(queued.delivery.status, "delivering");
+  await new Promise(resolvePromise => setTimeout(resolvePromise, 250));
+  assert.equal(fake.logs().filter(entry => entry.cmd === "send-delivered" && entry.target === "t-work").length, 0);
+  fake.update(state => {
+    const terminal = state.terminals.find((entry: { address: string }) => entry.address === "t-work");
+    terminal.status = { app: "pi", state: "done" };
+  });
+  const workingDone = await waitFor(async () => {
+    const data = await request(info, "/api/items").then(response => response.json());
+    return data.items.find((entry: { id: string }) => entry.id === workingItem.id);
+  }, (entry: { delivery?: { status: string } } | undefined) => entry?.delivery?.status === "delivered");
+  assert.equal(workingDone.delivery.status, "delivered");
+  assert.equal(fake.logs().filter(entry => entry.cmd === "send-delivered" && entry.target === "t-work").length, 1);
+
+  const blockedItem = createBoardItem({
+    home, title: "Retry delivery", scope: "retry", replyTo: "t-blocked",
+    fields: [parseFieldSpec("note:text:Note:required")], env,
+  });
+  await request(info, "/api/items/submit", {
+    method: "POST", body: JSON.stringify({ home, id: blockedItem.id, answers: { note: "retry" } }),
+  });
+  const failed = await waitFor(async () => {
+    const data = await request(info, "/api/items").then(response => response.json());
+    return data.items.find((entry: { id: string }) => entry.id === blockedItem.id);
+  }, (entry: { delivery?: { status: string } } | undefined) => entry?.delivery?.status === "delivery_failed");
+  assert.equal(failed.delivery.status, "delivery_failed");
+  assert.match(failed.delivery.error, /blocked/);
+
+  const retry = await request(info, "/api/items/deliver", {
+    method: "POST", body: JSON.stringify({ home, id: blockedItem.id, replyTo: "t-forward" }),
+  });
+  assert.equal(retry.status, 200);
+  const forwarded = await waitFor(async () => {
+    const data = await request(info, "/api/items").then(response => response.json());
+    return data.items.find((entry: { id: string }) => entry.id === blockedItem.id);
+  }, (entry: { delivery?: { status: string } } | undefined) => entry?.delivery?.status === "delivered");
+  assert.equal(forwarded.delivery.target, "t-forward");
+  assert.equal(fake.logs().filter(entry => entry.cmd === "send-delivered" && entry.target === "t-forward").length, 1);
+
+  const deadItem = createBoardItem({
+    home, title: "Dead delivery", scope: "dead", replyTo: "t-dead",
+    fields: [parseFieldSpec("note:text:Note:required")], env,
+  });
+  await request(info, "/api/items/submit", {
+    method: "POST", body: JSON.stringify({ home, id: deadItem.id, answers: { note: "dead" } }),
+  });
+  const dead = await waitFor(async () => {
+    const data = await request(info, "/api/items").then(response => response.json());
+    return data.items.find((entry: { id: string }) => entry.id === deadItem.id);
+  }, (entry: { delivery?: { status: string } } | undefined) => entry?.delivery?.status === "delivery_failed");
+  assert.match(dead.delivery.error, /not live/);
+});
+
+test("terminal snapshots group live hc terminals, filter the current workspace and expose actions", async t => {
+  const { root, home } = fixture(t);
+  const outside = join(root, "outside-cwd");
+  mkdirSync(outside);
+  const fake = installFakeHc(root);
+  const env = fake.env(cleanEnv());
+  fake.update(state => {
+    state.terminals.push(
+      { address: "t1", name: "working-one", agent: "pi", cwd: home, state: "live", status: { app: "pi", state: "working" }, labels: { bot: "worker" } },
+      { address: "t2", name: "blocked-one", agent: "pi", cwd: home, state: "live", status: { app: "pi", state: "blocked" }, labels: {} },
+      { address: "t3", name: "outside-one", agent: "pi", cwd: outside, state: "live", status: { app: "pi", state: "done" }, labels: {} },
+      { address: "t4", name: "finished-one", agent: "bash", cwd: home, state: "finished", status: null, exit_code: 0, labels: {} },
+      { address: "t5", name: "delivery-blocked", agent: "pi", cwd: home, state: "live", status: { app: "pi", state: "done" }, labels: { delivery: "blocked" } },
+      { address: "t6", name: "asked-one", agent: "pi", cwd: home, state: "live", status: { app: "pi", state: "done" }, labels: {} },
+      { address: "t7", name: "board-service", agent: "node", cwd: home, state: "live", status: null, labels: { kind: "board" } },
+      { address: "machine/t8", name: "remote", agent: "pi", cwd: home, state: "live", status: "working", labels: {} },
+      { address: "t9", name: "idle-one", agent: "pi", cwd: home, state: "live", status: { app: "pi", state: "done" }, labels: { bot: "idle-bot" } },
+    );
+  });
+  const { info } = await startController(t, { home, hcEnabled: true, pollIntervalMs: 5000, deliveryIntervalMs: 5000, env });
+  createBoardItem({ home, title: "Waiting on asked-one", replyTo: "t6", env });
+
+  const current = await request(info, "/api/terminals").then(response => response.json());
+  assert.equal(current.available, true);
+  assert.equal(current.scope, "current");
+  assert.equal(current.total, 7);
+  assert.equal(current.terminals.length, 6);
+  const byGroup = (data: typeof current, group: string) => data.terminals.filter((terminal: { group: string }) => terminal.group === group).map((terminal: { address: string }) => terminal.address).sort();
+  assert.deepEqual(byGroup(current, "working"), ["t1"]);
+  assert.deepEqual(byGroup(current, "needs_attention"), ["t2", "t5", "t6"]);
+  assert.deepEqual(byGroup(current, "idle"), ["t9"]);
+  assert.deepEqual(byGroup(current, "finished"), ["t4"]);
+  assert.ok(current.terminals.every((terminal: { workspaceMatch: boolean }) => terminal.workspaceMatch));
+  const t1 = current.terminals.find((terminal: { address: string }) => terminal.address === "t1");
+  assert.equal(t1.labels.bot, "worker");
+  assert.equal(t1.name, "working-one");
+  assert.equal(t1.status, "working");
+
+  const all = await request(info, "/api/terminals?scope=all").then(response => response.json());
+  assert.equal(all.scope, "all");
+  assert.equal(all.total, 7);
+  assert.equal(all.terminals.length, 7);
+  assert.deepEqual(byGroup(all, "idle"), ["t3", "t9"]);
+  assert.equal(all.terminals.find((terminal: { address: string }) => terminal.address === "t3").workspaceMatch, false);
+  assert.equal(all.terminals.some((terminal: { address: string }) => terminal.address === "t7"), false);
+  assert.equal(all.terminals.some((terminal: { address: string }) => terminal.address === "machine/t8"), false);
+
+  const output = await request(info, "/api/terminals/read?id=t1&lines=50").then(response => response.json());
+  assert.equal(output.output, "fake output for t1");
+  const kill = await request(info, "/api/terminals/kill", {
+    method: "POST", headers: { Origin: info.url }, body: JSON.stringify({ id: "t2" }),
+  });
+  assert.equal(kill.status, 200);
+  assert.equal(fake.readState().terminals.find((terminal: { address: string }) => terminal.address === "t2").state, "finished");
+  const rm = await request(info, "/api/terminals/rm", {
+    method: "POST", headers: { Origin: info.url }, body: JSON.stringify({ id: "t3" }),
+  });
+  assert.equal(rm.status, 200);
+  assert.equal(fake.readState().terminals.some((terminal: { address: string }) => terminal.address === "t3"), false);
+});
+
+test("stop removes server.json and shutdown route closes the instance", async t => {
+  const { home } = fixture(t);
+  const controller: BoardServerController = createBoardServer({ home, host: "127.0.0.1", port: 0, hcEnabled: false, env: cleanEnv() });
+  const info = await controller.start();
+  assert.equal(readBoardServerInfo(home)?.pid, process.pid);
+  const response = await request(info, "/api/shutdown", { method: "POST" });
+  assert.equal(response.status, 200);
+  await new Promise(resolvePromise => setTimeout(resolvePromise, 150));
+  assert.equal(readBoardServerInfo(home), null);
+  await controller.stop();
+  assert.equal(existsSync(join(home, ".herdr-bots", "runtime", "board", "server.json")), false);
+});
