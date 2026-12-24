@@ -134,7 +134,7 @@
           "anyOf": [
             {
               "type": "string",
-              "pattern": "^https?://\\S+$"
+              "pattern": "^[hH][tT][tT][pP][sS]?://[^\\s\\x00-\\x1f\\x7f]+$"
             },
             {
               "type": "null"

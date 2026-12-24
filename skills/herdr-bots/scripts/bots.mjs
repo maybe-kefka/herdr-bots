@@ -3823,17 +3823,17 @@ function normalizeBoardPort(value) {
 }
 function normalizeBoardPublicUrl(value) {
   if (value === null) return null;
-  if (typeof value !== "string") throw new Error(invalidPublicUrlReason);
-  const raw = value.trim();
-  if (!raw || /[\s\x00-\x1f\x7f]/.test(raw)) throw new Error(invalidPublicUrlReason);
+  if (typeof value !== "string" || !value || /[\s\x00-\x1f\x7f]/.test(value)) {
+    throw new Error(invalidPublicUrlReason);
+  }
   let parsed;
   try {
-    parsed = new URL(raw);
+    parsed = new URL(value);
   } catch {
     throw new Error(invalidPublicUrlReason);
   }
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") throw new Error(invalidPublicUrlReason);
-  return raw.replace(/\/+$/, "");
+  return value.replace(/\/+$/, "");
 }
 function readBoardHost(value, label) {
   try {
@@ -7105,9 +7105,9 @@ function createBoardServer(options) {
     let terminalStates = null;
     let hcListed = false;
     const removed = [];
+    const pidDead = (lease) => lease.pid !== void 0 && !isPidAlive(lease.pid);
     for (const [id, lease] of [...sessions]) {
-      if (lease.hcTerminal) {
-        if (!hcEnabled) continue;
+      if (lease.hcTerminal && hcEnabled) {
         if (!hcListed) {
           hcListed = true;
           const terminals = hcLsLocal();
@@ -7115,16 +7115,17 @@ function createBoardServer(options) {
             terminalStates = /* @__PURE__ */ new Map();
             for (const terminal of terminals) {
               const address = String(terminal.address ?? "");
-              const state2 = String(terminal.state ?? "unknown");
-              if (address) terminalStates.set(address, state2);
-              if (typeof terminal.name === "string" && terminal.name) terminalStates.set(terminal.name, state2);
+              const state = String(terminal.state ?? "unknown");
+              if (address) terminalStates.set(address, state);
+              if (typeof terminal.name === "string" && terminal.name) terminalStates.set(terminal.name, state);
             }
           }
         }
-        if (!terminalStates) continue;
+      }
+      if (lease.hcTerminal && terminalStates) {
         const state = terminalStates.get(lease.hcTerminal);
         if (state !== "live") removed.push(id);
-      } else if (lease.pid !== void 0 && !isPidAlive(lease.pid)) {
+      } else if (pidDead(lease)) {
         removed.push(id);
       }
     }
@@ -8462,7 +8463,8 @@ function boardStartArgs(home, host, port, publicUrl, internalAuto, idleGraceMs) 
     host,
     "--port",
     String(port),
-    ...publicUrl ? ["--public-url", publicUrl] : [],
+    "--public-url",
+    publicUrl ?? "",
     "--internal-serve",
     ...internalAuto ? ["--internal-auto"] : [],
     "--internal-idle-grace-ms",

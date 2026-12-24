@@ -453,7 +453,7 @@ function boardStartArgs(
 ): string[] {
   return [
     cliEntryPath(), "board", "start", "--home", home, "--host", host, "--port", String(port),
-    ...(publicUrl ? ["--public-url", publicUrl] : []), "--internal-serve",
+    "--public-url", publicUrl ?? "", "--internal-serve",
     ...(internalAuto ? ["--internal-auto"] : []),
     "--internal-idle-grace-ms", String(idleGraceMs),
   ];

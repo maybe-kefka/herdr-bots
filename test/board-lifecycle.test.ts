@@ -265,6 +265,40 @@ test("passive reclamation removes PID-only and hcTerminal leases and auto-shuts 
   assert.equal(readBoardServerInfo(hcHome), null);
 });
 
+test("passive reclamation falls back to PID liveness when hc is disabled or unavailable", async t => {
+  for (const mode of ["disabled", "unavailable"] as const) {
+    const root = mkdtempSync(join(tmpdir(), "hb-board-reclaim-"));
+    const home = join(root, "home");
+    setupHome({ homeDir: home });
+    const env = mode === "unavailable"
+      ? cleanEnv(process.env, dirname(process.execPath))
+      : cleanEnv(process.env);
+    const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+    const controller = createBoardServer({
+      home, host: "127.0.0.1", port: 0, hcEnabled: mode === "disabled" ? false : true, env,
+      autoShutdown: true, idleGraceMs: 110, sessionSweepIntervalMs: 30,
+    });
+    const info = await controller.start();
+    try {
+      const acquired = await fetch(`${info.url}/api/sessions/acquire`, {
+        method: "POST", headers: auth(info),
+        body: JSON.stringify({
+          sessionId: `lease-${mode}`, hcTerminal: "t-agent", pid: child.pid, home,
+        }),
+      });
+      assert.equal(acquired.status, 200);
+      assert.equal((await health(info))?.activeSessions, 1);
+      child.kill("SIGKILL");
+      await waitFor(async () => (await health(info))?.activeSessions, value => value === 0, 3000);
+      await waitStopped(info);
+    } finally {
+      if (isPidAlive(child.pid ?? 0)) try { process.kill(child.pid!, "SIGKILL"); } catch { /* exited */ }
+      await controller.stop();
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+});
+
 test("foreground auto-managed board process exits 0 on idle grace while explicit board stays persistent", async t => {
   const { root, home } = fixture(t);
   const nodeOnly = dirname(process.execPath);

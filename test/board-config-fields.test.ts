@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { networkInterfaces, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -128,6 +128,13 @@ test("config schema documents top-level board and keeps boolean board settings",
   assert.equal(board.properties.port.minimum, 0);
   assert.equal(board.properties.port.maximum, 65535);
   assert.ok(Array.isArray(board.properties.publicUrl.anyOf));
+  const urlPattern = new RegExp(board.properties.publicUrl.anyOf[0].pattern);
+  for (const valid of ["http://example.com", "https://example.com/path", "HTTP://Example.com"]) {
+    assert.match(valid, urlPattern);
+  }
+  for (const invalid of ["ftp://example.com", "http://exa mple.com", " http://example.com", "http://"]) {
+    assert.doesNotMatch(invalid, urlPattern);
+  }
   assert.equal(schema.definitions.settings.properties.board.type, "boolean");
   assert.equal(schema.properties.roles.additionalProperties.properties.board.type, "boolean");
 });
@@ -321,6 +328,42 @@ test("disabled board paths stay compatible when iface hosts are unavailable", t 
   ], home, { ...baseEnv, BOTS_BOARD_HOST: "iface:definitely-missing0" });
   assert.equal(envDisabled.status, 0, envDisabled.stderr);
   assert.equal(JSON.parse(envDisabled.stdout).board.enabled, false);
+});
+
+test("--bg explicit empty --public-url clears config/env publicUrl for the spawned board", async t => {
+  const { root, home, config } = fixture(t);
+  const fake = installFakeHc(root);
+  writeFileSync(config, JSON.stringify({
+    board: { host: "127.0.0.1", port: 0, publicUrl: "http://config.example:4391" },
+    defaults: { launch: { cli: "pi" } },
+  }));
+  const env = fake.env(cleanEnv(process.env));
+  env.BOTS_BOARD_PUBLIC_URL = "http://env.example:4391";
+  const started = await new Promise<{ status: number | null; stdout: string; stderr: string }>((resolvePromise) => {
+    const child = spawn(process.execPath, [
+      BIN, "board", "start", "--home", home, "--port", "0", "--public-url", "", "--bg", "--json",
+    ], { cwd: home, env, stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", chunk => { stdout += chunk; });
+    child.stderr.on("data", chunk => { stderr += chunk; });
+    child.on("close", status => resolvePromise({ status, stdout, stderr }));
+  });
+  assert.equal(started.status, 0, started.stderr);
+  const report = JSON.parse(started.stdout);
+  assert.equal(report.running, true);
+  assert.equal(report.publicUrl, null);
+  assert.equal(report.url, `http://127.0.0.1:${report.port}`);
+  try {
+    const status = runCli(["board", "status", "--home", home, "--json"], home, env);
+    assert.equal(status.status, 0, status.stderr);
+    const stopped = JSON.parse(status.stdout);
+    assert.equal(stopped.publicUrl, null);
+    assert.equal(stopped.url, `http://127.0.0.1:${report.port}`);
+    assert.equal(stopped.openUrl?.includes("http://env.example"), false);
+  } finally {
+    runCli(["board", "stop", "--home", home, "--json"], home, env);
+  }
 });
 
 test("non-loopback bind, publicUrl URLs, auth/CSRF/SSE and configured-host discovery work end-to-end", async t => {

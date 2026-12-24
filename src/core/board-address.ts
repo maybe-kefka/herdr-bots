@@ -36,13 +36,13 @@ export function normalizeBoardPort(value: unknown): number {
 
 export function normalizeBoardPublicUrl(value: unknown): string | null {
   if (value === null) return null;
-  if (typeof value !== "string") throw new Error(invalidPublicUrlReason);
-  const raw = value.trim();
-  if (!raw || /[\s\x00-\x1f\x7f]/.test(raw)) throw new Error(invalidPublicUrlReason);
+  if (typeof value !== "string" || !value || /[\s\x00-\x1f\x7f]/.test(value)) {
+    throw new Error(invalidPublicUrlReason);
+  }
   let parsed: URL;
-  try { parsed = new URL(raw); } catch { throw new Error(invalidPublicUrlReason); }
+  try { parsed = new URL(value); } catch { throw new Error(invalidPublicUrlReason); }
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") throw new Error(invalidPublicUrlReason);
-  return raw.replace(/\/+$/, "");
+  return value.replace(/\/+$/, "");
 }
 
 export function readBoardHost(value: unknown, label: string): string {

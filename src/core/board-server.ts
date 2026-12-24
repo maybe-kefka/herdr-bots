@@ -386,9 +386,9 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
     let terminalStates: Map<string, string> | null = null;
     let hcListed = false;
     const removed: string[] = [];
+    const pidDead = (lease: BoardSessionLease) => lease.pid !== undefined && !isPidAlive(lease.pid);
     for (const [id, lease] of [...sessions]) {
-      if (lease.hcTerminal) {
-        if (!hcEnabled) continue;
+      if (lease.hcTerminal && hcEnabled) {
         if (!hcListed) {
           hcListed = true;
           const terminals = hcLsLocal();
@@ -402,10 +402,11 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
             }
           }
         }
-        if (!terminalStates) continue;
+      }
+      if (lease.hcTerminal && terminalStates) {
         const state = terminalStates.get(lease.hcTerminal);
         if (state !== "live") removed.push(id);
-      } else if (lease.pid !== undefined && !isPidAlive(lease.pid)) {
+      } else if (pidDead(lease)) {
         removed.push(id);
       }
     }
