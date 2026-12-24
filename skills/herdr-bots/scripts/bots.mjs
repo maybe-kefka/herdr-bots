@@ -3779,2584 +3779,129 @@ function registerAdaptersCommand(program2) {
 }
 
 // src/commands/ask.ts
-import { existsSync as existsSync6, readFileSync as readFileSync6 } from "node:fs";
-import { dirname as dirname3, resolve as resolve4 } from "node:path";
+import { existsSync as existsSync8, readFileSync as readFileSync8 } from "node:fs";
+import { dirname as dirname6, resolve as resolve7 } from "node:path";
 
 // src/core/board.ts
 import { randomBytes } from "node:crypto";
-import { spawn, spawnSync } from "node:child_process";
+import { spawn, spawnSync as spawnSync2 } from "node:child_process";
 import {
   chmodSync,
-  existsSync as existsSync3,
-  mkdirSync,
-  readdirSync as readdirSync2,
-  readFileSync as readFileSync2,
-  realpathSync as realpathSync2,
+  existsSync as existsSync5,
+  mkdirSync as mkdirSync2,
+  readdirSync as readdirSync3,
+  readFileSync as readFileSync5,
+  realpathSync as realpathSync3,
   renameSync,
   rmSync,
-  statSync as statSync2,
-  writeFileSync
+  statSync as statSync3,
+  writeFileSync as writeFileSync2
 } from "node:fs";
-import { dirname as dirname2, join as join4, relative as relative2, resolve as resolve2, sep } from "node:path";
+import { dirname as dirname5, join as join5, relative as relative3, resolve as resolve5, sep } from "node:path";
+
+// src/core/board-address.ts
+import { networkInterfaces } from "node:os";
 var DEFAULT_BOARD_HOST = "127.0.0.1";
 var DEFAULT_BOARD_PORT = 4317;
-var BOARD_TERMINAL_NAME = "bots-board";
-var BOARD_PREVIEW_LIMIT = 256 * 1024;
-function defaultBoardPort(env = process.env) {
-  const raw = env.BOTS_BOARD_PORT;
-  if (typeof raw !== "string" || !raw.trim()) return DEFAULT_BOARD_PORT;
-  const value = Number(raw.trim());
-  return Number.isInteger(value) && value >= 1 && value <= 65535 ? value : DEFAULT_BOARD_PORT;
-}
-function boardPaths(home) {
-  const dir = join4(resolve2(home), ".herdr-bots", "runtime", "board");
-  return {
-    dir,
-    itemsDir: join4(dir, "items"),
-    serverFile: join4(dir, "server.json"),
-    lockFile: join4(dir, "start.lock"),
-    workspacesFile: join4(dir, "workspaces.json")
-  };
-}
-function boardItemFile(home, id) {
-  if (!/^[A-Za-z0-9_-]{1,80}$/.test(id)) throw new Error(`Invalid board item id "${id}"`);
-  return join4(boardPaths(home).itemsDir, `${id}.json`);
-}
-function boardItemDeliveryLock(home, id) {
-  return join4(boardPaths(home).itemsDir, `${id}.deliver.lock`);
-}
-function atomicWriteJson(file, value, mode = 384) {
-  mkdirSync(dirname2(file), { recursive: true, mode: 448 });
-  const temp = `${file}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
-  try {
-    writeFileSync(temp, `${JSON.stringify(value, null, 2)}
-`, { encoding: "utf8", flag: "wx", mode });
-    if (process.platform !== "win32") chmodSync(temp, mode);
-    renameSync(temp, file);
-    if (process.platform !== "win32") chmodSync(file, mode);
-  } finally {
-    rmSync(temp, { force: true });
-  }
-}
-function readJsonFile(file) {
-  try {
-    if (!existsSync3(file)) return null;
-    return JSON.parse(readFileSync2(file, "utf8"));
-  } catch {
-    return null;
-  }
-}
-function isRecord(value) {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
-}
-function isDirectory(path2) {
-  try {
-    return statSync2(path2).isDirectory();
-  } catch {
-    return false;
-  }
-}
-function canonicalPath(path2) {
-  try {
-    return realpathSync2(path2);
-  } catch {
-    return resolve2(path2);
-  }
-}
-function sameBoardHome(a, b3) {
-  return canonicalPath(a) === canonicalPath(b3);
-}
-function isInsideDir(target2, baseDir) {
-  const rel = relative2(canonicalPath(baseDir), canonicalPath(target2));
-  return rel === "" || !rel.startsWith("..") && !rel.startsWith(`..${sep}`);
-}
-function readBoardServerInfo(home) {
-  const raw = readJsonFile(boardPaths(home).serverFile);
-  if (!raw || typeof raw.token !== "string" || typeof raw.pid !== "number" || typeof raw.host !== "string" || typeof raw.port !== "number" || typeof raw.home !== "string" || typeof raw.startedAt !== "string") {
-    return null;
-  }
-  return {
-    token: raw.token,
-    pid: raw.pid,
-    host: raw.host,
-    port: raw.port,
-    home: raw.home,
-    publicUrl: typeof raw.publicUrl === "string" && raw.publicUrl ? raw.publicUrl : null,
-    startedAt: raw.startedAt,
-    url: typeof raw.url === "string" ? raw.url : baseUrlFor(raw.host, raw.port, null)
-  };
-}
-function baseUrlFor(host, port, publicUrl = null) {
-  if (publicUrl) return publicUrl.replace(/\/+$/, "");
-  const displayHost2 = host === "0.0.0.0" || host === "::" ? "127.0.0.1" : host;
-  const normalized = displayHost2.includes(":") && !displayHost2.startsWith("[") ? `[${displayHost2}]` : displayHost2;
-  return `http://${normalized}:${port}`;
-}
-function tokenUrlFor(info, id) {
-  const base = info.publicUrl ? info.publicUrl.replace(/\/+$/, "") : baseUrlFor(info.host, info.port);
-  const frag = id ? `#item=${encodeURIComponent(id)}` : "";
-  return `${base}/?token=${encodeURIComponent(info.token)}${frag}`;
-}
-function isPidAlive(pid) {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return error.code === "EPERM";
-  }
-}
-function healthMatches(data, info) {
-  if (!isRecord(data)) return false;
-  return data.ok === true && data.pid === info.pid && typeof data.home === "string" && sameBoardHome(data.home, info.home) && data.port === info.port;
-}
-async function fetchBoardHealth(host, port, timeoutMs) {
-  try {
-    const response = await fetch(`http://${displayHost(host)}:${port}/api/health`, {
-      signal: AbortSignal.timeout(timeoutMs)
-    });
-    if (!response.ok) return null;
-    return await response.json();
-  } catch {
-    return null;
-  }
-}
-function displayHost(host) {
-  const display = host === "0.0.0.0" || host === "::" ? "127.0.0.1" : host;
-  return display.includes(":") && !display.startsWith("[") ? `[${display}]` : display;
-}
-function fetchBoardHealthSync(host, port, timeoutMs) {
-  const script = [
-    "const url = process.argv[1];",
-    "const controller = new AbortController();",
-    "const timer = setTimeout(() => controller.abort(), Number(process.argv[2]));",
-    "fetch(url, { signal: controller.signal }).then(async r => { clearTimeout(timer);",
-    "  if (!r.ok) process.exit(1);",
-    "  const data = await r.json(); process.stdout.write(JSON.stringify(data));",
-    "}).catch(() => process.exit(1));"
-  ].join("\n");
-  const res = spawnSync(process.execPath, [
-    "-e",
-    script,
-    `http://${displayHost(host)}:${port}/api/health`,
-    String(timeoutMs)
-  ], {
-    encoding: "utf8",
-    timeout: timeoutMs + 1e3,
-    stdio: ["ignore", "pipe", "ignore"]
-  });
-  if (res.status !== 0 || !res.stdout) return null;
-  try {
-    return JSON.parse(res.stdout);
-  } catch {
-    return null;
-  }
-}
-async function probeBoardHealth(info, timeoutMs = 1500) {
-  return healthMatches(await fetchBoardHealth(info.host, info.port, timeoutMs), info);
-}
-function probeBoardHealthSync(info, timeoutMs = 2e3) {
-  return healthMatches(fetchBoardHealthSync(info.host, info.port, timeoutMs), info);
-}
-function hcRun(args, options = {}) {
-  return spawnSync("hc", args, {
-    encoding: "utf8",
-    env: options.env ?? process.env,
-    timeout: options.timeout ?? 1e4,
-    stdio: ["ignore", "pipe", "pipe"]
-  });
-}
-function hcAvailable(options = {}) {
-  const res = hcRun(["--version"], { ...options, timeout: 2e3 });
-  return !res.error && res.status === 0;
-}
-function parseHcJson(stdout) {
-  try {
-    return JSON.parse(stdout);
-  } catch {
-    return null;
-  }
-}
-function parseTerminalList(output) {
-  const parsed = parseHcJson(output);
-  if (!parsed || !Array.isArray(parsed.terminals)) return null;
-  return parsed.terminals.filter(isRecord);
-}
-function hcBoardTerminals(options = {}) {
-  const res = hcRun(["ls", "--label", "kind=board", "--json"], options);
-  if (res.error || res.status !== 0) return null;
-  return parseTerminalList(res.stdout);
-}
-function hcGetTerminal(id, options = {}) {
-  if (!/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(id)) return null;
-  const res = hcRun(["get", id, "--json"], options);
-  if (res.error || res.status !== 0) return null;
-  const parsed = parseHcJson(res.stdout);
-  return isRecord(parsed) ? parsed : null;
-}
-function discoverViaDefaultPortSync(env = process.env) {
-  const port = defaultBoardPort(env);
-  const data = fetchBoardHealthSync("127.0.0.1", port, 800);
-  if (!isRecord(data) || data.ok !== true || typeof data.home !== "string") return null;
-  const info = readBoardServerInfo(data.home);
-  if (!info || !healthMatches(data, info) || !probeBoardHealthSync(info, 1e3)) return null;
-  return { running: true, info, source: "port", hcTerminal: null };
-}
-async function discoverViaDefaultPort(env = process.env) {
-  const port = defaultBoardPort(env);
-  const data = await fetchBoardHealth("127.0.0.1", port, 800);
-  if (!isRecord(data) || data.ok !== true || typeof data.home !== "string") return null;
-  const info = readBoardServerInfo(data.home);
-  if (!info || !healthMatches(data, info) || !await probeBoardHealth(info, 1e3)) return null;
-  return { running: true, info, source: "port", hcTerminal: null };
-}
-function discoverBoardSync(home, options = {}) {
-  const paths = boardPaths(home);
-  const local = readBoardServerInfo(home);
-  if (local && probeBoardHealthSync(local)) {
-    return { running: true, info: local, source: "workspace", hcTerminal: null };
-  }
-  const stale = local ? paths.serverFile : null;
-  const terminals = hcBoardTerminals(options);
-  if (terminals) {
-    for (const terminal of terminals) {
-      const address = String(terminal.address ?? "");
-      if (!address || address.includes("/") || terminal.state === "finished") continue;
-      const detail = hcGetTerminal(address, options);
-      const labels = isRecord(detail?.labels) ? detail.labels : isRecord(terminal.labels) ? terminal.labels : {};
-      if (labels.kind !== "board" || typeof labels.board_home !== "string") continue;
-      const info = readBoardServerInfo(labels.board_home);
-      if (!info) continue;
-      if (probeBoardHealthSync(info)) {
-        return { running: true, info, source: "hc", hcTerminal: address, staleServerFile: stale };
-      }
-    }
-  }
-  const portDiscovery = discoverViaDefaultPortSync(options.env);
-  if (portDiscovery) return { ...portDiscovery, staleServerFile: stale };
-  return { running: false, staleServerFile: stale, hcTerminal: null };
-}
-async function discoverBoard(home, options = {}) {
-  const paths = boardPaths(home);
-  const local = readBoardServerInfo(home);
-  if (local && await probeBoardHealth(local)) {
-    return { running: true, info: local, source: "workspace", hcTerminal: null };
-  }
-  const stale = local ? paths.serverFile : null;
-  const terminals = hcBoardTerminals(options);
-  if (terminals) {
-    for (const terminal of terminals) {
-      const address = String(terminal.address ?? "");
-      if (!address || address.includes("/") || terminal.state === "finished") continue;
-      const detail = hcGetTerminal(address, options);
-      const labels = isRecord(detail?.labels) ? detail.labels : isRecord(terminal.labels) ? terminal.labels : {};
-      if (labels.kind !== "board" || typeof labels.board_home !== "string") continue;
-      const info = readBoardServerInfo(labels.board_home);
-      if (!info) continue;
-      if (await probeBoardHealth(info)) {
-        return { running: true, info, source: "hc", hcTerminal: address, staleServerFile: stale };
-      }
-    }
-  }
-  const portDiscovery = await discoverViaDefaultPort(options.env);
-  if (portDiscovery) return { ...portDiscovery, staleServerFile: stale };
-  return { running: false, staleServerFile: stale, hcTerminal: null };
-}
-function detectHerdrTabId(env = process.env) {
-  const terminalId = env.HC_TERMINAL_ID;
-  if (!terminalId || terminalId.includes("/")) return null;
-  const detail = hcGetTerminal(terminalId, { env, timeout: 2500 });
-  const labels = isRecord(detail?.labels) ? detail.labels : {};
-  const tab = labels["herdr.tab"];
-  return typeof tab === "string" && tab.trim() !== "" ? terminalId : null;
-}
-function findBoardHcTerminal(info, options = {}) {
-  const terminals = hcBoardTerminals(options);
-  if (!terminals) return null;
-  for (const terminal of terminals) {
-    const address = String(terminal.address ?? "");
-    if (!address || address.includes("/") || terminal.state === "finished") continue;
-    const detail = hcGetTerminal(address, options);
-    const labels = isRecord(detail?.labels) ? detail.labels : isRecord(terminal.labels) ? terminal.labels : {};
-    if (labels.kind === "board" && typeof labels.board_home === "string" && sameBoardHome(labels.board_home, info.home)) {
-      return address;
-    }
-  }
-  return null;
-}
-async function postBoardJson(info, method, path2, body, timeoutMs = 4e3) {
-  try {
-    const response = await fetch(`${baseUrlFor(info.host, info.port)}${path2}`, {
-      method,
-      headers: {
-        Authorization: `Bearer ${info.token}`,
-        ...body !== void 0 ? { "Content-Type": "application/json" } : {}
-      },
-      body: body !== void 0 ? JSON.stringify(body) : void 0,
-      signal: AbortSignal.timeout(timeoutMs)
-    });
-    const text = await response.text();
-    let data;
-    try {
-      data = text ? JSON.parse(text) : void 0;
-    } catch {
-      data = text;
-    }
-    return { ok: response.ok, status: response.status, data };
-  } catch (error) {
-    return { ok: false, status: 0, error: error instanceof Error ? error.message : String(error) };
-  }
-}
-function postBoardJsonSync(info, method, path2, body, timeoutMs = 4e3) {
-  const script = [
-    "const [method, url, body] = process.argv.slice(1, 4);",
-    "const token = process.env.BOTS_BOARD_REQUEST_TOKEN || '';",
-    "fetch(url, { method, headers: { Authorization: 'Bearer ' + token, ...(body !== '-' ? { 'Content-Type': 'application/json' } : {}) },",
-    "  body: body !== '-' ? body : undefined, signal: AbortSignal.timeout(Number(process.argv[4])) })",
-    "  .then(async r => { const text = await r.text(); process.stdout.write(JSON.stringify({ status: r.status, ok: r.ok, text })); })",
-    "  .catch(err => { process.stdout.write(JSON.stringify({ status: 0, ok: false, error: String(err) })); });"
-  ].join("\n");
-  const res = spawnSync(process.execPath, [
-    "-e",
-    script,
-    method,
-    `${baseUrlFor(info.host, info.port)}${path2}`,
-    body === void 0 ? "-" : JSON.stringify(body),
-    String(timeoutMs)
-  ], {
-    encoding: "utf8",
-    timeout: timeoutMs + 1500,
-    env: { ...process.env, BOTS_BOARD_REQUEST_TOKEN: info.token },
-    stdio: ["ignore", "pipe", "ignore"]
-  });
-  if (res.status !== 0 || !res.stdout) return { ok: false, status: 0, error: "request failed" };
-  try {
-    const parsed = JSON.parse(res.stdout);
-    let data;
-    if (parsed.text) {
-      try {
-        data = JSON.parse(parsed.text);
-      } catch {
-        data = parsed.text;
-      }
-    }
-    return { ok: parsed.ok, status: parsed.status, data, error: parsed.error };
-  } catch {
-    return { ok: false, status: 0, error: "invalid response" };
-  }
-}
-var FIELD_TYPES = /* @__PURE__ */ new Set(["text", "textarea", "select", "multiselect", "boolean"]);
-var FIELD_NAME = /^[A-Za-z_][A-Za-z0-9_-]*$/;
-function normalizeField(raw, where) {
-  if (!isRecord(raw)) throw new Error(`${where}: expected a field object`);
-  const allowed = /* @__PURE__ */ new Set(["name", "type", "label", "required", "options", "defaultValue", "default"]);
-  const extra = Object.keys(raw).find((key) => !allowed.has(key));
-  if (extra) throw new Error(`${where}: unknown property "${extra}"`);
-  const name = raw.name;
-  const type = raw.type;
-  if (typeof name !== "string" || !FIELD_NAME.test(name)) throw new Error(`${where}: invalid field name "${String(name)}"`);
-  if (typeof type !== "string" || !FIELD_TYPES.has(type)) {
-    throw new Error(`${where}: unsupported field type "${String(type)}"`);
-  }
-  const label = typeof raw.label === "string" && raw.label.trim() ? raw.label.trim() : name;
-  if (raw.label !== void 0 && typeof raw.label !== "string") throw new Error(`${where}: label must be a string`);
-  if (raw.required !== void 0 && typeof raw.required !== "boolean") throw new Error(`${where}: required must be boolean`);
-  let options;
-  if (raw.options !== void 0) {
-    if (!Array.isArray(raw.options) || raw.options.some((option) => typeof option !== "string" || !option.trim())) {
-      throw new Error(`${where}: options must be a list of non-empty strings`);
-    }
-    options = [...new Set(raw.options.map((option) => option.trim()))];
-  }
-  if ((type === "select" || type === "multiselect") && (!options || options.length === 0)) {
-    throw new Error(`${where}: ${type} requires options`);
-  }
-  if ((type === "text" || type === "textarea" || type === "boolean") && options) {
-    throw new Error(`${where}: ${type} does not accept options`);
-  }
-  const field = {
-    name,
-    type,
-    label,
-    ...raw.required ? { required: true } : {},
-    ...options ? { options } : {}
-  };
-  const defaultValueRaw = raw.defaultValue !== void 0 ? raw.defaultValue : raw.default;
-  if (defaultValueRaw !== void 0) {
-    field.defaultValue = normalizeFieldValue(field, defaultValueRaw, where);
-  }
-  return field;
-}
-function normalizeFieldValue(field, value, where) {
-  if (field.type === "boolean") {
-    if (typeof value !== "boolean") throw new Error(`${where}: default value must be boolean`);
-    return value;
-  }
-  if (field.type === "multiselect") {
-    const list = typeof value === "string" ? value.split(",").map((item) => item.trim()).filter(Boolean) : value;
-    if (!Array.isArray(list) || list.some((item) => typeof item !== "string" || !field.options?.includes(item))) {
-      throw new Error(`${where}: default value must select from options`);
-    }
-    return [...new Set(list)];
-  }
-  if (typeof value !== "string") throw new Error(`${where}: default value must be a string`);
-  if (field.type === "select") {
-    if (!field.options?.includes(value)) throw new Error(`${where}: default value must select from options`);
-    return value;
+var DEFAULT_BOARD_IDLE_GRACE_MS = 3e4;
+var hostPattern = /^[^\s\x00-\x1f\x7f]+$/u;
+var interfaceName = /^[^\s\x00-\x1f\x7f]+$/u;
+var invalidHostReason = "expected a non-empty host or iface:<name>";
+var invalidPortReason = "expected an integer from 0 to 65535";
+var invalidPublicUrlReason = "expected an http(s) URL or null";
+function normalizeBoardHost(value) {
+  if (typeof value !== "string" || !hostPattern.test(value) || value.startsWith("iface:") && value.length === "iface:".length) {
+    throw new Error(invalidHostReason);
   }
   return value;
 }
-function validateFields(fields2) {
-  if (!Array.isArray(fields2)) throw new Error("Board fields must be an array");
-  const result = [];
-  const seen = /* @__PURE__ */ new Set();
-  fields2.forEach((raw, index) => {
-    const field = normalizeField(raw, `fields[${index}]`);
-    if (seen.has(field.name)) throw new Error(`Duplicate board field "${field.name}"`);
-    seen.add(field.name);
-    result.push(field);
-  });
-  return result;
-}
-function normalizeSpecDefault(field, raw, where) {
-  if (field.type === "boolean") {
-    const lower = raw.trim().toLowerCase();
-    if (lower === "true") return true;
-    if (lower === "false") return false;
-    throw new Error(`${where}: default value must be boolean (true or false)`);
+function normalizeBoardPort(value) {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > 65535) {
+    throw new Error(invalidPortReason);
   }
-  return normalizeFieldValue(field, raw, where);
+  return value;
 }
-function parseFieldSpec(spec) {
-  const text = spec.trim();
-  if (!text) throw new Error("Empty --field specification");
-  const first = text.indexOf(":");
-  const second = first === -1 ? -1 : text.indexOf(":", first + 1);
-  if (first <= 0 || second <= first + 1) {
-    throw new Error(`Invalid --field "${spec}": expected name:type:label[:options][:required][:default=value]`);
+function normalizeBoardPublicUrl(value) {
+  if (value === null) return null;
+  if (typeof value !== "string" || !/^[hH][tT][tT][pP][sS]?:\/\//.test(value) || /[\s\x00-\x1f\x7f]/.test(value)) {
+    throw new Error(invalidPublicUrlReason);
   }
-  const name = text.slice(0, first).trim();
-  const type = text.slice(first + 1, second).trim();
-  const rest = text.slice(second + 1);
-  const tokens = rest.split(":");
-  const label = tokens.shift() ?? "";
-  if (!FIELD_NAME.test(name)) throw new Error(`Invalid --field name "${name}"`);
-  if (!FIELD_TYPES.has(type)) {
-    throw new Error(`Unsupported --field type "${type}" for "${name}" (use text, textarea, select, multiselect, boolean)`);
-  }
-  const field = { name, type, label: label.trim() || name };
-  const needsOptions = field.type === "select" || field.type === "multiselect";
-  let optionsSeen = false;
-  for (let i = 0; i < tokens.length; i++) {
-    const token = tokens[i].trim();
-    if (!token) continue;
-    const lower = token.toLowerCase();
-    if (lower === "required" || lower === "req") {
-      field.required = true;
-      continue;
-    }
-    if (lower.startsWith("default=")) {
-      const remainder = [token.slice(token.indexOf("=") + 1), ...tokens.slice(i + 1)];
-      while (remainder.length > 1 && /^(required|req)$/i.test(remainder[remainder.length - 1].trim())) {
-        field.required = true;
-        remainder.pop();
-      }
-      field.defaultValue = normalizeSpecDefault(field, remainder.join(":"), `--field ${name}`);
-      break;
-    }
-    if (needsOptions && !optionsSeen) {
-      const options = token.split(",").map((item) => item.trim()).filter(Boolean);
-      if (options.length === 0) throw new Error(`--field ${name}: expected options after label`);
-      field.options = [...new Set(options)];
-      optionsSeen = true;
-      continue;
-    }
-    throw new Error(`Invalid --field token "${token}" for "${name}"`);
-  }
-  if (needsOptions && !field.options?.length) {
-    throw new Error(`--field ${name}: ${field.type} requires options (name:type:label:opt1,opt2)`);
-  }
-  return field;
-}
-function validateAnswers(fields2, rawAnswers) {
-  if (!isRecord(rawAnswers)) throw new Error("Answers must be a JSON object");
-  const byName = new Map(fields2.map((field) => [field.name, field]));
-  for (const key of Object.keys(rawAnswers)) {
-    if (!byName.has(key)) throw new Error(`Unknown answer field "${key}"`);
-  }
-  const normalized = {};
-  for (const field of fields2) {
-    let value = rawAnswers[field.name];
-    if (value === void 0 && field.defaultValue !== void 0) value = field.defaultValue;
-    const empty = value === void 0 || value === null || typeof value === "string" && value.trim() === "" || Array.isArray(value) && value.length === 0;
-    if (empty) {
-      if (field.required) throw new Error(`Missing required field "${field.label}" (${field.name})`);
-      if (value !== void 0 && value !== null) normalized[field.name] = value;
-      continue;
-    }
-    if (field.type === "boolean") {
-      if (typeof value !== "boolean") throw new Error(`Field "${field.name}" expects a boolean`);
-      normalized[field.name] = value;
-    } else if (field.type === "text" || field.type === "textarea") {
-      if (typeof value !== "string") throw new Error(`Field "${field.name}" expects a string`);
-      normalized[field.name] = value;
-    } else if (field.type === "select") {
-      if (typeof value !== "string" || !field.options?.includes(value)) {
-        throw new Error(`Field "${field.name}" expects one of: ${field.options?.join(", ")}`);
-      }
-      normalized[field.name] = value;
-    } else {
-      if (!Array.isArray(value) || value.some((item) => typeof item !== "string" || !field.options?.includes(item))) {
-        throw new Error(`Field "${field.name}" expects a list from: ${field.options?.join(", ")}`);
-      }
-      normalized[field.name] = [...new Set(value)];
-    }
-  }
-  return normalized;
-}
-function coerceAnswerValue(field, raw) {
-  if (field.type === "boolean") {
-    if (raw === "true") return true;
-    if (raw === "false") return false;
-    throw new Error(`Field "${field.name}" expects true or false`);
-  }
-  if (field.type === "multiselect") {
-    return raw.trim() === "" ? [] : raw.split(",").map((item) => item.trim()).filter(Boolean);
-  }
-  return raw;
-}
-function answersFromPairs(fields2, pairs) {
-  const byName = new Map(fields2.map((field) => [field.name, field]));
-  const answers = {};
-  for (const pair of pairs) {
-    const index = pair.indexOf("=");
-    if (index <= 0) throw new Error(`Invalid --answer "${pair}": expected field=value`);
-    const name = pair.slice(0, index).trim();
-    const raw = pair.slice(index + 1);
-    const field = byName.get(name);
-    if (!field) throw new Error(`Unknown answer field "${name}"`);
-    answers[name] = coerceAnswerValue(field, raw);
-  }
-  return answers;
-}
-function parseSpecFields(value) {
-  if (value === void 0) return [];
-  return validateFields(value);
-}
-function canonicalizeFiles(files, cwd = process.cwd()) {
-  if (files === void 0) return [];
-  if (!Array.isArray(files)) throw new Error("files must be an array of paths");
-  const result = [];
-  for (const item of files) {
-    if (typeof item !== "string" || !item.trim() || item.includes("\0")) {
-      throw new Error("file paths must be non-empty strings");
-    }
-    const abs = resolve2(cwd, item);
-    let real;
-    try {
-      real = realpathSync2(abs);
-    } catch {
-      throw new Error(`File not found: ${item}`);
-    }
-    if (!statSync2(real).isFile()) throw new Error(`Not a regular file: ${item}`);
-    if (!result.includes(real)) result.push(real);
-  }
-  return result;
-}
-function createBoardItem(options) {
-  const home = resolve2(options.home);
-  const title = options.title?.trim();
-  if (!title) throw new Error("Board item title is required");
-  const fields2 = validateFields(options.fields ?? []);
-  const files = canonicalizeFiles(options.files ?? [], options.cwd ?? process.cwd());
-  const env = options.env ?? process.env;
-  const now = (/* @__PURE__ */ new Date()).toISOString();
-  const id = `q-${Date.now().toString(36)}-${randomBytes(4).toString("hex")}`;
-  const replyTo = options.replyTo?.trim() || null;
-  const item = {
-    id,
-    home,
-    title,
-    summary: options.summary ?? "",
-    scope: options.scope?.trim() || null,
-    replyTo,
-    bot: env.BOTS_CURRENT_BOT ?? null,
-    team: env.BOTS_CURRENT_TEAM ?? null,
-    role: env.BOTS_CURRENT_ROLE ?? null,
-    runId: env.BOTS_TEAM_RUN_ID ?? null,
-    status: "open",
-    fields: fields2,
-    files,
-    createdAt: now,
-    delivery: {
-      status: "pending",
-      target: replyTo,
-      attempts: 0
-    }
-  };
-  atomicWriteJson(boardItemFile(home, id), item, 384);
-  return item;
-}
-function listBoardItems(home) {
-  const dir = boardPaths(home).itemsDir;
-  if (!isDirectory(dir)) return [];
-  const items = [];
-  for (const entry of readdirSync2(dir, { withFileTypes: true })) {
-    if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
-    const parsed = readJsonFile(join4(dir, entry.name));
-    if (!parsed || typeof parsed.id !== "string" || typeof parsed.title !== "string") continue;
-    items.push(parsed);
-  }
-  return items.sort((a, b3) => b3.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b3.id));
-}
-function readBoardItem(home, id) {
-  const file = boardItemFile(home, id);
-  const parsed = readJsonFile(file);
-  if (!parsed || typeof parsed.id !== "string") throw new Error(`Board item not found: ${id}`);
-  return parsed;
-}
-function writeBoardItem(home, item) {
-  const next = { ...item, updatedAt: (/* @__PURE__ */ new Date()).toISOString() };
-  atomicWriteJson(boardItemFile(home, next.id), next, 384);
-  return next;
-}
-function formatAnswerValue(value) {
-  if (Array.isArray(value)) return value.map((item) => formatAnswerValue(item)).join(", ");
-  if (typeof value === "boolean") return value ? "true" : "false";
-  return String(value ?? "").replace(/\\/g, "\\\\").replace(/\r?\n/g, "\\n").replace(/\|/g, "\\|");
-}
-function formatBoardReply(item) {
-  const answers = item.answers ?? {};
-  const rendered = item.fields.filter((field) => Object.hasOwn(answers, field.name)).map((field) => `${field.name}=${formatAnswerValue(answers[field.name])}`);
-  const parts = [
-    `[BOARD_REPLY] id=${item.id} scope=${item.scope ?? "-"}`,
-    item.title,
-    ...rendered
-  ];
-  return parts.join(" | ");
-}
-function saveBoardAnswers(home, id, rawAnswers, options = {}) {
-  const item = readBoardItem(home, id);
-  const answers = validateAnswers(item.fields, rawAnswers);
-  const now = (/* @__PURE__ */ new Date()).toISOString();
-  const next = {
-    ...item,
-    status: "answered",
-    answers,
-    answeredAt: now,
-    delivery: {
-      status: options.noSend ? "pending" : "delivering",
-      target: item.delivery?.target ?? item.replyTo ?? null,
-      attempts: item.delivery?.attempts ?? 0
-    }
-  };
-  return writeBoardItem(home, next);
-}
-function terminalReadiness(raw) {
-  if (!raw) return { readiness: "missing" };
-  if (raw.state !== "live") return { readiness: "exited", detail: String(raw.reason ?? raw.state ?? "finished") };
-  const status = raw.status;
-  const state = isRecord(status) ? String(status.state ?? "") : String(status ?? "");
-  if (state === "working") return { readiness: "working" };
-  if (state === "blocked" || state === "error") return { readiness: "blocked", detail: state };
-  return { readiness: "idle" };
-}
-function acquireDeliveryLock(lockFile) {
-  mkdirSync(dirname2(lockFile), { recursive: true, mode: 448 });
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      writeFileSync(lockFile, JSON.stringify({
-        pid: process.pid,
-        at: Date.now()
-      }), { encoding: "utf8", flag: "wx", mode: 384 });
-      return () => rmSync(lockFile, { force: true });
-    } catch (error) {
-      if (error.code !== "EEXIST") return null;
-      const holder = readJsonFile(lockFile);
-      const stale = !holder || typeof holder.pid !== "number" || !isPidAlive(holder.pid) || Date.now() - Number(holder.at ?? 0) > 5 * 6e4;
-      if (!stale) return null;
-      rmSync(lockFile, { force: true });
-    }
-  }
-  return null;
-}
-function tryDeliverBoardItem(home, id, options = {}) {
-  const release = acquireDeliveryLock(boardItemDeliveryLock(home, id));
-  if (!release) return readBoardItem(home, id);
-  try {
-    let item = readBoardItem(home, id);
-    if (item.status !== "answered") return item;
-    const previous = item.delivery ?? { status: "pending", target: null, attempts: 0 };
-    const target2 = (options.target ?? previous.target ?? item.replyTo ?? "").trim();
-    const now = (/* @__PURE__ */ new Date()).toISOString();
-    const failed = (error) => {
-      item = writeBoardItem(home, {
-        ...item,
-        delivery: {
-          status: "delivery_failed",
-          target: target2 || null,
-          attempts: (previous.attempts ?? 0) + 1,
-          lastAttemptAt: now,
-          error
-        }
-      });
-      return item;
-    };
-    if (!target2) return failed("No reply target configured");
-    if (options.hc === false) return failed("hc is not available");
-    const raw = hcGetTerminal(target2, { env: options.env });
-    const { readiness, detail } = terminalReadiness(raw);
-    if (readiness === "working") {
-      if (previous.status === "delivering" && previous.target === target2) return item;
-      item = writeBoardItem(home, {
-        ...item,
-        delivery: {
-          status: "delivering",
-          target: target2,
-          attempts: previous.attempts ?? 0,
-          ...previous.lastAttemptAt ? { lastAttemptAt: previous.lastAttemptAt } : {}
-        }
-      });
-      return item;
-    }
-    if (readiness === "blocked") return failed(`Terminal "${target2}" is ${detail ?? "blocked"}`);
-    if (readiness === "exited") return failed(`Terminal "${target2}" is not live`);
-    if (readiness === "missing") return failed(`Terminal "${target2}" not found`);
-    const message = formatBoardReply(item);
-    const sent = hcRun(["send", "--json", target2, message], { env: options.env, timeout: 15e3 });
-    if (sent.error || sent.status !== 0) {
-      const rawError = `${sent.stdout ?? ""}${sent.stderr ?? ""}`.trim();
-      let messageError = rawError || (sent.error ? sent.error.message : `hc send exited with code ${sent.status}`);
-      const parsed2 = parseHcJson(sent.stdout ?? "");
-      if (parsed2 && isRecord(parsed2.error) && typeof parsed2.error.message === "string") {
-        messageError = parsed2.error.message;
-      }
-      return failed(messageError);
-    }
-    const parsed = parseHcJson(sent.stdout ?? "");
-    if (parsed && isRecord(parsed.error)) {
-      const msg = typeof parsed.error.message === "string" ? parsed.error.message : "hc send failed";
-      return failed(msg);
-    }
-    item = writeBoardItem(home, {
-      ...item,
-      delivery: {
-        status: "delivered",
-        target: target2,
-        attempts: (previous.attempts ?? 0) + 1,
-        lastAttemptAt: now,
-        deliveredAt: now
-      }
-    });
-    return item;
-  } finally {
-    release();
-  }
-}
-function runDeliveryLoop(home, id, options = {}) {
-  const timeoutMs = options.timeoutMs ?? Number(process.env.BOTS_BOARD_DELIVERY_TIMEOUT_MS ?? 10 * 6e4);
-  const intervalMs = options.intervalMs ?? 1e3;
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    let item;
-    try {
-      item = tryDeliverBoardItem(home, id);
-    } catch {
-      return;
-    }
-    if (item.delivery.status !== "delivering") return;
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, intervalMs);
-  }
-}
-function cliEntryPath() {
-  if (import.meta.url.endsWith(".mjs")) return join4(PACKAGE_ROOT, "bots.mjs");
-  return join4(PACKAGE_ROOT, "dist", "entry.js");
-}
-function spawnDetachedDelivery(home, id) {
-  const child = spawn(process.execPath, [cliEntryPath(), "--internal-board-deliver", resolve2(home), id], {
-    detached: true,
-    stdio: "ignore",
-    env: process.env
-  });
-  child.unref();
-}
-function boardAssetsDir() {
-  const bundled2 = join4(ASSETS_DIR, "board");
-  if (existsSync3(bundled2)) return bundled2;
-  const built = join4(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "assets", "board");
-  return existsSync3(built) ? built : bundled2;
-}
-function readBoardAsset(name) {
-  const safe = /* @__PURE__ */ new Set(["index.html", "app.js", "styles.css"]);
-  if (!safe.has(name)) return null;
-  try {
-    return readFileSync2(join4(boardAssetsDir(), name), "utf8");
-  } catch {
-    return null;
-  }
-}
-
-// src/core/board-service.ts
-import { spawn as spawn3 } from "node:child_process";
-import { existsSync as existsSync5, mkdirSync as mkdirSync3, readFileSync as readFileSync4, rmSync as rmSync3, writeFileSync as writeFileSync2 } from "node:fs";
-
-// src/core/board-server.ts
-import { randomBytes as randomBytes2, timingSafeEqual } from "node:crypto";
-import { spawn as spawn2 } from "node:child_process";
-import { existsSync as existsSync4, mkdirSync as mkdirSync2, readFileSync as readFileSync3, realpathSync as realpathSync3, rmSync as rmSync2, statSync as statSync3 } from "node:fs";
-import { createServer } from "node:http";
-import { createInterface } from "node:readline";
-import { join as join5, resolve as resolve3 } from "node:path";
-var SSE_HEADERS = {
-  "Content-Type": "text/event-stream; charset=utf-8",
-  "Cache-Control": "no-cache, no-transform",
-  Connection: "keep-alive",
-  "X-Accel-Buffering": "no"
-};
-function nowIso() {
-  return (/* @__PURE__ */ new Date()).toISOString();
-}
-function parseCookies(header) {
-  const cookies = /* @__PURE__ */ new Map();
-  for (const part of (header ?? "").split(";")) {
-    const index = part.indexOf("=");
-    if (index <= 0) continue;
-    const key = part.slice(0, index).trim();
-    const value = part.slice(index + 1).trim();
-    try {
-      cookies.set(key, decodeURIComponent(value));
-    } catch {
-      cookies.set(key, value);
-    }
-  }
-  return cookies;
-}
-function tokenEquals(candidate, expected) {
-  const a = Buffer.from(candidate);
-  const b3 = Buffer.from(expected);
-  return a.length === b3.length && timingSafeEqual(a, b3);
-}
-function parseDimension(value) {
-  const numeric = typeof value === "number" ? value : typeof value === "string" && value.trim() ? Number(value) : NaN;
-  return Number.isFinite(numeric) && numeric > 0 ? Math.floor(numeric) : null;
-}
-function terminalDimensions(raw, detail) {
-  return {
-    cols: parseDimension(detail?.cols) ?? parseDimension(raw.cols),
-    rows: parseDimension(detail?.rows) ?? parseDimension(raw.rows)
-  };
-}
-function normalizedStatus(raw, detail) {
-  if (typeof raw.status === "string") return raw.status;
-  if (isRecord(raw.status) && typeof raw.status.state === "string") return raw.status.state;
-  if (detail && isRecord(detail.status) && typeof detail.status.state === "string") return detail.status.state;
-  if (detail && typeof detail.status === "string") return detail.status;
-  return null;
-}
-function classifyTerminal(terminal, openTargets) {
-  const status = terminal.status?.toLowerCase() ?? "";
-  const blocked = status === "blocked" || status === "error";
-  const deliveryBlocked = terminal.labels.delivery === "blocked";
-  const linked = openTargets.has(terminal.address) || terminal.name !== null && openTargets.has(terminal.name);
-  if (linked || blocked || deliveryBlocked) return "needs_attention";
-  if (terminal.state !== "live" || terminal.exitCode !== null) return "finished";
-  if (status === "working") return "working";
-  return "idle";
-}
-function buildTerminalView(raw, detail, openTargets, hostHome, workspaceRoots = [hostHome]) {
-  const rawLabels = isRecord(raw.labels) ? raw.labels : {};
-  const detailLabels = detail && isRecord(detail.labels) ? detail.labels : {};
-  const labels = {};
-  for (const [key, value] of [...Object.entries(rawLabels), ...Object.entries(detailLabels)]) {
-    labels[key] = String(value);
-  }
-  const address = String(raw.address ?? "");
-  const cwd = typeof raw.cwd === "string" ? raw.cwd : null;
-  let workspace = null;
-  if (cwd) {
-    for (const root2 of workspaceRoots) {
-      if (!root2 || !isInsideDir(cwd, root2)) continue;
-      if (!workspace || root2.length > workspace.length) workspace = root2;
-    }
-  }
-  const dimensions = terminalDimensions(raw, detail);
-  const base = {
-    address,
-    name: typeof raw.name === "string" && raw.name ? raw.name : null,
-    agent: typeof raw.agent === "string" ? raw.agent : null,
-    cwd,
-    state: String(raw.state ?? "unknown"),
-    status: normalizedStatus(raw, detail),
-    turn: typeof raw.turn === "number" ? raw.turn : null,
-    where: typeof raw.where === "string" ? raw.where : null,
-    parent: typeof raw.parent === "string" ? raw.parent : null,
-    exitCode: typeof raw.exit_code === "number" ? raw.exit_code : typeof raw.exitCode === "number" ? raw.exitCode : null,
-    cols: dimensions.cols,
-    rows: dimensions.rows,
-    labels,
-    workspaceMatch: workspace !== null,
-    workspace,
-    kind: labels.kind ?? null,
-    group: "idle"
-  };
-  base.group = classifyTerminal(base, openTargets);
-  return base;
-}
-function readBody(req, limit = 1e6) {
-  return new Promise((resolvePromise, reject) => {
-    const chunks = [];
-    let size = 0;
-    req.on("data", (chunk) => {
-      size += chunk.length;
-      if (size > limit) {
-        reject(Object.assign(new Error("Request body too large"), { statusCode: 413 }));
-        req.destroy();
-        return;
-      }
-      chunks.push(chunk);
-    });
-    req.on("end", () => resolvePromise(Buffer.concat(chunks).toString("utf8")));
-    req.on("error", reject);
-  });
-}
-async function readJsonBody(req) {
-  const text = await readBody(req);
-  if (!text.trim()) return {};
   let parsed;
   try {
-    parsed = JSON.parse(text);
+    parsed = new URL(value);
   } catch {
-    throw Object.assign(new Error("Invalid JSON body"), { statusCode: 400 });
+    throw new Error(invalidPublicUrlReason);
   }
-  if (!isRecord(parsed)) throw Object.assign(new Error("Expected a JSON object body"), { statusCode: 400 });
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") throw new Error(invalidPublicUrlReason);
+  return value.replace(/\/+$/, "");
+}
+function readBoardHost(value, label) {
+  try {
+    return normalizeBoardHost(value);
+  } catch (error) {
+    throw new Error(`Invalid ${label} "${String(value)}": ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+function readBoardPort(value, label, raw = String(value)) {
+  try {
+    return normalizeBoardPort(value);
+  } catch (error) {
+    throw new Error(`Invalid ${label} "${raw}": ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+function readBoardPublicUrl(value, label) {
+  let normalized;
+  try {
+    normalized = normalizeBoardPublicUrl(value);
+  } catch (error) {
+    throw new Error(`Invalid ${label} "${String(value)}": ${error instanceof Error ? error.message : String(error)}`);
+  }
+  if (normalized === null) throw new Error(`Invalid ${label} "${String(value)}": ${invalidPublicUrlReason}`);
+  return normalized;
+}
+function boardIdleGraceMs(env = process.env) {
+  const raw = env.BOTS_BOARD_IDLE_GRACE_MS;
+  if (raw === void 0 || raw.trim() === "") return DEFAULT_BOARD_IDLE_GRACE_MS;
+  const value = raw.trim();
+  if (!/^\d+$/.test(value)) {
+    throw new Error(`Invalid BOTS_BOARD_IDLE_GRACE_MS "${raw}": expected a non-negative integer.`);
+  }
+  const parsed = Number(value);
+  if (!Number.isSafeInteger(parsed) || parsed < 0) {
+    throw new Error(`Invalid BOTS_BOARD_IDLE_GRACE_MS "${raw}": expected a non-negative integer.`);
+  }
   return parsed;
 }
-function sendJson(res, status, payload) {
-  if (res.writableEnded) return;
-  const body = `${JSON.stringify(payload)}
-`;
-  res.writeHead(status, {
-    "Content-Type": "application/json; charset=utf-8",
-    "Cache-Control": "no-store",
-    "X-Content-Type-Options": "nosniff",
-    "X-Frame-Options": "DENY",
-    "Referrer-Policy": "no-referrer",
-    "Content-Length": Buffer.byteLength(body).toString()
-  });
-  res.end(body);
+function interfaceMap(source) {
+  return typeof source === "function" ? source() : source;
 }
-function sendText(res, status, text) {
-  if (res.writableEnded) return;
-  res.writeHead(status, {
-    "Content-Type": "text/plain; charset=utf-8",
-    "Cache-Control": "no-store",
-    "X-Content-Type-Options": "nosniff"
-  });
-  res.end(text);
-}
-function serveAsset(res, name) {
-  const files = {
-    "index.html": "text/html; charset=utf-8",
-    "app.js": "text/javascript; charset=utf-8",
-    "styles.css": "text/css; charset=utf-8"
-  };
-  const content = readBoardAsset(name);
-  if (content === null) {
-    sendText(res, 404, "Board asset missing. Run npm run build.\n");
-    return;
+function resolveBoardHost(host, interfaces = networkInterfaces) {
+  const value = host.trim();
+  if (!value.startsWith("iface:")) return value;
+  const name = value.slice("iface:".length);
+  const available = interfaceMap(interfaces);
+  const names2 = Object.keys(available).sort();
+  const entries = name && interfaceName.test(name) && Object.hasOwn(available, name) ? available[name] : void 0;
+  if (!entries) {
+    throw new Error(
+      `Board host interface "${name}" was not found. Available interfaces: ${names2.length ? names2.join(", ") : "(none)"}.`
+    );
   }
-  res.writeHead(200, {
-    "Content-Type": files[name],
-    "Cache-Control": "no-store",
-    "X-Content-Type-Options": "nosniff",
-    "X-Frame-Options": "DENY",
-    "Referrer-Policy": "no-referrer",
-    "Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'",
-    "Content-Length": Buffer.byteLength(content).toString()
-  });
-  res.end(content);
-}
-function createBoardServer(options) {
-  const home = resolve3(options.home);
-  const host = options.host ?? DEFAULT_BOARD_HOST;
-  const requestedPort = options.port ?? DEFAULT_BOARD_PORT;
-  const publicUrl = options.publicUrl ? options.publicUrl.replace(/\/+$/, "") : null;
-  const hcEnabled = options.hcEnabled !== false;
-  const env = options.env ?? process.env;
-  const hcOptions = { env };
-  const streamHeartbeatMs = Math.max(10, Math.floor(options.terminalStreamHeartbeatMs ?? 15e3));
-  const observerKillGraceMs = Math.max(10, Math.floor(options.terminalObserverKillGraceMs ?? 500));
-  const paths = boardPaths(home);
-  const token = randomBytes2(32).toString("base64url");
-  const startedAt = nowIso();
-  let actualPort = requestedPort;
-  let serverInfo = {
-    token,
-    pid: process.pid,
-    host,
-    port: actualPort,
-    home,
-    publicUrl,
-    startedAt,
-    url: baseUrlFor(host, actualPort, publicUrl)
-  };
-  const workspaces = [home];
-  const stopHooks = [];
-  const terminalStreams = /* @__PURE__ */ new Set();
-  const sseClients = /* @__PURE__ */ new Set();
-  const sseTimers = /* @__PURE__ */ new Map();
-  let httpServer = null;
-  let scheduler = null;
-  let poller = null;
-  let hcEventsChild = null;
-  let hcEventsAlive = false;
-  let refreshTimer = null;
-  let refreshPending = false;
-  let deliveryRunning = false;
-  let deliveryQueued = false;
-  let stopped = false;
-  let lastTerminalSignature = "";
-  let terminalSnapshot = {
-    available: false,
-    terminals: [],
-    hostHome: home,
-    events: false,
-    updatedAt: startedAt
-  };
-  function sameWorkspace(a, b3) {
-    return sameBoardHome(a, b3);
-  }
-  function findRegistered(homePath) {
-    return workspaces.find((workspace) => sameWorkspace(workspace, homePath)) ?? null;
-  }
-  function loadWorkspaces() {
-    const parsed = (() => {
-      try {
-        return JSON.parse(readFileSync3(paths.workspacesFile, "utf8"));
-      } catch {
-        return null;
-      }
-    })();
-    if (!isRecord(parsed) || !Array.isArray(parsed.workspaces)) return;
-    for (const entry of parsed.workspaces) {
-      if (typeof entry !== "string" || !entry.trim()) continue;
-      const candidate = resolve3(entry);
-      if (!existsSync4(candidate) || findRegistered(candidate)) continue;
-      workspaces.push(candidate);
-    }
-  }
-  function persistWorkspaces() {
-    atomicWriteJson(paths.workspacesFile, { workspaces }, 384);
-  }
-  function collectItems() {
-    const result = [];
-    for (const workspace of workspaces) {
-      for (const item of listBoardItems(workspace)) {
-        result.push({ ...item, home: workspace });
-      }
-    }
-    return result.sort((a, b3) => b3.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b3.id));
-  }
-  function collectOpenTargets() {
-    const targets = /* @__PURE__ */ new Set();
-    for (const item of collectItems()) {
-      if (item.status !== "open") continue;
-      if (item.replyTo) targets.add(item.replyTo);
-      if (item.delivery?.target) targets.add(item.delivery.target);
-    }
-    return targets;
-  }
-  function broadcast(event, data) {
-    const frame = `event: ${event}
-data: ${JSON.stringify(data)}
-
-`;
-    for (const client of [...sseClients]) {
-      try {
-        if (client.writableEnded) throw new Error("closed");
-        client.write(frame);
-      } catch {
-        sseClients.delete(client);
-        const timer = sseTimers.get(client);
-        if (timer) clearInterval(timer);
-        sseTimers.delete(client);
-      }
-    }
-  }
-  function broadcastItems() {
-    broadcast("items", { hostHome: home, items: collectItems() });
-  }
-  function broadcastWorkspaces() {
-    broadcast("workspaces", { hostHome: home, workspaces: [...workspaces] });
-  }
-  function broadcastTerminals() {
-    broadcast("terminals", terminalSnapshot);
-  }
-  function hcLsLocal() {
-    if (!hcEnabled) return null;
-    const res = hcRun(["ls", "--all", "--json"], { ...hcOptions, timeout: 5e3 });
-    if (res.error || res.status !== 0) return null;
-    let parsed;
-    try {
-      parsed = JSON.parse(res.stdout);
-    } catch {
-      return null;
-    }
-    if (!isRecord(parsed) || !Array.isArray(parsed.terminals)) return null;
-    return parsed.terminals.filter(isRecord).filter((terminal) => {
-      const address = String(terminal.address ?? "");
-      return address.length > 0 && !address.includes("/");
-    });
-  }
-  function refreshTerminals(_reason) {
-    if (stopped) return terminalSnapshot;
-    const rawTerminals = hcLsLocal();
-    if (!rawTerminals) {
-      const next2 = {
-        available: false,
-        terminals: [],
-        hostHome: home,
-        events: hcEventsAlive,
-        updatedAt: nowIso()
-      };
-      const signature2 = JSON.stringify({ available: next2.available, terminals: next2.terminals, events: next2.events });
-      terminalSnapshot = next2;
-      if (signature2 !== lastTerminalSignature) {
-        lastTerminalSignature = signature2;
-        broadcastTerminals();
-      }
-      return terminalSnapshot;
-    }
-    const openTargets = collectOpenTargets();
-    const views = [];
-    for (const raw of rawTerminals) {
-      const address = String(raw.address ?? "");
-      const detail = hcGetTerminal(address, { ...hcOptions, timeout: 2e3 });
-      const view = buildTerminalView(raw, detail, openTargets, home, workspaces);
-      if (view.labels.kind === "board") continue;
-      views.push(view);
-    }
-    for (const session of [...terminalStreams]) {
-      const view = views.find((entry) => entry.address === session.terminalId || entry.name === session.terminalId);
-      if (view && view.cols !== null && view.rows !== null) session.notifySize(view.cols, view.rows);
-    }
-    const next = {
-      available: true,
-      terminals: views,
-      hostHome: home,
-      events: hcEventsAlive,
-      updatedAt: nowIso()
-    };
-    const signature = JSON.stringify({
-      available: next.available,
-      events: next.events,
-      terminals: next.terminals
-    });
-    terminalSnapshot = next;
-    if (signature !== lastTerminalSignature) {
-      lastTerminalSignature = signature;
-      broadcastTerminals();
-    }
-    return terminalSnapshot;
-  }
-  function scheduleRefresh(delay = 75) {
-    if (refreshPending || stopped) return;
-    refreshPending = true;
-    refreshTimer = setTimeout(() => {
-      refreshPending = false;
-      refreshTimer = null;
-      refreshTerminals("events");
-    }, delay);
-    refreshTimer.unref?.();
-  }
-  function startHcEvents() {
-    if (!hcEnabled || !existsSync4(join5(home, ".herdr-bots"))) return;
-    try {
-      const child = spawn2("hc", ["events", "--json"], {
-        env,
-        stdio: ["ignore", "pipe", "ignore"]
-      });
-      hcEventsChild = child;
-      hcEventsAlive = true;
-      child.on("error", () => {
-        hcEventsAlive = false;
-        if (hcEventsChild === child) hcEventsChild = null;
-        scheduleRefresh();
-      });
-      child.on("exit", () => {
-        hcEventsAlive = false;
-        if (hcEventsChild === child) hcEventsChild = null;
-        scheduleRefresh();
-      });
-      if (child.stdout) {
-        const lines = createInterface({ input: child.stdout });
-        lines.on("line", (line) => {
-          if (!line.trim()) return;
-          scheduleRefresh();
-        });
-      }
-    } catch {
-      hcEventsAlive = false;
-    }
-  }
-  function processOnce() {
-    for (const workspace of [...workspaces]) {
-      let items;
-      try {
-        items = listBoardItems(workspace);
-      } catch {
-        continue;
-      }
-      for (const item of items) {
-        if (item.status !== "answered") continue;
-        if (item.delivery?.status !== "delivering") continue;
-        let updated;
-        try {
-          updated = tryDeliverBoardItem(workspace, item.id, { env, hc: hcEnabled });
-        } catch {
-          continue;
-        }
-        if (updated.delivery.status !== item.delivery.status || updated.delivery.attempts !== item.delivery.attempts || updated.delivery.deliveredAt !== item.delivery.deliveredAt || updated.delivery.error !== item.delivery.error) {
-          broadcastItems();
-        }
-      }
-    }
-  }
-  function processDeliveries() {
-    if (stopped) return;
-    if (deliveryRunning) {
-      deliveryQueued = true;
-      return;
-    }
-    deliveryRunning = true;
-    try {
-      do {
-        deliveryQueued = false;
-        processOnce();
-      } while (deliveryQueued && !stopped);
-    } finally {
-      deliveryRunning = false;
-    }
-  }
-  function isAuthorized(req) {
-    const header = req.headers.authorization;
-    if (typeof header === "string" && header.startsWith("Bearer ")) {
-      if (tokenEquals(header.slice(7).trim(), token)) return true;
-    }
-    const cookies = parseCookies(req.headers.cookie);
-    const cookieToken = cookies.get("bots_board_token");
-    return Boolean(cookieToken && tokenEquals(cookieToken, token));
-  }
-  function allowedOrigins(req) {
-    const allowed = /* @__PURE__ */ new Set();
-    if (req.headers.host) {
-      try {
-        allowed.add(new URL(`http://${req.headers.host}`).origin);
-      } catch {
-      }
-    }
-    if (publicUrl) {
-      try {
-        allowed.add(new URL(publicUrl).origin);
-      } catch {
-      }
-    }
-    return allowed;
-  }
-  function csrfAllowed(req) {
-    const origin = req.headers.origin;
-    if (typeof origin === "string" && origin) {
-      let originNorm;
-      try {
-        originNorm = new URL(origin).origin;
-      } catch {
-        return false;
-      }
-      if (!allowedOrigins(req).has(originNorm)) return false;
-    }
-    const site = req.headers["sec-fetch-site"];
-    if (typeof site === "string" && site) {
-      const normalized = site.toLowerCase();
-      if (normalized !== "same-origin" && normalized !== "none") return false;
-    }
-    return true;
-  }
-  function validateTerminalId(id) {
-    if (typeof id !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(id)) {
-      throw Object.assign(new Error("Invalid terminal id"), { statusCode: 400 });
-    }
-    return id;
-  }
-  function validateManageableTerminal(idValue) {
-    const id = validateTerminalId(idValue);
-    if (id.includes("/")) {
-      throw Object.assign(new Error("Remote terminals are not managed by this board"), { statusCode: 400 });
-    }
-    const raw = hcGetTerminal(id, { ...hcOptions, timeout: 2e3 });
-    if (!raw) throw Object.assign(new Error("Terminal not found"), { statusCode: 404 });
-    const labels = isRecord(raw.labels) ? raw.labels : {};
-    if (labels.kind === "board") {
-      throw Object.assign(new Error("The board terminal cannot be managed through the board API"), { statusCode: 403 });
-    }
-    return id;
-  }
-  function registerWorkspace(rawHome) {
-    if (typeof rawHome !== "string" || !rawHome.trim() || rawHome.includes("\0")) {
-      throw Object.assign(new Error("Expected a non-empty workspace path"), { statusCode: 400 });
-    }
-    const candidate = resolve3(rawHome.trim());
-    let real;
-    try {
-      real = realpathSync3(candidate);
-    } catch {
-      throw Object.assign(new Error(`Workspace directory not found: ${candidate}`), { statusCode: 400 });
-    }
-    if (!statSync3(real).isDirectory()) {
-      throw Object.assign(new Error(`Workspace is not a directory: ${real}`), { statusCode: 400 });
-    }
-    const existing = findRegistered(real);
-    if (!existing) {
-      workspaces.push(real);
-      persistWorkspaces();
-      broadcastWorkspaces();
-    }
-    return existing ?? real;
-  }
-  async function handleRequest(req, res) {
-    const method = (req.method ?? "GET").toUpperCase();
-    const url = new URL(req.url ?? "/", "http://127.0.0.1");
-    const pathname = url.pathname;
-    if (pathname === "/api/health") {
-      if (method !== "GET") {
-        sendJson(res, 405, { error: "method not allowed" });
-        return;
-      }
-      sendJson(res, 200, { ok: true, pid: process.pid, home, port: actualPort });
-      return;
-    }
-    if (pathname === "/" || pathname === "/index.html") {
-      if (method !== "GET" && method !== "HEAD") {
-        sendText(res, 405, "Method not allowed\n");
-        return;
-      }
-      const queryToken = url.searchParams.get("token");
-      if (queryToken !== null) {
-        if (!tokenEquals(queryToken, token)) {
-          sendText(res, 401, "Invalid board token\n");
-          return;
-        }
-        const cookie = `bots_board_token=${encodeURIComponent(token)}; HttpOnly; SameSite=Strict; Path=/`;
-        res.writeHead(302, {
-          Location: "/",
-          "Set-Cookie": cookie,
-          "Cache-Control": "no-store",
-          "Referrer-Policy": "no-referrer"
-        });
-        res.end();
-        return;
-      }
-      if (!isAuthorized(req)) {
-        sendText(res, 401, 'Board authorization required. Open the direct URL printed by "bots board" or "bots ask".\n');
-        return;
-      }
-      serveAsset(res, "index.html");
-      return;
-    }
-    if (pathname === "/app.js" || pathname === "/styles.css") {
-      if (method !== "GET" && method !== "HEAD") {
-        sendText(res, 405, "Method not allowed\n");
-        return;
-      }
-      serveAsset(res, pathname === "/app.js" ? "app.js" : "styles.css");
-      return;
-    }
-    if (!pathname.startsWith("/api/")) {
-      sendText(res, 404, "Not found\n");
-      return;
-    }
-    if (!isAuthorized(req)) {
-      sendJson(res, 401, { error: "unauthorized" });
-      return;
-    }
-    const mutating = method === "POST" || method === "PUT" || method === "PATCH" || method === "DELETE";
-    if (mutating && !csrfAllowed(req)) {
-      sendJson(res, 403, { error: "forbidden" });
-      return;
-    }
-    try {
-      if (pathname === "/api/workspaces" && method === "GET") {
-        sendJson(res, 200, { hostHome: home, workspaces: [...workspaces] });
-        return;
-      }
-      if (pathname === "/api/workspaces/register" && method === "POST") {
-        const body = await readJsonBody(req);
-        registerWorkspace(body.home);
-        broadcastItems();
-        sendJson(res, 200, { hostHome: home, workspaces: [...workspaces] });
-        setImmediate(() => processDeliveries());
-        return;
-      }
-      if (pathname === "/api/items" && method === "GET") {
-        const filterHome = url.searchParams.get("home");
-        let items = collectItems();
-        if (filterHome) {
-          const registered = findRegistered(filterHome);
-          items = registered ? items.filter((item) => sameWorkspace(item.home, registered)) : [];
-        }
-        sendJson(res, 200, { hostHome: home, workspaces: [...workspaces], items });
-        return;
-      }
-      if (pathname === "/api/items/submit" && method === "POST") {
-        const body = await readJsonBody(req);
-        const registered = typeof body.home === "string" ? findRegistered(body.home) : null;
-        if (!registered) {
-          sendJson(res, 400, { error: "workspace not registered" });
-          return;
-        }
-        if (typeof body.id !== "string" || !body.id) {
-          sendJson(res, 400, { error: "missing item id" });
-          return;
-        }
-        let item;
-        try {
-          item = saveBoardAnswers(registered, body.id, body.answers);
-        } catch (error) {
-          const message = error instanceof Error ? error.message : String(error);
-          const status = /not found/i.test(message) ? 404 : 400;
-          sendJson(res, status, { error: message });
-          return;
-        }
-        broadcastItems();
-        sendJson(res, 200, { item, saved: true });
-        setImmediate(() => processDeliveries());
-        return;
-      }
-      if (pathname === "/api/items/deliver" && method === "POST") {
-        const body = await readJsonBody(req);
-        const registered = typeof body.home === "string" ? findRegistered(body.home) : null;
-        if (!registered) {
-          sendJson(res, 400, { error: "workspace not registered" });
-          return;
-        }
-        if (typeof body.id !== "string" || !body.id) {
-          sendJson(res, 400, { error: "missing item id" });
-          return;
-        }
-        let item;
-        try {
-          item = readBoardItem(registered, body.id);
-        } catch {
-          sendJson(res, 404, { error: "item not found" });
-          return;
-        }
-        if (item.status !== "answered") {
-          sendJson(res, 409, { error: "item has not been answered yet" });
-          return;
-        }
-        if (body.replyTo !== void 0) {
-          if (typeof body.replyTo !== "string" || !body.replyTo.trim() || !/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(body.replyTo.trim())) {
-            sendJson(res, 400, { error: "invalid replyTo terminal" });
-            return;
-          }
-          item = {
-            ...item,
-            delivery: {
-              status: "delivering",
-              target: body.replyTo.trim(),
-              attempts: item.delivery?.attempts ?? 0
-            }
-          };
-        } else {
-          item = {
-            ...item,
-            delivery: {
-              status: "delivering",
-              target: item.delivery?.target ?? item.replyTo ?? null,
-              attempts: item.delivery?.attempts ?? 0
-            }
-          };
-        }
-        const updated = writeBoardItem(registered, item);
-        broadcastItems();
-        sendJson(res, 200, { item: updated });
-        setImmediate(() => processDeliveries());
-        return;
-      }
-      if (pathname === "/api/items/file" && method === "GET") {
-        const homeParam = url.searchParams.get("home");
-        const idParam = url.searchParams.get("id");
-        const fileParam = url.searchParams.get("path");
-        const registered = homeParam ? findRegistered(homeParam) : null;
-        if (!registered || !idParam || !fileParam) {
-          sendJson(res, 400, { error: "missing file preview parameters" });
-          return;
-        }
-        let item;
-        try {
-          item = readBoardItem(registered, idParam);
-        } catch {
-          sendJson(res, 404, { error: "item not found" });
-          return;
-        }
-        if (!item.files.includes(fileParam)) {
-          sendJson(res, 403, { error: "file is not in the item whitelist" });
-          return;
-        }
-        let canonical;
-        try {
-          canonical = realpathSync3(fileParam);
-        } catch {
-          sendJson(res, 404, { error: "file not found" });
-          return;
-        }
-        if (canonical !== fileParam || !item.files.includes(canonical)) {
-          sendJson(res, 403, { error: "file path is no longer permitted" });
-          return;
-        }
-        let info;
-        try {
-          info = statSync3(canonical);
-        } catch {
-          sendJson(res, 404, { error: "file not found" });
-          return;
-        }
-        if (!info.isFile()) {
-          sendJson(res, 403, { error: "not a regular file" });
-          return;
-        }
-        if (info.size > BOARD_PREVIEW_LIMIT) {
-          sendJson(res, 413, { error: "file too large", limit: BOARD_PREVIEW_LIMIT });
-          return;
-        }
-        const content = readFileSync3(canonical, "utf8");
-        sendJson(res, 200, { path: canonical, content, size: info.size });
-        return;
-      }
-      if (pathname === "/api/terminals" && method === "GET") {
-        const snapshot = refreshTerminals("api");
-        const scope = url.searchParams.get("scope") === "all" ? "all" : "current";
-        const terminals = scope === "all" ? snapshot.terminals : snapshot.terminals.filter((terminal) => terminal.workspaceMatch);
-        sendJson(res, 200, {
-          available: snapshot.available,
-          events: snapshot.events,
-          hostHome: home,
-          scope,
-          total: snapshot.terminals.length,
-          terminals,
-          updatedAt: snapshot.updatedAt
-        });
-        return;
-      }
-      if (pathname === "/api/terminals/stream" && method === "GET") {
-        let writeEvent2 = function(event, payload) {
-          if (cleaned || res.writableEnded || res.writableFinished) return false;
-          try {
-            res.write(`event: ${event}
-data: ${JSON.stringify(payload)}
-
-`);
-            return true;
-          } catch {
-            teardown2();
-            return false;
-          }
-        }, teardown2 = function(closeResponse = false) {
-          if (cleaned) return;
-          cleaned = true;
-          if (heartbeat) {
-            clearInterval(heartbeat);
-            heartbeat = null;
-          }
-          if (killTimer) {
-            clearTimeout(killTimer);
-            killTimer = null;
-          }
-          terminalStreams.delete(session);
-          req.removeListener("close", onRequestClose2);
-          res.removeListener("close", onResponseClose2);
-          res.removeListener("error", onResponseError2);
-          if (closeResponse && !res.writableEnded) {
-            try {
-              res.end();
-            } catch {
-            }
-          }
-        }, stopChild2 = function() {
-          const proc = child;
-          if (!proc || proc.exitCode !== null || proc.signalCode !== null) return Promise.resolve();
-          if (stopPromise) return stopPromise;
-          stopPromise = new Promise((resolveStop) => {
-            let settled = false;
-            const settle = () => {
-              if (settled) return;
-              settled = true;
-              if (killTimer) {
-                clearTimeout(killTimer);
-                killTimer = null;
-              }
-              if (settleTimer) {
-                clearTimeout(settleTimer);
-                settleTimer = null;
-              }
-              proc.removeListener("exit", settle);
-              proc.removeListener("error", settle);
-              resolveStop();
-            };
-            proc.once("exit", settle);
-            proc.once("error", settle);
-            try {
-              proc.kill("SIGTERM");
-            } catch {
-              settle();
-              return;
-            }
-            killTimer = setTimeout(() => {
-              killTimer = null;
-              try {
-                if (proc.exitCode === null && proc.signalCode === null) proc.kill("SIGKILL");
-              } catch {
-              }
-              settleTimer = setTimeout(settle, 500);
-              settleTimer.unref?.();
-            }, observerKillGraceMs);
-            killTimer.unref?.();
-          });
-          return stopPromise;
-        }, onRequestClose2 = function() {
-          teardown2();
-          void stopChild2();
-        }, onResponseClose2 = function() {
-          teardown2();
-          void stopChild2();
-        }, onResponseError2 = function() {
-          teardown2();
-          void stopChild2();
-        }, onChildStdout2 = function(chunk) {
-          if (!writeEvent2("chunk", { data: chunk.toString("base64") })) {
-            teardown2();
-            void stopChild2();
-          }
-        }, onChildError2 = function() {
-          if (cleaned) return;
-          writeEvent2("end", { id, reason: "observer-error" });
-          teardown2(true);
-        }, onChildClose2 = function(code) {
-          if (cleaned) return;
-          const reason = code === 0 ? "finished" : "observer-exit";
-          writeEvent2("end", { id, reason });
-          teardown2(true);
-        };
-        var writeEvent = writeEvent2, teardown = teardown2, stopChild = stopChild2, onRequestClose = onRequestClose2, onResponseClose = onResponseClose2, onResponseError = onResponseError2, onChildStdout = onChildStdout2, onChildError = onChildError2, onChildClose = onChildClose2;
-        const id = validateTerminalId(url.searchParams.get("id"));
-        const rawHistory = url.searchParams.get("history");
-        const parsedHistory = rawHistory === null || rawHistory.trim() === "" ? 200 : Number(rawHistory);
-        const history = Number.isFinite(parsedHistory) ? Math.max(0, Math.min(2e3, Math.floor(parsedHistory))) : 200;
-        if (!hcEnabled) {
-          sendJson(res, 503, { error: "hc unavailable" });
-          return;
-        }
-        const detailResult = hcRun(["get", id, "--json"], { ...hcOptions, timeout: 3e3 });
-        if (detailResult.error) {
-          const code = detailResult.error.code;
-          sendJson(res, code === "ENOENT" ? 503 : 502, { error: code === "ENOENT" ? "hc unavailable" : "hc get failed" });
-          return;
-        }
-        if (detailResult.status !== 0) {
-          sendJson(res, 404, { error: "Terminal not found" });
-          return;
-        }
-        let detail = null;
-        try {
-          const parsed = JSON.parse(detailResult.stdout);
-          if (isRecord(parsed)) detail = parsed;
-        } catch {
-        }
-        if (!detail) {
-          sendJson(res, 502, { error: "hc get failed" });
-          return;
-        }
-        const state = typeof detail.state === "string" ? detail.state : "unknown";
-        const dimensions = terminalDimensions({}, detail);
-        res.writeHead(200, {
-          ...SSE_HEADERS,
-          "X-Content-Type-Options": "nosniff",
-          "X-Frame-Options": "DENY",
-          "Referrer-Policy": "no-referrer"
-        });
-        if (state !== "live") {
-          res.write(`event: meta
-data: ${JSON.stringify({ id, mode: "snapshot", cols: dimensions.cols, rows: dimensions.rows, state })}
-
-`);
-          res.write(`event: end
-data: ${JSON.stringify({ id, reason: "finished" })}
-
-`);
-          res.end();
-          return;
-        }
-        const cols = dimensions.cols ?? 80;
-        const rows = dimensions.rows ?? 24;
-        let cleaned = false;
-        let child = null;
-        let heartbeat = null;
-        let killTimer = null;
-        let settleTimer = null;
-        let stopPromise = null;
-        let lastCols = cols;
-        let lastRows = rows;
-        let session;
-        session = {
-          terminalId: id,
-          notifySize(nextCols, nextRows) {
-            if (cleaned) return;
-            if (nextCols === lastCols && nextRows === lastRows) return;
-            lastCols = nextCols;
-            lastRows = nextRows;
-            if (!writeEvent2("size", { id, cols: nextCols, rows: nextRows })) {
-              teardown2();
-              void stopChild2();
-            }
-          },
-          async close() {
-            teardown2(true);
-            await stopChild2();
-          }
-        };
-        terminalStreams.add(session);
-        try {
-          res.write(`event: meta
-data: ${JSON.stringify({ id, mode: "live", cols, rows, state })}
-
-`);
-        } catch {
-          teardown2(true);
-          return;
-        }
-        req.on("close", onRequestClose2);
-        res.on("close", onResponseClose2);
-        res.on("error", onResponseError2);
-        heartbeat = setInterval(() => {
-          if (cleaned || res.writableEnded) return;
-          try {
-            res.write(": ping\n\n");
-          } catch {
-            teardown2();
-            void stopChild2();
-          }
-        }, streamHeartbeatMs);
-        heartbeat.unref?.();
-        try {
-          child = spawn2("hc", ["attach", "--observe", "--history", String(history), id], {
-            env,
-            stdio: ["ignore", "pipe", "pipe"]
-          });
-        } catch {
-          writeEvent2("end", { id, reason: "observer-error" });
-          teardown2(true);
-          return;
-        }
-        child.stdout?.on("data", onChildStdout2);
-        child.stderr?.on("data", () => {
-        });
-        child.on("error", onChildError2);
-        child.on("close", onChildClose2);
-        return;
-      }
-      if (pathname === "/api/terminals/read" && method === "GET") {
-        const id = validateTerminalId(url.searchParams.get("id"));
-        const rawLines = Number(url.searchParams.get("lines") ?? 200);
-        const lines = Number.isFinite(rawLines) ? Math.max(1, Math.min(2e3, Math.floor(rawLines))) : 200;
-        if (!hcEnabled) {
-          sendJson(res, 503, { error: "hc unavailable" });
-          return;
-        }
-        const result = hcRun(["read", id, "--lines", String(lines), "--json"], { env, timeout: 8e3 });
-        if (result.error || result.status !== 0) {
-          sendJson(res, 502, { error: `${result.stdout ?? ""}${result.stderr ?? ""}`.trim() || "hc read failed" });
-          return;
-        }
-        let output = result.stdout;
-        let complete = null;
-        try {
-          const parsed = JSON.parse(result.stdout);
-          if (typeof parsed.text === "string") output = parsed.text;
-          complete = parsed.complete ?? null;
-        } catch {
-        }
-        const detail = hcGetTerminal(id, { ...hcOptions, timeout: 2e3 });
-        const dimensions = detail ? terminalDimensions({}, detail) : { cols: null, rows: null };
-        sendJson(res, 200, { id, output, complete, cols: dimensions.cols, rows: dimensions.rows });
-        return;
-      }
-      if ((pathname === "/api/terminals/kill" || pathname === "/api/terminals/rm") && method === "POST") {
-        const body = await readJsonBody(req);
-        if (!hcEnabled) {
-          sendJson(res, 503, { error: "hc unavailable" });
-          return;
-        }
-        const id = validateManageableTerminal(body.id);
-        const action = pathname.endsWith("/kill") ? "kill" : "rm";
-        const result = hcRun([action, id], { env, timeout: 8e3 });
-        if (result.error || result.status !== 0) {
-          sendJson(res, 502, { error: `${result.stdout ?? ""}${result.stderr ?? ""}`.trim() || `hc ${action} failed` });
-          return;
-        }
-        setTimeout(() => refreshTerminals("after-terminal-action"), 100).unref?.();
-        sendJson(res, 200, { ok: true, action, id });
-        return;
-      }
-      if (pathname === "/api/events" && method === "GET") {
-        res.writeHead(200, {
-          ...SSE_HEADERS,
-          "X-Content-Type-Options": "nosniff",
-          "X-Frame-Options": "DENY",
-          "Referrer-Policy": "no-referrer"
-        });
-        refreshTerminals("sse-initial");
-        res.write(`event: ready
-data: ${JSON.stringify({ pid: process.pid, home, hostHome: home })}
-
-`);
-        res.write(`event: workspaces
-data: ${JSON.stringify({ hostHome: home, workspaces: [...workspaces] })}
-
-`);
-        res.write(`event: items
-data: ${JSON.stringify({ hostHome: home, items: collectItems() })}
-
-`);
-        res.write(`event: terminals
-data: ${JSON.stringify(terminalSnapshot)}
-
-`);
-        sseClients.add(res);
-        const heartbeat = setInterval(() => {
-          try {
-            res.write(": ping\n\n");
-          } catch {
-          }
-        }, 15e3);
-        heartbeat.unref?.();
-        sseTimers.set(res, heartbeat);
-        const cleanup = () => {
-          sseClients.delete(res);
-          const timer = sseTimers.get(res);
-          if (timer) clearInterval(timer);
-          sseTimers.delete(res);
-        };
-        req.on("close", cleanup);
-        res.on("close", cleanup);
-        res.on("error", cleanup);
-        return;
-      }
-      if (pathname === "/api/shutdown" && method === "POST") {
-        sendJson(res, 200, { ok: true, pid: process.pid, home });
-        setImmediate(() => {
-          void controller.stop();
-        });
-        return;
-      }
-      sendJson(res, 404, { error: "not found" });
-    } catch (error) {
-      const statusCode = error.statusCode ?? 500;
-      const message = error instanceof Error ? error.message : String(error);
-      sendJson(res, statusCode, { error: message });
-    }
-  }
-  const controller = {
-    home,
-    get info() {
-      return serverInfo;
-    },
-    async start() {
-      if (httpServer) return serverInfo;
-      mkdirSync2(paths.dir, { recursive: true, mode: 448 });
-      mkdirSync2(paths.itemsDir, { recursive: true, mode: 448 });
-      loadWorkspaces();
-      persistWorkspaces();
-      httpServer = createServer((req, res) => {
-        void handleRequest(req, res).catch((error) => {
-          const message = error instanceof Error ? error.message : String(error);
-          if (!res.headersSent) sendJson(res, 500, { error: message });
-          else res.end();
-        });
-      });
-      await new Promise((resolvePromise, reject) => {
-        const onError = (error) => {
-          httpServer?.removeListener("listening", onListening);
-          const failed = httpServer;
-          httpServer = null;
-          failed?.close();
-          reject(error);
-        };
-        const onListening = () => {
-          httpServer?.removeListener("error", onError);
-          resolvePromise();
-        };
-        httpServer.once("error", onError);
-        httpServer.once("listening", onListening);
-        httpServer.listen(requestedPort, host);
-      });
-      const address = httpServer.address();
-      if (address && typeof address === "object") actualPort = address.port;
-      serverInfo = {
-        token,
-        pid: process.pid,
-        host,
-        port: actualPort,
-        home,
-        publicUrl,
-        startedAt,
-        url: baseUrlFor(host, actualPort, publicUrl)
-      };
-      atomicWriteJson(paths.serverFile, serverInfo, 384);
-      startHcEvents();
-      refreshTerminals("startup");
-      scheduler = setInterval(() => processDeliveries(), options.deliveryIntervalMs ?? 1e3);
-      scheduler.unref?.();
-      poller = setInterval(() => refreshTerminals("poll"), options.pollIntervalMs ?? 5e3);
-      poller.unref?.();
-      setImmediate(() => processDeliveries());
-      return serverInfo;
-    },
-    async stop() {
-      if (stopped) return;
-      stopped = true;
-      if (scheduler) clearInterval(scheduler);
-      if (poller) clearInterval(poller);
-      if (refreshTimer) clearTimeout(refreshTimer);
-      scheduler = null;
-      poller = null;
-      refreshTimer = null;
-      if (hcEventsChild) {
-        try {
-          hcEventsChild.kill("SIGTERM");
-        } catch {
-        }
-        hcEventsChild = null;
-      }
-      hcEventsAlive = false;
-      await Promise.all([...terminalStreams].map((session) => session.close().catch(() => void 0)));
-      for (const client of [...sseClients]) {
-        try {
-          client.end();
-        } catch {
-        }
-        const timer = sseTimers.get(client);
-        if (timer) clearInterval(timer);
-        sseTimers.delete(client);
-      }
-      sseClients.clear();
-      if (httpServer) {
-        const server = httpServer;
-        httpServer = null;
-        await new Promise((resolvePromise) => {
-          server.close(() => resolvePromise());
-          server.closeAllConnections?.();
-        });
-      }
-      const current = readBoardServerInfo(home);
-      if (current && current.pid === process.pid && current.token === token) {
-        rmSync2(paths.serverFile, { force: true });
-      }
-      try {
-        const lock = JSON.parse(readFileSync3(paths.lockFile, "utf8"));
-        if (lock.pid === process.pid) rmSync2(paths.lockFile, { force: true });
-      } catch {
-      }
-      for (const hook of stopHooks.splice(0)) {
-        try {
-          hook();
-        } catch {
-        }
-      }
-    },
-    refreshTerminals,
-    processDeliveries,
-    addStopHook(hook) {
-      stopHooks.push(hook);
-    },
-    clientCount: () => sseClients.size
-  };
-  return controller;
-}
-
-// src/core/board-service.ts
-function sleepSync(ms) {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-}
-function sleep(ms) {
-  return new Promise((resolvePromise) => setTimeout(resolvePromise, ms));
-}
-function validatePort(port) {
-  if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error(`Invalid board port ${port}`);
-  return port;
-}
-function runningReport(info, requestedHome, fields2) {
-  return {
-    running: true,
-    url: info.url,
-    openUrl: tokenUrlFor(info),
-    pid: info.pid,
-    hcTerminal: fields2.hcTerminal,
-    hostHome: info.home,
-    home: requestedHome,
-    host: info.host,
-    port: info.port,
-    publicUrl: info.publicUrl,
-    workspaces: fields2.workspaces,
-    source: fields2.source,
-    ...fields2.started !== void 0 ? { started: fields2.started } : {},
-    ...fields2.reused !== void 0 ? { reused: fields2.reused } : {},
-    ...fields2.registered !== void 0 ? { registered: fields2.registered } : {}
-  };
-}
-async function describeBoardInstance(info, options = { requestedHome: info.home }) {
-  const hcTerminal = options.hcTerminal ?? findBoardHcTerminal(info, { env: options.env });
-  let workspaces = [info.home];
-  const result = await postBoardJson(info, "GET", "/api/workspaces");
-  if (result.ok && isRecord(result.data) && Array.isArray(result.data.workspaces)) {
-    workspaces = result.data.workspaces.filter((item) => typeof item === "string");
-  }
-  return runningReport(info, options.requestedHome, {
-    workspaces,
-    hcTerminal,
-    source: options.source ?? null
-  });
-}
-async function boardStatus(options) {
-  const home = options.home;
-  const env = options.env ?? process.env;
-  const discovery = await discoverBoard(home, { env });
-  if (!discovery.running || !discovery.info) {
-    return {
-      running: false,
-      url: null,
-      openUrl: null,
-      pid: null,
-      hcTerminal: null,
-      hostHome: null,
-      home,
-      host: options.host ?? DEFAULT_BOARD_HOST,
-      port: validatePort(options.port ?? defaultBoardPort(env)),
-      publicUrl: options.publicUrl ?? null,
-      workspaces: [],
-      source: null,
-      staleServerFile: discovery.staleServerFile ?? null
-    };
-  }
-  return describeBoardInstance(discovery.info, {
-    requestedHome: home,
-    hcTerminal: discovery.hcTerminal ?? null,
-    source: discovery.source ?? null,
-    env: options.env
-  });
-}
-async function registerBoardWorkspace(info, home) {
-  const result = await postBoardJson(info, "POST", "/api/workspaces/register", { home });
-  return result.ok;
-}
-function registerBoardWorkspaceSync(info, home) {
-  const result = postBoardJsonSync(info, "POST", "/api/workspaces/register", { home });
-  return result.ok;
-}
-function acquireStartLock(home, host, port) {
-  const paths = boardPaths(home);
-  for (let attempt = 0; attempt < 5; attempt++) {
-    try {
-      const payload = { pid: process.pid, host, port, startedAt: (/* @__PURE__ */ new Date()).toISOString() };
-      mkdirSync3(paths.dir, { recursive: true, mode: 448 });
-      writeFileSync2(paths.lockFile, JSON.stringify(payload), { encoding: "utf8", flag: "wx", mode: 384 });
-      return () => {
-        try {
-          const current = JSON.parse(readFileSync4(paths.lockFile, "utf8"));
-          if (current.pid === process.pid && current.startedAt === payload.startedAt) {
-            rmSync3(paths.lockFile, { force: true });
-          }
-        } catch {
-        }
-      };
-    } catch (error) {
-      if (error.code !== "EEXIST") throw error;
-      let holder = null;
-      try {
-        holder = JSON.parse(readFileSync4(paths.lockFile, "utf8"));
-      } catch {
-        holder = null;
-      }
-      const started = holder?.startedAt ? Date.parse(holder.startedAt) : 0;
-      const stale = !holder || typeof holder.pid !== "number" || !isPidAlive(holder.pid) || Number.isFinite(started) && Date.now() - started > 6e4;
-      if (stale) {
-        rmSync3(paths.lockFile, { force: true });
-        continue;
-      }
-      return null;
-    }
-  }
-  return null;
-}
-function labelForegroundTerminal(controller, info, env) {
-  const terminalId = (env ?? process.env).HC_TERMINAL_ID;
-  if (!terminalId || terminalId.includes("/") || !hcAvailable({ env })) return null;
-  const prior = hcGetTerminal(terminalId, { env, timeout: 2e3 });
-  const priorLabels = prior && isRecord(prior.labels) ? prior.labels : {};
-  const keys = ["kind", "board_home", "board_port", "board_host", "board_mode"];
-  const labels = [
-    "label",
-    terminalId,
-    "kind=board",
-    `board_home=${info.home}`,
-    `board_port=${info.port}`,
-    `board_host=${info.host}`,
-    "board_mode=foreground"
-  ];
-  const result = hcRun(labels, { env, timeout: 3e3 });
-  if (result.error || result.status !== 0) return null;
-  controller.addStopHook(() => {
-    const restore = keys.map((key) => {
-      const previous = priorLabels[key];
-      return typeof previous === "string" ? `${key}=${previous}` : `${key}=`;
-    });
-    hcRun(["label", terminalId, ...restore], { env, timeout: 3e3 });
-  });
-  return terminalId;
-}
-async function reuseForeground(home, info, discovery, env) {
-  const registered = await registerBoardWorkspace(info, home);
-  return {
-    mode: "reuse",
-    info,
-    registered,
-    report: await describeBoardInstance(info, {
-      requestedHome: home,
-      hcTerminal: discovery.hcTerminal ?? null,
-      source: discovery.source ?? null,
-      env
-    })
-  };
-}
-async function startBoardForeground(options) {
-  const home = options.home;
-  const host = options.host ?? DEFAULT_BOARD_HOST;
-  const env = options.env ?? process.env;
-  const port = validatePort(options.port ?? defaultBoardPort(env));
-  const publicUrl = options.publicUrl ?? null;
-  if (!options.internalServe) {
-    const discovery = await discoverBoard(home, { env: options.env });
-    if (discovery.running && discovery.info) {
-      return reuseForeground(home, discovery.info, discovery, options.env);
-    }
-  } else {
-    const local = readBoardServerInfo(home);
-    if (local && probeBoardHealthSync(local)) {
-      return reuseForeground(home, local, { hcTerminal: null, source: "workspace" }, options.env);
-    }
-  }
-  const release = acquireStartLock(home, host, port);
-  if (!release) {
-    const deadline = Date.now() + 15e3;
-    while (Date.now() < deadline) {
-      const local = readBoardServerInfo(home);
-      if (local && probeBoardHealthSync(local)) {
-        return reuseForeground(home, local, { hcTerminal: null, source: "workspace" }, options.env);
-      }
-      await sleep(200);
-    }
-    throw new Error("Another board process holds the start lock and did not become healthy. Inspect .herdr-bots/runtime/board/start.lock.");
-  }
-  const controller = createBoardServer({ home, host, port, publicUrl, env: options.env });
-  try {
-    const info = await controller.start();
-    const hcTerminal = options.internalServe ? null : labelForegroundTerminal(controller, info, options.env);
-    return { mode: "serve", info, controller, hcTerminal };
-  } catch (error) {
-    release();
-    if (error.code === "EADDRINUSE") {
-      const deadline = Date.now() + 4e3;
-      while (Date.now() < deadline) {
-        const discovery = await discoverBoard(home, { env: options.env });
-        if (discovery.running && discovery.info) {
-          return reuseForeground(home, discovery.info, discovery, options.env);
-        }
-        const local = readBoardServerInfo(home);
-        if (local && await probeBoardHealth(local)) {
-          return reuseForeground(home, local, { hcTerminal: null, source: "workspace" }, options.env);
-        }
-        await sleep(150);
-      }
-      throw new Error(`Board port ${host}:${port} is already in use and no healthy board instance was discovered.`);
-    }
-    throw error;
-  }
-}
-function boardHcTerminals(options) {
-  const res = hcRun(["ls", "--all", "--json"], { ...options, timeout: 4e3 });
-  if (res.error || res.status !== 0) return null;
-  try {
-    const parsed = JSON.parse(res.stdout);
-    if (!Array.isArray(parsed.terminals)) return null;
-    return parsed.terminals.filter((terminal) => !String(terminal.address ?? "").includes("/")).map((terminal) => ({
-      address: String(terminal.address ?? ""),
-      name: typeof terminal.name === "string" ? terminal.name : void 0,
-      state: typeof terminal.state === "string" ? terminal.state : void 0
-    }));
-  } catch {
-    return null;
-  }
-}
-function cleanupFinishedBoardTerminals(options) {
-  const terminals = boardHcTerminals(options);
-  if (!terminals) return;
-  for (const terminal of terminals) {
-    if (terminal.name !== BOARD_TERMINAL_NAME) continue;
-    if (terminal.state === "live") continue;
-    hcRun(["rm", terminal.address], { ...options, timeout: 4e3 });
-  }
-}
-function hcBackgroundArgs(home, host, port, publicUrl, boardParent) {
-  const args = [
-    "run",
-    "--bg",
-    "--json",
-    "--name",
-    BOARD_TERMINAL_NAME,
-    "--cwd",
-    home,
-    ...boardParent ? ["--parent", boardParent] : ["--no-parent"],
-    "--outlive-parent",
-    "--no-notify",
-    "--rm",
-    "--label",
-    "kind=board",
-    "--label",
-    `board_home=${home}`,
-    "--label",
-    `board_port=${port}`,
-    "--label",
-    `board_host=${host}`
-  ];
-  if (publicUrl) args.push("--label", `board_public_url=${publicUrl}`);
-  args.push(
-    "--",
-    process.execPath,
-    cliEntryPath(),
-    "board",
-    "start",
-    "--home",
-    home,
-    "--host",
-    host,
-    "--port",
-    String(port),
-    ...publicUrl ? ["--public-url", publicUrl] : [],
-    "--internal-serve"
+  const ipv4 = entries.filter(
+    (entry) => typeof entry.address === "string" && entry.address.length > 0 && (entry.family === "IPv4" || entry.family === 4)
   );
-  return args;
-}
-function spawnDetachedBoard(home, host, port, publicUrl, env) {
-  const args = [
-    cliEntryPath(),
-    "board",
-    "start",
-    "--home",
-    home,
-    "--host",
-    host,
-    "--port",
-    String(port),
-    ...publicUrl ? ["--public-url", publicUrl] : [],
-    "--internal-serve"
-  ];
-  const child = spawn3(process.execPath, args, { detached: true, stdio: "ignore", env });
-  child.unref();
-}
-function registeredWorkspacesSync(info, requestedHome) {
-  const response = postBoardJsonSync(info, "GET", "/api/workspaces");
-  if (response.ok && isRecord(response.data) && Array.isArray(response.data.workspaces)) {
-    const list = response.data.workspaces.filter((entry) => typeof entry === "string");
-    if (list.length) return list;
+  const chosen = ipv4.find((entry) => !entry.internal) ?? ipv4[0];
+  if (!chosen?.address) {
+    throw new Error(
+      `Board host interface "${name}" has no IPv4 address. Available interfaces: ${names2.length ? names2.join(", ") : "(none)"}.`
+    );
   }
-  return [info.home, ...requestedHome !== info.home ? [requestedHome] : []];
-}
-function waitForLocalHealthSync(home, timeoutMs = 15e3) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    const local = readBoardServerInfo(home);
-    if (local && probeBoardHealthSync(local)) return local;
-    sleepSync(150);
-  }
-  return null;
-}
-function syncRunningReport(info, home, fields2) {
-  return runningReport(info, home, {
-    ...fields2,
-    workspaces: registeredWorkspacesSync(info, home)
-  });
-}
-function ensureBoardRunningSyncInternal(options) {
-  const home = options.home;
-  const env = options.env ?? process.env;
-  const hcOptions = { env };
-  const host = options.host ?? DEFAULT_BOARD_HOST;
-  const port = validatePort(options.port ?? defaultBoardPort(env));
-  const publicUrl = options.publicUrl ?? null;
-  let discovery = discoverBoardSync(home, hcOptions);
-  if (discovery.running && discovery.info) {
-    const hcTerminal = discovery.hcTerminal ?? (hcAvailable(hcOptions) ? findBoardHcTerminal(discovery.info, hcOptions) : null);
-    const registered2 = registerBoardWorkspaceSync(discovery.info, home);
-    return syncRunningReport(discovery.info, home, {
-      hcTerminal,
-      source: discovery.source ?? null,
-      started: false,
-      reused: true,
-      registered: registered2
-    });
-  }
-  if (hcAvailable(hcOptions)) {
-    let lastError = "";
-    for (let attempt = 0; attempt < 5; attempt++) {
-      cleanupFinishedBoardTerminals(hcOptions);
-      const res = hcRun(hcBackgroundArgs(home, host, port, publicUrl, options.boardParent ?? null), { env, timeout: 15e3 });
-      if (res.status === 0) {
-        const info2 = waitForLocalHealthSync(home, 15e3);
-        if (info2) {
-          discovery = discoverBoardSync(home, hcOptions);
-          const hcTerminal = discovery.hcTerminal ?? findBoardHcTerminal(info2, hcOptions);
-          const registered2 = registerBoardWorkspaceSync(info2, home);
-          return syncRunningReport(info2, home, {
-            hcTerminal,
-            source: "hc",
-            started: true,
-            reused: false,
-            registered: registered2
-          });
-        }
-        lastError = "board terminal started but did not become healthy";
-      } else {
-        lastError = `${res.stdout ?? ""}${res.stderr ?? ""}`.trim() || (res.error ? res.error.message : "hc run failed");
-      }
-      sleepSync(300);
-      discovery = discoverBoardSync(home, hcOptions);
-      if (discovery.running && discovery.info) {
-        const hcTerminal = discovery.hcTerminal ?? findBoardHcTerminal(discovery.info, hcOptions);
-        const registered2 = registerBoardWorkspaceSync(discovery.info, home);
-        return syncRunningReport(discovery.info, home, {
-          hcTerminal,
-          source: discovery.source ?? null,
-          started: false,
-          reused: true,
-          registered: registered2
-        });
-      }
-    }
-    throw new Error(`Failed to start background board via hc: ${lastError}`);
-  }
-  spawnDetachedBoard(home, host, port, publicUrl, env);
-  const info = waitForLocalHealthSync(home, 1e4);
-  if (!info) throw new Error("Board process did not become healthy");
-  const registered = registerBoardWorkspaceSync(info, home);
-  return syncRunningReport(info, home, { hcTerminal: null, source: "process", started: true, reused: false, registered });
-}
-function ensureBoardRunningSync(options) {
-  return ensureBoardRunningSyncInternal(options);
-}
-async function startBoardBackground(options) {
-  return ensureBoardRunningSyncInternal(options);
-}
-async function stopBoard(options) {
-  const home = options.home;
-  const env = options.env ?? process.env;
-  const hcOptions = { env };
-  const discovery = await discoverBoard(home, hcOptions);
-  let removedServerFile = null;
-  if (!discovery.running || !discovery.info) {
-    const stale = discovery.staleServerFile;
-    if (stale && existsSync5(stale)) {
-      rmSync3(stale, { force: true });
-      removedServerFile = stale;
-    }
-    cleanupStaleLock(home);
-    cleanupFinishedBoardTerminals(hcOptions);
-    return {
-      stopped: false,
-      running: false,
-      cleaned: Boolean(removedServerFile),
-      hostHome: null,
-      pid: null,
-      removedServerFile
-    };
-  }
-  const info = discovery.info;
-  const hcTerminal = discovery.hcTerminal ?? (hcAvailable(hcOptions) ? findBoardHcTerminal(info, hcOptions) : null);
-  const response = await postBoardJson(info, "POST", "/api/shutdown");
-  if (!response.ok && isPidAlive(info.pid)) {
-    try {
-      process.kill(info.pid, "SIGTERM");
-    } catch {
-    }
-  }
-  const deadline = Date.now() + (options.stopTimeoutMs ?? 6e3);
-  let alive = isPidAlive(info.pid);
-  while (alive && Date.now() < deadline) {
-    await sleep(100);
-    alive = isPidAlive(info.pid);
-  }
-  const healthy = alive ? await probeBoardHealth(info, 800) : false;
-  if (alive && healthy) {
-    return {
-      stopped: false,
-      running: true,
-      cleaned: false,
-      hostHome: info.home,
-      pid: info.pid,
-      removedServerFile: null,
-      error: `Board process ${info.pid} is still running after shutdown; inspect pid ${info.pid} and retry.`
-    };
-  }
-  const stopped = !alive;
-  const local = readBoardServerInfo(info.home);
-  if (local && local.pid === info.pid && local.token === info.token) {
-    rmSync3(boardPaths(info.home).serverFile, { force: true });
-    removedServerFile = boardPaths(info.home).serverFile;
-  }
-  cleanupStaleLock(info.home);
-  if (home !== info.home) {
-    const stale = boardPaths(home).serverFile;
-    if (existsSync5(stale)) {
-      rmSync3(stale, { force: true });
-      removedServerFile = stale;
-    }
-    cleanupStaleLock(home);
-  }
-  if (hcTerminal) {
-    const after = hcRun(["get", hcTerminal, "--json"], hcOptions);
-    if (after.status === 0) {
-      let detail = {};
-      try {
-        detail = JSON.parse(after.stdout);
-      } catch {
-      }
-      const finished = detail.state !== "live" || detail.name === BOARD_TERMINAL_NAME && typeof detail.pid === "number" && !isPidAlive(detail.pid);
-      if (finished) hcRun(["rm", hcTerminal], hcOptions);
-    }
-  }
-  cleanupFinishedBoardTerminals(hcOptions);
-  return {
-    stopped,
-    running: false,
-    cleaned: true,
-    hostHome: info.home,
-    pid: info.pid,
-    removedServerFile,
-    ...alive ? { error: `Board process ${info.pid} is no longer healthy but still alive.` } : {}
-  };
-}
-function cleanupStaleLock(home) {
-  const lockFile = boardPaths(home).lockFile;
-  try {
-    const holder = JSON.parse(readFileSync4(lockFile, "utf8"));
-    const started = holder.startedAt ? Date.parse(holder.startedAt) : 0;
-    const stale = typeof holder.pid !== "number" || !isPidAlive(holder.pid) || Number.isFinite(started) && Date.now() - started > 6e4;
-    if (stale) rmSync3(lockFile, { force: true });
-  } catch {
-    if (existsSync5(lockFile)) {
-      try {
-        rmSync3(lockFile, { force: true });
-      } catch {
-      }
-    }
-  }
-}
-async function boardPlanState(options) {
-  const host = options.host ?? DEFAULT_BOARD_HOST;
-  const env = options.env ?? process.env;
-  const port = validatePort(options.port ?? defaultBoardPort(env));
-  const topLevel = options.topLevel ?? true;
-  const bg = options.bg ?? false;
-  const reason = options.reason ?? "default";
-  const herdrTab = topLevel && Boolean(options.herdrTab);
-  const callerTabId = herdrTab ? env.HC_TERMINAL_ID ?? null : null;
-  if (!options.enabled) {
-    return {
-      enabled: false,
-      action: "disabled",
-      running: false,
-      url: null,
-      hostHome: null,
-      host,
-      port,
-      sources: options.sources ?? null,
-      reason,
-      topLevel,
-      mount: null,
-      parent: null,
-      attach: false,
-      attachCommand: null,
-      boardParent: null
-    };
-  }
-  const hcOk = hcAvailable({ env });
-  const mountFor = (boardTerminal, reused) => {
-    if (herdrTab) {
-      return { mount: "agent", parent: callerTabId };
-    }
-    if (topLevel) {
-      if (!hcOk) return { mount: null, parent: null };
-      if (reused && !boardTerminal) return { mount: null, parent: null };
-      return { mount: "board", parent: boardTerminal ?? BOARD_TERMINAL_NAME };
-    }
-    return { mount: hcOk ? "agent" : null, parent: hcOk ? env.HC_TERMINAL_ID ?? null : null };
-  };
-  const discovery = await discoverBoard(options.home, { env });
-  if (discovery.running && discovery.info) {
-    const hcTerminal = discovery.hcTerminal ?? (hcOk ? findBoardHcTerminal(discovery.info, { env }) : null);
-    const { mount: mount2, parent: parent2 } = mountFor(hcTerminal, true);
-    const attach2 = topLevel && !herdrTab && !bg && hcOk && hcTerminal !== null;
-    return {
-      enabled: true,
-      action: "reuse",
-      running: true,
-      url: baseUrlFor(discovery.info.host, discovery.info.port, discovery.info.publicUrl),
-      hostHome: discovery.info.home,
-      host: discovery.info.host,
-      port: discovery.info.port,
-      pid: discovery.info.pid,
-      hcTerminal,
-      source: discovery.source ?? void 0,
-      sources: options.sources ?? null,
-      reason,
-      topLevel,
-      mount: mount2,
-      parent: parent2,
-      attach: attach2,
-      attachCommand: attach2 ? "hc attach --history 200 <id>" : null,
-      boardParent: null
-    };
-  }
-  const attach = topLevel && !herdrTab && !bg && hcOk;
-  const { mount, parent } = mountFor(null, false);
-  return {
-    enabled: true,
-    action: "will-start",
-    running: false,
-    url: null,
-    hostHome: null,
-    host,
-    port,
-    sources: options.sources ?? null,
-    reason,
-    topLevel,
-    mount,
-    parent,
-    attach,
-    attachCommand: attach ? "hc attach --history 200 <id>" : null,
-    boardParent: herdrTab ? callerTabId : null
-  };
+  return chosen.address;
 }
 
-// src/core/jsonc.ts
-import { readFileSync as readFileSync5 } from "node:fs";
+// src/core/local-config.ts
+import { existsSync as existsSync4, readFileSync as readFileSync4 } from "node:fs";
+import { dirname as dirname4, resolve as resolve4 } from "node:path";
 
 // node_modules/jsonc-parser/lib/esm/impl/scanner.js
 function createScanner(text, ignoreTrivia = false) {
@@ -7768,7 +5313,120 @@ function applyEdits(text, edits) {
   return text;
 }
 
+// src/core/launch.ts
+import { dirname as dirname2, isAbsolute as isAbsolute2, resolve as resolve2 } from "node:path";
+function normalizeProvider(provider) {
+  const value = provider?.trim();
+  return !value || value === "default" || value === "\u9ED8\u8BA4" ? null : value;
+}
+function normalize(entry, file, path2, fallback) {
+  const envKeys = Object.keys(entry.env ?? {});
+  const command = entry.command && expandTilde(entry.command);
+  return {
+    cli: entry.cli.trim(),
+    provider: normalizeProvider(entry.provider),
+    model: entry.model?.trim() || null,
+    thinking: entry.thinking?.trim() || null,
+    fallback,
+    ...command && { command: !isAbsolute2(command) && /[/\\]/.test(command) ? resolve2(dirname2(file), command) : command },
+    ...entry.args?.length && { args: entry.args },
+    // 启动计划可序列化。环境值只在实际启动目标进程时读取。
+    ...envKeys.length && { envKeys, envSource: { file, path: [...path2, "env"] } }
+  };
+}
+function configuredCommands(config) {
+  const commands = /* @__PURE__ */ new Map();
+  function visit2(entry) {
+    if (!commands.has(entry.cli)) commands.set(entry.cli, /* @__PURE__ */ new Set());
+    commands.get(entry.cli).add(entry.command);
+    entry.fallback.forEach(visit2);
+  }
+  config.launches.forEach(visit2);
+  return commands;
+}
+function collectLaunches(layers) {
+  const bindings = /* @__PURE__ */ new Map();
+  const definitions = /* @__PURE__ */ new Map();
+  for (const { file, defaults, bots, roles, launches: launches2 } of layers) {
+    let bind2 = function(path2, entry) {
+      if (entry) bindings.set(path2.join("."), { entry, file, path: [...path2, "launch"] });
+    };
+    var bind = bind2;
+    for (const [name, entry] of Object.entries(launches2 ?? {})) definitions.set(name, { entry, file });
+    bind2(["defaults"], defaults?.launch);
+    for (const [ref, bot] of Object.entries(bots ?? {})) bind2(["bots", ref], bot.launch);
+    for (const [id, role] of Object.entries(roles ?? {})) bind2(["roles", id], role.launch);
+  }
+  const namedLaunches = /* @__PURE__ */ new Map();
+  const visiting = /* @__PURE__ */ new Set();
+  function expand(entry, file, path2) {
+    if (typeof entry === "string") return named(entry, file, path2);
+    const fallback = (entry.fallback ?? []).map((item, index) => expand(item, file, [...path2, "fallback", index]));
+    return normalize(entry, file, path2, fallback);
+  }
+  function named(name, file, path2) {
+    const cached = namedLaunches.get(name);
+    if (cached) return cached;
+    const definition = definitions.get(name);
+    if (!definition || visiting.has(name)) {
+      const key = path2.map((part, i) => typeof part === "number" ? `[${part}]` : (i ? "." : "") + part).join("");
+      const reason = definition ? `circular launch reference: ${[...visiting, name].join(" -> ")}` : `unknown launch "${name}"`;
+      throw new Error(`Invalid config (${file}) ${key}: ${reason}`);
+    }
+    visiting.add(name);
+    const launch = {
+      ...expand(definition.entry, definition.file, ["launches", name]),
+      name,
+      matchedBy: "launches." + name,
+      sourceFile: definition.file
+    };
+    visiting.delete(name);
+    namedLaunches.set(name, launch);
+    return launch;
+  }
+  for (const [name, { file }] of definitions) named(name, file, ["launches", name]);
+  const launches = /* @__PURE__ */ new Map();
+  for (const [matchedBy, { entry, file, path: path2 }] of bindings) {
+    const launch = expand(entry, file, path2);
+    launches.set(matchedBy, { ...launch, matchedBy, sourceFile: launch.sourceFile ?? file });
+  }
+  return { launches, namedLaunches };
+}
+function resolveLaunch(config, {
+  role,
+  botRef,
+  overrides = {},
+  fallbackIndex = null
+} = {}) {
+  const { launches, namedLaunches } = config;
+  let base;
+  if (overrides.launch !== void 0) {
+    if (overrides.cli !== void 0) throw new Error("Choose either --launch or --cli.");
+    const named = namedLaunches.get(overrides.launch);
+    if (!named) throw new Error(`Unknown launch "${overrides.launch}". Define it in launches or check --launch.`);
+    base = { ...named, matchedBy: "explicit" };
+  } else {
+    base = (role && launches.get(`roles.${role.team}/${role.role}`)) ?? (botRef ? launches.get("bots." + botRef) : void 0) ?? launches.get("defaults");
+  }
+  if (fallbackIndex !== null) {
+    const next = base?.fallback[fallbackIndex];
+    if (!base || !next) throw new Error(`Fallback index ${fallbackIndex} out of range for ${base?.matchedBy ?? "defaults"} (available: ${base?.fallback.length ?? 0}).`);
+    base = { ...next, sourceFile: next.sourceFile ?? base.sourceFile, matchedBy: `${base.matchedBy}.fallback[${fallbackIndex}]` };
+  }
+  if (overrides.cli && overrides.cli !== base?.cli) {
+    base = { ...normalize({ cli: overrides.cli }, config.file, [], []), matchedBy: "explicit", sourceFile: null };
+  }
+  if (!base) throw new Error(`No launch found for "${botRef ?? "defaults"}" in ${config.file}. Set defaults.launch or a specific launch.`);
+  return {
+    ...base,
+    provider: overrides.provider !== void 0 ? normalizeProvider(overrides.provider) : base.provider,
+    model: overrides.model ?? base.model,
+    thinking: overrides.thinking ?? base.thinking
+  };
+}
+
 // src/core/jsonc.ts
+import { readFileSync as readFileSync2 } from "node:fs";
 function parseJsonc(source, label = "<jsonc>") {
   const errors = [];
   const parsed = parse2(source, errors, {
@@ -7783,8 +5441,3372 @@ function parseJsonc(source, label = "<jsonc>") {
   return parsed;
 }
 function readJsoncFile(filePath) {
-  const raw = readFileSync5(filePath, "utf8");
+  const raw = readFileSync2(filePath, "utf8");
   return parseJsonc(raw, filePath);
+}
+
+// src/core/repo-docs.ts
+import {
+  existsSync as existsSync3,
+  mkdirSync,
+  readdirSync as readdirSync2,
+  readFileSync as readFileSync3,
+  realpathSync as realpathSync2,
+  statSync as statSync2,
+  writeFileSync
+} from "node:fs";
+import { spawnSync } from "node:child_process";
+import { basename as basename2, dirname as dirname3, isAbsolute as isAbsolute3, join as join4, relative as relative2, resolve as resolve3 } from "node:path";
+function realOrResolve(targetPath) {
+  const abs = resolve3(targetPath);
+  try {
+    return realpathSync2(abs);
+  } catch {
+    return abs;
+  }
+}
+function isInsideDir(targetPath, baseDir) {
+  const rel = relative2(realOrResolve(baseDir), realOrResolve(targetPath));
+  return rel === "" || !rel.startsWith("..") && !isAbsolute3(rel);
+}
+function isInsideBotsHome(targetPath, homeOpts) {
+  const paths = resolveBotsPaths(homeOpts);
+  return isInsideDir(targetPath, isPersonalWorkspace(paths.home) ? paths.metaDir : paths.home);
+}
+function safeJoinInside(baseDir, relPath) {
+  if (!relPath || typeof relPath !== "string") {
+    throw new Error("Expected a non-empty relative file path.");
+  }
+  if (isAbsolute3(relPath)) {
+    throw new Error(`Path must be relative, got absolute path: "${relPath}"`);
+  }
+  const base = resolve3(baseDir);
+  const full = resolve3(base, relPath);
+  const rel = relative2(base, full);
+  if (rel === "" || rel.startsWith("..") || isAbsolute3(rel)) {
+    throw new Error(`Path escapes target directory: "${relPath}"`);
+  }
+  return full;
+}
+function encodeRepoPath(absPath) {
+  const trimmed = resolve3(absPath).replace(/[/\\]+$/, "");
+  let encoded = trimmed.replace(/[:/\\]+/g, "--");
+  if (!encoded.startsWith("--")) {
+    encoded = `--${encoded}`;
+  }
+  if (!encoded.endsWith("--")) {
+    encoded = `${encoded}--`;
+  }
+  return encoded;
+}
+function resolveCanonicalRepoRoot(targetDir) {
+  const abs = realOrResolve(targetDir);
+  if (!existsSync3(abs)) {
+    return abs;
+  }
+  const probeDir = statSync2(abs).isDirectory() ? abs : dirname3(abs);
+  const res = spawnSync(
+    "git",
+    ["-C", probeDir, "rev-parse", "--path-format=absolute", "--git-common-dir"],
+    { encoding: "utf8" }
+  );
+  let gitCommonDir = res.status === 0 ? res.stdout.trim() : "";
+  if (!gitCommonDir) {
+    const fallback = spawnSync("git", ["-C", probeDir, "rev-parse", "--git-common-dir"], {
+      encoding: "utf8"
+    });
+    if (fallback.status === 0 && fallback.stdout.trim()) {
+      gitCommonDir = resolve3(probeDir, fallback.stdout.trim());
+    }
+  }
+  if (!gitCommonDir) {
+    return probeDir;
+  }
+  const resolvedGitDir = realOrResolve(gitCommonDir);
+  if (basename2(resolvedGitDir) === ".git") {
+    return dirname3(resolvedGitDir);
+  }
+  return resolvedGitDir;
+}
+function resolveRepoContext({
+  cwd,
+  repo = null,
+  noRepo = false,
+  homeOpts
+} = {}) {
+  if (noRepo) return null;
+  const paths = resolveBotsPaths(homeOpts);
+  const rawTarget = repo ? resolve3(repo) : cwd ? resolve3(cwd) : null;
+  if (!rawTarget) return null;
+  if (!repo && isInsideBotsHome(rawTarget, paths.home)) {
+    return null;
+  }
+  const repoRoot = resolveCanonicalRepoRoot(rawTarget);
+  const encoded = encodeRepoPath(repoRoot);
+  const dir = join4(paths.repoDocsDir, encoded);
+  const agentsPath = join4(dir, "AGENTS.md");
+  const skillsPath = join4(dir, "skills");
+  return {
+    repoRoot,
+    encoded,
+    dir,
+    exists: existsSync3(dir) && statSync2(dir).isDirectory(),
+    agentsFile: existsSync3(agentsPath) && statSync2(agentsPath).isFile() ? agentsPath : null,
+    skillsDir: existsSync3(skillsPath) && statSync2(skillsPath).isDirectory() ? skillsPath : null
+  };
+}
+function listRepoDocs(homeOpts) {
+  const paths = resolveBotsPaths(homeOpts);
+  if (!existsSync3(paths.repoDocsDir)) return [];
+  const items = [];
+  for (const entry of readdirSync2(paths.repoDocsDir, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const dir = join4(paths.repoDocsDir, entry.name);
+    const agentsPath = join4(dir, "AGENTS.md");
+    const skillsPath = join4(dir, "skills");
+    const skillNames = existsSync3(skillsPath) && statSync2(skillsPath).isDirectory() ? readdirSync2(skillsPath, { withFileTypes: true }).filter((d3) => d3.isDirectory()).map((d3) => d3.name).sort() : [];
+    items.push({
+      encoded: entry.name,
+      dir,
+      hasAgents: existsSync3(agentsPath) && statSync2(agentsPath).isFile(),
+      skills: skillNames
+    });
+  }
+  return items.sort((a, b3) => a.encoded.localeCompare(b3.encoded));
+}
+function readRepoDoc({
+  cwd,
+  repo,
+  file = "AGENTS.md",
+  homeOpts
+} = {}) {
+  const ctx = resolveRepoContext({ cwd, repo, homeOpts });
+  if (!ctx) {
+    throw new Error(
+      "Could not resolve a target repository. Pass --repo <path> or run from inside a target repository."
+    );
+  }
+  const targetFile = safeJoinInside(ctx.dir, file);
+  if (!existsSync3(targetFile)) {
+    throw new Error(`Repo memory file not found: ${targetFile}`);
+  }
+  return {
+    ...ctx,
+    file: targetFile,
+    content: readFileSync3(targetFile, "utf8")
+  };
+}
+function writeRepoDoc({
+  cwd,
+  repo,
+  file = "AGENTS.md",
+  content,
+  append = false,
+  homeOpts
+}) {
+  if (typeof content !== "string") {
+    throw new Error("Missing content to write.");
+  }
+  const ctx = resolveRepoContext({ cwd, repo, homeOpts });
+  if (!ctx) {
+    throw new Error(
+      "Could not resolve a target repository. Pass --repo <path> or run from inside a target repository."
+    );
+  }
+  const targetFile = safeJoinInside(ctx.dir, file);
+  mkdirSync(dirname3(targetFile), { recursive: true });
+  if (append && existsSync3(targetFile)) {
+    const existing = readFileSync3(targetFile, "utf8");
+    const sep3 = existing.length === 0 || existing.endsWith("\n") ? "" : "\n";
+    writeFileSync(targetFile, `${existing}${sep3}${content}`, "utf8");
+  } else {
+    writeFileSync(targetFile, content, "utf8");
+  }
+  return {
+    ...ctx,
+    file: targetFile,
+    append: Boolean(append)
+  };
+}
+
+// src/core/local-config.ts
+var scopes = ["cwd", "bot", "repo"];
+var skillName = /^[^\s./\\:*?"<>|\x00-\x1f][^/\\:*?"<>|\x00-\x1f]*$/u;
+var peerAlias = /^[^\s:/\\\x00-\x1f\x7f]+$/u;
+var reservedPeerAliases = /* @__PURE__ */ new Set(["__proto__", "prototype", "constructor", ".", ".."]);
+var launchName = /^[a-z0-9][a-z0-9_-]*$/;
+var roleId = /^[a-z0-9][a-z0-9_-]*\/[a-z0-9][a-z0-9_-]*$/;
+function checkEnv(value, label) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error(`${label}: expected an environment object`);
+  const names2 = /* @__PURE__ */ new Set();
+  for (const [name, v2] of Object.entries(value)) {
+    const upper = name.toUpperCase();
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) || names2.has(upper) || /^(?:BOTS_|HC_|HERDR_BOTS_|LD_|DYLD_|PI_CODING_AGENT_|(?:HOME|PATH|USERPROFILE|NODE_OPTIONS|NODE_PATH|CODEX_HOME|CLAUDE_CONFIG_DIR|GEMINI_HOME|XDG_CONFIG_HOME|__PROTO__)$)/.test(upper)) {
+      throw new Error(`${label}: invalid, repeated or reserved variable "${name}"`);
+    }
+    if (typeof v2 !== "string" || v2.includes("\0")) throw new Error(`${label}.${name}: expected a string without NUL`);
+    names2.add(upper);
+  }
+}
+var managedFlags = /* @__PURE__ */ new Set([
+  "--",
+  "--cli",
+  "--provider",
+  "--model",
+  "-m",
+  "--thinking",
+  "--effort",
+  "--mode",
+  "--sandbox",
+  "-s",
+  "--dangerously-skip-permissions",
+  "--dangerously-bypass-approvals-and-sandbox",
+  "--dangerously-bypass-hook-trust",
+  "--approve",
+  "--no-approve",
+  "-na",
+  "--ask-for-approval",
+  "-a",
+  "--full-auto",
+  "--yolo",
+  "--tools",
+  "--exclude-tools",
+  "--agent-dir",
+  "--session",
+  "--session-dir",
+  "--session-id",
+  "--resume",
+  "--continue",
+  "--fork",
+  "--no-session",
+  "--no-daemon",
+  "--cd",
+  "-C",
+  "--add-dir",
+  "--config",
+  "-c",
+  "--settings",
+  "--append-system-prompt",
+  "--prompt",
+  "--print",
+  "-p",
+  "--no-context-files",
+  "--no-skills",
+  "--skill"
+]);
+function hasProtoKey(source, property) {
+  const root2 = parseTree2(source);
+  if (!root2 || root2.type !== "object" || !root2.children) return false;
+  return root2.children.filter((child) => child.type === "property" && child.children?.[0]?.value === property).some((child) => {
+    const node = child.children?.[1];
+    return node?.type === "object" && Boolean(node.children?.some(
+      (entry) => entry.type === "property" && entry.children?.[0]?.value === "__proto__"
+    ));
+  });
+}
+function parseConfig(file, content) {
+  function invalid(key, reason) {
+    throw new Error(`Invalid config (${file}) ${key}: ${reason}`);
+  }
+  function object(value, key) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) invalid(key, "expected an object");
+    return value;
+  }
+  function settings(raw, prefix) {
+    for (const [key, value] of Object.entries(raw)) {
+      if (key === "trust") {
+        if (value !== "inherit" && value !== "always" && value !== "never") {
+          invalid(prefix + key, "expected inherit, always or never");
+        }
+        continue;
+      }
+      if (key === "board") {
+        if (typeof value !== "boolean") invalid(prefix + key, "expected a boolean");
+        continue;
+      }
+      if (key !== "skills" && key !== "context") invalid(prefix + key, "unknown setting");
+      const section = prefix + key;
+      for (const [scope, selection] of Object.entries(object(value, section))) {
+        const field = `${section}.${scope}`;
+        if (!scopes.some((name) => name === scope)) invalid(field, "expected cwd, bot or repo");
+        if (typeof selection === "boolean") continue;
+        if (key === "context") invalid(field, "expected a boolean");
+        if (!Array.isArray(selection) || selection.some(
+          (name) => typeof name !== "string" || !skillName.test(name) || name !== name.trim()
+        )) invalid(field, "expected a boolean or a list of skill directory names");
+      }
+    }
+    return raw;
+  }
+  function boardValue(key, read) {
+    try {
+      return read();
+    } catch (error) {
+      invalid(key, error instanceof Error ? error.message : String(error));
+    }
+  }
+  function boardLayer(value, key) {
+    const entry = object(value, key);
+    const result = {};
+    for (const [name, field] of Object.entries(entry)) {
+      const at = `${key}.${name}`;
+      if (name === "host") {
+        result.host = boardValue(at, () => normalizeBoardHost(field));
+      } else if (name === "port") {
+        result.port = boardValue(at, () => normalizeBoardPort(field));
+      } else if (name === "publicUrl") {
+        result.publicUrl = boardValue(at, () => normalizeBoardPublicUrl(field));
+      } else {
+        invalid(at, "unknown setting");
+      }
+    }
+    return result;
+  }
+  function launchRef(value, key) {
+    if (typeof value !== "string") return launch(value, key);
+    if (!launchName.test(value)) invalid(key, "expected a launch name");
+    return value;
+  }
+  function launch(value, key) {
+    const entry = object(value, key);
+    if (typeof entry.cli !== "string" || !entry.cli.trim()) invalid(key, 'missing "cli"');
+    for (const [name, field] of Object.entries(entry)) {
+      const at = `${key}.${name}`;
+      if (name === "fallback") {
+        if (!Array.isArray(field)) invalid(at, "expected an array");
+        field.forEach((item, i) => launchRef(item, `${at}[${i}]`));
+      } else if (name === "env") {
+        checkEnv(field, `Invalid config (${file}) ${at}`);
+      } else if (name === "args") {
+        if (!Array.isArray(field) || field.some((v2) => typeof v2 !== "string" || v2.includes("\0"))) {
+          invalid(at, "expected an array of argument strings");
+        }
+        for (const arg of field) {
+          const flag = arg.split("=", 1)[0];
+          if (managedFlags.has(flag) || /^-[acCmps].+/.test(flag)) invalid(at, `managed argument "${flag}"`);
+        }
+      } else if (name === "command") {
+        if (typeof field !== "string" || !field.trim() || /[\r\n\0]/.test(field)) invalid(at, "expected an executable name or path");
+      } else if (!["cli", "provider", "model", "thinking"].includes(name)) {
+        invalid(at, "unknown launch setting");
+      } else if ((name === "cli" || field !== null) && (typeof field !== "string" || field.includes("\0"))) {
+        invalid(at, "expected a string");
+      }
+    }
+    return entry;
+  }
+  function override(raw, key) {
+    const { launch: binding, ...rest } = raw;
+    const result = settings(rest, key + ".");
+    if (binding !== void 0) result.launch = launchRef(binding, key + ".launch");
+    return result;
+  }
+  const source = content === void 0 ? readFileSync4(file, "utf8") : content;
+  const input = parseJsonc(source, file);
+  const { $schema, extends: parents, launches, bots, roles, defaults, trustedRoots: trustedRoots2, peers, board, ...unknown } = object(input, "root");
+  if ($schema !== void 0 && typeof $schema !== "string") invalid("$schema", "expected a string");
+  const doc = {};
+  if (trustedRoots2 !== void 0) {
+    if (!Array.isArray(trustedRoots2) || trustedRoots2.some(
+      (root2) => typeof root2 !== "string" || !root2.trim() || root2 !== root2.trim() || root2.includes("\0")
+    )) invalid("trustedRoots", "expected a list of non-empty directory paths");
+    doc.trustedRoots = trustedRoots2;
+  }
+  if (board !== void 0) {
+    if (hasProtoKey(source, "board")) invalid("board.__proto__", "reserved property");
+    doc.board = boardLayer(board, "board");
+  }
+  if (peers !== void 0) {
+    const entries = object(peers, "peers");
+    const resolved = {};
+    if (hasProtoKey(source, "peers")) invalid("peers.__proto__", "invalid peer alias");
+    for (const [alias, target2] of Object.entries(entries)) {
+      const field = "peers." + alias;
+      if (!peerAlias.test(alias) || reservedPeerAliases.has(alias)) invalid(field, "invalid peer alias");
+      if (typeof target2 !== "string" || !target2.trim() || target2.includes("\0")) {
+        invalid(field, "expected a non-empty path string without NUL");
+      }
+      resolved[alias] = target2;
+    }
+    doc.peers = resolved;
+  }
+  for (const key of Object.keys(unknown)) invalid(key, "unknown setting");
+  if (parents !== void 0) {
+    for (const path2 of Array.isArray(parents) ? parents : [parents]) {
+      if (typeof path2 !== "string" || !path2.trim()) invalid("extends", "expected non-empty file paths");
+    }
+    doc.extends = parents;
+  }
+  if (launches !== void 0) {
+    doc.launches = Object.fromEntries(Object.entries(object(launches, "launches")).map(([key, value]) => {
+      if (!launchName.test(key)) invalid("launches." + key, "invalid launch name");
+      return [key, launch(value, "launches." + key)];
+    }));
+  }
+  if (defaults !== void 0) doc.defaults = override(object(defaults, "defaults"), "defaults");
+  if (bots !== void 0) {
+    doc.bots = Object.fromEntries(Object.entries(object(bots, "bots")).map(([key, value]) => {
+      const field = "bots." + key;
+      return [key, override(object(value, field), field)];
+    }));
+  }
+  if (roles !== void 0) {
+    doc.roles = Object.fromEntries(Object.entries(object(roles, "roles")).map(([id, value]) => {
+      const field = "roles." + id;
+      if (!roleId.test(id)) invalid(field, "expected team/role");
+      const { bot, ...rest } = object(value, field);
+      const entry = override(rest, field);
+      if (bot !== void 0) {
+        if (typeof bot !== "string" || !bot.trim()) invalid(field + ".bot", "expected a bot reference");
+        entry.bot = bot;
+      }
+      return [id, entry];
+    }));
+  }
+  return doc;
+}
+function collect(file, layers, visiting = /* @__PURE__ */ new Set(), content) {
+  if (visiting.has(file)) throw new Error(`Circular "extends" detected in config: ${file}`);
+  visiting.add(file);
+  const doc = parseConfig(file, content);
+  const parents = doc.extends ?? [];
+  for (const spec of Array.isArray(parents) ? parents : [parents]) {
+    const path2 = resolve4(dirname4(file), expandTilde(spec.trim()));
+    if (!existsSync4(path2)) throw new Error(`Config file not found: ${path2} (extended by ${file})`);
+    collect(path2, layers, visiting);
+  }
+  visiting.delete(file);
+  layers.push({ ...doc, file });
+}
+function loadConfig(homeOpts, candidate) {
+  const { localConfigFile: file } = resolveBotsPaths(homeOpts);
+  const layers = [];
+  if (candidate !== void 0 || existsSync4(file)) collect(file, layers, /* @__PURE__ */ new Set(), candidate);
+  return { file, layers, ...collectLaunches(layers) };
+}
+function resolveBoardConfig(config) {
+  const result = {};
+  for (const layer of config.layers) {
+    const entry = layer.board;
+    if (!entry) continue;
+    if (Object.hasOwn(entry, "host")) result.host = entry.host;
+    if (Object.hasOwn(entry, "port")) result.port = entry.port;
+    if (Object.hasOwn(entry, "publicUrl")) result.publicUrl = entry.publicUrl;
+  }
+  return result;
+}
+function roleOverrides(config, { team, role }) {
+  return config.layers.flatMap((layer) => {
+    const entry = layer.roles?.[team + "/" + role];
+    return entry ? [{ entry, file: layer.file, key: `roles.${team}/${role}` }] : [];
+  });
+}
+function trustedRoots(config) {
+  const layer = [...config.layers].reverse().find((layer2) => layer2.trustedRoots !== void 0);
+  return {
+    file: layer?.file,
+    paths: layer?.trustedRoots?.map((root2) => resolve4(dirname4(layer.file), expandTilde(root2))) ?? []
+  };
+}
+function resolveSettings(config, bot, ref, cwd, role) {
+  const context = { cwd: bot.inheritCwdContext, bot: true, repo: true };
+  const skills = {
+    cwd: bot.inheritCwdContext && !isInsideBotsHome(cwd, bot.home),
+    bot: true,
+    repo: true
+  };
+  const sources = {};
+  let trust = "inherit";
+  let board = bot.board;
+  const roots = trustedRoots(config);
+  if (roots.file) sources.trustedRoots = { file: roots.file, key: "trustedRoots" };
+  const overrides = [
+    ...config.layers.map((layer) => ({ entry: layer.defaults, file: layer.file, key: "defaults" })),
+    ...config.layers.map((layer) => ({ entry: layer.bots?.[ref], file: layer.file, key: `bots.${ref}` })),
+    ...role ? roleOverrides(config, role) : []
+  ];
+  for (const { entry, file, key: prefix } of overrides) {
+    if (!entry) continue;
+    if (entry.trust !== void 0) {
+      trust = entry.trust;
+      sources.trust = { file, key: `${prefix}.trust` };
+    }
+    if (entry.board !== void 0) {
+      board = entry.board;
+      sources.board = { file, key: `${prefix}.board` };
+    }
+    for (const scope of scopes) {
+      for (const key of ["context", "skills"]) {
+        if (entry[key]?.[scope] === void 0) continue;
+        const field = `${key}.${scope}`;
+        sources[field] = { file, key: `${prefix}.${field}` };
+      }
+    }
+    Object.assign(context, entry.context);
+    Object.assign(skills, entry.skills);
+  }
+  return { chain: config.layers.map((layer) => layer.file), context, skills, trust, board, trustedRoots: roots.paths, sources };
+}
+
+// src/core/board-config.ts
+function parseEnvPort(raw) {
+  if (raw === void 0) return void 0;
+  const value = raw.trim();
+  if (!value || !/^\d+$/.test(value)) return void 0;
+  try {
+    return normalizeBoardPort(Number(value));
+  } catch {
+    return void 0;
+  }
+}
+function resolveBoardSettings(options = {}) {
+  const env = options.env ?? process.env;
+  const config = options.config ?? (options.home !== void 0 ? loadConfig(options.home) : void 0);
+  const workspace = config ? resolveBoardConfig(config) : {};
+  let host = workspace.host ?? DEFAULT_BOARD_HOST;
+  let port = workspace.port ?? DEFAULT_BOARD_PORT;
+  let publicUrl = workspace.publicUrl ?? null;
+  const envHost = env.BOTS_BOARD_HOST;
+  if (envHost !== void 0 && envHost !== "") {
+    host = readBoardHost(envHost, "BOTS_BOARD_HOST");
+  }
+  const envPort = parseEnvPort(env.BOTS_BOARD_PORT);
+  if (envPort !== void 0) port = envPort;
+  const envPublicUrl = env.BOTS_BOARD_PUBLIC_URL;
+  if (envPublicUrl !== void 0 && envPublicUrl !== "") {
+    publicUrl = readBoardPublicUrl(envPublicUrl, "BOTS_BOARD_PUBLIC_URL");
+  }
+  if (options.host !== void 0) host = readBoardHost(options.host, "--host");
+  if (options.port !== void 0) port = readBoardPort(options.port, "--port");
+  if (options.publicUrlSpecified || options.publicUrl !== void 0) {
+    publicUrl = options.publicUrl === null || options.publicUrl === void 0 ? null : readBoardPublicUrl(options.publicUrl, "--public-url");
+  }
+  return { host: options.resolveHost === false ? host : resolveBoardHost(host), port, publicUrl };
+}
+
+// src/core/board.ts
+var BOARD_TERMINAL_NAME = "bots-board";
+var BOARD_PREVIEW_LIMIT = 256 * 1024;
+function defaultBoardPort(env = process.env) {
+  const raw = env.BOTS_BOARD_PORT;
+  if (typeof raw !== "string" || !raw.trim()) return DEFAULT_BOARD_PORT;
+  const value = Number(raw.trim());
+  return Number.isInteger(value) && value >= 1 && value <= 65535 ? value : DEFAULT_BOARD_PORT;
+}
+function boardPaths(home) {
+  const dir = join5(resolve5(home), ".herdr-bots", "runtime", "board");
+  return {
+    dir,
+    itemsDir: join5(dir, "items"),
+    serverFile: join5(dir, "server.json"),
+    lockFile: join5(dir, "start.lock"),
+    workspacesFile: join5(dir, "workspaces.json")
+  };
+}
+function boardItemFile(home, id) {
+  if (!/^[A-Za-z0-9_-]{1,80}$/.test(id)) throw new Error(`Invalid board item id "${id}"`);
+  return join5(boardPaths(home).itemsDir, `${id}.json`);
+}
+function boardItemDeliveryLock(home, id) {
+  return join5(boardPaths(home).itemsDir, `${id}.deliver.lock`);
+}
+function atomicWriteJson(file, value, mode = 384) {
+  mkdirSync2(dirname5(file), { recursive: true, mode: 448 });
+  const temp = `${file}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
+  try {
+    writeFileSync2(temp, `${JSON.stringify(value, null, 2)}
+`, { encoding: "utf8", flag: "wx", mode });
+    if (process.platform !== "win32") chmodSync(temp, mode);
+    renameSync(temp, file);
+    if (process.platform !== "win32") chmodSync(file, mode);
+  } finally {
+    rmSync(temp, { force: true });
+  }
+}
+function readJsonFile(file) {
+  try {
+    if (!existsSync5(file)) return null;
+    return JSON.parse(readFileSync5(file, "utf8"));
+  } catch {
+    return null;
+  }
+}
+function isRecord(value) {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+function isDirectory(path2) {
+  try {
+    return statSync3(path2).isDirectory();
+  } catch {
+    return false;
+  }
+}
+function canonicalPath(path2) {
+  try {
+    return realpathSync3(path2);
+  } catch {
+    return resolve5(path2);
+  }
+}
+function sameBoardHome(a, b3) {
+  return canonicalPath(a) === canonicalPath(b3);
+}
+function isInsideDir2(target2, baseDir) {
+  const rel = relative3(canonicalPath(baseDir), canonicalPath(target2));
+  return rel === "" || !rel.startsWith("..") && !rel.startsWith(`..${sep}`);
+}
+function readBoardServerInfo(home) {
+  const raw = readJsonFile(boardPaths(home).serverFile);
+  if (!raw || typeof raw.token !== "string" || typeof raw.pid !== "number" || typeof raw.host !== "string" || typeof raw.port !== "number" || typeof raw.home !== "string" || typeof raw.startedAt !== "string") {
+    return null;
+  }
+  return {
+    token: raw.token,
+    pid: raw.pid,
+    host: raw.host,
+    port: raw.port,
+    home: raw.home,
+    publicUrl: typeof raw.publicUrl === "string" && raw.publicUrl ? raw.publicUrl : null,
+    startedAt: raw.startedAt,
+    url: typeof raw.url === "string" ? raw.url : baseUrlFor(raw.host, raw.port, typeof raw.publicUrl === "string" && raw.publicUrl ? raw.publicUrl : null)
+  };
+}
+function baseUrlFor(host, port, publicUrl = null) {
+  if (publicUrl) return publicUrl.replace(/\/+$/, "");
+  const displayHost2 = host === "0.0.0.0" || host === "::" ? "127.0.0.1" : host;
+  const normalized = displayHost2.includes(":") && !displayHost2.startsWith("[") ? `[${displayHost2}]` : displayHost2;
+  return `http://${normalized}:${port}`;
+}
+function tokenUrlFor(info, id) {
+  const base = info.publicUrl ? info.publicUrl.replace(/\/+$/, "") : baseUrlFor(info.host, info.port);
+  const frag = id ? `#item=${encodeURIComponent(id)}` : "";
+  return `${base}/?token=${encodeURIComponent(info.token)}${frag}`;
+}
+function isPidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code === "EPERM";
+  }
+}
+function healthMatches(data, info) {
+  if (!isRecord(data)) return false;
+  return data.ok === true && data.pid === info.pid && typeof data.home === "string" && sameBoardHome(data.home, info.home) && data.port === info.port;
+}
+async function fetchBoardHealth(host, port, timeoutMs) {
+  try {
+    const response = await fetch(`http://${displayHost(host)}:${port}/api/health`, {
+      signal: AbortSignal.timeout(timeoutMs)
+    });
+    if (!response.ok) return null;
+    return await response.json();
+  } catch {
+    return null;
+  }
+}
+function displayHost(host) {
+  const display = host === "0.0.0.0" || host === "::" ? "127.0.0.1" : host;
+  return display.includes(":") && !display.startsWith("[") ? `[${display}]` : display;
+}
+function fetchBoardHealthSync(host, port, timeoutMs) {
+  const script = [
+    "const url = process.argv[1];",
+    "const controller = new AbortController();",
+    "const timer = setTimeout(() => controller.abort(), Number(process.argv[2]));",
+    "fetch(url, { signal: controller.signal }).then(async r => { clearTimeout(timer);",
+    "  if (!r.ok) process.exit(1);",
+    "  const data = await r.json(); process.stdout.write(JSON.stringify(data));",
+    "}).catch(() => process.exit(1));"
+  ].join("\n");
+  const res = spawnSync2(process.execPath, [
+    "-e",
+    script,
+    `http://${displayHost(host)}:${port}/api/health`,
+    String(timeoutMs)
+  ], {
+    encoding: "utf8",
+    timeout: timeoutMs + 1e3,
+    stdio: ["ignore", "pipe", "ignore"]
+  });
+  if (res.status !== 0 || !res.stdout) return null;
+  try {
+    return JSON.parse(res.stdout);
+  } catch {
+    return null;
+  }
+}
+async function probeBoardHealth(info, timeoutMs = 1500) {
+  return healthMatches(await fetchBoardHealth(info.host, info.port, timeoutMs), info);
+}
+function probeBoardHealthSync(info, timeoutMs = 2e3) {
+  return healthMatches(fetchBoardHealthSync(info.host, info.port, timeoutMs), info);
+}
+function hcRun(args, options = {}) {
+  return spawnSync2("hc", args, {
+    encoding: "utf8",
+    env: options.env ?? process.env,
+    timeout: options.timeout ?? 1e4,
+    stdio: ["ignore", "pipe", "pipe"]
+  });
+}
+function hcAvailable(options = {}) {
+  const res = hcRun(["--version"], { ...options, timeout: 2e3 });
+  return !res.error && res.status === 0;
+}
+function parseHcJson(stdout) {
+  try {
+    return JSON.parse(stdout);
+  } catch {
+    return null;
+  }
+}
+function parseTerminalList(output) {
+  const parsed = parseHcJson(output);
+  if (!parsed || !Array.isArray(parsed.terminals)) return null;
+  return parsed.terminals.filter(isRecord);
+}
+function hcBoardTerminals(options = {}) {
+  const res = hcRun(["ls", "--label", "kind=board", "--json"], options);
+  if (res.error || res.status !== 0) return null;
+  return parseTerminalList(res.stdout);
+}
+function hcGetTerminal(id, options = {}) {
+  if (!/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(id)) return null;
+  const res = hcRun(["get", id, "--json"], options);
+  if (res.error || res.status !== 0) return null;
+  const parsed = parseHcJson(res.stdout);
+  return isRecord(parsed) ? parsed : null;
+}
+function discoveryHosts(host) {
+  const literal = resolveBoardHost(host);
+  const display = literal === "0.0.0.0" || literal === "::" ? "127.0.0.1" : literal;
+  return display === "127.0.0.1" ? ["127.0.0.1"] : [display, "127.0.0.1"];
+}
+function discoveryPort(options) {
+  return options.port ?? defaultBoardPort(options.env);
+}
+function discoveryHost(options) {
+  return options.host ?? DEFAULT_BOARD_HOST;
+}
+function resolveDiscoveryOptions(home, options) {
+  if (options.host !== void 0 && options.port !== void 0) return options;
+  const env = options.env ?? process.env;
+  const resolved = resolveBoardSettings({
+    home,
+    env,
+    host: options.host,
+    port: options.port,
+    publicUrl: options.publicUrl,
+    publicUrlSpecified: options.publicUrl !== void 0
+  });
+  return { ...options, host: resolved.host, port: resolved.port, publicUrl: resolved.publicUrl };
+}
+function discoverViaDefaultPortSync(options = {}) {
+  const port = discoveryPort(options);
+  if (!Number.isInteger(port) || port <= 0 || port > 65535) return null;
+  for (const host of discoveryHosts(discoveryHost(options))) {
+    const data = fetchBoardHealthSync(host, port, 800);
+    if (!isRecord(data) || data.ok !== true || typeof data.home !== "string") continue;
+    const info = readBoardServerInfo(data.home);
+    if (!info || !healthMatches(data, info) || !probeBoardHealthSync(info, 1e3)) continue;
+    return { running: true, info, source: "port", hcTerminal: null };
+  }
+  return null;
+}
+async function discoverViaDefaultPort(options = {}) {
+  const port = discoveryPort(options);
+  if (!Number.isInteger(port) || port <= 0 || port > 65535) return null;
+  for (const host of discoveryHosts(discoveryHost(options))) {
+    const data = await fetchBoardHealth(host, port, 800);
+    if (!isRecord(data) || data.ok !== true || typeof data.home !== "string") continue;
+    const info = readBoardServerInfo(data.home);
+    if (!info || !healthMatches(data, info) || !await probeBoardHealth(info, 1e3)) continue;
+    return { running: true, info, source: "port", hcTerminal: null };
+  }
+  return null;
+}
+function discoverBoardSync(home, options = {}) {
+  options = resolveDiscoveryOptions(home, options);
+  const paths = boardPaths(home);
+  const local = readBoardServerInfo(home);
+  if (local && probeBoardHealthSync(local)) {
+    return { running: true, info: local, source: "workspace", hcTerminal: null };
+  }
+  const stale = local ? paths.serverFile : null;
+  const terminals = hcBoardTerminals(options);
+  if (terminals) {
+    for (const terminal of terminals) {
+      const address = String(terminal.address ?? "");
+      if (!address || address.includes("/") || terminal.state === "finished") continue;
+      const detail = hcGetTerminal(address, options);
+      const labels = isRecord(detail?.labels) ? detail.labels : isRecord(terminal.labels) ? terminal.labels : {};
+      if (labels.kind !== "board" || typeof labels.board_home !== "string") continue;
+      const info = readBoardServerInfo(labels.board_home);
+      if (!info) continue;
+      if (probeBoardHealthSync(info)) {
+        return { running: true, info, source: "hc", hcTerminal: address, staleServerFile: stale };
+      }
+    }
+  }
+  const portDiscovery = discoverViaDefaultPortSync(options);
+  if (portDiscovery) return { ...portDiscovery, staleServerFile: stale };
+  return { running: false, staleServerFile: stale, hcTerminal: null };
+}
+async function discoverBoard(home, options = {}) {
+  options = resolveDiscoveryOptions(home, options);
+  const paths = boardPaths(home);
+  const local = readBoardServerInfo(home);
+  if (local && await probeBoardHealth(local)) {
+    return { running: true, info: local, source: "workspace", hcTerminal: null };
+  }
+  const stale = local ? paths.serverFile : null;
+  const terminals = hcBoardTerminals(options);
+  if (terminals) {
+    for (const terminal of terminals) {
+      const address = String(terminal.address ?? "");
+      if (!address || address.includes("/") || terminal.state === "finished") continue;
+      const detail = hcGetTerminal(address, options);
+      const labels = isRecord(detail?.labels) ? detail.labels : isRecord(terminal.labels) ? terminal.labels : {};
+      if (labels.kind !== "board" || typeof labels.board_home !== "string") continue;
+      const info = readBoardServerInfo(labels.board_home);
+      if (!info) continue;
+      if (await probeBoardHealth(info)) {
+        return { running: true, info, source: "hc", hcTerminal: address, staleServerFile: stale };
+      }
+    }
+  }
+  const portDiscovery = await discoverViaDefaultPort(options);
+  if (portDiscovery) return { ...portDiscovery, staleServerFile: stale };
+  return { running: false, staleServerFile: stale, hcTerminal: null };
+}
+function detectHerdrTabId(env = process.env) {
+  const terminalId = env.HC_TERMINAL_ID;
+  if (!terminalId || terminalId.includes("/")) return null;
+  const detail = hcGetTerminal(terminalId, { env, timeout: 2500 });
+  const labels = isRecord(detail?.labels) ? detail.labels : {};
+  const tab = labels["herdr.tab"];
+  return typeof tab === "string" && tab.trim() !== "" ? terminalId : null;
+}
+function findBoardHcTerminal(info, options = {}) {
+  const terminals = hcBoardTerminals(options);
+  if (!terminals) return null;
+  for (const terminal of terminals) {
+    const address = String(terminal.address ?? "");
+    if (!address || address.includes("/") || terminal.state === "finished") continue;
+    const detail = hcGetTerminal(address, options);
+    const labels = isRecord(detail?.labels) ? detail.labels : isRecord(terminal.labels) ? terminal.labels : {};
+    if (labels.kind === "board" && typeof labels.board_home === "string" && sameBoardHome(labels.board_home, info.home)) {
+      return address;
+    }
+  }
+  return null;
+}
+async function postBoardJson(info, method, path2, body, timeoutMs = 4e3) {
+  try {
+    const response = await fetch(`${baseUrlFor(info.host, info.port)}${path2}`, {
+      method,
+      headers: {
+        Authorization: `Bearer ${info.token}`,
+        ...body !== void 0 ? { "Content-Type": "application/json" } : {}
+      },
+      body: body !== void 0 ? JSON.stringify(body) : void 0,
+      signal: AbortSignal.timeout(timeoutMs)
+    });
+    const text = await response.text();
+    let data;
+    try {
+      data = text ? JSON.parse(text) : void 0;
+    } catch {
+      data = text;
+    }
+    return { ok: response.ok, status: response.status, data };
+  } catch (error) {
+    return { ok: false, status: 0, error: error instanceof Error ? error.message : String(error) };
+  }
+}
+function postBoardJsonSync(info, method, path2, body, timeoutMs = 4e3) {
+  const script = [
+    "const [method, url, body] = process.argv.slice(1, 4);",
+    "const token = process.env.BOTS_BOARD_REQUEST_TOKEN || '';",
+    "fetch(url, { method, headers: { Authorization: 'Bearer ' + token, ...(body !== '-' ? { 'Content-Type': 'application/json' } : {}) },",
+    "  body: body !== '-' ? body : undefined, signal: AbortSignal.timeout(Number(process.argv[4])) })",
+    "  .then(async r => { const text = await r.text(); process.stdout.write(JSON.stringify({ status: r.status, ok: r.ok, text })); })",
+    "  .catch(err => { process.stdout.write(JSON.stringify({ status: 0, ok: false, error: String(err) })); });"
+  ].join("\n");
+  const res = spawnSync2(process.execPath, [
+    "-e",
+    script,
+    method,
+    `${baseUrlFor(info.host, info.port)}${path2}`,
+    body === void 0 ? "-" : JSON.stringify(body),
+    String(timeoutMs)
+  ], {
+    encoding: "utf8",
+    timeout: timeoutMs + 1500,
+    env: { ...process.env, BOTS_BOARD_REQUEST_TOKEN: info.token },
+    stdio: ["ignore", "pipe", "ignore"]
+  });
+  if (res.status !== 0 || !res.stdout) return { ok: false, status: 0, error: "request failed" };
+  try {
+    const parsed = JSON.parse(res.stdout);
+    let data;
+    if (parsed.text) {
+      try {
+        data = JSON.parse(parsed.text);
+      } catch {
+        data = parsed.text;
+      }
+    }
+    return { ok: parsed.ok, status: parsed.status, data, error: parsed.error };
+  } catch {
+    return { ok: false, status: 0, error: "invalid response" };
+  }
+}
+var FIELD_TYPES = /* @__PURE__ */ new Set(["text", "textarea", "select", "multiselect", "boolean"]);
+var FIELD_NAME = /^[A-Za-z_][A-Za-z0-9_-]*$/;
+function normalizeField(raw, where) {
+  if (!isRecord(raw)) throw new Error(`${where}: expected a field object`);
+  const allowed = /* @__PURE__ */ new Set(["name", "type", "label", "required", "options", "defaultValue", "default"]);
+  const extra = Object.keys(raw).find((key) => !allowed.has(key));
+  if (extra) throw new Error(`${where}: unknown property "${extra}"`);
+  const name = raw.name;
+  const type = raw.type;
+  if (typeof name !== "string" || !FIELD_NAME.test(name)) throw new Error(`${where}: invalid field name "${String(name)}"`);
+  if (typeof type !== "string" || !FIELD_TYPES.has(type)) {
+    throw new Error(`${where}: unsupported field type "${String(type)}"`);
+  }
+  const label = typeof raw.label === "string" && raw.label.trim() ? raw.label.trim() : name;
+  if (raw.label !== void 0 && typeof raw.label !== "string") throw new Error(`${where}: label must be a string`);
+  if (raw.required !== void 0 && typeof raw.required !== "boolean") throw new Error(`${where}: required must be boolean`);
+  let options;
+  if (raw.options !== void 0) {
+    if (!Array.isArray(raw.options) || raw.options.some((option) => typeof option !== "string" || !option.trim())) {
+      throw new Error(`${where}: options must be a list of non-empty strings`);
+    }
+    options = [...new Set(raw.options.map((option) => option.trim()))];
+  }
+  if ((type === "select" || type === "multiselect") && (!options || options.length === 0)) {
+    throw new Error(`${where}: ${type} requires options`);
+  }
+  if ((type === "text" || type === "textarea" || type === "boolean") && options) {
+    throw new Error(`${where}: ${type} does not accept options`);
+  }
+  const field = {
+    name,
+    type,
+    label,
+    ...raw.required ? { required: true } : {},
+    ...options ? { options } : {}
+  };
+  const defaultValueRaw = raw.defaultValue !== void 0 ? raw.defaultValue : raw.default;
+  if (defaultValueRaw !== void 0) {
+    field.defaultValue = normalizeFieldValue(field, defaultValueRaw, where);
+  }
+  return field;
+}
+function normalizeFieldValue(field, value, where) {
+  if (field.type === "boolean") {
+    if (typeof value !== "boolean") throw new Error(`${where}: default value must be boolean`);
+    return value;
+  }
+  if (field.type === "multiselect") {
+    const list = typeof value === "string" ? value.split(",").map((item) => item.trim()).filter(Boolean) : value;
+    if (!Array.isArray(list) || list.some((item) => typeof item !== "string" || !field.options?.includes(item))) {
+      throw new Error(`${where}: default value must select from options`);
+    }
+    return [...new Set(list)];
+  }
+  if (typeof value !== "string") throw new Error(`${where}: default value must be a string`);
+  if (field.type === "select") {
+    if (!field.options?.includes(value)) throw new Error(`${where}: default value must select from options`);
+    return value;
+  }
+  return value;
+}
+function validateFields(fields2) {
+  if (!Array.isArray(fields2)) throw new Error("Board fields must be an array");
+  const result = [];
+  const seen = /* @__PURE__ */ new Set();
+  fields2.forEach((raw, index) => {
+    const field = normalizeField(raw, `fields[${index}]`);
+    if (seen.has(field.name)) throw new Error(`Duplicate board field "${field.name}"`);
+    seen.add(field.name);
+    result.push(field);
+  });
+  return result;
+}
+function normalizeSpecDefault(field, raw, where) {
+  if (field.type === "boolean") {
+    const lower = raw.trim().toLowerCase();
+    if (lower === "true") return true;
+    if (lower === "false") return false;
+    throw new Error(`${where}: default value must be boolean (true or false)`);
+  }
+  return normalizeFieldValue(field, raw, where);
+}
+function parseFieldSpec(spec) {
+  const text = spec.trim();
+  if (!text) throw new Error("Empty --field specification");
+  const first = text.indexOf(":");
+  const second = first === -1 ? -1 : text.indexOf(":", first + 1);
+  if (first <= 0 || second <= first + 1) {
+    throw new Error(`Invalid --field "${spec}": expected name:type:label[:options][:required][:default=value]`);
+  }
+  const name = text.slice(0, first).trim();
+  const type = text.slice(first + 1, second).trim();
+  const rest = text.slice(second + 1);
+  const tokens = rest.split(":");
+  const label = tokens.shift() ?? "";
+  if (!FIELD_NAME.test(name)) throw new Error(`Invalid --field name "${name}"`);
+  if (!FIELD_TYPES.has(type)) {
+    throw new Error(`Unsupported --field type "${type}" for "${name}" (use text, textarea, select, multiselect, boolean)`);
+  }
+  const field = { name, type, label: label.trim() || name };
+  const needsOptions = field.type === "select" || field.type === "multiselect";
+  let optionsSeen = false;
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i].trim();
+    if (!token) continue;
+    const lower = token.toLowerCase();
+    if (lower === "required" || lower === "req") {
+      field.required = true;
+      continue;
+    }
+    if (lower.startsWith("default=")) {
+      const remainder = [token.slice(token.indexOf("=") + 1), ...tokens.slice(i + 1)];
+      while (remainder.length > 1 && /^(required|req)$/i.test(remainder[remainder.length - 1].trim())) {
+        field.required = true;
+        remainder.pop();
+      }
+      field.defaultValue = normalizeSpecDefault(field, remainder.join(":"), `--field ${name}`);
+      break;
+    }
+    if (needsOptions && !optionsSeen) {
+      const options = token.split(",").map((item) => item.trim()).filter(Boolean);
+      if (options.length === 0) throw new Error(`--field ${name}: expected options after label`);
+      field.options = [...new Set(options)];
+      optionsSeen = true;
+      continue;
+    }
+    throw new Error(`Invalid --field token "${token}" for "${name}"`);
+  }
+  if (needsOptions && !field.options?.length) {
+    throw new Error(`--field ${name}: ${field.type} requires options (name:type:label:opt1,opt2)`);
+  }
+  return field;
+}
+function validateAnswers(fields2, rawAnswers) {
+  if (!isRecord(rawAnswers)) throw new Error("Answers must be a JSON object");
+  const byName = new Map(fields2.map((field) => [field.name, field]));
+  for (const key of Object.keys(rawAnswers)) {
+    if (!byName.has(key)) throw new Error(`Unknown answer field "${key}"`);
+  }
+  const normalized = {};
+  for (const field of fields2) {
+    let value = rawAnswers[field.name];
+    if (value === void 0 && field.defaultValue !== void 0) value = field.defaultValue;
+    const empty = value === void 0 || value === null || typeof value === "string" && value.trim() === "" || Array.isArray(value) && value.length === 0;
+    if (empty) {
+      if (field.required) throw new Error(`Missing required field "${field.label}" (${field.name})`);
+      if (value !== void 0 && value !== null) normalized[field.name] = value;
+      continue;
+    }
+    if (field.type === "boolean") {
+      if (typeof value !== "boolean") throw new Error(`Field "${field.name}" expects a boolean`);
+      normalized[field.name] = value;
+    } else if (field.type === "text" || field.type === "textarea") {
+      if (typeof value !== "string") throw new Error(`Field "${field.name}" expects a string`);
+      normalized[field.name] = value;
+    } else if (field.type === "select") {
+      if (typeof value !== "string" || !field.options?.includes(value)) {
+        throw new Error(`Field "${field.name}" expects one of: ${field.options?.join(", ")}`);
+      }
+      normalized[field.name] = value;
+    } else {
+      if (!Array.isArray(value) || value.some((item) => typeof item !== "string" || !field.options?.includes(item))) {
+        throw new Error(`Field "${field.name}" expects a list from: ${field.options?.join(", ")}`);
+      }
+      normalized[field.name] = [...new Set(value)];
+    }
+  }
+  return normalized;
+}
+function coerceAnswerValue(field, raw) {
+  if (field.type === "boolean") {
+    if (raw === "true") return true;
+    if (raw === "false") return false;
+    throw new Error(`Field "${field.name}" expects true or false`);
+  }
+  if (field.type === "multiselect") {
+    return raw.trim() === "" ? [] : raw.split(",").map((item) => item.trim()).filter(Boolean);
+  }
+  return raw;
+}
+function answersFromPairs(fields2, pairs) {
+  const byName = new Map(fields2.map((field) => [field.name, field]));
+  const answers = {};
+  for (const pair of pairs) {
+    const index = pair.indexOf("=");
+    if (index <= 0) throw new Error(`Invalid --answer "${pair}": expected field=value`);
+    const name = pair.slice(0, index).trim();
+    const raw = pair.slice(index + 1);
+    const field = byName.get(name);
+    if (!field) throw new Error(`Unknown answer field "${name}"`);
+    answers[name] = coerceAnswerValue(field, raw);
+  }
+  return answers;
+}
+function parseSpecFields(value) {
+  if (value === void 0) return [];
+  return validateFields(value);
+}
+function canonicalizeFiles(files, cwd = process.cwd()) {
+  if (files === void 0) return [];
+  if (!Array.isArray(files)) throw new Error("files must be an array of paths");
+  const result = [];
+  for (const item of files) {
+    if (typeof item !== "string" || !item.trim() || item.includes("\0")) {
+      throw new Error("file paths must be non-empty strings");
+    }
+    const abs = resolve5(cwd, item);
+    let real;
+    try {
+      real = realpathSync3(abs);
+    } catch {
+      throw new Error(`File not found: ${item}`);
+    }
+    if (!statSync3(real).isFile()) throw new Error(`Not a regular file: ${item}`);
+    if (!result.includes(real)) result.push(real);
+  }
+  return result;
+}
+function createBoardItem(options) {
+  const home = resolve5(options.home);
+  const title = options.title?.trim();
+  if (!title) throw new Error("Board item title is required");
+  const fields2 = validateFields(options.fields ?? []);
+  const files = canonicalizeFiles(options.files ?? [], options.cwd ?? process.cwd());
+  const env = options.env ?? process.env;
+  const now = (/* @__PURE__ */ new Date()).toISOString();
+  const id = `q-${Date.now().toString(36)}-${randomBytes(4).toString("hex")}`;
+  const replyTo = options.replyTo?.trim() || null;
+  const item = {
+    id,
+    home,
+    title,
+    summary: options.summary ?? "",
+    scope: options.scope?.trim() || null,
+    replyTo,
+    bot: env.BOTS_CURRENT_BOT ?? null,
+    team: env.BOTS_CURRENT_TEAM ?? null,
+    role: env.BOTS_CURRENT_ROLE ?? null,
+    runId: env.BOTS_TEAM_RUN_ID ?? null,
+    status: "open",
+    fields: fields2,
+    files,
+    createdAt: now,
+    delivery: {
+      status: "pending",
+      target: replyTo,
+      attempts: 0
+    }
+  };
+  atomicWriteJson(boardItemFile(home, id), item, 384);
+  return item;
+}
+function listBoardItems(home) {
+  const dir = boardPaths(home).itemsDir;
+  if (!isDirectory(dir)) return [];
+  const items = [];
+  for (const entry of readdirSync3(dir, { withFileTypes: true })) {
+    if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
+    const parsed = readJsonFile(join5(dir, entry.name));
+    if (!parsed || typeof parsed.id !== "string" || typeof parsed.title !== "string") continue;
+    items.push(parsed);
+  }
+  return items.sort((a, b3) => b3.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b3.id));
+}
+function readBoardItem(home, id) {
+  const file = boardItemFile(home, id);
+  const parsed = readJsonFile(file);
+  if (!parsed || typeof parsed.id !== "string") throw new Error(`Board item not found: ${id}`);
+  return parsed;
+}
+function writeBoardItem(home, item) {
+  const next = { ...item, updatedAt: (/* @__PURE__ */ new Date()).toISOString() };
+  atomicWriteJson(boardItemFile(home, next.id), next, 384);
+  return next;
+}
+function formatAnswerValue(value) {
+  if (Array.isArray(value)) return value.map((item) => formatAnswerValue(item)).join(", ");
+  if (typeof value === "boolean") return value ? "true" : "false";
+  return String(value ?? "").replace(/\\/g, "\\\\").replace(/\r?\n/g, "\\n").replace(/\|/g, "\\|");
+}
+function formatBoardReply(item) {
+  const answers = item.answers ?? {};
+  const rendered = item.fields.filter((field) => Object.hasOwn(answers, field.name)).map((field) => `${field.name}=${formatAnswerValue(answers[field.name])}`);
+  const parts = [
+    `[BOARD_REPLY] id=${item.id} scope=${item.scope ?? "-"}`,
+    item.title,
+    ...rendered
+  ];
+  return parts.join(" | ");
+}
+function saveBoardAnswers(home, id, rawAnswers, options = {}) {
+  const item = readBoardItem(home, id);
+  const answers = validateAnswers(item.fields, rawAnswers);
+  const now = (/* @__PURE__ */ new Date()).toISOString();
+  const next = {
+    ...item,
+    status: "answered",
+    answers,
+    answeredAt: now,
+    delivery: {
+      status: options.noSend ? "pending" : "delivering",
+      target: item.delivery?.target ?? item.replyTo ?? null,
+      attempts: item.delivery?.attempts ?? 0
+    }
+  };
+  return writeBoardItem(home, next);
+}
+function terminalReadiness(raw) {
+  if (!raw) return { readiness: "missing" };
+  if (raw.state !== "live") return { readiness: "exited", detail: String(raw.reason ?? raw.state ?? "finished") };
+  const status = raw.status;
+  const state = isRecord(status) ? String(status.state ?? "") : String(status ?? "");
+  if (state === "working") return { readiness: "working" };
+  if (state === "blocked" || state === "error") return { readiness: "blocked", detail: state };
+  return { readiness: "idle" };
+}
+function acquireDeliveryLock(lockFile) {
+  mkdirSync2(dirname5(lockFile), { recursive: true, mode: 448 });
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      writeFileSync2(lockFile, JSON.stringify({
+        pid: process.pid,
+        at: Date.now()
+      }), { encoding: "utf8", flag: "wx", mode: 384 });
+      return () => rmSync(lockFile, { force: true });
+    } catch (error) {
+      if (error.code !== "EEXIST") return null;
+      const holder = readJsonFile(lockFile);
+      const stale = !holder || typeof holder.pid !== "number" || !isPidAlive(holder.pid) || Date.now() - Number(holder.at ?? 0) > 5 * 6e4;
+      if (!stale) return null;
+      rmSync(lockFile, { force: true });
+    }
+  }
+  return null;
+}
+function tryDeliverBoardItem(home, id, options = {}) {
+  const release = acquireDeliveryLock(boardItemDeliveryLock(home, id));
+  if (!release) return readBoardItem(home, id);
+  try {
+    let item = readBoardItem(home, id);
+    if (item.status !== "answered") return item;
+    const previous = item.delivery ?? { status: "pending", target: null, attempts: 0 };
+    const target2 = (options.target ?? previous.target ?? item.replyTo ?? "").trim();
+    const now = (/* @__PURE__ */ new Date()).toISOString();
+    const failed = (error) => {
+      item = writeBoardItem(home, {
+        ...item,
+        delivery: {
+          status: "delivery_failed",
+          target: target2 || null,
+          attempts: (previous.attempts ?? 0) + 1,
+          lastAttemptAt: now,
+          error
+        }
+      });
+      return item;
+    };
+    if (!target2) return failed("No reply target configured");
+    if (options.hc === false) return failed("hc is not available");
+    const raw = hcGetTerminal(target2, { env: options.env });
+    const { readiness, detail } = terminalReadiness(raw);
+    if (readiness === "working") {
+      if (previous.status === "delivering" && previous.target === target2) return item;
+      item = writeBoardItem(home, {
+        ...item,
+        delivery: {
+          status: "delivering",
+          target: target2,
+          attempts: previous.attempts ?? 0,
+          ...previous.lastAttemptAt ? { lastAttemptAt: previous.lastAttemptAt } : {}
+        }
+      });
+      return item;
+    }
+    if (readiness === "blocked") return failed(`Terminal "${target2}" is ${detail ?? "blocked"}`);
+    if (readiness === "exited") return failed(`Terminal "${target2}" is not live`);
+    if (readiness === "missing") return failed(`Terminal "${target2}" not found`);
+    const message = formatBoardReply(item);
+    const sent = hcRun(["send", "--json", target2, message], { env: options.env, timeout: 15e3 });
+    if (sent.error || sent.status !== 0) {
+      const rawError = `${sent.stdout ?? ""}${sent.stderr ?? ""}`.trim();
+      let messageError = rawError || (sent.error ? sent.error.message : `hc send exited with code ${sent.status}`);
+      const parsed2 = parseHcJson(sent.stdout ?? "");
+      if (parsed2 && isRecord(parsed2.error) && typeof parsed2.error.message === "string") {
+        messageError = parsed2.error.message;
+      }
+      return failed(messageError);
+    }
+    const parsed = parseHcJson(sent.stdout ?? "");
+    if (parsed && isRecord(parsed.error)) {
+      const msg = typeof parsed.error.message === "string" ? parsed.error.message : "hc send failed";
+      return failed(msg);
+    }
+    item = writeBoardItem(home, {
+      ...item,
+      delivery: {
+        status: "delivered",
+        target: target2,
+        attempts: (previous.attempts ?? 0) + 1,
+        lastAttemptAt: now,
+        deliveredAt: now
+      }
+    });
+    return item;
+  } finally {
+    release();
+  }
+}
+function runDeliveryLoop(home, id, options = {}) {
+  const timeoutMs = options.timeoutMs ?? Number(process.env.BOTS_BOARD_DELIVERY_TIMEOUT_MS ?? 10 * 6e4);
+  const intervalMs = options.intervalMs ?? 1e3;
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    let item;
+    try {
+      item = tryDeliverBoardItem(home, id);
+    } catch {
+      return;
+    }
+    if (item.delivery.status !== "delivering") return;
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, intervalMs);
+  }
+}
+function cliEntryPath() {
+  if (import.meta.url.endsWith(".mjs")) return join5(PACKAGE_ROOT, "bots.mjs");
+  return join5(PACKAGE_ROOT, "dist", "entry.js");
+}
+function spawnDetachedDelivery(home, id) {
+  const child = spawn(process.execPath, [cliEntryPath(), "--internal-board-deliver", resolve5(home), id], {
+    detached: true,
+    stdio: "ignore",
+    env: process.env
+  });
+  child.unref();
+}
+function boardAssetsDir() {
+  const bundled2 = join5(ASSETS_DIR, "board");
+  if (existsSync5(bundled2)) return bundled2;
+  const built = join5(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "assets", "board");
+  return existsSync5(built) ? built : bundled2;
+}
+function readBoardAsset(name) {
+  const safe = /* @__PURE__ */ new Set(["index.html", "app.js", "styles.css"]);
+  if (!safe.has(name)) return null;
+  try {
+    return readFileSync5(join5(boardAssetsDir(), name), "utf8");
+  } catch {
+    return null;
+  }
+}
+
+// src/core/board-service.ts
+import { spawn as spawn3 } from "node:child_process";
+import { existsSync as existsSync7, mkdirSync as mkdirSync4, readFileSync as readFileSync7, rmSync as rmSync3, writeFileSync as writeFileSync3 } from "node:fs";
+
+// src/core/board-server.ts
+import { randomBytes as randomBytes2, timingSafeEqual } from "node:crypto";
+import { spawn as spawn2 } from "node:child_process";
+import { existsSync as existsSync6, mkdirSync as mkdirSync3, readFileSync as readFileSync6, realpathSync as realpathSync4, rmSync as rmSync2, statSync as statSync4 } from "node:fs";
+import { createServer } from "node:http";
+import { createInterface } from "node:readline";
+import { join as join6, resolve as resolve6 } from "node:path";
+var SSE_HEADERS = {
+  "Content-Type": "text/event-stream; charset=utf-8",
+  "Cache-Control": "no-cache, no-transform",
+  Connection: "keep-alive",
+  "X-Accel-Buffering": "no"
+};
+function nowIso() {
+  return (/* @__PURE__ */ new Date()).toISOString();
+}
+function parseCookies(header) {
+  const cookies = /* @__PURE__ */ new Map();
+  for (const part of (header ?? "").split(";")) {
+    const index = part.indexOf("=");
+    if (index <= 0) continue;
+    const key = part.slice(0, index).trim();
+    const value = part.slice(index + 1).trim();
+    try {
+      cookies.set(key, decodeURIComponent(value));
+    } catch {
+      cookies.set(key, value);
+    }
+  }
+  return cookies;
+}
+function tokenEquals(candidate, expected) {
+  const a = Buffer.from(candidate);
+  const b3 = Buffer.from(expected);
+  return a.length === b3.length && timingSafeEqual(a, b3);
+}
+function parseDimension(value) {
+  const numeric = typeof value === "number" ? value : typeof value === "string" && value.trim() ? Number(value) : NaN;
+  return Number.isFinite(numeric) && numeric > 0 ? Math.floor(numeric) : null;
+}
+function terminalDimensions(raw, detail) {
+  return {
+    cols: parseDimension(detail?.cols) ?? parseDimension(raw.cols),
+    rows: parseDimension(detail?.rows) ?? parseDimension(raw.rows)
+  };
+}
+function normalizedStatus(raw, detail) {
+  if (typeof raw.status === "string") return raw.status;
+  if (isRecord(raw.status) && typeof raw.status.state === "string") return raw.status.state;
+  if (detail && isRecord(detail.status) && typeof detail.status.state === "string") return detail.status.state;
+  if (detail && typeof detail.status === "string") return detail.status;
+  return null;
+}
+function classifyTerminal(terminal, openTargets) {
+  const status = terminal.status?.toLowerCase() ?? "";
+  const blocked = status === "blocked" || status === "error";
+  const deliveryBlocked = terminal.labels.delivery === "blocked";
+  const linked = openTargets.has(terminal.address) || terminal.name !== null && openTargets.has(terminal.name);
+  if (linked || blocked || deliveryBlocked) return "needs_attention";
+  if (terminal.state !== "live" || terminal.exitCode !== null) return "finished";
+  if (status === "working") return "working";
+  return "idle";
+}
+function buildTerminalView(raw, detail, openTargets, hostHome, workspaceRoots = [hostHome]) {
+  const rawLabels = isRecord(raw.labels) ? raw.labels : {};
+  const detailLabels = detail && isRecord(detail.labels) ? detail.labels : {};
+  const labels = {};
+  for (const [key, value] of [...Object.entries(rawLabels), ...Object.entries(detailLabels)]) {
+    labels[key] = String(value);
+  }
+  const address = String(raw.address ?? "");
+  const cwd = typeof raw.cwd === "string" ? raw.cwd : null;
+  let workspace = null;
+  if (cwd) {
+    for (const root2 of workspaceRoots) {
+      if (!root2 || !isInsideDir2(cwd, root2)) continue;
+      if (!workspace || root2.length > workspace.length) workspace = root2;
+    }
+  }
+  const dimensions = terminalDimensions(raw, detail);
+  const base = {
+    address,
+    name: typeof raw.name === "string" && raw.name ? raw.name : null,
+    agent: typeof raw.agent === "string" ? raw.agent : null,
+    cwd,
+    state: String(raw.state ?? "unknown"),
+    status: normalizedStatus(raw, detail),
+    turn: typeof raw.turn === "number" ? raw.turn : null,
+    where: typeof raw.where === "string" ? raw.where : null,
+    parent: typeof raw.parent === "string" ? raw.parent : null,
+    exitCode: typeof raw.exit_code === "number" ? raw.exit_code : typeof raw.exitCode === "number" ? raw.exitCode : null,
+    cols: dimensions.cols,
+    rows: dimensions.rows,
+    labels,
+    workspaceMatch: workspace !== null,
+    workspace,
+    kind: labels.kind ?? null,
+    group: "idle"
+  };
+  base.group = classifyTerminal(base, openTargets);
+  return base;
+}
+function readBody(req, limit = 1e6) {
+  return new Promise((resolvePromise, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on("data", (chunk) => {
+      size += chunk.length;
+      if (size > limit) {
+        reject(Object.assign(new Error("Request body too large"), { statusCode: 413 }));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => resolvePromise(Buffer.concat(chunks).toString("utf8")));
+    req.on("error", reject);
+  });
+}
+async function readJsonBody(req) {
+  const text = await readBody(req);
+  if (!text.trim()) return {};
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw Object.assign(new Error("Invalid JSON body"), { statusCode: 400 });
+  }
+  if (!isRecord(parsed)) throw Object.assign(new Error("Expected a JSON object body"), { statusCode: 400 });
+  return parsed;
+}
+function sendJson(res, status, payload) {
+  if (res.writableEnded) return;
+  const body = `${JSON.stringify(payload)}
+`;
+  res.writeHead(status, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
+    "Content-Length": Buffer.byteLength(body).toString()
+  });
+  res.end(body);
+}
+function sendText(res, status, text) {
+  if (res.writableEnded) return;
+  res.writeHead(status, {
+    "Content-Type": "text/plain; charset=utf-8",
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff"
+  });
+  res.end(text);
+}
+function serveAsset(res, name) {
+  const files = {
+    "index.html": "text/html; charset=utf-8",
+    "app.js": "text/javascript; charset=utf-8",
+    "styles.css": "text/css; charset=utf-8"
+  };
+  const content = readBoardAsset(name);
+  if (content === null) {
+    sendText(res, 404, "Board asset missing. Run npm run build.\n");
+    return;
+  }
+  res.writeHead(200, {
+    "Content-Type": files[name],
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
+    "Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'",
+    "Content-Length": Buffer.byteLength(content).toString()
+  });
+  res.end(content);
+}
+function createBoardServer(options) {
+  const home = resolve6(options.home);
+  const host = options.host ?? DEFAULT_BOARD_HOST;
+  const requestedPort = options.port ?? DEFAULT_BOARD_PORT;
+  const publicUrl = options.publicUrl ? options.publicUrl.replace(/\/+$/, "") : null;
+  const hcEnabled = options.hcEnabled !== false;
+  const env = options.env ?? process.env;
+  const hcOptions = { env };
+  const streamHeartbeatMs = Math.max(10, Math.floor(options.terminalStreamHeartbeatMs ?? 15e3));
+  const observerKillGraceMs = Math.max(10, Math.floor(options.terminalObserverKillGraceMs ?? 500));
+  const idleGraceMs = options.idleGraceMs ?? boardIdleGraceMs(env);
+  if (!Number.isInteger(idleGraceMs) || idleGraceMs < 0) {
+    throw new Error(`Invalid board idle grace "${String(options.idleGraceMs)}": expected a non-negative integer.`);
+  }
+  let autoShutdown = Boolean(options.autoShutdown);
+  let everAcquired = false;
+  const sessions = /* @__PURE__ */ new Map();
+  let idleTimer = null;
+  let sessionSweep = null;
+  const paths = boardPaths(home);
+  const token = randomBytes2(32).toString("base64url");
+  const startedAt = nowIso();
+  let actualPort = requestedPort;
+  let serverInfo = {
+    token,
+    pid: process.pid,
+    host,
+    port: actualPort,
+    home,
+    publicUrl,
+    startedAt,
+    url: baseUrlFor(host, actualPort, publicUrl)
+  };
+  const workspaces = [home];
+  const stopHooks = [];
+  const terminalStreams = /* @__PURE__ */ new Set();
+  const sseClients = /* @__PURE__ */ new Set();
+  const sseTimers = /* @__PURE__ */ new Map();
+  let httpServer = null;
+  let scheduler = null;
+  let poller = null;
+  let hcEventsChild = null;
+  let hcEventsAlive = false;
+  let refreshTimer = null;
+  let refreshPending = false;
+  let deliveryRunning = false;
+  let deliveryQueued = false;
+  let stopped = false;
+  let lastTerminalSignature = "";
+  let terminalSnapshot = {
+    available: false,
+    terminals: [],
+    hostHome: home,
+    events: false,
+    updatedAt: startedAt
+  };
+  function sameWorkspace(a, b3) {
+    return sameBoardHome(a, b3);
+  }
+  function findRegistered(homePath) {
+    return workspaces.find((workspace) => sameWorkspace(workspace, homePath)) ?? null;
+  }
+  function loadWorkspaces() {
+    const parsed = (() => {
+      try {
+        return JSON.parse(readFileSync6(paths.workspacesFile, "utf8"));
+      } catch {
+        return null;
+      }
+    })();
+    if (!isRecord(parsed) || !Array.isArray(parsed.workspaces)) return;
+    for (const entry of parsed.workspaces) {
+      if (typeof entry !== "string" || !entry.trim()) continue;
+      const candidate = resolve6(entry);
+      if (!existsSync6(candidate) || findRegistered(candidate)) continue;
+      workspaces.push(candidate);
+    }
+  }
+  function persistWorkspaces() {
+    atomicWriteJson(paths.workspacesFile, { workspaces }, 384);
+  }
+  function clearIdleShutdown() {
+    if (!idleTimer) return;
+    clearTimeout(idleTimer);
+    idleTimer = null;
+  }
+  function scheduleIdleShutdown() {
+    if (stopped || !autoShutdown || !everAcquired || sessions.size > 0 || idleTimer) return;
+    idleTimer = setTimeout(() => {
+      idleTimer = null;
+      if (stopped || !autoShutdown || sessions.size > 0) return;
+      void controller.stop();
+    }, idleGraceMs);
+    idleTimer.unref?.();
+  }
+  function persistInstance() {
+    autoShutdown = false;
+    clearIdleShutdown();
+  }
+  function validateSessionId(value) {
+    if (typeof value !== "string" || !value.trim() || value.length > 256 || value.includes("\0")) {
+      throw Object.assign(new Error("Expected a non-empty sessionId"), { statusCode: 400 });
+    }
+    return value.trim();
+  }
+  function reclaimSessions() {
+    if (stopped || sessions.size === 0) return;
+    let terminalStates = null;
+    let hcListed = false;
+    const removed = [];
+    const pidDead = (lease) => lease.pid !== void 0 && !isPidAlive(lease.pid);
+    for (const [id, lease] of [...sessions]) {
+      if (lease.hcTerminal && hcEnabled) {
+        if (!hcListed) {
+          hcListed = true;
+          const terminals = hcLsLocal();
+          if (terminals) {
+            terminalStates = /* @__PURE__ */ new Map();
+            for (const terminal of terminals) {
+              const address = String(terminal.address ?? "");
+              const state = String(terminal.state ?? "unknown");
+              if (address) terminalStates.set(address, state);
+              if (typeof terminal.name === "string" && terminal.name) terminalStates.set(terminal.name, state);
+            }
+          }
+        }
+      }
+      if (lease.hcTerminal && terminalStates) {
+        const state = terminalStates.get(lease.hcTerminal);
+        if (state !== "live") removed.push(id);
+      } else if (pidDead(lease)) {
+        removed.push(id);
+      }
+    }
+    for (const id of removed) sessions.delete(id);
+    if (sessions.size === 0) scheduleIdleShutdown();
+  }
+  function collectItems() {
+    const result = [];
+    for (const workspace of workspaces) {
+      for (const item of listBoardItems(workspace)) {
+        result.push({ ...item, home: workspace });
+      }
+    }
+    return result.sort((a, b3) => b3.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b3.id));
+  }
+  function collectOpenTargets() {
+    const targets = /* @__PURE__ */ new Set();
+    for (const item of collectItems()) {
+      if (item.status !== "open") continue;
+      if (item.replyTo) targets.add(item.replyTo);
+      if (item.delivery?.target) targets.add(item.delivery.target);
+    }
+    return targets;
+  }
+  function broadcast(event, data) {
+    const frame = `event: ${event}
+data: ${JSON.stringify(data)}
+
+`;
+    for (const client of [...sseClients]) {
+      try {
+        if (client.writableEnded) throw new Error("closed");
+        client.write(frame);
+      } catch {
+        sseClients.delete(client);
+        const timer = sseTimers.get(client);
+        if (timer) clearInterval(timer);
+        sseTimers.delete(client);
+      }
+    }
+  }
+  function broadcastItems() {
+    broadcast("items", { hostHome: home, items: collectItems() });
+  }
+  function broadcastWorkspaces() {
+    broadcast("workspaces", { hostHome: home, workspaces: [...workspaces] });
+  }
+  function broadcastTerminals() {
+    broadcast("terminals", terminalSnapshot);
+  }
+  function hcLsLocal() {
+    if (!hcEnabled) return null;
+    const res = hcRun(["ls", "--all", "--json"], { ...hcOptions, timeout: 5e3 });
+    if (res.error || res.status !== 0) return null;
+    let parsed;
+    try {
+      parsed = JSON.parse(res.stdout);
+    } catch {
+      return null;
+    }
+    if (!isRecord(parsed) || !Array.isArray(parsed.terminals)) return null;
+    return parsed.terminals.filter(isRecord).filter((terminal) => {
+      const address = String(terminal.address ?? "");
+      return address.length > 0 && !address.includes("/");
+    });
+  }
+  function refreshTerminals(_reason) {
+    if (stopped) return terminalSnapshot;
+    const rawTerminals = hcLsLocal();
+    if (!rawTerminals) {
+      const next2 = {
+        available: false,
+        terminals: [],
+        hostHome: home,
+        events: hcEventsAlive,
+        updatedAt: nowIso()
+      };
+      const signature2 = JSON.stringify({ available: next2.available, terminals: next2.terminals, events: next2.events });
+      terminalSnapshot = next2;
+      if (signature2 !== lastTerminalSignature) {
+        lastTerminalSignature = signature2;
+        broadcastTerminals();
+      }
+      return terminalSnapshot;
+    }
+    const openTargets = collectOpenTargets();
+    const views = [];
+    for (const raw of rawTerminals) {
+      const address = String(raw.address ?? "");
+      const detail = hcGetTerminal(address, { ...hcOptions, timeout: 2e3 });
+      const view = buildTerminalView(raw, detail, openTargets, home, workspaces);
+      if (view.labels.kind === "board") continue;
+      views.push(view);
+    }
+    for (const session of [...terminalStreams]) {
+      const view = views.find((entry) => entry.address === session.terminalId || entry.name === session.terminalId);
+      if (view && view.cols !== null && view.rows !== null) session.notifySize(view.cols, view.rows);
+    }
+    const next = {
+      available: true,
+      terminals: views,
+      hostHome: home,
+      events: hcEventsAlive,
+      updatedAt: nowIso()
+    };
+    const signature = JSON.stringify({
+      available: next.available,
+      events: next.events,
+      terminals: next.terminals
+    });
+    terminalSnapshot = next;
+    if (signature !== lastTerminalSignature) {
+      lastTerminalSignature = signature;
+      broadcastTerminals();
+    }
+    return terminalSnapshot;
+  }
+  function scheduleRefresh(delay = 75) {
+    if (refreshPending || stopped) return;
+    refreshPending = true;
+    refreshTimer = setTimeout(() => {
+      refreshPending = false;
+      refreshTimer = null;
+      refreshTerminals("events");
+    }, delay);
+    refreshTimer.unref?.();
+  }
+  function startHcEvents() {
+    if (!hcEnabled || !existsSync6(join6(home, ".herdr-bots"))) return;
+    try {
+      const child = spawn2("hc", ["events", "--json"], {
+        env,
+        stdio: ["ignore", "pipe", "ignore"]
+      });
+      hcEventsChild = child;
+      hcEventsAlive = true;
+      child.on("error", () => {
+        hcEventsAlive = false;
+        if (hcEventsChild === child) hcEventsChild = null;
+        scheduleRefresh();
+      });
+      child.on("exit", () => {
+        hcEventsAlive = false;
+        if (hcEventsChild === child) hcEventsChild = null;
+        scheduleRefresh();
+      });
+      if (child.stdout) {
+        const lines = createInterface({ input: child.stdout });
+        lines.on("line", (line) => {
+          if (!line.trim()) return;
+          reclaimSessions();
+          scheduleRefresh();
+        });
+      }
+    } catch {
+      hcEventsAlive = false;
+    }
+  }
+  function processOnce() {
+    for (const workspace of [...workspaces]) {
+      let items;
+      try {
+        items = listBoardItems(workspace);
+      } catch {
+        continue;
+      }
+      for (const item of items) {
+        if (item.status !== "answered") continue;
+        if (item.delivery?.status !== "delivering") continue;
+        let updated;
+        try {
+          updated = tryDeliverBoardItem(workspace, item.id, { env, hc: hcEnabled });
+        } catch {
+          continue;
+        }
+        if (updated.delivery.status !== item.delivery.status || updated.delivery.attempts !== item.delivery.attempts || updated.delivery.deliveredAt !== item.delivery.deliveredAt || updated.delivery.error !== item.delivery.error) {
+          broadcastItems();
+        }
+      }
+    }
+  }
+  function processDeliveries() {
+    if (stopped) return;
+    if (deliveryRunning) {
+      deliveryQueued = true;
+      return;
+    }
+    deliveryRunning = true;
+    try {
+      do {
+        deliveryQueued = false;
+        processOnce();
+      } while (deliveryQueued && !stopped);
+    } finally {
+      deliveryRunning = false;
+    }
+  }
+  function isAuthorized(req) {
+    const header = req.headers.authorization;
+    if (typeof header === "string" && header.startsWith("Bearer ")) {
+      if (tokenEquals(header.slice(7).trim(), token)) return true;
+    }
+    const cookies = parseCookies(req.headers.cookie);
+    const cookieToken = cookies.get("bots_board_token");
+    return Boolean(cookieToken && tokenEquals(cookieToken, token));
+  }
+  function allowedOrigins(req) {
+    const allowed = /* @__PURE__ */ new Set();
+    if (req.headers.host) {
+      try {
+        allowed.add(new URL(`http://${req.headers.host}`).origin);
+      } catch {
+      }
+    }
+    if (publicUrl) {
+      try {
+        allowed.add(new URL(publicUrl).origin);
+      } catch {
+      }
+    }
+    return allowed;
+  }
+  function csrfAllowed(req) {
+    const origin = req.headers.origin;
+    if (typeof origin === "string" && origin) {
+      let originNorm;
+      try {
+        originNorm = new URL(origin).origin;
+      } catch {
+        return false;
+      }
+      if (!allowedOrigins(req).has(originNorm)) return false;
+    }
+    const site = req.headers["sec-fetch-site"];
+    if (typeof site === "string" && site) {
+      const normalized = site.toLowerCase();
+      if (normalized !== "same-origin" && normalized !== "none") return false;
+    }
+    return true;
+  }
+  function validateTerminalId(id) {
+    if (typeof id !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(id)) {
+      throw Object.assign(new Error("Invalid terminal id"), { statusCode: 400 });
+    }
+    return id;
+  }
+  function validateManageableTerminal(idValue) {
+    const id = validateTerminalId(idValue);
+    if (id.includes("/")) {
+      throw Object.assign(new Error("Remote terminals are not managed by this board"), { statusCode: 400 });
+    }
+    const raw = hcGetTerminal(id, { ...hcOptions, timeout: 2e3 });
+    if (!raw) throw Object.assign(new Error("Terminal not found"), { statusCode: 404 });
+    const labels = isRecord(raw.labels) ? raw.labels : {};
+    if (labels.kind === "board") {
+      throw Object.assign(new Error("The board terminal cannot be managed through the board API"), { statusCode: 403 });
+    }
+    return id;
+  }
+  function registerWorkspace(rawHome) {
+    if (typeof rawHome !== "string" || !rawHome.trim() || rawHome.includes("\0")) {
+      throw Object.assign(new Error("Expected a non-empty workspace path"), { statusCode: 400 });
+    }
+    const candidate = resolve6(rawHome.trim());
+    let real;
+    try {
+      real = realpathSync4(candidate);
+    } catch {
+      throw Object.assign(new Error(`Workspace directory not found: ${candidate}`), { statusCode: 400 });
+    }
+    if (!statSync4(real).isDirectory()) {
+      throw Object.assign(new Error(`Workspace is not a directory: ${real}`), { statusCode: 400 });
+    }
+    const existing = findRegistered(real);
+    if (!existing) {
+      workspaces.push(real);
+      persistWorkspaces();
+      broadcastWorkspaces();
+    }
+    return existing ?? real;
+  }
+  async function handleRequest(req, res) {
+    const method = (req.method ?? "GET").toUpperCase();
+    const url = new URL(req.url ?? "/", "http://127.0.0.1");
+    const pathname = url.pathname;
+    if (pathname === "/api/health") {
+      if (method !== "GET") {
+        sendJson(res, 405, { error: "method not allowed" });
+        return;
+      }
+      sendJson(res, 200, {
+        ok: true,
+        pid: process.pid,
+        home,
+        port: actualPort,
+        autoShutdown,
+        activeSessions: sessions.size
+      });
+      return;
+    }
+    if (pathname === "/" || pathname === "/index.html") {
+      if (method !== "GET" && method !== "HEAD") {
+        sendText(res, 405, "Method not allowed\n");
+        return;
+      }
+      const queryToken = url.searchParams.get("token");
+      if (queryToken !== null) {
+        if (!tokenEquals(queryToken, token)) {
+          sendText(res, 401, "Invalid board token\n");
+          return;
+        }
+        const cookie = `bots_board_token=${encodeURIComponent(token)}; HttpOnly; SameSite=Strict; Path=/`;
+        res.writeHead(302, {
+          Location: "/",
+          "Set-Cookie": cookie,
+          "Cache-Control": "no-store",
+          "Referrer-Policy": "no-referrer"
+        });
+        res.end();
+        return;
+      }
+      if (!isAuthorized(req)) {
+        sendText(res, 401, 'Board authorization required. Open the direct URL printed by "bots board" or "bots ask".\n');
+        return;
+      }
+      serveAsset(res, "index.html");
+      return;
+    }
+    if (pathname === "/app.js" || pathname === "/styles.css") {
+      if (method !== "GET" && method !== "HEAD") {
+        sendText(res, 405, "Method not allowed\n");
+        return;
+      }
+      serveAsset(res, pathname === "/app.js" ? "app.js" : "styles.css");
+      return;
+    }
+    if (!pathname.startsWith("/api/")) {
+      sendText(res, 404, "Not found\n");
+      return;
+    }
+    if (!isAuthorized(req)) {
+      sendJson(res, 401, { error: "unauthorized" });
+      return;
+    }
+    const mutating = method === "POST" || method === "PUT" || method === "PATCH" || method === "DELETE";
+    if (mutating && !csrfAllowed(req)) {
+      sendJson(res, 403, { error: "forbidden" });
+      return;
+    }
+    try {
+      if (pathname === "/api/workspaces" && method === "GET") {
+        sendJson(res, 200, { hostHome: home, workspaces: [...workspaces] });
+        return;
+      }
+      if (pathname === "/api/workspaces/register" && method === "POST") {
+        const body = await readJsonBody(req);
+        registerWorkspace(body.home);
+        if (body.persist === true) persistInstance();
+        broadcastItems();
+        sendJson(res, 200, { hostHome: home, workspaces: [...workspaces], autoShutdown, activeSessions: sessions.size });
+        setImmediate(() => processDeliveries());
+        return;
+      }
+      if (pathname === "/api/sessions/acquire" && method === "POST") {
+        const body = await readJsonBody(req);
+        const sessionId = validateSessionId(body.sessionId);
+        if (typeof body.home !== "string" || !body.home.trim() || body.home.includes("\0")) {
+          throw Object.assign(new Error("Expected a non-empty home path"), { statusCode: 400 });
+        }
+        let pid;
+        if (body.pid !== void 0 && body.pid !== null) {
+          if (typeof body.pid !== "number" || !Number.isInteger(body.pid) || body.pid <= 0) {
+            throw Object.assign(new Error("pid must be a positive integer"), { statusCode: 400 });
+          }
+          pid = body.pid;
+        }
+        let hcTerminal = null;
+        if (body.hcTerminal !== void 0 && body.hcTerminal !== null) {
+          if (typeof body.hcTerminal !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._/:-]*$/.test(body.hcTerminal)) {
+            throw Object.assign(new Error("Invalid hcTerminal"), { statusCode: 400 });
+          }
+          hcTerminal = body.hcTerminal;
+        }
+        let bot = null;
+        if (body.bot !== void 0 && body.bot !== null) {
+          if (typeof body.bot !== "string" || !body.bot.trim() || body.bot.includes("\0")) {
+            throw Object.assign(new Error("Invalid bot name"), { statusCode: 400 });
+          }
+          bot = body.bot.trim();
+        }
+        const lease = {
+          sessionId,
+          ...pid !== void 0 ? { pid } : {},
+          hcTerminal,
+          home: resolve6(body.home.trim()),
+          bot,
+          acquiredAt: nowIso()
+        };
+        sessions.set(sessionId, lease);
+        everAcquired = true;
+        clearIdleShutdown();
+        sendJson(res, 200, { ok: true, sessionId, activeSessions: sessions.size, autoShutdown });
+        return;
+      }
+      if (pathname === "/api/sessions/release" && method === "POST") {
+        const body = await readJsonBody(req);
+        const sessionId = validateSessionId(body.sessionId);
+        sessions.delete(sessionId);
+        scheduleIdleShutdown();
+        sendJson(res, 200, { ok: true, sessionId, activeSessions: sessions.size, autoShutdown });
+        return;
+      }
+      if (pathname === "/api/lifecycle/persist" && method === "POST") {
+        persistInstance();
+        sendJson(res, 200, { ok: true, autoShutdown, activeSessions: sessions.size });
+        return;
+      }
+      if (pathname === "/api/items" && method === "GET") {
+        const filterHome = url.searchParams.get("home");
+        let items = collectItems();
+        if (filterHome) {
+          const registered = findRegistered(filterHome);
+          items = registered ? items.filter((item) => sameWorkspace(item.home, registered)) : [];
+        }
+        sendJson(res, 200, { hostHome: home, workspaces: [...workspaces], items });
+        return;
+      }
+      if (pathname === "/api/items/submit" && method === "POST") {
+        const body = await readJsonBody(req);
+        const registered = typeof body.home === "string" ? findRegistered(body.home) : null;
+        if (!registered) {
+          sendJson(res, 400, { error: "workspace not registered" });
+          return;
+        }
+        if (typeof body.id !== "string" || !body.id) {
+          sendJson(res, 400, { error: "missing item id" });
+          return;
+        }
+        let item;
+        try {
+          item = saveBoardAnswers(registered, body.id, body.answers);
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          const status = /not found/i.test(message) ? 404 : 400;
+          sendJson(res, status, { error: message });
+          return;
+        }
+        broadcastItems();
+        sendJson(res, 200, { item, saved: true });
+        setImmediate(() => processDeliveries());
+        return;
+      }
+      if (pathname === "/api/items/deliver" && method === "POST") {
+        const body = await readJsonBody(req);
+        const registered = typeof body.home === "string" ? findRegistered(body.home) : null;
+        if (!registered) {
+          sendJson(res, 400, { error: "workspace not registered" });
+          return;
+        }
+        if (typeof body.id !== "string" || !body.id) {
+          sendJson(res, 400, { error: "missing item id" });
+          return;
+        }
+        let item;
+        try {
+          item = readBoardItem(registered, body.id);
+        } catch {
+          sendJson(res, 404, { error: "item not found" });
+          return;
+        }
+        if (item.status !== "answered") {
+          sendJson(res, 409, { error: "item has not been answered yet" });
+          return;
+        }
+        if (body.replyTo !== void 0) {
+          if (typeof body.replyTo !== "string" || !body.replyTo.trim() || !/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(body.replyTo.trim())) {
+            sendJson(res, 400, { error: "invalid replyTo terminal" });
+            return;
+          }
+          item = {
+            ...item,
+            delivery: {
+              status: "delivering",
+              target: body.replyTo.trim(),
+              attempts: item.delivery?.attempts ?? 0
+            }
+          };
+        } else {
+          item = {
+            ...item,
+            delivery: {
+              status: "delivering",
+              target: item.delivery?.target ?? item.replyTo ?? null,
+              attempts: item.delivery?.attempts ?? 0
+            }
+          };
+        }
+        const updated = writeBoardItem(registered, item);
+        broadcastItems();
+        sendJson(res, 200, { item: updated });
+        setImmediate(() => processDeliveries());
+        return;
+      }
+      if (pathname === "/api/items/file" && method === "GET") {
+        const homeParam = url.searchParams.get("home");
+        const idParam = url.searchParams.get("id");
+        const fileParam = url.searchParams.get("path");
+        const registered = homeParam ? findRegistered(homeParam) : null;
+        if (!registered || !idParam || !fileParam) {
+          sendJson(res, 400, { error: "missing file preview parameters" });
+          return;
+        }
+        let item;
+        try {
+          item = readBoardItem(registered, idParam);
+        } catch {
+          sendJson(res, 404, { error: "item not found" });
+          return;
+        }
+        if (!item.files.includes(fileParam)) {
+          sendJson(res, 403, { error: "file is not in the item whitelist" });
+          return;
+        }
+        let canonical;
+        try {
+          canonical = realpathSync4(fileParam);
+        } catch {
+          sendJson(res, 404, { error: "file not found" });
+          return;
+        }
+        if (canonical !== fileParam || !item.files.includes(canonical)) {
+          sendJson(res, 403, { error: "file path is no longer permitted" });
+          return;
+        }
+        let info;
+        try {
+          info = statSync4(canonical);
+        } catch {
+          sendJson(res, 404, { error: "file not found" });
+          return;
+        }
+        if (!info.isFile()) {
+          sendJson(res, 403, { error: "not a regular file" });
+          return;
+        }
+        if (info.size > BOARD_PREVIEW_LIMIT) {
+          sendJson(res, 413, { error: "file too large", limit: BOARD_PREVIEW_LIMIT });
+          return;
+        }
+        const content = readFileSync6(canonical, "utf8");
+        sendJson(res, 200, { path: canonical, content, size: info.size });
+        return;
+      }
+      if (pathname === "/api/terminals" && method === "GET") {
+        const snapshot = refreshTerminals("api");
+        const scope = url.searchParams.get("scope") === "all" ? "all" : "current";
+        const terminals = scope === "all" ? snapshot.terminals : snapshot.terminals.filter((terminal) => terminal.workspaceMatch);
+        sendJson(res, 200, {
+          available: snapshot.available,
+          events: snapshot.events,
+          hostHome: home,
+          scope,
+          total: snapshot.terminals.length,
+          terminals,
+          updatedAt: snapshot.updatedAt
+        });
+        return;
+      }
+      if (pathname === "/api/terminals/stream" && method === "GET") {
+        let writeEvent2 = function(event, payload) {
+          if (cleaned || res.writableEnded || res.writableFinished) return false;
+          try {
+            res.write(`event: ${event}
+data: ${JSON.stringify(payload)}
+
+`);
+            return true;
+          } catch {
+            teardown2();
+            return false;
+          }
+        }, teardown2 = function(closeResponse = false) {
+          if (cleaned) return;
+          cleaned = true;
+          if (heartbeat) {
+            clearInterval(heartbeat);
+            heartbeat = null;
+          }
+          if (killTimer) {
+            clearTimeout(killTimer);
+            killTimer = null;
+          }
+          terminalStreams.delete(session);
+          req.removeListener("close", onRequestClose2);
+          res.removeListener("close", onResponseClose2);
+          res.removeListener("error", onResponseError2);
+          if (closeResponse && !res.writableEnded) {
+            try {
+              res.end();
+            } catch {
+            }
+          }
+        }, stopChild2 = function() {
+          const proc = child;
+          if (!proc || proc.exitCode !== null || proc.signalCode !== null) return Promise.resolve();
+          if (stopPromise) return stopPromise;
+          stopPromise = new Promise((resolveStop) => {
+            let settled = false;
+            const settle = () => {
+              if (settled) return;
+              settled = true;
+              if (killTimer) {
+                clearTimeout(killTimer);
+                killTimer = null;
+              }
+              if (settleTimer) {
+                clearTimeout(settleTimer);
+                settleTimer = null;
+              }
+              proc.removeListener("exit", settle);
+              proc.removeListener("error", settle);
+              resolveStop();
+            };
+            proc.once("exit", settle);
+            proc.once("error", settle);
+            try {
+              proc.kill("SIGTERM");
+            } catch {
+              settle();
+              return;
+            }
+            killTimer = setTimeout(() => {
+              killTimer = null;
+              try {
+                if (proc.exitCode === null && proc.signalCode === null) proc.kill("SIGKILL");
+              } catch {
+              }
+              settleTimer = setTimeout(settle, 500);
+              settleTimer.unref?.();
+            }, observerKillGraceMs);
+            killTimer.unref?.();
+          });
+          return stopPromise;
+        }, onRequestClose2 = function() {
+          teardown2();
+          void stopChild2();
+        }, onResponseClose2 = function() {
+          teardown2();
+          void stopChild2();
+        }, onResponseError2 = function() {
+          teardown2();
+          void stopChild2();
+        }, onChildStdout2 = function(chunk) {
+          if (!writeEvent2("chunk", { data: chunk.toString("base64") })) {
+            teardown2();
+            void stopChild2();
+          }
+        }, onChildError2 = function() {
+          if (cleaned) return;
+          writeEvent2("end", { id, reason: "observer-error" });
+          teardown2(true);
+        }, onChildClose2 = function(code) {
+          if (cleaned) return;
+          const reason = code === 0 ? "finished" : "observer-exit";
+          writeEvent2("end", { id, reason });
+          teardown2(true);
+        };
+        var writeEvent = writeEvent2, teardown = teardown2, stopChild = stopChild2, onRequestClose = onRequestClose2, onResponseClose = onResponseClose2, onResponseError = onResponseError2, onChildStdout = onChildStdout2, onChildError = onChildError2, onChildClose = onChildClose2;
+        const id = validateTerminalId(url.searchParams.get("id"));
+        const rawHistory = url.searchParams.get("history");
+        const parsedHistory = rawHistory === null || rawHistory.trim() === "" ? 200 : Number(rawHistory);
+        const history = Number.isFinite(parsedHistory) ? Math.max(0, Math.min(2e3, Math.floor(parsedHistory))) : 200;
+        if (!hcEnabled) {
+          sendJson(res, 503, { error: "hc unavailable" });
+          return;
+        }
+        const detailResult = hcRun(["get", id, "--json"], { ...hcOptions, timeout: 3e3 });
+        if (detailResult.error) {
+          const code = detailResult.error.code;
+          sendJson(res, code === "ENOENT" ? 503 : 502, { error: code === "ENOENT" ? "hc unavailable" : "hc get failed" });
+          return;
+        }
+        if (detailResult.status !== 0) {
+          sendJson(res, 404, { error: "Terminal not found" });
+          return;
+        }
+        let detail = null;
+        try {
+          const parsed = JSON.parse(detailResult.stdout);
+          if (isRecord(parsed)) detail = parsed;
+        } catch {
+        }
+        if (!detail) {
+          sendJson(res, 502, { error: "hc get failed" });
+          return;
+        }
+        const state = typeof detail.state === "string" ? detail.state : "unknown";
+        const dimensions = terminalDimensions({}, detail);
+        res.writeHead(200, {
+          ...SSE_HEADERS,
+          "X-Content-Type-Options": "nosniff",
+          "X-Frame-Options": "DENY",
+          "Referrer-Policy": "no-referrer"
+        });
+        if (state !== "live") {
+          res.write(`event: meta
+data: ${JSON.stringify({ id, mode: "snapshot", cols: dimensions.cols, rows: dimensions.rows, state })}
+
+`);
+          res.write(`event: end
+data: ${JSON.stringify({ id, reason: "finished" })}
+
+`);
+          res.end();
+          return;
+        }
+        const cols = dimensions.cols ?? 80;
+        const rows = dimensions.rows ?? 24;
+        let cleaned = false;
+        let child = null;
+        let heartbeat = null;
+        let killTimer = null;
+        let settleTimer = null;
+        let stopPromise = null;
+        let lastCols = cols;
+        let lastRows = rows;
+        let session;
+        session = {
+          terminalId: id,
+          notifySize(nextCols, nextRows) {
+            if (cleaned) return;
+            if (nextCols === lastCols && nextRows === lastRows) return;
+            lastCols = nextCols;
+            lastRows = nextRows;
+            if (!writeEvent2("size", { id, cols: nextCols, rows: nextRows })) {
+              teardown2();
+              void stopChild2();
+            }
+          },
+          async close() {
+            teardown2(true);
+            await stopChild2();
+          }
+        };
+        terminalStreams.add(session);
+        try {
+          res.write(`event: meta
+data: ${JSON.stringify({ id, mode: "live", cols, rows, state })}
+
+`);
+        } catch {
+          teardown2(true);
+          return;
+        }
+        req.on("close", onRequestClose2);
+        res.on("close", onResponseClose2);
+        res.on("error", onResponseError2);
+        heartbeat = setInterval(() => {
+          if (cleaned || res.writableEnded) return;
+          try {
+            res.write(": ping\n\n");
+          } catch {
+            teardown2();
+            void stopChild2();
+          }
+        }, streamHeartbeatMs);
+        heartbeat.unref?.();
+        try {
+          child = spawn2("hc", ["attach", "--observe", "--history", String(history), id], {
+            env,
+            stdio: ["ignore", "pipe", "pipe"]
+          });
+        } catch {
+          writeEvent2("end", { id, reason: "observer-error" });
+          teardown2(true);
+          return;
+        }
+        child.stdout?.on("data", onChildStdout2);
+        child.stderr?.on("data", () => {
+        });
+        child.on("error", onChildError2);
+        child.on("close", onChildClose2);
+        return;
+      }
+      if (pathname === "/api/terminals/read" && method === "GET") {
+        const id = validateTerminalId(url.searchParams.get("id"));
+        const rawLines = Number(url.searchParams.get("lines") ?? 200);
+        const lines = Number.isFinite(rawLines) ? Math.max(1, Math.min(2e3, Math.floor(rawLines))) : 200;
+        if (!hcEnabled) {
+          sendJson(res, 503, { error: "hc unavailable" });
+          return;
+        }
+        const result = hcRun(["read", id, "--lines", String(lines), "--json"], { env, timeout: 8e3 });
+        if (result.error || result.status !== 0) {
+          sendJson(res, 502, { error: `${result.stdout ?? ""}${result.stderr ?? ""}`.trim() || "hc read failed" });
+          return;
+        }
+        let output = result.stdout;
+        let complete = null;
+        try {
+          const parsed = JSON.parse(result.stdout);
+          if (typeof parsed.text === "string") output = parsed.text;
+          complete = parsed.complete ?? null;
+        } catch {
+        }
+        const detail = hcGetTerminal(id, { ...hcOptions, timeout: 2e3 });
+        const dimensions = detail ? terminalDimensions({}, detail) : { cols: null, rows: null };
+        sendJson(res, 200, { id, output, complete, cols: dimensions.cols, rows: dimensions.rows });
+        return;
+      }
+      if ((pathname === "/api/terminals/kill" || pathname === "/api/terminals/rm") && method === "POST") {
+        const body = await readJsonBody(req);
+        if (!hcEnabled) {
+          sendJson(res, 503, { error: "hc unavailable" });
+          return;
+        }
+        const id = validateManageableTerminal(body.id);
+        const action = pathname.endsWith("/kill") ? "kill" : "rm";
+        const result = hcRun([action, id], { env, timeout: 8e3 });
+        if (result.error || result.status !== 0) {
+          sendJson(res, 502, { error: `${result.stdout ?? ""}${result.stderr ?? ""}`.trim() || `hc ${action} failed` });
+          return;
+        }
+        setTimeout(() => refreshTerminals("after-terminal-action"), 100).unref?.();
+        sendJson(res, 200, { ok: true, action, id });
+        return;
+      }
+      if (pathname === "/api/events" && method === "GET") {
+        res.writeHead(200, {
+          ...SSE_HEADERS,
+          "X-Content-Type-Options": "nosniff",
+          "X-Frame-Options": "DENY",
+          "Referrer-Policy": "no-referrer"
+        });
+        refreshTerminals("sse-initial");
+        res.write(`event: ready
+data: ${JSON.stringify({ pid: process.pid, home, hostHome: home })}
+
+`);
+        res.write(`event: workspaces
+data: ${JSON.stringify({ hostHome: home, workspaces: [...workspaces] })}
+
+`);
+        res.write(`event: items
+data: ${JSON.stringify({ hostHome: home, items: collectItems() })}
+
+`);
+        res.write(`event: terminals
+data: ${JSON.stringify(terminalSnapshot)}
+
+`);
+        sseClients.add(res);
+        const heartbeat = setInterval(() => {
+          try {
+            res.write(": ping\n\n");
+          } catch {
+          }
+        }, 15e3);
+        heartbeat.unref?.();
+        sseTimers.set(res, heartbeat);
+        const cleanup = () => {
+          sseClients.delete(res);
+          const timer = sseTimers.get(res);
+          if (timer) clearInterval(timer);
+          sseTimers.delete(res);
+        };
+        req.on("close", cleanup);
+        res.on("close", cleanup);
+        res.on("error", cleanup);
+        return;
+      }
+      if (pathname === "/api/shutdown" && method === "POST") {
+        sendJson(res, 200, { ok: true, pid: process.pid, home });
+        setImmediate(() => {
+          void controller.stop();
+        });
+        return;
+      }
+      sendJson(res, 404, { error: "not found" });
+    } catch (error) {
+      const statusCode = error.statusCode ?? 500;
+      const message = error instanceof Error ? error.message : String(error);
+      sendJson(res, statusCode, { error: message });
+    }
+  }
+  const controller = {
+    home,
+    get info() {
+      return serverInfo;
+    },
+    async start() {
+      if (httpServer) return serverInfo;
+      mkdirSync3(paths.dir, { recursive: true, mode: 448 });
+      mkdirSync3(paths.itemsDir, { recursive: true, mode: 448 });
+      loadWorkspaces();
+      persistWorkspaces();
+      httpServer = createServer((req, res) => {
+        void handleRequest(req, res).catch((error) => {
+          const message = error instanceof Error ? error.message : String(error);
+          if (!res.headersSent) sendJson(res, 500, { error: message });
+          else res.end();
+        });
+      });
+      await new Promise((resolvePromise, reject) => {
+        const onError = (error) => {
+          httpServer?.removeListener("listening", onListening);
+          const failed = httpServer;
+          httpServer = null;
+          failed?.close();
+          reject(error);
+        };
+        const onListening = () => {
+          httpServer?.removeListener("error", onError);
+          resolvePromise();
+        };
+        httpServer.once("error", onError);
+        httpServer.once("listening", onListening);
+        httpServer.listen(requestedPort, host);
+      });
+      const address = httpServer.address();
+      if (address && typeof address === "object") actualPort = address.port;
+      serverInfo = {
+        token,
+        pid: process.pid,
+        host,
+        port: actualPort,
+        home,
+        publicUrl,
+        startedAt,
+        url: baseUrlFor(host, actualPort, publicUrl)
+      };
+      atomicWriteJson(paths.serverFile, serverInfo, 384);
+      startHcEvents();
+      refreshTerminals("startup");
+      scheduler = setInterval(() => processDeliveries(), options.deliveryIntervalMs ?? 1e3);
+      scheduler.unref?.();
+      poller = setInterval(() => refreshTerminals("poll"), options.pollIntervalMs ?? 5e3);
+      poller.unref?.();
+      const pollMs = options.pollIntervalMs ?? 5e3;
+      const graceSweepMs = Math.max(25, Math.floor(idleGraceMs / 2));
+      const sweepMs = options.sessionSweepIntervalMs ?? Math.max(25, Math.min(pollMs, graceSweepMs));
+      sessionSweep = setInterval(() => reclaimSessions(), sweepMs);
+      sessionSweep.unref?.();
+      setImmediate(() => processDeliveries());
+      return serverInfo;
+    },
+    async stop() {
+      if (stopped) return;
+      stopped = true;
+      if (scheduler) clearInterval(scheduler);
+      if (poller) clearInterval(poller);
+      if (sessionSweep) clearInterval(sessionSweep);
+      if (refreshTimer) clearTimeout(refreshTimer);
+      clearIdleShutdown();
+      scheduler = null;
+      poller = null;
+      sessionSweep = null;
+      refreshTimer = null;
+      sessions.clear();
+      if (hcEventsChild) {
+        try {
+          hcEventsChild.kill("SIGTERM");
+        } catch {
+        }
+        hcEventsChild = null;
+      }
+      hcEventsAlive = false;
+      await Promise.all([...terminalStreams].map((session) => session.close().catch(() => void 0)));
+      for (const client of [...sseClients]) {
+        try {
+          client.end();
+        } catch {
+        }
+        const timer = sseTimers.get(client);
+        if (timer) clearInterval(timer);
+        sseTimers.delete(client);
+      }
+      sseClients.clear();
+      if (httpServer) {
+        const server = httpServer;
+        httpServer = null;
+        await new Promise((resolvePromise) => {
+          server.close(() => resolvePromise());
+          server.closeAllConnections?.();
+        });
+      }
+      const current = readBoardServerInfo(home);
+      if (current && current.pid === process.pid && current.token === token) {
+        rmSync2(paths.serverFile, { force: true });
+      }
+      try {
+        const lock = JSON.parse(readFileSync6(paths.lockFile, "utf8"));
+        if (lock.pid === process.pid) rmSync2(paths.lockFile, { force: true });
+      } catch {
+      }
+      for (const hook of stopHooks.splice(0)) {
+        try {
+          hook();
+        } catch {
+        }
+      }
+    },
+    refreshTerminals,
+    processDeliveries,
+    addStopHook(hook) {
+      stopHooks.push(hook);
+    },
+    clientCount: () => sseClients.size
+  };
+  return controller;
+}
+
+// src/core/board-service.ts
+function sleepSync(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+function sleep(ms) {
+  return new Promise((resolvePromise) => setTimeout(resolvePromise, ms));
+}
+function resolveBoardOptions(options) {
+  const env = options.env ?? process.env;
+  const settings = options.settings ?? resolveBoardSettings({
+    home: options.home,
+    env,
+    host: options.host,
+    port: options.port,
+    publicUrl: options.publicUrl,
+    publicUrlSpecified: options.publicUrl !== void 0
+  });
+  return {
+    home: options.home,
+    host: settings.host,
+    port: settings.port,
+    publicUrl: settings.publicUrl,
+    env
+  };
+}
+async function discoverWorkspaceBoard(home, env = process.env) {
+  const settings = resolveBoardSettings({ home, env });
+  return discoverBoard(home, { env, host: settings.host, port: settings.port, publicUrl: settings.publicUrl });
+}
+function discoveryOptions(resolved) {
+  return { env: resolved.env, host: resolved.host, port: resolved.port, publicUrl: resolved.publicUrl };
+}
+function lifecycleFromHealth(data) {
+  return {
+    autoShutdown: isRecord(data) && typeof data.autoShutdown === "boolean" ? data.autoShutdown : false,
+    activeSessions: isRecord(data) && typeof data.activeSessions === "number" ? data.activeSessions : 0
+  };
+}
+function lifecycleSnapshotSync(info) {
+  const response = postBoardJsonSync(info, "GET", "/api/health");
+  return response.ok ? lifecycleFromHealth(response.data) : { autoShutdown: false, activeSessions: 0 };
+}
+function resolveBoardTarget(target2) {
+  if (typeof target2 !== "string") return target2;
+  return readBoardServerInfo(target2);
+}
+async function persistBoardInstance(target2) {
+  const info = resolveBoardTarget(target2);
+  if (!info) return false;
+  const result = await postBoardJson(info, "POST", "/api/lifecycle/persist", {});
+  return result.ok;
+}
+function persistBoardInstanceSync(target2) {
+  const info = resolveBoardTarget(target2);
+  if (!info) return false;
+  return postBoardJsonSync(info, "POST", "/api/lifecycle/persist", {}).ok;
+}
+function acquireBoardSessionSync(target2, lease) {
+  const info = resolveBoardTarget(target2);
+  if (!info) return false;
+  return postBoardJsonSync(info, "POST", "/api/sessions/acquire", lease).ok;
+}
+function releaseBoardSessionSync(target2, sessionId) {
+  const info = resolveBoardTarget(target2);
+  if (!info) return false;
+  return postBoardJsonSync(info, "POST", "/api/sessions/release", { sessionId }).ok;
+}
+function runningReport(info, requestedHome, fields2) {
+  return {
+    running: true,
+    url: info.url,
+    openUrl: tokenUrlFor(info),
+    pid: info.pid,
+    hcTerminal: fields2.hcTerminal,
+    hostHome: info.home,
+    home: requestedHome,
+    host: info.host,
+    port: info.port,
+    publicUrl: info.publicUrl,
+    workspaces: fields2.workspaces,
+    source: fields2.source,
+    autoShutdown: fields2.autoShutdown ?? false,
+    activeSessions: fields2.activeSessions ?? 0,
+    ...fields2.started !== void 0 ? { started: fields2.started } : {},
+    ...fields2.reused !== void 0 ? { reused: fields2.reused } : {},
+    ...fields2.registered !== void 0 ? { registered: fields2.registered } : {}
+  };
+}
+async function describeBoardInstance(info, options = { requestedHome: info.home }) {
+  const hcTerminal = options.hcTerminal ?? findBoardHcTerminal(info, { env: options.env });
+  let workspaces = [info.home];
+  const result = await postBoardJson(info, "GET", "/api/workspaces");
+  if (result.ok && isRecord(result.data) && Array.isArray(result.data.workspaces)) {
+    workspaces = result.data.workspaces.filter((item) => typeof item === "string");
+  }
+  const health = await postBoardJson(info, "GET", "/api/health");
+  const lifecycle = health.ok ? lifecycleFromHealth(health.data) : { autoShutdown: false, activeSessions: 0 };
+  return runningReport(info, options.requestedHome, {
+    workspaces,
+    hcTerminal,
+    source: options.source ?? null,
+    ...lifecycle
+  });
+}
+async function boardStatus(options) {
+  const resolved = resolveBoardOptions(options);
+  const { home, env, host, port, publicUrl } = resolved;
+  const discovery = await discoverBoard(home, discoveryOptions(resolved));
+  if (!discovery.running || !discovery.info) {
+    return {
+      running: false,
+      url: null,
+      openUrl: null,
+      pid: null,
+      hcTerminal: null,
+      hostHome: null,
+      home,
+      host,
+      port,
+      publicUrl,
+      workspaces: [],
+      source: null,
+      autoShutdown: false,
+      activeSessions: 0,
+      staleServerFile: discovery.staleServerFile ?? null
+    };
+  }
+  return describeBoardInstance(discovery.info, {
+    requestedHome: home,
+    hcTerminal: discovery.hcTerminal ?? null,
+    source: discovery.source ?? null,
+    env
+  });
+}
+async function registerBoardWorkspace(info, home) {
+  const result = await postBoardJson(info, "POST", "/api/workspaces/register", { home });
+  return result.ok;
+}
+function registerBoardWorkspaceSync(info, home) {
+  const result = postBoardJsonSync(info, "POST", "/api/workspaces/register", { home });
+  return result.ok;
+}
+function acquireStartLock(home, host, port) {
+  const paths = boardPaths(home);
+  for (let attempt = 0; attempt < 5; attempt++) {
+    try {
+      const payload = { pid: process.pid, host, port, startedAt: (/* @__PURE__ */ new Date()).toISOString() };
+      mkdirSync4(paths.dir, { recursive: true, mode: 448 });
+      writeFileSync3(paths.lockFile, JSON.stringify(payload), { encoding: "utf8", flag: "wx", mode: 384 });
+      return () => {
+        try {
+          const current = JSON.parse(readFileSync7(paths.lockFile, "utf8"));
+          if (current.pid === process.pid && current.startedAt === payload.startedAt) {
+            rmSync3(paths.lockFile, { force: true });
+          }
+        } catch {
+        }
+      };
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+      let holder = null;
+      try {
+        holder = JSON.parse(readFileSync7(paths.lockFile, "utf8"));
+      } catch {
+        holder = null;
+      }
+      const started = holder?.startedAt ? Date.parse(holder.startedAt) : 0;
+      const stale = !holder || typeof holder.pid !== "number" || !isPidAlive(holder.pid) || Number.isFinite(started) && Date.now() - started > 6e4;
+      if (stale) {
+        rmSync3(paths.lockFile, { force: true });
+        continue;
+      }
+      return null;
+    }
+  }
+  return null;
+}
+function labelForegroundTerminal(controller, info, env) {
+  const terminalId = (env ?? process.env).HC_TERMINAL_ID;
+  if (!terminalId || terminalId.includes("/") || !hcAvailable({ env })) return null;
+  const prior = hcGetTerminal(terminalId, { env, timeout: 2e3 });
+  const priorLabels = prior && isRecord(prior.labels) ? prior.labels : {};
+  const keys = ["kind", "board_home", "board_port", "board_host", "board_mode"];
+  const labels = [
+    "label",
+    terminalId,
+    "kind=board",
+    `board_home=${info.home}`,
+    `board_port=${info.port}`,
+    `board_host=${info.host}`,
+    "board_mode=foreground"
+  ];
+  const result = hcRun(labels, { env, timeout: 3e3 });
+  if (result.error || result.status !== 0) return null;
+  controller.addStopHook(() => {
+    const restore = keys.map((key) => {
+      const previous = priorLabels[key];
+      return typeof previous === "string" ? `${key}=${previous}` : `${key}=`;
+    });
+    hcRun(["label", terminalId, ...restore], { env, timeout: 3e3 });
+  });
+  return terminalId;
+}
+async function reuseForeground(home, info, discovery, env, persist) {
+  if (persist) await persistBoardInstance(info);
+  const registered = await registerBoardWorkspace(info, home);
+  return {
+    mode: "reuse",
+    info,
+    registered,
+    report: await describeBoardInstance(info, {
+      requestedHome: home,
+      hcTerminal: discovery.hcTerminal ?? null,
+      source: discovery.source ?? null,
+      env
+    })
+  };
+}
+async function startBoardForeground(options) {
+  const resolved = resolveBoardOptions(options);
+  const { home, host, port, publicUrl, env } = resolved;
+  const idleGraceMs = options.idleGraceMs ?? boardIdleGraceMs(env);
+  if (!Number.isInteger(idleGraceMs) || idleGraceMs < 0) {
+    throw new Error(`Invalid board idle grace "${String(options.idleGraceMs)}": expected a non-negative integer.`);
+  }
+  const internalAuto = Boolean(options.internalAuto);
+  const persistOnReuse = !internalAuto;
+  if (!options.internalServe) {
+    const discovery = await discoverBoard(home, discoveryOptions(resolved));
+    if (discovery.running && discovery.info) {
+      return reuseForeground(home, discovery.info, discovery, env, persistOnReuse);
+    }
+  } else {
+    const local = readBoardServerInfo(home);
+    if (local && probeBoardHealthSync(local)) {
+      return reuseForeground(home, local, { hcTerminal: null, source: "workspace" }, env, persistOnReuse);
+    }
+  }
+  const release = acquireStartLock(home, host, port);
+  if (!release) {
+    const deadline = Date.now() + 15e3;
+    while (Date.now() < deadline) {
+      const local = readBoardServerInfo(home);
+      if (local && probeBoardHealthSync(local)) {
+        return reuseForeground(home, local, { hcTerminal: null, source: "workspace" }, env, persistOnReuse);
+      }
+      await sleep(200);
+    }
+    throw new Error("Another board process holds the start lock and did not become healthy. Inspect .herdr-bots/runtime/board/start.lock.");
+  }
+  const controller = createBoardServer({
+    home,
+    host,
+    port,
+    publicUrl,
+    env: options.env,
+    autoShutdown: internalAuto,
+    idleGraceMs
+  });
+  try {
+    const info = await controller.start();
+    const hcTerminal = options.internalServe ? null : labelForegroundTerminal(controller, info, options.env);
+    return {
+      mode: "serve",
+      info,
+      controller,
+      hcTerminal,
+      autoShutdown: internalAuto,
+      activeSessions: 0
+    };
+  } catch (error) {
+    release();
+    if (error.code === "EADDRINUSE") {
+      const deadline = Date.now() + 4e3;
+      while (Date.now() < deadline) {
+        const discovery = await discoverBoard(home, discoveryOptions(resolved));
+        if (discovery.running && discovery.info) {
+          return reuseForeground(home, discovery.info, discovery, env, persistOnReuse);
+        }
+        const local = readBoardServerInfo(home);
+        if (local && await probeBoardHealth(local)) {
+          return reuseForeground(home, local, { hcTerminal: null, source: "workspace" }, env, persistOnReuse);
+        }
+        await sleep(150);
+      }
+      throw new Error(`Board port ${host}:${port} is already in use and no healthy board instance was discovered.`);
+    }
+    throw error;
+  }
+}
+function boardHcTerminals(options) {
+  const res = hcRun(["ls", "--all", "--json"], { ...options, timeout: 4e3 });
+  if (res.error || res.status !== 0) return null;
+  try {
+    const parsed = JSON.parse(res.stdout);
+    if (!Array.isArray(parsed.terminals)) return null;
+    return parsed.terminals.filter((terminal) => !String(terminal.address ?? "").includes("/")).map((terminal) => ({
+      address: String(terminal.address ?? ""),
+      name: typeof terminal.name === "string" ? terminal.name : void 0,
+      state: typeof terminal.state === "string" ? terminal.state : void 0
+    }));
+  } catch {
+    return null;
+  }
+}
+function cleanupFinishedBoardTerminals(options) {
+  const terminals = boardHcTerminals(options);
+  if (!terminals) return;
+  for (const terminal of terminals) {
+    if (terminal.name !== BOARD_TERMINAL_NAME) continue;
+    if (terminal.state === "live") continue;
+    hcRun(["rm", terminal.address], { ...options, timeout: 4e3 });
+  }
+}
+function boardStartArgs(home, host, port, publicUrl, internalAuto, idleGraceMs) {
+  return [
+    cliEntryPath(),
+    "board",
+    "start",
+    "--home",
+    home,
+    "--host",
+    host,
+    "--port",
+    String(port),
+    "--public-url",
+    publicUrl ?? "",
+    "--internal-serve",
+    ...internalAuto ? ["--internal-auto"] : [],
+    "--internal-idle-grace-ms",
+    String(idleGraceMs)
+  ];
+}
+function hcBackgroundArgs(home, host, port, publicUrl, boardParent, internalAuto, idleGraceMs) {
+  const args = [
+    "run",
+    "--bg",
+    "--json",
+    "--name",
+    BOARD_TERMINAL_NAME,
+    "--cwd",
+    home,
+    ...boardParent ? ["--parent", boardParent] : ["--no-parent"],
+    "--outlive-parent",
+    "--no-notify",
+    "--rm",
+    "--label",
+    "kind=board",
+    "--label",
+    `board_home=${home}`,
+    "--label",
+    `board_port=${port}`,
+    "--label",
+    `board_host=${host}`
+  ];
+  if (publicUrl) args.push("--label", `board_public_url=${publicUrl}`);
+  args.push("--", process.execPath, ...boardStartArgs(home, host, port, publicUrl, internalAuto, idleGraceMs));
+  return args;
+}
+function spawnDetachedBoard(home, host, port, publicUrl, env, internalAuto, idleGraceMs) {
+  const child = spawn3(
+    process.execPath,
+    boardStartArgs(home, host, port, publicUrl, internalAuto, idleGraceMs),
+    { detached: true, stdio: "ignore", env }
+  );
+  child.unref();
+}
+function registeredWorkspacesSync(info, requestedHome) {
+  const response = postBoardJsonSync(info, "GET", "/api/workspaces");
+  if (response.ok && isRecord(response.data) && Array.isArray(response.data.workspaces)) {
+    const list = response.data.workspaces.filter((entry) => typeof entry === "string");
+    if (list.length) return list;
+  }
+  return [info.home, ...requestedHome !== info.home ? [requestedHome] : []];
+}
+function waitForLocalHealthSync(home, timeoutMs = 15e3) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const local = readBoardServerInfo(home);
+    if (local && probeBoardHealthSync(local)) return local;
+    sleepSync(150);
+  }
+  return null;
+}
+function syncRunningReport(info, home, fields2) {
+  return runningReport(info, home, {
+    ...fields2,
+    ...lifecycleSnapshotSync(info),
+    workspaces: registeredWorkspacesSync(info, home)
+  });
+}
+function ensureBoardRunningSyncInternal(options) {
+  const resolved = resolveBoardOptions(options);
+  const { home, host, port, publicUrl, env } = resolved;
+  const idleGraceMs = options.idleGraceMs ?? boardIdleGraceMs(env);
+  if (!Number.isInteger(idleGraceMs) || idleGraceMs < 0) {
+    throw new Error(`Invalid board idle grace "${String(options.idleGraceMs)}": expected a non-negative integer.`);
+  }
+  const autoManaged = Boolean(options.autoManaged);
+  const hcOptions = { env };
+  const discoverOptions = discoveryOptions(resolved);
+  let discovery = discoverBoardSync(home, discoverOptions);
+  if (discovery.running && discovery.info) {
+    const hcTerminal = discovery.hcTerminal ?? (hcAvailable(hcOptions) ? findBoardHcTerminal(discovery.info, hcOptions) : null);
+    if (!autoManaged) persistBoardInstanceSync(discovery.info);
+    const registered2 = registerBoardWorkspaceSync(discovery.info, home);
+    return syncRunningReport(discovery.info, home, {
+      hcTerminal,
+      source: discovery.source ?? null,
+      started: false,
+      reused: true,
+      registered: registered2
+    });
+  }
+  if (hcAvailable(hcOptions)) {
+    let lastError = "";
+    for (let attempt = 0; attempt < 5; attempt++) {
+      cleanupFinishedBoardTerminals(hcOptions);
+      const res = hcRun(
+        hcBackgroundArgs(home, host, port, publicUrl, options.boardParent ?? null, autoManaged, idleGraceMs),
+        { env, timeout: 15e3 }
+      );
+      if (res.status === 0) {
+        const info2 = waitForLocalHealthSync(home, 15e3);
+        if (info2) {
+          discovery = discoverBoardSync(home, discoverOptions);
+          const hcTerminal = discovery.hcTerminal ?? findBoardHcTerminal(info2, hcOptions);
+          const registered2 = registerBoardWorkspaceSync(info2, home);
+          return syncRunningReport(info2, home, {
+            hcTerminal,
+            source: "hc",
+            started: true,
+            reused: false,
+            registered: registered2
+          });
+        }
+        lastError = "board terminal started but did not become healthy";
+      } else {
+        lastError = `${res.stdout ?? ""}${res.stderr ?? ""}`.trim() || (res.error ? res.error.message : "hc run failed");
+      }
+      sleepSync(300);
+      discovery = discoverBoardSync(home, discoverOptions);
+      if (discovery.running && discovery.info) {
+        const hcTerminal = discovery.hcTerminal ?? findBoardHcTerminal(discovery.info, hcOptions);
+        if (!autoManaged) persistBoardInstanceSync(discovery.info);
+        const registered2 = registerBoardWorkspaceSync(discovery.info, home);
+        return syncRunningReport(discovery.info, home, {
+          hcTerminal,
+          source: discovery.source ?? null,
+          started: false,
+          reused: true,
+          registered: registered2
+        });
+      }
+    }
+    throw new Error(`Failed to start background board via hc: ${lastError}`);
+  }
+  spawnDetachedBoard(home, host, port, publicUrl, env, autoManaged, idleGraceMs);
+  const info = waitForLocalHealthSync(home, 1e4);
+  if (!info) throw new Error("Board process did not become healthy");
+  const registered = registerBoardWorkspaceSync(info, home);
+  return syncRunningReport(info, home, { hcTerminal: null, source: "process", started: true, reused: false, registered });
+}
+function ensureBoardRunningSync(options) {
+  return ensureBoardRunningSyncInternal(options);
+}
+async function startBoardBackground(options) {
+  return ensureBoardRunningSyncInternal(options);
+}
+async function stopBoard(options) {
+  const resolved = resolveBoardOptions(options);
+  const { home, env } = resolved;
+  const hcOptions = { env };
+  const discovery = await discoverBoard(home, discoveryOptions(resolved));
+  let removedServerFile = null;
+  if (!discovery.running || !discovery.info) {
+    const stale = discovery.staleServerFile;
+    if (stale && existsSync7(stale)) {
+      rmSync3(stale, { force: true });
+      removedServerFile = stale;
+    }
+    cleanupStaleLock(home);
+    cleanupFinishedBoardTerminals(hcOptions);
+    return {
+      stopped: false,
+      running: false,
+      cleaned: Boolean(removedServerFile),
+      hostHome: null,
+      pid: null,
+      removedServerFile
+    };
+  }
+  const info = discovery.info;
+  const hcTerminal = discovery.hcTerminal ?? (hcAvailable(hcOptions) ? findBoardHcTerminal(info, hcOptions) : null);
+  const response = await postBoardJson(info, "POST", "/api/shutdown");
+  if (!response.ok && isPidAlive(info.pid)) {
+    try {
+      process.kill(info.pid, "SIGTERM");
+    } catch {
+    }
+  }
+  const deadline = Date.now() + (options.stopTimeoutMs ?? 6e3);
+  let alive = isPidAlive(info.pid);
+  while (alive && Date.now() < deadline) {
+    await sleep(100);
+    alive = isPidAlive(info.pid);
+  }
+  const healthy = alive ? await probeBoardHealth(info, 800) : false;
+  if (alive && healthy) {
+    return {
+      stopped: false,
+      running: true,
+      cleaned: false,
+      hostHome: info.home,
+      pid: info.pid,
+      removedServerFile: null,
+      error: `Board process ${info.pid} is still running after shutdown; inspect pid ${info.pid} and retry.`
+    };
+  }
+  const stopped = !alive;
+  const local = readBoardServerInfo(info.home);
+  if (local && local.pid === info.pid && local.token === info.token) {
+    rmSync3(boardPaths(info.home).serverFile, { force: true });
+    removedServerFile = boardPaths(info.home).serverFile;
+  }
+  cleanupStaleLock(info.home);
+  if (home !== info.home) {
+    const stale = boardPaths(home).serverFile;
+    if (existsSync7(stale)) {
+      rmSync3(stale, { force: true });
+      removedServerFile = stale;
+    }
+    cleanupStaleLock(home);
+  }
+  if (hcTerminal) {
+    const after = hcRun(["get", hcTerminal, "--json"], hcOptions);
+    if (after.status === 0) {
+      let detail = {};
+      try {
+        detail = JSON.parse(after.stdout);
+      } catch {
+      }
+      const finished = detail.state !== "live" || detail.name === BOARD_TERMINAL_NAME && typeof detail.pid === "number" && !isPidAlive(detail.pid);
+      if (finished) hcRun(["rm", hcTerminal], hcOptions);
+    }
+  }
+  cleanupFinishedBoardTerminals(hcOptions);
+  return {
+    stopped,
+    running: false,
+    cleaned: true,
+    hostHome: info.home,
+    pid: info.pid,
+    removedServerFile,
+    ...alive ? { error: `Board process ${info.pid} is no longer healthy but still alive.` } : {}
+  };
+}
+function cleanupStaleLock(home) {
+  const lockFile = boardPaths(home).lockFile;
+  try {
+    const holder = JSON.parse(readFileSync7(lockFile, "utf8"));
+    const started = holder.startedAt ? Date.parse(holder.startedAt) : 0;
+    const stale = typeof holder.pid !== "number" || !isPidAlive(holder.pid) || Number.isFinite(started) && Date.now() - started > 6e4;
+    if (stale) rmSync3(lockFile, { force: true });
+  } catch {
+    if (existsSync7(lockFile)) {
+      try {
+        rmSync3(lockFile, { force: true });
+      } catch {
+      }
+    }
+  }
+}
+async function boardPlanState(options) {
+  const env = options.env ?? process.env;
+  const settings = options.settings ?? resolveBoardSettings({
+    home: options.home,
+    env,
+    host: options.host,
+    port: options.port,
+    publicUrl: options.publicUrl,
+    publicUrlSpecified: options.publicUrl !== void 0,
+    resolveHost: options.enabled
+  });
+  const { host, port, publicUrl } = settings;
+  const topLevel = options.topLevel ?? true;
+  const bg = options.bg ?? false;
+  const reason = options.reason ?? "default";
+  const herdrTab = topLevel && Boolean(options.herdrTab);
+  const callerTabId = herdrTab ? env.HC_TERMINAL_ID ?? null : null;
+  if (!options.enabled) {
+    return {
+      enabled: false,
+      action: "disabled",
+      running: false,
+      url: null,
+      hostHome: null,
+      host,
+      port,
+      publicUrl,
+      sources: options.sources ?? null,
+      reason,
+      topLevel,
+      mount: null,
+      parent: null,
+      attach: false,
+      attachCommand: null,
+      boardParent: null
+    };
+  }
+  const hcOk = hcAvailable({ env });
+  const mountFor = (boardTerminal, reused) => {
+    if (herdrTab) {
+      return { mount: "agent", parent: callerTabId };
+    }
+    if (topLevel) {
+      if (!hcOk) return { mount: null, parent: null };
+      if (reused && !boardTerminal) return { mount: null, parent: null };
+      return { mount: "board", parent: boardTerminal ?? BOARD_TERMINAL_NAME };
+    }
+    return { mount: hcOk ? "agent" : null, parent: hcOk ? env.HC_TERMINAL_ID ?? null : null };
+  };
+  const discovery = await discoverBoard(options.home, { env, host, port, publicUrl });
+  if (discovery.running && discovery.info) {
+    const hcTerminal = discovery.hcTerminal ?? (hcOk ? findBoardHcTerminal(discovery.info, { env }) : null);
+    const { mount: mount2, parent: parent2 } = mountFor(hcTerminal, true);
+    const attach2 = topLevel && !herdrTab && !bg && hcOk && hcTerminal !== null;
+    return {
+      enabled: true,
+      action: "reuse",
+      running: true,
+      url: baseUrlFor(discovery.info.host, discovery.info.port, discovery.info.publicUrl),
+      hostHome: discovery.info.home,
+      host: discovery.info.host,
+      port: discovery.info.port,
+      publicUrl: discovery.info.publicUrl,
+      pid: discovery.info.pid,
+      hcTerminal,
+      source: discovery.source ?? void 0,
+      sources: options.sources ?? null,
+      reason,
+      topLevel,
+      mount: mount2,
+      parent: parent2,
+      attach: attach2,
+      attachCommand: attach2 ? "hc attach --history 200 <id>" : null,
+      boardParent: null
+    };
+  }
+  const attach = topLevel && !herdrTab && !bg && hcOk;
+  const { mount, parent } = mountFor(null, false);
+  return {
+    enabled: true,
+    action: "will-start",
+    running: false,
+    url: null,
+    hostHome: null,
+    host,
+    port,
+    publicUrl,
+    sources: options.sources ?? null,
+    reason,
+    topLevel,
+    mount,
+    parent,
+    attach,
+    attachCommand: attach ? "hc attach --history 200 <id>" : null,
+    boardParent: herdrTab ? callerTabId : null
+  };
 }
 
 // src/commands/ask.ts
@@ -7795,10 +8817,10 @@ function readSpec(raw, cwd) {
   if (trimmed.startsWith("{")) {
     text = trimmed;
   } else {
-    const file = resolve4(cwd, trimmed);
-    if (!existsSync6(file)) throw new Error(`--spec file not found: ${trimmed}`);
-    text = readFileSync6(file, "utf8");
-    baseDir = dirname3(file);
+    const file = resolve7(cwd, trimmed);
+    if (!existsSync8(file)) throw new Error(`--spec file not found: ${trimmed}`);
+    text = readFileSync8(file, "utf8");
+    baseDir = dirname6(file);
   }
   let parsed;
   try {
@@ -7828,7 +8850,7 @@ function readSpec(raw, cwd) {
       scope: record.scope,
       replyTo: record.replyTo,
       fields: parseSpecFields(record.fields),
-      files: record.files?.map((file) => resolve4(baseDir, file))
+      files: record.files?.map((file) => resolve7(baseDir, file))
     }
   };
 }
@@ -7861,7 +8883,7 @@ function registerAskCommand(program2) {
     const summary = typeof opts.summary === "string" ? opts.summary : loaded.spec.summary ?? "";
     const scope = typeof opts.scope === "string" ? opts.scope : loaded.spec.scope ?? null;
     const replyTo = (typeof opts.replyTo === "string" ? opts.replyTo : null) ?? loaded.spec.replyTo ?? process.env.HC_TERMINAL_ID ?? null;
-    const cliFiles = (opts.file ?? []).map((file) => resolve4(cwd, file));
+    const cliFiles = (opts.file ?? []).map((file) => resolve7(cwd, file));
     const files = [...loaded.spec.files ?? [], ...cliFiles];
     const paths = resolveBotsPaths(workspaceHomeOpts(opts));
     const home = paths.home;
@@ -7876,7 +8898,7 @@ function registerAskCommand(program2) {
       cwd,
       env: process.env
     });
-    const discovery = await discoverBoard(home);
+    const discovery = await discoverWorkspaceBoard(home);
     const boardRunning = Boolean(discovery.running && discovery.info);
     if (boardRunning && discovery.info) {
       await registerBoardWorkspace(discovery.info, home);
@@ -7922,6 +8944,8 @@ function printBoardReport(report, asJson, title) {
     console.log(`pid:        ${report.pid}`);
     console.log(`hcTerminal: ${report.hcTerminal ?? "-"}`);
     console.log(`hostHome:   ${report.hostHome}`);
+    console.log(`mode:       ${report.autoShutdown ? "auto" : "persistent"}`);
+    console.log(`sessions:   ${report.activeSessions}`);
     console.log(`workspaces: ${report.workspaces.join(", ")}`);
   } else {
     console.log(`home:       ${report.home}`);
@@ -7929,7 +8953,7 @@ function printBoardReport(report, asJson, title) {
   if (report.staleServerFile) console.log(`stale:      ${report.staleServerFile}`);
 }
 function registerBoardCommand(program2) {
-  const board = program2.command("board [action]").description("Run, inspect or stop the single-instance Kanban and ask board (default action: start)").option("--home <dir>", "Explicit workspace directory").option("-g, --global", "Use the personal workspace ~/.herdr-bots/").option("--host <addr>", "Bind address", DEFAULT_BOARD_HOST).option("--port <number>", "Listen port (default: BOTS_BOARD_PORT or 4317)").option("--bg", "Start managed in background via hc run --bg", false).option("--public-url <baseUrl>", "External base URL used to build direct item links").option("--json", "Output JSON", false).addOption(new Option("--internal-serve", "Internal foreground server used by --bg").hideHelp());
+  const board = program2.command("board [action]").description("Run, inspect or stop the single-instance Kanban and ask board (default action: start)").option("--home <dir>", "Explicit workspace directory").option("-g, --global", "Use the personal workspace ~/.herdr-bots/").option("--host <addr>", "Bind address (env/config or 127.0.0.1)").option("--port <number>", "Listen port (env/config or 4317)").option("--bg", "Start managed in background via hc run --bg", false).option("--public-url <baseUrl>", "External base URL used to build direct item links").option("--json", "Output JSON", false).addOption(new Option("--internal-serve", "Internal foreground server used by --bg").hideHelp()).addOption(new Option("--internal-auto", "Internal auto-managed lifecycle used by bots run").hideHelp()).addOption(new Option("--internal-idle-grace-ms <ms>", "Internal auto-shutdown idle grace").hideHelp());
   board.action(async (actionRaw, opts) => {
     const action = actionRaw ?? "start";
     if (!["start", "status", "stop"].includes(action)) {
@@ -7937,33 +8961,36 @@ function registerBoardCommand(program2) {
     }
     const paths = resolveBotsPaths(workspaceHomeOpts(opts));
     const home = paths.home;
-    const host = String(opts.host ?? DEFAULT_BOARD_HOST).trim();
-    if (!host || /\s/.test(host)) throw new Error(`Invalid --host "${String(opts.host)}".`);
-    const port = Number(opts.port ?? defaultBoardPort(process.env));
-    if (!Number.isInteger(port) || port < 0 || port > 65535) {
-      throw new Error(`Invalid --port "${String(opts.port)}": expected an integer from 0 to 65535.`);
+    const cliHost = opts.host === void 0 ? void 0 : readBoardHost(opts.host, "--host");
+    const cliPort = opts.port === void 0 ? void 0 : readBoardPort(Number(opts.port), "--port", String(opts.port));
+    let cliPublicUrl;
+    let publicUrlSpecified = false;
+    if (opts.publicUrl !== void 0) {
+      publicUrlSpecified = true;
+      cliPublicUrl = typeof opts.publicUrl === "string" && opts.publicUrl.trim() === "" ? null : readBoardPublicUrl(opts.publicUrl, "--public-url");
     }
-    const publicUrlRaw = typeof opts.publicUrl === "string" ? opts.publicUrl.trim() : null;
-    let publicUrl = null;
-    if (publicUrlRaw) {
-      let parsed;
-      try {
-        parsed = new URL(publicUrlRaw);
-      } catch {
-        throw new Error(`Invalid --public-url "${publicUrlRaw}".`);
+    const settings = resolveBoardSettings({
+      home,
+      env: process.env,
+      host: cliHost,
+      port: cliPort,
+      publicUrl: cliPublicUrl,
+      publicUrlSpecified
+    });
+    let idleGraceMs;
+    if (opts.internalIdleGraceMs !== void 0) {
+      idleGraceMs = Number(opts.internalIdleGraceMs);
+      if (!Number.isInteger(idleGraceMs) || idleGraceMs < 0) {
+        throw new Error(`Invalid --internal-idle-grace-ms "${String(opts.internalIdleGraceMs)}".`);
       }
-      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-        throw new Error(`Invalid --public-url "${publicUrlRaw}": expected http(s) URL.`);
-      }
-      publicUrl = publicUrlRaw.replace(/\/+$/, "");
     }
     if (action === "status") {
-      const report2 = await boardStatus({ home, host, port, publicUrl, env: process.env });
+      const report2 = await boardStatus({ home, settings, env: process.env });
       printBoardReport(report2, Boolean(opts.json));
       return;
     }
     if (action === "stop") {
-      const result2 = await stopBoard({ home, host, port, publicUrl, env: process.env });
+      const result2 = await stopBoard({ home, settings, env: process.env });
       if (opts.json) {
         console.log(JSON.stringify(result2, null, 2));
       } else {
@@ -7973,17 +9000,17 @@ function registerBoardCommand(program2) {
       return;
     }
     if (opts.bg) {
-      const report2 = await startBoardBackground({ home, host, port, publicUrl, env: process.env });
+      const report2 = await startBoardBackground({ home, settings, env: process.env });
       printBoardReport(report2, Boolean(opts.json), report2.reused ? "Board already running (reused)" : "Board started in background");
       return;
     }
     const result = await startBoardForeground({
       home,
-      host,
-      port,
-      publicUrl,
+      settings,
       env: process.env,
-      internalServe: Boolean(opts.internalServe)
+      internalServe: Boolean(opts.internalServe),
+      internalAuto: Boolean(opts.internalAuto),
+      ...idleGraceMs !== void 0 ? { idleGraceMs } : {}
     });
     if (result.mode === "reuse" && result.report) {
       printBoardReport({ ...result.report, reused: true, registered: Boolean(result.registered) }, Boolean(opts.json), "Board already running (reused)");
@@ -8003,6 +9030,8 @@ function registerBoardCommand(program2) {
       publicUrl: info.publicUrl,
       workspaces: [info.home],
       source: "foreground",
+      autoShutdown: result.autoShutdown ?? Boolean(opts.internalAuto),
+      activeSessions: result.activeSessions ?? 0,
       started: true
     };
     printBoardReport(report, Boolean(opts.json), "Board listening");
@@ -8584,583 +9613,6 @@ ${import_picocolors3.default.gray(d2)}  ${t}
 `);
 };
 var J2 = `${import_picocolors3.default.gray(o)}  `;
-
-// src/core/local-config.ts
-import { existsSync as existsSync8, readFileSync as readFileSync8 } from "node:fs";
-import { dirname as dirname6, resolve as resolve7 } from "node:path";
-
-// src/core/launch.ts
-import { dirname as dirname4, isAbsolute as isAbsolute2, resolve as resolve5 } from "node:path";
-function normalizeProvider(provider) {
-  const value = provider?.trim();
-  return !value || value === "default" || value === "\u9ED8\u8BA4" ? null : value;
-}
-function normalize(entry, file, path2, fallback) {
-  const envKeys = Object.keys(entry.env ?? {});
-  const command = entry.command && expandTilde(entry.command);
-  return {
-    cli: entry.cli.trim(),
-    provider: normalizeProvider(entry.provider),
-    model: entry.model?.trim() || null,
-    thinking: entry.thinking?.trim() || null,
-    fallback,
-    ...command && { command: !isAbsolute2(command) && /[/\\]/.test(command) ? resolve5(dirname4(file), command) : command },
-    ...entry.args?.length && { args: entry.args },
-    // 启动计划可序列化。环境值只在实际启动目标进程时读取。
-    ...envKeys.length && { envKeys, envSource: { file, path: [...path2, "env"] } }
-  };
-}
-function configuredCommands(config) {
-  const commands = /* @__PURE__ */ new Map();
-  function visit2(entry) {
-    if (!commands.has(entry.cli)) commands.set(entry.cli, /* @__PURE__ */ new Set());
-    commands.get(entry.cli).add(entry.command);
-    entry.fallback.forEach(visit2);
-  }
-  config.launches.forEach(visit2);
-  return commands;
-}
-function collectLaunches(layers) {
-  const bindings = /* @__PURE__ */ new Map();
-  const definitions = /* @__PURE__ */ new Map();
-  for (const { file, defaults, bots, roles, launches: launches2 } of layers) {
-    let bind2 = function(path2, entry) {
-      if (entry) bindings.set(path2.join("."), { entry, file, path: [...path2, "launch"] });
-    };
-    var bind = bind2;
-    for (const [name, entry] of Object.entries(launches2 ?? {})) definitions.set(name, { entry, file });
-    bind2(["defaults"], defaults?.launch);
-    for (const [ref, bot] of Object.entries(bots ?? {})) bind2(["bots", ref], bot.launch);
-    for (const [id, role] of Object.entries(roles ?? {})) bind2(["roles", id], role.launch);
-  }
-  const namedLaunches = /* @__PURE__ */ new Map();
-  const visiting = /* @__PURE__ */ new Set();
-  function expand(entry, file, path2) {
-    if (typeof entry === "string") return named(entry, file, path2);
-    const fallback = (entry.fallback ?? []).map((item, index) => expand(item, file, [...path2, "fallback", index]));
-    return normalize(entry, file, path2, fallback);
-  }
-  function named(name, file, path2) {
-    const cached = namedLaunches.get(name);
-    if (cached) return cached;
-    const definition = definitions.get(name);
-    if (!definition || visiting.has(name)) {
-      const key = path2.map((part, i) => typeof part === "number" ? `[${part}]` : (i ? "." : "") + part).join("");
-      const reason = definition ? `circular launch reference: ${[...visiting, name].join(" -> ")}` : `unknown launch "${name}"`;
-      throw new Error(`Invalid config (${file}) ${key}: ${reason}`);
-    }
-    visiting.add(name);
-    const launch = {
-      ...expand(definition.entry, definition.file, ["launches", name]),
-      name,
-      matchedBy: "launches." + name,
-      sourceFile: definition.file
-    };
-    visiting.delete(name);
-    namedLaunches.set(name, launch);
-    return launch;
-  }
-  for (const [name, { file }] of definitions) named(name, file, ["launches", name]);
-  const launches = /* @__PURE__ */ new Map();
-  for (const [matchedBy, { entry, file, path: path2 }] of bindings) {
-    const launch = expand(entry, file, path2);
-    launches.set(matchedBy, { ...launch, matchedBy, sourceFile: launch.sourceFile ?? file });
-  }
-  return { launches, namedLaunches };
-}
-function resolveLaunch(config, {
-  role,
-  botRef,
-  overrides = {},
-  fallbackIndex = null
-} = {}) {
-  const { launches, namedLaunches } = config;
-  let base;
-  if (overrides.launch !== void 0) {
-    if (overrides.cli !== void 0) throw new Error("Choose either --launch or --cli.");
-    const named = namedLaunches.get(overrides.launch);
-    if (!named) throw new Error(`Unknown launch "${overrides.launch}". Define it in launches or check --launch.`);
-    base = { ...named, matchedBy: "explicit" };
-  } else {
-    base = (role && launches.get(`roles.${role.team}/${role.role}`)) ?? (botRef ? launches.get("bots." + botRef) : void 0) ?? launches.get("defaults");
-  }
-  if (fallbackIndex !== null) {
-    const next = base?.fallback[fallbackIndex];
-    if (!base || !next) throw new Error(`Fallback index ${fallbackIndex} out of range for ${base?.matchedBy ?? "defaults"} (available: ${base?.fallback.length ?? 0}).`);
-    base = { ...next, sourceFile: next.sourceFile ?? base.sourceFile, matchedBy: `${base.matchedBy}.fallback[${fallbackIndex}]` };
-  }
-  if (overrides.cli && overrides.cli !== base?.cli) {
-    base = { ...normalize({ cli: overrides.cli }, config.file, [], []), matchedBy: "explicit", sourceFile: null };
-  }
-  if (!base) throw new Error(`No launch found for "${botRef ?? "defaults"}" in ${config.file}. Set defaults.launch or a specific launch.`);
-  return {
-    ...base,
-    provider: overrides.provider !== void 0 ? normalizeProvider(overrides.provider) : base.provider,
-    model: overrides.model ?? base.model,
-    thinking: overrides.thinking ?? base.thinking
-  };
-}
-
-// src/core/repo-docs.ts
-import {
-  existsSync as existsSync7,
-  mkdirSync as mkdirSync4,
-  readdirSync as readdirSync3,
-  readFileSync as readFileSync7,
-  realpathSync as realpathSync4,
-  statSync as statSync4,
-  writeFileSync as writeFileSync3
-} from "node:fs";
-import { spawnSync as spawnSync2 } from "node:child_process";
-import { basename as basename2, dirname as dirname5, isAbsolute as isAbsolute3, join as join6, relative as relative3, resolve as resolve6 } from "node:path";
-function realOrResolve(targetPath) {
-  const abs = resolve6(targetPath);
-  try {
-    return realpathSync4(abs);
-  } catch {
-    return abs;
-  }
-}
-function isInsideDir2(targetPath, baseDir) {
-  const rel = relative3(realOrResolve(baseDir), realOrResolve(targetPath));
-  return rel === "" || !rel.startsWith("..") && !isAbsolute3(rel);
-}
-function isInsideBotsHome(targetPath, homeOpts) {
-  const paths = resolveBotsPaths(homeOpts);
-  return isInsideDir2(targetPath, isPersonalWorkspace(paths.home) ? paths.metaDir : paths.home);
-}
-function safeJoinInside(baseDir, relPath) {
-  if (!relPath || typeof relPath !== "string") {
-    throw new Error("Expected a non-empty relative file path.");
-  }
-  if (isAbsolute3(relPath)) {
-    throw new Error(`Path must be relative, got absolute path: "${relPath}"`);
-  }
-  const base = resolve6(baseDir);
-  const full = resolve6(base, relPath);
-  const rel = relative3(base, full);
-  if (rel === "" || rel.startsWith("..") || isAbsolute3(rel)) {
-    throw new Error(`Path escapes target directory: "${relPath}"`);
-  }
-  return full;
-}
-function encodeRepoPath(absPath) {
-  const trimmed = resolve6(absPath).replace(/[/\\]+$/, "");
-  let encoded = trimmed.replace(/[:/\\]+/g, "--");
-  if (!encoded.startsWith("--")) {
-    encoded = `--${encoded}`;
-  }
-  if (!encoded.endsWith("--")) {
-    encoded = `${encoded}--`;
-  }
-  return encoded;
-}
-function resolveCanonicalRepoRoot(targetDir) {
-  const abs = realOrResolve(targetDir);
-  if (!existsSync7(abs)) {
-    return abs;
-  }
-  const probeDir = statSync4(abs).isDirectory() ? abs : dirname5(abs);
-  const res = spawnSync2(
-    "git",
-    ["-C", probeDir, "rev-parse", "--path-format=absolute", "--git-common-dir"],
-    { encoding: "utf8" }
-  );
-  let gitCommonDir = res.status === 0 ? res.stdout.trim() : "";
-  if (!gitCommonDir) {
-    const fallback = spawnSync2("git", ["-C", probeDir, "rev-parse", "--git-common-dir"], {
-      encoding: "utf8"
-    });
-    if (fallback.status === 0 && fallback.stdout.trim()) {
-      gitCommonDir = resolve6(probeDir, fallback.stdout.trim());
-    }
-  }
-  if (!gitCommonDir) {
-    return probeDir;
-  }
-  const resolvedGitDir = realOrResolve(gitCommonDir);
-  if (basename2(resolvedGitDir) === ".git") {
-    return dirname5(resolvedGitDir);
-  }
-  return resolvedGitDir;
-}
-function resolveRepoContext({
-  cwd,
-  repo = null,
-  noRepo = false,
-  homeOpts
-} = {}) {
-  if (noRepo) return null;
-  const paths = resolveBotsPaths(homeOpts);
-  const rawTarget = repo ? resolve6(repo) : cwd ? resolve6(cwd) : null;
-  if (!rawTarget) return null;
-  if (!repo && isInsideBotsHome(rawTarget, paths.home)) {
-    return null;
-  }
-  const repoRoot = resolveCanonicalRepoRoot(rawTarget);
-  const encoded = encodeRepoPath(repoRoot);
-  const dir = join6(paths.repoDocsDir, encoded);
-  const agentsPath = join6(dir, "AGENTS.md");
-  const skillsPath = join6(dir, "skills");
-  return {
-    repoRoot,
-    encoded,
-    dir,
-    exists: existsSync7(dir) && statSync4(dir).isDirectory(),
-    agentsFile: existsSync7(agentsPath) && statSync4(agentsPath).isFile() ? agentsPath : null,
-    skillsDir: existsSync7(skillsPath) && statSync4(skillsPath).isDirectory() ? skillsPath : null
-  };
-}
-function listRepoDocs(homeOpts) {
-  const paths = resolveBotsPaths(homeOpts);
-  if (!existsSync7(paths.repoDocsDir)) return [];
-  const items = [];
-  for (const entry of readdirSync3(paths.repoDocsDir, { withFileTypes: true })) {
-    if (!entry.isDirectory()) continue;
-    const dir = join6(paths.repoDocsDir, entry.name);
-    const agentsPath = join6(dir, "AGENTS.md");
-    const skillsPath = join6(dir, "skills");
-    const skillNames = existsSync7(skillsPath) && statSync4(skillsPath).isDirectory() ? readdirSync3(skillsPath, { withFileTypes: true }).filter((d3) => d3.isDirectory()).map((d3) => d3.name).sort() : [];
-    items.push({
-      encoded: entry.name,
-      dir,
-      hasAgents: existsSync7(agentsPath) && statSync4(agentsPath).isFile(),
-      skills: skillNames
-    });
-  }
-  return items.sort((a, b3) => a.encoded.localeCompare(b3.encoded));
-}
-function readRepoDoc({
-  cwd,
-  repo,
-  file = "AGENTS.md",
-  homeOpts
-} = {}) {
-  const ctx = resolveRepoContext({ cwd, repo, homeOpts });
-  if (!ctx) {
-    throw new Error(
-      "Could not resolve a target repository. Pass --repo <path> or run from inside a target repository."
-    );
-  }
-  const targetFile = safeJoinInside(ctx.dir, file);
-  if (!existsSync7(targetFile)) {
-    throw new Error(`Repo memory file not found: ${targetFile}`);
-  }
-  return {
-    ...ctx,
-    file: targetFile,
-    content: readFileSync7(targetFile, "utf8")
-  };
-}
-function writeRepoDoc({
-  cwd,
-  repo,
-  file = "AGENTS.md",
-  content,
-  append = false,
-  homeOpts
-}) {
-  if (typeof content !== "string") {
-    throw new Error("Missing content to write.");
-  }
-  const ctx = resolveRepoContext({ cwd, repo, homeOpts });
-  if (!ctx) {
-    throw new Error(
-      "Could not resolve a target repository. Pass --repo <path> or run from inside a target repository."
-    );
-  }
-  const targetFile = safeJoinInside(ctx.dir, file);
-  mkdirSync4(dirname5(targetFile), { recursive: true });
-  if (append && existsSync7(targetFile)) {
-    const existing = readFileSync7(targetFile, "utf8");
-    const sep3 = existing.length === 0 || existing.endsWith("\n") ? "" : "\n";
-    writeFileSync3(targetFile, `${existing}${sep3}${content}`, "utf8");
-  } else {
-    writeFileSync3(targetFile, content, "utf8");
-  }
-  return {
-    ...ctx,
-    file: targetFile,
-    append: Boolean(append)
-  };
-}
-
-// src/core/local-config.ts
-var scopes = ["cwd", "bot", "repo"];
-var skillName = /^[^\s./\\:*?"<>|\x00-\x1f][^/\\:*?"<>|\x00-\x1f]*$/u;
-var peerAlias = /^[^\s:/\\\x00-\x1f\x7f]+$/u;
-var reservedPeerAliases = /* @__PURE__ */ new Set(["__proto__", "prototype", "constructor", ".", ".."]);
-var launchName = /^[a-z0-9][a-z0-9_-]*$/;
-var roleId = /^[a-z0-9][a-z0-9_-]*\/[a-z0-9][a-z0-9_-]*$/;
-function checkEnv(value, label) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error(`${label}: expected an environment object`);
-  const names2 = /* @__PURE__ */ new Set();
-  for (const [name, v2] of Object.entries(value)) {
-    const upper = name.toUpperCase();
-    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) || names2.has(upper) || /^(?:BOTS_|HC_|HERDR_BOTS_|LD_|DYLD_|PI_CODING_AGENT_|(?:HOME|PATH|USERPROFILE|NODE_OPTIONS|NODE_PATH|CODEX_HOME|CLAUDE_CONFIG_DIR|GEMINI_HOME|XDG_CONFIG_HOME|__PROTO__)$)/.test(upper)) {
-      throw new Error(`${label}: invalid, repeated or reserved variable "${name}"`);
-    }
-    if (typeof v2 !== "string" || v2.includes("\0")) throw new Error(`${label}.${name}: expected a string without NUL`);
-    names2.add(upper);
-  }
-}
-var managedFlags = /* @__PURE__ */ new Set([
-  "--",
-  "--cli",
-  "--provider",
-  "--model",
-  "-m",
-  "--thinking",
-  "--effort",
-  "--mode",
-  "--sandbox",
-  "-s",
-  "--dangerously-skip-permissions",
-  "--dangerously-bypass-approvals-and-sandbox",
-  "--dangerously-bypass-hook-trust",
-  "--approve",
-  "--no-approve",
-  "-na",
-  "--ask-for-approval",
-  "-a",
-  "--full-auto",
-  "--yolo",
-  "--tools",
-  "--exclude-tools",
-  "--agent-dir",
-  "--session",
-  "--session-dir",
-  "--session-id",
-  "--resume",
-  "--continue",
-  "--fork",
-  "--no-session",
-  "--no-daemon",
-  "--cd",
-  "-C",
-  "--add-dir",
-  "--config",
-  "-c",
-  "--settings",
-  "--append-system-prompt",
-  "--prompt",
-  "--print",
-  "-p",
-  "--no-context-files",
-  "--no-skills",
-  "--skill"
-]);
-function hasProtoPeersKey(source) {
-  const root2 = parseTree2(source);
-  if (!root2 || root2.type !== "object" || !root2.children) return false;
-  const peersNode = root2.children.find((node) => node.type === "property" && node.children?.[0]?.value === "peers")?.children?.[1];
-  if (!peersNode || peersNode.type !== "object" || !peersNode.children) return false;
-  return peersNode.children.some((node) => node.type === "property" && node.children?.[0]?.value === "__proto__");
-}
-function parseConfig(file, content) {
-  function invalid(key, reason) {
-    throw new Error(`Invalid config (${file}) ${key}: ${reason}`);
-  }
-  function object(value, key) {
-    if (!value || typeof value !== "object" || Array.isArray(value)) invalid(key, "expected an object");
-    return value;
-  }
-  function settings(raw, prefix) {
-    for (const [key, value] of Object.entries(raw)) {
-      if (key === "trust") {
-        if (value !== "inherit" && value !== "always" && value !== "never") {
-          invalid(prefix + key, "expected inherit, always or never");
-        }
-        continue;
-      }
-      if (key === "board") {
-        if (typeof value !== "boolean") invalid(prefix + key, "expected a boolean");
-        continue;
-      }
-      if (key !== "skills" && key !== "context") invalid(prefix + key, "unknown setting");
-      const section = prefix + key;
-      for (const [scope, selection] of Object.entries(object(value, section))) {
-        const field = `${section}.${scope}`;
-        if (!scopes.some((name) => name === scope)) invalid(field, "expected cwd, bot or repo");
-        if (typeof selection === "boolean") continue;
-        if (key === "context") invalid(field, "expected a boolean");
-        if (!Array.isArray(selection) || selection.some(
-          (name) => typeof name !== "string" || !skillName.test(name) || name !== name.trim()
-        )) invalid(field, "expected a boolean or a list of skill directory names");
-      }
-    }
-    return raw;
-  }
-  function launchRef(value, key) {
-    if (typeof value !== "string") return launch(value, key);
-    if (!launchName.test(value)) invalid(key, "expected a launch name");
-    return value;
-  }
-  function launch(value, key) {
-    const entry = object(value, key);
-    if (typeof entry.cli !== "string" || !entry.cli.trim()) invalid(key, 'missing "cli"');
-    for (const [name, field] of Object.entries(entry)) {
-      const at = `${key}.${name}`;
-      if (name === "fallback") {
-        if (!Array.isArray(field)) invalid(at, "expected an array");
-        field.forEach((item, i) => launchRef(item, `${at}[${i}]`));
-      } else if (name === "env") {
-        checkEnv(field, `Invalid config (${file}) ${at}`);
-      } else if (name === "args") {
-        if (!Array.isArray(field) || field.some((v2) => typeof v2 !== "string" || v2.includes("\0"))) {
-          invalid(at, "expected an array of argument strings");
-        }
-        for (const arg of field) {
-          const flag = arg.split("=", 1)[0];
-          if (managedFlags.has(flag) || /^-[acCmps].+/.test(flag)) invalid(at, `managed argument "${flag}"`);
-        }
-      } else if (name === "command") {
-        if (typeof field !== "string" || !field.trim() || /[\r\n\0]/.test(field)) invalid(at, "expected an executable name or path");
-      } else if (!["cli", "provider", "model", "thinking"].includes(name)) {
-        invalid(at, "unknown launch setting");
-      } else if ((name === "cli" || field !== null) && (typeof field !== "string" || field.includes("\0"))) {
-        invalid(at, "expected a string");
-      }
-    }
-    return entry;
-  }
-  function override(raw, key) {
-    const { launch: binding, ...rest } = raw;
-    const result = settings(rest, key + ".");
-    if (binding !== void 0) result.launch = launchRef(binding, key + ".launch");
-    return result;
-  }
-  const source = content === void 0 ? readFileSync8(file, "utf8") : content;
-  const input = parseJsonc(source, file);
-  const { $schema, extends: parents, launches, bots, roles, defaults, trustedRoots: trustedRoots2, peers, ...unknown } = object(input, "root");
-  if ($schema !== void 0 && typeof $schema !== "string") invalid("$schema", "expected a string");
-  const doc = {};
-  if (trustedRoots2 !== void 0) {
-    if (!Array.isArray(trustedRoots2) || trustedRoots2.some(
-      (root2) => typeof root2 !== "string" || !root2.trim() || root2 !== root2.trim() || root2.includes("\0")
-    )) invalid("trustedRoots", "expected a list of non-empty directory paths");
-    doc.trustedRoots = trustedRoots2;
-  }
-  if (peers !== void 0) {
-    const entries = object(peers, "peers");
-    const resolved = {};
-    if (hasProtoPeersKey(source)) invalid("peers.__proto__", "invalid peer alias");
-    for (const [alias, target2] of Object.entries(entries)) {
-      const field = "peers." + alias;
-      if (!peerAlias.test(alias) || reservedPeerAliases.has(alias)) invalid(field, "invalid peer alias");
-      if (typeof target2 !== "string" || !target2.trim() || target2.includes("\0")) {
-        invalid(field, "expected a non-empty path string without NUL");
-      }
-      resolved[alias] = target2;
-    }
-    doc.peers = resolved;
-  }
-  for (const key of Object.keys(unknown)) invalid(key, "unknown setting");
-  if (parents !== void 0) {
-    for (const path2 of Array.isArray(parents) ? parents : [parents]) {
-      if (typeof path2 !== "string" || !path2.trim()) invalid("extends", "expected non-empty file paths");
-    }
-    doc.extends = parents;
-  }
-  if (launches !== void 0) {
-    doc.launches = Object.fromEntries(Object.entries(object(launches, "launches")).map(([key, value]) => {
-      if (!launchName.test(key)) invalid("launches." + key, "invalid launch name");
-      return [key, launch(value, "launches." + key)];
-    }));
-  }
-  if (defaults !== void 0) doc.defaults = override(object(defaults, "defaults"), "defaults");
-  if (bots !== void 0) {
-    doc.bots = Object.fromEntries(Object.entries(object(bots, "bots")).map(([key, value]) => {
-      const field = "bots." + key;
-      return [key, override(object(value, field), field)];
-    }));
-  }
-  if (roles !== void 0) {
-    doc.roles = Object.fromEntries(Object.entries(object(roles, "roles")).map(([id, value]) => {
-      const field = "roles." + id;
-      if (!roleId.test(id)) invalid(field, "expected team/role");
-      const { bot, ...rest } = object(value, field);
-      const entry = override(rest, field);
-      if (bot !== void 0) {
-        if (typeof bot !== "string" || !bot.trim()) invalid(field + ".bot", "expected a bot reference");
-        entry.bot = bot;
-      }
-      return [id, entry];
-    }));
-  }
-  return doc;
-}
-function collect(file, layers, visiting = /* @__PURE__ */ new Set(), content) {
-  if (visiting.has(file)) throw new Error(`Circular "extends" detected in config: ${file}`);
-  visiting.add(file);
-  const doc = parseConfig(file, content);
-  const parents = doc.extends ?? [];
-  for (const spec of Array.isArray(parents) ? parents : [parents]) {
-    const path2 = resolve7(dirname6(file), expandTilde(spec.trim()));
-    if (!existsSync8(path2)) throw new Error(`Config file not found: ${path2} (extended by ${file})`);
-    collect(path2, layers, visiting);
-  }
-  visiting.delete(file);
-  layers.push({ ...doc, file });
-}
-function loadConfig(homeOpts, candidate) {
-  const { localConfigFile: file } = resolveBotsPaths(homeOpts);
-  const layers = [];
-  if (candidate !== void 0 || existsSync8(file)) collect(file, layers, /* @__PURE__ */ new Set(), candidate);
-  return { file, layers, ...collectLaunches(layers) };
-}
-function roleOverrides(config, { team, role }) {
-  return config.layers.flatMap((layer) => {
-    const entry = layer.roles?.[team + "/" + role];
-    return entry ? [{ entry, file: layer.file, key: `roles.${team}/${role}` }] : [];
-  });
-}
-function trustedRoots(config) {
-  const layer = [...config.layers].reverse().find((layer2) => layer2.trustedRoots !== void 0);
-  return {
-    file: layer?.file,
-    paths: layer?.trustedRoots?.map((root2) => resolve7(dirname6(layer.file), expandTilde(root2))) ?? []
-  };
-}
-function resolveSettings(config, bot, ref, cwd, role) {
-  const context = { cwd: bot.inheritCwdContext, bot: true, repo: true };
-  const skills = {
-    cwd: bot.inheritCwdContext && !isInsideBotsHome(cwd, bot.home),
-    bot: true,
-    repo: true
-  };
-  const sources = {};
-  let trust = "inherit";
-  let board = bot.board;
-  const roots = trustedRoots(config);
-  if (roots.file) sources.trustedRoots = { file: roots.file, key: "trustedRoots" };
-  const overrides = [
-    ...config.layers.map((layer) => ({ entry: layer.defaults, file: layer.file, key: "defaults" })),
-    ...config.layers.map((layer) => ({ entry: layer.bots?.[ref], file: layer.file, key: `bots.${ref}` })),
-    ...role ? roleOverrides(config, role) : []
-  ];
-  for (const { entry, file, key: prefix } of overrides) {
-    if (!entry) continue;
-    if (entry.trust !== void 0) {
-      trust = entry.trust;
-      sources.trust = { file, key: `${prefix}.trust` };
-    }
-    if (entry.board !== void 0) {
-      board = entry.board;
-      sources.board = { file, key: `${prefix}.board` };
-    }
-    for (const scope of scopes) {
-      for (const key of ["context", "skills"]) {
-        if (entry[key]?.[scope] === void 0) continue;
-        const field = `${key}.${scope}`;
-        sources[field] = { file, key: `${prefix}.${field}` };
-      }
-    }
-    Object.assign(context, entry.context);
-    Object.assign(skills, entry.skills);
-  }
-  return { chain: config.layers.map((layer) => layer.file), context, skills, trust, board, trustedRoots: roots.paths, sources };
-}
 
 // src/core/registry.ts
 import { randomUUID } from "node:crypto";
@@ -10687,10 +11139,17 @@ async function buildLaunchPlan(rawBotRef, options = {}) {
     boardReason = "hc-unavailable";
   }
   const herdrTab = boardEnabled && topLevel && detectHerdrTabId(env) !== null;
+  const boardSettings = resolveBoardSettings({
+    config,
+    env,
+    home: callerPaths.home,
+    resolveHost: boardEnabled
+  });
   const board = await boardPlanState({
     home: callerPaths.home,
     enabled: boardEnabled,
     sources: settings.sources.board ?? null,
+    settings: boardSettings,
     topLevel,
     bg: Boolean(options.bg),
     reason: boardReason,
@@ -10724,7 +11183,7 @@ async function buildLaunchPlan(rawBotRef, options = {}) {
     ...cliCommand.env,
     PATH: [callerPaths.runtimeBinDir, ...inheritedPath.filter((p2) => p2 !== callerPaths.runtimeBinDir)].join(delimiter),
     HERDR_BOTS_HOME: callerPaths.home,
-    ...board.enabled ? { BOTS_BOARD_URL: board.url ?? baseUrlFor(board.host, board.port) } : {},
+    ...board.enabled ? { BOTS_BOARD_URL: board.url ?? baseUrlFor(board.host, board.port, board.publicUrl) } : {},
     BOTS_CURRENT_BOT: ref.isExternalPeer && team && ref.peerLabel?.startsWith(".") ? `${ref.targetHome}:${bot.name}` : ref.isExternalPeer ? ref.raw : bot.name,
     ...team ? {
       BOTS_CURRENT_TEAM: team.team,
@@ -10940,6 +11399,34 @@ function writeTerminalReadOutput(id, childEnv) {
   if (output) process.stdout.write(output.endsWith("\n") ? output : `${output}
 `);
 }
+function acquireForegroundBoardLease(plan) {
+  if (!plan.board.enabled || !plan.board.hostHome) return null;
+  const sessionId = randomUUID4();
+  acquireBoardSessionSync(plan.board.hostHome, {
+    sessionId,
+    pid: process.pid,
+    home: plan.home,
+    bot: plan.bot.name
+  });
+  return sessionId;
+}
+function releaseForegroundBoardLease(plan, sessionId) {
+  if (!sessionId || !plan.board.hostHome) return;
+  releaseBoardSessionSync(plan.board.hostHome, sessionId);
+}
+function acquireManagedBoardLease(plan, terminalRef, env, detail) {
+  if (!plan.board.enabled || !plan.board.hostHome) return;
+  const raw = detail === void 0 ? hcGetTerminal(terminalRef, { env, timeout: 4e3 }) : detail;
+  const hcTerminal = typeof raw?.address === "string" && raw.address ? raw.address : terminalRef;
+  const pid = typeof raw?.pid === "number" && Number.isInteger(raw.pid) && raw.pid > 0 ? raw.pid : void 0;
+  acquireBoardSessionSync(plan.board.hostHome, {
+    sessionId: randomUUID4(),
+    ...pid !== void 0 ? { pid } : {},
+    hcTerminal,
+    home: plan.home,
+    bot: plan.bot.name
+  });
+}
 function executeForegroundAttach(plan, childEnv) {
   const boardId = plan.board.hcTerminal;
   if (!boardId) throw new Error("Board terminal ID is unavailable for foreground attach.");
@@ -10952,6 +11439,7 @@ function executeForegroundAttach(plan, childEnv) {
   const id = parseHcRunAddress(launch.stdout ?? "");
   if (!id) throw new Error(`Missing hc terminal ID for ${plan.terminalName}`);
   const before = hcGetTerminal(id, { env: childEnv, timeout: 4e3 });
+  acquireManagedBoardLease(plan, id, childEnv, before);
   if (!before || before.state !== "live") {
     writeTerminalReadOutput(id, childEnv);
     return terminalExitCode(before) ?? 1;
@@ -10983,8 +11471,13 @@ function executeLaunchPlan(plan, jsonReceipt = false, runtime = {}) {
     const boardParent = plan.board.boardParent ?? (plan.topLevel && plan.board.mount === "agent" ? plan.board.parent ?? null : null);
     const running = ensureBoardRunningSync({
       home: plan.home,
+      settings: {
+        host: plan.board.host,
+        port: plan.board.port,
+        publicUrl: plan.board.publicUrl
+      },
       env: runtimeEnv,
-      port: plan.board.port,
+      autoManaged: true,
       boardParent
     });
     const boardTerminal = running.hcTerminal ?? plan.board.hcTerminal ?? null;
@@ -10999,6 +11492,7 @@ function executeLaunchPlan(plan, jsonReceipt = false, runtime = {}) {
       hostHome: running.hostHome,
       host: running.host,
       port: running.port,
+      publicUrl: running.publicUrl,
       pid: running.pid ?? void 0,
       hcTerminal: boardTerminal,
       source: running.source ?? plan.board.source,
@@ -11027,15 +11521,20 @@ function executeLaunchPlan(plan, jsonReceipt = false, runtime = {}) {
     if (plan.topLevel && plan.board.enabled && plan.board.mount === "board" && plan.board.hcTerminal && interactive && hcAvailable({ env: childEnv })) {
       return executeForegroundAttach(plan, childEnv);
     }
-    const res = spawnSync4(plan.cliCommand.cmd, plan.cliCommand.args, {
-      cwd: plan.cwd,
-      env: plan.launch.envSource ? launchEnvironment(plan.launch.envSource, childEnv) : childEnv,
-      stdio: "inherit"
-    });
-    if (res.error) {
-      throw new Error(`Failed to launch "${plan.cliCommand.cmd}": ${res.error.message}`);
+    const leaseId = acquireForegroundBoardLease(plan);
+    try {
+      const res = spawnSync4(plan.cliCommand.cmd, plan.cliCommand.args, {
+        cwd: plan.cwd,
+        env: plan.launch.envSource ? launchEnvironment(plan.launch.envSource, childEnv) : childEnv,
+        stdio: "inherit"
+      });
+      if (res.error) {
+        throw new Error(`Failed to launch "${plan.cliCommand.cmd}": ${res.error.message}`);
+      }
+      return res.status ?? 0;
+    } finally {
+      releaseForegroundBoardLease(plan, leaseId);
     }
-    return res.status ?? 0;
   }
   if (plan.hcCommand && plan.watcher && plan.taskEnvelope) {
     const launch = spawnSync4("hc", plan.hcCommand.args, { env: childEnv, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
@@ -11043,6 +11542,7 @@ function executeLaunchPlan(plan, jsonReceipt = false, runtime = {}) {
     if (launch.status !== 0) throw new Error(`Failed to launch ${plan.terminalName}. Check hc ls before retrying.`);
     const target2 = JSON.parse(launch.stdout).address;
     if (typeof target2 !== "string" || !target2) throw new Error(`Missing hc terminal ID for ${plan.terminalName}`);
+    acquireManagedBoardLease(plan, target2, childEnv);
     const { name, labels, files, notifyOnFailure, blockedTimeout } = plan.watcher;
     const result = spawnSync4("hc", [
       "run",
@@ -11082,6 +11582,7 @@ function executeLaunchPlan(plan, jsonReceipt = false, runtime = {}) {
   }
   if (plan.hcCommand) {
     runChecked(plan.hcCommand.cmd, plan.hcCommand.args, { env: childEnv });
+    acquireManagedBoardLease(plan, plan.terminalName, childEnv);
   }
   if (plan.taskEnvelope) {
     runChecked("hc", ["wait", plan.terminalName]);
@@ -11191,6 +11692,20 @@ async function runDoctor(homeOpts) {
       ok: configured.size > 0,
       detail: `default: ${config.launches.get("defaults")?.cli ?? "none"}, ${config.launches.size} launch settings`
     });
+    try {
+      const board = resolveBoardSettings({ config, env: process.env });
+      checks.push({
+        name: "board",
+        ok: true,
+        detail: `${board.host}:${board.port}${board.publicUrl ? ` (${board.publicUrl})` : ""}`
+      });
+    } catch (err) {
+      checks.push({
+        name: "board",
+        ok: false,
+        detail: err instanceof Error ? err.message : String(err)
+      });
+    }
   } catch (err) {
     checks.push({ name: "config", ok: false, detail: err instanceof Error ? err.message : String(err) });
   }
@@ -11391,7 +11906,7 @@ function registerInboxCommand(program2) {
     if (opts.send !== false) {
       saved = tryDeliverBoardItem(home, id);
       if (saved.delivery.status === "delivering") {
-        const discovery = await discoverBoard(home);
+        const discovery = await discoverWorkspaceBoard(home);
         if (discovery.running && discovery.info) {
           await registerBoardWorkspace(discovery.info, home);
         } else {
@@ -11677,7 +12192,7 @@ function printLaunchPlan(plan, asJson) {
     const attach = board.attach ? `attach=${board.attachCommand ?? "hc attach --history 200 <id>"}` : "attach=off";
     const boardParent = `board-parent=${board.boardParent ?? "-"}`;
     const mount = `mount=${board.mount ?? "-"}`;
-    const state = board.action === "reuse" ? `reuse ${board.url}${board.hostHome ? ` (hostHome=${board.hostHome})` : ""}` : `will-start http://${board.host}:${board.port} on run`;
+    const state = board.action === "reuse" ? `reuse ${board.url}${board.hostHome ? ` (hostHome=${board.hostHome})` : ""}` : `will-start ${baseUrlFor(board.host, board.port, board.publicUrl)} on run`;
     console.log(`${import_picocolors7.default.dim("board:")}    ${state} [${parent}; ${attach}; ${mount}; ${boardParent}]`);
   } else {
     const why = boardReasonLabel(plan.board.reason);
@@ -11893,7 +12408,7 @@ Use Node.js 20+, hc and an authenticated coding CLI. Each template flag works in
 
 ## Ask the user on the board
 
-\`bots board [start]\` (or \`--bg\`) runs the unique local Kanban and ask board; \`bots board status --json\` and \`bots board stop --json\` inspect or stop it. For parallel tasks waiting on a decision, structured choice, approval or form, use \`bots ask\` with \`--title\`, optional \`--summary\`, \`--scope\`, \`--reply-to\`, repeatable \`--field\`, \`--file\` and \`--spec\`. Its text and \`--json\` output contain \`id\`, \`url\`, \`boardRunning\`, \`replyTo\` and \`nextStep\`/\`guidance\`: send the direct URL to the user and wait for the \`[BOARD_REPLY]\` message after they submit. \`--field\` uses \`name:type:label[:opts][:required][:default=value]\` with \`text\`, \`textarea\`, \`select\`, \`multiselect\` and \`boolean\`; non-option types may omit options and order \`required\`/\`default=\` freely, and default values may contain colons. Use \`bots inbox ls/show/reply\` when no browser is available; it shares validation, atomic save and \`hc send\` delivery with the web form. Top-level \`run\` / \`team run\` auto-detect or start the unique \`bots-board\` when local \`hc\` is available, mount with \`--parent <boardId> --outlive-parent --no-notify\`, and pass the non-sensitive \`BOTS_BOARD_URL\`; in a \`herdr-app\` Tab (caller terminal has non-empty \`labels["herdr.tab"]\`) the bot runs directly in the current Tab, a missing board starts with \`--parent <callerTabId> --outlive-parent --no-notify --rm\`, and an existing healthy board is reused. Child derivations keep their original parent/owner, explicit \`--bg\` in a herdr Tab keeps \`--parent <callerTabId>\`, plain terminals keep the board mount and foreground TTY \`hc run --bg\` + \`hc attach --history 200\`, and \`--no-board\` or config \`board: false\` disables. Foreground \`bots board\` reports its labeled \`hcTerminal\` and handles \`SIGHUP\` with the same graceful cleanup as \`SIGINT\`/\`SIGTERM\`. \`resolve\` stays strictly read-only and shows mount, parent, attach and \`boardParent\` plans. The token stays in \`0600\` \`server.json\`, never in \`hc\` labels or arguments. [Board guide](${boardGuide.href}) covers the refined three-pane Web UI, terminal drawer, Markdown safety, multi-workspace registration, delivery retry/forwarding and security guardrails.
+\`bots board [start]\` (or \`--bg\`) runs the unique local Kanban and ask board; \`bots board status --json\` and \`bots board stop --json\` inspect or stop it. For parallel tasks waiting on a decision, structured choice, approval or form, use \`bots ask\` with \`--title\`, optional \`--summary\`, \`--scope\`, \`--reply-to\`, repeatable \`--field\`, \`--file\` and \`--spec\`. Its text and \`--json\` output contain \`id\`, \`url\`, \`boardRunning\`, \`replyTo\` and \`nextStep\`/\`guidance\`: send the direct URL to the user and wait for the \`[BOARD_REPLY]\` message after they submit. \`--field\` uses \`name:type:label[:opts][:required][:default=value]\` with \`text\`, \`textarea\`, \`select\`, \`multiselect\` and \`boolean\`; non-option types may omit options and order \`required\`/\`default=\` freely, and default values may contain colons. Use \`bots inbox ls/show/reply\` when no browser is available; it shares validation, atomic save and \`hc send\` delivery with the web form. Top-level \`run\` / \`team run\` auto-detect or start the unique \`bots-board\` when local \`hc\` is available, mount with \`--parent <boardId> --outlive-parent --no-notify\`, and pass the non-sensitive \`BOTS_BOARD_URL\`; in a \`herdr-app\` Tab (caller terminal has non-empty \`labels["herdr.tab"]\`) the bot runs directly in the current Tab, a missing board starts with \`--parent <callerTabId> --outlive-parent --no-notify --rm\`, and an existing healthy board is reused. Child derivations keep their original parent/owner, explicit \`--bg\` in a herdr Tab keeps \`--parent <callerTabId>\`, plain terminals keep the board mount and foreground TTY \`hc run --bg\` + \`hc attach --history 200\`, and \`--no-board\` or config \`board: false\` disables. Foreground \`bots board\` reports its labeled \`hcTerminal\` and handles \`SIGHUP\` with the same graceful cleanup as \`SIGINT\`/\`SIGTERM\`. \`resolve\` stays strictly read-only and shows mount, parent, attach and \`boardParent\` plans. The token stays in \`0600\` \`server.json\`, never in \`hc\` labels or arguments. Workspace \`config.local.jsonc\` (including \`extends\` layers) supports a top-level \`board\` object with \`host\`, \`port\` and \`publicUrl\`, merged field by field; \`publicUrl: null\` clears an inherited value, and \`host\` accepts \`iface:<name>\` resolved through pure Node \`os.networkInterfaces()\` to the first non-internal IPv4 address (falling back to the first IPv4 address) with actionable errors listing available interfaces. Precedence is \`bots board\` CLI flags (\`--host\`/\`--port\`/\`--public-url\`) > environment (\`BOTS_BOARD_HOST\`/\`BOTS_BOARD_PORT\`/\`BOTS_BOARD_PUBLIC_URL\`) > top-level \`board\` > defaults (\`127.0.0.1\`/\`4317\`/\`null\`) across \`board\`, \`run\`, \`resolve\`, \`team run\`, \`team resolve\`, \`ask\` and \`inbox\`. Non-loopback hosts and \`publicUrl\` feed binding, discovery, auth cookies, CSRF/Origin checks, SSE events, terminal streams and direct links. Explicit \`bots board\` / \`--bg\` instances stay persistent; boards auto-started by \`run\` / \`team run\` pass \`--internal-auto\` and track authenticated session leases: foreground direct runs hold a lease on the wrapper PID, while \`hc run --bg\` runs hold a lease on the spawned agent \`hcTerminal\`. Once the last lease ends, auto-managed boards wait an idle grace (default 30 seconds, integer milliseconds via \`BOTS_BOARD_IDLE_GRACE_MS\`), then stop gracefully and remove \`server.json\` and the start lock; explicit board reuse promotes an auto-managed instance to persistent mode and cancels the idle timer. \`/api/sessions/acquire\`, \`/api/sessions/release\`, \`/api/lifecycle/persist\`, \`/api/health\` and \`bots board status --json\` expose \`autoShutdown\` and \`activeSessions\`. [Board guide](${boardGuide.href}) covers the refined three-pane Web UI, terminal drawer, Markdown safety, multi-workspace registration, delivery retry/forwarding and security guardrails.
 
 ## Create bots and teams
 

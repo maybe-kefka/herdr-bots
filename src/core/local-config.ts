@@ -6,6 +6,7 @@ import { collectLaunches } from "./launch.js";
 import { parseJsonc } from "./jsonc.js";
 import { expandTilde, resolveBotsPaths } from "./paths.js";
 import { isInsideBotsHome } from "./repo-docs.js";
+import { normalizeBoardHost, normalizeBoardPort, normalizeBoardPublicUrl } from "./board-address.js";
 
 const scopes = ["cwd", "bot", "repo"] as const;
 type Scope = (typeof scopes)[number];
@@ -25,6 +26,12 @@ export interface EffectiveSettings {
   context: Record<Scope, boolean>;
   skills: Record<Scope, SkillSelection>;
   sources: Record<string, { file: string; key: string }>;
+}
+
+export interface BoardConfigLayer {
+  host?: string;
+  port?: number;
+  publicUrl?: string | null;
 }
 
 export interface LaunchConfig {
@@ -51,6 +58,7 @@ export interface RoleKey {
 interface ConfigDocument {
   trustedRoots?: string[];
   peers?: Record<string, string>;
+  board?: BoardConfigLayer;
   extends?: string | string[];
   launches?: Record<string, LaunchConfig>;
   defaults?: BotOverride;
@@ -100,13 +108,17 @@ const managedFlags = new Set([
 ]);
 
 // jsonc-parser 建对象时会忽略 __proto__ 键，需从语法树确认并拒绝该保留名。
-function hasProtoPeersKey(source: string): boolean {
+function hasProtoKey(source: string, property: string): boolean {
   const root = parseTree(source);
   if (!root || root.type !== "object" || !root.children) return false;
-  const peersNode = root.children
-    .find(node => node.type === "property" && node.children?.[0]?.value === "peers")?.children?.[1];
-  if (!peersNode || peersNode.type !== "object" || !peersNode.children) return false;
-  return peersNode.children.some(node => node.type === "property" && node.children?.[0]?.value === "__proto__");
+  return root.children
+    .filter(child => child.type === "property" && child.children?.[0]?.value === property)
+    .some(child => {
+      const node = child.children?.[1];
+      return node?.type === "object" && Boolean(node.children?.some(entry =>
+        entry.type === "property" && entry.children?.[0]?.value === "__proto__"
+      ));
+    });
 }
 
 function parseConfig(file: string, content?: string): ConfigDocument {
@@ -142,6 +154,30 @@ function parseConfig(file: string, content?: string): ConfigDocument {
       }
     }
     return raw;
+  }
+  function boardValue<T>(key: string, read: () => T): T {
+    try {
+      return read();
+    } catch (error) {
+      invalid(key, error instanceof Error ? error.message : String(error));
+    }
+  }
+  function boardLayer(value: unknown, key: string): BoardConfigLayer {
+    const entry = object(value, key);
+    const result: BoardConfigLayer = {};
+    for (const [name, field] of Object.entries(entry)) {
+      const at = `${key}.${name}`;
+      if (name === "host") {
+        result.host = boardValue(at, () => normalizeBoardHost(field));
+      } else if (name === "port") {
+        result.port = boardValue(at, () => normalizeBoardPort(field));
+      } else if (name === "publicUrl") {
+        result.publicUrl = boardValue(at, () => normalizeBoardPublicUrl(field));
+      } else {
+        invalid(at, "unknown setting");
+      }
+    }
+    return result;
   }
   function launchRef(value: unknown, key: string): LaunchConfig | string {
     if (typeof value !== "string") return launch(value, key);
@@ -185,7 +221,7 @@ function parseConfig(file: string, content?: string): ConfigDocument {
 
   const source = content === undefined ? readFileSync(file, "utf8") : content;
   const input = parseJsonc(source, file);
-  const { $schema, extends: parents, launches, bots, roles, defaults, trustedRoots, peers, ...unknown } = object(input, "root");
+  const { $schema, extends: parents, launches, bots, roles, defaults, trustedRoots, peers, board, ...unknown } = object(input, "root");
   if ($schema !== undefined && typeof $schema !== "string") invalid("$schema", "expected a string");
   const doc: ConfigDocument = {};
   if (trustedRoots !== undefined) {
@@ -194,10 +230,14 @@ function parseConfig(file: string, content?: string): ConfigDocument {
     )) invalid("trustedRoots", "expected a list of non-empty directory paths");
     doc.trustedRoots = trustedRoots;
   }
+  if (board !== undefined) {
+    if (hasProtoKey(source, "board")) invalid("board.__proto__", "reserved property");
+    doc.board = boardLayer(board, "board");
+  }
   if (peers !== undefined) {
     const entries = object(peers, "peers");
     const resolved: Record<string, string> = {};
-    if (hasProtoPeersKey(source)) invalid("peers.__proto__", "invalid peer alias");
+    if (hasProtoKey(source, "peers")) invalid("peers.__proto__", "invalid peer alias");
     for (const [alias, target] of Object.entries(entries)) {
       const field = "peers." + alias;
       if (!peerAlias.test(alias) || reservedPeerAliases.has(alias)) invalid(field, "invalid peer alias");
@@ -263,6 +303,18 @@ export function loadConfig(homeOpts?: HomeInput, candidate?: string): LoadedConf
   const layers: Layer[] = [];
   if (candidate !== undefined || existsSync(file)) collect(file, layers, new Set(), candidate);
   return { file, layers, ...collectLaunches(layers) };
+}
+
+export function resolveBoardConfig(config: LoadedConfig): BoardConfigLayer {
+  const result: BoardConfigLayer = {};
+  for (const layer of config.layers) {
+    const entry = layer.board;
+    if (!entry) continue;
+    if (Object.hasOwn(entry, "host")) result.host = entry.host;
+    if (Object.hasOwn(entry, "port")) result.port = entry.port;
+    if (Object.hasOwn(entry, "publicUrl")) result.publicUrl = entry.publicUrl;
+  }
+  return result;
 }
 
 export function roleOverrides(config: LoadedConfig, { team, role }: RoleKey) {

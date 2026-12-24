@@ -3,7 +3,8 @@ import pc from "picocolors";
 import {
   boardStatus, startBoardBackground, startBoardForeground, stopBoard, type BoardStatusReport,
 } from "../core/board-service.js";
-import { DEFAULT_BOARD_HOST, defaultBoardPort } from "../core/board.js";
+import { readBoardHost, readBoardPort, readBoardPublicUrl } from "../core/board-address.js";
+import { resolveBoardSettings } from "../core/board-config.js";
 import { resolveBotsPaths } from "../core/paths.js";
 import { workspaceHomeOpts } from "./shared.js";
 
@@ -20,6 +21,8 @@ function printBoardReport(report: BoardStatusReport, asJson: boolean, title?: st
     console.log(`pid:        ${report.pid}`);
     console.log(`hcTerminal: ${report.hcTerminal ?? "-"}`);
     console.log(`hostHome:   ${report.hostHome}`);
+    console.log(`mode:       ${report.autoShutdown ? "auto" : "persistent"}`);
+    console.log(`sessions:   ${report.activeSessions}`);
     console.log(`workspaces: ${report.workspaces.join(", ")}`);
   } else {
     console.log(`home:       ${report.home}`);
@@ -33,12 +36,14 @@ export function registerBoardCommand(program: Command): void {
     .description("Run, inspect or stop the single-instance Kanban and ask board (default action: start)")
     .option("--home <dir>", "Explicit workspace directory")
     .option("-g, --global", "Use the personal workspace ~/.herdr-bots/")
-    .option("--host <addr>", "Bind address", DEFAULT_BOARD_HOST)
-    .option("--port <number>", "Listen port (default: BOTS_BOARD_PORT or 4317)")
+    .option("--host <addr>", "Bind address (env/config or 127.0.0.1)")
+    .option("--port <number>", "Listen port (env/config or 4317)")
     .option("--bg", "Start managed in background via hc run --bg", false)
     .option("--public-url <baseUrl>", "External base URL used to build direct item links")
     .option("--json", "Output JSON", false)
-    .addOption(new Option("--internal-serve", "Internal foreground server used by --bg").hideHelp());
+    .addOption(new Option("--internal-serve", "Internal foreground server used by --bg").hideHelp())
+    .addOption(new Option("--internal-auto", "Internal auto-managed lifecycle used by bots run").hideHelp())
+    .addOption(new Option("--internal-idle-grace-ms <ms>", "Internal auto-shutdown idle grace").hideHelp());
 
   board.action(async (actionRaw: string | undefined, opts: Record<string, unknown>) => {
     const action = actionRaw ?? "start";
@@ -47,30 +52,41 @@ export function registerBoardCommand(program: Command): void {
     }
     const paths = resolveBotsPaths(workspaceHomeOpts(opts as { home?: string; global?: boolean }));
     const home = paths.home;
-    const host = String(opts.host ?? DEFAULT_BOARD_HOST).trim();
-    if (!host || /\s/.test(host)) throw new Error(`Invalid --host "${String(opts.host)}".`);
-    const port = Number(opts.port ?? defaultBoardPort(process.env));
-    if (!Number.isInteger(port) || port < 0 || port > 65535) {
-      throw new Error(`Invalid --port "${String(opts.port)}": expected an integer from 0 to 65535.`);
+    const cliHost = opts.host === undefined ? undefined : readBoardHost(opts.host, "--host");
+    const cliPort = opts.port === undefined
+      ? undefined
+      : readBoardPort(Number(opts.port), "--port", String(opts.port));
+    let cliPublicUrl: string | null | undefined;
+    let publicUrlSpecified = false;
+    if (opts.publicUrl !== undefined) {
+      publicUrlSpecified = true;
+      cliPublicUrl = typeof opts.publicUrl === "string" && opts.publicUrl.trim() === ""
+        ? null
+        : readBoardPublicUrl(opts.publicUrl, "--public-url");
     }
-    const publicUrlRaw = typeof opts.publicUrl === "string" ? opts.publicUrl.trim() : null;
-    let publicUrl: string | null = null;
-    if (publicUrlRaw) {
-      let parsed: URL;
-      try { parsed = new URL(publicUrlRaw); } catch { throw new Error(`Invalid --public-url "${publicUrlRaw}".`); }
-      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-        throw new Error(`Invalid --public-url "${publicUrlRaw}": expected http(s) URL.`);
+    const settings = resolveBoardSettings({
+      home,
+      env: process.env,
+      host: cliHost,
+      port: cliPort,
+      publicUrl: cliPublicUrl,
+      publicUrlSpecified,
+    });
+    let idleGraceMs: number | undefined;
+    if (opts.internalIdleGraceMs !== undefined) {
+      idleGraceMs = Number(opts.internalIdleGraceMs);
+      if (!Number.isInteger(idleGraceMs) || idleGraceMs < 0) {
+        throw new Error(`Invalid --internal-idle-grace-ms "${String(opts.internalIdleGraceMs)}".`);
       }
-      publicUrl = publicUrlRaw.replace(/\/+$/, "");
     }
 
     if (action === "status") {
-      const report = await boardStatus({ home, host, port, publicUrl, env: process.env });
+      const report = await boardStatus({ home, settings, env: process.env });
       printBoardReport(report, Boolean(opts.json));
       return;
     }
     if (action === "stop") {
-      const result = await stopBoard({ home, host, port, publicUrl, env: process.env });
+      const result = await stopBoard({ home, settings, env: process.env });
       if (opts.json) {
         console.log(JSON.stringify(result, null, 2));
       } else {
@@ -83,18 +99,18 @@ export function registerBoardCommand(program: Command): void {
     }
 
     if (opts.bg) {
-      const report = await startBoardBackground({ home, host, port, publicUrl, env: process.env });
+      const report = await startBoardBackground({ home, settings, env: process.env });
       printBoardReport(report, Boolean(opts.json), report.reused ? "Board already running (reused)" : "Board started in background");
       return;
     }
 
     const result = await startBoardForeground({
       home,
-      host,
-      port,
-      publicUrl,
+      settings,
       env: process.env,
       internalServe: Boolean(opts.internalServe),
+      internalAuto: Boolean(opts.internalAuto),
+      ...(idleGraceMs !== undefined ? { idleGraceMs } : {}),
     });
     if (result.mode === "reuse" && result.report) {
       printBoardReport({ ...result.report, reused: true, registered: Boolean(result.registered) }, Boolean(opts.json), "Board already running (reused)");
@@ -114,6 +130,8 @@ export function registerBoardCommand(program: Command): void {
       publicUrl: info.publicUrl,
       workspaces: [info.home],
       source: "foreground",
+      autoShutdown: result.autoShutdown ?? Boolean(opts.internalAuto),
+      activeSessions: result.activeSessions ?? 0,
       started: true,
     };
     printBoardReport(report, Boolean(opts.json), "Board listening");

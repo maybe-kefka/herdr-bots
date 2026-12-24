@@ -2,10 +2,10 @@ import type { Command } from "commander";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import {
-  createBoardItem, discoverBoard, parseFieldSpec, parseSpecFields, tokenUrlFor, validateFields,
+  createBoardItem, parseFieldSpec, parseSpecFields, tokenUrlFor, validateFields,
   type BoardField, type BoardItem,
 } from "../core/board.js";
-import { registerBoardWorkspace } from "../core/board-service.js";
+import { discoverWorkspaceBoard, registerBoardWorkspace } from "../core/board-service.js";
 import { parseJsonc } from "../core/jsonc.js";
 import { resolveBotsPaths } from "../core/paths.js";
 import { addWorkspaceOption, workspaceHomeOpts } from "./shared.js";
@@ -116,7 +116,7 @@ export function registerAskCommand(program: Command): void {
         env: process.env,
       });
 
-      const discovery = await discoverBoard(home);
+      const discovery = await discoverWorkspaceBoard(home);
       const boardRunning = Boolean(discovery.running && discovery.info);
       if (boardRunning && discovery.info) {
         await registerBoardWorkspace(discovery.info, home);

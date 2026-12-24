@@ -6,10 +6,11 @@ import { createInterface } from "node:readline";
 import { join, resolve } from "node:path";
 import {
   BOARD_PREVIEW_LIMIT, DEFAULT_BOARD_HOST, DEFAULT_BOARD_PORT, atomicWriteJson, baseUrlFor, boardPaths,
-  isInsideDir, isRecord, readBoardAsset, listBoardItems, readBoardItem, readBoardServerInfo,
+  isInsideDir, isPidAlive, isRecord, readBoardAsset, listBoardItems, readBoardItem, readBoardServerInfo,
   sameBoardHome, saveBoardAnswers, tryDeliverBoardItem, writeBoardItem, hcRun, hcGetTerminal, type HcExecOptions,
   type BoardItem, type BoardServerInfo,
 } from "./board.js";
+import { boardIdleGraceMs } from "./board-config.js";
 
 export type BoardTerminalGroup = "working" | "needs_attention" | "idle" | "finished";
 
@@ -52,6 +53,18 @@ export interface CreateBoardServerOptions {
   deliveryIntervalMs?: number;
   terminalStreamHeartbeatMs?: number;
   terminalObserverKillGraceMs?: number;
+  autoShutdown?: boolean;
+  idleGraceMs?: number;
+  sessionSweepIntervalMs?: number;
+}
+
+export interface BoardSessionLease {
+  sessionId: string;
+  pid?: number;
+  hcTerminal: string | null;
+  home: string;
+  bot: string | null;
+  acquiredAt: string;
 }
 
 interface TerminalStreamSession {
@@ -266,6 +279,15 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
   const hcOptions: HcExecOptions = { env };
   const streamHeartbeatMs = Math.max(10, Math.floor(options.terminalStreamHeartbeatMs ?? 15000));
   const observerKillGraceMs = Math.max(10, Math.floor(options.terminalObserverKillGraceMs ?? 500));
+  const idleGraceMs = options.idleGraceMs ?? boardIdleGraceMs(env);
+  if (!Number.isInteger(idleGraceMs) || idleGraceMs < 0) {
+    throw new Error(`Invalid board idle grace "${String(options.idleGraceMs)}": expected a non-negative integer.`);
+  }
+  let autoShutdown = Boolean(options.autoShutdown);
+  let everAcquired = false;
+  const sessions = new Map<string, BoardSessionLease>();
+  let idleTimer: NodeJS.Timeout | null = null;
+  let sessionSweep: NodeJS.Timeout | null = null;
   const paths = boardPaths(home);
   const token = randomBytes(32).toString("base64url");
   const startedAt = nowIso();
@@ -329,6 +351,67 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
 
   function persistWorkspaces(): void {
     atomicWriteJson(paths.workspacesFile, { workspaces }, 0o600);
+  }
+
+  function clearIdleShutdown(): void {
+    if (!idleTimer) return;
+    clearTimeout(idleTimer);
+    idleTimer = null;
+  }
+
+  function scheduleIdleShutdown(): void {
+    if (stopped || !autoShutdown || !everAcquired || sessions.size > 0 || idleTimer) return;
+    idleTimer = setTimeout(() => {
+      idleTimer = null;
+      if (stopped || !autoShutdown || sessions.size > 0) return;
+      void controller.stop();
+    }, idleGraceMs);
+    idleTimer.unref?.();
+  }
+
+  function persistInstance(): void {
+    autoShutdown = false;
+    clearIdleShutdown();
+  }
+
+  function validateSessionId(value: unknown): string {
+    if (typeof value !== "string" || !value.trim() || value.length > 256 || value.includes("\0")) {
+      throw Object.assign(new Error("Expected a non-empty sessionId"), { statusCode: 400 });
+    }
+    return value.trim();
+  }
+
+  function reclaimSessions(): void {
+    if (stopped || sessions.size === 0) return;
+    let terminalStates: Map<string, string> | null = null;
+    let hcListed = false;
+    const removed: string[] = [];
+    const pidDead = (lease: BoardSessionLease) => lease.pid !== undefined && !isPidAlive(lease.pid);
+    for (const [id, lease] of [...sessions]) {
+      if (lease.hcTerminal && hcEnabled) {
+        if (!hcListed) {
+          hcListed = true;
+          const terminals = hcLsLocal();
+          if (terminals) {
+            terminalStates = new Map();
+            for (const terminal of terminals) {
+              const address = String(terminal.address ?? "");
+              const state = String(terminal.state ?? "unknown");
+              if (address) terminalStates.set(address, state);
+              if (typeof terminal.name === "string" && terminal.name) terminalStates.set(terminal.name, state);
+            }
+          }
+        }
+      }
+      if (lease.hcTerminal && terminalStates) {
+        const state = terminalStates.get(lease.hcTerminal);
+        if (state !== "live") removed.push(id);
+      } else if (pidDead(lease)) {
+        removed.push(id);
+      }
+    }
+    for (const id of removed) sessions.delete(id);
+    if (sessions.size === 0) scheduleIdleShutdown();
   }
 
   function collectItems(): BoardItem[] {
@@ -478,6 +561,7 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
         const lines = createInterface({ input: child.stdout });
         lines.on("line", (line) => {
           if (!line.trim()) return;
+          reclaimSessions();
           scheduleRefresh();
         });
       }
@@ -611,7 +695,10 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
 
     if (pathname === "/api/health") {
       if (method !== "GET") { sendJson(res, 405, { error: "method not allowed" }); return; }
-      sendJson(res, 200, { ok: true, pid: process.pid, home, port: actualPort });
+      sendJson(res, 200, {
+        ok: true, pid: process.pid, home, port: actualPort,
+        autoShutdown, activeSessions: sessions.size,
+      });
       return;
     }
 
@@ -668,9 +755,67 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
       if (pathname === "/api/workspaces/register" && method === "POST") {
         const body = await readJsonBody(req);
         registerWorkspace(body.home);
+        if (body.persist === true) persistInstance();
         broadcastItems();
-        sendJson(res, 200, { hostHome: home, workspaces: [...workspaces] });
+        sendJson(res, 200, { hostHome: home, workspaces: [...workspaces], autoShutdown, activeSessions: sessions.size });
         setImmediate(() => processDeliveries());
+        return;
+      }
+
+      if (pathname === "/api/sessions/acquire" && method === "POST") {
+        const body = await readJsonBody(req);
+        const sessionId = validateSessionId(body.sessionId);
+        if (typeof body.home !== "string" || !body.home.trim() || body.home.includes("\0")) {
+          throw Object.assign(new Error("Expected a non-empty home path"), { statusCode: 400 });
+        }
+        let pid: number | undefined;
+        if (body.pid !== undefined && body.pid !== null) {
+          if (typeof body.pid !== "number" || !Number.isInteger(body.pid) || body.pid <= 0) {
+            throw Object.assign(new Error("pid must be a positive integer"), { statusCode: 400 });
+          }
+          pid = body.pid;
+        }
+        let hcTerminal: string | null = null;
+        if (body.hcTerminal !== undefined && body.hcTerminal !== null) {
+          if (typeof body.hcTerminal !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._/:-]*$/.test(body.hcTerminal)) {
+            throw Object.assign(new Error("Invalid hcTerminal"), { statusCode: 400 });
+          }
+          hcTerminal = body.hcTerminal;
+        }
+        let bot: string | null = null;
+        if (body.bot !== undefined && body.bot !== null) {
+          if (typeof body.bot !== "string" || !body.bot.trim() || body.bot.includes("\0")) {
+            throw Object.assign(new Error("Invalid bot name"), { statusCode: 400 });
+          }
+          bot = body.bot.trim();
+        }
+        const lease: BoardSessionLease = {
+          sessionId,
+          ...(pid !== undefined ? { pid } : {}),
+          hcTerminal,
+          home: resolve(body.home.trim()),
+          bot,
+          acquiredAt: nowIso(),
+        };
+        sessions.set(sessionId, lease);
+        everAcquired = true;
+        clearIdleShutdown();
+        sendJson(res, 200, { ok: true, sessionId, activeSessions: sessions.size, autoShutdown });
+        return;
+      }
+
+      if (pathname === "/api/sessions/release" && method === "POST") {
+        const body = await readJsonBody(req);
+        const sessionId = validateSessionId(body.sessionId);
+        sessions.delete(sessionId);
+        scheduleIdleShutdown();
+        sendJson(res, 200, { ok: true, sessionId, activeSessions: sessions.size, autoShutdown });
+        return;
+      }
+
+      if (pathname === "/api/lifecycle/persist" && method === "POST") {
+        persistInstance();
+        sendJson(res, 200, { ok: true, autoShutdown, activeSessions: sessions.size });
         return;
       }
 
@@ -1136,6 +1281,11 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
       scheduler.unref?.();
       poller = setInterval(() => refreshTerminals("poll"), options.pollIntervalMs ?? 5000);
       poller.unref?.();
+      const pollMs = options.pollIntervalMs ?? 5000;
+      const graceSweepMs = Math.max(25, Math.floor(idleGraceMs / 2));
+      const sweepMs = options.sessionSweepIntervalMs ?? Math.max(25, Math.min(pollMs, graceSweepMs));
+      sessionSweep = setInterval(() => reclaimSessions(), sweepMs);
+      sessionSweep.unref?.();
       setImmediate(() => processDeliveries());
       return serverInfo;
     },
@@ -1144,10 +1294,14 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
       stopped = true;
       if (scheduler) clearInterval(scheduler);
       if (poller) clearInterval(poller);
+      if (sessionSweep) clearInterval(sessionSweep);
       if (refreshTimer) clearTimeout(refreshTimer);
+      clearIdleShutdown();
       scheduler = null;
       poller = null;
+      sessionSweep = null;
       refreshTimer = null;
+      sessions.clear();
       if (hcEventsChild) {
         try { hcEventsChild.kill("SIGTERM"); } catch { /* already exited */ }
         hcEventsChild = null;

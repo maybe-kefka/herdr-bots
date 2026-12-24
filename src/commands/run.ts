@@ -1,6 +1,7 @@
 import type { Command } from "commander";
 import pc from "picocolors";
 import type { BotMode, LaunchPlan } from "../types.js";
+import { baseUrlFor } from "../core/board.js";
 import { buildLaunchPlan, executeLaunchPlan, formatCommand, launchSummary } from "../core/runner.js";
 import { resolveBotsPaths } from "../core/paths.js";
 import { initTeam, loadTeam, teamNames } from "../core/teams.js";
@@ -132,7 +133,7 @@ function printLaunchPlan(plan: LaunchPlan, asJson: boolean): void {
     const mount = `mount=${board.mount ?? "-"}`;
     const state = board.action === "reuse"
       ? `reuse ${board.url}${board.hostHome ? ` (hostHome=${board.hostHome})` : ""}`
-      : `will-start http://${board.host}:${board.port} on run`;
+      : `will-start ${baseUrlFor(board.host, board.port, board.publicUrl)} on run`;
     console.log(`${pc.dim("board:")}    ${state} [${parent}; ${attach}; ${mount}; ${boardParent}]`);
   } else {
     const why = boardReasonLabel(plan.board.reason);
