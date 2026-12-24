@@ -71,9 +71,6 @@ test("top-level board config merges extends field-by-field, clears publicUrl wit
   assert.equal(board.host, "127.0.0.1");
   assert.equal(board.port, 4322);
   assert.equal(board.publicUrl, null);
-  assert.equal(board.sources.host?.file, join(meta, "base.jsonc"));
-  assert.equal(board.sources.port?.file, config);
-  assert.equal(board.sources.publicUrl?.file, config);
   const bot = loaded.layers.at(-1)?.bots?.helper;
   assert.equal(bot?.board, false);
   const settings = resolveSettings(loaded, {
@@ -90,7 +87,7 @@ test("top-level board config merges extends field-by-field, clears publicUrl wit
   const inherited = resolveBoardConfig(loadConfig(home));
   assert.equal(inherited.host, "127.0.0.1");
   assert.equal(inherited.port, 4321);
-  assert.equal(inherited.publicUrl, "https://child.example/board/");
+  assert.equal(inherited.publicUrl, "https://child.example/board");
 });
 
 test("top-level board validation rejects shape, unknown keys, __proto__, host, port and publicUrl errors", t => {
@@ -99,6 +96,7 @@ test("top-level board validation rejects shape, unknown keys, __proto__, host, p
     '{"board":true}', '{"board":[]}', '{"board":null}', '{"board":"x"}', '{"board":1}',
     '{"board":{"host":"127.0.0.1","extra":1}}',
     '{"board":{"__proto__":{"host":"127.0.0.1"}}}',
+    '{"board":{},"board":{"__proto__":{"host":"127.0.0.1"}}}',
     '{"board":{"host":""}}', '{"board":{"host":" "}}', '{"board":{"host":"127.0.0.1 "}}',
     '{"board":{"host":"bad\\u0001host"}}', '{"board":{"host":"iface:"}}', '{"board":{"host":1}}',
     '{"board":{"port":-1}}', '{"board":{"port":65536}}', '{"board":{"port":1.5}}',
@@ -172,12 +170,7 @@ test("board settings precedence is CLI > env > workspace config > defaults with 
     defaults: { launch: { cli: "pi" } },
   }));
   assert.deepEqual(resolveBoardSettings({ home, env: {} }), {
-    host: "127.0.0.1", port: 4321, publicUrl: "http://config.example:4321/",
-    sources: {
-      host: { file: config, key: "board.host" },
-      port: { file: config, key: "board.port" },
-      publicUrl: { file: config, key: "board.publicUrl" },
-    },
+    host: "127.0.0.1", port: 4321, publicUrl: "http://config.example:4321",
   });
   const env = resolveBoardSettings({
     home,
@@ -190,7 +183,6 @@ test("board settings precedence is CLI > env > workspace config > defaults with 
   assert.equal(env.host, "127.0.0.1");
   assert.equal(env.port, 4400);
   assert.equal(env.publicUrl, "http://env.example:4400");
-  assert.equal(env.sources.host?.file, "environment");
   const cli = resolveBoardSettings({
     home,
     env: {
@@ -286,6 +278,49 @@ test("CLI resolve, board status, config and doctor apply board config/env/CLI pr
   });
   assert.notEqual(bad.status, 0);
   assert.match(bad.stderr, /missing0.*Available interfaces/);
+});
+
+test("disabled board paths stay compatible when iface hosts are unavailable", t => {
+  const { home, config } = fixture(t);
+  const nodeOnly = dirname(process.execPath);
+  const baseEnv = cleanEnv(process.env, nodeOnly);
+  delete baseEnv.BOTS_BOARD_PORT;
+  writeFileSync(config, JSON.stringify({
+    board: { host: "iface:definitely-missing0", port: 4391, publicUrl: "http://config.example:4391" },
+    defaults: { launch: { cli: "pi" } },
+  }));
+  const disabledFlag = runCli([
+    "resolve", "helper", "--home", home, "--cwd", home, "--no-board", "--json",
+  ], home, baseEnv);
+  assert.equal(disabledFlag.status, 0, disabledFlag.stderr);
+  const flagged = JSON.parse(disabledFlag.stdout);
+  assert.equal(flagged.board.enabled, false);
+  assert.equal(flagged.board.action, "disabled");
+  assert.equal(flagged.board.reason, "--no-board");
+  assert.equal(flagged.childEnvVars.BOTS_BOARD_URL, undefined);
+
+  const noHc = runCli([
+    "resolve", "helper", "--home", home, "--cwd", home, "--json",
+  ], home, baseEnv);
+  assert.equal(noHc.status, 0, noHc.stderr);
+  assert.equal(JSON.parse(noHc.stdout).board.reason, "hc-unavailable");
+
+  writeFileSync(config, JSON.stringify({
+    board: { host: "iface:definitely-missing0" },
+    defaults: { launch: { cli: "pi" }, board: false },
+  }));
+  const configDisabled = runCli([
+    "resolve", "helper", "--home", home, "--cwd", home, "--json",
+  ], home, baseEnv);
+  assert.equal(configDisabled.status, 0, configDisabled.stderr);
+  const parsed = JSON.parse(configDisabled.stdout);
+  assert.equal(parsed.board.enabled, false);
+  assert.equal(parsed.board.reason, "config");
+  const envDisabled = runCli([
+    "resolve", "helper", "--home", home, "--cwd", home, "--no-board", "--json",
+  ], home, { ...baseEnv, BOTS_BOARD_HOST: "iface:definitely-missing0" });
+  assert.equal(envDisabled.status, 0, envDisabled.stderr);
+  assert.equal(JSON.parse(envDisabled.stdout).board.enabled, false);
 });
 
 test("non-loopback bind, publicUrl URLs, auth/CSRF/SSE and configured-host discovery work end-to-end", async t => {

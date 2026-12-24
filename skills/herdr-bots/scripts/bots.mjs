@@ -3799,8 +3799,105 @@ import {
 } from "node:fs";
 import { dirname as dirname5, join as join5, relative as relative3, resolve as resolve5, sep } from "node:path";
 
-// src/core/board-config.ts
+// src/core/board-address.ts
 import { networkInterfaces } from "node:os";
+var DEFAULT_BOARD_HOST = "127.0.0.1";
+var DEFAULT_BOARD_PORT = 4317;
+var DEFAULT_BOARD_IDLE_GRACE_MS = 3e4;
+var hostPattern = /^[^\s\x00-\x1f\x7f]+$/u;
+var interfaceName = /^[^\s\x00-\x1f\x7f]+$/u;
+var invalidHostReason = "expected a non-empty host or iface:<name>";
+var invalidPortReason = "expected an integer from 0 to 65535";
+var invalidPublicUrlReason = "expected an http(s) URL or null";
+function normalizeBoardHost(value) {
+  if (typeof value !== "string" || !hostPattern.test(value) || value.startsWith("iface:") && value.length === "iface:".length) {
+    throw new Error(invalidHostReason);
+  }
+  return value;
+}
+function normalizeBoardPort(value) {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > 65535) {
+    throw new Error(invalidPortReason);
+  }
+  return value;
+}
+function normalizeBoardPublicUrl(value) {
+  if (value === null) return null;
+  if (typeof value !== "string") throw new Error(invalidPublicUrlReason);
+  const raw = value.trim();
+  if (!raw || /[\s\x00-\x1f\x7f]/.test(raw)) throw new Error(invalidPublicUrlReason);
+  let parsed;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    throw new Error(invalidPublicUrlReason);
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") throw new Error(invalidPublicUrlReason);
+  return raw.replace(/\/+$/, "");
+}
+function readBoardHost(value, label) {
+  try {
+    return normalizeBoardHost(value);
+  } catch (error) {
+    throw new Error(`Invalid ${label} "${String(value)}": ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+function readBoardPort(value, label, raw = String(value)) {
+  try {
+    return normalizeBoardPort(value);
+  } catch (error) {
+    throw new Error(`Invalid ${label} "${raw}": ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+function readBoardPublicUrl(value, label) {
+  let normalized;
+  try {
+    normalized = normalizeBoardPublicUrl(value);
+  } catch (error) {
+    throw new Error(`Invalid ${label} "${String(value)}": ${error instanceof Error ? error.message : String(error)}`);
+  }
+  if (normalized === null) throw new Error(`Invalid ${label} "${String(value)}": ${invalidPublicUrlReason}`);
+  return normalized;
+}
+function boardIdleGraceMs(env = process.env) {
+  const raw = env.BOTS_BOARD_IDLE_GRACE_MS;
+  if (raw === void 0 || raw.trim() === "") return DEFAULT_BOARD_IDLE_GRACE_MS;
+  const value = raw.trim();
+  if (!/^\d+$/.test(value)) {
+    throw new Error(`Invalid BOTS_BOARD_IDLE_GRACE_MS "${raw}": expected a non-negative integer.`);
+  }
+  const parsed = Number(value);
+  if (!Number.isSafeInteger(parsed) || parsed < 0) {
+    throw new Error(`Invalid BOTS_BOARD_IDLE_GRACE_MS "${raw}": expected a non-negative integer.`);
+  }
+  return parsed;
+}
+function interfaceMap(source) {
+  return typeof source === "function" ? source() : source;
+}
+function resolveBoardHost(host, interfaces = networkInterfaces) {
+  const value = host.trim();
+  if (!value.startsWith("iface:")) return value;
+  const name = value.slice("iface:".length);
+  const available = interfaceMap(interfaces);
+  const names2 = Object.keys(available).sort();
+  const entries = name && interfaceName.test(name) ? available[name] : void 0;
+  if (!entries) {
+    throw new Error(
+      `Board host interface "${name}" was not found. Available interfaces: ${names2.length ? names2.join(", ") : "(none)"}.`
+    );
+  }
+  const ipv4 = entries.filter(
+    (entry) => typeof entry.address === "string" && entry.address.length > 0 && (entry.family === "IPv4" || entry.family === 4)
+  );
+  const chosen = ipv4.find((entry) => !entry.internal) ?? ipv4[0];
+  if (!chosen?.address) {
+    throw new Error(
+      `Board host interface "${name}" has no IPv4 address. Available interfaces: ${names2.length ? names2.join(", ") : "(none)"}.`
+    );
+  }
+  return chosen.address;
+}
 
 // src/core/local-config.ts
 import { existsSync as existsSync4, readFileSync as readFileSync4 } from "node:fs";
@@ -5600,11 +5697,13 @@ var managedFlags = /* @__PURE__ */ new Set([
 function hasProtoKey(source, property) {
   const root2 = parseTree2(source);
   if (!root2 || root2.type !== "object" || !root2.children) return false;
-  const node = root2.children.find((child) => child.type === "property" && child.children?.[0]?.value === property)?.children?.[1];
-  if (!node || node.type !== "object" || !node.children) return false;
-  return node.children.some((child) => child.type === "property" && child.children?.[0]?.value === "__proto__");
+  return root2.children.filter((child) => child.type === "property" && child.children?.[0]?.value === property).some((child) => {
+    const node = child.children?.[1];
+    return node?.type === "object" && Boolean(node.children?.some(
+      (entry) => entry.type === "property" && entry.children?.[0]?.value === "__proto__"
+    ));
+  });
 }
-var boardHost = /^[^\s\x00-\x1f\x7f]+$/u;
 function parseConfig(file, content) {
   function invalid(key, reason) {
     throw new Error(`Invalid config (${file}) ${key}: ${reason}`);
@@ -5639,37 +5738,24 @@ function parseConfig(file, content) {
     }
     return raw;
   }
+  function boardValue(key, read) {
+    try {
+      return read();
+    } catch (error) {
+      invalid(key, error instanceof Error ? error.message : String(error));
+    }
+  }
   function boardLayer(value, key) {
     const entry = object(value, key);
     const result = {};
     for (const [name, field] of Object.entries(entry)) {
       const at = `${key}.${name}`;
       if (name === "host") {
-        if (typeof field !== "string" || !boardHost.test(field) || field.startsWith("iface:") && field.length === "iface:".length) {
-          invalid(at, "expected a non-empty host or iface:<name>");
-        }
-        result.host = field;
+        result.host = boardValue(at, () => normalizeBoardHost(field));
       } else if (name === "port") {
-        if (typeof field !== "number" || !Number.isInteger(field) || field < 0 || field > 65535) {
-          invalid(at, "expected an integer from 0 to 65535");
-        }
-        result.port = field;
+        result.port = boardValue(at, () => normalizeBoardPort(field));
       } else if (name === "publicUrl") {
-        if (field === null) {
-          result.publicUrl = null;
-        } else {
-          if (typeof field !== "string" || !field || /[\s\x00-\x1f\x7f]/.test(field)) {
-            invalid(at, "expected an http(s) URL or null");
-          }
-          let parsed;
-          try {
-            parsed = new URL(field);
-          } catch {
-            invalid(at, "expected an http(s) URL or null");
-          }
-          if (parsed.protocol !== "http:" && parsed.protocol !== "https:") invalid(at, "expected an http(s) URL or null");
-          result.publicUrl = field;
-        }
+        result.publicUrl = boardValue(at, () => normalizeBoardPublicUrl(field));
       } else {
         invalid(at, "unknown setting");
       }
@@ -5799,22 +5885,13 @@ function loadConfig(homeOpts, candidate) {
   return { file, layers, ...collectLaunches(layers) };
 }
 function resolveBoardConfig(config) {
-  const result = { sources: {} };
+  const result = {};
   for (const layer of config.layers) {
     const entry = layer.board;
     if (!entry) continue;
-    if (Object.hasOwn(entry, "host")) {
-      result.host = entry.host;
-      result.sources.host = { file: layer.file, key: "board.host" };
-    }
-    if (Object.hasOwn(entry, "port")) {
-      result.port = entry.port;
-      result.sources.port = { file: layer.file, key: "board.port" };
-    }
-    if (Object.hasOwn(entry, "publicUrl")) {
-      result.publicUrl = entry.publicUrl;
-      result.sources.publicUrl = { file: layer.file, key: "board.publicUrl" };
-    }
+    if (Object.hasOwn(entry, "host")) result.host = entry.host;
+    if (Object.hasOwn(entry, "port")) result.port = entry.port;
+    if (Object.hasOwn(entry, "publicUrl")) result.publicUrl = entry.publicUrl;
   }
   return result;
 }
@@ -5872,128 +5949,39 @@ function resolveSettings(config, bot, ref, cwd, role) {
 }
 
 // src/core/board-config.ts
-var DEFAULT_BOARD_HOST = "127.0.0.1";
-var DEFAULT_BOARD_PORT = 4317;
-var DEFAULT_BOARD_IDLE_GRACE_MS = 3e4;
-var hostPattern = /^[^\s\x00-\x1f\x7f]+$/u;
-var interfaceName = /^[^\s\x00-\x1f\x7f]+$/u;
-function isValidBoardHost(host) {
-  return hostPattern.test(host) && !(host.startsWith("iface:") && host.length === "iface:".length);
-}
-function validateHost(host, label) {
-  if (typeof host !== "string") throw new Error(`Invalid ${label}: expected a host or iface:<name>.`);
-  const value = host.trim();
-  if (!isValidBoardHost(value)) {
-    throw new Error(`Invalid ${label} "${host}": expected a non-empty host or iface:<name>.`);
-  }
-  return value;
-}
-function parseBoardPublicUrl(value, label = "board publicUrl") {
-  if (typeof value !== "string") throw new Error(`Invalid ${label}: expected an http(s) URL.`);
-  const raw = value.trim();
-  if (!raw || /[\s\x00-\x1f\x7f]/.test(raw)) {
-    throw new Error(`Invalid ${label} "${value}": expected an http(s) URL.`);
-  }
-  let parsed;
-  try {
-    parsed = new URL(raw);
-  } catch {
-    throw new Error(`Invalid ${label} "${value}": expected an http(s) URL.`);
-  }
-  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-    throw new Error(`Invalid ${label} "${value}": expected an http(s) URL.`);
-  }
-  return raw.replace(/\/+$/, "");
-}
-function interfaceMap(source) {
-  return typeof source === "function" ? source() : source;
-}
-function resolveBoardHost(host, interfaces = networkInterfaces) {
-  const value = host.trim();
-  if (!value.startsWith("iface:")) return value;
-  const name = value.slice("iface:".length);
-  const available = interfaceMap(interfaces);
-  const names2 = Object.keys(available).sort();
-  const entries = name && interfaceName.test(name) ? available[name] : void 0;
-  if (!entries) {
-    throw new Error(
-      `Board host interface "${name}" was not found. Available interfaces: ${names2.length ? names2.join(", ") : "(none)"}.`
-    );
-  }
-  const ipv4 = entries.filter(
-    (entry) => typeof entry.address === "string" && entry.address.length > 0 && (entry.family === "IPv4" || entry.family === 4)
-  );
-  const chosen = ipv4.find((entry) => !entry.internal) ?? ipv4[0];
-  if (!chosen?.address) {
-    throw new Error(
-      `Board host interface "${name}" has no IPv4 address. Available interfaces: ${names2.length ? names2.join(", ") : "(none)"}.`
-    );
-  }
-  return chosen.address;
-}
-function boardIdleGraceMs(env = process.env) {
-  const raw = env.BOTS_BOARD_IDLE_GRACE_MS;
-  if (raw === void 0 || raw.trim() === "") return DEFAULT_BOARD_IDLE_GRACE_MS;
-  const value = raw.trim();
-  if (!/^\d+$/.test(value)) {
-    throw new Error(`Invalid BOTS_BOARD_IDLE_GRACE_MS "${raw}": expected a non-negative integer.`);
-  }
-  const parsed = Number(value);
-  if (!Number.isSafeInteger(parsed) || parsed < 0) {
-    throw new Error(`Invalid BOTS_BOARD_IDLE_GRACE_MS "${raw}": expected a non-negative integer.`);
-  }
-  return parsed;
-}
 function parseEnvPort(raw) {
   if (raw === void 0) return void 0;
   const value = raw.trim();
   if (!value || !/^\d+$/.test(value)) return void 0;
-  const port = Number(value);
-  return Number.isInteger(port) && port >= 0 && port <= 65535 ? port : void 0;
+  try {
+    return normalizeBoardPort(Number(value));
+  } catch {
+    return void 0;
+  }
 }
 function resolveBoardSettings(options = {}) {
   const env = options.env ?? process.env;
   const config = options.config ?? (options.home !== void 0 ? loadConfig(options.home) : void 0);
-  const workspace = config ? resolveBoardConfig(config) : { sources: {} };
-  const sources = { ...workspace.sources };
+  const workspace = config ? resolveBoardConfig(config) : {};
   let host = workspace.host ?? DEFAULT_BOARD_HOST;
   let port = workspace.port ?? DEFAULT_BOARD_PORT;
   let publicUrl = workspace.publicUrl ?? null;
   const envHost = env.BOTS_BOARD_HOST;
-  if (envHost !== void 0 && envHost.trim() !== "") {
-    host = validateHost(envHost, "BOTS_BOARD_HOST");
-    sources.host = { file: "environment", key: "BOTS_BOARD_HOST" };
+  if (envHost !== void 0 && envHost !== "") {
+    host = readBoardHost(envHost, "BOTS_BOARD_HOST");
   }
   const envPort = parseEnvPort(env.BOTS_BOARD_PORT);
-  if (envPort !== void 0) {
-    port = envPort;
-    sources.port = { file: "environment", key: "BOTS_BOARD_PORT" };
-  }
+  if (envPort !== void 0) port = envPort;
   const envPublicUrl = env.BOTS_BOARD_PUBLIC_URL;
-  if (envPublicUrl !== void 0 && envPublicUrl.trim() !== "") {
-    publicUrl = parseBoardPublicUrl(envPublicUrl, "BOTS_BOARD_PUBLIC_URL");
-    sources.publicUrl = { file: "environment", key: "BOTS_BOARD_PUBLIC_URL" };
+  if (envPublicUrl !== void 0 && envPublicUrl !== "") {
+    publicUrl = readBoardPublicUrl(envPublicUrl, "BOTS_BOARD_PUBLIC_URL");
   }
-  if (options.host !== void 0) {
-    host = validateHost(options.host, "--host");
-    sources.host = { file: "cli", key: "--host" };
-  }
-  if (options.port !== void 0) {
-    if (!Number.isInteger(options.port) || options.port < 0 || options.port > 65535) {
-      throw new Error(`Invalid board port "${String(options.port)}": expected an integer from 0 to 65535.`);
-    }
-    port = options.port;
-    sources.port = { file: "cli", key: "--port" };
-  }
+  if (options.host !== void 0) host = readBoardHost(options.host, "--host");
+  if (options.port !== void 0) port = readBoardPort(options.port, "--port");
   if (options.publicUrlSpecified || options.publicUrl !== void 0) {
-    if (options.publicUrl === null || options.publicUrl === void 0) {
-      publicUrl = null;
-    } else {
-      publicUrl = parseBoardPublicUrl(options.publicUrl, "--public-url");
-    }
-    sources.publicUrl = { file: "cli", key: "--public-url" };
+    publicUrl = options.publicUrl === null || options.publicUrl === void 0 ? null : readBoardPublicUrl(options.publicUrl, "--public-url");
   }
-  return { host: resolveBoardHost(host), port, publicUrl, sources };
+  return { host: options.resolveHost === false ? host : resolveBoardHost(host), port, publicUrl };
 }
 
 // src/core/board.ts
@@ -7102,6 +7090,10 @@ function createBoardServer(options) {
     }, idleGraceMs);
     idleTimer.unref?.();
   }
+  function persistInstance() {
+    autoShutdown = false;
+    clearIdleShutdown();
+  }
   function validateSessionId(value) {
     if (typeof value !== "string" || !value.trim() || value.length > 256 || value.includes("\0")) {
       throw Object.assign(new Error("Expected a non-empty sessionId"), { statusCode: 400 });
@@ -7109,7 +7101,7 @@ function createBoardServer(options) {
     return value.trim();
   }
   function reclaimSessions() {
-    if (stopped || sessions.size === 0) return 0;
+    if (stopped || sessions.size === 0) return;
     let terminalStates = null;
     let hcListed = false;
     const removed = [];
@@ -7131,14 +7123,13 @@ function createBoardServer(options) {
         }
         if (!terminalStates) continue;
         const state = terminalStates.get(lease.hcTerminal);
-        if (state === void 0 || state !== "live") removed.push(id);
+        if (state !== "live") removed.push(id);
       } else if (lease.pid !== void 0 && !isPidAlive(lease.pid)) {
         removed.push(id);
       }
     }
     for (const id of removed) sessions.delete(id);
     if (sessions.size === 0) scheduleIdleShutdown();
-    return removed.length;
   }
   function collectItems() {
     const result = [];
@@ -7491,10 +7482,7 @@ data: ${JSON.stringify(data)}
       if (pathname === "/api/workspaces/register" && method === "POST") {
         const body = await readJsonBody(req);
         registerWorkspace(body.home);
-        if (body.persist === true) {
-          autoShutdown = false;
-          clearIdleShutdown();
-        }
+        if (body.persist === true) persistInstance();
         broadcastItems();
         sendJson(res, 200, { hostHome: home, workspaces: [...workspaces], autoShutdown, activeSessions: sessions.size });
         setImmediate(() => processDeliveries());
@@ -7550,8 +7538,7 @@ data: ${JSON.stringify(data)}
         return;
       }
       if (pathname === "/api/lifecycle/persist" && method === "POST") {
-        autoShutdown = false;
-        clearIdleShutdown();
+        persistInstance();
         sendJson(res, 200, { ok: true, autoShutdown, activeSessions: sessions.size });
         return;
       }
@@ -8076,7 +8063,9 @@ data: ${JSON.stringify(terminalSnapshot)}
       scheduler.unref?.();
       poller = setInterval(() => refreshTerminals("poll"), options.pollIntervalMs ?? 5e3);
       poller.unref?.();
-      const sweepMs = options.sessionSweepIntervalMs ?? Math.max(25, Math.min(options.pollIntervalMs ?? 5e3, Math.max(25, Math.floor(idleGraceMs / 2))));
+      const pollMs = options.pollIntervalMs ?? 5e3;
+      const graceSweepMs = Math.max(25, Math.floor(idleGraceMs / 2));
+      const sweepMs = options.sessionSweepIntervalMs ?? Math.max(25, Math.min(pollMs, graceSweepMs));
       sessionSweep = setInterval(() => reclaimSessions(), sweepMs);
       sessionSweep.unref?.();
       setImmediate(() => processDeliveries());
@@ -8155,22 +8144,9 @@ function sleepSync(ms) {
 function sleep(ms) {
   return new Promise((resolvePromise) => setTimeout(resolvePromise, ms));
 }
-function validatePort(port) {
-  if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error(`Invalid board port ${port}`);
-  return port;
-}
 function resolveBoardOptions(options) {
   const env = options.env ?? process.env;
-  if (options.resolved && options.host !== void 0 && options.port !== void 0) {
-    return {
-      home: options.home,
-      host: options.host,
-      port: validatePort(options.port),
-      publicUrl: options.publicUrl ?? null,
-      env
-    };
-  }
-  const resolved = resolveBoardSettings({
+  const settings = options.settings ?? resolveBoardSettings({
     home: options.home,
     env,
     host: options.host,
@@ -8180,11 +8156,15 @@ function resolveBoardOptions(options) {
   });
   return {
     home: options.home,
-    host: resolved.host,
-    port: validatePort(resolved.port),
-    publicUrl: resolved.publicUrl,
+    host: settings.host,
+    port: settings.port,
+    publicUrl: settings.publicUrl,
     env
   };
+}
+async function discoverWorkspaceBoard(home, env = process.env) {
+  const settings = resolveBoardSettings({ home, env });
+  return discoverBoard(home, { env, host: settings.host, port: settings.port, publicUrl: settings.publicUrl });
 }
 function discoveryOptions(resolved) {
   return { env: resolved.env, host: resolved.host, port: resolved.port, publicUrl: resolved.publicUrl };
@@ -8471,6 +8451,24 @@ function cleanupFinishedBoardTerminals(options) {
     hcRun(["rm", terminal.address], { ...options, timeout: 4e3 });
   }
 }
+function boardStartArgs(home, host, port, publicUrl, internalAuto, idleGraceMs) {
+  return [
+    cliEntryPath(),
+    "board",
+    "start",
+    "--home",
+    home,
+    "--host",
+    host,
+    "--port",
+    String(port),
+    ...publicUrl ? ["--public-url", publicUrl] : [],
+    "--internal-serve",
+    ...internalAuto ? ["--internal-auto"] : [],
+    "--internal-idle-grace-ms",
+    String(idleGraceMs)
+  ];
+}
 function hcBackgroundArgs(home, host, port, publicUrl, boardParent, internalAuto, idleGraceMs) {
   const args = [
     "run",
@@ -8494,44 +8492,15 @@ function hcBackgroundArgs(home, host, port, publicUrl, boardParent, internalAuto
     `board_host=${host}`
   ];
   if (publicUrl) args.push("--label", `board_public_url=${publicUrl}`);
-  args.push(
-    "--",
-    process.execPath,
-    cliEntryPath(),
-    "board",
-    "start",
-    "--home",
-    home,
-    "--host",
-    host,
-    "--port",
-    String(port),
-    ...publicUrl ? ["--public-url", publicUrl] : [],
-    "--internal-serve",
-    ...internalAuto ? ["--internal-auto"] : [],
-    "--internal-idle-grace-ms",
-    String(idleGraceMs)
-  );
+  args.push("--", process.execPath, ...boardStartArgs(home, host, port, publicUrl, internalAuto, idleGraceMs));
   return args;
 }
 function spawnDetachedBoard(home, host, port, publicUrl, env, internalAuto, idleGraceMs) {
-  const args = [
-    cliEntryPath(),
-    "board",
-    "start",
-    "--home",
-    home,
-    "--host",
-    host,
-    "--port",
-    String(port),
-    ...publicUrl ? ["--public-url", publicUrl] : [],
-    "--internal-serve",
-    ...internalAuto ? ["--internal-auto"] : [],
-    "--internal-idle-grace-ms",
-    String(idleGraceMs)
-  ];
-  const child = spawn3(process.execPath, args, { detached: true, stdio: "ignore", env });
+  const child = spawn3(
+    process.execPath,
+    boardStartArgs(home, host, port, publicUrl, internalAuto, idleGraceMs),
+    { detached: true, stdio: "ignore", env }
+  );
   child.unref();
 }
 function registeredWorkspacesSync(info, requestedHome) {
@@ -8561,7 +8530,10 @@ function syncRunningReport(info, home, fields2) {
 function ensureBoardRunningSyncInternal(options) {
   const resolved = resolveBoardOptions(options);
   const { home, host, port, publicUrl, env } = resolved;
-  const idleGraceMs = boardIdleGraceMs(env);
+  const idleGraceMs = options.idleGraceMs ?? boardIdleGraceMs(env);
+  if (!Number.isInteger(idleGraceMs) || idleGraceMs < 0) {
+    throw new Error(`Invalid board idle grace "${String(options.idleGraceMs)}": expected a non-negative integer.`);
+  }
   const autoManaged = Boolean(options.autoManaged);
   const hcOptions = { env };
   const discoverOptions = discoveryOptions(resolved);
@@ -8739,15 +8711,16 @@ function cleanupStaleLock(home) {
 }
 async function boardPlanState(options) {
   const env = options.env ?? process.env;
-  const resolved = options.resolved && options.host !== void 0 && options.port !== void 0 ? { host: options.host, port: validatePort(options.port), publicUrl: options.publicUrl ?? null } : resolveBoardSettings({
+  const settings = options.settings ?? resolveBoardSettings({
     home: options.home,
     env,
     host: options.host,
     port: options.port,
     publicUrl: options.publicUrl,
-    publicUrlSpecified: options.publicUrl !== void 0
+    publicUrlSpecified: options.publicUrl !== void 0,
+    resolveHost: options.enabled
   });
-  const { host, port, publicUrl } = resolved;
+  const { host, port, publicUrl } = settings;
   const topLevel = options.topLevel ?? true;
   const bg = options.bg ?? false;
   const reason = options.reason ?? "default";
@@ -8923,13 +8896,7 @@ function registerAskCommand(program2) {
       cwd,
       env: process.env
     });
-    const boardSettings = resolveBoardSettings({ home, env: process.env });
-    const discovery = await discoverBoard(home, {
-      env: process.env,
-      host: boardSettings.host,
-      port: boardSettings.port,
-      publicUrl: boardSettings.publicUrl
-    });
+    const discovery = await discoverWorkspaceBoard(home);
     const boardRunning = Boolean(discovery.running && discovery.info);
     if (boardRunning && discovery.info) {
       await registerBoardWorkspace(discovery.info, home);
@@ -8992,42 +8959,15 @@ function registerBoardCommand(program2) {
     }
     const paths = resolveBotsPaths(workspaceHomeOpts(opts));
     const home = paths.home;
-    let cliHost;
-    if (opts.host !== void 0) {
-      const normalized = typeof opts.host === "string" ? opts.host.trim() : "";
-      if (!normalized || /[\s\x00-\x1f\x7f]/.test(normalized) || normalized === "iface:") {
-        throw new Error(`Invalid --host "${String(opts.host)}".`);
-      }
-      cliHost = normalized;
-    }
-    let cliPort;
-    if (opts.port !== void 0) {
-      cliPort = Number(opts.port);
-      if (!Number.isInteger(cliPort) || cliPort < 0 || cliPort > 65535) {
-        throw new Error(`Invalid --port "${String(opts.port)}": expected an integer from 0 to 65535.`);
-      }
-    }
+    const cliHost = opts.host === void 0 ? void 0 : readBoardHost(opts.host, "--host");
+    const cliPort = opts.port === void 0 ? void 0 : readBoardPort(Number(opts.port), "--port", String(opts.port));
     let cliPublicUrl;
     let publicUrlSpecified = false;
     if (opts.publicUrl !== void 0) {
       publicUrlSpecified = true;
-      const raw = typeof opts.publicUrl === "string" ? opts.publicUrl.trim() : "";
-      if (!raw) {
-        cliPublicUrl = null;
-      } else {
-        let parsed;
-        try {
-          parsed = new URL(raw);
-        } catch {
-          throw new Error(`Invalid --public-url "${raw}".`);
-        }
-        if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-          throw new Error(`Invalid --public-url "${raw}": expected http(s) URL.`);
-        }
-        cliPublicUrl = raw.replace(/\/+$/, "");
-      }
+      cliPublicUrl = typeof opts.publicUrl === "string" && opts.publicUrl.trim() === "" ? null : readBoardPublicUrl(opts.publicUrl, "--public-url");
     }
-    const resolved = resolveBoardSettings({
+    const settings = resolveBoardSettings({
       home,
       env: process.env,
       host: cliHost,
@@ -9035,7 +8975,6 @@ function registerBoardCommand(program2) {
       publicUrl: cliPublicUrl,
       publicUrlSpecified
     });
-    const { host, port, publicUrl } = resolved;
     let idleGraceMs;
     if (opts.internalIdleGraceMs !== void 0) {
       idleGraceMs = Number(opts.internalIdleGraceMs);
@@ -9044,12 +8983,12 @@ function registerBoardCommand(program2) {
       }
     }
     if (action === "status") {
-      const report2 = await boardStatus({ home, host, port, publicUrl, env: process.env, resolved: true });
+      const report2 = await boardStatus({ home, settings, env: process.env });
       printBoardReport(report2, Boolean(opts.json));
       return;
     }
     if (action === "stop") {
-      const result2 = await stopBoard({ home, host, port, publicUrl, env: process.env, resolved: true });
+      const result2 = await stopBoard({ home, settings, env: process.env });
       if (opts.json) {
         console.log(JSON.stringify(result2, null, 2));
       } else {
@@ -9059,17 +8998,14 @@ function registerBoardCommand(program2) {
       return;
     }
     if (opts.bg) {
-      const report2 = await startBoardBackground({ home, host, port, publicUrl, env: process.env, resolved: true });
+      const report2 = await startBoardBackground({ home, settings, env: process.env });
       printBoardReport(report2, Boolean(opts.json), report2.reused ? "Board already running (reused)" : "Board started in background");
       return;
     }
     const result = await startBoardForeground({
       home,
-      host,
-      port,
-      publicUrl,
+      settings,
       env: process.env,
-      resolved: true,
       internalServe: Boolean(opts.internalServe),
       internalAuto: Boolean(opts.internalAuto),
       ...idleGraceMs !== void 0 ? { idleGraceMs } : {}
@@ -11201,15 +11137,17 @@ async function buildLaunchPlan(rawBotRef, options = {}) {
     boardReason = "hc-unavailable";
   }
   const herdrTab = boardEnabled && topLevel && detectHerdrTabId(env) !== null;
-  const boardSettings = resolveBoardSettings({ config, env, home: callerPaths.home });
+  const boardSettings = resolveBoardSettings({
+    config,
+    env,
+    home: callerPaths.home,
+    resolveHost: boardEnabled
+  });
   const board = await boardPlanState({
     home: callerPaths.home,
     enabled: boardEnabled,
     sources: settings.sources.board ?? null,
-    host: boardSettings.host,
-    port: boardSettings.port,
-    publicUrl: boardSettings.publicUrl,
-    resolved: true,
+    settings: boardSettings,
     topLevel,
     bg: Boolean(options.bg),
     reason: boardReason,
@@ -11531,11 +11469,12 @@ function executeLaunchPlan(plan, jsonReceipt = false, runtime = {}) {
     const boardParent = plan.board.boardParent ?? (plan.topLevel && plan.board.mount === "agent" ? plan.board.parent ?? null : null);
     const running = ensureBoardRunningSync({
       home: plan.home,
-      host: plan.board.host,
-      port: plan.board.port,
-      publicUrl: plan.board.publicUrl,
+      settings: {
+        host: plan.board.host,
+        port: plan.board.port,
+        publicUrl: plan.board.publicUrl
+      },
       env: runtimeEnv,
-      resolved: true,
       autoManaged: true,
       boardParent
     });
@@ -11965,13 +11904,7 @@ function registerInboxCommand(program2) {
     if (opts.send !== false) {
       saved = tryDeliverBoardItem(home, id);
       if (saved.delivery.status === "delivering") {
-        const boardSettings = resolveBoardSettings({ home, env: process.env });
-        const discovery = await discoverBoard(home, {
-          env: process.env,
-          host: boardSettings.host,
-          port: boardSettings.port,
-          publicUrl: boardSettings.publicUrl
-        });
+        const discovery = await discoverWorkspaceBoard(home);
         if (discovery.running && discovery.info) {
           await registerBoardWorkspace(discovery.info, home);
         } else {

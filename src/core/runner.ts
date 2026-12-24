@@ -297,15 +297,14 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
     boardReason = "hc-unavailable";
   }
   const herdrTab = boardEnabled && topLevel && detectHerdrTabId(env) !== null;
-  const boardSettings = resolveBoardSettings({ config, env, home: callerPaths.home });
+  const boardSettings = resolveBoardSettings({
+    config, env, home: callerPaths.home, resolveHost: boardEnabled,
+  });
   const board = await boardPlanState({
     home: callerPaths.home,
     enabled: boardEnabled,
     sources: settings.sources.board ?? null,
-    host: boardSettings.host,
-    port: boardSettings.port,
-    publicUrl: boardSettings.publicUrl,
-    resolved: true,
+    settings: boardSettings,
     topLevel,
     bg: Boolean(options.bg),
     reason: boardReason,
@@ -679,11 +678,12 @@ export function executeLaunchPlan(plan: LaunchPlan, jsonReceipt = false, runtime
       ?? (plan.topLevel && plan.board.mount === "agent" ? (plan.board.parent ?? null) : null);
     const running = ensureBoardRunningSync({
       home: plan.home,
-      host: plan.board.host,
-      port: plan.board.port,
-      publicUrl: plan.board.publicUrl,
+      settings: {
+        host: plan.board.host,
+        port: plan.board.port,
+        publicUrl: plan.board.publicUrl,
+      },
       env: runtimeEnv,
-      resolved: true,
       autoManaged: true,
       boardParent,
     });

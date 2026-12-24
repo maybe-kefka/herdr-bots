@@ -110,7 +110,7 @@ The frontend source lives in `src/board-ui/` (Preact, `@xterm/xterm` + `@xterm/a
 
 - Default bind address `127.0.0.1`; high-entropy token stored with mode `0600`.
 - Browser authentication exchanges `?token=` for an `HttpOnly; SameSite=Strict` cookie and redirects to `/` while keeping the fragment.
-- Every `/api/*` route except the minimal `GET /api/health` (`{ ok, pid, home, port }`) requires a valid cookie or `Authorization: Bearer <token>`. Terminal kill/rm endpoints reject remote addresses and the board terminal itself, in addition to the UI hiding them.
+- Every `/api/*` route except the minimal `GET /api/health` (`{ ok, pid, home, port, autoShutdown, activeSessions }`) requires a valid cookie or `Authorization: Bearer <token>`. Terminal kill/rm endpoints reject remote addresses and the board terminal itself, in addition to the UI hiding them.
 - Mutating requests check `Origin` and `Sec-Fetch-Site` against the local origin (`publicUrl` origin is also allowed) to prevent cross-site request forgery from another page.
 - File previews accept only paths listed in the card's `files` whitelist, re-check `realpath` equality and enforce the preview size limit. Markdown documents render through an allowlisted node renderer with no unsanitized HTML injection.
 - All `hc` invocations use argument arrays; no command string is assembled through a shell.

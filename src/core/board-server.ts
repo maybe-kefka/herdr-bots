@@ -369,6 +369,11 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
     idleTimer.unref?.();
   }
 
+  function persistInstance(): void {
+    autoShutdown = false;
+    clearIdleShutdown();
+  }
+
   function validateSessionId(value: unknown): string {
     if (typeof value !== "string" || !value.trim() || value.length > 256 || value.includes("\0")) {
       throw Object.assign(new Error("Expected a non-empty sessionId"), { statusCode: 400 });
@@ -376,8 +381,8 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
     return value.trim();
   }
 
-  function reclaimSessions(): number {
-    if (stopped || sessions.size === 0) return 0;
+  function reclaimSessions(): void {
+    if (stopped || sessions.size === 0) return;
     let terminalStates: Map<string, string> | null = null;
     let hcListed = false;
     const removed: string[] = [];
@@ -399,14 +404,13 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
         }
         if (!terminalStates) continue;
         const state = terminalStates.get(lease.hcTerminal);
-        if (state === undefined || state !== "live") removed.push(id);
+        if (state !== "live") removed.push(id);
       } else if (lease.pid !== undefined && !isPidAlive(lease.pid)) {
         removed.push(id);
       }
     }
     for (const id of removed) sessions.delete(id);
     if (sessions.size === 0) scheduleIdleShutdown();
-    return removed.length;
   }
 
   function collectItems(): BoardItem[] {
@@ -750,10 +754,7 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
       if (pathname === "/api/workspaces/register" && method === "POST") {
         const body = await readJsonBody(req);
         registerWorkspace(body.home);
-        if (body.persist === true) {
-          autoShutdown = false;
-          clearIdleShutdown();
-        }
+        if (body.persist === true) persistInstance();
         broadcastItems();
         sendJson(res, 200, { hostHome: home, workspaces: [...workspaces], autoShutdown, activeSessions: sessions.size });
         setImmediate(() => processDeliveries());
@@ -812,8 +813,7 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
       }
 
       if (pathname === "/api/lifecycle/persist" && method === "POST") {
-        autoShutdown = false;
-        clearIdleShutdown();
+        persistInstance();
         sendJson(res, 200, { ok: true, autoShutdown, activeSessions: sessions.size });
         return;
       }
@@ -1280,8 +1280,9 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
       scheduler.unref?.();
       poller = setInterval(() => refreshTerminals("poll"), options.pollIntervalMs ?? 5000);
       poller.unref?.();
-      const sweepMs = options.sessionSweepIntervalMs
-        ?? Math.max(25, Math.min(options.pollIntervalMs ?? 5000, Math.max(25, Math.floor(idleGraceMs / 2))));
+      const pollMs = options.pollIntervalMs ?? 5000;
+      const graceSweepMs = Math.max(25, Math.floor(idleGraceMs / 2));
+      const sweepMs = options.sessionSweepIntervalMs ?? Math.max(25, Math.min(pollMs, graceSweepMs));
       sessionSweep = setInterval(() => reclaimSessions(), sweepMs);
       sessionSweep.unref?.();
       setImmediate(() => processDeliveries());

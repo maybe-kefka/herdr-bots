@@ -4,9 +4,9 @@ import {
   BOARD_TERMINAL_NAME, baseUrlFor, boardPaths, cliEntryPath,
   discoverBoard, discoverBoardSync, findBoardHcTerminal, hcAvailable, hcGetTerminal, hcRun, isPidAlive, isRecord,
   postBoardJson, postBoardJsonSync, probeBoardHealth, probeBoardHealthSync, readBoardServerInfo, tokenUrlFor,
-  type BoardDiscoveryOptions, type BoardPlanState, type BoardServerInfo, type HcExecOptions,
+  type BoardDiscovery, type BoardDiscoveryOptions, type BoardPlanState, type BoardServerInfo, type HcExecOptions,
 } from "./board.js";
-import { boardIdleGraceMs, resolveBoardSettings } from "./board-config.js";
+import { boardIdleGraceMs, resolveBoardSettings, type ResolvedBoardSettings } from "./board-config.js";
 import { createBoardServer, type BoardServerController } from "./board-server.js";
 
 export interface BoardStartOptions {
@@ -17,7 +17,7 @@ export interface BoardStartOptions {
   env?: NodeJS.ProcessEnv;
   stopTimeoutMs?: number;
   boardParent?: string | null;
-  resolved?: boolean;
+  settings?: ResolvedBoardSettings;
   autoManaged?: boolean;
   idleGraceMs?: number;
 }
@@ -69,11 +69,6 @@ function sleep(ms: number): Promise<void> {
   return new Promise(resolvePromise => setTimeout(resolvePromise, ms));
 }
 
-function validatePort(port: number): number {
-  if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error(`Invalid board port ${port}`);
-  return port;
-}
-
 interface ResolvedBoardOptions {
   home: string;
   host: string;
@@ -84,16 +79,7 @@ interface ResolvedBoardOptions {
 
 function resolveBoardOptions(options: BoardStartOptions): ResolvedBoardOptions {
   const env = options.env ?? process.env;
-  if (options.resolved && options.host !== undefined && options.port !== undefined) {
-    return {
-      home: options.home,
-      host: options.host,
-      port: validatePort(options.port),
-      publicUrl: options.publicUrl ?? null,
-      env,
-    };
-  }
-  const resolved = resolveBoardSettings({
+  const settings = options.settings ?? resolveBoardSettings({
     home: options.home,
     env,
     host: options.host,
@@ -103,11 +89,19 @@ function resolveBoardOptions(options: BoardStartOptions): ResolvedBoardOptions {
   });
   return {
     home: options.home,
-    host: resolved.host,
-    port: validatePort(resolved.port),
-    publicUrl: resolved.publicUrl,
+    host: settings.host,
+    port: settings.port,
+    publicUrl: settings.publicUrl,
     env,
   };
+}
+
+export async function discoverWorkspaceBoard(
+  home: string,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<BoardDiscovery> {
+  const settings = resolveBoardSettings({ home, env });
+  return discoverBoard(home, { env, host: settings.host, port: settings.port, publicUrl: settings.publicUrl });
 }
 
 function discoveryOptions(resolved: ResolvedBoardOptions): BoardDiscoveryOptions {
@@ -453,6 +447,18 @@ function cleanupFinishedBoardTerminals(options: HcExecOptions): void {
   }
 }
 
+function boardStartArgs(
+  home: string, host: string, port: number, publicUrl: string | null,
+  internalAuto: boolean, idleGraceMs: number,
+): string[] {
+  return [
+    cliEntryPath(), "board", "start", "--home", home, "--host", host, "--port", String(port),
+    ...(publicUrl ? ["--public-url", publicUrl] : []), "--internal-serve",
+    ...(internalAuto ? ["--internal-auto"] : []),
+    "--internal-idle-grace-ms", String(idleGraceMs),
+  ];
+}
+
 function hcBackgroundArgs(
   home: string, host: string, port: number, publicUrl: string | null,
   boardParent: string | null, internalAuto: boolean, idleGraceMs: number,
@@ -467,14 +473,7 @@ function hcBackgroundArgs(
     "--label", `board_host=${host}`,
   ];
   if (publicUrl) args.push("--label", `board_public_url=${publicUrl}`);
-  args.push(
-    "--", process.execPath, cliEntryPath(), "board", "start",
-    "--home", home, "--host", host, "--port", String(port),
-    ...(publicUrl ? ["--public-url", publicUrl] : []),
-    "--internal-serve",
-    ...(internalAuto ? ["--internal-auto"] : []),
-    "--internal-idle-grace-ms", String(idleGraceMs),
-  );
+  args.push("--", process.execPath, ...boardStartArgs(home, host, port, publicUrl, internalAuto, idleGraceMs));
   return args;
 }
 
@@ -482,13 +481,11 @@ function spawnDetachedBoard(
   home: string, host: string, port: number, publicUrl: string | null,
   env: NodeJS.ProcessEnv, internalAuto: boolean, idleGraceMs: number,
 ): void {
-  const args = [
-    cliEntryPath(), "board", "start", "--home", home, "--host", host, "--port", String(port),
-    ...(publicUrl ? ["--public-url", publicUrl] : []), "--internal-serve",
-    ...(internalAuto ? ["--internal-auto"] : []),
-    "--internal-idle-grace-ms", String(idleGraceMs),
-  ];
-  const child = spawn(process.execPath, args, { detached: true, stdio: "ignore", env });
+  const child = spawn(
+    process.execPath,
+    boardStartArgs(home, host, port, publicUrl, internalAuto, idleGraceMs),
+    { detached: true, stdio: "ignore", env },
+  );
   child.unref();
 }
 
@@ -526,7 +523,10 @@ function syncRunningReport(
 function ensureBoardRunningSyncInternal(options: BoardStartOptions): BoardStatusReport {
   const resolved = resolveBoardOptions(options);
   const { home, host, port, publicUrl, env } = resolved;
-  const idleGraceMs = boardIdleGraceMs(env);
+  const idleGraceMs = options.idleGraceMs ?? boardIdleGraceMs(env);
+  if (!Number.isInteger(idleGraceMs) || idleGraceMs < 0) {
+    throw new Error(`Invalid board idle grace "${String(options.idleGraceMs)}": expected a non-negative integer.`);
+  }
   const autoManaged = Boolean(options.autoManaged);
   const hcOptions: HcExecOptions = { env };
   const discoverOptions = discoveryOptions(resolved);
@@ -708,7 +708,7 @@ export async function boardPlanState(options: {
   host?: string;
   port?: number;
   publicUrl?: string | null;
-  resolved?: boolean;
+  settings?: ResolvedBoardSettings;
   env?: NodeJS.ProcessEnv;
   topLevel?: boolean;
   bg?: boolean;
@@ -716,17 +716,16 @@ export async function boardPlanState(options: {
   herdrTab?: boolean;
 }): Promise<BoardPlanState> {
   const env = options.env ?? process.env;
-  const resolved = options.resolved && options.host !== undefined && options.port !== undefined
-    ? { host: options.host, port: validatePort(options.port), publicUrl: options.publicUrl ?? null }
-    : resolveBoardSettings({
-      home: options.home,
-      env,
-      host: options.host,
-      port: options.port,
-      publicUrl: options.publicUrl,
-      publicUrlSpecified: options.publicUrl !== undefined,
-    });
-  const { host, port, publicUrl } = resolved;
+  const settings = options.settings ?? resolveBoardSettings({
+    home: options.home,
+    env,
+    host: options.host,
+    port: options.port,
+    publicUrl: options.publicUrl,
+    publicUrlSpecified: options.publicUrl !== undefined,
+    resolveHost: options.enabled,
+  });
+  const { host, port, publicUrl } = settings;
   const topLevel = options.topLevel ?? true;
   const bg = options.bg ?? false;
   const reason = options.reason ?? "default";

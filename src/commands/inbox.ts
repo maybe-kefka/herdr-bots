@@ -2,11 +2,10 @@ import type { Command } from "commander";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import {
-  answersFromPairs, discoverBoard, formatAnswerValue, listBoardItems, readBoardItem, saveBoardAnswers,
+  answersFromPairs, formatAnswerValue, listBoardItems, readBoardItem, saveBoardAnswers,
   spawnDetachedDelivery, tryDeliverBoardItem, type BoardItem,
 } from "../core/board.js";
-import { resolveBoardSettings } from "../core/board-config.js";
-import { registerBoardWorkspace } from "../core/board-service.js";
+import { discoverWorkspaceBoard, registerBoardWorkspace } from "../core/board-service.js";
 import { resolveBotsPaths } from "../core/paths.js";
 import { addWorkspaceOption, workspaceHomeOpts } from "./shared.js";
 
@@ -120,13 +119,7 @@ export function registerInboxCommand(program: Command): void {
       if (opts.send !== false) {
         saved = tryDeliverBoardItem(home, id);
         if (saved.delivery.status === "delivering") {
-          const boardSettings = resolveBoardSettings({ home, env: process.env });
-          const discovery = await discoverBoard(home, {
-            env: process.env,
-            host: boardSettings.host,
-            port: boardSettings.port,
-            publicUrl: boardSettings.publicUrl,
-          });
+          const discovery = await discoverWorkspaceBoard(home);
           if (discovery.running && discovery.info) {
             await registerBoardWorkspace(discovery.info, home);
           } else {

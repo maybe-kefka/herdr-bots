@@ -369,7 +369,7 @@ test("runner binds foreground leases to wrapper PID and managed launches to agen
   });
   const fakeEnv = fake.env(cleanEnv(process.env));
   const graceEnv = { ...fakeEnv, BOTS_BOARD_IDLE_GRACE_MS: "150" };
-  const started = await startBoardBackground({ home, env: graceEnv, resolved: false });
+  const started = await startBoardBackground({ home, env: graceEnv });
   assert.equal(started.running, true);
   const info = readBoardServerInfo(home)!;
   t.after(async () => { await stopBoard({ home, env: graceEnv }); });

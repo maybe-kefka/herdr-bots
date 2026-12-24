@@ -3,6 +3,7 @@ import pc from "picocolors";
 import {
   boardStatus, startBoardBackground, startBoardForeground, stopBoard, type BoardStatusReport,
 } from "../core/board-service.js";
+import { readBoardHost, readBoardPort, readBoardPublicUrl } from "../core/board-address.js";
 import { resolveBoardSettings } from "../core/board-config.js";
 import { resolveBotsPaths } from "../core/paths.js";
 import { workspaceHomeOpts } from "./shared.js";
@@ -51,38 +52,19 @@ export function registerBoardCommand(program: Command): void {
     }
     const paths = resolveBotsPaths(workspaceHomeOpts(opts as { home?: string; global?: boolean }));
     const home = paths.home;
-    let cliHost: string | undefined;
-    if (opts.host !== undefined) {
-      const normalized = typeof opts.host === "string" ? opts.host.trim() : "";
-      if (!normalized || /[\s\x00-\x1f\x7f]/.test(normalized) || normalized === "iface:") {
-        throw new Error(`Invalid --host "${String(opts.host)}".`);
-      }
-      cliHost = normalized;
-    }
-    let cliPort: number | undefined;
-    if (opts.port !== undefined) {
-      cliPort = Number(opts.port);
-      if (!Number.isInteger(cliPort) || cliPort < 0 || cliPort > 65535) {
-        throw new Error(`Invalid --port "${String(opts.port)}": expected an integer from 0 to 65535.`);
-      }
-    }
+    const cliHost = opts.host === undefined ? undefined : readBoardHost(opts.host, "--host");
+    const cliPort = opts.port === undefined
+      ? undefined
+      : readBoardPort(Number(opts.port), "--port", String(opts.port));
     let cliPublicUrl: string | null | undefined;
     let publicUrlSpecified = false;
     if (opts.publicUrl !== undefined) {
       publicUrlSpecified = true;
-      const raw = typeof opts.publicUrl === "string" ? opts.publicUrl.trim() : "";
-      if (!raw) {
-        cliPublicUrl = null;
-      } else {
-        let parsed: URL;
-        try { parsed = new URL(raw); } catch { throw new Error(`Invalid --public-url "${raw}".`); }
-        if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-          throw new Error(`Invalid --public-url "${raw}": expected http(s) URL.`);
-        }
-        cliPublicUrl = raw.replace(/\/+$/, "");
-      }
+      cliPublicUrl = typeof opts.publicUrl === "string" && opts.publicUrl.trim() === ""
+        ? null
+        : readBoardPublicUrl(opts.publicUrl, "--public-url");
     }
-    const resolved = resolveBoardSettings({
+    const settings = resolveBoardSettings({
       home,
       env: process.env,
       host: cliHost,
@@ -90,7 +72,6 @@ export function registerBoardCommand(program: Command): void {
       publicUrl: cliPublicUrl,
       publicUrlSpecified,
     });
-    const { host, port, publicUrl } = resolved;
     let idleGraceMs: number | undefined;
     if (opts.internalIdleGraceMs !== undefined) {
       idleGraceMs = Number(opts.internalIdleGraceMs);
@@ -100,12 +81,12 @@ export function registerBoardCommand(program: Command): void {
     }
 
     if (action === "status") {
-      const report = await boardStatus({ home, host, port, publicUrl, env: process.env, resolved: true });
+      const report = await boardStatus({ home, settings, env: process.env });
       printBoardReport(report, Boolean(opts.json));
       return;
     }
     if (action === "stop") {
-      const result = await stopBoard({ home, host, port, publicUrl, env: process.env, resolved: true });
+      const result = await stopBoard({ home, settings, env: process.env });
       if (opts.json) {
         console.log(JSON.stringify(result, null, 2));
       } else {
@@ -118,18 +99,15 @@ export function registerBoardCommand(program: Command): void {
     }
 
     if (opts.bg) {
-      const report = await startBoardBackground({ home, host, port, publicUrl, env: process.env, resolved: true });
+      const report = await startBoardBackground({ home, settings, env: process.env });
       printBoardReport(report, Boolean(opts.json), report.reused ? "Board already running (reused)" : "Board started in background");
       return;
     }
 
     const result = await startBoardForeground({
       home,
-      host,
-      port,
-      publicUrl,
+      settings,
       env: process.env,
-      resolved: true,
       internalServe: Boolean(opts.internalServe),
       internalAuto: Boolean(opts.internalAuto),
       ...(idleGraceMs !== undefined ? { idleGraceMs } : {}),

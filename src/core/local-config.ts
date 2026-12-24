@@ -6,6 +6,7 @@ import { collectLaunches } from "./launch.js";
 import { parseJsonc } from "./jsonc.js";
 import { expandTilde, resolveBotsPaths } from "./paths.js";
 import { isInsideBotsHome } from "./repo-docs.js";
+import { normalizeBoardHost, normalizeBoardPort, normalizeBoardPublicUrl } from "./board-address.js";
 
 const scopes = ["cwd", "bot", "repo"] as const;
 type Scope = (typeof scopes)[number];
@@ -31,22 +32,6 @@ export interface BoardConfigLayer {
   host?: string;
   port?: number;
   publicUrl?: string | null;
-}
-
-export interface BoardConfigSource {
-  file: string;
-  key: string;
-}
-
-export interface WorkspaceBoardConfig {
-  host?: string;
-  port?: number;
-  publicUrl?: string | null;
-  sources: {
-    host?: BoardConfigSource;
-    port?: BoardConfigSource;
-    publicUrl?: BoardConfigSource;
-  };
 }
 
 export interface LaunchConfig {
@@ -126,13 +111,15 @@ const managedFlags = new Set([
 function hasProtoKey(source: string, property: string): boolean {
   const root = parseTree(source);
   if (!root || root.type !== "object" || !root.children) return false;
-  const node = root.children
-    .find(child => child.type === "property" && child.children?.[0]?.value === property)?.children?.[1];
-  if (!node || node.type !== "object" || !node.children) return false;
-  return node.children.some(child => child.type === "property" && child.children?.[0]?.value === "__proto__");
+  return root.children
+    .filter(child => child.type === "property" && child.children?.[0]?.value === property)
+    .some(child => {
+      const node = child.children?.[1];
+      return node?.type === "object" && Boolean(node.children?.some(entry =>
+        entry.type === "property" && entry.children?.[0]?.value === "__proto__"
+      ));
+    });
 }
-
-const boardHost = /^[^\s\x00-\x1f\x7f]+$/u;
 
 function parseConfig(file: string, content?: string): ConfigDocument {
   function invalid(key: string, reason: string): never {
@@ -168,33 +155,24 @@ function parseConfig(file: string, content?: string): ConfigDocument {
     }
     return raw;
   }
+  function boardValue<T>(key: string, read: () => T): T {
+    try {
+      return read();
+    } catch (error) {
+      invalid(key, error instanceof Error ? error.message : String(error));
+    }
+  }
   function boardLayer(value: unknown, key: string): BoardConfigLayer {
     const entry = object(value, key);
     const result: BoardConfigLayer = {};
     for (const [name, field] of Object.entries(entry)) {
       const at = `${key}.${name}`;
       if (name === "host") {
-        if (typeof field !== "string" || !boardHost.test(field) || (field.startsWith("iface:") && field.length === "iface:".length)) {
-          invalid(at, "expected a non-empty host or iface:<name>");
-        }
-        result.host = field;
+        result.host = boardValue(at, () => normalizeBoardHost(field));
       } else if (name === "port") {
-        if (typeof field !== "number" || !Number.isInteger(field) || field < 0 || field > 65535) {
-          invalid(at, "expected an integer from 0 to 65535");
-        }
-        result.port = field;
+        result.port = boardValue(at, () => normalizeBoardPort(field));
       } else if (name === "publicUrl") {
-        if (field === null) {
-          result.publicUrl = null;
-        } else {
-          if (typeof field !== "string" || !field || /[\s\x00-\x1f\x7f]/.test(field)) {
-            invalid(at, "expected an http(s) URL or null");
-          }
-          let parsed: URL;
-          try { parsed = new URL(field); } catch { invalid(at, "expected an http(s) URL or null"); }
-          if (parsed.protocol !== "http:" && parsed.protocol !== "https:") invalid(at, "expected an http(s) URL or null");
-          result.publicUrl = field;
-        }
+        result.publicUrl = boardValue(at, () => normalizeBoardPublicUrl(field));
       } else {
         invalid(at, "unknown setting");
       }
@@ -327,23 +305,14 @@ export function loadConfig(homeOpts?: HomeInput, candidate?: string): LoadedConf
   return { file, layers, ...collectLaunches(layers) };
 }
 
-export function resolveBoardConfig(config: LoadedConfig): WorkspaceBoardConfig {
-  const result: WorkspaceBoardConfig = { sources: {} };
+export function resolveBoardConfig(config: LoadedConfig): BoardConfigLayer {
+  const result: BoardConfigLayer = {};
   for (const layer of config.layers) {
     const entry = layer.board;
     if (!entry) continue;
-    if (Object.hasOwn(entry, "host")) {
-      result.host = entry.host;
-      result.sources.host = { file: layer.file, key: "board.host" };
-    }
-    if (Object.hasOwn(entry, "port")) {
-      result.port = entry.port;
-      result.sources.port = { file: layer.file, key: "board.port" };
-    }
-    if (Object.hasOwn(entry, "publicUrl")) {
-      result.publicUrl = entry.publicUrl;
-      result.sources.publicUrl = { file: layer.file, key: "board.publicUrl" };
-    }
+    if (Object.hasOwn(entry, "host")) result.host = entry.host;
+    if (Object.hasOwn(entry, "port")) result.port = entry.port;
+    if (Object.hasOwn(entry, "publicUrl")) result.publicUrl = entry.publicUrl;
   }
   return result;
 }
