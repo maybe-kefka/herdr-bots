@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { buildLaunchPlan, initBot, setupHome } from "../dist/core/runner.js";
 import { PACKAGE_ROOT } from "../dist/core/paths.js";
@@ -44,6 +44,43 @@ function cleanEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
     if (/^BOTS_/i.test(key) || key === "HERDR_BOTS_HOME" || /^HC_/i.test(key)) delete env[key];
   }
   if (isolatedBoardPort) env.BOTS_BOARD_PORT = isolatedBoardPort;
+  return env;
+}
+
+function npmSandbox(root: string): NodeJS.ProcessEnv {
+  const base = join(root, "npm-sandbox");
+  const home = join(base, "home");
+  const cache = join(base, "cache");
+  const temp = join(base, "temp");
+  for (const dir of [home, cache, temp]) mkdirSync(dir, { recursive: true });
+  const env: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (/^(npm_config_|npm_package_|npm_lifecycle_|BOTS_|HERDR_BOTS_HOME|HC_)/i.test(key)) continue;
+    env[key] = value;
+  }
+  const nodeDir = dirname(process.execPath);
+  const cleanPath = process.platform === "win32"
+    ? [nodeDir, join(process.env.SystemRoot ?? "C:\\Windows", "System32"), process.env.SystemRoot ?? "C:\\Windows"].join(delimiter)
+    : [nodeDir, "/usr/bin", "/bin"].join(delimiter);
+  Object.assign(env, {
+    HOME: home,
+    USERPROFILE: home,
+    XDG_CONFIG_HOME: join(home, ".config"),
+    XDG_CACHE_HOME: join(home, ".cache"),
+    TMPDIR: temp,
+    TMP: temp,
+    TEMP: temp,
+    npm_config_cache: cache,
+    npm_config_userconfig: join(home, ".npmrc"),
+    npm_config_globalconfig: join(base, "globalnpmrc"),
+    npm_config_offline: "true",
+    npm_config_registry: "http://127.0.0.1:9",
+    npm_config_audit: "false",
+    npm_config_fund: "false",
+    npm_config_update_notifier: "false",
+    npm_config_loglevel: "error",
+    PATH: cleanPath,
+  });
   return env;
 }
 
@@ -245,12 +282,13 @@ test("team run and team resolve forward passthrough and npm keeps the second del
   assert.notEqual(unsupported.status, 0);
   assert.match(unsupported.stderr, /only supported for run, resolve, team run and team resolve/);
 
+  const npmEnv = npmSandbox(root);
   const npmRes = spawnSync(process.execPath, [
     npmCli, "run", "bots", "--", "resolve", "worker", "--home", home, "--cwd", home, "--no-board",
     "--json", "--", "--continue",
   ], {
     cwd: PACKAGE_ROOT,
-    env,
+    env: npmEnv,
     encoding: "utf8",
     timeout: 30000,
   });
@@ -265,7 +303,7 @@ test("team run and team resolve forward passthrough and npm keeps the second del
     "--", "--continue",
   ], {
     cwd: PACKAGE_ROOT,
-    env,
+    env: npmEnv,
     encoding: "utf8",
     timeout: 30000,
   });
