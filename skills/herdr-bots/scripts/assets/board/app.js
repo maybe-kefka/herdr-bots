@@ -11796,18 +11796,19 @@ ${h4.join(`
   }) {
     const hostRef = _2(null);
     const termRef = _2(null);
-    const fitRef = _2(null);
+    const fitNowRef = _2(null);
     y2(() => {
       const host = hostRef.current;
       if (!host) return;
+      let disposed = false;
       const term = new Dl({
         disableStdin: true,
         convertEol: false,
         cursorBlink: false,
         cursorStyle: "bar",
-        fontFamily: 'ui-monospace, "JetBrains Mono", "SFMono-Regular", Menlo, Monaco, Consolas, monospace',
-        fontSize: 12.5,
-        lineHeight: 1.55,
+        fontFamily: 'ui-monospace, "JetBrains Mono", "SFMono-Regular", Menlo, Monaco, Consolas, "Noto Sans Mono CJK SC", "PingFang SC", "Microsoft YaHei", monospace',
+        fontSize: 13,
+        lineHeight: 1.4,
         scrollback: 2e3,
         theme: {
           background: "#0c1017",
@@ -11836,9 +11837,8 @@ ${h4.join(`
       term.loadAddon(fit);
       term.open(host);
       termRef.current = term;
-      fitRef.current = fit;
-      let raf = 0;
       const fitNow = () => {
+        if (disposed) return;
         try {
           const dims = fit.proposeDimensions();
           if (dims && Number.isFinite(dims.cols) && Number.isFinite(dims.rows) && dims.cols > 0 && dims.rows > 0) {
@@ -11847,36 +11847,45 @@ ${h4.join(`
         } catch {
         }
       };
-      raf = requestAnimationFrame(fitNow);
+      fitNowRef.current = fitNow;
+      fitNow();
+      const raf = requestAnimationFrame(fitNow);
       window.addEventListener("resize", fitNow);
       let observer = null;
       if (typeof ResizeObserver !== "undefined") {
         observer = new ResizeObserver(fitNow);
         observer.observe(host);
       }
+      const fontsReady = typeof document !== "undefined" ? document.fonts?.ready : void 0;
+      if (fontsReady) {
+        void fontsReady.then(() => {
+          if (!disposed) fitNow();
+        }).catch(() => {
+        });
+      }
       return () => {
+        disposed = true;
         cancelAnimationFrame(raf);
         window.removeEventListener("resize", fitNow);
         observer?.disconnect();
+        fitNowRef.current = null;
         term.dispose();
         termRef.current = null;
-        fitRef.current = null;
       };
     }, [terminal.address]);
     y2(() => {
       const term = termRef.current;
       if (!term) return;
       const normalized = String(output ?? "").replace(/\r\n/g, "\n").replace(/\r/g, "\n").replace(/\n/g, "\r\n");
+      fitNowRef.current?.();
       term.reset();
-      if (normalized) term.write(normalized);
-      const timer = setTimeout(() => {
-        try {
-          fitRef.current?.fit();
+      if (normalized) {
+        term.write(normalized, () => {
+          if (termRef.current !== term) return;
+          fitNowRef.current?.();
           term.scrollToBottom();
-        } catch {
-        }
-      }, 30);
-      return () => clearTimeout(timer);
+        });
+      }
     }, [output, terminal.address]);
     const labels = Object.entries(terminal.labels ?? {});
     const lineCount = String(output ?? "").split(/\r?\n/).length;
@@ -11962,7 +11971,7 @@ ${h4.join(`
             ] }),
             /* @__PURE__ */ a3("div", { class: "terminal-vp-meta mono", children: /* @__PURE__ */ a3("span", { class: `terminal-vp-state ${terminal.state === "live" ? "live" : "exited"}`, children: terminal.state === "live" ? "LIVE STREAM" : "EXITED" }) })
           ] }),
-          /* @__PURE__ */ a3("div", { class: "terminal-surface", ref: hostRef, role: "log", "aria-label": "\u7EC8\u7AEF\u8F93\u51FA\u65E5\u5FD7" })
+          /* @__PURE__ */ a3("div", { class: "terminal-surface-wrap", children: /* @__PURE__ */ a3("div", { class: "terminal-surface", ref: hostRef, role: "log", "aria-label": "\u7EC8\u7AEF\u8F93\u51FA\u65E5\u5FD7" }) })
         ] })
       ] })
     ] });
@@ -12607,7 +12616,7 @@ ${h4.join(`
         relativeTime(item.createdAt)
       ];
       const activeFileKey = activeSplitFile ? activeSplitFile.key : null;
-      return /* @__PURE__ */ a3("div", { class: `c-focus-inner${anchorId === item.id ? " anchor-highlight" : ""}`, "data-item-key": key, children: [
+      return /* @__PURE__ */ a3("div", { class: "c-focus-inner", "data-item-key": key, children: [
         /* @__PURE__ */ a3("header", { class: "c-focus-header", children: [
           /* @__PURE__ */ a3("h1", { class: "c-focus-title", children: item.title }),
           /* @__PURE__ */ a3("div", { class: "c-focus-meta-row", children: [
@@ -12844,6 +12853,12 @@ ${h4.join(`
     };
     const renderSidebar = () => /* @__PURE__ */ a3("aside", { class: "c-sidebar", "aria-label": "\u5BFC\u822A\u4E0E\u5DE5\u4F5C\u533A", children: [
       /* @__PURE__ */ a3("div", { class: "c-side-brand", children: [
+        /* @__PURE__ */ a3("svg", { class: "c-brand-mark", width: "22", height: "22", viewBox: "0 0 22 22", fill: "none", "aria-hidden": "true", children: [
+          /* @__PURE__ */ a3("rect", { width: "22", height: "22", rx: "6", fill: "#1d4ed8" }),
+          /* @__PURE__ */ a3("rect", { x: "5", y: "6", width: "3", height: "10", rx: "1", fill: "#ffffff", "fill-opacity": "0.94" }),
+          /* @__PURE__ */ a3("rect", { x: "9.5", y: "6", width: "3", height: "6.5", rx: "1", fill: "#ffffff", "fill-opacity": "0.74" }),
+          /* @__PURE__ */ a3("rect", { x: "14", y: "6", width: "3", height: "8.5", rx: "1", fill: "#ffffff", "fill-opacity": "0.54" })
+        ] }),
         /* @__PURE__ */ a3("span", { class: "c-brand-title", children: "herdr-bots" }),
         /* @__PURE__ */ a3("span", { class: "c-brand-sub", children: "board" })
       ] }),

@@ -738,7 +738,7 @@ function App() {
     const activeFileKey = activeSplitFile ? activeSplitFile.key : null;
 
     return (
-      <div class={`c-focus-inner${anchorId === item.id ? " anchor-highlight" : ""}`} data-item-key={key}>
+      <div class="c-focus-inner" data-item-key={key}>
         <header class="c-focus-header">
           <h1 class="c-focus-title">{item.title}</h1>
           <div class="c-focus-meta-row">
@@ -975,6 +975,12 @@ function App() {
   const renderSidebar = () => (
     <aside class="c-sidebar" aria-label="导航与工作区">
       <div class="c-side-brand">
+        <svg class="c-brand-mark" width="22" height="22" viewBox="0 0 22 22" fill="none" aria-hidden="true">
+          <rect width="22" height="22" rx="6" fill="#1d4ed8" />
+          <rect x="5" y="6" width="3" height="10" rx="1" fill="#ffffff" fill-opacity="0.94" />
+          <rect x="9.5" y="6" width="3" height="6.5" rx="1" fill="#ffffff" fill-opacity="0.74" />
+          <rect x="14" y="6" width="3" height="8.5" rx="1" fill="#ffffff" fill-opacity="0.54" />
+        </svg>
         <span class="c-brand-title">herdr-bots</span>
         <span class="c-brand-sub">board</span>
       </div>

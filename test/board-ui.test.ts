@@ -54,3 +54,81 @@ test("board UI builds into the packaged offline static assets without old handwr
   const check = spawnSync(process.execPath, ["--check", join(bundledDir, "app.js")], { encoding: "utf8" });
   assert.equal(check.status, 0, check.stderr);
 });
+
+function cssRuleBody(css: string, selector: string): string {
+  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`${escaped}\\s*\\{([^}]*)\\}`).exec(css)?.[1] ?? "";
+}
+
+test("board UI direct-link highlight stays restrained without residual frames", () => {
+  const css = readFileSync(join(bundledDir, "styles.css"), "utf8");
+  const js = readFileSync(join(bundledDir, "app.js"), "utf8");
+  const mainSource = readFileSync(join(PACKAGE_ROOT, "src", "board-ui", "main.tsx"), "utf8");
+
+  // Focus canvas never carries anchor-highlight or a border/outer shadow.
+  assert.equal(/c-focus-inner[^\n]*anchor-highlight/.test(mainSource), false, "c-focus-inner must not attach anchor-highlight");
+  assert.equal(/c-focus-inner[^\n]*anchor-highlight/.test(js), false, "bundled app.js must not attach anchor-highlight to c-focus-inner");
+  const focusInner = cssRuleBody(css, ".c-focus-inner");
+  assert.ok(focusInner, ".c-focus-inner rule must exist");
+  assert.doesNotMatch(focusInner, /\b(?:box-shadow|border)\s*:/, ".c-focus-inner must not draw a border or box-shadow");
+  assert.equal(/\.c-focus-inner[^{}]*anchor-highlight|anchor-highlight[^{}]*\.c-focus-inner/.test(css), false, "no anchor rule may target .c-focus-inner");
+
+  // Inbox rows keep a soft fade-to-zero micro hint with no residual border or box-shadow.
+  const flashKeyframes = /@keyframes\s+anchorFlash\s*\{([\s\S]*?)\n\}/.exec(css)?.[1] ?? "";
+  assert.ok(flashKeyframes, "anchorFlash keyframes must exist");
+  assert.doesNotMatch(flashKeyframes, /\b(?:box-shadow|border(?:-[a-z]+)?)\s*:/, "anchorFlash must not draw borders or box-shadows");
+  assert.match(flashKeyframes, /100%\s*\{[^}]*\bopacity\s*:\s*0(?:\.0+)?\s*;/, "anchorFlash must fully fade to zero at 100%");
+
+  const anchorRules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(([, selector]) => selector.includes("anchor-highlight"));
+  assert.ok(anchorRules.some(([, selector, body]) => selector.includes(".c-triage-row.anchor-highlight") && /animation\s*:\s*anchorFlash\b/.test(body)),
+    "inbox row must keep the soft anchor fade");
+  for (const [, selector, body] of anchorRules) {
+    assert.doesNotMatch(body, /\b(?:box-shadow|border(?:-[a-z]+)?)\s*:/, `anchor-highlight rule must not add frame styles: ${selector.trim()}`);
+    assert.doesNotMatch(body, /\b(?:forwards|both)\b/, `anchor-highlight rule must not hold a residual end state: ${selector.trim()}`);
+    assert.doesNotMatch(body, /--accent\b(?!-)/, `anchor-highlight rule must not hard-code a frame accent: ${selector.trim()}`);
+  }
+  const activeRule = cssRuleBody(css, ".c-triage-row.active");
+  assert.match(activeRule, /box-shadow\s*:\s*inset\s+2\.5px\s+0\s+0\s+var\(--accent\)/, ".c-triage-row.active must keep its inset left bar");
+  assert.match(activeRule, /background\s*:\s*var\(--accent-soft\)/, ".c-triage-row.active must keep its soft accent background");
+
+  // Direct-link behavior stays wired: row feedback class, hash reading and view switching in source.
+  assert.match(mainSource, /c-triage-row[^\n]*anchor-highlight/, "inbox row must still receive anchor-highlight");
+  assert.match(mainSource, /parseHashItem\(\)/, "hash item parsing must remain");
+  assert.match(mainSource, /setView\(nextView\)/, "direct-link view switching must remain");
+});
+
+test("board UI terminal drawer and brand header keep their refined layout contracts", () => {
+  const css = readFileSync(join(bundledDir, "styles.css"), "utf8");
+  const js = readFileSync(join(bundledDir, "app.js"), "utf8");
+  const terminalSource = readFileSync(join(PACKAGE_ROOT, "src", "board-ui", "terminal.tsx"), "utf8");
+  const mainSource = readFileSync(join(PACKAGE_ROOT, "src", "board-ui", "main.tsx"), "utf8");
+
+  // Terminal drawer: outer padded wrapper, inner zero-padding fit host, integer font and CJK fallbacks.
+  const wrapRule = cssRuleBody(css, ".terminal-surface-wrap");
+  assert.match(wrapRule, /padding\s*:\s*12px 12px 16px 14px/, "terminal wrapper owns the drawer padding");
+  assert.match(wrapRule, /background\s*:\s*#0c1017/, "terminal wrapper keeps the dark surface");
+  assert.match(wrapRule, /overflow\s*:\s*hidden/, "terminal wrapper clips overflow");
+  const hostRule = cssRuleBody(css, ".terminal-surface");
+  assert.match(hostRule, /padding\s*:\s*0/, "fit host must not carry padding");
+  assert.match(hostRule, /margin\s*:\s*0/, "fit host must not carry margin");
+  assert.match(hostRule, /width\s*:\s*100%/, "fit host must fill the wrapper width");
+  assert.match(hostRule, /height\s*:\s*100%/, "fit host must fill the wrapper height");
+  assert.match(terminalSource, /class="terminal-surface-wrap"/, "drawer markup must wrap the xterm host");
+  assert.match(terminalSource, /fontSize:\s*13\b/, "xterm fontSize must be an integer 13");
+  assert.match(terminalSource, /lineHeight:\s*1\.4\b/, "xterm lineHeight must be 1.4");
+  assert.match(terminalSource, /"Noto Sans Mono CJK SC", "PingFang SC", "Microsoft YaHei"/, "xterm must include CJK fallbacks");
+  assert.match(terminalSource, /document\.fonts\?\.ready/, "xterm must refit when fonts become ready");
+  assert.doesNotMatch(terminalSource, /setTimeout\([\s\S]{0,120}?fit\(\)[\s\S]{0,40}?\},\s*30\)/, "output update must not rely on a delayed fit timer");
+  assert.doesNotMatch(terminalSource, /fontSize:\s*\d+\.\d+/, "xterm fontSize must stay integer");
+  assert.match(cssRuleBody(css, ".inspector"), /width\s*:\s*min\(760px,\s*94vw\)/, "inspector drawer widens to 760px");
+
+  // Brand header: 52px heights on both sides, centered brand content, inline geometric SVG badge.
+  assert.match(cssRuleBody(css, ".c-side-brand"), /height\s*:\s*52px/, "brand header height matches the top strip");
+  assert.match(cssRuleBody(css, ".c-side-brand"), /align-items\s*:\s*center/, "brand header centers vertically");
+  assert.match(cssRuleBody(css, ".c-side-brand"), /padding\s*:\s*0 16px 0 20px/, "brand badge aligns with nav icons at 20px");
+  assert.match(cssRuleBody(css, ".c-top-strip"), /height\s*:\s*52px/, "top strip height matches the brand header");
+  assert.match(cssRuleBody(css, ".c-brand-mark"), /display\s*:\s*block/, "brand mark styling must exist");
+  assert.match(mainSource, /class="c-side-brand"[\s\S]*?<svg class="c-brand-mark"[\s\S]*?viewBox="0 0 22 22"/, "brand header must include an inline 22px SVG badge");
+  assert.match(mainSource, /class="c-brand-title">herdr-bots<\/span>[\s\S]*?class="c-brand-sub">board<\/span>/, "brand typography keeps herdr-bots and board labels");
+  assert.ok(js.includes("c-brand-mark") && js.includes("terminal-surface-wrap"), "bundled app.js must include the refined brand and terminal wrapper");
+});

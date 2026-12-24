@@ -58,19 +58,20 @@ export function TerminalDrawer({
 }) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const termRef = useRef<Terminal | null>(null);
-  const fitRef = useRef<FitAddon | null>(null);
+  const fitNowRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
+    let disposed = false;
     const term = new Terminal({
       disableStdin: true,
       convertEol: false,
       cursorBlink: false,
       cursorStyle: "bar",
-      fontFamily: 'ui-monospace, "JetBrains Mono", "SFMono-Regular", Menlo, Monaco, Consolas, monospace',
-      fontSize: 12.5,
-      lineHeight: 1.55,
+      fontFamily: 'ui-monospace, "JetBrains Mono", "SFMono-Regular", Menlo, Monaco, Consolas, "Noto Sans Mono CJK SC", "PingFang SC", "Microsoft YaHei", monospace',
+      fontSize: 13,
+      lineHeight: 1.4,
       scrollback: 2000,
       theme: {
         background: "#0c1017",
@@ -99,9 +100,8 @@ export function TerminalDrawer({
     term.loadAddon(fit);
     term.open(host);
     termRef.current = term;
-    fitRef.current = fit;
-    let raf = 0;
     const fitNow = () => {
+      if (disposed) return;
       try {
         const dims = fit.proposeDimensions();
         if (dims && Number.isFinite(dims.cols) && Number.isFinite(dims.rows) && dims.cols > 0 && dims.rows > 0) {
@@ -111,20 +111,31 @@ export function TerminalDrawer({
         /* container not laid out yet */
       }
     };
-    raf = requestAnimationFrame(fitNow);
+    fitNowRef.current = fitNow;
+    fitNow();
+    const raf = requestAnimationFrame(fitNow);
     window.addEventListener("resize", fitNow);
     let observer: ResizeObserver | null = null;
     if (typeof ResizeObserver !== "undefined") {
       observer = new ResizeObserver(fitNow);
       observer.observe(host);
     }
+    const fontsReady = typeof document !== "undefined" ? document.fonts?.ready : undefined;
+    if (fontsReady) {
+      void fontsReady.then(() => {
+        if (!disposed) fitNow();
+      }).catch(() => {
+        /* ignore font loading rejection */
+      });
+    }
     return () => {
+      disposed = true;
       cancelAnimationFrame(raf);
       window.removeEventListener("resize", fitNow);
       observer?.disconnect();
+      fitNowRef.current = null;
       term.dispose();
       termRef.current = null;
-      fitRef.current = null;
     };
   }, [terminal.address]);
 
@@ -135,17 +146,15 @@ export function TerminalDrawer({
       .replace(/\r\n/g, "\n")
       .replace(/\r/g, "\n")
       .replace(/\n/g, "\r\n");
+    fitNowRef.current?.();
     term.reset();
-    if (normalized) term.write(normalized);
-    const timer = setTimeout(() => {
-      try {
-        fitRef.current?.fit();
+    if (normalized) {
+      term.write(normalized, () => {
+        if (termRef.current !== term) return;
+        fitNowRef.current?.();
         term.scrollToBottom();
-      } catch {
-        /* ignore fit race */
-      }
-    }, 30);
-    return () => clearTimeout(timer);
+      });
+    }
   }, [output, terminal.address]);
 
   const labels = Object.entries(terminal.labels ?? {});
@@ -230,7 +239,9 @@ export function TerminalDrawer({
               </span>
             </div>
           </div>
-          <div class="terminal-surface" ref={hostRef} role="log" aria-label="终端输出日志" />
+          <div class="terminal-surface-wrap">
+            <div class="terminal-surface" ref={hostRef} role="log" aria-label="终端输出日志" />
+          </div>
         </div>
       </div>
     </>
