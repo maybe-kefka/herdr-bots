@@ -160,7 +160,7 @@ function TreeRows({
                   }
                 }}
               >
-                <Dot tone={`${terminal.group}${terminal.group === "working" ? " pulse" : ""}`} />
+                <Dot tone={terminal.group === "working" ? "working pulse" : terminal.group} />
                 <span class="max-w-[36%] min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-[13px] font-semibold text-ink">{label}</span>
                 <span class="shrink-0 rounded-[4px] border border-hairline bg-subtle px-1.5 py-px font-mono text-[11.5px] tabular-nums text-muted">{terminal.address}</span>
                 <span class="min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-nowrap text-[12px] text-muted">{meta}</span>

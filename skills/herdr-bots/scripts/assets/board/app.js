@@ -1109,7 +1109,7 @@
     "danger pulse": "bg-danger animate-live-pulse"
   };
   function Dot({ tone, class: extra }) {
-    const toneClass = DOT_TONES[tone] ?? "bg-muted";
+    const toneClass = DOT_TONES[tone];
     return /* @__PURE__ */ a3("span", { class: extra ? `${DOT_BASE} ${toneClass} ${extra}` : `${DOT_BASE} ${toneClass}`, "aria-hidden": "true" });
   }
 
@@ -1247,27 +1247,28 @@
   }
 
   // src/board-ui/shared/ui/classes.ts
-  var BTN_BASE = "inline-flex items-center justify-center gap-1.5 rounded-sm border px-3 py-[7px] text-[13px] font-medium leading-[1.25] whitespace-nowrap transition-[background-color,border-color,color,box-shadow] duration-[140ms] ease-out enabled:active:translate-y-[0.5px] disabled:cursor-not-allowed disabled:opacity-[0.42]";
+  var BTN_BASE = "inline-flex items-center justify-center gap-1.5 rounded-sm border font-medium leading-[1.25] whitespace-nowrap transition-[background-color,border-color,color,box-shadow] duration-[140ms] ease-out enabled:active:translate-y-[0.5px] disabled:cursor-not-allowed disabled:opacity-[0.42]";
+  var BTN_SIZE = "px-3 py-[7px] text-[13px]";
   var BTN_SM = "px-2.5 py-[5px] text-[12.5px]";
   var BTN_DEFAULT = "border-control bg-surface text-ink shadow-[0_1px_1.5px_rgba(17,22,31,0.03)] enabled:hover:border-line-strong enabled:hover:bg-hover";
   var BTN_PRIMARY = "border-accent bg-accent text-accent-ink shadow-[0_1px_2px_rgba(29,78,216,0.22)] enabled:hover:border-accent-hover enabled:hover:bg-accent-hover";
   var BTN_GHOST = "border-transparent bg-transparent text-ink-secondary shadow-none enabled:hover:border-transparent enabled:hover:bg-subtle enabled:hover:text-ink";
   var BTN_DANGER_SUBTLE = "border-transparent bg-transparent text-ink-secondary shadow-none enabled:hover:border-danger-border enabled:hover:bg-danger-soft enabled:hover:text-danger";
   var CHIP_BASE = "inline-flex items-center gap-1 whitespace-nowrap rounded-[5px] border border-hairline bg-subtle px-[7px] py-[2px] text-[11.5px] text-ink-secondary";
-  var BADGE_BASE = "inline-flex items-center gap-[5px] whitespace-nowrap rounded-pill border border-transparent px-2 py-[2px] text-[11.5px] font-medium leading-[1.4]";
+  var BADGE_BASE = "inline-flex items-center gap-[5px] whitespace-nowrap rounded-pill border px-2 py-[2px] text-[11.5px] font-medium leading-[1.4]";
   var BADGE_TONES = {
     neutral: "border-hairline bg-subtle text-ink-secondary",
-    working: "bg-working-soft text-working",
-    attention: "bg-attention-soft text-attention",
-    warn: "bg-attention-soft text-attention",
-    ok: "bg-ok-soft text-ok",
-    danger: "bg-danger-soft text-danger"
+    working: "border-transparent bg-working-soft text-working",
+    attention: "border-transparent bg-attention-soft text-attention",
+    warn: "border-transparent bg-attention-soft text-attention",
+    ok: "border-transparent bg-ok-soft text-ok",
+    danger: "border-transparent bg-danger-soft text-danger"
   };
   var EMPTY_STATE = "rounded-md border border-dashed border-line-strong px-[18px] py-7 text-center text-[13px] text-muted";
   var EMPTY_STATE_COMPACT = "rounded-md border border-dashed border-line-strong px-2.5 py-4 text-center text-[12px] text-muted";
-  var FIELD_CONTROL_BASE = "w-full rounded-lg px-3 py-[9px] text-[13.5px] leading-[1.48] shadow-[0_1px_2px_rgba(17,22,31,0.025)] transition-[border-color,box-shadow,background-color] duration-150 ease-out placeholder:text-muted/75 hover:border-line-strong focus:border-focus focus:shadow-[0_0_0_3px_var(--color-focus-ring)] focus:outline-none";
-  var FIELD_CONTROL = "border border-control bg-surface text-ink";
-  var FIELD_CONTROL_ERROR = "border border-danger bg-[color-mix(in_srgb,var(--color-danger-soft)_35%,var(--color-surface))] focus:shadow-[0_0_0_3px_rgba(185,28,28,0.14)]";
+  var FIELD_CONTROL_BASE = "w-full rounded-[8px] px-3 py-[9px] text-[13.5px] leading-[1.48] shadow-[0_1px_2px_rgba(17,22,31,0.025)] transition-[border-color,box-shadow,background-color] duration-150 ease-out placeholder:text-muted/75 focus:outline-none";
+  var FIELD_CONTROL = "border border-control bg-surface text-ink hover:border-line-strong focus:border-focus focus:shadow-[0_0_0_3px_var(--color-focus-ring)]";
+  var FIELD_CONTROL_ERROR = "border border-danger bg-[color-mix(in_srgb,var(--color-danger-soft)_35%,var(--color-surface))] focus:border-danger focus:shadow-[0_0_0_3px_rgba(185,28,28,0.14)]";
   var SEG_CONTROL = "inline-flex items-center gap-[2px] rounded-sm border border-hairline bg-subtle p-[2px]";
   var SEG_BTN = "cursor-pointer rounded-[4px] px-[9px] py-1 text-[12px] font-medium whitespace-nowrap transition-[background-color,color] duration-[140ms] ease-out hover:text-ink";
   var SEG_BTN_ACTIVE = "bg-surface text-ink shadow-card";
@@ -1383,14 +1384,13 @@
   }
 
   // src/board-ui/features/ask-form/AskForm.tsx
-  var MULTI_OPTION_BASE = "relative inline-flex cursor-pointer items-center gap-2 rounded-lg border px-[11px] py-[7px] text-[13px] select-none transition-[border-color,background-color,color,box-shadow] duration-[140ms] ease-out focus-within:border-focus focus-within:shadow-[0_0_0_3px_var(--color-focus-ring)]";
+  var MULTI_OPTION_BASE = "relative inline-flex cursor-pointer items-center gap-2 rounded-[8px] border px-[11px] py-[7px] text-[13px] select-none transition-[border-color,background-color,color,box-shadow] duration-[140ms] ease-out focus-within:border-focus focus-within:shadow-[0_0_0_3px_var(--color-focus-ring)]";
   var MULTI_OPTION_IDLE = "border-control bg-surface text-ink-secondary hover:border-line-strong hover:bg-hover hover:text-ink";
   var MULTI_OPTION_CHECKED = "border-[color-mix(in_srgb,var(--color-accent)_45%,var(--color-hairline))] bg-accent-soft text-ink";
   var MULTI_CHECK_BOX = "inline-flex h-[15px] w-[15px] shrink-0 items-center justify-center rounded-[4px] border border-line-strong bg-surface text-transparent transition-[background-color,border-color,color] duration-[140ms] ease-out peer-checked:border-accent peer-checked:bg-accent peer-checked:text-accent-ink peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-focus";
-  var BOOL_ROW_BASE = "flex cursor-pointer items-center justify-between gap-4 rounded-lg border px-[14px] py-[11px] transition-[border-color,background-color,box-shadow] duration-[140ms] ease-out focus-within:border-focus focus-within:shadow-[0_0_0_3px_var(--color-focus-ring)]";
+  var BOOL_ROW_BASE = "flex cursor-pointer items-center justify-between gap-4 rounded-[8px] border px-[14px] py-[11px] transition-[border-color,background-color,box-shadow] duration-[140ms] ease-out focus-within:border-focus focus-within:shadow-[0_0_0_3px_var(--color-focus-ring)]";
   var BOOL_ROW_IDLE = "border-control bg-subtle hover:border-line-strong";
   var BOOL_ROW_ON = "border-[color-mix(in_srgb,var(--color-accent)_32%,var(--color-hairline))] bg-[color-mix(in_srgb,var(--color-accent-soft)_55%,var(--color-surface))]";
-  var FIELD_GROUP_ERROR_FOCUS = "focus:shadow-[0_0_0_3px_rgba(185,28,28,0.14)]";
   function AskForm({
     item,
     draft,
@@ -1436,7 +1436,7 @@
                 /* @__PURE__ */ a3(Icon, { name: "terminal", size: 13 }),
                 /* @__PURE__ */ a3("span", { children: "\u67E5\u770B\u7EC8\u7AEF" })
               ] }),
-              /* @__PURE__ */ a3("button", { type: "submit", class: `${BTN_BASE} ${BTN_PRIMARY}`, children: [
+              /* @__PURE__ */ a3("button", { type: "submit", class: `${BTN_BASE} ${BTN_SIZE} ${BTN_PRIMARY}`, children: [
                 /* @__PURE__ */ a3(Icon, { name: "send", size: 14 }),
                 /* @__PURE__ */ a3("span", { children: "\u63D0\u4EA4\u56DE\u7B54\u5E76\u56DE\u4F20" })
               ] })
@@ -1457,7 +1457,7 @@
     onToggleMulti
   }) {
     const fieldId = `f-${itemId}-${index}`;
-    const controlTone = error ? `${FIELD_CONTROL_BASE} ${FIELD_CONTROL_ERROR} ${FIELD_GROUP_ERROR_FOCUS}` : `${FIELD_CONTROL_BASE} ${FIELD_CONTROL}`;
+    const controlTone = error ? `${FIELD_CONTROL_BASE} ${FIELD_CONTROL_ERROR}` : `${FIELD_CONTROL_BASE} ${FIELD_CONTROL}`;
     const labelRow = field.type === "boolean" ? null : /* @__PURE__ */ a3("div", { class: "flex items-baseline justify-between gap-2", children: /* @__PURE__ */ a3("label", { class: "text-[13px] font-[550] tracking-[-0.005em] text-ink", for: fieldId, children: [
       field.label || field.name,
       field.required ? /* @__PURE__ */ a3("span", { class: "ml-1 font-semibold text-danger", "aria-label": "\u5FC5\u586B", children: "*" }) : null
@@ -1482,7 +1482,7 @@
       ] });
     } else if (field.type === "multiselect") {
       const values = Array.isArray(value) ? value : [];
-      const gridClass = error ? "flex flex-wrap gap-2 rounded-lg border border-danger-border bg-[color-mix(in_srgb,var(--color-danger-soft)_40%,transparent)] p-2" : "flex flex-wrap gap-2";
+      const gridClass = error ? "flex flex-wrap gap-2 rounded-[8px] border border-danger-border bg-[color-mix(in_srgb,var(--color-danger-soft)_40%,transparent)] p-2" : "flex flex-wrap gap-2";
       control = /* @__PURE__ */ a3("div", { class: gridClass, role: "group", "aria-label": field.label || field.name, children: (field.options ?? []).map((option) => {
         const checked = values.includes(option);
         return /* @__PURE__ */ a3("label", { class: `${MULTI_OPTION_BASE} ${checked ? MULTI_OPTION_CHECKED : MULTI_OPTION_IDLE}`, children: [
@@ -4132,7 +4132,7 @@ Please report this to https://github.com/markedjs/marked.`;
                 }
               },
               children: [
-                /* @__PURE__ */ a3(Dot, { tone: `${terminal.group}${terminal.group === "working" ? " pulse" : ""}` }),
+                /* @__PURE__ */ a3(Dot, { tone: terminal.group === "working" ? "working pulse" : terminal.group }),
                 /* @__PURE__ */ a3("span", { class: "max-w-[36%] min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-[13px] font-semibold text-ink", children: label }),
                 /* @__PURE__ */ a3("span", { class: "shrink-0 rounded-[4px] border border-hairline bg-subtle px-1.5 py-px font-mono text-[11.5px] tabular-nums text-muted", children: terminal.address }),
                 /* @__PURE__ */ a3("span", { class: "min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-nowrap text-[12px] text-muted", children: meta }),
@@ -4207,7 +4207,7 @@ Please report this to https://github.com/markedjs/marked.`;
         children: [
           /* @__PURE__ */ a3("div", { class: "flex items-center justify-between gap-2", children: [
             /* @__PURE__ */ a3("div", { class: "flex min-w-0 items-center gap-2", children: [
-              /* @__PURE__ */ a3(Dot, { tone: `${terminal.group}${terminal.group === "working" ? " pulse" : ""}` }),
+              /* @__PURE__ */ a3(Dot, { tone: terminal.group === "working" ? "working pulse" : terminal.group }),
               /* @__PURE__ */ a3("span", { class: "overflow-hidden text-ellipsis whitespace-nowrap text-[13px] leading-[1.35] font-semibold text-ink", children: terminal.name || terminal.address })
             ] }),
             /* @__PURE__ */ a3("span", { class: "shrink-0 font-mono text-[11.5px] tabular-nums text-muted", children: terminal.address })
@@ -15023,7 +15023,7 @@ ${h4.join(`
             /* @__PURE__ */ a3("header", { class: "flex items-start justify-between gap-3 border-b border-hairline px-5 pt-4 pb-[14px]", children: [
               /* @__PURE__ */ a3("div", { class: "min-w-0 flex-1", children: [
                 /* @__PURE__ */ a3("h2", { class: "m-0 flex flex-wrap items-center gap-2 text-[15px] font-[650]", children: [
-                  /* @__PURE__ */ a3(Dot, { tone: `${terminal.group}${terminal.group === "working" ? " pulse" : ""}` }),
+                  /* @__PURE__ */ a3(Dot, { tone: terminal.group === "working" ? "working pulse" : terminal.group }),
                   /* @__PURE__ */ a3("span", { class: "tracking-[-0.015em]", children: terminal.name || terminal.address }),
                   /* @__PURE__ */ a3("span", { class: `${CHIP_BASE} font-mono tabular-nums`, children: terminal.address }),
                   /* @__PURE__ */ a3("span", { class: `${BADGE_BASE} ${BADGE_TONES[terminalBadgeClass(terminal.group)] ?? BADGE_TONES.neutral}`, children: GROUP_LABELS[terminal.group] ?? terminal.group })

@@ -27,7 +27,7 @@ export function AnsweredDetail({
   const delivery = item.delivery ?? { status: "pending", target: null, attempts: 0 };
   const st = deliveryStatus(item);
   const badgeTone = st === "delivery_failed" ? "danger" : "neutral";
-  const dotClass = st === "delivery_failed" ? "danger" : st === "delivering" ? "working pulse" : "idle";
+  const dotClass: "danger" | "working pulse" | "idle" = st === "delivery_failed" ? "danger" : st === "delivering" ? "working pulse" : "idle";
   const deliveryBox = st === "delivery_failed"
     ? "border-danger-border bg-danger-soft"
     : st === "delivering"

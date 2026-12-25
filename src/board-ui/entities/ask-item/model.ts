@@ -31,7 +31,7 @@ export function sortItems(list: BoardItem[]): BoardItem[] {
   });
 }
 
-export function itemDotClass(item: BoardItem): string {
+export function itemDotClass(item: BoardItem): "warn" | "working pulse" | "danger" | "idle" {
   if (isOpenItem(item)) return "warn";
   if (isDelivering(item)) return "working pulse";
   if (isFailedItem(item)) return "danger";

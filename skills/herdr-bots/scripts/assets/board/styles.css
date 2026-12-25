@@ -610,6 +610,9 @@
   .rounded-\[7px\] {
     border-radius: 7px;
   }
+  .rounded-\[8px\] {
+    border-radius: 8px;
+  }
   .rounded-\[10px\] {
     border-radius: 10px;
   }
@@ -784,9 +787,6 @@
   }
   .bg-line-strong {
     background-color: var(--color-line-strong);
-  }
-  .bg-muted {
-    background-color: var(--color-muted);
   }
   .bg-ok {
     background-color: var(--color-ok);
@@ -1604,6 +1604,9 @@
       box-shadow: var(--tw-inset-shadow), var(--tw-inset-ring-shadow), var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow);
     }
   }
+  .focus\:border-danger:focus {
+    border-color: var(--color-danger);
+  }
   .focus\:border-focus:focus {
     border-color: var(--color-focus);
   }
@@ -1635,9 +1638,6 @@
   @media (hover: hover) {
     .enabled\:hover\:border-accent-hover:enabled:hover {
       border-color: var(--color-accent-hover);
-    }
-    .enabled\:hover\:border-danger:enabled:hover {
-      border-color: var(--color-danger);
     }
     .enabled\:hover\:border-danger-border:enabled:hover {
       border-color: var(--color-danger-border);
@@ -2030,6 +2030,7 @@
   }
   html {
     font-size: 16px;
+    color-scheme: light;
   }
   html, body {
     margin: 0;

@@ -68,7 +68,7 @@ export function TerminalDrawer({
         <header class="flex items-start justify-between gap-3 border-b border-hairline px-5 pt-4 pb-[14px]">
           <div class="min-w-0 flex-1">
             <h2 class="m-0 flex flex-wrap items-center gap-2 text-[15px] font-[650]">
-              <Dot tone={`${terminal.group}${terminal.group === "working" ? " pulse" : ""}`} />
+              <Dot tone={terminal.group === "working" ? "working pulse" : terminal.group} />
               <span class="tracking-[-0.015em]">{terminal.name || terminal.address}</span>
               <span class={`${CHIP_BASE} font-mono tabular-nums`}>{terminal.address}</span>
               <span class={`${BADGE_BASE} ${BADGE_TONES[terminalBadgeClass(terminal.group)] ?? BADGE_TONES.neutral}`}>

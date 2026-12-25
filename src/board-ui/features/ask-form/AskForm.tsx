@@ -1,17 +1,16 @@
-import { BTN_BASE, BTN_GHOST, BTN_PRIMARY, BTN_SM, FIELD_CONTROL, FIELD_CONTROL_BASE, FIELD_CONTROL_ERROR, TOGGLE_TRACK } from "../../shared/ui/classes.js";
+import { BTN_BASE, BTN_GHOST, BTN_PRIMARY, BTN_SIZE, BTN_SM, FIELD_CONTROL, FIELD_CONTROL_BASE, FIELD_CONTROL_ERROR, TOGGLE_TRACK } from "../../shared/ui/classes.js";
 import { Dot } from "../../shared/ui/Dot.js";
 import { Icon } from "../../shared/ui/Icon.js";
 import type { BoardField, BoardItem } from "../../entities/ask-item/types.js";
 import { fieldDraftValue, toggleMultiSelection, type DraftMap, type ErrorMap } from "./model.js";
 
-const MULTI_OPTION_BASE = "relative inline-flex cursor-pointer items-center gap-2 rounded-lg border px-[11px] py-[7px] text-[13px] select-none transition-[border-color,background-color,color,box-shadow] duration-[140ms] ease-out focus-within:border-focus focus-within:shadow-[0_0_0_3px_var(--color-focus-ring)]";
+const MULTI_OPTION_BASE = "relative inline-flex cursor-pointer items-center gap-2 rounded-[8px] border px-[11px] py-[7px] text-[13px] select-none transition-[border-color,background-color,color,box-shadow] duration-[140ms] ease-out focus-within:border-focus focus-within:shadow-[0_0_0_3px_var(--color-focus-ring)]";
 const MULTI_OPTION_IDLE = "border-control bg-surface text-ink-secondary hover:border-line-strong hover:bg-hover hover:text-ink";
 const MULTI_OPTION_CHECKED = "border-[color-mix(in_srgb,var(--color-accent)_45%,var(--color-hairline))] bg-accent-soft text-ink";
 const MULTI_CHECK_BOX = "inline-flex h-[15px] w-[15px] shrink-0 items-center justify-center rounded-[4px] border border-line-strong bg-surface text-transparent transition-[background-color,border-color,color] duration-[140ms] ease-out peer-checked:border-accent peer-checked:bg-accent peer-checked:text-accent-ink peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-focus";
-const BOOL_ROW_BASE = "flex cursor-pointer items-center justify-between gap-4 rounded-lg border px-[14px] py-[11px] transition-[border-color,background-color,box-shadow] duration-[140ms] ease-out focus-within:border-focus focus-within:shadow-[0_0_0_3px_var(--color-focus-ring)]";
+const BOOL_ROW_BASE = "flex cursor-pointer items-center justify-between gap-4 rounded-[8px] border px-[14px] py-[11px] transition-[border-color,background-color,box-shadow] duration-[140ms] ease-out focus-within:border-focus focus-within:shadow-[0_0_0_3px_var(--color-focus-ring)]";
 const BOOL_ROW_IDLE = "border-control bg-subtle hover:border-line-strong";
 const BOOL_ROW_ON = "border-[color-mix(in_srgb,var(--color-accent)_32%,var(--color-hairline))] bg-[color-mix(in_srgb,var(--color-accent-soft)_55%,var(--color-surface))]";
-const FIELD_GROUP_ERROR_FOCUS = "focus:shadow-[0_0_0_3px_rgba(185,28,28,0.14)]";
 
 export function AskForm({
   item,
@@ -65,7 +64,7 @@ export function AskForm({
           <button type="button" class={`${BTN_BASE} ${BTN_SM} ${BTN_GHOST}`} onClick={() => onOpenTerminal(item.replyTo)}>
             <Icon name="terminal" size={13} /><span>查看终端</span>
           </button>
-          <button type="submit" class={`${BTN_BASE} ${BTN_PRIMARY}`}>
+          <button type="submit" class={`${BTN_BASE} ${BTN_SIZE} ${BTN_PRIMARY}`}>
             <Icon name="send" size={14} /><span>提交回答并回传</span>
           </button>
         </div>
@@ -94,7 +93,7 @@ function FieldControl({
   onToggleMulti: (option: string, checked: boolean, current: unknown) => void;
 }) {
   const fieldId = `f-${itemId}-${index}`;
-  const controlTone = error ? `${FIELD_CONTROL_BASE} ${FIELD_CONTROL_ERROR} ${FIELD_GROUP_ERROR_FOCUS}` : `${FIELD_CONTROL_BASE} ${FIELD_CONTROL}`;
+  const controlTone = error ? `${FIELD_CONTROL_BASE} ${FIELD_CONTROL_ERROR}` : `${FIELD_CONTROL_BASE} ${FIELD_CONTROL}`;
   const labelRow = field.type === "boolean" ? null : (
     <div class="flex items-baseline justify-between gap-2">
       <label class="text-[13px] font-[550] tracking-[-0.005em] text-ink" for={fieldId}>
@@ -122,7 +121,7 @@ function FieldControl({
   } else if (field.type === "multiselect") {
     const values = Array.isArray(value) ? value : [];
     const gridClass = error
-      ? "flex flex-wrap gap-2 rounded-lg border border-danger-border bg-[color-mix(in_srgb,var(--color-danger-soft)_40%,transparent)] p-2"
+      ? "flex flex-wrap gap-2 rounded-[8px] border border-danger-border bg-[color-mix(in_srgb,var(--color-danger-soft)_40%,transparent)] p-2"
       : "flex flex-wrap gap-2";
     control = (
       <div class={gridClass} role="group" aria-label={field.label || field.name}>

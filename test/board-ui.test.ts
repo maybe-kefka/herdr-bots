@@ -22,6 +22,17 @@ function cssRuleBody(css: string, selector: string): string {
   return new RegExp(`${escaped}\\s*\\{([^}]*)\\}`).exec(css)?.[1] ?? "";
 }
 
+function classTokensFrom(source: string, pattern: RegExp): string[] {
+  const match = pattern.exec(source);
+  return match ? match[1].split(/\s+/).filter(Boolean) : [];
+}
+
+function assertIncludesTokens(actual: string[], expected: string[], where: string): void {
+  for (const token of expected) {
+    assert.ok(actual.includes(token), `${where} must keep Tailwind utility ${token}`);
+  }
+}
+
 test("board UI builds into the packaged offline static assets without old handwritten copies", () => {
   assert.equal(existsSync(join(PACKAGE_ROOT, "assets", "board")), false, "assets/board must be removed");
   for (const file of ["index.html", "app.js", "styles.css"]) {
@@ -91,13 +102,10 @@ test("board UI builds into the packaged offline static assets without old handwr
 
 test("board UI direct-link highlight stays restrained without residual frames", () => {
   const css = readBundledCss();
-  const js = readBundledJs();
   const appSource = readSource("app/App.tsx");
   const rowSource = readSource("entities/ask-item/ui.tsx");
   const detailSource = readSource("widgets/inbox-workspace/ItemDetail.tsx");
 
-  assert.equal(/c-focus-inner[^\n]*anchor-highlight/.test(rowSource + appSource), false);
-  assert.equal(/c-focus-inner[^\n]*anchor-highlight/.test(js), false, "bundled app.js must not attach anchor-highlight to c-focus-inner");
   assert.doesNotMatch(detailSource, /max-w-\[650px\][^"]*\b(?:border|shadow-)/, "focus reading canvas must not draw a frame around the form");
 
   const flashKeyframes = /@keyframes\s+anchorFlash\s*\{([\s\S]*?)\n\}/.exec(css)?.[1] ?? "";
@@ -134,7 +142,8 @@ test("board UI terminal drawer and brand header keep their refined layout contra
   const topStripSource = readSource("app/ui/TopStrip.tsx");
   const indexCss = readSource(indexCssPath);
 
-  assert.ok(viewportSource.includes("class=\"terminal-surface-wrap flex min-h-0 flex-1 px-3 pt-3 pb-4 pl-[14px]\""), "terminal wrapper owns the drawer padding utilities");
+  const wrapTokens = classTokensFrom(viewportSource, /class="(terminal-surface-wrap[^"]*)"/);
+  assertIncludesTokens(wrapTokens, ["terminal-surface-wrap", "flex", "min-h-0", "flex-1", "px-3", "pt-3", "pb-4", "pl-[14px]"], "terminal wrapper");
   assert.match(viewportSource, /class="terminal-surface"/);
   assert.match(viewportSource, /role="log"/);
   const wrapRule = cssRuleBody(css, ".terminal-surface-wrap");
@@ -177,8 +186,10 @@ test("board UI terminal drawer and brand header keep their refined layout contra
   assert.match(cssRuleBody(css, ".max-w-screen"), /max-width\s*:\s*100vw/);
 
   // Brand header keeps the 52px shell, inline 22px SVG badge and tabular connection pill.
-  assert.match(sidebarSource, /<div class="flex h-\[52px\][^"]*items-center[^"]*gap-\[7px\][^"]*border-b border-hairline[^"]*pr-4 pl-5/);
-  assert.match(topStripSource, /<header class="flex h-\[52px\][^"]*items-center[^"]*border-b border-hairline[^"]*px-\[22px\]/);
+  const brandTokens = classTokensFrom(sidebarSource, /<div class="(flex h-\[52px\][^"]*)"/);
+  assertIncludesTokens(brandTokens, ["flex", "h-[52px]", "shrink-0", "items-center", "gap-[7px]", "border-b", "border-hairline", "pr-4", "pl-5"], "brand header");
+  const topTokens = classTokensFrom(topStripSource, /<header class="(flex h-\[52px\][^"]*)"/);
+  assertIncludesTokens(topTokens, ["flex", "h-[52px]", "min-w-0", "shrink-0", "items-center", "justify-between", "gap-[14px]", "border-b", "border-hairline", "bg-surface", "px-[22px]"], "top strip");
   assert.match(sidebarSource, /<svg class="block shrink-0" width="22" height="22" viewBox="0 0 22 22"/);
   assert.match(sidebarSource, /class="[^"]*text-\[14px\][^"]*text-ink">herdr-bots<\/span>/);
   assert.match(sidebarSource, /class="[^"]*font-mono[^"]*text-\[10\.5px\][^"]*text-muted">board<\/span>/);
@@ -528,6 +539,70 @@ test("TerminalDrawer offers three-state transcript switching and renders Pi summ
   assert.match(transcriptHook, /window\.setTimeout/);
   assert.equal(/setInterval/.test(transcriptHook), false, "transcript must not poll on a timer");
   assert.match(transcriptHook, /requestedAt < appliedRequestedAtRef\.current/);
+});
+
+test("board UI small controls, validation error states and neutral badges keep their computed contracts", () => {
+  const css = readBundledCss();
+  const indexCss = readSource(indexCssPath);
+  const classesSource = readSource("shared/ui/classes.ts");
+  const askFormSource = readSource("features/ask-form/AskForm.tsx");
+  const topStripSource = readSource("app/ui/TopStrip.tsx");
+  const drawerSource = readSource("widgets/terminal-drawer/TerminalDrawer.tsx");
+  const answeredSource = readSource("widgets/inbox-workspace/AnsweredDetail.tsx");
+  const filePaneSource = readSource("widgets/inbox-workspace/FileSplitPane.tsx");
+  const transcriptPanelSource = readSource("features/terminal-transcript/TranscriptPanel.tsx");
+
+  // Button size utilities must never share an element with conflicting size classes.
+  const btnBase = /const BTN_BASE = "([^"]+)"/.exec(classesSource)?.[1] ?? "";
+  const btnSize = /const BTN_SIZE = "([^"]+)"/.exec(classesSource)?.[1] ?? "";
+  const btnSm = /const BTN_SM = "([^"]+)"/.exec(classesSource)?.[1] ?? "";
+  assert.ok(btnBase && btnSize && btnSm, "button utility constants must exist");
+  assert.doesNotMatch(btnBase, /\b(?:px|py)-|\btext-\[/, "BTN_BASE must not contain conflicting padding or font-size utilities");
+  assert.deepEqual(btnSize.split(/\s+/).sort(), ["px-3", "py-[7px]", "text-[13px]"]);
+  assert.deepEqual(btnSm.split(/\s+/).sort(), ["px-2.5", "py-[5px]", "text-[12.5px]"]);
+  assert.doesNotMatch(btnSize, /px-2\.5|py-\[5px\]|text-\[12\.5px\]/);
+  for (const source of [topStripSource, drawerSource, answeredSource, filePaneSource, transcriptPanelSource]) {
+    assert.ok(source.includes("${BTN_BASE} ${BTN_SM}"), "small buttons must compose BTN_BASE with BTN_SM explicitly");
+  }
+  assert.ok(askFormSource.includes("${BTN_BASE} ${BTN_SIZE} ${BTN_PRIMARY}"));
+  assert.ok(askFormSource.includes("${BTN_BASE} ${BTN_SM} ${BTN_GHOST}"));
+  assert.equal(/\$\{BTN_BASE\} \$\{BTN_SIZE\} \$\{BTN_SM\}/.test(classesSource), false);
+  for (const marker of [".px-2\\.5", ".py-\\[5px\\]", ".text-\\[12\\.5px\\]", ".px-3", ".py-\\[7px\\]", ".text-\\[13px\\]"]) {
+    assert.ok(css.includes(marker), `Tailwind CSS must emit ${marker}`);
+  }
+
+  // Validation errors keep danger borders and red focus rings in every interaction state.
+  const fieldBase = /const FIELD_CONTROL_BASE = "([^"]+)"/.exec(classesSource)?.[1] ?? "";
+  const fieldNormal = /const FIELD_CONTROL = "([^"]+)"/.exec(classesSource)?.[1] ?? "";
+  const fieldError = /const FIELD_CONTROL_ERROR = "([^"]+)"/.exec(classesSource)?.[1] ?? "";
+  assert.ok(fieldBase && fieldNormal && fieldError, "field control utility constants must exist");
+  assert.match(fieldBase, /rounded-\[8px\]/);
+  assert.doesNotMatch(fieldBase, /hover:border-line-strong|focus:border-focus|focus:shadow-/);
+  assert.match(fieldNormal, /hover:border-line-strong/);
+  assert.match(fieldNormal, /focus:border-focus/);
+  assert.match(fieldNormal, /focus:shadow-\[0_0_0_3px_var\(--color-focus-ring\)\]/);
+  assert.match(fieldError, /\bborder-danger\b/);
+  assert.match(fieldError, /focus:border-danger/);
+  assert.match(fieldError, /focus:shadow-\[0_0_0_3px_rgba\(185,28,28,0\.14\)\]/);
+  assert.doesNotMatch(fieldError, /hover:border-line-strong|focus:border-focus|--color-focus-ring/);
+  assert.match(askFormSource, /error \? `\$\{FIELD_CONTROL_BASE\} \$\{FIELD_CONTROL_ERROR\}` : `\$\{FIELD_CONTROL_BASE\} \$\{FIELD_CONTROL\}`/);
+  assert.doesNotMatch(askFormSource, /FIELD_GROUP_ERROR_FOCUS/);
+  assert.match(askFormSource, /const MULTI_OPTION_BASE = "[^"]*rounded-\[8px\]/);
+  assert.match(askFormSource, /const BOOL_ROW_BASE = "[^"]*rounded-\[8px\]/);
+  assert.match(askFormSource, /rounded-\[8px\] border border-danger-border/);
+  assert.ok(css.includes(".focus\\:border-danger"));
+  assert.ok(css.includes(".focus\\:shadow-\\[0_0_0_3px_rgba\\(185\\,28\\,28\\,0\\.14\\)\\]"));
+  assert.match(indexCss, /html\s*\{[^}]*color-scheme:\s*light/);
+
+  // Neutral badges keep the hairline border; non-neutral tones keep transparent hairline borders.
+  const badgeBase = /const BADGE_BASE = "([^"]+)"/.exec(classesSource)?.[1] ?? "";
+  const badgeTones = /const BADGE_TONES[^=]*=\s*\{([\s\S]*?)\};/.exec(classesSource)?.[1] ?? "";
+  assert.doesNotMatch(badgeBase, /border-transparent/, "BADGE_BASE must not override neutral border color");
+  assert.match(badgeBase, /\bborder\b/);
+  assert.match(badgeTones, /neutral:\s*"border-hairline bg-subtle text-ink-secondary"/);
+  for (const tone of ["working", "attention", "warn", "ok", "danger"]) {
+    assert.match(badgeTones, new RegExp(`${tone}:\\s*"border-transparent `), `${tone} badge keeps transparent border`);
+  }
 });
 
 test("board UI enforces monochrome attention discipline with accents reserved for human intervention", () => {

@@ -39,7 +39,7 @@ export function TerminalCard({
     >
       <div class="flex items-center justify-between gap-2">
         <div class="flex min-w-0 items-center gap-2">
-          <Dot tone={`${terminal.group}${terminal.group === "working" ? " pulse" : ""}`} />
+          <Dot tone={terminal.group === "working" ? "working pulse" : terminal.group} />
           <span class="overflow-hidden text-ellipsis whitespace-nowrap text-[13px] leading-[1.35] font-semibold text-ink">{terminal.name || terminal.address}</span>
         </div>
         <span class="shrink-0 font-mono text-[11.5px] tabular-nums text-muted">{terminal.address}</span>
