@@ -1,0 +1,234 @@
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test, { type TestContext } from "node:test";
+import {
+  clampTranscriptLimit, parsePiInvocation, parsePiTranscript, readTerminalTranscript, resolveRegisteredSessionDir,
+  summarizeToolArguments, TRANSCRIPT_DEFAULT_LIMIT, TRANSCRIPT_MAX_LIMIT,
+} from "../dist/core/board-transcript.js";
+
+function line(value: unknown): string {
+  return JSON.stringify(value);
+}
+
+function sampleJsonl(): string {
+  return [
+    line({ type: "session", version: 3, id: "sess-1", timestamp: "2026-01-01T00:00:00.000Z", cwd: "/tmp/project" }),
+    line({ type: "model_change", id: "m1", parentId: null, provider: "magpie", modelId: "deepseek-v4" }),
+    line({ type: "thinking_level_change", id: "t1", parentId: "m1", thinkingLevel: "high" }),
+    line({ type: "message", id: "u1", message: { role: "user", content: [{ type: "text", text: "请检查构建" }], timestamp: 1 } }),
+    line({
+      type: "message", id: "a1", message: {
+        role: "assistant", provider: "magpie", model: "deepseek-v4", timestamp: 2, durationMs: 1200,
+        content: [
+          { type: "thinking", thinking: "先看目录" },
+          { type: "text", text: "开始执行命令。" },
+          { type: "toolCall", id: "call-1", name: "bash", arguments: { command: "ls -la" } },
+        ],
+        usage: { input: 100, output: 50, cacheRead: 20, totalTokens: 170, cost: { total: 0.0012 } },
+      },
+    }),
+    line({
+      type: "message", id: "r1", message: {
+        role: "toolResult", toolCallId: "call-1", toolName: "bash", isError: false, durationMs: 300,
+        content: [{ type: "text", text: "file-a\nfile-b" }], timestamp: 3,
+      },
+    }),
+    line({
+      type: "message", id: "a2", message: {
+        role: "assistant", timestamp: 4, content: [
+          { type: "toolCall", id: "call-2", name: "read", arguments: { path: "/etc/secret" } },
+        ],
+        usage: { input: 10, output: 5, cacheRead: 2, totalTokens: 17, cost: { total: 0.0003 } },
+      },
+    }),
+    line({
+      type: "message", id: "r2", message: {
+        role: "toolResult", toolCallId: "call-2", toolName: "read", isError: true, durationMs: 45,
+        content: "ENOENT", timestamp: 5,
+      },
+    }),
+    line({ type: "compaction", id: "c1", summary: "压缩摘要", tokensBefore: 50000, timestamp: "2026-01-01T00:10:00.000Z" }),
+    line({ type: "message", id: "sys", message: { role: "system", content: "x".repeat(200000) } }),
+    "{broken json",
+    "null",
+    line({ type: "message", id: "u2", message: { role: "user", content: "继续" } }),
+  ].join("\n");
+}
+
+test("Pi JSONL parser extracts metadata, pairs tool calls with results and tolerates malformed lines", () => {
+  const transcript = parsePiTranscript(sampleJsonl(), { limit: 60 });
+  assert.equal(transcript.available, true);
+  assert.equal(transcript.cli, "pi");
+  assert.equal(transcript.sessionId, "sess-1");
+  assert.equal(transcript.model, "deepseek-v4");
+  assert.equal(transcript.provider, "magpie");
+  assert.equal(transcript.thinkingLevel, "high");
+  assert.equal(transcript.cwd, "/tmp/project");
+  assert.equal(transcript.totals.turns, 2);
+  assert.equal(transcript.totals.inputTokens, 110);
+  assert.equal(transcript.totals.outputTokens, 55);
+  assert.equal(transcript.totals.cacheReadTokens, 22);
+  assert.equal(transcript.totals.totalTokens, 187);
+  assert.ok(Math.abs(transcript.totals.costUsd - 0.0015) < 1e-9);
+  assert.equal(transcript.truncated, false);
+  const kinds = transcript.entries.map(entry => entry.kind);
+  assert.deepEqual(kinds, ["user", "assistant", "tool", "tool", "compaction", "user"]);
+  const assistant = transcript.entries[1];
+  assert.equal(assistant.kind, "assistant");
+  if (assistant.kind === "assistant") {
+    assert.match(assistant.text, /开始执行命令/);
+    assert.match(assistant.thinking, /先看目录/);
+    assert.equal(assistant.durationMs, 1200);
+  }
+  const firstTool = transcript.entries[2];
+  assert.equal(firstTool.kind, "tool");
+  if (firstTool.kind === "tool") {
+    assert.equal(firstTool.toolCallId, "call-1");
+    assert.equal(firstTool.toolName, "bash");
+    assert.equal(firstTool.output, "file-a\nfile-b");
+    assert.equal(firstTool.isError, false);
+    assert.equal(firstTool.durationMs, 300);
+    assert.equal(firstTool.pending, false);
+    assert.match(firstTool.argsSummary, /ls -la/);
+  }
+  const secondTool = transcript.entries[3];
+  assert.equal(secondTool.kind, "tool");
+  if (secondTool.kind === "tool") {
+    assert.equal(secondTool.toolCallId, "call-2");
+    assert.equal(secondTool.toolName, "read");
+    assert.equal(secondTool.isError, true);
+    assert.equal(secondTool.durationMs, 45);
+    assert.equal(secondTool.output, "ENOENT");
+  }
+  const compaction = transcript.entries[4];
+  assert.equal(compaction.kind, "compaction");
+  if (compaction.kind === "compaction") {
+    assert.equal(compaction.tokensBefore, 50000);
+    assert.equal(compaction.summary, "压缩摘要");
+  }
+  // Giant system messages are skipped and never become entries.
+  assert.equal(transcript.entries.some(entry => entry.kind === "user" && entry.text.includes("xxxx")), false);
+});
+
+test("Pi JSONL parser bounds large text, thinking, tool arguments and tool output with truncation flags", () => {
+  const huge = "y".repeat(200_000);
+  const content = [
+    line({ type: "session", version: 3, id: "sess-big", cwd: "/tmp" }),
+    line({ type: "message", message: { role: "user", content: huge } }),
+    line({
+      type: "message", message: {
+        role: "assistant",
+        content: [
+          { type: "thinking", thinking: huge },
+          { type: "text", text: huge },
+          { type: "toolCall", id: "call-big", name: "bash", arguments: { command: huge } },
+        ],
+      },
+    }),
+    line({ type: "message", message: { role: "toolResult", toolCallId: "call-big", toolName: "bash", content: huge } }),
+  ].join("\n");
+  const transcript = parsePiTranscript(content, { limit: 60 });
+  assert.equal(transcript.truncated, true);
+  const user = transcript.entries[0];
+  assert.equal(user.kind, "user");
+  if (user.kind === "user") {
+    assert.equal(user.truncated, true);
+    assert.ok(user.text.length < 30_000);
+    assert.match(user.text, /已截断/);
+  }
+  const assistant = transcript.entries[1];
+  assert.equal(assistant.kind, "assistant");
+  if (assistant.kind === "assistant") {
+    assert.equal(assistant.truncated, true);
+    assert.ok(assistant.text.length < 30_000);
+    assert.ok(assistant.thinking.length < 15_000);
+  }
+  const tool = transcript.entries[2];
+  assert.equal(tool.kind, "tool");
+  if (tool.kind === "tool") {
+    assert.equal(tool.truncated, true);
+    assert.ok(tool.arguments.length < 10_000);
+    assert.ok(tool.output.length < 20_000);
+  }
+  const limited = parsePiTranscript(sampleJsonl(), { limit: 2 });
+  assert.equal(limited.entries.length, 2);
+  assert.equal(limited.truncated, true);
+  assert.deepEqual(limited.entries.map(entry => entry.kind), ["compaction", "user"]);
+});
+
+test("transcript limit clamps to 1..200 with default 60 and tool argument summary picks core params", () => {
+  assert.equal(clampTranscriptLimit(null), TRANSCRIPT_DEFAULT_LIMIT);
+  assert.equal(clampTranscriptLimit("abc"), TRANSCRIPT_DEFAULT_LIMIT);
+  assert.equal(clampTranscriptLimit("0"), 1);
+  assert.equal(clampTranscriptLimit("9999"), TRANSCRIPT_MAX_LIMIT);
+  assert.equal(clampTranscriptLimit("12"), 12);
+  assert.equal(summarizeToolArguments("bash", { command: "npm run build\n--silent" }), "npm run build --silent");
+  assert.equal(summarizeToolArguments("read", { path: "/tmp/a.md" }), "/tmp/a.md");
+  assert.equal(summarizeToolArguments("unknown", { flag: true }), "flag=true");
+});
+
+function sessionFixture(t: TestContext) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "hb-transcript-")));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const workspace = join(root, "workspace");
+  const sessionDir = join(workspace, ".herdr-bots", "runtime", "sessions", "bot");
+  mkdirSync(sessionDir, { recursive: true });
+  const file = join(sessionDir, "session.jsonl");
+  writeFileSync(file, sampleJsonl(), "utf8");
+  return { root, workspace, sessionDir, file };
+}
+
+test("session dir whitelist requires canonical realpath inside a registered workspace sessions dir", t => {
+  const { root, workspace, sessionDir } = sessionFixture(t);
+  const invocation = parsePiInvocation(["env", "PATH=/usr/bin", "pi", "--provider", "magpie", "--session-dir", sessionDir]);
+  assert.deepEqual(invocation, { isPi: true, sessionDir });
+  assert.deepEqual(parsePiInvocation(["node", "/opt/pi/cli.js", "--session-dir=/tmp/x"]), { isPi: true, sessionDir: "/tmp/x" });
+  assert.deepEqual(parsePiInvocation(["bash", "-lc", "pi --session-dir /tmp/x"]), { isPi: false, sessionDir: null });
+  assert.equal(parsePiInvocation(["pi", "--session-dir"]).sessionDir, null);
+
+  const resolved = resolveRegisteredSessionDir(sessionDir, [workspace]);
+  assert.ok(resolved);
+  assert.equal(resolved?.workspace, workspace);
+  assert.equal(resolveRegisteredSessionDir(root, [workspace]), null);
+  const outside = join(root, "outside");
+  mkdirSync(outside);
+  const symlink = join(sessionDir, "escape");
+  symlinkSync(outside, symlink);
+  assert.equal(resolveRegisteredSessionDir(symlink, [workspace]), null);
+  assert.equal(resolveRegisteredSessionDir(join(workspace, ".herdr-bots", "runtime", "sessions", ".."), [workspace]), null);
+
+  const transcript = readTerminalTranscript(["pi", "--session-dir", sessionDir], [workspace], { limit: 60 });
+  assert.equal(transcript.available, true);
+  assert.equal(transcript.cli, "pi");
+  assert.equal(transcript.sessionId, "sess-1");
+
+  // Non-Pi, missing session dir and out-of-whitelist directories all degrade to available:false.
+  assert.deepEqual(
+    { available: readTerminalTranscript(["bash"], [workspace]).available, cli: readTerminalTranscript(["bash"], [workspace]).cli },
+    { available: false, cli: null },
+  );
+  const noDir = readTerminalTranscript(["pi", "--provider", "magpie"], [workspace]);
+  assert.equal(noDir.available, false);
+  assert.equal(noDir.cli, "pi");
+  const outsideResult = readTerminalTranscript(["pi", "--session-dir", outside], [workspace]);
+  assert.equal(outsideResult.available, false);
+  assert.equal(outsideResult.entries.length, 0);
+});
+
+test("latest session file selection picks the newest .jsonl and ignores non-jsonl files", t => {
+  const { sessionDir, workspace } = sessionFixture(t);
+  const older = join(sessionDir, "older.jsonl");
+  const newer = join(sessionDir, "newer.jsonl");
+  writeFileSync(older, sampleJsonl(), "utf8");
+  writeFileSync(newer, line({ type: "session", version: 3, id: "newest", cwd: "/tmp/new" }) + "\n", "utf8");
+  writeFileSync(join(sessionDir, "ignore.txt"), sampleJsonl(), "utf8");
+  const oldTime = new Date("2026-01-01T00:00:00.000Z");
+  const newTime = new Date("2026-01-02T00:00:00.000Z");
+  utimesSync(join(sessionDir, "session.jsonl"), oldTime, oldTime);
+  utimesSync(older, oldTime, oldTime);
+  utimesSync(newer, newTime, newTime);
+  const transcript = readTerminalTranscript(["pi", "--session-dir", sessionDir], [workspace]);
+  assert.equal(transcript.sessionId, "newest");
+});

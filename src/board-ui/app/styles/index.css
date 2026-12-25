@@ -1,0 +1,14 @@
+@import "tailwindcss";
+@import "@xterm/xterm/css/xterm.css";
+@import "./tokens.css";
+@import "../../shared/ui/ui.css";
+@import "../../shared/ui/markdown.css";
+@import "../../entities/terminal/terminal.css";
+@import "../../features/ask-form/ask-form.css";
+@import "../../features/terminal-interactive/terminal-interactive.css";
+@import "../../features/terminal-transcript/terminal-transcript.css";
+@import "../../widgets/sidebar/sidebar.css";
+@import "../../widgets/inbox-workspace/inbox-workspace.css";
+@import "../../widgets/terminal-kanban/terminal-kanban.css";
+@import "../../widgets/terminal-drawer/terminal-drawer.css";
+@import "./app-shell.css";

@@ -2,6 +2,8 @@ import { chmodSync, copyFileSync, cpSync, mkdirSync, readdirSync, readFileSync, 
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
+import { compile } from "@tailwindcss/node";
+import { Scanner } from "@tailwindcss/oxide";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const pkg = JSON.parse(readFileSync(resolve(ROOT, "package.json"), "utf8"));
@@ -86,14 +88,18 @@ await build({
   legalComments: "inline",
   define: { "process.env.NODE_ENV": JSON.stringify("production") },
 });
-await build({
-  entryPoints: [resolve(boardUiDir, "styles.css")],
-  outfile: resolve(boardOutDir, "styles.css"),
-  bundle: true,
-  minify: false,
-  sourcemap: false,
-  legalComments: "inline",
+const boardStylesEntry = resolve(boardUiDir, "app", "styles", "index.css");
+const tailwind = await compile(readFileSync(boardStylesEntry, "utf8"), {
+  base: dirname(boardStylesEntry),
+  from: boardStylesEntry,
+  onDependency: () => {},
+  shouldRewriteUrls: false,
 });
+const scanner = new Scanner({
+  sources: [{ base: boardUiDir, pattern: "**/*.{ts,tsx,html}", negated: false }],
+});
+const candidates = [...new Set(scanner.scan())].sort();
+writeFileSync(resolve(boardOutDir, "styles.css"), tailwind.build(candidates), "utf8");
 copyFileSync(resolve(boardUiDir, "index.html"), resolve(boardOutDir, "index.html"));
 
 console.log(`Bundled self-contained CLI: ${bundleOut}`);

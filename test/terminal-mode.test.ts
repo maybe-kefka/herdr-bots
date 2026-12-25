@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { resolveTerminalModeView } from "../dist/board-ui/terminal-mode.js";
+import { resolveTerminalModeView } from "../dist/board-ui/features/terminal-interactive/terminal-mode.js";
 
 test("terminal mode view keeps interactive for live requests and observe for explicit read-only", () => {
   assert.deepEqual(resolveTerminalModeView({
