@@ -67,13 +67,25 @@ bots ask \
 ## CLI fallback: inbox
 
 ```sh
+bots inbox [--home <dir> | -g|--global]   # interactive TUI in a terminal
 bots inbox ls [--status open|answered|all] [--json]
 bots inbox show <id> [--json]
 bots inbox reply <id> --answer "channel=stable" --answer "notes=Looks good" --answer "checks=lint,tests" --answer "approve=true" --json
 bots inbox reply <id> --answers-json '{"channel":"beta","notes":"Later","checks":["tests"],"approve":false}' --no-send
 ```
 
-`bots inbox reply` shares validation, atomic storage and `hc send` delivery with the web form (`--no-send` saves without sending). Delivered messages start with `[BOARD_REPLY] id=<id> scope=<scope>` followed by each answered field. If `replyTo` is busy, delivery waits; if blocked or exited, the card marks `delivery_failed` for retry or forwarding to another live terminal.
+In an interactive terminal, bare `bots inbox` opens the same TUI as `board-link`: it connects to a discovered running board, or reads and writes the workspace's `.herdr-bots/runtime/board/items/` directly with shared validation and delivery when no board is running. Non-TTY invocations without a subcommand exit non-zero with a short hint instead of hanging. `bots inbox ls/show/reply` and their `--json` outputs stay compatible. `bots inbox reply` shares validation, atomic storage and `hc send` delivery with the web form (`--no-send` saves without sending). Delivered messages start with `[BOARD_REPLY] id=<id> scope=<scope>` followed by each answered field. If `replyTo` is busy, delivery waits; if blocked or exited, the card marks `delivery_failed` for retry or forwarding to another live terminal.
+
+## Terminal TUI: board-link and inbox
+
+The `herdr-app` Tab `kind=board-link` child terminal holds the single session lease and, in an interactive terminal at least 40×10 without `BOTS_BOARD_LINK_PLAIN=1`, opens the packaged `@earendil-works/pi-tui` console directly over the single board's HTTP + SSE service:
+
+- **Views and scope**: `1`/`2`/`3` or `Tab` switch between the Inbox, Bot tree and Activity feed; `w` cycles scope `本树` → `本工作区` → `全部工作区`. The header keeps SSE state (`实时`/`重连`), scope, `activeSessions` with auto-shutdown countdown or persistent mode, pending/blocked counts and the board URL visible.
+- **Inbox**: `j`/`k` select cards, `v` cycles pending / delivery-failed / archived / all, and `Enter` opens the form. `text`, `textarea` (multiline with Chinese IME), `select`, `multiselect` and `boolean` fields are edited through pi-tui inputs and modals; required validation and `s` submit post to the board (`[BOARD_REPLY]`). Drafts live outside the item list, so SSE refreshes never discard in-progress answers. `R` retries failed delivery, `T` forwards to another live terminal, and `f` opens a scrollable attachment preview through the whitelisted file endpoint (256 KiB limit, Markdown/plain wrapping).
+- **Bot tree**: `j`/`k` select live terminals from the real `hc tree` hierarchy (groups, turns, collapsible finished history with `h` and `Enter`), `p` peeks a scrollable read snapshot, `m` opens a pi-tui input to send via `POST /api/terminals/send`, `i` sends a gentle interrupt without killing the process, `x` confirms removing one finished terminal and `X` confirms removing finished terminals in scope. Board and board-link terminals are protected.
+- **Activity feed**: aggregates child terminal creation/status/finish (with exit codes), card creation, `[BOARD_REPLY]` submission/delivery and radio sends in a fixed 200-entry ring; `j`/`k` browse and `Enter` jumps to the card or terminal.
+- **Sidebar alerts and Web UI**: OSC 0/2 updates the terminal title (`bots-board · 2 待决 · 1 阻塞`, restored to `bots-board` when clear and on exit) so the sidebar shows pending work without attaching; `o` displays/copies the current card direct URL or board `openUrl` with OSC 8 links and OSC 52 clipboard fallback. `q`, `Ctrl+C`, `SIGINT`/`SIGTERM`/`SIGHUP` or board loss restore terminal modes/cursor, release the lease and exit 0.
+- **Plain fallback**: non-TTY, `BOTS_BOARD_LINK_PLAIN=1` or terminals smaller than 40×10 print the concise status block with `openUrl`; `bots resolve` stays read-only. Runner passes the parent Tab root with `--internal-parent-tab <tabId>` and the `parent_tab` label.
 
 ## Web UI overview
 
@@ -88,7 +100,7 @@ The UI is compiled offline into `skills/herdr-bots/scripts/assets/board/` (zero 
 `bots resolve`, `bots run`, `bots team resolve` and `bots team run` accept `--board` and `--no-board`; `bot.jsonc` and `config.local.jsonc` (`defaults`, `bots[ref]`, `roles[team/role]`) accept `board?: boolean` (unset = auto when `hc` is available).
 
 - **Plain terminals / SSH / tmux**: Top-level runs ensure `bots-board` is running, mount the agent under it (`--parent <boardId> --outlive-parent --no-notify`) and pass `BOTS_BOARD_URL`. Interactive foreground TTY runs auto-attach (`hc attach --history 200`); `Ctrl+\` detaches cleanly with a reconnect hint.
-- **`herdr-app` Tabs**: When the caller terminal carries `labels["herdr.tab"]`, top-level foreground runs execute directly in the current Tab so child agents remain visible under the Tab, while spawning one lightweight `kind=board-link` child terminal under the Tab to hold the session lease and print the clickable `openUrl`. Explicit `--bg` keeps `--parent <callerTabId>` and its own agent lease.
+- **`herdr-app` Tabs**: When the caller terminal carries `labels["herdr.tab"]`, top-level foreground runs execute directly in the current Tab so child agents remain visible under the Tab, while spawning one lightweight `kind=board-link` child terminal under the Tab to hold the session lease and run the Bot tree TUI (or print the clickable `openUrl` status block in non-TTY/plain mode). Explicit `--bg` keeps `--parent <callerTabId>` and its own agent lease.
 - **Child derivations**: Launches inside a Bot/Team session keep their original parent, `owner` label and notifications while reusing `BOTS_BOARD_URL`.
 - **Read-only previews**: `resolve` never writes files or launches terminals; it reports `board.action` (`reuse`, `will-start`, `disabled`), `mount`, `parent`, `attach`, `boardParent` and planned `link` metadata.
 
@@ -97,6 +109,6 @@ The UI is compiled offline into `skills/herdr-bots/scripts/assets/board/` (zero 
 - Loopback default (`127.0.0.1`); high-entropy token stored only in `0600` `server.json`, never in `hc` labels or process arguments.
 - Browser auth exchanges `?token=` for an `HttpOnly; SameSite=Strict` cookie and strips the token from the address bar while preserving `#item=<id>`.
 - All `/api/*` routes except minimal `GET /api/health` require valid cookie or Bearer auth; mutating routes verify `Origin` / `Sec-Fetch-Site` (allowing configured `publicUrl` origin).
-- Terminal control endpoints enforce manageability guards (rejecting remote addresses, board/link terminals and non-live interrupt targets).
+- Terminal control endpoints enforce manageability guards (rejecting remote addresses, board/link terminals and non-live interrupt targets). `POST /api/terminals/send` requires auth and CSRF checks, validates terminal IDs and non-empty text up to 8192 characters, and uses `hc connect` `terminal.send` or argument-array `hc send` without shell interpolation.
 - File previews enforce the per-card `files` realpath whitelist and 256 KiB cap; Markdown rendering uses an allowlisted node model with no raw HTML injection.
 - All `hc` calls use argument arrays with no shell interpolation. State stays strictly inside `.herdr-bots/` (Zero Global State).

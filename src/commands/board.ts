@@ -49,6 +49,7 @@ export function registerBoardCommand(program: Command): void {
     .addOption(new Option("--internal-link", "Internal lightweight board-link lease holder").hideHelp())
     .addOption(new Option("--internal-board-home <dir>", "Internal host workspace home for the board").hideHelp())
     .addOption(new Option("--internal-session-id <id>", "Internal session lease id").hideHelp())
+    .addOption(new Option("--internal-parent-tab <tabId>", "Internal parent Tab terminal id for the Bot tree").hideHelp())
     .addOption(new Option("--internal-bot <name>", "Internal bot name for the lease").hideHelp());
 
   board.action(async (actionRaw: string | undefined, opts: Record<string, unknown>) => {
@@ -66,7 +67,10 @@ export function registerBoardCommand(program: Command): void {
         ? resolve(opts.internalBoardHome.trim())
         : home;
       const bot = typeof opts.internalBot === "string" && opts.internalBot.trim() ? opts.internalBot.trim() : null;
-      const code = await runBoardLinkMode({ home, hostHome, sessionId, bot, env: process.env });
+      const parentTab = typeof opts.internalParentTab === "string" && opts.internalParentTab.trim()
+        ? opts.internalParentTab.trim()
+        : null;
+      const code = await runBoardLinkMode({ home, hostHome, sessionId, bot, parentTab, env: process.env });
       process.exit(code);
     }
     const cliHost = opts.host === undefined ? undefined : readBoardHost(opts.host, "--host");

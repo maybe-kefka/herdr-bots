@@ -27,7 +27,7 @@ await build({
   target: "node20",
   format: "esm",
   mainFields: ["module", "main"],
-  minify: false,
+  minify: true,
   legalComments: "inline",
   banner: {
     js: [

@@ -34,6 +34,7 @@
     "picocolors": "^1.1.1"
   },
   "devDependencies": {
+    "@earendil-works/pi-tui": "^1.11.0",
     "@types/node": "^22.10.0",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/xterm": "^6.0.0",

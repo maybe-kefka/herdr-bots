@@ -95,6 +95,7 @@ interface InteractiveTerminalSession {
 
 const MAX_TERMINAL_INPUT_BYTES = 64 * 1024;
 const MAX_TERMINAL_INPUT_BASE64 = Math.ceil(MAX_TERMINAL_INPUT_BYTES / 3) * 4;
+export const MAX_TERMINAL_SEND_TEXT = 8192;
 
 export interface BoardServerController {
   readonly home: string;
@@ -1993,6 +1994,88 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
           return;
         }
         sendJson(res, 200, { ok: true, id, result: parsedResult ?? { raw: cliResult.stdout.trim() } });
+        return;
+      }
+
+      if (pathname === "/api/terminals/send" && method === "POST") {
+        const body = await readJsonBody(req);
+        if (!hcEnabled) { sendJson(res, 503, { error: "hc unavailable" }); return; }
+        const id = validateTerminalId(body.id);
+        if (id.includes("/")) {
+          throw Object.assign(new Error("Remote terminals are not managed by this board"), { statusCode: 400 });
+        }
+        if (typeof body.text !== "string") {
+          throw Object.assign(new Error("Expected text to send"), { statusCode: 400 });
+        }
+        const text = body.text;
+        if (!text.trim()) {
+          throw Object.assign(new Error("Expected non-empty text"), { statusCode: 400 });
+        }
+        if (text.length > MAX_TERMINAL_SEND_TEXT) {
+          throw Object.assign(new Error(`Text exceeds ${MAX_TERMINAL_SEND_TEXT} characters`), { statusCode: 400 });
+        }
+        if (text.includes("\0")) {
+          throw Object.assign(new Error("Text must not contain NUL bytes"), { statusCode: 400 });
+        }
+        const viaUnified = Boolean(unifiedClient?.isSubscribed());
+        if (!viaUnified && !hcAvailable({ ...hcOptions, timeout: 2000 })) {
+          sendJson(res, 503, { error: "hc unavailable" });
+          return;
+        }
+        const { raw } = await resolveManageableTerminal(id);
+        if (String(raw.state ?? "unknown") !== "live") {
+          sendJson(res, 409, { error: "Terminal is not live" });
+          return;
+        }
+        if (viaUnified && unifiedClient) {
+          try {
+            const result = await unifiedClient.request("terminal.send", { terminal: id, text }, { timeoutMs: 8000 });
+            sendJson(res, 200, { ok: true, id, result });
+            return;
+          } catch (error) {
+            if (error instanceof HcRpcError) throw httpErrorFromRpc(error);
+            if (!isUnsentRequestError(error)) throw unknownOutcomeError(error, "terminal.send");
+            // 请求确认未发送时继续走既有 CLI 发送路径。
+          }
+        }
+        const result = hcRun(["send", "--json", id, "--", text], { env, timeout: 8000 });
+        if (result.error) {
+          const code = (result.error as NodeJS.ErrnoException).code;
+          sendJson(res, code === "ENOENT" ? 503 : 502, { error: code === "ENOENT" ? "hc unavailable" : result.error.message });
+          return;
+        }
+        let parsedResult: unknown = null;
+        let parsedError: string | null = null;
+        let parsedErrorKind: string | null = null;
+        try {
+          const parsed = JSON.parse(result.stdout);
+          if (isRecord(parsed)) {
+            if (parsed.error !== undefined) {
+              let detail = isRecord(parsed.error) && typeof parsed.error.message === "string"
+                ? parsed.error.message
+                : typeof parsed.error === "string" ? parsed.error : JSON.stringify(parsed.error);
+              const kind = isRecord(parsed.error) && isRecord(parsed.error.data) && typeof parsed.error.data.kind === "string"
+                ? parsed.error.data.kind
+                : isRecord(parsed.error) && typeof parsed.error.kind === "string" ? parsed.error.kind : "";
+              if (kind) parsedErrorKind = kind;
+              if (kind && !detail.includes(kind)) detail = `${kind}: ${detail}`;
+              parsedError = detail;
+            } else {
+              parsedResult = parsed;
+            }
+          }
+        } catch { /* plain text output */ }
+        if (result.status !== 0 || parsedError) {
+          const detail = parsedError ?? (`${result.stdout ?? ""}${result.stderr ?? ""}`.trim() || `hc send exited with code ${result.status}`);
+          const lower = detail.toLowerCase();
+          const status = parsedErrorKind ? rpcKindStatus(parsedErrorKind)
+            : /not_found|not found/.test(lower) ? 404
+              : /finished|not live/.test(lower) ? 409
+                : /unavailable|enoent/.test(lower) ? 503 : 502;
+          sendJson(res, status, { error: detail });
+          return;
+        }
+        sendJson(res, 200, { ok: true, id, result: parsedResult ?? { raw: result.stdout.trim() } });
         return;
       }
 
