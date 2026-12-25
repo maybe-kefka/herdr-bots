@@ -9,7 +9,7 @@ description: Set up a .herdr-bots workspace, configure coding agents, launch Con
 
 ## Set up a project
 
-Use Node.js 20+, `hc` and an authenticated coding CLI. The defaults use Pi's configured model; built-in adapters are Pi, AGY and Codex. Copy the whole Skill to `.agents/skills/herdr-bots/`. From the project root run the following commands. Review any existing `.herdr-bots/adapters/` first. Node executes adapter code during diagnostics and previews.
+Use Node.js 22.19+, `hc` and an authenticated coding CLI. The defaults use Pi's configured model; built-in adapters are Pi, AGY and Codex. Copy the whole Skill to `.agents/skills/herdr-bots/`. From the project root run the following commands. Review any existing `.herdr-bots/adapters/` first. Node executes adapter code during diagnostics and previews.
 
 ```sh
 node .agents/skills/herdr-bots/scripts/bots.mjs setup --home . --with-console --with-coordinator
@@ -34,7 +34,7 @@ In a project shell, replace `bots` with `node .agents/skills/herdr-bots/scripts/
 | [Configure a launch](references/install-and-setup.md#4-configure-configlocaljsonc) | `bots config reviewer --json` or `bots config --role delivery/auditor` | Use `bots config --edit` to create, edit or select `launches.<name>`. Previews and runs accept `--launch <name>` ahead of role, bot and default bindings; it is exclusive with `--cli` and combines with `--fallback`, `--provider`, `--model` and `--thinking`. |
 | [Select instructions and skills](references/authoring-bots.md#local-context-and-skill-filters) | Inspect `config.sources` and `cliCommand.context` | Adjust the caller's `config.local.jsonc`, then preview again. |
 | [Save durable knowledge](references/authoring-bots.md#save-memory) | `bots repo path --repo .` or `bots memory path reviewer` | Use `repo` for the target project and `memory` for one bot. Shared `doc` writes require the owning repository. |
-| [Ask the user on the board](references/board.md) | `bots board status --json` or `bots resolve <bot> --json` | Top-level runs auto-enable the single-instance `bots-board` when `hc` is available (`--no-board` disables); use `bots ask` and share the direct URL; `bots inbox` is the CLI fallback. |
+| [Ask the user on the board](references/board.md) | `bots board status --json` or `bots resolve <bot> --json` | Top-level runs auto-enable the single-instance `bots-board` when `hc` is available (`--no-board` disables); use `bots ask` and share the direct URL; `bots inbox` opens the interactive TUI in a terminal; `bots inbox ls/show/reply` is the scriptable CLI fallback. |
 | [Add a CLI](references/how-to-adapt-new-cli.md) | Review the module, then run `bots adapters --json` | Check the binary with `bots doctor` and inspect a read-only preview. |
 | Continue a native CLI session | `bots resolve console --cwd . -- --continue` | `bots run console --cwd . -- --continue` (or `-- -c`, `-- --resume <id>`, Codex `-- resume --last`/`fork`) |
 

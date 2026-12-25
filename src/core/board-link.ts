@@ -3,8 +3,8 @@ import {
   baseUrlFor, hcGetTerminal, hcRun, isPidAlive, isRecord, postBoardJson, postBoardJsonSync, probeBoardHealth,
   readBoardServerInfo, tokenUrlFor, cliEntryPath, type BoardServerInfo, type HcExecOptions,
 } from "./board.js";
-import { BoardTui, shouldUsePlainTui } from "./board-tui.js";
-import { createOnlineBoardTuiSource } from "./board-tui-data.js";
+import { shouldUsePlainTui } from "./board-tui-mode.js";
+import type { BoardTui } from "./board-tui.js";
 
 export interface BoardLinkPlanState {
   name: string;
@@ -275,14 +275,17 @@ export async function runBoardLinkMode(options: BoardLinkModeOptions): Promise<n
       ?? env.BOTS_BOARD_LINK_PARENT_TAB
       ?? env.HC_TERMINAL_ID
       ?? null;
-    const source = createOnlineBoardTuiSource(targetInfo, { home, env });
-    tuiSession = new BoardTui({
+    const [{ BoardTui: BoardTuiClass }, { createOnlineBoardTuiSource }] = await Promise.all([
+      import("./board-tui.js"),
+      import("./board-tui-data.js"),
+    ]);
+    const source = createOnlineBoardTuiSource(targetInfo, { home });
+    tuiSession = new BoardTuiClass({
       source,
       home,
       treeRoot: parentTab,
       appLabel: "herdr-bots board",
       initialScope: parentTab ? "tree" : "workspace",
-      env,
       onQuit: () => finish(0),
     });
     tuiSession.start();

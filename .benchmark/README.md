@@ -19,7 +19,7 @@ node skills/herdr-bots/scripts/bots.mjs team resolve evolution --home . --cwd . 
 
 ## 第一次使用
 
-需要 Node.js 20+。完整自检和实际运行使用 Linux 的 Bubblewrap（`/usr/bin/bwrap`），需要用户命名空间。Bot 运行还需要支持 `--tmp-overlay` 的 Bubblewrap、对应 CLI 和可用的登录状态。第一次使用开发仓按根 README 运行 `npm ci`，修改源码后用 `npm run build` 重建打包入口与 `dist/`。
+需要 Node.js 22.19+。完整自检和实际运行使用 Linux 的 Bubblewrap（`/usr/bin/bwrap`），需要用户命名空间。Bot 运行还需要支持 `--tmp-overlay` 的 Bubblewrap、对应 CLI 和可用的登录状态。第一次使用开发仓按根 README 运行 `npm ci`，修改源码后用 `npm run build` 重建打包入口与 `dist/`。
 
 ```sh
 node .benchmark/bench.mjs list

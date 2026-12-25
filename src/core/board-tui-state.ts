@@ -1,7 +1,8 @@
 import type { BoardDeliveryStatus, BoardField, BoardItem } from "./board.js";
+import { isInsideDir, sameBoardHome } from "./board.js";
 import { renderSafeMarkdown, type SafeMarkdownNode } from "./board-markdown.js";
-import { visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
-import { buildTerminalForest, countTreeNodes, type TerminalTreeGroup, type TerminalTreeNode, type TerminalTreeRow } from "./terminal-tree.js";
+import { visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui/dist/utils.js";
+import { buildTerminalForest, type TerminalTreeGroup, type TerminalTreeNode, type TerminalTreeRow } from "./terminal-tree.js";
 
 export type TuiScope = "tree" | "workspace" | "all";
 export type TuiView = "inbox" | "tree" | "feed";
@@ -61,15 +62,6 @@ export function cycleView(current: TuiView): TuiView {
 export function cycleInboxFilter(current: TuiInboxFilter): TuiInboxFilter {
   const index = TUI_INBOX_FILTER_ORDER.indexOf(current);
   return TUI_INBOX_FILTER_ORDER[(index + 1) % TUI_INBOX_FILTER_ORDER.length];
-}
-
-function normalizePath(path: string): string {
-  const trimmed = path.replace(/[\\/]+$/, "");
-  return trimmed || path;
-}
-
-export function samePathLoose(a: string, b: string): boolean {
-  return a === b || normalizePath(a) === normalizePath(b);
 }
 
 export function isProtectedTerminal(terminal: Pick<TuiTerminal, "kind" | "labels">): boolean {
@@ -156,17 +148,16 @@ export function collectTreeTerminalScope(
 export function filterTerminalsForScope<T extends TuiTerminal>(
   terminals: readonly T[],
   scope: TuiScope,
-  context: TreeScopeContext & { workspaces?: readonly string[] },
+  context: TreeScopeContext,
 ): T[] {
   if (scope === "all") return terminals.slice();
   if (scope === "tree") {
     if (!context.treeRoot) return [];
     return terminals.filter(terminal => context.treeAddresses.has(terminal.address));
   }
-  const roots = context.workspaces?.length ? context.workspaces : [context.home];
   return terminals.filter(terminal => {
-    if (terminal.workspaceMatch) return true;
-    if (terminal.workspace && roots.some(root => samePathLoose(root, terminal.workspace as string))) return true;
+    if (terminal.workspace) return sameBoardHome(context.home, terminal.workspace);
+    if (terminal.cwd) return isInsideDir(terminal.cwd, context.home);
     return false;
   });
 }
@@ -181,19 +172,18 @@ function itemTargets(item: Pick<BoardItem, "replyTo" | "delivery">): string[] {
 export function itemMatchesTree(item: Pick<BoardItem, "home" | "replyTo" | "delivery">, context: TreeScopeContext): boolean {
   if (!context.treeRoot) return false;
   const targets = itemTargets(item);
-  if (targets.length === 0) return samePathLoose(item.home, context.home);
+  if (targets.length === 0) return sameBoardHome(item.home, context.home);
   return targets.some(target => context.treeAddresses.has(target) || Boolean(context.treeNames?.has(target)));
 }
 
 export function filterItemsForScope<T extends Pick<BoardItem, "home" | "replyTo" | "delivery">>(
   items: readonly T[],
   scope: TuiScope,
-  context: TreeScopeContext & { workspaces?: readonly string[] },
+  context: TreeScopeContext,
 ): T[] {
   if (scope === "all") return items.slice();
   if (scope === "tree") return items.filter(item => itemMatchesTree(item, context));
-  const roots = context.workspaces?.length ? context.workspaces : [context.home];
-  return items.filter(item => roots.some(root => samePathLoose(root, item.home)));
+  return items.filter(item => sameBoardHome(item.home, context.home));
 }
 
 export interface ScopeCounts {
@@ -255,7 +245,7 @@ export function itemKey(item: Pick<BoardItem, "home" | "id">): string {
   return `${item.home}|${item.id}`;
 }
 
-export function formatAnswerValue(value: unknown): string {
+export function formatAnswerDisplay(value: unknown): string {
   if (Array.isArray(value)) return value.length ? value.map(String).join(" / ") : "（未选）";
   if (typeof value === "boolean") return value ? "是（true）" : "否（false）";
   if (value === undefined || value === null || value === "") return "（未填写）";
@@ -310,6 +300,35 @@ export function buildAnswers(
     }
   }
   return { answers, errors };
+}
+
+export interface OpenTargetInput {
+  view: TuiView;
+  selectedItem: Pick<BoardItem, "id" | "title"> | null;
+  selectedFeedEntry: Pick<ActivityEntry, "ref"> | null;
+  items: readonly Pick<BoardItem, "id" | "title">[];
+  itemUrl: (id: string) => string | null;
+  openUrl: string | null;
+}
+
+export interface OpenTargetResult {
+  url: string | null;
+  cardId: string | null;
+}
+
+export function resolveOpenTarget(input: OpenTargetInput): OpenTargetResult {
+  if (input.view === "inbox" && input.selectedItem) {
+    const url = input.itemUrl(input.selectedItem.id);
+    if (url) return { url, cardId: input.selectedItem.id };
+  }
+  if (input.view === "feed" && input.selectedFeedEntry?.ref?.type === "item") {
+    const item = input.items.find(entry => entry.id === input.selectedFeedEntry?.ref?.id);
+    if (item) {
+      const url = input.itemUrl(item.id);
+      if (url) return { url, cardId: item.id };
+    }
+  }
+  return { url: input.openUrl, cardId: null };
 }
 
 export type ActivityKind = "system" | "card" | "delivery" | "terminal" | "radio";
@@ -635,7 +654,6 @@ function flattenTreeRows<T extends TuiTerminal>(
   collapsed: ReadonlySet<string>,
   outActive: TuiTreeEntry<T>[],
   outFinished: TuiTreeEntry<T>[],
-  includeCollapsedFinished: boolean,
 ): void {
   for (const row of rows) {
     const address = row.terminal.address;
@@ -650,14 +668,14 @@ function flattenTreeRows<T extends TuiTerminal>(
     const normalized = normalizeTerminalGroup(row.terminal.original);
     if (normalized === "finished") {
       outFinished.push(entry);
-      if (hasChildren && (!collapsedHere || includeCollapsedFinished)) {
-        flattenTreeRows(row.children, depth + 1, collapsed, outActive, outFinished, includeCollapsedFinished);
+      if (hasChildren && !collapsedHere) {
+        flattenTreeRows(row.children, depth + 1, collapsed, outActive, outFinished);
       }
       continue;
     }
     outActive.push(entry);
     if (hasChildren && !collapsedHere) {
-      flattenTreeRows(row.children, depth + 1, collapsed, outActive, outFinished, includeCollapsedFinished);
+      flattenTreeRows(row.children, depth + 1, collapsed, outActive, outFinished);
     }
   }
 }
@@ -680,9 +698,9 @@ export function flattenTerminalForest<T extends TuiTerminal>(
   const finished: TuiTreeEntry<T>[] = [];
   const finishedCount = terminals.filter(terminal => normalizeTerminalGroup(terminal) === "finished").length;
   const finishExpanded = Boolean(options.finishedExpanded);
-  flattenTreeRows(forest.active.map(root => root.node), 0, collapsed, active, finished, false);
+  flattenTreeRows(forest.active.map(root => root.node), 0, collapsed, active, finished);
   for (const root of forest.finished) {
-    flattenTreeRows([root.node], 0, collapsed, active, finished, false);
+    flattenTreeRows([root.node], 0, collapsed, active, finished);
   }
   return { active, finished: finishExpanded ? finished : [], finishedCount };
 }

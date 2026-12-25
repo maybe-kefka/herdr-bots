@@ -1,12 +1,12 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, type Stats } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { createInterface } from "node:readline";
 import { join, resolve } from "node:path";
 import {
   BOARD_PREVIEW_LIMIT, DEFAULT_BOARD_HOST, DEFAULT_BOARD_PORT, atomicWriteJson, baseUrlFor, boardPaths,
-  isInsideDir, isPidAlive, isRecord, readBoardAsset, listBoardItems, readBoardItem, readBoardServerInfo,
+  isInsideDir, isPidAlive, isRecord, readBoardAsset, readBoardFilePreview, listBoardItems, readBoardItem, readBoardServerInfo,
   sameBoardHome, saveBoardAnswers, tryDeliverBoardItem, writeBoardItem, hcAvailable, hcRun, hcGetTerminal,
   type HcExecOptions, type BoardItem, type BoardServerInfo,
 } from "./board.js";
@@ -305,6 +305,37 @@ function serveAsset(res: ServerResponse, name: "index.html" | "app.js" | "styles
     "Content-Length": Buffer.byteLength(content).toString(),
   });
   res.end(content);
+}
+
+interface ParsedHcCliResult {
+  result: unknown;
+  error: string | null;
+  errorKind: string | null;
+}
+
+function parseHcCliResult(stdout: string): ParsedHcCliResult {
+  let result: unknown = null;
+  let error: string | null = null;
+  let errorKind: string | null = null;
+  try {
+    const parsed = JSON.parse(stdout);
+    if (isRecord(parsed)) {
+      if (parsed.error !== undefined) {
+        let detail = isRecord(parsed.error) && typeof parsed.error.message === "string"
+          ? parsed.error.message
+          : typeof parsed.error === "string" ? parsed.error : JSON.stringify(parsed.error);
+        const kind = isRecord(parsed.error) && isRecord(parsed.error.data) && typeof parsed.error.data.kind === "string"
+          ? parsed.error.data.kind
+          : isRecord(parsed.error) && typeof parsed.error.kind === "string" ? parsed.error.kind : "";
+        if (kind) errorKind = kind;
+        if (kind && !detail.includes(kind)) detail = `${kind}: ${detail}`;
+        error = detail;
+      } else {
+        result = parsed;
+      }
+    }
+  } catch { /* plain text output */ }
+  return { result, error, errorKind };
 }
 
 export function createBoardServer(options: CreateBoardServerOptions): BoardServerController {
@@ -768,6 +799,14 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
     return 502;
   }
 
+  function hcCliErrorStatus(errorKind: string | null, detail: string): number {
+    if (errorKind) return rpcKindStatus(errorKind);
+    const lower = detail.toLowerCase();
+    return /not_found|not found/.test(lower) ? 404
+      : /finished|not live/.test(lower) ? 409
+        : /unavailable|enoent/.test(lower) ? 503 : 502;
+  }
+
   function rpcErrorStatus(error: HcRpcError): number {
     return rpcKindStatus(error.kind);
   }
@@ -1196,36 +1235,17 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
           sendJson(res, 400, { error: "missing file preview parameters" });
           return;
         }
-        let item: BoardItem;
-        try { item = readBoardItem(registered, idParam); } catch {
-          sendJson(res, 404, { error: "item not found" });
-          return;
+        try {
+          const preview = readBoardFilePreview(registered, idParam, fileParam);
+          sendJson(res, 200, preview);
+        } catch (error) {
+          const statusCode = (error as { statusCode?: number }).statusCode ?? 500;
+          const limit = (error as { limit?: number }).limit;
+          sendJson(res, statusCode, {
+            error: error instanceof Error ? error.message : String(error),
+            ...(limit !== undefined ? { limit } : {}),
+          });
         }
-        if (!item.files.includes(fileParam)) {
-          sendJson(res, 403, { error: "file is not in the item whitelist" });
-          return;
-        }
-        let canonical: string;
-        try { canonical = realpathSync(fileParam); } catch {
-          sendJson(res, 404, { error: "file not found" });
-          return;
-        }
-        if (canonical !== fileParam || !item.files.includes(canonical)) {
-          sendJson(res, 403, { error: "file path is no longer permitted" });
-          return;
-        }
-        let info: Stats;
-        try { info = statSync(canonical); } catch {
-          sendJson(res, 404, { error: "file not found" });
-          return;
-        }
-        if (!info.isFile()) { sendJson(res, 403, { error: "not a regular file" }); return; }
-        if (info.size > BOARD_PREVIEW_LIMIT) {
-          sendJson(res, 413, { error: "file too large", limit: BOARD_PREVIEW_LIMIT });
-          return;
-        }
-        const content = readFileSync(canonical, "utf8");
-        sendJson(res, 200, { path: canonical, content, size: info.size });
         return;
       }
 
@@ -1962,48 +1982,19 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
           sendJson(res, code === "ENOENT" ? 503 : 502, { error: code === "ENOENT" ? "hc unavailable" : cliResult.error.message });
           return;
         }
-        let parsedResult: unknown = null;
-        let parsedError: string | null = null;
-        let parsedErrorKind: string | null = null;
-        try {
-          const parsed = JSON.parse(cliResult.stdout);
-          if (isRecord(parsed)) {
-            if (parsed.error !== undefined) {
-              let detail = isRecord(parsed.error) && typeof parsed.error.message === "string"
-                ? parsed.error.message
-                : typeof parsed.error === "string" ? parsed.error : JSON.stringify(parsed.error);
-              const kind = isRecord(parsed.error) && isRecord(parsed.error.data) && typeof parsed.error.data.kind === "string"
-                ? parsed.error.data.kind
-                : isRecord(parsed.error) && typeof parsed.error.kind === "string" ? parsed.error.kind : "";
-              if (kind) parsedErrorKind = kind;
-              if (kind && !detail.includes(kind)) detail = `${kind}: ${detail}`;
-              parsedError = detail;
-            } else {
-              parsedResult = parsed;
-            }
-          }
-        } catch { /* plain text output */ }
-        if (cliResult.status !== 0 || parsedError) {
-          const detail = parsedError ?? (`${cliResult.stdout ?? ""}${cliResult.stderr ?? ""}`.trim() || `hc interrupt exited with code ${cliResult.status}`);
-          const lower = detail.toLowerCase();
-          const status = parsedErrorKind ? rpcKindStatus(parsedErrorKind)
-            : /not_found|not found/.test(lower) ? 404
-              : /finished|not live/.test(lower) ? 409
-                : /unavailable|enoent/.test(lower) ? 503 : 502;
-          sendJson(res, status, { error: detail });
+        const parsed = parseHcCliResult(cliResult.stdout ?? "");
+        if (cliResult.status !== 0 || parsed.error) {
+          const detail = parsed.error ?? (`${cliResult.stdout ?? ""}${cliResult.stderr ?? ""}`.trim() || `hc interrupt exited with code ${cliResult.status}`);
+          sendJson(res, hcCliErrorStatus(parsed.errorKind, detail), { error: detail });
           return;
         }
-        sendJson(res, 200, { ok: true, id, result: parsedResult ?? { raw: cliResult.stdout.trim() } });
+        sendJson(res, 200, { ok: true, id, result: parsed.result ?? { raw: cliResult.stdout.trim() } });
         return;
       }
 
       if (pathname === "/api/terminals/send" && method === "POST") {
         const body = await readJsonBody(req);
         if (!hcEnabled) { sendJson(res, 503, { error: "hc unavailable" }); return; }
-        const id = validateTerminalId(body.id);
-        if (id.includes("/")) {
-          throw Object.assign(new Error("Remote terminals are not managed by this board"), { statusCode: 400 });
-        }
         if (typeof body.text !== "string") {
           throw Object.assign(new Error("Expected text to send"), { statusCode: 400 });
         }
@@ -2022,7 +2013,7 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
           sendJson(res, 503, { error: "hc unavailable" });
           return;
         }
-        const { raw } = await resolveManageableTerminal(id);
+        const { id, raw } = await resolveManageableTerminal(body.id);
         if (String(raw.state ?? "unknown") !== "live") {
           sendJson(res, 409, { error: "Terminal is not live" });
           return;
@@ -2044,38 +2035,13 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
           sendJson(res, code === "ENOENT" ? 503 : 502, { error: code === "ENOENT" ? "hc unavailable" : result.error.message });
           return;
         }
-        let parsedResult: unknown = null;
-        let parsedError: string | null = null;
-        let parsedErrorKind: string | null = null;
-        try {
-          const parsed = JSON.parse(result.stdout);
-          if (isRecord(parsed)) {
-            if (parsed.error !== undefined) {
-              let detail = isRecord(parsed.error) && typeof parsed.error.message === "string"
-                ? parsed.error.message
-                : typeof parsed.error === "string" ? parsed.error : JSON.stringify(parsed.error);
-              const kind = isRecord(parsed.error) && isRecord(parsed.error.data) && typeof parsed.error.data.kind === "string"
-                ? parsed.error.data.kind
-                : isRecord(parsed.error) && typeof parsed.error.kind === "string" ? parsed.error.kind : "";
-              if (kind) parsedErrorKind = kind;
-              if (kind && !detail.includes(kind)) detail = `${kind}: ${detail}`;
-              parsedError = detail;
-            } else {
-              parsedResult = parsed;
-            }
-          }
-        } catch { /* plain text output */ }
-        if (result.status !== 0 || parsedError) {
-          const detail = parsedError ?? (`${result.stdout ?? ""}${result.stderr ?? ""}`.trim() || `hc send exited with code ${result.status}`);
-          const lower = detail.toLowerCase();
-          const status = parsedErrorKind ? rpcKindStatus(parsedErrorKind)
-            : /not_found|not found/.test(lower) ? 404
-              : /finished|not live/.test(lower) ? 409
-                : /unavailable|enoent/.test(lower) ? 503 : 502;
-          sendJson(res, status, { error: detail });
+        const parsed = parseHcCliResult(result.stdout ?? "");
+        if (result.status !== 0 || parsed.error) {
+          const detail = parsed.error ?? (`${result.stdout ?? ""}${result.stderr ?? ""}`.trim() || `hc send exited with code ${result.status}`);
+          sendJson(res, hcCliErrorStatus(parsed.errorKind, detail), { error: detail });
           return;
         }
-        sendJson(res, 200, { ok: true, id, result: parsedResult ?? { raw: result.stdout.trim() } });
+        sendJson(res, 200, { ok: true, id, result: parsed.result ?? { raw: result.stdout.trim() } });
         return;
       }
 

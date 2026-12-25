@@ -5,7 +5,7 @@
 ### Simple Harness, Bots Anywhere.
 
 [![skills.sh · herdr-bots](https://img.shields.io/badge/skills.sh-herdr--bots-111111)](https://skills.sh/maybe-kefka/herdr-bots/herdr-bots)
-![Node.js >= 20](https://img.shields.io/badge/node-%3E%3D20-339933?logo=node.js&logoColor=white)
+![Node.js >= 22.19](https://img.shields.io/badge/node-%3E%3D22.19-339933?logo=node.js&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-ESM-3178C6?logo=typescript&logoColor=white)
 ![Agents](https://img.shields.io/badge/agents-pi%20%7C%20agy%20%7C%20codex%20%7C%20custom-6E56CF)
 ![Zero Global State](https://img.shields.io/badge/state-zero%20global%20config-0EA5E9)
@@ -25,7 +25,7 @@ With `herdr-bots`, you can save each setup as a bot with its own instructions, s
 
 ## Quick Start
 
-The example uses [Pi](https://pi.dev/) with its default model already configured. Install Node.js 20+ and [herdr-core](https://github.com/herdrdev/herdr-core) (`hc`). Background tasks rely on `hc`, and `bots doctor` checks for it. You can also switch to Codex, AGY or a [custom adapter](skills/herdr-bots/references/how-to-adapt-new-cli.md).
+The example uses [Pi](https://pi.dev/) with its default model already configured. Install Node.js 22.19+ and [herdr-core](https://github.com/herdrdev/herdr-core) (`hc`). Background tasks rely on `hc`, and `bots doctor` checks for it. You can also switch to Codex, AGY or a [custom adapter](skills/herdr-bots/references/how-to-adapt-new-cli.md).
 
 From your project root, install the Skill with the [skills.sh CLI](https://skills.sh/docs/cli), choosing your coding agent and project scope if prompted. For an offline install, copy the entire [Skill directory](skills/herdr-bots/) to `.agents/skills/herdr-bots/`.
 

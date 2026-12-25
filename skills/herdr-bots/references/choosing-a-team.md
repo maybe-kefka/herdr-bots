@@ -26,7 +26,7 @@ Give the leader an independent part when it fits. If the leader repeats a check 
 
 ## New project
 
-This exercise tests whether someone can follow two instructions in order. Use a fresh project root in an hc terminal with notifications, Bash, Node.js 20+, a configured Pi CLI and the complete Skill at `.agents/skills/herdr-bots/`. For another CLI, see [setup](install-and-setup.md).
+This exercise tests whether someone can follow two instructions in order. Use a fresh project root in an hc terminal with notifications, Bash, Node.js 22.19+, a configured Pi CLI and the complete Skill at `.agents/skills/herdr-bots/`. For another CLI, see [setup](install-and-setup.md).
 
 Stay in that root. Explicit `--home "$PWD"` protects any parent workspace inherited through `HERDR_BOTS_HOME`. Stop if a command fails or a sample destination already exists.
 

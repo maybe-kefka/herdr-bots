@@ -1,6 +1,5 @@
-import { readFileSync, realpathSync, statSync } from "node:fs";
 import {
-  BOARD_PREVIEW_LIMIT, baseUrlFor, discoverBoard, listBoardItems, postBoardJson, readBoardItem,
+  baseUrlFor, discoverBoard, listBoardItems, postBoardJson, readBoardFilePreview, readBoardItem,
   saveBoardAnswers, spawnDetachedDelivery, tokenUrlFor, tryDeliverBoardItem, writeBoardItem,
   type BoardItem, type BoardServerInfo,
 } from "./board.js";
@@ -51,7 +50,11 @@ export class BoardTuiHttpError extends Error {
   }
 }
 
-function normalizeBase(info: BoardServerInfo): string {
+function apiBase(info: BoardServerInfo): string {
+  return baseUrlFor(info.host, info.port).replace(/\/+$/, "");
+}
+
+function displayBase(info: BoardServerInfo): string {
   return baseUrlFor(info.host, info.port, info.publicUrl).replace(/\/+$/, "");
 }
 
@@ -71,7 +74,7 @@ async function jsonRequest<T>(
   }
   let response: Response;
   try {
-    response = await fetch(`${normalizeBase(info)}${path}`, init);
+    response = await fetch(`${apiBase(info)}${path}`, init);
   } catch (error) {
     throw new BoardTuiHttpError(error instanceof Error ? error.message : String(error), 0);
   }
@@ -88,22 +91,18 @@ async function jsonRequest<T>(
 
 export function createOnlineBoardTuiSource(
   info: BoardServerInfo,
-  options: { home: string; registerWorkspace?: boolean; env?: NodeJS.ProcessEnv } = { home: "" },
+  options: { home: string } = { home: "" },
 ): BoardTuiDataSource {
   const home = options.home || info.home;
   let closed = false;
   let activeAbort: AbortController | null = null;
   let retryTimer: NodeJS.Timeout | null = null;
 
-  if (options.registerWorkspace) {
-    void jsonRequest(info, "/api/workspaces/register", { method: "POST", body: { home } }).catch(() => undefined);
-  }
-
   const source: BoardTuiDataSource = {
     kind: "online",
     home,
     boardInfo: info,
-    boardBaseUrl: normalizeBase(info),
+    boardBaseUrl: displayBase(info),
     openUrl: tokenUrlFor(info),
     itemUrl(itemId?: string) {
       return tokenUrlFor(info, itemId);
@@ -175,7 +174,7 @@ export function createOnlineBoardTuiSource(
         const controller = new AbortController();
         activeAbort = controller;
         try {
-          const response = await fetch(`${normalizeBase(info)}/api/events`, {
+          const response = await fetch(`${apiBase(info)}/api/events`, {
             headers: { Authorization: `Bearer ${info.token}` },
             signal: controller.signal,
           });
@@ -237,18 +236,13 @@ export function createOnlineBoardTuiSource(
 }
 
 function offlineFilePreview(item: Pick<BoardItem, "home" | "id">, path: string): { content: string; size: number } {
-  const full = readBoardItem(item.home, item.id);
-  if (!full.files.includes(path)) throw new BoardTuiHttpError("file is not in the item whitelist", 403);
-  let canonical: string;
-  try { canonical = realpathSync(path); } catch { throw new BoardTuiHttpError("file not found", 404); }
-  if (canonical !== path || !full.files.includes(canonical)) {
-    throw new BoardTuiHttpError("file path is no longer permitted", 403);
+  try {
+    const preview = readBoardFilePreview(item.home, item.id, path);
+    return { content: preview.content, size: preview.size };
+  } catch (error) {
+    const statusCode = (error as { statusCode?: number }).statusCode ?? 500;
+    throw new BoardTuiHttpError(error instanceof Error ? error.message : String(error), statusCode);
   }
-  let info;
-  try { info = statSync(canonical); } catch { throw new BoardTuiHttpError("file not found", 404); }
-  if (!info.isFile()) throw new BoardTuiHttpError("not a regular file", 403);
-  if (info.size > BOARD_PREVIEW_LIMIT) throw new BoardTuiHttpError("file too large", 413);
-  return { content: readFileSync(canonical, "utf8"), size: info.size };
 }
 
 export function createOfflineBoardTuiSource(home: string, env: NodeJS.ProcessEnv = process.env): BoardTuiDataSource {
@@ -352,15 +346,10 @@ export async function resolveBoardTuiSource(options: {
           await postBoardJson(discovery.info, "POST", "/api/workspaces/register", { home: options.home }, 2000);
         } catch { /* keep direct connection */ }
       }
-      return createOnlineBoardTuiSource(discovery.info, {
-        home: options.home,
-        registerWorkspace: options.registerWorkspace,
-        env,
-      });
+      return createOnlineBoardTuiSource(discovery.info, { home: options.home });
     }
   } catch {
     /* offline fallback */
   }
   return createOfflineBoardTuiSource(options.home, env);
 }
-

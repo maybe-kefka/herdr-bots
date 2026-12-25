@@ -50,7 +50,7 @@ node skills/herdr-bots/scripts/bots.mjs resolve coordinator --cwd .
 | `dist/` | `tsc` 编译输出（已 `.gitignore`） | 由 `npm run build` 生成 |
 | `skills/herdr-bots/scripts/bots.mjs`、`scripts/adapters/*.mjs`、`scripts/assets/`（含构建的 `board/{index.html,app.js,styles.css}`）、`skills/herdr-bots/package.json` | 受版本管理的零依赖离线分发包与私有 npm 包清单 | **禁止手改**；改动 `src/`（含 `src/board-ui/`）、`assets/`、`tsconfig.board-ui.json` 或根 `package.json` 版本后必须运行 `npm run build` 重新生成并一并提交 |
 
-> `scripts/bundle-skill.mjs` 用 `esbuild`（`mainFields: ["module", "main"]`，避免 `jsonc-parser` 落入 UMD 分支）打包单文件 `bots.mjs`、独立零共享 chunk 的 `scripts/adapters/*.mjs`，同步 `assets/`，用 `esbuild` 将 `src/board-ui/`（含 `@xterm/xterm/css/xterm.css`）离线编译为 `skills/herdr-bots/scripts/assets/board/{index.html,app.js,styles.css}`，并按根 `package.json` 版本生成 `skills/herdr-bots/package.json`。`preact`、`@xterm/xterm`、`@xterm/addon-fit`、`marked` 与 `@earendil-works/pi-tui` 仅位于 `devDependencies`，不得新增运行时 `dependencies`；除移除旧手写 `assets/board/` 外，保留静态产物路径校验。`scripts/clean-dist.mjs` 让 `npm run build` 在 `tsc` 编译前跨平台清空旧 `dist/`，删除源文件后不残留旧编译产物。`src/core/launchers.ts` 只服务内部 runtime shim。
+> `scripts/bundle-skill.mjs` 用 `esbuild`（`mainFields: ["module", "main"]`，避免 `jsonc-parser` 落入 UMD 分支）打包单文件 `bots.mjs`（启用 minify 以保持单文件低于 benchmark 方法学 1 MiB 快照上限）、独立零共享 chunk 的 `scripts/adapters/*.mjs`，同步 `assets/`，用 `esbuild` 将 `src/board-ui/`（含 `@xterm/xterm/css/xterm.css`）离线编译为 `skills/herdr-bots/scripts/assets/board/{index.html,app.js,styles.css}`，并按根 `package.json` 版本生成含相同 Node 引擎约束的 `skills/herdr-bots/package.json`。`preact`、`@xterm/xterm`、`@xterm/addon-fit`、`marked` 与 `@earendil-works/pi-tui` 仅位于 `devDependencies`，不得新增运行时 `dependencies`；除移除旧手写 `assets/board/` 外，保留静态产物路径校验。`scripts/clean-dist.mjs` 让 `npm run build` 在 `tsc` 编译前跨平台清空旧 `dist/`，删除源文件后不残留旧编译产物。`src/core/launchers.ts` 只服务内部 runtime shim。
 
 ## 分发包一致性
 
@@ -73,7 +73,7 @@ node skills/herdr-bots/scripts/bots.mjs resolve coordinator --cwd .
 
 ## 开发与验证标准
 
-环境要求：Node.js `>= 20`（Node 原生 `node:test` + TypeScript ESM）；宿主机存在 `hc` 时自动运行后台 E2E 测试。`npm ci` 安装根 `devDependencies`（含前端 `preact`、`@xterm/xterm`、`@xterm/addon-fit` 与 `marked`）；运行时 `dependencies` 保持四项基础包不变。
+环境要求：Node.js `>= 22.19`（Node 原生 `node:test` + TypeScript ESM，TUI 使用 `@earendil-works/pi-tui` 的运行时基线）；宿主机存在 `hc` 时自动运行后台 E2E 测试。`npm ci` 安装根 `devDependencies`（含前端 `preact`、`@xterm/xterm`、`@xterm/addon-fit`、`marked` 与 `@earendil-works/pi-tui`）；运行时 `dependencies` 保持四项基础包不变。
 
 ```bash
 npm run typecheck   # Node tsc --noEmit + Frontend tsc -p tsconfig.board-ui.json --noEmit

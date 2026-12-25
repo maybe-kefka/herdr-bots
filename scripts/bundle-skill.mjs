@@ -48,6 +48,7 @@ const skillPackage = {
   name: "herdr-bots",
   version: pkg.version,
   private: true,
+  engines: { node: ">=22.19.0" },
   bin: { bots: "./scripts/bots.mjs" },
 };
 writeFileSync(skillPackageOut, `${JSON.stringify(skillPackage, null, 2)}\n`, "utf8");

@@ -1,6 +1,6 @@
 # Kanban and ask board
 
-The board is a single-instance local web UI with an Inbox-First Focus layout: a three-pane decision inbox and form canvas, plus a full terminal Kanban and interactive terminal drawer. It runs on Node.js 20+ and `hc` with zero extra runtime dependencies; `bots inbox` provides a full CLI fallback when no browser is available.
+The board is a single-instance local web UI with an Inbox-First Focus layout: a three-pane decision inbox and form canvas, plus a full terminal Kanban and interactive terminal drawer. It runs on Node.js 22.19+ and `hc` with zero extra runtime dependencies; `bots inbox` provides the same interactive TUI in a terminal and a full CLI fallback when no browser is available.
 
 ## Start, configure and stop
 

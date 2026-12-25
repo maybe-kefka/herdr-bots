@@ -825,6 +825,44 @@ export function readBoardItem(home: string, id: string): BoardItem {
   return parsed;
 }
 
+export interface BoardFilePreview {
+  path: string;
+  content: string;
+  size: number;
+}
+
+export function readBoardFilePreview(home: string, id: string, path: string): BoardFilePreview {
+  let item: BoardItem;
+  try {
+    item = readBoardItem(home, id);
+  } catch {
+    throw Object.assign(new Error("item not found"), { statusCode: 404 });
+  }
+  if (!item.files.includes(path)) {
+    throw Object.assign(new Error("file is not in the item whitelist"), { statusCode: 403 });
+  }
+  let canonical: string;
+  try {
+    canonical = realpathSync(path);
+  } catch {
+    throw Object.assign(new Error("file not found"), { statusCode: 404 });
+  }
+  if (canonical !== path || !item.files.includes(canonical)) {
+    throw Object.assign(new Error("file path is no longer permitted"), { statusCode: 403 });
+  }
+  let info;
+  try {
+    info = statSync(canonical);
+  } catch {
+    throw Object.assign(new Error("file not found"), { statusCode: 404 });
+  }
+  if (!info.isFile()) throw Object.assign(new Error("not a regular file"), { statusCode: 403 });
+  if (info.size > BOARD_PREVIEW_LIMIT) {
+    throw Object.assign(new Error("file too large"), { statusCode: 413, limit: BOARD_PREVIEW_LIMIT });
+  }
+  return { path: canonical, content: readFileSync(canonical, "utf8"), size: info.size };
+}
+
 export function writeBoardItem(home: string, item: BoardItem): BoardItem {
   const next = { ...item, updatedAt: new Date().toISOString() };
   atomicWriteJson(boardItemFile(home, next.id), next, 0o600);

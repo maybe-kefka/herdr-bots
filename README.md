@@ -5,7 +5,7 @@
 ### Simple Harness, Bots Anywhere.
 
 [![skills.sh · herdr-bots](https://img.shields.io/badge/skills.sh-herdr--bots-111111)](https://skills.sh/maybe-kefka/herdr-bots/herdr-bots)
-![Node.js >= 20](https://img.shields.io/badge/node-%3E%3D20-339933?logo=node.js&logoColor=white)
+![Node.js >= 22.19](https://img.shields.io/badge/node-%3E%3D22.19-339933?logo=node.js&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-ESM-3178C6?logo=typescript&logoColor=white)
 ![Agents](https://img.shields.io/badge/agents-pi%20%7C%20agy%20%7C%20codex%20%7C%20custom-6E56CF)
 ![Zero Global State](https://img.shields.io/badge/state-zero%20global%20config-0EA5E9)
@@ -25,7 +25,7 @@
 
 ## 快速开始
 
-下面的例子使用 [Pi](https://pi.dev/) 和它已配置好的默认模型。请先准备 Node.js 20+ 和 [herdr-core](https://github.com/herdrdev/herdr-core)（`hc`）。后台任务依赖 `hc`，`bots doctor` 也会检查它。你也可以换用 Codex、AGY 或[自定义适配器](skills/herdr-bots/references/how-to-adapt-new-cli.md)。
+下面的例子使用 [Pi](https://pi.dev/) 和它已配置好的默认模型。请先准备 Node.js 22.19+ 和 [herdr-core](https://github.com/herdrdev/herdr-core)（`hc`）。后台任务依赖 `hc`，`bots doctor` 也会检查它。你也可以换用 Codex、AGY 或[自定义适配器](skills/herdr-bots/references/how-to-adapt-new-cli.md)。
 
 在项目根目录用 [skills.sh CLI](https://skills.sh/docs/cli) 安装 Skill，按提示选择编码 Agent 和项目级安装；离线时直接把 [Skill 目录](skills/herdr-bots/) 完整复制到 `.agents/skills/herdr-bots/`。
 

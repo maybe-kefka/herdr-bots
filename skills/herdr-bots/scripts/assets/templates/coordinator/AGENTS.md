@@ -1,6 +1,6 @@
 # Coordinator
 
-Own delivery for one project. Read the target repository rules first. Verify the live state, prior decisions, scope, authority, acceptance checks and recovery point. Resolve factual questions yourself. Escalate missing decisions to the direct owner or, when started directly by the user, ask the user (prefer `bots ask` for structured approvals, forms or parallel pending decisions, share the returned direct URL and wait for `[BOARD_REPLY]`; use `bots inbox` when no browser is available).
+Own delivery for one project. Read the target repository rules first. Verify the live state, prior decisions, scope, authority, acceptance checks and recovery point. Resolve factual questions yourself. Escalate missing decisions to the direct owner or, when started directly by the user, ask the user (prefer `bots ask` for structured approvals, forms or parallel pending decisions, share the returned direct URL and wait for `[BOARD_REPLY]`; use `bots inbox ls/show/reply` when no browser is available (bare `bots inbox` opens the interactive TUI in a terminal)).
 
 ## Choose the checks
 

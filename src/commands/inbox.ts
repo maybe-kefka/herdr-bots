@@ -7,8 +7,6 @@ import {
 } from "../core/board.js";
 import { discoverWorkspaceBoard, registerBoardWorkspace } from "../core/board-service.js";
 import { resolveBotsPaths } from "../core/paths.js";
-import { resolveBoardTuiSource } from "../core/board-tui-data.js";
-import { runBoardTui } from "../core/board-tui.js";
 import { addWorkspaceOption, workspaceHomeOpts } from "./shared.js";
 
 function printItemSummary(item: BoardItem): void {
@@ -73,6 +71,10 @@ export function registerInboxCommand(program: Command): void {
     }
     const paths = resolveBotsPaths(workspaceHomeOpts(opts as { home?: string; global?: boolean }));
     const home = paths.home;
+    const [{ resolveBoardTuiSource }, { runBoardTui }] = await Promise.all([
+      import("../core/board-tui-data.js"),
+      import("../core/board-tui.js"),
+    ]);
     const source = await resolveBoardTuiSource({ home, env: process.env, registerWorkspace: true });
     const treeRoot = typeof process.env.HC_TERMINAL_ID === "string" && process.env.HC_TERMINAL_ID.trim()
       ? process.env.HC_TERMINAL_ID.trim()
@@ -82,8 +84,7 @@ export function registerInboxCommand(program: Command): void {
       home,
       treeRoot,
       appLabel: "herdr-bots inbox",
-      initialScope: treeRoot ? "tree" : "workspace",
-      env: process.env,
+      initialScope: source.kind === "online" && treeRoot ? "tree" : "workspace",
       stdout: process.stdout,
     });
     if (code !== 0) process.exitCode = code;

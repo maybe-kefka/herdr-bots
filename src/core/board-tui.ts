@@ -1,8 +1,12 @@
-import {
-  Editor, Input, Key, matchesKey, ProcessTerminal, TuiAltScreen, decodePrintableKey,
-  truncateToWidth, visibleWidth, hyperlink,
-  type Component, type EditorTheme, type Focusable, type SelectListTheme, type TUI,
-} from "@earendil-works/pi-tui";
+import { Editor, type EditorTheme } from "@earendil-works/pi-tui/dist/components/editor.js";
+import { Input } from "@earendil-works/pi-tui/dist/components/input.js";
+import { Key, matchesKey, decodePrintableKey } from "@earendil-works/pi-tui/dist/keys.js";
+import { ProcessTerminal } from "@earendil-works/pi-tui/dist/terminal.js";
+import { TuiAltScreen } from "@earendil-works/pi-tui/dist/tui-alt-screen.js";
+import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui/dist/utils.js";
+import { hyperlink } from "@earendil-works/pi-tui/dist/terminal-image.js";
+import type { SelectListTheme } from "@earendil-works/pi-tui/dist/components/select-list.js";
+import type { Component, Focusable, TUI } from "@earendil-works/pi-tui/dist/tui.js";
 import type { BoardField, BoardItem } from "./board.js";
 import type { BoardTerminalView } from "./board-server.js";
 import type { BoardTuiDataSource, TuiConnectionState } from "./board-tui-data.js";
@@ -10,7 +14,7 @@ import {
   ActivityFeed, buildAnswers, buildBoardLinkTitle, collectTreeTerminalScope, countScopeStatus,
   cycleInboxFilter, cycleScope, cycleView, deliveryStatusOf, fieldValue, filterActivityEntries,
   filterItemsByInboxFilter, filterItemsForScope, filterTerminalsForScope, flattenTerminalForest,
-  formatAnswerValue, formatSessionSummary, inboxFilterLabel, isFailedItem, isOpenItem,
+  formatAnswerDisplay, formatSessionSummary, inboxFilterLabel, isFailedItem, isOpenItem, resolveOpenTarget,
   isProtectedTerminal, itemKey, scopeLabel, setDraftField, sortBoardItems, toggleMultiOption,
   viewLabel, wrapDisplayLines, wrapPreviewContent, stripAnsiEscapes,
   type FormDraft, type FormErrors, type LifecycleLike, type TreeScopeContext, type TuiInboxFilter,
@@ -64,18 +68,7 @@ export function osc52CopySequence(text: string): string {
   return `\x1b]52;c;${Buffer.from(text, "utf8").toString("base64")}\x07`;
 }
 
-export function shouldUsePlainTui(options: {
-  stdinTTY: boolean;
-  stdoutTTY: boolean;
-  columns: number;
-  rows: number;
-  env?: NodeJS.ProcessEnv;
-}): boolean {
-  if (!options.stdinTTY || !options.stdoutTTY) return true;
-  if (options.env?.BOTS_BOARD_LINK_PLAIN === "1") return true;
-  if (!Number.isFinite(options.columns) || !Number.isFinite(options.rows)) return true;
-  return options.columns < 40 || options.rows < 10;
-}
+export { shouldUsePlainTui } from "./board-tui-mode.js";
 
 const editorSelectTheme: SelectListTheme = {
   selectedPrefix: text => text,
@@ -92,6 +85,7 @@ const editorTheme: EditorTheme = {
 
 export abstract class BaseModal implements Component, Focusable {
   private _focused = false;
+  protected disposed = false;
   readonly preferredWidth: number;
   abstract readonly titleText: string;
   protected constructor(
@@ -110,6 +104,10 @@ export abstract class BaseModal implements Component, Focusable {
   }
 
   protected onFocusChange(_value: boolean): void { /* optional */ }
+
+  dispose(): void {
+    this.disposed = true;
+  }
 
   abstract renderBody(width: number): string[];
   abstract handleInput(data: string): void;
@@ -179,7 +177,7 @@ class InputModal extends BaseModal {
 class EditorModal extends BaseModal {
   readonly titleText: string;
   private readonly editor: Editor;
-  private readonly hint = "Enter 保存 · Alt+Enter / Ctrl+Enter 换行 · Esc 取消";
+  private readonly hint = "Enter 保存 · Shift+Enter / Ctrl+J 换行 · Esc 取消";
 
   constructor(
     tui: TUI,
@@ -471,6 +469,15 @@ class PreviewModal extends BaseModal {
   private renderedLines: string[] = [];
   private renderedWidth = 0;
 
+  override dispose(): void {
+    super.dispose();
+    this.loadToken += 1;
+  }
+
+  private redraw(): void {
+    if (!this.disposed) this.tui.requestRender();
+  }
+
   constructor(
     tui: TUI,
     closeModal: () => void,
@@ -498,18 +505,18 @@ class PreviewModal extends BaseModal {
     this.content = null;
     this.renderedLines = [];
     const token = ++this.loadToken;
-    this.tui.requestRender();
+    this.redraw();
     try {
       const data = await this.loadFile(this.files[this.index]);
-      if (token !== this.loadToken) return;
+      if (token !== this.loadToken || this.disposed) return;
       this.content = data.content;
       this.loading = false;
-      this.tui.requestRender();
+      this.redraw();
     } catch (error) {
-      if (token !== this.loadToken) return;
+      if (token !== this.loadToken || this.disposed) return;
       this.loading = false;
       this.error = error instanceof Error ? error.message : String(error);
-      this.tui.requestRender();
+      this.redraw();
     }
   }
 
@@ -630,7 +637,6 @@ export interface BoardTuiOptions {
   treeRoot: string | null;
   appLabel?: string;
   initialScope?: TuiScope;
-  env?: NodeJS.ProcessEnv;
   stdout?: NodeJS.WriteStream;
   onQuit?: () => void;
 }
@@ -648,8 +654,6 @@ export class BoardTuiApp implements Component, Focusable {
   private inboxFilter: TuiInboxFilter = "inbox";
   private items: BoardItem[] = [];
   private terminals: BoardTerminalView[] = [];
-  private workspaces: string[] = [];
-  private hostHome: string;
   private lifecycle: LifecycleLike = { activeSessions: 0, autoShutdown: false, idleGraceMs: 0, shutdownAt: null };
   private connection: TuiConnectionState = "reconnecting";
   private treeContext: TreeScopeContext;
@@ -669,13 +673,13 @@ export class BoardTuiApp implements Component, Focusable {
   private lastTitle = "bots-board";
   private terminalAvailable = true;
   private overlayActive = false;
+  private currentModal: BaseModal | null = null;
 
   constructor(
     private readonly tui: TUI,
     options: BoardTuiOptions,
     private readonly getCols: () => number,
     private readonly getRows: () => number,
-    private readonly closeOverlay: () => void,
   ) {
     this.source = options.source;
     this.home = options.home;
@@ -684,7 +688,6 @@ export class BoardTuiApp implements Component, Focusable {
     this.onQuit = options.onQuit ?? (() => undefined);
     this.appLabel = options.appLabel ?? "herdr-bots board";
     this.scope = options.initialScope ?? (this.treeRoot ? "tree" : "workspace");
-    this.hostHome = options.home;
     this.treeContext = collectTreeTerminalScope([], this.treeRoot, this.home);
   }
 
@@ -693,6 +696,7 @@ export class BoardTuiApp implements Component, Focusable {
   }
 
   private showToast(text: string, kind: "ok" | "error" = "ok"): void {
+    if (this.closed) return;
     if (this.toast) clearTimeout(this.toast.timer);
     const timer = setTimeout(() => {
       if (this.toast?.timer === timer) {
@@ -710,6 +714,7 @@ export class BoardTuiApp implements Component, Focusable {
   }
 
   private updateTitle(): void {
+    if (this.closed) return;
     const next = buildBoardLinkTitle(this.items, this.terminals, this.treeContext);
     if (next === this.lastTitle) return;
     this.lastTitle = next;
@@ -725,12 +730,8 @@ export class BoardTuiApp implements Component, Focusable {
     this.lastTitle = "bots-board";
   }
 
-  private applyWorkspaces(hostHome: string | undefined, workspaces: string[] | undefined): void {
-    if (typeof hostHome === "string" && hostHome) this.hostHome = hostHome;
-    if (Array.isArray(workspaces)) this.workspaces = workspaces.filter(entry => typeof entry === "string");
-  }
-
   applyItems(nextItems: BoardItem[]): void {
+    if (this.closed) return;
     const sorted = sortBoardItems(nextItems);
     this.feed.ingestItems(sorted);
     this.items = sorted;
@@ -750,6 +751,7 @@ export class BoardTuiApp implements Component, Focusable {
   }
 
   applyTerminals(nextTerminals: BoardTerminalView[], available = true): void {
+    if (this.closed) return;
     this.feed.ingestTerminals(nextTerminals);
     this.terminals = nextTerminals.slice();
     this.terminalAvailable = available;
@@ -767,7 +769,7 @@ export class BoardTuiApp implements Component, Focusable {
   }
 
   applyLifecycle(data: unknown): void {
-    if (!data || typeof data !== "object") return;
+    if (this.closed || !data || typeof data !== "object") return;
     const record = data as Record<string, unknown>;
     const nested = record.lifecycle && typeof record.lifecycle === "object"
       ? record.lifecycle as Record<string, unknown>
@@ -782,9 +784,9 @@ export class BoardTuiApp implements Component, Focusable {
   }
 
   handleSourceEvent(event: string, data: unknown): void {
+    if (this.closed) return;
     if (event === "items" && data && typeof data === "object") {
-      const record = data as { items?: BoardItem[]; hostHome?: string; workspaces?: string[]; lifecycle?: unknown };
-      this.applyWorkspaces(record.hostHome, record.workspaces);
+      const record = data as { items?: BoardItem[]; lifecycle?: unknown };
       if (record.lifecycle !== undefined) this.applyLifecycle(record.lifecycle);
       if (Array.isArray(record.items)) this.applyItems(record.items);
       return;
@@ -794,26 +796,21 @@ export class BoardTuiApp implements Component, Focusable {
       if (Array.isArray(record.terminals)) this.applyTerminals(record.terminals, record.available !== false);
       return;
     }
-    if (event === "workspaces" && data && typeof data === "object") {
-      const record = data as { hostHome?: string; workspaces?: string[] };
-      this.applyWorkspaces(record.hostHome, record.workspaces);
-      this.requestRender();
-      return;
-    }
     if (event === "lifecycle") { this.applyLifecycle(data); return; }
     if (event === "ready" && data && typeof data === "object") {
-      const record = data as { hostHome?: string; lifecycle?: unknown };
-      if (typeof record.hostHome === "string") this.hostHome = record.hostHome;
+      const record = data as { lifecycle?: unknown };
       if (record.lifecycle !== undefined) this.applyLifecycle(record.lifecycle);
     }
   }
 
   setConnection(state: TuiConnectionState): void {
+    if (this.closed) return;
     this.connection = state;
     this.requestRender();
   }
 
   setLoading(value: boolean): void {
+    if (this.closed) return;
     this.loading = value;
     this.requestRender();
   }
@@ -822,7 +819,6 @@ export class BoardTuiApp implements Component, Focusable {
     return filterItemsForScope(this.items, this.scope, {
       ...this.treeContext,
       home: this.home,
-      workspaces: this.workspaces.length ? this.workspaces : [this.hostHome],
     });
   }
 
@@ -834,7 +830,6 @@ export class BoardTuiApp implements Component, Focusable {
     return filterTerminalsForScope(this.terminals, this.scope, {
       ...this.treeContext,
       home: this.home,
-      workspaces: this.workspaces.length ? this.workspaces : [this.hostHome],
     });
   }
 
@@ -888,8 +883,9 @@ export class BoardTuiApp implements Component, Focusable {
   }
 
   private openModal(modal: BaseModal): void {
-    if (this.overlayActive) return;
+    if (this.closed || this.overlayActive) return;
     this.overlayActive = true;
+    this.currentModal = modal;
     const cols = Math.max(20, this.getCols());
     const rows = Math.max(10, this.getRows());
     const width = Math.max(24, Math.min(cols - 4, modal.preferredWidth));
@@ -901,20 +897,40 @@ export class BoardTuiApp implements Component, Focusable {
     });
     this.tui.setFocus(modal);
     this.tui.requestRender();
-    // Store the handle on a symbol-like property for the close callback.
     this.overlayHandle = handle;
   }
 
   private overlayHandle: ReturnType<TUI["showOverlay"]> | null = null;
 
-  closeModal(): void {
+  markClosed(): void {
+    if (this.closed) return;
+    this.closed = true;
+    if (this.toast) {
+      clearTimeout(this.toast.timer);
+      this.toast = null;
+    }
+    this.currentModal?.dispose();
+    this.currentModal = null;
     if (this.overlayHandle) {
       try { this.overlayHandle.hide(); } catch { /* already removed */ }
       this.overlayHandle = null;
     }
     this.overlayActive = false;
-    this.tui.setFocus(this);
-    this.tui.requestRender();
+  }
+
+  closeModal(): void {
+    const modal = this.currentModal;
+    this.currentModal = null;
+    modal?.dispose();
+    if (this.overlayHandle) {
+      try { this.overlayHandle.hide(); } catch { /* already removed */ }
+      this.overlayHandle = null;
+    }
+    this.overlayActive = false;
+    if (!this.closed) {
+      this.tui.setFocus(this);
+      this.tui.requestRender();
+    }
   }
 
   private openInputModal(options: { title: string; initial?: string; placeholder?: string; hint?: string; onSubmit: (value: string) => void }): void {
@@ -942,21 +958,25 @@ export class BoardTuiApp implements Component, Focusable {
     this.openModal(modal);
   }
 
-  private currentItemForActions(): BoardItem | null {
-    return this.selectedItem();
-  }
-
   private openUrlForCurrent(): void {
-    const item = this.currentItemForActions();
-    const itemUrl = item ? this.source.itemUrl(item.id) : null;
-    const url = itemUrl ?? this.source.openUrl;
-    if (!url) {
+    if (this.closed) return;
+    const target = resolveOpenTarget({
+      view: this.view,
+      selectedItem: this.view === "inbox" ? this.selectedItem() : null,
+      selectedFeedEntry: this.view === "feed" ? this.selectedFeedEntry() : null,
+      items: this.items,
+      itemUrl: id => this.source.itemUrl(id),
+      openUrl: this.source.openUrl,
+    });
+    if (!target.url) {
       this.showToast("看板未运行，暂无直达链接（可先运行 bots board --bg）", "error");
       return;
     }
-    try { this.stdout.write(osc52CopySequence(url)); } catch { /* fallback link only */ }
-    const note = item && itemUrl ? `卡片 #${item.id} 直达链接（已通过 OSC 52 复制）` : "看板直达链接（已通过 OSC 52 复制）";
-    this.openInfoModal({ title: "打开 Web UI", url, note });
+    try { this.stdout.write(osc52CopySequence(target.url)); } catch { /* fallback link only */ }
+    const note = target.cardId
+      ? `卡片 #${target.cardId} 直达链接（已通过 OSC 52 复制）`
+      : "看板直达链接（已通过 OSC 52 复制）";
+    this.openInfoModal({ title: "打开 Web UI", url: target.url, note });
   }
 
   private openPreviewForItem(item: BoardItem): void {
@@ -1266,14 +1286,13 @@ export class BoardTuiApp implements Component, Focusable {
 
   refreshData(): Promise<void> {
     return (async () => {
+      if (this.closed) return;
       try {
-        const [items, terminals, workspaceData] = await Promise.all([
+        const [items, terminals] = await Promise.all([
           this.source.fetchItems(),
           this.source.fetchTerminals(),
-          this.source.fetchWorkspaces(),
         ]);
         if (this.closed) return;
-        this.applyWorkspaces(workspaceData.hostHome, workspaceData.workspaces);
         this.applyItems(items);
         this.applyTerminals(terminals.terminals, terminals.available);
       } catch (error) {
@@ -1360,7 +1379,7 @@ export class BoardTuiApp implements Component, Focusable {
     const errors = this.errors.get(key) ?? {};
     const lines: string[] = [];
     lines.push(bold(fitText(item.title, width)));
-    const meta = [`#${item.id}`, item.home === this.home ? baseName(item.home) : baseName(item.home), `${itemStatusLabel(item)}/${deliveryStatusOf(item)}`];
+    const meta = [`#${item.id}`, item.home === this.home ? baseName(item.home) : item.home, `${itemStatusLabel(item)}/${deliveryStatusOf(item)}`];
     if (item.scope) meta.push(`scope=${item.scope}`);
     if (item.replyTo) meta.push(`reply=${item.replyTo}`);
     lines.push(dim(fitText(meta.join(" · "), width)));
@@ -1401,7 +1420,7 @@ export class BoardTuiApp implements Component, Focusable {
       const answers = item.answers ?? {};
       for (const field of item.fields ?? []) {
         const value = Object.prototype.hasOwnProperty.call(answers, field.name) ? answers[field.name] : undefined;
-        lines.push(fitText(`${bold(field.label || field.name)}: ${formatAnswerValue(value)}`, width));
+        lines.push(fitText(`${bold(field.label || field.name)}: ${formatAnswerDisplay(value)}`, width));
       }
       const delivery = item.delivery ?? { status: "pending", target: null, attempts: 0 };
       const status = delivery.status;
@@ -1561,7 +1580,7 @@ export class BoardTuiApp implements Component, Focusable {
   invalidate(): void { /* render is state-driven each frame */ }
 
   handleInput(data: string): void {
-    if (this.overlayActive) return;
+    if (this.closed || this.overlayActive) return;
     const char = printableChar(data);
     if (matchesKey(data, Key.ctrl("c")) || char === "q") {
       this.onQuit();
@@ -1691,7 +1710,6 @@ export class BoardTui {
   private unsubscribe: (() => void) | null = null;
   private pollTimer: NodeJS.Timeout | null = null;
   private clockTimer: NodeJS.Timeout | null = null;
-  private listenersAttached = false;
 
   constructor(options: BoardTuiOptions) {
     this.source = options.source;
@@ -1704,7 +1722,6 @@ export class BoardTui {
       options,
       () => this.terminal.columns || this.stdout.columns || 80,
       () => this.terminal.rows || this.stdout.rows || 24,
-      () => undefined,
     );
   }
 
@@ -1721,7 +1738,7 @@ export class BoardTui {
       return undefined;
     });
     this.tui.setSuspendSignalHandler(() => {
-      this.stop();
+      this.onQuit();
     });
     this.tui.start();
     this.unsubscribe = this.source.subscribe({
@@ -1743,11 +1760,14 @@ export class BoardTui {
   stop(): void {
     if (this.stopped) return;
     this.stopped = true;
+    this.app.markClosed();
     if (this.unsubscribe) { try { this.unsubscribe(); } catch { /* ignore */ } this.unsubscribe = null; }
     if (this.pollTimer) { clearInterval(this.pollTimer); this.pollTimer = null; }
     if (this.clockTimer) { clearInterval(this.clockTimer); this.clockTimer = null; }
     try { this.source.close(); } catch { /* ignore */ }
-    try { this.tui.stop({ preserveScreen: true }); } catch { /* terminal already closed */ }
+    if (this.started) {
+      try { this.tui.stop({ preserveScreen: true }); } catch { /* terminal already closed */ }
+    }
     this.app.restoreTitle();
     try { this.stdout.write("\x1b[0m\x1b[?25h"); } catch { /* ignore */ }
   }
