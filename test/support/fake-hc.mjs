@@ -219,6 +219,171 @@ if (command === "read") {
   process.exit(0);
 }
 
+if (command === "connect") {
+  if (process.env.FAKE_HC_CONNECT_FAIL === "1") die("fake hc connect unsupported");
+  if (process.env.FAKE_HC_CONNECT_IGNORE_TERM === "1") process.on("SIGTERM", () => {});
+  if (process.env.FAKE_HC_CONNECT_PID_FILE) {
+    const pidFile = process.env.FAKE_HC_CONNECT_PID_FILE;
+    fs.mkdirSync(path.dirname(pidFile), { recursive: true });
+    fs.writeFileSync(pidFile, String(process.pid));
+  }
+  function fakeEncode(channel, kind, payload) {
+    const body = payload ? Buffer.from(payload) : Buffer.alloc(0);
+    const frame = Buffer.alloc(9 + body.length);
+    frame.writeUInt32LE(channel, 0);
+    frame.writeUInt8(kind, 4);
+    frame.writeUInt32LE(body.length, 5);
+    body.copy(frame, 9);
+    return frame;
+  }
+  function logFrame(channel, kind, payload) {
+    log({ cmd: "connect-frame", channel, kind, len: payload ? payload.length : 0, data: payload ? Buffer.from(payload).toString("base64") : "" });
+  }
+  function writeFrame(channel, kind, payload) {
+    process.stdout.write(fakeEncode(channel, kind, payload));
+  }
+  let rawBuf = Buffer.alloc(0);
+  let framed = false;
+  let attachChannel = null;
+  let channelZeroText = "";
+  let closedByViewer = false;
+  let attachedTerminal = null;
+  let originalDims = null;
+  function replyJson(id, result) {
+    writeFrame(0, 0, Buffer.from(JSON.stringify({ jsonrpc: "2.0", id, result })));
+  }
+  function replyError(id, kind, message) {
+    writeFrame(0, 0, Buffer.from(JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32000, message: message || kind, data: { kind } } })));
+  }
+  function handleRpcMessage(msg) {
+    if (!msg || msg.method !== "terminal.attach") return;
+    const params = msg.params || {};
+    const target = String(params.terminal || "");
+    const state = readState();
+    const terminal = state.terminals.find(item => item.address === target || item.name === target);
+    const forcedError = process.env.FAKE_HC_CONNECT_ATTACH_ERROR;
+    if (forcedError) { replyError(msg.id, forcedError, forcedError); return; }
+    if (!terminal) { replyError(msg.id, "not_found", "no terminal " + target); return; }
+    if (terminal.state !== "live") { replyError(msg.id, "finished", "terminal " + target + " is finished"); return; }
+    const cols = Number.isInteger(params.cols) && params.cols > 0 ? params.cols : 80;
+    const rows = Number.isInteger(params.rows) && params.rows > 0 ? params.rows : 24;
+    originalDims = { cols: terminal.cols || cols, rows: terminal.rows || rows };
+    attachChannel = 1;
+    attachedTerminal = terminal.address;
+    withLock(() => {
+      const next = readState();
+      const entry = next.terminals.find(item => item.address === terminal.address);
+      if (entry) { entry.cols = cols; entry.rows = rows; writeState(next); }
+    });
+    log({ cmd: "connect-attach", terminal: terminal.address, cols, rows });
+    replyJson(msg.id, {
+      automatic_input: true,
+      channel: attachChannel,
+      resize_notifications: false,
+      terminal: { ...terminal, cols, rows },
+    });
+    const initial = process.env.FAKE_HC_CONNECT_INITIAL;
+    if (initial !== undefined) writeFrame(attachChannel, 0, Buffer.from(initial, "utf8"));
+  }
+  function handleFrame(frame) {
+    logFrame(frame.channel, frame.kind, frame.payload);
+    if (frame.channel === 0 && frame.kind === 0) {
+      channelZeroText += frame.payload.toString("utf8");
+      while (channelZeroText.length > 0) {
+        const nl = channelZeroText.indexOf("\n");
+        let candidate = null;
+        if (nl >= 0) { candidate = channelZeroText.slice(0, nl); channelZeroText = channelZeroText.slice(nl + 1); }
+        else { try { JSON.parse(channelZeroText); candidate = channelZeroText; channelZeroText = ""; } catch { break; } }
+        if (candidate !== null && candidate.trim()) {
+          try { handleRpcMessage(JSON.parse(candidate)); } catch {}
+        }
+      }
+      return;
+    }
+    if (attachChannel === null || frame.channel !== attachChannel) return;
+    if (frame.kind === 2) {
+      if (process.env.FAKE_HC_CONNECT_IGNORE_CLOSE === "1") return;
+      closedByViewer = true;
+      if (attachedTerminal && originalDims) {
+        withLock(() => {
+          const state = readState();
+          const entry = state.terminals.find(item => item.address === attachedTerminal);
+          if (entry && entry.state === "live") { entry.cols = originalDims.cols; entry.rows = originalDims.rows; writeState(state); }
+        });
+      }
+      writeFrame(attachChannel, 2, Buffer.alloc(0));
+      return;
+    }
+    if (frame.kind === 0) {
+      if (closedByViewer) return;
+      if (process.env.FAKE_HC_CONNECT_INPUT_FILE) fs.appendFileSync(process.env.FAKE_HC_CONNECT_INPUT_FILE, frame.payload);
+      if (process.env.FAKE_HC_CONNECT_ECHO === "1") {
+        const out = Buffer.concat([Buffer.from("ECHO:"), frame.payload]);
+        writeFrame(attachChannel, 0, out);
+      }
+      return;
+    }
+    if (frame.kind === 3 && frame.payload.length >= 4) {
+      const cols = frame.payload.readUInt16LE(0);
+      const rows = frame.payload.readUInt16LE(2);
+      if (attachedTerminal) {
+        withLock(() => {
+          const state = readState();
+          const entry = state.terminals.find(item => item.address === attachedTerminal);
+          if (entry && entry.state === "live") { entry.cols = cols; entry.rows = rows; writeState(state); }
+        });
+      }
+      if (process.env.FAKE_HC_CONNECT_RESIZE_NOTIFY === "1") {
+        const sizePayload = Buffer.alloc(4);
+        sizePayload.writeUInt16LE(cols, 0);
+        sizePayload.writeUInt16LE(rows, 2);
+        writeFrame(attachChannel, 3, sizePayload);
+      }
+    }
+  }
+  function pump() {
+    while (true) {
+      if (!framed) {
+        const nl = rawBuf.indexOf(0x0a);
+        if (nl < 0) return;
+        const line = rawBuf.subarray(0, nl).toString("utf8").trim();
+        rawBuf = rawBuf.subarray(nl + 1);
+        if (!line) continue;
+        let msg = null;
+        try { msg = JSON.parse(line); } catch { continue; }
+        if (msg && msg.method === "hello") {
+          if (process.env.FAKE_HC_CONNECT_HANG_HANDSHAKE === "1") continue;
+          const canFrame = process.env.FAKE_HC_CONNECT_NO_FRAMED !== "1";
+          const result = {
+            core: { id: "fake-hc", name: "fake" }, features: ["framed", "attach"],
+            framed: canFrame, generation: 1, keeps_running_after_logout: false,
+            methods: ["hello", "terminal.attach"], version: "0.0.0-fake",
+          };
+          process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result }) + "\n");
+          if (canFrame) framed = true;
+        }
+        continue;
+      }
+      if (rawBuf.length < 9) return;
+      const channel = rawBuf.readUInt32LE(0);
+      const kind = rawBuf.readUInt8(4);
+      const len = rawBuf.readUInt32LE(5);
+      if (rawBuf.length < 9 + len) return;
+      const payload = Buffer.from(rawBuf.subarray(9, 9 + len));
+      rawBuf = rawBuf.subarray(9 + len);
+      handleFrame({ channel, kind, payload });
+    }
+  }
+  process.stdin.on("data", chunk => {
+    rawBuf = rawBuf.length ? Buffer.concat([rawBuf, chunk]) : Buffer.from(chunk);
+    pump();
+  });
+  process.stdin.on("end", () => process.exit(0));
+  process.stdin.on("error", () => process.exit(0));
+  process.stdin.resume();
+  return;
+}
+
 if (command === "attach") {
   const target = args.filter(arg => !arg.startsWith("-") && !/^\d+$/.test(arg)).pop();
   if (!target) die("hc attach needs a terminal");

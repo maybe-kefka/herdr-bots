@@ -7,19 +7,46 @@ export interface CursorScrollInput {
   scrollTop: number;
   clientHeight: number;
   scrollHeight: number;
+  paddingTop?: number;
+  paddingBottom?: number;
+}
+
+export interface BufferLineLike {
+  translateToString(trimRight?: boolean): string;
+}
+
+export function findLastContentRow(
+  rows: number,
+  lineAt: (row: number) => BufferLineLike | undefined | null,
+): number {
+  const count = Math.max(1, Math.floor(rows));
+  for (let row = count - 1; row >= 0; row -= 1) {
+    const line = lineAt(row);
+    if (!line) continue;
+    if (line.translateToString(true).trim().length > 0) return row;
+  }
+  return -1;
+}
+
+export function resolveScrollTargetRow(cursorY: number, lastContentRow: number, rows: number): number {
+  const count = Math.max(1, Math.floor(rows));
+  return Math.max(0, Math.min(count - 1, Math.max(Math.floor(cursorY), Math.floor(lastContentRow))));
 }
 
 export function cursorScrollTop(input: CursorScrollInput): number {
   const rows = Math.max(1, Math.floor(input.rows));
+  const paddingTop = Math.max(0, input.paddingTop ?? 0);
+  const paddingBottom = Math.max(0, input.paddingBottom ?? 0);
   const rowHeight = input.screenHeight > 0 ? input.screenHeight / rows : 0;
   const cursorRow = Math.max(0, Math.min(rows - 1, Math.floor(input.cursorY)));
   const maxScroll = Math.max(0, input.scrollHeight - input.clientHeight);
   if (rowHeight <= 0) return maxScroll;
-  const cursorTop = cursorRow * rowHeight;
+  const cursorTop = paddingTop + cursorRow * rowHeight;
   const cursorBottom = cursorTop + rowHeight;
+  const desiredBottom = cursorBottom + paddingBottom;
   const viewBottom = input.scrollTop + input.clientHeight;
-  if (cursorBottom > viewBottom) {
-    return Math.min(maxScroll, Math.max(0, cursorBottom - input.clientHeight));
+  if (desiredBottom > viewBottom) {
+    return Math.min(maxScroll, Math.max(0, desiredBottom - input.clientHeight));
   }
   if (cursorTop < input.scrollTop) {
     return Math.min(maxScroll, Math.max(0, cursorTop - rowHeight));

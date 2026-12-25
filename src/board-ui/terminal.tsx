@@ -2,7 +2,15 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { Icon } from "./icons.js";
-import { cursorScrollTop, resolveFollowAfterScroll, resolveWheelRoute } from "../core/terminal-scroll.js";
+import { copyTextToClipboard } from "./clipboard.js";
+import { resolveTerminalModeView } from "./terminal-mode.js";
+import {
+  cursorScrollTop, findLastContentRow, resolveFollowAfterScroll, resolveScrollTargetRow, resolveWheelRoute,
+} from "../core/terminal-scroll.js";
+import {
+  EMPTY_MOUSE_TRACKING_STATE, encodeUtf8Base64, filterMouseTrackingBytes, filterMouseTrackingText, splitUtf8Text,
+  type MouseTrackingFilterState,
+} from "../core/terminal-stream.js";
 
 export type TerminalGroup = "working" | "needs_attention" | "idle" | "finished";
 
@@ -34,10 +42,13 @@ export const GROUP_LABELS: Record<TerminalGroup, string> = {
 };
 
 type StreamPhase = "connecting" | "live" | "reconnecting" | "snapshot";
+type TerminalMode = "interactive" | "observe";
 
 interface StreamMetaPayload {
   id?: string;
   mode?: string;
+  streamId?: string | null;
+  fallbackReason?: string;
   cols?: number | null;
   rows?: number | null;
   state?: string;
@@ -88,16 +99,38 @@ function screenHeightFor(term: Terminal): number {
   return Number.parseFloat(screen?.style.height ?? "") || screen?.offsetHeight || 0;
 }
 
-function scrollTerminalToCursor(term: Terminal, wrap: HTMLDivElement | null, onScrollTop?: (top: number) => void): void {
-  if (!wrap) return;
+function wrapVerticalPadding(wrap: HTMLDivElement): { paddingTop: number; paddingBottom: number } {
+  if (typeof window === "undefined" || typeof window.getComputedStyle !== "function") {
+    return { paddingTop: 0, paddingBottom: 0 };
+  }
+  const style = window.getComputedStyle(wrap);
+  const paddingTop = Number.parseFloat(style.paddingTop ?? "") || 0;
+  const paddingBottom = Number.parseFloat(style.paddingBottom ?? "") || 0;
+  return { paddingTop, paddingBottom };
+}
+
+function targetRowFor(term: Terminal): number {
   const buffer = term.buffer.active;
+  const lastContentRow = findLastContentRow(
+    term.rows,
+    row => buffer.getLine(buffer.baseY + row) ?? buffer.getLine(buffer.viewportY + row),
+  );
+  return resolveScrollTargetRow(buffer.cursorY, lastContentRow, term.rows);
+}
+
+function scrollTerminalToCursor(term: Terminal, wrap: HTMLDivElement | null, onScrollTop?: (top: number) => void, interactive = false): void {
+  if (!wrap || interactive) return;
+  const padding = wrapVerticalPadding(wrap);
+  const targetRow = targetRowFor(term);
   const nextTop = cursorScrollTop({
     screenHeight: screenHeightFor(term),
     rows: term.rows,
-    cursorY: buffer.cursorY,
+    cursorY: targetRow,
     scrollTop: wrap.scrollTop,
     clientHeight: wrap.clientHeight,
     scrollHeight: wrap.scrollHeight,
+    paddingTop: padding.paddingTop,
+    paddingBottom: padding.paddingBottom,
   });
   if (Math.abs(nextTop - wrap.scrollTop) >= 0.5) {
     wrap.scrollTop = nextTop;
@@ -136,11 +169,70 @@ export function TerminalDrawer({
   const fixedSizeRef = useRef<{ cols: number; rows: number } | null>(null);
   const stickToBottomRef = useRef(true);
   const observedScrollTopRef = useRef(0);
+  const interactiveActiveRef = useRef(false);
+  const streamIdRef = useRef<string | null>(null);
+  const inputGenerationRef = useRef(0);
+  const pendingInputRef = useRef("");
+  const inputFlushScheduledRef = useRef(false);
+  const inputQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const resizeTimerRef = useRef<number>(0);
+  const lastSentSizeRef = useRef<{ cols: number; rows: number } | null>(null);
+  const requestResizeRef = useRef<((cols: number, rows: number) => void) | null>(null);
+  const setInteractiveLayoutRef = useRef<((active: boolean) => void) | null>(null);
+  const mouseFilterRef = useRef<MouseTrackingFilterState>(EMPTY_MOUSE_TRACKING_STATE);
+  const onToastRef = useRef(onToast);
+  onToastRef.current = onToast;
+  const copySelectionRef = useRef<() => Promise<void>>(async () => {});
   const [phase, setPhase] = useState<StreamPhase>(terminal.state === "live" ? "connecting" : "snapshot");
   const [dims, setDims] = useState<{ cols: number; rows: number } | null>(null);
   const [lineCount, setLineCount] = useState(0);
   const [expanded, setExpanded] = useState(false);
   const [reloadNonce, setReloadNonce] = useState(0);
+  const [modePref, setModePref] = useState<TerminalMode>("interactive");
+  const [interactiveActive, setInteractiveActive] = useState(false);
+  const [fallbackReason, setFallbackReason] = useState<string | null>(null);
+  const [hasSelection, setHasSelection] = useState(false);
+
+  const queueTerminalInput = (data: string) => {
+    if (!data || !interactiveActiveRef.current || !streamIdRef.current) return;
+    pendingInputRef.current += data;
+    if (inputFlushScheduledRef.current) return;
+    inputFlushScheduledRef.current = true;
+    void Promise.resolve().then(() => {
+      inputFlushScheduledRef.current = false;
+      const text = pendingInputRef.current;
+      pendingInputRef.current = "";
+      if (!text) return;
+      const streamId = streamIdRef.current;
+      const generation = inputGenerationRef.current;
+      if (!streamId || !interactiveActiveRef.current) return;
+      for (const chunk of splitUtf8Text(text)) {
+        const payload = encodeUtf8Base64(chunk);
+        inputQueueRef.current = inputQueueRef.current.then(async () => {
+          if (generation !== inputGenerationRef.current || streamIdRef.current !== streamId) return;
+          try {
+            await fetch("/api/terminals/input", {
+              method: "POST",
+              credentials: "same-origin",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ streamId, data: payload }),
+            });
+          } catch {
+            /* input delivery is best-effort; subsequent keystrokes continue in order */
+          }
+        }).catch(() => undefined);
+      }
+    });
+  };
+
+  const copySelection = async () => {
+    const term = termRef.current;
+    const selection = term?.getSelection() ?? "";
+    if (!selection) return;
+    const copied = await copyTextToClipboard(selection);
+    onToastRef.current(copied ? "已复制选中内容" : "复制失败，请手动复制");
+  };
+  copySelectionRef.current = copySelection;
 
   useEffect(() => {
     const host = hostRef.current;
@@ -184,6 +276,31 @@ export function TerminalDrawer({
     term.loadAddon(fit);
     term.open(host);
     termRef.current = term;
+    term.attachCustomKeyEventHandler((event: KeyboardEvent) => {
+      if (event.type !== "keydown") return true;
+      const key = event.key.toLowerCase();
+      const commandKey = event.ctrlKey || event.metaKey;
+      if (commandKey && !event.altKey && key === "v") return true;
+      const hasSelection = term.hasSelection();
+      if (hasSelection && commandKey && !event.altKey && key === "c") {
+        event.preventDefault();
+        event.stopPropagation();
+        void copySelectionRef.current();
+        return false;
+      }
+      if (event.metaKey && !event.altKey && key === "c") return true;
+      if (event.ctrlKey && !event.shiftKey && !event.altKey && key === "c") {
+        return interactiveActiveRef.current;
+      }
+      return true;
+    });
+    const selectionDisposable = term.onSelectionChange(() => {
+      if (!disposed) setHasSelection(term.hasSelection());
+    });
+    const dataDisposable = term.onData(data => {
+      if (disposed) return;
+      queueTerminalInput(data);
+    });
     const handleWheel = (event: WheelEvent) => {
       if (disposed) return;
       const wrap = wrapRef.current;
@@ -248,15 +365,60 @@ export function TerminalDrawer({
       }
     };
 
+    const fitInteractive = () => {
+      if (disposed || !interactiveActiveRef.current) return;
+      fixedSizeRef.current = null;
+      host.style.width = "";
+      host.style.height = "";
+      try {
+        fit.fit();
+      } catch {
+        /* container not laid out yet */
+      }
+      const wrapNow = wrapRef.current;
+      if (wrapNow) {
+        wrapNow.scrollTop = 0;
+        wrapNow.scrollLeft = 0;
+        observedScrollTopRef.current = 0;
+      }
+      stickToBottomRef.current = true;
+      const actualCols = Math.max(2, term.cols || 80);
+      const actualRows = Math.max(1, term.rows || 24);
+      setDims({ cols: actualCols, rows: actualRows });
+      requestResizeRef.current?.(actualCols, actualRows);
+    };
+
     const fitNow = () => {
       if (disposed) return;
+      if (interactiveActiveRef.current) {
+        fitInteractive();
+        return;
+      }
       if (fixedSizeRef.current) return;
       fitToContainer();
     };
     fitNowRef.current = fitNow;
 
+    const applyInteractiveLayout = (active: boolean) => {
+      if (disposed) return;
+      interactiveActiveRef.current = active;
+      if (active) {
+        term.options.disableStdin = false;
+        fitInteractive();
+        term.focus();
+      } else {
+        term.options.disableStdin = true;
+      }
+    };
+    setInteractiveLayoutRef.current = applyInteractiveLayout;
+
     const syncHostToScreen = () => {
       if (disposed) return;
+      if (interactiveActiveRef.current) {
+        host.style.width = "";
+        host.style.height = "";
+        return;
+      }
       const screen = host.querySelector(".xterm-screen") as HTMLElement | null;
       if (!screen) return;
       const width = Number.parseFloat(screen.style.width) || screen.offsetWidth;
@@ -273,12 +435,16 @@ export function TerminalDrawer({
         if (disposed) return;
         syncHostToScreen();
         if (!stickToBottomRef.current) return;
-        scrollTerminalToCursor(term, wrapRef.current, top => { observedScrollTopRef.current = top; });
+        scrollTerminalToCursor(term, wrapRef.current, top => { observedScrollTopRef.current = top; }, interactiveActiveRef.current);
       });
     };
 
     const applyFixedSize = (cols: number, rows: number, mode: "live" | "snapshot" = "live") => {
       if (disposed) return;
+      if (mode === "live" && interactiveActiveRef.current) {
+        fitInteractive();
+        return;
+      }
       let targetCols = Math.max(2, Math.floor(cols));
       const targetRows = Math.max(1, Math.floor(rows));
       if (mode === "snapshot") {
@@ -339,9 +505,13 @@ export function TerminalDrawer({
       wrap?.removeEventListener("wheel", handleWheel, { capture: true });
       window.removeEventListener("resize", fitNow);
       observer?.disconnect();
+      selectionDisposable.dispose();
+      dataDisposable.dispose();
       fitNowRef.current = null;
       applyFixedSizeRef.current = null;
       clearFixedSizeRef.current = null;
+      setInteractiveLayoutRef.current = null;
+      interactiveActiveRef.current = false;
       fixedSizeRef.current = null;
       host.style.width = "";
       host.style.height = "";
@@ -359,6 +529,45 @@ export function TerminalDrawer({
     let snapshotRequested = false;
     const controller = new AbortController();
     stickToBottomRef.current = true;
+    mouseFilterRef.current = EMPTY_MOUSE_TRACKING_STATE;
+
+    const clearResizeTimer = () => {
+      if (resizeTimerRef.current) {
+        clearTimeout(resizeTimerRef.current);
+        resizeTimerRef.current = 0;
+      }
+    };
+
+    const resetInteractiveState = () => {
+      interactiveActiveRef.current = false;
+      streamIdRef.current = null;
+      inputGenerationRef.current += 1;
+      pendingInputRef.current = "";
+      lastSentSizeRef.current = null;
+      clearResizeTimer();
+      setInteractiveActive(false);
+      setInteractiveLayoutRef.current?.(false);
+    };
+
+    const scheduleResize = (cols: number, rows: number) => {
+      if (disposed) return;
+      if (!interactiveActiveRef.current || !streamIdRef.current) return;
+      clearResizeTimer();
+      resizeTimerRef.current = window.setTimeout(() => {
+        resizeTimerRef.current = 0;
+        const streamId = streamIdRef.current;
+        if (!streamId || !interactiveActiveRef.current) return;
+        if (lastSentSizeRef.current && lastSentSizeRef.current.cols === cols && lastSentSizeRef.current.rows === rows) return;
+        lastSentSizeRef.current = { cols, rows };
+        void fetch("/api/terminals/resize", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ streamId, cols, rows }),
+        }).catch(() => { /* transient resize failure */ });
+      }, 120);
+    };
+    requestResizeRef.current = scheduleResize;
 
     const closeSource = () => {
       if (!source) return;
@@ -373,11 +582,13 @@ export function TerminalDrawer({
     const scrollToCursor = () => {
       if (disposed) return;
       term.scrollToBottom();
-      scrollTerminalToCursor(term, wrapRef.current, top => { observedScrollTopRef.current = top; });
+      scrollTerminalToCursor(term, wrapRef.current, top => { observedScrollTopRef.current = top; }, interactiveActiveRef.current);
     };
 
     const loadSnapshot = async () => {
       setPhase("snapshot");
+      setFallbackReason(null);
+      resetInteractiveState();
       try {
         const response = await fetch(`/api/terminals/read?id=${encodeURIComponent(address)}&lines=200`, {
           credentials: "same-origin",
@@ -390,6 +601,7 @@ export function TerminalDrawer({
         const cols = positiveInt(payload.cols);
         const rows = positiveInt(payload.rows);
         term.reset();
+        mouseFilterRef.current = EMPTY_MOUSE_TRACKING_STATE;
         clearFixedSizeRef.current?.();
         if (cols !== null && rows !== null) {
           setDims({ cols, rows });
@@ -398,7 +610,9 @@ export function TerminalDrawer({
           setDims(null);
         }
         setLineCount(output.split(/\r?\n/).length);
-        term.write(normalizeSnapshotText(output), () => {
+        const filteredSnapshot = filterMouseTrackingText(EMPTY_MOUSE_TRACKING_STATE, normalizeSnapshotText(output));
+        mouseFilterRef.current = EMPTY_MOUSE_TRACKING_STATE;
+        term.write(filteredSnapshot.text, () => {
           if (disposed || termRef.current !== term) return;
           stickToBottomRef.current = true;
           scrollToCursor();
@@ -407,6 +621,7 @@ export function TerminalDrawer({
         if (disposed || (error as { name?: string } | null)?.name === "AbortError") return;
         setLineCount(0);
         term.reset();
+        mouseFilterRef.current = EMPTY_MOUSE_TRACKING_STATE;
         term.write(`读取失败: ${error instanceof Error ? error.message : String(error)}`);
       }
     };
@@ -422,21 +637,30 @@ export function TerminalDrawer({
     const wrap = wrapRef.current;
     if (wrap) {
       wrap.scrollTop = 0;
+      wrap.scrollLeft = 0;
       observedScrollTopRef.current = 0;
     }
     setDims(null);
     setLineCount(0);
+    setFallbackReason(null);
+    setInteractiveActive(false);
+    interactiveActiveRef.current = false;
 
     if (terminal.state !== "live") {
       requestSnapshot();
     } else {
       setPhase("connecting");
       term.reset();
+      mouseFilterRef.current = EMPTY_MOUSE_TRACKING_STATE;
       fitNowRef.current?.();
       if (typeof EventSource === "undefined") {
         requestSnapshot();
       } else {
-        source = new EventSource(`/api/terminals/stream?id=${encodeURIComponent(address)}&history=200`);
+        const initialCols = Math.max(2, term.cols || 80);
+        const initialRows = Math.max(1, term.rows || 24);
+        const modeQuery = modePref === "interactive" ? "interactive" : "observe";
+        const sizeQuery = modeQuery === "interactive" ? `&cols=${initialCols}&rows=${initialRows}` : "";
+        source = new EventSource(`/api/terminals/stream?id=${encodeURIComponent(address)}&history=200&mode=${modeQuery}${sizeQuery}`);
         let gotMeta = false;
         source.onopen = () => {
           if (!disposed && !gotMeta) setPhase("connecting");
@@ -453,18 +677,58 @@ export function TerminalDrawer({
             requestSnapshot();
             return;
           }
+          if (meta.mode === "interactive" && typeof meta.streamId === "string" && meta.streamId) {
+            const reconnected = gotMeta;
+            gotMeta = true;
+            if (reconnected) {
+              term.reset();
+              mouseFilterRef.current = EMPTY_MOUSE_TRACKING_STATE;
+              stickToBottomRef.current = true;
+              const currentWrap = wrapRef.current;
+              if (currentWrap) {
+                currentWrap.scrollTop = 0;
+                currentWrap.scrollLeft = 0;
+                observedScrollTopRef.current = 0;
+              }
+            }
+            streamIdRef.current = meta.streamId;
+            inputGenerationRef.current += 1;
+            pendingInputRef.current = "";
+            lastSentSizeRef.current = null;
+            setFallbackReason(null);
+            setPhase("live");
+            setInteractiveActive(true);
+            setInteractiveLayoutRef.current?.(true);
+            if (!term.cols || !term.rows) {
+              setDims({
+                cols: positiveInt(meta.cols) ?? 80,
+                rows: positiveInt(meta.rows) ?? 24,
+              });
+            }
+            return;
+          }
           if (meta.mode !== "live") return;
           const reconnected = gotMeta;
           gotMeta = true;
           if (reconnected) {
             term.reset();
+            mouseFilterRef.current = EMPTY_MOUSE_TRACKING_STATE;
             stickToBottomRef.current = true;
-            const wrap = wrapRef.current;
-            if (wrap) {
-              wrap.scrollTop = 0;
+            const currentWrap = wrapRef.current;
+            if (currentWrap) {
+              currentWrap.scrollTop = 0;
+              currentWrap.scrollLeft = 0;
               observedScrollTopRef.current = 0;
             }
           }
+          streamIdRef.current = null;
+          inputGenerationRef.current += 1;
+          pendingInputRef.current = "";
+          lastSentSizeRef.current = null;
+          clearResizeTimer();
+          setFallbackReason(typeof meta.fallbackReason === "string" && meta.fallbackReason ? meta.fallbackReason : null);
+          setInteractiveActive(false);
+          setInteractiveLayoutRef.current?.(false);
           const cols = positiveInt(meta.cols) ?? 80;
           const rows = positiveInt(meta.rows) ?? 24;
           setDims({ cols, rows });
@@ -475,12 +739,16 @@ export function TerminalDrawer({
           if (disposed) return;
           const payload = parseEventPayload<{ data?: string }>(event);
           if (!payload || typeof payload.data !== "string") return;
-          let bytes: Uint8Array;
+          let rawBytes: Uint8Array;
           try {
-            bytes = decodeBase64Chunk(payload.data);
+            rawBytes = decodeBase64Chunk(payload.data);
           } catch {
             return;
           }
+          const filtered = filterMouseTrackingBytes(mouseFilterRef.current, rawBytes);
+          mouseFilterRef.current = filtered.state;
+          const bytes = filtered.bytes;
+          if (bytes.length === 0) return;
           term.write(bytes, () => {
             if (disposed || termRef.current !== term) return;
             if (stickToBottomRef.current) scrollToCursor();
@@ -488,6 +756,7 @@ export function TerminalDrawer({
         });
         source.addEventListener("size", event => {
           if (disposed) return;
+          if (interactiveActiveRef.current) return;
           const payload = parseEventPayload<StreamSizePayload>(event);
           if (!payload) return;
           const cols = positiveInt(payload.cols);
@@ -507,8 +776,14 @@ export function TerminalDrawer({
       disposed = true;
       closeSource();
       controller.abort();
+      requestResizeRef.current = null;
+      clearResizeTimer();
+      streamIdRef.current = null;
+      inputGenerationRef.current += 1;
+      pendingInputRef.current = "";
+      setInteractiveLayoutRef.current?.(false);
     };
-  }, [terminal.address, terminal.state, reloadNonce]);
+  }, [terminal.address, terminal.state, reloadNonce, modePref]);
 
   const handleWrapScroll = () => {
     const wrap = wrapRef.current;
@@ -518,14 +793,16 @@ export function TerminalDrawer({
     const term = termRef.current;
     let targetTop = top;
     if (term) {
-      const buffer = term.buffer.active;
+      const padding = wrapVerticalPadding(wrap);
       targetTop = cursorScrollTop({
         screenHeight: screenHeightFor(term),
         rows: term.rows,
-        cursorY: buffer.cursorY,
+        cursorY: targetRowFor(term),
         scrollTop: top,
         clientHeight: wrap.clientHeight,
         scrollHeight: wrap.scrollHeight,
+        paddingTop: padding.paddingTop,
+        paddingBottom: padding.paddingBottom,
       });
     }
     const following = resolveFollowAfterScroll({
@@ -544,8 +821,19 @@ export function TerminalDrawer({
     stickToBottomRef.current = !buffer || buffer.viewportY >= buffer.baseY;
   };
 
+  const modeView = resolveTerminalModeView({
+    phase,
+    terminalLive: terminal.state === "live",
+    modePref,
+    interactiveActive,
+    fallbackReason,
+  });
+  const effectiveMode: TerminalMode = modeView.effectiveMode;
+  const interactiveDisabled = modeView.interactiveDisabled;
   const statusLabel = phase === "live"
-    ? (dims ? `LIVE · ${dims.cols}×${dims.rows}` : "LIVE")
+    ? interactiveActive
+      ? (dims ? `INTERACTIVE · ${dims.cols}×${dims.rows}` : "INTERACTIVE")
+      : (dims ? `LIVE · ${dims.cols}×${dims.rows}` : "LIVE")
     : phase === "reconnecting"
       ? "RECONNECTING"
       : phase === "connecting"
@@ -557,12 +845,9 @@ export function TerminalDrawer({
 
   const copyCommand = async () => {
     const command = `hc attach ${terminal.address}`;
-    try {
-      await navigator.clipboard.writeText(command);
-      onToast(`已复制命令: ${command}`);
-    } catch {
-      onToast(command);
-    }
+    const copied = await copyTextToClipboard(command);
+    if (copied) onToast(`已复制命令: ${command}`);
+    else onToast(command);
   };
 
   return (
@@ -608,6 +893,33 @@ export function TerminalDrawer({
             </button>
           </div>
           <div class="inspector-actions-group">
+            <div class="terminal-mode-toggle" role="group" aria-label="终端模式">
+              <button
+                type="button"
+                class={`btn btn-sm${effectiveMode === "interactive" ? " is-active" : ""}`}
+                aria-pressed={effectiveMode === "interactive"}
+                disabled={interactiveDisabled}
+                title={interactiveDisabled && fallbackReason ? fallbackReason : "交互输入与自适应尺寸"}
+                onClick={() => setModePref("interactive")}
+              >交互</button>
+              <button
+                type="button"
+                class={`btn btn-sm${effectiveMode === "observe" ? " is-active" : ""}`}
+                aria-pressed={effectiveMode === "observe"}
+                title="只读观察终端"
+                onClick={() => setModePref("observe")}
+              >只读</button>
+            </div>
+            <button
+              type="button"
+              class="btn btn-sm"
+              disabled={!hasSelection}
+              title="复制选中的终端文本"
+              onMouseDown={event => event.preventDefault()}
+              onClick={() => void copySelection()}
+            >
+              <Icon name="copy" size={13} /><span>复制选区</span>
+            </button>
             <button type="button" class="btn btn-sm" onClick={() => setReloadNonce(value => value + 1)}>
               <Icon name="refresh" size={13} /><span>刷新</span>
             </button>
@@ -639,14 +951,38 @@ export function TerminalDrawer({
           <div class="terminal-viewport-bar">
             <span class="terminal-vp-title mono">
               <Icon name="terminal" size={12} />
-              {phase === "snapshot" ? `hc read ${terminal.address} · ${lineCount} lines` : `hc attach --observe ${terminal.address}`}
+              {phase === "snapshot"
+                ? `hc read ${terminal.address} · ${lineCount} lines`
+                : interactiveActive
+                  ? `hc attach ${terminal.address}`
+                  : `hc attach --observe ${terminal.address}`}
             </span>
             <div class="terminal-vp-meta mono">
-              <span class={`terminal-vp-state ${phase}`}>{statusLabel}</span>
+              <span class={`terminal-vp-state ${phase}${interactiveActive ? " interactive" : ""}`}>{statusLabel}</span>
             </div>
           </div>
-          <div class="terminal-surface-wrap" ref={wrapRef} onScroll={handleWrapScroll}>
-            <div class="terminal-surface" ref={hostRef} role="log" aria-label="终端输出日志" />
+          <div
+            class="terminal-surface-wrap"
+            ref={wrapRef}
+            onScroll={handleWrapScroll}
+            onKeyDown={event => {
+              if (event.key === "Escape" && interactiveActiveRef.current) {
+                const target = event.target as Node | null;
+                if (target && hostRef.current?.contains(target)) {
+                  event.stopPropagation();
+                }
+              }
+            }}
+          >
+            <div
+              class="terminal-surface"
+              ref={hostRef}
+              role="log"
+              aria-label="终端输出日志"
+              onClick={() => {
+                if (interactiveActiveRef.current) termRef.current?.focus();
+              }}
+            />
           </div>
         </div>
       </div>

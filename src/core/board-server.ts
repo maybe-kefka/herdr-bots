@@ -11,6 +11,7 @@ import {
   type BoardItem, type BoardServerInfo,
 } from "./board.js";
 import { boardIdleGraceMs } from "./board-config.js";
+import { HcFramedAttachSession, type HcAttachResult } from "./board-hc-framed.js";
 
 export type BoardTerminalGroup = "working" | "needs_attention" | "idle" | "finished";
 
@@ -53,6 +54,7 @@ export interface CreateBoardServerOptions {
   deliveryIntervalMs?: number;
   terminalStreamHeartbeatMs?: number;
   terminalObserverKillGraceMs?: number;
+  interactiveDetachGraceMs?: number;
   autoShutdown?: boolean;
   idleGraceMs?: number;
   sessionSweepIntervalMs?: number;
@@ -79,6 +81,17 @@ interface TerminalStreamSession {
   notifySize(cols: number, rows: number): void;
   close(): Promise<void>;
 }
+
+interface InteractiveTerminalSession {
+  readonly streamId: string;
+  readonly terminalId: string;
+  sendInput(dataBase64: string): boolean;
+  resize(cols: number, rows: number): boolean;
+  close(): Promise<void>;
+}
+
+const MAX_TERMINAL_INPUT_BYTES = 64 * 1024;
+const MAX_TERMINAL_INPUT_BASE64 = Math.ceil(MAX_TERMINAL_INPUT_BYTES / 3) * 4;
 
 export interface BoardServerController {
   readonly home: string;
@@ -123,6 +136,19 @@ function tokenEquals(candidate: string, expected: string): boolean {
 function parseDimension(value: unknown): number | null {
   const numeric = typeof value === "number" ? value : typeof value === "string" && value.trim() ? Number(value) : NaN;
   return Number.isFinite(numeric) && numeric > 0 ? Math.floor(numeric) : null;
+}
+
+function parseBoundedQueryInt(raw: string | null, min: number, max: number, name: string): number | null {
+  if (raw === null || raw.trim() === "") return null;
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) {
+    throw Object.assign(new Error(`Invalid ${name}`), { statusCode: 400 });
+  }
+  const value = Number(trimmed);
+  if (!Number.isInteger(value) || value < min || value > max) {
+    throw Object.assign(new Error(`Invalid ${name}`), { statusCode: 400 });
+  }
+  return value;
 }
 
 function terminalDimensions(raw: Record<string, unknown>, detail: Record<string, unknown> | null): { cols: number | null; rows: number | null } {
@@ -286,6 +312,7 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
   const hcOptions: HcExecOptions = { env };
   const streamHeartbeatMs = Math.max(10, Math.floor(options.terminalStreamHeartbeatMs ?? 15000));
   const observerKillGraceMs = Math.max(10, Math.floor(options.terminalObserverKillGraceMs ?? 500));
+  const interactiveDetachGraceMs = Math.max(10, Math.floor(options.interactiveDetachGraceMs ?? 250));
   const idleGraceMs = options.idleGraceMs ?? boardIdleGraceMs(env);
   if (!Number.isInteger(idleGraceMs) || idleGraceMs < 0) {
     throw new Error(`Invalid board idle grace "${String(options.idleGraceMs)}": expected a non-negative integer.`);
@@ -316,6 +343,9 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
   const workspaces: string[] = [home];
   const stopHooks: Array<() => void> = [];
   const terminalStreams = new Set<TerminalStreamSession>();
+  const interactiveStreams = new Map<string, InteractiveTerminalSession>();
+  const pendingInteractiveClosures = new Set<Promise<void>>();
+  const activeInteractiveConnects = new Set<{ cancel(): Promise<void> }>();
   const sseClients = new Set<ServerResponse>();
   const sseTimers = new Map<ServerResponse, NodeJS.Timeout>();
   let httpServer: Server | null = null;
@@ -356,6 +386,15 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
       if (!existsSync(candidate) || findRegistered(candidate)) continue;
       workspaces.push(candidate);
     }
+  }
+
+  function trackInteractiveClosure(promise: Promise<void>): Promise<void> {
+    pendingInteractiveClosures.add(promise);
+    void promise.then(
+      () => { pendingInteractiveClosures.delete(promise); },
+      () => { pendingInteractiveClosures.delete(promise); },
+    );
+    return promise;
   }
 
   function persistWorkspaces(): void {
@@ -1003,6 +1042,13 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
         const rawHistory = url.searchParams.get("history");
         const parsedHistory = rawHistory === null || rawHistory.trim() === "" ? 200 : Number(rawHistory);
         const history = Number.isFinite(parsedHistory) ? Math.max(0, Math.min(2000, Math.floor(parsedHistory))) : 200;
+        const rawMode = url.searchParams.get("mode");
+        let requestedMode: "interactive" | "observe";
+        if (rawMode === null || rawMode === "" || rawMode === "observe") requestedMode = "observe";
+        else if (rawMode === "interactive") requestedMode = "interactive";
+        else { sendJson(res, 400, { error: "Invalid stream mode" }); return; }
+        const queryCols = parseBoundedQueryInt(url.searchParams.get("cols"), 2, 500, "cols");
+        const queryRows = parseBoundedQueryInt(url.searchParams.get("rows"), 1, 300, "rows");
         if (!hcEnabled) { sendJson(res, 503, { error: "hc unavailable" }); return; }
         const detailResult = hcRun(["get", id, "--json"], { ...hcOptions, timeout: 3000 });
         if (detailResult.error) {
@@ -1019,6 +1065,10 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
         if (!detail) { sendJson(res, 502, { error: "hc get failed" }); return; }
         const state = typeof detail.state === "string" ? detail.state : "unknown";
         const dimensions = terminalDimensions({}, detail);
+        const targetCols = dimensions.cols ?? 80;
+        const targetRows = dimensions.rows ?? 24;
+        const interactiveCols = queryCols ?? targetCols;
+        const interactiveRows = queryRows ?? targetRows;
         res.writeHead(200, {
           ...SSE_HEADERS,
           "X-Content-Type-Options": "nosniff",
@@ -1032,20 +1082,101 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
           return;
         }
 
-        const cols = dimensions.cols ?? 80;
-        const rows = dimensions.rows ?? 24;
+        let fallbackReason: string | null = null;
+        let framed: HcFramedAttachSession | null = null;
+        let attached: HcAttachResult | null = null;
+        let streamAborted = false;
+        let cancelConnect: (() => Promise<void>) | null = null;
+        const onEarlyAbort = () => {
+          streamAborted = true;
+          if (cancelConnect) void cancelConnect();
+        };
+        req.once("close", onEarlyAbort);
+        req.once("aborted", onEarlyAbort);
+        res.once("close", onEarlyAbort);
+        res.once("error", onEarlyAbort);
+        const removeEarlyAbort = () => {
+          req.removeListener("close", onEarlyAbort);
+          req.removeListener("aborted", onEarlyAbort);
+          res.removeListener("close", onEarlyAbort);
+          res.removeListener("error", onEarlyAbort);
+        };
+        if (req.destroyed || res.destroyed || res.writableEnded || res.writableFinished) streamAborted = true;
+        if (requestedMode === "interactive") {
+          let manageable = false;
+          try {
+            validateManageableTerminal(id);
+            manageable = true;
+          } catch (error) {
+            fallbackReason = error instanceof Error ? error.message : String(error);
+          }
+          if (manageable && !streamAborted && !stopped) {
+            const candidate = new HcFramedAttachSession({ env });
+            let cancelPromise: Promise<void> | null = null;
+            const cancelCandidate = (): Promise<void> => {
+              if (!cancelPromise) {
+                cancelPromise = trackInteractiveClosure(candidate.terminate({
+                  detachWaitMs: interactiveDetachGraceMs,
+                  killGraceMs: observerKillGraceMs,
+                }).catch(() => undefined));
+              }
+              return cancelPromise;
+            };
+            const connectEntry = { cancel: cancelCandidate };
+            activeInteractiveConnects.add(connectEntry);
+            cancelConnect = cancelCandidate;
+            try {
+              attached = await candidate.attach({
+                terminal: id,
+                cols: interactiveCols,
+                rows: interactiveRows,
+                history,
+                observe: false,
+                resizeNotifications: true,
+              });
+              framed = candidate;
+            } catch (error) {
+              await cancelCandidate();
+              fallbackReason = error instanceof Error ? error.message : String(error);
+              framed = null;
+              attached = null;
+            } finally {
+              activeInteractiveConnects.delete(connectEntry);
+              cancelConnect = null;
+            }
+          }
+        }
+        removeEarlyAbort();
+        if (streamAborted || stopped || req.destroyed || res.destroyed || res.writableEnded || res.writableFinished) {
+          if (framed) {
+            await trackInteractiveClosure(framed.terminate({
+              detachWaitMs: interactiveDetachGraceMs,
+              killGraceMs: observerKillGraceMs,
+            }).catch(() => undefined));
+            framed = null;
+            attached = null;
+          }
+          return;
+        }
+        const streamId = framed && attached ? randomBytes(16).toString("base64url") : null;
+        const interactiveMetaCols = attached?.cols ?? interactiveCols;
+        const interactiveMetaRows = attached?.rows ?? interactiveRows;
         let cleaned = false;
         let child: ChildProcess | null = null;
         let heartbeat: NodeJS.Timeout | null = null;
         let killTimer: NodeJS.Timeout | null = null;
         let settleTimer: NodeJS.Timeout | null = null;
         let stopPromise: Promise<void> | null = null;
-        let lastCols = cols;
-        let lastRows = rows;
-        let session: TerminalStreamSession;
+        let interactiveStopPromise: Promise<void> | null = null;
+        let interactiveFailed = false;
+        let interactiveRemoteClosed = false;
+        let lastCols = targetCols;
+        let lastRows = targetRows;
+        let session: TerminalStreamSession | null = null;
+        let interactiveSession: InteractiveTerminalSession | null = null;
 
         function writeEvent(event: string, payload: unknown): boolean {
-          if (cleaned || res.writableEnded || res.writableFinished) return false;
+          if (cleaned || res.destroyed || res.writableEnded || res.writableFinished) return false;
           try {
             res.write(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`);
             return true;
@@ -1060,7 +1191,8 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
           cleaned = true;
           if (heartbeat) { clearInterval(heartbeat); heartbeat = null; }
           if (killTimer) { clearTimeout(killTimer); killTimer = null; }
-          terminalStreams.delete(session);
+          if (session) terminalStreams.delete(session);
+          if (streamId) interactiveStreams.delete(streamId);
           req.removeListener("close", onRequestClose);
           res.removeListener("close", onResponseClose);
           res.removeListener("error", onResponseError);
@@ -1069,7 +1201,7 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
           }
         }
 
-        function stopChild(): Promise<void> {
+        function stopObserveChild(): Promise<void> {
           const proc = child;
           if (!proc || proc.exitCode !== null || proc.signalCode !== null) return Promise.resolve();
           if (stopPromise) return stopPromise;
@@ -1100,6 +1232,23 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
           return stopPromise;
         }
 
+        function stopInteractiveChild(): Promise<void> {
+          const activeSession = framed;
+          if (!activeSession || !interactiveSession) return Promise.resolve();
+          if (interactiveStopPromise) return interactiveStopPromise;
+          const promise = activeSession.terminate({
+            detachWaitMs: interactiveRemoteClosed ? 0 : interactiveDetachGraceMs,
+            killGraceMs: observerKillGraceMs,
+          }).catch(() => undefined);
+          interactiveStopPromise = promise;
+          trackInteractiveClosure(promise);
+          return promise;
+        }
+
+        function stopChild(): Promise<void> {
+          return framed ? stopInteractiveChild() : stopObserveChild();
+        }
+
         function onRequestClose(): void {
           teardown();
           void stopChild();
@@ -1115,77 +1264,214 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
           void stopChild();
         }
 
-        function onChildStdout(chunk: Buffer): void {
+        function onObserveStdout(chunk: Buffer): void {
           if (!writeEvent("chunk", { data: chunk.toString("base64") })) {
             teardown();
             void stopChild();
           }
         }
 
-        function onChildError(): void {
+        function onObserveError(): void {
           if (cleaned) return;
           writeEvent("end", { id, reason: "observer-error" });
           teardown(true);
+          void stopChild();
         }
 
-        function onChildClose(code: number | null): void {
+        function onObserveClose(code: number | null): void {
           if (cleaned) return;
           const reason = code === 0 ? "finished" : "observer-exit";
           writeEvent("end", { id, reason });
           teardown(true);
         }
 
-        session = {
-          terminalId: id,
-          notifySize(nextCols: number, nextRows: number) {
-            if (cleaned) return;
-            if (nextCols === lastCols && nextRows === lastRows) return;
-            lastCols = nextCols;
-            lastRows = nextRows;
-            if (!writeEvent("size", { id, cols: nextCols, rows: nextRows })) {
-              teardown();
-              void stopChild();
-            }
-          },
-          async close() {
-            teardown(true);
-            await stopChild();
-          },
-        };
-        terminalStreams.add(session);
-        try {
-          res.write(`event: meta\ndata: ${JSON.stringify({ id, mode: "live", cols, rows, state })}\n\n`);
-        } catch {
-          teardown(true);
-          return;
+        function onSessionData(chunk: Buffer): void {
+          if (!writeEvent("chunk", { data: chunk.toString("base64") })) {
+            teardown();
+            void stopChild();
+          }
         }
+
+        function onSessionResize(size: { cols: number; rows: number }): void {
+          if (cleaned) return;
+          if (!writeEvent("size", { id, cols: size.cols, rows: size.rows })) {
+            teardown();
+            void stopChild();
+          }
+        }
+
+        function onSessionClose(info: unknown): void {
+          if (cleaned) return;
+          interactiveRemoteClosed = true;
+          const payload = isRecord(info) ? info : {};
+          const graceful = payload.graceful === true;
+          const code = typeof payload.code === "number" ? payload.code : null;
+          const reason = graceful || code === 0 ? "finished" : "interactive-exit";
+          writeEvent("end", { id, reason });
+          teardown(true);
+          void stopChild();
+        }
+
+        function onSessionError(): void {
+          if (cleaned) return;
+          interactiveFailed = true;
+          writeEvent("end", { id, reason: "interactive-error" });
+          teardown(true);
+          void stopChild();
+        }
+
+        if (framed && streamId && interactiveSession === null) {
+          interactiveSession = {
+            streamId,
+            terminalId: id,
+            sendInput(dataBase64: string) {
+              if (cleaned || interactiveFailed || !framed) return false;
+              return framed.sendInput(Buffer.from(dataBase64, "base64"));
+            },
+            resize(nextCols: number, nextRows: number) {
+              if (cleaned || interactiveFailed || !framed) return false;
+              return framed.sendResize(nextCols, nextRows);
+            },
+            async close() {
+              teardown(true);
+              await stopChild();
+            },
+          };
+          interactiveStreams.set(streamId, interactiveSession);
+          framed.on("data", onSessionData);
+          framed.on("resize", onSessionResize);
+          framed.on("close", onSessionClose);
+          framed.on("error", onSessionError);
+        } else {
+          session = {
+            terminalId: id,
+            notifySize(nextCols: number, nextRows: number) {
+              if (cleaned) return;
+              if (nextCols === lastCols && nextRows === lastRows) return;
+              lastCols = nextCols;
+              lastRows = nextRows;
+              if (!writeEvent("size", { id, cols: nextCols, rows: nextRows })) {
+                teardown();
+                void stopChild();
+              }
+            },
+            async close() {
+              teardown(true);
+              await stopChild();
+            },
+          };
+          terminalStreams.add(session);
+        }
+
+        const metaPayload = framed && streamId
+          ? { id, streamId, mode: "interactive", cols: interactiveMetaCols, rows: interactiveMetaRows, state }
+          : fallbackReason
+            ? { id, mode: "live", streamId: null, cols: targetCols, rows: targetRows, state, fallbackReason }
+            : { id, mode: "live", cols: targetCols, rows: targetRows, state };
         req.on("close", onRequestClose);
         res.on("close", onResponseClose);
         res.on("error", onResponseError);
+        try {
+          res.write(`event: meta\ndata: ${JSON.stringify(metaPayload)}\n\n`);
+        } catch {
+          teardown(true);
+          void stopChild();
+          return;
+        }
+        if (res.destroyed || res.writableEnded || res.writableFinished) {
+          teardown();
+          void stopChild();
+          return;
+        }
         heartbeat = setInterval(() => {
-          if (cleaned || res.writableEnded) return;
+          if (cleaned || res.destroyed || res.writableEnded) return;
           try {
             res.write(": ping\n\n");
           } catch {
             teardown();
             void stopChild();
+            return;
+          }
+          if (res.destroyed || res.writableEnded) {
+            teardown();
+            void stopChild();
           }
         }, streamHeartbeatMs);
         heartbeat.unref?.();
-        try {
-          child = spawn("hc", ["attach", "--observe", "--history", String(history), id], {
-            env,
-            stdio: ["ignore", "pipe", "pipe"],
-          });
-        } catch {
-          writeEvent("end", { id, reason: "observer-error" });
-          teardown(true);
+        if (!framed) {
+          try {
+            child = spawn("hc", ["attach", "--observe", "--history", String(history), id], {
+              env,
+              stdio: ["ignore", "pipe", "pipe"],
+            });
+          } catch {
+            writeEvent("end", { id, reason: "observer-error" });
+            teardown(true);
+            return;
+          }
+          child.stdout?.on("data", onObserveStdout);
+          child.stderr?.on("data", () => { /* observer notices are not streamed */ });
+          child.on("error", onObserveError);
+          child.on("close", onObserveClose);
+        }
+        return;
+      }
+
+      if (pathname === "/api/terminals/input" && method === "POST") {
+        const body = await readJsonBody(req);
+        if (typeof body.streamId !== "string" || !body.streamId.trim()) {
+          sendJson(res, 400, { error: "Expected a non-empty streamId" });
           return;
         }
-        child.stdout?.on("data", onChildStdout);
-        child.stderr?.on("data", () => { /* observer notices are not streamed */ });
-        child.on("error", onChildError);
-        child.on("close", onChildClose);
+        const streamId = body.streamId.trim();
+        const data = body.data;
+        if (typeof data !== "string" || !data || data.length > MAX_TERMINAL_INPUT_BASE64 ||
+            data.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) {
+          sendJson(res, 400, { error: "Expected base64 data up to 64 KiB" });
+          return;
+        }
+        const decoded = Buffer.from(data, "base64");
+        if (decoded.toString("base64") !== data || decoded.length > MAX_TERMINAL_INPUT_BYTES) {
+          sendJson(res, 400, { error: "Expected base64 data up to 64 KiB" });
+          return;
+        }
+        const stream = interactiveStreams.get(streamId);
+        if (!stream) {
+          sendJson(res, 404, { error: "Unknown or closed terminal stream" });
+          return;
+        }
+        if (!stream.sendInput(data)) {
+          sendJson(res, 404, { error: "Unknown or closed terminal stream" });
+          return;
+        }
+        sendJson(res, 200, { ok: true, streamId });
+        return;
+      }
+
+      if (pathname === "/api/terminals/resize" && method === "POST") {
+        const body = await readJsonBody(req);
+        if (typeof body.streamId !== "string" || !body.streamId.trim()) {
+          sendJson(res, 400, { error: "Expected a non-empty streamId" });
+          return;
+        }
+        const streamId = body.streamId.trim();
+        const cols = body.cols;
+        const rows = body.rows;
+        if (typeof cols !== "number" || !Number.isInteger(cols) || cols < 2 || cols > 500 ||
+            typeof rows !== "number" || !Number.isInteger(rows) || rows < 1 || rows > 300) {
+          sendJson(res, 400, { error: "Expected integer cols 2..500 and rows 1..300" });
+          return;
+        }
+        const stream = interactiveStreams.get(streamId);
+        if (!stream) {
+          sendJson(res, 404, { error: "Unknown or closed terminal stream" });
+          return;
+        }
+        if (!stream.resize(cols, rows)) {
+          sendJson(res, 404, { error: "Unknown or closed terminal stream" });
+          return;
+        }
+        sendJson(res, 200, { ok: true, streamId, cols, rows });
         return;
       }
 
@@ -1350,7 +1636,13 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
         hcEventsChild = null;
       }
       hcEventsAlive = false;
-      await Promise.all([...terminalStreams].map(session => session.close().catch(() => undefined)));
+      const inFlightCancels = [...activeInteractiveConnects].map(entry => entry.cancel().catch(() => undefined));
+      await Promise.all([
+        ...inFlightCancels,
+        ...[...terminalStreams].map(session => session.close().catch(() => undefined)),
+        ...[...interactiveStreams.values()].map(session => session.close().catch(() => undefined)),
+        ...[...pendingInteractiveClosures],
+      ]);
       for (const client of [...sseClients]) {
         try { client.end(); } catch { /* closed */ }
         const timer = sseTimers.get(client);
