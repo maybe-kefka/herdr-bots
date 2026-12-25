@@ -8175,10 +8175,14 @@ data: ${JSON.stringify(lifecycle)}
 
 // src/core/board-link.ts
 import { createHash } from "node:crypto";
-function positiveInteger(raw, fallback) {
-  if (!raw || !/^\d+$/.test(raw.trim())) return fallback;
-  const value = Number(raw.trim());
-  return Number.isInteger(value) && value > 0 ? value : fallback;
+function positiveInteger(raw, fallback, name) {
+  if (raw === void 0 || raw.trim() === "") return fallback;
+  const trimmed = raw.trim();
+  const value = Number(trimmed);
+  if (!/^\d+$/.test(trimmed) || !Number.isInteger(value) || value < 1) {
+    throw new Error(`Invalid ${name} "${raw}": expected a positive integer.`);
+  }
+  return value;
 }
 function sanitizeNamePart(tabId) {
   return tabId.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^[^a-z0-9]+/, "") || "tab";
@@ -8315,8 +8319,8 @@ async function runBoardLinkMode(options) {
   const env = options.env ?? process.env;
   const home = options.home;
   const hostHome = options.hostHome;
-  const pollMs = options.pollMs ?? positiveInteger(env.BOTS_BOARD_LINK_POLL_MS, 2e3);
-  const maxMisses = options.maxMisses ?? positiveInteger(env.BOTS_BOARD_LINK_MAX_MISSES, 3);
+  const pollMs = options.pollMs ?? positiveInteger(env.BOTS_BOARD_LINK_POLL_MS, 2e3, "BOTS_BOARD_LINK_POLL_MS");
+  const maxMisses = options.maxMisses ?? positiveInteger(env.BOTS_BOARD_LINK_MAX_MISSES, 3, "BOTS_BOARD_LINK_MAX_MISSES");
   let info = null;
   let acquired = false;
   let finishing = false;
@@ -8372,7 +8376,7 @@ async function runBoardLinkMode(options) {
   if (finishing) return done;
   if (!info || !acquired) {
     process.stderr.write("bots board link: target board is unavailable\n");
-    return 1;
+    return 0;
   }
   const targetInfo = info;
   const openUrl = tokenUrlFor(targetInfo);
@@ -11171,10 +11175,11 @@ function runtimeCliBinDir(home, options = {}) {
   const rawEntry = options.entryPath ?? cliEntryPath();
   const nodePath = options.nodePath ?? process.execPath;
   const root2 = resolve12(home);
-  const normalDir = join10(root2, ".herdr-bots", "runtime", "bin");
+  const runtimeDir = join10(root2, HERDR_BOTS_DIR_NAME, "runtime");
+  const normalDir = join10(runtimeDir, "bin");
   const worktreeRoot = findLinkedWorktreeRoot(rawEntry);
   if (!worktreeRoot || isInsideDir3(root2, worktreeRoot)) return normalDir;
-  return join10(root2, ".herdr-bots", "runtime", "bin-alt", runtimeCliShimKey(nodePath, rawEntry));
+  return join10(runtimeDir, "bin-alt", runtimeCliShimKey(nodePath, rawEntry));
 }
 
 // src/core/passthrough.ts

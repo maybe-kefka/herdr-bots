@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { cliEntryPath } from "./board.js";
+import { HERDR_BOTS_DIR_NAME } from "./paths.js";
 
 export interface RuntimeCliBinOptions {
   entryPath?: string;
@@ -56,8 +57,9 @@ export function runtimeCliBinDir(home: string, options: RuntimeCliBinOptions = {
   const rawEntry = options.entryPath ?? cliEntryPath();
   const nodePath = options.nodePath ?? process.execPath;
   const root = resolve(home);
-  const normalDir = join(root, ".herdr-bots", "runtime", "bin");
+  const runtimeDir = join(root, HERDR_BOTS_DIR_NAME, "runtime");
+  const normalDir = join(runtimeDir, "bin");
   const worktreeRoot = findLinkedWorktreeRoot(rawEntry);
   if (!worktreeRoot || isInsideDir(root, worktreeRoot)) return normalDir;
-  return join(root, ".herdr-bots", "runtime", "bin-alt", runtimeCliShimKey(nodePath, rawEntry));
+  return join(runtimeDir, "bin-alt", runtimeCliShimKey(nodePath, rawEntry));
 }

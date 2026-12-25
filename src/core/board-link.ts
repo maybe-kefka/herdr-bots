@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import {
   baseUrlFor, hcGetTerminal, hcRun, isPidAlive, isRecord, postBoardJson, postBoardJsonSync, probeBoardHealth,
-  readBoardServerInfo, sameBoardHome, tokenUrlFor, cliEntryPath, type BoardServerInfo, type HcExecOptions,
+  readBoardServerInfo, tokenUrlFor, cliEntryPath, type BoardServerInfo, type HcExecOptions,
 } from "./board.js";
 
 export interface BoardLinkPlanState {
@@ -44,10 +44,14 @@ export interface BoardLinkTerminateOptions {
   graceMs?: number;
 }
 
-function positiveInteger(raw: string | undefined, fallback: number): number {
-  if (!raw || !/^\d+$/.test(raw.trim())) return fallback;
-  const value = Number(raw.trim());
-  return Number.isInteger(value) && value > 0 ? value : fallback;
+function positiveInteger(raw: string | undefined, fallback: number, name: string): number {
+  if (raw === undefined || raw.trim() === "") return fallback;
+  const trimmed = raw.trim();
+  const value = Number(trimmed);
+  if (!/^\d+$/.test(trimmed) || !Number.isInteger(value) || value < 1) {
+    throw new Error(`Invalid ${name} "${raw}": expected a positive integer.`);
+  }
+  return value;
 }
 
 function sanitizeNamePart(tabId: string): string {
@@ -173,8 +177,9 @@ export async function runBoardLinkMode(options: BoardLinkModeOptions): Promise<n
   const env = options.env ?? process.env;
   const home = options.home;
   const hostHome = options.hostHome;
-  const pollMs = options.pollMs ?? positiveInteger(env.BOTS_BOARD_LINK_POLL_MS, 2000);
-  const maxMisses = options.maxMisses ?? positiveInteger(env.BOTS_BOARD_LINK_MAX_MISSES, 3);
+  const pollMs = options.pollMs ?? positiveInteger(env.BOTS_BOARD_LINK_POLL_MS, 2000, "BOTS_BOARD_LINK_POLL_MS");
+  const maxMisses = options.maxMisses
+    ?? positiveInteger(env.BOTS_BOARD_LINK_MAX_MISSES, 3, "BOTS_BOARD_LINK_MAX_MISSES");
   let info: BoardServerInfo | null = null;
   let acquired = false;
   let finishing = false;
@@ -233,7 +238,7 @@ export async function runBoardLinkMode(options: BoardLinkModeOptions): Promise<n
   if (finishing) return done;
   if (!info || !acquired) {
     process.stderr.write("bots board link: target board is unavailable\n");
-    return 1;
+    return 0;
   }
 
   const targetInfo = info;
