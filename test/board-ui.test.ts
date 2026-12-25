@@ -257,3 +257,61 @@ test("terminal scroll follow ignores programmatic and horizontal scroll while pa
   assert.equal(resolveFollowAfterScroll({ previousTop: 300, nextTop: 420, targetTop: 420, maxScroll: 1800 }), true);
   assert.equal(resolveFollowAfterScroll({ previousTop: 300, nextTop: 1780, targetTop: 420, maxScroll: 1800 }), true);
 });
+
+test("board UI ships the default hc tree view and capture-phase terminal wheel routing", () => {
+  const css = readFileSync(join(bundledDir, "styles.css"), "utf8");
+  const js = readFileSync(join(bundledDir, "app.js"), "utf8");
+  const terminalSource = readFileSync(join(PACKAGE_ROOT, "src", "board-ui", "terminal.tsx"), "utf8");
+  const mainSource = readFileSync(join(PACKAGE_ROOT, "src", "board-ui", "main.tsx"), "utf8");
+  const boardTsconfig = readFileSync(join(PACKAGE_ROOT, "tsconfig.board-ui.json"), "utf8");
+
+  // Three-mode Kanban switcher with hc tree as the default view.
+  assert.match(mainSource, /useState<"tree" \| "columns" \| "runs">\("tree"\)/, "kanbanMode must default to tree");
+  for (const label of ["hc tree", "状态列", "Team / Run"]) {
+    assert.ok(mainSource.includes(`>${label}</button>`), `main.tsx must render the ${label} mode button`);
+  }
+  assert.match(mainSource, /buildTerminalForest\(visibleTerminals\)/, "tree mode must build the forest from visible terminals");
+  assert.match(mainSource, /已结束历史终端 \(\{finishedCount\}\)/, "finished-only subtrees must collapse into a labeled history section");
+  assert.match(mainSource, /function renderTreeRows|const renderTreeRows/, "tree rows must render recursively");
+  assert.match(mainSource, /toggleTreeCollapsed/, "chevron must toggle tree collapse");
+  assert.match(mainSource, /term-tree-row/, "tree rows must carry connector/layout classes");
+  assert.match(mainSource, /class="term-tree-main"[\s\S]{0,400}onClick=\{\(\) => openTerminal\(terminal\.address\)\}/, "row body click must open the terminal drawer");
+  assert.match(mainSource, /term-tree-ask/, "linked open asks must render an inline ask badge on tree rows");
+
+  // Tree styles: connectors, chevrons, finished history, zero-overflow containment.
+  for (const selector of [
+    ".term-tree-view", ".term-tree-panel", ".term-tree-children", ".term-tree-row",
+    ".term-tree-chevron", ".term-tree-chevron-spacer", ".term-tree-title", ".term-tree-addr",
+    ".term-tree-meta", ".term-tree-ask", ".term-tree-history", ".term-tree-history-toggle",
+  ]) {
+    assert.ok(css.includes(selector), `styles.css missing ${selector}`);
+  }
+  assert.match(css, /\.term-tree-children\s*\{[^}]*border-left\s*:\s*1px solid/, "children container must draw a vertical tree connector");
+  assert.match(css, /\.term-tree-children > \.term-tree-item > \.term-tree-row::before\s*\{[^}]*border-top\s*:\s*1px solid/, "child rows must draw a horizontal connector");
+  assert.match(cssRuleBody(css, ".term-tree-view"), /min-width\s*:\s*0/, "tree view must not force horizontal overflow");
+  assert.match(cssRuleBody(css, ".term-tree-main"), /min-width\s*:\s*0/, "tree rows must shrink within the viewport");
+
+  // Shared pure modules are part of both TypeScript projects and the offline bundle.
+  assert.match(boardTsconfig, /"src\/core\/terminal-tree\.ts"/, "terminal-tree.ts must be included in tsconfig.board-ui.json");
+  assert.match(boardTsconfig, /"src\/core\/terminal-scroll\.ts"/, "terminal-scroll.ts must be included in tsconfig.board-ui.json");
+  for (const marker of ["hc tree", "已结束历史终端", "term-tree-children", "term-tree-history-toggle"]) {
+    assert.ok(js.includes(marker) || js.includes(escapeUnicode(marker)), `bundled app.js missing ${marker}`);
+  }
+
+  // Terminal wheel listener runs in capture phase with passive disabled and delegates to the pure router.
+  assert.match(terminalSource, /resolveWheelRoute/, "terminal.tsx must use resolveWheelRoute");
+  assert.match(terminalSource, /addEventListener\("wheel", handleWheel, \{ capture: true, passive: false \}\)/, "wheel listener must capture with passive false");
+  assert.match(terminalSource, /removeEventListener\("wheel", handleWheel, \{ capture: true \}\)/, "wheel listener must be removed on cleanup");
+  assert.match(terminalSource, /event\.preventDefault\(\)/, "handled wheel events must prevent default xterm scrolling");
+  assert.match(terminalSource, /event\.stopPropagation\(\)/, "handled wheel events must stop propagation to xterm");
+  assert.match(terminalSource, /term\.scrollLines\(route\.xtermScrollLines\)/, "route must drive xterm scrollback");
+  assert.match(terminalSource, /buffer\.viewportY[\s\S]{0,120}buffer\.baseY/, "wheel routing must read xterm scrollback position");
+  assert.match(terminalSource, /route\.stickToBottom !== null[\s\S]{0,100}stickToBottomRef\.current = route\.stickToBottom/, "wheel route must update sticky-bottom follow");
+  for (const marker of ['addEventListener("wheel", handleWheel, { capture: true, passive: false })', "resolveWheelRoute", "term.scrollLines(route.xtermScrollLines)", "term-tree-chevron", "已结束历史终端"]) {
+    assert.ok(js.includes(marker) || js.includes(escapeUnicode(marker)), `bundled app.js missing ${marker}`);
+  }
+});
+
+function escapeUnicode(text: string): string {
+  return [...text].map(ch => (ch.codePointAt(0)! > 0x7f ? `\\u${ch.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}` : ch)).join("");
+}

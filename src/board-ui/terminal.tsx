@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { Icon } from "./icons.js";
-import { cursorScrollTop, resolveFollowAfterScroll } from "../core/terminal-scroll.js";
+import { cursorScrollTop, resolveFollowAfterScroll, resolveWheelRoute } from "../core/terminal-scroll.js";
 
 export type TerminalGroup = "working" | "needs_attention" | "idle" | "finished";
 
@@ -184,6 +184,43 @@ export function TerminalDrawer({
     term.loadAddon(fit);
     term.open(host);
     termRef.current = term;
+    const handleWheel = (event: WheelEvent) => {
+      if (disposed) return;
+      const wrap = wrapRef.current;
+      if (!wrap) return;
+      const buffer = term.buffer.active;
+      const screenHeight = screenHeightFor(term);
+      const rowHeight = term.rows > 0 && screenHeight > 0 ? screenHeight / term.rows : 0;
+      const route = resolveWheelRoute({
+        deltaX: event.deltaX,
+        deltaY: event.deltaY,
+        deltaMode: event.deltaMode,
+        shiftKey: event.shiftKey,
+        pageHeight: wrap.clientHeight,
+        lineHeight: rowHeight > 0 ? rowHeight : undefined,
+        rowHeight,
+        wrapScrollTop: wrap.scrollTop,
+        wrapScrollLeft: wrap.scrollLeft,
+        wrapScrollHeight: wrap.scrollHeight,
+        wrapClientHeight: wrap.clientHeight,
+        wrapScrollWidth: wrap.scrollWidth,
+        wrapClientWidth: wrap.clientWidth,
+        xtermViewportY: buffer.viewportY,
+        xtermBaseY: buffer.baseY,
+      });
+      if (!route.handled) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (route.xtermScrollLines !== 0) term.scrollLines(route.xtermScrollLines);
+      if (Math.abs(route.wrapScrollLeft - wrap.scrollLeft) >= 0.5) wrap.scrollLeft = route.wrapScrollLeft;
+      if (Math.abs(route.wrapScrollTop - wrap.scrollTop) >= 0.5) {
+        observedScrollTopRef.current = route.wrapScrollTop;
+        wrap.scrollTop = route.wrapScrollTop;
+      }
+      if (route.stickToBottom !== null) stickToBottomRef.current = route.stickToBottom;
+    };
+    const wrap = wrapRef.current;
+    wrap?.addEventListener("wheel", handleWheel, { capture: true, passive: false });
     fixedSizeRef.current = null;
     host.style.width = "";
     host.style.height = "";
@@ -299,6 +336,7 @@ export function TerminalDrawer({
       disposed = true;
       cancelAnimationFrame(initialRaf);
       cancelAnimationFrame(sizeRaf);
+      wrap?.removeEventListener("wheel", handleWheel, { capture: true });
       window.removeEventListener("resize", fitNow);
       observer?.disconnect();
       fitNowRef.current = null;
@@ -498,7 +536,12 @@ export function TerminalDrawer({
     });
     if (following === null) return;
     observedScrollTopRef.current = top;
-    stickToBottomRef.current = following;
+    if (!following) {
+      stickToBottomRef.current = false;
+      return;
+    }
+    const buffer = term?.buffer.active;
+    stickToBottomRef.current = !buffer || buffer.viewportY >= buffer.baseY;
   };
 
   const statusLabel = phase === "live"

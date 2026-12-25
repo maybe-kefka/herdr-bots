@@ -1,0 +1,127 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { FOLLOW_BOTTOM_THRESHOLD, normalizeWheelDelta, resolveWheelRoute, type WheelRouteInput } from "../dist/core/terminal-scroll.js";
+
+function input(overrides: Partial<WheelRouteInput> = {}): WheelRouteInput {
+  return {
+    deltaX: 0,
+    deltaY: 0,
+    deltaMode: 0,
+    shiftKey: false,
+    pageHeight: 600,
+    lineHeight: 20,
+    rowHeight: 20,
+    wrapScrollTop: 0,
+    wrapScrollLeft: 0,
+    wrapScrollHeight: 1600,
+    wrapClientHeight: 600,
+    wrapScrollWidth: 2400,
+    wrapClientWidth: 900,
+    xtermViewportY: 0,
+    xtermBaseY: 0,
+    ...overrides,
+  };
+}
+
+test("normalizeWheelDelta converts pixel, line and page deltas", () => {
+  assert.deepEqual(normalizeWheelDelta({ deltaX: 12, deltaY: -36, deltaMode: 0 }), { x: 12, y: -36 });
+  assert.deepEqual(normalizeWheelDelta({ deltaX: 0, deltaY: -3, deltaMode: 1, lineHeight: 18 }), { x: 0, y: -54 });
+  assert.deepEqual(normalizeWheelDelta({ deltaX: 0, deltaY: 2, deltaMode: 2, pageHeight: 500 }), { x: 0, y: 1000 });
+  assert.deepEqual(normalizeWheelDelta({ deltaX: 0, deltaY: 1, deltaMode: 9 }), { x: 0, y: 1 });
+  // Missing dimensions fall back to safe line/page units.
+  assert.deepEqual(normalizeWheelDelta({ deltaX: 0, deltaY: 2, deltaMode: 1 }), { x: 0, y: 32 });
+  assert.deepEqual(normalizeWheelDelta({ deltaX: 0, deltaY: 1, deltaMode: 2 }), { x: 0, y: 600 });
+});
+
+test("horizontal wheel and Shift+wheel scroll the wrapper horizontally only when it overflows", () => {
+  const right = resolveWheelRoute(input({ deltaX: 120 }));
+  assert.equal(right.handled, true);
+  assert.equal(right.wrapScrollLeft, 120);
+  assert.equal(right.wrapScrollTop, 0);
+  assert.equal(right.xtermScrollLines, 0);
+  assert.equal(right.stickToBottom, null);
+
+  const shift = resolveWheelRoute(input({ deltaY: 90, shiftKey: true }));
+  assert.equal(shift.handled, true);
+  assert.equal(shift.wrapScrollLeft, 90);
+  assert.equal(shift.xtermScrollLines, 0);
+  assert.equal(shift.stickToBottom, null);
+
+  const clamped = resolveWheelRoute(input({ deltaX: 99999, wrapScrollLeft: 0 }));
+  assert.equal(clamped.wrapScrollLeft, 1500);
+
+  const noOverflow = resolveWheelRoute(input({ deltaX: 40, wrapScrollWidth: 900, wrapClientWidth: 900 }));
+  assert.equal(noOverflow.handled, false);
+  assert.equal(noOverflow.wrapScrollLeft, 0);
+});
+
+test("scrolling up first drains wrapper scrollTop, then scrolls xterm scrollback, and pauses follow", () => {
+  const wrapOnly = resolveWheelRoute(input({ deltaY: -60, wrapScrollTop: 60, xtermViewportY: 10, xtermBaseY: 20 }));
+  assert.equal(wrapOnly.handled, true);
+  assert.equal(wrapOnly.wrapScrollTop, 0);
+  assert.equal(wrapOnly.xtermScrollLines, 0);
+  assert.equal(wrapOnly.stickToBottom, false);
+
+  const remaining = resolveWheelRoute(input({ deltaY: -100, wrapScrollTop: 40, xtermViewportY: 10, xtermBaseY: 20 }));
+  assert.equal(remaining.wrapScrollTop, 0);
+  // 60px left at 20px/row => 3 lines.
+  assert.equal(remaining.xtermScrollLines, -3);
+  assert.equal(remaining.stickToBottom, false);
+
+  const topClamped = resolveWheelRoute(input({ deltaY: -200, wrapScrollTop: 0, xtermViewportY: 2, xtermBaseY: 20 }));
+  assert.equal(topClamped.xtermScrollLines, -2, "never scroll above available scrollback");
+  assert.equal(topClamped.stickToBottom, false);
+
+  const atTop = resolveWheelRoute(input({ deltaY: -50, wrapScrollTop: 0, xtermViewportY: 0, xtermBaseY: 20 }));
+  assert.equal(atTop.handled, true);
+  assert.equal(atTop.xtermScrollLines, 0);
+  assert.equal(atTop.stickToBottom, false);
+});
+
+test("scrolling down first drains xterm scrollback to baseY, then scrolls wrapper downward", () => {
+  const inScrollback = resolveWheelRoute(input({ deltaY: 40, wrapScrollTop: 500, xtermViewportY: 7, xtermBaseY: 10 }));
+  assert.equal(inScrollback.handled, true);
+  assert.equal(inScrollback.xtermScrollLines, 2);
+  assert.equal(inScrollback.wrapScrollTop, 500, "wrapper waits until xterm reaches baseY");
+  assert.equal(inScrollback.stickToBottom, false);
+
+  const spill = resolveWheelRoute(input({ deltaY: 60, wrapScrollTop: 900, xtermViewportY: 9, xtermBaseY: 10 }));
+  assert.equal(spill.xtermScrollLines, 1);
+  assert.equal(spill.wrapScrollTop, 940, "remaining 40px scrolls the wrapper");
+  assert.equal(spill.stickToBottom, false);
+
+  const wrapOnly = resolveWheelRoute(input({ deltaY: 100, wrapScrollTop: 900, xtermViewportY: 10, xtermBaseY: 10 }));
+  assert.equal(wrapOnly.xtermScrollLines, 0);
+  assert.equal(wrapOnly.wrapScrollTop, 1000);
+  assert.equal(wrapOnly.stickToBottom, true, "at wrapper bottom and xterm baseY follow resumes");
+
+  const clamped = resolveWheelRoute(input({ deltaY: 9999, wrapScrollTop: 900, xtermViewportY: 10, xtermBaseY: 10 }));
+  assert.equal(clamped.wrapScrollTop, 1000);
+  assert.equal(clamped.stickToBottom, true);
+});
+
+test("follow resumes only when both wrapper bottom threshold and xterm baseY are satisfied", () => {
+  const nearBottom = resolveWheelRoute(input({
+    deltaY: 4,
+    wrapScrollTop: 1000 - FOLLOW_BOTTOM_THRESHOLD + 1,
+    xtermViewportY: 10,
+    xtermBaseY: 10,
+  }));
+  assert.equal(nearBottom.stickToBottom, true, "within bottom threshold and xterm at baseY resumes follow");
+
+  const wrapperBottomStillScrollback = resolveWheelRoute(input({
+    deltaY: 4,
+    wrapScrollTop: 990,
+    xtermViewportY: 8,
+    xtermBaseY: 10,
+  }));
+  assert.equal(wrapperBottomStillScrollback.stickToBottom, false, "xterm still in scrollback never resumes follow");
+
+  const xtermBottomStillWrapperUp = resolveWheelRoute(input({
+    deltaY: 4,
+    wrapScrollTop: 600,
+    xtermViewportY: 10,
+    xtermBaseY: 10,
+  }));
+  assert.equal(xtermBottomStillWrapperUp.stickToBottom, false, "wrapper far from bottom never resumes follow");
+});

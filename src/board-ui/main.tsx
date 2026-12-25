@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { Icon } from "./icons.js";
 import { MarkdownView } from "./markdown.js";
 import { baseName, GROUP_LABELS, TerminalDrawer, type TerminalGroup, type TerminalView } from "./terminal.js";
+import { buildTerminalForest, countTreeNodes, type TerminalTreeRow } from "../core/terminal-tree.js";
 
 type BoardFieldType = "text" | "textarea" | "select" | "multiselect" | "boolean";
 
@@ -174,7 +175,9 @@ function App() {
   const [scopeAll, setScopeAll] = useState(false);
   const [view, setView] = useState<View>("inbox");
   const [lastInboxView, setLastInboxView] = useState<InboxView>("inbox");
-  const [kanbanMode, setKanbanMode] = useState<"columns" | "runs">("columns");
+  const [kanbanMode, setKanbanMode] = useState<"tree" | "columns" | "runs">("tree");
+  const [collapsedTreeIds, setCollapsedTreeIds] = useState<Set<string>>(() => new Set());
+  const [finishedExpanded, setFinishedExpanded] = useState(false);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [anchorId, setAnchorId] = useState<string | null>(null);
   const [splitFile, setSplitFile] = useState<SplitFile | null>(null);
@@ -651,7 +654,129 @@ function App() {
     );
   };
 
+  const toggleTreeCollapsed = (address: string) => {
+    setCollapsedTreeIds(prev => {
+      const next = new Set(prev);
+      if (next.has(address)) next.delete(address);
+      else next.add(address);
+      return next;
+    });
+  };
+
+  const renderTreeRows = (rows: TerminalTreeRow<TerminalView>[], nested = false) => (
+    <ul class={`term-tree-list${nested ? " term-tree-children" : ""}`}>
+      {rows.map(row => {
+        const terminal = row.terminal;
+        const hasChildren = row.children.length > 0;
+        const collapsed = collapsedTreeIds.has(terminal.address);
+        const linkedAskId = linkedAskFor(terminal);
+        const label = terminal.name || terminal.address;
+        const where = terminal.where ?? baseName(terminal.workspace ?? terminal.cwd);
+        const stateLabel = terminal.state === "live"
+          ? (GROUP_LABELS[terminal.group] ?? terminal.group)
+          : terminal.exitCode !== null ? `exit ${terminal.exitCode}` : terminal.state;
+        const metaParts = [
+          terminal.agent,
+          where,
+          terminal.turn !== null ? `turn ${terminal.turn}` : null,
+          stateLabel,
+        ].filter(Boolean);
+        return (
+          <li class="term-tree-item" key={terminal.address}>
+            <div class={`term-tree-row${selectedTerminalId === terminal.address ? " selected" : ""}${terminal.group === "needs_attention" ? " attention" : ""}`}>
+              {hasChildren ? (
+                <button
+                  type="button"
+                  class={`term-tree-chevron${collapsed ? "" : " open"}`}
+                  aria-expanded={!collapsed}
+                  aria-label={`${collapsed ? "展开" : "折叠"} ${label}`}
+                  onClick={event => {
+                    event.stopPropagation();
+                    toggleTreeCollapsed(terminal.address);
+                  }}
+                >
+                  <Icon name="chevronDown" size={12} />
+                </button>
+              ) : <span class="term-tree-chevron-spacer" aria-hidden="true" />}
+              <div
+                class="term-tree-main"
+                role="button"
+                tabIndex={0}
+                aria-label={`查看终端 ${label}`}
+                onClick={() => openTerminal(terminal.address)}
+                onKeyDown={event => {
+                  if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault();
+                    openTerminal(terminal.address);
+                  }
+                }}
+              >
+                <span class={`dot ${terminal.group}${terminal.group === "working" ? " pulse" : ""}`} />
+                <span class="term-tree-title">{label}</span>
+                <span class="term-tree-addr mono">{terminal.address}</span>
+                <span class="term-tree-meta">{metaParts.join(" · ")}</span>
+                {linkedAskId ? (
+                  <button
+                    type="button"
+                    class="term-tree-ask"
+                    onClick={event => {
+                      event.stopPropagation();
+                      jumpToItem(linkedAskId);
+                    }}
+                  >
+                    <Icon name="inbox" size={12} /><span>待决 · {linkedAskId}</span><Icon name="arrowUpRight" size={11} />
+                  </button>
+                ) : null}
+              </div>
+            </div>
+            {hasChildren && !collapsed ? renderTreeRows(row.children, true) : null}
+          </li>
+        );
+      })}
+    </ul>
+  );
+
   const renderKanbanContent = () => {
+    if (kanbanMode === "tree") {
+      const forest = buildTerminalForest(visibleTerminals);
+      const activeCount = forest.active.reduce((sum, root) => sum + countTreeNodes(root.node), 0);
+      const finishedCount = forest.finished.reduce((sum, root) => sum + countTreeNodes(root.node), 0);
+      if (!activeCount && !finishedCount) {
+        return <div class="empty-state">当前筛选条件下暂无运行终端。可尝试开启“全部 hc”。</div>;
+      }
+      return (
+        <div class="term-tree-view">
+          {forest.active.length ? (
+            <section class="term-tree-panel" aria-label="活跃终端层级">
+              <div class="term-tree-panel-head">
+                <span class="term-tree-panel-title"><Icon name="branch" size={14} /><span>活跃层级</span></span>
+                <span class="chip num">{activeCount} 终端</span>
+              </div>
+              <div class="term-tree-body">{renderTreeRows(forest.active.map(root => root.node))}</div>
+            </section>
+          ) : <div class="empty-state">暂无活跃终端。</div>}
+          {forest.finished.length ? (
+            <section class="term-tree-history" aria-label="已结束历史终端">
+              <button
+                type="button"
+                class="term-tree-history-toggle"
+                aria-expanded={finishedExpanded}
+                onClick={() => setFinishedExpanded(value => !value)}
+              >
+                <span class={`term-tree-history-chevron${finishedExpanded ? " open" : ""}`} aria-hidden="true">
+                  <Icon name="chevronDown" size={12} />
+                </span>
+                <span class="term-tree-history-title">已结束历史终端 ({finishedCount})</span>
+                <span class="term-tree-history-hint">{finishedExpanded ? "收起" : "展开"}</span>
+              </button>
+              {finishedExpanded ? (
+                <div class="term-tree-body term-tree-history-body">{renderTreeRows(forest.finished.map(root => root.node))}</div>
+              ) : null}
+            </section>
+          ) : null}
+        </div>
+      );
+    }
     if (kanbanMode === "runs") {
       const buckets = new Map<string, TerminalView[]>();
       for (const terminal of visibleTerminals) {
@@ -1103,6 +1228,7 @@ function App() {
                 <span class="c-kanban-sub num">{visibleTerminals.length} 个终端</span>
               </div>
               <div class="seg-control">
+                <button type="button" class={`seg-btn${kanbanMode === "tree" ? " active" : ""}`} onClick={() => setKanbanMode("tree")}>hc tree</button>
                 <button type="button" class={`seg-btn${kanbanMode === "columns" ? " active" : ""}`} onClick={() => setKanbanMode("columns")}>状态列</button>
                 <button type="button" class={`seg-btn${kanbanMode === "runs" ? " active" : ""}`} onClick={() => setKanbanMode("runs")}>Team / Run</button>
               </div>

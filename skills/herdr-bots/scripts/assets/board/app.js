@@ -11797,6 +11797,72 @@ ${h4.join(`
     const followTarget = Math.min(params.maxScroll, params.targetTop);
     return params.nextTop >= followTarget - threshold || params.maxScroll - params.nextTop <= threshold;
   }
+  var FOLLOW_BOTTOM_THRESHOLD = 24;
+  function normalizeWheelDelta(input) {
+    const lineUnit = input.lineHeight && input.lineHeight > 0 ? input.lineHeight : 16;
+    const pageUnit = input.pageHeight && input.pageHeight > 0 ? input.pageHeight : 600;
+    const unit = input.deltaMode === 1 ? lineUnit : input.deltaMode === 2 ? pageUnit : 1;
+    return { x: input.deltaX * unit, y: input.deltaY * unit };
+  }
+  function clamp(value, min, max) {
+    return Math.min(max, Math.max(min, value));
+  }
+  function resolveWheelRoute(input) {
+    const normalized = normalizeWheelDelta({
+      deltaX: input.deltaX,
+      deltaY: input.deltaY,
+      deltaMode: input.deltaMode,
+      pageHeight: input.pageHeight,
+      lineHeight: input.lineHeight
+    });
+    let horizontal = normalized.x;
+    let vertical = normalized.y;
+    if (input.shiftKey && horizontal === 0 && vertical !== 0) {
+      horizontal = vertical;
+      vertical = 0;
+    }
+    const maxTop = Math.max(0, input.wrapScrollHeight - input.wrapClientHeight);
+    const maxLeft = Math.max(0, input.wrapScrollWidth - input.wrapClientWidth);
+    let wrapScrollTop = clamp(input.wrapScrollTop, 0, maxTop);
+    let wrapScrollLeft = clamp(input.wrapScrollLeft, 0, maxLeft);
+    let xtermScrollLines = 0;
+    let handled = false;
+    let stickToBottom = null;
+    const rowHeight = input.rowHeight && input.rowHeight > 0 ? input.rowHeight : input.lineHeight && input.lineHeight > 0 ? input.lineHeight : 16;
+    if (horizontal !== 0 && maxLeft > 0) {
+      wrapScrollLeft = clamp(wrapScrollLeft + horizontal, 0, maxLeft);
+      handled = true;
+    }
+    if (vertical < 0) {
+      handled = true;
+      const amount = -vertical;
+      const wrapperClimb = Math.min(amount, wrapScrollTop);
+      wrapScrollTop -= wrapperClimb;
+      const remaining = amount - wrapperClimb;
+      if (remaining > 0 && input.xtermViewportY > 0) {
+        const requestedLines = Math.max(1, Math.round(remaining / rowHeight));
+        xtermScrollLines = -Math.min(input.xtermViewportY, requestedLines);
+      }
+      stickToBottom = false;
+    } else if (vertical > 0) {
+      handled = true;
+      const amount = vertical;
+      let remaining = amount;
+      if (input.xtermViewportY < input.xtermBaseY) {
+        const availableLines = input.xtermBaseY - input.xtermViewportY;
+        const requestedLines = Math.max(1, Math.round(amount / rowHeight));
+        const downLines = Math.min(availableLines, requestedLines);
+        xtermScrollLines = downLines;
+        remaining = Math.max(0, amount - Math.min(amount, downLines * rowHeight));
+      }
+      if (remaining > 0) {
+        wrapScrollTop = clamp(wrapScrollTop + remaining, 0, maxTop);
+      }
+      const nextViewportY = Math.max(0, input.xtermViewportY + xtermScrollLines);
+      stickToBottom = nextViewportY >= input.xtermBaseY && maxTop - wrapScrollTop <= FOLLOW_BOTTOM_THRESHOLD;
+    }
+    return { handled, wrapScrollTop, wrapScrollLeft, xtermScrollLines, stickToBottom };
+  }
 
   // src/board-ui/terminal.tsx
   var GROUP_LABELS = {
@@ -11915,6 +11981,43 @@ ${h4.join(`
       term.loadAddon(fit);
       term.open(host);
       termRef.current = term;
+      const handleWheel = (event) => {
+        if (disposed) return;
+        const wrap2 = wrapRef.current;
+        if (!wrap2) return;
+        const buffer = term.buffer.active;
+        const screenHeight = screenHeightFor(term);
+        const rowHeight = term.rows > 0 && screenHeight > 0 ? screenHeight / term.rows : 0;
+        const route = resolveWheelRoute({
+          deltaX: event.deltaX,
+          deltaY: event.deltaY,
+          deltaMode: event.deltaMode,
+          shiftKey: event.shiftKey,
+          pageHeight: wrap2.clientHeight,
+          lineHeight: rowHeight > 0 ? rowHeight : void 0,
+          rowHeight,
+          wrapScrollTop: wrap2.scrollTop,
+          wrapScrollLeft: wrap2.scrollLeft,
+          wrapScrollHeight: wrap2.scrollHeight,
+          wrapClientHeight: wrap2.clientHeight,
+          wrapScrollWidth: wrap2.scrollWidth,
+          wrapClientWidth: wrap2.clientWidth,
+          xtermViewportY: buffer.viewportY,
+          xtermBaseY: buffer.baseY
+        });
+        if (!route.handled) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (route.xtermScrollLines !== 0) term.scrollLines(route.xtermScrollLines);
+        if (Math.abs(route.wrapScrollLeft - wrap2.scrollLeft) >= 0.5) wrap2.scrollLeft = route.wrapScrollLeft;
+        if (Math.abs(route.wrapScrollTop - wrap2.scrollTop) >= 0.5) {
+          observedScrollTopRef.current = route.wrapScrollTop;
+          wrap2.scrollTop = route.wrapScrollTop;
+        }
+        if (route.stickToBottom !== null) stickToBottomRef.current = route.stickToBottom;
+      };
+      const wrap = wrapRef.current;
+      wrap?.addEventListener("wheel", handleWheel, { capture: true, passive: false });
       fixedSizeRef.current = null;
       host.style.width = "";
       host.style.height = "";
@@ -11951,8 +12054,8 @@ ${h4.join(`
         const height = Number.parseFloat(screen.style.height) || screen.offsetHeight;
         if (width > 0) host.style.width = `${Math.ceil(width)}px`;
         if (height > 0) host.style.height = `${Math.ceil(height)}px`;
-        const wrap = wrapRef.current;
-        if (wrap) observedScrollTopRef.current = wrap.scrollTop;
+        const wrap2 = wrapRef.current;
+        if (wrap2) observedScrollTopRef.current = wrap2.scrollTop;
       };
       const scheduleScrollToCursor = () => {
         cancelAnimationFrame(sizeRaf);
@@ -12019,6 +12122,7 @@ ${h4.join(`
         disposed = true;
         cancelAnimationFrame(initialRaf);
         cancelAnimationFrame(sizeRaf);
+        wrap?.removeEventListener("wheel", handleWheel, { capture: true });
         window.removeEventListener("resize", fitNow);
         observer?.disconnect();
         fitNowRef.current = null;
@@ -12192,11 +12296,11 @@ ${h4.join(`
       const term = termRef.current;
       let targetTop = top;
       if (term) {
-        const buffer = term.buffer.active;
+        const buffer2 = term.buffer.active;
         targetTop = cursorScrollTop({
           screenHeight: screenHeightFor(term),
           rows: term.rows,
-          cursorY: buffer.cursorY,
+          cursorY: buffer2.cursorY,
           scrollTop: top,
           clientHeight: wrap.clientHeight,
           scrollHeight: wrap.scrollHeight
@@ -12210,7 +12314,12 @@ ${h4.join(`
       });
       if (following === null) return;
       observedScrollTopRef.current = top;
-      stickToBottomRef.current = following;
+      if (!following) {
+        stickToBottomRef.current = false;
+        return;
+      }
+      const buffer = term?.buffer.active;
+      stickToBottomRef.current = !buffer || buffer.viewportY >= buffer.baseY;
     };
     const statusLabel = phase === "live" ? dims ? `LIVE \xB7 ${dims.cols}\xD7${dims.rows}` : "LIVE" : phase === "reconnecting" ? "RECONNECTING" : phase === "connecting" ? "CONNECTING" : "SNAPSHOT";
     const labels = Object.entries(terminal.labels ?? {});
@@ -12309,6 +12418,92 @@ ${h4.join(`
         ] })
       ] })
     ] });
+  }
+
+  // src/core/terminal-tree.ts
+  var GROUP_PRIORITY = {
+    needs_attention: 0,
+    working: 1,
+    idle: 2,
+    finished: 3
+  };
+  function compareTerminals(a7, b2) {
+    const groupDelta = (GROUP_PRIORITY[a7.group] ?? 99) - (GROUP_PRIORITY[b2.group] ?? 99);
+    if (groupDelta !== 0) return groupDelta;
+    if (a7.address !== b2.address) return a7.address < b2.address ? -1 : 1;
+    const aName = a7.name ?? "";
+    const bName = b2.name ?? "";
+    if (aName !== bName) return aName < bName ? -1 : 1;
+    return 0;
+  }
+  function sortRows(rows) {
+    rows.sort((a7, b2) => compareTerminals(a7.terminal, b2.terminal));
+    for (const row of rows) {
+      if (row.children.length > 1) sortRows(row.children);
+    }
+  }
+  function subtreeFinishedOnly(row) {
+    if (row.terminal.state !== "finished") return false;
+    return row.children.every((child) => subtreeFinishedOnly(child));
+  }
+  function countTreeNodes(row) {
+    let total = 1;
+    for (const child of row.children) total += countTreeNodes(child);
+    return total;
+  }
+  function buildTerminalForest(terminals) {
+    const byAddress = /* @__PURE__ */ new Map();
+    for (const terminal of terminals) {
+      if (!byAddress.has(terminal.address)) byAddress.set(terminal.address, terminal);
+    }
+    const addresses = [...byAddress.keys()].sort((a7, b2) => a7 < b2 ? -1 : a7 > b2 ? 1 : 0);
+    const effectiveParent = /* @__PURE__ */ new Map();
+    for (const address of addresses) {
+      const candidate = byAddress.get(address)?.parent ?? null;
+      effectiveParent.set(address, candidate !== null && candidate !== address && byAddress.has(candidate) ? candidate : null);
+    }
+    const visitState = /* @__PURE__ */ new Map();
+    for (const address of addresses) {
+      if (visitState.get(address) === 2) continue;
+      const path = [];
+      let current = address;
+      while (current !== null) {
+        const state = visitState.get(current);
+        if (state === 2) break;
+        if (state === 1) {
+          const closing = path[path.length - 1];
+          if (closing !== void 0) effectiveParent.set(closing, null);
+          break;
+        }
+        visitState.set(current, 1);
+        path.push(current);
+        current = effectiveParent.get(current) ?? null;
+      }
+      for (const node of path) visitState.set(node, 2);
+    }
+    const rows = /* @__PURE__ */ new Map();
+    for (const address of addresses) {
+      rows.set(address, { terminal: byAddress.get(address), children: [] });
+    }
+    const roots = [];
+    for (const address of addresses) {
+      const row = rows.get(address);
+      if (!row) continue;
+      const parent = effectiveParent.get(address) ?? null;
+      if (parent === null) {
+        roots.push(row);
+      } else {
+        rows.get(parent)?.children.push(row);
+      }
+    }
+    sortRows(roots);
+    const active = [];
+    const finished = [];
+    for (const node of roots) {
+      const finishedOnly = subtreeFinishedOnly(node);
+      (finishedOnly ? finished : active).push({ node, finishedOnly });
+    }
+    return { active, finished };
   }
 
   // src/board-ui/main.tsx
@@ -12415,7 +12610,9 @@ ${h4.join(`
     const [scopeAll, setScopeAll] = s2(false);
     const [view, setView] = s2("inbox");
     const [lastInboxView, setLastInboxView] = s2("inbox");
-    const [kanbanMode, setKanbanMode] = s2("columns");
+    const [kanbanMode, setKanbanMode] = s2("tree");
+    const [collapsedTreeIds, setCollapsedTreeIds] = s2(() => /* @__PURE__ */ new Set());
+    const [finishedExpanded, setFinishedExpanded] = s2(false);
     const [selectedKey, setSelectedKey] = s2(null);
     const [anchorId, setAnchorId] = s2(null);
     const [splitFile, setSplitFile] = s2(null);
@@ -12870,7 +13067,134 @@ ${h4.join(`
         terminal.address
       );
     };
+    const toggleTreeCollapsed = (address) => {
+      setCollapsedTreeIds((prev) => {
+        const next = new Set(prev);
+        if (next.has(address)) next.delete(address);
+        else next.add(address);
+        return next;
+      });
+    };
+    const renderTreeRows = (rows, nested = false) => /* @__PURE__ */ a3("ul", { class: `term-tree-list${nested ? " term-tree-children" : ""}`, children: rows.map((row) => {
+      const terminal = row.terminal;
+      const hasChildren = row.children.length > 0;
+      const collapsed = collapsedTreeIds.has(terminal.address);
+      const linkedAskId = linkedAskFor(terminal);
+      const label = terminal.name || terminal.address;
+      const where = terminal.where ?? baseName(terminal.workspace ?? terminal.cwd);
+      const stateLabel = terminal.state === "live" ? GROUP_LABELS[terminal.group] ?? terminal.group : terminal.exitCode !== null ? `exit ${terminal.exitCode}` : terminal.state;
+      const metaParts = [
+        terminal.agent,
+        where,
+        terminal.turn !== null ? `turn ${terminal.turn}` : null,
+        stateLabel
+      ].filter(Boolean);
+      return /* @__PURE__ */ a3("li", { class: "term-tree-item", children: [
+        /* @__PURE__ */ a3("div", { class: `term-tree-row${selectedTerminalId === terminal.address ? " selected" : ""}${terminal.group === "needs_attention" ? " attention" : ""}`, children: [
+          hasChildren ? /* @__PURE__ */ a3(
+            "button",
+            {
+              type: "button",
+              class: `term-tree-chevron${collapsed ? "" : " open"}`,
+              "aria-expanded": !collapsed,
+              "aria-label": `${collapsed ? "\u5C55\u5F00" : "\u6298\u53E0"} ${label}`,
+              onClick: (event) => {
+                event.stopPropagation();
+                toggleTreeCollapsed(terminal.address);
+              },
+              children: /* @__PURE__ */ a3(Icon, { name: "chevronDown", size: 12 })
+            }
+          ) : /* @__PURE__ */ a3("span", { class: "term-tree-chevron-spacer", "aria-hidden": "true" }),
+          /* @__PURE__ */ a3(
+            "div",
+            {
+              class: "term-tree-main",
+              role: "button",
+              tabIndex: 0,
+              "aria-label": `\u67E5\u770B\u7EC8\u7AEF ${label}`,
+              onClick: () => openTerminal(terminal.address),
+              onKeyDown: (event) => {
+                if (event.key === "Enter" || event.key === " ") {
+                  event.preventDefault();
+                  openTerminal(terminal.address);
+                }
+              },
+              children: [
+                /* @__PURE__ */ a3("span", { class: `dot ${terminal.group}${terminal.group === "working" ? " pulse" : ""}` }),
+                /* @__PURE__ */ a3("span", { class: "term-tree-title", children: label }),
+                /* @__PURE__ */ a3("span", { class: "term-tree-addr mono", children: terminal.address }),
+                /* @__PURE__ */ a3("span", { class: "term-tree-meta", children: metaParts.join(" \xB7 ") }),
+                linkedAskId ? /* @__PURE__ */ a3(
+                  "button",
+                  {
+                    type: "button",
+                    class: "term-tree-ask",
+                    onClick: (event) => {
+                      event.stopPropagation();
+                      jumpToItem(linkedAskId);
+                    },
+                    children: [
+                      /* @__PURE__ */ a3(Icon, { name: "inbox", size: 12 }),
+                      /* @__PURE__ */ a3("span", { children: [
+                        "\u5F85\u51B3 \xB7 ",
+                        linkedAskId
+                      ] }),
+                      /* @__PURE__ */ a3(Icon, { name: "arrowUpRight", size: 11 })
+                    ]
+                  }
+                ) : null
+              ]
+            }
+          )
+        ] }),
+        hasChildren && !collapsed ? renderTreeRows(row.children, true) : null
+      ] }, terminal.address);
+    }) });
     const renderKanbanContent = () => {
+      if (kanbanMode === "tree") {
+        const forest = buildTerminalForest(visibleTerminals);
+        const activeCount = forest.active.reduce((sum, root2) => sum + countTreeNodes(root2.node), 0);
+        const finishedCount = forest.finished.reduce((sum, root2) => sum + countTreeNodes(root2.node), 0);
+        if (!activeCount && !finishedCount) {
+          return /* @__PURE__ */ a3("div", { class: "empty-state", children: "\u5F53\u524D\u7B5B\u9009\u6761\u4EF6\u4E0B\u6682\u65E0\u8FD0\u884C\u7EC8\u7AEF\u3002\u53EF\u5C1D\u8BD5\u5F00\u542F\u201C\u5168\u90E8 hc\u201D\u3002" });
+        }
+        return /* @__PURE__ */ a3("div", { class: "term-tree-view", children: [
+          forest.active.length ? /* @__PURE__ */ a3("section", { class: "term-tree-panel", "aria-label": "\u6D3B\u8DC3\u7EC8\u7AEF\u5C42\u7EA7", children: [
+            /* @__PURE__ */ a3("div", { class: "term-tree-panel-head", children: [
+              /* @__PURE__ */ a3("span", { class: "term-tree-panel-title", children: [
+                /* @__PURE__ */ a3(Icon, { name: "branch", size: 14 }),
+                /* @__PURE__ */ a3("span", { children: "\u6D3B\u8DC3\u5C42\u7EA7" })
+              ] }),
+              /* @__PURE__ */ a3("span", { class: "chip num", children: [
+                activeCount,
+                " \u7EC8\u7AEF"
+              ] })
+            ] }),
+            /* @__PURE__ */ a3("div", { class: "term-tree-body", children: renderTreeRows(forest.active.map((root2) => root2.node)) })
+          ] }) : /* @__PURE__ */ a3("div", { class: "empty-state", children: "\u6682\u65E0\u6D3B\u8DC3\u7EC8\u7AEF\u3002" }),
+          forest.finished.length ? /* @__PURE__ */ a3("section", { class: "term-tree-history", "aria-label": "\u5DF2\u7ED3\u675F\u5386\u53F2\u7EC8\u7AEF", children: [
+            /* @__PURE__ */ a3(
+              "button",
+              {
+                type: "button",
+                class: "term-tree-history-toggle",
+                "aria-expanded": finishedExpanded,
+                onClick: () => setFinishedExpanded((value) => !value),
+                children: [
+                  /* @__PURE__ */ a3("span", { class: `term-tree-history-chevron${finishedExpanded ? " open" : ""}`, "aria-hidden": "true", children: /* @__PURE__ */ a3(Icon, { name: "chevronDown", size: 12 }) }),
+                  /* @__PURE__ */ a3("span", { class: "term-tree-history-title", children: [
+                    "\u5DF2\u7ED3\u675F\u5386\u53F2\u7EC8\u7AEF (",
+                    finishedCount,
+                    ")"
+                  ] }),
+                  /* @__PURE__ */ a3("span", { class: "term-tree-history-hint", children: finishedExpanded ? "\u6536\u8D77" : "\u5C55\u5F00" })
+                ]
+              }
+            ),
+            finishedExpanded ? /* @__PURE__ */ a3("div", { class: "term-tree-body term-tree-history-body", children: renderTreeRows(forest.finished.map((root2) => root2.node)) }) : null
+          ] }) : null
+        ] });
+      }
       if (kanbanMode === "runs") {
         const buckets = /* @__PURE__ */ new Map();
         for (const terminal of visibleTerminals) {
@@ -13340,6 +13664,7 @@ ${h4.join(`
               ] })
             ] }),
             /* @__PURE__ */ a3("div", { class: "seg-control", children: [
+              /* @__PURE__ */ a3("button", { type: "button", class: `seg-btn${kanbanMode === "tree" ? " active" : ""}`, onClick: () => setKanbanMode("tree"), children: "hc tree" }),
               /* @__PURE__ */ a3("button", { type: "button", class: `seg-btn${kanbanMode === "columns" ? " active" : ""}`, onClick: () => setKanbanMode("columns"), children: "\u72B6\u6001\u5217" }),
               /* @__PURE__ */ a3("button", { type: "button", class: `seg-btn${kanbanMode === "runs" ? " active" : ""}`, onClick: () => setKanbanMode("runs"), children: "Team / Run" })
             ] })
