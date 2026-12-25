@@ -6816,16 +6816,282 @@ function readBoardAsset(name) {
 }
 
 // src/core/board-service.ts
-import { spawn as spawn3 } from "node:child_process";
+import { spawn as spawn4 } from "node:child_process";
 import { existsSync as existsSync7, mkdirSync as mkdirSync4, readFileSync as readFileSync7, rmSync as rmSync3, writeFileSync as writeFileSync3 } from "node:fs";
 
 // src/core/board-server.ts
 import { randomBytes as randomBytes2, timingSafeEqual } from "node:crypto";
-import { spawn as spawn2 } from "node:child_process";
+import { spawn as spawn3 } from "node:child_process";
 import { existsSync as existsSync6, mkdirSync as mkdirSync3, readFileSync as readFileSync6, realpathSync as realpathSync4, rmSync as rmSync2, statSync as statSync4 } from "node:fs";
 import { createServer } from "node:http";
 import { createInterface } from "node:readline";
 import { join as join6, resolve as resolve6 } from "node:path";
+
+// src/core/board-pty.ts
+import { spawn as spawn2, spawnSync as spawnSync3 } from "node:child_process";
+var PTY_BRIDGE_PROBE_CODE = "import pty, termios, fcntl, select, struct, base64, json";
+var PTY_BRIDGE_SCRIPT = String.raw`import base64, errno, fcntl, json, os, pty, select, signal, struct, subprocess, sys, termios, time
+
+terminal_id = sys.argv[1]
+history = sys.argv[2]
+cols = int(sys.argv[3])
+rows = int(sys.argv[4])
+
+master_fd, slave_fd = pty.openpty()
+
+def set_winsize(c, r):
+    fcntl.ioctl(master_fd, termios.TIOCSWINSZ, struct.pack("HHHH", int(r), int(c), 0, 0))
+
+set_winsize(cols, rows)
+
+def child_setup():
+    os.setsid()
+    fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+
+try:
+    proc = subprocess.Popen(
+        ["hc", "attach", "--history", history, terminal_id],
+        stdin=slave_fd, stdout=slave_fd, stderr=slave_fd,
+        close_fds=True, preexec_fn=child_setup,
+    )
+except Exception:
+    os.close(slave_fd)
+    os.close(master_fd)
+    sys.exit(1)
+os.close(slave_fd)
+
+stopping = False
+
+def on_signal(signum, frame):
+    global stopping
+    stopping = True
+
+signal.signal(signal.SIGTERM, on_signal)
+signal.signal(signal.SIGHUP, on_signal)
+
+def write_all(fd, data):
+    view = memoryview(data)
+    while len(view):
+        written = os.write(fd, view)
+        view = view[written:]
+
+def kill_child(force=False):
+    sig = signal.SIGKILL if force else signal.SIGTERM
+    try:
+        os.killpg(proc.pid, sig)
+    except OSError:
+        try:
+            proc.kill()
+        except OSError:
+            pass
+
+def handle_command(raw_line):
+    line = raw_line.strip()
+    if not line:
+        return
+    try:
+        message = json.loads(line.decode("utf-8"))
+    except Exception:
+        return
+    if not isinstance(message, dict):
+        return
+    kind = message.get("type")
+    if kind == "input":
+        try:
+            data = base64.b64decode(str(message.get("data", "")), validate=True)
+        except Exception:
+            return
+        if data:
+            try:
+                write_all(master_fd, data)
+            except OSError:
+                pass
+    elif kind == "resize":
+        try:
+            set_winsize(int(message.get("cols")), int(message.get("rows")))
+            os.killpg(proc.pid, signal.SIGWINCH)
+        except (OSError, ValueError, TypeError):
+            pass
+    elif kind == "detach":
+        try:
+            write_all(master_fd, b"\x1c")
+        except OSError:
+            pass
+
+stdin_buffer = b""
+exit_code = 0
+while True:
+    if stopping:
+        exit_code = 1
+        break
+    if proc.poll() is not None:
+        break
+    try:
+        ready, _, _ = select.select([master_fd, 0], [], [], 0.05)
+    except (OSError, ValueError):
+        break
+    if master_fd in ready:
+        try:
+            data = os.read(master_fd, 65536)
+        except OSError:
+            data = b""
+        if not data:
+            if proc.poll() is not None:
+                break
+            continue
+        try:
+            write_all(1, data)
+        except OSError:
+            exit_code = 1
+            break
+    if 0 in ready:
+        try:
+            chunk = os.read(0, 65536)
+        except OSError:
+            chunk = b""
+        if not chunk:
+            try:
+                write_all(master_fd, b"\x1c")
+            except OSError:
+                pass
+            break
+        stdin_buffer += chunk
+        while b"\n" in stdin_buffer:
+            line, stdin_buffer = stdin_buffer.split(b"\n", 1)
+            handle_command(line)
+
+while True:
+    try:
+        ready, _, _ = select.select([master_fd], [], [], 0.02)
+    except (OSError, ValueError):
+        break
+    if not ready:
+        break
+    try:
+        data = os.read(master_fd, 65536)
+    except OSError:
+        break
+    if not data:
+        break
+    try:
+        write_all(1, data)
+    except OSError:
+        break
+
+if stopping or exit_code != 0:
+    kill_child(False)
+    deadline = time.time() + 0.05
+    while proc.poll() is None and time.time() < deadline:
+        time.sleep(0.005)
+    if proc.poll() is None:
+        kill_child(True)
+        deadline = time.time() + 0.05
+        while proc.poll() is None and time.time() < deadline:
+            time.sleep(0.005)
+else:
+    try:
+        proc.wait(timeout=1.5)
+    except Exception:
+        kill_child(False)
+        deadline = time.time() + 0.2
+        while proc.poll() is None and time.time() < deadline:
+            time.sleep(0.01)
+        if proc.poll() is None:
+            kill_child(True)
+
+try:
+    code = proc.wait(timeout=0.5)
+except Exception:
+    code = 1
+try:
+    os.close(master_fd)
+except OSError:
+    pass
+sys.exit(0 if code == 0 and not stopping else 1)`;
+function defaultProbe(python, env) {
+  try {
+    const result = spawnSync3(python, ["-c", PTY_BRIDGE_PROBE_CODE], {
+      env,
+      stdio: "ignore",
+      timeout: 2500
+    });
+    return !result.error && result.status === 0;
+  } catch {
+    return false;
+  }
+}
+function resolvePython(options) {
+  const configured = options.python;
+  return typeof configured === "string" && configured.trim() ? configured.trim() : "python3";
+}
+function detectPtyBridge(options = {}) {
+  const platform = options.platform ?? process.platform;
+  if (platform === "win32") {
+    return { available: false, python: null, reason: "Interactive PTY bridging is unavailable on Windows" };
+  }
+  const env = options.env ?? process.env;
+  const python = resolvePython(options);
+  const probe = options.probe ?? defaultProbe;
+  let ok = false;
+  try {
+    ok = probe(python, env);
+  } catch {
+    ok = false;
+  }
+  if (!ok) {
+    return {
+      available: false,
+      python: null,
+      reason: `Interactive PTY bridging requires ${python} with the Python standard library`
+    };
+  }
+  return { available: true, python, reason: null };
+}
+function spawnPtyBridge(options) {
+  const env = options.env ?? process.env;
+  const python = options.python ?? resolvePython(options);
+  const child = spawn2(
+    python,
+    ["-u", "-c", PTY_BRIDGE_SCRIPT, options.terminalId, String(options.history), String(options.cols), String(options.rows)],
+    { env, stdio: ["pipe", "pipe", "pipe"] }
+  );
+  const writeControl = (message) => {
+    if (!child.stdin || child.stdin.destroyed || child.stdin.writableEnded) return false;
+    try {
+      child.stdin.write(`${JSON.stringify(message)}
+`);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  return {
+    child,
+    get pid() {
+      return child.pid;
+    },
+    writeControl,
+    sendInput(dataBase64) {
+      return writeControl({ type: "input", data: dataBase64 });
+    },
+    resize(cols, rows) {
+      return writeControl({ type: "resize", cols, rows });
+    },
+    detach() {
+      return writeControl({ type: "detach" });
+    },
+    terminate() {
+      try {
+        child.kill("SIGTERM");
+      } catch {
+      }
+    }
+  };
+}
+
+// src/core/board-server.ts
+var MAX_TERMINAL_INPUT_BYTES = 64 * 1024;
+var MAX_TERMINAL_INPUT_BASE64 = Math.ceil(MAX_TERMINAL_INPUT_BYTES / 3) * 4;
 var SSE_HEADERS = {
   "Content-Type": "text/event-stream; charset=utf-8",
   "Cache-Control": "no-cache, no-transform",
@@ -6858,6 +7124,18 @@ function tokenEquals(candidate, expected) {
 function parseDimension(value) {
   const numeric = typeof value === "number" ? value : typeof value === "string" && value.trim() ? Number(value) : NaN;
   return Number.isFinite(numeric) && numeric > 0 ? Math.floor(numeric) : null;
+}
+function parseBoundedQueryInt(raw, min, max, name) {
+  if (raw === null || raw.trim() === "") return null;
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) {
+    throw Object.assign(new Error(`Invalid ${name}`), { statusCode: 400 });
+  }
+  const value = Number(trimmed);
+  if (!Number.isInteger(value) || value < min || value > max) {
+    throw Object.assign(new Error(`Invalid ${name}`), { statusCode: 400 });
+  }
+  return value;
 }
 function terminalDimensions(raw, detail) {
   return {
@@ -7005,6 +7283,8 @@ function createBoardServer(options) {
   const hcOptions = { env };
   const streamHeartbeatMs = Math.max(10, Math.floor(options.terminalStreamHeartbeatMs ?? 15e3));
   const observerKillGraceMs = Math.max(10, Math.floor(options.terminalObserverKillGraceMs ?? 500));
+  const interactiveDetachGraceMs = Math.max(10, Math.floor(options.interactiveDetachGraceMs ?? 400));
+  let ptyAvailabilityCache = null;
   const idleGraceMs = options.idleGraceMs ?? boardIdleGraceMs(env);
   if (!Number.isInteger(idleGraceMs) || idleGraceMs < 0) {
     throw new Error(`Invalid board idle grace "${String(options.idleGraceMs)}": expected a non-negative integer.`);
@@ -7033,6 +7313,7 @@ function createBoardServer(options) {
   const workspaces = [home];
   const stopHooks = [];
   const terminalStreams = /* @__PURE__ */ new Set();
+  const interactiveStreams = /* @__PURE__ */ new Map();
   const sseClients = /* @__PURE__ */ new Set();
   const sseTimers = /* @__PURE__ */ new Map();
   let httpServer = null;
@@ -7053,6 +7334,17 @@ function createBoardServer(options) {
     events: false,
     updatedAt: startedAt
   };
+  function resolvePtyAvailability() {
+    if (ptyAvailabilityCache) return ptyAvailabilityCache;
+    if (options.ptyBridgeAvailable === false) {
+      ptyAvailabilityCache = { available: false, python: null, reason: "Interactive PTY bridging is unavailable" };
+    } else if (options.ptyBridgeAvailable === true) {
+      ptyAvailabilityCache = { available: true, python: options.ptyPython ?? "python3", reason: null };
+    } else {
+      ptyAvailabilityCache = detectPtyBridge({ env, python: options.ptyPython });
+    }
+    return ptyAvailabilityCache;
+  }
   function sameWorkspace(a, b3) {
     return sameBoardHome(a, b3);
   }
@@ -7282,7 +7574,7 @@ data: ${JSON.stringify(data)}
   function startHcEvents() {
     if (!hcEnabled || !existsSync6(join6(home, ".herdr-bots"))) return;
     try {
-      const child = spawn2("hc", ["events", "--json"], {
+      const child = spawn3("hc", ["events", "--json"], {
         env,
         stdio: ["ignore", "pipe", "ignore"]
       });
@@ -7748,7 +8040,8 @@ data: ${JSON.stringify(payload)}
             clearTimeout(killTimer);
             killTimer = null;
           }
-          terminalStreams.delete(session);
+          if (session) terminalStreams.delete(session);
+          if (streamId) interactiveStreams.delete(streamId);
           req.removeListener("close", onRequestClose2);
           res.removeListener("close", onResponseClose2);
           res.removeListener("error", onResponseError2);
@@ -7758,7 +8051,7 @@ data: ${JSON.stringify(payload)}
             } catch {
             }
           }
-        }, stopChild2 = function() {
+        }, stopObserveChild2 = function() {
           const proc = child;
           if (!proc || proc.exitCode !== null || proc.signalCode !== null) return Promise.resolve();
           if (stopPromise) return stopPromise;
@@ -7799,6 +8092,74 @@ data: ${JSON.stringify(payload)}
             killTimer.unref?.();
           });
           return stopPromise;
+        }, stopInteractiveChild2 = function() {
+          const proc = bridge?.child;
+          if (!proc || !interactiveSession) return Promise.resolve();
+          if (interactiveStopPromise) return interactiveStopPromise;
+          interactiveStopPromise = new Promise((resolveStop) => {
+            let settled = false;
+            let detachTimer = null;
+            let termTimer = null;
+            let finishTimer = null;
+            const finish = () => {
+              if (settled) return;
+              settled = true;
+              if (detachTimer) {
+                clearTimeout(detachTimer);
+                detachTimer = null;
+              }
+              if (termTimer) {
+                clearTimeout(termTimer);
+                termTimer = null;
+              }
+              if (finishTimer) {
+                clearTimeout(finishTimer);
+                finishTimer = null;
+              }
+              proc.removeListener("exit", finish);
+              proc.removeListener("error", finish);
+              resolveStop();
+            };
+            if (interactiveFailed || proc.exitCode !== null || proc.signalCode !== null) {
+              finish();
+              return;
+            }
+            proc.once("exit", finish);
+            proc.once("error", finish);
+            try {
+              bridge?.detach();
+            } catch {
+            }
+            detachTimer = setTimeout(() => {
+              detachTimer = null;
+              if (settled) return;
+              if (proc.exitCode !== null || proc.signalCode !== null) {
+                finish();
+                return;
+              }
+              try {
+                proc.kill("SIGTERM");
+              } catch {
+              }
+              termTimer = setTimeout(() => {
+                termTimer = null;
+                if (settled) return;
+                if (proc.exitCode === null && proc.signalCode === null) {
+                  try {
+                    proc.kill("SIGKILL");
+                  } catch {
+                  }
+                }
+                finishTimer = setTimeout(finish, 500);
+                finishTimer.unref?.();
+              }, observerKillGraceMs);
+              termTimer.unref?.();
+            }, interactiveDetachGraceMs);
+            detachTimer.unref?.();
+          });
+          return interactiveStopPromise;
+        }, stopChild2 = function() {
+          return useInteractive ? stopInteractiveChild2() : stopObserveChild2();
         }, onRequestClose2 = function() {
           teardown2();
           void stopChild2();
@@ -7815,19 +8176,31 @@ data: ${JSON.stringify(payload)}
           }
         }, onChildError2 = function() {
           if (cleaned) return;
-          writeEvent2("end", { id, reason: "observer-error" });
+          if (useInteractive) interactiveFailed = true;
+          writeEvent2("end", { id, reason: useInteractive ? "interactive-error" : "observer-error" });
           teardown2(true);
+          void stopChild2();
         }, onChildClose2 = function(code) {
           if (cleaned) return;
-          const reason = code === 0 ? "finished" : "observer-exit";
+          const reason = code === 0 ? "finished" : useInteractive ? "interactive-exit" : "observer-exit";
           writeEvent2("end", { id, reason });
           teardown2(true);
         };
-        var writeEvent = writeEvent2, teardown = teardown2, stopChild = stopChild2, onRequestClose = onRequestClose2, onResponseClose = onResponseClose2, onResponseError = onResponseError2, onChildStdout = onChildStdout2, onChildError = onChildError2, onChildClose = onChildClose2;
+        var writeEvent = writeEvent2, teardown = teardown2, stopObserveChild = stopObserveChild2, stopInteractiveChild = stopInteractiveChild2, stopChild = stopChild2, onRequestClose = onRequestClose2, onResponseClose = onResponseClose2, onResponseError = onResponseError2, onChildStdout = onChildStdout2, onChildError = onChildError2, onChildClose = onChildClose2;
         const id = validateTerminalId(url.searchParams.get("id"));
         const rawHistory = url.searchParams.get("history");
         const parsedHistory = rawHistory === null || rawHistory.trim() === "" ? 200 : Number(rawHistory);
         const history = Number.isFinite(parsedHistory) ? Math.max(0, Math.min(2e3, Math.floor(parsedHistory))) : 200;
+        const rawMode = url.searchParams.get("mode");
+        let requestedMode;
+        if (rawMode === null || rawMode === "" || rawMode === "observe") requestedMode = "observe";
+        else if (rawMode === "interactive") requestedMode = "interactive";
+        else {
+          sendJson(res, 400, { error: "Invalid stream mode" });
+          return;
+        }
+        const queryCols = parseBoundedQueryInt(url.searchParams.get("cols"), 2, 500, "cols");
+        const queryRows = parseBoundedQueryInt(url.searchParams.get("rows"), 1, 300, "rows");
         if (!hcEnabled) {
           sendJson(res, 503, { error: "hc unavailable" });
           return;
@@ -7854,6 +8227,28 @@ data: ${JSON.stringify(payload)}
         }
         const state = typeof detail.state === "string" ? detail.state : "unknown";
         const dimensions = terminalDimensions({}, detail);
+        const cols = queryCols ?? dimensions.cols ?? 80;
+        const rows = queryRows ?? dimensions.rows ?? 24;
+        let fallbackReason = null;
+        let interactivePython = null;
+        let interactivePlanned = false;
+        if (requestedMode === "interactive" && state === "live") {
+          try {
+            validateManageableTerminal(id);
+            interactivePlanned = true;
+          } catch (error) {
+            fallbackReason = error instanceof Error ? error.message : String(error);
+          }
+          if (interactivePlanned) {
+            const availability = resolvePtyAvailability();
+            if (!availability.available) {
+              interactivePlanned = false;
+              fallbackReason = availability.reason ?? "Interactive PTY bridge unavailable";
+            } else {
+              interactivePython = availability.python;
+            }
+          }
+        }
         res.writeHead(200, {
           ...SSE_HEADERS,
           "X-Content-Type-Options": "nosniff",
@@ -7872,42 +8267,89 @@ data: ${JSON.stringify({ id, reason: "finished" })}
           res.end();
           return;
         }
-        const cols = dimensions.cols ?? 80;
-        const rows = dimensions.rows ?? 24;
+        let useInteractive = false;
+        let bridge = null;
+        if (interactivePlanned) {
+          try {
+            bridge = spawnPtyBridge({
+              terminalId: id,
+              history,
+              cols,
+              rows,
+              env,
+              python: interactivePython ?? void 0
+            });
+            useInteractive = true;
+          } catch (error) {
+            fallbackReason = error instanceof Error ? error.message : String(error);
+            bridge = null;
+          }
+        }
+        const streamId = useInteractive ? randomBytes2(16).toString("base64url") : null;
         let cleaned = false;
         let child = null;
         let heartbeat = null;
         let killTimer = null;
         let settleTimer = null;
         let stopPromise = null;
+        let interactiveStopPromise = null;
+        let interactiveFailed = false;
         let lastCols = cols;
         let lastRows = rows;
-        let session;
-        session = {
-          terminalId: id,
-          notifySize(nextCols, nextRows) {
-            if (cleaned) return;
-            if (nextCols === lastCols && nextRows === lastRows) return;
-            lastCols = nextCols;
-            lastRows = nextRows;
-            if (!writeEvent2("size", { id, cols: nextCols, rows: nextRows })) {
-              teardown2();
-              void stopChild2();
+        let session = null;
+        let interactiveSession = null;
+        if (useInteractive && bridge && streamId) {
+          interactiveSession = {
+            streamId,
+            terminalId: id,
+            sendInput(dataBase64) {
+              if (cleaned || interactiveFailed || !bridge) return false;
+              return bridge.sendInput(dataBase64);
+            },
+            resize(nextCols, nextRows) {
+              if (cleaned || interactiveFailed || !bridge) return false;
+              return bridge.resize(nextCols, nextRows);
+            },
+            async close() {
+              teardown2(true);
+              await stopChild2();
             }
-          },
-          async close() {
-            teardown2(true);
-            await stopChild2();
-          }
-        };
-        terminalStreams.add(session);
+          };
+          interactiveStreams.set(streamId, interactiveSession);
+          bridge.child.stdout?.on("data", onChildStdout2);
+          bridge.child.stderr?.on("data", () => {
+          });
+          bridge.child.on("error", onChildError2);
+          bridge.child.on("close", onChildClose2);
+        } else {
+          session = {
+            terminalId: id,
+            notifySize(nextCols, nextRows) {
+              if (cleaned) return;
+              if (nextCols === lastCols && nextRows === lastRows) return;
+              lastCols = nextCols;
+              lastRows = nextRows;
+              if (!writeEvent2("size", { id, cols: nextCols, rows: nextRows })) {
+                teardown2();
+                void stopChild2();
+              }
+            },
+            async close() {
+              teardown2(true);
+              await stopChild2();
+            }
+          };
+          terminalStreams.add(session);
+        }
+        const metaPayload = useInteractive && streamId ? { id, streamId, mode: "interactive", cols, rows, state } : fallbackReason ? { id, mode: "live", streamId: null, cols, rows, state, fallbackReason } : { id, mode: "live", cols, rows, state };
         try {
           res.write(`event: meta
-data: ${JSON.stringify({ id, mode: "live", cols, rows, state })}
+data: ${JSON.stringify(metaPayload)}
 
 `);
         } catch {
           teardown2(true);
+          void stopChild2();
           return;
         }
         req.on("close", onRequestClose2);
@@ -7923,21 +8365,77 @@ data: ${JSON.stringify({ id, mode: "live", cols, rows, state })}
           }
         }, streamHeartbeatMs);
         heartbeat.unref?.();
-        try {
-          child = spawn2("hc", ["attach", "--observe", "--history", String(history), id], {
-            env,
-            stdio: ["ignore", "pipe", "pipe"]
+        if (!useInteractive) {
+          try {
+            child = spawn3("hc", ["attach", "--observe", "--history", String(history), id], {
+              env,
+              stdio: ["ignore", "pipe", "pipe"]
+            });
+          } catch {
+            writeEvent2("end", { id, reason: "observer-error" });
+            teardown2(true);
+            return;
+          }
+          child.stdout?.on("data", onChildStdout2);
+          child.stderr?.on("data", () => {
           });
-        } catch {
-          writeEvent2("end", { id, reason: "observer-error" });
-          teardown2(true);
+          child.on("error", onChildError2);
+          child.on("close", onChildClose2);
+        }
+        return;
+      }
+      if (pathname === "/api/terminals/input" && method === "POST") {
+        const body = await readJsonBody(req);
+        if (typeof body.streamId !== "string" || !body.streamId.trim()) {
+          sendJson(res, 400, { error: "Expected a non-empty streamId" });
           return;
         }
-        child.stdout?.on("data", onChildStdout2);
-        child.stderr?.on("data", () => {
-        });
-        child.on("error", onChildError2);
-        child.on("close", onChildClose2);
+        const streamId = body.streamId.trim();
+        const data = body.data;
+        if (typeof data !== "string" || !data || data.length > MAX_TERMINAL_INPUT_BASE64 || data.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) {
+          sendJson(res, 400, { error: "Expected base64 data up to 64 KiB" });
+          return;
+        }
+        const decoded = Buffer.from(data, "base64");
+        if (decoded.toString("base64") !== data || decoded.length > MAX_TERMINAL_INPUT_BYTES) {
+          sendJson(res, 400, { error: "Expected base64 data up to 64 KiB" });
+          return;
+        }
+        const stream = interactiveStreams.get(streamId);
+        if (!stream) {
+          sendJson(res, 404, { error: "Unknown or closed terminal stream" });
+          return;
+        }
+        if (!stream.sendInput(data)) {
+          sendJson(res, 404, { error: "Unknown or closed terminal stream" });
+          return;
+        }
+        sendJson(res, 200, { ok: true, streamId });
+        return;
+      }
+      if (pathname === "/api/terminals/resize" && method === "POST") {
+        const body = await readJsonBody(req);
+        if (typeof body.streamId !== "string" || !body.streamId.trim()) {
+          sendJson(res, 400, { error: "Expected a non-empty streamId" });
+          return;
+        }
+        const streamId = body.streamId.trim();
+        const cols = body.cols;
+        const rows = body.rows;
+        if (typeof cols !== "number" || !Number.isInteger(cols) || cols < 2 || cols > 500 || typeof rows !== "number" || !Number.isInteger(rows) || rows < 1 || rows > 300) {
+          sendJson(res, 400, { error: "Expected integer cols 2..500 and rows 1..300" });
+          return;
+        }
+        const stream = interactiveStreams.get(streamId);
+        if (!stream) {
+          sendJson(res, 404, { error: "Unknown or closed terminal stream" });
+          return;
+        }
+        if (!stream.resize(cols, rows)) {
+          sendJson(res, 404, { error: "Unknown or closed terminal stream" });
+          return;
+        }
+        sendJson(res, 200, { ok: true, streamId, cols, rows });
         return;
       }
       if (pathname === "/api/terminals/read" && method === "GET") {
@@ -8128,7 +8626,10 @@ data: ${JSON.stringify(lifecycle)}
         hcEventsChild = null;
       }
       hcEventsAlive = false;
-      await Promise.all([...terminalStreams].map((session) => session.close().catch(() => void 0)));
+      await Promise.all([
+        ...[...terminalStreams].map((session) => session.close().catch(() => void 0)),
+        ...[...interactiveStreams.values()].map((session) => session.close().catch(() => void 0))
+      ]);
       for (const client of [...sseClients]) {
         try {
           client.end();
@@ -8770,7 +9271,7 @@ function hcBackgroundArgs(home, host, port, publicUrl, internalAuto, idleGraceMs
   return args;
 }
 function spawnDetachedBoard(home, host, port, publicUrl, env, internalAuto, idleGraceMs) {
-  const child = spawn3(
+  const child = spawn4(
     process.execPath,
     boardStartArgs(home, host, port, publicUrl, internalAuto, idleGraceMs),
     { detached: true, stdio: "ignore", env }
@@ -10338,9 +10839,9 @@ function loadTeam(paths, name, config = loadConfig(paths.home)) {
     const mode = spec.mode ?? member.mode;
     if (mode !== "rw" && mode !== "ro") throw new Error(`${where}: invalid mode`);
     if (mode === "rw" && member.mode === "ro") throw new Error(`${where}: cannot widen read-only bot ${bot}`);
-    const spawn4 = names(spec.spawn, where + ".spawn");
-    if (spawn4.length && member.spawn === "forbidden") throw new Error(`${where}: spawn forbidden for ${bot}`);
-    for (const child of spawn4) {
+    const spawn5 = names(spec.spawn, where + ".spawn");
+    if (spawn5.length && member.spawn === "forbidden") throw new Error(`${where}: spawn forbidden for ${bot}`);
+    for (const child of spawn5) {
       if (!Object.hasOwn(definitions, child)) throw new Error(`${where}: unknown child role ${child}`);
     }
     const skills = names(spec.skills, where + ".skills");
@@ -10348,7 +10849,7 @@ function loadTeam(paths, name, config = loadConfig(paths.home)) {
       const path2 = join8(dir, "skills", skill, "SKILL.md");
       if (!statSync6(path2, { throwIfNoEntry: false })?.isFile()) throw new Error(`${where}: missing ${path2}`);
     }
-    roles[role] = { bot, mode, spawn: spawn4, skills };
+    roles[role] = { bot, mode, spawn: spawn5, skills };
   }
   const visited = /* @__PURE__ */ new Set();
   function visit2(key) {
@@ -10630,7 +11131,7 @@ import {
   statSync as statSync10,
   writeFileSync as writeFileSync7
 } from "node:fs";
-import { spawnSync as spawnSync4 } from "node:child_process";
+import { spawnSync as spawnSync5 } from "node:child_process";
 import { basename as basename6, delimiter, dirname as dirname11, join as join11, resolve as resolve13 } from "node:path";
 
 // src/adapters/index.ts
@@ -11022,7 +11523,7 @@ async function buildCliCommand(bot, launch, options = {}) {
 }
 
 // src/core/launch-env.ts
-import { spawnSync as spawnSync3 } from "node:child_process";
+import { spawnSync as spawnSync4 } from "node:child_process";
 function launchEnvironment(source, parent) {
   let value = readJsoncFile(source.file);
   for (const key of source.path) {
@@ -11044,7 +11545,7 @@ function parentEnvironment() {
 }
 function runWithEnvironment([spec, command, ...args]) {
   const env = launchEnvironment(JSON.parse(spec), parentEnvironment());
-  const result = spawnSync3(command, args, { env, stdio: "inherit" });
+  const result = spawnSync4(command, args, { env, stdio: "inherit" });
   if (result.error) throw result.error;
   return result.status ?? 1;
 }
@@ -11644,7 +12145,7 @@ function materializeComposedPrompt(composed) {
   }
 }
 function runChecked(cmd, args, opts = {}) {
-  const res = spawnSync4(cmd, args, { stdio: "inherit", ...opts });
+  const res = spawnSync5(cmd, args, { stdio: "inherit", ...opts });
   if (res.error) {
     throw new Error(`Failed to execute "${cmd}": ${res.error.message}`);
   }
@@ -11769,7 +12270,7 @@ function executeForegroundAttach(plan, childEnv) {
   const boardId = plan.board.hcTerminal;
   if (!boardId) throw new Error("Board terminal ID is unavailable for foreground attach.");
   const args = buildAgentHcRunArgs(plan, { name: plan.terminalName, json: true, parentId: boardId });
-  const launch = spawnSync4("hc", args, { env: childEnv, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
+  const launch = spawnSync5("hc", args, { env: childEnv, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
   if (launch.error) throw launch.error;
   if (launch.status !== 0) {
     throw new Error(`Failed to launch ${plan.terminalName}. Check hc ls before retrying.`);
@@ -11782,7 +12283,7 @@ function executeForegroundAttach(plan, childEnv) {
     writeTerminalReadOutput(id, childEnv);
     return terminalExitCode(before) ?? 1;
   }
-  const attached = spawnSync4("hc", ["attach", "--history", "200", id], { env: childEnv, stdio: "inherit" });
+  const attached = spawnSync5("hc", ["attach", "--history", "200", id], { env: childEnv, stdio: "inherit" });
   if (attached.error) throw attached.error;
   const attachStatus = typeof attached.status === "number" ? attached.status : 1;
   const after = hcGetTerminal(id, { env: childEnv, timeout: 4e3 });
@@ -11872,7 +12373,7 @@ function executeLaunchPlan(plan, jsonReceipt = false, runtime = {}) {
     }
     const leaseId = link ? null : acquireForegroundBoardLease(plan);
     try {
-      const res = spawnSync4(plan.cliCommand.cmd, plan.cliCommand.args, {
+      const res = spawnSync5(plan.cliCommand.cmd, plan.cliCommand.args, {
         cwd: plan.cwd,
         env: plan.launch.envSource ? launchEnvironment(plan.launch.envSource, childEnv) : childEnv,
         stdio: "inherit"
@@ -11887,14 +12388,14 @@ function executeLaunchPlan(plan, jsonReceipt = false, runtime = {}) {
     }
   }
   if (plan.hcCommand && plan.watcher && plan.taskEnvelope) {
-    const launch = spawnSync4("hc", plan.hcCommand.args, { env: childEnv, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
+    const launch = spawnSync5("hc", plan.hcCommand.args, { env: childEnv, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
     if (launch.error) throw launch.error;
     if (launch.status !== 0) throw new Error(`Failed to launch ${plan.terminalName}. Check hc ls before retrying.`);
     const target2 = JSON.parse(launch.stdout).address;
     if (typeof target2 !== "string" || !target2) throw new Error(`Missing hc terminal ID for ${plan.terminalName}`);
     acquireManagedBoardLease(plan, target2, childEnv);
     const { name, labels, files, notifyOnFailure, blockedTimeout } = plan.watcher;
-    const result = spawnSync4("hc", [
+    const result = spawnSync5("hc", [
       "run",
       "--bg",
       "--json",
@@ -11964,14 +12465,14 @@ function initBot(name, options = {}) {
     return { name, dir: botDir, local: Boolean(options.local), template: options.template };
   }
   const mode = options.mode ?? "rw";
-  const spawn4 = options.spawn ?? "forbidden";
+  const spawn5 = options.spawn ?? "forbidden";
   const description = options.description ?? `${name} bot`;
   mkdirSync7(join11(botDir, "skills"), { recursive: true });
   const configContent = `{
   "$schema": "../../runtime/schemas/bot.schema.json",
   "description": ${JSON.stringify(description)},
   "mode": ${JSON.stringify(mode)},
-  "spawn": ${JSON.stringify(spawn4)},
+  "spawn": ${JSON.stringify(spawn5)},
   "inheritCwdContext": true,
   // Extra shared skill paths (relative to this bot directory or absolute)
   "skills": []
@@ -11991,7 +12492,7 @@ ${description}.
   return { name, dir: botDir, local: Boolean(options.local), template: null };
 }
 function commandExists(cmd) {
-  const res = spawnSync4(process.platform === "win32" ? "where.exe" : "which", [cmd], { encoding: "utf8" });
+  const res = spawnSync5(process.platform === "win32" ? "where.exe" : "which", [cmd], { encoding: "utf8" });
   return res.status === 0 ? res.stdout.trim() : null;
 }
 async function runDoctor(homeOpts) {
@@ -12506,8 +13007,8 @@ function printLaunchPlan(plan, asJson) {
   }
   console.log(`${import_picocolors7.default.dim("home:")}     ${plan.home}`);
   if (plan.team) {
-    const { team, role, runId, spawn: spawn4 } = plan.team;
-    console.log(`${import_picocolors7.default.dim("team:")}     ${team} / ${role} | run=${runId} | spawn=[${spawn4.join(", ")}]`);
+    const { team, role, runId, spawn: spawn5 } = plan.team;
+    console.log(`${import_picocolors7.default.dim("team:")}     ${team} / ${role} | run=${runId} | spawn=[${spawn5.join(", ")}]`);
   }
   if (plan.isExternalPeer) {
     console.log(`${import_picocolors7.default.dim("peer:")}     ${plan.peerLabel} -> ${plan.botHome}`);
@@ -12595,10 +13096,10 @@ function registerTeamCommands(program2, passthrough) {
       }
       if (opts.json) return console.log(JSON.stringify({ team: name, leader: t.leader, roles }, null, 2));
       console.log(`${name} leader=${t.leader} cwd=${roles[0].cwd}`);
-      for (const { role, bot, mode, spawn: spawn4, launch, trust, board } of roles) {
+      for (const { role, bot, mode, spawn: spawn5, launch, trust, board } of roles) {
         const boardAttach = board.attach ? board.attachCommand ?? "hc attach --history 200 <id>" : "off";
         const boardText = board.enabled ? ` board=${board.action}${board.url ? ` ${board.url}` : ""}[parent=${board.parent ?? "-"};attach=${boardAttach};mount=${board.mount ?? "-"};board-parent=${board.boardParent ?? "-"};link=${board.link?.name ?? "-"}]` : ` board=disabled(${boardReasonLabel(board.reason)})`;
-        console.log(`${role} -> ${bot} (${mode}) spawn=[${spawn4.join(", ")}] ${launch.cli}/${launch.provider ?? "default"}/${launch.model ?? "default"} (${launch.thinking ?? "-"}) trust=${trust}${boardText}`);
+        console.log(`${role} -> ${bot} (${mode}) spawn=[${spawn5.join(", ")}] ${launch.cli}/${launch.provider ?? "default"}/${launch.model ?? "default"} (${launch.thinking ?? "-"}) trust=${trust}${boardText}`);
       }
       return;
     }

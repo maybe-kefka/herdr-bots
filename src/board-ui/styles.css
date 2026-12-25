@@ -1961,6 +1961,40 @@ button:focus-visible,
   margin: 0 2px;
 }
 
+.terminal-mode-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+}
+
+.terminal-mode-toggle .btn {
+  border: 0;
+  background: transparent;
+  color: var(--ink-muted);
+  padding: 3px 8px;
+  box-shadow: none;
+}
+
+.terminal-mode-toggle .btn.is-active {
+  background: var(--bg-surface);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.terminal-mode-toggle .btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.terminal-mode-toggle .btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
 /* Calm Borderless Key-Value Label Strip */
 .inspector-labels {
   padding: 9px 20px;
@@ -2029,6 +2063,11 @@ button:focus-visible,
 
 .terminal-vp-state.live {
   color: #34d399;
+}
+
+.terminal-vp-state.interactive {
+  color: #34d399;
+  font-weight: 600;
 }
 
 .terminal-vp-state.connecting,

@@ -11,6 +11,7 @@ import {
   type BoardItem, type BoardServerInfo,
 } from "./board.js";
 import { boardIdleGraceMs } from "./board-config.js";
+import { detectPtyBridge, spawnPtyBridge, type PtyBridge, type PtyBridgeAvailability } from "./board-pty.js";
 
 export type BoardTerminalGroup = "working" | "needs_attention" | "idle" | "finished";
 
@@ -53,6 +54,9 @@ export interface CreateBoardServerOptions {
   deliveryIntervalMs?: number;
   terminalStreamHeartbeatMs?: number;
   terminalObserverKillGraceMs?: number;
+  interactiveDetachGraceMs?: number;
+  ptyBridgeAvailable?: boolean;
+  ptyPython?: string;
   autoShutdown?: boolean;
   idleGraceMs?: number;
   sessionSweepIntervalMs?: number;
@@ -79,6 +83,17 @@ interface TerminalStreamSession {
   notifySize(cols: number, rows: number): void;
   close(): Promise<void>;
 }
+
+interface InteractiveTerminalSession {
+  readonly streamId: string;
+  readonly terminalId: string;
+  sendInput(dataBase64: string): boolean;
+  resize(cols: number, rows: number): boolean;
+  close(): Promise<void>;
+}
+
+const MAX_TERMINAL_INPUT_BYTES = 64 * 1024;
+const MAX_TERMINAL_INPUT_BASE64 = Math.ceil(MAX_TERMINAL_INPUT_BYTES / 3) * 4;
 
 export interface BoardServerController {
   readonly home: string;
@@ -123,6 +138,19 @@ function tokenEquals(candidate: string, expected: string): boolean {
 function parseDimension(value: unknown): number | null {
   const numeric = typeof value === "number" ? value : typeof value === "string" && value.trim() ? Number(value) : NaN;
   return Number.isFinite(numeric) && numeric > 0 ? Math.floor(numeric) : null;
+}
+
+function parseBoundedQueryInt(raw: string | null, min: number, max: number, name: string): number | null {
+  if (raw === null || raw.trim() === "") return null;
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) {
+    throw Object.assign(new Error(`Invalid ${name}`), { statusCode: 400 });
+  }
+  const value = Number(trimmed);
+  if (!Number.isInteger(value) || value < min || value > max) {
+    throw Object.assign(new Error(`Invalid ${name}`), { statusCode: 400 });
+  }
+  return value;
 }
 
 function terminalDimensions(raw: Record<string, unknown>, detail: Record<string, unknown> | null): { cols: number | null; rows: number | null } {
@@ -286,6 +314,8 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
   const hcOptions: HcExecOptions = { env };
   const streamHeartbeatMs = Math.max(10, Math.floor(options.terminalStreamHeartbeatMs ?? 15000));
   const observerKillGraceMs = Math.max(10, Math.floor(options.terminalObserverKillGraceMs ?? 500));
+  const interactiveDetachGraceMs = Math.max(10, Math.floor(options.interactiveDetachGraceMs ?? 400));
+  let ptyAvailabilityCache: PtyBridgeAvailability | null = null;
   const idleGraceMs = options.idleGraceMs ?? boardIdleGraceMs(env);
   if (!Number.isInteger(idleGraceMs) || idleGraceMs < 0) {
     throw new Error(`Invalid board idle grace "${String(options.idleGraceMs)}": expected a non-negative integer.`);
@@ -316,6 +346,7 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
   const workspaces: string[] = [home];
   const stopHooks: Array<() => void> = [];
   const terminalStreams = new Set<TerminalStreamSession>();
+  const interactiveStreams = new Map<string, InteractiveTerminalSession>();
   const sseClients = new Set<ServerResponse>();
   const sseTimers = new Map<ServerResponse, NodeJS.Timeout>();
   let httpServer: Server | null = null;
@@ -336,6 +367,18 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
     events: false,
     updatedAt: startedAt,
   };
+
+  function resolvePtyAvailability(): PtyBridgeAvailability {
+    if (ptyAvailabilityCache) return ptyAvailabilityCache;
+    if (options.ptyBridgeAvailable === false) {
+      ptyAvailabilityCache = { available: false, python: null, reason: "Interactive PTY bridging is unavailable" };
+    } else if (options.ptyBridgeAvailable === true) {
+      ptyAvailabilityCache = { available: true, python: options.ptyPython ?? "python3", reason: null };
+    } else {
+      ptyAvailabilityCache = detectPtyBridge({ env, python: options.ptyPython });
+    }
+    return ptyAvailabilityCache;
+  }
 
   function sameWorkspace(a: string, b: string): boolean {
     return sameBoardHome(a, b);
@@ -1003,6 +1046,13 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
         const rawHistory = url.searchParams.get("history");
         const parsedHistory = rawHistory === null || rawHistory.trim() === "" ? 200 : Number(rawHistory);
         const history = Number.isFinite(parsedHistory) ? Math.max(0, Math.min(2000, Math.floor(parsedHistory))) : 200;
+        const rawMode = url.searchParams.get("mode");
+        let requestedMode: "interactive" | "observe";
+        if (rawMode === null || rawMode === "" || rawMode === "observe") requestedMode = "observe";
+        else if (rawMode === "interactive") requestedMode = "interactive";
+        else { sendJson(res, 400, { error: "Invalid stream mode" }); return; }
+        const queryCols = parseBoundedQueryInt(url.searchParams.get("cols"), 2, 500, "cols");
+        const queryRows = parseBoundedQueryInt(url.searchParams.get("rows"), 1, 300, "rows");
         if (!hcEnabled) { sendJson(res, 503, { error: "hc unavailable" }); return; }
         const detailResult = hcRun(["get", id, "--json"], { ...hcOptions, timeout: 3000 });
         if (detailResult.error) {
@@ -1019,6 +1069,28 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
         if (!detail) { sendJson(res, 502, { error: "hc get failed" }); return; }
         const state = typeof detail.state === "string" ? detail.state : "unknown";
         const dimensions = terminalDimensions({}, detail);
+        const cols = queryCols ?? dimensions.cols ?? 80;
+        const rows = queryRows ?? dimensions.rows ?? 24;
+        let fallbackReason: string | null = null;
+        let interactivePython: string | null = null;
+        let interactivePlanned = false;
+        if (requestedMode === "interactive" && state === "live") {
+          try {
+            validateManageableTerminal(id);
+            interactivePlanned = true;
+          } catch (error) {
+            fallbackReason = error instanceof Error ? error.message : String(error);
+          }
+          if (interactivePlanned) {
+            const availability = resolvePtyAvailability();
+            if (!availability.available) {
+              interactivePlanned = false;
+              fallbackReason = availability.reason ?? "Interactive PTY bridge unavailable";
+            } else {
+              interactivePython = availability.python;
+            }
+          }
+        }
         res.writeHead(200, {
           ...SSE_HEADERS,
           "X-Content-Type-Options": "nosniff",
@@ -1032,17 +1104,37 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
           return;
         }
 
-        const cols = dimensions.cols ?? 80;
-        const rows = dimensions.rows ?? 24;
+        let useInteractive = false;
+        let bridge: PtyBridge | null = null;
+        if (interactivePlanned) {
+          try {
+            bridge = spawnPtyBridge({
+              terminalId: id,
+              history,
+              cols,
+              rows,
+              env,
+              python: interactivePython ?? undefined,
+            });
+            useInteractive = true;
+          } catch (error) {
+            fallbackReason = error instanceof Error ? error.message : String(error);
+            bridge = null;
+          }
+        }
+        const streamId = useInteractive ? randomBytes(16).toString("base64url") : null;
         let cleaned = false;
         let child: ChildProcess | null = null;
         let heartbeat: NodeJS.Timeout | null = null;
         let killTimer: NodeJS.Timeout | null = null;
         let settleTimer: NodeJS.Timeout | null = null;
         let stopPromise: Promise<void> | null = null;
+        let interactiveStopPromise: Promise<void> | null = null;
+        let interactiveFailed = false;
         let lastCols = cols;
         let lastRows = rows;
-        let session: TerminalStreamSession;
+        let session: TerminalStreamSession | null = null;
+        let interactiveSession: InteractiveTerminalSession | null = null;
 
         function writeEvent(event: string, payload: unknown): boolean {
           if (cleaned || res.writableEnded || res.writableFinished) return false;
@@ -1060,7 +1152,8 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
           cleaned = true;
           if (heartbeat) { clearInterval(heartbeat); heartbeat = null; }
           if (killTimer) { clearTimeout(killTimer); killTimer = null; }
-          terminalStreams.delete(session);
+          if (session) terminalStreams.delete(session);
+          if (streamId) interactiveStreams.delete(streamId);
           req.removeListener("close", onRequestClose);
           res.removeListener("close", onResponseClose);
           res.removeListener("error", onResponseError);
@@ -1069,7 +1162,7 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
           }
         }
 
-        function stopChild(): Promise<void> {
+        function stopObserveChild(): Promise<void> {
           const proc = child;
           if (!proc || proc.exitCode !== null || proc.signalCode !== null) return Promise.resolve();
           if (stopPromise) return stopPromise;
@@ -1100,6 +1193,60 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
           return stopPromise;
         }
 
+        function stopInteractiveChild(): Promise<void> {
+          const proc = bridge?.child;
+          if (!proc || !interactiveSession) return Promise.resolve();
+          if (interactiveStopPromise) return interactiveStopPromise;
+          interactiveStopPromise = new Promise<void>((resolveStop) => {
+            let settled = false;
+            let detachTimer: NodeJS.Timeout | null = null;
+            let termTimer: NodeJS.Timeout | null = null;
+            let finishTimer: NodeJS.Timeout | null = null;
+            const finish = () => {
+              if (settled) return;
+              settled = true;
+              if (detachTimer) { clearTimeout(detachTimer); detachTimer = null; }
+              if (termTimer) { clearTimeout(termTimer); termTimer = null; }
+              if (finishTimer) { clearTimeout(finishTimer); finishTimer = null; }
+              proc.removeListener("exit", finish);
+              proc.removeListener("error", finish);
+              resolveStop();
+            };
+            if (interactiveFailed || proc.exitCode !== null || proc.signalCode !== null) {
+              finish();
+              return;
+            }
+            proc.once("exit", finish);
+            proc.once("error", finish);
+            try { bridge?.detach(); } catch { /* stdin unavailable */ }
+            detachTimer = setTimeout(() => {
+              detachTimer = null;
+              if (settled) return;
+              if (proc.exitCode !== null || proc.signalCode !== null) {
+                finish();
+                return;
+              }
+              try { proc.kill("SIGTERM"); } catch { /* already exited */ }
+              termTimer = setTimeout(() => {
+                termTimer = null;
+                if (settled) return;
+                if (proc.exitCode === null && proc.signalCode === null) {
+                  try { proc.kill("SIGKILL"); } catch { /* already exited */ }
+                }
+                finishTimer = setTimeout(finish, 500);
+                finishTimer.unref?.();
+              }, observerKillGraceMs);
+              termTimer.unref?.();
+            }, interactiveDetachGraceMs);
+            detachTimer.unref?.();
+          });
+          return interactiveStopPromise;
+        }
+
+        function stopChild(): Promise<void> {
+          return useInteractive ? stopInteractiveChild() : stopObserveChild();
+        }
+
         function onRequestClose(): void {
           teardown();
           void stopChild();
@@ -1124,39 +1271,72 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
 
         function onChildError(): void {
           if (cleaned) return;
-          writeEvent("end", { id, reason: "observer-error" });
+          if (useInteractive) interactiveFailed = true;
+          writeEvent("end", { id, reason: useInteractive ? "interactive-error" : "observer-error" });
           teardown(true);
+          void stopChild();
         }
 
         function onChildClose(code: number | null): void {
           if (cleaned) return;
-          const reason = code === 0 ? "finished" : "observer-exit";
+          const reason = code === 0 ? "finished" : (useInteractive ? "interactive-exit" : "observer-exit");
           writeEvent("end", { id, reason });
           teardown(true);
         }
 
-        session = {
-          terminalId: id,
-          notifySize(nextCols: number, nextRows: number) {
-            if (cleaned) return;
-            if (nextCols === lastCols && nextRows === lastRows) return;
-            lastCols = nextCols;
-            lastRows = nextRows;
-            if (!writeEvent("size", { id, cols: nextCols, rows: nextRows })) {
-              teardown();
-              void stopChild();
-            }
-          },
-          async close() {
-            teardown(true);
-            await stopChild();
-          },
-        };
-        terminalStreams.add(session);
+        if (useInteractive && bridge && streamId) {
+          interactiveSession = {
+            streamId,
+            terminalId: id,
+            sendInput(dataBase64: string) {
+              if (cleaned || interactiveFailed || !bridge) return false;
+              return bridge.sendInput(dataBase64);
+            },
+            resize(nextCols: number, nextRows: number) {
+              if (cleaned || interactiveFailed || !bridge) return false;
+              return bridge.resize(nextCols, nextRows);
+            },
+            async close() {
+              teardown(true);
+              await stopChild();
+            },
+          };
+          interactiveStreams.set(streamId, interactiveSession);
+          bridge.child.stdout?.on("data", onChildStdout);
+          bridge.child.stderr?.on("data", () => { /* bridge notices are not streamed */ });
+          bridge.child.on("error", onChildError);
+          bridge.child.on("close", onChildClose);
+        } else {
+          session = {
+            terminalId: id,
+            notifySize(nextCols: number, nextRows: number) {
+              if (cleaned) return;
+              if (nextCols === lastCols && nextRows === lastRows) return;
+              lastCols = nextCols;
+              lastRows = nextRows;
+              if (!writeEvent("size", { id, cols: nextCols, rows: nextRows })) {
+                teardown();
+                void stopChild();
+              }
+            },
+            async close() {
+              teardown(true);
+              await stopChild();
+            },
+          };
+          terminalStreams.add(session);
+        }
+
+        const metaPayload = useInteractive && streamId
+          ? { id, streamId, mode: "interactive", cols, rows, state }
+          : fallbackReason
+            ? { id, mode: "live", streamId: null, cols, rows, state, fallbackReason }
+            : { id, mode: "live", cols, rows, state };
         try {
-          res.write(`event: meta\ndata: ${JSON.stringify({ id, mode: "live", cols, rows, state })}\n\n`);
+          res.write(`event: meta\ndata: ${JSON.stringify(metaPayload)}\n\n`);
         } catch {
           teardown(true);
+          void stopChild();
           return;
         }
         req.on("close", onRequestClose);
@@ -1172,20 +1352,80 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
           }
         }, streamHeartbeatMs);
         heartbeat.unref?.();
-        try {
-          child = spawn("hc", ["attach", "--observe", "--history", String(history), id], {
-            env,
-            stdio: ["ignore", "pipe", "pipe"],
-          });
-        } catch {
-          writeEvent("end", { id, reason: "observer-error" });
-          teardown(true);
+        if (!useInteractive) {
+          try {
+            child = spawn("hc", ["attach", "--observe", "--history", String(history), id], {
+              env,
+              stdio: ["ignore", "pipe", "pipe"],
+            });
+          } catch {
+            writeEvent("end", { id, reason: "observer-error" });
+            teardown(true);
+            return;
+          }
+          child.stdout?.on("data", onChildStdout);
+          child.stderr?.on("data", () => { /* observer notices are not streamed */ });
+          child.on("error", onChildError);
+          child.on("close", onChildClose);
+        }
+        return;
+      }
+
+      if (pathname === "/api/terminals/input" && method === "POST") {
+        const body = await readJsonBody(req);
+        if (typeof body.streamId !== "string" || !body.streamId.trim()) {
+          sendJson(res, 400, { error: "Expected a non-empty streamId" });
           return;
         }
-        child.stdout?.on("data", onChildStdout);
-        child.stderr?.on("data", () => { /* observer notices are not streamed */ });
-        child.on("error", onChildError);
-        child.on("close", onChildClose);
+        const streamId = body.streamId.trim();
+        const data = body.data;
+        if (typeof data !== "string" || !data || data.length > MAX_TERMINAL_INPUT_BASE64 ||
+            data.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) {
+          sendJson(res, 400, { error: "Expected base64 data up to 64 KiB" });
+          return;
+        }
+        const decoded = Buffer.from(data, "base64");
+        if (decoded.toString("base64") !== data || decoded.length > MAX_TERMINAL_INPUT_BYTES) {
+          sendJson(res, 400, { error: "Expected base64 data up to 64 KiB" });
+          return;
+        }
+        const stream = interactiveStreams.get(streamId);
+        if (!stream) {
+          sendJson(res, 404, { error: "Unknown or closed terminal stream" });
+          return;
+        }
+        if (!stream.sendInput(data)) {
+          sendJson(res, 404, { error: "Unknown or closed terminal stream" });
+          return;
+        }
+        sendJson(res, 200, { ok: true, streamId });
+        return;
+      }
+
+      if (pathname === "/api/terminals/resize" && method === "POST") {
+        const body = await readJsonBody(req);
+        if (typeof body.streamId !== "string" || !body.streamId.trim()) {
+          sendJson(res, 400, { error: "Expected a non-empty streamId" });
+          return;
+        }
+        const streamId = body.streamId.trim();
+        const cols = body.cols;
+        const rows = body.rows;
+        if (typeof cols !== "number" || !Number.isInteger(cols) || cols < 2 || cols > 500 ||
+            typeof rows !== "number" || !Number.isInteger(rows) || rows < 1 || rows > 300) {
+          sendJson(res, 400, { error: "Expected integer cols 2..500 and rows 1..300" });
+          return;
+        }
+        const stream = interactiveStreams.get(streamId);
+        if (!stream) {
+          sendJson(res, 404, { error: "Unknown or closed terminal stream" });
+          return;
+        }
+        if (!stream.resize(cols, rows)) {
+          sendJson(res, 404, { error: "Unknown or closed terminal stream" });
+          return;
+        }
+        sendJson(res, 200, { ok: true, streamId, cols, rows });
         return;
       }
 
@@ -1350,7 +1590,10 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
         hcEventsChild = null;
       }
       hcEventsAlive = false;
-      await Promise.all([...terminalStreams].map(session => session.close().catch(() => undefined)));
+      await Promise.all([
+        ...[...terminalStreams].map(session => session.close().catch(() => undefined)),
+        ...[...interactiveStreams.values()].map(session => session.close().catch(() => undefined)),
+      ]);
       for (const client of [...sseClients]) {
         try { client.end(); } catch { /* closed */ }
         const timer = sseTimers.get(client);

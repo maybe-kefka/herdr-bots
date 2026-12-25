@@ -231,6 +231,24 @@ if (command === "attach") {
     fs.mkdirSync(path.dirname(pidFile), { recursive: true });
     fs.writeFileSync(pidFile, String(process.pid));
   }
+  if (process.env.FAKE_HC_ATTACH_TTY_APP === "1") {
+    const ttyInputFile = process.env.FAKE_HC_ATTACH_INPUT_FILE;
+    const ttySizeFile = process.env.FAKE_HC_ATTACH_SIZE_FILE;
+    if (process.env.FAKE_HC_ATTACH_IGNORE_TERM === "1") process.on("SIGTERM", () => {});
+    if (process.stdin.isTTY) process.stdin.setRawMode(true);
+    if (ttySizeFile) fs.appendFileSync(ttySizeFile, process.stdout.columns + "x" + process.stdout.rows + "\n");
+    process.stdin.resume();
+    process.stdin.on("data", chunk => {
+      if (process.env.FAKE_HC_ATTACH_IGNORE_DETACH !== "1" && chunk.includes(0x1c)) process.exit(0);
+      if (ttyInputFile) fs.appendFileSync(ttyInputFile, chunk);
+      process.stdout.write("ECHO:" + chunk.toString("utf8"));
+    });
+    process.on("SIGWINCH", () => {
+      if (ttySizeFile) fs.appendFileSync(ttySizeFile, process.stdout.columns + "x" + process.stdout.rows + "\n");
+    });
+    process.stdout.write("READY\r\n");
+    return;
+  }
   const chunksRaw = process.env.FAKE_HC_ATTACH_CHUNKS_B64;
   const hold = process.env.FAKE_HC_ATTACH_HOLD === "1";
   if (chunksRaw !== undefined || hold) {

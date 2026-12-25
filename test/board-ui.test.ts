@@ -366,6 +366,71 @@ test("board UI ships the default hc tree view and capture-phase terminal wheel r
   }
 });
 
+test("board UI terminal drawer supports interactive mode, clipboard fallback and padded scroll targeting", () => {
+  const css = readFileSync(join(bundledDir, "styles.css"), "utf8");
+  const js = readFileSync(join(bundledDir, "app.js"), "utf8");
+  const terminalSource = readFileSync(join(PACKAGE_ROOT, "src", "board-ui", "terminal.tsx"), "utf8");
+  const clipboardSource = readFileSync(join(PACKAGE_ROOT, "src", "board-ui", "clipboard.ts"), "utf8");
+  const streamSource = readFileSync(join(PACKAGE_ROOT, "src", "core", "terminal-stream.ts"), "utf8");
+  const boardTsconfig = readFileSync(join(PACKAGE_ROOT, "tsconfig.board-ui.json"), "utf8");
+
+  // Shared pure modules and offline bundle wiring.
+  assert.match(boardTsconfig, /"src\/core\/terminal-stream\.ts"/, "terminal-stream.ts must be included in tsconfig.board-ui.json");
+  assert.match(terminalSource, /from "\.\/clipboard\.js"/, "terminal drawer must share the clipboard helper");
+  assert.match(terminalSource, /filterMouseTrackingBytes/, "chunk handler must filter mouse-tracking bytes");
+  assert.match(terminalSource, /filterMouseTrackingText/, "snapshot handler must filter mouse-tracking text");
+  assert.match(terminalSource, /findLastContentRow/, "scroll targeting must scan the last content row");
+  assert.match(terminalSource, /resolveScrollTargetRow/, "scroll targeting must take max(cursorY, lastContentRow)");
+  assert.match(terminalSource, /paddingTop:\s*padding\.paddingTop/, "cursor scroll must account for wrapper top padding");
+  assert.match(terminalSource, /paddingBottom:\s*padding\.paddingBottom/, "cursor scroll must account for wrapper bottom padding");
+  assert.match(streamSource, /MOUSE_TRACKING_MODES: readonly number\[\] = \[1000, 1002, 1003, 1006, 1015, 1016\]/, "all tracked mouse modes must be listed");
+
+  // Interactive mode request, toggle, input queue, resize debounce and honest status.
+  assert.match(terminalSource, /modeQuery = modePref === "interactive" \? "interactive" : "observe"/, "drawer must request interactive mode by default");
+  assert.match(terminalSource, /&mode=\$\{modeQuery\}&cols=\$\{initialCols\}&rows=\$\{initialRows\}/, "stream query must carry mode, cols and rows");
+  assert.match(terminalSource, /type TerminalMode = "interactive" \| "observe"/, "drawer must type the two modes");
+  assert.match(terminalSource, />交互<\/button>/, "toolbar must offer 交互 mode");
+  assert.match(terminalSource, />只读<\/button>/, "toolbar must offer 只读 mode");
+  assert.match(terminalSource, /INTERACTIVE · /, "interactive status must render INTERACTIVE · cols×rows");
+  assert.match(terminalSource, /"\/api\/terminals\/input"/, "interactive onData must post to /api/terminals/input");
+  assert.match(terminalSource, /"\/api\/terminals\/resize"/, "debounced fit must post to /api/terminals/resize");
+  assert.match(terminalSource, /encodeUtf8Base64\(text\)/, "keyboard input must encode UTF-8 to base64");
+  assert.match(terminalSource, /inputQueueRef\.current = inputQueueRef\.current\.then/, "input delivery must preserve order through a sequential queue");
+  assert.match(terminalSource, /term\.options\.disableStdin = false/, "interactive meta must enable xterm stdin");
+  assert.match(terminalSource, /term\.focus\(\)/, "interactive terminal must receive focus");
+  assert.match(terminalSource, /fit\.fit\(\)/, "interactive mode must fit 1:1 into the container");
+  assert.match(css, /\.terminal-mode-toggle\s*\{/, "toolbar mode toggle styles must exist");
+  assert.match(css, /\.terminal-vp-state\.interactive\s*\{[^}]*color\s*:\s*#34d399/, "INTERACTIVE status must be green");
+
+  // Clipboard fallback and keyboard shortcuts.
+  assert.match(clipboardSource, /clipboard\??\.writeText/, "clipboard helper must use the async clipboard API in secure contexts");
+  assert.match(clipboardSource, /window\.isSecureContext/, "clipboard helper must probe secure context");
+  assert.match(clipboardSource, /document\.execCommand\("copy"\)/, "clipboard helper must fall back to execCommand copy");
+  assert.match(clipboardSource, /createElement\("textarea"\)/, "clipboard fallback must use a hidden textarea");
+  assert.match(clipboardSource, /textarea\.select\(\)/, "clipboard fallback must select the textarea");
+  assert.match(terminalSource, /attachCustomKeyEventHandler/, "drawer must wire custom terminal key handling");
+  assert.match(terminalSource, /已复制选中内容/, "copy action must toast 已复制选中内容");
+  assert.match(terminalSource, /key === "v"/, "paste shortcut must pass through");
+  assert.match(terminalSource, /return interactiveActiveRef\.current/, "Ctrl+C without selection must send x03 only in interactive mode");
+  assert.match(terminalSource, />复制选区<\/span>/, "toolbar must include a 复制选区 button");
+  assert.match(terminalSource, /onToastRef\.current\(copied \? "已复制选中内容"/, "selection copy must report clipboard success honestly");
+
+  // Esc handling: interactive focused terminal stops propagation; observe/snapshot closes.
+  assert.match(terminalSource, /event\.key === "Escape" && interactiveActiveRef\.current/, "Esc must be intercepted only in interactive mode");
+  assert.match(terminalSource, /event\.stopPropagation\(\)/, "focused interactive Esc must not reach the drawer close listener");
+
+  // Bundled offline assets carry the new behavior.
+  for (const markerText of [
+    "/api/terminals/input", "/api/terminals/resize", "INTERACTIVE", "已复制选中内容",
+    "execCommand", "attachCustomKeyEventHandler", "clipboard", "filterMouseTracking",
+  ]) {
+    assert.ok(js.includes(markerText) || js.includes(escapeUnicode(markerText)), `bundled app.js missing ${markerText}`);
+  }
+  for (const markerText of ["交互", "只读", "复制选区"]) {
+    assert.ok(js.includes(markerText) || js.includes(escapeUnicode(markerText)), `bundled app.js missing ${markerText}`);
+  }
+});
+
 function escapeUnicode(text: string): string {
   return [...text].map(ch => (ch.codePointAt(0)! > 0x7f ? `\\u${ch.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}` : ch)).join("");
 }

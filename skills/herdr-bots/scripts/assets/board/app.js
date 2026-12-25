@@ -11772,18 +11772,83 @@ ${h4.join(`
     }
   };
 
+  // src/board-ui/clipboard.ts
+  function legacyCopyText(text2) {
+    if (typeof document === "undefined" || !document.body) return false;
+    const textarea = document.createElement("textarea");
+    textarea.value = text2;
+    textarea.setAttribute("readonly", "");
+    textarea.setAttribute("aria-hidden", "true");
+    textarea.style.position = "fixed";
+    textarea.style.top = "0";
+    textarea.style.left = "-9999px";
+    textarea.style.width = "1px";
+    textarea.style.height = "1px";
+    textarea.style.padding = "0";
+    textarea.style.border = "0";
+    textarea.style.opacity = "0";
+    const previousFocus = typeof document.activeElement === "object" ? document.activeElement : null;
+    document.body.appendChild(textarea);
+    let copied = false;
+    try {
+      textarea.focus();
+      textarea.select();
+      textarea.setSelectionRange(0, text2.length);
+      copied = document.execCommand("copy");
+    } catch {
+      copied = false;
+    }
+    document.body.removeChild(textarea);
+    if (previousFocus && typeof previousFocus.focus === "function") {
+      try {
+        previousFocus.focus();
+      } catch {
+      }
+    }
+    return copied;
+  }
+  async function copyTextToClipboard(text2) {
+    if (!text2) return false;
+    const nav = typeof navigator !== "undefined" ? navigator : null;
+    const secureContext = typeof window === "undefined" || window.isSecureContext !== false;
+    if (secureContext && nav?.clipboard?.writeText) {
+      try {
+        await nav.clipboard.writeText(text2);
+        return true;
+      } catch {
+      }
+    }
+    return legacyCopyText(text2);
+  }
+
   // src/core/terminal-scroll.ts
+  function findLastContentRow(rows, lineAt) {
+    const count = Math.max(1, Math.floor(rows));
+    for (let row = count - 1; row >= 0; row -= 1) {
+      const line = lineAt(row);
+      if (!line) continue;
+      if (line.translateToString(true).trim().length > 0) return row;
+    }
+    return -1;
+  }
+  function resolveScrollTargetRow(cursorY, lastContentRow, rows) {
+    const count = Math.max(1, Math.floor(rows));
+    return Math.max(0, Math.min(count - 1, Math.max(Math.floor(cursorY), Math.floor(lastContentRow))));
+  }
   function cursorScrollTop(input) {
     const rows = Math.max(1, Math.floor(input.rows));
+    const paddingTop = Math.max(0, input.paddingTop ?? 0);
+    const paddingBottom = Math.max(0, input.paddingBottom ?? 0);
     const rowHeight = input.screenHeight > 0 ? input.screenHeight / rows : 0;
     const cursorRow = Math.max(0, Math.min(rows - 1, Math.floor(input.cursorY)));
     const maxScroll = Math.max(0, input.scrollHeight - input.clientHeight);
     if (rowHeight <= 0) return maxScroll;
-    const cursorTop = cursorRow * rowHeight;
+    const cursorTop = paddingTop + cursorRow * rowHeight;
     const cursorBottom = cursorTop + rowHeight;
+    const desiredBottom = cursorBottom + paddingBottom;
     const viewBottom = input.scrollTop + input.clientHeight;
-    if (cursorBottom > viewBottom) {
-      return Math.min(maxScroll, Math.max(0, cursorBottom - input.clientHeight));
+    if (desiredBottom > viewBottom) {
+      return Math.min(maxScroll, Math.max(0, desiredBottom - input.clientHeight));
     }
     if (cursorTop < input.scrollTop) {
       return Math.min(maxScroll, Math.max(0, cursorTop - rowHeight));
@@ -11864,6 +11929,125 @@ ${h4.join(`
     return { handled, wrapScrollTop, wrapScrollLeft, xtermScrollLines, stickToBottom };
   }
 
+  // src/core/terminal-stream.ts
+  var MOUSE_TRACKING_MODES = [1e3, 1002, 1003, 1006, 1015, 1016];
+  var MOUSE_TRACKING_SET = new Set(MOUSE_TRACKING_MODES);
+  var ESC = 27;
+  var LEFT_BRACKET = 91;
+  var QUESTION = 63;
+  var SEMICOLON = 59;
+  var ENABLE = 104;
+  var MAX_PENDING = 512;
+  var EMPTY_MOUSE_TRACKING_STATE = { pending: [] };
+  function codesToText(codes) {
+    let result = "";
+    const chunkSize = 8192;
+    for (let index = 0; index < codes.length; index += chunkSize) {
+      result += String.fromCharCode(...codes.slice(index, index + chunkSize));
+    }
+    return result;
+  }
+  function textToCodes(text2) {
+    const codes = new Array(text2.length);
+    for (let index = 0; index < text2.length; index += 1) codes[index] = text2.charCodeAt(index);
+    return codes;
+  }
+  function isDigit(code) {
+    return code >= 48 && code <= 57;
+  }
+  function scan(codes) {
+    const output = [];
+    const length = codes.length;
+    let index = 0;
+    while (index < length) {
+      const code = codes[index];
+      if (code !== ESC) {
+        output.push(code);
+        index += 1;
+        continue;
+      }
+      if (index + 1 >= length) return { output, pending: codes.slice(index) };
+      if (codes[index + 1] !== LEFT_BRACKET) {
+        output.push(code);
+        index += 1;
+        continue;
+      }
+      if (index + 2 >= length) return { output, pending: codes.slice(index) };
+      if (codes[index + 2] !== QUESTION) {
+        output.push(code);
+        index += 1;
+        continue;
+      }
+      let cursor = index + 3;
+      while (cursor < length) {
+        const current = codes[cursor];
+        if (isDigit(current) || current === SEMICOLON) {
+          cursor += 1;
+          continue;
+        }
+        break;
+      }
+      if (cursor >= length) return { output, pending: codes.slice(index) };
+      if (cursor - index > MAX_PENDING) {
+        for (let copy = index; copy < cursor; copy += 1) output.push(codes[copy]);
+        index = cursor;
+        continue;
+      }
+      const final = codes[cursor];
+      if (final === ENABLE) {
+        const rawParams = codesToText(codes.slice(index + 3, cursor));
+        const parts = rawParams.split(";");
+        if (parts.length > 0 && parts.every((part) => /^\d+$/.test(part))) {
+          const numbers = parts.map((part) => Number(part));
+          const kept = numbers.filter((number) => !MOUSE_TRACKING_SET.has(number));
+          if (kept.length !== numbers.length) {
+            if (kept.length > 0) {
+              const rewritten = `${kept.join(";")}h`;
+              output.push(ESC, LEFT_BRACKET, QUESTION);
+              for (let charIndex = 0; charIndex < rewritten.length; charIndex += 1) {
+                output.push(rewritten.charCodeAt(charIndex));
+              }
+            }
+            index = cursor + 1;
+            continue;
+          }
+        }
+      }
+      for (let copy = index; copy <= cursor; copy += 1) output.push(codes[copy]);
+      index = cursor + 1;
+    }
+    return { output, pending: [] };
+  }
+  function filterMouseTrackingBytes(state, input) {
+    const combined = new Array(state.pending.length + input.length);
+    for (let index = 0; index < state.pending.length; index += 1) combined[index] = state.pending[index];
+    for (let index = 0; index < input.length; index += 1) combined[state.pending.length + index] = input[index];
+    const scanned = scan(combined);
+    return {
+      state: scanned.pending.length > 0 ? { pending: scanned.pending } : EMPTY_MOUSE_TRACKING_STATE,
+      bytes: Uint8Array.from(scanned.output)
+    };
+  }
+  function filterMouseTrackingText(state, input) {
+    const combined = [...state.pending, ...textToCodes(input)];
+    const scanned = scan(combined);
+    return {
+      state: scanned.pending.length > 0 ? { pending: scanned.pending } : EMPTY_MOUSE_TRACKING_STATE,
+      text: codesToText(scanned.output)
+    };
+  }
+  function encodeBytesBase64(bytes) {
+    let binary = "";
+    const chunkSize = 32768;
+    for (let index = 0; index < bytes.length; index += chunkSize) {
+      binary += String.fromCharCode(...bytes.subarray(index, index + chunkSize));
+    }
+    return btoa(binary);
+  }
+  function encodeUtf8Base64(text2) {
+    return encodeBytesBase64(new TextEncoder().encode(text2));
+  }
+
   // src/board-ui/terminal.tsx
   var GROUP_LABELS = {
     working: "Working",
@@ -11896,16 +12080,37 @@ ${h4.join(`
     const screen = term.element?.querySelector(".xterm-screen");
     return Number.parseFloat(screen?.style.height ?? "") || screen?.offsetHeight || 0;
   }
+  function wrapVerticalPadding(wrap) {
+    if (typeof window === "undefined" || typeof window.getComputedStyle !== "function") {
+      return { paddingTop: 0, paddingBottom: 0 };
+    }
+    const style = window.getComputedStyle(wrap);
+    const paddingTop = Number.parseFloat(style.paddingTop ?? "") || 0;
+    const paddingBottom = Number.parseFloat(style.paddingBottom ?? "") || 0;
+    return { paddingTop, paddingBottom };
+  }
+  function targetRowFor(term) {
+    const buffer = term.buffer.active;
+    const lastContentRow = findLastContentRow(
+      term.rows,
+      (row) => buffer.getLine(buffer.baseY + row) ?? buffer.getLine(buffer.viewportY + row)
+    );
+    return resolveScrollTargetRow(buffer.cursorY, lastContentRow, term.rows);
+  }
   function scrollTerminalToCursor(term, wrap, onScrollTop) {
     if (!wrap) return;
-    const buffer = term.buffer.active;
+    if (term.options.disableStdin === false) return;
+    const padding = wrapVerticalPadding(wrap);
+    const targetRow = targetRowFor(term);
     const nextTop = cursorScrollTop({
       screenHeight: screenHeightFor(term),
       rows: term.rows,
-      cursorY: buffer.cursorY,
+      cursorY: targetRow,
       scrollTop: wrap.scrollTop,
       clientHeight: wrap.clientHeight,
-      scrollHeight: wrap.scrollHeight
+      scrollHeight: wrap.scrollHeight,
+      paddingTop: padding.paddingTop,
+      paddingBottom: padding.paddingBottom
     });
     if (Math.abs(nextTop - wrap.scrollTop) >= 0.5) {
       wrap.scrollTop = nextTop;
@@ -11934,11 +12139,66 @@ ${h4.join(`
     const fixedSizeRef = _2(null);
     const stickToBottomRef = _2(true);
     const observedScrollTopRef = _2(0);
+    const interactiveActiveRef = _2(false);
+    const streamIdRef = _2(null);
+    const inputGenerationRef = _2(0);
+    const pendingInputRef = _2("");
+    const inputFlushScheduledRef = _2(false);
+    const inputQueueRef = _2(Promise.resolve());
+    const resizeTimerRef = _2(0);
+    const lastSentSizeRef = _2(null);
+    const requestResizeRef = _2(null);
+    const setInteractiveLayoutRef = _2(null);
+    const mouseFilterRef = _2(EMPTY_MOUSE_TRACKING_STATE);
+    const onToastRef = _2(onToast);
+    onToastRef.current = onToast;
+    const copySelectionRef = _2(async () => {
+    });
     const [phase, setPhase] = s2(terminal.state === "live" ? "connecting" : "snapshot");
     const [dims, setDims] = s2(null);
     const [lineCount, setLineCount] = s2(0);
     const [expanded, setExpanded] = s2(false);
     const [reloadNonce, setReloadNonce] = s2(0);
+    const [modePref, setModePref] = s2("interactive");
+    const [interactiveActive, setInteractiveActive] = s2(false);
+    const [fallbackReason, setFallbackReason] = s2(null);
+    const [hasSelection, setHasSelection] = s2(false);
+    const queueTerminalInput = (data) => {
+      if (!data || !interactiveActiveRef.current || !streamIdRef.current) return;
+      pendingInputRef.current += data;
+      if (inputFlushScheduledRef.current) return;
+      inputFlushScheduledRef.current = true;
+      void Promise.resolve().then(() => {
+        inputFlushScheduledRef.current = false;
+        const text2 = pendingInputRef.current;
+        pendingInputRef.current = "";
+        if (!text2) return;
+        const streamId = streamIdRef.current;
+        const generation = inputGenerationRef.current;
+        if (!streamId || !interactiveActiveRef.current) return;
+        const payload = encodeUtf8Base64(text2);
+        inputQueueRef.current = inputQueueRef.current.then(async () => {
+          if (generation !== inputGenerationRef.current || streamIdRef.current !== streamId) return;
+          try {
+            await fetch("/api/terminals/input", {
+              method: "POST",
+              credentials: "same-origin",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ streamId, data: payload })
+            });
+          } catch {
+          }
+        }).catch(() => void 0);
+      });
+    };
+    const copySelection = async () => {
+      const term = termRef.current;
+      const selection = term?.getSelection() ?? "";
+      if (!selection) return;
+      const copied = await copyTextToClipboard(selection);
+      onToastRef.current(copied ? "\u5DF2\u590D\u5236\u9009\u4E2D\u5185\u5BB9" : "\u590D\u5236\u5931\u8D25\uFF0C\u8BF7\u624B\u52A8\u590D\u5236");
+    };
+    copySelectionRef.current = copySelection;
     y2(() => {
       const host = hostRef.current;
       if (!host) return;
@@ -11981,6 +12241,31 @@ ${h4.join(`
       term.loadAddon(fit);
       term.open(host);
       termRef.current = term;
+      term.attachCustomKeyEventHandler((event) => {
+        if (event.type !== "keydown") return true;
+        const key = event.key.toLowerCase();
+        const commandKey = event.ctrlKey || event.metaKey;
+        if (commandKey && !event.altKey && key === "v") return true;
+        const hasSelection2 = term.hasSelection();
+        if (hasSelection2 && commandKey && !event.altKey && key === "c") {
+          event.preventDefault();
+          event.stopPropagation();
+          void copySelectionRef.current();
+          return false;
+        }
+        if (event.metaKey && !event.altKey && key === "c") return true;
+        if (event.ctrlKey && !event.shiftKey && !event.altKey && key === "c") {
+          return interactiveActiveRef.current;
+        }
+        return true;
+      });
+      const selectionDisposable = term.onSelectionChange(() => {
+        if (!disposed) setHasSelection(term.hasSelection());
+      });
+      const dataDisposable = term.onData((data) => {
+        if (disposed) return;
+        queueTerminalInput(data);
+      });
       const handleWheel = (event) => {
         if (disposed) return;
         const wrap2 = wrapRef.current;
@@ -12040,14 +12325,56 @@ ${h4.join(`
         } catch {
         }
       };
+      const fitInteractive = () => {
+        if (disposed || !interactiveActiveRef.current) return;
+        fixedSizeRef.current = null;
+        host.style.width = "";
+        host.style.height = "";
+        try {
+          fit.fit();
+        } catch {
+        }
+        const wrapNow = wrapRef.current;
+        if (wrapNow) {
+          wrapNow.scrollTop = 0;
+          wrapNow.scrollLeft = 0;
+          observedScrollTopRef.current = 0;
+        }
+        stickToBottomRef.current = true;
+        const actualCols = Math.max(2, term.cols || 80);
+        const actualRows = Math.max(1, term.rows || 24);
+        setDims({ cols: actualCols, rows: actualRows });
+        requestResizeRef.current?.(actualCols, actualRows);
+      };
       const fitNow = () => {
         if (disposed) return;
+        if (interactiveActiveRef.current) {
+          fitInteractive();
+          return;
+        }
         if (fixedSizeRef.current) return;
         fitToContainer();
       };
       fitNowRef.current = fitNow;
+      const applyInteractiveLayout = (active) => {
+        if (disposed) return;
+        interactiveActiveRef.current = active;
+        if (active) {
+          term.options.disableStdin = false;
+          fitInteractive();
+          term.focus();
+        } else {
+          term.options.disableStdin = true;
+        }
+      };
+      setInteractiveLayoutRef.current = applyInteractiveLayout;
       const syncHostToScreen = () => {
         if (disposed) return;
+        if (interactiveActiveRef.current) {
+          host.style.width = "";
+          host.style.height = "";
+          return;
+        }
         const screen = host.querySelector(".xterm-screen");
         if (!screen) return;
         const width = Number.parseFloat(screen.style.width) || screen.offsetWidth;
@@ -12070,6 +12397,10 @@ ${h4.join(`
       };
       const applyFixedSize = (cols, rows, mode = "live") => {
         if (disposed) return;
+        if (mode === "live" && interactiveActiveRef.current) {
+          fitInteractive();
+          return;
+        }
         let targetCols = Math.max(2, Math.floor(cols));
         const targetRows = Math.max(1, Math.floor(rows));
         if (mode === "snapshot") {
@@ -12125,9 +12456,13 @@ ${h4.join(`
         wrap?.removeEventListener("wheel", handleWheel, { capture: true });
         window.removeEventListener("resize", fitNow);
         observer?.disconnect();
+        selectionDisposable.dispose();
+        dataDisposable.dispose();
         fitNowRef.current = null;
         applyFixedSizeRef.current = null;
         clearFixedSizeRef.current = null;
+        setInteractiveLayoutRef.current = null;
+        interactiveActiveRef.current = false;
         fixedSizeRef.current = null;
         host.style.width = "";
         host.style.height = "";
@@ -12144,6 +12479,43 @@ ${h4.join(`
       let snapshotRequested = false;
       const controller = new AbortController();
       stickToBottomRef.current = true;
+      mouseFilterRef.current = EMPTY_MOUSE_TRACKING_STATE;
+      const clearResizeTimer = () => {
+        if (resizeTimerRef.current) {
+          clearTimeout(resizeTimerRef.current);
+          resizeTimerRef.current = 0;
+        }
+      };
+      const resetInteractiveState = () => {
+        interactiveActiveRef.current = false;
+        streamIdRef.current = null;
+        inputGenerationRef.current += 1;
+        pendingInputRef.current = "";
+        lastSentSizeRef.current = null;
+        clearResizeTimer();
+        setInteractiveActive(false);
+        setInteractiveLayoutRef.current?.(false);
+      };
+      const scheduleResize = (cols, rows) => {
+        if (disposed) return;
+        if (!interactiveActiveRef.current || !streamIdRef.current) return;
+        clearResizeTimer();
+        resizeTimerRef.current = window.setTimeout(() => {
+          resizeTimerRef.current = 0;
+          const streamId = streamIdRef.current;
+          if (!streamId || !interactiveActiveRef.current) return;
+          if (lastSentSizeRef.current && lastSentSizeRef.current.cols === cols && lastSentSizeRef.current.rows === rows) return;
+          lastSentSizeRef.current = { cols, rows };
+          void fetch("/api/terminals/resize", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ streamId, cols, rows })
+          }).catch(() => {
+          });
+        }, 120);
+      };
+      requestResizeRef.current = scheduleResize;
       const closeSource = () => {
         if (!source) return;
         try {
@@ -12161,6 +12533,7 @@ ${h4.join(`
       };
       const loadSnapshot = async () => {
         setPhase("snapshot");
+        resetInteractiveState();
         try {
           const response = await fetch(`/api/terminals/read?id=${encodeURIComponent(address)}&lines=200`, {
             credentials: "same-origin",
@@ -12173,6 +12546,7 @@ ${h4.join(`
           const cols = positiveInt(payload.cols);
           const rows = positiveInt(payload.rows);
           term.reset();
+          mouseFilterRef.current = EMPTY_MOUSE_TRACKING_STATE;
           clearFixedSizeRef.current?.();
           if (cols !== null && rows !== null) {
             setDims({ cols, rows });
@@ -12181,7 +12555,9 @@ ${h4.join(`
             setDims(null);
           }
           setLineCount(output.split(/\r?\n/).length);
-          term.write(normalizeSnapshotText(output), () => {
+          const filteredSnapshot = filterMouseTrackingText(EMPTY_MOUSE_TRACKING_STATE, normalizeSnapshotText(output));
+          mouseFilterRef.current = EMPTY_MOUSE_TRACKING_STATE;
+          term.write(filteredSnapshot.text, () => {
             if (disposed || termRef.current !== term) return;
             stickToBottomRef.current = true;
             scrollToCursor();
@@ -12190,6 +12566,7 @@ ${h4.join(`
           if (disposed || error?.name === "AbortError") return;
           setLineCount(0);
           term.reset();
+          mouseFilterRef.current = EMPTY_MOUSE_TRACKING_STATE;
           term.write(`\u8BFB\u53D6\u5931\u8D25: ${error instanceof Error ? error.message : String(error)}`);
         }
       };
@@ -12203,20 +12580,27 @@ ${h4.join(`
       const wrap = wrapRef.current;
       if (wrap) {
         wrap.scrollTop = 0;
+        wrap.scrollLeft = 0;
         observedScrollTopRef.current = 0;
       }
       setDims(null);
       setLineCount(0);
+      setInteractiveActive(false);
+      interactiveActiveRef.current = false;
       if (terminal.state !== "live") {
         requestSnapshot();
       } else {
         setPhase("connecting");
         term.reset();
+        mouseFilterRef.current = EMPTY_MOUSE_TRACKING_STATE;
         fitNowRef.current?.();
         if (typeof EventSource === "undefined") {
           requestSnapshot();
         } else {
-          source = new EventSource(`/api/terminals/stream?id=${encodeURIComponent(address)}&history=200`);
+          const initialCols = Math.max(2, term.cols || 80);
+          const initialRows = Math.max(1, term.rows || 24);
+          const modeQuery = modePref === "interactive" ? "interactive" : "observe";
+          source = new EventSource(`/api/terminals/stream?id=${encodeURIComponent(address)}&history=200&mode=${modeQuery}&cols=${initialCols}&rows=${initialRows}`);
           let gotMeta = false;
           source.onopen = () => {
             if (!disposed && !gotMeta) setPhase("connecting");
@@ -12233,18 +12617,60 @@ ${h4.join(`
               requestSnapshot();
               return;
             }
+            if (meta2.mode === "interactive" && typeof meta2.streamId === "string" && meta2.streamId) {
+              const reconnected2 = gotMeta;
+              gotMeta = true;
+              if (reconnected2) {
+                term.reset();
+                mouseFilterRef.current = EMPTY_MOUSE_TRACKING_STATE;
+                stickToBottomRef.current = true;
+                const currentWrap = wrapRef.current;
+                if (currentWrap) {
+                  currentWrap.scrollTop = 0;
+                  currentWrap.scrollLeft = 0;
+                  observedScrollTopRef.current = 0;
+                }
+              }
+              streamIdRef.current = meta2.streamId;
+              inputGenerationRef.current += 1;
+              pendingInputRef.current = "";
+              lastSentSizeRef.current = null;
+              setFallbackReason(null);
+              setPhase("live");
+              setInteractiveActive(true);
+              setInteractiveLayoutRef.current?.(true);
+              if (!term.cols || !term.rows) {
+                setDims({
+                  cols: positiveInt(meta2.cols) ?? 80,
+                  rows: positiveInt(meta2.rows) ?? 24
+                });
+              }
+              return;
+            }
             if (meta2.mode !== "live") return;
             const reconnected = gotMeta;
             gotMeta = true;
             if (reconnected) {
               term.reset();
+              mouseFilterRef.current = EMPTY_MOUSE_TRACKING_STATE;
               stickToBottomRef.current = true;
-              const wrap2 = wrapRef.current;
-              if (wrap2) {
-                wrap2.scrollTop = 0;
+              const currentWrap = wrapRef.current;
+              if (currentWrap) {
+                currentWrap.scrollTop = 0;
+                currentWrap.scrollLeft = 0;
                 observedScrollTopRef.current = 0;
               }
             }
+            streamIdRef.current = null;
+            inputGenerationRef.current += 1;
+            pendingInputRef.current = "";
+            lastSentSizeRef.current = null;
+            clearResizeTimer();
+            if (typeof meta2.fallbackReason === "string" && meta2.fallbackReason) {
+              setFallbackReason(meta2.fallbackReason);
+            }
+            setInteractiveActive(false);
+            setInteractiveLayoutRef.current?.(false);
             const cols = positiveInt(meta2.cols) ?? 80;
             const rows = positiveInt(meta2.rows) ?? 24;
             setDims({ cols, rows });
@@ -12255,12 +12681,16 @@ ${h4.join(`
             if (disposed) return;
             const payload = parseEventPayload(event);
             if (!payload || typeof payload.data !== "string") return;
-            let bytes;
+            let rawBytes;
             try {
-              bytes = decodeBase64Chunk(payload.data);
+              rawBytes = decodeBase64Chunk(payload.data);
             } catch {
               return;
             }
+            const filtered = filterMouseTrackingBytes(mouseFilterRef.current, rawBytes);
+            mouseFilterRef.current = filtered.state;
+            const bytes = filtered.bytes;
+            if (bytes.length === 0) return;
             term.write(bytes, () => {
               if (disposed || termRef.current !== term) return;
               if (stickToBottomRef.current) scrollToCursor();
@@ -12268,6 +12698,7 @@ ${h4.join(`
           });
           source.addEventListener("size", (event) => {
             if (disposed) return;
+            if (interactiveActiveRef.current) return;
             const payload = parseEventPayload(event);
             if (!payload) return;
             const cols = positiveInt(payload.cols);
@@ -12286,8 +12717,14 @@ ${h4.join(`
         disposed = true;
         closeSource();
         controller.abort();
+        requestResizeRef.current = null;
+        clearResizeTimer();
+        streamIdRef.current = null;
+        inputGenerationRef.current += 1;
+        pendingInputRef.current = "";
+        setInteractiveLayoutRef.current?.(false);
       };
-    }, [terminal.address, terminal.state, reloadNonce]);
+    }, [terminal.address, terminal.state, reloadNonce, modePref]);
     const handleWrapScroll = () => {
       const wrap = wrapRef.current;
       if (!wrap) return;
@@ -12296,14 +12733,16 @@ ${h4.join(`
       const term = termRef.current;
       let targetTop = top;
       if (term) {
-        const buffer2 = term.buffer.active;
+        const padding = wrapVerticalPadding(wrap);
         targetTop = cursorScrollTop({
           screenHeight: screenHeightFor(term),
           rows: term.rows,
-          cursorY: buffer2.cursorY,
+          cursorY: targetRowFor(term),
           scrollTop: top,
           clientHeight: wrap.clientHeight,
-          scrollHeight: wrap.scrollHeight
+          scrollHeight: wrap.scrollHeight,
+          paddingTop: padding.paddingTop,
+          paddingBottom: padding.paddingBottom
         });
       }
       const following = resolveFollowAfterScroll({
@@ -12321,17 +12760,16 @@ ${h4.join(`
       const buffer = term?.buffer.active;
       stickToBottomRef.current = !buffer || buffer.viewportY >= buffer.baseY;
     };
-    const statusLabel = phase === "live" ? dims ? `LIVE \xB7 ${dims.cols}\xD7${dims.rows}` : "LIVE" : phase === "reconnecting" ? "RECONNECTING" : phase === "connecting" ? "CONNECTING" : "SNAPSHOT";
+    const effectiveMode = phase === "live" ? interactiveActive ? "interactive" : "observe" : terminal.state === "live" && modePref === "interactive" && !fallbackReason ? "interactive" : "observe";
+    const interactiveDisabled = terminal.state !== "live" || fallbackReason !== null && !interactiveActive;
+    const statusLabel = phase === "live" ? interactiveActive ? dims ? `INTERACTIVE \xB7 ${dims.cols}\xD7${dims.rows}` : "INTERACTIVE" : dims ? `LIVE \xB7 ${dims.cols}\xD7${dims.rows}` : "LIVE" : phase === "reconnecting" ? "RECONNECTING" : phase === "connecting" ? "CONNECTING" : "SNAPSHOT";
     const labels = Object.entries(terminal.labels ?? {});
     const meta = [terminal.agent, terminal.cwd].filter(Boolean).join(" \xB7 ");
     const copyCommand = async () => {
       const command = `hc attach ${terminal.address}`;
-      try {
-        await navigator.clipboard.writeText(command);
-        onToast(`\u5DF2\u590D\u5236\u547D\u4EE4: ${command}`);
-      } catch {
-        onToast(command);
-      }
+      const copied = await copyTextToClipboard(command);
+      if (copied) onToast(`\u5DF2\u590D\u5236\u547D\u4EE4: ${command}`);
+      else onToast(command);
     };
     return /* @__PURE__ */ a3($, { children: [
       /* @__PURE__ */ a3("div", { class: "drawer-backdrop", "aria-hidden": "true", onClick: onClose }),
@@ -12383,6 +12821,46 @@ ${h4.join(`
             ] })
           ] }),
           /* @__PURE__ */ a3("div", { class: "inspector-actions-group", children: [
+            /* @__PURE__ */ a3("div", { class: "terminal-mode-toggle", role: "group", "aria-label": "\u7EC8\u7AEF\u6A21\u5F0F", children: [
+              /* @__PURE__ */ a3(
+                "button",
+                {
+                  type: "button",
+                  class: `btn btn-sm${effectiveMode === "interactive" ? " is-active" : ""}`,
+                  "aria-pressed": effectiveMode === "interactive",
+                  disabled: interactiveDisabled,
+                  title: interactiveDisabled && fallbackReason ? fallbackReason : "\u4EA4\u4E92\u8F93\u5165\u4E0E\u81EA\u9002\u5E94\u5C3A\u5BF8",
+                  onClick: () => setModePref("interactive"),
+                  children: "\u4EA4\u4E92"
+                }
+              ),
+              /* @__PURE__ */ a3(
+                "button",
+                {
+                  type: "button",
+                  class: `btn btn-sm${effectiveMode === "observe" ? " is-active" : ""}`,
+                  "aria-pressed": effectiveMode === "observe",
+                  title: "\u53EA\u8BFB\u89C2\u5BDF\u7EC8\u7AEF",
+                  onClick: () => setModePref("observe"),
+                  children: "\u53EA\u8BFB"
+                }
+              )
+            ] }),
+            /* @__PURE__ */ a3(
+              "button",
+              {
+                type: "button",
+                class: "btn btn-sm",
+                disabled: !hasSelection,
+                title: "\u590D\u5236\u9009\u4E2D\u7684\u7EC8\u7AEF\u6587\u672C",
+                onMouseDown: (event) => event.preventDefault(),
+                onClick: () => void copySelection(),
+                children: [
+                  /* @__PURE__ */ a3(Icon, { name: "copy", size: 13 }),
+                  /* @__PURE__ */ a3("span", { children: "\u590D\u5236\u9009\u533A" })
+                ]
+              }
+            ),
             /* @__PURE__ */ a3("button", { type: "button", class: "btn btn-sm", onClick: () => setReloadNonce((value) => value + 1), children: [
               /* @__PURE__ */ a3(Icon, { name: "refresh", size: 13 }),
               /* @__PURE__ */ a3("span", { children: "\u5237\u65B0" })
@@ -12410,11 +12888,38 @@ ${h4.join(`
           /* @__PURE__ */ a3("div", { class: "terminal-viewport-bar", children: [
             /* @__PURE__ */ a3("span", { class: "terminal-vp-title mono", children: [
               /* @__PURE__ */ a3(Icon, { name: "terminal", size: 12 }),
-              phase === "snapshot" ? `hc read ${terminal.address} \xB7 ${lineCount} lines` : `hc attach --observe ${terminal.address}`
+              phase === "snapshot" ? `hc read ${terminal.address} \xB7 ${lineCount} lines` : interactiveActive ? `hc attach ${terminal.address}` : `hc attach --observe ${terminal.address}`
             ] }),
-            /* @__PURE__ */ a3("div", { class: "terminal-vp-meta mono", children: /* @__PURE__ */ a3("span", { class: `terminal-vp-state ${phase}`, children: statusLabel }) })
+            /* @__PURE__ */ a3("div", { class: "terminal-vp-meta mono", children: /* @__PURE__ */ a3("span", { class: `terminal-vp-state ${phase}${interactiveActive ? " interactive" : ""}`, children: statusLabel }) })
           ] }),
-          /* @__PURE__ */ a3("div", { class: "terminal-surface-wrap", ref: wrapRef, onScroll: handleWrapScroll, children: /* @__PURE__ */ a3("div", { class: "terminal-surface", ref: hostRef, role: "log", "aria-label": "\u7EC8\u7AEF\u8F93\u51FA\u65E5\u5FD7" }) })
+          /* @__PURE__ */ a3(
+            "div",
+            {
+              class: "terminal-surface-wrap",
+              ref: wrapRef,
+              onScroll: handleWrapScroll,
+              onKeyDown: (event) => {
+                if (event.key === "Escape" && interactiveActiveRef.current) {
+                  const target = event.target;
+                  if (target && hostRef.current?.contains(target)) {
+                    event.stopPropagation();
+                  }
+                }
+              },
+              children: /* @__PURE__ */ a3(
+                "div",
+                {
+                  class: "terminal-surface",
+                  ref: hostRef,
+                  role: "log",
+                  "aria-label": "\u7EC8\u7AEF\u8F93\u51FA\u65E5\u5FD7",
+                  onClick: () => {
+                    if (interactiveActiveRef.current) termRef.current?.focus();
+                  }
+                }
+              )
+            }
+          )
         ] })
       ] })
     ] });

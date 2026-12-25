@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { FOLLOW_BOTTOM_THRESHOLD, normalizeWheelDelta, resolveWheelRoute, type WheelRouteInput } from "../dist/core/terminal-scroll.js";
+import {
+  cursorScrollTop, findLastContentRow, FOLLOW_BOTTOM_THRESHOLD, normalizeWheelDelta,
+  resolveScrollTargetRow, resolveWheelRoute, type WheelRouteInput,
+} from "../dist/core/terminal-scroll.js";
 
 function input(overrides: Partial<WheelRouteInput> = {}): WheelRouteInput {
   return {
@@ -98,6 +101,42 @@ test("scrolling down first drains xterm scrollback to baseY, then scrolls wrappe
   const clamped = resolveWheelRoute(input({ deltaY: 9999, wrapScrollTop: 900, xtermViewportY: 10, xtermBaseY: 10 }));
   assert.equal(clamped.wrapScrollTop, 1000);
   assert.equal(clamped.stickToBottom, true);
+});
+
+test("cursor scroll target accounts for last content row and wrapper vertical padding", () => {
+  assert.equal(findLastContentRow(4, row => ["a", "", "footer", ""][row] ? { translateToString: () => ["a", "", "footer", ""][row] } : null), 2);
+  assert.equal(findLastContentRow(3, () => null), -1);
+  assert.equal(resolveScrollTargetRow(1, 2, 4), 2);
+  assert.equal(resolveScrollTargetRow(3, -1, 4), 3);
+  assert.equal(resolveScrollTargetRow(99, 2, 4), 3);
+
+  // Padding values from .terminal-surface-wrap (12px top + 16px bottom) must reach exact maxScroll.
+  const scrollHeight = 2400 + 12 + 16;
+  const clientHeight = 695;
+  const maxScroll = scrollHeight - clientHeight;
+  const lines = Array.from({ length: 120 }, (_, row) => row === 119 ? { translateToString: () => "status footer" } : row === 116 ? { translateToString: () => "prompt" } : { translateToString: () => "" });
+  const lastContentRow = findLastContentRow(120, row => lines[row]);
+  assert.equal(lastContentRow, 119);
+  const targetRow = resolveScrollTargetRow(116, lastContentRow, 120);
+  assert.equal(targetRow, 119);
+  assert.equal(cursorScrollTop({
+    screenHeight: 2400, rows: 120, cursorY: targetRow, scrollTop: 0, clientHeight, scrollHeight,
+    paddingTop: 12, paddingBottom: 16,
+  }), maxScroll, "footer row below cursorY must scroll to exact maxScroll with padding included");
+  assert.equal(cursorScrollTop({
+    screenHeight: 2400, rows: 120, cursorY: 119, scrollTop: 0, clientHeight, scrollHeight,
+    paddingTop: 12, paddingBottom: 16,
+  }), maxScroll, "0px truncated bottom offset");
+  // Omitting padding keeps the previous behavior and scroll position.
+  assert.equal(cursorScrollTop({
+    screenHeight: 2400, rows: 120, cursorY: 50, scrollTop: 0, clientHeight: 600, scrollHeight: 2400,
+  }), 420);
+  assert.equal(cursorScrollTop({
+    screenHeight: 2400, rows: 120, cursorY: 50, scrollTop: 420, clientHeight: 600, scrollHeight: 2400,
+  }), 420);
+  assert.equal(cursorScrollTop({
+    screenHeight: 2400, rows: 120, cursorY: 119, scrollTop: 300, clientHeight: 600, scrollHeight: 2400,
+  }), 1800);
 });
 
 test("follow resumes only when both wrapper bottom threshold and xterm baseY are satisfied", () => {
