@@ -8811,8 +8811,46 @@ data: ${JSON.stringify(data)}
       next = { ...existing ?? { address }, address, labels: isRecord(data.labels) ? { ...data.labels } : {} };
     } else if (type === "foreground") {
       next = { ...existing ?? { address }, address, foreground: { ...data } };
+    } else if (type === "status") {
+      const base = existing ? { ...existing } : { address, state: "live" };
+      const statusPayload = data.status !== void 0 ? data.status : typeof data.state === "string" || typeof data.app === "string" ? { ...data } : null;
+      next = {
+        ...base,
+        address,
+        state: typeof base.state === "string" && base.state ? base.state : "live",
+        status: statusPayload,
+        ...typeof data.status_ms === "number" ? { status_ms: data.status_ms } : {}
+      };
+    } else if (type === "size") {
+      next = {
+        ...existing ?? { address, state: "live" },
+        address,
+        ...typeof data.cols === "number" ? { cols: data.cols } : {},
+        ...typeof data.rows === "number" ? { rows: data.rows } : {}
+      };
+    } else if (type === "turn") {
+      next = {
+        ...existing ?? { address, state: "live" },
+        address,
+        ...typeof data.turn === "number" ? { turn: data.turn } : {}
+      };
+    } else if (type === "title") {
+      next = {
+        ...existing ?? { address, state: "live" },
+        address,
+        ...typeof data.title === "string" ? { title: data.title } : {}
+      };
+    } else if (type === "keep") {
+      next = {
+        ...existing ?? { address, state: "live" },
+        address,
+        ...typeof data.keep === "boolean" ? { keep: data.keep } : {}
+      };
+    } else if (type === "doc") {
+      return;
     } else {
-      next = { ...existing ?? { address }, ...data, address };
+      const { state: _ignoredState, ...safeData } = data;
+      next = { ...existing ?? { address, state: "live" }, ...safeData, address };
       if (isRecord(next.labels)) next.labels = { ...next.labels };
     }
     liveTerminals.set(address, next);

@@ -445,7 +445,10 @@ if (command === "connect") {
         const nextStatus = JSON.stringify(terminal.status === undefined ? null : terminal.status);
         if (prevStatus !== nextStatus) {
           eventsSub.localSeq += 1;
-          eventsSub.emit("status", address, { status: terminal.status === undefined ? null : terminal.status }, eventsSub.localSeq);
+          const payload = terminal.status && typeof terminal.status === "object"
+            ? { ...terminal.status }
+            : { status: terminal.status === undefined ? null : terminal.status };
+          eventsSub.emit("status", address, payload, eventsSub.localSeq);
         }
         if ((previous.turn || 0) !== (terminal.turn || 0)) {
           eventsSub.localSeq += 1;

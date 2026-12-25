@@ -1343,7 +1343,7 @@ test("unified hc connect events.subscribe maintains terminal state, SSE, size, l
   const deliveredAfter = Date.now();
   fake.update(state => {
     const terminal = state.terminals.find((entry: { address: string }) => entry.address === "t-main");
-    terminal.status = { app: "pi", state: "done" };
+    terminal.status = { app: "antigravity", state: "done", title: "Finished turn" };
   });
   await waitFor(async () => {
     const data = await request(info, "/api/items").then(response => response.json());
@@ -1351,6 +1351,17 @@ test("unified hc connect events.subscribe maintains terminal state, SSE, size, l
   }, status => status === "delivered", 2000);
   assert.ok(Date.now() - deliveredAfter < 2000, "status event schedules ask delivery before the 5s delivery interval");
   assert.ok(fake.logs().some(entry => entry.cmd === "send-delivered" && entry.target === "t-main"));
+  const afterStatusList = await request(info, "/api/terminals?scope=all").then(response => response.json());
+  const mainAfterStatus = afterStatusList.terminals.find((entry: { address: string }) => entry.address === "t-main");
+  assert.equal(mainAfterStatus?.state, "live", "flat hc status event must preserve terminal.state as live");
+  assert.equal(mainAfterStatus?.status, "done", "flat hc status event must update terminal.status");
+  assert.equal(mainAfterStatus?.group, "idle", "live terminal with done agent status must stay idle, not finished");
+  const interactiveAfterStatus = await openSse(info, "/api/terminals/stream?id=t-main&history=10&mode=interactive&cols=100&rows=30");
+  t.after(() => interactiveAfterStatus.close());
+  const interactiveMeta = await interactiveAfterStatus.nextEvent("meta");
+  assert.equal((interactiveMeta.json as { mode: string }).mode, "interactive");
+  assert.equal((interactiveMeta.json as { state: string }).state, "live");
+  interactiveAfterStatus.close();
   assert.equal(fakeConnectProcessCount(fake.binDir), 1);
   await controller.stop();
   await waitFor(async () => fakeConnectProcessCount(fake.binDir), count => count === 0, 3000);
