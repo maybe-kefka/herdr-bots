@@ -399,7 +399,8 @@ test("board UI terminal drawer supports interactive mode, clipboard fallback and
   assert.match(terminalSource, /loadSnapshot = async \(\) => \{[\s\S]{0,120}setFallbackReason\(null\)/, "snapshot mode must not keep a stale interactive preference");
   assert.match(terminalSource, /"\/api\/terminals\/input"/, "interactive onData must post to /api/terminals/input");
   assert.match(terminalSource, /"\/api\/terminals\/resize"/, "debounced fit must post to /api/terminals/resize");
-  assert.match(terminalSource, /encodeUtf8Base64\(text\)/, "keyboard input must encode UTF-8 to base64");
+  assert.match(terminalSource, /splitUtf8Text\(text\)/, "large input batches must be split at the 64 KiB UTF-8 boundary");
+  assert.match(terminalSource, /encodeUtf8Base64\(chunk\)/, "keyboard input must encode UTF-8 to base64");
   assert.match(terminalSource, /inputQueueRef\.current = inputQueueRef\.current\.then/, "input delivery must preserve order through a sequential queue");
   assert.match(terminalSource, /term\.options\.disableStdin = false/, "interactive meta must enable xterm stdin");
   assert.match(terminalSource, /term\.focus\(\)/, "interactive terminal must receive focus");

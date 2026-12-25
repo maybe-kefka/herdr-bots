@@ -8,7 +8,7 @@ import {
   cursorScrollTop, findLastContentRow, resolveFollowAfterScroll, resolveScrollTargetRow, resolveWheelRoute,
 } from "../core/terminal-scroll.js";
 import {
-  EMPTY_MOUSE_TRACKING_STATE, encodeUtf8Base64, filterMouseTrackingBytes, filterMouseTrackingText,
+  EMPTY_MOUSE_TRACKING_STATE, encodeUtf8Base64, filterMouseTrackingBytes, filterMouseTrackingText, splitUtf8Text,
   type MouseTrackingFilterState,
 } from "../core/terminal-stream.js";
 
@@ -206,20 +206,22 @@ export function TerminalDrawer({
       const streamId = streamIdRef.current;
       const generation = inputGenerationRef.current;
       if (!streamId || !interactiveActiveRef.current) return;
-      const payload = encodeUtf8Base64(text);
-      inputQueueRef.current = inputQueueRef.current.then(async () => {
-        if (generation !== inputGenerationRef.current || streamIdRef.current !== streamId) return;
-        try {
-          await fetch("/api/terminals/input", {
-            method: "POST",
-            credentials: "same-origin",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ streamId, data: payload }),
-          });
-        } catch {
-          /* input delivery is best-effort; subsequent keystrokes continue in order */
-        }
-      }).catch(() => undefined);
+      for (const chunk of splitUtf8Text(text)) {
+        const payload = encodeUtf8Base64(chunk);
+        inputQueueRef.current = inputQueueRef.current.then(async () => {
+          if (generation !== inputGenerationRef.current || streamIdRef.current !== streamId) return;
+          try {
+            await fetch("/api/terminals/input", {
+              method: "POST",
+              credentials: "same-origin",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ streamId, data: payload }),
+            });
+          } catch {
+            /* input delivery is best-effort; subsequent keystrokes continue in order */
+          }
+        }).catch(() => undefined);
+      }
     });
   };
 

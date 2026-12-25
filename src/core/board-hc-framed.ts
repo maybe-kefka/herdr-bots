@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { EventEmitter } from "node:events";
+import { StringDecoder } from "node:string_decoder";
 
 export const HC_FRAME_DATA = 0;
 export const HC_FRAME_CREDIT = 1;
@@ -151,9 +152,12 @@ export class HcFramedAttachSession extends EventEmitter {
   private remoteClosed = false;
   private closeNotified = false;
   private channelZeroText = "";
+  private readonly channelZeroDecoder = new StringDecoder("utf8");
   private readonly eventQueue: QueuedEvent[] = [];
   private flushScheduled = false;
   private stdoutListener: ((chunk: Buffer) => void) | null = null;
+  private stderrListener: ((chunk: Buffer) => void) | null = null;
+  private terminatePromise: Promise<void> | null = null;
 
   constructor(options: HcFramedSessionOptions = {}) {
     super();
@@ -180,9 +184,10 @@ export class HcFramedAttachSession extends EventEmitter {
     child.stdin?.on("error", () => { /* broken pipe is reported through close/exit */ });
     this.stdoutListener = (chunk: Buffer) => this.handleStdout(chunk);
     child.stdout?.on("data", this.stdoutListener);
-    child.stderr?.on("data", (chunk: Buffer) => {
+    this.stderrListener = (chunk: Buffer) => {
       this.stderrTail = `${this.stderrTail}${chunk.toString("utf8")}`.slice(-512);
-    });
+    };
+    child.stderr?.on("data", this.stderrListener);
     child.on("error", this.boundChildError);
     child.on("exit", this.boundChildExit);
     return new Promise<HcAttachResult>((resolve, reject) => {
@@ -225,14 +230,72 @@ export class HcFramedAttachSession extends EventEmitter {
     }
   }
 
+  terminate(options: { detachWaitMs?: number; killGraceMs?: number; killWaitMs?: number } = {}): Promise<void> {
+    if (this.terminatePromise) return this.terminatePromise;
+    const detachWaitMs = Math.max(0, Math.floor(options.detachWaitMs ?? 250));
+    const killGraceMs = Math.max(0, Math.floor(options.killGraceMs ?? 500));
+    const killWaitMs = Math.max(0, Math.floor(options.killWaitMs ?? 500));
+    this.terminatePromise = this.terminateInternal(detachWaitMs, killGraceMs, killWaitMs);
+    return this.terminatePromise;
+  }
+
+  private async terminateInternal(detachWaitMs: number, killGraceMs: number, killWaitMs: number): Promise<void> {
+    if (this.attachPromise) this.failAttach(new Error("hc connect session terminated"));
+    this.clearAttachTimer();
+    const proc = this.childProc;
+    if (!proc || proc.pid === undefined || proc.exitCode !== null || proc.signalCode !== null) {
+      this.dispose();
+      this.childProc = null;
+      return;
+    }
+    const shouldDetach = this.attachChannel !== null && !this.detached && !this.remoteClosed;
+    if (shouldDetach) {
+      try { this.detach(); } catch { /* stdin unavailable */ }
+    }
+    let exited = false;
+    const exitPromise = new Promise<void>(resolveExit => {
+      const done = () => {
+        exited = true;
+        proc.removeListener("exit", done);
+        proc.removeListener("error", done);
+        resolveExit();
+      };
+      proc.once("exit", done);
+      proc.once("error", done);
+    });
+    const wait = (ms: number) => new Promise<void>(resolveWait => {
+      const timer = setTimeout(resolveWait, ms);
+      timer.unref?.();
+    });
+    const hasExited = () => exited || proc.exitCode !== null || proc.signalCode !== null;
+    if (shouldDetach && detachWaitMs > 0 && !hasExited()) {
+      await Promise.race([exitPromise, wait(detachWaitMs)]);
+    }
+    if (!hasExited()) {
+      try { proc.kill("SIGTERM"); } catch { /* already exited */ }
+      if (killGraceMs > 0 && !hasExited()) await Promise.race([exitPromise, wait(killGraceMs)]);
+    }
+    if (!hasExited()) {
+      try { proc.kill("SIGKILL"); } catch { /* already exited */ }
+      if (killWaitMs > 0 && !hasExited()) await Promise.race([exitPromise, wait(killWaitMs)]);
+    }
+    this.dispose();
+    this.childProc = null;
+  }
+
   dispose(): void {
     this.clearAttachTimer();
     const child = this.childProc;
     if (!child) return;
     if (this.stdoutListener) child.stdout?.removeListener("data", this.stdoutListener);
+    if (this.stderrListener) child.stderr?.removeListener("data", this.stderrListener);
     child.removeListener("error", this.boundChildError);
     child.removeListener("exit", this.boundChildExit);
     this.stdoutListener = null;
+    this.stderrListener = null;
+    try { child.stdin?.destroy(); } catch { /* closed */ }
+    try { child.stdout?.destroy(); } catch { /* closed */ }
+    try { child.stderr?.destroy(); } catch { /* closed */ }
   }
 
   private readonly boundChildError = (error: Error): void => this.handleChildError(error);
@@ -275,19 +338,18 @@ export class HcFramedAttachSession extends EventEmitter {
     this.attachTimer = null;
   }
 
-  private failAttach(error: Error, killChild = true): void {
+  private failAttach(error: Error): void {
     const pending = this.attachPromise;
     if (!pending) return;
     this.attachPromise = null;
     this.attachFailed = true;
     this.clearAttachTimer();
     pending.reject(error);
-    if (killChild) this.kill("SIGTERM");
   }
 
   private handleChildError(error: Error): void {
     if (this.attachPromise) {
-      this.failAttach(error, false);
+      this.failAttach(error);
       return;
     }
     if (this.attachFailed) return;
@@ -300,7 +362,7 @@ export class HcFramedAttachSession extends EventEmitter {
     if (this.attachPromise) {
       const suffix = this.stderrTail.trim();
       const detail = code !== null ? ` (code ${code})` : signal ? ` (${signal})` : "";
-      this.failAttach(new Error(`hc connect exited before attach${detail}${suffix ? `: ${suffix}` : ""}`), false);
+      this.failAttach(new Error(`hc connect exited before attach${detail}${suffix ? `: ${suffix}` : ""}`));
       return;
     }
     if (this.attachFailed) return;
@@ -397,7 +459,7 @@ export class HcFramedAttachSession extends EventEmitter {
   }
 
   private handleChannelZero(payload: Buffer): void {
-    this.channelZeroText += payload.toString("utf8");
+    this.channelZeroText += this.channelZeroDecoder.write(payload);
     while (this.channelZeroText.length > 0) {
       const newline = this.channelZeroText.indexOf("\n");
       let candidate: string | null = null;
@@ -435,7 +497,7 @@ export class HcFramedAttachSession extends EventEmitter {
       return;
     }
     const result = message.result && typeof message.result === "object" ? message.result as Record<string, unknown> : null;
-    const channel = typeof result?.channel === "number" && Number.isInteger(result.channel) && result.channel >= 0
+    const channel = typeof result?.channel === "number" && Number.isInteger(result.channel) && result.channel >= 1
       ? result.channel
       : null;
     if (!result || channel === null) {

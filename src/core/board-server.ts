@@ -345,6 +345,7 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
   const terminalStreams = new Set<TerminalStreamSession>();
   const interactiveStreams = new Map<string, InteractiveTerminalSession>();
   const pendingInteractiveClosures = new Set<Promise<void>>();
+  const activeInteractiveConnects = new Set<{ cancel(): Promise<void> }>();
   const sseClients = new Set<ServerResponse>();
   const sseTimers = new Map<ServerResponse, NodeJS.Timeout>();
   let httpServer: Server | null = null;
@@ -385,6 +386,15 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
       if (!existsSync(candidate) || findRegistered(candidate)) continue;
       workspaces.push(candidate);
     }
+  }
+
+  function trackInteractiveClosure(promise: Promise<void>): Promise<void> {
+    pendingInteractiveClosures.add(promise);
+    void promise.then(
+      () => { pendingInteractiveClosures.delete(promise); },
+      () => { pendingInteractiveClosures.delete(promise); },
+    );
+    return promise;
   }
 
   function persistWorkspaces(): void {
@@ -1075,6 +1085,23 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
         let fallbackReason: string | null = null;
         let framed: HcFramedAttachSession | null = null;
         let attached: HcAttachResult | null = null;
+        let streamAborted = false;
+        let cancelConnect: (() => Promise<void>) | null = null;
+        const onEarlyAbort = () => {
+          streamAborted = true;
+          if (cancelConnect) void cancelConnect();
+        };
+        req.once("close", onEarlyAbort);
+        req.once("aborted", onEarlyAbort);
+        res.once("close", onEarlyAbort);
+        res.once("error", onEarlyAbort);
+        const removeEarlyAbort = () => {
+          req.removeListener("close", onEarlyAbort);
+          req.removeListener("aborted", onEarlyAbort);
+          res.removeListener("close", onEarlyAbort);
+          res.removeListener("error", onEarlyAbort);
+        };
+        if (req.destroyed || res.destroyed || res.writableEnded || res.writableFinished) streamAborted = true;
         if (requestedMode === "interactive") {
           let manageable = false;
           try {
@@ -1083,8 +1110,21 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
           } catch (error) {
             fallbackReason = error instanceof Error ? error.message : String(error);
           }
-          if (manageable) {
+          if (manageable && !streamAborted && !stopped) {
             const candidate = new HcFramedAttachSession({ env });
+            let cancelPromise: Promise<void> | null = null;
+            const cancelCandidate = (): Promise<void> => {
+              if (!cancelPromise) {
+                cancelPromise = trackInteractiveClosure(candidate.terminate({
+                  detachWaitMs: interactiveDetachGraceMs,
+                  killGraceMs: observerKillGraceMs,
+                }).catch(() => undefined));
+              }
+              return cancelPromise;
+            };
+            const connectEntry = { cancel: cancelCandidate };
+            activeInteractiveConnects.add(connectEntry);
+            cancelConnect = cancelCandidate;
             try {
               attached = await candidate.attach({
                 terminal: id,
@@ -1096,13 +1136,27 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
               });
               framed = candidate;
             } catch (error) {
-              candidate.kill("SIGTERM");
-              candidate.dispose();
+              await cancelCandidate();
               fallbackReason = error instanceof Error ? error.message : String(error);
               framed = null;
               attached = null;
+            } finally {
+              activeInteractiveConnects.delete(connectEntry);
+              cancelConnect = null;
             }
           }
+        }
+        removeEarlyAbort();
+        if (streamAborted || stopped || req.destroyed || res.destroyed || res.writableEnded || res.writableFinished) {
+          if (framed) {
+            await trackInteractiveClosure(framed.terminate({
+              detachWaitMs: interactiveDetachGraceMs,
+              killGraceMs: observerKillGraceMs,
+            }).catch(() => undefined));
+            framed = null;
+            attached = null;
+          }
+          return;
         }
         const streamId = framed && attached ? randomBytes(16).toString("base64url") : null;
         const interactiveMetaCols = attached?.cols ?? interactiveCols;
@@ -1122,7 +1176,7 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
         let interactiveSession: InteractiveTerminalSession | null = null;
 
         function writeEvent(event: string, payload: unknown): boolean {
-          if (cleaned || res.writableEnded || res.writableFinished) return false;
+          if (cleaned || res.destroyed || res.writableEnded || res.writableFinished) return false;
           try {
             res.write(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`);
             return true;
@@ -1180,63 +1234,15 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
 
         function stopInteractiveChild(): Promise<void> {
           const activeSession = framed;
-          const proc = activeSession?.child ?? null;
-          if (!activeSession || !proc || !interactiveSession) return Promise.resolve();
+          if (!activeSession || !interactiveSession) return Promise.resolve();
           if (interactiveStopPromise) return interactiveStopPromise;
-          const closure = new Promise<void>((resolveStop) => {
-            let settled = false;
-            let detachTimer: NodeJS.Timeout | null = null;
-            let termTimer: NodeJS.Timeout | null = null;
-            let finishTimer: NodeJS.Timeout | null = null;
-            const finish = () => {
-              if (settled) return;
-              settled = true;
-              if (detachTimer) { clearTimeout(detachTimer); detachTimer = null; }
-              if (termTimer) { clearTimeout(termTimer); termTimer = null; }
-              if (finishTimer) { clearTimeout(finishTimer); finishTimer = null; }
-              proc.removeListener("exit", finish);
-              proc.removeListener("error", finish);
-              activeSession.dispose();
-              resolveStop();
-            };
-            if (interactiveFailed || proc.exitCode !== null || proc.signalCode !== null) {
-              finish();
-              return;
-            }
-            proc.once("exit", finish);
-            proc.once("error", finish);
-            if (!interactiveRemoteClosed) {
-              try { activeSession.detach(); } catch { /* stdin unavailable */ }
-            }
-            const detachDelay = interactiveRemoteClosed ? 0 : interactiveDetachGraceMs;
-            detachTimer = setTimeout(() => {
-              detachTimer = null;
-              if (settled) return;
-              if (proc.exitCode !== null || proc.signalCode !== null) {
-                finish();
-                return;
-              }
-              try { activeSession.kill("SIGTERM"); } catch { /* already exited */ }
-              termTimer = setTimeout(() => {
-                termTimer = null;
-                if (settled) return;
-                if (proc.exitCode === null && proc.signalCode === null) {
-                  try { activeSession.kill("SIGKILL"); } catch { /* already exited */ }
-                }
-                finishTimer = setTimeout(finish, 500);
-                finishTimer.unref?.();
-              }, observerKillGraceMs);
-              termTimer.unref?.();
-            }, detachDelay);
-            detachTimer.unref?.();
-          });
-          interactiveStopPromise = closure;
-          pendingInteractiveClosures.add(closure);
-          void closure.then(
-            () => { pendingInteractiveClosures.delete(closure); },
-            () => { pendingInteractiveClosures.delete(closure); },
-          );
-          return closure;
+          const promise = activeSession.terminate({
+            detachWaitMs: interactiveRemoteClosed ? 0 : interactiveDetachGraceMs,
+            killGraceMs: observerKillGraceMs,
+          }).catch(() => undefined);
+          interactiveStopPromise = promise;
+          trackInteractiveClosure(promise);
+          return promise;
         }
 
         function stopChild(): Promise<void> {
@@ -1362,6 +1368,9 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
           : fallbackReason
             ? { id, mode: "live", streamId: null, cols: targetCols, rows: targetRows, state, fallbackReason }
             : { id, mode: "live", cols: targetCols, rows: targetRows, state };
+        req.on("close", onRequestClose);
+        res.on("close", onResponseClose);
+        res.on("error", onResponseError);
         try {
           res.write(`event: meta\ndata: ${JSON.stringify(metaPayload)}\n\n`);
         } catch {
@@ -1369,14 +1378,21 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
           void stopChild();
           return;
         }
-        req.on("close", onRequestClose);
-        res.on("close", onResponseClose);
-        res.on("error", onResponseError);
+        if (res.destroyed || res.writableEnded || res.writableFinished) {
+          teardown();
+          void stopChild();
+          return;
+        }
         heartbeat = setInterval(() => {
-          if (cleaned || res.writableEnded) return;
+          if (cleaned || res.destroyed || res.writableEnded) return;
           try {
             res.write(": ping\n\n");
           } catch {
+            teardown();
+            void stopChild();
+            return;
+          }
+          if (res.destroyed || res.writableEnded) {
             teardown();
             void stopChild();
           }
@@ -1620,7 +1636,9 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
         hcEventsChild = null;
       }
       hcEventsAlive = false;
+      const inFlightCancels = [...activeInteractiveConnects].map(entry => entry.cancel().catch(() => undefined));
       await Promise.all([
+        ...inFlightCancels,
         ...[...terminalStreams].map(session => session.close().catch(() => undefined)),
         ...[...interactiveStreams.values()].map(session => session.close().catch(() => undefined)),
         ...[...pendingInteractiveClosures],

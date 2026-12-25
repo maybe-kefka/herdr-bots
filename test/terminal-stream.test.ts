@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   decodeBase64Bytes, EMPTY_MOUSE_TRACKING_STATE, encodeBytesBase64, encodeUtf8Base64,
-  filterMouseTrackingBytes, filterMouseTrackingText, MOUSE_TRACKING_MODES,
+  filterMouseTrackingBytes, filterMouseTrackingText, MOUSE_TRACKING_MODES, splitUtf8Text,
   type MouseTrackingFilterState,
 } from "../dist/core/terminal-stream.js";
 
@@ -103,4 +103,22 @@ test("oversized unterminated DECSET sequences flush instead of growing pending s
   // A normal sequence after an oversized flush still filters correctly.
   const next = filterMouseTrackingText(result.state, "\x1b[?1000;1006hok");
   assert.equal(next.text, "ok");
+});
+
+test("splitUtf8Text slices large text into <=64 KiB UTF-8 chunks without breaking characters", () => {
+  const text = `${"a".repeat(40_000)}你好世界${"b".repeat(40_000)}\u{1f642}`;
+  const chunks = splitUtf8Text(text);
+  assert.ok(chunks.length >= 2);
+  assert.equal(chunks.join(""), text);
+  for (const chunk of chunks) {
+    assert.ok(new TextEncoder().encode(chunk).length <= 64 * 1024);
+  }
+  const tiny = splitUtf8Text("aé你🙂b", 4);
+  assert.equal(tiny.join(""), "aé你🙂b");
+  for (const chunk of tiny) {
+    const bytes = new TextEncoder().encode(chunk).length;
+    assert.ok(bytes <= 4 || [...chunk].length === 1, `chunk ${JSON.stringify(chunk)} (${bytes} bytes)`);
+  }
+  assert.deepEqual(splitUtf8Text(""), []);
+  assert.throws(() => splitUtf8Text("x", 2), RangeError);
 });

@@ -352,6 +352,7 @@ if (command === "connect") {
         let msg = null;
         try { msg = JSON.parse(line); } catch { continue; }
         if (msg && msg.method === "hello") {
+          if (process.env.FAKE_HC_CONNECT_HANG_HANDSHAKE === "1") continue;
           const canFrame = process.env.FAKE_HC_CONNECT_NO_FRAMED !== "1";
           const result = {
             core: { id: "fake-hc", name: "fake" }, features: ["framed", "attach"],

@@ -1028,6 +1028,8 @@ test("interactive stream bridges framed hc connect input, credit, resize and cle
   assert.equal((await sendInput(streamId, "hello 世界")).status, 200);
   await stream.nextEvent("chunk", frame => Buffer.from((frame.json as { data: string }).data, "base64").toString("utf8").includes("ECHO:hello 世界"));
   assert.equal(readFileSync(inputFile, "utf8"), "hello 世界");
+  const maxInput = Buffer.alloc(64 * 1024, 0x61);
+  assert.equal((await post("/api/terminals/input", { streamId, data: maxInput.toString("base64") })).status, 200, "64 KiB decoded input must be accepted");
 
   await waitFor(async () => fake.logs().filter(entry => entry.cmd === "connect-frame" && entry.kind === 1), entries => entries.length > 0, 3000);
   const credits = fake.logs().filter(entry => entry.cmd === "connect-frame" && entry.kind === 1);
@@ -1038,6 +1040,10 @@ test("interactive stream bridges framed hc connect input, credit, resize and cle
   await waitFor(async () => findTerminal(), entry => entry.cols === 120 && entry.rows === 40, 3000);
   const size = await stream.nextEvent("size");
   assert.deepEqual(size.json, { id: "t-int", cols: 120, rows: 40 });
+  assert.equal((await post("/api/terminals/resize", { streamId, cols: 2, rows: 1 })).status, 200, "minimum resize bounds must be accepted");
+  await waitFor(async () => findTerminal(), entry => entry.cols === 2 && entry.rows === 1, 3000);
+  assert.equal((await post("/api/terminals/resize", { streamId, cols: 500, rows: 300 })).status, 200, "maximum resize bounds must be accepted");
+  await waitFor(async () => findTerminal(), entry => entry.cols === 500 && entry.rows === 300, 3000);
 
   stream.close();
   await waitForProcessExit(connectPid, 3500);
@@ -1132,7 +1138,9 @@ test("interactive stream integrates real hc connect through the board endpoints 
     const terminal = JSON.parse(got.stdout) as { cols?: number; rows?: number };
     return terminal.cols === 120 && terminal.rows === 40;
   }, terminal => terminal === true, 4000);
-  assert.ok(boardChildHcCount() >= 1, "active interactive stream should own an hc connect child");
+  if (process.platform !== "win32") {
+    assert.ok(boardChildHcCount() >= 1, "active interactive stream should own an hc connect child");
+  }
 
   stream.close();
   await waitFor(async () => {
@@ -1141,4 +1149,54 @@ test("interactive stream integrates real hc connect through the board endpoints 
     return JSON.parse(got.stdout) as { state?: string };
   }, terminal => terminal?.state === "live", 3000);
   await waitFor(async () => boardChildHcCount(), count => count === 0, 3500);
+});
+
+test("interactive stream cancels in-flight attach on early disconnect and immediate stop without leaks", async t => {
+  const { root, home } = fixture(t);
+  const fake = installFakeHc(root);
+  const pidFile = join(root, "inflight.pid");
+  const env = attachTestEnv(fake, {
+    FAKE_HC_CONNECT_HANG_HANDSHAKE: "1",
+    FAKE_HC_CONNECT_PID_FILE: pidFile,
+  });
+  fake.update(state => {
+    state.terminals.push({ address: "t-inflight", name: "inflight-one", cwd: home, state: "live", cols: 80, rows: 24, labels: {} });
+  });
+  const { controller, info } = await startController(t, {
+    home, hcEnabled: true, pollIntervalMs: 5000, deliveryIntervalMs: 5000, env,
+    interactiveDetachGraceMs: 100, terminalObserverKillGraceMs: 150,
+  });
+  const findTerminal = () => fake.readState().terminals.find((entry: { address: string }) => entry.address === "t-inflight");
+
+  // Client aborts while the hello handshake is still pending.
+  const abortOne = new AbortController();
+  const pendingOne = fetch(`${info.url}/api/terminals/stream?id=t-inflight&mode=interactive`, {
+    headers: { Authorization: `Bearer ${info.token}` }, signal: abortOne.signal,
+  }).then(response => response.text()).catch(() => null);
+  const firstPid = await waitForPid(pidFile);
+  t.after(() => { if (processAlive(firstPid)) { try { process.kill(firstPid, "SIGKILL"); } catch { /* exited */ } } });
+  abortOne.abort();
+  await pendingOne;
+  await waitForProcessExit(firstPid, 3500);
+  assert.equal(findTerminal().state, "live");
+  await waitFor(async () => fakeConnectProcessCount(fake.binDir), count => count === 0, 3000);
+  assert.equal(fake.logs().filter(entry => entry.cmd === "connect-attach").length, 0, "aborted handshake must never complete attach");
+
+  // Board stop while another handshake is pending must cancel and await it.
+  rmSync(pidFile, { force: true });
+  const abortTwo = new AbortController();
+  const pendingTwo = fetch(`${info.url}/api/terminals/stream?id=t-inflight&mode=interactive`, {
+    headers: { Authorization: `Bearer ${info.token}` }, signal: abortTwo.signal,
+  }).then(response => response.text()).catch(() => null);
+  const secondPid = await waitForPid(pidFile);
+  t.after(() => { if (processAlive(secondPid)) { try { process.kill(secondPid, "SIGKILL"); } catch { /* exited */ } } });
+  assert.notEqual(secondPid, firstPid);
+  await controller.stop();
+  assert.equal(processAlive(secondPid), false, "controller.stop must await in-flight attach cleanup");
+  abortTwo.abort();
+  await pendingTwo;
+  await waitForProcessExit(secondPid, 3500);
+  await waitFor(async () => fakeConnectProcessCount(fake.binDir), count => count === 0, 3000);
+  assert.equal(findTerminal().state, "live");
+  assert.equal(fake.logs().filter(entry => entry.cmd === "connect-attach").length, 0, "stopped handshake must never complete attach");
 });

@@ -11825,7 +11825,7 @@ ${h4.join(`
   function resolveTerminalModeView(input) {
     const snapshotPhase = input.phase === "snapshot";
     const interactiveRequested = input.terminalLive && input.modePref === "interactive" && !input.fallbackReason && !snapshotPhase;
-    const effectiveMode = input.interactiveActive || interactiveRequested && input.phase !== "live" ? "interactive" : "observe";
+    const effectiveMode = snapshotPhase ? "observe" : input.interactiveActive || interactiveRequested && input.phase !== "live" ? "interactive" : "observe";
     const interactiveDisabled = !input.terminalLive || snapshotPhase || input.fallbackReason !== null && !input.interactiveActive;
     return { effectiveMode, interactiveDisabled };
   }
@@ -12061,6 +12061,35 @@ ${h4.join(`
   function encodeUtf8Base64(text2) {
     return encodeBytesBase64(new TextEncoder().encode(text2));
   }
+  function splitUtf8Text(text2, maxBytes = 64 * 1024) {
+    if (!text2) return [];
+    if (!Number.isInteger(maxBytes) || maxBytes < 4) throw new RangeError(`Invalid UTF-8 chunk size: ${String(maxBytes)}`);
+    const encoder = new TextEncoder();
+    const chunks = [];
+    let current = "";
+    let currentBytes = 0;
+    for (const character of text2) {
+      const size = encoder.encode(character).length;
+      if (size > maxBytes) {
+        if (current) {
+          chunks.push(current);
+          current = "";
+          currentBytes = 0;
+        }
+        chunks.push(character);
+        continue;
+      }
+      if (current && currentBytes + size > maxBytes) {
+        chunks.push(current);
+        current = "";
+        currentBytes = 0;
+      }
+      current += character;
+      currentBytes += size;
+    }
+    if (current) chunks.push(current);
+    return chunks;
+  }
 
   // src/board-ui/terminal.tsx
   var GROUP_LABELS = {
@@ -12189,19 +12218,21 @@ ${h4.join(`
         const streamId = streamIdRef.current;
         const generation = inputGenerationRef.current;
         if (!streamId || !interactiveActiveRef.current) return;
-        const payload = encodeUtf8Base64(text2);
-        inputQueueRef.current = inputQueueRef.current.then(async () => {
-          if (generation !== inputGenerationRef.current || streamIdRef.current !== streamId) return;
-          try {
-            await fetch("/api/terminals/input", {
-              method: "POST",
-              credentials: "same-origin",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ streamId, data: payload })
-            });
-          } catch {
-          }
-        }).catch(() => void 0);
+        for (const chunk of splitUtf8Text(text2)) {
+          const payload = encodeUtf8Base64(chunk);
+          inputQueueRef.current = inputQueueRef.current.then(async () => {
+            if (generation !== inputGenerationRef.current || streamIdRef.current !== streamId) return;
+            try {
+              await fetch("/api/terminals/input", {
+                method: "POST",
+                credentials: "same-origin",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ streamId, data: payload })
+              });
+            } catch {
+            }
+          }).catch(() => void 0);
+        }
       });
     };
     const copySelection = async () => {

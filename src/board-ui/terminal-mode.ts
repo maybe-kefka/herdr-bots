@@ -20,8 +20,9 @@ export function resolveTerminalModeView(input: TerminalModeViewInput): TerminalM
     input.modePref === "interactive" &&
     !input.fallbackReason &&
     !snapshotPhase;
-  const effectiveMode: TerminalModePreference =
-    input.interactiveActive || (interactiveRequested && input.phase !== "live")
+  const effectiveMode: TerminalModePreference = snapshotPhase
+    ? "observe"
+    : input.interactiveActive || (interactiveRequested && input.phase !== "live")
       ? "interactive"
       : "observe";
   const interactiveDisabled = !input.terminalLive ||

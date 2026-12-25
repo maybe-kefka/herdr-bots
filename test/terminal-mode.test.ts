@@ -27,6 +27,9 @@ test("terminal mode view disables interactive only while the current request fel
     phase: "snapshot", terminalLive: true, modePref: "interactive", interactiveActive: false, fallbackReason: null,
   }), { effectiveMode: "observe", interactiveDisabled: true });
   assert.deepEqual(resolveTerminalModeView({
+    phase: "snapshot", terminalLive: true, modePref: "interactive", interactiveActive: true, fallbackReason: null,
+  }), { effectiveMode: "observe", interactiveDisabled: true });
+  assert.deepEqual(resolveTerminalModeView({
     phase: "live", terminalLive: false, modePref: "interactive", interactiveActive: false, fallbackReason: null,
   }), { effectiveMode: "observe", interactiveDisabled: true });
 });

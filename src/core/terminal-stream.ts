@@ -153,3 +153,29 @@ export function decodeBase64Bytes(data: string): Uint8Array {
   }
   return bytes;
 }
+
+export function splitUtf8Text(text: string, maxBytes = 64 * 1024): string[] {
+  if (!text) return [];
+  if (!Number.isInteger(maxBytes) || maxBytes < 4) throw new RangeError(`Invalid UTF-8 chunk size: ${String(maxBytes)}`);
+  const encoder = new TextEncoder();
+  const chunks: string[] = [];
+  let current = "";
+  let currentBytes = 0;
+  for (const character of text) {
+    const size = encoder.encode(character).length;
+    if (size > maxBytes) {
+      if (current) { chunks.push(current); current = ""; currentBytes = 0; }
+      chunks.push(character);
+      continue;
+    }
+    if (current && currentBytes + size > maxBytes) {
+      chunks.push(current);
+      current = "";
+      currentBytes = 0;
+    }
+    current += character;
+    currentBytes += size;
+  }
+  if (current) chunks.push(current);
+  return chunks;
+}

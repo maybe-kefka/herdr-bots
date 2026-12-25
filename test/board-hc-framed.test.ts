@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
@@ -180,8 +180,8 @@ test("HcFramedAttachSession performs the framed handshake, attach, input/credit,
   assert.ok(loggedFrames.some(entry => entry.kind === HC_FRAME_DATA && entry.channel === 1));
   assert.ok(loggedFrames.some(entry => entry.kind === HC_FRAME_RESIZE && entry.channel === 1));
   assert.ok(loggedFrames.some(entry => entry.kind === HC_FRAME_CLOSE && entry.channel === 1));
-  session.kill("SIGKILL");
-  session.dispose();
+  await session.terminate({ detachWaitMs: 50, killGraceMs: 100 });
+  assert.equal(session.child, null);
   await waitPidExit(connectPid);
 });
 
@@ -203,23 +203,45 @@ test("HcFramedAttachSession reports handshake, framed-mode and attach errors cle
       pattern,
     );
     const child = session.child;
-    if (child?.pid && processAlive(child.pid)) {
-      session.kill("SIGKILL");
-      await waitPidExit(child.pid);
-    }
-    session.dispose();
+    await session.terminate({ detachWaitMs: 50, killGraceMs: 100 });
+    assert.equal(session.child, null);
+    if (child?.pid) await waitPidExit(child.pid, 2000);
   }
 
   await expectAttachFailure({ FAKE_HC_CONNECT_FAIL: "1" }, "t-err", /exited|unsupported/i);
   await expectAttachFailure({ FAKE_HC_CONNECT_NO_FRAMED: "1" }, "t-err", /framed/i);
-  await expectAttachFailure({ FAKE_HC_CONNECT_ATTACH_ERROR: "finished" }, "t-err", /finished/i);
+  await expectAttachFailure({ FAKE_HC_CONNECT_NO_FRAMED: "1", FAKE_HC_CONNECT_IGNORE_TERM: "1" }, "t-err", /framed/i);
+  await expectAttachFailure({ FAKE_HC_CONNECT_ATTACH_ERROR: "finished", FAKE_HC_CONNECT_IGNORE_TERM: "1" }, "t-err", /finished/i);
   await expectAttachFailure({}, "t-fin", /finished/i);
   await expectAttachFailure({}, "missing-terminal", /not_found/i);
 
   // A missing hc binary rejects rather than hangs or crashes.
   const missing = new HcFramedAttachSession({ env: fakeEnv(fake, { PATH: join(root, "empty-bin") }), command: join(root, "no-such-hc") });
   await assert.rejects(missing.attach({ terminal: "t-err", cols: 80, rows: 24, history: 10 }), /no-such-hc|ENOENT/i);
-  missing.dispose();
+  await missing.terminate({ killGraceMs: 50 });
+  assert.equal(missing.child, null);
+});
+
+test("HcFramedAttachSession terminate cancels an in-flight attach and reaps the child", async t => {
+  const { root } = fixture(t);
+  const fake = installFakeHc(root);
+  const pidFile = join(root, "hang.pid");
+  const env = fakeEnv(fake, {
+    FAKE_HC_CONNECT_HANG_HANDSHAKE: "1",
+    FAKE_HC_CONNECT_IGNORE_TERM: "1",
+    FAKE_HC_CONNECT_PID_FILE: pidFile,
+  });
+  fake.update(state => {
+    state.terminals.push({ address: "t-hang", name: "hang-one", cwd: root, state: "live", cols: 80, rows: 24, labels: {} });
+  });
+  const session = new HcFramedAttachSession({ env, handshakeTimeoutMs: 5000, requestTimeoutMs: 5000 });
+  const attachPromise = session.attach({ terminal: "t-hang", cols: 80, rows: 24, history: 10 });
+  const connectPid = waitForPidFile(pidFile);
+  const termination = session.terminate({ detachWaitMs: 100, killGraceMs: 120 });
+  await assert.rejects(attachPromise, /terminated/i);
+  await termination;
+  assert.equal(session.child, null);
+  await waitPidExit(connectPid, 3000);
 });
 
 const hasHc = (() => {
