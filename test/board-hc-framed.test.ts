@@ -451,6 +451,49 @@ test("HcFramedClient emits the subscribe snapshot before events arriving in the 
   await client.close();
 });
 
+test("HcFramedClient closes orphaned attach channels after late replies to aborted or timed out attaches", async t => {
+  for (const mode of ["abort", "timeout"] as const) {
+    const { root } = fixture(t);
+    const fake = installFakeHc(root);
+    const env = fakeEnv(fake, {
+      FAKE_HC_CONNECT_EVENTS: "1",
+      FAKE_HC_CONNECT_ATTACH_DELAY_MS: "160",
+      FAKE_HC_CONNECT_INITIAL: "ORPHAN_READY\r\n",
+    });
+    fake.update(state => {
+      state.terminals.push({ address: "t-orphan", name: "orphan-one", agent: "pi", cwd: root, state: "live", cols: 90, rows: 28, labels: {} });
+    });
+    const client = new HcFramedClient({ env, requestTimeoutMs: 2000 });
+    t.after(async () => { await client.close().catch(() => undefined); });
+    await client.start();
+    const controller = new AbortController();
+    const attachPromise = client.attach(
+      { terminal: "t-orphan", cols: 100, rows: 30, history: 10, observe: false },
+      { signal: controller.signal, timeoutMs: mode === "timeout" ? 80 : 2000 },
+    );
+    if (mode === "abort") {
+      await waitFor(() => fake.logs().some(entry => entry.cmd === "connect-attach"), 1000, "attach request sent");
+      controller.abort();
+      await assert.rejects(attachPromise, /aborted/i);
+    } else {
+      await assert.rejects(attachPromise, /timed out/i);
+    }
+    const attachLog = fake.logs().find(entry => entry.cmd === "connect-attach");
+    assert.ok(attachLog, `${mode}: attach request reached the core`);
+    const channel = Number(attachLog.channel);
+    await waitFor(() => fake.logs().some(entry => entry.cmd === "connect-frame" && entry.kind === HC_FRAME_CLOSE && entry.channel === channel),
+      3000, `${mode}: late attach reply must be closed`);
+    await waitFor(() => fake.logs().some(entry => entry.cmd === "connect-frame" && entry.kind === HC_FRAME_CREDIT && entry.channel === channel),
+      3000, `${mode}: orphan DATA must be credited`);
+    await waitFor(() => {
+      const terminal = fake.readState().terminals.find((entry: { address: string }) => entry.address === "t-orphan");
+      return terminal.cols === 90 && terminal.rows === 28;
+    }, 3000, `${mode}: closing the orphan restores terminal dimensions`);
+    assert.equal(client.isSubscribed(), true, `${mode}: shared connection stays healthy`);
+    await client.close();
+  }
+});
+
 test("HcFramedClient multiplexes concurrent RPCs, events and multiple attach channels on one connect process", async t => {
   const { root } = fixture(t);
   const fake = installFakeHc(root);

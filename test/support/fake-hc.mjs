@@ -1,5 +1,6 @@
 // Test-only fake `hc` executable used by board tests. It implements the subset of
-// ls/get/send/read/kill/rm/run/events that the board server, CLI and launch helpers call.
+// ls/get/send/read/kill/rm/run/events plus the framed connect protocol
+// (hello, events.subscribe, terminal.attach/get/list/read/kill/rm/interrupt) used by the board server, CLI and launch helpers.
 import { chmodSync, closeSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -306,14 +307,19 @@ if (command === "connect") {
       });
     }
     log({ cmd: "connect-attach", terminal: terminal.address, channel, cols, rows, observe: params.observe === true });
-    replyJson(msg.id, {
-      automatic_input: true,
-      channel,
-      resize_notifications: false,
-      terminal: { ...terminal, cols, rows },
-    });
-    const initial = process.env.FAKE_HC_CONNECT_INITIAL;
-    if (initial !== undefined) writeFrame(channel, 0, Buffer.from(initial, "utf8"));
+    const sendAttachReply = () => {
+      replyJson(msg.id, {
+        automatic_input: true,
+        channel,
+        resize_notifications: false,
+        terminal: { ...terminal, cols, rows },
+      });
+      const initial = process.env.FAKE_HC_CONNECT_INITIAL;
+      if (initial !== undefined) writeFrame(channel, 0, Buffer.from(initial, "utf8"));
+    };
+    const attachDelay = Number(process.env.FAKE_HC_CONNECT_ATTACH_DELAY_MS || 0);
+    if (attachDelay > 0) setTimeout(sendAttachReply, attachDelay);
+    else sendAttachReply();
   }
   function handleInterrupt(msg) {
     const params = msg.params || {};

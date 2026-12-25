@@ -801,6 +801,8 @@ export class HcFramedClient extends EventEmitter {
   private helloResolve: (() => void) | null = null;
   private handshakeTimer: NodeJS.Timeout | null = null;
   private readonly pending = new Map<number, PendingRpc>();
+  private readonly abandonedAttachIds = new Set<number>();
+  private readonly orphanedChannels = new Set<number>();
   private readonly attachSessions = new Map<number, HcClientAttachSession>();
   private readonly connectWaiters = new Set<ConnectWaiter>();
   private reconnectTimer: NodeJS.Timeout | null = null;
@@ -942,6 +944,7 @@ export class HcFramedClient extends EventEmitter {
     const timeoutMs = Math.max(10, Math.floor(options.timeoutMs ?? this.requestTimeoutMs));
     return new Promise<T>((resolve, reject) => {
       let settled = false;
+      let written = false;
       const cleanupSignal = () => {
         if (options.signal) options.signal.removeEventListener("abort", onAbort);
       };
@@ -953,6 +956,9 @@ export class HcFramedClient extends EventEmitter {
           clearTimeout(entry.timer);
           this.pending.delete(id);
           entry.cleanup?.();
+          if (error && written && entry.method === "terminal.attach") {
+            this.abandonedAttachIds.add(id);
+          }
         }
         cleanupSignal();
         if (error) reject(error);
@@ -985,6 +991,7 @@ export class HcFramedClient extends EventEmitter {
         finish(new HcRequestError(`hc connect stdin closed before ${method}`, "unsent"));
         return;
       }
+      written = true;
     });
   }
 
@@ -1086,6 +1093,8 @@ export class HcFramedClient extends EventEmitter {
   private async closeInternal(): Promise<void> {
     this.stopped = true;
     this.clearReconnectTimer();
+    this.abandonedAttachIds.clear();
+    this.orphanedChannels.clear();
     this.failHello(new Error("hc connect closed"));
     const closedError = new Error("hc connect closed");
     this.failPending(closedError);
@@ -1323,6 +1332,8 @@ export class HcFramedClient extends EventEmitter {
     if (this.state === "closed" || this.state === "reconnecting") return;
     this.framed = false;
     this.eventsChannel = null;
+    this.abandonedAttachIds.clear();
+    this.orphanedChannels.clear();
     this.state = "reconnecting";
     this.failPending(error);
     for (const session of [...this.attachSessions.values()]) {
@@ -1420,6 +1431,16 @@ export class HcFramedClient extends EventEmitter {
 
   private handleFrame(frame: HcFrame): void {
     if (this.stopped || this.state === "reconnecting" || this.state === "closed") return;
+    if (frame.channel >= 1 && this.orphanedChannels.has(frame.channel)) {
+      if (frame.kind === HC_FRAME_DATA) {
+        if (frame.payload.length > 0) {
+          this.writeFrame(frame.channel, HC_FRAME_CREDIT, encodeCreditPayload(frame.payload.length));
+        }
+      } else if (frame.kind === HC_FRAME_CLOSE) {
+        this.orphanedChannels.delete(frame.channel);
+      }
+      return;
+    }
     if (frame.channel === 0 && frame.kind === HC_FRAME_DATA) {
       if (this.eventsChannel === 0 && frame.payload.length > 0) {
         this.writeFrame(0, HC_FRAME_CREDIT, encodeCreditPayload(frame.payload.length));
@@ -1491,7 +1512,16 @@ export class HcFramedClient extends EventEmitter {
   private handleRpcResponse(message: Record<string, unknown>): void {
     const id = message.id as number;
     const entry = this.pending.get(id);
-    if (!entry) return;
+    if (!entry) {
+      if (this.abandonedAttachIds.delete(id) && message.error === undefined && isRecordValue(message.result)) {
+        const channel = message.result.channel;
+        if (typeof channel === "number" && Number.isInteger(channel) && channel >= 1) {
+          this.orphanedChannels.add(channel);
+          this.writeFrame(channel, HC_FRAME_CLOSE, Buffer.alloc(0));
+        }
+      }
+      return;
+    }
     if (message.error !== undefined) {
       const error = message.error;
       const record = isRecordValue(error) ? error : {};
