@@ -12,7 +12,7 @@ import {
 } from "./board.js";
 import { boardIdleGraceMs } from "./board-config.js";
 import {
-  HcFramedAttachSession, HcFramedClient, HcRpcError, type HcAttachResult, type HcClientAttachSession,
+  HcFramedAttachSession, HcFramedClient, HcRpcError, HcRequestError, type HcAttachResult, type HcClientAttachSession,
   type HcEventNotification, type HcEventSnapshot,
 } from "./board-hc-framed.js";
 
@@ -738,14 +738,23 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
     return rpcKindStatus(error.kind);
   }
 
+  function isUnsentRequestError(error: unknown): boolean {
+    return error instanceof HcRequestError && error.delivery === "unsent";
+  }
+
+  function unknownOutcomeError(error: unknown, operation: string): Error {
+    const detail = error instanceof Error ? error.message : String(error);
+    return Object.assign(new Error(`${detail}; ${operation} outcome unknown`), { statusCode: 502 });
+  }
+
   function httpErrorFromRpc(error: HcRpcError): Error {
     return Object.assign(new Error(error.message), { statusCode: rpcErrorStatus(error) });
   }
 
   async function lookupUnifiedTerminalOrFallback(id: string): Promise<Record<string, unknown> | null> {
-    const cached = findUnifiedTerminal(id);
-    if (cached) return cached;
     if (unifiedClient?.isSubscribed()) {
+      const cached = findUnifiedTerminal(id);
+      if (cached) return cached;
       try {
         return await terminalGetViaClient(id);
       } catch (error) {
@@ -756,11 +765,7 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
         if (!hcAvailable({ ...hcOptions, timeout: 2000 })) {
           throw Object.assign(new Error("hc unavailable"), { statusCode: 503 });
         }
-        const fallback = hcGetTerminal(id, { ...hcOptions, timeout: 2000 });
-        if (!fallback) {
-          throw Object.assign(new Error(error instanceof Error ? error.message : "hc terminal lookup failed"), { statusCode: 502 });
-        }
-        return fallback;
+        return hcGetTerminal(id, { ...hcOptions, timeout: 2000 });
       }
     }
     return hcGetTerminal(id, { ...hcOptions, timeout: 2000 });
@@ -1868,7 +1873,8 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
           } catch (error) {
             if (error instanceof HcRpcError) throw httpErrorFromRpc(error);
             if ((error as { statusCode?: number }).statusCode) throw error;
-            // 连接中断时继续走既有 CLI 操作路径。
+            if (!isUnsentRequestError(error)) throw unknownOutcomeError(error, action);
+            // 请求确认未发送时继续走既有 CLI 操作路径。
           }
         }
         const { id } = await resolveManageableTerminal(body.id);
@@ -1904,7 +1910,8 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
             return;
           } catch (error) {
             if (error instanceof HcRpcError) throw httpErrorFromRpc(error);
-            // 连接中断时继续走既有 CLI 中断路径。
+            if (!isUnsentRequestError(error)) throw unknownOutcomeError(error, "terminal.interrupt");
+            // 请求确认未发送时继续走既有 CLI 中断路径。
           }
         }
         if (!hcAvailable({ ...hcOptions, timeout: 2000 })) { sendJson(res, 503, { error: "hc unavailable" }); return; }

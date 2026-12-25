@@ -643,6 +643,39 @@ test("HcFramedClient resolves concurrent attaches after initial subscribe and re
   await client.close();
 });
 
+test("HcFramedClient terminates a live child after a transport error before reconnecting", async t => {
+  const { root } = fixture(t);
+  const fake = installFakeHc(root);
+  const pidFile = join(root, "transport-error.pid");
+  const env = fakeEnv(fake, {
+    FAKE_HC_CONNECT_EVENTS: "1",
+    FAKE_HC_CONNECT_PID_FILE: pidFile,
+  });
+  fake.update(state => {
+    state.terminals.push({ address: "t-err-live", name: "err-live", agent: "pi", cwd: root, state: "live", cols: 80, rows: 24, labels: {} });
+  });
+  const client = new HcFramedClient({ env, reconnectMinMs: 60, reconnectMaxMs: 120, handshakeTimeoutMs: 300, requestTimeoutMs: 300, detachWaitMs: 50, killGraceMs: 80, killWaitMs: 150 });
+  t.after(async () => { await client.close().catch(() => undefined); });
+  const snapshots: HcEventSnapshot[] = [];
+  client.on("snapshot", (snapshot: HcEventSnapshot) => snapshots.push(snapshot));
+  await client.start();
+  const oldPid = waitForPidFile(pidFile);
+  t.after(() => { if (processAlive(oldPid)) { try { process.kill(oldPid, "SIGKILL"); } catch { /* exited */ } } });
+  const child = client.child;
+  assert.ok(child, "live connect child must be available");
+  child.emit("error", new Error("synthetic transport error"));
+  await waitPidExit(oldPid, 2500);
+  await waitFor(() => client.isSubscribed() && snapshots.length >= 2, 4000, "reconnect after transport error");
+  const newPid = waitForPidFile(pidFile);
+  t.after(() => { if (processAlive(newPid)) { try { process.kill(newPid, "SIGKILL"); } catch { /* exited */ } } });
+  assert.notEqual(newPid, oldPid);
+  assert.equal(processAlive(oldPid), false);
+  assert.equal(fakeConnectProcessCount(fake.binDir), 1, "the erroring live child is reaped before the replacement child starts");
+  await client.close();
+  await waitPidExit(newPid, 2000);
+  assert.equal(fakeConnectProcessCount(fake.binDir), 0);
+});
+
 test("HcFramedClient drops pending work, reconnects with bounded backoff and re-subscribes a fresh snapshot", async t => {
   const { root } = fixture(t);
   const fake = installFakeHc(root);

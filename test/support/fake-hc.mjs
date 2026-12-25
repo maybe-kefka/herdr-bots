@@ -498,6 +498,12 @@ if (command === "connect") {
   }
   function handleRpcMessage(msg) {
     if (!msg || typeof msg.method !== "string") return;
+    const dropMethods = process.env.FAKE_HC_CONNECT_DROP_ON_METHOD;
+    if (dropMethods && dropMethods.split(",").map(entry => entry.trim()).includes(msg.method)) {
+      process.stderr.write("fake drop on " + msg.method + "\n");
+      process.exit(1);
+      return;
+    }
     if (msg.method === "terminal.attach") { handleAttach(msg); return; }
     if (msg.method === "events.subscribe") { handleSubscribe(msg); return; }
     if (msg.method === "terminal.interrupt") { handleInterrupt(msg); return; }

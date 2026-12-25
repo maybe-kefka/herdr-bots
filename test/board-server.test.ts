@@ -1784,3 +1784,81 @@ test("unified interactive attach RPC failure falls back to the CLI observe strea
   const attachLog = fake.logs().find(entry => entry.cmd === "attach");
   assert.ok(attachLog?.args.includes("--observe"));
 });
+
+test("unified kill returns 502 without CLI retry when the RPC outcome is unknown", async t => {
+  const { root, home } = fixture(t);
+  const fake = installFakeHc(root);
+  const env = fake.env({
+    ...cleanEnv(),
+    FAKE_HC_CONNECT_EVENTS: "1",
+    FAKE_HC_CONNECT_DROP_ON_METHOD: "terminal.kill",
+  });
+  fake.update(state => {
+    state.terminals.push({ address: "t-unk-kill", name: "unk-kill", agent: "pi", cwd: home, state: "live", cols: 80, rows: 24, labels: {} });
+  });
+  const { controller, info } = await startController(t, {
+    home, hcEnabled: true, pollIntervalMs: 5000, deliveryIntervalMs: 5000, env,
+  });
+  fake.clearLogs();
+  const response = await request(info, "/api/terminals/kill", {
+    method: "POST", headers: { Origin: info.url, "Sec-Fetch-Site": "same-origin" }, body: JSON.stringify({ id: "t-unk-kill" }),
+  });
+  assert.equal(response.status, 502);
+  assert.match(String((await response.json()).error), /outcome unknown/i);
+  assert.equal(fake.logs().filter(entry => entry.cmd === "kill").length, 0, "unknown RPC outcome must not repeat kill through the CLI");
+  await controller.stop();
+});
+
+test("unified interrupt returns 502 without CLI retry when the RPC outcome is unknown", async t => {
+  const { root, home } = fixture(t);
+  const fake = installFakeHc(root);
+  const env = fake.env({
+    ...cleanEnv(),
+    FAKE_HC_CONNECT_EVENTS: "1",
+    FAKE_HC_CONNECT_DROP_ON_METHOD: "terminal.interrupt",
+  });
+  fake.update(state => {
+    state.terminals.push({ address: "t-unk-int", name: "unk-int", agent: "pi", cwd: home, state: "live", cols: 80, rows: 24, labels: {} });
+  });
+  const { controller, info } = await startController(t, {
+    home, hcEnabled: true, pollIntervalMs: 5000, deliveryIntervalMs: 5000, env,
+  });
+  fake.clearLogs();
+  const response = await request(info, "/api/terminals/interrupt", {
+    method: "POST", headers: { Origin: info.url, "Sec-Fetch-Site": "same-origin" }, body: JSON.stringify({ id: "t-unk-int" }),
+  });
+  assert.equal(response.status, 502);
+  assert.match(String((await response.json()).error), /outcome unknown/i);
+  assert.equal(fake.logs().filter(entry => entry.cmd === "interrupt").length, 0, "unknown RPC outcome must not repeat interrupt through the CLI");
+  await controller.stop();
+});
+
+test("terminal management during reconnect uses CLI lookup instead of the stale unified cache", async t => {
+  const { root, home } = fixture(t);
+  const fake = installFakeHc(root);
+  const pidFile = join(root, "reconnect-cache.pid");
+  const env = fake.env({
+    ...cleanEnv(),
+    FAKE_HC_CONNECT_EVENTS: "1",
+    FAKE_HC_CONNECT_PID_FILE: pidFile,
+  });
+  fake.update(state => {
+    state.terminals.push({ address: "t-gone", name: "gone-one", agent: "pi", cwd: home, state: "live", cols: 80, rows: 24, labels: {} });
+  });
+  const { controller, info } = await startController(t, {
+    home, hcEnabled: true, pollIntervalMs: 5000, deliveryIntervalMs: 5000, env,
+  });
+  const connectPid = await waitForPid(pidFile);
+  t.after(() => { if (processAlive(connectPid)) { try { process.kill(connectPid, "SIGKILL"); } catch { /* exited */ } } });
+  process.kill(connectPid, "SIGKILL");
+  await waitForProcessExit(connectPid, 2000);
+  await new Promise(resolvePromise => setTimeout(resolvePromise, 20));
+  fake.update(state => {
+    state.terminals = state.terminals.filter((terminal: { address: string }) => terminal.address !== "t-gone");
+  });
+  const response = await request(info, "/api/terminals/kill", {
+    method: "POST", headers: { Origin: info.url, "Sec-Fetch-Site": "same-origin" }, body: JSON.stringify({ id: "t-gone" }),
+  });
+  assert.equal(response.status, 404, "CLI lookup during reconnect must report the removed terminal instead of trusting stale cache");
+  await controller.stop();
+});

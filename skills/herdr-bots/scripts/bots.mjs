@@ -7335,6 +7335,14 @@ var HcUnsupportedError = class extends Error {
     this.name = "HcUnsupportedError";
   }
 };
+var HcRequestError = class extends Error {
+  delivery;
+  constructor(message, delivery) {
+    super(message);
+    this.name = "HcRequestError";
+    this.delivery = delivery;
+  }
+};
 function isRecordValue(value) {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
@@ -7604,16 +7612,16 @@ var HcFramedClient = class extends EventEmitter2 {
   }
   request(method, params = {}, options = {}) {
     if (!this.isSubscribed()) {
-      return Promise.reject(new Error(`hc connect is not subscribed for ${method}`));
+      return Promise.reject(new HcRequestError(`hc connect is not subscribed for ${method}`, "unsent"));
     }
     return this.requestInternal(method, params, options);
   }
   requestInternal(method, params, options = {}) {
     if (this.stopped || this.state === "closed" || this.state === "idle" || this.state === "reconnecting") {
-      return Promise.reject(new Error(`hc connect is not connected for ${method}`));
+      return Promise.reject(new HcRequestError(`hc connect is not connected for ${method}`, "unsent"));
     }
     if (!options.allowBeforeSubscribe && !this.isSubscribed()) {
-      return Promise.reject(new Error(`hc connect is not subscribed for ${method}`));
+      return Promise.reject(new HcRequestError(`hc connect is not subscribed for ${method}`, "unsent"));
     }
     const id = this.nextId++;
     const timeoutMs = Math.max(10, Math.floor(options.timeoutMs ?? this.requestTimeoutMs));
@@ -7635,9 +7643,9 @@ var HcFramedClient = class extends EventEmitter2 {
         if (error) reject(error);
         else resolve15(result);
       };
-      const onAbort = () => finish(new Error(`hc ${method} aborted`));
+      const onAbort = () => finish(new HcRequestError(`hc ${method} aborted`, "unknown"));
       const timer = setTimeout(() => {
-        finish(new Error(`hc ${method} timed out`));
+        finish(new HcRequestError(`hc ${method} timed out`, "unknown"));
       }, timeoutMs);
       timer.unref?.();
       const entry = {
@@ -7650,7 +7658,7 @@ var HcFramedClient = class extends EventEmitter2 {
       if (options.signal) {
         if (options.signal.aborted) {
           clearTimeout(timer);
-          finish(new Error(`hc ${method} aborted`));
+          finish(new HcRequestError(`hc ${method} aborted`, "unknown"));
           return;
         }
         options.signal.addEventListener("abort", onAbort, { once: true });
@@ -7660,7 +7668,7 @@ var HcFramedClient = class extends EventEmitter2 {
       const message = { jsonrpc: "2.0", id, method, params };
       if (!this.writeFrame(0, HC_FRAME_DATA, Buffer.from(`${JSON.stringify(message)}
 `))) {
-        finish(new Error(`hc connect stdin closed before ${method}`));
+        finish(new HcRequestError(`hc connect stdin closed before ${method}`, "unsent"));
         return;
       }
     });
@@ -7669,41 +7677,42 @@ var HcFramedClient = class extends EventEmitter2 {
     if (this.stopped || this.state === "closed" || this.state === "idle") {
       return Promise.reject(new Error("HcFramedClient is closed"));
     }
-    if (!this.isSubscribed()) {
-      return this.waitForSubscribed(options.signal, options.timeoutMs ?? this.handshakeTimeoutMs + this.requestTimeoutMs).then(() => {
-        if (!this.isSubscribed()) throw new Error("HcFramedClient is not subscribed");
-        return this.requestAttach(request, options);
-      });
-    }
-    return this.requestAttach(request, options);
-  }
-  requestAttach(request, options) {
     return new Promise((resolveAttach, rejectAttach) => {
-      let session = null;
-      this.requestInternal("terminal.attach", {
-        terminal: request.terminal,
-        cols: request.cols,
-        rows: request.rows,
-        history: request.history,
-        observe: request.observe === true,
-        resize_notifications: request.resizeNotifications !== false
-      }, {
-        timeoutMs: options.timeoutMs ?? this.requestTimeoutMs,
-        signal: options.signal,
-        onResult: (raw) => {
-          const parsed = parseAttachBroadcast(raw, request);
-          const created = new HcClientAttachSession(this, parsed.channel, parsed);
-          session = created;
-          this.attachSessions.set(parsed.channel, created);
-          resolveAttach(created);
-        }
-      }).then(() => {
-        if (session) resolveAttach(session);
-        else rejectAttach(new Error("hc terminal.attach returned an invalid result"));
-      }, (error) => {
-        if (session) this.forgetAttachChannel(session.channel);
-        rejectAttach(errorFromUnknown(error));
-      });
+      const startRequest = () => {
+        let session = null;
+        this.requestInternal("terminal.attach", {
+          terminal: request.terminal,
+          cols: request.cols,
+          rows: request.rows,
+          history: request.history,
+          observe: request.observe === true,
+          resize_notifications: request.resizeNotifications !== false
+        }, {
+          timeoutMs: options.timeoutMs ?? this.requestTimeoutMs,
+          signal: options.signal,
+          onResult: (raw) => {
+            const parsed = parseAttachBroadcast(raw, request);
+            const created = new HcClientAttachSession(this, parsed.channel, parsed);
+            session = created;
+            this.attachSessions.set(parsed.channel, created);
+            resolveAttach(created);
+          }
+        }).then(() => {
+          if (session) resolveAttach(session);
+          else rejectAttach(new Error("hc terminal.attach returned an invalid result"));
+        }, (error) => {
+          if (session) this.forgetAttachChannel(session.channel);
+          rejectAttach(errorFromUnknown(error));
+        });
+      };
+      if (!this.isSubscribed()) {
+        this.waitForSubscribed(options.signal, options.timeoutMs ?? this.handshakeTimeoutMs + this.requestTimeoutMs).then(() => {
+          if (!this.isSubscribed()) rejectAttach(new Error("HcFramedClient is not subscribed"));
+          else startRequest();
+        }, rejectAttach);
+      } else {
+        startRequest();
+      }
     });
   }
   waitForSubscribed(signal, timeoutMs = this.handshakeTimeoutMs + this.requestTimeoutMs) {
@@ -7945,11 +7954,12 @@ var HcFramedClient = class extends EventEmitter2 {
     resolve15?.();
   }
   failPending(error) {
+    const rejected = error instanceof HcRequestError ? error : new HcRequestError(error.message, "unknown");
     for (const [id, entry] of [...this.pending]) {
       this.pending.delete(id);
       clearTimeout(entry.timer);
       entry.cleanup?.();
-      entry.reject(error);
+      entry.reject(rejected);
     }
   }
   failConnectWaiters(error) {
@@ -7996,9 +8006,9 @@ var HcFramedClient = class extends EventEmitter2 {
   }
   handleDisconnect(error) {
     if (this.state === "closed" || this.state === "reconnecting") return;
-    this.disposeCurrentChild();
     this.framed = false;
     this.eventsChannel = null;
+    this.state = "reconnecting";
     this.failPending(error);
     for (const session of [...this.attachSessions.values()]) {
       session.handleTransportClose(error);
@@ -8006,8 +8016,11 @@ var HcFramedClient = class extends EventEmitter2 {
     this.attachSessions.clear();
     this.emit("disconnected", error);
     if (this.stopped) return;
-    this.state = "reconnecting";
-    this.scheduleReconnect();
+    const schedule = () => {
+      if (this.stopped || this.state !== "reconnecting") return;
+      this.scheduleReconnect();
+    };
+    void this.terminateCurrentChild({ detachWaitMs: 0 }).then(schedule, schedule);
   }
   scheduleReconnect() {
     if (this.stopped) return;
@@ -8809,13 +8822,20 @@ data: ${JSON.stringify(data)}
   function rpcErrorStatus(error) {
     return rpcKindStatus(error.kind);
   }
+  function isUnsentRequestError(error) {
+    return error instanceof HcRequestError && error.delivery === "unsent";
+  }
+  function unknownOutcomeError(error, operation) {
+    const detail = error instanceof Error ? error.message : String(error);
+    return Object.assign(new Error(`${detail}; ${operation} outcome unknown`), { statusCode: 502 });
+  }
   function httpErrorFromRpc(error) {
     return Object.assign(new Error(error.message), { statusCode: rpcErrorStatus(error) });
   }
   async function lookupUnifiedTerminalOrFallback(id) {
-    const cached = findUnifiedTerminal(id);
-    if (cached) return cached;
     if (unifiedClient?.isSubscribed()) {
+      const cached = findUnifiedTerminal(id);
+      if (cached) return cached;
       try {
         return await terminalGetViaClient(id);
       } catch (error) {
@@ -8826,11 +8846,7 @@ data: ${JSON.stringify(data)}
         if (!hcAvailable({ ...hcOptions, timeout: 2e3 })) {
           throw Object.assign(new Error("hc unavailable"), { statusCode: 503 });
         }
-        const fallback = hcGetTerminal(id, { ...hcOptions, timeout: 2e3 });
-        if (!fallback) {
-          throw Object.assign(new Error(error instanceof Error ? error.message : "hc terminal lookup failed"), { statusCode: 502 });
-        }
-        return fallback;
+        return hcGetTerminal(id, { ...hcOptions, timeout: 2e3 });
       }
     }
     return hcGetTerminal(id, { ...hcOptions, timeout: 2e3 });
@@ -9976,6 +9992,7 @@ data: ${JSON.stringify(metaPayload)}
           } catch (error) {
             if (error instanceof HcRpcError) throw httpErrorFromRpc(error);
             if (error.statusCode) throw error;
+            if (!isUnsentRequestError(error)) throw unknownOutcomeError(error, action);
           }
         }
         const { id } = await resolveManageableTerminal(body.id);
@@ -10016,6 +10033,7 @@ data: ${JSON.stringify(metaPayload)}
             return;
           } catch (error) {
             if (error instanceof HcRpcError) throw httpErrorFromRpc(error);
+            if (!isUnsentRequestError(error)) throw unknownOutcomeError(error, "terminal.interrupt");
           }
         }
         if (!hcAvailable({ ...hcOptions, timeout: 2e3 })) {
