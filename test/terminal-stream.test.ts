@@ -93,3 +93,14 @@ test("base64 helpers round-trip UTF-8 and binary payloads", () => {
   const large = new Uint8Array(70_000).fill(0x61);
   assert.equal(decodeBase64Bytes(encodeBytesBase64(large)).length, 70_000);
 });
+
+test("oversized unterminated DECSET sequences flush instead of growing pending state without bound", () => {
+  const huge = `\x1b[?${"1".repeat(600)}`;
+  const result = filterMouseTrackingText(EMPTY_MOUSE_TRACKING_STATE, huge);
+  assert.ok(result.state.pending.length <= 512, `pending must stay bounded, got ${result.state.pending.length}`);
+  assert.equal(result.text, huge, "oversized abnormal prefix is passed through unchanged");
+  assert.deepEqual(result.state.pending, []);
+  // A normal sequence after an oversized flush still filters correctly.
+  const next = filterMouseTrackingText(result.state, "\x1b[?1000;1006hok");
+  assert.equal(next.text, "ok");
+});

@@ -67,20 +67,25 @@ function scan(codes: readonly number[]): { output: number[]; pending: number[] }
       continue;
     }
     let cursor = index + 3;
+    let overflowed = false;
     while (cursor < length) {
       const current = codes[cursor];
       if (isDigit(current) || current === SEMICOLON) {
         cursor += 1;
+        if (cursor - index > MAX_PENDING) {
+          overflowed = true;
+          break;
+        }
         continue;
       }
       break;
     }
-    if (cursor >= length) return { output, pending: codes.slice(index) };
-    if (cursor - index > MAX_PENDING) {
+    if (overflowed) {
       for (let copy = index; copy < cursor; copy += 1) output.push(codes[copy]);
       index = cursor;
       continue;
     }
+    if (cursor >= length) return { output, pending: codes.slice(index) };
     const final = codes[cursor];
     if (final === ENABLE) {
       const rawParams = codesToText(codes.slice(index + 3, cursor));

@@ -178,7 +178,7 @@ test("board UI terminal drawer streams live ANSI output with true dimensions and
   assert.match(terminalSource, /term\.resize\(targetCols, targetRows\)/, "drawer must resize xterm to real cols/rows");
   assert.match(terminalSource, /mode === "snapshot"[\s\S]*Math\.max\(targetCols, proposed\.cols\)/, "finished snapshots protect wide rules with max(fitCols, cols)");
   assert.match(terminalSource, /syncHostToScreen\(\)/, "terminal host must expand to real pixel dimensions");
-  assert.match(terminalSource, /function scrollTerminalToCursor\(term: Terminal, wrap: HTMLDivElement \| null, onScrollTop\?: \(top: number\) => void\)/, "new chunks must scroll the wrapper to follow the terminal cursor");
+  assert.match(terminalSource, /function scrollTerminalToCursor\(term: Terminal, wrap: HTMLDivElement \| null, onScrollTop\?: \(top: number\) => void, interactive = false\)/, "new chunks must scroll the wrapper to follow the terminal cursor");
   assert.match(terminalSource, /buffer\.cursorY/, "auto-scroll must track the xterm cursor row");
   assert.match(terminalSource, /resolveFollowAfterScroll\(/, "wrapper scroll events must resolve follow state against the cursor target");
   assert.match(terminalSource, /observedScrollTopRef/, "programmatic and horizontal scroll events must be distinguished from user vertical scrolling");
@@ -371,6 +371,7 @@ test("board UI terminal drawer supports interactive mode, clipboard fallback and
   const js = readFileSync(join(bundledDir, "app.js"), "utf8");
   const terminalSource = readFileSync(join(PACKAGE_ROOT, "src", "board-ui", "terminal.tsx"), "utf8");
   const clipboardSource = readFileSync(join(PACKAGE_ROOT, "src", "board-ui", "clipboard.ts"), "utf8");
+  const mainSource = readFileSync(join(PACKAGE_ROOT, "src", "board-ui", "main.tsx"), "utf8");
   const streamSource = readFileSync(join(PACKAGE_ROOT, "src", "core", "terminal-stream.ts"), "utf8");
   const boardTsconfig = readFileSync(join(PACKAGE_ROOT, "tsconfig.board-ui.json"), "utf8");
 
@@ -387,11 +388,15 @@ test("board UI terminal drawer supports interactive mode, clipboard fallback and
 
   // Interactive mode request, toggle, input queue, resize debounce and honest status.
   assert.match(terminalSource, /modeQuery = modePref === "interactive" \? "interactive" : "observe"/, "drawer must request interactive mode by default");
-  assert.match(terminalSource, /&mode=\$\{modeQuery\}&cols=\$\{initialCols\}&rows=\$\{initialRows\}/, "stream query must carry mode, cols and rows");
+  assert.match(terminalSource, /const sizeQuery = modeQuery === "interactive" \? `&cols=\$\{initialCols\}&rows=\$\{initialRows\}` : ""/, "only interactive streams carry fit cols/rows");
+  assert.match(terminalSource, /&history=200&mode=\$\{modeQuery\}\$\{sizeQuery\}/, "stream query must carry mode and interactive-only size");
   assert.match(terminalSource, /type TerminalMode = "interactive" \| "observe"/, "drawer must type the two modes");
   assert.match(terminalSource, />交互<\/button>/, "toolbar must offer 交互 mode");
   assert.match(terminalSource, />只读<\/button>/, "toolbar must offer 只读 mode");
   assert.match(terminalSource, /INTERACTIVE · /, "interactive status must render INTERACTIVE · cols×rows");
+  assert.match(terminalSource, /resolveTerminalModeView\(/, "drawer mode state must be computed by the shared pure helper");
+  assert.match(terminalSource, /setFallbackReason\(null\)/, "new connections must clear stale fallback reasons");
+  assert.match(terminalSource, /loadSnapshot = async \(\) => \{[\s\S]{0,120}setFallbackReason\(null\)/, "snapshot mode must not keep a stale interactive preference");
   assert.match(terminalSource, /"\/api\/terminals\/input"/, "interactive onData must post to /api/terminals/input");
   assert.match(terminalSource, /"\/api\/terminals\/resize"/, "debounced fit must post to /api/terminals/resize");
   assert.match(terminalSource, /encodeUtf8Base64\(text\)/, "keyboard input must encode UTF-8 to base64");
@@ -414,6 +419,7 @@ test("board UI terminal drawer supports interactive mode, clipboard fallback and
   assert.match(terminalSource, /return interactiveActiveRef\.current/, "Ctrl+C without selection must send x03 only in interactive mode");
   assert.match(terminalSource, />复制选区<\/span>/, "toolbar must include a 复制选区 button");
   assert.match(terminalSource, /onToastRef\.current\(copied \? "已复制选中内容"/, "selection copy must report clipboard success honestly");
+  assert.match(mainSource, /copyTextToClipboard\(command\)/, "attach command copy must reuse the shared clipboard helper");
 
   // Esc handling: interactive focused terminal stops propagation; observe/snapshot closes.
   assert.match(terminalSource, /event\.key === "Escape" && interactiveActiveRef\.current/, "Esc must be intercepted only in interactive mode");

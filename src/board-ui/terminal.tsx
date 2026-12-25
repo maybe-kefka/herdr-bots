@@ -3,6 +3,7 @@ import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { Icon } from "./icons.js";
 import { copyTextToClipboard } from "./clipboard.js";
+import { resolveTerminalModeView } from "./terminal-mode.js";
 import {
   cursorScrollTop, findLastContentRow, resolveFollowAfterScroll, resolveScrollTargetRow, resolveWheelRoute,
 } from "../core/terminal-scroll.js";
@@ -117,9 +118,8 @@ function targetRowFor(term: Terminal): number {
   return resolveScrollTargetRow(buffer.cursorY, lastContentRow, term.rows);
 }
 
-function scrollTerminalToCursor(term: Terminal, wrap: HTMLDivElement | null, onScrollTop?: (top: number) => void): void {
-  if (!wrap) return;
-  if (term.options.disableStdin === false) return;
+function scrollTerminalToCursor(term: Terminal, wrap: HTMLDivElement | null, onScrollTop?: (top: number) => void, interactive = false): void {
+  if (!wrap || interactive) return;
   const padding = wrapVerticalPadding(wrap);
   const targetRow = targetRowFor(term);
   const nextTop = cursorScrollTop({
@@ -433,7 +433,7 @@ export function TerminalDrawer({
         if (disposed) return;
         syncHostToScreen();
         if (!stickToBottomRef.current) return;
-        scrollTerminalToCursor(term, wrapRef.current, top => { observedScrollTopRef.current = top; });
+        scrollTerminalToCursor(term, wrapRef.current, top => { observedScrollTopRef.current = top; }, interactiveActiveRef.current);
       });
     };
 
@@ -580,11 +580,12 @@ export function TerminalDrawer({
     const scrollToCursor = () => {
       if (disposed) return;
       term.scrollToBottom();
-      scrollTerminalToCursor(term, wrapRef.current, top => { observedScrollTopRef.current = top; });
+      scrollTerminalToCursor(term, wrapRef.current, top => { observedScrollTopRef.current = top; }, interactiveActiveRef.current);
     };
 
     const loadSnapshot = async () => {
       setPhase("snapshot");
+      setFallbackReason(null);
       resetInteractiveState();
       try {
         const response = await fetch(`/api/terminals/read?id=${encodeURIComponent(address)}&lines=200`, {
@@ -639,6 +640,7 @@ export function TerminalDrawer({
     }
     setDims(null);
     setLineCount(0);
+    setFallbackReason(null);
     setInteractiveActive(false);
     interactiveActiveRef.current = false;
 
@@ -655,7 +657,8 @@ export function TerminalDrawer({
         const initialCols = Math.max(2, term.cols || 80);
         const initialRows = Math.max(1, term.rows || 24);
         const modeQuery = modePref === "interactive" ? "interactive" : "observe";
-        source = new EventSource(`/api/terminals/stream?id=${encodeURIComponent(address)}&history=200&mode=${modeQuery}&cols=${initialCols}&rows=${initialRows}`);
+        const sizeQuery = modeQuery === "interactive" ? `&cols=${initialCols}&rows=${initialRows}` : "";
+        source = new EventSource(`/api/terminals/stream?id=${encodeURIComponent(address)}&history=200&mode=${modeQuery}${sizeQuery}`);
         let gotMeta = false;
         source.onopen = () => {
           if (!disposed && !gotMeta) setPhase("connecting");
@@ -721,9 +724,7 @@ export function TerminalDrawer({
           pendingInputRef.current = "";
           lastSentSizeRef.current = null;
           clearResizeTimer();
-          if (typeof meta.fallbackReason === "string" && meta.fallbackReason) {
-            setFallbackReason(meta.fallbackReason);
-          }
+          setFallbackReason(typeof meta.fallbackReason === "string" && meta.fallbackReason ? meta.fallbackReason : null);
           setInteractiveActive(false);
           setInteractiveLayoutRef.current?.(false);
           const cols = positiveInt(meta.cols) ?? 80;
@@ -818,12 +819,15 @@ export function TerminalDrawer({
     stickToBottomRef.current = !buffer || buffer.viewportY >= buffer.baseY;
   };
 
-  const effectiveMode: TerminalMode = phase === "live"
-    ? (interactiveActive ? "interactive" : "observe")
-    : terminal.state === "live" && modePref === "interactive" && !fallbackReason
-      ? "interactive"
-      : "observe";
-  const interactiveDisabled = terminal.state !== "live" || (fallbackReason !== null && !interactiveActive);
+  const modeView = resolveTerminalModeView({
+    phase,
+    terminalLive: terminal.state === "live",
+    modePref,
+    interactiveActive,
+    fallbackReason,
+  });
+  const effectiveMode: TerminalMode = modeView.effectiveMode;
+  const interactiveDisabled = modeView.interactiveDisabled;
   const statusLabel = phase === "live"
     ? interactiveActive
       ? (dims ? `INTERACTIVE · ${dims.cols}×${dims.rows}` : "INTERACTIVE")

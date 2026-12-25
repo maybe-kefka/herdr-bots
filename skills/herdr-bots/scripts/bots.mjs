@@ -6827,267 +6827,418 @@ import { createServer } from "node:http";
 import { createInterface } from "node:readline";
 import { join as join6, resolve as resolve6 } from "node:path";
 
-// src/core/board-pty.ts
-import { spawn as spawn2, spawnSync as spawnSync3 } from "node:child_process";
-var PTY_BRIDGE_PROBE_CODE = "import pty, termios, fcntl, select, struct, base64, json";
-var PTY_BRIDGE_SCRIPT = String.raw`import base64, errno, fcntl, json, os, pty, select, signal, struct, subprocess, sys, termios, time
-
-terminal_id = sys.argv[1]
-history = sys.argv[2]
-cols = int(sys.argv[3])
-rows = int(sys.argv[4])
-
-master_fd, slave_fd = pty.openpty()
-
-def set_winsize(c, r):
-    fcntl.ioctl(master_fd, termios.TIOCSWINSZ, struct.pack("HHHH", int(r), int(c), 0, 0))
-
-set_winsize(cols, rows)
-
-def child_setup():
-    os.setsid()
-    fcntl.ioctl(0, termios.TIOCSCTTY, 0)
-
-try:
-    proc = subprocess.Popen(
-        ["hc", "attach", "--history", history, terminal_id],
-        stdin=slave_fd, stdout=slave_fd, stderr=slave_fd,
-        close_fds=True, preexec_fn=child_setup,
-    )
-except Exception:
-    os.close(slave_fd)
-    os.close(master_fd)
-    sys.exit(1)
-os.close(slave_fd)
-
-stopping = False
-
-def on_signal(signum, frame):
-    global stopping
-    stopping = True
-
-signal.signal(signal.SIGTERM, on_signal)
-signal.signal(signal.SIGHUP, on_signal)
-
-def write_all(fd, data):
-    view = memoryview(data)
-    while len(view):
-        written = os.write(fd, view)
-        view = view[written:]
-
-def kill_child(force=False):
-    sig = signal.SIGKILL if force else signal.SIGTERM
-    try:
-        os.killpg(proc.pid, sig)
-    except OSError:
-        try:
-            proc.kill()
-        except OSError:
-            pass
-
-def handle_command(raw_line):
-    line = raw_line.strip()
-    if not line:
-        return
-    try:
-        message = json.loads(line.decode("utf-8"))
-    except Exception:
-        return
-    if not isinstance(message, dict):
-        return
-    kind = message.get("type")
-    if kind == "input":
-        try:
-            data = base64.b64decode(str(message.get("data", "")), validate=True)
-        except Exception:
-            return
-        if data:
-            try:
-                write_all(master_fd, data)
-            except OSError:
-                pass
-    elif kind == "resize":
-        try:
-            set_winsize(int(message.get("cols")), int(message.get("rows")))
-            os.killpg(proc.pid, signal.SIGWINCH)
-        except (OSError, ValueError, TypeError):
-            pass
-    elif kind == "detach":
-        try:
-            write_all(master_fd, b"\x1c")
-        except OSError:
-            pass
-
-stdin_buffer = b""
-exit_code = 0
-while True:
-    if stopping:
-        exit_code = 1
-        break
-    if proc.poll() is not None:
-        break
-    try:
-        ready, _, _ = select.select([master_fd, 0], [], [], 0.05)
-    except (OSError, ValueError):
-        break
-    if master_fd in ready:
-        try:
-            data = os.read(master_fd, 65536)
-        except OSError:
-            data = b""
-        if not data:
-            if proc.poll() is not None:
-                break
-            continue
-        try:
-            write_all(1, data)
-        except OSError:
-            exit_code = 1
-            break
-    if 0 in ready:
-        try:
-            chunk = os.read(0, 65536)
-        except OSError:
-            chunk = b""
-        if not chunk:
-            try:
-                write_all(master_fd, b"\x1c")
-            except OSError:
-                pass
-            break
-        stdin_buffer += chunk
-        while b"\n" in stdin_buffer:
-            line, stdin_buffer = stdin_buffer.split(b"\n", 1)
-            handle_command(line)
-
-while True:
-    try:
-        ready, _, _ = select.select([master_fd], [], [], 0.02)
-    except (OSError, ValueError):
-        break
-    if not ready:
-        break
-    try:
-        data = os.read(master_fd, 65536)
-    except OSError:
-        break
-    if not data:
-        break
-    try:
-        write_all(1, data)
-    except OSError:
-        break
-
-if stopping or exit_code != 0:
-    kill_child(False)
-    deadline = time.time() + 0.05
-    while proc.poll() is None and time.time() < deadline:
-        time.sleep(0.005)
-    if proc.poll() is None:
-        kill_child(True)
-        deadline = time.time() + 0.05
-        while proc.poll() is None and time.time() < deadline:
-            time.sleep(0.005)
-else:
-    try:
-        proc.wait(timeout=1.5)
-    except Exception:
-        kill_child(False)
-        deadline = time.time() + 0.2
-        while proc.poll() is None and time.time() < deadline:
-            time.sleep(0.01)
-        if proc.poll() is None:
-            kill_child(True)
-
-try:
-    code = proc.wait(timeout=0.5)
-except Exception:
-    code = 1
-try:
-    os.close(master_fd)
-except OSError:
-    pass
-sys.exit(0 if code == 0 and not stopping else 1)`;
-function defaultProbe(python, env) {
-  try {
-    const result = spawnSync3(python, ["-c", PTY_BRIDGE_PROBE_CODE], {
-      env,
-      stdio: "ignore",
-      timeout: 2500
-    });
-    return !result.error && result.status === 0;
-  } catch {
-    return false;
+// src/core/board-hc-framed.ts
+import { spawn as spawn2 } from "node:child_process";
+import { EventEmitter as EventEmitter2 } from "node:events";
+var HC_FRAME_DATA = 0;
+var HC_FRAME_CREDIT = 1;
+var HC_FRAME_CLOSE = 2;
+var HC_FRAME_RESIZE = 3;
+var HC_FRAME_HEADER_BYTES = 9;
+function encodeHcFrame(channel, kind, payload = Buffer.alloc(0)) {
+  if (!Number.isInteger(channel) || channel < 0 || channel > 4294967295) {
+    throw new RangeError(`Invalid frame channel: ${String(channel)}`);
   }
+  if (!Number.isInteger(kind) || kind < 0 || kind > 255) {
+    throw new RangeError(`Invalid frame kind: ${String(kind)}`);
+  }
+  const body = Buffer.isBuffer(payload) ? payload : Buffer.from(payload);
+  const frame = Buffer.alloc(HC_FRAME_HEADER_BYTES + body.length);
+  frame.writeUInt32LE(channel >>> 0, 0);
+  frame.writeUInt8(kind & 255, 4);
+  frame.writeUInt32LE(body.length >>> 0, 5);
+  body.copy(frame, HC_FRAME_HEADER_BYTES);
+  return frame;
 }
-function resolvePython(options) {
-  const configured = options.python;
-  return typeof configured === "string" && configured.trim() ? configured.trim() : "python3";
+function createHcFrameDecoder() {
+  let pending = Buffer.alloc(0);
+  return {
+    push(chunk) {
+      const incoming = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      pending = pending.length > 0 ? Buffer.concat([pending, incoming]) : Buffer.from(incoming);
+      const frames = [];
+      while (pending.length >= HC_FRAME_HEADER_BYTES) {
+        const channel = pending.readUInt32LE(0);
+        const kind = pending.readUInt8(4);
+        const length = pending.readUInt32LE(5);
+        if (pending.length < HC_FRAME_HEADER_BYTES + length) break;
+        const payload = Buffer.from(pending.subarray(HC_FRAME_HEADER_BYTES, HC_FRAME_HEADER_BYTES + length));
+        frames.push({ channel, kind, payload });
+        pending = pending.subarray(HC_FRAME_HEADER_BYTES + length);
+      }
+      if (pending.length === 0) pending = Buffer.alloc(0);
+      return frames;
+    },
+    pendingBytes() {
+      return pending.length;
+    }
+  };
 }
-function detectPtyBridge(options = {}) {
-  const platform = options.platform ?? process.platform;
-  if (platform === "win32") {
-    return { available: false, python: null, reason: "Interactive PTY bridging is unavailable on Windows" };
-  }
-  const env = options.env ?? process.env;
-  const python = resolvePython(options);
-  const probe = options.probe ?? defaultProbe;
-  let ok = false;
-  try {
-    ok = probe(python, env);
-  } catch {
-    ok = false;
-  }
-  if (!ok) {
-    return {
-      available: false,
-      python: null,
-      reason: `Interactive PTY bridging requires ${python} with the Python standard library`
-    };
-  }
-  return { available: true, python, reason: null };
+function encodeResizePayload(cols, rows) {
+  if (!Number.isInteger(cols) || cols < 0 || cols > 65535) throw new RangeError(`Invalid resize cols: ${String(cols)}`);
+  if (!Number.isInteger(rows) || rows < 0 || rows > 65535) throw new RangeError(`Invalid resize rows: ${String(rows)}`);
+  const payload = Buffer.alloc(4);
+  payload.writeUInt16LE(cols, 0);
+  payload.writeUInt16LE(rows, 2);
+  return payload;
 }
-function spawnPtyBridge(options) {
-  const env = options.env ?? process.env;
-  const python = options.python ?? resolvePython(options);
-  const child = spawn2(
-    python,
-    ["-u", "-c", PTY_BRIDGE_SCRIPT, options.terminalId, String(options.history), String(options.cols), String(options.rows)],
-    { env, stdio: ["pipe", "pipe", "pipe"] }
-  );
-  const writeControl = (message) => {
-    if (!child.stdin || child.stdin.destroyed || child.stdin.writableEnded) return false;
+function decodeResizePayload(payload) {
+  const bytes = Buffer.isBuffer(payload) ? payload : Buffer.from(payload);
+  if (bytes.length < 4) return null;
+  return { cols: bytes.readUInt16LE(0), rows: bytes.readUInt16LE(2) };
+}
+function encodeCreditPayload(consumedBytes) {
+  if (!Number.isInteger(consumedBytes) || consumedBytes < 0 || consumedBytes > 4294967295) {
+    throw new RangeError(`Invalid credit bytes: ${String(consumedBytes)}`);
+  }
+  const payload = Buffer.alloc(4);
+  payload.writeUInt32LE(consumedBytes >>> 0, 0);
+  return payload;
+}
+function errorFromUnknown(error) {
+  return error instanceof Error ? error : new Error(String(error));
+}
+function describeRpcError(error) {
+  if (error && typeof error === "object") {
+    const record = error;
+    const data = record.data && typeof record.data === "object" ? record.data : null;
+    const kind = data && typeof data.kind === "string" ? data.kind : null;
+    const message = typeof record.message === "string" ? record.message : null;
+    if (kind && message && kind !== message) return `${kind}: ${message}`;
+    return kind ?? message ?? JSON.stringify(error);
+  }
+  return String(error);
+}
+function positiveDimension(value, fallback) {
+  const number = typeof value === "number" ? value : typeof value === "string" ? Number(value) : NaN;
+  return Number.isFinite(number) && number > 0 ? Math.floor(number) : fallback;
+}
+var HcFramedAttachSession = class extends EventEmitter2 {
+  env;
+  command;
+  handshakeTimeoutMs;
+  requestTimeoutMs;
+  childProc = null;
+  decoder = createHcFrameDecoder();
+  lineBuffer = Buffer.alloc(0);
+  stderrTail = "";
+  framed = false;
+  attachChannel = null;
+  attachRequest = null;
+  attachPromise = null;
+  attachTimer = null;
+  attachFailed = false;
+  detached = false;
+  remoteClosed = false;
+  closeNotified = false;
+  channelZeroText = "";
+  eventQueue = [];
+  flushScheduled = false;
+  stdoutListener = null;
+  constructor(options = {}) {
+    super();
+    this.env = options.env ?? process.env;
+    this.command = options.command?.trim() || "hc";
+    this.handshakeTimeoutMs = Math.max(50, Math.floor(options.handshakeTimeoutMs ?? 4e3));
+    this.requestTimeoutMs = Math.max(50, Math.floor(options.requestTimeoutMs ?? 5e3));
+  }
+  get child() {
+    return this.childProc;
+  }
+  attach(request) {
+    if (this.childProc) return Promise.reject(new Error("HcFramedAttachSession is already attached"));
+    this.attachRequest = request;
+    let child;
     try {
-      child.stdin.write(`${JSON.stringify(message)}
-`);
+      child = spawn2(this.command, ["connect"], { env: this.env, stdio: ["pipe", "pipe", "pipe"] });
+    } catch (error) {
+      return Promise.reject(errorFromUnknown(error));
+    }
+    this.childProc = child;
+    child.stdin?.on("error", () => {
+    });
+    this.stdoutListener = (chunk) => this.handleStdout(chunk);
+    child.stdout?.on("data", this.stdoutListener);
+    child.stderr?.on("data", (chunk) => {
+      this.stderrTail = `${this.stderrTail}${chunk.toString("utf8")}`.slice(-512);
+    });
+    child.on("error", this.boundChildError);
+    child.on("exit", this.boundChildExit);
+    return new Promise((resolve15, reject) => {
+      this.attachPromise = { resolve: resolve15, reject };
+      this.armAttachTimer(this.handshakeTimeoutMs, "hc connect handshake timed out");
+      const hello = { jsonrpc: "2.0", id: 1, method: "hello", params: { generation: 1, framed: true } };
+      if (!this.writeRaw(`${JSON.stringify(hello)}
+`)) {
+        this.failAttach(new Error("hc connect stdin is unavailable"));
+      }
+    });
+  }
+  sendInput(data) {
+    if (this.attachChannel === null || this.detached || this.remoteClosed) return false;
+    return this.writeFrame(this.attachChannel, HC_FRAME_DATA, Buffer.isBuffer(data) ? data : Buffer.from(data));
+  }
+  sendResize(cols, rows) {
+    if (this.attachChannel === null || this.detached || this.remoteClosed) return false;
+    try {
+      return this.writeFrame(this.attachChannel, HC_FRAME_RESIZE, encodeResizePayload(cols, rows));
+    } catch {
+      return false;
+    }
+  }
+  detach() {
+    if (this.attachChannel === null || this.detached) return false;
+    this.detached = true;
+    return this.writeFrame(this.attachChannel, HC_FRAME_CLOSE, Buffer.alloc(0));
+  }
+  kill(signal = "SIGTERM") {
+    const child = this.childProc;
+    if (!child || child.exitCode !== null || child.signalCode !== null) return;
+    try {
+      child.kill(signal);
+    } catch {
+    }
+  }
+  dispose() {
+    this.clearAttachTimer();
+    const child = this.childProc;
+    if (!child) return;
+    if (this.stdoutListener) child.stdout?.removeListener("data", this.stdoutListener);
+    child.removeListener("error", this.boundChildError);
+    child.removeListener("exit", this.boundChildExit);
+    this.stdoutListener = null;
+  }
+  boundChildError = (error) => this.handleChildError(error);
+  boundChildExit = (code, signal) => this.handleChildExit(code, signal);
+  writeRaw(line) {
+    const stdin = this.childProc?.stdin;
+    if (!stdin || stdin.destroyed || stdin.writableEnded || !stdin.writable) return false;
+    try {
+      stdin.write(line);
       return true;
     } catch {
       return false;
     }
-  };
-  return {
-    child,
-    get pid() {
-      return child.pid;
-    },
-    writeControl,
-    sendInput(dataBase64) {
-      return writeControl({ type: "input", data: dataBase64 });
-    },
-    resize(cols, rows) {
-      return writeControl({ type: "resize", cols, rows });
-    },
-    detach() {
-      return writeControl({ type: "detach" });
-    },
-    terminate() {
-      try {
-        child.kill("SIGTERM");
-      } catch {
+  }
+  writeFrame(channel, kind, payload) {
+    const stdin = this.childProc?.stdin;
+    if (!stdin || stdin.destroyed || stdin.writableEnded || !stdin.writable) return false;
+    try {
+      stdin.write(encodeHcFrame(channel, kind, payload));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  armAttachTimer(timeoutMs, message) {
+    this.clearAttachTimer();
+    this.attachTimer = setTimeout(() => {
+      this.attachTimer = null;
+      this.failAttach(new Error(message));
+    }, timeoutMs);
+    this.attachTimer.unref?.();
+  }
+  clearAttachTimer() {
+    if (!this.attachTimer) return;
+    clearTimeout(this.attachTimer);
+    this.attachTimer = null;
+  }
+  failAttach(error, killChild = true) {
+    const pending = this.attachPromise;
+    if (!pending) return;
+    this.attachPromise = null;
+    this.attachFailed = true;
+    this.clearAttachTimer();
+    pending.reject(error);
+    if (killChild) this.kill("SIGTERM");
+  }
+  handleChildError(error) {
+    if (this.attachPromise) {
+      this.failAttach(error, false);
+      return;
+    }
+    if (this.attachFailed) return;
+    this.queueEvent("error", error);
+    this.notifyClose({ graceful: false, code: null, signal: null });
+  }
+  handleChildExit(code, signal) {
+    this.clearAttachTimer();
+    if (this.attachPromise) {
+      const suffix = this.stderrTail.trim();
+      const detail = code !== null ? ` (code ${code})` : signal ? ` (${signal})` : "";
+      this.failAttach(new Error(`hc connect exited before attach${detail}${suffix ? `: ${suffix}` : ""}`), false);
+      return;
+    }
+    if (this.attachFailed) return;
+    if (!this.remoteClosed) this.notifyClose({ graceful: false, code, signal });
+  }
+  handleStdout(chunk) {
+    if (this.attachFailed) return;
+    if (!this.framed) {
+      this.lineBuffer = this.lineBuffer.length > 0 ? Buffer.concat([this.lineBuffer, chunk]) : Buffer.from(chunk);
+      const newline = this.lineBuffer.indexOf(10);
+      if (newline < 0) return;
+      const line = this.lineBuffer.subarray(0, newline).toString("utf8").trim();
+      const rest = this.lineBuffer.subarray(newline + 1);
+      this.lineBuffer = Buffer.alloc(0);
+      if (!line) return;
+      this.handleHelloLine(line);
+      if (this.framed && rest.length > 0) this.handleFramedChunk(rest);
+      return;
+    }
+    this.handleFramedChunk(chunk);
+  }
+  handleHelloLine(line) {
+    let message;
+    try {
+      const parsed = JSON.parse(line);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("expected an object");
+      message = parsed;
+    } catch {
+      this.failAttach(new Error("hc connect returned an invalid hello response"));
+      return;
+    }
+    if (message.error !== void 0) {
+      this.failAttach(new Error(`hc connect hello failed: ${describeRpcError(message.error)}`));
+      return;
+    }
+    const result = message.result && typeof message.result === "object" ? message.result : null;
+    if (!result || result.framed !== true) {
+      this.failAttach(new Error("hc connect did not confirm framed mode"));
+      return;
+    }
+    this.framed = true;
+    this.clearAttachTimer();
+    this.armAttachTimer(this.requestTimeoutMs, "hc terminal.attach timed out");
+    const request = this.attachRequest;
+    if (!request) {
+      this.failAttach(new Error("hc connect attach request missing"));
+      return;
+    }
+    const attachMessage = {
+      jsonrpc: "2.0",
+      id: 2,
+      method: "terminal.attach",
+      params: {
+        terminal: request.terminal,
+        cols: request.cols,
+        rows: request.rows,
+        history: request.history,
+        observe: request.observe === true,
+        resize_notifications: request.resizeNotifications !== false
+      }
+    };
+    if (!this.writeFrame(0, HC_FRAME_DATA, Buffer.from(JSON.stringify(attachMessage)))) {
+      this.failAttach(new Error("hc connect stdin closed before attach"));
+    }
+  }
+  handleFramedChunk(chunk) {
+    for (const frame of this.decoder.push(chunk)) this.handleFrame(frame);
+  }
+  handleFrame(frame) {
+    if (frame.channel === 0 && frame.kind === HC_FRAME_DATA) {
+      this.handleChannelZero(frame.payload);
+      return;
+    }
+    if (this.attachChannel !== null && frame.channel === this.attachChannel && frame.kind === HC_FRAME_DATA) {
+      if (frame.payload.length > 0) {
+        this.writeFrame(this.attachChannel, HC_FRAME_CREDIT, encodeCreditPayload(frame.payload.length));
+      }
+      this.queueEvent("data", frame.payload);
+      return;
+    }
+    if (this.attachChannel !== null && frame.channel === this.attachChannel && frame.kind === HC_FRAME_RESIZE) {
+      const size = decodeResizePayload(frame.payload);
+      if (size) this.queueEvent("resize", size);
+      return;
+    }
+    if (this.attachChannel !== null && frame.channel === this.attachChannel && frame.kind === HC_FRAME_CLOSE) {
+      this.remoteClosed = true;
+      this.notifyClose({ graceful: true, code: 0, signal: null });
+    }
+  }
+  handleChannelZero(payload) {
+    this.channelZeroText += payload.toString("utf8");
+    while (this.channelZeroText.length > 0) {
+      const newline = this.channelZeroText.indexOf("\n");
+      let candidate = null;
+      if (newline >= 0) {
+        candidate = this.channelZeroText.slice(0, newline);
+        this.channelZeroText = this.channelZeroText.slice(newline + 1);
+      } else {
+        try {
+          JSON.parse(this.channelZeroText);
+          candidate = this.channelZeroText;
+          this.channelZeroText = "";
+        } catch {
+          break;
+        }
+      }
+      if (candidate !== null) {
+        const trimmed = candidate.trim();
+        if (trimmed) this.handleRpcMessage(trimmed);
       }
     }
-  };
-}
+  }
+  handleRpcMessage(text) {
+    let message;
+    try {
+      const parsed = JSON.parse(text);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return;
+      message = parsed;
+    } catch {
+      return;
+    }
+    if (message.id !== 2 || !this.attachPromise) return;
+    if (message.error !== void 0) {
+      this.failAttach(new Error(`hc terminal.attach failed: ${describeRpcError(message.error)}`));
+      return;
+    }
+    const result = message.result && typeof message.result === "object" ? message.result : null;
+    const channel = typeof result?.channel === "number" && Number.isInteger(result.channel) && result.channel >= 0 ? result.channel : null;
+    if (!result || channel === null) {
+      this.failAttach(new Error("hc terminal.attach returned an invalid channel"));
+      return;
+    }
+    const terminal = result.terminal && typeof result.terminal === "object" && !Array.isArray(result.terminal) ? result.terminal : null;
+    const request = this.attachRequest;
+    const attached = {
+      channel,
+      cols: positiveDimension(terminal?.cols, request?.cols ?? 80),
+      rows: positiveDimension(terminal?.rows, request?.rows ?? 24),
+      resizeNotifications: result.resize_notifications === true,
+      automaticInput: result.automatic_input === true,
+      terminal
+    };
+    this.attachChannel = channel;
+    this.clearAttachTimer();
+    const pending = this.attachPromise;
+    this.attachPromise = null;
+    pending.resolve(attached);
+  }
+  queueEvent(type, payload) {
+    this.eventQueue.push({ type, payload });
+    if (this.flushScheduled) return;
+    this.flushScheduled = true;
+    queueMicrotask(() => {
+      this.flushScheduled = false;
+      const events = this.eventQueue.splice(0);
+      for (const event of events) {
+        if (event.type === "error") {
+          const error = errorFromUnknown(event.payload);
+          if (this.listenerCount("error") > 0) this.emit("error", error);
+        } else {
+          this.emit(event.type, event.payload);
+        }
+      }
+    });
+  }
+  notifyClose(payload) {
+    if (this.closeNotified) return;
+    this.closeNotified = true;
+    this.queueEvent("close", payload);
+  }
+};
 
 // src/core/board-server.ts
 var MAX_TERMINAL_INPUT_BYTES = 64 * 1024;
@@ -7283,8 +7434,7 @@ function createBoardServer(options) {
   const hcOptions = { env };
   const streamHeartbeatMs = Math.max(10, Math.floor(options.terminalStreamHeartbeatMs ?? 15e3));
   const observerKillGraceMs = Math.max(10, Math.floor(options.terminalObserverKillGraceMs ?? 500));
-  const interactiveDetachGraceMs = Math.max(10, Math.floor(options.interactiveDetachGraceMs ?? 400));
-  let ptyAvailabilityCache = null;
+  const interactiveDetachGraceMs = Math.max(10, Math.floor(options.interactiveDetachGraceMs ?? 250));
   const idleGraceMs = options.idleGraceMs ?? boardIdleGraceMs(env);
   if (!Number.isInteger(idleGraceMs) || idleGraceMs < 0) {
     throw new Error(`Invalid board idle grace "${String(options.idleGraceMs)}": expected a non-negative integer.`);
@@ -7314,6 +7464,7 @@ function createBoardServer(options) {
   const stopHooks = [];
   const terminalStreams = /* @__PURE__ */ new Set();
   const interactiveStreams = /* @__PURE__ */ new Map();
+  const pendingInteractiveClosures = /* @__PURE__ */ new Set();
   const sseClients = /* @__PURE__ */ new Set();
   const sseTimers = /* @__PURE__ */ new Map();
   let httpServer = null;
@@ -7334,17 +7485,6 @@ function createBoardServer(options) {
     events: false,
     updatedAt: startedAt
   };
-  function resolvePtyAvailability() {
-    if (ptyAvailabilityCache) return ptyAvailabilityCache;
-    if (options.ptyBridgeAvailable === false) {
-      ptyAvailabilityCache = { available: false, python: null, reason: "Interactive PTY bridging is unavailable" };
-    } else if (options.ptyBridgeAvailable === true) {
-      ptyAvailabilityCache = { available: true, python: options.ptyPython ?? "python3", reason: null };
-    } else {
-      ptyAvailabilityCache = detectPtyBridge({ env, python: options.ptyPython });
-    }
-    return ptyAvailabilityCache;
-  }
   function sameWorkspace(a, b3) {
     return sameBoardHome(a, b3);
   }
@@ -8093,10 +8233,11 @@ data: ${JSON.stringify(payload)}
           });
           return stopPromise;
         }, stopInteractiveChild2 = function() {
-          const proc = bridge?.child;
-          if (!proc || !interactiveSession) return Promise.resolve();
+          const activeSession = framed;
+          const proc = activeSession?.child ?? null;
+          if (!activeSession || !proc || !interactiveSession) return Promise.resolve();
           if (interactiveStopPromise) return interactiveStopPromise;
-          interactiveStopPromise = new Promise((resolveStop) => {
+          const closure = new Promise((resolveStop) => {
             let settled = false;
             let detachTimer = null;
             let termTimer = null;
@@ -8118,6 +8259,7 @@ data: ${JSON.stringify(payload)}
               }
               proc.removeListener("exit", finish);
               proc.removeListener("error", finish);
+              activeSession.dispose();
               resolveStop();
             };
             if (interactiveFailed || proc.exitCode !== null || proc.signalCode !== null) {
@@ -8126,10 +8268,13 @@ data: ${JSON.stringify(payload)}
             }
             proc.once("exit", finish);
             proc.once("error", finish);
-            try {
-              bridge?.detach();
-            } catch {
+            if (!interactiveRemoteClosed) {
+              try {
+                activeSession.detach();
+              } catch {
+              }
             }
+            const detachDelay = interactiveRemoteClosed ? 0 : interactiveDetachGraceMs;
             detachTimer = setTimeout(() => {
               detachTimer = null;
               if (settled) return;
@@ -8138,7 +8283,7 @@ data: ${JSON.stringify(payload)}
                 return;
               }
               try {
-                proc.kill("SIGTERM");
+                activeSession.kill("SIGTERM");
               } catch {
               }
               termTimer = setTimeout(() => {
@@ -8146,7 +8291,7 @@ data: ${JSON.stringify(payload)}
                 if (settled) return;
                 if (proc.exitCode === null && proc.signalCode === null) {
                   try {
-                    proc.kill("SIGKILL");
+                    activeSession.kill("SIGKILL");
                   } catch {
                   }
                 }
@@ -8154,12 +8299,22 @@ data: ${JSON.stringify(payload)}
                 finishTimer.unref?.();
               }, observerKillGraceMs);
               termTimer.unref?.();
-            }, interactiveDetachGraceMs);
+            }, detachDelay);
             detachTimer.unref?.();
           });
-          return interactiveStopPromise;
+          interactiveStopPromise = closure;
+          pendingInteractiveClosures.add(closure);
+          void closure.then(
+            () => {
+              pendingInteractiveClosures.delete(closure);
+            },
+            () => {
+              pendingInteractiveClosures.delete(closure);
+            }
+          );
+          return closure;
         }, stopChild2 = function() {
-          return useInteractive ? stopInteractiveChild2() : stopObserveChild2();
+          return framed ? stopInteractiveChild2() : stopObserveChild2();
         }, onRequestClose2 = function() {
           teardown2();
           void stopChild2();
@@ -8169,24 +8324,50 @@ data: ${JSON.stringify(payload)}
         }, onResponseError2 = function() {
           teardown2();
           void stopChild2();
-        }, onChildStdout2 = function(chunk) {
+        }, onObserveStdout2 = function(chunk) {
           if (!writeEvent2("chunk", { data: chunk.toString("base64") })) {
             teardown2();
             void stopChild2();
           }
-        }, onChildError2 = function() {
+        }, onObserveError2 = function() {
           if (cleaned) return;
-          if (useInteractive) interactiveFailed = true;
-          writeEvent2("end", { id, reason: useInteractive ? "interactive-error" : "observer-error" });
+          writeEvent2("end", { id, reason: "observer-error" });
           teardown2(true);
           void stopChild2();
-        }, onChildClose2 = function(code) {
+        }, onObserveClose2 = function(code) {
           if (cleaned) return;
-          const reason = code === 0 ? "finished" : useInteractive ? "interactive-exit" : "observer-exit";
+          const reason = code === 0 ? "finished" : "observer-exit";
           writeEvent2("end", { id, reason });
           teardown2(true);
+        }, onSessionData2 = function(chunk) {
+          if (!writeEvent2("chunk", { data: chunk.toString("base64") })) {
+            teardown2();
+            void stopChild2();
+          }
+        }, onSessionResize2 = function(size) {
+          if (cleaned) return;
+          if (!writeEvent2("size", { id, cols: size.cols, rows: size.rows })) {
+            teardown2();
+            void stopChild2();
+          }
+        }, onSessionClose2 = function(info) {
+          if (cleaned) return;
+          interactiveRemoteClosed = true;
+          const payload = isRecord(info) ? info : {};
+          const graceful = payload.graceful === true;
+          const code = typeof payload.code === "number" ? payload.code : null;
+          const reason = graceful || code === 0 ? "finished" : "interactive-exit";
+          writeEvent2("end", { id, reason });
+          teardown2(true);
+          void stopChild2();
+        }, onSessionError2 = function() {
+          if (cleaned) return;
+          interactiveFailed = true;
+          writeEvent2("end", { id, reason: "interactive-error" });
+          teardown2(true);
+          void stopChild2();
         };
-        var writeEvent = writeEvent2, teardown = teardown2, stopObserveChild = stopObserveChild2, stopInteractiveChild = stopInteractiveChild2, stopChild = stopChild2, onRequestClose = onRequestClose2, onResponseClose = onResponseClose2, onResponseError = onResponseError2, onChildStdout = onChildStdout2, onChildError = onChildError2, onChildClose = onChildClose2;
+        var writeEvent = writeEvent2, teardown = teardown2, stopObserveChild = stopObserveChild2, stopInteractiveChild = stopInteractiveChild2, stopChild = stopChild2, onRequestClose = onRequestClose2, onResponseClose = onResponseClose2, onResponseError = onResponseError2, onObserveStdout = onObserveStdout2, onObserveError = onObserveError2, onObserveClose = onObserveClose2, onSessionData = onSessionData2, onSessionResize = onSessionResize2, onSessionClose = onSessionClose2, onSessionError = onSessionError2;
         const id = validateTerminalId(url.searchParams.get("id"));
         const rawHistory = url.searchParams.get("history");
         const parsedHistory = rawHistory === null || rawHistory.trim() === "" ? 200 : Number(rawHistory);
@@ -8227,28 +8408,10 @@ data: ${JSON.stringify(payload)}
         }
         const state = typeof detail.state === "string" ? detail.state : "unknown";
         const dimensions = terminalDimensions({}, detail);
-        const cols = queryCols ?? dimensions.cols ?? 80;
-        const rows = queryRows ?? dimensions.rows ?? 24;
-        let fallbackReason = null;
-        let interactivePython = null;
-        let interactivePlanned = false;
-        if (requestedMode === "interactive" && state === "live") {
-          try {
-            validateManageableTerminal(id);
-            interactivePlanned = true;
-          } catch (error) {
-            fallbackReason = error instanceof Error ? error.message : String(error);
-          }
-          if (interactivePlanned) {
-            const availability = resolvePtyAvailability();
-            if (!availability.available) {
-              interactivePlanned = false;
-              fallbackReason = availability.reason ?? "Interactive PTY bridge unavailable";
-            } else {
-              interactivePython = availability.python;
-            }
-          }
-        }
+        const targetCols = dimensions.cols ?? 80;
+        const targetRows = dimensions.rows ?? 24;
+        const interactiveCols = queryCols ?? targetCols;
+        const interactiveRows = queryRows ?? targetRows;
         res.writeHead(200, {
           ...SSE_HEADERS,
           "X-Content-Type-Options": "nosniff",
@@ -8267,25 +8430,41 @@ data: ${JSON.stringify({ id, reason: "finished" })}
           res.end();
           return;
         }
-        let useInteractive = false;
-        let bridge = null;
-        if (interactivePlanned) {
+        let fallbackReason = null;
+        let framed = null;
+        let attached = null;
+        if (requestedMode === "interactive") {
+          let manageable = false;
           try {
-            bridge = spawnPtyBridge({
-              terminalId: id,
-              history,
-              cols,
-              rows,
-              env,
-              python: interactivePython ?? void 0
-            });
-            useInteractive = true;
+            validateManageableTerminal(id);
+            manageable = true;
           } catch (error) {
             fallbackReason = error instanceof Error ? error.message : String(error);
-            bridge = null;
+          }
+          if (manageable) {
+            const candidate = new HcFramedAttachSession({ env });
+            try {
+              attached = await candidate.attach({
+                terminal: id,
+                cols: interactiveCols,
+                rows: interactiveRows,
+                history,
+                observe: false,
+                resizeNotifications: true
+              });
+              framed = candidate;
+            } catch (error) {
+              candidate.kill("SIGTERM");
+              candidate.dispose();
+              fallbackReason = error instanceof Error ? error.message : String(error);
+              framed = null;
+              attached = null;
+            }
           }
         }
-        const streamId = useInteractive ? randomBytes2(16).toString("base64url") : null;
+        const streamId = framed && attached ? randomBytes2(16).toString("base64url") : null;
+        const interactiveMetaCols = attached?.cols ?? interactiveCols;
+        const interactiveMetaRows = attached?.rows ?? interactiveRows;
         let cleaned = false;
         let child = null;
         let heartbeat = null;
@@ -8294,21 +8473,22 @@ data: ${JSON.stringify({ id, reason: "finished" })}
         let stopPromise = null;
         let interactiveStopPromise = null;
         let interactiveFailed = false;
-        let lastCols = cols;
-        let lastRows = rows;
+        let interactiveRemoteClosed = false;
+        let lastCols = targetCols;
+        let lastRows = targetRows;
         let session = null;
         let interactiveSession = null;
-        if (useInteractive && bridge && streamId) {
+        if (framed && streamId && interactiveSession === null) {
           interactiveSession = {
             streamId,
             terminalId: id,
             sendInput(dataBase64) {
-              if (cleaned || interactiveFailed || !bridge) return false;
-              return bridge.sendInput(dataBase64);
+              if (cleaned || interactiveFailed || !framed) return false;
+              return framed.sendInput(Buffer.from(dataBase64, "base64"));
             },
             resize(nextCols, nextRows) {
-              if (cleaned || interactiveFailed || !bridge) return false;
-              return bridge.resize(nextCols, nextRows);
+              if (cleaned || interactiveFailed || !framed) return false;
+              return framed.sendResize(nextCols, nextRows);
             },
             async close() {
               teardown2(true);
@@ -8316,11 +8496,10 @@ data: ${JSON.stringify({ id, reason: "finished" })}
             }
           };
           interactiveStreams.set(streamId, interactiveSession);
-          bridge.child.stdout?.on("data", onChildStdout2);
-          bridge.child.stderr?.on("data", () => {
-          });
-          bridge.child.on("error", onChildError2);
-          bridge.child.on("close", onChildClose2);
+          framed.on("data", onSessionData2);
+          framed.on("resize", onSessionResize2);
+          framed.on("close", onSessionClose2);
+          framed.on("error", onSessionError2);
         } else {
           session = {
             terminalId: id,
@@ -8341,7 +8520,7 @@ data: ${JSON.stringify({ id, reason: "finished" })}
           };
           terminalStreams.add(session);
         }
-        const metaPayload = useInteractive && streamId ? { id, streamId, mode: "interactive", cols, rows, state } : fallbackReason ? { id, mode: "live", streamId: null, cols, rows, state, fallbackReason } : { id, mode: "live", cols, rows, state };
+        const metaPayload = framed && streamId ? { id, streamId, mode: "interactive", cols: interactiveMetaCols, rows: interactiveMetaRows, state } : fallbackReason ? { id, mode: "live", streamId: null, cols: targetCols, rows: targetRows, state, fallbackReason } : { id, mode: "live", cols: targetCols, rows: targetRows, state };
         try {
           res.write(`event: meta
 data: ${JSON.stringify(metaPayload)}
@@ -8365,7 +8544,7 @@ data: ${JSON.stringify(metaPayload)}
           }
         }, streamHeartbeatMs);
         heartbeat.unref?.();
-        if (!useInteractive) {
+        if (!framed) {
           try {
             child = spawn3("hc", ["attach", "--observe", "--history", String(history), id], {
               env,
@@ -8376,11 +8555,11 @@ data: ${JSON.stringify(metaPayload)}
             teardown2(true);
             return;
           }
-          child.stdout?.on("data", onChildStdout2);
+          child.stdout?.on("data", onObserveStdout2);
           child.stderr?.on("data", () => {
           });
-          child.on("error", onChildError2);
-          child.on("close", onChildClose2);
+          child.on("error", onObserveError2);
+          child.on("close", onObserveClose2);
         }
         return;
       }
@@ -8628,7 +8807,8 @@ data: ${JSON.stringify(lifecycle)}
       hcEventsAlive = false;
       await Promise.all([
         ...[...terminalStreams].map((session) => session.close().catch(() => void 0)),
-        ...[...interactiveStreams.values()].map((session) => session.close().catch(() => void 0))
+        ...[...interactiveStreams.values()].map((session) => session.close().catch(() => void 0)),
+        ...[...pendingInteractiveClosures]
       ]);
       for (const client of [...sseClients]) {
         try {
@@ -11131,7 +11311,7 @@ import {
   statSync as statSync10,
   writeFileSync as writeFileSync7
 } from "node:fs";
-import { spawnSync as spawnSync5 } from "node:child_process";
+import { spawnSync as spawnSync4 } from "node:child_process";
 import { basename as basename6, delimiter, dirname as dirname11, join as join11, resolve as resolve13 } from "node:path";
 
 // src/adapters/index.ts
@@ -11523,7 +11703,7 @@ async function buildCliCommand(bot, launch, options = {}) {
 }
 
 // src/core/launch-env.ts
-import { spawnSync as spawnSync4 } from "node:child_process";
+import { spawnSync as spawnSync3 } from "node:child_process";
 function launchEnvironment(source, parent) {
   let value = readJsoncFile(source.file);
   for (const key of source.path) {
@@ -11545,7 +11725,7 @@ function parentEnvironment() {
 }
 function runWithEnvironment([spec, command, ...args]) {
   const env = launchEnvironment(JSON.parse(spec), parentEnvironment());
-  const result = spawnSync4(command, args, { env, stdio: "inherit" });
+  const result = spawnSync3(command, args, { env, stdio: "inherit" });
   if (result.error) throw result.error;
   return result.status ?? 1;
 }
@@ -12145,7 +12325,7 @@ function materializeComposedPrompt(composed) {
   }
 }
 function runChecked(cmd, args, opts = {}) {
-  const res = spawnSync5(cmd, args, { stdio: "inherit", ...opts });
+  const res = spawnSync4(cmd, args, { stdio: "inherit", ...opts });
   if (res.error) {
     throw new Error(`Failed to execute "${cmd}": ${res.error.message}`);
   }
@@ -12270,7 +12450,7 @@ function executeForegroundAttach(plan, childEnv) {
   const boardId = plan.board.hcTerminal;
   if (!boardId) throw new Error("Board terminal ID is unavailable for foreground attach.");
   const args = buildAgentHcRunArgs(plan, { name: plan.terminalName, json: true, parentId: boardId });
-  const launch = spawnSync5("hc", args, { env: childEnv, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
+  const launch = spawnSync4("hc", args, { env: childEnv, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
   if (launch.error) throw launch.error;
   if (launch.status !== 0) {
     throw new Error(`Failed to launch ${plan.terminalName}. Check hc ls before retrying.`);
@@ -12283,7 +12463,7 @@ function executeForegroundAttach(plan, childEnv) {
     writeTerminalReadOutput(id, childEnv);
     return terminalExitCode(before) ?? 1;
   }
-  const attached = spawnSync5("hc", ["attach", "--history", "200", id], { env: childEnv, stdio: "inherit" });
+  const attached = spawnSync4("hc", ["attach", "--history", "200", id], { env: childEnv, stdio: "inherit" });
   if (attached.error) throw attached.error;
   const attachStatus = typeof attached.status === "number" ? attached.status : 1;
   const after = hcGetTerminal(id, { env: childEnv, timeout: 4e3 });
@@ -12373,7 +12553,7 @@ function executeLaunchPlan(plan, jsonReceipt = false, runtime = {}) {
     }
     const leaseId = link ? null : acquireForegroundBoardLease(plan);
     try {
-      const res = spawnSync5(plan.cliCommand.cmd, plan.cliCommand.args, {
+      const res = spawnSync4(plan.cliCommand.cmd, plan.cliCommand.args, {
         cwd: plan.cwd,
         env: plan.launch.envSource ? launchEnvironment(plan.launch.envSource, childEnv) : childEnv,
         stdio: "inherit"
@@ -12388,14 +12568,14 @@ function executeLaunchPlan(plan, jsonReceipt = false, runtime = {}) {
     }
   }
   if (plan.hcCommand && plan.watcher && plan.taskEnvelope) {
-    const launch = spawnSync5("hc", plan.hcCommand.args, { env: childEnv, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
+    const launch = spawnSync4("hc", plan.hcCommand.args, { env: childEnv, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
     if (launch.error) throw launch.error;
     if (launch.status !== 0) throw new Error(`Failed to launch ${plan.terminalName}. Check hc ls before retrying.`);
     const target2 = JSON.parse(launch.stdout).address;
     if (typeof target2 !== "string" || !target2) throw new Error(`Missing hc terminal ID for ${plan.terminalName}`);
     acquireManagedBoardLease(plan, target2, childEnv);
     const { name, labels, files, notifyOnFailure, blockedTimeout } = plan.watcher;
-    const result = spawnSync5("hc", [
+    const result = spawnSync4("hc", [
       "run",
       "--bg",
       "--json",
@@ -12492,7 +12672,7 @@ ${description}.
   return { name, dir: botDir, local: Boolean(options.local), template: null };
 }
 function commandExists(cmd) {
-  const res = spawnSync5(process.platform === "win32" ? "where.exe" : "which", [cmd], { encoding: "utf8" });
+  const res = spawnSync4(process.platform === "win32" ? "where.exe" : "which", [cmd], { encoding: "utf8" });
   return res.status === 0 ? res.stdout.trim() : null;
 }
 async function runDoctor(homeOpts) {

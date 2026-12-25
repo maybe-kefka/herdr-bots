@@ -45,13 +45,14 @@ async function waitFor<T>(fn: () => Promise<T>, predicate: (value: T) => boolean
     await new Promise(resolvePromise => setTimeout(resolvePromise, 80));
     last = await fn();
   }
+  if (!predicate(last)) throw new Error("timed out waiting for board server condition");
   return last;
 }
 
 function attachTestEnv(fake: ReturnType<typeof installFakeHc>, extra: Record<string, string> = {}): NodeJS.ProcessEnv {
   const base = cleanEnv();
   for (const key of Object.keys(base)) {
-    if (key.startsWith("FAKE_HC_ATTACH_")) delete base[key];
+    if (key.startsWith("FAKE_HC_ATTACH_") || key.startsWith("FAKE_HC_CONNECT_")) delete base[key];
   }
   return fake.env({ ...base, ...extra });
 }
@@ -184,16 +185,29 @@ async function waitForPid(pidFile: string, timeoutMs = 3000): Promise<number> {
   throw new Error(`timed out waiting for pid file ${pidFile}`);
 }
 
-const hasPtyPython = process.platform !== "win32" && spawnSync(
-  "python3", ["-c", "import pty, termios, fcntl, select, struct, base64, json"], { stdio: "ignore" },
-).status === 0;
+const hasRealHc = (() => {
+  try {
+    return spawnSync(process.platform === "win32" ? "where" : "which", ["hc"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).status === 0;
+  } catch {
+    return false;
+  }
+})();
 
-function bridgeProcessCount(terminalId: string): number {
+function boardChildHcCount(): number {
+  if (process.platform === "win32") return 0;
+  const result = spawnSync("ps", ["-ww", "-eo", "pid=,ppid=,args="], { encoding: "utf8" });
+  if (result.status !== 0) return 0;
+  return result.stdout.split("\n").filter(line =>
+    line.trim().split(/\s+/)[1] === String(process.pid) && /\bhc\b/.test(line) && /\b(connect|attach)\b/.test(line),
+  ).length;
+}
+
+function fakeConnectProcessCount(binDir: string): number {
   if (process.platform === "win32") return 0;
   const result = spawnSync("ps", ["-ww", "-eo", "pid=,args="], { encoding: "utf8" });
   if (result.status !== 0) return 0;
   return result.stdout.split("\n").filter(line =>
-    line.includes("import base64, errno, fcntl") && line.includes(terminalId),
+    line.includes(binDir) && /\bconnect\b/.test(line),
   ).length;
 }
 
@@ -854,7 +868,7 @@ test("stop keeps server.json and reports running when the board process refuses 
 test("interactive stream validates mode/size queries and guards input and resize with auth, CSRF and payload rules", async t => {
   const { root, home } = fixture(t);
   const fake = installFakeHc(root);
-  const env = attachTestEnv(fake, { FAKE_HC_ATTACH_TTY_APP: "1" });
+  const env = attachTestEnv(fake);
   fake.update(state => {
     state.terminals.push({ address: "t-guard", name: "guard-one", cwd: home, state: "live", cols: 90, rows: 28, labels: {} });
   });
@@ -909,10 +923,10 @@ test("interactive stream validates mode/size queries and guards input and resize
   assert.equal((await post("/api/terminals/resize", { streamId: "missing", cols: 80, rows: 24 })).status, 404);
 });
 
-test("interactive terminal stream falls back to observe when PTY is unavailable or the target is not manageable", async t => {
+test("interactive stream falls back to observe on hc connect failure or non-manageable targets while observe keeps real dimensions", async t => {
   const { root, home } = fixture(t);
   const fake = installFakeHc(root);
-  const env = attachTestEnv(fake, { FAKE_HC_ATTACH_EXIT_CODE: "0" });
+  const env = attachTestEnv(fake, { FAKE_HC_ATTACH_EXIT_CODE: "0", FAKE_HC_CONNECT_FAIL: "1" });
   fake.update(state => {
     state.terminals.push(
       { address: "t-fb", name: "fallback-one", cwd: home, state: "live", cols: 92, rows: 29, labels: {} },
@@ -921,51 +935,65 @@ test("interactive terminal stream falls back to observe when PTY is unavailable 
       { address: "t-fin-stream", name: "finished-stream", cwd: home, state: "finished", exit_code: 0, cols: 100, rows: 30, labels: {} },
     );
   });
-  const disabled = await startController(t, {
-    home, hcEnabled: true, pollIntervalMs: 5000, deliveryIntervalMs: 5000, env, ptyBridgeAvailable: false,
+  const { info } = await startController(t, {
+    home, hcEnabled: true, pollIntervalMs: 5000, deliveryIntervalMs: 5000, env,
   });
-  const fallback = await fullStream(disabled.info, "/api/terminals/stream?id=t-fb&mode=interactive&cols=110&rows=33");
+  const fallback = await fullStream(info, "/api/terminals/stream?id=t-fb&mode=interactive&cols=110&rows=33");
   assert.equal(fallback.response.status, 200);
   const meta = fallback.events.find(frame => frame.event === "meta")?.json as Record<string, unknown>;
   assert.equal(meta.id, "t-fb");
   assert.equal(meta.mode, "live");
   assert.equal(meta.streamId, null);
-  assert.equal(meta.cols, 110);
-  assert.equal(meta.rows, 33);
+  assert.equal(meta.cols, 92, "fallback meta must use the real target dimensions");
+  assert.equal(meta.rows, 29);
   assert.equal(meta.state, "live");
-  assert.match(String(meta.fallbackReason), /unavailable/i);
+  assert.match(String(meta.fallbackReason), /connect|failed|exited|unsupported/i);
   const attach = fake.logs().filter(entry => entry.cmd === "attach").pop();
   assert.ok(attach?.args.includes("--observe"), "fallback must spawn the read-only observer");
-  const missingStream = await request(disabled.info, "/api/terminals/input", {
-    method: "POST", headers: { Origin: disabled.info.url },
-    body: JSON.stringify({ streamId: "not-a-stream", data: Buffer.from("x").toString("base64") }),
-  });
-  assert.equal(missingStream.status, 404);
+
+  const observe = await fullStream(info, "/api/terminals/stream?id=t-fb&mode=observe&cols=110&rows=33");
+  assert.equal(observe.response.status, 200);
+  const observeMeta = observe.events.find(frame => frame.event === "meta")?.json as Record<string, unknown>;
+  assert.deepEqual(observeMeta, { id: "t-fb", mode: "live", cols: 92, rows: 29, state: "live" });
 
   for (const [id, reason] of [["t-link", /Board link/], ["machine/remote", /Remote/]] as const) {
-    const result = await fullStream(disabled.info, `/api/terminals/stream?id=${encodeURIComponent(id)}&mode=interactive`);
+    const result = await fullStream(info, `/api/terminals/stream?id=${encodeURIComponent(id)}&mode=interactive&cols=110&rows=33`);
     const fallbackMeta = result.events.find(frame => frame.event === "meta")?.json as Record<string, unknown>;
     assert.equal(fallbackMeta.mode, "live", id);
     assert.equal(fallbackMeta.streamId, null, id);
+    assert.equal(fallbackMeta.cols, 92, id);
+    assert.equal(fallbackMeta.rows, 29, id);
     assert.match(String(fallbackMeta.fallbackReason), reason, id);
   }
 
-  const finished = await fullStream(disabled.info, "/api/terminals/stream?id=t-fin-stream&mode=interactive");
+  const finished = await fullStream(info, "/api/terminals/stream?id=t-fin-stream&mode=interactive");
   assert.deepEqual(finished.events.map(frame => frame.event), ["meta", "end"]);
   assert.equal((finished.events[0]?.json as { mode: string }).mode, "snapshot");
+
+  const noFramedEnv = attachTestEnv(fake, { FAKE_HC_ATTACH_EXIT_CODE: "0", FAKE_HC_CONNECT_NO_FRAMED: "1" });
+  const noFramed = await startController(t, {
+    home, hcEnabled: true, pollIntervalMs: 5000, deliveryIntervalMs: 5000, env: noFramedEnv,
+  });
+  const noFramedStream = await fullStream(noFramed.info, "/api/terminals/stream?id=t-fb&mode=interactive");
+  const noFramedMeta = noFramedStream.events.find(frame => frame.event === "meta")?.json as Record<string, unknown>;
+  assert.equal(noFramedMeta.mode, "live");
+  assert.equal(noFramedMeta.streamId, null);
+  assert.equal(noFramedMeta.cols, 92);
+  assert.equal(noFramedMeta.rows, 29);
+  assert.match(String(noFramedMeta.fallbackReason), /framed/i);
 });
 
-test("interactive terminal stream bridges PTY input and resize then detaches cleanly leaving the target live", { skip: !hasPtyPython }, async t => {
+test("interactive stream bridges framed hc connect input, credit, resize and clean CLOSE detach leaving the target live", async t => {
   const { root, home } = fixture(t);
   const fake = installFakeHc(root);
   const inputFile = join(root, "int-input.log");
-  const sizeFile = join(root, "int-size.log");
-  const pidFile = join(root, "int-hc.pid");
+  const pidFile = join(root, "connect.pid");
   const env = attachTestEnv(fake, {
-    FAKE_HC_ATTACH_TTY_APP: "1",
-    FAKE_HC_ATTACH_INPUT_FILE: inputFile,
-    FAKE_HC_ATTACH_SIZE_FILE: sizeFile,
-    FAKE_HC_ATTACH_PID_FILE: pidFile,
+    FAKE_HC_CONNECT_ECHO: "1",
+    FAKE_HC_CONNECT_INITIAL: "READY\r\n",
+    FAKE_HC_CONNECT_INPUT_FILE: inputFile,
+    FAKE_HC_CONNECT_PID_FILE: pidFile,
+    FAKE_HC_CONNECT_RESIZE_NOTIFY: "1",
   });
   fake.update(state => {
     state.terminals.push({ address: "t-int", name: "interactive-one", cwd: home, state: "live", cols: 90, rows: 28, labels: {} });
@@ -987,9 +1015,11 @@ test("interactive terminal stream bridges PTY input and resize then detaches cle
   const streamId = metaJson.streamId;
 
   await stream.nextEvent("chunk", frame => Buffer.from((frame.json as { data: string }).data, "base64").toString("utf8").includes("READY"));
-  const hcPid = await waitForPid(pidFile);
-  t.after(() => { if (processAlive(hcPid)) { try { process.kill(hcPid, "SIGKILL"); } catch { /* exited */ } } });
-  assert.equal(readFileSync(sizeFile, "utf8").trim().split("\n")[0], "100x30");
+  const connectPid = await waitForPid(pidFile);
+  t.after(() => { if (processAlive(connectPid)) { try { process.kill(connectPid, "SIGKILL"); } catch { /* exited */ } } });
+  const findTerminal = () => fake.readState().terminals.find((entry: { address: string }) => entry.address === "t-int");
+  assert.equal(findTerminal().cols, 100, "attach request must apply viewer initial dimensions");
+  assert.equal(findTerminal().rows, 30);
 
   const post = (path: string, body: unknown) => request(info, path, {
     method: "POST", headers: { Origin: info.url, "Sec-Fetch-Site": "same-origin" }, body: JSON.stringify(body),
@@ -999,34 +1029,39 @@ test("interactive terminal stream bridges PTY input and resize then detaches cle
   await stream.nextEvent("chunk", frame => Buffer.from((frame.json as { data: string }).data, "base64").toString("utf8").includes("ECHO:hello 世界"));
   assert.equal(readFileSync(inputFile, "utf8"), "hello 世界");
 
-  assert.equal((await post("/api/terminals/resize", { streamId, cols: 120, rows: 40 })).status, 200);
-  await waitFor(async () => readFileSync(sizeFile, "utf8"), content => content.includes("120x40"), 3000);
-  assert.equal(readFileSync(sizeFile, "utf8").trim().split("\n").includes("120x40"), true);
+  await waitFor(async () => fake.logs().filter(entry => entry.cmd === "connect-frame" && entry.kind === 1), entries => entries.length > 0, 3000);
+  const credits = fake.logs().filter(entry => entry.cmd === "connect-frame" && entry.kind === 1);
+  const firstCredit = Buffer.from(credits[0].data, "base64");
+  assert.equal(firstCredit.readUInt32LE(0), Buffer.byteLength("READY\r\n"), "DATA receipt must replenish consumed bytes through CREDIT frames");
 
-  const findTerminal = () => fake.readState().terminals.find((entry: { address: string }) => entry.address === "t-int");
-  assert.equal(findTerminal().state, "live");
+  assert.equal((await post("/api/terminals/resize", { streamId, cols: 120, rows: 40 })).status, 200);
+  await waitFor(async () => findTerminal(), entry => entry.cols === 120 && entry.rows === 40, 3000);
+  const size = await stream.nextEvent("size");
+  assert.deepEqual(size.json, { id: "t-int", cols: 120, rows: 40 });
+
   stream.close();
-  await waitForProcessExit(hcPid, 3500);
-  assert.equal(findTerminal().state, "live", "detach must not kill the target terminal");
+  await waitForProcessExit(connectPid, 3500);
+  assert.equal(findTerminal().state, "live", "CLOSE detach must not kill the target terminal");
+  assert.equal(findTerminal().cols, 90, "detach restores the target's original viewport size");
+  assert.equal(findTerminal().rows, 28);
   await waitFor(async () => (await sendInput(streamId, "late")).status, status => status === 404, 3000);
-  await waitFor(async () => bridgeProcessCount("t-int"), count => count === 0, 3000);
-  const read = await request(info, "/api/terminals/read?id=t-int&lines=20").then(response => response.json());
-  assert.equal(read.id, "t-int");
+  await waitFor(async () => fakeConnectProcessCount(fake.binDir), count => count === 0, 3000);
+  const frames = fake.logs().filter(entry => entry.cmd === "connect-frame");
+  assert.ok(frames.some(entry => entry.kind === 0 && entry.channel === 1 && Buffer.from(entry.data, "base64").toString("utf8") === "hello 世界"));
+  assert.ok(frames.some(entry => entry.kind === 3 && entry.channel === 1));
+  assert.ok(frames.some(entry => entry.kind === 2 && entry.channel === 1), "disconnect must send a CLOSE frame");
 });
 
-test("interactive stream escalates to SIGKILL and reaps a stubborn bridge on stop without leaks", { skip: !hasPtyPython }, async t => {
+test("disconnect followed by immediate stop reaps a stubborn framed hc connect process and leaves the target live", async t => {
   const { root, home } = fixture(t);
   const fake = installFakeHc(root);
-  const inputFile = join(root, "stubborn-input.log");
-  const sizeFile = join(root, "stubborn-size.log");
-  const pidFile = join(root, "stubborn-hc.pid");
+  const pidFile = join(root, "stubborn-connect.pid");
   const env = attachTestEnv(fake, {
-    FAKE_HC_ATTACH_TTY_APP: "1",
-    FAKE_HC_ATTACH_IGNORE_DETACH: "1",
-    FAKE_HC_ATTACH_IGNORE_TERM: "1",
-    FAKE_HC_ATTACH_INPUT_FILE: inputFile,
-    FAKE_HC_ATTACH_SIZE_FILE: sizeFile,
-    FAKE_HC_ATTACH_PID_FILE: pidFile,
+    FAKE_HC_CONNECT_ECHO: "1",
+    FAKE_HC_CONNECT_INITIAL: "READY\r\n",
+    FAKE_HC_CONNECT_PID_FILE: pidFile,
+    FAKE_HC_CONNECT_IGNORE_CLOSE: "1",
+    FAKE_HC_CONNECT_IGNORE_TERM: "1",
   });
   fake.update(state => {
     state.terminals.push({ address: "t-stubborn", name: "stubborn-one", cwd: home, state: "live", cols: 80, rows: 24, labels: {} });
@@ -1040,11 +1075,70 @@ test("interactive stream escalates to SIGKILL and reaps a stubborn bridge on sto
   const meta = await stream.nextEvent("meta");
   assert.equal((meta.json as { mode: string }).mode, "interactive");
   await stream.nextEvent("chunk", frame => Buffer.from((frame.json as { data: string }).data, "base64").toString("utf8").includes("READY"));
-  const hcPid = await waitForPid(pidFile);
-  t.after(() => { if (processAlive(hcPid)) { try { process.kill(hcPid, "SIGKILL"); } catch { /* exited */ } } });
+  const connectPid = await waitForPid(pidFile);
+  t.after(() => { if (processAlive(connectPid)) { try { process.kill(connectPid, "SIGKILL"); } catch { /* exited */ } } });
 
+  stream.close();
   await controller.stop();
-  await waitForProcessExit(hcPid, 3500);
-  await waitFor(async () => bridgeProcessCount("t-stubborn"), count => count === 0, 3000);
-  assert.equal(fake.readState().terminals.find((entry: { address: string }) => entry.address === "t-stubborn").state, "live");
+  await waitForProcessExit(connectPid, 4000);
+  await waitFor(async () => fakeConnectProcessCount(fake.binDir), count => count === 0, 3000);
+  const terminal = fake.readState().terminals.find((entry: { address: string }) => entry.address === "t-stubborn");
+  assert.equal(terminal.state, "live");
+  assert.equal(terminal.cols, 80);
+  assert.equal(terminal.rows, 24);
+});
+
+test("interactive stream integrates real hc connect through the board endpoints and detaches cleanly", { skip: !hasRealHc ? "hc is absent from PATH" : false }, async t => {
+  const { root, home } = fixture(t);
+  const env = cleanEnv();
+  const name = `hb-srv-fr-${process.pid}-${Date.now().toString(36)}`.slice(0, 32).toLowerCase();
+  const script = `let b="";process.stdin.setEncoding("utf8");process.stdin.on("data",d=>{b+=d;let i;while((i=b.indexOf("\\n"))>=0){const line=b.slice(0,i);b=b.slice(i+1);process.stdout.write("REAL_GOT:"+line+"\\r\\n");}});setInterval(()=>{},60000);`;
+  const run = spawnSync("hc", ["run", "--bg", "--json", "--name", name, "--cwd", home, "--", process.execPath, "-e", script], {
+    env, encoding: "utf8", timeout: 15000,
+  });
+  assert.equal(run.status, 0, `hc run failed: ${run.stderr}\n${run.stdout}`);
+  const terminalId = JSON.parse(run.stdout).address as string;
+  t.after(() => {
+    spawnSync("hc", ["kill", terminalId], { env, timeout: 5000 });
+    spawnSync("hc", ["rm", terminalId], { env, timeout: 5000 });
+  });
+  const { info } = await startController(t, {
+    home, hcEnabled: true, pollIntervalMs: 5000, deliveryIntervalMs: 5000, env,
+    interactiveDetachGraceMs: 150, terminalObserverKillGraceMs: 250,
+  });
+  const stream = await openSse(info, `/api/terminals/stream?id=${encodeURIComponent(terminalId)}&mode=interactive&history=100&cols=100&rows=30`);
+  t.after(() => stream.close());
+  const meta = await stream.nextEvent("meta");
+  const metaJson = meta.json as { mode: string; streamId: string; cols: number; rows: number; state: string };
+  assert.equal(metaJson.mode, "interactive");
+  assert.match(metaJson.streamId, /^[A-Za-z0-9_-]{16,}$/);
+  assert.equal(metaJson.cols, 100);
+  assert.equal(metaJson.rows, 30);
+  assert.equal(metaJson.state, "live");
+  const streamId = metaJson.streamId;
+
+  const post = (path: string, body: unknown) => request(info, path, {
+    method: "POST", headers: { Origin: info.url }, body: JSON.stringify(body),
+  });
+  assert.equal((await post("/api/terminals/input", { streamId, data: Buffer.from("real 世界\n").toString("base64") })).status, 200);
+  await stream.nextEvent("chunk", frame => Buffer.from((frame.json as { data: string }).data, "base64").toString("utf8").includes("REAL_GOT:real 世界"));
+  const read = await request(info, `/api/terminals/read?id=${encodeURIComponent(terminalId)}&lines=20`).then(response => response.json());
+  assert.match(read.output, /REAL_GOT:real 世界/);
+
+  assert.equal((await post("/api/terminals/resize", { streamId, cols: 120, rows: 40 })).status, 200);
+  await waitFor(async () => {
+    const got = spawnSync("hc", ["get", terminalId, "--json"], { env, encoding: "utf8", timeout: 3000 });
+    if (got.status !== 0) return false;
+    const terminal = JSON.parse(got.stdout) as { cols?: number; rows?: number };
+    return terminal.cols === 120 && terminal.rows === 40;
+  }, terminal => terminal === true, 4000);
+  assert.ok(boardChildHcCount() >= 1, "active interactive stream should own an hc connect child");
+
+  stream.close();
+  await waitFor(async () => {
+    const got = spawnSync("hc", ["get", terminalId, "--json"], { env, encoding: "utf8", timeout: 3000 });
+    if (got.status !== 0) return null;
+    return JSON.parse(got.stdout) as { state?: string };
+  }, terminal => terminal?.state === "live", 3000);
+  await waitFor(async () => boardChildHcCount(), count => count === 0, 3500);
 });

@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { Icon } from "./icons.js";
 import { MarkdownView } from "./markdown.js";
 import { baseName, GROUP_LABELS, TerminalDrawer, type TerminalGroup, type TerminalView } from "./terminal.js";
+import { copyTextToClipboard } from "./clipboard.js";
 import { buildTerminalForest, countTreeNodes, type TerminalTreeRow } from "../core/terminal-tree.js";
 
 type BoardFieldType = "text" | "textarea" | "select" | "multiselect" | "boolean";
@@ -511,12 +512,9 @@ function App() {
 
   const copyAttach = async (address: string) => {
     const command = `hc attach ${address}`;
-    try {
-      await navigator.clipboard.writeText(command);
-      showToast(`已复制: ${command}`);
-    } catch {
-      showToast(command);
-    }
+    const copied = await copyTextToClipboard(command);
+    if (copied) showToast(`已复制: ${command}`);
+    else showToast(command);
   };
 
   const killTerminal = async (address: string) => {

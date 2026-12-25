@@ -11821,6 +11821,15 @@ ${h4.join(`
     return legacyCopyText(text2);
   }
 
+  // src/board-ui/terminal-mode.ts
+  function resolveTerminalModeView(input) {
+    const snapshotPhase = input.phase === "snapshot";
+    const interactiveRequested = input.terminalLive && input.modePref === "interactive" && !input.fallbackReason && !snapshotPhase;
+    const effectiveMode = input.interactiveActive || interactiveRequested && input.phase !== "live" ? "interactive" : "observe";
+    const interactiveDisabled = !input.terminalLive || snapshotPhase || input.fallbackReason !== null && !input.interactiveActive;
+    return { effectiveMode, interactiveDisabled };
+  }
+
   // src/core/terminal-scroll.ts
   function findLastContentRow(rows, lineAt) {
     const count = Math.max(1, Math.floor(rows));
@@ -11979,20 +11988,25 @@ ${h4.join(`
         continue;
       }
       let cursor = index + 3;
+      let overflowed = false;
       while (cursor < length) {
         const current = codes[cursor];
         if (isDigit(current) || current === SEMICOLON) {
           cursor += 1;
+          if (cursor - index > MAX_PENDING) {
+            overflowed = true;
+            break;
+          }
           continue;
         }
         break;
       }
-      if (cursor >= length) return { output, pending: codes.slice(index) };
-      if (cursor - index > MAX_PENDING) {
+      if (overflowed) {
         for (let copy = index; copy < cursor; copy += 1) output.push(codes[copy]);
         index = cursor;
         continue;
       }
+      if (cursor >= length) return { output, pending: codes.slice(index) };
       const final = codes[cursor];
       if (final === ENABLE) {
         const rawParams = codesToText(codes.slice(index + 3, cursor));
@@ -12097,9 +12111,8 @@ ${h4.join(`
     );
     return resolveScrollTargetRow(buffer.cursorY, lastContentRow, term.rows);
   }
-  function scrollTerminalToCursor(term, wrap, onScrollTop) {
-    if (!wrap) return;
-    if (term.options.disableStdin === false) return;
+  function scrollTerminalToCursor(term, wrap, onScrollTop, interactive = false) {
+    if (!wrap || interactive) return;
     const padding = wrapVerticalPadding(wrap);
     const targetRow = targetRowFor(term);
     const nextTop = cursorScrollTop({
@@ -12392,7 +12405,7 @@ ${h4.join(`
           if (!stickToBottomRef.current) return;
           scrollTerminalToCursor(term, wrapRef.current, (top) => {
             observedScrollTopRef.current = top;
-          });
+          }, interactiveActiveRef.current);
         });
       };
       const applyFixedSize = (cols, rows, mode = "live") => {
@@ -12529,10 +12542,11 @@ ${h4.join(`
         term.scrollToBottom();
         scrollTerminalToCursor(term, wrapRef.current, (top) => {
           observedScrollTopRef.current = top;
-        });
+        }, interactiveActiveRef.current);
       };
       const loadSnapshot = async () => {
         setPhase("snapshot");
+        setFallbackReason(null);
         resetInteractiveState();
         try {
           const response = await fetch(`/api/terminals/read?id=${encodeURIComponent(address)}&lines=200`, {
@@ -12585,6 +12599,7 @@ ${h4.join(`
       }
       setDims(null);
       setLineCount(0);
+      setFallbackReason(null);
       setInteractiveActive(false);
       interactiveActiveRef.current = false;
       if (terminal.state !== "live") {
@@ -12600,7 +12615,8 @@ ${h4.join(`
           const initialCols = Math.max(2, term.cols || 80);
           const initialRows = Math.max(1, term.rows || 24);
           const modeQuery = modePref === "interactive" ? "interactive" : "observe";
-          source = new EventSource(`/api/terminals/stream?id=${encodeURIComponent(address)}&history=200&mode=${modeQuery}&cols=${initialCols}&rows=${initialRows}`);
+          const sizeQuery = modeQuery === "interactive" ? `&cols=${initialCols}&rows=${initialRows}` : "";
+          source = new EventSource(`/api/terminals/stream?id=${encodeURIComponent(address)}&history=200&mode=${modeQuery}${sizeQuery}`);
           let gotMeta = false;
           source.onopen = () => {
             if (!disposed && !gotMeta) setPhase("connecting");
@@ -12666,9 +12682,7 @@ ${h4.join(`
             pendingInputRef.current = "";
             lastSentSizeRef.current = null;
             clearResizeTimer();
-            if (typeof meta2.fallbackReason === "string" && meta2.fallbackReason) {
-              setFallbackReason(meta2.fallbackReason);
-            }
+            setFallbackReason(typeof meta2.fallbackReason === "string" && meta2.fallbackReason ? meta2.fallbackReason : null);
             setInteractiveActive(false);
             setInteractiveLayoutRef.current?.(false);
             const cols = positiveInt(meta2.cols) ?? 80;
@@ -12760,8 +12774,15 @@ ${h4.join(`
       const buffer = term?.buffer.active;
       stickToBottomRef.current = !buffer || buffer.viewportY >= buffer.baseY;
     };
-    const effectiveMode = phase === "live" ? interactiveActive ? "interactive" : "observe" : terminal.state === "live" && modePref === "interactive" && !fallbackReason ? "interactive" : "observe";
-    const interactiveDisabled = terminal.state !== "live" || fallbackReason !== null && !interactiveActive;
+    const modeView = resolveTerminalModeView({
+      phase,
+      terminalLive: terminal.state === "live",
+      modePref,
+      interactiveActive,
+      fallbackReason
+    });
+    const effectiveMode = modeView.effectiveMode;
+    const interactiveDisabled = modeView.interactiveDisabled;
     const statusLabel = phase === "live" ? interactiveActive ? dims ? `INTERACTIVE \xB7 ${dims.cols}\xD7${dims.rows}` : "INTERACTIVE" : dims ? `LIVE \xB7 ${dims.cols}\xD7${dims.rows}` : "LIVE" : phase === "reconnecting" ? "RECONNECTING" : phase === "connecting" ? "CONNECTING" : "SNAPSHOT";
     const labels = Object.entries(terminal.labels ?? {});
     const meta = [terminal.agent, terminal.cwd].filter(Boolean).join(" \xB7 ");
@@ -13416,12 +13437,9 @@ ${h4.join(`
     };
     const copyAttach = async (address) => {
       const command = `hc attach ${address}`;
-      try {
-        await navigator.clipboard.writeText(command);
-        showToast(`\u5DF2\u590D\u5236: ${command}`);
-      } catch {
-        showToast(command);
-      }
+      const copied = await copyTextToClipboard(command);
+      if (copied) showToast(`\u5DF2\u590D\u5236: ${command}`);
+      else showToast(command);
     };
     const killTerminal = async (address) => {
       try {

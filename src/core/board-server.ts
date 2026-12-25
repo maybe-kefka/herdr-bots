@@ -11,7 +11,7 @@ import {
   type BoardItem, type BoardServerInfo,
 } from "./board.js";
 import { boardIdleGraceMs } from "./board-config.js";
-import { detectPtyBridge, spawnPtyBridge, type PtyBridge, type PtyBridgeAvailability } from "./board-pty.js";
+import { HcFramedAttachSession, type HcAttachResult } from "./board-hc-framed.js";
 
 export type BoardTerminalGroup = "working" | "needs_attention" | "idle" | "finished";
 
@@ -55,8 +55,6 @@ export interface CreateBoardServerOptions {
   terminalStreamHeartbeatMs?: number;
   terminalObserverKillGraceMs?: number;
   interactiveDetachGraceMs?: number;
-  ptyBridgeAvailable?: boolean;
-  ptyPython?: string;
   autoShutdown?: boolean;
   idleGraceMs?: number;
   sessionSweepIntervalMs?: number;
@@ -314,8 +312,7 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
   const hcOptions: HcExecOptions = { env };
   const streamHeartbeatMs = Math.max(10, Math.floor(options.terminalStreamHeartbeatMs ?? 15000));
   const observerKillGraceMs = Math.max(10, Math.floor(options.terminalObserverKillGraceMs ?? 500));
-  const interactiveDetachGraceMs = Math.max(10, Math.floor(options.interactiveDetachGraceMs ?? 400));
-  let ptyAvailabilityCache: PtyBridgeAvailability | null = null;
+  const interactiveDetachGraceMs = Math.max(10, Math.floor(options.interactiveDetachGraceMs ?? 250));
   const idleGraceMs = options.idleGraceMs ?? boardIdleGraceMs(env);
   if (!Number.isInteger(idleGraceMs) || idleGraceMs < 0) {
     throw new Error(`Invalid board idle grace "${String(options.idleGraceMs)}": expected a non-negative integer.`);
@@ -347,6 +344,7 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
   const stopHooks: Array<() => void> = [];
   const terminalStreams = new Set<TerminalStreamSession>();
   const interactiveStreams = new Map<string, InteractiveTerminalSession>();
+  const pendingInteractiveClosures = new Set<Promise<void>>();
   const sseClients = new Set<ServerResponse>();
   const sseTimers = new Map<ServerResponse, NodeJS.Timeout>();
   let httpServer: Server | null = null;
@@ -367,18 +365,6 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
     events: false,
     updatedAt: startedAt,
   };
-
-  function resolvePtyAvailability(): PtyBridgeAvailability {
-    if (ptyAvailabilityCache) return ptyAvailabilityCache;
-    if (options.ptyBridgeAvailable === false) {
-      ptyAvailabilityCache = { available: false, python: null, reason: "Interactive PTY bridging is unavailable" };
-    } else if (options.ptyBridgeAvailable === true) {
-      ptyAvailabilityCache = { available: true, python: options.ptyPython ?? "python3", reason: null };
-    } else {
-      ptyAvailabilityCache = detectPtyBridge({ env, python: options.ptyPython });
-    }
-    return ptyAvailabilityCache;
-  }
 
   function sameWorkspace(a: string, b: string): boolean {
     return sameBoardHome(a, b);
@@ -1069,28 +1055,10 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
         if (!detail) { sendJson(res, 502, { error: "hc get failed" }); return; }
         const state = typeof detail.state === "string" ? detail.state : "unknown";
         const dimensions = terminalDimensions({}, detail);
-        const cols = queryCols ?? dimensions.cols ?? 80;
-        const rows = queryRows ?? dimensions.rows ?? 24;
-        let fallbackReason: string | null = null;
-        let interactivePython: string | null = null;
-        let interactivePlanned = false;
-        if (requestedMode === "interactive" && state === "live") {
-          try {
-            validateManageableTerminal(id);
-            interactivePlanned = true;
-          } catch (error) {
-            fallbackReason = error instanceof Error ? error.message : String(error);
-          }
-          if (interactivePlanned) {
-            const availability = resolvePtyAvailability();
-            if (!availability.available) {
-              interactivePlanned = false;
-              fallbackReason = availability.reason ?? "Interactive PTY bridge unavailable";
-            } else {
-              interactivePython = availability.python;
-            }
-          }
-        }
+        const targetCols = dimensions.cols ?? 80;
+        const targetRows = dimensions.rows ?? 24;
+        const interactiveCols = queryCols ?? targetCols;
+        const interactiveRows = queryRows ?? targetRows;
         res.writeHead(200, {
           ...SSE_HEADERS,
           "X-Content-Type-Options": "nosniff",
@@ -1104,25 +1072,41 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
           return;
         }
 
-        let useInteractive = false;
-        let bridge: PtyBridge | null = null;
-        if (interactivePlanned) {
+        let fallbackReason: string | null = null;
+        let framed: HcFramedAttachSession | null = null;
+        let attached: HcAttachResult | null = null;
+        if (requestedMode === "interactive") {
+          let manageable = false;
           try {
-            bridge = spawnPtyBridge({
-              terminalId: id,
-              history,
-              cols,
-              rows,
-              env,
-              python: interactivePython ?? undefined,
-            });
-            useInteractive = true;
+            validateManageableTerminal(id);
+            manageable = true;
           } catch (error) {
             fallbackReason = error instanceof Error ? error.message : String(error);
-            bridge = null;
+          }
+          if (manageable) {
+            const candidate = new HcFramedAttachSession({ env });
+            try {
+              attached = await candidate.attach({
+                terminal: id,
+                cols: interactiveCols,
+                rows: interactiveRows,
+                history,
+                observe: false,
+                resizeNotifications: true,
+              });
+              framed = candidate;
+            } catch (error) {
+              candidate.kill("SIGTERM");
+              candidate.dispose();
+              fallbackReason = error instanceof Error ? error.message : String(error);
+              framed = null;
+              attached = null;
+            }
           }
         }
-        const streamId = useInteractive ? randomBytes(16).toString("base64url") : null;
+        const streamId = framed && attached ? randomBytes(16).toString("base64url") : null;
+        const interactiveMetaCols = attached?.cols ?? interactiveCols;
+        const interactiveMetaRows = attached?.rows ?? interactiveRows;
         let cleaned = false;
         let child: ChildProcess | null = null;
         let heartbeat: NodeJS.Timeout | null = null;
@@ -1131,8 +1115,9 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
         let stopPromise: Promise<void> | null = null;
         let interactiveStopPromise: Promise<void> | null = null;
         let interactiveFailed = false;
-        let lastCols = cols;
-        let lastRows = rows;
+        let interactiveRemoteClosed = false;
+        let lastCols = targetCols;
+        let lastRows = targetRows;
         let session: TerminalStreamSession | null = null;
         let interactiveSession: InteractiveTerminalSession | null = null;
 
@@ -1194,10 +1179,11 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
         }
 
         function stopInteractiveChild(): Promise<void> {
-          const proc = bridge?.child;
-          if (!proc || !interactiveSession) return Promise.resolve();
+          const activeSession = framed;
+          const proc = activeSession?.child ?? null;
+          if (!activeSession || !proc || !interactiveSession) return Promise.resolve();
           if (interactiveStopPromise) return interactiveStopPromise;
-          interactiveStopPromise = new Promise<void>((resolveStop) => {
+          const closure = new Promise<void>((resolveStop) => {
             let settled = false;
             let detachTimer: NodeJS.Timeout | null = null;
             let termTimer: NodeJS.Timeout | null = null;
@@ -1210,6 +1196,7 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
               if (finishTimer) { clearTimeout(finishTimer); finishTimer = null; }
               proc.removeListener("exit", finish);
               proc.removeListener("error", finish);
+              activeSession.dispose();
               resolveStop();
             };
             if (interactiveFailed || proc.exitCode !== null || proc.signalCode !== null) {
@@ -1218,7 +1205,10 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
             }
             proc.once("exit", finish);
             proc.once("error", finish);
-            try { bridge?.detach(); } catch { /* stdin unavailable */ }
+            if (!interactiveRemoteClosed) {
+              try { activeSession.detach(); } catch { /* stdin unavailable */ }
+            }
+            const detachDelay = interactiveRemoteClosed ? 0 : interactiveDetachGraceMs;
             detachTimer = setTimeout(() => {
               detachTimer = null;
               if (settled) return;
@@ -1226,25 +1216,31 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
                 finish();
                 return;
               }
-              try { proc.kill("SIGTERM"); } catch { /* already exited */ }
+              try { activeSession.kill("SIGTERM"); } catch { /* already exited */ }
               termTimer = setTimeout(() => {
                 termTimer = null;
                 if (settled) return;
                 if (proc.exitCode === null && proc.signalCode === null) {
-                  try { proc.kill("SIGKILL"); } catch { /* already exited */ }
+                  try { activeSession.kill("SIGKILL"); } catch { /* already exited */ }
                 }
                 finishTimer = setTimeout(finish, 500);
                 finishTimer.unref?.();
               }, observerKillGraceMs);
               termTimer.unref?.();
-            }, interactiveDetachGraceMs);
+            }, detachDelay);
             detachTimer.unref?.();
           });
-          return interactiveStopPromise;
+          interactiveStopPromise = closure;
+          pendingInteractiveClosures.add(closure);
+          void closure.then(
+            () => { pendingInteractiveClosures.delete(closure); },
+            () => { pendingInteractiveClosures.delete(closure); },
+          );
+          return closure;
         }
 
         function stopChild(): Promise<void> {
-          return useInteractive ? stopInteractiveChild() : stopObserveChild();
+          return framed ? stopInteractiveChild() : stopObserveChild();
         }
 
         function onRequestClose(): void {
@@ -1262,39 +1258,73 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
           void stopChild();
         }
 
-        function onChildStdout(chunk: Buffer): void {
+        function onObserveStdout(chunk: Buffer): void {
           if (!writeEvent("chunk", { data: chunk.toString("base64") })) {
             teardown();
             void stopChild();
           }
         }
 
-        function onChildError(): void {
+        function onObserveError(): void {
           if (cleaned) return;
-          if (useInteractive) interactiveFailed = true;
-          writeEvent("end", { id, reason: useInteractive ? "interactive-error" : "observer-error" });
+          writeEvent("end", { id, reason: "observer-error" });
           teardown(true);
           void stopChild();
         }
 
-        function onChildClose(code: number | null): void {
+        function onObserveClose(code: number | null): void {
           if (cleaned) return;
-          const reason = code === 0 ? "finished" : (useInteractive ? "interactive-exit" : "observer-exit");
+          const reason = code === 0 ? "finished" : "observer-exit";
           writeEvent("end", { id, reason });
           teardown(true);
         }
 
-        if (useInteractive && bridge && streamId) {
+        function onSessionData(chunk: Buffer): void {
+          if (!writeEvent("chunk", { data: chunk.toString("base64") })) {
+            teardown();
+            void stopChild();
+          }
+        }
+
+        function onSessionResize(size: { cols: number; rows: number }): void {
+          if (cleaned) return;
+          if (!writeEvent("size", { id, cols: size.cols, rows: size.rows })) {
+            teardown();
+            void stopChild();
+          }
+        }
+
+        function onSessionClose(info: unknown): void {
+          if (cleaned) return;
+          interactiveRemoteClosed = true;
+          const payload = isRecord(info) ? info : {};
+          const graceful = payload.graceful === true;
+          const code = typeof payload.code === "number" ? payload.code : null;
+          const reason = graceful || code === 0 ? "finished" : "interactive-exit";
+          writeEvent("end", { id, reason });
+          teardown(true);
+          void stopChild();
+        }
+
+        function onSessionError(): void {
+          if (cleaned) return;
+          interactiveFailed = true;
+          writeEvent("end", { id, reason: "interactive-error" });
+          teardown(true);
+          void stopChild();
+        }
+
+        if (framed && streamId && interactiveSession === null) {
           interactiveSession = {
             streamId,
             terminalId: id,
             sendInput(dataBase64: string) {
-              if (cleaned || interactiveFailed || !bridge) return false;
-              return bridge.sendInput(dataBase64);
+              if (cleaned || interactiveFailed || !framed) return false;
+              return framed.sendInput(Buffer.from(dataBase64, "base64"));
             },
             resize(nextCols: number, nextRows: number) {
-              if (cleaned || interactiveFailed || !bridge) return false;
-              return bridge.resize(nextCols, nextRows);
+              if (cleaned || interactiveFailed || !framed) return false;
+              return framed.sendResize(nextCols, nextRows);
             },
             async close() {
               teardown(true);
@@ -1302,10 +1332,10 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
             },
           };
           interactiveStreams.set(streamId, interactiveSession);
-          bridge.child.stdout?.on("data", onChildStdout);
-          bridge.child.stderr?.on("data", () => { /* bridge notices are not streamed */ });
-          bridge.child.on("error", onChildError);
-          bridge.child.on("close", onChildClose);
+          framed.on("data", onSessionData);
+          framed.on("resize", onSessionResize);
+          framed.on("close", onSessionClose);
+          framed.on("error", onSessionError);
         } else {
           session = {
             terminalId: id,
@@ -1327,11 +1357,11 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
           terminalStreams.add(session);
         }
 
-        const metaPayload = useInteractive && streamId
-          ? { id, streamId, mode: "interactive", cols, rows, state }
+        const metaPayload = framed && streamId
+          ? { id, streamId, mode: "interactive", cols: interactiveMetaCols, rows: interactiveMetaRows, state }
           : fallbackReason
-            ? { id, mode: "live", streamId: null, cols, rows, state, fallbackReason }
-            : { id, mode: "live", cols, rows, state };
+            ? { id, mode: "live", streamId: null, cols: targetCols, rows: targetRows, state, fallbackReason }
+            : { id, mode: "live", cols: targetCols, rows: targetRows, state };
         try {
           res.write(`event: meta\ndata: ${JSON.stringify(metaPayload)}\n\n`);
         } catch {
@@ -1352,7 +1382,7 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
           }
         }, streamHeartbeatMs);
         heartbeat.unref?.();
-        if (!useInteractive) {
+        if (!framed) {
           try {
             child = spawn("hc", ["attach", "--observe", "--history", String(history), id], {
               env,
@@ -1363,10 +1393,10 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
             teardown(true);
             return;
           }
-          child.stdout?.on("data", onChildStdout);
+          child.stdout?.on("data", onObserveStdout);
           child.stderr?.on("data", () => { /* observer notices are not streamed */ });
-          child.on("error", onChildError);
-          child.on("close", onChildClose);
+          child.on("error", onObserveError);
+          child.on("close", onObserveClose);
         }
         return;
       }
@@ -1593,6 +1623,7 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
       await Promise.all([
         ...[...terminalStreams].map(session => session.close().catch(() => undefined)),
         ...[...interactiveStreams.values()].map(session => session.close().catch(() => undefined)),
+        ...[...pendingInteractiveClosures],
       ]);
       for (const client of [...sseClients]) {
         try { client.end(); } catch { /* closed */ }
