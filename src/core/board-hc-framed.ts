@@ -855,17 +855,19 @@ export class HcFramedClient extends EventEmitter {
         this.lastSeq = parsed.seq;
         this.eventText = "";
         this.eventDecoder = new StringDecoder("utf8");
+        // Apply the snapshot synchronously before any event frames from the same stdout chunk
+        // can be processed, so subsequent events always layer on top of a hydrated map.
+        this.state = "subscribed";
+        this.everSubscribed = true;
+        this.reconnectAttempts = 0;
+        this.emit("snapshot", { seq: parsed.seq, terminals: parsed.terminals } satisfies HcEventSnapshot);
+        this.resolveConnectWaiters();
       },
     });
     if (this.stopped || this.state === "closed") {
       throw new Error("hc connect closed before subscribe completed");
     }
     const parsed = parseSubscribeSnapshot(result);
-    this.state = "subscribed";
-    this.everSubscribed = true;
-    this.reconnectAttempts = 0;
-    this.emit("snapshot", { seq: parsed.seq, terminals: parsed.terminals } satisfies HcEventSnapshot);
-    this.resolveConnectWaiters();
     return { seq: parsed.seq, terminals: parsed.terminals };
   }
 

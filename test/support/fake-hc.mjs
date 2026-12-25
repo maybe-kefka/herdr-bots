@@ -477,7 +477,24 @@ if (command === "connect") {
         writeFrame(eventsSub.channel, 0, Buffer.from(JSON.stringify({ jsonrpc: "2.0", method: "heartbeat", params: {} }) + "\n"));
       }, heartbeatMs);
     }
-    replyJson(msg.id, { channel, seq, terminals });
+    if (process.env.FAKE_HC_CONNECT_SUBSCRIBE_IMMEDIATE_EVENT === "1") {
+      const immediateSeq = eventsSub.localSeq + 1;
+      eventsSub.localSeq = immediateSeq;
+      const reply = fakeEncode(0, 0, Buffer.from(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { channel, seq, terminals } })));
+      const event = fakeEncode(channel, 0, Buffer.from(JSON.stringify({
+        jsonrpc: "2.0",
+        method: "event",
+        params: {
+          type: "created",
+          terminal: "t-immediate",
+          seq: immediateSeq,
+          data: { address: "t-immediate", name: "immediate-one", agent: "pi", cwd: state.terminals[0]?.cwd || process.cwd(), state: "live", cols: 88, rows: 26, labels: {} },
+        },
+      }) + "\n"));
+      process.stdout.write(Buffer.concat([reply, event]));
+    } else {
+      replyJson(msg.id, { channel, seq, terminals });
+    }
   }
   function handleRpcMessage(msg) {
     if (!msg || typeof msg.method !== "string") return;

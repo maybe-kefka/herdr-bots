@@ -1706,3 +1706,24 @@ test("late subscribe reply after the startup timeout falls back cleanly to CLI p
   assert.ok(fake.logs().some(entry => entry.cmd === "ls" && entry.args.includes("--all")), "fallback snapshot uses hc ls --all");
   await controller.stop();
 });
+
+test("snapshot hydration precedes events decoded from the same subscribe stdout chunk in unified mode", async t => {
+  const { root, home } = fixture(t);
+  const fake = installFakeHc(root);
+  const env = fake.env({
+    ...cleanEnv(),
+    FAKE_HC_CONNECT_EVENTS: "1",
+    FAKE_HC_CONNECT_SUBSCRIBE_IMMEDIATE_EVENT: "1",
+  });
+  fake.update(state => {
+    state.terminals.push({ address: "t-base", name: "base-one", agent: "pi", cwd: home, state: "live", cols: 90, rows: 28, labels: {} });
+  });
+  const { controller, info } = await startController(t, {
+    home, hcEnabled: true, pollIntervalMs: 5000, deliveryIntervalMs: 5000, env,
+  });
+  const listed = await request(info, "/api/terminals?scope=all").then(response => response.json());
+  const addresses = listed.terminals.map((terminal: { address: string }) => terminal.address);
+  assert.ok(addresses.includes("t-base"));
+  assert.ok(addresses.includes("t-immediate"), "event from the same chunk must not be overwritten by the snapshot");
+  await controller.stop();
+});

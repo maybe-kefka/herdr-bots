@@ -7549,17 +7549,17 @@ var HcFramedClient = class extends EventEmitter2 {
         this.lastSeq = parsed2.seq;
         this.eventText = "";
         this.eventDecoder = new StringDecoder("utf8");
+        this.state = "subscribed";
+        this.everSubscribed = true;
+        this.reconnectAttempts = 0;
+        this.emit("snapshot", { seq: parsed2.seq, terminals: parsed2.terminals });
+        this.resolveConnectWaiters();
       }
     });
     if (this.stopped || this.state === "closed") {
       throw new Error("hc connect closed before subscribe completed");
     }
     const parsed = parseSubscribeSnapshot(result);
-    this.state = "subscribed";
-    this.everSubscribed = true;
-    this.reconnectAttempts = 0;
-    this.emit("snapshot", { seq: parsed.seq, terminals: parsed.terminals });
-    this.resolveConnectWaiters();
     return { seq: parsed.seq, terminals: parsed.terminals };
   }
   async openConnection(subscribeParams) {

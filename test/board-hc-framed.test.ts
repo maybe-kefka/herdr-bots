@@ -429,6 +429,28 @@ test("HcFramedClient abortInitialConnect rejects a pending subscribe and ignores
   assert.equal(fakeConnectProcessCount(fake.binDir), 0);
 });
 
+test("HcFramedClient emits the subscribe snapshot before events arriving in the same stdout chunk", async t => {
+  const { root } = fixture(t);
+  const fake = installFakeHc(root);
+  const env = fakeEnv(fake, {
+    FAKE_HC_CONNECT_EVENTS: "1",
+    FAKE_HC_CONNECT_SUBSCRIBE_IMMEDIATE_EVENT: "1",
+  });
+  fake.update(state => {
+    state.terminals.push({ address: "t-snap-base", name: "snap-base", agent: "pi", cwd: root, state: "live", cols: 80, rows: 24, labels: {} });
+  });
+  const client = new HcFramedClient({ env });
+  t.after(async () => { await client.close().catch(() => undefined); });
+  const order: string[] = [];
+  client.on("snapshot", (snapshot: HcEventSnapshot) => order.push(`snapshot:${snapshot.terminals.map(entry => entry.address).join(",")}`));
+  client.on("event", (notification: HcEventNotification) => order.push(`event:${notification.type}:${notification.terminal}`));
+  await client.start();
+  await waitFor(() => order.some(entry => entry === "event:created:t-immediate"), 2000, "immediate event");
+  assert.equal(order[0], "snapshot:t-snap-base");
+  assert.equal(order[1], "event:created:t-immediate", "snapshot must precede events decoded from the same stdout chunk");
+  await client.close();
+});
+
 test("HcFramedClient multiplexes concurrent RPCs, events and multiple attach channels on one connect process", async t => {
   const { root } = fixture(t);
   const fake = installFakeHc(root);
