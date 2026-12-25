@@ -3,6 +3,8 @@ import {
   baseUrlFor, hcGetTerminal, hcRun, isPidAlive, isRecord, postBoardJson, postBoardJsonSync, probeBoardHealth,
   readBoardServerInfo, tokenUrlFor, cliEntryPath, type BoardServerInfo, type HcExecOptions,
 } from "./board.js";
+import { shouldUsePlainTui } from "./board-tui-mode.js";
+import type { BoardTui } from "./board-tui.js";
 
 export interface BoardLinkPlanState {
   name: string;
@@ -34,6 +36,7 @@ export interface BoardLinkModeOptions {
   hostHome: string;
   sessionId: string;
   bot: string | null;
+  parentTab?: string | null;
   env?: NodeJS.ProcessEnv;
   pollMs?: number;
   maxMisses?: number;
@@ -110,11 +113,13 @@ export function buildBoardLinkHcArgs(options: BoardLinkSpawnOptions): string[] {
     "--label", `board_home=${options.hostHome}`,
     "--label", `board_url=${options.boardUrl}`,
     "--label", `session_id=${options.sessionId}`,
+    "--label", `parent_tab=${options.tabId}`,
     "--", node, entry,
     "board", "--internal-link",
     "--home", options.home,
     "--internal-board-home", options.hostHome,
     "--internal-session-id", options.sessionId,
+    "--internal-parent-tab", options.tabId,
   ];
   if (options.bot) args.push("--internal-bot", options.bot);
   return args;
@@ -184,6 +189,7 @@ export async function runBoardLinkMode(options: BoardLinkModeOptions): Promise<n
   let acquired = false;
   let finishing = false;
   let pollTimer: NodeJS.Timeout | null = null;
+  let tuiSession: BoardTui | null = null;
   let resolveDone: (code: number) => void = () => undefined;
   const done = new Promise<number>(resolvePromise => { resolveDone = resolvePromise; });
 
@@ -193,6 +199,10 @@ export async function runBoardLinkMode(options: BoardLinkModeOptions): Promise<n
     if (pollTimer) {
       clearInterval(pollTimer);
       pollTimer = null;
+    }
+    if (tuiSession) {
+      try { tuiSession.stop(); } catch { /* terminal already restored */ }
+      tuiSession = null;
     }
     void (async () => {
       const target = info;
@@ -242,16 +252,44 @@ export async function runBoardLinkMode(options: BoardLinkModeOptions): Promise<n
   }
 
   const targetInfo = info;
-  const openUrl = tokenUrlFor(targetInfo);
-  process.stdout.write([
-    "bots-board link active",
-    `board:   ${baseUrlFor(targetInfo.host, targetInfo.port, targetInfo.publicUrl)}`,
-    `open:    ${openUrl}`,
-    `session: ${options.sessionId}`,
-    "status:  linked; board stays available while this terminal is open",
-    "hint:    Ctrl+C or close this terminal to release the lease",
-    "",
-  ].join("\n"));
+  const usePlain = shouldUsePlainTui({
+    stdinTTY: Boolean(process.stdin.isTTY),
+    stdoutTTY: Boolean(process.stdout.isTTY),
+    columns: process.stdout.columns ?? 0,
+    rows: process.stdout.rows ?? 0,
+    env,
+  });
+  if (usePlain) {
+    const openUrl = tokenUrlFor(targetInfo);
+    process.stdout.write([
+      "bots-board link active",
+      `board:   ${baseUrlFor(targetInfo.host, targetInfo.port, targetInfo.publicUrl)}`,
+      `open:    ${openUrl}`,
+      `session: ${options.sessionId}`,
+      "status:  linked; board stays available while this terminal is open",
+      "hint:    Ctrl+C or close this terminal to release the lease",
+      "",
+    ].join("\n"));
+  } else {
+    const parentTab = options.parentTab
+      ?? env.BOTS_BOARD_LINK_PARENT_TAB
+      ?? env.HC_TERMINAL_ID
+      ?? null;
+    const [{ BoardTui: BoardTuiClass }, { createOnlineBoardTuiSource }] = await Promise.all([
+      import("./board-tui.js"),
+      import("./board-tui-data.js"),
+    ]);
+    const source = createOnlineBoardTuiSource(targetInfo, { home });
+    tuiSession = new BoardTuiClass({
+      source,
+      home,
+      treeRoot: parentTab,
+      appLabel: "herdr-bots board",
+      initialScope: parentTab ? "tree" : "workspace",
+      onQuit: () => finish(0),
+    });
+    tuiSession.start();
+  }
 
   let misses = 0;
   let checking = false;

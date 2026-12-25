@@ -109,6 +109,6 @@ test("Windows regression script stays ASCII, syntax-valid and can run only on Wi
   assert.equal(syntax.status, 0, syntax.stderr);
   const help = spawnSync(process.execPath, [scriptPath, "--help"], { encoding: "utf8" });
   assert.equal(help.status, 0, help.stderr);
-  assert.match(help.stdout, /Node\.js >= 20/);
+  assert.match(help.stdout, /Node\.js >= 22\.19/);
   assert.match(help.stdout, /--evidence-dir/);
 });

@@ -4,7 +4,7 @@ Start here for a new project. For an existing workspace, jump to [workspace sele
 
 ## 1. Check prerequisites
 
-Use Node.js 20 or later, herdr-core (`hc`) for background sessions, and an authenticated coding CLI. The default launch uses Pi's configured default model. For a different CLI, [set the default launch](#4-configure-configlocaljsonc) before running `doctor`.
+Use Node.js 22.19 or later, herdr-core (`hc`) for background sessions, and an authenticated coding CLI. The default launch uses Pi's configured default model. For a different CLI, [set the default launch](#4-configure-configlocaljsonc) before running `doctor`.
 
 ```sh
 node --version

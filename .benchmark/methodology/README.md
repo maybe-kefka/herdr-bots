@@ -6,7 +6,7 @@
 
 ## 运行第一对实验
 
-在开发仓根目录运行。需要 Node.js 20+、Linux、支持用户命名空间的 Bubblewrap 和可调用免费模型的 OpenCode。修改产品代码后先运行 `npm run build`。预览和自动测试不需要模型。
+在开发仓根目录运行。需要 Node.js 22.19+、Linux、支持用户命名空间的 Bubblewrap 和可调用免费模型的 OpenCode。修改产品代码后先运行 `npm run build`。预览和自动测试不需要模型。
 
 ```sh
 node .benchmark/bench.mjs method list

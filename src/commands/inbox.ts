@@ -61,7 +61,34 @@ function parseAnswersJson(raw: string, cwd: string): unknown {
 }
 
 export function registerInboxCommand(program: Command): void {
-  const inbox = program.command("inbox").description("List, inspect and answer board items from the CLI");
+  const inbox = program.command("inbox").description("Open the interactive board TUI or list, inspect and answer board items from the CLI");
+  addWorkspaceOption(inbox);
+  inbox.action(async (opts: Record<string, unknown>) => {
+    if (!process.stdin.isTTY || !process.stdout.isTTY) {
+      process.stderr.write('bots inbox: interactive mode requires a TTY; use "bots inbox ls", "bots inbox show <id>" or "bots inbox reply <id>".\n');
+      process.exitCode = 1;
+      return;
+    }
+    const paths = resolveBotsPaths(workspaceHomeOpts(opts as { home?: string; global?: boolean }));
+    const home = paths.home;
+    const [{ resolveBoardTuiSource }, { runBoardTui }] = await Promise.all([
+      import("../core/board-tui-data.js"),
+      import("../core/board-tui.js"),
+    ]);
+    const source = await resolveBoardTuiSource({ home, env: process.env, registerWorkspace: true });
+    const treeRoot = typeof process.env.HC_TERMINAL_ID === "string" && process.env.HC_TERMINAL_ID.trim()
+      ? process.env.HC_TERMINAL_ID.trim()
+      : null;
+    const code = await runBoardTui({
+      source,
+      home,
+      treeRoot,
+      appLabel: "herdr-bots inbox",
+      initialScope: source.kind === "online" && treeRoot ? "tree" : "workspace",
+      stdout: process.stdout,
+    });
+    if (code !== 0) process.exitCode = code;
+  });
 
   addWorkspaceOption(inbox.command("ls")
     .description("List board items")

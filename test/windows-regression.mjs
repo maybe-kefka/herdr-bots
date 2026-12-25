@@ -61,7 +61,7 @@ function usage() {
   return [
     "Usage: node test/windows-regression.mjs [--repo <candidate-repo>] [--evidence-dir <dir>] [--keep-sandbox]",
     "",
-    "Prerequisites: Windows 10/11, cmd console code page 936 (CP936), Node.js >= 20 with npm on PATH,",
+    "Prerequisites: Windows 10/11, cmd console code page 936 (CP936), Node.js >= 22.19 with npm on PATH,",
     "Windows PowerShell 5.1, Git for Windows (bash.exe), and the packaged Skill under skills/herdr-bots/",
     "with scripts/bots.mjs and package.json. The script does not require dist/, node_modules or network.",
     "Default: each run creates a fresh exclusive <TEMP>/hb-win-regression-evidence-<random> directory.",

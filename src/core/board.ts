@@ -825,6 +825,55 @@ export function readBoardItem(home: string, id: string): BoardItem {
   return parsed;
 }
 
+export class BoardFilePreviewError extends Error {
+  statusCode: number;
+  limit?: number;
+  constructor(message: string, statusCode: number, limit?: number) {
+    super(message);
+    this.name = "BoardFilePreviewError";
+    this.statusCode = statusCode;
+    if (limit !== undefined) this.limit = limit;
+  }
+}
+
+export interface BoardFilePreview {
+  path: string;
+  content: string;
+  size: number;
+}
+
+export function readBoardFilePreview(home: string, id: string, path: string): BoardFilePreview {
+  let item: BoardItem;
+  try {
+    item = readBoardItem(home, id);
+  } catch {
+    throw new BoardFilePreviewError("item not found", 404);
+  }
+  if (!item.files.includes(path)) {
+    throw new BoardFilePreviewError("file is not in the item whitelist", 403);
+  }
+  let canonical: string;
+  try {
+    canonical = realpathSync(path);
+  } catch {
+    throw new BoardFilePreviewError("file not found", 404);
+  }
+  if (canonical !== path || !item.files.includes(canonical)) {
+    throw new BoardFilePreviewError("file path is no longer permitted", 403);
+  }
+  let info;
+  try {
+    info = statSync(canonical);
+  } catch {
+    throw new BoardFilePreviewError("file not found", 404);
+  }
+  if (!info.isFile()) throw new BoardFilePreviewError("not a regular file", 403);
+  if (info.size > BOARD_PREVIEW_LIMIT) {
+    throw new BoardFilePreviewError("file too large", 413, BOARD_PREVIEW_LIMIT);
+  }
+  return { path: canonical, content: readFileSync(canonical, "utf8"), size: info.size };
+}
+
 export function writeBoardItem(home: string, item: BoardItem): BoardItem {
   const next = { ...item, updatedAt: new Date().toISOString() };
   atomicWriteJson(boardItemFile(home, next.id), next, 0o600);
@@ -857,6 +906,9 @@ export function saveBoardAnswers(
   options: { noSend?: boolean } = {},
 ): BoardItem {
   const item = readBoardItem(home, id);
+  if (item.status !== "open") {
+    throw Object.assign(new Error(`Board item ${id} is already answered`), { statusCode: 409 });
+  }
   const answers = validateAnswers(item.fields, rawAnswers);
   const now = new Date().toISOString();
   const next: BoardItem = {

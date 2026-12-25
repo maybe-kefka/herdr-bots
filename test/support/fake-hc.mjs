@@ -77,6 +77,10 @@ function parseOptions(args) {
       options.command = args.slice(index + 1);
       break;
     }
+    if (arg === "--json") {
+      options.flags.json = true;
+      continue;
+    }
     if (arg === "--label") {
       const pair = args[++index] || "";
       const eq = pair.indexOf("=");
@@ -180,7 +184,7 @@ if (command === "get") {
 if (command === "send") {
   const options = parseOptions(args);
   const target = options.positional[0];
-  const text = options.positional[1];
+  const text = options.positional[1] !== undefined ? options.positional[1] : options.command[0];
   if (!target || text === undefined) die("hc send needs terminal and text");
   const state = readState();
   const terminal = state.terminals.find(item => item.address === target || item.name === target);
@@ -545,6 +549,27 @@ if (command === "connect") {
       });
       return;
     }
+    if (msg.method === "terminal.send") {
+      const params = msg.params || {};
+      const state = readState();
+      const terminal = findTerminal(state, String(params.terminal || ""));
+      if (!terminal) { replyError(msg.id, "not_found", "no terminal " + String(params.terminal || "")); return; }
+      if (terminal.state !== "live") { replyError(msg.id, "finished", "terminal " + terminal.address + " is finished"); return; }
+      const text = typeof params.text === "string" ? params.text : "";
+      if (!text.trim()) { replyError(msg.id, "invalid_params", "empty text"); return; }
+      withLock(() => {
+        const next = readState();
+        const entry = findTerminal(next, String(params.terminal || ""));
+        if (entry) {
+          entry.sends = (entry.sends || 0) + 1;
+          entry.lastSent = text;
+          writeState(next);
+        }
+      });
+      log({ cmd: "connect-send", terminal: terminal.address, text });
+      replyJson(msg.id, { started: null, status: null, turn: 0 });
+      return;
+    }
     if (msg.method === "terminal.kill") {
       const params = msg.params || {};
       let killed = null;
@@ -655,7 +680,7 @@ if (command === "connect") {
           if (process.env.FAKE_HC_CONNECT_HANG_HANDSHAKE === "1") continue;
           const canFrame = process.env.FAKE_HC_CONNECT_NO_FRAMED !== "1";
           const methods = ["hello", "terminal.attach"];
-          if (eventsEnabled) methods.push("events.subscribe", "terminal.get", "terminal.list", "terminal.read", "terminal.kill", "terminal.rm", "terminal.interrupt");
+          if (eventsEnabled) methods.push("events.subscribe", "terminal.get", "terminal.list", "terminal.read", "terminal.send", "terminal.kill", "terminal.rm", "terminal.interrupt");
           const result = {
             core: { id: "fake-hc", name: "fake" }, features: eventsEnabled ? ["framed", "attach", "events"] : ["framed", "attach"],
             framed: canFrame, generation: 1, keeps_running_after_logout: false,
