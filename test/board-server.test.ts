@@ -1637,3 +1637,43 @@ test("unified terminal lookup maps RPC failures and updates the resolved address
   assert.equal((await errPost("/api/terminals/rm", { id: "t-missing" })).status, 503);
   await err.controller.stop();
 });
+
+test("cancelling a stream during initial subscribe keeps the shared client connected for later polling-free operation", async t => {
+  const { root, home } = fixture(t);
+  const fake = installFakeHc(root);
+  const env = fake.env({
+    ...cleanEnv(),
+    FAKE_HC_CONNECT_EVENTS: "1",
+    FAKE_HC_CONNECT_HELLO_DELAY_MS: "180",
+  });
+  fake.update(state => {
+    state.terminals.push({ address: "t-boot", name: "boot-one", agent: "pi", cwd: home, state: "live", cols: 90, rows: 28, labels: {} });
+  });
+  const controller = createBoardServer({
+    home, host: "127.0.0.1", port: 0, hcEnabled: true, pollIntervalMs: 50, deliveryIntervalMs: 5000, env,
+  });
+  t.after(async () => { await controller.stop(); });
+  const startPromise = controller.start();
+  const serverFile = join(home, ".herdr-bots", "runtime", "board", "server.json");
+  await waitFor(async () => existsSync(serverFile), value => value === true, 2000);
+  const bootInfo = readBoardServerInfo(home);
+  assert.ok(bootInfo);
+  const abort = new AbortController();
+  const streamPromise = fetch(`${bootInfo.url}/api/terminals/stream?id=t-boot&mode=interactive&cols=80&rows=24`, {
+    headers: { Authorization: `Bearer ${bootInfo.token}` }, signal: abort.signal,
+  }).then(response => response.text()).catch(() => null);
+  await new Promise(resolvePromise => setTimeout(resolvePromise, 30));
+  abort.abort();
+  await streamPromise;
+  await startPromise;
+
+  const listed = await request(bootInfo, "/api/terminals?scope=all").then(response => response.json());
+  assert.equal(listed.available, true);
+  assert.equal(listed.events, true);
+  assert.ok(listed.terminals.some((terminal: { address: string; state: string }) => terminal.address === "t-boot" && terminal.state === "live"));
+  assert.equal(fakeConnectProcessCount(fake.binDir), 1, "the shared client survives a stream cancelled during its initial subscribe");
+  fake.clearLogs();
+  await new Promise(resolvePromise => setTimeout(resolvePromise, 220));
+  assert.equal(fake.logs().filter(entry => entry.cmd === "ls" || entry.cmd === "get").length, 0,
+    "the board stays in unified mode without resuming CLI polling");
+});

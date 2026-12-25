@@ -1266,12 +1266,22 @@ export class HcFramedClient extends EventEmitter {
     this.connectWaiters.clear();
   }
 
+  private failInitialSubscribe(error: Error): void {
+    this.failPending(error);
+    this.failConnectWaiters(error);
+    this.disposeCurrentChild();
+  }
+
   private handleChildError(error: Error): void {
     if (this.helloReject) {
       this.failHello(error);
       return;
     }
-    if (!this.everSubscribed || this.stopped) return;
+    if (this.stopped) return;
+    if (!this.everSubscribed) {
+      this.failInitialSubscribe(error);
+      return;
+    }
     this.handleDisconnect(error);
   }
 
@@ -1282,7 +1292,13 @@ export class HcFramedClient extends EventEmitter {
       this.failHello(new Error(`hc connect exited before subscribe${detail}${suffix ? `: ${suffix}` : ""}`));
       return;
     }
-    if (!this.everSubscribed || this.stopped) return;
+    if (this.stopped) return;
+    if (!this.everSubscribed) {
+      const suffix = this.stderrTail.trim();
+      const detail = code !== null ? ` (code ${code})` : signal ? ` (${signal})` : "";
+      this.failInitialSubscribe(new Error(`hc connect exited before subscribe${detail}${suffix ? `: ${suffix}` : ""}`));
+      return;
+    }
     const detail = code !== null ? `code ${code}` : signal ? String(signal) : "closed";
     this.handleDisconnect(new Error(`hc connect exited (${detail})`));
   }
@@ -1323,12 +1339,11 @@ export class HcFramedClient extends EventEmitter {
       try {
         await this.openConnection({});
         this.resolveConnectWaiters();
-      } catch (error) {
+      } catch {
+        await this.terminateCurrentChild({ detachWaitMs: 0 });
         if (this.stopped) return;
-        this.disposeCurrentChild();
         this.state = "reconnecting";
         this.scheduleReconnect();
-        void error;
       } finally {
         this.reconnectPromise = null;
       }
@@ -1389,31 +1404,30 @@ export class HcFramedClient extends EventEmitter {
       if (this.eventsChannel === 0 && frame.payload.length > 0) {
         this.writeFrame(0, HC_FRAME_CREDIT, encodeCreditPayload(frame.payload.length));
       }
-      this.consumeJsonLines(frame.payload, "channelZero");
+      this.consumeJsonLines(frame.payload, "channelZeroText");
       return;
     }
     if (this.eventsChannel !== null && frame.channel === this.eventsChannel && frame.kind === HC_FRAME_DATA) {
       if (frame.payload.length > 0) {
         this.writeFrame(this.eventsChannel, HC_FRAME_CREDIT, encodeCreditPayload(frame.payload.length));
       }
-      this.consumeJsonLines(frame.payload, "events");
+      this.consumeJsonLines(frame.payload, "eventText");
       return;
     }
     const session = this.attachSessions.get(frame.channel);
     if (session) session.handleFrame(frame);
   }
 
-  private consumeJsonLines(payload: Buffer, source: "channelZero" | "events"): void {
-    if (source === "events") {
+  private consumeJsonLines(payload: Buffer, field: "channelZeroText" | "eventText"): void {
+    if (field === "eventText") {
       this.eventText += this.eventDecoder.write(payload);
-      this.drainJsonLines("eventText", "events");
-      return;
+    } else {
+      this.channelZeroText += this.channelZeroDecoder.write(payload);
     }
-    this.channelZeroText += this.channelZeroDecoder.write(payload);
-    this.drainJsonLines("channelZeroText", "channelZero");
+    this.drainJsonLines(field);
   }
 
-  private drainJsonLines(field: "channelZeroText" | "eventText", source: "channelZero" | "events"): void {
+  private drainJsonLines(field: "channelZeroText" | "eventText"): void {
     while (this[field].length > 0) {
       const newline = this[field].indexOf("\n");
       let candidate: string | null = null;
@@ -1432,11 +1446,11 @@ export class HcFramedClient extends EventEmitter {
       if (candidate === null) continue;
       const trimmed = candidate.trim();
       if (!trimmed) continue;
-      this.handleJsonMessage(trimmed, source);
+      this.handleJsonMessage(trimmed);
     }
   }
 
-  private handleJsonMessage(text: string, source: "channelZero" | "events"): void {
+  private handleJsonMessage(text: string): void {
     let message: Record<string, unknown>;
     try {
       const parsed: unknown = JSON.parse(text);
@@ -1451,9 +1465,7 @@ export class HcFramedClient extends EventEmitter {
     }
     if (typeof message.method === "string") {
       this.handleNotification(message.method, message.params);
-      return;
     }
-    void source;
   }
 
   private handleRpcResponse(message: Record<string, unknown>): void {

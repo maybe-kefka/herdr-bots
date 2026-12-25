@@ -726,12 +726,16 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
     return isRecord(raw) ? raw : null;
   }
 
-  function rpcErrorStatus(error: HcRpcError): number {
-    if (error.kind === "not_found") return 404;
-    if (error.kind === "unavailable") return 503;
-    if (error.kind === "invalid_params" || error.kind === "machine_unknown") return 400;
-    if (error.kind === "finished" || error.kind === "live") return 409;
+  function rpcKindStatus(kind: string | null): number {
+    if (kind === "not_found") return 404;
+    if (kind === "unavailable") return 503;
+    if (kind === "invalid_params" || kind === "machine_unknown") return 400;
+    if (kind === "finished" || kind === "live") return 409;
     return 502;
+  }
+
+  function rpcErrorStatus(error: HcRpcError): number {
+    return rpcKindStatus(error.kind);
   }
 
   function httpErrorFromRpc(error: HcRpcError): Error {
@@ -1321,7 +1325,6 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
                   cancelPromise = trackInteractiveClosure((async () => {
                     controller.abort();
                     await attachPromise?.catch(() => undefined);
-                    await clientRef.abortInitialConnect().catch(() => undefined);
                   })());
                 }
                 return cancelPromise;
@@ -1891,11 +1894,7 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
           sendJson(res, 503, { error: "hc unavailable" });
           return;
         }
-        const raw = viaUnified
-          ? await lookupUnifiedTerminalOrFallback(id)
-          : hcGetTerminal(id, { ...hcOptions, timeout: 2000 });
-        if (!raw) { sendJson(res, 404, { error: "Terminal not found" }); return; }
-        assertManageableLabels(raw);
+        const { raw } = await resolveManageableTerminal(id);
         const terminalState = typeof raw.state === "string" ? raw.state : "unknown";
         if (terminalState !== "live") { sendJson(res, 409, { error: "Terminal is not live" }); return; }
         if (viaUnified && unifiedClient) {
@@ -1917,6 +1916,7 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
         }
         let parsedResult: unknown = null;
         let parsedError: string | null = null;
+        let parsedErrorKind: string | null = null;
         try {
           const parsed = JSON.parse(cliResult.stdout);
           if (isRecord(parsed)) {
@@ -1926,7 +1926,8 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
                 : typeof parsed.error === "string" ? parsed.error : JSON.stringify(parsed.error);
               const kind = isRecord(parsed.error) && isRecord(parsed.error.data) && typeof parsed.error.data.kind === "string"
                 ? parsed.error.data.kind
-                : "";
+                : isRecord(parsed.error) && typeof parsed.error.kind === "string" ? parsed.error.kind : "";
+              if (kind) parsedErrorKind = kind;
               if (kind && !detail.includes(kind)) detail = `${kind}: ${detail}`;
               parsedError = detail;
             } else {
@@ -1937,9 +1938,10 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
         if (cliResult.status !== 0 || parsedError) {
           const detail = parsedError ?? (`${cliResult.stdout ?? ""}${cliResult.stderr ?? ""}`.trim() || `hc interrupt exited with code ${cliResult.status}`);
           const lower = detail.toLowerCase();
-          const status = /not_found|not found/.test(lower) ? 404
-            : /finished|not live/.test(lower) ? 409
-              : /unavailable|enoent/.test(lower) ? 503 : 502;
+          const status = parsedErrorKind ? rpcKindStatus(parsedErrorKind)
+            : /not_found|not found/.test(lower) ? 404
+              : /finished|not live/.test(lower) ? 409
+                : /unavailable|enoent/.test(lower) ? 503 : 502;
           sendJson(res, status, { error: detail });
           return;
         }

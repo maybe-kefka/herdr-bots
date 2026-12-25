@@ -332,6 +332,12 @@ if (command === "connect") {
       replyError(msg.id, "unsupported", "unsupported method: events.subscribe");
       return;
     }
+    if (process.env.FAKE_HC_CONNECT_HANG_SUBSCRIBE === "1") return;
+    if (process.env.FAKE_HC_CONNECT_EXIT_BEFORE_SUBSCRIBE_REPLY === "1") {
+      process.stderr.write("fake subscribe crash\n");
+      process.exit(1);
+      return;
+    }
     const state = readState();
     const channel = process.env.FAKE_HC_CONNECT_EVENTS_CHANNEL === "0" ? 0 : allocateChannel(null);
     const seq = Number.isInteger(state.seq) ? state.seq : 9000;

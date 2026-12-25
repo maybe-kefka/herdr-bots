@@ -51,6 +51,18 @@ function processAlive(pid: number): boolean {
   }
 }
 
+async function waitForPidChange(pidFile: string, previousPid: number, timeoutMs = 3000): Promise<number> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const raw = readFileSync(pidFile, "utf8").trim();
+      if (/^\d+$/.test(raw) && Number(raw) !== previousPid) return Number(raw);
+    } catch { /* not written yet */ }
+    await new Promise(resolvePromise => setTimeout(resolvePromise, 20));
+  }
+  throw new Error(`timed out waiting for pid change in ${pidFile} after ${previousPid}`);
+}
+
 async function waitPidExit(pid: number, timeoutMs = 4000): Promise<void> {
   await waitFor(() => !processAlive(pid), timeoutMs, `process ${pid} exit`);
 }
@@ -315,6 +327,80 @@ function fakeConnectProcessCount(binDir: string): number {
     line.includes(binDir) && /\bconnect\b/.test(line),
   ).length;
 }
+
+test("HcFramedClient fails initial subscribe promptly with child diagnostics when the child exits after hello", async t => {
+  const { root } = fixture(t);
+  const fake = installFakeHc(root);
+  const env = fakeEnv(fake, {
+    FAKE_HC_CONNECT_EVENTS: "1",
+    FAKE_HC_CONNECT_EXIT_BEFORE_SUBSCRIBE_REPLY: "1",
+  });
+  fake.update(state => {
+    state.terminals.push({ address: "t-sub-exit", name: "sub-exit", agent: "pi", cwd: root, state: "live", cols: 80, rows: 24, labels: {} });
+  });
+  const client = new HcFramedClient({ env, handshakeTimeoutMs: 1500, requestTimeoutMs: 1500 });
+  t.after(async () => { await client.close().catch(() => undefined); });
+  const started = Date.now();
+  await assert.rejects(client.start(), /exited before subscribe.*code 1.*fake subscribe crash/i);
+  assert.ok(Date.now() - started < 800, "initial subscribe failure must reject from the child exit instead of waiting for the request timeout");
+  assert.equal(client.isSubscribed(), false);
+  assert.equal(client.child, null);
+});
+
+test("HcFramedClient reaps live children from failed reconnect attempts before retrying", async t => {
+  const { root } = fixture(t);
+  const fake = installFakeHc(root);
+  const pidFile = join(root, "reconnect-cleanup.pid");
+  const env = fakeEnv(fake, {
+    FAKE_HC_CONNECT_EVENTS: "1",
+    FAKE_HC_CONNECT_PID_FILE: pidFile,
+  });
+  fake.update(state => {
+    state.terminals.push({ address: "t-reap", name: "reap-one", agent: "pi", cwd: root, state: "live", cols: 80, rows: 24, labels: {} });
+  });
+  const client = new HcFramedClient({
+    env, reconnectMinMs: 60, reconnectMaxMs: 120, handshakeTimeoutMs: 140, requestTimeoutMs: 140,
+    detachWaitMs: 60, killGraceMs: 80, killWaitMs: 160,
+  });
+  t.after(async () => { await client.close().catch(() => undefined); });
+  const snapshots: HcEventSnapshot[] = [];
+  client.on("snapshot", (snapshot: HcEventSnapshot) => snapshots.push(snapshot));
+  await client.start();
+  const initialPid = waitForPidFile(pidFile);
+  t.after(() => { if (processAlive(initialPid)) { try { process.kill(initialPid, "SIGKILL"); } catch { /* exited */ } } });
+
+  // A reconnect attempt whose subscribe times out leaves a live child unless it is reaped.
+  env.FAKE_HC_CONNECT_HANG_SUBSCRIBE = "1";
+  process.kill(initialPid, "SIGKILL");
+  await waitPidExit(initialPid, 2000);
+  const subscribeHangPid = await waitForPidChange(pidFile, initialPid, 2500);
+  t.after(() => { if (processAlive(subscribeHangPid)) { try { process.kill(subscribeHangPid, "SIGKILL"); } catch { /* exited */ } } });
+  await waitPidExit(subscribeHangPid, 2500);
+  delete env.FAKE_HC_CONNECT_HANG_SUBSCRIBE;
+  await waitFor(() => client.isSubscribed() && snapshots.length >= 2, 4000, "reconnect after subscribe timeout");
+  const afterSubscribePid = waitForPidFile(pidFile);
+  assert.notEqual(afterSubscribePid, subscribeHangPid);
+  assert.equal(processAlive(afterSubscribePid), true);
+
+  // A reconnect attempt whose hello handshake times out must reap that child as well.
+  env.FAKE_HC_CONNECT_HANG_HANDSHAKE = "1";
+  process.kill(afterSubscribePid, "SIGKILL");
+  await waitPidExit(afterSubscribePid, 2000);
+  const handshakeHangPid = await waitForPidChange(pidFile, afterSubscribePid, 2500);
+  t.after(() => { if (processAlive(handshakeHangPid)) { try { process.kill(handshakeHangPid, "SIGKILL"); } catch { /* exited */ } } });
+  await waitPidExit(handshakeHangPid, 2500);
+  delete env.FAKE_HC_CONNECT_HANG_HANDSHAKE;
+  await waitFor(() => client.isSubscribed() && snapshots.length >= 3, 4000, "reconnect after handshake timeout");
+  const finalPid = waitForPidFile(pidFile);
+  assert.notEqual(finalPid, handshakeHangPid);
+  assert.equal(processAlive(finalPid), true);
+  assert.equal(processAlive(subscribeHangPid), false);
+  assert.equal(processAlive(handshakeHangPid), false);
+  assert.equal(fakeConnectProcessCount(fake.binDir), 1, "only the current reconnected child remains alive");
+  await client.close();
+  await waitPidExit(finalPid, 2000);
+  assert.equal(fakeConnectProcessCount(fake.binDir), 0);
+});
 
 test("HcFramedClient multiplexes concurrent RPCs, events and multiple attach channels on one connect process", async t => {
   const { root } = fixture(t);

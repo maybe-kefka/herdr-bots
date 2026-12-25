@@ -7956,12 +7956,21 @@ var HcFramedClient = class extends EventEmitter2 {
     for (const waiter of [...this.connectWaiters]) waiter.resolve();
     this.connectWaiters.clear();
   }
+  failInitialSubscribe(error) {
+    this.failPending(error);
+    this.failConnectWaiters(error);
+    this.disposeCurrentChild();
+  }
   handleChildError(error) {
     if (this.helloReject) {
       this.failHello(error);
       return;
     }
-    if (!this.everSubscribed || this.stopped) return;
+    if (this.stopped) return;
+    if (!this.everSubscribed) {
+      this.failInitialSubscribe(error);
+      return;
+    }
     this.handleDisconnect(error);
   }
   handleChildExit(code, signal) {
@@ -7971,7 +7980,13 @@ var HcFramedClient = class extends EventEmitter2 {
       this.failHello(new Error(`hc connect exited before subscribe${detail2}${suffix ? `: ${suffix}` : ""}`));
       return;
     }
-    if (!this.everSubscribed || this.stopped) return;
+    if (this.stopped) return;
+    if (!this.everSubscribed) {
+      const suffix = this.stderrTail.trim();
+      const detail2 = code !== null ? ` (code ${code})` : signal ? ` (${signal})` : "";
+      this.failInitialSubscribe(new Error(`hc connect exited before subscribe${detail2}${suffix ? `: ${suffix}` : ""}`));
+      return;
+    }
     const detail = code !== null ? `code ${code}` : signal ? String(signal) : "closed";
     this.handleDisconnect(new Error(`hc connect exited (${detail})`));
   }
@@ -8009,12 +8024,11 @@ var HcFramedClient = class extends EventEmitter2 {
       try {
         await this.openConnection({});
         this.resolveConnectWaiters();
-      } catch (error) {
+      } catch {
+        await this.terminateCurrentChild({ detachWaitMs: 0 });
         if (this.stopped) return;
-        this.disposeCurrentChild();
         this.state = "reconnecting";
         this.scheduleReconnect();
-        void error;
       } finally {
         this.reconnectPromise = null;
       }
@@ -8071,29 +8085,28 @@ var HcFramedClient = class extends EventEmitter2 {
       if (this.eventsChannel === 0 && frame.payload.length > 0) {
         this.writeFrame(0, HC_FRAME_CREDIT, encodeCreditPayload(frame.payload.length));
       }
-      this.consumeJsonLines(frame.payload, "channelZero");
+      this.consumeJsonLines(frame.payload, "channelZeroText");
       return;
     }
     if (this.eventsChannel !== null && frame.channel === this.eventsChannel && frame.kind === HC_FRAME_DATA) {
       if (frame.payload.length > 0) {
         this.writeFrame(this.eventsChannel, HC_FRAME_CREDIT, encodeCreditPayload(frame.payload.length));
       }
-      this.consumeJsonLines(frame.payload, "events");
+      this.consumeJsonLines(frame.payload, "eventText");
       return;
     }
     const session = this.attachSessions.get(frame.channel);
     if (session) session.handleFrame(frame);
   }
-  consumeJsonLines(payload, source) {
-    if (source === "events") {
+  consumeJsonLines(payload, field) {
+    if (field === "eventText") {
       this.eventText += this.eventDecoder.write(payload);
-      this.drainJsonLines("eventText", "events");
-      return;
+    } else {
+      this.channelZeroText += this.channelZeroDecoder.write(payload);
     }
-    this.channelZeroText += this.channelZeroDecoder.write(payload);
-    this.drainJsonLines("channelZeroText", "channelZero");
+    this.drainJsonLines(field);
   }
-  drainJsonLines(field, source) {
+  drainJsonLines(field) {
     while (this[field].length > 0) {
       const newline = this[field].indexOf("\n");
       let candidate = null;
@@ -8112,10 +8125,10 @@ var HcFramedClient = class extends EventEmitter2 {
       if (candidate === null) continue;
       const trimmed = candidate.trim();
       if (!trimmed) continue;
-      this.handleJsonMessage(trimmed, source);
+      this.handleJsonMessage(trimmed);
     }
   }
-  handleJsonMessage(text, source) {
+  handleJsonMessage(text) {
     let message;
     try {
       const parsed = JSON.parse(text);
@@ -8130,9 +8143,7 @@ var HcFramedClient = class extends EventEmitter2 {
     }
     if (typeof message.method === "string") {
       this.handleNotification(message.method, message.params);
-      return;
     }
-    void source;
   }
   handleRpcResponse(message) {
     const id = message.id;
@@ -8784,12 +8795,15 @@ data: ${JSON.stringify(data)}
     const raw = await unifiedClient.request("terminal.get", { terminal: id }, { timeoutMs: 2500 });
     return isRecord(raw) ? raw : null;
   }
-  function rpcErrorStatus(error) {
-    if (error.kind === "not_found") return 404;
-    if (error.kind === "unavailable") return 503;
-    if (error.kind === "invalid_params" || error.kind === "machine_unknown") return 400;
-    if (error.kind === "finished" || error.kind === "live") return 409;
+  function rpcKindStatus(kind) {
+    if (kind === "not_found") return 404;
+    if (kind === "unavailable") return 503;
+    if (kind === "invalid_params" || kind === "machine_unknown") return 400;
+    if (kind === "finished" || kind === "live") return 409;
     return 502;
+  }
+  function rpcErrorStatus(error) {
+    return rpcKindStatus(error.kind);
   }
   function httpErrorFromRpc(error) {
     return Object.assign(new Error(error.message), { statusCode: rpcErrorStatus(error) });
@@ -9578,7 +9592,6 @@ data: ${JSON.stringify({ id, reason: "finished" })}
                   cancelPromise = trackInteractiveClosure((async () => {
                     controller2.abort();
                     await attachPromise?.catch(() => void 0);
-                    await clientRef.abortInitialConnect().catch(() => void 0);
                   })());
                 }
                 return cancelPromise;
@@ -9986,12 +9999,7 @@ data: ${JSON.stringify(metaPayload)}
           sendJson(res, 503, { error: "hc unavailable" });
           return;
         }
-        const raw = viaUnified ? await lookupUnifiedTerminalOrFallback(id) : hcGetTerminal(id, { ...hcOptions, timeout: 2e3 });
-        if (!raw) {
-          sendJson(res, 404, { error: "Terminal not found" });
-          return;
-        }
-        assertManageableLabels(raw);
+        const { raw } = await resolveManageableTerminal(id);
         const terminalState = typeof raw.state === "string" ? raw.state : "unknown";
         if (terminalState !== "live") {
           sendJson(res, 409, { error: "Terminal is not live" });
@@ -10018,12 +10026,14 @@ data: ${JSON.stringify(metaPayload)}
         }
         let parsedResult = null;
         let parsedError = null;
+        let parsedErrorKind = null;
         try {
           const parsed = JSON.parse(cliResult.stdout);
           if (isRecord(parsed)) {
             if (parsed.error !== void 0) {
               let detail = isRecord(parsed.error) && typeof parsed.error.message === "string" ? parsed.error.message : typeof parsed.error === "string" ? parsed.error : JSON.stringify(parsed.error);
-              const kind = isRecord(parsed.error) && isRecord(parsed.error.data) && typeof parsed.error.data.kind === "string" ? parsed.error.data.kind : "";
+              const kind = isRecord(parsed.error) && isRecord(parsed.error.data) && typeof parsed.error.data.kind === "string" ? parsed.error.data.kind : isRecord(parsed.error) && typeof parsed.error.kind === "string" ? parsed.error.kind : "";
+              if (kind) parsedErrorKind = kind;
               if (kind && !detail.includes(kind)) detail = `${kind}: ${detail}`;
               parsedError = detail;
             } else {
@@ -10035,7 +10045,7 @@ data: ${JSON.stringify(metaPayload)}
         if (cliResult.status !== 0 || parsedError) {
           const detail = parsedError ?? (`${cliResult.stdout ?? ""}${cliResult.stderr ?? ""}`.trim() || `hc interrupt exited with code ${cliResult.status}`);
           const lower = detail.toLowerCase();
-          const status = /not_found|not found/.test(lower) ? 404 : /finished|not live/.test(lower) ? 409 : /unavailable|enoent/.test(lower) ? 503 : 502;
+          const status = parsedErrorKind ? rpcKindStatus(parsedErrorKind) : /not_found|not found/.test(lower) ? 404 : /finished|not live/.test(lower) ? 409 : /unavailable|enoent/.test(lower) ? 503 : 502;
           sendJson(res, status, { error: detail });
           return;
         }
