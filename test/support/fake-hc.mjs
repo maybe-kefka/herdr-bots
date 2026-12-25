@@ -1,6 +1,6 @@
 // Test-only fake `hc` executable used by board tests. It implements the subset of
 // ls/get/send/read/kill/rm/run/events that the board server, CLI and launch helpers call.
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const script = String.raw`#!/usr/bin/env node
@@ -911,6 +911,38 @@ export function installFakeHc(dir) {
   const logFile = join(dir, "fake-hc-log.jsonl");
   writeFileSync(stateFile, JSON.stringify({ terminals: [], seq: 9000 }, null, 2), "utf8");
   writeFileSync(logFile, "", "utf8");
+  let tempCounter = 0;
+  const withStateLock = (fn) => {
+    const lock = `${stateFile}.lock`;
+    const deadline = Date.now() + 3000;
+    let fd = null;
+    while (Date.now() < deadline) {
+      try {
+        fd = openSync(lock, "wx");
+        break;
+      } catch (error) {
+        if (error.code !== "EEXIST") throw error;
+        try {
+          const stat = statSync(lock);
+          if (Date.now() - stat.mtimeMs > 5000) rmSync(lock, { force: true });
+        } catch { /* lock vanished */ }
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+      }
+    }
+    if (fd === null) throw new Error("fake hc test lock timeout");
+    try {
+      return fn();
+    } finally {
+      try { closeSync(fd); } catch { /* closed */ }
+      rmSync(lock, { force: true });
+    }
+  };
+  const writeStateAtomic = (state) => {
+    tempCounter += 1;
+    const temp = `${stateFile}.${process.pid}.${tempCounter}.tmp`;
+    writeFileSync(temp, JSON.stringify(state, null, 2), "utf8");
+    renameSync(temp, stateFile);
+  };
   return {
     binDir,
     scriptPath,
@@ -925,12 +957,14 @@ export function installFakeHc(dir) {
       return JSON.parse(readFileSync(stateFile, "utf8"));
     },
     writeState(state) {
-      writeFileSync(stateFile, JSON.stringify(state, null, 2), "utf8");
+      withStateLock(() => writeStateAtomic(state));
     },
     update(mutator) {
-      const state = this.readState();
-      mutator(state);
-      this.writeState(state);
+      withStateLock(() => {
+        const state = this.readState();
+        mutator(state);
+        writeStateAtomic(state);
+      });
     },
     logs() {
       return readFileSync(logFile, "utf8").split(/\r?\n/).filter(Boolean).map(line => JSON.parse(line));

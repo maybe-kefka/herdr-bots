@@ -471,26 +471,19 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
       if (lease.hcTerminal && hcEnabled) {
         if (!hcListed) {
           hcListed = true;
-          terminalStates = new Map();
-          if (unifiedMode) {
-            for (const raw of liveTerminals.values()) {
-              const address = String(raw.address ?? "");
-              const state = String(raw.state ?? "unknown");
+          const sourceTerminals = unifiedMode && unifiedSubscribed
+            ? [...liveTerminals.values()]
+            : hcLsLocal();
+          if (sourceTerminals) {
+            terminalStates = new Map();
+            for (const terminal of sourceTerminals) {
+              const address = String(terminal.address ?? "");
+              const state = String(terminal.state ?? "unknown");
               if (address) terminalStates.set(address, state);
-              if (typeof raw.name === "string" && raw.name) terminalStates.set(raw.name, state);
+              if (typeof terminal.name === "string" && terminal.name) terminalStates.set(terminal.name, state);
             }
           } else {
-            const terminals = hcLsLocal();
-            if (terminals) {
-              for (const terminal of terminals) {
-                const address = String(terminal.address ?? "");
-                const state = String(terminal.state ?? "unknown");
-                if (address) terminalStates.set(address, state);
-                if (typeof terminal.name === "string" && terminal.name) terminalStates.set(terminal.name, state);
-              }
-            } else {
-              terminalStates = null;
-            }
+            terminalStates = null;
           }
         }
       }
@@ -1228,17 +1221,19 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
         if (!hcEnabled) { sendJson(res, 503, { error: "hc unavailable" }); return; }
         let detail: Record<string, unknown> | null = null;
         if (unifiedMode) {
-          let raw = findUnifiedTerminal(id);
-          if (!raw && unifiedClient?.isSubscribed()) {
-            try {
-              raw = await terminalGetViaClient(id);
-            } catch (error) {
-              if (error instanceof HcRpcError) throw httpErrorFromRpc(error);
-              sendJson(res, 502, { error: error instanceof Error ? error.message : String(error) });
-              return;
+          let raw: Record<string, unknown> | null = null;
+          if (unifiedClient?.isSubscribed()) {
+            raw = findUnifiedTerminal(id);
+            if (!raw) {
+              try {
+                raw = await terminalGetViaClient(id);
+              } catch (error) {
+                if (error instanceof HcRpcError) throw httpErrorFromRpc(error);
+                sendJson(res, 502, { error: error instanceof Error ? error.message : String(error) });
+                return;
+              }
             }
-          }
-          if (!raw && !unifiedClient?.isSubscribed()) {
+          } else {
             const fallback = hcRun(["get", id, "--json"], { ...hcOptions, timeout: 3000 });
             if (fallback.error) {
               const code = (fallback.error as NodeJS.ErrnoException).code;
@@ -1638,7 +1633,7 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
 
         if (hasInteractiveSource && streamId && interactiveSession === null) {
           const sharedInteractive = unifiedAttachRole === "interactive" ? unifiedAttach : null;
-          const legacyInteractive = framed;
+          const perStreamInteractive = framed;
           interactiveSession = {
             streamId,
             terminalId: id,
@@ -1646,12 +1641,12 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
               if (cleaned || interactiveFailed) return false;
               const payload = Buffer.from(dataBase64, "base64");
               if (sharedInteractive) return sharedInteractive.sendInput(payload);
-              return legacyInteractive ? legacyInteractive.sendInput(payload) : false;
+              return perStreamInteractive ? perStreamInteractive.sendInput(payload) : false;
             },
             resize(nextCols: number, nextRows: number) {
               if (cleaned || interactiveFailed) return false;
               if (sharedInteractive) return sharedInteractive.sendResize(nextCols, nextRows);
-              return legacyInteractive ? legacyInteractive.sendResize(nextCols, nextRows) : false;
+              return perStreamInteractive ? perStreamInteractive.sendResize(nextCols, nextRows) : false;
             },
             async close() {
               teardown(true);
@@ -1664,11 +1659,11 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
             sharedInteractive.on("resize", onSessionResize);
             sharedInteractive.on("close", onSessionClose);
             sharedInteractive.on("error", onSessionError);
-          } else if (legacyInteractive) {
-            legacyInteractive.on("data", onSessionData);
-            legacyInteractive.on("resize", onSessionResize);
-            legacyInteractive.on("close", onSessionClose);
-            legacyInteractive.on("error", onSessionError);
+          } else if (perStreamInteractive) {
+            perStreamInteractive.on("data", onSessionData);
+            perStreamInteractive.on("resize", onSessionResize);
+            perStreamInteractive.on("close", onSessionClose);
+            perStreamInteractive.on("error", onSessionError);
           }
         } else {
           session = {
@@ -1896,7 +1891,12 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
           throw Object.assign(new Error("Remote terminals are not managed by this board"), { statusCode: 400 });
         }
         const viaUnified = Boolean(unifiedClient?.isSubscribed());
-        if (!viaUnified && !hcAvailable({ ...hcOptions, timeout: 2000 })) {
+        let cliAvailable: boolean | null = null;
+        const cliAvailableOnce = (): boolean => {
+          if (cliAvailable === null) cliAvailable = hcAvailable({ ...hcOptions, timeout: 2000 });
+          return cliAvailable;
+        };
+        if (!viaUnified && !cliAvailableOnce()) {
           sendJson(res, 503, { error: "hc unavailable" });
           return;
         }
@@ -1914,7 +1914,7 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
             // 请求确认未发送时继续走既有 CLI 中断路径。
           }
         }
-        if (!hcAvailable({ ...hcOptions, timeout: 2000 })) { sendJson(res, 503, { error: "hc unavailable" }); return; }
+        if (!cliAvailableOnce()) { sendJson(res, 503, { error: "hc unavailable" }); return; }
         const cliResult = hcRun(["interrupt", id, "--timeout", "5", "--json"], { env, timeout: 8000 });
         if (cliResult.error) {
           const code = (cliResult.error as NodeJS.ErrnoException).code;

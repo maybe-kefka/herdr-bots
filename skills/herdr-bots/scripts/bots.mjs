@@ -7378,8 +7378,7 @@ function parseAttachBroadcast(result, request) {
     rows: positiveDimension(terminal?.rows, request.rows),
     resizeNotifications: result.resize_notifications === true,
     automaticInput: result.automatic_input === true,
-    terminal,
-    session: null
+    terminal
   };
 }
 var HcClientAttachSession = class extends EventEmitter2 {
@@ -8098,6 +8097,7 @@ var HcFramedClient = class extends EventEmitter2 {
     for (const frame of this.decoder.push(chunk)) this.handleFrame(frame);
   }
   handleFrame(frame) {
+    if (this.stopped || this.state === "reconnecting" || this.state === "closed") return;
     if (frame.channel === 0 && frame.kind === HC_FRAME_DATA) {
       if (this.eventsChannel === 0 && frame.payload.length > 0) {
         this.writeFrame(0, HC_FRAME_CREDIT, encodeCreditPayload(frame.payload.length));
@@ -8566,26 +8566,17 @@ function createBoardServer(options) {
       if (lease.hcTerminal && hcEnabled) {
         if (!hcListed) {
           hcListed = true;
-          terminalStates = /* @__PURE__ */ new Map();
-          if (unifiedMode) {
-            for (const raw of liveTerminals.values()) {
-              const address = String(raw.address ?? "");
-              const state = String(raw.state ?? "unknown");
+          const sourceTerminals = unifiedMode && unifiedSubscribed ? [...liveTerminals.values()] : hcLsLocal();
+          if (sourceTerminals) {
+            terminalStates = /* @__PURE__ */ new Map();
+            for (const terminal of sourceTerminals) {
+              const address = String(terminal.address ?? "");
+              const state = String(terminal.state ?? "unknown");
               if (address) terminalStates.set(address, state);
-              if (typeof raw.name === "string" && raw.name) terminalStates.set(raw.name, state);
+              if (typeof terminal.name === "string" && terminal.name) terminalStates.set(terminal.name, state);
             }
           } else {
-            const terminals = hcLsLocal();
-            if (terminals) {
-              for (const terminal of terminals) {
-                const address = String(terminal.address ?? "");
-                const state = String(terminal.state ?? "unknown");
-                if (address) terminalStates.set(address, state);
-                if (typeof terminal.name === "string" && terminal.name) terminalStates.set(terminal.name, state);
-              }
-            } else {
-              terminalStates = null;
-            }
+            terminalStates = null;
           }
         }
       }
@@ -9490,17 +9481,19 @@ data: ${JSON.stringify(payload)}
         }
         let detail = null;
         if (unifiedMode) {
-          let raw = findUnifiedTerminal(id);
-          if (!raw && unifiedClient?.isSubscribed()) {
-            try {
-              raw = await terminalGetViaClient(id);
-            } catch (error) {
-              if (error instanceof HcRpcError) throw httpErrorFromRpc(error);
-              sendJson(res, 502, { error: error instanceof Error ? error.message : String(error) });
-              return;
+          let raw = null;
+          if (unifiedClient?.isSubscribed()) {
+            raw = findUnifiedTerminal(id);
+            if (!raw) {
+              try {
+                raw = await terminalGetViaClient(id);
+              } catch (error) {
+                if (error instanceof HcRpcError) throw httpErrorFromRpc(error);
+                sendJson(res, 502, { error: error instanceof Error ? error.message : String(error) });
+                return;
+              }
             }
-          }
-          if (!raw && !unifiedClient?.isSubscribed()) {
+          } else {
             const fallback = hcRun(["get", id, "--json"], { ...hcOptions, timeout: 3e3 });
             if (fallback.error) {
               const code = fallback.error.code;
@@ -9754,7 +9747,7 @@ data: ${JSON.stringify({ id, reason: "finished" })}
         let interactiveSession = null;
         if (hasInteractiveSource && streamId && interactiveSession === null) {
           const sharedInteractive = unifiedAttachRole === "interactive" ? unifiedAttach : null;
-          const legacyInteractive = framed;
+          const perStreamInteractive = framed;
           interactiveSession = {
             streamId,
             terminalId: id,
@@ -9762,12 +9755,12 @@ data: ${JSON.stringify({ id, reason: "finished" })}
               if (cleaned || interactiveFailed) return false;
               const payload = Buffer.from(dataBase64, "base64");
               if (sharedInteractive) return sharedInteractive.sendInput(payload);
-              return legacyInteractive ? legacyInteractive.sendInput(payload) : false;
+              return perStreamInteractive ? perStreamInteractive.sendInput(payload) : false;
             },
             resize(nextCols, nextRows) {
               if (cleaned || interactiveFailed) return false;
               if (sharedInteractive) return sharedInteractive.sendResize(nextCols, nextRows);
-              return legacyInteractive ? legacyInteractive.sendResize(nextCols, nextRows) : false;
+              return perStreamInteractive ? perStreamInteractive.sendResize(nextCols, nextRows) : false;
             },
             async close() {
               teardown2(true);
@@ -9780,11 +9773,11 @@ data: ${JSON.stringify({ id, reason: "finished" })}
             sharedInteractive.on("resize", onSessionResize2);
             sharedInteractive.on("close", onSessionClose2);
             sharedInteractive.on("error", onSessionError2);
-          } else if (legacyInteractive) {
-            legacyInteractive.on("data", onSessionData2);
-            legacyInteractive.on("resize", onSessionResize2);
-            legacyInteractive.on("close", onSessionClose2);
-            legacyInteractive.on("error", onSessionError2);
+          } else if (perStreamInteractive) {
+            perStreamInteractive.on("data", onSessionData2);
+            perStreamInteractive.on("resize", onSessionResize2);
+            perStreamInteractive.on("close", onSessionClose2);
+            perStreamInteractive.on("error", onSessionError2);
           }
         } else {
           session = {
@@ -10016,7 +10009,12 @@ data: ${JSON.stringify(metaPayload)}
           throw Object.assign(new Error("Remote terminals are not managed by this board"), { statusCode: 400 });
         }
         const viaUnified = Boolean(unifiedClient?.isSubscribed());
-        if (!viaUnified && !hcAvailable({ ...hcOptions, timeout: 2e3 })) {
+        let cliAvailable = null;
+        const cliAvailableOnce = () => {
+          if (cliAvailable === null) cliAvailable = hcAvailable({ ...hcOptions, timeout: 2e3 });
+          return cliAvailable;
+        };
+        if (!viaUnified && !cliAvailableOnce()) {
           sendJson(res, 503, { error: "hc unavailable" });
           return;
         }
@@ -10036,7 +10034,7 @@ data: ${JSON.stringify(metaPayload)}
             if (!isUnsentRequestError(error)) throw unknownOutcomeError(error, "terminal.interrupt");
           }
         }
-        if (!hcAvailable({ ...hcOptions, timeout: 2e3 })) {
+        if (!cliAvailableOnce()) {
           sendJson(res, 503, { error: "hc unavailable" });
           return;
         }

@@ -1862,3 +1862,88 @@ test("terminal management during reconnect uses CLI lookup instead of the stale 
   assert.equal(response.status, 404, "CLI lookup during reconnect must report the removed terminal instead of trusting stale cache");
   await controller.stop();
 });
+
+test("session leases acquired during reconnect are not reclaimed from the stale unified cache", async t => {
+  const { root, home } = fixture(t);
+  const fake = installFakeHc(root);
+  const pidFile = join(root, "reconnect-lease.pid");
+  const env = fake.env({
+    ...cleanEnv(),
+    FAKE_HC_CONNECT_EVENTS: "1",
+    FAKE_HC_CONNECT_PID_FILE: pidFile,
+  });
+  fake.update(state => {
+    state.terminals.push({ address: "t-old", name: "old-one", agent: "pi", cwd: home, state: "live", cols: 80, rows: 24, labels: {} });
+  });
+  const { controller, info } = await startController(t, {
+    home, hcEnabled: true, pollIntervalMs: 5000, deliveryIntervalMs: 5000, sessionSweepIntervalMs: 40, env,
+  });
+  const connectPid = await waitForPid(pidFile);
+  t.after(() => { if (processAlive(connectPid)) { try { process.kill(connectPid, "SIGKILL"); } catch { /* exited */ } } });
+  process.kill(connectPid, "SIGKILL");
+  await waitForProcessExit(connectPid, 2000);
+  await new Promise(resolvePromise => setTimeout(resolvePromise, 20));
+  fake.update(state => {
+    state.terminals.push({ address: "t-new-lease", name: "new-lease", agent: "pi", cwd: home, state: "live", cols: 80, rows: 24, labels: {} });
+  });
+  const acquired = await request(info, "/api/sessions/acquire", {
+    method: "POST", body: JSON.stringify({ sessionId: "s-reconnect", hcTerminal: "t-new-lease", home }),
+  });
+  assert.equal(acquired.status, 200);
+  await new Promise(resolvePromise => setTimeout(resolvePromise, 140));
+  const health = await request(info, "/api/health").then(response => response.json());
+  assert.equal(health.activeSessions, 1, "reconnect-window leases must be checked against live CLI state, not the stale snapshot");
+  await controller.stop();
+});
+
+test("terminal stream lookup during reconnect uses CLI instead of the stale unified cache", async t => {
+  const { root, home } = fixture(t);
+  const fake = installFakeHc(root);
+  const pidFile = join(root, "reconnect-stream.pid");
+  const env = fake.env({
+    ...cleanEnv(),
+    FAKE_HC_CONNECT_EVENTS: "1",
+    FAKE_HC_CONNECT_PID_FILE: pidFile,
+  });
+  fake.update(state => {
+    state.terminals.push({ address: "t-stream-gone", name: "stream-gone", agent: "pi", cwd: home, state: "live", cols: 80, rows: 24, labels: {} });
+  });
+  const { controller, info } = await startController(t, {
+    home, hcEnabled: true, pollIntervalMs: 5000, deliveryIntervalMs: 5000, env,
+  });
+  const connectPid = await waitForPid(pidFile);
+  t.after(() => { if (processAlive(connectPid)) { try { process.kill(connectPid, "SIGKILL"); } catch { /* exited */ } } });
+  process.kill(connectPid, "SIGKILL");
+  await waitForProcessExit(connectPid, 2000);
+  await new Promise(resolvePromise => setTimeout(resolvePromise, 20));
+  fake.update(state => {
+    state.terminals = state.terminals.filter((terminal: { address: string }) => terminal.address !== "t-stream-gone");
+  });
+  const response = await request(info, "/api/terminals/stream?id=t-stream-gone&mode=observe");
+  assert.equal(response.status, 404, "reconnect-window stream lookup must report the removed terminal from CLI state");
+  await controller.stop();
+});
+
+test("unified rm returns 502 without CLI retry when the RPC outcome is unknown", async t => {
+  const { root, home } = fixture(t);
+  const fake = installFakeHc(root);
+  const env = fake.env({
+    ...cleanEnv(),
+    FAKE_HC_CONNECT_EVENTS: "1",
+    FAKE_HC_CONNECT_DROP_ON_METHOD: "terminal.rm",
+  });
+  fake.update(state => {
+    state.terminals.push({ address: "t-unk-rm", name: "unk-rm", agent: "bash", cwd: home, state: "finished", exit_code: 0, labels: {} });
+  });
+  const { controller, info } = await startController(t, {
+    home, hcEnabled: true, pollIntervalMs: 5000, deliveryIntervalMs: 5000, env,
+  });
+  fake.clearLogs();
+  const response = await request(info, "/api/terminals/rm", {
+    method: "POST", headers: { Origin: info.url, "Sec-Fetch-Site": "same-origin" }, body: JSON.stringify({ id: "t-unk-rm" }),
+  });
+  assert.equal(response.status, 502);
+  assert.match(String((await response.json()).error), /outcome unknown/i);
+  assert.equal(fake.logs().filter(entry => entry.cmd === "rm").length, 0, "unknown RPC outcome must not repeat rm through the CLI");
+  await controller.stop();
+});

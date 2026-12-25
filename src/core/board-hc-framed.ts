@@ -641,7 +641,7 @@ function parseMissedSnapshot(params: unknown): HcEventSnapshot | null {
   };
 }
 
-function parseAttachBroadcast(result: unknown, request: HcAttachRequest): HcAttachResult & { session: HcClientAttachSession | null } {
+function parseAttachBroadcast(result: unknown, request: HcAttachRequest): HcAttachResult {
   if (!isRecordValue(result)) throw new Error("hc terminal.attach returned an invalid result");
   const channel = typeof result.channel === "number" && Number.isInteger(result.channel) && result.channel >= 1
     ? result.channel
@@ -655,7 +655,6 @@ function parseAttachBroadcast(result: unknown, request: HcAttachRequest): HcAtta
     resizeNotifications: result.resize_notifications === true,
     automaticInput: result.automatic_input === true,
     terminal,
-    session: null,
   };
 }
 
@@ -1420,6 +1419,7 @@ export class HcFramedClient extends EventEmitter {
   }
 
   private handleFrame(frame: HcFrame): void {
+    if (this.stopped || this.state === "reconnecting" || this.state === "closed") return;
     if (frame.channel === 0 && frame.kind === HC_FRAME_DATA) {
       if (this.eventsChannel === 0 && frame.payload.length > 0) {
         this.writeFrame(0, HC_FRAME_CREDIT, encodeCreditPayload(frame.payload.length));
