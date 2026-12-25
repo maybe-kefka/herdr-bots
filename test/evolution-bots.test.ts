@@ -4,7 +4,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, 
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import test from "node:test";
-import { PACKAGE_ROOT } from "../dist/core/paths.js";
+import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
 
 const workspace = join(PACKAGE_ROOT, ".herdr-bots");
 const researcher = join(workspace, "bots", "researcher");

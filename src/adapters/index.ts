@@ -13,12 +13,13 @@ import type {
   RepoContext,
   ResolvedLaunch,
   SkillIndexEntry,
+  TeamMember,
 } from "../types.js";
-import { checkEnv, loadConfig, resolveSettings, type LocalSettings, type SkillSelection } from "../core/local-config.js";
-import { ASSETS_DIR, resolveBotsPaths } from "../core/paths.js";
-import { isInsideBotsHome } from "../core/repo-docs.js";
-import { resolveProjectTrust } from "../core/project-trust.js";
-import { AdapterRegistry } from "../core/adapter-registry.js";
+import { checkEnv, loadConfig, resolveSettings, type LocalSettings, type SkillSelection } from "../config/local-config.js";
+import { ASSETS_DIR, resolveBotsPaths } from "../workspace/paths.js";
+import { isInsideBotsHome } from "../workspace/repo-docs.js";
+import { resolveProjectTrust } from "../config/project-trust.js";
+import { AdapterRegistry } from "../config/adapter-registry.js";
 
 export const SESSION_RULES_PATH = join(ASSETS_DIR, "session-rules.md");
 
@@ -30,7 +31,7 @@ export function readSessionRules(): string {
 
 export interface AdapterBuildOptions {
   hasTaskEnvelope?: boolean;
-  team?: import("../core/teams.js").TeamMember;
+  team?: TeamMember;
   settings?: LocalSettings & { trustedRoots?: string[] };
   mode?: BotMode;
   cwd?: string;

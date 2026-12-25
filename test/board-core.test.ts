@@ -7,10 +7,10 @@ import test, { type TestContext } from "node:test";
 import {
   answersFromPairs, canonicalizeFiles, createBoardItem, formatBoardReply, parseFieldSpec, readBoardItem,
   saveBoardAnswers, tokenUrlFor, tryDeliverBoardItem, validateAnswers, validateFields,
-} from "../dist/core/board.js";
-import { createBoardServer } from "../dist/core/board-server.js";
-import { initBot, setupHome } from "../dist/core/runner.js";
-import { PACKAGE_ROOT } from "../dist/core/paths.js";
+} from "../dist/board/store/index.js";
+import { createBoardServer } from "../dist/board/server/index.js";
+import { initBot, setupHome } from "../dist/runner/index.js";
+import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
 import { installFakeHc } from "./support/fake-hc.mjs";
 
 const BIN = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "bots.mjs");

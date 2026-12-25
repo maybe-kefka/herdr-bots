@@ -1,8 +1,8 @@
 import type { Command } from "commander";
 import pc from "picocolors";
 import type { BotMode, SpawnPolicy } from "../types.js";
-import { initBot } from "../core/runner.js";
-import { workspaceHomeOpts } from "./shared.js";
+import { initBot } from "../runner/index.js";
+import { workspaceHomeOpts } from "../workspace/cli-helpers.js";
 
 export function registerInitCommand(program: Command): void {
   program

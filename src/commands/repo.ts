@@ -1,6 +1,6 @@
 import type { Command } from "commander";
-import { listRepoDocs, readRepoDoc, resolveRepoContext, writeRepoDoc } from "../core/repo-docs.js";
-import { readContentInput, workspaceHomeOpts } from "./shared.js";
+import { listRepoDocs, readRepoDoc, resolveRepoContext, writeRepoDoc } from "../workspace/repo-docs.js";
+import { readContentInput, workspaceHomeOpts } from "../workspace/cli-helpers.js";
 
 export function registerRepoCommand(program: Command): void {
   const repo = program

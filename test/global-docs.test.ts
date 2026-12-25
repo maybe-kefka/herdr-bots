@@ -4,8 +4,8 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createProgram } from "../dist/cli.js";
-import { PACKAGE_ROOT } from "../dist/core/paths.js";
-import { BOTS_SKILL_MANUAL } from "../dist/core/skill-manual.js";
+import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
+import { BOTS_SKILL_MANUAL } from "../dist/workspace/skill-manual.js";
 
 function optionFlags(cmd: { options: Array<{ short?: string; long?: string }> }): Set<string> {
   return new Set(cmd.options.flatMap(option => [option.short, option.long].filter((v): v is string => Boolean(v))));
@@ -107,7 +107,8 @@ test("manual, Skill docs, bilingual README and parity docs explain direct Node, 
   }
   const agents = readFileSync(join(PACKAGE_ROOT, "AGENTS.md"), "utf8");
   for (const marker of [
-    "skills/herdr-bots/scripts/bots.mjs", "skills/herdr-bots/package.json", "src/core/launchers.ts",
+    "skills/herdr-bots/scripts/bots.mjs", "skills/herdr-bots/package.json", "src/runner/launchers.ts",
+    "src/workspace/", "src/config/", "src/runner/", "src/board/", "test/backend-architecture.test.ts",
     "test/skill-package.test.ts", "test/windows-regression.mjs", "个人工作区", "herdr-bots-launcher.ps1",
   ]) {
     assert.ok(agents.includes(marker), `AGENTS.md missing ${marker}`);

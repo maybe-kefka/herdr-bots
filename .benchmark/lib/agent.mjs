@@ -143,7 +143,7 @@ export async function command(subject, prepared, task, cwd) {
     const state = join(home, info.cli === "pi" ? ".pi" : ".gemini");
     if (existsSync(state)) flags.push("--overlay-src", realpathSync(state), "--tmp-overlay", state);
     if (plan.launch.envSource) {
-      const { launchEnvironment } = await import("../../dist/core/launch-env.js");
+      const { launchEnvironment } = await import("../../dist/config/launch-env.js");
       Object.assign(env, launchEnvironment(plan.launch.envSource, {}));
     }
     const skills = cmd.context.skillPaths;

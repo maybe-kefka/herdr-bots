@@ -4,11 +4,11 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PACKAGE_ROOT } from "../dist/core/paths.js";
+import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
 import {
   buildCmdLauncherContent, buildCmdLauncherHelperContent, launcherFiles, WINDOWS_LAUNCHER_HELPER,
-} from "../dist/core/launchers.js";
-import { materializeRuntimeCli } from "../dist/core/runner.js";
+} from "../dist/runner/launchers.js";
+import { materializeRuntimeCli } from "../dist/runner/index.js";
 
 const ASCII = /^[\x00-\x7F]*$/;
 

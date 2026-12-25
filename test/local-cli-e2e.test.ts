@@ -8,8 +8,8 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import { PACKAGE_ROOT } from "../dist/core/paths.js";
-import { encodeRepoPath } from "../dist/core/repo-docs.js";
+import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
+import { encodeRepoPath } from "../dist/workspace/repo-docs.js";
 
 const skillSource = join(PACKAGE_ROOT, "skills", "herdr-bots");
 const hc = spawnSync("which", ["hc"], { encoding: "utf8" }).stdout?.trim();

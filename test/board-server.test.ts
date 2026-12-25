@@ -7,10 +7,10 @@ import { createServer } from "node:http";
 import test, { type TestContext } from "node:test";
 import {
   BOARD_PREVIEW_LIMIT, createBoardItem, parseFieldSpec, readBoardServerInfo,
-} from "../dist/core/board.js";
-import { createBoardServer, type BoardServerController } from "../dist/core/board-server.js";
-import { stopBoard } from "../dist/core/board-service.js";
-import { setupHome } from "../dist/core/runner.js";
+} from "../dist/board/store/index.js";
+import { createBoardServer, type BoardServerController } from "../dist/board/server/index.js";
+import { stopBoard } from "../dist/board/lifecycle/index.js";
+import { setupHome } from "../dist/runner/index.js";
 import { installFakeHc } from "./support/fake-hc.mjs";
 
 function fixture(t: TestContext) {

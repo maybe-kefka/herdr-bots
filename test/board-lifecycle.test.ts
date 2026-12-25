@@ -4,11 +4,11 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { baseUrlFor, isPidAlive, readBoardServerInfo } from "../dist/core/board.js";
-import { createBoardServer } from "../dist/core/board-server.js";
-import { startBoardBackground, stopBoard } from "../dist/core/board-service.js";
-import { buildLaunchPlan, executeLaunchPlan, initBot, setupHome } from "../dist/core/runner.js";
-import { PACKAGE_ROOT } from "../dist/core/paths.js";
+import { baseUrlFor, isPidAlive, readBoardServerInfo } from "../dist/board/store/index.js";
+import { createBoardServer } from "../dist/board/server/index.js";
+import { startBoardBackground, stopBoard } from "../dist/board/lifecycle/index.js";
+import { buildLaunchPlan, executeLaunchPlan, initBot, setupHome } from "../dist/runner/index.js";
+import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
 import { installFakeHc } from "./support/fake-hc.mjs";
 
 const BIN = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "bots.mjs");

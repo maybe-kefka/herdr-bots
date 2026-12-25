@@ -5,10 +5,10 @@ import { randomUUID } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PACKAGE_ROOT, resolveBotsPaths } from "../dist/core/paths.js";
-import { loadConfig } from "../dist/core/local-config.js";
+import { PACKAGE_ROOT, resolveBotsPaths } from "../dist/workspace/paths.js";
+import { loadConfig } from "../dist/config/local-config.js";
 import { editLaunch, launchOptions, saveConfig, validateNewLaunch } from "../dist/commands/config.js";
-import { launchEnvironment } from "../dist/core/launch-env.js";
+import { launchEnvironment } from "../dist/config/launch-env.js";
 
 function fixture(t: TestContext) {
   const home = mkdtempSync(join(tmpdir(), "hb launch-"));

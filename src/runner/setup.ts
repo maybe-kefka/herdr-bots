@@ -1,0 +1,80 @@
+import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { ASSETS_DIR, isPersonalWorkspace, resolveBotsPaths } from "../workspace/paths.js";
+import { migrateBotInstructions } from "../workspace/registry.js";
+import { initBot } from "./init.js";
+
+export function setupHome({
+  homeDir,
+  extendsConfig = null,
+  migrate = false,
+  ignoreRepos = false,
+  withConsole = false,
+  withCoordinator = false,
+}: {
+  homeDir?: string;
+  extendsConfig?: string | null;
+  migrate?: boolean;
+  ignoreRepos?: boolean;
+  withConsole?: boolean;
+  withCoordinator?: boolean;
+} = {}) {
+  const paths = resolveBotsPaths({ homeDir: homeDir ?? process.cwd() });
+  const targetHome = paths.home;
+
+  mkdirSync(paths.botsDir, { recursive: true });
+  mkdirSync(paths.runtimeDir, { recursive: true });
+
+  const requiredIgnoreLines = ["bin/", "runtime/", "bots.local/", "teams.local/", "*.local.*"];
+  if (ignoreRepos) {
+    requiredIgnoreLines.push("repos/");
+  }
+
+  let updatedGitignore = false;
+  const existingIgnore = existsSync(paths.gitignoreFile)
+    ? readFileSync(paths.gitignoreFile, "utf8")
+    : "";
+  const existingLines = new Set(existingIgnore.split(/\r?\n/).map((l) => l.trim()));
+  const toAppend = requiredIgnoreLines.filter((line) => !existingLines.has(line));
+  if (toAppend.length > 0) {
+    const sep = existingIgnore.length === 0 || existingIgnore.endsWith("\n") ? "" : "\n";
+    writeFileSync(paths.gitignoreFile, `${existingIgnore}${sep}${toAppend.join("\n")}\n`, "utf8");
+    updatedGitignore = true;
+  }
+
+  cpSync(join(ASSETS_DIR, "schemas"), join(paths.runtimeDir, "schemas"), { recursive: true });
+  const createdLocalConfig = !existsSync(paths.localConfigFile);
+  if (createdLocalConfig) {
+    const binding = extendsConfig
+      ? `"extends": ${JSON.stringify(extendsConfig)}`
+      : '"defaults": { "launch": { "cli": "pi" } }';
+    const config = `{\n  "$schema": "./runtime/schemas/config.schema.json",\n  ${binding}\n}\n`;
+    writeFileSync(paths.localConfigFile, config, { flag: "wx", mode: 0o600 });
+  }
+
+  function scaffold(name: "console" | "coordinator"): boolean {
+    if (existsSync(join(paths.botsDir, name))) return false;
+    initBot(name, {
+      homeOpts: targetHome,
+      callerCwd: isPersonalWorkspace(targetHome) ? paths.metaDir : targetHome,
+      template: name,
+    });
+    return true;
+  }
+
+  const createdConsole = withConsole && scaffold("console");
+  const createdCoordinator = withCoordinator && scaffold("coordinator");
+
+  return {
+    home: targetHome,
+    metaDir: paths.metaDir,
+    botsDir: paths.botsDir,
+    gitignoreFile: paths.gitignoreFile,
+    migratedInstructions: migrate ? migrateBotInstructions(paths) : [],
+    localConfigFile: paths.localConfigFile,
+    createdLocalConfig,
+    ...(withConsole ? { createdConsole } : {}),
+    createdCoordinator,
+    updatedGitignore,
+  };
+}

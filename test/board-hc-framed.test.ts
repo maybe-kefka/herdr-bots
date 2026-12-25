@@ -9,8 +9,8 @@ import {
   encodeResizePayload, HC_FRAME_CLOSE, HC_FRAME_CREDIT, HC_FRAME_DATA,
   HC_FRAME_FOCUS, HC_FRAME_HEADER_BYTES, HC_FRAME_RESIZE, HcFramedAttachSession, HcFramedClient,
   type HcEventNotification, type HcEventSnapshot,
-} from "../dist/core/board-hc-framed.js";
-import { PACKAGE_ROOT } from "../dist/core/paths.js";
+} from "../dist/board/hc/index.js";
+import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
 import { installFakeHc } from "./support/fake-hc.mjs";
 
 function fixture(t: TestContext) {

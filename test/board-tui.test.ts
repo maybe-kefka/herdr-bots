@@ -4,21 +4,21 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { buildBoardLinkHcArgs } from "../dist/core/board-link.js";
-import { createBoardItem, parseFieldSpec, saveBoardAnswers } from "../dist/core/board.js";
-import { createBoardServer } from "../dist/core/board-server.js";
-import { createOfflineBoardTuiSource, createOnlineBoardTuiSource, resolveBoardTuiSource } from "../dist/core/board-tui-data.js";
+import { buildBoardLinkHcArgs } from "../dist/board/lifecycle/board-link.js";
+import { createBoardItem, parseFieldSpec, saveBoardAnswers } from "../dist/board/store/index.js";
+import { createBoardServer } from "../dist/board/server/index.js";
+import { createOfflineBoardTuiSource, createOnlineBoardTuiSource, resolveBoardTuiSource } from "../dist/board/tui/data.js";
 import {
   ActivityFeed, buildAnswers, buildBoardLinkTitle, collectTreeTerminalScope, countScopeStatus,
   cycleInboxFilter, cycleScope, cycleView, filterActivityEntries, filterItemsByInboxFilter,
   filterItemsForScope, filterTerminalsForScope, flattenTerminalForest, formatBoardLinkTitle,
   formatSessionSummary, itemKey, markdownToPlainLines, resolveOpenTarget, wrapPreviewContent, type TuiTerminal,
-} from "../dist/core/board-tui-state.js";
-import { BoardTuiApp, osc52CopySequence, osc8Link, oscTitleSequence, shouldUsePlainTui } from "../dist/core/board-tui.js";
-import type { BoardTuiDataSource } from "../dist/core/board-tui-data.js";
-import { PACKAGE_ROOT } from "../dist/core/paths.js";
-import { BOTS_SKILL_MANUAL } from "../dist/core/skill-manual.js";
-import { setupHome } from "../dist/core/runner.js";
+} from "../dist/board/tui/state.js";
+import { BoardTuiApp, osc52CopySequence, osc8Link, oscTitleSequence, shouldUsePlainTui } from "../dist/board/tui/index.js";
+import type { BoardTuiDataSource } from "../dist/board/tui/data.js";
+import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
+import { BOTS_SKILL_MANUAL } from "../dist/workspace/skill-manual.js";
+import { setupHome } from "../dist/runner/index.js";
 import { installFakeHc } from "./support/fake-hc.mjs";
 
 const BIN = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "bots.mjs");

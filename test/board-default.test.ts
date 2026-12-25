@@ -8,11 +8,11 @@ import { tmpdir } from "node:os";
 import test, { type TestContext } from "node:test";
 import {
   buildLaunchPlan, executeLaunchPlan, initBot, isTopLevelLaunch, setupHome,
-} from "../dist/core/runner.js";
-import { PACKAGE_ROOT } from "../dist/core/paths.js";
-import { readBoardServerInfo } from "../dist/core/board.js";
-import { createBoardServer } from "../dist/core/board-server.js";
-import { startBoardBackground, stopBoard } from "../dist/core/board-service.js";
+} from "../dist/runner/index.js";
+import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
+import { readBoardServerInfo } from "../dist/board/store/index.js";
+import { createBoardServer } from "../dist/board/server/index.js";
+import { startBoardBackground, stopBoard } from "../dist/board/lifecycle/index.js";
 import { installFakeHc } from "./support/fake-hc.mjs";
 
 const BIN = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "bots.mjs");

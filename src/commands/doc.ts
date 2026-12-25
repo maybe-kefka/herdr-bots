@@ -1,7 +1,7 @@
 import type { Command } from "commander";
-import { readBotDoc, writeBotDoc } from "../core/docs-store.js";
-import { parseBotRef } from "../core/peers.js";
-import { readContentInput, workspaceHomeOpts } from "./shared.js";
+import { readBotDoc, writeBotDoc } from "../workspace/docs-store.js";
+import { parseBotRef } from "../workspace/peers.js";
+import { readContentInput, workspaceHomeOpts } from "../workspace/cli-helpers.js";
 
 export function registerDocCommand(program: Command): void {
   const doc = program

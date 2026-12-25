@@ -4,10 +4,10 @@ import { resolve } from "node:path";
 import {
   answersFromPairs, formatAnswerValue, listBoardItems, readBoardItem, saveBoardAnswers,
   spawnDetachedDelivery, tryDeliverBoardItem, type BoardItem,
-} from "../core/board.js";
-import { discoverWorkspaceBoard, registerBoardWorkspace } from "../core/board-service.js";
-import { resolveBotsPaths } from "../core/paths.js";
-import { addWorkspaceOption, workspaceHomeOpts } from "./shared.js";
+} from "../board/store/index.js";
+import { discoverWorkspaceBoard, registerBoardWorkspace } from "../board/lifecycle/index.js";
+import { resolveBotsPaths } from "../workspace/paths.js";
+import { addWorkspaceOption, workspaceHomeOpts } from "../workspace/cli-helpers.js";
 
 function printItemSummary(item: BoardItem): void {
   console.log(`${item.id}  ${item.status}/${item.delivery?.status ?? "pending"}  ${item.scope ?? "-"}  ${item.title}`);
@@ -72,8 +72,8 @@ export function registerInboxCommand(program: Command): void {
     const paths = resolveBotsPaths(workspaceHomeOpts(opts as { home?: string; global?: boolean }));
     const home = paths.home;
     const [{ resolveBoardTuiSource }, { runBoardTui }] = await Promise.all([
-      import("../core/board-tui-data.js"),
-      import("../core/board-tui.js"),
+      import("../board/tui/data.js"),
+      import("../board/tui/index.js"),
     ]);
     const source = await resolveBoardTuiSource({ home, env: process.env, registerWorkspace: true });
     const treeRoot = typeof process.env.HC_TERMINAL_ID === "string" && process.env.HC_TERMINAL_ID.trim()

@@ -113,6 +113,73 @@ export interface PromptFileEntry {
   path: string;
 }
 
+export type SettingScope = "cwd" | "bot" | "repo";
+export type SkillSelection = boolean | string[];
+
+export interface LocalSettings {
+  trust?: TrustPolicy;
+  board?: boolean | null;
+  context?: Partial<Record<SettingScope, boolean>>;
+  skills?: Partial<Record<SettingScope, SkillSelection>>;
+}
+
+export interface EffectiveSettings {
+  chain: string[];
+  trust: TrustPolicy;
+  board: boolean | null;
+  trustedRoots: string[];
+  context: Record<SettingScope, boolean>;
+  skills: Record<SettingScope, SkillSelection>;
+  sources: Record<string, { file: string; key: string }>;
+}
+
+export interface RoleKey {
+  team: string;
+  role: string;
+}
+
+export interface TeamMember extends RoleKey {
+  bot: string;
+  mode: BotMode;
+  spawn: string[];
+  skills: string[];
+  dir: string;
+  runId: string;
+  promptFiles: PromptFileEntry[];
+  skillPaths: string[];
+}
+
+export type BoardPlanReason = "default" | "--board" | "--no-board" | "config" | "hc-unavailable";
+export type BoardMountMode = "board" | "agent" | null;
+
+export interface BoardLinkPlanState {
+  name: string;
+  parent: string;
+}
+
+export interface BoardPlanState {
+  enabled: boolean;
+  action: "disabled" | "reuse" | "will-start";
+  running: boolean;
+  url: string | null;
+  hostHome: string | null;
+  host: string;
+  port: number;
+  publicUrl: string | null;
+  pid?: number;
+  hcTerminal?: string | null;
+  source?: string;
+  sources?: { file: string; key: string } | null;
+  reason?: BoardPlanReason;
+  topLevel?: boolean;
+  mount?: BoardMountMode;
+  parent?: string | null;
+  attach?: boolean;
+  attachCommand?: string | null;
+  boardParent?: string | null;
+  link?: BoardLinkPlanState | null;
+}
+
 export interface ComposedContext {
   promptFiles: PromptFileEntry[];
   skillPaths: string[];
@@ -152,7 +219,7 @@ export interface AdapterBuildInput {
   hasTaskEnvelope: boolean;
   sessionRules: string;
   trust: TrustPolicy;
-  team?: import("./core/teams.js").TeamMember;
+  team?: TeamMember;
   bot: BotDefinition;
   launch: ResolvedLaunch;
   mode: BotMode;
@@ -199,8 +266,8 @@ export interface BuiltCliCommand {
 }
 
 export interface LaunchPlan {
-  team?: import("./core/teams.js").TeamMember;
-  config: import("./core/local-config.js").EffectiveSettings;
+  team?: TeamMember;
+  config: EffectiveSettings;
   home: string;
   botHome: string;
   peerLabel: string | null;
@@ -225,7 +292,7 @@ export interface LaunchPlan {
     owner?: string;
     scope?: string;
   };
-  board: import("./core/board.js").BoardPlanState;
+  board: BoardPlanState;
   topLevel: boolean;
   boardMount: boolean;
   scope?: string;

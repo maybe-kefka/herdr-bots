@@ -1,0 +1,55 @@
+// TUI ANSI 着色、宽度适配与终端 OSC 序列。
+import {
+  truncateToWidth, visibleWidth, hyperlink,
+  } from "./pi-tui.js";
+
+export const ANSI = {
+  reset: "\x1b[0m",
+  bold: "\x1b[1m",
+  dim: "\x1b[2m",
+  reverse: "\x1b[7m",
+  red: "\x1b[31m",
+  green: "\x1b[32m",
+  yellow: "\x1b[33m",
+  blue: "\x1b[34m",
+  magenta: "\x1b[35m",
+  cyan: "\x1b[36m",
+  gray: "\x1b[90m",
+};
+
+export function bold(text: string): string { return `${ANSI.bold}${text}${ANSI.reset}`; }
+export function dim(text: string): string { return `${ANSI.dim}${text}${ANSI.reset}`; }
+export function red(text: string): string { return `${ANSI.red}${text}${ANSI.reset}`; }
+export function green(text: string): string { return `${ANSI.green}${text}${ANSI.reset}`; }
+export function yellow(text: string): string { return `${ANSI.yellow}${text}${ANSI.reset}`; }
+export function cyan(text: string): string { return `${ANSI.cyan}${text}${ANSI.reset}`; }
+export function gray(text: string): string { return `${ANSI.gray}${text}${ANSI.reset}`; }
+
+export function fitText(text: string, width: number): string {
+  return truncateToWidth(text, Math.max(0, width), "");
+}
+
+export function padText(text: string, width: number): string {
+  const safeWidth = Math.max(0, width);
+  const trimmed = fitText(text, safeWidth);
+  const visible = visibleWidth(trimmed);
+  return visible >= safeWidth ? trimmed : `${trimmed}${" ".repeat(safeWidth - visible)}`;
+}
+
+export function oscTitleSequence(title: string): string {
+  const clean = title.replace(/[\x00-\x1f\x7f]/g, " ").trim() || "bots-board";
+  return `\x1b]0;${clean}\x07\x1b]2;${clean}\x07`;
+}
+
+export function osc8Link(url: string, label: string): string {
+  const cleanUrl = url.replace(/[\x00-\x1f\x7f]/g, "");
+  return hyperlink(label, cleanUrl);
+}
+
+export function osc52CopySequence(text: string): string {
+  return `\x1b]52;c;${Buffer.from(text, "utf8").toString("base64")}\x07`;
+}
+
+export { shouldUsePlainTui } from "./mode.js";
+
+export function magentaColor(text: string): string { return `${ANSI.magenta}${text}${ANSI.reset}`; }

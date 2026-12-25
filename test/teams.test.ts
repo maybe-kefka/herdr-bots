@@ -4,8 +4,8 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PACKAGE_ROOT } from "../dist/core/paths.js";
-import { initBot, setupHome } from "../dist/core/runner.js";
+import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
+import { initBot, setupHome } from "../dist/runner/index.js";
 
 function workspace(t) {
   const root = mkdtempSync(join(tmpdir(), "hb-team-"));

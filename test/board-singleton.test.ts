@@ -4,9 +4,9 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { readBoardServerInfo } from "../dist/core/board.js";
-import { buildLaunchPlan, executeLaunchPlan, initBot, setupHome } from "../dist/core/runner.js";
-import { PACKAGE_ROOT } from "../dist/core/paths.js";
+import { readBoardServerInfo } from "../dist/board/store/index.js";
+import { buildLaunchPlan, executeLaunchPlan, initBot, setupHome } from "../dist/runner/index.js";
+import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
 import { installFakeHc } from "./support/fake-hc.mjs";
 
 const BIN = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "bots.mjs");

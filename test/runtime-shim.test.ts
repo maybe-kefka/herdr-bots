@@ -4,9 +4,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import test from "node:test";
-import { cliEntryPath } from "../dist/core/board.js";
-import { buildLaunchPlan, executeLaunchPlan, initBot, setupHome } from "../dist/core/runner.js";
-import { findLinkedWorktreeRoot, runtimeCliBinDir, runtimeCliShimKey } from "../dist/core/runtime-cli.js";
+import { cliEntryPath } from "../dist/workspace/paths.js";
+import { buildLaunchPlan, executeLaunchPlan, initBot, setupHome } from "../dist/runner/index.js";
+import { findLinkedWorktreeRoot, runtimeCliBinDir, runtimeCliShimKey } from "../dist/runner/runtime-cli.js";
 
 test("linked worktree detection and runtime shim selection stay pure filesystem reads", t => {
   const root = mkdtempSync(join(tmpdir(), "hb-runtime-shim-"));

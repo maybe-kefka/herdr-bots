@@ -1,11 +1,11 @@
 import type { Command } from "commander";
 import pc from "picocolors";
 import type { BotMode, LaunchPlan } from "../types.js";
-import { baseUrlFor } from "../core/board.js";
-import { buildLaunchPlan, executeLaunchPlan, formatCommand, launchSummary } from "../core/runner.js";
-import { resolveBotsPaths } from "../core/paths.js";
-import { initTeam, loadTeam, teamNames } from "../core/teams.js";
-import { parseFallbackOption, workspaceHomeOpts } from "./shared.js";
+import { baseUrlFor } from "../board/store/index.js";
+import { buildLaunchPlan, executeLaunchPlan, formatCommand, launchSummary } from "../runner/index.js";
+import { resolveBotsPaths } from "../workspace/paths.js";
+import { initTeam, loadTeam, teamNames } from "../workspace/teams.js";
+import { parseFallbackOption, workspaceHomeOpts } from "../workspace/cli-helpers.js";
 
 function addCommonLaunchOptions(cmd: Command, defaultCwdDesc: string): Command {
   return cmd

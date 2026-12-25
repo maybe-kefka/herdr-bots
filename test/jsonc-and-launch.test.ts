@@ -3,11 +3,11 @@ import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { parseJsonc } from "../dist/core/jsonc.js";
-import { resolveHomeDir } from "../dist/core/paths.js";
-import { loadConfig } from "../dist/core/local-config.js";
-import { resolveLaunch } from "../dist/core/launch.js";
-import { setupHome } from "../dist/core/runner.js";
+import { parseJsonc } from "../dist/workspace/jsonc.js";
+import { resolveHomeDir } from "../dist/workspace/paths.js";
+import { loadConfig } from "../dist/config/local-config.js";
+import { resolveLaunch } from "../dist/config/launch.js";
+import { setupHome } from "../dist/runner/index.js";
 
 function makeTempRoot(prefix = "hb-test-") {
   return mkdtempSync(join(tmpdir(), prefix));

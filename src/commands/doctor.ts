@@ -1,7 +1,7 @@
 import type { Command } from "commander";
 import pc from "picocolors";
-import { runDoctor } from "../core/runner.js";
-import { workspaceHomeOpts } from "./shared.js";
+import { runDoctor } from "../runner/index.js";
+import { workspaceHomeOpts } from "../workspace/cli-helpers.js";
 
 export function registerDoctorCommand(program: Command): void {
   program

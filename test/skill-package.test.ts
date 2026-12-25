@@ -7,7 +7,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
-import { PACKAGE_ROOT } from "../dist/core/paths.js";
+import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
 
 const skillSource = join(PACKAGE_ROOT, "skills", "herdr-bots");
 const rootVersion = JSON.parse(readFileSync(join(PACKAGE_ROOT, "package.json"), "utf8")).version as string;
@@ -130,7 +130,7 @@ test("Skill package manifest is minimal, private, version-synced and ships no in
   assert.equal(existsSync(join(PACKAGE_ROOT, "src", "install.ts")), false);
   assert.equal(existsSync(join(PACKAGE_ROOT, "src", "core", "global-install.ts")), false);
   assert.equal(existsSync(join(PACKAGE_ROOT, "src", "commands", "uninstall.ts")), false);
-  assert.equal(existsSync(join(PACKAGE_ROOT, "src", "core", "launchers.ts")), true);
+  assert.equal(existsSync(join(PACKAGE_ROOT, "src", "runner", "launchers.ts")), true);
 });
 
 test("isolated offline npm --install-links reproduces the global lifecycle and preserves user data", t => {

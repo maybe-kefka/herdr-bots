@@ -3,14 +3,14 @@ import { randomUUID } from "node:crypto";
 import { lstatSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { applyEdits, modify } from "jsonc-parser";
 import { cancel, confirm, intro, isCancel, outro, password, select, text } from "@clack/prompts";
-import { AdapterRegistry } from "../core/adapter-registry.js";
-import { launchName, loadConfig, type LaunchConfig, type LoadedConfig } from "../core/local-config.js";
-import { resolveBotsPaths } from "../core/paths.js";
-import { resolveLaunch } from "../core/launch.js";
-import { listBots } from "../core/registry.js";
-import { loadTeam, teamNames } from "../core/teams.js";
+import { AdapterRegistry } from "../config/adapter-registry.js";
+import { launchName, loadConfig, type LaunchConfig, type LoadedConfig } from "../config/local-config.js";
+import { resolveBotsPaths } from "../workspace/paths.js";
+import { resolveLaunch } from "../config/launch.js";
+import { listBots } from "../workspace/registry.js";
+import { loadTeam, teamNames } from "../workspace/teams.js";
 import type { BotsPaths } from "../types.js";
-import { addWorkspaceOption, workspaceHomeOpts } from "./shared.js";
+import { addWorkspaceOption, workspaceHomeOpts } from "../workspace/cli-helpers.js";
 
 function target(paths: BotsPaths, config: LoadedConfig, bot?: string, id?: string) {
   if (!id) return { path: bot ? ["bots", bot, "launch"] : ["defaults", "launch"], botRef: bot };

@@ -3,11 +3,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
-import { buildLaunchPlan, initBot, runDoctor, setupHome } from "../dist/core/runner.js";
-import { writeRepoDoc } from "../dist/core/repo-docs.js";
-import { initTeam } from "../dist/core/teams.js";
-import { resolveBotsPaths } from "../dist/core/paths.js";
-import { PACKAGE_ROOT } from "../dist/core/paths.js";
+import { buildLaunchPlan, initBot, runDoctor, setupHome } from "../dist/runner/index.js";
+import { writeRepoDoc } from "../dist/workspace/repo-docs.js";
+import { initTeam } from "../dist/workspace/teams.js";
+import { resolveBotsPaths } from "../dist/workspace/paths.js";
+import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
 
 function fixture(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), "hb-context-"));

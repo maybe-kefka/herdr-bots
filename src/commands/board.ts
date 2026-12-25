@@ -3,12 +3,12 @@ import { resolve } from "node:path";
 import pc from "picocolors";
 import {
   boardStatus, startBoardBackground, startBoardForeground, stopBoard, type BoardStatusReport,
-} from "../core/board-service.js";
-import { runBoardLinkMode } from "../core/board-link.js";
-import { readBoardHost, readBoardPort, readBoardPublicUrl } from "../core/board-address.js";
-import { resolveBoardSettings } from "../core/board-config.js";
-import { resolveBotsPaths } from "../core/paths.js";
-import { workspaceHomeOpts } from "./shared.js";
+} from "../board/lifecycle/index.js";
+import { runBoardLinkMode } from "../board/lifecycle/board-link.js";
+import { readBoardHost, readBoardPort, readBoardPublicUrl } from "../config/board-address.js";
+import { resolveBoardSettings } from "../config/board-config.js";
+import { resolveBotsPaths } from "../workspace/paths.js";
+import { workspaceHomeOpts } from "../workspace/cli-helpers.js";
 
 function printBoardReport(report: BoardStatusReport, asJson: boolean, title?: string): void {
   if (asJson) {

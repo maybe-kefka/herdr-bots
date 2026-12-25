@@ -5,13 +5,13 @@ import { existsSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildCliCommand, renderComposedPrompt } from "../dist/adapters/index.js";
-import { writeBotMemory } from "../dist/core/docs-store.js";
-import { PACKAGE_ROOT } from "../dist/core/paths.js";
-import { getBot } from "../dist/core/registry.js";
-import { resolveBotsPaths as resolveBotPaths } from "../dist/core/paths.js";
-import { encodeRepoPath, resolveRepoContext, writeRepoDoc } from "../dist/core/repo-docs.js";
-import { initTeam } from "../dist/core/teams.js";
-import { buildLaunchPlan, executeLaunchPlan, initBot, setupHome } from "../dist/core/runner.js";
+import { writeBotMemory } from "../dist/workspace/docs-store.js";
+import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
+import { getBot } from "../dist/workspace/registry.js";
+import { resolveBotsPaths as resolveBotPaths } from "../dist/workspace/paths.js";
+import { encodeRepoPath, resolveRepoContext, writeRepoDoc } from "../dist/workspace/repo-docs.js";
+import { initTeam } from "../dist/workspace/teams.js";
+import { buildLaunchPlan, executeLaunchPlan, initBot, setupHome } from "../dist/runner/index.js";
 
 function makeTempRoot(prefix = "hb-repo-") {
   return mkdtempSync(join(tmpdir(), prefix));

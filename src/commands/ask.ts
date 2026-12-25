@@ -4,11 +4,11 @@ import { dirname, resolve } from "node:path";
 import {
   createBoardItem, parseFieldSpec, parseSpecFields, tokenUrlFor, validateFields,
   type BoardField, type BoardItem,
-} from "../core/board.js";
-import { discoverWorkspaceBoard, registerBoardWorkspace } from "../core/board-service.js";
-import { parseJsonc } from "../core/jsonc.js";
-import { resolveBotsPaths } from "../core/paths.js";
-import { addWorkspaceOption, workspaceHomeOpts } from "./shared.js";
+} from "../board/store/index.js";
+import { discoverWorkspaceBoard, registerBoardWorkspace } from "../board/lifecycle/index.js";
+import { parseJsonc } from "../workspace/jsonc.js";
+import { resolveBotsPaths } from "../workspace/paths.js";
+import { addWorkspaceOption, workspaceHomeOpts } from "../workspace/cli-helpers.js";
 
 interface AskSpec {
   title?: string;
