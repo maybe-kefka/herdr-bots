@@ -257,3 +257,57 @@ test("terminal scroll follow ignores programmatic and horizontal scroll while pa
   assert.equal(resolveFollowAfterScroll({ previousTop: 300, nextTop: 420, targetTop: 420, maxScroll: 1800 }), true);
   assert.equal(resolveFollowAfterScroll({ previousTop: 300, nextTop: 1780, targetTop: 420, maxScroll: 1800 }), true);
 });
+
+test("board UI brand header renders a live connection count pill with accessible lifecycle semantics", () => {
+  const css = readFileSync(join(bundledDir, "styles.css"), "utf8");
+  const js = readFileSync(join(bundledDir, "app.js"), "utf8");
+  const mainSource = readFileSync(join(PACKAGE_ROOT, "src", "board-ui", "main.tsx"), "utf8");
+
+  // Live state wiring: initial payload + SSE lifecycle updates without reload, no unsanitized HTML.
+  assert.match(mainSource, /source\.addEventListener\("lifecycle"/, "board UI must listen to SSE lifecycle events");
+  assert.match(mainSource, /applyLifecycle/, "board UI must apply lifecycle snapshots from initial state and SSE");
+  assert.match(mainSource, /data\.lifecycle/, "items/ready payload lifecycle must feed the badge");
+  assert.match(mainSource, /setClockNow\(Date\.now\(\)\)/, "countdown tooltip refreshes from shutdownAt");
+  assert.equal(/dangerouslySetInnerHTML/.test(mainSource), false);
+
+  // Brand header markup keeps the 52px shell and adds the numeric badge beside herdr-bots / board.
+  const brandRule = cssRuleBody(css, ".c-side-brand");
+  assert.match(brandRule, /height\s*:\s*52px/, ".c-side-brand stays exactly 52px");
+  assert.match(brandRule, /align-items\s*:\s*center/);
+  assert.match(brandRule, /padding\s*:\s*0 16px 0 20px/);
+  assert.match(cssRuleBody(css, ".c-top-strip"), /height\s*:\s*52px/, ".c-top-strip stays exactly 52px");
+  assert.match(mainSource, /class="c-brand-sub">board<\/span>[\s\S]*?c-conn-badge/, "badge sits beside the board label in .c-side-brand");
+  assert.match(mainSource, /class=\{`c-conn-badge is-\$\{badge\.tone\}`\}/);
+  assert.match(mainSource, /title=\{badge\.title\}/);
+  assert.match(mainSource, /aria-label=\{badge\.title\}/);
+  assert.match(mainSource, /data-active-sessions=\{lifecycle\.activeSessions\}/);
+  assert.match(mainSource, /\{badge\.text\}/, "badge renders the numeric activeSessions text");
+  assert.match(mainSource, /const count = lifecycle\.activeSessions;/);
+
+  // Tabular numeric pill states: active cobalt/slate, countdown amber, persistent zero neutral muted.
+  const badgeRule = cssRuleBody(css, ".c-conn-badge");
+  assert.match(badgeRule, /font-variant-numeric\s*:\s*tabular-nums/);
+  assert.match(badgeRule, /font-family\s*:\s*var\(--font-mono\)/);
+  assert.match(badgeRule, /display\s*:\s*inline-flex/);
+  assert.match(badgeRule, /border-radius\s*:\s*var\(--radius-pill\)/);
+  assert.match(badgeRule, /flex-shrink\s*:\s*0/);
+  assert.match(badgeRule, /margin-left\s*:\s*auto/);
+  assert.match(cssRuleBody(css, ".c-conn-badge.is-active"), /var\(--accent\)/);
+  assert.match(cssRuleBody(css, ".c-conn-badge.is-countdown"), /var\(--warn\)/);
+  assert.match(cssRuleBody(css, ".c-conn-badge.is-muted"), /var\(--ink-muted\)/);
+
+  // Accessible title/aria semantics match the brief for every lifecycle state.
+  assert.match(mainSource, /`\$\{count\} 个活跃连接维持看板运行（归零后 \$\{graceSec\}s 自动关闭）`/);
+  assert.match(mainSource, /`0 个活跃连接（看板将在 \$\{remainingSec\}s 内自动关闭）`/);
+  assert.match(mainSource, /"0 个活跃连接（自动托管模式）"/);
+  assert.match(mainSource, /`\$\{count\} 个活跃连接（常驻模式，不会自动关闭）`/);
+  assert.match(mainSource, /lifecycle\.autoShutdown && count === 0 && Number\.isFinite\(shutdownAtMs\)/, "countdown tone requires autoShutdown, zero sessions and shutdownAt");
+  assert.match(mainSource, /if \(count > 0\) tone = "active";/);
+  assert.match(mainSource, /else if \(countingDown\) tone = "countdown";/);
+
+  // Bundled offline assets carry the badge and lifecycle listener.
+  for (const marker of ["c-conn-badge", "is-countdown", "is-muted", "lifecycle", "shutdownAt", "autoShutdown"]) {
+    assert.ok(js.includes(marker) || css.includes(marker), `bundled assets missing ${marker}`);
+  }
+  assert.doesNotMatch(js, /https?:\/\/[^\s"']*(?:fonts|cdn|unpkg|jsdelivr)/i, "badge must not add external resources");
+});

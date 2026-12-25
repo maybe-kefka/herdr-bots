@@ -7,6 +7,7 @@ import { writeBotDoc } from "../dist/core/docs-store.js";
 import { loadPeers, parseBotRef } from "../dist/core/peers.js";
 import { getBot, listBots } from "../dist/core/registry.js";
 import { buildLaunchPlan, initBot, setupHome } from "../dist/core/runner.js";
+import { runtimeCliBinDir } from "../dist/core/runtime-cli.js";
 
 function makeTempRoot(prefix = "hb-peer-") {
   return mkdtempSync(join(tmpdir(), prefix));
@@ -130,7 +131,7 @@ test("cross-repo peer addressing supports <peer>:<bot> and <path>:<bot> with iso
     assert.equal(plan.botHome, coordHome);
     assert.equal(plan.bot.dir, join(coordHome, ".herdr-bots", "bots", "reviewer"));
     assert.ok(plan.cliCommand.sessionsDir?.startsWith(join(projectHome, ".herdr-bots", "runtime", "sessions")));
-    assert.equal(plan.childEnvVars.PATH.split(delimiter)[0], join(projectHome, ".herdr-bots", "runtime", "bin"));
+    assert.equal(plan.childEnvVars.PATH.split(delimiter)[0], runtimeCliBinDir(projectHome));
     if (process.platform !== "win32") {
       assert.ok(plan.hcCommand?.args.includes(`PATH=${plan.childEnvVars.PATH}`));
       assert.ok(plan.hcCommand?.args.includes(`HERDR_BOTS_HOME=${projectHome}`));

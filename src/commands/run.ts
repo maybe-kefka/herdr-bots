@@ -130,11 +130,12 @@ function printLaunchPlan(plan: LaunchPlan, asJson: boolean): void {
         : "parent=-";
     const attach = board.attach ? `attach=${board.attachCommand ?? "hc attach --history 200 <id>"}` : "attach=off";
     const boardParent = `board-parent=${board.boardParent ?? "-"}`;
+    const link = `link=${board.link?.name ?? "-"}`;
     const mount = `mount=${board.mount ?? "-"}`;
     const state = board.action === "reuse"
       ? `reuse ${board.url}${board.hostHome ? ` (hostHome=${board.hostHome})` : ""}`
       : `will-start ${baseUrlFor(board.host, board.port, board.publicUrl)} on run`;
-    console.log(`${pc.dim("board:")}    ${state} [${parent}; ${attach}; ${mount}; ${boardParent}]`);
+    console.log(`${pc.dim("board:")}    ${state} [${parent}; ${attach}; ${mount}; ${boardParent}; ${link}]`);
   } else {
     const why = boardReasonLabel(plan.board.reason);
     console.log(`${pc.dim("board:")}    disabled (${why})`);
@@ -206,7 +207,7 @@ function registerTeamCommands(program: Command, passthrough: string[]) {
         for (const { role, bot, mode, spawn, launch, trust, board } of roles) {
           const boardAttach = board.attach ? (board.attachCommand ?? "hc attach --history 200 <id>") : "off";
           const boardText = board.enabled
-            ? ` board=${board.action}${board.url ? ` ${board.url}` : ""}[parent=${board.parent ?? "-"};attach=${boardAttach};mount=${board.mount ?? "-"};board-parent=${board.boardParent ?? "-"}]`
+            ? ` board=${board.action}${board.url ? ` ${board.url}` : ""}[parent=${board.parent ?? "-"};attach=${boardAttach};mount=${board.mount ?? "-"};board-parent=${board.boardParent ?? "-"};link=${board.link?.name ?? "-"}]`
             : ` board=disabled(${boardReasonLabel(board.reason)})`;
           console.log(`${role} -> ${bot} (${mode}) spawn=[${spawn.join(", ")}] ${launch.cli}/${launch.provider ?? "default"}/${launch.model ?? "default"} (${launch.thinking ?? "-"}) trust=${trust}${boardText}`);
         }

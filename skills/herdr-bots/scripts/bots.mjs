@@ -160,8 +160,8 @@ var require_src = __commonJS({
 });
 
 // src/cli.ts
-import { readFileSync as readFileSync14 } from "node:fs";
-import { join as join11 } from "node:path";
+import { readFileSync as readFileSync15 } from "node:fs";
+import { join as join12 } from "node:path";
 
 // node_modules/commander/lib/error.js
 var CommanderError = class extends Error {
@@ -7011,6 +7011,8 @@ function createBoardServer(options) {
   }
   let autoShutdown = Boolean(options.autoShutdown);
   let everAcquired = false;
+  let idleShutdownAt = null;
+  let publishedLifecycleSignature = "";
   const sessions = /* @__PURE__ */ new Map();
   let idleTimer = null;
   let sessionSweep = null;
@@ -7076,15 +7078,35 @@ function createBoardServer(options) {
   function persistWorkspaces() {
     atomicWriteJson(paths.workspacesFile, { workspaces }, 384);
   }
+  function lifecycleSnapshot() {
+    const countingDown = Boolean(autoShutdown && everAcquired && sessions.size === 0 && idleTimer && idleShutdownAt);
+    return {
+      activeSessions: sessions.size,
+      autoShutdown,
+      idleGraceMs,
+      shutdownAt: countingDown ? idleShutdownAt : null
+    };
+  }
+  function publishLifecycle() {
+    const snapshot = lifecycleSnapshot();
+    const signature = JSON.stringify(snapshot);
+    if (signature === publishedLifecycleSignature) return;
+    publishedLifecycleSignature = signature;
+    broadcast("lifecycle", snapshot);
+  }
   function clearIdleShutdown() {
-    if (!idleTimer) return;
-    clearTimeout(idleTimer);
-    idleTimer = null;
+    if (idleTimer) {
+      clearTimeout(idleTimer);
+      idleTimer = null;
+    }
+    idleShutdownAt = null;
   }
   function scheduleIdleShutdown() {
     if (stopped || !autoShutdown || !everAcquired || sessions.size > 0 || idleTimer) return;
+    idleShutdownAt = new Date(Date.now() + idleGraceMs).toISOString();
     idleTimer = setTimeout(() => {
       idleTimer = null;
+      idleShutdownAt = null;
       if (stopped || !autoShutdown || sessions.size > 0) return;
       void controller.stop();
     }, idleGraceMs);
@@ -7093,6 +7115,7 @@ function createBoardServer(options) {
   function persistInstance() {
     autoShutdown = false;
     clearIdleShutdown();
+    publishLifecycle();
   }
   function validateSessionId(value) {
     if (typeof value !== "string" || !value.trim() || value.length > 256 || value.includes("\0")) {
@@ -7130,7 +7153,10 @@ function createBoardServer(options) {
       }
     }
     for (const id of removed) sessions.delete(id);
-    if (sessions.size === 0) scheduleIdleShutdown();
+    if (removed.length > 0) {
+      if (sessions.size === 0) scheduleIdleShutdown();
+      publishLifecycle();
+    }
   }
   function collectItems() {
     const result = [];
@@ -7168,7 +7194,7 @@ data: ${JSON.stringify(data)}
     }
   }
   function broadcastItems() {
-    broadcast("items", { hostHome: home, items: collectItems() });
+    broadcast("items", { hostHome: home, items: collectItems(), lifecycle: lifecycleSnapshot() });
   }
   function broadcastWorkspaces() {
     broadcast("workspaces", { hostHome: home, workspaces: [...workspaces] });
@@ -7217,7 +7243,7 @@ data: ${JSON.stringify(data)}
       const address = String(raw.address ?? "");
       const detail = hcGetTerminal(address, { ...hcOptions, timeout: 2e3 });
       const view = buildTerminalView(raw, detail, openTargets, home, workspaces);
-      if (view.labels.kind === "board") continue;
+      if (view.labels.kind === "board" || view.labels.kind === "board-link") continue;
       views.push(view);
     }
     for (const session of [...terminalStreams]) {
@@ -7380,8 +7406,9 @@ data: ${JSON.stringify(data)}
     const raw = hcGetTerminal(id, { ...hcOptions, timeout: 2e3 });
     if (!raw) throw Object.assign(new Error("Terminal not found"), { statusCode: 404 });
     const labels = isRecord(raw.labels) ? raw.labels : {};
-    if (labels.kind === "board") {
-      throw Object.assign(new Error("The board terminal cannot be managed through the board API"), { statusCode: 403 });
+    if (labels.kind === "board" || labels.kind === "board-link") {
+      const message = labels.kind === "board-link" ? "Board link terminals cannot be managed through the board API" : "The board terminal cannot be managed through the board API";
+      throw Object.assign(new Error(message), { statusCode: 403 });
     }
     return id;
   }
@@ -7416,13 +7443,14 @@ data: ${JSON.stringify(data)}
         sendJson(res, 405, { error: "method not allowed" });
         return;
       }
+      const lifecycle = lifecycleSnapshot();
       sendJson(res, 200, {
         ok: true,
         pid: process.pid,
         home,
         port: actualPort,
-        autoShutdown,
-        activeSessions: sessions.size
+        ...lifecycle,
+        lifecycle
       });
       return;
     }
@@ -7527,6 +7555,7 @@ data: ${JSON.stringify(data)}
         sessions.set(sessionId, lease);
         everAcquired = true;
         clearIdleShutdown();
+        publishLifecycle();
         sendJson(res, 200, { ok: true, sessionId, activeSessions: sessions.size, autoShutdown });
         return;
       }
@@ -7535,6 +7564,7 @@ data: ${JSON.stringify(data)}
         const sessionId = validateSessionId(body.sessionId);
         sessions.delete(sessionId);
         scheduleIdleShutdown();
+        publishLifecycle();
         sendJson(res, 200, { ok: true, sessionId, activeSessions: sessions.size, autoShutdown });
         return;
       }
@@ -7550,7 +7580,7 @@ data: ${JSON.stringify(data)}
           const registered = findRegistered(filterHome);
           items = registered ? items.filter((item) => sameWorkspace(item.home, registered)) : [];
         }
-        sendJson(res, 200, { hostHome: home, workspaces: [...workspaces], items });
+        sendJson(res, 200, { hostHome: home, workspaces: [...workspaces], items, lifecycle: lifecycleSnapshot() });
         return;
       }
       if (pathname === "/api/items/submit" && method === "POST") {
@@ -7961,8 +7991,9 @@ data: ${JSON.stringify({ id, mode: "live", cols, rows, state })}
           "Referrer-Policy": "no-referrer"
         });
         refreshTerminals("sse-initial");
+        const lifecycle = lifecycleSnapshot();
         res.write(`event: ready
-data: ${JSON.stringify({ pid: process.pid, home, hostHome: home })}
+data: ${JSON.stringify({ pid: process.pid, home, hostHome: home, lifecycle })}
 
 `);
         res.write(`event: workspaces
@@ -7970,11 +8001,15 @@ data: ${JSON.stringify({ hostHome: home, workspaces: [...workspaces] })}
 
 `);
         res.write(`event: items
-data: ${JSON.stringify({ hostHome: home, items: collectItems() })}
+data: ${JSON.stringify({ hostHome: home, items: collectItems(), lifecycle })}
 
 `);
         res.write(`event: terminals
 data: ${JSON.stringify(terminalSnapshot)}
+
+`);
+        res.write(`event: lifecycle
+data: ${JSON.stringify(lifecycle)}
 
 `);
         sseClients.add(res);
@@ -8138,11 +8173,248 @@ data: ${JSON.stringify(terminalSnapshot)}
   return controller;
 }
 
+// src/core/board-link.ts
+import { createHash } from "node:crypto";
+function positiveInteger(raw, fallback, name) {
+  if (raw === void 0 || raw.trim() === "") return fallback;
+  const trimmed = raw.trim();
+  const value = Number(trimmed);
+  if (!/^\d+$/.test(trimmed) || !Number.isInteger(value) || value < 1) {
+    throw new Error(`Invalid ${name} "${raw}": expected a positive integer.`);
+  }
+  return value;
+}
+function sanitizeNamePart(tabId) {
+  return tabId.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^[^a-z0-9]+/, "") || "tab";
+}
+function boardLinkBaseName(tabId) {
+  const cleaned = sanitizeNamePart(tabId);
+  const base = `bots-board-${cleaned}`;
+  if (base.length <= 32) return base;
+  const hash = createHash("sha256").update(tabId).digest("hex").slice(0, 8);
+  return `${base.slice(0, 23)}-${hash}`;
+}
+function liveTerminalNames(options) {
+  const names2 = /* @__PURE__ */ new Set();
+  const res = hcRun(["ls", "--all", "--json"], { ...options, timeout: 4e3 });
+  if (res.error || res.status !== 0) return names2;
+  try {
+    const parsed = JSON.parse(res.stdout);
+    if (!Array.isArray(parsed.terminals)) return names2;
+    for (const terminal of parsed.terminals) {
+      if (!isRecord(terminal)) continue;
+      if (typeof terminal.name !== "string" || !terminal.name) continue;
+      if (String(terminal.state ?? "live") !== "live") continue;
+      names2.add(terminal.name);
+    }
+  } catch {
+  }
+  return names2;
+}
+function boardLinkTerminalName(tabId, options = {}) {
+  const base = boardLinkBaseName(tabId);
+  const live = liveTerminalNames({ env: options.env });
+  if (!live.has(base)) return base;
+  for (let index = 2; index < 1e4; index++) {
+    const suffix = `-${index}`;
+    const candidate = `${base.slice(0, 32 - suffix.length)}${suffix}`;
+    if (!live.has(candidate)) return candidate;
+  }
+  const hash = createHash("sha256").update(`${tabId}:${Date.now()}`).digest("hex").slice(0, 6);
+  return `${base.slice(0, 25)}-${hash}`;
+}
+function buildBoardLinkHcArgs(options) {
+  const entry = options.cliEntry ?? cliEntryPath();
+  const node = options.nodePath ?? process.execPath;
+  const name = options.name ?? boardLinkBaseName(options.tabId);
+  const args = [
+    "run",
+    "--bg",
+    "--json",
+    "--name",
+    name,
+    "--cwd",
+    options.home,
+    "--parent",
+    options.tabId,
+    "--no-notify",
+    "--rm",
+    "--label",
+    "kind=board-link",
+    "--label",
+    `board_home=${options.hostHome}`,
+    "--label",
+    `board_url=${options.boardUrl}`,
+    "--label",
+    `session_id=${options.sessionId}`,
+    "--",
+    node,
+    entry,
+    "board",
+    "--internal-link",
+    "--home",
+    options.home,
+    "--internal-board-home",
+    options.hostHome,
+    "--internal-session-id",
+    options.sessionId
+  ];
+  if (options.bot) args.push("--internal-bot", options.bot);
+  return args;
+}
+function parseHcAddress(stdout) {
+  const lines = stdout.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  for (const candidate of [...lines.reverse(), stdout]) {
+    try {
+      const parsed = JSON.parse(candidate);
+      if (isRecord(parsed) && typeof parsed.address === "string" && parsed.address) return parsed.address;
+      if (isRecord(parsed) && typeof parsed.id === "string" && parsed.id) return parsed.id;
+    } catch {
+    }
+  }
+  return null;
+}
+function spawnBoardLinkTerminal(options) {
+  const env = options.env ?? process.env;
+  const name = boardLinkTerminalName(options.tabId, { env });
+  const args = buildBoardLinkHcArgs({ ...options, name });
+  const result = hcRun(args, { env, timeout: 15e3 });
+  if (result.error || result.status !== 0) return null;
+  const id = parseHcAddress(result.stdout ?? "");
+  if (!id) return null;
+  return { id, name, sessionId: options.sessionId, hostHome: options.hostHome };
+}
+function waitUntilGone(pid, graceMs) {
+  const deadline = Date.now() + graceMs;
+  while (Date.now() < deadline && isPidAlive(pid)) {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+  }
+}
+function terminateBoardLinkTerminal(link, options = {}) {
+  const env = options.env ?? process.env;
+  const detail = hcGetTerminal(link.id, { env, timeout: 3e3 });
+  const pid = typeof detail?.pid === "number" && Number.isInteger(detail.pid) && detail.pid > 0 ? detail.pid : null;
+  hcRun(["kill", link.id], { env, timeout: 5e3 });
+  if (pid !== null && isPidAlive(pid)) {
+    try {
+      process.kill(pid, "SIGTERM");
+    } catch {
+    }
+    waitUntilGone(pid, options.graceMs ?? 1500);
+    if (isPidAlive(pid)) {
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch {
+      }
+    }
+  }
+  const info = readBoardServerInfo(link.hostHome);
+  if (info) postBoardJsonSync(info, "POST", "/api/sessions/release", { sessionId: link.sessionId }, 1500);
+  hcRun(["rm", link.id], { env, timeout: 4e3 });
+}
+function sleep(ms) {
+  return new Promise((resolvePromise) => setTimeout(resolvePromise, ms));
+}
+async function runBoardLinkMode(options) {
+  const env = options.env ?? process.env;
+  const home = options.home;
+  const hostHome = options.hostHome;
+  const pollMs = options.pollMs ?? positiveInteger(env.BOTS_BOARD_LINK_POLL_MS, 2e3, "BOTS_BOARD_LINK_POLL_MS");
+  const maxMisses = options.maxMisses ?? positiveInteger(env.BOTS_BOARD_LINK_MAX_MISSES, 3, "BOTS_BOARD_LINK_MAX_MISSES");
+  let info = null;
+  let acquired = false;
+  let finishing = false;
+  let pollTimer = null;
+  let resolveDone = () => void 0;
+  const done = new Promise((resolvePromise) => {
+    resolveDone = resolvePromise;
+  });
+  const finish = (code) => {
+    if (finishing) return;
+    finishing = true;
+    if (pollTimer) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+    }
+    void (async () => {
+      const target2 = info;
+      if (target2) {
+        try {
+          await postBoardJson(target2, "POST", "/api/sessions/release", { sessionId: options.sessionId }, 1500);
+        } catch {
+        }
+      }
+      resolveDone(code);
+    })();
+  };
+  process.once("SIGINT", () => finish(0));
+  process.once("SIGTERM", () => finish(0));
+  process.once("SIGHUP", () => finish(0));
+  const deadline = Date.now() + 8e3;
+  while (!finishing && Date.now() < deadline) {
+    if (!info) {
+      const candidate = readBoardServerInfo(hostHome);
+      if (candidate && await probeBoardHealth(candidate, 1200)) info = candidate;
+    }
+    if (info) {
+      const payload = {
+        sessionId: options.sessionId,
+        pid: process.pid,
+        home
+      };
+      if (options.bot) payload.bot = options.bot;
+      const ownTerminal = env.HC_TERMINAL_ID;
+      if (ownTerminal) payload.hcTerminal = ownTerminal;
+      const result = await postBoardJson(info, "POST", "/api/sessions/acquire", payload, 2e3);
+      if (result.ok) {
+        acquired = true;
+        break;
+      }
+    }
+    await sleep(150);
+  }
+  if (finishing) return done;
+  if (!info || !acquired) {
+    process.stderr.write("bots board link: target board is unavailable\n");
+    return 0;
+  }
+  const targetInfo = info;
+  const openUrl = tokenUrlFor(targetInfo);
+  process.stdout.write([
+    "bots-board link active",
+    `board:   ${baseUrlFor(targetInfo.host, targetInfo.port, targetInfo.publicUrl)}`,
+    `open:    ${openUrl}`,
+    `session: ${options.sessionId}`,
+    "status:  linked; board stays available while this terminal is open",
+    "hint:    Ctrl+C or close this terminal to release the lease",
+    ""
+  ].join("\n"));
+  let misses = 0;
+  let checking = false;
+  pollTimer = setInterval(() => {
+    if (finishing || checking) return;
+    checking = true;
+    void probeBoardHealth(targetInfo, 1200).then((alive) => {
+      checking = false;
+      if (finishing) return;
+      if (alive) {
+        misses = 0;
+        return;
+      }
+      misses += 1;
+      if (misses >= maxMisses) finish(0);
+    }).catch(() => {
+      checking = false;
+    });
+  }, pollMs);
+  return done;
+}
+
 // src/core/board-service.ts
 function sleepSync(ms) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
-function sleep(ms) {
+function sleep2(ms) {
   return new Promise((resolvePromise) => setTimeout(resolvePromise, ms));
 }
 function resolveBoardOptions(options) {
@@ -8384,7 +8656,7 @@ async function startBoardForeground(options) {
       if (local && probeBoardHealthSync(local)) {
         return reuseForeground(home, local, { hcTerminal: null, source: "workspace" }, env, persistOnReuse);
       }
-      await sleep(200);
+      await sleep2(200);
     }
     throw new Error("Another board process holds the start lock and did not become healthy. Inspect .herdr-bots/runtime/board/start.lock.");
   }
@@ -8421,7 +8693,7 @@ async function startBoardForeground(options) {
         if (local && await probeBoardHealth(local)) {
           return reuseForeground(home, local, { hcTerminal: null, source: "workspace" }, env, persistOnReuse);
         }
-        await sleep(150);
+        await sleep2(150);
       }
       throw new Error(`Board port ${host}:${port} is already in use and no healthy board instance was discovered.`);
     }
@@ -8471,7 +8743,7 @@ function boardStartArgs(home, host, port, publicUrl, internalAuto, idleGraceMs) 
     String(idleGraceMs)
   ];
 }
-function hcBackgroundArgs(home, host, port, publicUrl, boardParent, internalAuto, idleGraceMs) {
+function hcBackgroundArgs(home, host, port, publicUrl, internalAuto, idleGraceMs) {
   const args = [
     "run",
     "--bg",
@@ -8480,7 +8752,7 @@ function hcBackgroundArgs(home, host, port, publicUrl, boardParent, internalAuto
     BOARD_TERMINAL_NAME,
     "--cwd",
     home,
-    ...boardParent ? ["--parent", boardParent] : ["--no-parent"],
+    "--no-parent",
     "--outlive-parent",
     "--no-notify",
     "--rm",
@@ -8557,7 +8829,7 @@ function ensureBoardRunningSyncInternal(options) {
     for (let attempt = 0; attempt < 5; attempt++) {
       cleanupFinishedBoardTerminals(hcOptions);
       const res = hcRun(
-        hcBackgroundArgs(home, host, port, publicUrl, options.boardParent ?? null, autoManaged, idleGraceMs),
+        hcBackgroundArgs(home, host, port, publicUrl, autoManaged, idleGraceMs),
         { env, timeout: 15e3 }
       );
       if (res.status === 0) {
@@ -8642,7 +8914,7 @@ async function stopBoard(options) {
   const deadline = Date.now() + (options.stopTimeoutMs ?? 6e3);
   let alive = isPidAlive(info.pid);
   while (alive && Date.now() < deadline) {
-    await sleep(100);
+    await sleep2(100);
     alive = isPidAlive(info.pid);
   }
   const healthy = alive ? await probeBoardHealth(info, 800) : false;
@@ -8745,10 +9017,12 @@ async function boardPlanState(options) {
       parent: null,
       attach: false,
       attachCommand: null,
-      boardParent: null
+      boardParent: null,
+      link: null
     };
   }
   const hcOk = hcAvailable({ env });
+  const link = herdrTab && !bg && callerTabId && hcOk ? { name: boardLinkTerminalName(callerTabId, { env }), parent: callerTabId } : null;
   const mountFor = (boardTerminal, reused) => {
     if (herdrTab) {
       return { mount: "agent", parent: callerTabId };
@@ -8784,7 +9058,8 @@ async function boardPlanState(options) {
       parent: parent2,
       attach: attach2,
       attachCommand: attach2 ? "hc attach --history 200 <id>" : null,
-      boardParent: null
+      boardParent: null,
+      link
     };
   }
   const attach = topLevel && !herdrTab && !bg && hcOk;
@@ -8805,7 +9080,8 @@ async function boardPlanState(options) {
     parent,
     attach,
     attachCommand: attach ? "hc attach --history 200 <id>" : null,
-    boardParent: herdrTab ? callerTabId : null
+    boardParent: null,
+    link
   };
 }
 
@@ -8931,6 +9207,7 @@ function registerAskCommand(program2) {
 
 // src/commands/board.ts
 var import_picocolors = __toESM(require_picocolors(), 1);
+import { resolve as resolve8 } from "node:path";
 function printBoardReport(report, asJson, title) {
   if (asJson) {
     console.log(JSON.stringify(report, null, 2));
@@ -8953,7 +9230,7 @@ function printBoardReport(report, asJson, title) {
   if (report.staleServerFile) console.log(`stale:      ${report.staleServerFile}`);
 }
 function registerBoardCommand(program2) {
-  const board = program2.command("board [action]").description("Run, inspect or stop the single-instance Kanban and ask board (default action: start)").option("--home <dir>", "Explicit workspace directory").option("-g, --global", "Use the personal workspace ~/.herdr-bots/").option("--host <addr>", "Bind address (env/config or 127.0.0.1)").option("--port <number>", "Listen port (env/config or 4317)").option("--bg", "Start managed in background via hc run --bg", false).option("--public-url <baseUrl>", "External base URL used to build direct item links").option("--json", "Output JSON", false).addOption(new Option("--internal-serve", "Internal foreground server used by --bg").hideHelp()).addOption(new Option("--internal-auto", "Internal auto-managed lifecycle used by bots run").hideHelp()).addOption(new Option("--internal-idle-grace-ms <ms>", "Internal auto-shutdown idle grace").hideHelp());
+  const board = program2.command("board [action]").description("Run, inspect or stop the single-instance Kanban and ask board (default action: start)").option("--home <dir>", "Explicit workspace directory").option("-g, --global", "Use the personal workspace ~/.herdr-bots/").option("--host <addr>", "Bind address (env/config or 127.0.0.1)").option("--port <number>", "Listen port (env/config or 4317)").option("--bg", "Start managed in background via hc run --bg", false).option("--public-url <baseUrl>", "External base URL used to build direct item links").option("--json", "Output JSON", false).addOption(new Option("--internal-serve", "Internal foreground server used by --bg").hideHelp()).addOption(new Option("--internal-auto", "Internal auto-managed lifecycle used by bots run").hideHelp()).addOption(new Option("--internal-idle-grace-ms <ms>", "Internal auto-shutdown idle grace").hideHelp()).addOption(new Option("--internal-link", "Internal lightweight board-link lease holder").hideHelp()).addOption(new Option("--internal-board-home <dir>", "Internal host workspace home for the board").hideHelp()).addOption(new Option("--internal-session-id <id>", "Internal session lease id").hideHelp()).addOption(new Option("--internal-bot <name>", "Internal bot name for the lease").hideHelp());
   board.action(async (actionRaw, opts) => {
     const action = actionRaw ?? "start";
     if (!["start", "status", "stop"].includes(action)) {
@@ -8961,6 +9238,13 @@ function registerBoardCommand(program2) {
     }
     const paths = resolveBotsPaths(workspaceHomeOpts(opts));
     const home = paths.home;
+    if (opts.internalLink) {
+      const sessionId = typeof opts.internalSessionId === "string" && opts.internalSessionId.trim() ? opts.internalSessionId.trim() : `link-${process.pid}`;
+      const hostHome = typeof opts.internalBoardHome === "string" && opts.internalBoardHome.trim() ? resolve8(opts.internalBoardHome.trim()) : home;
+      const bot = typeof opts.internalBot === "string" && opts.internalBot.trim() ? opts.internalBot.trim() : null;
+      const code = await runBoardLinkMode({ home, hostHome, sessionId, bot, env: process.env });
+      process.exit(code);
+    }
     const cliHost = opts.host === void 0 ? void 0 : readBoardHost(opts.host, "--host");
     const cliPort = opts.port === void 0 ? void 0 : readBoardPort(Number(opts.port), "--port", String(opts.port));
     let cliPublicUrl;
@@ -9617,7 +9901,7 @@ var J2 = `${import_picocolors3.default.gray(o)}  `;
 // src/core/registry.ts
 import { randomUUID } from "node:crypto";
 import { constants, copyFileSync, existsSync as existsSync9, lstatSync, readdirSync as readdirSync4, statSync as statSync5, unlinkSync } from "node:fs";
-import { isAbsolute as isAbsolute4, join as join7, resolve as resolve8 } from "node:path";
+import { isAbsolute as isAbsolute4, join as join7, resolve as resolve9 } from "node:path";
 var VALID_MODES = /* @__PURE__ */ new Set(["ro", "rw"]);
 var VALID_SPAWN = /* @__PURE__ */ new Set(["allowed", "forbidden"]);
 var BOT_NAME_RE = /^[a-z0-9][a-z0-9_-]*$/;
@@ -9635,7 +9919,7 @@ function isFile(targetPath) {
   return existsSync9(targetPath) && statSync5(targetPath).isFile();
 }
 function resolveSkillPath(botDir, entry) {
-  return isAbsolute4(entry) ? entry : resolve8(botDir, entry);
+  return isAbsolute4(entry) ? entry : resolve9(botDir, entry);
 }
 var LOCAL_INSTRUCTIONS = "AGENTS.local.md";
 var LEGACY_MEMORY = "memory.local.md";
@@ -9873,7 +10157,7 @@ function writeBotDoc(botName, {
 
 // src/core/peers.ts
 import { existsSync as existsSync11 } from "node:fs";
-import { basename as basename4, dirname as dirname8, isAbsolute as isAbsolute5, resolve as resolve9 } from "node:path";
+import { basename as basename4, dirname as dirname8, isAbsolute as isAbsolute5, resolve as resolve10 } from "node:path";
 function pathsForRef(homeOpts, callerCwd) {
   if (typeof homeOpts === "string") return resolveBotsPaths({ homeDir: homeOpts, callerCwd });
   if (homeOpts && typeof homeOpts === "object") return resolveBotsPaths({ callerCwd, ...homeOpts });
@@ -9881,7 +10165,7 @@ function pathsForRef(homeOpts, callerCwd) {
 }
 function resolvePeerTarget(target2, baseDir) {
   const expanded = expandTilde(target2.trim());
-  const abs = isAbsolute5(expanded) ? expanded : resolve9(baseDir, expanded);
+  const abs = isAbsolute5(expanded) ? expanded : resolve10(baseDir, expanded);
   return normalizeHomePath(abs);
 }
 function readPeersFile(filePath, baseHome) {
@@ -9971,7 +10255,7 @@ function parseBotRef(rawRef, { homeOpts, callerCwd = process.cwd() } = {}) {
   }
   if (looksLikePath(targetSpec)) {
     const expanded = expandTilde(targetSpec);
-    const abs = isAbsolute5(expanded) ? expanded : resolve9(callerCwd, expanded);
+    const abs = isAbsolute5(expanded) ? expanded : resolve10(callerCwd, expanded);
     const peerHome = normalizeHomePath(abs);
     return {
       raw: rawRef,
@@ -10332,27 +10616,27 @@ function registerDocCommand(program2) {
 var import_picocolors4 = __toESM(require_picocolors(), 1);
 
 // src/core/runner.ts
-import { createHash as createHash3, randomUUID as randomUUID4 } from "node:crypto";
+import { createHash as createHash5, randomUUID as randomUUID4 } from "node:crypto";
 import {
   chmodSync as chmodSync2,
   copyFileSync as copyFileSync2,
   cpSync,
   existsSync as existsSync14,
   mkdirSync as mkdirSync7,
-  readFileSync as readFileSync12,
-  realpathSync as realpathSync6,
+  readFileSync as readFileSync13,
+  realpathSync as realpathSync7,
   renameSync as renameSync3,
   rmSync as rmSync5,
-  statSync as statSync9,
+  statSync as statSync10,
   writeFileSync as writeFileSync7
 } from "node:fs";
 import { spawnSync as spawnSync4 } from "node:child_process";
-import { basename as basename6, delimiter, dirname as dirname10, join as join10, resolve as resolve11 } from "node:path";
+import { basename as basename6, delimiter, dirname as dirname11, join as join11, resolve as resolve13 } from "node:path";
 
 // src/adapters/index.ts
-import { createHash } from "node:crypto";
+import { createHash as createHash2 } from "node:crypto";
 import { existsSync as existsSync13, readFileSync as readFileSync11, readdirSync as readdirSync6, statSync as statSync8 } from "node:fs";
-import { basename as basename5, dirname as dirname9, join as join9, resolve as resolve10 } from "node:path";
+import { basename as basename5, dirname as dirname9, join as join9, resolve as resolve11 } from "node:path";
 
 // src/core/project-trust.ts
 import { realpathSync as realpathSync5, statSync as statSync7 } from "node:fs";
@@ -10449,7 +10733,7 @@ function discoverSkillIndex(skillPaths) {
   const entries = [];
   const seen = /* @__PURE__ */ new Set();
   function addSkill(file, directory) {
-    const location = resolve10(file);
+    const location = resolve11(file);
     if (seen.has(location)) return;
     seen.add(location);
     let frontmatter = {};
@@ -10465,7 +10749,7 @@ function discoverSkillIndex(skillPaths) {
     });
   }
   for (const root2 of skillPaths) {
-    const target2 = resolve10(root2);
+    const target2 = resolve11(root2);
     const info = statSync8(target2, { throwIfNoEntry: false });
     if (!info) continue;
     if (info.isFile()) {
@@ -10612,7 +10896,7 @@ function planSinglePromptFile(bot, promptFiles, homeOpts, options = {}) {
     return { path: promptFiles[0].path, composed: null };
   }
   const paths = resolveBotsPaths(homeOpts);
-  const hash = createHash("sha256").update(JSON.stringify({
+  const hash = createHash2("sha256").update(JSON.stringify({
     bot: bot.name,
     layout: options.layout ?? "file",
     sources: promptFiles.map((f) => [f.layer, f.path]),
@@ -10766,10 +11050,10 @@ function runWithEnvironment([spec, command, ...args]) {
 }
 
 // src/core/launchers.ts
-import { createHash as createHash2 } from "node:crypto";
+import { createHash as createHash3 } from "node:crypto";
 var WINDOWS_LAUNCHER_HELPER = "herdr-bots-launcher.ps1";
 function sha256(data) {
-  return createHash2("sha256").update(data).digest("hex");
+  return createHash3("sha256").update(data).digest("hex");
 }
 function shellQuote(value) {
   if (/^[a-zA-Z0-9_./:=+-]+$/.test(value)) return value;
@@ -10844,6 +11128,58 @@ function launcherFiles(platform, nodePath, cliPath) {
     files.push({ name: WINDOWS_LAUNCHER_HELPER, content: buildCmdLauncherHelperContent(nodePath, cliPath) });
   }
   return files;
+}
+
+// src/core/runtime-cli.ts
+import { createHash as createHash4 } from "node:crypto";
+import { readFileSync as readFileSync12, realpathSync as realpathSync6, statSync as statSync9 } from "node:fs";
+import { dirname as dirname10, isAbsolute as isAbsolute7, join as join10, relative as relative5, resolve as resolve12 } from "node:path";
+function canonicalPath2(target2) {
+  try {
+    return realpathSync6(target2);
+  } catch {
+    return resolve12(target2);
+  }
+}
+function isInsideDir3(target2, baseDir) {
+  const rel = relative5(canonicalPath2(baseDir), canonicalPath2(target2));
+  return rel === "" || !rel.startsWith("..") && !isAbsolute7(rel);
+}
+function findLinkedWorktreeRoot(entryPath) {
+  let dir = dirname10(resolve12(entryPath));
+  while (true) {
+    const gitPath = join10(dir, ".git");
+    let stats = null;
+    try {
+      stats = statSync9(gitPath);
+    } catch {
+      stats = null;
+    }
+    if (stats) {
+      if (!stats.isFile()) return null;
+      try {
+        if (/^\s*gitdir:/m.test(readFileSync12(gitPath, "utf8"))) return dir;
+      } catch {
+      }
+      return null;
+    }
+    const parent = dirname10(dir);
+    if (parent === dir) return null;
+    dir = parent;
+  }
+}
+function runtimeCliShimKey(nodePath, cliPath) {
+  return createHash4("sha256").update(`${nodePath}\0${cliPath}`).digest("hex").slice(0, 12);
+}
+function runtimeCliBinDir(home, options = {}) {
+  const rawEntry = options.entryPath ?? cliEntryPath();
+  const nodePath = options.nodePath ?? process.execPath;
+  const root2 = resolve12(home);
+  const runtimeDir = join10(root2, HERDR_BOTS_DIR_NAME, "runtime");
+  const normalDir = join10(runtimeDir, "bin");
+  const worktreeRoot = findLinkedWorktreeRoot(rawEntry);
+  if (!worktreeRoot || isInsideDir3(root2, worktreeRoot)) return normalDir;
+  return join10(runtimeDir, "bin-alt", runtimeCliShimKey(nodePath, rawEntry));
 }
 
 // src/core/passthrough.ts
@@ -10958,7 +11294,7 @@ function setupHome({
     requiredIgnoreLines.push("repos/");
   }
   let updatedGitignore = false;
-  const existingIgnore = existsSync14(paths.gitignoreFile) ? readFileSync12(paths.gitignoreFile, "utf8") : "";
+  const existingIgnore = existsSync14(paths.gitignoreFile) ? readFileSync13(paths.gitignoreFile, "utf8") : "";
   const existingLines = new Set(existingIgnore.split(/\r?\n/).map((l2) => l2.trim()));
   const toAppend = requiredIgnoreLines.filter((line) => !existingLines.has(line));
   if (toAppend.length > 0) {
@@ -10967,7 +11303,7 @@ function setupHome({
 `, "utf8");
     updatedGitignore = true;
   }
-  cpSync(join10(ASSETS_DIR, "schemas"), join10(paths.runtimeDir, "schemas"), { recursive: true });
+  cpSync(join11(ASSETS_DIR, "schemas"), join11(paths.runtimeDir, "schemas"), { recursive: true });
   const createdLocalConfig = !existsSync14(paths.localConfigFile);
   if (createdLocalConfig) {
     const binding = extendsConfig ? `"extends": ${JSON.stringify(extendsConfig)}` : '"defaults": { "launch": { "cli": "pi" } }';
@@ -10979,7 +11315,7 @@ function setupHome({
     writeFileSync7(paths.localConfigFile, config, { flag: "wx", mode: 384 });
   }
   function scaffold(name) {
-    if (existsSync14(join10(paths.botsDir, name))) return false;
+    if (existsSync14(join11(paths.botsDir, name))) return false;
     initBot(name, {
       homeOpts: targetHome,
       callerCwd: isPersonalWorkspace(targetHome) ? paths.metaDir : targetHome,
@@ -11010,7 +11346,7 @@ function hcTerminalName(generated, explicit) {
     throw new Error(`Invalid hc --name ${JSON.stringify(name)}. Use 1-32 characters [a-z0-9._-], start with a letter or digit and avoid terminal IDs like t7.`);
   }
   const prefix = name.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^[^a-z0-9]+/, "");
-  const hash = createHash3("sha256").update(name).digest("hex").slice(0, 8);
+  const hash = createHash5("sha256").update(name).digest("hex").slice(0, 8);
   return `${prefix.slice(0, 23) || "bot"}-${hash}`;
 }
 function isChildAgentLaunch(env = process.env) {
@@ -11060,7 +11396,7 @@ function buildAgentHcRunArgs(fields2, options) {
     args.push("env", ...Object.entries(childEnvVars).map(([k3, v2]) => `${k3}=${v2}`));
   }
   if (fields2.launch.envSource) {
-    const entry = join10(PACKAGE_ROOT, import.meta.url.endsWith(".mjs") ? "bots.mjs" : "dist/entry.js");
+    const entry = join11(PACKAGE_ROOT, import.meta.url.endsWith(".mjs") ? "bots.mjs" : "dist/entry.js");
     args.push(process.execPath, entry, "--internal-launch-env", JSON.stringify(fields2.launch.envSource));
   }
   args.push(cliCommand.cmd, ...cliCommand.args);
@@ -11095,7 +11431,7 @@ async function buildLaunchPlan(rawBotRef, options = {}) {
     bot.role = team.role;
   }
   const mode = options.mode ?? team?.mode ?? bot.mode;
-  const cwd = options.cwd ? resolve11(options.cwd) : team ? callerCwd : bot.dir;
+  const cwd = options.cwd ? resolve13(options.cwd) : team ? callerCwd : bot.dir;
   let repoContext = resolveRepoContext({
     cwd,
     repo: options.repo ?? null,
@@ -11164,7 +11500,7 @@ async function buildLaunchPlan(rawBotRef, options = {}) {
   });
   const passthrough = options.passthrough ?? [];
   validatePassthroughArgs(launch.cli, passthrough, { ephemeral: Boolean(options.ephemeral) });
-  const sessionsDir = team ? join10(callerPaths.sessionsDir, "teams", team.team, team.runId, team.role) : ref.isExternalPeer ? join10(callerPaths.sessionsDir, `${(ref.peerLabel ?? "peer").replace(/[^a-zA-Z0-9_-]+/g, "_")}--${bot.name}`) : bot.sessionsDir;
+  const sessionsDir = team ? join11(callerPaths.sessionsDir, "teams", team.team, team.runId, team.role) : ref.isExternalPeer ? join11(callerPaths.sessionsDir, `${(ref.peerLabel ?? "peer").replace(/[^a-zA-Z0-9_-]+/g, "_")}--${bot.name}`) : bot.sessionsDir;
   const hasTaskEnvelope = Boolean(options.bg && (options.brief || options.task));
   const cliCommand = await buildCliCommand(bot, launch, {
     hasTaskEnvelope,
@@ -11178,10 +11514,12 @@ async function buildLaunchPlan(rawBotRef, options = {}) {
     homeOpts: callerPaths.home
   });
   if (passthrough.length > 0) cliCommand.args = [...cliCommand.args, ...passthrough];
+  const runtimeBinDir = runtimeCliBinDir(callerPaths.home);
   const inheritedPath = (env.PATH ?? process.env.PATH ?? "").split(delimiter).filter(Boolean);
+  const shimDirs = /* @__PURE__ */ new Set([runtimeBinDir, callerPaths.runtimeBinDir]);
   const childEnvVars = {
     ...cliCommand.env,
-    PATH: [callerPaths.runtimeBinDir, ...inheritedPath.filter((p2) => p2 !== callerPaths.runtimeBinDir)].join(delimiter),
+    PATH: [runtimeBinDir, ...inheritedPath.filter((p2) => !shimDirs.has(p2))].join(delimiter),
     HERDR_BOTS_HOME: callerPaths.home,
     ...board.enabled ? { BOTS_BOARD_URL: board.url ?? baseUrlFor(board.host, board.port, board.publicUrl) } : {},
     BOTS_CURRENT_BOT: ref.isExternalPeer && team && ref.peerLabel?.startsWith(".") ? `${ref.targetHome}:${bot.name}` : ref.isExternalPeer ? ref.raw : bot.name,
@@ -11210,11 +11548,11 @@ async function buildLaunchPlan(rawBotRef, options = {}) {
   const owner = options.owner ?? env.HC_TERMINAL_ID;
   if (options.bg) {
     if (options.asyncDelivery) {
-      const files = [...new Set((options.watch ?? []).map((file) => resolve11(callerCwd, file)))];
+      const files = [...new Set((options.watch ?? []).map((file) => resolve13(callerCwd, file)))];
       for (const file of files) {
         if (existsSync14(file)) throw new Error(`Watch file already exists: ${file}. Use a fresh handoff path.`);
-        if (!statSync9(dirname10(file), { throwIfNoEntry: false })?.isDirectory()) {
-          throw new Error(`Missing watch directory: ${dirname10(file)}`);
+        if (!statSync10(dirname11(file), { throwIfNoEntry: false })?.isDirectory()) {
+          throw new Error(`Missing watch directory: ${dirname11(file)}`);
         }
       }
       const labels = ["kind=watcher"];
@@ -11236,7 +11574,7 @@ async function buildLaunchPlan(rawBotRef, options = {}) {
       }
       parts.push(options.task || `Run ${bot.name} task`);
       if (options.brief) {
-        parts.push(`ref=${resolve11(options.brief)}`);
+        parts.push(`ref=${resolve13(options.brief)}`);
       }
       if (owner) {
         parts.push(`reply="hc send ${owner}"`);
@@ -11284,19 +11622,19 @@ async function buildLaunchPlan(rawBotRef, options = {}) {
   return plan;
 }
 function materializeComposedPrompt(composed) {
-  const bundleDir = dirname10(composed.outputPath);
+  const bundleDir = dirname11(composed.outputPath);
   mkdirSync7(bundleDir, { recursive: true });
   writeFileSync7(composed.outputPath, renderComposedPrompt(composed), "utf8");
   if (basename6(composed.outputPath) === "AGENTS.md") {
-    rmSync5(join10(bundleDir, "resources"), { recursive: true, force: true });
+    rmSync5(join11(bundleDir, "resources"), { recursive: true, force: true });
   }
   for (const copy of composed.resourceCopies ?? []) {
-    mkdirSync7(dirname10(copy.destination), { recursive: true });
+    mkdirSync7(dirname11(copy.destination), { recursive: true });
     const temp = `${copy.destination}.${randomUUID4()}.tmp`;
     try {
       copyFileSync2(copy.source, temp);
       if (process.platform !== "win32") {
-        chmodSync2(temp, statSync9(copy.source).mode & 511 | 384);
+        chmodSync2(temp, statSync10(copy.source).mode & 511 | 384);
       }
       rmSync5(copy.destination, { force: true });
       renameSync3(temp, copy.destination);
@@ -11317,13 +11655,13 @@ function runChecked(cmd, args, opts = {}) {
 function materializeRuntimeCli(binDir, options = {}) {
   const platform = options.platform ?? process.platform;
   const nodePath = options.nodePath ?? process.execPath;
-  const entry = options.entryPath ?? realpathSync6(process.argv[1]);
+  const entry = options.entryPath ?? realpathSync7(process.argv[1]);
   const generated = launcherFiles(platform, nodePath, entry);
   const files = platform === "win32" ? [...generated].sort((a, b3) => Number(b3.name === WINDOWS_LAUNCHER_HELPER) - Number(a.name === WINDOWS_LAUNCHER_HELPER)) : generated;
   mkdirSync7(binDir, { recursive: true });
   const written = [];
   for (const file of files) {
-    const dest = join10(binDir, file.name);
+    const dest = join11(binDir, file.name);
     const temp = `${dest}.${randomUUID4()}.tmp`;
     try {
       writeFileSync7(temp, file.content, { mode: 493, flag: "wx" });
@@ -11468,7 +11806,6 @@ function executeLaunchPlan(plan, jsonReceipt = false, runtime = {}) {
   }
   if (plan.cliCommand.trust.warning) console.error(`Warning: ${plan.cliCommand.trust.warning}`);
   if (plan.board.enabled) {
-    const boardParent = plan.board.boardParent ?? (plan.topLevel && plan.board.mount === "agent" ? plan.board.parent ?? null : null);
     const running = ensureBoardRunningSync({
       home: plan.home,
       settings: {
@@ -11477,8 +11814,7 @@ function executeLaunchPlan(plan, jsonReceipt = false, runtime = {}) {
         publicUrl: plan.board.publicUrl
       },
       env: runtimeEnv,
-      autoManaged: true,
-      boardParent
+      autoManaged: true
     });
     const boardTerminal = running.hcTerminal ?? plan.board.hcTerminal ?? null;
     const keepAgentMount = !plan.topLevel || plan.board.mount === "agent";
@@ -11505,7 +11841,7 @@ function executeLaunchPlan(plan, jsonReceipt = false, runtime = {}) {
       plan.hcCommand.args = refreshHcBackgroundEnv(plan.hcCommand.args, plan.childEnvVars);
     }
   }
-  materializeRuntimeCli(resolveBotsPaths(plan.home).runtimeBinDir);
+  materializeRuntimeCli(runtimeCliBinDir(plan.home));
   if (plan.cliCommand.needsSessionDir && plan.cliCommand.sessionsDir) {
     mkdirSync7(plan.cliCommand.sessionsDir, { recursive: true });
   }
@@ -11521,7 +11857,20 @@ function executeLaunchPlan(plan, jsonReceipt = false, runtime = {}) {
     if (plan.topLevel && plan.board.enabled && plan.board.mount === "board" && plan.board.hcTerminal && interactive && hcAvailable({ env: childEnv })) {
       return executeForegroundAttach(plan, childEnv);
     }
-    const leaseId = acquireForegroundBoardLease(plan);
+    let link = null;
+    const linkPlan = plan.topLevel && plan.board.enabled ? plan.board.link ?? null : null;
+    if (linkPlan && plan.board.hostHome && plan.board.running && plan.board.url && hcAvailable({ env: childEnv })) {
+      link = spawnBoardLinkTerminal({
+        tabId: linkPlan.parent,
+        home: plan.home,
+        hostHome: plan.board.hostHome,
+        boardUrl: plan.board.url,
+        bot: plan.bot.name,
+        sessionId: randomUUID4(),
+        env: childEnv
+      });
+    }
+    const leaseId = link ? null : acquireForegroundBoardLease(plan);
     try {
       const res = spawnSync4(plan.cliCommand.cmd, plan.cliCommand.args, {
         cwd: plan.cwd,
@@ -11533,7 +11882,8 @@ function executeLaunchPlan(plan, jsonReceipt = false, runtime = {}) {
       }
       return res.status ?? 0;
     } finally {
-      releaseForegroundBoardLease(plan, leaseId);
+      if (link) terminateBoardLinkTerminal(link, { env: childEnv });
+      else releaseForegroundBoardLease(plan, leaseId);
     }
   }
   if (plan.hcCommand && plan.watcher && plan.taskEnvelope) {
@@ -11554,7 +11904,7 @@ function executeLaunchPlan(plan, jsonReceipt = false, runtime = {}) {
       ...[...labels, `target=${target2}`].flatMap((label) => ["--label", label]),
       "--",
       process.execPath,
-      join10(ASSETS_DIR, "dispatch-watcher.mjs"),
+      join11(ASSETS_DIR, "dispatch-watcher.mjs"),
       target2,
       plan.taskEnvelope,
       notifyOnFailure ?? "-",
@@ -11598,25 +11948,25 @@ function initBot(name, options = {}) {
     assertCanWriteTracked(callerCwd, paths.home, `creating shared bot "${name}"`);
   }
   const baseDir = options.local ? paths.localBotsDir : paths.botsDir;
-  const botDir = join10(baseDir, name);
+  const botDir = join11(baseDir, name);
   if (existsSync14(botDir)) {
     throw new Error(`Bot directory already exists: ${botDir}`);
   }
   if (options.template) {
-    const templateDir = join10(paths.templatesDir, options.template);
+    const templateDir = join11(paths.templatesDir, options.template);
     if (!existsSync14(templateDir)) {
       throw new Error(
         `Unknown bot template "${options.template}" (looked in ${paths.templatesDir}). Available templates: console, coordinator`
       );
     }
-    mkdirSync7(join10(botDir, "skills"), { recursive: true });
+    mkdirSync7(join11(botDir, "skills"), { recursive: true });
     cpSync(templateDir, botDir, { recursive: true });
     return { name, dir: botDir, local: Boolean(options.local), template: options.template };
   }
   const mode = options.mode ?? "rw";
   const spawn4 = options.spawn ?? "forbidden";
   const description = options.description ?? `${name} bot`;
-  mkdirSync7(join10(botDir, "skills"), { recursive: true });
+  mkdirSync7(join11(botDir, "skills"), { recursive: true });
   const configContent = `{
   "$schema": "../../runtime/schemas/bot.schema.json",
   "description": ${JSON.stringify(description)},
@@ -11636,8 +11986,8 @@ ${description}.
 - Operate within the assigned working directory and mode (\`${mode}\`).
 - When durable repository or role lessons emerge, record them with \`bots\` (run \`bots --skill\` for syntax).
 `;
-  writeFileSync7(join10(botDir, "bot.jsonc"), configContent, "utf8");
-  writeFileSync7(join10(botDir, "AGENTS.md"), agentsContent, "utf8");
+  writeFileSync7(join11(botDir, "bot.jsonc"), configContent, "utf8");
+  writeFileSync7(join11(botDir, "AGENTS.md"), agentsContent, "utf8");
   return { name, dir: botDir, local: Boolean(options.local), template: null };
 }
 function commandExists(cmd) {
@@ -11671,7 +12021,7 @@ async function runDoctor(homeOpts) {
   });
   checks.push({
     name: "bots-cli-skill",
-    ok: existsSync14(join10(paths.botsCliSkillDir, "SKILL.md")),
+    ok: existsSync14(join11(paths.botsCliSkillDir, "SKILL.md")),
     detail: paths.botsCliSkillDir
   });
   let configured = /* @__PURE__ */ new Map();
@@ -11741,7 +12091,7 @@ async function runDoctor(homeOpts) {
   }
   const bots = listBots(homeOpts);
   for (const bot of bots) {
-    const legacy = join10(bot.dir, "memory.local.md");
+    const legacy = join11(bot.dir, "memory.local.md");
     if (existsSync14(legacy)) {
       checks.push({ name: `instructions:${bot.name}`, ok: true, detail: bot.memoryFile === legacy ? "Using memory.local.md. Run bots setup --migrate to rename it." : "AGENTS.local.md takes precedence. Check memory.local.md for any remaining notes." });
     }
@@ -11763,7 +12113,7 @@ async function runDoctor(homeOpts) {
   try {
     const peers = loadPeers(homeOpts);
     for (const [alias, target2] of Object.entries(peers)) {
-      const hasMeta = existsSync14(join10(target2, ".herdr-bots"));
+      const hasMeta = existsSync14(join11(target2, ".herdr-bots"));
       checks.push({
         name: `peer:${alias}`,
         ok: hasMeta,
@@ -11809,8 +12159,8 @@ function registerDoctorCommand(program2) {
 }
 
 // src/commands/inbox.ts
-import { existsSync as existsSync15, readFileSync as readFileSync13 } from "node:fs";
-import { resolve as resolve12 } from "node:path";
+import { existsSync as existsSync15, readFileSync as readFileSync14 } from "node:fs";
+import { resolve as resolve14 } from "node:path";
 function printItemSummary(item) {
   console.log(`${item.id}  ${item.status}/${item.delivery?.status ?? "pending"}  ${item.scope ?? "-"}  ${item.title}`);
 }
@@ -11850,8 +12200,8 @@ function parseAnswersJson(raw, cwd) {
   const trimmed = raw.trim();
   let text = trimmed;
   if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) {
-    const file = resolve12(cwd, trimmed);
-    if (existsSync15(file)) text = readFileSync13(file, "utf8");
+    const file = resolve14(cwd, trimmed);
+    if (existsSync15(file)) text = readFileSync14(file, "utf8");
   }
   try {
     return JSON.parse(text);
@@ -12191,9 +12541,10 @@ function printLaunchPlan(plan, asJson) {
     const parent = board.mount === "board" ? `parent=${board.parent ?? "bots-board"} (outlive-parent, no-notify)` : board.mount === "agent" ? `parent=${board.parent ?? "-"} (preserved)` : "parent=-";
     const attach = board.attach ? `attach=${board.attachCommand ?? "hc attach --history 200 <id>"}` : "attach=off";
     const boardParent = `board-parent=${board.boardParent ?? "-"}`;
+    const link = `link=${board.link?.name ?? "-"}`;
     const mount = `mount=${board.mount ?? "-"}`;
     const state = board.action === "reuse" ? `reuse ${board.url}${board.hostHome ? ` (hostHome=${board.hostHome})` : ""}` : `will-start ${baseUrlFor(board.host, board.port, board.publicUrl)} on run`;
-    console.log(`${import_picocolors7.default.dim("board:")}    ${state} [${parent}; ${attach}; ${mount}; ${boardParent}]`);
+    console.log(`${import_picocolors7.default.dim("board:")}    ${state} [${parent}; ${attach}; ${mount}; ${boardParent}; ${link}]`);
   } else {
     const why = boardReasonLabel(plan.board.reason);
     console.log(`${import_picocolors7.default.dim("board:")}    disabled (${why})`);
@@ -12246,7 +12597,7 @@ function registerTeamCommands(program2, passthrough) {
       console.log(`${name} leader=${t.leader} cwd=${roles[0].cwd}`);
       for (const { role, bot, mode, spawn: spawn4, launch, trust, board } of roles) {
         const boardAttach = board.attach ? board.attachCommand ?? "hc attach --history 200 <id>" : "off";
-        const boardText = board.enabled ? ` board=${board.action}${board.url ? ` ${board.url}` : ""}[parent=${board.parent ?? "-"};attach=${boardAttach};mount=${board.mount ?? "-"};board-parent=${board.boardParent ?? "-"}]` : ` board=disabled(${boardReasonLabel(board.reason)})`;
+        const boardText = board.enabled ? ` board=${board.action}${board.url ? ` ${board.url}` : ""}[parent=${board.parent ?? "-"};attach=${boardAttach};mount=${board.mount ?? "-"};board-parent=${board.boardParent ?? "-"};link=${board.link?.name ?? "-"}]` : ` board=disabled(${boardReasonLabel(board.reason)})`;
         console.log(`${role} -> ${bot} (${mode}) spawn=[${spawn4.join(", ")}] ${launch.cli}/${launch.provider ?? "default"}/${launch.model ?? "default"} (${launch.thinking ?? "-"}) trust=${trust}${boardText}`);
       }
       return;
@@ -12392,7 +12743,7 @@ Use Node.js 20+, hc and an authenticated coding CLI. Each template flag works in
 
 - **Workspace selection.** Choose \`--home <dir>\` or \`-g|--global\` for the personal workspace \`~/.herdr-bots/\`. The two flags are mutually exclusive. Otherwise \`setup\` targets the current directory. Existing workspace selection uses \`$HERDR_BOTS_HOME\` then the nearest ancestor with \`.herdr-bots/\`. Ordinary projects skip the personal workspace.
 - **Execution directory.** \`--cwd\` sets where the agent works. An ordinary bot, including the Console and Coordinator templates, defaults to its bot directory. Teams, child roles and calls with \`-g\` use the caller's cwd. Pass \`--cwd .\` for the current project.
-- **Runtime.** Agents inherit \`HERDR_BOTS_HOME\` and the caller's \`.herdr-bots/runtime/bin/bots\` on \`PATH\`. Windows uses \`bots\` for Git Bash and code-page-independent \`bots.cmd\` with \`herdr-bots-launcher.ps1\` for cmd and PowerShell. Previews leave the shim untouched.
+- **Runtime.** Agents inherit \`HERDR_BOTS_HOME\` and the caller's \`.herdr-bots/runtime/bin/bots\` on \`PATH\`. When the CLI entry lives inside a linked Git worktree whose checkout differs from \`callerHome\`, the caller \`runtime/bin\` stays untouched and the shim materializes under \`.herdr-bots/runtime/bin-alt/<hash>/\` with that directory prepended instead. Windows uses \`bots\` for Git Bash and code-page-independent \`bots.cmd\` with \`herdr-bots-launcher.ps1\` for cmd and PowerShell. Previews leave the shim untouched.
 - **Repository scripts.** During guided setup, read \`package.json\` scripts, hooks and package manager details without executing them. Reuse an equivalent entry such as \`npm run bots -- run console --cwd .\`. Skip projects without scripts support. Show the exact file, unused name and commands and get explicit consent before editing.
 - **Optional global command.** Follow the [npm preflight](${setupGuide.href}#optional-global-command). Inspect \`npm prefix -g\` and back up conflicting launchers or package directories. npm may replace files on update. Never use \`--force\`. Copy with \`npm install -g --install-links <local Skill directory>\` and remove with \`npm uninstall -g herdr-bots\`. npm's install scope leaves workspace selection unchanged.
 
@@ -12408,7 +12759,7 @@ Use Node.js 20+, hc and an authenticated coding CLI. Each template flag works in
 
 ## Ask the user on the board
 
-\`bots board [start]\` (or \`--bg\`) runs the unique local Kanban and ask board; \`bots board status --json\` and \`bots board stop --json\` inspect or stop it. For parallel tasks waiting on a decision, structured choice, approval or form, use \`bots ask\` with \`--title\`, optional \`--summary\`, \`--scope\`, \`--reply-to\`, repeatable \`--field\`, \`--file\` and \`--spec\`. Its text and \`--json\` output contain \`id\`, \`url\`, \`boardRunning\`, \`replyTo\` and \`nextStep\`/\`guidance\`: send the direct URL to the user and wait for the \`[BOARD_REPLY]\` message after they submit. \`--field\` uses \`name:type:label[:opts][:required][:default=value]\` with \`text\`, \`textarea\`, \`select\`, \`multiselect\` and \`boolean\`; non-option types may omit options and order \`required\`/\`default=\` freely, and default values may contain colons. Use \`bots inbox ls/show/reply\` when no browser is available; it shares validation, atomic save and \`hc send\` delivery with the web form. Top-level \`run\` / \`team run\` auto-detect or start the unique \`bots-board\` when local \`hc\` is available, mount with \`--parent <boardId> --outlive-parent --no-notify\`, and pass the non-sensitive \`BOTS_BOARD_URL\`; in a \`herdr-app\` Tab (caller terminal has non-empty \`labels["herdr.tab"]\`) the bot runs directly in the current Tab, a missing board starts with \`--parent <callerTabId> --outlive-parent --no-notify --rm\`, and an existing healthy board is reused. Child derivations keep their original parent/owner, explicit \`--bg\` in a herdr Tab keeps \`--parent <callerTabId>\`, plain terminals keep the board mount and foreground TTY \`hc run --bg\` + \`hc attach --history 200\`, and \`--no-board\` or config \`board: false\` disables. Foreground \`bots board\` reports its labeled \`hcTerminal\` and handles \`SIGHUP\` with the same graceful cleanup as \`SIGINT\`/\`SIGTERM\`. \`resolve\` stays strictly read-only and shows mount, parent, attach and \`boardParent\` plans. The token stays in \`0600\` \`server.json\`, never in \`hc\` labels or arguments. Workspace \`config.local.jsonc\` (including \`extends\` layers) supports a top-level \`board\` object with \`host\`, \`port\` and \`publicUrl\`, merged field by field; \`publicUrl: null\` clears an inherited value, and \`host\` accepts \`iface:<name>\` resolved through pure Node \`os.networkInterfaces()\` to the first non-internal IPv4 address (falling back to the first IPv4 address) with actionable errors listing available interfaces. Precedence is \`bots board\` CLI flags (\`--host\`/\`--port\`/\`--public-url\`) > environment (\`BOTS_BOARD_HOST\`/\`BOTS_BOARD_PORT\`/\`BOTS_BOARD_PUBLIC_URL\`) > top-level \`board\` > defaults (\`127.0.0.1\`/\`4317\`/\`null\`) across \`board\`, \`run\`, \`resolve\`, \`team run\`, \`team resolve\`, \`ask\` and \`inbox\`. Non-loopback hosts and \`publicUrl\` feed binding, discovery, auth cookies, CSRF/Origin checks, SSE events, terminal streams and direct links. Explicit \`bots board\` / \`--bg\` instances stay persistent; boards auto-started by \`run\` / \`team run\` pass \`--internal-auto\` and track authenticated session leases: foreground direct runs hold a lease on the wrapper PID, while \`hc run --bg\` runs hold a lease on the spawned agent \`hcTerminal\`. Once the last lease ends, auto-managed boards wait an idle grace (default 30 seconds, integer milliseconds via \`BOTS_BOARD_IDLE_GRACE_MS\`), then stop gracefully and remove \`server.json\` and the start lock; explicit board reuse promotes an auto-managed instance to persistent mode and cancels the idle timer. \`/api/sessions/acquire\`, \`/api/sessions/release\`, \`/api/lifecycle/persist\`, \`/api/health\` and \`bots board status --json\` expose \`autoShutdown\` and \`activeSessions\`. [Board guide](${boardGuide.href}) covers the refined three-pane Web UI, terminal drawer, Markdown safety, multi-workspace registration, delivery retry/forwarding and security guardrails.
+\`bots board [start]\` (or \`--bg\`) runs the unique local Kanban and ask board; \`bots board status --json\` and \`bots board stop --json\` inspect or stop it. For parallel tasks waiting on a decision, structured choice, approval or form, use \`bots ask\` with \`--title\`, optional \`--summary\`, \`--scope\`, \`--reply-to\`, repeatable \`--field\`, \`--file\` and \`--spec\`. Its text and \`--json\` output contain \`id\`, \`url\`, \`boardRunning\`, \`replyTo\` and \`nextStep\`/\`guidance\`: send the direct URL to the user and wait for the \`[BOARD_REPLY]\` message after they submit. \`--field\` uses \`name:type:label[:opts][:required][:default=value]\` with \`text\`, \`textarea\`, \`select\`, \`multiselect\` and \`boolean\`; non-option types may omit options and order \`required\`/\`default=\` freely, and default values may contain colons. Use \`bots inbox ls/show/reply\` when no browser is available; it shares validation, atomic save and \`hc send\` delivery with the web form. Top-level \`run\` / \`team run\` auto-detect or start the unique \`bots-board\` when local \`hc\` is available, mount plain terminals with \`--parent <boardId> --outlive-parent --no-notify\`, and pass the non-sensitive \`BOTS_BOARD_URL\`; the single \`bots-board\` server always starts detached with \`--no-parent --outlive-parent --no-notify --rm\`. In a \`herdr-app\` Tab (caller terminal has non-empty \`labels["herdr.tab"]\`) top-level foreground launches the bot directly in the current Tab and spawns one lightweight \`kind=board-link\` child terminal (\`--parent <callerTabId> --no-notify --rm\`, name \`bots-board-<callerTabId>\` with collision suffix) that holds the sole session lease, prints a concise status block with the clickable token \`openUrl\`, releases on \`SIGINT\`/\`SIGTERM\`/\`SIGHUP\` or Bot exit, and falls back to the wrapper PID lease if spawn fails. Child derivations keep their original parent/owner, explicit \`--bg\` in a herdr Tab keeps \`--parent <callerTabId>\` and its own agent lease, plain terminals keep the board mount and foreground TTY \`hc run --bg\` + \`hc attach --history 200\`, and \`--no-board\` or config \`board: false\` disables. Foreground \`bots board\` reports its labeled \`hcTerminal\` and handles \`SIGHUP\` with the same graceful cleanup as \`SIGINT\`/\`SIGTERM\`. \`resolve\` stays strictly read-only and shows mount, parent, attach, \`boardParent\` (always null) and planned \`link\` metadata. The token stays in \`0600\` \`server.json\`, never in \`hc\` labels or arguments. Workspace \`config.local.jsonc\` (including \`extends\` layers) supports a top-level \`board\` object with \`host\`, \`port\` and \`publicUrl\`, merged field by field; \`publicUrl: null\` clears an inherited value, and \`host\` accepts \`iface:<name>\` resolved through pure Node \`os.networkInterfaces()\` to the first non-internal IPv4 address (falling back to the first IPv4 address) with actionable errors listing available interfaces. Precedence is \`bots board\` CLI flags (\`--host\`/\`--port\`/\`--public-url\`) > environment (\`BOTS_BOARD_HOST\`/\`BOTS_BOARD_PORT\`/\`BOTS_BOARD_PUBLIC_URL\`) > top-level \`board\` > defaults (\`127.0.0.1\`/\`4317\`/\`null\`) across \`board\`, \`run\`, \`resolve\`, \`team run\`, \`team resolve\`, \`ask\` and \`inbox\`. Non-loopback hosts and \`publicUrl\` feed binding, discovery, auth cookies, CSRF/Origin checks, SSE events, terminal streams and direct links. Explicit \`bots board\` / \`--bg\` instances stay persistent; boards auto-started by \`run\` / \`team run\` pass \`--internal-auto\` and track authenticated session leases: herdr Tab foreground launches hold a lease through their \`board-link\` terminal, plain-terminal direct foreground runs hold a lease on the wrapper PID, and \`hc run --bg\` runs hold a lease on the spawned agent \`hcTerminal\`. Once the last lease ends, auto-managed boards wait an idle grace (default 30 seconds, integer milliseconds via \`BOTS_BOARD_IDLE_GRACE_MS\`), then stop gracefully and remove \`server.json\` and the start lock; explicit board reuse promotes an auto-managed instance to persistent mode and cancels the idle timer. \`/api/sessions/acquire\`, \`/api/sessions/release\`, \`/api/lifecycle/persist\`, \`/api/health\`, \`/api/items\` and SSE \`lifecycle\` expose \`{ activeSessions, autoShutdown, idleGraceMs, shutdownAt }\`; the board Web UI shows a live tabular badge in \`.c-side-brand\`, and \`bots board status --json\` reports \`autoShutdown\` and \`activeSessions\`. [Board guide](${boardGuide.href}) covers the refined three-pane Web UI, terminal drawer, Markdown safety, multi-workspace registration, delivery retry/forwarding and security guardrails.
 
 ## Create bots and teams
 
@@ -12449,7 +12800,7 @@ function readPackageVersion() {
     return "0.1.0";
   }
   try {
-    const pkg = JSON.parse(readFileSync14(join11(PACKAGE_ROOT, "package.json"), "utf8"));
+    const pkg = JSON.parse(readFileSync15(join12(PACKAGE_ROOT, "package.json"), "utf8"));
     return pkg.version ?? "0.0.0";
   } catch {
     return "0.0.0";

@@ -28,11 +28,13 @@ import { listRepoDocs, resolveRepoContext } from "./repo-docs.js";
 import { launchEnvironment, parentEnvironment } from "./launch-env.js";
 import { configuredCommands, resolveLaunch } from "./launch.js";
 import { launcherFiles, WINDOWS_LAUNCHER_HELPER } from "./launchers.js";
+import { runtimeCliBinDir } from "./runtime-cli.js";
 import { baseUrlFor, BOARD_TERMINAL_NAME, detectHerdrTabId, hcAvailable, hcGetTerminal, hcRun, isRecord } from "./board.js";
 import { resolveBoardSettings } from "./board-config.js";
 import {
   acquireBoardSessionSync, boardPlanState, ensureBoardRunningSync, releaseBoardSessionSync,
 } from "./board-service.js";
+import { spawnBoardLinkTerminal, terminateBoardLinkTerminal, type BoardLinkSpawnResult } from "./board-link.js";
 import { validatePassthroughArgs } from "./passthrough.js";
 
 export function shellQuote(arg: string): string {
@@ -340,11 +342,13 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
   });
   if (passthrough.length > 0) cliCommand.args = [...cliCommand.args, ...passthrough];
 
-  // Nested launches inherit this directory already. Keep it first, exactly once.
+  // Nested launches inherit this directory already. Keep the selected shim dir first, exactly once.
+  const runtimeBinDir = runtimeCliBinDir(callerPaths.home);
   const inheritedPath = (env.PATH ?? process.env.PATH ?? "").split(delimiter).filter(Boolean);
+  const shimDirs = new Set([runtimeBinDir, callerPaths.runtimeBinDir]);
   const childEnvVars: Record<string, string> = {
     ...cliCommand.env,
-    PATH: [callerPaths.runtimeBinDir, ...inheritedPath.filter((p) => p !== callerPaths.runtimeBinDir)].join(delimiter),
+    PATH: [runtimeBinDir, ...inheritedPath.filter((p) => !shimDirs.has(p))].join(delimiter),
     HERDR_BOTS_HOME: callerPaths.home,
     ...(board.enabled ? { BOTS_BOARD_URL: board.url ?? baseUrlFor(board.host, board.port, board.publicUrl) } : {}),
     BOTS_CURRENT_BOT: ref.isExternalPeer && team && ref.peerLabel?.startsWith(".")
@@ -674,8 +678,6 @@ export function executeLaunchPlan(plan: LaunchPlan, jsonReceipt = false, runtime
   }
   if (plan.cliCommand.trust.warning) console.error(`Warning: ${plan.cliCommand.trust.warning}`);
   if (plan.board.enabled) {
-    const boardParent = plan.board.boardParent
-      ?? (plan.topLevel && plan.board.mount === "agent" ? (plan.board.parent ?? null) : null);
     const running = ensureBoardRunningSync({
       home: plan.home,
       settings: {
@@ -685,7 +687,6 @@ export function executeLaunchPlan(plan: LaunchPlan, jsonReceipt = false, runtime
       },
       env: runtimeEnv,
       autoManaged: true,
-      boardParent,
     });
     const boardTerminal = running.hcTerminal ?? plan.board.hcTerminal ?? null;
     const keepAgentMount = !plan.topLevel || plan.board.mount === "agent";
@@ -716,7 +717,7 @@ export function executeLaunchPlan(plan: LaunchPlan, jsonReceipt = false, runtime
       plan.hcCommand.args = refreshHcBackgroundEnv(plan.hcCommand.args, plan.childEnvVars);
     }
   }
-  materializeRuntimeCli(resolveBotsPaths(plan.home).runtimeBinDir);
+  materializeRuntimeCli(runtimeCliBinDir(plan.home));
   if (plan.cliCommand.needsSessionDir && plan.cliCommand.sessionsDir) {
     mkdirSync(plan.cliCommand.sessionsDir, { recursive: true });
   }
@@ -734,7 +735,20 @@ export function executeLaunchPlan(plan: LaunchPlan, jsonReceipt = false, runtime
     if (plan.topLevel && plan.board.enabled && plan.board.mount === "board" && plan.board.hcTerminal && interactive && hcAvailable({ env: childEnv })) {
       return executeForegroundAttach(plan, childEnv);
     }
-    const leaseId = acquireForegroundBoardLease(plan);
+    let link: BoardLinkSpawnResult | null = null;
+    const linkPlan = plan.topLevel && plan.board.enabled ? plan.board.link ?? null : null;
+    if (linkPlan && plan.board.hostHome && plan.board.running && plan.board.url && hcAvailable({ env: childEnv })) {
+      link = spawnBoardLinkTerminal({
+        tabId: linkPlan.parent,
+        home: plan.home,
+        hostHome: plan.board.hostHome,
+        boardUrl: plan.board.url,
+        bot: plan.bot.name,
+        sessionId: randomUUID(),
+        env: childEnv,
+      });
+    }
+    const leaseId = link ? null : acquireForegroundBoardLease(plan);
     try {
       const res = spawnSync(plan.cliCommand.cmd, plan.cliCommand.args, {
         cwd: plan.cwd,
@@ -746,7 +760,8 @@ export function executeLaunchPlan(plan: LaunchPlan, jsonReceipt = false, runtime
       }
       return res.status ?? 0;
     } finally {
-      releaseForegroundBoardLease(plan, leaseId);
+      if (link) terminateBoardLinkTerminal(link, { env: childEnv });
+      else releaseForegroundBoardLease(plan, leaseId);
     }
   }
 

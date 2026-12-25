@@ -96,6 +96,7 @@ export interface BoardPlanState {
   attach?: boolean;
   attachCommand?: string | null;
   boardParent?: string | null;
+  link?: import("./board-link.js").BoardLinkPlanState | null;
 }
 
 export function defaultBoardPort(env: NodeJS.ProcessEnv = process.env): number {

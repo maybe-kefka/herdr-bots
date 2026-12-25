@@ -8,6 +8,7 @@ import {
 } from "./board.js";
 import { boardIdleGraceMs, resolveBoardSettings, type ResolvedBoardSettings } from "./board-config.js";
 import { createBoardServer, type BoardServerController } from "./board-server.js";
+import { boardLinkTerminalName } from "./board-link.js";
 
 export interface BoardStartOptions {
   home: string;
@@ -16,7 +17,6 @@ export interface BoardStartOptions {
   publicUrl?: string | null;
   env?: NodeJS.ProcessEnv;
   stopTimeoutMs?: number;
-  boardParent?: string | null;
   settings?: ResolvedBoardSettings;
   autoManaged?: boolean;
   idleGraceMs?: number;
@@ -461,11 +461,11 @@ function boardStartArgs(
 
 function hcBackgroundArgs(
   home: string, host: string, port: number, publicUrl: string | null,
-  boardParent: string | null, internalAuto: boolean, idleGraceMs: number,
+  internalAuto: boolean, idleGraceMs: number,
 ): string[] {
   const args = [
     "run", "--bg", "--json", "--name", BOARD_TERMINAL_NAME, "--cwd", home,
-    ...(boardParent ? ["--parent", boardParent] : ["--no-parent"]),
+    "--no-parent",
     "--outlive-parent", "--no-notify", "--rm",
     "--label", "kind=board",
     "--label", `board_home=${home}`,
@@ -550,7 +550,7 @@ function ensureBoardRunningSyncInternal(options: BoardStartOptions): BoardStatus
     for (let attempt = 0; attempt < 5; attempt++) {
       cleanupFinishedBoardTerminals(hcOptions);
       const res = hcRun(
-        hcBackgroundArgs(home, host, port, publicUrl, options.boardParent ?? null, autoManaged, idleGraceMs),
+        hcBackgroundArgs(home, host, port, publicUrl, autoManaged, idleGraceMs),
         { env, timeout: 15000 },
       );
       if (res.status === 0) {
@@ -749,9 +749,13 @@ export async function boardPlanState(options: {
       attach: false,
       attachCommand: null,
       boardParent: null,
+      link: null,
     };
   }
   const hcOk = hcAvailable({ env });
+  const link = herdrTab && !bg && callerTabId && hcOk
+    ? { name: boardLinkTerminalName(callerTabId, { env }), parent: callerTabId }
+    : null;
   const mountFor = (boardTerminal: string | null | undefined, reused: boolean) => {
     if (herdrTab) {
       // herdr-app Tab 顶层的 Bot 直接以当前 Tab 为根，看板也挂到同一 Tab。
@@ -790,6 +794,7 @@ export async function boardPlanState(options: {
       attach,
       attachCommand: attach ? "hc attach --history 200 <id>" : null,
       boardParent: null,
+      link,
     };
   }
   const attach = topLevel && !herdrTab && !bg && hcOk;
@@ -810,6 +815,7 @@ export async function boardPlanState(options: {
     parent,
     attach,
     attachCommand: attach ? "hc attach --history 200 <id>" : null,
-    boardParent: herdrTab ? callerTabId : null,
+    boardParent: null,
+    link,
   };
 }

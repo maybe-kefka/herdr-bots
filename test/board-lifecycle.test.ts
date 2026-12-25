@@ -164,7 +164,9 @@ test("persist endpoint and explicit board reuse promote an auto-managed instance
   });
   await delay(700);
   assert.deepEqual(await health(info), {
-    ok: true, pid: process.pid, home, port: info.port, autoShutdown: false, activeSessions: 0,
+    ok: true, pid: process.pid, home, port: info.port,
+    autoShutdown: false, activeSessions: 0, idleGraceMs: 600, shutdownAt: null,
+    lifecycle: { activeSessions: 0, autoShutdown: false, idleGraceMs: 600, shutdownAt: null },
   });
   await controller.stop();
 
@@ -398,7 +400,7 @@ test("runner binds foreground leases to wrapper PID and managed launches to agen
   fake.update(state => {
     state.terminals.push({
       address: "t-tab", name: "tab-shell", cwd: home, state: "live", status: null,
-      labels: { "herdr.tab": "tab-1", kind: "user" },
+      labels: { kind: "user" },
     });
   });
   const fakeEnv = fake.env(cleanEnv(process.env));
@@ -427,7 +429,7 @@ test("runner binds foreground leases to wrapper PID and managed launches to agen
   assert.equal(directExit, 0, directErr);
   await waitFor(async () => (await health(info))?.activeSessions, value => value === 0, 3000);
 
-  // Force-closing the wrapper must reclaim via its PID while the persistent Tab terminal stays live.
+  // Force-closing the wrapper must reclaim via its PID while the persistent plain terminal stays live.
   const killMarker = join(root, "kill.pid");
   const killRelease = join(root, "kill.release");
   t.after(() => { cleanupWaitProcess(killMarker); if (existsSync(killRelease)) rmSync(killRelease, { force: true }); });

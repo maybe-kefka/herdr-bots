@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { PACKAGE_ROOT } from "../dist/core/paths.js";
 import { encodeRepoPath } from "../dist/core/repo-docs.js";
+import { runtimeCliBinDir } from "../dist/core/runtime-cli.js";
 
 const cli = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "bots.mjs");
 
@@ -188,7 +189,8 @@ test("run -g uses the invocation cwd and --cwd overrides it", t => {
   const runExplicit = bots(["run", "runner-bot", "-g", "--cwd", explicit]);
   assert.equal(runExplicit.status, 0, runExplicit.stderr);
   assert.equal(readFileSync(output, "utf8"), `${explicit}|${user}`);
-  assert.equal(existsSync(join(meta, "runtime", "bin", "bots")), true);
+  const shimDir = runtimeCliBinDir(user, { entryPath: cli, nodePath: process.execPath });
+  assert.equal(existsSync(join(shimDir, "bots")), true);
 });
 
 test("personal workspace is not an implicit ancestor and projects under home keep independent context", t => {
