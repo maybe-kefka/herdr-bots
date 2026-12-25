@@ -302,8 +302,12 @@ test("board UI brand header renders a live connection count pill with accessible
   assert.match(badgeRule, /border-radius\s*:\s*var\(--radius-pill\)/);
   assert.match(badgeRule, /flex-shrink\s*:\s*0/);
   assert.match(badgeRule, /margin-left\s*:\s*auto/);
-  assert.match(cssRuleBody(css, ".c-conn-badge.is-active"), /var\(--accent\)/);
-  assert.match(cssRuleBody(css, ".c-conn-badge.is-countdown"), /var\(--warn\)/);
+  const activeBadge = cssRuleBody(css, ".c-conn-badge.is-active");
+  assert.match(activeBadge, /var\(--ink-primary\)/);
+  assert.doesNotMatch(activeBadge, /--accent|--warn/);
+  const countdownBadge = cssRuleBody(css, ".c-conn-badge.is-countdown");
+  assert.match(countdownBadge, /var\(--ink-secondary\)/);
+  assert.doesNotMatch(countdownBadge, /--accent|--warn/);
   assert.match(cssRuleBody(css, ".c-conn-badge.is-muted"), /var\(--ink-muted\)/);
 
   assert.match(lifecycleSource, /`\$\{count\} 个活跃连接维持看板运行（归零后 \$\{graceSec\}s 自动关闭）`/);
@@ -549,4 +553,5 @@ test("board UI enforces monochrome attention discipline with accents reserved fo
   assert.doesNotMatch(drawerCss, /\.terminal-vp-state[^{]*\{[^}]*(?:#34d399|#fbbf24)/);
   assert.doesNotMatch(drawerCss, /\.terminal-mode-toggle \.btn\.is-active\s*\{[^}]*--accent/);
   assert.doesNotMatch(askCss, /\.file-chip-btn\.active\s*\{[^}]*--accent/);
+  assert.doesNotMatch(sidebarCss, /\.c-conn-badge\.is-(?:active|countdown)\s*\{[^}]*(?:--accent|--warn)/);
 });

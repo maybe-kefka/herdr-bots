@@ -494,20 +494,56 @@ export function parsePiInvocation(argv: unknown): PiInvocation {
     }
     break;
   }
-  const command = tokens[index] ?? "";
+  const nodeLike = (token: string): boolean => {
+    const base = commandBase(token).replace(/\.exe$/, "");
+    return base === "node" || base === "npx" || base === "bun";
+  };
   const isPiScript = (token: string): boolean => isPiExecutable(token) ||
     /(?:^|[\\/])pi(?:[\\/]|[-_.])/i.test(token);
-  let isPi = isPiExecutable(command);
-  if (!isPi && (commandBase(command) === "node" || commandBase(command) === "npx" || commandBase(command) === "bun")) {
-    for (let probe = index + 1; probe < Math.min(tokens.length, index + 4); probe += 1) {
-      if (tokens[probe].startsWith("-")) continue;
-      if (isPiScript(tokens[probe])) { isPi = true; break; }
+  let isPi = false;
+  let commandIndex = -1;
+  for (let guard = 0; guard < 8 && index < tokens.length; guard += 1) {
+    const token = tokens[index];
+    if (!token) break;
+    if (isPiExecutable(token)) {
+      isPi = true;
+      commandIndex = index;
       break;
     }
+    if (!nodeLike(token)) break;
+    let probe = index + 1;
+    while (probe < tokens.length) {
+      const arg = tokens[probe];
+      if (arg === "--") { probe += 1; break; }
+      if (arg === "-e" || arg === "--eval" || arg === "-p" || arg === "--print") { probe += 2; continue; }
+      if (arg.startsWith("-")) { probe += 1; continue; }
+      break;
+    }
+    if (probe >= tokens.length) break;
+    const script = tokens[probe];
+    if (isPiScript(script)) {
+      isPi = true;
+      commandIndex = probe;
+      break;
+    }
+    // Wrapper process (bots launch-env shim or inline -e env shim): skip its payload and keep unwrapping.
+    probe += 1;
+    while (probe < tokens.length) {
+      const arg = tokens[probe];
+      if (arg === "--internal-launch-env") { probe += 2; continue; }
+      if (arg === "--") {
+        probe += 1;
+        if (probe < tokens.length && tokens[probe].startsWith("{")) probe += 1;
+        continue;
+      }
+      if (arg.startsWith("-") || arg.startsWith("{")) { probe += 1; continue; }
+      break;
+    }
+    index = probe;
   }
-  if (!isPi) return { isPi: false, sessionDir: null };
+  if (!isPi || commandIndex < 0) return { isPi: false, sessionDir: null };
   let sessionDir: string | null = null;
-  for (let probe = index + 1; probe < tokens.length; probe += 1) {
+  for (let probe = commandIndex + 1; probe < tokens.length; probe += 1) {
     const token = tokens[probe];
     if (token === "--") break;
     if (token === "--session-dir") {

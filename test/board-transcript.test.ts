@@ -180,6 +180,23 @@ function sessionFixture(t: TestContext) {
   return { root, workspace, sessionDir, file };
 }
 
+test("Pi invocation parsing unwraps Unix and Windows launch-level env wrappers", () => {
+  const envJson = JSON.stringify({ FOO: "bar", PATH: "/usr/bin" });
+  const unix = [
+    "env", "PATH=/usr/bin", "node", "/opt/herdr-bots/skills/herdr-bots/scripts/bots.mjs",
+    "--internal-launch-env", envJson, "pi", "--provider", "demo-provider", "--session-dir", "/tmp/sessions/bot",
+  ];
+  assert.deepEqual(parsePiInvocation(unix), { isPi: true, sessionDir: "/tmp/sessions/bot" });
+  const windowsScript = "Object.assign(process.env, JSON.parse(process.argv[1]));";
+  const windows = [
+    "node.exe", "-e", windowsScript, "--", JSON.stringify({ FOO: "bar" }),
+    "node.exe", "C:\\bots\\scripts\\bots.mjs", "--internal-launch-env", envJson,
+    "pi.cmd", "--provider", "demo-provider", "--session-dir", "C:\\sessions\\bot",
+  ];
+  assert.deepEqual(parsePiInvocation(windows), { isPi: true, sessionDir: "C:\\sessions\\bot" });
+  assert.deepEqual(parsePiInvocation(["node", "-e", windowsScript, "--", "{}", "bash", "-lc", "true"]), { isPi: false, sessionDir: null });
+});
+
 test("session dir whitelist requires canonical realpath inside a registered workspace sessions dir", t => {
   const { root, workspace, sessionDir } = sessionFixture(t);
   const invocation = parsePiInvocation(["env", "PATH=/usr/bin", "pi", "--provider", "demo-provider", "--session-dir", sessionDir]);

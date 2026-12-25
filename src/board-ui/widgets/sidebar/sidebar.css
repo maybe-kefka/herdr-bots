@@ -63,15 +63,15 @@
 }
 
 .c-conn-badge.is-active {
-  color: var(--accent);
-  background: var(--accent-soft);
-  border-color: color-mix(in srgb, var(--accent) 26%, transparent);
+  color: var(--ink-primary);
+  background: var(--bg-inset);
+  border-color: var(--border-strong);
 }
 
 .c-conn-badge.is-countdown {
-  color: var(--warn);
-  background: var(--warn-soft);
-  border-color: var(--warn-border);
+  color: var(--ink-secondary);
+  background: var(--bg-subtle);
+  border-color: var(--border-strong);
 }
 
 .c-conn-badge.is-muted {
