@@ -1,6 +1,7 @@
 // Test-only fake `hc` executable used by board tests. It implements the subset of
-// ls/get/send/read/kill/rm/run/events that the board server, CLI and launch helpers call.
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+// ls/get/send/read/kill/rm/run/events plus the framed connect protocol
+// (hello, events.subscribe, terminal.attach/get/list/read/kill/rm/interrupt) used by the board server, CLI and launch helpers.
+import { chmodSync, closeSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const script = String.raw`#!/usr/bin/env node
@@ -227,6 +228,7 @@ if (command === "connect") {
     fs.mkdirSync(path.dirname(pidFile), { recursive: true });
     fs.writeFileSync(pidFile, String(process.pid));
   }
+  const eventsEnabled = process.env.FAKE_HC_CONNECT_EVENTS === "1";
   function fakeEncode(channel, kind, payload) {
     const body = payload ? Buffer.from(payload) : Buffer.alloc(0);
     const frame = Buffer.alloc(9 + body.length);
@@ -244,46 +246,338 @@ if (command === "connect") {
   }
   let rawBuf = Buffer.alloc(0);
   let framed = false;
-  let attachChannel = null;
   let channelZeroText = "";
-  let closedByViewer = false;
-  let attachedTerminal = null;
-  let originalDims = null;
+  let nextChannel = 1;
+  const attachments = new Map();
+  let eventsSub = null;
+
   function replyJson(id, result) {
     writeFrame(0, 0, Buffer.from(JSON.stringify({ jsonrpc: "2.0", id, result })));
   }
   function replyError(id, kind, message) {
     writeFrame(0, 0, Buffer.from(JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32000, message: message || kind, data: { kind } } })));
   }
-  function handleRpcMessage(msg) {
-    if (!msg || msg.method !== "terminal.attach") return;
+  function tryReadState() {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(stateFile, "utf8"));
+      if (!Array.isArray(parsed.terminals)) parsed.terminals = [];
+      if (!Number.isInteger(parsed.seq)) parsed.seq = 9000;
+      return parsed;
+    } catch {
+      return null;
+    }
+  }
+  function findTerminal(state, target) {
+    return state.terminals.find(item => item.address === target || item.name === target) || null;
+  }
+  function snapshotTerminals(state) {
+    return state.terminals.filter(item => !item.skipSubscribe).map(item => ({
+      ...item,
+      labels: item.labels && typeof item.labels === "object" ? { ...item.labels } : {},
+      cols: item.cols === undefined ? 80 : item.cols,
+      rows: item.rows === undefined ? 24 : item.rows,
+      exit_code: item.exit_code === undefined ? null : item.exit_code,
+    }));
+  }
+  function allocateChannel(reserved) {
+    if (!eventsEnabled) return 1;
+    let channel = nextChannel++;
+    while (channel === reserved || attachments.has(channel)) channel = nextChannel++;
+    return channel;
+  }
+  function handleAttach(msg) {
     const params = msg.params || {};
     const target = String(params.terminal || "");
     const state = readState();
-    const terminal = state.terminals.find(item => item.address === target || item.name === target);
+    const terminal = findTerminal(state, target);
     const forcedError = process.env.FAKE_HC_CONNECT_ATTACH_ERROR;
     if (forcedError) { replyError(msg.id, forcedError, forcedError); return; }
     if (!terminal) { replyError(msg.id, "not_found", "no terminal " + target); return; }
     if (terminal.state !== "live") { replyError(msg.id, "finished", "terminal " + target + " is finished"); return; }
     const cols = Number.isInteger(params.cols) && params.cols > 0 ? params.cols : 80;
     const rows = Number.isInteger(params.rows) && params.rows > 0 ? params.rows : 24;
-    originalDims = { cols: terminal.cols || cols, rows: terminal.rows || rows };
-    attachChannel = 1;
-    attachedTerminal = terminal.address;
-    withLock(() => {
-      const next = readState();
-      const entry = next.terminals.find(item => item.address === terminal.address);
-      if (entry) { entry.cols = cols; entry.rows = rows; writeState(next); }
-    });
-    log({ cmd: "connect-attach", terminal: terminal.address, cols, rows });
-    replyJson(msg.id, {
-      automatic_input: true,
-      channel: attachChannel,
-      resize_notifications: false,
-      terminal: { ...terminal, cols, rows },
-    });
-    const initial = process.env.FAKE_HC_CONNECT_INITIAL;
-    if (initial !== undefined) writeFrame(attachChannel, 0, Buffer.from(initial, "utf8"));
+    const channel = allocateChannel(eventsSub ? eventsSub.channel : null);
+    const originalDims = { cols: terminal.cols || cols, rows: terminal.rows || rows };
+    attachments.set(channel, { terminal: terminal.address, originalDims, closedByViewer: false });
+    if (params.observe !== true) {
+      withLock(() => {
+        const next = readState();
+        const entry = findTerminal(next, terminal.address);
+        if (entry) { entry.cols = cols; entry.rows = rows; writeState(next); }
+      });
+    }
+    log({ cmd: "connect-attach", terminal: terminal.address, channel, cols, rows, observe: params.observe === true });
+    const sendAttachReply = () => {
+      replyJson(msg.id, {
+        automatic_input: true,
+        channel,
+        resize_notifications: false,
+        terminal: { ...terminal, cols, rows },
+      });
+      const initial = process.env.FAKE_HC_CONNECT_INITIAL;
+      if (initial !== undefined) writeFrame(channel, 0, Buffer.from(initial, "utf8"));
+    };
+    const attachDelay = Number(process.env.FAKE_HC_CONNECT_ATTACH_DELAY_MS || 0);
+    if (attachDelay > 0) setTimeout(sendAttachReply, attachDelay);
+    else sendAttachReply();
+  }
+  function handleInterrupt(msg) {
+    const params = msg.params || {};
+    const target = String(params.terminal || "");
+    const state = readState();
+    const terminal = findTerminal(state, target);
+    if (!terminal) { replyError(msg.id, "not_found", "no terminal " + target); return; }
+    if (terminal.state !== "live") { replyError(msg.id, "finished", "terminal " + target + " is finished"); return; }
+    const forcedError = process.env.FAKE_HC_CONNECT_INTERRUPT_ERROR;
+    if (forcedError) { replyError(msg.id, forcedError, forcedError); return; }
+    log({ cmd: "connect-interrupt", terminal: terminal.address, timeout: params.timeout });
+    replyJson(msg.id, { key: "ctrl+c", outcome: process.env.FAKE_HC_CONNECT_INTERRUPT_OUTCOME || "stopped" });
+  }
+  function handleSubscribe(msg) {
+    if (!eventsEnabled) {
+      replyError(msg.id, "unsupported", "unsupported method: events.subscribe");
+      return;
+    }
+    if (process.env.FAKE_HC_CONNECT_HANG_SUBSCRIBE === "1") return;
+    if (process.env.FAKE_HC_CONNECT_EXIT_BEFORE_SUBSCRIBE_REPLY === "1") {
+      process.stderr.write("fake subscribe crash\n");
+      process.exit(1);
+      return;
+    }
+    const subscribeDelay = Number(process.env.FAKE_HC_CONNECT_SUBSCRIBE_DELAY_MS || 0);
+    if (subscribeDelay > 0) {
+      setTimeout(() => handleSubscribe(msg), subscribeDelay);
+      return;
+    }
+    const state = readState();
+    const channel = process.env.FAKE_HC_CONNECT_EVENTS_CHANNEL === "0" ? 0 : allocateChannel(null);
+    const seq = Number.isInteger(state.seq) ? state.seq : 9000;
+    const terminals = snapshotTerminals(state);
+    const lastByAddress = new Map();
+    for (const terminal of terminals) lastByAddress.set(terminal.address, terminal);
+    let localSeq = seq;
+    const lastMissed = state.missedToken === undefined ? null : state.missedToken;
+    const lastStaleToken = state.staleEventToken === undefined ? null : state.staleEventToken;
+    const lastInjectToken = state.injectEventToken === undefined ? null : state.injectEventToken;
+    const emit = (type, terminal, data, eventSeq) => {
+      if (!eventsSub) return;
+      writeFrame(eventsSub.channel, 0, Buffer.from(JSON.stringify({
+        jsonrpc: "2.0", method: "event", params: { type, terminal, seq: eventSeq, data },
+      }) + "\n"));
+    };
+    eventsSub = {
+      channel,
+      localSeq,
+      lastByAddress,
+      lastMissed,
+      lastStaleToken,
+      lastInjectToken,
+      timer: null,
+      heartbeatTimer: null,
+      emit,
+    };
+    eventsSub.timer = setInterval(() => {
+      if (!eventsSub) return;
+      const state = tryReadState();
+      if (!state) return;
+      const staleToken = state.staleEventToken === undefined ? null : state.staleEventToken;
+      if (staleToken !== eventsSub.lastStaleToken) {
+        eventsSub.lastStaleToken = staleToken;
+        const rawEvent = state.staleEvent && typeof state.staleEvent === "object" ? state.staleEvent : {};
+        const staleSeq = Number.isInteger(state.staleEventSeq) ? state.staleEventSeq : eventsSub.localSeq;
+        writeFrame(eventsSub.channel, 0, Buffer.from(JSON.stringify({
+          jsonrpc: "2.0",
+          method: "event",
+          params: {
+            type: rawEvent.type || "created",
+            terminal: rawEvent.terminal || "t-stale",
+            seq: staleSeq,
+            data: rawEvent.data && typeof rawEvent.data === "object" ? rawEvent.data : {},
+          },
+        }) + "\n"));
+      }
+      const injectToken = state.injectEventToken === undefined ? null : state.injectEventToken;
+      if (injectToken !== eventsSub.lastInjectToken) {
+        eventsSub.lastInjectToken = injectToken;
+        const rawEvent = state.injectEvent && typeof state.injectEvent === "object" ? state.injectEvent : {};
+        eventsSub.localSeq += 1;
+        eventsSub.emit(rawEvent.type || "labels", rawEvent.terminal || "t-main", rawEvent.data && typeof rawEvent.data === "object" ? rawEvent.data : {}, eventsSub.localSeq);
+      }
+      const missedToken = state.missedToken === undefined ? null : state.missedToken;
+      if (missedToken !== eventsSub.lastMissed) {
+        eventsSub.lastMissed = missedToken;
+        eventsSub.localSeq += 1;
+        eventsSub.lastByAddress = new Map();
+        const fresh = snapshotTerminals(state);
+        for (const terminal of fresh) eventsSub.lastByAddress.set(terminal.address, terminal);
+        writeFrame(eventsSub.channel, 0, Buffer.from(JSON.stringify({
+          jsonrpc: "2.0", method: "missed", params: { seq: eventsSub.localSeq, terminals: fresh },
+        }) + "\n"));
+        return;
+      }
+      const current = snapshotTerminals(state);
+      const seen = new Set();
+      for (const terminal of current) {
+        const address = terminal.address;
+        if (!address) continue;
+        seen.add(address);
+        const previous = eventsSub.lastByAddress.get(address);
+        if (!previous) {
+          eventsSub.localSeq += 1;
+          eventsSub.emit("created", address, terminal, eventsSub.localSeq);
+          eventsSub.lastByAddress.set(address, terminal);
+          continue;
+        }
+        if ((previous.state || "live") !== (terminal.state || "live")) {
+          eventsSub.localSeq += 1;
+          if ((terminal.state || "live") === "finished") {
+            eventsSub.emit("finished", address, {
+              exit_code: terminal.exit_code === undefined ? null : terminal.exit_code,
+              finished_ms: terminal.finished_ms || Date.now(),
+              reason: terminal.reason || "exited",
+              signal: terminal.signal === undefined ? null : terminal.signal,
+            }, eventsSub.localSeq);
+          } else {
+            eventsSub.emit("restarted", address, terminal, eventsSub.localSeq);
+          }
+        }
+        const prevStatus = JSON.stringify(previous.status === undefined ? null : previous.status);
+        const nextStatus = JSON.stringify(terminal.status === undefined ? null : terminal.status);
+        if (prevStatus !== nextStatus) {
+          eventsSub.localSeq += 1;
+          eventsSub.emit("status", address, { status: terminal.status === undefined ? null : terminal.status }, eventsSub.localSeq);
+        }
+        if ((previous.turn || 0) !== (terminal.turn || 0)) {
+          eventsSub.localSeq += 1;
+          eventsSub.emit("turn", address, { turn: terminal.turn || 0 }, eventsSub.localSeq);
+        }
+        if ((previous.title || "") !== (terminal.title || "")) {
+          eventsSub.localSeq += 1;
+          eventsSub.emit("title", address, { title: terminal.title || "" }, eventsSub.localSeq);
+        }
+        if (JSON.stringify(previous.labels || {}) !== JSON.stringify(terminal.labels || {})) {
+          eventsSub.localSeq += 1;
+          eventsSub.emit("labels", address, { labels: terminal.labels || {} }, eventsSub.localSeq);
+        }
+        if ((previous.keep ?? false) !== (terminal.keep ?? false)) {
+          eventsSub.localSeq += 1;
+          eventsSub.emit("keep", address, { keep: terminal.keep ?? false }, eventsSub.localSeq);
+        }
+        if ((previous.cols ?? 80) !== (terminal.cols ?? 80) || (previous.rows ?? 24) !== (terminal.rows ?? 24)) {
+          eventsSub.localSeq += 1;
+          eventsSub.emit("size", address, { cols: terminal.cols, rows: terminal.rows }, eventsSub.localSeq);
+        }
+        eventsSub.lastByAddress.set(address, terminal);
+      }
+      for (const address of [...eventsSub.lastByAddress.keys()]) {
+        if (seen.has(address)) continue;
+        eventsSub.localSeq += 1;
+        eventsSub.emit("removed", address, {}, eventsSub.localSeq);
+        eventsSub.lastByAddress.delete(address);
+      }
+    }, 35);
+    const heartbeatMs = Number(process.env.FAKE_HC_CONNECT_HEARTBEAT_MS || 0);
+    if (heartbeatMs > 0) {
+      eventsSub.heartbeatTimer = setInterval(() => {
+        if (!eventsSub) return;
+        writeFrame(eventsSub.channel, 0, Buffer.from(JSON.stringify({ jsonrpc: "2.0", method: "heartbeat", params: {} }) + "\n"));
+      }, heartbeatMs);
+    }
+    if (process.env.FAKE_HC_CONNECT_SUBSCRIBE_IMMEDIATE_EVENT === "1") {
+      const immediateSeq = eventsSub.localSeq + 1;
+      eventsSub.localSeq = immediateSeq;
+      const reply = fakeEncode(0, 0, Buffer.from(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { channel, seq, terminals } })));
+      const event = fakeEncode(channel, 0, Buffer.from(JSON.stringify({
+        jsonrpc: "2.0",
+        method: "event",
+        params: {
+          type: "created",
+          terminal: "t-immediate",
+          seq: immediateSeq,
+          data: { address: "t-immediate", name: "immediate-one", agent: "pi", cwd: state.terminals[0]?.cwd || process.cwd(), state: "live", cols: 88, rows: 26, labels: {} },
+        },
+      }) + "\n"));
+      process.stdout.write(Buffer.concat([reply, event]));
+    } else {
+      replyJson(msg.id, { channel, seq, terminals });
+    }
+  }
+  function handleRpcMessage(msg) {
+    if (!msg || typeof msg.method !== "string") return;
+    const dropMethods = process.env.FAKE_HC_CONNECT_DROP_ON_METHOD;
+    if (dropMethods && dropMethods.split(",").map(entry => entry.trim()).includes(msg.method)) {
+      process.stderr.write("fake drop on " + msg.method + "\n");
+      process.exit(1);
+      return;
+    }
+    if (msg.method === "terminal.attach") { handleAttach(msg); return; }
+    if (msg.method === "events.subscribe") { handleSubscribe(msg); return; }
+    if (msg.method === "terminal.interrupt") { handleInterrupt(msg); return; }
+    if (msg.method === "terminal.get") {
+      const params = msg.params || {};
+      const forcedGetError = process.env.FAKE_HC_CONNECT_GET_ERROR;
+      if (forcedGetError) { replyError(msg.id, forcedGetError, forcedGetError); return; }
+      const state = readState();
+      const terminal = findTerminal(state, String(params.terminal || ""));
+      if (!terminal) { replyError(msg.id, "not_found", "no terminal " + String(params.terminal || "")); return; }
+      replyJson(msg.id, terminal);
+      return;
+    }
+    if (msg.method === "terminal.list") {
+      const state = readState();
+      replyJson(msg.id, { terminals: snapshotTerminals(state), hidden_finished: 0, machines: [] });
+      return;
+    }
+    if (msg.method === "terminal.read") {
+      const params = msg.params || {};
+      const state = readState();
+      const terminal = findTerminal(state, String(params.terminal || ""));
+      if (!terminal) { replyError(msg.id, "not_found", "no terminal " + String(params.terminal || "")); return; }
+      log({ cmd: "connect-read", terminal: terminal.address, lines: params.lines });
+      replyJson(msg.id, {
+        text: typeof terminal.output === "string" ? terminal.output : "fake output for " + params.terminal,
+        complete: true,
+        how: "history",
+        why: null,
+      });
+      return;
+    }
+    if (msg.method === "terminal.kill") {
+      const params = msg.params || {};
+      let killed = null;
+      withLock(() => {
+        const state = readState();
+        const terminal = findTerminal(state, String(params.terminal || ""));
+        if (!terminal) return;
+        terminal.state = "finished";
+        terminal.reason = "killed";
+        terminal.exit_code = 1;
+        killed = terminal;
+        writeState(state);
+      });
+      if (!killed) { replyError(msg.id, "not_found", "no terminal " + String(params.terminal || "")); return; }
+      log({ cmd: "connect-kill", terminal: killed.address });
+      replyJson(msg.id, killed);
+      return;
+    }
+    if (msg.method === "terminal.rm") {
+      const params = msg.params || {};
+      let errorKind = null;
+      let removedAddress = null;
+      withLock(() => {
+        const state = readState();
+        const terminal = findTerminal(state, String(params.terminal || ""));
+        if (!terminal) { errorKind = "not_found"; return; }
+        if (terminal.state === "live") { errorKind = "live"; return; }
+        removedAddress = terminal.address;
+        state.terminals = state.terminals.filter(item => item !== terminal);
+        writeState(state);
+      });
+      if (errorKind) { replyError(msg.id, errorKind, errorKind); return; }
+      log({ cmd: "connect-rm", terminal: removedAddress });
+      replyJson(msg.id, { removed: removedAddress });
+      return;
+    }
   }
   function handleFrame(frame) {
     logFrame(frame.channel, frame.kind, frame.payload);
@@ -300,44 +594,47 @@ if (command === "connect") {
       }
       return;
     }
-    if (attachChannel === null || frame.channel !== attachChannel) return;
+    const attachment = attachments.get(frame.channel);
+    if (!attachment) return;
     if (frame.kind === 2) {
       if (process.env.FAKE_HC_CONNECT_IGNORE_CLOSE === "1") return;
-      closedByViewer = true;
-      if (attachedTerminal && originalDims) {
+      attachment.closedByViewer = true;
+      const finishClose = () => {
         withLock(() => {
           const state = readState();
-          const entry = state.terminals.find(item => item.address === attachedTerminal);
-          if (entry && entry.state === "live") { entry.cols = originalDims.cols; entry.rows = originalDims.rows; writeState(state); }
+          const entry = findTerminal(state, attachment.terminal);
+          if (entry && entry.state === "live") { entry.cols = attachment.originalDims.cols; entry.rows = attachment.originalDims.rows; writeState(state); }
         });
-      }
-      writeFrame(attachChannel, 2, Buffer.alloc(0));
+        writeFrame(frame.channel, 2, Buffer.alloc(0));
+        attachments.delete(frame.channel);
+      };
+      const closeDelay = Number(process.env.FAKE_HC_CONNECT_CLOSE_DELAY_MS || 0);
+      if (closeDelay > 0) setTimeout(finishClose, closeDelay);
+      else finishClose();
       return;
     }
     if (frame.kind === 0) {
-      if (closedByViewer) return;
+      if (attachment.closedByViewer) return;
       if (process.env.FAKE_HC_CONNECT_INPUT_FILE) fs.appendFileSync(process.env.FAKE_HC_CONNECT_INPUT_FILE, frame.payload);
       if (process.env.FAKE_HC_CONNECT_ECHO === "1") {
         const out = Buffer.concat([Buffer.from("ECHO:"), frame.payload]);
-        writeFrame(attachChannel, 0, out);
+        writeFrame(frame.channel, 0, out);
       }
       return;
     }
     if (frame.kind === 3 && frame.payload.length >= 4) {
       const cols = frame.payload.readUInt16LE(0);
       const rows = frame.payload.readUInt16LE(2);
-      if (attachedTerminal) {
-        withLock(() => {
-          const state = readState();
-          const entry = state.terminals.find(item => item.address === attachedTerminal);
-          if (entry && entry.state === "live") { entry.cols = cols; entry.rows = rows; writeState(state); }
-        });
-      }
+      withLock(() => {
+        const state = readState();
+        const entry = findTerminal(state, attachment.terminal);
+        if (entry && entry.state === "live") { entry.cols = cols; entry.rows = rows; writeState(state); }
+      });
       if (process.env.FAKE_HC_CONNECT_RESIZE_NOTIFY === "1") {
         const sizePayload = Buffer.alloc(4);
         sizePayload.writeUInt16LE(cols, 0);
         sizePayload.writeUInt16LE(rows, 2);
-        writeFrame(attachChannel, 3, sizePayload);
+        writeFrame(frame.channel, 3, sizePayload);
       }
     }
   }
@@ -354,13 +651,25 @@ if (command === "connect") {
         if (msg && msg.method === "hello") {
           if (process.env.FAKE_HC_CONNECT_HANG_HANDSHAKE === "1") continue;
           const canFrame = process.env.FAKE_HC_CONNECT_NO_FRAMED !== "1";
+          const methods = ["hello", "terminal.attach"];
+          if (eventsEnabled) methods.push("events.subscribe", "terminal.get", "terminal.list", "terminal.read", "terminal.kill", "terminal.rm", "terminal.interrupt");
           const result = {
-            core: { id: "fake-hc", name: "fake" }, features: ["framed", "attach"],
+            core: { id: "fake-hc", name: "fake" }, features: eventsEnabled ? ["framed", "attach", "events"] : ["framed", "attach"],
             framed: canFrame, generation: 1, keeps_running_after_logout: false,
-            methods: ["hello", "terminal.attach"], version: "0.0.0-fake",
+            methods, version: "0.0.0-fake",
           };
-          process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result }) + "\n");
-          if (canFrame) framed = true;
+          const helloLine = JSON.stringify({ jsonrpc: "2.0", id: msg.id, result }) + "\n";
+          const helloDelay = Number(process.env.FAKE_HC_CONNECT_HELLO_DELAY_MS || 0);
+          if (helloDelay > 0) {
+            setTimeout(() => {
+              process.stdout.write(helloLine);
+              if (canFrame) framed = true;
+              pump();
+            }, helloDelay);
+          } else {
+            process.stdout.write(helloLine);
+            if (canFrame) framed = true;
+          }
         }
         continue;
       }
@@ -457,6 +766,31 @@ if (command === "attach") {
     process.exit(0);
   }
   return;
+}
+
+if (command === "interrupt") {
+  const options = parseOptions(args);
+  const target = options.positional[0];
+  if (!target) die("hc interrupt needs a terminal");
+  const state = readState();
+  const terminal = state.terminals.find(item => item.address === target || item.name === target);
+  if (!terminal) {
+    process.stdout.write(JSON.stringify({ error: { kind: "not_found", message: "no terminal " + target } }) + "\n");
+    process.exit(1);
+  }
+  if (terminal.state !== "live") {
+    process.stdout.write(JSON.stringify({ error: { kind: "finished", message: "terminal " + target + " is finished" } }) + "\n");
+    process.exit(1);
+  }
+  if (process.env.FAKE_HC_INTERRUPT_FAIL === "1") die("fake hc interrupt failure");
+  const forcedKind = process.env.FAKE_HC_INTERRUPT_ERROR;
+  if (forcedKind) {
+    process.stdout.write(JSON.stringify({ error: { kind: forcedKind, message: forcedKind } }) + "\n");
+    process.exit(1);
+  }
+  log({ cmd: "interrupt", target: terminal.address, timeout: options.flags.timeout });
+  process.stdout.write(JSON.stringify({ key: "ctrl+c", outcome: process.env.FAKE_HC_INTERRUPT_OUTCOME || "stopped" }) + "\n");
+  process.exit(0);
 }
 
 if (command === "kill") {
@@ -583,6 +917,38 @@ export function installFakeHc(dir) {
   const logFile = join(dir, "fake-hc-log.jsonl");
   writeFileSync(stateFile, JSON.stringify({ terminals: [], seq: 9000 }, null, 2), "utf8");
   writeFileSync(logFile, "", "utf8");
+  let tempCounter = 0;
+  const withStateLock = (fn) => {
+    const lock = `${stateFile}.lock`;
+    const deadline = Date.now() + 3000;
+    let fd = null;
+    while (Date.now() < deadline) {
+      try {
+        fd = openSync(lock, "wx");
+        break;
+      } catch (error) {
+        if (error.code !== "EEXIST") throw error;
+        try {
+          const stat = statSync(lock);
+          if (Date.now() - stat.mtimeMs > 5000) rmSync(lock, { force: true });
+        } catch { /* lock vanished */ }
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+      }
+    }
+    if (fd === null) throw new Error("fake hc test lock timeout");
+    try {
+      return fn();
+    } finally {
+      try { closeSync(fd); } catch { /* closed */ }
+      rmSync(lock, { force: true });
+    }
+  };
+  const writeStateAtomic = (state) => {
+    tempCounter += 1;
+    const temp = `${stateFile}.${process.pid}.${tempCounter}.tmp`;
+    writeFileSync(temp, JSON.stringify(state, null, 2), "utf8");
+    renameSync(temp, stateFile);
+  };
   return {
     binDir,
     scriptPath,
@@ -597,12 +963,14 @@ export function installFakeHc(dir) {
       return JSON.parse(readFileSync(stateFile, "utf8"));
     },
     writeState(state) {
-      writeFileSync(stateFile, JSON.stringify(state, null, 2), "utf8");
+      withStateLock(() => writeStateAtomic(state));
     },
     update(mutator) {
-      const state = this.readState();
-      mutator(state);
-      this.writeState(state);
+      withStateLock(() => {
+        const state = this.readState();
+        mutator(state);
+        writeStateAtomic(state);
+      });
     },
     logs() {
       return readFileSync(logFile, "utf8").split(/\r?\n/).filter(Boolean).map(line => JSON.parse(line));

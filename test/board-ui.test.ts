@@ -441,3 +441,25 @@ test("board UI terminal drawer supports interactive mode, clipboard fallback and
 function escapeUnicode(text: string): string {
   return [...text].map(ch => (ch.codePointAt(0)! > 0x7f ? `\\u${ch.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}` : ch)).join("");
 }
+
+test("board UI terminal drawer exposes the gentle interrupt button wired to /api/terminals/interrupt", () => {
+  const jsRaw = readFileSync(join(bundledDir, "app.js"), "utf8");
+  const js = jsRaw.replace(/\\u([0-9a-fA-F]{4})/g, (_, hex: string) => String.fromCharCode(Number.parseInt(hex, 16)));
+  const terminalSource = readFileSync(join(PACKAGE_ROOT, "src", "board-ui", "terminal.tsx"), "utf8");
+  const label = "温和中断当前轮次（Agent 发 Esc，普通进程发 Ctrl+C，不结束进程）";
+  assert.ok(terminalSource.includes(label), "drawer interrupt label must match the contract");
+  assert.match(terminalSource, /aria-label="温和中断当前轮次（Agent 发 Esc，普通进程发 Ctrl\+C，不结束进程）"/);
+  assert.match(terminalSource, /title="温和中断当前轮次（Agent 发 Esc，普通进程发 Ctrl\+C，不结束进程）"/);
+  assert.match(terminalSource, /disabled=\{terminal\.state !== "live" \|\| interrupting\}/, "interrupt button must disable on non-live terminals and in-flight requests");
+  assert.match(terminalSource, /fetch\("\/api\/terminals\/interrupt",\s*\{[\s\S]{0,260}method:\s*"POST"[\s\S]{0,260}body:\s*JSON\.stringify\(\{ id: terminal\.address \}\)/,
+    "interrupt click must POST the terminal address to the interrupt API");
+  assert.ok(terminalSource.includes("已发送中断: "), "successful interrupt must show a concise toast");
+  assert.match(terminalSource, />中断<\/span>/, "toolbar must render the 中断 label");
+  assert.equal(/dangerouslySetInnerHTML/.test(terminalSource), false);
+  assert.ok(js.includes("/api/terminals/interrupt"), "bundle must contain the interrupt endpoint");
+  assert.ok(js.includes("已发送中断: "), "bundle must contain the interrupt toast");
+  assert.ok(js.includes(label), "bundle must contain the interrupt tooltip label");
+  assert.ok(js.includes("中断"), "bundle must render the 中断 button");
+  const css = readFileSync(join(bundledDir, "styles.css"), "utf8");
+  assert.match(cssRuleBody(css, ".inspector-actions-group"), /flex-wrap\s*:\s*wrap/, "toolbar actions must wrap instead of overflowing horizontally");
+});

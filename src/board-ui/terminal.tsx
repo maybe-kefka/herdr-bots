@@ -192,6 +192,7 @@ export function TerminalDrawer({
   const [interactiveActive, setInteractiveActive] = useState(false);
   const [fallbackReason, setFallbackReason] = useState<string | null>(null);
   const [hasSelection, setHasSelection] = useState(false);
+  const [interrupting, setInterrupting] = useState(false);
 
   const queueTerminalInput = (data: string) => {
     if (!data || !interactiveActiveRef.current || !streamIdRef.current) return;
@@ -233,6 +234,30 @@ export function TerminalDrawer({
     onToastRef.current(copied ? "已复制选中内容" : "复制失败，请手动复制");
   };
   copySelectionRef.current = copySelection;
+
+  const interruptCurrent = async () => {
+    if (interrupting || terminal.state !== "live") return;
+    setInterrupting(true);
+    try {
+      const response = await fetch("/api/terminals/interrupt", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: terminal.address }),
+      });
+      let payload: { error?: unknown } | null = null;
+      try { payload = await response.json() as { error?: unknown }; } catch { payload = null; }
+      if (!response.ok) {
+        const message = payload && typeof payload.error === "string" ? payload.error : `HTTP ${response.status}`;
+        throw new Error(message);
+      }
+      onToast(`已发送中断: ${terminal.address}`);
+    } catch (error) {
+      onToast(error instanceof Error ? error.message : String(error));
+    } finally {
+      setInterrupting(false);
+    }
+  };
 
   useEffect(() => {
     const host = hostRef.current;
@@ -929,6 +954,16 @@ export function TerminalDrawer({
               </button>
             ) : null}
             <span class="inspector-divider" aria-hidden="true" />
+            <button
+              type="button"
+              class="btn btn-sm"
+              disabled={terminal.state !== "live" || interrupting}
+              aria-label="温和中断当前轮次（Agent 发 Esc，普通进程发 Ctrl+C，不结束进程）"
+              title="温和中断当前轮次（Agent 发 Esc，普通进程发 Ctrl+C，不结束进程）"
+              onClick={() => void interruptCurrent()}
+            >
+              <Icon name="pause" size={13} /><span>中断</span>
+            </button>
             <button type="button" class="btn btn-sm btn-danger-subtle" disabled={terminal.state !== "live"} title="向终端发送 SIGTERM" onClick={onKill}>
               <Icon name="stop" size={13} /><span>kill</span>
             </button>

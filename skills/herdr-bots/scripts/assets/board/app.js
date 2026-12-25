@@ -456,6 +456,10 @@
       /* @__PURE__ */ a3("circle", { cx: "8", cy: "8", r: "5.75" }),
       /* @__PURE__ */ a3("rect", { x: "5.75", y: "5.75", width: "4.5", height: "4.5", rx: "0.6", fill: "currentColor", stroke: "none" })
     ] }),
+    pause: /* @__PURE__ */ a3($, { children: [
+      /* @__PURE__ */ a3("rect", { x: "4", y: "2.75", width: "2.75", height: "10.5", rx: "0.9" }),
+      /* @__PURE__ */ a3("rect", { x: "9.25", y: "2.75", width: "2.75", height: "10.5", rx: "0.9" })
+    ] }),
     trash: /* @__PURE__ */ a3($, { children: [
       /* @__PURE__ */ a3("path", { d: "M2.75 4.25h10.5" }),
       /* @__PURE__ */ a3("path", { d: "M6 4.25V3a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v1.25" }),
@@ -12205,6 +12209,7 @@ ${h4.join(`
     const [interactiveActive, setInteractiveActive] = s2(false);
     const [fallbackReason, setFallbackReason] = s2(null);
     const [hasSelection, setHasSelection] = s2(false);
+    const [interrupting, setInterrupting] = s2(false);
     const queueTerminalInput = (data) => {
       if (!data || !interactiveActiveRef.current || !streamIdRef.current) return;
       pendingInputRef.current += data;
@@ -12243,6 +12248,33 @@ ${h4.join(`
       onToastRef.current(copied ? "\u5DF2\u590D\u5236\u9009\u4E2D\u5185\u5BB9" : "\u590D\u5236\u5931\u8D25\uFF0C\u8BF7\u624B\u52A8\u590D\u5236");
     };
     copySelectionRef.current = copySelection;
+    const interruptCurrent = async () => {
+      if (interrupting || terminal.state !== "live") return;
+      setInterrupting(true);
+      try {
+        const response = await fetch("/api/terminals/interrupt", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: terminal.address })
+        });
+        let payload = null;
+        try {
+          payload = await response.json();
+        } catch {
+          payload = null;
+        }
+        if (!response.ok) {
+          const message = payload && typeof payload.error === "string" ? payload.error : `HTTP ${response.status}`;
+          throw new Error(message);
+        }
+        onToast(`\u5DF2\u53D1\u9001\u4E2D\u65AD: ${terminal.address}`);
+      } catch (error) {
+        onToast(error instanceof Error ? error.message : String(error));
+      } finally {
+        setInterrupting(false);
+      }
+    };
     y2(() => {
       const host = hostRef.current;
       if (!host) return;
@@ -12922,6 +12954,21 @@ ${h4.join(`
               /* @__PURE__ */ a3("span", { children: "\u5173\u8054\u95EE\u9898" })
             ] }) : null,
             /* @__PURE__ */ a3("span", { class: "inspector-divider", "aria-hidden": "true" }),
+            /* @__PURE__ */ a3(
+              "button",
+              {
+                type: "button",
+                class: "btn btn-sm",
+                disabled: terminal.state !== "live" || interrupting,
+                "aria-label": "\u6E29\u548C\u4E2D\u65AD\u5F53\u524D\u8F6E\u6B21\uFF08Agent \u53D1 Esc\uFF0C\u666E\u901A\u8FDB\u7A0B\u53D1 Ctrl+C\uFF0C\u4E0D\u7ED3\u675F\u8FDB\u7A0B\uFF09",
+                title: "\u6E29\u548C\u4E2D\u65AD\u5F53\u524D\u8F6E\u6B21\uFF08Agent \u53D1 Esc\uFF0C\u666E\u901A\u8FDB\u7A0B\u53D1 Ctrl+C\uFF0C\u4E0D\u7ED3\u675F\u8FDB\u7A0B\uFF09",
+                onClick: () => void interruptCurrent(),
+                children: [
+                  /* @__PURE__ */ a3(Icon, { name: "pause", size: 13 }),
+                  /* @__PURE__ */ a3("span", { children: "\u4E2D\u65AD" })
+                ]
+              }
+            ),
             /* @__PURE__ */ a3("button", { type: "button", class: "btn btn-sm btn-danger-subtle", disabled: terminal.state !== "live", title: "\u5411\u7EC8\u7AEF\u53D1\u9001 SIGTERM", onClick: onKill, children: [
               /* @__PURE__ */ a3(Icon, { name: "stop", size: 13 }),
               /* @__PURE__ */ a3("span", { children: "kill" })

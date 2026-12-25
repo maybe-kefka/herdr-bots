@@ -7317,6 +7317,940 @@ var HcFramedAttachSession = class extends EventEmitter2 {
     this.queueEvent("close", payload);
   }
 };
+var HcRpcError = class extends Error {
+  code;
+  kind;
+  data;
+  constructor(message, options = {}) {
+    super(message);
+    this.name = "HcRpcError";
+    this.code = options.code ?? null;
+    this.kind = options.kind ?? null;
+    this.data = options.data ?? null;
+  }
+};
+var HcUnsupportedError = class extends Error {
+  constructor(message) {
+    super(message);
+    this.name = "HcUnsupportedError";
+  }
+};
+var HcRequestError = class extends Error {
+  delivery;
+  constructor(message, delivery) {
+    super(message);
+    this.name = "HcRequestError";
+    this.delivery = delivery;
+  }
+};
+function isRecordValue(value) {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+function parseSubscribeSnapshot(result) {
+  if (!isRecordValue(result)) throw new Error("hc events.subscribe returned an invalid result");
+  const seq = typeof result.seq === "number" && Number.isFinite(result.seq) ? Math.floor(result.seq) : 0;
+  const channel = typeof result.channel === "number" && Number.isInteger(result.channel) && result.channel >= 0 ? result.channel : null;
+  const rawTerminals = Array.isArray(result.terminals) ? result.terminals : [];
+  const terminals = rawTerminals.filter(isRecordValue).filter((entry) => typeof entry.address === "string");
+  return { seq, channel, terminals };
+}
+function parseMissedSnapshot(params) {
+  if (!isRecordValue(params)) return null;
+  let rawTerminals = params.terminals;
+  if (!Array.isArray(rawTerminals) && isRecordValue(params.data) && Array.isArray(params.data.terminals)) {
+    rawTerminals = params.data.terminals;
+  }
+  if (!Array.isArray(rawTerminals)) return null;
+  const seq = typeof params.seq === "number" && Number.isFinite(params.seq) ? Math.floor(params.seq) : isRecordValue(params.data) && typeof params.data.seq === "number" && Number.isFinite(params.data.seq) ? Math.floor(params.data.seq) : 0;
+  return {
+    seq,
+    terminals: rawTerminals.filter(isRecordValue).filter((entry) => typeof entry.address === "string")
+  };
+}
+function parseAttachBroadcast(result, request) {
+  if (!isRecordValue(result)) throw new Error("hc terminal.attach returned an invalid result");
+  const channel = typeof result.channel === "number" && Number.isInteger(result.channel) && result.channel >= 1 ? result.channel : null;
+  if (channel === null) throw new Error("hc terminal.attach returned an invalid channel");
+  const terminal = isRecordValue(result.terminal) ? result.terminal : null;
+  return {
+    channel,
+    cols: positiveDimension(terminal?.cols, request.cols),
+    rows: positiveDimension(terminal?.rows, request.rows),
+    resizeNotifications: result.resize_notifications === true,
+    automaticInput: result.automatic_input === true,
+    terminal
+  };
+}
+var HcClientAttachSession = class extends EventEmitter2 {
+  channel;
+  cols;
+  rows;
+  resizeNotifications;
+  automaticInput;
+  terminal;
+  client;
+  detached = false;
+  remoteClosed = false;
+  transportClosed = false;
+  queued = [];
+  flushScheduled = false;
+  constructor(client, channel, result) {
+    super();
+    this.client = client;
+    this.channel = channel;
+    this.cols = result.cols;
+    this.rows = result.rows;
+    this.resizeNotifications = result.resizeNotifications;
+    this.automaticInput = result.automaticInput;
+    this.terminal = result.terminal;
+  }
+  sendInput(data) {
+    if (this.detached || this.remoteClosed || this.transportClosed) return false;
+    return this.client.writeFrame(this.channel, HC_FRAME_DATA, Buffer.isBuffer(data) ? data : Buffer.from(data));
+  }
+  sendResize(cols, rows) {
+    if (this.detached || this.remoteClosed || this.transportClosed) return false;
+    try {
+      return this.client.writeFrame(this.channel, HC_FRAME_RESIZE, encodeResizePayload(cols, rows));
+    } catch {
+      return false;
+    }
+  }
+  detach() {
+    if (this.detached || this.remoteClosed || this.transportClosed) return false;
+    this.detached = true;
+    return this.client.writeFrame(this.channel, HC_FRAME_CLOSE, Buffer.alloc(0));
+  }
+  get isDetached() {
+    return this.detached;
+  }
+  get isRemoteClosed() {
+    return this.remoteClosed;
+  }
+  handleFrame(frame) {
+    if (frame.kind === HC_FRAME_DATA) {
+      if (frame.payload.length > 0) {
+        this.client.writeFrame(this.channel, HC_FRAME_CREDIT, encodeCreditPayload(frame.payload.length));
+      }
+      this.queueEvent("data", frame.payload);
+      return;
+    }
+    if (frame.kind === HC_FRAME_RESIZE) {
+      const size = decodeResizePayload(frame.payload);
+      if (size) this.queueEvent("resize", size);
+      return;
+    }
+    if (frame.kind === HC_FRAME_CLOSE) {
+      if (this.remoteClosed) return;
+      this.remoteClosed = true;
+      this.client.forgetAttachChannel(this.channel);
+      this.queueEvent("close", { graceful: true, code: 0, signal: null });
+    }
+  }
+  handleTransportClose(error) {
+    if (this.transportClosed || this.remoteClosed) return;
+    this.transportClosed = true;
+    this.client.forgetAttachChannel(this.channel);
+    if (error && this.listenerCount("error") > 0) this.queueEvent("error", error);
+    this.queueEvent("close", { graceful: false, code: null, signal: null });
+  }
+  queueEvent(type, payload) {
+    this.queued.push({ type, payload });
+    if (this.flushScheduled) return;
+    this.flushScheduled = true;
+    queueMicrotask(() => {
+      this.flushScheduled = false;
+      for (const event of this.queued.splice(0)) {
+        if (event.type === "error") {
+          if (this.listenerCount("error") > 0) this.emit("error", errorFromUnknown(event.payload));
+        } else {
+          this.emit(event.type, event.payload);
+        }
+      }
+    });
+  }
+};
+var HcFramedClient = class extends EventEmitter2 {
+  env;
+  command;
+  handshakeTimeoutMs;
+  requestTimeoutMs;
+  reconnectMinMs;
+  reconnectMaxMs;
+  detachWaitMs;
+  killGraceMs;
+  killWaitMs;
+  state = "idle";
+  stopped = false;
+  everSubscribed = false;
+  childProc = null;
+  decoder = createHcFrameDecoder();
+  lineBuffer = Buffer.alloc(0);
+  stderrTail = "";
+  framed = false;
+  channelZeroText = "";
+  channelZeroDecoder = new StringDecoder("utf8");
+  eventText = "";
+  eventDecoder = new StringDecoder("utf8");
+  eventsChannel = null;
+  lastSeq = 0;
+  nextId = 1;
+  helloId = 0;
+  helloReject = null;
+  helloResolve = null;
+  handshakeTimer = null;
+  pending = /* @__PURE__ */ new Map();
+  abandonedAttachIds = /* @__PURE__ */ new Set();
+  orphanedChannels = /* @__PURE__ */ new Set();
+  attachSessions = /* @__PURE__ */ new Map();
+  connectWaiters = /* @__PURE__ */ new Set();
+  reconnectTimer = null;
+  reconnectAttempts = 0;
+  reconnectPromise = null;
+  closePromise = null;
+  stdoutListener = null;
+  stderrListener = null;
+  constructor(options = {}) {
+    super();
+    this.env = options.env ?? process.env;
+    this.command = options.command?.trim() || "hc";
+    this.handshakeTimeoutMs = Math.max(50, Math.floor(options.handshakeTimeoutMs ?? 4e3));
+    this.requestTimeoutMs = Math.max(50, Math.floor(options.requestTimeoutMs ?? 5e3));
+    this.reconnectMinMs = Math.max(20, Math.floor(options.reconnectMinMs ?? 250));
+    this.reconnectMaxMs = Math.max(this.reconnectMinMs, Math.floor(options.reconnectMaxMs ?? 5e3));
+    this.detachWaitMs = Math.max(0, Math.floor(options.detachWaitMs ?? 250));
+    this.killGraceMs = Math.max(0, Math.floor(options.killGraceMs ?? 500));
+    this.killWaitMs = Math.max(0, Math.floor(options.killWaitMs ?? 500));
+  }
+  get child() {
+    return this.childProc;
+  }
+  isSubscribed() {
+    return this.state === "subscribed";
+  }
+  isConnecting() {
+    return this.state === "connecting" || this.state === "reconnecting";
+  }
+  currentState() {
+    return this.state;
+  }
+  async start(subscribeParams = {}) {
+    if (this.state === "subscribed") throw new Error("HcFramedClient is already subscribed");
+    this.stopped = false;
+    this.state = "connecting";
+    try {
+      return await this.openConnection(subscribeParams);
+    } catch (error) {
+      this.stopped = true;
+      this.state = "closed";
+      this.failConnectWaiters(errorFromUnknown(error));
+      await this.terminateCurrentChild({ detachWaitMs: 0 });
+      throw error;
+    }
+  }
+  async subscribeEvents(params = {}) {
+    const result = await this.requestInternal("events.subscribe", params, {
+      timeoutMs: this.requestTimeoutMs,
+      allowBeforeSubscribe: true,
+      onResult: (raw) => {
+        const parsed2 = parseSubscribeSnapshot(raw);
+        this.eventsChannel = parsed2.channel;
+        this.lastSeq = parsed2.seq;
+        this.eventText = "";
+        this.eventDecoder = new StringDecoder("utf8");
+        this.state = "subscribed";
+        this.everSubscribed = true;
+        this.reconnectAttempts = 0;
+        this.emit("snapshot", { seq: parsed2.seq, terminals: parsed2.terminals });
+        this.resolveConnectWaiters();
+      }
+    });
+    if (this.stopped || this.state === "closed") {
+      throw new Error("hc connect closed before subscribe completed");
+    }
+    const parsed = parseSubscribeSnapshot(result);
+    return { seq: parsed.seq, terminals: parsed.terminals };
+  }
+  async openConnection(subscribeParams) {
+    this.framed = false;
+    this.lineBuffer = Buffer.alloc(0);
+    this.channelZeroText = "";
+    this.channelZeroDecoder = new StringDecoder("utf8");
+    this.eventText = "";
+    this.eventDecoder = new StringDecoder("utf8");
+    this.eventsChannel = null;
+    this.decoder = createHcFrameDecoder();
+    this.stderrTail = "";
+    let child;
+    try {
+      child = spawn2(this.command, ["connect"], { env: this.env, stdio: ["pipe", "pipe", "pipe"] });
+    } catch (error) {
+      throw errorFromUnknown(error);
+    }
+    this.childProc = child;
+    child.stdin?.on("error", () => {
+    });
+    this.stdoutListener = (chunk) => this.handleStdout(chunk);
+    child.stdout?.on("data", this.stdoutListener);
+    this.stderrListener = (chunk) => {
+      this.stderrTail = `${this.stderrTail}${chunk.toString("utf8")}`.slice(-512);
+    };
+    child.stderr?.on("data", this.stderrListener);
+    child.on("error", this.boundChildError);
+    child.on("exit", this.boundChildExit);
+    await new Promise((resolveHello, rejectHello) => {
+      this.helloReject = rejectHello;
+      this.helloResolve = resolveHello;
+      this.armHandshakeTimer(this.handshakeTimeoutMs, `hc connect handshake timed out`);
+      this.helloId = this.nextId++;
+      const hello = { jsonrpc: "2.0", id: this.helloId, method: "hello", params: { generation: 1, framed: true } };
+      if (!this.writeRaw(`${JSON.stringify(hello)}
+`)) {
+        this.failHello(new Error("hc connect stdin is unavailable"));
+      }
+    });
+    return await this.subscribeEvents(subscribeParams);
+  }
+  request(method, params = {}, options = {}) {
+    if (!this.isSubscribed()) {
+      return Promise.reject(new HcRequestError(`hc connect is not subscribed for ${method}`, "unsent"));
+    }
+    return this.requestInternal(method, params, options);
+  }
+  requestInternal(method, params, options = {}) {
+    if (this.stopped || this.state === "closed" || this.state === "idle" || this.state === "reconnecting") {
+      return Promise.reject(new HcRequestError(`hc connect is not connected for ${method}`, "unsent"));
+    }
+    if (!options.allowBeforeSubscribe && !this.isSubscribed()) {
+      return Promise.reject(new HcRequestError(`hc connect is not subscribed for ${method}`, "unsent"));
+    }
+    const id = this.nextId++;
+    const timeoutMs = Math.max(10, Math.floor(options.timeoutMs ?? this.requestTimeoutMs));
+    return new Promise((resolve15, reject) => {
+      let settled = false;
+      let written = false;
+      const cleanupSignal = () => {
+        if (options.signal) options.signal.removeEventListener("abort", onAbort);
+      };
+      const finish = (error, result) => {
+        if (settled) return;
+        settled = true;
+        const entry2 = this.pending.get(id);
+        if (entry2) {
+          clearTimeout(entry2.timer);
+          this.pending.delete(id);
+          entry2.cleanup?.();
+          if (error && written && entry2.method === "terminal.attach") {
+            this.abandonedAttachIds.add(id);
+          }
+        }
+        cleanupSignal();
+        if (error) reject(error);
+        else resolve15(result);
+      };
+      const onAbort = () => finish(new HcRequestError(`hc ${method} aborted`, "unknown"));
+      const timer = setTimeout(() => {
+        finish(new HcRequestError(`hc ${method} timed out`, "unknown"));
+      }, timeoutMs);
+      timer.unref?.();
+      const entry = {
+        method,
+        resolve: (result) => finish(null, result),
+        reject: (error) => finish(error),
+        timer,
+        onResult: options.onResult
+      };
+      if (options.signal) {
+        if (options.signal.aborted) {
+          clearTimeout(timer);
+          finish(new HcRequestError(`hc ${method} aborted`, "unknown"));
+          return;
+        }
+        options.signal.addEventListener("abort", onAbort, { once: true });
+        entry.cleanup = cleanupSignal;
+      }
+      this.pending.set(id, entry);
+      const message = { jsonrpc: "2.0", id, method, params };
+      if (!this.writeFrame(0, HC_FRAME_DATA, Buffer.from(`${JSON.stringify(message)}
+`))) {
+        finish(new HcRequestError(`hc connect stdin closed before ${method}`, "unsent"));
+        return;
+      }
+      written = true;
+    });
+  }
+  attach(request, options = {}) {
+    if (this.stopped || this.state === "closed" || this.state === "idle") {
+      return Promise.reject(new Error("HcFramedClient is closed"));
+    }
+    return new Promise((resolveAttach, rejectAttach) => {
+      const startRequest = () => {
+        let session = null;
+        this.requestInternal("terminal.attach", {
+          terminal: request.terminal,
+          cols: request.cols,
+          rows: request.rows,
+          history: request.history,
+          observe: request.observe === true,
+          resize_notifications: request.resizeNotifications !== false
+        }, {
+          timeoutMs: options.timeoutMs ?? this.requestTimeoutMs,
+          signal: options.signal,
+          onResult: (raw) => {
+            const parsed = parseAttachBroadcast(raw, request);
+            const created = new HcClientAttachSession(this, parsed.channel, parsed);
+            session = created;
+            this.attachSessions.set(parsed.channel, created);
+            resolveAttach(created);
+          }
+        }).then(() => {
+          if (session) resolveAttach(session);
+          else rejectAttach(new Error("hc terminal.attach returned an invalid result"));
+        }, (error) => {
+          if (session) this.forgetAttachChannel(session.channel);
+          rejectAttach(errorFromUnknown(error));
+        });
+      };
+      if (!this.isSubscribed()) {
+        this.waitForSubscribed(options.signal, options.timeoutMs ?? this.handshakeTimeoutMs + this.requestTimeoutMs).then(() => {
+          if (!this.isSubscribed()) rejectAttach(new Error("HcFramedClient is not subscribed"));
+          else startRequest();
+        }, rejectAttach);
+      } else {
+        startRequest();
+      }
+    });
+  }
+  waitForSubscribed(signal, timeoutMs = this.handshakeTimeoutMs + this.requestTimeoutMs) {
+    if (this.state === "subscribed") return Promise.resolve();
+    if (this.stopped || this.state === "closed") return Promise.reject(new Error("HcFramedClient is closed"));
+    return new Promise((resolve15, reject) => {
+      let settled = false;
+      const timer = setTimeout(() => {
+        settle(new Error("hc connect subscribe timed out"));
+      }, Math.max(50, Math.floor(timeoutMs)));
+      timer.unref?.();
+      const onAbort = () => settle(new Error("hc connect attach aborted"));
+      const waiter = {
+        resolve: () => settle(null),
+        reject: (error) => settle(error)
+      };
+      const settle = (error) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", onAbort);
+        this.connectWaiters.delete(waiter);
+        if (error) reject(error);
+        else resolve15();
+      };
+      if (signal) {
+        if (signal.aborted) {
+          settle(new Error("hc connect attach aborted"));
+          return;
+        }
+        signal.addEventListener("abort", onAbort, { once: true });
+      }
+      this.connectWaiters.add(waiter);
+    });
+  }
+  async abortInitialConnect() {
+    if (this.state !== "connecting" || this.everSubscribed) return;
+    this.stopped = true;
+    const error = new Error("hc connect initial connection cancelled");
+    this.failHello(error);
+    this.failPending(error);
+    this.failConnectWaiters(error);
+    await this.terminateCurrentChild({ detachWaitMs: 0, killGraceMs: Math.min(this.killGraceMs, 250), killWaitMs: Math.min(this.killWaitMs, 300) });
+    this.clearReconnectTimer();
+    this.state = "closed";
+  }
+  async close() {
+    if (this.closePromise) return this.closePromise;
+    this.closePromise = this.closeInternal();
+    return this.closePromise;
+  }
+  async closeInternal() {
+    this.stopped = true;
+    this.clearReconnectTimer();
+    this.abandonedAttachIds.clear();
+    this.orphanedChannels.clear();
+    this.failHello(new Error("hc connect closed"));
+    const closedError = new Error("hc connect closed");
+    this.failPending(closedError);
+    this.failConnectWaiters(closedError);
+    const proc = this.childProc;
+    let anyDetached = false;
+    for (const session of [...this.attachSessions.values()]) {
+      if (session.isRemoteClosed) continue;
+      if (session.isDetached) {
+        anyDetached = true;
+        continue;
+      }
+      try {
+        if (session.detach()) anyDetached = true;
+      } catch {
+      }
+    }
+    if (proc && proc.pid !== void 0 && proc.exitCode === null && proc.signalCode === null) {
+      let exited = false;
+      const exitPromise = new Promise((resolveExit) => {
+        const done = () => {
+          exited = true;
+          proc.removeListener("exit", done);
+          proc.removeListener("error", done);
+          resolveExit();
+        };
+        proc.once("exit", done);
+        proc.once("error", done);
+      });
+      const wait = (ms) => new Promise((resolveWait) => {
+        const timer = setTimeout(resolveWait, ms);
+        timer.unref?.();
+      });
+      const hasExited = () => exited || proc.exitCode !== null || proc.signalCode !== null;
+      if (anyDetached && this.detachWaitMs > 0 && !hasExited()) {
+        await Promise.race([exitPromise, wait(this.detachWaitMs)]);
+      }
+      if (!hasExited()) {
+        try {
+          proc.kill("SIGTERM");
+        } catch {
+        }
+        if (this.killGraceMs > 0 && !hasExited()) await Promise.race([exitPromise, wait(this.killGraceMs)]);
+      }
+      if (!hasExited()) {
+        try {
+          proc.kill("SIGKILL");
+        } catch {
+        }
+        if (this.killWaitMs > 0 && !hasExited()) await Promise.race([exitPromise, wait(this.killWaitMs)]);
+      }
+    }
+    for (const session of [...this.attachSessions.values()]) {
+      session.handleTransportClose();
+    }
+    this.attachSessions.clear();
+    await this.terminateCurrentChild({ detachWaitMs: 0 });
+    this.state = "closed";
+  }
+  async terminateCurrentChild(options = {}) {
+    const proc = this.childProc;
+    if (!proc) {
+      this.disposeCurrentChild();
+      return;
+    }
+    const detachWaitMs = Math.max(0, Math.floor(options.detachWaitMs ?? this.detachWaitMs));
+    const killGraceMs = Math.max(0, Math.floor(options.killGraceMs ?? this.killGraceMs));
+    const killWaitMs = Math.max(0, Math.floor(options.killWaitMs ?? this.killWaitMs));
+    this.clearHandshakeTimer();
+    if (proc.pid !== void 0 && proc.exitCode === null && proc.signalCode === null) {
+      let exited = false;
+      const exitPromise = new Promise((resolveExit) => {
+        const done = () => {
+          exited = true;
+          proc.removeListener("exit", done);
+          proc.removeListener("error", done);
+          resolveExit();
+        };
+        proc.once("exit", done);
+        proc.once("error", done);
+      });
+      const wait = (ms) => new Promise((resolveWait) => {
+        const timer = setTimeout(resolveWait, ms);
+        timer.unref?.();
+      });
+      const hasExited = () => exited || proc.exitCode !== null || proc.signalCode !== null;
+      if (detachWaitMs > 0 && !hasExited()) await Promise.race([exitPromise, wait(detachWaitMs)]);
+      if (!hasExited()) {
+        try {
+          proc.kill("SIGTERM");
+        } catch {
+        }
+        if (killGraceMs > 0 && !hasExited()) await Promise.race([exitPromise, wait(killGraceMs)]);
+      }
+      if (!hasExited()) {
+        try {
+          proc.kill("SIGKILL");
+        } catch {
+        }
+        if (killWaitMs > 0 && !hasExited()) await Promise.race([exitPromise, wait(killWaitMs)]);
+      }
+    }
+    this.disposeCurrentChild();
+  }
+  disposeCurrentChild() {
+    this.clearHandshakeTimer();
+    const child = this.childProc;
+    this.childProc = null;
+    if (!child) return;
+    if (this.stdoutListener) child.stdout?.removeListener("data", this.stdoutListener);
+    if (this.stderrListener) child.stderr?.removeListener("data", this.stderrListener);
+    child.removeListener("error", this.boundChildError);
+    child.removeListener("exit", this.boundChildExit);
+    this.stdoutListener = null;
+    this.stderrListener = null;
+    try {
+      child.stdin?.destroy();
+    } catch {
+    }
+    try {
+      child.stdout?.destroy();
+    } catch {
+    }
+    try {
+      child.stderr?.destroy();
+    } catch {
+    }
+  }
+  boundChildError = (error) => this.handleChildError(error);
+  boundChildExit = (code, signal) => this.handleChildExit(code, signal);
+  writeRaw(line) {
+    const stdin = this.childProc?.stdin;
+    if (!stdin || stdin.destroyed || stdin.writableEnded || !stdin.writable) return false;
+    try {
+      stdin.write(line);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  writeFrame(channel, kind, payload) {
+    const stdin = this.childProc?.stdin;
+    if (!stdin || stdin.destroyed || stdin.writableEnded || !stdin.writable) return false;
+    try {
+      stdin.write(encodeHcFrame(channel, kind, payload));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  forgetAttachChannel(channel) {
+    this.attachSessions.delete(channel);
+  }
+  armHandshakeTimer(timeoutMs, message) {
+    this.clearHandshakeTimer();
+    this.handshakeTimer = setTimeout(() => {
+      this.handshakeTimer = null;
+      this.failHello(new Error(message));
+    }, timeoutMs);
+    this.handshakeTimer.unref?.();
+  }
+  clearHandshakeTimer() {
+    if (!this.handshakeTimer) return;
+    clearTimeout(this.handshakeTimer);
+    this.handshakeTimer = null;
+  }
+  clearReconnectTimer() {
+    if (!this.reconnectTimer) return;
+    clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = null;
+  }
+  failHello(error) {
+    const reject = this.helloReject;
+    this.helloReject = null;
+    this.helloResolve = null;
+    this.clearHandshakeTimer();
+    if (!reject) return;
+    reject(error);
+  }
+  resolveHello() {
+    const resolve15 = this.helloResolve;
+    this.helloReject = null;
+    this.helloResolve = null;
+    this.clearHandshakeTimer();
+    resolve15?.();
+  }
+  failPending(error) {
+    const rejected = error instanceof HcRequestError ? error : new HcRequestError(error.message, "unknown");
+    for (const [id, entry] of [...this.pending]) {
+      this.pending.delete(id);
+      clearTimeout(entry.timer);
+      entry.cleanup?.();
+      entry.reject(rejected);
+    }
+  }
+  failConnectWaiters(error) {
+    for (const waiter of [...this.connectWaiters]) waiter.reject(error);
+    this.connectWaiters.clear();
+  }
+  resolveConnectWaiters() {
+    for (const waiter of [...this.connectWaiters]) waiter.resolve();
+    this.connectWaiters.clear();
+  }
+  failInitialSubscribe(error) {
+    this.failPending(error);
+    this.failConnectWaiters(error);
+    this.disposeCurrentChild();
+  }
+  handleChildError(error) {
+    if (this.helloReject) {
+      this.failHello(error);
+      return;
+    }
+    if (this.stopped) return;
+    if (!this.everSubscribed) {
+      this.failInitialSubscribe(error);
+      return;
+    }
+    this.handleDisconnect(error);
+  }
+  handleChildExit(code, signal) {
+    if (this.helloReject) {
+      const suffix = this.stderrTail.trim();
+      const detail2 = code !== null ? ` (code ${code})` : signal ? ` (${signal})` : "";
+      this.failHello(new Error(`hc connect exited before subscribe${detail2}${suffix ? `: ${suffix}` : ""}`));
+      return;
+    }
+    if (this.stopped) return;
+    if (!this.everSubscribed) {
+      const suffix = this.stderrTail.trim();
+      const detail2 = code !== null ? ` (code ${code})` : signal ? ` (${signal})` : "";
+      this.failInitialSubscribe(new Error(`hc connect exited before subscribe${detail2}${suffix ? `: ${suffix}` : ""}`));
+      return;
+    }
+    const detail = code !== null ? `code ${code}` : signal ? String(signal) : "closed";
+    this.handleDisconnect(new Error(`hc connect exited (${detail})`));
+  }
+  handleDisconnect(error) {
+    if (this.state === "closed" || this.state === "reconnecting") return;
+    this.framed = false;
+    this.eventsChannel = null;
+    this.abandonedAttachIds.clear();
+    this.orphanedChannels.clear();
+    this.state = "reconnecting";
+    this.failPending(error);
+    for (const session of [...this.attachSessions.values()]) {
+      session.handleTransportClose(error);
+    }
+    this.attachSessions.clear();
+    this.emit("disconnected", error);
+    if (this.stopped) return;
+    const schedule = () => {
+      if (this.stopped || this.state !== "reconnecting") return;
+      this.scheduleReconnect();
+    };
+    void this.terminateCurrentChild({ detachWaitMs: 0 }).then(schedule, schedule);
+  }
+  scheduleReconnect() {
+    if (this.stopped) return;
+    this.clearReconnectTimer();
+    const delay = Math.min(this.reconnectMaxMs, this.reconnectMinMs * 2 ** Math.min(this.reconnectAttempts, 10));
+    this.reconnectAttempts += 1;
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      void this.attemptReconnect();
+    }, delay);
+    this.reconnectTimer.unref?.();
+  }
+  async attemptReconnect() {
+    if (this.stopped || this.state !== "reconnecting") return;
+    if (this.reconnectPromise) return this.reconnectPromise;
+    this.state = "connecting";
+    this.reconnectPromise = (async () => {
+      try {
+        await this.openConnection({});
+        this.resolveConnectWaiters();
+      } catch {
+        await this.terminateCurrentChild({ detachWaitMs: 0 });
+        if (this.stopped) return;
+        this.state = "reconnecting";
+        this.scheduleReconnect();
+      } finally {
+        this.reconnectPromise = null;
+      }
+    })();
+    return this.reconnectPromise;
+  }
+  handleStdout(chunk) {
+    if (!this.framed) {
+      this.lineBuffer = this.lineBuffer.length > 0 ? Buffer.concat([this.lineBuffer, chunk]) : Buffer.from(chunk);
+      const newline = this.lineBuffer.indexOf(10);
+      if (newline < 0) return;
+      const line = this.lineBuffer.subarray(0, newline).toString("utf8").trim();
+      const rest = this.lineBuffer.subarray(newline + 1);
+      this.lineBuffer = Buffer.alloc(0);
+      if (!line) return;
+      this.handleHelloLine(line);
+      if (this.framed && rest.length > 0) this.handleFramedChunk(rest);
+      return;
+    }
+    this.handleFramedChunk(chunk);
+  }
+  handleHelloLine(line) {
+    let message;
+    try {
+      const parsed = JSON.parse(line);
+      if (!isRecordValue(parsed)) throw new Error("expected an object");
+      message = parsed;
+    } catch {
+      this.failHello(new Error("hc connect returned an invalid hello response"));
+      return;
+    }
+    if (message.error !== void 0) {
+      this.failHello(new Error(`hc connect hello failed: ${describeRpcError(message.error)}`));
+      return;
+    }
+    const result = isRecordValue(message.result) ? message.result : null;
+    if (!result || result.framed !== true) {
+      this.failHello(new Error("hc connect did not confirm framed mode"));
+      return;
+    }
+    const methods = Array.isArray(result.methods) ? result.methods.filter((entry) => typeof entry === "string") : [];
+    if (!methods.includes("events.subscribe")) {
+      this.failHello(new HcUnsupportedError("hc connect does not support events.subscribe"));
+      return;
+    }
+    this.framed = true;
+    this.resolveHello();
+  }
+  handleFramedChunk(chunk) {
+    for (const frame of this.decoder.push(chunk)) this.handleFrame(frame);
+  }
+  handleFrame(frame) {
+    if (this.stopped || this.state === "reconnecting" || this.state === "closed") return;
+    if (frame.channel >= 1 && this.orphanedChannels.has(frame.channel)) {
+      if (frame.kind === HC_FRAME_DATA) {
+        if (frame.payload.length > 0) {
+          this.writeFrame(frame.channel, HC_FRAME_CREDIT, encodeCreditPayload(frame.payload.length));
+        }
+      } else if (frame.kind === HC_FRAME_CLOSE) {
+        this.orphanedChannels.delete(frame.channel);
+      }
+      return;
+    }
+    if (frame.channel === 0 && frame.kind === HC_FRAME_DATA) {
+      if (this.eventsChannel === 0 && frame.payload.length > 0) {
+        this.writeFrame(0, HC_FRAME_CREDIT, encodeCreditPayload(frame.payload.length));
+      }
+      this.consumeJsonLines(frame.payload, "channelZeroText");
+      return;
+    }
+    if (this.eventsChannel !== null && frame.channel === this.eventsChannel && frame.kind === HC_FRAME_DATA) {
+      if (frame.payload.length > 0) {
+        this.writeFrame(this.eventsChannel, HC_FRAME_CREDIT, encodeCreditPayload(frame.payload.length));
+      }
+      this.consumeJsonLines(frame.payload, "eventText");
+      return;
+    }
+    const session = this.attachSessions.get(frame.channel);
+    if (session) session.handleFrame(frame);
+  }
+  consumeJsonLines(payload, field) {
+    if (field === "eventText") {
+      this.eventText += this.eventDecoder.write(payload);
+    } else {
+      this.channelZeroText += this.channelZeroDecoder.write(payload);
+    }
+    this.drainJsonLines(field);
+  }
+  drainJsonLines(field) {
+    while (this[field].length > 0) {
+      const newline = this[field].indexOf("\n");
+      let candidate = null;
+      if (newline >= 0) {
+        candidate = this[field].slice(0, newline);
+        this[field] = this[field].slice(newline + 1);
+      } else {
+        try {
+          JSON.parse(this[field]);
+          candidate = this[field];
+          this[field] = "";
+        } catch {
+          break;
+        }
+      }
+      if (candidate === null) continue;
+      const trimmed = candidate.trim();
+      if (!trimmed) continue;
+      this.handleJsonMessage(trimmed);
+    }
+  }
+  handleJsonMessage(text) {
+    let message;
+    try {
+      const parsed = JSON.parse(text);
+      if (!isRecordValue(parsed)) return;
+      message = parsed;
+    } catch {
+      return;
+    }
+    if (typeof message.id === "number") {
+      this.handleRpcResponse(message);
+      return;
+    }
+    if (typeof message.method === "string") {
+      this.handleNotification(message.method, message.params);
+    }
+  }
+  handleRpcResponse(message) {
+    const id = message.id;
+    const entry = this.pending.get(id);
+    if (!entry) {
+      if (this.abandonedAttachIds.delete(id) && message.error === void 0 && isRecordValue(message.result)) {
+        const channel = message.result.channel;
+        if (typeof channel === "number" && Number.isInteger(channel) && channel >= 1) {
+          this.orphanedChannels.add(channel);
+          this.writeFrame(channel, HC_FRAME_CLOSE, Buffer.alloc(0));
+        }
+      }
+      return;
+    }
+    if (message.error !== void 0) {
+      const error = message.error;
+      const record = isRecordValue(error) ? error : {};
+      const data = isRecordValue(record.data) ? record.data : null;
+      const kind = data && typeof data.kind === "string" ? data.kind : null;
+      const code = typeof record.code === "number" ? record.code : null;
+      const messageText = typeof record.message === "string" ? record.message : describeRpcError(error);
+      entry.reject(new HcRpcError(messageText, { code, kind, data }));
+      return;
+    }
+    if (entry.onResult) {
+      try {
+        entry.onResult(message.result ?? null);
+      } catch (error) {
+        entry.reject(errorFromUnknown(error));
+        return;
+      }
+    }
+    entry.resolve(message.result ?? null);
+  }
+  handleNotification(method, rawParams) {
+    const params = isRecordValue(rawParams) ? rawParams : {};
+    if (method === "heartbeat") {
+      this.emit("heartbeat", params);
+      return;
+    }
+    if (method === "missed") {
+      const snapshot = parseMissedSnapshot(params);
+      if (snapshot) {
+        this.lastSeq = snapshot.seq;
+        this.emit("missed", snapshot);
+      }
+      return;
+    }
+    if (method === "event") {
+      const type = typeof params.type === "string" ? params.type : "unknown";
+      if (type === "missed") {
+        const snapshot = parseMissedSnapshot(params.data ?? params);
+        if (snapshot) {
+          this.lastSeq = snapshot.seq;
+          this.emit("missed", snapshot);
+          return;
+        }
+      }
+      const data = isRecordValue(params.data) ? params.data : {};
+      const seq = typeof params.seq === "number" && Number.isFinite(params.seq) ? Math.floor(params.seq) : null;
+      if (seq !== null && seq <= this.lastSeq) return;
+      const terminal = typeof params.terminal === "string" ? params.terminal : typeof data.address === "string" ? data.address : null;
+      if (seq !== null) this.lastSeq = seq;
+      this.emit("event", { type, terminal, data, seq });
+      return;
+    }
+    this.emit("notification", { method, params });
+  }
+};
 
 // src/core/board-server.ts
 var MAX_TERMINAL_INPUT_BYTES = 64 * 1024;
@@ -7398,6 +8332,7 @@ function buildTerminalView(raw, detail, openTargets, hostHome, workspaceRoots = 
   }
   const address = String(raw.address ?? "");
   const cwd = typeof raw.cwd === "string" ? raw.cwd : null;
+  const foregroundName = isRecord(raw.foreground) && typeof raw.foreground.name === "string" ? raw.foreground.name : null;
   let workspace = null;
   if (cwd) {
     for (const root2 of workspaceRoots) {
@@ -7409,12 +8344,12 @@ function buildTerminalView(raw, detail, openTargets, hostHome, workspaceRoots = 
   const base = {
     address,
     name: typeof raw.name === "string" && raw.name ? raw.name : null,
-    agent: typeof raw.agent === "string" ? raw.agent : null,
+    agent: typeof raw.agent === "string" ? raw.agent : foregroundName,
     cwd,
     state: String(raw.state ?? "unknown"),
     status: normalizedStatus(raw, detail),
     turn: typeof raw.turn === "number" ? raw.turn : null,
-    where: typeof raw.where === "string" ? raw.where : null,
+    where: typeof raw.where === "string" ? raw.where : typeof labels.where === "string" ? labels.where : null,
     parent: typeof raw.parent === "string" ? raw.parent : null,
     exitCode: typeof raw.exit_code === "number" ? raw.exit_code : typeof raw.exitCode === "number" ? raw.exitCode : null,
     cols: dimensions.cols,
@@ -7544,6 +8479,11 @@ function createBoardServer(options) {
   const interactiveStreams = /* @__PURE__ */ new Map();
   const pendingInteractiveClosures = /* @__PURE__ */ new Set();
   const activeInteractiveConnects = /* @__PURE__ */ new Set();
+  let unifiedClient = null;
+  let unifiedMode = false;
+  let unifiedSubscribed = false;
+  const liveTerminals = /* @__PURE__ */ new Map();
+  let unifiedDeliveryTimer = null;
   const sseClients = /* @__PURE__ */ new Set();
   const sseTimers = /* @__PURE__ */ new Map();
   let httpServer = null;
@@ -7656,15 +8596,17 @@ function createBoardServer(options) {
       if (lease.hcTerminal && hcEnabled) {
         if (!hcListed) {
           hcListed = true;
-          const terminals = hcLsLocal();
-          if (terminals) {
+          const sourceTerminals = unifiedMode && unifiedSubscribed ? [...liveTerminals.values()] : hcLsLocal();
+          if (sourceTerminals) {
             terminalStates = /* @__PURE__ */ new Map();
-            for (const terminal of terminals) {
+            for (const terminal of sourceTerminals) {
               const address = String(terminal.address ?? "");
               const state = String(terminal.state ?? "unknown");
               if (address) terminalStates.set(address, state);
               if (typeof terminal.name === "string" && terminal.name) terminalStates.set(terminal.name, state);
             }
+          } else {
+            terminalStates = null;
           }
         }
       }
@@ -7741,43 +8683,18 @@ data: ${JSON.stringify(data)}
       return address.length > 0 && !address.includes("/");
     });
   }
-  function refreshTerminals(_reason) {
-    if (stopped) return terminalSnapshot;
-    const rawTerminals = hcLsLocal();
-    if (!rawTerminals) {
-      const next2 = {
-        available: false,
-        terminals: [],
-        hostHome: home,
-        events: hcEventsAlive,
-        updatedAt: nowIso()
-      };
-      const signature2 = JSON.stringify({ available: next2.available, terminals: next2.terminals, events: next2.events });
-      terminalSnapshot = next2;
-      if (signature2 !== lastTerminalSignature) {
-        lastTerminalSignature = signature2;
-        broadcastTerminals();
+  function finalizeTerminalSnapshot(available, views, eventsFlag) {
+    if (available) {
+      for (const session of [...terminalStreams]) {
+        const view = views.find((entry) => entry.address === session.terminalId || entry.name === session.terminalId);
+        if (view && view.cols !== null && view.rows !== null) session.notifySize(view.cols, view.rows);
       }
-      return terminalSnapshot;
-    }
-    const openTargets = collectOpenTargets();
-    const views = [];
-    for (const raw of rawTerminals) {
-      const address = String(raw.address ?? "");
-      const detail = hcGetTerminal(address, { ...hcOptions, timeout: 2e3 });
-      const view = buildTerminalView(raw, detail, openTargets, home, workspaces);
-      if (view.labels.kind === "board" || view.labels.kind === "board-link") continue;
-      views.push(view);
-    }
-    for (const session of [...terminalStreams]) {
-      const view = views.find((entry) => entry.address === session.terminalId || entry.name === session.terminalId);
-      if (view && view.cols !== null && view.rows !== null) session.notifySize(view.cols, view.rows);
     }
     const next = {
-      available: true,
+      available,
       terminals: views,
       hostHome: home,
-      events: hcEventsAlive,
+      events: eventsFlag,
       updatedAt: nowIso()
     };
     const signature = JSON.stringify({
@@ -7792,6 +8709,186 @@ data: ${JSON.stringify(data)}
     }
     return terminalSnapshot;
   }
+  function rebuildUnifiedSnapshot(_reason) {
+    if (stopped) return terminalSnapshot;
+    const openTargets = collectOpenTargets();
+    const views = [];
+    for (const raw of liveTerminals.values()) {
+      const address = String(raw.address ?? "");
+      if (!address || address.includes("/")) continue;
+      const view = buildTerminalView(raw, null, openTargets, home, workspaces);
+      if (view.labels.kind === "board" || view.labels.kind === "board-link") continue;
+      views.push(view);
+    }
+    return finalizeTerminalSnapshot(true, views, unifiedSubscribed);
+  }
+  function refreshTerminals(_reason) {
+    if (stopped) return terminalSnapshot;
+    if (unifiedMode) return rebuildUnifiedSnapshot(_reason);
+    const rawTerminals = hcLsLocal();
+    if (!rawTerminals) {
+      return finalizeTerminalSnapshot(false, [], hcEventsAlive);
+    }
+    const openTargets = collectOpenTargets();
+    const views = [];
+    for (const raw of rawTerminals) {
+      const address = String(raw.address ?? "");
+      const detail = hcGetTerminal(address, { ...hcOptions, timeout: 2e3 });
+      const view = buildTerminalView(raw, detail, openTargets, home, workspaces);
+      if (view.labels.kind === "board" || view.labels.kind === "board-link") continue;
+      views.push(view);
+    }
+    return finalizeTerminalSnapshot(true, views, hcEventsAlive);
+  }
+  function activateUnifiedMode() {
+    unifiedMode = true;
+    unifiedSubscribed = true;
+    if (poller) {
+      clearInterval(poller);
+      poller = null;
+    }
+    if (refreshTimer) {
+      clearTimeout(refreshTimer);
+      refreshTimer = null;
+      refreshPending = false;
+    }
+    if (hcEventsChild) {
+      try {
+        hcEventsChild.kill("SIGTERM");
+      } catch {
+      }
+      hcEventsChild = null;
+    }
+    hcEventsAlive = false;
+  }
+  function scheduleDeliveryFromUnified() {
+    if (stopped || unifiedDeliveryTimer) return;
+    unifiedDeliveryTimer = setTimeout(() => {
+      unifiedDeliveryTimer = null;
+      if (!stopped) processDeliveries();
+    }, 0);
+    unifiedDeliveryTimer.unref?.();
+  }
+  function applyUnifiedSnapshot(snapshot) {
+    liveTerminals.clear();
+    for (const terminal of snapshot.terminals) {
+      const address = typeof terminal.address === "string" ? terminal.address : "";
+      if (!address) continue;
+      liveTerminals.set(address, {
+        ...terminal,
+        labels: isRecord(terminal.labels) ? { ...terminal.labels } : {}
+      });
+    }
+    activateUnifiedMode();
+    rebuildUnifiedSnapshot("unified-snapshot");
+    reclaimSessions();
+    scheduleDeliveryFromUnified();
+  }
+  function applyUnifiedEvent(notification) {
+    const type = notification.type;
+    const data = isRecord(notification.data) ? notification.data : {};
+    const address = notification.terminal ?? (typeof data.address === "string" ? data.address : null);
+    if (!address) return;
+    if (type === "removed") {
+      liveTerminals.delete(address);
+      rebuildUnifiedSnapshot("unified-removed");
+      reclaimSessions();
+      scheduleDeliveryFromUnified();
+      return;
+    }
+    const existing = liveTerminals.get(address);
+    let next;
+    if (type === "created") {
+      const base = typeof data.address === "string" ? { ...data } : { ...existing ?? { address }, ...data, address };
+      next = { ...base, address, labels: isRecord(base.labels) ? { ...base.labels } : {} };
+    } else if (type === "restarted") {
+      const base = typeof data.address === "string" ? { ...existing, ...data } : { ...existing ?? { address }, ...data };
+      next = { ...base, address, state: "live", exit_code: null, finished_ms: null, reason: null };
+    } else if (type === "finished") {
+      const base = existing ? { ...existing } : { address };
+      next = { ...base, ...data, address, state: "finished", status: data.status !== void 0 ? data.status : null };
+    } else if (type === "labels") {
+      next = { ...existing ?? { address }, address, labels: isRecord(data.labels) ? { ...data.labels } : {} };
+    } else if (type === "foreground") {
+      next = { ...existing ?? { address }, address, foreground: { ...data } };
+    } else {
+      next = { ...existing ?? { address }, ...data, address };
+      if (isRecord(next.labels)) next.labels = { ...next.labels };
+    }
+    liveTerminals.set(address, next);
+    rebuildUnifiedSnapshot(`unified-${type}`);
+    if (type === "finished" || type === "removed") reclaimSessions();
+    if (["created", "restarted", "finished", "removed", "status", "turn"].includes(type)) scheduleDeliveryFromUnified();
+  }
+  function findUnifiedTerminal(id) {
+    const direct = liveTerminals.get(id);
+    if (direct) return direct;
+    for (const raw of liveTerminals.values()) {
+      if (typeof raw.name === "string" && raw.name === id) return raw;
+    }
+    return null;
+  }
+  async function terminalGetViaClient(id) {
+    if (!unifiedClient || !unifiedClient.isSubscribed()) return null;
+    const raw = await unifiedClient.request("terminal.get", { terminal: id }, { timeoutMs: 2500 });
+    return isRecord(raw) ? raw : null;
+  }
+  function rpcKindStatus(kind) {
+    if (kind === "not_found") return 404;
+    if (kind === "unavailable") return 503;
+    if (kind === "invalid_params" || kind === "machine_unknown") return 400;
+    if (kind === "finished" || kind === "live") return 409;
+    return 502;
+  }
+  function rpcErrorStatus(error) {
+    return rpcKindStatus(error.kind);
+  }
+  function isUnsentRequestError(error) {
+    return error instanceof HcRequestError && error.delivery === "unsent";
+  }
+  function unknownOutcomeError(error, operation) {
+    const detail = error instanceof Error ? error.message : String(error);
+    return Object.assign(new Error(`${detail}; ${operation} outcome unknown`), { statusCode: 502 });
+  }
+  function httpErrorFromRpc(error) {
+    return Object.assign(new Error(error.message), { statusCode: rpcErrorStatus(error) });
+  }
+  async function lookupUnifiedTerminalOrFallback(id) {
+    if (unifiedClient?.isSubscribed()) {
+      const cached = findUnifiedTerminal(id);
+      if (cached) return cached;
+      try {
+        return await terminalGetViaClient(id);
+      } catch (error) {
+        if (error instanceof HcRpcError) {
+          if (error.kind === "not_found") return null;
+          throw httpErrorFromRpc(error);
+        }
+        if (!hcAvailable({ ...hcOptions, timeout: 2e3 })) {
+          throw Object.assign(new Error("hc unavailable"), { statusCode: 503 });
+        }
+        return hcGetTerminal(id, { ...hcOptions, timeout: 2e3 });
+      }
+    }
+    return hcGetTerminal(id, { ...hcOptions, timeout: 2e3 });
+  }
+  function assertManageableLabels(raw) {
+    const labels = isRecord(raw.labels) ? raw.labels : {};
+    if (labels.kind === "board" || labels.kind === "board-link") {
+      const message = labels.kind === "board-link" ? "Board link terminals cannot be managed through the board API" : "The board terminal cannot be managed through the board API";
+      throw Object.assign(new Error(message), { statusCode: 403 });
+    }
+  }
+  async function resolveManageableTerminal(idValue) {
+    const id = validateTerminalId(idValue);
+    if (id.includes("/")) {
+      throw Object.assign(new Error("Remote terminals are not managed by this board"), { statusCode: 400 });
+    }
+    const raw = unifiedMode ? await lookupUnifiedTerminalOrFallback(id) : hcGetTerminal(id, { ...hcOptions, timeout: 2e3 });
+    if (!raw) throw Object.assign(new Error("Terminal not found"), { statusCode: 404 });
+    assertManageableLabels(raw);
+    return { id, raw };
+  }
   function scheduleRefresh(delay = 75) {
     if (refreshPending || stopped) return;
     refreshPending = true;
@@ -7803,7 +8900,7 @@ data: ${JSON.stringify(data)}
     refreshTimer.unref?.();
   }
   function startHcEvents() {
-    if (!hcEnabled || !existsSync6(join6(home, ".herdr-bots"))) return;
+    if (stopped || !hcEnabled || !existsSync6(join6(home, ".herdr-bots"))) return;
     try {
       const child = spawn3("hc", ["events", "--json"], {
         env,
@@ -7918,20 +9015,6 @@ data: ${JSON.stringify(data)}
   function validateTerminalId(id) {
     if (typeof id !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(id)) {
       throw Object.assign(new Error("Invalid terminal id"), { statusCode: 400 });
-    }
-    return id;
-  }
-  function validateManageableTerminal(idValue) {
-    const id = validateTerminalId(idValue);
-    if (id.includes("/")) {
-      throw Object.assign(new Error("Remote terminals are not managed by this board"), { statusCode: 400 });
-    }
-    const raw = hcGetTerminal(id, { ...hcOptions, timeout: 2e3 });
-    if (!raw) throw Object.assign(new Error("Terminal not found"), { statusCode: 404 });
-    const labels = isRecord(raw.labels) ? raw.labels : {};
-    if (labels.kind === "board" || labels.kind === "board-link") {
-      const message = labels.kind === "board-link" ? "Board link terminals cannot be managed through the board API" : "The board terminal cannot be managed through the board API";
-      throw Object.assign(new Error(message), { statusCode: 403 });
     }
     return id;
   }
@@ -8335,6 +9418,11 @@ data: ${JSON.stringify(payload)}
           trackInteractiveClosure(promise);
           return promise;
         }, stopChild2 = function() {
+          if (unifiedAttach) {
+            const active = unifiedAttach;
+            if (!active.isDetached && !active.isRemoteClosed) active.detach();
+            return Promise.resolve();
+          }
           return framed ? stopInteractiveChild2() : stopObserveChild2();
         }, onRequestClose2 = function() {
           teardown2();
@@ -8360,6 +9448,20 @@ data: ${JSON.stringify(payload)}
           const reason = code === 0 ? "finished" : "observer-exit";
           writeEvent2("end", { id, reason });
           teardown2(true);
+        }, onUnifiedObserveClose2 = function(info) {
+          if (cleaned) return;
+          const payload = isRecord(info) ? info : {};
+          const graceful = payload.graceful === true;
+          const code = typeof payload.code === "number" ? payload.code : null;
+          const reason = graceful || code === 0 ? "finished" : "observer-exit";
+          writeEvent2("end", { id, reason });
+          teardown2(true);
+          void stopChild2();
+        }, onUnifiedObserveError2 = function() {
+          if (cleaned) return;
+          writeEvent2("end", { id, reason: "observer-error" });
+          teardown2(true);
+          void stopChild2();
         }, onSessionData2 = function(chunk) {
           if (!writeEvent2("chunk", { data: chunk.toString("base64") })) {
             teardown2();
@@ -8388,7 +9490,7 @@ data: ${JSON.stringify(payload)}
           teardown2(true);
           void stopChild2();
         };
-        var writeEvent = writeEvent2, teardown = teardown2, stopObserveChild = stopObserveChild2, stopInteractiveChild = stopInteractiveChild2, stopChild = stopChild2, onRequestClose = onRequestClose2, onResponseClose = onResponseClose2, onResponseError = onResponseError2, onObserveStdout = onObserveStdout2, onObserveError = onObserveError2, onObserveClose = onObserveClose2, onSessionData = onSessionData2, onSessionResize = onSessionResize2, onSessionClose = onSessionClose2, onSessionError = onSessionError2;
+        var writeEvent = writeEvent2, teardown = teardown2, stopObserveChild = stopObserveChild2, stopInteractiveChild = stopInteractiveChild2, stopChild = stopChild2, onRequestClose = onRequestClose2, onResponseClose = onResponseClose2, onResponseError = onResponseError2, onObserveStdout = onObserveStdout2, onObserveError = onObserveError2, onObserveClose = onObserveClose2, onUnifiedObserveClose = onUnifiedObserveClose2, onUnifiedObserveError = onUnifiedObserveError2, onSessionData = onSessionData2, onSessionResize = onSessionResize2, onSessionClose = onSessionClose2, onSessionError = onSessionError2;
         const id = validateTerminalId(url.searchParams.get("id"));
         const rawHistory = url.searchParams.get("history");
         const parsedHistory = rawHistory === null || rawHistory.trim() === "" ? 200 : Number(rawHistory);
@@ -8407,25 +9509,63 @@ data: ${JSON.stringify(payload)}
           sendJson(res, 503, { error: "hc unavailable" });
           return;
         }
-        const detailResult = hcRun(["get", id, "--json"], { ...hcOptions, timeout: 3e3 });
-        if (detailResult.error) {
-          const code = detailResult.error.code;
-          sendJson(res, code === "ENOENT" ? 503 : 502, { error: code === "ENOENT" ? "hc unavailable" : "hc get failed" });
-          return;
-        }
-        if (detailResult.status !== 0) {
-          sendJson(res, 404, { error: "Terminal not found" });
-          return;
-        }
         let detail = null;
-        try {
-          const parsed = JSON.parse(detailResult.stdout);
-          if (isRecord(parsed)) detail = parsed;
-        } catch {
-        }
-        if (!detail) {
-          sendJson(res, 502, { error: "hc get failed" });
-          return;
+        if (unifiedMode) {
+          let raw = null;
+          if (unifiedClient?.isSubscribed()) {
+            raw = findUnifiedTerminal(id);
+            if (!raw) {
+              try {
+                raw = await terminalGetViaClient(id);
+              } catch (error) {
+                if (error instanceof HcRpcError) throw httpErrorFromRpc(error);
+                sendJson(res, 502, { error: error instanceof Error ? error.message : String(error) });
+                return;
+              }
+            }
+          } else {
+            const fallback = hcRun(["get", id, "--json"], { ...hcOptions, timeout: 3e3 });
+            if (fallback.error) {
+              const code = fallback.error.code;
+              sendJson(res, code === "ENOENT" ? 503 : 502, { error: code === "ENOENT" ? "hc unavailable" : "hc get failed" });
+              return;
+            }
+            if (fallback.status !== 0) {
+              sendJson(res, 404, { error: "Terminal not found" });
+              return;
+            }
+            try {
+              const parsed = JSON.parse(fallback.stdout);
+              if (isRecord(parsed)) raw = parsed;
+            } catch {
+              raw = null;
+            }
+          }
+          if (!raw) {
+            sendJson(res, 404, { error: "Terminal not found" });
+            return;
+          }
+          detail = raw;
+        } else {
+          const detailResult = hcRun(["get", id, "--json"], { ...hcOptions, timeout: 3e3 });
+          if (detailResult.error) {
+            const code = detailResult.error.code;
+            sendJson(res, code === "ENOENT" ? 503 : 502, { error: code === "ENOENT" ? "hc unavailable" : "hc get failed" });
+            return;
+          }
+          if (detailResult.status !== 0) {
+            sendJson(res, 404, { error: "Terminal not found" });
+            return;
+          }
+          try {
+            const parsed = JSON.parse(detailResult.stdout);
+            if (isRecord(parsed)) detail = parsed;
+          } catch {
+          }
+          if (!detail) {
+            sendJson(res, 502, { error: "hc get failed" });
+            return;
+          }
         }
         const state = typeof detail.state === "string" ? detail.state : "unknown";
         const dimensions = terminalDimensions({}, detail);
@@ -8454,6 +9594,8 @@ data: ${JSON.stringify({ id, reason: "finished" })}
         let fallbackReason = null;
         let framed = null;
         let attached = null;
+        let unifiedAttach = null;
+        let unifiedAttachRole = null;
         let streamAborted = false;
         let cancelConnect = null;
         const onEarlyAbort = () => {
@@ -8471,52 +9613,139 @@ data: ${JSON.stringify({ id, reason: "finished" })}
           res.removeListener("error", onEarlyAbort);
         };
         if (req.destroyed || res.destroyed || res.writableEnded || res.writableFinished) streamAborted = true;
+        const unifiedSubscribedNow = Boolean(unifiedClient && unifiedClient.isSubscribed());
+        const unifiedInitialPending = Boolean(!unifiedMode && unifiedClient && unifiedClient.currentState() === "connecting" && requestedMode === "interactive");
+        const useUnifiedAttach = unifiedSubscribedNow || unifiedInitialPending;
         if (requestedMode === "interactive") {
           let manageable = false;
           try {
-            validateManageableTerminal(id);
+            await resolveManageableTerminal(id);
             manageable = true;
           } catch (error) {
             fallbackReason = error instanceof Error ? error.message : String(error);
           }
           if (manageable && !streamAborted && !stopped) {
-            const candidate = new HcFramedAttachSession({ env });
-            let cancelPromise = null;
-            const cancelCandidate = () => {
-              if (!cancelPromise) {
-                cancelPromise = trackInteractiveClosure(candidate.terminate({
-                  detachWaitMs: interactiveDetachGraceMs,
-                  killGraceMs: observerKillGraceMs
-                }).catch(() => void 0));
+            if (useUnifiedAttach && unifiedClient) {
+              const clientRef = unifiedClient;
+              const controller2 = new AbortController();
+              let attachPromise = null;
+              let cancelPromise = null;
+              const cancelCandidate = () => {
+                if (!cancelPromise) {
+                  cancelPromise = trackInteractiveClosure((async () => {
+                    controller2.abort();
+                    await attachPromise?.catch(() => void 0);
+                  })());
+                }
+                return cancelPromise;
+              };
+              const connectEntry = { cancel: cancelCandidate };
+              activeInteractiveConnects.add(connectEntry);
+              cancelConnect = cancelCandidate;
+              try {
+                attachPromise = clientRef.attach({
+                  terminal: id,
+                  cols: interactiveCols,
+                  rows: interactiveRows,
+                  history,
+                  observe: false,
+                  resizeNotifications: true
+                }, { signal: controller2.signal });
+                unifiedAttach = await attachPromise;
+                unifiedAttachRole = "interactive";
+              } catch (error) {
+                if (!streamAborted && !stopped) {
+                  fallbackReason = error instanceof Error ? error.message : String(error);
+                }
+                unifiedAttach = null;
+                unifiedAttachRole = null;
+              } finally {
+                activeInteractiveConnects.delete(connectEntry);
+                cancelConnect = null;
               }
-              return cancelPromise;
-            };
-            const connectEntry = { cancel: cancelCandidate };
-            activeInteractiveConnects.add(connectEntry);
-            cancelConnect = cancelCandidate;
-            try {
-              attached = await candidate.attach({
-                terminal: id,
-                cols: interactiveCols,
-                rows: interactiveRows,
-                history,
-                observe: false,
-                resizeNotifications: true
-              });
-              framed = candidate;
-            } catch (error) {
-              await cancelCandidate();
-              fallbackReason = error instanceof Error ? error.message : String(error);
-              framed = null;
-              attached = null;
-            } finally {
-              activeInteractiveConnects.delete(connectEntry);
-              cancelConnect = null;
+            } else {
+              const candidate = new HcFramedAttachSession({ env });
+              let cancelPromise = null;
+              const cancelCandidate = () => {
+                if (!cancelPromise) {
+                  cancelPromise = trackInteractiveClosure(candidate.terminate({
+                    detachWaitMs: interactiveDetachGraceMs,
+                    killGraceMs: observerKillGraceMs
+                  }).catch(() => void 0));
+                }
+                return cancelPromise;
+              };
+              const connectEntry = { cancel: cancelCandidate };
+              activeInteractiveConnects.add(connectEntry);
+              cancelConnect = cancelCandidate;
+              try {
+                attached = await candidate.attach({
+                  terminal: id,
+                  cols: interactiveCols,
+                  rows: interactiveRows,
+                  history,
+                  observe: false,
+                  resizeNotifications: true
+                });
+                framed = candidate;
+              } catch (error) {
+                await cancelCandidate();
+                fallbackReason = error instanceof Error ? error.message : String(error);
+                framed = null;
+                attached = null;
+              } finally {
+                activeInteractiveConnects.delete(connectEntry);
+                cancelConnect = null;
+              }
             }
+          }
+        } else if (unifiedSubscribedNow && unifiedClient && !streamAborted && !stopped) {
+          const clientRef = unifiedClient;
+          const controller2 = new AbortController();
+          let attachPromise = null;
+          let cancelPromise = null;
+          const cancelCandidate = () => {
+            if (!cancelPromise) {
+              cancelPromise = trackInteractiveClosure((async () => {
+                controller2.abort();
+                await attachPromise?.catch(() => void 0);
+              })());
+            }
+            return cancelPromise;
+          };
+          const connectEntry = { cancel: cancelCandidate };
+          activeInteractiveConnects.add(connectEntry);
+          cancelConnect = cancelCandidate;
+          try {
+            attachPromise = clientRef.attach({
+              terminal: id,
+              cols: targetCols,
+              rows: targetRows,
+              history,
+              observe: true,
+              resizeNotifications: false
+            }, { signal: controller2.signal });
+            unifiedAttach = await attachPromise;
+            unifiedAttachRole = "observe";
+          } catch {
+            unifiedAttach = null;
+            unifiedAttachRole = null;
+          } finally {
+            activeInteractiveConnects.delete(connectEntry);
+            cancelConnect = null;
           }
         }
         removeEarlyAbort();
         if (streamAborted || stopped || req.destroyed || res.destroyed || res.writableEnded || res.writableFinished) {
+          if (unifiedAttach) {
+            const active = unifiedAttach;
+            unifiedAttach = null;
+            unifiedAttachRole = null;
+            try {
+              active.detach();
+            } catch {
+            }
+          }
           if (framed) {
             await trackInteractiveClosure(framed.terminate({
               detachWaitMs: interactiveDetachGraceMs,
@@ -8527,9 +9756,12 @@ data: ${JSON.stringify({ id, reason: "finished" })}
           }
           return;
         }
-        const streamId = framed && attached ? randomBytes2(16).toString("base64url") : null;
-        const interactiveMetaCols = attached?.cols ?? interactiveCols;
-        const interactiveMetaRows = attached?.rows ?? interactiveRows;
+        const hasInteractiveSource = Boolean(framed && attached) || Boolean(unifiedAttach && unifiedAttachRole === "interactive");
+        const streamId = hasInteractiveSource ? randomBytes2(16).toString("base64url") : null;
+        const interactiveMetaCols = unifiedAttach && unifiedAttachRole === "interactive" ? unifiedAttach.cols : attached?.cols ?? interactiveCols;
+        const interactiveMetaRows = unifiedAttach && unifiedAttachRole === "interactive" ? unifiedAttach.rows : attached?.rows ?? interactiveRows;
+        const liveMetaCols = unifiedAttach ? unifiedAttach.cols : targetCols;
+        const liveMetaRows = unifiedAttach ? unifiedAttach.rows : targetRows;
         let cleaned = false;
         let child = null;
         let heartbeat = null;
@@ -8543,17 +9775,22 @@ data: ${JSON.stringify({ id, reason: "finished" })}
         let lastRows = targetRows;
         let session = null;
         let interactiveSession = null;
-        if (framed && streamId && interactiveSession === null) {
+        if (hasInteractiveSource && streamId && interactiveSession === null) {
+          const sharedInteractive = unifiedAttachRole === "interactive" ? unifiedAttach : null;
+          const perStreamInteractive = framed;
           interactiveSession = {
             streamId,
             terminalId: id,
             sendInput(dataBase64) {
-              if (cleaned || interactiveFailed || !framed) return false;
-              return framed.sendInput(Buffer.from(dataBase64, "base64"));
+              if (cleaned || interactiveFailed) return false;
+              const payload = Buffer.from(dataBase64, "base64");
+              if (sharedInteractive) return sharedInteractive.sendInput(payload);
+              return perStreamInteractive ? perStreamInteractive.sendInput(payload) : false;
             },
             resize(nextCols, nextRows) {
-              if (cleaned || interactiveFailed || !framed) return false;
-              return framed.sendResize(nextCols, nextRows);
+              if (cleaned || interactiveFailed) return false;
+              if (sharedInteractive) return sharedInteractive.sendResize(nextCols, nextRows);
+              return perStreamInteractive ? perStreamInteractive.sendResize(nextCols, nextRows) : false;
             },
             async close() {
               teardown2(true);
@@ -8561,10 +9798,17 @@ data: ${JSON.stringify({ id, reason: "finished" })}
             }
           };
           interactiveStreams.set(streamId, interactiveSession);
-          framed.on("data", onSessionData2);
-          framed.on("resize", onSessionResize2);
-          framed.on("close", onSessionClose2);
-          framed.on("error", onSessionError2);
+          if (sharedInteractive) {
+            sharedInteractive.on("data", onSessionData2);
+            sharedInteractive.on("resize", onSessionResize2);
+            sharedInteractive.on("close", onSessionClose2);
+            sharedInteractive.on("error", onSessionError2);
+          } else if (perStreamInteractive) {
+            perStreamInteractive.on("data", onSessionData2);
+            perStreamInteractive.on("resize", onSessionResize2);
+            perStreamInteractive.on("close", onSessionClose2);
+            perStreamInteractive.on("error", onSessionError2);
+          }
         } else {
           session = {
             terminalId: id,
@@ -8584,8 +9828,13 @@ data: ${JSON.stringify({ id, reason: "finished" })}
             }
           };
           terminalStreams.add(session);
+          if (unifiedAttach && unifiedAttachRole === "observe") {
+            unifiedAttach.on("data", onObserveStdout2);
+            unifiedAttach.on("close", onUnifiedObserveClose2);
+            unifiedAttach.on("error", onUnifiedObserveError2);
+          }
         }
-        const metaPayload = framed && streamId ? { id, streamId, mode: "interactive", cols: interactiveMetaCols, rows: interactiveMetaRows, state } : fallbackReason ? { id, mode: "live", streamId: null, cols: targetCols, rows: targetRows, state, fallbackReason } : { id, mode: "live", cols: targetCols, rows: targetRows, state };
+        const metaPayload = unifiedAttachRole === "interactive" || framed && streamId ? { id, streamId, mode: "interactive", cols: interactiveMetaCols, rows: interactiveMetaRows, state } : fallbackReason ? { id, mode: "live", streamId: null, cols: targetCols, rows: targetRows, state, fallbackReason } : { id, mode: "live", cols: liveMetaCols, rows: liveMetaRows, state };
         req.on("close", onRequestClose2);
         res.on("close", onResponseClose2);
         res.on("error", onResponseError2);
@@ -8619,7 +9868,7 @@ data: ${JSON.stringify(metaPayload)}
           }
         }, streamHeartbeatMs);
         heartbeat.unref?.();
-        if (!framed) {
+        if (!framed && !unifiedAttach) {
           try {
             child = spawn3("hc", ["attach", "--observe", "--history", String(history), id], {
               env,
@@ -8700,6 +9949,27 @@ data: ${JSON.stringify(metaPayload)}
           sendJson(res, 503, { error: "hc unavailable" });
           return;
         }
+        if (unifiedClient?.isSubscribed()) {
+          try {
+            const readResult = await unifiedClient.request("terminal.read", { terminal: id, lines }, { timeoutMs: 8e3 });
+            const parsed = isRecord(readResult) ? readResult : {};
+            const output2 = typeof parsed.text === "string" ? parsed.text : "";
+            const complete2 = parsed.complete ?? null;
+            let detail2 = findUnifiedTerminal(id);
+            if (!detail2) {
+              try {
+                detail2 = await terminalGetViaClient(id);
+              } catch {
+                detail2 = null;
+              }
+            }
+            const dimensions2 = detail2 ? terminalDimensions({}, detail2) : { cols: null, rows: null };
+            sendJson(res, 200, { id, output: output2, complete: complete2, cols: dimensions2.cols, rows: dimensions2.rows });
+            return;
+          } catch (error) {
+            if (error instanceof HcRpcError) throw httpErrorFromRpc(error);
+          }
+        }
         const result = hcRun(["read", id, "--lines", String(lines), "--json"], { env, timeout: 8e3 });
         if (result.error || result.status !== 0) {
           sendJson(res, 502, { error: `${result.stdout ?? ""}${result.stderr ?? ""}`.trim() || "hc read failed" });
@@ -8724,8 +9994,31 @@ data: ${JSON.stringify(metaPayload)}
           sendJson(res, 503, { error: "hc unavailable" });
           return;
         }
-        const id = validateManageableTerminal(body.id);
         const action = pathname.endsWith("/kill") ? "kill" : "rm";
+        if (unifiedClient?.isSubscribed()) {
+          try {
+            const { id: id2, raw } = await resolveManageableTerminal(body.id);
+            const method2 = action === "kill" ? "terminal.kill" : "terminal.rm";
+            await unifiedClient.request(method2, { terminal: id2 }, { timeoutMs: 8e3 });
+            const address = typeof raw.address === "string" && raw.address ? raw.address : id2;
+            if (action === "kill") {
+              const existing = liveTerminals.get(address) ?? raw;
+              liveTerminals.set(address, { ...existing, address, state: "finished", reason: "killed", exit_code: 1, status: null });
+              rebuildUnifiedSnapshot("unified-kill");
+            } else {
+              liveTerminals.delete(address);
+              rebuildUnifiedSnapshot("unified-rm");
+            }
+            scheduleDeliveryFromUnified();
+            sendJson(res, 200, { ok: true, action, id: id2 });
+            return;
+          } catch (error) {
+            if (error instanceof HcRpcError) throw httpErrorFromRpc(error);
+            if (error.statusCode) throw error;
+            if (!isUnsentRequestError(error)) throw unknownOutcomeError(error, action);
+          }
+        }
+        const { id } = await resolveManageableTerminal(body.id);
         const result = hcRun([action, id], { env, timeout: 8e3 });
         if (result.error || result.status !== 0) {
           sendJson(res, 502, { error: `${result.stdout ?? ""}${result.stderr ?? ""}`.trim() || `hc ${action} failed` });
@@ -8733,6 +10026,80 @@ data: ${JSON.stringify(metaPayload)}
         }
         setTimeout(() => refreshTerminals("after-terminal-action"), 100).unref?.();
         sendJson(res, 200, { ok: true, action, id });
+        return;
+      }
+      if (pathname === "/api/terminals/interrupt" && method === "POST") {
+        const body = await readJsonBody(req);
+        if (!hcEnabled) {
+          sendJson(res, 503, { error: "hc unavailable" });
+          return;
+        }
+        const id = validateTerminalId(body.id);
+        if (id.includes("/")) {
+          throw Object.assign(new Error("Remote terminals are not managed by this board"), { statusCode: 400 });
+        }
+        const viaUnified = Boolean(unifiedClient?.isSubscribed());
+        let cliAvailable = null;
+        const cliAvailableOnce = () => {
+          if (cliAvailable === null) cliAvailable = hcAvailable({ ...hcOptions, timeout: 2e3 });
+          return cliAvailable;
+        };
+        if (!viaUnified && !cliAvailableOnce()) {
+          sendJson(res, 503, { error: "hc unavailable" });
+          return;
+        }
+        const { raw } = await resolveManageableTerminal(id);
+        const terminalState = typeof raw.state === "string" ? raw.state : "unknown";
+        if (terminalState !== "live") {
+          sendJson(res, 409, { error: "Terminal is not live" });
+          return;
+        }
+        if (viaUnified && unifiedClient) {
+          try {
+            const result = await unifiedClient.request("terminal.interrupt", { terminal: id, timeout: 5 }, { timeoutMs: 8e3 });
+            sendJson(res, 200, { ok: true, id, result });
+            return;
+          } catch (error) {
+            if (error instanceof HcRpcError) throw httpErrorFromRpc(error);
+            if (!isUnsentRequestError(error)) throw unknownOutcomeError(error, "terminal.interrupt");
+          }
+        }
+        if (!cliAvailableOnce()) {
+          sendJson(res, 503, { error: "hc unavailable" });
+          return;
+        }
+        const cliResult = hcRun(["interrupt", id, "--timeout", "5", "--json"], { env, timeout: 8e3 });
+        if (cliResult.error) {
+          const code = cliResult.error.code;
+          sendJson(res, code === "ENOENT" ? 503 : 502, { error: code === "ENOENT" ? "hc unavailable" : cliResult.error.message });
+          return;
+        }
+        let parsedResult = null;
+        let parsedError = null;
+        let parsedErrorKind = null;
+        try {
+          const parsed = JSON.parse(cliResult.stdout);
+          if (isRecord(parsed)) {
+            if (parsed.error !== void 0) {
+              let detail = isRecord(parsed.error) && typeof parsed.error.message === "string" ? parsed.error.message : typeof parsed.error === "string" ? parsed.error : JSON.stringify(parsed.error);
+              const kind = isRecord(parsed.error) && isRecord(parsed.error.data) && typeof parsed.error.data.kind === "string" ? parsed.error.data.kind : isRecord(parsed.error) && typeof parsed.error.kind === "string" ? parsed.error.kind : "";
+              if (kind) parsedErrorKind = kind;
+              if (kind && !detail.includes(kind)) detail = `${kind}: ${detail}`;
+              parsedError = detail;
+            } else {
+              parsedResult = parsed;
+            }
+          }
+        } catch {
+        }
+        if (cliResult.status !== 0 || parsedError) {
+          const detail = parsedError ?? (`${cliResult.stdout ?? ""}${cliResult.stderr ?? ""}`.trim() || `hc interrupt exited with code ${cliResult.status}`);
+          const lower = detail.toLowerCase();
+          const status = parsedErrorKind ? rpcKindStatus(parsedErrorKind) : /not_found|not found/.test(lower) ? 404 : /finished|not live/.test(lower) ? 409 : /unavailable|enoent/.test(lower) ? 503 : 502;
+          sendJson(res, status, { error: detail });
+          return;
+        }
+        sendJson(res, 200, { ok: true, id, result: parsedResult ?? { raw: cliResult.stdout.trim() } });
         return;
       }
       if (pathname === "/api/events" && method === "GET") {
@@ -8845,12 +10212,49 @@ data: ${JSON.stringify(lifecycle)}
         url: baseUrlFor(host, actualPort, publicUrl)
       };
       atomicWriteJson(paths.serverFile, serverInfo, 384);
-      startHcEvents();
+      if (hcEnabled) {
+        const client = new HcFramedClient({
+          env,
+          detachWaitMs: interactiveDetachGraceMs,
+          killGraceMs: observerKillGraceMs
+        });
+        unifiedClient = client;
+        client.on("snapshot", (snapshot) => applyUnifiedSnapshot(snapshot));
+        client.on("missed", (snapshot) => applyUnifiedSnapshot(snapshot));
+        client.on("event", (notification) => applyUnifiedEvent(notification));
+        client.on("disconnected", () => {
+          unifiedSubscribed = false;
+          if (!stopped) rebuildUnifiedSnapshot("unified-disconnected");
+        });
+        const startPromise = client.start().then(() => true, () => false);
+        const started = await new Promise((resolveWait) => {
+          let settled = false;
+          const timer = setTimeout(() => {
+            if (settled) return;
+            settled = true;
+            resolveWait("timeout");
+          }, 300);
+          timer.unref?.();
+          void startPromise.then((ok) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            resolveWait(ok ? "ready" : "fallback");
+          });
+        });
+        if (started === "timeout") {
+          await client.abortInitialConnect().catch(() => void 0);
+        }
+      }
+      if (stopped) return serverInfo;
+      if (!unifiedMode) startHcEvents();
       refreshTerminals("startup");
       scheduler = setInterval(() => processDeliveries(), options.deliveryIntervalMs ?? 1e3);
       scheduler.unref?.();
-      poller = setInterval(() => refreshTerminals("poll"), options.pollIntervalMs ?? 5e3);
-      poller.unref?.();
+      if (!unifiedMode) {
+        poller = setInterval(() => refreshTerminals("poll"), options.pollIntervalMs ?? 5e3);
+        poller.unref?.();
+      }
       const pollMs = options.pollIntervalMs ?? 5e3;
       const graceSweepMs = Math.max(25, Math.floor(idleGraceMs / 2));
       const sweepMs = options.sessionSweepIntervalMs ?? Math.max(25, Math.min(pollMs, graceSweepMs));
@@ -8866,6 +10270,8 @@ data: ${JSON.stringify(lifecycle)}
       if (poller) clearInterval(poller);
       if (sessionSweep) clearInterval(sessionSweep);
       if (refreshTimer) clearTimeout(refreshTimer);
+      if (unifiedDeliveryTimer) clearTimeout(unifiedDeliveryTimer);
+      unifiedDeliveryTimer = null;
       clearIdleShutdown();
       scheduler = null;
       poller = null;
@@ -8887,6 +10293,12 @@ data: ${JSON.stringify(lifecycle)}
         ...[...interactiveStreams.values()].map((session) => session.close().catch(() => void 0)),
         ...[...pendingInteractiveClosures]
       ]);
+      if (unifiedClient) {
+        const client = unifiedClient;
+        unifiedClient = null;
+        await client.close().catch(() => void 0);
+      }
+      unifiedSubscribed = false;
       for (const client of [...sseClients]) {
         try {
           client.end();

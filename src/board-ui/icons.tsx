@@ -9,6 +9,7 @@ const ICONS: Record<string, ComponentChildren> = {
   copy: <><rect x="5.5" y="5.5" width="8" height="8" rx="1.4" /><path d="M3.5 10.5H3a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1h6.5a1 1 0 0 1 1 1v.5" /></>,
   refresh: <><path d="M13.25 8a5.25 5.25 0 1 1-1.35-3.5" /><path d="M13.25 2.75v2.75H10.5" /></>,
   stop: <><circle cx="8" cy="8" r="5.75" /><rect x="5.75" y="5.75" width="4.5" height="4.5" rx="0.6" fill="currentColor" stroke="none" /></>,
+  pause: <><rect x="4" y="2.75" width="2.75" height="10.5" rx="0.9" /><rect x="9.25" y="2.75" width="2.75" height="10.5" rx="0.9" /></>,
   trash: <><path d="M2.75 4.25h10.5" /><path d="M6 4.25V3a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v1.25" /><path d="M4.25 4.25l.6 8.5a1 1 0 0 0 1 .95h4.3a1 1 0 0 0 1-.95l.6-8.5" /></>,
   close: <path d="M4 4l8 8M12 4l-8 8" />,
   send: <><path d="M14 2.5L7.5 9" /><path d="M14 2.5l-4.25 11-2.25-4.5L3 6.75 14 2.5z" /></>,
