@@ -1,0 +1,143 @@
+import assert from "node:assert/strict";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { join, relative, resolve } from "node:path";
+import test from "node:test";
+import { PACKAGE_ROOT } from "../dist/core/paths.js";
+
+const boardUi = join(PACKAGE_ROOT, "src", "board-ui");
+const LAYERS: Record<string, number> = { shared: 0, entities: 1, features: 2, widgets: 3, app: 4 };
+const ALLOWED_CORE_MODULES = new Set([
+  "board-markdown.ts",
+  "terminal-scroll.ts",
+  "terminal-tree.ts",
+  "terminal-stream.ts",
+]);
+const ALLOWED_PACKAGES = new Set(["preact", "preact/hooks", "@xterm/xterm", "@xterm/addon-fit", "marked"]);
+
+function walk(dir: string, result: string[] = []): string[] {
+  for (const entry of readdirSync(dir)) {
+    const full = join(dir, entry);
+    if (statSync(full).isDirectory()) walk(full, result);
+    else result.push(full);
+  }
+  return result;
+}
+
+function layerOf(relativePath: string): { layer: string; slice: string } | null {
+  const parts = relativePath.split(/[\\/]/);
+  if (parts.length < 2 || !(parts[0] in LAYERS)) return null;
+  return { layer: parts[0], slice: parts[0] === "app" ? "app" : parts[1] };
+}
+
+function importSpecifiers(source: string): string[] {
+  const specifiers: string[] = [];
+  for (const match of source.matchAll(/(?:import|export)\s+(?:type\s+)?(?:[\s\S]*?\s+from\s+)?["']([^"']+)["']/g)) {
+    specifiers.push(match[1]);
+  }
+  for (const match of source.matchAll(/import\s*\(\s*["']([^"']+)["']\s*\)/g)) {
+    specifiers.push(match[1]);
+  }
+  return specifiers;
+}
+
+test("board-ui follows Feature-Sliced Design layout and strict one-way layer imports", () => {
+  assert.equal(existsSync(join(boardUi, "main.tsx")), true);
+  for (const required of [
+    "app/App.tsx",
+    "app/providers/snapshot.ts",
+    "app/styles/index.css",
+    "widgets/sidebar/Sidebar.tsx",
+    "widgets/inbox-workspace/InboxWorkspace.tsx",
+    "widgets/terminal-kanban/TerminalKanban.tsx",
+    "widgets/terminal-drawer/TerminalDrawer.tsx",
+    "features/ask-form/AskForm.tsx",
+    "features/terminal-interactive/useTerminalSession.ts",
+    "features/terminal-transcript/TranscriptPanel.tsx",
+    "features/terminal-actions/useTerminalActions.ts",
+    "entities/ask-item/types.ts",
+    "entities/terminal/types.ts",
+    "shared/api/client.ts",
+    "shared/lib/clipboard.ts",
+    "shared/ui/MarkdownView.tsx",
+  ]) {
+    assert.equal(existsSync(join(boardUi, required)), true, `missing FSD module ${required}`);
+  }
+
+  const files = walk(boardUi).filter(file => /\.(ts|tsx)$/.test(file));
+  for (const file of files) {
+    const relativeFile = relative(boardUi, file).replace(/\\/g, "/");
+    const source = readFileSync(file, "utf8");
+    assert.equal(/dangerouslySetInnerHTML/.test(source), false, `${relativeFile} must not inject raw HTML`);
+    const sourceInfo = layerOf(relativeFile);
+    for (const specifier of importSpecifiers(source)) {
+      if (specifier.startsWith(".")) {
+        const target = resolve(file, "..", specifier.replace(/\.js$/, ".ts"));
+        const targetTsx = resolve(file, "..", specifier.replace(/\.js$/, ".tsx"));
+        const resolved = existsSync(target) ? target : targetTsx;
+        assert.equal(existsSync(resolved), true, `${relativeFile} imports missing module ${specifier}`);
+        const relativeTarget = relative(boardUi, resolved).replace(/\\/g, "/");
+        if (relativeTarget.startsWith("..")) {
+          const coreRelative = relative(join(PACKAGE_ROOT, "src", "core"), resolved).replace(/\\/g, "/");
+          assert.ok(
+            coreRelative.startsWith("..") === false && ALLOWED_CORE_MODULES.has(coreRelative),
+            `${relativeFile} may only import allowlisted pure core modules, got ${relativeTarget}`,
+          );
+          continue;
+        }
+        const targetInfo = layerOf(relativeTarget);
+        if (!sourceInfo) {
+          // main.tsx is the thin entry and may only mount app/App.
+          assert.equal(relativeTarget, "app/App.tsx", `main.tsx must only import app/App.tsx, got ${relativeTarget}`);
+          continue;
+        }
+        assert.ok(targetInfo, `${relativeFile} imports outside a FSD layer: ${relativeTarget}`);
+        if (!targetInfo) continue;
+        assert.ok(
+          LAYERS[targetInfo.layer] <= LAYERS[sourceInfo.layer],
+          `${relativeFile} (${sourceInfo.layer}) must not import upper layer ${relativeTarget}`,
+        );
+        if (targetInfo.layer === sourceInfo.layer) {
+          assert.equal(
+            targetInfo.slice,
+            sourceInfo.slice,
+            `${relativeFile} must not import across slices in the same layer: ${relativeTarget}`,
+          );
+        }
+      } else {
+        const packageName = specifier.startsWith("@") ? specifier.split("/").slice(0, 2).join("/") : specifier.split("/")[0];
+        assert.ok(ALLOWED_PACKAGES.has(specifier) || ALLOWED_PACKAGES.has(packageName),
+          `${relativeFile} imports unexpected external package ${specifier}`);
+      }
+    }
+  }
+});
+
+test("board-ui keeps every source module well below monolithic size", () => {
+  const files = walk(boardUi).filter(file => /\.(ts|tsx|css)$/.test(file));
+  for (const file of files) {
+    const relativeFile = relative(boardUi, file).replace(/\\/g, "/");
+    const lines = readFileSync(file, "utf8").split("\n").length;
+    assert.ok(lines <= 500, `${relativeFile} has ${lines} lines; keep modules under 500 lines`);
+  }
+  const mainSource = readFileSync(join(boardUi, "main.tsx"), "utf8");
+  assert.ok(mainSource.split("\n").length <= 25, "main.tsx must stay a thin mount entry");
+  assert.equal(/function App|class App/.test(mainSource), false, "App must live in app/App.tsx");
+});
+
+test("board-ui uses Tailwind v4 as a dev-only offline build input", () => {
+  const pkg = JSON.parse(readFileSync(join(PACKAGE_ROOT, "package.json"), "utf8"));
+  assert.deepEqual(Object.keys(pkg.dependencies).sort(), ["@clack/prompts", "commander", "jsonc-parser", "picocolors"]);
+  assert.ok(pkg.devDependencies.tailwindcss, "tailwindcss must be a devDependency");
+  assert.ok(pkg.devDependencies["@tailwindcss/node"], "@tailwindcss/node must be a devDependency");
+  assert.ok(pkg.devDependencies["@tailwindcss/oxide"], "@tailwindcss/oxide must be a devDependency");
+  const skillPkg = JSON.parse(readFileSync(join(PACKAGE_ROOT, "skills", "herdr-bots", "package.json"), "utf8"));
+  assert.equal("dependencies" in skillPkg, false, "the packaged Skill stays zero-dependency");
+  const indexCss = readFileSync(join(boardUi, "app", "styles", "index.css"), "utf8");
+  assert.match(indexCss, /@import\s+"tailwindcss"/);
+  assert.match(indexCss, /@import\s+"@xterm\/xterm\/css\/xterm\.css"/);
+  const bundleScript = readFileSync(join(PACKAGE_ROOT, "scripts", "bundle-skill.mjs"), "utf8");
+  assert.match(bundleScript, /from "@tailwindcss\/node"/);
+  assert.match(bundleScript, /from "@tailwindcss\/oxide"/);
+  assert.match(bundleScript, /new Scanner\(/);
+  assert.match(bundleScript, /\*\*\/\*\.\{ts,tsx,html\}/);
+});

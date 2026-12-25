@@ -1,0 +1,103 @@
+/* ==========================================================================
+   Read-Only Markdown Document Preview (Inline Split)
+   ========================================================================== */
+.md-doc {
+  font-size: 13.5px;
+  line-height: 1.72;
+  color: var(--ink-primary);
+  max-width: 66ch;
+}
+
+.md-doc h1 {
+  margin: 0 0 14px;
+  font-size: 17.5px;
+  font-weight: 680;
+  letter-spacing: -0.02em;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.md-doc h2 {
+  margin: 22px 0 9px;
+  font-size: 14.5px;
+  font-weight: 620;
+  color: var(--ink-primary);
+}
+
+.md-doc p {
+  margin: 0 0 11px;
+  color: var(--ink-secondary);
+}
+
+.md-doc ul, .md-doc ol {
+  margin: 0 0 13px;
+  padding-left: 20px;
+  color: var(--ink-secondary);
+}
+
+.md-doc li {
+  margin: 4px 0;
+}
+
+.md-doc code {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  padding: 1.5px 5px;
+  border-radius: 4px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  color: var(--ink-primary);
+}
+
+.md-doc pre {
+  margin: 12px 0 16px;
+  padding: 13px 15px;
+  border-radius: 8px;
+  background: #0e131b;
+  color: #dbe4ee;
+  border: 1px solid #1e2736;
+  overflow-x: auto;
+  font: 12px/1.6 var(--font-mono);
+}
+
+.md-doc pre code {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  color: inherit;
+}
+
+.md-doc table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 12px 0 16px;
+  font-size: 12.5px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.md-doc th, .md-doc td {
+  border: 1px solid var(--border-subtle);
+  padding: 8px 10px;
+  text-align: left;
+  vertical-align: top;
+}
+
+.md-doc th {
+  background: var(--bg-subtle);
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.md-doc td {
+  color: var(--ink-secondary);
+  background: var(--bg-surface);
+}
+
+.md-doc th:first-child,
+.md-doc td:first-child {
+  white-space: nowrap;
+  font-weight: 550;
+  color: var(--ink-primary);
+}

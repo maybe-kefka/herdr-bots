@@ -42,10 +42,10 @@ function fixture(t: TestContext) {
   write("src/entry.ts", 'import colors from "picocolors"; console.log(colors.green(__HERDR_BOTS_VERSION__));');
   write("src/adapters/old.ts", "export default 1;");
   write("assets/a file", "original");
-  mkdirSync(path("src/board-ui"), { recursive: true });
+  mkdirSync(path("src/board-ui/app/styles"), { recursive: true });
   write("src/board-ui/index.html", "<!doctype html><title>fixture board</title><div id=\"app-root\"></div>");
   write("src/board-ui/main.tsx", 'import { render } from "preact";\nrender(<div class="fixture">board</div>, document.getElementById("app-root")!);\n');
-  write("src/board-ui/styles.css", '@import "@xterm/xterm/css/xterm.css";\n.fixture { color: #111; }\n');
+  write("src/board-ui/app/styles/index.css", '@import "tailwindcss";\n@import "@xterm/xterm/css/xterm.css";\n.fixture { color: #111; }\n');
   bundle();
   git("add", ".");
   git("commit", "-qm", "baseline");

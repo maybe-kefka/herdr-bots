@@ -1,0 +1,121 @@
+/* ==========================================================================
+   herdr-bots board · Inbox-First Focus (offline static Web UI)
+   Preact + @xterm/xterm + allowlisted Markdown; built by scripts/bundle-skill.mjs
+   ========================================================================== */
+
+:root {
+  --font-sans: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --font-mono: "JetBrains Mono", "JetBrainsMono Nerd Font", "JetBrainsMono Nerd Font Mono", "CaskaydiaCove Nerd Font", "MesloLGS NF", "FiraCode Nerd Font", "SFMono-Regular", Menlo, Monaco, Consolas, "DejaVu Sans Mono", "Liberation Mono", "Symbols Nerd Font Mono", "Noto Sans Mono CJK SC", "PingFang SC", "Microsoft YaHei", monospace;
+  --radius-sm: 6px;
+  --radius-md: 9px;
+  --radius-lg: 12px;
+  --radius-pill: 999px;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* ---------- Direction C: Inbox-First Focus (Refined Cool-White Minimalist) ---------- */
+:root {
+  color-scheme: light;
+  --bg-canvas: #ffffff;
+  --bg-surface: #ffffff;
+  --bg-subtle: #f6f7f9;
+  --bg-hover: #f2f4f8;
+  --bg-inset: #edf0f5;
+  --ink-primary: #11161f;
+  --ink-secondary: #475263;
+  --ink-muted: #667085;
+  --border-subtle: #e7ebf0;
+  --border-control: #d5dce6;
+  --border-strong: #c0c9d6;
+  --accent: #1d4ed8;
+  --accent-hover: #1a44be;
+  --accent-ink: #ffffff;
+  --accent-soft: #eff4ff;
+  --accent-ring: rgba(29, 78, 216, 0.14);
+
+  --working: #475569;
+  --working-soft: #f1f5f9;
+  --warn: #a65505;
+  --warn-soft: #fef6e6;
+  --warn-border: #edd39c;
+  --idle: #525d6d;
+  --idle-soft: #eff1f5;
+  --ok: #64748b;
+  --ok-soft: #f1f5f9;
+  --danger: #b91c1c;
+  --danger-soft: #fef1f1;
+  --danger-border: #f3c4c4;
+  --focus: #334155;
+  --focus-ring: rgba(51, 65, 85, 0.16);
+  --ink-soft: #94a3b8;
+
+  --shadow-card: 0 1px 2px rgba(17, 22, 31, 0.035);
+  --shadow-float: -10px 0 36px rgba(15, 23, 42, 0.11);
+}
+
+/* ---------- Reset & Base ---------- */
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  background: var(--bg-canvas);
+  color: var(--ink-primary);
+  font: 14px/1.55 var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+::selection {
+  background: var(--bg-inset);
+  color: var(--ink-primary);
+}
+
+button, input, select, textarea {
+  font: inherit;
+  color: inherit;
+}
+
+button:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.ico {
+  display: inline-block;
+  vertical-align: -2px;
+  flex-shrink: 0;
+}
+
+.mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle custom scrollbars */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--border-strong) 75%, transparent);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--ink-muted);
+  border: 2px solid transparent;
+  background-clip: content-box;
+}

@@ -181,7 +181,12 @@ function childClosed(child: ReturnType<typeof spawn>): Promise<{ code: number | 
 
 function latestLifecycle(events: Array<{ event: string; data: any }>) {
   for (let index = events.length - 1; index >= 0; index--) {
-    if (events[index].event === "lifecycle") return events[index].data;
+    if (events[index].event !== "lifecycle") continue;
+    const data = events[index].data;
+    if (!data || typeof data !== "object") return data;
+    // SSE frames carry a semantic reason alongside the lifecycle snapshot.
+    const { reason: _reason, ...snapshot } = data as Record<string, unknown>;
+    return snapshot;
   }
   return null;
 }

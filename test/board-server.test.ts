@@ -1958,3 +1958,107 @@ test("unified rm returns 502 without CLI retry when the RPC outcome is unknown",
   assert.equal(fake.logs().filter(entry => entry.cmd === "rm").length, 0, "unknown RPC outcome must not repeat rm through the CLI");
   await controller.stop();
 });
+
+test("GET /api/terminals/transcript enforces auth, ID checks and whitelisted Pi JSONL parsing", async t => {
+  const { root, home } = fixture(t);
+  const sessionDir = join(home, ".herdr-bots", "runtime", "sessions", "bot");
+  mkdirSync(sessionDir, { recursive: true });
+  const lines = [
+    JSON.stringify({ type: "session", version: 3, id: "sess-api", cwd: home }),
+    JSON.stringify({ type: "model_change", provider: "demo-provider", modelId: "demo-model" }),
+    JSON.stringify({ type: "thinking_level_change", thinkingLevel: "high" }),
+    JSON.stringify({ type: "message", message: { role: "user", content: [{ type: "text", text: "任务" }] } }),
+    JSON.stringify({
+      type: "message",
+      message: {
+        role: "assistant",
+        content: [
+          { type: "text", text: "处理中" },
+          { type: "toolCall", id: "call-1", name: "bash", arguments: { command: "echo hi" } },
+        ],
+        usage: { input: 10, output: 5, cacheRead: 1, totalTokens: 16, cost: { total: 0.001 } },
+      },
+    }),
+    JSON.stringify({ type: "message", message: { role: "toolResult", toolCallId: "call-1", toolName: "bash", isError: true, durationMs: 12, content: "boom" } }),
+  ].join("\n");
+  writeFileSync(join(sessionDir, "session.jsonl"), lines, "utf8");
+  const outside = join(root, "outside-session");
+  mkdirSync(outside, { recursive: true });
+  const fake = installFakeHc(root);
+  const env = attachTestEnv(fake);
+  fake.update(state => {
+    state.terminals.push(
+      { address: "t-pi", name: "pi-one", agent: "pi", cwd: home, state: "live", argv: ["env", "PATH=/usr/bin", "pi", "--session-dir", sessionDir], labels: {} },
+      { address: "t-bash", name: "bash-one", agent: "bash", cwd: home, state: "live", argv: ["bash", "-lc", "sleep 10"], labels: {} },
+      { address: "t-out", name: "pi-outside", agent: "pi", cwd: home, state: "live", argv: ["pi", "--session-dir", outside], labels: {} },
+    );
+  });
+  const { info } = await startController(t, { home, hcEnabled: true, pollIntervalMs: 5000, deliveryIntervalMs: 5000, env });
+
+  assert.equal((await fetch(`${info.url}/api/terminals/transcript?id=t-pi`)).status, 401);
+  assert.equal((await request(info, "/api/terminals/transcript?id=bad!id")).status, 400);
+  assert.equal((await request(info, "/api/terminals/transcript?id=machine/t-pi")).status, 400);
+  assert.equal((await request(info, "/api/terminals/transcript?id=t-missing")).status, 404);
+
+  const full = await request(info, "/api/terminals/transcript?id=t-pi&limit=60").then(response => response.json());
+  assert.equal(full.available, true);
+  assert.equal(full.cli, "pi");
+  assert.equal(full.sessionId, "sess-api");
+  assert.equal(full.model, "demo-model");
+  assert.equal(full.provider, "demo-provider");
+  assert.equal(full.thinkingLevel, "high");
+  assert.equal(full.cwd, home);
+  assert.equal(full.totals.turns, 1);
+  assert.equal(full.totals.inputTokens, 10);
+  assert.equal(full.totals.totalTokens, 16);
+  assert.ok(Math.abs(full.totals.costUsd - 0.001) < 1e-9);
+  const tool = full.entries.find((entry: { kind: string }) => entry.kind === "tool");
+  assert.equal(tool.toolName, "bash");
+  assert.equal(tool.isError, true);
+  assert.equal(tool.durationMs, 12);
+  assert.equal(tool.output, "boom");
+
+  const limited = await request(info, "/api/terminals/transcript?id=t-pi&limit=1").then(response => response.json());
+  assert.equal(limited.entries.length, 1);
+  assert.equal(limited.truncated, true);
+  const clampedHigh = await request(info, "/api/terminals/transcript?id=t-pi&limit=9999").then(response => response.json());
+  assert.ok(clampedHigh.entries.length <= 200);
+  const invalidLimit = await request(info, "/api/terminals/transcript?id=t-pi&limit=abc").then(response => response.json());
+  assert.equal(invalidLimit.available, true);
+
+  const bash = await request(info, "/api/terminals/transcript?id=t-bash").then(response => response.json());
+  assert.equal(bash.available, false);
+  assert.equal(bash.cli, null);
+  assert.deepEqual(bash.entries, []);
+  const outsideResult = await request(info, "/api/terminals/transcript?id=t-out").then(response => response.json());
+  assert.equal(outsideResult.available, false);
+  assert.equal(outsideResult.entries.length, 0);
+});
+
+test("SSE frames carry reason reset for initial full snapshots and update for incremental changes", async t => {
+  const { root, home } = fixture(t);
+  const fake = installFakeHc(root);
+  const env = attachTestEnv(fake);
+  const { info } = await startController(t, { home, hcEnabled: true, pollIntervalMs: 5000, deliveryIntervalMs: 5000, env });
+  const sse = await openSse(info, "/api/events");
+  const ready = await sse.nextEvent("ready");
+  assert.equal((ready.json as { reason?: string }).reason, "reset");
+  const workspaces = await sse.nextEvent("workspaces");
+  assert.equal((workspaces.json as { reason?: string }).reason, "reset");
+  const items = await sse.nextEvent("items");
+  assert.equal((items.json as { reason?: string }).reason, "reset");
+  const terminals = await sse.nextEvent("terminals");
+  assert.equal((terminals.json as { reason?: string }).reason, "reset");
+  const lifecycle = await sse.nextEvent("lifecycle");
+  assert.equal((lifecycle.json as { reason?: string }).reason, "reset");
+
+  const second = join(root, "second-workspace");
+  mkdirSync(second, { recursive: true });
+  const registered = await request(info, "/api/workspaces/register", {
+    method: "POST", headers: { Origin: info.url }, body: JSON.stringify({ home: second }),
+  });
+  assert.equal(registered.status, 200);
+  const updated = await sse.nextEvent("items", frame => (frame.json as { reason?: string }).reason === "update");
+  assert.equal((updated.json as { reason?: string }).reason, "update");
+  sse.close();
+});

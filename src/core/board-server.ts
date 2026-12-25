@@ -11,6 +11,7 @@ import {
   type HcExecOptions, type BoardItem, type BoardServerInfo,
 } from "./board.js";
 import { boardIdleGraceMs } from "./board-config.js";
+import { clampTranscriptLimit, readTerminalTranscript } from "./board-transcript.js";
 import {
   HcFramedAttachSession, HcFramedClient, HcRpcError, HcRequestError, type HcAttachResult, type HcClientAttachSession,
   type HcEventNotification, type HcEventSnapshot,
@@ -553,8 +554,15 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
     return targets;
   }
 
-  function broadcast(event: string, data: unknown): void {
-    const frame = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+  type SseReason = "reset" | "update";
+
+  function withSseReason(data: unknown, reason: SseReason): unknown {
+    if (isRecord(data)) return { ...data, reason };
+    return { data, reason };
+  }
+
+  function broadcast(event: string, data: unknown, reason: SseReason = "update"): void {
+    const frame = `event: ${event}\ndata: ${JSON.stringify(withSseReason(data, reason))}\n\n`;
     for (const client of [...sseClients]) {
       try {
         if (client.writableEnded) throw new Error("closed");
@@ -568,16 +576,16 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
     }
   }
 
-  function broadcastItems(): void {
-    broadcast("items", { hostHome: home, items: collectItems(), lifecycle: lifecycleSnapshot() });
+  function broadcastItems(reason: SseReason = "update"): void {
+    broadcast("items", { hostHome: home, items: collectItems(), lifecycle: lifecycleSnapshot() }, reason);
   }
 
-  function broadcastWorkspaces(): void {
-    broadcast("workspaces", { hostHome: home, workspaces: [...workspaces] });
+  function broadcastWorkspaces(reason: SseReason = "update"): void {
+    broadcast("workspaces", { hostHome: home, workspaces: [...workspaces] }, reason);
   }
 
-  function broadcastTerminals(): void {
-    broadcast("terminals", terminalSnapshot);
+  function broadcastTerminals(reason: SseReason = "update"): void {
+    broadcast("terminals", terminalSnapshot, reason);
   }
 
   function hcLsLocal(): Array<Record<string, unknown>> | null {
@@ -1883,6 +1891,31 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
         return;
       }
 
+      if (pathname === "/api/terminals/transcript" && method === "GET") {
+        const id = validateTerminalId(url.searchParams.get("id"));
+        if (id.includes("/")) {
+          throw Object.assign(new Error("Remote terminals are not managed by this board"), { statusCode: 400 });
+        }
+        const limit = clampTranscriptLimit(url.searchParams.get("limit"));
+        if (!hcEnabled) { sendJson(res, 503, { error: "hc unavailable" }); return; }
+        let raw: Record<string, unknown> | null = null;
+        try {
+          raw = await lookupUnifiedTerminalOrFallback(id);
+        } catch (error) {
+          if (error instanceof HcRpcError) throw httpErrorFromRpc(error);
+          const statusCode = (error as { statusCode?: number }).statusCode;
+          if (statusCode) throw error;
+          sendJson(res, 502, { error: error instanceof Error ? error.message : String(error) });
+          return;
+        }
+        if (!raw) { sendJson(res, 404, { error: "Terminal not found" }); return; }
+        const foreground = isRecord(raw.foreground) ? raw.foreground : null;
+        const argv = Array.isArray(raw.argv) ? raw.argv : foreground && Array.isArray(foreground.argv) ? foreground.argv : null;
+        const transcript = readTerminalTranscript(argv, workspaces, { limit });
+        sendJson(res, 200, transcript);
+        return;
+      }
+
       if (pathname === "/api/terminals/read" && method === "GET") {
         const id = validateTerminalId(url.searchParams.get("id"));
         const rawLines = Number(url.searchParams.get("lines") ?? 200);
@@ -2065,11 +2098,11 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
         });
         refreshTerminals("sse-initial");
         const lifecycle = lifecycleSnapshot();
-        res.write(`event: ready\ndata: ${JSON.stringify({ pid: process.pid, home, hostHome: home, lifecycle })}\n\n`);
-        res.write(`event: workspaces\ndata: ${JSON.stringify({ hostHome: home, workspaces: [...workspaces] })}\n\n`);
-        res.write(`event: items\ndata: ${JSON.stringify({ hostHome: home, items: collectItems(), lifecycle })}\n\n`);
-        res.write(`event: terminals\ndata: ${JSON.stringify(terminalSnapshot)}\n\n`);
-        res.write(`event: lifecycle\ndata: ${JSON.stringify(lifecycle)}\n\n`);
+        res.write(`event: ready\ndata: ${JSON.stringify({ pid: process.pid, home, hostHome: home, lifecycle, reason: "reset" })}\n\n`);
+        res.write(`event: workspaces\ndata: ${JSON.stringify({ hostHome: home, workspaces: [...workspaces], reason: "reset" })}\n\n`);
+        res.write(`event: items\ndata: ${JSON.stringify({ hostHome: home, items: collectItems(), lifecycle, reason: "reset" })}\n\n`);
+        res.write(`event: terminals\ndata: ${JSON.stringify({ ...terminalSnapshot, reason: "reset" })}\n\n`);
+        res.write(`event: lifecycle\ndata: ${JSON.stringify({ ...lifecycle, reason: "reset" })}\n\n`);
         sseClients.add(res);
         const heartbeat = setInterval(() => {
           try { res.write(": ping\n\n"); } catch { /* closed */ }
