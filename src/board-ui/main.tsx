@@ -45,6 +45,41 @@ interface BoardItem {
   delivery: BoardDelivery;
 }
 
+interface BoardLifecycle {
+  activeSessions: number;
+  autoShutdown: boolean;
+  idleGraceMs: number;
+  shutdownAt: string | null;
+}
+
+type ConnectionBadgeTone = "active" | "countdown" | "muted";
+
+const DEFAULT_LIFECYCLE: BoardLifecycle = {
+  activeSessions: 0,
+  autoShutdown: false,
+  idleGraceMs: 0,
+  shutdownAt: null,
+};
+
+function connectionBadgeInfo(lifecycle: BoardLifecycle, now: number): { tone: ConnectionBadgeTone; text: string; title: string } {
+  const count = lifecycle.activeSessions;
+  const graceSec = Math.max(0, Math.ceil(lifecycle.idleGraceMs / 1000));
+  const shutdownAtMs = lifecycle.shutdownAt ? Date.parse(lifecycle.shutdownAt) : NaN;
+  const countingDown = lifecycle.autoShutdown && count === 0 && Number.isFinite(shutdownAtMs);
+  const remainingSec = countingDown ? Math.max(0, Math.ceil((shutdownAtMs - now) / 1000)) : 0;
+  let tone: ConnectionBadgeTone = "muted";
+  if (count > 0) tone = "active";
+  else if (countingDown) tone = "countdown";
+  const title = lifecycle.autoShutdown
+    ? count > 0
+      ? `${count} 个活跃连接维持看板运行（归零后 ${graceSec}s 自动关闭）`
+      : countingDown
+        ? `0 个活跃连接（看板将在 ${remainingSec}s 内自动关闭）`
+        : "0 个活跃连接（自动托管模式）"
+    : `${count} 个活跃连接（常驻模式，不会自动关闭）`;
+  return { tone, text: String(count), title };
+}
+
 type InboxView = "inbox" | "failed" | "archived" | "all";
 type View = InboxView | "kanban";
 
@@ -170,6 +205,8 @@ function App() {
   const [terminals, setTerminals] = useState<TerminalView[]>([]);
   const [terminalsAvailable, setTerminalsAvailable] = useState(true);
   const [sseConnected, setSseConnected] = useState(false);
+  const [lifecycle, setLifecycle] = useState<BoardLifecycle>(DEFAULT_LIFECYCLE);
+  const [clockNow, setClockNow] = useState(() => Date.now());
   const [selectedWorkspace, setSelectedWorkspace] = useState("all");
   const [scopeAll, setScopeAll] = useState(false);
   const [view, setView] = useState<View>("inbox");
@@ -204,6 +241,14 @@ function App() {
     const timer = setTimeout(() => setToast(null), 3200);
     return () => clearTimeout(timer);
   }, [toast]);
+
+  useEffect(() => {
+    const counting = lifecycle.autoShutdown && lifecycle.activeSessions === 0 && Boolean(lifecycle.shutdownAt);
+    if (!counting) return;
+    setClockNow(Date.now());
+    const timer = setInterval(() => setClockNow(Date.now()), 500);
+    return () => clearInterval(timer);
+  }, [lifecycle.autoShutdown, lifecycle.activeSessions, lifecycle.shutdownAt]);
 
   const reportApiError = (error: unknown) => {
     showToast(error instanceof Error ? error.message : String(error), "error");
@@ -250,16 +295,30 @@ function App() {
       if (typeof host === "string") setHostHome(host);
       if (Array.isArray(data.workspaces)) setWorkspaces(data.workspaces.filter(entry => typeof entry === "string"));
     };
-    const applyItems = (data: { home?: string; hostHome?: string; workspaces?: string[]; items?: BoardItem[] } | null) => {
+    const applyLifecycle = (data: unknown) => {
+      if (!data || disposed || typeof data !== "object") return;
+      const record = data as Record<string, unknown>;
+      const nested = record.lifecycle && typeof record.lifecycle === "object"
+        ? record.lifecycle as Record<string, unknown>
+        : record;
+      setLifecycle(prev => ({
+        activeSessions: typeof nested.activeSessions === "number" ? nested.activeSessions : prev.activeSessions,
+        autoShutdown: typeof nested.autoShutdown === "boolean" ? nested.autoShutdown : prev.autoShutdown,
+        idleGraceMs: typeof nested.idleGraceMs === "number" ? nested.idleGraceMs : prev.idleGraceMs,
+        shutdownAt: typeof nested.shutdownAt === "string" ? nested.shutdownAt : null,
+      }));
+    };
+    const applyItems = (data: { home?: string; hostHome?: string; workspaces?: string[]; items?: BoardItem[]; lifecycle?: unknown } | null) => {
       if (!data || disposed) return;
       applyWorkspaces(data);
       if (Array.isArray(data.items)) setItems(sortItems(data.items));
+      if (data.lifecycle !== undefined) applyLifecycle(data.lifecycle);
     };
     const loadInitial = async () => {
       try {
         const [ws, itemData, termData] = await Promise.all([
           api<{ hostHome: string; workspaces: string[] }>("/api/workspaces"),
-          api<{ hostHome: string; workspaces: string[]; items: BoardItem[] }>("/api/items"),
+          api<{ hostHome: string; workspaces: string[]; items: BoardItem[]; lifecycle?: unknown }>("/api/items"),
           api<{ available: boolean; terminals: TerminalView[] }>("/api/terminals?scope=all"),
         ]);
         if (disposed) return;
@@ -281,7 +340,14 @@ function App() {
       source.onerror = () => setSseConnected(false);
       source.addEventListener("ready", event => {
         try {
-          applyWorkspaces(JSON.parse((event as MessageEvent).data));
+          const data = JSON.parse((event as MessageEvent).data);
+          applyWorkspaces(data);
+          applyLifecycle(data);
+        } catch { /* ignore malformed frame */ }
+      });
+      source.addEventListener("lifecycle", event => {
+        try {
+          applyLifecycle(JSON.parse((event as MessageEvent).data));
         } catch { /* ignore malformed frame */ }
       });
       source.addEventListener("workspaces", event => {
@@ -959,7 +1025,9 @@ function App() {
     );
   };
 
-  const renderSidebar = () => (
+  const renderSidebar = () => {
+    const badge = connectionBadgeInfo(lifecycle, clockNow);
+    return (
     <aside class="c-sidebar" aria-label="导航与工作区">
       <div class="c-side-brand">
         <svg class="c-brand-mark" width="22" height="22" viewBox="0 0 22 22" fill="none" aria-hidden="true">
@@ -970,6 +1038,15 @@ function App() {
         </svg>
         <span class="c-brand-title">herdr-bots</span>
         <span class="c-brand-sub">board</span>
+        <span
+          class={`c-conn-badge is-${badge.tone}`}
+          role="status"
+          title={badge.title}
+          aria-label={badge.title}
+          data-active-sessions={lifecycle.activeSessions}
+        >
+          {badge.text}
+        </span>
       </div>
       <div class="c-side-scroll">
         <nav class="c-nav-list" aria-label="视图切换">
@@ -1036,7 +1113,8 @@ function App() {
         ) : null}
       </div>
     </aside>
-  );
+    );
+  };
 
   const selectView = (next: InboxView) => {
     setView(next);

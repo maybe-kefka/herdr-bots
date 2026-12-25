@@ -360,7 +360,7 @@ if (command === "run") {
           cwd: options.flags.cwd || process.cwd(),
           detached: true,
           stdio: "ignore",
-          env: process.env,
+          env: { ...process.env, HC_TERMINAL_ID: address },
         });
         child.unref();
         terminal = {

@@ -67,6 +67,13 @@ export interface BoardSessionLease {
   acquiredAt: string;
 }
 
+export interface BoardLifecycleSnapshot {
+  activeSessions: number;
+  autoShutdown: boolean;
+  idleGraceMs: number;
+  shutdownAt: string | null;
+}
+
 interface TerminalStreamSession {
   readonly terminalId: string;
   notifySize(cols: number, rows: number): void;
@@ -285,6 +292,8 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
   }
   let autoShutdown = Boolean(options.autoShutdown);
   let everAcquired = false;
+  let idleShutdownAt: string | null = null;
+  let publishedLifecycleSignature = "";
   const sessions = new Map<string, BoardSessionLease>();
   let idleTimer: NodeJS.Timeout | null = null;
   let sessionSweep: NodeJS.Timeout | null = null;
@@ -353,16 +362,38 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
     atomicWriteJson(paths.workspacesFile, { workspaces }, 0o600);
   }
 
+  function lifecycleSnapshot(): BoardLifecycleSnapshot {
+    const countingDown = Boolean(autoShutdown && everAcquired && sessions.size === 0 && idleTimer && idleShutdownAt);
+    return {
+      activeSessions: sessions.size,
+      autoShutdown,
+      idleGraceMs,
+      shutdownAt: countingDown ? idleShutdownAt : null,
+    };
+  }
+
+  function publishLifecycle(): void {
+    const snapshot = lifecycleSnapshot();
+    const signature = JSON.stringify(snapshot);
+    if (signature === publishedLifecycleSignature) return;
+    publishedLifecycleSignature = signature;
+    broadcast("lifecycle", snapshot);
+  }
+
   function clearIdleShutdown(): void {
-    if (!idleTimer) return;
-    clearTimeout(idleTimer);
-    idleTimer = null;
+    if (idleTimer) {
+      clearTimeout(idleTimer);
+      idleTimer = null;
+    }
+    idleShutdownAt = null;
   }
 
   function scheduleIdleShutdown(): void {
     if (stopped || !autoShutdown || !everAcquired || sessions.size > 0 || idleTimer) return;
+    idleShutdownAt = new Date(Date.now() + idleGraceMs).toISOString();
     idleTimer = setTimeout(() => {
       idleTimer = null;
+      idleShutdownAt = null;
       if (stopped || !autoShutdown || sessions.size > 0) return;
       void controller.stop();
     }, idleGraceMs);
@@ -372,6 +403,7 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
   function persistInstance(): void {
     autoShutdown = false;
     clearIdleShutdown();
+    publishLifecycle();
   }
 
   function validateSessionId(value: unknown): string {
@@ -411,7 +443,10 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
       }
     }
     for (const id of removed) sessions.delete(id);
-    if (sessions.size === 0) scheduleIdleShutdown();
+    if (removed.length > 0) {
+      if (sessions.size === 0) scheduleIdleShutdown();
+      publishLifecycle();
+    }
   }
 
   function collectItems(): BoardItem[] {
@@ -450,7 +485,7 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
   }
 
   function broadcastItems(): void {
-    broadcast("items", { hostHome: home, items: collectItems() });
+    broadcast("items", { hostHome: home, items: collectItems(), lifecycle: lifecycleSnapshot() });
   }
 
   function broadcastWorkspaces(): void {
@@ -499,8 +534,8 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
       const address = String(raw.address ?? "");
       const detail = hcGetTerminal(address, { ...hcOptions, timeout: 2000 });
       const view = buildTerminalView(raw, detail, openTargets, home, workspaces);
-      // 看板不展示单个 board 服务终端自身，避免用户误 kill 唯一实例。
-      if (view.labels.kind === "board") continue;
+      // 看板不展示单个 board 服务终端与内部 board-link 租约终端。
+      if (view.labels.kind === "board" || view.labels.kind === "board-link") continue;
       views.push(view);
     }
     for (const session of [...terminalStreams]) {
@@ -661,8 +696,11 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
     const raw = hcGetTerminal(id, { ...hcOptions, timeout: 2000 });
     if (!raw) throw Object.assign(new Error("Terminal not found"), { statusCode: 404 });
     const labels = isRecord(raw.labels) ? raw.labels : {};
-    if (labels.kind === "board") {
-      throw Object.assign(new Error("The board terminal cannot be managed through the board API"), { statusCode: 403 });
+    if (labels.kind === "board" || labels.kind === "board-link") {
+      const message = labels.kind === "board-link"
+        ? "Board link terminals cannot be managed through the board API"
+        : "The board terminal cannot be managed through the board API";
+      throw Object.assign(new Error(message), { statusCode: 403 });
     }
     return id;
   }
@@ -695,9 +733,10 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
 
     if (pathname === "/api/health") {
       if (method !== "GET") { sendJson(res, 405, { error: "method not allowed" }); return; }
+      const lifecycle = lifecycleSnapshot();
       sendJson(res, 200, {
         ok: true, pid: process.pid, home, port: actualPort,
-        autoShutdown, activeSessions: sessions.size,
+        ...lifecycle, lifecycle,
       });
       return;
     }
@@ -800,6 +839,7 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
         sessions.set(sessionId, lease);
         everAcquired = true;
         clearIdleShutdown();
+        publishLifecycle();
         sendJson(res, 200, { ok: true, sessionId, activeSessions: sessions.size, autoShutdown });
         return;
       }
@@ -809,6 +849,7 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
         const sessionId = validateSessionId(body.sessionId);
         sessions.delete(sessionId);
         scheduleIdleShutdown();
+        publishLifecycle();
         sendJson(res, 200, { ok: true, sessionId, activeSessions: sessions.size, autoShutdown });
         return;
       }
@@ -826,7 +867,7 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
           const registered = findRegistered(filterHome);
           items = registered ? items.filter(item => sameWorkspace(item.home, registered)) : [];
         }
-        sendJson(res, 200, { hostHome: home, workspaces: [...workspaces], items });
+        sendJson(res, 200, { hostHome: home, workspaces: [...workspaces], items, lifecycle: lifecycleSnapshot() });
         return;
       }
 
@@ -1194,10 +1235,12 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
           "Referrer-Policy": "no-referrer",
         });
         refreshTerminals("sse-initial");
-        res.write(`event: ready\ndata: ${JSON.stringify({ pid: process.pid, home, hostHome: home })}\n\n`);
+        const lifecycle = lifecycleSnapshot();
+        res.write(`event: ready\ndata: ${JSON.stringify({ pid: process.pid, home, hostHome: home, lifecycle })}\n\n`);
         res.write(`event: workspaces\ndata: ${JSON.stringify({ hostHome: home, workspaces: [...workspaces] })}\n\n`);
-        res.write(`event: items\ndata: ${JSON.stringify({ hostHome: home, items: collectItems() })}\n\n`);
+        res.write(`event: items\ndata: ${JSON.stringify({ hostHome: home, items: collectItems(), lifecycle })}\n\n`);
         res.write(`event: terminals\ndata: ${JSON.stringify(terminalSnapshot)}\n\n`);
+        res.write(`event: lifecycle\ndata: ${JSON.stringify(lifecycle)}\n\n`);
         sseClients.add(res);
         const heartbeat = setInterval(() => {
           try { res.write(": ping\n\n"); } catch { /* closed */ }

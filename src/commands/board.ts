@@ -1,8 +1,10 @@
 import { Command, Option } from "commander";
+import { resolve } from "node:path";
 import pc from "picocolors";
 import {
   boardStatus, startBoardBackground, startBoardForeground, stopBoard, type BoardStatusReport,
 } from "../core/board-service.js";
+import { runBoardLinkMode } from "../core/board-link.js";
 import { readBoardHost, readBoardPort, readBoardPublicUrl } from "../core/board-address.js";
 import { resolveBoardSettings } from "../core/board-config.js";
 import { resolveBotsPaths } from "../core/paths.js";
@@ -43,7 +45,11 @@ export function registerBoardCommand(program: Command): void {
     .option("--json", "Output JSON", false)
     .addOption(new Option("--internal-serve", "Internal foreground server used by --bg").hideHelp())
     .addOption(new Option("--internal-auto", "Internal auto-managed lifecycle used by bots run").hideHelp())
-    .addOption(new Option("--internal-idle-grace-ms <ms>", "Internal auto-shutdown idle grace").hideHelp());
+    .addOption(new Option("--internal-idle-grace-ms <ms>", "Internal auto-shutdown idle grace").hideHelp())
+    .addOption(new Option("--internal-link", "Internal lightweight board-link lease holder").hideHelp())
+    .addOption(new Option("--internal-board-home <dir>", "Internal host workspace home for the board").hideHelp())
+    .addOption(new Option("--internal-session-id <id>", "Internal session lease id").hideHelp())
+    .addOption(new Option("--internal-bot <name>", "Internal bot name for the lease").hideHelp());
 
   board.action(async (actionRaw: string | undefined, opts: Record<string, unknown>) => {
     const action = actionRaw ?? "start";
@@ -52,6 +58,17 @@ export function registerBoardCommand(program: Command): void {
     }
     const paths = resolveBotsPaths(workspaceHomeOpts(opts as { home?: string; global?: boolean }));
     const home = paths.home;
+    if (opts.internalLink) {
+      const sessionId = typeof opts.internalSessionId === "string" && opts.internalSessionId.trim()
+        ? opts.internalSessionId.trim()
+        : `link-${process.pid}`;
+      const hostHome = typeof opts.internalBoardHome === "string" && opts.internalBoardHome.trim()
+        ? resolve(opts.internalBoardHome.trim())
+        : home;
+      const bot = typeof opts.internalBot === "string" && opts.internalBot.trim() ? opts.internalBot.trim() : null;
+      const code = await runBoardLinkMode({ home, hostHome, sessionId, bot, env: process.env });
+      process.exit(code);
+    }
     const cliHost = opts.host === undefined ? undefined : readBoardHost(opts.host, "--host");
     const cliPort = opts.port === undefined
       ? undefined

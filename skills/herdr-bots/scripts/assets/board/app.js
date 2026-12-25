@@ -12312,6 +12312,24 @@ ${h4.join(`
   }
 
   // src/board-ui/main.tsx
+  var DEFAULT_LIFECYCLE = {
+    activeSessions: 0,
+    autoShutdown: false,
+    idleGraceMs: 0,
+    shutdownAt: null
+  };
+  function connectionBadgeInfo(lifecycle, now) {
+    const count = lifecycle.activeSessions;
+    const graceSec = Math.max(0, Math.ceil(lifecycle.idleGraceMs / 1e3));
+    const shutdownAtMs = lifecycle.shutdownAt ? Date.parse(lifecycle.shutdownAt) : NaN;
+    const countingDown = lifecycle.autoShutdown && count === 0 && Number.isFinite(shutdownAtMs);
+    const remainingSec = countingDown ? Math.max(0, Math.ceil((shutdownAtMs - now) / 1e3)) : 0;
+    let tone = "muted";
+    if (count > 0) tone = "active";
+    else if (countingDown) tone = "countdown";
+    const title = lifecycle.autoShutdown ? count > 0 ? `${count} \u4E2A\u6D3B\u8DC3\u8FDE\u63A5\u7EF4\u6301\u770B\u677F\u8FD0\u884C\uFF08\u5F52\u96F6\u540E ${graceSec}s \u81EA\u52A8\u5173\u95ED\uFF09` : countingDown ? `0 \u4E2A\u6D3B\u8DC3\u8FDE\u63A5\uFF08\u770B\u677F\u5C06\u5728 ${remainingSec}s \u5185\u81EA\u52A8\u5173\u95ED\uFF09` : "0 \u4E2A\u6D3B\u8DC3\u8FDE\u63A5\uFF08\u81EA\u52A8\u6258\u7BA1\u6A21\u5F0F\uFF09" : `${count} \u4E2A\u6D3B\u8DC3\u8FDE\u63A5\uFF08\u5E38\u9A7B\u6A21\u5F0F\uFF0C\u4E0D\u4F1A\u81EA\u52A8\u5173\u95ED\uFF09`;
+    return { tone, text: String(count), title };
+  }
   var GROUPS = [
     { key: "working", label: "Working", zh: "\u8FD0\u884C\u4E2D" },
     { key: "needs_attention", label: "Needs Attention", zh: "\u9700\u5173\u6CE8" },
@@ -12411,6 +12429,8 @@ ${h4.join(`
     const [terminals, setTerminals] = s2([]);
     const [terminalsAvailable, setTerminalsAvailable] = s2(true);
     const [sseConnected, setSseConnected] = s2(false);
+    const [lifecycle, setLifecycle] = s2(DEFAULT_LIFECYCLE);
+    const [clockNow, setClockNow] = s2(() => Date.now());
     const [selectedWorkspace, setSelectedWorkspace] = s2("all");
     const [scopeAll, setScopeAll] = s2(false);
     const [view, setView] = s2("inbox");
@@ -12442,6 +12462,13 @@ ${h4.join(`
       const timer = setTimeout(() => setToast(null), 3200);
       return () => clearTimeout(timer);
     }, [toast]);
+    y2(() => {
+      const counting = lifecycle.autoShutdown && lifecycle.activeSessions === 0 && Boolean(lifecycle.shutdownAt);
+      if (!counting) return;
+      setClockNow(Date.now());
+      const timer = setInterval(() => setClockNow(Date.now()), 500);
+      return () => clearInterval(timer);
+    }, [lifecycle.autoShutdown, lifecycle.activeSessions, lifecycle.shutdownAt]);
     const reportApiError = (error) => {
       showToast(error instanceof Error ? error.message : String(error), "error");
     };
@@ -12482,10 +12509,22 @@ ${h4.join(`
         if (typeof host === "string") setHostHome(host);
         if (Array.isArray(data.workspaces)) setWorkspaces(data.workspaces.filter((entry) => typeof entry === "string"));
       };
+      const applyLifecycle = (data) => {
+        if (!data || disposed || typeof data !== "object") return;
+        const record = data;
+        const nested = record.lifecycle && typeof record.lifecycle === "object" ? record.lifecycle : record;
+        setLifecycle((prev) => ({
+          activeSessions: typeof nested.activeSessions === "number" ? nested.activeSessions : prev.activeSessions,
+          autoShutdown: typeof nested.autoShutdown === "boolean" ? nested.autoShutdown : prev.autoShutdown,
+          idleGraceMs: typeof nested.idleGraceMs === "number" ? nested.idleGraceMs : prev.idleGraceMs,
+          shutdownAt: typeof nested.shutdownAt === "string" ? nested.shutdownAt : null
+        }));
+      };
       const applyItems = (data) => {
         if (!data || disposed) return;
         applyWorkspaces(data);
         if (Array.isArray(data.items)) setItems(sortItems(data.items));
+        if (data.lifecycle !== void 0) applyLifecycle(data.lifecycle);
       };
       const loadInitial = async () => {
         try {
@@ -12512,7 +12551,15 @@ ${h4.join(`
         source.onerror = () => setSseConnected(false);
         source.addEventListener("ready", (event) => {
           try {
-            applyWorkspaces(JSON.parse(event.data));
+            const data = JSON.parse(event.data);
+            applyWorkspaces(data);
+            applyLifecycle(data);
+          } catch {
+          }
+        });
+        source.addEventListener("lifecycle", (event) => {
+          try {
+            applyLifecycle(JSON.parse(event.data));
           } catch {
           }
         });
@@ -13173,96 +13220,110 @@ ${h4.join(`
         ] })
       ] });
     };
-    const renderSidebar = () => /* @__PURE__ */ a3("aside", { class: "c-sidebar", "aria-label": "\u5BFC\u822A\u4E0E\u5DE5\u4F5C\u533A", children: [
-      /* @__PURE__ */ a3("div", { class: "c-side-brand", children: [
-        /* @__PURE__ */ a3("svg", { class: "c-brand-mark", width: "22", height: "22", viewBox: "0 0 22 22", fill: "none", "aria-hidden": "true", children: [
-          /* @__PURE__ */ a3("rect", { width: "22", height: "22", rx: "6", fill: "#1d4ed8" }),
-          /* @__PURE__ */ a3("rect", { x: "5", y: "6", width: "3", height: "10", rx: "1", fill: "#ffffff", "fill-opacity": "0.94" }),
-          /* @__PURE__ */ a3("rect", { x: "9.5", y: "6", width: "3", height: "6.5", rx: "1", fill: "#ffffff", "fill-opacity": "0.74" }),
-          /* @__PURE__ */ a3("rect", { x: "14", y: "6", width: "3", height: "8.5", rx: "1", fill: "#ffffff", "fill-opacity": "0.54" })
+    const renderSidebar = () => {
+      const badge = connectionBadgeInfo(lifecycle, clockNow);
+      return /* @__PURE__ */ a3("aside", { class: "c-sidebar", "aria-label": "\u5BFC\u822A\u4E0E\u5DE5\u4F5C\u533A", children: [
+        /* @__PURE__ */ a3("div", { class: "c-side-brand", children: [
+          /* @__PURE__ */ a3("svg", { class: "c-brand-mark", width: "22", height: "22", viewBox: "0 0 22 22", fill: "none", "aria-hidden": "true", children: [
+            /* @__PURE__ */ a3("rect", { width: "22", height: "22", rx: "6", fill: "#1d4ed8" }),
+            /* @__PURE__ */ a3("rect", { x: "5", y: "6", width: "3", height: "10", rx: "1", fill: "#ffffff", "fill-opacity": "0.94" }),
+            /* @__PURE__ */ a3("rect", { x: "9.5", y: "6", width: "3", height: "6.5", rx: "1", fill: "#ffffff", "fill-opacity": "0.74" }),
+            /* @__PURE__ */ a3("rect", { x: "14", y: "6", width: "3", height: "8.5", rx: "1", fill: "#ffffff", "fill-opacity": "0.54" })
+          ] }),
+          /* @__PURE__ */ a3("span", { class: "c-brand-title", children: "herdr-bots" }),
+          /* @__PURE__ */ a3("span", { class: "c-brand-sub", children: "board" }),
+          /* @__PURE__ */ a3(
+            "span",
+            {
+              class: `c-conn-badge is-${badge.tone}`,
+              role: "status",
+              title: badge.title,
+              "aria-label": badge.title,
+              "data-active-sessions": lifecycle.activeSessions,
+              children: badge.text
+            }
+          )
         ] }),
-        /* @__PURE__ */ a3("span", { class: "c-brand-title", children: "herdr-bots" }),
-        /* @__PURE__ */ a3("span", { class: "c-brand-sub", children: "board" })
-      ] }),
-      /* @__PURE__ */ a3("div", { class: "c-side-scroll", children: [
-        /* @__PURE__ */ a3("nav", { class: "c-nav-list", "aria-label": "\u89C6\u56FE\u5207\u6362", children: [
-          /* @__PURE__ */ a3("button", { type: "button", class: `c-nav-btn${view === "inbox" ? " active" : ""}`, onClick: () => selectView("inbox"), children: [
-            /* @__PURE__ */ a3("span", { class: "c-nav-left", children: [
-              /* @__PURE__ */ a3(Icon, { name: "inbox", size: 14 }),
-              /* @__PURE__ */ a3("span", { children: "\u5F85\u5904\u7406" })
+        /* @__PURE__ */ a3("div", { class: "c-side-scroll", children: [
+          /* @__PURE__ */ a3("nav", { class: "c-nav-list", "aria-label": "\u89C6\u56FE\u5207\u6362", children: [
+            /* @__PURE__ */ a3("button", { type: "button", class: `c-nav-btn${view === "inbox" ? " active" : ""}`, onClick: () => selectView("inbox"), children: [
+              /* @__PURE__ */ a3("span", { class: "c-nav-left", children: [
+                /* @__PURE__ */ a3(Icon, { name: "inbox", size: 14 }),
+                /* @__PURE__ */ a3("span", { children: "\u5F85\u5904\u7406" })
+              ] }),
+              inboxItems.length ? /* @__PURE__ */ a3("span", { class: "c-nav-count", children: inboxItems.length }) : null
             ] }),
-            inboxItems.length ? /* @__PURE__ */ a3("span", { class: "c-nav-count", children: inboxItems.length }) : null
+            /* @__PURE__ */ a3("button", { type: "button", class: `c-nav-btn${view === "failed" ? " active" : ""}`, onClick: () => selectView("failed"), children: [
+              /* @__PURE__ */ a3("span", { class: "c-nav-left", children: [
+                /* @__PURE__ */ a3(Icon, { name: "alert", size: 14 }),
+                /* @__PURE__ */ a3("span", { children: "\u6295\u9012\u5F02\u5E38" })
+              ] }),
+              failedItems.length ? /* @__PURE__ */ a3("span", { class: "c-nav-count is-danger", children: failedItems.length }) : null
+            ] }),
+            /* @__PURE__ */ a3("button", { type: "button", class: `c-nav-btn${view === "archived" ? " active" : ""}`, onClick: () => selectView("archived"), children: [
+              /* @__PURE__ */ a3("span", { class: "c-nav-left", children: [
+                /* @__PURE__ */ a3(Icon, { name: "checkCircle", size: 14 }),
+                /* @__PURE__ */ a3("span", { children: "\u5DF2\u5F52\u6863" })
+              ] }),
+              archivedItems.length ? /* @__PURE__ */ a3("span", { class: "c-nav-count", children: archivedItems.length }) : null
+            ] }),
+            /* @__PURE__ */ a3("button", { type: "button", class: `c-nav-btn${view === "all" ? " active" : ""}`, onClick: () => selectView("all"), children: [
+              /* @__PURE__ */ a3("span", { class: "c-nav-left", children: [
+                /* @__PURE__ */ a3(Icon, { name: "layers", size: 14 }),
+                /* @__PURE__ */ a3("span", { children: "\u5168\u90E8" })
+              ] }),
+              /* @__PURE__ */ a3("span", { class: "c-nav-count", children: filteredItems.length })
+            ] })
           ] }),
-          /* @__PURE__ */ a3("button", { type: "button", class: `c-nav-btn${view === "failed" ? " active" : ""}`, onClick: () => selectView("failed"), children: [
-            /* @__PURE__ */ a3("span", { class: "c-nav-left", children: [
-              /* @__PURE__ */ a3(Icon, { name: "alert", size: 14 }),
-              /* @__PURE__ */ a3("span", { children: "\u6295\u9012\u5F02\u5E38" })
-            ] }),
-            failedItems.length ? /* @__PURE__ */ a3("span", { class: "c-nav-count is-danger", children: failedItems.length }) : null
+          /* @__PURE__ */ a3("div", { class: "c-side-section", children: [
+            /* @__PURE__ */ a3("div", { class: "c-side-group-label", children: "\u5DE5\u4F5C\u533A" }),
+            /* @__PURE__ */ a3("div", { class: "c-nav-list", children: [
+              /* @__PURE__ */ a3(
+                "button",
+                {
+                  type: "button",
+                  class: `c-nav-btn c-ws-btn${selectedWorkspace === "all" ? " active" : ""}`,
+                  onClick: () => setSelectedWorkspace("all"),
+                  children: /* @__PURE__ */ a3("span", { class: "c-nav-left", children: /* @__PURE__ */ a3("span", { children: "\u5168\u90E8" }) })
+                }
+              ),
+              workspaces.map((workspace) => /* @__PURE__ */ a3(
+                "button",
+                {
+                  type: "button",
+                  class: `c-nav-btn c-ws-btn${selectedWorkspace === workspace ? " active" : ""}`,
+                  title: workspace,
+                  onClick: () => setSelectedWorkspace(workspace),
+                  children: [
+                    /* @__PURE__ */ a3("span", { class: "c-nav-left", children: /* @__PURE__ */ a3("span", { children: baseName(workspace) }) }),
+                    workspace === hostHome ? /* @__PURE__ */ a3("span", { class: "c-ws-host", children: "\u4E3B" }) : null
+                  ]
+                },
+                workspace
+              ))
+            ] })
           ] }),
-          /* @__PURE__ */ a3("button", { type: "button", class: `c-nav-btn${view === "archived" ? " active" : ""}`, onClick: () => selectView("archived"), children: [
-            /* @__PURE__ */ a3("span", { class: "c-nav-left", children: [
-              /* @__PURE__ */ a3(Icon, { name: "checkCircle", size: 14 }),
-              /* @__PURE__ */ a3("span", { children: "\u5DF2\u5F52\u6863" })
-            ] }),
-            archivedItems.length ? /* @__PURE__ */ a3("span", { class: "c-nav-count", children: archivedItems.length }) : null
-          ] }),
-          /* @__PURE__ */ a3("button", { type: "button", class: `c-nav-btn${view === "all" ? " active" : ""}`, onClick: () => selectView("all"), children: [
-            /* @__PURE__ */ a3("span", { class: "c-nav-left", children: [
-              /* @__PURE__ */ a3(Icon, { name: "layers", size: 14 }),
-              /* @__PURE__ */ a3("span", { children: "\u5168\u90E8" })
-            ] }),
-            /* @__PURE__ */ a3("span", { class: "c-nav-count", children: filteredItems.length })
-          ] })
-        ] }),
-        /* @__PURE__ */ a3("div", { class: "c-side-section", children: [
-          /* @__PURE__ */ a3("div", { class: "c-side-group-label", children: "\u5DE5\u4F5C\u533A" }),
-          /* @__PURE__ */ a3("div", { class: "c-nav-list", children: [
-            /* @__PURE__ */ a3(
+          attentionTerms.length ? /* @__PURE__ */ a3("div", { class: "c-side-section", children: [
+            /* @__PURE__ */ a3("div", { class: "c-side-group-label", children: "\u963B\u585E\u7EC8\u7AEF" }),
+            /* @__PURE__ */ a3("div", { class: "c-pulse-list", children: attentionTerms.map((terminal) => /* @__PURE__ */ a3(
               "button",
               {
                 type: "button",
-                class: `c-nav-btn c-ws-btn${selectedWorkspace === "all" ? " active" : ""}`,
-                onClick: () => setSelectedWorkspace("all"),
-                children: /* @__PURE__ */ a3("span", { class: "c-nav-left", children: /* @__PURE__ */ a3("span", { children: "\u5168\u90E8" }) })
-              }
-            ),
-            workspaces.map((workspace) => /* @__PURE__ */ a3(
-              "button",
-              {
-                type: "button",
-                class: `c-nav-btn c-ws-btn${selectedWorkspace === workspace ? " active" : ""}`,
-                title: workspace,
-                onClick: () => setSelectedWorkspace(workspace),
+                class: "c-pulse-btn",
+                title: `\u70B9\u51FB\u68C0\u89C6\u7EC8\u7AEF ${terminal.address}`,
+                onClick: () => openTerminal(terminal.address),
                 children: [
-                  /* @__PURE__ */ a3("span", { class: "c-nav-left", children: /* @__PURE__ */ a3("span", { children: baseName(workspace) }) }),
-                  workspace === hostHome ? /* @__PURE__ */ a3("span", { class: "c-ws-host", children: "\u4E3B" }) : null
+                  /* @__PURE__ */ a3("span", { class: "dot warn" }),
+                  /* @__PURE__ */ a3("span", { class: "c-pulse-name", children: terminal.name || terminal.address }),
+                  /* @__PURE__ */ a3("span", { class: "c-pulse-addr mono", children: terminal.address })
                 ]
               },
-              workspace
-            ))
-          ] })
-        ] }),
-        attentionTerms.length ? /* @__PURE__ */ a3("div", { class: "c-side-section", children: [
-          /* @__PURE__ */ a3("div", { class: "c-side-group-label", children: "\u963B\u585E\u7EC8\u7AEF" }),
-          /* @__PURE__ */ a3("div", { class: "c-pulse-list", children: attentionTerms.map((terminal) => /* @__PURE__ */ a3(
-            "button",
-            {
-              type: "button",
-              class: "c-pulse-btn",
-              title: `\u70B9\u51FB\u68C0\u89C6\u7EC8\u7AEF ${terminal.address}`,
-              onClick: () => openTerminal(terminal.address),
-              children: [
-                /* @__PURE__ */ a3("span", { class: "dot warn" }),
-                /* @__PURE__ */ a3("span", { class: "c-pulse-name", children: terminal.name || terminal.address }),
-                /* @__PURE__ */ a3("span", { class: "c-pulse-addr mono", children: terminal.address })
-              ]
-            },
-            terminal.address
-          )) })
-        ] }) : null
-      ] })
-    ] });
+              terminal.address
+            )) })
+          ] }) : null
+        ] })
+      ] });
+    };
     const selectView = (next) => {
       setView(next);
       setLastInboxView(next);
