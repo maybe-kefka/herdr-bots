@@ -235,7 +235,7 @@ test("skills and tools capability docs, prompts, schemas and offline types stay 
   assert.ok(configSchema.definitions.tools.properties.repo.description.includes("工具"));
   const toolTypes = readFileSync(join(PACKAGE_ROOT, "assets", "types", "tool.d.ts"), "utf8");
   assert.equal(readFileSync(join(skill, "scripts", "assets", "types", "tool.d.ts"), "utf8"), toolTypes);
-  for (const marker of ["ToolDefinition", "ToolContext", "SchemaBuilderFactory", "run(input"]) {
+  for (const marker of ["ToolDefinition", "ToolContext", "SchemaBuilderFactory", "run(input", "../../../runtime/types/tool.d.ts"]) {
     assert.ok(toolTypes.includes(marker), `assets/types/tool.d.ts missing ${marker}`);
   }
 });

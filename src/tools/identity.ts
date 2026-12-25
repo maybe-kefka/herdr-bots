@@ -72,8 +72,7 @@ export function resolveCapabilityIdentity(options: CapabilityIdentityOptions = {
     if (!teamName) throw new Error("Pass --team <team> with --role <role>.");
     resolveTeam(teamName, options.role ?? (options.team ? undefined : env.BOTS_CURRENT_ROLE), undefined);
   } else if (options.bot) {
-    const cwdHint = options.cwd ? resolve(options.cwd) : callerCwd;
-    ref = parseBotRef(options.bot, { homeOpts: paths.home, callerCwd: cwdHint });
+    ref = parseBotRef(options.bot, { homeOpts: paths.home, callerCwd });
     bot = getBot(ref.botName, ref.targetHome);
   } else if (env.BOTS_CURRENT_TEAM) {
     inSession = true;
@@ -88,14 +87,17 @@ export function resolveCapabilityIdentity(options: CapabilityIdentityOptions = {
 
   if (!explicit && team !== undefined) inSession = true;
   const envMode = env.BOTS_CURRENT_MODE;
-  const sessionMode = inSession && (envMode === "ro" || envMode === "rw") ? envMode : undefined;
+  // A launched read-only session is a process-wide ceiling even when identity flags are passed.
+  const sessionMode = envMode === "ro" || envMode === "rw" ? envMode : undefined;
   let mode: BotMode;
-  if (options.mode !== undefined) {
+  if (sessionMode === "ro") {
+    if (options.mode === "rw") throw new Error("Cannot widen a read-only session.");
+    mode = "ro";
+  } else if (options.mode !== undefined) {
     if (team?.mode === "ro" && options.mode === "rw") throw new Error("Cannot widen a read-only role.");
-    if (sessionMode === "ro" && options.mode === "rw") throw new Error("Cannot widen a read-only session.");
     mode = options.mode;
   } else {
-    mode = sessionMode ?? team?.mode ?? bot.mode;
+    mode = team?.mode ?? bot.mode;
   }
 
   let cwd: string;
@@ -104,7 +106,9 @@ export function resolveCapabilityIdentity(options: CapabilityIdentityOptions = {
   else cwd = bot.dir;
 
   let repoContext: RepoContext | null = null;
-  if (!options.noRepo) {
+  const envNoRepo = env.BOTS_CURRENT_NO_REPO === "1" || env.BOTS_CURRENT_NO_REPO === "true";
+  const noRepo = options.noRepo || (options.repo === undefined && envNoRepo);
+  if (!noRepo) {
     const repoArg = options.repo !== undefined
       ? options.repo
       : inSession && env.BOTS_CURRENT_REPO

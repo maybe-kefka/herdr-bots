@@ -2,7 +2,8 @@
 // Tool modules live under `.herdr-bots/bots/<bot>/tools/`, `.herdr-bots/teams/<team>/tools/`
 // or `.herdr-bots/repos/<repo>/tools/` and default-export a plain definition or a zero-import
 // factory: `export default (s) => ({ name, description, mode, inputSchema, run })`.
-// Reference with `/// <reference path="../runtime/types/tool.d.ts" />` when authoring locally.
+// Reference with `/// <reference path="../../../runtime/types/tool.d.ts" />` from a tool directory
+// (`.herdr-bots/{bots/<bot>,teams/<team>,repos/<repo>}/tools/`) when authoring locally.
 
 export type ToolMode = "ro" | "rw";
 

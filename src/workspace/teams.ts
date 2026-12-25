@@ -8,6 +8,7 @@ import { loadConfig, roleOverrides } from "../config/local-config.js";
 import type { LoadedConfig } from "../config/types.js";
 import { parseBotRef } from "./peers.js";
 import { getBot, LOCAL_INSTRUCTIONS } from "./registry.js";
+import { isToolName, isToolPathEntry } from "./tool-names.js";
 
 interface Role {
   bot: string;
@@ -45,8 +46,7 @@ function toolRefs(value: unknown, field: string): string[] {
     if (typeof item !== "string" || !item.trim() || item !== item.trim() || item.includes("\0")) {
       throw new Error(`${field}: expected non-empty tool names or paths without NUL`);
     }
-    const pathLike = /[\\/]/.test(item) || item.startsWith(".") || /\.(?:ts|mts|mjs|js)$/.test(item);
-    if (!pathLike && !/^[a-z0-9][a-z0-9_-]*$/.test(item)) {
+    if (!isToolPathEntry(item) && !isToolName(item)) {
       throw new Error(`${field}: invalid tool "${item}"`);
     }
   }

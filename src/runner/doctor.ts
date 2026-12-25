@@ -13,7 +13,8 @@ import { listBots } from "../workspace/registry.js";
 import { listRepoDocs } from "../workspace/repo-docs.js";
 import { resolveBotsPaths } from "../workspace/paths.js";
 import { loadTeam, teamNames } from "../workspace/teams.js";
-import { loadToolPath, toolPathExists } from "../tools/index.js";
+import { assertUniqueToolLayer, loadToolPath, toolPathExists } from "../tools/index.js";
+import { isToolPathEntry } from "../workspace/tool-names.js";
 
 function commandExists(cmd: string): string | null {
   const res = spawnSync(process.platform === "win32" ? "where.exe" : "which", [cmd], { encoding: "utf8" });
@@ -148,11 +149,12 @@ export async function runDoctor(homeOpts?: HomeInput): Promise<DoctorReport> {
       toolDetail = `missing tools: ${missingTools.join(", ")}`;
     } else {
       try {
-        let count = 0;
+        const loadedTools = [];
         const botToolsDir = join(bot.dir, "tools");
-        if (toolPathExists(botToolsDir)) count += (await loadToolPath(botToolsDir)).length;
-        for (const toolPath of bot.toolPaths) count += (await loadToolPath(toolPath)).length;
-        toolDetail = `${count} tools validated`;
+        if (toolPathExists(botToolsDir)) loadedTools.push(...await loadToolPath(botToolsDir));
+        for (const toolPath of bot.toolPaths) loadedTools.push(...await loadToolPath(toolPath));
+        assertUniqueToolLayer(loadedTools, "bot");
+        toolDetail = `${loadedTools.length} tools validated`;
       } catch (err) {
         toolOk = false;
         toolDetail = err instanceof Error ? err.message : String(err);
@@ -169,18 +171,21 @@ export async function runDoctor(homeOpts?: HomeInput): Promise<DoctorReport> {
         let count = 0;
         const teamToolsDir = join(team.dir, "tools");
         const teamTools = toolPathExists(teamToolsDir) ? await loadToolPath(teamToolsDir) : [];
+        assertUniqueToolLayer(teamTools, `team ${name}`);
         count += teamTools.length;
-        for (const role of Object.values(team.roles)) {
+        for (const [roleName, role] of Object.entries(team.roles)) {
+          const rolePathTools = [];
           for (const entry of role.tools) {
-            const pathLike = /[\\/]/.test(entry) || entry.startsWith(".") || /\.(?:ts|mts|mjs|js)$/.test(entry);
-            if (pathLike) {
+            if (isToolPathEntry(entry)) {
               const target = resolve(team.dir, entry);
               if (!toolPathExists(target)) throw new Error(`unknown team tool path ${target}`);
-              count += (await loadToolPath(target)).length;
+              rolePathTools.push(...await loadToolPath(target));
             } else if (!teamTools.some((tool) => tool.definition.name === entry)) {
               throw new Error(`unknown team tool ${entry}`);
             }
           }
+          assertUniqueToolLayer(rolePathTools, `role ${name}.${roleName}`);
+          count += rolePathTools.length;
         }
         checks.push({ name: `tools:team:${name}`, ok: true, detail: `${count} tools validated` });
       } catch (err) {
@@ -215,8 +220,9 @@ export async function runDoctor(homeOpts?: HomeInput): Promise<DoctorReport> {
     const repoToolsDir = join(repo.dir, "tools");
     if (!toolPathExists(repoToolsDir)) continue;
     try {
-      const count = (await loadToolPath(repoToolsDir)).length;
-      checks.push({ name: `tools:repo:${repo.encoded}`, ok: true, detail: `${count} tools validated` });
+      const loadedTools = await loadToolPath(repoToolsDir);
+      assertUniqueToolLayer(loadedTools, `repo ${repo.encoded}`);
+      checks.push({ name: `tools:repo:${repo.encoded}`, ok: true, detail: `${loadedTools.length} tools validated` });
     } catch (err) {
       checks.push({ name: `tools:repo:${repo.encoded}`, ok: false, detail: err instanceof Error ? err.message : String(err) });
     }

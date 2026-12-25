@@ -2,12 +2,12 @@ import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { schemaBuilder, serializeInputSchema } from "./schema-builder.js";
+import { TOOL_NAME_RE } from "../workspace/tool-names.js";
 import type { ToolDefinition, ToolMode } from "./types.js";
 
 export const TOOL_EXTENSIONS = ["ts", "mts", "mjs", "js"] as const;
 const TOOL_FILE = /\.(?:ts|mts|mjs|js)$/;
 const LOCAL_FILE = /\.local\.(?:ts|mts|mjs|js)$/;
-const TOOL_NAME = /^[a-z0-9][a-z0-9_-]*$/;
 
 export interface LoadedTool {
   definition: ToolDefinition;
@@ -31,7 +31,7 @@ function deriveName(filePath: string): string {
     .replace(/[^a-z0-9_-]+/g, "-")
     .replace(/^[^a-z0-9]+/, "")
     .replace(/-+$/, "");
-  if (!base || !TOOL_NAME.test(base)) {
+  if (!base || !TOOL_NAME_RE.test(base)) {
     throw new Error(`cannot derive a valid tool name from ${basename(filePath)}; declare "name"`);
   }
   return base;
@@ -120,7 +120,7 @@ export async function loadToolFile(filePath: string): Promise<LoadedTool> {
     } catch (error) {
       throw new Error(`Invalid tool (${resolved}): ${error instanceof Error ? error.message : String(error)}`);
     }
-  } else if (typeof raw.name !== "string" || !TOOL_NAME.test(raw.name)) {
+  } else if (typeof raw.name !== "string" || !TOOL_NAME_RE.test(raw.name)) {
     throw new Error(`Invalid tool (${resolved}): name must match ^[a-z0-9][a-z0-9_-]*$`);
   } else {
     name = raw.name;
@@ -197,4 +197,22 @@ export async function loadToolPath(targetPath: string): Promise<LoadedTool[]> {
 
 export function toolPathExists(targetPath: string): boolean {
   return existsSync(targetPath) && (isFile(targetPath) || isDir(targetPath));
+}
+
+export function assertUniqueToolLayer(tools: LoadedTool[], layer: string): void {
+  const byName = new Map<string, LoadedTool>();
+  for (const tool of tools) {
+    const forName = tool.definition.name;
+    const existing = byName.get(forName);
+    if (!existing) {
+      byName.set(forName, tool);
+      continue;
+    }
+    if (tool.local && !existing.local) {
+      byName.set(forName, tool);
+      continue;
+    }
+    if (!tool.local && existing.local) continue;
+    throw new Error(`Duplicate tool "${forName}" in ${layer} layer: ${existing.sourcePath} and ${tool.sourcePath}`);
+  }
 }

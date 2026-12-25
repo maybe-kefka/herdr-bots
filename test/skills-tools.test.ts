@@ -98,6 +98,11 @@ test("bots skills ls/read share resolve filters and reject traversal, symlinks a
 
   writeConfig({ defaults: { launch: { cli: "pi" }, skills: { bot: ["alpha"], repo: false, cwd: false } } });
   assert.deepEqual(json(["skills", "ls"], { env: sessionEnv }).map((s: { name: string }) => s.name), ["bots-cli", "alpha"]);
+  const noRepoSkills = json(["skills", "ls"], { env: { ...sessionEnv, BOTS_CURRENT_NO_REPO: "1" } });
+  assert.ok(noRepoSkills.some((s: { name: string }) => s.name === "alpha"));
+  assert.ok(noRepoSkills.every((s: { name: string }) => s.source !== "repo"));
+  const noRepoRead = bots(["skills", "read", "reposkill"], { env: { ...sessionEnv, BOTS_CURRENT_NO_REPO: "1" } });
+  assert.equal(noRepoRead.status, 1);
   const filtered = bots(["skills", "read", "reposkill"], { env: sessionEnv });
   assert.equal(filtered.status, 1);
   assert.match(filtered.stderr, /Unknown or filtered skill/);
@@ -220,6 +225,21 @@ export default {
   const widen = bots(["tools", "ls", "--mode", "rw"], { env: roEnv });
   assert.equal(widen.status, 1);
   assert.match(widen.stderr, /Cannot widen a read-only session/);
+  const roExplicit = json(["tools", "ls", "--bot", "worker"], { env: roEnv }).map((tool: { name: string }) => tool.name);
+  assert.ok(roExplicit.includes("echo"));
+  assert.ok(!roExplicit.includes("write_it"));
+  assert.ok(!roExplicit.includes("shared"));
+  const roExplicitWiden = bots(["tools", "ls", "--bot", "worker", "--mode", "rw"], { env: roEnv });
+  assert.equal(roExplicitWiden.status, 1);
+  assert.match(roExplicitWiden.stderr, /Cannot widen a read-only session/);
+  const roExplicitRun = bots(["tools", "run", "write_it", "--bot", "worker", "--arg", "value=x", "--json"], { env: roEnv });
+  assert.equal(roExplicitRun.status, 1);
+  assert.match(JSON.parse(roExplicitRun.stdout).error, /blocked in ro mode/);
+  const noRepoEnv = { ...sessionEnv, BOTS_CURRENT_NO_REPO: "1" };
+  assert.ok(!json(["tools", "ls"], { env: noRepoEnv }).some((tool: { name: string }) => tool.name === "repotool"));
+  const noRepoPlan = json(["resolve", "worker", "--home", home, "--cwd", repo, "--no-board", "--no-repo"], { env: baseEnv() });
+  assert.equal(noRepoPlan.childEnvVars.BOTS_CURRENT_NO_REPO, "1");
+  assert.ok(!noRepoPlan.tools.available.some((tool: { name: string }) => tool.name === "repotool"));
 
   writeConfig({ defaults: { launch: { cli: "pi" }, tools: { bot: ["echo"] } } });
   assert.deepEqual(json(["tools", "ls"], { env: sessionEnv }).map((tool: { name: string }) => tool.name), ["echo", "repotool"]);
@@ -238,7 +258,7 @@ export default {
   assert.ok(existsSync(join(meta, "repos")));
 });
 
-test("team role tools assign team and role layers while unassigned team tools stay filtered", t => {
+test("team role tools assign team and role layers while unassigned team tools stay filtered", async t => {
   const { home, repo, bots, json, sessionEnv } = fixture(t);
   initTeam(resolveBotsPaths(home), "crew", "worker", true);
   const teamDir = join(home, ".herdr-bots", "teams.local", "crew");
@@ -282,10 +302,37 @@ test("team role tools assign team and role layers while unassigned team tools st
   assert.match(explicitWiden.stderr, /Cannot widen a read-only role/);
 
   team.roles.leader.mode = "rw";
+  team.roles.leader.tools = ["rwteam"];
+  writeFileSync(teamFile, JSON.stringify(team, null, 2));
+  const roSessionEnv = { ...baseEnv(), HERDR_BOTS_HOME: home, BOTS_CURRENT_MODE: "ro" };
+  const roRoleList = json(["tools", "ls", "--home", home, "--team", "crew", "--role", "leader", "--cwd", repo], { env: roSessionEnv });
+  assert.ok(!roRoleList.some((tool: { name: string }) => tool.name === "rwteam"));
+  const roRoleAll = json(["tools", "ls", "--all", "--home", home, "--team", "crew", "--role", "leader", "--cwd", repo], { env: roSessionEnv });
+  assert.equal(roRoleAll.find((tool: { name: string }) => tool.name === "rwteam").status, "blocked");
+  const roRoleWiden = bots(["tools", "ls", "--home", home, "--team", "crew", "--role", "leader", "--mode", "rw"], { env: roSessionEnv });
+  assert.equal(roRoleWiden.status, 1);
+  assert.match(roRoleWiden.stderr, /Cannot widen a read-only session/);
   team.roles.leader.tools = [];
   writeFileSync(teamFile, JSON.stringify(team, null, 2));
   const emptyRole = json(["tools", "ls", "--home", home, "--team", "crew", "--role", "leader", "--cwd", repo], { env: baseEnv() });
   assert.ok(!emptyRole.some((tool: { name: string }) => tool.name === "teamtool"));
+  writeTool(join(teamDir, "tools", "dup_a.mjs"), "export default { name: \"team_dup\", description: \"Dup A\", mode: \"ro\", inputSchema: { type: \"object\" }, run: () => 1 };\n");
+  writeTool(join(teamDir, "tools", "dup_b.mjs"), "export default { name: \"team_dup\", description: \"Dup B\", mode: \"ro\", inputSchema: { type: \"object\" }, run: () => 2 };\n");
+  const dupReport = await runDoctor(home);
+  const dupCheck = dupReport.checks.find((check) => check.name === "tools:team:crew");
+  assert.equal(dupCheck?.ok, false);
+  assert.match(dupCheck!.detail, /Duplicate tool "team_dup"/);
+  assert.match(dupCheck!.detail, /dup_a\.mjs.*dup_b\.mjs|dup_b\.mjs.*dup_a\.mjs/);
+  rmSync(join(teamDir, "tools", "dup_a.mjs"));
+  rmSync(join(teamDir, "tools", "dup_b.mjs"));
+  writeTool(join(teamDir, "extra", "role_a.mjs"), "export default { name: \"role_dup\", description: \"Role dup A\", mode: \"ro\", inputSchema: { type: \"object\" }, run: () => 1 };\n");
+  writeTool(join(teamDir, "extra", "role_b.mjs"), "export default { name: \"role_dup\", description: \"Role dup B\", mode: \"ro\", inputSchema: { type: \"object\" }, run: () => 2 };\n");
+  team.roles.leader.tools = ["extra/role_a.mjs", "extra/role_b.mjs"];
+  writeFileSync(teamFile, JSON.stringify(team, null, 2));
+  const dupRoleReport = await runDoctor(home);
+  const dupRoleCheck = dupRoleReport.checks.find((check) => check.name === "tools:team:crew");
+  assert.equal(dupRoleCheck?.ok, false);
+  assert.match(dupRoleCheck!.detail, /Duplicate tool "role_dup"/);
 });
 
 test("config validation, offline tool.d.ts refresh, resolve preview and doctor tool checks stay consistent", async t => {
@@ -371,6 +418,16 @@ test("config validation, offline tool.d.ts refresh, resolve preview and doctor t
   assert.equal(brokenCheck?.ok, false);
   assert.match(brokenCheck!.detail, /broken\.ts/);
   assert.equal(broken.checks.find((check) => check.name === "session-rules")?.ok, true);
+  rmSync(join(botDir, "tools", "broken.ts"));
+  writeTool(join(botDir, "tools", "dup_one.mjs"), "export default { name: \"dup_bot\", description: \"Dup one\", mode: \"ro\", inputSchema: { type: \"object\" }, run: () => 1 };\n");
+  writeTool(join(botDir, "tools", "dup_two.mjs"), "export default { name: \"dup_bot\", description: \"Dup two\", mode: \"ro\", inputSchema: { type: \"object\" }, run: () => 2 };\n");
+  const dupBotReport = await runDoctor(home);
+  const dupBotCheck = dupBotReport.checks.find((check) => check.name === "tools:worker");
+  assert.equal(dupBotCheck?.ok, false);
+  assert.match(dupBotCheck!.detail, /Duplicate tool "dup_bot"/);
+  assert.match(dupBotCheck!.detail, /dup_one\.mjs/);
+  assert.match(dupBotCheck!.detail, /dup_two\.mjs/);
+  assert.equal(dupBotReport.checks.find((check) => check.name === "session-rules")?.ok, true);
 });
 
 test("packaged Skill works in an external repository without herdr-bots or node_modules", t => {

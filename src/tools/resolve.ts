@@ -1,6 +1,7 @@
 import { join, resolve } from "node:path";
 import type { SkillSelection } from "../types.js";
 import { loadToolPath, scanToolDirectory, toolPathExists, type LoadedTool } from "./loader.js";
+import { isToolPathEntry } from "../workspace/tool-names.js";
 import type { ResolveToolsOptions, ResolvedToolsView, ToolDefinition, ToolDescriptor, ToolResolution, ToolSource } from "./types.js";
 
 interface Candidate {
@@ -118,9 +119,7 @@ export async function resolveTools(options: ResolveToolsOptions): Promise<ToolRe
     const teamDir = options.team.dir;
     const teamDirPath = join(teamDir, "tools");
     const roleRefs = options.team.tools ?? [];
-    const roleNames = new Set(roleRefs.filter((entry) => {
-      return !(/[\\/]/.test(entry) || entry.startsWith(".") || /\.(?:ts|mts|mjs|js)$/.test(entry));
-    }));
+    const roleNames = new Set(roleRefs.filter((entry) => !isToolPathEntry(entry)));
     const teamLayer = new Map<string, Candidate>();
     const loadedTeam = toolPathExists(teamDirPath) ? await scanToolDirectory(teamDirPath) : [];
     for (const tool of loadedTeam) {
@@ -133,8 +132,7 @@ export async function resolveTools(options: ResolveToolsOptions): Promise<ToolRe
     }
     const roleLayer = new Map<string, Candidate>();
     for (const entry of roleRefs) {
-      const pathLike = /[\\/]/.test(entry) || entry.startsWith(".") || /\.(?:ts|mts|mjs|js)$/.test(entry);
-      if (!pathLike) {
+      if (!isToolPathEntry(entry)) {
         if (loadedTeam.some((tool) => tool.definition.name === entry)) continue;
         missingToolPaths.push(join(teamDirPath, entry));
         continue;

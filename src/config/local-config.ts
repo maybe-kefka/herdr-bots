@@ -8,6 +8,7 @@ import { parseJsonc } from "../workspace/jsonc.js";
 import { expandTilde, resolveBotsPaths } from "../workspace/paths.js";
 import { isInsideBotsHome } from "../workspace/repo-docs.js";
 import { normalizeBoardHost, normalizeBoardPort, normalizeBoardPublicUrl } from "./board-address.js";
+import { isToolName } from "../workspace/tool-names.js";
 
 export type { BoardConfigLayer, EffectiveSettings, LaunchConfig, LoadedConfig, LocalSettings, RoleKey, SkillSelection } from "./types.js";
 
@@ -15,7 +16,6 @@ const scopes = ["cwd", "bot", "repo"] as const;
 type Scope = (typeof scopes)[number];
 
 const skillName = /^[^\s./\\:*?"<>|\x00-\x1f][^/\\:*?"<>|\x00-\x1f]*$/u;
-const toolName = /^[a-z0-9][a-z0-9_-]*$/;
 const peerAlias = /^[^\s:/\\\x00-\x1f\x7f]+$/u;
 const reservedPeerAliases = new Set(["__proto__", "prototype", "constructor", ".", ".."]);
 
@@ -91,9 +91,9 @@ function parseConfig(file: string, content?: string): ConfigDocument {
         }
         if (typeof selection === "boolean") continue;
         if (key === "context") invalid(field, "expected a boolean");
-        const validName = key === "tools" ? toolName : skillName;
         if (!Array.isArray(selection) || selection.some((name) =>
-          typeof name !== "string" || !validName.test(name) || name !== name.trim()
+          typeof name !== "string" || name !== name.trim() ||
+          (key === "tools" ? !isToolName(name) : !skillName.test(name))
         )) {
           invalid(field, key === "tools"
             ? "expected a boolean or a list of tool names"

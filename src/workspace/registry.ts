@@ -4,6 +4,7 @@ import { isAbsolute, join, resolve } from "node:path";
 import type { BotDefinition, BotMode, BotSource, BotsPaths, HomeInput, SpawnPolicy } from "../types.js";
 import { readJsoncFile } from "./jsonc.js";
 import { resolveBotsPaths } from "./paths.js";
+import { isToolName, isToolPathEntry } from "./tool-names.js";
 
 const VALID_MODES = new Set<string>(["ro", "rw"]);
 const VALID_SPAWN = new Set<string>(["allowed", "forbidden"]);
@@ -118,10 +119,9 @@ export function loadBotFromDir(
       if (typeof entry !== "string" || !entry.trim() || entry !== entry.trim() || entry.includes("\0")) {
         throw new Error(`Invalid tools entry in ${configFile}: expected a non-empty string without NUL.`);
       }
-      const pathLike = /[\\/]/.test(entry) || entry.startsWith(".") || /\.(?:ts|mts|mjs|js)$/.test(entry);
-      if (pathLike) {
+      if (isToolPathEntry(entry)) {
         toolPaths.push(resolveSkillPath(botDir, entry));
-      } else if (/^[a-z0-9][a-z0-9_-]*$/.test(entry)) {
+      } else if (isToolName(entry)) {
         piTools.push(entry);
       } else {
         throw new Error(`Invalid tools entry "${entry}" in ${configFile}: use a tool name or a file/directory path.`);
