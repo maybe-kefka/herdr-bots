@@ -1581,6 +1581,252 @@ button:focus-visible,
   padding: 12px;
 }
 
+/* hc tree: hierarchy forest with connectors and collapsible finished history */
+.term-tree-view {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.term-tree-panel,
+.term-tree-history {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-card);
+  min-width: 0;
+  overflow: hidden;
+}
+
+.term-tree-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  background: var(--bg-subtle);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.term-tree-panel-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.term-tree-body {
+  padding: 8px 10px 10px;
+  min-width: 0;
+  overflow-x: hidden;
+}
+
+.term-tree-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+
+.term-tree-item {
+  position: relative;
+  min-width: 0;
+}
+
+.term-tree-children {
+  margin-left: 17px;
+  padding-left: 14px;
+  border-left: 1px solid var(--border-subtle);
+  min-width: 0;
+}
+
+.term-tree-children > .term-tree-item > .term-tree-row::before {
+  content: "";
+  position: absolute;
+  left: -14px;
+  top: 50%;
+  width: 14px;
+  border-top: 1px solid var(--border-subtle);
+  pointer-events: none;
+}
+
+.term-tree-children > .term-tree-item:last-child::after {
+  content: "";
+  position: absolute;
+  left: -14px;
+  top: 50%;
+  bottom: 0;
+  width: 1px;
+  background: var(--bg-surface);
+  pointer-events: none;
+}
+
+.term-tree-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  border-radius: var(--radius-sm);
+  transition: background 120ms var(--ease-out);
+}
+
+.term-tree-row:hover {
+  background: var(--bg-hover);
+}
+
+.term-tree-row.attention {
+  background: color-mix(in srgb, var(--warn-soft) 55%, transparent);
+}
+
+.term-tree-row.selected {
+  background: var(--accent-soft);
+  box-shadow: inset 2.5px 0 0 var(--accent);
+}
+
+.term-tree-chevron,
+.term-tree-history-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink-muted);
+  border-radius: 4px;
+  cursor: pointer;
+  padding: 0;
+}
+
+.term-tree-chevron:hover {
+  background: var(--bg-inset);
+  color: var(--ink-primary);
+}
+
+.term-tree-chevron .ico,
+.term-tree-history-chevron .ico {
+  transform: rotate(-90deg);
+  transition: transform 140ms var(--ease-out);
+}
+
+.term-tree-chevron.open .ico,
+.term-tree-history-chevron.open .ico {
+  transform: rotate(0deg);
+}
+
+.term-tree-chevron-spacer {
+  display: inline-block;
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+}
+
+.term-tree-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  padding: 7px 10px 7px 2px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.term-tree-main .dot {
+  flex-shrink: 0;
+}
+
+.term-tree-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  max-width: 36%;
+  flex-shrink: 1;
+}
+
+.term-tree-addr {
+  font-size: 11.5px;
+  color: var(--ink-muted);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  padding: 1px 6px;
+  flex-shrink: 0;
+}
+
+.term-tree-meta {
+  font-size: 12px;
+  color: var(--ink-muted);
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.term-tree-ask {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: var(--warn-soft);
+  color: var(--warn);
+  font-size: 11.5px;
+  font-weight: 550;
+  cursor: pointer;
+  transition: background 140ms var(--ease-out);
+}
+
+.term-tree-ask:hover {
+  background: color-mix(in srgb, var(--warn-soft) 75%, var(--warn-border));
+}
+
+.term-tree-history-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 10px 14px;
+  border: 0;
+  background: var(--bg-subtle);
+  color: var(--ink-secondary);
+  font-size: 12.5px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  transition: background 140ms var(--ease-out);
+}
+
+.term-tree-history-toggle:hover {
+  background: var(--bg-hover);
+}
+
+.term-tree-history-title {
+  flex: 1;
+  min-width: 0;
+}
+
+.term-tree-history-hint {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--ink-muted);
+}
+
+.term-tree-history-body {
+  border-top: 1px solid var(--border-subtle);
+}
+
 
 /* ==========================================================================
    Terminal Inspector Drawer (High-Craft Dark Terminal Surface & CLI Controls)
@@ -2065,7 +2311,11 @@ button:focus-visible,
 
 .c-tcard-ask:focus-visible,
 .c-nav-btn:focus-visible,
-.c-triage-row:focus-visible {
+.c-triage-row:focus-visible,
+.term-tree-main:focus-visible,
+.term-tree-chevron:focus-visible,
+.term-tree-ask:focus-visible,
+.term-tree-history-toggle:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
