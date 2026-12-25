@@ -554,7 +554,7 @@ test("doctor reports controlled tool path failures as isolated checks", t => {
 });
 
 test("session mode default and relative peer identity match launch preview", t => {
-  const { root, home, repo, botDir, bots, json } = fixture(t);
+  const { root, home, repo, botDir, bots, json, writeConfig } = fixture(t);
   writeTool(join(botDir, "tools", "rw_tool.mjs"), "export default { name: \"rw_tool\", description: \"RW tool\", mode: \"rw\", inputSchema: { type: \"object\" }, run: () => \"rw-ok\" };\n");
   writeFileSync(join(botDir, "bot.jsonc"), JSON.stringify({ mode: "ro" }));
   const plan = json(["resolve", "worker", "--home", home, "--cwd", repo, "--no-board", "--mode", "rw"], { env: baseEnv() });
@@ -575,9 +575,11 @@ test("session mode default and relative peer identity match launch preview", t =
   const peerSkill = join(peerBot.dir, "skills", "peer-skill");
   mkdirSync(peerSkill, { recursive: true });
   writeFileSync(join(peerSkill, "SKILL.md"), "---\nname: peer-skill\ndescription: Peer skill\n---\n# Peer\n");
+  writeTool(join(peerBot.dir, "tools", "peer_tool.mjs"), "export default { name: \"peer_tool\", description: \"Peer tool\", mode: \"ro\", inputSchema: { type: \"object\" }, run: () => \"peer\" };\n");
   const peerPlan = json(["resolve", "../peer B:worker", "--home", home, "--no-board"], { env: baseEnv(), cwd: repo });
   assert.equal(peerPlan.bot.dir, peerBot.dir);
   assert.equal(peerPlan.childEnvVars.BOTS_CURRENT_BOT, `${peer}:worker`);
+  assert.equal(peerPlan.childEnvVars.BOTS_CURRENT_BOT_REF, "../peer B:worker");
   const peerChildEnv = { ...baseEnv(), ...peerPlan.childEnvVars };
   const peerChildSkills = json(["skills", "ls"], { env: peerChildEnv, cwd: peerPlan.cwd });
   assert.deepEqual(
@@ -585,6 +587,45 @@ test("session mode default and relative peer identity match launch preview", t =
     peerPlan.skills.map((skill: { name: string }) => skill.name).sort(),
   );
   assert.ok(peerChildSkills.some((skill: { name: string }) => skill.name === "peer-skill"));
+
+  writeConfig({
+    defaults: { launch: { cli: "pi" } },
+    bots: { "../peer B:worker": { skills: { bot: false }, tools: { bot: false } } },
+  });
+  const filteredPeerPlan = json(["resolve", "../peer B:worker", "--home", home, "--no-board"], { env: baseEnv(), cwd: repo });
+  assert.ok(!filteredPeerPlan.skills.some((skill: { name: string }) => skill.name === "peer-skill"));
+  assert.ok(!filteredPeerPlan.tools.available.some((tool: { name: string }) => tool.name === "peer_tool"));
+  const filteredChildEnv = { ...baseEnv(), ...filteredPeerPlan.childEnvVars };
+  const filteredChildSkills = json(["skills", "ls"], { env: filteredChildEnv, cwd: filteredPeerPlan.cwd });
+  assert.ok(!filteredChildSkills.some((skill: { name: string }) => skill.name === "peer-skill"));
+  assert.deepEqual(
+    filteredChildSkills.map((skill: { name: string }) => skill.name).sort(),
+    filteredPeerPlan.skills.map((skill: { name: string }) => skill.name).sort(),
+  );
+  const filteredChildTools = json(["tools", "ls"], { env: filteredChildEnv, cwd: filteredPeerPlan.cwd });
+  assert.deepEqual(
+    filteredChildTools.map((tool: { name: string }) => tool.name).sort(),
+    filteredPeerPlan.tools.available.map((tool: { name: string }) => tool.name).sort(),
+  );
+
+  const nestedPeer = join(repo, "sub", "peer");
+  mkdirSync(nestedPeer, { recursive: true });
+  setupHome({ homeDir: nestedPeer });
+  const nestedBot = initBot("worker", { homeOpts: nestedPeer, callerCwd: nestedPeer, mode: "rw" });
+  const nestedSkill = join(nestedBot.dir, "skills", "sub-skill");
+  mkdirSync(nestedSkill, { recursive: true });
+  writeFileSync(join(nestedSkill, "SKILL.md"), "---\nname: sub-skill\ndescription: Nested peer skill\n---\n# Sub\n");
+  const nestedPlan = json(["resolve", "sub/peer:worker", "--home", home, "--no-board"], { env: baseEnv(), cwd: repo });
+  assert.equal(nestedPlan.bot.dir, nestedBot.dir);
+  assert.equal(nestedPlan.childEnvVars.BOTS_CURRENT_BOT, `${nestedPeer}:worker`);
+  assert.equal(nestedPlan.childEnvVars.BOTS_CURRENT_BOT_REF, "sub/peer:worker");
+  const nestedChildEnv = { ...baseEnv(), ...nestedPlan.childEnvVars };
+  const nestedChildSkills = json(["skills", "ls"], { env: nestedChildEnv, cwd: nestedPlan.cwd });
+  assert.deepEqual(
+    nestedChildSkills.map((skill: { name: string }) => skill.name).sort(),
+    nestedPlan.skills.map((skill: { name: string }) => skill.name).sort(),
+  );
+  assert.ok(nestedChildSkills.some((skill: { name: string }) => skill.name === "sub-skill"));
 });
 
 test("packaged Skill works in an external repository without herdr-bots or node_modules", t => {

@@ -53,6 +53,7 @@ export function resolveCapabilityIdentity(options: CapabilityIdentityOptions = {
   let team: TeamMember | undefined;
   let bot!: BotDefinition;
   let ref!: ParsedBotRef;
+  let settingsRef: string | undefined;
   let inSession = false;
 
   function resolveTeam(teamName: string, roleName: string | undefined, runIdHint: string | undefined): void {
@@ -81,6 +82,7 @@ export function resolveCapabilityIdentity(options: CapabilityIdentityOptions = {
     inSession = true;
     ref = parseBotRef(env.BOTS_CURRENT_BOT, { homeOpts: paths.home, callerCwd });
     bot = getBot(ref.botName, ref.targetHome);
+    settingsRef = env.BOTS_CURRENT_BOT_REF?.trim() || ref.raw;
   } else {
     throw new Error("No active bot or team session. Pass --bot <ref> or --team <team> --role <role>.");
   }
@@ -97,7 +99,7 @@ export function resolveCapabilityIdentity(options: CapabilityIdentityOptions = {
     if (team?.mode === "ro" && options.mode === "rw") throw new Error("Cannot widen a read-only role.");
     mode = options.mode;
   } else {
-    mode = inSession && sessionMode ? sessionMode : team?.mode ?? bot.mode;
+    mode = inSession && sessionMode ? (team?.mode === "ro" ? "ro" : sessionMode) : team?.mode ?? bot.mode;
   }
 
   let cwd: string;
@@ -128,7 +130,7 @@ export function resolveCapabilityIdentity(options: CapabilityIdentityOptions = {
   const settings = resolveSettings(
     config,
     bot,
-    ref.raw,
+    settingsRef ?? ref.raw,
     cwd,
     team ? { team: team.team, role: team.role } : undefined,
   );

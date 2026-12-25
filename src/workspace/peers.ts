@@ -64,13 +64,14 @@ export function loadPeers(homeOpts?: HomeInput): Record<string, string> {
   return out;
 }
 
-function looksLikePath(spec: string): boolean {
+export function looksLikePath(spec: string): boolean {
   return (
     spec.startsWith(".") ||
     spec.startsWith("/") ||
     spec.startsWith("~") ||
     spec.includes("/") ||
-    spec.includes("\\")
+    spec.includes("\\") ||
+    /^[A-Za-z]:[\\/]/.test(spec)
   );
 }
 
