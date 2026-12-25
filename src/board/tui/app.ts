@@ -1,8 +1,6 @@
 // TUI 应用最终入口：键盘输入分发。
-import {
-  Key, matchesKey, } from "./pi-tui.js";
-import {
-  cycleInboxFilter, cycleScope, cycleView, isFailedItem, isOpenItem, } from "./state.js";
+import { Key, matchesKey } from "./pi-tui.js";
+import { cycleInboxFilter, cycleScope, cycleView, isFailedItem, isOpenItem } from "./state.js";
 import { printableChar } from "./format.js";
 import { BoardTuiAppRender } from "./app-render.js";
 
