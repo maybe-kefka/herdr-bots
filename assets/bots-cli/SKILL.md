@@ -1,11 +1,11 @@
 ---
 name: bots-cli
-description: Use bots to inspect or launch agents, dispatch allowed team roles, edit bot definitions, or save bot and repository memory. Run bots --skill before using unfamiliar subcommands.
+description: Use bots to inspect or launch agents, dispatch allowed team roles, ask the user for decisions, approvals or forms on the board (bots ask / bots board / bots inbox), edit bot definitions, or save bot and repository memory. Run bots --skill before using unfamiliar subcommands.
 ---
 
 # Use bots in this session
 
-Run `bots --skill` for the manual or `bots <command> --help` for flags. `bots run` supplies `bots` through the runtime shim and selects the caller's workspace through `HERDR_BOTS_HOME`, even in another repository or worktree. Preview with `bots resolve console --cwd .` and start with `bots run console --cwd .`. Substitute `coordinator` or any other bot reference as needed.
+Run `bots --skill` for the manual or `bots <command> --help` for flags. `bots run` supplies `bots` through the runtime shim and selects the caller's workspace through `HERDR_BOTS_HOME`, even in another repository or worktree. Preview with `bots resolve console --cwd .` and start with `bots run console --cwd .`. Substitute `coordinator` or any other bot reference as needed. Pass one-off native CLI arguments (such as `-- --continue`) after `--`.
 
 Inspect `bots config`, `bots config <bot> --json` or `bots config --role <team/role>` for the effective launch. Use `bots config --edit` only in an interactive terminal. On bot and team previews and runs, `--launch <name>` selects a complete `launches.<name>` ahead of role, bot and default bindings. Choose either `--launch` or `--cli`. Apply `--fallback [index]`, `--provider`, `--model` and `--thinking` as needed. Keep environment values and credentials out of task arguments.
 
@@ -18,7 +18,7 @@ Inspect `bots config`, `bots config <bot> --json` or `bots config --role <team/r
 
 ## Ask the user on the board
 
-When you need a structured decision, approval or filled form from the user, use `bots ask` to place a card on the single-instance Kanban and ask board. The command returns `id`, `url`, `boardRunning`, `replyTo` and `nextStep`/`guidance` in text and `--json` output. Send the direct URL to the user and wait for the `[BOARD_REPLY]` message after they submit the form. Attach reference files with `--file` (only whitelisted real files are previewed). Use `bots inbox ls/show/reply` when no browser is available. Manage the board with `bots board [start]`, `bots board status --json` and `bots board stop --json`. Top-level `bots run` / `bots team run` auto-enable the unique instance when `hc` is available and advertise `BOTS_BOARD_URL`; use `--no-board` or `board: false` to opt out. See the board guide in `bots --skill`.
+In a direct user-facing session (no delegated owner), use `bots ask` when parallel tasks wait on decisions or you need a structured choice, approval or form. The command returns `id`, `url`, `boardRunning`, `replyTo` and `nextStep`/`guidance` in text and `--json` output. Send the direct URL to the user and wait for `[BOARD_REPLY]` after they submit. Attach reference files with `--file` (only whitelisted real files are previewed). Delegated child sessions escalate decisions to `labels.owner` with `[BLOCKED]` instead of bypassing the owner. Use `bots inbox ls/show/reply` when no browser is available, and manage the single-instance board with `bots board [start|--bg]`, `bots board status --json` and `bots board stop --json`. Top-level `bots run` / `bots team run` auto-enable the board when `hc` is available (`--no-board` or `board: false` opts out). See the board guide in `bots --skill`.
 
 ## Choose where to write
 

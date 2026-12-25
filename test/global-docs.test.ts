@@ -130,3 +130,28 @@ test("manual, Skill docs, bilingual README and parity docs explain direct Node, 
   assert.equal(existsSync(join(skill, "scripts", "install.mjs")), false);
   assert.equal(existsSync(join(skill, "scripts", "install.sh")), false);
 });
+
+test("skill frontmatter descriptions, session rules and templates surface board/ask triggers with delegation boundaries", () => {
+  const skill = join(PACKAGE_ROOT, "skills", "herdr-bots");
+  for (const file of [
+    join(skill, "SKILL.md"),
+    join(PACKAGE_ROOT, "assets", "bots-cli", "SKILL.md"),
+    join(skill, "scripts", "assets", "bots-cli", "SKILL.md"),
+  ]) {
+    const text = readFileSync(file, "utf8");
+    const descMatch = text.match(/^---\n[\s\S]*?^description:\s*(.+)$/m);
+    assert.ok(descMatch, `${file} missing frontmatter description`);
+    assert.match(descMatch[1], /\bboard\b/i, `${file} description missing board trigger`);
+    assert.match(descMatch[1], /\bbots ask\b/i, `${file} description missing bots ask trigger`);
+  }
+  const sessionRules = readFileSync(join(PACKAGE_ROOT, "assets", "session-rules.md"), "utf8");
+  for (const marker of ["bots ask", "[BOARD_REPLY]", "bots inbox", "[BLOCKED]"]) {
+    assert.ok(sessionRules.includes(marker), `session-rules.md missing ${marker}`);
+  }
+  for (const template of ["console", "coordinator"]) {
+    const text = readFileSync(join(PACKAGE_ROOT, "assets", "templates", template, "AGENTS.md"), "utf8");
+    for (const marker of ["bots ask", "[BOARD_REPLY]", "bots inbox"]) {
+      assert.ok(text.includes(marker), `templates/${template}/AGENTS.md missing ${marker}`);
+    }
+  }
+});
