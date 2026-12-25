@@ -28,7 +28,7 @@ export function useTranscript({
     const controller = new AbortController();
     const requestedAt = nextStamp();
     let disposed = false;
-    fetchTerminalTranscript(terminal.address, 1, controller.signal)
+    fetchTerminalTranscript<{ available: boolean }>(terminal.address, 1, controller.signal)
       .then(payload => {
         if (disposed || requestedAt < appliedRequestedAtRef.current) return;
         appliedRequestedAtRef.current = requestedAt;
@@ -50,13 +50,12 @@ export function useTranscript({
     const timer = window.setTimeout(() => {
       setLoading(true);
       setError(null);
-      fetchTerminalTranscript(terminal.address, 60, controller.signal)
+      fetchTerminalTranscript<TerminalTranscript>(terminal.address, 60, controller.signal)
         .then(payload => {
           if (disposed || requestedAt < appliedRequestedAtRef.current) return;
           appliedRequestedAtRef.current = requestedAt;
-          const next = payload as unknown as TerminalTranscript;
-          setAvailable(Boolean(next.available));
-          setTranscript(next.available ? next : null);
+          setAvailable(Boolean(payload.available));
+          setTranscript(payload.available ? payload : null);
           setLoading(false);
         })
         .catch(err => {

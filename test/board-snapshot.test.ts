@@ -3,7 +3,7 @@ import test from "node:test";
 import {
   createSnapshotFenceState, reconcileItemsSnapshot, reconcileSnapshot, reconcileTerminalsSnapshot, shouldAcceptSnapshot,
 } from "../dist/board-ui/app/providers/snapshot.js";
-import { isResetSseFrame, parseSseReason } from "../dist/board-ui/app/providers/sse.js";
+import { parseSseReason } from "../dist/board-ui/app/providers/sse.js";
 
 test("snapshot fence rejects stale requestedAt snapshots and accepts newer ones", () => {
   let state = createSnapshotFenceState();
@@ -65,6 +65,4 @@ test("SSE reason parsing distinguishes reset from update frames", () => {
   assert.equal(parseSseReason("reset"), "reset");
   assert.equal(parseSseReason("update"), "update");
   assert.equal(parseSseReason(undefined), "update");
-  assert.equal(isResetSseFrame("reset"), true);
-  assert.equal(isResetSseFrame("update"), false);
 });

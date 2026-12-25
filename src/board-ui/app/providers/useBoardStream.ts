@@ -7,9 +7,9 @@ import { sortItems } from "../../entities/ask-item/model.js";
 import type { BoardItem } from "../../entities/ask-item/types.js";
 import type { TerminalView } from "../../entities/terminal/types.js";
 import { createSnapshotFenceState, reconcileItemsSnapshot, reconcileTerminalsSnapshot, type SnapshotFenceState } from "./snapshot.js";
-import { parseSseData, parseSseReason, type SseReason } from "./sse.js";
+import { parseSseData, parseSseReason } from "./sse.js";
 
-export function useBoardStream({ onError }: { onError: (error: unknown) => void }) {
+export function useBoardStream({ onError, onReset }: { onError: (error: unknown) => void; onReset?: () => void }) {
   const [hostHome, setHostHome] = useState<string | null>(null);
   const [workspaces, setWorkspaces] = useState<string[]>([]);
   const [items, setItems] = useState<BoardItem[]>([]);
@@ -25,6 +25,8 @@ export function useBoardStream({ onError }: { onError: (error: unknown) => void 
   const stampRef = useRef(0);
   const onErrorRef = useRef(onError);
   onErrorRef.current = onError;
+  const onResetRef = useRef(onReset);
+  onResetRef.current = onReset;
   itemsRef.current = items;
   terminalsRef.current = terminals;
   terminalsAvailableRef.current = terminalsAvailable;
@@ -59,7 +61,6 @@ export function useBoardStream({ onError }: { onError: (error: unknown) => void 
   const applyItems = (
     data: { home?: string; hostHome?: string; workspaces?: string[]; items?: BoardItem[]; lifecycle?: unknown } | null,
     requestedAt: number,
-    _reason: SseReason = "update",
   ) => {
     if (!data) return;
     applyWorkspaces(data);
@@ -137,7 +138,7 @@ export function useBoardStream({ onError }: { onError: (error: unknown) => void 
         ]);
         if (disposed) return;
         applyWorkspaces(ws);
-        applyItems(itemData, requestedAt, "reset");
+        applyItems(itemData, requestedAt);
         applyTerminals(termData, requestedAt);
       } catch (error) {
         onErrorRef.current(error);
@@ -176,7 +177,9 @@ export function useBoardStream({ onError }: { onError: (error: unknown) => void 
     const handleItemsEvent = (event: Event) => {
       const data = parseSseData<{ hostHome?: string; workspaces?: string[]; items?: BoardItem[]; lifecycle?: unknown; reason?: unknown }>(event);
       if (!data) return;
-      applyItems(data, nextStamp(), parseSseReason(data.reason));
+      const reason = parseSseReason(data.reason);
+      if (reason === "reset") onResetRef.current?.();
+      applyItems(data, nextStamp());
     };
     source.addEventListener("items", handleItemsEvent);
     const handleTerminalsEvent = (event: Event) => {

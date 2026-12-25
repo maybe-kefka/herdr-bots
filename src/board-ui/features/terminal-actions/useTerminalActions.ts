@@ -44,4 +44,3 @@ export function useTerminalActions({
 
   return { interrupting, interrupt, copyCommand };
 }
-

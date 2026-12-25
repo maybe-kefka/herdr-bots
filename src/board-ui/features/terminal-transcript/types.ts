@@ -65,12 +65,3 @@ export interface TerminalTranscript {
   truncated: boolean;
   entries: TranscriptEntry[];
 }
-
-export const EMPTY_TOTALS: TranscriptTotals = {
-  turns: 0,
-  inputTokens: 0,
-  outputTokens: 0,
-  cacheReadTokens: 0,
-  totalTokens: 0,
-  costUsd: 0,
-};

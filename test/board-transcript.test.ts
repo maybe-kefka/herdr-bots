@@ -15,12 +15,12 @@ function line(value: unknown): string {
 function sampleJsonl(): string {
   return [
     line({ type: "session", version: 3, id: "sess-1", timestamp: "2026-01-01T00:00:00.000Z", cwd: "/tmp/project" }),
-    line({ type: "model_change", id: "m1", parentId: null, provider: "magpie", modelId: "deepseek-v4" }),
+    line({ type: "model_change", id: "m1", parentId: null, provider: "demo-provider", modelId: "demo-model" }),
     line({ type: "thinking_level_change", id: "t1", parentId: "m1", thinkingLevel: "high" }),
     line({ type: "message", id: "u1", message: { role: "user", content: [{ type: "text", text: "请检查构建" }], timestamp: 1 } }),
     line({
       type: "message", id: "a1", message: {
-        role: "assistant", provider: "magpie", model: "deepseek-v4", timestamp: 2, durationMs: 1200,
+        role: "assistant", provider: "demo-provider", model: "demo-model", timestamp: 2, durationMs: 1200,
         content: [
           { type: "thinking", thinking: "先看目录" },
           { type: "text", text: "开始执行命令。" },
@@ -62,8 +62,8 @@ test("Pi JSONL parser extracts metadata, pairs tool calls with results and toler
   assert.equal(transcript.available, true);
   assert.equal(transcript.cli, "pi");
   assert.equal(transcript.sessionId, "sess-1");
-  assert.equal(transcript.model, "deepseek-v4");
-  assert.equal(transcript.provider, "magpie");
+  assert.equal(transcript.model, "demo-model");
+  assert.equal(transcript.provider, "demo-provider");
   assert.equal(transcript.thinkingLevel, "high");
   assert.equal(transcript.cwd, "/tmp/project");
   assert.equal(transcript.totals.turns, 2);
@@ -182,7 +182,7 @@ function sessionFixture(t: TestContext) {
 
 test("session dir whitelist requires canonical realpath inside a registered workspace sessions dir", t => {
   const { root, workspace, sessionDir } = sessionFixture(t);
-  const invocation = parsePiInvocation(["env", "PATH=/usr/bin", "pi", "--provider", "magpie", "--session-dir", sessionDir]);
+  const invocation = parsePiInvocation(["env", "PATH=/usr/bin", "pi", "--provider", "demo-provider", "--session-dir", sessionDir]);
   assert.deepEqual(invocation, { isPi: true, sessionDir });
   assert.deepEqual(parsePiInvocation(["node", "/opt/pi/cli.js", "--session-dir=/tmp/x"]), { isPi: true, sessionDir: "/tmp/x" });
   assert.deepEqual(parsePiInvocation(["bash", "-lc", "pi --session-dir /tmp/x"]), { isPi: false, sessionDir: null });
@@ -209,12 +209,24 @@ test("session dir whitelist requires canonical realpath inside a registered work
     { available: readTerminalTranscript(["bash"], [workspace]).available, cli: readTerminalTranscript(["bash"], [workspace]).cli },
     { available: false, cli: null },
   );
-  const noDir = readTerminalTranscript(["pi", "--provider", "magpie"], [workspace]);
+  const noDir = readTerminalTranscript(["pi", "--provider", "demo-provider"], [workspace]);
   assert.equal(noDir.available, false);
   assert.equal(noDir.cli, "pi");
   const outsideResult = readTerminalTranscript(["pi", "--session-dir", outside], [workspace]);
   assert.equal(outsideResult.available, false);
   assert.equal(outsideResult.entries.length, 0);
+
+  // A workspace whose .herdr-bots/runtime/sessions root is a symlink outside the workspace is rejected.
+  const symlinkWorkspace = join(root, "symlink-workspace");
+  mkdirSync(join(symlinkWorkspace, ".herdr-bots", "runtime"), { recursive: true });
+  const escapedRoot = join(root, "escaped-sessions");
+  mkdirSync(escapedRoot, { recursive: true });
+  writeFileSync(join(escapedRoot, "session.jsonl"), sampleJsonl(), "utf8");
+  symlinkSync(escapedRoot, join(symlinkWorkspace, ".herdr-bots", "runtime", "sessions"));
+  assert.equal(resolveRegisteredSessionDir(escapedRoot, [symlinkWorkspace]), null);
+  const escapedTranscript = readTerminalTranscript(["pi", "--session-dir", escapedRoot], [symlinkWorkspace]);
+  assert.equal(escapedTranscript.available, false);
+  assert.equal(escapedTranscript.entries.length, 0);
 });
 
 test("latest session file selection picks the newest .jsonl and ignores non-jsonl files", t => {

@@ -81,32 +81,7 @@ export function requestTerminalResize(streamId: string, cols: number, rows: numb
   return api("/api/terminals/resize", { method: "POST", body: { streamId, cols, rows } });
 }
 
-export interface TranscriptEntryPayload {
-  kind: "user" | "assistant" | "tool" | "compaction";
-  [key: string]: unknown;
-}
-
-export interface TerminalTranscriptPayload {
-  available: boolean;
-  cli: "pi" | null;
-  sessionId: string | null;
-  model: string | null;
-  provider: string | null;
-  thinkingLevel: string | null;
-  cwd: string | null;
-  totals: {
-    turns: number;
-    inputTokens: number;
-    outputTokens: number;
-    cacheReadTokens: number;
-    totalTokens: number;
-    costUsd: number;
-  };
-  truncated: boolean;
-  entries: TranscriptEntryPayload[];
-}
-
-export function fetchTerminalTranscript(address: string, limit = 60, signal?: AbortSignal): Promise<TerminalTranscriptPayload> {
+export function fetchTerminalTranscript<T = unknown>(address: string, limit = 60, signal?: AbortSignal): Promise<T> {
   const query = `id=${encodeURIComponent(address)}&limit=${encodeURIComponent(String(limit))}`;
-  return api(`/api/terminals/transcript?${query}`, signal ? { signal } : {});
+  return api<T>(`/api/terminals/transcript?${query}`, signal ? { signal } : {});
 }

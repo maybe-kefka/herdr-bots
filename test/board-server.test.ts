@@ -1965,7 +1965,7 @@ test("GET /api/terminals/transcript enforces auth, ID checks and whitelisted Pi 
   mkdirSync(sessionDir, { recursive: true });
   const lines = [
     JSON.stringify({ type: "session", version: 3, id: "sess-api", cwd: home }),
-    JSON.stringify({ type: "model_change", provider: "magpie", modelId: "deepseek-v4" }),
+    JSON.stringify({ type: "model_change", provider: "demo-provider", modelId: "demo-model" }),
     JSON.stringify({ type: "thinking_level_change", thinkingLevel: "high" }),
     JSON.stringify({ type: "message", message: { role: "user", content: [{ type: "text", text: "任务" }] } }),
     JSON.stringify({
@@ -2004,8 +2004,8 @@ test("GET /api/terminals/transcript enforces auth, ID checks and whitelisted Pi 
   assert.equal(full.available, true);
   assert.equal(full.cli, "pi");
   assert.equal(full.sessionId, "sess-api");
-  assert.equal(full.model, "deepseek-v4");
-  assert.equal(full.provider, "magpie");
+  assert.equal(full.model, "demo-model");
+  assert.equal(full.provider, "demo-provider");
   assert.equal(full.thinkingLevel, "high");
   assert.equal(full.cwd, home);
   assert.equal(full.totals.turns, 1);

@@ -46,7 +46,7 @@ export function App() {
   const reportApiError = (error: unknown) => {
     showToast(error instanceof Error ? error.message : String(error), "error");
   };
-  const stream = useBoardStream({ onError: reportApiError });
+  const stream = useBoardStream({ onError: reportApiError, onReset: () => setAnchorId(null) });
   const {
     hostHome, workspaces, items, terminals, terminalsAvailable, sseConnected, lifecycle,
     beginLocalMutation, updateItemLocal, refreshTerminals,

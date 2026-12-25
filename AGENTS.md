@@ -44,7 +44,7 @@ node skills/herdr-bots/scripts/bots.mjs resolve coordinator --cwd .
 | 路径 | 角色 | 维护规则 |
 | --- | --- | --- |
 | `src/` | TypeScript ESM 源码（`cli.ts`、`commands/`、`core/`、`adapters/`、`types.ts`；含 `core/board*.ts`、`core/board-tui*.ts`、`core/board-markdown.ts` 与 `commands/board.ts`/`ask.ts`/`inbox.ts`） | 唯一代码事实源 |
-| `src/board-ui/` | FSD 前端 TSX/CSS/HTML 源码（`app/`、`widgets/`、`features/`、`entities/`、`shared/`；Preact + `@xterm/xterm` + `@xterm/addon-fit` + `marked` + Tailwind CSS v4），独立 `tsconfig.board-ui.json` 类型检查，不入 Node `dist/` | 唯一前端事实源；由 `esbuild` + Tailwind v4 离线构建到 `skills/herdr-bots/scripts/assets/board/` |
+| `src/board-ui/` | FSD 前端 TSX/CSS/HTML 源码（`app/`、`widgets/`、`features/`、`entities/`、`shared/`；Preact + `@xterm/xterm` + `@xterm/addon-fit` + `marked` + Tailwind CSS v4），独立 `tsconfig.board-ui.json` 类型检查；TSX/CSS/HTML 不入 Node `dist/`，纯 `.ts` 辅助模块由根 `tsconfig.json` 编译供单测引用 | 唯一前端事实源；由 `esbuild` + Tailwind v4 离线构建到 `skills/herdr-bots/scripts/assets/board/` |
 | `assets/` | 随包资产（`bots-cli/SKILL.md`、`schemas/`、`templates/console/`、`templates/coordinator/`；不含前端） | 唯一资产事实源 |
 | `skills/herdr-bots/SKILL.md`、`references/` | 手写 Skill 说明与参考文档 | 直接编辑维护 |
 | `dist/` | `tsc` 编译输出（已 `.gitignore`） | 由 `npm run build` 生成 |

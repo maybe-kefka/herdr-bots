@@ -543,7 +543,13 @@ export function resolveRegisteredSessionDir(rawDir: string, workspaces: string[]
   }
   for (const workspace of workspaces) {
     if (typeof workspace !== "string" || !workspace.trim()) continue;
-    const root = workspaceSessionsDir(workspace);
+    let realWorkspace: string;
+    try {
+      realWorkspace = realpathSync(resolve(workspace));
+    } catch {
+      continue;
+    }
+    const root = workspaceSessionsDir(realWorkspace);
     let realRoot: string;
     try {
       if (!existsSync(root)) continue;
@@ -551,7 +557,9 @@ export function resolveRegisteredSessionDir(rawDir: string, workspaces: string[]
     } catch {
       continue;
     }
-    if (isPathInside(realRoot, realDir)) return { dir: realDir, workspace };
+    // Reject a sessions root that escapes its registered workspace (for example via symlink).
+    if (!isPathInside(realWorkspace, realRoot)) continue;
+    if (isPathInside(realRoot, realDir)) return { dir: realDir, workspace: realWorkspace };
   }
   return null;
 }

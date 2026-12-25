@@ -815,7 +815,7 @@
   }
 
   // src/board-ui/app/providers/useBoardStream.ts
-  function useBoardStream({ onError }) {
+  function useBoardStream({ onError, onReset }) {
     const [hostHome, setHostHome] = s2(null);
     const [workspaces, setWorkspaces] = s2([]);
     const [items, setItems] = s2([]);
@@ -831,6 +831,8 @@
     const stampRef = _2(0);
     const onErrorRef = _2(onError);
     onErrorRef.current = onError;
+    const onResetRef = _2(onReset);
+    onResetRef.current = onReset;
     itemsRef.current = items;
     terminalsRef.current = terminals;
     terminalsAvailableRef.current = terminalsAvailable;
@@ -856,7 +858,7 @@
       if (typeof host === "string") setHostHome(host);
       if (Array.isArray(data.workspaces)) setWorkspaces(data.workspaces.filter((entry) => typeof entry === "string"));
     };
-    const applyItems = (data, requestedAt, _reason = "update") => {
+    const applyItems = (data, requestedAt) => {
       if (!data) return;
       applyWorkspaces(data);
       if (Array.isArray(data.items)) {
@@ -922,7 +924,7 @@
           ]);
           if (disposed) return;
           applyWorkspaces(ws2);
-          applyItems(itemData, requestedAt, "reset");
+          applyItems(itemData, requestedAt);
           applyTerminals(termData, requestedAt);
         } catch (error) {
           onErrorRef.current(error);
@@ -962,7 +964,9 @@
       const handleItemsEvent = (event) => {
         const data = parseSseData(event);
         if (!data) return;
-        applyItems(data, nextStamp(), parseSseReason(data.reason));
+        const reason = parseSseReason(data.reason);
+        if (reason === "reset") onResetRef.current?.();
+        applyItems(data, nextStamp());
       };
       source.addEventListener("items", handleItemsEvent);
       const handleTerminalsEvent = (event) => {
@@ -14677,9 +14681,8 @@ ${h4.join(`
         fetchTerminalTranscript(terminal.address, 60, controller.signal).then((payload) => {
           if (disposed || requestedAt < appliedRequestedAtRef.current) return;
           appliedRequestedAtRef.current = requestedAt;
-          const next = payload;
-          setAvailable(Boolean(next.available));
-          setTranscript(next.available ? next : null);
+          setAvailable(Boolean(payload.available));
+          setTranscript(payload.available ? payload : null);
           setLoading(false);
         }).catch((err) => {
           if (disposed || err?.name === "AbortError") return;
@@ -15122,7 +15125,7 @@ ${h4.join(`
     const reportApiError = (error) => {
       showToast(error instanceof Error ? error.message : String(error), "error");
     };
-    const stream = useBoardStream({ onError: reportApiError });
+    const stream = useBoardStream({ onError: reportApiError, onReset: () => setAnchorId(null) });
     const {
       hostHome,
       workspaces,

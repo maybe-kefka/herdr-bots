@@ -35,8 +35,8 @@ test("board UI builds into the packaged offline static assets without old handwr
   assert.doesNotMatch(html, /(?:src|href)="https?:\/\//, "no external HTML resources");
   assert.doesNotMatch(css, /@import\s+url\(\s*["']?https?:/i, "no remote CSS imports");
   assert.doesNotMatch(css, /url\(\s*["']?https?:/i, "no remote CSS resources");
-  assert.doesNotMatch(css, /\/home\/kefka|\/tmp\/|file:\/\//, "built CSS must not leak local absolute paths");
-  assert.doesNotMatch(js, /\/home\/kefka|\/tmp\/|file:\/\//, "built JS must not leak local absolute paths");
+  assert.doesNotMatch(css, /\/home\/[^/\s]+\/|\/Users\/[^/\s]+\/|\/tmp\/|file:\/\//, "built CSS must not leak local absolute paths");
+  assert.doesNotMatch(js, /\/home\/[^/\s]+\/|\/Users\/[^/\s]+\/|\/tmp\/|file:\/\//, "built JS must not leak local absolute paths");
 
   for (const marker of [
     'new EventSource("/api/events")', "/api/terminals", "/api/terminals/read", "/api/terminals/kill",
@@ -508,7 +508,7 @@ test("TerminalDrawer offers three-state transcript switching and renders Pi summ
 
   // On-demand refresh on terminal turn/status/state changes and manual refresh, without polling loops.
   assert.match(transcriptHook, /terminal\.turn, terminal\.status, terminal\.state/);
-  assert.match(transcriptHook, /fetchTerminalTranscript\(terminal\.address, 60/);
+  assert.match(transcriptHook, /fetchTerminalTranscript<TerminalTranscript>\(terminal\.address, 60/);
   assert.match(transcriptHook, /window\.setTimeout/);
   assert.equal(/setInterval/.test(transcriptHook), false, "transcript must not poll on a timer");
   assert.match(transcriptHook, /requestedAt < appliedRequestedAtRef\.current/);
