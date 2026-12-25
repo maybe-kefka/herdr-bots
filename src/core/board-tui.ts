@@ -1,12 +1,8 @@
-import { Editor, type EditorTheme } from "@earendil-works/pi-tui/dist/components/editor.js";
-import { Input } from "@earendil-works/pi-tui/dist/components/input.js";
-import { Key, matchesKey, decodePrintableKey } from "@earendil-works/pi-tui/dist/keys.js";
-import { ProcessTerminal } from "@earendil-works/pi-tui/dist/terminal.js";
-import { TuiAltScreen } from "@earendil-works/pi-tui/dist/tui-alt-screen.js";
-import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui/dist/utils.js";
-import { hyperlink } from "@earendil-works/pi-tui/dist/terminal-image.js";
-import type { SelectListTheme } from "@earendil-works/pi-tui/dist/components/select-list.js";
-import type { Component, Focusable, TUI } from "@earendil-works/pi-tui/dist/tui.js";
+import {
+  Editor, Input, Key, matchesKey, decodePrintableKey, ProcessTerminal, TuiAltScreen,
+  truncateToWidth, visibleWidth, hyperlink,
+  type Component, type EditorTheme, type Focusable, type SelectListTheme, type TUI,
+} from "./pi-tui.js";
 import type { BoardField, BoardItem } from "./board.js";
 import type { BoardTerminalView } from "./board-server.js";
 import type { BoardTuiDataSource, TuiConnectionState } from "./board-tui-data.js";
@@ -659,6 +655,7 @@ export class BoardTuiApp implements Component, Focusable {
   private treeContext: TreeScopeContext;
   private drafts = new Map<string, FormDraft>();
   private errors = new Map<string, FormErrors>();
+  private submitting = new Set<string>();
   private selectedItemKey: string | null = null;
   private selectedTerminalAddress: string | null = null;
   private selectedFeedId: number | null = null;
@@ -1056,6 +1053,11 @@ export class BoardTuiApp implements Component, Focusable {
 
   private submitCurrentItem(item: BoardItem): void {
     const key = itemKey(item);
+    if (!isOpenItem(item)) {
+      this.showToast("该卡片已作答，答案只读", "error");
+      return;
+    }
+    if (this.submitting.has(key)) return;
     const draft = this.drafts.get(key) ?? {};
     const { answers, errors } = buildAnswers(item, draft);
     if (Object.keys(errors).length > 0) {
@@ -1065,9 +1067,12 @@ export class BoardTuiApp implements Component, Focusable {
       return;
     }
     this.errors.delete(key);
+    this.submitting.add(key);
     void this.source.submitAnswers(item, answers).then(saved => {
       this.drafts.delete(key);
       this.errors.delete(key);
+      this.inboxFocus = "list";
+      this.formFieldIndex = 0;
       const next = this.items.some(entry => itemKey(entry) === key && entry.home === saved.home && entry.id === saved.id)
         ? this.items.map(entry => (itemKey(entry) === itemKey(saved) ? saved : entry))
         : [saved, ...this.items];
@@ -1075,10 +1080,16 @@ export class BoardTuiApp implements Component, Focusable {
       this.showToast("已保存答案并开始投递", "ok");
     }).catch(error => {
       this.showToast(error instanceof Error ? error.message : String(error), "error");
+    }).finally(() => {
+      this.submitting.delete(key);
     });
   }
 
   private retryDelivery(item: BoardItem, replyTo: string | null = null): void {
+    if (!isFailedItem(item)) {
+      this.showToast("仅投递失败的卡片可重试或转发", "error");
+      return;
+    }
     void this.source.deliverItem(item, replyTo).then(saved => {
       const next = this.items.map(entry => (itemKey(entry) === itemKey(saved) ? saved : entry));
       this.applyItems(next);
@@ -1089,6 +1100,10 @@ export class BoardTuiApp implements Component, Focusable {
   }
 
   private openForwardModal(item: BoardItem): void {
+    if (!isFailedItem(item)) {
+      this.showToast("仅投递失败的卡片可重试或转发", "error");
+      return;
+    }
     const candidates = this.scopedTerminals().filter(terminal =>
       terminal.state === "live" && !isProtectedTerminal(terminal) && terminal.address !== item.replyTo);
     if (candidates.length === 0) {
@@ -1327,8 +1342,8 @@ export class BoardTuiApp implements Component, Focusable {
     let hint: string;
     if (this.view === "inbox") {
       hint = this.inboxFocus === "form"
-        ? "j/k 字段 · Enter 编辑 · s 提交 · Esc 列表 · f 预览 · R 重试 · T 转发 · o 链接 · w 范围 · q 退出"
-        : "j/k 选卡 · Enter 编辑 · v 筛选 · f 预览 · R 重试 · T 转发 · o 链接 · w 范围 · Tab 视图 · q 退出";
+        ? "j/k 字段 · Enter 编辑 · s 提交 · Esc 列表 · f 预览 · o 链接 · w 范围 · q 退出"
+        : "j/k 选卡 · Enter 编辑 · v 筛选 · f 预览 · R 重试失败 · T 转发失败 · o 链接 · w 范围 · Tab 视图 · q 退出";
     } else if (this.view === "tree") {
       hint = "j/k 终端 · Enter 折叠 · h 历史 · p 窥屏 · m 插话 · i 中断 · x 清理 · X 清理全部 · o 链接 · w 范围 · q 退出";
     } else {
@@ -1429,7 +1444,8 @@ export class BoardTuiApp implements Component, Focusable {
           : status === "delivering" ? yellow("投递中") : dim(String(status));
       lines.push(fitText(`投递: ${statusColored} · 目标 ${delivery.target || item.replyTo || "-"} · 尝试 ${delivery.attempts ?? 0} 次`, width));
       if (delivery.error) lines.push(red(fitText(`错误: ${delivery.error}`, width)));
-      lines.push(dim("R 重试投递 · T 选择存活终端转发"));
+      if (status === "delivery_failed") lines.push(dim("R 重试投递 · T 选择存活终端转发"));
+      else if (status === "delivering") lines.push(dim("投递进行中，等待目标终端空闲"));
     }
     return lines;
   }
@@ -1490,7 +1506,6 @@ export class BoardTuiApp implements Component, Focusable {
     }
     const slice = allRows.slice(start, start + height);
     lines.push(...slice);
-    while (lines.length < height && lines.length === 0) lines.push("");
     return lines.slice(0, height);
   }
 
@@ -1626,8 +1641,6 @@ export class BoardTuiApp implements Component, Focusable {
         if (matchesKey(data, Key.down) || char === "j") { this.moveFormField(1, item); return; }
         if (char === "s") { this.submitCurrentItem(item); return; }
         if (char === "f") { this.openPreviewForItem(item); return; }
-        if (char === "R") { this.retryDelivery(item); return; }
-        if (char === "T") { this.openForwardModal(item); return; }
         if (matchesKey(data, Key.enter) || matchesKey(data, Key.space)) {
           const field = item.fields?.[this.formFieldIndex];
           if (field) this.editField(item, field);
@@ -1641,8 +1654,16 @@ export class BoardTuiApp implements Component, Focusable {
       if (matchesKey(data, Key.up)) { this.moveInboxSelection(-1); return; }
       if (char === "v") { this.inboxFilter = cycleInboxFilter(this.inboxFilter); this.selectedItemKey = null; this.requestRender(); return; }
       if (char === "s" && item) { this.submitCurrentItem(item); return; }
-      if (char === "R" && item) { this.retryDelivery(item); return; }
-      if (char === "T" && item) { this.openForwardModal(item); return; }
+      if (char === "R" && item) {
+        if (isFailedItem(item)) this.retryDelivery(item);
+        else this.showToast("仅投递失败的卡片可重试或转发", "error");
+        return;
+      }
+      if (char === "T" && item) {
+        if (isFailedItem(item)) this.openForwardModal(item);
+        else this.showToast("仅投递失败的卡片可重试或转发", "error");
+        return;
+      }
       if (char === "f" && item) { this.openPreviewForItem(item); return; }
       if (matchesKey(data, Key.enter)) {
         if (!item) return;

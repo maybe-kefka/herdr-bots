@@ -536,6 +536,28 @@ test("online TUI source keeps internal API/SSE on local host:port while publicUr
   source.close();
 });
 
+test("submitting an already answered card through the API is rejected with 409", async t => {
+  const { home, fake } = fixture(t);
+  const env = fake.env(cleanupEnv());
+  const controller = createBoardServer({ home, host: "127.0.0.1", port: 0, hcEnabled: false, env });
+  const info = await controller.start();
+  t.after(async () => { await controller.stop(); });
+  const item = createBoardItem({
+    home, title: "已作答卡片", fields: [parseFieldSpec("note:text:备注:required")], env,
+  });
+  const headers = auth(info);
+  const submit = (note: string) => fetch(`http://127.0.0.1:${info.port}/api/items/submit`, {
+    method: "POST", headers, body: JSON.stringify({ home, id: item.id, answers: { note } }),
+  });
+  const first = await submit("第一次");
+  assert.equal(first.status, 200);
+  const second = await submit("第二次覆盖");
+  assert.equal(second.status, 409);
+  assert.match((await second.json() as { error: string }).error, /already answered/);
+  const stored = JSON.parse(readFileSync(join(home, ".herdr-bots", "runtime", "board", "items", `${item.id}.json`), "utf8"));
+  assert.equal(stored.answers.note, "第一次");
+});
+
 test("root and generated Skill manifests keep the Node runtime baseline and dev-only TUI dependency", () => {
   const rootPkg = JSON.parse(readFileSync(join(PACKAGE_ROOT, "package.json"), "utf8"));
   assert.deepEqual(rootPkg.engines, { node: ">=22.19.0" });
@@ -648,6 +670,92 @@ test("BoardTuiApp keeps an edited draft across SSE item refreshes and submits th
   assert.deepEqual(submitted, { note: "草稿" });
   app.markClosed();
   rmSync(fixtureRoot, { recursive: true, force: true });
+});
+
+test("TUI blocks duplicate and answered-card submissions and only retries failed delivery", async t => {
+  const draftHome = mkdtempSync(join(tmpdir(), "hb-guard-"));
+  setupHome({ homeDir: draftHome });
+  t.after(() => rmSync(draftHome, { recursive: true, force: true }));
+  const item = createBoardItem({
+    home: draftHome,
+    title: "Guard 卡片",
+    fields: [parseFieldSpec("note:text:备注")],
+    env: cleanupEnv(),
+  });
+  const fakeTui: any = {
+    requestRender() {},
+    showOverlay() {
+      return { hide() {}, setHidden() {}, isHidden() { return false; }, focus() {}, unfocus() {}, isFocused() { return true; }, getBounds() { return undefined; } };
+    },
+    setFocus() {},
+  };
+  let submitCalls = 0;
+  let deliverCalls = 0;
+  let releaseSubmit: ((value: any) => void) | null = null;
+  const source: BoardTuiDataSource = {
+    kind: "online",
+    home: draftHome,
+    boardInfo: null,
+    openUrl: "http://board/?token=t",
+    boardBaseUrl: "http://board",
+    itemUrl: id => `http://board/?token=t${id ? `#item=${id}` : ""}`,
+    fetchItems: async () => [],
+    fetchTerminals: async () => ({ available: true, terminals: [] }),
+    fetchWorkspaces: async () => ({ hostHome: draftHome, workspaces: [draftHome] }),
+    fetchFile: async () => ({ content: "" }),
+    submitAnswers: async (target, answers) => {
+      submitCalls += 1;
+      return await new Promise(resolvePromise => {
+        releaseSubmit = () => resolvePromise({
+          ...target, status: "answered", answers,
+          delivery: { status: "delivering", target: target.replyTo, attempts: 0 },
+        });
+      });
+    },
+    deliverItem: async target => { deliverCalls += 1; return target; },
+    sendTerminal: async () => undefined,
+    interruptTerminal: async () => undefined,
+    rmTerminal: async () => undefined,
+    readTerminal: async () => ({ output: "" }),
+    subscribe: () => () => undefined,
+    close: () => undefined,
+  };
+  const app = new BoardTuiApp(fakeTui as any, { source, home: draftHome, treeRoot: null, initialScope: "workspace" }, () => 80, () => 24);
+  app.applyItems([item]);
+  app.handleInput("s");
+  app.handleInput("s");
+  assert.equal(submitCalls, 1, "in-flight submit guard prevents duplicate submissions");
+  assert.ok(releaseSubmit, "first submit is pending");
+  releaseSubmit!(undefined);
+  await new Promise(resolvePromise => setTimeout(resolvePromise, 20));
+  app.handleInput("s");
+  await new Promise(resolvePromise => setTimeout(resolvePromise, 20));
+  assert.equal(submitCalls, 1, "answered cards ignore repeated submit shortcuts");
+
+  // Delivered cards are archived; R/T must not redeliver them.
+  app.applyItems([{
+    ...item,
+    status: "answered",
+    answers: { note: "done" },
+    delivery: { status: "delivered", target: item.replyTo, attempts: 1 },
+  }]);
+  app.handleInput("v");
+  app.handleInput("v");
+  app.handleInput("R");
+  app.handleInput("T");
+  assert.equal(deliverCalls, 0, "R/T are blocked unless delivery_failed");
+  app.handleInput("v");
+  const failedItem = {
+    ...item,
+    status: "answered",
+    answers: { note: "failed" },
+    delivery: { status: "delivery_failed", target: item.replyTo, attempts: 1, error: "blocked" },
+  };
+  app.applyItems([failedItem]);
+  app.handleInput("R");
+  await new Promise(resolvePromise => setTimeout(resolvePromise, 20));
+  assert.equal(deliverCalls, 1, "failed delivery can be retried");
+  app.markClosed();
 });
 
 test("BoardTuiApp stops writing titles and opening overlays after markClosed", t => {

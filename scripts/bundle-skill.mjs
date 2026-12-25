@@ -24,7 +24,7 @@ await build({
   outfile: bundleOut,
   bundle: true,
   platform: "node",
-  target: "node20",
+  target: "node22",
   format: "esm",
   mainFields: ["module", "main"],
   minify: true,
@@ -48,7 +48,7 @@ const skillPackage = {
   name: "herdr-bots",
   version: pkg.version,
   private: true,
-  engines: { node: ">=22.19.0" },
+  ...(pkg.engines ? { engines: pkg.engines } : {}),
   bin: { bots: "./scripts/bots.mjs" },
 };
 writeFileSync(skillPackageOut, `${JSON.stringify(skillPackage, null, 2)}\n`, "utf8");
@@ -63,7 +63,7 @@ await build({
   outExtension: { ".js": ".mjs" },
   bundle: true,
   platform: "node",
-  target: "node20",
+  target: "node22",
   format: "esm",
 });
 

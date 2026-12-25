@@ -1,5 +1,5 @@
 import {
-  baseUrlFor, discoverBoard, listBoardItems, postBoardJson, readBoardFilePreview, readBoardItem,
+  BoardFilePreviewError, baseUrlFor, discoverBoard, listBoardItems, postBoardJson, readBoardFilePreview, readBoardItem,
   saveBoardAnswers, spawnDetachedDelivery, tokenUrlFor, tryDeliverBoardItem, writeBoardItem,
   type BoardItem, type BoardServerInfo,
 } from "./board.js";
@@ -240,8 +240,8 @@ function offlineFilePreview(item: Pick<BoardItem, "home" | "id">, path: string):
     const preview = readBoardFilePreview(item.home, item.id, path);
     return { content: preview.content, size: preview.size };
   } catch (error) {
-    const statusCode = (error as { statusCode?: number }).statusCode ?? 500;
-    throw new BoardTuiHttpError(error instanceof Error ? error.message : String(error), statusCode);
+    if (error instanceof BoardFilePreviewError) throw new BoardTuiHttpError(error.message, error.statusCode);
+    throw new BoardTuiHttpError(error instanceof Error ? error.message : String(error), 500);
   }
 }
 

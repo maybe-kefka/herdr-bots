@@ -5,7 +5,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { createInterface } from "node:readline";
 import { join, resolve } from "node:path";
 import {
-  BOARD_PREVIEW_LIMIT, DEFAULT_BOARD_HOST, DEFAULT_BOARD_PORT, atomicWriteJson, baseUrlFor, boardPaths,
+  BOARD_PREVIEW_LIMIT, DEFAULT_BOARD_HOST, DEFAULT_BOARD_PORT, BoardFilePreviewError, atomicWriteJson, baseUrlFor, boardPaths,
   isInsideDir, isPidAlive, isRecord, readBoardAsset, readBoardFilePreview, listBoardItems, readBoardItem, readBoardServerInfo,
   sameBoardHome, saveBoardAnswers, tryDeliverBoardItem, writeBoardItem, hcAvailable, hcRun, hcGetTerminal,
   type HcExecOptions, type BoardItem, type BoardServerInfo,
@@ -820,6 +820,22 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
     return Object.assign(new Error(`${detail}; ${operation} outcome unknown`), { statusCode: 502 });
   }
 
+  async function requestUnifiedTerminalAction(
+    method: string,
+    params: Record<string, unknown>,
+    operation: string,
+  ): Promise<{ handled: boolean; result?: unknown }> {
+    if (!unifiedClient?.isSubscribed()) return { handled: false };
+    try {
+      const result = await unifiedClient.request(method, params, { timeoutMs: 8000 });
+      return { handled: true, result };
+    } catch (error) {
+      if (error instanceof HcRpcError) throw httpErrorFromRpc(error);
+      if (!isUnsentRequestError(error)) throw unknownOutcomeError(error, operation);
+      return { handled: false };
+    }
+  }
+
   function httpErrorFromRpc(error: HcRpcError): Error {
     return Object.assign(new Error(error.message), { statusCode: rpcErrorStatus(error) });
   }
@@ -1169,7 +1185,8 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
           item = saveBoardAnswers(registered, body.id, body.answers);
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
-          const status = /not found/i.test(message) ? 404 : 400;
+          const statusCode = (error as { statusCode?: number }).statusCode;
+          const status = statusCode ?? (/not found/i.test(message) ? 404 : 400);
           sendJson(res, status, { error: message });
           return;
         }
@@ -1239,12 +1256,14 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
           const preview = readBoardFilePreview(registered, idParam, fileParam);
           sendJson(res, 200, preview);
         } catch (error) {
-          const statusCode = (error as { statusCode?: number }).statusCode ?? 500;
-          const limit = (error as { limit?: number }).limit;
-          sendJson(res, statusCode, {
-            error: error instanceof Error ? error.message : String(error),
-            ...(limit !== undefined ? { limit } : {}),
-          });
+          if (error instanceof BoardFilePreviewError) {
+            sendJson(res, error.statusCode, {
+              error: error.message,
+              ...(error.limit !== undefined ? { limit: error.limit } : {}),
+            });
+          } else {
+            sendJson(res, 500, { error: error instanceof Error ? error.message : String(error) });
+          }
         }
         return;
       }
@@ -1964,15 +1983,11 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
         const { raw } = await resolveManageableTerminal(id);
         const terminalState = typeof raw.state === "string" ? raw.state : "unknown";
         if (terminalState !== "live") { sendJson(res, 409, { error: "Terminal is not live" }); return; }
-        if (viaUnified && unifiedClient) {
-          try {
-            const result = await unifiedClient.request("terminal.interrupt", { terminal: id, timeout: 5 }, { timeoutMs: 8000 });
-            sendJson(res, 200, { ok: true, id, result });
+        if (viaUnified) {
+          const unified = await requestUnifiedTerminalAction("terminal.interrupt", { terminal: id, timeout: 5 }, "terminal.interrupt");
+          if (unified.handled) {
+            sendJson(res, 200, { ok: true, id, result: unified.result });
             return;
-          } catch (error) {
-            if (error instanceof HcRpcError) throw httpErrorFromRpc(error);
-            if (!isUnsentRequestError(error)) throw unknownOutcomeError(error, "terminal.interrupt");
-            // 请求确认未发送时继续走既有 CLI 中断路径。
           }
         }
         if (!cliAvailableOnce()) { sendJson(res, 503, { error: "hc unavailable" }); return; }
@@ -2018,15 +2033,11 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
           sendJson(res, 409, { error: "Terminal is not live" });
           return;
         }
-        if (viaUnified && unifiedClient) {
-          try {
-            const result = await unifiedClient.request("terminal.send", { terminal: id, text }, { timeoutMs: 8000 });
-            sendJson(res, 200, { ok: true, id, result });
+        if (viaUnified) {
+          const unified = await requestUnifiedTerminalAction("terminal.send", { terminal: id, text }, "terminal.send");
+          if (unified.handled) {
+            sendJson(res, 200, { ok: true, id, result: unified.result });
             return;
-          } catch (error) {
-            if (error instanceof HcRpcError) throw httpErrorFromRpc(error);
-            if (!isUnsentRequestError(error)) throw unknownOutcomeError(error, "terminal.send");
-            // 请求确认未发送时继续走既有 CLI 发送路径。
           }
         }
         const result = hcRun(["send", "--json", id, "--", text], { env, timeout: 8000 });

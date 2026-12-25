@@ -1,7 +1,7 @@
 import type { BoardDeliveryStatus, BoardField, BoardItem } from "./board.js";
 import { isInsideDir, sameBoardHome } from "./board.js";
 import { renderSafeMarkdown, type SafeMarkdownNode } from "./board-markdown.js";
-import { visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui/dist/utils.js";
+import { visibleWidth, wrapTextWithAnsi } from "./pi-tui.js";
 import { buildTerminalForest, type TerminalTreeGroup, type TerminalTreeNode, type TerminalTreeRow } from "./terminal-tree.js";
 
 export type TuiScope = "tree" | "workspace" | "all";

@@ -292,6 +292,10 @@ test("real hc PTY smoke: interactive bots inbox renders online and offline cards
     env,
   });
 
+  const isolatedPort = process.env.BOTS_BOARD_PORT && process.env.BOTS_BOARD_PORT !== "4317"
+    ? process.env.BOTS_BOARD_PORT
+    : String(20000 + (process.pid % 40000));
+  const isolatedBoardEnv = [`BOTS_BOARD_HOST=127.0.0.1`, `BOTS_BOARD_PORT=${isolatedPort}`];
   // Online mode: discover the isolated board from workspace server.json.
   const controller = createBoardServer({
     home, host: "127.0.0.1", port: 0, hcEnabled: false, env,
@@ -299,7 +303,7 @@ test("real hc PTY smoke: interactive bots inbox renders online and offline cards
   const info = await controller.start();
   t.after(async () => { await controller.stop(); });
   const onlineId = startHcTerminal(fx, home, uniqueName("hb-smoke-inbox"), [
-    "/usr/bin/env", `HC_TERMINAL_ID=${parentId}`, process.execPath, BIN, "inbox", "--home", home,
+    "/usr/bin/env", `HC_TERMINAL_ID=${parentId}`, ...isolatedBoardEnv, process.execPath, BIN, "inbox", "--home", home,
   ], ["--rm"]);
   await waitFor(() => hcRead(fx, onlineId), screen => screen.includes("herdr-bots inbox") && screen.includes("Inbox 冒烟卡片"), 8000, "online inbox TUI renders card");
   const onlineScreen = hcRead(fx, onlineId);
@@ -326,7 +330,7 @@ test("real hc PTY smoke: interactive bots inbox renders online and offline cards
     env: offlineEnv,
   });
   const offlineId = startHcTerminal(fx, offlineHome, uniqueName("hb-smoke-offline"), [
-    "/usr/bin/env", `HC_TERMINAL_ID=${parentId}`,
+    "/usr/bin/env", `HC_TERMINAL_ID=${parentId}`, ...isolatedBoardEnv,
     `PATH=${fake.binDir}:/usr/bin:/bin`,
     `FAKE_HC_STATE=${join(root, "fake-hc-state.json")}`,
     `FAKE_HC_LOG=${join(root, "fake-hc-log.jsonl")}`,

@@ -825,6 +825,17 @@ export function readBoardItem(home: string, id: string): BoardItem {
   return parsed;
 }
 
+export class BoardFilePreviewError extends Error {
+  statusCode: number;
+  limit?: number;
+  constructor(message: string, statusCode: number, limit?: number) {
+    super(message);
+    this.name = "BoardFilePreviewError";
+    this.statusCode = statusCode;
+    if (limit !== undefined) this.limit = limit;
+  }
+}
+
 export interface BoardFilePreview {
   path: string;
   content: string;
@@ -836,29 +847,29 @@ export function readBoardFilePreview(home: string, id: string, path: string): Bo
   try {
     item = readBoardItem(home, id);
   } catch {
-    throw Object.assign(new Error("item not found"), { statusCode: 404 });
+    throw new BoardFilePreviewError("item not found", 404);
   }
   if (!item.files.includes(path)) {
-    throw Object.assign(new Error("file is not in the item whitelist"), { statusCode: 403 });
+    throw new BoardFilePreviewError("file is not in the item whitelist", 403);
   }
   let canonical: string;
   try {
     canonical = realpathSync(path);
   } catch {
-    throw Object.assign(new Error("file not found"), { statusCode: 404 });
+    throw new BoardFilePreviewError("file not found", 404);
   }
   if (canonical !== path || !item.files.includes(canonical)) {
-    throw Object.assign(new Error("file path is no longer permitted"), { statusCode: 403 });
+    throw new BoardFilePreviewError("file path is no longer permitted", 403);
   }
   let info;
   try {
     info = statSync(canonical);
   } catch {
-    throw Object.assign(new Error("file not found"), { statusCode: 404 });
+    throw new BoardFilePreviewError("file not found", 404);
   }
-  if (!info.isFile()) throw Object.assign(new Error("not a regular file"), { statusCode: 403 });
+  if (!info.isFile()) throw new BoardFilePreviewError("not a regular file", 403);
   if (info.size > BOARD_PREVIEW_LIMIT) {
-    throw Object.assign(new Error("file too large"), { statusCode: 413, limit: BOARD_PREVIEW_LIMIT });
+    throw new BoardFilePreviewError("file too large", 413, BOARD_PREVIEW_LIMIT);
   }
   return { path: canonical, content: readFileSync(canonical, "utf8"), size: info.size };
 }
@@ -895,6 +906,9 @@ export function saveBoardAnswers(
   options: { noSend?: boolean } = {},
 ): BoardItem {
   const item = readBoardItem(home, id);
+  if (item.status !== "open") {
+    throw Object.assign(new Error(`Board item ${id} is already answered`), { statusCode: 409 });
+  }
   const answers = validateAnswers(item.fields, rawAnswers);
   const now = new Date().toISOString();
   const next: BoardItem = {
