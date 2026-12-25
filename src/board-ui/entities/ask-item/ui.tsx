@@ -1,7 +1,12 @@
 import { baseName } from "../../shared/lib/path.js";
 import { relativeTime } from "../../shared/lib/text.js";
+import { Dot } from "../../shared/ui/Dot.js";
 import { isDelivering, isFailedItem, itemDotClass, itemKey } from "./model.js";
 import type { BoardItem } from "./types.js";
+
+const ROW_BASE = "relative isolate flex w-full cursor-pointer flex-col gap-1.5 border-0 border-b border-hairline px-4 py-[14px] text-left transition-colors duration-[120ms] ease-out";
+const ROW_IDLE = "bg-transparent hover:bg-hover";
+const ROW_ACTIVE = "bg-hover shadow-[inset_2.5px_0_0_var(--color-ink-secondary)] hover:bg-hover";
 
 export function AskItemRow({
   item,
@@ -16,24 +21,24 @@ export function AskItemRow({
 }) {
   const key = itemKey(item);
   const stateNote = isFailedItem(item)
-    ? <span class="c-row-state is-danger">投递失败</span>
+    ? <span class="font-[550] text-danger">投递失败</span>
     : isDelivering(item)
-      ? <span class="c-row-state is-muted">投递中</span>
+      ? <span class="font-[550] text-muted">投递中</span>
       : null;
   return (
     <button
       type="button"
-      class={`c-triage-row${active ? " active" : ""}${anchorHighlight ? " anchor-highlight" : ""}`}
+      class={`${ROW_BASE} ${active ? ROW_ACTIVE : ROW_IDLE}${anchorHighlight ? " anchor-highlight" : ""}`}
       data-item-key={key}
       onClick={onSelect}
     >
-      <div class="c-triage-line1">
-        <span class={`dot ${itemDotClass(item)}`} />
-        <span class="c-triage-title">{item.title}</span>
+      <div class="flex items-start gap-[9px]">
+        <Dot tone={itemDotClass(item)} class="mt-[6px]" />
+        <span class={`line-clamp-2 text-[13.5px] leading-[1.42] text-ink ${active ? "font-semibold" : "font-[550]"}`}>{item.title}</span>
       </div>
-      <div class="c-triage-line2">
+      <div class="flex items-center justify-between gap-2 pl-4 text-[12px] text-muted">
         <span>{baseName(item.home)} · {item.bot ?? "-"}</span>
-        <span class="c-triage-right">{stateNote}<span>{relativeTime(item.createdAt)}</span></span>
+        <span class="inline-flex shrink-0 items-center gap-1.5">{stateNote}<span>{relativeTime(item.createdAt)}</span></span>
       </div>
     </button>
   );

@@ -24,10 +24,10 @@ const ICONS: Record<string, ComponentChildren> = {
 
 export type IconName = keyof typeof ICONS;
 
-export function Icon({ name, size = 14 }: { name: IconName; size?: number }) {
+export function Icon({ name, size = 14, class: extra }: { name: IconName; size?: number; class?: string }) {
   return (
     <svg
-      class="ico"
+      class={`inline-block shrink-0 align-[-2px]${extra ? ` ${extra}` : ""}`}
       width={size}
       height={size}
       viewBox="0 0 16 16"

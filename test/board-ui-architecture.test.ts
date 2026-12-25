@@ -141,3 +141,35 @@ test("board-ui uses Tailwind v4 as a dev-only offline build input", () => {
   assert.match(bundleScript, /new Scanner\(/);
   assert.match(bundleScript, /\*\*\/\*\.\{ts,tsx,html\}/);
 });
+
+test("board-ui consolidates handwritten CSS into one minimal Tailwind v4 entry stylesheet", () => {
+  const files = walk(boardUi);
+  const cssFiles = files.filter(file => file.endsWith(".css")).map(file => relative(boardUi, file).replace(/\\/g, "/"));
+  assert.deepEqual(cssFiles, ["app/styles/index.css"], "handwritten CSS must live only in app/styles/index.css");
+  for (const layer of ["widgets", "features", "entities"]) {
+    assert.deepEqual(
+      cssFiles.filter(file => file.startsWith(`${layer}/`)),
+      [],
+      `${layer}/ must not contain standalone handwritten CSS files`,
+    );
+  }
+  const indexCss = readFileSync(join(boardUi, "app", "styles", "index.css"), "utf8");
+  const lines = indexCss.split("\n").length;
+  assert.ok(lines <= 400, `handwritten CSS has ${lines} lines; total budget is 400 lines`);
+  assert.equal(/@layer\s+components/.test(indexCss), false, "legacy component CSS must not be parked in @layer components");
+  assert.match(indexCss, /@import\s+"tailwindcss"/);
+  assert.match(indexCss, /@import\s+"@xterm\/xterm\/css\/xterm\.css"/);
+  for (const token of [
+    "--color-canvas", "--color-surface", "--color-ink", "--color-muted", "--color-hairline",
+    "--color-accent", "--color-attention", "--color-danger", "--font-mono",
+  ]) {
+    assert.ok(indexCss.includes(`${token}:`), `@theme must declare ${token}`);
+  }
+  const tsxFiles = files.filter(file => /\.tsx?$/.test(file));
+  for (const file of tsxFiles) {
+    const relativeFile = relative(boardUi, file).replace(/\\/g, "/");
+    const source = readFileSync(file, "utf8");
+    assert.equal(/\bstyle\s*=\s*["']/.test(source), false, `${relativeFile} must not use static inline style to bypass Tailwind utilities`);
+    assert.equal(/\bclass(?:Name)?\s*=\s*["'][^"']*\b(?:c-shell|c-sidebar|c-top-strip|c-triage-row|c-focus-inner|c-conn-badge)\b/.test(source), false, `${relativeFile} must not keep legacy handwritten class hooks`);
+  }
+});

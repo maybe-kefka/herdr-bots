@@ -264,7 +264,7 @@ export function App() {
   };
 
   return (
-    <div class="c-shell">
+    <div class="grid h-screen grid-cols-[214px_minmax(0,1fr)] overflow-hidden max-[1180px]:grid-cols-[196px_minmax(0,1fr)] max-[820px]:h-auto max-[820px]:min-h-screen max-[820px]:grid-cols-[minmax(0,1fr)] max-[820px]:overflow-visible">
       <Sidebar
         lifecycle={lifecycle}
         clockNow={clockNow}
@@ -283,7 +283,7 @@ export function App() {
         onSelectWorkspace={setSelectedWorkspace}
         onOpenTerminal={openTerminal}
       />
-      <main class="c-main">
+      <main class="flex min-h-0 min-w-0 flex-col bg-canvas">
         <TopStrip
           activeWorkspaceLabel={activeWorkspaceLabel}
           listHeading={listHeading}
