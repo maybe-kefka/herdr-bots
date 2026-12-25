@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import type { BotMode, HomeInput, LaunchOverrides, LaunchPlan } from "../types.js";
-import { hcGetTerminal, isRecord } from "../board/store/index.js";
+import { isRecord } from "../board/store/index.js";
+import { hcGetTerminal } from "../board/hc/cli.js";
 import { PACKAGE_ROOT } from "../workspace/paths.js";
 
 // hc 的终端 ID 以 t 和非零数字开头，后续字符使用 hc 的地址字母表。

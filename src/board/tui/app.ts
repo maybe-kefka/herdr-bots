@@ -1,29 +1,9 @@
 // TUI 应用最终入口：键盘输入分发。
 import {
-  Editor, Input, Key, matchesKey, decodePrintableKey, ProcessTerminal, TuiAltScreen,
-  truncateToWidth, visibleWidth, hyperlink,
-  type Component, type EditorTheme, type Focusable, type SelectListTheme, type TUI,
-} from "./pi-tui.js";
+  Key, matchesKey, } from "./pi-tui.js";
 import {
-  ActivityFeed, buildAnswers, buildBoardLinkTitle, collectTreeTerminalScope, countScopeStatus,
-  cycleInboxFilter, cycleScope, cycleView, deliveryStatusOf, fieldValue, filterActivityEntries,
-  filterItemsByInboxFilter, filterItemsForScope, filterTerminalsForScope, flattenTerminalForest,
-  formatAnswerDisplay, formatSessionSummary, inboxFilterLabel, isFailedItem, isOpenItem, resolveOpenTarget,
-  isProtectedTerminal, itemKey, scopeLabel, setDraftField, sortBoardItems, toggleMultiOption,
-  viewLabel, wrapDisplayLines, wrapPreviewContent, stripAnsiEscapes,
-  type ActivityEntry, type FormDraft, type FormErrors, type LifecycleLike, type TreeScopeContext,
-  type TuiInboxFilter, type TuiScope, type TuiTreeEntry, type TuiView,
-} from "./state.js";
-import type { BoardTuiDataSource, TuiConnectionState } from "./data.js";
-import type { BoardField, BoardItem } from "../store/index.js";
-import type { BoardTerminalView } from "../shared/terminal-types.js";
-import { ANSI, bold, cyan, dim, fitText, gray, green, magentaColor, osc52CopySequence, oscTitleSequence, padText, red, yellow } from "./ansi.js";
-import { baseName, formatValuePreview, groupBadge, itemStatusLabel, printableChar, statusIcon } from "./format.js";
-import { BaseModal } from "./modals-base.js";
-import { InputModal, EditorModal } from "./modals-input.js";
-import { OptionModal, ConfirmModal, type OptionItem } from "./modals-option.js";
-import { InfoModal, ScrollTextModal, PreviewModal } from "./modals-text.js";
-
+  cycleInboxFilter, cycleScope, cycleView, isFailedItem, isOpenItem, } from "./state.js";
+import { printableChar } from "./format.js";
 import { BoardTuiAppRender } from "./app-render.js";
 
 export class BoardTuiApp extends BoardTuiAppRender {

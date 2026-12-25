@@ -1,7 +1,5 @@
 // TUI 模态框基类与编辑器主题。
 import {
-  Editor, Input, Key, matchesKey, decodePrintableKey, ProcessTerminal, TuiAltScreen,
-  truncateToWidth, visibleWidth, hyperlink,
   type Component, type EditorTheme, type Focusable, type SelectListTheme, type TUI,
 } from "./pi-tui.js";
 import { bold, dim, fitText, padText } from "./ansi.js";
@@ -62,4 +60,3 @@ export abstract class BaseModal implements Component, Focusable {
     return [top, ...lines.map(line => `│ ${padText(line, inner)} │`), bottom];
   }
 }
-

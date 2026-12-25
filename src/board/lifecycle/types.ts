@@ -1,8 +1,5 @@
 // 看板启停、状态与计划类型。
 import type { ResolvedBoardSettings } from "../../config/board-config.js";
-import type { BoardServerController } from "../server/index.js";
-import type { BoardServerInfo } from "../store/types.js";
-
 export interface BoardStartOptions {
   home: string;
   host?: string;
@@ -53,4 +50,3 @@ export interface StopBoardResult {
   removedServerFile: string | null;
   error?: string;
 }
-

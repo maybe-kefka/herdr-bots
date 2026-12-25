@@ -1,8 +1,7 @@
 import { createHash } from "node:crypto";
-import {
-  baseUrlFor, hcGetTerminal, hcRun, isPidAlive, isRecord, postBoardJson, postBoardJsonSync, probeBoardHealth,
-  readBoardServerInfo, tokenUrlFor, cliEntryPath, type BoardServerInfo, type HcExecOptions,
-} from "../store/index.js";
+import { baseUrlFor, isPidAlive, isRecord, postBoardJson, postBoardJsonSync, probeBoardHealth, readBoardServerInfo, tokenUrlFor, type BoardServerInfo } from "../store/index.js";
+import { hcGetTerminal, hcRun, type HcExecOptions } from "../hc/cli.js";
+import { cliEntryPath } from "../../workspace/paths.js";
 import { shouldUsePlainTui } from "../tui/mode.js";
 import type { BoardTui } from "../tui/index.js";
 

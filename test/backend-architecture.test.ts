@@ -20,7 +20,7 @@ const NODE_BUILTINS = new Set([
   "tty", "url", "util", "v8", "vm", "wasi", "worker_threads", "zlib",
 ]);
 
-// 后端领域单向 DAG：每个源领域只允许依赖其后的低层领域（同领域内部文件可自由组织）。
+// 后端领域依赖规则：基础域 workspace 与 config 按文件级无环方向相互引用，其余领域只允许依赖下层。
 const ALLOWED_DOMAINS: Record<string, readonly string[]> = {
   types: [],
   workspace: ["config", "types"],
@@ -31,8 +31,8 @@ const ALLOWED_DOMAINS: Record<string, readonly string[]> = {
   "board/store": ["board/hc", "board/shared", "config", "types", "workspace"],
   "board/server": ["board/hc", "board/shared", "board/store", "config", "types"],
   "board/tui": ["board/shared", "board/store", "config", "types"],
-  "board/lifecycle": ["board/server", "board/store", "board/tui", "config", "types", "workspace"],
-  runner: ["adapters", "board/lifecycle", "board/store", "config", "types", "workspace"],
+  "board/lifecycle": ["board/hc", "board/server", "board/store", "board/tui", "config", "types", "workspace"],
+  runner: ["adapters", "board/hc", "board/lifecycle", "board/store", "config", "types", "workspace"],
   commands: ["board/lifecycle", "board/store", "board/tui", "config", "runner", "types", "workspace"],
   cli: ["commands", "workspace"],
   entry: ["board/store", "cli", "config"],
@@ -53,7 +53,11 @@ function relativeFile(file: string): string {
 }
 
 function backendFiles(): string[] {
-  return walk(SRC).filter(file => file.endsWith(".ts")).map(relativeFile).sort();
+  return walk(SRC)
+    .filter(file => file.endsWith(".ts"))
+    .map(relativeFile)
+    .filter(file => !file.startsWith("src/board-ui/"))
+    .sort();
 }
 
 function extractSpecifiers(source: string): string[] {
@@ -79,7 +83,7 @@ interface Graph {
 }
 
 function buildGraph(): Graph {
-  const files = backendFiles().filter(file => !file.startsWith("src/board-ui/"));
+  const files = backendFiles();
   const sources = new Map(files.map(file => [file, readFileSync(join(ROOT, file), "utf8")]));
   const edges = new Map<string, string[]>();
   const specifiers = new Map<string, string[]>();
@@ -195,6 +199,43 @@ test("backend modules stay under 500 lines and core keeps only thin compatibilit
     assert.match(content, /^\/\//, `src/core/${name} must document its canonical source`);
     assert.match(content, /export \* from "\.\.\/(?:workspace|board\/shared)\/[^"]+\.js";/,
       `src/core/${name} must re-export its canonical module`);
+  }
+});
+
+
+test("backend modules keep their import declarations in sync with actual usage", () => {
+  const files = backendFiles();
+  for (const file of files) {
+    const source = readFileSync(join(ROOT, file), "utf8");
+    const importPattern = /^import\s+(?:type\s+)?([\s\S]*?)\s+from\s+["'][^"']+["'];?/gm;
+    const declarations = [...source.matchAll(importPattern)];
+    if (declarations.length === 0) continue;
+    let remainder = source;
+    for (const declaration of declarations) {
+      remainder = remainder.replace(declaration[0], "");
+      const clause = declaration[1].trim();
+      const bindings: string[] = [];
+      const named = /\{([\s\S]*?)\}/.exec(clause);
+      if (named) {
+        for (const rawSpecifier of named[1].split(",")) {
+          const specifier = rawSpecifier.trim().replace(/^type\s+/, "");
+          if (!specifier) continue;
+          const alias = /\s+as\s+([A-Za-z0-9_$]+)$/.exec(specifier);
+          bindings.push(alias ? alias[1] : specifier);
+        }
+      }
+      const withoutNamed = clause.replace(/\{[\s\S]*?\}/, "").replace(/,/g, " ").trim();
+      for (const part of withoutNamed.split(/\s+/).filter(Boolean)) {
+        if (part === "*") continue;
+        if (part === "as") continue;
+        bindings.push(part);
+      }
+      for (const binding of bindings) {
+        if (binding === "type" || binding === "*") continue;
+        const pattern = new RegExp(`\\b${binding.replace(/[$]/g, "\\$&")}\\b`);
+        assert.match(remainder, pattern, `${file} imports unused binding ${binding}`);
+      }
+    }
   }
 });
 

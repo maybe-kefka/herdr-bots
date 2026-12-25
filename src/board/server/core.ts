@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { resolve } from "node:path";
 import type { ChildProcess } from "node:child_process";
 import type { Server, IncomingMessage, ServerResponse } from "node:http";
 import { DEFAULT_BOARD_HOST, DEFAULT_BOARD_PORT, boardIdleGraceMs } from "../../config/board-config.js";
@@ -9,7 +9,7 @@ import type { HcFramedClient } from "../hc/index.js";
 import { atomicWriteJson, baseUrlFor, boardPaths, isPidAlive, isRecord, listBoardItems, sameBoardHome, tryDeliverBoardItem } from "../store/index.js";
 import type { BoardItem } from "../store/types.js";
 import type { BoardSessionLease, BoardLifecycleSnapshot, CreateBoardServerOptions, InteractiveTerminalSession, TerminalStreamSession } from "./types.js";
-import type { BoardTerminalSnapshot, BoardTerminalView } from "../shared/terminal-types.js";
+import type { BoardTerminalSnapshot } from "../shared/terminal-types.js";
 import type { BoardServerInfo } from "../store/types.js";
 import { nowIso, parseCookies, tokenEquals } from "./http.js";
 

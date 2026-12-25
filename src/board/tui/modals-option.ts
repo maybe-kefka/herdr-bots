@@ -1,13 +1,11 @@
 // TUI 选项与确认模态框。
 import {
-  Editor, Input, Key, matchesKey, decodePrintableKey, ProcessTerminal, TuiAltScreen,
-  truncateToWidth, visibleWidth, hyperlink,
-  type Component, type EditorTheme, type Focusable, type SelectListTheme, type TUI,
+  Key, matchesKey, type TUI,
 } from "./pi-tui.js";
-import { ANSI, bold, dim, fitText, padText } from "./ansi.js";
+import { ANSI, dim, fitText, padText } from "./ansi.js";
 import { printableChar } from "./format.js";
 import { wrapDisplayLines } from "./state.js";
-import { BaseModal, editorSelectTheme, editorTheme } from "./modals-base.js";
+import { BaseModal } from "./modals-base.js";
 
 export interface OptionItem {
   value: string;
@@ -153,4 +151,3 @@ export class ConfirmModal extends BaseModal {
     }
   }
 }
-

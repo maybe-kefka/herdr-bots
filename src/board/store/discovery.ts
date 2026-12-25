@@ -1,10 +1,8 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, statSync } from "node:fs";
-import { resolve } from "node:path";
 import { DEFAULT_BOARD_HOST, resolveBoardHost, resolveBoardSettings } from "../../config/board-config.js";
 import { boardPaths, defaultBoardPort, isRecord, readJsonFile, sameBoardHome } from "./paths.js";
 import type { BoardDiscovery, BoardServerInfo } from "./types.js";
-import { hcBoardTerminals, hcGetTerminal, hcRun, type BoardDiscoveryOptions, type HcExecOptions } from "../hc/cli.js";
+import { hcBoardTerminals, hcGetTerminal, type BoardDiscoveryOptions, type HcExecOptions } from "../hc/cli.js";
 
 export type { BoardDiscoveryOptions, HcExecOptions } from "../hc/cli.js";
 

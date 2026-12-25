@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { parseTree } from "jsonc-parser";
-import type { BotDefinition, HomeInput, LocalSettings, ResolvedLaunch, TrustPolicy } from "../types.js";
+import type { BotDefinition, HomeInput, LocalSettings, TrustPolicy } from "../types.js";
 import type { BoardConfigLayer, BotOverride, ConfigDocument, EffectiveSettings, LaunchConfig, Layer, LoadedConfig, RoleKey, RoleOverride, SkillSelection } from "./types.js";
 import { collectLaunches } from "./launch.js";
 import { parseJsonc } from "../workspace/jsonc.js";

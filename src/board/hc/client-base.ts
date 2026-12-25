@@ -2,10 +2,10 @@ import { EventEmitter } from "node:events";
 import type { ChildProcess } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
 import { createHcFrameDecoder, encodeHcFrame, type HcFrame } from "./codec.js";
-import { HcRequestError, HcRpcError, HcUnsupportedError, describeRpcError, errorFromUnknown } from "./errors.js";
+import { HcRequestError, HcUnsupportedError, describeRpcError } from "./errors.js";
 import { isRecordValue } from "./client-parse.js";
 import type { HcClientAttachSession } from "./client-attach.js";
-import type { ConnectWaiter, HcEventSnapshot, HcFramedClientOptions, PendingRpc } from "./types.js";
+import type { ConnectWaiter, HcFramedClientOptions, PendingRpc } from "./types.js";
 
 // hc connect 客户端的连接状态、帧解析与低层传输。
 export abstract class HcFramedClientBase extends EventEmitter {

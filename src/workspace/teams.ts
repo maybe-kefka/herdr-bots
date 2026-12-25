@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { BotMode, BotSource, BotsPaths, PromptFileEntry, RoleKey, TeamMember } from "../types.js";
+import type { BotMode, BotSource, BotsPaths, PromptFileEntry, TeamMember } from "../types.js";
 import { assertCanWriteTracked } from "./docs-store.js";
 import { readJsoncFile } from "./jsonc.js";
 import { loadConfig, roleOverrides } from "../config/local-config.js";

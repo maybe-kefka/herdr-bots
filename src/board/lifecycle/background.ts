@@ -1,10 +1,9 @@
 // 看板后台启动与复用（hc 后台终端或 detached 进程）。
 import { spawn } from "node:child_process";
 import { boardIdleGraceMs } from "../../config/board-config.js";
-import {
-  BOARD_TERMINAL_NAME, cliEntryPath, discoverBoardSync, findBoardHcTerminal, hcAvailable, hcRun, isPidAlive, isRecord, postBoardJsonSync,
-  probeBoardHealthSync, readBoardServerInfo, type BoardServerInfo, type HcExecOptions,
-} from "../store/index.js";
+import { BOARD_TERMINAL_NAME, discoverBoardSync, findBoardHcTerminal, isRecord, postBoardJsonSync, probeBoardHealthSync, readBoardServerInfo, type BoardServerInfo } from "../store/index.js";
+import { hcAvailable, hcRun, type HcExecOptions } from "../hc/cli.js";
+import { cliEntryPath } from "../../workspace/paths.js";
 import { discoveryOptions, lifecycleSnapshotSync, resolveBoardOptions, sleepSync } from "./helpers.js";
 import { persistBoardInstanceSync, registerBoardWorkspaceSync, runningReport } from "./status.js";
 import type { BoardStartOptions, BoardStatusReport } from "./types.js";

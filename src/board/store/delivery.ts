@@ -1,12 +1,12 @@
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { cliEntryPath } from "../../workspace/paths.js";
-import type { BoardItem, BoardServerInfo } from "./types.js";
-import { boardItemDeliveryLock, boardItemFile, boardPaths, isRecord, readJsonFile } from "./paths.js";
+import type { BoardItem } from "./types.js";
+import { boardItemDeliveryLock, isRecord, readJsonFile } from "./paths.js";
 import { isPidAlive } from "./discovery.js";
 import { readBoardItem, writeBoardItem, formatBoardReply } from "./items.js";
-import { hcAvailable, hcGetTerminal, hcRun, parseHcJson, type HcExecOptions } from "../hc/cli.js";
+import { hcGetTerminal, hcRun, parseHcJson } from "../hc/cli.js";
 
 export type TerminalReadiness = "idle" | "working" | "blocked" | "exited" | "missing";
 

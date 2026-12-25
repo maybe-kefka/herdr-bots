@@ -1,10 +1,10 @@
-import { closeSync, existsSync, openSync, readSync, statSync } from "node:fs";
+import { closeSync, openSync, readSync, statSync } from "node:fs";
 import type {
-  BoardTranscript, BoardTranscriptAssistantEntry, BoardTranscriptCompactionEntry, BoardTranscriptToolEntry,
-  BoardTranscriptTotals, BoardTranscriptUserEntry, TranscriptLimits,
+  BoardTranscript, BoardTranscriptToolEntry,
+  BoardTranscriptTotals, TranscriptLimits,
 } from "./transcript-types.js";
 import {
-  TRANSCRIPT_DEFAULT_LIMIT, TRANSCRIPT_MAX_FILE_BYTES, TRANSCRIPT_MAX_LIMIT, TRANSCRIPT_MAX_TEXT_CHARS,
+  TRANSCRIPT_MAX_FILE_BYTES, TRANSCRIPT_MAX_TEXT_CHARS,
   TRANSCRIPT_MAX_THINKING_CHARS, TRANSCRIPT_MAX_TOOL_ARGS_CHARS, TRANSCRIPT_MAX_TOOL_OUTPUT_CHARS,
   TRANSCRIPT_HEAD_BYTES, clampTranscriptLimit, emptyTranscript, truncateTranscriptText,
 } from "./transcript-types.js";

@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import test from "node:test";
-import { cliEntryPath } from "../dist/board/store/index.js";
+import { cliEntryPath } from "../dist/workspace/paths.js";
 import { buildLaunchPlan, executeLaunchPlan, initBot, setupHome } from "../dist/runner/index.js";
 import { findLinkedWorktreeRoot, runtimeCliBinDir, runtimeCliShimKey } from "../dist/runner/runtime-cli.js";
 

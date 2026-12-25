@@ -1,6 +1,7 @@
 // 看板生命周期通用选项解析与健康快照辅助。
-import { isRecord, postBoardJsonSync, readBoardServerInfo, type BoardDiscoveryOptions, type BoardServerInfo } from "../store/index.js";
-import { resolveBoardSettings, type ResolvedBoardSettings } from "../../config/board-config.js";
+import { isRecord, postBoardJsonSync, readBoardServerInfo, type BoardServerInfo } from "../store/index.js";
+import type { BoardDiscoveryOptions } from "../hc/cli.js";
+import { resolveBoardSettings } from "../../config/board-config.js";
 import type { BoardStartOptions } from "./types.js";
 
 export function sleepSync(ms: number): void {

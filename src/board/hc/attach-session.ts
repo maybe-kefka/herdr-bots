@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { StringDecoder } from "node:string_decoder";
-import { HC_FRAME_CLOSE, HC_FRAME_CREDIT, HC_FRAME_DATA, HC_FRAME_FOCUS, HC_FRAME_RESIZE, createHcFrameDecoder, decodeResizePayload, encodeCreditPayload, encodeHcFrame, encodeResizePayload, type HcFrame } from "./codec.js";
+import { HC_FRAME_CLOSE, HC_FRAME_CREDIT, HC_FRAME_DATA, HC_FRAME_RESIZE, createHcFrameDecoder, decodeResizePayload, encodeCreditPayload, encodeHcFrame, encodeResizePayload, type HcFrame } from "./codec.js";
 import { describeRpcError, errorFromUnknown, positiveDimension } from "./errors.js";
 import type { HcAttachRequest, HcAttachResult, HcFramedSessionOptions } from "./types.js";
 

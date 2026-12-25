@@ -1,16 +1,14 @@
 import {
-  HcFramedAttachSession, HcRpcError, HcRequestError,
-  type HcAttachResult, type HcClientAttachSession, type HcEventNotification, type HcEventSnapshot,
+  HcRpcError, HcRequestError,
+  type HcEventNotification, type HcEventSnapshot,
 } from "../hc/index.js";
 import { hcAvailable, hcGetTerminal, hcRun } from "../hc/cli.js";
 import { isRecord } from "../store/index.js";
 import { parseBoundedQueryInt, terminalDimensions } from "./terminal-view.js";
 import { sendJson, SSE_HEADERS } from "./http.js";
-import type { IncomingMessage, ServerResponse } from "node:http";
+import type { ServerResponse } from "node:http";
 import { BoardServerTerminalState } from "./terminal-state.js";
-import type { TerminalStreamAttachOutcome } from "./types.js";
-
-// hc 统一事件订阅、RPC 与终端制御映射。
+// hc 统一事件订阅、RPC 与终端控制映射。
 export abstract class BoardServerUnified extends BoardServerTerminalState {
   protected applyUnifiedSnapshot(snapshot: HcEventSnapshot): void {
     this.liveTerminals.clear();

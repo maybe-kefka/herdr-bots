@@ -1,5 +1,5 @@
 // 看板运行状态查询、实例持久化、会话租约与工作区注册。
-import { discoverBoard, findBoardHcTerminal, isRecord, postBoardJson, postBoardJsonSync, readBoardServerInfo, tokenUrlFor, type BoardDiscovery, type BoardServerInfo } from "../store/index.js";
+import { discoverBoard, findBoardHcTerminal, isRecord, postBoardJson, postBoardJsonSync, tokenUrlFor, type BoardDiscovery, type BoardServerInfo } from "../store/index.js";
 import { resolveBoardSettings } from "../../config/board-config.js";
 import type { BoardSessionLeasePayload, BoardStartOptions, BoardStatusReport } from "./types.js";
 import { discoveryOptions, lifecycleFromHealth, resolveBoardTarget, resolveBoardOptions } from "./helpers.js";
@@ -133,4 +133,3 @@ export function registerBoardWorkspaceSync(info: BoardServerInfo, home: string):
   const result = postBoardJsonSync(info, "POST", "/api/workspaces/register", { home });
   return result.ok;
 }
-

@@ -1,10 +1,8 @@
 // 看板前台服务启动、锁与终端标签管理。
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { boardIdleGraceMs } from "../../config/board-config.js";
-import {
-  boardPaths, discoverBoard, hcAvailable, hcGetTerminal, hcRun, isPidAlive, isRecord, probeBoardHealth,
-  probeBoardHealthSync, readBoardServerInfo, type BoardServerInfo,
-} from "../store/index.js";
+import { boardPaths, discoverBoard, isPidAlive, isRecord, probeBoardHealth, probeBoardHealthSync, readBoardServerInfo, type BoardServerInfo } from "../store/index.js";
+import { hcAvailable, hcGetTerminal, hcRun } from "../hc/cli.js";
 import { createBoardServer, type BoardServerController } from "../server/index.js";
 import { describeBoardInstance, persistBoardInstance, registerBoardWorkspace } from "./status.js";
 import { discoveryOptions, resolveBoardOptions, sleep } from "./helpers.js";
@@ -176,4 +174,3 @@ export async function startBoardForeground(options: BoardStartOptions & { intern
     throw error;
   }
 }
-

@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { resolve } from "node:path";
 import {
-  BoardFilePreviewError, isRecord, readBoardFilePreview, readBoardItem, saveBoardAnswers, writeBoardItem,
+  BoardFilePreviewError, readBoardFilePreview, readBoardItem, saveBoardAnswers, writeBoardItem,
 } from "../store/index.js";
 import type { BoardItem } from "../store/types.js";
 import { nowIso, readJsonBody, sendJson, SSE_HEADERS } from "./http.js";
@@ -13,222 +13,222 @@ export abstract class BoardServerWorkspaceRoutes extends BoardServerUnified {
   protected async handleWorkspaceApi(
     req: IncomingMessage, res: ServerResponse, url: URL, method: string, pathname: string,
   ): Promise<boolean> {
-          if (pathname === "/api/workspaces" && method === "GET") {
-            sendJson(res, 200, { hostHome: this.home, workspaces: [...this.workspaces] });
-            return true;
-          }
+    if (pathname === "/api/workspaces" && method === "GET") {
+      sendJson(res, 200, { hostHome: this.home, workspaces: [...this.workspaces] });
+      return true;
+    }
 
-          if (pathname === "/api/workspaces/register" && method === "POST") {
-            const body = await readJsonBody(req);
-            this.registerWorkspace(body.home);
-            if (body.persist === true) this.persistInstance();
-            this.broadcastItems();
-            sendJson(res, 200, { hostHome: this.home, workspaces: [...this.workspaces], autoShutdown: this.autoShutdown, activeSessions: this.sessions.size });
-            setImmediate(() => this.processDeliveries());
-            return true;
-          }
+    if (pathname === "/api/workspaces/register" && method === "POST") {
+      const body = await readJsonBody(req);
+      this.registerWorkspace(body.home);
+      if (body.persist === true) this.persistInstance();
+      this.broadcastItems();
+      sendJson(res, 200, { hostHome: this.home, workspaces: [...this.workspaces], autoShutdown: this.autoShutdown, activeSessions: this.sessions.size });
+      setImmediate(() => this.processDeliveries());
+      return true;
+    }
 
-          if (pathname === "/api/sessions/acquire" && method === "POST") {
-            const body = await readJsonBody(req);
-            const sessionId = this.validateSessionId(body.sessionId);
-            if (typeof body.home !== "string" || !body.home.trim() || body.home.includes("\0")) {
-              throw Object.assign(new Error("Expected a non-empty home path"), { statusCode: 400 });
-            }
-            let pid: number | undefined;
-            if (body.pid !== undefined && body.pid !== null) {
-              if (typeof body.pid !== "number" || !Number.isInteger(body.pid) || body.pid <= 0) {
-                throw Object.assign(new Error("pid must be a positive integer"), { statusCode: 400 });
-              }
-              pid = body.pid;
-            }
-            let hcTerminal: string | null = null;
-            if (body.hcTerminal !== undefined && body.hcTerminal !== null) {
-              if (typeof body.hcTerminal !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._/:-]*$/.test(body.hcTerminal)) {
-                throw Object.assign(new Error("Invalid hcTerminal"), { statusCode: 400 });
-              }
-              hcTerminal = body.hcTerminal;
-            }
-            let bot: string | null = null;
-            if (body.bot !== undefined && body.bot !== null) {
-              if (typeof body.bot !== "string" || !body.bot.trim() || body.bot.includes("\0")) {
-                throw Object.assign(new Error("Invalid bot name"), { statusCode: 400 });
-              }
-              bot = body.bot.trim();
-            }
-            const lease: BoardSessionLease = {
-              sessionId,
-              ...(pid !== undefined ? { pid } : {}),
-              hcTerminal,
-              home: resolve(body.home.trim()),
-              bot,
-              acquiredAt: nowIso(),
-            };
-            this.sessions.set(sessionId, lease);
-            this.everAcquired = true;
-            this.clearIdleShutdown();
-            this.publishLifecycle();
-            sendJson(res, 200, { ok: true, sessionId, activeSessions: this.sessions.size, autoShutdown: this.autoShutdown });
-            return true;
-          }
+    if (pathname === "/api/sessions/acquire" && method === "POST") {
+      const body = await readJsonBody(req);
+      const sessionId = this.validateSessionId(body.sessionId);
+      if (typeof body.home !== "string" || !body.home.trim() || body.home.includes("\0")) {
+        throw Object.assign(new Error("Expected a non-empty home path"), { statusCode: 400 });
+      }
+      let pid: number | undefined;
+      if (body.pid !== undefined && body.pid !== null) {
+        if (typeof body.pid !== "number" || !Number.isInteger(body.pid) || body.pid <= 0) {
+          throw Object.assign(new Error("pid must be a positive integer"), { statusCode: 400 });
+        }
+        pid = body.pid;
+      }
+      let hcTerminal: string | null = null;
+      if (body.hcTerminal !== undefined && body.hcTerminal !== null) {
+        if (typeof body.hcTerminal !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._/:-]*$/.test(body.hcTerminal)) {
+          throw Object.assign(new Error("Invalid hcTerminal"), { statusCode: 400 });
+        }
+        hcTerminal = body.hcTerminal;
+      }
+      let bot: string | null = null;
+      if (body.bot !== undefined && body.bot !== null) {
+        if (typeof body.bot !== "string" || !body.bot.trim() || body.bot.includes("\0")) {
+          throw Object.assign(new Error("Invalid bot name"), { statusCode: 400 });
+        }
+        bot = body.bot.trim();
+      }
+      const lease: BoardSessionLease = {
+        sessionId,
+        ...(pid !== undefined ? { pid } : {}),
+        hcTerminal,
+        home: resolve(body.home.trim()),
+        bot,
+        acquiredAt: nowIso(),
+      };
+      this.sessions.set(sessionId, lease);
+      this.everAcquired = true;
+      this.clearIdleShutdown();
+      this.publishLifecycle();
+      sendJson(res, 200, { ok: true, sessionId, activeSessions: this.sessions.size, autoShutdown: this.autoShutdown });
+      return true;
+    }
 
-          if (pathname === "/api/sessions/release" && method === "POST") {
-            const body = await readJsonBody(req);
-            const sessionId = this.validateSessionId(body.sessionId);
-            this.sessions.delete(sessionId);
-            this.scheduleIdleShutdown();
-            this.publishLifecycle();
-            sendJson(res, 200, { ok: true, sessionId, activeSessions: this.sessions.size, autoShutdown: this.autoShutdown });
-            return true;
-          }
+    if (pathname === "/api/sessions/release" && method === "POST") {
+      const body = await readJsonBody(req);
+      const sessionId = this.validateSessionId(body.sessionId);
+      this.sessions.delete(sessionId);
+      this.scheduleIdleShutdown();
+      this.publishLifecycle();
+      sendJson(res, 200, { ok: true, sessionId, activeSessions: this.sessions.size, autoShutdown: this.autoShutdown });
+      return true;
+    }
 
-          if (pathname === "/api/lifecycle/persist" && method === "POST") {
-            this.persistInstance();
-            sendJson(res, 200, { ok: true, autoShutdown: this.autoShutdown, activeSessions: this.sessions.size });
-            return true;
-          }
+    if (pathname === "/api/lifecycle/persist" && method === "POST") {
+      this.persistInstance();
+      sendJson(res, 200, { ok: true, autoShutdown: this.autoShutdown, activeSessions: this.sessions.size });
+      return true;
+    }
 
-          if (pathname === "/api/items" && method === "GET") {
-            const filterHome = url.searchParams.get("home");
-            let items = this.collectItems();
-            if (filterHome) {
-              const registered = this.findRegistered(filterHome);
-              items = registered ? items.filter(item => this.sameWorkspace(item.home, registered)) : [];
-            }
-            sendJson(res, 200, { hostHome: this.home, workspaces: [...this.workspaces], items, lifecycle: this.lifecycleSnapshot() });
-            return true;
-          }
+    if (pathname === "/api/items" && method === "GET") {
+      const filterHome = url.searchParams.get("home");
+      let items = this.collectItems();
+      if (filterHome) {
+        const registered = this.findRegistered(filterHome);
+        items = registered ? items.filter(item => this.sameWorkspace(item.home, registered)) : [];
+      }
+      sendJson(res, 200, { hostHome: this.home, workspaces: [...this.workspaces], items, lifecycle: this.lifecycleSnapshot() });
+      return true;
+    }
 
-          if (pathname === "/api/items/submit" && method === "POST") {
-            const body = await readJsonBody(req);
-            const registered = typeof body.home === "string" ? this.findRegistered(body.home) : null;
-            if (!registered) { sendJson(res, 400, { error: "workspace not registered" }); return true; }
-            if (typeof body.id !== "string" || !body.id) { sendJson(res, 400, { error: "missing item id" }); return true; }
-            let item: BoardItem;
-            try {
-              item = saveBoardAnswers(registered, body.id, body.answers);
-            } catch (error) {
-              const message = error instanceof Error ? error.message : String(error);
-              const statusCode = (error as { statusCode?: number }).statusCode;
-              const status = statusCode ?? (/not found/i.test(message) ? 404 : 400);
-              sendJson(res, status, { error: message });
-              return true;
-            }
-            this.broadcastItems();
-            sendJson(res, 200, { item, saved: true });
-            setImmediate(() => this.processDeliveries());
-            return true;
-          }
+    if (pathname === "/api/items/submit" && method === "POST") {
+      const body = await readJsonBody(req);
+      const registered = typeof body.home === "string" ? this.findRegistered(body.home) : null;
+      if (!registered) { sendJson(res, 400, { error: "workspace not registered" }); return true; }
+      if (typeof body.id !== "string" || !body.id) { sendJson(res, 400, { error: "missing item id" }); return true; }
+      let item: BoardItem;
+      try {
+        item = saveBoardAnswers(registered, body.id, body.answers);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        const statusCode = (error as { statusCode?: number }).statusCode;
+        const status = statusCode ?? (/not found/i.test(message) ? 404 : 400);
+        sendJson(res, status, { error: message });
+        return true;
+      }
+      this.broadcastItems();
+      sendJson(res, 200, { item, saved: true });
+      setImmediate(() => this.processDeliveries());
+      return true;
+    }
 
-          if (pathname === "/api/items/deliver" && method === "POST") {
-            const body = await readJsonBody(req);
-            const registered = typeof body.home === "string" ? this.findRegistered(body.home) : null;
-            if (!registered) { sendJson(res, 400, { error: "workspace not registered" }); return true; }
-            if (typeof body.id !== "string" || !body.id) { sendJson(res, 400, { error: "missing item id" }); return true; }
-            let item: BoardItem;
-            try {
-              item = readBoardItem(registered, body.id);
-            } catch {
-              sendJson(res, 404, { error: "item not found" });
-              return true;
-            }
-            if (item.status !== "answered") {
-              sendJson(res, 409, { error: "item has not been answered yet" });
-              return true;
-            }
-            if (body.replyTo !== undefined) {
-              if (typeof body.replyTo !== "string" || !body.replyTo.trim() ||
-                  !/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(body.replyTo.trim())) {
-                sendJson(res, 400, { error: "invalid replyTo terminal" });
-                return true;
-              }
-              item = {
-                ...item,
-                delivery: {
-                  status: "delivering",
-                  target: body.replyTo.trim(),
-                  attempts: item.delivery?.attempts ?? 0,
-                },
-              };
-            } else {
-              item = {
-                ...item,
-                delivery: {
-                  status: "delivering",
-                  target: item.delivery?.target ?? item.replyTo ?? null,
-                  attempts: item.delivery?.attempts ?? 0,
-                },
-              };
-            }
-            const updated = writeBoardItem(registered, item);
-            this.broadcastItems();
-            sendJson(res, 200, { item: updated });
-            setImmediate(() => this.processDeliveries());
-            return true;
-          }
+    if (pathname === "/api/items/deliver" && method === "POST") {
+      const body = await readJsonBody(req);
+      const registered = typeof body.home === "string" ? this.findRegistered(body.home) : null;
+      if (!registered) { sendJson(res, 400, { error: "workspace not registered" }); return true; }
+      if (typeof body.id !== "string" || !body.id) { sendJson(res, 400, { error: "missing item id" }); return true; }
+      let item: BoardItem;
+      try {
+        item = readBoardItem(registered, body.id);
+      } catch {
+        sendJson(res, 404, { error: "item not found" });
+        return true;
+      }
+      if (item.status !== "answered") {
+        sendJson(res, 409, { error: "item has not been answered yet" });
+        return true;
+      }
+      if (body.replyTo !== undefined) {
+        if (typeof body.replyTo !== "string" || !body.replyTo.trim() ||
+            !/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(body.replyTo.trim())) {
+          sendJson(res, 400, { error: "invalid replyTo terminal" });
+          return true;
+        }
+        item = {
+          ...item,
+          delivery: {
+            status: "delivering",
+            target: body.replyTo.trim(),
+            attempts: item.delivery?.attempts ?? 0,
+          },
+        };
+      } else {
+        item = {
+          ...item,
+          delivery: {
+            status: "delivering",
+            target: item.delivery?.target ?? item.replyTo ?? null,
+            attempts: item.delivery?.attempts ?? 0,
+          },
+        };
+      }
+      const updated = writeBoardItem(registered, item);
+      this.broadcastItems();
+      sendJson(res, 200, { item: updated });
+      setImmediate(() => this.processDeliveries());
+      return true;
+    }
 
-          if (pathname === "/api/items/file" && method === "GET") {
-            const homeParam = url.searchParams.get("home");
-            const idParam = url.searchParams.get("id");
-            const fileParam = url.searchParams.get("path");
-            const registered = homeParam ? this.findRegistered(homeParam) : null;
-            if (!registered || !idParam || !fileParam) {
-              sendJson(res, 400, { error: "missing file preview parameters" });
-              return true;
-            }
-            try {
-              const preview = readBoardFilePreview(registered, idParam, fileParam);
-              sendJson(res, 200, preview);
-            } catch (error) {
-              if (error instanceof BoardFilePreviewError) {
-                sendJson(res, error.statusCode, {
-                  error: error.message,
-                  ...(error.limit !== undefined ? { limit: error.limit } : {}),
-                });
-              } else {
-                sendJson(res, 500, { error: error instanceof Error ? error.message : String(error) });
-              }
-            }
-            return true;
-          }
+    if (pathname === "/api/items/file" && method === "GET") {
+      const homeParam = url.searchParams.get("home");
+      const idParam = url.searchParams.get("id");
+      const fileParam = url.searchParams.get("path");
+      const registered = homeParam ? this.findRegistered(homeParam) : null;
+      if (!registered || !idParam || !fileParam) {
+        sendJson(res, 400, { error: "missing file preview parameters" });
+        return true;
+      }
+      try {
+        const preview = readBoardFilePreview(registered, idParam, fileParam);
+        sendJson(res, 200, preview);
+      } catch (error) {
+        if (error instanceof BoardFilePreviewError) {
+          sendJson(res, error.statusCode, {
+            error: error.message,
+            ...(error.limit !== undefined ? { limit: error.limit } : {}),
+          });
+        } else {
+          sendJson(res, 500, { error: error instanceof Error ? error.message : String(error) });
+        }
+      }
+      return true;
+    }
 
 
-          if (pathname === "/api/events" && method === "GET") {
-            res.writeHead(200, {
-              ...SSE_HEADERS,
-              "X-Content-Type-Options": "nosniff",
-              "X-Frame-Options": "DENY",
-              "Referrer-Policy": "no-referrer",
-            });
-            this.refreshTerminals("sse-initial");
-            const lifecycle = this.lifecycleSnapshot();
-            res.write(`event: ready\ndata: ${JSON.stringify({ pid: process.pid, home: this.home, hostHome: this.home, lifecycle, reason: "reset" })}\n\n`);
-            res.write(`event: workspaces\ndata: ${JSON.stringify({ hostHome: this.home, workspaces: [...this.workspaces], reason: "reset" })}\n\n`);
-            res.write(`event: items\ndata: ${JSON.stringify({ hostHome: this.home, items: this.collectItems(), lifecycle, reason: "reset" })}\n\n`);
-            res.write(`event: terminals\ndata: ${JSON.stringify({ ...this.terminalSnapshot, reason: "reset" })}\n\n`);
-            res.write(`event: lifecycle\ndata: ${JSON.stringify({ ...lifecycle, reason: "reset" })}\n\n`);
-            this.sseClients.add(res);
-            const heartbeat = setInterval(() => {
-              try { res.write(": ping\n\n"); } catch { /* closed */ }
-            }, 15000);
-            heartbeat.unref?.();
-            this.sseTimers.set(res, heartbeat);
-            const cleanup = () => {
-              this.sseClients.delete(res);
-              const timer = this.sseTimers.get(res);
-              if (timer) clearInterval(timer);
-              this.sseTimers.delete(res);
-            };
-            req.on("close", cleanup);
-            res.on("close", cleanup);
-            res.on("error", cleanup);
-            return true;
-          }
+    if (pathname === "/api/events" && method === "GET") {
+      res.writeHead(200, {
+        ...SSE_HEADERS,
+        "X-Content-Type-Options": "nosniff",
+        "X-Frame-Options": "DENY",
+        "Referrer-Policy": "no-referrer",
+      });
+      this.refreshTerminals("sse-initial");
+      const lifecycle = this.lifecycleSnapshot();
+      res.write(`event: ready\ndata: ${JSON.stringify({ pid: process.pid, home: this.home, hostHome: this.home, lifecycle, reason: "reset" })}\n\n`);
+      res.write(`event: workspaces\ndata: ${JSON.stringify({ hostHome: this.home, workspaces: [...this.workspaces], reason: "reset" })}\n\n`);
+      res.write(`event: items\ndata: ${JSON.stringify({ hostHome: this.home, items: this.collectItems(), lifecycle, reason: "reset" })}\n\n`);
+      res.write(`event: terminals\ndata: ${JSON.stringify({ ...this.terminalSnapshot, reason: "reset" })}\n\n`);
+      res.write(`event: lifecycle\ndata: ${JSON.stringify({ ...lifecycle, reason: "reset" })}\n\n`);
+      this.sseClients.add(res);
+      const heartbeat = setInterval(() => {
+        try { res.write(": ping\n\n"); } catch { /* closed */ }
+      }, 15000);
+      heartbeat.unref?.();
+      this.sseTimers.set(res, heartbeat);
+      const cleanup = () => {
+        this.sseClients.delete(res);
+        const timer = this.sseTimers.get(res);
+        if (timer) clearInterval(timer);
+        this.sseTimers.delete(res);
+      };
+      req.on("close", cleanup);
+      res.on("close", cleanup);
+      res.on("error", cleanup);
+      return true;
+    }
 
-          if (pathname === "/api/shutdown" && method === "POST") {
-            sendJson(res, 200, { ok: true, pid: process.pid, home: this.home });
-            setImmediate(() => { void this.stop(); });
-            return true;
-          }
+    if (pathname === "/api/shutdown" && method === "POST") {
+      sendJson(res, 200, { ok: true, pid: process.pid, home: this.home });
+      setImmediate(() => { void this.stop(); });
+      return true;
+    }
 
     return false;
   }

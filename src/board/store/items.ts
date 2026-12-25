@@ -1,8 +1,8 @@
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { BOARD_PREVIEW_LIMIT, type BoardField, type BoardItem } from "./types.js";
-import { atomicWriteJson, boardItemFile, boardPaths, canonicalPath, isDirectory, isInsideDir, isRecord, readJsonFile } from "./paths.js";
+import { atomicWriteJson, boardItemFile, boardPaths, isDirectory, readJsonFile } from "./paths.js";
 import { canonicalizeFiles, validateAnswers, validateFields } from "./fields.js";
 
 export function createBoardItem(options: {
@@ -169,4 +169,3 @@ export function saveBoardAnswers(
   };
   return writeBoardItem(home, next);
 }
-

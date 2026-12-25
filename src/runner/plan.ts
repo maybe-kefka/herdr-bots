@@ -5,7 +5,7 @@ import type { LaunchPlan } from "../types.js";
 import { buildCliCommand } from "../adapters/index.js";
 import { loadConfig, resolveSettings } from "../config/local-config.js";
 import { resolveBotsPaths } from "../workspace/paths.js";
-import { loadPeers, parseBotRef } from "../workspace/peers.js";
+import { parseBotRef } from "../workspace/peers.js";
 import { getBot } from "../workspace/registry.js";
 import { resolveMember } from "../workspace/teams.js";
 import { resolveRepoContext } from "../workspace/repo-docs.js";
@@ -13,7 +13,8 @@ import { resolveLaunch } from "../config/launch.js";
 import { resolveBoardSettings } from "../config/board-config.js";
 import { validatePassthroughArgs } from "../config/passthrough.js";
 import { runtimeCliBinDir } from "./runtime-cli.js";
-import { baseUrlFor, detectHerdrTabId, hcAvailable } from "../board/store/index.js";
+import { baseUrlFor, detectHerdrTabId } from "../board/store/index.js";
+import { hcAvailable } from "../board/hc/cli.js";
 import { boardPlanState } from "../board/lifecycle/index.js";
 import { buildAgentHcRunArgs, hcTerminalName, isTopLevelLaunch, type LaunchPlanOptions } from "./agent-args.js";
 

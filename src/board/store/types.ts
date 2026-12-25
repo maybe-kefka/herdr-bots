@@ -1,6 +1,4 @@
 // 看板卡片、投递与服务发现的数据类型。
-export type { BoardLinkPlanState, BoardMountMode, BoardPlanReason, BoardPlanState } from "../../types.js";
-
 export const BOARD_TERMINAL_NAME = "bots-board";
 export const BOARD_PREVIEW_LIMIT = 256 * 1024;
 

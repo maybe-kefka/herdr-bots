@@ -1,10 +1,7 @@
 // 看板停止与清理。
 import { existsSync, readFileSync, rmSync } from "node:fs";
-import {
-  BOARD_TERMINAL_NAME, boardPaths, discoverBoard, findBoardHcTerminal, hcAvailable, hcRun, isPidAlive, postBoardJson, probeBoardHealth,
-  readBoardServerInfo,
-} from "../store/index.js";
-import type { HcExecOptions, BoardServerInfo } from "../store/index.js";
+import { BOARD_TERMINAL_NAME, boardPaths, discoverBoard, findBoardHcTerminal, isPidAlive, postBoardJson, probeBoardHealth, readBoardServerInfo } from "../store/index.js";
+import { hcAvailable, hcRun, type HcExecOptions } from "../hc/cli.js";
 import { discoveryOptions, resolveBoardOptions, sleep } from "./helpers.js";
 import { cleanupFinishedBoardTerminals } from "./background.js";
 import type { BoardStartOptions, StopBoardResult } from "./types.js";

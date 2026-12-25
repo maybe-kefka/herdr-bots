@@ -1,11 +1,9 @@
 // TUI 活动流、终端列表去重与活动过滤。
 import type { BoardItem } from "../store/index.js";
 import { buildTerminalForest, type TerminalTreeGroup, type TerminalTreeNode, type TerminalTreeRow } from "../shared/terminal-tree.js";
-import type { ActivityEntry, ActivityKind, ActivityRef, TuiInboxFilter, TuiScope, TuiTerminal, TuiView } from "./state-core.js";
+import type { ActivityEntry, ActivityKind, ActivityRef, TuiTerminal } from "./state-core.js";
 import { ACTIVITY_CAPACITY, deliveryStatusOf } from "./state-core.js";
-import { formatAnswerDisplay, itemKey } from "./state-core.js";
-import { stripAnsiEscapes } from "./state-forms.js";
-
+import { itemKey } from "./state-core.js";
 interface TerminalSnapshot {
   state: string;
   status: string;

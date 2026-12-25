@@ -6,10 +6,10 @@ import type { LaunchPlan } from "../types.js";
 import { ASSETS_DIR } from "../workspace/paths.js";
 import { launchEnvironment, parentEnvironment } from "../config/launch-env.js";
 import { runtimeCliBinDir } from "./runtime-cli.js";
-import { hcAvailable, hcGetTerminal } from "../board/store/index.js";
+import { hcAvailable } from "../board/hc/cli.js";
 import { ensureBoardRunningSync } from "../board/lifecycle/index.js";
 import { spawnBoardLinkTerminal, terminateBoardLinkTerminal, type BoardLinkSpawnResult } from "../board/lifecycle/board-link.js";
-import { buildAgentHcRunArgs, insertParentFlags } from "./agent-args.js";
+import { insertParentFlags } from "./agent-args.js";
 import { materializeComposedPrompt, materializeRuntimeCli, runChecked, launchSummary } from "./prompt.js";
 import {
   acquireForegroundBoardLease, acquireManagedBoardLease, executeForegroundAttach, refreshHcBackgroundEnv,

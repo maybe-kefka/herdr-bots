@@ -1,12 +1,10 @@
 // TUI 信息、滚动文本与附件预览模态框。
 import {
-  Editor, Input, Key, matchesKey, decodePrintableKey, ProcessTerminal, TuiAltScreen,
-  truncateToWidth, visibleWidth, hyperlink,
-  type Component, type EditorTheme, type Focusable, type SelectListTheme, type TUI,
+  Key, matchesKey, type TUI,
 } from "./pi-tui.js";
-import { bold, cyan, dim, fitText, osc8Link, red } from "./ansi.js";
+import { cyan, dim, fitText, osc8Link, red } from "./ansi.js";
 import { printableChar } from "./format.js";
-import { isMarkdownPath, stripAnsiEscapes, wrapDisplayLines, wrapPreviewContent } from "./state.js";
+import { stripAnsiEscapes, wrapDisplayLines, wrapPreviewContent } from "./state.js";
 import { BaseModal } from "./modals-base.js";
 
 export class InfoModal extends BaseModal {

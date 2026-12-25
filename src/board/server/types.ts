@@ -1,5 +1,4 @@
 // 看板服务端接口与运行时类型。
-import type { Server } from "node:http";
 import type { BoardTerminalSnapshot } from "../shared/terminal-types.js";
 import type { BoardServerInfo } from "../store/types.js";
 import type { HcAttachResult, HcClientAttachSession, HcFramedAttachSession } from "../hc/index.js";

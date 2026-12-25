@@ -1,9 +1,7 @@
 // TUI 控制器与运行入口。
 import {
-  Editor, Input, Key, matchesKey, decodePrintableKey, ProcessTerminal, TuiAltScreen,
-  truncateToWidth, visibleWidth, hyperlink,
-  type Component, type EditorTheme, type Focusable, type SelectListTheme, type TUI,
-} from "./pi-tui.js";
+  Key, matchesKey, ProcessTerminal, TuiAltScreen,
+  } from "./pi-tui.js";
 import type { BoardTuiDataSource } from "./data.js";
 import { BoardTuiApp } from "./app.js";
 import type { BoardTuiOptions } from "./app-base.js";

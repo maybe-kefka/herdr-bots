@@ -1,8 +1,7 @@
 // 看板挂载与生命周期计划状态。
-import {
-  BOARD_TERMINAL_NAME, baseUrlFor, discoverBoard, findBoardHcTerminal, hcAvailable,
-  type BoardPlanState, type BoardServerInfo,
-} from "../store/index.js";
+import { BOARD_TERMINAL_NAME, baseUrlFor, discoverBoard, findBoardHcTerminal } from "../store/index.js";
+import { hcAvailable } from "../hc/cli.js";
+import type { BoardPlanState } from "../../types.js";
 import { resolveBoardSettings, type ResolvedBoardSettings } from "../../config/board-config.js";
 import { boardLinkTerminalName } from "./board-link.js";
 

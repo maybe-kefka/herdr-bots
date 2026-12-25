@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import type { LaunchPlan } from "../types.js";
-import { hcGetTerminal, hcRun, isRecord } from "../board/store/index.js";
+import { isRecord } from "../board/store/index.js";
+import { hcGetTerminal, hcRun } from "../board/hc/cli.js";
 import { acquireBoardSessionSync, releaseBoardSessionSync } from "../board/lifecycle/index.js";
 import { buildAgentHcRunArgs } from "./agent-args.js";
 

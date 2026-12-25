@@ -2,7 +2,7 @@
 import type { BoardField, BoardItem } from "../store/index.js";
 import { renderSafeMarkdown, type SafeMarkdownNode } from "../shared/markdown.js";
 import { visibleWidth, wrapTextWithAnsi } from "./pi-tui.js";
-import type { ActivityEntry, TuiInboxFilter, TuiScope, TuiView } from "./state-core.js";
+import type { ActivityEntry, TuiView } from "./state-core.js";
 
 export type FormDraft = Record<string, unknown>;
 export type FormErrors = Record<string, string>;

@@ -1,29 +1,12 @@
 // TUI 应用渲染：页眉页脚、收件箱、子树、动态流与选择移动。
 import {
-  Editor, Input, Key, matchesKey, decodePrintableKey, ProcessTerminal, TuiAltScreen,
-  truncateToWidth, visibleWidth, hyperlink,
-  type Component, type EditorTheme, type Focusable, type SelectListTheme, type TUI,
-} from "./pi-tui.js";
-import {
-  ActivityFeed, buildAnswers, buildBoardLinkTitle, collectTreeTerminalScope, countScopeStatus,
-  cycleInboxFilter, cycleScope, cycleView, deliveryStatusOf, fieldValue, filterActivityEntries,
-  filterItemsByInboxFilter, filterItemsForScope, filterTerminalsForScope, flattenTerminalForest,
-  formatAnswerDisplay, formatSessionSummary, inboxFilterLabel, isFailedItem, isOpenItem, resolveOpenTarget,
-  isProtectedTerminal, itemKey, scopeLabel, setDraftField, sortBoardItems, toggleMultiOption,
-  viewLabel, wrapDisplayLines, wrapPreviewContent, stripAnsiEscapes,
-  type ActivityEntry, type FormDraft, type FormErrors, type LifecycleLike, type TreeScopeContext,
-  type TuiInboxFilter, type TuiScope, type TuiTreeEntry, type TuiView,
+  countScopeStatus,
+  deliveryStatusOf, fieldValue, formatAnswerDisplay, formatSessionSummary, inboxFilterLabel, isOpenItem, itemKey, scopeLabel, viewLabel, wrapDisplayLines, type TuiTreeEntry, type TuiView,
 } from "./state.js";
-import type { BoardTuiDataSource, TuiConnectionState } from "./data.js";
-import type { BoardField, BoardItem } from "../store/index.js";
+import type { BoardItem } from "../store/index.js";
 import type { BoardTerminalView } from "../shared/terminal-types.js";
-import { ANSI, bold, cyan, dim, fitText, gray, green, magentaColor, osc52CopySequence, oscTitleSequence, padText, red, yellow } from "./ansi.js";
-import { baseName, formatValuePreview, groupBadge, itemStatusLabel, printableChar, statusIcon } from "./format.js";
-import { BaseModal } from "./modals-base.js";
-import { InputModal, EditorModal } from "./modals-input.js";
-import { OptionModal, ConfirmModal, type OptionItem } from "./modals-option.js";
-import { InfoModal, ScrollTextModal, PreviewModal } from "./modals-text.js";
-
+import { ANSI, bold, cyan, dim, fitText, gray, green, magentaColor, padText, red, yellow } from "./ansi.js";
+import { baseName, formatValuePreview, groupBadge, itemStatusLabel, statusIcon } from "./format.js";
 import { BoardTuiAppActions } from "./app-actions.js";
 
 export abstract class BoardTuiAppRender extends BoardTuiAppActions {
