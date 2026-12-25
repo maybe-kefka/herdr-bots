@@ -848,6 +848,7 @@ export class HcFramedClient extends EventEmitter {
   async subscribeEvents(params: Record<string, unknown> = {}): Promise<HcEventSnapshot> {
     const result = await this.requestInternal("events.subscribe", params, {
       timeoutMs: this.requestTimeoutMs,
+      allowBeforeSubscribe: true,
       onResult: (raw) => {
         const parsed = parseSubscribeSnapshot(raw);
         this.eventsChannel = parsed.channel;
@@ -861,6 +862,7 @@ export class HcFramedClient extends EventEmitter {
     this.everSubscribed = true;
     this.reconnectAttempts = 0;
     this.emit("snapshot", { seq: parsed.seq, terminals: parsed.terminals } satisfies HcEventSnapshot);
+    this.resolveConnectWaiters();
     return { seq: parsed.seq, terminals: parsed.terminals };
   }
 
@@ -905,16 +907,22 @@ export class HcFramedClient extends EventEmitter {
   }
 
   request<T = unknown>(method: string, params: Record<string, unknown> = {}, options: { timeoutMs?: number; signal?: AbortSignal } = {}): Promise<T> {
+    if (!this.isSubscribed()) {
+      return Promise.reject(new Error(`hc connect is not subscribed for ${method}`));
+    }
     return this.requestInternal<T>(method, params, options);
   }
 
   private requestInternal<T = unknown>(
     method: string,
     params: Record<string, unknown>,
-    options: { timeoutMs?: number; onResult?: (result: unknown) => void; signal?: AbortSignal } = {},
+    options: { timeoutMs?: number; onResult?: (result: unknown) => void; signal?: AbortSignal; allowBeforeSubscribe?: boolean } = {},
   ): Promise<T> {
     if (this.stopped || this.state === "closed" || this.state === "idle" || this.state === "reconnecting") {
       return Promise.reject(new Error(`hc connect is not connected for ${method}`));
+    }
+    if (!options.allowBeforeSubscribe && !this.isSubscribed()) {
+      return Promise.reject(new Error(`hc connect is not subscribed for ${method}`));
     }
     const id = this.nextId++;
     const timeoutMs = Math.max(10, Math.floor(options.timeoutMs ?? this.requestTimeoutMs));
@@ -1070,11 +1078,14 @@ export class HcFramedClient extends EventEmitter {
     const proc = this.childProc;
     let anyDetached = false;
     for (const session of [...this.attachSessions.values()]) {
-      if (!session.isDetached && !session.isRemoteClosed) {
-        try {
-          if (session.detach()) anyDetached = true;
-        } catch { /* stdin unavailable */ }
+      if (session.isRemoteClosed) continue;
+      if (session.isDetached) {
+        anyDetached = true;
+        continue;
       }
+      try {
+        if (session.detach()) anyDetached = true;
+      } catch { /* stdin unavailable */ }
     }
     if (proc && proc.pid !== undefined && proc.exitCode === null && proc.signalCode === null) {
       let exited = false;
@@ -1375,11 +1386,14 @@ export class HcFramedClient extends EventEmitter {
 
   private handleFrame(frame: HcFrame): void {
     if (frame.channel === 0 && frame.kind === HC_FRAME_DATA) {
+      if (this.eventsChannel === 0 && frame.payload.length > 0) {
+        this.writeFrame(0, HC_FRAME_CREDIT, encodeCreditPayload(frame.payload.length));
+      }
       this.consumeJsonLines(frame.payload, "channelZero");
       return;
     }
     if (this.eventsChannel !== null && frame.channel === this.eventsChannel && frame.kind === HC_FRAME_DATA) {
-      if (frame.payload.length > 0 && this.eventsChannel >= 1) {
+      if (frame.payload.length > 0) {
         this.writeFrame(this.eventsChannel, HC_FRAME_CREDIT, encodeCreditPayload(frame.payload.length));
       }
       this.consumeJsonLines(frame.payload, "events");
@@ -1493,6 +1507,7 @@ export class HcFramedClient extends EventEmitter {
       }
       const data = isRecordValue(params.data) ? params.data : {};
       const seq = typeof params.seq === "number" && Number.isFinite(params.seq) ? Math.floor(params.seq) : null;
+      if (seq !== null && seq <= this.lastSeq) return;
       const terminal = typeof params.terminal === "string" ? params.terminal : (typeof data.address === "string" ? data.address : null);
       if (seq !== null) this.lastSeq = seq;
       this.emit("event", { type, terminal, data, seq } satisfies HcEventNotification);

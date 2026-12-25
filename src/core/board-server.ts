@@ -726,6 +726,42 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
     return isRecord(raw) ? raw : null;
   }
 
+  function rpcErrorStatus(error: HcRpcError): number {
+    if (error.kind === "not_found") return 404;
+    if (error.kind === "unavailable") return 503;
+    if (error.kind === "invalid_params" || error.kind === "machine_unknown") return 400;
+    if (error.kind === "finished" || error.kind === "live") return 409;
+    return 502;
+  }
+
+  function httpErrorFromRpc(error: HcRpcError): Error {
+    return Object.assign(new Error(error.message), { statusCode: rpcErrorStatus(error) });
+  }
+
+  async function lookupUnifiedTerminalOrFallback(id: string): Promise<Record<string, unknown> | null> {
+    const cached = findUnifiedTerminal(id);
+    if (cached) return cached;
+    if (unifiedClient?.isSubscribed()) {
+      try {
+        return await terminalGetViaClient(id);
+      } catch (error) {
+        if (error instanceof HcRpcError) {
+          if (error.kind === "not_found") return null;
+          throw httpErrorFromRpc(error);
+        }
+        if (!hcAvailable({ ...hcOptions, timeout: 2000 })) {
+          throw Object.assign(new Error("hc unavailable"), { statusCode: 503 });
+        }
+        const fallback = hcGetTerminal(id, { ...hcOptions, timeout: 2000 });
+        if (!fallback) {
+          throw Object.assign(new Error(error instanceof Error ? error.message : "hc terminal lookup failed"), { statusCode: 502 });
+        }
+        return fallback;
+      }
+    }
+    return hcGetTerminal(id, { ...hcOptions, timeout: 2000 });
+  }
+
   function assertManageableLabels(raw: Record<string, unknown>): void {
     const labels = isRecord(raw.labels) ? raw.labels : {};
     if (labels.kind === "board" || labels.kind === "board-link") {
@@ -741,18 +777,9 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
     if (id.includes("/")) {
       throw Object.assign(new Error("Remote terminals are not managed by this board"), { statusCode: 400 });
     }
-    let raw: Record<string, unknown> | null = null;
-    if (unifiedMode) {
-      raw = findUnifiedTerminal(id);
-      if (!raw && unifiedClient?.isSubscribed()) {
-        try { raw = await terminalGetViaClient(id); } catch { raw = null; }
-      }
-      if (!raw && !unifiedClient?.isSubscribed()) {
-        raw = hcGetTerminal(id, { ...hcOptions, timeout: 2000 });
-      }
-    } else {
-      raw = hcGetTerminal(id, { ...hcOptions, timeout: 2000 });
-    }
+    const raw = unifiedMode
+      ? await lookupUnifiedTerminalOrFallback(id)
+      : hcGetTerminal(id, { ...hcOptions, timeout: 2000 });
     if (!raw) throw Object.assign(new Error("Terminal not found"), { statusCode: 404 });
     assertManageableLabels(raw);
     return { id, raw };
@@ -1197,11 +1224,7 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
             try {
               raw = await terminalGetViaClient(id);
             } catch (error) {
-              if (error instanceof HcRpcError) {
-                const status = error.kind === "not_found" ? 404 : error.kind === "unavailable" ? 503 : 502;
-                sendJson(res, status, { error: error.message });
-                return;
-              }
+              if (error instanceof HcRpcError) throw httpErrorFromRpc(error);
               sendJson(res, 502, { error: error instanceof Error ? error.message : String(error) });
               return;
             }
@@ -1796,11 +1819,7 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
             sendJson(res, 200, { id, output, complete, cols: dimensions.cols, rows: dimensions.rows });
             return;
           } catch (error) {
-            if (error instanceof HcRpcError) {
-              const status = error.kind === "not_found" ? 404 : error.kind === "unavailable" ? 503 : 502;
-              sendJson(res, status, { error: error.message });
-              return;
-            }
+            if (error instanceof HcRpcError) throw httpErrorFromRpc(error);
             // 连接中断时继续走既有 CLI 读取路径。
           }
         }
@@ -1828,14 +1847,13 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
         const action = pathname.endsWith("/kill") ? "kill" : "rm";
         if (unifiedClient?.isSubscribed()) {
           try {
-            const { id } = await resolveManageableTerminal(body.id);
+            const { id, raw } = await resolveManageableTerminal(body.id);
             const method = action === "kill" ? "terminal.kill" : "terminal.rm";
             await unifiedClient.request(method, { terminal: id }, { timeoutMs: 8000 });
-            const raw = findUnifiedTerminal(id);
-            const address = raw && typeof raw.address === "string" ? raw.address : id;
+            const address = typeof raw.address === "string" && raw.address ? raw.address : id;
             if (action === "kill") {
-              const existing = raw ?? liveTerminals.get(address) ?? { address };
-              liveTerminals.set(address, { ...existing, state: "finished", reason: "killed", exit_code: 1, status: null });
+              const existing = liveTerminals.get(address) ?? raw;
+              liveTerminals.set(address, { ...existing, address, state: "finished", reason: "killed", exit_code: 1, status: null });
               rebuildUnifiedSnapshot("unified-kill");
             } else {
               liveTerminals.delete(address);
@@ -1845,12 +1863,7 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
             sendJson(res, 200, { ok: true, action, id });
             return;
           } catch (error) {
-            if (error instanceof HcRpcError) {
-              const status = error.kind === "not_found" ? 404 : error.kind === "live" ? 409
-                : error.kind === "unavailable" ? 503 : error.kind === "invalid_params" ? 400 : 502;
-              sendJson(res, status, { error: error.message });
-              return;
-            }
+            if (error instanceof HcRpcError) throw httpErrorFromRpc(error);
             if ((error as { statusCode?: number }).statusCode) throw error;
             // 连接中断时继续走既有 CLI 操作路径。
           }
@@ -1874,27 +1887,14 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
           throw Object.assign(new Error("Remote terminals are not managed by this board"), { statusCode: 400 });
         }
         const viaUnified = Boolean(unifiedClient?.isSubscribed());
-        let raw: Record<string, unknown> | null = null;
-        if (viaUnified) {
-          raw = findUnifiedTerminal(id);
-          if (!raw && unifiedClient) {
-            try {
-              raw = await terminalGetViaClient(id);
-            } catch (error) {
-              if (error instanceof HcRpcError) {
-                const status = error.kind === "not_found" ? 404 : error.kind === "unavailable" ? 503 : 502;
-                sendJson(res, status, { error: error.message });
-                return;
-              }
-              raw = hcGetTerminal(id, { ...hcOptions, timeout: 2000 });
-            }
-          }
-          if (!raw) { sendJson(res, 404, { error: "Terminal not found" }); return; }
-        } else {
-          if (!hcAvailable({ ...hcOptions, timeout: 2000 })) { sendJson(res, 503, { error: "hc unavailable" }); return; }
-          raw = hcGetTerminal(id, { ...hcOptions, timeout: 2000 });
-          if (!raw) { sendJson(res, 404, { error: "Terminal not found" }); return; }
+        if (!viaUnified && !hcAvailable({ ...hcOptions, timeout: 2000 })) {
+          sendJson(res, 503, { error: "hc unavailable" });
+          return;
         }
+        const raw = viaUnified
+          ? await lookupUnifiedTerminalOrFallback(id)
+          : hcGetTerminal(id, { ...hcOptions, timeout: 2000 });
+        if (!raw) { sendJson(res, 404, { error: "Terminal not found" }); return; }
         assertManageableLabels(raw);
         const terminalState = typeof raw.state === "string" ? raw.state : "unknown";
         if (terminalState !== "live") { sendJson(res, 409, { error: "Terminal is not live" }); return; }
@@ -1904,14 +1904,7 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
             sendJson(res, 200, { ok: true, id, result });
             return;
           } catch (error) {
-            if (error instanceof HcRpcError) {
-              const status = error.kind === "not_found" ? 404
-                : error.kind === "finished" || error.kind === "live" ? 409
-                  : error.kind === "unavailable" ? 503
-                    : error.kind === "invalid_params" ? 400 : 502;
-              sendJson(res, status, { error: error.message });
-              return;
-            }
+            if (error instanceof HcRpcError) throw httpErrorFromRpc(error);
             // 连接中断时继续走既有 CLI 中断路径。
           }
         }
@@ -2060,7 +2053,7 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
           if (!stopped) rebuildUnifiedSnapshot("unified-disconnected");
         });
         const startPromise = client.start().then(() => true, () => false);
-        const started = await new Promise<boolean | "timeout">((resolveWait) => {
+        const started = await new Promise<"ready" | "fallback" | "timeout">((resolveWait) => {
           let settled = false;
           const timer = setTimeout(() => {
             if (settled) return;
@@ -2068,11 +2061,11 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
             resolveWait("timeout");
           }, 300);
           timer.unref?.();
-          void startPromise.then(() => {
+          void startPromise.then(ok => {
             if (settled) return;
             settled = true;
             clearTimeout(timer);
-            resolveWait(true);
+            resolveWait(ok ? "ready" : "fallback");
           });
         });
         if (started === "timeout") {

@@ -270,7 +270,7 @@ if (command === "connect") {
     return state.terminals.find(item => item.address === target || item.name === target) || null;
   }
   function snapshotTerminals(state) {
-    return state.terminals.map(item => ({
+    return state.terminals.filter(item => !item.skipSubscribe).map(item => ({
       ...item,
       labels: item.labels && typeof item.labels === "object" ? { ...item.labels } : {},
       cols: item.cols === undefined ? 80 : item.cols,
@@ -340,6 +340,8 @@ if (command === "connect") {
     for (const terminal of terminals) lastByAddress.set(terminal.address, terminal);
     let localSeq = seq;
     const lastMissed = state.missedToken === undefined ? null : state.missedToken;
+    const lastStaleToken = state.staleEventToken === undefined ? null : state.staleEventToken;
+    const lastInjectToken = state.injectEventToken === undefined ? null : state.injectEventToken;
     const emit = (type, terminal, data, eventSeq) => {
       if (!eventsSub) return;
       writeFrame(eventsSub.channel, 0, Buffer.from(JSON.stringify({
@@ -351,6 +353,8 @@ if (command === "connect") {
       localSeq,
       lastByAddress,
       lastMissed,
+      lastStaleToken,
+      lastInjectToken,
       timer: null,
       heartbeatTimer: null,
       emit,
@@ -359,6 +363,29 @@ if (command === "connect") {
       if (!eventsSub) return;
       const state = tryReadState();
       if (!state) return;
+      const staleToken = state.staleEventToken === undefined ? null : state.staleEventToken;
+      if (staleToken !== eventsSub.lastStaleToken) {
+        eventsSub.lastStaleToken = staleToken;
+        const rawEvent = state.staleEvent && typeof state.staleEvent === "object" ? state.staleEvent : {};
+        const staleSeq = Number.isInteger(state.staleEventSeq) ? state.staleEventSeq : eventsSub.localSeq;
+        writeFrame(eventsSub.channel, 0, Buffer.from(JSON.stringify({
+          jsonrpc: "2.0",
+          method: "event",
+          params: {
+            type: rawEvent.type || "created",
+            terminal: rawEvent.terminal || "t-stale",
+            seq: staleSeq,
+            data: rawEvent.data && typeof rawEvent.data === "object" ? rawEvent.data : {},
+          },
+        }) + "\n"));
+      }
+      const injectToken = state.injectEventToken === undefined ? null : state.injectEventToken;
+      if (injectToken !== eventsSub.lastInjectToken) {
+        eventsSub.lastInjectToken = injectToken;
+        const rawEvent = state.injectEvent && typeof state.injectEvent === "object" ? state.injectEvent : {};
+        eventsSub.localSeq += 1;
+        eventsSub.emit(rawEvent.type || "labels", rawEvent.terminal || "t-main", rawEvent.data && typeof rawEvent.data === "object" ? rawEvent.data : {}, eventsSub.localSeq);
+      }
       const missedToken = state.missedToken === undefined ? null : state.missedToken;
       if (missedToken !== eventsSub.lastMissed) {
         eventsSub.lastMissed = missedToken;
@@ -415,6 +442,10 @@ if (command === "connect") {
           eventsSub.localSeq += 1;
           eventsSub.emit("labels", address, { labels: terminal.labels || {} }, eventsSub.localSeq);
         }
+        if ((previous.keep ?? false) !== (terminal.keep ?? false)) {
+          eventsSub.localSeq += 1;
+          eventsSub.emit("keep", address, { keep: terminal.keep ?? false }, eventsSub.localSeq);
+        }
         if ((previous.cols ?? 80) !== (terminal.cols ?? 80) || (previous.rows ?? 24) !== (terminal.rows ?? 24)) {
           eventsSub.localSeq += 1;
           eventsSub.emit("size", address, { cols: terminal.cols, rows: terminal.rows }, eventsSub.localSeq);
@@ -444,6 +475,8 @@ if (command === "connect") {
     if (msg.method === "terminal.interrupt") { handleInterrupt(msg); return; }
     if (msg.method === "terminal.get") {
       const params = msg.params || {};
+      const forcedGetError = process.env.FAKE_HC_CONNECT_GET_ERROR;
+      if (forcedGetError) { replyError(msg.id, forcedGetError, forcedGetError); return; }
       const state = readState();
       const terminal = findTerminal(state, String(params.terminal || ""));
       if (!terminal) { replyError(msg.id, "not_found", "no terminal " + String(params.terminal || "")); return; }
@@ -526,13 +559,18 @@ if (command === "connect") {
     if (frame.kind === 2) {
       if (process.env.FAKE_HC_CONNECT_IGNORE_CLOSE === "1") return;
       attachment.closedByViewer = true;
-      withLock(() => {
-        const state = readState();
-        const entry = findTerminal(state, attachment.terminal);
-        if (entry && entry.state === "live") { entry.cols = attachment.originalDims.cols; entry.rows = attachment.originalDims.rows; writeState(state); }
-      });
-      writeFrame(frame.channel, 2, Buffer.alloc(0));
-      attachments.delete(frame.channel);
+      const finishClose = () => {
+        withLock(() => {
+          const state = readState();
+          const entry = findTerminal(state, attachment.terminal);
+          if (entry && entry.state === "live") { entry.cols = attachment.originalDims.cols; entry.rows = attachment.originalDims.rows; writeState(state); }
+        });
+        writeFrame(frame.channel, 2, Buffer.alloc(0));
+        attachments.delete(frame.channel);
+      };
+      const closeDelay = Number(process.env.FAKE_HC_CONNECT_CLOSE_DELAY_MS || 0);
+      if (closeDelay > 0) setTimeout(finishClose, closeDelay);
+      else finishClose();
       return;
     }
     if (frame.kind === 0) {
@@ -580,8 +618,18 @@ if (command === "connect") {
             framed: canFrame, generation: 1, keeps_running_after_logout: false,
             methods, version: "0.0.0-fake",
           };
-          process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result }) + "\n");
-          if (canFrame) framed = true;
+          const helloLine = JSON.stringify({ jsonrpc: "2.0", id: msg.id, result }) + "\n";
+          const helloDelay = Number(process.env.FAKE_HC_CONNECT_HELLO_DELAY_MS || 0);
+          if (helloDelay > 0) {
+            setTimeout(() => {
+              process.stdout.write(helloLine);
+              if (canFrame) framed = true;
+              pump();
+            }, helloDelay);
+          } else {
+            process.stdout.write(helloLine);
+            if (canFrame) framed = true;
+          }
         }
         continue;
       }

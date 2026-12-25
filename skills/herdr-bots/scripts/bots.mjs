@@ -7542,6 +7542,7 @@ var HcFramedClient = class extends EventEmitter2 {
   async subscribeEvents(params = {}) {
     const result = await this.requestInternal("events.subscribe", params, {
       timeoutMs: this.requestTimeoutMs,
+      allowBeforeSubscribe: true,
       onResult: (raw) => {
         const parsed2 = parseSubscribeSnapshot(raw);
         this.eventsChannel = parsed2.channel;
@@ -7555,6 +7556,7 @@ var HcFramedClient = class extends EventEmitter2 {
     this.everSubscribed = true;
     this.reconnectAttempts = 0;
     this.emit("snapshot", { seq: parsed.seq, terminals: parsed.terminals });
+    this.resolveConnectWaiters();
     return { seq: parsed.seq, terminals: parsed.terminals };
   }
   async openConnection(subscribeParams) {
@@ -7598,11 +7600,17 @@ var HcFramedClient = class extends EventEmitter2 {
     return await this.subscribeEvents(subscribeParams);
   }
   request(method, params = {}, options = {}) {
+    if (!this.isSubscribed()) {
+      return Promise.reject(new Error(`hc connect is not subscribed for ${method}`));
+    }
     return this.requestInternal(method, params, options);
   }
   requestInternal(method, params, options = {}) {
     if (this.stopped || this.state === "closed" || this.state === "idle" || this.state === "reconnecting") {
       return Promise.reject(new Error(`hc connect is not connected for ${method}`));
+    }
+    if (!options.allowBeforeSubscribe && !this.isSubscribed()) {
+      return Promise.reject(new Error(`hc connect is not subscribed for ${method}`));
     }
     const id = this.nextId++;
     const timeoutMs = Math.max(10, Math.floor(options.timeoutMs ?? this.requestTimeoutMs));
@@ -7753,11 +7761,14 @@ var HcFramedClient = class extends EventEmitter2 {
     const proc = this.childProc;
     let anyDetached = false;
     for (const session of [...this.attachSessions.values()]) {
-      if (!session.isDetached && !session.isRemoteClosed) {
-        try {
-          if (session.detach()) anyDetached = true;
-        } catch {
-        }
+      if (session.isRemoteClosed) continue;
+      if (session.isDetached) {
+        anyDetached = true;
+        continue;
+      }
+      try {
+        if (session.detach()) anyDetached = true;
+      } catch {
       }
     }
     if (proc && proc.pid !== void 0 && proc.exitCode === null && proc.signalCode === null) {
@@ -8057,11 +8068,14 @@ var HcFramedClient = class extends EventEmitter2 {
   }
   handleFrame(frame) {
     if (frame.channel === 0 && frame.kind === HC_FRAME_DATA) {
+      if (this.eventsChannel === 0 && frame.payload.length > 0) {
+        this.writeFrame(0, HC_FRAME_CREDIT, encodeCreditPayload(frame.payload.length));
+      }
       this.consumeJsonLines(frame.payload, "channelZero");
       return;
     }
     if (this.eventsChannel !== null && frame.channel === this.eventsChannel && frame.kind === HC_FRAME_DATA) {
-      if (frame.payload.length > 0 && this.eventsChannel >= 1) {
+      if (frame.payload.length > 0) {
         this.writeFrame(this.eventsChannel, HC_FRAME_CREDIT, encodeCreditPayload(frame.payload.length));
       }
       this.consumeJsonLines(frame.payload, "events");
@@ -8170,6 +8184,7 @@ var HcFramedClient = class extends EventEmitter2 {
       }
       const data = isRecordValue(params.data) ? params.data : {};
       const seq = typeof params.seq === "number" && Number.isFinite(params.seq) ? Math.floor(params.seq) : null;
+      if (seq !== null && seq <= this.lastSeq) return;
       const terminal = typeof params.terminal === "string" ? params.terminal : typeof data.address === "string" ? data.address : null;
       if (seq !== null) this.lastSeq = seq;
       this.emit("event", { type, terminal, data, seq });
@@ -8769,6 +8784,39 @@ data: ${JSON.stringify(data)}
     const raw = await unifiedClient.request("terminal.get", { terminal: id }, { timeoutMs: 2500 });
     return isRecord(raw) ? raw : null;
   }
+  function rpcErrorStatus(error) {
+    if (error.kind === "not_found") return 404;
+    if (error.kind === "unavailable") return 503;
+    if (error.kind === "invalid_params" || error.kind === "machine_unknown") return 400;
+    if (error.kind === "finished" || error.kind === "live") return 409;
+    return 502;
+  }
+  function httpErrorFromRpc(error) {
+    return Object.assign(new Error(error.message), { statusCode: rpcErrorStatus(error) });
+  }
+  async function lookupUnifiedTerminalOrFallback(id) {
+    const cached = findUnifiedTerminal(id);
+    if (cached) return cached;
+    if (unifiedClient?.isSubscribed()) {
+      try {
+        return await terminalGetViaClient(id);
+      } catch (error) {
+        if (error instanceof HcRpcError) {
+          if (error.kind === "not_found") return null;
+          throw httpErrorFromRpc(error);
+        }
+        if (!hcAvailable({ ...hcOptions, timeout: 2e3 })) {
+          throw Object.assign(new Error("hc unavailable"), { statusCode: 503 });
+        }
+        const fallback = hcGetTerminal(id, { ...hcOptions, timeout: 2e3 });
+        if (!fallback) {
+          throw Object.assign(new Error(error instanceof Error ? error.message : "hc terminal lookup failed"), { statusCode: 502 });
+        }
+        return fallback;
+      }
+    }
+    return hcGetTerminal(id, { ...hcOptions, timeout: 2e3 });
+  }
   function assertManageableLabels(raw) {
     const labels = isRecord(raw.labels) ? raw.labels : {};
     if (labels.kind === "board" || labels.kind === "board-link") {
@@ -8781,22 +8829,7 @@ data: ${JSON.stringify(data)}
     if (id.includes("/")) {
       throw Object.assign(new Error("Remote terminals are not managed by this board"), { statusCode: 400 });
     }
-    let raw = null;
-    if (unifiedMode) {
-      raw = findUnifiedTerminal(id);
-      if (!raw && unifiedClient?.isSubscribed()) {
-        try {
-          raw = await terminalGetViaClient(id);
-        } catch {
-          raw = null;
-        }
-      }
-      if (!raw && !unifiedClient?.isSubscribed()) {
-        raw = hcGetTerminal(id, { ...hcOptions, timeout: 2e3 });
-      }
-    } else {
-      raw = hcGetTerminal(id, { ...hcOptions, timeout: 2e3 });
-    }
+    const raw = unifiedMode ? await lookupUnifiedTerminalOrFallback(id) : hcGetTerminal(id, { ...hcOptions, timeout: 2e3 });
     if (!raw) throw Object.assign(new Error("Terminal not found"), { statusCode: 404 });
     assertManageableLabels(raw);
     return { id, raw };
@@ -9428,11 +9461,7 @@ data: ${JSON.stringify(payload)}
             try {
               raw = await terminalGetViaClient(id);
             } catch (error) {
-              if (error instanceof HcRpcError) {
-                const status = error.kind === "not_found" ? 404 : error.kind === "unavailable" ? 503 : 502;
-                sendJson(res, status, { error: error.message });
-                return;
-              }
+              if (error instanceof HcRpcError) throw httpErrorFromRpc(error);
               sendJson(res, 502, { error: error instanceof Error ? error.message : String(error) });
               return;
             }
@@ -9882,11 +9911,7 @@ data: ${JSON.stringify(metaPayload)}
             sendJson(res, 200, { id, output: output2, complete: complete2, cols: dimensions2.cols, rows: dimensions2.rows });
             return;
           } catch (error) {
-            if (error instanceof HcRpcError) {
-              const status = error.kind === "not_found" ? 404 : error.kind === "unavailable" ? 503 : 502;
-              sendJson(res, status, { error: error.message });
-              return;
-            }
+            if (error instanceof HcRpcError) throw httpErrorFromRpc(error);
           }
         }
         const result = hcRun(["read", id, "--lines", String(lines), "--json"], { env, timeout: 8e3 });
@@ -9916,14 +9941,13 @@ data: ${JSON.stringify(metaPayload)}
         const action = pathname.endsWith("/kill") ? "kill" : "rm";
         if (unifiedClient?.isSubscribed()) {
           try {
-            const { id: id2 } = await resolveManageableTerminal(body.id);
+            const { id: id2, raw } = await resolveManageableTerminal(body.id);
             const method2 = action === "kill" ? "terminal.kill" : "terminal.rm";
             await unifiedClient.request(method2, { terminal: id2 }, { timeoutMs: 8e3 });
-            const raw = findUnifiedTerminal(id2);
-            const address = raw && typeof raw.address === "string" ? raw.address : id2;
+            const address = typeof raw.address === "string" && raw.address ? raw.address : id2;
             if (action === "kill") {
-              const existing = raw ?? liveTerminals.get(address) ?? { address };
-              liveTerminals.set(address, { ...existing, state: "finished", reason: "killed", exit_code: 1, status: null });
+              const existing = liveTerminals.get(address) ?? raw;
+              liveTerminals.set(address, { ...existing, address, state: "finished", reason: "killed", exit_code: 1, status: null });
               rebuildUnifiedSnapshot("unified-kill");
             } else {
               liveTerminals.delete(address);
@@ -9933,11 +9957,7 @@ data: ${JSON.stringify(metaPayload)}
             sendJson(res, 200, { ok: true, action, id: id2 });
             return;
           } catch (error) {
-            if (error instanceof HcRpcError) {
-              const status = error.kind === "not_found" ? 404 : error.kind === "live" ? 409 : error.kind === "unavailable" ? 503 : error.kind === "invalid_params" ? 400 : 502;
-              sendJson(res, status, { error: error.message });
-              return;
-            }
+            if (error instanceof HcRpcError) throw httpErrorFromRpc(error);
             if (error.statusCode) throw error;
           }
         }
@@ -9962,35 +9982,14 @@ data: ${JSON.stringify(metaPayload)}
           throw Object.assign(new Error("Remote terminals are not managed by this board"), { statusCode: 400 });
         }
         const viaUnified = Boolean(unifiedClient?.isSubscribed());
-        let raw = null;
-        if (viaUnified) {
-          raw = findUnifiedTerminal(id);
-          if (!raw && unifiedClient) {
-            try {
-              raw = await terminalGetViaClient(id);
-            } catch (error) {
-              if (error instanceof HcRpcError) {
-                const status = error.kind === "not_found" ? 404 : error.kind === "unavailable" ? 503 : 502;
-                sendJson(res, status, { error: error.message });
-                return;
-              }
-              raw = hcGetTerminal(id, { ...hcOptions, timeout: 2e3 });
-            }
-          }
-          if (!raw) {
-            sendJson(res, 404, { error: "Terminal not found" });
-            return;
-          }
-        } else {
-          if (!hcAvailable({ ...hcOptions, timeout: 2e3 })) {
-            sendJson(res, 503, { error: "hc unavailable" });
-            return;
-          }
-          raw = hcGetTerminal(id, { ...hcOptions, timeout: 2e3 });
-          if (!raw) {
-            sendJson(res, 404, { error: "Terminal not found" });
-            return;
-          }
+        if (!viaUnified && !hcAvailable({ ...hcOptions, timeout: 2e3 })) {
+          sendJson(res, 503, { error: "hc unavailable" });
+          return;
+        }
+        const raw = viaUnified ? await lookupUnifiedTerminalOrFallback(id) : hcGetTerminal(id, { ...hcOptions, timeout: 2e3 });
+        if (!raw) {
+          sendJson(res, 404, { error: "Terminal not found" });
+          return;
         }
         assertManageableLabels(raw);
         const terminalState = typeof raw.state === "string" ? raw.state : "unknown";
@@ -10004,11 +10003,7 @@ data: ${JSON.stringify(metaPayload)}
             sendJson(res, 200, { ok: true, id, result });
             return;
           } catch (error) {
-            if (error instanceof HcRpcError) {
-              const status = error.kind === "not_found" ? 404 : error.kind === "finished" || error.kind === "live" ? 409 : error.kind === "unavailable" ? 503 : error.kind === "invalid_params" ? 400 : 502;
-              sendJson(res, status, { error: error.message });
-              return;
-            }
+            if (error instanceof HcRpcError) throw httpErrorFromRpc(error);
           }
         }
         if (!hcAvailable({ ...hcOptions, timeout: 2e3 })) {
@@ -10180,11 +10175,11 @@ data: ${JSON.stringify(lifecycle)}
             resolveWait("timeout");
           }, 300);
           timer.unref?.();
-          void startPromise.then(() => {
+          void startPromise.then((ok) => {
             if (settled) return;
             settled = true;
             clearTimeout(timer);
-            resolveWait(true);
+            resolveWait(ok ? "ready" : "fallback");
           });
         });
         if (started === "timeout") {

@@ -421,19 +421,33 @@ test("HcFramedClient multiplexes concurrent RPCs, events and multiple attach cha
   assert.equal(interactiveB.sendInput(Buffer.from("still-alive")), true);
   await waitFor(() => Buffer.concat(dataB).toString("utf8").includes("ECHO:still-alive"), 3000, "remaining channel keeps working");
   assert.equal(interactiveB.detach(), true);
-  assert.equal(fake.logs().some(entry => entry.cmd === "connect-frame" && entry.kind === HC_FRAME_CLOSE && entry.channel === observeA.channel), true);
-  assert.equal(fake.logs().some(entry => entry.cmd === "connect-frame" && entry.kind === HC_FRAME_CLOSE && entry.channel === interactiveB.channel), true);
+  await waitFor(() => fake.logs().some(entry => entry.cmd === "connect-frame" && entry.kind === HC_FRAME_CLOSE && entry.channel === observeA.channel), 3000, "observe CLOSE frame logged");
+  await waitFor(() => fake.logs().some(entry => entry.cmd === "connect-frame" && entry.kind === HC_FRAME_CLOSE && entry.channel === interactiveB.channel), 3000, "interactive CLOSE frame logged");
 
   fake.update(state => {
     state.missedToken = 1;
     const terminal = state.terminals.find(entry => entry.address === "t-a");
     terminal.cols = 130;
     terminal.rows = 44;
+    state.staleEventToken = 1;
+    state.staleEventSeq = 1;
+    state.staleEvent = {
+      type: "created",
+      terminal: "t-stale",
+      data: { address: "t-stale", name: "stale-one", cwd: root, state: "live", cols: 80, rows: 24, labels: {} },
+    };
   });
   await waitFor(() => misses.length > 0, 3000, "missed snapshot");
   const missedA = misses[misses.length - 1].terminals.find(terminal => terminal.address === "t-a") as { cols?: number; rows?: number };
   assert.equal(missedA.cols, 130);
   assert.equal(missedA.rows, 44);
+  await new Promise(resolvePromise => setTimeout(resolvePromise, 160));
+  assert.equal(events.some(entry => entry.terminal === "t-stale"), false, "events at or below the missed snapshot seq must be ignored");
+  fake.update(state => {
+    const terminal = state.terminals.find(entry => entry.address === "t-a");
+    terminal.title = "after-missed";
+  });
+  await waitFor(() => events.some(entry => entry.terminal === "t-a" && entry.type === "title"), 3000, "event above missed seq");
 
   await client.close();
   assert.equal(client.child, null);
@@ -459,8 +473,37 @@ test("HcFramedClient receives events.subscribe notifications on channel 0 when t
     state.terminals.push({ address: "t-zero-new", name: "zero-new", agent: "pi", cwd: root, state: "live", cols: 80, rows: 24, labels: {} });
   });
   await waitFor(() => events.some(entry => entry.type === "created" && entry.terminal === "t-zero-new"), 3000, "channel 0 event notification");
+  await waitFor(() => fake.logs().some(entry => entry.cmd === "connect-frame" && entry.channel === 0 && entry.kind === HC_FRAME_CREDIT), 3000, "channel 0 event credit");
   await client.close();
   assert.equal(client.child, null);
+});
+
+test("HcFramedClient resolves concurrent attaches after initial subscribe and rejects public requests while connecting", async t => {
+  const { root } = fixture(t);
+  const fake = installFakeHc(root);
+  const env = fakeEnv(fake, {
+    FAKE_HC_CONNECT_EVENTS: "1",
+    FAKE_HC_CONNECT_HELLO_DELAY_MS: "120",
+    FAKE_HC_CONNECT_INITIAL: "READY\r\n",
+  });
+  fake.update(state => {
+    state.terminals.push({ address: "t-early", name: "early-one", agent: "pi", cwd: root, state: "live", cols: 80, rows: 24, labels: {} });
+  });
+  const client = new HcFramedClient({ env, handshakeTimeoutMs: 2000, requestTimeoutMs: 2000 });
+  t.after(async () => { await client.close().catch(() => undefined); });
+  const startPromise = client.start();
+  assert.equal(client.isConnecting(), true);
+  await assert.rejects(client.request("terminal.get", { terminal: "t-early" }), /not subscribed|not connected/i);
+  const attachPromise = client.attach({ terminal: "t-early", cols: 90, rows: 28, history: 10, observe: true });
+  const [snapshot, session] = await Promise.all([startPromise, attachPromise]);
+  assert.equal(snapshot.terminals.length, 1);
+  assert.equal(session.cols, 90);
+  assert.equal(session.rows, 28);
+  const data: Buffer[] = [];
+  session.on("data", (chunk: Buffer) => data.push(chunk));
+  await waitFor(() => Buffer.concat(data).toString("utf8").includes("READY"), 2000, "attach data after delayed subscribe");
+  assert.equal(client.isSubscribed(), true);
+  await client.close();
 });
 
 test("HcFramedClient drops pending work, reconnects with bounded backoff and re-subscribes a fresh snapshot", async t => {

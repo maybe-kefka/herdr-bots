@@ -1264,6 +1264,59 @@ test("unified hc connect events.subscribe maintains terminal state, SSE, size, l
   const size = await observe.nextEvent("size", frame => (frame.json as { cols?: number; rows?: number }).cols === 140, 3000);
   assert.deepEqual(size.json, { id: "t-main", cols: 140, rows: 50 });
 
+  fake.update(state => {
+    state.terminals.push({ address: "t-remove", name: "remove-one", agent: "pi", cwd: home, state: "live", cols: 80, rows: 24, labels: {} });
+  });
+  await sse.nextEvent("terminals", frame => (frame.json as { terminals?: Array<{ address: string }> }).terminals?.some(terminal => terminal.address === "t-remove") === true, 3000);
+  fake.update(state => {
+    state.terminals = state.terminals.filter((terminal: { address: string }) => terminal.address !== "t-remove");
+  });
+  await sse.nextEvent("terminals", frame => (frame.json as { terminals?: Array<{ address: string }> }).terminals?.some(terminal => terminal.address === "t-remove") === false, 3000);
+
+  fake.update(state => {
+    state.missedToken = 1;
+    const terminal = state.terminals.find((entry: { address: string }) => entry.address === "t-main");
+    terminal.cols = 133;
+    terminal.rows = 44;
+    state.staleEventToken = 1;
+    state.staleEventSeq = 1;
+    state.staleEvent = {
+      type: "created",
+      terminal: "t-stale",
+      data: { address: "t-stale", name: "stale-one", cwd: home, state: "live", cols: 80, rows: 24, labels: {} },
+    };
+  });
+  await sse.nextEvent("terminals", frame => {
+    const terminal = (frame.json as { terminals?: Array<{ address: string; cols?: number; rows?: number }> }).terminals
+      ?.find(entry => entry.address === "t-main");
+    return terminal?.cols === 133 && terminal?.rows === 44;
+  }, 3000);
+  await new Promise(resolvePromise => setTimeout(resolvePromise, 250));
+  const afterMissed = await request(info, "/api/terminals?scope=all").then(response => response.json());
+  assert.equal(afterMissed.terminals.some((terminal: { address: string }) => terminal.address === "t-stale"), false,
+    "events at or below the missed snapshot seq are ignored");
+  fake.update(state => {
+    const terminal = state.terminals.find((entry: { address: string }) => entry.address === "t-main");
+    terminal.labels = { ...(terminal.labels || {}), afterMissed: "yes" };
+  });
+  await sse.nextEvent("terminals", frame => {
+    const terminal = (frame.json as { terminals?: Array<{ address: string; labels?: Record<string, string> }> }).terminals
+      ?.find(entry => entry.address === "t-main");
+    return terminal?.labels?.afterMissed === "yes";
+  }, 3000);
+
+  fake.update(state => {
+    const terminal = state.terminals.find((entry: { address: string }) => entry.address === "t-main");
+    terminal.keep = true;
+    state.injectEventToken = 1;
+    state.injectEvent = { type: "lost", terminal: "t-main", data: { reason: "holder_lost" } };
+  });
+  await new Promise(resolvePromise => setTimeout(resolvePromise, 160));
+  const afterMetadataEvents = await request(info, "/api/terminals?scope=all").then(response => response.json());
+  const metadataView = afterMetadataEvents.terminals.find((terminal: { address: string }) => terminal.address === "t-main");
+  assert.equal(metadataView?.state, "live", "keep/lost metadata events merge without removing or finishing the terminal");
+  assert.equal(afterMetadataEvents.terminals.filter((terminal: { address: string }) => terminal.address === "t-main").length, 1);
+
   await request(info, "/api/sessions/acquire", {
     method: "POST", body: JSON.stringify({ sessionId: "s-events", hcTerminal: "t-new", home }),
   });
@@ -1505,3 +1558,82 @@ test("POST /api/terminals/interrupt falls back to hc interrupt CLI with timeout 
   await controller.stop();
 });
 
+test("controller.stop sends CLOSE and waits graceful detach on open unified streams before terminating hc connect", async t => {
+  const { root, home } = fixture(t);
+  const fake = installFakeHc(root);
+  const env = fake.env({
+    ...cleanEnv(),
+    FAKE_HC_CONNECT_EVENTS: "1",
+    FAKE_HC_CONNECT_ECHO: "1",
+    FAKE_HC_CONNECT_INITIAL: "READY\r\n",
+    FAKE_HC_CONNECT_CLOSE_DELAY_MS: "100",
+  });
+  fake.update(state => {
+    state.terminals.push({ address: "t-stop", name: "stop-one", agent: "pi", cwd: home, state: "live", cols: 90, rows: 28, labels: {} });
+  });
+  const { controller, info } = await startController(t, {
+    home, hcEnabled: true, pollIntervalMs: 5000, deliveryIntervalMs: 5000, env,
+    interactiveDetachGraceMs: 220, terminalObserverKillGraceMs: 200,
+  });
+  const stream = await openSse(info, "/api/terminals/stream?id=t-stop&mode=interactive&history=10&cols=100&rows=30");
+  t.after(() => stream.close());
+  const meta = await stream.nextEvent("meta");
+  assert.equal((meta.json as { mode: string }).mode, "interactive");
+  await stream.nextEvent("chunk", frame => Buffer.from((frame.json as { data: string }).data, "base64").toString("utf8").includes("READY"));
+  const attachLog = fake.logs().find(entry => entry.cmd === "connect-attach");
+  assert.ok(attachLog);
+  assert.equal(fake.readState().terminals.find((entry: { address: string }) => entry.address === "t-stop").cols, 100);
+
+  await controller.stop();
+  const terminal = fake.readState().terminals.find((entry: { address: string }) => entry.address === "t-stop");
+  assert.equal(terminal.state, "live");
+  assert.equal(terminal.cols, 90, "graceful CLOSE restores the target viewport before SIGTERM");
+  assert.equal(terminal.rows, 28);
+  assert.ok(fake.logs().some(entry => entry.cmd === "connect-frame" && entry.kind === 2 && entry.channel === attachLog.channel));
+  await waitFor(async () => fakeConnectProcessCount(fake.binDir), count => count === 0, 3000);
+});
+
+test("unified terminal lookup maps RPC failures and updates the resolved address on cache misses", async t => {
+  const { root, home } = fixture(t);
+  const fake = installFakeHc(root);
+  const env = fake.env({ ...cleanEnv(), FAKE_HC_CONNECT_EVENTS: "1" });
+  fake.update(state => {
+    state.terminals.push(
+      { address: "t-hidden-kill", name: "hidden-kill", agent: "pi", cwd: home, state: "live", cols: 80, rows: 24, labels: {}, skipSubscribe: true },
+      { address: "t-hidden-rm", name: "hidden-rm", agent: "bash", cwd: home, state: "finished", exit_code: 0, labels: {}, skipSubscribe: true },
+    );
+  });
+  const { controller, info } = await startController(t, {
+    home, hcEnabled: true, pollIntervalMs: 5000, deliveryIntervalMs: 5000, env,
+  });
+  const post = (path: string, body: unknown) => request(info, path, {
+    method: "POST", headers: { Origin: info.url, "Sec-Fetch-Site": "same-origin" }, body: JSON.stringify(body),
+  });
+  assert.equal((await post("/api/terminals/kill", { id: "hidden-kill" })).status, 200);
+  let listed = await request(info, "/api/terminals?scope=all").then(response => response.json());
+  const killedView = listed.terminals.find((terminal: { address: string }) => terminal.address === "t-hidden-kill");
+  assert.equal(killedView?.state, "finished");
+  assert.equal(listed.terminals.some((terminal: { address: string }) => terminal.address === "hidden-kill"), false,
+    "kill updates liveTerminals by the resolved address, not the name input");
+  assert.equal((await post("/api/terminals/rm", { id: "hidden-rm" })).status, 200);
+  listed = await request(info, "/api/terminals?scope=all").then(response => response.json());
+  assert.equal(listed.terminals.some((terminal: { address: string }) => terminal.address === "t-hidden-rm" || terminal.address === "hidden-rm"), false);
+  await controller.stop();
+
+  const errFixture = fixture(t);
+  const errFake = installFakeHc(errFixture.root);
+  const errEnv = errFake.env({ ...cleanEnv(), FAKE_HC_CONNECT_EVENTS: "1", FAKE_HC_CONNECT_GET_ERROR: "unavailable" });
+  errFake.update(state => {
+    state.terminals.push({ address: "t-known", name: "known-one", agent: "pi", cwd: errFixture.home, state: "live", cols: 80, rows: 24, labels: {} });
+  });
+  const err = await startController(t, {
+    home: errFixture.home, hcEnabled: true, pollIntervalMs: 5000, deliveryIntervalMs: 5000, env: errEnv,
+  });
+  const errPost = (path: string, body: unknown) => request(err.info, path, {
+    method: "POST", headers: { Origin: err.info.url, "Sec-Fetch-Site": "same-origin" }, body: JSON.stringify(body),
+  });
+  assert.equal((await errPost("/api/terminals/kill", { id: "t-missing" })).status, 503,
+    "non-not_found RPC errors keep their status instead of becoming 404");
+  assert.equal((await errPost("/api/terminals/rm", { id: "t-missing" })).status, 503);
+  await err.controller.stop();
+});
