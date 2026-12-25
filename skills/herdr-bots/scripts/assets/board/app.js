@@ -514,11 +514,11 @@
       /* @__PURE__ */ a3("path", { d: "M11.5 7.5c0 2.25-2 3.25-7 3.25" })
     ] })
   };
-  function Icon({ name, size = 14 }) {
+  function Icon({ name, size = 14, class: extra }) {
     return /* @__PURE__ */ a3(
       "svg",
       {
-        class: "ico",
+        class: `inline-block shrink-0 align-[-2px]${extra ? ` ${extra}` : ""}`,
         width: size,
         height: size,
         viewBox: "0 0 16 16",
@@ -536,10 +536,19 @@
   // src/board-ui/shared/ui/Toast.tsx
   function Toast({ toast }) {
     if (!toast) return null;
-    return /* @__PURE__ */ a3("div", { class: `toast${toast.kind === "error" ? " is-error" : ""}`, role: "status", "aria-live": "polite", children: [
-      /* @__PURE__ */ a3(Icon, { name: toast.kind === "error" ? "alert" : "checkCircle", size: 15 }),
-      /* @__PURE__ */ a3("span", { children: toast.message })
-    ] }, toast.id);
+    return /* @__PURE__ */ a3(
+      "div",
+      {
+        class: `fixed right-5 bottom-[18px] z-[90] inline-flex max-w-[calc(100vw-32px)] items-center gap-2 rounded-md border px-[14px] py-[9px] text-[13px] font-medium shadow-[0_10px_28px_rgba(0,0,0,0.28)] ${toast.kind === "error" ? "border-[#7f1d1d] bg-[#3b1214] text-[#f3f6fa]" : "border-[#2b3646] bg-[#141a24] text-[#f3f6fa]"}`,
+        role: "status",
+        "aria-live": "polite",
+        children: [
+          /* @__PURE__ */ a3(Icon, { name: toast.kind === "error" ? "alert" : "checkCircle", size: 15 }),
+          /* @__PURE__ */ a3("span", { children: toast.message })
+        ]
+      },
+      toast.id
+    );
   }
 
   // src/board-ui/entities/ask-item/model.ts
@@ -1084,7 +1093,40 @@
     return { splitFile, splitFileRef, openFile, closeFile };
   }
 
+  // src/board-ui/shared/ui/Dot.tsx
+  var DOT_BASE = "inline-block h-[7px] w-[7px] shrink-0 rounded-full";
+  var DOT_TONES = {
+    working: "bg-working",
+    attention: "bg-attention",
+    warn: "bg-attention",
+    needs_attention: "bg-attention",
+    idle: "bg-idle",
+    finished: "bg-ok",
+    ok: "bg-ok",
+    "ok pulse": "bg-ok animate-live-pulse",
+    danger: "bg-danger",
+    "working pulse": "bg-working animate-live-pulse",
+    "danger pulse": "bg-danger animate-live-pulse"
+  };
+  function Dot({ tone, class: extra }) {
+    const toneClass = DOT_TONES[tone];
+    return /* @__PURE__ */ a3("span", { class: extra ? `${DOT_BASE} ${toneClass} ${extra}` : `${DOT_BASE} ${toneClass}`, "aria-hidden": "true" });
+  }
+
   // src/board-ui/widgets/sidebar/Sidebar.tsx
+  var CONN_BADGE_BASE = "ml-auto inline-flex h-[19px] min-w-[19px] shrink-0 items-center justify-center rounded-pill border px-[5px] font-mono text-[10px] leading-none font-[650] tracking-normal tabular-nums transition-[background-color,color,border-color] duration-[160ms] ease-out";
+  var CONN_TONES = {
+    active: "border-line-strong bg-inset text-ink",
+    countdown: "border-line-strong bg-subtle text-ink-secondary",
+    muted: "border-hairline bg-inset text-muted"
+  };
+  var NAV_BTN_BASE = "flex w-full cursor-pointer items-center justify-between gap-2 rounded-[7px] border-0 px-2.5 py-[7px] text-left text-[13px] transition-colors duration-[120ms] ease-out";
+  var NAV_BTN_IDLE = "bg-transparent font-medium text-ink-secondary hover:bg-inset hover:text-ink";
+  var NAV_BTN_ACTIVE = "bg-surface font-semibold text-ink shadow-[0_1px_2px_rgba(17,22,31,0.05),0_0_0_1px_var(--color-hairline)]";
+  var NAV_LEFT = "inline-flex min-w-0 items-center gap-[9px]";
+  var NAV_COUNT = "font-mono text-[11.5px]";
+  var NAV_COUNT_IDLE = "text-muted";
+  var NAV_COUNT_DANGER = "font-semibold text-danger";
   function Sidebar({
     lifecycle,
     clockNow,
@@ -1099,20 +1141,22 @@
     onOpenTerminal
   }) {
     const badge = connectionBadgeInfo(lifecycle, clockNow);
-    return /* @__PURE__ */ a3("aside", { class: "c-sidebar", "aria-label": "\u5BFC\u822A\u4E0E\u5DE5\u4F5C\u533A", children: [
-      /* @__PURE__ */ a3("div", { class: "c-side-brand", children: [
-        /* @__PURE__ */ a3("svg", { class: "c-brand-mark", width: "22", height: "22", viewBox: "0 0 22 22", fill: "none", "aria-hidden": "true", children: [
+    const navClass = (active) => `${NAV_BTN_BASE} ${active ? NAV_BTN_ACTIVE : NAV_BTN_IDLE}`;
+    return /* @__PURE__ */ a3("aside", { class: "flex min-h-0 flex-col border-r border-hairline bg-subtle max-[820px]:min-w-0 max-[820px]:border-r-0 max-[820px]:border-b max-[820px]:border-hairline", "aria-label": "\u5BFC\u822A\u4E0E\u5DE5\u4F5C\u533A", children: [
+      /* @__PURE__ */ a3("div", { class: "flex h-[52px] shrink-0 items-center gap-[7px] border-b border-hairline pr-4 pl-5 max-[1180px]:gap-[5px] max-[1180px]:pr-2.5 max-[1180px]:pl-[14px]", children: [
+        /* @__PURE__ */ a3("svg", { class: "block shrink-0", width: "22", height: "22", viewBox: "0 0 22 22", fill: "none", "aria-hidden": "true", children: [
           /* @__PURE__ */ a3("rect", { width: "22", height: "22", rx: "6", fill: "#1e293b" }),
           /* @__PURE__ */ a3("rect", { x: "5", y: "6", width: "3", height: "10", rx: "1", fill: "#ffffff", "fill-opacity": "0.94" }),
           /* @__PURE__ */ a3("rect", { x: "9.5", y: "6", width: "3", height: "6.5", rx: "1", fill: "#ffffff", "fill-opacity": "0.74" }),
           /* @__PURE__ */ a3("rect", { x: "14", y: "6", width: "3", height: "8.5", rx: "1", fill: "#ffffff", "fill-opacity": "0.54" })
         ] }),
-        /* @__PURE__ */ a3("span", { class: "c-brand-title", children: "herdr-bots" }),
-        /* @__PURE__ */ a3("span", { class: "c-brand-sub", children: "board" }),
+        /* @__PURE__ */ a3("span", { class: "text-[14px] leading-none font-bold tracking-[-0.02em] whitespace-nowrap text-ink", children: "herdr-bots" }),
+        /* @__PURE__ */ a3("span", { class: "rounded-[5px] border border-hairline bg-surface px-1.5 py-[3px] font-mono text-[10.5px] leading-none whitespace-nowrap text-muted", children: "board" }),
         /* @__PURE__ */ a3(
           "span",
           {
-            class: `c-conn-badge is-${badge.tone}`,
+            class: `${CONN_BADGE_BASE} ${CONN_TONES[badge.tone]}`,
+            "data-tone": badge.tone,
             role: "status",
             title: badge.title,
             "aria-label": badge.title,
@@ -1121,78 +1165,78 @@
           }
         )
       ] }),
-      /* @__PURE__ */ a3("div", { class: "c-side-scroll", children: [
-        /* @__PURE__ */ a3("nav", { class: "c-nav-list", "aria-label": "\u89C6\u56FE\u5207\u6362", children: [
-          /* @__PURE__ */ a3("button", { type: "button", class: `c-nav-btn${view === "inbox" ? " active" : ""}`, onClick: () => onSelectView("inbox"), children: [
-            /* @__PURE__ */ a3("span", { class: "c-nav-left", children: [
+      /* @__PURE__ */ a3("div", { class: "flex min-h-0 flex-1 flex-col gap-[22px] overflow-y-auto px-2.5 pt-[14px] pb-16 max-[820px]:gap-3 max-[820px]:px-3 max-[820px]:pt-2.5 max-[820px]:pb-[14px]", children: [
+        /* @__PURE__ */ a3("nav", { class: "flex flex-col gap-[2px]", "aria-label": "\u89C6\u56FE\u5207\u6362", children: [
+          /* @__PURE__ */ a3("button", { type: "button", class: navClass(view === "inbox"), onClick: () => onSelectView("inbox"), children: [
+            /* @__PURE__ */ a3("span", { class: NAV_LEFT, children: [
               /* @__PURE__ */ a3(Icon, { name: "inbox", size: 14 }),
               /* @__PURE__ */ a3("span", { children: "\u5F85\u5904\u7406" })
             ] }),
-            counts.inbox ? /* @__PURE__ */ a3("span", { class: "c-nav-count", children: counts.inbox }) : null
+            counts.inbox ? /* @__PURE__ */ a3("span", { class: `${NAV_COUNT} ${NAV_COUNT_IDLE}`, children: counts.inbox }) : null
           ] }),
-          /* @__PURE__ */ a3("button", { type: "button", class: `c-nav-btn${view === "failed" ? " active" : ""}`, onClick: () => onSelectView("failed"), children: [
-            /* @__PURE__ */ a3("span", { class: "c-nav-left", children: [
+          /* @__PURE__ */ a3("button", { type: "button", class: navClass(view === "failed"), onClick: () => onSelectView("failed"), children: [
+            /* @__PURE__ */ a3("span", { class: NAV_LEFT, children: [
               /* @__PURE__ */ a3(Icon, { name: "alert", size: 14 }),
               /* @__PURE__ */ a3("span", { children: "\u6295\u9012\u5F02\u5E38" })
             ] }),
-            counts.failed ? /* @__PURE__ */ a3("span", { class: "c-nav-count is-danger", children: counts.failed }) : null
+            counts.failed ? /* @__PURE__ */ a3("span", { class: `${NAV_COUNT} ${NAV_COUNT_DANGER}`, children: counts.failed }) : null
           ] }),
-          /* @__PURE__ */ a3("button", { type: "button", class: `c-nav-btn${view === "archived" ? " active" : ""}`, onClick: () => onSelectView("archived"), children: [
-            /* @__PURE__ */ a3("span", { class: "c-nav-left", children: [
+          /* @__PURE__ */ a3("button", { type: "button", class: navClass(view === "archived"), onClick: () => onSelectView("archived"), children: [
+            /* @__PURE__ */ a3("span", { class: NAV_LEFT, children: [
               /* @__PURE__ */ a3(Icon, { name: "checkCircle", size: 14 }),
               /* @__PURE__ */ a3("span", { children: "\u5DF2\u5F52\u6863" })
             ] }),
-            counts.archived ? /* @__PURE__ */ a3("span", { class: "c-nav-count", children: counts.archived }) : null
+            counts.archived ? /* @__PURE__ */ a3("span", { class: `${NAV_COUNT} ${NAV_COUNT_IDLE}`, children: counts.archived }) : null
           ] }),
-          /* @__PURE__ */ a3("button", { type: "button", class: `c-nav-btn${view === "all" ? " active" : ""}`, onClick: () => onSelectView("all"), children: [
-            /* @__PURE__ */ a3("span", { class: "c-nav-left", children: [
+          /* @__PURE__ */ a3("button", { type: "button", class: navClass(view === "all"), onClick: () => onSelectView("all"), children: [
+            /* @__PURE__ */ a3("span", { class: NAV_LEFT, children: [
               /* @__PURE__ */ a3(Icon, { name: "layers", size: 14 }),
               /* @__PURE__ */ a3("span", { children: "\u5168\u90E8" })
             ] }),
-            /* @__PURE__ */ a3("span", { class: "c-nav-count", children: counts.filtered })
+            /* @__PURE__ */ a3("span", { class: `${NAV_COUNT} ${NAV_COUNT_IDLE}`, children: counts.filtered })
           ] })
         ] }),
-        /* @__PURE__ */ a3("div", { class: "c-side-section", children: [
-          /* @__PURE__ */ a3("div", { class: "c-side-group-label", children: "\u5DE5\u4F5C\u533A" }),
-          /* @__PURE__ */ a3("div", { class: "c-nav-list", children: [
+        /* @__PURE__ */ a3("div", { class: "flex flex-col gap-1", children: [
+          /* @__PURE__ */ a3("div", { class: "px-2.5 pb-1 text-[11.5px] font-[550] text-muted", children: "\u5DE5\u4F5C\u533A" }),
+          /* @__PURE__ */ a3("div", { class: "flex flex-col gap-[2px]", children: [
             /* @__PURE__ */ a3(
               "button",
               {
                 type: "button",
-                class: `c-nav-btn c-ws-btn${selectedWorkspace === "all" ? " active" : ""}`,
+                class: navClass(selectedWorkspace === "all"),
                 onClick: () => onSelectWorkspace("all"),
-                children: /* @__PURE__ */ a3("span", { class: "c-nav-left", children: /* @__PURE__ */ a3("span", { children: "\u5168\u90E8" }) })
+                children: /* @__PURE__ */ a3("span", { class: NAV_LEFT, children: /* @__PURE__ */ a3("span", { children: "\u5168\u90E8" }) })
               }
             ),
             workspaces.map((workspace) => /* @__PURE__ */ a3(
               "button",
               {
                 type: "button",
-                class: `c-nav-btn c-ws-btn${selectedWorkspace === workspace ? " active" : ""}`,
+                class: navClass(selectedWorkspace === workspace),
                 title: workspace,
                 onClick: () => onSelectWorkspace(workspace),
                 children: [
-                  /* @__PURE__ */ a3("span", { class: "c-nav-left", children: /* @__PURE__ */ a3("span", { children: baseName(workspace) }) }),
-                  workspace === hostHome ? /* @__PURE__ */ a3("span", { class: "c-ws-host", children: "\u4E3B" }) : null
+                  /* @__PURE__ */ a3("span", { class: NAV_LEFT, children: /* @__PURE__ */ a3("span", { children: baseName(workspace) }) }),
+                  workspace === hostHome ? /* @__PURE__ */ a3("span", { class: "text-[11px] text-muted", children: "\u4E3B" }) : null
                 ]
               },
               workspace
             ))
           ] })
         ] }),
-        attentionTerms.length ? /* @__PURE__ */ a3("div", { class: "c-side-section", children: [
-          /* @__PURE__ */ a3("div", { class: "c-side-group-label", children: "\u963B\u585E\u7EC8\u7AEF" }),
-          /* @__PURE__ */ a3("div", { class: "c-pulse-list", children: attentionTerms.map((terminal) => /* @__PURE__ */ a3(
+        attentionTerms.length ? /* @__PURE__ */ a3("div", { class: "flex flex-col gap-1", children: [
+          /* @__PURE__ */ a3("div", { class: "px-2.5 pb-1 text-[11.5px] font-[550] text-muted", children: "\u963B\u585E\u7EC8\u7AEF" }),
+          /* @__PURE__ */ a3("div", { class: "flex flex-col gap-[2px]", children: attentionTerms.map((terminal) => /* @__PURE__ */ a3(
             "button",
             {
               type: "button",
-              class: "c-pulse-btn",
+              class: "group flex w-full cursor-pointer items-center gap-2 rounded-[7px] border-0 bg-transparent px-2.5 py-1.5 text-left transition-colors duration-[120ms] ease-out hover:bg-inset",
               title: `\u70B9\u51FB\u68C0\u89C6\u7EC8\u7AEF ${terminal.address}`,
               onClick: () => onOpenTerminal(terminal.address),
               children: [
-                /* @__PURE__ */ a3("span", { class: "dot warn" }),
-                /* @__PURE__ */ a3("span", { class: "c-pulse-name", children: terminal.name || terminal.address }),
-                /* @__PURE__ */ a3("span", { class: "c-pulse-addr mono", children: terminal.address })
+                /* @__PURE__ */ a3(Dot, { tone: "attention" }),
+                /* @__PURE__ */ a3("span", { class: "flex-1 overflow-hidden text-ellipsis whitespace-nowrap text-[12.5px] text-ink-secondary group-hover:text-ink", children: terminal.name || terminal.address }),
+                /* @__PURE__ */ a3("span", { class: "shrink-0 font-mono text-[11px] tabular-nums text-muted", children: terminal.address })
               ]
             },
             terminal.address
@@ -1201,6 +1245,35 @@
       ] })
     ] });
   }
+
+  // src/board-ui/shared/ui/classes.ts
+  var BTN_BASE = "inline-flex items-center justify-center gap-1.5 rounded-sm border font-medium leading-[1.25] whitespace-nowrap transition-[background-color,border-color,color,box-shadow] duration-[140ms] ease-out enabled:active:translate-y-[0.5px] disabled:cursor-not-allowed disabled:opacity-[0.42]";
+  var BTN_SIZE = "px-3 py-[7px] text-[13px]";
+  var BTN_SM = "px-2.5 py-[5px] text-[12.5px]";
+  var BTN_DEFAULT = "border-control bg-surface text-ink shadow-[0_1px_1.5px_rgba(17,22,31,0.03)] enabled:hover:border-line-strong enabled:hover:bg-hover";
+  var BTN_PRIMARY = "border-accent bg-accent text-accent-ink shadow-[0_1px_2px_rgba(29,78,216,0.22)] enabled:hover:border-accent-hover enabled:hover:bg-accent-hover";
+  var BTN_GHOST = "border-transparent bg-transparent text-ink-secondary shadow-none enabled:hover:border-transparent enabled:hover:bg-subtle enabled:hover:text-ink";
+  var BTN_DANGER_SUBTLE = "border-transparent bg-transparent text-ink-secondary shadow-none enabled:hover:border-danger-border enabled:hover:bg-danger-soft enabled:hover:text-danger";
+  var CHIP_BASE = "inline-flex items-center gap-1 whitespace-nowrap rounded-[5px] border border-hairline bg-subtle px-[7px] py-[2px] text-[11.5px] text-ink-secondary";
+  var BADGE_BASE = "inline-flex items-center gap-[5px] whitespace-nowrap rounded-pill border px-2 py-[2px] text-[11.5px] font-medium leading-[1.4]";
+  var BADGE_TONES = {
+    neutral: "border-hairline bg-subtle text-ink-secondary",
+    working: "border-transparent bg-working-soft text-working",
+    attention: "border-transparent bg-attention-soft text-attention",
+    warn: "border-transparent bg-attention-soft text-attention",
+    ok: "border-transparent bg-ok-soft text-ok",
+    danger: "border-transparent bg-danger-soft text-danger"
+  };
+  var EMPTY_STATE = "rounded-md border border-dashed border-line-strong px-[18px] py-7 text-center text-[13px] text-muted";
+  var EMPTY_STATE_COMPACT = "rounded-md border border-dashed border-line-strong px-2.5 py-4 text-center text-[12px] text-muted";
+  var FIELD_CONTROL_BASE = "w-full rounded-[8px] px-3 py-[9px] text-[13.5px] leading-[1.48] shadow-[0_1px_2px_rgba(17,22,31,0.025)] transition-[border-color,box-shadow,background-color] duration-150 ease-out placeholder:text-muted/75 focus:outline-none";
+  var FIELD_CONTROL = "border border-control bg-surface text-ink hover:border-line-strong focus:border-focus focus:shadow-[0_0_0_3px_var(--color-focus-ring)]";
+  var FIELD_CONTROL_ERROR = "border border-danger bg-[color-mix(in_srgb,var(--color-danger-soft)_35%,var(--color-surface))] focus:border-danger focus:shadow-[0_0_0_3px_rgba(185,28,28,0.14)]";
+  var SEG_CONTROL = "inline-flex items-center gap-[2px] rounded-sm border border-hairline bg-subtle p-[2px]";
+  var SEG_BTN = "cursor-pointer rounded-[4px] px-[9px] py-1 text-[12px] font-medium whitespace-nowrap transition-[background-color,color] duration-[140ms] ease-out hover:text-ink";
+  var SEG_BTN_ACTIVE = "bg-surface text-ink shadow-card";
+  var SEG_BTN_IDLE = "bg-transparent text-ink-secondary";
+  var TOGGLE_TRACK = "absolute inset-0 rounded-pill bg-line-strong transition-[background-color] duration-[160ms] ease-out after:absolute after:top-[2px] after:left-[2px] after:h-4 after:w-4 after:rounded-full after:bg-white after:shadow-[0_1px_2.5px_rgba(15,23,42,0.24)] after:transition-transform after:duration-[160ms] after:ease-out peer-checked:bg-accent peer-checked:after:translate-x-4 peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-focus";
 
   // src/board-ui/shared/lib/text.ts
   function formatAnswerValue(value) {
@@ -1242,6 +1315,9 @@
   }
 
   // src/board-ui/entities/ask-item/ui.tsx
+  var ROW_BASE = "relative isolate flex w-full cursor-pointer flex-col gap-1.5 border-0 border-b border-hairline px-4 py-[14px] text-left transition-colors duration-[120ms] ease-out";
+  var ROW_IDLE = "bg-transparent hover:bg-hover";
+  var ROW_ACTIVE = "bg-hover shadow-[inset_2.5px_0_0_var(--color-ink-secondary)] hover:bg-hover";
   function AskItemRow({
     item,
     active,
@@ -1249,26 +1325,26 @@
     onSelect
   }) {
     const key = itemKey(item);
-    const stateNote = isFailedItem(item) ? /* @__PURE__ */ a3("span", { class: "c-row-state is-danger", children: "\u6295\u9012\u5931\u8D25" }) : isDelivering(item) ? /* @__PURE__ */ a3("span", { class: "c-row-state is-muted", children: "\u6295\u9012\u4E2D" }) : null;
+    const stateNote = isFailedItem(item) ? /* @__PURE__ */ a3("span", { class: "font-[550] text-danger", children: "\u6295\u9012\u5931\u8D25" }) : isDelivering(item) ? /* @__PURE__ */ a3("span", { class: "font-[550] text-muted", children: "\u6295\u9012\u4E2D" }) : null;
     return /* @__PURE__ */ a3(
       "button",
       {
         type: "button",
-        class: `c-triage-row${active ? " active" : ""}${anchorHighlight ? " anchor-highlight" : ""}`,
+        class: `${ROW_BASE} ${active ? ROW_ACTIVE : ROW_IDLE}${anchorHighlight ? " anchor-highlight" : ""}`,
         "data-item-key": key,
         onClick: onSelect,
         children: [
-          /* @__PURE__ */ a3("div", { class: "c-triage-line1", children: [
-            /* @__PURE__ */ a3("span", { class: `dot ${itemDotClass(item)}` }),
-            /* @__PURE__ */ a3("span", { class: "c-triage-title", children: item.title })
+          /* @__PURE__ */ a3("div", { class: "flex items-start gap-[9px]", children: [
+            /* @__PURE__ */ a3(Dot, { tone: itemDotClass(item), class: "mt-[6px]" }),
+            /* @__PURE__ */ a3("span", { class: `line-clamp-2 text-[13.5px] leading-[1.42] text-ink ${active ? "font-semibold" : "font-[550]"}`, children: item.title })
           ] }),
-          /* @__PURE__ */ a3("div", { class: "c-triage-line2", children: [
+          /* @__PURE__ */ a3("div", { class: "flex items-center justify-between gap-2 pl-4 text-[12px] text-muted", children: [
             /* @__PURE__ */ a3("span", { children: [
               baseName(item.home),
               " \xB7 ",
               item.bot ?? "-"
             ] }),
-            /* @__PURE__ */ a3("span", { class: "c-triage-right", children: [
+            /* @__PURE__ */ a3("span", { class: "inline-flex shrink-0 items-center gap-1.5", children: [
               stateNote,
               /* @__PURE__ */ a3("span", { children: relativeTime(item.createdAt) })
             ] })
@@ -1286,12 +1362,12 @@
     anchorId,
     onSelect
   }) {
-    return /* @__PURE__ */ a3("section", { class: "c-triage-list", "aria-label": heading, children: [
-      /* @__PURE__ */ a3("div", { class: "c-triage-head", children: [
+    return /* @__PURE__ */ a3("section", { class: "flex min-h-0 flex-col border-r border-hairline bg-canvas-soft max-[820px]:max-h-[260px] max-[820px]:border-r-0 max-[820px]:border-b max-[820px]:border-hairline", "aria-label": heading, children: [
+      /* @__PURE__ */ a3("div", { class: "flex items-center justify-between border-b border-hairline px-4 py-3 text-[12px] font-[550] text-muted", children: [
         /* @__PURE__ */ a3("span", { children: heading }),
-        /* @__PURE__ */ a3("span", { class: "c-triage-count num", children: items.length })
+        /* @__PURE__ */ a3("span", { class: "font-mono text-[11.5px] tabular-nums", children: items.length })
       ] }),
-      /* @__PURE__ */ a3("div", { class: "c-triage-scroll", children: items.length ? items.map((item) => {
+      /* @__PURE__ */ a3("div", { class: "min-h-0 flex-1 overflow-y-auto pb-16", children: items.length ? items.map((item) => {
         const key = itemKey(item);
         return /* @__PURE__ */ a3(
           AskItemRow,
@@ -1303,11 +1379,18 @@
           },
           key
         );
-      }) : /* @__PURE__ */ a3("div", { class: "empty-state c-triage-empty", children: "\u6682\u65E0\u6761\u76EE" }) })
+      }) : /* @__PURE__ */ a3("div", { class: `${EMPTY_STATE} m-4`, children: "\u6682\u65E0\u6761\u76EE" }) })
     ] });
   }
 
   // src/board-ui/features/ask-form/AskForm.tsx
+  var MULTI_OPTION_BASE = "relative inline-flex cursor-pointer items-center gap-2 rounded-[8px] border px-[11px] py-[7px] text-[13px] select-none transition-[border-color,background-color,color,box-shadow] duration-[140ms] ease-out focus-within:border-focus focus-within:shadow-[0_0_0_3px_var(--color-focus-ring)]";
+  var MULTI_OPTION_IDLE = "border-control bg-surface text-ink-secondary hover:border-line-strong hover:bg-hover hover:text-ink";
+  var MULTI_OPTION_CHECKED = "border-[color-mix(in_srgb,var(--color-accent)_45%,var(--color-hairline))] bg-accent-soft text-ink";
+  var MULTI_CHECK_BOX = "inline-flex h-[15px] w-[15px] shrink-0 items-center justify-center rounded-[4px] border border-line-strong bg-surface text-transparent transition-[background-color,border-color,color] duration-[140ms] ease-out peer-checked:border-accent peer-checked:bg-accent peer-checked:text-accent-ink peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-focus";
+  var BOOL_ROW_BASE = "flex cursor-pointer items-center justify-between gap-4 rounded-[8px] border px-[14px] py-[11px] transition-[border-color,background-color,box-shadow] duration-[140ms] ease-out focus-within:border-focus focus-within:shadow-[0_0_0_3px_var(--color-focus-ring)]";
+  var BOOL_ROW_IDLE = "border-control bg-subtle hover:border-line-strong";
+  var BOOL_ROW_ON = "border-[color-mix(in_srgb,var(--color-accent)_32%,var(--color-hairline))] bg-[color-mix(in_srgb,var(--color-accent-soft)_55%,var(--color-surface))]";
   function AskForm({
     item,
     draft,
@@ -1321,14 +1404,14 @@
     return /* @__PURE__ */ a3(
       "form",
       {
-        class: "ask-form",
+        class: "flex flex-col gap-6",
         noValidate: true,
         onSubmit: (event) => {
           event.preventDefault();
           onSubmit();
         },
         children: [
-          /* @__PURE__ */ a3("div", { class: "form-fields-stack", children: fields.map((field, index) => /* @__PURE__ */ a3(
+          /* @__PURE__ */ a3("div", { class: "flex flex-col gap-5", children: fields.map((field, index) => /* @__PURE__ */ a3(
             FieldControl,
             {
               itemId: item.id,
@@ -1342,18 +1425,18 @@
             },
             field.name
           )) }),
-          /* @__PURE__ */ a3("div", { class: "form-footer-bar", children: [
-            /* @__PURE__ */ a3("div", { class: "form-footer-meta", children: [
-              /* @__PURE__ */ a3("span", { class: "dot working" }),
+          /* @__PURE__ */ a3("div", { class: "flex flex-wrap items-center justify-between gap-3 border-t border-hairline pt-[18px]", children: [
+            /* @__PURE__ */ a3("div", { class: "inline-flex items-center gap-[7px] text-[12.5px] text-muted", children: [
+              /* @__PURE__ */ a3(Dot, { tone: "working" }),
               /* @__PURE__ */ a3("span", { children: "\u63D0\u4EA4\u540E\u56DE\u4F20\u81F3\u7EC8\u7AEF" }),
-              /* @__PURE__ */ a3("code", { class: "form-reply-code", children: item.replyTo || "-" })
+              /* @__PURE__ */ a3("code", { class: "rounded-[4px] border border-hairline bg-subtle px-1.5 py-px font-mono text-[12px] text-ink", children: item.replyTo || "-" })
             ] }),
-            /* @__PURE__ */ a3("div", { class: "form-footer-actions", children: [
-              /* @__PURE__ */ a3("button", { type: "button", class: "btn btn-ghost btn-sm", onClick: () => onOpenTerminal(item.replyTo), children: [
+            /* @__PURE__ */ a3("div", { class: "flex items-center gap-2", children: [
+              /* @__PURE__ */ a3("button", { type: "button", class: `${BTN_BASE} ${BTN_SM} ${BTN_GHOST}`, onClick: () => onOpenTerminal(item.replyTo), children: [
                 /* @__PURE__ */ a3(Icon, { name: "terminal", size: 13 }),
                 /* @__PURE__ */ a3("span", { children: "\u67E5\u770B\u7EC8\u7AEF" })
               ] }),
-              /* @__PURE__ */ a3("button", { type: "submit", class: "btn btn-primary", children: [
+              /* @__PURE__ */ a3("button", { type: "submit", class: `${BTN_BASE} ${BTN_SIZE} ${BTN_PRIMARY}`, children: [
                 /* @__PURE__ */ a3(Icon, { name: "send", size: 14 }),
                 /* @__PURE__ */ a3("span", { children: "\u63D0\u4EA4\u56DE\u7B54\u5E76\u56DE\u4F20" })
               ] })
@@ -1374,18 +1457,19 @@
     onToggleMulti
   }) {
     const fieldId = `f-${itemId}-${index}`;
-    const labelRow = field.type === "boolean" ? null : /* @__PURE__ */ a3("div", { class: "field-label-row", children: /* @__PURE__ */ a3("label", { class: "field-label", for: fieldId, children: [
+    const controlTone = error ? `${FIELD_CONTROL_BASE} ${FIELD_CONTROL_ERROR}` : `${FIELD_CONTROL_BASE} ${FIELD_CONTROL}`;
+    const labelRow = field.type === "boolean" ? null : /* @__PURE__ */ a3("div", { class: "flex items-baseline justify-between gap-2", children: /* @__PURE__ */ a3("label", { class: "text-[13px] font-[550] tracking-[-0.005em] text-ink", for: fieldId, children: [
       field.label || field.name,
-      field.required ? /* @__PURE__ */ a3("span", { class: "field-req", "aria-label": "\u5FC5\u586B", children: "*" }) : null
+      field.required ? /* @__PURE__ */ a3("span", { class: "ml-1 font-semibold text-danger", "aria-label": "\u5FC5\u586B", children: "*" }) : null
     ] }) });
     let control;
     if (field.type === "select") {
-      control = /* @__PURE__ */ a3("div", { class: "select-wrap", children: [
+      control = /* @__PURE__ */ a3("div", { class: "relative block", children: [
         /* @__PURE__ */ a3(
           "select",
           {
             id: fieldId,
-            class: "select-control",
+            class: `${controlTone} cursor-pointer appearance-none pr-[34px]`,
             value: typeof value === "string" ? value : "",
             onChange: (event) => onValueChange(event.currentTarget.value),
             children: [
@@ -1394,45 +1478,47 @@
             ]
           }
         ),
-        /* @__PURE__ */ a3("span", { class: "select-chevron", "aria-hidden": "true", children: /* @__PURE__ */ a3(Icon, { name: "chevronDown", size: 14 }) })
+        /* @__PURE__ */ a3("span", { class: "pointer-events-none absolute top-1/2 right-[11px] inline-flex -translate-y-1/2 items-center text-muted", "aria-hidden": "true", children: /* @__PURE__ */ a3(Icon, { name: "chevronDown", size: 14 }) })
       ] });
     } else if (field.type === "multiselect") {
       const values = Array.isArray(value) ? value : [];
-      control = /* @__PURE__ */ a3("div", { class: "multi-grid", role: "group", "aria-label": field.label || field.name, children: (field.options ?? []).map((option) => {
+      const gridClass = error ? "flex flex-wrap gap-2 rounded-[8px] border border-danger-border bg-[color-mix(in_srgb,var(--color-danger-soft)_40%,transparent)] p-2" : "flex flex-wrap gap-2";
+      control = /* @__PURE__ */ a3("div", { class: gridClass, role: "group", "aria-label": field.label || field.name, children: (field.options ?? []).map((option) => {
         const checked = values.includes(option);
-        return /* @__PURE__ */ a3("label", { class: `multi-option${checked ? " checked" : ""}`, children: [
+        return /* @__PURE__ */ a3("label", { class: `${MULTI_OPTION_BASE} ${checked ? MULTI_OPTION_CHECKED : MULTI_OPTION_IDLE}`, children: [
           /* @__PURE__ */ a3(
             "input",
             {
-              class: "multi-native-cb",
+              class: "peer absolute m-0 h-px w-px opacity-0",
               type: "checkbox",
               checked,
               value: option,
               onChange: (event) => onToggleMulti(option, event.currentTarget.checked, value)
             }
           ),
-          /* @__PURE__ */ a3("span", { class: "multi-check-box", "aria-hidden": "true", children: /* @__PURE__ */ a3(Icon, { name: "check", size: 11 }) }),
-          /* @__PURE__ */ a3("span", { class: "multi-option-text", children: option })
+          /* @__PURE__ */ a3("span", { class: MULTI_CHECK_BOX, "aria-hidden": "true", children: /* @__PURE__ */ a3(Icon, { name: "check", size: 11 }) }),
+          /* @__PURE__ */ a3("span", { children: option })
         ] }, option);
       }) });
     } else if (field.type === "boolean") {
       const checked = Boolean(value);
-      control = /* @__PURE__ */ a3("label", { class: `bool-row${checked ? " is-on" : ""}`, for: fieldId, children: [
-        /* @__PURE__ */ a3("span", { class: "bool-row-text", children: [
+      control = /* @__PURE__ */ a3("label", { class: `${BOOL_ROW_BASE} ${checked ? BOOL_ROW_ON : BOOL_ROW_IDLE}`, for: fieldId, children: [
+        /* @__PURE__ */ a3("span", { class: "text-[13.5px] font-medium text-ink", children: [
           field.label || field.name,
-          field.required ? /* @__PURE__ */ a3("span", { class: "field-req", "aria-label": "\u5FC5\u586B", children: "*" }) : null
+          field.required ? /* @__PURE__ */ a3("span", { class: "ml-1 font-semibold text-danger", "aria-label": "\u5FC5\u586B", children: "*" }) : null
         ] }),
-        /* @__PURE__ */ a3("span", { class: "toggle-switch", children: [
+        /* @__PURE__ */ a3("span", { class: "relative h-5 w-9 shrink-0", children: [
           /* @__PURE__ */ a3(
             "input",
             {
               id: fieldId,
+              class: "peer absolute h-0 w-0 opacity-0",
               type: "checkbox",
               checked,
               onChange: (event) => onValueChange(event.currentTarget.checked)
             }
           ),
-          /* @__PURE__ */ a3("span", { class: "toggle-track" })
+          /* @__PURE__ */ a3("span", { class: TOGGLE_TRACK })
         ] })
       ] });
     } else if (field.type === "textarea") {
@@ -1440,7 +1526,7 @@
         "textarea",
         {
           id: fieldId,
-          class: "textarea-control",
+          class: `${controlTone} min-h-[92px] resize-y leading-[1.6]`,
           value: typeof value === "string" ? value : "",
           placeholder: "\u8F93\u5165\u8865\u5145\u8BF4\u660E\u2026",
           onInput: (event) => onTextChange(event.currentTarget.value)
@@ -1452,16 +1538,16 @@
         {
           id: fieldId,
           type: "text",
-          class: "input-control",
+          class: controlTone,
           value: typeof value === "string" ? value : "",
           onInput: (event) => onTextChange(event.currentTarget.value)
         }
       );
     }
-    return /* @__PURE__ */ a3("div", { class: `field-group${error ? " has-error" : ""}`, children: [
+    return /* @__PURE__ */ a3("div", { class: "flex flex-col gap-[7px]", children: [
       labelRow,
       control,
-      error ? /* @__PURE__ */ a3("div", { class: "field-error", children: [
+      error ? /* @__PURE__ */ a3("div", { class: "mt-px inline-flex items-center gap-[5px] text-[12px] text-danger", children: [
         /* @__PURE__ */ a3(Icon, { name: "alert", size: 13 }),
         /* @__PURE__ */ a3("span", { children: error })
       ] }) : null
@@ -1483,38 +1569,39 @@
     const st3 = deliveryStatus(item);
     const badgeTone = st3 === "delivery_failed" ? "danger" : "neutral";
     const dotClass = st3 === "delivery_failed" ? "danger" : st3 === "delivering" ? "working pulse" : "idle";
+    const deliveryBox = st3 === "delivery_failed" ? "border-danger-border bg-danger-soft" : st3 === "delivering" ? "border-hairline bg-subtle" : "border-hairline bg-surface";
     return /* @__PURE__ */ a3($, { children: [
-      /* @__PURE__ */ a3("div", { class: "answers-table", children: fields.length === 0 ? /* @__PURE__ */ a3("div", { class: "answer-row", children: /* @__PURE__ */ a3("span", { class: "answer-v", children: "\u65E0\u56DE\u7B54\u8BB0\u5F55" }) }) : fields.map((field) => /* @__PURE__ */ a3("div", { class: "answer-row", children: [
-        /* @__PURE__ */ a3("span", { class: "answer-k", children: field.label || field.name }),
-        /* @__PURE__ */ a3("span", { class: "answer-v", children: formatAnswerValue(answers[field.name]) })
+      /* @__PURE__ */ a3("div", { class: "grid gap-2.5 rounded-md border border-hairline bg-subtle px-4 py-[14px]", children: fields.length === 0 ? /* @__PURE__ */ a3("div", { class: "grid grid-cols-[minmax(120px,185px)_minmax(0,1fr)] gap-x-4 gap-y-2 text-[13px] max-[820px]:grid-cols-1 max-[820px]:gap-y-[2px]", children: /* @__PURE__ */ a3("span", { class: "break-words text-ink", children: "\u65E0\u56DE\u7B54\u8BB0\u5F55" }) }) : fields.map((field) => /* @__PURE__ */ a3("div", { class: "grid grid-cols-[minmax(120px,185px)_minmax(0,1fr)] gap-x-4 gap-y-2 text-[13px] max-[820px]:grid-cols-1 max-[820px]:gap-y-[2px]", children: [
+        /* @__PURE__ */ a3("span", { class: "font-medium text-muted", children: field.label || field.name }),
+        /* @__PURE__ */ a3("span", { class: "break-words text-ink", children: formatAnswerValue(answers[field.name]) })
       ] }, field.name)) }),
-      /* @__PURE__ */ a3("div", { class: `delivery-box${st3 === "delivery_failed" ? " failed" : st3 === "delivering" ? " delivering" : ""}`, children: [
-        /* @__PURE__ */ a3("div", { class: "delivery-head", children: /* @__PURE__ */ a3("div", { class: "delivery-summary", children: [
-          /* @__PURE__ */ a3("span", { class: `badge ${badgeTone}`, children: [
-            /* @__PURE__ */ a3("span", { class: `dot ${dotClass}` }),
+      /* @__PURE__ */ a3("div", { class: `flex flex-col gap-3 rounded-md border px-4 py-[14px] ${deliveryBox}`, children: [
+        /* @__PURE__ */ a3("div", { class: "flex flex-wrap items-center justify-between gap-2", children: /* @__PURE__ */ a3("div", { class: "flex flex-wrap items-center gap-2", children: [
+          /* @__PURE__ */ a3("span", { class: `${BADGE_BASE} ${BADGE_TONES[badgeTone]}`, children: [
+            /* @__PURE__ */ a3(Dot, { tone: dotClass }),
             st3 === "delivery_failed" ? "\u6295\u9012\u5931\u8D25" : st3 === "delivering" ? "\u6295\u9012\u4E2D" : "\u5DF2\u9001\u8FBE"
           ] }),
-          /* @__PURE__ */ a3("span", { class: "delivery-target", children: [
+          /* @__PURE__ */ a3("span", { class: "text-[12px] text-ink-secondary", children: [
             "\u76EE\u6807\u7EC8\u7AEF ",
-            /* @__PURE__ */ a3("strong", { class: "mono", children: delivery.target || item.replyTo || "-" }),
+            /* @__PURE__ */ a3("strong", { class: "font-mono tabular-nums", children: delivery.target || item.replyTo || "-" }),
             " \xB7 \u5C1D\u8BD5 ",
             delivery.attempts ?? 1,
             " \u6B21"
           ] })
         ] }) }),
-        delivery.error ? /* @__PURE__ */ a3("div", { class: "delivery-error-msg", children: [
+        delivery.error ? /* @__PURE__ */ a3("div", { class: "flex items-start gap-[7px] text-[13px] leading-[1.5] text-danger", children: [
           /* @__PURE__ */ a3(Icon, { name: "alert", size: 14 }),
           /* @__PURE__ */ a3("span", { children: delivery.error })
         ] }) : null,
-        /* @__PURE__ */ a3("div", { class: "delivery-actions", children: [
-          /* @__PURE__ */ a3("button", { type: "button", class: "btn btn-sm", onClick: () => onDeliver(item, null), children: [
+        /* @__PURE__ */ a3("div", { class: "flex flex-wrap items-center gap-2", children: [
+          /* @__PURE__ */ a3("button", { type: "button", class: `${BTN_BASE} ${BTN_SM} ${BTN_DEFAULT}`, onClick: () => onDeliver(item, null), children: [
             /* @__PURE__ */ a3(Icon, { name: "refresh", size: 13 }),
             /* @__PURE__ */ a3("span", { children: "\u91CD\u8BD5\u6295\u9012" })
           ] }),
           /* @__PURE__ */ a3(
             "select",
             {
-              class: "forward-select",
+              class: "min-w-[196px] rounded-sm border border-control bg-surface px-[9px] py-[6px] text-[12.5px] text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus max-[820px]:w-full max-[820px]:min-w-0",
               "aria-label": "\u9009\u62E9\u8F6C\u53D1\u7EC8\u7AEF",
               value: forwardTarget,
               onChange: (event) => onForwardTargetChange(event.currentTarget.value),
@@ -1535,7 +1622,7 @@
             "button",
             {
               type: "button",
-              class: `btn btn-sm${st3 === "delivery_failed" ? " btn-primary" : ""}`,
+              class: `${BTN_BASE} ${BTN_SM} ${st3 === "delivery_failed" ? BTN_PRIMARY : BTN_DEFAULT}`,
               onClick: () => {
                 if (!forwardTarget) {
                   onToast("\u8BF7\u5148\u9009\u62E9\u4E00\u4E2A\u5B58\u6D3B\u7EC8\u7AEF\u4F5C\u4E3A\u8F6C\u53D1\u76EE\u6807", "error");
@@ -1555,6 +1642,9 @@
   }
 
   // src/board-ui/widgets/inbox-workspace/ItemDetail.tsx
+  var FILE_CHIP = "inline-flex cursor-pointer items-center gap-1.5 rounded-sm border px-2.5 py-[5px] font-mono text-[12px] transition-[border-color,background-color,color] duration-[140ms] ease-out";
+  var FILE_CHIP_ACTIVE = "border-line-strong bg-hover text-ink";
+  var FILE_CHIP_IDLE = "border-hairline bg-subtle text-ink-secondary hover:border-line-strong hover:bg-surface hover:text-ink";
   function ItemDetail({
     item,
     draft,
@@ -1579,30 +1669,40 @@
       `${item.bot ?? "-"}${item.team ? ` \xB7 ${item.team}${item.runId ? `/${item.runId.slice(0, 8)}` : ""}` : ""}`,
       relativeTime(item.createdAt)
     ];
-    return /* @__PURE__ */ a3("div", { class: "c-focus-inner", "data-item-key": key, children: [
-      /* @__PURE__ */ a3("header", { class: "c-focus-header", children: [
-        /* @__PURE__ */ a3("h1", { class: "c-focus-title", children: item.title }),
-        /* @__PURE__ */ a3("div", { class: "c-focus-meta-row", children: [
-          /* @__PURE__ */ a3("span", { class: "c-focus-status", children: [
-            /* @__PURE__ */ a3("span", { class: `dot ${itemDotClass(item)}` }),
+    return /* @__PURE__ */ a3("div", { class: "mx-auto flex max-w-[650px] flex-col gap-[22px] rounded-[10px]", "data-item-key": key, children: [
+      /* @__PURE__ */ a3("header", { class: "flex flex-col gap-2.5 border-b border-hairline pb-[18px]", children: [
+        /* @__PURE__ */ a3("h1", { class: "m-0 text-[21px] leading-[1.32] font-[680] tracking-[-0.022em] text-ink", children: item.title }),
+        /* @__PURE__ */ a3("div", { class: "flex flex-wrap items-center gap-x-2 gap-y-1.5 text-[12.5px] text-muted", children: [
+          /* @__PURE__ */ a3("span", { class: "inline-flex items-center gap-1.5 font-[550] text-ink-secondary", children: [
+            /* @__PURE__ */ a3(Dot, { tone: itemDotClass(item) }),
             /* @__PURE__ */ a3("span", { children: itemStatusText(item) })
           ] }),
-          /* @__PURE__ */ a3("span", { class: "c-meta-dot", "aria-hidden": "true", children: "\xB7" }),
-          /* @__PURE__ */ a3("span", { class: "c-focus-meta-text", children: metaParts.join(" \xB7 ") }),
-          item.replyTo ? /* @__PURE__ */ a3("button", { type: "button", class: "c-term-link mono", title: "\u68C0\u89C6\u53D1\u8D77\u7EC8\u7AEF", onClick: () => onOpenTerminal(item.replyTo), children: [
-            /* @__PURE__ */ a3(Icon, { name: "terminal", size: 12 }),
-            /* @__PURE__ */ a3("span", { children: item.replyTo })
-          ] }) : null
+          /* @__PURE__ */ a3("span", { class: "text-line-strong", "aria-hidden": "true", children: "\xB7" }),
+          /* @__PURE__ */ a3("span", { class: "text-muted", children: metaParts.join(" \xB7 ") }),
+          item.replyTo ? /* @__PURE__ */ a3(
+            "button",
+            {
+              type: "button",
+              class: "inline-flex cursor-pointer items-center gap-[5px] rounded-[5px] border border-hairline bg-subtle px-[7px] py-[2px] font-mono text-[11.5px] tabular-nums text-ink-secondary transition-[border-color,color,background-color] duration-[140ms] ease-out hover:border-line-strong hover:bg-surface hover:text-ink",
+              title: "\u68C0\u89C6\u53D1\u8D77\u7EC8\u7AEF",
+              onClick: () => onOpenTerminal(item.replyTo),
+              children: [
+                /* @__PURE__ */ a3(Icon, { name: "terminal", size: 12 }),
+                /* @__PURE__ */ a3("span", { children: item.replyTo })
+              ]
+            }
+          ) : null
         ] })
       ] }),
-      item.summary ? /* @__PURE__ */ a3("p", { class: "ask-summary", children: item.summary }) : null,
-      itemFiles.length ? /* @__PURE__ */ a3("div", { class: "files-strip", "aria-label": "\u5173\u8054\u53EA\u8BFB\u6587\u6863", children: itemFiles.map((path) => {
+      item.summary ? /* @__PURE__ */ a3("p", { class: "m-0 max-w-[66ch] text-[14px] leading-[1.7] text-ink-secondary", children: item.summary }) : null,
+      itemFiles.length ? /* @__PURE__ */ a3("div", { class: "flex flex-wrap items-center gap-2", "aria-label": "\u5173\u8054\u53EA\u8BFB\u6587\u6863", children: itemFiles.map((path) => {
         const fileKey = `${key}|${path}`;
+        const active = activeFileKey === fileKey;
         return /* @__PURE__ */ a3(
           "button",
           {
             type: "button",
-            class: `file-chip-btn${activeFileKey === fileKey ? " active" : ""}`,
+            class: `${FILE_CHIP} ${active ? FILE_CHIP_ACTIVE : FILE_CHIP_IDLE}`,
             title: "\u70B9\u51FB\u5C55\u5F00\u53EA\u8BFB\u6587\u6863\u5BF9\u7167",
             onClick: () => onOpenFile(item, path),
             children: [
@@ -3733,21 +3833,21 @@ Please report this to https://github.com/markedjs/marked.`;
   }
   function MarkdownView({ source }) {
     const nodes = renderSafeMarkdown(source);
-    return /* @__PURE__ */ a3("div", { class: "md-doc", children: nodes.map((node, index) => renderNode(node, index)) });
+    return /* @__PURE__ */ a3("div", { class: "md-doc max-w-[66ch]", children: nodes.map((node, index) => renderNode(node, index)) });
   }
   var SafeMarkdown = MarkdownView;
 
   // src/board-ui/widgets/inbox-workspace/FileSplitPane.tsx
   function FileSplitPane({ file, onClose }) {
-    return /* @__PURE__ */ a3("aside", { class: "c-inline-file-pane", "aria-label": "\u53EA\u8BFB\u6587\u6863\u5BF9\u7167", children: [
-      /* @__PURE__ */ a3("div", { class: "c-file-pane-head", children: [
-        /* @__PURE__ */ a3("div", { class: "c-file-pane-title", children: [
+    return /* @__PURE__ */ a3("aside", { class: "flex min-h-0 flex-col border-l border-hairline bg-pane max-[1180px]:border-l-0 max-[1180px]:border-t max-[1180px]:border-hairline", "aria-label": "\u53EA\u8BFB\u6587\u6863\u5BF9\u7167", children: [
+      /* @__PURE__ */ a3("div", { class: "flex h-[46px] shrink-0 items-center justify-between gap-2.5 border-b border-hairline bg-surface px-[18px]", children: [
+        /* @__PURE__ */ a3("div", { class: "inline-flex min-w-0 items-center gap-[7px] text-[12.5px] font-semibold text-ink", children: [
           /* @__PURE__ */ a3(Icon, { name: "file", size: 14 }),
-          /* @__PURE__ */ a3("span", { class: "mono", children: file.name })
+          /* @__PURE__ */ a3("span", { class: "font-mono tabular-nums", children: file.name })
         ] }),
-        /* @__PURE__ */ a3("button", { type: "button", class: "btn btn-ghost btn-sm", "aria-label": "\u5173\u95ED\u6587\u6863\u5BF9\u7167", onClick: onClose, children: /* @__PURE__ */ a3(Icon, { name: "close", size: 14 }) })
+        /* @__PURE__ */ a3("button", { type: "button", class: `${BTN_BASE} ${BTN_SM} ${BTN_GHOST}`, "aria-label": "\u5173\u95ED\u6587\u6863\u5BF9\u7167", onClick: onClose, children: /* @__PURE__ */ a3(Icon, { name: "close", size: 14 }) })
       ] }),
-      /* @__PURE__ */ a3("div", { class: "c-file-pane-body", children: file.loading ? /* @__PURE__ */ a3("div", { class: "empty-state", children: "\u52A0\u8F7D\u53EA\u8BFB\u6587\u6863\u2026" }) : file.error ? /* @__PURE__ */ a3("div", { class: "empty-state", children: file.error }) : /* @__PURE__ */ a3(MarkdownView, { source: file.content }) })
+      /* @__PURE__ */ a3("div", { class: "min-h-0 flex-1 overflow-y-auto px-7 pt-6 pb-16 [&_.md-doc]:max-w-none", children: file.loading ? /* @__PURE__ */ a3("div", { class: EMPTY_STATE, children: "\u52A0\u8F7D\u53EA\u8BFB\u6587\u6863\u2026" }) : file.error ? /* @__PURE__ */ a3("div", { class: EMPTY_STATE, children: file.error }) : /* @__PURE__ */ a3(MarkdownView, { source: file.content }) })
     ] });
   }
 
@@ -3775,7 +3875,8 @@ Please report this to https://github.com/markedjs/marked.`;
     onToast
   }) {
     const selectedKeyActual = selected ? `${selected.home}|${selected.id}` : null;
-    return /* @__PURE__ */ a3("div", { class: "c-inbox-split", children: [
+    const focusWrap = splitFile ? "grid min-h-0 flex-1 grid-cols-[minmax(0,1.08fr)_minmax(340px,0.92fr)] overflow-hidden bg-canvas max-[1180px]:grid-cols-[minmax(0,1fr)]" : "grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] overflow-hidden bg-canvas";
+    return /* @__PURE__ */ a3("div", { class: "grid min-h-0 flex-1 grid-cols-[296px_minmax(0,1fr)] max-[1180px]:grid-cols-[256px_minmax(0,1fr)] max-[820px]:grid-cols-[minmax(0,1fr)]", children: [
       /* @__PURE__ */ a3(
         TriageList,
         {
@@ -3786,8 +3887,8 @@ Please report this to https://github.com/markedjs/marked.`;
           onSelect: onSelectItem
         }
       ),
-      /* @__PURE__ */ a3("div", { class: `c-focus-wrap${splitFile ? " with-split-file" : ""}`, children: [
-        /* @__PURE__ */ a3("section", { class: "c-focus-pane", "aria-label": "\u95EE\u9898\u8BE6\u60C5\u4E0E\u8868\u5355", children: selected ? /* @__PURE__ */ a3(
+      /* @__PURE__ */ a3("div", { class: focusWrap, children: [
+        /* @__PURE__ */ a3("section", { class: "overflow-y-auto px-11 pt-9 pb-20 max-[1180px]:px-7 max-[1180px]:pt-7 max-[1180px]:pb-[72px] max-[820px]:px-4 max-[820px]:pt-5 max-[820px]:pb-[76px]", "aria-label": "\u95EE\u9898\u8BE6\u60C5\u4E0E\u8868\u5355", children: selected ? /* @__PURE__ */ a3(
           ItemDetail,
           {
             item: selected,
@@ -3805,7 +3906,7 @@ Please report this to https://github.com/markedjs/marked.`;
             onOpenTerminal,
             onToast
           }
-        ) : /* @__PURE__ */ a3("div", { class: "empty-state c-focus-empty", children: "\u9009\u62E9\u5DE6\u4FA7\u6761\u76EE\u67E5\u770B\u8BE6\u60C5\u5E76\u586B\u5199\u51B3\u7B56\u3002" }) }),
+        ) : /* @__PURE__ */ a3("div", { class: `${EMPTY_STATE} m-4`, children: "\u9009\u62E9\u5DE6\u4FA7\u6761\u76EE\u67E5\u770B\u8BE6\u60C5\u5E76\u586B\u5199\u51B3\u7B56\u3002" }) }),
         splitFile ? /* @__PURE__ */ a3(FileSplitPane, { file: splitFile, onClose: onCloseFile }) : null
       ] })
     ] });
@@ -3898,6 +3999,11 @@ Please report this to https://github.com/markedjs/marked.`;
   }
 
   // src/board-ui/widgets/terminal-kanban/TerminalTreeView.tsx
+  var PANEL = "min-w-0 overflow-hidden rounded-lg border border-hairline bg-surface shadow-card";
+  var TREE_BODY = "min-w-0 overflow-x-hidden px-2.5 pt-2 pb-2.5";
+  var CHEVRON = "inline-flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-[4px] border-0 bg-transparent p-0 text-muted hover:bg-inset hover:text-ink";
+  var NESTED_ROW_CONNECTOR = "before:pointer-events-none before:absolute before:top-1/2 before:-left-[14px] before:w-[14px] before:border-t before:border-hairline before:content-['']";
+  var NESTED_ITEM_MASK = "last:after:pointer-events-none last:after:absolute last:after:top-1/2 last:after:bottom-0 last:after:-left-[14px] last:after:w-px last:after:bg-surface last:after:content-['']";
   function TerminalTreeView({
     visibleTerminals,
     selectedTerminalId,
@@ -3913,21 +4019,21 @@ Please report this to https://github.com/markedjs/marked.`;
     const activeCount = forest.active.reduce((sum, root2) => sum + countTreeNodes(root2.node), 0);
     const finishedCount = forest.finished.reduce((sum, root2) => sum + countTreeNodes(root2.node), 0);
     if (!activeCount && !finishedCount) {
-      return /* @__PURE__ */ a3("div", { class: "empty-state", children: "\u5F53\u524D\u7B5B\u9009\u6761\u4EF6\u4E0B\u6682\u65E0\u8FD0\u884C\u7EC8\u7AEF\u3002\u53EF\u5C1D\u8BD5\u5F00\u542F\u201C\u5168\u90E8 hc\u201D\u3002" });
+      return /* @__PURE__ */ a3("div", { class: EMPTY_STATE, children: "\u5F53\u524D\u7B5B\u9009\u6761\u4EF6\u4E0B\u6682\u65E0\u8FD0\u884C\u7EC8\u7AEF\u3002\u53EF\u5C1D\u8BD5\u5F00\u542F\u201C\u5168\u90E8 hc\u201D\u3002" });
     }
-    return /* @__PURE__ */ a3("div", { class: "term-tree-view", children: [
-      forest.active.length ? /* @__PURE__ */ a3("section", { class: "term-tree-panel", "aria-label": "\u6D3B\u8DC3\u7EC8\u7AEF\u5C42\u7EA7", children: [
-        /* @__PURE__ */ a3("div", { class: "term-tree-panel-head", children: [
-          /* @__PURE__ */ a3("span", { class: "term-tree-panel-title", children: [
+    return /* @__PURE__ */ a3("div", { class: "flex min-w-0 flex-col gap-[14px]", children: [
+      forest.active.length ? /* @__PURE__ */ a3("section", { class: PANEL, "aria-label": "\u6D3B\u8DC3\u7EC8\u7AEF\u5C42\u7EA7", children: [
+        /* @__PURE__ */ a3("div", { class: "flex items-center justify-between gap-2.5 border-b border-hairline bg-subtle px-[14px] py-2.5", children: [
+          /* @__PURE__ */ a3("span", { class: "inline-flex items-center gap-2 text-[13px] font-semibold text-ink-secondary", children: [
             /* @__PURE__ */ a3(Icon, { name: "branch", size: 14 }),
             /* @__PURE__ */ a3("span", { children: "\u6D3B\u8DC3\u5C42\u7EA7" })
           ] }),
-          /* @__PURE__ */ a3("span", { class: "chip num", children: [
+          /* @__PURE__ */ a3("span", { class: `${CHIP_BASE} tabular-nums`, children: [
             activeCount,
             " \u7EC8\u7AEF"
           ] })
         ] }),
-        /* @__PURE__ */ a3("div", { class: "term-tree-body", children: /* @__PURE__ */ a3(
+        /* @__PURE__ */ a3("div", { class: TREE_BODY, children: /* @__PURE__ */ a3(
           TreeRows,
           {
             rows: forest.active.map((root2) => root2.node),
@@ -3939,27 +4045,27 @@ Please report this to https://github.com/markedjs/marked.`;
             onJumpItem
           }
         ) })
-      ] }) : /* @__PURE__ */ a3("div", { class: "empty-state", children: "\u6682\u65E0\u6D3B\u8DC3\u7EC8\u7AEF\u3002" }),
-      forest.finished.length ? /* @__PURE__ */ a3("section", { class: "term-tree-history", "aria-label": "\u5DF2\u7ED3\u675F\u5386\u53F2\u7EC8\u7AEF", children: [
+      ] }) : /* @__PURE__ */ a3("div", { class: EMPTY_STATE, children: "\u6682\u65E0\u6D3B\u8DC3\u7EC8\u7AEF\u3002" }),
+      forest.finished.length ? /* @__PURE__ */ a3("section", { class: PANEL, "aria-label": "\u5DF2\u7ED3\u675F\u5386\u53F2\u7EC8\u7AEF", children: [
         /* @__PURE__ */ a3(
           "button",
           {
             type: "button",
-            class: "term-tree-history-toggle",
+            class: "flex w-full cursor-pointer items-center gap-2 border-0 bg-subtle px-[14px] py-2.5 text-left text-[12.5px] font-semibold text-ink-secondary transition-colors duration-[140ms] ease-out hover:bg-hover",
             "aria-expanded": finishedExpanded,
             onClick: onToggleFinished,
             children: [
-              /* @__PURE__ */ a3("span", { class: `term-tree-history-chevron${finishedExpanded ? " open" : ""}`, "aria-hidden": "true", children: /* @__PURE__ */ a3(Icon, { name: "chevronDown", size: 12 }) }),
-              /* @__PURE__ */ a3("span", { class: "term-tree-history-title", children: [
+              /* @__PURE__ */ a3("span", { class: CHEVRON, "aria-hidden": "true", children: /* @__PURE__ */ a3(Icon, { name: "chevronDown", size: 12, class: finishedExpanded ? "rotate-0" : "-rotate-90" }) }),
+              /* @__PURE__ */ a3("span", { class: "min-w-0 flex-1", children: [
                 "\u5DF2\u7ED3\u675F\u5386\u53F2\u7EC8\u7AEF (",
                 finishedCount,
                 ")"
               ] }),
-              /* @__PURE__ */ a3("span", { class: "term-tree-history-hint", children: finishedExpanded ? "\u6536\u8D77" : "\u5C55\u5F00" })
+              /* @__PURE__ */ a3("span", { class: "text-[11.5px] font-medium text-muted", children: finishedExpanded ? "\u6536\u8D77" : "\u5C55\u5F00" })
             ]
           }
         ),
-        finishedExpanded ? /* @__PURE__ */ a3("div", { class: "term-tree-body term-tree-history-body", children: /* @__PURE__ */ a3(
+        finishedExpanded ? /* @__PURE__ */ a3("div", { class: `${TREE_BODY} border-t border-hairline`, children: /* @__PURE__ */ a3(
           TreeRows,
           {
             rows: forest.finished.map((root2) => root2.node),
@@ -3984,33 +4090,37 @@ Please report this to https://github.com/markedjs/marked.`;
     onOpenTerminal,
     onJumpItem
   }) {
-    return /* @__PURE__ */ a3("ul", { class: `term-tree-list${nested ? " term-tree-children" : ""}`, children: rows.map((row) => {
+    const listClass = nested ? "m-0 ml-[17px] min-w-0 list-none border-l border-hairline p-0 pl-[14px]" : "m-0 min-w-0 list-none p-0";
+    return /* @__PURE__ */ a3("ul", { class: listClass, children: rows.map((row) => {
       const terminal = row.terminal;
       const hasChildren = row.children.length > 0;
       const collapsed = collapsedTreeIds.has(terminal.address);
       const linkedAskId = linkedAskFor(terminal);
       const label = terminal.name || terminal.address;
       const meta = terminalTreeMeta(terminal);
-      return /* @__PURE__ */ a3("li", { class: "term-tree-item", children: [
-        /* @__PURE__ */ a3("div", { class: `term-tree-row${selectedTerminalId === terminal.address ? " selected" : ""}${terminal.group === "needs_attention" ? " attention" : ""}`, children: [
+      const selected = selectedTerminalId === terminal.address;
+      const attention = terminal.group === "needs_attention";
+      const rowTone = selected ? "bg-hover shadow-[inset_2.5px_0_0_var(--color-ink-secondary)]" : attention ? "bg-[color-mix(in_srgb,var(--color-attention-soft)_55%,transparent)]" : "hover:bg-hover";
+      return /* @__PURE__ */ a3("li", { class: `relative min-w-0${nested ? ` ${NESTED_ITEM_MASK}` : ""}`, children: [
+        /* @__PURE__ */ a3("div", { class: `relative flex min-w-0 items-center gap-[2px] rounded-sm transition-colors duration-[120ms] ease-out ${rowTone}${nested ? ` ${NESTED_ROW_CONNECTOR}` : ""}`, children: [
           hasChildren ? /* @__PURE__ */ a3(
             "button",
             {
               type: "button",
-              class: `term-tree-chevron${collapsed ? "" : " open"}`,
+              class: CHEVRON,
               "aria-expanded": !collapsed,
               "aria-label": `${collapsed ? "\u5C55\u5F00" : "\u6298\u53E0"} ${label}`,
               onClick: (event) => {
                 event.stopPropagation();
                 onToggleTree(terminal.address);
               },
-              children: /* @__PURE__ */ a3(Icon, { name: "chevronDown", size: 12 })
+              children: /* @__PURE__ */ a3(Icon, { name: "chevronDown", size: 12, class: `transition-transform duration-[140ms] ease-out ${collapsed ? "-rotate-90" : "rotate-0"}` })
             }
-          ) : /* @__PURE__ */ a3("span", { class: "term-tree-chevron-spacer", "aria-hidden": "true" }),
+          ) : /* @__PURE__ */ a3("span", { class: "inline-block h-5 w-5 shrink-0", "aria-hidden": "true" }),
           /* @__PURE__ */ a3(
             "div",
             {
-              class: "term-tree-main",
+              class: "flex min-w-0 flex-1 cursor-pointer items-center gap-2 py-[7px] pr-2.5 pl-[2px] text-left",
               role: "button",
               tabIndex: 0,
               "aria-label": `\u67E5\u770B\u7EC8\u7AEF ${label}`,
@@ -4022,15 +4132,15 @@ Please report this to https://github.com/markedjs/marked.`;
                 }
               },
               children: [
-                /* @__PURE__ */ a3("span", { class: `dot ${terminal.group}${terminal.group === "working" ? " pulse" : ""}` }),
-                /* @__PURE__ */ a3("span", { class: "term-tree-title", children: label }),
-                /* @__PURE__ */ a3("span", { class: "term-tree-addr mono", children: terminal.address }),
-                /* @__PURE__ */ a3("span", { class: "term-tree-meta", children: meta }),
+                /* @__PURE__ */ a3(Dot, { tone: terminal.group === "working" ? "working pulse" : terminal.group }),
+                /* @__PURE__ */ a3("span", { class: "max-w-[36%] min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-[13px] font-semibold text-ink", children: label }),
+                /* @__PURE__ */ a3("span", { class: "shrink-0 rounded-[4px] border border-hairline bg-subtle px-1.5 py-px font-mono text-[11.5px] tabular-nums text-muted", children: terminal.address }),
+                /* @__PURE__ */ a3("span", { class: "min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-nowrap text-[12px] text-muted", children: meta }),
                 linkedAskId ? /* @__PURE__ */ a3(
                   "button",
                   {
                     type: "button",
-                    class: "term-tree-ask",
+                    class: "inline-flex shrink-0 cursor-pointer items-center gap-[5px] rounded-[5px] border-0 bg-attention-soft px-[7px] py-[2px] text-[11.5px] font-[550] text-attention transition-colors duration-[140ms] ease-out hover:bg-[color-mix(in_srgb,var(--color-attention-soft)_75%,var(--color-attention-border))]",
                     onClick: (event) => {
                       event.stopPropagation();
                       onJumpItem(linkedAskId);
@@ -4067,6 +4177,10 @@ Please report this to https://github.com/markedjs/marked.`;
   }
 
   // src/board-ui/entities/terminal/ui.tsx
+  var CARD_BASE = "relative flex w-full cursor-pointer flex-col gap-1.5 rounded-md border bg-surface px-[14px] py-3 text-left shadow-card transition-[border-color,background-color,box-shadow] duration-[140ms] ease-out";
+  var CARD_SELECTED = "border-ink-secondary shadow-[0_0_0_2.5px_var(--color-focus-ring)]";
+  var CARD_ATTENTION = "border-attention-border hover:shadow-[0_2px_8px_rgba(17,22,31,0.05)]";
+  var CARD_IDLE = "border-hairline hover:border-line-strong hover:shadow-[0_2px_8px_rgba(17,22,31,0.05)]";
   function TerminalCard({
     terminal,
     linkedAskId,
@@ -4075,10 +4189,11 @@ Please report this to https://github.com/markedjs/marked.`;
     onJumpAsk
   }) {
     const metaParts = terminalCardMeta(terminal);
+    const cardTone = selected ? CARD_SELECTED : terminal.group === "needs_attention" ? CARD_ATTENTION : CARD_IDLE;
     return /* @__PURE__ */ a3(
       "div",
       {
-        class: `tcard c-tcard${terminal.group === "needs_attention" ? " attention" : ""}${selected ? " selected" : ""}`,
+        class: `${CARD_BASE} ${cardTone}`,
         tabIndex: 0,
         role: "button",
         "aria-label": `\u67E5\u770B\u7EC8\u7AEF ${terminal.name || terminal.address}`,
@@ -4090,16 +4205,16 @@ Please report this to https://github.com/markedjs/marked.`;
           }
         },
         children: [
-          /* @__PURE__ */ a3("div", { class: "tcard-top", children: [
-            /* @__PURE__ */ a3("div", { class: "c-tcard-head-left", children: [
-              /* @__PURE__ */ a3("span", { class: `dot ${terminal.group}${terminal.group === "working" ? " pulse" : ""}` }),
-              /* @__PURE__ */ a3("span", { class: "tcard-name", children: terminal.name || terminal.address })
+          /* @__PURE__ */ a3("div", { class: "flex items-center justify-between gap-2", children: [
+            /* @__PURE__ */ a3("div", { class: "flex min-w-0 items-center gap-2", children: [
+              /* @__PURE__ */ a3(Dot, { tone: terminal.group === "working" ? "working pulse" : terminal.group }),
+              /* @__PURE__ */ a3("span", { class: "overflow-hidden text-ellipsis whitespace-nowrap text-[13px] leading-[1.35] font-semibold text-ink", children: terminal.name || terminal.address })
             ] }),
-            /* @__PURE__ */ a3("span", { class: "c-tcard-addr mono", children: terminal.address })
+            /* @__PURE__ */ a3("span", { class: "shrink-0 font-mono text-[11.5px] tabular-nums text-muted", children: terminal.address })
           ] }),
-          /* @__PURE__ */ a3("div", { class: "c-tcard-meta", children: [
-            /* @__PURE__ */ a3("span", { class: "c-tcard-meta-text", children: metaParts.join(" \xB7 ") }),
-            /* @__PURE__ */ a3("span", { class: "num c-tcard-dur", children: [
+          /* @__PURE__ */ a3("div", { class: "flex items-center justify-between gap-2 text-[12px] text-muted", children: [
+            /* @__PURE__ */ a3("span", { class: "overflow-hidden text-ellipsis whitespace-nowrap", children: metaParts.join(" \xB7 ") }),
+            /* @__PURE__ */ a3("span", { class: "shrink-0 text-[11.5px] tabular-nums text-muted", children: [
               terminal.status ?? terminal.state,
               terminal.turn !== null ? ` \xB7 T${terminal.turn}` : ""
             ] })
@@ -4108,7 +4223,7 @@ Please report this to https://github.com/markedjs/marked.`;
             "button",
             {
               type: "button",
-              class: "c-tcard-ask",
+              class: "mt-[2px] inline-flex w-fit cursor-pointer items-center gap-[5px] rounded-[5px] border-0 bg-attention-soft px-2 py-[3px] text-[11.5px] font-[550] text-attention transition-colors duration-[140ms] ease-out hover:bg-[color-mix(in_srgb,var(--color-attention-soft)_75%,var(--color-attention-border))]",
               onClick: (event) => {
                 event.stopPropagation();
                 onJumpAsk(linkedAskId);
@@ -4137,17 +4252,18 @@ Please report this to https://github.com/markedjs/marked.`;
     onOpenTerminal,
     onJumpItem
   }) {
-    return /* @__PURE__ */ a3("div", { class: "kanban-4col", children: TERMINAL_GROUPS.map((group) => {
+    return /* @__PURE__ */ a3("div", { class: "grid grid-cols-4 items-start gap-[14px] max-[1180px]:grid-cols-2 max-[820px]:grid-cols-1", children: TERMINAL_GROUPS.map((group) => {
       const list = visibleTerminals.filter((terminal) => terminal.group === group.key);
-      return /* @__PURE__ */ a3("section", { class: `kanban-col${group.key === "needs_attention" && list.length ? " attention" : ""}`, children: [
-        /* @__PURE__ */ a3("header", { class: "kanban-col-head", children: [
-          /* @__PURE__ */ a3("span", { class: "kanban-col-title", children: [
-            /* @__PURE__ */ a3("span", { class: `dot ${group.key}` }),
+      const colTone = group.key === "needs_attention" && list.length ? "border-attention-border bg-[color-mix(in_srgb,var(--color-attention-soft)_45%,var(--color-subtle))]" : "border-hairline bg-subtle";
+      return /* @__PURE__ */ a3("section", { class: `flex min-h-[160px] flex-col gap-2.5 rounded-lg border p-3 ${colTone}`, children: [
+        /* @__PURE__ */ a3("header", { class: "flex items-center justify-between gap-2 px-[3px] pt-[2px] pb-1", children: [
+          /* @__PURE__ */ a3("span", { class: "inline-flex items-center gap-[7px] text-[12.5px] font-semibold text-ink-secondary", children: [
+            /* @__PURE__ */ a3(Dot, { tone: group.key }),
             group.label
           ] }),
-          /* @__PURE__ */ a3("span", { class: "kanban-col-count", children: list.length })
+          /* @__PURE__ */ a3("span", { class: "font-mono text-[11.5px] tabular-nums text-muted", children: list.length })
         ] }),
-        /* @__PURE__ */ a3("div", { class: "kanban-col-cards", children: list.length ? list.map((terminal) => /* @__PURE__ */ a3(
+        /* @__PURE__ */ a3("div", { class: "flex flex-col gap-[9px]", children: list.length ? list.map((terminal) => /* @__PURE__ */ a3(
           TerminalCard,
           {
             terminal,
@@ -4157,7 +4273,7 @@ Please report this to https://github.com/markedjs/marked.`;
             onJumpAsk: onJumpItem
           },
           terminal.address
-        )) : /* @__PURE__ */ a3("div", { class: "empty-state kanban-empty", children: terminalsAvailable ? `\u6682\u65E0 ${group.zh} \u7EC8\u7AEF` : "hc \u4E0D\u53EF\u7528\u6216\u6682\u65E0\u7EC8\u7AEF" }) })
+        )) : /* @__PURE__ */ a3("div", { class: EMPTY_STATE_COMPACT, children: terminalsAvailable ? `\u6682\u65E0 ${group.zh} \u7EC8\u7AEF` : "hc \u4E0D\u53EF\u7528\u6216\u6682\u65E0\u7EC8\u7AEF" }) })
       ] }, group.key);
     }) });
   }
@@ -4177,32 +4293,32 @@ Please report this to https://github.com/markedjs/marked.`;
       list.push(terminal);
       buckets.set(key, list);
     }
-    if (!buckets.size) return /* @__PURE__ */ a3("div", { class: "empty-state", children: "\u5F53\u524D\u7B5B\u9009\u6761\u4EF6\u4E0B\u6682\u65E0\u8FD0\u884C\u7EC8\u7AEF\u3002\u53EF\u5C1D\u8BD5\u5F00\u542F\u201C\u5168\u90E8 hc\u201D\u3002" });
-    return /* @__PURE__ */ a3("div", { class: "run-groups", children: [...buckets.entries()].map(([key, list]) => {
+    if (!buckets.size) return /* @__PURE__ */ a3("div", { class: EMPTY_STATE, children: "\u5F53\u524D\u7B5B\u9009\u6761\u4EF6\u4E0B\u6682\u65E0\u8FD0\u884C\u7EC8\u7AEF\u3002\u53EF\u5C1D\u8BD5\u5F00\u542F\u201C\u5168\u90E8 hc\u201D\u3002" });
+    return /* @__PURE__ */ a3("div", { class: "flex flex-col gap-[14px]", children: [...buckets.entries()].map(([key, list]) => {
       const attention = list.filter((entry) => entry.group === "needs_attention").length;
       const working = list.filter((entry) => entry.group === "working").length;
-      return /* @__PURE__ */ a3("section", { class: "run-group", children: [
-        /* @__PURE__ */ a3("div", { class: "run-group-head", children: [
-          /* @__PURE__ */ a3("div", { class: "run-group-title", children: [
+      return /* @__PURE__ */ a3("section", { class: "overflow-hidden rounded-lg border border-hairline bg-surface", children: [
+        /* @__PURE__ */ a3("div", { class: "flex flex-wrap items-center justify-between gap-2.5 border-b border-hairline bg-subtle px-[14px] py-2.5", children: [
+          /* @__PURE__ */ a3("div", { class: "flex items-center gap-2 text-[13px] font-semibold", children: [
             /* @__PURE__ */ a3(Icon, { name: "branch", size: 14 }),
             /* @__PURE__ */ a3("span", { children: key })
           ] }),
-          /* @__PURE__ */ a3("div", { class: "c-focus-actions", children: [
-            attention ? /* @__PURE__ */ a3("span", { class: "badge warn", children: [
+          /* @__PURE__ */ a3("div", { class: "flex flex-wrap items-center gap-2", children: [
+            attention ? /* @__PURE__ */ a3("span", { class: `${BADGE_BASE} ${BADGE_TONES.attention}`, children: [
               attention,
               " \u9700\u5173\u6CE8"
             ] }) : null,
-            working ? /* @__PURE__ */ a3("span", { class: "badge neutral", children: [
+            working ? /* @__PURE__ */ a3("span", { class: `${BADGE_BASE} ${BADGE_TONES.neutral}`, children: [
               working,
               " \u8FD0\u884C\u4E2D"
             ] }) : null,
-            /* @__PURE__ */ a3("span", { class: "chip num", children: [
+            /* @__PURE__ */ a3("span", { class: `${CHIP_BASE} tabular-nums`, children: [
               list.length,
               " \u7EC8\u7AEF"
             ] })
           ] })
         ] }),
-        /* @__PURE__ */ a3("div", { class: "run-group-grid", children: list.map((terminal) => /* @__PURE__ */ a3(
+        /* @__PURE__ */ a3("div", { class: "grid grid-cols-[repeat(auto-fill,minmax(268px,1fr))] gap-2.5 p-3", children: list.map((terminal) => /* @__PURE__ */ a3(
           TerminalCard,
           {
             terminal,
@@ -4232,19 +4348,20 @@ Please report this to https://github.com/markedjs/marked.`;
     onOpenTerminal,
     onJumpItem
   }) {
-    return /* @__PURE__ */ a3("div", { class: "c-kanban-scroll", children: [
-      /* @__PURE__ */ a3("div", { class: "c-kanban-bar", children: [
-        /* @__PURE__ */ a3("div", { class: "c-kanban-title-wrap", children: [
-          /* @__PURE__ */ a3("h1", { class: "c-kanban-h1", children: "\u8FD0\u884C\u7EC8\u7AEF" }),
-          /* @__PURE__ */ a3("span", { class: "c-kanban-sub num", children: [
+    const segClass = (active) => `${SEG_BTN} ${active ? SEG_BTN_ACTIVE : SEG_BTN_IDLE}`;
+    return /* @__PURE__ */ a3("div", { class: "min-h-0 flex-1 overflow-y-auto bg-canvas-soft px-[26px] pt-6 pb-[72px]", children: [
+      /* @__PURE__ */ a3("div", { class: "mb-[18px] flex flex-wrap items-center justify-between gap-3", children: [
+        /* @__PURE__ */ a3("div", { class: "flex items-baseline gap-2.5", children: [
+          /* @__PURE__ */ a3("h1", { class: "m-0 text-[18px] font-[680] tracking-[-0.02em]", children: "\u8FD0\u884C\u7EC8\u7AEF" }),
+          /* @__PURE__ */ a3("span", { class: "text-[12.5px] tabular-nums text-muted", children: [
             visibleTerminals.length,
             " \u4E2A\u7EC8\u7AEF"
           ] })
         ] }),
-        /* @__PURE__ */ a3("div", { class: "seg-control", children: [
-          /* @__PURE__ */ a3("button", { type: "button", class: `seg-btn${kanbanMode === "tree" ? " active" : ""}`, onClick: () => onKanbanModeChange("tree"), children: "hc tree" }),
-          /* @__PURE__ */ a3("button", { type: "button", class: `seg-btn${kanbanMode === "columns" ? " active" : ""}`, onClick: () => onKanbanModeChange("columns"), children: "\u72B6\u6001\u5217" }),
-          /* @__PURE__ */ a3("button", { type: "button", class: `seg-btn${kanbanMode === "runs" ? " active" : ""}`, onClick: () => onKanbanModeChange("runs"), children: "Team / Run" })
+        /* @__PURE__ */ a3("div", { class: SEG_CONTROL, children: [
+          /* @__PURE__ */ a3("button", { type: "button", class: segClass(kanbanMode === "tree"), onClick: () => onKanbanModeChange("tree"), children: "hc tree" }),
+          /* @__PURE__ */ a3("button", { type: "button", class: segClass(kanbanMode === "columns"), onClick: () => onKanbanModeChange("columns"), children: "\u72B6\u6001\u5217" }),
+          /* @__PURE__ */ a3("button", { type: "button", class: segClass(kanbanMode === "runs"), onClick: () => onKanbanModeChange("runs"), children: "Team / Run" })
         ] })
       ] }),
       kanbanMode === "tree" ? /* @__PURE__ */ a3(
@@ -14597,18 +14714,19 @@ ${h4.join(`
     hidden
   }) {
     const { refs, phase, interactiveActive, lineCount, statusLabel, handleWrapScroll } = session;
-    return /* @__PURE__ */ a3("div", { class: `terminal-viewport${hidden ? " is-hidden" : ""}`, "aria-hidden": hidden, children: [
-      /* @__PURE__ */ a3("div", { class: "terminal-viewport-bar", children: [
-        /* @__PURE__ */ a3("span", { class: "terminal-vp-title mono", children: [
+    const stateTone = interactiveActive ? "font-semibold text-term-bright" : phase === "live" ? "text-term-title" : phase === "connecting" || phase === "reconnecting" ? "text-term-state" : "text-term-dim";
+    return /* @__PURE__ */ a3("div", { class: hidden ? "hidden" : "flex min-h-0 flex-1 flex-col bg-term-bg", "aria-hidden": hidden, children: [
+      /* @__PURE__ */ a3("div", { class: "flex items-center justify-between gap-2.5 border-b border-term-line bg-term-bar px-4 py-2 text-[11.5px] text-term-muted", children: [
+        /* @__PURE__ */ a3("span", { class: "inline-flex items-center gap-[7px] font-mono tabular-nums text-term-title", children: [
           /* @__PURE__ */ a3(Icon, { name: "terminal", size: 12 }),
           phase === "snapshot" ? `hc read ${terminal.address} \xB7 ${lineCount} lines` : interactiveActive ? `hc attach ${terminal.address}` : `hc attach --observe ${terminal.address}`
         ] }),
-        /* @__PURE__ */ a3("div", { class: "terminal-vp-meta mono", children: /* @__PURE__ */ a3("span", { class: `terminal-vp-state ${phase}${interactiveActive ? " interactive" : ""}`, children: statusLabel }) })
+        /* @__PURE__ */ a3("div", { class: "inline-flex items-center gap-2.5 font-mono text-[11px] tabular-nums", children: /* @__PURE__ */ a3("span", { class: stateTone, "data-state": interactiveActive ? "interactive" : phase, children: statusLabel }) })
       ] }),
       /* @__PURE__ */ a3(
         "div",
         {
-          class: "terminal-surface-wrap",
+          class: "terminal-surface-wrap flex min-h-0 flex-1 px-3 pt-3 pb-4 pl-[14px]",
           ref: refs.wrapRef,
           onScroll: handleWrapScroll,
           onKeyDown: (event) => {
@@ -14729,62 +14847,64 @@ ${h4.join(`
   // src/board-ui/features/terminal-transcript/TranscriptEntryView.tsx
   function TranscriptEntryView({ entry }) {
     if (entry.kind === "user") {
-      return /* @__PURE__ */ a3("article", { class: "transcript-user-card", children: [
-        /* @__PURE__ */ a3("div", { class: "transcript-entry-label", children: [
+      return /* @__PURE__ */ a3("article", { class: "rounded-md border border-hairline bg-subtle px-3 py-2.5", children: [
+        /* @__PURE__ */ a3("div", { class: "mb-1.5 inline-flex items-center gap-[5px] text-[11.5px] font-semibold text-muted", children: [
           /* @__PURE__ */ a3(Icon, { name: "send", size: 12 }),
           /* @__PURE__ */ a3("span", { children: "\u7528\u6237\u8F93\u5165" })
         ] }),
-        /* @__PURE__ */ a3("pre", { class: "transcript-user-text", children: entry.text })
+        /* @__PURE__ */ a3("pre", { class: "m-0 font-mono text-[12.5px] leading-[1.6] break-words whitespace-pre-wrap text-ink", children: entry.text })
       ] });
     }
     if (entry.kind === "assistant") {
-      return /* @__PURE__ */ a3("article", { class: "transcript-assistant", children: [
-        entry.thinking ? /* @__PURE__ */ a3("details", { class: "transcript-thinking", children: [
-          /* @__PURE__ */ a3("summary", { children: "\u601D\u8003\u8FC7\u7A0B" }),
-          /* @__PURE__ */ a3("pre", { class: "transcript-thinking-text", children: entry.thinking })
+      return /* @__PURE__ */ a3("article", { class: "flex flex-col gap-2", children: [
+        entry.thinking ? /* @__PURE__ */ a3("details", { class: "rounded-sm border border-hairline bg-subtle px-2.5 py-1.5", children: [
+          /* @__PURE__ */ a3("summary", { class: "cursor-pointer text-[12px] text-muted", children: "\u601D\u8003\u8FC7\u7A0B" }),
+          /* @__PURE__ */ a3("pre", { class: "m-0 mt-2 font-mono text-[12px] leading-[1.55] break-words whitespace-pre-wrap text-ink-secondary", children: entry.thinking })
         ] }) : null,
-        entry.text ? /* @__PURE__ */ a3("div", { class: "transcript-markdown", children: /* @__PURE__ */ a3(SafeMarkdown, { source: entry.text }) }) : null
+        entry.text ? /* @__PURE__ */ a3("div", { class: "[&_.md-doc]:max-w-[72ch]", children: /* @__PURE__ */ a3(SafeMarkdown, { source: entry.text }) }) : null
       ] });
     }
     if (entry.kind === "compaction") {
-      return /* @__PURE__ */ a3("div", { class: "transcript-compaction", role: "separator", children: /* @__PURE__ */ a3("span", { children: compactionLabel(entry.tokensBefore) }) });
+      return /* @__PURE__ */ a3("div", { class: "flex items-center gap-2.5 text-[11.5px] text-muted before:flex-1 before:border-t before:border-dashed before:border-line-strong before:content-[''] after:flex-1 after:border-t after:border-dashed after:border-line-strong after:content-['']", role: "separator", children: /* @__PURE__ */ a3("span", { children: compactionLabel(entry.tokensBefore) }) });
     }
     return /* @__PURE__ */ a3(ToolCallRow, { entry });
   }
   function ToolCallRow({ entry }) {
     const [expanded, setExpanded] = s2(false);
     const duration = toolDurationLabel(entry);
-    return /* @__PURE__ */ a3("article", { class: `transcript-tool${entry.isError ? " is-error" : ""}`, children: [
+    const toolTone = entry.isError ? "border-danger-border bg-danger-soft" : "border-hairline bg-surface";
+    return /* @__PURE__ */ a3("article", { class: `overflow-hidden rounded-md border ${toolTone}`, children: [
       /* @__PURE__ */ a3(
         "button",
         {
           type: "button",
-          class: "transcript-tool-head flex items-center gap-2",
+          class: "flex w-full cursor-pointer items-center gap-[7px] border-0 bg-transparent px-2.5 py-[7px] text-left text-ink-secondary",
           "aria-expanded": expanded,
           onClick: () => setExpanded((value) => !value),
           children: [
-            /* @__PURE__ */ a3("span", { class: `term-tree-chevron${expanded ? " open" : ""}`, "aria-hidden": "true", children: /* @__PURE__ */ a3(Icon, { name: "chevronDown", size: 12 }) }),
-            /* @__PURE__ */ a3("span", { class: "transcript-tool-name mono", children: entry.toolName }),
-            /* @__PURE__ */ a3("span", { class: "transcript-tool-summary mono", children: toolArgumentsSummary(entry) }),
-            entry.isError ? /* @__PURE__ */ a3("span", { class: "transcript-tool-error", children: "isError" }) : null,
-            duration ? /* @__PURE__ */ a3("span", { class: "transcript-tool-duration mono", children: duration }) : null
+            /* @__PURE__ */ a3("span", { class: "inline-flex h-5 w-5 shrink-0 items-center justify-center text-muted", "aria-hidden": "true", children: /* @__PURE__ */ a3(Icon, { name: "chevronDown", size: 12, class: `transition-transform duration-[140ms] ease-out ${expanded ? "rotate-0" : "-rotate-90"}` }) }),
+            /* @__PURE__ */ a3("span", { class: "shrink-0 font-mono text-[12px] font-semibold tabular-nums text-ink", children: entry.toolName }),
+            /* @__PURE__ */ a3("span", { class: "min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-nowrap font-mono text-[11.5px] tabular-nums text-muted", children: toolArgumentsSummary(entry) }),
+            entry.isError ? /* @__PURE__ */ a3("span", { class: "shrink-0 rounded-[4px] bg-danger px-1.5 py-px text-[10.5px] font-bold tracking-[0.01em] text-white", children: "isError" }) : null,
+            duration ? /* @__PURE__ */ a3("span", { class: "shrink-0 font-mono text-[11px] tabular-nums text-muted", children: duration }) : null
           ]
         }
       ),
-      expanded ? /* @__PURE__ */ a3("div", { class: "transcript-tool-body", children: [
-        /* @__PURE__ */ a3("div", { class: "transcript-tool-section", children: [
-          /* @__PURE__ */ a3("span", { class: "transcript-tool-label", children: "\u5165\u53C2" }),
-          /* @__PURE__ */ a3("pre", { class: "transcript-tool-pre", children: entry.arguments || "{}" })
+      expanded ? /* @__PURE__ */ a3("div", { class: "flex flex-col gap-[9px] border-t border-hairline px-[11px] pt-[9px] pb-[11px]", children: [
+        /* @__PURE__ */ a3("div", { class: "flex min-w-0 flex-col gap-1", children: [
+          /* @__PURE__ */ a3("span", { class: "text-[11px] font-semibold text-muted", children: "\u5165\u53C2" }),
+          /* @__PURE__ */ a3("pre", { class: "m-0 max-h-80 overflow-x-auto rounded-sm border border-term-line bg-[#0e131b] px-2.5 py-2 font-mono text-[11.5px] leading-[1.55] break-words whitespace-pre-wrap text-[#dbe4ee]", children: entry.arguments || "{}" })
         ] }),
-        /* @__PURE__ */ a3("div", { class: "transcript-tool-section", children: [
-          /* @__PURE__ */ a3("span", { class: "transcript-tool-label", children: "\u8F93\u51FA" }),
-          /* @__PURE__ */ a3("pre", { class: "transcript-tool-pre", children: entry.output || (entry.pending ? "\uFF08\u7B49\u5F85\u8F93\u51FA\uFF09" : "\uFF08\u65E0\u8F93\u51FA\uFF09") })
+        /* @__PURE__ */ a3("div", { class: "flex min-w-0 flex-col gap-1", children: [
+          /* @__PURE__ */ a3("span", { class: "text-[11px] font-semibold text-muted", children: "\u8F93\u51FA" }),
+          /* @__PURE__ */ a3("pre", { class: "m-0 max-h-80 overflow-x-auto rounded-sm border border-term-line bg-[#0e131b] px-2.5 py-2 font-mono text-[11.5px] leading-[1.55] break-words whitespace-pre-wrap text-[#dbe4ee]", children: entry.output || (entry.pending ? "\uFF08\u7B49\u5F85\u8F93\u51FA\uFF09" : "\uFF08\u65E0\u8F93\u51FA\uFF09") })
         ] })
       ] }) : null
     ] });
   }
 
   // src/board-ui/features/terminal-transcript/TranscriptPanel.tsx
+  var META_CHIP = "inline-flex items-center rounded-[5px] border border-hairline bg-surface px-[7px] py-[2px]";
   function TranscriptPanel({
     transcript,
     loading,
@@ -14792,22 +14912,22 @@ ${h4.join(`
     onRefresh
   }) {
     if (!transcript) {
-      return /* @__PURE__ */ a3("div", { class: "terminal-transcript-panel", children: /* @__PURE__ */ a3("div", { class: "empty-state", children: loading ? "\u52A0\u8F7D\u4F1A\u8BDD\u6458\u8981\u2026" : error ? error : "\u6682\u65E0\u7ED3\u6784\u5316\u4F1A\u8BDD\u6458\u8981" }) });
+      return /* @__PURE__ */ a3("div", { class: "flex min-h-0 flex-1 flex-col bg-surface", children: /* @__PURE__ */ a3("div", { class: EMPTY_STATE, children: loading ? "\u52A0\u8F7D\u4F1A\u8BDD\u6458\u8981\u2026" : error ? error : "\u6682\u65E0\u7ED3\u6784\u5316\u4F1A\u8BDD\u6458\u8981" }) });
     }
     const metaParts = transcriptMetaParts(transcript);
-    return /* @__PURE__ */ a3("div", { class: "terminal-transcript-panel", children: [
-      /* @__PURE__ */ a3("div", { class: "transcript-meta-bar", children: [
-        /* @__PURE__ */ a3("div", { class: "transcript-meta-parts mono flex flex-wrap items-center gap-2", children: [
-          metaParts.map((part) => /* @__PURE__ */ a3("span", { class: "transcript-meta-chip", children: part }, part)),
-          transcript.truncated ? /* @__PURE__ */ a3("span", { class: "transcript-meta-chip is-muted", children: "\u5DF2\u622A\u65AD" }) : null
+    return /* @__PURE__ */ a3("div", { class: "flex min-h-0 flex-1 flex-col bg-surface", children: [
+      /* @__PURE__ */ a3("div", { class: "flex flex-wrap items-center justify-between gap-2.5 border-b border-hairline bg-subtle px-4 py-[9px]", children: [
+        /* @__PURE__ */ a3("div", { class: "flex flex-wrap items-center gap-1.5 font-mono text-[11.5px] tabular-nums", children: [
+          metaParts.map((part) => /* @__PURE__ */ a3("span", { class: `${META_CHIP} text-ink-secondary`, children: part }, part)),
+          transcript.truncated ? /* @__PURE__ */ a3("span", { class: `${META_CHIP} text-muted`, children: "\u5DF2\u622A\u65AD" }) : null
         ] }),
-        /* @__PURE__ */ a3("button", { type: "button", class: "btn btn-sm", onClick: onRefresh, disabled: loading, children: [
+        /* @__PURE__ */ a3("button", { type: "button", class: `${BTN_BASE} ${BTN_SM} ${BTN_DEFAULT}`, onClick: onRefresh, disabled: loading, children: [
           /* @__PURE__ */ a3(Icon, { name: "refresh", size: 13 }),
           /* @__PURE__ */ a3("span", { children: loading ? "\u5237\u65B0\u4E2D\u2026" : "\u5237\u65B0" })
         ] })
       ] }),
-      error ? /* @__PURE__ */ a3("div", { class: "transcript-error", children: error }) : null,
-      /* @__PURE__ */ a3("div", { class: "transcript-scroll flex flex-col gap-3", children: transcript.entries.length ? transcript.entries.map((entry, index) => /* @__PURE__ */ a3(TranscriptEntryView, { entry }, `${entry.kind}-${index}`)) : /* @__PURE__ */ a3("div", { class: "empty-state", children: "\u4F1A\u8BDD\u5C1A\u672A\u4EA7\u751F\u53EF\u5C55\u793A\u6761\u76EE\u3002" }) })
+      error ? /* @__PURE__ */ a3("div", { class: "mx-4 mt-2.5 rounded-[7px] border border-danger-border bg-danger-soft px-2.5 py-2 text-[12.5px] text-danger", children: error }) : null,
+      /* @__PURE__ */ a3("div", { class: "flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-[18px] pt-4 pb-12 [&>*]:shrink-0", children: transcript.entries.length ? transcript.entries.map((entry, index) => /* @__PURE__ */ a3(TranscriptEntryView, { entry }, `${entry.kind}-${index}`)) : /* @__PURE__ */ a3("div", { class: EMPTY_STATE, children: "\u4F1A\u8BDD\u5C1A\u672A\u4EA7\u751F\u53EF\u5C55\u793A\u6761\u76EE\u3002" }) })
     ] });
   }
 
@@ -14854,6 +14974,12 @@ ${h4.join(`
   }
 
   // src/board-ui/widgets/terminal-drawer/TerminalDrawer.tsx
+  var MODE_BTN_BASE = "inline-flex cursor-pointer items-center justify-center rounded-[4px] border-0 px-2 py-[3px] text-[12.5px] leading-[1.25] font-medium whitespace-nowrap shadow-none transition-[background-color,color] duration-[140ms] ease-out disabled:cursor-not-allowed disabled:opacity-[0.45] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus";
+  var MODE_BTN_ACTIVE = "bg-surface font-semibold text-ink";
+  var MODE_BTN_IDLE = "bg-transparent text-muted";
+  var INSPECTOR_BASE = "fixed top-0 right-0 z-[55] flex h-screen flex-col border-l border-hairline bg-surface shadow-float";
+  var INSPECTOR_DEFAULT = "w-[min(920px,92vw)] max-[820px]:w-screen";
+  var INSPECTOR_EXPANDED = "w-screen max-w-screen";
   function TerminalDrawer({
     terminal,
     linkedAskId,
@@ -14874,6 +15000,7 @@ ${h4.join(`
     const interactiveDisabled = session.modeView.interactiveDisabled;
     const labels = Object.entries(terminal.labels ?? {});
     const meta = [terminal.agent, terminal.cwd].filter(Boolean).join(" \xB7 ");
+    const modeClass = (active) => `${MODE_BTN_BASE} ${active ? MODE_BTN_ACTIVE : MODE_BTN_IDLE}`;
     const selectInteractive = () => {
       setPane("terminal");
       setModePref("interactive");
@@ -14883,172 +15010,192 @@ ${h4.join(`
       setModePref("observe");
     };
     return /* @__PURE__ */ a3($, { children: [
-      /* @__PURE__ */ a3("div", { class: "drawer-backdrop", "aria-hidden": "true", onClick: onClose }),
-      /* @__PURE__ */ a3("div", { class: `inspector${expanded ? " expanded" : ""}`, role: "dialog", "aria-modal": "false", "aria-label": "\u7EC8\u7AEF\u68C0\u89C6\u5668", children: [
-        /* @__PURE__ */ a3("header", { class: "inspector-head", children: [
-          /* @__PURE__ */ a3("div", { class: "inspector-head-main", children: [
-            /* @__PURE__ */ a3("h2", { class: "inspector-title", children: [
-              /* @__PURE__ */ a3("span", { class: `dot ${terminal.group}${terminal.group === "working" ? " pulse" : ""}` }),
-              /* @__PURE__ */ a3("span", { class: "inspector-name", children: terminal.name || terminal.address }),
-              /* @__PURE__ */ a3("span", { class: "chip mono", children: terminal.address }),
-              /* @__PURE__ */ a3("span", { class: `badge ${terminalBadgeClass(terminal.group)}`, children: GROUP_LABELS[terminal.group] ?? terminal.group })
-            ] }),
-            /* @__PURE__ */ a3("div", { class: "inspector-sub mono", children: [
-              /* @__PURE__ */ a3("span", { children: meta }),
-              terminal.turn !== null ? /* @__PURE__ */ a3($, { children: [
-                /* @__PURE__ */ a3("span", { class: "inspector-sep", children: "\xB7" }),
-                /* @__PURE__ */ a3("span", { children: [
-                  "turn ",
-                  terminal.turn
+      /* @__PURE__ */ a3("div", { class: "fixed inset-0 z-[45] bg-[rgba(15,23,42,0.28)]", "aria-hidden": "true", onClick: onClose }),
+      /* @__PURE__ */ a3(
+        "div",
+        {
+          class: `${INSPECTOR_BASE} ${expanded ? INSPECTOR_EXPANDED : INSPECTOR_DEFAULT}`,
+          "data-expanded": expanded,
+          role: "dialog",
+          "aria-modal": "false",
+          "aria-label": "\u7EC8\u7AEF\u68C0\u89C6\u5668",
+          children: [
+            /* @__PURE__ */ a3("header", { class: "flex items-start justify-between gap-3 border-b border-hairline px-5 pt-4 pb-[14px]", children: [
+              /* @__PURE__ */ a3("div", { class: "min-w-0 flex-1", children: [
+                /* @__PURE__ */ a3("h2", { class: "m-0 flex flex-wrap items-center gap-2 text-[15px] font-[650]", children: [
+                  /* @__PURE__ */ a3(Dot, { tone: terminal.group === "working" ? "working pulse" : terminal.group }),
+                  /* @__PURE__ */ a3("span", { class: "tracking-[-0.015em]", children: terminal.name || terminal.address }),
+                  /* @__PURE__ */ a3("span", { class: `${CHIP_BASE} font-mono tabular-nums`, children: terminal.address }),
+                  /* @__PURE__ */ a3("span", { class: `${BADGE_BASE} ${BADGE_TONES[terminalBadgeClass(terminal.group)] ?? BADGE_TONES.neutral}`, children: GROUP_LABELS[terminal.group] ?? terminal.group })
+                ] }),
+                /* @__PURE__ */ a3("div", { class: "mt-[5px] flex flex-wrap items-center gap-1.5 font-mono text-[12px] tabular-nums break-all text-muted", children: [
+                  /* @__PURE__ */ a3("span", { children: meta }),
+                  terminal.turn !== null ? /* @__PURE__ */ a3($, { children: [
+                    /* @__PURE__ */ a3("span", { class: "text-line-strong", children: "\xB7" }),
+                    /* @__PURE__ */ a3("span", { children: [
+                      "turn ",
+                      terminal.turn
+                    ] })
+                  ] }) : null
                 ] })
-              ] }) : null
-            ] })
-          ] }),
-          /* @__PURE__ */ a3("div", { class: "inspector-head-actions", children: [
-            /* @__PURE__ */ a3(
-              "button",
-              {
-                type: "button",
-                class: "btn btn-ghost btn-sm inspector-expand",
-                "aria-pressed": expanded,
-                "aria-label": expanded ? "\u6536\u8D77\u7EC8\u7AEF\u68C0\u89C6\u5668" : "\u5C55\u5F00\u7EC8\u7AEF\u68C0\u89C6\u5668",
-                onClick: () => setExpanded((value) => !value),
-                children: /* @__PURE__ */ a3("span", { children: expanded ? "\u6536\u8D77" : "\u5C55\u5F00" })
-              }
-            ),
-            /* @__PURE__ */ a3("button", { type: "button", class: "btn btn-ghost btn-sm inspector-close", "aria-label": "\u5173\u95ED\u7EC8\u7AEF\u68C0\u89C6\u5668", onClick: onClose, children: /* @__PURE__ */ a3(Icon, { name: "close", size: 15 }) })
-          ] })
-        ] }),
-        /* @__PURE__ */ a3("div", { class: "inspector-toolbar", children: [
-          /* @__PURE__ */ a3("div", { class: "inspector-cmd-bar", children: [
-            /* @__PURE__ */ a3("span", { class: "inspector-cmd-prefix", "aria-hidden": "true", children: "$" }),
-            /* @__PURE__ */ a3("code", { class: "inspector-cmd-text", children: [
-              "hc attach ",
-              terminal.address
+              ] }),
+              /* @__PURE__ */ a3("div", { class: "inline-flex shrink-0 items-center gap-1.5", children: [
+                /* @__PURE__ */ a3(
+                  "button",
+                  {
+                    type: "button",
+                    class: `${BTN_BASE} ${BTN_SM} ${BTN_GHOST}`,
+                    "aria-pressed": expanded,
+                    "aria-label": expanded ? "\u6536\u8D77\u7EC8\u7AEF\u68C0\u89C6\u5668" : "\u5C55\u5F00\u7EC8\u7AEF\u68C0\u89C6\u5668",
+                    onClick: () => setExpanded((value) => !value),
+                    children: /* @__PURE__ */ a3("span", { children: expanded ? "\u6536\u8D77" : "\u5C55\u5F00" })
+                  }
+                ),
+                /* @__PURE__ */ a3("button", { type: "button", class: `${BTN_BASE} ${BTN_SM} ${BTN_GHOST}`, "aria-label": "\u5173\u95ED\u7EC8\u7AEF\u68C0\u89C6\u5668", onClick: onClose, children: /* @__PURE__ */ a3(Icon, { name: "close", size: 15 }) })
+              ] })
             ] }),
-            /* @__PURE__ */ a3("button", { type: "button", class: "inspector-cmd-copy", title: "\u590D\u5236 hc attach \u547D\u4EE4", onClick: () => void actions.copyCommand(), children: [
-              /* @__PURE__ */ a3(Icon, { name: "copy", size: 12 }),
-              /* @__PURE__ */ a3("span", { children: "\u590D\u5236" })
-            ] })
-          ] }),
-          /* @__PURE__ */ a3("div", { class: "inspector-actions-group", children: [
-            /* @__PURE__ */ a3("div", { class: "terminal-mode-toggle", role: "group", "aria-label": "\u7EC8\u7AEF\u6A21\u5F0F", children: [
-              transcriptState.available ? /* @__PURE__ */ a3(
-                "button",
-                {
-                  type: "button",
-                  class: `btn btn-sm${pane === "summary" ? " is-active" : ""}`,
-                  "aria-pressed": pane === "summary",
-                  title: "Pi \u7ED3\u6784\u5316\u4F1A\u8BDD\u6458\u8981",
-                  onClick: () => setPane("summary"),
-                  children: "\u6458\u8981"
-                }
-              ) : null,
-              /* @__PURE__ */ a3(
-                "button",
-                {
-                  type: "button",
-                  class: `btn btn-sm${pane === "terminal" && effectiveMode === "interactive" ? " is-active" : ""}`,
-                  "aria-pressed": pane === "terminal" && effectiveMode === "interactive",
-                  disabled: interactiveDisabled,
-                  title: interactiveDisabled && session.fallbackReason ? session.fallbackReason : "\u4EA4\u4E92\u8F93\u5165\u4E0E\u81EA\u9002\u5E94\u5C3A\u5BF8",
-                  onClick: selectInteractive,
-                  children: "\u4EA4\u4E92\u7EC8\u7AEF"
-                }
-              ),
-              /* @__PURE__ */ a3(
-                "button",
-                {
-                  type: "button",
-                  class: `btn btn-sm${pane === "terminal" && effectiveMode === "observe" ? " is-active" : ""}`,
-                  "aria-pressed": pane === "terminal" && effectiveMode === "observe",
-                  title: "\u53EA\u8BFB\u89C2\u5BDF\u7EC8\u7AEF",
-                  onClick: selectObserve,
-                  children: "\u53EA\u8BFB\u7EC8\u7AEF"
-                }
-              )
+            /* @__PURE__ */ a3("div", { class: "flex flex-wrap items-center justify-between gap-2.5 border-b border-hairline bg-subtle px-5 py-2.5", children: [
+              /* @__PURE__ */ a3("div", { class: "inline-flex max-w-full items-center gap-[7px] rounded-[7px] border border-control bg-surface py-1 pr-1 pl-2.5", children: [
+                /* @__PURE__ */ a3("span", { class: "font-mono text-[12px] select-none text-muted", "aria-hidden": "true", children: "$" }),
+                /* @__PURE__ */ a3("code", { class: "font-mono text-[12px] whitespace-nowrap text-ink", children: [
+                  "hc attach ",
+                  terminal.address
+                ] }),
+                /* @__PURE__ */ a3(
+                  "button",
+                  {
+                    type: "button",
+                    class: "inline-flex cursor-pointer items-center gap-1 rounded-[5px] border-0 bg-subtle px-2 py-1 text-[11.5px] font-medium text-ink-secondary transition-[background-color,color] duration-[130ms] ease-out hover:bg-hover hover:text-ink",
+                    title: "\u590D\u5236 hc attach \u547D\u4EE4",
+                    onClick: () => void actions.copyCommand(),
+                    children: [
+                      /* @__PURE__ */ a3(Icon, { name: "copy", size: 12 }),
+                      /* @__PURE__ */ a3("span", { children: "\u590D\u5236" })
+                    ]
+                  }
+                )
+              ] }),
+              /* @__PURE__ */ a3("div", { class: "inline-flex flex-wrap items-center gap-1.5", children: [
+                /* @__PURE__ */ a3("div", { class: "inline-flex items-center gap-[2px] rounded-sm border border-hairline bg-subtle p-[2px]", role: "group", "aria-label": "\u7EC8\u7AEF\u6A21\u5F0F", children: [
+                  transcriptState.available ? /* @__PURE__ */ a3(
+                    "button",
+                    {
+                      type: "button",
+                      class: modeClass(pane === "summary"),
+                      "aria-pressed": pane === "summary",
+                      title: "Pi \u7ED3\u6784\u5316\u4F1A\u8BDD\u6458\u8981",
+                      onClick: () => setPane("summary"),
+                      children: "\u6458\u8981"
+                    }
+                  ) : null,
+                  /* @__PURE__ */ a3(
+                    "button",
+                    {
+                      type: "button",
+                      class: modeClass(pane === "terminal" && effectiveMode === "interactive"),
+                      "aria-pressed": pane === "terminal" && effectiveMode === "interactive",
+                      disabled: interactiveDisabled,
+                      title: interactiveDisabled && session.fallbackReason ? session.fallbackReason : "\u4EA4\u4E92\u8F93\u5165\u4E0E\u81EA\u9002\u5E94\u5C3A\u5BF8",
+                      onClick: selectInteractive,
+                      children: "\u4EA4\u4E92\u7EC8\u7AEF"
+                    }
+                  ),
+                  /* @__PURE__ */ a3(
+                    "button",
+                    {
+                      type: "button",
+                      class: modeClass(pane === "terminal" && effectiveMode === "observe"),
+                      "aria-pressed": pane === "terminal" && effectiveMode === "observe",
+                      title: "\u53EA\u8BFB\u89C2\u5BDF\u7EC8\u7AEF",
+                      onClick: selectObserve,
+                      children: "\u53EA\u8BFB\u7EC8\u7AEF"
+                    }
+                  )
+                ] }),
+                /* @__PURE__ */ a3(
+                  "button",
+                  {
+                    type: "button",
+                    class: `${BTN_BASE} ${BTN_SM} ${BTN_DEFAULT}`,
+                    disabled: !session.hasSelection,
+                    title: "\u590D\u5236\u9009\u4E2D\u7684\u7EC8\u7AEF\u6587\u672C",
+                    onMouseDown: (event) => event.preventDefault(),
+                    onClick: () => void session.copySelection(),
+                    children: [
+                      /* @__PURE__ */ a3(Icon, { name: "copy", size: 13 }),
+                      /* @__PURE__ */ a3("span", { children: "\u590D\u5236\u9009\u533A" })
+                    ]
+                  }
+                ),
+                /* @__PURE__ */ a3(
+                  "button",
+                  {
+                    type: "button",
+                    class: `${BTN_BASE} ${BTN_SM} ${BTN_DEFAULT}`,
+                    onClick: () => {
+                      if (pane === "summary") transcriptState.refresh();
+                      else setReloadNonce((value) => value + 1);
+                    },
+                    children: [
+                      /* @__PURE__ */ a3(Icon, { name: "refresh", size: 13 }),
+                      /* @__PURE__ */ a3("span", { children: "\u5237\u65B0" })
+                    ]
+                  }
+                ),
+                linkedAskId ? /* @__PURE__ */ a3("button", { type: "button", class: `${BTN_BASE} ${BTN_SM} ${BTN_PRIMARY}`, onClick: () => onJumpItem(linkedAskId), children: [
+                  /* @__PURE__ */ a3(Icon, { name: "inbox", size: 13 }),
+                  /* @__PURE__ */ a3("span", { children: "\u5173\u8054\u95EE\u9898" })
+                ] }) : null,
+                /* @__PURE__ */ a3("span", { class: "mx-[2px] h-4 w-px bg-hairline", "aria-hidden": "true" }),
+                /* @__PURE__ */ a3(
+                  "button",
+                  {
+                    type: "button",
+                    class: `${BTN_BASE} ${BTN_SM} ${BTN_DEFAULT}`,
+                    disabled: terminal.state !== "live" || actions.interrupting,
+                    "aria-label": "\u6E29\u548C\u4E2D\u65AD\u5F53\u524D\u8F6E\u6B21\uFF08Agent \u53D1 Esc\uFF0C\u666E\u901A\u8FDB\u7A0B\u53D1 Ctrl+C\uFF0C\u4E0D\u7ED3\u675F\u8FDB\u7A0B\uFF09",
+                    title: "\u6E29\u548C\u4E2D\u65AD\u5F53\u524D\u8F6E\u6B21\uFF08Agent \u53D1 Esc\uFF0C\u666E\u901A\u8FDB\u7A0B\u53D1 Ctrl+C\uFF0C\u4E0D\u7ED3\u675F\u8FDB\u7A0B\uFF09",
+                    onClick: () => void actions.interrupt(),
+                    children: [
+                      /* @__PURE__ */ a3(Icon, { name: "pause", size: 13 }),
+                      /* @__PURE__ */ a3("span", { children: "\u4E2D\u65AD" })
+                    ]
+                  }
+                ),
+                /* @__PURE__ */ a3("button", { type: "button", class: `${BTN_BASE} ${BTN_SM} ${BTN_DANGER_SUBTLE}`, disabled: terminal.state !== "live", title: "\u5411\u7EC8\u7AEF\u53D1\u9001 SIGTERM", onClick: onKill, children: [
+                  /* @__PURE__ */ a3(Icon, { name: "stop", size: 13 }),
+                  /* @__PURE__ */ a3("span", { children: "kill" })
+                ] }),
+                /* @__PURE__ */ a3("button", { type: "button", class: `${BTN_BASE} ${BTN_SM} ${BTN_DANGER_SUBTLE}`, title: "\u6E05\u7406\u6B64\u7EC8\u7AEF\u8BB0\u5F55", onClick: onRm, children: [
+                  /* @__PURE__ */ a3(Icon, { name: "trash", size: 13 }),
+                  /* @__PURE__ */ a3("span", { children: "rm" })
+                ] })
+              ] })
             ] }),
-            /* @__PURE__ */ a3(
-              "button",
-              {
-                type: "button",
-                class: "btn btn-sm",
-                disabled: !session.hasSelection,
-                title: "\u590D\u5236\u9009\u4E2D\u7684\u7EC8\u7AEF\u6587\u672C",
-                onMouseDown: (event) => event.preventDefault(),
-                onClick: () => void session.copySelection(),
-                children: [
-                  /* @__PURE__ */ a3(Icon, { name: "copy", size: 13 }),
-                  /* @__PURE__ */ a3("span", { children: "\u590D\u5236\u9009\u533A" })
-                ]
-              }
-            ),
-            /* @__PURE__ */ a3(
-              "button",
-              {
-                type: "button",
-                class: "btn btn-sm",
-                onClick: () => {
-                  if (pane === "summary") transcriptState.refresh();
-                  else setReloadNonce((value) => value + 1);
-                },
-                children: [
-                  /* @__PURE__ */ a3(Icon, { name: "refresh", size: 13 }),
-                  /* @__PURE__ */ a3("span", { children: "\u5237\u65B0" })
-                ]
-              }
-            ),
-            linkedAskId ? /* @__PURE__ */ a3("button", { type: "button", class: "btn btn-sm btn-primary", onClick: () => onJumpItem(linkedAskId), children: [
-              /* @__PURE__ */ a3(Icon, { name: "inbox", size: 13 }),
-              /* @__PURE__ */ a3("span", { children: "\u5173\u8054\u95EE\u9898" })
-            ] }) : null,
-            /* @__PURE__ */ a3("span", { class: "inspector-divider", "aria-hidden": "true" }),
-            /* @__PURE__ */ a3(
-              "button",
-              {
-                type: "button",
-                class: "btn btn-sm",
-                disabled: terminal.state !== "live" || actions.interrupting,
-                "aria-label": "\u6E29\u548C\u4E2D\u65AD\u5F53\u524D\u8F6E\u6B21\uFF08Agent \u53D1 Esc\uFF0C\u666E\u901A\u8FDB\u7A0B\u53D1 Ctrl+C\uFF0C\u4E0D\u7ED3\u675F\u8FDB\u7A0B\uFF09",
-                title: "\u6E29\u548C\u4E2D\u65AD\u5F53\u524D\u8F6E\u6B21\uFF08Agent \u53D1 Esc\uFF0C\u666E\u901A\u8FDB\u7A0B\u53D1 Ctrl+C\uFF0C\u4E0D\u7ED3\u675F\u8FDB\u7A0B\uFF09",
-                onClick: () => void actions.interrupt(),
-                children: [
-                  /* @__PURE__ */ a3(Icon, { name: "pause", size: 13 }),
-                  /* @__PURE__ */ a3("span", { children: "\u4E2D\u65AD" })
-                ]
-              }
-            ),
-            /* @__PURE__ */ a3("button", { type: "button", class: "btn btn-sm btn-danger-subtle", disabled: terminal.state !== "live", title: "\u5411\u7EC8\u7AEF\u53D1\u9001 SIGTERM", onClick: onKill, children: [
-              /* @__PURE__ */ a3(Icon, { name: "stop", size: 13 }),
-              /* @__PURE__ */ a3("span", { children: "kill" })
-            ] }),
-            /* @__PURE__ */ a3("button", { type: "button", class: "btn btn-sm btn-danger-subtle", title: "\u6E05\u7406\u6B64\u7EC8\u7AEF\u8BB0\u5F55", onClick: onRm, children: [
-              /* @__PURE__ */ a3(Icon, { name: "trash", size: 13 }),
-              /* @__PURE__ */ a3("span", { children: "rm" })
+            labels.length ? /* @__PURE__ */ a3("div", { class: "flex flex-wrap gap-x-[14px] gap-y-1.5 border-b border-hairline bg-surface px-5 py-[9px] text-[11.5px]", children: labels.map(([key, value]) => /* @__PURE__ */ a3("span", { class: "inline-flex items-baseline gap-1 font-mono tabular-nums", children: [
+              /* @__PURE__ */ a3("span", { class: "text-muted after:content-[':']", children: key }),
+              /* @__PURE__ */ a3("span", { class: "font-medium text-ink", children: value })
+            ] }, key)) }) : null,
+            /* @__PURE__ */ a3("div", { class: "flex min-h-0 flex-1 flex-col", children: [
+              /* @__PURE__ */ a3(TerminalViewport, { terminal, session, hidden: pane === "summary" }),
+              pane === "summary" ? /* @__PURE__ */ a3(
+                TranscriptPanel,
+                {
+                  transcript: transcriptState.transcript,
+                  loading: transcriptState.loading,
+                  error: transcriptState.error,
+                  onRefresh: transcriptState.refresh
+                }
+              ) : null
             ] })
-          ] })
-        ] }),
-        labels.length ? /* @__PURE__ */ a3("div", { class: "inspector-labels", children: labels.map(([key, value]) => /* @__PURE__ */ a3("span", { class: "kv-pill", children: [
-          /* @__PURE__ */ a3("span", { class: "kv-k", children: key }),
-          /* @__PURE__ */ a3("span", { class: "kv-v", children: value })
-        ] }, key)) }) : null,
-        /* @__PURE__ */ a3("div", { class: "terminal-drawer-body", children: [
-          /* @__PURE__ */ a3(TerminalViewport, { terminal, session, hidden: pane === "summary" }),
-          pane === "summary" ? /* @__PURE__ */ a3(
-            TranscriptPanel,
-            {
-              transcript: transcriptState.transcript,
-              loading: transcriptState.loading,
-              error: transcriptState.error,
-              onRefresh: transcriptState.refresh
-            }
-          ) : null
-        ] })
-      ] })
+          ]
+        }
+      )
     ] });
   }
 
   // src/board-ui/app/ui/TopStrip.tsx
+  var SCOPE_TRACK = "relative h-[17px] w-[30px] rounded-pill bg-line-strong transition-[background-color] duration-150 ease-out after:absolute after:top-[2px] after:left-[2px] after:h-[13px] after:w-[13px] after:rounded-full after:bg-white after:shadow-[0_1px_2px_rgba(15,23,42,0.2)] after:transition-transform after:duration-150 after:ease-out peer-checked:bg-ink-secondary peer-checked:after:translate-x-[13px] peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-focus";
   function TopStrip({
     activeWorkspaceLabel,
     listHeading,
@@ -15058,36 +15205,37 @@ ${h4.join(`
     onScopeAllChange,
     onToggleKanban
   }) {
-    return /* @__PURE__ */ a3("header", { class: "c-top-strip", children: [
-      /* @__PURE__ */ a3("div", { class: "c-top-left", children: [
-        /* @__PURE__ */ a3("span", { class: "c-top-heading", children: activeWorkspaceLabel }),
-        /* @__PURE__ */ a3("span", { class: "c-top-ws", children: showKanban ? "\u8FD0\u884C\u7EC8\u7AEF" : listHeading })
+    return /* @__PURE__ */ a3("header", { class: "flex h-[52px] min-w-0 shrink-0 items-center justify-between gap-[14px] border-b border-hairline bg-surface px-[22px] max-[820px]:h-auto max-[820px]:min-h-[52px] max-[820px]:flex-wrap max-[820px]:px-[14px] max-[820px]:py-2", children: [
+      /* @__PURE__ */ a3("div", { class: "flex min-w-0 items-baseline gap-2.5", children: [
+        /* @__PURE__ */ a3("span", { class: "text-[14px] font-semibold text-ink", children: activeWorkspaceLabel }),
+        /* @__PURE__ */ a3("span", { class: "text-[12.5px] text-muted", children: showKanban ? "\u8FD0\u884C\u7EC8\u7AEF" : listHeading })
       ] }),
-      /* @__PURE__ */ a3("div", { class: "c-top-right", children: [
+      /* @__PURE__ */ a3("div", { class: "flex shrink-0 items-center gap-4 max-[820px]:gap-2.5", children: [
         /* @__PURE__ */ a3(
           "span",
           {
-            class: `c-sse-inline${sseConnected ? " online" : " offline"}`,
+            class: `inline-flex items-center gap-1.5 text-[12px] text-muted${sseConnected ? "" : " font-medium"}`,
             title: sseConnected ? "SSE \u5B9E\u65F6\u8FDE\u63A5\u6B63\u5E38" : "SSE \u65AD\u7EBF\u91CD\u8FDE\u4E2D",
             children: [
-              /* @__PURE__ */ a3("span", { class: `dot ${sseConnected ? "ok pulse" : "idle"}` }),
+              /* @__PURE__ */ a3(Dot, { tone: sseConnected ? "ok pulse" : "idle" }),
               /* @__PURE__ */ a3("span", { children: sseConnected ? "\u5B9E\u65F6" : "\u91CD\u8FDE\u4E2D" })
             ]
           }
         ),
-        /* @__PURE__ */ a3("label", { class: "c-top-scope", title: "\u5207\u6362\u4EC5\u5F53\u524D\u5DE5\u4F5C\u533A\u6216\u672C\u673A\u5168\u90E8 hc \u7EC8\u7AEF", children: [
+        /* @__PURE__ */ a3("label", { class: "inline-flex cursor-pointer items-center gap-[7px] text-[12.5px] text-ink-secondary select-none", title: "\u5207\u6362\u4EC5\u5F53\u524D\u5DE5\u4F5C\u533A\u6216\u672C\u673A\u5168\u90E8 hc \u7EC8\u7AEF", children: [
           /* @__PURE__ */ a3(
             "input",
             {
               type: "checkbox",
+              class: "peer absolute h-px w-px opacity-0",
               checked: scopeAll,
               onChange: (event) => onScopeAllChange(event.currentTarget.checked)
             }
           ),
-          /* @__PURE__ */ a3("span", { class: "c-top-scope-track", "aria-hidden": "true" }),
+          /* @__PURE__ */ a3("span", { class: SCOPE_TRACK, "aria-hidden": "true" }),
           /* @__PURE__ */ a3("span", { children: "\u5168\u90E8 hc" })
         ] }),
-        /* @__PURE__ */ a3("button", { type: "button", class: "btn btn-sm", onClick: onToggleKanban, children: showKanban ? /* @__PURE__ */ a3($, { children: [
+        /* @__PURE__ */ a3("button", { type: "button", class: `${BTN_BASE} ${BTN_SM} ${BTN_DEFAULT}`, onClick: onToggleKanban, children: showKanban ? /* @__PURE__ */ a3($, { children: [
           /* @__PURE__ */ a3(Icon, { name: "inbox", size: 13 }),
           /* @__PURE__ */ a3("span", { children: "\u6536\u4EF6\u7BB1" })
         ] }) : /* @__PURE__ */ a3($, { children: [
@@ -15336,7 +15484,7 @@ ${h4.join(`
         return next;
       });
     };
-    return /* @__PURE__ */ a3("div", { class: "c-shell", children: [
+    return /* @__PURE__ */ a3("div", { class: "grid h-screen grid-cols-[214px_minmax(0,1fr)] overflow-hidden max-[1180px]:grid-cols-[196px_minmax(0,1fr)] max-[820px]:h-auto max-[820px]:min-h-screen max-[820px]:grid-cols-[minmax(0,1fr)] max-[820px]:overflow-visible", children: [
       /* @__PURE__ */ a3(
         Sidebar,
         {
@@ -15358,7 +15506,7 @@ ${h4.join(`
           onOpenTerminal: openTerminal
         }
       ),
-      /* @__PURE__ */ a3("main", { class: "c-main", children: [
+      /* @__PURE__ */ a3("main", { class: "flex min-h-0 min-w-0 flex-col bg-canvas", children: [
         /* @__PURE__ */ a3(
           TopStrip,
           {

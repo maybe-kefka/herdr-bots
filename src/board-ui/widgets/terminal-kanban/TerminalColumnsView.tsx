@@ -1,5 +1,7 @@
 import { TERMINAL_GROUPS, type TerminalView } from "../../entities/terminal/types.js";
 import { TerminalCard } from "../../entities/terminal/ui.js";
+import { EMPTY_STATE_COMPACT } from "../../shared/ui/classes.js";
+import { Dot } from "../../shared/ui/Dot.js";
 
 export function TerminalColumnsView({
   visibleTerminals,
@@ -17,16 +19,19 @@ export function TerminalColumnsView({
   onJumpItem: (id: string) => void;
 }) {
   return (
-    <div class="kanban-4col">
+    <div class="grid grid-cols-4 items-start gap-[14px] max-[1180px]:grid-cols-2 max-[820px]:grid-cols-1">
       {TERMINAL_GROUPS.map(group => {
         const list = visibleTerminals.filter(terminal => terminal.group === group.key);
+        const colTone = group.key === "needs_attention" && list.length
+          ? "border-attention-border bg-[color-mix(in_srgb,var(--color-attention-soft)_45%,var(--color-subtle))]"
+          : "border-hairline bg-subtle";
         return (
-          <section class={`kanban-col${group.key === "needs_attention" && list.length ? " attention" : ""}`} key={group.key}>
-            <header class="kanban-col-head">
-              <span class="kanban-col-title"><span class={`dot ${group.key}`} />{group.label}</span>
-              <span class="kanban-col-count">{list.length}</span>
+          <section class={`flex min-h-[160px] flex-col gap-2.5 rounded-lg border p-3 ${colTone}`} key={group.key}>
+            <header class="flex items-center justify-between gap-2 px-[3px] pt-[2px] pb-1">
+              <span class="inline-flex items-center gap-[7px] text-[12.5px] font-semibold text-ink-secondary"><Dot tone={group.key} />{group.label}</span>
+              <span class="font-mono text-[11.5px] tabular-nums text-muted">{list.length}</span>
             </header>
-            <div class="kanban-col-cards">
+            <div class="flex flex-col gap-[9px]">
               {list.length
                 ? list.map(terminal => (
                   <TerminalCard
@@ -38,7 +43,7 @@ export function TerminalColumnsView({
                     onJumpAsk={onJumpItem}
                   />
                 ))
-                : <div class="empty-state kanban-empty">{terminalsAvailable ? `暂无 ${group.zh} 终端` : "hc 不可用或暂无终端"}</div>}
+                : <div class={EMPTY_STATE_COMPACT}>{terminalsAvailable ? `暂无 ${group.zh} 终端` : "hc 不可用或暂无终端"}</div>}
             </div>
           </section>
         );

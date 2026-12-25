@@ -1,14 +1,130 @@
 @import "tailwindcss";
 @import "@xterm/xterm/css/xterm.css";
-@import "./tokens.css";
-@import "../../shared/ui/ui.css";
-@import "../../shared/ui/markdown.css";
-@import "../../entities/terminal/terminal.css";
-@import "../../features/ask-form/ask-form.css";
-@import "../../features/terminal-interactive/terminal-interactive.css";
-@import "../../features/terminal-transcript/terminal-transcript.css";
-@import "../../widgets/sidebar/sidebar.css";
-@import "../../widgets/inbox-workspace/inbox-workspace.css";
-@import "../../widgets/terminal-kanban/terminal-kanban.css";
-@import "../../widgets/terminal-drawer/terminal-drawer.css";
-@import "./app-shell.css";
+
+@theme {
+  --font-sans: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --font-mono: "JetBrains Mono", "JetBrainsMono Nerd Font", "JetBrainsMono Nerd Font Mono", "CaskaydiaCove Nerd Font", "MesloLGS NF", "FiraCode Nerd Font", "SFMono-Regular", Menlo, Monaco, Consolas, "DejaVu Sans Mono", "Liberation Mono", "Symbols Nerd Font Mono", "Noto Sans Mono CJK SC", "PingFang SC", "Microsoft YaHei", monospace;
+
+  --radius-sm: 6px;
+  --radius-md: 9px;
+  --radius-lg: 12px;
+  --radius-pill: 999px;
+
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --shadow-card: 0 1px 2px rgba(17, 22, 31, 0.035);
+  --shadow-float: -10px 0 36px rgba(15, 23, 42, 0.11);
+  --animate-live-pulse: livePulse 2.2s ease-in-out infinite;
+
+  --color-canvas: #ffffff;
+  --color-surface: #ffffff;
+  --color-subtle: #f6f7f9;
+  --color-hover: #f2f4f8;
+  --color-inset: #edf0f5;
+  --color-canvas-soft: #fbfcfd;
+  --color-pane: #fafbfd;
+  --color-ink: #11161f;
+  --color-ink-secondary: #475263;
+  --color-muted: #667085;
+  --color-ink-soft: #94a3b8;
+  --color-hairline: #e7ebf0;
+  --color-control: #d5dce6;
+  --color-line-strong: #c0c9d6;
+  --color-accent: #1d4ed8;
+  --color-accent-hover: #1a44be;
+  --color-accent-ink: #ffffff;
+  --color-accent-soft: #eff4ff;
+  --color-attention: #a65505;
+  --color-attention-soft: #fef6e6;
+  --color-attention-border: #edd39c;
+  --color-working: #475569;
+  --color-working-soft: #f1f5f9;
+  --color-idle: #525d6d;
+  --color-idle-soft: #eff1f5;
+  --color-ok: #64748b;
+  --color-ok-soft: #f1f5f9;
+  --color-danger: #b91c1c;
+  --color-danger-soft: #fef1f1;
+  --color-danger-border: #f3c4c4;
+  --color-focus: #334155;
+  --color-focus-ring: rgba(51, 65, 85, 0.16);
+  --color-term-bg: #0c1017;
+  --color-term-bar: #121822;
+  --color-term-line: #1e2736;
+  --color-term-title: #cbd5e1;
+  --color-term-bright: #e2e8f0;
+  --color-term-muted: #8b9bb0;
+  --color-term-state: #94a3b8;
+  --color-term-dim: #64748b;
+}
+
+@layer base {
+  *, *::before, *::after { box-sizing: border-box; }
+  html { font-size: 16px; color-scheme: light; }
+  html, body {
+    margin: 0; padding: 0; min-height: 100%;
+    background: var(--color-canvas); color: var(--color-ink);
+    -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility;
+  }
+  body { font: 14px/1.55 var(--font-sans); }
+  ::selection { background: var(--color-inset); color: var(--color-ink); }
+  button, input, select, textarea { font: inherit; color: inherit; }
+  button:not(:disabled) { cursor: pointer; }
+  button:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+}
+
+/* Subtle custom scrollbars */
+::-webkit-scrollbar { width: 7px; height: 7px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--color-line-strong) 75%, transparent);
+  border-radius: 999px; border: 2px solid transparent; background-clip: content-box;
+}
+::-webkit-scrollbar-thumb:hover { background: var(--color-muted); border: 2px solid transparent; background-clip: content-box; }
+
+@keyframes livePulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.42; transform: scale(0.84); }
+}
+
+@keyframes anchorFlash {
+  0% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+.anchor-highlight::before {
+  content: ""; position: absolute; inset: 0 0 0 2.5px;
+  background: var(--color-focus-ring); opacity: 0; pointer-events: none; z-index: -1;
+  animation: anchorFlash 1.3s var(--ease-out);
+}
+
+/* Recessed dark terminal host: xterm requires a full-bleed host and true-spacing-trim */
+.terminal-surface-wrap {
+  background: var(--color-term-bg); overflow: auto;
+  overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: #273345 transparent;
+  -webkit-overflow-scrolling: touch;
+}
+.terminal-surface {
+  padding: 0; margin: 0; width: 100%; height: 100%; min-width: 100%; min-height: 100%;
+  overflow: visible; background: var(--color-term-bg); text-spacing-trim: space-all;
+}
+.terminal-surface .xterm { width: 100%; height: 100%; }
+.terminal-surface .xterm-viewport {
+  background-color: var(--color-term-bg) !important;
+  scrollbar-width: thin; scrollbar-color: #273345 transparent;
+}
+
+/* Read-only Markdown preview typography */
+.md-doc { font-size: 13.5px; line-height: 1.72; color: var(--color-ink); }
+.md-doc h1 { margin: 0 0 14px; font-size: 17.5px; font-weight: 680; letter-spacing: -0.02em; padding-bottom: 10px; border-bottom: 1px solid var(--color-hairline); }
+.md-doc h2 { margin: 22px 0 9px; font-size: 14.5px; font-weight: 620; color: var(--color-ink); }
+.md-doc p { margin: 0 0 11px; color: var(--color-ink-secondary); }
+.md-doc ul, .md-doc ol { margin: 0 0 13px; padding-left: 20px; color: var(--color-ink-secondary); }
+.md-doc li { margin: 4px 0; }
+.md-doc code { font-family: var(--font-mono); font-size: 12px; padding: 1.5px 5px; border-radius: 4px; background: var(--color-subtle); border: 1px solid var(--color-hairline); color: var(--color-ink); }
+.md-doc pre { margin: 12px 0 16px; padding: 13px 15px; border-radius: 8px; background: #0e131b; color: #dbe4ee; border: 1px solid var(--color-term-line); overflow-x: auto; font: 12px/1.6 var(--font-mono); }
+.md-doc pre code { background: transparent; border: 0; padding: 0; color: inherit; }
+.md-doc table { width: 100%; border-collapse: collapse; margin: 12px 0 16px; font-size: 12.5px; border: 1px solid var(--color-hairline); border-radius: 8px; overflow: hidden; }
+.md-doc th, .md-doc td { border: 1px solid var(--color-hairline); padding: 8px 10px; text-align: left; vertical-align: top; }
+.md-doc th { background: var(--color-subtle); font-weight: 600; color: var(--color-ink); }
+.md-doc td { color: var(--color-ink-secondary); background: var(--color-surface); }
+.md-doc th:first-child, .md-doc td:first-child { white-space: nowrap; font-weight: 550; color: var(--color-ink); }

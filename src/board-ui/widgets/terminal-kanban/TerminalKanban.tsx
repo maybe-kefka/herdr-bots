@@ -1,4 +1,5 @@
 import type { TerminalView } from "../../entities/terminal/types.js";
+import { SEG_BTN, SEG_BTN_ACTIVE, SEG_BTN_IDLE, SEG_CONTROL } from "../../shared/ui/classes.js";
 import { TerminalTreeView } from "./TerminalTreeView.js";
 import { TerminalColumnsView } from "./TerminalColumnsView.js";
 import { TerminalRunsView } from "./TerminalRunsView.js";
@@ -30,17 +31,18 @@ export function TerminalKanban({
   onOpenTerminal: (address: string) => void;
   onJumpItem: (id: string) => void;
 }) {
+  const segClass = (active: boolean) => `${SEG_BTN} ${active ? SEG_BTN_ACTIVE : SEG_BTN_IDLE}`;
   return (
-    <div class="c-kanban-scroll">
-      <div class="c-kanban-bar">
-        <div class="c-kanban-title-wrap">
-          <h1 class="c-kanban-h1">运行终端</h1>
-          <span class="c-kanban-sub num">{visibleTerminals.length} 个终端</span>
+    <div class="min-h-0 flex-1 overflow-y-auto bg-canvas-soft px-[26px] pt-6 pb-[72px]">
+      <div class="mb-[18px] flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-baseline gap-2.5">
+          <h1 class="m-0 text-[18px] font-[680] tracking-[-0.02em]">运行终端</h1>
+          <span class="text-[12.5px] tabular-nums text-muted">{visibleTerminals.length} 个终端</span>
         </div>
-        <div class="seg-control">
-          <button type="button" class={`seg-btn${kanbanMode === "tree" ? " active" : ""}`} onClick={() => onKanbanModeChange("tree")}>hc tree</button>
-          <button type="button" class={`seg-btn${kanbanMode === "columns" ? " active" : ""}`} onClick={() => onKanbanModeChange("columns")}>状态列</button>
-          <button type="button" class={`seg-btn${kanbanMode === "runs" ? " active" : ""}`} onClick={() => onKanbanModeChange("runs")}>Team / Run</button>
+        <div class={SEG_CONTROL}>
+          <button type="button" class={segClass(kanbanMode === "tree")} onClick={() => onKanbanModeChange("tree")}>hc tree</button>
+          <button type="button" class={segClass(kanbanMode === "columns")} onClick={() => onKanbanModeChange("columns")}>状态列</button>
+          <button type="button" class={segClass(kanbanMode === "runs")} onClick={() => onKanbanModeChange("runs")}>Team / Run</button>
         </div>
       </div>
       {kanbanMode === "tree" ? (

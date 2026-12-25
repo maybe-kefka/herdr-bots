@@ -9,6 +9,9 @@ import { cursorScrollTop, resolveFollowAfterScroll } from "../dist/core/terminal
 const bundledDir = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "assets", "board");
 const boardUi = join(PACKAGE_ROOT, "src", "board-ui");
 const readSource = (relativePath: string) => readFileSync(join(boardUi, relativePath), "utf8");
+const readBundledCss = () => readFileSync(join(bundledDir, "styles.css"), "utf8");
+const readBundledJs = () => readFileSync(join(bundledDir, "app.js"), "utf8");
+const indexCssPath = "app/styles/index.css";
 
 function escapeUnicode(text: string): string {
   return [...text].map(ch => (ch.codePointAt(0)! > 0x7f ? `\\u${ch.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}` : ch)).join("");
@@ -19,14 +22,25 @@ function cssRuleBody(css: string, selector: string): string {
   return new RegExp(`${escaped}\\s*\\{([^}]*)\\}`).exec(css)?.[1] ?? "";
 }
 
+function classTokensFrom(source: string, pattern: RegExp): string[] {
+  const match = pattern.exec(source);
+  return match ? match[1].split(/\s+/).filter(Boolean) : [];
+}
+
+function assertIncludesTokens(actual: string[], expected: string[], where: string): void {
+  for (const token of expected) {
+    assert.ok(actual.includes(token), `${where} must keep Tailwind utility ${token}`);
+  }
+}
+
 test("board UI builds into the packaged offline static assets without old handwritten copies", () => {
   assert.equal(existsSync(join(PACKAGE_ROOT, "assets", "board")), false, "assets/board must be removed");
   for (const file of ["index.html", "app.js", "styles.css"]) {
     assert.equal(existsSync(join(bundledDir, file)), true, `${file} must be built into ${bundledDir}`);
   }
   const html = readFileSync(join(bundledDir, "index.html"), "utf8");
-  const js = readFileSync(join(bundledDir, "app.js"), "utf8");
-  const css = readFileSync(join(bundledDir, "styles.css"), "utf8");
+  const js = readBundledJs();
+  const css = readBundledCss();
 
   assert.match(html, /<title>herdr-bots board<\/title>/);
   assert.match(html, /href="\/styles\.css"/);
@@ -56,78 +70,87 @@ test("board UI builds into the packaged offline static assets without old handwr
   assert.equal(/\bimport\s+.+\s+from\s+["']/.test(js), false, "bundle must be self-contained with no ESM imports");
   assert.equal(/\brequire\(["']/.test(js), false, "browser bundle must not require third-party modules");
 
-  for (const marker of [
-    ".c-shell", ".c-sidebar", ".c-inbox-split", ".c-focus-pane", ".c-inline-file-pane",
-    ".kanban-4col", ".tcard", ".inspector", ".md-doc", ".field-group", ":focus-visible",
-    ".multi-option", ".bool-row", ".select-control", ".textarea-control", ".xterm",
-    ".terminal-transcript-panel", ".transcript-tool", ".transcript-compaction",
-  ]) {
-    assert.ok(css.includes(marker), `styles.css missing ${marker}`);
-  }
   assert.match(css, /\/\*! tailwindcss v4/, "styles.css must be compiled by Tailwind CSS v4");
   assert.match(css, /@layer utilities/, "Tailwind utilities layer must be emitted");
-  assert.equal(css.includes(".proto-corner"), false, "prototype-only demo switcher must not ship");
-  assert.equal(css.includes(".proto-pill"), false);
+  for (const marker of [
+    ".terminal-surface", ".terminal-surface-wrap", ".anchor-highlight::before",
+    ".md-doc", "text-spacing-trim: space-all", "@keyframes anchorFlash", "@keyframes livePulse",
+    ".grid-cols-\\[214px_minmax\\(0\\,1fr\\)\\]", ".w-\\[min\\(920px\\,92vw\\)\\]",
+    ".peer-checked\\:bg-accent", ".last\\:after\\:bg-surface",
+  ]) {
+    assert.ok(css.includes(marker), `styles.css missing Tailwind v4 marker ${marker}`);
+  }
+  assert.ok(css.includes(".h-\\[52px\\]"), "Tailwind 52px header utility must be emitted");
+  assert.match(cssRuleBody(css, ".h-\\[52px\\]"), /height\s*:\s*52px/);
+  assert.match(cssRuleBody(css, ".items-center"), /align-items\s*:\s*center/);
+  for (const legacy of [
+    ".c-shell", ".c-sidebar", ".c-top-strip", ".c-triage-row", ".c-focus-inner", ".c-conn-badge",
+    ".tcard", ".inspector", ".transcript-tool", ".field-group", ".multi-option", ".bool-row",
+    ".select-control", ".textarea-control", ".proto-corner", ".proto-pill",
+  ]) {
+    assert.equal(css.includes(legacy), false, `legacy handwritten selector ${legacy} must not ship`);
+  }
+  for (const marker of [
+    "h-[52px]", "grid-cols-[214px_minmax(0,1fr)]", "terminal-surface", "anchor-highlight", "font-mono", "tabular-nums",
+  ]) {
+    assert.ok(js.includes(marker), `app.js missing Tailwind utility class ${marker}`);
+  }
 
   const check = spawnSync(process.execPath, ["--check", join(bundledDir, "app.js")], { encoding: "utf8" });
   assert.equal(check.status, 0, check.stderr);
 });
 
 test("board UI direct-link highlight stays restrained without residual frames", () => {
-  const css = readFileSync(join(bundledDir, "styles.css"), "utf8");
-  const js = readFileSync(join(bundledDir, "app.js"), "utf8");
-  const inboxCss = readSource("widgets/inbox-workspace/inbox-workspace.css");
+  const css = readBundledCss();
   const appSource = readSource("app/App.tsx");
   const rowSource = readSource("entities/ask-item/ui.tsx");
+  const detailSource = readSource("widgets/inbox-workspace/ItemDetail.tsx");
 
-  assert.equal(/c-focus-inner[^\n]*anchor-highlight/.test(rowSource + appSource), false);
-  assert.equal(/c-focus-inner[^\n]*anchor-highlight/.test(js), false, "bundled app.js must not attach anchor-highlight to c-focus-inner");
-  const focusInner = cssRuleBody(css, ".c-focus-inner");
-  assert.ok(focusInner, ".c-focus-inner rule must exist");
-  assert.doesNotMatch(focusInner, /\b(?:box-shadow|border)\s*:/, ".c-focus-inner must not draw a border or box-shadow");
-  assert.equal(/\.c-focus-inner[^{}]*anchor-highlight|anchor-highlight[^{}]*\.c-focus-inner/.test(css), false);
+  assert.doesNotMatch(detailSource, /max-w-\[650px\][^"]*\b(?:border|shadow-)/, "focus reading canvas must not draw a frame around the form");
 
   const flashKeyframes = /@keyframes\s+anchorFlash\s*\{([\s\S]*?)\n\}/.exec(css)?.[1] ?? "";
   assert.ok(flashKeyframes, "anchorFlash keyframes must exist");
   assert.doesNotMatch(flashKeyframes, /\b(?:box-shadow|border(?:-[a-z]+)?)\s*:/, "anchorFlash must not draw borders or box-shadows");
   assert.match(flashKeyframes, /100%\s*\{[^}]*\bopacity\s*:\s*0(?:\.0+)?\s*;/, "anchorFlash must fully fade to zero at 100%");
 
+  const anchorRule = cssRuleBody(css, ".anchor-highlight::before");
+  assert.ok(anchorRule, ".anchor-highlight::before rule must exist");
+  assert.match(anchorRule, /animation\s*:\s*anchorFlash\b/);
+  assert.match(anchorRule, /background\s*:\s*var\(--color-focus-ring\)/);
   const anchorRules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(([, selector]) => selector.includes("anchor-highlight"));
-  assert.ok(anchorRules.some(([, selector, body]) => selector.includes(".c-triage-row.anchor-highlight") && /animation\s*:\s*anchorFlash\b/.test(body)));
   for (const [, selector, body] of anchorRules) {
     assert.doesNotMatch(body, /\b(?:box-shadow|border(?:-[a-z]+)?)\s*:/, `anchor-highlight rule must not add frame styles: ${selector.trim()}`);
     assert.doesNotMatch(body, /\b(?:forwards|both)\b/, `anchor-highlight rule must not hold a residual end state: ${selector.trim()}`);
-    assert.doesNotMatch(body, /--accent\b(?!-)/, `anchor-highlight rule must not hard-code a frame accent: ${selector.trim()}`);
+    assert.doesNotMatch(body, /--color-accent\b/, `anchor-highlight rule must not hard-code a frame accent: ${selector.trim()}`);
   }
   // Selection is a neutral navigation state in the monochrome attention hierarchy.
-  const activeRule = cssRuleBody(css, ".c-triage-row.active");
-  assert.match(activeRule, /box-shadow\s*:\s*inset\s+2\.5px\s+0\s+0\s+var\(--ink-secondary\)/);
-  assert.match(activeRule, /background\s*:\s*var\(--bg-hover\)/);
-  assert.doesNotMatch(inboxCss, /\.c-triage-row\.active\s*\{[^}]*--accent/);
-
-  assert.match(rowSource, /c-triage-row[^\n]*anchor-highlight/, "inbox row must still receive anchor-highlight");
+  assert.match(rowSource, /ROW_ACTIVE = "bg-hover shadow-\[inset_2\.5px_0_0_var\(--color-ink-secondary\)\]/);
+  assert.doesNotMatch(rowSource, /--color-accent|bg-accent|text-accent|border-accent/);
+  assert.ok(css.includes(".shadow-\\[inset_2\\.5px_0_0_var\\(--color-ink-secondary\\)\\]"));
+  assert.match(rowSource, /anchorHighlight \? " anchor-highlight" : ""/, "inbox row must still receive anchor-highlight");
   assert.match(appSource, /parseHashItem\(\)/, "hash item parsing must remain");
   assert.match(appSource, /setView\(nextView\)/, "direct-link view switching must remain");
 });
 
 test("board UI terminal drawer and brand header keep their refined layout contracts", () => {
-  const css = readFileSync(join(bundledDir, "styles.css"), "utf8");
-  const js = readFileSync(join(bundledDir, "app.js"), "utf8");
-  const drawerCss = readSource("widgets/terminal-drawer/terminal-drawer.css");
-  const interactiveCss = readSource("features/terminal-interactive/terminal-interactive.css");
+  const css = readBundledCss();
+  const js = readBundledJs();
   const engineSource = readSource("features/terminal-interactive/useTerminalEngine.ts");
   const viewportSource = readSource("features/terminal-interactive/TerminalViewport.tsx");
   const drawerSource = readSource("widgets/terminal-drawer/TerminalDrawer.tsx");
   const sidebarSource = readSource("widgets/sidebar/Sidebar.tsx");
-  const sidebarCss = readSource("widgets/sidebar/sidebar.css");
-  const tokensCss = readSource("app/styles/tokens.css");
+  const topStripSource = readSource("app/ui/TopStrip.tsx");
+  const indexCss = readSource(indexCssPath);
 
+  const wrapTokens = classTokensFrom(viewportSource, /class="(terminal-surface-wrap[^"]*)"/);
+  assertIncludesTokens(wrapTokens, ["terminal-surface-wrap", "flex", "min-h-0", "flex-1", "px-3", "pt-3", "pb-4", "pl-[14px]"], "terminal wrapper");
+  assert.match(viewportSource, /class="terminal-surface"/);
+  assert.match(viewportSource, /role="log"/);
   const wrapRule = cssRuleBody(css, ".terminal-surface-wrap");
-  assert.match(wrapRule, /padding\s*:\s*12px 12px 16px 14px/, "terminal wrapper owns the drawer padding");
-  assert.match(wrapRule, /background\s*:\s*#0c1017/, "terminal wrapper keeps the dark surface");
+  assert.match(wrapRule, /background\s*:\s*var\(--color-term-bg\)/, "terminal wrapper keeps the dark surface");
   assert.match(wrapRule, /overflow\s*:\s*auto/, "terminal wrapper scrolls overflow");
-  assert.match(wrapRule, /overflow-x\s*:\s*auto/, "terminal wrapper must allow horizontal scrolling");
-  assert.match(wrapRule, /overflow-y\s*:\s*auto/, "terminal wrapper must allow vertical scrolling");
+  assert.match(wrapRule, /overscroll-behavior\s*:\s*contain/);
+  assert.match(wrapRule, /scrollbar-width\s*:\s*thin/);
   assert.match(wrapRule, /-webkit-overflow-scrolling\s*:\s*touch/);
   const hostRule = cssRuleBody(css, ".terminal-surface");
   assert.match(hostRule, /padding\s*:\s*0/);
@@ -135,8 +158,6 @@ test("board UI terminal drawer and brand header keep their refined layout contra
   assert.match(hostRule, /width\s*:\s*100%/);
   assert.match(hostRule, /height\s*:\s*100%/);
   assert.match(hostRule, /text-spacing-trim\s*:\s*space-all/);
-  assert.match(viewportSource, /class="terminal-surface-wrap"/);
-  assert.match(viewportSource, /class="terminal-surface"/);
   assert.match(engineSource, /fontSize:\s*13\b/);
   assert.match(engineSource, /lineHeight:\s*1\.4\b/);
   assert.match(engineSource, /"Noto Sans Mono CJK SC", "PingFang SC", "Microsoft YaHei"/);
@@ -148,34 +169,38 @@ test("board UI terminal drawer and brand header keep their refined layout contra
   assert.match(fontFamily, /"Noto Sans Mono CJK SC"/);
   assert.match(fontFamily, /\bmonospace$/);
   assert.match(engineSource, /rescaleOverlappingGlyphs:\s*true/);
-  const fontMono = /--font-mono:\s*([^;]+);/.exec(tokensCss)?.[1]?.trim() ?? "";
-  assert.ok(fontMono, "--font-mono must be declared");
+  const fontMono = /--font-mono:\s*([^;]+);/.exec(indexCss)?.[1]?.trim() ?? "";
+  assert.ok(fontMono, "--font-mono must be declared in @theme");
   assert.equal(/^ui-monospace\b/.test(fontMono), false);
+  assert.doesNotMatch(fontMono, /\bui-monospace\b/);
   assert.match(fontMono, /"DejaVu Sans Mono"/);
   assert.match(fontMono, /"Noto Sans Mono CJK SC"/);
   assert.match(fontMono, /\bmonospace$/);
   assert.match(engineSource, /document\.fonts\?\.ready/);
   assert.doesNotMatch(engineSource, /setTimeout\([\s\S]{0,120}?fit\(\)[\s\S]{0,40}?\},\s*30\)/);
   assert.doesNotMatch(engineSource, /fontSize:\s*\d+\.\d+/);
-  assert.match(cssRuleBody(css, ".inspector"), /width\s*:\s*min\(920px,\s*92vw\)/);
-  assert.match(cssRuleBody(css, ".inspector.expanded"), /width\s*:\s*100vw/);
-  assert.match(drawerCss, /\.inspector\s*\{[\s\S]*?width:\s*min\(920px,\s*92vw\)/);
+  assert.match(drawerSource, /const INSPECTOR_DEFAULT = "w-\[min\(920px,92vw\)\] max-\[820px\]:w-screen"/);
+  assert.match(drawerSource, /const INSPECTOR_EXPANDED = "w-screen max-w-screen"/);
+  assert.match(cssRuleBody(css, ".w-\\[min\\(920px\\,92vw\\)\\]"), /width\s*:\s*min\(920px,\s*92vw\)/);
+  assert.match(cssRuleBody(css, ".w-screen"), /width\s*:\s*100vw/);
+  assert.match(cssRuleBody(css, ".max-w-screen"), /max-width\s*:\s*100vw/);
 
   // Brand header keeps the 52px shell, inline 22px SVG badge and tabular connection pill.
-  assert.match(cssRuleBody(css, ".c-side-brand"), /height\s*:\s*52px/);
-  assert.match(cssRuleBody(css, ".c-side-brand"), /align-items\s*:\s*center/);
-  assert.match(cssRuleBody(css, ".c-side-brand"), /padding\s*:\s*0 16px 0 20px/);
-  assert.match(cssRuleBody(css, ".c-top-strip"), /height\s*:\s*52px/);
-  assert.match(cssRuleBody(css, ".c-brand-mark"), /display\s*:\s*block/);
-  assert.match(sidebarSource, /class="c-side-brand"[\s\S]*?<svg class="c-brand-mark"[\s\S]*?viewBox="0 0 22 22"/);
-  assert.match(sidebarSource, /class="c-brand-title">herdr-bots<\/span>[\s\S]*?class="c-brand-sub">board<\/span>/);
-  assert.match(sidebarCss, /\.c-side-brand\s*\{[\s\S]*?height:\s*52px/);
-  assert.ok(js.includes("c-brand-mark") && js.includes("terminal-surface-wrap"));
+  const brandTokens = classTokensFrom(sidebarSource, /<div class="(flex h-\[52px\][^"]*)"/);
+  assertIncludesTokens(brandTokens, ["flex", "h-[52px]", "shrink-0", "items-center", "gap-[7px]", "border-b", "border-hairline", "pr-4", "pl-5"], "brand header");
+  const topTokens = classTokensFrom(topStripSource, /<header class="(flex h-\[52px\][^"]*)"/);
+  assertIncludesTokens(topTokens, ["flex", "h-[52px]", "min-w-0", "shrink-0", "items-center", "justify-between", "gap-[14px]", "border-b", "border-hairline", "bg-surface", "px-[22px]"], "top strip");
+  assert.match(sidebarSource, /<svg class="block shrink-0" width="22" height="22" viewBox="0 0 22 22"/);
+  assert.match(sidebarSource, /class="[^"]*text-\[14px\][^"]*text-ink">herdr-bots<\/span>/);
+  assert.match(sidebarSource, /class="[^"]*font-mono[^"]*text-\[10\.5px\][^"]*text-muted">board<\/span>/);
+  assert.ok(js.includes("h-[52px]") && js.includes("terminal-surface-wrap"));
+  assert.ok(js.includes("block shrink-0"));
 });
 
 test("board UI terminal drawer streams live ANSI output with true dimensions and honest status", () => {
-  const css = readFileSync(join(bundledDir, "styles.css"), "utf8");
-  const js = readFileSync(join(bundledDir, "app.js"), "utf8");
+  const css = readBundledCss();
+  const js = readBundledJs();
+  const indexCss = readSource(indexCssPath);
   const engineSource = readSource("features/terminal-interactive/useTerminalEngine.ts");
   const streamSource = readSource("features/terminal-interactive/useTerminalStream.ts");
   const helpersSource = readSource("features/terminal-interactive/xterm-helpers.ts");
@@ -218,20 +243,23 @@ test("board UI terminal drawer streams live ANSI output with true dimensions and
   for (const label of ["CONNECTING", "RECONNECTING", "SNAPSHOT"]) {
     assert.ok(sessionSource.includes(label), `drawer must render ${label} status`);
   }
-  assert.match(drawerSource, /class=\{`inspector\$\{expanded \? " expanded" : ""\}`\}/);
+  assert.match(drawerSource, /data-expanded=\{expanded\}/);
+  assert.match(drawerSource, /`\$\{INSPECTOR_BASE\} \$\{expanded \? INSPECTOR_EXPANDED : INSPECTOR_DEFAULT\}`/);
   assert.ok(drawerSource.includes("展开") && drawerSource.includes("收起"));
-  assert.match(cssRuleBody(css, ".inspector"), /width\s*:\s*min\(920px,\s*92vw\)/);
-  assert.match(cssRuleBody(css, ".inspector.expanded"), /width\s*:\s*100vw/);
   // Terminal viewport status states stay monochrome slate instead of green/amber accents.
-  assert.match(css, /\.terminal-vp-state\.live[^{]*\{[^}]*color\s*:\s*#cbd5e1/);
-  assert.match(css, /\.terminal-vp-state\.interactive[^{]*\{[^}]*color\s*:\s*#e2e8f0/);
-  assert.match(css, /\.terminal-vp-state\.connecting[^{]*\{[^}]*color\s*:\s*#94a3b8/);
-  assert.match(css, /\.terminal-vp-state\.reconnecting[^{]*\{[^}]*color\s*:\s*#94a3b8/);
-  assert.match(css, /\.terminal-vp-state\.snapshot[^{]*\{[^}]*color\s*:\s*#64748b/);
+  assert.match(indexCss, /--color-term-title:\s*#cbd5e1;/);
+  assert.match(indexCss, /--color-term-bright:\s*#e2e8f0;/);
+  assert.match(indexCss, /--color-term-state:\s*#94a3b8;/);
+  assert.match(indexCss, /--color-term-dim:\s*#64748b;/);
+  assert.match(viewportSource, /font-semibold text-term-bright/);
+  assert.match(viewportSource, /phase === "live"[\s\S]{0,40}text-term-title/);
+  assert.match(viewportSource, /"connecting" \|\| phase === "reconnecting"[\s\S]{0,60}text-term-state/);
+  assert.match(viewportSource, /data-state=\{interactiveActive \? "interactive" : phase\}/);
+  assert.doesNotMatch(drawerSource + viewportSource + indexCss, /#34d399|#fbbf24/);
 
   const nerdFonts = ["JetBrainsMono Nerd Font", "JetBrainsMono Nerd Font Mono", "CaskaydiaCove Nerd Font", "MesloLGS NF", "FiraCode Nerd Font", "Symbols Nerd Font Mono"];
   const fontFamily = /fontFamily:\s*'([^']+)'/.exec(engineSource)?.[1] ?? "";
-  const fontMono = /--font-mono:\s*([^;]+);/.exec(readSource("app/styles/tokens.css"))?.[1]?.trim() ?? "";
+  const fontMono = /--font-mono:\s*([^;]+);/.exec(indexCss)?.[1]?.trim() ?? "";
   for (const face of nerdFonts) {
     assert.ok(fontFamily.includes(face), `xterm fontFamily must include local ${face}`);
     assert.ok(fontMono.includes(face), `--font-mono must include local ${face}`);
@@ -245,7 +273,7 @@ test("board UI terminal drawer streams live ANSI output with true dimensions and
   for (const marker of [
     "/api/terminals/stream?id=", "history=200", "atob", "Uint8Array", "term.resize(",
     "CONNECTING", "RECONNECTING", "SNAPSHOT",
-    "JetBrainsMono Nerd Font", "CaskaydiaCove Nerd Font", ".inspector.expanded", ".terminal-vp-state.reconnecting",
+    "JetBrainsMono Nerd Font", "CaskaydiaCove Nerd Font", "terminal-surface", "font-mono",
   ]) {
     assert.ok(js.includes(marker) || css.includes(marker), `bundled board assets missing ${marker}`);
   }
@@ -269,8 +297,8 @@ test("terminal scroll follow ignores programmatic and horizontal scroll while pa
 });
 
 test("board UI brand header renders a live connection count pill with accessible lifecycle semantics", () => {
-  const css = readFileSync(join(bundledDir, "styles.css"), "utf8");
-  const js = readFileSync(join(bundledDir, "app.js"), "utf8");
+  const css = readBundledCss();
+  const js = readBundledJs();
   const streamSource = readSource("app/providers/useBoardStream.ts");
   const appSource = readSource("app/App.tsx");
   const sidebarSource = readSource("widgets/sidebar/Sidebar.tsx");
@@ -282,33 +310,27 @@ test("board UI brand header renders a live connection count pill with accessible
   assert.match(appSource, /setClockNow\(Date\.now\(\)\)/);
   assert.equal(/dangerouslySetInnerHTML/.test(appSource + sidebarSource), false);
 
-  const brandRule = cssRuleBody(css, ".c-side-brand");
-  assert.match(brandRule, /height\s*:\s*52px/);
-  assert.match(brandRule, /align-items\s*:\s*center/);
-  assert.match(brandRule, /padding\s*:\s*0 16px 0 20px/);
-  assert.match(cssRuleBody(css, ".c-top-strip"), /height\s*:\s*52px/);
-  assert.match(sidebarSource, /class="c-brand-sub">board<\/span>[\s\S]*?c-conn-badge/);
-  assert.match(sidebarSource, /class=\{`c-conn-badge is-\$\{badge\.tone\}`\}/);
+  assert.match(sidebarSource, />board<\/span>[\s\S]*?CONN_BADGE_BASE[\s\S]*?CONN_TONES\[badge\.tone\][\s\S]*?data-tone=\{badge\.tone\}/);
   assert.match(sidebarSource, /title=\{badge\.title\}/);
   assert.match(sidebarSource, /aria-label=\{badge\.title\}/);
   assert.match(sidebarSource, /data-active-sessions=\{lifecycle\.activeSessions\}/);
   assert.match(sidebarSource, /\{badge\.text\}/);
   assert.match(lifecycleSource, /const count = lifecycle\.activeSessions;/);
 
-  const badgeRule = cssRuleBody(css, ".c-conn-badge");
-  assert.match(badgeRule, /font-variant-numeric\s*:\s*tabular-nums/);
-  assert.match(badgeRule, /font-family\s*:\s*var\(--font-mono\)/);
-  assert.match(badgeRule, /display\s*:\s*inline-flex/);
-  assert.match(badgeRule, /border-radius\s*:\s*var\(--radius-pill\)/);
-  assert.match(badgeRule, /flex-shrink\s*:\s*0/);
-  assert.match(badgeRule, /margin-left\s*:\s*auto/);
-  const activeBadge = cssRuleBody(css, ".c-conn-badge.is-active");
-  assert.match(activeBadge, /var\(--ink-primary\)/);
-  assert.doesNotMatch(activeBadge, /--accent|--warn/);
-  const countdownBadge = cssRuleBody(css, ".c-conn-badge.is-countdown");
-  assert.match(countdownBadge, /var\(--ink-secondary\)/);
-  assert.doesNotMatch(countdownBadge, /--accent|--warn/);
-  assert.match(cssRuleBody(css, ".c-conn-badge.is-muted"), /var\(--ink-muted\)/);
+  const badgeBase = /const CONN_BADGE_BASE = "([^"]+)";/.exec(sidebarSource)?.[1] ?? "";
+  assert.ok(badgeBase, "connection badge utility base must exist");
+  for (const token of ["font-mono", "tabular-nums", "inline-flex", "items-center", "justify-center", "rounded-pill", "shrink-0", "ml-auto"]) {
+    assert.ok(badgeBase.includes(token), `connection badge must keep ${token}`);
+  }
+  assert.match(cssRuleBody(css, ".rounded-pill"), /border-radius\s*:\s*var\(--radius-pill\)/);
+  assert.match(readSource(indexCssPath), /--radius-pill:\s*999px;/);
+  assert.match(cssRuleBody(css, ".font-mono"), /font-family\s*:\s*var\(--font-mono\)/);
+  assert.match(cssRuleBody(css, ".tabular-nums"), /font-variant-numeric/);
+  const tonesBlock = /const CONN_TONES:[^=]*=\s*\{([\s\S]*?)\};/.exec(sidebarSource)?.[1] ?? "";
+  assert.match(tonesBlock, /active:\s*"border-line-strong bg-inset text-ink"/);
+  assert.match(tonesBlock, /countdown:\s*"border-line-strong bg-subtle text-ink-secondary"/);
+  assert.match(tonesBlock, /muted:\s*"border-hairline bg-inset text-muted"/);
+  assert.doesNotMatch(tonesBlock, /accent|attention|warn/);
 
   assert.match(lifecycleSource, /`\$\{count\} 个活跃连接维持看板运行（归零后 \$\{graceSec\}s 自动关闭）`/);
   assert.match(lifecycleSource, /`0 个活跃连接（看板将在 \$\{remainingSec\}s 内自动关闭）`/);
@@ -318,19 +340,18 @@ test("board UI brand header renders a live connection count pill with accessible
   assert.match(lifecycleSource, /if \(count > 0\) tone = "active";/);
   assert.match(lifecycleSource, /else if \(countingDown\) tone = "countdown";/);
 
-  for (const marker of ["c-conn-badge", "is-countdown", "is-muted", "lifecycle", "shutdownAt", "autoShutdown"]) {
+  for (const marker of ["data-tone", "data-active-sessions", "lifecycle", "shutdownAt", "autoShutdown", "font-mono"]) {
     assert.ok(js.includes(marker) || css.includes(marker), `bundled assets missing ${marker}`);
   }
   assert.doesNotMatch(js, /https?:\/\/[^\s"']*(?:fonts|cdn|unpkg|jsdelivr)/i);
 });
 
 test("board UI ships the default hc tree view and capture-phase terminal wheel routing", () => {
-  const css = readFileSync(join(bundledDir, "styles.css"), "utf8");
-  const js = readFileSync(join(bundledDir, "app.js"), "utf8");
+  const css = readBundledCss();
+  const js = readBundledJs();
   const appSource = readSource("app/App.tsx");
   const kanbanSource = readSource("widgets/terminal-kanban/TerminalKanban.tsx");
   const treeSource = readSource("widgets/terminal-kanban/TerminalTreeView.tsx");
-  const kanbanCss = readSource("widgets/terminal-kanban/terminal-kanban.css");
   const engineSource = readSource("features/terminal-interactive/useTerminalEngine.ts");
   const boardTsconfig = readSource("../../tsconfig.board-ui.json");
 
@@ -342,27 +363,25 @@ test("board UI ships the default hc tree view and capture-phase terminal wheel r
   assert.match(treeSource, /已结束历史终端 \(\{finishedCount\}\)/);
   assert.match(treeSource, /function TreeRows/);
   assert.match(appSource, /toggleTreeCollapsed/);
-  assert.match(treeSource, /term-tree-row/);
-  assert.match(treeSource, /class="term-tree-main"[\s\S]{0,400}onClick=\{\(\) => onOpenTerminal\(terminal\.address\)\}/);
-  assert.match(treeSource, /term-tree-ask/);
+  assert.match(treeSource, /aria-label="活跃终端层级"/);
+  assert.match(treeSource, /role="button"/);
+  assert.match(treeSource, /aria-label=\{`查看终端 \$\{label\}`\}/);
+  assert.match(treeSource, /待决 · \{linkedAskId\}/);
+  assert.equal(/class="term-tree-main"[\s\S]{0,400}onClick=\{\(\) => onOpenTerminal\(terminal\.address\)\}/.test(treeSource), false, "legacy tree class hooks must be replaced by Tailwind utilities");
 
-  for (const selector of [
-    ".term-tree-view", ".term-tree-panel", ".term-tree-children", ".term-tree-row",
-    ".term-tree-chevron", ".term-tree-chevron-spacer", ".term-tree-title", ".term-tree-addr",
-    ".term-tree-meta", ".term-tree-ask", ".term-tree-history", ".term-tree-history-toggle",
-  ]) {
-    assert.ok(css.includes(selector), `styles.css missing ${selector}`);
-  }
-  assert.match(css, /\.term-tree-children\s*\{[^}]*border-left\s*:\s*1px solid/);
-  assert.match(css, /\.term-tree-children > \.term-tree-item > \.term-tree-row::before\s*\{[^}]*border-top\s*:\s*1px solid/);
-  assert.match(cssRuleBody(css, ".term-tree-view"), /min-width\s*:\s*0/);
-  assert.match(cssRuleBody(css, ".term-tree-main"), /min-width\s*:\s*0/);
-  assert.doesNotMatch(kanbanCss, /\.term-tree-row\.selected\s*\{[^}]*--accent/);
+  assert.match(treeSource, /m-0 ml-\[17px\] min-w-0 list-none border-l border-hairline p-0 pl-\[14px\]/);
+  assert.match(treeSource, /before:-left-\[14px\] before:w-\[14px\] before:border-t before:border-hairline/);
+  assert.match(treeSource, /last:after:-left-\[14px\] last:after:w-px last:after:bg-surface/);
+  assert.match(treeSource, /min-w-0/);
+  assert.ok(css.includes(".border-l"));
+  assert.ok(css.includes(".before\\:-left-\\[14px\\]"));
+  assert.ok(css.includes(".last\\:after\\:-left-\\[14px\\]"));
+  assert.doesNotMatch(treeSource, /--color-accent|bg-accent|text-accent|border-accent/);
 
   assert.match(boardTsconfig, /"src\/core\/terminal-tree\.ts"/);
   assert.match(boardTsconfig, /"src\/core\/terminal-scroll\.ts"/);
-  for (const marker of ["hc tree", "已结束历史终端", "term-tree-children", "term-tree-history-toggle"]) {
-    assert.ok(js.includes(marker) || js.includes(escapeUnicode(marker)), `bundled app.js missing ${marker}`);
+  for (const marker of ["hc tree", "已结束历史终端", "查看终端", "needs_attention"]) {
+    assert.ok(js.includes(marker) || js.includes(escapeUnicode(marker)) || css.includes(marker), `bundled assets missing ${marker}`);
   }
 
   assert.match(engineSource, /resolveWheelRoute/);
@@ -373,14 +392,14 @@ test("board UI ships the default hc tree view and capture-phase terminal wheel r
   assert.match(engineSource, /term\.scrollLines\(route\.xtermScrollLines\)/);
   assert.match(engineSource, /buffer\.viewportY[\s\S]{0,120}buffer\.baseY/);
   assert.match(engineSource, /route\.stickToBottom !== null[\s\S]{0,100}stickToBottomRef\.current = route\.stickToBottom/);
-  for (const marker of ['addEventListener("wheel", handleWheel, { capture: true, passive: false })', "resolveWheelRoute", "term.scrollLines(route.xtermScrollLines)", "term-tree-chevron", "已结束历史终端"]) {
+  for (const marker of ['addEventListener("wheel", handleWheel, { capture: true, passive: false })', "resolveWheelRoute", "term.scrollLines(route.xtermScrollLines)", "查看终端", "已结束历史终端"]) {
     assert.ok(js.includes(marker) || js.includes(escapeUnicode(marker)), `bundled app.js missing ${marker}`);
   }
 });
 
 test("board UI terminal drawer supports interactive mode, clipboard fallback and padded scroll targeting", () => {
-  const css = readFileSync(join(bundledDir, "styles.css"), "utf8");
-  const js = readFileSync(join(bundledDir, "app.js"), "utf8");
+  const css = readBundledCss();
+  const js = readBundledJs();
   const engineSource = readSource("features/terminal-interactive/useTerminalEngine.ts");
   const streamSource = readSource("features/terminal-interactive/useTerminalStream.ts");
   const helpersSource = readSource("features/terminal-interactive/xterm-helpers.ts");
@@ -423,8 +442,11 @@ test("board UI terminal drawer supports interactive mode, clipboard fallback and
   assert.match(engineSource, /term\.options\.disableStdin = false/);
   assert.match(engineSource, /term\.focus\(\)/);
   assert.match(engineSource, /fit\.fit\(\)/);
-  assert.match(css, /\.terminal-mode-toggle\s*\{/);
-  assert.match(css, /\.terminal-vp-state\.interactive\s*\{[^}]*color\s*:\s*#e2e8f0/);
+  assert.match(drawerSource, /const MODE_BTN_ACTIVE = "bg-surface font-semibold text-ink"/);
+  assert.match(drawerSource, /const MODE_BTN_IDLE = "bg-transparent text-muted"/);
+  assert.match(drawerSource, /inline-flex items-center gap-\[2px\] rounded-sm border border-hairline bg-subtle p-\[2px\]/);
+  assert.match(viewportSource, /font-semibold text-term-bright/);
+  assert.ok(css.includes(".peer-checked\\:bg-accent"));
 
   assert.match(clipboardSource, /clipboard\??\.writeText/);
   assert.match(clipboardSource, /window\.isSecureContext/);
@@ -455,7 +477,7 @@ test("board UI terminal drawer supports interactive mode, clipboard fallback and
 });
 
 test("board UI terminal drawer exposes the gentle interrupt button wired to /api/terminals/interrupt", () => {
-  const jsRaw = readFileSync(join(bundledDir, "app.js"), "utf8");
+  const jsRaw = readBundledJs();
   const js = jsRaw.replace(/\\u([0-9a-fA-F]{4})/g, (_, hex: string) => String.fromCharCode(Number.parseInt(hex, 16)));
   const drawerSource = readSource("widgets/terminal-drawer/TerminalDrawer.tsx");
   const actionsSource = readSource("features/terminal-actions/useTerminalActions.ts");
@@ -472,8 +494,7 @@ test("board UI terminal drawer exposes the gentle interrupt button wired to /api
   assert.ok(js.includes("已发送中断: "));
   assert.ok(js.includes(label));
   assert.ok(js.includes("中断"));
-  const css = readFileSync(join(bundledDir, "styles.css"), "utf8");
-  assert.match(cssRuleBody(css, ".inspector-actions-group"), /flex-wrap\s*:\s*wrap/);
+  assert.match(drawerSource, /inline-flex flex-wrap items-center gap-1\.5/);
 });
 
 test("TerminalDrawer offers three-state transcript switching and renders Pi summaries safely", () => {
@@ -490,21 +511,23 @@ test("TerminalDrawer offers three-state transcript switching and renders Pi summ
   assert.match(drawerSource, /useTranscript\(\{ terminal, active: pane === "summary" \}\)/);
   assert.match(drawerSource, /useState<"summary" \| "terminal">\("terminal"\)/);
   assert.match(drawerSource, /hidden=\{pane === "summary"\}/);
-  assert.match(viewportSource, /is-hidden/);
+  assert.match(viewportSource, /hidden \? "hidden" : "flex min-h-0 flex-1 flex-col bg-term-bg"/);
+  assert.match(viewportSource, /aria-hidden=\{hidden\}/);
 
   // Summary meta bar, user card, assistant markdown, collapsed thinking, default-collapsed tool bar, compaction.
-  assert.match(transcriptPanel, /transcript-meta-bar/);
   assert.match(transcriptPanel, /transcriptMetaParts/);
   assert.match(transcriptPanel, /onRefresh/);
-  assert.match(transcriptEntry, /transcript-user-card/);
+  assert.match(transcriptPanel, /已截断/);
+  assert.match(transcriptEntry, /entry\.kind === "user"/);
   assert.match(transcriptEntry, /SafeMarkdown source=\{entry\.text\}/);
-  assert.match(transcriptEntry, /transcript-thinking/);
-  assert.match(transcriptEntry, /<details class="transcript-thinking">/);
+  assert.match(transcriptEntry, /<details class="rounded-sm border border-hairline bg-subtle px-2\.5 py-1\.5">/);
+  assert.match(transcriptEntry, /思考过程/);
   assert.match(transcriptEntry, /const \[expanded, setExpanded\] = useState\(false\)/);
-  assert.match(transcriptEntry, /transcript-tool-summary/);
-  assert.match(transcriptEntry, /transcript-tool-error/);
+  assert.match(transcriptEntry, /toolArgumentsSummary\(entry\)/);
+  assert.match(transcriptEntry, /isError<\/span>/);
   assert.match(transcriptEntry, /toolDurationLabel\(entry\)/);
-  assert.match(transcriptEntry, /transcript-compaction/);
+  assert.match(transcriptEntry, /role="separator"/);
+  assert.match(transcriptEntry, /compactionLabel\(entry\.tokensBefore\)/);
   assert.match(transcriptModel, /formatCostUsd/);
   assert.match(transcriptModel, /formatTokenCount/);
   assert.equal(/dangerouslySetInnerHTML/.test(transcriptPanel + transcriptEntry + markdownSource), false);
@@ -518,40 +541,113 @@ test("TerminalDrawer offers three-state transcript switching and renders Pi summ
   assert.match(transcriptHook, /requestedAt < appliedRequestedAtRef\.current/);
 });
 
+test("board UI small controls, validation error states and neutral badges keep their computed contracts", () => {
+  const css = readBundledCss();
+  const indexCss = readSource(indexCssPath);
+  const classesSource = readSource("shared/ui/classes.ts");
+  const askFormSource = readSource("features/ask-form/AskForm.tsx");
+  const topStripSource = readSource("app/ui/TopStrip.tsx");
+  const drawerSource = readSource("widgets/terminal-drawer/TerminalDrawer.tsx");
+  const answeredSource = readSource("widgets/inbox-workspace/AnsweredDetail.tsx");
+  const filePaneSource = readSource("widgets/inbox-workspace/FileSplitPane.tsx");
+  const transcriptPanelSource = readSource("features/terminal-transcript/TranscriptPanel.tsx");
+
+  // Button size utilities must never share an element with conflicting size classes.
+  const btnBase = /const BTN_BASE = "([^"]+)"/.exec(classesSource)?.[1] ?? "";
+  const btnSize = /const BTN_SIZE = "([^"]+)"/.exec(classesSource)?.[1] ?? "";
+  const btnSm = /const BTN_SM = "([^"]+)"/.exec(classesSource)?.[1] ?? "";
+  assert.ok(btnBase && btnSize && btnSm, "button utility constants must exist");
+  assert.doesNotMatch(btnBase, /\b(?:px|py)-|\btext-\[/, "BTN_BASE must not contain conflicting padding or font-size utilities");
+  assert.deepEqual(btnSize.split(/\s+/).sort(), ["px-3", "py-[7px]", "text-[13px]"]);
+  assert.deepEqual(btnSm.split(/\s+/).sort(), ["px-2.5", "py-[5px]", "text-[12.5px]"]);
+  assert.doesNotMatch(btnSize, /px-2\.5|py-\[5px\]|text-\[12\.5px\]/);
+  for (const source of [topStripSource, drawerSource, answeredSource, filePaneSource, transcriptPanelSource]) {
+    assert.ok(source.includes("${BTN_BASE} ${BTN_SM}"), "small buttons must compose BTN_BASE with BTN_SM explicitly");
+  }
+  assert.ok(askFormSource.includes("${BTN_BASE} ${BTN_SIZE} ${BTN_PRIMARY}"));
+  assert.ok(askFormSource.includes("${BTN_BASE} ${BTN_SM} ${BTN_GHOST}"));
+  assert.equal(/\$\{BTN_BASE\} \$\{BTN_SIZE\} \$\{BTN_SM\}/.test(classesSource), false);
+  for (const marker of [".px-2\\.5", ".py-\\[5px\\]", ".text-\\[12\\.5px\\]", ".px-3", ".py-\\[7px\\]", ".text-\\[13px\\]"]) {
+    assert.ok(css.includes(marker), `Tailwind CSS must emit ${marker}`);
+  }
+
+  // Validation errors keep danger borders and red focus rings in every interaction state.
+  const fieldBase = /const FIELD_CONTROL_BASE = "([^"]+)"/.exec(classesSource)?.[1] ?? "";
+  const fieldNormal = /const FIELD_CONTROL = "([^"]+)"/.exec(classesSource)?.[1] ?? "";
+  const fieldError = /const FIELD_CONTROL_ERROR = "([^"]+)"/.exec(classesSource)?.[1] ?? "";
+  assert.ok(fieldBase && fieldNormal && fieldError, "field control utility constants must exist");
+  assert.match(fieldBase, /rounded-\[8px\]/);
+  assert.doesNotMatch(fieldBase, /hover:border-line-strong|focus:border-focus|focus:shadow-/);
+  assert.match(fieldNormal, /hover:border-line-strong/);
+  assert.match(fieldNormal, /focus:border-focus/);
+  assert.match(fieldNormal, /focus:shadow-\[0_0_0_3px_var\(--color-focus-ring\)\]/);
+  assert.match(fieldError, /\bborder-danger\b/);
+  assert.match(fieldError, /focus:border-danger/);
+  assert.match(fieldError, /focus:shadow-\[0_0_0_3px_rgba\(185,28,28,0\.14\)\]/);
+  assert.doesNotMatch(fieldError, /hover:border-line-strong|focus:border-focus|--color-focus-ring/);
+  assert.match(askFormSource, /error \? `\$\{FIELD_CONTROL_BASE\} \$\{FIELD_CONTROL_ERROR\}` : `\$\{FIELD_CONTROL_BASE\} \$\{FIELD_CONTROL\}`/);
+  assert.doesNotMatch(askFormSource, /FIELD_GROUP_ERROR_FOCUS/);
+  assert.match(askFormSource, /const MULTI_OPTION_BASE = "[^"]*rounded-\[8px\]/);
+  assert.match(askFormSource, /const BOOL_ROW_BASE = "[^"]*rounded-\[8px\]/);
+  assert.match(askFormSource, /rounded-\[8px\] border border-danger-border/);
+  assert.ok(css.includes(".focus\\:border-danger"));
+  assert.ok(css.includes(".focus\\:shadow-\\[0_0_0_3px_rgba\\(185\\,28\\,28\\,0\\.14\\)\\]"));
+  assert.match(indexCss, /html\s*\{[^}]*color-scheme:\s*light/);
+
+  // Neutral badges keep the hairline border; non-neutral tones keep transparent hairline borders.
+  const badgeBase = /const BADGE_BASE = "([^"]+)"/.exec(classesSource)?.[1] ?? "";
+  const badgeTones = /const BADGE_TONES[^=]*=\s*\{([\s\S]*?)\};/.exec(classesSource)?.[1] ?? "";
+  assert.doesNotMatch(badgeBase, /border-transparent/, "BADGE_BASE must not override neutral border color");
+  assert.match(badgeBase, /\bborder\b/);
+  assert.match(badgeTones, /neutral:\s*"border-hairline bg-subtle text-ink-secondary"/);
+  for (const tone of ["working", "attention", "warn", "ok", "danger"]) {
+    assert.match(badgeTones, new RegExp(`${tone}:\\s*"border-transparent `), `${tone} badge keeps transparent border`);
+  }
+});
+
 test("board UI enforces monochrome attention discipline with accents reserved for human intervention", () => {
-  const tokens = readSource("app/styles/tokens.css");
-  const uiCss = readSource("shared/ui/ui.css");
-  const inboxCss = readSource("widgets/inbox-workspace/inbox-workspace.css");
-  const kanbanCss = readSource("widgets/terminal-kanban/terminal-kanban.css");
-  const drawerCss = readSource("widgets/terminal-drawer/terminal-drawer.css");
-  const askCss = readSource("features/ask-form/ask-form.css");
-  const appShell = readSource("app/styles/app-shell.css");
-  const sidebarCss = readSource("widgets/sidebar/sidebar.css");
+  const indexCss = readSource(indexCssPath);
+  const dotSource = readSource("shared/ui/Dot.tsx");
+  const rowSource = readSource("entities/ask-item/ui.tsx");
+  const topStripSource = readSource("app/ui/TopStrip.tsx");
+  const sidebarSource = readSource("widgets/sidebar/Sidebar.tsx");
+  const columnsSource = readSource("widgets/terminal-kanban/TerminalColumnsView.tsx");
+  const treeSource = readSource("widgets/terminal-kanban/TerminalTreeView.tsx");
+  const drawerSource = readSource("widgets/terminal-drawer/TerminalDrawer.tsx");
+  const viewportSource = readSource("features/terminal-interactive/TerminalViewport.tsx");
+  const detailSource = readSource("widgets/inbox-workspace/ItemDetail.tsx");
+  const answeredSource = readSource("widgets/inbox-workspace/AnsweredDetail.tsx");
+  const transcriptSource = readSource("features/terminal-transcript/TranscriptEntryView.tsx");
 
   // Working / idle / finished / neutral statuses collapse into slate scale.
-  assert.match(tokens, /--working:\s*#475569;/);
-  assert.match(tokens, /--working-soft:\s*#f1f5f9;/);
-  assert.match(tokens, /--ok:\s*#64748b;/);
-  assert.match(tokens, /--ok-soft:\s*#f1f5f9;/);
-  assert.match(uiCss, /\.dot\.working\s*\{\s*background:\s*var\(--working\);\s*\}/);
-  assert.match(uiCss, /\.dot\.finished,\s*\.dot\.ok\s*\{\s*background:\s*var\(--ok\);\s*\}/);
+  assert.match(indexCss, /--color-working:\s*#475569;/);
+  assert.match(indexCss, /--color-working-soft:\s*#f1f5f9;/);
+  assert.match(indexCss, /--color-ok:\s*#64748b;/);
+  assert.match(indexCss, /--color-ok-soft:\s*#f1f5f9;/);
+  assert.match(dotSource, /working:\s*"bg-working"/);
+  assert.match(dotSource, /finished:\s*"bg-ok"/);
+  assert.match(dotSource, /ok:\s*"bg-ok"/);
 
   // Accents remain for pending open asks, delivery_failed, needs_attention/blocked and isError.
-  assert.match(uiCss, /\.dot\.needs_attention,\s*\.dot\.warn\s*\{\s*background:\s*var\(--warn\);\s*\}/);
-  assert.match(uiCss, /\.dot\.danger\s*\{\s*background:\s*var\(--danger\);\s*\}/);
-  assert.match(kanbanCss, /\.kanban-col\.attention\s*\{[\s\S]*?--warn-border/);
-  assert.match(kanbanCss, /\.term-tree-row\.attention\s*\{[\s\S]*?--warn-soft/);
-  assert.match(askCss, /\.delivery-box\.failed\s*\{[\s\S]*?--danger-border/);
-  assert.match(askCss, /\.delivery-box\.delivering\s*\{[\s\S]*?--border-subtle/);
-  assert.match(readSource("features/terminal-transcript/terminal-transcript.css"), /\.transcript-tool\.is-error\s*\{[\s\S]*?--danger-border/);
+  assert.match(indexCss, /--color-attention:\s*#a65505;/);
+  assert.match(indexCss, /--color-danger:\s*#b91c1c;/);
+  assert.match(dotSource, /needs_attention:\s*"bg-attention"/);
+  assert.match(dotSource, /warn:\s*"bg-attention"/);
+  assert.match(dotSource, /danger:\s*"bg-danger"/);
+  assert.match(columnsSource, /needs_attention[\s\S]{0,120}border-attention-border bg-\[color-mix\(in_srgb,var\(--color-attention-soft\)_45%/);
+  assert.match(treeSource, /attention[\s\S]{0,120}--color-attention-soft/);
+  assert.match(answeredSource, /st === "delivery_failed"[\s\S]{0,140}border-danger-border bg-danger-soft/);
+  assert.match(answeredSource, /st === "delivering"[\s\S]{0,180}border-hairline bg-subtle/);
+  assert.match(transcriptSource, /entry\.isError \? "border-danger-border bg-danger-soft"/);
 
   // Generic navigation/selection/status surfaces avoid the primary accent.
-  assert.doesNotMatch(inboxCss, /\.c-triage-row\.active\s*\{[^}]*--accent/);
-  assert.doesNotMatch(kanbanCss, /\.term-tree-row\.selected\s*\{[^}]*--accent/);
-  assert.doesNotMatch(appShell, /\.c-top-scope input:checked \+ \.c-top-scope-track\s*\{[^}]*--accent/);
-  assert.doesNotMatch(sidebarCss, /\.c-nav-btn\.active \.ico\s*\{[^}]*--accent/);
-  assert.doesNotMatch(drawerCss, /\.terminal-vp-state[^{]*\{[^}]*(?:#34d399|#fbbf24)/);
-  assert.doesNotMatch(drawerCss, /\.terminal-mode-toggle \.btn\.is-active\s*\{[^}]*--accent/);
-  assert.doesNotMatch(askCss, /\.file-chip-btn\.active\s*\{[^}]*--accent/);
-  assert.doesNotMatch(sidebarCss, /\.c-conn-badge\.is-(?:active|countdown)\s*\{[^}]*(?:--accent|--warn)/);
+  assert.doesNotMatch(rowSource, /--color-accent|bg-accent|text-accent|border-accent/);
+  assert.doesNotMatch(treeSource, /--color-accent|bg-accent|text-accent|border-accent/);
+  assert.doesNotMatch(topStripSource, /accent/);
+  assert.doesNotMatch(sidebarSource, /accent/);
+  assert.doesNotMatch(viewportSource, /accent|#34d399|#fbbf24/);
+  const modeActive = /const MODE_BTN_ACTIVE = "([^"]+)"/.exec(drawerSource)?.[1] ?? "";
+  assert.ok(modeActive && !/accent|attention|warn/.test(modeActive), "active terminal mode toggle must stay neutral");
+  const fileChipActive = /const FILE_CHIP_ACTIVE = "([^"]+)"/.exec(detailSource)?.[1] ?? "";
+  assert.ok(fileChipActive && !/accent|attention|warn/.test(fileChipActive), "active file chip must stay neutral");
 });

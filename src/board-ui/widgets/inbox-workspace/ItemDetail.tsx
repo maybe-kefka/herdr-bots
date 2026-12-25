@@ -1,4 +1,5 @@
 import { Icon } from "../../shared/ui/Icon.js";
+import { Dot } from "../../shared/ui/Dot.js";
 import { baseName } from "../../shared/lib/path.js";
 import { relativeTime } from "../../shared/lib/text.js";
 import { itemKey, itemStatusText, itemDotClass } from "../../entities/ask-item/model.js";
@@ -7,6 +8,10 @@ import type { TerminalView } from "../../entities/terminal/types.js";
 import { AskForm } from "../../features/ask-form/AskForm.js";
 import type { DraftMap, ErrorMap } from "../../features/ask-form/model.js";
 import { AnsweredDetail } from "./AnsweredDetail.js";
+
+const FILE_CHIP = "inline-flex cursor-pointer items-center gap-1.5 rounded-sm border px-2.5 py-[5px] font-mono text-[12px] transition-[border-color,background-color,color] duration-[140ms] ease-out";
+const FILE_CHIP_ACTIVE = "border-line-strong bg-hover text-ink";
+const FILE_CHIP_IDLE = "border-hairline bg-subtle text-ink-secondary hover:border-line-strong hover:bg-surface hover:text-ink";
 
 export function ItemDetail({
   item,
@@ -48,34 +53,40 @@ export function ItemDetail({
     relativeTime(item.createdAt),
   ];
   return (
-    <div class="c-focus-inner" data-item-key={key}>
-      <header class="c-focus-header">
-        <h1 class="c-focus-title">{item.title}</h1>
-        <div class="c-focus-meta-row">
-          <span class="c-focus-status">
-            <span class={`dot ${itemDotClass(item)}`} /><span>{itemStatusText(item)}</span>
+    <div class="mx-auto flex max-w-[650px] flex-col gap-[22px] rounded-[10px]" data-item-key={key}>
+      <header class="flex flex-col gap-2.5 border-b border-hairline pb-[18px]">
+        <h1 class="m-0 text-[21px] leading-[1.32] font-[680] tracking-[-0.022em] text-ink">{item.title}</h1>
+        <div class="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-[12.5px] text-muted">
+          <span class="inline-flex items-center gap-1.5 font-[550] text-ink-secondary">
+            <Dot tone={itemDotClass(item)} /><span>{itemStatusText(item)}</span>
           </span>
-          <span class="c-meta-dot" aria-hidden="true">·</span>
-          <span class="c-focus-meta-text">{metaParts.join(" · ")}</span>
+          <span class="text-line-strong" aria-hidden="true">·</span>
+          <span class="text-muted">{metaParts.join(" · ")}</span>
           {item.replyTo ? (
-            <button type="button" class="c-term-link mono" title="检视发起终端" onClick={() => onOpenTerminal(item.replyTo)}>
+            <button
+              type="button"
+              class="inline-flex cursor-pointer items-center gap-[5px] rounded-[5px] border border-hairline bg-subtle px-[7px] py-[2px] font-mono text-[11.5px] tabular-nums text-ink-secondary transition-[border-color,color,background-color] duration-[140ms] ease-out hover:border-line-strong hover:bg-surface hover:text-ink"
+              title="检视发起终端"
+              onClick={() => onOpenTerminal(item.replyTo)}
+            >
               <Icon name="terminal" size={12} /><span>{item.replyTo}</span>
             </button>
           ) : null}
         </div>
       </header>
 
-      {item.summary ? <p class="ask-summary">{item.summary}</p> : null}
+      {item.summary ? <p class="m-0 max-w-[66ch] text-[14px] leading-[1.7] text-ink-secondary">{item.summary}</p> : null}
 
       {itemFiles.length ? (
-        <div class="files-strip" aria-label="关联只读文档">
+        <div class="flex flex-wrap items-center gap-2" aria-label="关联只读文档">
           {itemFiles.map(path => {
             const fileKey = `${key}|${path}`;
+            const active = activeFileKey === fileKey;
             return (
               <button
                 type="button"
                 key={path}
-                class={`file-chip-btn${activeFileKey === fileKey ? " active" : ""}`}
+                class={`${FILE_CHIP} ${active ? FILE_CHIP_ACTIVE : FILE_CHIP_IDLE}`}
                 title="点击展开只读文档对照"
                 onClick={() => onOpenFile(item, path)}
               >

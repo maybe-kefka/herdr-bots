@@ -1,3 +1,5 @@
+import { BADGE_BASE, BADGE_TONES, BTN_BASE, BTN_DEFAULT, BTN_PRIMARY, BTN_SM } from "../../shared/ui/classes.js";
+import { Dot } from "../../shared/ui/Dot.js";
 import { Icon } from "../../shared/ui/Icon.js";
 import { baseName } from "../../shared/lib/path.js";
 import { formatAnswerValue } from "../../shared/lib/text.js";
@@ -25,38 +27,43 @@ export function AnsweredDetail({
   const delivery = item.delivery ?? { status: "pending", target: null, attempts: 0 };
   const st = deliveryStatus(item);
   const badgeTone = st === "delivery_failed" ? "danger" : "neutral";
-  const dotClass = st === "delivery_failed" ? "danger" : st === "delivering" ? "working pulse" : "idle";
+  const dotClass: "danger" | "working pulse" | "idle" = st === "delivery_failed" ? "danger" : st === "delivering" ? "working pulse" : "idle";
+  const deliveryBox = st === "delivery_failed"
+    ? "border-danger-border bg-danger-soft"
+    : st === "delivering"
+      ? "border-hairline bg-subtle"
+      : "border-hairline bg-surface";
   return (
     <>
-      <div class="answers-table">
-        {fields.length === 0 ? <div class="answer-row"><span class="answer-v">无回答记录</span></div> : fields.map(field => (
-          <div class="answer-row" key={field.name}>
-            <span class="answer-k">{field.label || field.name}</span>
-            <span class="answer-v">{formatAnswerValue(answers[field.name])}</span>
+      <div class="grid gap-2.5 rounded-md border border-hairline bg-subtle px-4 py-[14px]">
+        {fields.length === 0 ? <div class="grid grid-cols-[minmax(120px,185px)_minmax(0,1fr)] gap-x-4 gap-y-2 text-[13px] max-[820px]:grid-cols-1 max-[820px]:gap-y-[2px]"><span class="break-words text-ink">无回答记录</span></div> : fields.map(field => (
+          <div class="grid grid-cols-[minmax(120px,185px)_minmax(0,1fr)] gap-x-4 gap-y-2 text-[13px] max-[820px]:grid-cols-1 max-[820px]:gap-y-[2px]" key={field.name}>
+            <span class="font-medium text-muted">{field.label || field.name}</span>
+            <span class="break-words text-ink">{formatAnswerValue(answers[field.name])}</span>
           </div>
         ))}
       </div>
-      <div class={`delivery-box${st === "delivery_failed" ? " failed" : st === "delivering" ? " delivering" : ""}`}>
-        <div class="delivery-head">
-          <div class="delivery-summary">
-            <span class={`badge ${badgeTone}`}>
-              <span class={`dot ${dotClass}`} />
+      <div class={`flex flex-col gap-3 rounded-md border px-4 py-[14px] ${deliveryBox}`}>
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex flex-wrap items-center gap-2">
+            <span class={`${BADGE_BASE} ${BADGE_TONES[badgeTone]}`}>
+              <Dot tone={dotClass} />
               {st === "delivery_failed" ? "投递失败" : st === "delivering" ? "投递中" : "已送达"}
             </span>
-            <span class="delivery-target">
-              目标终端 <strong class="mono">{delivery.target || item.replyTo || "-"}</strong> · 尝试 {delivery.attempts ?? 1} 次
+            <span class="text-[12px] text-ink-secondary">
+              目标终端 <strong class="font-mono tabular-nums">{delivery.target || item.replyTo || "-"}</strong> · 尝试 {delivery.attempts ?? 1} 次
             </span>
           </div>
         </div>
         {delivery.error ? (
-          <div class="delivery-error-msg"><Icon name="alert" size={14} /><span>{delivery.error}</span></div>
+          <div class="flex items-start gap-[7px] text-[13px] leading-[1.5] text-danger"><Icon name="alert" size={14} /><span>{delivery.error}</span></div>
         ) : null}
-        <div class="delivery-actions">
-          <button type="button" class="btn btn-sm" onClick={() => onDeliver(item, null)}>
+        <div class="flex flex-wrap items-center gap-2">
+          <button type="button" class={`${BTN_BASE} ${BTN_SM} ${BTN_DEFAULT}`} onClick={() => onDeliver(item, null)}>
             <Icon name="refresh" size={13} /><span>重试投递</span>
           </button>
           <select
-            class="forward-select"
+            class="min-w-[196px] rounded-sm border border-control bg-surface px-[9px] py-[6px] text-[12.5px] text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus max-[820px]:w-full max-[820px]:min-w-0"
             aria-label="选择转发终端"
             value={forwardTarget}
             onChange={event => onForwardTargetChange(event.currentTarget.value)}
@@ -72,7 +79,7 @@ export function AnsweredDetail({
           </select>
           <button
             type="button"
-            class={`btn btn-sm${st === "delivery_failed" ? " btn-primary" : ""}`}
+            class={`${BTN_BASE} ${BTN_SM} ${st === "delivery_failed" ? BTN_PRIMARY : BTN_DEFAULT}`}
             onClick={() => {
               if (!forwardTarget) {
                 onToast("请先选择一个存活终端作为转发目标", "error");
