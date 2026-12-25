@@ -153,13 +153,19 @@ interface ComposedPromptPlan {
   outputPath: string;
   sources: PromptFileEntry[];
   skills?: SkillIndexEntry[];
+  tools?: ToolIndexEntry[];
   resourceCopies?: ResourceCopy[];
+}
+interface ToolIndexPlan {
+  outputPath: string;
+  tools: ToolIndexEntry[];
 }
 ```
 
 ### Build arguments
 
 - `name` must match the lookup key. `binary` is an executable name or absolute path. Supply each argument as a separate string without shell quoting. `capabilities` declare supported features: `provider`, `model`, `thinking`, `prompt-files`, `prompt-file`, `skills`, `skill-index`, `sessions`, `ephemeral`, `tool-exclusions`, `cwd-context-control`, `add-dir`, `plan-mode`, `read-only-sandbox`, `project-trust` or `project-trust-grant`. The runner uses them to emit consistent capability notes instead of silently dropping requested settings.
+- Adapter inputs also expose `planToolIndex()` for a small materialized `<available_tools>` prompt slice (Pi uses `--append-system-prompt <path>` at launch) and `context.tools` with `{ name, mode, description }` entries. `planSinglePromptFile()` includes the same `<available_tools>` index in composed prompts automatically, and `renderComposedPrompt(plan)` emits it after `<available_skills>`; omit it when no tools are available. `bots resolve` stays read-only: return a `toolIndexFiles` plan rather than writing files during `build`.
 - By default `doctor` looks for the binary on `PATH`. A custom `probe` returns a path or diagnostic string on success and `null` when unavailable. Throwing fails the check.
 - The runner applies the launch `command` and appends extra `args` after `build`, then appends one-off runtime arguments passed after `--` on `bots run`/`resolve`/`team run`/`team resolve`. Runtime passthrough allows session continuation and ordinary arguments while rejecting managed trust, permission, sandbox, tool, model, context and session-isolation flags (with CLI-specific `-c` semantics on Pi/AGY vs Codex), NUL bytes and `--ephemeral` combined with continuation; static `launch.args` keeps its strict validation. It reads `env` values in the target process. `launch` holds the selected CLI and nullable provider, model and thinking values after fallback and overrides. `mode` is the effective `ro` or `rw`. `bot` includes the name, directory, tool settings and effective `inheritCwdContext`.
 - `env` supplies non-secret default variables for this adapter process (for example disabling auto-update). They are merged into `childEnvVars`; configured `launch.env` values keep their existing isolation.
@@ -172,9 +178,9 @@ Preserve `context.promptFiles` order. Mandatory session rules come first, follow
 
 | CLI accepts | Adapter action |
 | --- | --- |
-| Multiple prompt files | Pass each path in order as a separate argument or the value after `=`. |
+| Multiple prompt files | Pass each path in order as a separate argument or the value after `=`. Call `planToolIndex()` and append its path as one more prompt file when a tool index exists; return `toolIndexFiles: [plan]` so the runner materializes it at launch. |
 | One prompt file | Call `planSinglePromptFile()`. Pass `path` and return `composed` as `composedPrompt`. A single source uses its original path. The runner materializes a combined file only at launch. |
-| Tagged composed prompt | Call `planSinglePromptFile({ always: true, includeSkills: !capabilities.includes("skills") })`. Composed output contains `<herdr_bots_context>` sections in `context.promptFiles` order with `source` attributes plus `<available_skills>` when requested. Use `renderComposedPrompt(plan)` when a CLI needs the text itself rather than a path. `layout: "agy"` writes `composed/agy-<hash>/AGENTS.md`. |
+| Tagged composed prompt | Call `planSinglePromptFile({ always: true, includeSkills: !capabilities.includes("skills") })`. Composed output contains `<herdr_bots_context>` sections in `context.promptFiles` order with `source` attributes, `<available_skills>` when requested (guiding `bots skills read <name>`), and `<available_tools>` when tools are available. Use `renderComposedPrompt(plan)` when a CLI needs the text itself rather than a path. `layout: "agy"` writes `composed/agy-<hash>/AGENTS.md`. |
 | Text only | Include the exact `sessionRules` text in a native prompt argument for interactive launches. Verify that the executable consumes it. |
 
 `hasTaskEnvelope` is true for `--bg` with a task or brief. If the command lacks a rules channel, the runner includes the rules in that message. Return `inlinePromptFiles: context.promptFiles` for additional instruction pointers. Avoid an extra startup turn before delivery. Without an envelope, a missing rules channel fails the preview. When an adapter injects the composed prompt through an escaped or encoded config value, return `rulesDelivered: true` so the runner recognizes the rules channel. The runner also reports `context.missingSkillPaths` and all unsupported capability requests in `notes`.

@@ -15,6 +15,7 @@ const scopes = ["cwd", "bot", "repo"] as const;
 type Scope = (typeof scopes)[number];
 
 const skillName = /^[^\s./\\:*?"<>|\x00-\x1f][^/\\:*?"<>|\x00-\x1f]*$/u;
+const toolName = /^[a-z0-9][a-z0-9_-]*$/;
 const peerAlias = /^[^\s:/\\\x00-\x1f\x7f]+$/u;
 const reservedPeerAliases = new Set(["__proto__", "prototype", "constructor", ".", ".."]);
 
@@ -80,16 +81,24 @@ function parseConfig(file: string, content?: string): ConfigDocument {
         if (typeof value !== "boolean") invalid(prefix + key, "expected a boolean");
         continue;
       }
-      if (key !== "skills" && key !== "context") invalid(prefix + key, "unknown setting");
+      if (key !== "skills" && key !== "context" && key !== "tools") invalid(prefix + key, "unknown setting");
       const section = prefix + key;
+      const allowedScopes = key === "tools" ? ["bot", "repo"] : [...scopes];
       for (const [scope, selection] of Object.entries(object(value, section))) {
         const field = `${section}.${scope}`;
-        if (!scopes.some((name) => name === scope)) invalid(field, "expected cwd, bot or repo");
+        if (!allowedScopes.includes(scope)) {
+          invalid(field, key === "tools" ? "expected bot or repo" : "expected cwd, bot or repo");
+        }
         if (typeof selection === "boolean") continue;
         if (key === "context") invalid(field, "expected a boolean");
+        const validName = key === "tools" ? toolName : skillName;
         if (!Array.isArray(selection) || selection.some((name) =>
-          typeof name !== "string" || !skillName.test(name) || name !== name.trim()
-        )) invalid(field, "expected a boolean or a list of skill directory names");
+          typeof name !== "string" || !validName.test(name) || name !== name.trim()
+        )) {
+          invalid(field, key === "tools"
+            ? "expected a boolean or a list of tool names"
+            : "expected a boolean or a list of skill directory names");
+        }
       }
     }
     return raw;
@@ -276,6 +285,7 @@ export function resolveSettings(config: LoadedConfig, bot: BotDefinition, ref: s
   const skills: Record<Scope, SkillSelection> = {
     cwd: bot.inheritCwdContext && !isInsideBotsHome(cwd, bot.home), bot: true, repo: true,
   };
+  const tools: EffectiveSettings["tools"] = { bot: true, repo: true };
   const sources: EffectiveSettings["sources"] = {};
   let trust: TrustPolicy = "inherit";
   let board: boolean | null = bot.board;
@@ -303,8 +313,14 @@ export function resolveSettings(config: LoadedConfig, bot: BotDefinition, ref: s
         sources[field] = { file, key: `${prefix}.${field}` };
       }
     }
+    for (const scope of ["bot", "repo"] as const) {
+      if (entry.tools?.[scope] === undefined) continue;
+      const field = `tools.${scope}`;
+      sources[field] = { file, key: `${prefix}.${field}` };
+    }
     Object.assign(context, entry.context);
     Object.assign(skills, entry.skills);
+    Object.assign(tools, entry.tools);
   }
-  return { chain: config.layers.map((layer) => layer.file), context, skills, trust, board, trustedRoots: roots.paths, sources };
+  return { chain: config.layers.map((layer) => layer.file), context, skills, tools, trust, board, trustedRoots: roots.paths, sources };
 }

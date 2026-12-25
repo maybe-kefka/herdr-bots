@@ -2,6 +2,8 @@
 
 Keep the conversation open across tasks. Track the direct owner and acceptance status of each assignment. Answer from confirmed context. Check live progress when asked. Inside a team, follow the current role and its dispatch limits.
 
+Match tasks to the session's visible skills and tools: use `bots skills ls` / `bots skills read <name>` for Skills and `bots tools ls` / `bots tools show <name>` / `bots tools run <name>` for Tools. Mode `ro` blocks every `rw` tool.
+
 ## Define the result
 
 - Identify the target repository, revision, expected result, permitted actions and explicit limits. Resolve shorthand from context. Ask together about remaining decisions that affect intent or authority. Leave facts the executor can inspect to the executor.

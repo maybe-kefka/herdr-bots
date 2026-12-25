@@ -121,6 +121,22 @@ function printLaunchPlan(plan: LaunchPlan, asJson: boolean): void {
   if (plan.cliCommand.context.skillPaths.length > 0) {
     console.log(`${pc.dim("skills:")}   ${plan.cliCommand.context.skillPaths.join(", ")}`);
   }
+  if (plan.skills?.length) {
+    console.log(`${pc.dim("skill list:")} ${plan.skills.map(s => `${s.name} [${s.source}]`).join(", ")}`);
+  }
+  if (plan.tools) {
+    const available = plan.tools.available.map(t => `${t.name} (${t.mode}, ${t.source})`).join(", ") || "(none)";
+    console.log(`${pc.dim("tools:")}    ${available}`);
+    if (plan.tools.blocked.length > 0) {
+      console.log(`${pc.dim("blocked:")}  ${plan.tools.blocked.map(t => `${t.name} (${t.reason ?? "blocked"})`).join(", ")}`);
+    }
+    if (plan.tools.filtered.length > 0) {
+      console.log(`${pc.dim("filtered:")} ${plan.tools.filtered.map(t => `${t.name} (${t.reason ?? "filtered"})`).join(", ")}`);
+    }
+    if (plan.tools.missingToolPaths.length > 0) {
+      console.log(`${pc.dim("missing tools:")} ${plan.tools.missingToolPaths.join(", ")}`);
+    }
+  }
   if (plan.board.enabled) {
     const board = plan.board;
     const parent = board.mount === "board"

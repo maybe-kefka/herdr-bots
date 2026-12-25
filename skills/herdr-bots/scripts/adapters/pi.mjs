@@ -1,5 +1,5 @@
 // src/adapters/pi.ts
-function build({ bot, launch, context, mode, sessionsDir, ephemeral, trust }) {
+function build({ bot, launch, context, mode, sessionsDir, ephemeral, trust, planToolIndex }) {
   const args = [];
   const notes = [];
   if (trust === "always") args.push("--approve");
@@ -16,6 +16,8 @@ function build({ bot, launch, context, mode, sessionsDir, ephemeral, trust }) {
   for (const pf of context.promptFiles) {
     args.push("--append-system-prompt", pf.path);
   }
+  const toolIndexPlan = planToolIndex();
+  if (toolIndexPlan.path) args.push("--append-system-prompt", toolIndexPlan.path);
   args.push("--no-skills");
   for (const skillPath of context.skillPaths) {
     args.push("--skill", skillPath);
@@ -39,7 +41,12 @@ function build({ bot, launch, context, mode, sessionsDir, ephemeral, trust }) {
   if (excluded.size > 0) {
     args.push("--exclude-tools", [...excluded].join(","));
   }
-  return { args, sessionsDir, notes };
+  return {
+    args,
+    sessionsDir,
+    notes,
+    toolIndexFiles: toolIndexPlan.plan ? [toolIndexPlan.plan] : []
+  };
 }
 var pi_default = {
   name: "pi",

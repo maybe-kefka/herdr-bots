@@ -1,6 +1,6 @@
 ---
 name: bots-cli
-description: Use bots to inspect or launch agents, dispatch allowed team roles, ask the user for decisions, approvals or forms on the board (bots ask / bots board / bots inbox), edit bot definitions, or save bot and repository memory. Run bots --skill before using unfamiliar subcommands.
+description: Use bots to inspect or launch agents, inspect visible skills and tools (bots skills / bots tools), dispatch allowed team roles, ask the user for decisions, approvals or forms on the board (bots ask / bots board / bots inbox), edit bot definitions, or save bot and repository memory. Run bots --skill before using unfamiliar subcommands.
 ---
 
 # Use bots in this session
@@ -8,6 +8,12 @@ description: Use bots to inspect or launch agents, dispatch allowed team roles, 
 Run `bots --skill` for the manual or `bots <command> --help` for flags. `bots run` supplies `bots` through the runtime shim and selects the caller's workspace through `HERDR_BOTS_HOME`, even in another repository or worktree. Preview with `bots resolve console --cwd .` and start with `bots run console --cwd .`. Substitute `coordinator` or any other bot reference as needed. Pass one-off native CLI arguments (such as `-- --continue`) after `--`.
 
 Inspect `bots config`, `bots config <bot> --json` or `bots config --role <team/role>` for the effective launch. Use `bots config --edit` only in an interactive terminal. On bot and team previews and runs, `--launch <name>` selects a complete `launches.<name>` ahead of role, bot and default bindings. Choose either `--launch` or `--cli`. Apply `--fallback [index]`, `--provider`, `--model` and `--thinking` as needed. Keep environment values and credentials out of task arguments.
+
+## Use skills and tools
+
+- `bots skills ls [--json]` lists the Skills visible to this session; `bots skills read <name> [subpath]` reads `SKILL.md` or a relative file inside it. Outside a session, pass `--bot <ref>` or `--team <team> --role <role>` with `--cwd`, `--home` or `-g`.
+- `bots tools ls [--json]` lists Tools executable in the effective mode. `--all` also shows `ro`-blocked and filtered entries with reasons. `bots tools show <name> [--json]` prints the full JSON Schema and example; `bots tools run <name> (--input <json|-> | --arg key=value ...) [--json]` validates input and runs the tool. In a `ro` session every `rw` tool stays blocked.
+- Launched sessions receive a short `<available_tools>` index (name, mode, one-line description) when tools are available. Inspect with `bots tools show <name>` before calling `bots tools run <name>`. Skill and tool resolution matches `bots resolve`; `bots --skill` covers authoring, precedence and context fields.
 
 ## Delegate within your authority
 

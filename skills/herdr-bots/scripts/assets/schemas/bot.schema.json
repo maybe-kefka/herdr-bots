@@ -17,7 +17,7 @@
       "description": "除 Bot 自带 skills/ 外，额外加载的技能路径。支持绝对路径和相对 Bot 目录的路径。",
       "items": { "type": "string", "pattern": "\\S", "description": "技能目录、技能集合目录或 SKILL.md 文件的路径。" }
     },
-    "tools": { "type": ["array", "null"], "items": { "type": "string", "description": "Pi 工具名，例如 read。" }, "description": "允许 Pi 使用的工具名列表。省略、null 或空数组沿用 Pi 的默认工具集。" },
+    "tools": { "type": ["array", "null"], "items": { "type": "string", "minLength": 1, "description": "Pi 工具名（如 read），或相对 Bot 目录的工具文件/目录路径（含路径分隔符或 .ts/.mts/.mjs/.js 扩展名）。" }, "description": "工具配置列表。工具标识符条目设置 Pi 原生工具白名单；路径条目额外加载 herdr-bots 工具文件或目录。省略、null 或空数组沿用默认行为。" },
     "excludeTools": { "type": "array", "items": { "type": "string", "description": "要排除的 Pi 工具名。" }, "description": "额外禁用的 Pi 工具。只读模式还会自动排除 edit 和 write。" }
   }
 }

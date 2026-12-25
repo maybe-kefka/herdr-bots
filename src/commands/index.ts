@@ -12,6 +12,8 @@ import { registerMemoryCommand } from "./memory.js";
 import { registerRepoCommand } from "./repo.js";
 import { registerRunCommands } from "./run.js";
 import { registerSetupCommand } from "./setup.js";
+import { registerSkillsCommand } from "./skills.js";
+import { registerToolsCommand } from "./tools.js";
 
 export function registerCommands(program: Command, passthrough: string[] = []): void {
   registerSetupCommand(program);
@@ -27,4 +29,6 @@ export function registerCommands(program: Command, passthrough: string[] = []): 
   registerMemoryCommand(program);
   registerDocCommand(program);
   registerDoctorCommand(program);
+  registerSkillsCommand(program);
+  registerToolsCommand(program);
 }

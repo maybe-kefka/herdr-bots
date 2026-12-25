@@ -1,6 +1,6 @@
 ---
 name: herdr-bots
-description: Set up a .herdr-bots workspace, configure coding agents, launch Console or Coordinator, delegate work with herdr-core (hc), ask the user for decisions, approvals or forms on the Kanban board (bots ask / bots board / bots inbox), or manage bot and repository memory. Use for local bots, cross-repository calls and teams.
+description: Set up a .herdr-bots workspace, configure coding agents, inspect visible skills and tools (bots skills / bots tools), launch Console or Coordinator, delegate work with herdr-core (hc), ask the user for decisions, approvals or forms on the Kanban board (bots ask / bots board / bots inbox), or manage bot and repository memory. Use for local bots, cross-repository calls and teams.
 ---
 
 # herdr-bots
@@ -33,12 +33,22 @@ In a project shell, replace `bots` with `node .agents/skills/herdr-bots/scripts/
 | [Choose a workflow](references/choosing-a-team.md) | `bots team resolve delivery --all --cwd . --json` | [Preview and start the leader](references/teams.md#create-and-inspect). |
 | [Configure a launch](references/install-and-setup.md#4-configure-configlocaljsonc) | `bots config reviewer --json` or `bots config --role delivery/auditor` | Use `bots config --edit` to create, edit or select `launches.<name>`. Previews and runs accept `--launch <name>` ahead of role, bot and default bindings; it is exclusive with `--cli` and combines with `--fallback`, `--provider`, `--model` and `--thinking`. |
 | [Select instructions and skills](references/authoring-bots.md#local-context-and-skill-filters) | Inspect `config.sources` and `cliCommand.context` | Adjust the caller's `config.local.jsonc`, then preview again. |
+| [Inspect skills and tools](references/authoring-bots.md#skills-and-tools) | `bots skills ls --json`, `bots tools ls --all --json` | `bots skills read <name> [subpath]`, `bots tools show <name>`, `bots tools run <name> --input <json>` |
 | [Save durable knowledge](references/authoring-bots.md#save-memory) | `bots repo path --repo .` or `bots memory path reviewer` | Use `repo` for the target project and `memory` for one bot. Shared `doc` writes require the owning repository. |
 | [Ask the user on the board](references/board.md) | `bots board status --json` or `bots resolve <bot> --json` | Top-level runs auto-enable the single-instance `bots-board` when `hc` is available (`--no-board` disables); use `bots ask` and share the direct URL; `bots inbox` opens the interactive TUI in a terminal; `bots inbox ls/show/reply` is the scriptable CLI fallback. |
 | [Add a CLI](references/how-to-adapt-new-cli.md) | Review the module, then run `bots adapters --json` | Check the binary with `bots doctor` and inspect a read-only preview. |
 | Continue a native CLI session | `bots resolve console --cwd . -- --continue` | `bots run console --cwd . -- --continue` (or `-- -c`, `-- --resume <id>`, Codex `-- resume --last`/`fork`) |
 
 For ordinary bot calls, set `--cwd` explicitly. It defaults to the bot directory. The target repository supplies project rules. The bot supplies its own instructions and skills. Saved repository memory follows Git worktrees to the main checkout.
+
+## Skills and tools
+
+`bots skills ls [--json]` and `bots tools ls [--json]` resolve the same visible set as `bots resolve` for the active bot or team role. Inside a session they read `HERDR_BOTS_HOME`, `BOTS_CURRENT_BOT`, `BOTS_CURRENT_TEAM`/`BOTS_CURRENT_ROLE`, `BOTS_CURRENT_MODE` and `BOTS_CURRENT_REPO`; outside a session pass `--bot <ref>` or `--team <team> --role <role>` with `--cwd`, `--home`/`-g` and optional `--mode ro|rw`.
+
+- `bots skills read <name> [subpath] [--json]` returns `SKILL.md` or a relative file inside a visible Skill. Filtered Skills, absolute paths, `..` segments and symlink escapes fail with exit code 1.
+- `bots tools show <name> [--json]` prints description, mode, source, full JSON Schema and an example command. `bots tools run <name> --input <json|-> --json` or repeatable `--arg key=value` validates and converts input, then runs the tool with `ctx` (`home`, `cwd`, `bot`, `team`, `role`, `runId`, `mode`, `boardUrl`, `hcTerminalId`). `--json` prints `{ ok, tool, mode, data }` or `{ ok: false, tool, error }` with a non-zero exit code.
+- A `ro` session hides and rejects every `rw` tool. `bots tools ls --all` and `bots resolve --json` mark blocked and filtered entries with reasons and list `missingToolPaths`. Tool modules live in controlled `.herdr-bots/` layers (`<teamDir>/tools/`, `<botDir>/tools/`, saved repository `tools/`) with `role/team > bot > repo` precedence and `*.local.*` overrides; supported files are `.ts`, `.mts`, `.mjs` and `.js`.
+- Launched sessions receive a brief `<available_tools>` index (name, mode, description) when tools exist. AGY and Codex compose it into the tagged prompt; Pi appends a small materialized prompt slice at launch. `resolve` remains read-only. `bots tool` types are available offline at `.herdr-bots/runtime/types/tool.d.ts` after `bots setup`.
 
 ## Ask the user on the board
 

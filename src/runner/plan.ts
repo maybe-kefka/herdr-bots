@@ -140,6 +140,7 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
     ...(board.enabled ? { BOTS_BOARD_URL: board.url ?? baseUrlFor(board.host, board.port, board.publicUrl) } : {}),
     BOTS_CURRENT_BOT: ref.isExternalPeer && team && ref.peerLabel?.startsWith(".")
       ? `${ref.targetHome}:${bot.name}` : ref.isExternalPeer ? ref.raw : bot.name,
+    BOTS_CURRENT_MODE: mode,
     ...(team ? {
       BOTS_CURRENT_TEAM: team.team,
       BOTS_CURRENT_ROLE: team.role,
@@ -229,6 +230,8 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
     board,
     topLevel,
     boardMount: board.enabled && topLevel && board.mount === "board",
+    tools: cliCommand.tools,
+    skills: cliCommand.context.skillEntries ?? [],
     ...(options.scope ? { scope: options.scope } : {}),
     ...(owner ? { owner } : {}),
   };

@@ -108,10 +108,33 @@ export function loadBotFromDir(
     throw new Error(`Invalid board in ${configFile}: expected a boolean.`);
   }
 
-  const tools = Array.isArray(raw.tools) ? (raw.tools as string[]).map(String) : null;
-  const excludeTools = Array.isArray(raw.excludeTools)
-    ? (raw.excludeTools as string[]).map(String)
-    : [];
+  const piTools: string[] = [];
+  const toolPaths: string[] = [];
+  if (raw.tools !== undefined && raw.tools !== null) {
+    if (!Array.isArray(raw.tools)) {
+      throw new Error(`Invalid tools in ${configFile}: expected an array of tool names or paths.`);
+    }
+    for (const entry of raw.tools) {
+      if (typeof entry !== "string" || !entry.trim() || entry !== entry.trim() || entry.includes("\0")) {
+        throw new Error(`Invalid tools entry in ${configFile}: expected a non-empty string without NUL.`);
+      }
+      const pathLike = /[\\/]/.test(entry) || entry.startsWith(".") || /\.(?:ts|mts|mjs|js)$/.test(entry);
+      if (pathLike) {
+        toolPaths.push(resolveSkillPath(botDir, entry));
+      } else if (/^[a-z0-9][a-z0-9_-]*$/.test(entry)) {
+        piTools.push(entry);
+      } else {
+        throw new Error(`Invalid tools entry "${entry}" in ${configFile}: use a tool name or a file/directory path.`);
+      }
+    }
+  }
+  if (raw.excludeTools !== undefined && !Array.isArray(raw.excludeTools)) {
+    throw new Error(`Invalid excludeTools in ${configFile}: expected an array of tool names.`);
+  }
+  if (Array.isArray(raw.excludeTools) && raw.excludeTools.some((entry) => typeof entry !== "string" || !entry.trim())) {
+    throw new Error(`Invalid excludeTools entry in ${configFile}: expected non-empty strings.`);
+  }
+  const excludeTools = Array.isArray(raw.excludeTools) ? (raw.excludeTools as string[]) : [];
 
   return {
     name,
@@ -132,7 +155,8 @@ export function loadBotFromDir(
     includeBotsSkill: raw.includeBotsSkill !== false,
     board: typeof raw.board === "boolean" ? raw.board : null,
     skillPaths,
-    tools,
+    tools: piTools.length > 0 ? piTools : null,
+    toolPaths,
     excludeTools,
   };
 }

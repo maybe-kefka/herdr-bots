@@ -66,6 +66,10 @@ The caller resolves per-launch project trust from its own settings and the canon
 
 Console keeps the user conversation open, resolves intent and defines acceptance. With permission it hands off directly to an executor, Coordinator or a team leader. Coordinator owns one project, checks its rules and scales verification from L0 to L3. It can work directly or organize authorized subtasks. Each caller accepts work from its direct assignees. Team leaders own internal milestones, reviews, retries and cleanup. They report a verified result or escalate a blocker that needs the caller. Console yields after queueing and resumes on a direct report, user request or exception. Children message their verified existing owner. Keep the same assignment with its active owner. File notifications are reserved for agreed deliverables from direct assignees without a reply channel.
 
+### Unified skills and tools capability layer
+
+Skills and Tools travel with the harness. `bots skills ls/read` and `bots tools ls/show/run` resolve the same visible set that `bots resolve` previews, using the session identity (`HERDR_BOTS_HOME`, `BOTS_CURRENT_BOT`, `BOTS_CURRENT_TEAM`/`BOTS_CURRENT_ROLE`, `BOTS_CURRENT_MODE`, `BOTS_CURRENT_REPO`) or explicit preview flags. Tools load only from controlled `.herdr-bots/` layers (`role/team > bot > repo`) with local overrides, native Node `import()` for `.ts`/`.mts`/`.mjs`/`.js`, standard JSON Schema input validation, and a hard `ro`/`rw` boundary. Launches inject only a compact `<available_tools>` index and keep full schemas one `bots tools show` call away, so context stays small and every coding CLI shares the same delivery path. Offline tool types at `.herdr-bots/runtime/types/tool.d.ts` keep authoring ergonomic without project installation.
+
 ## 4. Five Design Principles
 
 1. **Isolate the Whole Harness**

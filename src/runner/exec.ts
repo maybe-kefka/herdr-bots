@@ -10,7 +10,7 @@ import { hcAvailable } from "../board/hc/cli.js";
 import { ensureBoardRunningSync } from "../board/lifecycle/index.js";
 import { spawnBoardLinkTerminal, terminateBoardLinkTerminal, type BoardLinkSpawnResult } from "../board/lifecycle/board-link.js";
 import { insertParentFlags } from "./agent-args.js";
-import { materializeComposedPrompt, materializeRuntimeCli, runChecked, launchSummary } from "./prompt.js";
+import { materializeComposedPrompt, materializeRuntimeCli, materializeToolIndex, runChecked, launchSummary } from "./prompt.js";
 import {
   acquireForegroundBoardLease, acquireManagedBoardLease, executeForegroundAttach, refreshHcBackgroundEnv,
   releaseForegroundBoardLease,
@@ -74,6 +74,9 @@ export function executeLaunchPlan(plan: LaunchPlan, jsonReceipt = false, runtime
   }
   if (plan.cliCommand.composedPrompt) {
     materializeComposedPrompt(plan.cliCommand.composedPrompt);
+  }
+  for (const toolIndex of plan.cliCommand.toolIndexFiles) {
+    materializeToolIndex(toolIndex);
   }
 
   const childEnv = {
