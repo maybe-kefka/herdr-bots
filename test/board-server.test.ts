@@ -1677,3 +1677,32 @@ test("cancelling a stream during initial subscribe keeps the shared client conne
   assert.equal(fake.logs().filter(entry => entry.cmd === "ls" || entry.cmd === "get").length, 0,
     "the board stays in unified mode without resuming CLI polling");
 });
+
+test("late subscribe reply after the startup timeout falls back cleanly to CLI polling without mixed unified state", async t => {
+  const { root, home } = fixture(t);
+  const fake = installFakeHc(root);
+  const env = fake.env({
+    ...cleanEnv(),
+    FAKE_HC_CONNECT_EVENTS: "1",
+    FAKE_HC_CONNECT_SUBSCRIBE_DELAY_MS: "380",
+    FAKE_HC_CONNECT_IGNORE_TERM: "1",
+  });
+  fake.update(state => {
+    state.terminals.push({ address: "t-late-start", name: "late-start", agent: "pi", cwd: home, state: "live", cols: 90, rows: 28, labels: {} });
+  });
+  const { controller, info } = await startController(t, {
+    home, hcEnabled: true, pollIntervalMs: 50, deliveryIntervalMs: 5000, env,
+    terminalObserverKillGraceMs: 300,
+  });
+  assert.equal(fakeConnectProcessCount(fake.binDir), 0, "timed-out initial connect child is reaped");
+  assert.ok(fake.logs().some(entry => entry.cmd === "events"), "CLI events fallback starts when the initial subscribe times out");
+  const listed = await request(info, "/api/terminals?scope=all").then(response => response.json());
+  assert.equal(listed.available, true);
+  assert.ok(listed.terminals.some((terminal: { address: string }) => terminal.address === "t-late-start"));
+  fake.clearLogs();
+  await new Promise(resolvePromise => setTimeout(resolvePromise, 180));
+  assert.ok(fake.logs().some(entry => entry.cmd === "ls" || entry.cmd === "get"),
+    "CLI fallback polling stays active instead of leaving a closed shared client in unified mode");
+  assert.ok(fake.logs().some(entry => entry.cmd === "ls" && entry.args.includes("--all")), "fallback snapshot uses hc ls --all");
+  await controller.stop();
+});

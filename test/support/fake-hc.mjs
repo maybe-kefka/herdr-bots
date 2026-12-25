@@ -338,6 +338,11 @@ if (command === "connect") {
       process.exit(1);
       return;
     }
+    const subscribeDelay = Number(process.env.FAKE_HC_CONNECT_SUBSCRIBE_DELAY_MS || 0);
+    if (subscribeDelay > 0) {
+      setTimeout(() => handleSubscribe(msg), subscribeDelay);
+      return;
+    }
     const state = readState();
     const channel = process.env.FAKE_HC_CONNECT_EVENTS_CHANNEL === "0" ? 0 : allocateChannel(null);
     const seq = Number.isInteger(state.seq) ? state.seq : 9000;

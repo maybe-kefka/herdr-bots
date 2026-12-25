@@ -402,6 +402,33 @@ test("HcFramedClient reaps live children from failed reconnect attempts before r
   assert.equal(fakeConnectProcessCount(fake.binDir), 0);
 });
 
+test("HcFramedClient abortInitialConnect rejects a pending subscribe and ignores late subscribe replies", async t => {
+  const { root } = fixture(t);
+  const fake = installFakeHc(root);
+  const env = fakeEnv(fake, {
+    FAKE_HC_CONNECT_EVENTS: "1",
+    FAKE_HC_CONNECT_SUBSCRIBE_DELAY_MS: "140",
+    FAKE_HC_CONNECT_IGNORE_TERM: "1",
+  });
+  fake.update(state => {
+    state.terminals.push({ address: "t-late-sub", name: "late-sub", agent: "pi", cwd: root, state: "live", cols: 80, rows: 24, labels: {} });
+  });
+  const client = new HcFramedClient({ env, handshakeTimeoutMs: 500, requestTimeoutMs: 500, killGraceMs: 240, killWaitMs: 160 });
+  t.after(async () => { await client.close().catch(() => undefined); });
+  const snapshots: HcEventSnapshot[] = [];
+  client.on("snapshot", (snapshot: HcEventSnapshot) => snapshots.push(snapshot));
+  const startPromise = client.start();
+  await new Promise(resolvePromise => setTimeout(resolvePromise, 30));
+  await client.abortInitialConnect();
+  await assert.rejects(startPromise, /cancel|closed|abort/i);
+  await new Promise(resolvePromise => setTimeout(resolvePromise, 180));
+  assert.equal(snapshots.length, 0, "late subscribe replies after abort must not activate unified state");
+  assert.equal(client.isSubscribed(), false);
+  assert.equal(client.currentState(), "closed");
+  assert.equal(client.child, null);
+  assert.equal(fakeConnectProcessCount(fake.binDir), 0);
+});
+
 test("HcFramedClient multiplexes concurrent RPCs, events and multiple attach channels on one connect process", async t => {
   const { root } = fixture(t);
   const fake = installFakeHc(root);
@@ -580,13 +607,15 @@ test("HcFramedClient resolves concurrent attaches after initial subscribe and re
   const startPromise = client.start();
   assert.equal(client.isConnecting(), true);
   await assert.rejects(client.request("terminal.get", { terminal: "t-early" }), /not subscribed|not connected/i);
-  const attachPromise = client.attach({ terminal: "t-early", cols: 90, rows: 28, history: 10, observe: true });
+  const data: Buffer[] = [];
+  const attachPromise = client.attach({ terminal: "t-early", cols: 90, rows: 28, history: 10, observe: true }).then(session => {
+    session.on("data", (chunk: Buffer) => data.push(chunk));
+    return session;
+  });
   const [snapshot, session] = await Promise.all([startPromise, attachPromise]);
   assert.equal(snapshot.terminals.length, 1);
   assert.equal(session.cols, 90);
   assert.equal(session.rows, 28);
-  const data: Buffer[] = [];
-  session.on("data", (chunk: Buffer) => data.push(chunk));
   await waitFor(() => Buffer.concat(data).toString("utf8").includes("READY"), 2000, "attach data after delayed subscribe");
   assert.equal(client.isSubscribed(), true);
   await client.close();

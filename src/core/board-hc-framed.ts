@@ -857,6 +857,9 @@ export class HcFramedClient extends EventEmitter {
         this.eventDecoder = new StringDecoder("utf8");
       },
     });
+    if (this.stopped || this.state === "closed") {
+      throw new Error("hc connect closed before subscribe completed");
+    }
     const parsed = parseSubscribeSnapshot(result);
     this.state = "subscribed";
     this.everSubscribed = true;
@@ -1056,6 +1059,7 @@ export class HcFramedClient extends EventEmitter {
     this.stopped = true;
     const error = new Error("hc connect initial connection cancelled");
     this.failHello(error);
+    this.failPending(error);
     this.failConnectWaiters(error);
     await this.terminateCurrentChild({ detachWaitMs: 0, killGraceMs: Math.min(this.killGraceMs, 250), killWaitMs: Math.min(this.killWaitMs, 300) });
     this.clearReconnectTimer();
