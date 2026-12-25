@@ -1,9 +1,9 @@
 import type { Command } from "commander";
 import type { HomeOptions } from "../types.js";
-import { readBotMemory, resolveMemoryFile, writeBotMemory } from "../core/docs-store.js";
-import { parseBotRef } from "../core/peers.js";
-import { getBot } from "../core/registry.js";
-import { readContentInput, workspaceHomeOpts } from "./shared.js";
+import { readBotMemory, resolveMemoryFile, writeBotMemory } from "../workspace/docs-store.js";
+import { parseBotRef } from "../workspace/peers.js";
+import { getBot } from "../workspace/registry.js";
+import { readContentInput, workspaceHomeOpts } from "../workspace/cli-helpers.js";
 
 function resolveRef(rawRef: string | undefined, homeOpts: HomeOptions) {
   const chosen = rawRef ?? process.env.BOTS_CURRENT_BOT;

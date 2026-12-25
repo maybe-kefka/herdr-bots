@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { renderSafeMarkdown, sanitizeMarkdownHref, type SafeMarkdownNode } from "../dist/core/board-markdown.js";
+import { renderSafeMarkdown, sanitizeMarkdownHref, type SafeMarkdownNode } from "../dist/board/shared/markdown.js";
 
 const ALLOWED_TAGS = new Set([
   "h1", "h2", "h3", "h4", "h5", "h6", "p", "br", "hr", "strong", "em", "del", "code", "pre",

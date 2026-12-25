@@ -1,7 +1,7 @@
 import type { Command } from "commander";
-import { AdapterRegistry } from "../core/adapter-registry.js";
-import { findHomeDir, resolveBotsPaths } from "../core/paths.js";
-import { workspaceHomeOpts } from "./shared.js";
+import { AdapterRegistry } from "../config/adapter-registry.js";
+import { findHomeDir, resolveBotsPaths } from "../workspace/paths.js";
+import { workspaceHomeOpts } from "../workspace/cli-helpers.js";
 
 export function registerAdaptersCommand(program: Command): void {
   program

@@ -3569,7 +3569,7 @@ Please report this to https://github.com/markedjs/marked.`;
   var gs = H2.parse;
   var ks = q.lex;
 
-  // src/core/board-markdown.ts
+  // src/board/shared/markdown.ts
   var LINK_PROTOCOLS = /* @__PURE__ */ new Set(["http:", "https:", "mailto:"]);
   function sanitizeMarkdownHref(raw) {
     if (typeof raw !== "string") return null;
@@ -3811,7 +3811,7 @@ Please report this to https://github.com/markedjs/marked.`;
     ] });
   }
 
-  // src/core/terminal-tree.ts
+  // src/board/shared/terminal-tree.ts
   var GROUP_PRIORITY = {
     needs_attention: 0,
     working: 1,
@@ -4283,7 +4283,7 @@ Please report this to https://github.com/markedjs/marked.`;
     ] });
   }
 
-  // src/core/terminal-stream.ts
+  // src/board/shared/terminal-stream.ts
   var MOUSE_TRACKING_MODES = [1e3, 1002, 1003, 1006, 1015, 1016];
   var MOUSE_TRACKING_SET = new Set(MOUSE_TRACKING_MODES);
   var ESC = 27;
@@ -13656,7 +13656,7 @@ ${h4.join(`
     return legacyCopyText(text2);
   }
 
-  // src/core/terminal-scroll.ts
+  // src/board/shared/terminal-scroll.ts
   function findLastContentRow(rows, lineAt) {
     const count = Math.max(1, Math.floor(rows));
     for (let row = count - 1; row >= 0; row -= 1) {

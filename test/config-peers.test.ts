@@ -4,10 +4,10 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { loadConfig } from "../dist/core/local-config.js";
-import { loadPeers, parseBotRef } from "../dist/core/peers.js";
-import { expandTilde, normalizeHomePath, PACKAGE_ROOT, resolveBotsPaths } from "../dist/core/paths.js";
-import { runDoctor, setupHome, initBot } from "../dist/core/runner.js";
+import { loadConfig } from "../dist/config/local-config.js";
+import { loadPeers, parseBotRef } from "../dist/workspace/peers.js";
+import { expandTilde, normalizeHomePath, PACKAGE_ROOT, resolveBotsPaths } from "../dist/workspace/paths.js";
+import { runDoctor, setupHome, initBot } from "../dist/runner/index.js";
 
 function temporary(t, prefix = "hb-config-peers-") {
   const root = mkdtempSync(join(tmpdir(), prefix));

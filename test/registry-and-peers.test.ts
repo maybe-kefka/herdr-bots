@@ -3,11 +3,11 @@ import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import { writeBotDoc } from "../dist/core/docs-store.js";
-import { loadPeers, parseBotRef } from "../dist/core/peers.js";
-import { getBot, listBots } from "../dist/core/registry.js";
-import { buildLaunchPlan, initBot, setupHome } from "../dist/core/runner.js";
-import { runtimeCliBinDir } from "../dist/core/runtime-cli.js";
+import { writeBotDoc } from "../dist/workspace/docs-store.js";
+import { loadPeers, parseBotRef } from "../dist/workspace/peers.js";
+import { getBot, listBots } from "../dist/workspace/registry.js";
+import { buildLaunchPlan, initBot, setupHome } from "../dist/runner/index.js";
+import { runtimeCliBinDir } from "../dist/runner/runtime-cli.js";
 
 function makeTempRoot(prefix = "hb-peer-") {
   return mkdtempSync(join(tmpdir(), prefix));

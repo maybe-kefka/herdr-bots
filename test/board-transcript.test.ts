@@ -6,7 +6,7 @@ import test, { type TestContext } from "node:test";
 import {
   clampTranscriptLimit, parsePiInvocation, parsePiTranscript, readTerminalTranscript, resolveRegisteredSessionDir,
   summarizeToolArguments, TRANSCRIPT_DEFAULT_LIMIT, TRANSCRIPT_MAX_LIMIT,
-} from "../dist/core/board-transcript.js";
+} from "../dist/board/store/transcript.js";
 
 function line(value: unknown): string {
   return JSON.stringify(value);

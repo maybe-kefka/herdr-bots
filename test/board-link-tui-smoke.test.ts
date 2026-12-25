@@ -4,10 +4,10 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { createBoardItem, parseFieldSpec, readBoardItem } from "../dist/core/board.js";
-import { createBoardServer } from "../dist/core/board-server.js";
-import { PACKAGE_ROOT } from "../dist/core/paths.js";
-import { setupHome } from "../dist/core/runner.js";
+import { createBoardItem, parseFieldSpec, readBoardItem } from "../dist/board/store/index.js";
+import { createBoardServer } from "../dist/board/server/index.js";
+import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
+import { setupHome } from "../dist/runner/index.js";
 import { installFakeHc } from "./support/fake-hc.mjs";
 
 const BIN = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "bots.mjs");

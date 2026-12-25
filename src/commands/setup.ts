@@ -1,7 +1,7 @@
 import type { Command } from "commander";
 import pc from "picocolors";
-import { setupHome } from "../core/runner.js";
-import { workspaceHomeOpts } from "./shared.js";
+import { setupHome } from "../runner/index.js";
+import { workspaceHomeOpts } from "../workspace/cli-helpers.js";
 
 export function registerSetupCommand(program: Command): void {
   program

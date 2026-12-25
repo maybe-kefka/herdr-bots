@@ -1,0 +1,164 @@
+import { randomUUID } from "node:crypto";
+import { spawnSync } from "node:child_process";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import type { LaunchPlan } from "../types.js";
+import { ASSETS_DIR } from "../workspace/paths.js";
+import { launchEnvironment, parentEnvironment } from "../config/launch-env.js";
+import { runtimeCliBinDir } from "./runtime-cli.js";
+import { hcAvailable, hcGetTerminal } from "../board/store/index.js";
+import { ensureBoardRunningSync } from "../board/lifecycle/index.js";
+import { spawnBoardLinkTerminal, terminateBoardLinkTerminal, type BoardLinkSpawnResult } from "../board/lifecycle/board-link.js";
+import { buildAgentHcRunArgs, insertParentFlags } from "./agent-args.js";
+import { materializeComposedPrompt, materializeRuntimeCli, runChecked, launchSummary } from "./prompt.js";
+import {
+  acquireForegroundBoardLease, acquireManagedBoardLease, executeForegroundAttach, refreshHcBackgroundEnv,
+  releaseForegroundBoardLease,
+} from "./mount.js";
+
+export interface LaunchRuntime {
+  isTTY?: boolean;
+  env?: NodeJS.ProcessEnv;
+}
+
+export function executeLaunchPlan(plan: LaunchPlan, jsonReceipt = false, runtime: LaunchRuntime = {}): number {
+  const runtimeEnv = runtime.env ?? process.env;
+  if (jsonReceipt && !plan.watcher) throw new Error("A JSON launch receipt requires --bg --async with --task or --brief.");
+  if (process.env.BOTS_CURRENT_TEAM && (!plan.team || plan.team.runId !== process.env.BOTS_TEAM_RUN_ID)) {
+    throw new Error("Team sessions may only dispatch allowed members with bots run --role <role>.");
+  }
+  if (plan.cliCommand.trust.warning) console.error(`Warning: ${plan.cliCommand.trust.warning}`);
+  if (plan.board.enabled) {
+    const running = ensureBoardRunningSync({
+      home: plan.home,
+      settings: {
+        host: plan.board.host,
+        port: plan.board.port,
+        publicUrl: plan.board.publicUrl,
+      },
+      env: runtimeEnv,
+      autoManaged: true,
+    });
+    const boardTerminal = running.hcTerminal ?? plan.board.hcTerminal ?? null;
+    const keepAgentMount = !plan.topLevel || plan.board.mount === "agent";
+    const mount = keepAgentMount
+      ? (plan.board.mount ?? (plan.topLevel ? null : "agent"))
+      : (boardTerminal ? "board" as const : null);
+    const parent = mount === "board"
+      ? boardTerminal
+      : mount === "agent" ? (plan.board.parent ?? process.env.HC_TERMINAL_ID ?? null) : null;
+    plan.board = {
+      ...plan.board,
+      action: "reuse",
+      running: true,
+      url: running.url,
+      hostHome: running.hostHome,
+      host: running.host,
+      port: running.port,
+      publicUrl: running.publicUrl,
+      pid: running.pid ?? undefined,
+      hcTerminal: boardTerminal,
+      source: running.source ?? plan.board.source,
+      mount,
+      parent,
+    };
+    if (running.url) plan.childEnvVars.BOTS_BOARD_URL = running.url;
+    if (plan.hcCommand) {
+      if (plan.boardMount && boardTerminal) plan.hcCommand.args = insertParentFlags(plan.hcCommand.args, boardTerminal);
+      plan.hcCommand.args = refreshHcBackgroundEnv(plan.hcCommand.args, plan.childEnvVars);
+    }
+  }
+  materializeRuntimeCli(runtimeCliBinDir(plan.home));
+  if (plan.cliCommand.needsSessionDir && plan.cliCommand.sessionsDir) {
+    mkdirSync(plan.cliCommand.sessionsDir, { recursive: true });
+  }
+  if (plan.cliCommand.composedPrompt) {
+    materializeComposedPrompt(plan.cliCommand.composedPrompt);
+  }
+
+  const childEnv = {
+    ...parentEnvironment(),
+    ...plan.childEnvVars,
+  };
+
+  if (!plan.bg) {
+    const interactive = runtime.isTTY ?? (Boolean(process.stdin.isTTY) && Boolean(process.stdout.isTTY));
+    if (plan.topLevel && plan.board.enabled && plan.board.mount === "board" && plan.board.hcTerminal && interactive && hcAvailable({ env: childEnv })) {
+      return executeForegroundAttach(plan, childEnv);
+    }
+    let link: BoardLinkSpawnResult | null = null;
+    const linkPlan = plan.topLevel && plan.board.enabled ? plan.board.link ?? null : null;
+    if (linkPlan && plan.board.hostHome && plan.board.running && plan.board.url && hcAvailable({ env: childEnv })) {
+      link = spawnBoardLinkTerminal({
+        tabId: linkPlan.parent,
+        home: plan.home,
+        hostHome: plan.board.hostHome,
+        boardUrl: plan.board.url,
+        bot: plan.bot.name,
+        sessionId: randomUUID(),
+        env: childEnv,
+      });
+    }
+    const leaseId = link ? null : acquireForegroundBoardLease(plan);
+    try {
+      const res = spawnSync(plan.cliCommand.cmd, plan.cliCommand.args, {
+        cwd: plan.cwd,
+        env: plan.launch.envSource ? launchEnvironment(plan.launch.envSource, childEnv) : childEnv,
+        stdio: "inherit",
+      });
+      if (res.error) {
+        throw new Error(`Failed to launch "${plan.cliCommand.cmd}": ${res.error.message}`);
+      }
+      return res.status ?? 0;
+    } finally {
+      if (link) terminateBoardLinkTerminal(link, { env: childEnv });
+      else releaseForegroundBoardLease(plan, leaseId);
+    }
+  }
+
+  if (plan.hcCommand && plan.watcher && plan.taskEnvelope) {
+    // 只在前台登记两个终端。投递锁定本次返回的 ID，避免同名终端重启后误投。
+    const launch = spawnSync("hc", plan.hcCommand.args, { env: childEnv, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
+    if (launch.error) throw launch.error;
+    if (launch.status !== 0) throw new Error(`Failed to launch ${plan.terminalName}. Check hc ls before retrying.`);
+    const target = JSON.parse(launch.stdout).address;
+    if (typeof target !== "string" || !target) throw new Error(`Missing hc terminal ID for ${plan.terminalName}`);
+    acquireManagedBoardLease(plan, target, childEnv);
+    const { name, labels, files, notifyOnFailure, blockedTimeout } = plan.watcher;
+    const result = spawnSync("hc", [
+      "run", "--bg", "--json", "--name", name,
+      ...(notifyOnFailure ? ["--no-notify"] : []),
+      ...[...labels, `target=${target}`].flatMap(label => ["--label", label]),
+      "--", process.execPath, join(ASSETS_DIR, "dispatch-watcher.mjs"), target, plan.taskEnvelope, notifyOnFailure ?? "-",
+      `--blocked-timeout=${blockedTimeout}`, ...files,
+    ], { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
+    if (result.error || result.status !== 0) {
+      throw new Error(`Started ${target}, watcher launch failed. Inspect hc get ${target} and hc ls before retrying.`);
+    }
+    const watcher = JSON.parse(result.stdout).address;
+    if (typeof watcher !== "string" || !watcher) {
+      throw new Error(`Started ${target}, missing watcher ID. Inspect hc get ${target} and hc ls before retrying.`);
+    }
+    const receipt = { target, watcher, delivery: "pending", files };
+    console.log(JSON.stringify(jsonReceipt ? {
+      ...receipt,
+      ...launchSummary(plan),
+      team: plan.team?.team ?? null,
+      runId: plan.team?.runId ?? null,
+      scope: plan.watcher.scope || null,
+      owner: plan.watcher.owner || null,
+      queuedAt: new Date().toISOString(),
+    } : receipt));
+    return 0;
+  }
+  if (plan.hcCommand) {
+    runChecked(plan.hcCommand.cmd, plan.hcCommand.args, { env: childEnv });
+    acquireManagedBoardLease(plan, plan.terminalName, childEnv);
+  }
+
+  if (plan.taskEnvelope) {
+    runChecked("hc", ["wait", plan.terminalName]);
+    runChecked("hc", ["send", plan.terminalName, plan.taskEnvelope]);
+  }
+  return 0;
+}

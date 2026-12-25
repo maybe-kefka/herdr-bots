@@ -4,11 +4,11 @@ import { spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { readBotDoc, readBotMemory, writeBotDoc, writeBotMemory } from "../dist/core/docs-store.js";
-import { readJsoncFile } from "../dist/core/jsonc.js";
-import { PACKAGE_ROOT } from "../dist/core/paths.js";
-import { readRepoDoc, writeRepoDoc } from "../dist/core/repo-docs.js";
-import { initBot, setupHome } from "../dist/core/runner.js";
+import { readBotDoc, readBotMemory, writeBotDoc, writeBotMemory } from "../dist/workspace/docs-store.js";
+import { readJsoncFile } from "../dist/workspace/jsonc.js";
+import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
+import { readRepoDoc, writeRepoDoc } from "../dist/workspace/repo-docs.js";
+import { initBot, setupHome } from "../dist/runner/index.js";
 
 const BIN_PATH = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "bots.mjs");
 

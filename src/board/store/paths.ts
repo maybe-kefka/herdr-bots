@@ -1,0 +1,85 @@
+import { randomBytes } from "node:crypto";
+import {
+  chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync,
+} from "node:fs";
+import { dirname, join, relative, resolve, sep } from "node:path";
+import { DEFAULT_BOARD_PORT } from "../../config/board-address.js";
+
+export function defaultBoardPort(env: NodeJS.ProcessEnv = process.env): number {
+  const raw = env.BOTS_BOARD_PORT;
+  if (typeof raw !== "string" || !raw.trim()) return DEFAULT_BOARD_PORT;
+  const value = Number(raw.trim());
+  return Number.isInteger(value) && value >= 1 && value <= 65535 ? value : DEFAULT_BOARD_PORT;
+}
+
+export function boardPaths(home: string) {
+  const dir = join(resolve(home), ".herdr-bots", "runtime", "board");
+  return {
+    dir,
+    itemsDir: join(dir, "items"),
+    serverFile: join(dir, "server.json"),
+    lockFile: join(dir, "start.lock"),
+    workspacesFile: join(dir, "workspaces.json"),
+  };
+}
+
+export function boardItemFile(home: string, id: string): string {
+  if (!/^[A-Za-z0-9_-]{1,80}$/.test(id)) throw new Error(`Invalid board item id "${id}"`);
+  return join(boardPaths(home).itemsDir, `${id}.json`);
+}
+
+export function boardItemDeliveryLock(home: string, id: string): string {
+  return join(boardPaths(home).itemsDir, `${id}.deliver.lock`);
+}
+
+export function atomicWriteJson(file: string, value: unknown, mode = 0o600): void {
+  mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+  const temp = `${file}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
+  try {
+    writeFileSync(temp, `${JSON.stringify(value, null, 2)}\n`, { encoding: "utf8", flag: "wx", mode });
+    if (process.platform !== "win32") chmodSync(temp, mode);
+    renameSync(temp, file);
+    if (process.platform !== "win32") chmodSync(file, mode);
+  } finally {
+    rmSync(temp, { force: true });
+  }
+}
+
+export function readJsonFile<T>(file: string): T | null {
+  try {
+    if (!existsSync(file)) return null;
+    return JSON.parse(readFileSync(file, "utf8")) as T;
+  } catch {
+    return null;
+  }
+}
+
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+export function isDirectory(path: string): boolean {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+export function canonicalPath(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return resolve(path);
+  }
+}
+
+export function sameBoardHome(a: string, b: string): boolean {
+  return canonicalPath(a) === canonicalPath(b);
+}
+
+export function isInsideDir(target: string, baseDir: string): boolean {
+  const rel = relative(canonicalPath(baseDir), canonicalPath(target));
+  return rel === "" || (!rel.startsWith("..") && !rel.startsWith(`..${sep}`));
+}
+

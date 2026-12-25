@@ -3,8 +3,8 @@ import { join } from "node:path";
 import { Command } from "commander";
 import pc from "picocolors";
 import { registerCommands } from "./commands/index.js";
-import { PACKAGE_ROOT } from "./core/paths.js";
-import { BOTS_SKILL_MANUAL } from "./core/skill-manual.js";
+import { PACKAGE_ROOT } from "./workspace/paths.js";
+import { BOTS_SKILL_MANUAL } from "./workspace/skill-manual.js";
 
 declare const __HERDR_BOTS_VERSION__: string | undefined;
 

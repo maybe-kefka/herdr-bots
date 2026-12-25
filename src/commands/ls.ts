@@ -1,10 +1,10 @@
 import type { Command } from "commander";
 import pc from "picocolors";
-import { loadPeers } from "../core/peers.js";
-import { listBots } from "../core/registry.js";
-import { loadConfig } from "../core/local-config.js";
-import { resolveLaunch } from "../core/launch.js";
-import { addWorkspaceOption, workspaceHomeOpts } from "./shared.js";
+import { loadPeers } from "../workspace/peers.js";
+import { listBots } from "../workspace/registry.js";
+import { loadConfig } from "../config/local-config.js";
+import { resolveLaunch } from "../config/launch.js";
+import { addWorkspaceOption, workspaceHomeOpts } from "../workspace/cli-helpers.js";
 
 export function registerListCommands(program: Command): void {
   addWorkspaceOption(program

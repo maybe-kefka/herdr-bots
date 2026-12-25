@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { PACKAGE_ROOT } from "../dist/core/paths.js";
+import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
 
 test("launch bindings and fallback items share the same Draft-07 reference", () => {
   const schema = JSON.parse(readFileSync(join(PACKAGE_ROOT, "assets/schemas/config.schema.json"), "utf8"));

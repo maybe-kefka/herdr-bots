@@ -4,7 +4,7 @@ import {
   decodeBase64Bytes, EMPTY_MOUSE_TRACKING_STATE, encodeBytesBase64, encodeUtf8Base64,
   filterMouseTrackingBytes, filterMouseTrackingText, MOUSE_TRACKING_MODES, splitUtf8Text,
   type MouseTrackingFilterState,
-} from "../dist/core/terminal-stream.js";
+} from "../dist/board/shared/terminal-stream.js";
 
 function encode(text: string): Uint8Array {
   return new TextEncoder().encode(text);

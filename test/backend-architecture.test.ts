@@ -1,0 +1,223 @@
+import assert from "node:assert/strict";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { dirname, join, relative, resolve } from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const SRC = join(ROOT, "src");
+const ALLOWED_CORE = new Set([
+  "board-markdown.ts",
+  "paths.ts",
+  "terminal-scroll.ts",
+  "terminal-stream.ts",
+  "terminal-tree.ts",
+]);
+const NODE_BUILTINS = new Set([
+  "assert", "async_hooks", "buffer", "child_process", "cluster", "console", "crypto", "dgram", "diagnostics_channel",
+  "dns", "domain", "events", "fs", "http", "http2", "https", "inspector", "module", "net", "os", "path", "perf_hooks",
+  "process", "punycode", "querystring", "readline", "repl", "stream", "string_decoder", "timers", "tls", "trace_events",
+  "tty", "url", "util", "v8", "vm", "wasi", "worker_threads", "zlib",
+]);
+
+// 后端领域单向 DAG：每个源领域只允许依赖其后的低层领域（同领域内部文件可自由组织）。
+const ALLOWED_DOMAINS: Record<string, readonly string[]> = {
+  types: [],
+  workspace: ["config", "types"],
+  config: ["types", "workspace"],
+  adapters: ["config", "types", "workspace"],
+  "board/shared": ["board/shared"],
+  "board/hc": ["board/hc"],
+  "board/store": ["board/hc", "board/shared", "config", "types", "workspace"],
+  "board/server": ["board/hc", "board/shared", "board/store", "config", "types"],
+  "board/tui": ["board/shared", "board/store", "config", "types"],
+  "board/lifecycle": ["board/server", "board/store", "board/tui", "config", "types", "workspace"],
+  runner: ["adapters", "board/lifecycle", "board/store", "config", "types", "workspace"],
+  commands: ["board/lifecycle", "board/store", "board/tui", "config", "runner", "types", "workspace"],
+  cli: ["commands", "workspace"],
+  entry: ["board/store", "cli", "config"],
+  core: ["board/shared", "workspace"],
+};
+
+function walk(dir: string, result: string[] = []): string[] {
+  for (const entry of readdirSync(dir)) {
+    const full = join(dir, entry);
+    if (statSync(full).isDirectory()) walk(full, result);
+    else result.push(full);
+  }
+  return result;
+}
+
+function relativeFile(file: string): string {
+  return relative(ROOT, file).replace(/\\/g, "/");
+}
+
+function backendFiles(): string[] {
+  return walk(SRC).filter(file => file.endsWith(".ts")).map(relativeFile).sort();
+}
+
+function extractSpecifiers(source: string): string[] {
+  const specifiers: string[] = [];
+  const staticPattern = /(?:^|\n)\s*(?:import|export)\s+(?:type\s+)?(?:[^;]*?\s+from\s+)?["']([^"']+)["']/g;
+  const dynamicPattern = /\bimport\s*\(\s*["']([^"']+)["']\s*\)/g;
+  for (const match of source.matchAll(staticPattern)) specifiers.push(match[1]);
+  for (const match of source.matchAll(dynamicPattern)) specifiers.push(match[1]);
+  return specifiers;
+}
+
+function resolveRelative(fromFile: string, specifier: string): string | null {
+  if (!specifier.startsWith(".")) return null;
+  const target = resolve(ROOT, dirname(fromFile), specifier).replace(/\.js$/, ".ts");
+  return relativeFile(target);
+}
+
+interface Graph {
+  files: string[];
+  sources: Map<string, string>;
+  edges: Map<string, string[]>;
+  specifiers: Map<string, string[]>;
+}
+
+function buildGraph(): Graph {
+  const files = backendFiles().filter(file => !file.startsWith("src/board-ui/"));
+  const sources = new Map(files.map(file => [file, readFileSync(join(ROOT, file), "utf8")]));
+  const edges = new Map<string, string[]>();
+  const specifiers = new Map<string, string[]>();
+  for (const file of files) {
+    const raw = extractSpecifiers(sources.get(file)!);
+    specifiers.set(file, raw);
+    const resolved: string[] = [];
+    for (const specifier of raw) {
+      const target = resolveRelative(file, specifier);
+      if (!target) continue;
+      assert.ok(sources.has(target), `${file} imports missing backend module ${specifier} (resolved ${target})`);
+      resolved.push(target);
+    }
+    edges.set(file, [...new Set(resolved)].sort());
+  }
+  return { files, sources, edges, specifiers };
+}
+
+function domainOf(file: string): string {
+  if (file === "src/types.ts") return "types";
+  if (file === "src/cli.ts") return "cli";
+  if (file === "src/entry.ts") return "entry";
+  if (file.startsWith("src/core/")) return "core";
+  const parts = file.split("/");
+  if (parts[1] === "board") return parts.length > 3 ? `board/${parts[2]}` : "board";
+  return parts[1].replace(/\.ts$/, "");
+}
+
+test("backend source graph is acyclic and respects the domain DAG", () => {
+  const graph = buildGraph();
+  assert.ok(graph.files.length >= 100, `expected full backend graph, got ${graph.files.length} files`);
+  assert.ok([...graph.edges.values()].reduce((sum, list) => sum + list.length, 0) >= 300, "expected resolved backend import edges");
+
+  // 1) Full DFS cycle detection over every static and dynamic relative import/export edge.
+  const state = new Map<string, "visiting" | "done">();
+  const stack: string[] = [];
+  const cycles: string[][] = [];
+  const visit = (file: string): void => {
+    state.set(file, "visiting");
+    stack.push(file);
+    for (const target of graph.edges.get(file) ?? []) {
+      const status = state.get(target);
+      if (status === "visiting") {
+        const start = stack.indexOf(target);
+        cycles.push([...stack.slice(start), target]);
+      } else if (!status) {
+        visit(target);
+      }
+    }
+    stack.pop();
+    state.set(file, "done");
+  };
+  for (const file of graph.files) if (!state.has(file)) visit(file);
+  assert.deepEqual(cycles, [], `backend has static dependency cycles:\n${cycles.map(cycle => cycle.join(" -> ")).join("\n")}`);
+
+  // 2) Domain-level one-way DAG and explicit isolation rules.
+  for (const file of graph.files) {
+    const sourceDomain = domainOf(file);
+    const allowed = ALLOWED_DOMAINS[sourceDomain];
+    assert.ok(allowed, `unexpected backend domain ${sourceDomain} for ${file}`);
+    for (const target of graph.edges.get(file) ?? []) {
+      const targetDomain = domainOf(target);
+      assert.ok(
+        targetDomain === sourceDomain || allowed.includes(targetDomain),
+        `${file} (${sourceDomain}) must not import ${target} (${targetDomain}); allowed: ${allowed.join(", ") || "(same domain only)"}`,
+      );
+    }
+  }
+
+  // commands/index.ts is the only registration seam; command modules never import each other.
+  for (const file of graph.files.filter(entry => entry.startsWith("src/commands/") && entry !== "src/commands/index.ts")) {
+    for (const target of graph.edges.get(file) ?? []) {
+      assert.equal(target.startsWith("src/commands/"), false, `${file} must not import sibling command ${target}`);
+    }
+  }
+
+  // board/shared stays pure: no Node IO, no upper board or app domains, and only marked as external input.
+  for (const file of graph.files.filter(entry => entry.startsWith("src/board/shared/"))) {
+    for (const specifier of graph.specifiers.get(file) ?? []) {
+      if (specifier.startsWith(".")) continue;
+      const base = specifier.startsWith("node:") ? specifier.slice(5) : specifier.split("/")[0];
+      assert.equal(specifier.startsWith("node:") || NODE_BUILTINS.has(base), false,
+        `${file} must not import Node IO ${specifier}`);
+      assert.equal(specifier, "marked", `${file} has unexpected external import ${specifier}`);
+    }
+    for (const target of graph.edges.get(file) ?? []) {
+      assert.ok(target.startsWith("src/board/shared/"), `${file} must not import outside board/shared: ${target}`);
+    }
+  }
+});
+
+test("backend modules stay under 500 lines and core keeps only thin compatibility re-exports", () => {
+  const files = backendFiles();
+  let maxLines = 0;
+  let maxFile = "";
+  for (const file of files) {
+    const lines = readFileSync(join(ROOT, file), "utf8").split("\n").length;
+    if (lines > maxLines) {
+      maxLines = lines;
+      maxFile = file;
+    }
+    assert.ok(lines <= 500, `${file} has ${lines} lines; keep every backend module at or below 500 lines`);
+  }
+  assert.ok(maxLines > 100, `expected real backend modules, max was ${maxFile} (${maxLines})`);
+
+  const coreDir = join(SRC, "core");
+  const coreFiles = readdirSync(coreDir).sort();
+  assert.deepEqual(coreFiles, [...ALLOWED_CORE].sort(), "src/core may only contain the 5 parallel frontend compatibility shims");
+  for (const name of coreFiles) {
+    const content = readFileSync(join(coreDir, name), "utf8");
+    const lines = content.split("\n").length;
+    assert.ok(lines <= 10, `src/core/${name} has ${lines} lines; compatibility shims must stay at or below 10 lines`);
+    assert.match(content, /^\/\//, `src/core/${name} must document its canonical source`);
+    assert.match(content, /export \* from "\.\.\/(?:workspace|board\/shared)\/[^"]+\.js";/,
+      `src/core/${name} must re-export its canonical module`);
+  }
+});
+
+test("backend domain layout exposes the four modular domains and shared modules", () => {
+  for (const file of [
+    "src/types.ts",
+    "src/entry.ts",
+    "src/cli.ts",
+    "src/workspace/paths.ts",
+    "src/workspace/skill-manual.ts",
+    "src/config/local-config.ts",
+    "src/runner/index.ts",
+    "src/runner/launchers.ts",
+    "src/board/shared/markdown.ts",
+    "src/board/shared/terminal-scroll.ts",
+    "src/board/shared/terminal-tree.ts",
+    "src/board/shared/terminal-stream.ts",
+    "src/board/hc/index.ts",
+    "src/board/store/index.ts",
+    "src/board/server/index.ts",
+    "src/board/lifecycle/index.ts",
+    "src/board/tui/index.ts",
+  ]) {
+    assert.equal(existsSync(join(ROOT, file)), true, `missing backend module ${file}`);
+  }
+});

@@ -1,0 +1,50 @@
+import type { EffectiveSettings, LocalSettings, ResolvedLaunch, RoleKey, SkillSelection } from "../types.js";
+
+export type { EffectiveSettings, LocalSettings, RoleKey, SkillSelection };
+
+export interface BoardConfigLayer {
+  host?: string;
+  port?: number;
+  publicUrl?: string | null;
+}
+
+export interface LaunchConfig {
+  cli: string;
+  model?: string | null;
+  provider?: string | null;
+  thinking?: string | null;
+  command?: string;
+  env?: Record<string, string>;
+  args?: string[];
+  fallback?: Array<LaunchConfig | string>;
+}
+
+export interface BotOverride extends LocalSettings {
+  launch?: LaunchConfig | string;
+}
+
+export interface RoleOverride extends BotOverride {
+  bot?: string;
+}
+
+export interface ConfigDocument {
+  trustedRoots?: string[];
+  peers?: Record<string, string>;
+  board?: BoardConfigLayer;
+  extends?: string | string[];
+  launches?: Record<string, LaunchConfig>;
+  defaults?: BotOverride;
+  bots?: Record<string, BotOverride>;
+  roles?: Record<string, RoleOverride>;
+}
+
+export interface Layer extends ConfigDocument {
+  file: string;
+}
+
+export interface LoadedConfig {
+  file: string;
+  layers: Layer[];
+  launches: Map<string, ResolvedLaunch>;
+  namedLaunches: Map<string, ResolvedLaunch>;
+}

@@ -1,7 +1,7 @@
 import { runCli } from "./cli.js";
 
-import { runWithEnvironment } from "./core/launch-env.js";
-import { runDeliveryLoop } from "./core/board.js";
+import { runWithEnvironment } from "./config/launch-env.js";
+import { runDeliveryLoop } from "./board/store/index.js";
 
 if (process.argv[2] === "--internal-board-deliver") {
   try {

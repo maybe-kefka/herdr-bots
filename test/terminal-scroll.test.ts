@@ -3,7 +3,7 @@ import test from "node:test";
 import {
   cursorScrollTop, findLastContentRow, FOLLOW_BOTTOM_THRESHOLD, normalizeWheelDelta,
   resolveScrollTargetRow, resolveWheelRoute, type WheelRouteInput,
-} from "../dist/core/terminal-scroll.js";
+} from "../dist/board/shared/terminal-scroll.js";
 
 function input(overrides: Partial<WheelRouteInput> = {}): WheelRouteInput {
   return {
