@@ -162,11 +162,18 @@ export function loadBotFromDir(
   };
 }
 
+export interface BotLoadFailure {
+  name: string;
+  dir: string;
+  error: Error;
+}
+
 function scanBotsRoot(
   dirPath: string,
   source: BotSource,
   paths: BotsPaths,
-  resultMap: Map<string, BotDefinition>
+  resultMap: Map<string, BotDefinition>,
+  failures: BotLoadFailure[]
 ): void {
   if (!isDir(dirPath)) return;
 
@@ -174,21 +181,42 @@ function scanBotsRoot(
     if (!entry.isDirectory()) continue;
     if (entry.name.startsWith(".")) continue;
     const botDir = join(dirPath, entry.name);
-    const bot = loadBotFromDir(botDir, entry.name, source, paths);
-    if (bot) {
-      resultMap.set(entry.name, bot);
+    try {
+      const bot = loadBotFromDir(botDir, entry.name, source, paths);
+      if (bot) {
+        resultMap.set(entry.name, bot);
+      }
+    } catch (error) {
+      failures.push({
+        name: entry.name,
+        dir: botDir,
+        error: error instanceof Error ? error : new Error(String(error)),
+      });
     }
   }
 }
 
-export function listBots(homeOpts?: HomeInput): BotDefinition[] {
+export function listBotsWithErrors(homeOpts?: HomeInput): {
+  bots: BotDefinition[];
+  failures: BotLoadFailure[];
+} {
   const paths = resolveBotsPaths(homeOpts);
   const byName = new Map<string, BotDefinition>();
+  const failures: BotLoadFailure[] = [];
 
-  scanBotsRoot(paths.botsDir, "shared", paths, byName);
-  scanBotsRoot(paths.localBotsDir, "local", paths, byName);
+  scanBotsRoot(paths.botsDir, "shared", paths, byName, failures);
+  scanBotsRoot(paths.localBotsDir, "local", paths, byName, failures);
 
-  return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
+  return {
+    bots: [...byName.values()].sort((a, b) => a.name.localeCompare(b.name)),
+    failures: failures.sort((a, b) => a.name.localeCompare(b.name)),
+  };
+}
+
+export function listBots(homeOpts?: HomeInput): BotDefinition[] {
+  const { bots, failures } = listBotsWithErrors(homeOpts);
+  if (failures.length > 0) throw failures[0].error;
+  return bots;
 }
 
 export function getBot(name: string, homeOpts?: HomeInput): BotDefinition {

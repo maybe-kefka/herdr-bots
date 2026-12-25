@@ -520,6 +520,73 @@ test("config validation, offline tool.d.ts refresh, resolve preview and doctor t
   assert.equal(({} as { polluted?: boolean }).polluted, undefined);
 });
 
+test("doctor reports controlled tool path failures as isolated checks", t => {
+  const { root, home, repo, meta, botDir, bots } = fixture(t);
+  const outsideBotTools = join(root, "outside-bot-tools");
+  mkdirSync(outsideBotTools, { recursive: true });
+  writeTool(join(outsideBotTools, "evil.mjs"), "export default { name: \"evil\", description: \"Outside\", mode: \"ro\", inputSchema: { type: \"object\" }, run: () => 1 };\n");
+  symlinkSync(outsideBotTools, join(botDir, "tools"));
+
+  const repoRoot = resolveRepoContext({ cwd: repo, homeOpts: home })!.repoRoot;
+  const repoMemory = join(meta, "repos", encodeRepoPath(repoRoot));
+  mkdirSync(repoMemory, { recursive: true });
+  const outsideRepoTools = join(root, "outside-repo-tools");
+  mkdirSync(outsideRepoTools, { recursive: true });
+  writeTool(join(outsideRepoTools, "evil_repo.mjs"), "export default { name: \"evil_repo\", description: \"Outside repo\", mode: \"ro\", inputSchema: { type: \"object\" }, run: () => 1 };\n");
+  symlinkSync(outsideRepoTools, join(repoMemory, "tools"));
+
+  initBot("badbot", { homeOpts: home, callerCwd: home, mode: "rw" });
+  writeFileSync(join(meta, "bots", "badbot", "bot.jsonc"), JSON.stringify({ mode: "rw", tools: ["/tmp/evil-outside.mjs"] }));
+
+  const res = bots(["doctor", "--home", home, "--json"], { env: baseEnv() });
+  assert.equal(res.status, 1, res.stderr);
+  const report = JSON.parse(res.stdout);
+  const workerTools = report.checks.find((check: { name: string }) => check.name === "tools:worker");
+  assert.equal(workerTools?.ok, false);
+  assert.match(workerTools!.detail, /symlink|escapes/);
+  const repoTools = report.checks.find((check: { name: string }) => check.name === `tools:repo:${encodeRepoPath(repoRoot)}`);
+  assert.equal(repoTools?.ok, false);
+  assert.match(repoTools!.detail, /symlink|escapes/);
+  const badBot = report.checks.find((check: { name: string }) => check.name === "bot:badbot");
+  assert.equal(badBot?.ok, false);
+  assert.match(badBot!.detail, /Invalid tools entry|relative|escapes/);
+  assert.equal(report.checks.find((check: { name: string }) => check.name === "session-rules")?.ok, true);
+});
+
+test("session mode default and relative peer identity match launch preview", t => {
+  const { root, home, repo, botDir, bots, json } = fixture(t);
+  writeTool(join(botDir, "tools", "rw_tool.mjs"), "export default { name: \"rw_tool\", description: \"RW tool\", mode: \"rw\", inputSchema: { type: \"object\" }, run: () => \"rw-ok\" };\n");
+  writeFileSync(join(botDir, "bot.jsonc"), JSON.stringify({ mode: "ro" }));
+  const plan = json(["resolve", "worker", "--home", home, "--cwd", repo, "--no-board", "--mode", "rw"], { env: baseEnv() });
+  assert.equal(plan.mode, "rw");
+  assert.ok(plan.tools.available.some((tool: { name: string }) => tool.name === "rw_tool"));
+  assert.equal(plan.childEnvVars.BOTS_CURRENT_MODE, "rw");
+  const childEnv = { ...baseEnv(), ...plan.childEnvVars };
+  const childTools = json(["tools", "ls"], { env: childEnv, cwd: repo });
+  assert.ok(childTools.some((tool: { name: string }) => tool.name === "rw_tool"));
+  const childRun = json(["tools", "run", "rw_tool"], { env: childEnv, cwd: repo });
+  assert.equal(childRun.data, "rw-ok");
+  assert.equal(childRun.mode, "rw");
+
+  const peer = join(root, "peer B");
+  mkdirSync(peer, { recursive: true });
+  setupHome({ homeDir: peer });
+  const peerBot = initBot("worker", { homeOpts: peer, callerCwd: peer, mode: "rw" });
+  const peerSkill = join(peerBot.dir, "skills", "peer-skill");
+  mkdirSync(peerSkill, { recursive: true });
+  writeFileSync(join(peerSkill, "SKILL.md"), "---\nname: peer-skill\ndescription: Peer skill\n---\n# Peer\n");
+  const peerPlan = json(["resolve", "../peer B:worker", "--home", home, "--no-board"], { env: baseEnv(), cwd: repo });
+  assert.equal(peerPlan.bot.dir, peerBot.dir);
+  assert.equal(peerPlan.childEnvVars.BOTS_CURRENT_BOT, `${peer}:worker`);
+  const peerChildEnv = { ...baseEnv(), ...peerPlan.childEnvVars };
+  const peerChildSkills = json(["skills", "ls"], { env: peerChildEnv, cwd: peerPlan.cwd });
+  assert.deepEqual(
+    peerChildSkills.map((skill: { name: string }) => skill.name).sort(),
+    peerPlan.skills.map((skill: { name: string }) => skill.name).sort(),
+  );
+  assert.ok(peerChildSkills.some((skill: { name: string }) => skill.name === "peer-skill"));
+});
+
 test("packaged Skill works in an external repository without herdr-bots or node_modules", t => {
   const root = mkdtempSync(join(tmpdir(), "hb-cross-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));

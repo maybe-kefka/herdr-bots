@@ -9,7 +9,7 @@ import { loadConfig, trustedRoots } from "../config/local-config.js";
 import { configuredCommands } from "../config/launch.js";
 import { projectTrustSupport, canonicalDirectory } from "../config/project-trust.js";
 import { loadPeers } from "../workspace/peers.js";
-import { listBots } from "../workspace/registry.js";
+import { listBotsWithErrors } from "../workspace/registry.js";
 import { listRepoDocs } from "../workspace/repo-docs.js";
 import { resolveBotsPaths } from "../workspace/paths.js";
 import { loadTeam, teamNames } from "../workspace/teams.js";
@@ -126,7 +126,10 @@ export async function runDoctor(homeOpts?: HomeInput): Promise<DoctorReport> {
     }
   }
 
-  const bots = listBots(homeOpts);
+  const { bots, failures: botFailures } = listBotsWithErrors(homeOpts);
+  for (const failure of botFailures) {
+    checks.push({ name: `bot:${failure.name}`, ok: false, detail: failure.error.message });
+  }
   for (const bot of bots) {
     const legacy = join(bot.dir, "memory.local.md");
     if (existsSync(legacy)) {
@@ -143,27 +146,28 @@ export async function runDoctor(homeOpts?: HomeInput): Promise<DoctorReport> {
           ? `${bot.source} (${bot.mode})`
           : `missing skills: ${missingSkills.join(", ")}`,
     });
-    assertControlledToolPath(bot.dir, join(bot.dir, "tools"), `Invalid tool path for ${bot.name}`);
-    for (const toolPath of bot.toolPaths) {
-      assertControlledToolPath(bot.dir, toolPath, `Invalid tool path for ${bot.name}`);
-    }
-    const missingTools = bot.toolPaths.filter((p) => !toolPathExists(p));
     let toolDetail = "";
-    let toolOk = missingTools.length === 0;
-    if (missingTools.length > 0) {
-      toolDetail = `missing tools: ${missingTools.join(", ")}`;
-    } else {
-      try {
+    let toolOk = true;
+    try {
+      assertControlledToolPath(bot.dir, join(bot.dir, "tools"), `Invalid tool path for ${bot.name}`);
+      for (const toolPath of bot.toolPaths) {
+        assertControlledToolPath(bot.dir, toolPath, `Invalid tool path for ${bot.name}`);
+      }
+      const missingTools = bot.toolPaths.filter((p) => !toolPathExists(p));
+      if (missingTools.length > 0) {
+        toolOk = false;
+        toolDetail = `missing tools: ${missingTools.join(", ")}`;
+      } else {
         const loadedTools = [];
         const botToolsDir = join(bot.dir, "tools");
         if (toolPathExists(botToolsDir)) loadedTools.push(...await loadToolPath(botToolsDir));
         for (const toolPath of bot.toolPaths) loadedTools.push(...await loadToolPath(toolPath));
         assertUniqueToolLayer(loadedTools, "bot");
         toolDetail = `${loadedTools.length} tools validated`;
-      } catch (err) {
-        toolOk = false;
-        toolDetail = err instanceof Error ? err.message : String(err);
       }
+    } catch (err) {
+      toolOk = false;
+      toolDetail = err instanceof Error ? err.message : String(err);
     }
     checks.push({ name: `tools:${bot.name}`, ok: toolOk, detail: toolDetail });
   }
@@ -224,9 +228,9 @@ export async function runDoctor(homeOpts?: HomeInput): Promise<DoctorReport> {
   });
   for (const repo of repoDocs) {
     const repoToolsDir = join(repo.dir, "tools");
-    assertControlledToolPath(repo.dir, repoToolsDir, `Invalid repo tool path for ${repo.encoded}`);
-    if (!toolPathExists(repoToolsDir)) continue;
     try {
+      assertControlledToolPath(repo.dir, repoToolsDir, `Invalid repo tool path for ${repo.encoded}`);
+      if (!toolPathExists(repoToolsDir)) continue;
       const loadedTools = await loadToolPath(repoToolsDir);
       assertUniqueToolLayer(loadedTools, `repo ${repo.encoded}`);
       checks.push({ name: `tools:repo:${repo.encoded}`, ok: true, detail: `${loadedTools.length} tools validated` });

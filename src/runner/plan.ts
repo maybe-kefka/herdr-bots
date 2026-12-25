@@ -133,13 +133,14 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
   const runtimeBinDir = runtimeCliBinDir(callerPaths.home);
   const inheritedPath = (env.PATH ?? process.env.PATH ?? "").split(delimiter).filter(Boolean);
   const shimDirs = new Set([runtimeBinDir, callerPaths.runtimeBinDir]);
+  const pathPeer = Boolean(ref.isExternalPeer && ref.peerLabel &&
+    (ref.peerLabel.startsWith(".") || ref.peerLabel.startsWith("/") || ref.peerLabel.startsWith("~")));
   const childEnvVars: Record<string, string> = {
     ...cliCommand.env,
     PATH: [runtimeBinDir, ...inheritedPath.filter((p) => !shimDirs.has(p))].join(delimiter),
     HERDR_BOTS_HOME: callerPaths.home,
     ...(board.enabled ? { BOTS_BOARD_URL: board.url ?? baseUrlFor(board.host, board.port, board.publicUrl) } : {}),
-    BOTS_CURRENT_BOT: ref.isExternalPeer && team && ref.peerLabel?.startsWith(".")
-      ? `${ref.targetHome}:${bot.name}` : ref.isExternalPeer ? ref.raw : bot.name,
+    BOTS_CURRENT_BOT: pathPeer ? `${ref.targetHome}:${bot.name}` : ref.isExternalPeer ? ref.raw : bot.name,
     BOTS_CURRENT_MODE: mode,
     ...(team ? {
       BOTS_CURRENT_TEAM: team.team,

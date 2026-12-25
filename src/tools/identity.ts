@@ -97,7 +97,7 @@ export function resolveCapabilityIdentity(options: CapabilityIdentityOptions = {
     if (team?.mode === "ro" && options.mode === "rw") throw new Error("Cannot widen a read-only role.");
     mode = options.mode;
   } else {
-    mode = team?.mode ?? bot.mode;
+    mode = inSession && sessionMode ? sessionMode : team?.mode ?? bot.mode;
   }
 
   let cwd: string;
