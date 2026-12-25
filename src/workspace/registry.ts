@@ -5,6 +5,7 @@ import type { BotDefinition, BotMode, BotSource, BotsPaths, HomeInput, SpawnPoli
 import { readJsoncFile } from "./jsonc.js";
 import { resolveBotsPaths } from "./paths.js";
 import { isToolName, isToolPathEntry } from "./tool-names.js";
+import { resolveControlledToolPath } from "./tool-paths.js";
 
 const VALID_MODES = new Set<string>(["ro", "rw"]);
 const VALID_SPAWN = new Set<string>(["allowed", "forbidden"]);
@@ -120,7 +121,7 @@ export function loadBotFromDir(
         throw new Error(`Invalid tools entry in ${configFile}: expected a non-empty string without NUL.`);
       }
       if (isToolPathEntry(entry)) {
-        toolPaths.push(resolveSkillPath(botDir, entry));
+        toolPaths.push(resolveControlledToolPath(botDir, entry, `Invalid tools entry in ${configFile}`));
       } else if (isToolName(entry)) {
         piTools.push(entry);
       } else {

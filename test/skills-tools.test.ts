@@ -10,6 +10,7 @@ import { initBot, runDoctor, setupHome } from "../dist/runner/index.js";
 import { PACKAGE_ROOT, resolveBotsPaths } from "../dist/workspace/paths.js";
 import { encodeRepoPath, resolveRepoContext, writeRepoDoc } from "../dist/workspace/repo-docs.js";
 import { initTeam } from "../dist/workspace/teams.js";
+import { applySchemaDefaults } from "../dist/tools/index.js";
 
 const SKILL_CLI = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "bots.mjs");
 const NODE_SKILL_SRC = join(PACKAGE_ROOT, "skills", "herdr-bots");
@@ -109,8 +110,8 @@ test("bots skills ls/read share resolve filters and reject traversal, symlinks a
   assert.equal(existsSync(join(meta, "repos", encodeRepoPath(resolveRepoContext({ cwd: repo, homeOpts: home })!.repoRoot))), true);
 });
 
-test("bots tools ls/show/run enforce ro, local overrides, schema validation and input styles", t => {
-  const { home, repo, meta, botDir, bots, json, sessionEnv, writeConfig } = fixture(t);
+test("bots tools ls/show/run enforce ro, local overrides, schema validation and input styles", async t => {
+  const { root, home, repo, meta, botDir, bots, json, sessionEnv, writeConfig } = fixture(t);
   writeTool(join(botDir, "tools", "echo.ts"), `
 export default (s) => ({
   name: "echo",
@@ -151,6 +152,7 @@ export default {
   // Repository memory tools follow repoContext and the tools.repo filter.
   const repoCtx = resolveRepoContext({ cwd: repo, homeOpts: home })!;
   writeTool(join(repoCtx.dir, "tools", "repotool.ts"), "export default { name: \"repotool\", description: \"Repo memory tool\", mode: \"ro\", inputSchema: { type: \"object\" }, run: () => \"repo\" };\n");
+  writeRepoDoc({ repo, file: "skills/repo-skill/SKILL.md", content: "---\nname: repo-skill\ndescription: Repo skill\n---\n# Repo skill\n", homeOpts: home });
 
   const listed = json(["tools", "ls"], { env: sessionEnv });
   const names = listed.map((tool: { name: string }) => tool.name);
@@ -256,10 +258,62 @@ export default {
   assert.ok(noRepo.includes("echo"));
   writeConfig({ defaults: { launch: { cli: "pi" } } });
   assert.ok(existsSync(join(meta, "repos")));
+
+  const repoRoot = repoCtx.repoRoot;
+  const nestedWithRepo = json(["resolve", "worker", "--home", home, "--cwd", repo, "--no-board"], {
+    env: { ...baseEnv(), HERDR_BOTS_HOME: home, BOTS_CURRENT_BOT: "other", BOTS_CURRENT_MODE: "rw", BOTS_CURRENT_NO_REPO: "1", BOTS_CURRENT_REPO: "/stale/repo" },
+  });
+  assert.equal(nestedWithRepo.childEnvVars.BOTS_CURRENT_NO_REPO, "0");
+  assert.equal(nestedWithRepo.childEnvVars.BOTS_CURRENT_REPO, repoRoot);
+  const childEnvWithRepo = {
+    ...baseEnv(), HERDR_BOTS_HOME: home, BOTS_CURRENT_BOT: "worker", BOTS_CURRENT_MODE: "rw",
+    BOTS_CURRENT_NO_REPO: "1", BOTS_CURRENT_REPO: "/stale/repo", ...nestedWithRepo.childEnvVars,
+  };
+  const childSkillsWithRepo = json(["skills", "ls"], { env: childEnvWithRepo, cwd: repo });
+  assert.deepEqual(
+    childSkillsWithRepo.map((s: { name: string }) => s.name).sort(),
+    nestedWithRepo.skills.map((s: { name: string }) => s.name).sort(),
+  );
+  assert.ok(childSkillsWithRepo.some((s: { name: string }) => s.name === "repo-skill"));
+  const childToolsWithRepo = json(["tools", "ls"], { env: childEnvWithRepo, cwd: repo });
+  assert.deepEqual(
+    childToolsWithRepo.map((t: { name: string }) => t.name).sort(),
+    nestedWithRepo.tools.available.map((t: { name: string }) => t.name).sort(),
+  );
+  assert.ok(childToolsWithRepo.some((t: { name: string }) => t.name === "repotool"));
+
+  const insideBotsHome = join(home, ".herdr-bots");
+  const nestedNoRepo = json(["resolve", "worker", "--home", home, "--cwd", insideBotsHome, "--no-board"], {
+    env: { ...baseEnv(), HERDR_BOTS_HOME: home, BOTS_CURRENT_REPO: repoRoot, BOTS_CURRENT_NO_REPO: "0" },
+  });
+  assert.equal(nestedNoRepo.childEnvVars.BOTS_CURRENT_REPO, "");
+  const childEnvNoRepo = {
+    ...baseEnv(), HERDR_BOTS_HOME: home, BOTS_CURRENT_BOT: "worker", BOTS_CURRENT_MODE: "rw",
+    BOTS_CURRENT_REPO: repoRoot, BOTS_CURRENT_NO_REPO: "0", ...nestedNoRepo.childEnvVars,
+  };
+  const childSkillsNoRepo = json(["skills", "ls"], { env: childEnvNoRepo, cwd: insideBotsHome });
+  assert.deepEqual(
+    childSkillsNoRepo.map((s: { name: string }) => s.name).sort(),
+    nestedNoRepo.skills.map((s: { name: string }) => s.name).sort(),
+  );
+  assert.ok(!childSkillsNoRepo.some((s: { name: string }) => s.name === "repo-skill"));
+  const childToolsNoRepo = json(["tools", "ls"], { env: childEnvNoRepo, cwd: insideBotsHome });
+  assert.deepEqual(
+    childToolsNoRepo.map((t: { name: string }) => t.name).sort(),
+    nestedNoRepo.tools.available.map((t: { name: string }) => t.name).sort(),
+  );
+  assert.ok(!childToolsNoRepo.some((t: { name: string }) => t.name === "repotool"));
+
+  writeTool(join(repoCtx.dir, "tools", "repo_dup_a.mjs"), "export default { name: \"repo_dup\", description: \"Repo dup A\", mode: \"ro\", inputSchema: { type: \"object\" }, run: () => 1 };\n");
+  writeTool(join(repoCtx.dir, "tools", "repo_dup_b.mjs"), "export default { name: \"repo_dup\", description: \"Repo dup B\", mode: \"ro\", inputSchema: { type: \"object\" }, run: () => 2 };\n");
+  const repoDupReport = await runDoctor(home);
+  const repoDupCheck = repoDupReport.checks.find((check) => check.name === `tools:repo:${repoCtx.encoded}`);
+  assert.equal(repoDupCheck?.ok, false);
+  assert.match(repoDupCheck!.detail, /Duplicate tool "repo_dup"/);
 });
 
 test("team role tools assign team and role layers while unassigned team tools stay filtered", async t => {
-  const { home, repo, bots, json, sessionEnv } = fixture(t);
+  const { root, home, repo, bots, json, sessionEnv } = fixture(t);
   initTeam(resolveBotsPaths(home), "crew", "worker", true);
   const teamDir = join(home, ".herdr-bots", "teams.local", "crew");
   const teamFile = join(teamDir, "team.jsonc");
@@ -333,10 +387,26 @@ test("team role tools assign team and role layers while unassigned team tools st
   const dupRoleCheck = dupRoleReport.checks.find((check) => check.name === "tools:team:crew");
   assert.equal(dupRoleCheck?.ok, false);
   assert.match(dupRoleCheck!.detail, /Duplicate tool "role_dup"/);
+
+  const outsideTeamTool = join(root, "team-outside.mjs");
+  writeTool(outsideTeamTool, "export default { name: \"outside_team\", description: \"Outside\", mode: \"ro\", inputSchema: { type: \"object\" }, run: () => 1 };\n");
+  for (const badPath of [outsideTeamTool, "../../../../team-outside.mjs"]) {
+    team.roles.leader.tools = [badPath];
+    writeFileSync(teamFile, JSON.stringify(team, null, 2));
+    const res = bots(["tools", "ls", "--home", home, "--team", "crew", "--role", "leader", "--cwd", repo], { env: baseEnv() });
+    assert.equal(res.status, 1);
+    assert.match(res.stderr, /relative|escapes/);
+  }
+  symlinkSync(outsideTeamTool, join(teamDir, "extra", "escape.mjs"));
+  team.roles.leader.tools = ["extra/escape.mjs"];
+  writeFileSync(teamFile, JSON.stringify(team, null, 2));
+  const symlinkRes = bots(["tools", "ls", "--home", home, "--team", "crew", "--role", "leader", "--cwd", repo], { env: baseEnv() });
+  assert.equal(symlinkRes.status, 1);
+  assert.match(symlinkRes.stderr, /symlink|escapes/);
 });
 
 test("config validation, offline tool.d.ts refresh, resolve preview and doctor tool checks stay consistent", async t => {
-  const { home, repo, meta, botDir, bots, json, sessionEnv, writeConfig } = fixture(t);
+  const { root, home, repo, meta, botDir, bots, json, sessionEnv, writeConfig } = fixture(t);
   writeTool(join(botDir, "tools", "echo.ts"), "export default { name: \"echo\", description: \"Echo tool\", mode: \"ro\", inputSchema: { type: \"object\", properties: { message: { type: \"string\" } }, required: [\"message\"] }, run: (input) => String(input.message) };\n");
   writeTool(join(botDir, "tools", "write.mjs"), "export default { name: \"write\", description: \"Write tool\", mode: \"rw\", inputSchema: { type: \"object\" }, run: () => \"ok\" };\n");
   const skillDir = join(botDir, "skills", "demo");
@@ -362,6 +432,21 @@ test("config validation, offline tool.d.ts refresh, resolve preview and doctor t
     assert.equal(res.status, 1);
     assert.match(res.stderr, /Invalid tools/);
   }
+  const outsideTool = join(root, "outside-tool.mjs");
+  writeTool(outsideTool, "export default { name: \"outside_bot\", description: \"Outside\", mode: \"ro\", inputSchema: { type: \"object\" }, run: () => 1 };\n");
+  for (const badPath of [outsideTool, "../../../../outside-tool.mjs"]) {
+    writeFileSync(join(botDir, "bot.jsonc"), JSON.stringify({ mode: "rw", tools: [badPath] }));
+    const res = bots(["resolve", "worker", "--home", home, "--cwd", repo, "--no-board"], { env: baseEnv() });
+    assert.equal(res.status, 1);
+    assert.match(res.stderr, /relative|escapes/);
+  }
+  mkdirSync(join(botDir, "extra"), { recursive: true });
+  symlinkSync(outsideTool, join(botDir, "extra", "escape.mjs"));
+  writeFileSync(join(botDir, "bot.jsonc"), JSON.stringify({ mode: "rw", tools: ["extra/escape.mjs"] }));
+  const symlinkBotRes = bots(["resolve", "worker", "--home", home, "--cwd", repo, "--no-board"], { env: baseEnv() });
+  assert.equal(symlinkBotRes.status, 1);
+  assert.match(symlinkBotRes.stderr, /symlink|escapes/);
+  rmSync(join(botDir, "extra", "escape.mjs"));
   writeFileSync(join(botDir, "bot.jsonc"), JSON.stringify({ mode: "rw", tools: ["missing/tool.ts"] }));
 
   const toolTypes = join(meta, "runtime", "types", "tool.d.ts");
@@ -428,6 +513,11 @@ test("config validation, offline tool.d.ts refresh, resolve preview and doctor t
   assert.match(dupBotCheck!.detail, /dup_one\.mjs/);
   assert.match(dupBotCheck!.detail, /dup_two\.mjs/);
   assert.equal(dupBotReport.checks.find((check) => check.name === "session-rules")?.ok, true);
+
+  const normalized = applySchemaDefaults({ type: "object", properties: {} }, JSON.parse('{"__proto__":{"polluted":true}}')) as Record<string, unknown>;
+  assert.equal(Object.hasOwn(normalized, "__proto__"), true);
+  assert.equal(Object.getPrototypeOf(normalized), Object.prototype);
+  assert.equal(({} as { polluted?: boolean }).polluted, undefined);
 });
 
 test("packaged Skill works in an external repository without herdr-bots or node_modules", t => {

@@ -4,6 +4,9 @@
 // factory: `export default (s) => ({ name, description, mode, inputSchema, run })`.
 // Reference with `/// <reference path="../../../runtime/types/tool.d.ts" />` from a tool directory
 // (`.herdr-bots/{bots/<bot>,teams/<team>,repos/<repo>}/tools/`) when authoring locally.
+// Module top-level code and the factory `(s) => ...` must be side-effect free: `resolve`,
+// `bots tools ls/show` and `doctor` import modules to read metadata, while `run` executes only
+// through `bots tools run`.
 
 export type ToolMode = "ro" | "rw";
 

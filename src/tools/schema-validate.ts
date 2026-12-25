@@ -151,12 +151,15 @@ export function applySchemaDefaults(schema: Schema, value: unknown): unknown {
   if (!isPlainObject(value)) return value;
   const properties = isPlainObject(schema.properties) ? schema.properties as Record<string, Schema> : {};
   const result: Record<string, unknown> = {};
+  const setOwn = (name: string, fieldValue: unknown): void => {
+    Object.defineProperty(result, name, { value: fieldValue, enumerable: true, writable: true, configurable: true });
+  };
   for (const [name, fieldValue] of Object.entries(value)) {
-    result[name] = isPlainObject(properties[name]) ? applySchemaDefaults(properties[name], fieldValue) : fieldValue;
+    setOwn(name, isPlainObject(properties[name]) ? applySchemaDefaults(properties[name], fieldValue) : fieldValue);
   }
   for (const [name, fieldSchema] of Object.entries(properties)) {
     if (!Object.hasOwn(result, name) && isPlainObject(fieldSchema) && Object.hasOwn(fieldSchema, "default")) {
-      result[name] = cloneValue(fieldSchema.default);
+      setOwn(name, cloneValue(fieldSchema.default));
     }
   }
   return result;

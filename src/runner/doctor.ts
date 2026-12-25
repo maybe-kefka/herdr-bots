@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import type { DoctorCheck, DoctorReport, HomeInput } from "../types.js";
 import { readSessionRules, SESSION_RULES_PATH } from "../adapters/index.js";
 import { AdapterRegistry } from "../config/adapter-registry.js";
@@ -15,6 +15,7 @@ import { resolveBotsPaths } from "../workspace/paths.js";
 import { loadTeam, teamNames } from "../workspace/teams.js";
 import { assertUniqueToolLayer, loadToolPath, toolPathExists } from "../tools/index.js";
 import { isToolPathEntry } from "../workspace/tool-names.js";
+import { assertControlledToolPath, resolveControlledToolPath } from "../workspace/tool-paths.js";
 
 function commandExists(cmd: string): string | null {
   const res = spawnSync(process.platform === "win32" ? "where.exe" : "which", [cmd], { encoding: "utf8" });
@@ -142,6 +143,10 @@ export async function runDoctor(homeOpts?: HomeInput): Promise<DoctorReport> {
           ? `${bot.source} (${bot.mode})`
           : `missing skills: ${missingSkills.join(", ")}`,
     });
+    assertControlledToolPath(bot.dir, join(bot.dir, "tools"), `Invalid tool path for ${bot.name}`);
+    for (const toolPath of bot.toolPaths) {
+      assertControlledToolPath(bot.dir, toolPath, `Invalid tool path for ${bot.name}`);
+    }
     const missingTools = bot.toolPaths.filter((p) => !toolPathExists(p));
     let toolDetail = "";
     let toolOk = missingTools.length === 0;
@@ -170,6 +175,7 @@ export async function runDoctor(homeOpts?: HomeInput): Promise<DoctorReport> {
       try {
         let count = 0;
         const teamToolsDir = join(team.dir, "tools");
+        assertControlledToolPath(team.dir, teamToolsDir, `Invalid team tool path for ${name}`);
         const teamTools = toolPathExists(teamToolsDir) ? await loadToolPath(teamToolsDir) : [];
         assertUniqueToolLayer(teamTools, `team ${name}`);
         count += teamTools.length;
@@ -177,7 +183,7 @@ export async function runDoctor(homeOpts?: HomeInput): Promise<DoctorReport> {
           const rolePathTools = [];
           for (const entry of role.tools) {
             if (isToolPathEntry(entry)) {
-              const target = resolve(team.dir, entry);
+              const target = resolveControlledToolPath(team.dir, entry, `Invalid team tool path for ${name}.${roleName}`);
               if (!toolPathExists(target)) throw new Error(`unknown team tool path ${target}`);
               rolePathTools.push(...await loadToolPath(target));
             } else if (!teamTools.some((tool) => tool.definition.name === entry)) {
@@ -218,6 +224,7 @@ export async function runDoctor(homeOpts?: HomeInput): Promise<DoctorReport> {
   });
   for (const repo of repoDocs) {
     const repoToolsDir = join(repo.dir, "tools");
+    assertControlledToolPath(repo.dir, repoToolsDir, `Invalid repo tool path for ${repo.encoded}`);
     if (!toolPathExists(repoToolsDir)) continue;
     try {
       const loadedTools = await loadToolPath(repoToolsDir);

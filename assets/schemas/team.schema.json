@@ -72,7 +72,7 @@
           "tools": {
             "type": "array",
             "items": {
-              "description": "团队 tools/ 下的工具名，或相对团队目录的工具文件/目录路径。",
+              "description": "团队 tools/ 下的工具名，或受控在团队目录内的相对工具文件/目录路径（不能使用绝对路径或 ..）。",
               "type": "string",
               "minLength": 1
             },

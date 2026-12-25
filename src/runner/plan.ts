@@ -148,8 +148,8 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
       BOTS_TEAM_RUN_ID: team.runId,
       BOTS_TEAM_SPAWN: team.spawn.join(","),
     } : {}),
-    ...(repoContext ? { BOTS_CURRENT_REPO: repoContext.repoRoot } : {}),
-    ...(options.noRepo ? { BOTS_CURRENT_NO_REPO: "1" } : {}),
+    BOTS_CURRENT_REPO: repoContext?.repoRoot ?? "",
+    BOTS_CURRENT_NO_REPO: options.noRepo ? "1" : "0",
   };
 
   const generatedName = team ? `${team.role}-${team.runId.slice(0, 8)}`

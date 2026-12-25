@@ -1,7 +1,8 @@
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import type { SkillSelection } from "../types.js";
 import { loadToolPath, scanToolDirectory, toolPathExists, type LoadedTool } from "./loader.js";
 import { isToolPathEntry } from "../workspace/tool-names.js";
+import { assertControlledToolPath, resolveControlledToolPath } from "../workspace/tool-paths.js";
 import type { ResolveToolsOptions, ResolvedToolsView, ToolDefinition, ToolDescriptor, ToolResolution, ToolSource } from "./types.js";
 
 interface Candidate {
@@ -73,6 +74,7 @@ export async function resolveTools(options: ResolveToolsOptions): Promise<ToolRe
     const selection = selectionAllows("repo", options.settings, "__probe__");
     if (selection.enabled) {
       const repoDir = join(options.repoContext.dir, "tools");
+      assertControlledToolPath(options.repoContext.dir, repoDir, "Invalid repo tool path");
       if (toolPathExists(repoDir)) {
         const loaded = await scanToolDirectory(repoDir);
         const layer = new Map<string, Candidate>();
@@ -91,7 +93,9 @@ export async function resolveTools(options: ResolveToolsOptions): Promise<ToolRe
   }
 
   // Bot layer
+  assertControlledToolPath(options.bot.dir, join(options.bot.dir, "tools"), "Invalid bot tool path");
   for (const targetPath of options.bot.toolPaths) {
+    assertControlledToolPath(options.bot.dir, targetPath, "Invalid bot tool path");
     if (!toolPathExists(targetPath)) missingToolPaths.push(targetPath);
   }
   const botSelection = selectionAllows("bot", options.settings, "__probe__");
@@ -118,6 +122,7 @@ export async function resolveTools(options: ResolveToolsOptions): Promise<ToolRe
   if (options.team) {
     const teamDir = options.team.dir;
     const teamDirPath = join(teamDir, "tools");
+    assertControlledToolPath(teamDir, teamDirPath, "Invalid team tool path");
     const roleRefs = options.team.tools ?? [];
     const roleNames = new Set(roleRefs.filter((entry) => !isToolPathEntry(entry)));
     const teamLayer = new Map<string, Candidate>();
@@ -137,7 +142,7 @@ export async function resolveTools(options: ResolveToolsOptions): Promise<ToolRe
         missingToolPaths.push(join(teamDirPath, entry));
         continue;
       }
-      const targetPath = resolve(teamDir, entry);
+      const targetPath = resolveControlledToolPath(teamDir, entry, "Invalid team tool path");
       if (!toolPathExists(targetPath)) {
         missingToolPaths.push(targetPath);
         continue;

@@ -9,6 +9,7 @@ import type { LoadedConfig } from "../config/types.js";
 import { parseBotRef } from "./peers.js";
 import { getBot, LOCAL_INSTRUCTIONS } from "./registry.js";
 import { isToolName, isToolPathEntry } from "./tool-names.js";
+import { resolveControlledToolPath } from "./tool-paths.js";
 
 interface Role {
   bot: string;
@@ -39,16 +40,15 @@ function names(value: unknown, field: string): string[] {
   return [...new Set(value)];
 }
 
-function toolRefs(value: unknown, field: string): string[] {
+function toolRefs(value: unknown, field: string, teamDir: string): string[] {
   if (value === undefined) return [];
   if (!Array.isArray(value)) throw new Error(`${field}: expected an array`);
   for (const item of value) {
     if (typeof item !== "string" || !item.trim() || item !== item.trim() || item.includes("\0")) {
       throw new Error(`${field}: expected non-empty tool names or paths without NUL`);
     }
-    if (!isToolPathEntry(item) && !isToolName(item)) {
-      throw new Error(`${field}: invalid tool "${item}"`);
-    }
+    if (isToolPathEntry(item)) resolveControlledToolPath(teamDir, item, `${field}: invalid tool path`);
+    else if (!isToolName(item)) throw new Error(`${field}: invalid tool "${item}"`);
   }
   return [...new Set(value as string[])];
 }
@@ -114,7 +114,7 @@ export function loadTeam(paths: BotsPaths, name: string, config = loadConfig(pat
       const path = join(dir, "skills", skill, "SKILL.md");
       if (!statSync(path, { throwIfNoEntry: false })?.isFile()) throw new Error(`${where}: missing ${path}`);
     }
-    const tools = toolRefs(spec.tools, where + ".tools");
+    const tools = toolRefs(spec.tools, where + ".tools", dir);
     roles[role] = { bot, mode, spawn, skills, tools };
   }
   const visited = new Set<string>();
