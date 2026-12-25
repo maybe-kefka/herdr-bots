@@ -8863,7 +8863,7 @@ data: ${JSON.stringify(data)}
     refreshTimer.unref?.();
   }
   function startHcEvents() {
-    if (!hcEnabled || !existsSync6(join6(home, ".herdr-bots"))) return;
+    if (stopped || !hcEnabled || !existsSync6(join6(home, ".herdr-bots"))) return;
     try {
       const child = spawn3("hc", ["events", "--json"], {
         env,
@@ -10200,6 +10200,7 @@ data: ${JSON.stringify(lifecycle)}
           await client.abortInitialConnect().catch(() => void 0);
         }
       }
+      if (stopped) return serverInfo;
       if (!unifiedMode) startHcEvents();
       refreshTerminals("startup");
       scheduler = setInterval(() => processDeliveries(), options.deliveryIntervalMs ?? 1e3);

@@ -801,7 +801,7 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
   }
 
   function startHcEvents(): void {
-    if (!hcEnabled || !existsSync(join(home, ".herdr-bots"))) return;
+    if (stopped || !hcEnabled || !existsSync(join(home, ".herdr-bots"))) return;
     try {
       const child = spawn("hc", ["events", "--json"], {
         env,
@@ -2074,6 +2074,7 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
           await client.abortInitialConnect().catch(() => undefined);
         }
       }
+      if (stopped) return serverInfo;
       if (!unifiedMode) startHcEvents();
       refreshTerminals("startup");
       scheduler = setInterval(() => processDeliveries(), options.deliveryIntervalMs ?? 1000);

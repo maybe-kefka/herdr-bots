@@ -1727,3 +1727,60 @@ test("snapshot hydration precedes events decoded from the same subscribe stdout 
   assert.ok(addresses.includes("t-immediate"), "event from the same chunk must not be overwritten by the snapshot");
   await controller.stop();
 });
+
+test("stop during the startup probe returns cleanly without starting hc events, timers or child processes", async t => {
+  const { root, home } = fixture(t);
+  const fake = installFakeHc(root);
+  const env = fake.env({
+    ...cleanEnv(),
+    FAKE_HC_CONNECT_EVENTS: "1",
+    FAKE_HC_CONNECT_HELLO_DELAY_MS: "150",
+  });
+  fake.update(state => {
+    state.terminals.push({ address: "t-stop-start", name: "stop-start", agent: "pi", cwd: home, state: "live", cols: 80, rows: 24, labels: {} });
+  });
+  const controller = createBoardServer({
+    home, host: "127.0.0.1", port: 0, hcEnabled: true, pollIntervalMs: 40, deliveryIntervalMs: 5000, env,
+  });
+  const startPromise = controller.start();
+  const serverFile = join(home, ".herdr-bots", "runtime", "board", "server.json");
+  await waitFor(async () => existsSync(serverFile), value => value === true, 2000);
+  await controller.stop();
+  await startPromise;
+  fake.clearLogs();
+  await new Promise(resolvePromise => setTimeout(resolvePromise, 220));
+  assert.equal(fake.logs().some(entry => entry.cmd === "events"), false, "stop during startup must not spawn hc events");
+  assert.equal(fake.logs().filter(entry => entry.cmd === "ls" || entry.cmd === "get").length, 0, "stop during startup must not start CLI pollers");
+  assert.equal(fakeConnectProcessCount(fake.binDir), 0, "the startup probe child is reaped");
+  assert.equal(existsSync(serverFile), false);
+});
+
+test("unified interactive attach RPC failure falls back to the CLI observe stream", async t => {
+  const { root, home } = fixture(t);
+  const fake = installFakeHc(root);
+  const raw = Buffer.from("FALLBACK_READY\r\n");
+  const env = fake.env({
+    ...cleanEnv(),
+    FAKE_HC_CONNECT_EVENTS: "1",
+    FAKE_HC_CONNECT_ATTACH_ERROR: "finished",
+    FAKE_HC_ATTACH_CHUNKS_B64: raw.toString("base64"),
+    FAKE_HC_ATTACH_EXIT_CODE: "0",
+  });
+  fake.update(state => {
+    state.terminals.push({ address: "t-fb-rpc", name: "fb-rpc", agent: "pi", cwd: home, state: "live", cols: 90, rows: 28, labels: {} });
+  });
+  const { info } = await startController(t, {
+    home, hcEnabled: true, pollIntervalMs: 5000, deliveryIntervalMs: 5000, env,
+  });
+  const { events } = await fullStream(info, "/api/terminals/stream?id=t-fb-rpc&mode=interactive&cols=100&rows=30");
+  const meta = events.find(frame => frame.event === "meta")?.json as Record<string, unknown>;
+  assert.equal(meta.mode, "live");
+  assert.equal(meta.streamId, null);
+  assert.match(String(meta.fallbackReason), /finished/i);
+  assert.equal(meta.cols, 90);
+  assert.equal(meta.rows, 28);
+  const decoded = Buffer.concat(events.filter(frame => frame.event === "chunk").map(frame => Buffer.from((frame.json as { data: string }).data, "base64")));
+  assert.deepEqual(decoded, raw);
+  const attachLog = fake.logs().find(entry => entry.cmd === "attach");
+  assert.ok(attachLog?.args.includes("--observe"));
+});
