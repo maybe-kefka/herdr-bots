@@ -7,7 +7,8 @@ import test, { type TestContext } from "node:test";
 import {
   createHcFrameDecoder, decodeResizePayload, encodeCreditPayload, encodeHcFrame,
   encodeResizePayload, HC_FRAME_CLOSE, HC_FRAME_CREDIT, HC_FRAME_DATA,
-  HC_FRAME_FOCUS, HC_FRAME_HEADER_BYTES, HC_FRAME_RESIZE, HcFramedAttachSession,
+  HC_FRAME_FOCUS, HC_FRAME_HEADER_BYTES, HC_FRAME_RESIZE, HcFramedAttachSession, HcFramedClient,
+  type HcEventNotification, type HcEventSnapshot,
 } from "../dist/core/board-hc-framed.js";
 import { PACKAGE_ROOT } from "../dist/core/paths.js";
 import { installFakeHc } from "./support/fake-hc.mjs";
@@ -304,6 +305,247 @@ test("real hc connect framed session echoes input, resizes the terminal and deta
     }
     session.dispose();
   }
+});
+
+function fakeConnectProcessCount(binDir: string): number {
+  if (process.platform === "win32") return 0;
+  const result = spawnSync("ps", ["-ww", "-eo", "pid=,args="], { encoding: "utf8" });
+  if (result.status !== 0) return 0;
+  return result.stdout.split("\n").filter(line =>
+    line.includes(binDir) && /\bconnect\b/.test(line),
+  ).length;
+}
+
+test("HcFramedClient multiplexes concurrent RPCs, events and multiple attach channels on one connect process", async t => {
+  const { root } = fixture(t);
+  const fake = installFakeHc(root);
+  const pidFile = join(root, "unified.pid");
+  const env = fakeEnv(fake, {
+    FAKE_HC_CONNECT_EVENTS: "1",
+    FAKE_HC_CONNECT_ECHO: "1",
+    FAKE_HC_CONNECT_INITIAL: "READY\r\n",
+    FAKE_HC_CONNECT_RESIZE_NOTIFY: "1",
+    FAKE_HC_CONNECT_PID_FILE: pidFile,
+    FAKE_HC_CONNECT_HEARTBEAT_MS: "80",
+  });
+  fake.update(state => {
+    state.terminals.push(
+      { address: "t-a", name: "alpha", agent: "pi", cwd: root, state: "live", cols: 90, rows: 28, labels: { bot: "a" }, output: "alpha output" },
+      { address: "t-b", name: "beta", agent: "pi", cwd: root, state: "live", cols: 91, rows: 29, labels: {}, output: "beta output" },
+    );
+  });
+  const client = new HcFramedClient({ env, reconnectMinMs: 60, reconnectMaxMs: 200, detachWaitMs: 80, killGraceMs: 120 });
+  t.after(async () => { await client.close().catch(() => undefined); });
+  const snapshots: HcEventSnapshot[] = [];
+  const events: HcEventNotification[] = [];
+  const misses: HcEventSnapshot[] = [];
+  let heartbeats = 0;
+  client.on("snapshot", (snapshot: HcEventSnapshot) => snapshots.push(snapshot));
+  client.on("event", (notification: HcEventNotification) => events.push(notification));
+  client.on("missed", (snapshot: HcEventSnapshot) => misses.push(snapshot));
+  client.on("heartbeat", () => { heartbeats += 1; });
+
+  const initial = await client.start();
+  assert.equal(client.isSubscribed(), true);
+  assert.equal(initial.terminals.length, 2);
+  assert.equal(snapshots.length, 1);
+  assert.equal(fake.logs().filter(entry => entry.cmd === "connect").length, 1, "one connect child serves the whole client");
+  const connectPid = waitForPidFile(pidFile);
+  t.after(() => { if (processAlive(connectPid)) { try { process.kill(connectPid, "SIGKILL"); } catch { /* exited */ } } });
+
+  const [readA, readB, getB, listed] = await Promise.all([
+    client.request("terminal.read", { terminal: "t-a", lines: 10 }),
+    client.request("terminal.read", { terminal: "t-b", lines: 10 }),
+    client.request("terminal.get", { terminal: "t-b" }),
+    client.request("terminal.list", { all: true }),
+  ]);
+  assert.match(String((readA as { text?: string }).text), /alpha output/);
+  assert.match(String((readB as { text?: string }).text), /beta output/);
+  assert.equal((getB as { address?: string }).address, "t-b");
+  assert.equal((listed as { terminals?: unknown[] }).terminals?.length, 2);
+  assert.equal(fake.logs().filter(entry => entry.cmd === "connect-read").length, 2);
+
+  fake.update(state => {
+    state.terminals.push({ address: "t-new", name: "new-one", agent: "pi", cwd: root, state: "live", cols: 88, rows: 26, labels: {} });
+  });
+  await waitFor(() => events.some(entry => entry.type === "created" && entry.terminal === "t-new"), 3000, "created event");
+  fake.update(state => {
+    const terminal = state.terminals.find(entry => entry.address === "t-new");
+    terminal.status = { app: "pi", state: "working" };
+    terminal.labels = { bot: "updated" };
+    terminal.turn = 2;
+    terminal.title = "new title";
+    terminal.cols = 100;
+    terminal.rows = 30;
+  });
+  await waitFor(() => ["status", "labels", "turn", "title", "size"].every(type => events.some(entry => entry.terminal === "t-new" && entry.type === type)),
+    3000, "incremental events");
+  await waitFor(() => heartbeats > 0, 3000, "heartbeat notification");
+
+  const dataA: Buffer[] = [];
+  const dataB: Buffer[] = [];
+  const resizesB: Array<{ cols: number; rows: number }> = [];
+  const closesA: unknown[] = [];
+  const observeA = await client.attach({ terminal: "t-a", cols: 90, rows: 28, history: 10, observe: true });
+  observeA.on("data", (chunk: Buffer) => dataA.push(chunk));
+  observeA.on("close", (info: unknown) => closesA.push(info));
+  const interactiveB = await client.attach({ terminal: "t-b", cols: 100, rows: 30, history: 10, observe: false, resizeNotifications: true });
+  interactiveB.on("data", (chunk: Buffer) => dataB.push(chunk));
+  interactiveB.on("resize", (size: { cols: number; rows: number }) => resizesB.push(size));
+  assert.ok(observeA.channel >= 1);
+  assert.ok(interactiveB.channel >= 1);
+  assert.notEqual(observeA.channel, interactiveB.channel);
+  await waitFor(() => Buffer.concat(dataA).toString("utf8").includes("READY") && Buffer.concat(dataB).toString("utf8").includes("READY"),
+    3000, "initial data on both attach channels");
+  assert.equal(fake.logs().filter(entry => entry.cmd === "connect").length, 1, "attaches reuse the single connect child");
+  assert.equal(fake.logs().filter(entry => entry.cmd === "connect-attach").length, 2);
+
+  assert.equal(interactiveB.sendInput(Buffer.from("only-b")), true);
+  await waitFor(() => Buffer.concat(dataB).toString("utf8").includes("ECHO:only-b"), 3000, "echo on interactive channel");
+  assert.equal(Buffer.concat(dataA).toString("utf8").includes("ECHO:only-b"), false, "input must stay on its own channel");
+  assert.equal(interactiveB.sendResize(120, 40), true);
+  await waitFor(() => resizesB.length > 0, 3000, "resize notification");
+  assert.deepEqual(resizesB[0], { cols: 120, rows: 40 });
+  await waitFor(() => {
+    const terminal = fake.readState().terminals.find((entry: { address: string }) => entry.address === "t-b");
+    return terminal.cols === 120 && terminal.rows === 40;
+  }, 3000, "fake terminal resized");
+  await waitFor(() => fake.logs().filter(entry => entry.cmd === "connect-frame" && entry.kind === HC_FRAME_CREDIT && entry.channel === interactiveB.channel).length > 0,
+    3000, "attach credit frame");
+
+  assert.equal(observeA.detach(), true);
+  await waitFor(() => closesA.length > 0, 3000, "observe channel close");
+  assert.deepEqual((closesA[0] as { graceful: boolean }).graceful, true);
+  assert.equal(client.isSubscribed(), true, "closing one attach channel keeps the shared connection");
+  assert.equal(interactiveB.isDetached, false);
+  assert.equal(interactiveB.sendInput(Buffer.from("still-alive")), true);
+  await waitFor(() => Buffer.concat(dataB).toString("utf8").includes("ECHO:still-alive"), 3000, "remaining channel keeps working");
+  assert.equal(interactiveB.detach(), true);
+  assert.equal(fake.logs().some(entry => entry.cmd === "connect-frame" && entry.kind === HC_FRAME_CLOSE && entry.channel === observeA.channel), true);
+  assert.equal(fake.logs().some(entry => entry.cmd === "connect-frame" && entry.kind === HC_FRAME_CLOSE && entry.channel === interactiveB.channel), true);
+
+  fake.update(state => {
+    state.missedToken = 1;
+    const terminal = state.terminals.find(entry => entry.address === "t-a");
+    terminal.cols = 130;
+    terminal.rows = 44;
+  });
+  await waitFor(() => misses.length > 0, 3000, "missed snapshot");
+  const missedA = misses[misses.length - 1].terminals.find(terminal => terminal.address === "t-a") as { cols?: number; rows?: number };
+  assert.equal(missedA.cols, 130);
+  assert.equal(missedA.rows, 44);
+
+  await client.close();
+  assert.equal(client.child, null);
+  assert.equal(client.currentState(), "closed");
+  await waitPidExit(connectPid, 3000);
+  assert.equal(fakeConnectProcessCount(fake.binDir), 0);
+});
+
+test("HcFramedClient receives events.subscribe notifications on channel 0 when the core assigns channel 0", async t => {
+  const { root } = fixture(t);
+  const fake = installFakeHc(root);
+  const env = fakeEnv(fake, { FAKE_HC_CONNECT_EVENTS: "1", FAKE_HC_CONNECT_EVENTS_CHANNEL: "0" });
+  fake.update(state => {
+    state.terminals.push({ address: "t-zero", name: "zero-one", agent: "pi", cwd: root, state: "live", cols: 80, rows: 24, labels: {} });
+  });
+  const client = new HcFramedClient({ env });
+  t.after(async () => { await client.close().catch(() => undefined); });
+  const events: HcEventNotification[] = [];
+  client.on("event", (notification: HcEventNotification) => events.push(notification));
+  const initial = await client.start();
+  assert.equal(initial.terminals.length, 1);
+  fake.update(state => {
+    state.terminals.push({ address: "t-zero-new", name: "zero-new", agent: "pi", cwd: root, state: "live", cols: 80, rows: 24, labels: {} });
+  });
+  await waitFor(() => events.some(entry => entry.type === "created" && entry.terminal === "t-zero-new"), 3000, "channel 0 event notification");
+  await client.close();
+  assert.equal(client.child, null);
+});
+
+test("HcFramedClient drops pending work, reconnects with bounded backoff and re-subscribes a fresh snapshot", async t => {
+  const { root } = fixture(t);
+  const fake = installFakeHc(root);
+  const pidFile = join(root, "reconnect.pid");
+  const env = fakeEnv(fake, {
+    FAKE_HC_CONNECT_EVENTS: "1",
+    FAKE_HC_CONNECT_INITIAL: "READY\r\n",
+    FAKE_HC_CONNECT_PID_FILE: pidFile,
+  });
+  fake.update(state => {
+    state.terminals.push({ address: "t-r", name: "reconnect-one", agent: "pi", cwd: root, state: "live", cols: 80, rows: 24, labels: {} });
+  });
+  const client = new HcFramedClient({ env, reconnectMinMs: 70, reconnectMaxMs: 140, detachWaitMs: 80, killGraceMs: 150 });
+  t.after(async () => { await client.close().catch(() => undefined); });
+  const snapshots: HcEventSnapshot[] = [];
+  const attachCloses: unknown[] = [];
+  client.on("snapshot", (snapshot: HcEventSnapshot) => snapshots.push(snapshot));
+  await client.start();
+  const firstPid = waitForPidFile(pidFile);
+  t.after(() => { if (processAlive(firstPid)) { try { process.kill(firstPid, "SIGKILL"); } catch { /* exited */ } } });
+  const session = await client.attach({ terminal: "t-r", cols: 90, rows: 28, history: 10, observe: true });
+  session.on("close", (info: unknown) => attachCloses.push(info));
+  session.on("error", () => { /* close is asserted below */ });
+  const pending = client.request("unknown.method", {}, { timeoutMs: 5000 });
+  const pendingOutcome = assert.rejects(pending, /exited|disconnected|closed|connect/i);
+  env.FAKE_HC_CONNECT_FAIL = "1";
+  try {
+    process.kill(firstPid, "SIGKILL");
+  } catch { /* already exited */ }
+  await pendingOutcome;
+  await waitFor(() => attachCloses.length > 0, 3000, "attach channel closed on drop");
+  assert.equal((attachCloses[0] as { graceful: boolean }).graceful, false);
+  await waitFor(() => client.currentState() === "reconnecting", 3000, "reconnecting state");
+  await new Promise(resolvePromise => setTimeout(resolvePromise, 120));
+  fake.update(state => {
+    state.terminals.push({ address: "t-after", name: "after-drop", agent: "pi", cwd: root, state: "live", cols: 77, rows: 22, labels: {} });
+  });
+  delete env.FAKE_HC_CONNECT_FAIL;
+  await waitFor(() => client.isSubscribed() && snapshots.length >= 2, 4000, "reconnected subscription");
+  const refreshed = snapshots[snapshots.length - 1];
+  assert.ok(refreshed.terminals.some(terminal => terminal.address === "t-after"), "reconnect refresh includes the full snapshot");
+  assert.notEqual(waitForPidFile(pidFile), firstPid);
+  assert.equal(fakeConnectProcessCount(fake.binDir), 1, "only the reconnected shared child remains");
+  await client.close();
+  assert.equal(client.child, null);
+  await waitPidExit(firstPid, 2000);
+  await new Promise(resolvePromise => setTimeout(resolvePromise, 120));
+  assert.equal(client.child, null, "close clears reconnect timers and spawns nothing further");
+  assert.equal(fakeConnectProcessCount(fake.binDir), 0);
+});
+
+test("HcFramedClient close sends CLOSE on open attach channels and escalates SIGTERM to SIGKILL for stubborn children", async t => {
+  const { root } = fixture(t);
+  const fake = installFakeHc(root);
+  const pidFile = join(root, "stubborn-client.pid");
+  const env = fakeEnv(fake, {
+    FAKE_HC_CONNECT_EVENTS: "1",
+    FAKE_HC_CONNECT_INITIAL: "READY\r\n",
+    FAKE_HC_CONNECT_PID_FILE: pidFile,
+    FAKE_HC_CONNECT_IGNORE_TERM: "1",
+    FAKE_HC_CONNECT_IGNORE_CLOSE: "1",
+  });
+  fake.update(state => {
+    state.terminals.push({ address: "t-s", name: "stubborn-client", agent: "pi", cwd: root, state: "live", cols: 85, rows: 25, labels: {} });
+  });
+  const client = new HcFramedClient({ env, detachWaitMs: 60, killGraceMs: 80, killWaitMs: 200 });
+  t.after(async () => { await client.close().catch(() => undefined); });
+  await client.start();
+  const connectPid = waitForPidFile(pidFile);
+  t.after(() => { if (processAlive(connectPid)) { try { process.kill(connectPid, "SIGKILL"); } catch { /* exited */ } } });
+  const session = await client.attach({ terminal: "t-s", cols: 85, rows: 25, history: 10, observe: true });
+  const closes: unknown[] = [];
+  session.on("close", (info: unknown) => closes.push(info));
+  await client.close();
+  assert.equal(client.child, null);
+  await waitPidExit(connectPid, 3000);
+  assert.equal(fakeConnectProcessCount(fake.binDir), 0);
+  assert.equal(fake.logs().some(entry => entry.cmd === "connect-frame" && entry.kind === HC_FRAME_CLOSE && entry.channel === session.channel), true);
+  const terminal = fake.readState().terminals.find((entry: { address: string }) => entry.address === "t-s");
+  assert.equal(terminal.state, "live");
+  assert.equal(processAlive(connectPid), false);
+  await client.close();
+  assert.equal(client.currentState(), "closed");
 });
 
 test("no extra-runtime bridge references remain in source, tests, docs, or built artifacts", () => {

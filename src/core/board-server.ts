@@ -7,11 +7,14 @@ import { join, resolve } from "node:path";
 import {
   BOARD_PREVIEW_LIMIT, DEFAULT_BOARD_HOST, DEFAULT_BOARD_PORT, atomicWriteJson, baseUrlFor, boardPaths,
   isInsideDir, isPidAlive, isRecord, readBoardAsset, listBoardItems, readBoardItem, readBoardServerInfo,
-  sameBoardHome, saveBoardAnswers, tryDeliverBoardItem, writeBoardItem, hcRun, hcGetTerminal, type HcExecOptions,
-  type BoardItem, type BoardServerInfo,
+  sameBoardHome, saveBoardAnswers, tryDeliverBoardItem, writeBoardItem, hcAvailable, hcRun, hcGetTerminal,
+  type HcExecOptions, type BoardItem, type BoardServerInfo,
 } from "./board.js";
 import { boardIdleGraceMs } from "./board-config.js";
-import { HcFramedAttachSession, type HcAttachResult } from "./board-hc-framed.js";
+import {
+  HcFramedAttachSession, HcFramedClient, HcRpcError, type HcAttachResult, type HcClientAttachSession,
+  type HcEventNotification, type HcEventSnapshot,
+} from "./board-hc-framed.js";
 
 export type BoardTerminalGroup = "working" | "needs_attention" | "idle" | "finished";
 
@@ -195,6 +198,7 @@ export function buildTerminalView(
   }
   const address = String(raw.address ?? "");
   const cwd = typeof raw.cwd === "string" ? raw.cwd : null;
+  const foregroundName = isRecord(raw.foreground) && typeof raw.foreground.name === "string" ? raw.foreground.name : null;
   let workspace: string | null = null;
   if (cwd) {
     for (const root of workspaceRoots) {
@@ -206,12 +210,12 @@ export function buildTerminalView(
   const base = {
     address,
     name: typeof raw.name === "string" && raw.name ? raw.name : null,
-    agent: typeof raw.agent === "string" ? raw.agent : null,
+    agent: typeof raw.agent === "string" ? raw.agent : foregroundName,
     cwd,
     state: String(raw.state ?? "unknown"),
     status: normalizedStatus(raw, detail),
     turn: typeof raw.turn === "number" ? raw.turn : null,
-    where: typeof raw.where === "string" ? raw.where : null,
+    where: typeof raw.where === "string" ? raw.where : (typeof labels.where === "string" ? labels.where : null),
     parent: typeof raw.parent === "string" ? raw.parent : null,
     exitCode: typeof raw.exit_code === "number" ? raw.exit_code : (typeof raw.exitCode === "number" ? raw.exitCode : null),
     cols: dimensions.cols,
@@ -346,6 +350,11 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
   const interactiveStreams = new Map<string, InteractiveTerminalSession>();
   const pendingInteractiveClosures = new Set<Promise<void>>();
   const activeInteractiveConnects = new Set<{ cancel(): Promise<void> }>();
+  let unifiedClient: HcFramedClient | null = null;
+  let unifiedMode = false;
+  let unifiedSubscribed = false;
+  const liveTerminals = new Map<string, Record<string, unknown>>();
+  let unifiedDeliveryTimer: NodeJS.Timeout | null = null;
   const sseClients = new Set<ServerResponse>();
   const sseTimers = new Map<ServerResponse, NodeJS.Timeout>();
   let httpServer: Server | null = null;
@@ -462,14 +471,25 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
       if (lease.hcTerminal && hcEnabled) {
         if (!hcListed) {
           hcListed = true;
-          const terminals = hcLsLocal();
-          if (terminals) {
-            terminalStates = new Map();
-            for (const terminal of terminals) {
-              const address = String(terminal.address ?? "");
-              const state = String(terminal.state ?? "unknown");
+          terminalStates = new Map();
+          if (unifiedMode) {
+            for (const raw of liveTerminals.values()) {
+              const address = String(raw.address ?? "");
+              const state = String(raw.state ?? "unknown");
               if (address) terminalStates.set(address, state);
-              if (typeof terminal.name === "string" && terminal.name) terminalStates.set(terminal.name, state);
+              if (typeof raw.name === "string" && raw.name) terminalStates.set(raw.name, state);
+            }
+          } else {
+            const terminals = hcLsLocal();
+            if (terminals) {
+              for (const terminal of terminals) {
+                const address = String(terminal.address ?? "");
+                const state = String(terminal.state ?? "unknown");
+                if (address) terminalStates.set(address, state);
+                if (typeof terminal.name === "string" && terminal.name) terminalStates.set(terminal.name, state);
+              }
+            } else {
+              terminalStates = null;
             }
           }
         }
@@ -548,44 +568,18 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
     });
   }
 
-  function refreshTerminals(_reason?: string): BoardTerminalSnapshot {
-    if (stopped) return terminalSnapshot;
-    const rawTerminals = hcLsLocal();
-    if (!rawTerminals) {
-      const next: BoardTerminalSnapshot = {
-        available: false,
-        terminals: [],
-        hostHome: home,
-        events: hcEventsAlive,
-        updatedAt: nowIso(),
-      };
-      const signature = JSON.stringify({ available: next.available, terminals: next.terminals, events: next.events });
-      terminalSnapshot = next;
-      if (signature !== lastTerminalSignature) {
-        lastTerminalSignature = signature;
-        broadcastTerminals();
+  function finalizeTerminalSnapshot(available: boolean, views: BoardTerminalView[], eventsFlag: boolean): BoardTerminalSnapshot {
+    if (available) {
+      for (const session of [...terminalStreams]) {
+        const view = views.find(entry => entry.address === session.terminalId || entry.name === session.terminalId);
+        if (view && view.cols !== null && view.rows !== null) session.notifySize(view.cols, view.rows);
       }
-      return terminalSnapshot;
-    }
-    const openTargets = collectOpenTargets();
-    const views: BoardTerminalView[] = [];
-    for (const raw of rawTerminals) {
-      const address = String(raw.address ?? "");
-      const detail = hcGetTerminal(address, { ...hcOptions, timeout: 2000 });
-      const view = buildTerminalView(raw, detail, openTargets, home, workspaces);
-      // 看板不展示单个 board 服务终端与内部 board-link 租约终端。
-      if (view.labels.kind === "board" || view.labels.kind === "board-link") continue;
-      views.push(view);
-    }
-    for (const session of [...terminalStreams]) {
-      const view = views.find(entry => entry.address === session.terminalId || entry.name === session.terminalId);
-      if (view && view.cols !== null && view.rows !== null) session.notifySize(view.cols, view.rows);
     }
     const next: BoardTerminalSnapshot = {
-      available: true,
+      available,
       terminals: views,
       hostHome: home,
-      events: hcEventsAlive,
+      events: eventsFlag,
       updatedAt: nowIso(),
     };
     const signature = JSON.stringify({
@@ -599,6 +593,169 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
       broadcastTerminals();
     }
     return terminalSnapshot;
+  }
+
+  function rebuildUnifiedSnapshot(_reason?: string): BoardTerminalSnapshot {
+    if (stopped) return terminalSnapshot;
+    const openTargets = collectOpenTargets();
+    const views: BoardTerminalView[] = [];
+    for (const raw of liveTerminals.values()) {
+      const address = String(raw.address ?? "");
+      if (!address || address.includes("/")) continue;
+      const view = buildTerminalView(raw, null, openTargets, home, workspaces);
+      // 看板不展示单个 board 服务终端与内部 board-link 租约终端。
+      if (view.labels.kind === "board" || view.labels.kind === "board-link") continue;
+      views.push(view);
+    }
+    return finalizeTerminalSnapshot(true, views, unifiedSubscribed);
+  }
+
+  function refreshTerminals(_reason?: string): BoardTerminalSnapshot {
+    if (stopped) return terminalSnapshot;
+    if (unifiedMode) return rebuildUnifiedSnapshot(_reason);
+    const rawTerminals = hcLsLocal();
+    if (!rawTerminals) {
+      return finalizeTerminalSnapshot(false, [], hcEventsAlive);
+    }
+    const openTargets = collectOpenTargets();
+    const views: BoardTerminalView[] = [];
+    for (const raw of rawTerminals) {
+      const address = String(raw.address ?? "");
+      const detail = hcGetTerminal(address, { ...hcOptions, timeout: 2000 });
+      const view = buildTerminalView(raw, detail, openTargets, home, workspaces);
+      // 看板不展示单个 board 服务终端与内部 board-link 租约终端。
+      if (view.labels.kind === "board" || view.labels.kind === "board-link") continue;
+      views.push(view);
+    }
+    return finalizeTerminalSnapshot(true, views, hcEventsAlive);
+  }
+
+  function activateUnifiedMode(): void {
+    unifiedMode = true;
+    unifiedSubscribed = true;
+    if (poller) {
+      clearInterval(poller);
+      poller = null;
+    }
+    if (refreshTimer) {
+      clearTimeout(refreshTimer);
+      refreshTimer = null;
+      refreshPending = false;
+    }
+    if (hcEventsChild) {
+      try { hcEventsChild.kill("SIGTERM"); } catch { /* already exited */ }
+      hcEventsChild = null;
+    }
+    hcEventsAlive = false;
+  }
+
+  function scheduleDeliveryFromUnified(): void {
+    if (stopped || unifiedDeliveryTimer) return;
+    unifiedDeliveryTimer = setTimeout(() => {
+      unifiedDeliveryTimer = null;
+      if (!stopped) processDeliveries();
+    }, 0);
+    unifiedDeliveryTimer.unref?.();
+  }
+
+  function applyUnifiedSnapshot(snapshot: HcEventSnapshot): void {
+    liveTerminals.clear();
+    for (const terminal of snapshot.terminals) {
+      const address = typeof terminal.address === "string" ? terminal.address : "";
+      if (!address) continue;
+      liveTerminals.set(address, {
+        ...terminal,
+        labels: isRecord(terminal.labels) ? { ...terminal.labels } : {},
+      });
+    }
+    activateUnifiedMode();
+    rebuildUnifiedSnapshot("unified-snapshot");
+    reclaimSessions();
+    scheduleDeliveryFromUnified();
+  }
+
+  function applyUnifiedEvent(notification: HcEventNotification): void {
+    const type = notification.type;
+    const data = isRecord(notification.data) ? notification.data : {};
+    const address = notification.terminal ?? (typeof data.address === "string" ? data.address : null);
+    if (!address) return;
+    if (type === "removed") {
+      liveTerminals.delete(address);
+      rebuildUnifiedSnapshot("unified-removed");
+      reclaimSessions();
+      scheduleDeliveryFromUnified();
+      return;
+    }
+    const existing = liveTerminals.get(address);
+    let next: Record<string, unknown>;
+    if (type === "created") {
+      const base: Record<string, unknown> = typeof data.address === "string" ? { ...data } : { ...(existing ?? { address }), ...data, address };
+      next = { ...base, address, labels: isRecord(base.labels) ? { ...base.labels } : {} };
+    } else if (type === "restarted") {
+      const base = typeof data.address === "string" ? { ...existing, ...data } : { ...(existing ?? { address }), ...data };
+      next = { ...base, address, state: "live", exit_code: null, finished_ms: null, reason: null };
+    } else if (type === "finished") {
+      const base = existing ? { ...existing } : { address };
+      next = { ...base, ...data, address, state: "finished", status: data.status !== undefined ? data.status : null };
+    } else if (type === "labels") {
+      next = { ...(existing ?? { address }), address, labels: isRecord(data.labels) ? { ...data.labels } : {} };
+    } else if (type === "foreground") {
+      next = { ...(existing ?? { address }), address, foreground: { ...data } };
+    } else {
+      next = { ...(existing ?? { address }), ...data, address };
+      if (isRecord(next.labels)) next.labels = { ...next.labels };
+    }
+    liveTerminals.set(address, next);
+    rebuildUnifiedSnapshot(`unified-${type}`);
+    if (type === "finished" || type === "removed") reclaimSessions();
+    if (["created", "restarted", "finished", "removed", "status", "turn"].includes(type)) scheduleDeliveryFromUnified();
+  }
+
+  function findUnifiedTerminal(id: string): Record<string, unknown> | null {
+    const direct = liveTerminals.get(id);
+    if (direct) return direct;
+    for (const raw of liveTerminals.values()) {
+      if (typeof raw.name === "string" && raw.name === id) return raw;
+    }
+    return null;
+  }
+
+  async function terminalGetViaClient(id: string): Promise<Record<string, unknown> | null> {
+    if (!unifiedClient || !unifiedClient.isSubscribed()) return null;
+    const raw = await unifiedClient.request("terminal.get", { terminal: id }, { timeoutMs: 2500 });
+    return isRecord(raw) ? raw : null;
+  }
+
+  function assertManageableLabels(raw: Record<string, unknown>): void {
+    const labels = isRecord(raw.labels) ? raw.labels : {};
+    if (labels.kind === "board" || labels.kind === "board-link") {
+      const message = labels.kind === "board-link"
+        ? "Board link terminals cannot be managed through the board API"
+        : "The board terminal cannot be managed through the board API";
+      throw Object.assign(new Error(message), { statusCode: 403 });
+    }
+  }
+
+  async function resolveManageableTerminal(idValue: unknown): Promise<{ id: string; raw: Record<string, unknown> }> {
+    const id = validateTerminalId(idValue);
+    if (id.includes("/")) {
+      throw Object.assign(new Error("Remote terminals are not managed by this board"), { statusCode: 400 });
+    }
+    let raw: Record<string, unknown> | null = null;
+    if (unifiedMode) {
+      raw = findUnifiedTerminal(id);
+      if (!raw && unifiedClient?.isSubscribed()) {
+        try { raw = await terminalGetViaClient(id); } catch { raw = null; }
+      }
+      if (!raw && !unifiedClient?.isSubscribed()) {
+        raw = hcGetTerminal(id, { ...hcOptions, timeout: 2000 });
+      }
+    } else {
+      raw = hcGetTerminal(id, { ...hcOptions, timeout: 2000 });
+    }
+    if (!raw) throw Object.assign(new Error("Terminal not found"), { statusCode: 404 });
+    assertManageableLabels(raw);
+    return { id, raw };
   }
 
   function scheduleRefresh(delay = 75): void {
@@ -723,23 +880,6 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
   function validateTerminalId(id: unknown): string {
     if (typeof id !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(id)) {
       throw Object.assign(new Error("Invalid terminal id"), { statusCode: 400 });
-    }
-    return id;
-  }
-
-  function validateManageableTerminal(idValue: unknown): string {
-    const id = validateTerminalId(idValue);
-    if (id.includes("/")) {
-      throw Object.assign(new Error("Remote terminals are not managed by this board"), { statusCode: 400 });
-    }
-    const raw = hcGetTerminal(id, { ...hcOptions, timeout: 2000 });
-    if (!raw) throw Object.assign(new Error("Terminal not found"), { statusCode: 404 });
-    const labels = isRecord(raw.labels) ? raw.labels : {};
-    if (labels.kind === "board" || labels.kind === "board-link") {
-      const message = labels.kind === "board-link"
-        ? "Board link terminals cannot be managed through the board API"
-        : "The board terminal cannot be managed through the board API";
-      throw Object.assign(new Error(message), { statusCode: 403 });
     }
     return id;
   }
@@ -1050,19 +1190,51 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
         const queryCols = parseBoundedQueryInt(url.searchParams.get("cols"), 2, 500, "cols");
         const queryRows = parseBoundedQueryInt(url.searchParams.get("rows"), 1, 300, "rows");
         if (!hcEnabled) { sendJson(res, 503, { error: "hc unavailable" }); return; }
-        const detailResult = hcRun(["get", id, "--json"], { ...hcOptions, timeout: 3000 });
-        if (detailResult.error) {
-          const code = (detailResult.error as NodeJS.ErrnoException).code;
-          sendJson(res, code === "ENOENT" ? 503 : 502, { error: code === "ENOENT" ? "hc unavailable" : "hc get failed" });
-          return;
-        }
-        if (detailResult.status !== 0) { sendJson(res, 404, { error: "Terminal not found" }); return; }
         let detail: Record<string, unknown> | null = null;
-        try {
-          const parsed = JSON.parse(detailResult.stdout);
-          if (isRecord(parsed)) detail = parsed;
-        } catch { /* invalid hc output */ }
-        if (!detail) { sendJson(res, 502, { error: "hc get failed" }); return; }
+        if (unifiedMode) {
+          let raw = findUnifiedTerminal(id);
+          if (!raw && unifiedClient?.isSubscribed()) {
+            try {
+              raw = await terminalGetViaClient(id);
+            } catch (error) {
+              if (error instanceof HcRpcError) {
+                const status = error.kind === "not_found" ? 404 : error.kind === "unavailable" ? 503 : 502;
+                sendJson(res, status, { error: error.message });
+                return;
+              }
+              sendJson(res, 502, { error: error instanceof Error ? error.message : String(error) });
+              return;
+            }
+          }
+          if (!raw && !unifiedClient?.isSubscribed()) {
+            const fallback = hcRun(["get", id, "--json"], { ...hcOptions, timeout: 3000 });
+            if (fallback.error) {
+              const code = (fallback.error as NodeJS.ErrnoException).code;
+              sendJson(res, code === "ENOENT" ? 503 : 502, { error: code === "ENOENT" ? "hc unavailable" : "hc get failed" });
+              return;
+            }
+            if (fallback.status !== 0) { sendJson(res, 404, { error: "Terminal not found" }); return; }
+            try {
+              const parsed = JSON.parse(fallback.stdout);
+              if (isRecord(parsed)) raw = parsed;
+            } catch { raw = null; }
+          }
+          if (!raw) { sendJson(res, 404, { error: "Terminal not found" }); return; }
+          detail = raw;
+        } else {
+          const detailResult = hcRun(["get", id, "--json"], { ...hcOptions, timeout: 3000 });
+          if (detailResult.error) {
+            const code = (detailResult.error as NodeJS.ErrnoException).code;
+            sendJson(res, code === "ENOENT" ? 503 : 502, { error: code === "ENOENT" ? "hc unavailable" : "hc get failed" });
+            return;
+          }
+          if (detailResult.status !== 0) { sendJson(res, 404, { error: "Terminal not found" }); return; }
+          try {
+            const parsed = JSON.parse(detailResult.stdout);
+            if (isRecord(parsed)) detail = parsed;
+          } catch { /* invalid hc output */ }
+          if (!detail) { sendJson(res, 502, { error: "hc get failed" }); return; }
+        }
         const state = typeof detail.state === "string" ? detail.state : "unknown";
         const dimensions = terminalDimensions({}, detail);
         const targetCols = dimensions.cols ?? 80;
@@ -1085,6 +1257,8 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
         let fallbackReason: string | null = null;
         let framed: HcFramedAttachSession | null = null;
         let attached: HcAttachResult | null = null;
+        let unifiedAttach: HcClientAttachSession | null = null;
+        let unifiedAttachRole: "interactive" | "observe" | null = null;
         let streamAborted = false;
         let cancelConnect: (() => Promise<void>) | null = null;
         const onEarlyAbort = () => {
@@ -1102,52 +1276,137 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
           res.removeListener("error", onEarlyAbort);
         };
         if (req.destroyed || res.destroyed || res.writableEnded || res.writableFinished) streamAborted = true;
+        const unifiedSubscribedNow = Boolean(unifiedClient && unifiedClient.isSubscribed());
+        const unifiedInitialPending = Boolean(!unifiedMode && unifiedClient && unifiedClient.currentState() === "connecting" && requestedMode === "interactive");
+        const useUnifiedAttach = unifiedSubscribedNow || unifiedInitialPending;
         if (requestedMode === "interactive") {
           let manageable = false;
           try {
-            validateManageableTerminal(id);
+            await resolveManageableTerminal(id);
             manageable = true;
           } catch (error) {
             fallbackReason = error instanceof Error ? error.message : String(error);
           }
           if (manageable && !streamAborted && !stopped) {
-            const candidate = new HcFramedAttachSession({ env });
-            let cancelPromise: Promise<void> | null = null;
-            const cancelCandidate = (): Promise<void> => {
-              if (!cancelPromise) {
-                cancelPromise = trackInteractiveClosure(candidate.terminate({
-                  detachWaitMs: interactiveDetachGraceMs,
-                  killGraceMs: observerKillGraceMs,
-                }).catch(() => undefined));
+            if (useUnifiedAttach && unifiedClient) {
+              const clientRef = unifiedClient;
+              const controller = new AbortController();
+              let attachPromise: Promise<HcClientAttachSession> | null = null;
+              let cancelPromise: Promise<void> | null = null;
+              const cancelCandidate = (): Promise<void> => {
+                if (!cancelPromise) {
+                  cancelPromise = trackInteractiveClosure((async () => {
+                    controller.abort();
+                    await attachPromise?.catch(() => undefined);
+                    await clientRef.abortInitialConnect().catch(() => undefined);
+                  })());
+                }
+                return cancelPromise;
+              };
+              const connectEntry = { cancel: cancelCandidate };
+              activeInteractiveConnects.add(connectEntry);
+              cancelConnect = cancelCandidate;
+              try {
+                attachPromise = clientRef.attach({
+                  terminal: id,
+                  cols: interactiveCols,
+                  rows: interactiveRows,
+                  history,
+                  observe: false,
+                  resizeNotifications: true,
+                }, { signal: controller.signal });
+                unifiedAttach = await attachPromise;
+                unifiedAttachRole = "interactive";
+              } catch (error) {
+                if (!streamAborted && !stopped) {
+                  fallbackReason = error instanceof Error ? error.message : String(error);
+                }
+                unifiedAttach = null;
+                unifiedAttachRole = null;
+              } finally {
+                activeInteractiveConnects.delete(connectEntry);
+                cancelConnect = null;
               }
-              return cancelPromise;
-            };
-            const connectEntry = { cancel: cancelCandidate };
-            activeInteractiveConnects.add(connectEntry);
-            cancelConnect = cancelCandidate;
-            try {
-              attached = await candidate.attach({
-                terminal: id,
-                cols: interactiveCols,
-                rows: interactiveRows,
-                history,
-                observe: false,
-                resizeNotifications: true,
-              });
-              framed = candidate;
-            } catch (error) {
-              await cancelCandidate();
-              fallbackReason = error instanceof Error ? error.message : String(error);
-              framed = null;
-              attached = null;
-            } finally {
-              activeInteractiveConnects.delete(connectEntry);
-              cancelConnect = null;
+            } else {
+              const candidate = new HcFramedAttachSession({ env });
+              let cancelPromise: Promise<void> | null = null;
+              const cancelCandidate = (): Promise<void> => {
+                if (!cancelPromise) {
+                  cancelPromise = trackInteractiveClosure(candidate.terminate({
+                    detachWaitMs: interactiveDetachGraceMs,
+                    killGraceMs: observerKillGraceMs,
+                  }).catch(() => undefined));
+                }
+                return cancelPromise;
+              };
+              const connectEntry = { cancel: cancelCandidate };
+              activeInteractiveConnects.add(connectEntry);
+              cancelConnect = cancelCandidate;
+              try {
+                attached = await candidate.attach({
+                  terminal: id,
+                  cols: interactiveCols,
+                  rows: interactiveRows,
+                  history,
+                  observe: false,
+                  resizeNotifications: true,
+                });
+                framed = candidate;
+              } catch (error) {
+                await cancelCandidate();
+                fallbackReason = error instanceof Error ? error.message : String(error);
+                framed = null;
+                attached = null;
+              } finally {
+                activeInteractiveConnects.delete(connectEntry);
+                cancelConnect = null;
+              }
             }
+          }
+        } else if (unifiedSubscribedNow && unifiedClient && !streamAborted && !stopped) {
+          const clientRef = unifiedClient;
+          const controller = new AbortController();
+          let attachPromise: Promise<HcClientAttachSession> | null = null;
+          let cancelPromise: Promise<void> | null = null;
+          const cancelCandidate = (): Promise<void> => {
+            if (!cancelPromise) {
+              cancelPromise = trackInteractiveClosure((async () => {
+                controller.abort();
+                await attachPromise?.catch(() => undefined);
+              })());
+            }
+            return cancelPromise;
+          };
+          const connectEntry = { cancel: cancelCandidate };
+          activeInteractiveConnects.add(connectEntry);
+          cancelConnect = cancelCandidate;
+          try {
+            attachPromise = clientRef.attach({
+              terminal: id,
+              cols: targetCols,
+              rows: targetRows,
+              history,
+              observe: true,
+              resizeNotifications: false,
+            }, { signal: controller.signal });
+            unifiedAttach = await attachPromise;
+            unifiedAttachRole = "observe";
+          } catch {
+            unifiedAttach = null;
+            unifiedAttachRole = null;
+          } finally {
+            activeInteractiveConnects.delete(connectEntry);
+            cancelConnect = null;
           }
         }
         removeEarlyAbort();
         if (streamAborted || stopped || req.destroyed || res.destroyed || res.writableEnded || res.writableFinished) {
+          if (unifiedAttach) {
+            const active = unifiedAttach;
+            unifiedAttach = null;
+            unifiedAttachRole = null;
+            try { active.detach(); } catch { /* already closed */ }
+          }
           if (framed) {
             await trackInteractiveClosure(framed.terminate({
               detachWaitMs: interactiveDetachGraceMs,
@@ -1158,9 +1417,12 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
           }
           return;
         }
-        const streamId = framed && attached ? randomBytes(16).toString("base64url") : null;
-        const interactiveMetaCols = attached?.cols ?? interactiveCols;
-        const interactiveMetaRows = attached?.rows ?? interactiveRows;
+        const hasInteractiveSource = Boolean(framed && attached) || Boolean(unifiedAttach && unifiedAttachRole === "interactive");
+        const streamId = hasInteractiveSource ? randomBytes(16).toString("base64url") : null;
+        const interactiveMetaCols = unifiedAttach && unifiedAttachRole === "interactive" ? unifiedAttach.cols : (attached?.cols ?? interactiveCols);
+        const interactiveMetaRows = unifiedAttach && unifiedAttachRole === "interactive" ? unifiedAttach.rows : (attached?.rows ?? interactiveRows);
+        const liveMetaCols = unifiedAttach ? unifiedAttach.cols : targetCols;
+        const liveMetaRows = unifiedAttach ? unifiedAttach.rows : targetRows;
         let cleaned = false;
         let child: ChildProcess | null = null;
         let heartbeat: NodeJS.Timeout | null = null;
@@ -1246,6 +1508,11 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
         }
 
         function stopChild(): Promise<void> {
+          if (unifiedAttach) {
+            const active = unifiedAttach;
+            if (!active.isDetached && !active.isRemoteClosed) active.detach();
+            return Promise.resolve();
+          }
           return framed ? stopInteractiveChild() : stopObserveChild();
         }
 
@@ -1285,6 +1552,24 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
           teardown(true);
         }
 
+        function onUnifiedObserveClose(info: unknown): void {
+          if (cleaned) return;
+          const payload = isRecord(info) ? info : {};
+          const graceful = payload.graceful === true;
+          const code = typeof payload.code === "number" ? payload.code : null;
+          const reason = graceful || code === 0 ? "finished" : "observer-exit";
+          writeEvent("end", { id, reason });
+          teardown(true);
+          void stopChild();
+        }
+
+        function onUnifiedObserveError(): void {
+          if (cleaned) return;
+          writeEvent("end", { id, reason: "observer-error" });
+          teardown(true);
+          void stopChild();
+        }
+
         function onSessionData(chunk: Buffer): void {
           if (!writeEvent("chunk", { data: chunk.toString("base64") })) {
             teardown();
@@ -1320,17 +1605,22 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
           void stopChild();
         }
 
-        if (framed && streamId && interactiveSession === null) {
+        if (hasInteractiveSource && streamId && interactiveSession === null) {
+          const sharedInteractive = unifiedAttachRole === "interactive" ? unifiedAttach : null;
+          const legacyInteractive = framed;
           interactiveSession = {
             streamId,
             terminalId: id,
             sendInput(dataBase64: string) {
-              if (cleaned || interactiveFailed || !framed) return false;
-              return framed.sendInput(Buffer.from(dataBase64, "base64"));
+              if (cleaned || interactiveFailed) return false;
+              const payload = Buffer.from(dataBase64, "base64");
+              if (sharedInteractive) return sharedInteractive.sendInput(payload);
+              return legacyInteractive ? legacyInteractive.sendInput(payload) : false;
             },
             resize(nextCols: number, nextRows: number) {
-              if (cleaned || interactiveFailed || !framed) return false;
-              return framed.sendResize(nextCols, nextRows);
+              if (cleaned || interactiveFailed) return false;
+              if (sharedInteractive) return sharedInteractive.sendResize(nextCols, nextRows);
+              return legacyInteractive ? legacyInteractive.sendResize(nextCols, nextRows) : false;
             },
             async close() {
               teardown(true);
@@ -1338,10 +1628,17 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
             },
           };
           interactiveStreams.set(streamId, interactiveSession);
-          framed.on("data", onSessionData);
-          framed.on("resize", onSessionResize);
-          framed.on("close", onSessionClose);
-          framed.on("error", onSessionError);
+          if (sharedInteractive) {
+            sharedInteractive.on("data", onSessionData);
+            sharedInteractive.on("resize", onSessionResize);
+            sharedInteractive.on("close", onSessionClose);
+            sharedInteractive.on("error", onSessionError);
+          } else if (legacyInteractive) {
+            legacyInteractive.on("data", onSessionData);
+            legacyInteractive.on("resize", onSessionResize);
+            legacyInteractive.on("close", onSessionClose);
+            legacyInteractive.on("error", onSessionError);
+          }
         } else {
           session = {
             terminalId: id,
@@ -1361,13 +1658,18 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
             },
           };
           terminalStreams.add(session);
+          if (unifiedAttach && unifiedAttachRole === "observe") {
+            unifiedAttach.on("data", onObserveStdout);
+            unifiedAttach.on("close", onUnifiedObserveClose);
+            unifiedAttach.on("error", onUnifiedObserveError);
+          }
         }
 
-        const metaPayload = framed && streamId
+        const metaPayload = (unifiedAttachRole === "interactive" || (framed && streamId))
           ? { id, streamId, mode: "interactive", cols: interactiveMetaCols, rows: interactiveMetaRows, state }
           : fallbackReason
             ? { id, mode: "live", streamId: null, cols: targetCols, rows: targetRows, state, fallbackReason }
-            : { id, mode: "live", cols: targetCols, rows: targetRows, state };
+            : { id, mode: "live", cols: liveMetaCols, rows: liveMetaRows, state };
         req.on("close", onRequestClose);
         res.on("close", onResponseClose);
         res.on("error", onResponseError);
@@ -1398,7 +1700,7 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
           }
         }, streamHeartbeatMs);
         heartbeat.unref?.();
-        if (!framed) {
+        if (!framed && !unifiedAttach) {
           try {
             child = spawn("hc", ["attach", "--observe", "--history", String(history), id], {
               env,
@@ -1480,6 +1782,28 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
         const rawLines = Number(url.searchParams.get("lines") ?? 200);
         const lines = Number.isFinite(rawLines) ? Math.max(1, Math.min(2000, Math.floor(rawLines))) : 200;
         if (!hcEnabled) { sendJson(res, 503, { error: "hc unavailable" }); return; }
+        if (unifiedClient?.isSubscribed()) {
+          try {
+            const readResult = await unifiedClient.request("terminal.read", { terminal: id, lines }, { timeoutMs: 8000 });
+            const parsed = isRecord(readResult) ? readResult : {};
+            const output = typeof parsed.text === "string" ? parsed.text : "";
+            const complete = parsed.complete ?? null;
+            let detail = findUnifiedTerminal(id);
+            if (!detail) {
+              try { detail = await terminalGetViaClient(id); } catch { detail = null; }
+            }
+            const dimensions = detail ? terminalDimensions({}, detail) : { cols: null, rows: null };
+            sendJson(res, 200, { id, output, complete, cols: dimensions.cols, rows: dimensions.rows });
+            return;
+          } catch (error) {
+            if (error instanceof HcRpcError) {
+              const status = error.kind === "not_found" ? 404 : error.kind === "unavailable" ? 503 : 502;
+              sendJson(res, status, { error: error.message });
+              return;
+            }
+            // 连接中断时继续走既有 CLI 读取路径。
+          }
+        }
         const result = hcRun(["read", id, "--lines", String(lines), "--json"], { env, timeout: 8000 });
         if (result.error || result.status !== 0) {
           sendJson(res, 502, { error: `${result.stdout ?? ""}${result.stderr ?? ""}`.trim() || "hc read failed" });
@@ -1501,8 +1825,37 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
       if ((pathname === "/api/terminals/kill" || pathname === "/api/terminals/rm") && method === "POST") {
         const body = await readJsonBody(req);
         if (!hcEnabled) { sendJson(res, 503, { error: "hc unavailable" }); return; }
-        const id = validateManageableTerminal(body.id);
         const action = pathname.endsWith("/kill") ? "kill" : "rm";
+        if (unifiedClient?.isSubscribed()) {
+          try {
+            const { id } = await resolveManageableTerminal(body.id);
+            const method = action === "kill" ? "terminal.kill" : "terminal.rm";
+            await unifiedClient.request(method, { terminal: id }, { timeoutMs: 8000 });
+            const raw = findUnifiedTerminal(id);
+            const address = raw && typeof raw.address === "string" ? raw.address : id;
+            if (action === "kill") {
+              const existing = raw ?? liveTerminals.get(address) ?? { address };
+              liveTerminals.set(address, { ...existing, state: "finished", reason: "killed", exit_code: 1, status: null });
+              rebuildUnifiedSnapshot("unified-kill");
+            } else {
+              liveTerminals.delete(address);
+              rebuildUnifiedSnapshot("unified-rm");
+            }
+            scheduleDeliveryFromUnified();
+            sendJson(res, 200, { ok: true, action, id });
+            return;
+          } catch (error) {
+            if (error instanceof HcRpcError) {
+              const status = error.kind === "not_found" ? 404 : error.kind === "live" ? 409
+                : error.kind === "unavailable" ? 503 : error.kind === "invalid_params" ? 400 : 502;
+              sendJson(res, status, { error: error.message });
+              return;
+            }
+            if ((error as { statusCode?: number }).statusCode) throw error;
+            // 连接中断时继续走既有 CLI 操作路径。
+          }
+        }
+        const { id } = await resolveManageableTerminal(body.id);
         const result = hcRun([action, id], { env, timeout: 8000 });
         if (result.error || result.status !== 0) {
           sendJson(res, 502, { error: `${result.stdout ?? ""}${result.stderr ?? ""}`.trim() || `hc ${action} failed` });
@@ -1510,6 +1863,94 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
         }
         setTimeout(() => refreshTerminals("after-terminal-action"), 100).unref?.();
         sendJson(res, 200, { ok: true, action, id });
+        return;
+      }
+
+      if (pathname === "/api/terminals/interrupt" && method === "POST") {
+        const body = await readJsonBody(req);
+        if (!hcEnabled) { sendJson(res, 503, { error: "hc unavailable" }); return; }
+        const id = validateTerminalId(body.id);
+        if (id.includes("/")) {
+          throw Object.assign(new Error("Remote terminals are not managed by this board"), { statusCode: 400 });
+        }
+        const viaUnified = Boolean(unifiedClient?.isSubscribed());
+        let raw: Record<string, unknown> | null = null;
+        if (viaUnified) {
+          raw = findUnifiedTerminal(id);
+          if (!raw && unifiedClient) {
+            try {
+              raw = await terminalGetViaClient(id);
+            } catch (error) {
+              if (error instanceof HcRpcError) {
+                const status = error.kind === "not_found" ? 404 : error.kind === "unavailable" ? 503 : 502;
+                sendJson(res, status, { error: error.message });
+                return;
+              }
+              raw = hcGetTerminal(id, { ...hcOptions, timeout: 2000 });
+            }
+          }
+          if (!raw) { sendJson(res, 404, { error: "Terminal not found" }); return; }
+        } else {
+          if (!hcAvailable({ ...hcOptions, timeout: 2000 })) { sendJson(res, 503, { error: "hc unavailable" }); return; }
+          raw = hcGetTerminal(id, { ...hcOptions, timeout: 2000 });
+          if (!raw) { sendJson(res, 404, { error: "Terminal not found" }); return; }
+        }
+        assertManageableLabels(raw);
+        const terminalState = typeof raw.state === "string" ? raw.state : "unknown";
+        if (terminalState !== "live") { sendJson(res, 409, { error: "Terminal is not live" }); return; }
+        if (viaUnified && unifiedClient) {
+          try {
+            const result = await unifiedClient.request("terminal.interrupt", { terminal: id, timeout: 5 }, { timeoutMs: 8000 });
+            sendJson(res, 200, { ok: true, id, result });
+            return;
+          } catch (error) {
+            if (error instanceof HcRpcError) {
+              const status = error.kind === "not_found" ? 404
+                : error.kind === "finished" || error.kind === "live" ? 409
+                  : error.kind === "unavailable" ? 503
+                    : error.kind === "invalid_params" ? 400 : 502;
+              sendJson(res, status, { error: error.message });
+              return;
+            }
+            // 连接中断时继续走既有 CLI 中断路径。
+          }
+        }
+        if (!hcAvailable({ ...hcOptions, timeout: 2000 })) { sendJson(res, 503, { error: "hc unavailable" }); return; }
+        const cliResult = hcRun(["interrupt", id, "--timeout", "5", "--json"], { env, timeout: 8000 });
+        if (cliResult.error) {
+          const code = (cliResult.error as NodeJS.ErrnoException).code;
+          sendJson(res, code === "ENOENT" ? 503 : 502, { error: code === "ENOENT" ? "hc unavailable" : cliResult.error.message });
+          return;
+        }
+        let parsedResult: unknown = null;
+        let parsedError: string | null = null;
+        try {
+          const parsed = JSON.parse(cliResult.stdout);
+          if (isRecord(parsed)) {
+            if (parsed.error !== undefined) {
+              let detail = isRecord(parsed.error) && typeof parsed.error.message === "string"
+                ? parsed.error.message
+                : typeof parsed.error === "string" ? parsed.error : JSON.stringify(parsed.error);
+              const kind = isRecord(parsed.error) && isRecord(parsed.error.data) && typeof parsed.error.data.kind === "string"
+                ? parsed.error.data.kind
+                : "";
+              if (kind && !detail.includes(kind)) detail = `${kind}: ${detail}`;
+              parsedError = detail;
+            } else {
+              parsedResult = parsed;
+            }
+          }
+        } catch { /* plain text output */ }
+        if (cliResult.status !== 0 || parsedError) {
+          const detail = parsedError ?? (`${cliResult.stdout ?? ""}${cliResult.stderr ?? ""}`.trim() || `hc interrupt exited with code ${cliResult.status}`);
+          const lower = detail.toLowerCase();
+          const status = /not_found|not found/.test(lower) ? 404
+            : /finished|not live/.test(lower) ? 409
+              : /unavailable|enoent/.test(lower) ? 503 : 502;
+          sendJson(res, status, { error: detail });
+          return;
+        }
+        sendJson(res, 200, { ok: true, id, result: parsedResult ?? { raw: cliResult.stdout.trim() } });
         return;
       }
 
@@ -1604,12 +2045,48 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
         url: baseUrlFor(host, actualPort, publicUrl),
       };
       atomicWriteJson(paths.serverFile, serverInfo, 0o600);
-      startHcEvents();
+      if (hcEnabled) {
+        const client = new HcFramedClient({
+          env,
+          detachWaitMs: interactiveDetachGraceMs,
+          killGraceMs: observerKillGraceMs,
+        });
+        unifiedClient = client;
+        client.on("snapshot", (snapshot: HcEventSnapshot) => applyUnifiedSnapshot(snapshot));
+        client.on("missed", (snapshot: HcEventSnapshot) => applyUnifiedSnapshot(snapshot));
+        client.on("event", (notification: HcEventNotification) => applyUnifiedEvent(notification));
+        client.on("disconnected", () => {
+          unifiedSubscribed = false;
+          if (!stopped) rebuildUnifiedSnapshot("unified-disconnected");
+        });
+        const startPromise = client.start().then(() => true, () => false);
+        const started = await new Promise<boolean | "timeout">((resolveWait) => {
+          let settled = false;
+          const timer = setTimeout(() => {
+            if (settled) return;
+            settled = true;
+            resolveWait("timeout");
+          }, 300);
+          timer.unref?.();
+          void startPromise.then(() => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            resolveWait(true);
+          });
+        });
+        if (started === "timeout") {
+          await client.abortInitialConnect().catch(() => undefined);
+        }
+      }
+      if (!unifiedMode) startHcEvents();
       refreshTerminals("startup");
       scheduler = setInterval(() => processDeliveries(), options.deliveryIntervalMs ?? 1000);
       scheduler.unref?.();
-      poller = setInterval(() => refreshTerminals("poll"), options.pollIntervalMs ?? 5000);
-      poller.unref?.();
+      if (!unifiedMode) {
+        poller = setInterval(() => refreshTerminals("poll"), options.pollIntervalMs ?? 5000);
+        poller.unref?.();
+      }
       const pollMs = options.pollIntervalMs ?? 5000;
       const graceSweepMs = Math.max(25, Math.floor(idleGraceMs / 2));
       const sweepMs = options.sessionSweepIntervalMs ?? Math.max(25, Math.min(pollMs, graceSweepMs));
@@ -1625,6 +2102,8 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
       if (poller) clearInterval(poller);
       if (sessionSweep) clearInterval(sessionSweep);
       if (refreshTimer) clearTimeout(refreshTimer);
+      if (unifiedDeliveryTimer) clearTimeout(unifiedDeliveryTimer);
+      unifiedDeliveryTimer = null;
       clearIdleShutdown();
       scheduler = null;
       poller = null;
@@ -1643,6 +2122,12 @@ export function createBoardServer(options: CreateBoardServerOptions): BoardServe
         ...[...interactiveStreams.values()].map(session => session.close().catch(() => undefined)),
         ...[...pendingInteractiveClosures],
       ]);
+      if (unifiedClient) {
+        const client = unifiedClient;
+        unifiedClient = null;
+        await client.close().catch(() => undefined);
+      }
+      unifiedSubscribed = false;
       for (const client of [...sseClients]) {
         try { client.end(); } catch { /* closed */ }
         const timer = sseTimers.get(client);
