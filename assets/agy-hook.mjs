@@ -100,13 +100,28 @@ function loadState(file) {
   return readJsonFile(file) ?? {};
 }
 
+function publishStateTemp(temp, file) {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      renameSync(temp, file);
+      return;
+    } catch (error) {
+      const code = error && error.code;
+      if ((code === "EPERM" || code === "EBUSY" || code === "EACCES") && attempt < 4) {
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10 * (attempt + 1));
+        continue;
+      }
+      throw error;
+    }
+  }
+}
+
 function saveState(file, state) {
   const temp = file + "." + randomUUID() + ".tmp";
   try {
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(temp, JSON.stringify(state), "utf8");
-    if (process.platform === "win32") rmSync(file, { force: true });
-    renameSync(temp, file);
+    publishStateTemp(temp, file);
   } catch {
     // Hook state is best-effort; never block or crash the agent loop.
   } finally {

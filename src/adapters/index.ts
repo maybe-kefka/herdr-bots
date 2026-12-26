@@ -24,7 +24,7 @@ import { discoverSkillsFromPaths, resolveSkills } from "../workspace/skills.js";
 import { renderAvailableTools, resolveTools, toolIndexEntries } from "../tools/index.js";
 import { resolveProjectTrust } from "../config/project-trust.js";
 import { AdapterRegistry } from "../config/adapter-registry.js";
-import { renderPromptSection, renderSkillsSection } from "../workspace/prompt-sections.js";
+import { renderComposedContext, renderPromptSection, renderSkillsSection } from "../workspace/prompt-sections.js";
 
 export const SESSION_RULES_PATH = join(ASSETS_DIR, "session-rules.md");
 
@@ -49,7 +49,7 @@ export interface AdapterBuildOptions {
 
 export function renderComposedPrompt(plan: ComposedPromptPlan): string {
   const sections = plan.sources.map((source) => renderPromptSection(source, readFileSync(source.path, "utf8").trim()));
-  let rendered = `<herdr_bots_context>\n${sections.join("\n")}\n</herdr_bots_context>\n`;
+  let rendered = renderComposedContext(sections);
   if (plan.skills !== undefined) {
     rendered += renderSkillsSection(plan.skills);
   }

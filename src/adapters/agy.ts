@@ -13,7 +13,9 @@ import type {
   SkillListing,
 } from "../types.js";
 import { renderAvailableTools } from "../tools/prompt.js";
-import { renderPromptSection, renderSkillsSection } from "../workspace/prompt-sections.js";
+import {
+  COMPOSED_CONTEXT_CLOSE, renderComposedContext, renderPromptSection, renderSkillsSection,
+} from "../workspace/prompt-sections.js";
 import { discoverSkillsFromPaths } from "../workspace/skill-discovery.js";
 
 export const AGY_PROMPT_BYTE_LIMIT = 20_000;
@@ -196,9 +198,8 @@ function renderSectionBlock(source: PromptFileEntry): string {
 /** Split an AGY composed prompt at complete section boundaries when it exceeds the safe single-file byte limit. */
 export function splitAgyPrompt(plan: ComposedPromptPlan, rendered: string, limit = AGY_PROMPT_BYTE_LIMIT): string[] {
   if (Buffer.byteLength(rendered, "utf8") <= limit) return [rendered];
-  const open = "<herdr_bots_context>\n";
-  const close = "\n</herdr_bots_context>\n";
-  const wrapped = (sections: string[]) => `${open}${sections.join("\n")}${close}`;
+  const close = COMPOSED_CONTEXT_CLOSE;
+  const wrapped = (sections: string[]) => renderComposedContext(sections);
   const chunks: string[] = [];
   let current: string[] = [];
   const flush = () => {

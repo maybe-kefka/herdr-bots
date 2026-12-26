@@ -20,6 +20,13 @@ export function xmlEscape(value: string): string {
     .replace(/'/g, "&apos;");
 }
 
+export const COMPOSED_CONTEXT_OPEN = "<herdr_bots_context>\n";
+export const COMPOSED_CONTEXT_CLOSE = "\n</herdr_bots_context>\n";
+
+export function renderComposedContext(sections: string[]): string {
+  return `${COMPOSED_CONTEXT_OPEN}${sections.join("\n")}${COMPOSED_CONTEXT_CLOSE}`;
+}
+
 export function renderPromptSection(source: PromptFileEntry, body: string): string {
   const tag = PROMPT_SECTION_TAGS[source.layer];
   return `<${tag} source="${xmlEscape(source.path)}">\n${body}\n</${tag}>`;

@@ -41,6 +41,11 @@ var PROMPT_SECTION_TAGS = {
 function xmlEscape2(value) {
   return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");
 }
+var COMPOSED_CONTEXT_OPEN = "<herdr_bots_context>\n";
+var COMPOSED_CONTEXT_CLOSE = "\n</herdr_bots_context>\n";
+function renderComposedContext(sections) {
+  return `${COMPOSED_CONTEXT_OPEN}${sections.join("\n")}${COMPOSED_CONTEXT_CLOSE}`;
+}
 function renderPromptSection(source, body) {
   const tag = PROMPT_SECTION_TAGS[source.layer];
   return `<${tag} source="${xmlEscape2(source.path)}">
@@ -326,9 +331,8 @@ function renderSectionBlock(source) {
 }
 function splitAgyPrompt(plan, rendered, limit = AGY_PROMPT_BYTE_LIMIT) {
   if (Buffer.byteLength(rendered, "utf8") <= limit) return [rendered];
-  const open = "<herdr_bots_context>\n";
-  const close = "\n</herdr_bots_context>\n";
-  const wrapped = (sections) => `${open}${sections.join("\n")}${close}`;
+  const close = COMPOSED_CONTEXT_CLOSE;
+  const wrapped = (sections) => renderComposedContext(sections);
   const chunks = [];
   let current = [];
   const flush = () => {
