@@ -8,12 +8,15 @@ import { loadConfig, roleOverrides } from "../config/local-config.js";
 import type { LoadedConfig } from "../config/types.js";
 import { parseBotRef } from "./peers.js";
 import { getBot, LOCAL_INSTRUCTIONS } from "./registry.js";
+import { isToolName, isToolPathEntry } from "./tool-names.js";
+import { resolveControlledToolPath } from "./tool-paths.js";
 
 interface Role {
   bot: string;
   mode: BotMode;
   spawn: string[];
   skills: string[];
+  tools: string[];
 }
 export type { RoleKey, TeamMember } from "../types.js";
 
@@ -35,6 +38,19 @@ function names(value: unknown, field: string): string[] {
   if (!Array.isArray(value)) throw new Error(`${field}: expected an array`);
   for (const item of value) checkName(item, field);
   return [...new Set(value)];
+}
+
+function toolRefs(value: unknown, field: string, teamDir: string): string[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) throw new Error(`${field}: expected an array`);
+  for (const item of value) {
+    if (typeof item !== "string" || !item.trim() || item !== item.trim() || item.includes("\0")) {
+      throw new Error(`${field}: expected non-empty tool names or paths without NUL`);
+    }
+    if (isToolPathEntry(item)) resolveControlledToolPath(teamDir, item, `${field}: invalid tool path`);
+    else if (!isToolName(item)) throw new Error(`${field}: invalid tool "${item}"`);
+  }
+  return [...new Set(value as string[])];
 }
 
 function root(paths: BotsPaths, source: BotSource) {
@@ -78,7 +94,7 @@ export function loadTeam(paths: BotsPaths, name: string, config = loadConfig(pat
   for (const [role, value] of Object.entries(definitions)) {
     checkName(role, "role");
     const where = `${file} roles.${role}`;
-    const spec = fields(value, where, ["bot", "mode", "spawn", "skills"]);
+    const spec = fields(value, where, ["bot", "mode", "spawn", "skills", "tools"]);
     if (typeof spec.bot !== "string" || !spec.bot.trim()) throw new Error(`${where}: expected a bot reference`);
     let bot = spec.bot;
     for (const { entry } of roleOverrides(config, { team: name, role })) bot = entry.bot ?? bot;
@@ -98,7 +114,8 @@ export function loadTeam(paths: BotsPaths, name: string, config = loadConfig(pat
       const path = join(dir, "skills", skill, "SKILL.md");
       if (!statSync(path, { throwIfNoEntry: false })?.isFile()) throw new Error(`${where}: missing ${path}`);
     }
-    roles[role] = { bot, mode, spawn, skills };
+    const tools = toolRefs(spec.tools, where + ".tools", dir);
+    roles[role] = { bot, mode, spawn, skills, tools };
   }
   const visited = new Set<string>();
   function visit(key: string) {
@@ -112,14 +129,33 @@ export function loadTeam(paths: BotsPaths, name: string, config = loadConfig(pat
   return { name, dir, source, description, leader, roles };
 }
 
+export function buildTeamMember(
+  team: ReturnType<typeof loadTeam>,
+  role: string,
+  runId: string,
+): TeamMember {
+  const member = team.roles[role];
+  if (!member) throw new Error(`Unknown role ${team.name}.${role}`);
+  const promptFiles: PromptFileEntry[] = [];
+  for (const layer of ["team", "role"] as const) {
+    const dir = layer === "team" ? team.dir : join(team.dir, "roles", role);
+    const label = layer === "team" ? `Team ${team.name}` : `Role ${role}`;
+    const shared = join(dir, "AGENTS.md");
+    const local = join(dir, LOCAL_INSTRUCTIONS);
+    if (existsSync(shared)) promptFiles.push({ layer, label, path: shared });
+    if (existsSync(local)) promptFiles.push({ layer: `${layer}-local`, label: `${label} local`, path: local });
+  }
+  const skillPaths = member.skills.map(skill => join(team.dir, "skills", skill));
+  return { ...member, team: team.name, dir: team.dir, role, runId, promptFiles, skillPaths };
+}
+
 export function resolveMember(paths: BotsPaths, config: LoadedConfig, teamName?: string, requestedRole?: string): TeamMember {
   const inherited = !teamName;
   const name = teamName ?? process.env.BOTS_CURRENT_TEAM;
   if (!name) throw new Error("--role requires a team session. Preview with bots team resolve <team> --role <role>.");
   const team = loadTeam(paths, name, config);
   const role = requestedRole ?? team.leader;
-  const member = team.roles[role];
-  if (!member) throw new Error(`Unknown role ${name}.${role}`);
+  if (!team.roles[role]) throw new Error(`Unknown role ${name}.${role}`);
   const runId = inherited ? process.env.BOTS_TEAM_RUN_ID : randomUUID();
   if (!runId || !/^[a-f0-9-]{36}$/.test(runId)) throw new Error("Invalid team run ID");
   if (inherited) {
@@ -129,17 +165,7 @@ export function resolveMember(paths: BotsPaths, config: LoadedConfig, teamName?:
       throw new Error(`Team ${name}: ${parent} cannot spawn ${role}`);
     }
   }
-  const promptFiles: PromptFileEntry[] = [];
-  for (const layer of ["team", "role"] as const) {
-    const dir = layer === "team" ? team.dir : join(team.dir, "roles", role);
-    const label = layer === "team" ? `Team ${name}` : `Role ${role}`;
-    const shared = join(dir, "AGENTS.md");
-    const local = join(dir, LOCAL_INSTRUCTIONS);
-    if (existsSync(shared)) promptFiles.push({ layer, label, path: shared });
-    if (existsSync(local)) promptFiles.push({ layer: `${layer}-local`, label: `${label} local`, path: local });
-  }
-  const skillPaths = member.skills.map(skill => join(team.dir, "skills", skill));
-  return { ...member, team: name, dir: team.dir, role, runId, promptFiles, skillPaths };
+  return buildTeamMember(team, role, runId);
 }
 
 export function initTeam(paths: BotsPaths, name: string, bot: string, local: boolean) {
@@ -151,7 +177,7 @@ export function initTeam(paths: BotsPaths, name: string, bot: string, local: boo
   const dir = join(base, name);
   mkdirSync(base, { recursive: true });
   mkdirSync(dir);
-  const config = { $schema: "../../runtime/schemas/team.schema.json", leader: "leader", roles: { leader: { bot, spawn: [], skills: [] } } };
+  const config = { $schema: "../../runtime/schemas/team.schema.json", leader: "leader", roles: { leader: { bot, spawn: [], skills: [], tools: [] } } };
   writeFileSync(join(dir, "team.jsonc"), JSON.stringify(config, null, 2) + "\n");
   writeFileSync(join(dir, "AGENTS.md"), `# ${name}\n\nFollow the target project's instructions and the assigned role.\n`);
   mkdirSync(join(dir, "roles/leader"), { recursive: true });

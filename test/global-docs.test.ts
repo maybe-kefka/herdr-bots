@@ -144,6 +144,8 @@ test("skill frontmatter descriptions, session rules and templates surface board/
     assert.ok(descMatch, `${file} missing frontmatter description`);
     assert.match(descMatch[1], /\bboard\b/i, `${file} description missing board trigger`);
     assert.match(descMatch[1], /\bbots ask\b/i, `${file} description missing bots ask trigger`);
+    assert.match(descMatch[1], /bots skills/i, `${file} description missing bots skills trigger`);
+    assert.match(descMatch[1], /bots tools/i, `${file} description missing bots tools trigger`);
   }
   const sessionRules = readFileSync(join(PACKAGE_ROOT, "assets", "session-rules.md"), "utf8");
   for (const marker of ["bots ask", "[BOARD_REPLY]", "bots inbox", "[BLOCKED]"]) {
@@ -154,5 +156,86 @@ test("skill frontmatter descriptions, session rules and templates surface board/
     for (const marker of ["bots ask", "[BOARD_REPLY]", "bots inbox"]) {
       assert.ok(text.includes(marker), `templates/${template}/AGENTS.md missing ${marker}`);
     }
+  }
+});
+
+test("skills and tools capability docs, prompts, schemas and offline types stay aligned", () => {
+  const skill = join(PACKAGE_ROOT, "skills", "herdr-bots");
+  const cliSkill = readFileSync(join(PACKAGE_ROOT, "assets", "bots-cli", "SKILL.md"), "utf8");
+  for (const marker of [
+    "bots skills ls", "bots skills read", "bots tools ls", "bots tools show", "bots tools run",
+    "--input", "--arg", "ro", "rw", "<available_tools>",
+  ]) {
+    assert.ok(cliSkill.includes(marker), `assets/bots-cli/SKILL.md missing ${marker}`);
+  }
+  const publicSkill = readFileSync(join(skill, "SKILL.md"), "utf8");
+  for (const marker of [
+    "bots skills ls", "bots skills read", "bots tools ls", "bots tools show", "bots tools run",
+    "BOTS_CURRENT_MODE", "missingToolPaths", "<available_tools>", "tool.d.ts",
+  ]) {
+    assert.ok(publicSkill.includes(marker), `skills/herdr-bots/SKILL.md missing ${marker}`);
+  }
+  const sessionRules = readFileSync(join(PACKAGE_ROOT, "assets", "session-rules.md"), "utf8");
+  for (const marker of ["bots skills ls", "bots skills read", "bots tools run"]) {
+    assert.ok(sessionRules.includes(marker), `session-rules.md missing ${marker}`);
+  }
+  for (const template of ["console", "coordinator"]) {
+    const text = readFileSync(join(PACKAGE_ROOT, "assets", "templates", template, "AGENTS.md"), "utf8");
+    for (const marker of ["bots skills ls", "bots tools ls", "bots tools run"]) {
+      assert.ok(text.includes(marker), `templates/${template}/AGENTS.md missing ${marker}`);
+    }
+  }
+  for (const marker of [
+    "bots skills ls", "bots skills read", "bots tools ls", "bots tools show", "bots tools run",
+    "inputSchema", "*.local.*", "team.jsonc", "ctx.home", "ro", "rw", "tool.d.ts",
+  ]) {
+    assert.ok(BOTS_SKILL_MANUAL.includes(marker), `bots --skill missing ${marker}`);
+  }
+  const authoring = readFileSync(join(skill, "references", "authoring-bots.md"), "utf8");
+  for (const marker of [
+    "## Skills and tools", "bots skills ls", "bots skills read", "bots tools run", "inputSchema",
+    "*.local.*", "role/team > bot > repo", "tools.bot", "tools.repo", "tool.d.ts", "side-effect free",
+  ]) {
+    assert.ok(authoring.includes(marker), `authoring-bots.md missing ${marker}`);
+  }
+  const setup = readFileSync(join(skill, "references", "install-and-setup.md"), "utf8");
+  for (const marker of ["runtime/types/tool.d.ts", "tools:", "bots tools ls/show/run"]) {
+    assert.ok(setup.includes(marker), `install-and-setup.md missing ${marker}`);
+  }
+  const teams = readFileSync(join(skill, "references", "teams.md"), "utf8");
+  for (const marker of ["\"tools\"", "bots tools ls", "BOTS_CURRENT_MODE"]) {
+    assert.ok(teams.includes(marker), `teams.md missing ${marker}`);
+  }
+  const adapterGuide = readFileSync(join(skill, "references", "how-to-adapt-new-cli.md"), "utf8");
+  for (const marker of ["planToolIndex", "<available_tools>", "bots skills read <name>", "tools?: ToolIndexEntry[]"]) {
+    assert.ok(adapterGuide.includes(marker), `how-to-adapt-new-cli.md missing ${marker}`);
+  }
+  const readmeZh = readFileSync(join(PACKAGE_ROOT, "README.md"), "utf8");
+  const readmeEn = readFileSync(join(PACKAGE_ROOT, "README.en.md"), "utf8");
+  for (const [text, label] of [[readmeZh, "README.md"], [readmeEn, "README.en.md"]] as const) {
+    for (const marker of ["bots skills ls", "bots tools run", "<available_tools>", "tool.d.ts"]) {
+      assert.ok(text.includes(marker), `${label} missing ${marker}`);
+    }
+  }
+  const agents = readFileSync(join(PACKAGE_ROOT, "AGENTS.md"), "utf8");
+  for (const marker of ["src/tools/", "src/workspace/skills.ts", "assets/types/tool.d.ts", "BOTS_CURRENT_MODE", "<available_tools>", "test/skills-tools.test.ts"]) {
+    assert.ok(agents.includes(marker), `AGENTS.md missing ${marker}`);
+  }
+  const paradigm = readFileSync(join(PACKAGE_ROOT, "docs", "PARADIGM.md"), "utf8");
+  for (const marker of ["bots skills", "bots tools", ".herdr-bots/runtime/types/tool.d.ts", "<available_tools>"]) {
+    assert.ok(paradigm.includes(marker), `PARADIGM.md missing ${marker}`);
+  }
+  const botSchema = JSON.parse(readFileSync(join(PACKAGE_ROOT, "assets", "schemas", "bot.schema.json"), "utf8"));
+  assert.match(botSchema.properties.tools.description, /工具/);
+  const teamSchema = JSON.parse(readFileSync(join(PACKAGE_ROOT, "assets", "schemas", "team.schema.json"), "utf8"));
+  assert.ok(teamSchema.properties.roles.additionalProperties.properties.tools.description.includes("工具"));
+  const configSchema = JSON.parse(readFileSync(join(PACKAGE_ROOT, "assets", "schemas", "config.schema.json"), "utf8"));
+  assert.ok(configSchema.definitions.settings.properties.tools.description.includes("工具"));
+  assert.ok(configSchema.definitions.tools.properties.bot.description.includes("工具"));
+  assert.ok(configSchema.definitions.tools.properties.repo.description.includes("工具"));
+  const toolTypes = readFileSync(join(PACKAGE_ROOT, "assets", "types", "tool.d.ts"), "utf8");
+  assert.equal(readFileSync(join(skill, "scripts", "assets", "types", "tool.d.ts"), "utf8"), toolTypes);
+  for (const marker of ["ToolDefinition", "ToolContext", "SchemaBuilderFactory", "run(input", "../../../runtime/types/tool.d.ts", "side-effect free"]) {
+    assert.ok(toolTypes.includes(marker), `assets/types/tool.d.ts missing ${marker}`);
   }
 });

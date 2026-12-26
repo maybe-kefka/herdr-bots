@@ -4,8 +4,9 @@ import {
 } from "node:fs";
 import { spawnSync, type SpawnSyncOptions } from "node:child_process";
 import { basename, dirname, join } from "node:path";
-import type { ComposedPromptPlan, LaunchPlan } from "../types.js";
+import type { ComposedPromptPlan, LaunchPlan, ToolIndexPlan } from "../types.js";
 import { renderComposedPrompt } from "../adapters/index.js";
+import { renderAvailableTools } from "../tools/index.js";
 import { launcherFiles, WINDOWS_LAUNCHER_HELPER } from "./launchers.js";
 import { formatCommand } from "./shell.js";
 
@@ -30,6 +31,11 @@ export function materializeComposedPrompt(composed: ComposedPromptPlan): void {
       rmSync(temp, { force: true });
     }
   }
+}
+
+export function materializeToolIndex(plan: ToolIndexPlan): void {
+  mkdirSync(dirname(plan.outputPath), { recursive: true });
+  writeFileSync(plan.outputPath, renderAvailableTools(plan.tools), "utf8");
 }
 
 export function runChecked(cmd: string, args: string[], opts: SpawnSyncOptions = {}): void {

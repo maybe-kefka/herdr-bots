@@ -4,6 +4,8 @@ import { isAbsolute, join, resolve } from "node:path";
 import type { BotDefinition, BotMode, BotSource, BotsPaths, HomeInput, SpawnPolicy } from "../types.js";
 import { readJsoncFile } from "./jsonc.js";
 import { resolveBotsPaths } from "./paths.js";
+import { isToolName, isToolPathEntry } from "./tool-names.js";
+import { resolveControlledToolPath } from "./tool-paths.js";
 
 const VALID_MODES = new Set<string>(["ro", "rw"]);
 const VALID_SPAWN = new Set<string>(["allowed", "forbidden"]);
@@ -108,10 +110,32 @@ export function loadBotFromDir(
     throw new Error(`Invalid board in ${configFile}: expected a boolean.`);
   }
 
-  const tools = Array.isArray(raw.tools) ? (raw.tools as string[]).map(String) : null;
-  const excludeTools = Array.isArray(raw.excludeTools)
-    ? (raw.excludeTools as string[]).map(String)
-    : [];
+  const piTools: string[] = [];
+  const toolPaths: string[] = [];
+  if (raw.tools !== undefined && raw.tools !== null) {
+    if (!Array.isArray(raw.tools)) {
+      throw new Error(`Invalid tools in ${configFile}: expected an array of tool names or paths.`);
+    }
+    for (const entry of raw.tools) {
+      if (typeof entry !== "string" || !entry.trim() || entry !== entry.trim() || entry.includes("\0")) {
+        throw new Error(`Invalid tools entry in ${configFile}: expected a non-empty string without NUL.`);
+      }
+      if (isToolPathEntry(entry)) {
+        toolPaths.push(resolveControlledToolPath(botDir, entry, `Invalid tools entry in ${configFile}`));
+      } else if (isToolName(entry)) {
+        piTools.push(entry);
+      } else {
+        throw new Error(`Invalid tools entry "${entry}" in ${configFile}: use a tool name or a file/directory path.`);
+      }
+    }
+  }
+  if (raw.excludeTools !== undefined && !Array.isArray(raw.excludeTools)) {
+    throw new Error(`Invalid excludeTools in ${configFile}: expected an array of tool names.`);
+  }
+  if (Array.isArray(raw.excludeTools) && raw.excludeTools.some((entry) => typeof entry !== "string" || !entry.trim())) {
+    throw new Error(`Invalid excludeTools entry in ${configFile}: expected non-empty strings.`);
+  }
+  const excludeTools = Array.isArray(raw.excludeTools) ? (raw.excludeTools as string[]) : [];
 
   return {
     name,
@@ -132,16 +156,24 @@ export function loadBotFromDir(
     includeBotsSkill: raw.includeBotsSkill !== false,
     board: typeof raw.board === "boolean" ? raw.board : null,
     skillPaths,
-    tools,
+    tools: piTools.length > 0 ? piTools : null,
+    toolPaths,
     excludeTools,
   };
+}
+
+export interface BotLoadFailure {
+  name: string;
+  dir: string;
+  error: Error;
 }
 
 function scanBotsRoot(
   dirPath: string,
   source: BotSource,
   paths: BotsPaths,
-  resultMap: Map<string, BotDefinition>
+  resultMap: Map<string, BotDefinition>,
+  failures: BotLoadFailure[]
 ): void {
   if (!isDir(dirPath)) return;
 
@@ -149,21 +181,42 @@ function scanBotsRoot(
     if (!entry.isDirectory()) continue;
     if (entry.name.startsWith(".")) continue;
     const botDir = join(dirPath, entry.name);
-    const bot = loadBotFromDir(botDir, entry.name, source, paths);
-    if (bot) {
-      resultMap.set(entry.name, bot);
+    try {
+      const bot = loadBotFromDir(botDir, entry.name, source, paths);
+      if (bot) {
+        resultMap.set(entry.name, bot);
+      }
+    } catch (error) {
+      failures.push({
+        name: entry.name,
+        dir: botDir,
+        error: error instanceof Error ? error : new Error(String(error)),
+      });
     }
   }
 }
 
-export function listBots(homeOpts?: HomeInput): BotDefinition[] {
+export function listBotsWithErrors(homeOpts?: HomeInput): {
+  bots: BotDefinition[];
+  failures: BotLoadFailure[];
+} {
   const paths = resolveBotsPaths(homeOpts);
   const byName = new Map<string, BotDefinition>();
+  const failures: BotLoadFailure[] = [];
 
-  scanBotsRoot(paths.botsDir, "shared", paths, byName);
-  scanBotsRoot(paths.localBotsDir, "local", paths, byName);
+  scanBotsRoot(paths.botsDir, "shared", paths, byName, failures);
+  scanBotsRoot(paths.localBotsDir, "local", paths, byName, failures);
 
-  return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
+  return {
+    bots: [...byName.values()].sort((a, b) => a.name.localeCompare(b.name)),
+    failures: failures.sort((a, b) => a.name.localeCompare(b.name)),
+  };
+}
+
+export function listBots(homeOpts?: HomeInput): BotDefinition[] {
+  const { bots, failures } = listBotsWithErrors(homeOpts);
+  if (failures.length > 0) throw failures[0].error;
+  return bots;
 }
 
 export function getBot(name: string, homeOpts?: HomeInput): BotDefinition {

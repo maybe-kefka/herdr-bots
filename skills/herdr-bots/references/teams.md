@@ -23,8 +23,8 @@ In the new `.herdr-bots/teams/delivery/team.jsonc`, allow the leader to send wor
   "$schema": "../../runtime/schemas/team.schema.json",
   "leader": "leader",
   "roles": {
-    "leader": { "bot": "coordinator", "spawn": ["auditor"] },
-    "auditor": { "bot": "reviewer", "mode": "ro", "spawn": [] }
+    "leader": { "bot": "coordinator", "spawn": ["auditor"], "tools": ["handoff_tool"] },
+    "auditor": { "bot": "reviewer", "mode": "ro", "spawn": [], "tools": [] }
   }
 }
 ```
@@ -109,6 +109,8 @@ The direct owner checks outputs and exit codes against the requested version. Se
 - Every role must be reachable from the leader. `spawn` defaults to `[]`. A bot with forbidden spawn must be a leaf. Roles can narrow `rw` to `ro`. Tool restrictions depend on the adapter. Use OS isolation for shell access, external programs and environment variables when needed.
 - After the base context, the runner adds team `AGENTS.md` and then `roles/<role>/AGENTS.md`. Each can have an adjacent `AGENTS.local.md` loaded immediately afterward. Edit those files in place. `bots memory` manages the underlying bot's instructions.
 - A role with `"skills": ["handoff"]` loads this team's `skills/handoff/SKILL.md`. Omit the list to load no team skills. Other roles' instructions stay outside this role's injected context.
+- A role with `"tools": ["handoff_tool"]` assigns matching team tools from `teams/<team>/tools/`; path entries such as `"extra/tool.mjs"` resolve relative to the team directory. Omit the list to load no team tools. Owners can combine team and role tools with bot and repository tools using `bots tools ls --team <team> --role <role> --all --json`. Priority is `role/team > bot > repo`; `*.local.*` overrides the same name within a layer. A `ro` role hides and blocks every `rw` tool.
+- Check `bots skills ls --team <team> --role <role> --json`, `bots tools ls --team <team> --role <role> --all --json` and `bots resolve --role auditor --json` to confirm the role's visible skills, tools and missing paths. Session processes inherit `BOTS_CURRENT_TEAM`, `BOTS_CURRENT_ROLE`, `BOTS_CURRENT_MODE` and `BOTS_TEAM_RUN_ID`, so `bots skills` and `bots tools` resolve the same role view inside the run.
 - Check `BOTS_CURRENT_TEAM`, `BOTS_CURRENT_ROLE`, `BOTS_TEAM_DIR`, `BOTS_TEAM_SPAWN` (comma-separated) and `BOTS_TEAM_RUN_ID`. Supported adapters store sessions in the caller's `runtime/sessions/teams/<team>/<run-id>/<role>/`. Give concurrent instances of the same role distinct `--name` values.
 
 ## Local role bindings
@@ -123,10 +125,11 @@ Merge overrides into the caller's `.herdr-bots/config.local.jsonc`. This example
       "bot": "reviewer",
       "launch": { "cli": "codex" },
       "context": { "repo": false },
-      "skills": { "cwd": false, "repo": false }
+      "skills": { "cwd": false, "repo": false },
+      "tools": { "repo": false }
     }
   }
 }
 ```
 
-The role can override its bot, launch, [trust](install-and-setup.md#project-trust), context and skills. A role without a launch inherits the selected bot's launch or the workspace default. Setting a launch replaces it in full. Use `bots config --role delivery/auditor` to inspect it and `bots team resolve delivery --role auditor --json` to check the effective permissions and context.
+The role can override its bot, launch, [trust](install-and-setup.md#project-trust), context, skills and bot/repository tools. A role without a launch inherits the selected bot's launch or the workspace default. Setting a launch replaces it in full. Use `bots config --role delivery/auditor` to inspect it and `bots team resolve delivery --role auditor --json` to check the effective permissions and context.

@@ -2,6 +2,8 @@
 
 Own delivery for one project. Read the target repository rules first. Verify the live state, prior decisions, scope, authority, acceptance checks and recovery point. Resolve factual questions yourself. Escalate missing decisions to the direct owner or, when started directly by the user, ask the user (prefer `bots ask` for structured approvals, forms or parallel pending decisions, share the returned direct URL and wait for `[BOARD_REPLY]`; use `bots inbox ls/show/reply` when no browser is available (bare `bots inbox` opens the interactive TUI in a terminal)).
 
+Check the target's visible skills and tools with `bots skills ls` and `bots tools ls`; load a Skill with `bots skills read <name>` and inspect or run a Tool with `bots tools show <name>` / `bots tools run <name>`.
+
 ## Choose the checks
 
 Use the lightest workflow that meets the user and repository requirements. Weigh impact, uncertainty, reversibility and the difficulty of verification. Keep the level internal. A small change can still carry significant risk.

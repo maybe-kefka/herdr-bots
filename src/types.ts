@@ -59,6 +59,7 @@ export interface BotDefinition {
   board: boolean | null;
   skillPaths: string[];
   tools: string[] | null;
+  toolPaths: string[];
   excludeTools: string[];
 }
 
@@ -116,11 +117,14 @@ export interface PromptFileEntry {
 export type SettingScope = "cwd" | "bot" | "repo";
 export type SkillSelection = boolean | string[];
 
+export type ToolScope = "bot" | "repo";
+
 export interface LocalSettings {
   trust?: TrustPolicy;
   board?: boolean | null;
   context?: Partial<Record<SettingScope, boolean>>;
   skills?: Partial<Record<SettingScope, SkillSelection>>;
+  tools?: Partial<Record<ToolScope, SkillSelection>>;
 }
 
 export interface EffectiveSettings {
@@ -130,6 +134,7 @@ export interface EffectiveSettings {
   trustedRoots: string[];
   context: Record<SettingScope, boolean>;
   skills: Record<SettingScope, SkillSelection>;
+  tools: Record<ToolScope, SkillSelection>;
   sources: Record<string, { file: string; key: string }>;
 }
 
@@ -143,6 +148,7 @@ export interface TeamMember extends RoleKey {
   mode: BotMode;
   spawn: string[];
   skills: string[];
+  tools: string[];
   dir: string;
   runId: string;
   promptFiles: PromptFileEntry[];
@@ -180,10 +186,49 @@ export interface BoardPlanState {
   link?: BoardLinkPlanState | null;
 }
 
+export type ToolMode = "ro" | "rw";
+export type ToolSource = "repo" | "bot" | "team" | "role";
+export type ToolStatus = "available" | "blocked" | "filtered";
+
+export interface ToolDescriptor {
+  name: string;
+  description: string;
+  mode: ToolMode;
+  source: ToolSource;
+  sourcePath: string;
+  status: ToolStatus;
+  reason?: string;
+}
+
+export interface ResolvedToolsView {
+  mode: ToolMode;
+  available: ToolDescriptor[];
+  blocked: ToolDescriptor[];
+  filtered: ToolDescriptor[];
+  missingToolPaths: string[];
+}
+
+export interface ToolIndexEntry {
+  name: string;
+  mode: ToolMode;
+  description: string;
+}
+
+export interface SkillListing {
+  name: string;
+  source: string;
+  description: string;
+  location: string;
+  root: string;
+  files: string[];
+}
+
 export interface ComposedContext {
   promptFiles: PromptFileEntry[];
   skillPaths: string[];
   missingSkillPaths: string[];
+  skillEntries?: SkillListing[];
+  tools?: ToolIndexEntry[];
 }
 
 export interface SkillIndexEntry {
@@ -211,8 +256,15 @@ export interface ComposedPromptPlan {
   sources: PromptFileEntry[];
   /** Present when the adapter requested an `<available_skills>` index; an empty array still creates the section. */
   skills?: SkillIndexEntry[];
+  /** Present when tools are available; omitted when no tools can be run. */
+  tools?: ToolIndexEntry[];
   /** Root-level auxiliary files copied into the composed bundle at launch time. */
   resourceCopies?: ResourceCopy[];
+}
+
+export interface ToolIndexPlan {
+  outputPath: string;
+  tools: ToolIndexEntry[];
 }
 
 export interface AdapterBuildInput {
@@ -229,6 +281,7 @@ export interface AdapterBuildInput {
   ephemeral: boolean;
   context: ComposedContext;
   planSinglePromptFile(options?: ComposedPromptOptions): { path: string | null; composed: ComposedPromptPlan | null };
+  planToolIndex(): { path: string | null; plan: ToolIndexPlan | null };
   renderComposedPrompt(plan: ComposedPromptPlan): string;
 }
 
@@ -236,6 +289,7 @@ export interface AdapterCommand {
   args: string[];
   sessionsDir?: string;
   composedPrompt?: ComposedPromptPlan | null;
+  toolIndexFiles?: ToolIndexPlan[];
   inlinePromptFiles?: PromptFileEntry[];
   notes?: string[];
   env?: Record<string, string>;
@@ -258,11 +312,13 @@ export interface BuiltCliCommand {
   needsSessionDir: boolean;
   sessionsDir: string | null;
   composedPrompt: ComposedPromptPlan | null;
+  toolIndexFiles: ToolIndexPlan[];
   inlinePromptFiles: PromptFileEntry[];
   inlineSessionRules?: string;
   notes: string[];
   env: Record<string, string>;
   context: ComposedContext;
+  tools: ResolvedToolsView;
 }
 
 export interface LaunchPlan {
@@ -295,6 +351,8 @@ export interface LaunchPlan {
   board: BoardPlanState;
   topLevel: boolean;
   boardMount: boolean;
+  tools?: ResolvedToolsView;
+  skills?: SkillListing[];
   scope?: string;
   owner?: string;
 }

@@ -43,6 +43,7 @@ export function setupHome({
   }
 
   cpSync(join(ASSETS_DIR, "schemas"), join(paths.runtimeDir, "schemas"), { recursive: true });
+  cpSync(join(ASSETS_DIR, "types"), join(paths.runtimeDir, "types"), { recursive: true });
   const createdLocalConfig = !existsSync(paths.localConfigFile);
   if (createdLocalConfig) {
     const binding = extendsConfig
@@ -72,6 +73,7 @@ export function setupHome({
     gitignoreFile: paths.gitignoreFile,
     migratedInstructions: migrate ? migrateBotInstructions(paths) : [],
     localConfigFile: paths.localConfigFile,
+    toolTypesFile: join(paths.runtimeDir, "types", "tool.d.ts"),
     createdLocalConfig,
     ...(withConsole ? { createdConsole } : {}),
     createdCoordinator,

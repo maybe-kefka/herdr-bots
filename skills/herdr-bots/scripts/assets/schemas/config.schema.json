@@ -90,6 +90,14 @@
                 "$ref": "#/definitions/skills"
               }
             ]
+          },
+          "tools": {
+            "description": "按来源选择工具。",
+            "allOf": [
+              {
+                "$ref": "#/definitions/tools"
+              }
+            ]
           }
         }
       }
@@ -233,6 +241,39 @@
         "description": "含 SKILL.md 的技能目录名，例如 code-review。填写名称，省略路径。"
       }
     },
+    "toolSelection": {
+      "type": [
+        "boolean",
+        "array"
+      ],
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9_-]*$",
+        "description": "工具名，例如 echo。填写名称，省略路径。"
+      }
+    },
+    "tools": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "bot": {
+          "description": "Bot 的 tools/ 与 bot.jsonc 额外工具路径。true 全部加载，false 或 [] 关闭，也可填写工具名列表。",
+          "allOf": [
+            {
+              "$ref": "#/definitions/toolSelection"
+            }
+          ]
+        },
+        "repo": {
+          "description": "目标仓库在 .herdr-bots/repos/ 中保存的工具。true 全部加载，false 或 [] 关闭，也可填写工具名列表。",
+          "allOf": [
+            {
+              "$ref": "#/definitions/toolSelection"
+            }
+          ]
+        }
+      }
+    },
     "settings": {
       "type": "object",
       "additionalProperties": false,
@@ -270,6 +311,14 @@
           "allOf": [
             {
               "$ref": "#/definitions/skills"
+            }
+          ]
+        },
+        "tools": {
+          "description": "按来源选择工具。",
+          "allOf": [
+            {
+              "$ref": "#/definitions/tools"
             }
           ]
         }

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { readFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import type {
   BotDefinition,
   BotMode,
@@ -12,12 +12,16 @@ import type {
   PromptFileEntry,
   RepoContext,
   ResolvedLaunch,
+  ResolvedToolsView,
   SkillIndexEntry,
   TeamMember,
+  ToolIndexEntry,
+  ToolIndexPlan,
 } from "../types.js";
-import { checkEnv, loadConfig, resolveSettings, type LocalSettings, type SkillSelection } from "../config/local-config.js";
+import { checkEnv, loadConfig, resolveSettings, type LocalSettings } from "../config/local-config.js";
 import { ASSETS_DIR, resolveBotsPaths } from "../workspace/paths.js";
-import { isInsideBotsHome } from "../workspace/repo-docs.js";
+import { discoverSkillsFromPaths, resolveSkills } from "../workspace/skills.js";
+import { renderAvailableTools, resolveTools, toolIndexEntries } from "../tools/index.js";
 import { resolveProjectTrust } from "../config/project-trust.js";
 import { AdapterRegistry } from "../config/adapter-registry.js";
 
@@ -39,98 +43,6 @@ export interface AdapterBuildOptions {
   sessionsDir?: string;
   ephemeral?: boolean;
   homeOpts?: HomeInput;
-}
-
-function isDir(targetPath: string | null | undefined): targetPath is string {
-  return Boolean(targetPath && existsSync(targetPath) && statSync(targetPath).isDirectory());
-}
-
-function addUnique(list: string[], item: string | null | undefined): void {
-  if (item && !list.includes(item)) {
-    list.push(item);
-  }
-}
-
-function hasSkillFile(directory: string): boolean {
-  return statSync(join(directory, "SKILL.md"), { throwIfNoEntry: false })?.isFile() ?? false;
-}
-
-function parseSkillFrontmatter(text: string): Record<string, string> {
-  const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text);
-  if (!match) return {};
-  const fields: Record<string, string> = {};
-  const lines = match[1].split(/\r?\n/);
-  for (let i = 0; i < lines.length; i++) {
-    const kv = /^([A-Za-z0-9_-]+):\s*(.*)$/.exec(lines[i]);
-    if (!kv) continue;
-    const key = kv[1];
-    let value = kv[2].trim();
-    if (/^[>|][+-]?$/.test(value) || value === "") {
-      const folded = value.startsWith(">");
-      const parts: string[] = [];
-      while (i + 1 < lines.length && /^\s+/.test(lines[i + 1])) {
-        i++;
-        const line = lines[i].trim();
-        if (line) parts.push(line);
-      }
-      value = parts.join(folded || value === "" ? " " : "\n");
-    } else if (
-      (value.startsWith('"') && value.endsWith('"')) ||
-      (value.startsWith("'") && value.endsWith("'"))
-    ) {
-      value = value.slice(1, -1);
-    }
-    fields[key] = value.replace(/\s+/g, " ").trim();
-  }
-  return fields;
-}
-
-function discoverSkillIndex(skillPaths: string[]): SkillIndexEntry[] {
-  const entries: SkillIndexEntry[] = [];
-  const seen = new Set<string>();
-  function addSkill(file: string, directory: string): void {
-    const location = resolve(file);
-    if (seen.has(location)) return;
-    seen.add(location);
-    let frontmatter: Record<string, string> = {};
-    try {
-      frontmatter = parseSkillFrontmatter(readFileSync(location, "utf8"));
-    } catch {
-      // A readable SKILL.md was expected from discovery; keep the entry visible if parsing fails.
-    }
-    const fallback = basename(directory);
-    entries.push({
-      name: frontmatter.name || fallback,
-      description: frontmatter.description || fallback,
-      location,
-    });
-  }
-  for (const root of skillPaths) {
-    const target = resolve(root);
-    const info = statSync(target, { throwIfNoEntry: false });
-    if (!info) continue;
-    if (info.isFile()) {
-      if (basename(target) === "SKILL.md") addSkill(target, dirname(target));
-      continue;
-    }
-    if (!info.isDirectory()) continue;
-    if (hasSkillFile(target)) {
-      addSkill(join(target, "SKILL.md"), target);
-      continue;
-    }
-    let children;
-    try {
-      children = readdirSync(target, { withFileTypes: true });
-    } catch {
-      continue;
-    }
-    for (const child of children.sort((a, b) => a.name.localeCompare(b.name))) {
-      if (!child.isDirectory()) continue;
-      const directory = join(target, child.name);
-      if (hasSkillFile(directory)) addSkill(join(directory, "SKILL.md"), directory);
-    }
-  }
-  return entries;
 }
 
 const PROMPT_TAGS: Record<PromptFileEntry["layer"], string> = {
@@ -172,45 +84,16 @@ export function renderComposedPrompt(plan: ComposedPromptPlan): string {
     );
     rendered += [
       "<available_skills>",
-      "Read a skill's SKILL.md only when a task matches its description; load skills progressively instead of loading every file up front.",
+      "Read a skill's SKILL.md only when a task matches its description; use `bots skills read <name>` and load skills progressively instead of loading every file up front.",
       ...entries,
       "</available_skills>",
       "",
     ].join("\n");
   }
+  if (plan.tools?.length) {
+    rendered += renderAvailableTools(plan.tools);
+  }
   return rendered;
-}
-
-function addSkills(
-  paths: string[],
-  missing: string[],
-  roots: string[],
-  selection: SkillSelection = true
-): void {
-  if (!selection) return;
-  if (selection === true) {
-    for (const root of roots) addUnique(existsSync(root) ? paths : missing, root);
-    return;
-  }
-
-  // bot.jsonc 允许同时指定技能集合、单个技能目录和 SKILL.md 文件。
-  const pending = new Set(selection);
-  for (const root of roots) {
-    if (pending.size === 0) break;
-    const directory = basename(root) === "SKILL.md" ? dirname(root) : root;
-    if (hasSkillFile(directory)) {
-      if (pending.delete(basename(directory))) addUnique(paths, root);
-      continue;
-    }
-    for (const name of pending) {
-      const dir = join(root, name);
-      if (hasSkillFile(dir)) {
-        addUnique(paths, dir);
-        pending.delete(name);
-      }
-    }
-  }
-  for (const name of pending) addUnique(missing, roots.length ? join(roots[0], name) : name);
 }
 
 export function composeContext({
@@ -218,21 +101,20 @@ export function composeContext({
   cwd,
   repoContext = null,
   settings = {},
+  team,
   homeOpts,
 }: {
   bot: BotDefinition;
   cwd?: string;
   repoContext?: RepoContext | null;
   settings?: LocalSettings;
+  team?: TeamMember | null;
   homeOpts?: HomeInput;
 }): ComposedContext {
-  const paths = resolveBotsPaths(homeOpts);
   // 所有调用方共用当前 CLI 的规则，独立于工作区上下文筛选和技能发现。
   const promptFiles: PromptFileEntry[] = [
     { layer: "session", label: "Session rules", path: SESSION_RULES_PATH },
   ];
-  const skillPaths: string[] = [];
-  const missingSkillPaths: string[] = [];
 
   if (settings.context?.bot !== false && bot.agentsFile) {
     promptFiles.push({ layer: "bot", label: "Bot Persona", path: bot.agentsFile });
@@ -248,32 +130,22 @@ export function composeContext({
     });
   }
 
-  if (bot.includeBotsSkill && isDir(paths.botsCliSkillDir)) {
-    addUnique(skillPaths, paths.botsCliSkillDir);
-  }
-
-  addSkills(skillPaths, missingSkillPaths, bot.skillPaths, settings.skills?.bot);
-  if (repoContext && (repoContext.skillsDir || Array.isArray(settings.skills?.repo))) {
-    const dir = repoContext.skillsDir ?? join(repoContext.dir, "skills");
-    addSkills(skillPaths, missingSkillPaths, [dir], settings.skills?.repo);
-  }
-
-  if (cwd) {
-    const selection = settings.skills?.cwd ?? (bot.inheritCwdContext && !isInsideBotsHome(cwd, bot.home));
-    const dir = join(cwd, ".agents", "skills");
-    if (selection && (Array.isArray(selection) || isDir(dir))) {
-      addSkills(skillPaths, missingSkillPaths, [dir], selection);
-    }
-  }
-
-  return { promptFiles, skillPaths, missingSkillPaths };
+  const skills = resolveSkills({ bot, cwd, repoContext, settings, team, homeOpts });
+  return {
+    promptFiles,
+    skillPaths: skills.skillPaths,
+    missingSkillPaths: skills.missingSkillPaths,
+    skillEntries: skills.entries.map(({ name, source, description, location, root, files }) => ({
+      name, source, description, location, root, files,
+    })),
+  };
 }
 
 export function planSinglePromptFile(
   bot: BotDefinition,
   promptFiles: PromptFileEntry[],
   homeOpts?: HomeInput,
-  options: ComposedPromptOptions & { skillPaths?: string[] } = {}
+  options: ComposedPromptOptions & { skillPaths?: string[]; tools?: ToolIndexEntry[] } = {}
 ): { path: string | null; composed: ComposedPromptPlan | null } {
   if (promptFiles.length === 0) {
     return { path: null, composed: null };
@@ -289,21 +161,40 @@ export function planSinglePromptFile(
       layout: options.layout ?? "file",
       sources: promptFiles.map((f) => [f.layer, f.path]),
       skills: includeSkills ? options.skillPaths ?? [] : null,
+      tools: options.tools ?? [],
     }))
     .digest("hex")
     .slice(0, 12);
   const outPath = options.layout === "agy"
     ? join(paths.composedDir, `agy-${hash}`, "AGENTS.md")
     : join(paths.composedDir, `composed-${bot.name}-${hash}.md`);
-  const skills = includeSkills ? discoverSkillIndex(options.skillPaths ?? []) : undefined;
+  const skills: SkillIndexEntry[] | undefined = includeSkills
+    ? discoverSkillsFromPaths(options.skillPaths ?? []).map(({ name, description, location }) => ({ name, description, location }))
+    : undefined;
+  const tools = options.tools?.length ? options.tools : undefined;
   return {
     path: outPath,
     composed: {
       outputPath: outPath,
       sources: promptFiles,
       ...(skills !== undefined ? { skills } : {}),
+      ...(tools ? { tools } : {}),
     },
   };
+}
+
+export function planToolIndex(bot: BotDefinition, tools: ToolIndexEntry[], homeOpts?: HomeInput): {
+  path: string | null;
+  plan: ToolIndexPlan | null;
+} {
+  if (tools.length === 0) return { path: null, plan: null };
+  const paths = resolveBotsPaths(homeOpts);
+  const hash = createHash("sha256")
+    .update(JSON.stringify({ bot: bot.name, tools }))
+    .digest("hex")
+    .slice(0, 12);
+  const outputPath = join(paths.composedDir, `tools-${bot.name}-${hash}.md`);
+  return { path: outputPath, plan: { outputPath, tools } };
 }
 
 export async function buildCliCommand(
@@ -316,11 +207,22 @@ export async function buildCliCommand(
   const cwd = options.cwd ?? bot.dir;
   const settings = options.settings ?? resolveSettings(loadConfig(home), bot, bot.name, cwd);
   const repoContext = options.repoContext ?? null;
-  const context = composeContext({ bot, cwd, repoContext, settings, homeOpts: home });
+  const context = composeContext({ bot, cwd, repoContext, settings, team: options.team, homeOpts: home });
   if (options.team) {
     context.promptFiles.push(...options.team.promptFiles);
-    for (const path of options.team.skillPaths) addUnique(context.skillPaths, path);
   }
+  const effectiveMode = options.mode ?? bot.mode;
+  const toolResolution = await resolveTools({
+    bot,
+    mode: effectiveMode,
+    cwd,
+    repoContext,
+    settings,
+    team: options.team,
+    homeOpts: home,
+  });
+  const toolIndex = toolIndexEntries(toolResolution.view);
+  context.tools = toolIndex;
   const trust = resolveProjectTrust(adapter, cwd, settings.trust, settings.trustedRoots);
   const sessionRules = readSessionRules();
   const hasTaskEnvelope = Boolean(options.hasTaskEnvelope);
@@ -334,14 +236,19 @@ export async function buildCliCommand(
     team: options.team,
     bot: effectiveBot,
     launch,
-    mode: options.mode ?? bot.mode,
+    mode: effectiveMode,
     cwd,
     repoContext,
     sessionsDir,
     ephemeral,
     context,
     planSinglePromptFile: (promptOptions) =>
-      planSinglePromptFile(bot, context.promptFiles, home, { ...promptOptions, skillPaths: context.skillPaths }),
+      planSinglePromptFile(bot, context.promptFiles, home, {
+        ...promptOptions,
+        skillPaths: context.skillPaths,
+        tools: toolIndex,
+      }),
+    planToolIndex: () => planToolIndex(bot, toolIndex, home),
     renderComposedPrompt,
   });
   if (!Array.isArray(command?.args) || !command.args.every((arg) => typeof arg === "string")) {
@@ -409,6 +316,8 @@ export async function buildCliCommand(
       `Adapter "${launch.cli}" does not support custom session directories; the session will use the CLI's default storage instead of ${sessionsDir}.`
     );
   }
+  const toolIndexPlans = command.toolIndexFiles ?? [];
+  const tools: ResolvedToolsView = toolResolution.view;
   return {
     trust,
     cmd: launch.command ?? adapter.binary,
@@ -416,10 +325,12 @@ export async function buildCliCommand(
     needsSessionDir: Boolean(command.sessionsDir && !ephemeral),
     sessionsDir: command.sessionsDir ?? null,
     composedPrompt: command.composedPrompt ?? null,
+    toolIndexFiles: toolIndexPlans,
     inlinePromptFiles: (command.inlinePromptFiles ?? []).filter(file => file.layer !== "session"),
     inlineSessionRules: carriesRules ? undefined : sessionRules,
     notes: [...degradationNotes, ...(command.notes ?? []), ...(trust.warning ? [trust.warning] : [])],
     env,
     context,
+    tools,
   };
 }
