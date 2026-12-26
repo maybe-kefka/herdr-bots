@@ -6,3 +6,4 @@ export * from "./items.js";
 export * from "./discovery.js";
 export * from "./delivery.js";
 export * from "./assets.js";
+export * from "./artifacts.js";

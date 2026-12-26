@@ -25,6 +25,31 @@ export interface BoardTerminalLike {
   turn?: number | null;
 }
 
+export interface ArtifactSnapshot<T> {
+  hostHome: string;
+  workspaces: string[];
+  artifacts: T[];
+  reason?: "reset" | "update";
+}
+
+export function fetchArtifactsSnapshot<T = unknown>(): Promise<ArtifactSnapshot<T>> {
+  return api("/api/artifacts");
+}
+
+export function fetchArtifactEntries<T = unknown>(home: string, id: string): Promise<{ id: string; home: string; entries: T[] }> {
+  return api(`/api/artifacts/${encodeURIComponent(id)}/entries?home=${encodeURIComponent(home)}`);
+}
+
+export function fetchArtifactText(home: string, id: string): Promise<{
+  id: string; home: string; path: string; content: string; size: number; truncated: boolean;
+}> {
+  return api(`/api/artifacts/${encodeURIComponent(id)}/text?home=${encodeURIComponent(home)}`);
+}
+
+export function requestRemoveArtifact(home: string, id: string): Promise<{ ok: boolean; id: string; home: string }> {
+  return api("/api/artifacts/remove", { method: "POST", body: { home, id } });
+}
+
 export function fetchWorkspaces(): Promise<BoardWorkspacesPayload> {
   return api<BoardWorkspacesPayload>("/api/workspaces");
 }

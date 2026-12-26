@@ -5,11 +5,11 @@ import {
 } from "../store/index.js";
 import type { BoardItem } from "../store/types.js";
 import { nowIso, readJsonBody, sendJson, SSE_HEADERS } from "./http.js";
-import { BoardServerUnified } from "./unified.js";
+import { BoardServerArtifactRoutes } from "./routes-artifacts.js";
 import type { BoardSessionLease } from "./types.js";
 
 // 看板工作区、卡片、生命周期与 SSE 事件路由。
-export abstract class BoardServerWorkspaceRoutes extends BoardServerUnified {
+export abstract class BoardServerWorkspaceRoutes extends BoardServerArtifactRoutes {
   protected async handleWorkspaceApi(
     req: IncomingMessage, res: ServerResponse, url: URL, method: string, pathname: string,
   ): Promise<boolean> {
@@ -22,6 +22,7 @@ export abstract class BoardServerWorkspaceRoutes extends BoardServerUnified {
       const body = await readJsonBody(req);
       this.registerWorkspace(body.home);
       if (body.persist === true) this.persistInstance();
+      this.refreshArtifacts(true, "update");
       this.broadcastItems();
       sendJson(res, 200, { hostHome: this.home, workspaces: [...this.workspaces], autoShutdown: this.autoShutdown, activeSessions: this.sessions.size });
       setImmediate(() => this.processDeliveries());
@@ -201,9 +202,11 @@ export abstract class BoardServerWorkspaceRoutes extends BoardServerUnified {
       });
       this.refreshTerminals("sse-initial");
       const lifecycle = this.lifecycleSnapshot();
-      res.write(`event: ready\ndata: ${JSON.stringify({ pid: process.pid, home: this.home, hostHome: this.home, lifecycle, reason: "reset" })}\n\n`);
+      const artifacts = this.collectArtifactViews();
+      res.write(`event: ready\ndata: ${JSON.stringify({ pid: process.pid, home: this.home, hostHome: this.home, lifecycle, artifacts, reason: "reset" })}\n\n`);
       res.write(`event: workspaces\ndata: ${JSON.stringify({ hostHome: this.home, workspaces: [...this.workspaces], reason: "reset" })}\n\n`);
       res.write(`event: items\ndata: ${JSON.stringify({ hostHome: this.home, items: this.collectItems(), lifecycle, reason: "reset" })}\n\n`);
+      res.write(`event: artifacts\ndata: ${JSON.stringify({ hostHome: this.home, workspaces: [...this.workspaces], artifacts, reason: "reset" })}\n\n`);
       res.write(`event: terminals\ndata: ${JSON.stringify({ ...this.terminalSnapshot, reason: "reset" })}\n\n`);
       res.write(`event: lifecycle\ndata: ${JSON.stringify({ ...lifecycle, reason: "reset" })}\n\n`);
       this.sseClients.add(res);

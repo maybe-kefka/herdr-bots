@@ -77,3 +77,25 @@ export function reconcileTerminalsSnapshot<T extends SnapshotTerminalLike>(
     accepted: next.accepted,
   };
 }
+
+export interface SnapshotArtifactLike {
+  home: string;
+  id: string;
+  updatedAt?: string;
+}
+
+function sortArtifactsItems<T extends SnapshotArtifactLike>(list: T[]): T[] {
+  return list.slice().sort((a, b) =>
+    String(b.updatedAt ?? "").localeCompare(String(a.updatedAt ?? "")) ||
+    String(a.home ?? "").localeCompare(String(b.home ?? "")) ||
+    String(a.id ?? "").localeCompare(String(b.id ?? "")));
+}
+
+export function reconcileArtifactsSnapshot<T extends SnapshotArtifactLike>(
+  previous: T[],
+  incoming: T[],
+  options: { state: SnapshotFenceState; requestedAt: number },
+): { artifacts: T[]; state: SnapshotFenceState; accepted: boolean } {
+  const next = reconcileSnapshot(previous, sortArtifactsItems(incoming), options);
+  return { artifacts: next.value, state: next.state, accepted: next.accepted };
+}

@@ -1,5 +1,6 @@
 import type { Command } from "commander";
 import { registerAdaptersCommand } from "./adapters.js";
+import { registerArtifactCommand } from "./artifact.js";
 import { registerAskCommand } from "./ask.js";
 import { registerBoardCommand } from "./board.js";
 import { registerConfigCommand } from "./config.js";
@@ -22,6 +23,7 @@ export function registerCommands(program: Command, passthrough: string[] = []): 
   registerAdaptersCommand(program);
   registerBoardCommand(program);
   registerAskCommand(program);
+  registerArtifactCommand(program);
   registerInboxCommand(program);
   registerRunCommands(program, passthrough);
   registerInitCommand(program);

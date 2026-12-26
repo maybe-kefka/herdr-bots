@@ -61,6 +61,11 @@ export class BoardServerRuntime extends BoardServerTerminalStreamRoutes implemen
       return;
     }
 
+    if (pathname === "/a" || pathname.startsWith("/a/")) {
+      await this.handleArtifactSandboxRequest(req, res, url, method);
+      return;
+    }
+
     if (!pathname.startsWith("/api/")) {
       sendText(res, 404, "Not found\n");
       return;
@@ -77,6 +82,7 @@ export class BoardServerRuntime extends BoardServerTerminalStreamRoutes implemen
       return;
     }
     try {
+      if (await this.handleArtifactApi(req, res, url, method, pathname)) return;
       if (await this.handleWorkspaceApi(req, res, url, method, pathname)) return;
       if (await this.handleTerminalApi(req, res, url, method, pathname)) return;
       sendJson(res, 404, { error: "not found" });
@@ -93,6 +99,7 @@ export class BoardServerRuntime extends BoardServerTerminalStreamRoutes implemen
     mkdirSync(this.paths.itemsDir, { recursive: true, mode: 0o700 });
     this.loadWorkspaces();
     this.persistWorkspaces();
+    this.initializeArtifacts();
     this.httpServer = createServer((req, res) => {
       void this.handleRequest(req, res).catch((error) => {
         const message = error instanceof Error ? error.message : String(error);
@@ -166,7 +173,10 @@ export class BoardServerRuntime extends BoardServerTerminalStreamRoutes implemen
     if (this.stopped) return this.serverInfo;
     if (!this.unifiedMode) this.startHcEvents();
     this.refreshTerminals("startup");
-    this.scheduler = setInterval(() => this.processDeliveries(), this.options.deliveryIntervalMs ?? 1000);
+    this.scheduler = setInterval(() => {
+      this.processDeliveries();
+      this.pollArtifacts();
+    }, this.options.deliveryIntervalMs ?? 1000);
     this.scheduler.unref?.();
     if (!this.unifiedMode) {
       this.poller = setInterval(() => this.refreshTerminals("poll"), this.options.pollIntervalMs ?? 5000);

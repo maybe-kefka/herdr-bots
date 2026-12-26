@@ -2,7 +2,7 @@ import { Icon } from "../../shared/ui/Icon.js";
 import { Dot } from "../../shared/ui/Dot.js";
 import { baseName } from "../../shared/lib/path.js";
 import { connectionBadgeInfo, type BoardLifecycle, type ConnectionBadgeTone } from "../../shared/lib/lifecycle.js";
-import type { InboxView } from "../../entities/ask-item/types.js";
+import type { BoardView, InboxView } from "../../entities/ask-item/types.js";
 import type { TerminalView } from "../../entities/terminal/types.js";
 
 export interface SidebarCounts {
@@ -10,6 +10,7 @@ export interface SidebarCounts {
   failed: number;
   archived: number;
   filtered: number;
+  artifacts: number;
 }
 
 const CONN_BADGE_BASE = "ml-auto inline-flex h-[19px] min-w-[19px] shrink-0 items-center justify-center rounded-pill border px-[5px] font-mono text-[10px] leading-none font-[650] tracking-normal tabular-nums transition-[background-color,color,border-color] duration-[160ms] ease-out";
@@ -41,13 +42,13 @@ export function Sidebar({
 }: {
   lifecycle: BoardLifecycle;
   clockNow: number;
-  view: InboxView | "kanban";
+  view: BoardView;
   counts: SidebarCounts;
   selectedWorkspace: string;
   workspaces: string[];
   hostHome: string | null;
   attentionTerms: TerminalView[];
-  onSelectView: (view: InboxView) => void;
+  onSelectView: (view: BoardView) => void;
   onSelectWorkspace: (workspace: string) => void;
   onOpenTerminal: (address: string) => void;
 }) {
@@ -92,6 +93,10 @@ export function Sidebar({
           <button type="button" class={navClass(view === "all")} onClick={() => onSelectView("all")}>
             <span class={NAV_LEFT}><Icon name="layers" size={14} /><span>全部</span></span>
             <span class={`${NAV_COUNT} ${NAV_COUNT_IDLE}`}>{counts.filtered}</span>
+          </button>
+          <button type="button" class={navClass(view === "artifacts")} onClick={() => onSelectView("artifacts")}>
+            <span class={NAV_LEFT}><Icon name="artifact" size={14} /><span>制品</span></span>
+            {counts.artifacts ? <span class={`${NAV_COUNT} ${NAV_COUNT_IDLE}`}>{counts.artifacts}</span> : null}
           </button>
         </nav>
         <div class="flex flex-col gap-1">

@@ -38,6 +38,7 @@ export interface BoardItem {
   status: "open" | "answered";
   fields: BoardField[];
   files: string[];
+  artifacts?: string[];
   answers?: Record<string, unknown>;
   answeredAt?: string;
   createdAt: string;
@@ -62,4 +63,35 @@ export interface BoardDiscovery {
   source?: "workspace" | "hc" | "port";
   hcTerminal?: string | null;
   staleServerFile?: string | null;
+}
+
+export type ArtifactKind = "html" | "images" | "markdown" | "file" | "url";
+export type ArtifactSourceType = "local" | "url";
+
+export interface BoardArtifact {
+  id: string;
+  name: string | null;
+  title: string;
+  scope: string | null;
+  kind: ArtifactKind;
+  sourceType: ArtifactSourceType;
+  source: string;
+  entry: string | null;
+  readToken: string | null;
+  home: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface BoardArtifactView extends Omit<BoardArtifact, "readToken"> {
+  workspace: string;
+  sandboxPath: string | null;
+  isDirectory: boolean;
+  exists: boolean;
+}
+
+export interface ArtifactEntry {
+  path: string;
+  size: number;
+  image: boolean;
 }
