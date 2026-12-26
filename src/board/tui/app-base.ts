@@ -13,6 +13,7 @@ import type { BoardItem } from "../store/index.js";
 import type { BoardTerminalView } from "../shared/terminal-types.js";
 import { oscTitleSequence } from "./ansi.js";
 import { BaseModal } from "./modals-base.js";
+import { buildActivityMermaid, renderMermaidToTerminalLines } from "./mermaid.js";
 export interface BoardTuiOptions {
   source: BoardTuiDataSource;
   home: string;
@@ -52,6 +53,16 @@ export abstract class BoardTuiAppBase implements Component, Focusable {
   protected collapsedTerminals = new Set<string>();
   protected finishedExpanded = false;
   protected feed = new ActivityFeed();
+  protected feedMode: "list" | "diagram" = "list";
+  protected feedDiagramScroll = 0;
+  protected feedDiagramLines: string[] = [];
+  protected feedDiagramWidth = 0;
+  protected feedDiagramLoading = false;
+  protected feedDiagramDirty = false;
+  protected feedDiagramError: string | null = null;
+  protected feedDiagramToken = 0;
+  protected feedViewportWidth = 0;
+  protected feedViewportHeight = 0;
   protected toast: { text: string; kind: "ok" | "error"; timer: NodeJS.Timeout } | null = null;
   protected loading = true;
   protected closed = false;
@@ -132,6 +143,7 @@ export abstract class BoardTuiAppBase implements Component, Focusable {
     if (selected) this.selectedItemKey = itemKey(selected);
     this.updateTreeContext();
     this.updateTitle();
+    this.refreshFeedDiagramIfActive();
     this.requestRender();
   }
 
@@ -150,6 +162,7 @@ export abstract class BoardTuiAppBase implements Component, Focusable {
       this.selectedTerminalAddress = this.scopedTerminals()[0]?.address ?? null;
     }
     this.updateTitle();
+    this.refreshFeedDiagramIfActive();
     this.requestRender();
   }
 
@@ -253,6 +266,90 @@ export abstract class BoardTuiAppBase implements Component, Focusable {
     const itemIds = new Set(this.scopedItems().map(item => item.id));
     const terminalIds = new Set(this.scopedTerminals().map(terminal => terminal.address));
     return filterActivityEntries(this.feed.snapshot(), itemIds, terminalIds);
+  }
+
+  protected feedDiagramPageSize(): number {
+    if (this.feedViewportHeight > 1) return this.feedViewportHeight - 1;
+    return Math.max(1, this.getRows() - 6);
+  }
+
+  protected scrollFeedDiagram(delta: number): void {
+    const maxScroll = Math.max(0, this.feedDiagramLines.length - this.feedDiagramPageSize());
+    this.feedDiagramScroll = Math.max(0, Math.min(maxScroll, this.feedDiagramScroll + delta));
+    this.requestRender();
+  }
+
+  protected setFeedDiagramScroll(value: number): void {
+    const maxScroll = Math.max(0, this.feedDiagramLines.length - this.feedDiagramPageSize());
+    this.feedDiagramScroll = Math.max(0, Math.min(maxScroll, value));
+    this.requestRender();
+  }
+
+  protected refreshFeedDiagramIfActive(): void {
+    if (this.closed || this.feedMode !== "diagram") return;
+    if (this.view !== "feed") {
+      this.feedDiagramDirty = true;
+      return;
+    }
+    void this.renderFeedDiagram();
+  }
+
+  protected toggleFeedDiagram(): void {
+    if (this.feedMode === "diagram") {
+      this.feedMode = "list";
+      this.feedDiagramToken += 1;
+      this.feedDiagramLoading = false;
+      this.requestRender();
+      return;
+    }
+    this.feedMode = "diagram";
+    this.feedDiagramScroll = 0;
+    this.requestRender();
+    this.refreshFeedDiagramIfActive();
+  }
+
+  protected async renderFeedDiagram(): Promise<void> {
+    if (this.closed || this.view !== "feed" || this.feedMode !== "diagram") return;
+    const width = this.feedViewportWidth > 0 ? this.feedViewportWidth : Math.max(1, this.getCols() || 80);
+    const entries = this.visibleFeedEntries();
+    if (width < 56 || entries.length === 0) {
+      this.feedDiagramToken += 1;
+      this.feedDiagramLoading = false;
+      this.feedDiagramDirty = false;
+      this.feedDiagramLines = [];
+      this.feedDiagramWidth = width;
+      this.feedDiagramError = null;
+      return;
+    }
+    const source = buildActivityMermaid(entries, this.scopedTerminals(), this.scopedItems());
+    const token = ++this.feedDiagramToken;
+    this.feedDiagramLoading = true;
+    this.feedDiagramDirty = false;
+    this.feedDiagramWidth = width;
+    this.feedDiagramError = null;
+    this.requestRender();
+    try {
+      const lines = await renderMermaidToTerminalLines(source, width);
+      if (this.closed || token !== this.feedDiagramToken) return;
+      if (this.feedMode !== "diagram" || this.view !== "feed") {
+        this.feedDiagramLoading = false;
+        this.feedDiagramDirty = true;
+        return;
+      }
+      this.feedDiagramLines = lines;
+      this.feedDiagramLoading = false;
+      this.feedDiagramDirty = false;
+      const maxScroll = Math.max(0, lines.length - this.feedDiagramPageSize());
+      this.feedDiagramScroll = Math.max(0, Math.min(this.feedDiagramScroll, maxScroll));
+      this.requestRender();
+    } catch (error) {
+      if (this.closed || token !== this.feedDiagramToken) return;
+      this.feedDiagramLoading = false;
+      this.feedDiagramDirty = false;
+      this.feedDiagramError = error instanceof Error ? error.message : String(error);
+      this.feedDiagramLines = [];
+      this.requestRender();
+    }
   }
 
   protected selectedFeedEntry() {

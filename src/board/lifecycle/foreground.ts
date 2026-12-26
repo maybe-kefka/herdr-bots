@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { boardIdleGraceMs } from "../../config/board-config.js";
 import { boardPaths, discoverBoard, isPidAlive, isRecord, probeBoardHealth, probeBoardHealthSync, readBoardServerInfo, type BoardServerInfo } from "../store/index.js";
 import { hcAvailable, hcGetTerminal, hcRun } from "../hc/cli.js";
-import { createBoardServer, type BoardServerController } from "../server/index.js";
+import type { BoardServerController } from "../server/index.js";
 import { describeBoardInstance, persistBoardInstance, registerBoardWorkspace } from "./status.js";
 import { discoveryOptions, resolveBoardOptions, sleep } from "./helpers.js";
 import type { BoardStartOptions, BoardStatusReport } from "./types.js";
@@ -142,6 +142,7 @@ export async function startBoardForeground(options: BoardStartOptions & { intern
     throw new Error("Another board process holds the start lock and did not become healthy. Inspect .herdr-bots/runtime/board/start.lock.");
   }
 
+  const { createBoardServer } = await import("../server/index.js");
   const controller = createBoardServer({
     home, host, port, publicUrl, env: options.env,
     autoShutdown: internalAuto,

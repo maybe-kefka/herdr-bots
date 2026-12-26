@@ -10,6 +10,7 @@ const pkg = JSON.parse(readFileSync(resolve(ROOT, "package.json"), "utf8"));
 
 const skillDir = resolve(ROOT, "skills", "herdr-bots");
 const skillScriptsDir = resolve(skillDir, "scripts");
+const chunksDir = resolve(skillScriptsDir, "chunks");
 const bundleOut = resolve(skillScriptsDir, "bots.mjs");
 const skillPackageOut = resolve(skillDir, "package.json");
 const sourceAdaptersDir = resolve(ROOT, "src", "adapters");
@@ -20,28 +21,41 @@ const boardUiDir = resolve(ROOT, "src", "board-ui");
 const boardOutDir = resolve(bundledAssetsDir, "board");
 
 mkdirSync(skillScriptsDir, { recursive: true });
+// Remove hashed chunks from earlier builds so removed modules never linger.
+rmSync(chunksDir, { recursive: true, force: true });
 
-await build({
+const cliBundle = await build({
   entryPoints: [resolve(ROOT, "src", "entry.ts")],
-  outfile: bundleOut,
+  outdir: skillScriptsDir,
+  entryNames: "bots",
+  chunkNames: "chunks/[name]-[hash]",
+  outExtension: { ".js": ".mjs" },
   bundle: true,
+  splitting: true,
   platform: "node",
   target: "node22",
   format: "esm",
   mainFields: ["module", "main"],
   minify: true,
   legalComments: "inline",
-  banner: {
-    js: [
-      "#!/usr/bin/env node",
-      'import { createRequire as __herdrCreateRequire } from "node:module";',
-      "const require = __herdrCreateRequire(import.meta.url);",
-    ].join("\n"),
-  },
+  write: false,
   define: {
     __HERDR_BOTS_VERSION__: JSON.stringify(pkg.version),
   },
 });
+
+// Only the entry carries the shebang and createRequire shim; shared chunks stay plain ESM.
+const entryBanner = [
+  "#!/usr/bin/env node",
+  'import { createRequire as __herdrCreateRequire } from "node:module";',
+  "const require = __herdrCreateRequire(import.meta.url);",
+].join("\n") + "\n";
+for (const output of cliBundle.outputFiles) {
+  const target = resolve(output.path);
+  const isEntry = target === bundleOut;
+  mkdirSync(dirname(target), { recursive: true });
+  writeFileSync(target, isEntry ? `${entryBanner}${output.text}` : output.text, "utf8");
+}
 
 chmodSync(bundleOut, 0o755);
 
@@ -103,6 +117,7 @@ writeFileSync(resolve(boardOutDir, "styles.css"), tailwind.build(candidates), "u
 copyFileSync(resolve(boardUiDir, "index.html"), resolve(boardOutDir, "index.html"));
 
 console.log(`Bundled self-contained CLI: ${bundleOut}`);
+console.log(`Bundled lazy chunks:        ${chunksDir}`);
 console.log(`Generated Skill manifest:   ${skillPackageOut}`);
 console.log(`Bundled standalone adapters: ${bundledAdaptersDir}`);
 console.log(`Synced skill assets:        ${bundledAssetsDir}`);

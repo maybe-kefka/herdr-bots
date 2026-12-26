@@ -45,8 +45,10 @@ export abstract class BoardTuiAppRender extends BoardTuiAppActions {
         : "j/k 选卡 · Enter 编辑 · v 筛选 · f 预览 · R 重试失败 · T 转发失败 · o 链接 · w 范围 · Tab 视图 · q 退出";
     } else if (this.view === "tree") {
       hint = "j/k 终端 · Enter 折叠 · h 历史 · p 窥屏 · m 插话 · i 中断 · x 清理 · X 清理全部 · o 链接 · w 范围 · q 退出";
+    } else if (this.feedMode === "diagram") {
+      hint = "j/k 滚动 · PgUp/PgDn 翻页 · Home/End · g 切图/列表 · w 范围 · o 链接 · Tab 视图 · q 退出";
     } else {
-      hint = "j/k 动态 · Enter 跳转 · w 范围 · o 链接 · Tab 视图 · q 退出";
+      hint = "j/k 动态 · Enter 跳转 · g 切图/列表 · w 范围 · o 链接 · Tab 视图 · q 退出";
     }
     return fitText(dim(hint), width);
   }
@@ -209,6 +211,9 @@ export abstract class BoardTuiAppRender extends BoardTuiAppActions {
   }
 
   protected renderFeedBody(width: number, height: number): string[] {
+    this.feedViewportWidth = width;
+    this.feedViewportHeight = height;
+    if (this.feedMode === "diagram") return this.renderFeedDiagramBody(width, height);
     const entries = this.visibleFeedEntries();
     if (entries.length === 0) return [dim("暂无动态事件。子终端创建/状态切变、卡片、投递与对讲机记录会按时间出现在这里。")];
     const selected = this.selectedFeedEntry();
@@ -223,6 +228,29 @@ export abstract class BoardTuiAppRender extends BoardTuiAppActions {
       if (entry.id === selectedId) return `${ANSI.reverse}${padText(fitText(line, width), width)}${ANSI.reset}`;
       return fitText(`${dim(time)} ${kindColor(entry.kind)} ${entry.text}`, width);
     });
+  }
+
+  protected renderFeedDiagramBody(width: number, height: number): string[] {
+    const title = dim(fitText(`Mermaid 时序图 · 范围: ${scopeLabel(this.scope)} · g 切图/列表`, width));
+    if (width < 56) {
+      return [title, dim(fitText("终端宽度 < 56 列，无法清晰渲染 Mermaid 时序图（增大终端宽度或按 g 返回列表）", width))];
+    }
+    const entries = this.visibleFeedEntries();
+    if (entries.length === 0) {
+      return [title, dim(fitText("当前范围暂无动态事件；收到新事件或切换范围后自动刷新（g 返回列表）", width))];
+    }
+    if (this.feedDiagramDirty || (this.feedDiagramWidth !== width && !this.feedDiagramLoading)) void this.renderFeedDiagram();
+    if (this.feedDiagramError) {
+      return [title, red(fitText(`Mermaid 渲染失败: ${this.feedDiagramError}`, width))];
+    }
+    if (this.feedDiagramLines.length === 0) {
+      return [title, dim(fitText("正在渲染 Mermaid 图...", width))];
+    }
+    const availableRows = Math.max(1, height - 1);
+    const maxScroll = Math.max(0, this.feedDiagramLines.length - availableRows);
+    this.feedDiagramScroll = Math.max(0, Math.min(this.feedDiagramScroll, maxScroll));
+    const slice = this.feedDiagramLines.slice(this.feedDiagramScroll, this.feedDiagramScroll + availableRows);
+    return [title, ...slice];
   }
 
   render(width: number): readonly string[] {

@@ -143,6 +143,8 @@ test("real hc PTY smoke: packaged board-link TUI renders tree/preview, submits a
 
   const refPath = join(home, "brief.md");
   writeFileSync(refPath, "# 中文附件\n\n这里是只读附件预览内容。\n", "utf8");
+  const mermaidPath = join(home, "diagram.md");
+  writeFileSync(mermaidPath, "# 图表附件\n\n```mermaid\nsequenceDiagram\n  participant U as 用户\n  participant B as Bot\n  U->>B: bots ask\n  B-->>U: [BOARD_REPLY]\n```\n\n图表说明。\n", "utf8");
   const fields = [
     parseFieldSpec("name:text:姓名:required"),
     parseFieldSpec("note:textarea:备注:required"),
@@ -156,7 +158,7 @@ test("real hc PTY smoke: packaged board-link TUI renders tree/preview, submits a
     summary: "真实 PTY 表单提交",
     replyTo: replyId,
     fields,
-    files: [refPath],
+    files: [refPath, mermaidPath],
     env,
   });
 
@@ -207,6 +209,13 @@ test("real hc PTY smoke: packaged board-link TUI renders tree/preview, submits a
   // Attachment preview overlay loads through the whitelisted file endpoint.
   hcKeys(fx, linkId, "f");
   await waitFor(() => hcRead(fx, linkId), screen => screen.includes("附件预览") && screen.includes("中文附件"), 5000, "attachment preview overlay");
+  hcKeys(fx, linkId, "]");
+  await waitFor(() => hcRead(fx, linkId), screen =>
+    screen.includes("附件预览") && screen.includes("图表附件") && /[┬┴├┤]/.test(screen) && screen.includes("bots ask"),
+  6000, "markdown attachment preview renders mermaid box art");
+  const mermaidPreview = hcRead(fx, linkId);
+  assert.equal(/Mermaid 渲染失败/.test(mermaidPreview), false, "valid mermaid attachment must render without fallback");
+  assert.doesNotMatch(mermaidPreview, /TypeError|Error:|ReferenceError/);
   hcKeys(fx, linkId, "esc");
   await waitFor(() => hcRead(fx, linkId), screen => !screen.includes("附件预览"), 4000, "close preview overlay");
 
@@ -264,6 +273,24 @@ test("real hc PTY smoke: packaged board-link TUI renders tree/preview, submits a
   }, status => status === "delivered", 5000, "delivery status delivered");
   await waitFor(async () => (hcGet(fx, linkId)?.title as string | undefined) ?? "", title => title === "bots-board", 5000, "OSC title restores to bots-board after counts clear");
 
+  // Activity feed toggles to the Mermaid sequence diagram and back to the list.
+  hcKeys(fx, linkId, "3");
+  await waitFor(() => hcRead(fx, linkId), screen => screen.includes("g 切图/列表") && screen.includes("[BOARD_REPLY]"), 5000, "feed view shows delivery events");
+  hcKeys(fx, linkId, "g");
+  await waitFor(() => hcRead(fx, linkId), screen =>
+    screen.includes("Mermaid 时序图") && /[┬┴├┤]/.test(screen) && screen.includes("用户"),
+  6000, "feed view renders mermaid diagram");
+  const feedDiagram = hcRead(fx, linkId);
+  assert.equal(/Mermaid 渲染失败/.test(feedDiagram), false, "feed diagram must render without fallback");
+  assert.doesNotMatch(feedDiagram, /TypeError|Error:|ReferenceError/);
+  hcKeys(fx, linkId, "j");
+  hcKeys(fx, linkId, "g");
+  await waitFor(() => hcRead(fx, linkId), screen =>
+    !screen.includes("Mermaid 时序图") && screen.includes("g 切图/列表") && screen.includes("[BOARD_REPLY]"),
+  5000, "feed view returns to event list");
+  hcKeys(fx, linkId, "1");
+  await waitFor(() => hcRead(fx, linkId), screen => screen.includes("j/k 选卡"), 4000, "return to inbox before quitting");
+
   // The TUI stayed alive and no longer needs a lease; q exits cleanly and releases the lease.
   assert.equal(hcGet(fx, linkId)?.state, "live");
   hcKeys(fx, linkId, "q");
@@ -276,6 +303,17 @@ test("real hc PTY smoke: packaged board-link TUI renders tree/preview, submits a
   assert.ok(terminalIds.length >= 3);
   const finalRead = hcRead(fx, linkId);
   assert.ok(!/ReferenceError|TypeError/.test(finalRead));
+
+  // Explicitly clean up every test terminal and verify no test residue remains in hc.
+  const cleanupIds = terminalIds.slice().reverse();
+  for (const id of cleanupIds) {
+    spawnSync("hc", ["kill", id], { env, encoding: "utf8", timeout: 5000 });
+    spawnSync("hc", ["rm", id], { env, encoding: "utf8", timeout: 5000 });
+  }
+  for (const id of cleanupIds) {
+    await waitFor(() => hcGet(fx, id), value => value === null || value.state !== "live", 6000, `test terminal ${id} cleaned up`);
+  }
+  terminalIds.length = 0;
 });
 
 test("real hc PTY smoke: interactive bots inbox renders online and offline cards and exits cleanly", { skip: SKIP }, async t => {
