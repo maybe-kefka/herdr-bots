@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "preact/hooks";
-import { EMPTY_MOUSE_TRACKING_STATE } from "../../../core/terminal-stream.js";
+import { EMPTY_MOUSE_TRACKING_STATE } from "../../../board/shared/terminal-stream.js";
 import { resolveTerminalModeView } from "./terminal-mode.js";
 import type { StreamPhase, TerminalMode } from "./stream-types.js";
 import type { TerminalView } from "../../entities/terminal/types.js";

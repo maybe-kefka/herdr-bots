@@ -1,7 +1,7 @@
 import { useEffect } from "preact/hooks";
 import {
   EMPTY_MOUSE_TRACKING_STATE, filterMouseTrackingBytes, filterMouseTrackingText,
-} from "../../../core/terminal-stream.js";
+} from "../../../board/shared/terminal-stream.js";
 import {
   decodeBase64Chunk, normalizeSnapshotText, parseEventPayload, positiveInt, scrollTerminalToCursor,
 } from "./xterm-helpers.js";

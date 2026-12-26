@@ -1,6 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { isRecord, readBoardAsset } from "../store/index.js";
+import type { ParsedHcCliResult } from "../hc/index.js";
 
 export function nowIso(): string {
   return new Date().toISOString();
@@ -99,19 +100,6 @@ export function serveAsset(res: ServerResponse, name: "index.html" | "app.js" | 
     "Content-Length": Buffer.byteLength(content).toString(),
   });
   res.end(content);
-}
-
-interface ParsedHcCliResult {
-  result: unknown;
-  error: string | null;
-  errorKind: string | null;
-}
-
-
-interface ParsedHcCliResult {
-  result: unknown;
-  error: string | null;
-  errorKind: string | null;
 }
 
 export function parseHcCliResult(stdout: string): ParsedHcCliResult {

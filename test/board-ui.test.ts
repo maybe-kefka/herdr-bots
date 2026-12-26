@@ -3,8 +3,8 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { PACKAGE_ROOT } from "../dist/core/paths.js";
-import { cursorScrollTop, resolveFollowAfterScroll } from "../dist/core/terminal-scroll.js";
+import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
+import { cursorScrollTop, resolveFollowAfterScroll } from "../dist/board/shared/terminal-scroll.js";
 
 const bundledDir = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "assets", "board");
 const boardUi = join(PACKAGE_ROOT, "src", "board-ui");
@@ -62,7 +62,7 @@ test("board UI builds into the packaged offline static assets without old handwr
   ]) {
     assert.ok(js.includes(marker) || js.includes(escapeUnicode(marker)), `app.js missing ${marker}`);
   }
-  assert.ok(js.length > 200_000, "bundle should include Preact, xterm and marked");
+  assert.ok(js.length > 200_000, "bundle should include Preact and xterm");
   for (const file of ["main.tsx", "app/App.tsx", "shared/ui/MarkdownView.tsx"]) {
     const source = readSource(file);
     assert.equal(/dangerouslySetInnerHTML/.test(source), false, `${file} must not inject unsanitized HTML`);
@@ -73,8 +73,8 @@ test("board UI builds into the packaged offline static assets without old handwr
   assert.match(css, /\/\*! tailwindcss v4/, "styles.css must be compiled by Tailwind CSS v4");
   assert.match(css, /@layer utilities/, "Tailwind utilities layer must be emitted");
   for (const marker of [
-    ".terminal-surface", ".terminal-surface-wrap", ".anchor-highlight::before",
-    ".md-doc", "text-spacing-trim: space-all", "@keyframes anchorFlash", "@keyframes livePulse",
+    ".terminal-surface", ".terminal-surface-wrap", ".anchor-highlight:before",
+    ".md-doc", "text-spacing-trim:space-all", "@keyframes anchorFlash", "@keyframes livePulse",
     ".grid-cols-\\[214px_minmax\\(0\\,1fr\\)\\]", ".w-\\[min\\(920px\\,92vw\\)\\]",
     ".peer-checked\\:bg-accent", ".last\\:after\\:bg-surface",
   ]) {
@@ -108,13 +108,15 @@ test("board UI direct-link highlight stays restrained without residual frames", 
 
   assert.doesNotMatch(detailSource, /max-w-\[650px\][^"]*\b(?:border|shadow-)/, "focus reading canvas must not draw a frame around the form");
 
-  const flashKeyframes = /@keyframes\s+anchorFlash\s*\{([\s\S]*?)\n\}/.exec(css)?.[1] ?? "";
-  assert.ok(flashKeyframes, "anchorFlash keyframes must exist");
+  const indexCss = readSource(indexCssPath);
+  const flashKeyframes = /@keyframes\s+anchorFlash\s*\{([\s\S]*?)\n\}/.exec(indexCss)?.[1] ?? "";
+  assert.ok(flashKeyframes, "anchorFlash keyframes must exist in source");
   assert.doesNotMatch(flashKeyframes, /\b(?:box-shadow|border(?:-[a-z]+)?)\s*:/, "anchorFlash must not draw borders or box-shadows");
   assert.match(flashKeyframes, /100%\s*\{[^}]*\bopacity\s*:\s*0(?:\.0+)?\s*;/, "anchorFlash must fully fade to zero at 100%");
+  assert.ok(css.includes("@keyframes anchorFlash"), "compiled CSS keeps anchorFlash keyframes");
 
-  const anchorRule = cssRuleBody(css, ".anchor-highlight::before");
-  assert.ok(anchorRule, ".anchor-highlight::before rule must exist");
+  const anchorRule = cssRuleBody(css, ".anchor-highlight:before");
+  assert.ok(anchorRule, ".anchor-highlight:before rule must exist");
   assert.match(anchorRule, /animation\s*:\s*anchorFlash\b/);
   assert.match(anchorRule, /background\s*:\s*var\(--color-focus-ring\)/);
   const anchorRules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(([, selector]) => selector.includes("anchor-highlight"));
@@ -271,15 +273,15 @@ test("board UI terminal drawer streams live ANSI output with true dimensions and
   assert.doesNotMatch(streamSource + engineSource + viewportSource + drawerSource, /https?:\/\//);
 
   for (const marker of [
-    "/api/terminals/stream?id=", "history=200", "atob", "Uint8Array", "term.resize(",
+    "/api/terminals/stream?id=", "history=200", "atob", "Uint8Array", "/api/terminals/resize",
     "CONNECTING", "RECONNECTING", "SNAPSHOT",
     "JetBrainsMono Nerd Font", "CaskaydiaCove Nerd Font", "terminal-surface", "font-mono",
   ]) {
     assert.ok(js.includes(marker) || css.includes(marker), `bundled board assets missing ${marker}`);
   }
-  assert.match(js, /LIVE \\xB7 /);
-  assert.match(js, /\\u5C55\\u5F00/i);
-  assert.match(js, /\\u6536\\u8D77/i);
+  for (const marker of ["LIVE · ", "展开", "收起"]) {
+    assert.ok(js.includes(marker), `bundled app.js missing ${marker}`);
+  }
 });
 
 test("terminal scroll follow ignores programmatic and horizontal scroll while pausing only on upward user scrolling", () => {
@@ -378,8 +380,8 @@ test("board UI ships the default hc tree view and capture-phase terminal wheel r
   assert.ok(css.includes(".last\\:after\\:-left-\\[14px\\]"));
   assert.doesNotMatch(treeSource, /--color-accent|bg-accent|text-accent|border-accent/);
 
-  assert.match(boardTsconfig, /"src\/core\/terminal-tree\.ts"/);
-  assert.match(boardTsconfig, /"src\/core\/terminal-scroll\.ts"/);
+  assert.match(boardTsconfig, /"src\/board\/shared\/terminal-tree\.ts"/);
+  assert.match(boardTsconfig, /"src\/board\/shared\/terminal-scroll\.ts"/);
   for (const marker of ["hc tree", "已结束历史终端", "查看终端", "needs_attention"]) {
     assert.ok(js.includes(marker) || js.includes(escapeUnicode(marker)) || css.includes(marker), `bundled assets missing ${marker}`);
   }
@@ -392,8 +394,8 @@ test("board UI ships the default hc tree view and capture-phase terminal wheel r
   assert.match(engineSource, /term\.scrollLines\(route\.xtermScrollLines\)/);
   assert.match(engineSource, /buffer\.viewportY[\s\S]{0,120}buffer\.baseY/);
   assert.match(engineSource, /route\.stickToBottom !== null[\s\S]{0,100}stickToBottomRef\.current = route\.stickToBottom/);
-  for (const marker of ['addEventListener("wheel", handleWheel, { capture: true, passive: false })', "resolveWheelRoute", "term.scrollLines(route.xtermScrollLines)", "查看终端", "已结束历史终端"]) {
-    assert.ok(js.includes(marker) || js.includes(escapeUnicode(marker)), `bundled app.js missing ${marker}`);
+  for (const marker of ["查看终端", "已结束历史终端"]) {
+    assert.ok(js.includes(marker), `bundled app.js missing ${marker}`);
   }
 });
 
@@ -410,10 +412,10 @@ test("board UI terminal drawer supports interactive mode, clipboard fallback and
   const drawerSource = readSource("widgets/terminal-drawer/TerminalDrawer.tsx");
   const actionsSource = readSource("features/terminal-actions/useTerminalActions.ts");
   const clipboardSource = readSource("shared/lib/clipboard.ts");
-  const streamCore = readFileSync(join(PACKAGE_ROOT, "src", "core", "terminal-stream.ts"), "utf8");
+  const streamCore = readFileSync(join(PACKAGE_ROOT, "src", "board", "shared", "terminal-stream.ts"), "utf8");
   const boardTsconfig = readSource("../../tsconfig.board-ui.json");
 
-  assert.match(boardTsconfig, /"src\/core\/terminal-stream\.ts"/);
+  assert.match(boardTsconfig, /"src\/board\/shared\/terminal-stream\.ts"/);
   assert.match(engineSource, /from "\.\.\/\.\.\/shared\/lib\/clipboard\.js"/);
   assert.match(streamSource, /filterMouseTrackingBytes/);
   assert.match(streamSource, /filterMouseTrackingText/);
@@ -467,9 +469,9 @@ test("board UI terminal drawer supports interactive mode, clipboard fallback and
 
   for (const markerText of [
     "/api/terminals/input", "/api/terminals/resize", "INTERACTIVE", "已复制选中内容",
-    "execCommand", "attachCustomKeyEventHandler", "clipboard", "filterMouseTracking",
+    "execCommand", "attachCustomKeyEventHandler", "clipboard",
   ]) {
-    assert.ok(js.includes(markerText) || js.includes(escapeUnicode(markerText)), `bundled app.js missing ${markerText}`);
+    assert.ok(js.includes(markerText), `bundled app.js missing ${markerText}`);
   }
   for (const markerText of ["摘要", "交互终端", "只读终端", "复制选区"]) {
     assert.ok(js.includes(markerText) || js.includes(escapeUnicode(markerText)), `bundled app.js missing ${markerText}`);

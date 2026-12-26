@@ -6,13 +6,6 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const SRC = join(ROOT, "src");
-const ALLOWED_CORE = new Set([
-  "board-markdown.ts",
-  "paths.ts",
-  "terminal-scroll.ts",
-  "terminal-stream.ts",
-  "terminal-tree.ts",
-]);
 const NODE_BUILTINS = new Set([
   "assert", "async_hooks", "buffer", "child_process", "cluster", "console", "crypto", "dgram", "diagnostics_channel",
   "dns", "domain", "events", "fs", "http", "http2", "https", "inspector", "module", "net", "os", "path", "perf_hooks",
@@ -37,7 +30,6 @@ const ALLOWED_DOMAINS: Record<string, readonly string[]> = {
   commands: ["board/lifecycle", "board/store", "board/tui", "config", "runner", "tools", "types", "workspace"],
   cli: ["commands", "workspace"],
   entry: ["board/store", "cli", "config"],
-  core: ["board/shared", "workspace"],
 };
 
 function walk(dir: string, result: string[] = []): string[] {
@@ -107,7 +99,6 @@ function domainOf(file: string): string {
   if (file === "src/types.ts") return "types";
   if (file === "src/cli.ts") return "cli";
   if (file === "src/entry.ts") return "entry";
-  if (file.startsWith("src/core/")) return "core";
   const parts = file.split("/");
   if (parts[1] === "board") return parts.length > 3 ? `board/${parts[2]}` : "board";
   return parts[1].replace(/\.ts$/, "");
@@ -161,14 +152,15 @@ test("backend source graph is acyclic and respects the domain DAG", () => {
     }
   }
 
-  // board/shared stays pure: no Node IO, no upper board or app domains, and only marked as external input.
+  // board/shared stays pure: no Node IO and only the allowlisted marked parser externally.
+  const ALLOWED_SHARED_PACKAGES = new Set(["marked"]);
   for (const file of graph.files.filter(entry => entry.startsWith("src/board/shared/"))) {
     for (const specifier of graph.specifiers.get(file) ?? []) {
       if (specifier.startsWith(".")) continue;
       const base = specifier.startsWith("node:") ? specifier.slice(5) : specifier.split("/")[0];
       assert.equal(specifier.startsWith("node:") || NODE_BUILTINS.has(base), false,
         `${file} must not import Node IO ${specifier}`);
-      assert.equal(specifier, "marked", `${file} has unexpected external import ${specifier}`);
+      assert.ok(ALLOWED_SHARED_PACKAGES.has(specifier), `${file} imports unexpected external package ${specifier}`);
     }
     for (const target of graph.edges.get(file) ?? []) {
       assert.ok(target.startsWith("src/board/shared/"), `${file} must not import outside board/shared: ${target}`);
@@ -176,7 +168,7 @@ test("backend source graph is acyclic and respects the domain DAG", () => {
   }
 });
 
-test("backend modules stay under 500 lines and core keeps only thin compatibility re-exports", () => {
+test("backend modules stay under 500 lines and src keeps the current modular layout", () => {
   const files = backendFiles();
   let maxLines = 0;
   let maxFile = "";
@@ -190,17 +182,7 @@ test("backend modules stay under 500 lines and core keeps only thin compatibilit
   }
   assert.ok(maxLines > 100, `expected real backend modules, max was ${maxFile} (${maxLines})`);
 
-  const coreDir = join(SRC, "core");
-  const coreFiles = readdirSync(coreDir).sort();
-  assert.deepEqual(coreFiles, [...ALLOWED_CORE].sort(), "src/core may only contain the 5 parallel frontend compatibility shims");
-  for (const name of coreFiles) {
-    const content = readFileSync(join(coreDir, name), "utf8");
-    const lines = content.split("\n").length;
-    assert.ok(lines <= 10, `src/core/${name} has ${lines} lines; compatibility shims must stay at or below 10 lines`);
-    assert.match(content, /^\/\//, `src/core/${name} must document its canonical source`);
-    assert.match(content, /export \* from "\.\.\/(?:workspace|board\/shared)\/[^"]+\.js";/,
-      `src/core/${name} must re-export its canonical module`);
-  }
+  assert.equal(existsSync(join(SRC, "core")), false, "src modules live under workspace/, config/, board/, runner/, tools/ and adapters/");
 });
 
 

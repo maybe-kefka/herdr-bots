@@ -1,5 +1,5 @@
 import type { Terminal } from "@xterm/xterm";
-import type { MouseTrackingFilterState } from "../../../core/terminal-stream.js";
+import type { MouseTrackingFilterState } from "../../../board/shared/terminal-stream.js";
 
 export interface TerminalSessionRefs {
   hostRef: { current: HTMLDivElement | null };

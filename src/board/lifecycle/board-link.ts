@@ -3,6 +3,7 @@ import { baseUrlFor, isPidAlive, isRecord, postBoardJson, postBoardJsonSync, pro
 import { hcGetTerminal, hcRun, type HcExecOptions } from "../hc/cli.js";
 import { cliEntryPath } from "../../workspace/paths.js";
 import { shouldUsePlainTui } from "../tui/mode.js";
+import { sleep } from "./helpers.js";
 import type { BoardTui } from "../tui/index.js";
 
 export interface BoardLinkPlanState {
@@ -171,10 +172,6 @@ export function terminateBoardLinkTerminal(link: BoardLinkSpawnResult, options: 
   const info = readBoardServerInfo(link.hostHome);
   if (info) postBoardJsonSync(info, "POST", "/api/sessions/release", { sessionId: link.sessionId }, 1500);
   hcRun(["rm", link.id], { env, timeout: 4000 });
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise(resolvePromise => setTimeout(resolvePromise, ms));
 }
 
 export async function runBoardLinkMode(options: BoardLinkModeOptions): Promise<number> {

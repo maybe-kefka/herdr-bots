@@ -43,3 +43,13 @@ test("all offline schema properties provide editor documentation", () => {
     check(JSON.parse(bundled), file);
   }
 });
+
+test("schema descriptions cover current launch, trust, board and tools controls", () => {
+  const config = readFileSync(join(PACKAGE_ROOT, "assets/schemas/config.schema.json"), "utf8");
+  for (const field of ["launches", "trustedRoots", "board", "tools", "skills", "launch"]) {
+    assert.ok(config.includes(`"${field}"`), `config schema must describe ${field}`);
+  }
+  assert.match(config, /fallback/i);
+  const skill = JSON.parse(readFileSync(join(PACKAGE_ROOT, "skills/herdr-bots/package.json"), "utf8"));
+  assert.deepEqual(Object.keys(skill).sort(), ["bin", "engines", "name", "private", "version"]);
+});

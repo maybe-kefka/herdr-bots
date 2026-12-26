@@ -1,5 +1,5 @@
 import type { Terminal } from "@xterm/xterm";
-import { findLastContentRow, resolveScrollTargetRow, cursorScrollTop } from "../../../core/terminal-scroll.js";
+import { findLastContentRow, resolveScrollTargetRow, cursorScrollTop } from "../../../board/shared/terminal-scroll.js";
 
 export function positiveInt(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.floor(value) : null;

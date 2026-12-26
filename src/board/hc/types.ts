@@ -73,3 +73,9 @@ export interface ConnectWaiter {
   resolve: () => void;
   reject: (error: Error) => void;
 }
+
+export interface ParsedHcCliResult {
+  result: unknown;
+  error: string | null;
+  errorKind: string | null;
+}
