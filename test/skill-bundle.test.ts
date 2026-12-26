@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
-  cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync,
+  cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -39,7 +39,15 @@ function fixture(t: TestContext) {
   write(".gitignore", "node_modules\nglobal-config\n");
   mkdirSync(path("src/adapters"), { recursive: true });
   mkdirSync(path("assets"));
-  write("src/entry.ts", 'import colors from "picocolors"; console.log(colors.green(__HERDR_BOTS_VERSION__));');
+  write("src/entry.ts", [
+    'import colors from "picocolors";',
+    'if (process.argv.includes("--lazy")) {',
+    '  const mod = await import("./lazy.js");',
+    '  console.log(mod.lazy);',
+    '}',
+    'console.log(colors.green(__HERDR_BOTS_VERSION__));',
+  ].join("\n"));
+  write("src/lazy.ts", 'export const lazy = "lazy-chunk";\n');
   write("src/adapters/old.ts", "export default 1;");
   write("assets/a file", "original");
   mkdirSync(path("src/board-ui/app/styles"), { recursive: true });
@@ -62,6 +70,62 @@ function fixture(t: TestContext) {
   }
   return { path, write, run, git, install, bundle, reject };
 }
+
+test("splitting emits entry-only shebang and deterministic chunks that run standalone", t => {
+  const { path, bundle, run, git } = fixture(t);
+  const entry = path(`${output}/bots.mjs`);
+  assert.ok(existsSync(path(`${output}/chunks`)), "splitting must emit scripts/chunks");
+  const chunkFiles = readdirSync(path(`${output}/chunks`)).filter(name => name.endsWith(".mjs")).sort();
+  assert.ok(chunkFiles.length > 0, "dynamic import must emit at least one chunk");
+  const entrySource = readFileSync(entry, "utf8");
+  assert.ok(entrySource.startsWith("#!/usr/bin/env node\n"), "entry keeps the shebang");
+  assert.match(entrySource, /import\("\.\/chunks\//, "entry points to split chunks");
+  for (const name of chunkFiles) {
+    const source = readFileSync(path(`${output}/chunks/${name}`), "utf8");
+    assert.equal(source.startsWith("#!"), false, `${name} must not carry the entry shebang`);
+    assert.equal(source.includes("__herdrCreateRequire"), false, `${name} must not repeat the entry createRequire banner`);
+  }
+  const snapshot = () => ({
+    entry: readFileSync(entry),
+    chunks: chunkFiles.map(name => [name, readFileSync(path(`${output}/chunks/${name}`))] as const),
+  });
+  const first = snapshot();
+  bundle();
+  const second = snapshot();
+  assert.deepEqual(second.chunks.map(([name]) => name), first.chunks.map(([name]) => name), "chunk names stay deterministic");
+  assert.equal(Buffer.compare(second.entry, first.entry), 0, "entry bytes stay deterministic");
+  for (let index = 0; index < first.chunks.length; index += 1) {
+    assert.equal(Buffer.compare(second.chunks[index][1], first.chunks[index][1]), 0, `${first.chunks[index][0]} bytes stay deterministic`);
+  }
+  const version = run(true, process.execPath, `${output}/bots.mjs`);
+  assert.match(version, /0\.1\.0/);
+  const lazy = run(true, process.execPath, `${output}/bots.mjs`, "--lazy");
+  assert.match(lazy, /lazy-chunk/);
+  assert.ok(git("ls-files", "--stage").length > 0);
+});
+
+test("real commits reject missing, stale and tampered split chunks", t => {
+  const { git, install, write, path, reject, bundle } = fixture(t);
+  install();
+  const chunkDir = `${output}/chunks`;
+  const chunkNames = readdirSync(path(chunkDir)).filter(name => name.endsWith(".mjs")).sort();
+  assert.ok(chunkNames.length > 0, "fixture must have at least one chunk");
+  const chunkFile = `${chunkDir}/${chunkNames[0]}`;
+  git("rm", chunkFile);
+  reject(/chunks|bots\.mjs/);
+  git("restore", "--source=HEAD", "--staged", "--worktree", output);
+
+  write(`${chunkDir}/stale-000.mjs`, "export const stale = true;\n");
+  git("add", `${chunkDir}/stale-000.mjs`);
+  reject(/stale-000/);
+  rmSync(path(`${chunkDir}/stale-000.mjs`), { force: true });
+  git("restore", "--source=HEAD", "--staged", "--worktree", output);
+
+  write(chunkFile, `${readFileSync(path(chunkFile), "utf8")}\n// tampered\n`);
+  git("add", chunkFile);
+  reject(new RegExp(chunkNames[0].replace(/\./g, "\\.")));
+  git("restore", "--source=HEAD", "--staged", "--worktree", output);
+});
 
 test("bundling removes obsolete adapters after a rename and deletion", t => {
   const { path, bundle } = fixture(t);

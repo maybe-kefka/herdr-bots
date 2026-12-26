@@ -384,7 +384,7 @@ function npmGlobalPaths(prefix) {
 function run() {
   expect(existsSync(packagedSkill), `packaged skill missing at ${packagedSkill}`);
   for (const rel of [
-    "package.json", "scripts/bots.mjs", "SKILL.md", "references", "scripts/adapters", "scripts/assets",
+    "package.json", "scripts/bots.mjs", "SKILL.md", "references", "scripts/chunks", "scripts/adapters", "scripts/assets",
   ]) {
     expect(existsSync(join(packagedSkill, rel)), `packaged skill is missing ${rel}`);
   }

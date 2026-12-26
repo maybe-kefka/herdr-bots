@@ -20,6 +20,12 @@ function resolveAssetsRoot(): { packageRoot: string; assetsDir: string } {
   if (isDir(siblingAssets)) {
     return { packageRoot: MODULE_DIR, assetsDir: siblingAssets };
   }
+  // Split bundles load shared modules from <skill>/scripts/chunks/, beside <skill>/scripts/assets/.
+  const scriptsDir = resolve(MODULE_DIR, "..");
+  const parentAssets = resolve(scriptsDir, "assets");
+  if (basename(MODULE_DIR) === "chunks" && isDir(parentAssets)) {
+    return { packageRoot: scriptsDir, assetsDir: parentAssets };
+  }
   const repoRoot = resolve(MODULE_DIR, "..", "..");
   return { packageRoot: repoRoot, assetsDir: resolve(repoRoot, "assets") };
 }

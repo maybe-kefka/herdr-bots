@@ -25,6 +25,7 @@ export class BoardTuiApp extends BoardTuiAppRender {
       this.scope = cycleScope(this.scope);
       this.inboxFocus = "list";
       this.formFieldIndex = 0;
+      this.refreshFeedDiagramIfActive();
       this.requestRender();
       return;
     }
@@ -37,7 +38,7 @@ export class BoardTuiApp extends BoardTuiAppRender {
           "收件箱: j/k 选卡 · Enter 编辑/查看 · v 筛选 · f 附件 · R 重试 · T 转发 · s 提交",
           "表单: j/k 选字段 · Enter 编辑 · Esc 返回列表",
           "子树: j/k 选终端 · Enter 折叠 · h 历史 · p 窥屏 · m 插话 · i 中断 · x 清理 · X 清理全部",
-          "动态: j/k 浏览 · Enter 跳转 · o 打开 Web UI · q 退出",
+          "动态: j/k 浏览 · Enter 跳转 · g 切图/列表 · o 打开 Web UI · q 退出",
         ],
         note: "查看与操作均复用单实例看板；离线 inbox 仅可读写当前工作区卡片。",
       });
@@ -113,6 +114,22 @@ export class BoardTuiApp extends BoardTuiAppRender {
     }
 
     if (this.view === "feed") {
+      if (char === "g") { this.toggleFeedDiagram(); return; }
+      if (this.feedMode === "diagram") {
+        if (char === "j" || matchesKey(data, Key.down)) { this.scrollFeedDiagram(1); return; }
+        if (char === "k" || matchesKey(data, Key.up)) { this.scrollFeedDiagram(-1); return; }
+        if (matchesKey(data, Key.pageDown) || matchesKey(data, Key.ctrl("f")) || char === " ") {
+          this.scrollFeedDiagram(this.feedDiagramPageSize());
+          return;
+        }
+        if (matchesKey(data, Key.pageUp) || matchesKey(data, Key.ctrl("b"))) {
+          this.scrollFeedDiagram(-this.feedDiagramPageSize());
+          return;
+        }
+        if (matchesKey(data, Key.home)) { this.setFeedDiagramScroll(0); return; }
+        if (matchesKey(data, Key.end)) { this.setFeedDiagramScroll(Number.MAX_SAFE_INTEGER); return; }
+        return;
+      }
       if (char === "j") { this.moveFeedSelection(1); return; }
       if (char === "k") { this.moveFeedSelection(-1); return; }
       if (matchesKey(data, Key.down)) { this.moveFeedSelection(1); return; }

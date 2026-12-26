@@ -4,8 +4,9 @@ import {
 } from "./pi-tui.js";
 import { cyan, dim, fitText, osc8Link, red } from "./ansi.js";
 import { printableChar } from "./format.js";
-import { stripAnsiEscapes, wrapDisplayLines, wrapPreviewContent } from "./state.js";
+import { isMarkdownPath, stripAnsiEscapes, wrapDisplayLines, wrapPreviewContent } from "./state.js";
 import { BaseModal } from "./modals-base.js";
+import { hasMermaidFence, renderMarkdownPreviewLines } from "./mermaid.js";
 
 export class InfoModal extends BaseModal {
   readonly titleText: string;
@@ -117,12 +118,16 @@ export class PreviewModal extends BaseModal {
   private error: string | null = null;
   private scroll = 0;
   private loadToken = 0;
+  private renderToken = 0;
+  private mermaidKey: string | null = null;
   private renderedLines: string[] = [];
   private renderedWidth = 0;
+  private renderedContent: string | null = null;
 
   override dispose(): void {
     super.dispose();
     this.loadToken += 1;
+    this.renderToken += 1;
   }
 
   private redraw(): void {
@@ -155,12 +160,20 @@ export class PreviewModal extends BaseModal {
     this.error = null;
     this.content = null;
     this.renderedLines = [];
+    this.renderedWidth = 0;
+    this.renderedContent = null;
+    this.mermaidKey = null;
     const token = ++this.loadToken;
+    this.renderToken += 1;
     this.redraw();
     try {
       const data = await this.loadFile(this.files[this.index]);
       if (token !== this.loadToken || this.disposed) return;
       this.content = data.content;
+      this.renderedLines = [];
+      this.renderedWidth = 0;
+      this.renderedContent = null;
+      this.mermaidKey = null;
       this.loading = false;
       this.redraw();
     } catch (error) {
@@ -175,6 +188,33 @@ export class PreviewModal extends BaseModal {
     return Math.max(3, this.getRows() - 10);
   }
 
+  private async renderMermaidContent(
+    loadToken: number,
+    renderToken: number,
+    width: number,
+    path: string,
+    content: string,
+  ): Promise<void> {
+    try {
+      const lines = await renderMarkdownPreviewLines(content, width);
+      if (this.disposed || loadToken !== this.loadToken || renderToken !== this.renderToken) return;
+      this.renderedLines = lines;
+      this.renderedWidth = width;
+      this.renderedContent = content;
+    } catch (error) {
+      if (this.disposed || loadToken !== this.loadToken || renderToken !== this.renderToken) return;
+      const reason = error instanceof Error ? error.message : String(error);
+      this.renderedLines = [red(`Mermaid 预览失败，已回退原文: ${reason}`), ...wrapPreviewContent(path, content, width)];
+      this.renderedWidth = width;
+      this.renderedContent = content;
+    } finally {
+      if (!this.disposed && loadToken === this.loadToken) {
+        if (renderToken === this.renderToken) this.mermaidKey = null;
+        this.redraw();
+      }
+    }
+  }
+
   renderBody(width: number): string[] {
     const path = this.files[this.index] ?? "";
     const headerParts = [`文件 ${this.index + 1}/${this.files.length || 1}`, path];
@@ -185,9 +225,26 @@ export class PreviewModal extends BaseModal {
       lines.push(red(`预览失败: ${this.error}`));
     } else {
       const content = this.content ?? "";
-      if (this.renderedWidth !== width || this.renderedLines.length === 0) {
-        this.renderedLines = wrapPreviewContent(path, content, width);
-        this.renderedWidth = width;
+      const cacheValid = this.renderedContent === content && this.renderedWidth === width && this.renderedLines.length > 0;
+      if (!cacheValid) {
+        const needsMermaid = isMarkdownPath(path) && hasMermaidFence(content);
+        if (needsMermaid) {
+          const key = `${this.loadToken}:${width}`;
+          if (this.mermaidKey !== key) {
+            const renderToken = ++this.renderToken;
+            this.mermaidKey = key;
+            this.renderedLines = [dim("正在渲染 Mermaid 图...")];
+            this.renderedWidth = width;
+            this.renderedContent = null;
+            void this.renderMermaidContent(this.loadToken, renderToken, width, path, content);
+          }
+        } else {
+          this.renderToken += 1;
+          this.mermaidKey = null;
+          this.renderedLines = wrapPreviewContent(path, content, width);
+          this.renderedWidth = width;
+          this.renderedContent = content;
+        }
       }
       const total = this.renderedLines.length;
       const visibleRows = this.pageSize();
