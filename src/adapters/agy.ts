@@ -13,7 +13,7 @@ import type {
   SkillListing,
 } from "../types.js";
 import { renderAvailableTools } from "../tools/prompt.js";
-import { renderPromptSection } from "../workspace/prompt-sections.js";
+import { renderPromptSection, renderSkillsSection } from "../workspace/prompt-sections.js";
 import { discoverSkillsFromPaths } from "../workspace/skill-discovery.js";
 
 export const AGY_PROMPT_BYTE_LIMIT = 20_000;
@@ -220,13 +220,15 @@ export function splitAgyPrompt(plan: ComposedPromptPlan, rendered: string, limit
     }
   }
   flush();
-  if (plan.tools?.length) {
-    const toolsBlock = renderAvailableTools(plan.tools);
+  const extraBlocks: string[] = [];
+  if (plan.skills !== undefined) extraBlocks.push(renderSkillsSection(plan.skills));
+  if (plan.tools?.length) extraBlocks.push(renderAvailableTools(plan.tools));
+  for (const block of extraBlocks) {
     const last = chunks.at(-1);
-    if (last && last.endsWith(close) && Buffer.byteLength(last + toolsBlock, "utf8") <= limit) {
-      chunks[chunks.length - 1] = last + toolsBlock;
+    if (last && last.endsWith(close) && Buffer.byteLength(last + block, "utf8") <= limit) {
+      chunks[chunks.length - 1] = last + block;
     } else {
-      chunks.push(toolsBlock);
+      chunks.push(block);
     }
   }
   return chunks;

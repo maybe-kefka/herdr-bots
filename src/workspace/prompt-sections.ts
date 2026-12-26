@@ -1,4 +1,4 @@
-import type { PromptFileEntry } from "../types.js";
+import type { PromptFileEntry, SkillIndexEntry } from "../types.js";
 
 export const PROMPT_SECTION_TAGS: Record<PromptFileEntry["layer"], string> = {
   session: "session_rules",
@@ -23,4 +23,23 @@ export function xmlEscape(value: string): string {
 export function renderPromptSection(source: PromptFileEntry, body: string): string {
   const tag = PROMPT_SECTION_TAGS[source.layer];
   return `<${tag} source="${xmlEscape(source.path)}">\n${body}\n</${tag}>`;
+}
+
+export function renderSkillsSection(skills: SkillIndexEntry[]): string {
+  const entries = skills.map((skill) =>
+    [
+      "  <skill>",
+      `    <name>${xmlEscape(skill.name)}</name>`,
+      `    <description>${xmlEscape(skill.description)}</description>`,
+      `    <location>${xmlEscape(skill.location)}</location>`,
+      "  </skill>",
+    ].join("\n")
+  );
+  return [
+    "<available_skills>",
+    "Read a skill's SKILL.md only when a task matches its description; use `bots skills read <name>` and load skills progressively instead of loading every file up front.",
+    ...entries,
+    "</available_skills>",
+    "",
+  ].join("\n");
 }

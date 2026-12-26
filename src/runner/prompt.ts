@@ -11,9 +11,20 @@ import { launcherFiles, WINDOWS_LAUNCHER_HELPER } from "./launchers.js";
 import { formatCommand } from "./shell.js";
 
 function publishTemp(temp: string, destination: string): void {
-  // POSIX rename replaces the destination atomically; Windows needs the old file removed first.
-  if (process.platform === "win32") rmSync(destination, { force: true });
-  renameSync(temp, destination);
+  // rename(2)/MoveFileExW(MOVEFILE_REPLACE_EXISTING) replace the target atomically without removing it first.
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      renameSync(temp, destination);
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if ((code === "EPERM" || code === "EBUSY" || code === "EACCES") && attempt < 4) {
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10 * (attempt + 1));
+        continue;
+      }
+      throw error;
+    }
+  }
 }
 
 function atomicWriteText(destination: string, content: string, mode?: number): void {
@@ -71,11 +82,13 @@ function pruneUnmanaged(directory: string, desired: Set<string>, keep?: (file: s
   }
 }
 
-function materializeBundleFiles(composed: ComposedPromptPlan): void {
-  const bundleDir = dirname(composed.outputPath);
-  const promptFiles = composed.promptLayers?.length
+function composedPromptFiles(composed: ComposedPromptPlan): Array<{ path: string; content: string }> {
+  return composed.promptLayers?.length
     ? composed.promptLayers
     : [{ path: composed.outputPath, content: renderComposedPrompt(composed) }];
+}
+
+function writeComposedFiles(composed: ComposedPromptPlan, promptFiles: Array<{ path: string; content: string }>): void {
   for (const layer of promptFiles) {
     atomicWriteText(layer.path, layer.content);
   }
@@ -85,6 +98,12 @@ function materializeBundleFiles(composed: ComposedPromptPlan): void {
   for (const copy of composed.resourceCopies ?? []) {
     atomicCopyFile(copy.source, copy.destination);
   }
+}
+
+function materializeBundleFiles(composed: ComposedPromptPlan): void {
+  const bundleDir = dirname(composed.outputPath);
+  const promptFiles = composedPromptFiles(composed);
+  writeComposedFiles(composed, promptFiles);
   const desired = new Set<string>();
   for (const file of promptFiles) desired.add(resolve(file.path));
   for (const file of composed.generatedFiles ?? []) desired.add(resolve(file.path));
@@ -106,18 +125,7 @@ export function materializeComposedPrompt(composed: ComposedPromptPlan): void {
     materializeBundleFiles(composed);
     return;
   }
-  const promptFiles = composed.promptLayers?.length
-    ? composed.promptLayers
-    : [{ path: composed.outputPath, content: renderComposedPrompt(composed) }];
-  for (const layer of promptFiles) {
-    atomicWriteText(layer.path, layer.content);
-  }
-  for (const file of composed.generatedFiles ?? []) {
-    atomicWriteText(file.path, file.content, file.mode);
-  }
-  for (const copy of composed.resourceCopies ?? []) {
-    atomicCopyFile(copy.source, copy.destination);
-  }
+  writeComposedFiles(composed, composedPromptFiles(composed));
 }
 
 export function materializeToolIndex(plan: ToolIndexPlan): void {

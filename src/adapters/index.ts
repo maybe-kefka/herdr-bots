@@ -24,7 +24,7 @@ import { discoverSkillsFromPaths, resolveSkills } from "../workspace/skills.js";
 import { renderAvailableTools, resolveTools, toolIndexEntries } from "../tools/index.js";
 import { resolveProjectTrust } from "../config/project-trust.js";
 import { AdapterRegistry } from "../config/adapter-registry.js";
-import { renderPromptSection, xmlEscape } from "../workspace/prompt-sections.js";
+import { renderPromptSection, renderSkillsSection } from "../workspace/prompt-sections.js";
 
 export const SESSION_RULES_PATH = join(ASSETS_DIR, "session-rules.md");
 
@@ -51,22 +51,7 @@ export function renderComposedPrompt(plan: ComposedPromptPlan): string {
   const sections = plan.sources.map((source) => renderPromptSection(source, readFileSync(source.path, "utf8").trim()));
   let rendered = `<herdr_bots_context>\n${sections.join("\n")}\n</herdr_bots_context>\n`;
   if (plan.skills !== undefined) {
-    const entries = plan.skills.map((skill) =>
-      [
-        "  <skill>",
-        `    <name>${xmlEscape(skill.name)}</name>`,
-        `    <description>${xmlEscape(skill.description)}</description>`,
-        `    <location>${xmlEscape(skill.location)}</location>`,
-        "  </skill>",
-      ].join("\n")
-    );
-    rendered += [
-      "<available_skills>",
-      "Read a skill's SKILL.md only when a task matches its description; use `bots skills read <name>` and load skills progressively instead of loading every file up front.",
-      ...entries,
-      "</available_skills>",
-      "",
-    ].join("\n");
+    rendered += renderSkillsSection(plan.skills);
   }
   if (plan.tools?.length) {
     rendered += renderAvailableTools(plan.tools);

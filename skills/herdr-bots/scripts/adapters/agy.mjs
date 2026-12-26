@@ -47,6 +47,24 @@ function renderPromptSection(source, body) {
 ${body}
 </${tag}>`;
 }
+function renderSkillsSection(skills) {
+  const entries = skills.map(
+    (skill) => [
+      "  <skill>",
+      `    <name>${xmlEscape2(skill.name)}</name>`,
+      `    <description>${xmlEscape2(skill.description)}</description>`,
+      `    <location>${xmlEscape2(skill.location)}</location>`,
+      "  </skill>"
+    ].join("\n")
+  );
+  return [
+    "<available_skills>",
+    "Read a skill's SKILL.md only when a task matches its description; use `bots skills read <name>` and load skills progressively instead of loading every file up front.",
+    ...entries,
+    "</available_skills>",
+    ""
+  ].join("\n");
+}
 
 // src/workspace/skill-discovery.ts
 import { lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
@@ -332,13 +350,15 @@ function splitAgyPrompt(plan, rendered, limit = AGY_PROMPT_BYTE_LIMIT) {
     }
   }
   flush();
-  if (plan.tools?.length) {
-    const toolsBlock = renderAvailableTools(plan.tools);
+  const extraBlocks = [];
+  if (plan.skills !== void 0) extraBlocks.push(renderSkillsSection(plan.skills));
+  if (plan.tools?.length) extraBlocks.push(renderAvailableTools(plan.tools));
+  for (const block of extraBlocks) {
     const last = chunks.at(-1);
-    if (last && last.endsWith(close) && Buffer.byteLength(last + toolsBlock, "utf8") <= limit) {
-      chunks[chunks.length - 1] = last + toolsBlock;
+    if (last && last.endsWith(close) && Buffer.byteLength(last + block, "utf8") <= limit) {
+      chunks[chunks.length - 1] = last + block;
     } else {
-      chunks.push(toolsBlock);
+      chunks.push(block);
     }
   }
   return chunks;
