@@ -53,8 +53,7 @@ export function ItemDetail({
   const key = itemKey(item);
   const itemFiles = item.files ?? [];
   const linkedArtifacts = (item.artifacts ?? [])
-    .map(id => artifacts.find(artifact => artifact.home === item.home && artifact.id === id)
-      ?? artifacts.find(artifact => artifact.id === id))
+    .map(id => artifacts.find(artifact => artifact.home === item.home && artifact.id === id))
     .filter((artifact): artifact is ArtifactView => Boolean(artifact));
   const [openArtifactKey, setOpenArtifactKey] = useState<string | null>(null);
   useEffect(() => {

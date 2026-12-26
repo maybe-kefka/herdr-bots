@@ -4,11 +4,20 @@ export function artifactKey(artifact: Pick<ArtifactView, "home" | "id">): string
   return `${artifact.home}|${artifact.id}`;
 }
 
-export function sortArtifacts(list: ArtifactView[]): ArtifactView[] {
-  return list.slice().sort((a, b) =>
-    String(b.updatedAt ?? "").localeCompare(String(a.updatedAt ?? "")) ||
+export interface ArtifactSortLike {
+  home: string;
+  id: string;
+  updatedAt?: string;
+}
+
+export function compareArtifacts(a: ArtifactSortLike, b: ArtifactSortLike): number {
+  return String(b.updatedAt ?? "").localeCompare(String(a.updatedAt ?? "")) ||
     String(a.home ?? "").localeCompare(String(b.home ?? "")) ||
-    String(a.id ?? "").localeCompare(String(b.id ?? "")));
+    String(a.id ?? "").localeCompare(String(b.id ?? ""));
+}
+
+export function sortArtifacts(list: ArtifactView[]): ArtifactView[] {
+  return list.slice().sort(compareArtifacts);
 }
 
 export function artifactKindLabel(kind: ArtifactKind): string {

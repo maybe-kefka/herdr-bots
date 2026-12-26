@@ -204,7 +204,8 @@ export function App() {
   jumpRef.current = jumpToItem;
 
   const jumpToArtifact = (artifactId: string): boolean => {
-    const artifact = artifactsRef.current.find(entry => entry.id === artifactId);
+    const artifact = artifactsRef.current.find(entry => entry.id === artifactId && entry.home === hostHome)
+      ?? artifactsRef.current.find(entry => entry.id === artifactId);
     if (!artifact) return false;
     setSelectedWorkspace("all");
     closeFile();

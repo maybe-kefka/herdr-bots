@@ -15,6 +15,7 @@ export const ARTIFACT_TEXT_LIMIT = 256 * 1024;
 export const ARTIFACT_ENTRIES_MAX = 500;
 export const ARTIFACT_ENTRIES_MAX_DEPTH = 6;
 
+const ARTIFACT_KINDS = new Set<ArtifactKind>(["html", "images", "markdown", "file", "url"]);
 const IMAGE_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg"]);
 const HTML_EXTENSIONS = new Set([".html", ".htm"]);
 const MARKDOWN_EXTENSIONS = new Set([".md", ".markdown"]);
@@ -126,10 +127,6 @@ function isDirectoryTarget(path: string): boolean {
   }
 }
 
-function existingEntryAlias(): string {
-  return "index.html";
-}
-
 function classifyLocalTarget(source: string, entryOption?: string | null): { kind: ArtifactKind; entry: string | null } {
   if (!isDirectoryTarget(source)) {
     if (entryOption !== undefined && entryOption !== null && String(entryOption).trim() !== "") {
@@ -137,7 +134,7 @@ function classifyLocalTarget(source: string, entryOption?: string | null): { kin
     }
     return { kind: artifactKindForFile(source), entry: null };
   }
-  const htmlAlias = existingEntryAlias();
+  const htmlAlias = "index.html";
   if (entryOption !== undefined && entryOption !== null && String(entryOption).trim() !== "") {
     const chosen = normalizeRelative(String(entryOption));
     const resolved = resolveEntryFile(source, chosen);
@@ -219,9 +216,16 @@ export function readArtifactOrNull(home: string, id: string): BoardArtifact | nu
   if (!isValidArtifactId(id)) return null;
   const raw = readJsonFile<unknown>(boardArtifactFile(home, id));
   if (!isRecord(raw)) return null;
+  const validKind = typeof raw.kind === "string" && ARTIFACT_KINDS.has(raw.kind as ArtifactKind);
+  const validSourceType = raw.sourceType === "local" || raw.sourceType === "url";
+  const kindMatchesSource = validKind && validSourceType &&
+    (raw.sourceType === "url" ? raw.kind === "url" : raw.kind !== "url");
+  const localTokenValid = raw.sourceType !== "local" ||
+    (typeof raw.readToken === "string" && raw.readToken.length > 0);
   if (typeof raw.id !== "string" || raw.id !== id || typeof raw.title !== "string" ||
-      typeof raw.source !== "string" || (raw.sourceType !== "local" && raw.sourceType !== "url") ||
-      typeof raw.kind !== "string" || typeof raw.createdAt !== "string" || typeof raw.updatedAt !== "string") {
+      typeof raw.source !== "string" || !raw.source.trim() ||
+      !validKind || !validSourceType || !kindMatchesSource || !localTokenValid ||
+      typeof raw.createdAt !== "string" || typeof raw.updatedAt !== "string") {
     return null;
   }
   return {
@@ -233,7 +237,7 @@ export function readArtifactOrNull(home: string, id: string): BoardArtifact | nu
     sourceType: raw.sourceType as ArtifactSourceType,
     source: raw.source,
     entry: typeof raw.entry === "string" ? raw.entry : null,
-    readToken: typeof raw.readToken === "string" ? raw.readToken : null,
+    readToken: raw.sourceType === "local" ? raw.readToken as string : null,
     home: typeof raw.home === "string" ? raw.home : home,
     createdAt: raw.createdAt,
     updatedAt: raw.updatedAt,
@@ -267,9 +271,8 @@ export function addArtifact(options: AddArtifactOptions): AddArtifactResult {
   let source: string;
   let kind: ArtifactKind;
   let entry: string | null = null;
-  let urlText = null as string | null;
   const looksWindowsPath = /^[A-Za-z]:[\\/]/.test(rawTarget);
-  urlText = looksWindowsPath ? "" : normalizeUrlTarget(rawTarget);
+  const urlText = looksWindowsPath ? "" : normalizeUrlTarget(rawTarget);
   if (urlText) {
     sourceType = "url";
     source = urlText;
@@ -282,9 +285,6 @@ export function addArtifact(options: AddArtifactOptions): AddArtifactResult {
     entry = classified.entry;
   }
   const existing = name ? readArtifactOrNull(home, name) : null;
-  if (existing && existing.sourceType === "local" && sourceType === "url") {
-    // updating a local registration to an external URL drops its sandbox token
-  }
   const now = new Date().toISOString();
   const id = name ?? newArtifactId();
   const defaultTitle = sourceType === "url"
@@ -412,16 +412,3 @@ export function readArtifactText(
   };
 }
 
-export function artifactDisplayName(artifact: BoardArtifact): string {
-  return artifact.name ?? basename(artifact.source);
-}
-
-export function artifactRelativeKey(home: string, id: string): string {
-  return `${resolve(home)}|${id}`;
-}
-
-export function artifactCanvasPath(artifact: BoardArtifact): string | null {
-  if (artifact.sourceType !== "local" || !artifact.readToken) return null;
-  if (artifactIsDirectory(artifact)) return `/a/${artifact.readToken}/`;
-  return `/a/${artifact.readToken}/${encodeURIComponent(basename(artifact.source))}`;
-}

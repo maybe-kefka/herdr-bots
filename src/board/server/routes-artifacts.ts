@@ -195,44 +195,44 @@ export abstract class BoardServerArtifactRoutes extends BoardServerUnified {
       sendSandboxText(res, 405, "Method not allowed\n", { Allow: "GET, HEAD" });
       return;
     }
-    const pathname = url.pathname;
-    if (!pathname.startsWith("/a/")) {
-      sendSandboxText(res, 404, "Not found\n");
-      return;
-    }
-    const raw = pathname.slice(3);
-    const slash = raw.indexOf("/");
-    const rawToken = slash < 0 ? raw : raw.slice(0, slash);
-    const token = safeDecodeSegment(rawToken);
-    const artifact = token === null ? null : this.findArtifactByToken(token);
-    if (!artifact || !artifact.readToken) {
-      sendSandboxText(res, 404, "Not found\n");
-      return;
-    }
-    const isDirectory = artifactIsDirectory(artifact);
-    if (isDirectory && slash < 0) {
-      res.writeHead(302, {
-        ...SANDBOX_HEADERS,
-        Location: `/a/${encodeURIComponent(artifact.readToken)}/`,
-        "Content-Length": "0",
-      });
-      res.end();
-      return;
-    }
-    const restRaw = slash < 0 ? "" : raw.slice(slash);
-    const relRaw = restRaw.startsWith("/") ? restRaw.slice(1) : restRaw;
-    const segments: string[] = [];
-    for (const rawSegment of relRaw.split("/")) {
-      if (rawSegment === "") continue;
-      const segment = safeDecodeSegment(rawSegment);
-      if (segment === null || !segment || segment === "." || segment === ".." ||
-          segment.includes("/") || segment.includes("\\") || segment.includes("\0")) {
-        sendSandboxText(res, 403, "Forbidden\n");
+    try {
+      const pathname = url.pathname;
+      if (!pathname.startsWith("/a/")) {
+        sendSandboxText(res, 404, "Not found\n");
         return;
       }
-      segments.push(segment);
-    }
-    try {
+      const raw = pathname.slice(3);
+      const slash = raw.indexOf("/");
+      const rawToken = slash < 0 ? raw : raw.slice(0, slash);
+      const token = safeDecodeSegment(rawToken);
+      const artifact = token === null ? null : this.findArtifactByToken(token);
+      if (!artifact || !artifact.readToken) {
+        sendSandboxText(res, 404, "Not found\n");
+        return;
+      }
+      const isDirectory = artifactIsDirectory(artifact);
+      if (isDirectory && slash < 0) {
+        res.writeHead(302, {
+          ...SANDBOX_HEADERS,
+          Location: `/a/${encodeURIComponent(artifact.readToken)}/`,
+          "Content-Length": "0",
+        });
+        res.end();
+        return;
+      }
+      const restRaw = slash < 0 ? "" : raw.slice(slash);
+      const relRaw = restRaw.startsWith("/") ? restRaw.slice(1) : restRaw;
+      const segments: string[] = [];
+      for (const rawSegment of relRaw.split("/")) {
+        if (rawSegment === "") continue;
+        const segment = safeDecodeSegment(rawSegment);
+        if (segment === null || !segment || segment === "." || segment === ".." ||
+            segment.includes("/") || segment.includes("\\") || segment.includes("\0")) {
+          sendSandboxText(res, 403, "Forbidden\n");
+          return;
+        }
+        segments.push(segment);
+      }
       const resolved = resolveArtifactFile(artifact, segments.join("/"));
       const data = readFileSync(resolved.file);
       const headers = {
@@ -248,8 +248,10 @@ export abstract class BoardServerArtifactRoutes extends BoardServerUnified {
         else if (error.statusCode === 403) sendSandboxText(res, 403, "Forbidden\n");
         else if (error.statusCode === 400) sendSandboxText(res, 400, "Bad request\n");
         else sendSandboxText(res, 404, "Not found\n");
-      } else {
+      } else if (!res.headersSent) {
         sendSandboxText(res, 500, "Artifact unavailable\n");
+      } else if (!res.writableEnded) {
+        try { res.end(); } catch { /* already closed */ }
       }
     }
   }

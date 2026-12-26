@@ -20,7 +20,9 @@ export class BoardServerRuntime extends BoardServerTerminalStreamRoutes implemen
 
   protected async handleRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const method = (req.method ?? "GET").toUpperCase();
-    const url = new URL(req.url ?? "/", "http://127.0.0.1");
+    const rawUrl = req.url ?? "/";
+    const rawPath = rawUrl.split("?")[0] || "/";
+    const url = new URL(rawUrl, "http://127.0.0.1");
     const pathname = url.pathname;
 
     if (pathname === "/api/health") {
@@ -61,7 +63,7 @@ export class BoardServerRuntime extends BoardServerTerminalStreamRoutes implemen
       return;
     }
 
-    if (pathname === "/a" || pathname.startsWith("/a/")) {
+    if (rawPath === "/a" || rawPath.startsWith("/a/") || pathname === "/a" || pathname.startsWith("/a/")) {
       await this.handleArtifactSandboxRequest(req, res, url, method);
       return;
     }

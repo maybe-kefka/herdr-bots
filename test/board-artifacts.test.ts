@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { closeSync, existsSync, ftruncateSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, ftruncateSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -90,6 +90,7 @@ test("artifact store keeps atomic 0600 metadata, 0700 dir, idempotent --name upd
   writeFileSync(join(proto, "app.js"), "console.log('prototype');");
   writeFileSync(join(proto, "assets", "logo.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
   writeFileSync(join(root, "report.md"), "# Report\n\nAll good.\n");
+  writeFileSync(join(root, "single.html"), "<!doctype html><h1>Single HTML</h1>");
   writeFileSync(join(root, "single.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
   writeFileSync(join(root, "notes.bin"), Buffer.from([1, 2, 3, 4]));
   const gallery = join(root, "gallery");
@@ -129,6 +130,22 @@ test("artifact store keeps atomic 0600 metadata, 0700 dir, idempotent --name upd
   assert.equal(updated.artifact.title, "Prototype v2");
   assert.equal(updated.artifact.scope, "review");
   assert.equal(listArtifacts(home).length, 1);
+  const corruptFile = join(artifactDir, "corrupt.json");
+  writeFileSync(corruptFile, JSON.stringify({
+    id: "corrupt", title: "Corrupt", kind: "bogus", sourceType: "local",
+    source: proto, readToken: "token-but-invalid-kind", createdAt: first.createdAt, updatedAt: first.updatedAt,
+  }));
+  assert.equal(listArtifacts(home).some(entry => entry.id === "corrupt"), false, "invalid kind metadata is ignored");
+  rmSync(corruptFile);
+
+  const singleHtml = addArtifact({ home, target: join(root, "single.html"), name: "single-page" }).artifact;
+  assert.equal(singleHtml.kind, "html");
+  assert.equal(singleHtml.entry, null);
+  assert.equal(singleHtml.sourceType, "local");
+  const singleHtmlView = artifactToView(singleHtml);
+  assert.equal(singleHtmlView.exists, true);
+  assert.equal(singleHtmlView.isDirectory, false);
+  assert.match(singleHtmlView.sandboxPath ?? "", /^\/a\/[A-Za-z0-9_-]{32}\/single\.html$/);
 
   const galleryArtifact = addArtifact({ home, target: gallery, name: "gallery" }).artifact;
   assert.equal(galleryArtifact.kind, "images");
@@ -215,6 +232,16 @@ test("bots artifact CLI and bots ask --artifact share workspace validation and J
   writeFileSync(join(root, "report.md"), "# Report updated\n");
   const addReport = runCli(["artifact", "add", join(root, "report.md"), "--name", "report", "--home", home, "--json"], root, nodeOnlyEnv);
   assert.equal(addReport.status, 0, addReport.stderr);
+  const goneFile = join(root, "gone.md");
+  writeFileSync(goneFile, "# Gone\n");
+  const addGone = runCli(["artifact", "add", goneFile, "--name", "gone", "--home", home, "--json"], root, nodeOnlyEnv);
+  assert.equal(addGone.status, 0, addGone.stderr);
+  rmSync(goneFile);
+  const lsMissing = runCli(["artifact", "ls", "--home", home, "--json"], root, nodeOnlyEnv);
+  assert.equal(lsMissing.status, 0, lsMissing.stderr);
+  const goneListed = JSON.parse(lsMissing.stdout).find((entry: { id: string }) => entry.id === "gone");
+  assert.ok(goneListed);
+  assert.equal(goneListed.exists, false, "ls reports missing local target");
 
   const ask = runCli([
     "ask", "--home", home, "--title", "Review prototype", "--reply-to", "t-reply",
@@ -274,6 +301,8 @@ test("board server serves artifacts behind auth/CSRF, aggregates workspaces and 
   symlinkSync(join(root, "secret.txt"), join(proto, "escape.txt"));
   const report = join(root, "report.md");
   writeFileSync(report, "# Opaque report\n\nSafe markdown.\n");
+  const singleFile = join(root, "single.html");
+  writeFileSync(singleFile, "<!doctype html><h1>Single file artifact</h1>");
   const gallery = join(root, "gallery");
   mkdirSync(gallery);
   writeFileSync(join(gallery, "a.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
@@ -281,6 +310,7 @@ test("board server serves artifacts behind auth/CSRF, aggregates workspaces and 
   symlinkSync(join(root, "secret.txt"), join(gallery, "escape.png"));
 
   addArtifact({ home, target: proto, name: "proto", title: "Proto", scope: "review" });
+  addArtifact({ home, target: singleFile, name: "single", title: "Single HTML" });
   addArtifact({ home, target: report, name: "report", title: "Report" });
   addArtifact({ home, target: gallery, name: "gallery", title: "Gallery" });
   addArtifact({ home, target: "https://example.com/preview", name: "ext", title: "External" });
@@ -298,7 +328,7 @@ test("board server serves artifacts behind auth/CSRF, aggregates workspaces and 
   const listing = await fetch(`${base}/api/artifacts`, { headers: auth });
   assert.equal(listing.status, 200);
   const listPayload = await listing.json() as { artifacts: Array<Record<string, unknown>> };
-  assert.equal(listPayload.artifacts.length, 4);
+  assert.equal(listPayload.artifacts.length, 5);
   const protoView = listPayload.artifacts.find(entry => entry.id === "proto")!;
   assert.equal(protoView.workspace, home);
   assert.equal(protoView.kind, "html");
@@ -309,6 +339,23 @@ test("board server serves artifacts behind auth/CSRF, aggregates workspaces and 
   const token = sandboxBase.split("/")[2];
   const urlView = listPayload.artifacts.find(entry => entry.id === "ext")!;
   assert.equal(urlView.sandboxPath, null);
+  const singleView = listPayload.artifacts.find(entry => entry.id === "single")!;
+  assert.equal(singleView.kind, "html");
+  assert.equal(singleView.isDirectory, false);
+  assert.match(String(singleView.sandboxPath), /^\/a\/[A-Za-z0-9_-]{32}\/single\.html$/);
+  const singleToken = String(singleView.sandboxPath).split("/")[2];
+  const singleBare = await rawGet(base, `/a/${singleToken}`);
+  assert.equal(singleBare.status, 200);
+  assert.equal(String(singleBare.headers["content-type"]).startsWith("text/html"), true);
+  assert.match(singleBare.body, /Single file artifact/);
+  assertSandboxSecurityHeaders(singleBare.headers, "single file /a/token");
+  const singleNamed = await rawGet(base, `/a/${singleToken}/single.html`);
+  assert.equal(singleNamed.status, 200);
+  assert.equal(String(singleNamed.headers["content-type"]).startsWith("text/html"), true);
+  assertSandboxSecurityHeaders(singleNamed.headers, "single file /a/token/basename");
+  const singleOther = await rawGet(base, `/a/${singleToken}/other.html`);
+  assert.equal(singleOther.status, 404);
+  assertSandboxSecurityHeaders(singleOther.headers, "single file other path");
 
   const entries = await fetch(`${base}/api/artifacts/gallery/entries?home=${encodeURIComponent(home)}`, { headers: auth });
   assert.equal(entries.status, 200);
@@ -343,6 +390,9 @@ test("board server serves artifacts behind auth/CSRF, aggregates workspaces and 
   assertSandboxSecurityHeaders(wrongToken.headers, "wrong token");
   assert.equal(wrongToken.body.includes(root), false, "error body must not leak host paths");
   for (const attackPath of [
+    `/a/${token}/../secret.txt`,
+    `/a/${token}/../../secret.txt`,
+    `/a/${token}/../../etc/passwd`,
     `/a/${token}/..%2fsecret.txt`,
     `/a/${token}/%2e%2e%2fsecret.txt`,
     `/a/${token}/%2fetc%2fpasswd`,
@@ -366,6 +416,18 @@ test("board server serves artifacts behind auth/CSRF, aggregates workspaces and 
   assert.equal(oversized.status, 413);
   assert.equal(oversized.body.includes(root), false);
   assertSandboxSecurityHeaders(oversized.headers, "413 oversized");
+  if (process.platform !== "win32" && typeof process.getuid === "function" && process.getuid() !== 0) {
+    const artifactsDir = join(home, ".herdr-bots", "runtime", "board", "artifacts");
+    chmodSync(artifactsDir, 0o000);
+    try {
+      const unreadable = await rawGet(base, `/a/${token}/`);
+      assert.equal(unreadable.status, 500);
+      assert.equal(unreadable.body.includes(root), false);
+      assertSandboxSecurityHeaders(unreadable.headers, "unexpected store failure");
+    } finally {
+      chmodSync(artifactsDir, 0o700);
+    }
+  }
 
   const secondHome = join(root, "second-home");
   setupHome({ homeDir: secondHome });

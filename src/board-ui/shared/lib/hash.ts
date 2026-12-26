@@ -1,5 +1,6 @@
 export function parseHashParam(hash: string, name: string): string | null {
-  const match = new RegExp(`(?:^#|&)${name}=([^&]+)`).exec(hash || "");
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const match = new RegExp(`(?:^#|&)${escaped}=([^&]+)`).exec(hash || "");
   if (!match) return null;
   try {
     return decodeURIComponent(match[1]);

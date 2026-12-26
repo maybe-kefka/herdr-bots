@@ -1,3 +1,5 @@
+import { compareArtifacts } from "../../entities/artifact/model.js";
+
 export type SnapshotReason = "reset" | "update";
 
 export interface SnapshotFenceState {
@@ -85,10 +87,7 @@ export interface SnapshotArtifactLike {
 }
 
 function sortArtifactsItems<T extends SnapshotArtifactLike>(list: T[]): T[] {
-  return list.slice().sort((a, b) =>
-    String(b.updatedAt ?? "").localeCompare(String(a.updatedAt ?? "")) ||
-    String(a.home ?? "").localeCompare(String(b.home ?? "")) ||
-    String(a.id ?? "").localeCompare(String(b.id ?? "")));
+  return list.slice().sort(compareArtifacts);
 }
 
 export function reconcileArtifactsSnapshot<T extends SnapshotArtifactLike>(

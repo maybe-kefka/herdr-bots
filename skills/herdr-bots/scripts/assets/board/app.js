@@ -409,7 +409,8 @@
 
   // src/board-ui/shared/lib/hash.ts
   function parseHashParam(hash, name) {
-    const match = new RegExp(`(?:^#|&)${name}=([^&]+)`).exec(hash || "");
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const match = new RegExp(`(?:^#|&)${escaped}=([^&]+)`).exec(hash || "");
     if (!match) return null;
     try {
       return decodeURIComponent(match[1]);
@@ -621,8 +622,11 @@
   function artifactKey(artifact) {
     return `${artifact.home}|${artifact.id}`;
   }
+  function compareArtifacts(a7, b2) {
+    return String(b2.updatedAt ?? "").localeCompare(String(a7.updatedAt ?? "")) || String(a7.home ?? "").localeCompare(String(b2.home ?? "")) || String(a7.id ?? "").localeCompare(String(b2.id ?? ""));
+  }
   function sortArtifacts(list) {
-    return list.slice().sort((a7, b2) => String(b2.updatedAt ?? "").localeCompare(String(a7.updatedAt ?? "")) || String(a7.home ?? "").localeCompare(String(b2.home ?? "")) || String(a7.id ?? "").localeCompare(String(b2.id ?? "")));
+    return list.slice().sort(compareArtifacts);
   }
   function artifactKindLabel(kind) {
     if (kind === "html") return "HTML";
@@ -877,7 +881,7 @@
     };
   }
   function sortArtifactsItems(list) {
-    return list.slice().sort((a7, b2) => String(b2.updatedAt ?? "").localeCompare(String(a7.updatedAt ?? "")) || String(a7.home ?? "").localeCompare(String(b2.home ?? "")) || String(a7.id ?? "").localeCompare(String(b2.id ?? "")));
+    return list.slice().sort(compareArtifacts);
   }
   function reconcileArtifactsSnapshot(previous, incoming, options) {
     const next = reconcileSnapshot(previous, sortArtifactsItems(incoming), options);
@@ -4299,7 +4303,7 @@ Please report this to https://github.com/markedjs/marked.`;
   }) {
     const key = itemKey(item);
     const itemFiles = item.files ?? [];
-    const linkedArtifacts = (item.artifacts ?? []).map((id) => artifacts.find((artifact) => artifact.home === item.home && artifact.id === id) ?? artifacts.find((artifact) => artifact.id === id)).filter((artifact) => Boolean(artifact));
+    const linkedArtifacts = (item.artifacts ?? []).map((id) => artifacts.find((artifact) => artifact.home === item.home && artifact.id === id)).filter((artifact) => Boolean(artifact));
     const [openArtifactKey, setOpenArtifactKey] = s2(null);
     y2(() => {
       setOpenArtifactKey(null);
@@ -16089,7 +16093,7 @@ ${h4.join(`
     };
     jumpRef.current = jumpToItem;
     const jumpToArtifact = (artifactId) => {
-      const artifact = artifactsRef.current.find((entry) => entry.id === artifactId);
+      const artifact = artifactsRef.current.find((entry) => entry.id === artifactId && entry.home === hostHome) ?? artifactsRef.current.find((entry) => entry.id === artifactId);
       if (!artifact) return false;
       setSelectedWorkspace("all");
       closeFile();
