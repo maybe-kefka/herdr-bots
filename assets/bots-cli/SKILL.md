@@ -1,6 +1,6 @@
 ---
 name: bots-cli
-description: Use bots to inspect or launch agents, inspect visible skills and tools (bots skills / bots tools), dispatch allowed team roles, ask the user for decisions, approvals or forms on the board (bots ask / bots board / bots inbox), edit bot definitions, or save bot and repository memory. Run bots --skill before using unfamiliar subcommands.
+description: Use bots to inspect or launch agents, inspect visible skills and tools (bots skills / bots tools), dispatch allowed team roles, ask the user for decisions, approvals or forms on the board (bots ask / bots board / bots inbox), register local previews and artifacts (bots artifact), edit bot definitions, or save bot and repository memory. Run bots --skill before using unfamiliar subcommands.
 ---
 
 # Use bots in this session

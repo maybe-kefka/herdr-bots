@@ -1,7 +1,25 @@
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
-import type { AdapterBuildInput, AdapterCommand, AgentAdapter, ResourceCopy } from "../types.js";
+import type {
+  AdapterBuildInput,
+  AdapterCommand,
+  AgentAdapter,
+  ComposedPromptPlan,
+  GeneratedFile,
+  PromptFileEntry,
+  PromptLayerFile,
+  ResourceCopy,
+  SkillListing,
+} from "../types.js";
+import { renderAvailableTools } from "../tools/prompt.js";
+import {
+  COMPOSED_CONTEXT_CLOSE, renderComposedContext, renderPromptSection, renderSkillsSection,
+} from "../workspace/prompt-sections.js";
+import { discoverSkillsFromPaths } from "../workspace/skill-discovery.js";
+
+export const AGY_PROMPT_BYTE_LIMIT = 20_000;
+export const AGY_REMIND_STEPS = 35;
 
 function hasAgentsFile(dir: string): boolean {
   return statSync(join(dir, "AGENTS.md"), { throwIfNoEntry: false })?.isFile() ?? false;
@@ -47,13 +65,14 @@ function addAccessibleDir(
     }
     const mirrorDir = bundleDir ? join(bundleDir, "resources", mirrorLabel(target)) : null;
     for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
-      if (entry.name === ".git") continue;
+      if (entry.name === ".git" || entry.name === "node_modules") continue;
       const childPath = join(target, entry.name);
-      const info = statSync(childPath, { throwIfNoEntry: false });
-      if (entry.isDirectory()) {
+      const info = lstatSync(childPath, { throwIfNoEntry: false });
+      if (!info) continue;
+      if (info.isDirectory()) {
         addAccessibleDir(childPath, added, cwd, bundleDir, copies, seen, skip);
       } else if (
-        mirrorDir && info?.isFile() &&
+        mirrorDir && info.isFile() &&
         !["AGENTS.md", "AGENTS.local.md", "memory.local.md"].includes(entry.name)
       ) {
         copies.push({ source: childPath, destination: join(mirrorDir, entry.name) });
@@ -86,7 +105,171 @@ function addSkillRoot(directory: string, added: string[], cwd: string, bundleDir
   for (const child of children) addAccessibleDir(child, added, cwd, bundleDir, copies, seen);
 }
 
-function build({ bot, launch, context, mode, cwd, trust, repoContext, team, planSinglePromptFile }: AdapterBuildInput): AdapterCommand {
+const WINDOWS_RESERVED_SKILL_NAME = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i;
+
+function isWindowsReservedSkillName(name: string): boolean {
+  return WINDOWS_RESERVED_SKILL_NAME.test(name.split(".")[0]);
+}
+
+function fallbackSkillFolderName(name: string, root: string): string {
+  const slug = name.trim().replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^[.-]+|[.-]+$/g, "");
+  const safeSlug = slug && slug !== "." && slug !== ".." && !isWindowsReservedSkillName(slug) ? slug : "skill";
+  const rootSlug = basename(root).replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^[.-]+|[.-]+$/g, "");
+  const prefix = rootSlug && rootSlug !== "." && rootSlug !== ".." && !isWindowsReservedSkillName(rootSlug) ? rootSlug : safeSlug;
+  const hash = createHash("sha256").update(`${name}\0${root}`).digest("hex").slice(0, 8);
+  return `${prefix}-${hash}`;
+}
+
+function safeSkillFolderName(name: string, root: string, used: Set<string>): string {
+  const candidate = name.trim();
+  const direct = /^[A-Za-z0-9._-]+$/.test(candidate) &&
+    candidate !== "." && candidate !== ".." &&
+    !candidate.endsWith(".") && !candidate.endsWith(" ") &&
+    !isWindowsReservedSkillName(candidate);
+  let folder = direct ? candidate : fallbackSkillFolderName(name, root);
+  const baseName = folder.replace(/[. ]+$/g, "");
+  let collision = 0;
+  while (used.has(folder.toLowerCase())) {
+    const hash = createHash("sha256")
+      .update(`${name}\0${root}\0${collision}`)
+      .digest("hex")
+      .slice(0, collision === 0 ? 8 : 12);
+    folder = `${baseName}-${hash}`;
+    collision += 1;
+  }
+  used.add(folder.toLowerCase());
+  return folder;
+}
+
+function addMirroredSkill(entry: Pick<SkillListing, "name" | "root">, destinationRoot: string, copies: ResourceCopy[]): void {
+  let realRoot: string;
+  try {
+    realRoot = realpathSync(entry.root);
+  } catch {
+    return;
+  }
+  const seenDirs = new Set<string>();
+  function walk(directory: string, prefix: string): void {
+    let realDir: string;
+    try {
+      realDir = realpathSync(directory);
+    } catch {
+      return;
+    }
+    if (!isInside(realRoot, realDir) || seenDirs.has(realDir)) return;
+    seenDirs.add(realDir);
+    let entries;
+    try {
+      entries = readdirSync(directory, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const item of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+      if (item.name === ".git" || item.name === "node_modules") continue;
+      const child = join(directory, item.name);
+      const rel = prefix ? join(prefix, item.name) : item.name;
+      const info = lstatSync(child, { throwIfNoEntry: false });
+      if (!info) continue;
+      if (info.isSymbolicLink()) {
+        let realTarget: string;
+        try {
+          realTarget = realpathSync(child);
+        } catch {
+          continue;
+        }
+        if (!isInside(realRoot, realTarget)) continue;
+        const targetInfo = statSync(realTarget, { throwIfNoEntry: false });
+        if (!targetInfo) continue;
+        if (targetInfo.isDirectory()) walk(child, rel);
+        else if (targetInfo.isFile()) copies.push({ source: realTarget, destination: join(destinationRoot, rel) });
+        continue;
+      }
+      if (info.isDirectory()) walk(child, rel);
+      else if (info.isFile()) copies.push({ source: child, destination: join(destinationRoot, rel) });
+    }
+  }
+  walk(entry.root, "");
+}
+
+function renderSectionBlock(source: PromptFileEntry): string {
+  return renderPromptSection(source, readFileSync(source.path, "utf8").trim());
+}
+
+/** Split an AGY composed prompt at complete section boundaries when it exceeds the safe single-file byte limit. */
+export function splitAgyPrompt(plan: ComposedPromptPlan, rendered: string, limit = AGY_PROMPT_BYTE_LIMIT): string[] {
+  if (Buffer.byteLength(rendered, "utf8") <= limit) return [rendered];
+  const close = COMPOSED_CONTEXT_CLOSE;
+  const wrapped = (sections: string[]) => renderComposedContext(sections);
+  const chunks: string[] = [];
+  let current: string[] = [];
+  const flush = () => {
+    if (current.length === 0) return;
+    chunks.push(wrapped(current));
+    current = [];
+  };
+  for (const source of plan.sources) {
+    const section = renderSectionBlock(source);
+    if (Buffer.byteLength(wrapped([...current, section]), "utf8") <= limit) {
+      current.push(section);
+      continue;
+    }
+    flush();
+    if (Buffer.byteLength(wrapped([section]), "utf8") <= limit) {
+      current.push(section);
+    } else {
+      chunks.push(section);
+    }
+  }
+  flush();
+  const extraBlocks: string[] = [];
+  if (plan.skills !== undefined) extraBlocks.push(renderSkillsSection(plan.skills));
+  if (plan.tools?.length) extraBlocks.push(renderAvailableTools(plan.tools));
+  for (const block of extraBlocks) {
+    const last = chunks.at(-1);
+    if (last && last.endsWith(close) && Buffer.byteLength(last + block, "utf8") <= limit) {
+      chunks[chunks.length - 1] = last + block;
+    } else {
+      chunks.push(block);
+    }
+  }
+  return chunks;
+}
+
+function shellQuote(value: string): string {
+  if (/^[a-zA-Z0-9_./:=+-]+$/.test(value)) return value;
+  return `'${value.replace(/'/g, "'\\''")}'`;
+}
+
+export function buildAgyHookConfig(
+  nodePath: string,
+  scriptPath: string,
+  contextPath: string,
+  platform: NodeJS.Platform = process.platform
+): { command: string; env: Record<string, string> } {
+  if (platform === "win32") {
+    // Pass paths through inherited environment variables so cmd.exe metacharacters
+    // and %VAR% tokens inside paths are not re-expanded by the hook command line.
+    return {
+      command: `"%AGY_HOOK_NODE%" "%AGY_HOOK_SCRIPT%" --context "%AGY_HOOK_CONTEXT%"`,
+      env: { AGY_HOOK_NODE: nodePath, AGY_HOOK_SCRIPT: scriptPath, AGY_HOOK_CONTEXT: contextPath },
+    };
+  }
+  return {
+    command: [shellQuote(nodePath), shellQuote(scriptPath), "--context", shellQuote(contextPath)].join(" "),
+    env: {},
+  };
+}
+
+export function buildAgyHookCommand(
+  nodePath: string,
+  scriptPath: string,
+  contextPath: string,
+  platform: NodeJS.Platform = process.platform
+): string {
+  return buildAgyHookConfig(nodePath, scriptPath, contextPath, platform).command;
+}
+
+function build({ bot, launch, context, mode, cwd, trust, repoContext, team, home, assetsDir, boardEnabled, planSinglePromptFile, renderComposedPrompt }: AdapterBuildInput): AdapterCommand {
   const args: string[] = [];
   const notes: string[] = [];
 
@@ -101,7 +284,38 @@ function build({ bot, launch, context, mode, cwd, trust, repoContext, team, plan
     args.push("--settings", JSON.stringify({ trustedWorkspaces: [realpathSync.native(cwd)] }));
   }
 
-  const promptPlan = planSinglePromptFile({ always: true, includeSkills: true, layout: "agy" });
+  const effectiveSpawn = team ? (team.spawn.length === 0 ? "forbidden" : "allowed") : bot.spawn;
+  const sourceDigest = createHash("sha256");
+  for (const file of context.promptFiles) {
+    sourceDigest.update(file.layer).update("\0").update(file.path).update("\0");
+    try {
+      sourceDigest.update(readFileSync(file.path));
+    } catch {
+      sourceDigest.update("<missing>");
+    }
+    sourceDigest.update("\0");
+  }
+  const bundleKey = JSON.stringify({
+    mode,
+    role: team?.role ?? bot.role,
+    team: team?.team ?? null,
+    spawn: effectiveSpawn,
+    botSpawn: bot.spawn,
+    home,
+    boardEnabled: Boolean(boardEnabled),
+    hasTools: Boolean(context.tools?.length),
+    stepInterval: AGY_REMIND_STEPS,
+    nodePath: process.execPath,
+    assetsDir,
+    cwd,
+    repoRoot: repoContext?.repoRoot ?? null,
+    repoDir: repoContext?.dir ?? null,
+    skillPaths: context.skillPaths,
+    skills: (context.skillEntries ?? []).map(({ name, root }) => [name, root]),
+    sourceDigest: sourceDigest.digest("hex"),
+    tools: context.tools ?? [],
+  });
+  const promptPlan = planSinglePromptFile({ always: true, includeSkills: false, layout: "agy", bundleKey });
   const bundleDir = promptPlan.path ? dirname(promptPlan.path) : null;
   const added: string[] = [];
   const copies: ResourceCopy[] = [];
@@ -119,6 +333,64 @@ function build({ bot, launch, context, mode, cwd, trust, repoContext, team, plan
     const directory = info?.isFile() ? dirname(skillPath) : skillPath;
     addSkillRoot(directory, added, cwd, bundleDir, copies, seen);
   }
+
+  const promptLayers: PromptLayerFile[] = [];
+  const generatedFiles: GeneratedFile[] = [];
+  const hookEnv: Record<string, string> = {};
+  if (promptPlan.composed && bundleDir) {
+    const rendered = renderComposedPrompt(promptPlan.composed);
+    const slices = splitAgyPrompt(promptPlan.composed, rendered, AGY_PROMPT_BYTE_LIMIT);
+    promptLayers.push({ path: promptPlan.composed.outputPath, content: slices[0] });
+    for (let index = 1; index < slices.length; index += 1) {
+      const layerDir = join(bundleDir, "layers", `layer-${index}`);
+      promptLayers.push({ path: join(layerDir, "AGENTS.md"), content: slices[index] });
+      if (!added.includes(layerDir)) added.push(layerDir);
+    }
+
+    const mirroredNames = new Set<string>();
+    const usedSkillFolders = new Set<string>();
+    const skillEntries = context.skillEntries?.length ? context.skillEntries : discoverSkillsFromPaths(context.skillPaths);
+    for (const entry of skillEntries) {
+      if (mirroredNames.has(entry.name)) continue;
+      mirroredNames.add(entry.name);
+      const folderName = safeSkillFolderName(entry.name, entry.root, usedSkillFolders);
+      const destinationRoot = join(bundleDir, ".agents", "skills", folderName);
+      addMirroredSkill(entry, destinationRoot, copies);
+    }
+
+    const agentsDir = join(bundleDir, ".agents");
+    const contextPath = join(agentsDir, "session-context.json");
+    const hooksPath = join(agentsDir, "hooks.json");
+    const hookScriptPath = join(assetsDir, "agy-hook.mjs");
+    const hookConfig = buildAgyHookConfig(process.execPath, hookScriptPath, contextPath);
+    Object.assign(hookEnv, hookConfig.env);
+    const sessionContext = {
+      bot: bot.name,
+      role: team?.role ?? bot.role,
+      team: team?.team ?? null,
+      mode,
+      spawn: effectiveSpawn,
+      home,
+      boardEnabled: Boolean(boardEnabled),
+      hasTools: Boolean(context.tools?.length),
+      stepInterval: AGY_REMIND_STEPS,
+    };
+    const hookCommand = hookConfig.command;
+    const hooksConfig = {
+      "herdr-bots": {
+        PreInvocation: [{ type: "command", command: hookCommand, timeout: 10 }],
+        PreToolUse: [{
+          matcher: "invoke_subagent|define_subagent|run_workflow|swarm|run_command",
+          hooks: [{ type: "command", command: hookCommand, timeout: 10 }],
+        }],
+      },
+    };
+    generatedFiles.push(
+      { path: contextPath, content: `${JSON.stringify(sessionContext, null, 2)}\n` },
+      { path: hooksPath, content: `${JSON.stringify(hooksConfig, null, 2)}\n` },
+    );
+  }
+
   for (const directory of added) {
     args.push("--add-dir", directory);
   }
@@ -128,19 +400,24 @@ function build({ bot, launch, context, mode, cwd, trust, repoContext, team, plan
   }
 
   const composed = promptPlan.composed
-    ? { ...promptPlan.composed, ...(copies.length ? { resourceCopies: copies } : {}) }
+    ? {
+        ...promptPlan.composed,
+        ...(copies.length ? { resourceCopies: copies } : {}),
+        ...(promptLayers.length ? { promptLayers } : {}),
+        ...(generatedFiles.length ? { generatedFiles } : {}),
+      }
     : null;
   return {
     args,
     composedPrompt: composed,
     notes,
-    env: { AGY_CLI_DISABLE_AUTO_UPDATE: "true" },
+    env: { AGY_CLI_DISABLE_AUTO_UPDATE: "true", ...hookEnv },
   };
 }
 
 export default {
   name: "agy",
   binary: "agy",
-  capabilities: ["model", "thinking", "prompt-file", "skill-index", "add-dir", "plan-mode", "project-trust-grant"],
+  capabilities: ["model", "thinking", "prompt-file", "skills", "add-dir", "plan-mode", "project-trust-grant"],
   build,
 } satisfies AgentAdapter;

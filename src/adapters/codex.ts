@@ -25,9 +25,14 @@ function projectTrustOverride(cwd: string, value: "trusted" | "untrusted"): stri
   return `projects={${JSON.stringify(canonical)}={trust_level="${value}"}}`;
 }
 
-function build({ bot, launch, mode, cwd, trust, planSinglePromptFile, renderComposedPrompt }: AdapterBuildInput): AdapterCommand {
+function build({ bot, launch, mode, cwd, trust, team, planSinglePromptFile, renderComposedPrompt }: AdapterBuildInput): AdapterCommand {
   const args: string[] = ["--no-daemon"];
   const notes: string[] = [];
+
+  const spawnForbidden = team ? team.spawn.length === 0 : bot.spawn === "forbidden";
+  if (spawnForbidden) {
+    args.push("--disable", "multi_agent");
+  }
 
   if (launch.model) {
     args.push("-m", launch.model);

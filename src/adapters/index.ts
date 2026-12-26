@@ -24,6 +24,7 @@ import { discoverSkillsFromPaths, resolveSkills } from "../workspace/skills.js";
 import { renderAvailableTools, resolveTools, toolIndexEntries } from "../tools/index.js";
 import { resolveProjectTrust } from "../config/project-trust.js";
 import { AdapterRegistry } from "../config/adapter-registry.js";
+import { renderComposedContext, renderPromptSection, renderSkillsSection } from "../workspace/prompt-sections.js";
 
 export const SESSION_RULES_PATH = join(ASSETS_DIR, "session-rules.md");
 
@@ -43,52 +44,14 @@ export interface AdapterBuildOptions {
   sessionsDir?: string;
   ephemeral?: boolean;
   homeOpts?: HomeInput;
-}
-
-const PROMPT_TAGS: Record<PromptFileEntry["layer"], string> = {
-  session: "session_rules",
-  bot: "bot_instructions",
-  "bot-memory": "bot_local_memory",
-  repo: "repo_memory",
-  team: "team_instructions",
-  "team-local": "team_local_instructions",
-  role: "role_instructions",
-  "role-local": "role_local_instructions",
-};
-
-function xmlEscape(value: string): string {
-  return value
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&apos;");
+  boardEnabled?: boolean;
 }
 
 export function renderComposedPrompt(plan: ComposedPromptPlan): string {
-  const sections = plan.sources.map((source) => {
-    const tag = PROMPT_TAGS[source.layer];
-    const body = readFileSync(source.path, "utf8").trim();
-    return `<${tag} source="${xmlEscape(source.path)}">\n${body}\n</${tag}>`;
-  });
-  let rendered = `<herdr_bots_context>\n${sections.join("\n")}\n</herdr_bots_context>\n`;
+  const sections = plan.sources.map((source) => renderPromptSection(source, readFileSync(source.path, "utf8").trim()));
+  let rendered = renderComposedContext(sections);
   if (plan.skills !== undefined) {
-    const entries = plan.skills.map((skill) =>
-      [
-        "  <skill>",
-        `    <name>${xmlEscape(skill.name)}</name>`,
-        `    <description>${xmlEscape(skill.description)}</description>`,
-        `    <location>${xmlEscape(skill.location)}</location>`,
-        "  </skill>",
-      ].join("\n")
-    );
-    rendered += [
-      "<available_skills>",
-      "Read a skill's SKILL.md only when a task matches its description; use `bots skills read <name>` and load skills progressively instead of loading every file up front.",
-      ...entries,
-      "</available_skills>",
-      "",
-    ].join("\n");
+    rendered += renderSkillsSection(plan.skills);
   }
   if (plan.tools?.length) {
     rendered += renderAvailableTools(plan.tools);
@@ -162,6 +125,7 @@ export function planSinglePromptFile(
       sources: promptFiles.map((f) => [f.layer, f.path]),
       skills: includeSkills ? options.skillPaths ?? [] : null,
       tools: options.tools ?? [],
+      ...(options.bundleKey !== undefined ? { bundleKey: options.bundleKey } : {}),
     }))
     .digest("hex")
     .slice(0, 12);
@@ -241,6 +205,9 @@ export async function buildCliCommand(
     repoContext,
     sessionsDir,
     ephemeral,
+    home,
+    assetsDir: ASSETS_DIR,
+    boardEnabled: Boolean(options.boardEnabled),
     context,
     planSinglePromptFile: (promptOptions) =>
       planSinglePromptFile(bot, context.promptFiles, home, {

@@ -1,0 +1,620 @@
+import test, { type TestContext } from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import {
+  chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { buildCliCommand, renderComposedPrompt } from "../dist/adapters/index.js";
+import { buildAgyHookCommand, buildAgyHookConfig } from "../dist/adapters/agy.js";
+import { materializeComposedPrompt } from "../dist/runner/prompt.js";
+import { buildLaunchPlan, initBot, setupHome } from "../dist/runner/index.js";
+import { PACKAGE_ROOT, resolveBotsPaths } from "../dist/workspace/paths.js";
+import { getBot } from "../dist/workspace/registry.js";
+import { writeRepoDoc } from "../dist/workspace/repo-docs.js";
+import { initTeam } from "../dist/workspace/teams.js";
+
+const HOOK_SCRIPT = join(PACKAGE_ROOT, "assets", "agy-hook.mjs");
+
+function tempRoot(t: TestContext, prefix: string): string {
+  const root = mkdtempSync(join(tmpdir(), prefix));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  return root;
+}
+
+function cleanHookEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  for (const key of Object.keys(env)) {
+    if (/^BOTS_/i.test(key) || key === "HERDR_BOTS_HOME" || /^HC_/i.test(key)) delete env[key];
+  }
+  return { ...env, ...extra };
+}
+
+function runHook(payload: unknown, options: { args?: string[]; cwd?: string; env?: NodeJS.ProcessEnv } = {}) {
+  const input = typeof payload === "string" ? payload : JSON.stringify(payload);
+  const res = spawnSync(process.execPath, [HOOK_SCRIPT, ...(options.args ?? [])], {
+    input,
+    encoding: "utf8",
+    env: cleanHookEnv(options.env),
+    cwd: options.cwd,
+    timeout: 15000,
+  });
+  assert.equal(res.error, undefined);
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(res.stderr, "");
+  return res.stdout.trim() ? JSON.parse(res.stdout) : null;
+}
+
+function writeSkill(root: string, name: string, description: string, body = "# " + name + "\n") {
+  mkdirSync(root, { recursive: true });
+  writeFileSync(join(root, "SKILL.md"), "---\nname: " + name + "\ndescription: " + description + "\n---\n" + body);
+}
+
+function writeContext(dir: string, overrides: Record<string, unknown> = {}) {
+  const contextDir = join(dir, ".agents");
+  mkdirSync(contextDir, { recursive: true });
+  const contextPath = join(contextDir, "session-context.json");
+  writeFileSync(contextPath, JSON.stringify({
+    bot: "worker",
+    role: "developer",
+    team: "iteration",
+    mode: "ro",
+    spawn: "allowed",
+    home: "/tmp/herdr-home",
+    boardEnabled: false,
+    hasTools: true,
+    stepInterval: 35,
+    ...overrides,
+  }, null, 2));
+  return { contextDir, contextPath };
+}
+
+test("AGY plans native skill mirrors and hooks read-only, then materializes cleanly", async t => {
+  const root = tempRoot(t, "hb-agy-native-");
+  const home = join(root, "home");
+  const repo = join(root, "repo");
+  const outside = join(root, "outside-secret.txt");
+  mkdirSync(home, { recursive: true });
+  mkdirSync(repo, { recursive: true });
+  writeFileSync(outside, "secret\n");
+  setupHome({ homeDir: home, ignoreRepos: true });
+  initBot("worker", { homeOpts: home, callerCwd: home, mode: "rw", spawn: "allowed" });
+  const botDir = join(home, ".herdr-bots", "bots", "worker");
+  writeFileSync(join(botDir, "AGENTS.md"), "# Worker\n");
+  const alphaDir = join(botDir, "skills", "alpha");
+  writeSkill(alphaDir, "alpha", "Bot alpha skill", "# Alpha\n");
+  mkdirSync(join(alphaDir, "references"), { recursive: true });
+  writeFileSync(join(alphaDir, "references", "guide.md"), "alpha guide\n");
+  mkdirSync(join(alphaDir, "scripts"), { recursive: true });
+  writeFileSync(join(alphaDir, "scripts", "run.sh"), "#!/bin/sh\necho alpha\n", { mode: 0o755 });
+  mkdirSync(join(alphaDir, ".git"), { recursive: true });
+  writeFileSync(join(alphaDir, ".git", "config"), "git-data\n");
+  mkdirSync(join(alphaDir, "node_modules", "dep"), { recursive: true });
+  writeFileSync(join(alphaDir, "node_modules", "dep", "index.js"), "dep\n");
+  symlinkSync(outside, join(alphaDir, "escape.md"));
+  writeRepoDoc({
+    repo,
+    file: "skills/alpha/SKILL.md",
+    content: "---\nname: alpha\ndescription: Repo alpha shadow\n---\n# Repo Alpha\n",
+    homeOpts: home,
+  });
+  writeRepoDoc({
+    repo,
+    file: "skills/repo-skill/SKILL.md",
+    content: "---\nname: repo-skill\ndescription: Repo helper\n---\n# Repo\n",
+    homeOpts: home,
+  });
+  writeSkill(join(repo, ".agents", "skills", "cwd-skill"), "cwd-skill", "Cwd helper", "# Cwd\n");
+  mkdirSync(join(botDir, "tools"), { recursive: true });
+  writeFileSync(join(botDir, "tools", "echo.mjs"),
+    "export default { name: \"echo\", description: \"Echo helper\", mode: \"ro\", inputSchema: { type: \"object\" }, run: () => \"ok\" };\n");
+
+  const plan = await buildLaunchPlan("worker", { homeOpts: home, cwd: repo, cli: "agy", board: false });
+  const composed = plan.cliCommand.composedPrompt!;
+  assert.ok(composed);
+  assert.equal(composed.skills, undefined);
+  assert.equal(composed.promptLayers?.length, 1, "under the byte limit keeps one prompt layer");
+  const bundleDir = dirname(composed.outputPath);
+  assert.equal(existsSync(join(bundleDir, ".agents")), false, "resolve must not write .agents");
+  assert.equal(existsSync(join(bundleDir, "layers")), false, "resolve must not write layers");
+  assert.equal(existsSync(join(bundleDir, "resources")), false, "resolve must not write resources");
+
+  const rendered = renderComposedPrompt(composed);
+  assert.ok(rendered.includes("<herdr_bots_context>"));
+  assert.ok(rendered.includes("<session_rules source="));
+  assert.ok(rendered.includes("<bot_instructions source="));
+  assert.ok(rendered.includes("<available_tools>"));
+  assert.ok(rendered.includes("<name>echo</name>"));
+  assert.equal(rendered.includes("<available_skills>"), false);
+
+  const copies = composed.resourceCopies ?? [];
+  const alphaSkillCopy = copies.find(copy => copy.destination === join(bundleDir, ".agents", "skills", "alpha", "SKILL.md"));
+  assert.ok(alphaSkillCopy);
+  assert.equal(alphaSkillCopy.source, join(alphaDir, "SKILL.md"), "first visible skill wins duplicate names");
+  assert.ok(copies.some(copy => copy.destination === join(bundleDir, ".agents", "skills", "alpha", "references", "guide.md")));
+  assert.ok(copies.some(copy => copy.destination === join(bundleDir, ".agents", "skills", "alpha", "scripts", "run.sh")));
+  assert.ok(copies.some(copy => copy.destination === join(bundleDir, ".agents", "skills", "bots-cli", "SKILL.md")));
+  assert.ok(copies.some(copy => copy.destination === join(bundleDir, ".agents", "skills", "repo-skill", "SKILL.md")));
+  assert.ok(copies.some(copy => copy.destination === join(bundleDir, ".agents", "skills", "cwd-skill", "SKILL.md")));
+  assert.ok(copies.every(copy => !copy.destination.includes("node_modules")));
+  assert.ok(copies.every(copy => !copy.destination.includes(".git")));
+  assert.ok(copies.every(copy => !copy.destination.endsWith("escape.md")));
+  assert.ok(copies.every(copy => !existsSync(copy.destination)), "resolve must not copy resources");
+  const addedDirs = plan.cliCommand.args.flatMap((arg, index) => arg === "--add-dir" ? [plan.cliCommand.args[index + 1]] : []);
+  assert.equal(addedDirs.filter(dir => dir === bundleDir).length, 1);
+  assert.ok(addedDirs.every(dir => !dir.includes(join("layers", "layer-"))));
+
+  mkdirSync(join(bundleDir, ".agents", "skills", "stale"), { recursive: true });
+  writeFileSync(join(bundleDir, ".agents", "skills", "stale", "SKILL.md"), "stale\n");
+  mkdirSync(join(bundleDir, "layers", "layer-9"), { recursive: true });
+  writeFileSync(join(bundleDir, "layers", "layer-9", "AGENTS.md"), "stale layer\n");
+  mkdirSync(join(bundleDir, "resources"), { recursive: true });
+  writeFileSync(join(bundleDir, "resources", "stale.txt"), "stale resource\n");
+  materializeComposedPrompt(composed);
+
+  assert.equal(existsSync(join(bundleDir, ".agents", "skills", "stale", "SKILL.md")), false);
+  assert.equal(existsSync(join(bundleDir, "layers", "layer-9", "AGENTS.md")), false);
+  assert.equal(existsSync(join(bundleDir, "resources", "stale.txt")), false);
+  const hookState = join(bundleDir, ".agents", "hook-state-test.json");
+  writeFileSync(hookState, "{\"conversation\":true}\n");
+  const inFlightTemp = join(bundleDir, ".agents", "session-context.json.00000000-0000-0000-0000-000000000000.tmp");
+  writeFileSync(inFlightTemp, "in flight\n");
+  materializeComposedPrompt(composed);
+  assert.equal(readFileSync(hookState, "utf8"), "{\"conversation\":true}\n", "fallback hook state survives rematerialization");
+  assert.equal(readFileSync(inFlightTemp, "utf8"), "in flight\n", "concurrent atomic temp files are not pruned");
+  rmSync(inFlightTemp, { force: true });
+  assert.equal(readFileSync(join(bundleDir, "AGENTS.md"), "utf8"), rendered);
+  assert.ok(readFileSync(join(bundleDir, ".agents", "skills", "alpha", "SKILL.md"), "utf8").includes("Bot alpha skill"));
+  assert.equal(readFileSync(join(bundleDir, ".agents", "skills", "alpha", "references", "guide.md"), "utf8"), "alpha guide\n");
+  assert.equal(readFileSync(join(bundleDir, ".agents", "skills", "alpha", "scripts", "run.sh"), "utf8"), "#!/bin/sh\necho alpha\n");
+  if (process.platform !== "win32") {
+    assert.ok((statSync(join(bundleDir, ".agents", "skills", "alpha", "scripts", "run.sh")).mode & 0o111) !== 0);
+  }
+  assert.equal(existsSync(join(bundleDir, ".agents", "skills", "alpha", "escape.md")), false);
+  assert.equal(existsSync(join(bundleDir, ".agents", "skills", "alpha", ".git", "config")), false);
+  assert.equal(existsSync(join(bundleDir, ".agents", "skills", "alpha", "node_modules", "dep", "index.js")), false);
+
+  const hooks = JSON.parse(readFileSync(join(bundleDir, ".agents", "hooks.json"), "utf8"));
+  assert.deepEqual(Object.keys(hooks), ["herdr-bots"]);
+  const hook = hooks["herdr-bots"];
+  assert.equal(hook.PreInvocation.length, 1);
+  assert.equal(hook.PreToolUse.length, 1);
+  assert.equal(hook.PreToolUse[0].matcher, "invoke_subagent|define_subagent|run_workflow|swarm|run_command");
+  const hookCommand = hook.PreInvocation[0].command;
+  assert.equal(typeof hookCommand, "string");
+  assert.ok(hookCommand.includes("agy-hook.mjs"));
+  assert.ok(hookCommand.includes("--context"));
+  assert.ok(hookCommand.includes(join(bundleDir, ".agents", "session-context.json")));
+  assert.equal(hook.PreToolUse[0].hooks[0].command, hookCommand);
+  const sessionContext = JSON.parse(readFileSync(join(bundleDir, ".agents", "session-context.json"), "utf8"));
+  assert.deepEqual(Object.keys(sessionContext).sort(), [
+    "boardEnabled", "bot", "hasTools", "home", "mode", "role", "spawn", "stepInterval", "team",
+  ].sort());
+  assert.deepEqual(sessionContext, {
+    bot: "worker",
+    role: "worker",
+    team: null,
+    mode: "rw",
+    spawn: "allowed",
+    home,
+    boardEnabled: false,
+    hasTools: true,
+    stepInterval: 35,
+  });
+});
+
+test("AGY session inputs select distinct bundle paths and preserve sibling bundles", async t => {
+  const root = tempRoot(t, "hb-agy-bundles-");
+  const home = join(root, "home");
+  const repo = join(root, "repo");
+  mkdirSync(home, { recursive: true });
+  mkdirSync(repo, { recursive: true });
+  setupHome({ homeDir: home, ignoreRepos: true });
+  initBot("worker", { homeOpts: home, callerCwd: home, mode: "rw", spawn: "allowed" });
+  const botDir = join(home, ".herdr-bots", "bots", "worker");
+  const rwPlan = await buildLaunchPlan("worker", { homeOpts: home, cwd: repo, cli: "agy", board: false });
+  const roPlan = await buildLaunchPlan("worker", { homeOpts: home, cwd: repo, cli: "agy", mode: "ro", board: false });
+  const rwComposed = rwPlan.cliCommand.composedPrompt!;
+  const roComposed = roPlan.cliCommand.composedPrompt!;
+  assert.notEqual(rwComposed.outputPath, roComposed.outputPath, "mode must select a distinct bundle");
+  writeFileSync(join(botDir, "bot.jsonc"), JSON.stringify({ mode: "rw", spawn: "forbidden", includeBotsSkill: true }));
+  const forbiddenPlan = await buildLaunchPlan("worker", { homeOpts: home, cwd: repo, cli: "agy", board: false });
+  const forbiddenComposed = forbiddenPlan.cliCommand.composedPrompt!;
+  assert.notEqual(forbiddenComposed.outputPath, rwComposed.outputPath, "spawn must select a distinct bundle");
+  assert.notEqual(forbiddenComposed.outputPath, roComposed.outputPath);
+  writeFileSync(join(botDir, "bot.jsonc"), JSON.stringify({ mode: "rw", spawn: "allowed", includeBotsSkill: true }));
+  const repeated = await buildLaunchPlan("worker", { homeOpts: home, cwd: repo, cli: "agy", board: false });
+  assert.equal(repeated.cliCommand.composedPrompt!.outputPath, rwComposed.outputPath, "identical inputs stay deterministic");
+  writeFileSync(join(botDir, "AGENTS.md"), "# Changed Worker Instructions\n");
+  const changed = await buildLaunchPlan("worker", { homeOpts: home, cwd: repo, cli: "agy", board: false });
+  assert.notEqual(changed.cliCommand.composedPrompt!.outputPath, rwComposed.outputPath, "source content must select a distinct bundle");
+
+  materializeComposedPrompt(rwComposed);
+  materializeComposedPrompt(roComposed);
+  materializeComposedPrompt(forbiddenComposed);
+  for (const composed of [rwComposed, roComposed, forbiddenComposed]) {
+    assert.equal(existsSync(composed.outputPath), true);
+    assert.equal(existsSync(join(dirname(composed.outputPath), ".agents", "session-context.json")), true);
+  }
+  const rwContext = JSON.parse(readFileSync(join(dirname(rwComposed.outputPath), ".agents", "session-context.json"), "utf8"));
+  const roContext = JSON.parse(readFileSync(join(dirname(roComposed.outputPath), ".agents", "session-context.json"), "utf8"));
+  const forbiddenContext = JSON.parse(readFileSync(join(dirname(forbiddenComposed.outputPath), ".agents", "session-context.json"), "utf8"));
+  assert.equal(rwContext.mode, "rw");
+  assert.equal(rwContext.spawn, "allowed");
+  assert.equal(roContext.mode, "ro");
+  assert.equal(roContext.spawn, "allowed");
+  assert.equal(forbiddenContext.spawn, "forbidden");
+});
+
+test("AGY normalizes Windows-reserved and case-colliding skill folder names", async t => {
+  const root = tempRoot(t, "hb-agy-folders-");
+  const home = join(root, "home");
+  const repo = join(root, "repo");
+  mkdirSync(home, { recursive: true });
+  mkdirSync(repo, { recursive: true });
+  setupHome({ homeDir: home, ignoreRepos: true });
+  initBot("worker", { homeOpts: home, callerCwd: home, mode: "rw", spawn: "allowed" });
+  const skillsRoot = join(home, ".herdr-bots", "bots", "worker", "skills");
+  for (const [dir, name] of [
+    ["dir-upper", "Foo"],
+    ["dir-lower", "foo"],
+    ["dir-reserved", "CON"],
+    ["dir-trailing", "trail."],
+  ]) {
+    mkdirSync(join(skillsRoot, dir), { recursive: true });
+    writeFileSync(join(skillsRoot, dir, "SKILL.md"), "---\nname: " + JSON.stringify(name) + "\ndescription: " + name + " skill\n---\n# " + name + "\n");
+  }
+  const plan = await buildLaunchPlan("worker", { homeOpts: home, cwd: repo, cli: "agy", board: false });
+  const composed = plan.cliCommand.composedPrompt!;
+  const bundleDir = dirname(composed.outputPath);
+  const folders = new Set<string>();
+  for (const copy of composed.resourceCopies ?? []) {
+    if (!copy.destination.startsWith(join(bundleDir, ".agents", "skills"))) continue;
+    const rest = copy.destination.slice(join(bundleDir, ".agents", "skills").length + 1);
+    folders.add(rest.split(/[\\/]/)[0]);
+  }
+  const lower = [...folders].map(name => name.toLowerCase());
+  assert.equal(new Set(lower).size, folders.size, "skill folders stay unique on case-insensitive filesystems");
+  assert.ok(folders.size >= 4);
+  for (const folder of folders) {
+    assert.equal(folder.endsWith("."), false, "folder must not end with a dot");
+    assert.equal(/^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i.test(folder), false, "folder must not be a Windows device name");
+  }
+  assert.ok([...folders].some(name => /^foo-/i.test(name)), "case collision receives a stable suffix");
+});
+
+test("AGY splits prompts over 20 KB by section and preserves oversized single sections", async t => {
+  const root = tempRoot(t, "hb-agy-layers-");
+  const home = join(root, "home");
+  const repo = join(root, "repo");
+  mkdirSync(home, { recursive: true });
+  mkdirSync(repo, { recursive: true });
+  setupHome({ homeDir: home, ignoreRepos: true });
+  initBot("writer", { homeOpts: home, callerCwd: home, mode: "rw" });
+  const botDir = join(home, ".herdr-bots", "bots", "writer");
+  writeFileSync(join(botDir, "AGENTS.md"), "BOT_START\n" + "a".repeat(9000) + "\nBOT_END\n");
+  writeFileSync(join(botDir, "AGENTS.local.md"), "MEM_START\n" + "m".repeat(9000) + "\nMEM_END\n");
+  writeRepoDoc({ repo, content: "REPO_START\n" + "r".repeat(9000) + "\nREPO_END\n", homeOpts: home });
+  const plan = await buildLaunchPlan("writer", { homeOpts: home, cwd: repo, cli: "agy", board: false });
+  const composed = plan.cliCommand.composedPrompt!;
+  const bundleDir = dirname(composed.outputPath);
+  const layers = composed.promptLayers ?? [];
+  assert.ok(layers.length >= 2);
+  assert.equal(layers[0].path, composed.outputPath);
+  for (const layer of layers) {
+    assert.ok(Buffer.byteLength(layer.content, "utf8") <= 20000, "every regular layer stays under 20 KB");
+  }
+  const combined = layers.map(layer => layer.content).join("\n");
+  for (const marker of ["BOT_START", "BOT_END", "MEM_START", "MEM_END", "REPO_START", "REPO_END"]) {
+    assert.ok(combined.includes(marker), "missing section marker " + marker);
+  }
+  for (const pair of [["BOT_START", "BOT_END"], ["MEM_START", "MEM_END"], ["REPO_START", "REPO_END"]]) {
+    const owning = layers.filter(layer => layer.content.includes(pair[0]));
+    assert.equal(owning.length, 1);
+    assert.ok(owning[0].content.includes(pair[1]), "section must stay in one layer");
+  }
+  for (let index = 1; index < layers.length; index += 1) {
+    const layerDir = join(bundleDir, "layers", "layer-" + index);
+    assert.equal(layers[index].path, join(layerDir, "AGENTS.md"));
+    const args = plan.cliCommand.args;
+    assert.ok(args.some((arg, i) => arg === "--add-dir" && args[i + 1] === layerDir));
+  }
+  materializeComposedPrompt(composed);
+  for (const layer of layers) {
+    assert.equal(readFileSync(layer.path, "utf8"), layer.content);
+  }
+
+  writeFileSync(join(botDir, "AGENTS.md"), "OVERSIZE_START\n" + "x".repeat(24000) + "\nOVERSIZE_END\n");
+  const bigPlan = await buildLaunchPlan("writer", { homeOpts: home, cwd: repo, cli: "agy", board: false });
+  const bigComposed = bigPlan.cliCommand.composedPrompt!;
+  const bigLayers = bigComposed.promptLayers ?? [];
+  assert.ok(bigLayers.length >= 2);
+  const oversized = bigLayers.find(layer => layer.content.includes("OVERSIZE_START"));
+  assert.ok(oversized);
+  assert.ok(oversized.content.includes("OVERSIZE_END"));
+  assert.ok(oversized.content.includes("<bot_instructions"));
+  assert.ok(oversized.content.includes("</bot_instructions>"));
+  assert.ok(Buffer.byteLength(oversized.content, "utf8") > 20000, "oversized original section stays intact");
+  assert.equal(oversized.content.includes("<session_rules"), false);
+});
+
+test("agy-hook.mjs PreInvocation bucket, compaction, env override and state paths", t => {
+  const root = tempRoot(t, "hb-agy-hook-");
+  const { contextPath } = writeContext(root);
+  const artifacts = join(root, "artifacts");
+  const stateFile = join(artifacts, "scratch", ".herdr-bots-hook-state.json");
+  const base = {
+    conversationId: "conv-1",
+    hookEventName: "PreInvocation",
+    artifactDirectoryPath: artifacts,
+  };
+
+  assert.deepEqual(runHook({ ...base, invocationNum: 1, initialNumSteps: 35 }, { args: ["--context", contextPath] }), {});
+  assert.equal(existsSync(stateFile), false, "nonzero invocationNum exits immediately without state IO");
+  assert.deepEqual(runHook({ ...base, invocationNum: 0, initialNumSteps: 5 }, { args: ["--context", contextPath] }), {});
+  assert.equal(existsSync(stateFile), true);
+
+  const due = runHook({ ...base, invocationNum: 0, initialNumSteps: 35 }, { args: ["--context", contextPath] });
+  assert.equal(due.injectSteps.length, 1);
+  const message = due.injectSteps[0].systemMessage.systemMessage;
+  assert.ok(message.split(/\r?\n/).length <= 3);
+  for (const marker of [
+    "worker", "developer", "iteration", "ro", "allowed", "/tmp/herdr-home",
+    "bots resolve", "bots run", "bots team", "bots ask", "bots artifact",
+    "bots skills", "bots tools", "bots memory", "bots repo", "bots --skill",
+  ]) {
+    assert.ok(message.includes(marker), "reminder missing " + marker);
+  }
+  const state = JSON.parse(readFileSync(stateFile, "utf8"));
+  assert.equal(state["conv-1"].stepBucket, 1);
+  assert.deepEqual(runHook({ ...base, invocationNum: 0, initialNumSteps: 36 }, { args: ["--context", contextPath] }), {});
+  assert.equal(runHook({ ...base, invocationNum: 0, initialNumSteps: 70 }, { args: ["--context", contextPath] }).injectSteps.length, 1);
+  assert.deepEqual(
+    runHook({ ...base, conversationId: "conv-off", invocationNum: 0, initialNumSteps: 200 }, {
+      args: ["--context", contextPath], env: { BOTS_AGY_REMIND_STEPS: "0" },
+    }),
+    {}
+  );
+  assert.equal(
+    runHook({ ...base, conversationId: "conv-env", invocationNum: 0, initialNumSteps: 10 }, {
+      args: ["--context", contextPath], env: { BOTS_AGY_REMIND_STEPS: "10" },
+    }).injectSteps.length,
+    1
+  );
+
+  const transcript = join(root, "transcript.jsonl");
+  writeFileSync(transcript, "ordinary turn\n");
+  const compactBase = {
+    conversationId: "conv-compact",
+    hookEventName: "PreInvocation",
+    artifactDirectoryPath: artifacts,
+    transcriptPath: join(root, "missing-transcript.jsonl"),
+  };
+  assert.deepEqual(runHook({ ...compactBase, invocationNum: 0, initialNumSteps: 5 }, { args: ["--context", contextPath] }), {});
+  writeFileSync(transcript, "ordinary turn discussing compaction strategy\n", { flag: "a" });
+  assert.deepEqual(
+    runHook({ ...compactBase, invocationNum: 0, initialNumSteps: 5 }, { args: ["--context", contextPath] }),
+    {},
+    "plain prose mentioning compaction must not look like a compaction event"
+  );
+  writeFileSync(transcript, "{\"type\":\"compaction\"}\n", { flag: "a" });
+  const compacted = runHook({ ...compactBase, invocationNum: 0, initialNumSteps: 5 }, { args: ["--context", contextPath] });
+  assert.equal(compacted.injectSteps.length, 1);
+  assert.ok(compacted.injectSteps[0].systemMessage.systemMessage.includes("context-reset"));
+  assert.deepEqual(runHook({ ...compactBase, invocationNum: 0, initialNumSteps: 5 }, { args: ["--context", contextPath] }), {});
+  writeFileSync(transcript, readFileSync(transcript, "utf8") + "<CONTEXT_SUMMARY>summary</CONTEXT_SUMMARY>\n");
+  assert.equal(runHook({ ...compactBase, invocationNum: 0, initialNumSteps: 5 }, { args: ["--context", contextPath] }).injectSteps.length, 1);
+  assert.deepEqual(runHook({ ...compactBase, invocationNum: 0, initialNumSteps: 5 }, { args: ["--context", contextPath] }), {});
+  if (process.platform !== "win32") {
+    const locked = join(root, "locked.jsonl");
+    writeFileSync(locked, "plain turn\n");
+    const lockedBase = { ...compactBase, conversationId: "conv-locked", transcriptPath: locked };
+    assert.deepEqual(runHook({ ...lockedBase, invocationNum: 0, initialNumSteps: 5 }, { args: ["--context", contextPath] }), {});
+    writeFileSync(locked, "{\"type\":\"compaction\"}\n", { flag: "a" });
+    chmodSync(locked, 0o000);
+    assert.deepEqual(
+      runHook({ ...lockedBase, invocationNum: 0, initialNumSteps: 5 }, { args: ["--context", contextPath] }),
+      {},
+      "unreadable transcript keeps the previous offset"
+    );
+    chmodSync(locked, 0o644);
+    assert.equal(
+      runHook({ ...lockedBase, invocationNum: 0, initialNumSteps: 5 }, { args: ["--context", contextPath] }).injectSteps.length,
+      1,
+      "retry reads the skipped compaction event"
+    );
+  }
+
+  const fallbackDir = join(root, "fallback");
+  const fallback = writeContext(fallbackDir);
+  const fallbackPayload = { conversationId: "conv-fallback", hookEventName: "PreInvocation", invocationNum: 0, initialNumSteps: 35 };
+  assert.equal(runHook(fallbackPayload, { args: ["--context", fallback.contextPath] }).injectSteps.length, 1);
+  const fallbackHash = createHash("sha256").update("conv-fallback").digest("hex").slice(0, 12);
+  assert.equal(existsSync(join(fallback.contextDir, "hook-state-" + fallbackHash + ".json")), true);
+  assert.equal(readdirSync(fallback.contextDir).filter(name => name.startsWith("hook-state-")).length, 1);
+});
+
+test("agy-hook.mjs PreToolUse denies native agent tools and bare hc run coding CLIs", t => {
+  const root = tempRoot(t, "hb-agy-guard-");
+  const allowed = writeContext(join(root, "allowed"), { spawn: "allowed" });
+  const forbidden = writeContext(join(root, "forbidden"), { spawn: "forbidden" });
+  for (const name of ["invoke_subagent", "define_subagent", "run_workflow", "swarm"]) {
+    const allowedResult = runHook(
+      { hookEventName: "PreToolUse", toolCall: { name, args: {} } },
+      { args: ["--context", allowed.contextPath] }
+    );
+    assert.equal(allowedResult.decision, "deny");
+    assert.match(allowedResult.reason, /bots resolve/);
+    assert.match(allowedResult.reason, /bots run/);
+    assert.match(allowedResult.reason, /bots team resolve/);
+    assert.match(allowedResult.reason, /--bg --async/);
+    const forbiddenResult = runHook(
+      { hookEventName: "PreToolUse", toolCall: { name, args: {} } },
+      { args: ["--context", forbidden.contextPath] }
+    );
+    assert.equal(forbiddenResult.decision, "deny");
+    assert.match(forbiddenResult.reason, /spawn=forbidden/);
+    assert.match(forbiddenResult.reason, /cannot be bypassed/);
+  }
+  const deniedCommands = [
+    "hc run --bg -- pi --model test",
+    "hc run -- agy --mode plan",
+    "hc run -- codex exec hi",
+    "cd /tmp && hc run --bg -- pi",
+    "/usr/bin/hc run -- codex",
+    "env FOO=1 hc run --bg -- agy",
+    "hc run --bg -- ./pi",
+    "hc run --bg -- pi bots",
+    "hc run --bg pi",
+    "hc run --cwd . pi --model x",
+    "hc run --name probe --on local agy",
+    "hc run --label a=b codex",
+    "hc run --timeout 10 pi",
+    "bash -c 'hc run --bg -- pi'",
+    "sh -c \"hc run -- agy\"",
+    "cmd /c hc run -- codex",
+  ];
+  for (const commandLine of deniedCommands) {
+    const result = runHook(
+      { hookEventName: "PreToolUse", toolCall: { name: "run_command", args: { CommandLine: commandLine } } },
+      { args: ["--context", allowed.contextPath] }
+    );
+    assert.equal(result.decision, "deny", commandLine);
+    assert.match(result.reason, /bots resolve/);
+    assert.match(result.reason, /bots run/);
+  }
+  const allowedCommands = [
+    "hc run --bg -- npm test",
+    "bots run worker --cwd .",
+    "node skills/herdr-bots/scripts/bots.mjs run worker",
+    "hc run --bg -- node skills/herdr-bots/scripts/bots.mjs run worker",
+    "hc run --bg -- npm test",
+    "echo \"hc run --bg -- pi\"",
+    "printf '%s' 'hc run -- agy'",
+    "git commit -m \"avoid hc run -- codex\"",
+    "rg -n \"hc run -- pi\" src",
+    "hc run --bg -- bash -c 'npm test'",
+    "hc run --bg npm test",
+    "hc run reviewer 'task'",
+    "hc run --help",
+    "bash -c 'npm test'",
+    "sh -c \"echo hc run -- pi\"",
+  ];
+  for (const commandLine of allowedCommands) {
+    const result = runHook(
+      { hookEventName: "PreToolUse", toolCall: { name: "run_command", args: { CommandLine: commandLine } } },
+      { args: ["--context", allowed.contextPath] }
+    );
+    assert.deepEqual(result, {}, commandLine);
+  }
+  assert.deepEqual(runHook("{bad json", { args: ["--context", allowed.contextPath] }), {});
+  assert.deepEqual(runHook({}, { args: ["--context", allowed.contextPath] }), {});
+  assert.deepEqual(runHook(
+    { hookEventName: "PreToolUse", toolCall: { name: "run_command", args: {} } },
+    { args: ["--context", allowed.contextPath] }
+  ), {});
+  assert.deepEqual(runHook(
+    { hookEventName: "PreToolUse", toolCall: { name: "run_command", args: { CommandLine: "" } } },
+    { args: ["--context", allowed.contextPath] }
+  ), {});
+  assert.deepEqual(runHook(
+    { hookEventName: "PreToolUse", toolCall: { name: "view_file", args: { path: "x" } } },
+    { args: ["--context", allowed.contextPath] }
+  ), {});
+});
+
+test("Codex disables multi_agent only for effective spawn=forbidden", async t => {
+  const root = tempRoot(t, "hb-codex-spawn-");
+  const home = join(root, "home");
+  const repo = join(root, "repo");
+  mkdirSync(home, { recursive: true });
+  mkdirSync(repo, { recursive: true });
+  setupHome({ homeDir: home, ignoreRepos: true });
+  initBot("blocked", { homeOpts: home, callerCwd: home, spawn: "forbidden" });
+  initBot("open", { homeOpts: home, callerCwd: home, spawn: "allowed" });
+  const launch = {
+    cli: "codex", provider: null, model: null, thinking: null, fallback: [], matchedBy: "defaults", sourceFile: null,
+  };
+  const forbiddenCmd = await buildCliCommand(getBot("blocked", home), launch, { cwd: repo, homeOpts: home });
+  const forbiddenAt = forbiddenCmd.args.indexOf("--disable");
+  assert.ok(forbiddenAt >= 0);
+  assert.equal(forbiddenCmd.args[forbiddenAt + 1], "multi_agent");
+  const allowedCmd = await buildCliCommand(getBot("open", home), launch, { cwd: repo, homeOpts: home });
+  assert.equal(allowedCmd.args.includes("--disable"), false);
+  assert.equal(allowedCmd.args.includes("multi_agent"), false);
+
+  initTeam(resolveBotsPaths(home), "crew", "open", true);
+  const teamPlan = await buildLaunchPlan("", {
+    homeOpts: home, team: "crew", cwd: repo, cli: "codex", board: false,
+  });
+  const teamArgs = teamPlan.cliCommand.args;
+  const teamAt = teamArgs.indexOf("--disable");
+  assert.ok(teamAt >= 0);
+  assert.equal(teamArgs[teamAt + 1], "multi_agent");
+
+  const fakeAllowedTeam = {
+    team: "crew",
+    role: "leader",
+    bot: "blocked",
+    mode: "rw" as const,
+    spawn: ["child"],
+    skills: [],
+    tools: [],
+    dir: home,
+    runId: "12345678-1234-1234-1234-123456789abc",
+    promptFiles: [],
+    skillPaths: [],
+  };
+  const effectiveAllowed = await buildCliCommand(getBot("blocked", home), launch, {
+    cwd: repo, homeOpts: home, team: fakeAllowedTeam,
+  });
+  assert.equal(effectiveAllowed.args.includes("--disable"), false);
+
+  const posix = buildAgyHookCommand("/opt/node bin/node", "/tmp/skill dir/agy-hook.mjs", "/tmp/context dir/session-context.json", "linux");
+  assert.ok(posix.includes("'/opt/node bin/node'"));
+  assert.ok(posix.includes("'/tmp/skill dir/agy-hook.mjs'"));
+  assert.ok(posix.includes("'/tmp/context dir/session-context.json'"));
+  const winConfig = buildAgyHookConfig(
+    "C:\\Program Files\\node.exe",
+    "C:\\Users\\a b\\agy-hook.mjs",
+    "C:\\Users\\a b\\session-context.json",
+    "win32"
+  );
+  assert.equal(winConfig.command, "\"%AGY_HOOK_NODE%\" \"%AGY_HOOK_SCRIPT%\" --context \"%AGY_HOOK_CONTEXT%\"");
+  assert.deepEqual(winConfig.env, {
+    AGY_HOOK_NODE: "C:\\Program Files\\node.exe",
+    AGY_HOOK_SCRIPT: "C:\\Users\\a b\\agy-hook.mjs",
+    AGY_HOOK_CONTEXT: "C:\\Users\\a b\\session-context.json",
+  });
+  const windows = buildAgyHookCommand(
+    "C:\\Program Files\\node.exe",
+    "C:\\Users\\a b\\agy-hook.mjs",
+    "C:\\Users\\a b\\session-context.json",
+    "win32"
+  );
+  assert.equal(windows, winConfig.command);
+  const posixSpecial = buildAgyHookCommand("/opt/node 100% &/node", "/tmp/a'b/agy-hook.mjs", "/tmp/c d/session-context.json", "linux");
+  assert.ok(posixSpecial.includes("'/opt/node 100% &/node'"));
+  assert.ok(posixSpecial.includes("'/tmp/a'\\''b/agy-hook.mjs'"));
+  assert.ok(posixSpecial.includes("'/tmp/c d/session-context.json'"));
+});
+
+test("materializeComposedPrompt honors promptLayers for standalone file layouts", t => {
+  const root = tempRoot(t, "hb-prompt-layers-");
+  const outputPath = join(root, "composed-custom.md");
+  const extraPath = join(root, "composed-extra.md");
+  materializeComposedPrompt({
+    outputPath,
+    sources: [],
+    promptLayers: [
+      { path: outputPath, content: "PRIMARY_LAYER\n" },
+      { path: extraPath, content: "EXTRA_LAYER\n" },
+    ],
+    generatedFiles: [{ path: join(root, "generated.json"), content: "{\"ok\":true}\n" }],
+  });
+  assert.equal(readFileSync(outputPath, "utf8"), "PRIMARY_LAYER\n");
+  assert.equal(readFileSync(extraPath, "utf8"), "EXTRA_LAYER\n");
+  assert.equal(readFileSync(join(root, "generated.json"), "utf8"), "{\"ok\":true}\n");
+});

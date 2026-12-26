@@ -110,6 +110,9 @@ interface AdapterBuildInput {
   repoContext: RepoContext | null;
   sessionsDir: string;
   ephemeral: boolean;
+  home: string;
+  assetsDir: string;
+  boardEnabled?: boolean;
   context: ComposedContext;
   planSinglePromptFile(options?: ComposedPromptOptions): { path: string | null; composed: ComposedPromptPlan | null };
   renderComposedPrompt(plan: ComposedPromptPlan): string;
@@ -134,6 +137,7 @@ interface ComposedPromptOptions {
   always?: boolean;
   includeSkills?: boolean;
   layout?: "file" | "agy";
+  bundleKey?: string;
 }
 interface SkillIndexEntry {
   name: string;
@@ -149,12 +153,23 @@ interface ResourceCopy {
   source: string;
   destination: string;
 }
+interface GeneratedFile {
+  path: string;
+  content: string;
+  mode?: number;
+}
+interface PromptLayerFile {
+  path: string;
+  content: string;
+}
 interface ComposedPromptPlan {
   outputPath: string;
   sources: PromptFileEntry[];
   skills?: SkillIndexEntry[];
   tools?: ToolIndexEntry[];
   resourceCopies?: ResourceCopy[];
+  promptLayers?: PromptLayerFile[];
+  generatedFiles?: GeneratedFile[];
 }
 interface ToolIndexPlan {
   outputPath: string;
@@ -180,7 +195,7 @@ Preserve `context.promptFiles` order. Mandatory session rules come first, follow
 | --- | --- |
 | Multiple prompt files | Pass each path in order as a separate argument or the value after `=`. Call `planToolIndex()` and append its path as one more prompt file when a tool index exists; return `toolIndexFiles: [plan]` so the runner materializes it at launch. |
 | One prompt file | Call `planSinglePromptFile()`. Pass `path` and return `composed` as `composedPrompt`. A single source uses its original path. The runner materializes a combined file only at launch. |
-| Tagged composed prompt | Call `planSinglePromptFile({ always: true, includeSkills: !capabilities.includes("skills") })`. Composed output contains `<herdr_bots_context>` sections in `context.promptFiles` order with `source` attributes, `<available_skills>` when requested (guiding `bots skills read <name>`), and `<available_tools>` when tools are available. Use `renderComposedPrompt(plan)` when a CLI needs the text itself rather than a path. `layout: "agy"` writes `composed/agy-<hash>/AGENTS.md`. |
+| Tagged composed prompt | Call `planSinglePromptFile({ always: true, includeSkills: !capabilities.includes("skills") })`. Composed output contains `<herdr_bots_context>` sections in `context.promptFiles` order with `source` attributes, `<available_skills>` when requested (guiding `bots skills read <name>`), and `<available_tools>` when tools are available. Use `renderComposedPrompt(plan)` when a CLI needs the text itself rather than a path. `layout: "agy"` writes `composed/agy-<hash>/AGENTS.md`. AGY uses `assetsDir` to reference packaged hook scripts, mirrors Skills under `.agents/skills/`, declares hook/context files with `generatedFiles`, and splits prompts over 20,000 bytes into `promptLayers` with extra `layers/layer-N` `--add-dir` entries. Pass a deterministic `bundleKey` covering session-dependent generated content so plans for different modes, teams or spawn policies use separate bundle directories. |
 | Text only | Include the exact `sessionRules` text in a native prompt argument for interactive launches. Verify that the executable consumes it. |
 
 `hasTaskEnvelope` is true for `--bg` with a task or brief. If the command lacks a rules channel, the runner includes the rules in that message. Return `inlinePromptFiles: context.promptFiles` for additional instruction pointers. Avoid an extra startup turn before delivery. Without an envelope, a missing rules channel fails the preview. When an adapter injects the composed prompt through an escaped or encoded config value, return `rulesDelivered: true` so the runner recognizes the rules channel. The runner also reports `context.missingSkillPaths` and all unsupported capability requests in `notes`.

@@ -10,9 +10,13 @@ function projectTrustOverride(cwd, value) {
   const canonical = realpathSync.native(cwd);
   return `projects={${JSON.stringify(canonical)}={trust_level="${value}"}}`;
 }
-function build({ bot, launch, mode, cwd, trust, planSinglePromptFile, renderComposedPrompt }) {
+function build({ bot, launch, mode, cwd, trust, team, planSinglePromptFile, renderComposedPrompt }) {
   const args = ["--no-daemon"];
   const notes = [];
+  const spawnForbidden = team ? team.spawn.length === 0 : bot.spawn === "forbidden";
+  if (spawnForbidden) {
+    args.push("--disable", "multi_agent");
+  }
   if (launch.model) {
     args.push("-m", launch.model);
   }

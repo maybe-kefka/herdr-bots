@@ -1,36 +1,131 @@
 import { randomUUID } from "node:crypto";
 import {
-  chmodSync, copyFileSync, mkdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync,
+  chmodSync, copyFileSync, mkdirSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync,
 } from "node:fs";
 import { spawnSync, type SpawnSyncOptions } from "node:child_process";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import type { ComposedPromptPlan, LaunchPlan, ToolIndexPlan } from "../types.js";
 import { renderComposedPrompt } from "../adapters/index.js";
 import { renderAvailableTools } from "../tools/index.js";
 import { launcherFiles, WINDOWS_LAUNCHER_HELPER } from "./launchers.js";
 import { formatCommand } from "./shell.js";
 
+function publishTemp(temp: string, destination: string): void {
+  // rename(2)/MoveFileExW(MOVEFILE_REPLACE_EXISTING) replace the target atomically without removing it first.
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      renameSync(temp, destination);
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if ((code === "EPERM" || code === "EBUSY" || code === "EACCES") && attempt < 4) {
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10 * (attempt + 1));
+        continue;
+      }
+      throw error;
+    }
+  }
+}
+
+function atomicWriteText(destination: string, content: string, mode?: number): void {
+  mkdirSync(dirname(destination), { recursive: true });
+  const temp = `${destination}.${randomUUID()}.tmp`;
+  try {
+    writeFileSync(temp, content, { encoding: "utf8", ...(mode !== undefined ? { mode } : {}) });
+    if (mode !== undefined && process.platform !== "win32") {
+      chmodSync(temp, mode);
+    }
+    publishTemp(temp, destination);
+  } finally {
+    rmSync(temp, { force: true });
+  }
+}
+
+function atomicCopyFile(source: string, destination: string): void {
+  mkdirSync(dirname(destination), { recursive: true });
+  const temp = `${destination}.${randomUUID()}.tmp`;
+  try {
+    copyFileSync(source, temp);
+    if (process.platform !== "win32") {
+      chmodSync(temp, (statSync(source).mode & 0o777) | 0o600);
+    }
+    publishTemp(temp, destination);
+  } finally {
+    rmSync(temp, { force: true });
+  }
+}
+
+const ATOMIC_TEMP_SUFFIX = /\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/i;
+
+function pruneUnmanaged(directory: string, desired: Set<string>, keep?: (file: string) => boolean): void {
+  let entries;
+  try {
+    entries = readdirSync(directory, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const entry of entries) {
+    const full = join(directory, entry.name);
+    if (entry.isDirectory()) {
+      pruneUnmanaged(full, desired, keep);
+      try {
+        if (readdirSync(full).length === 0) rmSync(full, { recursive: true, force: true });
+      } catch {
+        // Leave directories that became unreadable to a concurrent writer.
+      }
+      continue;
+    }
+    if (desired.has(resolve(full))) continue;
+    if (ATOMIC_TEMP_SUFFIX.test(entry.name)) continue;
+    if (keep?.(full)) continue;
+    rmSync(full, { recursive: true, force: true });
+  }
+}
+
+function composedPromptFiles(composed: ComposedPromptPlan): Array<{ path: string; content: string }> {
+  return composed.promptLayers?.length
+    ? composed.promptLayers
+    : [{ path: composed.outputPath, content: renderComposedPrompt(composed) }];
+}
+
+function writeComposedFiles(composed: ComposedPromptPlan, promptFiles: Array<{ path: string; content: string }>): void {
+  for (const layer of promptFiles) {
+    atomicWriteText(layer.path, layer.content);
+  }
+  for (const file of composed.generatedFiles ?? []) {
+    atomicWriteText(file.path, file.content, file.mode);
+  }
+  for (const copy of composed.resourceCopies ?? []) {
+    atomicCopyFile(copy.source, copy.destination);
+  }
+}
+
+function materializeBundleFiles(composed: ComposedPromptPlan): void {
+  const bundleDir = dirname(composed.outputPath);
+  const promptFiles = composedPromptFiles(composed);
+  writeComposedFiles(composed, promptFiles);
+  const desired = new Set<string>();
+  for (const file of promptFiles) desired.add(resolve(file.path));
+  for (const file of composed.generatedFiles ?? []) desired.add(resolve(file.path));
+  for (const copy of composed.resourceCopies ?? []) desired.add(resolve(copy.destination));
+  const agentsDir = resolve(bundleDir, ".agents");
+  pruneUnmanaged(agentsDir, desired, (file) => {
+    const resolved = resolve(file);
+    const name = basename(resolved);
+    return dirname(resolved) === agentsDir && name.startsWith("hook-state-") && name.endsWith(".json");
+  });
+  pruneUnmanaged(resolve(bundleDir, "layers"), desired);
+  pruneUnmanaged(resolve(bundleDir, "resources"), desired);
+}
+
 export function materializeComposedPrompt(composed: ComposedPromptPlan): void {
   const bundleDir = dirname(composed.outputPath);
   mkdirSync(bundleDir, { recursive: true });
-  writeFileSync(composed.outputPath, renderComposedPrompt(composed), "utf8");
   if (basename(composed.outputPath) === "AGENTS.md") {
-    rmSync(join(bundleDir, "resources"), { recursive: true, force: true });
+    materializeBundleFiles(composed);
+    return;
   }
-  for (const copy of composed.resourceCopies ?? []) {
-    mkdirSync(dirname(copy.destination), { recursive: true });
-    const temp = `${copy.destination}.${randomUUID()}.tmp`;
-    try {
-      copyFileSync(copy.source, temp);
-      if (process.platform !== "win32") {
-        chmodSync(temp, (statSync(copy.source).mode & 0o777) | 0o600);
-      }
-      rmSync(copy.destination, { force: true });
-      renameSync(temp, copy.destination);
-    } finally {
-      rmSync(temp, { force: true });
-    }
-  }
+  writeComposedFiles(composed, composedPromptFiles(composed));
 }
 
 export function materializeToolIndex(plan: ToolIndexPlan): void {
