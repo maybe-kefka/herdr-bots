@@ -1,5 +1,6 @@
 import type { BoardItem, SplitFile } from "../../entities/ask-item/types.js";
 import type { TerminalView } from "../../entities/terminal/types.js";
+import type { ArtifactView } from "../../entities/artifact/types.js";
 import { EMPTY_STATE } from "../../shared/ui/classes.js";
 import type { DraftMap, ErrorMap } from "../../features/ask-form/model.js";
 import { TriageList } from "./TriageList.js";
@@ -9,6 +10,7 @@ import { FileSplitPane } from "./FileSplitPane.js";
 export function InboxWorkspace({
   listHeading,
   listItems,
+  artifacts,
   selected,
   selectedKey,
   anchorId,
@@ -30,6 +32,7 @@ export function InboxWorkspace({
 }: {
   listHeading: string;
   listItems: BoardItem[];
+  artifacts: ArtifactView[];
   selected: BoardItem | null;
   selectedKey: string | null;
   anchorId: string | null;
@@ -72,6 +75,7 @@ export function InboxWorkspace({
                 activeFileKey={splitFile ? splitFile.key : null}
                 forwardTarget={forwardTargets[`${selected.home}|${selected.id}`] ?? ""}
                 visibleTerminals={visibleTerminals}
+                artifacts={artifacts}
                 onOpenFile={onOpenFile}
                 onDraftText={onDraftText}
                 onDraftValue={onDraftValue}

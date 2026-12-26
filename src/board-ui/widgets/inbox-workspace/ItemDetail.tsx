@@ -1,3 +1,4 @@
+import { useEffect, useState } from "preact/hooks";
 import { Icon } from "../../shared/ui/Icon.js";
 import { Dot } from "../../shared/ui/Dot.js";
 import { baseName } from "../../shared/lib/path.js";
@@ -5,7 +6,10 @@ import { relativeTime } from "../../shared/lib/text.js";
 import { itemKey, itemStatusText, itemDotClass } from "../../entities/ask-item/model.js";
 import type { BoardItem } from "../../entities/ask-item/types.js";
 import type { TerminalView } from "../../entities/terminal/types.js";
+import type { ArtifactView } from "../../entities/artifact/types.js";
+import { artifactKey, artifactKindLabel } from "../../entities/artifact/model.js";
 import { AskForm } from "../../features/ask-form/AskForm.js";
+import { ArtifactPreview } from "../../features/artifact-preview/ArtifactPreview.js";
 import type { DraftMap, ErrorMap } from "../../features/ask-form/model.js";
 import { AnsweredDetail } from "./AnsweredDetail.js";
 
@@ -20,6 +24,7 @@ export function ItemDetail({
   activeFileKey,
   forwardTarget,
   visibleTerminals,
+  artifacts,
   onOpenFile,
   onDraftText,
   onDraftValue,
@@ -35,6 +40,7 @@ export function ItemDetail({
   activeFileKey: string | null;
   forwardTarget: string;
   visibleTerminals: TerminalView[];
+  artifacts: ArtifactView[];
   onOpenFile: (item: BoardItem, path: string) => void;
   onDraftText: (key: string, fieldName: string, value: string) => void;
   onDraftValue: (key: string, fieldName: string, value: unknown) => void;
@@ -46,6 +52,14 @@ export function ItemDetail({
 }) {
   const key = itemKey(item);
   const itemFiles = item.files ?? [];
+  const linkedArtifacts = (item.artifacts ?? [])
+    .map(id => artifacts.find(artifact => artifact.home === item.home && artifact.id === id))
+    .filter((artifact): artifact is ArtifactView => Boolean(artifact));
+  const [openArtifactKey, setOpenArtifactKey] = useState<string | null>(null);
+  useEffect(() => {
+    setOpenArtifactKey(null);
+  }, [item.home, item.id]);
+  const activeArtifact = linkedArtifacts.find(artifact => artifactKey(artifact) === openArtifactKey) ?? null;
   const metaParts = [
     item.id,
     baseName(item.home),
@@ -76,6 +90,35 @@ export function ItemDetail({
       </header>
 
       {item.summary ? <p class="m-0 max-w-[66ch] text-[14px] leading-[1.7] text-ink-secondary">{item.summary}</p> : null}
+
+      {linkedArtifacts.length ? (
+        <div class="flex flex-col gap-2" aria-label="关联制品">
+          <div class="flex flex-wrap items-center gap-2">
+            {linkedArtifacts.map(artifact => {
+              const linkedKey = artifactKey(artifact);
+              const active = activeArtifact !== null && artifactKey(activeArtifact) === linkedKey;
+              return (
+                <button
+                  type="button"
+                  key={linkedKey}
+                  class={`${FILE_CHIP} ${active ? FILE_CHIP_ACTIVE : FILE_CHIP_IDLE}`}
+                  title="点击展开或收起制品内联预览"
+                  onClick={() => setOpenArtifactKey(active ? null : linkedKey)}
+                >
+                  <Icon name="artifact" size={13} />
+                  <span>{artifact.title}</span>
+                  <span class="text-[10.5px] text-muted">{artifactKindLabel(artifact.kind)}</span>
+                </button>
+              );
+            })}
+          </div>
+          {activeArtifact ? (
+            <div class="h-[420px] min-h-[280px] overflow-hidden rounded-md border border-hairline bg-surface">
+              <ArtifactPreview artifact={activeArtifact} compact onToast={onToast} />
+            </div>
+          ) : null}
+        </div>
+      ) : null}
 
       {itemFiles.length ? (
         <div class="flex flex-wrap items-center gap-2" aria-label="关联只读文档">

@@ -17,6 +17,7 @@ interface AskSpec {
   replyTo?: string | null;
   fields?: BoardField[];
   files?: string[];
+  artifacts?: string[];
 }
 
 function readSpec(raw: string, cwd: string): { spec: AskSpec } {
@@ -41,7 +42,7 @@ function readSpec(raw: string, cwd: string): { spec: AskSpec } {
     throw new Error("Invalid --spec: expected a JSON object");
   }
   const record = parsed as Record<string, unknown>;
-  const allowed = new Set(["title", "summary", "scope", "replyTo", "fields", "files"]);
+  const allowed = new Set(["title", "summary", "scope", "replyTo", "fields", "files", "artifacts"]);
   const extra = Object.keys(record).find(key => !allowed.has(key));
   if (extra) throw new Error(`Invalid --spec: unknown property "${extra}"`);
   for (const key of ["title", "summary", "scope", "replyTo"] as const) {
@@ -52,6 +53,9 @@ function readSpec(raw: string, cwd: string): { spec: AskSpec } {
   if (record.files !== undefined && (!Array.isArray(record.files) || record.files.some(item => typeof item !== "string"))) {
     throw new Error('Invalid --spec: "files" must be a list of file paths');
   }
+  if (record.artifacts !== undefined && (!Array.isArray(record.artifacts) || record.artifacts.some(item => typeof item !== "string"))) {
+    throw new Error('Invalid --spec: "artifacts" must be a list of artifact ids');
+  }
   return {
     spec: {
       title: record.title as string | undefined,
@@ -60,6 +64,7 @@ function readSpec(raw: string, cwd: string): { spec: AskSpec } {
       replyTo: record.replyTo as string | undefined,
       fields: parseSpecFields(record.fields),
       files: (record.files as string[] | undefined)?.map(file => resolve(baseDir, file)),
+      artifacts: record.artifacts as string[] | undefined,
     },
   };
 }
@@ -76,6 +81,8 @@ export function registerAskCommand(program: Command): void {
       (value: string, list: string[]) => [...list, value], [] as string[])
     .option("--spec <file-or-json>", "Full JSON form definition (file path or inline JSON object)")
     .option("--file <path>", "Read-only reference file attached to the card (repeatable)",
+      (value: string, list: string[]) => [...list, value], [] as string[])
+    .option("--artifact <id>", "Link a workspace artifact to the card (repeatable)",
       (value: string, list: string[]) => [...list, value], [] as string[])
     .option("--json", "Output JSON", false)
     .action(async (opts: Record<string, unknown>) => {
@@ -101,6 +108,10 @@ export function registerAskCommand(program: Command): void {
         ?? null;
       const cliFiles = ((opts.file as string[] | undefined) ?? []).map(file => resolve(cwd, file));
       const files = [...(loaded.spec.files ?? []), ...cliFiles];
+      const artifactIds = [
+        ...(loaded.spec.artifacts ?? []),
+        ...((opts.artifact as string[] | undefined) ?? []),
+      ];
 
       const paths = resolveBotsPaths(workspaceHomeOpts(opts as { home?: string; global?: boolean }));
       const home = paths.home;
@@ -112,6 +123,7 @@ export function registerAskCommand(program: Command): void {
         replyTo,
         fields,
         files,
+        ...(artifactIds.length ? { artifacts: artifactIds } : {}),
         cwd,
         env: process.env,
       });
@@ -129,6 +141,7 @@ export function registerAskCommand(program: Command): void {
         id: item.id,
         url,
         boardRunning,
+        artifacts: item.artifacts ?? [],
         replyTo: item.replyTo,
         nextStep: guidance,
         guidance,
@@ -143,6 +156,7 @@ export function registerAskCommand(program: Command): void {
       console.log(`title: ${item.title}`);
       console.log(`url: ${url ?? "(board not running; start it with: bots board)"}`);
       console.log(`boardRunning: ${boardRunning}`);
+      console.log(`artifacts: ${(item.artifacts ?? []).join(", ") || "-"}`);
       console.log(`replyTo: ${item.replyTo ?? "-"}`);
       console.log(`home: ${home}`);
       console.log(`Next step: ${guidance}`);

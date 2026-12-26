@@ -1,12 +1,16 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import {
-  fetchItemsSnapshot, fetchTerminalsSnapshot, fetchWorkspaces, type BoardLifecyclePayload,
+  fetchArtifactsSnapshot, fetchItemsSnapshot, fetchTerminalsSnapshot, fetchWorkspaces, type BoardLifecyclePayload,
 } from "../../shared/api/endpoints.js";
 import { DEFAULT_LIFECYCLE, type BoardLifecycle } from "../../shared/lib/lifecycle.js";
 import { sortItems } from "../../entities/ask-item/model.js";
 import type { BoardItem } from "../../entities/ask-item/types.js";
 import type { TerminalView } from "../../entities/terminal/types.js";
-import { createSnapshotFenceState, reconcileItemsSnapshot, reconcileTerminalsSnapshot, type SnapshotFenceState } from "./snapshot.js";
+import type { ArtifactView } from "../../entities/artifact/types.js";
+import {
+  createSnapshotFenceState, reconcileArtifactsSnapshot, reconcileItemsSnapshot, reconcileTerminalsSnapshot,
+  type SnapshotFenceState,
+} from "./snapshot.js";
 import { parseSseData, parseSseReason } from "./sse.js";
 
 export function useBoardStream({ onError, onReset }: { onError: (error: unknown) => void; onReset?: () => void }) {
@@ -15,13 +19,16 @@ export function useBoardStream({ onError, onReset }: { onError: (error: unknown)
   const [items, setItems] = useState<BoardItem[]>([]);
   const [terminals, setTerminals] = useState<TerminalView[]>([]);
   const [terminalsAvailable, setTerminalsAvailable] = useState(true);
+  const [artifacts, setArtifacts] = useState<ArtifactView[]>([]);
   const [sseConnected, setSseConnected] = useState(false);
   const [lifecycle, setLifecycle] = useState<BoardLifecycle>(DEFAULT_LIFECYCLE);
   const itemsRef = useRef<BoardItem[]>([]);
   const terminalsRef = useRef<TerminalView[]>([]);
   const terminalsAvailableRef = useRef(true);
+  const artifactsRef = useRef<ArtifactView[]>([]);
   const itemsFenceRef = useRef<SnapshotFenceState>(createSnapshotFenceState());
   const terminalsFenceRef = useRef<SnapshotFenceState>(createSnapshotFenceState());
+  const artifactsFenceRef = useRef<SnapshotFenceState>(createSnapshotFenceState());
   const stampRef = useRef(0);
   const onErrorRef = useRef(onError);
   onErrorRef.current = onError;
@@ -30,6 +37,7 @@ export function useBoardStream({ onError, onReset }: { onError: (error: unknown)
   itemsRef.current = items;
   terminalsRef.current = terminals;
   terminalsAvailableRef.current = terminalsAvailable;
+  artifactsRef.current = artifacts;
 
   const nextStamp = () => {
     const next = Math.max(Date.now(), stampRef.current + 1);
@@ -78,6 +86,25 @@ export function useBoardStream({ onError, onReset }: { onError: (error: unknown)
     if (data.lifecycle !== undefined) applyLifecycle(data.lifecycle);
   };
 
+  const applyArtifacts = (
+    data: { home?: string; hostHome?: string; workspaces?: string[]; artifacts?: ArtifactView[] } | null,
+    requestedAt: number,
+  ) => {
+    if (!data) return;
+    applyWorkspaces(data);
+    if (Array.isArray(data.artifacts)) {
+      const result = reconcileArtifactsSnapshot(artifactsRef.current, data.artifacts, {
+        state: artifactsFenceRef.current,
+        requestedAt,
+      });
+      if (result.accepted) {
+        artifactsFenceRef.current = result.state;
+        artifactsRef.current = result.artifacts;
+        setArtifacts(result.artifacts);
+      }
+    }
+  };
+
   const applyTerminals = (
     data: { available?: boolean; terminals?: TerminalView[] } | null,
     requestedAt: number,
@@ -100,6 +127,7 @@ export function useBoardStream({ onError, onReset }: { onError: (error: unknown)
     const stamp = nextStamp();
     itemsFenceRef.current = { ...itemsFenceRef.current, lastMutationAt: stamp };
     terminalsFenceRef.current = { ...terminalsFenceRef.current, lastMutationAt: stamp };
+    artifactsFenceRef.current = { ...artifactsFenceRef.current, lastMutationAt: stamp };
     return stamp;
   };
 
@@ -126,20 +154,32 @@ export function useBoardStream({ onError, onReset }: { onError: (error: unknown)
     }
   };
 
+  const refreshArtifacts = async () => {
+    const requestedAt = nextStamp();
+    try {
+      const data = await fetchArtifactsSnapshot<ArtifactView>();
+      applyArtifacts(data, requestedAt);
+    } catch (error) {
+      onErrorRef.current(error);
+    }
+  };
+
   useEffect(() => {
     let disposed = false;
     const loadInitial = async () => {
       const requestedAt = nextStamp();
       try {
-        const [ws, itemData, termData] = await Promise.all([
+        const [ws, itemData, termData, artifactData] = await Promise.all([
           fetchWorkspaces(),
           fetchItemsSnapshot<BoardItem>(),
           fetchTerminalsSnapshot<TerminalView>("all"),
+          fetchArtifactsSnapshot<ArtifactView>(),
         ]);
         if (disposed) return;
         applyWorkspaces(ws);
         applyItems(itemData, requestedAt);
         applyTerminals(termData, requestedAt);
+        applyArtifacts(artifactData, requestedAt);
       } catch (error) {
         onErrorRef.current(error);
       }
@@ -150,6 +190,8 @@ export function useBoardStream({ onError, onReset }: { onError: (error: unknown)
       const itemsRequestedAt = nextStamp();
       void fetchItemsSnapshot<BoardItem>().then(data => applyItems(data, itemsRequestedAt)).catch(() => undefined);
       void refreshTerminals();
+      const artifactsRequestedAt = nextStamp();
+      void fetchArtifactsSnapshot<ArtifactView>().then(data => applyArtifacts(data, artifactsRequestedAt)).catch(() => undefined);
     };
 
     if (typeof EventSource === "undefined") {
@@ -163,8 +205,10 @@ export function useBoardStream({ onError, onReset }: { onError: (error: unknown)
     source.addEventListener("ready", event => {
       const data = parseSseData<Record<string, unknown> & BoardLifecyclePayload>(event);
       if (!data) return;
+      const requestedAt = nextStamp();
       applyWorkspaces(data as { hostHome?: string; workspaces?: string[] });
       applyLifecycle(data);
+      applyArtifacts(data as { hostHome?: string; workspaces?: string[]; artifacts?: ArtifactView[] }, requestedAt);
     });
     source.addEventListener("lifecycle", event => {
       const data = parseSseData(event);
@@ -188,6 +232,12 @@ export function useBoardStream({ onError, onReset }: { onError: (error: unknown)
       applyTerminals(data, nextStamp());
     };
     source.addEventListener("terminals", handleTerminalsEvent);
+    const handleArtifactsEvent = (event: Event) => {
+      const data = parseSseData<{ hostHome?: string; workspaces?: string[]; artifacts?: ArtifactView[]; reason?: unknown }>(event);
+      if (!data) return;
+      applyArtifacts(data, nextStamp());
+    };
+    source.addEventListener("artifacts", handleArtifactsEvent);
     const timer = setInterval(() => {
       if (source.readyState !== 1) poll();
     }, 5000);
@@ -199,7 +249,7 @@ export function useBoardStream({ onError, onReset }: { onError: (error: unknown)
   }, []);
 
   return {
-    hostHome, workspaces, items, terminals, terminalsAvailable, sseConnected, lifecycle,
-    beginLocalMutation, updateItemLocal, refreshTerminals,
+    hostHome, workspaces, items, terminals, terminalsAvailable, artifacts, sseConnected, lifecycle,
+    beginLocalMutation, updateItemLocal, refreshTerminals, refreshArtifacts,
   };
 }

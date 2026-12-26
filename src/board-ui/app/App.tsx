@@ -1,20 +1,23 @@
 import { useEffect, useRef, useState } from "preact/hooks";
-import { parseHashItem } from "../shared/lib/hash.js";
+import { artifactHash, parseHashArtifact, parseHashItem } from "../shared/lib/hash.js";
 import { baseName } from "../shared/lib/path.js";
 import { Toast, type ToastMessage } from "../shared/ui/Toast.js";
 import { itemKey, selectInboxBuckets, viewForItem } from "../entities/ask-item/model.js";
 import type { BoardItem, BoardView, InboxView } from "../entities/ask-item/types.js";
+import { artifactKey } from "../entities/artifact/model.js";
+import type { ArtifactView } from "../entities/artifact/types.js";
 import { filterVisibleTerminals } from "../entities/terminal/model.js";
 import type { TerminalView as TerminalViewType } from "../entities/terminal/types.js";
 import { validateAskAnswers } from "../features/ask-form/model.js";
 import {
-  deliverBoardItem, requestKillTerminal, requestRmTerminal, submitBoardItem,
+  deliverBoardItem, requestKillTerminal, requestRemoveArtifact, requestRmTerminal, submitBoardItem,
 } from "../shared/api/endpoints.js";
 import { useBoardStream } from "./providers/useBoardStream.js";
 import { useBoardDrafts } from "./providers/drafts.js";
 import { useFilePreview } from "./providers/useFilePreview.js";
 import { Sidebar } from "../widgets/sidebar/Sidebar.js";
 import { InboxWorkspace } from "../widgets/inbox-workspace/InboxWorkspace.js";
+import { ArtifactsWorkspace } from "../widgets/artifacts-workspace/ArtifactsWorkspace.js";
 import { TerminalKanban } from "../widgets/terminal-kanban/TerminalKanban.js";
 import { TerminalDrawer } from "../widgets/terminal-drawer/TerminalDrawer.js";
 import { TopStrip } from "./ui/TopStrip.js";
@@ -28,6 +31,7 @@ export function App() {
   const [collapsedTreeIds, setCollapsedTreeIds] = useState<Set<string>>(() => new Set());
   const [finishedExpanded, setFinishedExpanded] = useState(false);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [selectedArtifactKey, setSelectedArtifactKey] = useState<string | null>(null);
   const [anchorId, setAnchorId] = useState<string | null>(null);
   const [selectedTerminalId, setSelectedTerminalId] = useState<string | null>(null);
   const [forwardTargets, setForwardTargets] = useState<Record<string, string>>({});
@@ -36,7 +40,10 @@ export function App() {
   const toastCounter = useRef(0);
   const selectedTerminalRef = useRef<string | null>(null);
   const jumpRef = useRef<(id: string) => void>(() => undefined);
+  const jumpArtifactRef = useRef<(id: string) => boolean>(() => false);
   const hashAppliedRef = useRef<string | null>(null);
+  const artifactHashAppliedRef = useRef<string | null>(null);
+  const artifactsRef = useRef<ArtifactView[]>([]);
   selectedTerminalRef.current = selectedTerminalId;
 
   const showToast = (message: string, kind: "ok" | "error" = "ok") => {
@@ -48,9 +55,10 @@ export function App() {
   };
   const stream = useBoardStream({ onError: reportApiError, onReset: () => setAnchorId(null) });
   const {
-    hostHome, workspaces, items, terminals, terminalsAvailable, sseConnected, lifecycle,
-    beginLocalMutation, updateItemLocal, refreshTerminals,
+    hostHome, workspaces, items, terminals, terminalsAvailable, artifacts, sseConnected, lifecycle,
+    beginLocalMutation, updateItemLocal, refreshTerminals, refreshArtifacts,
   } = stream;
+  artifactsRef.current = artifacts;
   const drafts = useBoardDrafts();
   const filePreview = useFilePreview({ onError: reportApiError });
   const { splitFile, splitFileRef, openFile, closeFile } = filePreview;
@@ -110,6 +118,18 @@ export function App() {
     }
   };
 
+  const removeArtifact = async (artifact: ArtifactView) => {
+    beginLocalMutation();
+    try {
+      await requestRemoveArtifact(artifact.home, artifact.id);
+      await refreshArtifacts();
+      setSelectedArtifactKey(current => current === artifactKey(artifact) ? null : current);
+      showToast(`已移除制品登记（源文件保留）: ${artifact.title}`);
+    } catch (error) {
+      reportApiError(error);
+    }
+  };
+
   const killTerminal = async (address: string) => {
     beginLocalMutation();
     try {
@@ -135,7 +155,6 @@ export function App() {
 
   const buckets = selectInboxBuckets(items, selectedWorkspace, view);
   const listItems = buckets.list;
-  const listHeading = buckets.heading;
   const selected = view === "kanban" ? null : (listItems.find(item => itemKey(item) === selectedKey) ?? listItems[0] ?? null);
   const selectedKeyActual = selected ? itemKey(selected) : null;
   const visibleTerminals = filterVisibleTerminals(terminals, selectedWorkspace, scopeAll);
@@ -184,8 +203,42 @@ export function App() {
   };
   jumpRef.current = jumpToItem;
 
+  const jumpToArtifact = (artifactId: string): boolean => {
+    const artifact = artifactsRef.current.find(entry => entry.id === artifactId && entry.home === hostHome)
+      ?? artifactsRef.current.find(entry => entry.id === artifactId);
+    if (!artifact) return false;
+    setSelectedWorkspace("all");
+    closeFile();
+    setAnchorId(null);
+    setView("artifacts");
+    setSelectedArtifactKey(artifactKey(artifact));
+    artifactHashAppliedRef.current = artifactId;
+    if (parseHashArtifact() !== artifactId) {
+      try { window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}${artifactHash(artifactId)}`); }
+      catch { try { window.location.hash = `artifact=${encodeURIComponent(artifactId)}`; } catch { /* ignore */ } }
+    }
+    return true;
+  };
+  jumpArtifactRef.current = jumpToArtifact;
+
+  const selectArtifact = (artifact: ArtifactView) => {
+    closeFile();
+    setAnchorId(null);
+    setView("artifacts");
+    setSelectedArtifactKey(artifactKey(artifact));
+    artifactHashAppliedRef.current = artifact.id;
+    if (parseHashArtifact() !== artifact.id) {
+      try { window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}${artifactHash(artifact.id)}`); }
+      catch { try { window.location.hash = `artifact=${encodeURIComponent(artifact.id)}`; } catch { /* ignore */ } }
+    }
+  };
+
   useEffect(() => {
     const handleHash = () => {
+      const artifactId = parseHashArtifact();
+      if (artifactId) {
+        if (artifactHashAppliedRef.current !== artifactId && jumpArtifactRef.current(artifactId)) return;
+      }
       const id = parseHashItem();
       if (!id) {
         hashAppliedRef.current = null;
@@ -198,6 +251,13 @@ export function App() {
     window.addEventListener("hashchange", handleHash);
     return () => window.removeEventListener("hashchange", handleHash);
   }, []);
+
+  useEffect(() => {
+    const artifactId = parseHashArtifact();
+    if (!artifactId || artifactHashAppliedRef.current === artifactId) return;
+    if (!artifacts.some(entry => entry.id === artifactId)) return;
+    jumpArtifactRef.current(artifactId);
+  }, [artifacts]);
 
   useEffect(() => {
     const id = parseHashItem();
@@ -227,7 +287,7 @@ export function App() {
       const typing = tag === "input" || tag === "textarea" || tag === "select" || Boolean(target?.isContentEditable);
       if (typing || event.ctrlKey || event.metaKey || event.altKey) return;
       const current = liveRef.current;
-      if (current.view === "kanban") return;
+      if (current.view === "kanban" || current.view === "artifacts") return;
       if (event.key === "j" || event.key === "k") {
         const list = current.listItems;
         if (!list.length) return;
@@ -245,14 +305,26 @@ export function App() {
 
   const activeWorkspaceLabel = selectedWorkspace === "all" ? "全部工作区" : baseName(selectedWorkspace);
   const showKanban = view === "kanban";
+  const listHeading = view === "artifacts" ? "制品" : buckets.heading;
+  const selectSidebarView = (next: BoardView) => {
+    if (next === "kanban") return;
+    if (next === "artifacts") {
+      setView("artifacts");
+      closeFile();
+      setAnchorId(null);
+      return;
+    }
+    selectView(next);
+  };
   const toggleKanban = () => {
     if (view === "kanban") {
       setView(lastInboxView);
     } else {
-      setLastInboxView(view);
+      if (view !== "artifacts") setLastInboxView(view);
       setView("kanban");
     }
     closeFile();
+    setAnchorId(null);
   };
   const toggleTreeCollapsed = (address: string) => {
     setCollapsedTreeIds(prev => {
@@ -274,12 +346,13 @@ export function App() {
           failed: buckets.failed.length,
           archived: buckets.archived.length,
           filtered: buckets.filtered.length,
+          artifacts: artifacts.length,
         }}
         selectedWorkspace={selectedWorkspace}
         workspaces={workspaces}
         hostHome={hostHome}
         attentionTerms={attentionTerms}
-        onSelectView={selectView}
+        onSelectView={selectSidebarView}
         onSelectWorkspace={setSelectedWorkspace}
         onOpenTerminal={openTerminal}
       />
@@ -311,9 +384,21 @@ export function App() {
             onOpenTerminal={openTerminal}
             onJumpItem={jumpToItem}
           />
+        ) : view === "artifacts" ? (
+          <ArtifactsWorkspace
+            artifacts={artifacts}
+            selectedWorkspace={selectedWorkspace}
+            workspaces={workspaces}
+            selectedArtifactKey={selectedArtifactKey}
+            onSelectArtifact={selectArtifact}
+            onSelectWorkspace={setSelectedWorkspace}
+            onRemoveArtifact={removeArtifact}
+            onToast={showToast}
+          />
         ) : (
           <InboxWorkspace
             listHeading={listHeading}
+            artifacts={artifacts}
             listItems={listItems}
             selected={selected}
             selectedKey={selectedKeyActual}

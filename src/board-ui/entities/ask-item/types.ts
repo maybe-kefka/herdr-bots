@@ -32,6 +32,7 @@ export interface BoardItem {
   status: "open" | "answered";
   fields: BoardField[];
   files: string[];
+  artifacts?: string[];
   answers?: Record<string, unknown>;
   answeredAt?: string;
   createdAt: string;
@@ -49,4 +50,4 @@ export interface SplitFile {
 }
 
 export type InboxView = "inbox" | "failed" | "archived" | "all";
-export type BoardView = InboxView | "kanban";
+export type BoardView = InboxView | "kanban" | "artifacts";

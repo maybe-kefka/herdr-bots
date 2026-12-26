@@ -408,14 +408,24 @@
   }
 
   // src/board-ui/shared/lib/hash.ts
-  function parseHashItem() {
-    const match = /(?:^#|&)item=([^&]+)/.exec(window.location.hash || "");
+  function parseHashParam(hash, name) {
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const match = new RegExp(`(?:^#|&)${escaped}=([^&]+)`).exec(hash || "");
     if (!match) return null;
     try {
       return decodeURIComponent(match[1]);
     } catch {
       return match[1];
     }
+  }
+  function parseHashItem() {
+    return parseHashParam(window.location.hash || "", "item");
+  }
+  function parseHashArtifact() {
+    return parseHashParam(window.location.hash || "", "artifact");
+  }
+  function artifactHash(id) {
+    return `#artifact=${encodeURIComponent(id)}`;
   }
 
   // src/board-ui/shared/lib/path.ts
@@ -456,6 +466,13 @@
       /* @__PURE__ */ a3("path", { d: "M2 8.25L8 11.5 14 8.25" }),
       /* @__PURE__ */ a3("path", { d: "M2 10.75L8 14 14 10.75" })
     ] }),
+    artifact: /* @__PURE__ */ a3($, { children: [
+      /* @__PURE__ */ a3("path", { d: "M8 2.25l5.25 2.75v6L8 13.75 2.75 11V5L8 2.25z" }),
+      /* @__PURE__ */ a3("path", { d: "M2.75 5L8 7.75 13.25 5" }),
+      /* @__PURE__ */ a3("path", { d: "M8 7.75v6" })
+    ] }),
+    chevronLeft: /* @__PURE__ */ a3("path", { d: "M10 4L6 8l4 4" }),
+    chevronRight: /* @__PURE__ */ a3("path", { d: "M6 4l4 4-4 4" }),
     file: /* @__PURE__ */ a3($, { children: [
       /* @__PURE__ */ a3("path", { d: "M4 2h5.25L12.5 5.25V13a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1z" }),
       /* @__PURE__ */ a3("path", { d: "M9 2v3.5h3.5" }),
@@ -601,6 +618,47 @@
     return isFailedItem(item) ? "failed" : isOpenItem(item) || isDelivering(item) ? "inbox" : "archived";
   }
 
+  // src/board-ui/entities/artifact/model.ts
+  function artifactKey(artifact) {
+    return `${artifact.home}|${artifact.id}`;
+  }
+  function compareArtifacts(a7, b2) {
+    return String(b2.updatedAt ?? "").localeCompare(String(a7.updatedAt ?? "")) || String(a7.home ?? "").localeCompare(String(b2.home ?? "")) || String(a7.id ?? "").localeCompare(String(b2.id ?? ""));
+  }
+  function sortArtifacts(list) {
+    return list.slice().sort(compareArtifacts);
+  }
+  function artifactKindLabel(kind) {
+    if (kind === "html") return "HTML";
+    if (kind === "images") return "\u56FE\u7247";
+    if (kind === "markdown") return "Markdown";
+    if (kind === "url") return "\u5916\u94FE";
+    return "\u6587\u4EF6";
+  }
+  function artifactOpenHref(artifact) {
+    if (artifact.sourceType === "url") return artifact.source;
+    return artifact.sandboxPath ?? artifact.source;
+  }
+  function artifactEntryUrl(artifact, relativePath) {
+    const base = artifact.sandboxPath ?? "";
+    if (!relativePath) return base;
+    if (!artifact.isDirectory || !base.endsWith("/")) return base;
+    return `${base}${relativePath.split("/").map((segment) => encodeURIComponent(segment)).join("/")}`;
+  }
+  function artifactScopes(artifacts) {
+    return [...new Set(artifacts.map((item) => item.scope).filter((scope) => Boolean(scope)))].sort();
+  }
+  function filterArtifacts(artifacts, options) {
+    const query = options.query.trim().toLowerCase();
+    return sortArtifacts(artifacts).filter((artifact) => {
+      if (options.workspace !== "all" && artifact.home !== options.workspace && artifact.workspace !== options.workspace) return false;
+      if (options.scope !== "all" && artifact.scope !== options.scope) return false;
+      if (!query) return true;
+      const haystack = [artifact.id, artifact.name ?? "", artifact.title, artifact.scope ?? "", artifact.kind, artifact.source].join(" ").toLowerCase();
+      return haystack.includes(query);
+    });
+  }
+
   // src/board-ui/entities/terminal/types.ts
   var GROUP_LABELS = {
     working: "Working",
@@ -719,6 +777,18 @@
   }
 
   // src/board-ui/shared/api/endpoints.ts
+  function fetchArtifactsSnapshot() {
+    return api("/api/artifacts");
+  }
+  function fetchArtifactEntries(home, id) {
+    return api(`/api/artifacts/${encodeURIComponent(id)}/entries?home=${encodeURIComponent(home)}`);
+  }
+  function fetchArtifactText(home, id) {
+    return api(`/api/artifacts/${encodeURIComponent(id)}/text?home=${encodeURIComponent(home)}`);
+  }
+  function requestRemoveArtifact(home, id) {
+    return api("/api/artifacts/remove", { method: "POST", body: { home, id } });
+  }
   function fetchWorkspaces() {
     return api("/api/workspaces");
   }
@@ -810,6 +880,13 @@
       accepted: next.accepted
     };
   }
+  function sortArtifactsItems(list) {
+    return list.slice().sort(compareArtifacts);
+  }
+  function reconcileArtifactsSnapshot(previous, incoming, options) {
+    const next = reconcileSnapshot(previous, sortArtifactsItems(incoming), options);
+    return { artifacts: next.value, state: next.state, accepted: next.accepted };
+  }
 
   // src/board-ui/app/providers/sse.ts
   function parseSseReason(value) {
@@ -830,13 +907,16 @@
     const [items, setItems] = s2([]);
     const [terminals, setTerminals] = s2([]);
     const [terminalsAvailable, setTerminalsAvailable] = s2(true);
+    const [artifacts, setArtifacts] = s2([]);
     const [sseConnected, setSseConnected] = s2(false);
     const [lifecycle, setLifecycle] = s2(DEFAULT_LIFECYCLE);
     const itemsRef = _2([]);
     const terminalsRef = _2([]);
     const terminalsAvailableRef = _2(true);
+    const artifactsRef = _2([]);
     const itemsFenceRef = _2(createSnapshotFenceState());
     const terminalsFenceRef = _2(createSnapshotFenceState());
+    const artifactsFenceRef = _2(createSnapshotFenceState());
     const stampRef = _2(0);
     const onErrorRef = _2(onError);
     onErrorRef.current = onError;
@@ -845,6 +925,7 @@
     itemsRef.current = items;
     terminalsRef.current = terminals;
     terminalsAvailableRef.current = terminalsAvailable;
+    artifactsRef.current = artifacts;
     const nextStamp = () => {
       const next = Math.max(Date.now(), stampRef.current + 1);
       stampRef.current = next;
@@ -883,6 +964,21 @@
       }
       if (data.lifecycle !== void 0) applyLifecycle(data.lifecycle);
     };
+    const applyArtifacts = (data, requestedAt) => {
+      if (!data) return;
+      applyWorkspaces(data);
+      if (Array.isArray(data.artifacts)) {
+        const result = reconcileArtifactsSnapshot(artifactsRef.current, data.artifacts, {
+          state: artifactsFenceRef.current,
+          requestedAt
+        });
+        if (result.accepted) {
+          artifactsFenceRef.current = result.state;
+          artifactsRef.current = result.artifacts;
+          setArtifacts(result.artifacts);
+        }
+      }
+    };
     const applyTerminals = (data, requestedAt) => {
       if (!data) return;
       const result = reconcileTerminalsSnapshot(
@@ -901,6 +997,7 @@
       const stamp = nextStamp();
       itemsFenceRef.current = { ...itemsFenceRef.current, lastMutationAt: stamp };
       terminalsFenceRef.current = { ...terminalsFenceRef.current, lastMutationAt: stamp };
+      artifactsFenceRef.current = { ...artifactsFenceRef.current, lastMutationAt: stamp };
       return stamp;
     };
     const updateItemLocal = (item) => {
@@ -921,20 +1018,31 @@
       } catch {
       }
     };
+    const refreshArtifacts = async () => {
+      const requestedAt = nextStamp();
+      try {
+        const data = await fetchArtifactsSnapshot();
+        applyArtifacts(data, requestedAt);
+      } catch (error) {
+        onErrorRef.current(error);
+      }
+    };
     y2(() => {
       let disposed = false;
       const loadInitial = async () => {
         const requestedAt = nextStamp();
         try {
-          const [ws2, itemData, termData] = await Promise.all([
+          const [ws2, itemData, termData, artifactData] = await Promise.all([
             fetchWorkspaces(),
             fetchItemsSnapshot(),
-            fetchTerminalsSnapshot("all")
+            fetchTerminalsSnapshot("all"),
+            fetchArtifactsSnapshot()
           ]);
           if (disposed) return;
           applyWorkspaces(ws2);
           applyItems(itemData, requestedAt);
           applyTerminals(termData, requestedAt);
+          applyArtifacts(artifactData, requestedAt);
         } catch (error) {
           onErrorRef.current(error);
         }
@@ -944,6 +1052,8 @@
         const itemsRequestedAt = nextStamp();
         void fetchItemsSnapshot().then((data) => applyItems(data, itemsRequestedAt)).catch(() => void 0);
         void refreshTerminals();
+        const artifactsRequestedAt = nextStamp();
+        void fetchArtifactsSnapshot().then((data) => applyArtifacts(data, artifactsRequestedAt)).catch(() => void 0);
       };
       if (typeof EventSource === "undefined") {
         setSseConnected(false);
@@ -959,8 +1069,10 @@
       source.addEventListener("ready", (event) => {
         const data = parseSseData(event);
         if (!data) return;
+        const requestedAt = nextStamp();
         applyWorkspaces(data);
         applyLifecycle(data);
+        applyArtifacts(data, requestedAt);
       });
       source.addEventListener("lifecycle", (event) => {
         const data = parseSseData(event);
@@ -984,6 +1096,12 @@
         applyTerminals(data, nextStamp());
       };
       source.addEventListener("terminals", handleTerminalsEvent);
+      const handleArtifactsEvent = (event) => {
+        const data = parseSseData(event);
+        if (!data) return;
+        applyArtifacts(data, nextStamp());
+      };
+      source.addEventListener("artifacts", handleArtifactsEvent);
       const timer = setInterval(() => {
         if (source.readyState !== 1) poll();
       }, 5e3);
@@ -999,11 +1117,13 @@
       items,
       terminals,
       terminalsAvailable,
+      artifacts,
       sseConnected,
       lifecycle,
       beginLocalMutation,
       updateItemLocal,
-      refreshTerminals
+      refreshTerminals,
+      refreshArtifacts
     };
   }
 
@@ -1194,6 +1314,13 @@
               /* @__PURE__ */ a3("span", { children: "\u5168\u90E8" })
             ] }),
             /* @__PURE__ */ a3("span", { class: `${NAV_COUNT} ${NAV_COUNT_IDLE}`, children: counts.filtered })
+          ] }),
+          /* @__PURE__ */ a3("button", { type: "button", class: navClass(view === "artifacts"), onClick: () => onSelectView("artifacts"), children: [
+            /* @__PURE__ */ a3("span", { class: NAV_LEFT, children: [
+              /* @__PURE__ */ a3(Icon, { name: "artifact", size: 14 }),
+              /* @__PURE__ */ a3("span", { children: "\u5236\u54C1" })
+            ] }),
+            counts.artifacts ? /* @__PURE__ */ a3("span", { class: `${NAV_COUNT} ${NAV_COUNT_IDLE}`, children: counts.artifacts }) : null
           ] })
         ] }),
         /* @__PURE__ */ a3("div", { class: "flex flex-col gap-1", children: [
@@ -1554,188 +1681,188 @@
     ] });
   }
 
-  // src/board-ui/widgets/inbox-workspace/AnsweredDetail.tsx
-  function AnsweredDetail({
-    item,
-    forwardTarget,
-    onForwardTargetChange,
-    onDeliver,
-    visibleTerminals,
-    onToast
+  // src/board-ui/shared/lib/clipboard.ts
+  function legacyCopyText(text2) {
+    if (typeof document === "undefined" || !document.body) return false;
+    const textarea = document.createElement("textarea");
+    textarea.value = text2;
+    textarea.setAttribute("readonly", "");
+    textarea.setAttribute("aria-hidden", "true");
+    textarea.style.position = "fixed";
+    textarea.style.top = "0";
+    textarea.style.left = "-9999px";
+    textarea.style.width = "1px";
+    textarea.style.height = "1px";
+    textarea.style.padding = "0";
+    textarea.style.border = "0";
+    textarea.style.opacity = "0";
+    const previousFocus = typeof document.activeElement === "object" ? document.activeElement : null;
+    document.body.appendChild(textarea);
+    let copied = false;
+    try {
+      textarea.focus();
+      textarea.select();
+      textarea.setSelectionRange(0, text2.length);
+      copied = document.execCommand("copy");
+    } catch {
+      copied = false;
+    }
+    document.body.removeChild(textarea);
+    if (previousFocus && typeof previousFocus.focus === "function") {
+      try {
+        previousFocus.focus();
+      } catch {
+      }
+    }
+    return copied;
+  }
+  async function copyTextToClipboard(text2) {
+    if (!text2) return false;
+    const nav = typeof navigator !== "undefined" ? navigator : null;
+    const secureContext = typeof window === "undefined" || window.isSecureContext !== false;
+    if (secureContext && nav?.clipboard?.writeText) {
+      try {
+        await nav.clipboard.writeText(text2);
+        return true;
+      } catch {
+      }
+    }
+    return legacyCopyText(text2);
+  }
+
+  // src/board-ui/features/artifact-preview/HtmlArtifactView.tsx
+  function HtmlArtifactView({
+    artifact,
+    revision,
+    compact
   }) {
-    const fields = item.fields ?? [];
-    const answers = item.answers ?? {};
-    const delivery = item.delivery ?? { status: "pending", target: null, attempts: 0 };
-    const st3 = deliveryStatus(item);
-    const badgeTone = st3 === "delivery_failed" ? "danger" : "neutral";
-    const dotClass = st3 === "delivery_failed" ? "danger" : st3 === "delivering" ? "working pulse" : "idle";
-    const deliveryBox = st3 === "delivery_failed" ? "border-danger-border bg-danger-soft" : st3 === "delivering" ? "border-hairline bg-subtle" : "border-hairline bg-surface";
-    return /* @__PURE__ */ a3($, { children: [
-      /* @__PURE__ */ a3("div", { class: "grid gap-2.5 rounded-md border border-hairline bg-subtle px-4 py-[14px]", children: fields.length === 0 ? /* @__PURE__ */ a3("div", { class: "grid grid-cols-[minmax(120px,185px)_minmax(0,1fr)] gap-x-4 gap-y-2 text-[13px] max-[820px]:grid-cols-1 max-[820px]:gap-y-[2px]", children: /* @__PURE__ */ a3("span", { class: "break-words text-ink", children: "\u65E0\u56DE\u7B54\u8BB0\u5F55" }) }) : fields.map((field) => /* @__PURE__ */ a3("div", { class: "grid grid-cols-[minmax(120px,185px)_minmax(0,1fr)] gap-x-4 gap-y-2 text-[13px] max-[820px]:grid-cols-1 max-[820px]:gap-y-[2px]", children: [
-        /* @__PURE__ */ a3("span", { class: "font-medium text-muted", children: field.label || field.name }),
-        /* @__PURE__ */ a3("span", { class: "break-words text-ink", children: formatAnswerValue(answers[field.name]) })
-      ] }, field.name)) }),
-      /* @__PURE__ */ a3("div", { class: `flex flex-col gap-3 rounded-md border px-4 py-[14px] ${deliveryBox}`, children: [
-        /* @__PURE__ */ a3("div", { class: "flex flex-wrap items-center justify-between gap-2", children: /* @__PURE__ */ a3("div", { class: "flex flex-wrap items-center gap-2", children: [
-          /* @__PURE__ */ a3("span", { class: `${BADGE_BASE} ${BADGE_TONES[badgeTone]}`, children: [
-            /* @__PURE__ */ a3(Dot, { tone: dotClass }),
-            st3 === "delivery_failed" ? "\u6295\u9012\u5931\u8D25" : st3 === "delivering" ? "\u6295\u9012\u4E2D" : "\u5DF2\u9001\u8FBE"
-          ] }),
-          /* @__PURE__ */ a3("span", { class: "text-[12px] text-ink-secondary", children: [
-            "\u76EE\u6807\u7EC8\u7AEF ",
-            /* @__PURE__ */ a3("strong", { class: "font-mono tabular-nums", children: delivery.target || item.replyTo || "-" }),
-            " \xB7 \u5C1D\u8BD5 ",
-            delivery.attempts ?? 1,
-            " \u6B21"
-          ] })
-        ] }) }),
-        delivery.error ? /* @__PURE__ */ a3("div", { class: "flex items-start gap-[7px] text-[13px] leading-[1.5] text-danger", children: [
-          /* @__PURE__ */ a3(Icon, { name: "alert", size: 14 }),
-          /* @__PURE__ */ a3("span", { children: delivery.error })
-        ] }) : null,
-        /* @__PURE__ */ a3("div", { class: "flex flex-wrap items-center gap-2", children: [
-          /* @__PURE__ */ a3("button", { type: "button", class: `${BTN_BASE} ${BTN_SM} ${BTN_DEFAULT}`, onClick: () => onDeliver(item, null), children: [
-            /* @__PURE__ */ a3(Icon, { name: "refresh", size: 13 }),
-            /* @__PURE__ */ a3("span", { children: "\u91CD\u8BD5\u6295\u9012" })
-          ] }),
-          /* @__PURE__ */ a3(
-            "select",
-            {
-              class: "min-w-[196px] rounded-sm border border-control bg-surface px-[9px] py-[6px] text-[12.5px] text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus max-[820px]:w-full max-[820px]:min-w-0",
-              "aria-label": "\u9009\u62E9\u8F6C\u53D1\u7EC8\u7AEF",
-              value: forwardTarget,
-              onChange: (event) => onForwardTargetChange(event.currentTarget.value),
-              children: [
-                /* @__PURE__ */ a3("option", { value: "", children: "\u9009\u62E9\u5176\u4ED6\u5B58\u6D3B\u7EC8\u7AEF\u8F6C\u53D1\u2026" }),
-                visibleTerminals.filter((terminal) => terminal.state === "live" && terminal.labels.kind !== "board").map((terminal) => /* @__PURE__ */ a3("option", { value: terminal.address, children: [
-                  terminal.name || terminal.address,
-                  " \xB7 ",
-                  terminal.address,
-                  " (",
-                  baseName(terminal.workspace ?? terminal.cwd),
-                  ")"
-                ] }, terminal.address))
-              ]
-            }
-          ),
-          /* @__PURE__ */ a3(
-            "button",
-            {
-              type: "button",
-              class: `${BTN_BASE} ${BTN_SM} ${st3 === "delivery_failed" ? BTN_PRIMARY : BTN_DEFAULT}`,
-              onClick: () => {
-                if (!forwardTarget) {
-                  onToast("\u8BF7\u5148\u9009\u62E9\u4E00\u4E2A\u5B58\u6D3B\u7EC8\u7AEF\u4F5C\u4E3A\u8F6C\u53D1\u76EE\u6807", "error");
-                  return;
-                }
-                onDeliver(item, forwardTarget);
-              },
-              children: [
-                /* @__PURE__ */ a3(Icon, { name: "forward", size: 13 }),
-                /* @__PURE__ */ a3("span", { children: "\u8F6C\u53D1\u5230\u9009\u4E2D\u7EC8\u7AEF" })
-              ]
-            }
-          )
-        ] })
-      ] })
+    if (!artifact.exists) {
+      return /* @__PURE__ */ a3("div", { class: `${EMPTY_STATE} m-4`, children: "\u6E90\u6587\u4EF6\u6216\u76EE\u5F55\u5DF2\u4E0D\u5B58\u5728\uFF0C\u8BF7\u68C0\u67E5\u78C1\u76D8\u540E\u91CD\u65B0\u767B\u8BB0\u3002" });
+    }
+    if (!artifact.sandboxPath) {
+      return /* @__PURE__ */ a3("div", { class: `${EMPTY_STATE} m-4`, children: "\u8BE5\u5236\u54C1\u7F3A\u5C11\u672C\u5730\u6C99\u7BB1\u5165\u53E3\u3002" });
+    }
+    return /* @__PURE__ */ a3("div", { class: "flex min-h-0 flex-1 flex-col bg-pane", children: [
+      /* @__PURE__ */ a3(
+        "iframe",
+        {
+          class: "min-h-0 w-full flex-1 border-0 bg-white",
+          src: artifact.sandboxPath,
+          title: `${artifact.title} \u6C99\u7BB1\u9884\u89C8`,
+          sandbox: "allow-scripts allow-forms",
+          loading: "lazy"
+        },
+        revision
+      ),
+      compact ? null : /* @__PURE__ */ a3("div", { class: "shrink-0 border-t border-hairline bg-subtle px-3.5 py-1.5 text-[11.5px] text-muted", children: "\u4E0D\u900F\u660E\u6E90\u6C99\u7BB1\u9884\u89C8\uFF1Aiframe \u8FD0\u884C\u5728\u72EC\u7ACB null \u6E90\uFF0C\u53EF\u52A0\u8F7D\u540C\u76EE\u5F55\u76F8\u5BF9\u8D44\u6E90\uFF0C\u4F46\u65E0\u6CD5\u8BFB\u53D6\u770B\u677F Cookie \u6216 /api/*" })
     ] });
   }
 
-  // src/board-ui/widgets/inbox-workspace/ItemDetail.tsx
-  var FILE_CHIP = "inline-flex cursor-pointer items-center gap-1.5 rounded-sm border px-2.5 py-[5px] font-mono text-[12px] transition-[border-color,background-color,color] duration-[140ms] ease-out";
-  var FILE_CHIP_ACTIVE = "border-line-strong bg-hover text-ink";
-  var FILE_CHIP_IDLE = "border-hairline bg-subtle text-ink-secondary hover:border-line-strong hover:bg-surface hover:text-ink";
-  function ItemDetail({
-    item,
-    draft,
-    errors,
-    activeFileKey,
-    forwardTarget,
-    visibleTerminals,
-    onOpenFile,
-    onDraftText,
-    onDraftValue,
-    onSubmit,
-    onDeliver,
-    onForwardTargetChange,
-    onOpenTerminal,
-    onToast
+  // src/board-ui/features/artifact-preview/ImageGallery.tsx
+  function ImageGallery({
+    artifact,
+    revision,
+    compact
   }) {
-    const key = itemKey(item);
-    const itemFiles = item.files ?? [];
-    const metaParts = [
-      item.id,
-      baseName(item.home),
-      `${item.bot ?? "-"}${item.team ? ` \xB7 ${item.team}${item.runId ? `/${item.runId.slice(0, 8)}` : ""}` : ""}`,
-      relativeTime(item.createdAt)
-    ];
-    return /* @__PURE__ */ a3("div", { class: "mx-auto flex max-w-[650px] flex-col gap-[22px] rounded-[10px]", "data-item-key": key, children: [
-      /* @__PURE__ */ a3("header", { class: "flex flex-col gap-2.5 border-b border-hairline pb-[18px]", children: [
-        /* @__PURE__ */ a3("h1", { class: "m-0 text-[21px] leading-[1.32] font-[680] tracking-[-0.022em] text-ink", children: item.title }),
-        /* @__PURE__ */ a3("div", { class: "flex flex-wrap items-center gap-x-2 gap-y-1.5 text-[12.5px] text-muted", children: [
-          /* @__PURE__ */ a3("span", { class: "inline-flex items-center gap-1.5 font-[550] text-ink-secondary", children: [
-            /* @__PURE__ */ a3(Dot, { tone: itemDotClass(item) }),
-            /* @__PURE__ */ a3("span", { children: itemStatusText(item) })
+    const [entries, setEntries] = s2(artifact.isDirectory ? null : []);
+    const [error, setError] = s2(null);
+    const [selected, setSelected] = s2("");
+    y2(() => {
+      let cancelled = false;
+      setError(null);
+      if (!artifact.isDirectory) {
+        setEntries([]);
+        setSelected(artifact.sandboxPath ?? "");
+        return () => {
+          cancelled = true;
+        };
+      }
+      setEntries(null);
+      fetchArtifactEntries(artifact.home, artifact.id).then((data) => {
+        if (cancelled) return;
+        const images2 = data.entries.filter((entry) => entry.image);
+        setEntries(images2);
+        setSelected((previous) => images2.some((entry) => entry.path === previous) ? previous : images2[0]?.path ?? "");
+      }).catch((errorValue) => {
+        if (cancelled) return;
+        setEntries([]);
+        setError(errorValue instanceof Error ? errorValue.message : String(errorValue));
+      });
+      return () => {
+        cancelled = true;
+      };
+    }, [artifact.home, artifact.id, artifact.isDirectory, artifact.sandboxPath, revision]);
+    if (!artifact.exists) return /* @__PURE__ */ a3("div", { class: `${EMPTY_STATE} m-4`, children: "\u56FE\u7247\u6E90\u6587\u4EF6\u6216\u76EE\u5F55\u5DF2\u4E0D\u5B58\u5728\u3002" });
+    if (artifact.isDirectory && entries === null) return /* @__PURE__ */ a3("div", { class: `${EMPTY_STATE} m-4`, children: "\u52A0\u8F7D\u56FE\u7247\u76EE\u5F55\u2026" });
+    if (error) return /* @__PURE__ */ a3("div", { class: `${EMPTY_STATE} m-4`, children: error });
+    const images = entries ?? [];
+    const currentPath = artifact.isDirectory ? images.some((entry) => entry.path === selected) ? selected : images[0]?.path ?? "" : "";
+    const currentUrl = artifact.isDirectory ? currentPath ? artifactEntryUrl(artifact, currentPath) : "" : artifact.sandboxPath ?? "";
+    if (!currentUrl) return /* @__PURE__ */ a3("div", { class: `${EMPTY_STATE} m-4`, children: "\u76EE\u5F55\u4E2D\u6CA1\u6709\u53EF\u9884\u89C8\u7684\u56FE\u7247\u3002" });
+    const currentIndex = images.findIndex((entry) => entry.path === currentPath);
+    const thumbHeight = compact ? "max-h-[118px]" : "max-h-[170px]";
+    return /* @__PURE__ */ a3("div", { class: "flex min-h-0 flex-1 flex-col bg-pane", children: /* @__PURE__ */ a3("div", { class: "flex min-h-0 flex-1 flex-col gap-2.5 p-3", children: [
+      /* @__PURE__ */ a3("div", { class: "flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-sm border border-hairline bg-surface", children: /* @__PURE__ */ a3(
+        "img",
+        {
+          src: currentUrl,
+          alt: currentPath || artifact.title,
+          class: "max-h-full max-w-full object-contain"
+        },
+        currentUrl
+      ) }),
+      artifact.isDirectory ? /* @__PURE__ */ a3($, { children: [
+        /* @__PURE__ */ a3("div", { class: "flex shrink-0 flex-wrap items-center justify-between gap-2", children: [
+          /* @__PURE__ */ a3("div", { class: "flex items-center gap-1.5", children: [
+            /* @__PURE__ */ a3(
+              "button",
+              {
+                type: "button",
+                class: `${BTN_BASE} ${BTN_SM} ${BTN_DEFAULT}`,
+                "aria-label": "\u4E0A\u4E00\u5F20",
+                disabled: currentIndex <= 0,
+                onClick: () => setSelected(images[Math.max(0, currentIndex - 1)].path),
+                children: [
+                  /* @__PURE__ */ a3(Icon, { name: "chevronLeft", size: 13 }),
+                  /* @__PURE__ */ a3("span", { children: "\u4E0A\u4E00\u5F20" })
+                ]
+              }
+            ),
+            /* @__PURE__ */ a3(
+              "button",
+              {
+                type: "button",
+                class: `${BTN_BASE} ${BTN_SM} ${BTN_DEFAULT}`,
+                "aria-label": "\u4E0B\u4E00\u5F20",
+                disabled: currentIndex < 0 || currentIndex >= images.length - 1,
+                onClick: () => setSelected(images[Math.min(images.length - 1, currentIndex + 1)].path),
+                children: [
+                  /* @__PURE__ */ a3("span", { children: "\u4E0B\u4E00\u5F20" }),
+                  /* @__PURE__ */ a3(Icon, { name: "chevronRight", size: 13 })
+                ]
+              }
+            ),
+            /* @__PURE__ */ a3("span", { class: "font-mono text-[11.5px] tabular-nums text-muted", children: currentIndex >= 0 ? `${currentIndex + 1}/${images.length}` : `0/${images.length}` })
           ] }),
-          /* @__PURE__ */ a3("span", { class: "text-line-strong", "aria-hidden": "true", children: "\xB7" }),
-          /* @__PURE__ */ a3("span", { class: "text-muted", children: metaParts.join(" \xB7 ") }),
-          item.replyTo ? /* @__PURE__ */ a3(
+          currentPath ? /* @__PURE__ */ a3("span", { class: "min-w-0 overflow-hidden text-ellipsis whitespace-nowrap font-mono text-[11.5px] text-muted", title: currentPath, children: currentPath }) : null
+        ] }),
+        /* @__PURE__ */ a3("div", { class: `grid shrink-0 grid-cols-[repeat(auto-fill,minmax(84px,1fr))] gap-2 overflow-y-auto ${thumbHeight}`, children: images.map((entry) => {
+          const active = entry.path === currentPath;
+          return /* @__PURE__ */ a3(
             "button",
             {
               type: "button",
-              class: "inline-flex cursor-pointer items-center gap-[5px] rounded-[5px] border border-hairline bg-subtle px-[7px] py-[2px] font-mono text-[11.5px] tabular-nums text-ink-secondary transition-[border-color,color,background-color] duration-[140ms] ease-out hover:border-line-strong hover:bg-surface hover:text-ink",
-              title: "\u68C0\u89C6\u53D1\u8D77\u7EC8\u7AEF",
-              onClick: () => onOpenTerminal(item.replyTo),
-              children: [
-                /* @__PURE__ */ a3(Icon, { name: "terminal", size: 12 }),
-                /* @__PURE__ */ a3("span", { children: item.replyTo })
-              ]
-            }
-          ) : null
-        ] })
-      ] }),
-      item.summary ? /* @__PURE__ */ a3("p", { class: "m-0 max-w-[66ch] text-[14px] leading-[1.7] text-ink-secondary", children: item.summary }) : null,
-      itemFiles.length ? /* @__PURE__ */ a3("div", { class: "flex flex-wrap items-center gap-2", "aria-label": "\u5173\u8054\u53EA\u8BFB\u6587\u6863", children: itemFiles.map((path) => {
-        const fileKey = `${key}|${path}`;
-        const active = activeFileKey === fileKey;
-        return /* @__PURE__ */ a3(
-          "button",
-          {
-            type: "button",
-            class: `${FILE_CHIP} ${active ? FILE_CHIP_ACTIVE : FILE_CHIP_IDLE}`,
-            title: "\u70B9\u51FB\u5C55\u5F00\u53EA\u8BFB\u6587\u6863\u5BF9\u7167",
-            onClick: () => onOpenFile(item, path),
-            children: [
-              /* @__PURE__ */ a3(Icon, { name: "file", size: 13 }),
-              /* @__PURE__ */ a3("span", { children: baseName(path) })
-            ]
-          },
-          path
-        );
-      }) }) : null,
-      item.status === "open" ? /* @__PURE__ */ a3(
-        AskForm,
-        {
-          item,
-          draft,
-          errors,
-          onTextChange: (fieldName, value) => onDraftText(key, fieldName, value),
-          onValueChange: (fieldName, value) => onDraftValue(key, fieldName, value),
-          onSubmit: () => onSubmit(item),
-          onOpenTerminal
-        }
-      ) : /* @__PURE__ */ a3(
-        AnsweredDetail,
-        {
-          item,
-          forwardTarget,
-          onForwardTargetChange: (target) => onForwardTargetChange(key, target),
-          onDeliver,
-          visibleTerminals,
-          onToast
-        }
-      )
-    ] });
+              title: entry.path,
+              "aria-label": `\u67E5\u770B\u56FE\u7247 ${entry.path}`,
+              onClick: () => setSelected(entry.path),
+              class: `cursor-pointer overflow-hidden rounded-sm border p-1 transition-[border-color,background-color] duration-[120ms] ease-out ${active ? "border-line-strong bg-surface shadow-[inset_2.5px_0_0_var(--color-ink-secondary)]" : "border-hairline bg-subtle hover:border-line-strong hover:bg-surface"}`,
+              children: /* @__PURE__ */ a3("img", { src: artifactEntryUrl(artifact, entry.path), alt: entry.path, loading: "lazy", class: "h-[58px] w-full object-cover" })
+            },
+            entry.path
+          );
+        }) })
+      ] }) : null
+    ] }) });
   }
 
   // node_modules/marked/lib/marked.esm.js
@@ -3837,6 +3964,448 @@ Please report this to https://github.com/markedjs/marked.`;
   }
   var SafeMarkdown = MarkdownView;
 
+  // src/board-ui/features/artifact-preview/MarkdownArtifactView.tsx
+  function MarkdownArtifactView({ artifact, revision }) {
+    const [loading, setLoading] = s2(true);
+    const [content, setContent] = s2("");
+    const [truncated, setTruncated] = s2(false);
+    const [error, setError] = s2(null);
+    y2(() => {
+      let cancelled = false;
+      setLoading(true);
+      setError(null);
+      fetchArtifactText(artifact.home, artifact.id).then((data) => {
+        if (cancelled) return;
+        setContent(data.content);
+        setTruncated(data.truncated);
+        setLoading(false);
+      }).catch((errorValue) => {
+        if (cancelled) return;
+        setError(errorValue instanceof Error ? errorValue.message : String(errorValue));
+        setLoading(false);
+      });
+      return () => {
+        cancelled = true;
+      };
+    }, [artifact.home, artifact.id, artifact.updatedAt, revision]);
+    if (!artifact.exists) return /* @__PURE__ */ a3("div", { class: `${EMPTY_STATE} m-4`, children: "Markdown \u6E90\u6587\u4EF6\u5DF2\u4E0D\u5B58\u5728\u3002" });
+    if (loading) return /* @__PURE__ */ a3("div", { class: `${EMPTY_STATE} m-4`, children: "\u52A0\u8F7D Markdown\u2026" });
+    if (error) return /* @__PURE__ */ a3("div", { class: `${EMPTY_STATE} m-4`, children: error });
+    return /* @__PURE__ */ a3("div", { class: "min-h-0 flex-1 overflow-y-auto px-6 py-5", children: [
+      /* @__PURE__ */ a3(MarkdownView, { source: content }),
+      truncated ? /* @__PURE__ */ a3("div", { class: "mt-3 text-[12px] text-muted", children: "\u5185\u5BB9\u8D85\u8FC7\u9884\u89C8\u4E0A\u9650\uFF0C\u4EC5\u5C55\u793A\u524D\u90E8\u5185\u5BB9\u3002" }) : null
+    ] });
+  }
+
+  // src/board-ui/features/artifact-preview/UrlArtifactView.tsx
+  function UrlArtifactView({
+    artifact,
+    onToast
+  }) {
+    const [copied, setCopied] = s2(false);
+    const copy = async () => {
+      const ok = await copyTextToClipboard(artifact.source);
+      setCopied(ok);
+      onToast?.(ok ? "\u5DF2\u590D\u5236\u5916\u94FE" : "\u590D\u5236\u5931\u8D25\uFF0C\u8BF7\u624B\u52A8\u590D\u5236", ok ? "ok" : "error");
+    };
+    return /* @__PURE__ */ a3("div", { class: "min-h-0 flex-1 overflow-y-auto p-6", children: /* @__PURE__ */ a3("div", { class: "mx-auto flex max-w-[560px] flex-col gap-4 rounded-md border border-hairline bg-subtle p-5", children: [
+      /* @__PURE__ */ a3("div", { class: "flex items-center gap-2 text-[13px] font-semibold text-ink", children: [
+        /* @__PURE__ */ a3(Icon, { name: "artifact", size: 15 }),
+        /* @__PURE__ */ a3("span", { children: artifact.title })
+      ] }),
+      /* @__PURE__ */ a3("div", { class: "break-all rounded-sm border border-hairline bg-surface px-3 py-2 font-mono text-[12px] text-ink-secondary", children: artifact.source }),
+      /* @__PURE__ */ a3("div", { class: "flex flex-wrap items-center gap-2", children: [
+        /* @__PURE__ */ a3(
+          "a",
+          {
+            class: `${BTN_BASE} ${BTN_SM} ${BTN_DEFAULT} no-underline`,
+            href: artifact.source,
+            target: "_blank",
+            rel: "noopener noreferrer",
+            children: [
+              /* @__PURE__ */ a3(Icon, { name: "arrowUpRight", size: 13 }),
+              /* @__PURE__ */ a3("span", { children: "\u5728\u65B0\u6807\u7B7E\u9875\u6253\u5F00" })
+            ]
+          }
+        ),
+        /* @__PURE__ */ a3("button", { type: "button", class: `${BTN_BASE} ${BTN_SM} ${BTN_DEFAULT}`, onClick: () => void copy(), children: [
+          /* @__PURE__ */ a3(Icon, { name: "copy", size: 13 }),
+          /* @__PURE__ */ a3("span", { children: copied ? "\u5DF2\u590D\u5236" : "\u590D\u5236\u94FE\u63A5" })
+        ] })
+      ] }),
+      /* @__PURE__ */ a3("p", { class: "m-0 text-[12px] leading-[1.6] text-muted", children: "\u5916\u90E8\u9884\u89C8\u5730\u5740\u4EC5\u4F5C\u4E3A\u4E66\u7B7E\u5361\u7247\u4FDD\u5B58\uFF0C\u4E0D\u4F1A\u7ECF\u8FC7\u770B\u677F\u4EE3\u7406\u3002" })
+    ] }) });
+  }
+
+  // src/board-ui/features/artifact-preview/FileArtifactView.tsx
+  function formatBytes(value) {
+    if (!Number.isFinite(value) || value < 0) return "-";
+    if (value < 1024) return `${value} B`;
+    if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KiB`;
+    return `${(value / (1024 * 1024)).toFixed(1)} MiB`;
+  }
+  function FileArtifactView({
+    artifact,
+    revision,
+    onToast
+  }) {
+    const [entries, setEntries] = s2(artifact.isDirectory ? null : []);
+    const [error, setError] = s2(null);
+    y2(() => {
+      let cancelled = false;
+      setError(null);
+      if (!artifact.isDirectory) {
+        setEntries([]);
+        return () => {
+          cancelled = true;
+        };
+      }
+      setEntries(null);
+      fetchArtifactEntries(artifact.home, artifact.id).then((data) => {
+        if (!cancelled) setEntries(data.entries);
+      }).catch((errorValue) => {
+        if (cancelled) return;
+        setEntries([]);
+        setError(errorValue instanceof Error ? errorValue.message : String(errorValue));
+      });
+      return () => {
+        cancelled = true;
+      };
+    }, [artifact.home, artifact.id, artifact.isDirectory, revision]);
+    const href = artifact.sandboxPath ?? artifact.source;
+    const copy = async () => {
+      const absolute = new URL(href, window.location.origin).href;
+      const ok = await copyTextToClipboard(absolute);
+      onToast?.(ok ? "\u5DF2\u590D\u5236\u6587\u4EF6\u94FE\u63A5" : "\u590D\u5236\u5931\u8D25\uFF0C\u8BF7\u624B\u52A8\u590D\u5236", ok ? "ok" : "error");
+    };
+    return /* @__PURE__ */ a3("div", { class: "min-h-0 flex-1 overflow-y-auto p-6", children: /* @__PURE__ */ a3("div", { class: "mx-auto flex max-w-[680px] flex-col gap-4", children: [
+      /* @__PURE__ */ a3("div", { class: "flex flex-col gap-3 rounded-md border border-hairline bg-subtle px-4 py-4", children: [
+        /* @__PURE__ */ a3("div", { class: "inline-flex items-center gap-2 text-[13.5px] font-semibold text-ink", children: [
+          /* @__PURE__ */ a3(Icon, { name: "file", size: 15 }),
+          /* @__PURE__ */ a3("span", { children: artifact.title })
+        ] }),
+        /* @__PURE__ */ a3("dl", { class: "m-0 grid grid-cols-[96px_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-[12.5px] max-[820px]:grid-cols-1", children: [
+          /* @__PURE__ */ a3("dt", { class: "text-muted", children: "\u7C7B\u578B" }),
+          /* @__PURE__ */ a3("dd", { class: "m-0 break-all text-ink", children: [
+            artifact.isDirectory ? "\u76EE\u5F55" : "\u6587\u4EF6",
+            " \xB7 ",
+            artifact.kind
+          ] }),
+          /* @__PURE__ */ a3("dt", { class: "text-muted", children: "\u5DE5\u4F5C\u533A" }),
+          /* @__PURE__ */ a3("dd", { class: "m-0 break-all font-mono text-[11.5px] text-ink-secondary", children: baseName(artifact.home) }),
+          /* @__PURE__ */ a3("dt", { class: "text-muted", children: "\u6E90\u8DEF\u5F84" }),
+          /* @__PURE__ */ a3("dd", { class: "m-0 break-all font-mono text-[11.5px] text-ink-secondary", children: artifact.source }),
+          /* @__PURE__ */ a3("dt", { class: "text-muted", children: "\u72B6\u6001" }),
+          /* @__PURE__ */ a3("dd", { class: "m-0 text-ink", children: artifact.exists ? "\u53EF\u7528" : "\u6E90\u6587\u4EF6\u7F3A\u5931" })
+        ] }),
+        /* @__PURE__ */ a3("div", { class: "flex flex-wrap items-center gap-2 pt-1", children: [
+          /* @__PURE__ */ a3("a", { class: `${BTN_BASE} ${BTN_SM} ${BTN_DEFAULT} no-underline`, href, target: "_blank", rel: "noopener noreferrer", children: [
+            /* @__PURE__ */ a3(Icon, { name: "arrowUpRight", size: 13 }),
+            /* @__PURE__ */ a3("span", { children: "\u65B0\u6807\u7B7E\u9875\u6253\u5F00" })
+          ] }),
+          !artifact.isDirectory ? /* @__PURE__ */ a3("a", { class: `${BTN_BASE} ${BTN_SM} ${BTN_DEFAULT} no-underline`, href, download: baseName(artifact.source), children: [
+            /* @__PURE__ */ a3(Icon, { name: "file", size: 13 }),
+            /* @__PURE__ */ a3("span", { children: "\u4E0B\u8F7D\u6587\u4EF6" })
+          ] }) : null,
+          /* @__PURE__ */ a3("button", { type: "button", class: `${BTN_BASE} ${BTN_SM} ${BTN_DEFAULT}`, onClick: () => void copy(), children: [
+            /* @__PURE__ */ a3(Icon, { name: "copy", size: 13 }),
+            /* @__PURE__ */ a3("span", { children: "\u590D\u5236\u94FE\u63A5" })
+          ] })
+        ] })
+      ] }),
+      artifact.isDirectory ? /* @__PURE__ */ a3("div", { class: "flex flex-col gap-2", children: [
+        /* @__PURE__ */ a3("div", { class: "text-[12px] font-[550] text-muted", children: [
+          "\u76EE\u5F55\u6587\u4EF6",
+          entries ? `\uFF08${entries.length}\uFF09` : ""
+        ] }),
+        error ? /* @__PURE__ */ a3("div", { class: `${EMPTY_STATE}`, children: error }) : entries === null ? /* @__PURE__ */ a3("div", { class: EMPTY_STATE, children: "\u52A0\u8F7D\u76EE\u5F55\u2026" }) : entries.length === 0 ? /* @__PURE__ */ a3("div", { class: EMPTY_STATE, children: "\u76EE\u5F55\u4E3A\u7A7A" }) : /* @__PURE__ */ a3("div", { class: "overflow-hidden rounded-md border border-hairline", children: entries.map((entry) => /* @__PURE__ */ a3(
+          "a",
+          {
+            class: "flex items-center justify-between gap-3 border-b border-hairline px-3 py-2 text-[12.5px] text-ink-secondary no-underline last:border-b-0 hover:bg-hover hover:text-ink",
+            href: artifactEntryUrl(artifact, entry.path),
+            target: "_blank",
+            rel: "noopener noreferrer",
+            title: entry.path,
+            children: [
+              /* @__PURE__ */ a3("span", { class: "min-w-0 overflow-hidden text-ellipsis whitespace-nowrap font-mono text-[11.5px]", children: entry.path }),
+              /* @__PURE__ */ a3("span", { class: "shrink-0 font-mono text-[11px] tabular-nums text-muted", children: formatBytes(entry.size) })
+            ]
+          },
+          entry.path
+        )) })
+      ] }) : null
+    ] }) });
+  }
+
+  // src/board-ui/features/artifact-preview/ArtifactPreview.tsx
+  function ArtifactPreview({
+    artifact,
+    compact = false,
+    onToast
+  }) {
+    const [revision, setRevision] = s2(0);
+    const openHref = artifactOpenHref(artifact);
+    const copyLink = () => {
+      const absolute = new URL(openHref, window.location.origin).href;
+      void copyTextToClipboard(absolute).then((ok) => {
+        onToast?.(ok ? "\u5DF2\u590D\u5236\u5236\u54C1\u94FE\u63A5" : "\u590D\u5236\u5931\u8D25\uFF0C\u8BF7\u624B\u52A8\u590D\u5236", ok ? "ok" : "error");
+      });
+    };
+    return /* @__PURE__ */ a3("div", { class: "flex h-full min-h-0 min-w-0 flex-col bg-surface", children: [
+      /* @__PURE__ */ a3("div", { class: `flex shrink-0 items-center justify-between gap-2 border-b border-hairline bg-surface ${compact ? "h-[38px] px-3" : "h-[46px] px-3.5"}`, children: [
+        /* @__PURE__ */ a3("div", { class: "flex min-w-0 items-center gap-2", children: [
+          /* @__PURE__ */ a3(Icon, { name: "artifact", size: 14 }),
+          /* @__PURE__ */ a3("span", { class: "min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-[13px] font-semibold text-ink", children: artifact.title }),
+          /* @__PURE__ */ a3("span", { class: "shrink-0 rounded-[5px] border border-hairline bg-subtle px-1.5 py-px font-mono text-[10.5px] leading-[1.4] text-muted", children: artifactKindLabel(artifact.kind) }),
+          artifact.scope ? /* @__PURE__ */ a3("span", { class: "hidden shrink-0 rounded-[5px] border border-hairline bg-subtle px-1.5 py-px text-[10.5px] leading-[1.4] text-muted min-[1180px]:inline", children: artifact.scope }) : null
+        ] }),
+        /* @__PURE__ */ a3("div", { class: "flex shrink-0 items-center gap-1.5", children: [
+          /* @__PURE__ */ a3(
+            "a",
+            {
+              class: `${BTN_BASE} ${BTN_SM} ${BTN_DEFAULT} no-underline`,
+              href: openHref,
+              target: "_blank",
+              rel: "noopener noreferrer",
+              title: "\u5728\u65B0\u6807\u7B7E\u9875\u6253\u5F00",
+              "aria-label": "\u5728\u65B0\u6807\u7B7E\u9875\u6253\u5F00",
+              children: [
+                /* @__PURE__ */ a3(Icon, { name: "arrowUpRight", size: 13 }),
+                /* @__PURE__ */ a3("span", { class: "max-[1180px]:hidden", children: "\u65B0\u6807\u7B7E\u9875" })
+              ]
+            }
+          ),
+          /* @__PURE__ */ a3("button", { type: "button", class: `${BTN_BASE} ${BTN_SM} ${BTN_DEFAULT}`, onClick: copyLink, title: "\u590D\u5236\u94FE\u63A5", "aria-label": "\u590D\u5236\u94FE\u63A5", children: /* @__PURE__ */ a3(Icon, { name: "copy", size: 13 }) }),
+          /* @__PURE__ */ a3(
+            "button",
+            {
+              type: "button",
+              class: `${BTN_BASE} ${BTN_SM} ${BTN_DEFAULT}`,
+              onClick: () => setRevision((value) => value + 1),
+              title: "\u5237\u65B0\u9884\u89C8",
+              "aria-label": "\u5237\u65B0\u9884\u89C8",
+              children: /* @__PURE__ */ a3(Icon, { name: "refresh", size: 13 })
+            }
+          )
+        ] })
+      ] }),
+      /* @__PURE__ */ a3("div", { class: "flex min-h-0 min-w-0 flex-1 flex-col", children: artifact.kind === "html" ? /* @__PURE__ */ a3(HtmlArtifactView, { artifact, revision, compact }) : artifact.kind === "images" ? /* @__PURE__ */ a3(ImageGallery, { artifact, revision, compact }) : artifact.kind === "markdown" ? /* @__PURE__ */ a3(MarkdownArtifactView, { artifact, revision }) : artifact.kind === "url" ? /* @__PURE__ */ a3(UrlArtifactView, { artifact, onToast }) : /* @__PURE__ */ a3(FileArtifactView, { artifact, revision, onToast }) })
+    ] });
+  }
+
+  // src/board-ui/widgets/inbox-workspace/AnsweredDetail.tsx
+  function AnsweredDetail({
+    item,
+    forwardTarget,
+    onForwardTargetChange,
+    onDeliver,
+    visibleTerminals,
+    onToast
+  }) {
+    const fields = item.fields ?? [];
+    const answers = item.answers ?? {};
+    const delivery = item.delivery ?? { status: "pending", target: null, attempts: 0 };
+    const st3 = deliveryStatus(item);
+    const badgeTone = st3 === "delivery_failed" ? "danger" : "neutral";
+    const dotClass = st3 === "delivery_failed" ? "danger" : st3 === "delivering" ? "working pulse" : "idle";
+    const deliveryBox = st3 === "delivery_failed" ? "border-danger-border bg-danger-soft" : st3 === "delivering" ? "border-hairline bg-subtle" : "border-hairline bg-surface";
+    return /* @__PURE__ */ a3($, { children: [
+      /* @__PURE__ */ a3("div", { class: "grid gap-2.5 rounded-md border border-hairline bg-subtle px-4 py-[14px]", children: fields.length === 0 ? /* @__PURE__ */ a3("div", { class: "grid grid-cols-[minmax(120px,185px)_minmax(0,1fr)] gap-x-4 gap-y-2 text-[13px] max-[820px]:grid-cols-1 max-[820px]:gap-y-[2px]", children: /* @__PURE__ */ a3("span", { class: "break-words text-ink", children: "\u65E0\u56DE\u7B54\u8BB0\u5F55" }) }) : fields.map((field) => /* @__PURE__ */ a3("div", { class: "grid grid-cols-[minmax(120px,185px)_minmax(0,1fr)] gap-x-4 gap-y-2 text-[13px] max-[820px]:grid-cols-1 max-[820px]:gap-y-[2px]", children: [
+        /* @__PURE__ */ a3("span", { class: "font-medium text-muted", children: field.label || field.name }),
+        /* @__PURE__ */ a3("span", { class: "break-words text-ink", children: formatAnswerValue(answers[field.name]) })
+      ] }, field.name)) }),
+      /* @__PURE__ */ a3("div", { class: `flex flex-col gap-3 rounded-md border px-4 py-[14px] ${deliveryBox}`, children: [
+        /* @__PURE__ */ a3("div", { class: "flex flex-wrap items-center justify-between gap-2", children: /* @__PURE__ */ a3("div", { class: "flex flex-wrap items-center gap-2", children: [
+          /* @__PURE__ */ a3("span", { class: `${BADGE_BASE} ${BADGE_TONES[badgeTone]}`, children: [
+            /* @__PURE__ */ a3(Dot, { tone: dotClass }),
+            st3 === "delivery_failed" ? "\u6295\u9012\u5931\u8D25" : st3 === "delivering" ? "\u6295\u9012\u4E2D" : "\u5DF2\u9001\u8FBE"
+          ] }),
+          /* @__PURE__ */ a3("span", { class: "text-[12px] text-ink-secondary", children: [
+            "\u76EE\u6807\u7EC8\u7AEF ",
+            /* @__PURE__ */ a3("strong", { class: "font-mono tabular-nums", children: delivery.target || item.replyTo || "-" }),
+            " \xB7 \u5C1D\u8BD5 ",
+            delivery.attempts ?? 1,
+            " \u6B21"
+          ] })
+        ] }) }),
+        delivery.error ? /* @__PURE__ */ a3("div", { class: "flex items-start gap-[7px] text-[13px] leading-[1.5] text-danger", children: [
+          /* @__PURE__ */ a3(Icon, { name: "alert", size: 14 }),
+          /* @__PURE__ */ a3("span", { children: delivery.error })
+        ] }) : null,
+        /* @__PURE__ */ a3("div", { class: "flex flex-wrap items-center gap-2", children: [
+          /* @__PURE__ */ a3("button", { type: "button", class: `${BTN_BASE} ${BTN_SM} ${BTN_DEFAULT}`, onClick: () => onDeliver(item, null), children: [
+            /* @__PURE__ */ a3(Icon, { name: "refresh", size: 13 }),
+            /* @__PURE__ */ a3("span", { children: "\u91CD\u8BD5\u6295\u9012" })
+          ] }),
+          /* @__PURE__ */ a3(
+            "select",
+            {
+              class: "min-w-[196px] rounded-sm border border-control bg-surface px-[9px] py-[6px] text-[12.5px] text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus max-[820px]:w-full max-[820px]:min-w-0",
+              "aria-label": "\u9009\u62E9\u8F6C\u53D1\u7EC8\u7AEF",
+              value: forwardTarget,
+              onChange: (event) => onForwardTargetChange(event.currentTarget.value),
+              children: [
+                /* @__PURE__ */ a3("option", { value: "", children: "\u9009\u62E9\u5176\u4ED6\u5B58\u6D3B\u7EC8\u7AEF\u8F6C\u53D1\u2026" }),
+                visibleTerminals.filter((terminal) => terminal.state === "live" && terminal.labels.kind !== "board").map((terminal) => /* @__PURE__ */ a3("option", { value: terminal.address, children: [
+                  terminal.name || terminal.address,
+                  " \xB7 ",
+                  terminal.address,
+                  " (",
+                  baseName(terminal.workspace ?? terminal.cwd),
+                  ")"
+                ] }, terminal.address))
+              ]
+            }
+          ),
+          /* @__PURE__ */ a3(
+            "button",
+            {
+              type: "button",
+              class: `${BTN_BASE} ${BTN_SM} ${st3 === "delivery_failed" ? BTN_PRIMARY : BTN_DEFAULT}`,
+              onClick: () => {
+                if (!forwardTarget) {
+                  onToast("\u8BF7\u5148\u9009\u62E9\u4E00\u4E2A\u5B58\u6D3B\u7EC8\u7AEF\u4F5C\u4E3A\u8F6C\u53D1\u76EE\u6807", "error");
+                  return;
+                }
+                onDeliver(item, forwardTarget);
+              },
+              children: [
+                /* @__PURE__ */ a3(Icon, { name: "forward", size: 13 }),
+                /* @__PURE__ */ a3("span", { children: "\u8F6C\u53D1\u5230\u9009\u4E2D\u7EC8\u7AEF" })
+              ]
+            }
+          )
+        ] })
+      ] })
+    ] });
+  }
+
+  // src/board-ui/widgets/inbox-workspace/ItemDetail.tsx
+  var FILE_CHIP = "inline-flex cursor-pointer items-center gap-1.5 rounded-sm border px-2.5 py-[5px] font-mono text-[12px] transition-[border-color,background-color,color] duration-[140ms] ease-out";
+  var FILE_CHIP_ACTIVE = "border-line-strong bg-hover text-ink";
+  var FILE_CHIP_IDLE = "border-hairline bg-subtle text-ink-secondary hover:border-line-strong hover:bg-surface hover:text-ink";
+  function ItemDetail({
+    item,
+    draft,
+    errors,
+    activeFileKey,
+    forwardTarget,
+    visibleTerminals,
+    artifacts,
+    onOpenFile,
+    onDraftText,
+    onDraftValue,
+    onSubmit,
+    onDeliver,
+    onForwardTargetChange,
+    onOpenTerminal,
+    onToast
+  }) {
+    const key = itemKey(item);
+    const itemFiles = item.files ?? [];
+    const linkedArtifacts = (item.artifacts ?? []).map((id) => artifacts.find((artifact) => artifact.home === item.home && artifact.id === id)).filter((artifact) => Boolean(artifact));
+    const [openArtifactKey, setOpenArtifactKey] = s2(null);
+    y2(() => {
+      setOpenArtifactKey(null);
+    }, [item.home, item.id]);
+    const activeArtifact = linkedArtifacts.find((artifact) => artifactKey(artifact) === openArtifactKey) ?? null;
+    const metaParts = [
+      item.id,
+      baseName(item.home),
+      `${item.bot ?? "-"}${item.team ? ` \xB7 ${item.team}${item.runId ? `/${item.runId.slice(0, 8)}` : ""}` : ""}`,
+      relativeTime(item.createdAt)
+    ];
+    return /* @__PURE__ */ a3("div", { class: "mx-auto flex max-w-[650px] flex-col gap-[22px] rounded-[10px]", "data-item-key": key, children: [
+      /* @__PURE__ */ a3("header", { class: "flex flex-col gap-2.5 border-b border-hairline pb-[18px]", children: [
+        /* @__PURE__ */ a3("h1", { class: "m-0 text-[21px] leading-[1.32] font-[680] tracking-[-0.022em] text-ink", children: item.title }),
+        /* @__PURE__ */ a3("div", { class: "flex flex-wrap items-center gap-x-2 gap-y-1.5 text-[12.5px] text-muted", children: [
+          /* @__PURE__ */ a3("span", { class: "inline-flex items-center gap-1.5 font-[550] text-ink-secondary", children: [
+            /* @__PURE__ */ a3(Dot, { tone: itemDotClass(item) }),
+            /* @__PURE__ */ a3("span", { children: itemStatusText(item) })
+          ] }),
+          /* @__PURE__ */ a3("span", { class: "text-line-strong", "aria-hidden": "true", children: "\xB7" }),
+          /* @__PURE__ */ a3("span", { class: "text-muted", children: metaParts.join(" \xB7 ") }),
+          item.replyTo ? /* @__PURE__ */ a3(
+            "button",
+            {
+              type: "button",
+              class: "inline-flex cursor-pointer items-center gap-[5px] rounded-[5px] border border-hairline bg-subtle px-[7px] py-[2px] font-mono text-[11.5px] tabular-nums text-ink-secondary transition-[border-color,color,background-color] duration-[140ms] ease-out hover:border-line-strong hover:bg-surface hover:text-ink",
+              title: "\u68C0\u89C6\u53D1\u8D77\u7EC8\u7AEF",
+              onClick: () => onOpenTerminal(item.replyTo),
+              children: [
+                /* @__PURE__ */ a3(Icon, { name: "terminal", size: 12 }),
+                /* @__PURE__ */ a3("span", { children: item.replyTo })
+              ]
+            }
+          ) : null
+        ] })
+      ] }),
+      item.summary ? /* @__PURE__ */ a3("p", { class: "m-0 max-w-[66ch] text-[14px] leading-[1.7] text-ink-secondary", children: item.summary }) : null,
+      linkedArtifacts.length ? /* @__PURE__ */ a3("div", { class: "flex flex-col gap-2", "aria-label": "\u5173\u8054\u5236\u54C1", children: [
+        /* @__PURE__ */ a3("div", { class: "flex flex-wrap items-center gap-2", children: linkedArtifacts.map((artifact) => {
+          const linkedKey = artifactKey(artifact);
+          const active = activeArtifact !== null && artifactKey(activeArtifact) === linkedKey;
+          return /* @__PURE__ */ a3(
+            "button",
+            {
+              type: "button",
+              class: `${FILE_CHIP} ${active ? FILE_CHIP_ACTIVE : FILE_CHIP_IDLE}`,
+              title: "\u70B9\u51FB\u5C55\u5F00\u6216\u6536\u8D77\u5236\u54C1\u5185\u8054\u9884\u89C8",
+              onClick: () => setOpenArtifactKey(active ? null : linkedKey),
+              children: [
+                /* @__PURE__ */ a3(Icon, { name: "artifact", size: 13 }),
+                /* @__PURE__ */ a3("span", { children: artifact.title }),
+                /* @__PURE__ */ a3("span", { class: "text-[10.5px] text-muted", children: artifactKindLabel(artifact.kind) })
+              ]
+            },
+            linkedKey
+          );
+        }) }),
+        activeArtifact ? /* @__PURE__ */ a3("div", { class: "h-[420px] min-h-[280px] overflow-hidden rounded-md border border-hairline bg-surface", children: /* @__PURE__ */ a3(ArtifactPreview, { artifact: activeArtifact, compact: true, onToast }) }) : null
+      ] }) : null,
+      itemFiles.length ? /* @__PURE__ */ a3("div", { class: "flex flex-wrap items-center gap-2", "aria-label": "\u5173\u8054\u53EA\u8BFB\u6587\u6863", children: itemFiles.map((path) => {
+        const fileKey = `${key}|${path}`;
+        const active = activeFileKey === fileKey;
+        return /* @__PURE__ */ a3(
+          "button",
+          {
+            type: "button",
+            class: `${FILE_CHIP} ${active ? FILE_CHIP_ACTIVE : FILE_CHIP_IDLE}`,
+            title: "\u70B9\u51FB\u5C55\u5F00\u53EA\u8BFB\u6587\u6863\u5BF9\u7167",
+            onClick: () => onOpenFile(item, path),
+            children: [
+              /* @__PURE__ */ a3(Icon, { name: "file", size: 13 }),
+              /* @__PURE__ */ a3("span", { children: baseName(path) })
+            ]
+          },
+          path
+        );
+      }) }) : null,
+      item.status === "open" ? /* @__PURE__ */ a3(
+        AskForm,
+        {
+          item,
+          draft,
+          errors,
+          onTextChange: (fieldName, value) => onDraftText(key, fieldName, value),
+          onValueChange: (fieldName, value) => onDraftValue(key, fieldName, value),
+          onSubmit: () => onSubmit(item),
+          onOpenTerminal
+        }
+      ) : /* @__PURE__ */ a3(
+        AnsweredDetail,
+        {
+          item,
+          forwardTarget,
+          onForwardTargetChange: (target) => onForwardTargetChange(key, target),
+          onDeliver,
+          visibleTerminals,
+          onToast
+        }
+      )
+    ] });
+  }
+
   // src/board-ui/widgets/inbox-workspace/FileSplitPane.tsx
   function FileSplitPane({ file, onClose }) {
     return /* @__PURE__ */ a3("aside", { class: "flex min-h-0 flex-col border-l border-hairline bg-pane max-[1180px]:border-l-0 max-[1180px]:border-t max-[1180px]:border-hairline", "aria-label": "\u53EA\u8BFB\u6587\u6863\u5BF9\u7167", children: [
@@ -3855,6 +4424,7 @@ Please report this to https://github.com/markedjs/marked.`;
   function InboxWorkspace({
     listHeading,
     listItems,
+    artifacts,
     selected,
     selectedKey,
     anchorId,
@@ -3897,6 +4467,7 @@ Please report this to https://github.com/markedjs/marked.`;
             activeFileKey: splitFile ? splitFile.key : null,
             forwardTarget: forwardTargets[`${selected.home}|${selected.id}`] ?? "",
             visibleTerminals,
+            artifacts,
             onOpenFile,
             onDraftText,
             onDraftValue,
@@ -3909,6 +4480,149 @@ Please report this to https://github.com/markedjs/marked.`;
         ) : /* @__PURE__ */ a3("div", { class: `${EMPTY_STATE} m-4`, children: "\u9009\u62E9\u5DE6\u4FA7\u6761\u76EE\u67E5\u770B\u8BE6\u60C5\u5E76\u586B\u5199\u51B3\u7B56\u3002" }) }),
         splitFile ? /* @__PURE__ */ a3(FileSplitPane, { file: splitFile, onClose: onCloseFile }) : null
       ] })
+    ] });
+  }
+
+  // src/board-ui/widgets/artifacts-workspace/ArtifactsWorkspace.tsx
+  function ArtifactsWorkspace({
+    artifacts,
+    selectedWorkspace,
+    workspaces,
+    selectedArtifactKey,
+    onSelectArtifact,
+    onSelectWorkspace,
+    onRemoveArtifact,
+    onToast
+  }) {
+    const [query, setQuery] = s2("");
+    const [scope, setScope] = s2("all");
+    const [pendingDelete, setPendingDelete] = s2(null);
+    const scopes = artifactScopes(artifacts);
+    const filtered = filterArtifacts(artifacts, { workspace: selectedWorkspace, scope, query });
+    const selected = filtered.find((item) => artifactKey(item) === selectedArtifactKey) ?? null;
+    return /* @__PURE__ */ a3("div", { class: "grid min-h-0 flex-1 grid-cols-[296px_minmax(0,1fr)] max-[1180px]:grid-cols-[256px_minmax(0,1fr)] max-[820px]:grid-cols-[minmax(0,1fr)]", children: [
+      /* @__PURE__ */ a3("section", { class: "flex min-h-0 flex-col border-r border-hairline bg-canvas-soft max-[820px]:max-h-[300px] max-[820px]:border-r-0 max-[820px]:border-b max-[820px]:border-hairline", "aria-label": "\u5236\u54C1\u5217\u8868", children: [
+        /* @__PURE__ */ a3("div", { class: "flex shrink-0 flex-col gap-2 border-b border-hairline px-3 py-3", children: [
+          /* @__PURE__ */ a3("div", { class: "flex items-center justify-between gap-2", children: [
+            /* @__PURE__ */ a3("span", { class: "text-[12px] font-[550] text-muted", children: "\u5236\u54C1" }),
+            /* @__PURE__ */ a3("span", { class: "font-mono text-[11.5px] tabular-nums text-muted", children: [
+              filtered.length,
+              "/",
+              artifacts.length
+            ] })
+          ] }),
+          /* @__PURE__ */ a3(
+            "input",
+            {
+              type: "search",
+              value: query,
+              placeholder: "\u641C\u7D22\u6807\u9898\u3001ID\u3001\u4F5C\u7528\u57DF\u2026",
+              "aria-label": "\u641C\u7D22\u5236\u54C1",
+              class: "w-full rounded-sm border border-control bg-surface px-2.5 py-1.5 text-[12.5px] text-ink placeholder:text-muted focus:border-focus focus:outline-none",
+              onInput: (event) => setQuery(event.currentTarget.value)
+            }
+          ),
+          /* @__PURE__ */ a3("div", { class: "grid grid-cols-2 gap-1.5", children: [
+            /* @__PURE__ */ a3(
+              "select",
+              {
+                class: "min-w-0 rounded-sm border border-control bg-surface px-2 py-1.5 text-[12px] text-ink focus:border-focus focus:outline-none",
+                "aria-label": "\u6309\u5DE5\u4F5C\u533A\u8FC7\u6EE4\u5236\u54C1",
+                value: selectedWorkspace,
+                onChange: (event) => onSelectWorkspace(event.currentTarget.value),
+                children: [
+                  /* @__PURE__ */ a3("option", { value: "all", children: "\u5168\u90E8\u5DE5\u4F5C\u533A" }),
+                  workspaces.map((workspace) => /* @__PURE__ */ a3("option", { value: workspace, children: baseName(workspace) }, workspace))
+                ]
+              }
+            ),
+            /* @__PURE__ */ a3(
+              "select",
+              {
+                class: "min-w-0 rounded-sm border border-control bg-surface px-2 py-1.5 text-[12px] text-ink focus:border-focus focus:outline-none",
+                "aria-label": "\u6309\u4F5C\u7528\u57DF\u8FC7\u6EE4\u5236\u54C1",
+                value: scope,
+                onChange: (event) => setScope(event.currentTarget.value),
+                children: [
+                  /* @__PURE__ */ a3("option", { value: "all", children: "\u5168\u90E8\u4F5C\u7528\u57DF" }),
+                  scopes.map((item) => /* @__PURE__ */ a3("option", { value: item, children: item }, item))
+                ]
+              }
+            )
+          ] })
+        ] }),
+        /* @__PURE__ */ a3("div", { class: "min-h-0 flex-1 overflow-y-auto pb-16", children: filtered.length === 0 ? /* @__PURE__ */ a3("div", { class: `${EMPTY_STATE} m-4`, children: artifacts.length ? "\u6CA1\u6709\u5339\u914D\u7684\u5236\u54C1" : "\u5C1A\u672A\u767B\u8BB0\u5236\u54C1\u3002\u4F7F\u7528 bots artifact add \u6DFB\u52A0\u672C\u5730\u539F\u578B\u3001\u56FE\u7247\u3001Markdown \u6216\u5916\u94FE\u3002" }) : filtered.map((artifact) => {
+          const key = artifactKey(artifact);
+          const active = selected ? artifactKey(selected) === key : false;
+          const deleting = pendingDelete === key;
+          return /* @__PURE__ */ a3(
+            "div",
+            {
+              "data-artifact-key": key,
+              class: `flex items-start gap-1 border-b border-hairline transition-colors duration-[120ms] ease-out ${active ? "bg-hover shadow-[inset_2.5px_0_0_var(--color-ink-secondary)]" : "bg-transparent hover:bg-hover"}`,
+              children: [
+                /* @__PURE__ */ a3(
+                  "button",
+                  {
+                    type: "button",
+                    class: "min-w-0 flex-1 cursor-pointer border-0 bg-transparent px-3 py-3 text-left",
+                    onClick: () => {
+                      setPendingDelete(null);
+                      onSelectArtifact(artifact);
+                    },
+                    children: [
+                      /* @__PURE__ */ a3("div", { class: "flex min-w-0 items-center gap-1.5", children: [
+                        /* @__PURE__ */ a3(Icon, { name: "artifact", size: 13 }),
+                        /* @__PURE__ */ a3("span", { class: `min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-[13px] text-ink ${active ? "font-semibold" : "font-[550]"}`, children: artifact.title })
+                      ] }),
+                      /* @__PURE__ */ a3("div", { class: "mt-1.5 flex flex-wrap items-center gap-1.5", children: [
+                        /* @__PURE__ */ a3("span", { class: `${CHIP_BASE} font-mono text-[10.5px]`, children: artifactKindLabel(artifact.kind) }),
+                        artifact.scope ? /* @__PURE__ */ a3("span", { class: `${CHIP_BASE} text-[10.5px]`, children: artifact.scope }) : null,
+                        !artifact.exists ? /* @__PURE__ */ a3("span", { class: `${CHIP_BASE} text-[10.5px] text-muted`, children: "\u6E90\u7F3A\u5931" }) : null
+                      ] }),
+                      /* @__PURE__ */ a3("div", { class: "mt-1.5 flex min-w-0 items-center justify-between gap-2 text-[11.5px] text-muted", children: [
+                        /* @__PURE__ */ a3("span", { class: "min-w-0 overflow-hidden text-ellipsis whitespace-nowrap", children: [
+                          baseName(artifact.home),
+                          " \xB7 ",
+                          artifact.id
+                        ] }),
+                        /* @__PURE__ */ a3("span", { class: "shrink-0", children: relativeTime(artifact.updatedAt) })
+                      ] })
+                    ]
+                  }
+                ),
+                /* @__PURE__ */ a3("div", { class: "flex shrink-0 items-center gap-1 pt-2.5 pr-2", children: deleting ? /* @__PURE__ */ a3($, { children: [
+                  /* @__PURE__ */ a3(
+                    "button",
+                    {
+                      type: "button",
+                      class: `${BTN_BASE} ${BTN_SM} ${BTN_DEFAULT}`,
+                      onClick: () => {
+                        setPendingDelete(null);
+                        onRemoveArtifact(artifact);
+                      },
+                      children: "\u786E\u8BA4"
+                    }
+                  ),
+                  /* @__PURE__ */ a3("button", { type: "button", class: `${BTN_BASE} ${BTN_SM} ${BTN_GHOST}`, onClick: () => setPendingDelete(null), children: "\u53D6\u6D88" })
+                ] }) : /* @__PURE__ */ a3(
+                  "button",
+                  {
+                    type: "button",
+                    class: `${BTN_BASE} ${BTN_SM} ${BTN_GHOST}`,
+                    title: "\u5220\u9664\u767B\u8BB0\uFF08\u4FDD\u7559\u6E90\u6587\u4EF6\uFF09",
+                    "aria-label": `\u5220\u9664\u5236\u54C1 ${artifact.id}`,
+                    onClick: () => setPendingDelete(key),
+                    children: /* @__PURE__ */ a3(Icon, { name: "trash", size: 13 })
+                  }
+                ) })
+              ]
+            },
+            key
+          );
+        }) })
+      ] }),
+      /* @__PURE__ */ a3("section", { class: "flex min-h-0 min-w-0 flex-col bg-canvas", "aria-label": "\u5236\u54C1\u9884\u89C8", children: selected ? /* @__PURE__ */ a3(ArtifactPreview, { artifact: selected, onToast }) : /* @__PURE__ */ a3("div", { class: `${EMPTY_STATE} m-4`, children: "\u9009\u62E9\u5DE6\u4FA7\u5236\u54C1\u67E5\u770B\u6C99\u7BB1\u539F\u578B\u3001\u622A\u56FE\u753B\u5ECA\u3001Markdown \u62A5\u544A\u6216\u5916\u94FE\u5361\u7247\u3002" }) })
     ] });
   }
 
@@ -13724,55 +14438,6 @@ ${h4.join(`
     }
   };
 
-  // src/board-ui/shared/lib/clipboard.ts
-  function legacyCopyText(text2) {
-    if (typeof document === "undefined" || !document.body) return false;
-    const textarea = document.createElement("textarea");
-    textarea.value = text2;
-    textarea.setAttribute("readonly", "");
-    textarea.setAttribute("aria-hidden", "true");
-    textarea.style.position = "fixed";
-    textarea.style.top = "0";
-    textarea.style.left = "-9999px";
-    textarea.style.width = "1px";
-    textarea.style.height = "1px";
-    textarea.style.padding = "0";
-    textarea.style.border = "0";
-    textarea.style.opacity = "0";
-    const previousFocus = typeof document.activeElement === "object" ? document.activeElement : null;
-    document.body.appendChild(textarea);
-    let copied = false;
-    try {
-      textarea.focus();
-      textarea.select();
-      textarea.setSelectionRange(0, text2.length);
-      copied = document.execCommand("copy");
-    } catch {
-      copied = false;
-    }
-    document.body.removeChild(textarea);
-    if (previousFocus && typeof previousFocus.focus === "function") {
-      try {
-        previousFocus.focus();
-      } catch {
-      }
-    }
-    return copied;
-  }
-  async function copyTextToClipboard(text2) {
-    if (!text2) return false;
-    const nav = typeof navigator !== "undefined" ? navigator : null;
-    const secureContext = typeof window === "undefined" || window.isSecureContext !== false;
-    if (secureContext && nav?.clipboard?.writeText) {
-      try {
-        await nav.clipboard.writeText(text2);
-        return true;
-      } catch {
-      }
-    }
-    return legacyCopyText(text2);
-  }
-
   // src/board/shared/terminal-scroll.ts
   function findLastContentRow(rows, lineAt) {
     const count = Math.max(1, Math.floor(rows));
@@ -15256,6 +15921,7 @@ ${h4.join(`
     const [collapsedTreeIds, setCollapsedTreeIds] = s2(() => /* @__PURE__ */ new Set());
     const [finishedExpanded, setFinishedExpanded] = s2(false);
     const [selectedKey, setSelectedKey] = s2(null);
+    const [selectedArtifactKey, setSelectedArtifactKey] = s2(null);
     const [anchorId, setAnchorId] = s2(null);
     const [selectedTerminalId, setSelectedTerminalId] = s2(null);
     const [forwardTargets, setForwardTargets] = s2({});
@@ -15264,7 +15930,10 @@ ${h4.join(`
     const toastCounter = _2(0);
     const selectedTerminalRef = _2(null);
     const jumpRef = _2(() => void 0);
+    const jumpArtifactRef = _2(() => false);
     const hashAppliedRef = _2(null);
+    const artifactHashAppliedRef = _2(null);
+    const artifactsRef = _2([]);
     selectedTerminalRef.current = selectedTerminalId;
     const showToast = (message, kind = "ok") => {
       toastCounter.current += 1;
@@ -15280,12 +15949,15 @@ ${h4.join(`
       items,
       terminals,
       terminalsAvailable,
+      artifacts,
       sseConnected,
       lifecycle,
       beginLocalMutation,
       updateItemLocal,
-      refreshTerminals
+      refreshTerminals,
+      refreshArtifacts
     } = stream;
+    artifactsRef.current = artifacts;
     const drafts = useBoardDrafts();
     const filePreview = useFilePreview({ onError: reportApiError });
     const { splitFile, splitFileRef, openFile, closeFile } = filePreview;
@@ -15339,6 +16011,17 @@ ${h4.join(`
         reportApiError(error);
       }
     };
+    const removeArtifact = async (artifact) => {
+      beginLocalMutation();
+      try {
+        await requestRemoveArtifact(artifact.home, artifact.id);
+        await refreshArtifacts();
+        setSelectedArtifactKey((current) => current === artifactKey(artifact) ? null : current);
+        showToast(`\u5DF2\u79FB\u9664\u5236\u54C1\u767B\u8BB0\uFF08\u6E90\u6587\u4EF6\u4FDD\u7559\uFF09: ${artifact.title}`);
+      } catch (error) {
+        reportApiError(error);
+      }
+    };
     const killTerminal = async (address) => {
       beginLocalMutation();
       try {
@@ -15362,7 +16045,6 @@ ${h4.join(`
     };
     const buckets = selectInboxBuckets(items, selectedWorkspace, view);
     const listItems = buckets.list;
-    const listHeading = buckets.heading;
     const selected = view === "kanban" ? null : listItems.find((item) => itemKey(item) === selectedKey) ?? listItems[0] ?? null;
     const selectedKeyActual = selected ? itemKey(selected) : null;
     const visibleTerminals = filterVisibleTerminals(terminals, selectedWorkspace, scopeAll);
@@ -15410,8 +16092,51 @@ ${h4.join(`
       }, 40);
     };
     jumpRef.current = jumpToItem;
+    const jumpToArtifact = (artifactId) => {
+      const artifact = artifactsRef.current.find((entry) => entry.id === artifactId && entry.home === hostHome) ?? artifactsRef.current.find((entry) => entry.id === artifactId);
+      if (!artifact) return false;
+      setSelectedWorkspace("all");
+      closeFile();
+      setAnchorId(null);
+      setView("artifacts");
+      setSelectedArtifactKey(artifactKey(artifact));
+      artifactHashAppliedRef.current = artifactId;
+      if (parseHashArtifact() !== artifactId) {
+        try {
+          window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}${artifactHash(artifactId)}`);
+        } catch {
+          try {
+            window.location.hash = `artifact=${encodeURIComponent(artifactId)}`;
+          } catch {
+          }
+        }
+      }
+      return true;
+    };
+    jumpArtifactRef.current = jumpToArtifact;
+    const selectArtifact = (artifact) => {
+      closeFile();
+      setAnchorId(null);
+      setView("artifacts");
+      setSelectedArtifactKey(artifactKey(artifact));
+      artifactHashAppliedRef.current = artifact.id;
+      if (parseHashArtifact() !== artifact.id) {
+        try {
+          window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}${artifactHash(artifact.id)}`);
+        } catch {
+          try {
+            window.location.hash = `artifact=${encodeURIComponent(artifact.id)}`;
+          } catch {
+          }
+        }
+      }
+    };
     y2(() => {
       const handleHash = () => {
+        const artifactId = parseHashArtifact();
+        if (artifactId) {
+          if (artifactHashAppliedRef.current !== artifactId && jumpArtifactRef.current(artifactId)) return;
+        }
         const id = parseHashItem();
         if (!id) {
           hashAppliedRef.current = null;
@@ -15424,6 +16149,12 @@ ${h4.join(`
       window.addEventListener("hashchange", handleHash);
       return () => window.removeEventListener("hashchange", handleHash);
     }, []);
+    y2(() => {
+      const artifactId = parseHashArtifact();
+      if (!artifactId || artifactHashAppliedRef.current === artifactId) return;
+      if (!artifacts.some((entry) => entry.id === artifactId)) return;
+      jumpArtifactRef.current(artifactId);
+    }, [artifacts]);
     y2(() => {
       const id = parseHashItem();
       if (!id || !items.some((item) => item.id === id)) return;
@@ -15450,7 +16181,7 @@ ${h4.join(`
         const typing = tag === "input" || tag === "textarea" || tag === "select" || Boolean(target?.isContentEditable);
         if (typing || event.ctrlKey || event.metaKey || event.altKey) return;
         const current = liveRef.current;
-        if (current.view === "kanban") return;
+        if (current.view === "kanban" || current.view === "artifacts") return;
         if (event.key === "j" || event.key === "k") {
           const list = current.listItems;
           if (!list.length) return;
@@ -15467,14 +16198,26 @@ ${h4.join(`
     }, []);
     const activeWorkspaceLabel = selectedWorkspace === "all" ? "\u5168\u90E8\u5DE5\u4F5C\u533A" : baseName(selectedWorkspace);
     const showKanban = view === "kanban";
+    const listHeading = view === "artifacts" ? "\u5236\u54C1" : buckets.heading;
+    const selectSidebarView = (next) => {
+      if (next === "kanban") return;
+      if (next === "artifacts") {
+        setView("artifacts");
+        closeFile();
+        setAnchorId(null);
+        return;
+      }
+      selectView(next);
+    };
     const toggleKanban = () => {
       if (view === "kanban") {
         setView(lastInboxView);
       } else {
-        setLastInboxView(view);
+        if (view !== "artifacts") setLastInboxView(view);
         setView("kanban");
       }
       closeFile();
+      setAnchorId(null);
     };
     const toggleTreeCollapsed = (address) => {
       setCollapsedTreeIds((prev) => {
@@ -15495,13 +16238,14 @@ ${h4.join(`
             inbox: buckets.inbox.length,
             failed: buckets.failed.length,
             archived: buckets.archived.length,
-            filtered: buckets.filtered.length
+            filtered: buckets.filtered.length,
+            artifacts: artifacts.length
           },
           selectedWorkspace,
           workspaces,
           hostHome,
           attentionTerms,
-          onSelectView: selectView,
+          onSelectView: selectSidebarView,
           onSelectWorkspace: setSelectedWorkspace,
           onOpenTerminal: openTerminal
         }
@@ -15538,10 +16282,23 @@ ${h4.join(`
             onOpenTerminal: openTerminal,
             onJumpItem: jumpToItem
           }
+        ) : view === "artifacts" ? /* @__PURE__ */ a3(
+          ArtifactsWorkspace,
+          {
+            artifacts,
+            selectedWorkspace,
+            workspaces,
+            selectedArtifactKey,
+            onSelectArtifact: selectArtifact,
+            onSelectWorkspace: setSelectedWorkspace,
+            onRemoveArtifact: removeArtifact,
+            onToast: showToast
+          }
         ) : /* @__PURE__ */ a3(
           InboxWorkspace,
           {
             listHeading,
+            artifacts,
             listItems,
             selected,
             selectedKey: selectedKeyActual,

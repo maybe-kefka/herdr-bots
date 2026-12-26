@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { BOARD_PREVIEW_LIMIT, type BoardField, type BoardItem } from "./types.js";
 import { atomicWriteJson, boardItemFile, boardPaths, isDirectory, readJsonFile } from "./paths.js";
 import { canonicalizeFiles, validateAnswers, validateFields } from "./fields.js";
+import { ARTIFACT_ID_PATTERN, readArtifactOrNull } from "./artifacts.js";
 
 export function createBoardItem(options: {
   home: string;
@@ -13,6 +14,7 @@ export function createBoardItem(options: {
   replyTo?: string | null;
   fields?: BoardField[];
   files?: string[];
+  artifacts?: string[];
   cwd?: string;
   env?: NodeJS.ProcessEnv;
 }): BoardItem {
@@ -21,6 +23,7 @@ export function createBoardItem(options: {
   if (!title) throw new Error("Board item title is required");
   const fields = validateFields(options.fields ?? []);
   const files = canonicalizeFiles(options.files ?? [], options.cwd ?? process.cwd());
+  const artifacts = normalizeArtifactRefs(home, options.artifacts);
   const env = options.env ?? process.env;
   const now = new Date().toISOString();
   const id = `q-${Date.now().toString(36)}-${randomBytes(4).toString("hex")}`;
@@ -39,6 +42,7 @@ export function createBoardItem(options: {
     status: "open",
     fields,
     files,
+    ...(artifacts?.length ? { artifacts } : {}),
     createdAt: now,
     delivery: {
       status: "pending",
@@ -48,6 +52,20 @@ export function createBoardItem(options: {
   };
   atomicWriteJson(boardItemFile(home, id), item, 0o600);
   return item;
+}
+
+function normalizeArtifactRefs(home: string, raw: unknown): string[] | undefined {
+  if (raw === undefined) return undefined;
+  if (!Array.isArray(raw)) throw new Error("artifacts must be a list of artifact ids");
+  const ids: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== "string" || !ARTIFACT_ID_PATTERN.test(item)) {
+      throw new Error(`Invalid artifact id "${String(item)}"`);
+    }
+    if (!readArtifactOrNull(home, item)) throw new Error(`Artifact not found in workspace: ${item}`);
+    if (!ids.includes(item)) ids.push(item);
+  }
+  return ids;
 }
 
 export function listBoardItems(home: string): BoardItem[] {
