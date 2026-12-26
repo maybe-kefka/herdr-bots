@@ -24,6 +24,7 @@ import { discoverSkillsFromPaths, resolveSkills } from "../workspace/skills.js";
 import { renderAvailableTools, resolveTools, toolIndexEntries } from "../tools/index.js";
 import { resolveProjectTrust } from "../config/project-trust.js";
 import { AdapterRegistry } from "../config/adapter-registry.js";
+import { renderPromptSection, xmlEscape } from "../workspace/prompt-sections.js";
 
 export const SESSION_RULES_PATH = join(ASSETS_DIR, "session-rules.md");
 
@@ -46,32 +47,8 @@ export interface AdapterBuildOptions {
   boardEnabled?: boolean;
 }
 
-const PROMPT_TAGS: Record<PromptFileEntry["layer"], string> = {
-  session: "session_rules",
-  bot: "bot_instructions",
-  "bot-memory": "bot_local_memory",
-  repo: "repo_memory",
-  team: "team_instructions",
-  "team-local": "team_local_instructions",
-  role: "role_instructions",
-  "role-local": "role_local_instructions",
-};
-
-function xmlEscape(value: string): string {
-  return value
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&apos;");
-}
-
 export function renderComposedPrompt(plan: ComposedPromptPlan): string {
-  const sections = plan.sources.map((source) => {
-    const tag = PROMPT_TAGS[source.layer];
-    const body = readFileSync(source.path, "utf8").trim();
-    return `<${tag} source="${xmlEscape(source.path)}">\n${body}\n</${tag}>`;
-  });
+  const sections = plan.sources.map((source) => renderPromptSection(source, readFileSync(source.path, "utf8").trim()));
   let rendered = `<herdr_bots_context>\n${sections.join("\n")}\n</herdr_bots_context>\n`;
   if (plan.skills !== undefined) {
     const entries = plan.skills.map((skill) =>
@@ -163,6 +140,7 @@ export function planSinglePromptFile(
       sources: promptFiles.map((f) => [f.layer, f.path]),
       skills: includeSkills ? options.skillPaths ?? [] : null,
       tools: options.tools ?? [],
+      ...(options.bundleKey !== undefined ? { bundleKey: options.bundleKey } : {}),
     }))
     .digest("hex")
     .slice(0, 12);

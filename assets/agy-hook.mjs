@@ -333,7 +333,26 @@ function stripCommandWrappers(tokens) {
   return tokens.slice(index);
 }
 
-function segmentLaunchesBareCli(tokens) {
+function inlineShellCommand(tokens) {
+  const argv = stripCommandWrappers(tokens);
+  if (argv.length < 3) return null;
+  const base = tokenBase(argv[0]);
+  if (["sh", "bash", "zsh", "dash", "ksh"].includes(base)) {
+    const flagIndex = argv.findIndex((token, index) => index > 0 && (token === "-c" || token === "--command" || /^-[A-Za-z]*c[A-Za-z]*$/.test(token)));
+    if (flagIndex !== -1 && argv[flagIndex + 1]) return argv.slice(flagIndex + 1).join(" ");
+  }
+  if (base === "cmd") {
+    const flagIndex = argv.findIndex((token, index) => index > 0 && ["/c", "/k"].includes(token.toLowerCase()));
+    if (flagIndex !== -1 && argv[flagIndex + 1]) return argv.slice(flagIndex + 1).join(" ");
+  }
+  return null;
+}
+
+function segmentLaunchesBareCli(tokens, depth = 0) {
+  if (depth < 3) {
+    const nested = inlineShellCommand(tokens);
+    if (nested && isBareHcRunCli(nested, depth + 1)) return true;
+  }
   const argv = stripCommandWrappers(tokens);
   if (argv.length === 0 || tokenBase(argv[0]) !== "hc") return false;
   let index = 1;
@@ -344,14 +363,13 @@ function segmentLaunchesBareCli(tokens) {
   if (delimiter === -1) return false;
   const target = stripCommandWrappers(runArgs.slice(delimiter + 1));
   if (target.length === 0) return false;
-  if (target.some((token) => /bots\.mjs$/i.test(token) || /(?:^|[\\/])bots(?:\.mjs)?$/i.test(token))) return false;
   return ["pi", "agy", "codex"].includes(tokenBase(target[0]));
 }
 
-function isBareHcRunCli(command) {
+function isBareHcRunCli(command, depth = 0) {
   if (typeof command !== "string" || !command.trim()) return false;
   for (const segment of splitCommandSegments(command)) {
-    if (segmentLaunchesBareCli(segment)) return true;
+    if (segmentLaunchesBareCli(segment, depth)) return true;
   }
   return false;
 }

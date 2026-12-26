@@ -13,29 +13,11 @@ import type {
   SkillListing,
 } from "../types.js";
 import { renderAvailableTools } from "../tools/prompt.js";
+import { renderPromptSection } from "../workspace/prompt-sections.js";
+import { parseSkillFrontmatter } from "../workspace/skill-frontmatter.js";
 
 export const AGY_PROMPT_BYTE_LIMIT = 20_000;
 export const AGY_REMIND_STEPS = 35;
-
-const PROMPT_TAGS: Record<PromptFileEntry["layer"], string> = {
-  session: "session_rules",
-  bot: "bot_instructions",
-  "bot-memory": "bot_local_memory",
-  repo: "repo_memory",
-  team: "team_instructions",
-  "team-local": "team_local_instructions",
-  role: "role_instructions",
-  "role-local": "role_local_instructions",
-};
-
-function xmlEscape(value: string): string {
-  return value
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&apos;");
-}
 
 function hasAgentsFile(dir: string): boolean {
   return statSync(join(dir, "AGENTS.md"), { throwIfNoEntry: false })?.isFile() ?? false;
@@ -190,9 +172,8 @@ function discoverMirrorEntries(skillPaths: string[]): Array<{ name: string; root
     seenRoots.add(root);
     let name = basename(root);
     try {
-      const match = /^---\r?\n([\s\S]*?)\r?\n---/.exec(readFileSync(skillFile, "utf8"));
-      const nameLine = match ? /^name:\s*(.+)$/m.exec(match[1]) : null;
-      if (nameLine) name = nameLine[1].trim().replace(/^["']|["']$/g, "") || name;
+      const frontmatter = parseSkillFrontmatter(readFileSync(skillFile, "utf8"));
+      if (frontmatter.name) name = frontmatter.name;
     } catch {
       // Fall back to the directory name when frontmatter cannot be read.
     }
@@ -223,9 +204,7 @@ function discoverMirrorEntries(skillPaths: string[]): Array<{ name: string; root
 }
 
 function renderSectionBlock(source: PromptFileEntry): string {
-  const tag = PROMPT_TAGS[source.layer];
-  const body = readFileSync(source.path, "utf8").trim();
-  return `<${tag} source="${xmlEscape(source.path)}">\n${body}\n</${tag}>`;
+  return renderPromptSection(source, readFileSync(source.path, "utf8").trim());
 }
 
 /** Split an AGY composed prompt at complete section boundaries when it exceeds the safe single-file byte limit. */
@@ -272,28 +251,21 @@ function shellQuote(value: string): string {
   return `'${value.replace(/'/g, "'\\''")}'`;
 }
 
-function cmdQuote(value: string): string {
-  if (/^[A-Za-z0-9_./:\\+-]+$/.test(value)) return value;
-  return `"${value.replace(/"/g, '\\"')}"`;
-}
-
 export function buildAgyHookCommand(
   nodePath: string,
   scriptPath: string,
   contextPath: string,
   platform: NodeJS.Platform = process.platform
 ): string {
-  const quote = platform === "win32" ? cmdQuote : shellQuote;
-  return [quote(nodePath), quote(scriptPath), "--context", quote(contextPath)].join(" ");
+  if (platform === "win32") {
+    // Pass paths through inherited environment variables so cmd.exe metacharacters
+    // and %VAR% tokens inside paths are not re-expanded by the hook command line.
+    return `"%AGY_HOOK_NODE%" "%AGY_HOOK_SCRIPT%" --context "%AGY_HOOK_CONTEXT%"`;
+  }
+  return [shellQuote(nodePath), shellQuote(scriptPath), "--context", shellQuote(contextPath)].join(" ");
 }
 
-function parseRemindSteps(raw: string | undefined): number {
-  if (raw === undefined || raw.trim() === "") return AGY_REMIND_STEPS;
-  const value = Number(raw.trim());
-  return Number.isInteger(value) && value >= 0 ? value : AGY_REMIND_STEPS;
-}
-
-function build({ bot, launch, context, mode, cwd, trust, repoContext, team, home, assetsDir, boardEnabled, planSinglePromptFile, renderComposedPrompt }: AdapterBuildInput): AdapterCommand {
+function build({ bot, launch, context, mode, cwd, trust, repoContext, team, home, sessionsDir, assetsDir, boardEnabled, planSinglePromptFile, renderComposedPrompt }: AdapterBuildInput): AdapterCommand {
   const args: string[] = [];
   const notes: string[] = [];
 
@@ -308,7 +280,40 @@ function build({ bot, launch, context, mode, cwd, trust, repoContext, team, home
     args.push("--settings", JSON.stringify({ trustedWorkspaces: [realpathSync.native(cwd)] }));
   }
 
-  const promptPlan = planSinglePromptFile({ always: true, includeSkills: false, layout: "agy" });
+  const effectiveSpawn = team ? (team.spawn.length === 0 ? "forbidden" : "allowed") : bot.spawn;
+  const sourceDigest = createHash("sha256");
+  for (const file of context.promptFiles) {
+    sourceDigest.update(file.layer).update("\0").update(file.path).update("\0");
+    try {
+      sourceDigest.update(readFileSync(file.path));
+    } catch {
+      sourceDigest.update("<missing>");
+    }
+    sourceDigest.update("\0");
+  }
+  const bundleKey = JSON.stringify({
+    mode,
+    role: team?.role ?? bot.role,
+    team: team?.team ?? null,
+    teamRunId: team?.runId ?? null,
+    spawn: effectiveSpawn,
+    botSpawn: bot.spawn,
+    home,
+    boardEnabled: Boolean(boardEnabled),
+    hasTools: Boolean(context.tools?.length),
+    stepInterval: AGY_REMIND_STEPS,
+    nodePath: process.execPath,
+    assetsDir,
+    cwd,
+    sessionsDir,
+    repoRoot: repoContext?.repoRoot ?? null,
+    repoDir: repoContext?.dir ?? null,
+    skillPaths: context.skillPaths,
+    skills: (context.skillEntries ?? []).map(({ name, root }) => [name, root]),
+    sourceDigest: sourceDigest.digest("hex"),
+    tools: context.tools ?? [],
+  });
+  const promptPlan = planSinglePromptFile({ always: true, includeSkills: false, layout: "agy", bundleKey });
   const bundleDir = promptPlan.path ? dirname(promptPlan.path) : null;
   const added: string[] = [];
   const copies: ResourceCopy[] = [];
@@ -329,6 +334,7 @@ function build({ bot, launch, context, mode, cwd, trust, repoContext, team, home
 
   const promptLayers: PromptLayerFile[] = [];
   const generatedFiles: GeneratedFile[] = [];
+  const hookEnv: Record<string, string> = {};
   if (promptPlan.composed && bundleDir) {
     const rendered = renderComposedPrompt(promptPlan.composed);
     const slices = splitAgyPrompt(promptPlan.composed, rendered, AGY_PROMPT_BYTE_LIMIT);
@@ -359,16 +365,21 @@ function build({ bot, launch, context, mode, cwd, trust, repoContext, team, home
     const contextPath = join(agentsDir, "session-context.json");
     const hooksPath = join(agentsDir, "hooks.json");
     const hookScriptPath = join(assetsDir, "agy-hook.mjs");
+    if (process.platform === "win32") {
+      hookEnv.AGY_HOOK_NODE = process.execPath;
+      hookEnv.AGY_HOOK_SCRIPT = hookScriptPath;
+      hookEnv.AGY_HOOK_CONTEXT = contextPath;
+    }
     const sessionContext = {
       bot: bot.name,
       role: team?.role ?? bot.role,
       team: team?.team ?? null,
       mode,
-      spawn: bot.spawn,
+      spawn: effectiveSpawn,
       home,
       boardEnabled: Boolean(boardEnabled),
       hasTools: Boolean(context.tools?.length),
-      stepInterval: parseRemindSteps(process.env.BOTS_AGY_REMIND_STEPS),
+      stepInterval: AGY_REMIND_STEPS,
     };
     const hookCommand = buildAgyHookCommand(process.execPath, hookScriptPath, contextPath);
     const hooksConfig = {
@@ -406,7 +417,7 @@ function build({ bot, launch, context, mode, cwd, trust, repoContext, team, home
     args,
     composedPrompt: composed,
     notes,
-    env: { AGY_CLI_DISABLE_AUTO_UPDATE: "true" },
+    env: { AGY_CLI_DISABLE_AUTO_UPDATE: "true", ...hookEnv },
   };
 }
 

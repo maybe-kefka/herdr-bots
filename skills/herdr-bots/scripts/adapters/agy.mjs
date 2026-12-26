@@ -27,10 +27,8 @@ function renderAvailableTools(tools) {
   ].join("\n");
 }
 
-// src/adapters/agy.ts
-var AGY_PROMPT_BYTE_LIMIT = 2e4;
-var AGY_REMIND_STEPS = 35;
-var PROMPT_TAGS = {
+// src/workspace/prompt-sections.ts
+var PROMPT_SECTION_TAGS = {
   session: "session_rules",
   bot: "bot_instructions",
   "bot-memory": "bot_local_memory",
@@ -43,6 +41,44 @@ var PROMPT_TAGS = {
 function xmlEscape2(value) {
   return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");
 }
+function renderPromptSection(source, body) {
+  const tag = PROMPT_SECTION_TAGS[source.layer];
+  return `<${tag} source="${xmlEscape2(source.path)}">
+${body}
+</${tag}>`;
+}
+
+// src/workspace/skill-frontmatter.ts
+function parseSkillFrontmatter(text) {
+  const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text);
+  if (!match) return {};
+  const fields = {};
+  const lines = match[1].split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const kv = /^([A-Za-z0-9_-]+):\s*(.*)$/.exec(lines[i]);
+    if (!kv) continue;
+    const key = kv[1];
+    let value = kv[2].trim();
+    if (/^[>|][+-]?$/.test(value) || value === "") {
+      const folded = value.startsWith(">");
+      const parts = [];
+      while (i + 1 < lines.length && /^\s+/.test(lines[i + 1])) {
+        i++;
+        const line = lines[i].trim();
+        if (line) parts.push(line);
+      }
+      value = parts.join(folded || value === "" ? " " : "\n");
+    } else if (value.startsWith('"') && value.endsWith('"') || value.startsWith("'") && value.endsWith("'")) {
+      value = value.slice(1, -1);
+    }
+    fields[key] = value.replace(/\s+/g, " ").trim();
+  }
+  return fields;
+}
+
+// src/adapters/agy.ts
+var AGY_PROMPT_BYTE_LIMIT = 2e4;
+var AGY_REMIND_STEPS = 35;
 function hasAgentsFile(dir) {
   return statSync(join(dir, "AGENTS.md"), { throwIfNoEntry: false })?.isFile() ?? false;
 }
@@ -172,9 +208,8 @@ function discoverMirrorEntries(skillPaths) {
     seenRoots.add(root);
     let name = basename(root);
     try {
-      const match = /^---\r?\n([\s\S]*?)\r?\n---/.exec(readFileSync(skillFile, "utf8"));
-      const nameLine = match ? /^name:\s*(.+)$/m.exec(match[1]) : null;
-      if (nameLine) name = nameLine[1].trim().replace(/^["']|["']$/g, "") || name;
+      const frontmatter = parseSkillFrontmatter(readFileSync(skillFile, "utf8"));
+      if (frontmatter.name) name = frontmatter.name;
     } catch {
     }
     entries.push({ name, root });
@@ -202,11 +237,7 @@ function discoverMirrorEntries(skillPaths) {
   return entries;
 }
 function renderSectionBlock(source) {
-  const tag = PROMPT_TAGS[source.layer];
-  const body = readFileSync(source.path, "utf8").trim();
-  return `<${tag} source="${xmlEscape2(source.path)}">
-${body}
-</${tag}>`;
+  return renderPromptSection(source, readFileSync(source.path, "utf8").trim());
 }
 function splitAgyPrompt(plan, rendered, limit = AGY_PROMPT_BYTE_LIMIT) {
   if (Buffer.byteLength(rendered, "utf8") <= limit) return [rendered];
@@ -249,20 +280,13 @@ function shellQuote(value) {
   if (/^[a-zA-Z0-9_./:=+-]+$/.test(value)) return value;
   return `'${value.replace(/'/g, "'\\''")}'`;
 }
-function cmdQuote(value) {
-  if (/^[A-Za-z0-9_./:\\+-]+$/.test(value)) return value;
-  return `"${value.replace(/"/g, '\\"')}"`;
-}
 function buildAgyHookCommand(nodePath, scriptPath, contextPath, platform = process.platform) {
-  const quote = platform === "win32" ? cmdQuote : shellQuote;
-  return [quote(nodePath), quote(scriptPath), "--context", quote(contextPath)].join(" ");
+  if (platform === "win32") {
+    return `"%AGY_HOOK_NODE%" "%AGY_HOOK_SCRIPT%" --context "%AGY_HOOK_CONTEXT%"`;
+  }
+  return [shellQuote(nodePath), shellQuote(scriptPath), "--context", shellQuote(contextPath)].join(" ");
 }
-function parseRemindSteps(raw) {
-  if (raw === void 0 || raw.trim() === "") return AGY_REMIND_STEPS;
-  const value = Number(raw.trim());
-  return Number.isInteger(value) && value >= 0 ? value : AGY_REMIND_STEPS;
-}
-function build({ bot, launch, context, mode, cwd, trust, repoContext, team, home, assetsDir, boardEnabled, planSinglePromptFile, renderComposedPrompt }) {
+function build({ bot, launch, context, mode, cwd, trust, repoContext, team, home, sessionsDir, assetsDir, boardEnabled, planSinglePromptFile, renderComposedPrompt }) {
   const args = [];
   const notes = [];
   if (launch.model) {
@@ -274,7 +298,40 @@ function build({ bot, launch, context, mode, cwd, trust, repoContext, team, home
   if (trust === "always") {
     args.push("--settings", JSON.stringify({ trustedWorkspaces: [realpathSync.native(cwd)] }));
   }
-  const promptPlan = planSinglePromptFile({ always: true, includeSkills: false, layout: "agy" });
+  const effectiveSpawn = team ? team.spawn.length === 0 ? "forbidden" : "allowed" : bot.spawn;
+  const sourceDigest = createHash("sha256");
+  for (const file of context.promptFiles) {
+    sourceDigest.update(file.layer).update("\0").update(file.path).update("\0");
+    try {
+      sourceDigest.update(readFileSync(file.path));
+    } catch {
+      sourceDigest.update("<missing>");
+    }
+    sourceDigest.update("\0");
+  }
+  const bundleKey = JSON.stringify({
+    mode,
+    role: team?.role ?? bot.role,
+    team: team?.team ?? null,
+    teamRunId: team?.runId ?? null,
+    spawn: effectiveSpawn,
+    botSpawn: bot.spawn,
+    home,
+    boardEnabled: Boolean(boardEnabled),
+    hasTools: Boolean(context.tools?.length),
+    stepInterval: AGY_REMIND_STEPS,
+    nodePath: process.execPath,
+    assetsDir,
+    cwd,
+    sessionsDir,
+    repoRoot: repoContext?.repoRoot ?? null,
+    repoDir: repoContext?.dir ?? null,
+    skillPaths: context.skillPaths,
+    skills: (context.skillEntries ?? []).map(({ name, root }) => [name, root]),
+    sourceDigest: sourceDigest.digest("hex"),
+    tools: context.tools ?? []
+  });
+  const promptPlan = planSinglePromptFile({ always: true, includeSkills: false, layout: "agy", bundleKey });
   const bundleDir = promptPlan.path ? dirname(promptPlan.path) : null;
   const added = [];
   const copies = [];
@@ -294,6 +351,7 @@ function build({ bot, launch, context, mode, cwd, trust, repoContext, team, home
   }
   const promptLayers = [];
   const generatedFiles = [];
+  const hookEnv = {};
   if (promptPlan.composed && bundleDir) {
     const rendered = renderComposedPrompt(promptPlan.composed);
     const slices = splitAgyPrompt(promptPlan.composed, rendered, AGY_PROMPT_BYTE_LIMIT);
@@ -322,16 +380,21 @@ function build({ bot, launch, context, mode, cwd, trust, repoContext, team, home
     const contextPath = join(agentsDir, "session-context.json");
     const hooksPath = join(agentsDir, "hooks.json");
     const hookScriptPath = join(assetsDir, "agy-hook.mjs");
+    if (process.platform === "win32") {
+      hookEnv.AGY_HOOK_NODE = process.execPath;
+      hookEnv.AGY_HOOK_SCRIPT = hookScriptPath;
+      hookEnv.AGY_HOOK_CONTEXT = contextPath;
+    }
     const sessionContext = {
       bot: bot.name,
       role: team?.role ?? bot.role,
       team: team?.team ?? null,
       mode,
-      spawn: bot.spawn,
+      spawn: effectiveSpawn,
       home,
       boardEnabled: Boolean(boardEnabled),
       hasTools: Boolean(context.tools?.length),
-      stepInterval: parseRemindSteps(process.env.BOTS_AGY_REMIND_STEPS)
+      stepInterval: AGY_REMIND_STEPS
     };
     const hookCommand = buildAgyHookCommand(process.execPath, hookScriptPath, contextPath);
     const hooksConfig = {
@@ -366,7 +429,7 @@ function build({ bot, launch, context, mode, cwd, trust, repoContext, team, home
     args,
     composedPrompt: composed,
     notes,
-    env: { AGY_CLI_DISABLE_AUTO_UPDATE: "true" }
+    env: { AGY_CLI_DISABLE_AUTO_UPDATE: "true", ...hookEnv }
   };
 }
 var agy_default = {

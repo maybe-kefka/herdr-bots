@@ -158,6 +158,10 @@ test("AGY plans native skill mirrors and hooks read-only, then materializes clea
   assert.equal(existsSync(join(bundleDir, ".agents", "skills", "stale", "SKILL.md")), false);
   assert.equal(existsSync(join(bundleDir, "layers", "layer-9", "AGENTS.md")), false);
   assert.equal(existsSync(join(bundleDir, "resources", "stale.txt")), false);
+  const hookState = join(bundleDir, ".agents", "hook-state-test.json");
+  writeFileSync(hookState, "{\"conversation\":true}\n");
+  materializeComposedPrompt(composed);
+  assert.equal(readFileSync(hookState, "utf8"), "{\"conversation\":true}\n", "fallback hook state survives rematerialization");
   assert.equal(readFileSync(join(bundleDir, "AGENTS.md"), "utf8"), rendered);
   assert.ok(readFileSync(join(bundleDir, ".agents", "skills", "alpha", "SKILL.md"), "utf8").includes("Bot alpha skill"));
   assert.equal(readFileSync(join(bundleDir, ".agents", "skills", "alpha", "references", "guide.md"), "utf8"), "alpha guide\n");
@@ -196,6 +200,49 @@ test("AGY plans native skill mirrors and hooks read-only, then materializes clea
     hasTools: true,
     stepInterval: 35,
   });
+});
+
+test("AGY session inputs select distinct bundle paths and preserve sibling bundles", async t => {
+  const root = tempRoot(t, "hb-agy-bundles-");
+  const home = join(root, "home");
+  const repo = join(root, "repo");
+  mkdirSync(home, { recursive: true });
+  mkdirSync(repo, { recursive: true });
+  setupHome({ homeDir: home, ignoreRepos: true });
+  initBot("worker", { homeOpts: home, callerCwd: home, mode: "rw", spawn: "allowed" });
+  const botDir = join(home, ".herdr-bots", "bots", "worker");
+  const rwPlan = await buildLaunchPlan("worker", { homeOpts: home, cwd: repo, cli: "agy", board: false });
+  const roPlan = await buildLaunchPlan("worker", { homeOpts: home, cwd: repo, cli: "agy", mode: "ro", board: false });
+  const rwComposed = rwPlan.cliCommand.composedPrompt!;
+  const roComposed = roPlan.cliCommand.composedPrompt!;
+  assert.notEqual(rwComposed.outputPath, roComposed.outputPath, "mode must select a distinct bundle");
+  writeFileSync(join(botDir, "bot.jsonc"), JSON.stringify({ mode: "rw", spawn: "forbidden", includeBotsSkill: true }));
+  const forbiddenPlan = await buildLaunchPlan("worker", { homeOpts: home, cwd: repo, cli: "agy", board: false });
+  const forbiddenComposed = forbiddenPlan.cliCommand.composedPrompt!;
+  assert.notEqual(forbiddenComposed.outputPath, rwComposed.outputPath, "spawn must select a distinct bundle");
+  assert.notEqual(forbiddenComposed.outputPath, roComposed.outputPath);
+  writeFileSync(join(botDir, "bot.jsonc"), JSON.stringify({ mode: "rw", spawn: "allowed", includeBotsSkill: true }));
+  const repeated = await buildLaunchPlan("worker", { homeOpts: home, cwd: repo, cli: "agy", board: false });
+  assert.equal(repeated.cliCommand.composedPrompt!.outputPath, rwComposed.outputPath, "identical inputs stay deterministic");
+  writeFileSync(join(botDir, "AGENTS.md"), "# Changed Worker Instructions\n");
+  const changed = await buildLaunchPlan("worker", { homeOpts: home, cwd: repo, cli: "agy", board: false });
+  assert.notEqual(changed.cliCommand.composedPrompt!.outputPath, rwComposed.outputPath, "source content must select a distinct bundle");
+
+  materializeComposedPrompt(rwComposed);
+  materializeComposedPrompt(roComposed);
+  materializeComposedPrompt(forbiddenComposed);
+  for (const composed of [rwComposed, roComposed, forbiddenComposed]) {
+    assert.equal(existsSync(composed.outputPath), true);
+    assert.equal(existsSync(join(dirname(composed.outputPath), ".agents", "session-context.json")), true);
+  }
+  const rwContext = JSON.parse(readFileSync(join(dirname(rwComposed.outputPath), ".agents", "session-context.json"), "utf8"));
+  const roContext = JSON.parse(readFileSync(join(dirname(roComposed.outputPath), ".agents", "session-context.json"), "utf8"));
+  const forbiddenContext = JSON.parse(readFileSync(join(dirname(forbiddenComposed.outputPath), ".agents", "session-context.json"), "utf8"));
+  assert.equal(rwContext.mode, "rw");
+  assert.equal(rwContext.spawn, "allowed");
+  assert.equal(roContext.mode, "ro");
+  assert.equal(roContext.spawn, "allowed");
+  assert.equal(forbiddenContext.spawn, "forbidden");
 });
 
 test("AGY splits prompts over 20 KB by section and preserves oversized single sections", async t => {
@@ -355,6 +402,10 @@ test("agy-hook.mjs PreToolUse denies native agent tools and bare hc run coding C
     "/usr/bin/hc run -- codex",
     "env FOO=1 hc run --bg -- agy",
     "hc run --bg -- ./pi",
+    "hc run --bg -- pi bots",
+    "bash -c 'hc run --bg -- pi'",
+    "sh -c \"hc run -- agy\"",
+    "cmd /c hc run -- codex",
   ];
   for (const commandLine of deniedCommands) {
     const result = runHook(
@@ -376,6 +427,8 @@ test("agy-hook.mjs PreToolUse denies native agent tools and bare hc run coding C
     "git commit -m \"avoid hc run -- codex\"",
     "rg -n \"hc run -- pi\" src",
     "hc run --bg -- bash -c 'npm test'",
+    "bash -c 'npm test'",
+    "sh -c \"echo hc run -- pi\"",
   ];
   for (const commandLine of allowedCommands) {
     const result = runHook(
@@ -457,5 +510,9 @@ test("Codex disables multi_agent only for effective spawn=forbidden", async t =>
     "C:\\Users\\a b\\session-context.json",
     "win32"
   );
-  assert.equal(windows, "\"C:\\Program Files\\node.exe\" \"C:\\Users\\a b\\agy-hook.mjs\" --context \"C:\\Users\\a b\\session-context.json\"");
+  assert.equal(windows, "\"%AGY_HOOK_NODE%\" \"%AGY_HOOK_SCRIPT%\" --context \"%AGY_HOOK_CONTEXT%\"");
+  const posixSpecial = buildAgyHookCommand("/opt/node 100% &/node", "/tmp/a'b/agy-hook.mjs", "/tmp/c d/session-context.json", "linux");
+  assert.ok(posixSpecial.includes("'/opt/node 100% &/node'"));
+  assert.ok(posixSpecial.includes("'/tmp/a'\\''b/agy-hook.mjs'"));
+  assert.ok(posixSpecial.includes("'/tmp/c d/session-context.json'"));
 });

@@ -244,6 +244,8 @@ export interface ComposedPromptOptions {
   includeSkills?: boolean;
   /** `agy` writes a directory bundle with AGENTS.md instead of a standalone markdown file. */
   layout?: "file" | "agy";
+  /** Extra deterministic key for session-specific generated files or prompt layers. */
+  bundleKey?: string;
 }
 
 export interface ResourceCopy {
