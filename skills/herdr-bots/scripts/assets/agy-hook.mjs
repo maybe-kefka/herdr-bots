@@ -105,7 +105,7 @@ function saveState(file, state) {
   try {
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(temp, JSON.stringify(state), "utf8");
-    rmSync(file, { force: true });
+    if (process.platform === "win32") rmSync(file, { force: true });
     renameSync(temp, file);
   } catch {
     // Hook state is best-effort; never block or crash the agent loop.
@@ -148,13 +148,15 @@ function scanTranscriptNewCompaction(file, entry) {
   let offset = Number.isInteger(entry.transcriptOffset) && entry.transcriptOffset >= 0 ? entry.transcriptOffset : 0;
   if (entry.transcriptFile !== file || offset > size) offset = 0;
   let found = false;
+  let completed = true;
   if (size > offset) {
+    completed = false;
     let fd;
+    let position = offset;
     try {
       fd = openSync(file, "r");
       const decoder = new StringDecoder("utf8");
       const chunk = Buffer.alloc(64 * 1024);
-      let position = offset;
       let carry = "";
       while (position < size) {
         const want = Math.min(chunk.length, size - position);
@@ -165,10 +167,13 @@ function scanTranscriptNewCompaction(file, entry) {
         if (COMPACTION_PATTERN.test(text)) found = true;
         carry = text.slice(-128);
       }
-      const tail = carry + decoder.end();
-      if (COMPACTION_PATTERN.test(tail)) found = true;
+      if (position >= size) {
+        const tail = carry + decoder.end();
+        if (COMPACTION_PATTERN.test(tail)) found = true;
+        completed = true;
+      }
     } catch {
-      // Missing or unreadable transcripts simply skip compaction detection.
+      // Missing or unreadable transcripts retry from the previous offset next time.
     } finally {
       if (fd !== undefined) {
         try {
@@ -179,8 +184,10 @@ function scanTranscriptNewCompaction(file, entry) {
       }
     }
   }
-  entry.transcriptOffset = size;
-  entry.transcriptFile = file;
+  if (completed) {
+    entry.transcriptOffset = size;
+    entry.transcriptFile = file;
+  }
   return found;
 }
 
@@ -348,6 +355,31 @@ function inlineShellCommand(tokens) {
   return null;
 }
 
+const HC_RUN_VALUE_OPTIONS = new Set(["--name", "--cwd", "--on", "--label", "--parent", "--timeout"]);
+
+function hcRunTarget(runArgs) {
+  let index = 0;
+  while (index < runArgs.length) {
+    const token = runArgs[index];
+    if (token === "--") {
+      index += 1;
+      break;
+    }
+    if (token.startsWith("--")) {
+      const flag = token.split("=", 1)[0];
+      index += 1;
+      if (!token.includes("=") && HC_RUN_VALUE_OPTIONS.has(flag)) index += 1;
+      continue;
+    }
+    if (token.startsWith("-") && token.length > 1) {
+      index += 1;
+      continue;
+    }
+    break;
+  }
+  return runArgs.slice(index);
+}
+
 function segmentLaunchesBareCli(tokens, depth = 0) {
   if (depth < 3) {
     const nested = inlineShellCommand(tokens);
@@ -358,10 +390,7 @@ function segmentLaunchesBareCli(tokens, depth = 0) {
   let index = 1;
   while (index < argv.length && argv[index].startsWith("-")) index += 1;
   if (index >= argv.length || argv[index].toLowerCase() !== "run") return false;
-  const runArgs = argv.slice(index + 1);
-  const delimiter = runArgs.indexOf("--");
-  if (delimiter === -1) return false;
-  const target = stripCommandWrappers(runArgs.slice(delimiter + 1));
+  const target = stripCommandWrappers(hcRunTarget(argv.slice(index + 1)));
   if (target.length === 0) return false;
   return ["pi", "agy", "codex"].includes(tokenBase(target[0]));
 }

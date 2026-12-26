@@ -228,12 +228,31 @@ function addSkillRoot(directory, added, cwd, bundleDir, copies, seen) {
   }
   for (const child of children) addAccessibleDir(child, added, cwd, bundleDir, copies, seen);
 }
-function safeSkillFolderName(name, root) {
-  const candidate = name.trim();
-  if (/^[A-Za-z0-9._-]+$/.test(candidate) && candidate !== "." && candidate !== "..") return candidate;
-  const prefix = basename2(root).replace(/[^a-zA-Z0-9._-]+/g, "-").replace(/^[.-]+|[.-]+$/g, "") || "skill";
+var WINDOWS_RESERVED_SKILL_NAME = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i;
+function isWindowsReservedSkillName(name) {
+  return WINDOWS_RESERVED_SKILL_NAME.test(name.split(".")[0]);
+}
+function fallbackSkillFolderName(name, root) {
+  const slug = name.trim().replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^[.-]+|[.-]+$/g, "");
+  const safeSlug = slug && slug !== "." && slug !== ".." && !isWindowsReservedSkillName(slug) ? slug : "skill";
+  const rootSlug = basename2(root).replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^[.-]+|[.-]+$/g, "");
+  const prefix = rootSlug && rootSlug !== "." && rootSlug !== ".." && !isWindowsReservedSkillName(rootSlug) ? rootSlug : safeSlug;
   const hash = createHash("sha256").update(`${name}\0${root}`).digest("hex").slice(0, 8);
   return `${prefix}-${hash}`;
+}
+function safeSkillFolderName(name, root, used) {
+  const candidate = name.trim();
+  const direct = /^[A-Za-z0-9._-]+$/.test(candidate) && candidate !== "." && candidate !== ".." && !candidate.endsWith(".") && !candidate.endsWith(" ") && !isWindowsReservedSkillName(candidate);
+  let folder = direct ? candidate : fallbackSkillFolderName(name, root);
+  const baseName = folder.replace(/[. ]+$/g, "");
+  let collision = 0;
+  while (used.has(folder.toLowerCase())) {
+    const hash = createHash("sha256").update(`${name}\0${root}\0${collision}`).digest("hex").slice(0, collision === 0 ? 8 : 12);
+    folder = `${baseName}-${hash}`;
+    collision += 1;
+  }
+  used.add(folder.toLowerCase());
+  return folder;
 }
 function addMirroredSkill(entry, destinationRoot, copies) {
   let realRoot;
@@ -417,11 +436,13 @@ function build({ bot, launch, context, mode, cwd, trust, repoContext, team, home
       if (!added.includes(layerDir)) added.push(layerDir);
     }
     const mirroredNames = /* @__PURE__ */ new Set();
+    const usedSkillFolders = /* @__PURE__ */ new Set();
     const skillEntries = context.skillEntries?.length ? context.skillEntries : discoverSkillsFromPaths(context.skillPaths);
     for (const entry of skillEntries) {
       if (mirroredNames.has(entry.name)) continue;
       mirroredNames.add(entry.name);
-      const destinationRoot = join2(bundleDir, ".agents", "skills", safeSkillFolderName(entry.name, entry.root));
+      const folderName = safeSkillFolderName(entry.name, entry.root, usedSkillFolders);
+      const destinationRoot = join2(bundleDir, ".agents", "skills", folderName);
       addMirroredSkill(entry, destinationRoot, copies);
     }
     const agentsDir = join2(bundleDir, ".agents");

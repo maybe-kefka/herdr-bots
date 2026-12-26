@@ -44,6 +44,8 @@ function atomicCopyFile(source: string, destination: string): void {
   }
 }
 
+const ATOMIC_TEMP_SUFFIX = /\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/i;
+
 function pruneUnmanaged(directory: string, desired: Set<string>, keep?: (file: string) => boolean): void {
   let entries;
   try {
@@ -63,6 +65,7 @@ function pruneUnmanaged(directory: string, desired: Set<string>, keep?: (file: s
       continue;
     }
     if (desired.has(resolve(full))) continue;
+    if (ATOMIC_TEMP_SUFFIX.test(entry.name)) continue;
     if (keep?.(full)) continue;
     rmSync(full, { recursive: true, force: true });
   }

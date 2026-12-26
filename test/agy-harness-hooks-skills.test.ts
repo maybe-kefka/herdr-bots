@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
-  existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync,
+  chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -159,8 +159,12 @@ test("AGY plans native skill mirrors and hooks read-only, then materializes clea
   assert.equal(existsSync(join(bundleDir, "resources", "stale.txt")), false);
   const hookState = join(bundleDir, ".agents", "hook-state-test.json");
   writeFileSync(hookState, "{\"conversation\":true}\n");
+  const inFlightTemp = join(bundleDir, ".agents", "session-context.json.00000000-0000-0000-0000-000000000000.tmp");
+  writeFileSync(inFlightTemp, "in flight\n");
   materializeComposedPrompt(composed);
   assert.equal(readFileSync(hookState, "utf8"), "{\"conversation\":true}\n", "fallback hook state survives rematerialization");
+  assert.equal(readFileSync(inFlightTemp, "utf8"), "in flight\n", "concurrent atomic temp files are not pruned");
+  rmSync(inFlightTemp, { force: true });
   assert.equal(readFileSync(join(bundleDir, "AGENTS.md"), "utf8"), rendered);
   assert.ok(readFileSync(join(bundleDir, ".agents", "skills", "alpha", "SKILL.md"), "utf8").includes("Bot alpha skill"));
   assert.equal(readFileSync(join(bundleDir, ".agents", "skills", "alpha", "references", "guide.md"), "utf8"), "alpha guide\n");
@@ -242,6 +246,43 @@ test("AGY session inputs select distinct bundle paths and preserve sibling bundl
   assert.equal(roContext.mode, "ro");
   assert.equal(roContext.spawn, "allowed");
   assert.equal(forbiddenContext.spawn, "forbidden");
+});
+
+test("AGY normalizes Windows-reserved and case-colliding skill folder names", async t => {
+  const root = tempRoot(t, "hb-agy-folders-");
+  const home = join(root, "home");
+  const repo = join(root, "repo");
+  mkdirSync(home, { recursive: true });
+  mkdirSync(repo, { recursive: true });
+  setupHome({ homeDir: home, ignoreRepos: true });
+  initBot("worker", { homeOpts: home, callerCwd: home, mode: "rw", spawn: "allowed" });
+  const skillsRoot = join(home, ".herdr-bots", "bots", "worker", "skills");
+  for (const [dir, name] of [
+    ["dir-upper", "Foo"],
+    ["dir-lower", "foo"],
+    ["dir-reserved", "CON"],
+    ["dir-trailing", "trail."],
+  ]) {
+    mkdirSync(join(skillsRoot, dir), { recursive: true });
+    writeFileSync(join(skillsRoot, dir, "SKILL.md"), "---\nname: " + JSON.stringify(name) + "\ndescription: " + name + " skill\n---\n# " + name + "\n");
+  }
+  const plan = await buildLaunchPlan("worker", { homeOpts: home, cwd: repo, cli: "agy", board: false });
+  const composed = plan.cliCommand.composedPrompt!;
+  const bundleDir = dirname(composed.outputPath);
+  const folders = new Set<string>();
+  for (const copy of composed.resourceCopies ?? []) {
+    if (!copy.destination.startsWith(join(bundleDir, ".agents", "skills"))) continue;
+    const rest = copy.destination.slice(join(bundleDir, ".agents", "skills").length + 1);
+    folders.add(rest.split(/[\\/]/)[0]);
+  }
+  const lower = [...folders].map(name => name.toLowerCase());
+  assert.equal(new Set(lower).size, folders.size, "skill folders stay unique on case-insensitive filesystems");
+  assert.ok(folders.size >= 4);
+  for (const folder of folders) {
+    assert.equal(folder.endsWith("."), false, "folder must not end with a dot");
+    assert.equal(/^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i.test(folder), false, "folder must not be a Windows device name");
+  }
+  assert.ok([...folders].some(name => /^foo-/i.test(name)), "case collision receives a stable suffix");
 });
 
 test("AGY splits prompts over 20 KB by section and preserves oversized single sections", async t => {
@@ -366,6 +407,25 @@ test("agy-hook.mjs PreInvocation bucket, compaction, env override and state path
   writeFileSync(transcript, readFileSync(transcript, "utf8") + "<CONTEXT_SUMMARY>summary</CONTEXT_SUMMARY>\n");
   assert.equal(runHook({ ...compactBase, invocationNum: 0, initialNumSteps: 5 }, { args: ["--context", contextPath] }).injectSteps.length, 1);
   assert.deepEqual(runHook({ ...compactBase, invocationNum: 0, initialNumSteps: 5 }, { args: ["--context", contextPath] }), {});
+  if (process.platform !== "win32") {
+    const locked = join(root, "locked.jsonl");
+    writeFileSync(locked, "plain turn\n");
+    const lockedBase = { ...compactBase, conversationId: "conv-locked", transcriptPath: locked };
+    assert.deepEqual(runHook({ ...lockedBase, invocationNum: 0, initialNumSteps: 5 }, { args: ["--context", contextPath] }), {});
+    writeFileSync(locked, "{\"type\":\"compaction\"}\n", { flag: "a" });
+    chmodSync(locked, 0o000);
+    assert.deepEqual(
+      runHook({ ...lockedBase, invocationNum: 0, initialNumSteps: 5 }, { args: ["--context", contextPath] }),
+      {},
+      "unreadable transcript keeps the previous offset"
+    );
+    chmodSync(locked, 0o644);
+    assert.equal(
+      runHook({ ...lockedBase, invocationNum: 0, initialNumSteps: 5 }, { args: ["--context", contextPath] }).injectSteps.length,
+      1,
+      "retry reads the skipped compaction event"
+    );
+  }
 
   const fallbackDir = join(root, "fallback");
   const fallback = writeContext(fallbackDir);
@@ -407,6 +467,11 @@ test("agy-hook.mjs PreToolUse denies native agent tools and bare hc run coding C
     "env FOO=1 hc run --bg -- agy",
     "hc run --bg -- ./pi",
     "hc run --bg -- pi bots",
+    "hc run --bg pi",
+    "hc run --cwd . pi --model x",
+    "hc run --name probe --on local agy",
+    "hc run --label a=b codex",
+    "hc run --timeout 10 pi",
     "bash -c 'hc run --bg -- pi'",
     "sh -c \"hc run -- agy\"",
     "cmd /c hc run -- codex",
@@ -431,6 +496,9 @@ test("agy-hook.mjs PreToolUse denies native agent tools and bare hc run coding C
     "git commit -m \"avoid hc run -- codex\"",
     "rg -n \"hc run -- pi\" src",
     "hc run --bg -- bash -c 'npm test'",
+    "hc run --bg npm test",
+    "hc run reviewer 'task'",
+    "hc run --help",
     "bash -c 'npm test'",
     "sh -c \"echo hc run -- pi\"",
   ];
