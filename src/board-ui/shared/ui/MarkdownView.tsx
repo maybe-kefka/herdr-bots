@@ -26,7 +26,7 @@ function renderNode(node: SafeMarkdownNode, index: number): VNode | string {
 
 export function MarkdownView({ source }: { source: string }) {
   const nodes = renderSafeMarkdown(source);
-  return <div class="md-doc max-w-[66ch]">{nodes.map((node, index) => renderNode(node, index))}</div>;
+  return <div class="md-doc w-full">{nodes.map((node, index) => renderNode(node, index))}</div>;
 }
 
 export const SafeMarkdown = MarkdownView;

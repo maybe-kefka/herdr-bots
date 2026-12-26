@@ -15,6 +15,9 @@ const SANDBOX_HEADERS: Record<string, string> = {
   "X-Content-Type-Options": "nosniff",
   "Referrer-Policy": "no-referrer",
   "Cache-Control": "no-store",
+  // 沙箱页处于不透明 null 源，ES module (<script type="module">)、fetch 相对资源与字体需要匿名 CORS 放行（严禁 Allow-Credentials）。
+  "Access-Control-Allow-Origin": "*",
+  "Cross-Origin-Resource-Policy": "cross-origin",
 };
 
 const MIME_BY_EXTENSION: Record<string, string> = {

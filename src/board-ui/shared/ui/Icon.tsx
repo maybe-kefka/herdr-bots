@@ -21,6 +21,9 @@ const ICONS: Record<string, ComponentChildren> = {
   check: <path d="M3.25 8.5l3 3 6.5-6.75" />,
   checkCircle: <><circle cx="8" cy="8" r="5.75" /><path d="M5.5 8.25l1.75 1.75 3.5-3.75" /></>,
   arrowUpRight: <><path d="M5 11L11 5" /><path d="M6 5h5v5" /></>,
+  zoomIn: <><circle cx="7.25" cy="7.25" r="4.5" /><path d="M10.75 10.75L14 14" /><path d="M7.25 5.25v4M5.25 7.25h4" /></>,
+  zoomOut: <><circle cx="7.25" cy="7.25" r="4.5" /><path d="M10.75 10.75L14 14" /><path d="M5.25 7.25h4" /></>,
+  maximize: <><path d="M2.75 6V2.75H6M10 2.75h3.25V6M13.25 10v3.25H10M6 13.25H2.75V10" /></>,
   chevronDown: <path d="M4 6l4 4 4-4" />,
   branch: <><circle cx="4.5" cy="3.75" r="1.5" /><circle cx="4.5" cy="12.25" r="1.5" /><circle cx="11.5" cy="6" r="1.5" /><path d="M4.5 5.25v5.5" /><path d="M11.5 7.5c0 2.25-2 3.25-7 3.25" /></>,
 };

@@ -32,8 +32,10 @@ export function MarkdownArtifactView({ artifact, revision }: { artifact: Artifac
   if (error) return <div class={`${EMPTY_STATE} m-4`}>{error}</div>;
   return (
     <div class="min-h-0 flex-1 overflow-y-auto px-6 py-5">
-      <MarkdownView source={content} />
-      {truncated ? <div class="mt-3 text-[12px] text-muted">内容超过预览上限，仅展示前部内容。</div> : null}
+      <div class="mx-auto w-full max-w-[1040px]">
+        <MarkdownView source={content} />
+        {truncated ? <div class="mt-3 text-[12px] text-muted">内容超过预览上限，仅展示前部内容。</div> : null}
+      </div>
     </div>
   );
 }

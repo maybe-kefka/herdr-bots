@@ -4,6 +4,7 @@ import { Icon } from "../../shared/ui/Icon.js";
 import { fetchArtifactEntries } from "../../shared/api/endpoints.js";
 import { artifactEntryUrl } from "../../entities/artifact/model.js";
 import type { ArtifactEntry, ArtifactView } from "../../entities/artifact/types.js";
+import { ImageLightbox, type LightboxImage } from "./ImageLightbox.js";
 
 export function ImageGallery({
   artifact,
@@ -17,6 +18,11 @@ export function ImageGallery({
   const [entries, setEntries] = useState<ArtifactEntry[] | null>(artifact.isDirectory ? null : []);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState("");
+  const [lightboxOpen, setLightboxOpen] = useState(false);
+
+  useEffect(() => {
+    setLightboxOpen(false);
+  }, [artifact.home, artifact.id]);
 
   useEffect(() => {
     let cancelled = false;
@@ -54,17 +60,31 @@ export function ImageGallery({
   if (!currentUrl) return <div class={`${EMPTY_STATE} m-4`}>目录中没有可预览的图片。</div>;
   const currentIndex = images.findIndex(entry => entry.path === currentPath);
   const thumbHeight = compact ? "max-h-[118px]" : "max-h-[170px]";
+  const lightboxImages: LightboxImage[] = artifact.isDirectory
+    ? images.map(entry => ({ src: artifactEntryUrl(artifact, entry.path), label: entry.path }))
+    : [{ src: currentUrl, label: artifact.title }];
 
   return (
     <div class="flex min-h-0 flex-1 flex-col bg-pane">
       <div class="flex min-h-0 flex-1 flex-col gap-2.5 p-3">
-        <div class="flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-sm border border-hairline bg-surface">
+        <div class="group relative flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-sm border border-hairline bg-surface">
           <img
             key={currentUrl}
             src={currentUrl}
             alt={currentPath || artifact.title}
-            class="max-h-full max-w-full object-contain"
+            title="点击全屏预览（支持缩放与拖拽）"
+            class="max-h-full max-w-full cursor-zoom-in object-contain"
+            onClick={() => setLightboxOpen(true)}
           />
+          <button
+            type="button"
+            class={`${BTN_BASE} ${BTN_SM} ${BTN_DEFAULT} absolute right-2.5 bottom-2.5 bg-surface/90 opacity-0 shadow-sm backdrop-blur-[2px] transition-opacity group-hover:opacity-100 focus-visible:opacity-100`}
+            aria-label="全屏放大预览"
+            title="全屏放大预览"
+            onClick={() => setLightboxOpen(true)}
+          >
+            <Icon name="maximize" size={13} /><span>放大预览</span>
+          </button>
         </div>
         {artifact.isDirectory ? (
           <>
@@ -116,6 +136,16 @@ export function ImageGallery({
           </>
         ) : null}
       </div>
+      {lightboxOpen ? (
+        <ImageLightbox
+          images={lightboxImages}
+          index={artifact.isDirectory ? Math.max(0, currentIndex) : 0}
+          onIndexChange={next => {
+            if (artifact.isDirectory && images[next]) setSelected(images[next].path);
+          }}
+          onClose={() => setLightboxOpen(false)}
+        />
+      ) : null}
     </div>
   );
 }

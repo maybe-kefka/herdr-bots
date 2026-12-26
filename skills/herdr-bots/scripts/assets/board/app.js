@@ -522,6 +522,17 @@
       /* @__PURE__ */ a3("path", { d: "M5 11L11 5" }),
       /* @__PURE__ */ a3("path", { d: "M6 5h5v5" })
     ] }),
+    zoomIn: /* @__PURE__ */ a3($, { children: [
+      /* @__PURE__ */ a3("circle", { cx: "7.25", cy: "7.25", r: "4.5" }),
+      /* @__PURE__ */ a3("path", { d: "M10.75 10.75L14 14" }),
+      /* @__PURE__ */ a3("path", { d: "M7.25 5.25v4M5.25 7.25h4" })
+    ] }),
+    zoomOut: /* @__PURE__ */ a3($, { children: [
+      /* @__PURE__ */ a3("circle", { cx: "7.25", cy: "7.25", r: "4.5" }),
+      /* @__PURE__ */ a3("path", { d: "M10.75 10.75L14 14" }),
+      /* @__PURE__ */ a3("path", { d: "M5.25 7.25h4" })
+    ] }),
+    maximize: /* @__PURE__ */ a3($, { children: /* @__PURE__ */ a3("path", { d: "M2.75 6V2.75H6M10 2.75h3.25V6M13.25 10v3.25H10M6 13.25H2.75V10" }) }),
     chevronDown: /* @__PURE__ */ a3("path", { d: "M4 6l4 4 4-4" }),
     branch: /* @__PURE__ */ a3($, { children: [
       /* @__PURE__ */ a3("circle", { cx: "4.5", cy: "3.75", r: "1.5" }),
@@ -1758,6 +1769,266 @@
     ] });
   }
 
+  // src/board-ui/features/artifact-preview/ImageLightbox.tsx
+  var MIN_SCALE = 0.25;
+  var MAX_SCALE = 8;
+  function clampScale(value) {
+    return Math.min(MAX_SCALE, Math.max(MIN_SCALE, Math.round(value * 100) / 100));
+  }
+  var DEFAULT_VIEW = { scale: 1, x: 0, y: 0 };
+  function ImageLightbox({
+    images,
+    index,
+    onIndexChange,
+    onClose
+  }) {
+    const safeIndex = Math.min(Math.max(0, index), Math.max(0, images.length - 1));
+    const current = images[safeIndex];
+    const [view, setView] = s2(DEFAULT_VIEW);
+    const [dragging, setDragging] = s2(false);
+    const stageRef = _2(null);
+    const imgRef = _2(null);
+    const viewRef = _2(DEFAULT_VIEW);
+    viewRef.current = view;
+    const dragRef = _2(null);
+    const resetView = () => setView(DEFAULT_VIEW);
+    const zoomAt = (factor, clientX, clientY) => {
+      setView((prev) => {
+        const nextScale = clampScale(prev.scale * factor);
+        if (nextScale === prev.scale) return prev;
+        const stage = stageRef.current;
+        if (stage && clientX !== void 0 && clientY !== void 0) {
+          const rect = stage.getBoundingClientRect();
+          const cx = clientX - (rect.left + rect.width / 2);
+          const cy = clientY - (rect.top + rect.height / 2);
+          const ratio = nextScale / prev.scale;
+          return {
+            scale: nextScale,
+            x: cx - (cx - prev.x) * ratio,
+            y: cy - (cy - prev.y) * ratio
+          };
+        }
+        return { ...prev, scale: nextScale };
+      });
+    };
+    y2(() => {
+      resetView();
+    }, [current?.src]);
+    y2(() => {
+      const stage = stageRef.current;
+      if (!stage) return;
+      const onWheel = (event) => {
+        event.preventDefault();
+        const step = event.ctrlKey ? Math.exp(-event.deltaY * 0.01) : event.deltaY < 0 ? 1.16 : 1 / 1.16;
+        zoomAt(step, event.clientX, event.clientY);
+      };
+      stage.addEventListener("wheel", onWheel, { passive: false });
+      return () => stage.removeEventListener("wheel", onWheel);
+    }, [current?.src]);
+    y2(() => {
+      const previousOverflow = document.body.style.overflow;
+      document.body.style.overflow = "hidden";
+      const onKeyDown = (event) => {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          event.stopPropagation();
+          onClose();
+        } else if (event.key === "ArrowLeft" && safeIndex > 0) {
+          event.preventDefault();
+          onIndexChange(safeIndex - 1);
+        } else if (event.key === "ArrowRight" && safeIndex < images.length - 1) {
+          event.preventDefault();
+          onIndexChange(safeIndex + 1);
+        } else if (event.key === "+" || event.key === "=") {
+          event.preventDefault();
+          zoomAt(1.25);
+        } else if (event.key === "-") {
+          event.preventDefault();
+          zoomAt(1 / 1.25);
+        } else if (event.key === "0") {
+          event.preventDefault();
+          resetView();
+        }
+      };
+      window.addEventListener("keydown", onKeyDown, true);
+      return () => {
+        document.body.style.overflow = previousOverflow;
+        window.removeEventListener("keydown", onKeyDown, true);
+      };
+    }, [safeIndex, images.length, onClose, onIndexChange]);
+    if (!current) return null;
+    const zoomNative = () => {
+      const img = imgRef.current;
+      if (!img || !img.naturalWidth || !img.clientWidth) {
+        setView({ scale: 2, x: 0, y: 0 });
+        return;
+      }
+      const ratio = img.naturalWidth / img.clientWidth;
+      setView({ scale: clampScale(ratio > 1.05 ? ratio : 2), x: 0, y: 0 });
+    };
+    const handlePointerDown = (event) => {
+      if (event.button !== 0) return;
+      const target = event.target;
+      if (target?.closest("button, a")) return;
+      event.preventDefault();
+      event.currentTarget.setPointerCapture(event.pointerId);
+      const currentView = viewRef.current;
+      dragRef.current = {
+        pointerId: event.pointerId,
+        startX: event.clientX,
+        startY: event.clientY,
+        originX: currentView.x,
+        originY: currentView.y,
+        moved: false
+      };
+      setDragging(true);
+    };
+    const handlePointerMove = (event) => {
+      const drag = dragRef.current;
+      if (!drag || drag.pointerId !== event.pointerId) return;
+      const dx = event.clientX - drag.startX;
+      const dy = event.clientY - drag.startY;
+      if (Math.abs(dx) > 3 || Math.abs(dy) > 3) drag.moved = true;
+      setView((prev) => ({ ...prev, x: drag.originX + dx, y: drag.originY + dy }));
+    };
+    const handlePointerUp = (event) => {
+      const drag = dragRef.current;
+      if (!drag || drag.pointerId !== event.pointerId) return;
+      dragRef.current = null;
+      setDragging(false);
+      try {
+        event.currentTarget.releasePointerCapture(event.pointerId);
+      } catch {
+      }
+      if (!drag.moved && event.target === stageRef.current) {
+        onClose();
+      }
+    };
+    const handleDoubleClick = (event) => {
+      const target = event.target;
+      if (target?.closest("button, a")) return;
+      const currentView = viewRef.current;
+      if (Math.abs(currentView.scale - 1) > 0.05 || Math.abs(currentView.x) > 4 || Math.abs(currentView.y) > 4) {
+        resetView();
+      } else {
+        zoomAt(2.2, event.clientX, event.clientY);
+      }
+    };
+    const hudBtn = "inline-flex h-8 items-center justify-center gap-1 rounded-sm border border-white/15 bg-white/10 px-2.5 text-[12px] font-medium text-slate-100 transition-colors hover:bg-white/20 disabled:cursor-not-allowed disabled:opacity-35";
+    return /* @__PURE__ */ a3(
+      "div",
+      {
+        class: "fixed inset-0 z-50 flex flex-col bg-slate-950/92 text-slate-100 backdrop-blur-[2px] select-none",
+        role: "dialog",
+        "aria-modal": "true",
+        "aria-label": `\u5168\u5C4F\u9884\u89C8 ${current.label}`,
+        children: [
+          /* @__PURE__ */ a3("div", { class: "flex h-12 shrink-0 items-center justify-between gap-3 border-b border-white/10 bg-slate-950/75 px-4", children: [
+            /* @__PURE__ */ a3("div", { class: "flex min-w-0 items-center gap-2.5", children: [
+              /* @__PURE__ */ a3("span", { class: "min-w-0 overflow-hidden text-ellipsis whitespace-nowrap font-mono text-[12.5px] text-slate-200", title: current.label, children: current.label }),
+              images.length > 1 ? /* @__PURE__ */ a3("span", { class: "shrink-0 rounded-pill border border-white/15 bg-white/10 px-2 py-0.5 font-mono text-[11px] tabular-nums text-slate-300", children: [
+                safeIndex + 1,
+                " / ",
+                images.length
+              ] }) : null
+            ] }),
+            /* @__PURE__ */ a3("div", { class: "flex shrink-0 items-center gap-1.5", children: [
+              /* @__PURE__ */ a3("button", { type: "button", class: hudBtn, "aria-label": "\u7F29\u5C0F", title: "\u7F29\u5C0F (-)", onClick: () => zoomAt(1 / 1.25), children: /* @__PURE__ */ a3(Icon, { name: "zoomOut", size: 14 }) }),
+              /* @__PURE__ */ a3(
+                "button",
+                {
+                  type: "button",
+                  class: `${hudBtn} min-w-[58px] font-mono tabular-nums`,
+                  "aria-label": "\u91CD\u7F6E\u7F29\u653E",
+                  title: "\u91CD\u7F6E\u9002\u5E94\u7A97\u53E3 (0)",
+                  onClick: resetView,
+                  children: [
+                    Math.round(view.scale * 100),
+                    "%"
+                  ]
+                }
+              ),
+              /* @__PURE__ */ a3("button", { type: "button", class: hudBtn, "aria-label": "\u653E\u5927", title: "\u653E\u5927 (+)", onClick: () => zoomAt(1.25), children: /* @__PURE__ */ a3(Icon, { name: "zoomIn", size: 14 }) }),
+              /* @__PURE__ */ a3("button", { type: "button", class: hudBtn, "aria-label": "\u539F\u59CB\u5C3A\u5BF8", title: "1:1 \u539F\u59CB\u50CF\u7D20", onClick: zoomNative, children: "1:1" }),
+              /* @__PURE__ */ a3(
+                "a",
+                {
+                  class: `${hudBtn} no-underline`,
+                  href: current.src,
+                  target: "_blank",
+                  rel: "noopener noreferrer",
+                  "aria-label": "\u5728\u65B0\u6807\u7B7E\u9875\u6253\u5F00\u539F\u56FE",
+                  title: "\u5728\u65B0\u6807\u7B7E\u9875\u6253\u5F00\u539F\u56FE",
+                  children: /* @__PURE__ */ a3(Icon, { name: "arrowUpRight", size: 14 })
+                }
+              ),
+              /* @__PURE__ */ a3("button", { type: "button", class: hudBtn, "aria-label": "\u5173\u95ED\u5168\u5C4F\u9884\u89C8", title: "\u5173\u95ED (Esc)", onClick: onClose, children: /* @__PURE__ */ a3(Icon, { name: "close", size: 14 }) })
+            ] })
+          ] }),
+          /* @__PURE__ */ a3(
+            "div",
+            {
+              ref: stageRef,
+              class: `relative flex min-h-0 flex-1 items-center justify-center overflow-hidden ${dragging ? "cursor-grabbing" : "cursor-grab"}`,
+              onPointerDown: handlePointerDown,
+              onPointerMove: handlePointerMove,
+              onPointerUp: handlePointerUp,
+              onPointerCancel: handlePointerUp,
+              onDblClick: handleDoubleClick,
+              children: [
+                /* @__PURE__ */ a3(
+                  "img",
+                  {
+                    ref: imgRef,
+                    src: current.src,
+                    alt: current.label,
+                    draggable: false,
+                    class: "max-h-[86vh] max-w-[92vw] object-contain will-change-transform",
+                    style: {
+                      transform: `translate3d(${view.x}px, ${view.y}px, 0) scale(${view.scale})`,
+                      transition: dragging ? "none" : "transform 80ms ease-out"
+                    }
+                  }
+                ),
+                images.length > 1 ? /* @__PURE__ */ a3($, { children: [
+                  /* @__PURE__ */ a3(
+                    "button",
+                    {
+                      type: "button",
+                      class: "absolute left-4 top-1/2 inline-flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full border border-white/15 bg-slate-900/75 text-slate-100 transition-colors hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-25",
+                      "aria-label": "\u4E0A\u4E00\u5F20",
+                      title: "\u4E0A\u4E00\u5F20 (\u2190)",
+                      disabled: safeIndex <= 0,
+                      onClick: () => onIndexChange(Math.max(0, safeIndex - 1)),
+                      children: /* @__PURE__ */ a3(Icon, { name: "chevronLeft", size: 18 })
+                    }
+                  ),
+                  /* @__PURE__ */ a3(
+                    "button",
+                    {
+                      type: "button",
+                      class: "absolute right-4 top-1/2 inline-flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full border border-white/15 bg-slate-900/75 text-slate-100 transition-colors hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-25",
+                      "aria-label": "\u4E0B\u4E00\u5F20",
+                      title: "\u4E0B\u4E00\u5F20 (\u2192)",
+                      disabled: safeIndex >= images.length - 1,
+                      onClick: () => onIndexChange(Math.min(images.length - 1, safeIndex + 1)),
+                      children: /* @__PURE__ */ a3(Icon, { name: "chevronRight", size: 18 })
+                    }
+                  )
+                ] }) : null
+              ]
+            }
+          ),
+          /* @__PURE__ */ a3("div", { class: "flex h-9 shrink-0 items-center justify-center border-t border-white/10 bg-slate-950/75 px-4 text-[11.5px] text-slate-400", children: [
+            "\u6EDA\u8F6E\u7F29\u653E \xB7 \u62D6\u62FD\u5E73\u79FB \xB7 \u53CC\u51FB\u653E\u5927/\u590D\u4F4D",
+            images.length > 1 ? " \xB7 \u2190/\u2192 \u5207\u56FE" : "",
+            " \xB7 Esc \u6216\u70B9\u51FB\u7A7A\u767D\u5173\u95ED"
+          ] })
+        ]
+      }
+    );
+  }
+
   // src/board-ui/features/artifact-preview/ImageGallery.tsx
   function ImageGallery({
     artifact,
@@ -1767,6 +2038,10 @@
     const [entries, setEntries] = s2(artifact.isDirectory ? null : []);
     const [error, setError] = s2(null);
     const [selected, setSelected] = s2("");
+    const [lightboxOpen, setLightboxOpen] = s2(false);
+    y2(() => {
+      setLightboxOpen(false);
+    }, [artifact.home, artifact.id]);
     y2(() => {
       let cancelled = false;
       setError(null);
@@ -1801,68 +2076,100 @@
     if (!currentUrl) return /* @__PURE__ */ a3("div", { class: `${EMPTY_STATE} m-4`, children: "\u76EE\u5F55\u4E2D\u6CA1\u6709\u53EF\u9884\u89C8\u7684\u56FE\u7247\u3002" });
     const currentIndex = images.findIndex((entry) => entry.path === currentPath);
     const thumbHeight = compact ? "max-h-[118px]" : "max-h-[170px]";
-    return /* @__PURE__ */ a3("div", { class: "flex min-h-0 flex-1 flex-col bg-pane", children: /* @__PURE__ */ a3("div", { class: "flex min-h-0 flex-1 flex-col gap-2.5 p-3", children: [
-      /* @__PURE__ */ a3("div", { class: "flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-sm border border-hairline bg-surface", children: /* @__PURE__ */ a3(
-        "img",
-        {
-          src: currentUrl,
-          alt: currentPath || artifact.title,
-          class: "max-h-full max-w-full object-contain"
-        },
-        currentUrl
-      ) }),
-      artifact.isDirectory ? /* @__PURE__ */ a3($, { children: [
-        /* @__PURE__ */ a3("div", { class: "flex shrink-0 flex-wrap items-center justify-between gap-2", children: [
-          /* @__PURE__ */ a3("div", { class: "flex items-center gap-1.5", children: [
-            /* @__PURE__ */ a3(
-              "button",
-              {
-                type: "button",
-                class: `${BTN_BASE} ${BTN_SM} ${BTN_DEFAULT}`,
-                "aria-label": "\u4E0A\u4E00\u5F20",
-                disabled: currentIndex <= 0,
-                onClick: () => setSelected(images[Math.max(0, currentIndex - 1)].path),
-                children: [
-                  /* @__PURE__ */ a3(Icon, { name: "chevronLeft", size: 13 }),
-                  /* @__PURE__ */ a3("span", { children: "\u4E0A\u4E00\u5F20" })
-                ]
-              }
-            ),
-            /* @__PURE__ */ a3(
-              "button",
-              {
-                type: "button",
-                class: `${BTN_BASE} ${BTN_SM} ${BTN_DEFAULT}`,
-                "aria-label": "\u4E0B\u4E00\u5F20",
-                disabled: currentIndex < 0 || currentIndex >= images.length - 1,
-                onClick: () => setSelected(images[Math.min(images.length - 1, currentIndex + 1)].path),
-                children: [
-                  /* @__PURE__ */ a3("span", { children: "\u4E0B\u4E00\u5F20" }),
-                  /* @__PURE__ */ a3(Icon, { name: "chevronRight", size: 13 })
-                ]
-              }
-            ),
-            /* @__PURE__ */ a3("span", { class: "font-mono text-[11.5px] tabular-nums text-muted", children: currentIndex >= 0 ? `${currentIndex + 1}/${images.length}` : `0/${images.length}` })
-          ] }),
-          currentPath ? /* @__PURE__ */ a3("span", { class: "min-w-0 overflow-hidden text-ellipsis whitespace-nowrap font-mono text-[11.5px] text-muted", title: currentPath, children: currentPath }) : null
-        ] }),
-        /* @__PURE__ */ a3("div", { class: `grid shrink-0 grid-cols-[repeat(auto-fill,minmax(84px,1fr))] gap-2 overflow-y-auto ${thumbHeight}`, children: images.map((entry) => {
-          const active = entry.path === currentPath;
-          return /* @__PURE__ */ a3(
+    const lightboxImages = artifact.isDirectory ? images.map((entry) => ({ src: artifactEntryUrl(artifact, entry.path), label: entry.path })) : [{ src: currentUrl, label: artifact.title }];
+    return /* @__PURE__ */ a3("div", { class: "flex min-h-0 flex-1 flex-col bg-pane", children: [
+      /* @__PURE__ */ a3("div", { class: "flex min-h-0 flex-1 flex-col gap-2.5 p-3", children: [
+        /* @__PURE__ */ a3("div", { class: "group relative flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-sm border border-hairline bg-surface", children: [
+          /* @__PURE__ */ a3(
+            "img",
+            {
+              src: currentUrl,
+              alt: currentPath || artifact.title,
+              title: "\u70B9\u51FB\u5168\u5C4F\u9884\u89C8\uFF08\u652F\u6301\u7F29\u653E\u4E0E\u62D6\u62FD\uFF09",
+              class: "max-h-full max-w-full cursor-zoom-in object-contain",
+              onClick: () => setLightboxOpen(true)
+            },
+            currentUrl
+          ),
+          /* @__PURE__ */ a3(
             "button",
             {
               type: "button",
-              title: entry.path,
-              "aria-label": `\u67E5\u770B\u56FE\u7247 ${entry.path}`,
-              onClick: () => setSelected(entry.path),
-              class: `cursor-pointer overflow-hidden rounded-sm border p-1 transition-[border-color,background-color] duration-[120ms] ease-out ${active ? "border-line-strong bg-surface shadow-[inset_2.5px_0_0_var(--color-ink-secondary)]" : "border-hairline bg-subtle hover:border-line-strong hover:bg-surface"}`,
-              children: /* @__PURE__ */ a3("img", { src: artifactEntryUrl(artifact, entry.path), alt: entry.path, loading: "lazy", class: "h-[58px] w-full object-cover" })
-            },
-            entry.path
-          );
-        }) })
-      ] }) : null
-    ] }) });
+              class: `${BTN_BASE} ${BTN_SM} ${BTN_DEFAULT} absolute right-2.5 bottom-2.5 bg-surface/90 opacity-0 shadow-sm backdrop-blur-[2px] transition-opacity group-hover:opacity-100 focus-visible:opacity-100`,
+              "aria-label": "\u5168\u5C4F\u653E\u5927\u9884\u89C8",
+              title: "\u5168\u5C4F\u653E\u5927\u9884\u89C8",
+              onClick: () => setLightboxOpen(true),
+              children: [
+                /* @__PURE__ */ a3(Icon, { name: "maximize", size: 13 }),
+                /* @__PURE__ */ a3("span", { children: "\u653E\u5927\u9884\u89C8" })
+              ]
+            }
+          )
+        ] }),
+        artifact.isDirectory ? /* @__PURE__ */ a3($, { children: [
+          /* @__PURE__ */ a3("div", { class: "flex shrink-0 flex-wrap items-center justify-between gap-2", children: [
+            /* @__PURE__ */ a3("div", { class: "flex items-center gap-1.5", children: [
+              /* @__PURE__ */ a3(
+                "button",
+                {
+                  type: "button",
+                  class: `${BTN_BASE} ${BTN_SM} ${BTN_DEFAULT}`,
+                  "aria-label": "\u4E0A\u4E00\u5F20",
+                  disabled: currentIndex <= 0,
+                  onClick: () => setSelected(images[Math.max(0, currentIndex - 1)].path),
+                  children: [
+                    /* @__PURE__ */ a3(Icon, { name: "chevronLeft", size: 13 }),
+                    /* @__PURE__ */ a3("span", { children: "\u4E0A\u4E00\u5F20" })
+                  ]
+                }
+              ),
+              /* @__PURE__ */ a3(
+                "button",
+                {
+                  type: "button",
+                  class: `${BTN_BASE} ${BTN_SM} ${BTN_DEFAULT}`,
+                  "aria-label": "\u4E0B\u4E00\u5F20",
+                  disabled: currentIndex < 0 || currentIndex >= images.length - 1,
+                  onClick: () => setSelected(images[Math.min(images.length - 1, currentIndex + 1)].path),
+                  children: [
+                    /* @__PURE__ */ a3("span", { children: "\u4E0B\u4E00\u5F20" }),
+                    /* @__PURE__ */ a3(Icon, { name: "chevronRight", size: 13 })
+                  ]
+                }
+              ),
+              /* @__PURE__ */ a3("span", { class: "font-mono text-[11.5px] tabular-nums text-muted", children: currentIndex >= 0 ? `${currentIndex + 1}/${images.length}` : `0/${images.length}` })
+            ] }),
+            currentPath ? /* @__PURE__ */ a3("span", { class: "min-w-0 overflow-hidden text-ellipsis whitespace-nowrap font-mono text-[11.5px] text-muted", title: currentPath, children: currentPath }) : null
+          ] }),
+          /* @__PURE__ */ a3("div", { class: `grid shrink-0 grid-cols-[repeat(auto-fill,minmax(84px,1fr))] gap-2 overflow-y-auto ${thumbHeight}`, children: images.map((entry) => {
+            const active = entry.path === currentPath;
+            return /* @__PURE__ */ a3(
+              "button",
+              {
+                type: "button",
+                title: entry.path,
+                "aria-label": `\u67E5\u770B\u56FE\u7247 ${entry.path}`,
+                onClick: () => setSelected(entry.path),
+                class: `cursor-pointer overflow-hidden rounded-sm border p-1 transition-[border-color,background-color] duration-[120ms] ease-out ${active ? "border-line-strong bg-surface shadow-[inset_2.5px_0_0_var(--color-ink-secondary)]" : "border-hairline bg-subtle hover:border-line-strong hover:bg-surface"}`,
+                children: /* @__PURE__ */ a3("img", { src: artifactEntryUrl(artifact, entry.path), alt: entry.path, loading: "lazy", class: "h-[58px] w-full object-cover" })
+              },
+              entry.path
+            );
+          }) })
+        ] }) : null
+      ] }),
+      lightboxOpen ? /* @__PURE__ */ a3(
+        ImageLightbox,
+        {
+          images: lightboxImages,
+          index: artifact.isDirectory ? Math.max(0, currentIndex) : 0,
+          onIndexChange: (next) => {
+            if (artifact.isDirectory && images[next]) setSelected(images[next].path);
+          },
+          onClose: () => setLightboxOpen(false)
+        }
+      ) : null
+    ] });
   }
 
   // node_modules/marked/lib/marked.esm.js
@@ -3960,7 +4267,7 @@ Please report this to https://github.com/markedjs/marked.`;
   }
   function MarkdownView({ source }) {
     const nodes = renderSafeMarkdown(source);
-    return /* @__PURE__ */ a3("div", { class: "md-doc max-w-[66ch]", children: nodes.map((node, index) => renderNode(node, index)) });
+    return /* @__PURE__ */ a3("div", { class: "md-doc w-full", children: nodes.map((node, index) => renderNode(node, index)) });
   }
   var SafeMarkdown = MarkdownView;
 
@@ -3991,10 +4298,10 @@ Please report this to https://github.com/markedjs/marked.`;
     if (!artifact.exists) return /* @__PURE__ */ a3("div", { class: `${EMPTY_STATE} m-4`, children: "Markdown \u6E90\u6587\u4EF6\u5DF2\u4E0D\u5B58\u5728\u3002" });
     if (loading) return /* @__PURE__ */ a3("div", { class: `${EMPTY_STATE} m-4`, children: "\u52A0\u8F7D Markdown\u2026" });
     if (error) return /* @__PURE__ */ a3("div", { class: `${EMPTY_STATE} m-4`, children: error });
-    return /* @__PURE__ */ a3("div", { class: "min-h-0 flex-1 overflow-y-auto px-6 py-5", children: [
+    return /* @__PURE__ */ a3("div", { class: "min-h-0 flex-1 overflow-y-auto px-6 py-5", children: /* @__PURE__ */ a3("div", { class: "mx-auto w-full max-w-[1040px]", children: [
       /* @__PURE__ */ a3(MarkdownView, { source: content }),
       truncated ? /* @__PURE__ */ a3("div", { class: "mt-3 text-[12px] text-muted", children: "\u5185\u5BB9\u8D85\u8FC7\u9884\u89C8\u4E0A\u9650\uFF0C\u4EC5\u5C55\u793A\u524D\u90E8\u5185\u5BB9\u3002" }) : null
-    ] });
+    ] }) });
   }
 
   // src/board-ui/features/artifact-preview/UrlArtifactView.tsx

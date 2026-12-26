@@ -115,12 +115,21 @@
 
 /* Read-only Markdown preview typography */
 .md-doc { font-size: 13.5px; line-height: 1.72; color: var(--color-ink); }
-.md-doc h1 { margin: 0 0 14px; font-size: 17.5px; font-weight: 680; letter-spacing: -0.02em; padding-bottom: 10px; border-bottom: 1px solid var(--color-hairline); }
-.md-doc h2 { margin: 22px 0 9px; font-size: 14.5px; font-weight: 620; color: var(--color-ink); }
+.md-doc h1 { margin: 0 0 14px; font-size: 18px; font-weight: 680; letter-spacing: -0.02em; padding-bottom: 10px; border-bottom: 1px solid var(--color-hairline); }
+.md-doc h2 { margin: 22px 0 10px; font-size: 15px; font-weight: 640; color: var(--color-ink); }
+.md-doc h3 { margin: 18px 0 8px; font-size: 13.8px; font-weight: 620; color: var(--color-ink); }
+.md-doc h4, .md-doc h5, .md-doc h6 { margin: 14px 0 6px; font-size: 13px; font-weight: 600; color: var(--color-ink-secondary); }
 .md-doc p { margin: 0 0 11px; color: var(--color-ink-secondary); }
-.md-doc ul, .md-doc ol { margin: 0 0 13px; padding-left: 20px; color: var(--color-ink-secondary); }
+.md-doc strong { font-weight: 620; color: var(--color-ink); }
+.md-doc blockquote { margin: 0 0 14px; padding: 9px 14px; border-left: 3px solid var(--color-line-strong); border-radius: 0 6px 6px 0; background: var(--color-subtle); color: var(--color-ink-secondary); }
+.md-doc blockquote p:last-child { margin-bottom: 0; }
+.md-doc hr { margin: 18px 0; border: 0; border-top: 1px solid var(--color-hairline); }
+.md-doc a { color: var(--color-accent); text-decoration: underline; text-underline-offset: 2px; }
+.md-doc ul { margin: 0 0 13px; padding-left: 22px; list-style: disc; color: var(--color-ink-secondary); }
+.md-doc ol { margin: 0 0 13px; padding-left: 22px; list-style: decimal; color: var(--color-ink-secondary); }
 .md-doc li { margin: 4px 0; }
-.md-doc code { font-family: var(--font-mono); font-size: 12px; padding: 1.5px 5px; border-radius: 4px; background: var(--color-subtle); border: 1px solid var(--color-hairline); color: var(--color-ink); }
+.md-doc li > ul, .md-doc li > ol { margin: 4px 0; }
+.md-doc code { font-family: var(--font-mono); font-size: 0.88em; padding: 1.5px 5px; border-radius: 4px; background: var(--color-subtle); border: 1px solid var(--color-hairline); color: var(--color-ink); }
 .md-doc pre { margin: 12px 0 16px; padding: 13px 15px; border-radius: 8px; background: #0e131b; color: #dbe4ee; border: 1px solid var(--color-term-line); overflow-x: auto; font: 12px/1.6 var(--font-mono); }
 .md-doc pre code { background: transparent; border: 0; padding: 0; color: inherit; }
 .md-doc table { width: 100%; border-collapse: collapse; margin: 12px 0 16px; font-size: 12.5px; border: 1px solid var(--color-hairline); border-radius: 8px; overflow: hidden; }

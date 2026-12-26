@@ -79,6 +79,8 @@ function assertSandboxSecurityHeaders(headers: Record<string, string | string[] 
   assert.equal(String(headers["x-content-type-options"] ?? ""), "nosniff", `${where} nosniff`);
   assert.equal(String(headers["referrer-policy"] ?? ""), "no-referrer", `${where} referrer`);
   assert.equal(String(headers["cache-control"] ?? ""), "no-store", `${where} cache`);
+  assert.equal(String(headers["access-control-allow-origin"] ?? ""), "*", `${where} anonymous CORS for ES modules`);
+  assert.equal(headers["access-control-allow-credentials"], undefined, `${where} must never allow credentials`);
 }
 
 test("artifact store keeps atomic 0600 metadata, 0700 dir, idempotent --name updates and safe classification", async t => {
