@@ -86,7 +86,7 @@ export function resolveOpenTarget(input: OpenTargetInput): OpenTargetResult {
 
 export function stripAnsiEscapes(input: string): string {
   return input
-    .replace(/\x1b\][^\x07]*(?:\x07|\x1b\\)/g, "")
+    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "")
     .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "")
     .replace(/\x1b./g, "")
     .replace(/\r/g, "");

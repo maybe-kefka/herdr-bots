@@ -5,7 +5,7 @@ import {
 } from "./state.js";
 import type { BoardItem } from "../store/index.js";
 import type { BoardTerminalView } from "../shared/terminal-types.js";
-import { ANSI, bold, cyan, dim, fitText, gray, green, magentaColor, padText, red, yellow } from "./ansi.js";
+import { ANSI, bold, cyan, dim, fitText, gray, green, magentaColor, osc8Link, padText, red, underline, yellow } from "./ansi.js";
 import { baseName, formatValuePreview, groupBadge, itemStatusLabel, statusIcon } from "./format.js";
 import { BoardTuiAppActions } from "./app-actions.js";
 
@@ -15,8 +15,13 @@ export abstract class BoardTuiAppRender extends BoardTuiAppActions {
       : this.connection === "offline" ? gray("离线模式")
         : yellow("SSE 重连");
     const session = formatSessionSummary(this.lifecycle, Date.now());
-    const boardUrl = this.source.boardBaseUrl ?? "未连接看板";
-    const line1 = `${bold(cyan(this.appLabel))} · ${connection} · ${session} · ${dim(fitText(boardUrl, Math.max(8, width - 50)))}`;
+    const openUrl = this.source.openUrl;
+    const hostLabel = (this.source.boardBaseUrl ?? "").replace(/^https?:\/\//i, "") || "board";
+    const boardLink = openUrl
+      ? osc8Link(openUrl, cyan(underline(fitText(`↗ ${hostLabel}`, Math.max(8, width - 50)))))
+      : dim(fitText(this.source.boardBaseUrl ?? "未连接看板", Math.max(8, width - 50)));
+    const brand = openUrl ? osc8Link(openUrl, bold(cyan(this.appLabel))) : bold(cyan(this.appLabel));
+    const line1 = `${brand} · ${connection} · ${session} · ${boardLink}`;
     const tabs = (["inbox", "tree", "feed"] as TuiView[]).map((view, index) => {
       const label = `${index + 1} ${viewLabel(view)}`;
       return view === this.view ? `${ANSI.reverse}${label}${ANSI.reset}` : dim(label);

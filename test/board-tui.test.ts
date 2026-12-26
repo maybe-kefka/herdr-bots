@@ -12,7 +12,7 @@ import {
   ActivityFeed, buildAnswers, buildBoardLinkTitle, collectTreeTerminalScope, countScopeStatus,
   cycleInboxFilter, cycleScope, cycleView, filterActivityEntries, filterItemsByInboxFilter,
   filterItemsForScope, filterTerminalsForScope, flattenTerminalForest, formatBoardLinkTitle,
-  formatSessionSummary, itemKey, markdownToPlainLines, resolveOpenTarget, wrapPreviewContent, type TuiTerminal,
+  formatSessionSummary, itemKey, markdownToPlainLines, resolveOpenTarget, stripAnsiEscapes, wrapPreviewContent, type TuiTerminal,
 } from "../dist/board/tui/state.js";
 import { BoardTuiApp, osc52CopySequence, osc8Link, oscTitleSequence, shouldUsePlainTui } from "../dist/board/tui/index.js";
 import type { BoardTuiDataSource } from "../dist/board/tui/data.js";
@@ -908,4 +908,45 @@ test("packaged session rules, coordinator template and bots manual stay aligned 
   assert.equal(readFileSync(join(bundled, "session-rules.md"), "utf8"), rules);
   assert.equal(readFileSync(join(bundled, "templates", "coordinator", "AGENTS.md"), "utf8"), coordinator);
   assert.match(BOTS_SKILL_MANUAL, /POST \/api\/terminals\/send[^\n]*hc send`\.$/m);
+});
+
+test("BoardTuiApp header renders tokenized OSC 8 clickable links without exposing raw token or plain http text", () => {
+  const fakeTui = {
+    requestRender() { /* noop */ },
+    showOverlay() { return { hide() { /* noop */ } }; },
+    setFocus() { /* noop */ },
+  };
+  const openUrl = "http://100.88.127.96:4317/?token=secret-token-123";
+  const makeSource = (online: boolean): BoardTuiDataSource => ({
+    kind: online ? "online" : "offline",
+    home: "/tmp/ws",
+    boardInfo: null,
+    openUrl: online ? openUrl : null,
+    boardBaseUrl: online ? "http://100.88.127.96:4317" : null,
+    itemUrl: id => (online ? `${openUrl}${id ? `#item=${id}` : ""}` : null),
+    fetchItems: async () => [],
+    fetchTerminals: async () => ({ available: online, terminals: [] }),
+    fetchWorkspaces: async () => ({ hostHome: "/tmp/ws", workspaces: ["/tmp/ws"] }),
+    fetchFile: async () => ({ content: "" }),
+    submitAnswers: async target => target,
+    deliverItem: async target => target,
+    sendTerminal: async () => undefined,
+    interruptTerminal: async () => undefined,
+    rmTerminal: async () => undefined,
+    readTerminal: async () => ({ output: "" }),
+    subscribe: () => () => undefined,
+    close: () => undefined,
+  });
+
+  const onlineApp = new BoardTuiApp(fakeTui as any, { source: makeSource(true), home: "/tmp/ws", treeRoot: null }, () => 120, () => 24);
+  const headerLine = onlineApp.render(120)[0];
+  assert.ok(headerLine.includes(`\x1b]8;;${openUrl}\x1b\\`), `expected OSC 8 target with token, got: ${JSON.stringify(headerLine)}`);
+  const visible = stripAnsiEscapes(headerLine);
+  assert.ok(visible.includes("↗ 100.88.127.96:4317"), `expected host link label, got: ${visible}`);
+  assert.equal(visible.includes("secret-token-123"), false, "visible header text must not print the raw token");
+  assert.equal(visible.includes("http://"), false, "visible header label must avoid plain http:// so terminal regex matchers do not hijack OSC 8");
+
+  const offlineApp = new BoardTuiApp(fakeTui as any, { source: makeSource(false), home: "/tmp/ws", treeRoot: null }, () => 120, () => 24);
+  const offlineHeader = stripAnsiEscapes(offlineApp.render(120)[0]);
+  assert.ok(offlineHeader.includes("未连接看板"));
 });

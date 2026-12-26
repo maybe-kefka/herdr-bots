@@ -7,6 +7,7 @@ export const ANSI = {
   reset: "\x1b[0m",
   bold: "\x1b[1m",
   dim: "\x1b[2m",
+  underline: "\x1b[4m",
   reverse: "\x1b[7m",
   red: "\x1b[31m",
   green: "\x1b[32m",
@@ -19,6 +20,7 @@ export const ANSI = {
 
 export function bold(text: string): string { return `${ANSI.bold}${text}${ANSI.reset}`; }
 export function dim(text: string): string { return `${ANSI.dim}${text}${ANSI.reset}`; }
+export function underline(text: string): string { return `${ANSI.underline}${text}${ANSI.reset}`; }
 export function red(text: string): string { return `${ANSI.red}${text}${ANSI.reset}`; }
 export function green(text: string): string { return `${ANSI.green}${text}${ANSI.reset}`; }
 export function yellow(text: string): string { return `${ANSI.yellow}${text}${ANSI.reset}`; }
