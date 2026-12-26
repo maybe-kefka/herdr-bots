@@ -242,6 +242,13 @@ test("real commits catch missing, extra, deleted and version-dependent bundle fi
   reject(/package\.json/);
 });
 
+test("bundled agy-hook asset stays byte-identical to the source asset", () => {
+  assert.equal(
+    readFileSync(`${output}/assets/agy-hook.mjs`, "utf8"),
+    readFileSync("assets/agy-hook.mjs", "utf8")
+  );
+});
+
 test("frontend source changes participate in staged bundle verification", t => {
   const { git, install, write, reject, bundle } = fixture(t);
   install();

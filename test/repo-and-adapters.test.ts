@@ -113,7 +113,10 @@ test("adapters build correct CLI flags for pi, agy, and codex", async () => {
     assert.ok(!addedDirs.includes(bot.dir), "bot dir with AGENTS.md must not be added twice");
     assert.ok(addedDirs.includes(join(bot.dir, "skills")));
     assert.deepEqual(agyCmd.composedPrompt?.sources.map(f => f.layer), ["session", "bot", "repo"]);
-    assert.ok(agyCmd.composedPrompt?.skills?.some(s => s.location === join(PACKAGE_ROOT, "assets", "bots-cli", "SKILL.md")));
+    assert.equal(agyCmd.composedPrompt?.skills, undefined, "AGY uses native mirrored skills instead of an inline index");
+    assert.ok(agyCmd.composedPrompt?.resourceCopies?.some(copy =>
+      copy.source === join(PACKAGE_ROOT, "assets", "bots-cli", "SKILL.md") &&
+      copy.destination === join(agyBundleDir, ".agents", "skills", "bots-cli", "SKILL.md")));
     assert.equal(agyCmd.env.AGY_CLI_DISABLE_AUTO_UPDATE, "true");
     assert.equal(existsSync(agyCmd.composedPrompt!.outputPath), false, "resolve must not create the agy bundle");
     const task = await buildLaunchPlan("auditor", {
@@ -289,6 +292,8 @@ test("AGY run materializes the tagged bundle and exposes root-level Bot, Team an
     const bundleDir = composed.outputPath.replace(/[\\/]AGENTS\.md$/, "");
     const copies = composed.resourceCopies ?? [];
     const copySources = copies.map(copy => copy.source);
+    const rootCopies = copies.filter(copy => copy.destination.startsWith(join(bundleDir, "resources")));
+    const mirroredCopies = copies.filter(copy => copy.destination.startsWith(join(bundleDir, ".agents", "skills")));
     for (const rootFile of [
       join(botDir, "helper.sh"), join(botDir, "README.md"), join(botDir, "read-only.txt"),
       join(teamDir, "team-extra.sh"), join(repoContext.dir, "repo-note.txt"),
@@ -296,7 +301,8 @@ test("AGY run materializes the tagged bundle and exposes root-level Bot, Team an
       assert.ok(copySources.includes(rootFile), `missing root resource copy for ${rootFile}`);
     }
     assert.ok(copies.every(copy => !copy.source.endsWith("AGENTS.md")));
-    assert.ok(copies.every(copy => copy.destination.startsWith(join(bundleDir, "resources"))));
+    assert.ok(rootCopies.every(copy => copy.destination.startsWith(join(bundleDir, "resources"))));
+    assert.ok(mirroredCopies.some(copy => copy.destination === join(bundleDir, ".agents", "skills", "bots-cli", "SKILL.md")));
     assert.equal(new Set(copies.map(copy => copy.destination)).size, copies.length);
     assert.equal(existsSync(composed.outputPath), false, "resolve must not write the AGY bundle");
     assert.ok(copies.every(copy => !existsSync(copy.destination)), "resolve must not copy resources");
@@ -320,8 +326,10 @@ test("AGY run materializes the tagged bundle and exposes root-level Bot, Team an
     for (const tag of ["session_rules", "bot_instructions", "repo_memory", "team_instructions", "role_instructions"]) {
       assert.ok(promptText.includes(`<${tag} source=`), `missing ${tag} in materialized AGY bundle`);
     }
-    assert.ok(promptText.includes("<available_skills>"));
-    assert.ok(promptText.includes("<name>bots-cli</name>"));
+    assert.equal(promptText.includes("<available_skills>"), false);
+    assert.equal(existsSync(join(bundleDir, ".agents", "skills", "bots-cli", "SKILL.md")), true);
+    assert.equal(existsSync(join(bundleDir, ".agents", "hooks.json")), true);
+    assert.equal(existsSync(join(bundleDir, ".agents", "session-context.json")), true);
     for (const copy of copies) {
       assert.equal(existsSync(copy.destination), true, `missing copied resource ${copy.destination}`);
     }

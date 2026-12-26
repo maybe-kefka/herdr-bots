@@ -1,6 +1,6 @@
 ---
 name: herdr-bots
-description: Set up a .herdr-bots workspace, configure coding agents, inspect visible skills and tools (bots skills / bots tools), launch Console or Coordinator, delegate work with herdr-core (hc), ask the user for decisions, approvals or forms on the Kanban board (bots ask / bots board / bots inbox), or manage bot and repository memory. Use for local bots, cross-repository calls and teams.
+description: Set up a .herdr-bots workspace, configure coding agents, inspect visible skills and tools (bots skills / bots tools), launch Console or Coordinator, delegate work with herdr-core (hc), ask the user for decisions, approvals or forms on the Kanban board (bots ask / bots board / bots inbox), register local previews and artifacts (bots artifact), or manage bot and repository memory. Use for local bots, cross-repository calls and teams.
 ---
 
 # herdr-bots

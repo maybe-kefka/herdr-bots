@@ -251,6 +251,17 @@ export interface ResourceCopy {
   destination: string;
 }
 
+export interface GeneratedFile {
+  path: string;
+  content: string;
+  mode?: number;
+}
+
+export interface PromptLayerFile {
+  path: string;
+  content: string;
+}
+
 export interface ComposedPromptPlan {
   outputPath: string;
   sources: PromptFileEntry[];
@@ -260,6 +271,10 @@ export interface ComposedPromptPlan {
   tools?: ToolIndexEntry[];
   /** Root-level auxiliary files copied into the composed bundle at launch time. */
   resourceCopies?: ResourceCopy[];
+  /** Pre-rendered prompt files (primary first) materialized instead of rendering outputPath at launch. */
+  promptLayers?: PromptLayerFile[];
+  /** Non-sensitive generated files materialized alongside the composed prompt at launch. */
+  generatedFiles?: GeneratedFile[];
 }
 
 export interface ToolIndexPlan {
@@ -279,6 +294,9 @@ export interface AdapterBuildInput {
   repoContext: RepoContext | null;
   sessionsDir: string;
   ephemeral: boolean;
+  home: string;
+  assetsDir: string;
+  boardEnabled?: boolean;
   context: ComposedContext;
   planSinglePromptFile(options?: ComposedPromptOptions): { path: string | null; composed: ComposedPromptPlan | null };
   planToolIndex(): { path: string | null; plan: ToolIndexPlan | null };

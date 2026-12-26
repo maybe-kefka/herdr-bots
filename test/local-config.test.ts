@@ -259,7 +259,7 @@ test("capability degradation notes cover every unsupported request while Pi stay
   assert.doesNotMatch(agyNotes, /Thinking level/);
   assert.match(agyNotes, /Tool allow\/exclude settings are ignored/);
   assert.match(agyNotes, /cannot disable native directory context discovery/);
-  assert.match(agyNotes, /available_skills/);
+  assert.doesNotMatch(agyNotes, /available_skills|native CLI skill discovery/);
   assert.match(agyNotes, /does not support --ephemeral/);
   assert.match(agyNotes, /Skipped missing skill path: .*missing-skill/);
   assert.equal(agyPlan.cliCommand.env.AGY_CLI_DISABLE_AUTO_UPDATE, "true");

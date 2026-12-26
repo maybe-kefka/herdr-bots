@@ -10,26 +10,56 @@ import { renderAvailableTools } from "../tools/index.js";
 import { launcherFiles, WINDOWS_LAUNCHER_HELPER } from "./launchers.js";
 import { formatCommand } from "./shell.js";
 
+function atomicWriteText(destination: string, content: string, mode?: number): void {
+  mkdirSync(dirname(destination), { recursive: true });
+  const temp = `${destination}.${randomUUID()}.tmp`;
+  try {
+    writeFileSync(temp, content, { encoding: "utf8", ...(mode !== undefined ? { mode } : {}) });
+    if (mode !== undefined && process.platform !== "win32") {
+      chmodSync(temp, mode);
+    }
+    rmSync(destination, { force: true });
+    renameSync(temp, destination);
+  } finally {
+    rmSync(temp, { force: true });
+  }
+}
+
+function atomicCopyFile(source: string, destination: string): void {
+  mkdirSync(dirname(destination), { recursive: true });
+  const temp = `${destination}.${randomUUID()}.tmp`;
+  try {
+    copyFileSync(source, temp);
+    if (process.platform !== "win32") {
+      chmodSync(temp, (statSync(source).mode & 0o777) | 0o600);
+    }
+    rmSync(destination, { force: true });
+    renameSync(temp, destination);
+  } finally {
+    rmSync(temp, { force: true });
+  }
+}
+
 export function materializeComposedPrompt(composed: ComposedPromptPlan): void {
   const bundleDir = dirname(composed.outputPath);
   mkdirSync(bundleDir, { recursive: true });
-  writeFileSync(composed.outputPath, renderComposedPrompt(composed), "utf8");
   if (basename(composed.outputPath) === "AGENTS.md") {
+    rmSync(join(bundleDir, ".agents"), { recursive: true, force: true });
+    rmSync(join(bundleDir, "layers"), { recursive: true, force: true });
     rmSync(join(bundleDir, "resources"), { recursive: true, force: true });
   }
-  for (const copy of composed.resourceCopies ?? []) {
-    mkdirSync(dirname(copy.destination), { recursive: true });
-    const temp = `${copy.destination}.${randomUUID()}.tmp`;
-    try {
-      copyFileSync(copy.source, temp);
-      if (process.platform !== "win32") {
-        chmodSync(temp, (statSync(copy.source).mode & 0o777) | 0o600);
-      }
-      rmSync(copy.destination, { force: true });
-      renameSync(temp, copy.destination);
-    } finally {
-      rmSync(temp, { force: true });
+  if (composed.promptLayers?.length) {
+    for (const layer of composed.promptLayers) {
+      atomicWriteText(layer.path, layer.content);
     }
+  } else {
+    atomicWriteText(composed.outputPath, renderComposedPrompt(composed));
+  }
+  for (const file of composed.generatedFiles ?? []) {
+    atomicWriteText(file.path, file.content, file.mode);
+  }
+  for (const copy of composed.resourceCopies ?? []) {
+    atomicCopyFile(copy.source, copy.destination);
   }
 }
 

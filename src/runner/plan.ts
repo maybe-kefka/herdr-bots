@@ -126,6 +126,7 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
     sessionsDir,
     ephemeral: Boolean(options.ephemeral),
     homeOpts: callerPaths.home,
+    boardEnabled: board.enabled,
   });
   if (passthrough.length > 0) cliCommand.args = [...cliCommand.args, ...passthrough];
 

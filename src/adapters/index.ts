@@ -43,6 +43,7 @@ export interface AdapterBuildOptions {
   sessionsDir?: string;
   ephemeral?: boolean;
   homeOpts?: HomeInput;
+  boardEnabled?: boolean;
 }
 
 const PROMPT_TAGS: Record<PromptFileEntry["layer"], string> = {
@@ -241,6 +242,9 @@ export async function buildCliCommand(
     repoContext,
     sessionsDir,
     ephemeral,
+    home,
+    assetsDir: ASSETS_DIR,
+    boardEnabled: Boolean(options.boardEnabled),
     context,
     planSinglePromptFile: (promptOptions) =>
       planSinglePromptFile(bot, context.promptFiles, home, {
