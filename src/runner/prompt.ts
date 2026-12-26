@@ -103,7 +103,12 @@ export function materializeComposedPrompt(composed: ComposedPromptPlan): void {
     materializeBundleFiles(composed);
     return;
   }
-  atomicWriteText(composed.outputPath, renderComposedPrompt(composed));
+  const promptFiles = composed.promptLayers?.length
+    ? composed.promptLayers
+    : [{ path: composed.outputPath, content: renderComposedPrompt(composed) }];
+  for (const layer of promptFiles) {
+    atomicWriteText(layer.path, layer.content);
+  }
   for (const file of composed.generatedFiles ?? []) {
     atomicWriteText(file.path, file.content, file.mode);
   }

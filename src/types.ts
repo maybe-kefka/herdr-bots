@@ -273,7 +273,7 @@ export interface ComposedPromptPlan {
   tools?: ToolIndexEntry[];
   /** Root-level auxiliary files copied into the composed bundle at launch time. */
   resourceCopies?: ResourceCopy[];
-  /** Pre-rendered prompt files (primary first) materialized instead of rendering outputPath at launch. */
+  /** Pre-rendered prompt files (primary first) materialized instead of rendering outputPath at launch; AGY bundles also prune unmanaged bundle files. */
   promptLayers?: PromptLayerFile[];
   /** Non-sensitive generated files materialized alongside the composed prompt at launch. */
   generatedFiles?: GeneratedFile[];

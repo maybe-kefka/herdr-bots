@@ -14,7 +14,7 @@ import type {
 } from "../types.js";
 import { renderAvailableTools } from "../tools/prompt.js";
 import { renderPromptSection } from "../workspace/prompt-sections.js";
-import { parseSkillFrontmatter } from "../workspace/skill-frontmatter.js";
+import { discoverSkillsFromPaths } from "../workspace/skill-discovery.js";
 
 export const AGY_PROMPT_BYTE_LIMIT = 20_000;
 export const AGY_REMIND_STEPS = 35;
@@ -161,48 +161,6 @@ function addMirroredSkill(entry: Pick<SkillListing, "name" | "root">, destinatio
   walk(entry.root, "");
 }
 
-function discoverMirrorEntries(skillPaths: string[]): Array<{ name: string; root: string }> {
-  const entries: Array<{ name: string; root: string }> = [];
-  const seenRoots = new Set<string>();
-  const addSkillDir = (directory: string) => {
-    const root = resolve(directory);
-    if (seenRoots.has(root)) return;
-    const skillFile = join(root, "SKILL.md");
-    if (!statSync(skillFile, { throwIfNoEntry: false })?.isFile()) return;
-    seenRoots.add(root);
-    let name = basename(root);
-    try {
-      const frontmatter = parseSkillFrontmatter(readFileSync(skillFile, "utf8"));
-      if (frontmatter.name) name = frontmatter.name;
-    } catch {
-      // Fall back to the directory name when frontmatter cannot be read.
-    }
-    entries.push({ name, root });
-  };
-  for (const skillPath of skillPaths) {
-    const target = resolve(skillPath);
-    const info = statSync(target, { throwIfNoEntry: false });
-    if (!info) continue;
-    if (info.isFile()) {
-      if (basename(target) === "SKILL.md") addSkillDir(dirname(target));
-      continue;
-    }
-    if (!info.isDirectory()) continue;
-    if (statSync(join(target, "SKILL.md"), { throwIfNoEntry: false })?.isFile()) {
-      addSkillDir(target);
-      continue;
-    }
-    try {
-      for (const child of readdirSync(target, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
-        if (child.isDirectory()) addSkillDir(join(target, child.name));
-      }
-    } catch {
-      // Unreadable skill roots are skipped during planning.
-    }
-  }
-  return entries;
-}
-
 function renderSectionBlock(source: PromptFileEntry): string {
   return renderPromptSection(source, readFileSync(source.path, "utf8").trim());
 }
@@ -251,21 +209,36 @@ function shellQuote(value: string): string {
   return `'${value.replace(/'/g, "'\\''")}'`;
 }
 
+export function buildAgyHookConfig(
+  nodePath: string,
+  scriptPath: string,
+  contextPath: string,
+  platform: NodeJS.Platform = process.platform
+): { command: string; env: Record<string, string> } {
+  if (platform === "win32") {
+    // Pass paths through inherited environment variables so cmd.exe metacharacters
+    // and %VAR% tokens inside paths are not re-expanded by the hook command line.
+    return {
+      command: `"%AGY_HOOK_NODE%" "%AGY_HOOK_SCRIPT%" --context "%AGY_HOOK_CONTEXT%"`,
+      env: { AGY_HOOK_NODE: nodePath, AGY_HOOK_SCRIPT: scriptPath, AGY_HOOK_CONTEXT: contextPath },
+    };
+  }
+  return {
+    command: [shellQuote(nodePath), shellQuote(scriptPath), "--context", shellQuote(contextPath)].join(" "),
+    env: {},
+  };
+}
+
 export function buildAgyHookCommand(
   nodePath: string,
   scriptPath: string,
   contextPath: string,
   platform: NodeJS.Platform = process.platform
 ): string {
-  if (platform === "win32") {
-    // Pass paths through inherited environment variables so cmd.exe metacharacters
-    // and %VAR% tokens inside paths are not re-expanded by the hook command line.
-    return `"%AGY_HOOK_NODE%" "%AGY_HOOK_SCRIPT%" --context "%AGY_HOOK_CONTEXT%"`;
-  }
-  return [shellQuote(nodePath), shellQuote(scriptPath), "--context", shellQuote(contextPath)].join(" ");
+  return buildAgyHookConfig(nodePath, scriptPath, contextPath, platform).command;
 }
 
-function build({ bot, launch, context, mode, cwd, trust, repoContext, team, home, sessionsDir, assetsDir, boardEnabled, planSinglePromptFile, renderComposedPrompt }: AdapterBuildInput): AdapterCommand {
+function build({ bot, launch, context, mode, cwd, trust, repoContext, team, home, assetsDir, boardEnabled, planSinglePromptFile, renderComposedPrompt }: AdapterBuildInput): AdapterCommand {
   const args: string[] = [];
   const notes: string[] = [];
 
@@ -295,7 +268,6 @@ function build({ bot, launch, context, mode, cwd, trust, repoContext, team, home
     mode,
     role: team?.role ?? bot.role,
     team: team?.team ?? null,
-    teamRunId: team?.runId ?? null,
     spawn: effectiveSpawn,
     botSpawn: bot.spawn,
     home,
@@ -305,7 +277,6 @@ function build({ bot, launch, context, mode, cwd, trust, repoContext, team, home
     nodePath: process.execPath,
     assetsDir,
     cwd,
-    sessionsDir,
     repoRoot: repoContext?.repoRoot ?? null,
     repoDir: repoContext?.dir ?? null,
     skillPaths: context.skillPaths,
@@ -346,14 +317,7 @@ function build({ bot, launch, context, mode, cwd, trust, repoContext, team, home
     }
 
     const mirroredNames = new Set<string>();
-    const skillEntries: Array<{ name: string; root: string }> = (context.skillEntries ?? []).map(({ name, root }) => ({ name, root }));
-    const knownSkillRoots = new Set(skillEntries.map(entry => resolve(entry.root)));
-    for (const entry of discoverMirrorEntries(context.skillPaths)) {
-      const root = resolve(entry.root);
-      if (knownSkillRoots.has(root)) continue;
-      knownSkillRoots.add(root);
-      skillEntries.push(entry);
-    }
+    const skillEntries = context.skillEntries?.length ? context.skillEntries : discoverSkillsFromPaths(context.skillPaths);
     for (const entry of skillEntries) {
       if (mirroredNames.has(entry.name)) continue;
       mirroredNames.add(entry.name);
@@ -365,11 +329,8 @@ function build({ bot, launch, context, mode, cwd, trust, repoContext, team, home
     const contextPath = join(agentsDir, "session-context.json");
     const hooksPath = join(agentsDir, "hooks.json");
     const hookScriptPath = join(assetsDir, "agy-hook.mjs");
-    if (process.platform === "win32") {
-      hookEnv.AGY_HOOK_NODE = process.execPath;
-      hookEnv.AGY_HOOK_SCRIPT = hookScriptPath;
-      hookEnv.AGY_HOOK_CONTEXT = contextPath;
-    }
+    const hookConfig = buildAgyHookConfig(process.execPath, hookScriptPath, contextPath);
+    Object.assign(hookEnv, hookConfig.env);
     const sessionContext = {
       bot: bot.name,
       role: team?.role ?? bot.role,
@@ -381,7 +342,7 @@ function build({ bot, launch, context, mode, cwd, trust, repoContext, team, home
       hasTools: Boolean(context.tools?.length),
       stepInterval: AGY_REMIND_STEPS,
     };
-    const hookCommand = buildAgyHookCommand(process.execPath, hookScriptPath, contextPath);
+    const hookCommand = hookConfig.command;
     const hooksConfig = {
       "herdr-bots": {
         PreInvocation: [{ type: "command", command: hookCommand, timeout: 10 }],

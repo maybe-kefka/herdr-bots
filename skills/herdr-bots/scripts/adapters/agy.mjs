@@ -1,7 +1,7 @@
 // src/adapters/agy.ts
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { existsSync, lstatSync as lstatSync2, readdirSync as readdirSync2, readFileSync as readFileSync2, realpathSync, statSync as statSync2 } from "node:fs";
+import { basename as basename2, dirname as dirname2, isAbsolute, join as join2, relative, resolve as resolve2 } from "node:path";
 
 // src/tools/prompt.ts
 function xmlEscape(value) {
@@ -48,6 +48,10 @@ ${body}
 </${tag}>`;
 }
 
+// src/workspace/skill-discovery.ts
+import { lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
+
 // src/workspace/skill-frontmatter.ts
 function parseSkillFrontmatter(text) {
   const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text);
@@ -76,24 +80,107 @@ function parseSkillFrontmatter(text) {
   return fields;
 }
 
+// src/workspace/skill-discovery.ts
+function hasSkillFile(directory) {
+  return statSync(join(directory, "SKILL.md"), { throwIfNoEntry: false })?.isFile() ?? false;
+}
+function listSkillFiles(root) {
+  const files = [];
+  function walk(directory, prefix) {
+    let entries;
+    try {
+      entries = readdirSync(directory, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+      if (entry.name === ".git") continue;
+      const child = join(directory, entry.name);
+      const relativePath = prefix ? `${prefix}/${entry.name}` : entry.name;
+      const info = lstatSync(child, { throwIfNoEntry: false });
+      if (!info) continue;
+      if (info.isDirectory()) {
+        walk(child, relativePath);
+      } else if (info.isFile() || info.isSymbolicLink()) {
+        files.push(relativePath);
+      }
+    }
+  }
+  walk(root, "");
+  return files;
+}
+function discoverSkillEntries(selected) {
+  const entries = [];
+  const seen = /* @__PURE__ */ new Set();
+  function addSkill(file, directory, source) {
+    const location = resolve(file);
+    if (seen.has(location)) return;
+    seen.add(location);
+    let frontmatter = {};
+    try {
+      frontmatter = parseSkillFrontmatter(readFileSync(location, "utf8"));
+    } catch {
+    }
+    const fallback = basename(directory);
+    const root = resolve(directory);
+    entries.push({
+      name: frontmatter.name || fallback,
+      description: frontmatter.description || fallback,
+      location,
+      source,
+      root,
+      files: listSkillFiles(root)
+    });
+  }
+  for (const { path, source } of selected) {
+    const target = resolve(path);
+    const info = statSync(target, { throwIfNoEntry: false });
+    if (!info) continue;
+    if (info.isFile()) {
+      if (basename(target) === "SKILL.md") addSkill(target, dirname(target), source);
+      continue;
+    }
+    if (!info.isDirectory()) continue;
+    if (hasSkillFile(target)) {
+      addSkill(join(target, "SKILL.md"), target, source);
+      continue;
+    }
+    let children;
+    try {
+      children = readdirSync(target, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const child of children.sort((a, b) => a.name.localeCompare(b.name))) {
+      if (!child.isDirectory()) continue;
+      const directory = join(target, child.name);
+      if (hasSkillFile(directory)) addSkill(join(directory, "SKILL.md"), directory, source);
+    }
+  }
+  return entries;
+}
+function discoverSkillsFromPaths(skillPaths) {
+  return discoverSkillEntries(skillPaths.map((path) => ({ path, source: "bot" })));
+}
+
 // src/adapters/agy.ts
 var AGY_PROMPT_BYTE_LIMIT = 2e4;
 var AGY_REMIND_STEPS = 35;
 function hasAgentsFile(dir) {
-  return statSync(join(dir, "AGENTS.md"), { throwIfNoEntry: false })?.isFile() ?? false;
+  return statSync2(join2(dir, "AGENTS.md"), { throwIfNoEntry: false })?.isFile() ?? false;
 }
 function isInside(parent, child) {
   const rel = relative(parent, child);
   return rel === "" || !rel.startsWith("..") && !isAbsolute(rel);
 }
 function mirrorLabel(target) {
-  const prefix = basename(target).replace(/[^a-zA-Z0-9_-]+/g, "-").replace(/^-+|-+$/g, "") || "dir";
+  const prefix = basename2(target).replace(/[^a-zA-Z0-9_-]+/g, "-").replace(/^-+|-+$/g, "") || "dir";
   const hash = createHash("sha256").update(target).digest("hex").slice(0, 8);
   return `${prefix}-${hash}`;
 }
 function addAccessibleDir(directory, added, cwd, bundleDir, copies, seen, skip) {
-  const target = resolve(directory);
-  if (!existsSync(target) || !statSync(target).isDirectory()) return;
+  const target = resolve2(directory);
+  if (!existsSync(target) || !statSync2(target).isDirectory()) return;
   if (isInside(cwd, target)) return;
   if (skip?.has(target)) return;
   if (seen.has(target)) return;
@@ -102,20 +189,20 @@ function addAccessibleDir(directory, added, cwd, bundleDir, copies, seen, skip) 
   if (hasAgentsFile(target)) {
     let entries;
     try {
-      entries = readdirSync(target, { withFileTypes: true });
+      entries = readdirSync2(target, { withFileTypes: true });
     } catch {
       return;
     }
-    const mirrorDir = bundleDir ? join(bundleDir, "resources", mirrorLabel(target)) : null;
+    const mirrorDir = bundleDir ? join2(bundleDir, "resources", mirrorLabel(target)) : null;
     for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
       if (entry.name === ".git" || entry.name === "node_modules") continue;
-      const childPath = join(target, entry.name);
-      const info = lstatSync(childPath, { throwIfNoEntry: false });
+      const childPath = join2(target, entry.name);
+      const info = lstatSync2(childPath, { throwIfNoEntry: false });
       if (!info) continue;
       if (info.isDirectory()) {
         addAccessibleDir(childPath, added, cwd, bundleDir, copies, seen, skip);
       } else if (mirrorDir && info.isFile() && !["AGENTS.md", "AGENTS.local.md", "memory.local.md"].includes(entry.name)) {
-        copies.push({ source: childPath, destination: join(mirrorDir, entry.name) });
+        copies.push({ source: childPath, destination: join2(mirrorDir, entry.name) });
       }
     }
     return;
@@ -123,15 +210,15 @@ function addAccessibleDir(directory, added, cwd, bundleDir, copies, seen, skip) 
   added.push(target);
 }
 function addSkillRoot(directory, added, cwd, bundleDir, copies, seen) {
-  const target = resolve(directory);
-  if (!existsSync(target) || !statSync(target).isDirectory()) return;
-  if (statSync(join(target, "SKILL.md"), { throwIfNoEntry: false })?.isFile()) {
+  const target = resolve2(directory);
+  if (!existsSync(target) || !statSync2(target).isDirectory()) return;
+  if (statSync2(join2(target, "SKILL.md"), { throwIfNoEntry: false })?.isFile()) {
     addAccessibleDir(target, added, cwd, bundleDir, copies, seen);
     return;
   }
   let children = [];
   try {
-    children = readdirSync(target, { withFileTypes: true }).filter((entry) => entry.isDirectory() && entry.name !== ".git").map((entry) => join(target, entry.name));
+    children = readdirSync2(target, { withFileTypes: true }).filter((entry) => entry.isDirectory() && entry.name !== ".git").map((entry) => join2(target, entry.name));
   } catch {
     return;
   }
@@ -144,7 +231,7 @@ function addSkillRoot(directory, added, cwd, bundleDir, copies, seen) {
 function safeSkillFolderName(name, root) {
   const candidate = name.trim();
   if (/^[A-Za-z0-9._-]+$/.test(candidate) && candidate !== "." && candidate !== "..") return candidate;
-  const prefix = basename(root).replace(/[^a-zA-Z0-9._-]+/g, "-").replace(/^[.-]+|[.-]+$/g, "") || "skill";
+  const prefix = basename2(root).replace(/[^a-zA-Z0-9._-]+/g, "-").replace(/^[.-]+|[.-]+$/g, "") || "skill";
   const hash = createHash("sha256").update(`${name}\0${root}`).digest("hex").slice(0, 8);
   return `${prefix}-${hash}`;
 }
@@ -167,15 +254,15 @@ function addMirroredSkill(entry, destinationRoot, copies) {
     seenDirs.add(realDir);
     let entries;
     try {
-      entries = readdirSync(directory, { withFileTypes: true });
+      entries = readdirSync2(directory, { withFileTypes: true });
     } catch {
       return;
     }
     for (const item of entries.sort((a, b) => a.name.localeCompare(b.name))) {
       if (item.name === ".git" || item.name === "node_modules") continue;
-      const child = join(directory, item.name);
-      const rel = prefix ? join(prefix, item.name) : item.name;
-      const info = lstatSync(child, { throwIfNoEntry: false });
+      const child = join2(directory, item.name);
+      const rel = prefix ? join2(prefix, item.name) : item.name;
+      const info = lstatSync2(child, { throwIfNoEntry: false });
       if (!info) continue;
       if (info.isSymbolicLink()) {
         let realTarget;
@@ -185,59 +272,20 @@ function addMirroredSkill(entry, destinationRoot, copies) {
           continue;
         }
         if (!isInside(realRoot, realTarget)) continue;
-        const targetInfo = statSync(realTarget, { throwIfNoEntry: false });
+        const targetInfo = statSync2(realTarget, { throwIfNoEntry: false });
         if (!targetInfo) continue;
         if (targetInfo.isDirectory()) walk(child, rel);
-        else if (targetInfo.isFile()) copies.push({ source: realTarget, destination: join(destinationRoot, rel) });
+        else if (targetInfo.isFile()) copies.push({ source: realTarget, destination: join2(destinationRoot, rel) });
         continue;
       }
       if (info.isDirectory()) walk(child, rel);
-      else if (info.isFile()) copies.push({ source: child, destination: join(destinationRoot, rel) });
+      else if (info.isFile()) copies.push({ source: child, destination: join2(destinationRoot, rel) });
     }
   }
   walk(entry.root, "");
 }
-function discoverMirrorEntries(skillPaths) {
-  const entries = [];
-  const seenRoots = /* @__PURE__ */ new Set();
-  const addSkillDir = (directory) => {
-    const root = resolve(directory);
-    if (seenRoots.has(root)) return;
-    const skillFile = join(root, "SKILL.md");
-    if (!statSync(skillFile, { throwIfNoEntry: false })?.isFile()) return;
-    seenRoots.add(root);
-    let name = basename(root);
-    try {
-      const frontmatter = parseSkillFrontmatter(readFileSync(skillFile, "utf8"));
-      if (frontmatter.name) name = frontmatter.name;
-    } catch {
-    }
-    entries.push({ name, root });
-  };
-  for (const skillPath of skillPaths) {
-    const target = resolve(skillPath);
-    const info = statSync(target, { throwIfNoEntry: false });
-    if (!info) continue;
-    if (info.isFile()) {
-      if (basename(target) === "SKILL.md") addSkillDir(dirname(target));
-      continue;
-    }
-    if (!info.isDirectory()) continue;
-    if (statSync(join(target, "SKILL.md"), { throwIfNoEntry: false })?.isFile()) {
-      addSkillDir(target);
-      continue;
-    }
-    try {
-      for (const child of readdirSync(target, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
-        if (child.isDirectory()) addSkillDir(join(target, child.name));
-      }
-    } catch {
-    }
-  }
-  return entries;
-}
 function renderSectionBlock(source) {
-  return renderPromptSection(source, readFileSync(source.path, "utf8").trim());
+  return renderPromptSection(source, readFileSync2(source.path, "utf8").trim());
 }
 function splitAgyPrompt(plan, rendered, limit = AGY_PROMPT_BYTE_LIMIT) {
   if (Buffer.byteLength(rendered, "utf8") <= limit) return [rendered];
@@ -280,13 +328,22 @@ function shellQuote(value) {
   if (/^[a-zA-Z0-9_./:=+-]+$/.test(value)) return value;
   return `'${value.replace(/'/g, "'\\''")}'`;
 }
-function buildAgyHookCommand(nodePath, scriptPath, contextPath, platform = process.platform) {
+function buildAgyHookConfig(nodePath, scriptPath, contextPath, platform = process.platform) {
   if (platform === "win32") {
-    return `"%AGY_HOOK_NODE%" "%AGY_HOOK_SCRIPT%" --context "%AGY_HOOK_CONTEXT%"`;
+    return {
+      command: `"%AGY_HOOK_NODE%" "%AGY_HOOK_SCRIPT%" --context "%AGY_HOOK_CONTEXT%"`,
+      env: { AGY_HOOK_NODE: nodePath, AGY_HOOK_SCRIPT: scriptPath, AGY_HOOK_CONTEXT: contextPath }
+    };
   }
-  return [shellQuote(nodePath), shellQuote(scriptPath), "--context", shellQuote(contextPath)].join(" ");
+  return {
+    command: [shellQuote(nodePath), shellQuote(scriptPath), "--context", shellQuote(contextPath)].join(" "),
+    env: {}
+  };
 }
-function build({ bot, launch, context, mode, cwd, trust, repoContext, team, home, sessionsDir, assetsDir, boardEnabled, planSinglePromptFile, renderComposedPrompt }) {
+function buildAgyHookCommand(nodePath, scriptPath, contextPath, platform = process.platform) {
+  return buildAgyHookConfig(nodePath, scriptPath, contextPath, platform).command;
+}
+function build({ bot, launch, context, mode, cwd, trust, repoContext, team, home, assetsDir, boardEnabled, planSinglePromptFile, renderComposedPrompt }) {
   const args = [];
   const notes = [];
   if (launch.model) {
@@ -303,7 +360,7 @@ function build({ bot, launch, context, mode, cwd, trust, repoContext, team, home
   for (const file of context.promptFiles) {
     sourceDigest.update(file.layer).update("\0").update(file.path).update("\0");
     try {
-      sourceDigest.update(readFileSync(file.path));
+      sourceDigest.update(readFileSync2(file.path));
     } catch {
       sourceDigest.update("<missing>");
     }
@@ -313,7 +370,6 @@ function build({ bot, launch, context, mode, cwd, trust, repoContext, team, home
     mode,
     role: team?.role ?? bot.role,
     team: team?.team ?? null,
-    teamRunId: team?.runId ?? null,
     spawn: effectiveSpawn,
     botSpawn: bot.spawn,
     home,
@@ -323,7 +379,6 @@ function build({ bot, launch, context, mode, cwd, trust, repoContext, team, home
     nodePath: process.execPath,
     assetsDir,
     cwd,
-    sessionsDir,
     repoRoot: repoContext?.repoRoot ?? null,
     repoDir: repoContext?.dir ?? null,
     skillPaths: context.skillPaths,
@@ -332,21 +387,21 @@ function build({ bot, launch, context, mode, cwd, trust, repoContext, team, home
     tools: context.tools ?? []
   });
   const promptPlan = planSinglePromptFile({ always: true, includeSkills: false, layout: "agy", bundleKey });
-  const bundleDir = promptPlan.path ? dirname(promptPlan.path) : null;
+  const bundleDir = promptPlan.path ? dirname2(promptPlan.path) : null;
   const added = [];
   const copies = [];
   const seen = /* @__PURE__ */ new Set();
   if (bundleDir) added.push(bundleDir);
   const skillRoots = new Set(context.skillPaths.map((skillPath) => {
-    const info = statSync(skillPath, { throwIfNoEntry: false });
-    return resolve(info?.isFile() ? dirname(skillPath) : skillPath);
+    const info = statSync2(skillPath, { throwIfNoEntry: false });
+    return resolve2(info?.isFile() ? dirname2(skillPath) : skillPath);
   }));
   for (const sourceDir of [bot.dir, team?.dir, repoContext?.exists ? repoContext.dir : null]) {
     if (sourceDir) addAccessibleDir(sourceDir, added, cwd, bundleDir, copies, seen, skillRoots);
   }
   for (const skillPath of context.skillPaths) {
-    const info = statSync(skillPath, { throwIfNoEntry: false });
-    const directory = info?.isFile() ? dirname(skillPath) : skillPath;
+    const info = statSync2(skillPath, { throwIfNoEntry: false });
+    const directory = info?.isFile() ? dirname2(skillPath) : skillPath;
     addSkillRoot(directory, added, cwd, bundleDir, copies, seen);
   }
   const promptLayers = [];
@@ -357,34 +412,24 @@ function build({ bot, launch, context, mode, cwd, trust, repoContext, team, home
     const slices = splitAgyPrompt(promptPlan.composed, rendered, AGY_PROMPT_BYTE_LIMIT);
     promptLayers.push({ path: promptPlan.composed.outputPath, content: slices[0] });
     for (let index = 1; index < slices.length; index += 1) {
-      const layerDir = join(bundleDir, "layers", `layer-${index}`);
-      promptLayers.push({ path: join(layerDir, "AGENTS.md"), content: slices[index] });
+      const layerDir = join2(bundleDir, "layers", `layer-${index}`);
+      promptLayers.push({ path: join2(layerDir, "AGENTS.md"), content: slices[index] });
       if (!added.includes(layerDir)) added.push(layerDir);
     }
     const mirroredNames = /* @__PURE__ */ new Set();
-    const skillEntries = (context.skillEntries ?? []).map(({ name, root }) => ({ name, root }));
-    const knownSkillRoots = new Set(skillEntries.map((entry) => resolve(entry.root)));
-    for (const entry of discoverMirrorEntries(context.skillPaths)) {
-      const root = resolve(entry.root);
-      if (knownSkillRoots.has(root)) continue;
-      knownSkillRoots.add(root);
-      skillEntries.push(entry);
-    }
+    const skillEntries = context.skillEntries?.length ? context.skillEntries : discoverSkillsFromPaths(context.skillPaths);
     for (const entry of skillEntries) {
       if (mirroredNames.has(entry.name)) continue;
       mirroredNames.add(entry.name);
-      const destinationRoot = join(bundleDir, ".agents", "skills", safeSkillFolderName(entry.name, entry.root));
+      const destinationRoot = join2(bundleDir, ".agents", "skills", safeSkillFolderName(entry.name, entry.root));
       addMirroredSkill(entry, destinationRoot, copies);
     }
-    const agentsDir = join(bundleDir, ".agents");
-    const contextPath = join(agentsDir, "session-context.json");
-    const hooksPath = join(agentsDir, "hooks.json");
-    const hookScriptPath = join(assetsDir, "agy-hook.mjs");
-    if (process.platform === "win32") {
-      hookEnv.AGY_HOOK_NODE = process.execPath;
-      hookEnv.AGY_HOOK_SCRIPT = hookScriptPath;
-      hookEnv.AGY_HOOK_CONTEXT = contextPath;
-    }
+    const agentsDir = join2(bundleDir, ".agents");
+    const contextPath = join2(agentsDir, "session-context.json");
+    const hooksPath = join2(agentsDir, "hooks.json");
+    const hookScriptPath = join2(assetsDir, "agy-hook.mjs");
+    const hookConfig = buildAgyHookConfig(process.execPath, hookScriptPath, contextPath);
+    Object.assign(hookEnv, hookConfig.env);
     const sessionContext = {
       bot: bot.name,
       role: team?.role ?? bot.role,
@@ -396,7 +441,7 @@ function build({ bot, launch, context, mode, cwd, trust, repoContext, team, home
       hasTools: Boolean(context.tools?.length),
       stepInterval: AGY_REMIND_STEPS
     };
-    const hookCommand = buildAgyHookCommand(process.execPath, hookScriptPath, contextPath);
+    const hookCommand = hookConfig.command;
     const hooksConfig = {
       "herdr-bots": {
         PreInvocation: [{ type: "command", command: hookCommand, timeout: 10 }],
@@ -442,6 +487,7 @@ export {
   AGY_PROMPT_BYTE_LIMIT,
   AGY_REMIND_STEPS,
   buildAgyHookCommand,
+  buildAgyHookConfig,
   agy_default as default,
   splitAgyPrompt
 };

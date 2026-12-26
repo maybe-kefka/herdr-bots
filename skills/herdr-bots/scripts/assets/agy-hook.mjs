@@ -9,7 +9,7 @@ import { StringDecoder } from "node:string_decoder";
 const DEFAULT_REMIND_STEPS = 35;
 const STATE_FILE_NAME = ".herdr-bots-hook-state.json";
 const NATIVE_AGENT_TOOLS = new Set(["invoke_subagent", "define_subagent", "run_workflow", "swarm"]);
-const COMPACTION_PATTERN = /<CONTEXT_SUMMARY>|<\/CONTEXT_SUMMARY>|<COMPACTED_HISTORY>|<\/COMPACTED_HISTORY>|\bcompaction\b|"(?:type|event|kind)"\s*:\s*"(?:compaction|compacted|summary|context_summary|summary_updated)"|"(?:compaction|compacted_history|context_summary|summary_updated)"\s*:|\bCORTEX_STEP_TYPE_COMPACTION\b/i;
+const COMPACTION_PATTERN = /<CONTEXT_SUMMARY>|<\/CONTEXT_SUMMARY>|<COMPACTED_HISTORY>|<\/COMPACTED_HISTORY>|"(?:type|event|kind|stepType|step_type)"\s*:\s*"(?:compaction|compacted|summary|context_summary|summary_updated)"|"(?:compaction|compacted_history|context_summary|summary_updated)"\s*:|\bCORTEX_STEP_TYPE_COMPACTION\b/i;
 
 function emit(result) {
   process.stdout.write(JSON.stringify(result));

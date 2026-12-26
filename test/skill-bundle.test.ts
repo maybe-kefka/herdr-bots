@@ -7,6 +7,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
+import { fileURLToPath } from "node:url";
 
 const output = "skills/herdr-bots/scripts";
 
@@ -243,9 +244,10 @@ test("real commits catch missing, extra, deleted and version-dependent bundle fi
 });
 
 test("bundled agy-hook asset stays byte-identical to the source asset", () => {
+  const root = fileURLToPath(new URL("..", import.meta.url));
   assert.equal(
-    readFileSync(`${output}/assets/agy-hook.mjs`, "utf8"),
-    readFileSync("assets/agy-hook.mjs", "utf8")
+    readFileSync(join(root, output, "assets", "agy-hook.mjs"), "utf8"),
+    readFileSync(join(root, "assets", "agy-hook.mjs"), "utf8")
   );
 });
 

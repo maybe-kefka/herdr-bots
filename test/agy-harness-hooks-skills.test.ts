@@ -8,7 +8,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { buildCliCommand, renderComposedPrompt } from "../dist/adapters/index.js";
-import { buildAgyHookCommand } from "../dist/adapters/agy.js";
+import { buildAgyHookCommand, buildAgyHookConfig } from "../dist/adapters/agy.js";
 import { materializeComposedPrompt } from "../dist/runner/prompt.js";
 import { buildLaunchPlan, initBot, setupHome } from "../dist/runner/index.js";
 import { PACKAGE_ROOT, resolveBotsPaths } from "../dist/workspace/paths.js";
@@ -17,7 +17,6 @@ import { writeRepoDoc } from "../dist/workspace/repo-docs.js";
 import { initTeam } from "../dist/workspace/teams.js";
 
 const HOOK_SCRIPT = join(PACKAGE_ROOT, "assets", "agy-hook.mjs");
-const PACKAGED_HOOK_SCRIPT = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "assets", "agy-hook.mjs");
 
 function tempRoot(t: TestContext, prefix: string): string {
   const root = mkdtempSync(join(tmpdir(), prefix));
@@ -301,7 +300,6 @@ test("AGY splits prompts over 20 KB by section and preserves oversized single se
 });
 
 test("agy-hook.mjs PreInvocation bucket, compaction, env override and state paths", t => {
-  assert.equal(readFileSync(HOOK_SCRIPT, "utf8"), readFileSync(PACKAGED_HOOK_SCRIPT, "utf8"));
   const root = tempRoot(t, "hb-agy-hook-");
   const { contextPath } = writeContext(root);
   const artifacts = join(root, "artifacts");
@@ -354,7 +352,13 @@ test("agy-hook.mjs PreInvocation bucket, compaction, env override and state path
     transcriptPath: join(root, "missing-transcript.jsonl"),
   };
   assert.deepEqual(runHook({ ...compactBase, invocationNum: 0, initialNumSteps: 5 }, { args: ["--context", contextPath] }), {});
-  writeFileSync(transcript, "ordinary turn\n{\"type\":\"compaction\"}\n", { flag: "w" });
+  writeFileSync(transcript, "ordinary turn discussing compaction strategy\n", { flag: "a" });
+  assert.deepEqual(
+    runHook({ ...compactBase, invocationNum: 0, initialNumSteps: 5 }, { args: ["--context", contextPath] }),
+    {},
+    "plain prose mentioning compaction must not look like a compaction event"
+  );
+  writeFileSync(transcript, "{\"type\":\"compaction\"}\n", { flag: "a" });
   const compacted = runHook({ ...compactBase, invocationNum: 0, initialNumSteps: 5 }, { args: ["--context", contextPath] });
   assert.equal(compacted.injectSteps.length, 1);
   assert.ok(compacted.injectSteps[0].systemMessage.systemMessage.includes("context-reset"));
@@ -504,15 +508,45 @@ test("Codex disables multi_agent only for effective spawn=forbidden", async t =>
   assert.ok(posix.includes("'/opt/node bin/node'"));
   assert.ok(posix.includes("'/tmp/skill dir/agy-hook.mjs'"));
   assert.ok(posix.includes("'/tmp/context dir/session-context.json'"));
+  const winConfig = buildAgyHookConfig(
+    "C:\\Program Files\\node.exe",
+    "C:\\Users\\a b\\agy-hook.mjs",
+    "C:\\Users\\a b\\session-context.json",
+    "win32"
+  );
+  assert.equal(winConfig.command, "\"%AGY_HOOK_NODE%\" \"%AGY_HOOK_SCRIPT%\" --context \"%AGY_HOOK_CONTEXT%\"");
+  assert.deepEqual(winConfig.env, {
+    AGY_HOOK_NODE: "C:\\Program Files\\node.exe",
+    AGY_HOOK_SCRIPT: "C:\\Users\\a b\\agy-hook.mjs",
+    AGY_HOOK_CONTEXT: "C:\\Users\\a b\\session-context.json",
+  });
   const windows = buildAgyHookCommand(
     "C:\\Program Files\\node.exe",
     "C:\\Users\\a b\\agy-hook.mjs",
     "C:\\Users\\a b\\session-context.json",
     "win32"
   );
-  assert.equal(windows, "\"%AGY_HOOK_NODE%\" \"%AGY_HOOK_SCRIPT%\" --context \"%AGY_HOOK_CONTEXT%\"");
+  assert.equal(windows, winConfig.command);
   const posixSpecial = buildAgyHookCommand("/opt/node 100% &/node", "/tmp/a'b/agy-hook.mjs", "/tmp/c d/session-context.json", "linux");
   assert.ok(posixSpecial.includes("'/opt/node 100% &/node'"));
   assert.ok(posixSpecial.includes("'/tmp/a'\\''b/agy-hook.mjs'"));
   assert.ok(posixSpecial.includes("'/tmp/c d/session-context.json'"));
+});
+
+test("materializeComposedPrompt honors promptLayers for standalone file layouts", t => {
+  const root = tempRoot(t, "hb-prompt-layers-");
+  const outputPath = join(root, "composed-custom.md");
+  const extraPath = join(root, "composed-extra.md");
+  materializeComposedPrompt({
+    outputPath,
+    sources: [],
+    promptLayers: [
+      { path: outputPath, content: "PRIMARY_LAYER\n" },
+      { path: extraPath, content: "EXTRA_LAYER\n" },
+    ],
+    generatedFiles: [{ path: join(root, "generated.json"), content: "{\"ok\":true}\n" }],
+  });
+  assert.equal(readFileSync(outputPath, "utf8"), "PRIMARY_LAYER\n");
+  assert.equal(readFileSync(extraPath, "utf8"), "EXTRA_LAYER\n");
+  assert.equal(readFileSync(join(root, "generated.json"), "utf8"), "{\"ok\":true}\n");
 });
