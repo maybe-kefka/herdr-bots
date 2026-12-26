@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
@@ -42,6 +42,14 @@ test("packaged split skill runs from an external zero-node_modules copy and ligh
   assert.equal(existsSync(chunksDir), true);
   const chunkNames = readdirSync(chunksDir).filter(name => name.endsWith(".mjs")).sort();
   assert.ok(chunkNames.length >= 3, `expected split chunks, got ${chunkNames.length}`);
+  const BASELINE_BUNDLE_BYTES = 748209;
+  const entryBytes = statSync(entry).size;
+  const chunkSizes = chunkNames.map(name => statSync(join(chunksDir, name)).size);
+  assert.ok(entryBytes < BASELINE_BUNDLE_BYTES * 0.6,
+    `bots.mjs must shrink substantially from ${BASELINE_BUNDLE_BYTES} bytes, got ${entryBytes}`);
+  assert.ok(entryBytes < 450_000, `bots.mjs entry should stay lean, got ${entryBytes} bytes`);
+  assert.ok(Math.max(...chunkSizes) < 900_000,
+    `largest lazy chunk should stay well below 1 MiB, got ${Math.max(...chunkSizes)} bytes`);
 
   const heavyNames = new Set<string>();
   for (const name of chunkNames) {

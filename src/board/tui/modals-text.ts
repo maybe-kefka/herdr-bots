@@ -203,7 +203,7 @@ export class PreviewModal extends BaseModal {
       this.renderedContent = content;
     } catch (error) {
       if (this.disposed || loadToken !== this.loadToken || renderToken !== this.renderToken) return;
-      const reason = error instanceof Error ? error.message : String(error);
+      const reason = stripAnsiEscapes(error instanceof Error ? error.message : String(error));
       this.renderedLines = [red(`Mermaid 预览失败，已回退原文: ${reason}`), ...wrapPreviewContent(path, content, width)];
       this.renderedWidth = width;
       this.renderedContent = content;

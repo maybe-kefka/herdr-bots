@@ -222,6 +222,31 @@ test("markdown preview pipeline detects mermaid fences and renders mixed markdow
   assert.match(fallback, /后文/);
 });
 
+test("mermaid markdown preview strips terminal ANSI/OSC sequences from body and fallback source", async () => {
+  const oscTitle = "\x1b]0;EVIL-TITLE\x07";
+  const oscClipboard = "\x1b]52;c;ZGluZ2Vy\x07";
+  const csiColor = "\x1b[31m红字\x1b[0m";
+  const mixed = `# 标题\n\n${oscTitle}${csiColor}可见正文\n\n\`\`\`mermaid\nsequenceDiagram\n  participant U as 用户\n  U->>U: ok\n\`\`\`\n`;
+  const rendered = await renderMarkdownPreviewLines(mixed, 80);
+  const rawRendered = rendered.join("\n");
+  assert.equal(rawRendered.includes("\x1b]0;EVIL-TITLE"), false, "OSC title must be stripped from markdown body");
+  assert.equal(rawRendered.includes("\x1b[31m"), false, "CSI color must be stripped from markdown body");
+  assert.match(stripAnsiEscapes(rawRendered), /可见正文/);
+  assert.match(stripAnsiEscapes(rawRendered), /用户/);
+
+  const broken = `前文\n\n\`\`\`mermaid\n${oscClipboard}not valid mermaid at all\n\`\`\`\n`;
+  const fallback = await renderMarkdownPreviewLines(broken, 80);
+  const rawFallback = fallback.join("\n");
+  assert.equal(rawFallback.includes("\x1b]52;c;"), false, "OSC clipboard must be stripped from fallback source");
+  const plainFallback = stripAnsiEscapes(rawFallback);
+  assert.match(plainFallback, /回退原文/);
+  assert.match(plainFallback, /not valid mermaid at all/);
+
+  const direct = await renderMermaidToTerminalLines(`${oscTitle}not valid mermaid`, 60);
+  assert.equal(direct.join("\n").includes("\x1b]0;EVIL-TITLE"), false);
+  assert.match(stripAnsiEscapes(direct.join("\n")), /not valid mermaid/);
+});
+
 test("BoardTuiApp toggles the activity feed to Mermaid, scrolls, refreshes on scope/SSE changes and returns to list navigation", async t => {
   const root = mkdtempSync(join(tmpdir(), "hb-mermaid-app-"));
   const home = join(root, "home");
@@ -332,6 +357,58 @@ test("BoardTuiApp toggles the activity feed to Mermaid, scrolls, refreshes on sc
   assert.equal(/Mermaid 时序图/.test(backList), false);
   app.handleInput("\r");
   await waitFor(() => app.render(100).join("\n"), screen => screen.includes("收件箱"), 2000, "Enter jumps from feed list to card");
+  app.markClosed();
+});
+
+test("BoardTuiApp refreshes the feed diagram after view switches, away SSE updates and scope changes without staying loading", async t => {
+  const root = mkdtempSync(join(tmpdir(), "hb-mermaid-away-"));
+  const home = join(root, "home");
+  mkdirSync(home, { recursive: true });
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const fakeTui: any = { requestRender() {}, showOverlay() { return { hide() {} }; }, setFocus() {} };
+  const app = new BoardTuiApp(fakeTui, { source: makeSource(home), home, treeRoot: null, initialScope: "workspace" }, () => 100, () => 24);
+  app.setConnection("live");
+  const baseTerminals = [
+    makeTerminal("t-root", { name: "root", group: "working", workspace: home }),
+    makeTerminal("t-bot", { name: "bot", parent: "t-root", group: "working", workspace: home }),
+  ];
+  app.applyTerminals(baseTerminals);
+  app.applyItems([makeItem("q-initial", home, { title: "初始卡片", replyTo: "t-bot" })]);
+  app.applyTerminals([
+    ...baseTerminals.map(terminal => terminal.address === "t-bot" ? { ...terminal, group: "needs_attention", status: "blocked" } : terminal),
+    makeTerminal("t-child", { name: "子终端", parent: "t-bot", group: "idle", workspace: home }),
+  ]);
+  app.applyItems([makeItem("q-away", home, { title: "离开期间新卡", replyTo: "t-bot" }), makeItem("q-initial", home, { title: "初始卡片", replyTo: "t-bot" })]);
+
+  app.handleInput("3");
+  app.handleInput("g");
+  app.handleInput("1"); // leave the diagram view while the async render is still in flight
+  app.applyTerminals([
+    ...baseTerminals.map(terminal => terminal.address === "t-bot" ? { ...terminal, group: "working" } : terminal),
+    makeTerminal("t-child", { name: "子终端", parent: "t-bot", group: "idle", workspace: home }),
+  ]);
+  app.handleInput("w"); // scope switches while away from the feed view
+  await delay(80);
+  app.handleInput("3");
+  const refreshed = await waitFor(
+    () => app.render(100).join("\n"),
+    screen => screen.includes("范围: 全部工作区") && screen.includes("离开期间新卡") && /[┬┴├┤]/.test(screen) && !screen.includes("正在渲染 Mermaid"),
+    5000,
+    "return to feed refreshes after away SSE and scope change",
+  );
+  assert.equal(/正在渲染 Mermaid/.test(refreshed), false);
+
+  // Leave and return immediately while a fresh render is still pending.
+  app.handleInput("2");
+  app.applyItems([makeItem("q-now", home, { title: "返回后新卡", replyTo: "t-bot" }), makeItem("q-initial", home, { title: "初始卡片", replyTo: "t-bot" })]);
+  app.handleInput("3");
+  const returned = await waitFor(
+    () => app.render(100).join("\n"),
+    screen => screen.includes("返回后新卡") && /[┬┴├┤]/.test(screen) && !screen.includes("正在渲染 Mermaid"),
+    5000,
+    "immediate return after away update does not stick on loading",
+  );
+  assert.equal(/正在渲染 Mermaid/.test(returned), false);
   app.markClosed();
 });
 

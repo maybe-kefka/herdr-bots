@@ -239,7 +239,7 @@ export abstract class BoardTuiAppRender extends BoardTuiAppActions {
     if (entries.length === 0) {
       return [title, dim(fitText("当前范围暂无动态事件；收到新事件或切换范围后自动刷新（g 返回列表）", width))];
     }
-    if (this.feedDiagramWidth !== width && !this.feedDiagramLoading) void this.renderFeedDiagram();
+    if (this.feedDiagramDirty || (this.feedDiagramWidth !== width && !this.feedDiagramLoading)) void this.renderFeedDiagram();
     if (this.feedDiagramError) {
       return [title, red(fitText(`Mermaid 渲染失败: ${this.feedDiagramError}`, width))];
     }

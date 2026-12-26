@@ -58,6 +58,7 @@ export abstract class BoardTuiAppBase implements Component, Focusable {
   protected feedDiagramLines: string[] = [];
   protected feedDiagramWidth = 0;
   protected feedDiagramLoading = false;
+  protected feedDiagramDirty = false;
   protected feedDiagramError: string | null = null;
   protected feedDiagramToken = 0;
   protected feedViewportWidth = 0;
@@ -285,7 +286,11 @@ export abstract class BoardTuiAppBase implements Component, Focusable {
   }
 
   protected refreshFeedDiagramIfActive(): void {
-    if (this.closed || this.view !== "feed" || this.feedMode !== "diagram") return;
+    if (this.closed || this.feedMode !== "diagram") return;
+    if (this.view !== "feed") {
+      this.feedDiagramDirty = true;
+      return;
+    }
     void this.renderFeedDiagram();
   }
 
@@ -310,6 +315,7 @@ export abstract class BoardTuiAppBase implements Component, Focusable {
     if (width < 56 || entries.length === 0) {
       this.feedDiagramToken += 1;
       this.feedDiagramLoading = false;
+      this.feedDiagramDirty = false;
       this.feedDiagramLines = [];
       this.feedDiagramWidth = width;
       this.feedDiagramError = null;
@@ -318,20 +324,28 @@ export abstract class BoardTuiAppBase implements Component, Focusable {
     const source = buildActivityMermaid(entries, this.scopedTerminals(), this.scopedItems());
     const token = ++this.feedDiagramToken;
     this.feedDiagramLoading = true;
+    this.feedDiagramDirty = false;
     this.feedDiagramWidth = width;
     this.feedDiagramError = null;
     this.requestRender();
     try {
       const lines = await renderMermaidToTerminalLines(source, width);
-      if (this.closed || token !== this.feedDiagramToken || this.feedMode !== "diagram" || this.view !== "feed") return;
+      if (this.closed || token !== this.feedDiagramToken) return;
+      if (this.feedMode !== "diagram" || this.view !== "feed") {
+        this.feedDiagramLoading = false;
+        this.feedDiagramDirty = true;
+        return;
+      }
       this.feedDiagramLines = lines;
       this.feedDiagramLoading = false;
+      this.feedDiagramDirty = false;
       const maxScroll = Math.max(0, lines.length - this.feedDiagramPageSize());
       this.feedDiagramScroll = Math.max(0, Math.min(this.feedDiagramScroll, maxScroll));
       this.requestRender();
     } catch (error) {
       if (this.closed || token !== this.feedDiagramToken) return;
       this.feedDiagramLoading = false;
+      this.feedDiagramDirty = false;
       this.feedDiagramError = error instanceof Error ? error.message : String(error);
       this.feedDiagramLines = [];
       this.requestRender();

@@ -12,15 +12,16 @@ export class BoardTuiApp extends BoardTuiAppRender {
       this.onQuit();
       return;
     }
-    if (matchesKey(data, Key.tab)) { this.view = cycleView(this.view); this.requestRender(); return; }
+    if (matchesKey(data, Key.tab)) { this.view = cycleView(this.view); this.refreshFeedDiagramIfActive(); this.requestRender(); return; }
     if (matchesKey(data, Key.shift("tab"))) {
       this.view = cycleView(cycleView(this.view));
+      this.refreshFeedDiagramIfActive();
       this.requestRender();
       return;
     }
-    if (char === "1") { this.view = "inbox"; this.requestRender(); return; }
-    if (char === "2") { this.view = "tree"; this.requestRender(); return; }
-    if (char === "3") { this.view = "feed"; this.requestRender(); return; }
+    if (char === "1") { this.view = "inbox"; this.refreshFeedDiagramIfActive(); this.requestRender(); return; }
+    if (char === "2") { this.view = "tree"; this.refreshFeedDiagramIfActive(); this.requestRender(); return; }
+    if (char === "3") { this.view = "feed"; this.refreshFeedDiagramIfActive(); this.requestRender(); return; }
     if (char === "w") {
       this.scope = cycleScope(this.scope);
       this.inboxFocus = "list";

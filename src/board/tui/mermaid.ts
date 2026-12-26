@@ -1,7 +1,7 @@
 // Board TUI 的 Mermaid 动态加载、活动时序图生成与终端安全渲染。
 import type { BoardItem } from "../store/index.js";
 import type { ActivityEntry, TuiTerminal } from "./state-core.js";
-import { markdownToPlainLines, wrapDisplayLines } from "./state-forms.js";
+import { markdownToPlainLines, stripAnsiEscapes, wrapDisplayLines } from "./state-forms.js";
 
 type LovelyMermaidModule = typeof import("lovely-mermaid");
 
@@ -302,7 +302,7 @@ export function buildActivityMermaid(
 
 function sanitizeReason(reason: string): string {
   return clipCodePoints(
-    String(reason ?? "")
+    stripAnsiEscapes(String(reason ?? ""))
       .replace(/[\u0000-\u001f\u007f]+/g, " ")
       .replace(/\s+/g, " ")
       .trim() || "未知错误",
@@ -314,7 +314,8 @@ function fallbackLines(reason: string, source: string, width: number): string[] 
   const safeWidth = Math.max(1, width);
   const headline = `${ANSI_YELLOW}⚠ Mermaid 渲染失败${ANSI_RESET}`;
   const reasonLine = `${ANSI_DIM}已回退原文：${sanitizeReason(reason)}${ANSI_RESET}`;
-  const sourceLines = String(source ?? "").replace(/\r\n?/g, "\n").split("\n");
+  const cleanSource = stripAnsiEscapes(String(source ?? "")).replace(/\r\n?/g, "\n");
+  const sourceLines = cleanSource.split("\n");
   const wrappedSource = wrapDisplayLines(sourceLines, safeWidth);
   return [
     ...wrapDisplayLines([headline], safeWidth),
@@ -326,7 +327,7 @@ function fallbackLines(reason: string, source: string, width: number): string[] 
 export async function renderMermaidToTerminalLines(source: string, maxWidth: number): Promise<string[]> {
   const numericWidth = Number.isFinite(maxWidth) ? Math.floor(maxWidth) : 1;
   const width = Math.max(1, numericWidth);
-  const rawSource = String(source ?? "");
+  const rawSource = stripAnsiEscapes(String(source ?? ""));
   if (!rawSource.trim()) return fallbackLines("Mermaid 源码为空", rawSource, width);
   try {
     const mod = await loadLovelyMermaid();
@@ -399,7 +400,7 @@ export function hasMermaidFence(source: string): boolean {
 export async function renderMarkdownPreviewLines(source: string, maxWidth: number): Promise<string[]> {
   const numericWidth = Number.isFinite(maxWidth) ? Math.floor(maxWidth) : 1;
   const width = Math.max(1, numericWidth);
-  const segments = splitMermaidFences(source);
+  const segments = splitMermaidFences(stripAnsiEscapes(String(source ?? "")));
   const out: string[] = [];
   for (const segment of segments) {
     if (segment.kind === "markdown") {
