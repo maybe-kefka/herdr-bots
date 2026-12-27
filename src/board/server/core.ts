@@ -12,6 +12,7 @@ import type { BoardSessionLease, BoardLifecycleSnapshot, CreateBoardServerOption
 import type { BoardTerminalSnapshot } from "../shared/terminal-types.js";
 import type { BoardServerInfo } from "../store/types.js";
 import { nowIso, parseCookies, tokenEquals } from "./http.js";
+import { BoardBuildSnapshot } from "./build-snapshot.js";
 
 type SseReason = "reset" | "update";
 
@@ -64,6 +65,8 @@ export abstract class BoardServerCore {
   protected stopped: boolean;
   protected lastTerminalSignature: string;
   protected terminalSnapshot: BoardTerminalSnapshot;
+  protected readonly buildSnapshot: BoardBuildSnapshot;
+  protected buildMonitor: NodeJS.Timeout | null;
   protected readonly options: CreateBoardServerOptions;
 
   constructor(options: CreateBoardServerOptions) {
@@ -139,6 +142,12 @@ export abstract class BoardServerCore {
       events: false,
       updatedAt: this.startedAt,
     };
+    this.buildSnapshot = new BoardBuildSnapshot({
+      assetsDir: options.buildAssetsDir,
+      watchFiles: options.buildWatchFiles,
+      checkTtlMs: options.buildCheckTtlMs,
+    });
+    this.buildMonitor = null;
   }
 
   protected abstract stop(): Promise<void>;
@@ -184,6 +193,7 @@ export abstract class BoardServerCore {
       autoShutdown: this.autoShutdown,
       idleGraceMs: this.idleGraceMs,
       shutdownAt: countingDown ? this.idleShutdownAt : null,
+      staleBuild: this.buildSnapshot.isStale(),
     };
   }
 

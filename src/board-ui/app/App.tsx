@@ -362,6 +362,7 @@ export function App() {
           listHeading={listHeading}
           showKanban={showKanban}
           sseConnected={sseConnected}
+          staleBuild={lifecycle.staleBuild}
           scopeAll={scopeAll}
           onScopeAllChange={next => {
             setScopeAll(next);

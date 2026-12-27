@@ -54,12 +54,13 @@ export class BoardServerRuntime extends BoardServerTerminalStreamRoutes implemen
         sendText(res, 401, 'Board authorization required. Open the direct URL printed by "bots board" or "bots ask".\n');
         return;
       }
-      serveAsset(res, "index.html");
+      serveAsset(res, "index.html", this.buildSnapshot.asset("index.html"));
       return;
     }
     if (pathname === "/app.js" || pathname === "/styles.css") {
       if (method !== "GET" && method !== "HEAD") { sendText(res, 405, "Method not allowed\n"); return; }
-      serveAsset(res, pathname === "/app.js" ? "app.js" : "styles.css");
+      const assetName = pathname === "/app.js" ? "app.js" : "styles.css";
+      serveAsset(res, assetName, this.buildSnapshot.asset(assetName));
       return;
     }
 
@@ -189,6 +190,12 @@ export class BoardServerRuntime extends BoardServerTerminalStreamRoutes implemen
     const sweepMs = this.options.sessionSweepIntervalMs ?? Math.max(25, Math.min(pollMs, graceSweepMs));
     this.sessionSweep = setInterval(() => this.reclaimSessions(), sweepMs);
     this.sessionSweep.unref?.();
+    this.publishedLifecycleSignature = JSON.stringify(this.lifecycleSnapshot());
+    this.buildMonitor = setInterval(() => {
+      if (this.stopped) return;
+      this.publishLifecycle();
+    }, Math.max(10, Math.floor(this.options.buildMonitorIntervalMs ?? 2000)));
+    this.buildMonitor.unref?.();
     setImmediate(() => this.processDeliveries());
     return this.serverInfo;
   }
@@ -199,6 +206,7 @@ export class BoardServerRuntime extends BoardServerTerminalStreamRoutes implemen
     if (this.scheduler) clearInterval(this.scheduler);
     if (this.poller) clearInterval(this.poller);
     if (this.sessionSweep) clearInterval(this.sessionSweep);
+    if (this.buildMonitor) clearInterval(this.buildMonitor);
     if (this.refreshTimer) clearTimeout(this.refreshTimer);
     if (this.unifiedDeliveryTimer) clearTimeout(this.unifiedDeliveryTimer);
     this.unifiedDeliveryTimer = null;
@@ -206,6 +214,7 @@ export class BoardServerRuntime extends BoardServerTerminalStreamRoutes implemen
     this.scheduler = null;
     this.poller = null;
     this.sessionSweep = null;
+    this.buildMonitor = null;
     this.refreshTimer = null;
     this.sessions.clear();
     if (this.hcEventsChild) {

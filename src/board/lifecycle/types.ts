@@ -35,6 +35,7 @@ export interface BoardStatusReport {
   source: string | null;
   autoShutdown: boolean;
   activeSessions: number;
+  staleBuild?: boolean;
   started?: boolean;
   reused?: boolean;
   registered?: boolean;

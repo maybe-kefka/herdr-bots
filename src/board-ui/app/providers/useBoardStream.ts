@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import {
   fetchArtifactsSnapshot, fetchItemsSnapshot, fetchTerminalsSnapshot, fetchWorkspaces, type BoardLifecyclePayload,
 } from "../../shared/api/endpoints.js";
-import { DEFAULT_LIFECYCLE, type BoardLifecycle } from "../../shared/lib/lifecycle.js";
+import { DEFAULT_LIFECYCLE, mergeLifecycle, type BoardLifecycle } from "../../shared/lib/lifecycle.js";
 import { sortItems } from "../../entities/ask-item/model.js";
 import type { BoardItem } from "../../entities/ask-item/types.js";
 import type { TerminalView } from "../../entities/terminal/types.js";
@@ -46,17 +46,7 @@ export function useBoardStream({ onError, onReset }: { onError: (error: unknown)
   };
 
   const applyLifecycle = (data: unknown) => {
-    if (!data || typeof data !== "object") return;
-    const record = data as Record<string, unknown>;
-    const nested = record.lifecycle && typeof record.lifecycle === "object"
-      ? record.lifecycle as Record<string, unknown>
-      : record;
-    setLifecycle(prev => ({
-      activeSessions: typeof nested.activeSessions === "number" ? nested.activeSessions : prev.activeSessions,
-      autoShutdown: typeof nested.autoShutdown === "boolean" ? nested.autoShutdown : prev.autoShutdown,
-      idleGraceMs: typeof nested.idleGraceMs === "number" ? nested.idleGraceMs : prev.idleGraceMs,
-      shutdownAt: typeof nested.shutdownAt === "string" ? nested.shutdownAt : null,
-    }));
+    setLifecycle(prev => mergeLifecycle(prev, data));
   };
 
   const applyWorkspaces = (data: { hostHome?: string; home?: string; workspaces?: string[] } | null) => {

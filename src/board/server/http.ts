@@ -1,7 +1,8 @@
 import { timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { isRecord, readBoardAsset } from "../store/index.js";
+import { isRecord } from "../store/index.js";
 import type { ParsedHcCliResult } from "../hc/index.js";
+import type { BoardAssetName } from "./build-snapshot.js";
 
 export function nowIso(): string {
   return new Date().toISOString();
@@ -79,13 +80,12 @@ export function sendText(res: ServerResponse, status: number, text: string): voi
   res.end(text);
 }
 
-export function serveAsset(res: ServerResponse, name: "index.html" | "app.js" | "styles.css"): void {
-  const files: Record<string, string> = {
+export function serveAsset(res: ServerResponse, name: BoardAssetName, content: string | null): void {
+  const files: Record<BoardAssetName, string> = {
     "index.html": "text/html; charset=utf-8",
     "app.js": "text/javascript; charset=utf-8",
     "styles.css": "text/css; charset=utf-8",
   };
-  const content = readBoardAsset(name);
   if (content === null) {
     sendText(res, 404, "Board asset missing. Run npm run build.\n");
     return;

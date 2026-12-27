@@ -10,6 +10,7 @@ export interface BoardLifecyclePayload {
   autoShutdown: boolean;
   idleGraceMs: number;
   shutdownAt: string | null;
+  staleBuild?: boolean;
   reason?: "reset" | "update";
 }
 

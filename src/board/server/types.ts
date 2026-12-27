@@ -21,6 +21,10 @@ export interface CreateBoardServerOptions {
   autoShutdown?: boolean;
   idleGraceMs?: number;
   sessionSweepIntervalMs?: number;
+  buildAssetsDir?: string;
+  buildWatchFiles?: string[];
+  buildCheckTtlMs?: number;
+  buildMonitorIntervalMs?: number;
 }
 
 export interface BoardSessionLease {
@@ -37,6 +41,7 @@ export interface BoardLifecycleSnapshot {
   autoShutdown: boolean;
   idleGraceMs: number;
   shutdownAt: string | null;
+  staleBuild: boolean;
 }
 
 export interface TerminalStreamSession {

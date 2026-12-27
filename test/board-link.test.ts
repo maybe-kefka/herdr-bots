@@ -108,8 +108,8 @@ async function healthOf(info: { url: string }) {
     if (!response.ok) return null;
     return await response.json() as {
       ok: boolean; pid: number; home: string; port: number; autoShutdown: boolean; activeSessions: number;
-      idleGraceMs: number; shutdownAt: string | null;
-      lifecycle: { activeSessions: number; autoShutdown: boolean; idleGraceMs: number; shutdownAt: string | null };
+      idleGraceMs: number; shutdownAt: string | null; staleBuild: boolean;
+      lifecycle: { activeSessions: number; autoShutdown: boolean; idleGraceMs: number; shutdownAt: string | null; staleBuild: boolean };
     };
   } catch {
     return null;
@@ -349,7 +349,7 @@ test("two herdr-app Tabs share one detached board and their link terminals drive
   const both = await healthOf(info);
   assert.equal(both?.shutdownAt, null);
   assert.deepEqual(both?.lifecycle, {
-    activeSessions: 2, autoShutdown: true, idleGraceMs: 250, shutdownAt: null,
+    activeSessions: 2, autoShutdown: true, idleGraceMs: 250, shutdownAt: null, staleBuild: false,
   });
 
   // The shared board starts detached once; each Tab gets exactly one lightweight link terminal.
@@ -494,7 +494,7 @@ test("board-link names avoid live collisions and resolve reports the plan read-o
   assert.match(text.stdout, /link=bots-board-t-taba-2/);
 });
 
-test("SSE lifecycle exposes activeSessions, autoShutdown, idleGraceMs and shutdownAt across every transition", async t => {
+test("SSE lifecycle exposes activeSessions, autoShutdown, idleGraceMs, shutdownAt and staleBuild across every transition", async t => {
   const { home } = fixture(t);
   const env = cleanEnv(process.env);
   const controller = createBoardServer({
@@ -507,7 +507,7 @@ test("SSE lifecycle exposes activeSessions, autoShutdown, idleGraceMs and shutdo
   const sse = await openSse(info);
   t.after(async () => { await sse.close(); });
 
-  const initial = { activeSessions: 0, autoShutdown: true, idleGraceMs: 150, shutdownAt: null };
+  const initial = { activeSessions: 0, autoShutdown: true, idleGraceMs: 150, shutdownAt: null, staleBuild: false };
   await waitFor(() => latestLifecycle(sse.events), value => JSON.stringify(value) === JSON.stringify(initial), 3000, "initial lifecycle SSE");
   const ready = sse.events.find(entry => entry.event === "ready");
   assert.deepEqual(ready?.data.lifecycle, initial);
@@ -553,11 +553,11 @@ test("SSE lifecycle exposes activeSessions, autoShutdown, idleGraceMs and shutdo
 
   await post("/api/lifecycle/persist", {});
   await waitFor(() => latestLifecycle(sse.events),
-    value => JSON.stringify(value) === JSON.stringify({ activeSessions: 0, autoShutdown: false, idleGraceMs: 150, shutdownAt: null }),
+    value => JSON.stringify(value) === JSON.stringify({ activeSessions: 0, autoShutdown: false, idleGraceMs: 150, shutdownAt: null, staleBuild: false }),
     3000, "persist lifecycle");
   await delay(220);
   assert.ok(await healthOf(publicInfo), "persisted board stays alive past the idle grace");
-  assert.deepEqual((await healthOf(publicInfo))?.lifecycle, { activeSessions: 0, autoShutdown: false, idleGraceMs: 150, shutdownAt: null });
+  assert.deepEqual((await healthOf(publicInfo))?.lifecycle, { activeSessions: 0, autoShutdown: false, idleGraceMs: 150, shutdownAt: null, staleBuild: false });
 });
 
 test("SSE lifecycle broadcasts passive reclamation for dead PIDs", async t => {

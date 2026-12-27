@@ -1,3 +1,4 @@
+import { staleBuildNotice } from "../../shared/lib/lifecycle.js";
 import { BTN_BASE, BTN_DEFAULT, BTN_SM } from "../../shared/ui/classes.js";
 import { Dot } from "../../shared/ui/Dot.js";
 import { Icon } from "../../shared/ui/Icon.js";
@@ -9,6 +10,7 @@ export function TopStrip({
   listHeading,
   showKanban,
   sseConnected,
+  staleBuild,
   scopeAll,
   onScopeAllChange,
   onToggleKanban,
@@ -17,10 +19,12 @@ export function TopStrip({
   listHeading: string;
   showKanban: boolean;
   sseConnected: boolean;
+  staleBuild: boolean;
   scopeAll: boolean;
   onScopeAllChange: (next: boolean) => void;
   onToggleKanban: () => void;
 }) {
+  const staleNotice = staleBuildNotice({ staleBuild });
   return (
     <header class="flex h-[52px] min-w-0 shrink-0 items-center justify-between gap-[14px] border-b border-hairline bg-surface px-[22px] max-[820px]:h-auto max-[820px]:min-h-[52px] max-[820px]:flex-wrap max-[820px]:px-[14px] max-[820px]:py-2">
       <div class="flex min-w-0 items-baseline gap-2.5">
@@ -28,6 +32,17 @@ export function TopStrip({
         <span class="text-[12.5px] text-muted">{showKanban ? "运行终端" : listHeading}</span>
       </div>
       <div class="flex shrink-0 items-center gap-4 max-[820px]:gap-2.5">
+        {staleNotice ? (
+          <span
+            class="inline-flex items-center gap-1.5 rounded-pill border border-line-strong bg-subtle px-2.5 py-[2px] text-[11.5px] text-ink-secondary"
+            role="status"
+            data-stale-build="true"
+            title={staleNotice.title}
+          >
+            <Dot tone="idle" />
+            <span>{staleNotice.text}</span>
+          </span>
+        ) : null}
         <span
           class={`inline-flex items-center gap-1.5 text-[12px] text-muted${sseConnected ? "" : " font-medium"}`}
           title={sseConnected ? "SSE 实时连接正常" : "SSE 断线重连中"}

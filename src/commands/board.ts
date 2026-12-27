@@ -25,6 +25,7 @@ function printBoardReport(report: BoardStatusReport, asJson: boolean, title?: st
     console.log(`hostHome:   ${report.hostHome}`);
     console.log(`mode:       ${report.autoShutdown ? "auto" : "persistent"}`);
     console.log(`sessions:   ${report.activeSessions}`);
+    if (report.staleBuild === true) console.log("update:     available (restart board: bots board stop && bots board --bg)");
     console.log(`workspaces: ${report.workspaces.join(", ")}`);
   } else {
     console.log(`home:       ${report.home}`);

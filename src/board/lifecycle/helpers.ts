@@ -43,14 +43,16 @@ export function discoveryOptions(resolved: ResolvedBoardOptions): BoardDiscovery
   return { env: resolved.env, host: resolved.host, port: resolved.port, publicUrl: resolved.publicUrl };
 }
 
-export function lifecycleFromHealth(data: unknown): { autoShutdown: boolean; activeSessions: number } {
+export function lifecycleFromHealth(data: unknown): { autoShutdown: boolean; activeSessions: number; staleBuild?: boolean } {
+  const staleBuild = isRecord(data) && typeof data.staleBuild === "boolean" ? data.staleBuild : undefined;
   return {
     autoShutdown: isRecord(data) && typeof data.autoShutdown === "boolean" ? data.autoShutdown : false,
     activeSessions: isRecord(data) && typeof data.activeSessions === "number" ? data.activeSessions : 0,
+    ...(staleBuild !== undefined ? { staleBuild } : {}),
   };
 }
 
-export function lifecycleSnapshotSync(info: BoardServerInfo): { autoShutdown: boolean; activeSessions: number } {
+export function lifecycleSnapshotSync(info: BoardServerInfo): { autoShutdown: boolean; activeSessions: number; staleBuild?: boolean } {
   const response = postBoardJsonSync(info, "GET", "/api/health");
   return response.ok ? lifecycleFromHealth(response.data) : { autoShutdown: false, activeSessions: 0 };
 }

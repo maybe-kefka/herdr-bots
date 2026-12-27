@@ -47,6 +47,7 @@ export function runningReport(
     source: string | null;
     autoShutdown?: boolean;
     activeSessions?: number;
+    staleBuild?: boolean;
     started?: boolean;
     reused?: boolean;
     registered?: boolean;
@@ -67,6 +68,7 @@ export function runningReport(
     source: fields.source,
     autoShutdown: fields.autoShutdown ?? false,
     activeSessions: fields.activeSessions ?? 0,
+    ...(fields.staleBuild !== undefined ? { staleBuild: fields.staleBuild } : {}),
     ...(fields.started !== undefined ? { started: fields.started } : {}),
     ...(fields.reused !== undefined ? { reused: fields.reused } : {}),
     ...(fields.registered !== undefined ? { registered: fields.registered } : {}),
