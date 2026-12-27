@@ -109,7 +109,10 @@ async function healthOf(info: { url: string }) {
     return await response.json() as {
       ok: boolean; pid: number; home: string; port: number; autoShutdown: boolean; activeSessions: number;
       idleGraceMs: number; shutdownAt: string | null; staleBuild: boolean;
-      lifecycle: { activeSessions: number; autoShutdown: boolean; idleGraceMs: number; shutdownAt: string | null; staleBuild: boolean };
+      lifecycle: {
+        activeSessions: number; autoShutdown: boolean; idleGraceMs: number; shutdownAt: string | null; staleBuild: boolean;
+        sessions?: Array<{ sessionId: string; hcTerminal: string | null; bot: string | null; home: string; acquiredAt: string }>;
+      };
     };
   } catch {
     return null;
@@ -348,9 +351,15 @@ test("two herdr-app Tabs share one detached board and their link terminals drive
   await waitFor(() => healthOf(info), value => value?.activeSessions === 2, 5000, "Tab B link lease");
   const both = await healthOf(info);
   assert.equal(both?.shutdownAt, null);
-  assert.deepEqual(both?.lifecycle, {
-    activeSessions: 2, autoShutdown: true, idleGraceMs: 250, shutdownAt: null, staleBuild: false,
-  });
+  assert.equal(both?.lifecycle.activeSessions, 2);
+  assert.equal(both?.lifecycle.autoShutdown, true);
+  assert.equal(both?.lifecycle.idleGraceMs, 250);
+  assert.equal(both?.lifecycle.shutdownAt, null);
+  assert.equal(both?.lifecycle.staleBuild, false);
+  assert.equal(both?.lifecycle.sessions?.length, 2);
+  for (const session of both?.lifecycle.sessions ?? []) {
+    assert.deepEqual(Object.keys(session).sort(), ["acquiredAt", "bot", "hcTerminal", "home", "sessionId"]);
+  }
 
   // The shared board starts detached once; each Tab gets exactly one lightweight link terminal.
   const runLogs = fake.logs().filter(entry => entry.cmd === "run");
@@ -507,7 +516,7 @@ test("SSE lifecycle exposes activeSessions, autoShutdown, idleGraceMs, shutdownA
   const sse = await openSse(info);
   t.after(async () => { await sse.close(); });
 
-  const initial = { activeSessions: 0, autoShutdown: true, idleGraceMs: 150, shutdownAt: null, staleBuild: false };
+  const initial = { activeSessions: 0, sessions: [], autoShutdown: true, idleGraceMs: 150, shutdownAt: null, staleBuild: false };
   await waitFor(() => latestLifecycle(sse.events), value => JSON.stringify(value) === JSON.stringify(initial), 3000, "initial lifecycle SSE");
   const ready = sse.events.find(entry => entry.event === "ready");
   assert.deepEqual(ready?.data.lifecycle, initial);
@@ -553,11 +562,11 @@ test("SSE lifecycle exposes activeSessions, autoShutdown, idleGraceMs, shutdownA
 
   await post("/api/lifecycle/persist", {});
   await waitFor(() => latestLifecycle(sse.events),
-    value => JSON.stringify(value) === JSON.stringify({ activeSessions: 0, autoShutdown: false, idleGraceMs: 150, shutdownAt: null, staleBuild: false }),
+    value => JSON.stringify(value) === JSON.stringify({ activeSessions: 0, sessions: [], autoShutdown: false, idleGraceMs: 150, shutdownAt: null, staleBuild: false }),
     3000, "persist lifecycle");
   await delay(220);
   assert.ok(await healthOf(publicInfo), "persisted board stays alive past the idle grace");
-  assert.deepEqual((await healthOf(publicInfo))?.lifecycle, { activeSessions: 0, autoShutdown: false, idleGraceMs: 150, shutdownAt: null, staleBuild: false });
+  assert.deepEqual((await healthOf(publicInfo))?.lifecycle, { activeSessions: 0, sessions: [], autoShutdown: false, idleGraceMs: 150, shutdownAt: null, staleBuild: false });
 });
 
 test("SSE lifecycle broadcasts passive reclamation for dead PIDs", async t => {
@@ -583,5 +592,6 @@ test("SSE lifecycle broadcasts passive reclamation for dead PIDs", async t => {
   const reclaimed = await waitFor(() => latestLifecycle(sse.events),
     value => value?.activeSessions === 0 && typeof value?.shutdownAt === "string", 3000, "passive reclaim lifecycle");
   assert.equal(reclaimed.autoShutdown, true);
+  assert.deepEqual(reclaimed.sessions, [], "passive reclamation clears the sanitized session list");
   await waitFor(() => healthOf(publicInfo), value => value === null, 3000, "auto shutdown after reclaim");
 });

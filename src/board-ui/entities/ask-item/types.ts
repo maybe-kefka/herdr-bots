@@ -44,8 +44,12 @@ export interface SplitFile {
   key: string;
   path: string;
   name: string;
+  kind: "text" | "image";
   content: string;
   loading: boolean;
+  size?: number;
+  mime?: string;
+  rawUrl?: string;
   error?: string;
 }
 

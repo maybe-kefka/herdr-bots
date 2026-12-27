@@ -19,21 +19,21 @@ function normalizeUnicode(text: string): string {
 test("web lifecycle defaults to staleBuild false and merges fresh, nested and partial updates", () => {
   assert.equal(DEFAULT_LIFECYCLE.staleBuild, false);
   assert.deepEqual(DEFAULT_LIFECYCLE, {
-    activeSessions: 0, autoShutdown: false, idleGraceMs: 0, shutdownAt: null, staleBuild: false,
+    activeSessions: 0, sessions: [], autoShutdown: false, idleGraceMs: 0, shutdownAt: null, staleBuild: false,
   });
 
   const drifted = mergeLifecycle(DEFAULT_LIFECYCLE, {
     activeSessions: 2, autoShutdown: true, idleGraceMs: 30000, shutdownAt: "2026-01-01T00:00:30.000Z", staleBuild: true,
   });
   assert.deepEqual(drifted, {
-    activeSessions: 2, autoShutdown: true, idleGraceMs: 30000, shutdownAt: "2026-01-01T00:00:30.000Z", staleBuild: true,
+    activeSessions: 2, sessions: [], autoShutdown: true, idleGraceMs: 30000, shutdownAt: "2026-01-01T00:00:30.000Z", staleBuild: true,
   });
 
   const nested = mergeLifecycle(drifted, {
     lifecycle: { activeSessions: 1, autoShutdown: false, idleGraceMs: 1000, shutdownAt: null, staleBuild: false },
   });
   assert.deepEqual(nested, {
-    activeSessions: 1, autoShutdown: false, idleGraceMs: 1000, shutdownAt: null, staleBuild: false,
+    activeSessions: 1, sessions: [], autoShutdown: false, idleGraceMs: 1000, shutdownAt: null, staleBuild: false,
   });
 
   const partial = mergeLifecycle(drifted, { activeSessions: 3 });

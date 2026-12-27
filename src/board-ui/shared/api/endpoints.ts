@@ -5,8 +5,17 @@ export interface BoardWorkspacesPayload {
   workspaces: string[];
 }
 
+export interface BoardSessionPayload {
+  sessionId: string;
+  hcTerminal: string | null;
+  bot: string | null;
+  home: string;
+  acquiredAt: string;
+}
+
 export interface BoardLifecyclePayload {
   activeSessions: number;
+  sessions?: BoardSessionPayload[];
   autoShutdown: boolean;
   idleGraceMs: number;
   shutdownAt: string | null;
@@ -83,7 +92,16 @@ export function deliverBoardItem<T extends BoardItemLike>(home: string, id: stri
   return api("/api/items/deliver", { method: "POST", body });
 }
 
-export function fetchBoardFile(home: string, id: string, path: string): Promise<{ content?: string }> {
+export interface BoardFilePreviewResponse {
+  kind?: "text" | "image";
+  path?: string;
+  content?: string;
+  size?: number;
+  mime?: string;
+  rawUrl?: string;
+}
+
+export function fetchBoardFile(home: string, id: string, path: string): Promise<BoardFilePreviewResponse> {
   return api(`/api/items/file?home=${encodeURIComponent(home)}&id=${encodeURIComponent(id)}&path=${encodeURIComponent(path)}`);
 }
 

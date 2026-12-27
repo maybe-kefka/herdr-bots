@@ -1,5 +1,14 @@
+export interface BoardSession {
+  sessionId: string;
+  hcTerminal: string | null;
+  bot: string | null;
+  home: string;
+  acquiredAt: string;
+}
+
 export interface BoardLifecycle {
   activeSessions: number;
+  sessions: BoardSession[];
   autoShutdown: boolean;
   idleGraceMs: number;
   shutdownAt: string | null;
@@ -10,11 +19,33 @@ export type ConnectionBadgeTone = "active" | "countdown" | "muted";
 
 export const DEFAULT_LIFECYCLE: BoardLifecycle = {
   activeSessions: 0,
+  sessions: [],
   autoShutdown: false,
   idleGraceMs: 0,
   shutdownAt: null,
   staleBuild: false,
 };
+
+function parseSessions(value: unknown): BoardSession[] | null {
+  if (!Array.isArray(value)) return null;
+  const sessions: BoardSession[] = [];
+  for (const entry of value) {
+    if (!entry || typeof entry !== "object") continue;
+    const record = entry as Record<string, unknown>;
+    if (typeof record.sessionId !== "string" || typeof record.home !== "string" ||
+        typeof record.acquiredAt !== "string") continue;
+    const hcTerminal = typeof record.hcTerminal === "string" ? record.hcTerminal : null;
+    const bot = typeof record.bot === "string" ? record.bot : null;
+    sessions.push({
+      sessionId: record.sessionId,
+      hcTerminal,
+      bot,
+      home: record.home,
+      acquiredAt: record.acquiredAt,
+    });
+  }
+  return sessions;
+}
 
 export interface StaleBuildNotice {
   text: string;
@@ -41,6 +72,7 @@ export function mergeLifecycle(prev: BoardLifecycle, data: unknown): BoardLifecy
     : record;
   return {
     activeSessions: typeof nested.activeSessions === "number" ? nested.activeSessions : prev.activeSessions,
+    sessions: parseSessions(nested.sessions) ?? prev.sessions,
     autoShutdown: typeof nested.autoShutdown === "boolean" ? nested.autoShutdown : prev.autoShutdown,
     idleGraceMs: typeof nested.idleGraceMs === "number" ? nested.idleGraceMs : prev.idleGraceMs,
     shutdownAt: typeof nested.shutdownAt === "string" ? nested.shutdownAt : null,
@@ -65,4 +97,30 @@ export function connectionBadgeInfo(lifecycle: BoardLifecycle, now: number): { t
         : "0 个活跃连接（自动托管模式）"
     : `${count} 个活跃连接（常驻模式，不会自动关闭）`;
   return { tone, text: String(count), title };
+}
+
+export function shutdownEmptyState(lifecycle: Pick<BoardLifecycle, "autoShutdown" | "idleGraceMs" | "shutdownAt">, now: number): {
+  countingDown: boolean;
+  remainingSec: number;
+  text: string;
+} {
+  const graceSec = Math.max(0, Math.ceil(lifecycle.idleGraceMs / 1000));
+  const shutdownAtMs = lifecycle.shutdownAt ? Date.parse(lifecycle.shutdownAt) : NaN;
+  const countingDown = lifecycle.autoShutdown && Number.isFinite(shutdownAtMs);
+  if (countingDown) {
+    const remainingSec = Math.max(0, Math.ceil((shutdownAtMs - now) / 1000));
+    return {
+      countingDown: true,
+      remainingSec,
+      text: `当前没有活跃连接，看板将在 ${remainingSec}s 内自动关闭`,
+    };
+  }
+  if (lifecycle.autoShutdown) {
+    return {
+      countingDown: false,
+      remainingSec: 0,
+      text: `当前没有活跃连接（自动托管模式，空闲 ${graceSec}s 后关闭）`,
+    };
+  }
+  return { countingDown: false, remainingSec: 0, text: "当前没有活跃连接（常驻模式）" };
 }

@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { resolve } from "node:path";
 import {
-  BoardFilePreviewError, readBoardFilePreview, readBoardItem, saveBoardAnswers, writeBoardItem,
+  BoardFilePreviewError, readBoardFilePreview, readBoardFileRaw, readBoardItem, saveBoardAnswers, writeBoardItem,
 } from "../store/index.js";
 import type { BoardItem } from "../store/types.js";
 import { nowIso, readJsonBody, sendJson, SSE_HEADERS } from "./http.js";
@@ -171,14 +171,30 @@ export abstract class BoardServerWorkspaceRoutes extends BoardServerArtifactRout
       const homeParam = url.searchParams.get("home");
       const idParam = url.searchParams.get("id");
       const fileParam = url.searchParams.get("path");
+      const rawParam = url.searchParams.get("raw");
       const registered = homeParam ? this.findRegistered(homeParam) : null;
       if (!registered || !idParam || !fileParam) {
         sendJson(res, 400, { error: "missing file preview parameters" });
         return true;
       }
       try {
+        if (rawParam === "1" || rawParam === "true") {
+          const raw = readBoardFileRaw(registered, idParam, fileParam);
+          res.writeHead(200, {
+            "Content-Type": raw.mime,
+            "Content-Length": String(raw.data.length),
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+            "X-Frame-Options": "DENY",
+            "Referrer-Policy": "no-referrer",
+            "Content-Security-Policy": "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; sandbox",
+          });
+          res.end(raw.data);
+          return true;
+        }
         const preview = readBoardFilePreview(registered, idParam, fileParam);
-        sendJson(res, 200, preview);
+        const rawUrl = `/api/items/file?home=${encodeURIComponent(registered)}&id=${encodeURIComponent(idParam)}&path=${encodeURIComponent(fileParam)}&raw=1`;
+        sendJson(res, 200, preview.kind === "image" ? { ...preview, rawUrl } : preview);
       } catch (error) {
         if (error instanceof BoardFilePreviewError) {
           sendJson(res, error.statusCode, {

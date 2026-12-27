@@ -7,6 +7,7 @@ import type { BoardItem, BoardView, InboxView } from "../entities/ask-item/types
 import { artifactKey } from "../entities/artifact/model.js";
 import type { ArtifactView } from "../entities/artifact/types.js";
 import { filterVisibleTerminals } from "../entities/terminal/model.js";
+import { canOpenSessionDrawer, findSessionTerminal, planSessionJump } from "../shared/lib/sessions.js";
 import type { TerminalView as TerminalViewType } from "../entities/terminal/types.js";
 import { validateAskAnswers } from "../features/ask-form/model.js";
 import {
@@ -79,9 +80,32 @@ export function App() {
 
   const openTerminal = (idOrName: string | null) => {
     if (!idOrName) return;
-    const terminal = terminals.find(entry => entry.address === idOrName || entry.name === idOrName);
+    const terminal = findSessionTerminal(idOrName, terminals);
     if (!terminal) {
       showToast(`终端 ${idOrName} 已退出或不在当前列表中`, "error");
+      return;
+    }
+    setSelectedTerminalId(terminal.address);
+  };
+
+  const openSessionTerminal = (hcTerminal: string) => {
+    const terminal = findSessionTerminal(hcTerminal, terminals);
+    if (!terminal) {
+      showToast(`终端 ${hcTerminal} 已退出或不在当前列表中`, "error");
+      return;
+    }
+    const jump = planSessionJump(terminal, { selectedWorkspace, scopeAll, finishedExpanded });
+    setSelectedWorkspace(jump.selectedWorkspace);
+    setScopeAll(jump.scopeAll);
+    setFinishedExpanded(jump.finishedExpanded);
+    if (jump.clearCollapsed) setCollapsedTreeIds(new Set());
+    if (view !== "kanban" && view !== "artifacts") setLastInboxView(view);
+    setView("kanban");
+    setKanbanMode("tree");
+    closeFile();
+    setAnchorId(null);
+    if (!canOpenSessionDrawer(terminal)) {
+      showToast(`终端 ${terminal.address} 已退出或不在当前列表中`, "error");
       return;
     }
     setSelectedTerminalId(terminal.address);
@@ -352,9 +376,11 @@ export function App() {
         workspaces={workspaces}
         hostHome={hostHome}
         attentionTerms={attentionTerms}
+        terminals={terminals}
         onSelectView={selectSidebarView}
         onSelectWorkspace={setSelectedWorkspace}
         onOpenTerminal={openTerminal}
+        onOpenSessionTerminal={openSessionTerminal}
       />
       <main class="flex min-h-0 min-w-0 flex-col bg-canvas">
         <TopStrip

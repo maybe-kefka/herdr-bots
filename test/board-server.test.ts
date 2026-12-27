@@ -233,12 +233,13 @@ test("health is minimal, browser auth exchanges token for an HttpOnly cookie, an
   const { home } = fixture(t);
   const { info } = await startController(t, { home, hcEnabled: false, env: cleanEnv() });
   const health = await fetch(`${info.url}/api/health`).then(response => response.json());
-  assert.deepEqual(Object.keys(health).sort(), ["activeSessions", "autoShutdown", "home", "idleGraceMs", "lifecycle", "ok", "pid", "port", "shutdownAt", "staleBuild"]);
+  assert.deepEqual(Object.keys(health).sort(), ["activeSessions", "autoShutdown", "home", "idleGraceMs", "lifecycle", "ok", "pid", "port", "sessions", "shutdownAt", "staleBuild"]);
   assert.equal(health.ok, true);
   assert.equal(health.idleGraceMs, 30000);
   assert.equal(health.shutdownAt, null);
   assert.equal(health.staleBuild, false);
-  assert.deepEqual(health.lifecycle, { activeSessions: 0, autoShutdown: false, idleGraceMs: 30000, shutdownAt: null, staleBuild: false });
+  assert.deepEqual(health.sessions, []);
+  assert.deepEqual(health.lifecycle, { activeSessions: 0, sessions: [], autoShutdown: false, idleGraceMs: 30000, shutdownAt: null, staleBuild: false });
   assert.equal(health.home, home);
   assert.equal(health.port, info.port);
   assert.equal(health.autoShutdown, false);

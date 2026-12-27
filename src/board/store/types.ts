@@ -1,6 +1,7 @@
 // 看板卡片、投递与服务发现的数据类型。
 export const BOARD_TERMINAL_NAME = "bots-board";
-export const BOARD_PREVIEW_LIMIT = 256 * 1024;
+export const BOARD_PREVIEW_LIMIT = 2 * 1024 * 1024;
+export const BOARD_IMAGE_PREVIEW_LIMIT = 32 * 1024 * 1024;
 
 export type BoardFieldType = "text" | "textarea" | "select" | "multiselect" | "boolean";
 

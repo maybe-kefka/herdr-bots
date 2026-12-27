@@ -36,8 +36,17 @@ export interface BoardSessionLease {
   acquiredAt: string;
 }
 
+export interface BoardLifecycleSession {
+  sessionId: string;
+  hcTerminal: string | null;
+  bot: string | null;
+  home: string;
+  acquiredAt: string;
+}
+
 export interface BoardLifecycleSnapshot {
   activeSessions: number;
+  sessions: BoardLifecycleSession[];
   autoShutdown: boolean;
   idleGraceMs: number;
   shutdownAt: string | null;

@@ -1,9 +1,11 @@
+import { useEffect, useRef, useState } from "preact/hooks";
 import { Icon } from "../../shared/ui/Icon.js";
 import { Dot } from "../../shared/ui/Dot.js";
 import { baseName } from "../../shared/lib/path.js";
 import { connectionBadgeInfo, type BoardLifecycle, type ConnectionBadgeTone } from "../../shared/lib/lifecycle.js";
 import type { BoardView, InboxView } from "../../entities/ask-item/types.js";
 import type { TerminalView } from "../../entities/terminal/types.js";
+import { SessionPopover } from "./SessionPopover.js";
 
 export interface SidebarCounts {
   inbox: number;
@@ -36,9 +38,11 @@ export function Sidebar({
   workspaces,
   hostHome,
   attentionTerms,
+  terminals,
   onSelectView,
   onSelectWorkspace,
   onOpenTerminal,
+  onOpenSessionTerminal,
 }: {
   lifecycle: BoardLifecycle;
   clockNow: number;
@@ -48,12 +52,46 @@ export function Sidebar({
   workspaces: string[];
   hostHome: string | null;
   attentionTerms: TerminalView[];
+  terminals: TerminalView[];
   onSelectView: (view: BoardView) => void;
   onSelectWorkspace: (workspace: string) => void;
   onOpenTerminal: (address: string) => void;
+  onOpenSessionTerminal: (hcTerminal: string) => void;
 }) {
   const badge = connectionBadgeInfo(lifecycle, clockNow);
   const navClass = (active: boolean) => `${NAV_BTN_BASE} ${active ? NAV_BTN_ACTIVE : NAV_BTN_IDLE}`;
+  const [popoverOpen, setPopoverOpen] = useState(false);
+  const popoverOpenRef = useRef(false);
+  const popoverWrapRef = useRef<HTMLDivElement | null>(null);
+  const setPopoverVisibility = (next: boolean) => {
+    popoverOpenRef.current = next;
+    setPopoverOpen(next);
+  };
+
+  // Register global dismissal listeners once on mount and track state synchronously via a ref so
+  // an immediate Esc/outside click right after opening never races effect attachment.
+  useEffect(() => {
+    const onPointerDown = (event: PointerEvent) => {
+      if (!popoverOpenRef.current) return;
+      const target = event.target as Node | null;
+      if (target && popoverWrapRef.current?.contains(target)) return;
+      popoverOpenRef.current = false;
+      setPopoverOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!popoverOpenRef.current || event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      popoverOpenRef.current = false;
+      setPopoverOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, []);
   return (
     <aside class="flex min-h-0 flex-col border-r border-hairline bg-subtle max-[820px]:min-w-0 max-[820px]:border-r-0 max-[820px]:border-b max-[820px]:border-hairline" aria-label="导航与工作区">
       <div class="flex h-[52px] shrink-0 items-center gap-[7px] border-b border-hairline pr-4 pl-5 max-[1180px]:gap-[5px] max-[1180px]:pr-2.5 max-[1180px]:pl-[14px]">
@@ -65,16 +103,33 @@ export function Sidebar({
         </svg>
         <span class="text-[14px] leading-none font-bold tracking-[-0.02em] whitespace-nowrap text-ink">herdr-bots</span>
         <span class="rounded-[5px] border border-hairline bg-surface px-1.5 py-[3px] font-mono text-[10.5px] leading-none whitespace-nowrap text-muted">board</span>
-        <span
-          class={`${CONN_BADGE_BASE} ${CONN_TONES[badge.tone]}`}
-          data-tone={badge.tone}
-          role="status"
-          title={badge.title}
-          aria-label={badge.title}
-          data-active-sessions={lifecycle.activeSessions}
-        >
-          {badge.text}
-        </span>
+        <div class="relative ml-auto" ref={popoverWrapRef}>
+          <span class="sr-only" role="status" aria-live="polite">{badge.text}</span>
+          <button
+            type="button"
+            class={`${CONN_BADGE_BASE} ${CONN_TONES[badge.tone]} cursor-pointer`}
+            data-tone={badge.tone}
+            title={badge.title}
+            aria-label={badge.title}
+            aria-haspopup="dialog"
+            aria-expanded={popoverOpen}
+            aria-controls="board-sessions-popover"
+            data-active-sessions={lifecycle.activeSessions}
+            onClick={() => setPopoverVisibility(!popoverOpenRef.current)}
+          >
+            {badge.text}
+          </button>
+          {popoverOpen ? (
+            <SessionPopover
+              id="board-sessions-popover"
+              lifecycle={lifecycle}
+              clockNow={clockNow}
+              terminals={terminals}
+              onClose={() => setPopoverVisibility(false)}
+              onOpenSessionTerminal={onOpenSessionTerminal}
+            />
+          ) : null}
+        </div>
       </div>
       <div class="flex min-h-0 flex-1 flex-col gap-[22px] overflow-y-auto px-2.5 pt-[14px] pb-16 max-[820px]:gap-3 max-[820px]:px-3 max-[820px]:pt-2.5 max-[820px]:pb-[14px]">
         <nav class="flex flex-col gap-[2px]" aria-label="视图切换">

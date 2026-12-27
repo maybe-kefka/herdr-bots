@@ -188,8 +188,16 @@ export abstract class BoardServerCore {
 
   protected lifecycleSnapshot(): BoardLifecycleSnapshot {
     const countingDown = Boolean(this.autoShutdown && this.everAcquired && this.sessions.size === 0 && this.idleTimer && this.idleShutdownAt);
+    const sessions = [...this.sessions.values()].map(lease => ({
+      sessionId: lease.sessionId,
+      hcTerminal: lease.hcTerminal,
+      bot: lease.bot,
+      home: lease.home,
+      acquiredAt: lease.acquiredAt,
+    }));
     return {
       activeSessions: this.sessions.size,
+      sessions,
       autoShutdown: this.autoShutdown,
       idleGraceMs: this.idleGraceMs,
       shutdownAt: countingDown ? this.idleShutdownAt : null,

@@ -1,7 +1,9 @@
 import { randomBytes } from "node:crypto";
 import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { join, resolve } from "node:path";
-import { BOARD_PREVIEW_LIMIT, type BoardField, type BoardItem } from "./types.js";
+import { extname, join, resolve } from "node:path";
+import {
+  BOARD_IMAGE_PREVIEW_LIMIT, BOARD_PREVIEW_LIMIT, type BoardField, type BoardItem,
+} from "./types.js";
 import { atomicWriteJson, boardItemFile, boardPaths, isDirectory, readJsonFile } from "./paths.js";
 import { canonicalizeFiles, validateAnswers, validateFields } from "./fields.js";
 import { ARTIFACT_ID_PATTERN, readArtifactOrNull } from "./artifacts.js";
@@ -99,13 +101,37 @@ export class BoardFilePreviewError extends Error {
   }
 }
 
-export interface BoardFilePreview {
-  path: string;
-  content: string;
-  size: number;
+export type BoardFilePreviewKind = "text" | "image";
+
+const IMAGE_MIME_BY_EXTENSION: Record<string, string> = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+  ".gif": "image/gif",
+  ".svg": "image/svg+xml",
+  ".bmp": "image/bmp",
+  ".ico": "image/x-icon",
+  ".avif": "image/avif",
+};
+
+interface BoardFileClassification {
+  kind: BoardFilePreviewKind;
+  mime: string;
+  limit: number;
 }
 
-export function readBoardFilePreview(home: string, id: string, path: string): BoardFilePreview {
+function classifyBoardFile(path: string): BoardFileClassification {
+  const mime = IMAGE_MIME_BY_EXTENSION[extname(path).toLowerCase()];
+  if (mime) return { kind: "image", mime, limit: BOARD_IMAGE_PREVIEW_LIMIT };
+  return { kind: "text", mime: "text/plain; charset=utf-8", limit: BOARD_PREVIEW_LIMIT };
+}
+
+function inspectBoardFile(home: string, id: string, path: string): {
+  canonical: string;
+  size: number;
+  classification: BoardFileClassification;
+} {
   let item: BoardItem;
   try {
     item = readBoardItem(home, id);
@@ -131,10 +157,62 @@ export function readBoardFilePreview(home: string, id: string, path: string): Bo
     throw new BoardFilePreviewError("file not found", 404);
   }
   if (!info.isFile()) throw new BoardFilePreviewError("not a regular file", 403);
-  if (info.size > BOARD_PREVIEW_LIMIT) {
-    throw new BoardFilePreviewError("file too large", 413, BOARD_PREVIEW_LIMIT);
+  return { canonical, size: info.size, classification: classifyBoardFile(canonical) };
+}
+
+function boardFileLimitMessage(classification: BoardFileClassification): string {
+  const limitMb = classification.limit / (1024 * 1024);
+  return classification.kind === "image"
+    ? `Image preview limit exceeded: images are limited to ${limitMb} MiB (${limitMb} MB).`
+    : `Text preview limit exceeded: text and code files are limited to ${limitMb} MiB (${limitMb} MB).`;
+}
+
+function assertBoardFileLimit(size: number, classification: BoardFileClassification): void {
+  if (size > classification.limit) {
+    throw new BoardFilePreviewError(boardFileLimitMessage(classification), 413, classification.limit);
   }
-  return { path: canonical, content: readFileSync(canonical, "utf8"), size: info.size };
+}
+
+export interface BoardFilePreview {
+  path: string;
+  kind: BoardFilePreviewKind;
+  mime: string;
+  size: number;
+  content?: string;
+}
+
+export interface BoardFileRaw {
+  mime: string;
+  data: Buffer;
+}
+
+export function readBoardFilePreview(home: string, id: string, path: string): BoardFilePreview {
+  const { canonical, size, classification } = inspectBoardFile(home, id, path);
+  if (classification.kind === "image") {
+    assertBoardFileLimit(size, classification);
+    return { path: canonical, kind: "image", mime: classification.mime, size };
+  }
+  assertBoardFileLimit(size, classification);
+  const buffer = readFileSync(canonical);
+  assertBoardFileLimit(buffer.length, classification);
+  return {
+    path: canonical,
+    kind: "text",
+    mime: classification.mime,
+    size: buffer.length,
+    content: buffer.toString("utf8"),
+  };
+}
+
+export function readBoardFileRaw(home: string, id: string, path: string): BoardFileRaw {
+  const { canonical, size, classification } = inspectBoardFile(home, id, path);
+  if (classification.kind !== "image") {
+    throw new BoardFilePreviewError("Raw preview is only available for image files", 415);
+  }
+  assertBoardFileLimit(size, classification);
+  const data = readFileSync(canonical);
+  assertBoardFileLimit(data.length, classification);
+  return { mime: classification.mime, data };
 }
 
 export function writeBoardItem(home: string, item: BoardItem): BoardItem {
