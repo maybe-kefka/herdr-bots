@@ -34,14 +34,13 @@
     "picocolors": "^1.1.1"
   },
   "devDependencies": {
-    "@earendil-works/pi-tui": "^1.11.0",
+    "@earendil-works/pi-tui": "1.11.0",
     "@tailwindcss/node": "^4.3.5",
     "@tailwindcss/oxide": "^4.3.5",
     "@types/node": "^22.10.0",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/xterm": "^6.0.0",
     "esbuild": "^0.28.2",
-    "lovely-mermaid": "^0.3.3",
     "marked": "^18.4.4",
     "preact": "^11.3.0",
     "tailwindcss": "^4.3.5",

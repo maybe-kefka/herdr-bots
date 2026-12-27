@@ -9,10 +9,9 @@ import { createBoardItem, parseFieldSpec, saveBoardAnswers } from "../dist/board
 import { createBoardServer } from "../dist/board/server/index.js";
 import { createOfflineBoardTuiSource, createOnlineBoardTuiSource, resolveBoardTuiSource } from "../dist/board/tui/data.js";
 import {
-  ActivityFeed, buildAnswers, buildBoardLinkTitle, collectTreeTerminalScope, countScopeStatus,
-  cycleInboxFilter, cycleScope, cycleView, filterActivityEntries, filterItemsByInboxFilter,
-  filterItemsForScope, filterTerminalsForScope, flattenTerminalForest, formatBoardLinkTitle,
-  formatSessionSummary, itemKey, markdownToPlainLines, resolveOpenTarget, stripAnsiEscapes, wrapPreviewContent, type TuiTerminal,
+  buildAnswers, buildBoardLinkTitle, collectTreeTerminalScope, countScopeStatus, cycleInboxFilter,
+  cycleScope, filterItemsByInboxFilter, filterItemsForScope, filterTerminalsForScope,
+  formatBoardLinkTitle, formatSessionSummary, itemKey, resolveOpenTarget, stripAnsiEscapes, type TuiTerminal,
 } from "../dist/board/tui/state.js";
 import { BoardTuiApp, osc52CopySequence, osc8Link, oscTitleSequence, shouldUsePlainTui } from "../dist/board/tui/index.js";
 import type { BoardTuiDataSource } from "../dist/board/tui/data.js";
@@ -83,12 +82,7 @@ test("scope cycling, tree/workspace/all filtering, counts and title formatting",
   assert.equal(cycleScope("tree"), "workspace");
   assert.equal(cycleScope("workspace"), "all");
   assert.equal(cycleScope("all"), "tree");
-  assert.equal(cycleView("inbox"), "tree");
-  assert.equal(cycleView("tree"), "feed");
-  assert.equal(cycleView("feed"), "inbox");
-  assert.equal(cycleInboxFilter("inbox"), "failed");
-  assert.equal(cycleInboxFilter("failed"), "archived");
-  assert.equal(cycleInboxFilter("archived"), "all");
+  assert.equal(cycleInboxFilter("inbox"), "all");
   assert.equal(cycleInboxFilter("all"), "inbox");
 
   const home = "/tmp/ws-a";
@@ -126,14 +120,15 @@ test("scope cycling, tree/workspace/all filtering, counts and title formatting",
   assert.equal(formatBoardLinkTitle(0, 3), "bots-board · 3 阻塞");
   assert.equal(buildBoardLinkTitle(items, terminals, context), "bots-board · 3 待决 · 1 阻塞");
 
-  const inbox = filterItemsByInboxFilter([
+  const allFilterItems = [
     makeItem("open", home, { status: "open" }),
     makeItem("delivering", home, { status: "answered", delivery: { status: "delivering", target: null, attempts: 1 } }),
     makeItem("failed", home, { status: "answered", delivery: { status: "delivery_failed", target: null, attempts: 1, error: "blocked" } }),
     makeItem("archived", home, { status: "answered", delivery: { status: "delivered", target: null, attempts: 1 } }),
-  ], "inbox");
-  assert.deepEqual(inbox.map(i => i.id), ["open", "delivering"]);
-  assert.deepEqual(filterItemsByInboxFilter(inbox, "all").length, 2);
+  ];
+  const inbox = filterItemsByInboxFilter(allFilterItems, "inbox");
+  assert.deepEqual(inbox.map(i => i.id), ["open", "delivering", "failed"]);
+  assert.deepEqual(filterItemsByInboxFilter(allFilterItems, "all").map(i => i.id), ["open", "delivering", "failed", "archived"]);
 });
 
 test("workspace scope stays distinct from all on a shared board with multiple registered workspaces", () => {
@@ -160,28 +155,12 @@ test("workspace scope stays distinct from all on a shared board with multiple re
   assert.deepEqual(countScopeStatus(allItems, allTerminals), { pendingCards: 2, blockedTerminals: 0 });
 });
 
-test("open URL target follows the active view and feed item reference", () => {
+test("open URL target prefers the selected inbox card and falls back to the board link", () => {
   const itemUrl = (id: string) => `http://board/?token=t#item=${id}`;
-  const items = [{ id: "q-1", title: "One" }, { id: "q-2", title: "Two" }];
-  const selectedItem = items[1];
-  assert.deepEqual(resolveOpenTarget({
-    view: "inbox", selectedItem, selectedFeedEntry: null, items, itemUrl, openUrl: "http://board/?token=t",
-  }), { url: itemUrl("q-2"), cardId: "q-2" });
-  assert.deepEqual(resolveOpenTarget({
-    view: "inbox", selectedItem: null, selectedFeedEntry: null, items, itemUrl, openUrl: "http://board/?token=t",
-  }), { url: "http://board/?token=t", cardId: null });
-  assert.deepEqual(resolveOpenTarget({
-    view: "tree", selectedItem, selectedFeedEntry: null, items, itemUrl, openUrl: "http://board/?token=t",
-  }), { url: "http://board/?token=t", cardId: null });
-  assert.deepEqual(resolveOpenTarget({
-    view: "feed", selectedItem, selectedFeedEntry: { ref: { type: "item", id: "q-1" } }, items, itemUrl, openUrl: "http://board/?token=t",
-  }), { url: itemUrl("q-1"), cardId: "q-1" });
-  assert.deepEqual(resolveOpenTarget({
-    view: "feed", selectedItem, selectedFeedEntry: { ref: { type: "terminal", id: "t-1" } }, items, itemUrl, openUrl: "http://board/?token=t",
-  }), { url: "http://board/?token=t", cardId: null });
-  assert.deepEqual(resolveOpenTarget({
-    view: "feed", selectedItem, selectedFeedEntry: { ref: { type: "item", id: "q-missing" } }, items, itemUrl, openUrl: "http://board/?token=t",
-  }), { url: "http://board/?token=t", cardId: null });
+  const selectedItem = { id: "q-2", title: "Two" };
+  assert.deepEqual(resolveOpenTarget({ selectedItem, itemUrl, openUrl: "http://board/?token=t" }), { url: itemUrl("q-2"), cardId: "q-2" });
+  assert.deepEqual(resolveOpenTarget({ selectedItem: null, itemUrl, openUrl: "http://board/?token=t" }), { url: "http://board/?token=t", cardId: null });
+  assert.deepEqual(resolveOpenTarget({ selectedItem, itemUrl: () => null, openUrl: "http://board/?token=t" }), { url: "http://board/?token=t", cardId: null });
 });
 
 test("session summary and plain-mode TUI decision cover countdown, persistent and small terminals", () => {
@@ -244,98 +223,12 @@ test("five field types validate required answers, defaults and draft protection"
   assert.equal(drafts.get(itemKey(updatedItems[0]))?.name, "草稿");
 });
 
-test("activity feed keeps a 200-entry ring and derives terminal, card, delivery and radio events", () => {
-  const feed = new ActivityFeed(200);
-  for (let index = 0; index < 205; index += 1) feed.record("system", `event ${index}`);
-  const snapshot = feed.snapshot();
-  assert.equal(snapshot.length, 200);
-  assert.equal(snapshot[0].text, "event 5");
-  assert.equal(snapshot[199].text, "event 204");
-
-  const scoped = new ActivityFeed(50);
-  const baseTerminals = [makeTerminal("t-tab", { name: "tab", group: "working" })];
-  scoped.ingestTerminals(baseTerminals);
-  const created = scoped.ingestTerminals([...baseTerminals, makeTerminal("t-bot", { name: "bot", parent: "t-tab", group: "working" })]);
-  assert.ok(created.some(entry => entry.text.includes("子终端创建 bot") && entry.text.includes("父 t-tab")));
-  const status = scoped.ingestTerminals([
-    ...baseTerminals,
-    makeTerminal("t-bot", { name: "bot", parent: "t-tab", group: "needs_attention", status: "blocked" }),
-  ]);
-  assert.ok(status.some(entry => /状态切变 bot: working → blocked/.test(entry.text)));
-  const finished = scoped.ingestTerminals([
-    ...baseTerminals,
-    makeTerminal("t-bot", { name: "bot", parent: "t-tab", group: "finished", state: "finished", exitCode: 2 }),
-  ]);
-  assert.ok(finished.some(entry => /终端结束 bot.*exit 2/.test(entry.text)));
-
-  const item = makeItem("q-1", "/tmp/ws", { title: "问题", status: "open" });
-  scoped.ingestItems([item]);
-  const card = scoped.ingestItems([item, makeItem("q-2", "/tmp/ws", { title: "新问题" })]);
-  assert.ok(card.some(entry => entry.text.includes("卡片创建 #q-2 新问题") && entry.ref?.type === "item"));
-  const submitted = scoped.ingestItems([
-    { ...item, status: "answered", delivery: { status: "delivering", target: "t-bot", attempts: 0 } },
-    makeItem("q-2", "/tmp/ws"),
-  ]);
-  assert.ok(submitted.some(entry => entry.text.includes("已提交 #q-1")));
-  assert.ok(submitted.some(entry => entry.text.includes("投递中 #q-1 → t-bot")));
-  const delivered = scoped.ingestItems([
-    { ...item, status: "answered", delivery: { status: "delivered", target: "t-bot", attempts: 1 } },
-    makeItem("q-2", "/tmp/ws"),
-  ]);
-  assert.ok(delivered.some(entry => entry.text.includes("投递成功 #q-1 → t-bot")));
-  const failed = scoped.ingestItems([
-    { ...item, status: "answered", delivery: { status: "delivery_failed", target: "t-bot", attempts: 2, error: "blocked" } },
-    makeItem("q-2", "/tmp/ws"),
-  ]);
-  assert.ok(failed.some(entry => entry.text.includes("投递失败 #q-1 → t-bot") && entry.text.includes("blocked")));
-
-  scoped.recordRadioSend({ address: "t-bot", name: "bot" }, "第一行\n第二行");
-  const radio = scoped.snapshot().at(-1)!;
-  assert.equal(radio.kind, "radio");
-  assert.match(radio.text, /对讲机发送 → bot: 第一行 第二行/);
-  assert.deepEqual(radio.ref, { type: "terminal", id: "t-bot" });
-
-  const visible = filterActivityEntries(scoped.snapshot(), new Set(["q-1"]), new Set(["t-bot"]));
-  assert.equal(visible.some(entry => entry.ref?.type === "item" && entry.ref.id === "q-2"), false);
-  assert.ok(visible.some(entry => entry.ref?.type === "terminal" && entry.ref.id === "t-bot"));
-});
-
-test("terminal forest flatten respects collapse, finished history and scope roots", () => {
-  const terminals: TuiTerminal[] = [
-    makeTerminal("t-root", { name: "root", group: "working" }),
-    makeTerminal("t-child", { name: "child", parent: "t-root", group: "working", turn: 2 }),
-    makeTerminal("t-grand", { name: "grand", parent: "t-child", group: "needs_attention", status: "blocked" }),
-    makeTerminal("t-done", { name: "done", parent: "t-root", state: "finished", group: "finished", exitCode: 0 }),
-  ];
-  const expanded = flattenTerminalForest(terminals, { collapsed: new Set(), finishedExpanded: true });
-  assert.deepEqual(expanded.active.map(e => [e.terminal.address, e.depth]), [
-    ["t-root", 0], ["t-child", 1], ["t-grand", 2],
-  ]);
-  assert.equal(expanded.finishedCount, 1);
-  assert.deepEqual(expanded.finished.map(e => e.terminal.address), ["t-done"]);
-  const collapsed = flattenTerminalForest(terminals, { collapsed: new Set(["t-child"]), finishedExpanded: false });
-  assert.deepEqual(collapsed.active.map(e => e.terminal.address), ["t-root", "t-child"]);
-  assert.equal(collapsed.finished.length, 0);
-  assert.equal(collapsed.finishedCount, 1);
-});
-
-test("attachment preview wraps CJK markdown and plain text within the requested width and title/OSC helpers are safe", () => {
-  const markdown = markdownToPlainLines("# 标题\n\n- 第一项\n- **第二项**\n\n```\n代码\n```\n");
-  assert.ok(markdown.includes("# 标题"));
-  assert.ok(markdown.includes("- 第一项"));
-  assert.ok(markdown.some(line => line.includes("第二项")));
-  assert.ok(markdown.includes("代码"));
-  const wrapped = wrapPreviewContent("说明.md", "# 标题\n\n这是一个很长的中文段落需要清晰折行显示", 12);
-  assert.ok(wrapped.length > 2);
-  for (const line of wrapped) {
-    assert.ok(line.length <= 12 || /[\u4e00-\u9fff]/.test(line), `line should respect width: ${line}`);
-  }
-  const plain = wrapPreviewContent("notes.txt", "line1\r\nline2", 80);
-  assert.deepEqual(plain, ["line1", "line2"]);
+test("title and OSC link helpers sanitize and encode terminal sequences", () => {
   assert.equal(oscTitleSequence("bots-board · 2 待决\n"), "\x1b]0;bots-board · 2 待决\x07\x1b]2;bots-board · 2 待决\x07");
   assert.equal(oscTitleSequence(""), "\x1b]0;bots-board\x07\x1b]2;bots-board\x07");
   const link = osc8Link("https://example.test/a?b=1", "链接");
   assert.ok(link.includes("\x1b]8;;https://example.test/a?b=1") && link.includes("链接"), "OSC 8 link keeps URL and label");
+  assert.equal(osc8Link("https://example.test/a\u0000", "X").includes("\u0000"), false, "OSC 8 strips control characters");
   assert.equal(osc52CopySequence("中文").startsWith("\x1b]52;c;"), true);
 });
 
@@ -433,17 +326,11 @@ test("POST /api/terminals/send uses hc connect terminal.send in unified mode", a
   assert.ok(fake.logs().some(entry => entry.cmd === "connect-send" && entry.terminal === "t-live" && entry.text === "unified 中文"));
 });
 
-test("online and offline TUI sources read, submit and preview items without leaking board state", async t => {
-  const { root, home, fake } = fixture(t);
+test("online and offline TUI sources read, submit and deliver items without leaking board state", async t => {
+  const { home, fake } = fixture(t);
   const env = fake.env(cleanupEnv());
-  const ref = join(home, "ref.md");
-  writeFileSync(ref, "# 参考\n\n中文内容\n", "utf8");
   fake.update(state => {
-    state.terminals.push({
-      address: "t-reply", name: "reply-one", cwd: home, state: "live", status: "idle", labels: {},
-    }, {
-      address: "t-reply2", name: "reply-two", cwd: home, state: "live", status: "idle", labels: {},
-    });
+    state.terminals.push({ address: "t-reply", name: "reply-one", cwd: home, state: "live", status: "idle", labels: {} });
   });
   const fields = [
     parseFieldSpec("note:textarea:备注:required"),
@@ -452,15 +339,7 @@ test("online and offline TUI sources read, submit and preview items without leak
     parseFieldSpec("approve:boolean:批准:required"),
   ];
   const offlineSource = createOfflineBoardTuiSource(home, env);
-  const offlineItem = createBoardItem({
-    home, title: "离线卡片", replyTo: "t-reply", fields, files: [ref], env,
-  });
-  const offlineFile = await offlineSource.fetchFile(offlineItem, ref);
-  assert.match(offlineFile.content, /中文内容/);
-  await assert.rejects(
-    () => offlineSource.fetchFile(offlineItem, join(home, "not-whitelisted.txt")),
-    /whitelist/,
-  );
+  const offlineItem = createBoardItem({ home, title: "离线卡片", replyTo: "t-reply", fields, env });
   const offlineSaved = await offlineSource.submitAnswers(offlineItem, {
     note: "离线填写", pick: "b", checks: ["tests"], approve: true,
   });
@@ -472,12 +351,10 @@ test("online and offline TUI sources read, submit and preview items without leak
   assert.match(deliveredLog.text, /^\[BOARD_REPLY\] id=/);
   assert.match(deliveredLog.text, /note=离线填写/);
   assert.equal((await offlineSource.fetchItems()).some(item => item.id === offlineItem.id), true);
-  await assert.rejects(() => offlineSource.sendTerminal("t-reply", "hi"), /看板未运行/);
+  assert.deepEqual(await offlineSource.fetchTerminals(), { available: false, terminals: [] });
 
-  // Online source connects directly to an isolated board server on port 0.
   const controller = createBoardServer({
-    home, host: "127.0.0.1", port: 0, hcEnabled: true, env,
-    pollIntervalMs: 10000, deliveryIntervalMs: 5000,
+    home, host: "127.0.0.1", port: 0, hcEnabled: true, env, pollIntervalMs: 10000, deliveryIntervalMs: 5000,
   });
   const info = await controller.start();
   t.after(async () => { await controller.stop(); });
@@ -490,23 +367,14 @@ test("online and offline TUI sources read, submit and preview items without leak
   const onlineItems = await onlineSource.fetchItems();
   assert.ok(onlineItems.some(item => item.id === offlineItem.id));
   const onlineTerminals = await onlineSource.fetchTerminals();
-  assert.ok(onlineTerminals.terminals.some(term => term.address === "t-reply2"));
-  const onlineFile = await onlineSource.fetchFile(offlineItem, ref);
-  assert.match(onlineFile.content, /中文内容/);
-  const onlineRead = await onlineSource.readTerminal("t-reply2", 10);
-  assert.equal(typeof onlineRead.output, "string");
-  // Online submit returns the item; delivery proceeds asynchronously via board server events/loop.
-  const onlineItem = createBoardItem({
-    home, title: "在线卡片", replyTo: "t-reply2",
-    fields: [parseFieldSpec("note:text:备注:required")], env,
-  });
+  assert.ok(onlineTerminals.terminals.some(term => term.address === "t-reply"));
+  const onlineItem = createBoardItem({ home, title: "在线卡片", replyTo: "t-reply", fields: [parseFieldSpec("note:text:备注:required")], env });
   const savedOnline = await onlineSource.submitAnswers(onlineItem, { note: "在线填写" });
   assert.equal(savedOnline.status, "answered");
-  // Forward failed delivery to another live terminal.
   const failed = createBoardItem({ home, title: "转发卡片", replyTo: "t-missing", fields: [parseFieldSpec("ok:boolean:OK:required")], env });
   saveBoardAnswers(home, failed.id, { ok: true });
-  const forwarded = await onlineSource.deliverItem({ ...failed, status: "answered" }, "t-reply2");
-  assert.equal(forwarded.delivery.target, "t-reply2");
+  const forwarded = await onlineSource.deliverItem({ ...failed, status: "answered" }, "t-reply");
+  assert.equal(forwarded.delivery.target, "t-reply");
 });
 
 test("online TUI source keeps internal API/SSE on local host:port while publicUrl drives external links", async t => {
@@ -562,7 +430,8 @@ test("root and generated Skill manifests keep the Node runtime baseline and dev-
   const rootPkg = JSON.parse(readFileSync(join(PACKAGE_ROOT, "package.json"), "utf8"));
   assert.deepEqual(rootPkg.engines, { node: ">=22.19.0" });
   assert.deepEqual(Object.keys(rootPkg.dependencies).sort(), ["@clack/prompts", "commander", "jsonc-parser", "picocolors"]);
-  assert.ok(typeof rootPkg.devDependencies["@earendil-works/pi-tui"] === "string");
+  assert.equal(rootPkg.devDependencies["@earendil-works/pi-tui"], "1.11.0");
+  assert.equal(JSON.parse(readFileSync(join(PACKAGE_ROOT, "package-lock.json"), "utf8")).packages["node_modules/@earendil-works/pi-tui"].version, "1.11.0");
   const skillPkg = JSON.parse(readFileSync(join(PACKAGE_ROOT, "skills", "herdr-bots", "package.json"), "utf8"));
   assert.deepEqual(skillPkg.engines, { node: ">=22.19.0" });
   assert.equal("dependencies" in skillPkg, false);
@@ -635,8 +504,6 @@ test("BoardTuiApp keeps an edited draft across SSE item refreshes and submits th
     itemUrl: id => `http://board/?token=t${id ? `#item=${id}` : ""}`,
     fetchItems: async () => [],
     fetchTerminals: async () => ({ available: true, terminals: [] }),
-    fetchWorkspaces: async () => ({ hostHome: draftHome, workspaces: [draftHome] }),
-    fetchFile: async () => ({ content: "" }),
     submitAnswers: async (target, answers) => {
       submitted = answers;
       return {
@@ -647,10 +514,6 @@ test("BoardTuiApp keeps an edited draft across SSE item refreshes and submits th
       };
     },
     deliverItem: async target => target,
-    sendTerminal: async () => undefined,
-    interruptTerminal: async () => undefined,
-    rmTerminal: async () => undefined,
-    readTerminal: async () => ({ output: "" }),
     subscribe: () => () => undefined,
     close: () => undefined,
   };
@@ -701,8 +564,6 @@ test("TUI blocks duplicate and answered-card submissions and only retries failed
     itemUrl: id => `http://board/?token=t${id ? `#item=${id}` : ""}`,
     fetchItems: async () => [],
     fetchTerminals: async () => ({ available: true, terminals: [] }),
-    fetchWorkspaces: async () => ({ hostHome: draftHome, workspaces: [draftHome] }),
-    fetchFile: async () => ({ content: "" }),
     submitAnswers: async (target, answers) => {
       submitCalls += 1;
       return await new Promise(resolvePromise => {
@@ -713,10 +574,6 @@ test("TUI blocks duplicate and answered-card submissions and only retries failed
       });
     },
     deliverItem: async target => { deliverCalls += 1; return target; },
-    sendTerminal: async () => undefined,
-    interruptTerminal: async () => undefined,
-    rmTerminal: async () => undefined,
-    readTerminal: async () => ({ output: "" }),
     subscribe: () => () => undefined,
     close: () => undefined,
   };
@@ -739,7 +596,6 @@ test("TUI blocks duplicate and answered-card submissions and only retries failed
     answers: { note: "done" },
     delivery: { status: "delivered", target: item.replyTo, attempts: 1 },
   }]);
-  app.handleInput("v");
   app.handleInput("v");
   app.handleInput("R");
   app.handleInput("T");
@@ -781,14 +637,8 @@ test("BoardTuiApp stops writing titles and opening overlays after markClosed", t
     itemUrl: id => `http://board/?token=t${id ? `#item=${id}` : ""}`,
     fetchItems: async () => [],
     fetchTerminals: async () => ({ available: true, terminals: [] }),
-    fetchWorkspaces: async () => ({ hostHome: "/tmp/ws-close", workspaces: ["/tmp/ws-close"] }),
-    fetchFile: async () => ({ content: "" }),
     submitAnswers: async target => target,
     deliverItem: async target => target,
-    sendTerminal: async () => undefined,
-    interruptTerminal: async () => undefined,
-    rmTerminal: async () => undefined,
-    readTerminal: async () => ({ output: "" }),
     subscribe: () => () => undefined,
     close: () => undefined,
   };
@@ -811,7 +661,6 @@ test("BoardTuiApp stops writing titles and opening overlays after markClosed", t
   app.handleSourceEvent("items", { items: [{ ...item, status: "open" }] });
   app.setConnection("live");
   app.handleInput("o");
-  app.handleInput("1");
   assert.equal(writes.length, 0, "closed app must not write titles or OSC sequences");
   assert.equal(overlayCalls, overlayBefore, "closed app must not open overlays");
 });
@@ -907,7 +756,9 @@ test("packaged session rules, coordinator template and bots manual stay aligned 
   assert.ok(coordinator.includes("bare `bots inbox` opens the interactive TUI in a terminal"));
   assert.equal(readFileSync(join(bundled, "session-rules.md"), "utf8"), rules);
   assert.equal(readFileSync(join(bundled, "templates", "coordinator", "AGENTS.md"), "utf8"), coordinator);
-  assert.match(BOTS_SKILL_MANUAL, /POST \/api\/terminals\/send[^\n]*hc send`\.$/m);
+  assert.ok(BOTS_SKILL_MANUAL.includes("lightweight packaged inbox TUI"), "manual describes the lightweight inbox TUI");
+  assert.ok(BOTS_SKILL_MANUAL.includes("status bar") && BOTS_SKILL_MANUAL.includes("OSC 8 links"), "manual lists TUI status and OSC 8 links");
+  assert.ok(BOTS_SKILL_MANUAL.includes("bots inbox ls/show/reply"), "manual points non-TTY callers at scriptable inbox commands");
 });
 
 test("BoardTuiApp header renders tokenized OSC 8 clickable links without exposing raw token or plain http text", () => {
@@ -926,14 +777,8 @@ test("BoardTuiApp header renders tokenized OSC 8 clickable links without exposin
     itemUrl: id => (online ? `${openUrl}${id ? `#item=${id}` : ""}` : null),
     fetchItems: async () => [],
     fetchTerminals: async () => ({ available: online, terminals: [] }),
-    fetchWorkspaces: async () => ({ hostHome: "/tmp/ws", workspaces: ["/tmp/ws"] }),
-    fetchFile: async () => ({ content: "" }),
     submitAnswers: async target => target,
     deliverItem: async target => target,
-    sendTerminal: async () => undefined,
-    interruptTerminal: async () => undefined,
-    rmTerminal: async () => undefined,
-    readTerminal: async () => ({ output: "" }),
     subscribe: () => () => undefined,
     close: () => undefined,
   });

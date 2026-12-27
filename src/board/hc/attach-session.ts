@@ -3,9 +3,7 @@ import { EventEmitter } from "node:events";
 import { StringDecoder } from "node:string_decoder";
 import { HC_FRAME_CLOSE, HC_FRAME_CREDIT, HC_FRAME_DATA, HC_FRAME_RESIZE, createHcFrameDecoder, decodeResizePayload, encodeCreditPayload, encodeHcFrame, encodeResizePayload, type HcFrame } from "./codec.js";
 import { describeRpcError, errorFromUnknown, positiveDimension } from "./errors.js";
-import type { HcAttachRequest, HcAttachResult, HcFramedSessionOptions } from "./types.js";
-
-type QueuedEvent = { type: string; payload?: unknown };
+import type { HcAttachRequest, HcAttachResult, HcFramedSessionOptions, QueuedEvent } from "./types.js";
 
 export class HcFramedAttachSession extends EventEmitter {
   private readonly env: NodeJS.ProcessEnv;

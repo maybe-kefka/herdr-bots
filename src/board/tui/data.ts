@@ -1,25 +1,15 @@
 import {
-  BoardFilePreviewError, baseUrlFor, discoverBoard, listBoardItems, postBoardJson, readBoardFilePreview, readBoardItem,
-  saveBoardAnswers, spawnDetachedDelivery, tokenUrlFor, tryDeliverBoardItem, writeBoardItem,
+  baseUrlFor, discoverBoard, listBoardItems, postBoardJson, readBoardItem, saveBoardAnswers,
+  spawnDetachedDelivery, tokenUrlFor, tryDeliverBoardItem, writeBoardItem,
   type BoardItem, type BoardServerInfo,
 } from "../store/index.js";
 import type { BoardTerminalView } from "../shared/terminal-types.js";
 import { resolveBoardSettings } from "../../config/board-config.js";
-
 export type TuiConnectionState = "live" | "reconnecting" | "offline";
-
 export interface TuiDataSourceEventHandlers {
   onEvent(event: string, data: unknown): void;
   onState(state: TuiConnectionState): void;
 }
-
-export interface TerminalReadResult {
-  output: string;
-  complete?: unknown;
-  cols?: number | null;
-  rows?: number | null;
-}
-
 export interface BoardTuiDataSource {
   readonly kind: "online" | "offline";
   readonly home: string;
@@ -29,18 +19,11 @@ export interface BoardTuiDataSource {
   itemUrl(itemId?: string): string | null;
   fetchItems(): Promise<BoardItem[]>;
   fetchTerminals(): Promise<{ available: boolean; terminals: BoardTerminalView[] }>;
-  fetchWorkspaces(): Promise<{ hostHome: string; workspaces: string[] }>;
-  fetchFile(item: Pick<BoardItem, "home" | "id">, path: string): Promise<{ content: string; size?: number }>;
   submitAnswers(item: BoardItem, answers: Record<string, unknown>): Promise<BoardItem>;
   deliverItem(item: BoardItem, replyTo?: string | null): Promise<BoardItem>;
-  sendTerminal(id: string, text: string): Promise<unknown>;
-  interruptTerminal(id: string): Promise<unknown>;
-  rmTerminal(id: string): Promise<unknown>;
-  readTerminal(id: string, lines?: number): Promise<TerminalReadResult>;
   subscribe(handlers: TuiDataSourceEventHandlers): () => void;
   close(): void;
 }
-
 export class BoardTuiHttpError extends Error {
   statusCode: number;
   constructor(message: string, statusCode: number) {
@@ -49,15 +32,12 @@ export class BoardTuiHttpError extends Error {
     this.statusCode = statusCode;
   }
 }
-
 function apiBase(info: BoardServerInfo): string {
   return baseUrlFor(info.host, info.port).replace(/\/+$/, "");
 }
-
 function displayBase(info: BoardServerInfo): string {
   return baseUrlFor(info.host, info.port, info.publicUrl).replace(/\/+$/, "");
 }
-
 async function jsonRequest<T>(
   info: BoardServerInfo,
   path: string,
@@ -88,7 +68,6 @@ async function jsonRequest<T>(
   }
   return payload as T;
 }
-
 export function createOnlineBoardTuiSource(
   info: BoardServerInfo,
   options: { home: string } = { home: "" },
@@ -97,8 +76,7 @@ export function createOnlineBoardTuiSource(
   let closed = false;
   let activeAbort: AbortController | null = null;
   let retryTimer: NodeJS.Timeout | null = null;
-
-  const source: BoardTuiDataSource = {
+  return {
     kind: "online",
     home,
     boardInfo: info,
@@ -115,18 +93,6 @@ export function createOnlineBoardTuiSource(
       const data = await jsonRequest<{ available?: boolean; terminals?: BoardTerminalView[] }>(info, "/api/terminals?scope=all");
       return { available: Boolean(data.available), terminals: Array.isArray(data.terminals) ? data.terminals : [] };
     },
-    async fetchWorkspaces() {
-      const data = await jsonRequest<{ hostHome?: string; workspaces?: string[] }>(info, "/api/workspaces");
-      return {
-        hostHome: typeof data.hostHome === "string" ? data.hostHome : info.home,
-        workspaces: Array.isArray(data.workspaces) ? data.workspaces.filter((entry): entry is string => typeof entry === "string") : [],
-      };
-    },
-    async fetchFile(item, path) {
-      const query = new URLSearchParams({ home: item.home, id: item.id, path });
-      const data = await jsonRequest<{ content?: string; size?: number }>(info, `/api/items/file?${query.toString()}`);
-      return { content: typeof data.content === "string" ? data.content : "", size: data.size };
-    },
     async submitAnswers(item, answers) {
       const data = await jsonRequest<{ item?: BoardItem }>(info, "/api/items/submit", {
         method: "POST", body: { home: item.home, id: item.id, answers },
@@ -140,33 +106,6 @@ export function createOnlineBoardTuiSource(
       const data = await jsonRequest<{ item?: BoardItem }>(info, "/api/items/deliver", { method: "POST", body });
       if (!data.item) throw new BoardTuiHttpError("看板未返回更新后的卡片", 502);
       return data.item;
-    },
-    async sendTerminal(id, text) {
-      const data = await jsonRequest<{ ok?: boolean; result?: unknown }>(info, "/api/terminals/send", {
-        method: "POST", body: { id, text },
-      });
-      return data.result ?? data;
-    },
-    async interruptTerminal(id) {
-      const data = await jsonRequest<{ ok?: boolean; result?: unknown }>(info, "/api/terminals/interrupt", {
-        method: "POST", body: { id },
-      });
-      return data.result ?? data;
-    },
-    async rmTerminal(id) {
-      return await jsonRequest(info, "/api/terminals/rm", { method: "POST", body: { id } });
-    },
-    async readTerminal(id, lines = 200) {
-      const query = new URLSearchParams({ id, lines: String(lines) });
-      const data = await jsonRequest<{ output?: string; complete?: unknown; cols?: number | null; rows?: number | null }>(
-        info, `/api/terminals/read?${query.toString()}`, { timeoutMs: 10000 },
-      );
-      return {
-        output: typeof data.output === "string" ? data.output : "",
-        complete: data.complete,
-        cols: data.cols,
-        rows: data.rows,
-      };
     },
     subscribe(handlers) {
       const run = async (): Promise<void> => {
@@ -232,19 +171,7 @@ export function createOnlineBoardTuiSource(
       retryTimer = null;
     },
   };
-  return source;
 }
-
-function offlineFilePreview(item: Pick<BoardItem, "home" | "id">, path: string): { content: string; size: number } {
-  try {
-    const preview = readBoardFilePreview(item.home, item.id, path);
-    return { content: preview.content, size: preview.size };
-  } catch (error) {
-    if (error instanceof BoardFilePreviewError) throw new BoardTuiHttpError(error.message, error.statusCode);
-    throw new BoardTuiHttpError(error instanceof Error ? error.message : String(error), 500);
-  }
-}
-
 export function createOfflineBoardTuiSource(home: string, env: NodeJS.ProcessEnv = process.env): BoardTuiDataSource {
   let closed = false;
   return {
@@ -260,12 +187,6 @@ export function createOfflineBoardTuiSource(home: string, env: NodeJS.ProcessEnv
     async fetchTerminals() {
       return { available: false, terminals: [] };
     },
-    async fetchWorkspaces() {
-      return { hostHome: home, workspaces: [home] };
-    },
-    async fetchFile(item, path) {
-      return offlineFilePreview(item, path);
-    },
     async submitAnswers(item, answers) {
       saveBoardAnswers(home, item.id, answers);
       const attempted = tryDeliverBoardItem(home, item.id, { env });
@@ -278,11 +199,7 @@ export function createOfflineBoardTuiSource(home: string, env: NodeJS.ProcessEnv
       if (replyTo) {
         current = writeBoardItem(home, {
           ...current,
-          delivery: {
-            status: "delivering",
-            target: replyTo,
-            attempts: current.delivery?.attempts ?? 0,
-          },
+          delivery: { status: "delivering", target: replyTo, attempts: current.delivery?.attempts ?? 0 },
         });
       } else if (current.delivery?.status !== "delivering") {
         current = writeBoardItem(home, {
@@ -297,18 +214,6 @@ export function createOfflineBoardTuiSource(home: string, env: NodeJS.ProcessEnv
       const delivered = tryDeliverBoardItem(home, item.id, { env, ...(replyTo ? { target: replyTo } : {}) });
       if (delivered.delivery.status === "delivering") spawnDetachedDelivery(home, item.id);
       return delivered;
-    },
-    async sendTerminal() {
-      throw new BoardTuiHttpError("看板未运行，无法控制终端", 503);
-    },
-    async interruptTerminal() {
-      throw new BoardTuiHttpError("看板未运行，无法控制终端", 503);
-    },
-    async rmTerminal() {
-      throw new BoardTuiHttpError("看板未运行，无法控制终端", 503);
-    },
-    async readTerminal() {
-      throw new BoardTuiHttpError("看板未运行，无法读取终端", 503);
     },
     subscribe(handlers) {
       handlers.onState("offline");
@@ -328,7 +233,6 @@ export function createOfflineBoardTuiSource(home: string, env: NodeJS.ProcessEnv
     },
   };
 }
-
 export async function resolveBoardTuiSource(options: {
   home: string;
   env?: NodeJS.ProcessEnv;

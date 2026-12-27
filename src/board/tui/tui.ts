@@ -1,14 +1,11 @@
 // TUI 控制器与运行入口。
-import {
-  Key, matchesKey, ProcessTerminal, TuiAltScreen,
-  } from "./pi-tui.js";
+import { Key, matchesKey, ProcessTerminal } from "./pi-tui.js";
 import type { BoardTuiDataSource } from "./data.js";
-import { BoardTuiApp } from "./app.js";
-import type { BoardTuiOptions } from "./app-base.js";
-
+import { BoardTuiApp } from "./render.js";
+import type { BoardTuiOptions } from "./app.js";
+import { fitText } from "./ansi.js";
 export class BoardTui {
   private readonly terminal: ProcessTerminal;
-  private readonly tui: TuiAltScreen;
   private readonly app: BoardTuiApp;
   private readonly source: BoardTuiDataSource;
   private readonly stdout: NodeJS.WriteStream;
@@ -16,55 +13,55 @@ export class BoardTui {
   private started = false;
   private stopped = false;
   private unsubscribe: (() => void) | null = null;
+  private focusTarget: { focused: boolean } | null = null;
+  private overlayStates = new Set<{ hidden: boolean }>();
   private pollTimer: NodeJS.Timeout | null = null;
   private clockTimer: NodeJS.Timeout | null = null;
-
   constructor(options: BoardTuiOptions) {
     this.source = options.source;
     this.stdout = options.stdout ?? process.stdout;
     this.onQuit = options.onQuit ?? (() => undefined);
     this.terminal = new ProcessTerminal();
-    this.tui = new TuiAltScreen(this.terminal);
-    this.app = new BoardTuiApp(
-      this.tui,
-      options,
-      () => this.terminal.columns || this.stdout.columns || 80,
-      () => this.terminal.rows || this.stdout.rows || 24,
-    );
+    this.app = new BoardTuiApp(this, options, () => this.terminal.columns || this.stdout.columns || 80, () => this.terminal.rows || this.stdout.rows || 24);
   }
-
   start(): void {
     if (this.started || this.stopped) return;
     this.started = true;
-    this.tui.addChild(this.app);
-    this.tui.setFocus(this.app);
-    this.tui.addInputListener(data => {
-      if (matchesKey(data, Key.ctrl("c"))) {
-        this.onQuit();
-        return { consume: true };
-      }
-      return undefined;
-    });
-    this.tui.setSuspendSignalHandler(() => {
-      this.onQuit();
-    });
-    this.tui.start();
+    this.terminal.start(data => {
+      if (matchesKey(data, Key.ctrl("c"))) { this.onQuit(); return; }
+      this.app.handleTerminalInput(data);
+      this.render();
+    }, () => this.render());
+    this.stdout.write("\x1b[?1049h\x1b[?25l");
+    this.render();
     this.unsubscribe = this.source.subscribe({
-      onEvent: (event, data) => this.app.handleSourceEvent(event, data),
-      onState: state => this.app.setConnection(state),
+      onEvent: (event, data) => { this.app.handleSourceEvent(event, data); this.render(); },
+      onState: state => { this.app.setConnection(state); this.render(); },
     });
-    this.pollTimer = setInterval(() => {
-      if (this.stopped) return;
-      if (this.app.stateNeedsPoll()) void this.app.refreshData();
-    }, 5000);
-    this.pollTimer.unref?.();
-    this.clockTimer = setInterval(() => {
-      if (!this.stopped) this.tui.requestRender();
-    }, 1000);
-    this.clockTimer.unref?.();
+    this.pollTimer = setInterval(() => { if (!this.stopped && this.app.stateNeedsPoll()) void this.app.refreshData(); }, 5000); this.pollTimer.unref?.();
+    this.clockTimer = setInterval(() => { if (!this.stopped) this.render(); }, 1000); this.clockTimer.unref?.();
     void this.app.refreshData();
   }
-
+  requestRender(): void { this.render(); }
+  setFocus(component: unknown): void {
+    const next = component && typeof component === "object" && "focused" in component ? component as { focused: boolean } : null;
+    if (this.focusTarget && this.focusTarget !== next) this.focusTarget.focused = false;
+    this.focusTarget = next;
+    if (next) next.focused = true;
+  }
+  showOverlay(component: unknown, _options?: unknown): import("./pi-tui.js").OverlayHandle {
+    const state = { hidden: false };
+    this.overlayStates.add(state);
+    return { hide: () => { state.hidden = true; this.overlayStates.delete(state); }, setHidden: hidden => { state.hidden = Boolean(hidden); }, isHidden: () => state.hidden, focus: () => this.setFocus(component), unfocus: () => { if (this.focusTarget === (component as { focused: boolean })) this.focusTarget = null; }, isFocused: () => this.focusTarget === (component as { focused: boolean }), getBounds: () => undefined };
+  }
+  render(): void {
+    if (this.stopped || !this.started) return;
+    const cols = Math.max(20, this.terminal.columns || this.stdout.columns || 80);
+    const rows = Math.max(6, this.terminal.rows || this.stdout.rows || 24);
+    const lines = this.app.renderScreen(cols, rows).slice(0, rows).map(line => fitText(line, cols));
+    while (lines.length < rows) lines.push("");
+    try { this.stdout.write(`\x1b[H\x1b[2J${lines.join("\r\n")}`); } catch { /* terminal closed */ }
+  }
   stop(): void {
     if (this.stopped) return;
     this.stopped = true;
@@ -74,15 +71,12 @@ export class BoardTui {
     if (this.clockTimer) { clearInterval(this.clockTimer); this.clockTimer = null; }
     try { this.source.close(); } catch { /* ignore */ }
     if (this.started) {
-      try { this.tui.stop({ preserveScreen: true }); } catch { /* terminal already closed */ }
+      try { this.terminal.stop(); } catch { /* terminal already closed */ }
+      try { this.stdout.write("\x1b[0m\x1b[?25h\x1b[?1049l"); } catch { /* ignore */ }
     }
     this.app.restoreTitle();
-    try { this.stdout.write("\x1b[0m\x1b[?25h"); } catch { /* ignore */ }
   }
-
-  get isStopped(): boolean { return this.stopped; }
 }
-
 export async function runBoardTui(options: BoardTuiOptions): Promise<number> {
   return await new Promise<number>(resolvePromise => {
     let resolved = false;

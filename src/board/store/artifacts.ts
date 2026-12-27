@@ -134,17 +134,16 @@ function classifyLocalTarget(source: string, entryOption?: string | null): { kin
     }
     return { kind: artifactKindForFile(source), entry: null };
   }
-  const htmlAlias = "index.html";
   if (entryOption !== undefined && entryOption !== null && String(entryOption).trim() !== "") {
     const chosen = normalizeRelative(String(entryOption));
     const resolved = resolveEntryFile(source, chosen);
     return { kind: "html", entry: resolved.relative };
   }
-  const defaultEntry = join(source, htmlAlias);
+  const defaultEntry = join(source, "index.html");
   if (existsSync(defaultEntry)) {
     try {
       const real = realpathSync(defaultEntry);
-      if (isInsideDir(real, source) && statSync(real).isFile()) return { kind: "html", entry: htmlAlias };
+      if (isInsideDir(real, source) && statSync(real).isFile()) return { kind: "html", entry: "index.html" };
     } catch { /* fall through to directory classification */ }
   }
   if (directoryHasImages(source)) return { kind: "images", entry: null };

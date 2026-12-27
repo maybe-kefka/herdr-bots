@@ -1,5 +1,5 @@
 import { h, type VNode } from "preact";
-import { renderSafeMarkdown, type SafeMarkdownNode } from "../../../core/board-markdown.js";
+import { renderSafeMarkdown, type SafeMarkdownNode } from "../../../board/shared/markdown.js";
 
 function renderNode(node: SafeMarkdownNode, index: number): VNode | string {
   if (node.kind === "text") return node.text;

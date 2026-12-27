@@ -68,6 +68,12 @@ function fixture(t: TestContext): SmokeFixture {
       spawnSync("hc", ["kill", id], { env, encoding: "utf8", timeout: 5000 });
       spawnSync("hc", ["rm", id], { env, encoding: "utf8", timeout: 5000 });
     }
+    const listing = spawnSync("hc", ["ls", "--all", "--json"], { env, encoding: "utf8", timeout: 5000 });
+    if (listing.status === 0) {
+      const parsed = JSON.parse(listing.stdout) as { terminals?: Array<{ name?: string }> };
+      const leftovers = (parsed.terminals ?? []).filter(entry => String(entry.name ?? "").startsWith("hb-smoke-"));
+      assert.deepEqual(leftovers, [], "hc must have no hb-smoke test terminal residue");
+    }
     rmSync(root, { recursive: true, force: true });
   });
   return { root, home, env, terminalIds };
@@ -118,7 +124,7 @@ function uniqueName(prefix: string): string {
   return `${prefix}-${process.pid}-${Date.now().toString(36)}`.toLowerCase().replace(/[^a-z0-9_-]/g, "-").slice(0, 32);
 }
 
-test("real hc PTY smoke: packaged board-link TUI renders tree/preview, submits all field types, delivers [BOARD_REPLY] and exits cleanly", { skip: SKIP }, async t => {
+test("real hc PTY smoke: packaged board-link TUI keeps status/link, submits all field types, delivers [BOARD_REPLY] and releases the lease", { skip: SKIP }, async t => {
   const fx = fixture(t);
   const { root, home, env, terminalIds } = fx;
   const controller = createBoardServer({
@@ -131,10 +137,9 @@ test("real hc PTY smoke: packaged board-link TUI renders tree/preview, submits a
   const headers = { Authorization: `Bearer ${info.token}`, "Content-Type": "application/json" };
   await fetch(`${base}/api/workspaces/register`, { method: "POST", headers, body: JSON.stringify({ home }) });
 
-  const parentMarker = join(root, "parent.input");
-  const parentScript = `const fs=require("node:fs");process.stdin.setEncoding("utf8");process.stdin.on("data",d=>fs.appendFileSync(${JSON.stringify(parentMarker)},d));setInterval(()=>{},60000);`;
-  const parentId = startHcTerminal(fx, home, uniqueName("hb-smoke-parent"), [process.execPath, "-e", parentScript]);
-
+  const parentId = startHcTerminal(fx, home, uniqueName("hb-smoke-parent"), [
+    process.execPath, "-e", "setInterval(()=>{},60000)",
+  ]);
   const replyMarker = join(root, "reply.input");
   const replyScript = `const fs=require("node:fs");process.stdin.setEncoding("utf8");process.stdin.on("data",d=>fs.appendFileSync(${JSON.stringify(replyMarker)},d));process.stdout.write("reply ready\\n");setInterval(()=>{},60000);`;
   const replyName = uniqueName("hb-smoke-reply");
@@ -143,8 +148,6 @@ test("real hc PTY smoke: packaged board-link TUI renders tree/preview, submits a
 
   const refPath = join(home, "brief.md");
   writeFileSync(refPath, "# 中文附件\n\n这里是只读附件预览内容。\n", "utf8");
-  const mermaidPath = join(home, "diagram.md");
-  writeFileSync(mermaidPath, "# 图表附件\n\n```mermaid\nsequenceDiagram\n  participant U as 用户\n  participant B as Bot\n  U->>B: bots ask\n  B-->>U: [BOARD_REPLY]\n```\n\n图表说明。\n", "utf8");
   const fields = [
     parseFieldSpec("name:text:姓名:required"),
     parseFieldSpec("note:textarea:备注:required"),
@@ -153,20 +156,13 @@ test("real hc PTY smoke: packaged board-link TUI renders tree/preview, submits a
     parseFieldSpec("ok:boolean:批准:required"),
   ];
   const item = createBoardItem({
-    home,
-    title: "TUI 冒烟卡片",
-    summary: "真实 PTY 表单提交",
-    replyTo: replyId,
-    fields,
-    files: [refPath, mermaidPath],
-    env,
+    home, title: "TUI 冒烟卡片", summary: "真实 PTY 表单提交", replyTo: replyId, fields, files: [refPath], env,
   });
 
   const linkName = uniqueName("hb-smoke-link");
   const linkId = startHcTerminal(fx, home, linkName, [
     process.execPath, BIN, "board", "--internal-link",
-    "--home", home,
-    "--internal-board-home", home,
+    "--home", home, "--internal-board-home", home,
     "--internal-session-id", `smoke-${process.pid}`,
     "--internal-parent-tab", parentId,
     "--internal-bot", "echoer",
@@ -174,79 +170,44 @@ test("real hc PTY smoke: packaged board-link TUI renders tree/preview, submits a
 
   await waitFor(() => hcRead(fx, linkId), screen => screen.includes("herdr-bots board") && screen.includes("TUI 冒烟卡片"), 9000, "board-link TUI initial render");
   const initialScreen = hcRead(fx, linkId);
-  assert.match(initialScreen, /收件箱/, "TUI top view tab renders");
+  assert.match(initialScreen, /收件箱/, "inbox view renders");
   assert.match(initialScreen, /范围: 本树/, "default scope is current Bot tree");
   assert.match(initialScreen, /待决 1/, "pending count renders");
   assert.match(initialScreen, /SSE 实时/, "SSE connected state renders");
+  assert.ok(initialScreen.includes(refPath), "full attachment path renders in detail");
+  assert.match(initialScreen, /Web UI 预览/, "attachment hint points to Web UI");
   assert.doesNotMatch(initialScreen, /TypeError|Error:|ReferenceError/, "TUI render must not contain runtime errors");
 
   await waitFor(async () => (hcGet(fx, linkId)?.title as string | undefined) ?? "", title => title.includes("1 待决") && title.includes("1 阻塞"), 5000, "OSC title shows pending/blocked counts");
 
-  // Tree view shows the real hc parent/child terminals with groups and turn information.
-  hcKeys(fx, linkId, "2");
-  await waitFor(() => hcRead(fx, linkId), screen => screen.includes("j/k 终端") && (screen.includes(replyName) || screen.includes(replyId)), 5000, "tree view renders child terminal");
-  const treeScreen = hcRead(fx, linkId);
-  assert.match(treeScreen, /需关注|运行中|空闲/, "tree view renders group labels");
-
-  // Quick console actions use the real hc endpoints: p opens a scrollable peek, m sends via POST /api/terminals/send.
-  hcKeys(fx, linkId, "p");
-  await waitFor(() => hcRead(fx, linkId), screen => screen.includes("窥屏") && screen.includes("j/k 滚动"), 5000, "peek preview modal");
-  hcKeys(fx, linkId, "esc");
-  await waitFor(() => hcRead(fx, linkId), screen => !screen.includes("j/k 滚动") && screen.includes("j/k 终端"), 4000, "close peek preview");
-  hcKeys(fx, linkId, "m");
-  await waitFor(() => hcRead(fx, linkId), screen => screen.includes("快捷插话"), 4000, "quick send modal");
-  hcSend(fx, linkId, "ping-from-tui");
-  await waitFor(() => {
-    const parentInput = existsSync(parentMarker) ? readFileSync(parentMarker, "utf8") : "";
-    const replyInput = existsSync(replyMarker) ? readFileSync(replyMarker, "utf8") : "";
-    return `${parentInput}${replyInput}`;
-  }, text => text.includes("ping-from-tui"), 8000, "quick send reaches live terminal via /api/terminals/send");
-  await waitFor(() => hcRead(fx, linkId), screen => !screen.includes("快捷插话") && screen.includes("j/k 终端"), 4000, "quick send modal closes");
-
-  hcKeys(fx, linkId, "1");
-  await waitFor(() => hcRead(fx, linkId), screen => screen.includes("j/k 选卡") && screen.includes("TUI 冒烟卡片"), 4000, "return to inbox view");
-
-  // Attachment preview overlay loads through the whitelisted file endpoint.
-  hcKeys(fx, linkId, "f");
-  await waitFor(() => hcRead(fx, linkId), screen => screen.includes("附件预览") && screen.includes("中文附件"), 5000, "attachment preview overlay");
-  hcKeys(fx, linkId, "]");
-  await waitFor(() => hcRead(fx, linkId), screen =>
-    screen.includes("附件预览") && screen.includes("图表附件") && /[┬┴├┤]/.test(screen) && screen.includes("bots ask"),
-  6000, "markdown attachment preview renders mermaid box art");
-  const mermaidPreview = hcRead(fx, linkId);
-  assert.equal(/Mermaid 渲染失败/.test(mermaidPreview), false, "valid mermaid attachment must render without fallback");
-  assert.doesNotMatch(mermaidPreview, /TypeError|Error:|ReferenceError/);
-  hcKeys(fx, linkId, "esc");
-  await waitFor(() => hcRead(fx, linkId), screen => !screen.includes("附件预览"), 4000, "close preview overlay");
-
   // Drive all five field types with real key/input events.
-  hcKeys(fx, linkId, "enter");       // focus form
+  hcKeys(fx, linkId, "enter");
   await waitFor(() => hcRead(fx, linkId), screen => screen.includes("> 姓名"), 3000, "form focus");
-  hcKeys(fx, linkId, "enter");       // edit text
+  hcKeys(fx, linkId, "enter");
   await waitFor(() => hcRead(fx, linkId), screen => screen.includes("文本输入"), 3000, "text input modal");
   hcSend(fx, linkId, "张三");
   await waitFor(() => hcRead(fx, linkId), screen => screen.includes("张三") && !screen.includes("文本输入"), 4000, "text input saved");
-
   hcKeys(fx, linkId, "down");
+  await waitFor(() => hcRead(fx, linkId), screen => screen.includes("> 备注"), 3000, "textarea field focused");
   hcKeys(fx, linkId, "enter");
   await waitFor(() => hcRead(fx, linkId), screen => screen.includes("多行输入"), 3000, "textarea modal");
   hcSend(fx, linkId, "中文备注");
   await waitFor(() => hcRead(fx, linkId), screen => screen.includes("中文备注") && !screen.includes("多行输入"), 4000, "textarea saved");
-
   hcKeys(fx, linkId, "down");
+  await waitFor(() => hcRead(fx, linkId), screen => screen.includes("> 选择"), 3000, "select field focused");
   hcKeys(fx, linkId, "enter");
   await waitFor(() => hcRead(fx, linkId), screen => screen.includes("单选"), 3000, "select modal");
   hcKeys(fx, linkId, "enter");
   await waitFor(() => hcRead(fx, linkId), screen => screen.includes("选择* [select] = a"), 4000, "select value saved");
-
   hcKeys(fx, linkId, "down");
+  await waitFor(() => hcRead(fx, linkId), screen => screen.includes("> 检查"), 3000, "multiselect field focused");
   hcKeys(fx, linkId, "enter");
   await waitFor(() => hcRead(fx, linkId), screen => screen.includes("多选"), 3000, "multiselect modal");
   hcKeys(fx, linkId, "space");
   hcKeys(fx, linkId, "enter");
   await waitFor(() => hcRead(fx, linkId), screen => screen.includes("检查* [multiselect] = lint"), 4000, "multiselect value saved");
-
   hcKeys(fx, linkId, "down");
+  await waitFor(() => hcRead(fx, linkId), screen => screen.includes("> 批准"), 3000, "boolean field focused");
   hcKeys(fx, linkId, "enter");
   await waitFor(() => hcRead(fx, linkId), screen => screen.includes("批准* [boolean] = 是"), 3000, "boolean toggled");
 
@@ -269,34 +230,16 @@ test("real hc PTY smoke: packaged board-link TUI renders tree/preview, submits a
   assert.match(replyText, /checks=lint/);
   assert.match(replyText, /ok=true/);
   await waitFor(async () => {
-    try { const itemData = readBoardItem(home, item.id); return itemData.delivery.status; } catch { return "missing"; }
+    try { return readBoardItem(home, item.id).delivery.status; } catch { return "missing"; }
   }, status => status === "delivered", 5000, "delivery status delivered");
   await waitFor(async () => (hcGet(fx, linkId)?.title as string | undefined) ?? "", title => title === "bots-board", 5000, "OSC title restores to bots-board after counts clear");
 
-  // Activity feed toggles to the Mermaid sequence diagram and back to the list.
-  hcKeys(fx, linkId, "3");
-  await waitFor(() => hcRead(fx, linkId), screen => screen.includes("g 切图/列表") && screen.includes("[BOARD_REPLY]"), 5000, "feed view shows delivery events");
-  hcKeys(fx, linkId, "g");
-  await waitFor(() => hcRead(fx, linkId), screen =>
-    screen.includes("Mermaid 时序图") && /[┬┴├┤]/.test(screen) && screen.includes("用户"),
-  6000, "feed view renders mermaid diagram");
-  const feedDiagram = hcRead(fx, linkId);
-  assert.equal(/Mermaid 渲染失败/.test(feedDiagram), false, "feed diagram must render without fallback");
-  assert.doesNotMatch(feedDiagram, /TypeError|Error:|ReferenceError/);
-  hcKeys(fx, linkId, "j");
-  hcKeys(fx, linkId, "g");
-  await waitFor(() => hcRead(fx, linkId), screen =>
-    !screen.includes("Mermaid 时序图") && screen.includes("g 切图/列表") && screen.includes("[BOARD_REPLY]"),
-  5000, "feed view returns to event list");
-  hcKeys(fx, linkId, "1");
-  await waitFor(() => hcRead(fx, linkId), screen => screen.includes("j/k 选卡"), 4000, "return to inbox before quitting");
-
-  // The TUI stayed alive and no longer needs a lease; q exits cleanly and releases the lease.
+  const healthBefore = await (await fetch(`${base}/api/health`)).json() as { activeSessions?: number };
+  assert.ok((healthBefore.activeSessions ?? 0) >= 1, "board-link holds an active lease before quit");
   assert.equal(hcGet(fx, linkId)?.state, "live");
   hcKeys(fx, linkId, "q");
   await waitFor(async () => {
-    const response = await fetch(`${base}/api/health`);
-    const data = await response.json() as { activeSessions?: number };
+    const data = await (await fetch(`${base}/api/health`)).json() as { activeSessions?: number };
     return data.activeSessions ?? -1;
   }, count => count === 0, 6000, "q exits board-link and releases lease");
   await waitFor(() => hcGet(fx, linkId), value => value === null || value.state !== "live", 5000, "board-link terminal exits");
@@ -304,7 +247,6 @@ test("real hc PTY smoke: packaged board-link TUI renders tree/preview, submits a
   const finalRead = hcRead(fx, linkId);
   assert.ok(!/ReferenceError|TypeError/.test(finalRead));
 
-  // Explicitly clean up every test terminal and verify no test residue remains in hc.
   const cleanupIds = terminalIds.slice().reverse();
   for (const id of cleanupIds) {
     spawnSync("hc", ["kill", id], { env, encoding: "utf8", timeout: 5000 });

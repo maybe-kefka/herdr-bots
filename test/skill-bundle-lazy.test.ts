@@ -56,10 +56,9 @@ test("packaged split skill runs from an external zero-node_modules copy and ligh
     const source = readFileSync(join(chunksDir, name), "utf8");
     const isTui = source.includes("BoardTuiApp");
     const isServer = source.includes("createBoardServer");
-    const isMermaid = source.includes("DEFAULT_THEME") && source.includes("toAnsi");
-    if (isTui || isServer || isMermaid) heavyNames.add(name);
+    if (isTui || isServer) heavyNames.add(name);
   }
-  assert.ok(heavyNames.size >= 3, `expected tui, mermaid and server heavy chunks; got ${[...heavyNames].join(", ")}`);
+  assert.ok(heavyNames.size >= 2, `expected tui and server heavy chunks; got ${[...heavyNames].join(", ")}`);
 
   const logFile = join(root, "load.log");
   const hook = join(root, "load-log.mjs");

@@ -2,17 +2,17 @@ import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import test from "node:test";
-import { PACKAGE_ROOT } from "../dist/core/paths.js";
+import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
 
 const boardUi = join(PACKAGE_ROOT, "src", "board-ui");
 const LAYERS: Record<string, number> = { shared: 0, entities: 1, features: 2, widgets: 3, app: 4 };
-const ALLOWED_CORE_MODULES = new Set([
-  "board-markdown.ts",
+const ALLOWED_SHARED_MODULES = new Set([
+  "markdown.ts",
   "terminal-scroll.ts",
   "terminal-tree.ts",
   "terminal-stream.ts",
 ]);
-const ALLOWED_PACKAGES = new Set(["preact", "preact/hooks", "@xterm/xterm", "@xterm/addon-fit", "marked"]);
+const ALLOWED_PACKAGES = new Set(["preact", "preact/hooks", "@xterm/xterm", "@xterm/addon-fit"]);
 
 function walk(dir: string, result: string[] = []): string[] {
   for (const entry of readdirSync(dir)) {
@@ -77,10 +77,10 @@ test("board-ui follows Feature-Sliced Design layout and strict one-way layer imp
         assert.equal(existsSync(resolved), true, `${relativeFile} imports missing module ${specifier}`);
         const relativeTarget = relative(boardUi, resolved).replace(/\\/g, "/");
         if (relativeTarget.startsWith("..")) {
-          const coreRelative = relative(join(PACKAGE_ROOT, "src", "core"), resolved).replace(/\\/g, "/");
+          const sharedRelative = relative(join(PACKAGE_ROOT, "src", "board", "shared"), resolved).replace(/\\/g, "/");
           assert.ok(
-            coreRelative.startsWith("..") === false && ALLOWED_CORE_MODULES.has(coreRelative),
-            `${relativeFile} may only import allowlisted pure core modules, got ${relativeTarget}`,
+            sharedRelative.startsWith("..") === false && ALLOWED_SHARED_MODULES.has(sharedRelative),
+            `${relativeFile} may only import allowlisted pure shared modules, got ${relativeTarget}`,
           );
           continue;
         }

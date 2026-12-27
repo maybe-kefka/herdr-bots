@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { dirname, join, relative, resolve } from "node:path";
 import { createProgram } from "../dist/cli.js";
 import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
 import { BOTS_SKILL_MANUAL } from "../dist/workspace/skill-manual.js";
@@ -237,5 +237,62 @@ test("skills and tools capability docs, prompts, schemas and offline types stay 
   assert.equal(readFileSync(join(skill, "scripts", "assets", "types", "tool.d.ts"), "utf8"), toolTypes);
   for (const marker of ["ToolDefinition", "ToolContext", "SchemaBuilderFactory", "run(input", "../../../runtime/types/tool.d.ts", "side-effect free"]) {
     assert.ok(toolTypes.includes(marker), `assets/types/tool.d.ts missing ${marker}`);
+  }
+});
+
+test("documentation stays within the single-source size budget", () => {
+  const skill = join(PACKAGE_ROOT, "skills", "herdr-bots");
+  const sizes: Record<string, number> = {
+    "AGENTS.md": readFileSync(join(PACKAGE_ROOT, "AGENTS.md")).length,
+    "README.md": readFileSync(join(PACKAGE_ROOT, "README.md")).length,
+    "README.en.md": readFileSync(join(PACKAGE_ROOT, "README.en.md")).length,
+    "SKILL.md": readFileSync(join(skill, "SKILL.md")).length,
+  };
+  const referencesDir = join(skill, "references");
+  let referencesBytes = 0;
+  for (const name of readdirSync(referencesDir).filter(file => file.endsWith(".md")).sort()) {
+    const bytes = readFileSync(join(referencesDir, name)).length;
+    referencesBytes += bytes;
+    sizes[`references/${name}`] = bytes;
+  }
+  const fileLimits = { "AGENTS.md": 10_500, "README.md": 12_500, "README.en.md": 12_500 };
+  for (const [file, limit] of Object.entries(fileLimits)) {
+    assert.ok(sizes[file] <= limit, `${file} is ${sizes[file]} bytes (limit ${limit})`);
+  }
+  const total = sizes["AGENTS.md"] + sizes["README.md"] + sizes["README.en.md"] + sizes["SKILL.md"] + referencesBytes;
+  // 95,000 B is stricter than the 43% reduction bound (109,926 B) from the 192,853 B baseline.
+  const TOTAL_LIMIT = 95_000;
+  assert.ok(total <= TOTAL_LIMIT, `documentation total is ${total} bytes (limit ${TOTAL_LIMIT}); breakdown: ${JSON.stringify(sizes)}`);
+});
+
+test("skill documentation relative links and heading anchors resolve", () => {
+  const skill = join(PACKAGE_ROOT, "skills", "herdr-bots");
+  const docs = [join(skill, "SKILL.md"), ...readdirSync(join(skill, "references")).filter(name => name.endsWith(".md")).map(name => join(skill, "references", name))];
+  const slug = (heading: string): string => heading.trim().toLowerCase().replace(/`/g, "").replace(/[^\p{L}\p{N}\s-]/gu, "").trim().replace(/\s+/g, "-");
+  const headingCache = new Map<string, Set<string>>();
+  const headingsOf = (file: string): Set<string> => {
+    let set = headingCache.get(file);
+    if (!set) {
+      set = new Set();
+      for (const line of readFileSync(file, "utf8").split(/\r?\n/)) {
+        const match = /^#{1,6}\s+(.+?)\s*$/.exec(line);
+        if (match) set.add(slug(match[1]));
+      }
+      headingCache.set(file, set);
+    }
+    return set;
+  };
+  for (const file of docs) {
+    const text = readFileSync(file, "utf8");
+    for (const match of text.matchAll(/\]\(([^)\s]+)\)/g)) {
+      const target = match[1];
+      if (/^(?:https?:|mailto:)/.test(target)) continue;
+      const [rawPath, anchor] = target.split("#");
+      const resolved = rawPath ? resolve(dirname(file), rawPath) : file;
+      assert.equal(existsSync(resolved), true, `${relative(PACKAGE_ROOT, file)} links to missing ${target}`);
+      if (anchor) {
+        assert.ok(headingsOf(resolved).has(anchor), `${relative(PACKAGE_ROOT, file)} links to missing anchor ${target}`);
+      }
+    }
   }
 });

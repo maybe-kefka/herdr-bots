@@ -1,7 +1,7 @@
 import { chmodSync, copyFileSync, cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { build } from "esbuild";
+import { build, transform } from "esbuild";
 import { compile } from "@tailwindcss/node";
 import { Scanner } from "@tailwindcss/oxide";
 
@@ -37,6 +37,7 @@ const cliBundle = await build({
   format: "esm",
   mainFields: ["module", "main"],
   minify: true,
+  charset: "utf8",
   legalComments: "inline",
   write: false,
   define: {
@@ -81,6 +82,9 @@ await build({
   platform: "node",
   target: "node22",
   format: "esm",
+  minify: true,
+  charset: "utf8",
+  legalComments: "inline",
 });
 
 rmSync(bundledAssetsDir, { recursive: true, force: true });
@@ -97,7 +101,8 @@ await build({
   format: "iife",
   jsx: "automatic",
   jsxImportSource: "preact",
-  minify: false,
+  minify: true,
+  charset: "utf8",
   sourcemap: false,
   legalComments: "inline",
   define: { "process.env.NODE_ENV": JSON.stringify("production") },
@@ -113,7 +118,8 @@ const scanner = new Scanner({
   sources: [{ base: boardUiDir, pattern: "**/*.{ts,tsx,html}", negated: false }],
 });
 const candidates = [...new Set(scanner.scan())].sort();
-writeFileSync(resolve(boardOutDir, "styles.css"), tailwind.build(candidates), "utf8");
+const minifiedCss = await transform(tailwind.build(candidates), { loader: "css", minify: true });
+writeFileSync(resolve(boardOutDir, "styles.css"), minifiedCss.code, "utf8");
 copyFileSync(resolve(boardUiDir, "index.html"), resolve(boardOutDir, "index.html"));
 
 console.log(`Bundled self-contained CLI: ${bundleOut}`);

@@ -1,7 +1,7 @@
 import { CHIP_BASE, EMPTY_STATE } from "../../shared/ui/classes.js";
 import { Dot } from "../../shared/ui/Dot.js";
 import { Icon } from "../../shared/ui/Icon.js";
-import { buildTerminalForest, countTreeNodes, type TerminalTreeRow } from "../../../core/terminal-tree.js";
+import { buildTerminalForest, countTreeNodes, type TerminalTreeRow } from "../../../board/shared/terminal-tree.js";
 import { terminalStateLabel, terminalTreeMeta } from "../../entities/terminal/model.js";
 import type { TerminalView } from "../../entities/terminal/types.js";
 
