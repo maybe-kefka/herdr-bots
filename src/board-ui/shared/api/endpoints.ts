@@ -94,6 +94,31 @@ export function requestRmTerminal(address: string): Promise<unknown> {
   return api("/api/terminals/rm", { method: "POST", body: { id: address } });
 }
 
+export interface BatchCleanTerminalItemResult {
+  id: string;
+  address: string;
+  name: string | null;
+  initialState: "live" | "finished" | "unknown";
+  operation: "kill+rm" | "rm" | "none";
+  ok: boolean;
+  stage?: "resolve" | "guard" | "kill" | "rm";
+  error?: string;
+}
+
+export interface BatchCleanTerminalsResponse {
+  ok: boolean;
+  total: number;
+  succeeded: number;
+  failed: number;
+  live: number;
+  finished: number;
+  results: BatchCleanTerminalItemResult[];
+}
+
+export function requestBatchCleanTerminals(ids: string[]): Promise<BatchCleanTerminalsResponse> {
+  return api<BatchCleanTerminalsResponse>("/api/terminals/batch-clean", { method: "POST", body: { ids } });
+}
+
 export function requestInterruptTerminal(address: string): Promise<unknown> {
   return api("/api/terminals/interrupt", { method: "POST", body: { id: address } });
 }

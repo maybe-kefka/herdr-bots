@@ -10,12 +10,18 @@ export function TerminalRunsView({
   linkedAskFor,
   onOpenTerminal,
   onJumpItem,
+  batchMode,
+  batchSelectedIds,
+  onToggleBatchSelect,
 }: {
   visibleTerminals: TerminalView[];
   selectedTerminalId: string | null;
   linkedAskFor: (terminal: TerminalView) => string | null;
   onOpenTerminal: (address: string) => void;
   onJumpItem: (id: string) => void;
+  batchMode: boolean;
+  batchSelectedIds: Set<string>;
+  onToggleBatchSelect: (terminal: TerminalView) => void;
 }) {
   const buckets = new Map<string, TerminalView[]>();
   for (const terminal of visibleTerminals) {
@@ -48,9 +54,12 @@ export function TerminalRunsView({
                   key={terminal.address}
                   terminal={terminal}
                   linkedAskId={linkedAskFor(terminal)}
-                  selected={selectedTerminalId === terminal.address}
+                  selected={batchMode ? batchSelectedIds.has(terminal.address) : selectedTerminalId === terminal.address}
                   onOpen={() => onOpenTerminal(terminal.address)}
                   onJumpAsk={onJumpItem}
+                  batchMode={batchMode}
+                  batchSelected={batchSelectedIds.has(terminal.address)}
+                  onToggleBatch={() => onToggleBatchSelect(terminal)}
                 />
               ))}
             </div>

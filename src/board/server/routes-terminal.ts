@@ -1,10 +1,12 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { HcRpcError } from "../hc/index.js";
+import { HcRequestError, HcRpcError } from "../hc/index.js";
 import { hcAvailable, hcGetTerminal, hcRun } from "../hc/cli.js";
 import { clampTranscriptLimit, readTerminalTranscript } from "../store/transcript.js";
 import { isRecord } from "../store/index.js";
 import { parseHcCliResult, sendJson, readJsonBody } from "./http.js";
 import { terminalDimensions } from "./terminal-view.js";
+import { parseBatchCleanIds, runBatchClean } from "./terminal-batch.js";
+import { createBatchCleanAdapter, type BatchTerminalHost } from "./terminal-batch-adapter.js";
 import { MAX_TERMINAL_INPUT_BASE64, MAX_TERMINAL_INPUT_BYTES, MAX_TERMINAL_SEND_TEXT } from "./types.js";
 import { BoardServerWorkspaceRoutes } from "./routes-workspace.js";
 
@@ -162,6 +164,15 @@ export abstract class BoardServerTerminalApiRoutes extends BoardServerWorkspaceR
       return true;
     }
 
+    if (pathname === "/api/terminals/batch-clean" && method === "POST") {
+      if (!this.hcEnabled) { sendJson(res, 503, { error: "hc unavailable" }); return true; }
+      const body = await readJsonBody(req);
+      const ids = parseBatchCleanIds(body);
+      const outcome = await runBatchClean(ids, this.createBatchCleanAdapter());
+      sendJson(res, 200, outcome);
+      return true;
+    }
+
     if ((pathname === "/api/terminals/kill" || pathname === "/api/terminals/rm") && method === "POST") {
       const body = await readJsonBody(req);
       if (!this.hcEnabled) { sendJson(res, 503, { error: "hc unavailable" }); return true; }
@@ -294,5 +305,41 @@ export abstract class BoardServerTerminalApiRoutes extends BoardServerWorkspaceR
       return true;
     }
     return false;
+  }
+
+  protected createBatchCleanAdapter() {
+    const host: BatchTerminalHost = {
+      hcOptions: this.hcOptions,
+      isUnifiedSubscribed: () => Boolean(this.unifiedClient?.isSubscribed()),
+      requestUnified: (method, params) => {
+        const client = this.unifiedClient;
+        if (!client || !client.isSubscribed()) {
+          return Promise.reject(new HcRequestError(`hc connect is not subscribed for ${method}`, "unsent"));
+        }
+        return client.request(method, params, { timeoutMs: 8000 });
+      },
+      cachedTerminal: id => this.findUnifiedTerminal(id),
+      cachedTerminals: () => [...this.liveTerminals.values()],
+      listLocalCli: () => this.hcLsLocal(),
+      markUnifiedFinished: (address, raw) => {
+        const existing: Record<string, unknown> = this.liveTerminals.get(address) ?? {};
+        const merged: Record<string, unknown> = { ...existing, ...(raw ?? {}), address, state: "finished", status: null };
+        if (raw?.reason === undefined && existing.reason === undefined) merged.reason = "killed";
+        if (raw?.exit_code === undefined && existing.exit_code === undefined) merged.exit_code = 1;
+        this.liveTerminals.set(address, merged);
+      },
+      removeUnifiedTerminal: address => { this.liveTerminals.delete(address); },
+      refreshSnapshot: () => {
+        if (this.unifiedClient?.isSubscribed()) {
+          this.rebuildUnifiedSnapshot("batch-clean");
+          this.reclaimSessions();
+          this.scheduleDeliveryFromUnified();
+        } else {
+          this.refreshTerminals("batch-clean");
+        }
+      },
+    };
+    const timeoutMs = Math.max(0, Math.floor(this.options.terminalBatchCleanTimeoutMs ?? 5000));
+    return createBatchCleanAdapter(host, timeoutMs);
   }
 }

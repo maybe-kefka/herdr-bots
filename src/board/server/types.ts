@@ -16,6 +16,7 @@ export interface CreateBoardServerOptions {
   deliveryIntervalMs?: number;
   terminalStreamHeartbeatMs?: number;
   terminalObserverKillGraceMs?: number;
+  terminalBatchCleanTimeoutMs?: number;
   interactiveDetachGraceMs?: number;
   autoShutdown?: boolean;
   idleGraceMs?: number;

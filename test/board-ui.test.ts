@@ -367,7 +367,8 @@ test("board UI ships the default hc tree view and capture-phase terminal wheel r
   assert.match(appSource, /toggleTreeCollapsed/);
   assert.match(treeSource, /aria-label="活跃终端层级"/);
   assert.match(treeSource, /role="button"/);
-  assert.match(treeSource, /aria-label=\{`查看终端 \$\{label\}`\}/);
+  assert.match(treeSource, /rowAriaLabel = batchMode[\s\S]{0,120}选择终端 \$\{label\}[\s\S]{0,80}不可管理终端 \$\{label\}[\s\S]{0,60}查看终端 \$\{label\}/);
+  assert.match(treeSource, /aria-label=\{rowAriaLabel\}/);
   assert.match(treeSource, /待决 · \{linkedAskId\}/);
   assert.equal(/class="term-tree-main"[\s\S]{0,400}onClick=\{\(\) => onOpenTerminal\(terminal\.address\)\}/.test(treeSource), false, "legacy tree class hooks must be replaced by Tailwind utilities");
 

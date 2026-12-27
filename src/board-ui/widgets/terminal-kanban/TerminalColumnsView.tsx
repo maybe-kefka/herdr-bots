@@ -10,6 +10,9 @@ export function TerminalColumnsView({
   linkedAskFor,
   onOpenTerminal,
   onJumpItem,
+  batchMode,
+  batchSelectedIds,
+  onToggleBatchSelect,
 }: {
   visibleTerminals: TerminalView[];
   terminalsAvailable: boolean;
@@ -17,6 +20,9 @@ export function TerminalColumnsView({
   linkedAskFor: (terminal: TerminalView) => string | null;
   onOpenTerminal: (address: string) => void;
   onJumpItem: (id: string) => void;
+  batchMode: boolean;
+  batchSelectedIds: Set<string>;
+  onToggleBatchSelect: (terminal: TerminalView) => void;
 }) {
   return (
     <div class="grid grid-cols-4 items-start gap-[14px] max-[1180px]:grid-cols-2 max-[820px]:grid-cols-1">
@@ -38,9 +44,12 @@ export function TerminalColumnsView({
                     key={terminal.address}
                     terminal={terminal}
                     linkedAskId={linkedAskFor(terminal)}
-                    selected={selectedTerminalId === terminal.address}
+                    selected={batchMode ? batchSelectedIds.has(terminal.address) : selectedTerminalId === terminal.address}
                     onOpen={() => onOpenTerminal(terminal.address)}
                     onJumpAsk={onJumpItem}
+                    batchMode={batchMode}
+                    batchSelected={batchSelectedIds.has(terminal.address)}
+                    onToggleBatch={() => onToggleBatchSelect(terminal)}
                   />
                 ))
                 : <div class={EMPTY_STATE_COMPACT}>{terminalsAvailable ? `暂无 ${group.zh} 终端` : "hc 不可用或暂无终端"}</div>}

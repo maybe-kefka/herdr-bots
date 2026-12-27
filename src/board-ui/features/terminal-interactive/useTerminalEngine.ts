@@ -5,6 +5,7 @@ import { copyTextToClipboard } from "../../shared/lib/clipboard.js";
 import { cursorScrollTop, resolveFollowAfterScroll, resolveWheelRoute } from "../../../board/shared/terminal-scroll.js";
 import { EMPTY_MOUSE_TRACKING_STATE, encodeUtf8Base64, splitUtf8Text } from "../../../board/shared/terminal-stream.js";
 import { screenHeightFor, scrollTerminalToCursor, targetRowFor, wrapVerticalPadding } from "./xterm-helpers.js";
+import { TERMINAL_BACKGROUND, resolveTerminalCursorAppearance } from "./cursor-options.js";
 import type { TerminalView } from "../../entities/terminal/types.js";
 import type { TerminalSessionRefs } from "./session-refs.js";
 
@@ -76,20 +77,22 @@ export function useTerminalEngine({
     if (!host) return;
     let disposed = false;
     let sizeRaf = 0;
+    const initialCursor = resolveTerminalCursorAppearance(false);
     const term = new Terminal({
       disableStdin: true,
       convertEol: false,
-      cursorBlink: false,
-      cursorStyle: "bar",
+      cursorBlink: initialCursor.cursorBlink,
+      cursorStyle: initialCursor.cursorStyle,
+      cursorInactiveStyle: initialCursor.cursorInactiveStyle,
       fontFamily: '"JetBrains Mono", "JetBrainsMono Nerd Font", "JetBrainsMono Nerd Font Mono", "CaskaydiaCove Nerd Font", "MesloLGS NF", "FiraCode Nerd Font", "SFMono-Regular", Menlo, Monaco, Consolas, "DejaVu Sans Mono", "Liberation Mono", "Symbols Nerd Font Mono", "Noto Sans Mono CJK SC", "PingFang SC", "Microsoft YaHei", monospace',
       fontSize: 13,
       lineHeight: 1.4,
       rescaleOverlappingGlyphs: true,
       scrollback: 2000,
       theme: {
-        background: "#0c1017",
+        background: TERMINAL_BACKGROUND,
         foreground: "#d7e0eb",
-        cursor: "#0c1017",
+        cursor: TERMINAL_BACKGROUND,
         selectionBackground: "#334155",
         black: "#0c1017",
         red: "#f87171",
@@ -217,6 +220,14 @@ export function useTerminalEngine({
       requestResizeRef.current?.(actualCols, actualRows);
     };
 
+    const applyTerminalCursorAppearance = (value: Terminal, active: boolean) => {
+      const appearance = resolveTerminalCursorAppearance(active);
+      value.options.cursorBlink = appearance.cursorBlink;
+      value.options.cursorStyle = appearance.cursorStyle;
+      value.options.cursorInactiveStyle = appearance.cursorInactiveStyle;
+      value.options.theme = { ...(value.options.theme ?? {}), cursor: appearance.cursorColor };
+    };
+
     const fitNow = () => {
       if (disposed) return;
       if (interactiveActiveRef.current) {
@@ -231,12 +242,14 @@ export function useTerminalEngine({
     const applyInteractiveLayout = (active: boolean) => {
       if (disposed) return;
       interactiveActiveRef.current = active;
+      applyTerminalCursorAppearance(term, active);
       if (active) {
         term.options.disableStdin = false;
         fitInteractive();
         term.focus();
       } else {
         term.options.disableStdin = true;
+        term.blur();
       }
     };
     setInteractiveLayoutRef.current = applyInteractiveLayout;

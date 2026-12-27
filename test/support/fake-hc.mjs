@@ -140,7 +140,11 @@ if (command === "ls") {
   process.stdout.write(JSON.stringify({
     hidden_finished: 0,
     machines: [],
-    terminals: terminals.map(terminal => publicTerminal(terminal, false)),
+    terminals: terminals.map(terminal => {
+      const summary = publicTerminal(terminal, false);
+      if (process.env.FAKE_HC_LS_OMIT_PARENT === "1") delete summary.parent;
+      return summary;
+    }),
   }) + "\n");
   process.exit(0);
 }
@@ -254,6 +258,8 @@ if (command === "connect") {
   let nextChannel = 1;
   const attachments = new Map();
   let eventsSub = null;
+  let rmLiveFailedOnce = false;
+  let killFinishedReported = false;
 
   function replyJson(id, result) {
     writeFrame(0, 0, Buffer.from(JSON.stringify({ jsonrpc: "2.0", id, result })));
@@ -573,10 +579,22 @@ if (command === "connect") {
     if (msg.method === "terminal.kill") {
       const params = msg.params || {};
       let killed = null;
+      let finishedError = false;
       withLock(() => {
         const state = readState();
         const terminal = findTerminal(state, String(params.terminal || ""));
         if (!terminal) return;
+        const killFinishedAddress = process.env.FAKE_HC_CONNECT_KILL_FINISHED_ADDRESS;
+        if (killFinishedAddress === terminal.address && terminal.state === "live" && !killFinishedReported) {
+          killFinishedReported = true;
+          terminal.state = "finished";
+          terminal.reason = "exited";
+          terminal.exit_code = 0;
+          finishedError = true;
+          killed = terminal;
+          writeState(state);
+          return;
+        }
         terminal.state = "finished";
         terminal.reason = "killed";
         terminal.exit_code = 1;
@@ -585,23 +603,39 @@ if (command === "connect") {
       });
       if (!killed) { replyError(msg.id, "not_found", "no terminal " + String(params.terminal || "")); return; }
       log({ cmd: "connect-kill", terminal: killed.address });
+      if (finishedError) { replyError(msg.id, "finished", "terminal " + killed.address + " is finished"); return; }
       replyJson(msg.id, killed);
       return;
     }
     if (msg.method === "terminal.rm") {
       const params = msg.params || {};
       let errorKind = null;
+      let errorMessage = null;
       let removedAddress = null;
+      let raceFailedAddress = null;
       withLock(() => {
         const state = readState();
         const terminal = findTerminal(state, String(params.terminal || ""));
         if (!terminal) { errorKind = "not_found"; return; }
         if (terminal.state === "live") { errorKind = "live"; return; }
+        if (process.env.FAKE_HC_CONNECT_RM_FAIL_ADDRESS === terminal.address) {
+          errorKind = "invalid_params";
+          errorMessage = "simulated rm failure for " + terminal.address;
+          return;
+        }
+        const raceAddress = process.env.FAKE_HC_CONNECT_RM_LIVE_ADDRESS;
+        if (!rmLiveFailedOnce && raceAddress === terminal.address) {
+          rmLiveFailedOnce = true;
+          errorKind = "live";
+          raceFailedAddress = terminal.address;
+          return;
+        }
         removedAddress = terminal.address;
         state.terminals = state.terminals.filter(item => item !== terminal);
         writeState(state);
       });
-      if (errorKind) { replyError(msg.id, errorKind, errorKind); return; }
+      if (raceFailedAddress) log({ cmd: "connect-rm-live", terminal: raceFailedAddress });
+      if (errorKind) { replyError(msg.id, errorKind, errorMessage || (errorKind === "live" ? "terminal is still live" : errorKind)); return; }
       log({ cmd: "connect-rm", terminal: removedAddress });
       replyJson(msg.id, { removed: removedAddress });
       return;
@@ -823,10 +857,19 @@ if (command === "interrupt") {
 
 if (command === "kill") {
   const id = args.find(arg => !arg.startsWith("-"));
+  let finishedError = false;
   withLock(() => {
     const state = readState();
     const terminal = state.terminals.find(item => item.address === id || item.name === id);
-    if (terminal) {
+    if (terminal && process.env.FAKE_HC_KILL_FINISHED === "1" && terminal.state === "live") {
+      terminal.state = "finished";
+      terminal.reason = "exited";
+      terminal.exit_code = 0;
+      finishedError = true;
+      writeState(state);
+      return;
+    }
+    if (terminal && process.env.FAKE_HC_KILL_STAY_LIVE !== "1") {
       terminal.state = "finished";
       terminal.reason = "killed";
       terminal.exit_code = 1;
@@ -834,19 +877,44 @@ if (command === "kill") {
     writeState(state);
   });
   log({ cmd: "kill", id });
+  if (finishedError) {
+    process.stdout.write(JSON.stringify({ error: { kind: "finished", message: "terminal " + id + " is finished" } }) + "\n");
+    process.exit(1);
+  }
   process.stdout.write(JSON.stringify({ ok: true }) + "\n");
   process.exit(0);
 }
 
 if (command === "rm") {
   const id = args.find(arg => !arg.startsWith("-"));
+  let error = null;
   withLock(() => {
     const state = readState();
     const index = state.terminals.findIndex(item => item.address === id || item.name === id);
+    const terminal = index >= 0 ? state.terminals[index] : null;
+    if (terminal && process.env.FAKE_HC_RM_FAIL_ADDRESS === terminal.address) {
+      error = { kind: "invalid_params", message: "simulated rm failure for " + terminal.address };
+      return;
+    }
+    if (terminal && process.env.FAKE_HC_RM_LIVE_ALWAYS_ADDRESS === terminal.address) {
+      error = { kind: "live", message: "terminal " + terminal.address + " is still live" };
+      return;
+    }
+    const raceAddress = process.env.FAKE_HC_RM_LIVE_ADDRESS;
+    if (terminal && !state.fakeRmLiveOnceConsumed && raceAddress === terminal.address) {
+      state.fakeRmLiveOnceConsumed = true;
+      writeState(state);
+      error = { kind: "live", message: "terminal " + terminal.address + " is still live" };
+      return;
+    }
     if (index >= 0) state.terminals.splice(index, 1);
     writeState(state);
   });
   log({ cmd: "rm", id });
+  if (error) {
+    process.stdout.write(JSON.stringify({ error }) + "\n");
+    process.exit(1);
+  }
   process.stdout.write(JSON.stringify({ ok: true }) + "\n");
   process.exit(0);
 }

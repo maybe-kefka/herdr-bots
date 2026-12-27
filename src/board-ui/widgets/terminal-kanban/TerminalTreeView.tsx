@@ -2,8 +2,9 @@ import { CHIP_BASE, EMPTY_STATE } from "../../shared/ui/classes.js";
 import { Dot } from "../../shared/ui/Dot.js";
 import { Icon } from "../../shared/ui/Icon.js";
 import { buildTerminalForest, countTreeNodes, type TerminalTreeRow } from "../../../board/shared/terminal-tree.js";
-import { terminalStateLabel, terminalTreeMeta } from "../../entities/terminal/model.js";
+import { isManageableTerminal, terminalStateLabel, terminalTreeMeta } from "../../entities/terminal/model.js";
 import type { TerminalView } from "../../entities/terminal/types.js";
+import { TerminalSelectCheckbox } from "../../entities/terminal/ui.js";
 
 const PANEL = "min-w-0 overflow-hidden rounded-lg border border-hairline bg-surface shadow-card";
 const TREE_BODY = "min-w-0 overflow-x-hidden px-2.5 pt-2 pb-2.5";
@@ -21,6 +22,9 @@ export function TerminalTreeView({
   onToggleFinished,
   onOpenTerminal,
   onJumpItem,
+  batchMode,
+  batchSelectedIds,
+  onToggleBatchSelect,
 }: {
   visibleTerminals: TerminalView[];
   selectedTerminalId: string | null;
@@ -31,6 +35,9 @@ export function TerminalTreeView({
   onToggleFinished: () => void;
   onOpenTerminal: (address: string) => void;
   onJumpItem: (id: string) => void;
+  batchMode: boolean;
+  batchSelectedIds: Set<string>;
+  onToggleBatchSelect: (terminal: TerminalView) => void;
 }) {
   const forest = buildTerminalForest(visibleTerminals);
   const activeCount = forest.active.reduce((sum, root) => sum + countTreeNodes(root.node), 0);
@@ -55,6 +62,9 @@ export function TerminalTreeView({
               onToggleTree={onToggleTree}
               onOpenTerminal={onOpenTerminal}
               onJumpItem={onJumpItem}
+              batchMode={batchMode}
+              batchSelectedIds={batchSelectedIds}
+              onToggleBatchSelect={onToggleBatchSelect}
             />
           </div>
         </section>
@@ -83,6 +93,9 @@ export function TerminalTreeView({
                 onToggleTree={onToggleTree}
                 onOpenTerminal={onOpenTerminal}
                 onJumpItem={onJumpItem}
+                batchMode={batchMode}
+                batchSelectedIds={batchSelectedIds}
+                onToggleBatchSelect={onToggleBatchSelect}
               />
             </div>
           ) : null}
@@ -101,6 +114,9 @@ function TreeRows({
   onToggleTree,
   onOpenTerminal,
   onJumpItem,
+  batchMode,
+  batchSelectedIds,
+  onToggleBatchSelect,
 }: {
   rows: TerminalTreeRow<TerminalView>[];
   nested?: boolean;
@@ -110,6 +126,9 @@ function TreeRows({
   onToggleTree: (address: string) => void;
   onOpenTerminal: (address: string) => void;
   onJumpItem: (id: string) => void;
+  batchMode: boolean;
+  batchSelectedIds: Set<string>;
+  onToggleBatchSelect: (terminal: TerminalView) => void;
 }) {
   const listClass = nested
     ? "m-0 ml-[17px] min-w-0 list-none border-l border-hairline p-0 pl-[14px]"
@@ -123,16 +142,36 @@ function TreeRows({
         const linkedAskId = linkedAskFor(terminal);
         const label = terminal.name || terminal.address;
         const meta = terminalTreeMeta(terminal);
-        const selected = selectedTerminalId === terminal.address;
+        const manageable = isManageableTerminal(terminal);
+        const batchSelected = batchMode && batchSelectedIds.has(terminal.address);
+        const selected = batchMode ? batchSelected : selectedTerminalId === terminal.address;
         const attention = terminal.group === "needs_attention";
         const rowTone = selected
           ? "bg-hover shadow-[inset_2.5px_0_0_var(--color-ink-secondary)]"
           : attention
             ? "bg-[color-mix(in_srgb,var(--color-attention-soft)_55%,transparent)]"
             : "hover:bg-hover";
+        const rowAriaLabel = batchMode
+          ? (manageable ? `选择终端 ${label}` : `不可管理终端 ${label}`)
+          : `查看终端 ${label}`;
+        const activate = () => {
+          if (batchMode) {
+            if (manageable) onToggleBatchSelect(terminal);
+            return;
+          }
+          onOpenTerminal(terminal.address);
+        };
         return (
           <li class={`relative min-w-0${nested ? ` ${NESTED_ITEM_MASK}` : ""}`} key={terminal.address}>
-            <div class={`relative flex min-w-0 items-center gap-[2px] rounded-sm transition-colors duration-[120ms] ease-out ${rowTone}${nested ? ` ${NESTED_ROW_CONNECTOR}` : ""}`}>
+            <div class={`relative flex min-w-0 items-center gap-[2px] rounded-sm transition-colors duration-[120ms] ease-out ${batchMode ? "pl-2 " : ""}${rowTone}${nested ? ` ${NESTED_ROW_CONNECTOR}` : ""}`}>
+              {batchMode ? (
+                <TerminalSelectCheckbox
+                  checked={batchSelected}
+                  disabled={!manageable}
+                  label={manageable ? `选择终端 ${label}` : `不可管理终端 ${label}`}
+                  onToggle={() => onToggleBatchSelect(terminal)}
+                />
+              ) : null}
               {hasChildren ? (
                 <button
                   type="button"
@@ -151,18 +190,21 @@ function TreeRows({
                 class="flex min-w-0 flex-1 cursor-pointer items-center gap-2 py-[7px] pr-2.5 pl-[2px] text-left"
                 role="button"
                 tabIndex={0}
-                aria-label={`查看终端 ${label}`}
-                onClick={() => onOpenTerminal(terminal.address)}
+                aria-label={rowAriaLabel}
+                onClick={activate}
                 onKeyDown={event => {
                   if (event.key === "Enter" || event.key === " ") {
                     event.preventDefault();
-                    onOpenTerminal(terminal.address);
+                    activate();
                   }
                 }}
               >
                 <Dot tone={terminal.group === "working" ? "working pulse" : terminal.group} />
                 <span class="max-w-[36%] min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-[13px] font-semibold text-ink">{label}</span>
                 <span class="shrink-0 rounded-[4px] border border-hairline bg-subtle px-1.5 py-px font-mono text-[11.5px] tabular-nums text-muted">{terminal.address}</span>
+                {batchMode && !manageable ? (
+                  <span class="shrink-0 rounded-[4px] border border-hairline bg-subtle px-1.5 py-px text-[10.5px] text-muted">不可管理</span>
+                ) : null}
                 <span class="min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-nowrap text-[12px] text-muted">{meta}</span>
                 {linkedAskId ? (
                   <button
@@ -188,6 +230,9 @@ function TreeRows({
                 onToggleTree={onToggleTree}
                 onOpenTerminal={onOpenTerminal}
                 onJumpItem={onJumpItem}
+                batchMode={batchMode}
+                batchSelectedIds={batchSelectedIds}
+                onToggleBatchSelect={onToggleBatchSelect}
               />
             ) : null}
           </li>

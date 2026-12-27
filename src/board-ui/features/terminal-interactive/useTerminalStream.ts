@@ -178,6 +178,7 @@ export function useTerminalStream({
         };
         source.onerror = () => {
           if (disposed || snapshotRequested || !source) return;
+          resetInteractiveState();
           setPhase("reconnecting");
         };
         source.addEventListener("meta", event => {

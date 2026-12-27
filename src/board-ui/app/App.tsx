@@ -383,6 +383,14 @@ export function App() {
             onToggleFinished={() => setFinishedExpanded(value => !value)}
             onOpenTerminal={openTerminal}
             onJumpItem={jumpToItem}
+            onToast={showToast}
+            onRefreshTerminals={async () => {
+              beginLocalMutation();
+              await refreshTerminals();
+            }}
+            onTerminalsCleaned={ids => {
+              setSelectedTerminalId(current => (current && ids.includes(current) ? null : current));
+            }}
           />
         ) : view === "artifacts" ? (
           <ArtifactsWorkspace

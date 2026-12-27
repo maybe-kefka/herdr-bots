@@ -40,3 +40,148 @@ export function filterVisibleTerminals(
     return true;
   });
 }
+
+
+export function isManageableTerminal(terminal: TerminalView): boolean {
+  if (!terminal.address || terminal.address.includes("/")) return false;
+  const kind = terminal.kind ?? terminal.labels?.kind ?? null;
+  return kind !== "board" && kind !== "board-link";
+}
+
+export function isFinishedTerminal(terminal: TerminalView): boolean {
+  return terminal.state !== "live";
+}
+
+export function pruneTerminalSelection(selectedIds: Iterable<string>, terminals: TerminalView[]): Set<string> {
+  const selectable = new Set(terminals.filter(isManageableTerminal).map(terminal => terminal.address));
+  return new Set([...selectedIds].filter(id => selectable.has(id)));
+}
+
+export function selectAllFinishedTerminals(terminals: TerminalView[]): Set<string> {
+  return new Set(
+    terminals
+      .filter(terminal => isManageableTerminal(terminal) && isFinishedTerminal(terminal))
+      .map(terminal => terminal.address),
+  );
+}
+
+export function selectAllCurrentTerminals(terminals: TerminalView[]): Set<string> {
+  return new Set(terminals.filter(isManageableTerminal).map(terminal => terminal.address));
+}
+
+export interface BatchCleanSelectionSummary {
+  total: number;
+  liveCount: number;
+  finishedCount: number;
+  items: TerminalView[];
+  excludedIds: string[];
+}
+
+export function buildBatchCleanSummary(terminals: TerminalView[], selectedIds: Iterable<string>): BatchCleanSelectionSummary {
+  const byAddress = new Map(terminals.map(terminal => [terminal.address, terminal]));
+  const seen = new Set<string>();
+  const items: TerminalView[] = [];
+  const excludedIds: string[] = [];
+  for (const id of selectedIds) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const terminal = byAddress.get(id);
+    if (!terminal || !isManageableTerminal(terminal)) {
+      excludedIds.push(id);
+      continue;
+    }
+    items.push(terminal);
+  }
+  return {
+    total: items.length,
+    liveCount: items.filter(terminal => !isFinishedTerminal(terminal)).length,
+    finishedCount: items.filter(isFinishedTerminal).length,
+    items,
+    excludedIds,
+  };
+}
+
+export interface BatchCleanResultItemLike {
+  id: string;
+  address?: string;
+  name?: string | null;
+  ok: boolean;
+  error?: string;
+  stage?: string;
+  operation?: string;
+  initialState?: string;
+}
+
+export interface BatchCleanResponseLike {
+  ok: boolean;
+  total: number;
+  succeeded: number;
+  failed: number;
+  live?: number;
+  finished?: number;
+  results: BatchCleanResultItemLike[];
+}
+
+export interface BatchCleanFailure {
+  id: string;
+  label: string;
+  reason: string;
+  stage: string | null;
+}
+
+export interface BatchCleanOutcomeSummary {
+  ok: boolean;
+  total: number;
+  succeeded: number;
+  failed: number;
+  message: string;
+  failures: BatchCleanFailure[];
+  succeededIds: string[];
+  failedIds: string[];
+}
+
+export function summarizeBatchCleanResult(response: BatchCleanResponseLike): BatchCleanOutcomeSummary {
+  const succeededIds = response.results.filter(result => result.ok).map(result => result.id);
+  const failedResults = response.results.filter(result => !result.ok);
+  const failures: BatchCleanFailure[] = failedResults.map(result => ({
+    id: result.id,
+    label: result.name || result.address || result.id,
+    reason: result.error || "清理失败",
+    stage: result.stage ?? null,
+  }));
+  const total = typeof response.total === "number" ? response.total : response.results.length;
+  const succeeded = typeof response.succeeded === "number" ? response.succeeded : succeededIds.length;
+  const failed = typeof response.failed === "number" ? response.failed : failures.length;
+  const message = failed === 0
+    ? `已清理 ${succeeded} 个终端`
+    : `已清理 ${succeeded} 个终端，${failed} 个失败`;
+  return {
+    ok: Boolean(response.ok) && failed === 0,
+    total,
+    succeeded,
+    failed,
+    message,
+    failures,
+    succeededIds,
+    failedIds: failures.map(failure => failure.id),
+  };
+}
+
+
+export interface BatchCleanRequestResult {
+  ok: boolean;
+  outcome?: BatchCleanOutcomeSummary;
+  error?: string;
+}
+
+export async function runBatchCleanRequest(
+  ids: string[],
+  request: (ids: string[]) => Promise<BatchCleanResponseLike>,
+): Promise<BatchCleanRequestResult> {
+  try {
+    const response = await request(ids);
+    return { ok: true, outcome: summarizeBatchCleanResult(response) };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
+}
