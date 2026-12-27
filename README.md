@@ -31,7 +31,7 @@ node .agents/skills/herdr-bots/scripts/bots.mjs run console --home . --cwd .
 
 - **Bot = 独立 Harness**：每个 Bot 拥有自己的 `AGENTS.md`、`skills/`、`bot.jsonc` 和权限边界；Bot 必须能独立运行。编排、协作契约和验收脚本属于 Team。
 - **单一 `launch` 与项目信任**：顶层 `launches.<name>` 存完整启动配置；`defaults.launch`、`bots[ref].launch`、`roles[team/role].launch` 可写内联配置或名称，按 `--launch <name>` → role → bot → default 整套命中，`--launch` 与 `--cli` 互斥并支持 `--fallback`/`--provider`/`--model`/`--thinking`。`trustedRoots` 与 `trust` 独立控制每会话项目信任（Pi/AGY/Codex 各用原生参数，不改全局配置），工具权限另算。
-- **上下文与写边界**：目标项目 `cwd` 提供最高事实源规则；Bot 与 `repo` 记忆叠加其上。受控 `.herdr-bots/` 写操作限定在所属工作区内，`bots memory` 仅写 `*.local.*`；跨仓调用 `<peer>:<bot>` 的会话留在调用方 `runtime/sessions/`。
+- **上下文与写边界**：目标项目 `cwd` 提供最高事实源规则；Bot 与 `repo` 记忆叠加其上。AGY 原生读取从 `cwd` 到仓库根的 `AGENTS.md`，合成包补齐其余指令。受控 `.herdr-bots/` 写操作限定在所属工作区内，`bots memory` 仅写 `*.local.*`；跨仓调用 `<peer>:<bot>` 的会话留在调用方 `runtime/sessions/`。
 - **Skills 与 Tools 能力层**：`bots skills ls/read` 与 `bots tools ls/show/run` 按当前 Bot/Team Role 身份解析可见集合，和 `bots resolve` 一致。Tools 只来自受控 `.herdr-bots/` 层（`role/team > bot > repo`，同层 `*.local.*` 覆盖），`ro` 会话强制隐藏并拒绝 `rw` 工具；启动只注入精简 `<available_tools>` 索引，完整 Schema 按需 `bots tools show`。离线类型在 `runtime/types/tool.d.ts`。
 - **Board 单实例**：`bots board` 提供本地 Web UI 与交流板；顶层 `bots run`/`bots team run` 在 `hc` 可用时自动启用，按活跃会话租约在空闲宽限后自动关停。`bots ask` 发结构化问题并返回直达链接，`bots inbox` 提供轻量终端收件箱（`bots inbox ls/show/reply` 为脚本接口），`bots artifact` 托管本地原型/截图/Markdown/URL 到沙箱路由。
 

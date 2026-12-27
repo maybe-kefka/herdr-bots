@@ -37,7 +37,7 @@ In a project shell `bots` means `node .agents/skills/herdr-bots/scripts/bots.mjs
 | [Add CLI](references/how-to-adapt-new-cli.md) | `bots adapters --json` | Verify `bots doctor` and read-only preview |
 | Continue native session | `bots resolve console --cwd . -- --continue` | `bots run console --cwd . -- --continue` (also `-c`, `--resume`, Codex `resume --last`/`fork`) |
 
-Set `--cwd` explicitly for ordinary calls. Runtime passthrough after `--` allows session continuation and ordinary args while rejecting managed trust/permission/sandbox/tool/model/context/session-isolation flags, NUL bytes and `--ephemeral` with continuation; static `launch.args` stays strict.
+Set `--cwd` explicitly for ordinary calls. AGY loads `AGENTS.md` from `cwd` up to the repository root. Check `cliCommand.composedPrompt.sources` for the remaining instructions. Runtime passthrough after `--` allows session continuation and ordinary args while rejecting managed trust/permission/sandbox/tool/model/context/session-isolation flags, NUL bytes and `--ephemeral` with continuation; static `launch.args` stays strict.
 
 ## Skills and tools
 

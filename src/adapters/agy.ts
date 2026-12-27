@@ -19,10 +19,35 @@ import {
 import { discoverSkillsFromPaths } from "../workspace/skill-discovery.js";
 
 export const AGY_PROMPT_BYTE_LIMIT = 20_000;
-export const AGY_REMIND_STEPS = 35;
 
 function hasAgentsFile(dir: string): boolean {
   return statSync(join(dir, "AGENTS.md"), { throwIfNoEntry: false })?.isFile() ?? false;
+}
+
+function bundleSources(cwd: string, files: PromptFileEntry[]): PromptFileEntry[] {
+  // AGY discovers rules in the physical checkout. Saved repo memory can point
+  // at another directory, including the main checkout of a linked worktree.
+  const native = new Set<string>();
+  try {
+    let dir = realpathSync.native(cwd);
+    for (;;) {
+      if (hasAgentsFile(dir)) native.add(realpathSync.native(join(dir, "AGENTS.md")));
+      const parent = dirname(dir);
+      if (parent === dir || existsSync(join(dir, ".git"))) break;
+      dir = parent;
+    }
+  } catch {
+    // Keep sources whose native coverage cannot be confirmed.
+    return files;
+  }
+  return files.filter(({ path }) => {
+    if (basename(path) !== "AGENTS.md") return true;
+    try {
+      return !native.has(realpathSync.native(path));
+    } catch {
+      return true;
+    }
+  });
 }
 
 function isInside(parent: string, child: string): boolean {
@@ -269,7 +294,7 @@ export function buildAgyHookCommand(
   return buildAgyHookConfig(nodePath, scriptPath, contextPath, platform).command;
 }
 
-function build({ bot, launch, context, mode, cwd, trust, repoContext, team, home, assetsDir, boardEnabled, planSinglePromptFile, renderComposedPrompt }: AdapterBuildInput): AdapterCommand {
+function build({ bot, launch, context, mode, cwd, trust, repoContext, team, home, assetsDir, planSinglePromptFile, renderComposedPrompt }: AdapterBuildInput): AdapterCommand {
   const args: string[] = [];
   const notes: string[] = [];
 
@@ -285,8 +310,9 @@ function build({ bot, launch, context, mode, cwd, trust, repoContext, team, home
   }
 
   const effectiveSpawn = team ? (team.spawn.length === 0 ? "forbidden" : "allowed") : bot.spawn;
+  const sources = bundleSources(cwd, context.promptFiles);
   const sourceDigest = createHash("sha256");
-  for (const file of context.promptFiles) {
+  for (const file of sources) {
     sourceDigest.update(file.layer).update("\0").update(file.path).update("\0");
     try {
       sourceDigest.update(readFileSync(file.path));
@@ -295,16 +321,16 @@ function build({ bot, launch, context, mode, cwd, trust, repoContext, team, home
     }
     sourceDigest.update("\0");
   }
-  const bundleKey = JSON.stringify({
-    mode,
+  const sessionContext = {
+    bot: bot.name,
     role: team?.role ?? bot.role,
     team: team?.team ?? null,
+    mode,
     spawn: effectiveSpawn,
-    botSpawn: bot.spawn,
     home,
-    boardEnabled: Boolean(boardEnabled),
-    hasTools: Boolean(context.tools?.length),
-    stepInterval: AGY_REMIND_STEPS,
+  };
+  const bundleKey = JSON.stringify({
+    ...sessionContext,
     nodePath: process.execPath,
     assetsDir,
     cwd,
@@ -316,6 +342,7 @@ function build({ bot, launch, context, mode, cwd, trust, repoContext, team, home
     tools: context.tools ?? [],
   });
   const promptPlan = planSinglePromptFile({ always: true, includeSkills: false, layout: "agy", bundleKey });
+  if (promptPlan.composed) promptPlan.composed.sources = sources;
   const bundleDir = promptPlan.path ? dirname(promptPlan.path) : null;
   const added: string[] = [];
   const copies: ResourceCopy[] = [];
@@ -364,24 +391,11 @@ function build({ bot, launch, context, mode, cwd, trust, repoContext, team, home
     const hookScriptPath = join(assetsDir, "agy-hook.mjs");
     const hookConfig = buildAgyHookConfig(process.execPath, hookScriptPath, contextPath);
     Object.assign(hookEnv, hookConfig.env);
-    const sessionContext = {
-      bot: bot.name,
-      role: team?.role ?? bot.role,
-      team: team?.team ?? null,
-      mode,
-      spawn: effectiveSpawn,
-      home,
-      boardEnabled: Boolean(boardEnabled),
-      hasTools: Boolean(context.tools?.length),
-      stepInterval: AGY_REMIND_STEPS,
-    };
-    const hookCommand = hookConfig.command;
     const hooksConfig = {
       "herdr-bots": {
-        PreInvocation: [{ type: "command", command: hookCommand, timeout: 10 }],
         PreToolUse: [{
           matcher: "invoke_subagent|define_subagent|run_workflow|swarm|run_command",
-          hooks: [{ type: "command", command: hookCommand, timeout: 10 }],
+          hooks: [{ type: "command", command: hookConfig.command, timeout: 10 }],
         }],
       },
     };

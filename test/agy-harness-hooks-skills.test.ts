@@ -1,9 +1,8 @@
 import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import {
-  chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync,
+  existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -63,9 +62,6 @@ function writeContext(dir: string, overrides: Record<string, unknown> = {}) {
     mode: "ro",
     spawn: "allowed",
     home: "/tmp/herdr-home",
-    boardEnabled: false,
-    hasTools: true,
-    stepInterval: 35,
     ...overrides,
   }, null, 2));
   return { contextDir, contextPath };
@@ -162,7 +158,7 @@ test("AGY plans native skill mirrors and hooks read-only, then materializes clea
   const inFlightTemp = join(bundleDir, ".agents", "session-context.json.00000000-0000-0000-0000-000000000000.tmp");
   writeFileSync(inFlightTemp, "in flight\n");
   materializeComposedPrompt(composed);
-  assert.equal(readFileSync(hookState, "utf8"), "{\"conversation\":true}\n", "fallback hook state survives rematerialization");
+  assert.equal(existsSync(hookState), false, "stale hook state is pruned");
   assert.equal(readFileSync(inFlightTemp, "utf8"), "in flight\n", "concurrent atomic temp files are not pruned");
   rmSync(inFlightTemp, { force: true });
   assert.equal(readFileSync(join(bundleDir, "AGENTS.md"), "utf8"), rendered);
@@ -179,19 +175,16 @@ test("AGY plans native skill mirrors and hooks read-only, then materializes clea
   const hooks = JSON.parse(readFileSync(join(bundleDir, ".agents", "hooks.json"), "utf8"));
   assert.deepEqual(Object.keys(hooks), ["herdr-bots"]);
   const hook = hooks["herdr-bots"];
-  assert.equal(hook.PreInvocation.length, 1);
+  assert.deepEqual(Object.keys(hook), ["PreToolUse"]);
   assert.equal(hook.PreToolUse.length, 1);
   assert.equal(hook.PreToolUse[0].matcher, "invoke_subagent|define_subagent|run_workflow|swarm|run_command");
-  const hookCommand = hook.PreInvocation[0].command;
+  assert.equal(hook.PreToolUse[0].hooks.length, 1);
+  const hookCommand = hook.PreToolUse[0].hooks[0].command;
   assert.equal(typeof hookCommand, "string");
   assert.ok(hookCommand.includes("agy-hook.mjs"));
   assert.ok(hookCommand.includes("--context"));
   assert.ok(hookCommand.includes(join(bundleDir, ".agents", "session-context.json")));
-  assert.equal(hook.PreToolUse[0].hooks[0].command, hookCommand);
   const sessionContext = JSON.parse(readFileSync(join(bundleDir, ".agents", "session-context.json"), "utf8"));
-  assert.deepEqual(Object.keys(sessionContext).sort(), [
-    "boardEnabled", "bot", "hasTools", "home", "mode", "role", "spawn", "stepInterval", "team",
-  ].sort());
   assert.deepEqual(sessionContext, {
     bot: "worker",
     role: "worker",
@@ -199,10 +192,72 @@ test("AGY plans native skill mirrors and hooks read-only, then materializes clea
     mode: "rw",
     spawn: "allowed",
     home,
-    boardEnabled: false,
-    hasTools: true,
-    stepInterval: 35,
   });
+});
+
+test("AGY delegates only cwd and same-checkout ancestor AGENTS.md to native discovery", async t => {
+  const home = tempRoot(t, "hb-agy-native-rules-");
+  mkdirSync(join(home, ".git"));
+  setupHome({ homeDir: home });
+  initBot("worker", { homeOpts: home, callerCwd: home });
+  const botDir = getBot("worker", home).dir;
+  const child = join(botDir, "child");
+  mkdirSync(child);
+  writeFileSync(join(botDir, "AGENTS.md"), "BOT_RULES\n");
+  writeFileSync(join(botDir, "AGENTS.local.md"), "LOCAL_RULES\n");
+  const alias = join(home, "alias");
+  symlinkSync(child, alias, "junction");
+  const options = { homeOpts: home, cli: "agy", board: false };
+  for (const cwd of [undefined, child, alias]) {
+    const { cliCommand } = await buildLaunchPlan("worker", { ...options, cwd });
+    const composed = cliCommand.composedPrompt!;
+    assert.deepEqual(cliCommand.context.promptFiles.map(file => file.layer), ["session", "bot", "bot-memory"]);
+    assert.deepEqual(composed.sources.map(file => file.layer), ["session", "bot-memory"]);
+    assert.equal(cliCommand.inlineSessionRules, undefined);
+    const content = composed.promptLayers![0].content;
+    assert.equal(content, renderComposedPrompt(composed));
+    assert.match(content, /<session_rules source=/);
+    assert.match(content, /<bot_local_memory source=.*>\nLOCAL_RULES/);
+    assert.doesNotMatch(content, /BOT_RULES|<bot_instructions/);
+  }
+
+  const before = await buildLaunchPlan("worker", { ...options, cwd: child });
+  writeFileSync(join(child, ".git"), "gitdir: ../worktree\n");
+  const nested = await buildLaunchPlan("worker", { ...options, cwd: child });
+  assert.notEqual(nested.cliCommand.composedPrompt!.outputPath, before.cliCommand.composedPrompt!.outputPath);
+  for (const cwd of [child, home]) {
+    const { cliCommand } = await buildLaunchPlan("worker", { ...options, cwd });
+    assert.match(cliCommand.composedPrompt!.promptLayers![0].content, /<bot_instructions source=.*>\nBOT_RULES/);
+  }
+});
+
+test("AGY filters native rules before splitting local, repo, team and role instructions", async t => {
+  const home = tempRoot(t, "hb-agy-native-layers-");
+  setupHome({ homeDir: home });
+  initBot("writer", { homeOpts: home, callerCwd: home });
+  initTeam(resolveBotsPaths(home), "crew", "writer", true);
+  const botDir = getBot("writer", home).dir;
+  writeFileSync(join(botDir, "AGENTS.md"), "NATIVE_BOT\n");
+  writeFileSync(join(botDir, "AGENTS.local.md"), "LOCAL_BOT\n" + "m".repeat(11000));
+  writeRepoDoc({ repo: home, content: "REPO_RULES\n" + "r".repeat(11000), homeOpts: home });
+  const options = { homeOpts: home, team: "crew", repo: home, cli: "agy", board: false };
+  const plan = await buildLaunchPlan("", { ...options, cwd: botDir });
+  const composed = plan.cliCommand.composedPrompt!;
+  assert.deepEqual(composed.sources.map(file => file.layer), ["session", "bot-memory", "repo", "team", "role"]);
+  const layers = composed.promptLayers!;
+  assert.ok(layers.length >= 2);
+  materializeComposedPrompt(composed);
+  const combined = layers.map(layer => readFileSync(layer.path, "utf8")).join("\n");
+  assert.doesNotMatch(combined, /NATIVE_BOT|<bot_instructions/);
+  for (const marker of ["<session_rules ", "LOCAL_BOT", "REPO_RULES", "<team_instructions ", "<role_instructions "]) {
+    assert.equal(combined.split(marker).length, 2, marker);
+  }
+
+  const roleDir = dirname(composed.sources.find(file => file.layer === "role")!.path);
+  writeFileSync(join(roleDir, "AGENTS.local.md"), "LOCAL_ROLE\n");
+  const fromRole = await buildLaunchPlan("", { ...options, cwd: roleDir });
+  assert.deepEqual(fromRole.cliCommand.composedPrompt!.sources.map(file => file.layer),
+    ["session", "bot", "bot-memory", "repo", "role-local"]);
 });
 
 test("AGY session inputs select distinct bundle paths and preserve sibling bundles", async t => {
@@ -340,100 +395,21 @@ test("AGY splits prompts over 20 KB by section and preserves oversized single se
   assert.equal(oversized.content.includes("<session_rules"), false);
 });
 
-test("agy-hook.mjs PreInvocation bucket, compaction, env override and state paths", t => {
+test("agy-hook.mjs ignores non-PreToolUse events without creating state", t => {
   const root = tempRoot(t, "hb-agy-hook-");
-  const { contextPath } = writeContext(root);
+  const { contextDir, contextPath } = writeContext(root);
   const artifacts = join(root, "artifacts");
-  const stateFile = join(artifacts, "scratch", ".herdr-bots-hook-state.json");
-  const base = {
-    conversationId: "conv-1",
-    hookEventName: "PreInvocation",
-    artifactDirectoryPath: artifacts,
-  };
-
-  assert.deepEqual(runHook({ ...base, invocationNum: 1, initialNumSteps: 35 }, { args: ["--context", contextPath] }), {});
-  assert.equal(existsSync(stateFile), false, "nonzero invocationNum exits immediately without state IO");
-  assert.deepEqual(runHook({ ...base, invocationNum: 0, initialNumSteps: 5 }, { args: ["--context", contextPath] }), {});
-  assert.equal(existsSync(stateFile), true);
-
-  const due = runHook({ ...base, invocationNum: 0, initialNumSteps: 35 }, { args: ["--context", contextPath] });
-  assert.equal(due.injectSteps.length, 1);
-  const message = due.injectSteps[0].systemMessage.systemMessage;
-  assert.ok(message.split(/\r?\n/).length <= 3);
-  for (const marker of [
-    "worker", "developer", "iteration", "ro", "allowed", "/tmp/herdr-home",
-    "bots resolve", "bots run", "bots team", "bots ask", "bots artifact",
-    "bots skills", "bots tools", "bots memory", "bots repo", "bots --skill",
-  ]) {
-    assert.ok(message.includes(marker), "reminder missing " + marker);
+  for (const hookEventName of ["PreInvocation", "PostToolUse", "Unknown", undefined]) {
+    const payload = {
+      hookEventName, toolCall: { name: "swarm" }, conversationId: "test",
+      invocationNum: 1, initialNumSteps: 35,
+    };
+    for (const artifactDirectoryPath of [artifacts, undefined]) {
+      assert.deepEqual(runHook({ ...payload, artifactDirectoryPath }, { args: ["--context", contextPath] }), {});
+    }
   }
-  const state = JSON.parse(readFileSync(stateFile, "utf8"));
-  assert.equal(state["conv-1"].stepBucket, 1);
-  assert.deepEqual(runHook({ ...base, invocationNum: 0, initialNumSteps: 36 }, { args: ["--context", contextPath] }), {});
-  assert.equal(runHook({ ...base, invocationNum: 0, initialNumSteps: 70 }, { args: ["--context", contextPath] }).injectSteps.length, 1);
-  assert.deepEqual(
-    runHook({ ...base, conversationId: "conv-off", invocationNum: 0, initialNumSteps: 200 }, {
-      args: ["--context", contextPath], env: { BOTS_AGY_REMIND_STEPS: "0" },
-    }),
-    {}
-  );
-  assert.equal(
-    runHook({ ...base, conversationId: "conv-env", invocationNum: 0, initialNumSteps: 10 }, {
-      args: ["--context", contextPath], env: { BOTS_AGY_REMIND_STEPS: "10" },
-    }).injectSteps.length,
-    1
-  );
-
-  const transcript = join(root, "transcript.jsonl");
-  writeFileSync(transcript, "ordinary turn\n");
-  const compactBase = {
-    conversationId: "conv-compact",
-    hookEventName: "PreInvocation",
-    artifactDirectoryPath: artifacts,
-    transcriptPath: join(root, "missing-transcript.jsonl"),
-  };
-  assert.deepEqual(runHook({ ...compactBase, invocationNum: 0, initialNumSteps: 5 }, { args: ["--context", contextPath] }), {});
-  writeFileSync(transcript, "ordinary turn discussing compaction strategy\n", { flag: "a" });
-  assert.deepEqual(
-    runHook({ ...compactBase, invocationNum: 0, initialNumSteps: 5 }, { args: ["--context", contextPath] }),
-    {},
-    "plain prose mentioning compaction must not look like a compaction event"
-  );
-  writeFileSync(transcript, "{\"type\":\"compaction\"}\n", { flag: "a" });
-  const compacted = runHook({ ...compactBase, invocationNum: 0, initialNumSteps: 5 }, { args: ["--context", contextPath] });
-  assert.equal(compacted.injectSteps.length, 1);
-  assert.ok(compacted.injectSteps[0].systemMessage.systemMessage.includes("context-reset"));
-  assert.deepEqual(runHook({ ...compactBase, invocationNum: 0, initialNumSteps: 5 }, { args: ["--context", contextPath] }), {});
-  writeFileSync(transcript, readFileSync(transcript, "utf8") + "<CONTEXT_SUMMARY>summary</CONTEXT_SUMMARY>\n");
-  assert.equal(runHook({ ...compactBase, invocationNum: 0, initialNumSteps: 5 }, { args: ["--context", contextPath] }).injectSteps.length, 1);
-  assert.deepEqual(runHook({ ...compactBase, invocationNum: 0, initialNumSteps: 5 }, { args: ["--context", contextPath] }), {});
-  if (process.platform !== "win32") {
-    const locked = join(root, "locked.jsonl");
-    writeFileSync(locked, "plain turn\n");
-    const lockedBase = { ...compactBase, conversationId: "conv-locked", transcriptPath: locked };
-    assert.deepEqual(runHook({ ...lockedBase, invocationNum: 0, initialNumSteps: 5 }, { args: ["--context", contextPath] }), {});
-    writeFileSync(locked, "{\"type\":\"compaction\"}\n", { flag: "a" });
-    chmodSync(locked, 0o000);
-    assert.deepEqual(
-      runHook({ ...lockedBase, invocationNum: 0, initialNumSteps: 5 }, { args: ["--context", contextPath] }),
-      {},
-      "unreadable transcript keeps the previous offset"
-    );
-    chmodSync(locked, 0o644);
-    assert.equal(
-      runHook({ ...lockedBase, invocationNum: 0, initialNumSteps: 5 }, { args: ["--context", contextPath] }).injectSteps.length,
-      1,
-      "retry reads the skipped compaction event"
-    );
-  }
-
-  const fallbackDir = join(root, "fallback");
-  const fallback = writeContext(fallbackDir);
-  const fallbackPayload = { conversationId: "conv-fallback", hookEventName: "PreInvocation", invocationNum: 0, initialNumSteps: 35 };
-  assert.equal(runHook(fallbackPayload, { args: ["--context", fallback.contextPath] }).injectSteps.length, 1);
-  const fallbackHash = createHash("sha256").update("conv-fallback").digest("hex").slice(0, 12);
-  assert.equal(existsSync(join(fallback.contextDir, "hook-state-" + fallbackHash + ".json")), true);
-  assert.equal(readdirSync(fallback.contextDir).filter(name => name.startsWith("hook-state-")).length, 1);
+  assert.equal(existsSync(artifacts), false);
+  assert.deepEqual(readdirSync(contextDir), ["session-context.json"]);
 });
 
 test("agy-hook.mjs PreToolUse denies native agent tools and bare hc run coding CLIs", t => {
@@ -458,6 +434,10 @@ test("agy-hook.mjs PreToolUse denies native agent tools and bare hc run coding C
     assert.match(forbiddenResult.reason, /spawn=forbidden/);
     assert.match(forbiddenResult.reason, /cannot be bypassed/);
   }
+  const nativeCall = { hookEventName: "PreToolUse", toolCall: { name: "swarm" } };
+  const env = { BOTS_TEAM_SPAWN: "" };
+  assert.match(runHook(nativeCall, { env, cwd: root }).reason, /spawn=forbidden/);
+  assert.match(runHook(nativeCall, { env, args: ["--context=" + allowed.contextPath] }).reason, /bots resolve/);
   const deniedCommands = [
     "hc run --bg -- pi --model test",
     "hc run -- agy --mode plan",

@@ -57,7 +57,7 @@ function atomicCopyFile(source: string, destination: string): void {
 
 const ATOMIC_TEMP_SUFFIX = /\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/i;
 
-function pruneUnmanaged(directory: string, desired: Set<string>, keep?: (file: string) => boolean): void {
+function pruneUnmanaged(directory: string, desired: Set<string>): void {
   let entries;
   try {
     entries = readdirSync(directory, { withFileTypes: true });
@@ -67,7 +67,7 @@ function pruneUnmanaged(directory: string, desired: Set<string>, keep?: (file: s
   for (const entry of entries) {
     const full = join(directory, entry.name);
     if (entry.isDirectory()) {
-      pruneUnmanaged(full, desired, keep);
+      pruneUnmanaged(full, desired);
       try {
         if (readdirSync(full).length === 0) rmSync(full, { recursive: true, force: true });
       } catch {
@@ -77,7 +77,6 @@ function pruneUnmanaged(directory: string, desired: Set<string>, keep?: (file: s
     }
     if (desired.has(resolve(full))) continue;
     if (ATOMIC_TEMP_SUFFIX.test(entry.name)) continue;
-    if (keep?.(full)) continue;
     rmSync(full, { recursive: true, force: true });
   }
 }
@@ -108,12 +107,7 @@ function materializeBundleFiles(composed: ComposedPromptPlan): void {
   for (const file of promptFiles) desired.add(resolve(file.path));
   for (const file of composed.generatedFiles ?? []) desired.add(resolve(file.path));
   for (const copy of composed.resourceCopies ?? []) desired.add(resolve(copy.destination));
-  const agentsDir = resolve(bundleDir, ".agents");
-  pruneUnmanaged(agentsDir, desired, (file) => {
-    const resolved = resolve(file);
-    const name = basename(resolved);
-    return dirname(resolved) === agentsDir && name.startsWith("hook-state-") && name.endsWith(".json");
-  });
+  pruneUnmanaged(resolve(bundleDir, ".agents"), desired);
   pruneUnmanaged(resolve(bundleDir, "layers"), desired);
   pruneUnmanaged(resolve(bundleDir, "resources"), desired);
 }
