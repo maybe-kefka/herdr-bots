@@ -24,4 +24,4 @@ bots resolve "${args[@]}"
 bots run "${args[@]}"
 ```
 
-登记真实 ID，排队后交还会话。投递阻塞时由操作者处理原终端提示。收到通知后核实原 target、watcher、版本和证据，补充要求发给原负责人。验收后对自己创建的目标和 watcher 逐个执行 `hc kill`、`hc rm`，保留未完成的现场。
+登记真实 ID，排队后交还会话。投递阻塞时由操作者处理原终端提示。收到通知后核实原 target、版本和证据，补充要求用 `bots send` 发给原负责人。纯投递 watcher 自动移除（`--rm`）；验收后用 `bots close <target...> [--tree]` 回收自有终端（带 `--watch` 时一并清理 watcher），保留未完成的现场。

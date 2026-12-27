@@ -33,7 +33,7 @@ node .agents/skills/herdr-bots/scripts/bots.mjs run console --home . --cwd .
 - **单一 `launch` 与项目信任**：顶层 `launches.<name>` 存完整启动配置；`defaults.launch`、`bots[ref].launch`、`roles[team/role].launch` 可写内联配置或名称，按 `--launch <name>` → role → bot → default 整套命中，`--launch` 与 `--cli` 互斥并支持 `--fallback`/`--provider`/`--model`/`--thinking`。`trustedRoots` 与 `trust` 独立控制每会话项目信任（Pi/AGY/Codex 各用原生参数，不改全局配置），工具权限另算。
 - **上下文与写边界**：目标项目 `cwd` 提供最高事实源规则；Bot 与 `repo` 记忆叠加其上。AGY 原生读取从 `cwd` 到仓库根的 `AGENTS.md`，合成包补齐其余指令。受控 `.herdr-bots/` 写操作限定在所属工作区内，`bots memory` 仅写 `*.local.*`；跨仓调用 `<peer>:<bot>` 的会话留在调用方 `runtime/sessions/`。
 - **Skills 与 Tools 能力层**：`bots skills ls/read` 与 `bots tools ls/show/run` 按当前 Bot/Team Role 身份解析可见集合，和 `bots resolve` 一致。Tools 只来自受控 `.herdr-bots/` 层（`role/team > bot > repo`，同层 `*.local.*` 覆盖），`ro` 会话强制隐藏并拒绝 `rw` 工具；启动只注入精简 `<available_tools>` 索引，完整 Schema 按需 `bots tools show`。离线类型在 `runtime/types/tool.d.ts`。
-- **Board 单实例**：`bots board` 提供本地 Web UI 与交流板；顶层 `bots run`/`bots team run` 在 `hc` 可用时自动启用，按活跃会话租约在空闲宽限后自动关停。`bots ask` 发结构化问题并返回直达链接，`bots inbox` 提供轻量终端收件箱（`bots inbox ls/show/reply` 为脚本接口），`bots artifact` 托管本地原型/截图/Markdown/URL 到沙箱路由。
+- **Board 单实例**：`bots board` 提供本地 Web UI 与交流板（含交互闪烁光标、三视图终端批量清理、会话租约 Popover 快捷跳转、启动期前端快照与更新漂移提示）；顶层 `bots run`/`bots team run` 在 `hc` 可用时自动启用，按活跃会话租约在空闲宽限后自动关停。`bots ask` 发结构化问题并返回直达链接（`--file` 支持 2 MiB 文本/代码与 32 MiB 图片原图灯箱预览），`bots inbox` 提供轻量终端收件箱（`bots inbox ls/show/reply` 为脚本接口），`bots artifact` 托管本地原型/截图/Markdown/URL 到沙箱路由。
 - **协作原语**：`bots reply` 封装 `[RESULT]`/`[BLOCKED]` 回报并校验 `reply_to`/`owner` 与活跃目标；`bots send` 在协作边界内按地址、角色、scope 或名称路由 Pipeline/Mesh 消息与 `[HANDOFF]`；`bots close` 在护栏保护下自底向上回收终端。序列号与状态写入 `bots.inbox_seq`/`bots.progress_seq`/`bots.state` 标签，`--reply-to <target>` 配合 `--bg` 指定汇聚节点，纯投递 watcher 自动 `--rm` 消失。
 
 ## 工作区与可选全局命令
@@ -72,7 +72,7 @@ npm uninstall -g herdr-bots
 
 [按需组队](skills/herdr-bots/references/choosing-a-team.md)：小任务保持单写者，独立结果或未决问题再加只读角色。团队声明 `roles`、`leader`、`spawn`、`skills` 和 `tools`，权限只可收窄；`--all` 一次校验全部角色，`--role <role>` 核对单个角色。
 
-带 `--bg --async --task/--brief` 的预览与启动返回 `target`、`watcher` 及实际 `runId`；`--reply-to <target>` 配合 `--bg` 指定 Pipeline/Fan-out 汇聚节点且保持 `owner` 归属。纯投递 watcher（无 `--watch`）自动 `--rm` 消失，失败 `[DISPATCH]` 通知携带单行 `reason=` 并指向原目标；显式 `--watch` 保留 watcher 供 `hc read`。收到通知后按 ID 核对目标与回执；`delivery=blocked` 时由操作者在原终端处理提示，watcher 会在 `--blocked-timeout` 内恢复空闲后投递。子级用 `bots reply` 回报、用 `bots send` 在同一 run 内路由或返工，验收后用 `bots close <target...> [--tree]` 回收自有终端。提示词与模板在会话启动时加载：运行中的会话保留已注入内容，新启动或重启的会话使用更新后的模板，CLI 新命令立即生效。详见[团队与交付](skills/herdr-bots/references/teams.md)。
+带 `--bg --async --task/--brief` 的预览与启动返回 `target`、`watcher` 及实际 `runId`；`--reply-to <target>` 配合 `--bg` 指定 Pipeline/Fan-out 汇聚节点且保持 `owner` 归属。纯投递 watcher（无 `--watch`）自动 `--rm` 消失，失败 `[DISPATCH]` 通知携带单行 `reason=` 并指向原目标；显式 `--watch` 保留 watcher 供 `hc read`。收到通知后按 ID 核对目标与回执；`delivery=blocked` 时由操作者在原终端处理提示，watcher 会在 `--blocked-timeout` 内恢复空闲后投递。子级用 `bots reply` 回报、用 `bots send` 在同一 run 内路由或返工，验收后用 `bots close <target...> [--tree]` 回收自有终端。详见[团队与交付](skills/herdr-bots/references/teams.md)。
 
 ## 更多文档
 
