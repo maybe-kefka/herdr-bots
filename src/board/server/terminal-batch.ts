@@ -1,4 +1,5 @@
 import { isRecord } from "../store/index.js";
+import { cleanupErrorCode, cleanupTerminalRecord } from "../store/terminal-clean.js";
 
 export const MAX_BATCH_CLEAN_IDS = 100;
 const TERMINAL_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/;
@@ -95,14 +96,6 @@ export function parseBatchCleanIds(body: Record<string, unknown>): string[] {
   return ids;
 }
 
-function errorCode(error: unknown): string | null {
-  if (error instanceof BatchTerminalError) return error.code;
-  if (error && typeof error === "object" && typeof (error as { code?: unknown }).code === "string") {
-    return (error as { code: string }).code;
-  }
-  return null;
-}
-
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -184,51 +177,7 @@ function depthOf(address: string, records: Map<string, BatchTerminalRecord>): nu
   return depth;
 }
 
-async function sleepFor(adapter: BatchCleanAdapter, remainingMs: number, pollMs: number): Promise<void> {
-  await adapter.sleep(Math.max(1, Math.min(pollMs, remainingMs)));
-}
-
-async function removeAfterKill(
-  adapter: BatchCleanAdapter,
-  address: string,
-  timeoutMs: number,
-  pollMs: number,
-): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (true) {
-    let current: BatchTerminalRecord | null | undefined;
-    try {
-      current = await adapter.resolve(address);
-    } catch {
-      current = undefined;
-    }
-    if (current === undefined || current === null || current.state !== "live") break;
-    const remaining = deadline - Date.now();
-    if (remaining <= 0) {
-      throw new BatchTerminalError("timeout", "Terminal did not become removable after kill before timeout");
-    }
-    await sleepFor(adapter, remaining, pollMs);
-  }
-  while (true) {
-    try {
-      await adapter.rm(address);
-      return;
-    } catch (error) {
-      const code = errorCode(error);
-      if (code === "not_found") return;
-      const remaining = deadline - Date.now();
-      if (code === "live" && remaining > 0) {
-        await sleepFor(adapter, remaining, pollMs);
-        continue;
-      }
-      throw error;
-    }
-  }
-}
-
 export async function runBatchClean(ids: string[], adapter: BatchCleanAdapter): Promise<BatchCleanResponse> {
-  const timeoutMs = Math.max(0, Math.floor(adapter.timeoutMs));
-  const pollMs = Math.max(10, Math.floor(adapter.pollIntervalMs ?? 100));
   const localList = await adapter.listLocal();
   const localByAddress = new Map<string, BatchTerminalRecord>();
   for (const record of localList) localByAddress.set(record.address, record);
@@ -242,7 +191,7 @@ export async function runBatchClean(ids: string[], adapter: BatchCleanAdapter): 
     } catch (error) {
       const result = baseResult(inputId, null);
       result.stage = "resolve";
-      result.error = errorCode(error) === "not_found" ? "Terminal not found" : errorMessage(error);
+      result.error = cleanupErrorCode(error) === "not_found" ? "Terminal not found" : errorMessage(error);
       entries.push({ inputId, record: null, result, orderIndex: index });
       continue;
     }
@@ -291,42 +240,19 @@ export async function runBatchClean(ids: string[], adapter: BatchCleanAdapter): 
   try {
     for (const entry of processable) {
       const record = entry.record!;
-      const live = record.state === "live";
-      let stage: BatchCleanStage = live ? "kill" : "rm";
+      const initialState = initialStateOf(record);
       try {
-        if (live) {
-          try {
-            await adapter.kill(record.address);
-          } catch (error) {
-            if (errorCode(error) !== "finished") throw error;
-          }
-          stage = "rm";
-          await removeAfterKill(adapter, record.address, timeoutMs, pollMs);
-        } else {
-          try {
-            await adapter.rm(record.address);
-          } catch (error) {
-            if (errorCode(error) === "live") {
-              entry.result.operation = "kill+rm";
-              stage = "kill";
-              try {
-                await adapter.kill(record.address);
-              } catch (killError) {
-                if (errorCode(killError) !== "finished") throw killError;
-              }
-              stage = "rm";
-              await removeAfterKill(adapter, record.address, timeoutMs, pollMs);
-            } else {
-              throw error;
-            }
-          }
-        }
+        entry.result.operation = await cleanupTerminalRecord(adapter, record.address, initialState,
+          stage => {
+            entry.result.stage = stage;
+            if (stage === "kill") entry.result.operation = "kill+rm";
+          });
         entry.result.ok = true;
         delete entry.result.stage;
         delete entry.result.error;
       } catch (error) {
         entry.result.ok = false;
-        entry.result.stage = stage;
+        entry.result.stage ??= initialState === "live" ? "kill" : "rm";
         entry.result.error = errorMessage(error);
       }
     }

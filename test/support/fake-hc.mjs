@@ -153,6 +153,10 @@ if (command === "label") {
   const target = args[0];
   const pairs = args.slice(1);
   if (!target || !pairs.length) die("hc label needs terminal and labels");
+  if (process.env.FAKE_HC_LABEL_FAIL === "1") {
+    process.stdout.write(JSON.stringify({ error: { kind: "unavailable", message: "simulated label failure" } }) + "\n");
+    process.exit(1);
+  }
   withLock(() => {
     const state = readState();
     const terminal = state.terminals.find(item => item.address === target || item.name === target);
@@ -215,7 +219,11 @@ if (command === "send") {
     }
   });
   log({ cmd: "send-delivered", target, text });
-  process.stdout.write(JSON.stringify({ started: null, status: null, turn: 0 }) + "\n");
+  process.stdout.write(JSON.stringify({
+    started: process.env.FAKE_HC_SEND_STARTED === "1" ? true : null,
+    status: null,
+    turn: process.env.FAKE_HC_SEND_STARTED === "1" ? 1 : 0,
+  }) + "\n");
   process.exit(0);
 }
 
@@ -878,7 +886,15 @@ if (command === "kill") {
   });
   log({ cmd: "kill", id });
   if (finishedError) {
-    process.stdout.write(JSON.stringify({ error: { kind: "finished", message: "terminal " + id + " is finished" } }) + "\n");
+    const message = "terminal " + id + " is finished";
+    if (process.env.FAKE_HC_ERROR_TEXT === "1") {
+      process.stderr.write(message + "\n");
+    } else {
+      const error = process.env.FAKE_HC_ERROR_DATA_KIND === "1"
+        ? { message, data: { kind: "finished" } }
+        : { kind: "finished", message };
+      process.stdout.write(JSON.stringify({ error }) + "\n");
+    }
     process.exit(1);
   }
   process.stdout.write(JSON.stringify({ ok: true }) + "\n");
@@ -912,7 +928,14 @@ if (command === "rm") {
   });
   log({ cmd: "rm", id });
   if (error) {
-    process.stdout.write(JSON.stringify({ error }) + "\n");
+    if (process.env.FAKE_HC_ERROR_TEXT === "1") {
+      process.stderr.write(error.message + "\n");
+    } else {
+      const payload = process.env.FAKE_HC_ERROR_DATA_KIND === "1"
+        ? { error: { message: error.message, data: { kind: error.kind } } }
+        : { error };
+      process.stdout.write(JSON.stringify(payload) + "\n");
+    }
     process.exit(1);
   }
   process.stdout.write(JSON.stringify({ ok: true }) + "\n");
@@ -951,13 +974,17 @@ if (command === "run") {
           output: process.env.FAKE_HC_RUN_FAKE_OUTPUT || ("fake output for " + address),
         };
       } else {
-        const child = spawn(options.command[0], options.command.slice(1), {
-          cwd: options.flags.cwd || process.cwd(),
-          detached: true,
-          stdio: "ignore",
-          env: { ...process.env, HC_TERMINAL_ID: address },
-        });
-        child.unref();
+        let pid = null;
+        if (process.env.FAKE_HC_RUN_SKIP_EXEC !== "1") {
+          const child = spawn(options.command[0], options.command.slice(1), {
+            cwd: options.flags.cwd || process.cwd(),
+            detached: true,
+            stdio: "ignore",
+            env: { ...process.env, HC_TERMINAL_ID: address },
+          });
+          child.unref();
+          pid = child.pid;
+        }
         terminal = {
           address,
           name,
@@ -967,7 +994,7 @@ if (command === "run") {
           status: null,
           turn: 0,
           exit_code: null,
-          pid: child.pid,
+          pid,
           argv: options.command,
           labels: options.labels,
         };
@@ -993,7 +1020,9 @@ if (command === "events") {
 }
 
 if (command === "wait") {
-  process.stdout.write(JSON.stringify({ ok: true }) + "\n");
+  process.stdout.write(JSON.stringify(process.env.FAKE_HC_WAIT_IDLE === "1"
+    ? { ended: true, status: "idle" }
+    : { ok: true }) + "\n");
   process.exit(0);
 }
 

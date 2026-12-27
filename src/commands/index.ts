@@ -3,6 +3,7 @@ import { registerAdaptersCommand } from "./adapters.js";
 import { registerArtifactCommand } from "./artifact.js";
 import { registerAskCommand } from "./ask.js";
 import { registerBoardCommand } from "./board.js";
+import { registerCollabCommands } from "./collab.js";
 import { registerConfigCommand } from "./config.js";
 import { registerDocCommand } from "./doc.js";
 import { registerDoctorCommand } from "./doctor.js";
@@ -26,6 +27,7 @@ export function registerCommands(program: Command, passthrough: string[] = []): 
   registerArtifactCommand(program);
   registerInboxCommand(program);
   registerRunCommands(program, passthrough);
+  registerCollabCommands(program);
   registerInitCommand(program);
   registerRepoCommand(program);
   registerMemoryCommand(program);

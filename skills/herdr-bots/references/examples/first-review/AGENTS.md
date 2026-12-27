@@ -12,4 +12,4 @@ Use only the assigned material. Try the steps in order once. Quote the first obs
 
 ## Reply
 
-Keep the assigned scope. Match the reply address to `labels.owner` from `hc get "$HC_TERMINAL_ID"` before using `hc send "$OWNER" "$MESSAGE"`. Send one `[RESULT]` with version, observations, evidence and limits. Use `[BLOCKED]` for inaccessible input or a missing decision.
+Keep the assigned scope. Report with `bots reply --result "<summary>"` (or `--blocked "<reason>"`), which resolves the reply target and wraps the scope; add `--file` for a handoff path. Send one `[RESULT]` with version, observations, evidence and limits. Use `[BLOCKED]` for inaccessible input or a missing decision.

@@ -12,7 +12,8 @@ import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
 import { encodeRepoPath } from "../dist/workspace/repo-docs.js";
 
 const skillSource = join(PACKAGE_ROOT, "skills", "herdr-bots");
-const hc = spawnSync("which", ["hc"], { encoding: "utf8" }).stdout?.trim();
+const hcProbe = spawnSync(process.platform === "win32" ? "where" : "which", ["hc"], { encoding: "utf8" });
+const hc = hcProbe.status === 0 ? hcProbe.stdout?.trim().split(/\r?\n/)[0] : "";
 const version = JSON.parse(readFileSync(join(PACKAGE_ROOT, "package.json"), "utf8")).version;
 
 function sandbox(t: TestContext) {
@@ -268,7 +269,7 @@ test("console launches with the caller CLI and dispatch plans address its direct
     assert.match(plan.taskEnvelope, /reply="hc send t123"/);
     assert.ok(plan.hcCommand.args.includes("owner=t123"));
     const rules = readFileSync(plan.cliCommand.context.promptFiles[0].path, "utf8");
-    for (const marker of ["hc get", "hc send", "[RESULT]", "[BLOCKED]"]) assert.ok(rules.includes(marker), marker);
+    for (const marker of ["bots reply", "bots send", "bots close", "[RESULT]", "[BLOCKED]"]) assert.ok(rules.includes(marker), marker);
   }
   bots("run", "console", "--cwd", target, "--no-board");
   assert.equal(readFileSync(join(home, "console.done"), "utf8"), target);
@@ -286,7 +287,9 @@ test("console and coordinator separate intake from project execution in both dis
     assert.match(intake, /yield immediately|立即交还对话/);
     assert.match(project, /target repository|目标仓/);
     assert.match(project, /directly|直接执行/);
-    assert.match(project, /hc send/);
+    assert.match(project, /bots reply/);
+    assert.match(project, /bots send/);
+    assert.match(project, /bots close/);
   }
 });
 
@@ -359,7 +362,7 @@ for (const scenario of ["handoff", "blocked", "early exit", "silent success", "d
   test(`async delivery returns before readiness and handles ${scenario}`, {
     skip: hc ? false : "hc is absent from PATH",
   }, (t) => {
-    const { meta, bots, target, options } = smokeWorkspace(t);
+    const { home, meta, entry, bots, target, options } = smokeWorkspace(t);
     const name = `hb-async-${randomUUID().slice(0, 12)}`;
     const ready = join(target, "ready");
     const result = join(target, "result.md");
@@ -416,6 +419,11 @@ for (const scenario of ["handoff", "blocked", "early exit", "silent success", "d
         options.env.HC_TERMINAL_ID = parent;
       } else args.push("--watch", result, "--watch", blocked);
       const preview = JSON.parse(bots(...prefix, "resolve", ...args, "--json"));
+      const previewText = spawnSync(process.execPath, [entry, ...prefix, "resolve", ...args], {
+        cwd: home, env: options.env, encoding: "utf8", timeout: 30000,
+      });
+      assert.equal(previewText.status, 0, previewText.stderr || previewText.stdout);
+      assert.match(previewText.stdout, direct ? /auto-remove \(--rm\)/ : /retained \(--watch\)/);
       assert.match(preview.taskEnvelope, /Session rules: .*hc run --bg/);
       assert.deepEqual(preview.watcher.files, direct ? [] : [result, blocked]);
       assert.equal(preview.watcher.notifyOnFailure, direct ? options.env.HC_TERMINAL_ID : undefined);
@@ -464,9 +472,25 @@ for (const scenario of ["handoff", "blocked", "early exit", "silent success", "d
         assert.equal(completion.exit_code, failure ? 1 : 0, JSON.stringify(completion));
         const screen = execFileSync("hc", ["read", ids.at(-1)!], options);
         assert.equal(screen.includes("[DISPATCH]"), failure, screen);
-        if (!failure) assert.equal(get(receipt.target).labels.delivery, "sent");
+        if (failure) {
+          assert.match(screen, /reason=[^\n]+/);
+          assert.ok(screen.includes(`target=${receipt.target}`), screen);
+          assert.ok(screen.includes(`Inspect hc get/read ${receipt.target}`), screen);
+        } else {
+          assert.equal(get(receipt.target).labels.delivery, "sent");
+          assert.equal(get(receipt.target).labels["bots.inbox_seq"], "1");
+        }
+        const goneDeadline = Date.now() + 3000;
+        let gone = false;
+        while (Date.now() < goneDeadline) {
+          gone = spawnSync("hc", ["get", receipt.watcher, "--json"], options).status !== 0;
+          if (gone) break;
+          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+        }
+        assert.equal(gone, true, `pure-delivery watcher ${receipt.watcher} must auto-remove`);
         return;
       }
+      assert.equal(get(receipt.watcher).state, "finished");
       if (scenario !== "handoff" && scenario !== "resume") {
         assert.equal(completion.exit_code, 1, JSON.stringify(completion));
         assert.equal(existsSync(result), false);
@@ -490,6 +514,73 @@ for (const scenario of ["handoff", "blocked", "early exit", "silent success", "d
     }
   });
 }
+
+test("sync --bg task delivery initializes inbox_seq and --reply-to records a label without changing owner", {
+  skip: hc ? false : "hc is absent from PATH",
+}, (t) => {
+  const { meta, entry, bots, target, options } = smokeWorkspace(t);
+  const suffix = randomUUID().slice(0, 10);
+  const script = join(target, "sync-agent.cjs");
+  const output = join(target, "sync-task.txt");
+  writeFileSync(script, `
+    const fs = require("node:fs");
+    process.stdout.write("\x1b]7501;state=idle:app=fixture\x07");
+    process.stdin.on("data", data => fs.appendFileSync(process.argv[2], data.toString()));
+    process.stdin.resume();
+  `);
+  writeFileSync(join(meta, "adapters/smoke.mjs"), `export default {
+    name: "smoke", binary: process.execPath, capabilities: [],
+    build: ({ context }) => ({ args: [${JSON.stringify(script)}, ${JSON.stringify(output)}, context.promptFiles[0].path] })
+  }`);
+  const spawnIdle = (label: string) => {
+    const id = `hb-sync-${label}-${suffix}`;
+    const created = JSON.parse(execFileSync("hc", ["run", "--bg", "--no-parent", "--no-notify", "--json",
+      "--name", id, "--", process.execPath, "-e", "process.stdin.resume()"], options));
+    return { id, address: created.address as string };
+  };
+  const owner = spawnIdle("owner");
+  const reply = spawnIdle("reply");
+  const name = `hb-sync-agent-${suffix}`;
+  try {
+    options.env.HC_TERMINAL_ID = owner.address;
+    const rejected = spawnSync(process.execPath, [entry, "resolve", "helper", "--cwd", target,
+      "--no-board", "--reply-to", reply.address], options);
+    assert.equal(rejected.status, 1);
+    assert.match(rejected.stderr, /--reply-to requires --bg/);
+    const preview = JSON.parse(bots("resolve", "helper", "--cwd", target, "--bg", "--no-board",
+      "--reply-to", reply.address, "--task", "sync task body", "--json"));
+    assert.equal(preview.replyTo, reply.address);
+    assert.ok(preview.hcCommand.args.includes(`owner=${owner.address}`));
+    assert.ok(preview.hcCommand.args.includes(`reply_to=${reply.address}`));
+    assert.match(preview.taskEnvelope, new RegExp(`reply="hc send ${reply.address}"`));
+    const asyncPreview = JSON.parse(bots("resolve", "helper", "--cwd", target, "--bg", "--async", "--no-board",
+      "--name", `hb-sync-async-${suffix}`, "--reply-to", reply.address, "--task", "async body", "--json"));
+    assert.ok(asyncPreview.hcCommand.args.includes(`reply_to=${reply.address}`));
+    assert.ok(asyncPreview.watcher.labels.includes(`owner=${owner.address}`));
+    assert.equal(asyncPreview.replyTo, reply.address);
+    assert.match(asyncPreview.taskEnvelope, new RegExp(`reply="hc send ${reply.address}"`));
+    bots("run", "helper", "--cwd", target, "--bg", "--no-board", "--name", name, "--scope", "sync-e2e",
+      "--reply-to", reply.address, "--task", "sync task body");
+    const delivered = JSON.parse(execFileSync("hc", ["get", name, "--json"], options));
+    assert.equal(delivered.labels.owner, owner.address);
+    assert.equal(delivered.labels.reply_to, reply.address);
+    assert.equal(delivered.labels.scope, "sync-e2e");
+    assert.equal(delivered.labels["bots.inbox_seq"], "1");
+    const deadline = Date.now() + 3000;
+    let received = "";
+    while (Date.now() < deadline) {
+      try { received = readFileSync(output, "utf8"); } catch { received = ""; }
+      if (received.includes("sync task body")) break;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+    }
+    assert.match(received, /\[TASK\] scope=sync-e2e \| sync task body/);
+  } finally {
+    for (const id of [name, owner.id, reply.id]) {
+      spawnSync("hc", ["kill", id], options);
+      spawnSync("hc", ["rm", id], options);
+    }
+  }
+});
 
 for (const team of [false, true]) {
   test(`hc run --bg propagates the project CLI and ${team ? "team role" : "workspace"} to an external repo`, {

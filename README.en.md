@@ -34,6 +34,7 @@ node .agents/skills/herdr-bots/scripts/bots.mjs run console --home . --cwd .
 - **Context and write boundaries:** target `cwd` is the highest project source; bot and saved `repo` memory layer on top. AGY reads `AGENTS.md` files from `cwd` up to the repository root and gets the remaining instructions from the bundle. Controlled `.herdr-bots/` writes require a cwd in the owning workspace; `bots memory` writes only `*.local.*`; cross-repo `<peer>:<bot>` sessions stay in the caller's `runtime/sessions/`.
 - **Skills and tools capability layer:** `bots skills ls/read` and `bots tools ls/show/run` resolve the same visible set as `bots resolve` for the active bot/team role. Tools load only from controlled `.herdr-bots/` layers (`role/team > bot > repo`, same-layer `*.local.*` overrides); `ro` sessions hide and reject `rw` tools. Launches inject a compact `<available_tools>` index; full schemas stay on demand via `bots tools show`. Offline types live at `runtime/types/tool.d.ts`.
 - **Single-instance board:** `bots board` serves the local Web UI and ask board. Top-level `bots run`/`bots team run` auto-enable it when `hc` exists and shut down after active session leases drain. `bots ask` creates structured forms with direct links, `bots inbox` is the lightweight terminal inbox (`bots inbox ls/show/reply` for scripts), and `bots artifact` hosts prototypes, screenshots, Markdown and URLs behind sandboxed routes.
+- **Collaboration primitives:** `bots reply` wraps scoped `[RESULT]`/`[BLOCKED]` reports and validates `reply_to`/`owner` live targets; `bots send` routes pipeline/mesh messages and `[HANDOFF]` by address, role, scope or name inside your collaboration boundary; `bots close` cleans owned terminals bottom-up behind safety guards. Sequence and state labels use `bots.inbox_seq`/`bots.progress_seq`/`bots.state`; `--reply-to <target>` with `--bg` names an aggregation node, and pure-delivery watchers remove themselves (`--rm`).
 
 ## Workspace and optional global command
 
@@ -60,6 +61,7 @@ npm uninstall -g herdr-bots
 | Memory | `bots repo path --repo .` / `bots memory path <bot>` | `bots repo write` / `bots memory write` |
 | Teams | `bots team resolve <team> --all --cwd . --json` | `bots team run <team> --cwd .` |
 | Async handoff | `bots resolve <bot> --cwd . --scope s1 --task "..." --bg --async --json` | `bots run <bot> ... --bg --async` |
+| Reply / route / close | `bots reply --help` / `bots send --help` / `bots close --help` | `bots reply --result "..."` / `bots send <target>` / `bots close <target> --tree` |
 | Board and asks | `bots board status --json` | `bots ask ...` / `bots inbox` / `bots board --bg` |
 | Artifacts | `bots artifact ls --json` | `bots artifact add <path-or-url>` |
 | Native passthrough | `bots resolve console --cwd . -- --continue` | `bots run console --cwd . -- --continue` |
@@ -70,7 +72,7 @@ npm uninstall -g herdr-bots
 
 [Choose the smallest team](skills/herdr-bots/references/choosing-a-team.md): keep one writer for small work and add a read-only role for an independent result or open question. Team manifests declare `leader`, `roles`, `spawn`, `skills` and `tools`; permissions can only narrow. `--all` validates every role and `--role <role>` inspects one.
 
-Previews and launches with `--bg --async --task/--brief` return `target`, `watcher` and the actual `runId`. On notification inspect target and receipt by ID; for `delivery=blocked` the operator resolves the prompt in the original terminal and the watcher sends after idle within `--blocked-timeout`. After acceptance the owner cleans owned terminals by owner and scope. See [teams and delivery](skills/herdr-bots/references/teams.md).
+Previews and launches with `--bg --async --task/--brief` return `target`, `watcher` and the actual `runId`; `--reply-to <target>` with `--bg` names a pipeline/fan-out aggregation node while keeping `owner` unchanged. Pure-delivery watchers (no `--watch`) start with `--rm` and disappear; failure `[DISPATCH]` notices include a single-line `reason=` and point to the original target, while explicit `--watch` keeps the watcher for `hc read`. On notification inspect target and receipt by ID; for `delivery=blocked` the operator resolves the prompt in the original terminal and the watcher sends after idle within `--blocked-timeout`. Children report with `bots reply`, route or request rework with `bots send` inside the same run, and owners close their owned terminals with `bots close <target...> [--tree]`. Prompts and templates load at session launch: running sessions keep injected instructions, new or restarted sessions pick up updated guidance, and new CLI commands take effect immediately. See [teams and delivery](skills/herdr-bots/references/teams.md).
 
 ## More Docs
 
@@ -83,4 +85,4 @@ Previews and launches with `--bg --async --task/--brief` return `target`, `watch
 
 ## Development
 
-Use `npm ci`, then `npm run typecheck`, `npm run build`, `npm test` and `npm run check:bundle`. Root `bin.bots`/`scripts.bots` point to the packaged `skills/herdr-bots/scripts/bots.mjs`; follow [AGENTS.md](AGENTS.md) to sync generated artifacts before committing. Benchmarks live under [`.benchmark/`](.benchmark/README.md). MIT License.
+Use `npm ci`, then `npm run typecheck`, `npm run build`, `npm test` and `npm run check:bundle`. Tests use the root devDependency `@earendil-works/pi-ai` faux provider/model (`test/support/pi-faux-*`) for deterministic, offline, zero-token isolated system acceptance while the Skill package stays dependency-free. Root `bin.bots`/`scripts.bots` point to the packaged `skills/herdr-bots/scripts/bots.mjs`; follow [AGENTS.md](AGENTS.md) to sync generated artifacts before committing. Benchmarks live under [`.benchmark/`](.benchmark/README.md). MIT License.

@@ -5,7 +5,7 @@
 ## 项目任务分配
 
 - **Console** 保持对话、消歧、授权、验收；授权时用 `--bg --async` 派发。**Coordinator** 读目标仓规则，按风险选 L0–L3 执行或协作，并任 iteration leader。
-- **咨询/审查**用 `matt`（`--mode ro`）；**研究**交 `researcher`；**候选评估**用 `evolution` Team（`.benchmark/`）；**整轮迭代**用 `iteration` Team 按当前角色派发。子级用 `hc send` 向 `hc get "$HC_TERMINAL_ID"` 核实的 owner 回报。
+- **咨询/审查**用 `matt`（`--mode ro`）；**研究**交 `researcher`；**候选评估**用 `evolution`（`.benchmark/`）；**迭代**用 `iteration`。协作走 `bots reply`/`send`/`close`（`--reply-to`），纯 watcher `--rm`。
 
 ## 架构红线（8 条）
 

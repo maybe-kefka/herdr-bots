@@ -1,8 +1,8 @@
 import { timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { isRecord } from "../store/index.js";
-import type { ParsedHcCliResult } from "../hc/index.js";
 import type { BoardAssetName } from "./build-snapshot.js";
+export { parseHcCliResult } from "../store/hc-cli-result.js";
 
 export function nowIso(): string {
   return new Date().toISOString();
@@ -100,31 +100,6 @@ export function serveAsset(res: ServerResponse, name: BoardAssetName, content: s
     "Content-Length": Buffer.byteLength(content).toString(),
   });
   res.end(content);
-}
-
-export function parseHcCliResult(stdout: string): ParsedHcCliResult {
-  let result: unknown = null;
-  let error: string | null = null;
-  let errorKind: string | null = null;
-  try {
-    const parsed = JSON.parse(stdout);
-    if (isRecord(parsed)) {
-      if (parsed.error !== undefined) {
-        let detail = isRecord(parsed.error) && typeof parsed.error.message === "string"
-          ? parsed.error.message
-          : typeof parsed.error === "string" ? parsed.error : JSON.stringify(parsed.error);
-        const kind = isRecord(parsed.error) && isRecord(parsed.error.data) && typeof parsed.error.data.kind === "string"
-          ? parsed.error.data.kind
-          : isRecord(parsed.error) && typeof parsed.error.kind === "string" ? parsed.error.kind : "";
-        if (kind) errorKind = kind;
-        if (kind && !detail.includes(kind)) detail = `${kind}: ${detail}`;
-        error = detail;
-      } else {
-        result = parsed;
-      }
-    }
-  } catch { /* plain text output */ }
-  return { result, error, errorKind };
 }
 
 export { SSE_HEADERS };

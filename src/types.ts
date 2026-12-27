@@ -375,6 +375,7 @@ export interface LaunchPlan {
   skills?: SkillListing[];
   scope?: string;
   owner?: string;
+  replyTo?: string;
 }
 
 export interface DoctorCheck {

@@ -10,6 +10,7 @@ import { hcAvailable } from "../board/hc/cli.js";
 import { ensureBoardRunningSync } from "../board/lifecycle/index.js";
 import { spawnBoardLinkTerminal, terminateBoardLinkTerminal, type BoardLinkSpawnResult } from "../board/lifecycle/board-link.js";
 import { insertParentFlags } from "./agent-args.js";
+import { hcGetDetail, incrementInboxSeq } from "./collab-hc.js";
 import { materializeComposedPrompt, materializeRuntimeCli, materializeToolIndex, runChecked, launchSummary } from "./prompt.js";
 import {
   acquireForegroundBoardLease, acquireManagedBoardLease, executeForegroundAttach, refreshHcBackgroundEnv,
@@ -130,10 +131,11 @@ export function executeLaunchPlan(plan: LaunchPlan, jsonReceipt = false, runtime
     const { name, labels, files, notifyOnFailure, blockedTimeout } = plan.watcher;
     const result = spawnSync("hc", [
       "run", "--bg", "--json", "--name", name,
+      ...(files.length === 0 ? ["--rm"] : []),
       ...(notifyOnFailure ? ["--no-notify"] : []),
       ...[...labels, `target=${target}`].flatMap(label => ["--label", label]),
       "--", process.execPath, join(ASSETS_DIR, "dispatch-watcher.mjs"), target, plan.taskEnvelope, notifyOnFailure ?? "-",
-      `--blocked-timeout=${blockedTimeout}`, ...files,
+      `--blocked-timeout=${blockedTimeout}`, `--lock-home=${plan.home}`, ...files,
     ], { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
     if (result.error || result.status !== 0) {
       throw new Error(`Started ${target}, watcher launch failed. Inspect hc get ${target} and hc ls before retrying.`);
@@ -150,6 +152,7 @@ export function executeLaunchPlan(plan: LaunchPlan, jsonReceipt = false, runtime
       runId: plan.team?.runId ?? null,
       scope: plan.watcher.scope || null,
       owner: plan.watcher.owner || null,
+      replyTo: plan.replyTo ?? null,
       queuedAt: new Date().toISOString(),
     } : receipt));
     return 0;
@@ -162,6 +165,14 @@ export function executeLaunchPlan(plan: LaunchPlan, jsonReceipt = false, runtime
   if (plan.taskEnvelope) {
     runChecked("hc", ["wait", plan.terminalName]);
     runChecked("hc", ["send", plan.terminalName, plan.taskEnvelope]);
+    try {
+      const delivered = hcGetDetail(plan.terminalName);
+      if (!delivered) throw new Error(`terminal ${plan.terminalName} not found after delivery`);
+      incrementInboxSeq(delivered.address, plan.home);
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      console.error(`Warning: [TASK] delivered to ${plan.terminalName}, but updating bots.inbox_seq failed: ${reason}`);
+    }
   }
   return 0;
 }

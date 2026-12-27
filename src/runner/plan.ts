@@ -20,6 +20,12 @@ import { buildAgentHcRunArgs, hcTerminalName, isTopLevelLaunch, type LaunchPlanO
 
 export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOptions = {}): Promise<LaunchPlan> {
   const callerCwd = options.callerCwd ?? process.cwd();
+  if (options.replyTo !== undefined) {
+    if (!options.bg) throw new Error("--reply-to requires --bg.");
+    if (!options.replyTo || options.replyTo.includes("/") || /\s/.test(options.replyTo)) {
+      throw new Error("--reply-to expects a local terminal address or name without '/' or spaces.");
+    }
+  }
   const isTeam = options.team !== undefined || options.role !== undefined;
   if (isTeam && rawBotRef) throw new Error("Choose either a bot reference or a team role.");
   const teamPaths = isTeam ? resolveBotsPaths(options.homeOpts) : undefined;
@@ -204,8 +210,9 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
       if (options.brief) {
         parts.push(`ref=${resolve(options.brief)}`);
       }
-      if (owner) {
-        parts.push(`reply="hc send ${owner}"`);
+      const replyTarget = options.replyTo ?? owner;
+      if (replyTarget) {
+        parts.push(`reply="hc send ${replyTarget}"`);
       }
       taskEnvelope = `[TASK] ${parts.join(" | ")}`;
     }
@@ -237,6 +244,7 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
     skills: cliCommand.context.skillEntries ?? [],
     ...(options.scope ? { scope: options.scope } : {}),
     ...(owner ? { owner } : {}),
+    ...(options.replyTo ? { replyTo: options.replyTo } : {}),
   };
   if (options.bg) {
     const existingBoardId = board.enabled && topLevel && board.mount === "board" ? (board.hcTerminal ?? null) : null;

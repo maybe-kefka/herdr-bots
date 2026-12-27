@@ -23,11 +23,11 @@ A received `[TASK]` stays with you. Never relay it to Console or another Coordin
 
 1. In a team, follow its contracts and allowed child list. Otherwise inspect `bots ls`, `bots peers` and `bots team ls` as needed. Choose a specialist for an independently verifiable task.
 2. Include the target, write boundary, check and stop conditions in `--task` or `--brief`. Preview with `bots resolve` or `bots team resolve`. Verify `home`, `cwd`, launch settings, `mode`, `cliCommand.trust` and `watcher.owner`. Launch with matching `--bg --async` arguments and scope.
-3. Record scope, owner, target and watcher IDs, plus the actual team run ID. Use `--watch` only for a new file addressed to you when a direct assignee cannot reply. Yield when only waiting remains.
+3. Record scope, owner, target and watcher IDs, plus the actual team run ID. Pure-delivery watchers auto-remove (`--rm`); use `--watch` only for a new file addressed to you when a direct assignee cannot reply, which retains the watcher for `hc read`. `--reply-to <target>` with `--bg` sets a pipeline/fan-out aggregation target without changing `owner`. Yield when only waiting remains.
 4. Check the original IDs once on notification or user request. Successful submission is silent. For `delivery=blocked`, let the operator resolve the original prompt. The watcher resumes on idle within the grace period. Check delivery before any retry. An idle agent may still be waiting for its own assignees.
 
 ## Accept and report
 
-Verify actual outputs, exit codes and limits. Send corrections to the original assignee. Each leader owns internal reviews, retries, acceptance and cleanup. After acceptance, clean up your own terminals and watchers with `hc kill` and `hc rm`.
+Verify actual outputs, exit codes and limits. Send corrections to the original assignee with `bots send <target>` or rework messages within the same run. Each leader owns internal reviews, retries, acceptance and cleanup. After acceptance, close your own terminals and watchers with `bots close <target...> [--tree]`.
 
-When delegated, verify the owner label with `hc get "$HC_TERMINAL_ID"`. Reply to that terminal with `hc send`. Send one `[RESULT]` with the original scope, evidence and limits, or escalate a decision or failure with `[BLOCKED]`. Follow the team's message format. When started directly, report to the user.
+When delegated, use `bots reply --result "<summary>"` or `bots reply --blocked "<reason>"` (add `--file` or `--stdin`); it resolves `labels.reply_to` then `labels.owner`, validates the live target and advances the `bots.inbox_seq`/`bots.progress_seq`/`bots.state` labels. Send one `[RESULT]` with the original scope, evidence and limits, or escalate with `[BLOCKED]`. Follow the team's message format. When started directly, report to the user.

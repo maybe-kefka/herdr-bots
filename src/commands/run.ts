@@ -21,6 +21,7 @@ function addCommonLaunchOptions(cmd: Command, defaultCwdDesc: string): Command {
       (file: string, files: string[]) => [...files, file], [] as string[])
     .option("--name <name>", "Exact hc name with --bg (1-32 [a-z0-9._-], alphanumeric start, avoid IDs like t7)")
     .option("--scope <slug>", "Task scope label (with --bg)")
+    .option("--reply-to <target>", "Default reply target recorded as reply_to label (with --bg)")
     .option("--brief <file>", "Brief file path; waits until idle and sends [TASK] (with --bg)")
     .option("--task <text>", "Task summary text for [TASK] envelope (with --bg)")
     .option("--mode <mode>", "Override bot mode (ro|rw)")
@@ -59,6 +60,7 @@ function buildPlanFromOpts(
     watch: opts.watch as string[] | undefined,
     name: opts.name as string | undefined,
     scope: opts.scope as string | undefined,
+    replyTo: opts.replyTo as string | undefined,
     brief: opts.brief as string | undefined,
     task: opts.task as string | undefined,
     mode: opts.mode as BotMode | undefined,
@@ -161,7 +163,11 @@ function printLaunchPlan(plan: LaunchPlan, asJson: boolean): void {
     console.log(`${pc.dim("hc:")}       ${formatCommand(plan.hcCommand.cmd, plan.hcCommand.args)}`);
   }
   if (plan.watcher) {
-    console.log(`${pc.dim("watcher:")}  ${plan.watcher.name} | async delivery | blocked timeout=${plan.watcher.blockedTimeout}s | ${plan.watcher.files.join(" or ") || (plan.watcher.notifyOnFailure ? "delivery errors only" : "delivery only")}`);
+    const lifecycle = plan.watcher.files.length === 0 ? "auto-remove (--rm)" : "retained (--watch)";
+    console.log(`${pc.dim("watcher:")}  ${plan.watcher.name} | async delivery | ${lifecycle} | blocked timeout=${plan.watcher.blockedTimeout}s | ${plan.watcher.files.join(" or ") || (plan.watcher.notifyOnFailure ? "delivery errors only" : "delivery only")}`);
+  }
+  if (plan.replyTo) {
+    console.log(`${pc.dim("reply-to:")} ${plan.replyTo}`);
   }
   if (plan.taskEnvelope) {
     console.log(`${pc.dim("envelope:")} ${plan.taskEnvelope}`);

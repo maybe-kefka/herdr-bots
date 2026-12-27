@@ -37,6 +37,7 @@ export interface LaunchPlanOptions extends LaunchOverrides {
   brief?: string;
   task?: string;
   owner?: string;
+  replyTo?: string;
   mode?: BotMode;
   fallbackIndex?: number | null;
   ephemeral?: boolean;
@@ -62,6 +63,7 @@ export function isTopLevelLaunch(env: NodeJS.ProcessEnv = process.env): boolean 
 type AgentHcFields = Pick<LaunchPlan, "bot" | "mode" | "team" | "cwd" | "childEnvVars" | "launch" | "cliCommand"> & {
   scope?: string;
   owner?: string;
+  replyTo?: string;
   watcher?: LaunchPlan["watcher"];
 };
 
@@ -85,6 +87,7 @@ export function buildAgentHcRunArgs(
   if (team) args.push("--label", `team=${team.team}`, "--label", `run=${team.runId}`);
   if (fields.scope) args.push("--label", `scope=${fields.scope}`);
   if (fields.owner) args.push("--label", `owner=${fields.owner}`);
+  if (fields.replyTo) args.push("--label", `reply_to=${fields.replyTo}`);
   if (fields.watcher) args.push("--label", "delivery=pending");
   args.push("--");
   if (process.platform === "win32") {

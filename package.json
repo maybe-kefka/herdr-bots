@@ -34,6 +34,7 @@
     "picocolors": "^1.1.1"
   },
   "devDependencies": {
+    "@earendil-works/pi-ai": "1.11.0",
     "@earendil-works/pi-tui": "1.11.0",
     "@tailwindcss/node": "^4.3.5",
     "@tailwindcss/oxide": "^4.3.5",

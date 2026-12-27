@@ -18,5 +18,5 @@
 
 1. 用简短的 `--task` 或已有 `--brief` 传达 scope、目标目录、授权、验收证据和停止条件。Bot 用 `bots resolve` 预览、`bots run` 启动，Team 用 `bots team resolve` 预览、`bots team run` 启动。两次使用相同的 `--bg --async`、`--scope` 和任务参数，核对 `home`、`cwd`、启动配置、`mode`、`cliCommand.trust` 和 `watcher.owner`。
 2. 登记 scope、直接负责人、target、watcher ID 及实际团队 `runId`，确认已排队后立即交还对话。投递成功静默。遇到 `delivery=blocked` 由操作者处理原终端提示，让原 watcher 恢复投递。补投前核实原 ID 和投递状态。
-3. 收到回报、异常或用户查询时，按 ID 和 scope 做一次针对性核实。团队内部审查、返工与文件由 leader 负责。仅当直接受托方无法主动回报时，才对约定交给本级的全新文件使用 `--watch`。
-4. 对照请求核实输出、退出码和交付物。缺项交回原负责人，向用户说明已验证结果、限制和待决事项。验收后用 `hc kill` 和 `hc rm` 清理自有终端及 watcher。作为受托方时，先用 `hc get "$HC_TERMINAL_ID"` 核实 `labels.owner`，再用 `hc send` 回复该现有终端。
+3. 收到回报、异常或用户查询时，按 ID 和 scope 做一次针对性核实。团队内部审查、返工与文件由 leader 负责。纯投递 watcher 自动 `--rm` 消失；仅当直接受托方无法主动回报时，才对约定交给本级的全新文件使用 `--watch`，显式监听会保留 watcher 供 `hc read`。`--reply-to <target>` 配合 `--bg` 指定 Pipeline/Fan-out 汇聚目标，归属 `labels.owner` 不变。
+4. 对照请求核实输出、退出码和交付物。缺项用 `bots send <target>` 或 `bots reply` 交回原负责人，向用户说明已验证结果、限制和待决事项。验收后用 `bots close <target...> [--tree]` 回收自有终端及 watcher。作为受托方时，用 `bots reply --result "<结论>"` 或 `bots reply --blocked "<原因>"`（可配 `--file`、`--stdin`、`--json`）回报现有终端。

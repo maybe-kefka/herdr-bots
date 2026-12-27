@@ -148,12 +148,12 @@ test("skill frontmatter descriptions, session rules and templates surface board/
     assert.match(descMatch[1], /bots tools/i, `${file} description missing bots tools trigger`);
   }
   const sessionRules = readFileSync(join(PACKAGE_ROOT, "assets", "session-rules.md"), "utf8");
-  for (const marker of ["bots ask", "[BOARD_REPLY]", "bots inbox", "[BLOCKED]"]) {
+  for (const marker of ["bots ask", "[BOARD_REPLY]", "bots inbox", "[BLOCKED]", "bots reply", "bots send", "bots close", "--rm"]) {
     assert.ok(sessionRules.includes(marker), `session-rules.md missing ${marker}`);
   }
   for (const template of ["console", "coordinator"]) {
     const text = readFileSync(join(PACKAGE_ROOT, "assets", "templates", template, "AGENTS.md"), "utf8");
-    for (const marker of ["bots ask", "[BOARD_REPLY]", "bots inbox"]) {
+    for (const marker of ["bots ask", "[BOARD_REPLY]", "bots inbox", "bots reply", "bots send", "bots close", "--reply-to", "--rm"]) {
       assert.ok(text.includes(marker), `templates/${template}/AGENTS.md missing ${marker}`);
     }
   }
@@ -172,6 +172,7 @@ test("skills and tools capability docs, prompts, schemas and offline types stay 
   for (const marker of [
     "bots skills ls", "bots skills read", "bots tools ls", "bots tools show", "bots tools run",
     "BOTS_CURRENT_MODE", "missingToolPaths", "<available_tools>", "tool.d.ts",
+    "bots reply", "bots send", "bots close", "--reply-to", "--rm",
   ]) {
     assert.ok(publicSkill.includes(marker), `skills/herdr-bots/SKILL.md missing ${marker}`);
   }
@@ -188,6 +189,7 @@ test("skills and tools capability docs, prompts, schemas and offline types stay 
   for (const marker of [
     "bots skills ls", "bots skills read", "bots tools ls", "bots tools show", "bots tools run",
     "inputSchema", "*.local.*", "team.jsonc", "ctx.home", "ro", "rw", "tool.d.ts",
+    "bots reply", "bots send", "bots close", "--reply-to", "--rm", "bots.inbox_seq",
   ]) {
     assert.ok(BOTS_SKILL_MANUAL.includes(marker), `bots --skill missing ${marker}`);
   }
@@ -213,8 +215,18 @@ test("skills and tools capability docs, prompts, schemas and offline types stay 
   const readmeZh = readFileSync(join(PACKAGE_ROOT, "README.md"), "utf8");
   const readmeEn = readFileSync(join(PACKAGE_ROOT, "README.en.md"), "utf8");
   for (const [text, label] of [[readmeZh, "README.md"], [readmeEn, "README.en.md"]] as const) {
-    for (const marker of ["bots skills ls", "bots tools run", "<available_tools>", "tool.d.ts"]) {
+    for (const marker of [
+      "bots skills ls", "bots tools run", "<available_tools>", "tool.d.ts",
+      "bots reply", "bots send", "bots close", "--reply-to", "--rm",
+      "@earendil-works/pi-ai", "pi-faux",
+    ]) {
       assert.ok(text.includes(marker), `${label} missing ${marker}`);
+    }
+  }
+  for (const file of ["teams.md", "choosing-a-team.md"]) {
+    const text = readFileSync(join(skill, "references", file), "utf8");
+    for (const marker of ["bots reply", "bots send", "bots close", "--reply-to", "--rm"]) {
+      assert.ok(text.includes(marker), `references/${file} missing ${marker}`);
     }
   }
   const agents = readFileSync(join(PACKAGE_ROOT, "AGENTS.md"), "utf8");

@@ -1,6 +1,7 @@
 import { HcRequestError, HcRpcError } from "../hc/index.js";
 import { hcAvailable, hcRun, type HcExecOptions } from "../hc/cli.js";
 import { isRecord } from "../store/index.js";
+import { inferHcErrorKind } from "../store/hc-cli-result.js";
 import { parseHcCliResult } from "./http.js";
 import {
   BatchTerminalError,
@@ -43,17 +44,12 @@ function mapRpcError(error: unknown, operation: string): BatchTerminalError {
 function mapCliFailure(stdout: string, stderr: string, fallback: string): BatchTerminalError {
   const parsed = parseHcCliResult(stdout);
   const detail = parsed.error ?? (`${stdout}${stderr}`.trim() || fallback);
-  const kind = parsed.errorKind;
+  const kind = parsed.errorKind ?? inferHcErrorKind(detail);
   if (kind === "not_found") return new BatchTerminalError("not_found", detail);
   if (kind === "finished") return new BatchTerminalError("finished", detail);
   if (kind === "live") return new BatchTerminalError("live", detail);
   if (kind === "unavailable") return new BatchTerminalError("unavailable", detail);
   if (kind === "invalid_params" || kind === "machine_unknown") return new BatchTerminalError("invalid_params", detail);
-  const lower = detail.toLowerCase();
-  if (/not_found|not found/.test(lower)) return new BatchTerminalError("not_found", detail);
-  if (/finished|not live/.test(lower)) return new BatchTerminalError("finished", detail);
-  if (/still live|\blive\b/.test(lower)) return new BatchTerminalError("live", detail);
-  if (/unavailable|enoent/.test(lower)) return new BatchTerminalError("unavailable", detail);
   return new BatchTerminalError("other", detail);
 }
 

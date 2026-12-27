@@ -19,11 +19,11 @@
 
 1. **选择执行者**：进入 Team 后遵循角色、契约与派发列表（在 iteration 中担任 leader，负责团队内部验收和清理）；独立运行时用 `bots ls`、`bots peers`、`bots team ls` 发现成员，按需读 `bots --skill`。独立审查使用只读模式。
 2. **预览与派发**：在 `--task` 或 `--brief` 中写明目标目录、写入边界、验收条件、回报方式、恢复点和停止条件。用 `bots resolve`（或 `bots team resolve`）预览，核对 `home`、`cwd`、启动配置、`mode`、`cliCommand.trust` 和 `watcher.owner`，再用完全相同的 `--bg --async` 参数和 `--scope` 启动。
-3. **登记与交还**：登记 scope、owner、target、watcher ID 及实际团队 `runId`。用户直接启动时说明已排队，只剩等待时交还会话。仅当直接受托方缺少主动回报通道时，才对明确交给本级验收的全新文件使用 `--watch <文件>`。
+3. **登记与交还**：登记 scope、owner、target、watcher ID 及实际团队 `runId`。用户直接启动时说明已排队，只剩等待时交还会话。纯投递 watcher 自动 `--rm` 消失；仅当直接受托方缺少主动回报通道时，才对明确交给本级验收的全新文件使用 `--watch <文件>`（显式监听保留 watcher 供 `hc read`）。`--reply-to <target>` 配合 `--bg` 指定 Pipeline/Fan-out 汇聚目标，`owner` 归属不变。
 4. **核实状态**：收到通知或查询时，按原 ID 和 scope 做一次针对性检查，区分已排队、已投递、收到制品和验收通过（子代理空闲只代表该回合结束）。投递成功静默；出现 `delivery=blocked` 时由操作者处理原终端提示，原 watcher 会在时限内恢复投递。核实原终端与投递证据后再决定是否恢复或补投。
 
 ## 验收与汇报
 
 - 逐级委托、逐级验收、逐级汇报。Team 由 leader 对外负责，团队内部制品、审查和返工由各自直接负责人处理；追加变更和返工交给原执行者。
-- 对照请求核实实际输出、命令、退出码和限制。验收后用 `hc kill` 和 `hc rm` 清理自有终端及 watcher，保留用户数据和待确认结果。
-- 受托时先用 `hc get "$HC_TERMINAL_ID"` 核实 `labels.owner`，再用 `hc send` 回复该现有终端：按原 scope 发送一次带证据的 `[RESULT]`，需要上级决定或协助时发送 `[BLOCKED]`（团队角色按契约格式回报）。用户直接启动时向用户说明结果、限制和待决事项。
+- 对照请求核实实际输出、命令、退出码和限制。验收后用 `bots close <target...> [--tree]` 回收自有终端及 watcher，保留用户数据和待确认结果。
+- 受托时用 `bots reply --result "<结论>"` 或 `bots reply --blocked "<原因>"` 回报现有终端（自动按 `labels.reply_to` > `labels.owner` 解析并推进序列号标签；可用 `--file`、`--stdin`、`--json`）：按原 scope 发送一次带证据的 `[RESULT]`，需要上级决定或协助时发送 `[BLOCKED]`（团队角色按契约格式回报）。使用 `bots send <target> [message] [--handoff]` 在 Pipeline/Mesh 内路由或追问，越权与歧义会被拒绝。用户直接启动时向用户说明结果、限制和待决事项。
