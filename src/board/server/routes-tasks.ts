@@ -1,10 +1,14 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { isRecord } from "../store/index.js";
 import {
-  createTaskEntry, doneTaskEntry, followupTaskEntry, handoffTaskEntry, listTasks, readTask,
-  replyTaskEntry, TaskStoreError, type TaskServiceContext, type TaskLaunchExecutor,
+  createTaskEntry, doneTaskEntry, followupTaskEntry, handoffTaskEntry, listTasks, readStoredTaskAttachment,
+  readTask, replyTaskEntry, TaskStoreError, type TaskServiceContext, type TaskAttachmentUpload,
+  type TaskLaunchExecutor,
 } from "../store/index.js";
 import type { TaskHandlerCatalogInput } from "../shared/task-handlers.js";
+import {
+  isStoredTaskAttachmentName, TASK_CREATE_BODY_LIMIT,
+} from "../shared/task-attachments.js";
 import { resolveTaskActor, type TaskActor, type TaskRecord } from "../shared/tasks.js";
 import { readJsonBody, sendJson } from "./http.js";
 import { BoardServerWorkspaceRoutes } from "./routes-workspace.js";
@@ -52,6 +56,30 @@ function requireTaskId(raw: unknown): string {
   return raw.trim();
 }
 
+function taskAttachmentNameFromPath(raw: string): string {
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(raw);
+  } catch {
+    throw new TaskStoreError("Invalid attachment path", 400);
+  }
+  if (!decoded || !isStoredTaskAttachmentName(decoded)) {
+    throw new TaskStoreError("Invalid attachment path", 400);
+  }
+  return decoded;
+}
+
+function parseAttachmentUploads(raw: unknown): TaskAttachmentUpload[] {
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw)) throw new TaskStoreError("attachments must be an array", 400);
+  return raw.map(entry => {
+    if (!isRecord(entry) || typeof entry.name !== "string" || typeof entry.mime !== "string" || typeof entry.data !== "string") {
+      throw new TaskStoreError("Each attachment requires name, mime and base64 data", 400);
+    }
+    return { name: entry.name, mime: entry.mime, data: entry.data };
+  });
+}
+
 // 任务持久事实、所有权与跟进 API：与 bots task CLI 共享同一存储和状态机。
 export abstract class BoardServerTaskRoutes extends BoardServerWorkspaceRoutes {
   protected taskCatalogInput(): TaskHandlerCatalogInput {
@@ -93,7 +121,7 @@ export abstract class BoardServerTaskRoutes extends BoardServerWorkspaceRoutes {
         return true;
       }
       if (method === "POST") {
-        const body = await readJsonBody(req);
+        const body = await readJsonBody(req, TASK_CREATE_BODY_LIMIT);
         const created = await createTaskEntry(context, this.parseCreateTaskBody(body));
         this.broadcastTasks(created);
         sendJson(res, 200, created);
@@ -105,7 +133,7 @@ export abstract class BoardServerTaskRoutes extends BoardServerWorkspaceRoutes {
     const segments = pathname.slice("/api/tasks/".length).split("/");
     const first = taskIdFromPath(segments[0] ?? "");
     if (segments.length === 1 && first === "create" && method === "POST") {
-      const body = await readJsonBody(req);
+      const body = await readJsonBody(req, TASK_CREATE_BODY_LIMIT);
       const created = await createTaskEntry(context, this.parseCreateTaskBody(body));
       this.syncActiveWork();
       this.broadcastTasks(created);
@@ -118,6 +146,29 @@ export abstract class BoardServerTaskRoutes extends BoardServerWorkspaceRoutes {
       this.syncActiveWork();
       this.broadcastTasks(updated);
       sendJson(res, 200, updated);
+      return true;
+    }
+    if (segments.length === 3 && segments[1] === "files") {
+      if (method !== "GET") {
+        sendJson(res, 405, { error: "method not allowed" });
+        return true;
+      }
+      const name = taskAttachmentNameFromPath(segments[2] ?? "");
+      const task = readTask(this.home, first);
+      if (!task.files.includes(name)) throw new TaskStoreError("Attachment not found", 404);
+      const stored = readStoredTaskAttachment(this.home, first, name);
+      const headers: Record<string, string> = {
+        "Content-Type": stored.mime.startsWith("text/") ? `${stored.mime}; charset=utf-8` : stored.mime,
+        "Content-Length": String(stored.data.length),
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+        "X-Frame-Options": "DENY",
+        "Referrer-Policy": "no-referrer",
+        "Content-Security-Policy": "default-src 'none'; sandbox",
+        "Content-Disposition": `${stored.mime.startsWith("image/") ? "inline" : "attachment"}; filename="${name}"`,
+      };
+      res.writeHead(200, headers);
+      res.end(stored.data);
       return true;
     }
     if (segments.length === 1) {
@@ -167,6 +218,7 @@ export abstract class BoardServerTaskRoutes extends BoardServerWorkspaceRoutes {
       parentTaskId,
       files: stringListField(body, "files"),
       artifacts: stringListField(body, "artifacts"),
+      attachments: parseAttachmentUploads(body.attachments),
     };
   }
 

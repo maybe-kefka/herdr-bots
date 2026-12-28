@@ -1,4 +1,5 @@
 import type { ArtifactView as Artifact } from "../../entities/artifact/types.js";
+import type { TaskRecord } from "../../entities/task/types.js";
 import type { BoardItem, BoardView, SplitFile, WorkspaceTab } from "../../entities/ask-item/types.js";
 import { isInboxView } from "../../entities/ask-item/types.js";
 import type { TerminalView } from "../../entities/terminal/types.js";
@@ -15,6 +16,7 @@ export interface BoardContentProps {
   view: BoardView;
   listHeading: string;
   artifacts: Artifact[];
+  tasks: TaskRecord[];
   listItems: BoardItem[];
   selected: BoardItem | null;
   selectedKey: string | null;
@@ -57,13 +59,23 @@ export interface BoardContentProps {
   onOpenTerminal: (idOrName: string | null) => void;
   onJumpItem: (id: string) => void;
   onToast: (message: string, kind?: "ok" | "error") => void;
+  onTaskUpdated: (task: TaskRecord) => void;
   onRefreshTerminals: () => Promise<void>;
   onTerminalsCleaned: (ids: string[]) => void;
 }
 
 export function BoardContent(props: BoardContentProps) {
   const { view } = props;
-  if (view === "tasks") return <TasksWorkspace />;
+  if (view === "tasks") {
+    return (
+      <TasksWorkspace
+        tasks={props.tasks}
+        onTaskUpdated={props.onTaskUpdated}
+        onOpenTerminal={props.onOpenTerminal}
+        onToast={props.onToast}
+      />
+    );
+  }
   if (isInboxView(view)) {
     return (
       <InboxWorkspace
