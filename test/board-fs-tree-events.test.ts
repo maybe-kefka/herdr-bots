@@ -4,8 +4,9 @@ import { join } from "node:path";
 import test from "node:test";
 import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
 import {
-  acceptFsWatchResponse, attachFsClient, clearFsPathDegraded, createFsLiveState, decideFsEvent,
-  declaredFsWatchPaths, detachFsClient, fsWatchStateLabel, markFsPathDegraded, markFsWatchFailure,
+  acceptFsWatchResponse, attachFsClient, clearFsPathDegraded, completeFsWatchRequest,
+  createFsLiveState, createFsWatchQueue, decideFsEvent, declaredFsWatchPaths, declareFsWatchPaths,
+  detachFsClient, fsWatchStateLabel, markFsPathDegraded, markFsWatchFailure, resetFsWatchQueue,
   syncFsLiveHome, watchResponseUnusablePaths, type FsLiveState,
 } from "../dist/board-ui/features/fs-tree-browser/events.js";
 import {
@@ -93,6 +94,80 @@ test("fs live state declares expanded paths and applies lease-bound watch respon
   assert.equal(detached.clientId, null);
   assert.deepEqual(detached.watchStates, {});
   assert.equal(detachFsClient(detached), detached);
+});
+
+test("fs watch queue serializes declarations, converges to latest paths and fences stale completions", () => {
+  let queue = createFsWatchQueue();
+  const firstStep = declareFsWatchPaths(queue, "lease-1", "/ws/a", [""]);
+  queue = firstStep.state;
+  const first = firstStep.request!;
+  assert.ok(first);
+  assert.deepEqual(first.paths, [""]);
+
+  const secondStep = declareFsWatchPaths(queue, "lease-1", "/ws/a", ["", "src"]);
+  queue = secondStep.state;
+  assert.equal(secondStep.request, null, "a newer declaration waits for the in-flight request");
+  const thirdStep = declareFsWatchPaths(queue, "lease-1", "/ws/a", ["", "src", "docs"]);
+  queue = thirdStep.state;
+  assert.equal(thirdStep.request, null, "only the latest pending declaration is kept");
+  const repeated = declareFsWatchPaths(queue, "lease-1", "/ws/a", ["", "src", "docs"]);
+  assert.equal(repeated.request, null);
+  assert.equal(repeated.state.latestSeq, queue.latestSeq, "re-declaring the pending set does not churn sequence numbers");
+
+  const premature = completeFsWatchRequest(queue, queue.pending!);
+  assert.equal(premature.accepted, false);
+  assert.equal(premature.request, null);
+  assert.equal(premature.state, queue);
+
+  const firstDone = completeFsWatchRequest(queue, first);
+  queue = firstDone.state;
+  assert.equal(firstDone.accepted, false, "the superseded response cannot update watch states");
+  assert.ok(firstDone.request);
+  assert.deepEqual(firstDone.request.paths, ["", "src", "docs"]);
+  const lateFirst = completeFsWatchRequest(queue, first);
+  assert.equal(lateFirst.accepted, false);
+  assert.equal(lateFirst.request, null);
+  assert.equal(lateFirst.state, queue);
+
+  const latestDone = completeFsWatchRequest(queue, firstDone.request!);
+  assert.equal(latestDone.accepted, true);
+  assert.equal(latestDone.request, null);
+  assert.equal(latestDone.state.inFlight, null);
+});
+
+test("fs watch queue serializes home switches and discards old leases and responses", () => {
+  let queue = createFsWatchQueue();
+  let live = attachFsClient(createFsLiveState("/ws/a"), "lease-1", 0);
+  const firstStep = declareFsWatchPaths(queue, "lease-1", "/ws/a", [""]);
+  queue = firstStep.state;
+  const first = firstStep.request!;
+
+  const switched = declareFsWatchPaths(queue, "lease-1", "/ws/b", ["", "src"]);
+  queue = switched.state;
+  assert.equal(switched.request, null, "home switch waits for the old in-flight request to finish");
+  const oldDone = completeFsWatchRequest(queue, first);
+  queue = oldDone.state;
+  assert.equal(oldDone.accepted, false, "old home response is superseded");
+  assert.equal(oldDone.request?.home, "/ws/b");
+  assert.deepEqual(oldDone.request?.paths, ["", "src"]);
+
+  live = attachFsClient(syncFsLiveHome(live, "/ws/b"), "lease-1", 0);
+  const fresh = acceptFsWatchResponse(live, "lease-1", "/ws/b", {
+    paths: [{ path: "", watchState: "watched" }, { path: "src", watchState: "cap-reached" }],
+  });
+  assert.equal(fresh.watchStates.src, "cap-reached");
+  assert.equal(acceptFsWatchResponse(fresh, "lease-1", "/ws/a", {
+    paths: [{ path: "", watchState: "watched" }],
+  }), fresh, "late old-home response cannot overwrite the new home watch states");
+
+  queue = resetFsWatchQueue(queue, null, null);
+  const stale = completeFsWatchRequest(queue, oldDone.request!);
+  assert.equal(stale.accepted, false);
+  assert.equal(stale.request, null);
+  assert.equal(stale.state, queue);
+  const newLease = declareFsWatchPaths(queue, "lease-2", "/ws/b", ["", "src"]);
+  assert.equal(newLease.request?.clientId, "lease-2");
+  assert.deepEqual(newLease.request?.paths, ["", "src"]);
 });
 
 test("fs event decisions filter by home, lease seq and expanded directories", () => {

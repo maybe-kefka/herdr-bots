@@ -416,6 +416,42 @@ test("watch degradation labels heavy, cap-reached and unsupported directories an
     unsupported.env.requests.filter(entry => entry.url.includes("/api/fs/tree") && /[?&]path=&?$/.test(entry.url)).length > beforeRootRefresh);
 });
 
+test("watch declarations serialize concurrent expansions so late older responses cannot erase cap-reached labels", async t => {
+  let releaseFirst;
+  const firstGate = new Promise(resolve => { releaseFirst = resolve; });
+  let markFirstWatch;
+  const firstWatchStarted = new Promise(resolve => { markFirstWatch = resolve; });
+  let held = false;
+  const fixture = await createOfflineUi(t, {
+    fsWatchLimit: 1,
+    beforeRequest: async ({ url, method }) => {
+      if (held || method !== "POST" || !url.includes("/api/fs/watch")) return;
+      held = true;
+      markFirstWatch();
+      await firstGate;
+    },
+  });
+  const { env } = fixture;
+  await openFilesView(env);
+  await firstWatchStarted;
+  await expandRow(env, "src");
+  await waitFor("src children while root watch request is still pending", () => findRow(env, "src/index.ts"));
+  releaseFirst();
+  await waitFor("cap reached label after serialized watch declarations", () =>
+    findRow(env, "src")?.querySelector('[data-fs-watch-state="cap-reached"]'));
+  const watchEntries = () => env.requests.filter(entry =>
+    entry.url.includes("/api/fs/watch") && entry.status === 200);
+  await waitFor("latest watch declaration settles last", () => {
+    const entries = watchEntries();
+    const latest = entries.at(-1)?.body?.paths;
+    return entries.length >= 2 && Array.isArray(latest) && latest.includes("src");
+  });
+  const entries = watchEntries();
+  assert.equal(entries[0].body?.paths?.includes("src"), false,
+    "the older in-flight declaration must settle before any later declaration is sent");
+  assert.deepEqual(entries.at(-1).body?.paths, ["", "src"]);
+});
+
 test("escaping symlink expansion prunes expanded state and shows degraded watch marker without poisoning watchers", async t => {
   const fixture = await createOfflineUi(t);
   const { env, work, root } = fixture;
