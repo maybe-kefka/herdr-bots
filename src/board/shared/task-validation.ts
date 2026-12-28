@@ -187,9 +187,14 @@ function validateEvent(raw: unknown, taskId: string, index: number): TaskTimelin
       if (status !== undefined && status !== "open" && status !== "answered") {
         throw new TaskValidationError(`${label}.status: expected open or answered`);
       }
+      const previousStatus = raw.previousStatus;
+      if (previousStatus !== undefined && !isTaskStatus(previousStatus)) {
+        throw new TaskValidationError(`${label}.previousStatus: expected a task status`);
+      }
       return { ...base, kind, itemId: requireString(raw, "itemId", label),
         ...(typeof raw.home === "string" ? { home: raw.home } : {}),
-        ...(status !== undefined ? { status } : {}) };
+        ...(status !== undefined ? { status } : {}),
+        ...(previousStatus !== undefined ? { previousStatus } : {}) };
     }
     case "launch_failed": {
       const epoch = raw.epoch;

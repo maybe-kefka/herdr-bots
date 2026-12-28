@@ -1,10 +1,9 @@
 import { spawn } from "node:child_process";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { resolve } from "node:path";
 import { cliEntryPath } from "../../workspace/paths.js";
 import type { BoardItem } from "./types.js";
-import { boardItemDeliveryLock, isRecord, readJsonFile } from "./paths.js";
-import { isPidAlive } from "./discovery.js";
+import { boardItemDeliveryLock, isRecord } from "./paths.js";
+import { acquireFileLock } from "./file-lock.js";
 import { readBoardItem, writeBoardItem, formatBoardReply } from "./items.js";
 import { hcGetTerminal, hcRun, parseHcJson } from "../hc/cli.js";
 
@@ -22,37 +21,20 @@ export function terminalReadiness(
   return { readiness: "idle" };
 }
 
-function acquireDeliveryLock(lockFile: string): (() => void) | null {
-  mkdirSync(dirname(lockFile), { recursive: true, mode: 0o700 });
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      writeFileSync(lockFile, JSON.stringify({
-        pid: process.pid, at: Date.now(),
-      }), { encoding: "utf8", flag: "wx", mode: 0o600 });
-      return () => rmSync(lockFile, { force: true });
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") return null;
-      const holder = readJsonFile<{ pid?: number; at?: number }>(lockFile);
-      const stale = !holder || typeof holder.pid !== "number" || !isPidAlive(holder.pid) ||
-        Date.now() - Number(holder.at ?? 0) > 5 * 60_000;
-      if (!stale) return null;
-      rmSync(lockFile, { force: true });
-    }
-  }
-  return null;
-}
-
 export function tryDeliverBoardItem(
   home: string,
   id: string,
   options: { target?: string | null; env?: NodeJS.ProcessEnv; hc?: boolean } = {},
 ): BoardItem {
-  const release = acquireDeliveryLock(boardItemDeliveryLock(home, id));
+  const release = acquireFileLock(boardItemDeliveryLock(home, id));
   if (!release) return readBoardItem(home, id);
   try {
     let item = readBoardItem(home, id);
     if (item.status !== "answered") return item;
     const previous = item.delivery ?? { status: "pending", target: null, attempts: 0 };
+    // Delivered or pending cards must not be sent again; retries/forwards explicitly mark delivering first.
+    if (previous.status === "delivered") return item;
+    if (previous.status !== "delivering" && previous.status !== "delivery_failed") return item;
     const target = (options.target ?? previous.target ?? item.replyTo ?? "").trim();
     const now = new Date().toISOString();
     const failed = (error: string) => {

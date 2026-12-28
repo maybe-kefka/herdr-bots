@@ -2,8 +2,8 @@ import type { Command } from "commander";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import {
-  answersFromPairs, formatAnswerValue, listBoardItems, readBoardItem, saveBoardAnswers,
-  spawnDetachedDelivery, tryDeliverBoardItem, type BoardItem,
+  answerBoardItemEntry, answersFromPairs, formatAnswerValue, listBoardItems, postBoardJson,
+  readBoardItem, spawnDetachedDelivery, tryDeliverBoardItem, type BoardItem, type BoardServerInfo,
 } from "../board/store/index.js";
 import { discoverWorkspaceBoard, registerBoardWorkspace } from "../board/lifecycle/index.js";
 import { resolveBotsPaths } from "../workspace/paths.js";
@@ -142,17 +142,25 @@ export function registerInboxCommand(program: Command): void {
       if (answersJson && pairs.length) throw new Error("Choose either --answer or --answers-json.");
       if (!answersJson && !pairs.length) throw new Error("Provide --answer field=value or --answers-json <json>.");
       const answers = answersJson ? parseAnswersJson(answersJson, process.cwd()) : answersFromPairs(item.fields, pairs);
-      let saved = saveBoardAnswers(home, id, answers, { noSend: opts.send === false });
-      if (opts.send !== false) {
-        saved = tryDeliverBoardItem(home, id);
-        if (saved.delivery.status === "delivering") {
-          const discovery = await discoverWorkspaceBoard(home);
-          if (discovery.running && discovery.info) {
-            await registerBoardWorkspace(discovery.info, home);
-          } else {
-            spawnDetachedDelivery(home, id);
-          }
+      let saved = answerBoardItemEntry(home, id, answers, { noSend: opts.send === false }).item;
+      if (opts.send !== false) saved = tryDeliverBoardItem(home, id);
+      const needsBoardNotify = Boolean(saved.taskId) || (opts.send !== false && saved.delivery.status === "delivering");
+      let boardInfo: BoardServerInfo | null = null;
+      if (needsBoardNotify) {
+        const discovery = await discoverWorkspaceBoard(home);
+        if (discovery.running && discovery.info) {
+          boardInfo = discovery.info;
+          await registerBoardWorkspace(boardInfo, home);
         }
+      }
+      if (opts.send !== false && saved.delivery.status === "delivering") {
+        if (boardInfo) {
+          await postBoardJson(boardInfo, "POST", "/api/items/notify", { home, id: saved.id }, 4000);
+        } else {
+          spawnDetachedDelivery(home, id);
+        }
+      } else if (saved.taskId && boardInfo) {
+        await postBoardJson(boardInfo, "POST", "/api/items/notify", { home, id: saved.id }, 4000);
       }
       if (opts.json) {
         console.log(JSON.stringify(saved, null, 2));

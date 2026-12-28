@@ -12,6 +12,7 @@ export * from "./task-handlers.js";
 export * from "./tasks.js";
 export * from "./task-launch.js";
 export * from "./task-service.js";
+export * from "./task-asks.js";
 export * from "./task-attachments.js";
 export * from "./task-workers.js";
 export { WorkspaceRegistry, type RegisterWorkspaceResult, type RemoveWorkspaceResult } from "./workspaces.js";

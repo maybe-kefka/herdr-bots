@@ -1,15 +1,15 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { isRecord } from "../store/index.js";
 import {
-  createTaskEntry, doneTaskEntry, followupTaskEntry, handoffTaskEntry, listTasks, readStoredTaskAttachment,
-  readTask, replyTaskEntry, TaskStoreError, type TaskServiceContext, type TaskAttachmentUpload,
-  type TaskLaunchExecutor,
+  createTaskAskEntry, createTaskEntry, doneTaskEntry, followupTaskEntry, handoffTaskEntry, listTasks,
+  readStoredTaskAttachment, readTask, replyTaskEntry, TaskStoreError, validateFields,
+  type BoardField, type TaskAttachmentUpload, type TaskLaunchExecutor, type TaskServiceContext,
 } from "../store/index.js";
 import type { TaskHandlerCatalogInput } from "../shared/task-handlers.js";
 import {
   isStoredTaskAttachmentName, TASK_CREATE_BODY_LIMIT,
 } from "../shared/task-attachments.js";
-import { resolveTaskActor, type TaskActor, type TaskRecord } from "../shared/tasks.js";
+import { isTaskId, resolveTaskActor, type TaskActor, type TaskRecord } from "../shared/tasks.js";
 import { readJsonBody, sendJson } from "./http.js";
 import { BoardServerWorkspaceRoutes } from "./routes-workspace.js";
 
@@ -99,14 +99,6 @@ export abstract class BoardServerTaskRoutes extends BoardServerWorkspaceRoutes {
     };
   }
 
-  protected broadcastTasks(task?: TaskRecord): void {
-    this.broadcast("tasks", {
-      tasks: listTasks(this.home),
-      ...(task ? { task } : {}),
-      ...(task ? { taskId: task.id } : {}),
-    });
-  }
-
   protected async handleTaskApi(
     req: IncomingMessage, res: ServerResponse, url: URL, method: string, pathname: string,
   ): Promise<boolean> {
@@ -138,6 +130,26 @@ export abstract class BoardServerTaskRoutes extends BoardServerWorkspaceRoutes {
       this.syncActiveWork();
       this.broadcastTasks(created);
       sendJson(res, 200, created);
+      return true;
+    }
+    if (segments.length === 2 && segments[1] === "asks") {
+      if (method !== "POST") {
+        sendJson(res, 405, { error: "method not allowed" });
+        return true;
+      }
+      if (!isTaskId(first)) throw new TaskStoreError(`Invalid task id "${first}"`, 400);
+      const task = readTask(this.home, first);
+      const body = await readJsonBody(req, TASK_CREATE_BODY_LIMIT);
+      const actor = this.actorForTask(task, body);
+      const created = createTaskAskEntry(context, {
+        taskId: first,
+        actor,
+        ...this.parseTaskAskBody(body),
+      });
+      this.syncActiveWork();
+      this.broadcastTasks(created.task);
+      this.broadcastItems();
+      sendJson(res, 200, { item: created.item, task: created.task });
       return true;
     }
     if (segments.length === 1 && ["handoff", "reply", "done", "followup"].includes(first) && method === "POST") {
@@ -199,6 +211,35 @@ export abstract class BoardServerTaskRoutes extends BoardServerWorkspaceRoutes {
     }
     sendJson(res, 404, { error: "not found" });
     return true;
+  }
+
+  private parseTaskAskBody(body: Record<string, unknown>): {
+    title: string;
+    summary: string;
+    scope: string | null;
+    replyTo: string | null;
+    fields: BoardField[];
+    files: string[];
+    artifacts: string[];
+  } {
+    const rawFields = body.fields;
+    let fields: BoardField[] = [];
+    if (rawFields !== undefined) {
+      try {
+        fields = validateFields(rawFields);
+      } catch (error) {
+        throw new TaskStoreError(error instanceof Error ? error.message : String(error), 400);
+      }
+    }
+    return {
+      title: stringField(body, "title") ?? "",
+      summary: stringField(body, "summary") ?? "",
+      scope: stringField(body, "scope"),
+      replyTo: stringField(body, "replyTo"),
+      fields,
+      files: stringListField(body, "files") ?? [],
+      artifacts: stringListField(body, "artifacts") ?? [],
+    };
   }
 
   private parseCreateTaskBody(body: Record<string, unknown>) {

@@ -52,6 +52,10 @@ export function boardItemDeliveryLock(home: string, id: string): string {
   return join(boardPaths(home).itemsDir, `${id}.deliver.lock`);
 }
 
+export function boardItemAnswerLock(home: string, id: string): string {
+  return join(boardPaths(home).itemsDir, `${id}.answer.lock`);
+}
+
 export function atomicWriteJson(file: string, value: unknown, mode = 0o600): void {
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
   const temp = `${file}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;

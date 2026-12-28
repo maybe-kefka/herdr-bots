@@ -2,8 +2,9 @@ import type { Command } from "commander";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import {
-  createBoardItem, parseFieldSpec, parseSpecFields, tokenUrlFor, validateFields,
-  type BoardField, type BoardItem,
+  createBoardItem, createTaskAskEntry, isRecord, isTaskId, parseFieldSpec, parseSpecFields,
+  postBoardJson, readTask, taskActorFromEnv, taskStoreHomeFromEnv, tokenUrlFor, validateFields,
+  type BoardField, type BoardItem, type BoardServerInfo, type TaskRecord,
 } from "../board/store/index.js";
 import { discoverWorkspaceBoard, registerBoardWorkspace } from "../board/lifecycle/index.js";
 import { parseJsonc } from "../workspace/jsonc.js";
@@ -18,6 +19,21 @@ interface AskSpec {
   fields?: BoardField[];
   files?: string[];
   artifacts?: string[];
+}
+
+function isAgentEnv(env: NodeJS.ProcessEnv): boolean {
+  return Boolean(
+    env.BOTS_CURRENT_BOT || env.BOTS_CURRENT_TEAM || env.BOTS_CURRENT_ROLE ||
+    env.BOTS_TASK_ID || env.BOTS_TEAM_RUN_ID,
+  );
+}
+
+function actorPayload(): Record<string, unknown> {
+  const agent = isAgentEnv(process.env);
+  return {
+    hcTerminalId: process.env.HC_TERMINAL_ID ?? null,
+    ...(agent ? { agent: true } : { human: true }),
+  };
 }
 
 function readSpec(raw: string, cwd: string): { spec: AskSpec } {
@@ -84,6 +100,7 @@ export function registerAskCommand(program: Command): void {
       (value: string, list: string[]) => [...list, value], [] as string[])
     .option("--artifact <id>", "Link a workspace artifact to the card (repeatable)",
       (value: string, list: string[]) => [...list, value], [] as string[])
+    .option("--task-id <id>", "Bind this ask to a task (current owner agent only)")
     .option("--json", "Output JSON", false)
     .action(async (opts: Record<string, unknown>) => {
       const cwd = process.cwd();
@@ -113,27 +130,49 @@ export function registerAskCommand(program: Command): void {
         ...((opts.artifact as string[] | undefined) ?? []),
       ];
 
+      const taskIdRaw = opts.taskId;
+      const taskId = typeof taskIdRaw === "string" ? taskIdRaw.trim() : "";
+      if (taskIdRaw !== undefined && !taskId) throw new Error("Invalid task id: expected a non-empty task id");
       const paths = resolveBotsPaths(workspaceHomeOpts(opts as { home?: string; global?: boolean }));
-      const home = paths.home;
-      const item: BoardItem = createBoardItem({
-        home,
-        title,
-        summary,
-        scope,
-        replyTo,
-        fields,
-        files,
-        ...(artifactIds.length ? { artifacts: artifactIds } : {}),
-        cwd,
-        env: process.env,
-      });
-
+      const explicitHome = Boolean(opts.home || opts.global);
+      const home = taskId && !explicitHome ? (taskStoreHomeFromEnv(process.env) ?? paths.home) : paths.home;
       const discovery = await discoverWorkspaceBoard(home);
-      const boardRunning = Boolean(discovery.running && discovery.info);
-      if (boardRunning && discovery.info) {
-        await registerBoardWorkspace(discovery.info, home);
+      const boardInfo = discovery.running && discovery.info ? discovery.info : null;
+      let item: BoardItem;
+      let task: TaskRecord | undefined;
+      if (taskId) {
+        let opened: { item: BoardItem; task: TaskRecord };
+        if (boardInfo) {
+          opened = await createTaskAskViaBoard(boardInfo, {
+            taskId, title, summary, scope, replyTo, fields, files, artifacts: artifactIds,
+          });
+        } else {
+          if (!isTaskId(taskId)) throw new Error(`Invalid task id "${taskId}"`);
+          const existing = readTask(home, taskId);
+          const actor = taskActorFromEnv(existing, { env: process.env, human: !isAgentEnv(process.env) });
+          opened = createTaskAskEntry({ home, env: process.env, source: "cli" }, {
+            taskId, title, summary, scope, replyTo, fields, files, artifacts: artifactIds, actor,
+          });
+        }
+        item = opened.item;
+        task = opened.task;
+      } else {
+        item = createBoardItem({
+          home,
+          title,
+          summary,
+          scope,
+          replyTo,
+          fields,
+          files,
+          ...(artifactIds.length ? { artifacts: artifactIds } : {}),
+          cwd,
+          env: process.env,
+        });
+        if (boardInfo) await registerBoardWorkspace(boardInfo, home);
       }
-      const url = boardRunning && discovery.info ? tokenUrlFor(discovery.info, item.id) : null;
+      const boardRunning = Boolean(boardInfo);
+      const url = boardInfo ? tokenUrlFor(boardInfo, item.id) : null;
       const guidance = url
         ? "Send the item URL above directly to the user, then wait for the [BOARD_REPLY] message after they submit the form."
         : "The board is not running. Start it with \"bots board\" (or \"bots board --bg\"), then send the item URL to the user and wait for [BOARD_REPLY].";
@@ -146,6 +185,7 @@ export function registerAskCommand(program: Command): void {
         nextStep: guidance,
         guidance,
         home,
+        ...(taskId ? { taskId, task } : {}),
         item,
       };
       if (opts.json) {
@@ -159,6 +199,39 @@ export function registerAskCommand(program: Command): void {
       console.log(`artifacts: ${(item.artifacts ?? []).join(", ") || "-"}`);
       console.log(`replyTo: ${item.replyTo ?? "-"}`);
       console.log(`home: ${home}`);
+      if (taskId) console.log(`taskId: ${taskId}`);
       console.log(`Next step: ${guidance}`);
     });
+}
+
+async function createTaskAskViaBoard(
+  info: BoardServerInfo,
+  input: {
+    taskId: string; title: string; summary: string; scope: string | null; replyTo: string | null;
+    fields: BoardField[]; files: string[]; artifacts: string[];
+  },
+): Promise<{ item: BoardItem; task: TaskRecord }> {
+  const result = await postBoardJson(info, "POST", `/api/tasks/${encodeURIComponent(input.taskId)}/asks`, {
+    title: input.title,
+    summary: input.summary,
+    scope: input.scope,
+    replyTo: input.replyTo,
+    fields: input.fields,
+    files: input.files,
+    ...(input.artifacts.length ? { artifacts: input.artifacts } : {}),
+    actor: actorPayload(),
+  }, 60000);
+  if (!result.ok) {
+    const message = isRecord(result.data) && typeof result.data.error === "string"
+      ? result.data.error
+      : result.error || `task ask failed (${result.status})`;
+    throw new Error(message);
+  }
+  if (!isRecord(result.data) || !isRecord(result.data.item) || !isRecord(result.data.task)) {
+    throw new Error("task ask failed: invalid board response");
+  }
+  const item = result.data.item as unknown as BoardItem;
+  const task = result.data.task as unknown as TaskRecord;
+  if (typeof item.id !== "string" || !item.id) throw new Error("task ask failed: missing item id");
+  return { item, task };
 }

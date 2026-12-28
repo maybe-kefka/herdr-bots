@@ -8,6 +8,7 @@ import {
   taskStatusMeta, taskTimelineEventCount,
 } from "../../entities/task/model.js";
 import type { TaskFilter, TaskRecord } from "../../entities/task/types.js";
+import type { BoardItem } from "../../entities/ask-item/types.js";
 import { PublishTaskModal } from "../../features/publish-task/PublishTaskModal.js";
 import { TaskDetailModal } from "../../features/task-detail/TaskDetailModal.js";
 
@@ -70,12 +71,18 @@ function TaskCard({ task, onOpen }: { task: TaskRecord; onOpen: () => void }) {
 
 export function TasksWorkspace({
   tasks,
+  items,
+  sseConnected,
   onTaskUpdated,
+  onItemUpdated,
   onOpenTerminal,
   onToast,
 }: {
   tasks: TaskRecord[];
+  items: BoardItem[];
+  sseConnected: boolean;
   onTaskUpdated: (task: TaskRecord) => void;
+  onItemUpdated: (item: BoardItem) => void;
   onOpenTerminal: (idOrName: string | null) => void;
   onToast: (message: string, kind?: "ok" | "error") => void;
 }) {
@@ -155,8 +162,11 @@ export function TasksWorkspace({
         <TaskDetailModal
           key={selectedTask.id}
           task={selectedTask}
+          items={items}
+          sseConnected={sseConnected}
           onClose={() => setSelectedTaskId(null)}
           onTaskUpdated={onTaskUpdated}
+          onItemUpdated={onItemUpdated}
           onOpenTerminal={onOpenTerminal}
           onToast={onToast}
         />

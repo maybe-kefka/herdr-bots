@@ -396,12 +396,32 @@ export function recordTaskWorker(home: string, task: TaskRecord, worker: TaskWor
 
 export function appendTaskAskEvent(home: string, task: TaskRecord, itemId: string, itemHome?: string): TaskRecord {
   const event: TaskTimelineEvent = {
-    id: newEventId(), taskId: task.id, at: nowIso(), kind: "ask", itemId,
+    id: newEventId(), taskId: task.id, at: nowIso(), kind: "ask", itemId, status: "open",
+    previousStatus: task.status,
     ...(itemHome ? { home: itemHome } : {}),
   };
-  return writeTask(home, {
-    ...task, timeline: [...task.timeline, event], status: "waiting", updatedAt: nowIso(),
+  return writeTask(home, transitionStatus(task, "waiting", [event]));
+}
+
+export function markTaskAskAnswered(home: string, task: TaskRecord, itemId: string): TaskRecord {
+  let resumeStatus: TaskStatus | undefined;
+  let changed = false;
+  const timeline = task.timeline.map(event => {
+    if (event.kind !== "ask" || event.itemId !== itemId) return event;
+    if (event.previousStatus && event.previousStatus !== "waiting") resumeStatus = event.previousStatus;
+    if (event.status === "answered") return event;
+    changed = true;
+    return { ...event, status: "answered" as const };
   });
+  if (!changed) return task;
+  const base: TaskRecord = { ...task, timeline, updatedAt: nowIso() };
+  const hasOpenAsk = timeline.some(event => event.kind === "ask" && event.status !== "answered");
+  const blockedWorker = task.roles.some(role =>
+    role.role === "worker" && role.ownerEpoch === task.ownerEpoch && role.status === "blocked");
+  if (task.status === "waiting" && !hasOpenAsk && !blockedWorker) {
+    return writeTask(home, transitionStatus(base, resumeStatus ?? "working", []));
+  }
+  return writeTask(home, base);
 }
 
 export function taskStorePath(home: string, id: string): string {
