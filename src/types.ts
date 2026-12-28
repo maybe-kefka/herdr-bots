@@ -110,7 +110,7 @@ export interface RepoContext {
 }
 
 export interface PromptFileEntry {
-  layer: "session" | "bot" | "bot-memory" | "repo" | "team" | "team-local" | "role" | "role-local";
+  layer: "session" | "bot" | "bot-memory" | "repo" | "repo-local" | "team" | "team-local" | "role" | "role-local";
   label: string;
   path: string;
 }
@@ -156,7 +156,6 @@ export interface TeamMember extends RoleKey {
   tools: string[];
   dir: string;
   runId: string;
-  promptFiles: PromptFileEntry[];
   /** Effective discovery order: role-private paths first, then shared team skill paths. */
   skillPaths: string[];
 }

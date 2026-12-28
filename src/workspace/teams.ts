@@ -1,13 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { BotMode, BotSource, BotsPaths, PromptFileEntry, TeamMember } from "../types.js";
+import type { BotMode, BotSource, BotsPaths, TeamMember } from "../types.js";
 import { assertCanWriteTracked } from "./docs-store.js";
 import { readJsoncFile } from "./jsonc.js";
 import { loadConfig, roleOverrides } from "../config/local-config.js";
 import type { LoadedConfig } from "../config/types.js";
 import { parseBotRef } from "./peers.js";
-import { getBot, LOCAL_INSTRUCTIONS } from "./registry.js";
+import { getBot } from "./registry.js";
 import { isToolName, isToolPathEntry } from "./tool-names.js";
 import { assertControlledToolPath, resolveControlledToolPath } from "./tool-paths.js";
 
@@ -165,19 +165,10 @@ export function buildTeamMember(
 ): TeamMember {
   const member = team.roles[role];
   if (!member) throw new Error(`Unknown role ${team.name}.${role}`);
-  const promptFiles: PromptFileEntry[] = [];
-  for (const layer of ["team", "role"] as const) {
-    const dir = layer === "team" ? team.dir : join(team.dir, "roles", role);
-    const label = layer === "team" ? `Team ${team.name}` : `Role ${role}`;
-    const shared = join(dir, "AGENTS.md");
-    const local = join(dir, LOCAL_INSTRUCTIONS);
-    if (existsSync(shared)) promptFiles.push({ layer, label, path: shared });
-    if (existsSync(local)) promptFiles.push({ layer: `${layer}-local`, label: `${label} local`, path: local });
-  }
   const roleSkillPaths = (member.roleSkills ?? []).map(skill => join(team.dir, "roles", role, "skills", skill));
   const sharedSkillPaths = member.skills.map(skill => join(team.dir, "skills", skill));
   const skillPaths = [...roleSkillPaths, ...sharedSkillPaths];
-  return { ...member, team: team.name, dir: team.dir, role, runId, promptFiles, roleSkillPaths, skillPaths };
+  return { ...member, team: team.name, dir: team.dir, role, runId, roleSkillPaths, skillPaths };
 }
 
 export function resolveMember(paths: BotsPaths, config: LoadedConfig, teamName?: string, requestedRole?: string): TeamMember {

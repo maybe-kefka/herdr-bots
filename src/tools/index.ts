@@ -22,7 +22,7 @@ export {
   validateInput,
 } from "./schema-validate.js";
 export { assertUniqueToolLayer, loadToolFile, loadToolPath, scanToolDirectory, toolPathExists } from "./loader.js";
-export { resolveTools } from "./resolve.js";
+export { resolveTools, resolveToolsFromStack } from "./resolve.js";
 export { executeTool } from "./execute.js";
 export { renderAvailableTools, toolIndexEntries } from "./prompt.js";
 export { resolveCapabilityIdentity, type CapabilityIdentity, type CapabilityIdentityOptions } from "./identity.js";

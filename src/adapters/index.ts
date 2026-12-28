@@ -19,14 +19,15 @@ import type {
   ToolIndexPlan,
 } from "../types.js";
 import { checkEnv, loadConfig, resolveSettings, type LocalSettings } from "../config/local-config.js";
-import { ASSETS_DIR, resolveBotsPaths } from "../workspace/paths.js";
-import { discoverSkillsFromPaths, resolveSkills } from "../workspace/skills.js";
-import { renderAvailableTools, resolveTools, toolIndexEntries } from "../tools/index.js";
+import { ASSETS_DIR, SESSION_RULES_PATH, resolveBotsPaths } from "../workspace/paths.js";
+import { discoverSkillsFromPaths, resolveSkillsFromStack } from "../workspace/skills.js";
+import { buildSubjectStack, collectSubjectPrompts } from "../workspace/subjects.js";
+import { renderAvailableTools, resolveToolsFromStack, toolIndexEntries } from "../tools/index.js";
 import { resolveProjectTrust } from "../config/project-trust.js";
 import { AdapterRegistry } from "../config/adapter-registry.js";
 import { renderComposedContext, renderPromptSection, renderSkillsSection } from "../workspace/prompt-sections.js";
 
-export const SESSION_RULES_PATH = join(ASSETS_DIR, "session-rules.md");
+export { SESSION_RULES_PATH };
 
 export function readSessionRules(): string {
   const rules = readFileSync(SESSION_RULES_PATH, "utf8").trim();
@@ -59,6 +60,37 @@ export function renderComposedPrompt(plan: ComposedPromptPlan): string {
   return rendered;
 }
 
+function contextFromStack(
+  stack: ReturnType<typeof buildSubjectStack>,
+  {
+    bot,
+    cwd,
+    settings,
+    homeOpts,
+  }: {
+    bot: BotDefinition;
+    cwd?: string;
+    settings?: LocalSettings;
+    homeOpts?: HomeInput;
+  },
+): ComposedContext {
+  const skills = resolveSkillsFromStack(stack, {
+    cwd,
+    settings,
+    includeBotsSkill: bot.includeBotsSkill,
+    inheritCwdContext: bot.inheritCwdContext,
+    homeOpts,
+  });
+  return {
+    promptFiles: collectSubjectPrompts(stack),
+    skillPaths: skills.skillPaths,
+    missingSkillPaths: skills.missingSkillPaths,
+    skillEntries: skills.entries.map(({ name, source, description, location, root, files }) => ({
+      name, source, description, location, root, files,
+    })),
+  };
+}
+
 export function composeContext({
   bot,
   cwd,
@@ -74,34 +106,8 @@ export function composeContext({
   team?: TeamMember | null;
   homeOpts?: HomeInput;
 }): ComposedContext {
-  // 所有调用方共用当前 CLI 的规则，独立于工作区上下文筛选和技能发现。
-  const promptFiles: PromptFileEntry[] = [
-    { layer: "session", label: "Session rules", path: SESSION_RULES_PATH },
-  ];
-
-  if (settings.context?.bot !== false && bot.agentsFile) {
-    promptFiles.push({ layer: "bot", label: "Bot Persona", path: bot.agentsFile });
-  }
-  if (settings.context?.bot !== false && bot.memoryFile) {
-    promptFiles.push({ layer: "bot-memory", label: "Bot Local Instructions", path: bot.memoryFile });
-  }
-  if (settings.context?.repo !== false && repoContext?.agentsFile) {
-    promptFiles.push({
-      layer: "repo",
-      label: "Target Repo Local Memory (Secondary to Target Repo Docs)",
-      path: repoContext.agentsFile,
-    });
-  }
-
-  const skills = resolveSkills({ bot, cwd, repoContext, settings, team, homeOpts });
-  return {
-    promptFiles,
-    skillPaths: skills.skillPaths,
-    missingSkillPaths: skills.missingSkillPaths,
-    skillEntries: skills.entries.map(({ name, source, description, location, root, files }) => ({
-      name, source, description, location, root, files,
-    })),
-  };
+  const stack = buildSubjectStack({ bot, repoContext, settings, team });
+  return contextFromStack(stack, { bot, cwd, settings, homeOpts });
 }
 
 export function planSinglePromptFile(
@@ -171,20 +177,10 @@ export async function buildCliCommand(
   const cwd = options.cwd ?? bot.dir;
   const settings = options.settings ?? resolveSettings(loadConfig(home), bot, bot.name, cwd);
   const repoContext = options.repoContext ?? null;
-  const context = composeContext({ bot, cwd, repoContext, settings, team: options.team, homeOpts: home });
-  if (options.team) {
-    context.promptFiles.push(...options.team.promptFiles);
-  }
+  const stack = buildSubjectStack({ bot, cwd, repoContext, settings, team: options.team });
+  const context = contextFromStack(stack, { bot, cwd, settings, homeOpts: home });
   const effectiveMode = options.mode ?? bot.mode;
-  const toolResolution = await resolveTools({
-    bot,
-    mode: effectiveMode,
-    cwd,
-    repoContext,
-    settings,
-    team: options.team,
-    homeOpts: home,
-  });
+  const toolResolution = await resolveToolsFromStack(stack, effectiveMode);
   const toolIndex = toolIndexEntries(toolResolution.view);
   context.tools = toolIndex;
   const trust = resolveProjectTrust(adapter, cwd, settings.trust, settings.trustedRoots);
