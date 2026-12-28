@@ -6,3 +6,4 @@ export * from "./foreground.js";
 export * from "./background.js";
 export * from "./stop.js";
 export * from "./plan.js";
+export * from "./clients.js";
