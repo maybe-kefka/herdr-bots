@@ -9,6 +9,7 @@ import {
 } from "../../entities/task/model.js";
 import type { TaskRecord } from "../../entities/task/types.js";
 import { buildTimelineItems } from "./floors.js";
+import { HandoffPanel } from "./HandoffPanel.js";
 import { TaskAskSlot } from "./TaskAskSlot.js";
 import { TaskFloorRow } from "./TaskFloorRow.js";
 import { TimelineRow } from "./TimelineRow.js";
@@ -35,6 +36,7 @@ export function TaskDetailModal({
   const [followup, setFollowup] = useState("");
   const [sending, setSending] = useState(false);
   const [doneBusy, setDoneBusy] = useState(false);
+  const [handoffOpen, setHandoffOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -142,6 +144,17 @@ export function TaskDetailModal({
                 <button
                   type="button"
                   class={`${BTN_BASE} ${BTN_SM} ${BTN_DEFAULT}`}
+                  data-task-handoff-open="true"
+                  aria-pressed={handoffOpen}
+                  onClick={() => setHandoffOpen(open => !open)}
+                >
+                  移交
+                </button>
+              ) : null}
+              {!isDone ? (
+                <button
+                  type="button"
+                  class={`${BTN_BASE} ${BTN_SM} ${BTN_DEFAULT}`}
                   data-task-done-button="true"
                   disabled={doneBusy}
                   onClick={() => { void closeTask(); }}
@@ -178,6 +191,14 @@ export function TaskDetailModal({
                 </div>
               ) : null}
             </div>
+            {handoffOpen && !isDone ? (
+              <HandoffPanel
+                task={task}
+                onUpdated={onTaskUpdated}
+                onClose={() => setHandoffOpen(false)}
+                onToast={onToast}
+              />
+            ) : null}
             <div class="flex items-center gap-2.5 text-[11px] font-semibold tracking-[0.05em] text-muted uppercase">
               <span>Timeline</span>
               <span class="h-px flex-1 bg-hairline" />

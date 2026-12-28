@@ -1,10 +1,12 @@
 export class ApiError extends Error {
   readonly status: number;
+  readonly code: string | null;
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, code: string | null = null) {
     super(message);
     this.name = "ApiError";
     this.status = status;
+    this.code = code;
   }
 }
 
@@ -44,8 +46,12 @@ export async function api<T>(path: string, options: ApiOptions = {}): Promise<T>
     data = null;
   }
   if (!response.ok) {
-    const record = data as { error?: string } | null;
-    throw new ApiError(record?.error || `HTTP ${response.status}`, response.status);
+    const record = data as { error?: string; code?: unknown } | null;
+    throw new ApiError(
+      record?.error || `HTTP ${response.status}`,
+      response.status,
+      typeof record?.code === "string" ? record.code : null,
+    );
   }
   return data as T;
 }

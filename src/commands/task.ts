@@ -4,8 +4,8 @@ import { discoverWorkspaceBoard, registerBoardWorkspace } from "../board/lifecyc
 import {
   collectTaskHandlerCatalog, createHomeWorkspaceRegistry, createTaskEntry, doneTaskEntry,
   followupTaskEntry, handoffTaskEntry, isRecord, listTasks, postBoardJson, readTask,
-  replyTaskEntry, taskActorFromEnv, type BoardServerInfo, type TaskActor, type TaskOwnerRole,
-  type TaskRecord, type TaskServiceContext,
+  replyTaskEntry, taskActorFromEnv, taskStoreHomeFromEnv, type BoardServerInfo, type TaskActor,
+  type TaskOwnerRole, type TaskRecord, type TaskServiceContext,
 } from "../board/store/index.js";
 import { addWorkspaceOption, workspaceHomeOpts } from "../workspace/cli-helpers.js";
 import { resolveBotsPaths } from "../workspace/paths.js";
@@ -104,6 +104,10 @@ async function readTaskResult(home: string, info: BoardServerInfo | null, id: st
 }
 
 function workspaceHome(opts: { home?: string; global?: boolean }): string {
+  if (!opts.home && !opts.global) {
+    const taskHome = taskStoreHomeFromEnv(process.env);
+    if (taskHome) return taskHome;
+  }
   return resolveBotsPaths(workspaceHomeOpts(opts)).home;
 }
 

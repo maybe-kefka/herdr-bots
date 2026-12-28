@@ -1,7 +1,7 @@
 // Owner 派发 Worker 时的任务绑定：启动前校验当前 Owner，启动成功后落盘派发任期。
 import type { LaunchPlan } from "../types.js";
 import {
-  authorizeTaskWorkerDispatch, bindTaskWorker, type TaskRecord,
+  authorizeTaskWorkerDispatch, bindTaskWorker, taskStoreHomeFromEnv, type TaskRecord,
 } from "../board/store/index.js";
 
 export interface TaskWorkerDispatch {
@@ -29,14 +29,15 @@ export function prepareTaskWorkerDispatch(
     env.BOTS_CURRENT_BOT || env.BOTS_CURRENT_TEAM || env.BOTS_CURRENT_ROLE ||
     env.BOTS_TASK_ID || env.BOTS_TEAM_RUN_ID,
   );
+  const home = taskStoreHomeFromEnv(env) ?? plan.home;
   const authorized = authorizeTaskWorkerDispatch({
-    home: plan.home,
+    home,
     taskId,
     hcTerminalId: env.HC_TERMINAL_ID ?? null,
     agent,
   });
   return {
-    home: plan.home,
+    home,
     taskId,
     ownerEpoch: authorized.ownerEpoch,
     kind: plan.team ? "team" : "bot",

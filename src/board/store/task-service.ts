@@ -8,7 +8,7 @@ import { isInsideDir, sameBoardHome } from "./paths.js";
 import {
   TaskStoreError, addUserFollowup, appendOwnerLaunchFailure,
   attachOwnerTerminal, createTaskRecord, currentTaskOwner as storeCurrentOwner, doneTaskRecord,
-  handoffTaskRecord, linkParentSubtask, newTaskId, readTask, replaceOwnerForRollback, replyTaskRecord,
+  linkParentSubtask, newTaskId, planHandoffTaskRecord, readTask, replyTaskRecord,
   resumeOwnerRecord, taskDirFor, writeTask,
 } from "./tasks.js";
 import {
@@ -195,17 +195,19 @@ export async function handoffTaskEntry(
   const original = readTask(context.home, input.taskId);
   assertPermission(original, input.actor, "handoff");
   const target = resolveTaskHandler(context.catalog, input.target, input.targetWorkspace);
-  const next = handoffTaskRecord({
-    home: context.home,
-    task: original,
-    target: { name: target.name, workspace: target.workspace, session: target.session, terminalId: null },
-    force: input.force === true,
-    actorName: actorName(input.actor),
-    manual: input.actor.kind === "human",
+  const targetSeed = {
+    name: target.name, workspace: target.workspace, session: target.session, terminalId: null,
+  };
+  const force = input.force === true;
+  const handoffActor = actorName(input.actor);
+  const manual = input.actor.kind === "human";
+  // Validate the handoff policy before spawning anything; no persisted ownership changes yet.
+  planHandoffTaskRecord({
+    task: original, target: targetSeed, force, actorName: handoffActor, manual,
   });
   const launch = await launchTaskOwner({
     home: context.home,
-    task: next,
+    task: original,
     handler: target,
     env,
     executor: context.executor,
@@ -213,9 +215,19 @@ export async function handoffTaskEntry(
     boardUrl: context.boardUrl,
   });
   if (!launch.ok || !launch.terminalId) {
-    replaceOwnerForRollback(context.home, original);
-    throw new TaskStoreError(`Handoff launch failed: ${launch.error ?? "unknown error"}`, 502, "launch_failed");
+    const errorMessage = launch.error ?? "unknown error";
+    const current = readTask(context.home, original.id);
+    appendOwnerLaunchFailure(context.home, current, `Handoff launch failed: ${errorMessage}`, target.name);
+    throw new TaskStoreError(`Handoff launch failed: ${errorMessage}`, 502, "launch_failed");
   }
+  const current = readTask(context.home, original.id);
+  const next = planHandoffTaskRecord({
+    task: current,
+    target: { ...targetSeed, terminalId: launch.terminalId },
+    force,
+    actorName: handoffActor,
+    manual,
+  });
   writeTask(context.home, updateOwnerTerminal(next, launch.terminalId, launch.reused));
   return readTask(context.home, original.id);
 }

@@ -15,11 +15,13 @@ import {
 export class TaskStoreError extends Error {
   readonly statusCode: number;
   readonly code: string | undefined;
-  constructor(message: string, statusCode = 400, code?: string) {
+  readonly details: Record<string, unknown> | undefined;
+  constructor(message: string, statusCode = 400, code?: string, details?: Record<string, unknown>) {
     super(message);
     this.name = "TaskStoreError";
     this.statusCode = statusCode;
     this.code = code;
+    this.details = details;
   }
 }
 
@@ -253,7 +255,6 @@ export function attachOwnerTerminal(task: TaskRecord, terminalId: string, reused
 }
 
 export interface HandoffOptions {
-  readonly home: string;
   readonly task: TaskRecord;
   readonly target: TaskOwnerSeed;
   readonly force?: boolean;
@@ -261,14 +262,20 @@ export interface HandoffOptions {
   readonly manual?: boolean;
 }
 
-export function handoffTaskRecord(options: HandoffOptions): TaskRecord {
-  const { task, target, home } = options;
+// Pure handoff transition: validate policy and compute the next record without writing it,
+// so failed launches never displace the current owner or drop concurrent updates.
+export function planHandoffTaskRecord(options: HandoffOptions): TaskRecord {
+  const { task, target } = options;
   if (task.status === "done") throw new TaskStoreError("Task is already done", 409, "done");
   const running = activeTaskWorkers(task);
   if (running.length > 0 && !options.force) {
+    const activeWorkers = running.map(worker => ({
+      id: worker.id, name: worker.name, workspace: worker.workspace,
+      terminalId: worker.terminalId, ownerEpoch: worker.ownerEpoch,
+    }));
     throw new TaskStoreError(
       `Active worker(s) running: ${running.map(worker => worker.name).join(", ")}; pass --force to hand off anyway`,
-      409, "active_workers",
+      409, "active_workers", { activeWorkers },
     );
   }
   const now = nowIso();
@@ -310,14 +317,9 @@ export function handoffTaskRecord(options: HandoffOptions): TaskRecord {
     terminalId: current.terminalId, previousEpoch: nextEpoch, previousName: target.name,
   };
   const nextStatus: TaskStatus = "working";
-  const next = transitionStatus(task, nextStatus, [...archivedEvents, handoffEvent, detachedEvent], {
+  return transitionStatus(task, nextStatus, [...archivedEvents, handoffEvent, detachedEvent], {
     ownerEpoch: nextEpoch, roles,
   });
-  return writeTask(home, next);
-}
-
-export function replaceOwnerForRollback(home: string, original: TaskRecord): TaskRecord {
-  return writeTask(home, original);
 }
 
 export interface ReplyInput {
