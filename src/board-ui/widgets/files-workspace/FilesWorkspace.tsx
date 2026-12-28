@@ -3,6 +3,7 @@ import { Icon } from "../../shared/ui/Icon.js";
 import { baseName } from "../../shared/lib/path.js";
 import { FsTreeView } from "../../features/fs-tree-browser/FsTreeView.js";
 import { useFsBrowser } from "../../features/fs-tree-browser/useFsBrowser.js";
+import { usePersistedFileWorkspace } from "../../features/fs-tree-browser/usePersistedFileWorkspace.js";
 import { FsPreviewPane } from "./FsPreviewPane.js";
 
 export function FilesWorkspace({
@@ -19,6 +20,7 @@ export function FilesWorkspace({
   const effectiveHome = selectedWorkspace === "all"
     ? (hostHome ?? workspaces[0] ?? null)
     : selectedWorkspace;
+  usePersistedFileWorkspace(selectedWorkspace, workspaces, onSelectWorkspace);
   const browser = useFsBrowser(effectiveHome);
   return (
     <div class="flex min-h-0 min-w-0 flex-1 flex-col bg-canvas">

@@ -36,6 +36,7 @@ export interface FsFileContent {
   readonly kind: "text" | "image";
   readonly mime: string;
   readonly size: number;
+  readonly mtimeMs: number;
   readonly content?: string;
   readonly rawUrl?: string;
 }
@@ -113,7 +114,7 @@ function resolveContainedDirectory(rootReal: string, relative: string): string {
   return real;
 }
 
-function resolveContainedFile(rootReal: string, relative: string): { file: string; size: number } {
+function resolveContainedFile(rootReal: string, relative: string): { file: string; size: number; mtimeMs: number } {
   if (!relative) throw fsError("File path is required", 400);
   const candidate = resolve(rootReal, ...relative.split("/"));
   assertContainedCandidate(rootReal, candidate);
@@ -132,7 +133,7 @@ function resolveContainedFile(rootReal: string, relative: string): { file: strin
     throw fsError("File not found", 404);
   }
   if (!info.isFile()) throw fsError("Path is not a regular file", 400);
-  return { file: real, size: info.size };
+  return { file: real, size: info.size, mtimeMs: info.mtimeMs };
 }
 
 export function resolveFsWatchDirectory(
@@ -237,7 +238,8 @@ export function readFsFilePreview(
       kind: "image",
       mime: classification.mime,
       size: resolved.size,
-      rawUrl: `/api/fs/file?home=${encodeURIComponent(registeredHome)}&path=${encodeURIComponent(relative)}&raw=1`,
+      mtimeMs: resolved.mtimeMs,
+      rawUrl: `/api/fs/file?home=${encodeURIComponent(registeredHome)}&path=${encodeURIComponent(relative)}&raw=1&v=${encodeURIComponent(String(resolved.mtimeMs))}`,
     };
   }
   let data: Buffer;
@@ -254,6 +256,7 @@ export function readFsFilePreview(
     kind: "text",
     mime: classification.mime,
     size: data.length,
+    mtimeMs: resolved.mtimeMs,
     content: data.toString("utf8"),
   };
 }

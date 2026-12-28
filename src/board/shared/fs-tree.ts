@@ -70,6 +70,7 @@ export interface FsFilePreviewResponse {
   readonly kind: "text" | "image";
   readonly mime: string;
   readonly size: number;
+  readonly mtimeMs?: number;
   readonly content?: string;
   readonly rawUrl?: string;
 }

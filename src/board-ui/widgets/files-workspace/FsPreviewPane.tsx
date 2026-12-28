@@ -108,12 +108,19 @@ export function FsPreviewPane({
       {preview.status === "loading" ? (
         <div class="min-h-0 flex-1 overflow-y-auto p-6"><div class={EMPTY_STATE}>加载文件预览…</div></div>
       ) : preview.status === "error" ? (
-        <div class="flex min-h-0 flex-1 flex-col items-start gap-2 overflow-y-auto p-6">
-          <div class="w-full text-[12px] text-muted">文件过大或不可读，无法显示预览。</div>
+        <div class="flex min-h-0 flex-1 flex-col items-start gap-2 overflow-y-auto p-6" data-fs-preview-error={preview.missing ? "missing" : "error"}>
+          <div class="w-full text-[12px] text-muted">
+            {preview.missing ? "该文件已被删除或不存在，预览已失效，可重新加载或关闭。" : "文件过大或不可读，无法显示预览。"}
+          </div>
           <div class={`w-full ${EMPTY_STATE}`}>{preview.error ?? "文件预览失败"}</div>
-          <button type="button" class={`${BTN_BASE} ${BTN_SM} ${BTN_DEFAULT}`} onClick={onRetry}>
-            <Icon name="refresh" size={13} /><span>重试</span>
-          </button>
+          <div class="flex flex-wrap items-center gap-2">
+            <button type="button" class={`${BTN_BASE} ${BTN_SM} ${BTN_DEFAULT}`} onClick={onRetry}>
+              <Icon name="refresh" size={13} /><span>{preview.missing ? "重新加载" : "重试"}</span>
+            </button>
+            <button type="button" class={`${BTN_BASE} ${BTN_SM} ${BTN_GHOST}`} onClick={onClose}>
+              <span>关闭预览</span>
+            </button>
+          </div>
         </div>
       ) : data ? (
         data.kind === "image" && data.rawUrl ? (
