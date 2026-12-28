@@ -1,11 +1,11 @@
 # herdr-bots · Agent 开发指南
 
-`herdr-bots` 开发仓与自包含 Skill 分发仓：用法见 [README.md](README.md)、[SKILL.md](skills/herdr-bots/SKILL.md) 与 `bots --skill`。从仓库根用 `node skills/herdr-bots/scripts/bots.mjs <command>` 运行打包 Skill；`dist/` 仅调试，验收以打包 Skill（含副本）和直接 Node 入口为准；根 `package.json` 的 `bin.bots`/`scripts.bots` 指向它。
+`herdr-bots` 开发仓与自包含 Skill 分发仓：见 [README.md](README.md)、[SKILL.md](skills/herdr-bots/SKILL.md) 与 `bots --skill`。从仓根用 `node skills/herdr-bots/scripts/bots.mjs <cmd>` 运行打包 Skill；`dist/` 仅调试，验收以打包 Skill 与直接 Node 入口为准；根 `package.json` 的 `bin.bots`/`scripts.bots` 指向它。
 
 ## 项目任务分配
 
-- **Console** 保持对话、消歧、授权、验收；授权时用 `--bg --async` 派发。**Coordinator** 读目标仓规则，按风险选 L0–L3 执行或协作，并任 iteration leader。
-- **咨询/审查**用 `matt`（`--mode ro`）；**研究**交 `researcher`；**候选评估**用 `evolution`（`.benchmark/`）；**迭代**用 `iteration`。协作走 `bots reply`/`send`/`close`（`--reply-to`），纯 watcher `--rm`。
+- **Console** 保持对话、消歧、授权、验收，授权用 `--bg --async` 派发；**Coordinator** 读规则、选 L0–L3 执行/协作并任 iteration leader。
+- **咨询/审查**用 `matt`（`--mode ro`）；**研究**交 `researcher`；**评估**用 `evolution`（`.benchmark/`）；**迭代**用 `iteration`。协作走 `bots reply`/`send`/`close`（`--reply-to`），纯 watcher `--rm`。
 
 ## 架构红线（8 条）
 
@@ -30,7 +30,7 @@
 
 ## 分发包一致性与改动联动
 
-开发仓用 `npm ci`；经授权 `npm run hooks:install` 启用 `.githooks/pre-commit`（先核对 `core.hooksPath`，冲突保留并手动整合；恢复用 `git config --local --unset core.hooksPath`）。源码/资产/打包/依赖或 TS 配置提交触发校验；`npm run check:bundle` 从索引离线重建并逐字节校验 `scripts/**` 与 `skills/herdr-bots/package.json`。改动后 `npm run build` 并连同输入暂存；CI 清洁检出执行 `npm ci`、typecheck、全量测试与 bundle 校验。
+开发仓用 `npm ci`；经授权 `npm run hooks:install` 启用 `.githooks/pre-commit`（先核对 `core.hooksPath`，恢复用 `git config --local --unset core.hooksPath`）。源码/资产/打包/依赖/TS 配置提交触发校验；`npm run check:bundle` 离线逐字节校验 `scripts/**` 与 `skills/herdr-bots/package.json`。改动后 `npm run build` 并暂存；CI 跑 `npm ci`、typecheck、全量测试与 bundle 校验。
 
 - **CLI/配置/适配器**：同步 `src/commands/`、`src/workspace/skill-manual.ts`、`SKILL.md`、`references/`、README/AGENTS；launch/config/trust 同步 `src/config/{launch,launch-env,local-config,project-trust}.ts`、`src/commands/config.ts`、`assets/schemas/config.schema.json` 及配置测试；Adapter 实现 `src/adapters/<cli>.ts` 的 `AgentAdapter`（加载顺序 `.herdr-bots/adapters/<cli>.local.{mjs,js}` → `<cli>.{mjs,js}` → 内置）与测试/文档；AGY 去重 `cwd` 原生规则，物化 `PreToolUse`/上下文、镜像 Skills、拆分 >20 KB 提示，Codex 在 `spawn=forbidden` 时传 `--disable multi_agent`。
 - **资产/打包/前端/Skill 清单**：`npm run build` 确认 `scripts/assets/` 与源一致；运行 `test/skill-bundle*.test.ts`、`test/skill-package.test.ts`、`test/board-ui*.test.ts` 与 `check:bundle`。
@@ -38,8 +38,13 @@
 
 ## 开发与验证标准
 
-Node.js `>= 22.19`（原生 `node:test` + TypeScript ESM；TUI/前端依赖仅 `devDependencies`）。门禁：`npm run typecheck`、`npm run build`、`npm test`（自动 build 后串行运行 `test/*.test.ts`，含隔离副本、懒加载与真实 `hc` PTY 冒烟）、`npm run check:bundle`。
+Node.js `>= 22.19`（`node:test` + TS ESM；TUI/前端依赖仅 `devDependencies`）。门禁：`npm run typecheck`、`npm run build`、`npm test`（含隔离副本、懒加载与真实 `hc` PTY 冒烟）、`npm run check:bundle`。
 
-- `test/support/isolated-env.mjs` 预载清理继承的 `BOTS_*`/`HERDR_BOTS_HOME`/`HC_TERMINAL_ID`/`HC_SCOPE` 并设隔离 `BOTS_BOARD_PORT`。涉及 runner/适配器/打包/Skill 清单文档时，确保 `test/local-cli-e2e.test.ts`、`test/skill-package.test.ts`、`test/windows-launchers.test.ts`、`test/global-workspace.test.ts` 与独立副本测试通过。
-- `hc` 测试终端必须在 `finally` 中 `hc kill` + `hc rm`，结束后 `hc ls --all --table` 无残留；不测真实看板的 E2E 显式传 `--no-board` 或隔离 `PATH`。`npm test` 串行执行，不操作真实 4317 看板或无关终端。
-- `.worktrees/` 放工作树，`.scratch/` 放过程文件，均写 `.git/info/exclude`。版本文件不含本机路径或私有服务名；`README.md` 简体中文、`README.en.md` 英文，CLI/代码/测试用英文。**Code is Truth**（代码体现并强制意图，文档作辅助）；见 [coding-standards.md](docs/agents/coding-standards.md) 与 [subject-contract.md](docs/agents/subject-contract.md)。
+- `test/support/isolated-env.mjs` 清理继承的 `BOTS_*`/`HERDR_BOTS_HOME`/`HC_TERMINAL_ID`/`HC_SCOPE` 并隔离 `BOTS_BOARD_PORT`。改 runner/适配器/打包/清单文档时过 `test/local-cli-e2e.test.ts`、`test/skill-package.test.ts`、`test/windows-launchers.test.ts`、`test/global-workspace.test.ts` 与独立副本测试。
+- `hc` 测试终端在 `finally` 中 `hc kill` + `hc rm`；不测真实看板的 E2E 传 `--no-board` 或隔离 `PATH`。`npm test` 串行不触碰真实 4317 看板。
+- `.worktrees/`、`.scratch/` 写 `.git/info/exclude`。版本文件不含本机路径或私有服务名；`README.md` 中文、`README.en.md` 英文，CLI/代码/测试用英文。**Code is Truth**（双向：代码体现并强制意图），见 [coding-standards.md](docs/agents/coding-standards.md)、[subject-contract.md](docs/agents/subject-contract.md)。
+
+## Agent skills
+
+- **Issue tracker**：本地 `.scratch/<feature-slug>/` Markdown，见 [issue-tracker.md](docs/agents/issue-tracker.md)。
+- **Domain docs**：single-context（`GLOSSARY.md` + `docs/adr/`），见 [domain.md](docs/agents/domain.md)。
