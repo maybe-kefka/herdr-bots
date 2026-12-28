@@ -11,9 +11,8 @@ import {
   type FsBrowserState, type FsDirState, type FsRequestContext, type FsTreeLoadData,
 } from "./model.js";
 import {
-  acceptFsWatchResponse, attachFsClient, clearFsPathDegraded, createFsLiveState, decideFsEvent,
-  declaredFsWatchPaths, detachFsClient, markFsPathDegraded, markFsWatchFailure, syncFsLiveHome,
-  watchResponseUnusablePaths, type FsLiveState,
+  attachFsClient, clearFsPathDegraded, createFsLiveState, decideFsEvent,
+  declaredFsWatchPaths, detachFsClient, markFsPathDegraded, syncFsLiveHome, type FsLiveState,
 } from "./events.js";
 import {
   applyDirRefreshResult, FsDirCache, hydrateDirsFromCache, markDirCacheDirtyForEvent, sameDirListing,
@@ -24,6 +23,7 @@ import {
 import {
   defaultUiStorage, loadHomeExpandedPaths, saveHomeExpandedPaths,
 } from "./ui-persistence.js";
+import { createFsWatchDispatcher } from "./watch-sync.js";
 
 type DirLoadMode = "initial" | "revalidate" | "manual";
 
@@ -71,6 +71,13 @@ export function useFsBrowser(home: string | null) {
     liveRef.current = next;
     setLive(next);
   };
+
+  const watchDispatcherRef = useRef<ReturnType<typeof createFsWatchDispatcher> | null>(null);
+  if (!watchDispatcherRef.current) {
+    watchDispatcherRef.current = createFsWatchDispatcher({
+      request: requestFsWatch, liveRef, stateRef, applyLive: next => applyLive(next), apply: next => apply(next),
+    });
+  }
 
   const flushPersistedPaths = () => {
     const pending = persistRef.current;
@@ -332,6 +339,7 @@ export function useFsBrowser(home: string | null) {
 
   useEffect(() => () => {
     flushPersistedPaths();
+    watchDispatcherRef.current?.reset();
   }, []);
 
   useEffect(() => {
@@ -392,28 +400,14 @@ export function useFsBrowser(home: string | null) {
   }, []);
 
   useEffect(() => {
-    const clientId = live.clientId;
-    if (!clientId || !home || state.home !== home) return;
-    const paths = declaredFsWatchPaths(state.expanded);
-    void requestFsWatch(clientId, home, paths)
-      .then(response => {
-        if (liveRef.current.clientId !== clientId) return;
-        if (stateRef.current.home !== home) return;
-        const accepted = acceptFsWatchResponse(liveRef.current, clientId, home, response);
-        applyLive(accepted);
-        const unusable = watchResponseUnusablePaths(response);
-        if (unusable.length === 0) return;
-        const context = requestContext(stateRef.current);
-        if (!context) return;
-        let next = stateRef.current;
-        for (const path of unusable) next = dropDirSubtree(next, context, path);
-        if (next !== stateRef.current) apply(next);
-      })
-      .catch(error => {
-        if (liveRef.current.clientId !== clientId) return;
-        if (stateRef.current.home !== home) return;
-        applyLive(markFsWatchFailure(liveRef.current, errorMessage(error) || "watch-request-failed"));
-      });
+    const dispatcher = watchDispatcherRef.current;
+    if (!dispatcher) return;
+    if (!live.clientId || !home) {
+      dispatcher.reset();
+      return;
+    }
+    if (state.home !== home) return;
+    dispatcher.declare(live.clientId, home, declaredFsWatchPaths(state.expanded));
   }, [home, live.clientId, state.home, state.expanded]);
 
   const toggleDir = (path: string) => {

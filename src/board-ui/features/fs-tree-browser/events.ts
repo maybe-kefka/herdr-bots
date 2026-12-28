@@ -99,6 +99,108 @@ export function declaredFsWatchPaths(expanded: Iterable<string>): string[] {
   return [...paths].sort();
 }
 
+export interface FsWatchDeclaration {
+  readonly epoch: number;
+  readonly seq: number;
+  readonly clientId: string;
+  readonly home: string;
+  readonly paths: readonly string[];
+}
+
+export interface FsWatchQueueState {
+  readonly epoch: number;
+  readonly nextSeq: number;
+  readonly latestSeq: number;
+  readonly clientId: string | null;
+  readonly home: string | null;
+  readonly inFlight: FsWatchDeclaration | null;
+  readonly pending: FsWatchDeclaration | null;
+}
+
+export interface FsWatchDeclarationStep {
+  readonly state: FsWatchQueueState;
+  readonly request: FsWatchDeclaration | null;
+}
+
+export interface FsWatchCompletionStep {
+  readonly state: FsWatchQueueState;
+  readonly accepted: boolean;
+  readonly request: FsWatchDeclaration | null;
+}
+
+export function createFsWatchQueue(): FsWatchQueueState {
+  return {
+    epoch: 1, nextSeq: 1, latestSeq: 0, clientId: null, home: null,
+    inFlight: null, pending: null,
+  };
+}
+
+export function resetFsWatchQueue(
+  state: FsWatchQueueState,
+  clientId: string | null = null,
+  home: string | null = null,
+): FsWatchQueueState {
+  if (state.clientId === clientId && state.home === home && !state.inFlight && !state.pending) return state;
+  return {
+    epoch: state.epoch + 1, nextSeq: 1, latestSeq: 0,
+    clientId, home, inFlight: null, pending: null,
+  };
+}
+
+function sameWatchPaths(left: readonly string[], right: readonly string[]): boolean {
+  return left.length === right.length && left.every((value, index) => value === right[index]);
+}
+
+// 每个租约最多只保留一个在途声明；在途期间保留最新待发集合，旧声明响应按序号栅栏丢弃。
+export function declareFsWatchPaths(
+  state: FsWatchQueueState,
+  clientId: string | null,
+  home: string | null,
+  paths: readonly string[],
+): FsWatchDeclarationStep {
+  if (!clientId || !home) {
+    const reset = resetFsWatchQueue(state, null, null);
+    return { state: reset, request: null };
+  }
+  let base = state.clientId === clientId ? state : resetFsWatchQueue(state, clientId, home);
+  if (base.home !== home) base = { ...base, home };
+  const desired = [...paths];
+  const satisfied = (base.pending !== null && base.pending.home === home && sameWatchPaths(base.pending.paths, desired))
+    || (base.pending === null && base.inFlight !== null && base.inFlight.home === home
+      && sameWatchPaths(base.inFlight.paths, desired));
+  if (satisfied) return { state: base, request: null };
+  const declaration: FsWatchDeclaration = {
+    epoch: base.epoch, seq: base.nextSeq, clientId, home, paths: desired,
+  };
+  const next: FsWatchQueueState = {
+    ...base, nextSeq: base.nextSeq + 1, latestSeq: declaration.seq,
+  };
+  if (base.inFlight) return { state: { ...next, pending: declaration }, request: null };
+  return { state: { ...next, inFlight: declaration }, request: declaration };
+}
+
+export function completeFsWatchRequest(
+  state: FsWatchQueueState,
+  declaration: FsWatchDeclaration,
+): FsWatchCompletionStep {
+  const inFlight = state.inFlight;
+  if (!inFlight || inFlight.epoch !== declaration.epoch || inFlight.seq !== declaration.seq
+      || inFlight.clientId !== declaration.clientId || inFlight.home !== declaration.home) {
+    return { state, accepted: false, request: null };
+  }
+  const accepted = state.epoch === declaration.epoch && state.latestSeq === declaration.seq
+    && state.clientId === declaration.clientId && state.home === declaration.home;
+  if (state.pending) {
+    const pending = state.pending;
+    return {
+      state: { ...state, inFlight: pending, pending: null },
+      accepted,
+      request: pending,
+    };
+  }
+  return { state: { ...state, inFlight: null }, accepted, request: null };
+}
+
 function isExpandedDir(expanded: ReadonlySet<string>, dir: string): boolean {
   return dir === "" || expanded.has(dir);
 }

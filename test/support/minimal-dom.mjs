@@ -805,7 +805,7 @@ class BrowserEventSource {
   }
 }
 
-export function createBrowserEnv({ baseUrl, token, appJs, html = "", storage: providedStorage }) {
+export function createBrowserEnv({ baseUrl, token, appJs, html = "", storage: providedStorage, beforeRequest }) {
   const doc = new MiniDocument();
   const timers = trackedTimers();
   const sources = new Set();
@@ -980,11 +980,12 @@ export function createBrowserEnv({ baseUrl, token, appJs, html = "", storage: pr
       if (!headers.has("Origin")) headers.set("Origin", resolvedBase.origin);
       if (!headers.has("Sec-Fetch-Site")) headers.set("Sec-Fetch-Site", "same-origin");
     }
-    const response = await fetch(url, { ...init, headers });
     let parsedBody = null;
     if (typeof init.body === "string") {
       try { parsedBody = JSON.parse(init.body); } catch { parsedBody = init.body; }
     }
+    if (beforeRequest) await beforeRequest({ url, method, body: parsedBody });
+    const response = await fetch(url, { ...init, headers });
     requests.push({
       method, url, body: parsedBody,
       headerRecord: Object.fromEntries(headers.entries()),
