@@ -65,6 +65,13 @@ Plain \`--bg\` waits for initial task delivery and initializes the target \`bots
 bots setup --home . --with-console --with-coordinator
 bots setup --home . --with-supervisor --with-router
 bots task handlers --home . --json
+bots task ls [--status <status>] [--json]
+bots task create --title <text> [--prompt <text>] [--handler <name> --workspace <dir>] [--parent-task-id <id>] [--json]
+bots task show [<id> | --task-id <id>] [--json]
+bots task handoff <handler> --task-id <id> [--workspace <dir>] [--force] [--json]
+bots task reply --task-id <id> (--result <text> | --blocked <text>) [--json]
+bots task done --task-id <id> [--result <text>] [--json]
+bots task followup <id> --message <text> [--json]
 bots doctor --home .
 bots ls --home .
 \`\`\`
@@ -108,7 +115,7 @@ bots team show <team> [--json]
 bots team resolve <team> [--role <role> | --all] [--cwd <dir>] [--json]
 \`\`\`
 
-Declare optional \`taskHandler: { session: "resident"|"per-task", capabilities: [...] }\` in \`bot.jsonc\` so registered workspaces discover the bot; \`bots task handlers --json\` and the Board share the live catalog ordered with the default workspace first. [Author a bot](${botGuide.href}) for reusable instructions and skills. [Configure a team](${teamsGuide.href}) to bind existing bots to roles. Roles can narrow permissions. Each child must be reachable from the leader. Use \`roles["team/role"]\` in local config to override the bot, launch, trust or base context.
+Declare optional \`taskHandler: { session: "resident"|"per-task", capabilities: [...] }\` in \`bot.jsonc\` so registered workspaces discover the bot; \`bots task handlers --json\` and the Board share the live catalog ordered with the default workspace first. Tasks persist as one record with Timeline, roles (one current Owner plus Workers), ownerEpoch and task directory under \`runtime/board/tasks/<id>/\`; \`bots task\` and the Board API share the same store. New tasks route to the default workspace router unless an explicit \`--handler\` skips it; owner handoff increments ownerEpoch and detaches the previous owner, owner-only actions verify \`HC_TERMINAL_ID\`, offline follow-ups relaunch the current owner, and launches receive \`BOTS_TASK_ID\`/\`BOTS_TASK_DIR\`. [Author a bot](${botGuide.href}) for reusable instructions and skills. [Configure a team](${teamsGuide.href}) to bind existing bots to roles. Roles can narrow permissions. Each child must be reachable from the leader. Use \`roles["team/role"]\` in local config to override the bot, launch, trust or base context.
 
 ## Read and write durable knowledge
 

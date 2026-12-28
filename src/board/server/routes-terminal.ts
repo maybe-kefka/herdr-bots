@@ -8,10 +8,10 @@ import { terminalDimensions } from "./terminal-view.js";
 import { parseBatchCleanIds, runBatchClean } from "./terminal-batch.js";
 import { createBatchCleanAdapter, type BatchTerminalHost } from "./terminal-batch-adapter.js";
 import { MAX_TERMINAL_INPUT_BASE64, MAX_TERMINAL_INPUT_BYTES, MAX_TERMINAL_SEND_TEXT } from "./types.js";
-import { BoardServerWorkspaceRoutes } from "./routes-workspace.js";
+import { BoardServerTaskRoutes } from "./routes-tasks.js";
 
 // 看板终端列表、转录、控制与输入路由。
-export abstract class BoardServerTerminalApiRoutes extends BoardServerWorkspaceRoutes {
+export abstract class BoardServerTerminalApiRoutes extends BoardServerTaskRoutes {
   protected abstract handleTerminalStream(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void>;
 
   protected async handleTerminalApi(

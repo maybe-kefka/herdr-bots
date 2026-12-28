@@ -18,6 +18,7 @@ export function boardPaths(home: string) {
     dir,
     itemsDir: join(dir, "items"),
     artifactsDir: join(dir, "artifacts"),
+    tasksDir: join(dir, "tasks"),
     serverFile: join(dir, "server.json"),
     lockFile: join(dir, "start.lock"),
     workspacesFile: join(dir, "workspaces.json"),
@@ -32,6 +33,19 @@ export function boardItemFile(home: string, id: string): string {
 export function boardArtifactFile(home: string, id: string): string {
   if (!/^[A-Za-z0-9_-]{1,80}$/.test(id)) throw new Error(`Invalid artifact id "${id}"`);
   return join(boardPaths(home).artifactsDir, `${id}.json`);
+}
+
+export function boardTaskDir(home: string, id: string): string {
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(id)) throw new Error(`Invalid task id "${id}"`);
+  return join(boardPaths(home).tasksDir, id);
+}
+
+export function boardTaskFile(home: string, id: string): string {
+  return join(boardTaskDir(home, id), "task.json");
+}
+
+export function boardTaskFilesDir(home: string, id: string): string {
+  return join(boardTaskDir(home, id), "files");
 }
 
 export function boardItemDeliveryLock(home: string, id: string): string {

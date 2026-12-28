@@ -1,0 +1,393 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test, { type TestContext } from "node:test";
+import { createBoardServer, type BoardServerController } from "../dist/board/server/index.js";
+import { readTask, writeTask } from "../dist/board/store/index.js";
+import { buildLaunchPlan, setupHome } from "../dist/runner/index.js";
+import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
+import { installFakeHc } from "./support/fake-hc.mjs";
+
+const BIN = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "bots.mjs");
+
+function cleanEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...base };
+  const isolatedBoardPort = base.BOTS_BOARD_PORT;
+  for (const key of Object.keys(env)) {
+    if (/^BOTS_/i.test(key) || key === "HERDR_BOTS_HOME" || /^HC_/i.test(key)) delete env[key];
+  }
+  if (isolatedBoardPort) env.BOTS_BOARD_PORT = isolatedBoardPort;
+  return env;
+}
+
+function runCli(args: string[], cwd: string, env: NodeJS.ProcessEnv) {
+  return new Promise<{ status: number | null; stdout: string; stderr: string }>(resolvePromise => {
+    const child = spawn(process.execPath, [BIN, ...args], {
+      cwd, env, stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", chunk => { stdout += String(chunk); });
+    child.stderr.on("data", chunk => { stderr += String(chunk); });
+    child.on("close", status => resolvePromise({ status, stdout, stderr }));
+  });
+}
+
+function writeBot(home: string, name: string, spec: Record<string, unknown>) {
+  const dir = join(home, ".herdr-bots", "bots", name);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "bot.jsonc"), JSON.stringify({ mode: "rw", spawn: "allowed", ...spec }, null, 2));
+  writeFileSync(join(dir, "AGENTS.md"), `# ${name}\n`);
+}
+
+function fixture(t: TestContext) {
+  const root = mkdtempSync(join(tmpdir(), "hb-tasks-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const fake = installFakeHc(root);
+  const home = join(root, "home");
+  const second = join(root, "second");
+  setupHome({ homeDir: home });
+  setupHome({ homeDir: second });
+  writeBot(home, "router", {
+    description: "Default router", mode: "ro",
+    taskHandler: { session: "per-task", capabilities: ["routing"] },
+  });
+  writeBot(home, "supervisor", {
+    description: "Resident supervisor",
+    taskHandler: { session: "resident", capabilities: ["software-dev", "release"] },
+  });
+  writeBot(second, "worker-bot", {
+    description: "Second workspace handler",
+    taskHandler: { session: "per-task", capabilities: ["code-review"] },
+  });
+  writeBot(second, "router", {
+    description: "Second router",
+    taskHandler: { session: "resident", capabilities: ["routing"] },
+  });
+  const env = (extra: Record<string, string> = {}) => fake.env({ ...cleanEnv(), ...extra });
+  return { root, home, second, fake, env };
+}
+
+interface LaunchCall {
+  entry: string;
+  args: readonly string[];
+  home: string;
+  cwd: string;
+  env: NodeJS.ProcessEnv;
+}
+
+async function startServer(t: TestContext, options: Parameters<typeof createBoardServer>[0]) {
+  const controller: BoardServerController = createBoardServer({
+    host: "127.0.0.1", port: 0, ...options,
+  });
+  const info = await controller.start();
+  t.after(async () => { await controller.stop(); });
+  return { controller, info };
+}
+
+async function callJson(info: { url: string; token: string }, path: string, init: { method?: string; body?: unknown } = {}) {
+  const headers: Record<string, string> = { Authorization: `Bearer ${info.token}` };
+  let body: string | undefined;
+  if (init.body !== undefined) {
+    headers["Content-Type"] = "application/json";
+    body = JSON.stringify(init.body);
+  }
+  const response = await fetch(`${info.url}${path}`, { method: init.method ?? "GET", headers, ...(body !== undefined ? { body } : {}) });
+  const text = await response.text();
+  return { status: response.status, json: JSON.parse(text) as Record<string, any>, text };
+}
+
+test("CLI and Board share persistent tasks, auto-route to the default router and skip router for explicit handlers", async t => {
+  const { home, second, env } = fixture(t);
+  const launches: LaunchCall[] = [];
+  const launchExecutor = (command: LaunchCall) => {
+    launches.push(command);
+    return { status: 0, stdout: JSON.stringify({ ok: true, target: `t${7000 + launches.length}` }), stderr: "" };
+  };
+  const { info } = await startServer(t, { home, hcEnabled: false, env: env(), launchExecutor });
+  const reg = await callJson(info, "/api/workspaces/register", { method: "POST", body: { home: second } });
+  assert.equal(reg.status, 200, reg.text);
+
+  const created = await runCli(["task", "create", "--home", home, "--title", "Fix routing", "--prompt", "Please fix it", "--json"], home, env());
+  assert.equal(created.status, 0, created.stderr);
+  const routed = JSON.parse(created.stdout) as Record<string, any>;
+  assert.equal(routed.title, "Fix routing");
+  assert.equal(routed.status, "routing");
+  assert.equal(routed.ownerEpoch, 1);
+  const owner = routed.roles.find((role: any) => role.role === "owner" && role.active);
+  assert.equal(owner.name, "router");
+  assert.equal(owner.workspace, home);
+  assert.equal(owner.terminalId, "t7001");
+  assert.ok(routed.timeline.some((event: any) => event.kind === "owner" && event.name === "router" && event.taskId === routed.id));
+  assert.equal(launches.length, 1);
+  assert.equal(launches[0].env.BOTS_TASK_ID, routed.id);
+  assert.equal(launches[0].env.BOTS_TASK_DIR, join(home, ".herdr-bots", "runtime", "board", "tasks", routed.id));
+  assert.ok(existsSync(launches[0].env.BOTS_TASK_DIR!));
+  assert.ok(launches[0].args.includes("--task-id"));
+  assert.ok(launches[0].args.includes(routed.id));
+
+  const apiShow = await callJson(info, `/api/tasks/${routed.id}`);
+  assert.equal(apiShow.status, 200, apiShow.text);
+  assert.equal(apiShow.json.id, routed.id);
+  const cliShow = await runCli(["task", "show", routed.id, "--home", home, "--json"], home, env());
+  assert.equal(cliShow.status, 0, cliShow.stderr);
+  assert.deepEqual(JSON.parse(cliShow.stdout), apiShow.json);
+
+  const direct = await runCli([
+    "task", "create", "--home", home, "--title", "Second repo review",
+    "--handler", "worker-bot", "--workspace", second, "--prompt", "Review it", "--json",
+  ], home, env());
+  assert.equal(direct.status, 0, direct.stderr);
+  const directTask = JSON.parse(direct.stdout) as Record<string, any>;
+  assert.equal(directTask.status, "working");
+  assert.equal(directTask.roles.filter((role: any) => role.role === "owner").length, 1);
+  assert.equal(directTask.roles.find((role: any) => role.role === "owner").name, "worker-bot");
+  assert.equal(directTask.roles.find((role: any) => role.role === "owner").workspace, second);
+  assert.equal(directTask.timeline.some((event: any) => event.kind === "owner" && event.name === "router"), false);
+  assert.equal(launches.length, 2);
+  assert.equal(launches[1].env.BOTS_TASK_ID, directTask.id);
+
+  const child = await callJson(info, "/api/tasks", {
+    method: "POST", body: { title: "Cross-repo child", workspace: second, handler: "worker-bot", parentTaskId: routed.id },
+  });
+  assert.equal(child.status, 200, child.text);
+  const parent = await callJson(info, `/api/tasks/${routed.id}`);
+  assert.ok(parent.json.subtasks.includes(child.json.id));
+  assert.ok(parent.json.timeline.some((event: any) => event.kind === "subtask" && event.childTaskId === child.json.id));
+
+  const ambiguous = await runCli([
+    "task", "create", "--home", home, "--title", "Ambiguous", "--handler", "router", "--json",
+  ], home, env());
+  assert.notEqual(ambiguous.status, 0);
+  assert.match(ambiguous.stderr, /workspace/i);
+
+  const ls = await runCli(["task", "ls", "--home", home, "--json"], home, env());
+  assert.equal(ls.status, 0, ls.stderr);
+  const list = JSON.parse(ls.stdout) as Array<Record<string, any>>;
+  assert.deepEqual(list.map(entry => entry.id).sort(), [routed.id, directTask.id, child.json.id].sort());
+});
+
+test("task state machine enforces owner permissions, handoff epochs, replies, done and runtime validation", async t => {
+  const { home, second, env } = fixture(t);
+  const launches: LaunchCall[] = [];
+  const launchExecutor = (command: LaunchCall) => {
+    launches.push(command);
+    return { status: 0, stdout: JSON.stringify({ ok: true, target: `t${7100 + launches.length}` }), stderr: "" };
+  };
+  const { info } = await startServer(t, { home, hcEnabled: false, env: env(), launchExecutor });
+  const reg = await callJson(info, "/api/workspaces/register", { method: "POST", body: { home: second } });
+  assert.equal(reg.status, 200, reg.text);
+  const created = await callJson(info, "/api/tasks", {
+    method: "POST", body: { title: "Handoff flow", prompt: "Do the thing" },
+  });
+  assert.equal(created.status, 200, created.text);
+  const task = created.json;
+
+  const wrongActor = await runCli([
+    "task", "reply", "--home", home, "--task-id", String(task.id), "--result", "nope", "--json",
+  ], home, env({ HC_TERMINAL_ID: "t9999", BOTS_CURRENT_BOT: "intruder" }));
+  assert.notEqual(wrongActor.status, 0);
+  assert.match(wrongActor.stderr, /owner|permission|unauthorized/i);
+
+  const workerDenied = await runCli([
+    "task", "done", "--home", home, "--task-id", String(task.id), "--json",
+  ], home, env({ HC_TERMINAL_ID: "t1111", BOTS_CURRENT_BOT: "worker", BOTS_CURRENT_ROLE: "worker" }));
+  assert.notEqual(workerDenied.status, 0);
+
+  const unverifiedAgent = await runCli([
+    "task", "done", "--home", home, "--task-id", String(task.id), "--json",
+  ], home, env({ BOTS_CURRENT_BOT: "router" }));
+  assert.notEqual(unverifiedAgent.status, 0);
+
+  const ownerTerminal = task.roles.find((role: any) => role.role === "owner" && role.active).terminalId;
+  const ownerReply = await runCli([
+    "task", "reply", "--home", home, "--task-id", String(task.id), "--result", "Routing confirmed", "--json",
+  ], home, env({ HC_TERMINAL_ID: String(ownerTerminal), BOTS_CURRENT_BOT: "router" }));
+  assert.equal(ownerReply.status, 0, ownerReply.stderr);
+  const replied = JSON.parse(ownerReply.stdout) as Record<string, any>;
+  assert.ok(replied.timeline.some((event: any) => event.kind === "reply" && event.text === "Routing confirmed"));
+
+  const oldOwnerTerminal = ownerTerminal;
+  const handoff = await runCli([
+    "task", "handoff", "supervisor", "--home", home, "--workspace", home, "--task-id", String(task.id), "--json",
+  ], home, env({ HC_TERMINAL_ID: String(ownerTerminal), BOTS_CURRENT_BOT: "router" }));
+  assert.equal(handoff.status, 0, handoff.stderr);
+  const handed = JSON.parse(handoff.stdout) as Record<string, any>;
+  assert.equal(handed.ownerEpoch, 2);
+  const owners = handed.roles.filter((role: any) => role.role === "owner");
+  assert.equal(owners.filter((role: any) => role.active).length, 1);
+  assert.equal(owners.find((role: any) => role.active).name, "supervisor");
+  assert.equal(owners.find((role: any) => role.epoch === 1).active, false);
+  assert.ok(handed.timeline.some((event: any) => event.kind === "owner" && event.action === "handoff" && event.epoch === 2));
+  assert.equal(launches.at(-1)?.env.BOTS_TASK_ID, task.id);
+  assert.equal(launches.at(-1)?.env.BOTS_TASK_DIR, join(home, ".herdr-bots", "runtime", "board", "tasks", String(task.id)));
+
+  const staleOwner = await runCli([
+    "task", "done", "--home", home, "--task-id", String(task.id), "--json",
+  ], home, env({ HC_TERMINAL_ID: String(oldOwnerTerminal), BOTS_CURRENT_BOT: "router" }));
+  assert.notEqual(staleOwner.status, 0);
+
+  const worker = {
+    id: "worker-1", role: "worker", kind: "bot", name: "worker-bot", workspace: home,
+    terminalId: "t1111", ownerEpoch: 2, status: "running", assignedAt: new Date().toISOString(),
+  };
+  const withWorker = { ...handed, roles: [...handed.roles, worker] };
+  writeTask(home, withWorker as any);
+  const blocked = await runCli([
+    "task", "handoff", "worker-bot", "--home", home, "--workspace", second, "--task-id", String(task.id), "--json",
+  ], home, env());
+  assert.notEqual(blocked.status, 0);
+  assert.match(blocked.stderr, /worker|force/i);
+  assert.equal(readTask(home, String(task.id)).ownerEpoch, 2);
+
+  const forced = await runCli([
+    "task", "handoff", "worker-bot", "--home", home, "--workspace", second, "--task-id", String(task.id), "--force", "--json",
+  ], home, env());
+  assert.equal(forced.status, 0, forced.stderr);
+  const forcedTask = JSON.parse(forced.stdout) as Record<string, any>;
+  assert.equal(forcedTask.ownerEpoch, 3);
+  const archived = forcedTask.roles.find((role: any) => role.role === "worker" && role.id === "worker-1");
+  assert.equal(archived.status, "archived");
+  assert.equal(archived.ownerEpoch, 2);
+
+  const done = await runCli(["task", "done", "--home", home, "--task-id", String(task.id), "--result", "Complete", "--json"], home, env());
+  assert.equal(done.status, 0, done.stderr);
+  const doneTask = JSON.parse(done.stdout) as Record<string, any>;
+  assert.equal(doneTask.status, "done");
+  assert.ok(doneTask.timeline.some((event: any) => event.kind === "done"));
+  const afterDone = await runCli([
+    "task", "reply", "--home", home, "--task-id", String(task.id), "--result", "late", "--json",
+  ], home, env());
+  assert.notEqual(afterDone.status, 0);
+
+  const corrupt = { ...doneTask, ownerEpoch: 7 };
+  assert.throws(() => writeTask(home, corrupt as any), /owner/i);
+  const twoOwners = {
+    ...doneTask,
+    roles: [
+      ...doneTask.roles.filter((role: any) => role.role !== "owner"),
+      { ...doneTask.roles.find((role: any) => role.role === "owner" && role.active), id: "owner-x", epoch: 4, active: true },
+    ],
+  };
+  assert.throws(() => writeTask(home, twoOwners as any), /owner/i);
+});
+
+test("user follow-up reaches the live owner and offline owners are relaunched with a timeline event", async t => {
+  const { home, env, fake } = fixture(t);
+  const launches: LaunchCall[] = [];
+  const launchExecutor = (command: LaunchCall) => {
+    launches.push(command);
+    return { status: 0, stdout: JSON.stringify({ ok: true, target: `t${7200 + launches.length}` }), stderr: "" };
+  };
+  const { info } = await startServer(t, { home, hcEnabled: true, env: env({ FAKE_HC_CONNECT_FAIL: "1" }), launchExecutor });
+  const created = await callJson(info, "/api/tasks", { method: "POST", body: { title: "Follow up", prompt: "Start" } });
+  assert.equal(created.status, 200, created.text);
+  const task = created.json;
+
+  const offline = await callJson(info, `/api/tasks/${task.id}/followup`, {
+    method: "POST", body: { message: "Please continue" },
+  });
+  assert.equal(offline.status, 200, offline.text);
+  const resumed = offline.json;
+  assert.equal(resumed.id, task.id);
+  assert.equal(resumed.ownerEpoch, 1);
+  assert.equal(launches.length, 2);
+  const resumedOwner = resumed.roles.find((role: any) => role.role === "owner" && role.active);
+  assert.equal(resumedOwner.terminalId, "t7202");
+  assert.ok(resumed.timeline.some((event: any) => event.kind === "message" && event.channel === "user" && event.text === "Please continue"));
+  assert.ok(resumed.timeline.some((event: any) => event.kind === "owner" && event.action === "resumed" && event.taskId === task.id));
+
+  fake.update((state: { terminals: unknown[] }) => {
+    state.terminals.push({ address: "t7202", name: "task-follow", state: "live", status: null });
+  });
+  const liveFollowup = await callJson(info, `/api/tasks/${task.id}/followup`, {
+    method: "POST", body: { message: "Live update" },
+  });
+  assert.equal(liveFollowup.status, 200, liveFollowup.text);
+  assert.equal(launches.length, 2);
+  assert.ok(liveFollowup.json.timeline.some((event: any) =>
+    event.kind === "message" && event.channel === "user" && event.text === "Live update" && event.delivery === "delivered"));
+  const sent = fake.logs().filter((entry: any) => entry.cmd === "send-delivered");
+  assert.ok(sent.some((entry: any) => String(entry.text).includes(`task=${task.id}`) && String(entry.text).includes("Live update")));
+
+  const done = await runCli(["task", "done", "--home", home, "--task-id", String(task.id), "--json"], home, env());
+  assert.equal(done.status, 0, done.stderr);
+});
+
+test("run --task-id exposes BOTS_TASK_ID and BOTS_TASK_DIR to the launched child", async t => {
+  const { home, env } = fixture(t);
+  const plan = await buildLaunchPlan("router", {
+    homeOpts: home,
+    cwd: home,
+    board: false,
+    taskId: "task-demo-1",
+    env: env({ HC_TERMINAL_ID: "t1" }),
+  });
+  assert.equal(plan.childEnvVars.BOTS_TASK_ID, "task-demo-1");
+  assert.equal(plan.childEnvVars.BOTS_TASK_DIR, join(home, ".herdr-bots", "runtime", "board", "tasks", "task-demo-1"));
+  assert.equal(plan.taskId, "task-demo-1");
+  assert.equal(plan.taskDir, join(home, ".herdr-bots", "runtime", "board", "tasks", "task-demo-1"));
+  await assert.rejects(() => buildLaunchPlan("router", {
+    homeOpts: home, cwd: home, board: false, taskId: "../bad",
+  }), /task-id/);
+});
+
+test("offline CLI task create persists through the local store and records launch failures", async t => {
+  const { home } = fixture(t);
+  const minimalPath = "/usr/bin:/bin";
+  const localEnv = cleanEnv({ ...process.env, PATH: minimalPath });
+  const created = await runCli([
+    "task", "create", "--home", home, "--title", "Offline task", "--handler", "supervisor",
+    "--workspace", home, "--json",
+  ], home, localEnv);
+  assert.equal(created.status, 0, created.stderr);
+  const task = JSON.parse(created.stdout) as Record<string, any>;
+  assert.equal(task.title, "Offline task");
+  assert.equal(task.status, "working");
+  assert.ok(task.timeline.some((event: any) => event.kind === "launch_failed"));
+  const shown = await runCli(["task", "show", "--home", home, "--task-id", task.id, "--json"], home, localEnv);
+  assert.equal(shown.status, 0, shown.stderr);
+  assert.equal(JSON.parse(shown.stdout).id, task.id);
+  const done = await runCli(["task", "done", "--home", home, "--task-id", task.id, "--result", "Local close", "--json"], home, localEnv);
+  assert.equal(done.status, 0, done.stderr);
+  assert.equal(JSON.parse(done.stdout).status, "done");
+});
+
+test("resident handlers reuse a live terminal per handler while keeping task events and task dirs distinct", async t => {
+  const { home, env, fake } = fixture(t);
+  const launches: LaunchCall[] = [];
+  const launchExecutor = (command: LaunchCall) => {
+    launches.push(command);
+    return { status: 0, stdout: JSON.stringify({ ok: true, target: `t${7300 + launches.length}` }), stderr: "" };
+  };
+  const serverEnv = env({ FAKE_HC_CONNECT_FAIL: "1" });
+  const { info } = await startServer(t, { home, hcEnabled: true, env: serverEnv, launchExecutor });
+  const first = await callJson(info, "/api/tasks", {
+    method: "POST", body: { title: "Resident one", prompt: "First", handler: "supervisor", workspace: home },
+  });
+  assert.equal(first.status, 200, first.text);
+  const firstTask = first.json;
+  const firstOwner = firstTask.roles.find((role: any) => role.role === "owner" && role.active);
+  assert.equal(firstOwner.terminalId, "t7301");
+
+  fake.update((state: { terminals: unknown[] }) => {
+    state.terminals.push({ address: "t7301", name: "supervisor", state: "live", status: null });
+  });
+  const second = await runCli([
+    "task", "create", "--home", home, "--title", "Resident two", "--handler", "supervisor", "--workspace", home, "--json",
+  ], home, env());
+  assert.equal(second.status, 0, second.stderr);
+  const secondTask = JSON.parse(second.stdout) as Record<string, any>;
+  assert.notEqual(secondTask.id, firstTask.id);
+  const secondOwner = secondTask.roles.find((role: any) => role.role === "owner" && role.active);
+  assert.equal(secondOwner.terminalId, "t7301");
+  assert.equal(launches.length, 1);
+  const secondDir = join(home, ".herdr-bots", "runtime", "board", "tasks", secondTask.id);
+  assert.equal(existsSync(secondDir), true);
+  assert.notEqual(secondDir, join(home, ".herdr-bots", "runtime", "board", "tasks", firstTask.id));
+  assert.ok(secondTask.timeline.every((event: any) => event.taskId === secondTask.id));
+  const sent = fake.logs().filter((entry: any) => entry.cmd === "send-delivered");
+  assert.ok(sent.some((entry: any) => String(entry.text).includes(`task=${secondTask.id}`)));
+});

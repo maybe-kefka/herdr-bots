@@ -1,0 +1,224 @@
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { isRecord } from "../store/index.js";
+import {
+  createTaskEntry, doneTaskEntry, followupTaskEntry, handoffTaskEntry, listTasks, readTask,
+  replyTaskEntry, TaskStoreError, type TaskServiceContext, type TaskLaunchExecutor,
+} from "../store/index.js";
+import type { TaskHandlerCatalogInput } from "../shared/task-handlers.js";
+import { resolveTaskActor, type TaskActor, type TaskRecord } from "../shared/tasks.js";
+import { readJsonBody, sendJson } from "./http.js";
+import { BoardServerWorkspaceRoutes } from "./routes-workspace.js";
+
+function stringField(body: Record<string, unknown>, key: string): string | null {
+  const value = body[key];
+  if (value === undefined || value === null) return null;
+  if (typeof value !== "string") throw new TaskStoreError(`Invalid ${key}`, 400);
+  return value;
+}
+
+function optionalStringField(body: Record<string, unknown>, key: string): string | undefined {
+  const value = stringField(body, key);
+  return value === null ? undefined : value;
+}
+
+function stringListField(body: Record<string, unknown>, key: string): string[] | undefined {
+  const value = body[key];
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.some(entry => typeof entry !== "string" || !entry.trim())) {
+    throw new TaskStoreError(`Invalid ${key}`, 400);
+  }
+  return [...value] as string[];
+}
+
+function isTaskActorBody(raw: unknown): raw is Record<string, unknown> {
+  return isRecord(raw) && (typeof raw.hcTerminalId === "string" || typeof raw.agent === "boolean" || typeof raw.human === "boolean");
+}
+
+function taskIdFromPath(raw: string): string {
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(raw);
+  } catch {
+    throw new TaskStoreError("Invalid task id", 400);
+  }
+  if (!decoded || decoded.includes("/") || decoded.includes("\\") || decoded.includes("\0")) {
+    throw new TaskStoreError("Invalid task id", 400);
+  }
+  return decoded;
+}
+
+function requireTaskId(raw: unknown): string {
+  if (typeof raw !== "string" || !raw.trim()) throw new TaskStoreError("Expected taskId", 400);
+  return raw.trim();
+}
+
+// 任务持久事实、所有权与跟进 API：与 bots task CLI 共享同一存储和状态机。
+export abstract class BoardServerTaskRoutes extends BoardServerWorkspaceRoutes {
+  protected taskCatalogInput(): TaskHandlerCatalogInput {
+    const snapshot = this.registry.snapshot();
+    return { defaultWorkspace: snapshot.defaultWorkspace, workspaces: snapshot.workspaces };
+  }
+
+  protected taskServiceContext(): TaskServiceContext {
+    return {
+      home: this.home,
+      catalog: this.taskCatalogInput(),
+      env: this.env,
+      executor: this.options.launchExecutor as TaskLaunchExecutor | undefined,
+      hcEnabled: this.hcEnabled,
+      boardUrl: this.serverInfo.url,
+      source: "board",
+    };
+  }
+
+  protected broadcastTasks(task?: TaskRecord): void {
+    this.broadcast("tasks", {
+      tasks: listTasks(this.home),
+      ...(task ? { task } : {}),
+      ...(task ? { taskId: task.id } : {}),
+    });
+  }
+
+  protected async handleTaskApi(
+    req: IncomingMessage, res: ServerResponse, url: URL, method: string, pathname: string,
+  ): Promise<boolean> {
+    if (pathname !== "/api/tasks" && !pathname.startsWith("/api/tasks/")) return false;
+    const context = this.taskServiceContext();
+    if (pathname === "/api/tasks") {
+      if (method === "GET") {
+        const status = url.searchParams.get("status");
+        let tasks = listTasks(this.home);
+        if (status && status !== "all") tasks = tasks.filter(task => task.status === status);
+        sendJson(res, 200, { tasks });
+        return true;
+      }
+      if (method === "POST") {
+        const body = await readJsonBody(req);
+        const created = await createTaskEntry(context, this.parseCreateTaskBody(body));
+        this.broadcastTasks(created);
+        sendJson(res, 200, created);
+        return true;
+      }
+      sendJson(res, 405, { error: "method not allowed" });
+      return true;
+    }
+    const segments = pathname.slice("/api/tasks/".length).split("/");
+    const first = taskIdFromPath(segments[0] ?? "");
+    if (segments.length === 1 && first === "create" && method === "POST") {
+      const body = await readJsonBody(req);
+      const created = await createTaskEntry(context, this.parseCreateTaskBody(body));
+      this.broadcastTasks(created);
+      sendJson(res, 200, created);
+      return true;
+    }
+    if (segments.length === 1 && ["handoff", "reply", "done", "followup"].includes(first) && method === "POST") {
+      const body = await readJsonBody(req);
+      const updated = await this.applyTaskAction(context, first, requireTaskId(body.taskId), body);
+      this.broadcastTasks(updated);
+      sendJson(res, 200, updated);
+      return true;
+    }
+    if (segments.length === 1) {
+      if (method !== "GET") {
+        sendJson(res, 405, { error: "method not allowed" });
+        return true;
+      }
+      const task = readTask(this.home, first);
+      sendJson(res, 200, task);
+      return true;
+    }
+    if (segments.length === 2) {
+      const action = segments[1] ?? "";
+      if (!["handoff", "reply", "done", "followup"].includes(action)) {
+        sendJson(res, 404, { error: "not found" });
+        return true;
+      }
+      if (method !== "POST") {
+        sendJson(res, 405, { error: "method not allowed" });
+        return true;
+      }
+      const body = await readJsonBody(req);
+      const updated = await this.applyTaskAction(context, action, first, body);
+      this.broadcastTasks(updated);
+      sendJson(res, 200, updated);
+      return true;
+    }
+    sendJson(res, 404, { error: "not found" });
+    return true;
+  }
+
+  private parseCreateTaskBody(body: Record<string, unknown>) {
+    const title = stringField(body, "title");
+    if (!title?.trim()) throw new TaskStoreError("Task title is required", 400);
+    const prompt = stringField(body, "prompt") ?? stringField(body, "task") ?? "";
+    const parentTaskId = stringField(body, "parentTaskId");
+    return {
+      title,
+      prompt,
+      summary: stringField(body, "summary") ?? "",
+      scope: stringField(body, "scope"),
+      handler: stringField(body, "handler") ?? stringField(body, "bot"),
+      handlerWorkspace: stringField(body, "workspace"),
+      originWorkspace: optionalStringField(body, "originWorkspace") ?? this.home,
+      cwd: stringField(body, "cwd"),
+      parentTaskId,
+      files: stringListField(body, "files"),
+      artifacts: stringListField(body, "artifacts"),
+    };
+  }
+
+  private actorForTask(task: TaskRecord, body: Record<string, unknown>): TaskActor {
+    const raw = body.actor;
+    if (!isTaskActorBody(raw)) return { kind: "human" };
+    const hcTerminalId = typeof raw.hcTerminalId === "string" && raw.hcTerminalId.trim() ? raw.hcTerminalId.trim() : null;
+    return resolveTaskActor(task, {
+      hcTerminalId,
+      agent: raw.agent === true,
+      human: raw.human === true,
+    });
+  }
+
+  private async applyTaskAction(
+    context: TaskServiceContext,
+    action: string,
+    taskId: string,
+    body: Record<string, unknown>,
+  ): Promise<TaskRecord> {
+    const actor = this.actorForTask(readTask(context.home, taskId), body);
+    if (action === "handoff") {
+      const target = stringField(body, "handler") ?? stringField(body, "target") ?? stringField(body, "to");
+      if (!target?.trim()) throw new TaskStoreError("Expected handoff handler", 400);
+      return handoffTaskEntry(context, {
+        taskId,
+        target,
+        targetWorkspace: stringField(body, "workspace"),
+        force: body.force === true,
+        actor,
+      });
+    }
+    if (action === "reply") {
+      const blocked = body.blocked;
+      const result = body.result;
+      if (blocked !== undefined && result !== undefined) {
+        throw new TaskStoreError("Choose either result or blocked", 400);
+      }
+      const text = typeof blocked === "string" ? blocked
+        : typeof result === "string" ? result
+          : stringField(body, "text") ?? stringField(body, "message");
+      if (!text?.trim()) throw new TaskStoreError("Expected reply result or blocked text", 400);
+      return replyTaskEntry(context, {
+        taskId,
+        outcome: blocked !== undefined ? "blocked" : "result",
+        text,
+        actor,
+      });
+    }
+    if (action === "done") {
+      const text = stringField(body, "result") ?? stringField(body, "text");
+      return doneTaskEntry(context, { taskId, text: text ?? undefined, actor });
+    }
+    const message = stringField(body, "message") ?? stringField(body, "text");
+    if (!message?.trim()) throw new TaskStoreError("Expected follow-up message", 400);
+    return followupTaskEntry(context, { taskId, message, actor });
+  }
+}

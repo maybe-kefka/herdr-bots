@@ -1,7 +1,116 @@
 import type { Command } from "commander";
-import { collectTaskHandlerCatalog } from "../board/store/index.js";
+import { resolve } from "node:path";
+import { discoverWorkspaceBoard, registerBoardWorkspace } from "../board/lifecycle/index.js";
+import {
+  collectTaskHandlerCatalog, createHomeWorkspaceRegistry, createTaskEntry, doneTaskEntry,
+  followupTaskEntry, handoffTaskEntry, isRecord, listTasks, postBoardJson, readTask,
+  replyTaskEntry, taskActorFromEnv, type BoardServerInfo, type TaskActor, type TaskOwnerRole,
+  type TaskRecord, type TaskServiceContext,
+} from "../board/store/index.js";
 import { addWorkspaceOption, workspaceHomeOpts } from "../workspace/cli-helpers.js";
 import { resolveBotsPaths } from "../workspace/paths.js";
+
+function isAgentEnv(env: NodeJS.ProcessEnv): boolean {
+  return Boolean(
+    env.BOTS_CURRENT_BOT || env.BOTS_CURRENT_TEAM || env.BOTS_CURRENT_ROLE ||
+    env.BOTS_TASK_ID || env.BOTS_TEAM_RUN_ID,
+  );
+}
+
+function localContext(home: string): TaskServiceContext {
+  const snapshot = createHomeWorkspaceRegistry(home).snapshot();
+  return {
+    home,
+    catalog: { defaultWorkspace: snapshot.defaultWorkspace, workspaces: snapshot.workspaces },
+    env: process.env,
+    source: "cli",
+  };
+}
+
+async function findBoard(home: string): Promise<BoardServerInfo | null> {
+  const discovery = await discoverWorkspaceBoard(home, process.env);
+  if (!discovery.running || !discovery.info) return null;
+  await registerBoardWorkspace(discovery.info, home);
+  return discovery.info;
+}
+
+function apiError(result: { status: number; data?: unknown; error?: string }, label: string): never {
+  const data = isRecord(result.data) ? result.data : null;
+  const message = data && typeof data.error === "string"
+    ? data.error
+    : result.error || `${label} failed (${result.status})`;
+  throw new Error(message);
+}
+
+async function boardRequest(
+  info: BoardServerInfo, method: string, path: string, body: unknown, label: string,
+): Promise<unknown> {
+  const result = await postBoardJson(info, method, path, body, 60000);
+  if (!result.ok) apiError(result, label);
+  return result.data;
+}
+
+function actorPayload(): Record<string, unknown> {
+  const agent = isAgentEnv(process.env);
+  return {
+    hcTerminalId: process.env.HC_TERMINAL_ID ?? null,
+    ...(agent ? { agent: true } : { human: true }),
+  };
+}
+
+function withActor(body: Record<string, unknown>): Record<string, unknown> {
+  return { ...body, actor: actorPayload() };
+}
+
+function resolveTaskId(value: unknown): string {
+  const explicit = typeof value === "string" && value.trim() ? value.trim() : process.env.BOTS_TASK_ID?.trim();
+  if (!explicit) throw new Error("Missing task id; pass --task-id <id> or run inside a task session.");
+  return explicit;
+}
+
+function requireLocalActor(home: string, taskId: string): TaskActor {
+  return taskActorFromEnv(readTask(home, taskId), { env: process.env });
+}
+
+function printTaskSummary(task: TaskRecord): void {
+  const owner = task.roles.find((role): role is TaskOwnerRole => role.role === "owner" && role.active);
+  console.log(`${task.id}  ${task.status}/e${task.ownerEpoch}  ${owner?.name ?? "-"}  ${task.title}`);
+}
+
+function printTask(task: TaskRecord): void {
+  const owner = task.roles.find((role): role is TaskOwnerRole => role.role === "owner" && role.active);
+  console.log(`id:         ${task.id}`);
+  console.log(`title:      ${task.title}`);
+  console.log(`status:     ${task.status}`);
+  console.log(`owner:      ${owner ? `${owner.workspace} / ${owner.name} (epoch ${owner.epoch}, terminal ${owner.terminalId ?? "-"})` : "-"}`);
+  console.log(`workspace:  ${task.workspace}`);
+  console.log(`cwd:        ${task.cwd}`);
+  console.log(`taskDir:    ${task.id}`);
+  if (task.scope) console.log(`scope:      ${task.scope}`);
+  if (task.prompt) console.log(`prompt:     ${task.prompt}`);
+  if (task.summary) console.log(`summary:    ${task.summary}`);
+  console.log(`events:     ${task.timeline.length}`);
+  for (const event of task.timeline.slice(-8)) {
+    const text = event.kind === "message" || event.kind === "reply" || event.kind === "done"
+      ? ` ${"text" in event && event.text ? event.text : ""}`
+      : "";
+    console.log(`  - ${event.at} ${event.kind}${text}`);
+  }
+}
+
+async function readTaskResult(home: string, info: BoardServerInfo | null, id: string): Promise<TaskRecord> {
+  if (info) return await boardRequest(info, "GET", `/api/tasks/${encodeURIComponent(id)}`, undefined, "task show") as TaskRecord;
+  return readTask(home, id);
+}
+
+function workspaceHome(opts: { home?: string; global?: boolean }): string {
+  return resolveBotsPaths(workspaceHomeOpts(opts)).home;
+}
+
+function resolvePathOption(value: unknown): string | undefined {
+  if (typeof value !== "string" || !value.trim()) return undefined;
+  return resolve(process.cwd(), value.trim());
+}
 
 export function registerTaskCommands(program: Command): void {
   const task = program.command("task").description("Inspect and manage task handlers and tasks");
@@ -25,5 +134,212 @@ export function registerTaskCommands(program: Command): void {
         const capabilities = handler.capabilities.join(", ") || "-";
         console.log(`${handler.name}  ${handler.session}  [${capabilities}]  ${handler.workspace}`);
       }
+    });
+
+  addWorkspaceOption(task.command("ls")
+    .description("List persistent tasks")
+    .option("--status <status>", "Filter by status: routing, working, waiting, done or all", "all")
+    .option("--json", "Output JSON", false))
+    .action(async (opts: { home?: string; global?: boolean; status?: string; json?: boolean }) => {
+      const home = workspaceHome(opts);
+      const status = String(opts.status ?? "all");
+      const allowed = ["all", "routing", "working", "waiting", "done"];
+      if (!allowed.includes(status)) throw new Error(`Invalid --status "${status}"`);
+      const info = await findBoard(home);
+      let tasks: TaskRecord[];
+      if (info) {
+        const query = status === "all" ? "" : `?status=${encodeURIComponent(status)}`;
+        const data = await boardRequest(info, "GET", `/api/tasks${query}`, undefined, "task ls");
+        tasks = (isRecord(data) && Array.isArray(data.tasks) ? data.tasks : []) as TaskRecord[];
+      } else {
+        tasks = listTasks(home);
+        if (status !== "all") tasks = tasks.filter(entry => entry.status === status);
+      }
+      if (opts.json) {
+        console.log(JSON.stringify(tasks, null, 2));
+        return;
+      }
+      if (tasks.length === 0) {
+        console.log("No tasks.");
+        return;
+      }
+      for (const entry of tasks) printTaskSummary(entry);
+    });
+
+  addWorkspaceOption(task.command("show [id]")
+    .description("Show one task with its roles and timeline")
+    .option("--task-id <id>", "Task id (defaults to $BOTS_TASK_ID)")
+    .option("--json", "Output JSON", false))
+    .action(async (id: string | undefined, opts: { home?: string; global?: boolean; taskId?: string; json?: boolean }) => {
+      const home = workspaceHome(opts);
+      const taskId = resolveTaskId(id ?? opts.taskId);
+      const info = await findBoard(home);
+      const result = await readTaskResult(home, info, taskId);
+      if (opts.json) {
+        console.log(JSON.stringify(result, null, 2));
+        return;
+      }
+      printTask(result);
+    });
+
+  addWorkspaceOption(task.command("create")
+    .description("Create a task and launch its owner (router by default or an explicit handler)")
+    .option("--title <text>", "Task title (required)")
+    .option("--prompt <text>", "Task instructions")
+    .option("--task <text>", "Task instructions alias of --prompt")
+    .option("--summary <text>", "Background summary")
+    .option("--scope <slug>", "Scope label")
+    .option("--handler <name>", "Explicit task handler; skips the router")
+    .option("--workspace <dir>", "Workspace that owns the explicit handler")
+    .option("--cwd <dir>", "Working directory for the task owner")
+    .option("--parent-task-id <id>", "Parent task when splitting a cross-workspace subtask")
+    .option("--file <path>", "Reference file for the task directory (repeatable)",
+      (value: string, list: string[]) => [...list, value], [] as string[])
+    .option("--json", "Output JSON", false))
+    .action(async (opts: Record<string, unknown>) => {
+      const home = workspaceHome(opts as { home?: string; global?: boolean });
+      const title = typeof opts.title === "string" ? opts.title.trim() : "";
+      if (!title) throw new Error("Missing --title.");
+      const prompt = typeof opts.prompt === "string" ? opts.prompt : (typeof opts.task === "string" ? opts.task : "");
+      const handlerWorkspace = typeof opts.workspace === "string"
+        ? resolve(process.cwd(), opts.workspace)
+        : undefined;
+      const cwd = resolvePathOption(opts.cwd);
+      const files = ((opts.file as string[] | undefined) ?? []).map(file => resolve(process.cwd(), file));
+      const input = {
+        title,
+        prompt,
+        summary: typeof opts.summary === "string" ? opts.summary : "",
+        scope: typeof opts.scope === "string" ? opts.scope : null,
+        handler: typeof opts.handler === "string" ? opts.handler : null,
+        handlerWorkspace: handlerWorkspace ?? null,
+        originWorkspace: home,
+        cwd: cwd ?? null,
+        parentTaskId: typeof opts.parentTaskId === "string" ? opts.parentTaskId : null,
+        files,
+      };
+      const info = await findBoard(home);
+      const created = info
+        ? await boardRequest(info, "POST", "/api/tasks", {
+          title: input.title, prompt: input.prompt, summary: input.summary, scope: input.scope,
+          ...(input.handler ? { handler: input.handler } : {}),
+          ...(input.handlerWorkspace ? { workspace: input.handlerWorkspace } : {}),
+          originWorkspace: home,
+          ...(input.cwd ? { cwd: input.cwd } : {}),
+          ...(input.parentTaskId ? { parentTaskId: input.parentTaskId } : {}),
+          ...(input.files.length ? { files: input.files } : {}),
+        }, "task create") as TaskRecord
+        : await createTaskEntry(localContext(home), input);
+      if (opts.json) {
+        console.log(JSON.stringify(created, null, 2));
+        return;
+      }
+      printTask(created);
+    });
+
+  addWorkspaceOption(task.command("handoff [handler]")
+    .description("Transfer task ownership to another handler")
+    .option("--task-id <id>", "Task id (defaults to $BOTS_TASK_ID)")
+    .option("--to <handler>", "Target handler alternative to the positional argument")
+    .option("--workspace <dir>", "Workspace that owns the target handler")
+    .option("--force", "Force handoff even when the current epoch has running workers", false)
+    .option("--json", "Output JSON", false))
+    .action(async (handlerArg: string | undefined, opts: Record<string, unknown>) => {
+      const home = workspaceHome(opts as { home?: string; global?: boolean });
+      const taskId = resolveTaskId(opts.taskId);
+      const target = handlerArg?.trim() || (typeof opts.to === "string" ? opts.to.trim() : "");
+      if (!target) throw new Error("Missing target handler.");
+      const targetWorkspace = typeof opts.workspace === "string" ? resolve(process.cwd(), opts.workspace) : null;
+      const info = await findBoard(home);
+      const updated = info
+        ? await boardRequest(info, "POST", `/api/tasks/${encodeURIComponent(taskId)}/handoff`, withActor({
+          handler: target,
+          ...(targetWorkspace ? { workspace: targetWorkspace } : {}),
+          force: Boolean(opts.force),
+        }), "task handoff") as TaskRecord
+        : await handoffTaskEntry(localContext(home), {
+          taskId, target, targetWorkspace, force: Boolean(opts.force), actor: requireLocalActor(home, taskId),
+        });
+      if (opts.json) {
+        console.log(JSON.stringify(updated, null, 2));
+        return;
+      }
+      printTask(updated);
+    });
+
+  addWorkspaceOption(task.command("reply")
+    .description("Record the owner's result or blocked reply on the task timeline")
+    .option("--task-id <id>", "Task id (defaults to $BOTS_TASK_ID)")
+    .option("--result <text>", "Result text")
+    .option("--blocked [text]", "Blocked reason")
+    .option("--json", "Output JSON", false))
+    .action(async (opts: Record<string, unknown>) => {
+      const home = workspaceHome(opts as { home?: string; global?: boolean });
+      const taskId = resolveTaskId(opts.taskId);
+      const result = typeof opts.result === "string" ? opts.result : undefined;
+      const blocked = opts.blocked as string | boolean | undefined;
+      if (result !== undefined && blocked !== undefined) throw new Error("Choose either --result or --blocked.");
+      const blockedText = typeof blocked === "string" ? blocked : result;
+      if (blockedText === undefined) throw new Error("Provide --result <text> or --blocked [text].");
+      const outcome = blocked !== undefined ? "blocked" : "result";
+      const info = await findBoard(home);
+      const updated = info
+        ? await boardRequest(info, "POST", `/api/tasks/${encodeURIComponent(taskId)}/reply`, withActor({
+          ...(outcome === "blocked" ? { blocked: blockedText } : { result: blockedText }),
+        }), "task reply") as TaskRecord
+        : replyTaskEntry(localContext(home), {
+          taskId, outcome, text: blockedText, actor: requireLocalActor(home, taskId),
+        });
+      if (opts.json) {
+        console.log(JSON.stringify(updated, null, 2));
+        return;
+      }
+      printTask(updated);
+    });
+
+  addWorkspaceOption(task.command("done")
+    .description("Close the task with the current owner's conclusion")
+    .option("--task-id <id>", "Task id (defaults to $BOTS_TASK_ID)")
+    .option("--result <text>", "Conclusion text")
+    .option("--text <text>", "Conclusion text alias of --result")
+    .option("--json", "Output JSON", false))
+    .action(async (opts: Record<string, unknown>) => {
+      const home = workspaceHome(opts as { home?: string; global?: boolean });
+      const taskId = resolveTaskId(opts.taskId);
+      const text = typeof opts.result === "string" ? opts.result : (typeof opts.text === "string" ? opts.text : undefined);
+      const info = await findBoard(home);
+      const updated = info
+        ? await boardRequest(info, "POST", `/api/tasks/${encodeURIComponent(taskId)}/done`, withActor({
+          ...(text !== undefined ? { result: text } : {}),
+        }), "task done") as TaskRecord
+        : doneTaskEntry(localContext(home), { taskId, text, actor: requireLocalActor(home, taskId) });
+      if (opts.json) {
+        console.log(JSON.stringify(updated, null, 2));
+        return;
+      }
+      printTask(updated);
+    });
+
+  addWorkspaceOption(task.command("followup [id]")
+    .description("Send a user follow-up to the current owner, relaunching it when offline")
+    .option("--task-id <id>", "Task id (defaults to $BOTS_TASK_ID)")
+    .option("--message <text>", "Follow-up message")
+    .option("--json", "Output JSON", false))
+    .action(async (id: string | undefined, opts: Record<string, unknown>) => {
+      const home = workspaceHome(opts as { home?: string; global?: boolean });
+      const taskId = resolveTaskId(id ?? opts.taskId);
+      const message = typeof opts.message === "string" ? opts.message.trim() : "";
+      if (!message) throw new Error("Missing --message.");
+      const info = await findBoard(home);
+      const updated = info
+        ? await boardRequest(info, "POST", `/api/tasks/${encodeURIComponent(taskId)}/followup`, withActor({ message }), "task followup") as TaskRecord
+        : await followupTaskEntry(localContext(home), {
+          taskId, message, actor: requireLocalActor(home, taskId),
+        });
+      if (opts.json) {
+        console.log(JSON.stringify(updated, null, 2));
+        return;
+      }
+      printTask(updated);
     });
 }

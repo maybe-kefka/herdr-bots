@@ -1,0 +1,282 @@
+// 任务协议共享类型与运行时校验（前后端与 CLI 共用，纯模块，无 Node IO）。
+import type { TaskHandlerSession } from "./task-handlers.js";
+
+export const TASKS_PATH = "/api/tasks";
+export const TASK_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
+
+export type TaskStatus = "routing" | "working" | "waiting" | "done";
+export type TaskRoleKind = "owner" | "worker";
+export type TaskEventKind =
+  | "created" | "owner" | "message" | "reply" | "status" | "done"
+  | "worker" | "subtask" | "ask" | "launch_failed";
+
+export interface TaskRoleBase {
+  readonly id: string;
+  readonly role: TaskRoleKind;
+  readonly name: string;
+  readonly workspace: string;
+  readonly terminalId: string | null;
+  readonly assignedAt: string;
+  readonly endedAt?: string;
+}
+
+export interface TaskOwnerRole extends TaskRoleBase {
+  readonly role: "owner";
+  readonly epoch: number;
+  readonly session: TaskHandlerSession;
+  readonly active: boolean;
+  readonly reused?: boolean;
+}
+
+export type TaskWorkerStatus = "running" | "completed" | "blocked" | "archived";
+
+export interface TaskWorkerRole extends TaskRoleBase {
+  readonly role: "worker";
+  readonly kind: "bot" | "team";
+  readonly ownerEpoch: number;
+  readonly status: TaskWorkerStatus;
+  readonly reportToTerminalId?: string | null;
+}
+
+export type TaskRole = TaskOwnerRole | TaskWorkerRole;
+
+export function assertNever(value: never, label = "value"): never {
+  throw new Error(`Unexpected ${label}: ${JSON.stringify(value)}`);
+}
+
+export function assertTaskRoleNever(role: never): never {
+  return assertNever(role, "task role");
+}
+
+export function assertTaskEventNever(event: never): never {
+  return assertNever(event, "task event");
+}
+
+export interface TaskEventBase {
+  readonly id: string;
+  readonly taskId: string;
+  readonly at: string;
+  readonly kind: TaskEventKind;
+}
+
+export interface TaskCreatedEvent extends TaskEventBase {
+  readonly kind: "created";
+  readonly route: "router" | "direct";
+  readonly title: string;
+  readonly prompt: string;
+}
+
+export type TaskOwnerEventAction = "assigned" | "handoff" | "resumed" | "detached";
+
+export interface TaskOwnerEvent extends TaskEventBase {
+  readonly kind: "owner";
+  readonly action: TaskOwnerEventAction;
+  readonly epoch: number;
+  readonly name: string;
+  readonly workspace: string;
+  readonly session: TaskHandlerSession;
+  readonly terminalId?: string | null;
+  readonly previousEpoch?: number;
+  readonly previousName?: string;
+  readonly reused?: boolean;
+  readonly offline?: boolean;
+  readonly detached?: boolean;
+  readonly error?: string;
+}
+
+export type TaskDeliveryState = "delivered" | "resumed" | "queued" | "failed";
+
+export interface TaskMessageEvent extends TaskEventBase {
+  readonly kind: "message";
+  readonly channel: "user" | "owner" | "worker";
+  readonly text: string;
+  readonly delivery?: TaskDeliveryState;
+  readonly epoch?: number;
+  readonly workerId?: string;
+  readonly error?: string;
+}
+
+export interface TaskReplyEvent extends TaskEventBase {
+  readonly kind: "reply";
+  readonly outcome: "result" | "blocked";
+  readonly text: string;
+  readonly epoch: number;
+  readonly name: string;
+  readonly workerId?: string;
+}
+
+export interface TaskStatusEvent extends TaskEventBase {
+  readonly kind: "status";
+  readonly status: TaskStatus;
+  readonly previous: TaskStatus;
+}
+
+export interface TaskDoneEvent extends TaskEventBase {
+  readonly kind: "done";
+  readonly text?: string;
+  readonly epoch: number;
+  readonly name: string;
+}
+
+export interface TaskWorkerEvent extends TaskEventBase {
+  readonly kind: "worker";
+  readonly action: "assigned" | "updated" | "archived";
+  readonly workerId: string;
+  readonly ownerEpoch: number;
+  readonly name: string;
+  readonly workspace: string;
+  readonly status: TaskWorkerStatus;
+}
+
+export interface TaskSubtaskEvent extends TaskEventBase {
+  readonly kind: "subtask";
+  readonly childTaskId: string;
+  readonly title: string;
+  readonly workspace: string;
+}
+
+export interface TaskAskEvent extends TaskEventBase {
+  readonly kind: "ask";
+  readonly itemId: string;
+  readonly home?: string;
+  readonly status?: "open" | "answered";
+}
+
+export interface TaskLaunchFailedEvent extends TaskEventBase {
+  readonly kind: "launch_failed";
+  readonly message: string;
+  readonly targetName?: string;
+  readonly epoch?: number;
+}
+
+export type TaskTimelineEvent =
+  | TaskCreatedEvent | TaskOwnerEvent | TaskMessageEvent | TaskReplyEvent
+  | TaskStatusEvent | TaskDoneEvent | TaskWorkerEvent | TaskSubtaskEvent
+  | TaskAskEvent | TaskLaunchFailedEvent;
+
+export interface TaskRecord {
+  readonly id: string;
+  readonly title: string;
+  readonly prompt: string;
+  readonly summary: string;
+  readonly scope: string | null;
+  readonly workspace: string;
+  readonly cwd: string;
+  readonly status: TaskStatus;
+  readonly ownerEpoch: number;
+  readonly roles: readonly TaskRole[];
+  readonly timeline: readonly TaskTimelineEvent[];
+  readonly files: readonly string[];
+  readonly artifacts: readonly string[];
+  readonly subtasks: readonly string[];
+  readonly parentTaskId: string | null;
+  readonly source: "cli" | "board";
+  readonly createdAt: string;
+  readonly updatedAt: string;
+  readonly doneAt?: string;
+}
+
+export type TaskAction = "handoff" | "reply" | "done" | "followup";
+
+export type TaskActor =
+  | { readonly kind: "human"; readonly label?: string }
+  | {
+      readonly kind: "owner";
+      readonly epoch: number;
+      readonly name: string;
+      readonly workspace: string;
+      readonly terminalId: string | null;
+    }
+  | { readonly kind: "worker"; readonly workerId?: string; readonly name?: string; readonly terminalId: string | null }
+  | { readonly kind: "stale-owner"; readonly epoch: number; readonly name: string; readonly terminalId: string | null }
+  | { readonly kind: "unauthorized"; readonly terminalId: string | null };
+
+export interface TaskPermissionDecision {
+  readonly ok: boolean;
+  readonly code?: "forbidden" | "done";
+  readonly error?: string;
+}
+
+export class TaskValidationError extends Error {
+  readonly statusCode = 400;
+  constructor(message: string) {
+    super(message);
+    this.name = "TaskValidationError";
+  }
+}
+
+export function isTaskId(value: unknown): value is string {
+  return typeof value === "string" && TASK_ID_PATTERN.test(value);
+}
+
+export function isTaskStatus(value: unknown): value is TaskStatus {
+  return value === "routing" || value === "working" || value === "waiting" || value === "done";
+}
+
+export function currentTaskOwner(task: TaskRecord): TaskOwnerRole {
+  const owner = task.roles.find((role): role is TaskOwnerRole => role.role === "owner" && role.active);
+  if (!owner) throw new TaskValidationError("task has no active owner");
+  return owner;
+}
+
+export function taskOwners(task: TaskRecord): TaskOwnerRole[] {
+  return task.roles.filter((role): role is TaskOwnerRole => role.role === "owner");
+}
+
+export function taskWorkers(task: TaskRecord): TaskWorkerRole[] {
+  return task.roles.filter((role): role is TaskWorkerRole => role.role === "worker");
+}
+
+export function activeTaskWorkers(task: TaskRecord, epoch = task.ownerEpoch): TaskWorkerRole[] {
+  return taskWorkers(task).filter(worker => worker.ownerEpoch === epoch && worker.status === "running");
+}
+
+export interface TaskActorResolution {
+  readonly hcTerminalId?: string | null;
+  readonly agent?: boolean;
+  readonly human?: boolean;
+}
+
+export function resolveTaskActor(task: TaskRecord, context: TaskActorResolution): TaskActor {
+  if (context.human) return { kind: "human" };
+  const terminalId = context.hcTerminalId?.trim() || null;
+  const owner = currentTaskOwner(task);
+  if (terminalId && owner.terminalId === terminalId) {
+    return { kind: "owner", epoch: owner.epoch, name: owner.name, workspace: owner.workspace, terminalId };
+  }
+  const role = terminalId ? task.roles.find(entry => entry.terminalId === terminalId) : undefined;
+  if (role?.role === "worker") {
+    return { kind: "worker", workerId: role.id, name: role.name, terminalId };
+  }
+  if (role?.role === "owner") {
+    return { kind: "stale-owner", epoch: role.epoch, name: role.name, terminalId };
+  }
+  if (context.agent) return { kind: "unauthorized", terminalId };
+  return { kind: "human" };
+}
+
+export function checkTaskPermission(task: TaskRecord, actor: TaskActor, action: TaskAction): TaskPermissionDecision {
+  if (task.status === "done") return { ok: false, code: "done", error: "Task is already done" };
+  if (action === "followup") {
+    if (actor.kind !== "human") return { ok: false, code: "forbidden", error: "Only the user can send task follow-ups" };
+    return { ok: true };
+  }
+  if (actor.kind === "human") return { ok: true };
+  if (actor.kind === "worker") {
+    return { ok: false, code: "forbidden", error: "Worker cannot perform task owner actions; report [RESULT]/[BLOCKED] to your starter" };
+  }
+  if (actor.kind === "stale-owner") {
+    return { ok: false, code: "forbidden", error: `Owner epoch ${actor.epoch} is no longer current` };
+  }
+  if (actor.kind === "unauthorized") {
+    return { ok: false, code: "forbidden", error: "Terminal is not the current task owner" };
+  }
+  const owner = currentTaskOwner(task);
+  if (actor.kind !== "owner" || actor.epoch !== task.ownerEpoch || owner.epoch !== actor.epoch) {
+    return { ok: false, code: "forbidden", error: "Only the current owner may perform this action" };
+  }
+  if (owner.terminalId && actor.terminalId !== owner.terminalId) {
+    return { ok: false, code: "forbidden", error: "HC_TERMINAL_ID does not match the current owner terminal" };
+  }
+  return { ok: true };
+}

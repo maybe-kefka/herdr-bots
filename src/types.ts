@@ -387,6 +387,8 @@ export interface LaunchPlan {
   scope?: string;
   owner?: string;
   replyTo?: string;
+  taskId?: string;
+  taskDir?: string;
 }
 
 export interface DoctorCheck {
