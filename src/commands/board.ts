@@ -2,7 +2,8 @@ import { Command, Option } from "commander";
 import { resolve } from "node:path";
 import pc from "picocolors";
 import {
-  boardStatus, startBoardBackground, startBoardForeground, stopBoard, type BoardStatusReport,
+  boardStatus, runBoardTuiClient, runBoardWebClient, startBoardBackground, startBoardForeground,
+  stopBoard, type BoardStatusReport,
 } from "../board/lifecycle/index.js";
 import { runBoardLinkMode } from "../board/lifecycle/board-link.js";
 import { readBoardHost, readBoardPort, readBoardPublicUrl } from "../config/board-address.js";
@@ -18,27 +19,29 @@ function printBoardReport(report: BoardStatusReport, asJson: boolean, title?: st
   if (title) console.log(pc.bold(title));
   console.log(`board:      ${report.running ? pc.green("running") : pc.dim("stopped")}`);
   if (report.running) {
-    console.log(`url:        ${report.url}`);
+    console.log(`web:        ${report.url ?? "-"}`);
     if (report.openUrl) console.log(`open:       ${report.openUrl}`);
     console.log(`pid:        ${report.pid}`);
     console.log(`hcTerminal: ${report.hcTerminal ?? "-"}`);
     console.log(`hostHome:   ${report.hostHome}`);
-    if (report.defaultWorkspace) console.log(`default:    ${report.defaultWorkspace}`);
+    console.log(`default:    ${report.defaultWorkspace ?? report.hostHome ?? "-"}`);
     if (report.defaultWorkspaceError) console.log(`defaultErr: ${report.defaultWorkspaceError}`);
     console.log(`mode:       ${report.autoShutdown ? "auto" : "persistent"}`);
     console.log(`sessions:   ${report.activeSessions}`);
     if (report.staleBuild === true) console.log("update:     available (restart board: bots board stop && bots board --bg)");
-    console.log(`workspaces: ${report.workspaces.join(", ")}`);
+    console.log(`workspaces: ${report.workspaces.length} registered`);
+    for (const workspace of report.workspaces) console.log(`  - ${workspace}`);
   } else {
     console.log(`home:       ${report.home}`);
   }
   if (report.staleServerFile) console.log(`stale:      ${report.staleServerFile}`);
+  console.log("commands:   bots board web | bots board tui | bots board status | bots board stop");
 }
 
 export function registerBoardCommand(program: Command): void {
   const board = program
     .command("board [action]")
-    .description("Run, inspect or stop the single-instance Kanban and ask board (default action: start)")
+    .description("Run, inspect or stop the single-instance Kanban and ask board (actions: start, status, stop, web, tui)")
     .option("--home <dir>", "Explicit workspace directory")
     .option("-g, --global", "Use the personal workspace ~/.herdr-bots/")
     .option("--host <addr>", "Bind address (env/config or 127.0.0.1)")
@@ -57,8 +60,8 @@ export function registerBoardCommand(program: Command): void {
 
   board.action(async (actionRaw: string | undefined, opts: Record<string, unknown>) => {
     const action = actionRaw ?? "start";
-    if (!["start", "status", "stop"].includes(action)) {
-      throw new Error(`Unknown board action "${action}". Use start, status or stop.`);
+    if (!["start", "status", "stop", "web", "tui"].includes(action)) {
+      throw new Error(`Unknown board action "${action}". Use start, status, stop, web or tui.`);
     }
     const paths = resolveBotsPaths(workspaceHomeOpts(opts as { home?: string; global?: boolean }));
     const home = paths.home;
@@ -119,6 +122,40 @@ export function registerBoardCommand(program: Command): void {
           : "Board is not running.");
         if (result.removedServerFile) console.log(`Removed stale server file: ${result.removedServerFile}`);
       }
+      return;
+    }
+
+    if (action === "web") {
+      const result = await runBoardWebClient({
+        home, settings, env: process.env, json: Boolean(opts.json),
+        stdoutTTY: Boolean(process.stdout.isTTY),
+      });
+      const title = result.report.reused ? "Board already running (reused)" : "Board started in background";
+      printBoardReport(result.report, Boolean(opts.json), title);
+      return;
+    }
+    if (action === "tui") {
+      const result = await runBoardTuiClient({
+        home, settings, env: process.env, json: Boolean(opts.json),
+        stdinTTY: Boolean(process.stdin.isTTY), stdoutTTY: Boolean(process.stdout.isTTY),
+        columns: process.stdout.columns ?? 0, rows: process.stdout.rows ?? 0,
+      });
+      if (result.plain) {
+        const title = result.report.reused ? "Board already running (reused)" : "Board started in background";
+        if (opts.json) {
+          printBoardReport(result.report, true);
+        } else {
+          console.log(pc.bold(title));
+          console.log(pc.yellow("TUI requires an interactive terminal (TTY >= 40x10)."));
+          console.log(`web:        ${result.report.url ?? "-"}`);
+          if (result.report.openUrl) console.log(`open:       ${result.report.openUrl}`);
+          console.log(`default:    ${result.report.defaultWorkspace ?? result.report.hostHome ?? "-"}`);
+          console.log(`workspaces: ${result.report.workspaces.length} registered`);
+          console.log(`hint:       open the Web link above or rerun "bots board tui" in a TTY`);
+        }
+        return;
+      }
+      if (result.code !== 0) process.exitCode = result.code;
       return;
     }
 
