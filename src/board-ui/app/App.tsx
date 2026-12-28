@@ -386,6 +386,8 @@ export function App() {
       <main class="flex min-h-0 min-w-0 flex-col bg-canvas">
         <TopStrip
           activeWorkspaceLabel={activeWorkspaceLabel}
+          catalogHome={selectedWorkspace === "all" ? hostHome : selectedWorkspace}
+          onOpenCatalogTarget={request => showToast(`已选择 ${request.target.kind === "bot" ? `Bot ${request.target.bot}` : `Team ${request.target.team}`}`)}
           listHeading={listHeading}
           showKanban={showKanban}
           sseConnected={sseConnected}
