@@ -5,7 +5,7 @@ import type { BotDefinition, HomeInput, LocalSettings, TrustPolicy } from "../ty
 import type { BoardConfigLayer, BotOverride, ConfigDocument, EffectiveSettings, LaunchConfig, Layer, LoadedConfig, RoleKey, RoleOverride, SkillSelection } from "./types.js";
 import { collectLaunches } from "./launch.js";
 import { parseJsonc } from "../workspace/jsonc.js";
-import { expandTilde, resolveBotsPaths } from "../workspace/paths.js";
+import { expandTilde, normalizeHomePath, resolveBotsPaths } from "../workspace/paths.js";
 import { isInsideBotsHome } from "../workspace/repo-docs.js";
 import { normalizeBoardHost, normalizeBoardPort, normalizeBoardPublicUrl } from "./board-address.js";
 import { isToolName } from "../workspace/tool-names.js";
@@ -110,7 +110,7 @@ function parseConfig(file: string, content?: string): ConfigDocument {
       invalid(key, error instanceof Error ? error.message : String(error));
     }
   }
-  function boardLayer(value: unknown, key: string): BoardConfigLayer {
+  function boardLayer(value: unknown, key: string, file: string): BoardConfigLayer {
     const entry = object(value, key);
     const result: BoardConfigLayer = {};
     for (const [name, field] of Object.entries(entry)) {
@@ -121,6 +121,14 @@ function parseConfig(file: string, content?: string): ConfigDocument {
         result.port = boardValue(at, () => normalizeBoardPort(field));
       } else if (name === "publicUrl") {
         result.publicUrl = boardValue(at, () => normalizeBoardPublicUrl(field));
+      } else if (name === "defaultWorkspace") {
+        if (field === null) {
+          result.defaultWorkspace = null;
+        } else if (typeof field !== "string" || !field || field !== field.trim() || /[\x00-\x1f\x7f]/.test(field)) {
+          invalid(at, "expected a non-empty directory path without surrounding whitespace or null");
+        } else {
+          result.defaultWorkspace = normalizeHomePath(resolve(dirname(file), expandTilde(field)));
+        }
       } else {
         invalid(at, "unknown setting");
       }
@@ -180,7 +188,7 @@ function parseConfig(file: string, content?: string): ConfigDocument {
   }
   if (board !== undefined) {
     if (hasProtoKey(source, "board")) invalid("board.__proto__", "reserved property");
-    doc.board = boardLayer(board, "board");
+    doc.board = boardLayer(board, "board", file);
   }
   if (peers !== undefined) {
     const entries = object(peers, "peers");
@@ -261,6 +269,7 @@ export function resolveBoardConfig(config: LoadedConfig): BoardConfigLayer {
     if (Object.hasOwn(entry, "host")) result.host = entry.host;
     if (Object.hasOwn(entry, "port")) result.port = entry.port;
     if (Object.hasOwn(entry, "publicUrl")) result.publicUrl = entry.publicUrl;
+    if (Object.hasOwn(entry, "defaultWorkspace")) result.defaultWorkspace = entry.defaultWorkspace;
   }
   return result;
 }

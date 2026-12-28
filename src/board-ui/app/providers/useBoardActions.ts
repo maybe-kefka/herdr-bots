@@ -3,8 +3,11 @@ import type { ArtifactView } from "../../entities/artifact/types.js";
 import { itemKey } from "../../entities/ask-item/model.js";
 import { validateAskAnswers } from "../../features/ask-form/model.js";
 import {
-  deliverBoardItem, requestKillTerminal, requestRemoveArtifact, requestRmTerminal, submitBoardItem,
+  deliverBoardItem, registerBoardWorkspace, removeBoardWorkspace, requestKillTerminal,
+  requestRemoveArtifact, requestRmTerminal, setDefaultBoardWorkspace, submitBoardItem,
+  type BoardWorkspacesPayload,
 } from "../../shared/api/endpoints.js";
+import { baseName } from "../../shared/lib/path.js";
 
 type ShowToast = (message: string, kind?: "ok" | "error") => void;
 
@@ -14,6 +17,7 @@ export function useBoardActions({
   updateItemLocal,
   refreshArtifacts,
   refreshTerminals,
+  applyWorkspaceSnapshot,
   showToast,
   reportApiError,
   setSelectedArtifactKey,
@@ -28,6 +32,7 @@ export function useBoardActions({
   updateItemLocal: (item: BoardItem) => void;
   refreshArtifacts: () => Promise<void>;
   refreshTerminals: () => Promise<unknown>;
+  applyWorkspaceSnapshot: (payload: BoardWorkspacesPayload) => void;
   showToast: ShowToast;
   reportApiError: (error: unknown) => void;
   setSelectedArtifactKey: (update: (current: string | null) => string | null) => void;
@@ -99,5 +104,41 @@ export function useBoardActions({
     }
   };
 
-  return { submitItem, deliverItem, removeArtifact, killTerminal, rmTerminal };
+  const setDefaultWorkspace = async (workspace: string) => {
+    try {
+      const payload = await setDefaultBoardWorkspace(workspace);
+      applyWorkspaceSnapshot(payload);
+      showToast(`默认工作区已设为 ${baseName(workspace)}`);
+    } catch (error) {
+      reportApiError(error);
+    }
+  };
+
+  const addWorkspace = async (home: string) => {
+    try {
+      const payload = await registerBoardWorkspace(home);
+      applyWorkspaceSnapshot(payload);
+      showToast(payload.added === false ? "工作区已在注册表中" : `已添加工作区 ${baseName(payload.workspace ?? home)}`);
+    } catch (error) {
+      reportApiError(error);
+      throw error;
+    }
+  };
+
+  const removeWorkspace = async (workspace: string) => {
+    try {
+      const payload = await removeBoardWorkspace(workspace);
+      applyWorkspaceSnapshot(payload);
+      showToast(payload.defaultReset
+        ? "已移除工作区，默认工作区回到宿主工作区"
+        : `已移除工作区 ${baseName(workspace)}（保留目录与用户文件）`);
+    } catch (error) {
+      reportApiError(error);
+    }
+  };
+
+  return {
+    submitItem, deliverItem, removeArtifact, killTerminal, rmTerminal,
+    setDefaultWorkspace, addWorkspace, removeWorkspace,
+  };
 }

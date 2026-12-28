@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "preact/hooks";
-import { baseName } from "../shared/lib/path.js";
 import { Toast, type ToastMessage } from "../shared/ui/Toast.js";
 import { itemKey, selectInboxBuckets } from "../entities/ask-item/model.js";
 import { isInboxView } from "../entities/ask-item/types.js";
@@ -8,7 +7,7 @@ import { filterVisibleTerminals } from "../entities/terminal/model.js";
 import type { TerminalView as TerminalViewType } from "../entities/terminal/types.js";
 import type { CatalogTarget } from "../entities/workspace-catalog/types.js";
 import { canOpenSessionDrawer, findSessionTerminal, planSessionJump } from "../shared/lib/sessions.js";
-import { useBoardStream } from "./providers/useBoardStream.js";
+import { useBoardStream, useWorkspaceBoundary } from "./providers/useBoardStream.js";
 import { useBoardDrafts } from "./providers/drafts.js";
 import { useFilePreview } from "./providers/useFilePreview.js";
 import { useQuickLaunch } from "./providers/useQuickLaunch.js";
@@ -23,7 +22,6 @@ import { BoardContent } from "./ui/BoardContent.js";
 
 export function App() {
   const [selectedWorkspace, setSelectedWorkspace] = useState("all");
-  const [defaultWorkspace, setDefaultWorkspaceState] = useState<string | null>(null);
   const [view, setView] = useState<BoardView>("inbox");
   const [lastInboxView, setLastInboxView] = useState<InboxView>("inbox");
   const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTab>("assets");
@@ -51,8 +49,9 @@ export function App() {
   };
   const stream = useBoardStream({ onError: reportApiError, onReset: () => setAnchorId(null) });
   const {
-    hostHome, workspaces, items, terminals, terminalsAvailable, artifacts, sseConnected, lifecycle,
-    beginLocalMutation, updateItemLocal, refreshTerminals, refreshArtifacts,
+    hostHome, workspaces, defaultWorkspace, defaultWorkspaceError, workspaceEntries, items, terminals,
+    terminalsAvailable, artifacts, sseConnected, lifecycle, beginLocalMutation, updateItemLocal,
+    refreshTerminals, refreshArtifacts, applyWorkspaceSnapshot,
   } = stream;
   const drafts = useBoardDrafts();
   const filePreview = useFilePreview({ onError: reportApiError });
@@ -65,9 +64,10 @@ export function App() {
     setSelectedWorkspace, setView, setLastInboxView, setSelectedKey, setAnchorId, setSelectedArtifactKey,
   });
   const actions = useBoardActions({
-    drafts, beginLocalMutation, updateItemLocal, refreshArtifacts, refreshTerminals, showToast, reportApiError,
-    setSelectedArtifactKey, setSelectedTerminalId,
+    drafts, beginLocalMutation, updateItemLocal, refreshArtifacts, refreshTerminals, applyWorkspaceSnapshot,
+    showToast, reportApiError, setSelectedArtifactKey, setSelectedTerminalId,
   });
+  useWorkspaceBoundary({ selectedWorkspace, workspaces, defaultWorkspace, onSelect: setSelectedWorkspace });
 
   useEffect(() => {
     if (!toast) return;
@@ -127,10 +127,6 @@ export function App() {
     closeFile();
     setAnchorId(null);
   };
-  const setDefaultWorkspace = (workspace: string) => {
-    setDefaultWorkspaceState(workspace);
-    showToast(`默认工作区已设为 ${baseName(workspace)}`);
-  };
   const toggleTreeCollapsed = (address: string) => {
     setCollapsedTreeIds(prev => {
       const next = new Set(prev);
@@ -186,16 +182,12 @@ export function App() {
           artifacts: artifacts.length,
           terminals: terminals.filter(terminal => terminal.state === "live").length,
         }}
-        selectedWorkspace={selectedWorkspace}
-        workspaces={workspaces}
-        hostHome={hostHome}
-        defaultWorkspace={defaultWorkspaceValue}
-        terminals={terminals}
-        onSelectView={selectView}
-        onSelectWorkspace={selectWorkspace}
-        onSetDefaultWorkspace={setDefaultWorkspace}
-        onAddWorkspace={() => showToast("添加工作区入口待工作区管理接入")}
-        onRemoveWorkspace={workspace => showToast(`移除工作区入口待工作区管理接入：${baseName(workspace)}`)}
+        selectedWorkspace={selectedWorkspace} workspaces={workspaces} hostHome={hostHome}
+        defaultWorkspace={defaultWorkspaceValue} defaultWorkspaceError={defaultWorkspaceError} workspaceEntries={workspaceEntries}
+        terminals={terminals} onSelectView={selectView} onSelectWorkspace={selectWorkspace}
+        onSetDefaultWorkspace={workspace => void actions.setDefaultWorkspace(workspace)}
+        onAddWorkspace={actions.addWorkspace}
+        onRemoveWorkspace={workspace => void actions.removeWorkspace(workspace)}
         onOpenSessionTerminal={openSessionTerminal}
       />
       <main class="flex min-h-0 min-w-0 flex-col bg-canvas">
@@ -212,7 +204,7 @@ export function App() {
             setScopeAll(next);
             showToast(next ? "已展开本机全部 hc 终端（含外部工作区）" : "已切回仅显示已注册工作区终端");
           }}
-          onSetDefault={() => { if (activeWorkspace) setDefaultWorkspace(activeWorkspace); }}
+          onSetDefault={() => { if (activeWorkspace) void actions.setDefaultWorkspace(activeWorkspace); }}
           onLaunch={() => { if (activeWorkspace) launchWorkspace(activeWorkspace); }}
           onWorkspaceTabChange={setWorkspaceTab}
         />

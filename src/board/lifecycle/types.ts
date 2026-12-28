@@ -32,6 +32,9 @@ export interface BoardStatusReport {
   port: number;
   publicUrl: string | null;
   workspaces: string[];
+  defaultWorkspace?: string | null;
+  defaultWorkspaceSource?: "host" | "config" | "board";
+  defaultWorkspaceError?: string | null;
   source: string | null;
   autoShutdown: boolean;
   activeSessions: number;

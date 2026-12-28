@@ -17,6 +17,7 @@ export interface ResolvedBoardOptions {
   host: string;
   port: number;
   publicUrl: string | null;
+  defaultWorkspace?: string | null;
   env: NodeJS.ProcessEnv;
 }
 
@@ -35,6 +36,7 @@ export function resolveBoardOptions(options: BoardStartOptions): ResolvedBoardOp
     host: settings.host,
     port: settings.port,
     publicUrl: settings.publicUrl,
+    ...(settings.defaultWorkspace !== undefined ? { defaultWorkspace: settings.defaultWorkspace } : {}),
     env,
   };
 }

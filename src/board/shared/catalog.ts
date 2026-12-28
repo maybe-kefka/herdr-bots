@@ -35,3 +35,22 @@ export interface WorkspaceCatalogPayload {
   readonly worktrees: readonly string[];
   readonly issues?: readonly WorkspaceCatalogIssue[];
 }
+
+export interface BoardWorkspaceEntry {
+  readonly path: string;
+  readonly name: string;
+  readonly host: boolean;
+  readonly valid: boolean;
+  readonly isDefault: boolean;
+}
+
+export interface BoardWorkspacesPayload {
+  readonly hostHome: string;
+  readonly workspaces: readonly string[];
+  readonly defaultWorkspace: string;
+  readonly defaultWorkspaceSource: "host" | "config" | "board";
+  readonly defaultWorkspaceError: string | null;
+  readonly entries: readonly BoardWorkspaceEntry[];
+}
+
+export type BoardWorkspaceDefaultSource = BoardWorkspacesPayload["defaultWorkspaceSource"];

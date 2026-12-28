@@ -43,6 +43,9 @@ export function runningReport(
   requestedHome: string,
   fields: {
     workspaces: string[];
+    defaultWorkspace?: string | null;
+    defaultWorkspaceSource?: "host" | "config" | "board";
+    defaultWorkspaceError?: string | null;
     hcTerminal: string | null;
     source: string | null;
     autoShutdown?: boolean;
@@ -65,6 +68,9 @@ export function runningReport(
     port: info.port,
     publicUrl: info.publicUrl,
     workspaces: fields.workspaces,
+    ...(fields.defaultWorkspace !== undefined ? { defaultWorkspace: fields.defaultWorkspace } : {}),
+    ...(fields.defaultWorkspaceSource !== undefined ? { defaultWorkspaceSource: fields.defaultWorkspaceSource } : {}),
+    ...(fields.defaultWorkspaceError !== undefined ? { defaultWorkspaceError: fields.defaultWorkspaceError } : {}),
     source: fields.source,
     autoShutdown: fields.autoShutdown ?? false,
     activeSessions: fields.activeSessions ?? 0,
@@ -81,14 +87,26 @@ export async function describeBoardInstance(
 ): Promise<BoardStatusReport> {
   const hcTerminal = options.hcTerminal ?? findBoardHcTerminal(info, { env: options.env });
   let workspaces = [info.home];
+  let defaultWorkspace: string | undefined;
+  let defaultWorkspaceSource: "host" | "config" | "board" | undefined;
+  let defaultWorkspaceError: string | null | undefined;
   const result = await postBoardJson(info, "GET", "/api/workspaces");
   if (result.ok && isRecord(result.data) && Array.isArray(result.data.workspaces)) {
     workspaces = result.data.workspaces.filter((item): item is string => typeof item === "string");
+    if (typeof result.data.defaultWorkspace === "string") defaultWorkspace = result.data.defaultWorkspace;
+    if (result.data.defaultWorkspaceSource === "host" || result.data.defaultWorkspaceSource === "config" || result.data.defaultWorkspaceSource === "board") {
+      defaultWorkspaceSource = result.data.defaultWorkspaceSource;
+    }
+    if (typeof result.data.defaultWorkspaceError === "string") defaultWorkspaceError = result.data.defaultWorkspaceError;
+    else if (result.data.defaultWorkspaceError === null) defaultWorkspaceError = null;
   }
   const health = await postBoardJson(info, "GET", "/api/health");
   const lifecycle = health.ok ? lifecycleFromHealth(health.data) : { autoShutdown: false, activeSessions: 0 };
   return runningReport(info, options.requestedHome, {
     workspaces,
+    ...(defaultWorkspace !== undefined ? { defaultWorkspace } : {}),
+    ...(defaultWorkspaceSource !== undefined ? { defaultWorkspaceSource } : {}),
+    ...(defaultWorkspaceError !== undefined ? { defaultWorkspaceError } : {}),
     hcTerminal,
     source: options.source ?? null,
     ...lifecycle,

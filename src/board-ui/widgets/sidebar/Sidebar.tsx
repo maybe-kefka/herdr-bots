@@ -5,6 +5,8 @@ import { baseName } from "../../shared/lib/path.js";
 import { connectionBadgeInfo, type BoardLifecycle, type ConnectionBadgeTone } from "../../shared/lib/lifecycle.js";
 import type { BoardView } from "../../entities/ask-item/types.js";
 import type { TerminalView } from "../../entities/terminal/types.js";
+import type { BoardWorkspaceEntry } from "../../../board/shared/catalog.js";
+import { WorkspaceRegistryActions } from "../../features/workspace-catalog/WorkspaceRegistryActions.js";
 import { SessionPopover } from "./SessionPopover.js";
 
 export interface SidebarCounts {
@@ -50,6 +52,8 @@ export function Sidebar({
   workspaces,
   hostHome,
   defaultWorkspace,
+  defaultWorkspaceError = null,
+  workspaceEntries = [],
   terminals,
   onSelectView,
   onSelectWorkspace,
@@ -67,11 +71,13 @@ export function Sidebar({
   workspaces: string[];
   hostHome: string | null;
   defaultWorkspace: string | null;
+  defaultWorkspaceError?: string | null;
+  workspaceEntries?: readonly BoardWorkspaceEntry[];
   terminals: TerminalView[];
   onSelectView: (view: BoardView) => void;
   onSelectWorkspace: (workspace: string) => void;
   onSetDefaultWorkspace: (workspace: string) => void;
-  onAddWorkspace: () => void;
+  onAddWorkspace: (home: string) => Promise<void>;
   onRemoveWorkspace: (workspace: string) => void;
   onOpenSessionTerminal: (hcTerminal: string) => void;
 }) {
@@ -80,6 +86,7 @@ export function Sidebar({
   const subClass = (active: boolean) => `${ACC_SUB} ${active ? "bg-surface font-semibold text-ink shadow-[0_1px_2px_rgba(17,22,31,0.05),0_0_0_1px_var(--color-hairline)]" : NAV_BTN_IDLE}`;
   const [inboxOpen, setInboxOpen] = useState(true);
   const [workspacesOpen, setWorkspacesOpen] = useState(true);
+  const [addingWorkspace, setAddingWorkspace] = useState(false);
   const [popoverOpen, setPopoverOpen] = useState(false);
   const popoverOpenRef = useRef(false);
   const popoverWrapRef = useRef<HTMLDivElement | null>(null);
@@ -230,30 +237,45 @@ export function Sidebar({
               type="button"
               class="inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-[5px] border-0 bg-transparent text-[13px] text-muted hover:bg-inset hover:text-ink"
               data-workspace-add="true"
+              aria-expanded={addingWorkspace}
               aria-label="添加工作区"
               title="添加工作区"
-              onClick={onAddWorkspace}
+              onClick={() => setAddingWorkspace(open => !open)}
             >
               ＋
             </button>
           </div>
+          {addingWorkspace ? (
+            <div class={ACC_BODY}>
+              <WorkspaceRegistryActions
+                onAdd={async home => {
+                  await onAddWorkspace(home);
+                  setAddingWorkspace(false);
+                }}
+                onCancel={() => setAddingWorkspace(false)}
+              />
+            </div>
+          ) : null}
           {workspacesOpen ? (
             <div class={ACC_BODY}>
               {workspaces.map(workspace => {
                 const isDefault = workspace === defaultWorkspace;
                 const active = view === "workspace" && selectedWorkspace === workspace;
+                const entry = workspaceEntries.find(item => item.path === workspace);
+                const invalid = entry ? !entry.valid : false;
                 return (
                   <div key={workspace} class="group relative flex items-center">
                     <button
                       type="button"
                       data-workspace-nav={workspace}
-                      title={workspace}
+                      title={invalid ? `${workspace}（目录不存在或不可用）` : workspace}
                       class={`${subClass(active)} pr-[68px]`}
                       onClick={() => onSelectWorkspace(workspace)}
                     >
                       <span class="flex min-w-0 items-center gap-1.5">
-                        <span class="overflow-hidden text-ellipsis whitespace-nowrap">{baseName(workspace)}</span>
+                        <span class={`overflow-hidden text-ellipsis whitespace-nowrap ${invalid ? "line-through decoration-danger/70" : ""}`}>{baseName(workspace)}</span>
                         {isDefault ? <span class="shrink-0 rounded-[4px] border border-hairline bg-canvas px-[5px] text-[10px] leading-[1.5] text-muted">默认</span> : null}
+                        {invalid ? <span class="shrink-0 text-[10px] text-danger">失效</span> : null}
                       </span>
                     </button>
                     <div class="absolute right-1.5 flex items-center gap-1 opacity-0 transition-opacity duration-[120ms] group-hover:opacity-100 group-focus-within:opacity-100">
@@ -284,6 +306,9 @@ export function Sidebar({
                 );
               })}
             </div>
+          ) : null}
+          {defaultWorkspaceError ? (
+            <p role="status" class="px-2.5 pt-1 text-[10.5px] leading-snug text-danger">{defaultWorkspaceError}</p>
           ) : null}
         </nav>
       </div>
