@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
+import { updateJobRecord } from "../dist/runner/exec-job-store.js";
 import { installFakeHc } from "./support/fake-hc.mjs";
 
 const CLI = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "bots.mjs");
@@ -497,5 +498,88 @@ test("real hc stop verifies labels, terminates the owned job, preserves its log 
     assert.equal(ownerText.split(`[JOB] id=${receipt.jobId} `).length - 1, 1);
   } finally {
     cleanup();
+  }
+});
+
+
+test("stop does not hold the job metadata lock while probing hc", {
+  skip: process.platform === "win32" ? "POSIX shell stub" : false,
+}, async t => {
+  const fx = createDirectFixture(t);
+  const bin = join(fx.root, "slow-hc-bin");
+  mkdirSync(bin, { recursive: true });
+  const marker = join(fx.root, "probe-started");
+  const hc = join(bin, "hc");
+  writeFileSync(hc, `#!/bin/sh
+if [ "$1" = "get" ]; then
+  printf x > "$SLOW_HC_MARKER"
+  sleep 2
+  printf '{"address":"%s","state":"live","labels":{"kind":"job","job":"%s","owner":"t1"}}\n' "$2" "$SLOW_JOB_ID"
+  exit 0
+fi
+exit 1
+`, { mode: 0o755 });
+  const jobId = "jslowprobe01";
+  fx.writeMeta(baseRecord(fx.jobsDir, { jobId, owner: "t1", hcTerminal: "t40" }));
+  const child = spawn(process.execPath, [CLI, "exec", "stop", jobId, "--home", fx.home, "--json"], {
+    cwd: fx.work,
+    env: {
+      ...fx.env,
+      PATH: `${bin}:${pathWithoutHc()}`,
+      HC_TERMINAL_ID: "t1",
+      SLOW_HC_MARKER: marker,
+      SLOW_JOB_ID: jobId,
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  const closed = new Promise<number | null>(resolvePromise => child.on("close", code => resolvePromise(code)));
+  await waitFor("hc probe start marker", () => existsSync(marker));
+  const began = Date.now();
+  const updated = updateJobRecord(fx.jobsDir, jobId, current => ({
+    ...current,
+    status: "stopped",
+    signal: "SIGTERM",
+    finishedAt: new Date().toISOString(),
+  }));
+  const elapsed = Date.now() - began;
+  assert.ok(updated, "metadata update must succeed during the stop probe");
+  assert.ok(elapsed < 1000, `metadata lock must not be held while probing hc (took ${elapsed}ms)`);
+  const code = await closed;
+  assert.equal(code, 1, "stop observes the externally finalized record");
+});
+
+test("escalation re-verifies wrapper/child identities before SIGKILL", async t => {
+  const fx = createDirectFixture(t);
+  const jobId = "jreuse00001";
+  const wrapperScript = join(fx.root, "exec-job.mjs");
+  writeFileSync(wrapperScript, `
+process.on("SIGTERM", () => {});
+process.on("SIGINT", () => {});
+setInterval(() => {}, 1000);
+`);
+  const wrapper = spawn(process.execPath, [wrapperScript, "--job", jobId], { stdio: "ignore" });
+  const unrelated = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+  try {
+    await waitFor("wrapper and unrelated processes alive", () =>
+      process.kill(wrapper.pid as number, 0) && process.kill(unrelated.pid as number, 0));
+    fx.writeMeta(baseRecord(fx.jobsDir, {
+      jobId,
+      owner: "t1",
+      pid: unrelated.pid,
+      supervisorPid: wrapper.pid,
+      argv: ["/nonexistent/unrelated"],
+    }));
+    const stopped = fx.cli(["exec", "stop", jobId, "--home", fx.home, "--json"], { HC_TERMINAL_ID: "t1" });
+    assert.equal(stopped.status, 0, stopped.stderr || stopped.stdout);
+    const payload = JSON.parse(stopped.stdout) as Record<string, any>;
+    assert.equal(payload.status, "stopped");
+    assert.equal(payload.signal, "SIGKILL");
+    await waitFor("verified wrapper exit", () => wrapper.exitCode !== null || wrapper.signalCode !== null);
+    assert.equal(wrapper.signalCode, "SIGKILL");
+    assert.equal(alive(unrelated.pid), true, "PID-reused unrelated process must survive escalation");
+    assert.equal(unrelated.exitCode, null, "unrelated process must not be killed");
+  } finally {
+    if (alive(wrapper.pid)) process.kill(wrapper.pid as number, "SIGKILL");
+    if (alive(unrelated.pid)) process.kill(unrelated.pid as number, "SIGKILL");
   }
 });

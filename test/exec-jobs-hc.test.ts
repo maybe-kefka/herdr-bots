@@ -166,7 +166,7 @@ test("fake hc: notification to a non-live owner records a diagnostic error", asy
   const receipt = JSON.parse(res.stdout) as Record<string, any>;
   const done = await waitFor("job completion with dead owner diagnostic", () => {
     const meta = fx.readMeta(receipt.jobId);
-    return meta.status === "exited" ? meta : null;
+    return meta.status === "exited" && typeof meta.notifyError === "string" && meta.notifyError.length > 0 ? meta : null;
   });
   assert.equal(done.notified, false);
   assert.match(String(done.notifyError), /not live|not reachable/);
@@ -318,7 +318,12 @@ test("real hc: --wait relays non-zero exit, timeout, and notification failure di
     assert.equal(failedPayload.timedOut, false);
     assert.match(failedPayload.logTail, /out-line/);
     assert.equal(failedPayload.notified, false);
-    assert.match(String(failedPayload.notifyError), /not reachable|not live|not found/);
+    const failedMeta = await waitFor("notification diagnostics persisted", () => {
+      const meta = fx.readMeta(failedPayload.jobId);
+      return typeof meta.notifyError === "string" && meta.notifyError.length > 0 ? meta : null;
+    });
+    assert.equal(failedMeta.notified, false);
+    assert.match(String(failedMeta.notifyError), /not reachable|not live|not found/);
     if (failedPayload.hcTerminal && !failedPayload.hcTerminal.includes("/")) trackedJobs.push(failedPayload.hcTerminal);
 
     const timedOut = cli([

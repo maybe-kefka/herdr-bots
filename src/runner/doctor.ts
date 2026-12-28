@@ -199,7 +199,7 @@ export async function runDoctor(homeOpts?: HomeInput): Promise<DoctorReport> {
         count += teamTools.length;
         for (const [roleName, role] of Object.entries(team.roles)) {
           const roleDir = join(team.dir, "roles", roleName);
-          inspectContextSubjectDir(roleDir, { kind: "role", id: `${name}.${roleName}` });
+          inspectContextSubjectDir(roleDir, { kind: "role", id: `${name}.${roleName}`, rootDir: team.dir });
           const rolePathTools = [];
           const roleToolsDir = join(roleDir, "tools");
           if (toolPathExists(roleToolsDir)) rolePathTools.push(...await loadToolPath(roleToolsDir));

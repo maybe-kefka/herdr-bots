@@ -25,6 +25,7 @@ export interface JobRecord {
   error?: string;
   notified?: boolean;
   notifyError?: string | null;
+  logError?: string | null;
 }
 
 export const JOBS_RECENT_WINDOW_MS = 24 * 60 * 60 * 1000;
@@ -32,6 +33,7 @@ export const JOB_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
 const LOCK_STALE_MS = 10000;
 const LOCK_TIMEOUT_MS = 6000;
+const LOCK_OWNER_FILE = "owner";
 
 export function jobsDirOf(paths: BotsPaths): string {
   return paths.jobsDir;
@@ -89,24 +91,66 @@ function sleepShort(): void {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
 }
 
+function lockOwnerToken(lockDir: string): string | null {
+  try {
+    return readFileSync(join(lockDir, LOCK_OWNER_FILE), "utf8");
+  } catch {
+    return null;
+  }
+}
+
+function lockIsStale(lockDir: string, now = Date.now()): boolean {
+  try {
+    return now - statSync(lockDir).mtimeMs > LOCK_STALE_MS;
+  } catch {
+    return false;
+  }
+}
+
+/** 在独占 reclaim 锁内复核后再删除陈旧锁，避免两个等待者互相删除刚建好的锁。 */
+function reclaimStaleLock(lockDir: string): void {
+  const reclaimDir = `${lockDir}.reclaim`;
+  try {
+    mkdirSync(reclaimDir, { mode: 0o700 });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    try {
+      if (Date.now() - statSync(reclaimDir).mtimeMs > LOCK_STALE_MS) {
+        rmSync(reclaimDir, { recursive: true, force: true });
+      }
+    } catch {
+      // Another waiter is reclaiming; leave it alone.
+    }
+    return;
+  }
+  try {
+    if (lockIsStale(lockDir)) rmSync(lockDir, { recursive: true, force: true });
+  } finally {
+    try {
+      rmSync(reclaimDir, { recursive: true, force: true });
+    } catch {
+      // Best-effort reclaim lock cleanup.
+    }
+  }
+}
+
 export function withJobLock<T>(jobsDir: string, jobId: string, fn: () => T): T {
   ensureJobsDir(jobsDir);
   const lockDir = join(jobsDir, `.${jobId}.lock`);
+  const token = `${process.pid}:${randomBytes(8).toString("hex")}`;
   const deadline = Date.now() + LOCK_TIMEOUT_MS;
   while (true) {
     try {
       mkdirSync(lockDir, { mode: 0o700 });
+      try {
+        writeFileSync(join(lockDir, LOCK_OWNER_FILE), token, { encoding: "utf8", mode: 0o600 });
+      } catch {
+        // Ownership token is best-effort; the lock directory itself still serializes writers.
+      }
       break;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      try {
-        if (Date.now() - statSync(lockDir).mtimeMs > LOCK_STALE_MS) {
-          rmSync(lockDir, { recursive: true, force: true });
-          continue;
-        }
-      } catch {
-        continue;
-      }
+      if (lockIsStale(lockDir)) reclaimStaleLock(lockDir);
       if (Date.now() > deadline) throw new Error(`Timed out waiting for job lock (${jobId})`);
       sleepShort();
     }
@@ -114,7 +158,11 @@ export function withJobLock<T>(jobsDir: string, jobId: string, fn: () => T): T {
   try {
     return fn();
   } finally {
-    rmSync(lockDir, { recursive: true, force: true });
+    try {
+      if (lockOwnerToken(lockDir) === token) rmSync(lockDir, { recursive: true, force: true });
+    } catch {
+      // Best-effort release; never remove a lock another writer now owns.
+    }
   }
 }
 

@@ -344,3 +344,23 @@ test("new input starts a fresh round and advancing progress stops notifications"
   await new Promise(resolvePromise => setTimeout(resolvePromise, 240));
   assert.equal(fx.delivered().length, sendsAfterReply);
 });
+
+
+test("colons in terminal addresses do not break liveness dedup cleanup", async t => {
+  const fx = fixture(t);
+  fx.seed([
+    fx.terminal("t:owner", { labels: { kind: "agent", role: "leader", scope: "s-owner" } }),
+    fx.terminal("t:orphan", { labels: { kind: "agent", owner: "t:missing", scope: "s-colon", "bots.inbox_seq": "1" } }),
+  ]);
+  const { info } = await startBoard(t, { home: fx.home, env: fx.env, livenessIdleDebounceMs: 60, livenessCheckIntervalMs: 15 });
+  await waitUntil(() => fx.labels("t:orphan")["bots.nudged_seq"], value => value === "1", "colon address nudge");
+  await waitUntil(async () => {
+    const data = await livenessInfo(info);
+    return { entries: data.diagnostics ?? [] };
+  }, value => value.entries.some((entry: FakeTerminal) =>
+    entry.kind === "stalled" && entry.address === "t:orphan" && entry.target === "t:missing"),
+  "colon address stalled diagnostic");
+  assert.equal(fx.sendAttempts("t:missing"), 1);
+  await new Promise(resolvePromise => setTimeout(resolvePromise, 260));
+  assert.equal(fx.sendAttempts("t:missing"), 1, "failed notice for colon address must not retry every tick");
+});

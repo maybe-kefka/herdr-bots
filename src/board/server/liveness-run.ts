@@ -82,7 +82,8 @@ function hasActiveRunDependency(
     }
   }
   for (const item of items) {
-    if (item.status === "open" && referencesMember(item.replyTo ?? undefined, members)) return true;
+    if (item.status !== "open") continue;
+    if (item.runId === runId || referencesMember(item.replyTo ?? undefined, members)) return true;
   }
   return false;
 }
@@ -100,7 +101,7 @@ function pickLeader(members: LivenessTerminal[]): LivenessTerminal {
 
 export class RunStallTracker {
   private readonly idleState = new Map<string, RunIdleState>();
-  private readonly issued = new Set<string>();
+  private readonly issued = new Map<string, string>();
   private readonly idleDebounceMs: number;
   private readonly now: () => number;
   private readonly hooks: RunStallHooks;
@@ -123,8 +124,8 @@ export class RunStallTracker {
       list.push(node);
       groups.set(runId, list);
     }
-    for (const key of [...this.issued]) {
-      if (!known.has(key.split(":")[1] ?? "")) this.issued.delete(key);
+    for (const [key, address] of [...this.issued]) {
+      if (!known.has(address)) this.issued.delete(key);
     }
     const activeRuns = new Set<string>();
     for (const [runId, members] of groups) {
@@ -148,7 +149,7 @@ export class RunStallTracker {
       if (this.issued.has(key)) continue;
       if (leader.labels[LIVENESS_RUN_STALLED_SIG] === signature) continue;
       if (!this.hooks.deliver(key, leader, target, formatRunStalled(runId))) continue;
-      this.issued.add(key);
+      this.issued.set(key, leader.address);
       this.hooks.writeSignature(leader, signature);
     }
     for (const runId of [...this.idleState.keys()]) {

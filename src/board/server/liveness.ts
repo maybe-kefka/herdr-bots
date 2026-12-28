@@ -103,8 +103,8 @@ export class BoardLivenessEngine {
   private readonly logError: (message: string) => void;
   private readonly idleSince = new Map<string, number>();
   private readonly observedSeq = new Map<string, string>();
-  private readonly issued = new Set<string>();
-  private readonly failed = new Set<string>();
+  private readonly issued = new Map<string, string>();
+  private readonly failed = new Map<string, string>();
   private readonly diagnostics = new Map<string, LivenessDiagnostic>();
   private readonly runStalls: RunStallTracker;
 
@@ -164,11 +164,11 @@ export class BoardLivenessEngine {
       this.observedSeq.delete(address);
       this.idleSince.delete(address);
     }
-    for (const key of [...this.issued]) {
-      if (!known.has(key.split(":")[1] ?? "")) this.issued.delete(key);
+    for (const [key, address] of [...this.issued]) {
+      if (!known.has(address)) this.issued.delete(key);
     }
-    for (const key of [...this.failed]) {
-      if (!known.has(key.split(":")[1] ?? "")) this.failed.delete(key);
+    for (const [key, address] of [...this.failed]) {
+      if (!known.has(address)) this.failed.delete(key);
     }
 
     const activeIdle = new Set<string>();
@@ -197,7 +197,7 @@ export class BoardLivenessEngine {
         const text = formatCrashed(candidate.scope, node.address, exitDescription(node));
         if (this.deliver(key, "crashed", node.address, target, inbox, text)) {
           this.writeLabels(node, "crashed", inbox, { [LIVENESS_STALLED_SEQ]: String(inbox) });
-          this.issued.add(key);
+          this.issued.set(key, node.address);
         }
         continue;
       }
@@ -223,7 +223,7 @@ export class BoardLivenessEngine {
         const text = formatHarnessNudge(candidate.scope);
         if (this.deliver(nudgeKey, "nudge", node.address, node.address, inbox, text)) {
           this.writeLabels(node, "nudge", inbox, { [LIVENESS_NUDGED_SEQ]: String(inbox) });
-          this.issued.add(nudgeKey);
+          this.issued.set(nudgeKey, node.address);
           this.idleSince.set(node.address, now);
         }
       } else if (stalled < inbox && candidate.reportTarget) {
@@ -232,7 +232,7 @@ export class BoardLivenessEngine {
         const text = formatStalled(candidate.scope, node.address);
         if (this.deliver(key, "stalled", node.address, candidate.reportTarget, inbox, text)) {
           this.writeLabels(node, "stalled", inbox, { [LIVENESS_STALLED_SEQ]: String(inbox) });
-          this.issued.add(key);
+          this.issued.set(key, node.address);
         }
       }
     }
@@ -254,7 +254,7 @@ export class BoardLivenessEngine {
     const res = hcRun(["send", "--json", target, "--", text], { env: this.env, timeout: 10000 });
     const error = hcCommandError(res, "hc send");
     if (!error) return true;
-    this.failed.add(key);
+    this.failed.set(key, address);
     this.recordFailure(kind, address, target, inboxSeq, error);
     return false;
   }

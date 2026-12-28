@@ -10,6 +10,7 @@ import { parseBotRef } from "./peers.js";
 import { getBot } from "./registry.js";
 import { isToolName, isToolPathEntry } from "./tool-names.js";
 import { assertControlledToolPath, resolveControlledToolPath } from "./tool-paths.js";
+import { inspectContextSubjectDir } from "./context-subjects.js";
 
 interface Role {
   bot: string;
@@ -41,20 +42,27 @@ function names(value: unknown, field: string): string[] {
   return [...new Set(value)];
 }
 
-function discoverRoleSkills(teamDir: string, role: string): string[] {
-  assertControlledToolPath(teamDir, join(teamDir, "roles", role), `Invalid role directory for ${role}`);
-  const skillsDir = join(teamDir, "roles", role, "skills");
-  assertControlledToolPath(teamDir, skillsDir, `Invalid role skills directory for ${role}`);
-  if (!existsSync(skillsDir)) return [];
-  if (!statSync(skillsDir).isDirectory()) {
-    throw new Error(`Invalid role skills directory for ${role}: ${skillsDir}`);
+function discoverRoleSkills(teamDir: string, teamName: string, role: string): string[] {
+  const roleDir = join(teamDir, "roles", role);
+  const inspection = inspectContextSubjectDir(roleDir, {
+    kind: "role",
+    id: `${teamName}/${role}`,
+    rootDir: teamDir,
+  });
+  const skillsDir = inspection.skillsDir;
+  if (!skillsDir) {
+    const lexical = join(roleDir, "skills");
+    if (existsSync(lexical) && !statSync(lexical, { throwIfNoEntry: false })?.isDirectory()) {
+      throw new Error(`Invalid role skills directory for ${role}: ${lexical}`);
+    }
+    return [];
   }
   const result: string[] = [];
   for (const entry of readdirSync(skillsDir, { withFileTypes: true })) {
     if (entry.name.startsWith(".")) continue;
     if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
     const skillDir = join(skillsDir, entry.name);
-    assertControlledToolPath(skillsDir, skillDir, `Invalid role skill for ${role}.${entry.name}`);
+    assertControlledToolPath(roleDir, skillDir, `Invalid role skill for ${role}.${entry.name}`);
     const info = statSync(skillDir, { throwIfNoEntry: false });
     if (!info?.isDirectory()) continue;
     const skillFile = join(skillDir, "SKILL.md");
@@ -142,7 +150,7 @@ export function loadTeam(paths: BotsPaths, name: string, config = loadConfig(pat
       assertControlledToolPath(skillDir, path, `${where}: invalid skill path`);
       if (!statSync(path, { throwIfNoEntry: false })?.isFile()) throw new Error(`${where}: missing ${path}`);
     }
-    const roleSkills = discoverRoleSkills(dir, role);
+    const roleSkills = discoverRoleSkills(dir, name, role);
     const tools = toolRefs(spec.tools, where + ".tools", dir);
     roles[role] = { bot, mode, spawn, skills, roleSkills, tools };
   }
