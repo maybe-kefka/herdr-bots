@@ -13,30 +13,30 @@ import { SESSION_RULES_PATH } from "./paths.js";
 import { assertControlledToolPath, resolveControlledToolPath } from "./tool-paths.js";
 import { isToolPathEntry } from "./tool-names.js";
 
-export type SubjectKind = "repo" | "bot" | "team" | "role";
+export type ContextSubjectKind = "repo" | "bot" | "team" | "role";
 
-export interface SubjectInstructions {
+export interface ContextSubjectInstructions {
   readonly shared: string | null;
   readonly local: string | null;
 }
 
 /** 四主体共同具备的最小目录契约，不承载任何单一主体专有字段。 */
-export interface SubjectBase {
+export interface ContextSubjectBase {
   readonly id: string;
   readonly dir: string;
-  readonly instructions: SubjectInstructions;
+  readonly instructions: ContextSubjectInstructions;
   readonly skillsDir: string | null;
   readonly toolsDir: string | null;
 }
 
-export interface RepoSubject extends SubjectBase {
+export interface RepoContextSubject extends ContextSubjectBase {
   readonly kind: "repo";
   readonly contextEnabled: boolean;
   readonly skillFilter: SkillSelection | undefined;
   readonly toolFilter: SkillSelection | undefined;
 }
 
-export interface BotSubject extends SubjectBase {
+export interface BotContextSubject extends ContextSubjectBase {
   readonly kind: "bot";
   readonly contextEnabled: boolean;
   readonly extraSkillPaths: readonly string[];
@@ -45,36 +45,36 @@ export interface BotSubject extends SubjectBase {
   readonly toolFilter: SkillSelection | undefined;
 }
 
-export interface TeamSubject extends SubjectBase {
+export interface TeamContextSubject extends ContextSubjectBase {
   readonly kind: "team";
   readonly selectedSkills: readonly string[];
   readonly selectedTools: readonly string[];
 }
 
-export interface RoleSubject extends SubjectBase {
+export interface RoleContextSubject extends ContextSubjectBase {
   readonly kind: "role";
   readonly team: string;
   readonly role: string;
   readonly extraToolPaths: readonly string[];
 }
 
-export type Subject = RepoSubject | BotSubject | TeamSubject | RoleSubject;
+export type ContextSubject = RepoContextSubject | BotContextSubject | TeamContextSubject | RoleContextSubject;
 
-export interface StandaloneSubjectStack {
+export interface StandaloneContextSubjectStack {
   readonly mode: "standalone";
-  readonly repo: RepoSubject | null;
-  readonly bot: BotSubject;
+  readonly repo: RepoContextSubject | null;
+  readonly bot: BotContextSubject;
 }
 
-export interface TeamSubjectStack {
+export interface TeamContextSubjectStack {
   readonly mode: "team";
-  readonly repo: RepoSubject | null;
-  readonly bot: BotSubject;
-  readonly team: TeamSubject;
-  readonly role: RoleSubject;
+  readonly repo: RepoContextSubject | null;
+  readonly bot: BotContextSubject;
+  readonly team: TeamContextSubject;
+  readonly role: RoleContextSubject;
 }
 
-export type SubjectStack = StandaloneSubjectStack | TeamSubjectStack;
+export type ContextSubjectStack = StandaloneContextSubjectStack | TeamContextSubjectStack;
 
 export type AutoSkillSourceSpec = {
   readonly mode: "auto";
@@ -109,8 +109,8 @@ export function assertNever(value: never, message = "Unexpected subject variant"
   throw new Error(`${message}: ${JSON.stringify(value)}`);
 }
 
-export interface InspectSubjectDirOptions {
-  readonly kind: SubjectKind;
+export interface InspectContextSubjectDirOptions {
+  readonly kind: ContextSubjectKind;
   readonly id?: string;
   /** Controlled boundary the subject directory and its children must stay inside. */
   readonly rootDir?: string;
@@ -118,9 +118,9 @@ export interface InspectSubjectDirOptions {
   readonly legacyMemory?: boolean;
 }
 
-export interface SubjectDirInspection {
+export interface ContextSubjectDirInspection {
   readonly dir: string;
-  readonly instructions: SubjectInstructions;
+  readonly instructions: ContextSubjectInstructions;
   readonly skillsDir: string | null;
   readonly toolsDir: string | null;
 }
@@ -137,7 +137,7 @@ function isDir(target: string): boolean {
  * 统一探测四主体的 AGENTS.md、AGENTS.local.md、skills/ 与 tools/。
  * 任何存在项的符号链接若逃逸受控边界即失败关闭；Bot 兼容 legacy memory.local.md。
  */
-export function inspectSubjectDir(dir: string, options: InspectSubjectDirOptions): SubjectDirInspection {
+export function inspectContextSubjectDir(dir: string, options: InspectContextSubjectDirOptions): ContextSubjectDirInspection {
   const full = resolve(dir);
   const root = options.rootDir ?? options.baseDir;
   if (root) assertControlledToolPath(root, full, `Invalid ${options.kind} directory${options.id ? ` for ${options.id}` : ""}`);
@@ -167,7 +167,7 @@ export function inspectSubjectDir(dir: string, options: InspectSubjectDirOptions
   };
 }
 
-export interface BuildSubjectStackOptions {
+export interface BuildContextSubjectStackOptions {
   readonly bot: BotDefinition;
   readonly cwd?: string;
   readonly repoContext?: RepoContext | null;
@@ -176,8 +176,8 @@ export interface BuildSubjectStackOptions {
   readonly homeOpts?: HomeInput;
 }
 
-function buildRepoSubject(repoContext: RepoContext, settings: LocalSettings): RepoSubject {
-  const inspection = inspectSubjectDir(repoContext.dir, { kind: "repo", id: repoContext.encoded });
+function buildRepoContextSubject(repoContext: RepoContext, settings: LocalSettings): RepoContextSubject {
+  const inspection = inspectContextSubjectDir(repoContext.dir, { kind: "repo", id: repoContext.encoded });
   return {
     kind: "repo",
     id: repoContext.encoded,
@@ -191,8 +191,8 @@ function buildRepoSubject(repoContext: RepoContext, settings: LocalSettings): Re
   };
 }
 
-function buildBotSubject(bot: BotDefinition, settings: LocalSettings): BotSubject {
-  const inspection = inspectSubjectDir(bot.dir, { kind: "bot", id: bot.name });
+function buildBotContextSubject(bot: BotDefinition, settings: LocalSettings): BotContextSubject {
+  const inspection = inspectContextSubjectDir(bot.dir, { kind: "bot", id: bot.name });
   const localSkills = inspection.skillsDir;
   const extraSkillPaths = bot.skillPaths.filter((entry) => entry !== localSkills && entry !== bot.skillsDir);
   return {
@@ -211,14 +211,14 @@ function buildBotSubject(bot: BotDefinition, settings: LocalSettings): BotSubjec
 }
 
 /** 从已解析的身份组成判别联合主体栈；独立模式无 team/role，团队模式两者齐备。 */
-export function buildSubjectStack(options: BuildSubjectStackOptions): SubjectStack {
+export function buildContextSubjectStack(options: BuildContextSubjectStackOptions): ContextSubjectStack {
   const settings = options.settings ?? {};
-  const repo = options.repoContext ? buildRepoSubject(options.repoContext, settings) : null;
-  const bot = buildBotSubject(options.bot, settings);
+  const repo = options.repoContext ? buildRepoContextSubject(options.repoContext, settings) : null;
+  const bot = buildBotContextSubject(options.bot, settings);
   if (!options.team) return { mode: "standalone", repo, bot };
   const team = options.team;
-  const teamInspection = inspectSubjectDir(team.dir, { kind: "team", id: team.team });
-  const teamSubject: TeamSubject = {
+  const teamInspection = inspectContextSubjectDir(team.dir, { kind: "team", id: team.team });
+  const teamSubject: TeamContextSubject = {
     kind: "team",
     id: team.team,
     dir: teamInspection.dir,
@@ -230,11 +230,11 @@ export function buildSubjectStack(options: BuildSubjectStackOptions): SubjectSta
   };
   const roleDir = join(team.dir, "roles", team.role);
   assertControlledToolPath(team.dir, roleDir, `Invalid role directory for ${team.team}.${team.role}`);
-  const roleInspection = inspectSubjectDir(roleDir, { kind: "role", id: `${team.team}/${team.role}` });
+  const roleInspection = inspectContextSubjectDir(roleDir, { kind: "role", id: `${team.team}/${team.role}` });
   const extraToolPaths = team.tools
     .filter((entry) => isToolPathEntry(entry))
     .map((entry) => resolveControlledToolPath(team.dir, entry, `Invalid role tool path for ${team.team}.${team.role}`));
-  const roleSubject: RoleSubject = {
+  const roleSubject: RoleContextSubject = {
     kind: "role",
     id: `${team.team}/${team.role}`,
     dir: roleInspection.dir,
@@ -265,12 +265,12 @@ function roleSkillRoots(skillsDir: string, rootDir: string): string[] {
   return names.sort((a, b) => a.localeCompare(b)).map((name) => join(skillsDir, name));
 }
 
-export function skillSourceSpec(subject: RepoSubject): AutoSkillSourceSpec;
-export function skillSourceSpec(subject: BotSubject): AutoSkillSourceSpec;
-export function skillSourceSpec(subject: TeamSubject): SelectSkillSourceSpec;
-export function skillSourceSpec(subject: RoleSubject, rootDir?: string): AutoSkillSourceSpec;
-export function skillSourceSpec(subject: Subject, rootDir?: string): SkillSourceSpec;
-export function skillSourceSpec(subject: Subject, rootDir?: string): SkillSourceSpec {
+export function skillSourceSpec(subject: RepoContextSubject): AutoSkillSourceSpec;
+export function skillSourceSpec(subject: BotContextSubject): AutoSkillSourceSpec;
+export function skillSourceSpec(subject: TeamContextSubject): SelectSkillSourceSpec;
+export function skillSourceSpec(subject: RoleContextSubject, rootDir?: string): AutoSkillSourceSpec;
+export function skillSourceSpec(subject: ContextSubject, rootDir?: string): SkillSourceSpec;
+export function skillSourceSpec(subject: ContextSubject, rootDir?: string): SkillSourceSpec {
   switch (subject.kind) {
     case "repo": {
       const roots = subject.skillsDir
@@ -299,12 +299,12 @@ export function skillSourceSpec(subject: Subject, rootDir?: string): SkillSource
   }
 }
 
-export function toolSourceSpec(subject: RepoSubject): AutoToolSourceSpec;
-export function toolSourceSpec(subject: BotSubject): AutoToolSourceSpec;
-export function toolSourceSpec(subject: TeamSubject): SelectToolSourceSpec;
-export function toolSourceSpec(subject: RoleSubject): AutoToolSourceSpec;
-export function toolSourceSpec(subject: Subject): ToolSourceSpec;
-export function toolSourceSpec(subject: Subject): ToolSourceSpec {
+export function toolSourceSpec(subject: RepoContextSubject): AutoToolSourceSpec;
+export function toolSourceSpec(subject: BotContextSubject): AutoToolSourceSpec;
+export function toolSourceSpec(subject: TeamContextSubject): SelectToolSourceSpec;
+export function toolSourceSpec(subject: RoleContextSubject): AutoToolSourceSpec;
+export function toolSourceSpec(subject: ContextSubject): ToolSourceSpec;
+export function toolSourceSpec(subject: ContextSubject): ToolSourceSpec {
   switch (subject.kind) {
     case "repo":
       return {
@@ -335,7 +335,7 @@ export function toolSourceSpec(subject: Subject): ToolSourceSpec {
 
 function pushInstructions(
   prompts: PromptFileEntry[],
-  subject: Subject,
+  subject: ContextSubject,
   layers: { shared: PromptFileEntry["layer"]; local: PromptFileEntry["layer"]; label: string },
   enabled = true,
 ): void {
@@ -349,7 +349,7 @@ function pushInstructions(
 }
 
 /** 按 session → bot → repo → team → role 产出统一提示清单，同主体 shared 在 local 之前。 */
-export function collectSubjectPrompts(stack: SubjectStack): PromptFileEntry[] {
+export function collectSubjectPrompts(stack: ContextSubjectStack): PromptFileEntry[] {
   const prompts: PromptFileEntry[] = [
     { layer: "session", label: "Session rules", path: SESSION_RULES_PATH },
   ];

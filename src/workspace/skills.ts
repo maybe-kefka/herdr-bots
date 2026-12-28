@@ -11,12 +11,12 @@ import { isInsideBotsHome, isInsideDir, safeJoinInside } from "./repo-docs.js";
 import { resolveBotsPaths } from "./paths.js";
 import { hasSkillFile, resolveEffectiveSkills, type SkillEntry, type SkillSource } from "./skill-discovery.js";
 import {
-  buildSubjectStack,
+  buildContextSubjectStack,
   skillSourceSpec,
   type SkillSourceSpec,
-  type Subject,
-  type SubjectStack,
-} from "./subjects.js";
+  type ContextSubject,
+  type ContextSubjectStack,
+} from "./context-subjects.js";
 
 export { discoverSkillsFromPaths } from "./skill-discovery.js";
 export { parseSkillFrontmatter } from "./skill-frontmatter.js";
@@ -112,10 +112,10 @@ function addSkillSpec(
   addSkills(selected, missing, [...spec.roots], spec.filter, source);
 }
 
-function addSubjectSkills(
+function addContextSubjectSkills(
   selected: Array<{ path: string; source: SkillSource }>,
   missing: string[],
-  subject: Subject,
+  subject: ContextSubject,
   source: SkillSource,
   rootDir?: string,
 ): void {
@@ -123,7 +123,7 @@ function addSubjectSkills(
 }
 
 export function resolveSkillsFromStack(
-  stack: SubjectStack,
+  stack: ContextSubjectStack,
   options: ResolveSkillsFromStackOptions,
 ): ResolvedSkills {
   const settings = options.settings ?? {};
@@ -137,11 +137,11 @@ export function resolveSkillsFromStack(
 
   // 高优先级在前：role > team > bot > repo；同有效名称首次命中生效。
   if (stack.mode === "team") {
-    addSubjectSkills(selected, missingSkillPaths, stack.role, "role", stack.role.dir);
-    addSubjectSkills(selected, missingSkillPaths, stack.team, "team");
+    addContextSubjectSkills(selected, missingSkillPaths, stack.role, "role", stack.role.dir);
+    addContextSubjectSkills(selected, missingSkillPaths, stack.team, "team");
   }
-  addSubjectSkills(selected, missingSkillPaths, stack.bot, "bot");
-  if (stack.repo) addSubjectSkills(selected, missingSkillPaths, stack.repo, "repo");
+  addContextSubjectSkills(selected, missingSkillPaths, stack.bot, "bot");
+  if (stack.repo) addContextSubjectSkills(selected, missingSkillPaths, stack.repo, "repo");
 
   if (options.cwd) {
     const selection = settings.skills?.cwd ??
@@ -175,7 +175,7 @@ export function resolveSkills({
   team?: TeamMember | null;
   homeOpts?: HomeInput;
 }): ResolvedSkills {
-  const stack = buildSubjectStack({ bot, repoContext, settings, team });
+  const stack = buildContextSubjectStack({ bot, repoContext, settings, team });
   return resolveSkillsFromStack(stack, {
     cwd,
     settings,

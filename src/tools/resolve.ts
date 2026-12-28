@@ -4,13 +4,13 @@ import { loadToolPath, scanToolDirectory, toolPathExists, type LoadedTool } from
 import { assertControlledToolPath } from "../workspace/tool-paths.js";
 import {
   assertNever,
-  buildSubjectStack,
+  buildContextSubjectStack,
   toolSourceSpec,
   type AutoToolSourceSpec,
-  type Subject,
-  type SubjectStack,
-  type TeamSubject,
-} from "../workspace/subjects.js";
+  type ContextSubject,
+  type ContextSubjectStack,
+  type TeamContextSubject,
+} from "../workspace/context-subjects.js";
 import type { ResolveToolsOptions, ResolvedToolsView, ToolDefinition, ToolDescriptor, ToolResolution, ToolSource } from "./types.js";
 
 interface Candidate {
@@ -109,7 +109,7 @@ async function loadAutoLayer(options: {
 }
 
 async function loadTeamLayer(options: {
-  team: TeamSubject;
+  team: TeamContextSubject;
   role: string;
   filtered: ToolDescriptor[];
   missing: string[];
@@ -135,11 +135,11 @@ async function loadTeamLayer(options: {
   return { source: "team", candidates: [...layer.values()] };
 }
 
-export async function resolveToolsFromStack(stack: SubjectStack, mode: BotMode): Promise<ToolResolution> {
+export async function resolveToolsFromStack(stack: ContextSubjectStack, mode: BotMode): Promise<ToolResolution> {
   const filtered: ToolDescriptor[] = [];
   const missingToolPaths: string[] = [];
   const layers: Layer[] = [];
-  const ordered: Subject[] = [
+  const ordered: ContextSubject[] = [
     ...(stack.repo ? [stack.repo] : []),
     stack.bot,
     ...(stack.mode === "team" ? [stack.team, stack.role] : []),
@@ -232,7 +232,7 @@ export async function resolveToolsFromStack(stack: SubjectStack, mode: BotMode):
 }
 
 export async function resolveTools(options: ResolveToolsOptions): Promise<ToolResolution> {
-  const stack = buildSubjectStack({
+  const stack = buildContextSubjectStack({
     bot: options.bot,
     cwd: options.cwd,
     repoContext: options.repoContext,

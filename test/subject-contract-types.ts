@@ -1,41 +1,41 @@
 import type {
-  BotSubject,
-  RepoSubject,
-  RoleSubject,
+  BotContextSubject,
+  RepoContextSubject,
+  RoleContextSubject,
   SkillSourceSpec,
-  StandaloneSubjectStack,
-  TeamSubject,
-  TeamSubjectStack,
+  StandaloneContextSubjectStack,
+  TeamContextSubject,
+  TeamContextSubjectStack,
   ToolSourceSpec,
-} from "../src/workspace/subjects.js";
+} from "../src/workspace/context-subjects.js";
 
 // 编译期负例由 npm run typecheck 实际执行：下方每条必须继续报错（@ts-expect-error 未命中即使失败）。
 
-// @ts-expect-error RepoSubject 不包含 Bot 专有的 extraSkillPaths。
-type RepoMustNotExposeBotSkills = RepoSubject["extraSkillPaths"];
+// @ts-expect-error RepoContextSubject 不包含 Bot 专有的 extraSkillPaths。
+type RepoMustNotExposeBotSkills = RepoContextSubject["extraSkillPaths"];
 
-// @ts-expect-error BotSubject 不包含 Team 专有的 selectedSkills。
-type BotMustNotExposeTeamSkills = BotSubject["selectedSkills"];
+// @ts-expect-error BotContextSubject 不包含 Team 专有的 selectedSkills。
+type BotMustNotExposeTeamSkills = BotContextSubject["selectedSkills"];
 
-// @ts-expect-error TeamSubject 不包含 Role 专有的 extraToolPaths。
-type TeamMustNotExposeRoleTools = TeamSubject["extraToolPaths"];
+// @ts-expect-error TeamContextSubject 不包含 Role 专有的 extraToolPaths。
+type TeamMustNotExposeRoleTools = TeamContextSubject["extraToolPaths"];
 
-// @ts-expect-error StandaloneSubjectStack 没有 team 成员。
-type StandaloneMustNotExposeTeam = StandaloneSubjectStack["team"];
+// @ts-expect-error StandaloneContextSubjectStack 没有 team 成员。
+type StandaloneMustNotExposeTeam = StandaloneContextSubjectStack["team"];
 
 // @ts-expect-error 团队模式必须同时提供 team 与 role，不能只给 team。
-const incompleteTeamStackWithoutRole: TeamSubjectStack = {
+const incompleteTeamStackWithoutRole: TeamContextSubjectStack = {
   mode: "team",
   repo: null,
-  bot: null as unknown as BotSubject,
-  team: null as unknown as TeamSubject,
+  bot: null as unknown as BotContextSubject,
+  team: null as unknown as TeamContextSubject,
 };
 
 // @ts-expect-error 团队模式不能缺少 team 与 role 成员。
-const incompleteTeamStack: TeamSubjectStack = {
+const incompleteTeamStack: TeamContextSubjectStack = {
   mode: "team",
   repo: null,
-  bot: null as unknown as BotSubject,
+  bot: null as unknown as BotContextSubject,
 };
 
 // @ts-expect-error auto 技能来源使用 roots，不存在 select 专属的 dir 字段。
@@ -44,8 +44,8 @@ type AutoSkillSourceHasNoDir = Extract<SkillSourceSpec, { mode: "auto" }>["dir"]
 // @ts-expect-error select 工具来源使用 names，不存在 auto 专属的 extraPaths 字段。
 type SelectToolSourceHasNoExtraPaths = Extract<ToolSourceSpec, { mode: "select" }>["extraPaths"];
 
-// @ts-expect-error RoleSubject 要求 team/role 归属，不能用 RepoSubject 冒充。
-const repoIsNotRole: RoleSubject = null as unknown as RepoSubject;
+// @ts-expect-error RoleContextSubject 要求 team/role 归属，不能用 RepoContextSubject 冒充。
+const repoIsNotRole: RoleContextSubject = null as unknown as RepoContextSubject;
 
 export type {
   RepoMustNotExposeBotSkills,
