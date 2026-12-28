@@ -208,7 +208,7 @@ function registerTeamCommands(program: Command, passthrough: string[]) {
       if (opts.json) return console.log(JSON.stringify(t, null, 2));
       console.log(`${name} (${t.source}) leader=${t.leader}  ${t.dir}`);
       for (const [role, member] of Object.entries(t.roles)) {
-        console.log(`${role} -> ${member.bot} (${member.mode}) spawn=[${member.spawn.join(", ")}] skills=[${member.skills.join(", ")}]`);
+        console.log(`${role} -> ${member.bot} (${member.mode}) spawn=[${member.spawn.join(", ")}] skills=[${member.skills.join(", ")}] role-skills=[${member.roleSkills.join(", ")}]`);
       }
     });
   addCommonLaunchOptions(team.command("resolve <team>").description("Preview the leader or a specific role")
@@ -222,7 +222,11 @@ function registerTeamCommands(program: Command, passthrough: string[]) {
         const roles = [];
         for (const role of Object.keys(t.roles)) {
           const plan = await buildPlanFromOpts(undefined, { ...opts, role }, passthrough, process.cwd(), name);
-          roles.push({ ...launchSummary(plan), spawn: t.roles[role].spawn });
+          roles.push({
+            ...launchSummary(plan),
+            spawn: t.roles[role].spawn,
+            skills: (plan.skills ?? []).map(({ name: skillName, source }) => ({ name: skillName, source })),
+          });
         }
         if (opts.json) return console.log(JSON.stringify({ team: name, leader: t.leader, roles }, null, 2));
         console.log(`${name} leader=${t.leader} cwd=${roles[0].cwd}`);
