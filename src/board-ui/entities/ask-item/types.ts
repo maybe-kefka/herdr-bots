@@ -54,4 +54,4 @@ export interface SplitFile {
 }
 
 export type InboxView = "inbox" | "failed" | "archived" | "all";
-export type BoardView = InboxView | "kanban" | "artifacts";
+export type BoardView = InboxView | "kanban" | "artifacts" | "files";

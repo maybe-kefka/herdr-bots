@@ -1,4 +1,7 @@
 import { api } from "./client.js";
+import type {
+  FsFilePreviewResponse, FsTreeResponse,
+} from "../../../board/shared/fs-tree.js";
 
 export interface BoardWorkspacesPayload {
   hostHome: string;
@@ -103,6 +106,44 @@ export interface BoardFilePreviewResponse {
 
 export function fetchBoardFile(home: string, id: string, path: string): Promise<BoardFilePreviewResponse> {
   return api(`/api/items/file?home=${encodeURIComponent(home)}&id=${encodeURIComponent(id)}&path=${encodeURIComponent(path)}`);
+}
+
+export interface FsTreeFetchResult {
+  status: 200 | 304;
+  etag: string | null;
+  data?: FsTreeResponse;
+}
+
+export async function fetchFsTree(
+  home: string, path: string, options: { ifNoneMatch?: string | null } = {},
+): Promise<FsTreeFetchResult> {
+  const url = `/api/fs/tree?home=${encodeURIComponent(home)}&path=${encodeURIComponent(path)}`;
+  const headers: Record<string, string> = {};
+  if (options.ifNoneMatch) headers["If-None-Match"] = options.ifNoneMatch;
+  let response: Response;
+  try {
+    response = await fetch(url, { credentials: "same-origin", headers });
+  } catch (error) {
+    throw new Error(`请求失败: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  if (response.status === 304) {
+    return { status: 304, etag: response.headers.get("etag") ?? options.ifNoneMatch ?? null };
+  }
+  let data: unknown = null;
+  try {
+    data = await response.json();
+  } catch {
+    data = null;
+  }
+  if (!response.ok) {
+    const record = data as { error?: string } | null;
+    throw new Error(record?.error || `HTTP ${response.status}`);
+  }
+  return { status: 200, etag: response.headers.get("etag"), data: data as FsTreeResponse };
+}
+
+export function fetchFsFile(home: string, path: string): Promise<FsFilePreviewResponse> {
+  return api<FsFilePreviewResponse>(`/api/fs/file?home=${encodeURIComponent(home)}&path=${encodeURIComponent(path)}`);
 }
 
 export function requestKillTerminal(address: string): Promise<unknown> {

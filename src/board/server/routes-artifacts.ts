@@ -8,7 +8,7 @@ import {
   type BoardArtifact, type BoardArtifactView,
 } from "../store/index.js";
 import { readJsonBody, sendJson } from "./http.js";
-import { BoardServerUnified } from "./unified.js";
+import { BoardServerFsRoutes } from "./routes-fs.js";
 
 const SANDBOX_HEADERS: Record<string, string> = {
   "Content-Security-Policy": "sandbox allow-scripts allow-forms",
@@ -79,7 +79,7 @@ function readTokenEquals(candidate: string, expected: string): boolean {
 }
 
 // 看板制品 API、多工作区聚合与 /a/<artifactToken>/ 不透明源沙箱路由。
-export abstract class BoardServerArtifactRoutes extends BoardServerUnified {
+export abstract class BoardServerArtifactRoutes extends BoardServerFsRoutes {
   protected artifactSignature = "";
 
   protected initializeArtifacts(): void {

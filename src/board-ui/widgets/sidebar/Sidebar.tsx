@@ -153,6 +153,9 @@ export function Sidebar({
             <span class={NAV_LEFT}><Icon name="artifact" size={14} /><span>制品</span></span>
             {counts.artifacts ? <span class={`${NAV_COUNT} ${NAV_COUNT_IDLE}`}>{counts.artifacts}</span> : null}
           </button>
+          <button type="button" class={navClass(view === "files")} onClick={() => onSelectView("files")}>
+            <span class={NAV_LEFT}><Icon name="folder" size={14} /><span>文件</span></span>
+          </button>
         </nav>
         <div class="flex flex-col gap-1">
           <div class="px-2.5 pb-1 text-[11.5px] font-[550] text-muted">工作区</div>
