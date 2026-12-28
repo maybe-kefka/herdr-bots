@@ -1,5 +1,8 @@
 import { resolve } from "node:path";
 import {
+  inspectTaskWorker, recordTaskWorkerReply, taskWorkerContextFromEnv,
+} from "../board/store/index.js";
+import {
   hcGetDetail,
   hcSendMessage,
   INBOX_SEQ,
@@ -138,6 +141,7 @@ function resolveReplyBody(options: ReplyOptions): { kind: "result" | "blocked"; 
 export function executeReply(options: ReplyOptions): ReplyReceipt {
   const { kind, body } = resolveReplyBody(options);
   const self = currentSender();
+  const workerContext = taskWorkerContextFromEnv(self.address);
   const rawTarget = options.to?.trim() || normalizeScope(self.labels.reply_to) || normalizeScope(self.labels.owner);
   if (!rawTarget) throw new Error("No reply target: pass --to or set labels.reply_to / labels.owner.");
   if (rawTarget.includes("/")) throw new Error(`Refusing remote reply target: ${rawTarget}`);
@@ -149,12 +153,21 @@ export function executeReply(options: ReplyOptions): ReplyReceipt {
     throw new Error(`Refusing to reply to ${target.kind ?? "infrastructure"} terminal: ${target.address}`);
   }
   if (target.state !== "live") throw new Error(`Reply target ${target.address} is not live (state=${target.state}).`);
+  const workerBinding = inspectTaskWorker(workerContext);
+  if (workerBinding?.worker.reportToTerminalId && workerBinding.worker.reportToTerminalId !== target.address) {
+    throw new Error(`Worker may only report [RESULT]/[BLOCKED] to its starter (${workerBinding.worker.reportToTerminalId}).`);
+  }
   const scope = normalizeScope(options.scope) ?? normalizeScope(self.labels.scope);
   const files = resolveFiles(options.files, options.cwd);
   const message = envelope(kind === "blocked" ? "[BLOCKED]" : "[RESULT]", scope, body, files);
   hcSendMessage(target.address, message);
   const progressSeq = bestEffortProgress(self, kind === "blocked" ? "blocked" : "replied");
   const targetInboxSeq = bestEffortInbox(target);
+  try {
+    recordTaskWorkerReply(workerContext, kind, body);
+  } catch {
+    // Delivery already succeeded; timeline persistence must not change the report path.
+  }
   return {
     ok: true,
     kind,
