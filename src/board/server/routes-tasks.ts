@@ -9,7 +9,9 @@ import type { TaskHandlerCatalogInput } from "../shared/task-handlers.js";
 import {
   isStoredTaskAttachmentName, TASK_CREATE_BODY_LIMIT,
 } from "../shared/task-attachments.js";
-import { isTaskId, resolveTaskActor, type TaskActor, type TaskRecord } from "../shared/tasks.js";
+import {
+  isTaskId, resolveTaskActor, type TaskActor, type TaskActorResolution, type TaskRecord,
+} from "../shared/tasks.js";
 import { readJsonBody, sendJson } from "./http.js";
 import { BoardServerWorkspaceRoutes } from "./routes-workspace.js";
 
@@ -34,8 +36,36 @@ function stringListField(body: Record<string, unknown>, key: string): string[] |
   return [...value] as string[];
 }
 
-function isTaskActorBody(raw: unknown): raw is Record<string, unknown> {
-  return isRecord(raw) && (typeof raw.hcTerminalId === "string" || typeof raw.agent === "boolean" || typeof raw.human === "boolean");
+const TASK_ACTOR_KEYS = new Set(["hcTerminalId", "agent", "human"]);
+
+function parseTaskActorBody(raw: unknown): TaskActorResolution {
+  if (!isRecord(raw)) throw new TaskStoreError("Invalid actor", 400);
+  for (const key of Object.keys(raw)) {
+    if (!TASK_ACTOR_KEYS.has(key)) throw new TaskStoreError(`Invalid actor field: ${key}`, 400);
+  }
+  const agent = raw.agent;
+  const human = raw.human;
+  if (agent !== undefined && typeof agent !== "boolean") throw new TaskStoreError("Invalid actor.agent", 400);
+  if (human !== undefined && typeof human !== "boolean") throw new TaskStoreError("Invalid actor.human", 400);
+  if ((agent === true) === (human === true)) {
+    throw new TaskStoreError("Actor must declare either agent or human", 400);
+  }
+  if (agent === true && !Object.hasOwn(raw, "hcTerminalId")) {
+    throw new TaskStoreError("Agent actor requires hcTerminalId", 400);
+  }
+  const hcTerminalId = raw.hcTerminalId;
+  if (hcTerminalId !== undefined && hcTerminalId !== null && typeof hcTerminalId !== "string") {
+    throw new TaskStoreError("Invalid actor.hcTerminalId", 400);
+  }
+  const trimmedTerminal = typeof hcTerminalId === "string" ? hcTerminalId.trim() : null;
+  if (typeof hcTerminalId === "string" && (!trimmedTerminal || trimmedTerminal.includes("\0"))) {
+    throw new TaskStoreError("Invalid actor.hcTerminalId", 400);
+  }
+  return {
+    hcTerminalId: trimmedTerminal,
+    agent: agent === true,
+    human: human === true,
+  };
 }
 
 function taskIdFromPath(raw: string): string {
@@ -115,6 +145,7 @@ export abstract class BoardServerTaskRoutes extends BoardServerWorkspaceRoutes {
       if (method === "POST") {
         const body = await readJsonBody(req, TASK_CREATE_BODY_LIMIT);
         const created = await createTaskEntry(context, this.parseCreateTaskBody(body));
+        this.syncActiveWork();
         this.broadcastTasks(created);
         sendJson(res, 200, created);
         return true;
@@ -124,14 +155,6 @@ export abstract class BoardServerTaskRoutes extends BoardServerWorkspaceRoutes {
     }
     const segments = pathname.slice("/api/tasks/".length).split("/");
     const first = taskIdFromPath(segments[0] ?? "");
-    if (segments.length === 1 && first === "create" && method === "POST") {
-      const body = await readJsonBody(req, TASK_CREATE_BODY_LIMIT);
-      const created = await createTaskEntry(context, this.parseCreateTaskBody(body));
-      this.syncActiveWork();
-      this.broadcastTasks(created);
-      sendJson(res, 200, created);
-      return true;
-    }
     if (segments.length === 2 && segments[1] === "asks") {
       if (method !== "POST") {
         sendJson(res, 405, { error: "method not allowed" });
@@ -265,13 +288,8 @@ export abstract class BoardServerTaskRoutes extends BoardServerWorkspaceRoutes {
 
   private actorForTask(task: TaskRecord, body: Record<string, unknown>): TaskActor {
     const raw = body.actor;
-    if (!isTaskActorBody(raw)) return { kind: "human" };
-    const hcTerminalId = typeof raw.hcTerminalId === "string" && raw.hcTerminalId.trim() ? raw.hcTerminalId.trim() : null;
-    return resolveTaskActor(task, {
-      hcTerminalId,
-      agent: raw.agent === true,
-      human: raw.human === true,
-    });
+    if (raw === undefined) return { kind: "human" };
+    return resolveTaskActor(task, parseTaskActorBody(raw));
   }
 
   private async applyTaskAction(

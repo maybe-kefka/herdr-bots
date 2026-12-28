@@ -278,6 +278,35 @@ test("workspace registry API registers, switches, persists, cleans stale entries
   assert.equal(traversal.status, 403);
 });
 
+test("removing a prefix-overlapping workspace keeps the missing default error for the other workspace", async t => {
+  const { root, home } = fixture(t);
+  const app = join(root, "app");
+  const appTwo = join(root, "app2");
+  mkdirSync(app, { recursive: true });
+  mkdirSync(appTwo, { recursive: true });
+  const { info } = await startServer(t, { home, env: cleanEnv(process.env) });
+  for (const workspace of [app, appTwo]) {
+    const registered = await callJson(info, "/api/workspaces/register", { method: "POST", body: { home: workspace } });
+    assert.equal(registered.status, 200, registered.json ? JSON.stringify(registered.json) : "");
+  }
+  assert.equal((await callJson(info, "/api/workspaces/default", { method: "POST", body: { home: appTwo } })).status, 200);
+  rmSync(appTwo, { recursive: true, force: true });
+  const stale = await readWorkspaces(info);
+  assert.match(String(stale.defaultWorkspaceError), /app2/);
+
+  const removedOverlap = await callJson(info, "/api/workspaces/remove", { method: "POST", body: { home: app } });
+  assert.equal(removedOverlap.status, 200);
+  assert.equal(removedOverlap.json.defaultReset, false);
+  const stillStale = await readWorkspaces(info);
+  assert.equal(stillStale.defaultWorkspace, home);
+  assert.match(String(stillStale.defaultWorkspaceError), /app2/);
+
+  const removedMissing = await callJson(info, "/api/workspaces/remove", { method: "POST", body: { home: appTwo } });
+  assert.equal(removedMissing.status, 200);
+  assert.equal(removedMissing.json.defaultReset, true);
+  assert.equal(removedMissing.json.defaultWorkspaceError, null);
+})
+
 test("personal workspace is only selected explicitly and never used as a silent fallback", async t => {
   const { root, home } = fixture(t);
   const personal = join(root, "personal");

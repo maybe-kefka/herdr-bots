@@ -41,7 +41,7 @@ export function taskActorFromEnv(
   return resolveTaskActor(task, {
     hcTerminalId: env.HC_TERMINAL_ID ?? null,
     agent,
-    human: options.human === true,
+    human: options.human ?? !agent,
   });
 }
 
@@ -199,12 +199,8 @@ export async function handoffTaskEntry(
     name: target.name, workspace: target.workspace, session: target.session, terminalId: null,
   };
   const force = input.force === true;
-  const handoffActor = actorName(input.actor);
-  const manual = input.actor.kind === "human";
   // Validate the handoff policy before spawning anything; no persisted ownership changes yet.
-  planHandoffTaskRecord({
-    task: original, target: targetSeed, force, actorName: handoffActor, manual,
-  });
+  planHandoffTaskRecord({ task: original, target: targetSeed, force });
   const launch = await launchTaskOwner({
     home: context.home,
     task: original,
@@ -225,8 +221,6 @@ export async function handoffTaskEntry(
     task: current,
     target: { ...targetSeed, terminalId: launch.terminalId },
     force,
-    actorName: handoffActor,
-    manual,
   });
   writeTask(context.home, updateOwnerTerminal(next, launch.terminalId, launch.reused));
   return readTask(context.home, original.id);

@@ -219,7 +219,7 @@ test("routing and working tasks keep the auto board alive while waiting and done
   const routedOwner = routed.json.roles.find((role: { role: string; active: boolean }) => role.role === "owner" && role.active);
   const waiting = await call(info, "/api/tasks/reply", {
     taskId: routed.json.id, blocked: "Need more context",
-    actor: { hcTerminalId: routedOwner.terminalId },
+    actor: { hcTerminalId: routedOwner.terminalId, agent: true },
   });
   assert.equal(waiting.status, 200, JSON.stringify(waiting.json));
   assert.equal(waiting.json.status, "waiting");
@@ -231,4 +231,24 @@ test("routing and working tasks keep the auto board alive while waiting and done
   await waitFor(() => health(info), value => typeof value?.shutdownAt === "string"
     && value?.lifecycle?.activeWork?.activeTasks === 0);
   await waitFor(() => health(info), value => value === null, 4000);
+});
+
+test("task creation cancels pending idle shutdown immediately without waiting for session sweep", async t => {
+  const { home } = fixture(t);
+  const { info } = await startServer(t, {
+    home, hcEnabled: false, env: cleanEnv(), autoShutdown: true, idleGraceMs: 800,
+    sessionSweepIntervalMs: 60_000, deliveryIntervalMs: 60_000,
+    launchExecutor: () => ({ status: 0, stdout: JSON.stringify({ ok: true, target: "t7450" }), stderr: "" }),
+  });
+  assert.equal((await call(info, "/api/sessions/acquire", { sessionId: "s-idle", home })).status, 200);
+  assert.equal((await call(info, "/api/sessions/release", { sessionId: "s-idle" })).status, 200);
+  const countingDown = await health(info);
+  assert.equal(typeof countingDown?.shutdownAt, "string");
+
+  const created = await call(info, "/api/tasks", { title: "Cancel idle grace" });
+  assert.equal(created.status, 200, JSON.stringify(created.json));
+  assert.equal(created.json.status, "routing");
+  const immediate = await health(info);
+  assert.equal(immediate?.shutdownAt, null, "POST /api/tasks must syncActiveWork before broadcasting");
+  assert.equal(immediate?.lifecycle?.activeWork?.activeTasks, 1);
 });

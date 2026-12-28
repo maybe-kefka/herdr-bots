@@ -154,8 +154,12 @@ export function executeReply(options: ReplyOptions): ReplyReceipt {
   }
   if (target.state !== "live") throw new Error(`Reply target ${target.address} is not live (state=${target.state}).`);
   const workerBinding = inspectTaskWorker(workerContext);
-  if (workerBinding?.worker.reportToTerminalId && workerBinding.worker.reportToTerminalId !== target.address) {
-    throw new Error(`Worker may only report [RESULT]/[BLOCKED] to its starter (${workerBinding.worker.reportToTerminalId}).`);
+  if (workerBinding) {
+    const starter = workerBinding.worker.reportToTerminalId?.trim();
+    if (!starter) throw new Error("Worker binding has no starter report target; refusing to report.");
+    if (starter !== target.address) {
+      throw new Error(`Worker may only report [RESULT]/[BLOCKED] to its starter (${starter}).`);
+    }
   }
   const scope = normalizeScope(options.scope) ?? normalizeScope(self.labels.scope);
   const files = resolveFiles(options.files, options.cwd);

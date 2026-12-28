@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { createBoardServer, type BoardServerController } from "../dist/board/server/index.js";
-import { readTask, writeTask } from "../dist/board/store/index.js";
+import { readTask, validateTaskRecord, writeTask } from "../dist/board/store/index.js";
 import { buildLaunchPlan, setupHome } from "../dist/runner/index.js";
 import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
 import { installFakeHc } from "./support/fake-hc.mjs";
@@ -134,6 +134,15 @@ test("CLI and Board share persistent tasks, auto-route to the default router and
   const cliShow = await runCli(["task", "show", routed.id, "--home", home, "--json"], home, env());
   assert.equal(cliShow.status, 0, cliShow.stderr);
   assert.deepEqual(JSON.parse(cliShow.stdout), apiShow.json);
+  const cliShowText = await runCli(["task", "show", routed.id, "--home", home], home, env());
+  assert.equal(cliShowText.status, 0, cliShowText.stderr);
+  const removedCreate = await callJson(info, "/api/tasks/create", { method: "POST", body: { title: "Dead route" } });
+  assert.deepEqual({
+    createStatus: removedCreate.status,
+    hasTaskDir: cliShowText.stdout.includes(
+      `taskDir:    ${join(home, ".herdr-bots", "runtime", "board", "tasks", routed.id)}`,
+    ),
+  }, { createStatus: 405, hasTaskDir: true }, cliShowText.stdout);
 
   const direct = await runCli([
     "task", "create", "--home", home, "--title", "Second repo review",
@@ -272,6 +281,75 @@ test("task state machine enforces owner permissions, handoff epochs, replies, do
     ],
   };
   assert.throws(() => writeTask(home, twoOwners as any), /owner/i);
+});
+
+test("task record validation narrows event fields strictly and rejects malformed delivery", async t => {
+  const { home, env } = fixture(t);
+  const { info } = await startServer(t, {
+    home, hcEnabled: false, env: env(),
+    launchExecutor: () => ({ status: 0, stdout: JSON.stringify({ ok: true, target: "t7150" }), stderr: "" }),
+  });
+  const created = await callJson(info, "/api/tasks", { method: "POST", body: { title: "Validation task" } });
+  assert.equal(created.status, 200, created.text);
+  const task = readTask(home, String(created.json.id));
+  const now = new Date().toISOString();
+  const message = {
+    id: "ev-msg-1", taskId: task.id, at: now, kind: "message",
+    channel: "user", text: "Follow up", delivery: "delivered",
+  };
+  const valid = { ...task, timeline: [...task.timeline, message] };
+  assert.doesNotThrow(() => validateTaskRecord(valid));
+  for (const delivery of [["delivered"], { state: "delivered" }, "bogus", 7, null]) {
+    const malformed = {
+      ...valid,
+      timeline: [...task.timeline, { ...message, id: "ev-msg-bad", delivery }],
+    };
+    assert.throws(() => validateTaskRecord(malformed), /delivery/, JSON.stringify(delivery));
+  }
+  assert.throws(() => validateTaskRecord({ ...valid, source: "unknown" }), /source/);
+});
+
+test("task API rejects malformed explicit actors and never downgrades unmatched agents to human", async t => {
+  const { home, env } = fixture(t);
+  const { info } = await startServer(t, {
+    home, hcEnabled: false, env: env(),
+    launchExecutor: () => ({ status: 0, stdout: JSON.stringify({ ok: true, target: "t7410" }), stderr: "" }),
+  });
+  const created = await callJson(info, "/api/tasks", { method: "POST", body: { title: "Actor guard" } });
+  assert.equal(created.status, 200, created.text);
+  const task = created.json;
+  const owner = (task.roles as Array<Record<string, any>>).find(role => role.role === "owner" && role.active);
+  const path = `/api/tasks/${String(task.id)}/reply`;
+  const malformedActors: unknown[] = [
+    {}, null, [], "human",
+    { agent: false }, { human: false }, { agent: "yes" }, { human: 1 },
+    { agent: true }, { hcTerminalId: "t7410" },
+    { human: true, extra: true }, { agent: true, human: true, hcTerminalId: "t7410" },
+    { agent: true, hcTerminalId: 42 }, { agent: true, hcTerminalId: "" },
+  ];
+  for (const actor of malformedActors) {
+    const response = await callJson(info, path, { method: "POST", body: { result: "nope", actor } });
+    assert.equal(response.status, 400, `${JSON.stringify(actor)} -> ${response.text}`);
+  }
+  const unmatched = await callJson(info, path, {
+    method: "POST", body: { result: "nope", actor: { hcTerminalId: "t9999", agent: true } },
+  });
+  assert.equal(unmatched.status, 403, unmatched.text);
+  assert.equal(readTask(home, String(task.id)).timeline.some((event: any) =>
+    event.kind === "reply" && event.text === "nope"), false);
+
+  const matched = await callJson(info, path, {
+    method: "POST", body: { result: "owner ok", actor: { hcTerminalId: owner.terminalId, agent: true } },
+  });
+  assert.equal(matched.status, 200, matched.text);
+  const human = await callJson(info, `/api/tasks/${String(task.id)}/followup`, {
+    method: "POST", body: { message: "UI follow-up" },
+  });
+  assert.equal(human.status, 200, human.text);
+  const explicitHuman = await callJson(info, path, {
+    method: "POST", body: { result: "human ok", actor: { human: true } },
+  });
+  assert.equal(explicitHuman.status, 200, explicitHuman.text);
 });
 
 test("user follow-up reaches the live owner and offline owners are relaunched with a timeline event", async t => {

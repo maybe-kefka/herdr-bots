@@ -70,19 +70,22 @@ export interface AuthorizeWorkerDispatchInput {
   readonly taskId: string;
   readonly hcTerminalId?: string | null;
   readonly agent?: boolean;
+  readonly human?: boolean;
 }
 
 export interface AuthorizedWorkerDispatch {
   readonly task: TaskRecord;
   readonly ownerEpoch: number;
-  readonly ownerTerminalId: string | null;
+  readonly ownerTerminalId: string;
 }
 
 export function authorizeTaskWorkerDispatch(input: AuthorizeWorkerDispatchInput): AuthorizedWorkerDispatch {
   const task = readTask(input.home, input.taskId);
+  const agent = input.agent === true;
   const actor = resolveTaskActor(task, {
     hcTerminalId: input.hcTerminalId ?? null,
-    agent: input.agent === true,
+    agent,
+    human: input.human ?? !agent,
   });
   const decision = checkTaskPermission(task, actor, "dispatch");
   if (!decision.ok) {
@@ -90,7 +93,11 @@ export function authorizeTaskWorkerDispatch(input: AuthorizeWorkerDispatchInput)
     throw new TaskStoreError(decision.error ?? "Task worker dispatch denied", status, decision.code);
   }
   const owner = currentTaskOwner(task);
-  return { task, ownerEpoch: task.ownerEpoch, ownerTerminalId: owner.terminalId };
+  const reportTo = owner.terminalId?.trim();
+  if (!reportTo) {
+    throw new TaskStoreError("Current task owner has no terminal to receive worker reports", 409, "owner_unavailable");
+  }
+  return { task, ownerEpoch: task.ownerEpoch, ownerTerminalId: reportTo };
 }
 
 export interface BindTaskWorkerInput {
@@ -101,7 +108,7 @@ export interface BindTaskWorkerInput {
   readonly workspace: string;
   readonly ownerEpoch: number;
   readonly terminalId: string | null;
-  readonly reportToTerminalId?: string | null;
+  readonly reportToTerminalId: string;
 }
 
 export function bindTaskWorker(input: BindTaskWorkerInput): TaskRecord {
@@ -109,6 +116,10 @@ export function bindTaskWorker(input: BindTaskWorkerInput): TaskRecord {
   if (task.status === "done") throw new TaskStoreError("Task is already done", 409, "done");
   if (input.ownerEpoch > task.ownerEpoch) {
     throw new TaskStoreError("Owner epoch is no longer current", 409, "stale_owner");
+  }
+  const reportToTerminalId = input.reportToTerminalId?.trim();
+  if (!reportToTerminalId) {
+    throw new TaskStoreError("Worker binding requires a starter report target", 400);
   }
   const now = nowIso();
   const stale = input.ownerEpoch !== task.ownerEpoch;
@@ -122,7 +133,7 @@ export function bindTaskWorker(input: BindTaskWorkerInput): TaskRecord {
     terminalId: input.terminalId,
     ownerEpoch: input.ownerEpoch,
     status,
-    reportToTerminalId: input.reportToTerminalId ?? null,
+    reportToTerminalId,
     assignedAt: now,
     ...(stale ? { endedAt: now } : {}),
   };
