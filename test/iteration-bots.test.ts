@@ -136,7 +136,7 @@ test("standalone CLI plans one writer and two separate single-axis review tasks"
       assert.ok(!plan.skills.some((entry: { name: string }) => entry.name === "implement-spec"));
     } else {
       assert.deepEqual([plan.mode, plan.bot.spawn], ["ro", "forbidden"]);
-      assert.ok(plan.cliCommand.args.includes("edit,write,subagent"));
+      assert.ok(plan.cliCommand.args.includes("*subagent*,edit,write,subagent"));
       assert.deepEqual(plan.team.skillPaths.map((p: string) => basename(p)), ["iteration-review", "code-review"]);
       assert.equal(plan.team.roleSkills.length, 0);
       assert.equal(plan.cliCommand.context.skillPaths.length, 3);
