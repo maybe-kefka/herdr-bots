@@ -97,6 +97,15 @@
   animation: anchorFlash 1.3s var(--ease-out);
 }
 
+@keyframes fsChangeFlash {
+  0% { background-color: var(--color-attention-soft); }
+  100% { background-color: transparent; }
+}
+
+.fs-change-highlight {
+  animation: fsChangeFlash 2.6s var(--ease-out);
+}
+
 /* Recessed dark terminal host: xterm requires a full-bleed host and true-spacing-trim */
 .terminal-surface-wrap {
   background: var(--color-term-bg); overflow: auto;

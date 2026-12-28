@@ -1,8 +1,9 @@
 import { BTN_BASE, BTN_GHOST, BTN_SM, EMPTY_STATE } from "../../shared/ui/classes.js";
 import { Icon } from "../../shared/ui/Icon.js";
 import { fsEntrySummary } from "../../entities/fs-tree/model.js";
-import type { FsTreeEntry } from "../../entities/fs-tree/types.js";
+import type { FsTreeEntry, FsWatchState } from "../../entities/fs-tree/types.js";
 import { buildFsRows, isExpanded, type FsBrowserState, type FsTreeRow } from "./model.js";
+import { fsWatchStateLabel, isFsHighlighted, type FsLiveState } from "./events.js";
 
 function rowIndent(depth: number): { paddingLeft: string } {
   return { paddingLeft: `${10 + depth * 14}px` };
@@ -19,6 +20,8 @@ function EntryRow({
   depth,
   expanded,
   selected,
+  highlighted,
+  watchState,
   onToggleDir,
   onRefreshDir,
   onOpenFile,
@@ -27,6 +30,8 @@ function EntryRow({
   depth: number;
   expanded: boolean;
   selected: boolean;
+  highlighted: boolean;
+  watchState?: FsWatchState;
   onToggleDir: (path: string) => void;
   onRefreshDir: (path: string) => void;
   onOpenFile: (path: string) => void;
@@ -38,13 +43,14 @@ function EntryRow({
     : "hover:bg-hover";
   return (
     <div
-      class={`flex min-w-0 items-center gap-1 pr-1.5 transition-colors duration-[120ms] ease-out ${activeClass}`}
+      class={`flex min-w-0 items-center gap-1 pr-1.5 transition-colors duration-[120ms] ease-out ${activeClass}${highlighted ? " fs-change-highlight" : ""}`}
       style={rowIndent(depth)}
       data-fs-path={entry.path}
       data-fs-kind={entry.kind}
       data-fs-heavy={entry.heavy ? "true" : undefined}
       data-fs-hidden={entry.hidden ? "true" : undefined}
       data-fs-symlink={entry.symlink ? "true" : undefined}
+      data-fs-highlight={highlighted ? "true" : undefined}
     >
       <button
         type="button"
@@ -80,6 +86,15 @@ function EntryRow({
             <Icon name="link" size={9} />链接
           </span>
         ) : null}
+        {isDir && watchState && watchState !== "watched" ? (
+          <span
+            class="shrink-0 rounded-[4px] border border-hairline bg-subtle px-1 text-[10px] leading-[1.4] text-attention"
+            data-fs-watch-state={watchState}
+            title={`${fsWatchStateLabel(watchState)}；可展开浏览并手动刷新`}
+          >
+            {fsWatchStateLabel(watchState)}
+          </span>
+        ) : null}
       </button>
       {isDir ? (
         <button
@@ -103,11 +118,13 @@ function EntryRow({
 
 export function FsTreeView({
   state,
+  live,
   onToggleDir,
   onRefreshDir,
   onOpenFile,
 }: {
   state: FsBrowserState;
+  live?: FsLiveState;
   onToggleDir: (path: string) => void;
   onRefreshDir: (path: string) => void;
   onOpenFile: (path: string) => void;
@@ -117,8 +134,26 @@ export function FsTreeView({
   }
   const rows = buildFsRows(state);
   const empty = rows.length === 1 && rows[0]?.kind === "notice" && rows[0].path === "" && rows[0].notice === "空目录";
+  const rootWatchState = live?.watchStates[""];
   return (
     <div class="min-h-0 flex-1 overflow-y-auto py-1 pb-16" role="tree" aria-label="工作区文件树">
+      {rootWatchState && rootWatchState !== "watched" ? (
+        <div
+          class="mx-2 mb-1 flex items-center justify-between gap-2 rounded-sm border border-hairline bg-subtle px-2 py-1 text-[11px] text-muted"
+          data-fs-watch-root="true"
+          data-fs-watch-state={rootWatchState}
+          title={`根目录${fsWatchStateLabel(rootWatchState)}，可展开浏览并手动刷新`}
+        >
+          <span>根目录{fsWatchStateLabel(rootWatchState)}</span>
+          <button
+            type="button"
+            class={`${BTN_BASE} ${BTN_SM} ${BTN_GHOST} shrink-0 px-1.5 py-0.5`}
+            onClick={() => onRefreshDir("")}
+          >
+            刷新
+          </button>
+        </div>
+      ) : null}
       {rows.map(row => {
         if (row.kind === "notice") {
           return (
@@ -142,6 +177,8 @@ export function FsTreeView({
             depth={row.depth}
             expanded={isExpanded(state, entry.path)}
             selected={state.preview?.path === entry.path}
+            highlighted={live ? isFsHighlighted(live, entry.path) : false}
+            watchState={entry.kind === "dir" ? live?.watchStates[entry.path] : undefined}
             onToggleDir={onToggleDir}
             onRefreshDir={onRefreshDir}
             onOpenFile={onOpenFile}
