@@ -19,7 +19,7 @@ Expect `mode=ro`, `bot.spawn=forbidden`, project-root cwd (the caller directory 
 { "$schema": "../../runtime/schemas/bot.schema.json", "mode": "ro", "spawn": "forbidden" }
 ```
 
-`description`/`role` feed `bots ls`/hc labels. `mode` defaults `rw` (`ro` restricts native tools and Pi disables `edit`/`write`; use OS isolation for enforcement). `spawn` defaults `forbidden` (`allowed` permits delegation). `inheritCwdContext` and `includeBotsSkill` default `true`. `skills` adds dirs/collections/`SKILL.md` relative to bot dir. `tools` names form Pi's native allowlist; path entries (with `/`, `\`, leading `.`, or `.ts`/`.mts`/`.mjs`/`.js`) add tool paths; empty uses Pi defaults; `excludeTools` removes native tools.
+`description`/`role` feed `bots ls`/hc labels. `mode` defaults `rw` (`ro` restricts native tools and Pi disables `edit`/`write`; use OS isolation for enforcement). `spawn` defaults `forbidden` (`allowed` permits delegation). `inheritCwdContext` and `includeBotsSkill` default `true`. `skills` adds dirs/collections/`SKILL.md` relative to bot dir. `tools` names form Pi's native allowlist; path entries (with `/`, `\`, leading `.`, or `.ts`/`.mts`/`.mjs`/`.js`) add tool paths; empty uses Pi defaults; `excludeTools` removes more native tools; Pi always excludes `*subagent*`.
 
 ## Context subjects
 
@@ -40,7 +40,7 @@ Filters live in caller `.herdr-bots/config.local.jsonc`, applied from `defaults`
 
 Inspect `bots resolve reviewer --cwd . --json` for `config.sources`, prompt files, `skillPaths`, `skillEntries`, `missingSkillPaths`. Session rules load first; `--no-repo` skips saved repository sources. Pi uses `--no-skills` plus explicit paths; Codex gets a tagged prompt with `<available_skills>` guiding `bots skills read <name>`; AGY mirrors visible Skills under `<bundleDir>/.agents/skills/` and splits prompts over 20,000 bytes into `layers/layer-N` with `--add-dir`. Check `cliCommand.notes` for degraded capabilities.
 
-AGY reads `AGENTS.md` from `cwd` up to the checkout root. Compare `cliCommand.context.promptFiles` with `cliCommand.composedPrompt.sources` to see which files the bundle supplies. For example, starting in the bot directory loads its `AGENTS.md` natively. The bundle still supplies session rules, `AGENTS.local.md` and instructions outside that path. The `PreToolUse` hook blocks native subagents, workflows and bare `hc run` launches of Pi, AGY and Codex. Use `bots run` or `bots team run` for authorized delegation.
+AGY reads `AGENTS.md` from `cwd` up to the checkout root. Compare `cliCommand.context.promptFiles` with `cliCommand.composedPrompt.sources` to see which files the bundle supplies. For example, starting in the bot directory loads its `AGENTS.md` natively. The bundle still supplies session rules, `AGENTS.local.md` and instructions outside that path. The `PreToolUse` hook blocks native subagents, workflows, ask popups, schedules, daemon commands, artifact writes and bare `hc run` launches of Pi, AGY and Codex. Use `bots run` or `bots team run` for authorized delegation.
 
 ## Skills and tools
 
