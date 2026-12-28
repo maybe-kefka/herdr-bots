@@ -328,7 +328,7 @@ test("-g resolves the personal workspace and --home conflicts with -g", async t 
   assert.match(conflict.stderr, /Choose either --home or --global/);
 });
 
-test("invalid arguments, missing logs and the stop placeholder fail without fake success", t => {
+test("invalid arguments, missing logs and missing jobs fail without fake success", t => {
   const fx = createFixture(t);
   const missing = fx.cli(["exec", "--home", fx.home, "--json"]);
   assert.equal(missing.status, 1);
@@ -357,10 +357,10 @@ test("invalid arguments, missing logs and the stop placeholder fail without fake
   assert.equal(stop.status, 1);
   const stopPayload = JSON.parse(stop.stdout) as Record<string, any>;
   assert.equal(stopPayload.ok, false);
-  assert.match(String(stopPayload.error), /stop/);
+  assert.match(String(stopPayload.error), /Job not found/);
   const stopPlain = fx.cli(["exec", "stop", "jmissing01", "--home", fx.home]);
   assert.equal(stopPlain.status, 1);
-  assert.match(stopPlain.stderr, /stop/);
+  assert.match(stopPlain.stderr, /Job not found/);
 });
 
 test("fallback notification failure is recorded in metadata instead of silently succeeding", async t => {
