@@ -44,6 +44,18 @@ export type BoardFsEvent =
 
 export type FsWatchState = "watched" | "unwatched-heavy" | "cap-reached" | "unsupported";
 
+export interface FsWatchPathState {
+  readonly path: string;
+  readonly watchState: FsWatchState;
+}
+
+export interface FsWatchResponse {
+  readonly clientId: string;
+  readonly home: string;
+  readonly paths: readonly FsWatchPathState[];
+  readonly fsSeq: number;
+}
+
 export interface FsTreeResponse {
   readonly home: string;
   readonly path: string;

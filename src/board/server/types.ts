@@ -3,6 +3,7 @@ import type { BoardTerminalSnapshot } from "../shared/terminal-types.js";
 import type { BoardServerInfo } from "../store/types.js";
 import type { HcAttachResult, HcClientAttachSession, HcFramedAttachSession } from "../hc/index.js";
 import type { BoardCatalogExecutor } from "../store/catalog.js";
+import type { FsWatchStats } from "./fs-watch.js";
 
 export type { BoardTerminalGroup, BoardTerminalSnapshot, BoardTerminalView } from "../shared/terminal-types.js";
 
@@ -31,6 +32,9 @@ export interface CreateBoardServerOptions {
   livenessIdleDebounceMs?: number;
   livenessCheckIntervalMs?: number;
   fsTreeLimit?: number;
+  fsWatchLimit?: number;
+  fsWatchSupported?: boolean;
+  fsWatchOverflowThreshold?: number;
 }
 
 export interface BoardSessionLease {
@@ -83,6 +87,7 @@ export interface BoardServerController {
   processDeliveries(): void;
   addStopHook(hook: () => void): void;
   clientCount(): number;
+  fsWatchStats(): FsWatchStats;
 }
 
 export const MAX_TERMINAL_INPUT_BYTES = 64 * 1024;

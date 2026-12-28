@@ -61,6 +61,7 @@ export function FilesWorkspace({
           >
             <FsTreeView
               state={browser.state}
+              live={browser.live}
               onToggleDir={browser.toggleDir}
               onRefreshDir={browser.refreshDir}
               onOpenFile={browser.openFile}

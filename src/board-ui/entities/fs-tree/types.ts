@@ -6,6 +6,8 @@ import type {
   FsFilePreviewResponse,
   FsTreeEntry,
   FsTreeResponse,
+  FsWatchPathState,
+  FsWatchResponse,
   FsWatchState,
   QuickLaunchTarget,
 } from "../../../board/shared/fs-tree.js";
@@ -18,6 +20,8 @@ export type {
   FsFilePreviewResponse,
   FsTreeEntry,
   FsTreeResponse,
+  FsWatchPathState,
+  FsWatchResponse,
   FsWatchState,
   QuickLaunchTarget,
 };

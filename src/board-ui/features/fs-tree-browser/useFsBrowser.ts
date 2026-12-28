@@ -1,11 +1,16 @@
 import { useEffect, useRef, useState } from "preact/hooks";
-import { fetchFsFile, fetchFsTree } from "../../shared/api/endpoints.js";
+import { fetchFsFile, fetchFsTree, requestFsWatch } from "../../shared/api/endpoints.js";
+import { currentFsConnection, subscribeFsStream } from "../../shared/lib/fs-stream.js";
 import {
   FS_ROW_FLASH_MS, acceptDirNotModified, acceptDirResponse, acceptPreviewResponse, beginDirLoad,
   beginPreviewLoad, closePreview, collapseDir, createFsBrowserState, expandDir, expireFlashes,
   failDirLoad, failPreviewLoad, isExpanded, matchesContext, requestContext, ROOT_DIR, selectFile, switchHome,
   type FsBrowserState, type FsRequestContext,
 } from "./model.js";
+import {
+  acceptFsWatchResponse, attachFsClient, createFsLiveState, decideFsEvent, declaredFsWatchPaths,
+  detachFsClient, syncFsLiveHome, type FsLiveState,
+} from "./events.js";
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -14,11 +19,21 @@ function errorMessage(error: unknown): string {
 export function useFsBrowser(home: string | null) {
   const [state, setState] = useState<FsBrowserState>(() => createFsBrowserState(null));
   const stateRef = useRef(state);
+  const [live, setLive] = useState<FsLiveState>(() => createFsLiveState(home));
+  const liveRef = useRef(live);
+  const homeRef = useRef(home);
+  homeRef.current = home;
 
   const apply = (next: FsBrowserState) => {
     if (next === stateRef.current) return;
     stateRef.current = next;
     setState(next);
+  };
+
+  const applyLive = (next: FsLiveState) => {
+    if (next === liveRef.current) return;
+    liveRef.current = next;
+    setLive(next);
   };
 
   const reloadDir = async (
@@ -59,9 +74,20 @@ export function useFsBrowser(home: string | null) {
     }
   };
 
+  const reconcileLoadedDirs = () => {
+    const current = stateRef.current;
+    const context = requestContext(current);
+    if (!context) return;
+    for (const path of [...current.expanded].sort()) {
+      if (path !== ROOT_DIR && !current.dirs[path]) continue;
+      void reloadDir(context, path, { force: true });
+    }
+  };
+
   useEffect(() => {
     const switched = switchHome(stateRef.current, home);
     if (switched !== stateRef.current) apply(switched);
+    applyLive(syncFsLiveHome(liveRef.current, home));
     const context = requestContext(stateRef.current);
     if (!context) return;
     void reloadDir(context, ROOT_DIR, { force: true });
@@ -76,6 +102,50 @@ export function useFsBrowser(home: string | null) {
     }, Math.max(0, nextExpiry - Date.now()) + 30);
     return () => clearTimeout(timer);
   }, [state.flashes]);
+
+  useEffect(() => {
+    const initial = currentFsConnection();
+    if (initial) {
+      applyLive(attachFsClient(syncFsLiveHome(liveRef.current, homeRef.current), initial.clientId, initial.fsSeq));
+    }
+    const unsubscribe = subscribeFsStream(update => {
+      if (update.type === "connection") {
+        const previous = liveRef.current.clientId;
+        applyLive(attachFsClient(syncFsLiveHome(liveRef.current, homeRef.current), update.clientId, update.fsSeq));
+        if (previous !== null && previous !== update.clientId) reconcileLoadedDirs();
+        return;
+      }
+      if (update.type === "disconnect") {
+        applyLive(detachFsClient(liveRef.current));
+        return;
+      }
+      const currentState = stateRef.current;
+      const decision = decideFsEvent(liveRef.current, update.event, currentState.expanded);
+      if (!decision.accepted) return;
+      applyLive(decision.next);
+      const context = requestContext(currentState);
+      if (!context) return;
+      for (const dir of decision.refreshDirs) {
+        void reloadDir(context, dir, { force: true });
+      }
+    });
+    return () => { unsubscribe(); };
+  }, []);
+
+  useEffect(() => {
+    const clientId = live.clientId;
+    if (!clientId || !home || state.home !== home) return;
+    const paths = declaredFsWatchPaths(state.expanded);
+    void requestFsWatch(clientId, home, paths)
+      .then(response => {
+        if (liveRef.current.clientId !== clientId) return;
+        if (stateRef.current.home !== home) return;
+        applyLive(acceptFsWatchResponse(liveRef.current, clientId, home, response));
+      })
+      .catch(() => {
+        // 监听声明失败时保持可浏览，手动刷新仍可用。
+      });
+  }, [home, live.clientId, state.home, state.expanded]);
 
   const toggleDir = (path: string) => {
     const current = stateRef.current;
@@ -120,5 +190,5 @@ export function useFsBrowser(home: string | null) {
     void loadPreview(context, previewPath);
   };
 
-  return { state, toggleDir, refreshDir, openFile, closeFile, retryPreview };
+  return { state, live, toggleDir, refreshDir, openFile, closeFile, retryPreview };
 }

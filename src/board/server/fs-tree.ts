@@ -20,6 +20,16 @@ export interface FsTreeListing {
   readonly truncated: boolean;
 }
 
+export interface FsWatchTarget {
+  readonly relative: string;
+  readonly dirReal: string;
+  readonly heavy: boolean;
+}
+
+export function isHeavyFsRelativePath(relative: string): boolean {
+  return relative.split("/").some(segment => HEAVY_DIR_NAMES.has(segment));
+}
+
 export interface FsFileContent {
   readonly home: string;
   readonly path: string;
@@ -123,6 +133,16 @@ function resolveContainedFile(rootReal: string, relative: string): { file: strin
   }
   if (!info.isFile()) throw fsError("Path is not a regular file", 400);
   return { file: real, size: info.size };
+}
+
+export function resolveFsWatchDirectory(
+  registeredHome: string,
+  rawPath: string | null | undefined,
+): FsWatchTarget {
+  const relative = normalizeFsRelativePath(rawPath);
+  const rootReal = openWorkspaceRoot(registeredHome);
+  const dirReal = resolveContainedDirectory(rootReal, relative);
+  return { relative, dirReal, heavy: isHeavyFsRelativePath(relative) };
 }
 
 function entryFor(rootReal: string, relative: string, name: string): FsTreeEntry | null {

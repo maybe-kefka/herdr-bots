@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { BTN_BASE, BTN_GHOST, BTN_SM, EMPTY_STATE } from "../../shared/ui/classes.js";
 import { Icon } from "../../shared/ui/Icon.js";
 import { fsEntrySummary } from "../../entities/fs-tree/model.js";
-import type { FsTreeEntry } from "../../entities/fs-tree/types.js";
+import type { FsTreeEntry, FsWatchState } from "../../entities/fs-tree/types.js";
+import { fsWatchStateLabel, type FsLiveState } from "./events.js";
 import {
   activeFlashPaths,
   buildVisibleRows,
@@ -50,6 +51,7 @@ function EntryRow({
   expanded,
   selected,
   flashing,
+  watchState,
   onToggleDir,
   onRefreshDir,
   onOpenFile,
@@ -61,6 +63,7 @@ function EntryRow({
   expanded: boolean;
   selected: boolean;
   flashing: boolean;
+  watchState?: FsWatchState;
   onToggleDir: (path: string) => void;
   onRefreshDir: (path: string) => void;
   onOpenFile: (path: string) => void;
@@ -129,6 +132,15 @@ function EntryRow({
             <Icon name="link" size={9} />链接
           </span>
         ) : null}
+        {isDir && watchState && watchState !== "watched" ? (
+          <span
+            class="shrink-0 rounded-[4px] border border-hairline bg-subtle px-1 text-[10px] leading-[1.4] text-attention"
+            data-fs-watch-state={watchState}
+            title={`${fsWatchStateLabel(watchState)}；可展开浏览并手动刷新`}
+          >
+            {fsWatchStateLabel(watchState)}
+          </span>
+        ) : null}
       </button>
       {isDir ? (
         <button
@@ -167,12 +179,14 @@ function NoticeRow({ row }: { row: VisibleTreeNoticeRow }) {
 
 export function FsTreeView({
   state,
+  live,
   onToggleDir,
   onRefreshDir,
   onOpenFile,
   onContextMenuRequest,
 }: {
   state: FsBrowserState;
+  live?: FsLiveState;
   onToggleDir: (path: string) => void;
   onRefreshDir: (path: string) => void;
   onOpenFile: (path: string) => void;
@@ -298,6 +312,7 @@ export function FsTreeView({
   const slice = virtualTreeSlice(rows.length, scrollState.scrollTop, scrollState.viewportHeight);
   const windowRows = visibleWindowRows(rows, slice);
   const selectedPath = navigation.selectedPath;
+  const rootWatchState = live?.watchStates[""];
   const empty = rows.length === 1 && rows[0]?.kind === "notice" && rows[0].path === "" && rows[0].notice === "空目录";
   const renderRow = (row: VisibleTreeRow) => {
     if (row.kind === "notice") return <NoticeRow key={row.key} row={row} />;
@@ -309,6 +324,7 @@ export function FsTreeView({
         expanded={row.expanded}
         selected={selectedPath === row.path}
         flashing={flashes.has(row.path)}
+        watchState={row.entry.kind === "dir" ? live?.watchStates[row.path] : undefined}
         onToggleDir={onToggleDir}
         onRefreshDir={onRefreshDir}
         onOpenFile={onOpenFile}
@@ -320,6 +336,23 @@ export function FsTreeView({
   const menu = navigation.contextMenu;
   return (
     <div class="relative flex min-h-0 flex-1 flex-col">
+      {rootWatchState && rootWatchState !== "watched" ? (
+        <div
+          class="mx-2 mb-1 flex items-center justify-between gap-2 rounded-sm border border-hairline bg-subtle px-2 py-1 text-[11px] text-muted"
+          data-fs-watch-root="true"
+          data-fs-watch-state={rootWatchState}
+          title={`根目录${fsWatchStateLabel(rootWatchState)}，可展开浏览并手动刷新`}
+        >
+          <span>根目录{fsWatchStateLabel(rootWatchState)}</span>
+          <button
+            type="button"
+            class={`${BTN_BASE} ${BTN_SM} ${BTN_GHOST} shrink-0 px-1.5 py-0.5`}
+            onClick={() => onRefreshDir("")}
+          >
+            刷新
+          </button>
+        </div>
+      ) : null}
       <div
         ref={scrollRef}
         class="min-h-0 flex-1 overflow-y-auto py-1 pb-16"
