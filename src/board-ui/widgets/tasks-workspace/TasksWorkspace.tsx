@@ -153,6 +153,7 @@ export function TasksWorkspace({
       ) : null}
       {selectedTask ? (
         <TaskDetailModal
+          key={selectedTask.id}
           task={selectedTask}
           onClose={() => setSelectedTaskId(null)}
           onTaskUpdated={onTaskUpdated}

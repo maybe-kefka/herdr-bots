@@ -60,6 +60,7 @@ export function previewOutput(args) {
     mode,
     terminalName: valueOf(args, "--name") ?? `auto-${target}`,
     scope: valueOf(args, "--scope") ?? null,
+    taskId: valueOf(args, "--task-id") ?? null,
     bot: { name: isTeam ? "beta" : target, role: isTeam ? "lead" : "", dir: "/secret/bot" },
     ...(isTeam ? { team: { team: target, role: "lead", bot: "beta", runId: "run-abc", spawn: ["worker"] } } : {}),
     launch: { cli: "pi", model: "model-x", thinking: "high", matchedBy: "default" },
@@ -89,7 +90,7 @@ export function receiptFor(args, terminal, watcher = null) {
 
 export async function createOfflineUi(t, options = {}) {
   const root = mkdtempSync(join(tmpdir(), "hb-offline-ui-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
   mkdirSync(join(root, "work"), { recursive: true });
   mkdirSync(join(root, "home"), { recursive: true });
   const work = realpathSync(join(root, "work"));

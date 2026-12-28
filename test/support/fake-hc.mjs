@@ -390,6 +390,7 @@ if (command === "connect") {
       lastMissed,
       lastStaleToken,
       lastInjectToken,
+      lastPushOutputToken: state.pushOutputToken === undefined ? null : state.pushOutputToken,
       timer: null,
       heartbeatTimer: null,
       emit,
@@ -398,6 +399,18 @@ if (command === "connect") {
       if (!eventsSub) return;
       const state = tryReadState();
       if (!state) return;
+      const pushOutputToken = state.pushOutputToken === undefined ? null : state.pushOutputToken;
+      if (pushOutputToken !== eventsSub.lastPushOutputToken) {
+        eventsSub.lastPushOutputToken = pushOutputToken;
+        const target = typeof state.pushOutputTerminal === "string" ? state.pushOutputTerminal : "";
+        const output = typeof state.pushOutputData === "string" ? state.pushOutputData : "";
+        if (output) {
+          for (const [channel, attachment] of attachments) {
+            if (target && attachment.terminal !== target) continue;
+            writeFrame(channel, 0, Buffer.from(output, "utf8"));
+          }
+        }
+      }
       const staleToken = state.staleEventToken === undefined ? null : state.staleEventToken;
       if (staleToken !== eventsSub.lastStaleToken) {
         eventsSub.lastStaleToken = staleToken;
