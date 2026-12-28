@@ -46,7 +46,7 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
     bot.role = team.role;
   }
   const mode = options.mode ?? team?.mode ?? bot.mode;
-  const cwd = options.cwd ? resolve(options.cwd) : team ? callerCwd : bot.dir;
+  const cwd = options.cwd ? resolve(options.cwd) : callerCwd;
 
   let repoContext = resolveRepoContext({
     cwd,
