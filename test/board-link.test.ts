@@ -521,7 +521,10 @@ test("SSE lifecycle exposes activeSessions, autoShutdown, idleGraceMs, shutdownA
   const sse = await openSse(info);
   t.after(async () => { await sse.close(); });
 
-  const initial = { activeSessions: 0, sessions: [], autoShutdown: true, idleGraceMs: 150, shutdownAt: null, staleBuild: false };
+  const initial = {
+    activeSessions: 0, sessions: [], autoShutdown: true, idleGraceMs: 150, shutdownAt: null, staleBuild: false,
+    activeWork: { deliveringAsks: 0, activeTasks: 0 },
+  };
   await waitFor(() => latestLifecycle(sse.events), value => JSON.stringify(value) === JSON.stringify(initial), 3000, "initial lifecycle SSE");
   const ready = sse.events.find(entry => entry.event === "ready");
   assert.deepEqual(ready?.data.lifecycle, initial);
@@ -567,11 +570,17 @@ test("SSE lifecycle exposes activeSessions, autoShutdown, idleGraceMs, shutdownA
 
   await post("/api/lifecycle/persist", {});
   await waitFor(() => latestLifecycle(sse.events),
-    value => JSON.stringify(value) === JSON.stringify({ activeSessions: 0, sessions: [], autoShutdown: false, idleGraceMs: 150, shutdownAt: null, staleBuild: false }),
+    value => JSON.stringify(value) === JSON.stringify({
+      activeSessions: 0, sessions: [], autoShutdown: false, idleGraceMs: 150, shutdownAt: null, staleBuild: false,
+      activeWork: { deliveringAsks: 0, activeTasks: 0 },
+    }),
     3000, "persist lifecycle");
   await delay(220);
   assert.ok(await healthOf(publicInfo), "persisted board stays alive past the idle grace");
-  assert.deepEqual((await healthOf(publicInfo))?.lifecycle, { activeSessions: 0, sessions: [], autoShutdown: false, idleGraceMs: 150, shutdownAt: null, staleBuild: false });
+  assert.deepEqual((await healthOf(publicInfo))?.lifecycle, {
+    activeSessions: 0, sessions: [], autoShutdown: false, idleGraceMs: 150, shutdownAt: null, staleBuild: false,
+    activeWork: { deliveringAsks: 0, activeTasks: 0 },
+  });
 });
 
 test("SSE lifecycle broadcasts passive reclamation for dead PIDs", async t => {

@@ -8,12 +8,14 @@ export function TriageList({
   items,
   selectedKey,
   anchorId,
+  sseConnected,
   onSelect,
 }: {
   heading: string;
   items: BoardItem[];
   selectedKey: string | null;
   anchorId: string | null;
+  sseConnected: boolean;
   onSelect: (key: string) => void;
 }) {
   return (
@@ -31,6 +33,7 @@ export function TriageList({
               item={item}
               active={selectedKey === key}
               anchorHighlight={anchorId === item.id}
+              sseConnected={sseConnected}
               onSelect={() => onSelect(key)}
             />
           );

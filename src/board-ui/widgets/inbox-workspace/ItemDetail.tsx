@@ -24,6 +24,7 @@ export function ItemDetail({
   activeFileKey,
   forwardTarget,
   visibleTerminals,
+  sseConnected,
   artifacts,
   onOpenFile,
   onDraftText,
@@ -40,6 +41,7 @@ export function ItemDetail({
   activeFileKey: string | null;
   forwardTarget: string;
   visibleTerminals: TerminalView[];
+  sseConnected: boolean;
   artifacts: ArtifactView[];
   onOpenFile: (item: BoardItem, path: string) => void;
   onDraftText: (key: string, fieldName: string, value: string) => void;
@@ -154,6 +156,7 @@ export function ItemDetail({
         <AnsweredDetail
           item={item}
           forwardTarget={forwardTarget}
+          sseConnected={sseConnected}
           onForwardTargetChange={target => onForwardTargetChange(key, target)}
           onDeliver={onDeliver}
           visibleTerminals={visibleTerminals}
