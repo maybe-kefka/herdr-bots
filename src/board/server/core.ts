@@ -13,6 +13,7 @@ import type { BoardTerminalSnapshot } from "../shared/terminal-types.js";
 import type { BoardServerInfo } from "../store/types.js";
 import { nowIso, parseCookies, tokenEquals } from "./http.js";
 import { BoardBuildSnapshot } from "./build-snapshot.js";
+import type { BoardLivenessEngine } from "./liveness.js";
 
 type SseReason = "reset" | "update";
 
@@ -68,6 +69,7 @@ export abstract class BoardServerCore {
   protected terminalSnapshot: BoardTerminalSnapshot;
   protected readonly buildSnapshot: BoardBuildSnapshot;
   protected buildMonitor: NodeJS.Timeout | null;
+  protected livenessEngine: BoardLivenessEngine | null = null;
   protected readonly options: CreateBoardServerOptions;
 
   constructor(options: CreateBoardServerOptions) {
