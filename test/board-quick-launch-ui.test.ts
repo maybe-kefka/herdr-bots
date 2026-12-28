@@ -13,7 +13,7 @@ import {
 import type { LaunchPreviewResponse, QuickLaunchResponse } from "../dist/board-ui/shared/api/endpoints.js";
 import type { WorkspaceCatalogPayload } from "../dist/board-ui/entities/workspace-catalog/types.js";
 import { joinWorkspacePath, relativeToWorkspace } from "../dist/board-ui/shared/lib/path.js";
-import { requestLaunchPreview, requestQuickLaunch } from "../dist/board-ui/shared/api/endpoints.js";
+import { fetchTasks, requestLaunchPreview, requestQuickLaunch } from "../dist/board-ui/shared/api/endpoints.js";
 
 const UI_ROOT = join(PACKAGE_ROOT, "src", "board-ui");
 const BUNDLED_DIR = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "assets", "board");
@@ -126,6 +126,7 @@ test("quick launch request body keeps only declared optional fields and trims va
     mode: "ro",
     launch: " nightly ",
     task: "  check receipt  ",
+    taskId: " task-demo ",
     scope: " receipt ",
     name: " ql-launch ",
   });
@@ -137,6 +138,7 @@ test("quick launch request body keeps only declared optional fields and trims va
     mode: "ro",
     launch: "nightly",
     task: "check receipt",
+    taskId: "task-demo",
     scope: "receipt",
     name: "ql-launch",
   });
@@ -267,6 +269,13 @@ test("quick launch endpoints post strict JSON bodies and propagate API errors", 
     response = { status: 403, body: { error: "Cannot widen a read-only target to rw" } as unknown as LaunchPreviewResponse };
     await assert.rejects(() => requestLaunchPreview({ ...body, mode: "rw" }), /Cannot widen a read-only target to rw/);
     await assert.rejects(() => requestQuickLaunch({ kind: "bot", home: "/ws", cwd: "/ws", bot: "alpha" }), /Cannot widen a read-only target to rw/);
+
+    response = { status: 200, body: { tasks: [{ id: "task-1", title: "Demo" }] } as unknown as LaunchPreviewResponse };
+    const tasks = await fetchTasks();
+    assert.equal(tasks.tasks[0]?.id, "task-1");
+    const taskCall = calls.find(call => call.input === "/api/tasks");
+    assert.ok(taskCall);
+    assert.equal(taskCall.init?.method, "GET");
   } finally {
     globalThis.fetch = original;
   }
@@ -295,11 +304,20 @@ test("quick launch UI wires shared modal, directory launch entries and same-view
   assert.match(modal, /终端名/);
   assert.match(modal, /DirectoryPicker/);
   assert.match(modal, /data-quick-launch-cwd="true"/);
-  assert.match(modal, /data-quick-launch-preview=\{?`?"ready"|data-quick-launch-preview="ready"/);
+  assert.match(modal, /data-quick-launch-target-grid="true"/);
+  assert.match(modal, /data-quick-launch-target=\{/);
+  assert.match(modal, /data-quick-launch-task-id="true"/);
+  assert.match(modal, /data-quick-launch-advanced-toggle="true"/);
+  assert.match(modal, /data-quick-launch-picker-toggle="true"/);
+  assert.match(modal, /data-quick-launch-preview="ready"/);
   assert.match(modal, /data-quick-launch-error="true"/);
+  assert.match(modal, /启动终端/);
+  assert.match(modal, /异步派发/);
   assert.match(modal, /fieldset disabled=\{launching\}/);
   assert.match(modal, /event\.key !== "Escape"/);
-  assert.match(modal, /requestLaunchPreview|useQuickLaunchForm/);
+  assert.match(modal, /useQuickLaunchForm/);
+  assert.equal(/aria-label="选择启动目标"/.test(modal), false, "native target select is removed");
+  assert.equal(/>\s*预览\s*</.test(modal), false, "manual preview button is removed");
 
   assert.match(form, /requestLaunchPreview/);
   assert.match(form, /requestQuickLaunch/);
@@ -314,6 +332,8 @@ test("quick launch UI wires shared modal, directory launch entries and same-view
   assert.match(endpoints, /\/api\/launch"/);
   assert.match(endpoints, /requestLaunchPreview/);
   assert.match(endpoints, /requestQuickLaunch/);
+  assert.match(endpoints, /\/api\/tasks/);
+  assert.match(endpoints, /fetchTasks/);
 
   assert.match(picker, /fetchFsTree/);
   assert.match(picker, /data-directory-picker="true"/);
@@ -348,8 +368,10 @@ test("quick launch UI wires shared modal, directory launch entries and same-view
   for (const marker of [
     "/api/launch/preview", "/api/launch", "快捷启动", "高级选项", "逐级选择目录",
     "data-quick-launch-modal", "data-quick-launch-cwd",
-    "data-quick-launch-preview", "data-quick-launch-error",
+    "data-quick-launch-target-grid", "data-quick-launch-target-card",
+    "data-quick-launch-task-id", "data-quick-launch-preview", "data-quick-launch-error",
     "data-directory-picker", "data-quick-launch-worktree", "关闭快捷启动弹窗", "启动中…",
+    "启动终端", "异步派发", "trust:",
   ]) {
     assert.ok(js.includes(marker), `bundled app.js must contain ${marker}`);
   }

@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { cliEntryPath } from "../store/index.js";
+import { cliEntryPath, readTask } from "../store/index.js";
 import { readJsonBody, sendJson } from "./http.js";
 import { BoardServerCatalogRoutes } from "./routes-catalog.js";
 import {
@@ -31,6 +31,19 @@ export abstract class BoardServerLaunchRoutes extends BoardServerCatalogRoutes {
       if (!registered) {
         sendJson(res, 404, { error: "workspace not registered" });
         return true;
+      }
+      if (parsed.value.taskId !== undefined) {
+        try {
+          const task = readTask(this.home, parsed.value.taskId);
+          if (task.status === "done") {
+            sendJson(res, 409, { error: "Task is already done" });
+            return true;
+          }
+        } catch (error) {
+          const statusCode = (error as { statusCode?: number }).statusCode ?? 400;
+          sendJson(res, statusCode, { error: error instanceof Error ? error.message : "Task not found" });
+          return true;
+        }
       }
       const context = await resolveQuickLaunchInput(parsed.value, registered, {
         env: this.env,

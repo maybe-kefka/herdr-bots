@@ -66,10 +66,8 @@ test("target entry launches from the files view and opens an interactive termina
   const cwdText = env.findByAttribute("data-quick-launch-cwd", "true");
   assert.equal(cwdText.textContent.trim(), fixture.work);
   await selectModalTarget(env, "beta");
-  const previewButton = modal.querySelectorAll("button").find(button => button.textContent.trim() === "预览");
-  env.click(previewButton);
   await waitFor("preview summary", () => env.findByAttribute("data-quick-launch-preview", "ready"));
-  assert.match(modal.textContent, /Bot beta/);
+  assert.equal(env.findByAttribute("data-quick-launch-target", "bot:beta").getAttribute("aria-pressed"), "true");
   assert.match(modal.textContent, /model-x/);
   env.click(modal.querySelector('[data-quick-launch-submit="true"]'));
 
@@ -87,18 +85,14 @@ test("target entry launches from the files view and opens an interactive termina
   await waitFor("interactive drawer state", () => env.findByAttribute("data-state", "interactive"));
 });
 
-function modalButton(env, text) {
-  const modal = env.findByAttribute("data-quick-launch-modal", "true");
-  assert.ok(modal);
-  return modal.querySelectorAll("button").find(button => button.textContent.trim() === text);
-}
-
 async function selectModalTarget(env, name) {
-  const select = env.findByAttribute("aria-label", "选择启动目标");
-  assert.ok(select);
-  select.value = name;
-  env.fire(select, "change");
-  await waitFor(`target ${name} selected`, () => select.value === name);
+  const card = await waitFor(`target card ${name}`, () =>
+    env.findAll(env.root, element => {
+      const key = element.getAttribute("data-quick-launch-target");
+      return key !== null && (key === name || key.endsWith(`:${name}`));
+    }).at(0));
+  env.click(card);
+  await waitFor(`target ${name} selected`, () => card.getAttribute("aria-pressed") === "true");
 }
 
 test("directory entries prefill workspace, directory and kind and reuse the launch drawer", async t => {
@@ -123,7 +117,6 @@ test("directory entries prefill workspace, directory and kind and reuse the laun
   assert.equal(env.findByAttribute("data-quick-launch-kind", "bot").getAttribute("aria-selected"), "true");
   assert.equal(env.findByAttribute("data-quick-launch-cwd", "true").textContent.trim(), join(fixture.work, "src"));
   await selectModalTarget(env, "alpha");
-  env.click(modalButton(env, "预览"));
   await waitFor("directory preview ready", () => env.findByAttribute("data-quick-launch-preview", "ready"));
   env.click(modal.querySelector('[data-quick-launch-submit="true"]'));
   await waitFor("alpha drawer", () => env.findByAttribute("aria-label", "终端检视器")?.textContent.includes("t9933"));
@@ -143,9 +136,9 @@ test("directory entries prefill workspace, directory and kind and reuse the laun
   assert.equal(env.findByAttribute("data-quick-launch-kind", "team").getAttribute("aria-selected"), "true");
   assert.equal(env.findByAttribute("data-quick-launch-cwd", "true").textContent.trim(), join(fixture.work, "docs"));
   await selectModalTarget(env, "crew");
-  env.click(modalButton(env, "预览"));
   await waitFor("team preview ready", () => env.findByAttribute("data-quick-launch-preview", "ready"));
-  assert.match(teamModal.textContent, /Team crew/);
+  assert.equal(env.findByAttribute("data-quick-launch-target", "team:crew").getAttribute("aria-pressed"), "true");
+  assert.match(teamModal.textContent, /Crew team/);
   env.click(teamModal.querySelector('[data-quick-launch-submit="true"]'));
   await waitFor("team drawer target", () => env.findByAttribute("aria-label", "终端检视器")?.textContent.includes("t9922"));
   const drawer = env.findByAttribute("aria-label", "终端检视器");
@@ -740,7 +733,6 @@ async function launchBetaAndWaitDrawer(env) {
   env.click(launchEntry);
   const modal = await waitFor("quick launch modal", () => env.findByAttribute("data-quick-launch-modal", "true"));
   await selectModalTarget(env, "beta");
-  env.click(modalButton(env, "预览"));
   await waitFor("preview summary", () => env.findByAttribute("data-quick-launch-preview", "ready"));
   env.click(modal.querySelector('[data-quick-launch-submit="true"]'));
   const drawer = await waitFor("drawer opens", () => env.findByAttribute("aria-label", "终端检视器"));
@@ -1070,7 +1062,6 @@ test("narrow files view and non-files views keep a closable overlay backdrop tha
     inbox.env.findByAttribute("data-asset-launch", "bot:beta"));
   inbox.env.click(launchEntry);
   const modal = await waitFor("quick launch modal", () => inbox.env.findByAttribute("data-quick-launch-modal", "true"));
-  inbox.env.click(modalButton(inbox.env, "预览"));
   await waitFor("preview summary", () => inbox.env.findByAttribute("data-quick-launch-preview", "ready"));
   inbox.env.click(modal.querySelector('[data-quick-launch-submit="true"]'));
   const inboxDrawer = await waitFor("inbox drawer opens", () => inbox.env.findByAttribute("aria-label", "终端检视器"));

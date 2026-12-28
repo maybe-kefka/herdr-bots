@@ -46,6 +46,7 @@ export interface QuickLaunchState {
   readonly mode: QuickLaunchMode;
   readonly launch: string;
   readonly task: string;
+  readonly taskId: string;
   readonly scope: string;
   readonly name: string;
   readonly advancedOpen: boolean;
@@ -55,7 +56,7 @@ export interface QuickLaunchState {
 }
 
 export type QuickLaunchFieldPatch = Partial<
-  Pick<QuickLaunchState, "targetName" | "cwd" | "mode" | "launch" | "task" | "scope" | "name">
+  Pick<QuickLaunchState, "targetName" | "cwd" | "mode" | "launch" | "task" | "taskId" | "scope" | "name">
 >;
 
 const IDLE_PREVIEW: PreviewSlot = { status: "idle", requestId: 0, key: null, summary: null, error: null };
@@ -73,6 +74,7 @@ export function createQuickLaunchState(prompt: QuickLaunchPrompt): QuickLaunchSt
     mode: "",
     launch: "",
     task: "",
+    taskId: "",
     scope: "",
     name: "",
     advancedOpen: false,
@@ -90,6 +92,7 @@ export function buildLaunchRequestBody(state: QuickLaunchState): QuickLaunchRequ
     ...(state.mode ? { mode: state.mode } : {}),
     ...(state.launch.trim() ? { launch: state.launch.trim() } : {}),
     ...(state.task.trim() ? { task: state.task.trim() } : {}),
+    ...(state.taskId.trim() ? { taskId: state.taskId.trim() } : {}),
     ...(state.scope.trim() ? { scope: state.scope.trim() } : {}),
     ...(state.name.trim() ? { name: state.name.trim() } : {}),
   };
@@ -101,6 +104,15 @@ export function buildLaunchRequestBody(state: QuickLaunchState): QuickLaunchRequ
 
 export function launchRequestKey(body: QuickLaunchRequestBody): string {
   return JSON.stringify(body);
+}
+
+export function formatPreviewSummary(summary: LaunchPreviewResponse, fallbackTaskId = ""): string {
+  const preset = summary.launchPreset ?? summary.matchedBy ?? "default";
+  const model = summary.model ?? summary.provider ?? "default";
+  const boundTask = summary.taskId ?? (fallbackTaskId.trim() || null);
+  const parts = [summary.cli, `${preset}/${model}`, summary.mode, `trust:${summary.trust}`];
+  if (boundTask) parts.push(boundTask);
+  return parts.join(" · ");
 }
 
 export function currentRequestKey(state: QuickLaunchState): string | null {

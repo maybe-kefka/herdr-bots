@@ -143,11 +143,11 @@ export function fetchWorkspaceCatalog(home: string, signal?: AbortSignal): Promi
 export type QuickLaunchRequestBody =
   | {
     kind: "bot"; home: string; cwd: string; bot: string;
-    mode?: "ro" | "rw"; launch?: string; task?: string; scope?: string; name?: string;
+    mode?: "ro" | "rw"; launch?: string; task?: string; taskId?: string; scope?: string; name?: string;
   }
   | {
     kind: "team"; home: string; cwd: string; team: string;
-    mode?: "ro" | "rw"; launch?: string; task?: string; scope?: string; name?: string;
+    mode?: "ro" | "rw"; launch?: string; task?: string; taskId?: string; scope?: string; name?: string;
   };
 
 export type LaunchPreviewResponse = QuickLaunchPreviewResult;

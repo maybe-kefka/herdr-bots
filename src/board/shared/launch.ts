@@ -17,6 +17,7 @@ export interface QuickLaunchPreviewResult {
   readonly matchedBy: string | null;
   readonly name: string | null;
   readonly scope: string | null;
+  readonly taskId?: string | null;
 }
 
 export interface QuickLaunchReceipt {

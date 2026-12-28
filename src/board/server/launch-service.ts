@@ -6,6 +6,7 @@ import {
   type BoardCatalogExecutor,
 } from "../store/index.js";
 import type { QuickLaunchPreviewResult, QuickLaunchReceipt } from "../shared/launch.js";
+import { isTaskId } from "../shared/tasks.js";
 
 export type { QuickLaunchPreviewResult, QuickLaunchReceipt } from "../shared/launch.js";
 
@@ -40,6 +41,7 @@ export interface ParsedQuickLaunchBody {
   readonly mode?: "ro" | "rw";
   readonly launch?: string;
   readonly task?: string;
+  readonly taskId?: string;
   readonly scope?: string;
   readonly name?: string;
 }
@@ -57,7 +59,7 @@ const IDENTIFIER = /^[a-z0-9][a-z0-9_-]*$/;
 const SCOPE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const TERMINAL_NAME = /^[a-z0-9][a-z0-9._-]{0,31}$/;
 const TERMINAL_ID_LIKE = /^t\d+$/;
-const BASE_KEYS = ["kind", "home", "cwd", "mode", "launch", "task", "scope", "name"] as const;
+const BASE_KEYS = ["kind", "home", "cwd", "mode", "launch", "task", "taskId", "scope", "name"] as const;
 const MAX_TASK_LENGTH = 8000;
 const PREVIEW_TIMEOUT_MS = 15000;
 const LAUNCH_TIMEOUT_MS = 40000;
@@ -118,6 +120,11 @@ export function parseQuickLaunchBody(body: Record<string, unknown>): ValidationR
     }
     task = trimmed;
   }
+  let taskId: string | undefined;
+  if (body.taskId !== undefined) {
+    if (!isTaskId(body.taskId)) return invalid(400, "Invalid taskId");
+    taskId = body.taskId;
+  }
   const launch = optionalIdentifier(body, "launch");
   if (!launch.ok) return launch;
   const scope = optionalIdentifier(body, "scope");
@@ -135,6 +142,7 @@ export function parseQuickLaunchBody(body: Record<string, unknown>): ValidationR
       ...(mode !== undefined ? { mode } : {}),
       ...(launch.value !== undefined ? { launch: launch.value } : {}),
       ...(task !== undefined ? { task } : {}),
+      ...(taskId !== undefined ? { taskId } : {}),
       ...(scope.value !== undefined ? { scope: scope.value } : {}),
       ...(name.value !== undefined ? { name: name.value } : {}),
     },
@@ -216,6 +224,7 @@ export function buildLaunchCliArgs(input: QuickLaunchInput, phase: LaunchPhase):
   if (input.task !== undefined) args.push("--async", "--task", input.task);
   if (input.mode !== undefined) args.push("--mode", input.mode);
   if (input.launch !== undefined) args.push("--launch", input.launch);
+  if (input.taskId !== undefined) args.push("--task-id", input.taskId);
   if (input.scope !== undefined) args.push("--scope", input.scope);
   if (input.name !== undefined) args.push("--name", input.name);
   args.push("--json");
@@ -299,6 +308,7 @@ export function parseLaunchPreview(stdout: string): QuickLaunchPreviewResult | n
     matchedBy: safeString(launch?.matchedBy),
     name: safeString(parsed.terminalName),
     scope: safeString(parsed.scope),
+    taskId: safeString(parsed.taskId),
   };
 }
 
