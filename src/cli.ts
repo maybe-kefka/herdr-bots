@@ -47,7 +47,7 @@ export function createProgram(passthrough: string[] = []): Command {
 
 function supportsPassthrough(argv: string[]): boolean {
   const command = argv[2];
-  if (command === "run" || command === "resolve") return true;
+  if (command === "run" || command === "resolve" || command === "exec") return true;
   return command === "team" && (argv[3] === "run" || argv[3] === "resolve");
 }
 
@@ -62,7 +62,7 @@ export async function runCli(argv: string[] = process.argv): Promise<void> {
     const mainArgv = delimiter === -1 ? argv : argv.slice(0, delimiter);
     const passthrough = delimiter === -1 ? [] : argv.slice(delimiter + 1);
     if (passthrough.length > 0 && !supportsPassthrough(mainArgv)) {
-      throw new Error('Arguments after "--" are only supported for run, resolve, team run and team resolve.');
+      throw new Error('Arguments after "--" are only supported for run, resolve, exec, team run and team resolve.');
     }
     const program = createProgram(passthrough);
     await program.parseAsync(mainArgv);

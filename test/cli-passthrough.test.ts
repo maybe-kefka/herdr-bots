@@ -280,7 +280,7 @@ test("team run and team resolve forward passthrough and npm keeps the second del
 
   const unsupported = await cliRun(["config", "--home", home, "--", "--foo"], home, env);
   assert.notEqual(unsupported.status, 0);
-  assert.match(unsupported.stderr, /only supported for run, resolve, team run and team resolve/);
+  assert.match(unsupported.stderr, /only supported for run, resolve, exec, team run and team resolve/);
 
   const npmEnv = npmSandbox(root);
   const npmRes = spawnSync(process.execPath, [
