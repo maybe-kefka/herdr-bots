@@ -12,6 +12,9 @@ import {
   type SnapshotFenceState,
 } from "./snapshot.js";
 import { parseSseData, parseSseReason } from "./sse.js";
+import {
+  isBoardFsEvent, publishFsConnection, publishFsDisconnect, publishFsEvent,
+} from "../../shared/lib/fs-stream.js";
 
 export function useBoardStream({ onError, onReset }: { onError: (error: unknown) => void; onReset?: () => void }) {
   const [hostHome, setHostHome] = useState<string | null>(null);
@@ -192,7 +195,10 @@ export function useBoardStream({ onError, onReset }: { onError: (error: unknown)
     }
     const source = new EventSource("/api/events");
     source.onopen = () => setSseConnected(true);
-    source.onerror = () => setSseConnected(false);
+    source.onerror = () => {
+      setSseConnected(false);
+      publishFsDisconnect();
+    };
     source.addEventListener("ready", event => {
       const data = parseSseData<Record<string, unknown> & BoardLifecyclePayload>(event);
       if (!data) return;
@@ -200,6 +206,13 @@ export function useBoardStream({ onError, onReset }: { onError: (error: unknown)
       applyWorkspaces(data as { hostHome?: string; workspaces?: string[] });
       applyLifecycle(data);
       applyArtifacts(data as { hostHome?: string; workspaces?: string[]; artifacts?: ArtifactView[] }, requestedAt);
+      if (typeof data.clientId === "string" && data.clientId) {
+        publishFsConnection(data.clientId, typeof data.fsSeq === "number" ? data.fsSeq : 0);
+      }
+    });
+    source.addEventListener("fs", event => {
+      const data = parseSseData<unknown>(event);
+      if (isBoardFsEvent(data)) publishFsEvent(data);
     });
     source.addEventListener("lifecycle", event => {
       const data = parseSseData(event);
@@ -235,6 +248,7 @@ export function useBoardStream({ onError, onReset }: { onError: (error: unknown)
     return () => {
       disposed = true;
       clearInterval(timer);
+      publishFsDisconnect();
       source.close();
     };
   }, []);

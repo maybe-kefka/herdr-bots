@@ -1,11 +1,14 @@
 import { createHash } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { BoardFilePreviewError } from "../store/index.js";
-import { sendJson } from "./http.js";
+import type { BoardFsEvent } from "../shared/fs-tree.js";
+import { readJsonBody, sendJson } from "./http.js";
 import { BoardServerUnified } from "./unified.js";
 import {
   FS_TREE_DEFAULT_LIMIT, listFsTree, readFsFilePreview, readFsFileRaw,
 } from "./fs-tree.js";
+import { BoardFsWatchHub, type FsWatchStats } from "./fs-watch.js";
+import type { CreateBoardServerOptions } from "./types.js";
 
 function listingEtag(listing: unknown): string {
   const digest = createHash("sha256").update(JSON.stringify(listing)).digest("base64url").slice(0, 27);
@@ -35,11 +38,81 @@ function sendFsError(res: ServerResponse, error: unknown): void {
   sendJson(res, statusCode, { error: error instanceof Error ? error.message : String(error) });
 }
 
-// 受控工作区文件树与只读文件预览路由（注册校验、只读方法限制）。
+function parseWatchRequest(body: Record<string, unknown>): { clientId: string; home: string; paths: string[] } {
+  const bad = (message: string): never => {
+    throw Object.assign(new Error(message), { statusCode: 400 });
+  };
+  const { clientId, home, paths } = body;
+  if (typeof clientId !== "string" || !clientId.trim() || clientId.length > 256 || clientId.includes("\0")) {
+    bad("Invalid clientId");
+  }
+  if (typeof home !== "string" || !home.trim() || home.length > 4096 || home.includes("\0")) {
+    bad("Invalid home");
+  }
+  if (!Array.isArray(paths) || paths.length > 4096) bad("Expected a paths array");
+  const list = paths as unknown[];
+  if (list.some(entry => typeof entry !== "string" || entry.length > 4096)) {
+    bad("Invalid watch path");
+  }
+  return { clientId: clientId as string, home: home as string, paths: list as string[] };
+}
+
+// 受控工作区文件树、只读预览与按展开目录共享 watch 路由（注册校验、方法限制）。
 export abstract class BoardServerFsRoutes extends BoardServerUnified {
+  protected readonly fsWatch: BoardFsWatchHub;
+
+  constructor(options: CreateBoardServerOptions) {
+    super(options);
+    this.fsWatch = new BoardFsWatchHub({
+      limit: options.fsWatchLimit,
+      supported: options.fsWatchSupported,
+      overflowThreshold: options.fsWatchOverflowThreshold,
+      emit: event => this.broadcastFsEvent(event),
+    });
+    this.stopHooks.push(() => this.fsWatch.stop());
+  }
+
+  fsWatchStats(): FsWatchStats {
+    return this.fsWatch.stats();
+  }
+
+  protected broadcastFsEvent(event: BoardFsEvent): void {
+    const frame = `event: fs\ndata: ${JSON.stringify(event)}\n\n`;
+    for (const client of [...this.sseClients]) {
+      try {
+        if (client.writableEnded) throw new Error("closed");
+        client.write(frame);
+      } catch {
+        this.sseClients.delete(client);
+        const timer = this.sseTimers.get(client);
+        if (timer) clearInterval(timer);
+        this.sseTimers.delete(client);
+      }
+    }
+  }
+
   protected async handleFsApi(
     req: IncomingMessage, res: ServerResponse, url: URL, method: string, pathname: string,
   ): Promise<boolean> {
+    if (pathname === "/api/fs/watch") {
+      if (method !== "POST") {
+        sendJson(res, 405, { error: "method not allowed" });
+        return true;
+      }
+      try {
+        const parsed = parseWatchRequest(await readJsonBody(req));
+        const registered = this.findRegistered(parsed.home);
+        if (!registered) {
+          sendJson(res, 403, { error: "workspace not registered" });
+          return true;
+        }
+        sendJson(res, 200, this.fsWatch.updateWatch(parsed.clientId, registered, parsed.paths));
+      } catch (error) {
+        sendFsError(res, error);
+      }
+      return true;
+    }
+
     if (pathname === "/api/fs/tree") {
       if (method !== "GET") {
         sendJson(res, 405, { error: "method not allowed" });

@@ -26,7 +26,31 @@ export interface FsBrowserState {
   readonly expanded: ReadonlySet<string>;
   readonly dirs: Readonly<Record<string, FsDirState>>;
   readonly preview: FsPreviewState | null;
+  readonly flashes: Readonly<Record<string, number>>;
 }
+
+export const FS_ROW_FLASH_MS = 2600;
+
+export interface VisibleTreeRowBase {
+  readonly key: string;
+  readonly depth: number;
+  readonly path: string;
+  readonly parentPath: string | null;
+}
+
+export interface VisibleTreeEntryRow extends VisibleTreeRowBase {
+  readonly kind: "entry";
+  readonly entry: FsTreeEntry;
+  readonly expanded: boolean;
+}
+
+export interface VisibleTreeNoticeRow extends VisibleTreeRowBase {
+  readonly kind: "notice";
+  readonly notice: string;
+  readonly tone: "muted" | "error" | "warn";
+}
+
+export type VisibleTreeRow = VisibleTreeEntryRow | VisibleTreeNoticeRow;
 
 export interface FsRequestContext {
   readonly home: string;
@@ -55,6 +79,7 @@ export function createFsBrowserState(home: string | null): FsBrowserState {
     expanded: new Set([ROOT_DIR]),
     dirs: {},
     preview: null,
+    flashes: {},
   };
 }
 
@@ -66,6 +91,7 @@ export function switchHome(state: FsBrowserState, home: string | null): FsBrowse
     expanded: new Set([ROOT_DIR]),
     dirs: {},
     preview: null,
+    flashes: {},
   };
 }
 
@@ -123,7 +149,7 @@ export function acceptDirResponse(
   context: FsRequestContext,
   path: string,
   data: FsTreeLoadData,
-  options: { etag?: string | null; loadedAt?: number } = {},
+  options: { etag?: string | null; loadedAt?: number; now?: number } = {},
 ): FsBrowserState {
   if (!matchesContext(state, context)) return state;
   const previous = state.dirs[path];
@@ -136,7 +162,17 @@ export function acceptDirResponse(
     etag: options.etag ?? previous?.etag ?? null,
     loadedAt: options.loadedAt ?? Date.now(),
   };
-  return { ...state, dirs: { ...state.dirs, [path]: next } };
+  let flashes = state.flashes;
+  if (previous && previous.loadedAt !== null) {
+    const changed = diffFsEntries(previous.entries, data.entries);
+    if (changed.length > 0) {
+      const now = options.now ?? Date.now();
+      const updated = { ...flashes };
+      for (const changedPath of changed) updated[changedPath] = now;
+      flashes = updated;
+    }
+  }
+  return { ...state, flashes, dirs: { ...state.dirs, [path]: next } };
 }
 
 export function acceptDirNotModified(
@@ -228,10 +264,37 @@ export function dirNotice(dir: FsDirState | undefined): { text: string; tone: "m
   return null;
 }
 
-export function buildFsRows(state: FsBrowserState): FsTreeRow[] {
-  const rows: FsTreeRow[] = [];
+function entrySignature(entry: FsTreeEntry): string {
+  const shared = `${entry.symlink}:${entry.heavy}:${entry.hidden}:${entry.mtimeMs}`;
+  return entry.kind === "dir" ? `dir:${shared}` : `file:${shared}:${entry.size}`;
+}
+
+export function diffFsEntries(previous: readonly FsTreeEntry[], next: readonly FsTreeEntry[]): string[] {
+  const old = new Map(previous.map(entry => [entry.path, entrySignature(entry)]));
+  return next.filter(entry => old.get(entry.path) !== entrySignature(entry)).map(entry => entry.path);
+}
+
+export function activeFlashPaths(state: FsBrowserState, now: number): ReadonlySet<string> {
+  const active = new Set<string>();
+  for (const [path, at] of Object.entries(state.flashes)) {
+    if (now - at < FS_ROW_FLASH_MS) active.add(path);
+  }
+  return active;
+}
+
+export function expireFlashes(state: FsBrowserState, now: number): FsBrowserState {
+  const entries = Object.entries(state.flashes);
+  const kept = entries.filter(([, at]) => now - at < FS_ROW_FLASH_MS);
+  if (kept.length === entries.length) return state;
+  const flashes: Record<string, number> = {};
+  for (const [path, at] of kept) flashes[path] = at;
+  return { ...state, flashes };
+}
+
+export function buildVisibleRows(state: FsBrowserState): VisibleTreeRow[] {
+  const rows: VisibleTreeRow[] = [];
   const pushNotice = (path: string, depth: number, notice: string, tone: "muted" | "error" | "warn") => {
-    rows.push({ kind: "notice", depth, path, notice, tone });
+    rows.push({ kind: "notice", key: `notice:${path}:${notice}`, depth, path, parentPath: null, notice, tone });
   };
   const visit = (dirPath: string, depth: number): void => {
     const dir = state.dirs[dirPath];
@@ -251,8 +314,17 @@ export function buildFsRows(state: FsBrowserState): FsTreeRow[] {
       return;
     }
     for (const entry of dir.entries) {
-      rows.push({ kind: "entry", depth, path: entry.path, entry });
-      if (entry.kind === "dir" && isExpanded(state, entry.path)) visit(entry.path, depth + 1);
+      const expanded = entry.kind === "dir" && isExpanded(state, entry.path);
+      rows.push({
+        kind: "entry",
+        key: `entry:${entry.path}`,
+        depth,
+        path: entry.path,
+        parentPath: dirPath === ROOT_DIR ? null : dirPath,
+        entry,
+        expanded,
+      });
+      if (entry.kind === "dir" && expanded) visit(entry.path, depth + 1);
     }
     if (dir.status === "ready" && dir.truncated) {
       pushNotice(dirPath, depth, `已截断：显示 ${dir.entries.length} / 共 ${dir.total} 项`, "warn");
@@ -260,6 +332,12 @@ export function buildFsRows(state: FsBrowserState): FsTreeRow[] {
   };
   visit(ROOT_DIR, 0);
   return rows;
+}
+
+export function buildFsRows(state: FsBrowserState): FsTreeRow[] {
+  return buildVisibleRows(state).map((row): FsTreeRow => row.kind === "entry"
+    ? { kind: "entry", depth: row.depth, path: row.path, entry: row.entry }
+    : { kind: "notice", depth: row.depth, path: row.path, notice: row.notice, tone: row.tone });
 }
 
 export function expandedPaths(state: FsBrowserState): string[] {

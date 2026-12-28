@@ -1,6 +1,6 @@
 import { api } from "./client.js";
 import type {
-  FsFilePreviewResponse, FsTreeResponse,
+  FsFilePreviewResponse, FsTreeResponse, FsWatchResponse,
 } from "../../../board/shared/fs-tree.js";
 
 export interface BoardWorkspacesPayload {
@@ -237,6 +237,15 @@ export async function fetchFsTree(
 
 export function fetchFsFile(home: string, path: string): Promise<FsFilePreviewResponse> {
   return api<FsFilePreviewResponse>(`/api/fs/file?home=${encodeURIComponent(home)}&path=${encodeURIComponent(path)}`);
+}
+
+export function requestFsWatch(
+  clientId: string, home: string, paths: readonly string[],
+): Promise<FsWatchResponse> {
+  return api<FsWatchResponse>("/api/fs/watch", {
+    method: "POST",
+    body: { clientId, home, paths },
+  });
 }
 
 export function requestKillTerminal(address: string): Promise<unknown> {

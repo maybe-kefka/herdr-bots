@@ -240,7 +240,9 @@ export abstract class BoardServerWorkspaceRoutes extends BoardServerLaunchRoutes
       this.refreshTerminals("sse-initial");
       const lifecycle = this.lifecycleSnapshot();
       const artifacts = this.collectArtifactViews();
-      res.write(`event: ready\ndata: ${JSON.stringify({ pid: process.pid, home: this.home, hostHome: this.home, lifecycle, artifacts, reason: "reset" })}\n\n`);
+      const clientId = this.fsWatch.openClient();
+      const fsSeq = this.fsWatch.currentSeq();
+      res.write(`event: ready\ndata: ${JSON.stringify({ pid: process.pid, home: this.home, hostHome: this.home, lifecycle, artifacts, clientId, fsSeq, reason: "reset" })}\n\n`);
       res.write(`event: workspaces\ndata: ${JSON.stringify({ hostHome: this.home, workspaces: [...this.workspaces], reason: "reset" })}\n\n`);
       res.write(`event: items\ndata: ${JSON.stringify({ hostHome: this.home, items: this.collectItems(), lifecycle, reason: "reset" })}\n\n`);
       res.write(`event: artifacts\ndata: ${JSON.stringify({ hostHome: this.home, workspaces: [...this.workspaces], artifacts, reason: "reset" })}\n\n`);
@@ -252,11 +254,15 @@ export abstract class BoardServerWorkspaceRoutes extends BoardServerLaunchRoutes
       }, 15000);
       heartbeat.unref?.();
       this.sseTimers.set(res, heartbeat);
+      let cleaned = false;
       const cleanup = () => {
+        if (cleaned) return;
+        cleaned = true;
         this.sseClients.delete(res);
         const timer = this.sseTimers.get(res);
         if (timer) clearInterval(timer);
         this.sseTimers.delete(res);
+        this.fsWatch.releaseClient(clientId);
       };
       req.on("close", cleanup);
       res.on("close", cleanup);
