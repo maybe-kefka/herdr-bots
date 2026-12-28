@@ -2,17 +2,36 @@ import { hcGetTerminal, hcRun } from "../hc/cli.js";
 import { isRecord } from "../store/index.js";
 import { parseHcCliResult } from "../store/hc-cli-result.js";
 import type { BoardItem } from "../store/types.js";
-import { normalizedStatus } from "./terminal-view.js";
+import { RunStallTracker } from "./liveness-run.js";
+import {
+  candidateFor,
+  exitDescription,
+  isCrashState,
+  isIdleStatus,
+  isWaiting,
+  LIVENESS_INBOX_SEQ,
+  LIVENESS_NUDGED_SEQ,
+  LIVENESS_PROGRESS_SEQ,
+  LIVENESS_RUN_STALLED_SIG,
+  LIVENESS_STALLED_SEQ,
+  LIVENESS_STATE,
+  parseSeq,
+  toTerminal,
+  type LivenessTerminal,
+} from "./liveness-state.js";
 
-export const LIVENESS_INBOX_SEQ = "bots.inbox_seq";
-export const LIVENESS_PROGRESS_SEQ = "bots.progress_seq";
-export const LIVENESS_NUDGED_SEQ = "bots.nudged_seq";
-export const LIVENESS_STALLED_SEQ = "bots.stalled_seq";
-export const LIVENESS_STATE = "bots.state";
+export {
+  LIVENESS_INBOX_SEQ,
+  LIVENESS_NUDGED_SEQ,
+  LIVENESS_PROGRESS_SEQ,
+  LIVENESS_RUN_STALLED_SIG,
+  LIVENESS_STALLED_SEQ,
+  LIVENESS_STATE,
+};
 export const DEFAULT_LIVENESS_IDLE_DEBOUNCE_MS = 5000;
 export const DEFAULT_LIVENESS_CHECK_INTERVAL_MS = 1000;
 
-export type LivenessNoticeKind = "nudge" | "stalled" | "crashed";
+export type LivenessNoticeKind = "nudge" | "stalled" | "crashed" | "run_stalled";
 
 export interface LivenessDiagnostic {
   kind: LivenessNoticeKind;
@@ -31,112 +50,6 @@ export interface LivenessEngineOptions {
   getItems: () => BoardItem[];
   now?: () => number;
   logError?: (message: string) => void;
-}
-
-interface LivenessTerminal {
-  raw: Record<string, unknown>;
-  address: string;
-  name: string | null;
-  kind: string | null;
-  state: string;
-  status: string | null;
-  labels: Record<string, string>;
-}
-
-interface LivenessCandidate {
-  owner: string | null;
-  replyTo: string | null;
-  reportTarget: string | null;
-  scope: string;
-}
-
-function parseSeq(value: string | undefined): number {
-  if (!value) return 0;
-  const trimmed = value.trim();
-  if (!/^\d+$/.test(trimmed)) return 0;
-  const parsed = Number(trimmed);
-  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : 0;
-}
-
-function normalizeLabels(raw: Record<string, unknown>): Record<string, string> {
-  if (!isRecord(raw.labels)) return {};
-  const labels: Record<string, string> = {};
-  for (const [key, value] of Object.entries(raw.labels)) {
-    if (value !== null && value !== undefined) labels[key] = String(value);
-  }
-  return labels;
-}
-
-function toTerminal(raw: Record<string, unknown>): LivenessTerminal {
-  const labels = normalizeLabels(raw);
-  const status = normalizedStatus(raw, null);
-  return {
-    raw,
-    address: typeof raw.address === "string" ? raw.address : "",
-    name: typeof raw.name === "string" && raw.name ? raw.name : null,
-    kind: labels.kind ?? null,
-    state: typeof raw.state === "string" && raw.state ? raw.state : "unknown",
-    status: status ? status.trim().toLowerCase() : null,
-    labels,
-  };
-}
-
-function referencesTerminal(token: string | undefined, terminal: { address: string; name: string | null }): boolean {
-  if (!token) return false;
-  return token === terminal.address || (terminal.name !== null && token === terminal.name);
-}
-
-function localTargetToken(token: string | undefined, self: { address: string; name: string | null }): string | null {
-  const trimmed = typeof token === "string" ? token.trim() : "";
-  if (!trimmed || trimmed.includes("/") || trimmed.includes("\0")) return null;
-  if (trimmed === self.address || (self.name !== null && trimmed === self.name)) return null;
-  return trimmed;
-}
-
-function candidateFor(node: LivenessTerminal): LivenessCandidate | null {
-  if (node.kind !== "agent" || !node.address || node.address.includes("/")) return null;
-  const owner = localTargetToken(node.labels.owner, node);
-  const replyTo = localTargetToken(node.labels.reply_to, node);
-  if (!owner && !replyTo) return null;
-  const scope = node.labels.scope?.trim() || "-";
-  return { owner, replyTo, reportTarget: owner ?? replyTo, scope };
-}
-
-function isIdleStatus(status: string | null): boolean {
-  return status === "idle" || status === "done";
-}
-
-function isCrashState(node: LivenessTerminal): boolean {
-  return node.state === "finished" || node.status === "error";
-}
-
-function exitDescription(node: LivenessTerminal): string {
-  const raw = node.raw;
-  const code = raw.exit_code ?? raw.exitCode;
-  if (typeof code === "number" && Number.isFinite(code)) return String(code);
-  if (typeof code === "string" && code.trim()) return code.trim();
-  if (typeof raw.reason === "string" && raw.reason.trim()) return raw.reason.trim();
-  if (typeof raw.signal === "string" && raw.signal.trim()) return raw.signal.trim();
-  return node.status === "error" ? "error" : "unknown";
-}
-
-function childCompleted(child: LivenessTerminal): boolean {
-  const state = child.labels[LIVENESS_STATE]?.trim();
-  if (state !== "replied" && state !== "blocked") return false;
-  return parseSeq(child.labels[LIVENESS_PROGRESS_SEQ]) >= parseSeq(child.labels[LIVENESS_INBOX_SEQ]);
-}
-
-function isWaiting(node: LivenessTerminal, terminals: LivenessTerminal[], items: BoardItem[]): boolean {
-  for (const other of terminals) {
-    if (other.address === node.address) continue;
-    if (other.state !== "live") continue;
-    if (other.kind === "job" && referencesTerminal(other.labels.owner, node)) return true;
-    if (other.kind === "agent" && referencesTerminal(other.labels.owner, node) && !childCompleted(other)) return true;
-  }
-  for (const item of items) {
-    if (item.status === "open" && referencesTerminal(item.replyTo ?? undefined, node)) return true;
-  }
-  return false;
 }
 
 export function formatHarnessNudge(scope: string): string {
@@ -193,6 +106,7 @@ export class BoardLivenessEngine {
   private readonly issued = new Set<string>();
   private readonly failed = new Set<string>();
   private readonly diagnostics = new Map<string, LivenessDiagnostic>();
+  private readonly runStalls: RunStallTracker;
 
   constructor(options: LivenessEngineOptions) {
     this.env = options.env;
@@ -202,6 +116,17 @@ export class BoardLivenessEngine {
     this.getItems = options.getItems;
     this.now = options.now ?? Date.now;
     this.logError = options.logError ?? ((message: string) => console.error(message));
+    this.runStalls = new RunStallTracker({
+      idleDebounceMs: this.idleDebounceMs,
+      now: () => this.now(),
+      hooks: {
+        deliver: (key, leader, target, text) =>
+          this.deliver(key, "run_stalled", leader.address, target, 0, text),
+        writeSignature: (leader, signature) => {
+          this.writeLabels(leader, "run_stalled", 0, { [LIVENESS_RUN_STALLED_SIG]: signature });
+        },
+      },
+    });
   }
 
   snapshot(): {
@@ -314,6 +239,7 @@ export class BoardLivenessEngine {
     for (const address of [...this.idleSince.keys()]) {
       if (!activeIdle.has(address)) this.idleSince.delete(address);
     }
+    this.runStalls.tick(terminals, items, known);
   }
 
   private deliver(
@@ -348,6 +274,7 @@ export class BoardLivenessEngine {
     }
     const existing = isRecord(node.raw.labels) ? node.raw.labels : {};
     node.raw.labels = { ...existing, ...patch };
+    node.labels = { ...node.labels, ...patch };
   }
 
   private recordFailure(
