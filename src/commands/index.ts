@@ -6,6 +6,7 @@ import { registerBoardCommand } from "./board.js";
 import { registerCollabCommands } from "./collab.js";
 import { registerConfigCommand } from "./config.js";
 import { registerDocCommand } from "./doc.js";
+import { registerExecCommand } from "./exec.js";
 import { registerDoctorCommand } from "./doctor.js";
 import { registerInboxCommand } from "./inbox.js";
 import { registerInitCommand } from "./init.js";
@@ -27,6 +28,7 @@ export function registerCommands(program: Command, passthrough: string[] = []): 
   registerArtifactCommand(program);
   registerInboxCommand(program);
   registerRunCommands(program, passthrough);
+  registerExecCommand(program, passthrough);
   registerCollabCommands(program);
   registerInitCommand(program);
   registerRepoCommand(program);
