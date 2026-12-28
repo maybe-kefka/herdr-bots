@@ -342,6 +342,49 @@ test("fs watch shares one watcher per real directory, releases on replace/close 
   assert.equal(unsupported.controller.fsWatchStats().watchers, 0);
 });
 
+test("fs watch empty declaration frees only the clearing client and keeps shared watchers and config watchers", async t => {
+  const { root, boardHome } = fixture(t);
+  const workspace = makeWorkspace(root, "work-clear-shared");
+  mkdirSync(join(workspace, "src"));
+  mkdirSync(join(workspace, "docs"));
+  mkdirSync(join(workspace, ".herdr-bots"));
+  const { controller, info } = await startBoard(t, { home: boardHome });
+  const registered = await register(info, workspace);
+  const first = await openSse(t, info);
+  const second = await openSse(t, info);
+  await watchPaths(info, first.clientId, registered, ["", "src"]);
+  await watchPaths(info, second.clientId, registered, ["", "src"]);
+  const sharedStats = controller.fsWatchStats();
+  assert.equal(sharedStats.watchers, 2);
+  assert.ok(sharedStats.configWatchers >= 1);
+  assert.equal(sharedStats.clients, 2);
+
+  const clearedFirst = await watchPaths(info, first.clientId, registered, []);
+  assert.deepEqual(clearedFirst.paths, []);
+  assert.equal(controller.fsWatchStats().watchers, 2, "second client still references both shared directory watchers");
+  assert.equal(controller.fsWatchStats().configWatchers, sharedStats.configWatchers,
+    "shared home config watchers stay alive while another client watches that home");
+  assert.equal(controller.fsWatchStats().clients, 2, "clearing a declaration keeps the SSE lease");
+
+  writeFileSync(join(workspace, "src", "shared.ts"), "export const shared = 1;\n");
+  const event = await waitFor("second client event while first declares empty", () => second.events[0], 4000);
+  assert.equal(event.kind, "dirs");
+  if (event.kind === "dirs") assert.ok(event.dirs.includes("src"));
+
+  await watchPaths(info, second.clientId, registered, []);
+  const releasedStats = controller.fsWatchStats();
+  assert.equal(releasedStats.watchers, 0);
+  assert.equal(releasedStats.configWatchers, 0);
+  assert.equal(releasedStats.clients, 2);
+
+  await watchPaths(info, first.clientId, registered, ["", "src"]);
+  assert.equal(controller.fsWatchStats().watchers, 2, "re-entering the file view re-subscribes the same lease");
+  assert.ok(controller.fsWatchStats().configWatchers >= 1);
+  writeFileSync(join(workspace, "src", "again.ts"), "export const again = 1;\n");
+  const resubscribed = await waitFor("first client event after re-subscribe", () => first.events[0], 4000);
+  assert.equal(resubscribed.kind, "dirs");
+});
+
 test("fs watch debounces real changes per home and emits monotonic BoardFsEvent batches", async t => {
   const { root, boardHome } = fixture(t);
   const workspace = makeWorkspace(root, "work-events");

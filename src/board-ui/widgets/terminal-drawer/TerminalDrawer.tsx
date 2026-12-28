@@ -1,4 +1,4 @@
-import { useState } from "preact/hooks";
+import { useEffect, useState } from "preact/hooks";
 import { BADGE_BASE, BADGE_TONES, BTN_BASE, BTN_DANGER_SUBTLE, BTN_DEFAULT, BTN_GHOST, BTN_PRIMARY, BTN_SM, CHIP_BASE } from "../../shared/ui/classes.js";
 import { Dot } from "../../shared/ui/Dot.js";
 import { Icon } from "../../shared/ui/Icon.js";
@@ -9,6 +9,7 @@ import type { TerminalMode } from "../../features/terminal-interactive/stream-ty
 import { useTranscript } from "../../features/terminal-transcript/useTranscript.js";
 import { TranscriptPanel } from "../../features/terminal-transcript/TranscriptPanel.js";
 import { useTerminalActions } from "../../features/terminal-actions/useTerminalActions.js";
+import { resolveTerminalDrawerLayout } from "./model.js";
 
 const MODE_BTN_BASE = "inline-flex cursor-pointer items-center justify-center rounded-[4px] border-0 px-2 py-[3px] text-[12.5px] leading-[1.25] font-medium whitespace-nowrap shadow-none transition-[background-color,color] duration-[140ms] ease-out disabled:cursor-not-allowed disabled:opacity-[0.45] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus";
 const MODE_BTN_ACTIVE = "bg-surface font-semibold text-ink";
@@ -16,6 +17,8 @@ const MODE_BTN_IDLE = "bg-transparent text-muted";
 const INSPECTOR_BASE = "fixed top-0 right-0 z-[55] flex h-screen flex-col border-l border-hairline bg-surface shadow-float";
 const INSPECTOR_DEFAULT = "w-[min(920px,92vw)] max-[820px]:w-screen";
 const INSPECTOR_EXPANDED = "w-screen max-w-screen";
+const INSPECTOR_DOCKED_DEFAULT = "w-[min(920px,calc(100vw-452px))] min-[1181px]:w-[min(920px,calc(100vw-534px))]";
+const INSPECTOR_DOCKED_EXPANDED = "w-[calc(100vw-452px)] min-[1181px]:w-[calc(100vw-534px)]";
 
 export function TerminalDrawer({
   terminal,
@@ -25,6 +28,7 @@ export function TerminalDrawer({
   onRm,
   onJumpItem,
   onToast,
+  docked = false,
 }: {
   terminal: TerminalView;
   linkedAskId: string | null;
@@ -33,8 +37,25 @@ export function TerminalDrawer({
   onRm: () => void;
   onJumpItem: (id: string) => void;
   onToast: (message: string) => void;
+  docked?: boolean;
 }) {
   const [expanded, setExpanded] = useState(false);
+  const [viewport, setViewport] = useState(() => ({
+    width: typeof window === "undefined" ? 1280 : window.innerWidth,
+    height: typeof window === "undefined" ? 800 : window.innerHeight,
+  }));
+  useEffect(() => {
+    const onResize = () => setViewport({ width: window.innerWidth, height: window.innerHeight });
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+  const layout = resolveTerminalDrawerLayout({
+    viewportWidth: viewport.width,
+    viewportHeight: viewport.height,
+    view: docked ? "files" : "other",
+    expanded,
+  });
+  const sidebarDocked = layout.mode === "docked";
   const [reloadNonce, setReloadNonce] = useState(0);
   const [modePref, setModePref] = useState<TerminalMode>("interactive");
   const [pane, setPane] = useState<"summary" | "terminal">("terminal");
@@ -55,12 +76,24 @@ export function TerminalDrawer({
     setModePref("observe");
   };
 
+  const inspectorClass = sidebarDocked
+    ? `${INSPECTOR_BASE} ${expanded ? INSPECTOR_DOCKED_EXPANDED : INSPECTOR_DOCKED_DEFAULT}`
+    : `${INSPECTOR_BASE} ${expanded ? INSPECTOR_EXPANDED : INSPECTOR_DEFAULT}`;
   return (
     <>
-      <div class="fixed inset-0 z-[45] bg-[rgba(15,23,42,0.28)]" aria-hidden="true" onClick={onClose} />
+      {layout.backdrop ? (
+        <div
+          class="fixed inset-0 z-[45] bg-[rgba(15,23,42,0.28)]"
+          data-terminal-backdrop="true"
+          aria-hidden="true"
+          onClick={onClose}
+        />
+      ) : null}
       <div
-        class={`${INSPECTOR_BASE} ${expanded ? INSPECTOR_EXPANDED : INSPECTOR_DEFAULT}`}
+        class={inspectorClass}
         data-expanded={expanded}
+        data-terminal-drawer="true"
+        data-drawer-mode={sidebarDocked ? "docked" : "overlay"}
         role="dialog"
         aria-modal="false"
         aria-label="终端检视器"

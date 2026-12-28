@@ -199,14 +199,18 @@ export async function createOfflineUi(t, options = {}) {
   assert.equal(servedCss.status, 200);
   assert.equal(await servedCss.text(), readFileSync(join(PACKAGED_ASSETS, "styles.css"), "utf8"));
 
-  const browser = createBrowserEnv({ baseUrl: info.url, token: info.token, appJs, html, beforeRequest: options.beforeRequest });
+  const viewport = {
+    ...(options.viewportWidth !== undefined ? { viewportWidth: options.viewportWidth } : {}),
+    ...(options.viewportHeight !== undefined ? { viewportHeight: options.viewportHeight } : {}),
+  };
+  const browser = createBrowserEnv({ baseUrl: info.url, token: info.token, appJs, html, beforeRequest: options.beforeRequest, ...viewport });
   t.after(() => browser.close());
   await mountApp(browser);
   const fixture = {
     root, home, work, info, controller, fake, env: browser, launchCalls, catalogState, storage: browser.storage,
     remount: async () => {
       fixture.env.close();
-      const next = createBrowserEnv({ baseUrl: info.url, token: info.token, appJs, html, storage: browser.storage, beforeRequest: options.beforeRequest });
+      const next = createBrowserEnv({ baseUrl: info.url, token: info.token, appJs, html, storage: browser.storage, beforeRequest: options.beforeRequest, ...viewport });
       t.after(() => next.close());
       await mountApp(next);
       fixture.env = next;
