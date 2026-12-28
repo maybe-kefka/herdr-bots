@@ -13,7 +13,7 @@ import { resolveLaunch } from "../config/launch.js";
 import { resolveBoardSettings } from "../config/board-config.js";
 import { validatePassthroughArgs } from "../config/passthrough.js";
 import { runtimeCliBinDir } from "./runtime-cli.js";
-import { baseUrlFor, detectHerdrTabId } from "../board/store/index.js";
+import { baseUrlFor, boardTaskDir, detectHerdrTabId } from "../board/store/index.js";
 import { hcAvailable } from "../board/hc/cli.js";
 import { boardPlanState } from "../board/lifecycle/index.js";
 import { buildAgentHcRunArgs, hcTerminalName, isTopLevelLaunch, type LaunchPlanOptions } from "./agent-args.js";
@@ -69,6 +69,14 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
   const config = teamConfig ?? loadConfig(callerPaths.home);
   const settings = resolveSettings(config, bot, ref.raw, cwd, team);
   const env = options.env ?? process.env;
+  const taskId = options.taskId?.trim() || undefined;
+  if (taskId !== undefined && !/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(taskId)) {
+    throw new Error(`Invalid --task-id ${JSON.stringify(taskId)}.`);
+  }
+  const explicitTaskDir = options.taskDir ?? ((env.BOTS_TASK_DIR ?? "").trim() || undefined);
+  const taskDir = taskId !== undefined
+    ? resolve(explicitTaskDir ?? boardTaskDir(callerPaths.home, taskId))
+    : undefined;
   const topLevel = isTopLevelLaunch(env);
   let boardEnabled: boolean;
   let boardReason: NonNullable<LaunchPlan["board"]["reason"]>;
@@ -146,6 +154,7 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
     PATH: [runtimeBinDir, ...inheritedPath.filter((p) => !shimDirs.has(p))].join(delimiter),
     HERDR_BOTS_HOME: callerPaths.home,
     ...(board.enabled ? { BOTS_BOARD_URL: board.url ?? baseUrlFor(board.host, board.port, board.publicUrl) } : {}),
+    ...(taskId ? { BOTS_TASK_ID: taskId, BOTS_TASK_DIR: taskDir! } : {}),
     BOTS_CURRENT_BOT: pathPeer ? `${ref.targetHome}:${bot.name}` : ref.isExternalPeer ? ref.raw : bot.name,
     BOTS_CURRENT_BOT_REF: ref.raw,
     BOTS_CURRENT_MODE: mode,
@@ -188,6 +197,7 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
       }
       const labels = ["kind=watcher"];
       if (owner) labels.push(`owner=${owner}`);
+      if (taskId) labels.push(`task=${taskId}`);
       if (options.scope) labels.push(`scope=${options.scope}`);
       if (team) labels.push(`team=${team.team}`, `run=${team.runId}`);
       // 直接回报的 Agent 由其负责人交付。投递成功不占用父会话，只上报异常。
@@ -198,6 +208,7 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
     if (hasTaskEnvelope) {
       const parts: string[] = [];
       if (options.scope) parts.push(`scope=${options.scope}`);
+      if (taskId) parts.push(`task_id=${taskId}`, `task_dir=${taskDir!}`);
       if (cliCommand.inlineSessionRules) {
         parts.push(`Session rules: ${cliCommand.inlineSessionRules.replace(/\s+/g, " ")}`);
       }
@@ -245,6 +256,8 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
     ...(options.scope ? { scope: options.scope } : {}),
     ...(owner ? { owner } : {}),
     ...(options.replyTo ? { replyTo: options.replyTo } : {}),
+    ...(taskId ? { taskId } : {}),
+    ...(taskDir ? { taskDir } : {}),
   };
   if (options.bg) {
     const existingBoardId = board.enabled && topLevel && board.mount === "board" ? (board.hcTerminal ?? null) : null;

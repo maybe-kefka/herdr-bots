@@ -124,6 +124,7 @@ export class BoardServerRuntime extends BoardServerTerminalStreamRoutes implemen
       return;
     }
     try {
+      if (await this.handleTaskApi(req, res, url, method, pathname)) return;
       if (await this.handleArtifactApi(req, res, url, method, pathname)) return;
       if (await this.handleFsApi(req, res, url, method, pathname)) return;
       if (await this.handleLaunchApi(req, res, url, method, pathname)) return;

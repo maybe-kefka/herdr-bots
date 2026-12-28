@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { resolve } from "node:path";
 import {
-  BoardFilePreviewError, readBoardFilePreview, readBoardFileRaw, readBoardItem, saveBoardAnswers, writeBoardItem,
+  BoardFilePreviewError, listTasks, readBoardFilePreview, readBoardFileRaw, readBoardItem, saveBoardAnswers, writeBoardItem,
 } from "../store/index.js";
 import type { BoardItem } from "../store/types.js";
 import { nowIso, readJsonBody, sendJson, SSE_HEADERS } from "./http.js";
@@ -264,6 +264,7 @@ export abstract class BoardServerWorkspaceRoutes extends BoardServerLaunchRoutes
       res.write(`event: ready\ndata: ${JSON.stringify({ pid: process.pid, home: this.home, ...this.registry.snapshot(), lifecycle, artifacts, clientId, fsSeq, reason: "reset" })}\n\n`);
       res.write(`event: workspaces\ndata: ${JSON.stringify({ ...this.registry.snapshot(), reason: "reset" })}\n\n`);
       res.write(`event: items\ndata: ${JSON.stringify({ ...this.registry.snapshot(), items: this.collectItems(), lifecycle, reason: "reset" })}\n\n`);
+      res.write(`event: tasks\ndata: ${JSON.stringify({ tasks: listTasks(this.home), reason: "reset" })}\n\n`);
       res.write(`event: artifacts\ndata: ${JSON.stringify({ ...this.registry.snapshot(), artifacts, reason: "reset" })}\n\n`);
       res.write(`event: terminals\ndata: ${JSON.stringify({ ...this.terminalSnapshot, reason: "reset" })}\n\n`);
       res.write(`event: lifecycle\ndata: ${JSON.stringify({ ...lifecycle, reason: "reset" })}\n\n`);

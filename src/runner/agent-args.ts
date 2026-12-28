@@ -44,6 +44,8 @@ export interface LaunchPlanOptions extends LaunchOverrides {
   board?: boolean;
   passthrough?: string[];
   env?: NodeJS.ProcessEnv;
+  taskId?: string;
+  taskDir?: string;
 }
 
 // 顶层 Bot 由用户或外部调度直接启动；Bot/Team 会话内派生的子代理必须保留原父 Agent 关系。
@@ -64,6 +66,7 @@ type AgentHcFields = Pick<LaunchPlan, "bot" | "mode" | "team" | "cwd" | "childEn
   scope?: string;
   owner?: string;
   replyTo?: string;
+  taskId?: string;
   watcher?: LaunchPlan["watcher"];
 };
 
@@ -88,6 +91,7 @@ export function buildAgentHcRunArgs(
   if (fields.scope) args.push("--label", `scope=${fields.scope}`);
   if (fields.owner) args.push("--label", `owner=${fields.owner}`);
   if (fields.replyTo) args.push("--label", `reply_to=${fields.replyTo}`);
+  if (fields.taskId) args.push("--label", `task=${fields.taskId}`);
   if (fields.watcher) args.push("--label", "delivery=pending");
   args.push("--");
   if (process.platform === "win32") {
