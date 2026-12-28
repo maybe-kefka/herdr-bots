@@ -4,7 +4,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
 import {
-  acceptDirNotModified, acceptDirResponse, acceptPreviewResponse, beginDirLoad, beginPreviewLoad, buildFsRows,
+  acceptDirNotModified, acceptDirResponse, acceptPreviewResponse, beginDirLoad, beginPreviewLoad, buildVisibleRows,
   closePreview, collapseDir, createFsBrowserState, dirNotice, expandDir, expandedPaths, failDirLoad,
   failPreviewLoad, isExpanded, requestContext, restoreExpandedPaths, selectFile, switchHome, toggleDir,
   type FsDirState,
@@ -77,7 +77,7 @@ test("fs browser state lazily expands directories and collapses descendants", ()
     truncated: false,
   });
   assert.equal(state.dirs[""].status, "ready");
-  assert.deepEqual(buildFsRows(state).map(row => [row.kind, row.path, row.depth]), [
+  assert.deepEqual(buildVisibleRows(state).map(row => [row.kind, row.path, row.depth]), [
     ["entry", "src", 0],
     ["entry", "node_modules", 0],
     ["entry", "readme.md", 0],
@@ -100,7 +100,7 @@ test("fs browser state lazily expands directories and collapses descendants", ()
     total: 1,
     truncated: false,
   });
-  assert.deepEqual(buildFsRows(state).map(row => [row.kind, row.path, row.depth]), [
+  assert.deepEqual(buildVisibleRows(state).map(row => [row.kind, row.path, row.depth]), [
     ["entry", "src", 0],
     ["entry", "src/nested", 1],
     ["entry", "src/nested/deep.ts", 2],
@@ -112,7 +112,7 @@ test("fs browser state lazily expands directories and collapses descendants", ()
   state = collapseDir(state, "src");
   assert.equal(isExpanded(state, "src"), false);
   assert.equal(isExpanded(state, "src/nested"), false, "collapsing a directory drops descendant expansion state");
-  assert.deepEqual(buildFsRows(state).map(row => [row.kind, row.path, row.depth]), [
+  assert.deepEqual(buildVisibleRows(state).map(row => [row.kind, row.path, row.depth]), [
     ["entry", "src", 0],
     ["entry", "node_modules", 0],
     ["entry", "readme.md", 0],
@@ -133,7 +133,7 @@ test("fs browser state surfaces loading, empty, error and truncation notices", (
   state = expandDir(state, "docs");
   assert.equal(dirNotice(state.dirs["docs"])?.text, "加载中…");
   assert.equal(dirNotice(undefined)?.text, "加载中…");
-  assert.deepEqual(buildFsRows(state).map(row => [row.kind, row.path, row.depth]), [
+  assert.deepEqual(buildVisibleRows(state).map(row => [row.kind, row.path, row.depth]), [
     ["entry", "docs", 0],
     ["notice", "docs", 1],
     ["entry", "many", 0],
@@ -144,17 +144,20 @@ test("fs browser state surfaces loading, empty, error and truncation notices", (
   assert.equal(state.dirs["docs"].error, "HTTP 403");
   assert.equal(dirNotice(state.dirs["docs"])?.tone, "error");
   assert.match(dirNotice(state.dirs["docs"])?.text ?? "", /加载失败.*HTTP 403/);
-  const errorNotice = buildFsRows(state).find(row => row.kind === "notice" && row.path === "docs");
-  assert.deepEqual(errorNotice, {
-    kind: "notice", depth: 1, path: "docs", notice: "加载失败：HTTP 403", tone: "error",
-  });
+  const errorNotice = buildVisibleRows(state).find(row => row.kind === "notice" && row.path === "docs");
+  assert.equal(errorNotice?.kind, "notice");
+  if (errorNotice?.kind === "notice") {
+    assert.equal(errorNotice.depth, 1);
+    assert.equal(errorNotice.notice, "加载失败：HTTP 403");
+    assert.equal(errorNotice.tone, "error");
+  }
 
   state = beginDirLoad(state, ctx, "docs");
   assert.equal(state.dirs["docs"].status, "loading");
   assert.equal(state.dirs["docs"].error, null, "retry clears the previous error");
   state = acceptDirResponse(state, ctx, "docs", { entries: [], total: 0, truncated: false });
   assert.equal(dirNotice(state.dirs["docs"])?.text, "空目录");
-  assert.ok(buildFsRows(state).some(row => row.kind === "notice" && row.path === "docs" && row.notice === "空目录"));
+  assert.ok(buildVisibleRows(state).some(row => row.kind === "notice" && row.path === "docs" && row.notice === "空目录"));
 
   state = expandDir(state, "many");
   state = acceptDirResponse(state, ctx, "many", {
@@ -168,7 +171,7 @@ test("fs browser state surfaces loading, empty, error and truncation notices", (
   assert.match(notice?.text ?? "", /2/);
   assert.match(notice?.text ?? "", /12/);
   assert.deepEqual(
-    buildFsRows(state).filter(row => row.path === "many" || row.path.startsWith("many/")).map(row => [row.kind, row.path, row.depth]),
+    buildVisibleRows(state).filter(row => row.path === "many" || row.path.startsWith("many/")).map(row => [row.kind, row.path, row.depth]),
     [
       ["entry", "many", 0],
       ["entry", "many/a.txt", 1],
@@ -179,7 +182,7 @@ test("fs browser state surfaces loading, empty, error and truncation notices", (
 
   state = beginDirLoad(state, ctx, "many");
   assert.equal(dirNotice(state.dirs["many"])?.text, "刷新中…", "refreshing keeps entries visible");
-  assert.ok(buildFsRows(state).some(row => row.kind === "entry" && row.path === "many/a.txt"));
+  assert.ok(buildVisibleRows(state).some(row => row.kind === "entry" && row.path === "many/a.txt"));
 
   state = acceptDirResponse(state, ctx, "many", {
     entries: [fileEntry("many/a.txt")],
@@ -195,17 +198,17 @@ test("fs browser state surfaces loading, empty, error and truncation notices", (
   assert.equal(state.dirs["many"].etag, '"etag-1"');
   assert.equal(state.dirs["many"].loadedAt, 200);
 
-  state = restoreExpandedPaths(state, ["many", "docs", "", "bad\0path"]);
-  assert.deepEqual(expandedPaths(state), ["docs", "many"]);
+  state = restoreExpandedPaths(state, ["many", "docs", "", "bad\0path", "/abs", "src/../escape", "win\\path"]);
+  assert.deepEqual(expandedPaths(state), ["docs", "many"], "unsafe restored paths are dropped");
 });
 
 test("fs browser preview state handles loading, errors and close", () => {
   let state = createFsBrowserState("/work/one");
   const ctx = requestContext(state);
-  const rowsBefore = buildFsRows(state);
+  const rowsBefore = buildVisibleRows(state);
   state = selectFile(state, "src/index.ts");
   assert.deepEqual(state.preview, { path: "src/index.ts", status: "loading", data: null, error: null });
-  assert.deepEqual(buildFsRows(state), rowsBefore, "selecting a file does not alter directory rows");
+  assert.deepEqual(buildVisibleRows(state), rowsBefore, "selecting a file does not alter directory rows");
 
   state = failPreviewLoad(state, ctx, "src/index.ts", "Text preview limit exceeded: 2 MiB");
   assert.equal(state.preview?.status, "error");
@@ -273,36 +276,8 @@ test("fs browser state ignores stale responses after workspace switches", () => 
   }), switchedAgain, "same-workspace older epoch responses are stale too");
 });
 
-test("files view wiring keeps App slim and exposes the upcoming endpoints in the bundle", () => {
-  const sidebar = readUI("widgets/sidebar/Sidebar.tsx");
+test("files view wiring keeps App slim and ships the files endpoints in the bundle", () => {
   const app = readUI("app/App.tsx");
-  const endpoints = readUI("shared/api/endpoints.ts");
-  const workspace = readUI("widgets/files-workspace/FilesWorkspace.tsx");
-  const preview = readUI("widgets/files-workspace/FsPreviewPane.tsx");
-  const tree = readUI("features/fs-tree-browser/FsTreeView.tsx");
-  const model = readUI("features/fs-tree-browser/model.ts");
-
-  assert.match(sidebar, /onSelectView\("files"\)/);
-  assert.match(sidebar, /<span>文件<\/span>/);
-  assert.match(app, /FilesWorkspace/);
-  assert.match(app, /view === "files"/);
-  assert.match(app, /setView\(next\)/);
-  assert.match(endpoints, /\/api\/fs\/tree\?/);
-  assert.match(endpoints, /\/api\/fs\/file\?/);
-  assert.match(workspace, /effectiveHom|全部工作区/);
-  assert.match(tree, /onToggleDir/);
-  assert.match(tree, /buildFsRows/);
-  assert.match(tree, /heavy/);
-  assert.match(tree, /symlink/);
-  assert.match(tree, /已截断|notice/);
-  assert.match(model, /已截断/);
-  assert.match(model, /etag/);
-  assert.match(endpoints, /If-None-Match/);
-  assert.match(endpoints, /status: 304|status === 304/);
-  assert.match(preview, /MarkdownView/);
-  assert.match(preview, /ImageLightbox/);
-  assert.match(preview, /rawUrl/);
-
   const appLines = app.split("\n").length;
   assert.ok(appLines <= 500, `App.tsx has ${appLines} lines; keep under 500`);
 

@@ -47,6 +47,7 @@ export type FsWatchState = "watched" | "unwatched-heavy" | "cap-reached" | "unsu
 export interface FsWatchPathState {
   readonly path: string;
   readonly watchState: FsWatchState;
+  readonly reason?: string;
 }
 
 export interface FsWatchResponse {

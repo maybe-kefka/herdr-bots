@@ -1,5 +1,6 @@
 // 文件视图 UI 状态持久化：只保存各 home 的展开路径与上次工作区，绝不写入文件内容。
-export const FS_UI_STORAGE_KEY = "boardskill.fsui.v1";
+export const FS_UI_STORAGE_KEY = "herdr-bots.board.fs-ui.v1";
+export const FS_UI_STORAGE_LEGACY_KEYS = ["boardskill.fsui.v1"] as const;
 export const FS_UI_STORAGE_VERSION = 1 as const;
 const MAX_PATH_LENGTH = 4096;
 
@@ -88,10 +89,27 @@ function parseStored(raw: string | null): FsPersistedUiState {
   return { version: FS_UI_STORAGE_VERSION, lastWorkspace, homes };
 }
 
+function readPersistedRaw(storage: StorageLike): string | null {
+  const current = storage.getItem(FS_UI_STORAGE_KEY);
+  if (current !== null) return current;
+  for (const legacyKey of FS_UI_STORAGE_LEGACY_KEYS) {
+    const legacyRaw = storage.getItem(legacyKey);
+    if (legacyRaw === null) continue;
+    try {
+      storage.setItem(FS_UI_STORAGE_KEY, legacyRaw);
+      storage.removeItem?.(legacyKey);
+    } catch {
+      // 迁移写入失败时仍返回旧数据，下次保存重试。
+    }
+    return legacyRaw;
+  }
+  return null;
+}
+
 export function loadFsUiState(storage: StorageLike | null): FsPersistedUiState {
   if (!storage) return emptyState();
   try {
-    return parseStored(storage.getItem(FS_UI_STORAGE_KEY));
+    return parseStored(readPersistedRaw(storage));
   } catch {
     return emptyState();
   }

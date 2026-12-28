@@ -1,14 +1,13 @@
 import type {
   WorkspaceCatalogBot, WorkspaceCatalogIssue, WorkspaceCatalogPayload, WorkspaceCatalogTeam, WorkspaceCatalogTeamRole,
-} from "../../shared/api/endpoints.js";
+} from "../../../board/shared/catalog.js";
+import type { QuickLaunchTarget } from "../../../board/shared/fs-tree.js";
 
 export type {
   WorkspaceCatalogBot, WorkspaceCatalogIssue, WorkspaceCatalogPayload, WorkspaceCatalogTeam, WorkspaceCatalogTeamRole,
 };
 
-export type CatalogTarget =
-  | { readonly kind: "bot"; readonly bot: string }
-  | { readonly kind: "team"; readonly team: string };
+export type CatalogTarget = QuickLaunchTarget;
 
 export interface CatalogTargetEntryBase {
   readonly key: string;

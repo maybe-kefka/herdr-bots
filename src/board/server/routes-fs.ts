@@ -44,17 +44,18 @@ function parseWatchRequest(body: Record<string, unknown>): { clientId: string; h
   };
   const { clientId, home, paths } = body;
   if (typeof clientId !== "string" || !clientId.trim() || clientId.length > 256 || clientId.includes("\0")) {
-    bad("Invalid clientId");
+    return bad("Invalid clientId");
   }
   if (typeof home !== "string" || !home.trim() || home.length > 4096 || home.includes("\0")) {
-    bad("Invalid home");
+    return bad("Invalid home");
   }
-  if (!Array.isArray(paths) || paths.length > 4096) bad("Expected a paths array");
-  const list = paths as unknown[];
-  if (list.some(entry => typeof entry !== "string" || entry.length > 4096)) {
-    bad("Invalid watch path");
+  if (!Array.isArray(paths) || paths.length > 4096) return bad("Expected a paths array");
+  const normalizedPaths: string[] = [];
+  for (const entry of paths) {
+    if (typeof entry !== "string" || entry.length > 4096) return bad("Invalid watch path");
+    normalizedPaths.push(entry);
   }
-  return { clientId: clientId as string, home: home as string, paths: list as string[] };
+  return { clientId, home, paths: normalizedPaths };
 }
 
 // 受控工作区文件树、只读预览与按展开目录共享 watch 路由（注册校验、方法限制）。

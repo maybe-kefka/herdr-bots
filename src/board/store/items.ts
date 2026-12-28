@@ -174,8 +174,6 @@ export function assertPreviewFileLimit(size: number, classification: PreviewFile
   }
 }
 
-const assertBoardFileLimit = assertPreviewFileLimit;
-
 export interface BoardFilePreview {
   path: string;
   kind: BoardFilePreviewKind;
@@ -192,12 +190,12 @@ export interface BoardFileRaw {
 export function readBoardFilePreview(home: string, id: string, path: string): BoardFilePreview {
   const { canonical, size, classification } = inspectBoardFile(home, id, path);
   if (classification.kind === "image") {
-    assertBoardFileLimit(size, classification);
+    assertPreviewFileLimit(size, classification);
     return { path: canonical, kind: "image", mime: classification.mime, size };
   }
-  assertBoardFileLimit(size, classification);
+  assertPreviewFileLimit(size, classification);
   const buffer = readFileSync(canonical);
-  assertBoardFileLimit(buffer.length, classification);
+  assertPreviewFileLimit(buffer.length, classification);
   return {
     path: canonical,
     kind: "text",
@@ -212,9 +210,9 @@ export function readBoardFileRaw(home: string, id: string, path: string): BoardF
   if (classification.kind !== "image") {
     throw new BoardFilePreviewError("Raw preview is only available for image files", 415);
   }
-  assertBoardFileLimit(size, classification);
+  assertPreviewFileLimit(size, classification);
   const data = readFileSync(canonical);
-  assertBoardFileLimit(data.length, classification);
+  assertPreviewFileLimit(data.length, classification);
   return { mime: classification.mime, data };
 }
 

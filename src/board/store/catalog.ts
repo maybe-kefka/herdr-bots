@@ -8,45 +8,20 @@ import { canonicalPath, isRecord } from "./paths.js";
 
 export { cliEntryPath } from "../../workspace/paths.js";
 
+import type {
+  WorkspaceCatalogBot, WorkspaceCatalogIssue, WorkspaceCatalogPayload, WorkspaceCatalogTeam,
+  WorkspaceCatalogTeamRole,
+} from "../shared/catalog.js";
+
+export type {
+  WorkspaceCatalogBot, WorkspaceCatalogIssue, WorkspaceCatalogPayload, WorkspaceCatalogTeam,
+  WorkspaceCatalogTeamRole,
+} from "../shared/catalog.js";
+
 export type CatalogBotMode = "ro" | "rw";
 export type CatalogBotSource = "shared" | "local";
 export type CatalogSpawnPolicy = "allowed" | "forbidden";
-
-export interface WorkspaceCatalogBot {
-  readonly name: string;
-  readonly description: string;
-  readonly mode: CatalogBotMode;
-  readonly source: CatalogBotSource;
-  readonly spawn: CatalogSpawnPolicy;
-}
-
-export interface WorkspaceCatalogTeamRole {
-  readonly name: string;
-  readonly bot: string;
-  readonly mode: CatalogBotMode;
-  readonly spawn: readonly string[];
-}
-
-export interface WorkspaceCatalogTeam {
-  readonly name: string;
-  readonly description: string;
-  readonly leader: string;
-  readonly roles: readonly WorkspaceCatalogTeamRole[];
-}
-
-export interface WorkspaceCatalogIssue {
-  readonly source: "bots" | "teams" | "launches";
-  readonly message: string;
-}
-
-export interface WorkspaceCatalog {
-  readonly home: string;
-  readonly bots: readonly WorkspaceCatalogBot[];
-  readonly teams: readonly WorkspaceCatalogTeam[];
-  readonly launches: readonly string[];
-  readonly worktrees: readonly string[];
-  readonly issues?: readonly WorkspaceCatalogIssue[];
-}
+export type WorkspaceCatalog = WorkspaceCatalogPayload;
 
 export interface BoardCatalogCommand {
   readonly args: readonly string[];

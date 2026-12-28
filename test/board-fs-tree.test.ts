@@ -292,6 +292,10 @@ test("fs endpoints enforce registered homes, relative paths and realpath boundar
   symlinkSync(join(outside, "secret.txt"), join(workspace, "escape-file"));
   symlinkSync(outside, join(workspace, "escape-dir"), "dir");
   symlinkSync(join(workspace, "notes.txt"), join(workspace, "alias.txt"));
+  symlinkSync(join(outside, "dangling-target.txt"), join(workspace, "dangling-escape-file"));
+  symlinkSync(join(outside, "dangling-dir"), join(workspace, "dangling-escape-dir"), "dir");
+  symlinkSync(join(workspace, "missing-inside.txt"), join(workspace, "dangling-inside-file"));
+  symlinkSync(join(workspace, "missing-inside-dir"), join(workspace, "dangling-inside-dir"), "dir");
 
   const { info } = await startBoard(t, { home: boardHome });
   await register(info, workspace);
@@ -327,6 +331,16 @@ test("fs endpoints enforce registered homes, relative paths and realpath boundar
   assert.equal((await request(info, fileUrl(workspace, "escape-file"))).status, 403, "escaping symlink file must be rejected");
   assert.equal((await request(info, fileUrl(workspace, "escape-dir/secret.txt"))).status, 403);
   assert.equal((await request(info, fileUrl(workspace, "alias.txt"))).status, 200, "in-root symlink stays readable");
+
+  assert.equal((await request(info, treeUrl(workspace, "dangling-escape-dir"))).status, 403,
+    "dangling directory symlink pointing outside the root must be rejected as escaping");
+  assert.equal((await request(info, treeUrl(workspace, "dangling-escape-dir/nested"))).status, 403);
+  assert.equal((await request(info, fileUrl(workspace, "dangling-escape-file"))).status, 403,
+    "dangling file symlink pointing outside the root must be rejected as escaping");
+  assert.equal((await request(info, treeUrl(workspace, "dangling-inside-dir"))).status, 404,
+    "dangling directory symlink contained in the root stays not found");
+  assert.equal((await request(info, fileUrl(workspace, "dangling-inside-file"))).status, 404,
+    "dangling file symlink contained in the root stays not found");
 
   assert.equal((await request(info, treeUrl(workspace, "missing"))).status, 404);
   assert.equal((await request(info, fileUrl(workspace, "missing.txt"))).status, 404);

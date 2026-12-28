@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { BTN_BASE, BTN_GHOST, BTN_SM, EMPTY_STATE } from "../../shared/ui/classes.js";
 import { Icon } from "../../shared/ui/Icon.js";
 import { fsEntrySummary } from "../../entities/fs-tree/model.js";
+import { FS_TREE_ROW_HEIGHT, contextMenuAnchorForRow } from "../../entities/fs-tree/anchor.js";
 import type { FsTreeEntry, FsWatchState } from "../../entities/fs-tree/types.js";
 import { fsWatchStateLabel, type FsLiveState } from "./events.js";
 import {
@@ -13,7 +14,6 @@ import {
 } from "./model.js";
 import {
   DEFAULT_TREE_VIEWPORT_HEIGHT,
-  FS_TREE_ROW_HEIGHT,
   createTreeScrollState,
   resizeTreeViewport,
   revealTreeRow,
@@ -52,6 +52,7 @@ function EntryRow({
   selected,
   flashing,
   watchState,
+  watchReason,
   onToggleDir,
   onRefreshDir,
   onOpenFile,
@@ -64,6 +65,7 @@ function EntryRow({
   selected: boolean;
   flashing: boolean;
   watchState?: FsWatchState;
+  watchReason?: string;
   onToggleDir: (path: string) => void;
   onRefreshDir: (path: string) => void;
   onOpenFile: (path: string) => void;
@@ -136,9 +138,10 @@ function EntryRow({
           <span
             class="shrink-0 rounded-[4px] border border-hairline bg-subtle px-1 text-[10px] leading-[1.4] text-attention"
             data-fs-watch-state={watchState}
-            title={`${fsWatchStateLabel(watchState)}；可展开浏览并手动刷新`}
+            data-fs-watch-reason={watchReason}
+            title={`${fsWatchStateLabel(watchState, watchReason)}${watchReason ? `（${watchReason}）` : ""}；可展开浏览并手动刷新`}
           >
-            {fsWatchStateLabel(watchState)}
+            {fsWatchStateLabel(watchState, watchReason)}
           </span>
         ) : null}
       </button>
@@ -186,17 +189,18 @@ export function FsTreeView({
   onContextMenuRequest,
   onContextMenuClose,
   contextMenu,
+  treeRef,
 }: {
   state: FsBrowserState;
   live?: FsLiveState;
   onToggleDir: (path: string) => void;
   onRefreshDir: (path: string) => void;
   onOpenFile: (path: string) => void;
-  onContextMenuRequest?: (menu: TreeContextMenuState, anchor: { readonly x: number; readonly y: number } | null) => void;
+  onContextMenuRequest: (menu: TreeContextMenuState, anchor: { readonly x: number; readonly y: number } | null) => void;
   onContextMenuClose?: () => void;
   contextMenu?: TreeContextMenuState | null;
+  treeRef?: { current: HTMLDivElement | null };
 }) {
-  // buildVisibleRows supersedes the legacy buildFsRows projection for rendering.
   const rows = useMemo(() => buildVisibleRows(state), [state]);
   const [navigation, setNavigation] = useState<TreeNavigationState>(() => createTreeNavigation());
   const onContextMenuCloseRef = useRef(onContextMenuClose);
@@ -318,18 +322,19 @@ export function FsTreeView({
     const next = openTreeContextMenu(navigationRef.current, rowsRef.current, path, "pointer", { x, y });
     if (next === navigationRef.current) return;
     applyNavigation(next);
-    if (next.contextMenu) onContextMenuRequest?.(next.contextMenu, { x, y });
+    if (next.contextMenu) onContextMenuRequest(next.contextMenu, { x, y });
   };
 
   const anchorForPath = (path: string) => {
     const element = scrollRef.current;
     const index = rowIndexForPath(rowsRef.current, path);
     if (!element || index < 0) return null;
-    const rect = element.getBoundingClientRect();
-    return {
-      x: rect.left + 28,
-      y: rect.top + 4 + (index + 1) * FS_TREE_ROW_HEIGHT - scrollStateRef.current.scrollTop,
-    };
+    return contextMenuAnchorForRow(
+      index,
+      scrollStateRef.current.scrollTop,
+      FS_TREE_ROW_HEIGHT,
+      element.getBoundingClientRect(),
+    );
   };
 
   const handleKeyDown = (event: KeyboardEvent) => {
@@ -349,7 +354,7 @@ export function FsTreeView({
     if (command.type === "toggle-dir") onToggleDir(command.path);
     else if (command.type === "preview-file") onOpenFile(command.path);
     else if (command.type === "select") revealPath(command.path);
-    else if (command.type === "open-menu") onContextMenuRequest?.(command.menu, anchorForPath(command.menu.path));
+    else if (command.type === "open-menu") onContextMenuRequest(command.menu, anchorForPath(command.menu.path));
   };
 
   if (!state.home) {
@@ -359,7 +364,14 @@ export function FsTreeView({
   const slice = virtualTreeSlice(rows.length, scrollState.scrollTop, scrollState.viewportHeight);
   const windowRows = visibleWindowRows(rows, slice);
   const selectedPath = navigation.selectedPath;
-  const rootWatchState = live?.watchStates[""];
+  const watchStateFor = (path: string): FsWatchState | undefined => {
+    if (!live) return undefined;
+    const state = live.watchStates[path];
+    if (state) return state;
+    return live.watchReasons[path] ? "unsupported" : undefined;
+  };
+  const rootWatchState = live ? watchStateFor("") : undefined;
+  const rootWatchReason = live?.watchReasons[""];
   const empty = rows.length === 1 && rows[0]?.kind === "notice" && rows[0].path === "" && rows[0].notice === "空目录";
   const renderRow = (row: VisibleTreeRow) => {
     if (row.kind === "notice") return <NoticeRow key={row.key} row={row} />;
@@ -371,7 +383,8 @@ export function FsTreeView({
         expanded={row.expanded}
         selected={selectedPath === row.path}
         flashing={flashes.has(row.path)}
-        watchState={row.entry.kind === "dir" ? live?.watchStates[row.path] : undefined}
+        watchState={row.entry.kind === "dir" ? watchStateFor(row.path) : undefined}
+        watchReason={row.entry.kind === "dir" ? live?.watchReasons[row.path] : undefined}
         onToggleDir={onToggleDir}
         onRefreshDir={onRefreshDir}
         onOpenFile={onOpenFile}
@@ -380,7 +393,6 @@ export function FsTreeView({
       />
     );
   };
-  const menu = navigation.contextMenu;
   return (
     <div class="relative flex min-h-0 flex-1 flex-col">
       {rootWatchState && rootWatchState !== "watched" ? (
@@ -388,9 +400,9 @@ export function FsTreeView({
           class="mx-2 mb-1 flex items-center justify-between gap-2 rounded-sm border border-hairline bg-subtle px-2 py-1 text-[11px] text-muted"
           data-fs-watch-root="true"
           data-fs-watch-state={rootWatchState}
-          title={`根目录${fsWatchStateLabel(rootWatchState)}，可展开浏览并手动刷新`}
+          title={`根目录${fsWatchStateLabel(rootWatchState, rootWatchReason)}${rootWatchReason ? `（${rootWatchReason}）` : ""}，可展开浏览并手动刷新`}
         >
-          <span>根目录{fsWatchStateLabel(rootWatchState)}</span>
+          <span>根目录{fsWatchStateLabel(rootWatchState, rootWatchReason)}</span>
           <button
             type="button"
             class={`${BTN_BASE} ${BTN_SM} ${BTN_GHOST} shrink-0 px-1.5 py-0.5`}
@@ -401,7 +413,10 @@ export function FsTreeView({
         </div>
       ) : null}
       <div
-        ref={scrollRef}
+        ref={element => {
+          scrollRef.current = element;
+          if (treeRef) treeRef.current = element;
+        }}
         class="min-h-0 flex-1 overflow-y-auto py-1 pb-16"
         role="tree"
         aria-label="工作区文件树"
@@ -426,25 +441,6 @@ export function FsTreeView({
         ) : null}
         {empty ? <div class="px-3 py-2 text-[11px] text-muted">此目录没有文件或子目录。</div> : null}
       </div>
-      {menu && !onContextMenuRequest ? (
-        <div
-          role="menu"
-          aria-label={`${menu.path} 操作菜单`}
-          data-fs-context-menu={menu.source}
-          data-fs-menu-path={menu.path}
-          class="absolute right-3 bottom-3 z-10 w-[220px] rounded-md border border-hairline bg-surface p-2 shadow-card"
-        >
-          <div
-            role="menuitem"
-            tabIndex={-1}
-            class="truncate rounded-sm px-2 py-1.5 font-mono text-[11px] text-ink-secondary"
-            title={menu.path}
-          >
-            {menu.path}
-          </div>
-          <div class="px-2 py-1 text-[11px] text-muted">右键菜单已就绪</div>
-        </div>
-      ) : null}
     </div>
   );
 }

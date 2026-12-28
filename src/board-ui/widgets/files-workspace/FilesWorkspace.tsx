@@ -1,4 +1,4 @@
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { BTN_BASE, BTN_DEFAULT, BTN_SM, EMPTY_STATE } from "../../shared/ui/classes.js";
 import { Icon } from "../../shared/ui/Icon.js";
 import { baseName } from "../../shared/lib/path.js";
@@ -45,9 +45,10 @@ export function FilesWorkspace({
   usePersistedFileWorkspace(selectedWorkspace, workspaces, onSelectWorkspace);
   const browser = useFsBrowser(effectiveHome);
   const [openMenu, setOpenMenu] = useState<OpenFsContextMenu | null>(null);
+  const treeRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    setOpenMenu(current => (current === null ? current : null));
+    setOpenMenu(null);
   }, [effectiveHome]);
 
   const requestContextMenu = (menu: TreeContextMenuState, anchor: FsContextMenuPoint | null) => {
@@ -56,14 +57,13 @@ export function FilesWorkspace({
   };
 
   const dismissMenu = () => {
-    setOpenMenu(current => (current === null ? current : null));
+    setOpenMenu(null);
   };
 
   const closeMenu = (restoreFocus = false) => {
     setOpenMenu(null);
-    if (!restoreFocus || typeof document === "undefined") return;
-    const tree = document.querySelector<HTMLElement>('[role="tree"][aria-label="工作区文件树"]');
-    if (tree) tree.focus();
+    if (!restoreFocus) return;
+    treeRef.current?.focus();
   };
 
   const handleMenuAction = (action: FsContextMenuAction, plan: FsContextMenuPlan) => {
@@ -145,6 +145,7 @@ export function FilesWorkspace({
               onContextMenuRequest={requestContextMenu}
               onContextMenuClose={dismissMenu}
               contextMenu={openMenu?.menu ?? null}
+              treeRef={treeRef}
             />
           </section>
           <section class="flex min-h-0 min-w-0 flex-col bg-canvas" aria-label="文件只读预览">

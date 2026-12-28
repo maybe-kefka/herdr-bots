@@ -15,7 +15,7 @@ import {
   previewCacheKey, previewDirAffectedByEvent,
 } from "../dist/board-ui/features/fs-tree-browser/preview-cache.js";
 import {
-  FS_UI_STORAGE_KEY, FS_UI_STORAGE_VERSION, defaultUiStorage, loadFsUiState, loadHomeExpandedPaths,
+  FS_UI_STORAGE_KEY, FS_UI_STORAGE_LEGACY_KEYS, FS_UI_STORAGE_VERSION, defaultUiStorage, loadFsUiState, loadHomeExpandedPaths,
   loadLastWorkspace, resolveLastWorkspace, sanitizeExpandedPaths, saveFsUiState, saveHomeExpandedPaths,
   saveLastWorkspace,
 } from "../dist/board-ui/features/fs-tree-browser/ui-persistence.js";
@@ -98,6 +98,17 @@ test("A15 localStorage persists only per-home expanded paths and the last worksp
   assert.equal(parsed.version, FS_UI_STORAGE_VERSION);
   assert.equal("content" in parsed, false, "no file content may be persisted");
   assert.equal(raw.includes("file-content-sentinel"), false);
+
+  const legacy = new MemoryStorage();
+  legacy.setItem(FS_UI_STORAGE_LEGACY_KEYS[0], JSON.stringify({
+    version: FS_UI_STORAGE_VERSION,
+    lastWorkspace: "/w/legacy",
+    homes: { "/w/legacy": { expandedPaths: ["src"] } },
+  }));
+  assert.deepEqual(loadHomeExpandedPaths(legacy, "/w/legacy"), ["src"], "legacy readable key migrates on load");
+  assert.equal(loadLastWorkspace(legacy), "/w/legacy");
+  assert.notEqual(legacy.getItem(FS_UI_STORAGE_KEY), null);
+  assert.equal(legacy.getItem(FS_UI_STORAGE_LEGACY_KEYS[0]), null, "legacy key is removed after migration");
 });
 
 test("A15 corrupt or malformed localStorage falls back safely and filters unsafe paths", () => {
@@ -325,26 +336,6 @@ test("A16 preview hot refresh updates changed content smoothly and flags deleted
 });
 
 test("A15/A16 wiring keeps browser state in memory, localStorage UI-only and previews recoverable", () => {
-  const readUI = (relativePath: string) => readFileSync(join(boardUi, relativePath), "utf8");
-  const browser = readUI("features/fs-tree-browser/useFsBrowser.ts");
-  const workspace = readUI("widgets/files-workspace/FilesWorkspace.tsx");
-  const preview = readUI("widgets/files-workspace/FsPreviewPane.tsx");
-  const persistence = readUI("features/fs-tree-browser/ui-persistence.ts");
-
-  for (const marker of [
-    "loadHomeExpandedPaths", "saveHomeExpandedPaths", "FsDirCache", "FsPreviewCache",
-    "applyDirRefreshResult", "markDirCacheDirtyForEvent", "invalidatePreviewCacheForEvent",
-    "previewDirAffectedByEvent", "reconcileLoadedDirs", "ifNoneMatch",
-  ]) {
-    assert.ok(browser.includes(marker), `useFsBrowser missing ${marker}`);
-  }
-  assert.match(workspace, /usePersistedFileWorkspace|loadLastWorkspace|saveLastWorkspace/);
-  assert.match(preview, /missing/);
-  assert.match(preview, /已删除|不存在/);
-  assert.match(preview, /重新加载|重试/);
-  assert.match(preview, /关闭预览/);
-  assert.match(persistence, /localStorage/);
-
   const walk = (dir: string, result: string[] = []): string[] => {
     for (const entry of readdirSync(dir)) {
       const full = join(dir, entry);

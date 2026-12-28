@@ -22,13 +22,6 @@ export interface FsContextMenuSize {
   readonly height: number;
 }
 
-export interface FsContextMenuRect {
-  readonly left: number;
-  readonly top: number;
-  readonly width: number;
-  readonly height: number;
-}
-
 export interface FsContextMenuItem {
   readonly action: FsContextMenuAction;
   readonly label: string;
@@ -65,8 +58,6 @@ export const FS_CONTEXT_MENU_WIDTH = 232;
 export const FS_CONTEXT_MENU_MARGIN = 8;
 export const FS_CONTEXT_MENU_ITEM_HEIGHT = 30;
 export const FS_CONTEXT_MENU_CHROME_HEIGHT = 12;
-export const FS_TREE_CONTEXT_ANCHOR_OFFSET_X = 28;
-export const FS_TREE_CONTEXT_ANCHOR_PADDING_Y = 4;
 
 const MENU_ITEMS: readonly FsContextMenuItem[] = [
   { action: "copy-relative", label: "复制相对路径", group: "copy" },
@@ -141,19 +132,6 @@ export function positionContextMenu(
     x: axis(anchor.x, viewport.width, menuSize.width),
     y: axis(anchor.y, viewport.height, menuSize.height),
   };
-}
-
-export function contextMenuAnchorForRow(
-  rowIndex: number,
-  scrollTop: number,
-  rowHeight: number,
-  bounds: FsContextMenuRect,
-): FsContextMenuPoint {
-  const safeIndex = Number.isFinite(rowIndex) ? Math.max(0, Math.floor(rowIndex)) : 0;
-  const safeScroll = Number.isFinite(scrollTop) ? scrollTop : 0;
-  const x = bounds.left + FS_TREE_CONTEXT_ANCHOR_OFFSET_X;
-  const y = bounds.top + FS_TREE_CONTEXT_ANCHOR_PADDING_Y + (safeIndex + 1) * rowHeight - safeScroll;
-  return { x: Math.round(x), y: Math.round(y) };
 }
 
 export async function executeFsContextMenuAction(

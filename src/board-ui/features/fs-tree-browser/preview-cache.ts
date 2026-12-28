@@ -83,10 +83,6 @@ export class FsPreviewCache {
     return removed;
   }
 
-  clear(): void {
-    this.entries.clear();
-  }
-
   size(): number {
     return this.entries.size;
   }

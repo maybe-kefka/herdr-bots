@@ -1,10 +1,15 @@
 import { formatFileBytes } from "../../shared/lib/file.js";
 import type { FsTreeEntry } from "./types.js";
 
-const MARKDOWN_EXTENSIONS = new Set([".md", ".markdown"]);
 
-export function isFsDirEntry(entry: FsTreeEntry): entry is Extract<FsTreeEntry, { kind: "dir" }> {
-  return entry.kind === "dir";
+const MARKDOWN_EXTENSIONS = new Set([".md", ".markdown"]);
+export const FS_RELATIVE_PATH_MAX_LENGTH = 4096;
+
+export function isValidFsRelativePath(path: string): boolean {
+  if (typeof path !== "string" || !path || path.length > FS_RELATIVE_PATH_MAX_LENGTH) return false;
+  if (path.includes("\0") || path.includes("\\") || path.startsWith("/") || /^[A-Za-z]:/.test(path)) return false;
+  const segments = path.split("/");
+  return segments.every(segment => segment.length > 0 && segment !== "." && segment !== "..");
 }
 
 export function isMarkdownPath(path: string): boolean {

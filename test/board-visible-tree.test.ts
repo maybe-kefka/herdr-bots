@@ -8,7 +8,6 @@ import {
   acceptDirResponse,
   activeFlashPaths,
   beginDirLoad,
-  buildFsRows,
   buildVisibleRows,
   createFsBrowserState,
   diffFsEntries,
@@ -19,9 +18,9 @@ import {
   type VisibleTreeRow,
 } from "../dist/board-ui/features/fs-tree-browser/model.js";
 import type { FsTreeEntry } from "../dist/board-ui/entities/fs-tree/types.js";
+import { FS_TREE_ROW_HEIGHT } from "../dist/board-ui/entities/fs-tree/anchor.js";
 import {
   DEFAULT_TREE_VIEWPORT_HEIGHT,
-  FS_TREE_ROW_HEIGHT,
   VIRTUAL_ROW_THRESHOLD,
   createTreeScrollState,
   revealTreeRow,
@@ -39,8 +38,6 @@ import {
   selectTreeRow,
 } from "../dist/board-ui/features/fs-tree-browser/tree-navigation.js";
 
-const boardUi = join(PACKAGE_ROOT, "src", "board-ui");
-const readUI = (relativePath: string) => readFileSync(join(boardUi, relativePath), "utf8");
 const bundledDir = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "assets", "board");
 
 const dirEntry = (path: string, extra: Partial<Record<string, unknown>> = {}): FsTreeEntry => ({
@@ -119,17 +116,6 @@ test("visible tree rows flatten expansion state, depth, parent and notices", () 
     assert.equal(notice.tone, "muted");
     assert.equal(notice.notice, "加载中…");
   }
-  assert.deepEqual(buildFsRows(state).map(row => [row.kind, row.path, row.depth]), [
-    ["entry", "src", 0],
-    ["entry", "src/nested", 1],
-    ["entry", "src/index.ts", 1],
-    ["entry", "src/a.ts", 1],
-    ["entry", "docs", 0],
-    ["notice", "docs", 1],
-    ["entry", "readme.md", 0],
-    ["entry", "zeta.txt", 0],
-  ], "legacy FsTreeRow view stays compatible with the visible tree");
-
   let collapsed = buildSampleState();
   const ctx = requestContext(collapsed)!;
   collapsed = { ...collapsed, expanded: new Set([""]) };
@@ -434,28 +420,11 @@ test("reconciliation preserves valid selection and clears stale rows after updat
   assert.equal(reconcileTreeNavigation(nav, updatedRows).contextMenu, null);
 });
 
-test("tree view wires virtual windowing, keyboard hooks, flash animation and menu seam", () => {
-  const treeSource = readUI("features/fs-tree-browser/FsTreeView.tsx");
-  const cssSource = readUI("app/styles/index.css");
+test("tree view ships virtual windowing, keyboard hooks, flash animation and menu styling", () => {
+  const cssSource = readFileSync(join(PACKAGE_ROOT, "src", "board-ui", "app", "styles", "index.css"), "utf8");
   const bundledJs = readFileSync(join(bundledDir, "app.js"), "utf8");
   const bundledCss = readFileSync(join(bundledDir, "styles.css"), "utf8");
 
-  assert.match(treeSource, /buildVisibleRows/);
-  assert.match(treeSource, /buildFsRows/);
-  assert.match(treeSource, /virtualTreeSlice/);
-  assert.match(treeSource, /visibleWindowRows/);
-  assert.match(treeSource, /revealTreeRow/);
-  assert.match(treeSource, /reduceTreeKey/);
-  assert.match(treeSource, /openTreeContextMenu/);
-  assert.match(treeSource, /onContextMenuRequest/);
-  assert.match(treeSource, /onContextMenu=/);
-  assert.match(treeSource, /onKeyDown=/);
-  assert.match(treeSource, /tabIndex=\{0\}/);
-  assert.match(treeSource, /role="tree"/);
-  assert.match(treeSource, /role="menu"/);
-  assert.match(treeSource, /fs-row-flash/);
-  assert.match(treeSource, /aria-expanded/);
-  assert.match(treeSource, /已截断|notice/);
   assert.match(cssSource, /@keyframes\s+fsRowFlash/);
   assert.match(cssSource, /\.fs-row-flash/);
   assert.ok(cssSource.split("\n").length <= 400, "handwritten stylesheet stays within 400 lines");

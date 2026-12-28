@@ -1,7 +1,7 @@
+import { FS_TREE_ROW_HEIGHT } from "../../entities/fs-tree/anchor.js";
 import type { VisibleTreeRow } from "./model.js";
 
 export const VIRTUAL_ROW_THRESHOLD = 80;
-export const FS_TREE_ROW_HEIGHT = 28;
 export const VIRTUAL_ROW_OVERSCAN = 6;
 export const DEFAULT_TREE_VIEWPORT_HEIGHT = 420;
 

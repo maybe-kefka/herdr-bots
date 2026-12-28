@@ -1,4 +1,5 @@
 import type { FsFilePreviewResponse, FsTreeEntry } from "../../entities/fs-tree/types.js";
+import { isValidFsRelativePath } from "../../entities/fs-tree/model.js";
 
 // 文件浏览器纯状态模型：展开态、目录缓存（含 ETag）、预览态与工作区切换隔离。
 export const ROOT_DIR = "";
@@ -58,15 +59,6 @@ export interface FsRequestContext {
   readonly epoch: number;
 }
 
-export interface FsTreeRow {
-  readonly kind: "entry" | "notice";
-  readonly depth: number;
-  readonly path: string;
-  readonly entry?: FsTreeEntry;
-  readonly notice?: string;
-  readonly tone?: "muted" | "error" | "warn";
-}
-
 export interface FsTreeLoadData {
   readonly entries: readonly FsTreeEntry[];
   readonly total: number;
@@ -124,6 +116,25 @@ export function collapseDir(state: FsBrowserState, path: string): FsBrowserState
     expanded.add(key);
   }
   return { ...state, expanded };
+}
+
+export function dropDirSubtree(
+  state: FsBrowserState,
+  context: FsRequestContext,
+  path: string,
+): FsBrowserState {
+  if (!matchesContext(state, context) || !path || path === ROOT_DIR) return state;
+  const collapsed = collapseDir(state, path);
+  const prefix = `${path}/`;
+  const dirs: Record<string, FsDirState> = { ...collapsed.dirs };
+  let removedDir = false;
+  for (const key of Object.keys(dirs)) {
+    if (key !== path && !key.startsWith(prefix)) continue;
+    delete dirs[key];
+    removedDir = true;
+  }
+  if (collapsed === state && !removedDir) return state;
+  return { ...collapsed, dirs };
 }
 
 export function toggleDir(state: FsBrowserState, path: string): FsBrowserState {
@@ -366,20 +377,19 @@ export function buildVisibleRows(state: FsBrowserState): VisibleTreeRow[] {
   return rows;
 }
 
-export function buildFsRows(state: FsBrowserState): FsTreeRow[] {
-  return buildVisibleRows(state).map((row): FsTreeRow => row.kind === "entry"
-    ? { kind: "entry", depth: row.depth, path: row.path, entry: row.entry }
-    : { kind: "notice", depth: row.depth, path: row.path, notice: row.notice, tone: row.tone });
-}
-
 export function expandedPaths(state: FsBrowserState): string[] {
   return [...state.expanded].filter(path => path !== ROOT_DIR).sort();
 }
 
 export function restoreExpandedPaths(state: FsBrowserState, paths: readonly string[]): FsBrowserState {
-  const expanded = new Set<string>([ROOT_DIR]);
+  const valid = new Set<string>();
   for (const path of paths) {
-    if (typeof path !== "string" || !path || path.includes("\0")) continue;
+    if (typeof path === "string" && isValidFsRelativePath(path)) valid.add(path);
+  }
+  const expanded = new Set<string>([ROOT_DIR]);
+  for (const path of valid) {
+    const parent = parentPath(path);
+    if (parent && !valid.has(parent)) continue;
     expanded.add(path);
   }
   return { ...state, expanded };
