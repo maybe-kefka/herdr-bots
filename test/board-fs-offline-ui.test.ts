@@ -659,7 +659,8 @@ test("tree keyboard navigation expands, enters, previews, collapses and returns 
 });
 
 function navButton(env, label) {
-  return env.findAll(env.root, element => element.localName === "button" && element.textContent.trim() === label)[0] ?? null;
+  return env.findAll(env.root, element => element.localName === "button" &&
+    (element.getAttribute("data-nav-label") === label || element.textContent.trim() === label))[0] ?? null;
 }
 
 async function clickNav(env, label) {
@@ -772,7 +773,7 @@ test("leaving the files view immediately releases watcher and config-watcher ref
       entry.body.paths.length === 0));
   assert.ok(clearRequest);
 
-  await clickNav(env, "文件");
+  await openFilesView(env);
   await waitFor("files tree remounted", () => env.findByAttribute("role", "tree"));
   await waitFor("restored src expansion after re-enter", () => findRow(env, "src/index.ts"), 6000);
   await waitFor("watchers resubscribed after re-enter", () => {
@@ -852,7 +853,7 @@ test("delayed empty declaration during rapid leave/re-enter restores the new sub
   await waitFor("empty declaration held in flight", () => control.held.length === 1 ? true : null);
   assert.equal(control.held[0].paths.length, 0);
 
-  await clickNav(env, "文件");
+  await openFilesView(env);
   await waitFor("files tree remounted while empty declaration is delayed", () => env.findByAttribute("role", "tree"));
   await waitFor("restored src children while empty declaration is delayed", () => findRow(env, "src/index.ts"), 6000);
   control.release();
@@ -918,7 +919,7 @@ test("delayed stale declarations across fast leave/re-enter and workspace switch
 
   await clickNav(env, "待处理");
   await waitFor("tree unmounted while old declaration is delayed", () => env.findByAttribute("role", "tree") === null);
-  await clickNav(env, "文件");
+  await openFilesView(env);
   await waitFor("tree remounted", () => env.findByAttribute("role", "tree"));
   const select = await waitFor("workspace selector after remount", () =>
     env.findByAttribute("aria-label", "切换文件工作区"));
@@ -1057,13 +1058,12 @@ test("narrow files view and non-files views keep a closable overlay backdrop tha
     tight.env.findByAttribute("aria-label", "终端检视器") === null);
 
   const inbox = await createOfflineUi(t);
-  const launchEntry = await waitFor("top strip quick launch entry", () =>
-    inbox.env.findAll(inbox.env.root, element =>
-      element.localName === "button" && element.textContent.trim() === "快捷启动")[0]);
+  const workspaceNav = await waitFor("workspace nav entry", () =>
+    inbox.env.findAll(inbox.env.root, element => element.hasAttribute("data-workspace-nav"))[0]);
+  inbox.env.click(workspaceNav);
+  const launchEntry = await waitFor("asset beta launch entry", () =>
+    inbox.env.findByAttribute("data-asset-launch", "bot:beta"));
   inbox.env.click(launchEntry);
-  const target = await waitFor("catalog beta target", () =>
-    inbox.env.findByAttribute("data-catalog-target", "bot:beta"));
-  inbox.env.click(target);
   const modal = await waitFor("quick launch modal", () => inbox.env.findByAttribute("data-quick-launch-modal", "true"));
   inbox.env.click(modalButton(inbox.env, "预览"));
   await waitFor("preview summary", () => inbox.env.findByAttribute("data-quick-launch-preview", "ready"));

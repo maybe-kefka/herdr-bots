@@ -236,9 +236,14 @@ export async function clickText(env, text, selector = "button") {
 }
 
 export async function openFilesView(env) {
-  const nav = await waitFor("files nav button", () =>
-    env.findAll(env.root, element => element.localName === "button" && element.textContent.trim() === "文件").at(0));
-  env.click(nav);
+  if (!env.findByAttribute("role", "tree")) {
+    const workspaceNav = await waitFor("workspace nav button", () =>
+      env.findAll(env.root, element => element.hasAttribute("data-workspace-nav")).at(0));
+    env.click(workspaceNav);
+    const filesTab = await waitFor("workspace files tab", () =>
+      env.findByAttribute("data-workspace-tab", "files"));
+    env.click(filesTab);
+  }
   await waitFor("files tree", () => env.findByAttribute("role", "tree"));
   await waitFor("root tree entries", () =>
     env.findAll(env.root, element => element.hasAttribute("data-fs-path")).length > 0);

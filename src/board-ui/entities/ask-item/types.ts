@@ -54,4 +54,9 @@ export interface SplitFile {
 }
 
 export type InboxView = "inbox" | "failed" | "archived" | "all";
-export type BoardView = InboxView | "kanban" | "artifacts" | "files";
+export type BoardView = InboxView | "tasks" | "artifacts" | "terminals" | "workspace";
+export type WorkspaceTab = "assets" | "files" | "runs";
+
+export function isInboxView(view: BoardView): view is InboxView {
+  return view === "inbox" || view === "failed" || view === "archived" || view === "all";
+}

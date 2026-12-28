@@ -21,6 +21,7 @@ export function TerminalKanban({
   visibleTerminals,
   terminalsAvailable,
   kanbanMode,
+  showModes = true,
   onKanbanModeChange,
   selectedTerminalId,
   linkedAskFor,
@@ -37,6 +38,7 @@ export function TerminalKanban({
   visibleTerminals: TerminalView[];
   terminalsAvailable: boolean;
   kanbanMode: "tree" | "columns" | "runs";
+  showModes?: boolean;
   onKanbanModeChange: (mode: "tree" | "columns" | "runs") => void;
   selectedTerminalId: string | null;
   linkedAskFor: (terminal: TerminalView) => string | null;
@@ -131,18 +133,21 @@ export function TerminalKanban({
   };
 
   return (
-    <div class="min-h-0 flex-1 overflow-y-auto bg-canvas-soft px-[26px] pt-6 pb-[72px]">
+    <div class="min-h-0 flex-1 overflow-y-auto bg-canvas px-[22px] pt-5 pb-[72px] max-[820px]:px-[14px]">
+      <div class="mx-auto flex min-h-0 w-full max-w-[1240px] flex-1 flex-col" data-page-content="true">
       <div class="mb-[18px] flex flex-wrap items-center justify-between gap-3">
         <div class="flex items-baseline gap-2.5">
-          <h1 class="m-0 text-[18px] font-[680] tracking-[-0.02em]">运行终端</h1>
+          <h1 class="m-0 text-[18px] font-[680] tracking-[-0.02em]">{showModes ? "运行终端" : "hc 终端"}</h1>
           <span class="text-[12.5px] tabular-nums text-muted">{visibleTerminals.length} 个终端</span>
         </div>
         <div class="flex flex-wrap items-center justify-end gap-2">
-          <div class={SEG_CONTROL}>
-            <button type="button" class={segClass(kanbanMode === "tree")} onClick={() => onKanbanModeChange("tree")}>hc tree</button>
-            <button type="button" class={segClass(kanbanMode === "columns")} onClick={() => onKanbanModeChange("columns")}>状态列</button>
-            <button type="button" class={segClass(kanbanMode === "runs")} onClick={() => onKanbanModeChange("runs")}>Team / Run</button>
-          </div>
+          {showModes ? (
+            <div class={SEG_CONTROL}>
+              <button type="button" class={segClass(kanbanMode === "tree")} onClick={() => onKanbanModeChange("tree")}>hc tree</button>
+              <button type="button" class={segClass(kanbanMode === "columns")} onClick={() => onKanbanModeChange("columns")}>状态列</button>
+              <button type="button" class={segClass(kanbanMode === "runs")} onClick={() => onKanbanModeChange("runs")}>Team / Run</button>
+            </div>
+          ) : null}
           <button
             type="button"
             class={`${BTN_BASE} ${BTN_SM} ${batchMode ? BTN_DEFAULT : BTN_GHOST}`}
@@ -224,6 +229,7 @@ export function TerminalKanban({
           onClose={() => setBatchDialog(null)}
         />
       ) : null}
+      </div>
     </div>
   );
 }
