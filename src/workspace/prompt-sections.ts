@@ -5,6 +5,7 @@ export const PROMPT_SECTION_TAGS: Record<PromptFileEntry["layer"], string> = {
   bot: "bot_instructions",
   "bot-memory": "bot_local_memory",
   repo: "repo_memory",
+  "repo-local": "repo_local_memory",
   team: "team_instructions",
   "team-local": "team_local_instructions",
   role: "role_instructions",

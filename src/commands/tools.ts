@@ -8,7 +8,7 @@ import {
   executeTool,
   parseJsonInput,
   resolveCapabilityIdentity,
-  resolveTools,
+  resolveToolsFromStack,
   type CapabilityIdentity,
   type ResolvedToolsView,
   type ToolDescriptor,
@@ -48,15 +48,7 @@ async function resolveFor(opts: Record<string, unknown>): Promise<{
   resolution: ToolResolution;
 }> {
   const identity = resolveCapabilityIdentity(identityOptions(opts));
-  const resolution = await resolveTools({
-    bot: identity.bot,
-    mode: identity.mode,
-    cwd: identity.cwd,
-    repoContext: identity.repoContext,
-    settings: identity.settings,
-    team: identity.team,
-    homeOpts: identity.paths.home,
-  });
+  const resolution = await resolveToolsFromStack(identity.stack, identity.mode);
   return { identity, resolution };
 }
 

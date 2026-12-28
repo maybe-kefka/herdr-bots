@@ -1,8 +1,16 @@
 import { join } from "node:path";
-import type { SkillSelection } from "../types.js";
+import type { BotMode, SkillSelection } from "../types.js";
 import { loadToolPath, scanToolDirectory, toolPathExists, type LoadedTool } from "./loader.js";
-import { isToolPathEntry } from "../workspace/tool-names.js";
-import { assertControlledToolPath, resolveControlledToolPath } from "../workspace/tool-paths.js";
+import { assertControlledToolPath } from "../workspace/tool-paths.js";
+import {
+  assertNever,
+  buildSubjectStack,
+  toolSourceSpec,
+  type AutoToolSourceSpec,
+  type Subject,
+  type SubjectStack,
+  type TeamSubject,
+} from "../workspace/subjects.js";
 import type { ResolveToolsOptions, ResolvedToolsView, ToolDefinition, ToolDescriptor, ToolResolution, ToolSource } from "./types.js";
 
 interface Candidate {
@@ -10,6 +18,11 @@ interface Candidate {
   source: ToolSource;
   sourcePath: string;
   local: boolean;
+}
+
+interface Layer {
+  source: ToolSource;
+  candidates: Candidate[];
 }
 
 function descriptor(candidate: Candidate, status: ToolDescriptor["status"], reason?: string): ToolDescriptor {
@@ -24,15 +37,14 @@ function descriptor(candidate: Candidate, status: ToolDescriptor["status"], reas
   };
 }
 
-function selectionAllows(scope: "bot" | "repo", settings: ResolveToolsOptions["settings"], name: string): {
+function selectionAllows(selection: SkillSelection | undefined, name: string): {
   enabled: boolean;
   allowed: boolean;
 } {
-  const selection: SkillSelection | undefined = settings?.tools?.[scope];
   if (selection === undefined || selection === true) return { enabled: true, allowed: true };
   if (selection === false) return { enabled: false, allowed: false };
-  if (Array.isArray(selection) && selection.length === 0) return { enabled: false, allowed: false };
-  return { enabled: true, allowed: Array.isArray(selection) && selection.includes(name) };
+  if (selection.length === 0) return { enabled: false, allowed: false };
+  return { enabled: true, allowed: selection.includes(name) };
 }
 
 function addLayerCandidate(
@@ -63,100 +75,130 @@ function withSource(tool: LoadedTool, source: ToolSource): Candidate {
   return { definition: tool.definition, source, sourcePath: tool.sourcePath, local: tool.local };
 }
 
-export async function resolveTools(options: ResolveToolsOptions): Promise<ToolResolution> {
+async function loadAutoLayer(options: {
+  source: Exclude<ToolSource, "team">;
+  spec: AutoToolSourceSpec;
+  baseDir: string;
+  pathLabel: string;
+  filterReason: string | null;
+  filtered: ToolDescriptor[];
+  missing: string[];
+}): Promise<Layer> {
+  const { source, spec, filtered, missing } = options;
+  const probe = selectionAllows(spec.filter, "__probe__");
+  for (const extraPath of spec.extraPaths) {
+    assertControlledToolPath(options.baseDir, extraPath, options.pathLabel);
+    if (!toolPathExists(extraPath)) missing.push(extraPath);
+  }
+  const layer = new Map<string, Candidate>();
+  if (!probe.enabled) return { source, candidates: [] };
+  for (const targetPath of [spec.dir, ...spec.extraPaths]) {
+    if (!toolPathExists(targetPath)) continue;
+    assertControlledToolPath(options.baseDir, targetPath, options.pathLabel);
+    const loaded = await loadToolPath(targetPath);
+    for (const tool of loaded) {
+      const candidate = withSource(tool, source);
+      if (options.filterReason !== null && !selectionAllows(spec.filter, candidate.definition.name).allowed) {
+        filtered.push(descriptor(candidate, "filtered", options.filterReason));
+        continue;
+      }
+      addLayerCandidate(layer, candidate, filtered);
+    }
+  }
+  return { source, candidates: [...layer.values()] };
+}
+
+async function loadTeamLayer(options: {
+  team: TeamSubject;
+  role: string;
+  filtered: ToolDescriptor[];
+  missing: string[];
+}): Promise<Layer> {
+  const spec = toolSourceSpec(options.team);
+  assertControlledToolPath(options.team.dir, spec.dir, "Invalid team tool path");
+  const loaded = toolPathExists(spec.dir) ? await scanToolDirectory(spec.dir) : [];
+  const selected = new Set(spec.names);
+  const layer = new Map<string, Candidate>();
+  for (const tool of loaded) {
+    const candidate = withSource(tool, "team");
+    if (selected.has(candidate.definition.name)) {
+      addLayerCandidate(layer, candidate, options.filtered);
+    } else {
+      options.filtered.push(descriptor(candidate, "filtered", `Not assigned to role ${options.role}`));
+    }
+  }
+  for (const name of spec.names) {
+    if (!loaded.some((tool) => tool.definition.name === name)) {
+      options.missing.push(join(spec.dir, name));
+    }
+  }
+  return { source: "team", candidates: [...layer.values()] };
+}
+
+export async function resolveToolsFromStack(stack: SubjectStack, mode: BotMode): Promise<ToolResolution> {
   const filtered: ToolDescriptor[] = [];
   const missingToolPaths: string[] = [];
-  const merged = new Map<string, Candidate>();
-  const layers: Array<{ source: ToolSource; candidates: Candidate[] }> = [];
+  const layers: Layer[] = [];
+  const ordered: Subject[] = [
+    ...(stack.repo ? [stack.repo] : []),
+    stack.bot,
+    ...(stack.mode === "team" ? [stack.team, stack.role] : []),
+  ];
 
-  // Repo layer
-  if (options.repoContext) {
-    const selection = selectionAllows("repo", options.settings, "__probe__");
-    if (selection.enabled) {
-      const repoDir = join(options.repoContext.dir, "tools");
-      assertControlledToolPath(options.repoContext.dir, repoDir, "Invalid repo tool path");
-      if (toolPathExists(repoDir)) {
-        const loaded = await scanToolDirectory(repoDir);
-        const layer = new Map<string, Candidate>();
-        for (const tool of loaded) {
-          const candidate = withSource(tool, "repo");
-          const allowed = selectionAllows("repo", options.settings, candidate.definition.name);
-          if (!allowed.allowed) {
-            filtered.push(descriptor(candidate, "filtered", "Filtered by config tools.repo"));
-            continue;
-          }
-          addLayerCandidate(layer, candidate, filtered);
-        }
-        layers.push({ source: "repo", candidates: [...layer.values()] });
+  for (const subject of ordered) {
+    switch (subject.kind) {
+      case "repo":
+        layers.push(await loadAutoLayer({
+          source: "repo",
+          spec: toolSourceSpec(subject),
+          baseDir: subject.dir,
+          pathLabel: "Invalid repo tool path",
+          filterReason: "Filtered by config tools.repo",
+          filtered,
+          missing: missingToolPaths,
+        }));
+        break;
+      case "bot":
+        layers.push(await loadAutoLayer({
+          source: "bot",
+          spec: toolSourceSpec(subject),
+          baseDir: subject.dir,
+          pathLabel: "Invalid bot tool path",
+          filterReason: "Filtered by config tools.bot",
+          filtered,
+          missing: missingToolPaths,
+        }));
+        break;
+      case "team": {
+        if (stack.mode !== "team") throw new Error("Team subject outside team stack");
+        layers.push(await loadTeamLayer({
+          team: subject,
+          role: stack.role.role,
+          filtered,
+          missing: missingToolPaths,
+        }));
+        break;
       }
+      case "role": {
+        if (stack.mode !== "team") throw new Error("Role subject outside team stack");
+        layers.push(await loadAutoLayer({
+          source: "role",
+          spec: toolSourceSpec(subject),
+          baseDir: stack.team.dir,
+          pathLabel: `Invalid role tool path for ${stack.role.id}`,
+          filterReason: null,
+          filtered,
+          missing: missingToolPaths,
+        }));
+        break;
+      }
+      default:
+        return assertNever(subject, "Unknown tool subject kind");
     }
-  }
-
-  // Bot layer
-  assertControlledToolPath(options.bot.dir, join(options.bot.dir, "tools"), "Invalid bot tool path");
-  for (const targetPath of options.bot.toolPaths) {
-    assertControlledToolPath(options.bot.dir, targetPath, "Invalid bot tool path");
-    if (!toolPathExists(targetPath)) missingToolPaths.push(targetPath);
-  }
-  const botSelection = selectionAllows("bot", options.settings, "__probe__");
-  if (botSelection.enabled) {
-    const botLayer = new Map<string, Candidate>();
-    const botSources: string[] = [join(options.bot.dir, "tools"), ...options.bot.toolPaths];
-    for (const targetPath of botSources) {
-      if (!toolPathExists(targetPath)) continue;
-      const loaded = await loadToolPath(targetPath);
-      for (const tool of loaded) {
-        const candidate = withSource(tool, "bot");
-        const allowed = selectionAllows("bot", options.settings, candidate.definition.name);
-        if (!allowed.allowed) {
-          filtered.push(descriptor(candidate, "filtered", "Filtered by config tools.bot"));
-          continue;
-        }
-        addLayerCandidate(botLayer, candidate, filtered);
-      }
-    }
-    layers.push({ source: "bot", candidates: [...botLayer.values()] });
-  }
-
-  // Team and role layer
-  if (options.team) {
-    const teamDir = options.team.dir;
-    const teamDirPath = join(teamDir, "tools");
-    assertControlledToolPath(teamDir, teamDirPath, "Invalid team tool path");
-    const roleRefs = options.team.tools ?? [];
-    const roleNames = new Set(roleRefs.filter((entry) => !isToolPathEntry(entry)));
-    const teamLayer = new Map<string, Candidate>();
-    const loadedTeam = toolPathExists(teamDirPath) ? await scanToolDirectory(teamDirPath) : [];
-    for (const tool of loadedTeam) {
-      const candidate = withSource(tool, "team");
-      if (roleNames.has(candidate.definition.name)) {
-        addLayerCandidate(teamLayer, candidate, filtered);
-      } else {
-        filtered.push(descriptor(candidate, "filtered", `Not assigned to role ${options.team.role}`));
-      }
-    }
-    const roleLayer = new Map<string, Candidate>();
-    for (const entry of roleRefs) {
-      if (!isToolPathEntry(entry)) {
-        if (loadedTeam.some((tool) => tool.definition.name === entry)) continue;
-        missingToolPaths.push(join(teamDirPath, entry));
-        continue;
-      }
-      const targetPath = resolveControlledToolPath(teamDir, entry, "Invalid team tool path");
-      if (!toolPathExists(targetPath)) {
-        missingToolPaths.push(targetPath);
-        continue;
-      }
-      const loaded = await loadToolPath(targetPath);
-      for (const tool of loaded) {
-        addLayerCandidate(roleLayer, withSource(tool, "role"), filtered);
-      }
-    }
-    layers.push({ source: "team", candidates: [...teamLayer.values()] });
-    layers.push({ source: "role", candidates: [...roleLayer.values()] });
   }
 
   // Merge layers in increasing priority: repo < bot < team < role.
+  const merged = new Map<string, Candidate>();
   for (const layer of layers) {
     for (const candidate of layer.candidates) {
       const existing = merged.get(candidate.definition.name);
@@ -171,7 +213,7 @@ export async function resolveTools(options: ResolveToolsOptions): Promise<ToolRe
   const blocked: ToolDescriptor[] = [];
   const definitions = new Map<string, ToolDefinition>();
   for (const candidate of [...merged.values()].sort((a, b) => a.definition.name.localeCompare(b.definition.name))) {
-    if (options.mode === "ro" && candidate.definition.mode === "rw") {
+    if (mode === "ro" && candidate.definition.mode === "rw") {
       blocked.push(descriptor(candidate, "blocked", "Blocked in ro mode; tool requires rw"));
       continue;
     }
@@ -180,11 +222,22 @@ export async function resolveTools(options: ResolveToolsOptions): Promise<ToolRe
   }
 
   const view: ResolvedToolsView = {
-    mode: options.mode,
+    mode,
     available,
     blocked,
     filtered: filtered.sort((a, b) => a.name.localeCompare(b.name)),
     missingToolPaths: [...new Set(missingToolPaths)],
   };
   return { view, definitions };
+}
+
+export async function resolveTools(options: ResolveToolsOptions): Promise<ToolResolution> {
+  const stack = buildSubjectStack({
+    bot: options.bot,
+    cwd: options.cwd,
+    repoContext: options.repoContext,
+    settings: options.settings,
+    team: options.team,
+  });
+  return resolveToolsFromStack(stack, options.mode);
 }

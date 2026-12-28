@@ -10,6 +10,13 @@ import type {
 import { isInsideBotsHome, isInsideDir, safeJoinInside } from "./repo-docs.js";
 import { resolveBotsPaths } from "./paths.js";
 import { hasSkillFile, resolveEffectiveSkills, type SkillEntry, type SkillSource } from "./skill-discovery.js";
+import {
+  buildSubjectStack,
+  skillSourceSpec,
+  type SkillSourceSpec,
+  type Subject,
+  type SubjectStack,
+} from "./subjects.js";
 
 export { discoverSkillsFromPaths } from "./skill-discovery.js";
 export { parseSkillFrontmatter } from "./skill-frontmatter.js";
@@ -27,6 +34,14 @@ export interface SkillReadResult {
   file: string;
   relative: string;
   content: string;
+}
+
+export interface ResolveSkillsFromStackOptions {
+  cwd?: string;
+  settings?: LocalSettings;
+  includeBotsSkill: boolean;
+  inheritCwdContext: boolean;
+  homeOpts?: HomeInput;
 }
 
 function isDir(targetPath: string): boolean {
@@ -84,6 +99,67 @@ function addSkills(
   }
 }
 
+function addSkillSpec(
+  selected: Array<{ path: string; source: SkillSource }>,
+  missing: string[],
+  spec: SkillSourceSpec,
+  source: SkillSource,
+): void {
+  if (spec.mode === "select") {
+    addSkills(selected, missing, [spec.dir], [...spec.names], source);
+    return;
+  }
+  addSkills(selected, missing, [...spec.roots], spec.filter, source);
+}
+
+function addSubjectSkills(
+  selected: Array<{ path: string; source: SkillSource }>,
+  missing: string[],
+  subject: Subject,
+  source: SkillSource,
+  rootDir?: string,
+): void {
+  addSkillSpec(selected, missing, skillSourceSpec(subject, rootDir), source);
+}
+
+export function resolveSkillsFromStack(
+  stack: SubjectStack,
+  options: ResolveSkillsFromStackOptions,
+): ResolvedSkills {
+  const settings = options.settings ?? {};
+  const paths = resolveBotsPaths(options.homeOpts);
+  const selected: Array<{ path: string; source: SkillSource }> = [];
+  const missingSkillPaths: string[] = [];
+
+  if (options.includeBotsSkill && isDir(paths.botsCliSkillDir)) {
+    addUniquePath(selected, missingSkillPaths, paths.botsCliSkillDir, "bots-cli");
+  }
+
+  // 高优先级在前：role > team > bot > repo；同有效名称首次命中生效。
+  if (stack.mode === "team") {
+    addSubjectSkills(selected, missingSkillPaths, stack.role, "role", stack.role.dir);
+    addSubjectSkills(selected, missingSkillPaths, stack.team, "team");
+  }
+  addSubjectSkills(selected, missingSkillPaths, stack.bot, "bot");
+  if (stack.repo) addSubjectSkills(selected, missingSkillPaths, stack.repo, "repo");
+
+  if (options.cwd) {
+    const selection = settings.skills?.cwd ??
+      (options.inheritCwdContext && !isInsideBotsHome(options.cwd, options.homeOpts));
+    const dir = join(options.cwd, ".agents", "skills");
+    if (selection && (Array.isArray(selection) || isDir(dir))) {
+      addSkills(selected, missingSkillPaths, [dir], selection, "cwd");
+    }
+  }
+
+  const effective = resolveEffectiveSkills(selected);
+  return {
+    entries: effective.entries,
+    skillPaths: effective.skillPaths,
+    missingSkillPaths,
+  };
+}
+
 export function resolveSkills({
   bot,
   cwd,
@@ -99,47 +175,14 @@ export function resolveSkills({
   team?: TeamMember | null;
   homeOpts?: HomeInput;
 }): ResolvedSkills {
-  const paths = resolveBotsPaths(homeOpts);
-  const selected: Array<{ path: string; source: SkillSource }> = [];
-  const missingSkillPaths: string[] = [];
-
-  if (bot.includeBotsSkill && isDir(paths.botsCliSkillDir)) {
-    addUniquePath(selected, missingSkillPaths, paths.botsCliSkillDir, "bots-cli");
-  }
-
-  if (team) {
-    const roleSkillPaths = team.roleSkillPaths ?? (team.roleSkills ?? [])
-      .map((skill) => join(team.dir, "roles", team.role, "skills", skill));
-    const rolePaths = new Set(roleSkillPaths);
-    for (const skillPath of roleSkillPaths) {
-      addUniquePath(selected, missingSkillPaths, skillPath, "role");
-    }
-    for (const skillPath of team.skillPaths) {
-      if (!rolePaths.has(skillPath)) addUniquePath(selected, missingSkillPaths, skillPath, "team");
-    }
-  }
-
-  addSkills(selected, missingSkillPaths, bot.skillPaths, settings.skills?.bot, "bot");
-
-  if (repoContext && (repoContext.skillsDir || Array.isArray(settings.skills?.repo))) {
-    const dir = repoContext.skillsDir ?? join(repoContext.dir, "skills");
-    addSkills(selected, missingSkillPaths, [dir], settings.skills?.repo, "repo");
-  }
-
-  if (cwd) {
-    const selection = settings.skills?.cwd ?? (bot.inheritCwdContext && !isInsideBotsHome(cwd, bot.home));
-    const dir = join(cwd, ".agents", "skills");
-    if (selection && (Array.isArray(selection) || isDir(dir))) {
-      addSkills(selected, missingSkillPaths, [dir], selection, "cwd");
-    }
-  }
-
-  const effective = resolveEffectiveSkills(selected);
-  return {
-    entries: effective.entries,
-    skillPaths: effective.skillPaths,
-    missingSkillPaths,
-  };
+  const stack = buildSubjectStack({ bot, repoContext, settings, team });
+  return resolveSkillsFromStack(stack, {
+    cwd,
+    settings,
+    includeBotsSkill: bot.includeBotsSkill,
+    inheritCwdContext: bot.inheritCwdContext,
+    homeOpts,
+  });
 }
 
 function rejectUnsafeSubpath(subpath: string): void {
@@ -185,4 +228,3 @@ export function readSkillFile(entries: SkillEntry[], name: string, subpath?: str
     content: readFileSync(realTarget, "utf8"),
   };
 }
-
