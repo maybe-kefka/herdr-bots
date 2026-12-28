@@ -1,0 +1,188 @@
+// 任务 Worker 绑定与回报：记录派发任期、核对当前 Owner 权限并维护运行/结束事件。
+import { randomBytes } from "node:crypto";
+import { resolve } from "node:path";
+import {
+  checkTaskPermission, currentTaskOwner, resolveTaskActor,
+  type TaskRecord, type TaskReplyEvent, type TaskStatus, type TaskTimelineEvent,
+  type TaskWorkerEvent, type TaskWorkerRole, type TaskWorkerStatus,
+} from "../shared/tasks.js";
+import { TaskStoreError, readTask, readTaskOrNull, writeTask } from "./tasks.js";
+
+function nowIso(): string {
+  return new Date().toISOString();
+}
+
+function newEventId(): string {
+  return `ev-${Date.now().toString(36)}-${randomBytes(3).toString("hex")}`;
+}
+
+function newWorkerId(): string {
+  return `worker-${Date.now().toString(36)}-${randomBytes(3).toString("hex")}`;
+}
+
+export function taskStoreHomeFromEnv(env: NodeJS.ProcessEnv = process.env): string | null {
+  const home = env.HERDR_BOTS_HOME?.trim();
+  if (home) return resolve(home);
+  const taskDir = env.BOTS_TASK_DIR?.trim();
+  if (!taskDir) return null;
+  return resolve(taskDir, "..", "..", "..", "..", "..");
+}
+
+export interface TaskWorkerEnvContext {
+  readonly home: string;
+  readonly taskId: string;
+  readonly terminalId: string;
+}
+
+export function taskWorkerContextFromEnv(
+  terminalId: string | null | undefined,
+  env: NodeJS.ProcessEnv = process.env,
+): TaskWorkerEnvContext | null {
+  const taskId = env.BOTS_TASK_ID?.trim();
+  const id = terminalId?.trim();
+  if (!taskId || !id) return null;
+  const home = taskStoreHomeFromEnv(env);
+  if (!home) return null;
+  return { home, taskId, terminalId: id };
+}
+
+export interface TaskWorkerBinding {
+  readonly task: TaskRecord;
+  readonly worker: TaskWorkerRole;
+}
+
+export function inspectTaskWorker(context: TaskWorkerEnvContext | null): TaskWorkerBinding | null {
+  if (!context) return null;
+  let task: TaskRecord | null;
+  try {
+    task = readTaskOrNull(context.home, context.taskId);
+  } catch {
+    return null;
+  }
+  if (!task) return null;
+  const worker = task.roles.find((role): role is TaskWorkerRole =>
+    role.role === "worker" && role.terminalId === context.terminalId);
+  return worker ? { task, worker } : null;
+}
+
+export interface AuthorizeWorkerDispatchInput {
+  readonly home: string;
+  readonly taskId: string;
+  readonly hcTerminalId?: string | null;
+  readonly agent?: boolean;
+}
+
+export interface AuthorizedWorkerDispatch {
+  readonly task: TaskRecord;
+  readonly ownerEpoch: number;
+  readonly ownerTerminalId: string | null;
+}
+
+export function authorizeTaskWorkerDispatch(input: AuthorizeWorkerDispatchInput): AuthorizedWorkerDispatch {
+  const task = readTask(input.home, input.taskId);
+  const actor = resolveTaskActor(task, {
+    hcTerminalId: input.hcTerminalId ?? null,
+    agent: input.agent === true,
+  });
+  const decision = checkTaskPermission(task, actor, "dispatch");
+  if (!decision.ok) {
+    const status = decision.code === "done" ? 409 : 403;
+    throw new TaskStoreError(decision.error ?? "Task worker dispatch denied", status, decision.code);
+  }
+  const owner = currentTaskOwner(task);
+  return { task, ownerEpoch: task.ownerEpoch, ownerTerminalId: owner.terminalId };
+}
+
+export interface BindTaskWorkerInput {
+  readonly home: string;
+  readonly taskId: string;
+  readonly kind: "bot" | "team";
+  readonly name: string;
+  readonly workspace: string;
+  readonly ownerEpoch: number;
+  readonly terminalId: string | null;
+  readonly reportToTerminalId?: string | null;
+}
+
+export function bindTaskWorker(input: BindTaskWorkerInput): TaskRecord {
+  const task = readTask(input.home, input.taskId);
+  if (task.status === "done") throw new TaskStoreError("Task is already done", 409, "done");
+  if (input.ownerEpoch > task.ownerEpoch) {
+    throw new TaskStoreError("Owner epoch is no longer current", 409, "stale_owner");
+  }
+  const now = nowIso();
+  const stale = input.ownerEpoch !== task.ownerEpoch;
+  const status: TaskWorkerStatus = stale ? "archived" : "running";
+  const worker: TaskWorkerRole = {
+    id: newWorkerId(),
+    role: "worker",
+    kind: input.kind,
+    name: input.name,
+    workspace: input.workspace,
+    terminalId: input.terminalId,
+    ownerEpoch: input.ownerEpoch,
+    status,
+    reportToTerminalId: input.reportToTerminalId ?? null,
+    assignedAt: now,
+    ...(stale ? { endedAt: now } : {}),
+  };
+  const event: TaskWorkerEvent = {
+    id: newEventId(),
+    taskId: task.id,
+    at: now,
+    kind: "worker",
+    action: "assigned",
+    workerId: worker.id,
+    ownerEpoch: worker.ownerEpoch,
+    name: worker.name,
+    workspace: worker.workspace,
+    status,
+  };
+  return writeTask(input.home, {
+    ...task,
+    roles: [...task.roles, worker],
+    timeline: [...task.timeline, event],
+    updatedAt: now,
+  });
+}
+
+export function recordTaskWorkerReply(
+  context: TaskWorkerEnvContext | null,
+  outcome: "result" | "blocked",
+  text: string,
+): TaskRecord | null {
+  if (!context) return null;
+  const binding = inspectTaskWorker(context);
+  if (!binding) return null;
+  const { task, worker } = binding;
+  if (task.status === "done") return null;
+  if (worker.ownerEpoch !== task.ownerEpoch || worker.status === "archived") return null;
+  const body = text.trim();
+  if (!body || body.length > 20000 || body.includes("\0")) return null;
+  const now = nowIso();
+  const status: TaskWorkerStatus = outcome === "blocked" ? "blocked" : "completed";
+  const roles = task.roles.map(role => role.role === "worker" && role.id === worker.id
+    ? { ...role, status, endedAt: now }
+    : role);
+  const replyEvent: TaskReplyEvent = {
+    id: newEventId(), taskId: task.id, at: now, kind: "reply",
+    outcome, text: body, epoch: worker.ownerEpoch, name: worker.name, workerId: worker.id,
+  };
+  const statusEvent: TaskWorkerEvent = {
+    id: newEventId(), taskId: task.id, at: now, kind: "worker", action: "updated",
+    workerId: worker.id, ownerEpoch: worker.ownerEpoch, name: worker.name,
+    workspace: worker.workspace, status,
+  };
+  const nextStatus: TaskStatus = outcome === "blocked" ? "waiting" : "working";
+  const events: TaskTimelineEvent[] = [replyEvent, statusEvent];
+  if (task.status !== nextStatus) {
+    events.push({
+      id: newEventId(), taskId: task.id, at: now, kind: "status",
+      status: nextStatus, previous: task.status,
+    });
+  }
+  return writeTask(context.home, {
+    ...task, roles, status: nextStatus,
+    timeline: [...task.timeline, ...events], updatedAt: now,
+  });
+}

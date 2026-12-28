@@ -10,6 +10,7 @@ import { hcAvailable } from "../board/hc/cli.js";
 import { ensureBoardRunningSync } from "../board/lifecycle/index.js";
 import { spawnBoardLinkTerminal, terminateBoardLinkTerminal, type BoardLinkSpawnResult } from "../board/lifecycle/board-link.js";
 import { insertParentFlags } from "./agent-args.js";
+import { prepareTaskWorkerDispatch, recordTaskWorkerDispatch } from "./task-dispatch.js";
 import { hcGetDetail, incrementInboxSeq } from "./collab-hc.js";
 import { materializeComposedPrompt, materializeRuntimeCli, materializeToolIndex, runChecked, launchSummary } from "./prompt.js";
 import {
@@ -55,6 +56,7 @@ export function executeLaunchPlan(plan: LaunchPlan, jsonReceipt = false, runtime
   if (jsonReceipt && plan.taskEnvelope && !plan.watcher) {
     throw new Error("A JSON launch receipt requires --bg --async with --task or --brief.");
   }
+  const workerDispatch = prepareTaskWorkerDispatch(plan, runtimeEnv);
   if (process.env.BOTS_CURRENT_TEAM && (!plan.team || plan.team.runId !== process.env.BOTS_TEAM_RUN_ID)) {
     throw new Error("Team sessions may only dispatch allowed members with bots run --role <role>.");
   }
@@ -114,6 +116,7 @@ export function executeLaunchPlan(plan: LaunchPlan, jsonReceipt = false, runtime
     ...parentEnvironment(),
     ...plan.childEnvVars,
   };
+  delete childEnv.BOTS_TASK_LAUNCH_ROLE;
 
   if (!plan.bg) {
     const interactive = runtime.isTTY ?? (Boolean(process.stdin.isTTY) && Boolean(process.stdout.isTTY));
@@ -174,6 +177,7 @@ export function executeLaunchPlan(plan: LaunchPlan, jsonReceipt = false, runtime
     if (typeof watcher !== "string" || !watcher) {
       throw new Error(`Started ${target}, missing watcher ID. Inspect hc get ${target} and hc ls before retrying.`);
     }
+    if (workerDispatch) recordTaskWorkerDispatch(workerDispatch, target);
     const receipt = { target, watcher, delivery: "pending", files };
     console.log(JSON.stringify(jsonReceipt
       ? launchJsonReceipt(plan, target, watcher, { delivery: "pending", files })
@@ -192,11 +196,16 @@ export function executeLaunchPlan(plan: LaunchPlan, jsonReceipt = false, runtime
       const target = parseHcRunAddress(launch.stdout ?? "");
       if (!target) throw new Error(`Missing hc terminal ID for ${plan.terminalName}`);
       acquireManagedBoardLease(plan, target, childEnv);
+      if (workerDispatch) recordTaskWorkerDispatch(workerDispatch, target);
       console.log(JSON.stringify(launchJsonReceipt(plan, target, null)));
       return 0;
     }
     runChecked(plan.hcCommand.cmd, plan.hcCommand.args, { env: childEnv });
     acquireManagedBoardLease(plan, plan.terminalName, childEnv);
+    if (workerDispatch) {
+      const detail = hcGetDetail(plan.terminalName);
+      recordTaskWorkerDispatch(workerDispatch, detail?.address ?? null);
+    }
   }
 
   if (plan.taskEnvelope) {
