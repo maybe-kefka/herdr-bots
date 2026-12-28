@@ -6,8 +6,10 @@ import type { BoardCatalogExecutor } from "../store/catalog.js";
 import type { BoardWorkspacesPayload } from "../shared/catalog.js";
 import type { BoardLaunchExecutor } from "./launch-service.js";
 import type { FsWatchStats } from "./fs-watch.js";
+import type { BoardActiveWork } from "./active-work.js";
 
 export type { BoardTerminalGroup, BoardTerminalSnapshot, BoardTerminalView } from "../shared/terminal-types.js";
+export type { BoardActiveWork } from "./active-work.js";
 
 export interface CreateBoardServerOptions {
   home: string;
@@ -66,6 +68,7 @@ export interface BoardLifecycleSnapshot {
   idleGraceMs: number;
   shutdownAt: string | null;
   staleBuild: boolean;
+  activeWork: BoardActiveWork;
 }
 
 export interface TerminalStreamSession {

@@ -19,6 +19,7 @@ export function InboxWorkspace({
   errors,
   forwardTargets,
   visibleTerminals,
+  sseConnected,
   onSelectItem,
   onCloseFile,
   onOpenFile,
@@ -41,6 +42,7 @@ export function InboxWorkspace({
   errors: (key: string) => ErrorMap;
   forwardTargets: Record<string, string>;
   visibleTerminals: TerminalView[];
+  sseConnected: boolean;
   onSelectItem: (key: string) => void;
   onCloseFile: () => void;
   onOpenFile: (item: BoardItem, path: string) => void;
@@ -64,6 +66,7 @@ export function InboxWorkspace({
         items={listItems}
         selectedKey={selectedKeyActual}
         anchorId={anchorId}
+        sseConnected={sseConnected}
         onSelect={onSelectItem}
       />
       <div class={focusWrap}>
@@ -76,6 +79,7 @@ export function InboxWorkspace({
                 activeFileKey={splitFile ? splitFile.key : null}
                 forwardTarget={forwardTargets[`${selected.home}|${selected.id}`] ?? ""}
                 visibleTerminals={visibleTerminals}
+                sseConnected={sseConnected}
                 artifacts={artifacts}
                 onOpenFile={onOpenFile}
                 onDraftText={onDraftText}

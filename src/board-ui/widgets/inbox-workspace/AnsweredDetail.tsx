@@ -10,6 +10,7 @@ import type { TerminalView } from "../../entities/terminal/types.js";
 export function AnsweredDetail({
   item,
   forwardTarget,
+  sseConnected,
   onForwardTargetChange,
   onDeliver,
   visibleTerminals,
@@ -17,6 +18,7 @@ export function AnsweredDetail({
 }: {
   item: BoardItem;
   forwardTarget: string;
+  sseConnected: boolean;
   onForwardTargetChange: (target: string) => void;
   onDeliver: (item: BoardItem, replyTo: string | null) => void;
   visibleTerminals: TerminalView[];
@@ -55,6 +57,11 @@ export function AnsweredDetail({
             </span>
           </div>
         </div>
+        {st === "delivering" && !sseConnected ? (
+          <div data-delivery-offline="true" role="status" class="flex items-start gap-[7px] text-[12.5px] leading-[1.5] text-attention">
+            <Icon name="alert" size={14} /><span>看板离线，重连中：投递状态可能延迟，恢复连接后自动刷新。</span>
+          </div>
+        ) : null}
         {delivery.error ? (
           <div class="flex items-start gap-[7px] text-[13px] leading-[1.5] text-danger"><Icon name="alert" size={14} /><span>{delivery.error}</span></div>
         ) : null}

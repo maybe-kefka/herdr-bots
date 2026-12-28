@@ -77,6 +77,13 @@ test("web lifecycle merges sanitized session leases and exposes empty-state coun
   assert.equal(countdown.countingDown, true);
   assert.equal(countdown.remainingSec, 25);
   assert.match(countdown.text, /25s 内自动关闭/);
+  assert.match(
+    shutdownEmptyState({
+      autoShutdown: true, idleGraceMs: 30000, shutdownAt: null,
+      activeWork: { deliveringAsks: 1, activeTasks: 2 },
+    }, 0).text,
+    /1 个投递中 Ask 与 2 个进行中 Task，看板保持运行/,
+  );
 });
 
 test("session display labels, online status and jump filter planning stay deterministic", () => {

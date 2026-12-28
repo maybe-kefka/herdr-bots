@@ -18,6 +18,7 @@ import type { BoardServerInfo } from "../store/types.js";
 import { nowIso, parseCookies, tokenEquals } from "./http.js";
 import { BoardBuildSnapshot } from "./build-snapshot.js";
 import type { BoardLivenessEngine } from "./liveness.js";
+import { collectBoardActiveWork, hasActiveWork, type BoardActiveWork } from "./active-work.js";
 
 type SseReason = "reset" | "update";
 
@@ -37,6 +38,7 @@ export abstract class BoardServerCore {
   protected everAcquired: boolean;
   protected idleShutdownAt: string | null;
   protected publishedLifecycleSignature: string;
+  protected activeWork: BoardActiveWork = { deliveringAsks: 0, activeTasks: 0 };
   protected readonly sessions: Map<string, BoardSessionLease>;
   protected readonly boardLinkTargets: Map<string, string>;
   protected idleTimer: NodeJS.Timeout | null;
@@ -219,6 +221,7 @@ export abstract class BoardServerCore {
       idleGraceMs: this.idleGraceMs,
       shutdownAt: countingDown ? this.idleShutdownAt : null,
       staleBuild: this.buildSnapshot.isStale(),
+      activeWork: { ...this.activeWork },
     };
   }
 
@@ -238,13 +241,26 @@ export abstract class BoardServerCore {
     this.idleShutdownAt = null;
   }
 
+  protected syncActiveWork(schedule = true): BoardActiveWork {
+    const next = collectBoardActiveWork(this.workspaces);
+    let changed = next.deliveringAsks !== this.activeWork.deliveringAsks || next.activeTasks !== this.activeWork.activeTasks;
+    this.activeWork = next;
+    if (this.autoShutdown && this.idleTimer && hasActiveWork(next)) { this.clearIdleShutdown(); changed = true; }
+    if (schedule && this.autoShutdown && !hasActiveWork(next) && this.sessions.size === 0
+        && this.everAcquired && !this.idleTimer && !this.stopped) { this.scheduleIdleShutdown(); changed = true; }
+    if (changed) this.publishLifecycle();
+    return next;
+  }
+
   protected scheduleIdleShutdown(): void {
-    if (this.stopped || !this.autoShutdown || !this.everAcquired || this.sessions.size > 0 || this.idleTimer) return;
+    if (this.stopped || !this.autoShutdown || !this.everAcquired || this.sessions.size > 0
+        || this.idleTimer || hasActiveWork(this.activeWork)) return;
     this.idleShutdownAt = new Date(Date.now() + this.idleGraceMs).toISOString();
     this.idleTimer = setTimeout(() => {
       this.idleTimer = null;
       this.idleShutdownAt = null;
       if (this.stopped || !this.autoShutdown || this.sessions.size > 0) return;
+      if (hasActiveWork(this.syncActiveWork(false))) return;
       void this.stop();
     }, this.idleGraceMs);
     this.idleTimer.unref?.();
@@ -298,7 +314,7 @@ export abstract class BoardServerCore {
     }
     for (const id of removed) this.sessions.delete(id);
     if (removed.length > 0) {
-      if (this.sessions.size === 0) this.scheduleIdleShutdown();
+      if (this.sessions.size === 0) this.syncActiveWork();
       this.publishLifecycle();
     }
   }
@@ -394,6 +410,7 @@ export abstract class BoardServerCore {
             updated.delivery.attempts !== item.delivery.attempts ||
             updated.delivery.deliveredAt !== item.delivery.deliveredAt ||
             updated.delivery.error !== item.delivery.error) {
+          this.syncActiveWork();
           this.broadcastItems();
         }
       }
@@ -414,6 +431,7 @@ export abstract class BoardServerCore {
       } while (this.deliveryQueued && !this.stopped);
     } finally {
       this.deliveryRunning = false;
+      if (!this.stopped) this.syncActiveWork();
     }
   }
 
