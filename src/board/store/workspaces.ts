@@ -51,6 +51,7 @@ export class WorkspaceRegistry {
   private effectiveDefault: string;
   private source: BoardWorkspaceDefaultSource = "host";
   private defaultError: string | null = null;
+  private missingDefaultTarget: string | null = null;
 
   constructor(host: string, file: string, options: { configuredDefault?: string | null } = {}) {
     this.host = resolve(host);
@@ -147,7 +148,9 @@ export class WorkspaceRegistry {
     this.paths = this.paths.filter(workspace => !sameBoardHome(workspace, found));
     const wasEffectiveDefault = sameBoardHome(found, this.effectiveDefault);
     const wasPersistedDefault = Boolean(this.persistedDefault && sameBoardHome(found, this.persistedDefault));
-    const wasErrorTarget = Boolean(this.defaultError && this.defaultError.includes(found));
+    const wasErrorTarget = Boolean(
+      this.missingDefaultTarget && sameBoardHome(found, this.missingDefaultTarget),
+    );
     if (wasPersistedDefault) this.persistedDefault = null;
     const defaultReset = wasEffectiveDefault || wasPersistedDefault || wasErrorTarget;
     if (defaultReset) {
@@ -155,7 +158,10 @@ export class WorkspaceRegistry {
         this.effectiveDefault = this.host;
         this.source = "host";
       }
-      if (wasErrorTarget || wasPersistedDefault) this.defaultError = null;
+      if (wasErrorTarget || wasPersistedDefault) {
+        this.defaultError = null;
+        this.missingDefaultTarget = null;
+      }
     }
     this.persist();
     return { removed: found, defaultReset };
@@ -170,6 +176,7 @@ export class WorkspaceRegistry {
     this.effectiveDefault = found;
     this.source = "board";
     this.defaultError = null;
+    this.missingDefaultTarget = null;
     this.persist();
     return found;
   }
@@ -181,6 +188,7 @@ export class WorkspaceRegistry {
     this.effectiveDefault = this.host;
     this.source = "host";
     this.defaultError = `Default workspace directory not found: ${missing}`;
+    this.missingDefaultTarget = missing;
   }
 
   private resolveDefaultOnLoad(): void {
@@ -195,11 +203,13 @@ export class WorkspaceRegistry {
           this.effectiveDefault = registered;
           this.source = "board";
           this.defaultError = null;
+          this.missingDefaultTarget = null;
           return;
         }
         this.effectiveDefault = this.host;
         this.source = "host";
         this.defaultError = `Default workspace directory not found: ${registered}`;
+        this.missingDefaultTarget = registered;
         return;
       }
     }
@@ -213,6 +223,7 @@ export class WorkspaceRegistry {
       this.effectiveDefault = this.host;
       this.source = "host";
       this.defaultError = `Configured default workspace ${reason}: ${target}`;
+      this.missingDefaultTarget = target;
       return;
     }
     let registered = existing;
@@ -226,6 +237,7 @@ export class WorkspaceRegistry {
         this.effectiveDefault = this.host;
         this.source = "host";
         this.defaultError = `Configured default workspace directory not found: ${registered}`;
+        this.missingDefaultTarget = registered;
         return;
       }
       if (!this.findRegistered(registered)) this.paths.push(registered);
@@ -233,5 +245,6 @@ export class WorkspaceRegistry {
     this.effectiveDefault = registered;
     this.source = "config";
     this.defaultError = null;
+    this.missingDefaultTarget = null;
   }
 }

@@ -11,7 +11,7 @@ export interface TaskWorkerDispatch {
   readonly kind: "bot" | "team";
   readonly name: string;
   readonly workspace: string;
-  readonly reportToTerminalId: string | null;
+  readonly reportToTerminalId: string;
 }
 
 export function isTaskOwnerLaunch(env: NodeJS.ProcessEnv = process.env): boolean {
@@ -35,6 +35,7 @@ export function prepareTaskWorkerDispatch(
     taskId,
     hcTerminalId: env.HC_TERMINAL_ID ?? null,
     agent,
+    human: !agent,
   });
   return {
     home,

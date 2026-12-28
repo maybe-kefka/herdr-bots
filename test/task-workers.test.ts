@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { readTask } from "../dist/board/store/index.js";
+import { readTask, writeTask } from "../dist/board/store/index.js";
 import { setupHome } from "../dist/runner/index.js";
 import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
 import { installFakeHc } from "./support/fake-hc.mjs";
@@ -396,4 +396,45 @@ test("stale owners and expired worker bindings are denied while old workers keep
   const currentWorkers = fx.workersOf(finalTask).filter((role: any) => role.ownerEpoch === 2 && role.status === "running");
   assert.equal(currentWorkers.length, 1);
   assert.equal(currentWorkers[0].name, "helper");
+});
+
+test("worker bindings require a starter report target and replies without one are refused", t => {
+  const fx = fixture(t);
+  const task = fx.createTask();
+  const taskId = String(task.id);
+  const base = readTask(fx.home, taskId);
+  const now = new Date().toISOString();
+  writeTask(fx.home, {
+    ...base,
+    roles: [...base.roles, {
+      id: "worker-no-target", role: "worker", kind: "bot", name: "helper", workspace: fx.home,
+      terminalId: "t8811", ownerEpoch: 1, status: "running", reportToTerminalId: null, assignedAt: now,
+    }],
+  });
+  fx.fake.update((state: { terminals: unknown[] }) => {
+    state.terminals.push(
+      { address: "t8811", name: "worker-no-target", state: "live", status: null, labels: {} },
+      { address: "t8800", name: "other-report", state: "live", status: null, labels: {} },
+    );
+  });
+  const denied = fx.cli(["reply", "--to", "t8800", "--result", "Cross report", "--json"], fx.workerEnv(taskId, "t8811"));
+  assert.notEqual(denied.status, 0);
+  assert.match(denied.stderr, /starter|report target|binding/i);
+  assert.equal(fx.fake.logs().some((entry: any) => entry.cmd === "send-delivered" && entry.target === "t8800"), false);
+  const afterDenied = readTask(fx.home, taskId);
+  assert.equal(afterDenied.timeline.some((event: any) => event.kind === "reply" && event.text === "Cross report"), false);
+
+  const noOwnerTerminal = {
+    ...base,
+    roles: base.roles.map(role => role.role === "owner" ? { ...role, terminalId: null } : role),
+  };
+  writeTask(fx.home, noOwnerTerminal);
+  const humanEnv = fx.env({ HERDR_BOTS_HOME: fx.home });
+  const dispatch = fx.cli([
+    "run", "helper", "--home", fx.home, "--cwd", fx.work, "--no-board", "--bg",
+    "--task-id", taskId, "--name", "no-owner-term", "--json",
+  ], humanEnv);
+  assert.notEqual(dispatch.status, 0);
+  assert.match(dispatch.stderr, /owner|terminal|report|worker|binding/i);
+  assert.equal(fx.workersOf(readTask(fx.home, taskId)).length, 0, "rejected dispatch must not bind a worker");
 });

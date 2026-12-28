@@ -1,12 +1,31 @@
 // 任务记录的运行时校验（判别联合、assertNever 与状态不变量）。
 import {
-  assertTaskEventNever, assertTaskRoleNever, isTaskId, isTaskStatus, TaskValidationError,
-  type TaskMessageEvent, type TaskOwnerRole, type TaskRecord, type TaskRole,
-  type TaskTimelineEvent, type TaskWorkerRole,
+  assertTaskEventNever, isTaskId, isTaskStatus, TaskValidationError,
+  type TaskDeliveryState, type TaskEventKind, type TaskMessageEvent, type TaskOwnerEventAction,
+  type TaskOwnerRole, type TaskRecord, type TaskRole, type TaskTimelineEvent, type TaskWorkerRole,
+  type TaskWorkerStatus,
 } from "./tasks.js";
+
+const TASK_EVENT_KINDS: readonly TaskEventKind[] = [
+  "created", "owner", "message", "reply", "status", "done",
+  "worker", "subtask", "ask", "launch_failed",
+];
+const OWNER_EVENT_ACTIONS: readonly TaskOwnerEventAction[] = ["assigned", "handoff", "resumed", "detached"];
+const MESSAGE_CHANNELS: readonly TaskMessageEvent["channel"][] = ["user", "owner", "worker"];
+const DELIVERY_STATES: readonly TaskDeliveryState[] = ["delivered", "resumed", "queued", "failed"];
+const WORKER_STATUSES: readonly TaskWorkerStatus[] = ["running", "completed", "blocked", "archived"];
+const WORKER_EVENT_ACTIONS: readonly ("assigned" | "updated" | "archived")[] = ["assigned", "updated", "archived"];
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function isOneOf<T extends string>(value: unknown, allowed: readonly T[]): value is T {
+  return typeof value === "string" && allowed.some(item => item === value);
+}
+
+function isNonEmptyStringList(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every(item => typeof item === "string" && item.length > 0);
 }
 
 function requireString(record: Record<string, unknown>, key: string, label: string): string {
@@ -17,10 +36,10 @@ function requireString(record: Record<string, unknown>, key: string, label: stri
   return value;
 }
 
-function optionalString(record: Record<string, unknown>, key: string): string | undefined {
+function optionalString(record: Record<string, unknown>, key: string, label: string): string | undefined {
   const value = record[key];
   if (value === undefined) return undefined;
-  if (typeof value !== "string") throw new TaskValidationError(`${key}: expected a string`);
+  if (typeof value !== "string") throw new TaskValidationError(`${label}.${key}: expected a string`);
   return value;
 }
 
@@ -31,12 +50,35 @@ function nullableString(record: Record<string, unknown>, key: string, label: str
   return value;
 }
 
+function optionalNullableString(record: Record<string, unknown>, key: string, label: string): string | null | undefined {
+  if (record[key] === undefined) return undefined;
+  const value = record[key];
+  if (value !== null && typeof value !== "string") {
+    throw new TaskValidationError(`${label}.${key}: expected a string or null`);
+  }
+  return value;
+}
+
+function optionalPositiveInteger(record: Record<string, unknown>, key: string, label: string): number | undefined {
+  const value = record[key];
+  if (value === undefined) return undefined;
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 1) {
+    throw new TaskValidationError(`${label}.${key}: expected a positive integer`);
+  }
+  return value;
+}
+
+function optionalText(record: Record<string, unknown>, key: string): string | undefined {
+  const value = record[key];
+  return typeof value === "string" ? value : undefined;
+}
+
 function stringArray(record: Record<string, unknown>, key: string, label: string): string[] {
   const value = record[key];
-  if (!Array.isArray(value) || value.some(item => typeof item !== "string" || !item)) {
+  if (!isNonEmptyStringList(value)) {
     throw new TaskValidationError(`${label}.${key}: expected an array of non-empty strings`);
   }
-  return [...value] as string[];
+  return [...value];
 }
 
 function positiveInteger(record: Record<string, unknown>, key: string, label: string): number {
@@ -51,48 +93,48 @@ function validateRole(raw: unknown, index: number): TaskRole {
   if (!isRecord(raw)) throw new TaskValidationError(`roles[${index}]: expected an object`);
   const label = `roles[${index}]`;
   const role = raw.role;
-  if (role !== "owner" && role !== "worker") assertTaskRoleNever(role as never);
+  if (role !== "owner" && role !== "worker") throw new TaskValidationError(`${label}.role: unsupported role`);
+  const endedAt = optionalString(raw, "endedAt", label);
   const base = {
     id: requireString(raw, "id", label),
     name: requireString(raw, "name", label),
     workspace: requireString(raw, "workspace", label),
     terminalId: nullableString(raw, "terminalId", label),
     assignedAt: requireString(raw, "assignedAt", label),
-    ...(optionalString(raw, "endedAt") !== undefined ? { endedAt: raw.endedAt as string } : {}),
+    ...(endedAt !== undefined ? { endedAt } : {}),
   };
   if (role === "owner") {
     const session = raw.session;
     if (session !== "resident" && session !== "per-task") {
       throw new TaskValidationError(`${label}.session: expected resident or per-task`);
     }
-    if (typeof raw.active !== "boolean") throw new TaskValidationError(`${label}.active: expected a boolean`);
+    const active = raw.active;
+    if (typeof active !== "boolean") throw new TaskValidationError(`${label}.active: expected a boolean`);
     return {
       ...base,
       role: "owner",
       session,
       epoch: positiveInteger(raw, "epoch", label),
-      active: raw.active,
+      active,
       ...(raw.reused === true ? { reused: true } : {}),
     };
   }
-  if (raw.kind !== "bot" && raw.kind !== "team") {
+  const kind = raw.kind;
+  if (kind !== "bot" && kind !== "team") {
     throw new TaskValidationError(`${label}.kind: expected bot or team`);
   }
   const status = raw.status;
-  if (status !== "running" && status !== "completed" && status !== "blocked" && status !== "archived") {
+  if (!isOneOf(status, WORKER_STATUSES)) {
     throw new TaskValidationError(`${label}.status: unsupported worker status`);
   }
-  const reportTo = raw.reportToTerminalId;
-  if (reportTo !== undefined && reportTo !== null && typeof reportTo !== "string") {
-    throw new TaskValidationError(`${label}.reportToTerminalId: expected a string or null`);
-  }
+  const reportToTerminalId = optionalNullableString(raw, "reportToTerminalId", label);
   return {
     ...base,
     role: "worker",
-    kind: raw.kind,
+    kind,
     ownerEpoch: positiveInteger(raw, "ownerEpoch", label),
     status,
-    ...(reportTo !== undefined ? { reportToTerminalId: reportTo as string | null } : {}),
+    ...(reportToTerminalId !== undefined ? { reportToTerminalId } : {}),
   };
 }
 
@@ -103,84 +145,109 @@ function validateEvent(raw: unknown, taskId: string, index: number): TaskTimelin
   const id = requireString(raw, "id", label);
   const at = requireString(raw, "at", label);
   const kind = raw.kind;
+  if (!isOneOf(kind, TASK_EVENT_KINDS)) {
+    throw new TaskValidationError(`${label}.kind: unsupported event kind`);
+  }
   const base = { id, taskId, at };
   switch (kind) {
     case "created": {
-      if (raw.route !== "router" && raw.route !== "direct") throw new TaskValidationError(`${label}.route: expected router or direct`);
-      return { ...base, kind, route: raw.route, title: requireString(raw, "title", label), prompt: typeof raw.prompt === "string" ? raw.prompt : "" };
+      const route = raw.route;
+      if (route !== "router" && route !== "direct") throw new TaskValidationError(`${label}.route: expected router or direct`);
+      const prompt = raw.prompt;
+      return {
+        ...base, kind, route, title: requireString(raw, "title", label),
+        prompt: typeof prompt === "string" ? prompt : "",
+      };
     }
     case "owner": {
       const action = raw.action;
-      if (action !== "assigned" && action !== "handoff" && action !== "resumed" && action !== "detached") {
+      if (!isOneOf(action, OWNER_EVENT_ACTIONS)) {
         throw new TaskValidationError(`${label}.action: unsupported owner action`);
       }
       const session = raw.session;
       if (session !== "resident" && session !== "per-task") throw new TaskValidationError(`${label}.session: expected resident or per-task`);
-      const terminalId = raw.terminalId;
-      if (terminalId !== undefined && terminalId !== null && typeof terminalId !== "string") {
-        throw new TaskValidationError(`${label}.terminalId: expected a string or null`);
+      const terminalId = optionalNullableString(raw, "terminalId", label);
+      const previousEpoch = raw.previousEpoch;
+      if (previousEpoch !== undefined && typeof previousEpoch !== "number") {
+        throw new TaskValidationError(`${label}.previousEpoch: expected a number`);
       }
+      const previousName = optionalString(raw, "previousName", label);
+      const error = optionalText(raw, "error");
       return {
         ...base, kind, action, epoch: positiveInteger(raw, "epoch", label), name: requireString(raw, "name", label),
         workspace: requireString(raw, "workspace", label), session,
-        ...(terminalId !== undefined ? { terminalId: terminalId as string | null } : {}),
-        ...(typeof raw.previousEpoch === "number" ? { previousEpoch: raw.previousEpoch } : {}),
-        ...(typeof raw.previousName === "string" ? { previousName: raw.previousName } : {}),
+        ...(terminalId !== undefined ? { terminalId } : {}),
+        ...(previousEpoch !== undefined ? { previousEpoch } : {}),
+        ...(previousName !== undefined ? { previousName } : {}),
         ...(raw.reused === true ? { reused: true } : {}),
         ...(raw.offline === true ? { offline: true } : {}),
         ...(raw.detached === true ? { detached: true } : {}),
-        ...(typeof raw.error === "string" ? { error: raw.error } : {}),
+        ...(error !== undefined ? { error } : {}),
       };
     }
     case "message": {
       const channel = raw.channel;
-      if (channel !== "user" && channel !== "owner" && channel !== "worker") throw new TaskValidationError(`${label}.channel: unsupported channel`);
-      if (typeof raw.text !== "string") throw new TaskValidationError(`${label}.text: expected a string`);
+      if (!isOneOf(channel, MESSAGE_CHANNELS)) throw new TaskValidationError(`${label}.channel: unsupported channel`);
+      const text = raw.text;
+      if (typeof text !== "string") throw new TaskValidationError(`${label}.text: expected a string`);
       const delivery = raw.delivery;
-      if (delivery !== undefined && !["delivered", "resumed", "queued", "failed"].includes(String(delivery))) {
+      if (delivery !== undefined && !isOneOf(delivery, DELIVERY_STATES)) {
         throw new TaskValidationError(`${label}.delivery: unsupported delivery state`);
       }
-      const epoch = raw.epoch;
-      if (epoch !== undefined && (typeof epoch !== "number" || !Number.isInteger(epoch) || epoch < 1)) {
-        throw new TaskValidationError(`${label}.epoch: expected a positive integer`);
-      }
+      const epoch = optionalPositiveInteger(raw, "epoch", label);
+      const workerId = optionalText(raw, "workerId");
+      const error = optionalText(raw, "error");
       return {
-        ...base, kind, channel, text: raw.text,
-        ...(delivery !== undefined ? { delivery: delivery as TaskMessageEvent["delivery"] } : {}),
+        ...base, kind, channel, text,
+        ...(delivery !== undefined ? { delivery } : {}),
         ...(epoch !== undefined ? { epoch } : {}),
-        ...(typeof raw.workerId === "string" ? { workerId: raw.workerId } : {}),
-        ...(typeof raw.error === "string" ? { error: raw.error } : {}),
+        ...(workerId !== undefined ? { workerId } : {}),
+        ...(error !== undefined ? { error } : {}),
       };
     }
     case "reply": {
-      if (raw.outcome !== "result" && raw.outcome !== "blocked") throw new TaskValidationError(`${label}.outcome: expected result or blocked`);
-      if (typeof raw.text !== "string") throw new TaskValidationError(`${label}.text: expected a string`);
-      return { ...base, kind, outcome: raw.outcome, text: raw.text,
+      const outcome = raw.outcome;
+      if (outcome !== "result" && outcome !== "blocked") throw new TaskValidationError(`${label}.outcome: expected result or blocked`);
+      const text = raw.text;
+      if (typeof text !== "string") throw new TaskValidationError(`${label}.text: expected a string`);
+      const workerId = optionalText(raw, "workerId");
+      return {
+        ...base, kind, outcome, text,
         epoch: positiveInteger(raw, "epoch", label), name: requireString(raw, "name", label),
-        ...(typeof raw.workerId === "string" ? { workerId: raw.workerId } : {}) };
+        ...(workerId !== undefined ? { workerId } : {}),
+      };
     }
     case "status": {
-      if (!isTaskStatus(raw.status) || !isTaskStatus(raw.previous)) throw new TaskValidationError(`${label}.status: invalid transition`);
-      return { ...base, kind, status: raw.status, previous: raw.previous };
+      const status = raw.status;
+      const previous = raw.previous;
+      if (!isTaskStatus(status) || !isTaskStatus(previous)) throw new TaskValidationError(`${label}.status: invalid transition`);
+      return { ...base, kind, status, previous };
     }
     case "done": {
-      return { ...base, kind, epoch: positiveInteger(raw, "epoch", label), name: requireString(raw, "name", label),
-        ...(typeof raw.text === "string" ? { text: raw.text } : {}) };
+      const text = optionalText(raw, "text");
+      return {
+        ...base, kind, epoch: positiveInteger(raw, "epoch", label), name: requireString(raw, "name", label),
+        ...(text !== undefined ? { text } : {}),
+      };
     }
     case "worker": {
       const action = raw.action;
-      if (action !== "assigned" && action !== "updated" && action !== "archived") throw new TaskValidationError(`${label}.action: unsupported worker action`);
+      if (!isOneOf(action, WORKER_EVENT_ACTIONS)) throw new TaskValidationError(`${label}.action: unsupported worker action`);
       const status = raw.status;
-      if (status !== "running" && status !== "completed" && status !== "blocked" && status !== "archived") {
+      if (!isOneOf(status, WORKER_STATUSES)) {
         throw new TaskValidationError(`${label}.status: unsupported worker status`);
       }
-      return { ...base, kind, action, workerId: requireString(raw, "workerId", label),
+      return {
+        ...base, kind, action, workerId: requireString(raw, "workerId", label),
         ownerEpoch: positiveInteger(raw, "ownerEpoch", label), name: requireString(raw, "name", label),
-        workspace: requireString(raw, "workspace", label), status };
+        workspace: requireString(raw, "workspace", label), status,
+      };
     }
     case "subtask": {
-      return { ...base, kind, childTaskId: requireString(raw, "childTaskId", label),
-        title: requireString(raw, "title", label), workspace: requireString(raw, "workspace", label) };
+      return {
+        ...base, kind, childTaskId: requireString(raw, "childTaskId", label),
+        title: requireString(raw, "title", label), workspace: requireString(raw, "workspace", label),
+      };
     }
     case "ask": {
       const status = raw.status;
@@ -191,22 +258,25 @@ function validateEvent(raw: unknown, taskId: string, index: number): TaskTimelin
       if (previousStatus !== undefined && !isTaskStatus(previousStatus)) {
         throw new TaskValidationError(`${label}.previousStatus: expected a task status`);
       }
-      return { ...base, kind, itemId: requireString(raw, "itemId", label),
-        ...(typeof raw.home === "string" ? { home: raw.home } : {}),
+      const home = optionalText(raw, "home");
+      return {
+        ...base, kind, itemId: requireString(raw, "itemId", label),
+        ...(home !== undefined ? { home } : {}),
         ...(status !== undefined ? { status } : {}),
-        ...(previousStatus !== undefined ? { previousStatus } : {}) };
+        ...(previousStatus !== undefined ? { previousStatus } : {}),
+      };
     }
     case "launch_failed": {
-      const epoch = raw.epoch;
-      if (epoch !== undefined && (typeof epoch !== "number" || !Number.isInteger(epoch) || epoch < 1)) {
-        throw new TaskValidationError(`${label}.epoch: expected a positive integer`);
-      }
-      return { ...base, kind, message: requireString(raw, "message", label),
-        ...(typeof raw.targetName === "string" ? { targetName: raw.targetName } : {}),
-        ...(epoch !== undefined ? { epoch } : {}) };
+      const epoch = optionalPositiveInteger(raw, "epoch", label);
+      const targetName = optionalText(raw, "targetName");
+      return {
+        ...base, kind, message: requireString(raw, "message", label),
+        ...(targetName !== undefined ? { targetName } : {}),
+        ...(epoch !== undefined ? { epoch } : {}),
+      };
     }
     default:
-      return assertTaskEventNever(kind as never);
+      return assertTaskEventNever(kind);
   }
 }
 
@@ -250,12 +320,21 @@ export function validateTaskRecord(raw: unknown): TaskRecord {
   if (status === "done" && !timeline.some(event => event.kind === "done")) {
     throw new TaskValidationError("task.timeline: done task requires a done event");
   }
+  const prompt = raw.prompt;
+  const summary = raw.summary;
+  const scope = raw.scope;
+  const parentTaskId = raw.parentTaskId;
+  const source = raw.source;
+  if (source !== "cli" && source !== "board") {
+    throw new TaskValidationError("task.source: expected cli or board");
+  }
+  const doneAt = optionalText(raw, "doneAt");
   return {
     id,
     title: requireString(raw, "title", label),
-    prompt: typeof raw.prompt === "string" ? raw.prompt : "",
-    summary: typeof raw.summary === "string" ? raw.summary : "",
-    scope: raw.scope === null || raw.scope === undefined ? null : requireString(raw, "scope", label),
+    prompt: typeof prompt === "string" ? prompt : "",
+    summary: typeof summary === "string" ? summary : "",
+    scope: scope === null || scope === undefined ? null : requireString(raw, "scope", label),
     workspace: requireString(raw, "workspace", label),
     cwd: requireString(raw, "cwd", label),
     status,
@@ -265,15 +344,12 @@ export function validateTaskRecord(raw: unknown): TaskRecord {
     files: stringArray(raw, "files", label),
     artifacts: stringArray(raw, "artifacts", label),
     subtasks: stringArray(raw, "subtasks", label),
-    parentTaskId: raw.parentTaskId === null || raw.parentTaskId === undefined
+    parentTaskId: parentTaskId === null || parentTaskId === undefined
       ? null
       : requireString(raw, "parentTaskId", label),
-    source: raw.source === "board" ? "board" : raw.source === "cli" ? "cli" : (() => {
-      throw new TaskValidationError("task.source: expected cli or board");
-    })(),
+    source,
     createdAt: requireString(raw, "createdAt", label),
     updatedAt: requireString(raw, "updatedAt", label),
-    ...(typeof raw.doneAt === "string" ? { doneAt: raw.doneAt } : {}),
+    ...(doneAt !== undefined ? { doneAt } : {}),
   };
 }
-

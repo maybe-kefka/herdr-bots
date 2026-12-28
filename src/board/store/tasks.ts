@@ -258,8 +258,6 @@ export interface HandoffOptions {
   readonly task: TaskRecord;
   readonly target: TaskOwnerSeed;
   readonly force?: boolean;
-  readonly actorName: string;
-  readonly manual?: boolean;
 }
 
 // Pure handoff transition: validate policy and compute the next record without writing it,

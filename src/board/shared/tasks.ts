@@ -239,7 +239,7 @@ export interface TaskActorResolution {
 }
 
 export function resolveTaskActor(task: TaskRecord, context: TaskActorResolution): TaskActor {
-  if (context.human) return { kind: "human" };
+  if (context.human === true) return { kind: "human" };
   const terminalId = context.hcTerminalId?.trim() || null;
   const owner = currentTaskOwner(task);
   if (terminalId && owner.terminalId === terminalId) {
@@ -252,8 +252,7 @@ export function resolveTaskActor(task: TaskRecord, context: TaskActorResolution)
   if (role?.role === "owner") {
     return { kind: "stale-owner", epoch: role.epoch, name: role.name, terminalId };
   }
-  if (context.agent) return { kind: "unauthorized", terminalId };
-  return { kind: "human" };
+  return { kind: "unauthorized", terminalId };
 }
 
 export function checkTaskPermission(task: TaskRecord, actor: TaskActor, action: TaskAction): TaskPermissionDecision {

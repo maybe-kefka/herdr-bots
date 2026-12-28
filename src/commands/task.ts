@@ -4,8 +4,8 @@ import { discoverWorkspaceBoard, registerBoardWorkspace } from "../board/lifecyc
 import {
   collectTaskHandlerCatalog, createHomeWorkspaceRegistry, createTaskEntry, doneTaskEntry,
   followupTaskEntry, handoffTaskEntry, isRecord, listTasks, postBoardJson, readTask,
-  replyTaskEntry, taskActorFromEnv, taskStoreHomeFromEnv, type BoardServerInfo, type TaskActor,
-  type TaskOwnerRole, type TaskRecord, type TaskServiceContext,
+  replyTaskEntry, taskActorFromEnv, taskDirFor, taskStoreHomeFromEnv, type BoardServerInfo,
+  type TaskActor, type TaskOwnerRole, type TaskRecord, type TaskServiceContext,
 } from "../board/store/index.js";
 import { addWorkspaceOption, workspaceHomeOpts } from "../workspace/cli-helpers.js";
 import { resolveBotsPaths } from "../workspace/paths.js";
@@ -77,7 +77,7 @@ function printTaskSummary(task: TaskRecord): void {
   console.log(`${task.id}  ${task.status}/e${task.ownerEpoch}  ${owner?.name ?? "-"}  ${task.title}`);
 }
 
-function printTask(task: TaskRecord): void {
+function printTask(task: TaskRecord, home: string): void {
   const owner = task.roles.find((role): role is TaskOwnerRole => role.role === "owner" && role.active);
   console.log(`id:         ${task.id}`);
   console.log(`title:      ${task.title}`);
@@ -85,7 +85,7 @@ function printTask(task: TaskRecord): void {
   console.log(`owner:      ${owner ? `${owner.workspace} / ${owner.name} (epoch ${owner.epoch}, terminal ${owner.terminalId ?? "-"})` : "-"}`);
   console.log(`workspace:  ${task.workspace}`);
   console.log(`cwd:        ${task.cwd}`);
-  console.log(`taskDir:    ${task.id}`);
+  console.log(`taskDir:    ${taskDirFor(home, task.id)}`);
   if (task.scope) console.log(`scope:      ${task.scope}`);
   if (task.prompt) console.log(`prompt:     ${task.prompt}`);
   if (task.summary) console.log(`summary:    ${task.summary}`);
@@ -183,7 +183,7 @@ export function registerTaskCommands(program: Command): void {
         console.log(JSON.stringify(result, null, 2));
         return;
       }
-      printTask(result);
+      printTask(result, home);
     });
 
   addWorkspaceOption(task.command("create")
@@ -238,7 +238,7 @@ export function registerTaskCommands(program: Command): void {
         console.log(JSON.stringify(created, null, 2));
         return;
       }
-      printTask(created);
+      printTask(created, home);
     });
 
   addWorkspaceOption(task.command("handoff [handler]")
@@ -268,7 +268,7 @@ export function registerTaskCommands(program: Command): void {
         console.log(JSON.stringify(updated, null, 2));
         return;
       }
-      printTask(updated);
+      printTask(updated, home);
     });
 
   addWorkspaceOption(task.command("reply")
@@ -298,7 +298,7 @@ export function registerTaskCommands(program: Command): void {
         console.log(JSON.stringify(updated, null, 2));
         return;
       }
-      printTask(updated);
+      printTask(updated, home);
     });
 
   addWorkspaceOption(task.command("done")
@@ -321,7 +321,7 @@ export function registerTaskCommands(program: Command): void {
         console.log(JSON.stringify(updated, null, 2));
         return;
       }
-      printTask(updated);
+      printTask(updated, home);
     });
 
   addWorkspaceOption(task.command("followup [id]")
@@ -344,6 +344,6 @@ export function registerTaskCommands(program: Command): void {
         console.log(JSON.stringify(updated, null, 2));
         return;
       }
-      printTask(updated);
+      printTask(updated, home);
     });
 }

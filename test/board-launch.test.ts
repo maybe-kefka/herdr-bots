@@ -739,7 +739,7 @@ test("default executor launches packaged CLI via fake hc and returns actual term
     workspace: work,
     cwd: work,
     status: "working",
-    owner: { name: "helper", workspace: work, session: "per-task" },
+    owner: { name: "helper", workspace: work, session: "per-task", terminalId: "t9977" },
     route: "direct",
     source: "board",
   });
@@ -760,6 +760,7 @@ test("default executor launches packaged CLI via fake hc and returns actual term
   assert.equal(worker.ownerEpoch, 1);
   assert.equal(worker.status, "running");
   assert.equal(worker.terminalId, workerReceipt.terminal);
+  assert.equal(worker.reportToTerminalId, "t9977");
 
   const preview = await postLaunch(info, "/api/launch/preview", {
     kind: "team", home, cwd: work, team: "crew", launch: "nightly",
