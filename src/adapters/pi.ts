@@ -1,4 +1,25 @@
+import { resolve } from "node:path";
 import type { AdapterBuildInput, AdapterCommand, AgentAdapter } from "../types.js";
+import { scanSkillPath } from "../workspace/skill-discovery.js";
+
+function skillArgs(context: AdapterBuildInput["context"]): string[] {
+  const entries = context.skillEntries ?? [];
+  if (entries.length === 0) return context.skillPaths;
+  const kept = new Set(entries.map((entry) => `${entry.name}\0${resolve(entry.root)}`));
+  const result: string[] = [];
+  for (const skillPath of context.skillPaths) {
+    const candidates = scanSkillPath(skillPath, "bot");
+    if (candidates.length === 0 || candidates.every((entry) => kept.has(`${entry.name}\0${resolve(entry.root)}`))) {
+      result.push(skillPath);
+      continue;
+    }
+    for (const entry of candidates) {
+      const key = `${entry.name}\0${resolve(entry.root)}`;
+      if (kept.has(key)) result.push(entry.root);
+    }
+  }
+  return [...new Set(result)];
+}
 
 function build({ bot, launch, context, mode, sessionsDir, ephemeral, trust, planToolIndex }: AdapterBuildInput): AdapterCommand {
   const args: string[] = [];
@@ -24,7 +45,7 @@ function build({ bot, launch, context, mode, sessionsDir, ephemeral, trust, plan
   if (toolIndexPlan.path) args.push("--append-system-prompt", toolIndexPlan.path);
 
   args.push("--no-skills");
-  for (const skillPath of context.skillPaths) {
+  for (const skillPath of skillArgs(context)) {
     args.push("--skill", skillPath);
   }
 

@@ -9,7 +9,7 @@ import type {
 } from "../types.js";
 import { isInsideBotsHome, isInsideDir, safeJoinInside } from "./repo-docs.js";
 import { resolveBotsPaths } from "./paths.js";
-import { discoverSkillEntries, hasSkillFile, type SkillEntry, type SkillSource } from "./skill-discovery.js";
+import { hasSkillFile, resolveEffectiveSkills, type SkillEntry, type SkillSource } from "./skill-discovery.js";
 
 export { discoverSkillsFromPaths } from "./skill-discovery.js";
 export { parseSkillFrontmatter } from "./skill-frontmatter.js";
@@ -107,6 +107,18 @@ export function resolveSkills({
     addUniquePath(selected, missingSkillPaths, paths.botsCliSkillDir, "bots-cli");
   }
 
+  if (team) {
+    const roleSkillPaths = team.roleSkillPaths ?? (team.roleSkills ?? [])
+      .map((skill) => join(team.dir, "roles", team.role, "skills", skill));
+    const rolePaths = new Set(roleSkillPaths);
+    for (const skillPath of roleSkillPaths) {
+      addUniquePath(selected, missingSkillPaths, skillPath, "role");
+    }
+    for (const skillPath of team.skillPaths) {
+      if (!rolePaths.has(skillPath)) addUniquePath(selected, missingSkillPaths, skillPath, "team");
+    }
+  }
+
   addSkills(selected, missingSkillPaths, bot.skillPaths, settings.skills?.bot, "bot");
 
   if (repoContext && (repoContext.skillsDir || Array.isArray(settings.skills?.repo))) {
@@ -122,15 +134,10 @@ export function resolveSkills({
     }
   }
 
-  if (team) {
-    for (const skillPath of team.skillPaths) {
-      addUniquePath(selected, missingSkillPaths, skillPath, "team");
-    }
-  }
-
+  const effective = resolveEffectiveSkills(selected);
   return {
-    entries: discoverSkillEntries(selected),
-    skillPaths: selected.map((item) => item.path),
+    entries: effective.entries,
+    skillPaths: effective.skillPaths,
     missingSkillPaths,
   };
 }

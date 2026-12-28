@@ -5,49 +5,40 @@
   "roles": {
     "leader": {
       "bot": "coordinator",
-      "spawn": ["developer"],
-      "skills": [
-        "iteration-coordination",
-        "setup-matt-pocock-skills",
-        "grill-with-docs",
-        "grilling",
-        "domain-modeling",
-        "to-spec",
-        "to-tickets"
+      "spawn": [
+        "developer"
       ]
     },
     "developer": {
       "bot": "implementer",
-      "spawn": ["worker", "standards-reviewer", "spec-reviewer"],
-      "skills": [
-        "iteration-implementation",
-        "implement-spec",
-        "retro",
-        "writing-for-agents"
+      "spawn": [
+        "worker",
+        "standards-reviewer",
+        "spec-reviewer"
       ]
     },
     "worker": {
       "bot": "implementer",
       "mode": "rw",
-      "spawn": [],
-      "skills": [
-        "iteration-worker",
-        "implement",
-        "tdd",
-        "codebase-design"
-      ]
+      "spawn": []
     },
     "standards-reviewer": {
       "bot": "reviewer",
       "mode": "ro",
       "spawn": [],
-      "skills": ["iteration-review", "code-review"]
+      "skills": [
+        "iteration-review",
+        "code-review"
+      ]
     },
     "spec-reviewer": {
       "bot": "reviewer",
       "mode": "ro",
       "spawn": [],
-      "skills": ["iteration-review", "code-review"]
+      "skills": [
+        "iteration-review",
+        "code-review"
+      ]
     }
   }
 }

@@ -40,7 +40,7 @@ AGY reads `AGENTS.md` from `cwd` up to the checkout root. Compare `cliCommand.co
 
 ## Skills and tools
 
-Skills come from bot `skills/`, extra `bot.jsonc` `skills` paths, saved repository `skills/`, `<cwd>/.agents/skills/` and selected team skills. `bots skills ls [--json]` returns `name`/`source`/`description`/`location`/`files`; `bots skills read <name> [subpath] [--json]` reads `SKILL.md` or a relative file, rejecting filtered Skills, `..`, absolute paths and symlink escapes.
+Skills come from built-in `bots-cli`, role-private `teams/<team>/roles/<role>/skills/`, selected shared team skills, bot `skills/`, extra `bot.jsonc` `skills` paths, saved repository `skills/` and `<cwd>/.agents/skills/`. Effective names resolve once in that priority order. `bots skills ls [--json]` returns `name`/`source`/`description`/`location`/`files`; `bots skills read <name> [subpath] [--json]` reads `SKILL.md` or a relative file, rejecting filtered Skills, `..`, absolute paths and symlink escapes.
 
 Tools come only from controlled `.herdr-bots/` layers with priority **role/team > bot > repo**; `*.local.*` overrides the same name within a layer and same-layer duplicates fail closed:
 

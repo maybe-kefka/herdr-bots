@@ -147,11 +147,16 @@ export interface TeamMember extends RoleKey {
   bot: string;
   mode: BotMode;
   spawn: string[];
+  /** Explicitly selected shared team skill directory names from team.jsonc. */
   skills: string[];
+  /** Auto-discovered role-private skill directory names under roles/<role>/skills/. */
+  roleSkills: string[];
+  roleSkillPaths: string[];
   tools: string[];
   dir: string;
   runId: string;
   promptFiles: PromptFileEntry[];
+  /** Effective discovery order: role-private paths first, then shared team skill paths. */
   skillPaths: string[];
 }
 
