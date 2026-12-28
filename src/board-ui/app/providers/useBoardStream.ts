@@ -4,7 +4,7 @@ import {
   type BoardLifecyclePayload, type BoardWorkspaceEntry, type BoardWorkspacesPayload,
 } from "../../shared/api/endpoints.js";
 import { DEFAULT_LIFECYCLE, mergeLifecycle, type BoardLifecycle } from "../../shared/lib/lifecycle.js";
-import { sortItems } from "../../entities/ask-item/model.js";
+import { reconcileItemUpdate, sortItems } from "../../entities/ask-item/model.js";
 import type { BoardItem } from "../../entities/ask-item/types.js";
 import type { TerminalView } from "../../entities/terminal/types.js";
 import type { ArtifactView } from "../../entities/artifact/types.js";
@@ -181,7 +181,7 @@ export function useBoardStream({ onError, onReset }: { onError: (error: unknown)
     const key = `${item.home}|${item.id}`;
     const index = itemsRef.current.findIndex(entry => `${entry.home}|${entry.id}` === key);
     const next = index >= 0
-      ? itemsRef.current.map((entry, i) => (i === index ? item : entry))
+      ? itemsRef.current.map((entry, i) => (i === index ? reconcileItemUpdate(entry, item) : entry))
       : [item, ...itemsRef.current];
     const sorted = sortItems(next);
     itemsRef.current = sorted;

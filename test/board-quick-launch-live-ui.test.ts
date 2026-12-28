@@ -273,7 +273,9 @@ test("workspace asset cards dispatch real bot and team quick launches", async t 
   env.click(await waitFor("beta asset launch", () =>
     env.findByAttribute("data-asset-launch", "bot:beta")));
   await waitFor("asset modal", () => env.findByAttribute("data-quick-launch-modal", "true"));
-  assert.equal(env.findByAttribute("data-quick-launch-target", "bot:beta").getAttribute("aria-pressed"), "true",
+  const botTarget = await waitFor("asset target prefill", () =>
+    env.findByAttribute("data-quick-launch-target", "bot:beta"));
+  assert.equal(botTarget.getAttribute("aria-pressed"), "true",
     "asset entry prefills the target card");
   await waitFor("asset preview", () => readyPreview(env));
   env.click(env.findByAttribute("data-quick-launch-submit", "true"));
@@ -290,7 +292,11 @@ test("workspace asset cards dispatch real bot and team quick launches", async t 
   env.click(await waitFor("crew asset launch", () =>
     env.findByAttribute("data-asset-launch", "team:crew")));
   await waitFor("team asset modal", () => env.findByAttribute("data-quick-launch-modal", "true"));
-  assert.equal(env.findByAttribute("data-quick-launch-kind", "team").getAttribute("aria-selected"), "true");
+  const teamKind = await waitFor("team kind prefill", () => {
+    const element = env.findByAttribute("data-quick-launch-kind", "team");
+    return element?.getAttribute("aria-selected") === "true" ? element : null;
+  });
+  assert.equal(teamKind.getAttribute("aria-selected"), "true");
   await waitFor("team preview", () => readyPreview(env));
   env.click(env.findByAttribute("data-quick-launch-submit", "true"));
   await waitFor("asset team launch", () =>

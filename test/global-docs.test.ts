@@ -347,9 +347,102 @@ test("documentation stays within the single-source size budget", () => {
     assert.ok(sizes[file] <= limit, `${file} is ${sizes[file]} bytes (limit ${limit})`);
   }
   const total = sizes["AGENTS.md"] + sizes["README.md"] + sizes["README.en.md"] + sizes["SKILL.md"] + referencesBytes;
-  // 95,000 B is stricter than the 43% reduction bound (109,926 B) from the 192,853 B baseline.
-  const TOTAL_LIMIT = 95_000;
+  // 92,000 B keeps at least 3,000 B of headroom below the 95,000 B budget from the 192,853 B baseline.
+  const TOTAL_LIMIT = 92_000;
   assert.ok(total <= TOTAL_LIMIT, `documentation total is ${total} bytes (limit ${TOTAL_LIMIT}); breakdown: ${JSON.stringify(sizes)}`);
+});
+
+test("board v2 task workflow, templates, clients, stability and native tool boundaries are documented", () => {
+  const skill = join(PACKAGE_ROOT, "skills", "herdr-bots");
+  const read = (path: string) => readFileSync(path, "utf8");
+  const expectMarkers = (label: string, text: string, markers: string[]) => {
+    for (const marker of markers) assert.ok(text.includes(marker), `${label} missing ${marker}`);
+  };
+  const agents = read(join(PACKAGE_ROOT, "AGENTS.md"));
+  expectMarkers("AGENTS.md", agents, [
+    "taskHandler", "bots task", "supervisor", "router", "defaultWorkspace", "handoff", "ownerEpoch",
+    "GLOSSARY.md", "docs/adr/", "assets/templates", "multi_agent", "PreToolUse", "IsDaemon", "ArtifactMetadata",
+  ]);
+  const readmeZh = read(join(PACKAGE_ROOT, "README.md"));
+  const readmeEn = read(join(PACKAGE_ROOT, "README.en.md"));
+  for (const [label, text] of [["README.md", readmeZh], ["README.en.md", readmeEn]] as const) {
+    expectMarkers(label, text, [
+      "bots task", "taskHandler", "Task Feed", "Timeline", "defaultWorkspace", "board web", "board tui",
+      "--with-supervisor", "--with-router", "BOTS_TASK_ID", "multi_agent", "ArtifactMetadata", "GLOSSARY.md", "docs/adr/",
+    ]);
+    expectMarkers(label, text, ["waiting set", "delivering", "SIGTERM"]);
+  }
+  const publicSkill = read(join(skill, "SKILL.md"));
+  expectMarkers("skills/herdr-bots/SKILL.md", publicSkill, [
+    "bots task", "taskHandler", "supervisor", "router", "--task-id", "ownerEpoch", "handoff", "Timeline",
+    "defaultWorkspace", "board web", "board tui", "--with-supervisor", "--with-router",
+    "multi_agent", "PreToolUse", "IsDaemon", "ArtifactMetadata", "BOTS_TASK_ID",
+  ]);
+  const board = read(join(skill, "references", "board.md"));
+  expectMarkers("references/board.md", board, [
+    "Task Feed", "Timeline", "taskHandler", "bots task", "defaultWorkspace", "Bots & Teams", "文件", "Teams / Run",
+    "快捷启动", "delivering", "--task-id", "board web", "board tui", "PreToolUse", "ArtifactMetadata", "IsDaemon", "multi_agent",
+  ]);
+  const authoring = read(join(skill, "references", "authoring-bots.md"));
+  expectMarkers("references/authoring-bots.md", authoring, [
+    "taskHandler", "supervisor", "router", "--with-supervisor", "--with-router", "ownerEpoch",
+    "PreToolUse", "IsDaemon", "ArtifactMetadata", "multi_agent", "subagent", "ArtifactMetadata",
+  ]);
+  const setup = read(join(skill, "references", "install-and-setup.md"));
+  expectMarkers("references/install-and-setup.md", setup, [
+    "--with-supervisor", "--with-router", "defaultWorkspace", "board web", "board tui", "bots task handlers",
+  ]);
+  const teams = read(join(skill, "references", "teams.md"));
+  expectMarkers("references/teams.md", teams, [
+    "--task-id", "ownerEpoch", "BOTS_TASK_ID", "BOTS_TASK_DIR", "handoff", "bots ask --task-id",
+  ]);
+  const adapterGuide = read(join(skill, "references", "how-to-adapt-new-cli.md"));
+  expectMarkers("references/how-to-adapt-new-cli.md", adapterGuide, [
+    "multi_agent", "subagent", "PreToolUse", "ask_question", "schedule", "IsDaemon", "ArtifactMetadata",
+  ]);
+  const paradigm = read(join(PACKAGE_ROOT, "docs", "PARADIGM.md"));
+  expectMarkers("PARADIGM.md", paradigm, [
+    "Task", "Owner", "Worker", "Handler", "bots task", "GLOSSARY.md", "docs/adr/",
+    "multi_agent", "PreToolUse", "ArtifactMetadata", "IsDaemon",
+  ]);
+  const glossary = read(join(PACKAGE_ROOT, "GLOSSARY.md"));
+  expectMarkers("GLOSSARY.md", glossary, [
+    "**Task**", "**Owner**", "**Worker**", "**Handler**", "**Default Workspace**", "**Timeline**", "**Context Subject**",
+    "supervisor", "router", "coordinator",
+  ]);
+  const adrs = ["0001-task-ownership.md", "0002-task-timeline.md", "0003-handler-workspace.md"]
+    .map(name => read(join(PACKAGE_ROOT, "docs", "adr", name))).join("\n");
+  assert.match(adrs, /ownerEpoch/);
+  assert.match(adrs, /Timeline|时间线/);
+  assert.match(adrs, /工作区/);
+  const botSchema = JSON.parse(read(join(PACKAGE_ROOT, "assets", "schemas", "bot.schema.json")));
+  assert.deepEqual(botSchema.properties.taskHandler.properties.session.enum, ["resident", "per-task"]);
+  assert.equal(botSchema.properties.taskHandler.required.includes("capabilities"), true);
+  const configSchema = JSON.parse(read(join(PACKAGE_ROOT, "assets", "schemas", "config.schema.json")));
+  assert.ok(configSchema.properties.board.properties.defaultWorkspace);
+  const sessionRules = read(join(PACKAGE_ROOT, "assets", "session-rules.md"));
+  expectMarkers("assets/session-rules.md", sessionRules, [
+    "multi_agent", "subagent", "ask_question", "schedule", "ArtifactMetadata", "run_workflow", "swarm",
+  ]);
+  for (const template of ["supervisor", "router"]) {
+    const manifest = read(join(PACKAGE_ROOT, "assets", "templates", template, "bot.jsonc"));
+    assert.match(manifest, /"taskHandler"/, `template ${template} missing taskHandler`);
+  }
+  const supervisor = read(join(PACKAGE_ROOT, "assets", "templates", "supervisor", "bot.jsonc"));
+  assert.match(supervisor, /"session":\s*"resident"/);
+  assert.match(supervisor, /software-dev/);
+  const router = read(join(PACKAGE_ROOT, "assets", "templates", "router", "bot.jsonc"));
+  assert.match(router, /"session":\s*"per-task"/);
+  assert.match(router, /"spawn":\s*"forbidden"/);
+  assert.match(router, /"mode":\s*"ro"/);
+  const cliSkill = read(join(PACKAGE_ROOT, "assets", "bots-cli", "SKILL.md"));
+  expectMarkers("assets/bots-cli/SKILL.md", cliSkill, [
+    "bots task", "taskHandler", "board web", "board tui", "defaultWorkspace", "--task-id", "ownerEpoch", "BOTS_TASK_ID",
+  ]);
+  expectMarkers("bots --skill", BOTS_SKILL_MANUAL, [
+    "bots task", "taskHandler", "board web", "board tui", "defaultWorkspace", "--task-id", "ownerEpoch",
+    "BOTS_TASK_ID", "BOTS_TASK_DIR", "with-supervisor", "with-router", "delivering",
+  ]);
 });
 
 test("skill documentation relative links and heading anchors resolve", () => {

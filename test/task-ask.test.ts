@@ -6,6 +6,7 @@ import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { createBoardServer, type BoardServerController } from "../dist/board/server/index.js";
 import { bindTaskWorker, readTask } from "../dist/board/store/index.js";
+import { reconcileItemUpdate } from "../dist/board-ui/entities/ask-item/model.js";
 import { setupHome } from "../dist/runner/index.js";
 import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
 import { installFakeHc } from "./support/fake-hc.mjs";
@@ -122,6 +123,20 @@ function ownerEnv(fixture: Awaited<ReturnType<typeof createFixture>>, terminal: 
     ...extra,
   });
 }
+
+test("stale local ask responses never regress delivered or answered items", () => {
+  const base = {
+    id: "ask-race", home: "/tmp/home", title: "Race", summary: "", scope: null, replyTo: "t1", bot: null, team: null,
+    role: null, runId: null, status: "answered", fields: [], files: [], createdAt: "2026-01-01T00:00:00.000Z",
+    delivery: { status: "delivered", target: "t1", attempts: 1 },
+  } as any;
+  const staleDelivering = { ...base, delivery: { status: "delivering", target: "t1", attempts: 1 } };
+  assert.equal(reconcileItemUpdate(base, staleDelivering).delivery.status, "delivered");
+  const staleOpen = { ...base, status: "open", delivery: { status: "pending", target: "t1", attempts: 0 } };
+  assert.equal(reconcileItemUpdate(base, staleOpen).status, "answered");
+  const failed = { ...base, delivery: { status: "delivery_failed", target: "t1", attempts: 2 } };
+  assert.equal(reconcileItemUpdate({ ...base, delivery: { status: "delivering", target: "t1", attempts: 1 } }, failed).delivery.status, "delivery_failed");
+});
 
 test("owner CLI ask links one item to task timeline and inbox, and concurrent answers deliver once", async t => {
   const fixture = await createFixture(t);
