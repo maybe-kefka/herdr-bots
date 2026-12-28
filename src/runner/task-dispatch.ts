@@ -1,7 +1,8 @@
 // Owner 派发 Worker 时的任务绑定：启动前校验当前 Owner，启动成功后落盘派发任期。
 import type { LaunchPlan } from "../types.js";
 import {
-  authorizeTaskWorkerDispatch, bindTaskWorker, taskStoreHomeFromEnv, type TaskRecord,
+  authorizeTaskWorkerDispatch, bindTaskWorker, discoverBoardSync, readTaskOrNull,
+  taskStoreHomeFromEnv, type TaskRecord,
 } from "../board/store/index.js";
 
 export interface TaskWorkerDispatch {
@@ -18,6 +19,24 @@ export function isTaskOwnerLaunch(env: NodeJS.ProcessEnv = process.env): boolean
   return env.BOTS_TASK_LAUNCH_ROLE === "owner";
 }
 
+function resolveWorkerTaskStoreHome(plan: LaunchPlan, taskId: string, env: NodeJS.ProcessEnv): string {
+  const candidates: string[] = [];
+  const add = (dir: string | null | undefined) => {
+    if (dir && !candidates.includes(dir)) candidates.push(dir);
+  };
+  add(taskStoreHomeFromEnv(env));
+  add(plan.home);
+  for (const candidate of candidates) {
+    if (readTaskOrNull(candidate, taskId)) return candidate;
+  }
+  const board = discoverBoardSync(plan.home, { env });
+  const hostHome = board.running && board.info ? board.info.home : null;
+  if (hostHome && !candidates.includes(hostHome) && readTaskOrNull(hostHome, taskId)) {
+    return hostHome;
+  }
+  return candidates[0] ?? plan.home;
+}
+
 export function prepareTaskWorkerDispatch(
   plan: LaunchPlan,
   env: NodeJS.ProcessEnv = process.env,
@@ -29,7 +48,7 @@ export function prepareTaskWorkerDispatch(
     env.BOTS_CURRENT_BOT || env.BOTS_CURRENT_TEAM || env.BOTS_CURRENT_ROLE ||
     env.BOTS_TASK_ID || env.BOTS_TEAM_RUN_ID,
   );
-  const home = taskStoreHomeFromEnv(env) ?? plan.home;
+  const home = resolveWorkerTaskStoreHome(plan, taskId, env);
   const authorized = authorizeTaskWorkerDispatch({
     home,
     taskId,

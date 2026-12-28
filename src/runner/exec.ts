@@ -10,6 +10,7 @@ import { hcAvailable } from "../board/hc/cli.js";
 import { ensureBoardRunningSync } from "../board/lifecycle/index.js";
 import { spawnBoardLinkTerminal, terminateBoardLinkTerminal, type BoardLinkSpawnResult } from "../board/lifecycle/board-link.js";
 import { insertParentFlags } from "./agent-args.js";
+import { taskDirFor } from "../board/store/index.js";
 import { prepareTaskWorkerDispatch, recordTaskWorkerDispatch } from "./task-dispatch.js";
 import { hcGetDetail, incrementInboxSeq } from "./collab-hc.js";
 import { materializeComposedPrompt, materializeRuntimeCli, materializeToolIndex, runChecked, launchSummary } from "./prompt.js";
@@ -57,6 +58,12 @@ export function executeLaunchPlan(plan: LaunchPlan, jsonReceipt = false, runtime
     throw new Error("A JSON launch receipt requires --bg --async with --task or --brief.");
   }
   const workerDispatch = prepareTaskWorkerDispatch(plan, runtimeEnv);
+  if (workerDispatch) {
+    plan.childEnvVars.BOTS_TASK_DIR = taskDirFor(workerDispatch.home, workerDispatch.taskId);
+    if (plan.hcCommand) {
+      plan.hcCommand.args = refreshHcBackgroundEnv(plan.hcCommand.args, plan.childEnvVars);
+    }
+  }
   if (process.env.BOTS_CURRENT_TEAM && (!plan.team || plan.team.runId !== process.env.BOTS_TEAM_RUN_ID)) {
     throw new Error("Team sessions may only dispatch allowed members with bots run --role <role>.");
   }

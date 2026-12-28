@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { hcGetTerminal, hcRun, parseHcJson } from "../hc/cli.js";
 import type { TaskHandlerCatalogInput, TaskHandlerEntry } from "../shared/task-handlers.js";
 import { isRecord, sameBoardHome } from "./paths.js";
@@ -105,22 +106,40 @@ export function taskPromptText(
   return body ? `${parts.join(" | ")} | ${body}` : parts.join(" | ");
 }
 
-function launchTerminalName(taskId: string): string {
-  const safe = `task-${taskId.replace(/[^a-z0-9]+/gi, "").toLowerCase()}`;
-  return safe.slice(0, 32);
+const TASK_LAUNCH_PASSTHROUGH_ENV = [
+  "HC_SESSION",
+  "BOTS_BOARD_HOST",
+  "BOTS_BOARD_PORT",
+  "BOTS_BOARD_PUBLIC_URL",
+] as const;
+
+function taskLaunchBaseEnv(source: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const base = catalogCliEnv(source);
+  for (const key of TASK_LAUNCH_PASSTHROUGH_ENV) {
+    const value = source[key];
+    if (typeof value === "string" && value.length > 0) base[key] = value;
+  }
+  return base;
+}
+
+function launchTerminalName(taskId: string, epoch: number): string {
+  const stem = taskId.replace(/^task-/i, "").replace(/[^a-z0-9]+/gi, "").toLowerCase().slice(0, 14) || "run";
+  const nonce = randomBytes(2).toString("hex");
+  return `task-${stem}-e${Math.max(1, Math.trunc(epoch))}-${nonce}`.slice(0, 32);
 }
 
 export function buildTaskLaunchCommand(options: {
   handler: Pick<TaskHandlerEntry, "name" | "workspace"> & { session?: TaskHandlerEntry["session"] };
-  task: Pick<TaskRecord, "id" | "title" | "prompt" | "scope">;
+  task: Pick<TaskRecord, "id" | "title" | "prompt" | "scope"> & { ownerEpoch?: number };
   cwd: string;
   taskDir: string;
   env?: NodeJS.ProcessEnv;
   boardUrl?: string | null;
   kind?: "task" | "followup";
   message?: string;
+  epoch?: number;
 }): TaskLaunchCommand {
-  const baseEnv = catalogCliEnv(options.env ?? process.env);
+  const baseEnv = taskLaunchBaseEnv(options.env ?? process.env);
   const env: NodeJS.ProcessEnv = {
     ...baseEnv,
     BOTS_TASK_ID: options.task.id,
@@ -129,13 +148,14 @@ export function buildTaskLaunchCommand(options: {
     ...(options.boardUrl ? { BOTS_BOARD_URL: options.boardUrl } : {}),
   };
   const prompt = taskPromptText(options.task, options.taskDir, options.kind ?? "task", options.message);
+  const epoch = options.epoch ?? options.task.ownerEpoch ?? 1;
   const args = [
     "run", options.handler.name,
     "--home", options.handler.workspace,
     "--cwd", options.cwd,
     "--bg", "--async", "--task", prompt,
     "--task-id", options.task.id,
-    "--name", launchTerminalName(options.task.id),
+    "--name", launchTerminalName(options.task.id, epoch),
   ];
   if (options.task.scope) args.push("--scope", options.task.scope);
   args.push("--json");
@@ -215,6 +235,8 @@ export async function launchTaskOwner(options: {
   home: string;
   task: TaskRecord;
   handler: Pick<TaskHandlerEntry, "name" | "workspace" | "session">;
+  cwd?: string;
+  epoch?: number;
   env?: NodeJS.ProcessEnv;
   executor?: TaskLaunchExecutor;
   hcEnabled?: boolean;
@@ -236,10 +258,11 @@ export async function launchTaskOwner(options: {
   const command = buildTaskLaunchCommand({
     handler: options.handler,
     task: options.task,
-    cwd: options.task.cwd,
+    cwd: options.cwd ?? options.task.cwd,
     taskDir,
     env,
     boardUrl: options.boardUrl,
+    ...(options.epoch !== undefined ? { epoch: options.epoch } : {}),
     ...(options.kind ? { kind: options.kind } : {}),
     ...(options.message ? { message: options.message } : {}),
   });

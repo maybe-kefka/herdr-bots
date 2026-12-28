@@ -122,9 +122,12 @@ export function registerTaskCommands(program: Command): void {
   addWorkspaceOption(task.command("handlers")
     .description("List live taskHandler declarations across registered workspaces")
     .option("--json", "Output JSON", false))
-    .action((opts: { home?: string; global?: boolean; json?: boolean }) => {
-      const paths = resolveBotsPaths(workspaceHomeOpts(opts));
-      const catalog = collectTaskHandlerCatalog(paths.home, { strict: true });
+    .action(async (opts: { home?: string; global?: boolean; json?: boolean }) => {
+      const home = workspaceHome(opts);
+      const info = await findBoard(home);
+      const catalog = info
+        ? await boardRequest(info, "GET", "/api/task-handlers", undefined, "task handlers") as ReturnType<typeof collectTaskHandlerCatalog>
+        : collectTaskHandlerCatalog(home, { strict: true });
       if (opts.json) {
         console.log(JSON.stringify(catalog, null, 2));
         return;

@@ -201,10 +201,13 @@ export async function handoffTaskEntry(
   const force = input.force === true;
   // Validate the handoff policy before spawning anything; no persisted ownership changes yet.
   planHandoffTaskRecord({ task: original, target: targetSeed, force });
+  const targetCwd = sameBoardHome(original.cwd, original.workspace) ? target.workspace : original.cwd;
   const launch = await launchTaskOwner({
     home: context.home,
     task: original,
     handler: target,
+    cwd: targetCwd,
+    epoch: original.ownerEpoch + 1,
     env,
     executor: context.executor,
     hcEnabled: context.hcEnabled,
