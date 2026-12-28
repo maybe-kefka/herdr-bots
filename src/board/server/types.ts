@@ -3,6 +3,7 @@ import type { BoardTerminalSnapshot } from "../shared/terminal-types.js";
 import type { BoardServerInfo } from "../store/types.js";
 import type { HcAttachResult, HcClientAttachSession, HcFramedAttachSession } from "../hc/index.js";
 import type { BoardCatalogExecutor } from "../store/catalog.js";
+import type { BoardLaunchExecutor } from "./launch-service.js";
 
 export type { BoardTerminalGroup, BoardTerminalSnapshot, BoardTerminalView } from "../shared/terminal-types.js";
 
@@ -27,6 +28,7 @@ export interface CreateBoardServerOptions {
   buildCheckTtlMs?: number;
   buildMonitorIntervalMs?: number;
   catalogExecutor?: BoardCatalogExecutor;
+  launchExecutor?: BoardLaunchExecutor;
   livenessEnabled?: boolean;
   livenessIdleDebounceMs?: number;
   livenessCheckIntervalMs?: number;

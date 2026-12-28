@@ -5,12 +5,12 @@ import {
 } from "../store/index.js";
 import type { BoardItem } from "../store/types.js";
 import { nowIso, readJsonBody, sendJson, SSE_HEADERS } from "./http.js";
-import { BoardServerCatalogRoutes } from "./routes-catalog.js";
+import { BoardServerLaunchRoutes } from "./routes-launch.js";
 import type { BoardSessionLease } from "./types.js";
 import { DEFAULT_LIVENESS_CHECK_INTERVAL_MS, DEFAULT_LIVENESS_IDLE_DEBOUNCE_MS } from "./liveness.js";
 
 // 看板工作区、卡片、生命周期与 SSE 事件路由。
-export abstract class BoardServerWorkspaceRoutes extends BoardServerCatalogRoutes {
+export abstract class BoardServerWorkspaceRoutes extends BoardServerLaunchRoutes {
   protected async handleWorkspaceApi(
     req: IncomingMessage, res: ServerResponse, url: URL, method: string, pathname: string,
   ): Promise<boolean> {
