@@ -23,7 +23,7 @@
     },
     "roles": {
       "type": "object",
-      "description": "按角色名定义成员、权限、可派发的下级和团队技能。所有角色都必须能从 leader 直接或间接派发。",
+      "description": "按角色名定义成员、权限、可派发的下级和团队技能。角色私有技能放在 roles/<role>/skills/<skill>/SKILL.md 自动发现，无需在清单中列出。所有角色都必须能从 leader 直接或间接派发。",
       "propertyNames": {
         "type": "string",
         "description": "团队内唯一的角色名，用于 leader 和 spawn。",
@@ -62,12 +62,12 @@
           "skills": {
             "type": "array",
             "items": {
-              "description": "团队 skills/ 下包含 SKILL.md 的子目录名。",
+              "description": "teams/<team>/skills/ 下包含 SKILL.md 的子目录名（队内共享技能）。",
               "type": "string",
               "pattern": "^[a-z0-9][a-z0-9_-]*$"
             },
             "uniqueItems": true,
-            "description": "分配给此角色的团队技能目录名列表。只加载列出的团队技能。"
+            "description": "显式分配给此角色的共享团队技能目录名列表；角色私有技能放在 roles/<role>/skills/ 自动发现，无需列出。"
           },
           "tools": {
             "type": "array",

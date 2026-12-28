@@ -175,7 +175,13 @@ export async function runDoctor(homeOpts?: HomeInput): Promise<DoctorReport> {
   for (const name of teamNames(paths)) {
     try {
       const team = loadTeam(paths, name);
-      checks.push({ name: `team:${name}`, ok: true, detail: `${team.source}, leader=${team.leader}, ${Object.keys(team.roles).length} roles` });
+      const roleSkillCount = Object.values(team.roles).reduce((sum, role) => sum + role.roleSkills.length, 0);
+      const sharedSkillCount = Object.values(team.roles).reduce((sum, role) => sum + role.skills.length, 0);
+      checks.push({
+        name: `team:${name}`,
+        ok: true,
+        detail: `${team.source}, leader=${team.leader}, ${Object.keys(team.roles).length} roles, ${roleSkillCount} role skills, ${sharedSkillCount} shared skill selections`,
+      });
       try {
         let count = 0;
         const teamToolsDir = join(team.dir, "tools");

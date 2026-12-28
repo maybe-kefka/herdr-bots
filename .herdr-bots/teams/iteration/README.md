@@ -18,15 +18,15 @@ leader (coordinator)
              └─ 清理所有临时 worktree/子终端 → retro (+ writing-for-agents) 写 result.md → bots reply leader
 ```
 
-| 角色 | 默认 Bot | 挂载团队技能 | 本轮职责 |
+| 角色 | 默认 Bot | 挂载技能 | 本轮职责 |
 | --- | --- | --- | --- |
-| [leader](roles/leader/AGENTS.md) | coordinator | `iteration-coordination`、`setup-matt-pocock-skills`、`grill-with-docs`、`grilling`、`domain-modeling`、`to-spec`、`to-tickets` | 准备工作树、按需 `setup-matt-pocock-skills`、决策（`grill-with-docs`）、规格（`to-spec`）、拆票（`to-tickets`）、不透明委托与验收 |
-| [developer](roles/developer/AGENTS.md) | implementer | `iteration-implementation`、`implement-spec`、`retro`、`writing-for-agents` | 持有 integration branch，按 `implement-spec` DAG/frontier 编排 `worker` 并行实现、合并、组织双轴审查与 `retro` 交付 |
-| [worker](roles/worker/AGENTS.md) | implementer | `iteration-worker`、`implement`、`tdd`、`codebase-design` | 叶节点（`spawn=[]`），在全新上下文与独立临时 worktree 中按 TDD 完成单票或单轮集中修复 |
-| [standards-reviewer](roles/standards-reviewer/AGENTS.md) | reviewer | `iteration-review`、`code-review` | 独立只读核对 integration branch 的工程规范与可维护性 |
-| [spec-reviewer](roles/spec-reviewer/AGENTS.md) | reviewer | `iteration-review`、`code-review` | 独立只读核对 integration branch 的规格与验收符合度 |
+| [leader](roles/leader/AGENTS.md) | coordinator | 角色私有：`iteration-coordination`、`setup-matt-pocock-skills`、`grill-with-docs`、`grilling`、`domain-modeling`、`to-spec`、`to-tickets` | 准备工作树、按需 `setup-matt-pocock-skills`、决策（`grill-with-docs`）、规格（`to-spec`）、拆票（`to-tickets`）、不透明委托与验收 |
+| [developer](roles/developer/AGENTS.md) | implementer | 角色私有：`iteration-implementation`、`implement-spec`、`retro`、`writing-for-agents` | 持有 integration branch，按 `implement-spec` DAG/frontier 编排 `worker` 并行实现、合并、组织双轴审查与 `retro` 交付 |
+| [worker](roles/worker/AGENTS.md) | implementer | 角色私有：`iteration-worker`、`implement`、`tdd`、`codebase-design` | 叶节点（`spawn=[]`），在全新上下文与独立临时 worktree 中按 TDD 完成单票或单轮集中修复 |
+| [standards-reviewer](roles/standards-reviewer/AGENTS.md) | reviewer | 共享：`iteration-review`、`code-review` | 独立只读核对 integration branch 的工程规范与可维护性 |
+| [spec-reviewer](roles/spec-reviewer/AGENTS.md) | reviewer | 共享：`iteration-review`、`code-review` | 独立只读核对 integration branch 的规格与验收符合度 |
 
-> 团队 `skills/` 下的 13 个上游工作流技能同步自本仓 `.herdr-bots/bots/matt/skills/`（上游 `mattpocock/skills` 快照 `a4351dd7ce7ab86cc94a183efb05abaccbae2470`），保持自包含以便团队目录独立迁移；更新 `matt` 技能时同步刷新这 13 个目录。
+> 角色独占技能放在各自 `roles/<role>/skills/` 自动发现，两个审查者共用的 `iteration-review` 与 `code-review` 留在 `skills/` 并由 [team.jsonc](team.jsonc) 显式选用。其中 13 个上游工作流技能同步自本仓 `.herdr-bots/bots/matt/skills/`（上游 `mattpocock/skills` 快照 `a4351dd7ce7ab86cc94a183efb05abaccbae2470`），保持自包含以便团队目录独立迁移；更新 `matt` 技能时同步刷新对应目录。
 
 ## 预览与运行
 

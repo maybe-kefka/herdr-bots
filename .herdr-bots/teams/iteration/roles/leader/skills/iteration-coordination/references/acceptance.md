@@ -1,6 +1,6 @@
 # 交付检查
 
-从原交接单获取 WT、BRANCH、BASE、SCRATCH，从结果获取 HEAD_SHA、IMPL_ID。交叉核对记录的 owner 和两个审查终端 ID。以[检查脚本](../../../contracts/check-review.mjs)所在目录为 CONTRACTS。
+从原交接单获取 WT、BRANCH、BASE、SCRATCH，从结果获取 HEAD_SHA、IMPL_ID。交叉核对记录的 owner 和两个审查终端 ID。以[检查脚本](../../../../../contracts/check-review.mjs)所在目录为 CONTRACTS。
 
 ```bash
 node "$CONTRACTS/check-review.mjs" "$WT" "$BRANCH" "$BASE" "$HEAD_SHA" "$SCRATCH" "$IMPL_ID"

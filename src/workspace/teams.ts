@@ -9,13 +9,14 @@ import type { LoadedConfig } from "../config/types.js";
 import { parseBotRef } from "./peers.js";
 import { getBot, LOCAL_INSTRUCTIONS } from "./registry.js";
 import { isToolName, isToolPathEntry } from "./tool-names.js";
-import { resolveControlledToolPath } from "./tool-paths.js";
+import { assertControlledToolPath, resolveControlledToolPath } from "./tool-paths.js";
 
 interface Role {
   bot: string;
   mode: BotMode;
   spawn: string[];
   skills: string[];
+  roleSkills: string[];
   tools: string[];
 }
 export type { RoleKey, TeamMember } from "../types.js";
@@ -38,6 +39,30 @@ function names(value: unknown, field: string): string[] {
   if (!Array.isArray(value)) throw new Error(`${field}: expected an array`);
   for (const item of value) checkName(item, field);
   return [...new Set(value)];
+}
+
+function discoverRoleSkills(teamDir: string, role: string): string[] {
+  assertControlledToolPath(teamDir, join(teamDir, "roles", role), `Invalid role directory for ${role}`);
+  const skillsDir = join(teamDir, "roles", role, "skills");
+  assertControlledToolPath(teamDir, skillsDir, `Invalid role skills directory for ${role}`);
+  if (!existsSync(skillsDir)) return [];
+  if (!statSync(skillsDir).isDirectory()) {
+    throw new Error(`Invalid role skills directory for ${role}: ${skillsDir}`);
+  }
+  const result: string[] = [];
+  for (const entry of readdirSync(skillsDir, { withFileTypes: true })) {
+    if (entry.name.startsWith(".")) continue;
+    if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
+    const skillDir = join(skillsDir, entry.name);
+    assertControlledToolPath(skillsDir, skillDir, `Invalid role skill for ${role}.${entry.name}`);
+    const info = statSync(skillDir, { throwIfNoEntry: false });
+    if (!info?.isDirectory()) continue;
+    const skillFile = join(skillDir, "SKILL.md");
+    if (!statSync(skillFile, { throwIfNoEntry: false })?.isFile()) continue;
+    assertControlledToolPath(skillDir, skillFile, `Invalid role skill for ${role}.${entry.name}`);
+    result.push(entry.name);
+  }
+  return result.sort((a, b) => a.localeCompare(b));
 }
 
 function toolRefs(value: unknown, field: string, teamDir: string): string[] {
@@ -111,11 +136,15 @@ export function loadTeam(paths: BotsPaths, name: string, config = loadConfig(pat
     }
     const skills = names(spec.skills, where + ".skills");
     for (const skill of skills) {
-      const path = join(dir, "skills", skill, "SKILL.md");
+      const skillDir = join(dir, "skills", skill);
+      assertControlledToolPath(dir, skillDir, `${where}: invalid skill path`);
+      const path = join(skillDir, "SKILL.md");
+      assertControlledToolPath(skillDir, path, `${where}: invalid skill path`);
       if (!statSync(path, { throwIfNoEntry: false })?.isFile()) throw new Error(`${where}: missing ${path}`);
     }
+    const roleSkills = discoverRoleSkills(dir, role);
     const tools = toolRefs(spec.tools, where + ".tools", dir);
-    roles[role] = { bot, mode, spawn, skills, tools };
+    roles[role] = { bot, mode, spawn, skills, roleSkills, tools };
   }
   const visited = new Set<string>();
   function visit(key: string) {
@@ -145,8 +174,10 @@ export function buildTeamMember(
     if (existsSync(shared)) promptFiles.push({ layer, label, path: shared });
     if (existsSync(local)) promptFiles.push({ layer: `${layer}-local`, label: `${label} local`, path: local });
   }
-  const skillPaths = member.skills.map(skill => join(team.dir, "skills", skill));
-  return { ...member, team: team.name, dir: team.dir, role, runId, promptFiles, skillPaths };
+  const roleSkillPaths = (member.roleSkills ?? []).map(skill => join(team.dir, "roles", role, "skills", skill));
+  const sharedSkillPaths = member.skills.map(skill => join(team.dir, "skills", skill));
+  const skillPaths = [...roleSkillPaths, ...sharedSkillPaths];
+  return { ...member, team: team.name, dir: team.dir, role, runId, promptFiles, roleSkillPaths, skillPaths };
 }
 
 export function resolveMember(paths: BotsPaths, config: LoadedConfig, teamName?: string, requestedRole?: string): TeamMember {
