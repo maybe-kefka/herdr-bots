@@ -13,8 +13,8 @@ import { insertParentFlags } from "./agent-args.js";
 import { hcGetDetail, incrementInboxSeq } from "./collab-hc.js";
 import { materializeComposedPrompt, materializeRuntimeCli, materializeToolIndex, runChecked, launchSummary } from "./prompt.js";
 import {
-  acquireForegroundBoardLease, acquireManagedBoardLease, executeForegroundAttach, refreshHcBackgroundEnv,
-  releaseForegroundBoardLease,
+  acquireForegroundBoardLease, acquireManagedBoardLease, executeForegroundAttach, parseHcRunAddress,
+  refreshHcBackgroundEnv, releaseForegroundBoardLease,
 } from "./mount.js";
 
 export interface LaunchRuntime {
@@ -22,9 +22,39 @@ export interface LaunchRuntime {
   env?: NodeJS.ProcessEnv;
 }
 
+function hcRunArgsWithJson(args: string[]): string[] {
+  if (args.includes("--json")) return [...args];
+  const next = [...args];
+  const bgIndex = next.indexOf("--bg");
+  next.splice(bgIndex >= 0 ? bgIndex + 1 : next.length, 0, "--json");
+  return next;
+}
+
+function launchJsonReceipt(plan: LaunchPlan, target: string, watcher: string | null, extra: Record<string, unknown> = {}) {
+  return {
+    ok: true,
+    target,
+    watcher,
+    name: plan.terminalName,
+    ...launchSummary(plan),
+    team: plan.team?.team ?? null,
+    runId: plan.team?.runId ?? null,
+    scope: (plan.watcher?.scope ?? plan.scope) || null,
+    owner: (plan.watcher?.owner ?? plan.owner) || null,
+    replyTo: plan.replyTo ?? null,
+    ...extra,
+    queuedAt: new Date().toISOString(),
+  };
+}
+
 export function executeLaunchPlan(plan: LaunchPlan, jsonReceipt = false, runtime: LaunchRuntime = {}): number {
   const runtimeEnv = runtime.env ?? process.env;
-  if (jsonReceipt && !plan.watcher) throw new Error("A JSON launch receipt requires --bg --async with --task or --brief.");
+  if (jsonReceipt && !plan.bg) {
+    throw new Error("A JSON launch receipt requires --bg: use --bg --json for an interactive terminal, or --bg --async with --task or --brief.");
+  }
+  if (jsonReceipt && plan.taskEnvelope && !plan.watcher) {
+    throw new Error("A JSON launch receipt requires --bg --async with --task or --brief.");
+  }
   if (process.env.BOTS_CURRENT_TEAM && (!plan.team || plan.team.runId !== process.env.BOTS_TEAM_RUN_ID)) {
     throw new Error("Team sessions may only dispatch allowed members with bots run --role <role>.");
   }
@@ -145,19 +175,26 @@ export function executeLaunchPlan(plan: LaunchPlan, jsonReceipt = false, runtime
       throw new Error(`Started ${target}, missing watcher ID. Inspect hc get ${target} and hc ls before retrying.`);
     }
     const receipt = { target, watcher, delivery: "pending", files };
-    console.log(JSON.stringify(jsonReceipt ? {
-      ...receipt,
-      ...launchSummary(plan),
-      team: plan.team?.team ?? null,
-      runId: plan.team?.runId ?? null,
-      scope: plan.watcher.scope || null,
-      owner: plan.watcher.owner || null,
-      replyTo: plan.replyTo ?? null,
-      queuedAt: new Date().toISOString(),
-    } : receipt));
+    console.log(JSON.stringify(jsonReceipt
+      ? launchJsonReceipt(plan, target, watcher, { delivery: "pending", files })
+      : receipt));
     return 0;
   }
   if (plan.hcCommand) {
+    if (jsonReceipt) {
+      const launch = spawnSync("hc", hcRunArgsWithJson(plan.hcCommand.args), {
+        env: childEnv, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"],
+      });
+      if (launch.error) throw launch.error;
+      if (launch.status !== 0) {
+        throw new Error(`Failed to launch ${plan.terminalName}. Check hc ls before retrying.`);
+      }
+      const target = parseHcRunAddress(launch.stdout ?? "");
+      if (!target) throw new Error(`Missing hc terminal ID for ${plan.terminalName}`);
+      acquireManagedBoardLease(plan, target, childEnv);
+      console.log(JSON.stringify(launchJsonReceipt(plan, target, null)));
+      return 0;
+    }
     runChecked(plan.hcCommand.cmd, plan.hcCommand.args, { env: childEnv });
     acquireManagedBoardLease(plan, plan.terminalName, childEnv);
   }

@@ -242,7 +242,7 @@ function registerTeamCommands(program: Command, passthrough: string[]) {
       printLaunchPlan(await buildPlanFromOpts(undefined, opts, passthrough, process.cwd(), name), !!opts.json);
     });
   addCommonLaunchOptions(team.command("run <team>").description("Start a new team run at the leader")
-    .option("--json", "Include launch metadata in the --bg --async receipt"),
+    .option("--json", "Emit JSON launch receipt: interactive target with --bg, or target and watcher with --bg --async --task/--brief"),
     "Target cwd (default: current directory)")
     .action(async (name, opts) => {
       process.exitCode = executeLaunchPlan(await buildPlanFromOpts(undefined, opts, passthrough, process.cwd(), name), !!opts.json);
@@ -268,7 +268,7 @@ export function registerRunCommands(program: Command, passthrough: string[] = []
       .command("run [bot-ref]")
       .option("--role <role>", "Launch an allowed child role in the current team")
       .description("Launch a bot interactively or managed in background via hc (--bg); forward native CLI args after --")
-      .option("--json", "Include launch metadata in the --bg --async receipt"),
+      .option("--json", "Emit JSON launch receipt: interactive target with --bg, or target and watcher with --bg --async --task/--brief"),
     "Working directory for the launched agent (default: current directory)"
   ).action(async (botRef: string, opts: Record<string, unknown>) => {
     const plan = await buildPlanFromOpts(botRef, opts, passthrough);
