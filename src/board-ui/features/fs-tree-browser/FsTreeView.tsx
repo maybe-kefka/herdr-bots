@@ -184,17 +184,24 @@ export function FsTreeView({
   onRefreshDir,
   onOpenFile,
   onContextMenuRequest,
+  onContextMenuClose,
+  contextMenu,
 }: {
   state: FsBrowserState;
   live?: FsLiveState;
   onToggleDir: (path: string) => void;
   onRefreshDir: (path: string) => void;
   onOpenFile: (path: string) => void;
-  onContextMenuRequest?: (menu: TreeContextMenuState) => void;
+  onContextMenuRequest?: (menu: TreeContextMenuState, anchor: { readonly x: number; readonly y: number } | null) => void;
+  onContextMenuClose?: () => void;
+  contextMenu?: TreeContextMenuState | null;
 }) {
   // buildVisibleRows supersedes the legacy buildFsRows projection for rendering.
   const rows = useMemo(() => buildVisibleRows(state), [state]);
   const [navigation, setNavigation] = useState<TreeNavigationState>(() => createTreeNavigation());
+  const onContextMenuCloseRef = useRef(onContextMenuClose);
+  onContextMenuCloseRef.current = onContextMenuClose;
+  const previousMenuRef = useRef<TreeContextMenuState | null>(null);
   const [scrollState, setScrollState] = useState<TreeScrollState>(() => createTreeScrollState(DEFAULT_TREE_VIEWPORT_HEIGHT));
   const scrollRef = useRef<HTMLDivElement>(null);
   const rowsRef = useRef<readonly VisibleTreeRow[]>(rows);
@@ -241,6 +248,35 @@ export function FsTreeView({
   }, [rows]);
 
   useEffect(() => {
+    const previous = previousMenuRef.current;
+    const current = navigation.contextMenu;
+    previousMenuRef.current = current;
+    if (previous && !current) onContextMenuCloseRef.current?.();
+  }, [navigation.contextMenu]);
+
+  useEffect(() => {
+    if (contextMenu === undefined) return;
+    const current = navigationRef.current;
+    if (contextMenu === null) {
+      if (!current.contextMenu) return;
+      const next = closeTreeContextMenu(current);
+      navigationRef.current = next;
+      setNavigation(next);
+      return;
+    }
+    const internal = current.contextMenu;
+    if (internal
+      && internal.path === contextMenu.path
+      && internal.kind === contextMenu.kind
+      && internal.source === contextMenu.source
+      && internal.x === contextMenu.x
+      && internal.y === contextMenu.y) return;
+    const next: TreeNavigationState = { ...current, selectedPath: contextMenu.path, contextMenu };
+    navigationRef.current = next;
+    setNavigation(next);
+  }, [contextMenu]);
+
+  useEffect(() => {
     if (!navigation.contextMenu) return;
     const onEscape = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
@@ -282,7 +318,18 @@ export function FsTreeView({
     const next = openTreeContextMenu(navigationRef.current, rowsRef.current, path, "pointer", { x, y });
     if (next === navigationRef.current) return;
     applyNavigation(next);
-    if (next.contextMenu) onContextMenuRequest?.(next.contextMenu);
+    if (next.contextMenu) onContextMenuRequest?.(next.contextMenu, { x, y });
+  };
+
+  const anchorForPath = (path: string) => {
+    const element = scrollRef.current;
+    const index = rowIndexForPath(rowsRef.current, path);
+    if (!element || index < 0) return null;
+    const rect = element.getBoundingClientRect();
+    return {
+      x: rect.left + 28,
+      y: rect.top + 4 + (index + 1) * FS_TREE_ROW_HEIGHT - scrollStateRef.current.scrollTop,
+    };
   };
 
   const handleKeyDown = (event: KeyboardEvent) => {
@@ -302,7 +349,7 @@ export function FsTreeView({
     if (command.type === "toggle-dir") onToggleDir(command.path);
     else if (command.type === "preview-file") onOpenFile(command.path);
     else if (command.type === "select") revealPath(command.path);
-    else if (command.type === "open-menu") onContextMenuRequest?.(command.menu);
+    else if (command.type === "open-menu") onContextMenuRequest?.(command.menu, anchorForPath(command.menu.path));
   };
 
   if (!state.home) {

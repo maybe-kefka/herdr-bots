@@ -442,7 +442,7 @@ export function App() {
             hostHome={hostHome}
             workspaces={workspaces}
             onSelectWorkspace={setSelectedWorkspace}
-            onOpenQuickLaunch={quickLaunch.openQuickLaunch}
+            onOpenQuickLaunch={quickLaunch.openQuickLaunch} onToast={showToast}
           />
         ) : (
           <InboxWorkspace
