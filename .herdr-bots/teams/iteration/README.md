@@ -1,6 +1,34 @@
 # 工程迭代团队
 
-Coordinator 担任 leader。Console 获准后可直接用 `bots team run iteration --bg --async` 配合 `--task` 或 `--brief` 派发，leader 向原 owner 回报。也可由用户直接启动团队。
+完整集成 Matt Pocock 研发工作流的工程迭代团队。Coordinator 担任 `leader`。Console 获准后可直接用 `bots team run iteration --bg --async` 配合 `--task` 或 `--brief` 派发，`leader` 向原 `owner` 回报；也可由用户直接启动团队。
+
+## 工作流分工
+
+```text
+leader (coordinator)
+  └─ 准备 integration worktree → grill-with-docs (grilling + domain-modeling)
+     → to-spec ($SCRATCH/spec.md) → to-tickets ($SCRATCH/issues/NN-*.md)
+     → 写 handoff.md，整轮不透明委托 developer
+        └─ developer (implementer · implement-spec 编排者)
+             ├─ 按 tickets DAG 的 frontier 为每张票建独立临时 worktree，并行派发全新 worker
+             │    └─ worker (implementer · 叶节点): implement + tdd (+ codebase-design) → 同步 integration branch → 提交并 bots reply
+             ├─ 逐票合回 integration branch、清理临时 worktree/分支与 worker、解锁下一批 frontier
+             ├─ 全部合齐并过全量门禁 → 冻结版本并行派发 standards-reviewer & spec-reviewer (iteration-review + code-review)
+             ├─ 如有发现 → 派单个全新 worker 集中修复合回 → 双轴复审至 pass
+             └─ 清理所有临时 worktree/子终端 → retro (+ writing-for-agents) 写 result.md → bots reply leader
+```
+
+| 角色 | 默认 Bot | 挂载团队技能 | 本轮职责 |
+| --- | --- | --- | --- |
+| [leader](roles/leader/AGENTS.md) | coordinator | `iteration-coordination`、`setup-matt-pocock-skills`、`grill-with-docs`、`grilling`、`domain-modeling`、`to-spec`、`to-tickets` | 准备工作树、按需 `setup-matt-pocock-skills`、决策（`grill-with-docs`）、规格（`to-spec`）、拆票（`to-tickets`）、不透明委托与验收 |
+| [developer](roles/developer/AGENTS.md) | implementer | `iteration-implementation`、`implement-spec`、`retro`、`writing-for-agents` | 持有 integration branch，按 `implement-spec` DAG/frontier 编排 `worker` 并行实现、合并、组织双轴审查与 `retro` 交付 |
+| [worker](roles/worker/AGENTS.md) | implementer | `iteration-worker`、`implement`、`tdd`、`codebase-design` | 叶节点（`spawn=[]`），在全新上下文与独立临时 worktree 中按 TDD 完成单票或单轮集中修复 |
+| [standards-reviewer](roles/standards-reviewer/AGENTS.md) | reviewer | `iteration-review`、`code-review` | 独立只读核对 integration branch 的工程规范与可维护性 |
+| [spec-reviewer](roles/spec-reviewer/AGENTS.md) | reviewer | `iteration-review`、`code-review` | 独立只读核对 integration branch 的规格与验收符合度 |
+
+> 团队 `skills/` 下的 13 个上游工作流技能同步自本仓 `.herdr-bots/bots/matt/skills/`（上游 `mattpocock/skills` 快照 `a4351dd7ce7ab86cc94a183efb05abaccbae2470`），保持自包含以便团队目录独立迁移；更新 `matt` 技能时同步刷新这 13 个目录。
+
+## 预览与运行
 
 在本仓根目录直接运行打包 Skill（无需项目安装），将 `TARGET` 设为目标仓绝对路径，检查角色、启动配置、技能和工作目录：
 
@@ -9,6 +37,7 @@ B="node skills/herdr-bots/scripts/bots.mjs"
 $B team show iteration
 $B team resolve iteration --all --cwd "$TARGET"
 $B team resolve iteration --cwd "$TARGET"
+$B team resolve iteration --role worker --cwd "$TARGET"
 $B team resolve iteration --role spec-reviewer --cwd "$TARGET"
 ```
 
@@ -20,18 +49,11 @@ $B team run iteration --cwd "$TARGET" --bg --name iteration-lead
 hc attach iteration-lead
 ```
 
-向主控描述目标和范围，例如“新开一轮导出功能迭代。用户能下载筛选后的结果，空结果保留表头。授权整轮委托实现和两个独立只读审查，完成后待合并。”续做时提供上轮工作树和新增目标。合并、推送与发布分别遵循用户授权。
+向主控描述目标和范围，例如“新开一轮导出功能迭代。用户能下载筛选后的结果，空结果保留表头。授权整轮委托实现（含按票派发 worker 与两个独立只读审查），完成后待合并。”续做时提供上轮工作树和新增目标。合并、推送与发布分别遵循用户授权。
 
-| 角色 | 默认 Bot | 本轮职责 |
-| --- | --- | --- |
-| [leader](roles/leader/AGENTS.md) | coordinator | 决策、交接、验收 |
-| [developer](roles/developer/AGENTS.md) | implementer | 单写者，组织并行审查 |
-| [standards-reviewer](roles/standards-reviewer/AGENTS.md) | reviewer | 只读核对规范 |
-| [spec-reviewer](roles/spec-reviewer/AGENTS.md) | reviewer | 只读核对需求 |
+迁移时复制本团队目录和三个独立 Bot，或在调用方配置中绑定可用的同类 Bot。查看 [team.jsonc](team.jsonc) 确认依赖。目标仓存在同类技能时，在调用方 `config.local.jsonc` 的 `roles["iteration/<role>"]` 下为相应角色设置 `"skills": { "cwd": false }`（保留目标仓项目指令），并可按需设置 `launch` 选择 CLI 与模型。按目标仓规则确认实际启动配置和用户授权。
 
-迁移时复制本团队目录和三个独立 Bot，或在调用方配置中绑定可用的同类 Bot。查看 [team.jsonc](team.jsonc) 确认依赖。团队独占编排技能和交接契约。目标仓存在同类技能时，在调用方 `config.local.jsonc` 的 `roles["iteration/<role>"]` 下为相应角色设置 `"skills": { "cwd": false }`（保留目标仓项目指令），并可按需设置 `launch` 选择 CLI 与模型。按目标仓规则确认实际启动配置和用户授权。
-
-按[终端约定](contracts/lifecycle.md)传递[交接单](contracts/handoff.md)、[阻塞信息](contracts/blocked.md)、[审查回执](contracts/review.md)和[交付报告](contracts/result.md)。每轮使用独立工作树（默认 `.worktrees/<feature>`）与独占过程目录（默认 `.scratch/<round>/`），分别隔离代码提交与过程文件。主控核对实际终端、报告正文和验收证据；脚本仅验证工作树、版本与回执标识，作者身份和判断质量需另行核对。
+按[终端约定](contracts/lifecycle.md)传递[交接单](contracts/handoff.md)、[阻塞信息](contracts/blocked.md)、[审查回执](contracts/review.md)和[交付报告](contracts/result.md)。每轮使用主迭代工作树（默认 `.worktrees/<feature>`）与独占过程目录（默认 `.scratch/<round>/`），各票临时工作树（`.worktrees/<feature>-t<NN>`）在合回 integration branch 后即时清理。主控核对实际终端、报告正文和验收证据；脚本仅验证工作树、版本与回执标识，作者身份和判断质量需另行核对。
 
 ```bash
 node "$BOTS_TEAM_DIR/contracts/check-review.mjs" "$WT" "$BRANCH" "$BASE" "$HEAD_SHA" "$SCRATCH" "$IMPL_ID"

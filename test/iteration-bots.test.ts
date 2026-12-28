@@ -28,7 +28,9 @@ test("iteration role instructions and shared contracts have valid relative links
       if (basename(file) === "SKILL.md") {
         assert.ok(text.startsWith(`---\nname: ${basename(dirname(file))}\ndescription: `));
       }
-      for (const [, link] of text.matchAll(/\]\(([^)#]+)(?:#[^)]*)?\)/g)) {
+      const stripped = text.replace(/```[\s\S]*?```/g, "");
+      for (const [, link] of stripped.matchAll(/\]\(([^)#]+)(?:#[^)]*)?\)/g)) {
+        if (/^(?:https?:|mailto:)/.test(link)) continue;
         const target = resolve(dirname(file), link);
         assert.ok(existsSync(target), `${file} -> ${link}`);
         assert.ok(target.startsWith(root + sep), `External dependency: ${file} -> ${link}`);
@@ -77,10 +79,15 @@ test("standalone CLI plans one writer and two separate single-axis review tasks"
   assert.equal(coord.team.role, "leader");
   assert.ok(!("taskType" in coord.bot));
   assert.deepEqual([coord.mode, coord.bot.spawn], ["rw", "allowed"]);
+  assert.deepEqual(
+    coord.team.skillPaths.map((p: string) => basename(p)),
+    ["iteration-coordination", "setup-matt-pocock-skills", "grill-with-docs", "grilling", "domain-modeling", "to-spec", "to-tickets"],
+  );
   const plans = [coord];
   parent = coord.childEnvVars;
   for (const [role, name, task, brief] of [
     ["developer", "impl-r1", "iteration-implementation", "handoff.md"],
+    ["worker", "worker-r1-01", "Ticket 01", "ticket-01.md"],
     ["standards-reviewer", "review-std-r1", "Standards", "review-std-brief.md"],
     ["spec-reviewer", "review-spec-r1", "Spec", "review-spec-brief.md"],
   ]) {
@@ -96,11 +103,22 @@ test("standalone CLI plans one writer and two separate single-axis review tasks"
     assert.ok(plan.hcCommand.args.includes("run=" + coord.team.runId));
     if (role === "developer") {
       assert.deepEqual([plan.mode, plan.bot.spawn], ["rw", "allowed"]);
+      assert.deepEqual(
+        plan.team.skillPaths.map((p: string) => basename(p)),
+        ["iteration-implementation", "implement-spec", "retro", "writing-for-agents"],
+      );
       parent = plan.childEnvVars;
+    } else if (role === "worker") {
+      assert.deepEqual([plan.mode, plan.bot.spawn], ["rw", "forbidden"]);
+      assert.deepEqual(
+        plan.team.skillPaths.map((p: string) => basename(p)),
+        ["iteration-worker", "implement", "tdd", "codebase-design"],
+      );
     } else {
       assert.deepEqual([plan.mode, plan.bot.spawn], ["ro", "forbidden"]);
       assert.ok(plan.cliCommand.args.includes("edit,write,subagent"));
-      assert.equal(plan.cliCommand.context.skillPaths.length, 2);
+      assert.deepEqual(plan.team.skillPaths.map((p: string) => basename(p)), ["iteration-review", "code-review"]);
+      assert.equal(plan.cliCommand.context.skillPaths.length, 3);
     }
   }
   for (const plan of plans) {

@@ -1,29 +1,53 @@
 {
   "$schema": "../../runtime/schemas/team.schema.json",
-  "description": "One iteration with a single writer and independent standards and specification reviews.",
+  "description": "Matt Pocock workflow iteration: leader runs grill-with-docs -> to-spec -> to-tickets; developer orchestrates implement-spec across fresh worker worktrees, dual review and retro.",
   "leader": "leader",
   "roles": {
     "leader": {
       "bot": "coordinator",
       "spawn": ["developer"],
-      "skills": ["iteration-coordination"]
+      "skills": [
+        "iteration-coordination",
+        "setup-matt-pocock-skills",
+        "grill-with-docs",
+        "grilling",
+        "domain-modeling",
+        "to-spec",
+        "to-tickets"
+      ]
     },
     "developer": {
       "bot": "implementer",
-      "spawn": ["standards-reviewer", "spec-reviewer"],
-      "skills": ["iteration-implementation"]
+      "spawn": ["worker", "standards-reviewer", "spec-reviewer"],
+      "skills": [
+        "iteration-implementation",
+        "implement-spec",
+        "retro",
+        "writing-for-agents"
+      ]
+    },
+    "worker": {
+      "bot": "implementer",
+      "mode": "rw",
+      "spawn": [],
+      "skills": [
+        "iteration-worker",
+        "implement",
+        "tdd",
+        "codebase-design"
+      ]
     },
     "standards-reviewer": {
       "bot": "reviewer",
       "mode": "ro",
       "spawn": [],
-      "skills": ["iteration-review"]
+      "skills": ["iteration-review", "code-review"]
     },
     "spec-reviewer": {
       "bot": "reviewer",
       "mode": "ro",
       "spawn": [],
-      "skills": ["iteration-review"]
+      "skills": ["iteration-review", "code-review"]
     }
   }
 }

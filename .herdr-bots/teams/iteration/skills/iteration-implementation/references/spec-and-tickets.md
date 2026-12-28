@@ -1,22 +1,14 @@
-# 委托下的规格与拆票
+# 本地追踪器约定（`spec.md` 与 `issues/NN-*.md`）
 
-## spec.md
+正常流程由 `leader` 在决策结束后连续调用 `to-spec` 与 `to-tickets` 产出本轮规格与票据，并随 `handoff.md` 一并移交给 `developer`；仅在直接委托、未由 `leader` 预产时由 `developer` 补齐。
 
-从验收目标和决策文档合成问题、用户故事、可观察结果、边界条件、排除项、实现与测试决定。保留 A1 等原始编号，附需求到验证的映射。复用既有术语和 ADR。优先选择稳定、最靠近用户的公共接口，说明每个测试边界能捕获和遗漏什么。实现层选择由实现者审核并记录理由。
+## 追踪器路径约定
 
-已有 spec 时核对版本与范围，引用或增补本轮差异，保留历史制品。按项目约定填写状态。默认使用本轮本地 Markdown，外部发布单独遵循授权。
+优先遵循目标仓通过 `setup-matt-pocock-skills` 配置的 `docs/agents/issue-tracker.md` 与 `docs/agents/domain.md`。若目标仓尚未配置且本轮采用本地模式，以 `$SCRATCH`（即 `.scratch/<round>/`）作为本地追踪器：
 
-## issues/NN-<slug>.md
+- **规格**：`$SCRATCH/spec.md`，遵循 `to-spec` 模板并保留 `handoff.md` 中的 `A1..An` 验收编号映射与测试 seam 决定。
+- **票据**：`$SCRATCH/issues/<NN>-<slug>.md`，遵循 `to-tickets` 的本地一票一文件格式，按依赖顺序从 `01` 编号，声明 `Blocked by`、`Status: ready-for-agent` 与验收项映射（`Acceptance: A1...`），避免写入易过时的源码片段。
 
-按可单独验收的端到端行为拆票，依赖在前，一票一文件。大范围机械迁移用扩展、分批迁移、收口的顺序。检查编号唯一、依赖存在且无环、每个验收项有负责票。记录项目规定的状态和结论。
+## 交付回填
 
-```text
-# 01 用户可观察的行为
-Status: ready-for-agent
-Blocked by: None
-Acceptance: A1
-交付行为、验证方法、证据与剩余风险
-Standards 和 Spec 的最终结论与版本
-```
-
-先完成无阻塞票，依赖完成后再推进后继票。单一写者负责整轮，按票保留可验证的进展。
+`developer` 逐票完成后在对应票据或 `result.md` 中回填最终状态（`done`）与 Standards / Spec 双轴最终结论及版本号。

@@ -13,6 +13,6 @@ node skills/herdr-bots/scripts/bots.mjs run matt --cwd .
 
 ## 技能来源
 
-[Matt Pocock 的 skills 仓库](https://github.com/mattpocock/skills/tree/0cf239c83ccd814b53e8d526dd7bef0e9a49aca3/skills) 提供全部 39 个技能，按 [MIT 许可](skills/LICENSE) 分发。快照包含 `engineering` 20 个、`productivity` 7 个、`misc` 3 个及 `in-progress` 9 个。实验技能包括 `claude-handoff`、`ea`、`loop-me`、`perfect-docs`、`setup-ts-deep-modules`、`software-factory`、`writing-beats`、`writing-fragments` 和 `writing-shape`。
+[Matt Pocock 的 skills 仓库](https://github.com/mattpocock/skills/tree/a4351dd7ce7ab86cc94a183efb05abaccbae2470/skills) 提供全部 39 个技能，按 [MIT 许可](skills/LICENSE) 分发。快照包含 `engineering` 20 个、`productivity` 7 个、`misc` 3 个及 `in-progress` 9 个。实验技能包括 `claude-handoff`、`ea`、`loop-me`、`perfect-docs`、`setup-ts-deep-modules`、`software-factory`、`writing-beats`、`writing-fragments` 和 `writing-shape`。
 
 更新时将上游 `skills/<分类>/<技能名>/` 中含 `SKILL.md` 的完整目录同步到本目录的 `skills/<技能名>/`，保留配套脚本、参考文件及上游许可，核对重名和已移除的技能，并更新快照链接。
