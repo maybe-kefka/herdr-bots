@@ -10,10 +10,10 @@ import { getBot } from "../dist/workspace/registry.js";
 import { resolveRepoContext, writeRepoDoc } from "../dist/workspace/repo-docs.js";
 import { buildTeamMember, initTeam, loadTeam } from "../dist/workspace/teams.js";
 import {
-  buildSubjectStack,
+  buildContextSubjectStack,
   collectSubjectPrompts,
-  inspectSubjectDir,
-} from "../dist/workspace/subjects.js";
+  inspectContextSubjectDir,
+} from "../dist/workspace/context-subjects.js";
 
 const SKILL_CLI = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "bots.mjs");
 
@@ -77,7 +77,7 @@ function writeTeamJson(teamDir: string, doc: unknown): void {
   writeFileSync(join(teamDir, "team.jsonc"), `${JSON.stringify(doc, null, 2)}\n`);
 }
 
-test("inspectSubjectDir and collectSubjectPrompts cover four subjects, legacy bot memory and repo local rules", async t => {
+test("inspectContextSubjectDir and collectSubjectPrompts cover four context subjects, legacy bot memory and repo local rules", async t => {
   const { home, repo, botDir, teamDir } = fixture(t);
   writeFileSync(join(botDir, "AGENTS.md"), "BOT_SHARED\n");
   writeFileSync(join(botDir, "memory.local.md"), "BOT_LEGACY\n");
@@ -92,21 +92,21 @@ test("inspectSubjectDir and collectSubjectPrompts cover four subjects, legacy bo
   writeFileSync(join(teamDir, "roles", "leader", "AGENTS.local.md"), "ROLE_LOCAL\n");
   writeTeamJson(teamDir, { leader: "leader", roles: { leader: { bot: "worker", spawn: [] } } });
 
-  const botInspection = inspectSubjectDir(botDir, { kind: "bot" });
+  const botInspection = inspectContextSubjectDir(botDir, { kind: "bot" });
   assert.equal(botInspection.instructions.shared, join(botDir, "AGENTS.md"));
   assert.equal(botInspection.instructions.local, join(botDir, "memory.local.md"));
   assert.equal(botInspection.skillsDir, join(botDir, "skills"));
   assert.equal(botInspection.toolsDir, join(botDir, "tools"));
 
   const repoContext = resolveRepoContext({ cwd: repo, homeOpts: home })!;
-  const repoInspection = inspectSubjectDir(repoContext.dir, { kind: "repo" });
+  const repoInspection = inspectContextSubjectDir(repoContext.dir, { kind: "repo" });
   assert.equal(repoInspection.instructions.shared, join(repoContext.dir, "AGENTS.md"));
   assert.equal(repoInspection.instructions.local, join(repoContext.dir, "AGENTS.local.md"));
 
-  const teamInspection = inspectSubjectDir(teamDir, { kind: "team" });
+  const teamInspection = inspectContextSubjectDir(teamDir, { kind: "team" });
   assert.equal(teamInspection.instructions.shared, join(teamDir, "AGENTS.md"));
   assert.equal(teamInspection.instructions.local, join(teamDir, "AGENTS.local.md"));
-  const roleInspection = inspectSubjectDir(join(teamDir, "roles", "leader"), { kind: "role", rootDir: teamDir });
+  const roleInspection = inspectContextSubjectDir(join(teamDir, "roles", "leader"), { kind: "role", rootDir: teamDir });
   assert.equal(roleInspection.instructions.shared, join(teamDir, "roles", "leader", "AGENTS.md"));
   assert.equal(roleInspection.instructions.local, join(teamDir, "roles", "leader", "AGENTS.local.md"));
 
@@ -116,7 +116,7 @@ test("inspectSubjectDir and collectSubjectPrompts cover four subjects, legacy bo
     tools: { bot: true, repo: true },
   };
   const bot = getBot("worker", home);
-  const standalone = buildSubjectStack({ bot, repoContext, settings });
+  const standalone = buildContextSubjectStack({ bot, repoContext, settings });
   assert.equal(standalone.mode, "standalone");
   assert.ok(standalone.repo);
   assert.deepEqual(collectSubjectPrompts(standalone).map((entry) => entry.layer), [
@@ -124,7 +124,7 @@ test("inspectSubjectDir and collectSubjectPrompts cover four subjects, legacy bo
   ]);
 
   const team = buildTeamMember(loadTeam(resolveBotsPaths(home), "crew"), "leader", "11111111-1111-1111-1111-111111111111");
-  const stacked = buildSubjectStack({ bot, repoContext, settings, team });
+  const stacked = buildContextSubjectStack({ bot, repoContext, settings, team });
   assert.equal(stacked.mode, "team");
   assert.ok(stacked.repo);
   const prompts = collectSubjectPrompts(stacked);

@@ -21,7 +21,7 @@ import type {
 import { checkEnv, loadConfig, resolveSettings, type LocalSettings } from "../config/local-config.js";
 import { ASSETS_DIR, SESSION_RULES_PATH, resolveBotsPaths } from "../workspace/paths.js";
 import { discoverSkillsFromPaths, resolveSkillsFromStack } from "../workspace/skills.js";
-import { buildSubjectStack, collectSubjectPrompts } from "../workspace/subjects.js";
+import { buildContextSubjectStack, collectSubjectPrompts } from "../workspace/context-subjects.js";
 import { renderAvailableTools, resolveToolsFromStack, toolIndexEntries } from "../tools/index.js";
 import { resolveProjectTrust } from "../config/project-trust.js";
 import { AdapterRegistry } from "../config/adapter-registry.js";
@@ -61,7 +61,7 @@ export function renderComposedPrompt(plan: ComposedPromptPlan): string {
 }
 
 function contextFromStack(
-  stack: ReturnType<typeof buildSubjectStack>,
+  stack: ReturnType<typeof buildContextSubjectStack>,
   {
     bot,
     cwd,
@@ -106,7 +106,7 @@ export function composeContext({
   team?: TeamMember | null;
   homeOpts?: HomeInput;
 }): ComposedContext {
-  const stack = buildSubjectStack({ bot, repoContext, settings, team });
+  const stack = buildContextSubjectStack({ bot, repoContext, settings, team });
   return contextFromStack(stack, { bot, cwd, settings, homeOpts });
 }
 
@@ -177,7 +177,7 @@ export async function buildCliCommand(
   const cwd = options.cwd ?? process.cwd();
   const settings = options.settings ?? resolveSettings(loadConfig(home), bot, bot.name, cwd);
   const repoContext = options.repoContext ?? null;
-  const stack = buildSubjectStack({ bot, cwd, repoContext, settings, team: options.team });
+  const stack = buildContextSubjectStack({ bot, cwd, repoContext, settings, team: options.team });
   const context = contextFromStack(stack, { bot, cwd, settings, homeOpts: home });
   const effectiveMode = options.mode ?? bot.mode;
   const toolResolution = await resolveToolsFromStack(stack, effectiveMode);
