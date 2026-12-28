@@ -37,18 +37,41 @@ export abstract class BoardServerTerminalState extends BoardServerCore {
     return this.terminalSnapshot;
   }
 
+  protected syncBoardLinkTargets(nextTargets: Map<string, string>): void {
+    let changed = nextTargets.size !== this.boardLinkTargets.size;
+    if (!changed) {
+      for (const [key, value] of nextTargets) {
+        if (this.boardLinkTargets.get(key) !== value) { changed = true; break; }
+      }
+    }
+    if (!changed) return;
+    this.boardLinkTargets.clear();
+    for (const [key, value] of nextTargets) this.boardLinkTargets.set(key, value);
+    if (this.sessions.size > 0) this.publishLifecycle();
+  }
+
   protected rebuildUnifiedSnapshot(_reason?: string): BoardTerminalSnapshot {
     if (this.stopped) return this.terminalSnapshot;
     const openTargets = this.collectOpenTargets();
     const views: BoardTerminalView[] = [];
+    const nextLinkTargets = new Map<string, string>();
     for (const raw of this.liveTerminals.values()) {
       const address = String(raw.address ?? "");
       if (!address || address.includes("/")) continue;
       const view = buildTerminalView(raw, null, openTargets, this.home, this.workspaces);
       // 看板不展示单个 board 服务终端与内部 board-link 租约终端。
-      if (view.labels.kind === "board" || view.labels.kind === "board-link") continue;
+      if (view.labels.kind === "board-link") {
+        const target = view.labels.parent_tab || view.parent;
+        if (target && !target.includes("/")) {
+          nextLinkTargets.set(address, target);
+          if (view.name) nextLinkTargets.set(view.name, target);
+        }
+        continue;
+      }
+      if (view.labels.kind === "board") continue;
       views.push(view);
     }
+    this.syncBoardLinkTargets(nextLinkTargets);
     return this.finalizeTerminalSnapshot(true, views, this.unifiedSubscribed);
   }
 
@@ -61,14 +84,24 @@ export abstract class BoardServerTerminalState extends BoardServerCore {
     }
     const openTargets = this.collectOpenTargets();
     const views: BoardTerminalView[] = [];
+    const nextLinkTargets = new Map<string, string>();
     for (const raw of rawTerminals) {
       const address = String(raw.address ?? "");
       const detail = hcGetTerminal(address, { ...this.hcOptions, timeout: 2000 });
       const view = buildTerminalView(raw, detail, openTargets, this.home, this.workspaces);
       // 看板不展示单个 board 服务终端与内部 board-link 租约终端。
-      if (view.labels.kind === "board" || view.labels.kind === "board-link") continue;
+      if (view.labels.kind === "board-link") {
+        const target = view.labels.parent_tab || view.parent;
+        if (target && !target.includes("/")) {
+          nextLinkTargets.set(address, target);
+          if (view.name) nextLinkTargets.set(view.name, target);
+        }
+        continue;
+      }
+      if (view.labels.kind === "board") continue;
       views.push(view);
     }
+    this.syncBoardLinkTargets(nextLinkTargets);
     return this.finalizeTerminalSnapshot(true, views, this.hcEventsAlive);
   }
 

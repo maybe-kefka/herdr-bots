@@ -49,6 +49,13 @@ export abstract class BoardServerWorkspaceRoutes extends BoardServerArtifactRout
         }
         hcTerminal = body.hcTerminal;
       }
+      let targetTerminal: string | null = null;
+      if (body.targetTerminal !== undefined && body.targetTerminal !== null) {
+        if (typeof body.targetTerminal !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._/:-]*$/.test(body.targetTerminal)) {
+          throw Object.assign(new Error("Invalid targetTerminal"), { statusCode: 400 });
+        }
+        targetTerminal = body.targetTerminal;
+      }
       let bot: string | null = null;
       if (body.bot !== undefined && body.bot !== null) {
         if (typeof body.bot !== "string" || !body.bot.trim() || body.bot.includes("\0")) {
@@ -60,6 +67,7 @@ export abstract class BoardServerWorkspaceRoutes extends BoardServerArtifactRout
         sessionId,
         ...(pid !== undefined ? { pid } : {}),
         hcTerminal,
+        ...(targetTerminal !== null ? { targetTerminal } : {}),
         home: resolve(body.home.trim()),
         bot,
         acquiredAt: nowIso(),

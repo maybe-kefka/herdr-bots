@@ -31,6 +31,7 @@ export interface BoardSessionLease {
   sessionId: string;
   pid?: number;
   hcTerminal: string | null;
+  targetTerminal?: string | null;
   home: string;
   bot: string | null;
   acquiredAt: string;

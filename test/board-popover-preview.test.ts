@@ -8,6 +8,7 @@ import test, { type TestContext } from "node:test";
 import { createBoardItem } from "../dist/board/store/index.js";
 import { createBoardServer } from "../dist/board/server/index.js";
 import { setupHome } from "../dist/runner/index.js";
+import { installFakeHc } from "./support/fake-hc.mjs";
 
 const TEXT_LIMIT = 2 * 1024 * 1024;
 const IMAGE_LIMIT = 32 * 1024 * 1024;
@@ -308,4 +309,79 @@ test("file preview enforces 2 MiB text and 32 MiB image limits with authorized r
   }
 
   assert.equal(readFileSync(allowedMd, "utf8"), "# Title\n\nallowed content\n");
+});
+
+test("board-link leases expose their visible parent terminal while reclaiming by link terminal liveness", async t => {
+  const { root, home } = fixture(t);
+  const fake = installFakeHc(root);
+  fake.writeState({
+    terminals: [
+      { address: "t-host-explicit", name: "console-a", cwd: home, state: "live", labels: { kind: "agent", bot: "console" } },
+      { address: "t-host-fallback", name: "console-b", cwd: home, state: "live", labels: { kind: "agent", bot: "console" } },
+      {
+        address: "t-link-explicit",
+        name: "bots-board-t-host-explicit",
+        cwd: home,
+        state: "live",
+        parent: "t-host-explicit",
+        labels: { kind: "board-link", parent_tab: "t-host-explicit" },
+      },
+      {
+        address: "t-link-fallback",
+        name: "bots-board-t-host-fallback",
+        cwd: home,
+        state: "live",
+        parent: "t-host-fallback",
+        labels: { kind: "board-link", parent_tab: "t-host-fallback" },
+      },
+    ],
+  });
+  const env = fake.env(cleanEnv());
+  const { controller, info } = await startController(t, {
+    home, hcEnabled: true, env, autoShutdown: false, idleGraceMs: 1000, sessionSweepIntervalMs: 80,
+  });
+
+  // Explicit targetTerminal maps immediately, and legacy board-link without targetTerminal maps via hc parent_tab.
+  assert.equal((await request(info, "/api/sessions/acquire", {
+    method: "POST",
+    body: JSON.stringify({ sessionId: "s-explicit", hcTerminal: "t-link-explicit", targetTerminal: "t-host-explicit", bot: "console", home }),
+  })).status, 200);
+  assert.equal((await request(info, "/api/sessions/acquire", {
+    method: "POST",
+    body: JSON.stringify({ sessionId: "s-fallback", hcTerminal: "t-link-fallback", bot: "console", home }),
+  })).status, 200);
+  controller.refreshTerminals("test-sync");
+
+  const health = await fetch(`${info.url}/api/health`).then(res => res.json());
+  assert.deepEqual(
+    health.sessions.map((entry: any) => ({ sessionId: entry.sessionId, hcTerminal: entry.hcTerminal })),
+    [
+      { sessionId: "s-explicit", hcTerminal: "t-host-explicit" },
+      { sessionId: "s-fallback", hcTerminal: "t-host-fallback" },
+    ],
+  );
+
+  // Removing the board-link terminal still reclaims the lease even while the host Tab remains live.
+  fake.writeState({
+    terminals: [
+      { address: "t-host-explicit", name: "console-a", cwd: home, state: "live", labels: { kind: "agent", bot: "console" } },
+      { address: "t-host-fallback", name: "console-b", cwd: home, state: "live", labels: { kind: "agent", bot: "console" } },
+      {
+        address: "t-link-fallback",
+        name: "bots-board-t-host-fallback",
+        cwd: home,
+        state: "live",
+        parent: "t-host-fallback",
+        labels: { kind: "board-link", parent_tab: "t-host-fallback" },
+      },
+    ],
+  });
+  const deadline = Date.now() + 3000;
+  let afterReclaim = health;
+  while (Date.now() < deadline && afterReclaim.activeSessions !== 1) {
+    await new Promise(resolvePromise => setTimeout(resolvePromise, 40));
+    afterReclaim = await fetch(`${info.url}/api/health`).then(res => res.json());
+  }
+  assert.equal(afterReclaim.activeSessions, 1);
+  assert.deepEqual(afterReclaim.sessions.map((entry: any) => entry.hcTerminal), ["t-host-fallback"]);
 });

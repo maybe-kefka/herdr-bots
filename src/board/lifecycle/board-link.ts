@@ -232,6 +232,8 @@ export async function runBoardLinkMode(options: BoardLinkModeOptions): Promise<n
       if (options.bot) payload.bot = options.bot;
       const ownTerminal = env.HC_TERMINAL_ID;
       if (ownTerminal) payload.hcTerminal = ownTerminal;
+      const targetTerminal = options.parentTab ?? env.BOTS_BOARD_LINK_PARENT_TAB ?? null;
+      if (targetTerminal && targetTerminal !== ownTerminal) payload.targetTerminal = targetTerminal;
       const result = await postBoardJson(info, "POST", "/api/sessions/acquire", payload, 2000);
       if (result.ok) {
         acquired = true;

@@ -33,6 +33,7 @@ export abstract class BoardServerCore {
   protected idleShutdownAt: string | null;
   protected publishedLifecycleSignature: string;
   protected readonly sessions: Map<string, BoardSessionLease>;
+  protected readonly boardLinkTargets: Map<string, string>;
   protected idleTimer: NodeJS.Timeout | null;
   protected sessionSweep: NodeJS.Timeout | null;
   protected readonly paths: ReturnType<typeof boardPaths>;
@@ -95,6 +96,7 @@ export abstract class BoardServerCore {
     this.idleShutdownAt = null;
     this.publishedLifecycleSignature = "";
     this.sessions = new Map();
+    this.boardLinkTargets = new Map();
     this.idleTimer = null;
     this.sessionSweep = null;
     this.paths = boardPaths(this.home);
@@ -190,7 +192,7 @@ export abstract class BoardServerCore {
     const countingDown = Boolean(this.autoShutdown && this.everAcquired && this.sessions.size === 0 && this.idleTimer && this.idleShutdownAt);
     const sessions = [...this.sessions.values()].map(lease => ({
       sessionId: lease.sessionId,
-      hcTerminal: lease.hcTerminal,
+      hcTerminal: lease.targetTerminal ?? (lease.hcTerminal ? (this.boardLinkTargets.get(lease.hcTerminal) ?? lease.hcTerminal) : null),
       bot: lease.bot,
       home: lease.home,
       acquiredAt: lease.acquiredAt,

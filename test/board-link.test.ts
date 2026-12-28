@@ -360,6 +360,11 @@ test("two herdr-app Tabs share one detached board and their link terminals drive
   for (const session of both?.lifecycle.sessions ?? []) {
     assert.deepEqual(Object.keys(session).sort(), ["acquiredAt", "bot", "hcTerminal", "home", "sessionId"]);
   }
+  assert.deepEqual(
+    (both?.lifecycle.sessions ?? []).map(session => session.hcTerminal).sort(),
+    [tabA, tabB].sort(),
+    "board-link leases expose their visible host Tab terminal rather than the hidden board-link terminal",
+  );
 
   // The shared board starts detached once; each Tab gets exactly one lightweight link terminal.
   const runLogs = fake.logs().filter(entry => entry.cmd === "run");
