@@ -25,6 +25,9 @@ export interface CreateBoardServerOptions {
   buildWatchFiles?: string[];
   buildCheckTtlMs?: number;
   buildMonitorIntervalMs?: number;
+  livenessEnabled?: boolean;
+  livenessIdleDebounceMs?: number;
+  livenessCheckIntervalMs?: number;
 }
 
 export interface BoardSessionLease {

@@ -7,11 +7,50 @@ import { sendJson, sendText, serveAsset, tokenEquals } from "./http.js";
 import { BoardServerTerminalStreamRoutes } from "./routes-stream.js";
 import type { BoardServerController, CreateBoardServerOptions } from "./types.js";
 import type { BoardServerInfo } from "../store/types.js";
+import {
+  BoardLivenessEngine, DEFAULT_LIVENESS_CHECK_INTERVAL_MS, DEFAULT_LIVENESS_IDLE_DEBOUNCE_MS, listLivenessTerminalsFromCli,
+} from "./liveness.js";
+
+function durationOption(value: number | undefined, fallback: number, minimum: number): number {
+  if (value === undefined || !Number.isFinite(value)) return fallback;
+  return Math.max(minimum, Math.floor(value));
+}
 
 // 看板 HTTP 服务控制器：路由分发、启动与关闭。
 export class BoardServerRuntime extends BoardServerTerminalStreamRoutes implements BoardServerController {
+  private livenessTimer: NodeJS.Timeout | null = null;
+
   constructor(opts: CreateBoardServerOptions) {
     super(opts);
+    this.livenessEngine = new BoardLivenessEngine({
+      env: this.env,
+      idleDebounceMs: durationOption(opts.livenessIdleDebounceMs, DEFAULT_LIVENESS_IDLE_DEBOUNCE_MS, 0),
+      checkIntervalMs: durationOption(opts.livenessCheckIntervalMs, DEFAULT_LIVENESS_CHECK_INTERVAL_MS, 1),
+      getTerminals: () => this.collectLivenessTerminals(),
+      getItems: () => this.collectItems(),
+    });
+  }
+
+  private collectLivenessTerminals(): Record<string, unknown>[] {
+    if (!this.hcEnabled) return [];
+    if (this.unifiedMode && this.unifiedSubscribed) return [...this.liveTerminals.values()];
+    return listLivenessTerminalsFromCli(this.env);
+  }
+
+  private startLivenessMonitor(): void {
+    const engine = this.livenessEngine;
+    if (!engine || this.options.livenessEnabled === false || !this.hcEnabled) return;
+    const run = () => {
+      if (this.stopped) return;
+      try {
+        engine.tick();
+      } catch (error) {
+        console.error(`[liveness] check failed: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    };
+    this.livenessTimer = setInterval(run, engine.checkIntervalMs);
+    this.livenessTimer.unref?.();
+    run();
   }
 
   get info(): BoardServerInfo {
@@ -196,6 +235,7 @@ export class BoardServerRuntime extends BoardServerTerminalStreamRoutes implemen
       this.publishLifecycle();
     }, Math.max(10, Math.floor(this.options.buildMonitorIntervalMs ?? 2000)));
     this.buildMonitor.unref?.();
+    this.startLivenessMonitor();
     setImmediate(() => this.processDeliveries());
     return this.serverInfo;
   }
@@ -207,6 +247,8 @@ export class BoardServerRuntime extends BoardServerTerminalStreamRoutes implemen
     if (this.poller) clearInterval(this.poller);
     if (this.sessionSweep) clearInterval(this.sessionSweep);
     if (this.buildMonitor) clearInterval(this.buildMonitor);
+    if (this.livenessTimer) clearInterval(this.livenessTimer);
+    this.livenessTimer = null;
     if (this.refreshTimer) clearTimeout(this.refreshTimer);
     if (this.unifiedDeliveryTimer) clearTimeout(this.unifiedDeliveryTimer);
     this.unifiedDeliveryTimer = null;

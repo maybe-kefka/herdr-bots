@@ -7,6 +7,7 @@ import type { BoardItem } from "../store/types.js";
 import { nowIso, readJsonBody, sendJson, SSE_HEADERS } from "./http.js";
 import { BoardServerArtifactRoutes } from "./routes-artifacts.js";
 import type { BoardSessionLease } from "./types.js";
+import { DEFAULT_LIVENESS_CHECK_INTERVAL_MS, DEFAULT_LIVENESS_IDLE_DEBOUNCE_MS } from "./liveness.js";
 
 // 看板工作区、卡片、生命周期与 SSE 事件路由。
 export abstract class BoardServerWorkspaceRoutes extends BoardServerArtifactRoutes {
@@ -15,6 +16,17 @@ export abstract class BoardServerWorkspaceRoutes extends BoardServerArtifactRout
   ): Promise<boolean> {
     if (pathname === "/api/workspaces" && method === "GET") {
       sendJson(res, 200, { hostHome: this.home, workspaces: [...this.workspaces] });
+      return true;
+    }
+
+    if (pathname === "/api/liveness" && method === "GET") {
+      const snapshot = this.livenessEngine?.snapshot() ?? {
+        idleDebounceMs: DEFAULT_LIVENESS_IDLE_DEBOUNCE_MS,
+        checkIntervalMs: DEFAULT_LIVENESS_CHECK_INTERVAL_MS,
+        tracking: [],
+        diagnostics: [],
+      };
+      sendJson(res, 200, { enabled: this.options.livenessEnabled !== false, ...snapshot });
       return true;
     }
 
