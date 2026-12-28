@@ -19,6 +19,7 @@ import { useFilePreview } from "./providers/useFilePreview.js";
 import { Sidebar } from "../widgets/sidebar/Sidebar.js";
 import { InboxWorkspace } from "../widgets/inbox-workspace/InboxWorkspace.js";
 import { ArtifactsWorkspace } from "../widgets/artifacts-workspace/ArtifactsWorkspace.js";
+import { FilesWorkspace } from "../widgets/files-workspace/FilesWorkspace.js";
 import { TerminalKanban } from "../widgets/terminal-kanban/TerminalKanban.js";
 import { TerminalDrawer } from "../widgets/terminal-drawer/TerminalDrawer.js";
 import { TopStrip } from "./ui/TopStrip.js";
@@ -99,7 +100,7 @@ export function App() {
     setScopeAll(jump.scopeAll);
     setFinishedExpanded(jump.finishedExpanded);
     if (jump.clearCollapsed) setCollapsedTreeIds(new Set());
-    if (view !== "kanban" && view !== "artifacts") setLastInboxView(view);
+    if (view !== "kanban" && view !== "artifacts" && view !== "files") setLastInboxView(view);
     setView("kanban");
     setKanbanMode("tree");
     closeFile();
@@ -194,9 +195,9 @@ export function App() {
     return match ? match.id : null;
   };
 
-  const selectView = (next: InboxView) => {
+  const selectView = (next: InboxView | "files") => {
     setView(next);
-    setLastInboxView(next);
+    if (next !== "files") setLastInboxView(next);
     closeFile();
     setAnchorId(null);
   };
@@ -311,7 +312,7 @@ export function App() {
       const typing = tag === "input" || tag === "textarea" || tag === "select" || Boolean(target?.isContentEditable);
       if (typing || event.ctrlKey || event.metaKey || event.altKey) return;
       const current = liveRef.current;
-      if (current.view === "kanban" || current.view === "artifacts") return;
+      if (current.view === "kanban" || current.view === "artifacts" || current.view === "files") return;
       if (event.key === "j" || event.key === "k") {
         const list = current.listItems;
         if (!list.length) return;
@@ -329,7 +330,7 @@ export function App() {
 
   const activeWorkspaceLabel = selectedWorkspace === "all" ? "全部工作区" : baseName(selectedWorkspace);
   const showKanban = view === "kanban";
-  const listHeading = view === "artifacts" ? "制品" : buckets.heading;
+  const listHeading = view === "artifacts" ? "制品" : view === "files" ? "工作区文件" : buckets.heading;
   const selectSidebarView = (next: BoardView) => {
     if (next === "kanban") return;
     if (next === "artifacts") {
@@ -344,7 +345,7 @@ export function App() {
     if (view === "kanban") {
       setView(lastInboxView);
     } else {
-      if (view !== "artifacts") setLastInboxView(view);
+      if (view !== "artifacts" && view !== "files") setLastInboxView(view);
       setView("kanban");
     }
     closeFile();
@@ -431,6 +432,13 @@ export function App() {
             onSelectWorkspace={setSelectedWorkspace}
             onRemoveArtifact={removeArtifact}
             onToast={showToast}
+          />
+        ) : view === "files" ? (
+          <FilesWorkspace
+            selectedWorkspace={selectedWorkspace}
+            hostHome={hostHome}
+            workspaces={workspaces}
+            onSelectWorkspace={setSelectedWorkspace}
           />
         ) : (
           <InboxWorkspace

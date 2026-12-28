@@ -1,0 +1,262 @@
+import { lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { dirname, isAbsolute, join, resolve } from "node:path";
+import {
+  compareFsEntries, type FsDirEntry, type FsFileEntry, type FsTreeEntry,
+} from "../shared/fs-tree.js";
+import {
+  assertPreviewFileLimit, classifyPreviewFile, isInsideDir, type PreviewFileClassification,
+} from "../store/index.js";
+
+// 受控工作区文件树与只读文件预览逻辑：注册根校验在路由层完成，这里只接受 canonical 工作区根路径。
+export const FS_TREE_DEFAULT_LIMIT = 2000;
+const HEAVY_DIR_NAMES = new Set([
+  ".git", "node_modules", "dist", "target", "build", ".next", ".cache", "coverage", "vendor",
+]);
+
+export interface FsTreeListing {
+  readonly path: string;
+  readonly entries: FsTreeEntry[];
+  readonly total: number;
+  readonly truncated: boolean;
+}
+
+export interface FsFileContent {
+  readonly home: string;
+  readonly path: string;
+  readonly kind: "text" | "image";
+  readonly mime: string;
+  readonly size: number;
+  readonly content?: string;
+  readonly rawUrl?: string;
+}
+
+function fsError(message: string, statusCode: number): Error {
+  return Object.assign(new Error(message), { statusCode });
+}
+
+export function normalizeFsRelativePath(raw: string | null | undefined): string {
+  if (raw === null || raw === undefined || raw === "") return "";
+  if (typeof raw !== "string" || raw.includes("\0") || raw.includes("\\") ||
+      isAbsolute(raw) || /^[A-Za-z]:/.test(raw)) {
+    throw fsError("Invalid relative path", 400);
+  }
+  const segments = raw.split("/");
+  if (segments.some(segment => segment === "..")) {
+    throw fsError("Path traversal is not allowed", 403);
+  }
+  return segments.filter(segment => segment !== "" && segment !== ".").join("/");
+}
+
+function openWorkspaceRoot(registeredHome: string): string {
+  let real: string;
+  try {
+    real = realpathSync(registeredHome);
+  } catch {
+    throw fsError("Workspace root not found", 404);
+  }
+  let info;
+  try {
+    info = statSync(real);
+  } catch {
+    throw fsError("Workspace root not found", 404);
+  }
+  if (!info.isDirectory()) throw fsError("Workspace root is not a directory", 404);
+  return real;
+}
+
+function assertContainedCandidate(rootReal: string, candidate: string): void {
+  if (!isInsideDir(candidate, rootReal)) throw fsError("Path escapes workspace root", 403);
+  // 目标或其后代可能不存在，仍需沿最近存在的祖先检查符号链接是否逃逸出根。
+  let probe = candidate;
+  for (;;) {
+    try {
+      if (!isInsideDir(realpathSync(probe), rootReal)) throw fsError("Path escapes workspace root", 403);
+      return;
+    } catch (error) {
+      if ((error as { statusCode?: number }).statusCode) throw error;
+      const code = (error as { code?: string }).code;
+      if (code !== "ENOENT" && code !== "ENOTDIR") return;
+      const parent = dirname(probe);
+      if (parent === probe) return;
+      probe = parent;
+    }
+  }
+}
+
+function resolveContainedDirectory(rootReal: string, relative: string): string {
+  const candidate = relative ? resolve(rootReal, ...relative.split("/")) : rootReal;
+  assertContainedCandidate(rootReal, candidate);
+  let real: string;
+  try {
+    real = realpathSync(candidate);
+  } catch (error) {
+    const code = (error as { code?: string }).code;
+    throw fsError(code === "ENOENT" ? "Directory not found" : "Directory not accessible", code === "ENOENT" ? 404 : 403);
+  }
+  if (!isInsideDir(real, rootReal)) throw fsError("Path escapes workspace root", 403);
+  try {
+    if (!statSync(real).isDirectory()) throw fsError("Path is not a directory", 400);
+  } catch (error) {
+    if ((error as { statusCode?: number }).statusCode) throw error;
+    throw fsError("Directory not accessible", 403);
+  }
+  return real;
+}
+
+function resolveContainedFile(rootReal: string, relative: string): { file: string; size: number } {
+  if (!relative) throw fsError("File path is required", 400);
+  const candidate = resolve(rootReal, ...relative.split("/"));
+  assertContainedCandidate(rootReal, candidate);
+  let real: string;
+  try {
+    real = realpathSync(candidate);
+  } catch (error) {
+    const code = (error as { code?: string }).code;
+    throw fsError(code === "ENOENT" ? "File not found" : "File not accessible", code === "ENOENT" ? 404 : 403);
+  }
+  if (!isInsideDir(real, rootReal)) throw fsError("Path escapes workspace root", 403);
+  let info;
+  try {
+    info = statSync(real);
+  } catch {
+    throw fsError("File not found", 404);
+  }
+  if (!info.isFile()) throw fsError("Path is not a regular file", 400);
+  return { file: real, size: info.size };
+}
+
+function entryFor(rootReal: string, relative: string, name: string): FsTreeEntry | null {
+  const full = join(rootReal, name);
+  let linkInfo;
+  try {
+    linkInfo = lstatSync(full);
+  } catch {
+    return null;
+  }
+  const symlink = linkInfo.isSymbolicLink();
+  let kind: "dir" | "file";
+  let size = linkInfo.size;
+  if (symlink) {
+    try {
+      const target = statSync(full);
+      kind = target.isDirectory() ? "dir" : "file";
+      if (kind === "file") size = target.size;
+    } catch {
+      kind = "file";
+    }
+  } else if (linkInfo.isDirectory()) {
+    kind = "dir";
+  } else if (linkInfo.isFile()) {
+    kind = "file";
+  } else {
+    return null;
+  }
+  const path = relative ? `${relative}/${name}` : name;
+  const base = {
+    name,
+    path,
+    mtimeMs: linkInfo.mtimeMs,
+    hidden: name.startsWith("."),
+    heavy: kind === "dir" && HEAVY_DIR_NAMES.has(name),
+  };
+  if (kind === "dir") {
+    const entry: FsDirEntry = { ...base, kind: "dir", symlink };
+    return entry;
+  }
+  const entry: FsFileEntry = { ...base, kind: "file", size, symlink };
+  return entry;
+}
+
+export function listFsTree(
+  registeredHome: string,
+  rawPath: string | null | undefined,
+  options: { limit?: number } = {},
+): FsTreeListing & { readonly home: string } {
+  const relative = normalizeFsRelativePath(rawPath);
+  const limit = Math.max(1, Math.floor(options.limit ?? FS_TREE_DEFAULT_LIMIT));
+  const rootReal = openWorkspaceRoot(registeredHome);
+  const dirReal = resolveContainedDirectory(rootReal, relative);
+  let dirents;
+  try {
+    dirents = readdirSync(dirReal, { withFileTypes: true });
+  } catch (error) {
+    const code = (error as { code?: string }).code;
+    throw fsError(code === "ENOENT" ? "Directory not found" : "Directory not accessible", code === "ENOENT" ? 404 : 403);
+  }
+  const collected: FsTreeEntry[] = [];
+  for (const dirent of dirents) {
+    const name = dirent.name;
+    if (!name || name.includes("\0")) continue;
+    const entry = entryFor(dirReal, relative, name);
+    if (entry) collected.push(entry);
+  }
+  collected.sort(compareFsEntries);
+  const total = collected.length;
+  return {
+    home: registeredHome,
+    path: relative,
+    entries: collected.slice(0, limit),
+    total,
+    truncated: total > limit,
+  };
+}
+
+export function readFsFilePreview(
+  registeredHome: string,
+  rawPath: string | null | undefined,
+): FsFileContent {
+  const relative = normalizeFsRelativePath(rawPath);
+  const rootReal = openWorkspaceRoot(registeredHome);
+  const resolved = resolveContainedFile(rootReal, relative);
+  const classification: PreviewFileClassification = classifyPreviewFile(resolved.file);
+  assertPreviewFileLimit(resolved.size, classification);
+  if (classification.kind === "image") {
+    return {
+      home: registeredHome,
+      path: relative,
+      kind: "image",
+      mime: classification.mime,
+      size: resolved.size,
+      rawUrl: `/api/fs/file?home=${encodeURIComponent(registeredHome)}&path=${encodeURIComponent(relative)}&raw=1`,
+    };
+  }
+  let data: Buffer;
+  try {
+    data = readFileSync(resolved.file);
+  } catch (error) {
+    const code = (error as { code?: string }).code;
+    throw fsError(code === "ENOENT" ? "File not found" : "File not accessible", code === "ENOENT" ? 404 : 403);
+  }
+  assertPreviewFileLimit(data.length, classification);
+  return {
+    home: registeredHome,
+    path: relative,
+    kind: "text",
+    mime: classification.mime,
+    size: data.length,
+    content: data.toString("utf8"),
+  };
+}
+
+export function readFsFileRaw(
+  registeredHome: string,
+  rawPath: string | null | undefined,
+): { mime: string; data: Buffer } {
+  const relative = normalizeFsRelativePath(rawPath);
+  const rootReal = openWorkspaceRoot(registeredHome);
+  const resolved = resolveContainedFile(rootReal, relative);
+  const classification = classifyPreviewFile(resolved.file);
+  if (classification.kind !== "image") {
+    throw fsError("Raw preview is only available for image files", 415);
+  }
+  assertPreviewFileLimit(resolved.size, classification);
+  let data: Buffer;
+  try {
+    data = readFileSync(resolved.file);
+  } catch (error) {
+    const code = (error as { code?: string }).code;
+    throw fsError(code === "ENOENT" ? "File not found" : "File not accessible", code === "ENOENT" ? 404 : 403);
+  }
+  assertPreviewFileLimit(data.length, classification);
+  return { mime: classification.mime, data };
+}

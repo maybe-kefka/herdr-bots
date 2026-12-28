@@ -26,7 +26,7 @@ export function refreshHcBackgroundEnv(args: string[], childEnvVars: Record<stri
 }
 
 
-function parseHcRunAddress(stdout: string): string | null {
+export function parseHcRunAddress(stdout: string): string | null {
   const lines = stdout.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
   const candidates = [...lines.reverse(), stdout];
   for (const candidate of candidates) {
