@@ -16,6 +16,7 @@ import { loadTeam, teamNames } from "../workspace/teams.js";
 import { assertUniqueToolLayer, loadToolPath, toolPathExists } from "../tools/index.js";
 import { isToolPathEntry } from "../workspace/tool-names.js";
 import { assertControlledToolPath, resolveControlledToolPath } from "../workspace/tool-paths.js";
+import { inspectSubjectDir } from "../workspace/subjects.js";
 
 function commandExists(cmd: string): string | null {
   const res = spawnSync(process.platform === "win32" ? "where.exe" : "which", [cmd], { encoding: "utf8" });
@@ -131,6 +132,12 @@ export async function runDoctor(homeOpts?: HomeInput): Promise<DoctorReport> {
     checks.push({ name: `bot:${failure.name}`, ok: false, detail: failure.error.message });
   }
   for (const bot of bots) {
+    try {
+      inspectSubjectDir(bot.dir, { kind: "bot", id: bot.name });
+      checks.push({ name: `subject:bot:${bot.name}`, ok: true, detail: bot.dir });
+    } catch (err) {
+      checks.push({ name: `subject:bot:${bot.name}`, ok: false, detail: err instanceof Error ? err.message : String(err) });
+    }
     const legacy = join(bot.dir, "memory.local.md");
     if (existsSync(legacy)) {
       checks.push({ name: `instructions:${bot.name}`, ok: true, detail: bot.memoryFile === legacy
@@ -175,6 +182,7 @@ export async function runDoctor(homeOpts?: HomeInput): Promise<DoctorReport> {
   for (const name of teamNames(paths)) {
     try {
       const team = loadTeam(paths, name);
+      inspectSubjectDir(team.dir, { kind: "team", id: name });
       const roleSkillCount = Object.values(team.roles).reduce((sum, role) => sum + role.roleSkills.length, 0);
       const sharedSkillCount = Object.values(team.roles).reduce((sum, role) => sum + role.skills.length, 0);
       checks.push({
@@ -190,7 +198,11 @@ export async function runDoctor(homeOpts?: HomeInput): Promise<DoctorReport> {
         assertUniqueToolLayer(teamTools, `team ${name}`);
         count += teamTools.length;
         for (const [roleName, role] of Object.entries(team.roles)) {
+          const roleDir = join(team.dir, "roles", roleName);
+          inspectSubjectDir(roleDir, { kind: "role", id: `${name}.${roleName}` });
           const rolePathTools = [];
+          const roleToolsDir = join(roleDir, "tools");
+          if (toolPathExists(roleToolsDir)) rolePathTools.push(...await loadToolPath(roleToolsDir));
           for (const entry of role.tools) {
             if (isToolPathEntry(entry)) {
               const target = resolveControlledToolPath(team.dir, entry, `Invalid team tool path for ${name}.${roleName}`);
@@ -235,6 +247,7 @@ export async function runDoctor(homeOpts?: HomeInput): Promise<DoctorReport> {
   for (const repo of repoDocs) {
     const repoToolsDir = join(repo.dir, "tools");
     try {
+      inspectSubjectDir(repo.dir, { kind: "repo", id: repo.encoded });
       assertControlledToolPath(repo.dir, repoToolsDir, `Invalid repo tool path for ${repo.encoded}`);
       if (!toolPathExists(repoToolsDir)) continue;
       const loadedTools = await loadToolPath(repoToolsDir);

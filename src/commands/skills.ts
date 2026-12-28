@@ -1,7 +1,7 @@
 import type { Command } from "commander";
 import type { BotMode } from "../types.js";
 import { resolveCapabilityIdentity } from "../tools/index.js";
-import { readSkillFile, resolveSkills } from "../workspace/skills.js";
+import { readSkillFile, resolveSkillsFromStack } from "../workspace/skills.js";
 import { workspaceHomeOpts } from "../workspace/cli-helpers.js";
 
 function addSkillOptions(command: Command): Command {
@@ -35,12 +35,11 @@ export function registerSkillsCommand(program: Command): void {
   const skills = program.command("skills").description("List and read Skills visible to the current bot or team role");
   addSkillOptions(skills.command("ls").description("List visible Skills and their sources")).action((opts) => {
     const identity = resolveCapabilityIdentity(identityOptions(opts));
-    const resolved = resolveSkills({
-      bot: identity.bot,
+    const resolved = resolveSkillsFromStack(identity.stack, {
       cwd: identity.cwd,
-      repoContext: identity.repoContext,
       settings: identity.settings,
-      team: identity.team,
+      includeBotsSkill: identity.bot.includeBotsSkill,
+      inheritCwdContext: identity.bot.inheritCwdContext,
       homeOpts: identity.paths.home,
     });
     const output = resolved.entries.map(({ name, source, description, location, root, files }) => ({
@@ -65,12 +64,11 @@ export function registerSkillsCommand(program: Command): void {
       .description("Read a visible skill SKILL.md or a relative file inside it"),
   ).action((name: string, subpath: string | undefined, opts) => {
     const identity = resolveCapabilityIdentity(identityOptions(opts));
-    const resolved = resolveSkills({
-      bot: identity.bot,
+    const resolved = resolveSkillsFromStack(identity.stack, {
       cwd: identity.cwd,
-      repoContext: identity.repoContext,
       settings: identity.settings,
-      team: identity.team,
+      includeBotsSkill: identity.bot.includeBotsSkill,
+      inheritCwdContext: identity.bot.inheritCwdContext,
       homeOpts: identity.paths.home,
     });
     const result = readSkillFile(resolved.entries, name, subpath);

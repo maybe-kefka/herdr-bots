@@ -8,6 +8,7 @@ import { parseBotRef } from "../workspace/peers.js";
 import { getBot } from "../workspace/registry.js";
 import { buildTeamMember, loadTeam } from "../workspace/teams.js";
 import { resolveRepoContext } from "../workspace/repo-docs.js";
+import { buildSubjectStack, type SubjectStack } from "../workspace/subjects.js";
 
 export interface CapabilityIdentityOptions {
   bot?: string;
@@ -31,6 +32,7 @@ export interface CapabilityIdentity {
   mode: BotMode;
   cwd: string;
   repoContext: RepoContext | null;
+  stack: SubjectStack;
   inSession: boolean;
   env: NodeJS.ProcessEnv;
 }
@@ -135,6 +137,7 @@ export function resolveCapabilityIdentity(options: CapabilityIdentityOptions = {
     team ? { team: team.team, role: team.role } : undefined,
   );
 
+  const stack = buildSubjectStack({ bot, cwd, repoContext, settings, team });
   return {
     paths,
     config,
@@ -145,6 +148,7 @@ export function resolveCapabilityIdentity(options: CapabilityIdentityOptions = {
     mode,
     cwd,
     repoContext,
+    stack,
     inSession,
     env,
   };
