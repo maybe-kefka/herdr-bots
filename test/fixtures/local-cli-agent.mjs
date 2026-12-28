@@ -6,7 +6,7 @@ import { delimiter, join } from "node:path";
 
 const [home, bot, cwd, version, rules] = process.argv.slice(2);
 assert.equal(rules, join(home, ".agents/skills/herdr-bots/scripts/assets/session-rules.md"));
-assert.match(readFileSync(rules, "utf8"), /hc run --bg/);
+assert.match(readFileSync(rules, "utf8"), /bots exec -- <cmd>/);
 const runtimeBin = join(home, ".herdr-bots", "runtime", "bin");
 const tools = join(home, "tools");
 const path = process.env.PATH.split(delimiter);

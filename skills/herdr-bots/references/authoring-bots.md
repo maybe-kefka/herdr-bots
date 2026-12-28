@@ -21,6 +21,10 @@ Expect `mode=ro`, `bot.spawn=forbidden`, project-root cwd (the caller directory 
 
 `description`/`role` feed `bots ls`/hc labels. `mode` defaults `rw` (`ro` restricts native tools and Pi disables `edit`/`write`; use OS isolation for enforcement). `spawn` defaults `forbidden` (`allowed` permits delegation). `inheritCwdContext` and `includeBotsSkill` default `true`. `skills` adds dirs/collections/`SKILL.md` relative to bot dir. `tools` names form Pi's native allowlist; path entries (with `/`, `\`, leading `.`, or `.ts`/`.mts`/`.mjs`/`.js`) add tool paths; empty uses Pi defaults; `excludeTools` removes native tools.
 
+## Context subjects
+
+Four context subjects (`repo`, `bot`, `team`, `role`) share four-piece directories: optional `AGENTS.md`, `AGENTS.local.md`, `skills/` and `tools/`. `inspectContextSubjectDir` probes each with controlled-path and symlink checks; Bot accepts legacy `memory.local.md`; repo local rules follow shared rules; team selects only named members while role auto-discovers its own. Prompts inject as `session → bot → repo → team → role`, shared before local. Target `cwd` keeps only native rules and `.agents/skills/`, never `cwd/tools`.
+
 ## Local context and skill filters
 
 Filters live in caller `.herdr-bots/config.local.jsonc`, applied from `defaults` to exact bot reference to [team role](teams.md#context-permissions-and-role-bindings); omitted fields persist, lists replace.
@@ -32,7 +36,7 @@ Filters live in caller `.herdr-bots/config.local.jsonc`, applied from `defaults`
 }
 ```
 
-`context` booleans select `cwd` native instructions, `bot` `AGENTS.md`/`AGENTS.local.md` and `repo` saved repository instructions. `skills` values are `true`, `false`/`[]`, or immediate directory names containing `SKILL.md` for `cwd`, bot `skills/` plus manifest paths, or saved repository skills. `tools` values for `bot`/`repo` are `true`, `false`/`[]`, or names (no paths/globs). Filter `tools:reviewer` with that full key. Project skills default to discovery outside the bot home workspace when `inheritCwdContext` is enabled.
+`context` booleans select `cwd` native instructions, `bot` `AGENTS.md`/`AGENTS.local.md` and `repo` saved repository instructions (`AGENTS.local.md` after shared). `skills` values are `true`, `false`/`[]`, or immediate directory names containing `SKILL.md` for `cwd`, bot `skills/` plus manifest paths, or saved repository skills. `tools` values for `bot`/`repo` are `true`, `false`/`[]`, or names (no paths/globs). Filter `tools:reviewer` with that full key. Project skills default to discovery outside the bot home workspace when `inheritCwdContext` is enabled.
 
 Inspect `bots resolve reviewer --cwd . --json` for `config.sources`, prompt files, `skillPaths`, `skillEntries`, `missingSkillPaths`. Session rules load first; `--no-repo` skips saved repository sources. Pi uses `--no-skills` plus explicit paths; Codex gets a tagged prompt with `<available_skills>` guiding `bots skills read <name>`; AGY mirrors visible Skills under `<bundleDir>/.agents/skills/` and splits prompts over 20,000 bytes into `layers/layer-N` with `--add-dir`. Check `cliCommand.notes` for degraded capabilities.
 
@@ -40,13 +44,13 @@ AGY reads `AGENTS.md` from `cwd` up to the checkout root. Compare `cliCommand.co
 
 ## Skills and tools
 
-Skills come from built-in `bots-cli`, role-private `teams/<team>/roles/<role>/skills/`, selected shared team skills, bot `skills/`, extra `bot.jsonc` `skills` paths, saved repository `skills/` and `<cwd>/.agents/skills/`. Effective names resolve once in that priority order. `bots skills ls [--json]` returns `name`/`source`/`description`/`location`/`files`; `bots skills read <name> [subpath] [--json]` reads `SKILL.md` or a relative file, rejecting filtered Skills, `..`, absolute paths and symlink escapes.
+Skills come from built-in `bots-cli`, role-private `teams/<team>/roles/<role>/skills/`, selected shared team skills, bot `skills/`, extra `bot.jsonc` `skills` paths, saved repository `skills/` and `<cwd>/.agents/skills/`. Effective names resolve once per name with precedence `cwd < repo < bot < team < role` (built-in `bots-cli` stays first). `bots skills ls [--json]` returns `name`/`source`/`description`/`location`/`files`; `bots skills read <name> [subpath] [--json]` reads `SKILL.md` or a relative file, rejecting filtered Skills, `..`, absolute paths and symlink escapes.
 
-Tools come only from controlled `.herdr-bots/` layers with priority **role/team > bot > repo**; `*.local.*` overrides the same name within a layer and same-layer duplicates fail closed:
+Tools consume the same context subject stack (`buildContextSubjectStack`) from controlled `.herdr-bots/` layers in priority **role > team > bot > repo** (compact `role/team > bot > repo`); within a layer `*.local.*` overrides shared names, same-layer same-nature duplicates fail closed, and final `ro` gating hides and rejects every `rw` tool:
 
 | Layer | Discovery | Selection |
 | --- | --- | --- |
-| role | `<teamDir>/tools/` referenced entries | `team.jsonc` `roles.<role>.tools` |
+| role | auto-discovered `<teamDir>/roles/<role>/tools/` plus legacy relative `roles.<role>.tools` paths | selected / automatic for its role |
 | team | `<teamDir>/tools/*.{ts,mts,mjs,js}` + `*.local.*` | assigned names/paths |
 | bot | `<botDir>/tools/*` + `*.local.*`, plus `bot.jsonc` `tools` paths | `tools.bot` |
 | repo | `<repoMemoryDir>/tools/*` + `*.local.*` | `tools.repo` |

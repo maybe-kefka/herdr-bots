@@ -424,7 +424,7 @@ for (const scenario of ["handoff", "blocked", "early exit", "silent success", "d
       });
       assert.equal(previewText.status, 0, previewText.stderr || previewText.stdout);
       assert.match(previewText.stdout, direct ? /auto-remove \(--rm\)/ : /retained \(--watch\)/);
-      assert.match(preview.taskEnvelope, /Session rules: .*hc run --bg/);
+      assert.match(preview.taskEnvelope, /Session rules: .*bots exec -- <cmd>/);
       assert.deepEqual(preview.watcher.files, direct ? [] : [result, blocked]);
       assert.equal(preview.watcher.notifyOnFailure, direct ? options.env.HC_TERMINAL_ID : undefined);
       assert.equal(existsSync(join(meta, "runtime", "bin")), false);
@@ -499,7 +499,7 @@ for (const scenario of ["handoff", "blocked", "early exit", "silent success", "d
       }
       assert.equal(completion.exit_code, 0, JSON.stringify(completion));
       assert.match(readFileSync(result, "utf8"), /check delivery/);
-      assert.equal(readFileSync(result, "utf8").split("hc run --bg").length, 2);
+      assert.equal(readFileSync(result, "utf8").split("bots exec -- <cmd>").length, 2);
       assert.equal(readFileSync(result, "utf8").split("[TASK]").length, 2);
       assert.equal(get(receipt.target).labels.delivery, "sent");
       assert.throws(() => bots("resolve", ...args), /already exists/);

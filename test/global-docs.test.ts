@@ -252,6 +252,78 @@ test("skills and tools capability docs, prompts, schemas and offline types stay 
   }
 });
 
+test("workflow docs cover managed exec, board liveness, context subjects and default caller cwd", () => {
+  const skill = join(PACKAGE_ROOT, "skills", "herdr-bots");
+  const read = (path: string) => readFileSync(path, "utf8");
+  const has = (text: string, marker: string) => text.toLowerCase().includes(marker.toLowerCase());
+  const expectMarkers = (label: string, text: string, markers: string[]) => {
+    for (const marker of markers) assert.ok(has(text, marker), `${label} missing ${marker}`);
+  };
+  const sessionRules = read(join(PACKAGE_ROOT, "assets", "session-rules.md"));
+  expectMarkers("session-rules.md", sessionRules, ["bots exec -- <cmd>", "slow builds", "tests", "servers", "--wait", "[JOB]"]);
+  const cliSkill = read(join(PACKAGE_ROOT, "assets", "bots-cli", "SKILL.md"));
+  expectMarkers("assets/bots-cli/SKILL.md", cliSkill, [
+    "bots exec", "--wait", "[JOB]", "bots exec ls", "bots exec log", "bots exec stop",
+    "--name", "--scope", "--timeout", "context subjects", "role-private", "*.local.*", "cwd/tools",
+    "[HARNESS_NUDGE]", "[STALLED]", "[CRASHED]", "[RUN_STALLED]", "caller directory",
+  ]);
+  const publicSkill = read(join(skill, "SKILL.md"));
+  expectMarkers("skills/herdr-bots/SKILL.md", publicSkill, [
+    "bots exec", "--wait", "[JOB]", "bots exec ls", "bots exec log", "bots exec stop",
+    "[HARNESS_NUDGE]", "[STALLED]", "[CRASHED]", "[RUN_STALLED]",
+    "context subjects", "session → bot → repo → team → role", "cwd < repo < bot < team < role",
+    "repo < bot < team < role", "role-private", "*.local.*", "cwd/tools", "caller directory",
+  ]);
+  const board = read(join(skill, "references", "board.md"));
+  expectMarkers("references/board.md", board, [
+    "[HARNESS_NUDGE]", "[STALLED]", "[CRASHED]", "[RUN_STALLED]", "bots.inbox_seq",
+    "bots.progress_seq", "bots.nudged_seq", "bots.stalled_seq", "bots.state", "bots.run_stalled_sig",
+    "livenessEnabled", "livenessIdleDebounceMs", "livenessCheckIntervalMs", "5000", "1000",
+    "unref", "kind=job", "open", "waiting set", "owner",
+  ]);
+  const teams = read(join(skill, "references", "teams.md"));
+  expectMarkers("references/teams.md", teams, [
+    "session → bot → repo → team → role", "AGENTS.local.md", "skills/", "tools/", "roles/<role>/tools",
+    "*.local.*", "ro", "cwd/tools", "bots exec", "[JOB]", "dynamic leaf",
+  ]);
+  const authoring = read(join(skill, "references", "authoring-bots.md"));
+  expectMarkers("references/authoring-bots.md", authoring, [
+    "context subjects", "AGENTS.local.md", "skills/", "tools/", "roles/<role>/tools", "legacy",
+    "memory.local.md", "*.local.*", "cwd/tools", "session → bot → repo → team → role",
+  ]);
+  const manual = BOTS_SKILL_MANUAL;
+  expectMarkers("bots --skill", manual, [
+    "bots exec", "--wait", "[JOB]", "bots exec ls", "bots exec log", "bots exec stop",
+    "[HARNESS_NUDGE]", "[STALLED]", "[CRASHED]", "[RUN_STALLED]", "liveness", "context subject",
+    "session → bot → repo → team → role", "role-private", "*.local.*", "cwd/tools",
+    "caller's current directory", "5000",
+  ]);
+  const readmeZh = read(join(PACKAGE_ROOT, "README.md"));
+  const readmeEn = read(join(PACKAGE_ROOT, "README.en.md"));
+  for (const [text, label] of [[readmeZh, "README.md"], [readmeEn, "README.en.md"]] as const) {
+    expectMarkers(label, text, [
+      "bots exec", "[JOB]", "[HARNESS_NUDGE]", "[STALLED]", "[CRASHED]", "[RUN_STALLED]",
+      "context subjects", "*.local.*", "cwd/tools",
+    ]);
+  }
+  assert.ok(has(readmeZh, "调用目录"), "README.md missing 调用目录");
+  assert.ok(has(readmeEn, "caller directory"), "README.en.md missing caller directory");
+  const agents = read(join(PACKAGE_ROOT, "AGENTS.md"));
+  expectMarkers("AGENTS.md", agents, [
+    "src/workspace/context-subjects.ts", "bots exec", "[HARNESS_NUDGE]", "[RUN_STALLED]", "ContextSubject",
+    "session → bot → repo → team → role", "cwd/tools", "test/default-cwd.test.ts",
+  ]);
+  const paradigm = read(join(PACKAGE_ROOT, "docs", "PARADIGM.md"));
+  expectMarkers("PARADIGM.md", paradigm, [
+    "context subjects", "session → bot → repo → team → role", "bots exec", "[RUN_STALLED]", "cwd/tools",
+  ]);
+  const bundledAssets = join(skill, "scripts", "assets");
+  for (const asset of ["session-rules.md", "exec-job.mjs", "bots-cli/SKILL.md"]) {
+    assert.equal(read(join(bundledAssets, asset)), read(join(PACKAGE_ROOT, "assets", asset)),
+      `bundled asset ${asset} differs from assets/${asset}`);
+  }
+});
+
 test("documentation stays within the single-source size budget", () => {
   const skill = join(PACKAGE_ROOT, "skills", "herdr-bots");
   const sizes: Record<string, number> = {

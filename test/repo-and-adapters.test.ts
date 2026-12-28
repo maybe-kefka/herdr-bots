@@ -144,7 +144,7 @@ test("adapters build correct CLI flags for pi, agy, and codex", async () => {
     assert.ok(instruction);
     assert.ok(instruction!.includes("<herdr_bots_context>"));
     assert.ok(instruction!.includes("<session_rules source="));
-    assert.ok(instruction!.includes("hc run --bg"));
+    assert.ok(instruction!.includes("bots exec -- <cmd>"));
     assert.ok(renderComposedPrompt(codexCmd.composedPrompt!).includes(readFileSync(session.path, "utf8").trim()));
     assert.equal(existsSync(codexCmd.composedPrompt!.outputPath), false, "resolve must not create the codex composed file");
 
