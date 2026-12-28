@@ -38,9 +38,9 @@ export interface WorkspaceTerminalGroups {
   readonly standalone: TerminalView[];
 }
 
-function isBoardLease(terminal: TerminalView): boolean {
-  const kind = terminal.kind ?? terminal.labels.kind ?? null;
-  return kind === "board" || kind === "board-link";
+function isNonSessionTerminal(terminal: TerminalView): boolean {
+  const kind = terminal.labels.kind ?? terminal.kind ?? null;
+  return kind === "board" || kind === "board-link" || kind === "watcher" || kind === "job";
 }
 
 export function workspaceTerminalGroups(
@@ -50,7 +50,7 @@ export function workspaceTerminalGroups(
   const runs = new Map<string, { team: string; runId: string | null; members: TerminalView[] }>();
   const standalone: TerminalView[] = [];
   for (const terminal of terminals) {
-    if (terminal.workspace !== workspace || isBoardLease(terminal)) continue;
+    if (terminal.workspace !== workspace || isNonSessionTerminal(terminal)) continue;
     const team = terminal.labels.team?.trim() ?? "";
     if (!team) {
       standalone.push(terminal);

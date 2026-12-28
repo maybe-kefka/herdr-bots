@@ -25,6 +25,7 @@ import {
 import {
   closeTreeContextMenu,
   createTreeNavigation,
+  findEntryRow,
   openTreeContextMenu,
   reconcileTreeNavigation,
   reduceTreeKey,
@@ -54,7 +55,7 @@ function EntryRow({
   watchState,
   watchReason,
   onToggleDir,
-  onRefreshDir,
+  onLaunchDir,
   onOpenFile,
   onSelect,
   onContextMenu,
@@ -67,7 +68,7 @@ function EntryRow({
   watchState?: FsWatchState;
   watchReason?: string;
   onToggleDir: (path: string) => void;
-  onRefreshDir: (path: string) => void;
+  onLaunchDir: (path: string) => void;
   onOpenFile: (path: string) => void;
   onSelect: (path: string) => void;
   onContextMenu: (path: string, x: number, y: number) => void;
@@ -80,7 +81,7 @@ function EntryRow({
   const flashClass = flashing ? " fs-row-flash" : "";
   return (
     <div
-      class={`flex min-w-0 shrink-0 items-center gap-1 pr-1.5 transition-colors duration-[120ms] ease-out${flashClass} ${activeClass}`}
+      class={`group flex min-w-0 shrink-0 items-center gap-1 pr-1.5 transition-colors duration-[120ms] ease-out${flashClass} ${activeClass}`}
       style={rowStyle(depth)}
       data-fs-path={entry.path}
       data-fs-kind={entry.kind}
@@ -148,16 +149,17 @@ function EntryRow({
       {isDir ? (
         <button
           type="button"
-          class={`${BTN_BASE} ${BTN_SM} ${BTN_GHOST} shrink-0 px-1.5 py-0.5`}
-          title={`刷新目录 ${entry.path}`}
-          aria-label={`刷新目录 ${entry.path}`}
+          class={`${BTN_BASE} ${BTN_SM} ${BTN_GHOST} shrink-0 px-1.5 py-0.5 opacity-0 transition-opacity duration-[120ms] group-hover:opacity-100 focus-visible:opacity-100`}
+          data-fs-dir-launch={entry.path}
+          title="在此目录启动 Bot"
+          aria-label={`在此目录启动 Bot ${entry.path}`}
           onKeyDown={event => event.stopPropagation()}
           onClick={event => {
             event.stopPropagation();
-            onRefreshDir(entry.path);
+            onLaunchDir(entry.path);
           }}
         >
-          <Icon name="refresh" size={11} />
+          <Icon name="terminal" size={11} />
         </button>
       ) : (
         <span class="shrink-0 font-mono text-[10.5px] tabular-nums text-muted">{fsEntrySummary(entry)}</span>
@@ -184,8 +186,9 @@ export function FsTreeView({
   state,
   live,
   onToggleDir,
-  onRefreshDir,
+  onLaunchDir,
   onOpenFile,
+  onSelectPath,
   onContextMenuRequest,
   onContextMenuClose,
   contextMenu,
@@ -194,8 +197,9 @@ export function FsTreeView({
   state: FsBrowserState;
   live?: FsLiveState;
   onToggleDir: (path: string) => void;
-  onRefreshDir: (path: string) => void;
+  onLaunchDir: (path: string) => void;
   onOpenFile: (path: string) => void;
+  onSelectPath?: (selection: { readonly path: string; readonly kind: "dir" | "file" } | null) => void;
   onContextMenuRequest: (menu: TreeContextMenuState, anchor: { readonly x: number; readonly y: number } | null) => void;
   onContextMenuClose?: () => void;
   contextMenu?: TreeContextMenuState | null;
@@ -205,6 +209,8 @@ export function FsTreeView({
   const [navigation, setNavigation] = useState<TreeNavigationState>(() => createTreeNavigation());
   const onContextMenuCloseRef = useRef(onContextMenuClose);
   onContextMenuCloseRef.current = onContextMenuClose;
+  const onSelectPathRef = useRef(onSelectPath);
+  onSelectPathRef.current = onSelectPath;
   const previousMenuRef = useRef<TreeContextMenuState | null>(null);
   const [scrollState, setScrollState] = useState<TreeScrollState>(() => createTreeScrollState(DEFAULT_TREE_VIEWPORT_HEIGHT));
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -250,6 +256,11 @@ export function FsTreeView({
       return next;
     });
   }, [rows]);
+
+  useEffect(() => {
+    const selected = navigation.selectedPath ? findEntryRow(rows, navigation.selectedPath) : null;
+    onSelectPathRef.current?.(selected ? { path: selected.path, kind: selected.entry.kind } : null);
+  }, [navigation.selectedPath, rows]);
 
   useEffect(() => {
     const previous = previousMenuRef.current;
@@ -386,7 +397,7 @@ export function FsTreeView({
         watchState={row.entry.kind === "dir" ? watchStateFor(row.path) : undefined}
         watchReason={row.entry.kind === "dir" ? live?.watchReasons[row.path] : undefined}
         onToggleDir={onToggleDir}
-        onRefreshDir={onRefreshDir}
+        onLaunchDir={onLaunchDir}
         onOpenFile={onOpenFile}
         onSelect={handleSelect}
         onContextMenu={handleContextMenu}
@@ -400,16 +411,9 @@ export function FsTreeView({
           class="mx-2 mb-1 flex items-center justify-between gap-2 rounded-sm border border-hairline bg-subtle px-2 py-1 text-[11px] text-muted"
           data-fs-watch-root="true"
           data-fs-watch-state={rootWatchState}
-          title={`根目录${fsWatchStateLabel(rootWatchState, rootWatchReason)}${rootWatchReason ? `（${rootWatchReason}）` : ""}，可展开浏览并手动刷新`}
+          title={`根目录${fsWatchStateLabel(rootWatchState, rootWatchReason)}${rootWatchReason ? `（${rootWatchReason}）` : ""}，可展开浏览并通过树头刷新`}
         >
           <span>根目录{fsWatchStateLabel(rootWatchState, rootWatchReason)}</span>
-          <button
-            type="button"
-            class={`${BTN_BASE} ${BTN_SM} ${BTN_GHOST} shrink-0 px-1.5 py-0.5`}
-            onClick={() => onRefreshDir("")}
-          >
-            刷新
-          </button>
         </div>
       ) : null}
       <div

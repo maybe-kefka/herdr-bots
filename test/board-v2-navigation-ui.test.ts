@@ -101,6 +101,8 @@ test("workspace terminal grouping isolates team runs and standalone sessions per
     terminal({ address: "t-solo", name: "solo", labels: { kind: "agent", bot: "alpha" } }),
     terminal({ address: "t-other", name: "other-ws", labels: { kind: "agent", team: "crew", run: "run-2" }, workspace: "/work/b", cwd: "/work/b" }),
     terminal({ address: "t-team-only", name: "crew-bare", labels: { kind: "agent", team: "crew" } }),
+    terminal({ address: "t-watch", name: "watcher-one", labels: { kind: "watcher", target: "t-leader" } }),
+    terminal({ address: "t-job", name: "job-one", labels: { kind: "job", job: "j1" } }),
   ];
   const groups = workspaceTerminalGroups(terminals, "/work/a");
   assert.equal(groups.runs.length, 2);
