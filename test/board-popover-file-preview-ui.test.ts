@@ -202,7 +202,7 @@ test("board UI wires the session popover, terminal jump and image preview in sou
   assert.match(appSource, /const openSessionTerminal = \(hcTerminal: string\) =>/);
   assert.match(appSource, /findSessionTerminal\(hcTerminal, terminals\)/);
   assert.match(appSource, /planSessionJump\(terminal, \{ selectedWorkspace, scopeAll, finishedExpanded \}\)/);
-  assert.match(appSource, /setView\("kanban"\)/);
+  assert.match(appSource, /setView\("terminals"\)/);
   assert.match(appSource, /setKanbanMode\("tree"\)/);
   assert.match(appSource, /setSelectedTerminalId\(terminal\.address\)/);
   assert.match(appSource, /canOpenSessionDrawer\(terminal\)/);

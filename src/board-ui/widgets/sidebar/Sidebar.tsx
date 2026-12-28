@@ -3,7 +3,7 @@ import { Icon } from "../../shared/ui/Icon.js";
 import { Dot } from "../../shared/ui/Dot.js";
 import { baseName } from "../../shared/lib/path.js";
 import { connectionBadgeInfo, type BoardLifecycle, type ConnectionBadgeTone } from "../../shared/lib/lifecycle.js";
-import type { BoardView, InboxView } from "../../entities/ask-item/types.js";
+import type { BoardView } from "../../entities/ask-item/types.js";
 import type { TerminalView } from "../../entities/terminal/types.js";
 import { SessionPopover } from "./SessionPopover.js";
 
@@ -13,6 +13,7 @@ export interface SidebarCounts {
   archived: number;
   filtered: number;
   artifacts: number;
+  terminals: number;
 }
 
 const CONN_BADGE_BASE = "ml-auto inline-flex h-[19px] min-w-[19px] shrink-0 items-center justify-center rounded-pill border px-[5px] font-mono text-[10px] leading-none font-[650] tracking-normal tabular-nums transition-[background-color,color,border-color] duration-[160ms] ease-out";
@@ -28,38 +29,57 @@ const NAV_LEFT = "inline-flex min-w-0 items-center gap-[9px]";
 const NAV_COUNT = "font-mono text-[11.5px]";
 const NAV_COUNT_IDLE = "text-muted";
 const NAV_COUNT_DANGER = "font-semibold text-danger";
+const ACC_HEAD = "flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-2 rounded-[7px] border-0 bg-transparent px-1.5 py-[5px] text-left text-[12.5px] font-medium text-ink-secondary transition-colors duration-[120ms] ease-out hover:bg-inset hover:text-ink";
+const ACC_SUB = "flex w-full cursor-pointer items-center justify-between gap-2 rounded-[7px] border-0 bg-transparent px-2.5 py-1.5 text-left text-[12.5px] transition-colors duration-[120ms] ease-out";
+const ACC_BODY = "ml-3.5 mt-0.5 flex flex-col gap-px border-l border-hairline pl-1.5";
+
+const INBOX_ITEMS: Array<{ key: "inbox" | "failed" | "archived" | "all"; label: string; count: keyof SidebarCounts; danger?: boolean }> = [
+  { key: "inbox", label: "待处理", count: "inbox" },
+  { key: "failed", label: "投递异常", count: "failed", danger: true },
+  { key: "archived", label: "已归档", count: "archived" },
+  { key: "all", label: "全部", count: "filtered" },
+];
 
 export function Sidebar({
   lifecycle,
   clockNow,
   view,
+  sseConnected,
   counts,
   selectedWorkspace,
   workspaces,
   hostHome,
-  attentionTerms,
+  defaultWorkspace,
   terminals,
   onSelectView,
   onSelectWorkspace,
-  onOpenTerminal,
+  onSetDefaultWorkspace,
+  onAddWorkspace,
+  onRemoveWorkspace,
   onOpenSessionTerminal,
 }: {
   lifecycle: BoardLifecycle;
   clockNow: number;
   view: BoardView;
+  sseConnected: boolean;
   counts: SidebarCounts;
   selectedWorkspace: string;
   workspaces: string[];
   hostHome: string | null;
-  attentionTerms: TerminalView[];
+  defaultWorkspace: string | null;
   terminals: TerminalView[];
   onSelectView: (view: BoardView) => void;
   onSelectWorkspace: (workspace: string) => void;
-  onOpenTerminal: (address: string) => void;
+  onSetDefaultWorkspace: (workspace: string) => void;
+  onAddWorkspace: () => void;
+  onRemoveWorkspace: (workspace: string) => void;
   onOpenSessionTerminal: (hcTerminal: string) => void;
 }) {
   const badge = connectionBadgeInfo(lifecycle, clockNow);
   const navClass = (active: boolean) => `${NAV_BTN_BASE} ${active ? NAV_BTN_ACTIVE : NAV_BTN_IDLE}`;
+  const subClass = (active: boolean) => `${ACC_SUB} ${active ? "bg-surface font-semibold text-ink shadow-[0_1px_2px_rgba(17,22,31,0.05),0_0_0_1px_var(--color-hairline)]" : NAV_BTN_IDLE}`;
+  const [inboxOpen, setInboxOpen] = useState(true);
+  const [workspacesOpen, setWorkspacesOpen] = useState(true);
   const [popoverOpen, setPopoverOpen] = useState(false);
   const popoverOpenRef = useRef(false);
   const popoverWrapRef = useRef<HTMLDivElement | null>(null);
@@ -68,8 +88,6 @@ export function Sidebar({
     setPopoverOpen(next);
   };
 
-  // Register global dismissal listeners once on mount and track state synchronously via a ref so
-  // an immediate Esc/outside click right after opening never races effect attachment.
   useEffect(() => {
     const onPointerDown = (event: PointerEvent) => {
       if (!popoverOpenRef.current) return;
@@ -92,6 +110,7 @@ export function Sidebar({
       window.removeEventListener("keydown", onKeyDown, true);
     };
   }, []);
+
   return (
     <aside class="flex min-h-0 flex-col border-r border-hairline bg-subtle max-[820px]:min-w-0 max-[820px]:border-r-0 max-[820px]:border-b max-[820px]:border-hairline" aria-label="导航与工作区">
       <div class="flex h-[52px] shrink-0 items-center gap-[7px] border-b border-hairline pr-4 pl-5 max-[1180px]:gap-[5px] max-[1180px]:pr-2.5 max-[1180px]:pl-[14px]">
@@ -103,7 +122,17 @@ export function Sidebar({
         </svg>
         <span class="text-[14px] leading-none font-bold tracking-[-0.02em] whitespace-nowrap text-ink">herdr-bots</span>
         <span class="rounded-[5px] border border-hairline bg-surface px-1.5 py-[3px] font-mono text-[10.5px] leading-none whitespace-nowrap text-muted">board</span>
-        <div class="relative ml-auto" ref={popoverWrapRef}>
+        <span
+          class={`ml-auto inline-flex min-w-0 items-center gap-1 ${sseConnected ? "ml-auto" : ""}`}
+          data-sse-status={sseConnected ? "connected" : "disconnected"}
+          role="status"
+          aria-label={sseConnected ? "SSE 实时连接正常" : "SSE 断线，正在重连"}
+          title={sseConnected ? "SSE 实时连接正常" : "SSE 断线，正在重连"}
+        >
+          <Dot tone={sseConnected ? "ok pulse" : "attention"} />
+          {!sseConnected ? <span class="text-[10.5px] font-medium text-attention">重连中</span> : null}
+        </span>
+        <div class="relative" ref={popoverWrapRef}>
           <span class="sr-only" role="status" aria-live="polite">{badge.text}</span>
           <button
             type="button"
@@ -131,76 +160,132 @@ export function Sidebar({
           ) : null}
         </div>
       </div>
-      <div class="flex min-h-0 flex-1 flex-col gap-[22px] overflow-y-auto px-2.5 pt-[14px] pb-16 max-[820px]:gap-3 max-[820px]:px-3 max-[820px]:pt-2.5 max-[820px]:pb-[14px]">
-        <nav class="flex flex-col gap-[2px]" aria-label="视图切换">
-          <button type="button" class={navClass(view === "inbox")} onClick={() => onSelectView("inbox")}>
-            <span class={NAV_LEFT}><Icon name="inbox" size={14} /><span>待处理</span></span>
-            {counts.inbox ? <span class={`${NAV_COUNT} ${NAV_COUNT_IDLE}`}>{counts.inbox}</span> : null}
+      <div class="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-2.5 pt-3 pb-16 max-[820px]:gap-2 max-[820px]:px-3 max-[820px]:pt-2.5 max-[820px]:pb-[14px]">
+        <nav class="flex flex-col gap-0.5" aria-label="视图切换">
+          <button type="button" data-nav-label="任务" class={navClass(view === "tasks")} onClick={() => onSelectView("tasks")}>
+            <span class={NAV_LEFT}><Icon name="layers" size={14} /><span>任务</span></span>
           </button>
-          <button type="button" class={navClass(view === "failed")} onClick={() => onSelectView("failed")}>
-            <span class={NAV_LEFT}><Icon name="alert" size={14} /><span>投递异常</span></span>
-            {counts.failed ? <span class={`${NAV_COUNT} ${NAV_COUNT_DANGER}`}>{counts.failed}</span> : null}
-          </button>
-          <button type="button" class={navClass(view === "archived")} onClick={() => onSelectView("archived")}>
-            <span class={NAV_LEFT}><Icon name="checkCircle" size={14} /><span>已归档</span></span>
-            {counts.archived ? <span class={`${NAV_COUNT} ${NAV_COUNT_IDLE}`}>{counts.archived}</span> : null}
-          </button>
-          <button type="button" class={navClass(view === "all")} onClick={() => onSelectView("all")}>
-            <span class={NAV_LEFT}><Icon name="layers" size={14} /><span>全部</span></span>
-            <span class={`${NAV_COUNT} ${NAV_COUNT_IDLE}`}>{counts.filtered}</span>
-          </button>
-          <button type="button" class={navClass(view === "artifacts")} onClick={() => onSelectView("artifacts")}>
-            <span class={NAV_LEFT}><Icon name="artifact" size={14} /><span>制品</span></span>
-            {counts.artifacts ? <span class={`${NAV_COUNT} ${NAV_COUNT_IDLE}`}>{counts.artifacts}</span> : null}
-          </button>
-          <button type="button" class={navClass(view === "files")} onClick={() => onSelectView("files")}>
-            <span class={NAV_LEFT}><Icon name="folder" size={14} /><span>文件</span></span>
-          </button>
-        </nav>
-        <div class="flex flex-col gap-1">
-          <div class="px-2.5 pb-1 text-[11.5px] font-[550] text-muted">工作区</div>
-          <div class="flex flex-col gap-[2px]">
+
+          <div class="flex items-center">
             <button
               type="button"
-              class={navClass(selectedWorkspace === "all")}
-              onClick={() => onSelectWorkspace("all")}
+              class={ACC_HEAD}
+              data-accordion="inbox"
+              aria-expanded={inboxOpen}
+              onClick={() => setInboxOpen(open => !open)}
             >
-              <span class={NAV_LEFT}><span>全部</span></span>
+              <span class={NAV_LEFT}>
+                <Icon name="chevronDown" size={12} class={`text-muted transition-transform duration-[140ms] ease-out ${inboxOpen ? "rotate-0" : "-rotate-90"}`} />
+                <span>收件箱</span>
+              </span>
+              {counts.inbox ? <span class={`${NAV_COUNT} font-semibold text-attention`}>{counts.inbox}</span> : null}
             </button>
-            {workspaces.map(workspace => (
-              <button
-                type="button"
-                key={workspace}
-                class={navClass(selectedWorkspace === workspace)}
-                title={workspace}
-                onClick={() => onSelectWorkspace(workspace)}
-              >
-                <span class={NAV_LEFT}><span>{baseName(workspace)}</span></span>
-                {workspace === hostHome ? <span class="text-[11px] text-muted">主</span> : null}
-              </button>
-            ))}
           </div>
-        </div>
-        {attentionTerms.length ? (
-          <div class="flex flex-col gap-1">
-            <div class="px-2.5 pb-1 text-[11.5px] font-[550] text-muted">阻塞终端</div>
-            <div class="flex flex-col gap-[2px]">
-              {attentionTerms.map(terminal => (
+          {inboxOpen ? (
+            <div class={ACC_BODY}>
+              {INBOX_ITEMS.map(item => (
                 <button
+                  key={item.key}
                   type="button"
-                  key={terminal.address}
-                  class="group flex w-full cursor-pointer items-center gap-2 rounded-[7px] border-0 bg-transparent px-2.5 py-1.5 text-left transition-colors duration-[120ms] ease-out hover:bg-inset"
-                  title={`点击检视终端 ${terminal.address}`}
-                  onClick={() => onOpenTerminal(terminal.address)}
+                  data-nav-label={item.label}
+                  class={subClass(view === item.key)}
+                  onClick={() => onSelectView(item.key)}
                 >
-                  <Dot tone="attention" />
-                  <span class="flex-1 overflow-hidden text-ellipsis whitespace-nowrap text-[12.5px] text-ink-secondary group-hover:text-ink">{terminal.name || terminal.address}</span>
-                  <span class="shrink-0 font-mono text-[11px] tabular-nums text-muted">{terminal.address}</span>
+                  <span>{item.label}</span>
+                  {counts[item.count] ? (
+                    <span class={`${NAV_COUNT} ${item.danger ? NAV_COUNT_DANGER : NAV_COUNT_IDLE}`}>{counts[item.count]}</span>
+                  ) : null}
                 </button>
               ))}
             </div>
+          ) : null}
+
+          <div class="my-1 h-px bg-hairline" />
+
+          <button type="button" data-nav-label="制品" class={navClass(view === "artifacts")} onClick={() => onSelectView("artifacts")}>
+            <span class={NAV_LEFT}><Icon name="artifact" size={14} /><span>制品</span></span>
+            {counts.artifacts ? <span class={`${NAV_COUNT} ${NAV_COUNT_IDLE}`}>{counts.artifacts}</span> : null}
+          </button>
+          <button type="button" data-nav-label="终端" class={navClass(view === "terminals")} onClick={() => onSelectView("terminals")}>
+            <span class={NAV_LEFT}><Icon name="terminal" size={14} /><span>终端</span></span>
+            {counts.terminals ? <span class={`${NAV_COUNT} ${NAV_COUNT_IDLE}`}>{counts.terminals}</span> : null}
+          </button>
+
+          <div class="my-1 h-px bg-hairline" />
+
+          <div class="flex items-center gap-1">
+            <button
+              type="button"
+              class={ACC_HEAD}
+              data-accordion="workspaces"
+              aria-expanded={workspacesOpen}
+              onClick={() => setWorkspacesOpen(open => !open)}
+            >
+              <span class={NAV_LEFT}>
+                <Icon name="chevronDown" size={12} class={`text-muted transition-transform duration-[140ms] ease-out ${workspacesOpen ? "rotate-0" : "-rotate-90"}`} />
+                <span>工作区</span>
+              </span>
+            </button>
+            <button
+              type="button"
+              class="inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-[5px] border-0 bg-transparent text-[13px] text-muted hover:bg-inset hover:text-ink"
+              data-workspace-add="true"
+              aria-label="添加工作区"
+              title="添加工作区"
+              onClick={onAddWorkspace}
+            >
+              ＋
+            </button>
           </div>
-        ) : null}
+          {workspacesOpen ? (
+            <div class={ACC_BODY}>
+              {workspaces.map(workspace => {
+                const isDefault = workspace === defaultWorkspace;
+                const active = view === "workspace" && selectedWorkspace === workspace;
+                return (
+                  <div key={workspace} class="group relative flex items-center">
+                    <button
+                      type="button"
+                      data-workspace-nav={workspace}
+                      title={workspace}
+                      class={`${subClass(active)} pr-[68px]`}
+                      onClick={() => onSelectWorkspace(workspace)}
+                    >
+                      <span class="flex min-w-0 items-center gap-1.5">
+                        <span class="overflow-hidden text-ellipsis whitespace-nowrap">{baseName(workspace)}</span>
+                        {isDefault ? <span class="shrink-0 rounded-[4px] border border-hairline bg-canvas px-[5px] text-[10px] leading-[1.5] text-muted">默认</span> : null}
+                      </span>
+                    </button>
+                    <div class="absolute right-1.5 flex items-center gap-1 opacity-0 transition-opacity duration-[120ms] group-hover:opacity-100 group-focus-within:opacity-100">
+                      {!isDefault ? (
+                        <button
+                          type="button"
+                          data-workspace-action="default"
+                          class="cursor-pointer rounded-[5px] border border-hairline bg-surface px-1.5 py-px text-[10.5px] text-ink-secondary hover:border-line-strong hover:text-ink"
+                          title={`设为默认工作区 ${baseName(workspace)}`}
+                          onClick={event => { event.stopPropagation(); onSetDefaultWorkspace(workspace); }}
+                        >
+                          设默认
+                        </button>
+                      ) : null}
+                      {workspace !== hostHome ? (
+                        <button
+                          type="button"
+                          data-workspace-action="remove"
+                          class="cursor-pointer rounded-[5px] border border-hairline bg-surface px-1.5 py-px text-[10.5px] text-ink-secondary hover:border-danger-border hover:bg-danger-soft hover:text-danger"
+                          title={`移除工作区 ${baseName(workspace)}`}
+                          onClick={event => { event.stopPropagation(); onRemoveWorkspace(workspace); }}
+                        >
+                          移除
+                        </button>
+                      ) : null}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : null}
+        </nav>
       </div>
     </aside>
   );

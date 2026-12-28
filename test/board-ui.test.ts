@@ -103,6 +103,7 @@ test("board UI builds into the packaged offline static assets without old handwr
 test("board UI direct-link highlight stays restrained without residual frames", () => {
   const css = readBundledCss();
   const appSource = readSource("app/App.tsx");
+  const deepLinksSource = readSource("app/providers/useBoardDeepLinks.ts");
   const rowSource = readSource("entities/ask-item/ui.tsx");
   const detailSource = readSource("widgets/inbox-workspace/ItemDetail.tsx");
 
@@ -130,8 +131,9 @@ test("board UI direct-link highlight stays restrained without residual frames", 
   assert.doesNotMatch(rowSource, /--color-accent|bg-accent|text-accent|border-accent/);
   assert.ok(css.includes(".shadow-\\[inset_2\\.5px_0_0_var\\(--color-ink-secondary\\)\\]"));
   assert.match(rowSource, /anchorHighlight \? " anchor-highlight" : ""/, "inbox row must still receive anchor-highlight");
-  assert.match(appSource, /parseHashItem\(\)/, "hash item parsing must remain");
-  assert.match(appSource, /setView\(nextView\)/, "direct-link view switching must remain");
+  assert.match(deepLinksSource, /parseHashItem\(\)/, "hash item parsing must remain");
+  assert.match(deepLinksSource, /setView\(nextView\)/, "direct-link view switching must remain");
+  assert.match(appSource, /useBoardDeepLinks\(/, "App must wire hash deep links through its provider hook");
 });
 
 test("board UI terminal drawer and brand header keep their refined layout contracts", () => {
@@ -191,7 +193,8 @@ test("board UI terminal drawer and brand header keep their refined layout contra
   const brandTokens = classTokensFrom(sidebarSource, /<div class="(flex h-\[52px\][^"]*)"/);
   assertIncludesTokens(brandTokens, ["flex", "h-[52px]", "shrink-0", "items-center", "gap-[7px]", "border-b", "border-hairline", "pr-4", "pl-5"], "brand header");
   const topTokens = classTokensFrom(topStripSource, /<header class="(flex h-\[52px\][^"]*)"/);
-  assertIncludesTokens(topTokens, ["flex", "h-[52px]", "min-w-0", "shrink-0", "items-center", "justify-between", "gap-[14px]", "border-b", "border-hairline", "bg-surface", "px-[22px]"], "top strip");
+  assertIncludesTokens(topTokens, ["flex", "h-[52px]", "min-w-0", "shrink-0", "items-center", "border-b", "border-hairline", "bg-surface", "px-[22px]"], "top strip");
+  assert.match(topStripSource, /mx-auto flex w-full min-w-0 max-w-\[1240px\]/, "top strip inner width must stay centered at 1240px");
   assert.match(sidebarSource, /<svg class="block shrink-0" width="22" height="22" viewBox="0 0 22 22"/);
   assert.match(sidebarSource, /class="[^"]*text-\[14px\][^"]*text-ink">herdr-bots<\/span>/);
   assert.match(sidebarSource, /class="[^"]*font-mono[^"]*text-\[10\.5px\][^"]*text-muted">board<\/span>/);
@@ -550,6 +553,7 @@ test("board UI small controls, validation error states and neutral badges keep t
   const classesSource = readSource("shared/ui/classes.ts");
   const askFormSource = readSource("features/ask-form/AskForm.tsx");
   const topStripSource = readSource("app/ui/TopStrip.tsx");
+  const controlsSource = readSource("app/ui/WorkspaceControls.tsx");
   const drawerSource = readSource("widgets/terminal-drawer/TerminalDrawer.tsx");
   const answeredSource = readSource("widgets/inbox-workspace/AnsweredDetail.tsx");
   const filePaneSource = readSource("widgets/inbox-workspace/FileSplitPane.tsx");
@@ -564,7 +568,7 @@ test("board UI small controls, validation error states and neutral badges keep t
   assert.deepEqual(btnSize.split(/\s+/).sort(), ["px-3", "py-[7px]", "text-[13px]"]);
   assert.deepEqual(btnSm.split(/\s+/).sort(), ["px-2.5", "py-[5px]", "text-[12.5px]"]);
   assert.doesNotMatch(btnSize, /px-2\.5|py-\[5px\]|text-\[12\.5px\]/);
-  for (const source of [topStripSource, drawerSource, answeredSource, filePaneSource, transcriptPanelSource]) {
+  for (const source of [controlsSource, drawerSource, answeredSource, filePaneSource, transcriptPanelSource]) {
     assert.ok(source.includes("${BTN_BASE} ${BTN_SM}"), "small buttons must compose BTN_BASE with BTN_SM explicitly");
   }
   assert.ok(askFormSource.includes("${BTN_BASE} ${BTN_SIZE} ${BTN_PRIMARY}"));

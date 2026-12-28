@@ -26,6 +26,54 @@ export function terminalTreeMeta(terminal: TerminalView): string {
   ].filter(Boolean).join(" · ");
 }
 
+export interface WorkspaceTerminalRun {
+  readonly key: string;
+  readonly team: string;
+  readonly runId: string | null;
+  readonly members: TerminalView[];
+}
+
+export interface WorkspaceTerminalGroups {
+  readonly runs: WorkspaceTerminalRun[];
+  readonly standalone: TerminalView[];
+}
+
+function isBoardLease(terminal: TerminalView): boolean {
+  const kind = terminal.kind ?? terminal.labels.kind ?? null;
+  return kind === "board" || kind === "board-link";
+}
+
+export function workspaceTerminalGroups(
+  terminals: readonly TerminalView[],
+  workspace: string,
+): WorkspaceTerminalGroups {
+  const runs = new Map<string, { team: string; runId: string | null; members: TerminalView[] }>();
+  const standalone: TerminalView[] = [];
+  for (const terminal of terminals) {
+    if (terminal.workspace !== workspace || isBoardLease(terminal)) continue;
+    const team = terminal.labels.team?.trim() ?? "";
+    if (!team) {
+      standalone.push(terminal);
+      continue;
+    }
+    const rawRun = terminal.labels.run?.trim() ?? "";
+    const key = `${team}::${rawRun}`;
+    const entry = runs.get(key) ?? { team, runId: rawRun || null, members: [] };
+    entry.members.push(terminal);
+    runs.set(key, entry);
+  }
+  const sortedRuns = [...runs.entries()]
+    .sort(([left], [right]) => left.localeCompare(right))
+    .map(([key, entry]) => ({
+      key,
+      team: entry.team,
+      runId: entry.runId,
+      members: entry.members.slice().sort((a, b) => a.address.localeCompare(b.address)),
+    }));
+  standalone.sort((a, b) => a.address.localeCompare(b.address));
+  return { runs: sortedRuns, standalone };
+}
+
 export function filterVisibleTerminals(
   terminals: TerminalView[],
   selectedWorkspace: string,
