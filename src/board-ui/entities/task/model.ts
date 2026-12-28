@@ -3,7 +3,7 @@ import {
   inferTaskAttachmentMime, taskAttachmentRefs,
 } from "../../../board/shared/task-attachments.js";
 import type {
-  TaskAttachmentView, TaskFilter, TaskHandlerGroups, TaskOwnerRole, TaskRecord, TaskStatus,
+  TaskAttachmentView, TaskFilter, TaskHandlerGroups, TaskOwnerRole, TaskRecord, TaskStatus, TaskWorkerRole,
 } from "./types.js";
 import { baseName } from "../../shared/lib/path.js";
 
@@ -70,6 +70,11 @@ export function taskOwner(task: TaskRecord): TaskOwnerRole | null {
 
 export function taskOwnerLabel(owner: Pick<TaskOwnerRole, "workspace" | "name">): string {
   return `${baseName(owner.workspace)} / ${owner.name}`;
+}
+
+export function taskActiveWorkers(task: TaskRecord): TaskWorkerRole[] {
+  return task.roles.filter((role): role is TaskWorkerRole =>
+    role.role === "worker" && role.ownerEpoch === task.ownerEpoch && role.status === "running");
 }
 
 export function taskTimelineEventCount(task: TaskRecord): number {

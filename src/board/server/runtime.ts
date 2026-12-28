@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createServer } from "node:http";
 import { mkdirSync, readFileSync, rmSync } from "node:fs";
-import { atomicWriteJson, baseUrlFor, readBoardServerInfo } from "../store/index.js";
+import { atomicWriteJson, baseUrlFor, isRecord, readBoardServerInfo } from "../store/index.js";
 import { HcFramedClient, type HcEventNotification, type HcEventSnapshot } from "../hc/index.js";
 import { sendJson, sendText, serveAsset, tokenEquals } from "./http.js";
 import { BoardServerTerminalStreamRoutes } from "./routes-stream.js";
@@ -134,7 +134,13 @@ export class BoardServerRuntime extends BoardServerTerminalStreamRoutes implemen
     } catch (error) {
       const statusCode = (error as { statusCode?: number }).statusCode ?? 500;
       const message = error instanceof Error ? error.message : String(error);
-      sendJson(res, statusCode, { error: message });
+      const code = (error as { code?: unknown }).code;
+      const details = (error as { details?: unknown }).details;
+      sendJson(res, statusCode, {
+        ...(isRecord(details) ? details : {}),
+        error: message,
+        ...(typeof code === "string" && code ? { code } : {}),
+      });
     }
   }
 

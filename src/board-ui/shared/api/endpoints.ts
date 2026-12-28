@@ -51,6 +51,21 @@ export function requestTaskFollowup(taskId: string, message: string): Promise<Ta
   return api<TaskRecord>(`/api/tasks/${encodeURIComponent(taskId)}/followup`, { method: "POST", body: { message } });
 }
 
+export function requestTaskHandoff(
+  taskId: string,
+  handler: string,
+  options: { workspace?: string; force?: boolean } = {},
+): Promise<TaskRecord> {
+  return api<TaskRecord>(`/api/tasks/${encodeURIComponent(taskId)}/handoff`, {
+    method: "POST",
+    body: {
+      handler,
+      ...(options.workspace ? { workspace: options.workspace } : {}),
+      ...(options.force ? { force: true } : {}),
+    },
+  });
+}
+
 export function requestTaskDone(taskId: string, result?: string): Promise<TaskRecord> {
   return api<TaskRecord>(`/api/tasks/${encodeURIComponent(taskId)}/done`, {
     method: "POST", body: result?.trim() ? { result: result.trim() } : {},

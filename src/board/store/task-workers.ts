@@ -21,11 +21,11 @@ function newWorkerId(): string {
 }
 
 export function taskStoreHomeFromEnv(env: NodeJS.ProcessEnv = process.env): string | null {
+  const taskDir = env.BOTS_TASK_DIR?.trim();
+  if (taskDir) return resolve(taskDir, "..", "..", "..", "..", "..");
   const home = env.HERDR_BOTS_HOME?.trim();
   if (home) return resolve(home);
-  const taskDir = env.BOTS_TASK_DIR?.trim();
-  if (!taskDir) return null;
-  return resolve(taskDir, "..", "..", "..", "..", "..");
+  return null;
 }
 
 export interface TaskWorkerEnvContext {
