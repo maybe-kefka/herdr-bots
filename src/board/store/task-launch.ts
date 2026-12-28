@@ -125,6 +125,7 @@ export function buildTaskLaunchCommand(options: {
     ...baseEnv,
     BOTS_TASK_ID: options.task.id,
     BOTS_TASK_DIR: options.taskDir,
+    BOTS_TASK_LAUNCH_ROLE: "owner",
     ...(options.boardUrl ? { BOTS_BOARD_URL: options.boardUrl } : {}),
   };
   const prompt = taskPromptText(options.task, options.taskDir, options.kind ?? "task", options.message);

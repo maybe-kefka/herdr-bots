@@ -27,6 +27,7 @@ export interface BoardContentProps {
   errors: (key: string) => ErrorMap;
   forwardTargets: Record<string, string>;
   visibleTerminals: TerminalView[];
+  sseConnected: boolean;
   terminals: TerminalView[];
   terminalsAvailable: boolean;
   selectedTerminalId: string | null;
@@ -89,6 +90,7 @@ export function BoardContent(props: BoardContentProps) {
         errors={props.errors}
         forwardTargets={props.forwardTargets}
         visibleTerminals={props.visibleTerminals}
+        sseConnected={props.sseConnected}
         onSelectItem={props.onSelectItem}
         onCloseFile={props.onCloseFile}
         onOpenFile={props.onOpenFile}

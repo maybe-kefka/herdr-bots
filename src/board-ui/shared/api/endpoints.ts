@@ -79,6 +79,7 @@ export interface BoardLifecyclePayload {
   idleGraceMs: number;
   shutdownAt: string | null;
   staleBuild?: boolean;
+  activeWork?: { deliveringAsks?: number; activeTasks?: number };
   reason?: "reset" | "update";
 }
 

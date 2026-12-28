@@ -35,6 +35,7 @@ export abstract class BoardServerWorkspaceRoutes extends BoardServerLaunchRoutes
       const body = await readJsonBody(req);
       const result = this.registerWorkspace(body.home);
       if (body.persist === true) this.persistInstance();
+      this.syncActiveWork();
       this.refreshArtifacts(true, "update");
       this.broadcastItems();
       sendJson(res, 200, {
@@ -48,6 +49,7 @@ export abstract class BoardServerWorkspaceRoutes extends BoardServerLaunchRoutes
     if (pathname === "/api/workspaces/remove" && method === "POST") {
       const body = await readJsonBody(req);
       const result = this.removeWorkspace(body.home);
+      this.syncActiveWork();
       this.refreshArtifacts(true, "update");
       this.broadcastItems();
       sendJson(res, 200, { ...this.registry.snapshot(), ...result });
@@ -107,6 +109,7 @@ export abstract class BoardServerWorkspaceRoutes extends BoardServerLaunchRoutes
       this.sessions.set(sessionId, lease);
       this.everAcquired = true;
       this.clearIdleShutdown();
+      this.syncActiveWork(false);
       this.publishLifecycle();
       sendJson(res, 200, { ok: true, sessionId, activeSessions: this.sessions.size, autoShutdown: this.autoShutdown });
       return true;
@@ -116,7 +119,7 @@ export abstract class BoardServerWorkspaceRoutes extends BoardServerLaunchRoutes
       const body = await readJsonBody(req);
       const sessionId = this.validateSessionId(body.sessionId);
       this.sessions.delete(sessionId);
-      this.scheduleIdleShutdown();
+      this.syncActiveWork();
       this.publishLifecycle();
       sendJson(res, 200, { ok: true, sessionId, activeSessions: this.sessions.size, autoShutdown: this.autoShutdown });
       return true;
@@ -154,6 +157,7 @@ export abstract class BoardServerWorkspaceRoutes extends BoardServerLaunchRoutes
         sendJson(res, status, { error: message });
         return true;
       }
+      this.syncActiveWork();
       this.broadcastItems();
       sendJson(res, 200, { item, saved: true });
       setImmediate(() => this.processDeliveries());
@@ -201,6 +205,7 @@ export abstract class BoardServerWorkspaceRoutes extends BoardServerLaunchRoutes
         };
       }
       const updated = writeBoardItem(registered, item);
+      this.syncActiveWork();
       this.broadcastItems();
       sendJson(res, 200, { item: updated });
       setImmediate(() => this.processDeliveries());

@@ -176,7 +176,7 @@ export interface TaskRecord {
   readonly doneAt?: string;
 }
 
-export type TaskAction = "handoff" | "reply" | "done" | "followup";
+export type TaskAction = "handoff" | "reply" | "done" | "followup" | "dispatch";
 
 export type TaskActor =
   | { readonly kind: "human"; readonly label?: string }
@@ -263,6 +263,10 @@ export function checkTaskPermission(task: TaskRecord, actor: TaskActor, action: 
   }
   if (actor.kind === "human") return { ok: true };
   if (actor.kind === "worker") {
+    const worker = task.roles.find((role): role is TaskWorkerRole => role.role === "worker" && role.id === actor.workerId);
+    if (worker && (worker.ownerEpoch !== task.ownerEpoch || worker.status === "archived")) {
+      return { ok: false, code: "forbidden", error: `Worker binding for owner epoch ${worker.ownerEpoch} is no longer valid` };
+    }
     return { ok: false, code: "forbidden", error: "Worker cannot perform task owner actions; report [RESULT]/[BLOCKED] to your starter" };
   }
   if (actor.kind === "stale-owner") {

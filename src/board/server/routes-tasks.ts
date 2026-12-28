@@ -135,6 +135,7 @@ export abstract class BoardServerTaskRoutes extends BoardServerWorkspaceRoutes {
     if (segments.length === 1 && first === "create" && method === "POST") {
       const body = await readJsonBody(req, TASK_CREATE_BODY_LIMIT);
       const created = await createTaskEntry(context, this.parseCreateTaskBody(body));
+      this.syncActiveWork();
       this.broadcastTasks(created);
       sendJson(res, 200, created);
       return true;
@@ -142,6 +143,7 @@ export abstract class BoardServerTaskRoutes extends BoardServerWorkspaceRoutes {
     if (segments.length === 1 && ["handoff", "reply", "done", "followup"].includes(first) && method === "POST") {
       const body = await readJsonBody(req);
       const updated = await this.applyTaskAction(context, first, requireTaskId(body.taskId), body);
+      this.syncActiveWork();
       this.broadcastTasks(updated);
       sendJson(res, 200, updated);
       return true;
@@ -190,6 +192,7 @@ export abstract class BoardServerTaskRoutes extends BoardServerWorkspaceRoutes {
       }
       const body = await readJsonBody(req);
       const updated = await this.applyTaskAction(context, action, first, body);
+      this.syncActiveWork();
       this.broadcastTasks(updated);
       sendJson(res, 200, updated);
       return true;

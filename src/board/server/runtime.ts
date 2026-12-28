@@ -144,6 +144,7 @@ export class BoardServerRuntime extends BoardServerTerminalStreamRoutes implemen
     mkdirSync(this.paths.itemsDir, { recursive: true, mode: 0o700 });
     this.loadWorkspaces();
     this.persistWorkspaces();
+    this.syncActiveWork(false);
     this.initializeArtifacts();
     this.httpServer = createServer((req, res) => {
       void this.handleRequest(req, res).catch((error) => {
@@ -230,7 +231,7 @@ export class BoardServerRuntime extends BoardServerTerminalStreamRoutes implemen
     const pollMs = this.options.pollIntervalMs ?? 5000;
     const graceSweepMs = Math.max(25, Math.floor(this.idleGraceMs / 2));
     const sweepMs = this.options.sessionSweepIntervalMs ?? Math.max(25, Math.min(pollMs, graceSweepMs));
-    this.sessionSweep = setInterval(() => this.reclaimSessions(), sweepMs);
+    this.sessionSweep = setInterval(() => { this.reclaimSessions(); this.syncActiveWork(); }, sweepMs);
     this.sessionSweep.unref?.();
     this.publishedLifecycleSignature = JSON.stringify(this.lifecycleSnapshot());
     this.buildMonitor = setInterval(() => {

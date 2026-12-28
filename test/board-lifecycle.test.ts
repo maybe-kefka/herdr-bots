@@ -166,7 +166,11 @@ test("persist endpoint and explicit board reuse promote an auto-managed instance
   assert.deepEqual(await health(info), {
     ok: true, pid: process.pid, home, port: info.port,
     autoShutdown: false, activeSessions: 0, sessions: [], idleGraceMs: 600, shutdownAt: null, staleBuild: false,
-    lifecycle: { activeSessions: 0, sessions: [], autoShutdown: false, idleGraceMs: 600, shutdownAt: null, staleBuild: false },
+    activeWork: { deliveringAsks: 0, activeTasks: 0 },
+    lifecycle: {
+      activeSessions: 0, sessions: [], autoShutdown: false, idleGraceMs: 600, shutdownAt: null, staleBuild: false,
+      activeWork: { deliveringAsks: 0, activeTasks: 0 },
+    },
   });
   await controller.stop();
 

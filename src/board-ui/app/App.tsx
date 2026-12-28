@@ -223,6 +223,7 @@ export function App() {
           errors={drafts.getErrors}
           forwardTargets={forwardTargets}
           visibleTerminals={visibleTerminals}
+          sseConnected={sseConnected}
           terminals={terminals}
           terminalsAvailable={terminalsAvailable}
           selectedTerminalId={selectedTerminalId}

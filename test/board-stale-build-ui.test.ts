@@ -20,6 +20,7 @@ test("web lifecycle defaults to staleBuild false and merges fresh, nested and pa
   assert.equal(DEFAULT_LIFECYCLE.staleBuild, false);
   assert.deepEqual(DEFAULT_LIFECYCLE, {
     activeSessions: 0, sessions: [], autoShutdown: false, idleGraceMs: 0, shutdownAt: null, staleBuild: false,
+    activeWork: { deliveringAsks: 0, activeTasks: 0 },
   });
 
   const drifted = mergeLifecycle(DEFAULT_LIFECYCLE, {
@@ -27,6 +28,7 @@ test("web lifecycle defaults to staleBuild false and merges fresh, nested and pa
   });
   assert.deepEqual(drifted, {
     activeSessions: 2, sessions: [], autoShutdown: true, idleGraceMs: 30000, shutdownAt: "2026-01-01T00:00:30.000Z", staleBuild: true,
+    activeWork: { deliveringAsks: 0, activeTasks: 0 },
   });
 
   const nested = mergeLifecycle(drifted, {
@@ -34,6 +36,7 @@ test("web lifecycle defaults to staleBuild false and merges fresh, nested and pa
   });
   assert.deepEqual(nested, {
     activeSessions: 1, sessions: [], autoShutdown: false, idleGraceMs: 1000, shutdownAt: null, staleBuild: false,
+    activeWork: { deliveringAsks: 0, activeTasks: 0 },
   });
 
   const partial = mergeLifecycle(drifted, { activeSessions: 3 });
@@ -44,6 +47,12 @@ test("web lifecycle defaults to staleBuild false and merges fresh, nested and pa
   assert.equal(unchanged, drifted);
   const badge = connectionBadgeInfo(drifted, Date.parse("2026-01-01T00:00:00.000Z"));
   assert.equal(badge.tone, "active");
+
+  const activeWork = mergeLifecycle(DEFAULT_LIFECYCLE, {
+    lifecycle: { activeWork: { deliveringAsks: 1, activeTasks: 2 } },
+  });
+  assert.deepEqual(activeWork.activeWork, { deliveringAsks: 1, activeTasks: 2 });
+  assert.match(connectionBadgeInfo({ ...activeWork, autoShutdown: true }, 0).title, /保持运行/);
 });
 
 test("staleBuild notice is absent for false and carries the exact restart command for true", () => {
