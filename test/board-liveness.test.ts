@@ -1,0 +1,346 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test, { type TestContext } from "node:test";
+import { boardItemFile, createBoardItem } from "../dist/board/store/index.js";
+import { createBoardServer, type BoardServerController } from "../dist/board/server/index.js";
+import { setupHome } from "../dist/runner/index.js";
+import { installFakeHc } from "./support/fake-hc.mjs";
+
+type FakeTerminal = Record<string, any>;
+
+function cleanEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...base };
+  const isolatedBoardPort = base.BOTS_BOARD_PORT;
+  for (const key of Object.keys(env)) {
+    if (/^BOTS_/i.test(key) || key === "HERDR_BOTS_HOME" || /^HC_/i.test(key)) delete env[key];
+  }
+  if (isolatedBoardPort) env.BOTS_BOARD_PORT = isolatedBoardPort;
+  return env;
+}
+
+async function waitUntil<T>(fn: () => T | Promise<T>, predicate: (value: T) => boolean, label: string, timeoutMs = 4000) {
+  const deadline = Date.now() + timeoutMs;
+  let last: T | undefined;
+  while (Date.now() < deadline) {
+    last = await fn();
+    if (predicate(last)) return last;
+    await new Promise(resolvePromise => setTimeout(resolvePromise, 25));
+  }
+  throw new Error(`timed out waiting for ${label}; last=${JSON.stringify(last)}`);
+}
+
+function fixture(t: TestContext) {
+  const root = mkdtempSync(join(tmpdir(), "hb-board-liveness-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const home = join(root, "home");
+  setupHome({ homeDir: home });
+  const fake = installFakeHc(root);
+  const env = fake.env({ ...cleanEnv(), FAKE_HC_CONNECT_EVENTS: "1" });
+  function terminal(address: string, overrides: FakeTerminal = {}): FakeTerminal {
+    return {
+      address,
+      name: address.replace(/^.*\//, ""),
+      cwd: home,
+      state: "live",
+      status: { app: "fixture", state: "idle" },
+      cols: 80,
+      rows: 24,
+      labels: {},
+      ...overrides,
+    };
+  }
+  function seed(terminals: FakeTerminal[]) {
+    fake.writeState({ seq: 9000, terminals });
+    fake.clearLogs();
+  }
+  function labels(address: string): Record<string, string> {
+    return fake.readState().terminals.find((entry: FakeTerminal) => entry.address === address)?.labels ?? {};
+  }
+  function delivered(): Array<{ target: string; text: string }> {
+    return fake.logs().filter((entry: FakeTerminal) => entry.cmd === "send-delivered");
+  }
+  function sendAttempts(target: string): number {
+    return fake.logs().filter((entry: FakeTerminal) => entry.cmd === "send"
+      && Array.isArray(entry.args) && entry.args.includes(target)).length;
+  }
+  return { root, home, fake, env, terminal, seed, labels, delivered, sendAttempts };
+}
+
+async function startBoard(
+  t: TestContext,
+  options: Parameters<typeof createBoardServer>[0],
+): Promise<{ controller: BoardServerController; info: { url: string; token: string } }> {
+  const controller = createBoardServer({
+    host: "127.0.0.1",
+    port: 0,
+    hcEnabled: true,
+    pollIntervalMs: 5000,
+    deliveryIntervalMs: 5000,
+    ...options,
+  });
+  const info = await controller.start();
+  t.after(async () => { await controller.stop(); });
+  return { controller, info };
+}
+
+async function livenessInfo(info: { url: string; token: string }): Promise<Record<string, any>> {
+  const response = await fetch(`${info.url}/api/liveness`, {
+    headers: { Authorization: `Bearer ${info.token}` },
+  });
+  assert.equal(response.status, 200);
+  return await response.json() as Record<string, any>;
+}
+
+test("liveness options default on, support disabling and stop cleanup", async t => {
+  const fx = fixture(t);
+  fx.seed([
+    fx.terminal("t-owner", { labels: { kind: "agent", role: "leader", scope: "s-owner" } }),
+    fx.terminal("t-worker", { labels: { kind: "agent", owner: "t-owner", scope: "s-worker", "bots.inbox_seq": "1" } }),
+  ]);
+
+  const defaults = await startBoard(t, { home: fx.home, env: fx.env, hcEnabled: false });
+  const defaultInfo = await livenessInfo(defaults.info);
+  assert.equal(defaultInfo.enabled, true);
+  assert.equal(defaultInfo.idleDebounceMs, 5000);
+  assert.equal(defaultInfo.checkIntervalMs, 1000);
+  await defaults.controller.stop();
+
+  const disabled = await startBoard(t, {
+    home: fx.home, env: fx.env, livenessEnabled: false, livenessIdleDebounceMs: 40, livenessCheckIntervalMs: 15,
+  });
+  const disabledInfo = await livenessInfo(disabled.info);
+  assert.equal(disabledInfo.enabled, false);
+  await new Promise(resolvePromise => setTimeout(resolvePromise, 180));
+  assert.equal(fx.delivered().length, 0);
+  assert.equal(fx.labels("t-worker")["bots.nudged_seq"], undefined);
+  await disabled.controller.stop();
+
+  const enabled = await startBoard(t, {
+    home: fx.home, env: fx.env, livenessIdleDebounceMs: 60, livenessCheckIntervalMs: 15,
+  });
+  await waitUntil(() => fx.labels("t-worker")["bots.nudged_seq"], value => value === "1", "nudge label");
+  await enabled.controller.stop();
+  const sendsBeforeStop = fx.delivered().length;
+  fx.fake.update(state => {
+    const worker = state.terminals.find((entry: FakeTerminal) => entry.address === "t-worker");
+    worker.labels["bots.inbox_seq"] = "2";
+  });
+  await new Promise(resolvePromise => setTimeout(resolvePromise, 220));
+  assert.equal(fx.delivered().length, sendsBeforeStop, "stopped board must not keep delivering");
+  assert.equal(fx.labels("t-worker")["bots.nudged_seq"], "1");
+});
+
+test("dynamic leaf eligibility covers leaf, self-run and finished-summary nodes while excluding non-targets", async t => {
+  const fx = fixture(t);
+  fx.seed([
+    fx.terminal("t-owner", { labels: { kind: "agent", role: "leader", scope: "s-owner" } }),
+    fx.terminal("t-leaf", { labels: { kind: "agent", owner: "t-owner", scope: "s-leaf", "bots.inbox_seq": "1" } }),
+    fx.terminal("t-self", { labels: { kind: "agent", reply_to: "t-owner", scope: "s-self", "bots.inbox_seq": "1" } }),
+    fx.terminal("t-mid", { labels: { kind: "agent", owner: "t-owner", scope: "s-mid", "bots.inbox_seq": "1" } }),
+    fx.terminal("t-child-done", {
+      labels: { kind: "agent", owner: "t-mid", "bots.inbox_seq": "1", "bots.progress_seq": "1", "bots.state": "replied" },
+    }),
+    fx.terminal("t-root", { labels: { kind: "agent", scope: "s-root", "bots.inbox_seq": "1" } }),
+    fx.terminal("t-remote-owner", { labels: { kind: "agent", owner: "machine/t9", scope: "s-r", "bots.inbox_seq": "1" } }),
+    fx.terminal("t-board", { labels: { kind: "board", owner: "t-owner", "bots.inbox_seq": "1" } }),
+    fx.terminal("t-link", { labels: { kind: "board-link", owner: "t-owner", "bots.inbox_seq": "1" } }),
+    fx.terminal("t-watch", { labels: { kind: "watcher", owner: "t-owner", "bots.inbox_seq": "1" } }),
+    fx.terminal("t-job-self", { labels: { kind: "job", owner: "t-owner", "bots.inbox_seq": "1" } }),
+    fx.terminal("t-noinput", { labels: { kind: "agent", owner: "t-owner", scope: "s-no", "bots.inbox_seq": "1", "bots.progress_seq": "1" } }),
+    fx.terminal("t-working", { status: { app: "fixture", state: "working" }, labels: { kind: "agent", owner: "t-owner", scope: "s-work", "bots.inbox_seq": "1" } }),
+    fx.terminal("t-blocked", { status: { app: "fixture", state: "blocked" }, labels: { kind: "agent", owner: "t-owner", scope: "s-block", "bots.inbox_seq": "1" } }),
+    fx.terminal("t-unknown", { status: null, labels: { kind: "agent", owner: "t-owner", scope: "s-unk", "bots.inbox_seq": "1" } }),
+    fx.terminal("machine/t-remote", { labels: { kind: "agent", owner: "t-owner", scope: "s-rem", "bots.inbox_seq": "1" } }),
+  ]);
+
+  await startBoard(t, { home: fx.home, env: fx.env, livenessIdleDebounceMs: 80, livenessCheckIntervalMs: 15 });
+  await waitUntil(() => ["t-leaf", "t-self", "t-mid"].every(address => fx.labels(address)["bots.nudged_seq"] === "1"),
+    value => value, "three nudges");
+
+  const nudge = (scope: string) =>
+    `[HARNESS_NUDGE] scope=${scope} | 你已结束当前轮次但尚未向 owner 回报或交棒，请调用 bots reply（或 bots send）回报结果或阻塞原因。`;
+  const delivered = fx.delivered();
+  assert.equal(delivered.filter(entry => entry.target === "t-leaf").length, 1);
+  assert.equal(delivered.find(entry => entry.target === "t-leaf")?.text, nudge("s-leaf"));
+  assert.equal(delivered.find(entry => entry.target === "t-self")?.text, nudge("s-self"));
+  assert.equal(delivered.find(entry => entry.target === "t-mid")?.text, nudge("s-mid"));
+
+  const excluded = ["t-owner", "t-root", "t-remote-owner", "t-board", "t-link", "t-watch", "t-job-self",
+    "t-noinput", "t-working", "t-blocked", "t-unknown", "machine/t-remote", "t-child-done"];
+  for (const address of excluded) {
+    assert.equal(fx.labels(address)["bots.nudged_seq"], undefined, `${address} must not be nudged`);
+    assert.equal(fx.labels(address)["bots.stalled_seq"], undefined, `${address} must not be stalled`);
+    assert.equal(delivered.some(entry => entry.target === address), false, `${address} must not receive any notice`);
+  }
+
+  await waitUntil(() => ["t-leaf", "t-self", "t-mid"].every(address => fx.labels(address)["bots.stalled_seq"] === "1"),
+    value => value, "three stalled reports");
+  const stalledFor = (target: string) => fx.delivered().find(entry =>
+    entry.target === "t-owner" && entry.text.includes(` target=${target} `));
+  assert.equal(stalledFor("t-leaf")?.text,
+    `[STALLED] scope=s-leaf target=t-leaf | 子代理在提醒后仍未回报，当前处于 idle，请检查 hc read t-leaf 或用 bots send 介入。`);
+  assert.equal(stalledFor("t-self")?.text,
+    `[STALLED] scope=s-self target=t-self | 子代理在提醒后仍未回报，当前处于 idle，请检查 hc read t-self 或用 bots send 介入。`);
+  assert.equal(stalledFor("t-mid")?.text,
+    `[STALLED] scope=s-mid target=t-mid | 子代理在提醒后仍未回报，当前处于 idle，请检查 hc read t-mid 或用 bots send 介入。`);
+  const totalSends = fx.delivered().length;
+  assert.equal(totalSends, 6);
+  await new Promise(resolvePromise => setTimeout(resolvePromise, 240));
+  assert.equal(fx.delivered().length, totalSends, "same input round must not be notified twice");
+});
+
+test("active wait sets suppress notices until each dependency clears and non-idle states do not accumulate", async t => {
+  const fx = fixture(t);
+  fx.seed([
+    fx.terminal("t-owner", { labels: { kind: "agent", role: "leader", scope: "s-owner" } }),
+    fx.terminal("t-wait-child", { labels: { kind: "agent", owner: "t-owner", scope: "s-wait-child", "bots.inbox_seq": "1" } }),
+    fx.terminal("t-live-child", { status: { app: "fixture", state: "working" }, labels: { kind: "agent", owner: "t-wait-child", "bots.inbox_seq": "1" } }),
+    fx.terminal("t-wait-job", { labels: { kind: "agent", owner: "t-owner", scope: "s-wait-job", "bots.inbox_seq": "1" } }),
+    fx.terminal("t-live-job", { labels: { kind: "job", owner: "t-wait-job", "bots.inbox_seq": "1" } }),
+    fx.terminal("t-wait-ask", { labels: { kind: "agent", owner: "t-owner", scope: "s-wait-ask", "bots.inbox_seq": "1" } }),
+    fx.terminal("t-status", { status: { app: "fixture", state: "working" }, labels: { kind: "agent", owner: "t-owner", scope: "s-status", "bots.inbox_seq": "1" } }),
+  ]);
+  const ask = createBoardItem({ home: fx.home, title: "waiting ask", replyTo: "t-wait-ask", env: fx.env });
+  await startBoard(t, { home: fx.home, env: fx.env, livenessIdleDebounceMs: 100, livenessCheckIntervalMs: 20 });
+
+  await new Promise(resolvePromise => setTimeout(resolvePromise, 340));
+  for (const address of ["t-wait-child", "t-wait-job", "t-wait-ask", "t-status"]) {
+    assert.equal(fx.labels(address)["bots.nudged_seq"], undefined, `${address} must wait`);
+    assert.equal(fx.delivered().some(entry => entry.target === address), false);
+  }
+
+  fx.fake.update(state => {
+    const child = state.terminals.find((entry: FakeTerminal) => entry.address === "t-live-child");
+    child.state = "finished";
+    child.exit_code = 0;
+  });
+  await waitUntil(() => fx.labels("t-wait-child")["bots.nudged_seq"], value => value === "1", "child wait cleared");
+  assert.equal(fx.labels("t-wait-job")["bots.nudged_seq"], undefined);
+  assert.equal(fx.labels("t-wait-ask")["bots.nudged_seq"], undefined);
+
+  fx.fake.update(state => {
+    const job = state.terminals.find((entry: FakeTerminal) => entry.address === "t-live-job");
+    job.state = "finished";
+    job.exit_code = 0;
+  });
+  await waitUntil(() => fx.labels("t-wait-job")["bots.nudged_seq"], value => value === "1", "job wait cleared");
+  assert.equal(fx.labels("t-wait-ask")["bots.nudged_seq"], undefined);
+
+  rmSync(boardItemFile(fx.home, ask.id), { force: true });
+  await waitUntil(() => fx.labels("t-wait-ask")["bots.nudged_seq"], value => value === "1", "open ask cleared");
+
+  fx.fake.update(state => {
+    const node = state.terminals.find((entry: FakeTerminal) => entry.address === "t-status");
+    node.status = { app: "fixture", state: "blocked" };
+  });
+  await new Promise(resolvePromise => setTimeout(resolvePromise, 260));
+  assert.equal(fx.labels("t-status")["bots.nudged_seq"], undefined, "working and blocked must not accumulate idle time");
+  fx.fake.update(state => {
+    const node = state.terminals.find((entry: FakeTerminal) => entry.address === "t-status");
+    node.status = { app: "fixture", state: "done" };
+  });
+  await waitUntil(() => fx.labels("t-status")["bots.nudged_seq"], value => value === "1", "done status nudge");
+});
+
+test("crash reports arrive immediately with exit details and restart resumes from persisted labels", async t => {
+  const fx = fixture(t);
+  fx.seed([
+    fx.terminal("t-owner", { labels: { kind: "agent", role: "leader", scope: "s-owner" } }),
+    fx.terminal("t-crash", {
+      state: "finished", status: null, exit_code: 7, reason: "exited",
+      labels: { kind: "agent", owner: "t-owner", scope: "s-crash", "bots.inbox_seq": "1" },
+    }),
+    fx.terminal("t-error", {
+      status: { app: "fixture", state: "error" },
+      labels: { kind: "agent", reply_to: "t-owner", scope: "s-err", "bots.inbox_seq": "1" },
+    }),
+  ]);
+  await startBoard(t, { home: fx.home, env: fx.env, livenessIdleDebounceMs: 3000, livenessCheckIntervalMs: 20 });
+  await waitUntil(() => fx.labels("t-crash")["bots.stalled_seq"] === "1" && fx.labels("t-error")["bots.stalled_seq"] === "1",
+    value => value, "immediate crash reports", 1200);
+  const crashTexts = fx.delivered().filter(entry => entry.target === "t-owner").map(entry => entry.text);
+  assert.deepEqual(crashTexts.sort(), [
+    "[CRASHED] scope=s-err target=t-error exit=error | 子代理在回报前已退出/异常，请检查并处理。",
+    "[CRASHED] scope=s-crash target=t-crash exit=7 | 子代理在回报前已退出/异常，请检查并处理。",
+  ].sort());
+  assert.equal(fx.labels("t-crash")["bots.nudged_seq"], undefined);
+  assert.equal(fx.labels("t-error")["bots.nudged_seq"], undefined);
+  assert.equal(fx.delivered().some(entry => entry.text.includes("[HARNESS_NUDGE]")), false);
+  await new Promise(resolvePromise => setTimeout(resolvePromise, 160));
+  assert.equal(fx.delivered().length, 2, "crash reports must not repeat");
+
+  const fx2 = fixture(t);
+  fx2.seed([
+    fx2.terminal("t-owner", { labels: { kind: "agent", role: "leader", scope: "s-owner" } }),
+    fx2.terminal("t-done", { labels: { kind: "agent", owner: "t-owner", scope: "s-done", "bots.inbox_seq": "1", "bots.nudged_seq": "1", "bots.stalled_seq": "1" } }),
+    fx2.terminal("t-half", { labels: { kind: "agent", owner: "t-owner", scope: "s-half", "bots.inbox_seq": "1", "bots.nudged_seq": "1" } }),
+    fx2.terminal("t-fresh", { labels: { kind: "agent", owner: "t-owner", scope: "s-fresh", "bots.inbox_seq": "1" } }),
+  ]);
+  await startBoard(t, { home: fx2.home, env: fx2.env, livenessIdleDebounceMs: 80, livenessCheckIntervalMs: 15 });
+  await waitUntil(() => fx2.labels("t-half")["bots.stalled_seq"] === "1"
+    && fx2.labels("t-fresh")["bots.nudged_seq"] === "1"
+    && fx2.labels("t-fresh")["bots.stalled_seq"] === "1", value => value, "restart notices");
+  const noticeTargets = fx2.delivered().map(entry => `${entry.target}:${entry.text.split(" ")[0]}`).sort();
+  assert.deepEqual(noticeTargets, [
+    "t-fresh:[HARNESS_NUDGE]",
+    "t-owner:[STALLED]",
+    "t-owner:[STALLED]",
+  ].sort());
+  assert.equal(fx2.delivered().some(entry => entry.text.includes("target=t-done")), false);
+  await new Promise(resolvePromise => setTimeout(resolvePromise, 220));
+  assert.equal(fx2.delivered().length, 3);
+});
+
+test("failed liveness delivery is diagnosable and not retried every tick", async t => {
+  const fx = fixture(t);
+  fx.seed([
+    fx.terminal("t-owner", { labels: { kind: "agent", role: "leader", scope: "s-owner" } }),
+    fx.terminal("t-orphan", { labels: { kind: "agent", owner: "t-missing", scope: "s-orphan", "bots.inbox_seq": "1" } }),
+  ]);
+  const { info } = await startBoard(t, { home: fx.home, env: fx.env, livenessIdleDebounceMs: 70, livenessCheckIntervalMs: 15 });
+  await waitUntil(() => fx.labels("t-orphan")["bots.nudged_seq"], value => value === "1", "orphan nudge");
+  await waitUntil(async () => {
+    const data = await livenessInfo(info);
+    return { entries: data.diagnostics ?? [] };
+  }, value => value.entries.some((entry: FakeTerminal) => entry.kind === "stalled" && entry.address === "t-orphan"),
+  "stalled delivery diagnostic");
+  const data = await livenessInfo(info);
+  const diagnostic = data.diagnostics.find((entry: FakeTerminal) => entry.kind === "stalled" && entry.address === "t-orphan");
+  assert.equal(diagnostic.target, "t-missing");
+  assert.equal(diagnostic.inboxSeq, 1);
+  assert.match(diagnostic.error, /not_found|not found/i);
+  assert.equal(fx.labels("t-orphan")["bots.stalled_seq"], undefined);
+  assert.equal(fx.sendAttempts("t-missing"), 1);
+  await new Promise(resolvePromise => setTimeout(resolvePromise, 420));
+  assert.equal(fx.sendAttempts("t-missing"), 1, "failed delivery must not spam retries");
+  const repeats = (await livenessInfo(info)).diagnostics.filter((entry: FakeTerminal) =>
+    entry.kind === "stalled" && entry.address === "t-orphan");
+  assert.equal(repeats.length, 1);
+});
+
+test("new input starts a fresh round and advancing progress stops notifications", async t => {
+  const fx = fixture(t);
+  fx.seed([
+    fx.terminal("t-owner", { labels: { kind: "agent", role: "leader", scope: "s-owner" } }),
+    fx.terminal("t-worker", { labels: { kind: "agent", owner: "t-owner", scope: "s-worker", "bots.inbox_seq": "1" } }),
+  ]);
+  await startBoard(t, { home: fx.home, env: fx.env, livenessIdleDebounceMs: 70, livenessCheckIntervalMs: 15 });
+  await waitUntil(() => fx.labels("t-worker")["bots.stalled_seq"] === "1", value => value, "first round stalled");
+  fx.fake.update(state => {
+    const worker = state.terminals.find((entry: FakeTerminal) => entry.address === "t-worker");
+    worker.labels["bots.inbox_seq"] = "2";
+  });
+  await waitUntil(() => fx.labels("t-worker")["bots.nudged_seq"] === "2", value => value, "second round nudge");
+  await waitUntil(() => fx.labels("t-worker")["bots.stalled_seq"] === "2", value => value, "second round stalled");
+  assert.equal(fx.delivered().filter(entry => entry.target === "t-worker").length, 2);
+  fx.fake.update(state => {
+    const worker = state.terminals.find((entry: FakeTerminal) => entry.address === "t-worker");
+    worker.labels["bots.progress_seq"] = "2";
+    worker.labels["bots.state"] = "replied";
+  });
+  const sendsAfterReply = fx.delivered().length;
+  await new Promise(resolvePromise => setTimeout(resolvePromise, 240));
+  assert.equal(fx.delivered().length, sendsAfterReply);
+});

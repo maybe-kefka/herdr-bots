@@ -28,7 +28,7 @@ export async function waitFor(predicate, label, timeoutMs = 15000) {
   throw new Error(`Timed out waiting for ${label}${lastError ? `: ${lastError.message}` : ""}`);
 }
 
-export function createFauxFixture(t) {
+export function createFauxFixture(t, options = {}) {
   const root = mkdtempSync(join(tmpdir(), "hb-faux-"));
   const suffix = randomUUID().slice(0, 8);
   const prefix = `fx-${suffix}`;
@@ -37,6 +37,8 @@ export function createFauxFixture(t) {
   const target = join(root, "target");
   const logsDir = join(root, "logs");
   for (const dir of [home, workspace, target, logsDir]) mkdirSync(dir, { recursive: true });
+  const isolateHc = Boolean(options.isolateHc);
+  const hcRoot = join(root, "hc");
 
   const baseEnv = {};
   for (const [key, value] of Object.entries(process.env)) {
@@ -50,6 +52,16 @@ export function createFauxFixture(t) {
     HERDR_BOTS_HOME: workspace,
     PI_OFFLINE: "1",
   });
+  if (isolateHc) {
+    for (const dir of ["config", "state", "run", "cache"]) mkdirSync(join(hcRoot, dir), { recursive: true, mode: 0o700 });
+    Object.assign(baseEnv, {
+      HC_SESSION: `hb-${prefix}`,
+      XDG_CONFIG_HOME: join(hcRoot, "config"),
+      XDG_STATE_HOME: join(hcRoot, "state"),
+      XDG_RUNTIME_DIR: join(hcRoot, "run"),
+      XDG_CACHE_HOME: join(hcRoot, "cache"),
+    });
+  }
 
   const trackedIds = new Set();
   const runIds = new Set();
@@ -294,6 +306,9 @@ export default {
         if (res.status === 0) break;
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
       }
+    }
+    if (isolateHc) {
+      spawnSync("hc", ["server", "stop", "--json"], { env: baseEnv, encoding: "utf8", timeout: 10000 });
     }
     rmSync(root, { recursive: true, force: true });
   }
