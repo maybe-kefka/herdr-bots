@@ -8,6 +8,9 @@ import {
   taskAttachments, taskOwner, taskOwnerLabel, taskPrimaryImage, taskStatusMeta,
 } from "../../entities/task/model.js";
 import type { TaskRecord } from "../../entities/task/types.js";
+import { buildTimelineItems } from "./floors.js";
+import { TaskAskSlot } from "./TaskAskSlot.js";
+import { TaskFloorRow } from "./TaskFloorRow.js";
 import { TimelineRow } from "./TimelineRow.js";
 
 const BACKDROP = "fixed inset-0 z-[60] flex items-center justify-center bg-[rgba(15,23,42,0.45)] p-4";
@@ -51,6 +54,7 @@ export function TaskDetailModal({
   const attachments = taskAttachments(task);
   const image = taskPrimaryImage(task);
   const isDone = task.status === "done";
+  const timelineItems = buildTimelineItems(task);
 
   const submitFollowup = async () => {
     const message = followup.trim();
@@ -179,10 +183,29 @@ export function TaskDetailModal({
               <span class="h-px flex-1 bg-hairline" />
             </div>
             <div class="flex flex-col gap-3" data-task-timeline="true">
-              {task.timeline.filter(event => event.kind !== "created").map(event => (
-                <TimelineRow key={event.id} event={event} task={task} onOpenTerminal={onOpenTerminal} />
-              ))}
-              {task.timeline.filter(event => event.kind !== "created").length === 0 ? (
+              {timelineItems.map(item => {
+                if (item.kind === "floor") {
+                  return (
+                    <TaskFloorRow
+                      key={`floor-${item.floor.key}`}
+                      floor={item.floor}
+                      onOpenTerminal={onOpenTerminal}
+                    />
+                  );
+                }
+                if (item.kind === "ask") {
+                  return <TaskAskSlot key={item.event.id} event={item.event} />;
+                }
+                return (
+                  <TimelineRow
+                    key={item.event.id}
+                    event={item.event}
+                    task={task}
+                    onOpenTerminal={onOpenTerminal}
+                  />
+                );
+              })}
+              {timelineItems.length === 0 ? (
                 <div class={EMPTY_STATE_COMPACT}>暂无时间线事件</div>
               ) : null}
             </div>
