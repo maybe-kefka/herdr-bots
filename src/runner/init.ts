@@ -36,7 +36,7 @@ export function initBot(
     const templateDir = join(paths.templatesDir, options.template);
     if (!existsSync(templateDir)) {
       throw new Error(
-        `Unknown bot template "${options.template}" (looked in ${paths.templatesDir}). Available templates: console, coordinator`
+        `Unknown bot template "${options.template}" (looked in ${paths.templatesDir}). Available templates: console, coordinator, supervisor, router`
       );
     }
     mkdirSync(join(botDir, "skills"), { recursive: true });

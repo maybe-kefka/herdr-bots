@@ -8,4 +8,5 @@ export * from "./delivery.js";
 export * from "./assets.js";
 export * from "./artifacts.js";
 export * from "./catalog.js";
+export * from "./task-handlers.js";
 export { WorkspaceRegistry, type RegisterWorkspaceResult, type RemoveWorkspaceResult } from "./workspaces.js";

@@ -6,6 +6,7 @@ import { readJsoncFile } from "./jsonc.js";
 import { resolveBotsPaths } from "./paths.js";
 import { isToolName, isToolPathEntry } from "./tool-names.js";
 import { resolveControlledToolPath } from "./tool-paths.js";
+import { parseTaskHandler } from "./task-handler.js";
 
 const VALID_MODES = new Set<string>(["ro", "rw"]);
 const VALID_SPAWN = new Set<string>(["allowed", "forbidden"]);
@@ -109,6 +110,7 @@ export function loadBotFromDir(
   if (raw.board !== undefined && typeof raw.board !== "boolean") {
     throw new Error(`Invalid board in ${configFile}: expected a boolean.`);
   }
+  const taskHandler = parseTaskHandler(raw.taskHandler, `Invalid taskHandler in ${configFile}`);
 
   const piTools: string[] = [];
   const toolPaths: string[] = [];
@@ -155,6 +157,7 @@ export function loadBotFromDir(
     inheritCwdContext: raw.inheritCwdContext !== false,
     includeBotsSkill: raw.includeBotsSkill !== false,
     board: typeof raw.board === "boolean" ? raw.board : null,
+    taskHandler,
     skillPaths,
     tools: piTools.length > 0 ? piTools : null,
     toolPaths,

@@ -24,6 +24,7 @@ Inspect `bots config`, `bots config <bot> --json` or `bots config --role <team/r
 
 ## Delegate within your authority
 
+- **Task handlers**, declare `taskHandler: { session: "resident"|"per-task", capabilities: [...] }` in `bot.jsonc` and list live declarations across registered workspaces with `bots task handlers [--json]` (workspace, session, capabilities; default workspace first). Setup adds `supervisor` (resident: software-dev, code-review, release) with `--with-supervisor` and `router` (ro, spawn=forbidden, per-task routing) with `--with-router`; `--with-console` remains for existing scripts.
 - **In a team**, check `bots team show "$BOTS_CURRENT_TEAM"`, `BOTS_CURRENT_ROLE` and `BOTS_TEAM_SPAWN`. Read contracts in `BOTS_TEAM_DIR`. Use `bots resolve --role <role>` and `bots run --role <role>` only for allowed children. See **First assignment** in `references/choosing-a-team.md` via `bots --skill`.
 - **Outside a team**, check spawn permission. Preview `bots resolve <bot>` or `bots resolve <peer>:<bot>`, then use `bots run`. For a team, inspect `bots team resolve <team> --all --json` and preview the leader separately.
 - On preview and launch, match `--cwd`, `--scope`, `--bg --async --json` and `--task` or `--brief`. Verify `home`, `cwd`, `mode`, launch settings, `cliCommand.trust` and `watcher.owner`. Record `scope`, `owner`, `target`, `watcher` and the actual team `runId`. For `delivery=blocked`, let the operator handle the original prompt. The watcher resumes on idle within `--blocked-timeout` (default 300 seconds).

@@ -4,6 +4,7 @@ import type { Dirent } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
 import { loadConfig } from "../../config/local-config.js";
 import { cliEntryPath } from "../../workspace/paths.js";
+import { parseTaskHandler } from "../../workspace/task-handler.js";
 import { canonicalPath, isRecord } from "./paths.js";
 
 export { cliEntryPath } from "../../workspace/paths.js";
@@ -84,12 +85,19 @@ function parseBot(raw: unknown): WorkspaceCatalogBot | null {
   if (mode !== "ro" && mode !== "rw") return null;
   if (source !== "shared" && source !== "local") return null;
   if (spawn !== "allowed" && spawn !== "forbidden") return null;
+  let taskHandler;
+  try {
+    taskHandler = parseTaskHandler(raw.taskHandler, "taskHandler");
+  } catch {
+    return null;
+  }
   return {
     name,
     description: typeof description === "string" ? description : "",
     mode,
     source,
     spawn,
+    ...(taskHandler ? { taskHandler } : {}),
   };
 }
 

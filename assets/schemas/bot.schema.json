@@ -4,20 +4,105 @@
   "type": "object",
   "additionalProperties": false,
   "properties": {
-    "$schema": { "type": "string", "description": "供编辑器加载的离线 JSON Schema 路径，用于字段补全和格式校验。" },
-    "description": { "type": "string", "description": "Bot 的用途简介，显示在 bots ls 的列表中。" },
-    "role": { "type": "string", "description": "独立运行时使用的 hc 角色标签，默认为 Bot 目录名。团队运行时使用团队角色名。" },
-    "mode": { "enum": ["ro", "rw"], "default": "rw", "description": "默认权限模式。ro 用于只读审查，rw 用于读写任务。具体限制由 CLI 适配器实现。" },
-    "spawn": { "enum": ["allowed", "forbidden"], "default": "forbidden", "description": "是否允许派发子任务。forbidden 禁止派发，allowed 允许派发。团队角色还需在 spawn 中列出允许的下级。" },
-    "inheritCwdContext": { "type": "boolean", "default": true, "description": "控制目标目录原生指令和外部项目技能的默认加载行为。可在工作区配置中分别用 context.cwd 和 skills.cwd 覆盖。" },
-    "includeBotsSkill": { "type": "boolean", "default": true, "description": "是否注入随包提供的 bots-cli 技能，独立于 skills.bot 开关。" },
-    "board": { "type": "boolean", "description": "是否启用单实例 board：true 强制启用，false 禁用，省略时顶层启动在本机 hc 可用下默认启用并挂载到 bots-board（--parent <id> --outlive-parent --no-notify），向子进程透传不含 Token 的 BOTS_BOARD_URL。" },
+    "$schema": {
+      "type": "string",
+      "description": "供编辑器加载的离线 JSON Schema 路径，用于字段补全和格式校验。"
+    },
+    "description": {
+      "type": "string",
+      "description": "Bot 的用途简介，显示在 bots ls 的列表中。"
+    },
+    "role": {
+      "type": "string",
+      "description": "独立运行时使用的 hc 角色标签，默认为 Bot 目录名。团队运行时使用团队角色名。"
+    },
+    "mode": {
+      "enum": [
+        "ro",
+        "rw"
+      ],
+      "default": "rw",
+      "description": "默认权限模式。ro 用于只读审查，rw 用于读写任务。具体限制由 CLI 适配器实现。"
+    },
+    "spawn": {
+      "enum": [
+        "allowed",
+        "forbidden"
+      ],
+      "default": "forbidden",
+      "description": "是否允许派发子任务。forbidden 禁止派发，allowed 允许派发。团队角色还需在 spawn 中列出允许的下级。"
+    },
+    "inheritCwdContext": {
+      "type": "boolean",
+      "default": true,
+      "description": "控制目标目录原生指令和外部项目技能的默认加载行为。可在工作区配置中分别用 context.cwd 和 skills.cwd 覆盖。"
+    },
+    "includeBotsSkill": {
+      "type": "boolean",
+      "default": true,
+      "description": "是否注入随包提供的 bots-cli 技能，独立于 skills.bot 开关。"
+    },
+    "board": {
+      "type": "boolean",
+      "description": "是否启用单实例 board：true 强制启用，false 禁用，省略时顶层启动在本机 hc 可用下默认启用并挂载到 bots-board（--parent <id> --outlive-parent --no-notify），向子进程透传不含 Token 的 BOTS_BOARD_URL。"
+    },
+    "taskHandler": {
+      "type": "object",
+      "description": "可选的任务处理器声明：声明后该 Bot 计入已注册工作区的实时 Handler 目录，供 Board、发布选择器、router 与 bots task handlers 发现。",
+      "additionalProperties": false,
+      "required": [
+        "session",
+        "capabilities"
+      ],
+      "properties": {
+        "session": {
+          "enum": [
+            "resident",
+            "per-task"
+          ],
+          "description": "会话方式：resident 复用常驻终端服务多项任务；per-task 为每项任务使用专属终端。"
+        },
+        "capabilities": {
+          "type": "array",
+          "description": "处理器能力标签列表，供发布选择器与 router 按能力匹配。",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[^\\s\\x00-\\x1f\\x7f](?:[^\\x00-\\x1f\\x7f]*[^\\s\\x00-\\x1f\\x7f])?$",
+            "description": "非空能力标签，不含首尾空白、重复项或控制字符。"
+          }
+        }
+      }
+    },
     "skills": {
       "type": "array",
       "description": "除 Bot 自带 skills/ 外，额外加载的技能路径。支持绝对路径和相对 Bot 目录的路径。",
-      "items": { "type": "string", "pattern": "\\S", "description": "技能目录、技能集合目录或 SKILL.md 文件的路径。" }
+      "items": {
+        "type": "string",
+        "pattern": "\\S",
+        "description": "技能目录、技能集合目录或 SKILL.md 文件的路径。"
+      }
     },
-    "tools": { "type": ["array", "null"], "items": { "type": "string", "minLength": 1, "description": "Pi 工具名（如 read），或受控在 Bot 目录内的相对工具文件/目录路径（含路径分隔符或 .ts/.mts/.mjs/.js 扩展名，不能使用绝对路径或 ..）。" }, "description": "工具配置列表。工具标识符条目设置 Pi 原生工具白名单；路径条目额外加载 herdr-bots 工具文件或目录。省略、null 或空数组沿用默认行为。" },
-    "excludeTools": { "type": "array", "items": { "type": "string", "description": "要排除的 Pi 工具名。" }, "description": "额外禁用的 Pi 工具。默认排除 subagent 工具，只读模式还会自动排除 edit 和 write。" }
+    "tools": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "description": "Pi 工具名（如 read），或受控在 Bot 目录内的相对工具文件/目录路径（含路径分隔符或 .ts/.mts/.mjs/.js 扩展名，不能使用绝对路径或 ..）。"
+      },
+      "description": "工具配置列表。工具标识符条目设置 Pi 原生工具白名单；路径条目额外加载 herdr-bots 工具文件或目录。省略、null 或空数组沿用默认行为。"
+    },
+    "excludeTools": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "description": "要排除的 Pi 工具名。"
+      },
+      "description": "额外禁用的 Pi 工具。默认排除 subagent 工具，只读模式还会自动排除 edit 和 write。"
+    }
   }
 }

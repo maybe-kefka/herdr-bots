@@ -63,11 +63,13 @@ Plain \`--bg\` waits for initial task delivery and initializes the target \`bots
 
 \`\`\`sh
 bots setup --home . --with-console --with-coordinator
+bots setup --home . --with-supervisor --with-router
+bots task handlers --home . --json
 bots doctor --home .
 bots ls --home .
 \`\`\`
 
-Use Node.js 22.19+, hc and an authenticated coding CLI. Each template flag works independently. Plain setup creates the workspace alone. Setup refreshes offline schemas under \`runtime/schemas/\` and preserves existing configuration, bots and sessions. Use \`--extends <path>\` for a different initial parent or \`--ignore-repos\` to ignore repository memory.
+Use Node.js 22.19+, hc and an authenticated coding CLI. Each template flag works independently: \`--with-supervisor\` adds the resident project handler (capabilities \`software-dev\`, \`code-review\`, \`release\`) and \`--with-router\` adds the read-only per-task routing handler. \`--with-console\` remains supported for existing scripts and the console template; prefer \`--with-supervisor\` for new projects. Plain setup creates the workspace alone. Setup refreshes offline schemas under \`runtime/schemas/\` and preserves existing configuration, bots and sessions. Use \`--extends <path>\` for a different initial parent or \`--ignore-repos\` to ignore repository memory.
 
 - **Workspace selection.** Choose \`--home <dir>\` or \`-g|--global\` for the personal workspace \`~/.herdr-bots/\`. The two flags are mutually exclusive. Otherwise \`setup\` targets the current directory. Existing workspace selection uses \`$HERDR_BOTS_HOME\` then the nearest ancestor with \`.herdr-bots/\`. Ordinary projects skip the personal workspace.
 - **Execution directory.** \`--cwd\` sets where the agent works. Single-bot \`run\`/\`resolve\`, non-session \`skills\`/\`tools\`, teams, child roles and \`-g\` all default to the caller's current directory. An explicit \`--cwd <dir>\` overrides it, including \`--cwd <botDir>\`.
@@ -98,14 +100,15 @@ Use Node.js 22.19+, hc and an authenticated coding CLI. Each template flag works
 ## Create bots and teams
 
 \`\`\`sh
-bots init <name> [--local] [--template console|coordinator] [--mode ro|rw] [--spawn allowed|forbidden] [--description <text>]
+bots init <name> [--local] [--template console|coordinator|supervisor|router] [--mode ro|rw] [--spawn allowed|forbidden] [--description <text>]
+bots task handlers [--json]
 bots team ls [--json]
 bots team init <team> [--bot <bot-ref>] [--local]
 bots team show <team> [--json]
 bots team resolve <team> [--role <role> | --all] [--cwd <dir>] [--json]
 \`\`\`
 
-[Author a bot](${botGuide.href}) for reusable instructions and skills. [Configure a team](${teamsGuide.href}) to bind existing bots to roles. Roles can narrow permissions. Each child must be reachable from the leader. Use \`roles["team/role"]\` in local config to override the bot, launch, trust or base context.
+Declare optional \`taskHandler: { session: "resident"|"per-task", capabilities: [...] }\` in \`bot.jsonc\` so registered workspaces discover the bot; \`bots task handlers --json\` and the Board share the live catalog ordered with the default workspace first. [Author a bot](${botGuide.href}) for reusable instructions and skills. [Configure a team](${teamsGuide.href}) to bind existing bots to roles. Roles can narrow permissions. Each child must be reachable from the leader. Use \`roles["team/role"]\` in local config to override the bot, launch, trust or base context.
 
 ## Read and write durable knowledge
 

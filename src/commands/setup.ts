@@ -13,6 +13,8 @@ export function registerSetupCommand(program: Command): void {
     .option("--migrate", "Back up and rename bot memory.local.md files to AGENTS.local.md", false)
     .option("--ignore-repos", "Add repos/ to .herdr-bots/.gitignore (recommended for public repos)", false)
     .option("--with-console", "Scaffold the user-facing console bot (mode=rw, spawn=allowed)", false)
+    .option("--with-supervisor", "Scaffold the resident project supervisor handler (software-dev, code-review, release)", false)
+    .option("--with-router", "Scaffold the per-task read-only routing handler (capabilities: routing)", false)
     .option("--with-coordinator", "Scaffold the project coordinator bot (mode=rw, spawn=allowed)", false)
     .option("--json", "Output JSON", false)
     .action((opts) => {
@@ -23,6 +25,8 @@ export function registerSetupCommand(program: Command): void {
         migrate: Boolean(opts.migrate),
         ignoreRepos: Boolean(opts.ignoreRepos),
         withConsole: Boolean(opts.withConsole),
+        withSupervisor: Boolean(opts.withSupervisor),
+        withRouter: Boolean(opts.withRouter),
         withCoordinator: Boolean(opts.withCoordinator),
       });
 
@@ -42,6 +46,12 @@ export function registerSetupCommand(program: Command): void {
       console.log(`${action} local configuration: ${result.localConfigFile}`);
       if (result.createdConsole) {
         console.log(`Created console bot: ${result.botsDir}/console`);
+      }
+      if (result.createdSupervisor) {
+        console.log(`Created supervisor handler: ${result.botsDir}/supervisor`);
+      }
+      if (result.createdRouter) {
+        console.log(`Created router handler: ${result.botsDir}/router`);
       }
       if (result.createdCoordinator) {
         console.log(`Created root coordinator bot: ${result.botsDir}/coordinator`);

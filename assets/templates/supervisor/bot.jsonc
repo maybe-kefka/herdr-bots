@@ -1,0 +1,13 @@
+{
+  "$schema": "../../runtime/schemas/bot.schema.json",
+  "description": "Own software delivery, review and release for one project as a resident task handler",
+  "role": "supervisor",
+  "mode": "rw",
+  "spawn": "allowed",
+  "inheritCwdContext": true,
+  "skills": [],
+  "taskHandler": {
+    "session": "resident",
+    "capabilities": ["software-dev", "code-review", "release"]
+  }
+}
