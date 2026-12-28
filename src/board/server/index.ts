@@ -5,4 +5,8 @@ export type {
 } from "./types.js";
 export { MAX_TERMINAL_SEND_TEXT } from "./types.js";
 export type { BoardTerminalGroup, BoardTerminalSnapshot, BoardTerminalView } from "../shared/terminal-types.js";
+export type {
+  BoardCatalogCommand, BoardCatalogCommandResult, BoardCatalogExecutor, WorkspaceCatalog, WorkspaceCatalogBot,
+  WorkspaceCatalogIssue, WorkspaceCatalogTeam, WorkspaceCatalogTeamRole,
+} from "../store/catalog.js";
 export { classifyTerminal, buildTerminalView } from "./terminal-view.js";

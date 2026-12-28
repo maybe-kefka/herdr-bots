@@ -67,6 +67,46 @@ export function fetchWorkspaces(): Promise<BoardWorkspacesPayload> {
   return api<BoardWorkspacesPayload>("/api/workspaces");
 }
 
+export interface WorkspaceCatalogBot {
+  name: string;
+  description: string;
+  mode: "ro" | "rw";
+  source: "shared" | "local";
+  spawn: "allowed" | "forbidden";
+}
+
+export interface WorkspaceCatalogTeamRole {
+  name: string;
+  bot: string;
+  mode: "ro" | "rw";
+  spawn: string[];
+}
+
+export interface WorkspaceCatalogTeam {
+  name: string;
+  description: string;
+  leader: string;
+  roles: WorkspaceCatalogTeamRole[];
+}
+
+export interface WorkspaceCatalogIssue {
+  source: "bots" | "teams" | "launches";
+  message: string;
+}
+
+export interface WorkspaceCatalogPayload {
+  home: string;
+  bots: WorkspaceCatalogBot[];
+  teams: WorkspaceCatalogTeam[];
+  launches: string[];
+  worktrees: string[];
+  issues?: WorkspaceCatalogIssue[];
+}
+
+export function fetchWorkspaceCatalog(home: string, signal?: AbortSignal): Promise<WorkspaceCatalogPayload> {
+  return api<WorkspaceCatalogPayload>(`/api/workspace/catalog?home=${encodeURIComponent(home)}`, signal ? { signal } : {});
+}
+
 export function fetchItemsSnapshot<T extends BoardItemLike>(): Promise<{
   hostHome: string;
   workspaces: string[];
