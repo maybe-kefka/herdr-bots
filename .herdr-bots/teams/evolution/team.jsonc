@@ -11,6 +11,6 @@
     "architect": { "bot": "matt", "mode": "ro", "spawn": [] },
     "developer": { "bot": "implementer", "mode": "rw", "spawn": [] },
     "editor": { "bot": "editor", "mode": "rw", "spawn": [] },
-    "evaluator": { "bot": "reviewer", "mode": "ro", "spawn": [] }
+    "evaluator": { "bot": "reviewer", "mode": "ro", "spawn": [], "skills": ["evolution-study"] }
   }
 }

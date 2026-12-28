@@ -53,8 +53,11 @@ hc attach iteration-lead
 
 迁移时复制本团队目录和三个独立 Bot，或在调用方配置中绑定可用的同类 Bot。查看 [team.jsonc](team.jsonc) 确认依赖。目标仓存在同类技能时，在调用方 `config.local.jsonc` 的 `roles["iteration/<role>"]` 下为相应角色设置 `"skills": { "cwd": false }`（保留目标仓项目指令），并可按需设置 `launch` 选择 CLI 与模型。按目标仓规则确认实际启动配置和用户授权。
 
-按[终端约定](contracts/lifecycle.md)传递[交接单](contracts/handoff.md)、[阻塞信息](contracts/blocked.md)、[审查回执](contracts/review.md)和[交付报告](contracts/result.md)。每轮使用主迭代工作树（默认 `.worktrees/<feature>`）与独占过程目录（默认 `.scratch/<round>/`），各票临时工作树（`.worktrees/<feature>-t<NN>`）在合回 integration branch 后即时清理。主控核对实际终端、报告正文和验收证据；脚本仅验证工作树、版本与回执标识，作者身份和判断质量需另行核对。
+按共享协议技能 [iteration-protocol](skills/iteration-protocol/SKILL.md) 传递[交接单](skills/iteration-protocol/references/handoff.md)、[阻塞信息](skills/iteration-protocol/references/blocked.md)、[审查回执](skills/iteration-protocol/references/review.md)、[交付报告](skills/iteration-protocol/references/result.md)与[终端约定](skills/iteration-protocol/references/lifecycle.md)。每轮使用主迭代工作树（默认 `.worktrees/<feature>`）与独占过程目录（默认 `.scratch/<round>/`），各票临时工作树（`.worktrees/<feature>-t<NN>`）在合回 integration branch 后即时清理。主控核对实际终端、报告正文和验收证据；只读工具 `check-review`（[tools/check-review.mjs](tools/check-review.mjs)）仅验证工作树、版本与回执标识，作者身份和判断质量需另行核对。
 
 ```bash
-node "$BOTS_TEAM_DIR/contracts/check-review.mjs" "$WT" "$BRANCH" "$BASE" "$HEAD_SHA" "$SCRATCH" "$IMPL_ID"
+bots tools run check-review \
+  --arg worktree="$WT" --arg branch="$BRANCH" \
+  --arg base="$BASE" --arg head="$HEAD_SHA" \
+  --arg scratch="$SCRATCH" --arg implementer="$IMPL_ID"
 ```

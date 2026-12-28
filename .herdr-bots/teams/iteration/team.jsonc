@@ -7,6 +7,12 @@
       "bot": "coordinator",
       "spawn": [
         "developer"
+      ],
+      "skills": [
+        "iteration-protocol"
+      ],
+      "tools": [
+        "check-review"
       ]
     },
     "developer": {
@@ -15,18 +21,28 @@
         "worker",
         "standards-reviewer",
         "spec-reviewer"
+      ],
+      "skills": [
+        "iteration-protocol"
+      ],
+      "tools": [
+        "check-review"
       ]
     },
     "worker": {
       "bot": "implementer",
       "mode": "rw",
-      "spawn": []
+      "spawn": [],
+      "skills": [
+        "iteration-protocol"
+      ]
     },
     "standards-reviewer": {
       "bot": "reviewer",
       "mode": "ro",
       "spawn": [],
       "skills": [
+        "iteration-protocol",
         "iteration-review",
         "code-review"
       ]
@@ -36,6 +52,7 @@
       "mode": "ro",
       "spawn": [],
       "skills": [
+        "iteration-protocol",
         "iteration-review",
         "code-review"
       ]
