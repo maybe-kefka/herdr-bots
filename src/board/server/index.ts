@@ -1,7 +1,7 @@
 // 看板服务端公共入口。
 export { createBoardServer, BoardServerRuntime } from "./runtime.js";
 export type {
-  BoardLifecycleSession, BoardLifecycleSnapshot, BoardServerController, BoardSessionLease, CreateBoardServerOptions,
+  BoardActiveWork, BoardLifecycleSession, BoardLifecycleSnapshot, BoardServerController, BoardSessionLease, CreateBoardServerOptions,
 } from "./types.js";
 export { MAX_TERMINAL_SEND_TEXT } from "./types.js";
 export type { BoardTerminalGroup, BoardTerminalSnapshot, BoardTerminalView } from "../shared/terminal-types.js";

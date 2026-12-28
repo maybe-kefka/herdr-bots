@@ -12,18 +12,22 @@ export function AskItemRow({
   item,
   active,
   anchorHighlight,
+  sseConnected = true,
   onSelect,
 }: {
   item: BoardItem;
   active: boolean;
   anchorHighlight: boolean;
+  sseConnected?: boolean;
   onSelect: () => void;
 }) {
   const key = itemKey(item);
   const stateNote = isFailedItem(item)
     ? <span class="font-[550] text-danger">投递失败</span>
     : isDelivering(item)
-      ? <span class="font-[550] text-muted">投递中</span>
+      ? sseConnected
+        ? <span class="font-[550] text-muted">投递中</span>
+        : <span data-delivery-offline="true" class="font-[550] text-attention" title="SSE 断线，正在重连">投递中 · 看板离线 · 重连中</span>
       : null;
   return (
     <button
