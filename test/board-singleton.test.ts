@@ -250,11 +250,18 @@ test("bots run --board starts the unique board and passes BOTS_BOARD_URL without
   await waitDead(server!.pid);
 });
 
-test("foreground board labels its hc terminal for cross-workspace discovery and cleans labels on stop", async t => {
+test("foreground board keeps host identity, stays discoverable and cleans temporary labels on stop", async t => {
   const { homes, fake } = fixture(t, ["fgA", "fgB"]);
   const [homeA, homeB] = homes;
   fake.update(state => {
-    state.terminals.push({ address: "t-fg", name: "fg-shell", agent: "bash", cwd: homeA, state: "live", status: null, labels: {} });
+    state.terminals.push({
+      address: "t-fg", name: "fg-shell", agent: "bash", cwd: homeA, state: "live", status: null,
+      labels: { kind: "agent", owner: "t-user", keep: "yes" },
+    });
+    state.terminals.push({
+      address: "t-fg-child", name: "fg-child", agent: "pi", cwd: homeA, state: "live", status: null,
+      labels: { kind: "agent", owner: "t-fg", scope: "s-fg-child" },
+    });
   });
   const env = fake.env(cleanEnv());
   env.HC_TERMINAL_ID = "t-fg";
@@ -269,16 +276,29 @@ test("foreground board labels its hc terminal for cross-workspace discovery and 
   const deadline = Date.now() + 8000;
   while (Date.now() < deadline) {
     const terminal = fake.readState().terminals.find((entry: { address: string }) => entry.address === "t-fg");
-    if (info && terminal?.labels?.kind === "board" && terminal.labels.board_home === homeA) break;
+    if (info && terminal?.labels?.board_mode === "foreground" && terminal.labels.board_home === homeA) break;
     await new Promise(resolvePromise => setTimeout(resolvePromise, 80));
     info = readBoardServerInfo(homeA);
   }
   assert.ok(info, `foreground board failed to start: ${childStderr}`);
   const labeled = fake.readState().terminals.find((entry: { address: string }) => entry.address === "t-fg");
-  assert.equal(labeled.labels.kind, "board");
+  assert.equal(labeled.labels.kind, "agent", "foreground board must keep the host terminal non-board identity");
+  assert.equal(labeled.labels.owner, "t-user");
+  assert.equal(labeled.labels.keep, "yes");
   assert.equal(labeled.labels.board_home, homeA);
   assert.equal(labeled.labels.board_port, String(info!.port));
   assert.equal(labeled.labels.board_mode, "foreground");
+
+  const childReply = await cliRun(["reply", "--result", "child done", "--json"], homeA, { ...env, HC_TERMINAL_ID: "t-fg-child" });
+  assert.equal(childReply.status, 0, childReply.stderr);
+  assert.equal(JSON.parse(childReply.stdout).to, "t-fg");
+  assert.ok(fake.logs().some(entry => entry.cmd === "send-delivered" && entry.target === "t-fg"
+    && String(entry.text).includes("[RESULT] scope=s-fg-child | child done")));
+
+  fake.update(state => {
+    const host = state.terminals.find((entry: { address: string }) => entry.address === "t-fg");
+    host.labels.later = "kept";
+  });
 
   const statusB = await cliRun(["board", "status", "--home", homeB, "--json"], homeB, env);
   assert.equal(statusB.status, 0, statusB.stderr);
@@ -320,9 +340,76 @@ test("foreground board labels its hc terminal for cross-workspace discovery and 
   assert.equal(exitCode, 0, childStderr);
   assert.equal(readBoardServerInfo(homeA), null);
   const unlabeled = fake.readState().terminals.find((entry: { address: string }) => entry.address === "t-fg");
-  assert.equal(unlabeled.labels.kind, undefined);
+  assert.equal(unlabeled.labels.kind, "agent", "host identity must stay intact after stop");
+  assert.equal(unlabeled.labels.owner, "t-user");
+  assert.equal(unlabeled.labels.keep, "yes");
+  assert.equal(unlabeled.labels.later, "kept", "cleanup must not remove unrelated labels");
   assert.equal(unlabeled.labels.board_home, undefined);
+  assert.equal(unlabeled.labels.board_port, undefined);
+  assert.equal(unlabeled.labels.board_host, undefined);
   assert.equal(unlabeled.labels.board_mode, undefined);
+});
+
+test("foreground board restores host labels on SIGINT and SIGTERM", async t => {
+  const { homes, fake } = fixture(t, ["sigHome"]);
+  const [home] = homes;
+  const env = fake.env(cleanEnv());
+  env.HC_TERMINAL_ID = "t-sig-host";
+  for (const signal of ["SIGINT", "SIGTERM"] as const) {
+    fake.update(state => {
+      state.terminals = state.terminals.filter((entry: { address: string }) => entry.address !== "t-sig-host");
+      state.terminals.push({
+        address: "t-sig-host", name: "sig-host", agent: "pi", cwd: home, state: "live", status: null,
+        labels: { kind: "agent", owner: "t-user", keep: "yes" },
+      });
+    });
+    const child = spawn(process.execPath, [BIN, "board", "start", "--home", home, "--port", "0", "--json"], {
+      cwd: home, env, stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", chunk => { stdout += chunk; });
+    child.stderr.on("data", chunk => { stderr += chunk; });
+    t.after(() => { if (child.exitCode === null && child.signalCode === null) try { child.kill("SIGKILL"); } catch { /* gone */ } });
+    await new Promise<void>((resolvePromise, reject) => {
+      const deadline = setTimeout(() => reject(new Error(`board did not start for ${signal}: ${stdout}${stderr}`)), 12000);
+      const check = () => {
+        const trimmed = stdout.trim();
+        if (!trimmed.startsWith("{") || !trimmed.endsWith("}")) return;
+        try {
+          const report = JSON.parse(trimmed);
+          if (report.running !== true) return;
+          clearTimeout(deadline);
+          resolvePromise();
+        } catch { /* wait for complete JSON */ }
+      };
+      child.stdout.on("data", check);
+      child.once("close", status => {
+        clearTimeout(deadline);
+        reject(new Error(`board exited before ${signal} (${status}): ${stdout}${stderr}`));
+      });
+    });
+    const running = fake.readState().terminals.find((entry: { address: string }) => entry.address === "t-sig-host");
+    assert.equal(running.labels.kind, "agent", `${signal} run must not overwrite host kind`);
+    assert.equal(running.labels.board_mode, "foreground", `${signal} run must write temporary discovery labels`);
+
+    const closed = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolvePromise, reject) => {
+      const deadline = setTimeout(() => reject(new Error(`board did not exit on ${signal}: ${stdout}${stderr}`)), 8000);
+      child.once("close", (code, closeSignal) => { clearTimeout(deadline); resolvePromise({ code, signal: closeSignal }); });
+    });
+    child.kill(signal);
+    const outcome = await closed;
+    assert.equal(outcome.code, 0, `${signal} exit must be clean: ${stdout}${stderr}`);
+    const restored = fake.readState().terminals.find((entry: { address: string }) => entry.address === "t-sig-host");
+    assert.equal(restored.labels.kind, "agent");
+    assert.equal(restored.labels.owner, "t-user");
+    assert.equal(restored.labels.keep, "yes");
+    assert.equal(restored.labels.board_home, undefined);
+    assert.equal(restored.labels.board_port, undefined);
+    assert.equal(restored.labels.board_host, undefined);
+    assert.equal(restored.labels.board_mode, undefined);
+    assert.equal(readBoardServerInfo(home), null);
+  }
 });
 
 test("bots run --bg refreshes BOTS_BOARD_URL in hc argv after ensuring the board", async t => {

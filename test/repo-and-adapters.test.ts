@@ -92,7 +92,7 @@ test("adapters build correct CLI flags for pi, agy, and codex", async () => {
     assert.equal(piCmd.args.filter((a) => a === "--append-system-prompt").length, 3);
     const session = piCmd.context.promptFiles[0];
     assert.equal(piCmd.args[piCmd.args.indexOf("--append-system-prompt") + 1], session.path);
-    assert.equal(piCmd.args[piCmd.args.indexOf("--exclude-tools") + 1], "edit,write");
+    assert.equal(piCmd.args[piCmd.args.indexOf("--exclude-tools") + 1], "*subagent*,edit,write");
     assert.deepEqual(piCmd.notes, []);
 
     const agyCmd = await buildCliCommand(
@@ -173,6 +173,41 @@ test("adapters build correct CLI flags for pi, agy, and codex", async () => {
         assert.ok(denied.args.some(arg => arg.includes("projects=") && arg.includes("untrusted")));
       }
     }
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+    rmSync(repoDir, { recursive: true, force: true });
+  }
+});
+
+test("Pi defaults exclude native subagent tools while preserving custom excludes and trust flags", async t => {
+  const home = makeTempRoot("hb-pi-exclude-home-");
+  const repoDir = makeTempRoot("hb-pi-exclude-repo-");
+  try {
+    setupHome({ homeDir: home });
+    initBot("worker", { homeOpts: home, callerCwd: home, mode: "rw", spawn: "allowed" });
+    const botDir = join(home, ".herdr-bots", "bots", "worker");
+    writeFileSync(join(botDir, "bot.jsonc"), JSON.stringify({ mode: "rw", spawn: "allowed", excludeTools: ["custom_tool"] }));
+    const launch = {
+      cli: "pi", provider: null, model: "m", thinking: null, fallback: [], matchedBy: "defaults", sourceFile: null,
+    };
+    const cmd = await buildCliCommand(getBot("worker", home), launch, { cwd: repoDir, homeOpts: home });
+    const excludeAt = cmd.args.indexOf("--exclude-tools");
+    assert.ok(excludeAt >= 0);
+    const excluded = cmd.args[excludeAt + 1].split(",");
+    assert.ok(excluded.includes("*subagent*"));
+    assert.ok(excluded.includes("custom_tool"));
+    assert.ok(!excluded.includes("edit") && !excluded.includes("write"));
+    assert.equal(cmd.trust.effective, "inherit");
+    assert.ok(!cmd.args.includes("--approve") && !cmd.args.includes("--no-approve"));
+    const trusted = await buildCliCommand(getBot("worker", home), launch, {
+      cwd: repoDir, homeOpts: home, settings: { trust: "always" },
+    });
+    assert.ok(trusted.args.includes("--approve"));
+    assert.ok(trusted.args.includes("--exclude-tools"));
+    const denied = await buildCliCommand(getBot("worker", home), launch, {
+      cwd: repoDir, homeOpts: home, settings: { trust: "never" },
+    });
+    assert.ok(denied.args.includes("--no-approve"));
   } finally {
     rmSync(home, { recursive: true, force: true });
     rmSync(repoDir, { recursive: true, force: true });

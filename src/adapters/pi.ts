@@ -21,6 +21,11 @@ function skillArgs(context: AdapterBuildInput["context"]): string[] {
   return [...new Set(result)];
 }
 
+// Pi 1.11.0 ships without native subagent tools, while installed subagent
+// extensions register their own tools. `--exclude-tools` accepts patterns and
+// applies to extension tools too, so keep native-style subagent tools excluded.
+const DEFAULT_EXCLUDED_TOOLS = ["*subagent*"];
+
 function build({ bot, launch, context, mode, sessionsDir, ephemeral, trust, planToolIndex }: AdapterBuildInput): AdapterCommand {
   const args: string[] = [];
   const notes: string[] = [];
@@ -63,14 +68,12 @@ function build({ bot, launch, context, mode, sessionsDir, ephemeral, trust, plan
     args.push("--tools", bot.tools.join(","));
   }
 
-  const excluded = new Set(bot.excludeTools);
+  const excluded = new Set([...DEFAULT_EXCLUDED_TOOLS, ...bot.excludeTools]);
   if (mode === "ro") {
     excluded.add("edit");
     excluded.add("write");
   }
-  if (excluded.size > 0) {
-    args.push("--exclude-tools", [...excluded].join(","));
-  }
+  args.push("--exclude-tools", [...excluded].join(","));
 
   return {
     args,

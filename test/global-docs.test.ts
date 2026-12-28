@@ -151,6 +151,9 @@ test("skill frontmatter descriptions, session rules and templates surface board/
   for (const marker of ["bots ask", "[BOARD_REPLY]", "bots inbox", "[BLOCKED]", "bots reply", "bots send", "bots close", "--rm"]) {
     assert.ok(sessionRules.includes(marker), `session-rules.md missing ${marker}`);
   }
+  for (const marker of ["subagent", "swarm", "workflow", "daemon", "schedule", "artifact", "bots artifact add"]) {
+    assert.ok(sessionRules.toLowerCase().includes(marker), `session-rules.md missing native boundary ${marker}`);
+  }
   for (const template of ["console", "coordinator"]) {
     const text = readFileSync(join(PACKAGE_ROOT, "assets", "templates", template, "AGENTS.md"), "utf8");
     for (const marker of ["bots ask", "[BOARD_REPLY]", "bots inbox", "bots reply", "bots send", "bots close", "--reply-to", "--rm"]) {

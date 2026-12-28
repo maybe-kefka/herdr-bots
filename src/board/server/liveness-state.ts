@@ -108,6 +108,7 @@ export function isWaiting(node: LivenessTerminal, terminals: LivenessTerminal[],
     if (other.state !== "live") continue;
     if (other.kind === "job" && referencesTerminal(other.labels.owner, node)) return true;
     if (other.kind === "agent" && referencesTerminal(other.labels.owner, node) && !childCompleted(other)) return true;
+    if (!other.address.includes("/") && other.labels.reply_to === node.address) return true;
   }
   for (const item of items) {
     if (item.status === "open" && referencesTerminal(item.replyTo ?? undefined, node)) return true;
