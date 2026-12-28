@@ -1,0 +1,310 @@
+#!/usr/bin/env node
+// Managed job wrapper: runs one command without a shell, streams stdout/stderr to
+// the job log, atomically maintains job metadata, and sends one line to a live local owner.
+import {
+  chmodSync, closeSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeSync,
+} from "node:fs";
+import { randomBytes } from "node:crypto";
+import { spawn, spawnSync } from "node:child_process";
+import { join } from "node:path";
+
+const JOB_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const LOCK_STALE_MS = 10000;
+const LOCK_TIMEOUT_MS = 6000;
+
+function parseArgs(raw) {
+  const opts = { path: "", managed: "direct" };
+  let index = 0;
+  for (; index < raw.length; index++) {
+    const arg = raw[index];
+    if (arg === "--") { index++; break; }
+    if (arg === "--job") opts.job = raw[++index];
+    else if (arg === "--home") opts.home = raw[++index];
+    else if (arg === "--path") opts.path = raw[++index] ?? "";
+    else if (arg === "--managed") opts.managed = raw[++index] ?? "direct";
+  }
+  opts.argv = raw.slice(index);
+  return opts;
+}
+
+const opts = parseArgs(process.argv.slice(2));
+if (!opts.job || !JOB_ID_PATTERN.test(opts.job) || opts.job.includes("..")) {
+  process.stderr.write("exec-job: invalid or missing --job\n");
+  process.exit(2);
+}
+if (!opts.home) {
+  process.stderr.write("exec-job: missing --home\n");
+  process.exit(2);
+}
+if (!opts.argv.length) {
+  process.stderr.write("exec-job: missing command after --\n");
+  process.exit(2);
+}
+
+const jobsDir = join(opts.home, ".herdr-bots", "runtime", "jobs");
+const metaFile = join(jobsDir, `${opts.job}.json`);
+const logFile = join(jobsDir, `${opts.job}.log`);
+const lockDir = join(jobsDir, `.${opts.job}.lock`);
+
+function safeChmod(target, mode) {
+  try { chmodSync(target, mode); } catch {}
+}
+
+function ensureJobsDir() {
+  mkdirSync(jobsDir, { recursive: true, mode: 0o700 });
+  safeChmod(jobsDir, 0o700);
+}
+
+function sleepShort() {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+}
+
+function withLock(fn) {
+  ensureJobsDir();
+  const deadline = Date.now() + LOCK_TIMEOUT_MS;
+  while (true) {
+    try {
+      mkdirSync(lockDir, { mode: 0o700 });
+      break;
+    } catch (error) {
+      if (!error || error.code !== "EEXIST") throw error;
+      try {
+        if (Date.now() - statSync(lockDir).mtimeMs > LOCK_STALE_MS) {
+          rmSync(lockDir, { recursive: true, force: true });
+          continue;
+        }
+      } catch {
+        continue;
+      }
+      if (Date.now() > deadline) throw new Error(`timed out waiting for job lock (${opts.job})`);
+      sleepShort();
+    }
+  }
+  try {
+    return fn();
+  } finally {
+    rmSync(lockDir, { recursive: true, force: true });
+  }
+}
+
+function readMeta() {
+  try {
+    return JSON.parse(readFileSync(metaFile, "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+function writeMeta(record) {
+  ensureJobsDir();
+  const temp = `${metaFile}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
+  writeSyncFile(temp, `${JSON.stringify(record, null, 2)}\n`);
+  renameSync(temp, metaFile);
+}
+
+function writeSyncFile(file, text) {
+  let fd = null;
+  try {
+    fd = openSync(file, "w", 0o600);
+    safeChmod(file, 0o600);
+    const data = Buffer.from(text, "utf8");
+    let offset = 0;
+    while (offset < data.length) offset += writeSync(fd, data, offset, data.length - offset);
+  } finally {
+    if (fd !== null) closeSync(fd);
+  }
+}
+
+function updateMeta(mutator) {
+  return withLock(() => {
+    const current = readMeta();
+    if (!current) return null;
+    const next = mutator(current);
+    writeMeta(next);
+    return next;
+  });
+}
+
+function writeLogAll(fd, chunk) {
+  const data = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+  let offset = 0;
+  while (offset < data.length) {
+    try {
+      offset += writeSync(fd, data, offset, data.length - offset);
+    } catch {
+      return;
+    }
+  }
+}
+
+ensureJobsDir();
+let initial = readMeta();
+if (!initial) {
+  process.stderr.write(`exec-job: metadata not found for ${opts.job}\n`);
+  process.exit(2);
+}
+let logFd = null;
+try {
+  logFd = openSync(logFile, "a", 0o600);
+  safeChmod(logFile, 0o600);
+} catch (error) {
+  const message = error instanceof Error ? error.message : String(error);
+  updateMeta(current => ({
+    ...current,
+    status: "failed",
+    exitCode: null,
+    signal: null,
+    finishedAt: new Date().toISOString(),
+    error: `cannot open log file: ${message}`,
+    notified: false,
+    notifyError: null,
+  }));
+  process.exit(1);
+}
+
+const baseEnv = { ...process.env, PATH: opts.path || process.env.PATH || "" };
+if (opts.managed === "hc" && process.env.HC_TERMINAL_ID && !process.env.HC_TERMINAL_ID.includes("/")) {
+  initial = updateMeta(current => current.hcTerminal ? current : { ...current, hcTerminal: process.env.HC_TERMINAL_ID }) ?? initial;
+}
+if (opts.managed !== "hc") delete baseEnv.HC_TERMINAL_ID;
+
+let child = null;
+let finalized = false;
+let terminationSignal = null;
+let killTimer = null;
+
+function exitLabelFor(record) {
+  if (record.exitCode !== null && record.exitCode !== undefined) return String(record.exitCode);
+  if (record.signal) return record.signal;
+  return "failed";
+}
+
+function errorText(error, result) {
+  if (error) return error instanceof Error ? error.message : String(error);
+  if (result) {
+    const output = `${result.stdout ?? ""}${result.stderr ?? ""}`.trim();
+    if (output) return output;
+    return `exit status ${result.status}`;
+  }
+  return "unknown error";
+}
+
+function deliverNotification(record) {
+  const owner = typeof record.owner === "string" ? record.owner.trim() : "";
+  if (!owner) return { notified: false, notifyError: null };
+  if (owner.includes("/")) return { notified: false, notifyError: `owner ${owner} is not local` };
+  const check = spawnSync("hc", ["get", owner, "--json"], { encoding: "utf8", env: baseEnv, timeout: 8000 });
+  if (check.error || check.status !== 0) {
+    return { notified: false, notifyError: `owner ${owner} is not reachable: ${errorText(check.error, check)}` };
+  }
+  let detail = null;
+  try { detail = JSON.parse(check.stdout); } catch {}
+  const state = detail && typeof detail.state === "string" ? detail.state : "unknown";
+  if (state !== "live") return { notified: false, notifyError: `owner ${owner} is not live (state=${state})` };
+  const line = `[JOB] id=${record.jobId} name=${record.name} exit=${exitLabelFor(record)} log=${record.logFile}`;
+  const sent = spawnSync("hc", ["send", "--json", owner, "--", line], { encoding: "utf8", env: baseEnv, timeout: 15000 });
+  if (sent.error || sent.status !== 0) {
+    return { notified: false, notifyError: `hc send failed for owner ${owner}: ${errorText(sent.error, sent)}` };
+  }
+  return { notified: true, notifyError: null };
+}
+
+function finalize(outcome) {
+  if (finalized) return;
+  finalized = true;
+  if (killTimer) clearTimeout(killTimer);
+  if (logFd !== null) {
+    try { closeSync(logFd); } catch {}
+    logFd = null;
+  }
+  const finishedAt = new Date().toISOString();
+  const current = readMeta() ?? initial;
+  const pending = {
+    ...current,
+    status: outcome.status,
+    exitCode: outcome.exitCode ?? null,
+    signal: outcome.signal ?? null,
+    finishedAt,
+    ...(outcome.error ? { error: outcome.error } : {}),
+  };
+  if (!outcome.error && pending.error) delete pending.error;
+  const notification = deliverNotification(pending);
+  try {
+    updateMeta(latest => ({
+      ...latest,
+      status: pending.status,
+      exitCode: pending.exitCode,
+      signal: pending.signal,
+      finishedAt: pending.finishedAt,
+      ...(pending.error ? { error: pending.error } : { error: undefined }),
+      notified: notification.notified,
+      notifyError: notification.notifyError,
+    }));
+  } catch {
+    // Metadata write failure must not keep the job terminal alive.
+  }
+  if (outcome.status === "exited" && typeof outcome.exitCode === "number") process.exitCode = outcome.exitCode;
+  else process.exitCode = 1;
+}
+
+function forwardSignal(signal) {
+  if (finalized) return;
+  terminationSignal = terminationSignal || signal;
+  if (!child) return;
+  try { child.kill("SIGTERM"); } catch {}
+  if (!killTimer) {
+    killTimer = setTimeout(() => {
+      try { child?.kill("SIGKILL"); } catch {}
+    }, 5000);
+    killTimer.unref?.();
+  }
+}
+
+process.on("SIGTERM", () => forwardSignal("SIGTERM"));
+process.on("SIGINT", () => forwardSignal("SIGINT"));
+process.on("SIGHUP", () => forwardSignal("SIGHUP"));
+
+try {
+  child = spawn(opts.argv[0], opts.argv.slice(1), {
+    cwd: typeof initial.cwd === "string" && initial.cwd ? initial.cwd : process.cwd(),
+    env: baseEnv,
+    stdio: ["ignore", "pipe", "pipe"],
+    shell: false,
+    windowsHide: true,
+  });
+} catch (error) {
+  finalize({ status: "failed", exitCode: null, signal: null, error: error instanceof Error ? error.message : String(error) });
+  process.exitCode = 1;
+}
+
+if (!finalized && child) {
+  child.on("error", error => {
+    finalize({
+      status: "failed",
+      exitCode: null,
+      signal: null,
+      error: `spawn failed: ${error instanceof Error ? error.message : String(error)}`,
+    });
+  });
+  if (child.stdout) child.stdout.on("data", chunk => { if (logFd !== null) writeLogAll(logFd, chunk); });
+  if (child.stderr) child.stderr.on("data", chunk => { if (logFd !== null) writeLogAll(logFd, chunk); });
+  child.on("close", (code, signal) => {
+    if (terminationSignal) {
+      finalize({ status: "stopped", exitCode: typeof code === "number" ? code : null, signal: signal || terminationSignal });
+    } else if (typeof code === "number") {
+      finalize({ status: "exited", exitCode: code, signal: null });
+    } else {
+      finalize({ status: "stopped", exitCode: null, signal: signal || "SIGTERM" });
+    }
+  });
+  try {
+    updateMeta(latest => ({
+      ...latest,
+      status: "running",
+      pid: typeof child.pid === "number" ? child.pid : null,
+      supervisorPid: process.pid,
+    }));
+  } catch {
+    // Liveness reconciliation can recover the record if metadata update fails.
+  }
+}

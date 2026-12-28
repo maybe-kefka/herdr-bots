@@ -150,6 +150,7 @@ export function resolveBotsPaths(options?: HomeInput): BotsPaths {
     localConfigFile: resolve(metaDir, "config.local.jsonc"),
     runtimeDir: resolve(metaDir, "runtime"),
     runtimeBinDir: resolve(metaDir, "runtime", "bin"),
+    jobsDir: resolve(metaDir, "runtime", "jobs"),
     sessionsDir: resolve(metaDir, "runtime", "sessions"),
     composedDir: resolve(metaDir, "runtime", "composed"),
     botsCliSkillDir: resolve(ASSETS_DIR, "bots-cli"),

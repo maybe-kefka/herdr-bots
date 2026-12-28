@@ -33,6 +33,7 @@ export interface BotsPaths {
   localConfigFile: string;
   runtimeDir: string;
   runtimeBinDir: string;
+  jobsDir: string;
   sessionsDir: string;
   composedDir: string;
   botsCliSkillDir: string;
