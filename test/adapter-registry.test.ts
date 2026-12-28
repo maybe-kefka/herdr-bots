@@ -59,8 +59,8 @@ test("workspace adapter handles async build, probe, context, sessions and foregr
   assert.equal(existsSync(cmd.sessionsDir), true);
   const contents = readFileSync(cmd.composedPrompt.outputPath, "utf8");
   assert.match(contents, /test memory/);
-  assert.equal(contents.split("hc run --bg").length, 2);
-  assert.doesNotMatch(plan.taskEnvelope, /hc run --bg/);
+  assert.equal(contents.split("bots exec -- <cmd>").length, 2);
+  assert.doesNotMatch(plan.taskEnvelope, /bots exec -- <cmd>/);
 });
 
 test("an adapter without a prompt channel needs an actual task envelope", t => {
@@ -75,7 +75,7 @@ test("an adapter without a prompt channel needs an actual task envelope", t => {
   }
   for (const flags of [["--brief", "brief.md"], ["--async", "--task", "test"]]) {
     const plan = JSON.parse(run(["resolve", ...args, "--bg", ...flags, "--json"]).stdout);
-    assert.equal(plan.taskEnvelope.split("hc run --bg").length, 2);
+    assert.equal(plan.taskEnvelope.split("bots exec -- <cmd>").length, 2);
     assert.ok(!plan.taskEnvelope.includes("\\n"));
   }
 });

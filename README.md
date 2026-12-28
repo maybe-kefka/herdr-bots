@@ -31,9 +31,10 @@ node .agents/skills/herdr-bots/scripts/bots.mjs run console --home . --cwd .
 
 - **Bot = 独立 Harness**：每个 Bot 拥有自己的 `AGENTS.md`、`skills/`、`bot.jsonc` 和权限边界；Bot 必须能独立运行。编排、协作契约和验收脚本属于 Team。
 - **单一 `launch` 与项目信任**：顶层 `launches.<name>` 存完整启动配置；`defaults.launch`、`bots[ref].launch`、`roles[team/role].launch` 可写内联配置或名称，按 `--launch <name>` → role → bot → default 整套命中，`--launch` 与 `--cli` 互斥并支持 `--fallback`/`--provider`/`--model`/`--thinking`。`trustedRoots` 与 `trust` 独立控制每会话项目信任（Pi/AGY/Codex 各用原生参数，不改全局配置），工具权限另算。
-- **上下文与写边界**：目标项目 `cwd` 提供最高事实源规则；Bot 与 `repo` 记忆叠加其上。单 Bot `run`/`resolve`、会话外 `skills`/`tools` 与团队调用默认使用调用目录，`--cwd <dir>`（含 Bot 目录）可显式覆盖。AGY 原生读取从 `cwd` 到仓库根的 `AGENTS.md`，合成包补齐其余指令。受控 `.herdr-bots/` 写操作限定在所属工作区内，`bots memory` 仅写 `*.local.*`；跨仓调用 `<peer>:<bot>` 的会话留在调用方 `runtime/sessions/`。
-- **Skills 与 Tools 能力层**：`bots skills ls/read` 与 `bots tools ls/show/run` 按当前 Bot/Team Role 身份解析可见集合，和 `bots resolve` 一致。Tools 只来自受控 `.herdr-bots/` 层（`role/team > bot > repo`，同层 `*.local.*` 覆盖），`ro` 会话强制隐藏并拒绝 `rw` 工具；启动只注入精简 `<available_tools>` 索引，完整 Schema 按需 `bots tools show`。离线类型在 `runtime/types/tool.d.ts`。
-- **Board 单实例**：`bots board` 提供本地 Web UI 与交流板（含交互闪烁光标、三视图终端批量清理、会话租约 Popover 快捷跳转、启动期前端快照与更新漂移提示）；顶层 `bots run`/`bots team run` 在 `hc` 可用时自动启用，按活跃会话租约在空闲宽限后自动关停。`bots ask` 发结构化问题并返回直达链接（`--file` 支持 2 MiB 文本/代码与 32 MiB 图片原图灯箱预览），`bots inbox` 提供轻量终端收件箱（`bots inbox ls/show/reply` 为脚本接口），`bots artifact` 托管本地原型/截图/Markdown/URL 到沙箱路由。
+- **上下文主体与写边界**：四个 context subjects（`repo`/`bot`/`team`/`role`）共用四件套（`AGENTS.md`/`AGENTS.local.md`/`skills/`/`tools/`；Bot 兼容 `memory.local.md`）。提示按 `session → bot → repo → team → role` 注入，shared 先于 local；目标项目 `cwd` 是最高事实源但只保留原生规则与 `.agents/skills/`，不扫描 `cwd/tools`。单 Bot `run`/`resolve`、会话外 `skills`/`tools` 与团队默认使用调用目录，`--cwd <dir>`（含 Bot 目录）可覆盖；-g 个人工作区与跨仓 `<peer>:<bot>` 同规则。AGY 原生读取 `AGENTS.md`，合成包补齐其余指令。受控 `.herdr-bots/` 写限定在所属仓库内，`bots memory` 仅写 `*.local.*`；跨仓会话留在调用方 `runtime/sessions/`。
+- **Skills 与 Tools 能力层**：`bots skills ls/read`、`bots tools ls/show/run` 与 `bots resolve` 同源。技能按名去重 `cwd < repo < bot < team < role`（内建 `bots-cli` 独立），角色私有 `roles/<role>/skills/` 自动发现；工具按 `repo < bot < team < role` 叠加，角色 `roles/<role>/tools/` 自动发现并兼容旧 `roles.<role>.tools` 相对路径，team 只加载点名项，同层 `*.local.*` 覆盖、同层同性质重名报错，最终 `ro` 隐藏并拒绝 `rw`。启动只注入精简 `<available_tools>` 索引，完整 Schema 按需 `bots tools show`；离线类型在 `runtime/types/tool.d.ts`。
+- **托管命令**：`bots exec [--wait] -- <cmd...>` 默认后台执行慢构建/测试/服务，日志与原子元数据写入 `runtime/jobs/`（0700/0600）；有 `hc` 时为 `kind=job` 子终端并自动 `--rm`，退出后向活跃本地 owner 发一行 `[JOB]`，`--wait` 透传退出码与日志摘要，`bots exec ls`/`log`/`stop` 查看或按归属优雅停止。
+- **Board 单实例与防停转**：`bots board` 提供本地 Web UI 与交流板并在租约空闲后关停；顶层 run 自动启用。防停转以 `hc` 快照、open ask 与 `bots.inbox_seq`/`progress_seq`/`nudged_seq`/`stalled_seq`/`state`/`run_stalled_sig` 标签恢复：等待集（活跃子代理/自有 `kind=job`/自有 open ask）空且空闲满窗口先发 `[HARNESS_NUDGE]`，仍静默给 owner 发 `[STALLED]`，异常退出立即 `[CRASHED]`，同 run 全员静止发去重 `[RUN_STALLED]`；`livenessEnabled`/`livenessIdleDebounceMs`（默认 5000）/`livenessCheckIntervalMs`（默认 1000）可配，`--no-board` 仅关集中监测。`bots ask` 返回结构化表单直达链接（`--file` 支持 2 MiB 文本/代码与 32 MiB 图片灯箱），`bots inbox` 提供轻量终端收件箱（`bots inbox ls/show/reply` 可脚本化），`bots artifact` 托管制品到沙箱路由。
 - **协作原语**：`bots reply` 封装 `[RESULT]`/`[BLOCKED]` 回报并校验 `reply_to`/`owner` 与活跃目标；`bots send` 在协作边界内按地址、角色、scope 或名称路由 Pipeline/Mesh 消息与 `[HANDOFF]`；`bots close` 在护栏保护下自底向上回收终端。序列号与状态写入 `bots.inbox_seq`/`bots.progress_seq`/`bots.state` 标签，`--reply-to <target>` 配合 `--bg` 指定汇聚节点，纯投递 watcher 自动 `--rm` 消失。
 
 ## 工作区与可选全局命令
@@ -64,6 +65,7 @@ npm uninstall -g herdr-bots
 | 回报/路由/回收 | `bots reply --help` / `bots send --help` / `bots close --help` | `bots reply --result "..."` / `bots send <target>` / `bots close <target> --tree` |
 | 看板/提问 | `bots board status --json` | `bots ask ...` / `bots inbox` / `bots board --bg` |
 | 制品 | `bots artifact ls --json` | `bots artifact add <path-or-url>` |
+| 托管命令 | `bots exec ls --json` / `bots exec log <job-id> --tail 20` | `bots exec [--wait] -- <cmd...>` / `bots exec stop <job-id>` |
 | 追加原生参数 | `bots resolve console --cwd . -- --continue` | `bots run console --cwd . -- --continue` |
 
 `resolve` 始终只读。运行时 `--` 透传允许会话延续与常规参数，拒绝绕过信任、权限、沙箱、工具、模型、上下文或会话隔离的参数、NUL 字节及 `--ephemeral` 与延续的组合；静态 `launch.args` 校验更严格。

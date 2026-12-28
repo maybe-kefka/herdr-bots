@@ -151,7 +151,7 @@ test("real child processes inherit team roles and cannot dispatch siblings, raw 
     const assert = require('node:assert/strict');
     const {spawnSync} = require('node:child_process');
     const [role, mode, spawn, session] = process.argv.slice(2);
-    assert.match(require('node:fs').readFileSync(session, 'utf8'), /hc run --bg/);
+    assert.match(require('node:fs').readFileSync(session, 'utf8'), /bots exec -- <cmd>/);
     assert.equal(role, process.env.BOTS_CURRENT_ROLE);
     assert.equal(process.cwd(), ${JSON.stringify(target)});
     const run = (...args) => spawnSync('bots', args, { encoding:'utf8' });
