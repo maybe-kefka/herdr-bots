@@ -107,6 +107,59 @@ export function fetchWorkspaceCatalog(home: string, signal?: AbortSignal): Promi
   return api<WorkspaceCatalogPayload>(`/api/workspace/catalog?home=${encodeURIComponent(home)}`, signal ? { signal } : {});
 }
 
+export type QuickLaunchRequestBody =
+  | {
+    kind: "bot"; home: string; cwd: string; bot: string;
+    mode?: "ro" | "rw"; launch?: string; task?: string; scope?: string; name?: string;
+  }
+  | {
+    kind: "team"; home: string; cwd: string; team: string;
+    mode?: "ro" | "rw"; launch?: string; task?: string; scope?: string; name?: string;
+  };
+
+export interface LaunchPreviewResponse {
+  ok: true;
+  kind: "bot" | "team";
+  bot: string | null;
+  team: string | null;
+  role: string | null;
+  cli: string;
+  provider: string | null;
+  model: string | null;
+  thinking: string | null;
+  mode: "ro" | "rw";
+  trust: string;
+  cwd: string;
+  launchPreset: string | null;
+  matchedBy: string | null;
+  name: string | null;
+  scope: string | null;
+}
+
+export interface QuickLaunchResponse {
+  ok: true;
+  terminal: string;
+  name: string;
+  mode: "ro" | "rw";
+  cwd: string;
+  launch: { cli: string; provider: string | null; model: string | null; thinking: string | null };
+  team?: string;
+  runId?: string;
+  watcher?: string;
+}
+
+export function requestLaunchPreview(body: QuickLaunchRequestBody, signal?: AbortSignal): Promise<LaunchPreviewResponse> {
+  return api<LaunchPreviewResponse>("/api/launch/preview", {
+    method: "POST",
+    body,
+    ...(signal ? { signal } : {}),
+  });
+}
+
+export function requestQuickLaunch(body: QuickLaunchRequestBody): Promise<QuickLaunchResponse> {
+  return api<QuickLaunchResponse>("/api/launch", { method: "POST", body });
+}
+
 export function fetchItemsSnapshot<T extends BoardItemLike>(): Promise<{
   hostHome: string;
   workspaces: string[];

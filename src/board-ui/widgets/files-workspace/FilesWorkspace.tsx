@@ -4,6 +4,8 @@ import { baseName } from "../../shared/lib/path.js";
 import { FsTreeView } from "../../features/fs-tree-browser/FsTreeView.js";
 import { useFsBrowser } from "../../features/fs-tree-browser/useFsBrowser.js";
 import { usePersistedFileWorkspace } from "../../features/fs-tree-browser/usePersistedFileWorkspace.js";
+import { QuickLaunchBar } from "../../features/quick-launch/QuickLaunchBar.js";
+import type { QuickLaunchPrompt } from "../../features/quick-launch/model.js";
 import { FsPreviewPane } from "./FsPreviewPane.js";
 
 export function FilesWorkspace({
@@ -11,11 +13,13 @@ export function FilesWorkspace({
   hostHome,
   workspaces,
   onSelectWorkspace,
+  onOpenQuickLaunch,
 }: {
   selectedWorkspace: string;
   hostHome: string | null;
   workspaces: string[];
   onSelectWorkspace: (workspace: string) => void;
+  onOpenQuickLaunch: (prompt: QuickLaunchPrompt) => void;
 }) {
   const effectiveHome = selectedWorkspace === "all"
     ? (hostHome ?? workspaces[0] ?? null)
@@ -51,6 +55,7 @@ export function FilesWorkspace({
           {effectiveHome ?? "未选择工作区"}
         </span>
       </div>
+      <QuickLaunchBar home={effectiveHome} onOpenQuickLaunch={onOpenQuickLaunch} />
       {!effectiveHome ? (
         <div class="flex min-h-0 flex-1 items-center justify-center p-6">
           <div class={`${EMPTY_STATE} max-w-[420px]`}>尚未注册工作区，无法浏览文件。</div>

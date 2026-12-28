@@ -137,13 +137,14 @@ export function useBoardStream({ onError, onReset }: { onError: (error: unknown)
     setItems(sorted);
   };
 
-  const refreshTerminals = async () => {
+  const refreshTerminals = async (): Promise<TerminalView[] | null> => {
     const requestedAt = nextStamp();
     try {
       const data = await fetchTerminalsSnapshot<TerminalView>("all");
       applyTerminals(data, requestedAt);
+      return data.terminals ?? [];
     } catch {
-      /* surfaced by SSE reconnect / next poll */
+      return null;
     }
   };
 
