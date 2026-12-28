@@ -98,15 +98,27 @@ export function fetchWorkspaceCatalog(home: string, signal?: AbortSignal): Promi
 export type QuickLaunchRequestBody =
   | {
     kind: "bot"; home: string; cwd: string; bot: string;
-    mode?: "ro" | "rw"; launch?: string; task?: string; scope?: string; name?: string;
+    mode?: "ro" | "rw"; launch?: string; task?: string; taskId?: string; scope?: string; name?: string;
   }
   | {
     kind: "team"; home: string; cwd: string; team: string;
-    mode?: "ro" | "rw"; launch?: string; task?: string; scope?: string; name?: string;
+    mode?: "ro" | "rw"; launch?: string; task?: string; taskId?: string; scope?: string; name?: string;
   };
 
 export type LaunchPreviewResponse = QuickLaunchPreviewResult;
 export type QuickLaunchResponse = QuickLaunchReceipt;
+
+export interface BoardTaskSummary {
+  readonly id: string;
+  readonly title: string;
+  readonly status: string;
+  readonly workspace?: string;
+  readonly scope?: string | null;
+}
+
+export function fetchTasksSnapshot(): Promise<{ tasks: BoardTaskSummary[] }> {
+  return api<{ tasks: BoardTaskSummary[] }>("/api/tasks");
+}
 
 export function requestLaunchPreview(body: QuickLaunchRequestBody, signal?: AbortSignal): Promise<LaunchPreviewResponse> {
   return api<LaunchPreviewResponse>("/api/launch/preview", {

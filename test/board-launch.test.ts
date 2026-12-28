@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { createBoardServer, type BoardServerController, type CreateBoardServerOptions } from "../dist/board/server/index.js";
+import { createTaskRecord, readTask, writeTask } from "../dist/board/store/index.js";
 import {
   buildLaunchCliArgs, buildLaunchEnv, parseLaunchPreview, parseLaunchReceipt, parseQuickLaunchBody,
 } from "../dist/board/server/launch-service.js";
@@ -64,6 +65,7 @@ function planOutput(args: readonly string[]): string {
     mode: expectedMode,
     terminalName: value("--name") ?? `auto-${target}`,
     ...(value("--scope") ? { scope: value("--scope") } : {}),
+    ...(value("--task-id") ? { taskId: value("--task-id") } : {}),
     ...(task ? { taskEnvelope: `[TASK] ${task}` } : {}),
     bot: {
       name: isTeam ? "beta" : target,
@@ -233,6 +235,11 @@ test("launch routes require auth and CSRF protection and reject non-whitelisted 
     { ...base, scope: "bad scope" },
     { ...base, name: "t123" },
     { ...base, name: "Bad Name" },
+    { ...base, taskId: "" },
+    { ...base, taskId: "task bad" },
+    { ...base, taskId: "../escape" },
+    { ...base, taskId: "task-带着中文" },
+    { ...base, taskId: 42 },
     { kind: "bot", home, cwd, bot: "alpha", unknown: true },
   ];
   for (const body of rejected) {
@@ -499,6 +506,85 @@ test("preview/launch pass advanced options in the exact CLI argv and expose only
   ]);
 });
 
+test("quick launch task-id binding validates the task store and forwards --task-id to the CLI", async t => {
+  const { home } = fixture(t);
+  const canonical = realpathSync(home);
+  const task = createTaskRecord({
+    home,
+    id: "task-bind-1",
+    title: "Bind worker",
+    prompt: "Do the work",
+    workspace: canonical,
+    cwd: canonical,
+    status: "working",
+    owner: { name: "alpha", workspace: canonical, session: "per-task" },
+    route: "direct",
+    source: "board",
+  });
+  const doneBase = createTaskRecord({
+    home,
+    id: "task-done-1",
+    title: "Finished task",
+    workspace: canonical,
+    cwd: canonical,
+    status: "working",
+    owner: { name: "alpha", workspace: canonical, session: "per-task" },
+    route: "direct",
+    source: "board",
+  });
+  const now = new Date().toISOString();
+  const doneTask = writeTask(home, {
+    ...doneBase,
+    status: "done",
+    doneAt: now,
+    updatedAt: now,
+    timeline: [
+      ...doneBase.timeline,
+      { id: "ev-done-1", taskId: doneBase.id, at: now, kind: "done", epoch: 1, name: "alpha" },
+    ],
+  });
+  const commands: LaunchCommand[] = [];
+  const { info } = await startServer(t, {
+    home,
+    catalogExecutor: standardCatalog(),
+    launchExecutor: command => {
+      commands.push({ ...command, args: [...command.args] });
+      return {
+        status: 0,
+        stderr: "",
+        stdout: command.args[0] === "resolve"
+          ? planOutput(command.args)
+          : receiptOutput(command.args, { target: "t9950", watcher: null }),
+      };
+    },
+  });
+  const body = { kind: "bot", home, cwd: canonical, bot: "beta", taskId: task.id, task: "bind this worker" };
+  const preview = await postLaunch(info, "/api/launch/preview", body);
+  const previewText = await preview.text();
+  assert.equal(preview.status, 200, previewText);
+  const summary = JSON.parse(previewText) as Record<string, unknown>;
+  assert.equal(summary.taskId, task.id);
+  assert.deepEqual(commands[0].args, [
+    "resolve", "beta", "--home", home, "--cwd", canonical, "--bg",
+    "--async", "--task", "bind this worker", "--task-id", task.id, "--json",
+  ]);
+  const launch = await postLaunch(info, "/api/launch", body);
+  const launchText = await launch.text();
+  assert.equal(launch.status, 200, launchText);
+  assert.deepEqual(commands[1].args, [
+    "run", "beta", "--home", home, "--cwd", canonical, "--bg",
+    "--async", "--task", "bind this worker", "--task-id", task.id, "--json",
+  ]);
+
+  const missing = await postLaunch(info, "/api/launch/preview", { ...body, taskId: "task-missing-1" });
+  assert.equal(missing.status, 404);
+  const done = await postLaunch(info, "/api/launch/preview", { ...body, taskId: doneTask.id });
+  assert.equal(done.status, 409);
+  const doneRun = await postLaunch(info, "/api/launch", { ...body, taskId: doneTask.id });
+  assert.equal(doneRun.status, 409);
+  assert.equal(commands.length, 2, "invalid task bindings never reach the CLI executor");
+});
+
 test("executor failures return sanitized errors without refreshing terminals", async t => {
   const { home } = fixture(t);
   const { info, refreshes } = await startServer(t, {
@@ -545,11 +631,15 @@ test("pure launch parsers enforce trees and never surface credentials", () => {
   const parsed = parseQuickLaunchBody({ kind: "bot", home: "/ws", cwd: "/ws", bot: "alpha" });
   assert.equal(parsed.ok, true);
   assert.equal(parseQuickLaunchBody({ kind: "team", home: "/ws", cwd: "/ws", bot: "alpha" }).ok, false);
+  assert.equal(parseQuickLaunchBody({ kind: "bot", home: "/ws", cwd: "/ws", bot: "alpha", taskId: "task-1" }).ok, true);
   const args = buildLaunchCliArgs(
-    { kind: "team", home: "/ws", cwd: "/ws/sub", target: "crew", task: "t" },
+    { kind: "team", home: "/ws", cwd: "/ws/sub", target: "crew", task: "t", taskId: "task-1" },
     "launch",
   );
-  assert.deepEqual(args, ["team", "run", "crew", "--home", "/ws", "--cwd", "/ws/sub", "--bg", "--async", "--task", "t", "--json"]);
+  assert.deepEqual(args, [
+    "team", "run", "crew", "--home", "/ws", "--cwd", "/ws/sub", "--bg",
+    "--async", "--task", "t", "--task-id", "task-1", "--json",
+  ]);
   const env = buildLaunchEnv({ PATH: "/bin", BOTS_X: "1", HC_Y: "2", HERDR_BOTS_HOME: "/z" }, "http://board");
   assert.deepEqual(env, { PATH: "/bin", BOTS_BOARD_URL: "http://board" });
   assert.equal(parseLaunchPreview("{}"), null);
@@ -640,6 +730,36 @@ test("default executor launches packaged CLI via fake hc and returns actual term
   assert.equal(watcherTerminal.labels.kind, "watcher");
   assert.equal(watcherTerminal.labels.target, teamReceipt.terminal);
   assert.ok(refreshes.filter(reason => reason === "launch").length >= 2);
+
+  const task = createTaskRecord({
+    home,
+    id: "task-board-worker",
+    title: "Bind board worker",
+    prompt: "Execute the delegated slice",
+    workspace: work,
+    cwd: work,
+    status: "working",
+    owner: { name: "helper", workspace: work, session: "per-task" },
+    route: "direct",
+    source: "board",
+  });
+  const workerLaunch = await postLaunch(info, "/api/launch", {
+    kind: "bot", home, cwd: work, bot: "helper", taskId: task.id, task: "execute the delegated slice",
+  });
+  const workerText = await workerLaunch.text();
+  assert.equal(workerLaunch.status, 200, workerText);
+  const workerReceipt = JSON.parse(workerText) as Record<string, any>;
+  cleanupIds.push(String(workerReceipt.terminal));
+  if (workerReceipt.watcher) cleanupIds.push(String(workerReceipt.watcher));
+  const bound = readTask(home, task.id);
+  const workers = bound.roles.filter(role => role.role === "worker");
+  assert.equal(workers.length, 1, "quick launch with --task-id binds a task worker");
+  const worker = workers[0] as Record<string, any>;
+  assert.equal(worker.kind, "bot");
+  assert.equal(worker.name, "helper");
+  assert.equal(worker.ownerEpoch, 1);
+  assert.equal(worker.status, "running");
+  assert.equal(worker.terminalId, workerReceipt.terminal);
 
   const preview = await postLaunch(info, "/api/launch/preview", {
     kind: "team", home, cwd: work, team: "crew", launch: "nightly",
