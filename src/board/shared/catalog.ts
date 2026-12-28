@@ -1,11 +1,14 @@
 // 工作区能力清单 HTTP 线协议共享类型（前后端共用，纯模块，无 Node IO）。
 
+import type { TaskHandlerDeclaration } from "./task-handlers.js";
+
 export interface WorkspaceCatalogBot {
   readonly name: string;
   readonly description: string;
   readonly mode: "ro" | "rw";
   readonly source: "shared" | "local";
   readonly spawn: "allowed" | "forbidden";
+  readonly taskHandler?: TaskHandlerDeclaration;
 }
 
 export interface WorkspaceCatalogTeamRole {

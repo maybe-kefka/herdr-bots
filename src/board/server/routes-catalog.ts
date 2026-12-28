@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { existsSync, statSync } from "node:fs";
-import { collectWorkspaceCatalog } from "../store/index.js";
+import { collectWorkspaceCatalog, scanTaskHandlers } from "../store/index.js";
+import { TASK_HANDLERS_PATH } from "../shared/task-handlers.js";
 import { resolveCatalogHome, WORKSPACE_CATALOG_PATH } from "./catalog.js";
 import { sendJson } from "./http.js";
 import { BoardServerArtifactRoutes } from "./routes-artifacts.js";
@@ -10,6 +11,18 @@ export abstract class BoardServerCatalogRoutes extends BoardServerArtifactRoutes
   protected async handleWorkspaceCatalogApi(
     _req: IncomingMessage, res: ServerResponse, url: URL, method: string, pathname: string,
   ): Promise<boolean> {
+    if (pathname === TASK_HANDLERS_PATH) {
+      if (method !== "GET") {
+        sendJson(res, 405, { error: "method not allowed" });
+        return true;
+      }
+      const snapshot = this.registry.snapshot();
+      sendJson(res, 200, scanTaskHandlers({
+        defaultWorkspace: snapshot.defaultWorkspace,
+        workspaces: snapshot.workspaces,
+      }));
+      return true;
+    }
     if (pathname !== WORKSPACE_CATALOG_PATH) return false;
     if (method !== "GET") {
       sendJson(res, 405, { error: "method not allowed" });

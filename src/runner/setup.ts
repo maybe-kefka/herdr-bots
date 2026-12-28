@@ -10,6 +10,8 @@ export function setupHome({
   migrate = false,
   ignoreRepos = false,
   withConsole = false,
+  withSupervisor = false,
+  withRouter = false,
   withCoordinator = false,
 }: {
   homeDir?: string;
@@ -17,6 +19,8 @@ export function setupHome({
   migrate?: boolean;
   ignoreRepos?: boolean;
   withConsole?: boolean;
+  withSupervisor?: boolean;
+  withRouter?: boolean;
   withCoordinator?: boolean;
 } = {}) {
   const paths = resolveBotsPaths({ homeDir: homeDir ?? process.cwd() });
@@ -53,7 +57,7 @@ export function setupHome({
     writeFileSync(paths.localConfigFile, config, { flag: "wx", mode: 0o600 });
   }
 
-  function scaffold(name: "console" | "coordinator"): boolean {
+  function scaffold(name: "console" | "coordinator" | "supervisor" | "router"): boolean {
     if (existsSync(join(paths.botsDir, name))) return false;
     initBot(name, {
       homeOpts: targetHome,
@@ -64,6 +68,8 @@ export function setupHome({
   }
 
   const createdConsole = withConsole && scaffold("console");
+  const createdSupervisor = withSupervisor && scaffold("supervisor");
+  const createdRouter = withRouter && scaffold("router");
   const createdCoordinator = withCoordinator && scaffold("coordinator");
 
   return {
@@ -76,6 +82,8 @@ export function setupHome({
     toolTypesFile: join(paths.runtimeDir, "types", "tool.d.ts"),
     createdLocalConfig,
     ...(withConsole ? { createdConsole } : {}),
+    ...(withSupervisor ? { createdSupervisor } : {}),
+    ...(withRouter ? { createdRouter } : {}),
     createdCoordinator,
     updatedGitignore,
   };

@@ -1,0 +1,35 @@
+// 任务处理器目录的共享线协议类型（前后端与 CLI 共用，纯模块，无 Node IO）。
+
+export const TASK_HANDLERS_PATH = "/api/task-handlers";
+
+export type TaskHandlerSession = "resident" | "per-task";
+
+export interface TaskHandlerDeclaration {
+  readonly session: TaskHandlerSession;
+  readonly capabilities: readonly string[];
+}
+
+export interface TaskHandlerEntry {
+  readonly name: string;
+  readonly workspace: string;
+  readonly session: TaskHandlerSession;
+  readonly capabilities: readonly string[];
+  readonly mode: "ro" | "rw";
+  readonly description: string;
+}
+
+export interface TaskHandlerIssue {
+  readonly workspace: string;
+  readonly message: string;
+}
+
+export interface TaskHandlerCatalogPayload {
+  readonly defaultWorkspace: string;
+  readonly handlers: readonly TaskHandlerEntry[];
+  readonly issues?: readonly TaskHandlerIssue[];
+}
+
+export interface TaskHandlerCatalogInput {
+  readonly defaultWorkspace: string;
+  readonly workspaces: readonly string[];
+}

@@ -16,10 +16,12 @@ import { registerRepoCommand } from "./repo.js";
 import { registerRunCommands } from "./run.js";
 import { registerSetupCommand } from "./setup.js";
 import { registerSkillsCommand } from "./skills.js";
+import { registerTaskCommands } from "./task.js";
 import { registerToolsCommand } from "./tools.js";
 
 export function registerCommands(program: Command, passthrough: string[] = []): void {
   registerSetupCommand(program);
+  registerTaskCommands(program);
   registerConfigCommand(program);
   registerListCommands(program);
   registerAdaptersCommand(program);

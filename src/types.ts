@@ -9,6 +9,11 @@ export interface ProjectTrust {
 }
 
 export type SpawnPolicy = "allowed" | "forbidden";
+export type TaskHandlerSession = "resident" | "per-task";
+export interface TaskHandlerDeclaration {
+  session: TaskHandlerSession;
+  capabilities: string[];
+}
 export type BotSource = "shared" | "local";
 export type HomeResolutionSource = "explicit" | "env" | "ancestor";
 
@@ -58,6 +63,7 @@ export interface BotDefinition {
   inheritCwdContext: boolean;
   includeBotsSkill: boolean;
   board: boolean | null;
+  taskHandler: TaskHandlerDeclaration | null;
   skillPaths: string[];
   tools: string[] | null;
   toolPaths: string[];

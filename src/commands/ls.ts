@@ -32,6 +32,7 @@ export function registerListCommands(program: Command): void {
           spawn: bot.spawn,
           launch: summary,
           description: bot.description,
+          ...(bot.taskHandler ? { taskHandler: bot.taskHandler } : {}),
           dir: bot.dir,
         };
       });
