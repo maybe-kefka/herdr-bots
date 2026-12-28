@@ -69,43 +69,63 @@ function PreviewImage({
 
 export function FsPreviewPane({
   preview,
+  workspaceName,
+  displayPath,
+  onCopyPath,
+  onLaunchDirectory,
   onClose,
   onRetry,
 }: {
   preview: FsPreviewState | null;
+  workspaceName: string;
+  displayPath: string;
+  onCopyPath: () => void;
+  onLaunchDirectory: () => void;
   onClose: () => void;
   onRetry: () => void;
 }) {
-  if (!preview) {
-    return (
-      <div class="flex min-h-0 flex-1 items-center justify-center p-6">
-        <div class={`${EMPTY_STATE} max-w-[420px]`}>选择左侧文件查看只读预览。</div>
-      </div>
-    );
-  }
-  const data = preview.data;
+  const data = preview?.data ?? null;
   return (
     <div class="flex min-h-0 min-w-0 flex-1 flex-col bg-surface">
-      <div class="flex h-[42px] shrink-0 items-center justify-between gap-2 border-b border-hairline bg-surface px-3.5">
-        <div class="flex min-w-0 items-center gap-2">
-          <Icon name="file" size={14} />
-          <span class="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap font-mono text-[12px] text-ink" title={preview.path}>
-            {preview.path}
+      <div
+        class="flex min-h-[46px] shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-b border-hairline bg-surface px-5 py-1.5"
+        data-fs-preview-head="true"
+      >
+        <div class="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden font-mono text-[12px]" title={displayPath}>
+          <span class="shrink-0 text-muted">{workspaceName}</span>
+          <span class="shrink-0 text-line-strong">/</span>
+          <span
+            class="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap font-medium text-ink"
+            data-fs-preview-breadcrumb="true"
+          >
+            {displayPath}
           </span>
-          {data?.mime ? (
-            <span class="hidden shrink-0 rounded-[5px] border border-hairline bg-subtle px-1.5 py-px font-mono text-[10.5px] text-muted min-[1180px]:inline">
-              {data.mime}
-            </span>
-          ) : null}
-          {typeof data?.size === "number" ? (
-            <span class="shrink-0 font-mono text-[10.5px] tabular-nums text-muted">{formatFileBytes(data.size)}</span>
+        </div>
+        <div class="flex shrink-0 items-center gap-1.5">
+          <button type="button" class={`${BTN_BASE} ${BTN_SM} ${BTN_GHOST}`} data-fs-copy-path="true" onClick={onCopyPath}>
+            <Icon name="copy" size={12} /><span>复制路径</span>
+          </button>
+          <button
+            type="button"
+            class={`${BTN_BASE} ${BTN_SM} ${BTN_DEFAULT}`}
+            data-fs-preview-launch="true"
+            title={`在此目录启动：${displayPath}`}
+            onClick={onLaunchDirectory}
+          >
+            <Icon name="terminal" size={12} /><span>在此目录启动…</span>
+          </button>
+          {preview ? (
+            <button type="button" class={`${BTN_BASE} ${BTN_SM} ${BTN_GHOST}`} aria-label="关闭文件预览" title="关闭预览" onClick={onClose}>
+              <Icon name="close" size={14} />
+            </button>
           ) : null}
         </div>
-        <button type="button" class={`${BTN_BASE} ${BTN_SM} ${BTN_GHOST}`} aria-label="关闭文件预览" title="关闭预览" onClick={onClose}>
-          <Icon name="close" size={14} />
-        </button>
       </div>
-      {preview.status === "loading" ? (
+      {!preview ? (
+        <div class="flex min-h-0 flex-1 items-center justify-center p-6">
+          <div class={`${EMPTY_STATE} max-w-[420px]`}>选择左侧文件查看只读预览，或右键目录快捷启动 Bot。</div>
+        </div>
+      ) : preview.status === "loading" ? (
         <div class="min-h-0 flex-1 overflow-y-auto p-6"><div class={EMPTY_STATE}>加载文件预览…</div></div>
       ) : preview.status === "error" ? (
         <div class="flex min-h-0 flex-1 flex-col items-start gap-2 overflow-y-auto p-6" data-fs-preview-error={preview.missing ? "missing" : "error"}>

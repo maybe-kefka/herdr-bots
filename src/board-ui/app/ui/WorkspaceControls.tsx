@@ -1,7 +1,7 @@
 import { BTN_BASE, BTN_DEFAULT, BTN_GHOST, BTN_PRIMARY, BTN_SM } from "../../shared/ui/classes.js";
 import type { WorkspaceTab } from "../../entities/ask-item/types.js";
 
-const TAB_ACTIVE = "bg-subtle font-semibold text-ink";
+const TAB_ACTIVE = "bg-subtle text-ink";
 const TAB_IDLE = "bg-transparent text-muted hover:text-ink";
 const SCOPE_TRACK = "relative h-[17px] w-[30px] rounded-pill bg-line-strong transition-[background-color] duration-150 ease-out after:absolute after:top-[2px] after:left-[2px] after:h-[13px] after:w-[13px] after:rounded-full after:bg-white after:shadow-[0_1px_2px_rgba(15,23,42,0.2)] after:transition-transform after:duration-150 after:ease-out peer-checked:bg-ink-secondary peer-checked:after:translate-x-[13px] peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-focus";
 

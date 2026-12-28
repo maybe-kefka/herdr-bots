@@ -34,7 +34,7 @@ export function ArtifactsWorkspace({
   const selected = filtered.find(item => artifactKey(item) === selectedArtifactKey) ?? null;
 
   return (
-    <div class="flex min-h-0 flex-1 flex-col bg-canvas px-[22px] max-[820px]:px-0">
+    <div class="flex min-h-0 flex-1 flex-col bg-canvas px-[22px] max-[820px]:px-[14px]">
     <div class="mx-auto grid min-h-0 w-full max-w-[1240px] flex-1 grid-cols-[296px_minmax(0,1fr)] max-[1180px]:grid-cols-[256px_minmax(0,1fr)] max-[820px]:grid-cols-[minmax(0,1fr)]" data-page-content="true">
       <section class="flex min-h-0 flex-col border-r border-hairline bg-canvas-soft max-[820px]:max-h-[300px] max-[820px]:border-r-0 max-[820px]:border-b max-[820px]:border-hairline" aria-label="制品列表">
         <div class="flex shrink-0 flex-col gap-2 border-b border-hairline px-3 py-3">
