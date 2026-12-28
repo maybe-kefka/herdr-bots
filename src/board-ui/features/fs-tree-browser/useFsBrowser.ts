@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { fetchFsFile, fetchFsTree } from "../../shared/api/endpoints.js";
 import {
-  acceptDirNotModified, acceptDirResponse, acceptPreviewResponse, beginDirLoad, beginPreviewLoad,
-  closePreview, collapseDir, createFsBrowserState, expandDir, failDirLoad, failPreviewLoad, isExpanded,
-  matchesContext, requestContext, ROOT_DIR, selectFile, switchHome,
+  FS_ROW_FLASH_MS, acceptDirNotModified, acceptDirResponse, acceptPreviewResponse, beginDirLoad,
+  beginPreviewLoad, closePreview, collapseDir, createFsBrowserState, expandDir, expireFlashes,
+  failDirLoad, failPreviewLoad, isExpanded, matchesContext, requestContext, ROOT_DIR, selectFile, switchHome,
   type FsBrowserState, type FsRequestContext,
 } from "./model.js";
 
@@ -66,6 +66,16 @@ export function useFsBrowser(home: string | null) {
     if (!context) return;
     void reloadDir(context, ROOT_DIR, { force: true });
   }, [home]);
+
+  useEffect(() => {
+    const times = Object.values(state.flashes);
+    if (times.length === 0) return;
+    const nextExpiry = Math.min(...times) + FS_ROW_FLASH_MS;
+    const timer = setTimeout(() => {
+      apply(expireFlashes(stateRef.current, Date.now()));
+    }, Math.max(0, nextExpiry - Date.now()) + 30);
+    return () => clearTimeout(timer);
+  }, [state.flashes]);
 
   const toggleDir = (path: string) => {
     const current = stateRef.current;
