@@ -25,6 +25,7 @@ export interface ResolvedBoardSettings {
   host: string;
   port: number;
   publicUrl: string | null;
+  defaultWorkspace?: string | null;
 }
 
 function parseEnvPort(raw: string | undefined): number | undefined {
@@ -61,5 +62,7 @@ export function resolveBoardSettings(options: ResolveBoardSettingsOptions = {}):
       : readBoardPublicUrl(options.publicUrl, "--public-url");
   }
 
-  return { host: options.resolveHost === false ? host : resolveBoardHost(host), port, publicUrl };
+  const resolved: ResolvedBoardSettings = { host: options.resolveHost === false ? host : resolveBoardHost(host), port, publicUrl };
+  if (Object.hasOwn(workspace, "defaultWorkspace")) resolved.defaultWorkspace = workspace.defaultWorkspace;
+  return resolved;
 }

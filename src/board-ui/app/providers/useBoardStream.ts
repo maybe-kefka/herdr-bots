@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import {
   fetchArtifactsSnapshot, fetchItemsSnapshot, fetchTerminalsSnapshot, fetchWorkspaces, type BoardLifecyclePayload,
+  type BoardWorkspaceEntry, type BoardWorkspacesPayload,
 } from "../../shared/api/endpoints.js";
 import { DEFAULT_LIFECYCLE, mergeLifecycle, type BoardLifecycle } from "../../shared/lib/lifecycle.js";
 import { sortItems } from "../../entities/ask-item/model.js";
@@ -19,6 +20,10 @@ import {
 export function useBoardStream({ onError, onReset }: { onError: (error: unknown) => void; onReset?: () => void }) {
   const [hostHome, setHostHome] = useState<string | null>(null);
   const [workspaces, setWorkspaces] = useState<string[]>([]);
+  const [defaultWorkspace, setDefaultWorkspace] = useState<string | null>(null);
+  const [defaultWorkspaceSource, setDefaultWorkspaceSource] = useState<"host" | "config" | "board" | null>(null);
+  const [defaultWorkspaceError, setDefaultWorkspaceError] = useState<string | null>(null);
+  const [workspaceEntries, setWorkspaceEntries] = useState<BoardWorkspaceEntry[]>([]);
   const [items, setItems] = useState<BoardItem[]>([]);
   const [terminals, setTerminals] = useState<TerminalView[]>([]);
   const [terminalsAvailable, setTerminalsAvailable] = useState(true);
@@ -52,11 +57,33 @@ export function useBoardStream({ onError, onReset }: { onError: (error: unknown)
     setLifecycle(prev => mergeLifecycle(prev, data));
   };
 
-  const applyWorkspaces = (data: { hostHome?: string; home?: string; workspaces?: string[] } | null) => {
+  const applyWorkspaces = (data: (
+    Partial<Omit<BoardWorkspacesPayload, "workspaces">> & {
+      hostHome?: string; home?: string; workspaces?: readonly string[];
+    }
+  ) | null) => {
     if (!data) return;
-    const host = data.hostHome ?? data.home;
+    const host = typeof data.hostHome === "string" ? data.hostHome : data.home;
     if (typeof host === "string") setHostHome(host);
-    if (Array.isArray(data.workspaces)) setWorkspaces(data.workspaces.filter(entry => typeof entry === "string"));
+    const list = Array.isArray(data.workspaces)
+      ? data.workspaces.filter((entry): entry is string => typeof entry === "string")
+      : null;
+    if (list) setWorkspaces(list);
+    if (typeof data.defaultWorkspace === "string") setDefaultWorkspace(data.defaultWorkspace);
+    else if (list && typeof host === "string") setDefaultWorkspace(current => current ?? host);
+    if (data.defaultWorkspaceSource === "host" || data.defaultWorkspaceSource === "config" || data.defaultWorkspaceSource === "board") {
+      setDefaultWorkspaceSource(data.defaultWorkspaceSource);
+    }
+    if (typeof data.defaultWorkspaceError === "string") setDefaultWorkspaceError(data.defaultWorkspaceError);
+    else if (data.defaultWorkspaceError === null) setDefaultWorkspaceError(null);
+    if (Array.isArray(data.entries)) setWorkspaceEntries([...data.entries]);
+    else if (list && typeof host === "string") {
+      const fallbackDefault = typeof data.defaultWorkspace === "string" ? data.defaultWorkspace : host;
+      setWorkspaceEntries(list.map(path => ({
+        path, name: path.split(/[\\/]/).filter(Boolean).pop() ?? path,
+        host: path === host, valid: true, isDefault: path === fallbackDefault,
+      })));
+    }
   };
 
   const applyItems = (
@@ -254,7 +281,27 @@ export function useBoardStream({ onError, onReset }: { onError: (error: unknown)
   }, []);
 
   return {
-    hostHome, workspaces, items, terminals, terminalsAvailable, artifacts, sseConnected, lifecycle,
+    hostHome, workspaces, defaultWorkspace, defaultWorkspaceSource, defaultWorkspaceError, workspaceEntries,
+    items, terminals, terminalsAvailable, artifacts, sseConnected, lifecycle,
     beginLocalMutation, updateItemLocal, refreshTerminals, refreshArtifacts,
+    applyWorkspaceSnapshot: applyWorkspaces,
   };
+}
+
+export function useWorkspaceBoundary({
+  selectedWorkspace,
+  workspaces,
+  defaultWorkspace,
+  onSelect,
+}: {
+  selectedWorkspace: string;
+  workspaces: string[];
+  defaultWorkspace: string | null;
+  onSelect: (workspace: string) => void;
+}) {
+  useEffect(() => {
+    if (selectedWorkspace === "all" || workspaces.length === 0) return;
+    if (workspaces.includes(selectedWorkspace)) return;
+    onSelect(defaultWorkspace && workspaces.includes(defaultWorkspace) ? defaultWorkspace : "all");
+  }, [workspaces, selectedWorkspace, defaultWorkspace, onSelect]);
 }

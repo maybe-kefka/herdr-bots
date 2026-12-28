@@ -5,6 +5,8 @@ import { baseName } from "../../shared/lib/path.js";
 import { connectionBadgeInfo, type BoardLifecycle, type ConnectionBadgeTone } from "../../shared/lib/lifecycle.js";
 import type { BoardView, InboxView } from "../../entities/ask-item/types.js";
 import type { TerminalView } from "../../entities/terminal/types.js";
+import type { BoardWorkspaceEntry, BoardWorkspacesPayload } from "../../../board/shared/catalog.js";
+import { WorkspaceRegistryActions } from "../../features/workspace-catalog/WorkspaceRegistryActions.js";
 import { SessionPopover } from "./SessionPopover.js";
 
 export interface SidebarCounts {
@@ -37,10 +39,15 @@ export function Sidebar({
   selectedWorkspace,
   workspaces,
   hostHome,
+  defaultWorkspace,
+  defaultWorkspaceError,
+  workspaceEntries,
   attentionTerms,
   terminals,
   onSelectView,
   onSelectWorkspace,
+  onWorkspaceSnapshot,
+  onToast,
   onOpenTerminal,
   onOpenSessionTerminal,
 }: {
@@ -51,10 +58,15 @@ export function Sidebar({
   selectedWorkspace: string;
   workspaces: string[];
   hostHome: string | null;
+  defaultWorkspace: string | null;
+  defaultWorkspaceError?: string | null;
+  workspaceEntries: readonly BoardWorkspaceEntry[];
   attentionTerms: TerminalView[];
   terminals: TerminalView[];
   onSelectView: (view: BoardView) => void;
   onSelectWorkspace: (workspace: string) => void;
+  onWorkspaceSnapshot: (payload: BoardWorkspacesPayload) => void;
+  onToast?: (message: string, kind?: "ok" | "error") => void;
   onOpenTerminal: (address: string) => void;
   onOpenSessionTerminal: (hcTerminal: string) => void;
 }) {
@@ -167,19 +179,41 @@ export function Sidebar({
             >
               <span class={NAV_LEFT}><span>全部</span></span>
             </button>
-            {workspaces.map(workspace => (
-              <button
-                type="button"
-                key={workspace}
-                class={navClass(selectedWorkspace === workspace)}
-                title={workspace}
-                onClick={() => onSelectWorkspace(workspace)}
-              >
-                <span class={NAV_LEFT}><span>{baseName(workspace)}</span></span>
-                {workspace === hostHome ? <span class="text-[11px] text-muted">主</span> : null}
-              </button>
-            ))}
+            {workspaces.map(workspace => {
+              const entry = workspaceEntries.find(item => item.path === workspace);
+              const invalid = entry ? !entry.valid : false;
+              return (
+                <button
+                  type="button"
+                  key={workspace}
+                  class={navClass(selectedWorkspace === workspace)}
+                  title={invalid ? `${workspace}（目录不存在或不可用）` : workspace}
+                  onClick={() => onSelectWorkspace(workspace)}
+                >
+                  <span class={NAV_LEFT}>
+                    <span class={invalid ? "line-through decoration-danger/70" : undefined}>{baseName(workspace)}</span>
+                  </span>
+                  {workspace === defaultWorkspace
+                    ? <span class="text-[10.5px] font-[550] text-ink-secondary">默认</span>
+                    : invalid
+                      ? <span class="text-[10.5px] text-danger">失效</span>
+                      : workspace === hostHome ? <span class="text-[11px] text-muted">主</span> : null}
+                </button>
+              );
+            })}
           </div>
+          {defaultWorkspaceError ? (
+            <p role="status" class="px-2.5 pt-1 text-[10.5px] leading-snug text-danger">{defaultWorkspaceError}</p>
+          ) : null}
+          <WorkspaceRegistryActions
+            selectedWorkspace={selectedWorkspace}
+            hostHome={hostHome}
+            defaultWorkspace={defaultWorkspace}
+            workspaces={workspaces}
+            entries={workspaceEntries}
+            onSnapshot={onWorkspaceSnapshot}
+            onToast={onToast}
+          />
         </div>
         {attentionTerms.length ? (
           <div class="flex flex-col gap-1">

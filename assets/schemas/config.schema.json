@@ -123,7 +123,7 @@
     },
     "board": {
       "type": "object",
-      "description": "工作区看板监听地址与对外链接。按 extends 逐字段覆盖，子层优先；publicUrl 设为 null 可清除继承值。",
+      "description": "工作区看板监听地址、对外链接与默认工作区。按 extends 逐字段覆盖，子层优先；publicUrl 设为 null 可清除继承值。",
       "additionalProperties": false,
       "properties": {
         "host": {
@@ -143,6 +143,18 @@
             {
               "type": "string",
               "pattern": "^[hH][tT][tT][pP][sS]?://[^\\s\\x00-\\x1f\\x7f]+$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "defaultWorkspace": {
+          "description": "看板初始默认工作区目录路径，相对路径按当前配置文件所在目录解析，~ 展开到个人目录；null 清除继承值并回到启动看板的工作区。个人工作区只有显式配置或显式注册才会被选用。",
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^\\S(?:.*\\S)?$"
             },
             {
               "type": "null"

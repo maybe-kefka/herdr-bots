@@ -23,6 +23,8 @@ function printBoardReport(report: BoardStatusReport, asJson: boolean, title?: st
     console.log(`pid:        ${report.pid}`);
     console.log(`hcTerminal: ${report.hcTerminal ?? "-"}`);
     console.log(`hostHome:   ${report.hostHome}`);
+    if (report.defaultWorkspace) console.log(`default:    ${report.defaultWorkspace}`);
+    if (report.defaultWorkspaceError) console.log(`defaultErr: ${report.defaultWorkspaceError}`);
     console.log(`mode:       ${report.autoShutdown ? "auto" : "persistent"}`);
     console.log(`sessions:   ${report.activeSessions}`);
     if (report.staleBuild === true) console.log("update:     available (restart board: bots board stop && bots board --bg)");
@@ -139,6 +141,7 @@ export function registerBoardCommand(program: Command): void {
       return;
     }
     const info = result.info!;
+    const snapshot = result.controller?.workspaceSnapshot();
     const report: BoardStatusReport = {
       running: true,
       url: info.url,
@@ -150,7 +153,12 @@ export function registerBoardCommand(program: Command): void {
       host: info.host,
       port: info.port,
       publicUrl: info.publicUrl,
-      workspaces: [info.home],
+      workspaces: snapshot ? [...snapshot.workspaces] : [info.home],
+      ...(snapshot ? {
+        defaultWorkspace: snapshot.defaultWorkspace,
+        defaultWorkspaceSource: snapshot.defaultWorkspaceSource,
+        defaultWorkspaceError: snapshot.defaultWorkspaceError,
+      } : {}),
       source: "foreground",
       autoShutdown: result.autoShutdown ?? Boolean(opts.internalAuto),
       activeSessions: result.activeSessions ?? 0,

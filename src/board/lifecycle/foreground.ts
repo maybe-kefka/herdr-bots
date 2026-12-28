@@ -145,6 +145,7 @@ export async function startBoardForeground(options: BoardStartOptions & { intern
   const { createBoardServer } = await import("../server/index.js");
   const controller = createBoardServer({
     home, host, port, publicUrl, env: options.env,
+    ...(resolved.defaultWorkspace !== undefined ? { defaultWorkspace: resolved.defaultWorkspace } : {}),
     autoShutdown: internalAuto,
     idleGraceMs,
   });

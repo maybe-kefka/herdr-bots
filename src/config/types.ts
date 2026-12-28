@@ -6,6 +6,7 @@ export interface BoardConfigLayer {
   host?: string;
   port?: number;
   publicUrl?: string | null;
+  defaultWorkspace?: string | null;
 }
 
 export interface LaunchConfig {

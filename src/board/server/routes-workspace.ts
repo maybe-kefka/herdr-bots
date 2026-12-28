@@ -16,7 +16,7 @@ export abstract class BoardServerWorkspaceRoutes extends BoardServerLaunchRoutes
   ): Promise<boolean> {
     if (await this.handleWorkspaceCatalogApi(req, res, url, method, pathname)) return true;
     if (pathname === "/api/workspaces" && method === "GET") {
-      sendJson(res, 200, { hostHome: this.home, workspaces: [...this.workspaces] });
+      sendJson(res, 200, this.registry.snapshot());
       return true;
     }
 
@@ -33,12 +33,31 @@ export abstract class BoardServerWorkspaceRoutes extends BoardServerLaunchRoutes
 
     if (pathname === "/api/workspaces/register" && method === "POST") {
       const body = await readJsonBody(req);
-      this.registerWorkspace(body.home);
+      const result = this.registerWorkspace(body.home);
       if (body.persist === true) this.persistInstance();
       this.refreshArtifacts(true, "update");
       this.broadcastItems();
-      sendJson(res, 200, { hostHome: this.home, workspaces: [...this.workspaces], autoShutdown: this.autoShutdown, activeSessions: this.sessions.size });
+      sendJson(res, 200, {
+        ...this.registry.snapshot(), added: result.added, workspace: result.workspace,
+        autoShutdown: this.autoShutdown, activeSessions: this.sessions.size,
+      });
       setImmediate(() => this.processDeliveries());
+      return true;
+    }
+
+    if (pathname === "/api/workspaces/remove" && method === "POST") {
+      const body = await readJsonBody(req);
+      const result = this.removeWorkspace(body.home);
+      this.refreshArtifacts(true, "update");
+      this.broadcastItems();
+      sendJson(res, 200, { ...this.registry.snapshot(), ...result });
+      return true;
+    }
+
+    if (pathname === "/api/workspaces/default" && method === "POST") {
+      const body = await readJsonBody(req);
+      const workspace = this.setDefaultWorkspace(body.home);
+      sendJson(res, 200, { ...this.registry.snapshot(), defaultWorkspace: workspace });
       return true;
     }
 
@@ -116,7 +135,7 @@ export abstract class BoardServerWorkspaceRoutes extends BoardServerLaunchRoutes
         const registered = this.findRegistered(filterHome);
         items = registered ? items.filter(item => this.sameWorkspace(item.home, registered)) : [];
       }
-      sendJson(res, 200, { hostHome: this.home, workspaces: [...this.workspaces], items, lifecycle: this.lifecycleSnapshot() });
+      sendJson(res, 200, { ...this.registry.snapshot(), items, lifecycle: this.lifecycleSnapshot() });
       return true;
     }
 
@@ -242,10 +261,10 @@ export abstract class BoardServerWorkspaceRoutes extends BoardServerLaunchRoutes
       const artifacts = this.collectArtifactViews();
       const clientId = this.fsWatch.openClient();
       const fsSeq = this.fsWatch.currentSeq();
-      res.write(`event: ready\ndata: ${JSON.stringify({ pid: process.pid, home: this.home, hostHome: this.home, lifecycle, artifacts, clientId, fsSeq, reason: "reset" })}\n\n`);
-      res.write(`event: workspaces\ndata: ${JSON.stringify({ hostHome: this.home, workspaces: [...this.workspaces], reason: "reset" })}\n\n`);
-      res.write(`event: items\ndata: ${JSON.stringify({ hostHome: this.home, items: this.collectItems(), lifecycle, reason: "reset" })}\n\n`);
-      res.write(`event: artifacts\ndata: ${JSON.stringify({ hostHome: this.home, workspaces: [...this.workspaces], artifacts, reason: "reset" })}\n\n`);
+      res.write(`event: ready\ndata: ${JSON.stringify({ pid: process.pid, home: this.home, ...this.registry.snapshot(), lifecycle, artifacts, clientId, fsSeq, reason: "reset" })}\n\n`);
+      res.write(`event: workspaces\ndata: ${JSON.stringify({ ...this.registry.snapshot(), reason: "reset" })}\n\n`);
+      res.write(`event: items\ndata: ${JSON.stringify({ ...this.registry.snapshot(), items: this.collectItems(), lifecycle, reason: "reset" })}\n\n`);
+      res.write(`event: artifacts\ndata: ${JSON.stringify({ ...this.registry.snapshot(), artifacts, reason: "reset" })}\n\n`);
       res.write(`event: terminals\ndata: ${JSON.stringify({ ...this.terminalSnapshot, reason: "reset" })}\n\n`);
       res.write(`event: lifecycle\ndata: ${JSON.stringify({ ...lifecycle, reason: "reset" })}\n\n`);
       this.sseClients.add(res);

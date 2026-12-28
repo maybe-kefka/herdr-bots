@@ -1,12 +1,16 @@
 import { randomBytes } from "node:crypto";
-import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { resolve } from "node:path";
+import { loadConfig, resolveBoardConfig } from "../../config/local-config.js";
 import type { ChildProcess } from "node:child_process";
 import type { Server, IncomingMessage, ServerResponse } from "node:http";
 import { DEFAULT_BOARD_HOST, DEFAULT_BOARD_PORT, boardIdleGraceMs } from "../../config/board-config.js";
 import { hcRun, type HcExecOptions } from "../hc/cli.js";
 import type { HcFramedClient } from "../hc/index.js";
-import { atomicWriteJson, baseUrlFor, boardPaths, isPidAlive, isRecord, listBoardItems, sameBoardHome, tryDeliverBoardItem } from "../store/index.js";
+import {
+  baseUrlFor, boardPaths, isPidAlive, isRecord, listBoardItems, sameBoardHome, tryDeliverBoardItem,
+  WorkspaceRegistry, type RegisterWorkspaceResult,
+} from "../store/index.js";
+import type { BoardWorkspacesPayload } from "../shared/catalog.js";
 import type { BoardItem } from "../store/types.js";
 import type { BoardSessionLease, BoardLifecycleSnapshot, CreateBoardServerOptions, InteractiveTerminalSession, TerminalStreamSession } from "./types.js";
 import type { BoardTerminalSnapshot } from "../shared/terminal-types.js";
@@ -42,7 +46,7 @@ export abstract class BoardServerCore {
   protected readonly startedAt: string;
   protected actualPort: number;
   protected serverInfo: BoardServerInfo;
-  protected readonly workspaces: string[];
+  protected readonly registry: WorkspaceRegistry;
   protected readonly stopHooks: Array<() => void>;
   protected readonly terminalStreams: Set<TerminalStreamSession>;
   protected readonly interactiveStreams: Map<string, InteractiveTerminalSession>;
@@ -102,6 +106,17 @@ export abstract class BoardServerCore {
     this.idleTimer = null;
     this.sessionSweep = null;
     this.paths = boardPaths(this.home);
+    let configuredDefault: string | null = null;
+    if (options.defaultWorkspace !== undefined) {
+      configuredDefault = options.defaultWorkspace;
+    } else {
+      try {
+        configuredDefault = resolveBoardConfig(loadConfig(this.home)).defaultWorkspace ?? null;
+      } catch {
+        configuredDefault = null;
+      }
+    }
+    this.registry = new WorkspaceRegistry(this.home, this.paths.workspacesFile, { configuredDefault });
     this.token = randomBytes(32).toString("base64url");
     this.startedAt = nowIso();
     this.actualPort = this.requestedPort;
@@ -115,7 +130,6 @@ export abstract class BoardServerCore {
       startedAt: this.startedAt,
       url: baseUrlFor(this.host, this.actualPort, this.publicUrl),
     };
-    this.workspaces = [this.home];
     this.stopHooks = [];
     this.terminalStreams = new Set();
     this.interactiveStreams = new Map();
@@ -160,21 +174,20 @@ export abstract class BoardServerCore {
     return sameBoardHome(a, b);
   }
 
+  protected get workspaces(): string[] {
+    return this.registry.workspaces;
+  }
+
+  workspaceSnapshot(): BoardWorkspacesPayload {
+    return this.registry.snapshot();
+  }
+
   protected findRegistered(homePath: string): string | null {
-    return this.workspaces.find(workspace => this.sameWorkspace(workspace, homePath)) ?? null;
+    return this.registry.findRegistered(homePath);
   }
 
   protected loadWorkspaces(): void {
-    const parsed = (() => {
-      try { return JSON.parse(readFileSync(this.paths.workspacesFile, "utf8")) as unknown; } catch { return null; }
-    })();
-    if (!isRecord(parsed) || !Array.isArray(parsed.workspaces)) return;
-    for (const entry of parsed.workspaces) {
-      if (typeof entry !== "string" || !entry.trim()) continue;
-      const candidate = resolve(entry);
-      if (!existsSync(candidate) || this.findRegistered(candidate)) continue;
-      this.workspaces.push(candidate);
-    }
+    this.registry.load();
   }
 
   protected trackInteractiveClosure(promise: Promise<void>): Promise<void> {
@@ -187,7 +200,7 @@ export abstract class BoardServerCore {
   }
 
   protected persistWorkspaces(): void {
-    atomicWriteJson(this.paths.workspacesFile, { workspaces: this.workspaces }, 0o600);
+    this.registry.persist();
   }
 
   protected lifecycleSnapshot(): BoardLifecycleSnapshot {
@@ -331,11 +344,11 @@ export abstract class BoardServerCore {
   }
 
   protected broadcastItems(reason: SseReason = "update"): void {
-    this.broadcast("items", { hostHome: this.home, items: this.collectItems(), lifecycle: this.lifecycleSnapshot() }, reason);
+    this.broadcast("items", { ...this.registry.snapshot(), items: this.collectItems(), lifecycle: this.lifecycleSnapshot() }, reason);
   }
 
   protected broadcastWorkspaces(reason: SseReason = "update"): void {
-    this.broadcast("workspaces", { hostHome: this.home, workspaces: [...this.workspaces] }, reason);
+    this.broadcast("workspaces", this.registry.snapshot(), reason);
   }
 
   protected broadcastTerminals(reason: SseReason = "update"): void {
@@ -447,24 +460,21 @@ export abstract class BoardServerCore {
     return id;
   }
 
-  protected registerWorkspace(rawHome: unknown): string {
-    if (typeof rawHome !== "string" || !rawHome.trim() || rawHome.includes("\0")) {
-      throw Object.assign(new Error("Expected a non-empty workspace path"), { statusCode: 400 });
-    }
-    const candidate = resolve(rawHome.trim());
-    let real: string;
-    try { real = realpathSync(candidate); } catch {
-      throw Object.assign(new Error(`Workspace directory not found: ${candidate}`), { statusCode: 400 });
-    }
-    if (!statSync(real).isDirectory()) {
-      throw Object.assign(new Error(`Workspace is not a directory: ${real}`), { statusCode: 400 });
-    }
-    const existing = this.findRegistered(real);
-    if (!existing) {
-      this.workspaces.push(real);
-      this.persistWorkspaces();
-      this.broadcastWorkspaces();
-    }
-    return existing ?? real;
+  protected registerWorkspace(rawHome: unknown): RegisterWorkspaceResult {
+    const result = this.registry.register(rawHome);
+    if (result.added) this.broadcastWorkspaces();
+    return result;
+  }
+
+  protected removeWorkspace(rawHome: unknown) {
+    const result = this.registry.remove(rawHome);
+    this.broadcastWorkspaces();
+    return result;
+  }
+
+  protected setDefaultWorkspace(rawHome: unknown): string {
+    const workspace = this.registry.setDefault(rawHome);
+    this.broadcastWorkspaces();
+    return workspace;
   }
 }

@@ -102,7 +102,7 @@ export abstract class BoardServerArtifactRoutes extends BoardServerFsRoutes {
     const signature = JSON.stringify(artifacts);
     if (!force && signature === this.artifactSignature) return false;
     this.artifactSignature = signature;
-    this.broadcast("artifacts", { hostHome: this.home, workspaces: [...this.workspaces], artifacts }, reason);
+    this.broadcast("artifacts", { ...this.registry.snapshot(), artifacts }, reason);
     return true;
   }
 
@@ -142,8 +142,7 @@ export abstract class BoardServerArtifactRoutes extends BoardServerFsRoutes {
   ): Promise<boolean> {
     if (pathname === "/api/artifacts" && method === "GET") {
       sendJson(res, 200, {
-        hostHome: this.home,
-        workspaces: [...this.workspaces],
+        ...this.registry.snapshot(),
         artifacts: this.collectArtifactViews(),
       });
       return true;

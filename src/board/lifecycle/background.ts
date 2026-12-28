@@ -84,13 +84,26 @@ function spawnDetachedBoard(
   child.unref();
 }
 
-function registeredWorkspacesSync(info: BoardServerInfo, requestedHome: string): string[] {
+function registeredWorkspacesSync(info: BoardServerInfo, requestedHome: string): {
+  workspaces: string[];
+  defaultWorkspace?: string;
+  defaultWorkspaceSource?: "host" | "config" | "board";
+  defaultWorkspaceError?: string | null;
+} {
   const response = postBoardJsonSync(info, "GET", "/api/workspaces");
   if (response.ok && isRecord(response.data) && Array.isArray(response.data.workspaces)) {
     const list = response.data.workspaces.filter((entry): entry is string => typeof entry === "string");
-    if (list.length) return list;
+    const source = response.data.defaultWorkspaceSource;
+    return {
+      workspaces: list.length ? list : [info.home, ...(requestedHome !== info.home ? [requestedHome] : [])],
+      ...(typeof response.data.defaultWorkspace === "string" ? { defaultWorkspace: response.data.defaultWorkspace } : {}),
+      ...(source === "host" || source === "config" || source === "board" ? { defaultWorkspaceSource: source } : {}),
+      ...(typeof response.data.defaultWorkspaceError === "string"
+        ? { defaultWorkspaceError: response.data.defaultWorkspaceError }
+        : response.data.defaultWorkspaceError === null ? { defaultWorkspaceError: null } : {}),
+    };
   }
-  return [info.home, ...(requestedHome !== info.home ? [requestedHome] : [])];
+  return { workspaces: [info.home, ...(requestedHome !== info.home ? [requestedHome] : [])] };
 }
 
 function waitForLocalHealthSync(home: string, timeoutMs = 15000): BoardServerInfo | null {
@@ -108,10 +121,11 @@ function syncRunningReport(
   home: string,
   fields: { hcTerminal: string | null; source: string | null; started?: boolean; reused?: boolean; registered?: boolean },
 ): BoardStatusReport {
+  const workspaceFields = registeredWorkspacesSync(info, home);
   return runningReport(info, home, {
     ...fields,
     ...lifecycleSnapshotSync(info),
-    workspaces: registeredWorkspacesSync(info, home),
+    ...workspaceFields,
   });
 }
 

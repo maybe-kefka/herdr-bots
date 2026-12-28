@@ -13,7 +13,7 @@ import { validateAskAnswers } from "../features/ask-form/model.js";
 import {
   deliverBoardItem, requestKillTerminal, requestRemoveArtifact, requestRmTerminal, submitBoardItem,
 } from "../shared/api/endpoints.js";
-import { useBoardStream } from "./providers/useBoardStream.js";
+import { useBoardStream, useWorkspaceBoundary } from "./providers/useBoardStream.js";
 import { useBoardDrafts } from "./providers/drafts.js";
 import { useFilePreview } from "./providers/useFilePreview.js";
 import { useQuickLaunch } from "./providers/useQuickLaunch.js";
@@ -59,8 +59,8 @@ export function App() {
   };
   const stream = useBoardStream({ onError: reportApiError, onReset: () => setAnchorId(null) });
   const {
-    hostHome, workspaces, items, terminals, terminalsAvailable, artifacts, sseConnected, lifecycle,
-    beginLocalMutation, updateItemLocal, refreshTerminals, refreshArtifacts,
+    hostHome, workspaces, defaultWorkspace, defaultWorkspaceError, workspaceEntries, items, terminals,
+    terminalsAvailable, artifacts, sseConnected, lifecycle, beginLocalMutation, updateItemLocal, refreshTerminals, refreshArtifacts, applyWorkspaceSnapshot,
   } = stream;
   artifactsRef.current = artifacts;
   const drafts = useBoardDrafts();
@@ -74,6 +74,7 @@ export function App() {
     return () => clearTimeout(timer);
   }, [toast]);
 
+  useWorkspaceBoundary({ selectedWorkspace, workspaces, defaultWorkspace, onSelect: setSelectedWorkspace });
   useEffect(() => {
     const counting = lifecycle.autoShutdown && lifecycle.activeSessions === 0 && Boolean(lifecycle.shutdownAt);
     if (!counting) return;
@@ -376,9 +377,9 @@ export function App() {
           filtered: buckets.filtered.length,
           artifacts: artifacts.length,
         }}
-        selectedWorkspace={selectedWorkspace}
-        workspaces={workspaces}
-        hostHome={hostHome}
+        selectedWorkspace={selectedWorkspace} defaultWorkspace={defaultWorkspace} defaultWorkspaceError={defaultWorkspaceError}
+        workspaces={workspaces} workspaceEntries={workspaceEntries} onWorkspaceSnapshot={applyWorkspaceSnapshot}
+        hostHome={hostHome} onToast={showToast}
         attentionTerms={attentionTerms}
         terminals={terminals}
         onSelectView={selectSidebarView}

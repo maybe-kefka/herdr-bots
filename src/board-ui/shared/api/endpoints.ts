@@ -2,17 +2,21 @@ import { api, ApiError } from "./client.js";
 import type {
   FsFilePreviewResponse, FsTreeResponse, FsWatchResponse,
 } from "../../../board/shared/fs-tree.js";
-import type { WorkspaceCatalogPayload } from "../../../board/shared/catalog.js";
+import type {
+  BoardWorkspaceEntry, BoardWorkspacesPayload, WorkspaceCatalogPayload,
+} from "../../../board/shared/catalog.js";
 import type { QuickLaunchPreviewResult, QuickLaunchReceipt } from "../../../board/shared/launch.js";
 
 export type {
-  WorkspaceCatalogBot, WorkspaceCatalogIssue, WorkspaceCatalogPayload, WorkspaceCatalogTeam,
-  WorkspaceCatalogTeamRole,
+  BoardWorkspaceEntry, BoardWorkspacesPayload, WorkspaceCatalogBot, WorkspaceCatalogIssue,
+  WorkspaceCatalogPayload, WorkspaceCatalogTeam, WorkspaceCatalogTeamRole,
 } from "../../../board/shared/catalog.js";
 
-export interface BoardWorkspacesPayload {
-  hostHome: string;
-  workspaces: string[];
+export interface BoardWorkspaceMutationPayload extends BoardWorkspacesPayload {
+  added?: boolean;
+  workspace?: string;
+  removed?: string;
+  defaultReset?: boolean;
 }
 
 export interface BoardSessionPayload {
@@ -72,6 +76,18 @@ export function requestRemoveArtifact(home: string, id: string): Promise<{ ok: b
 
 export function fetchWorkspaces(): Promise<BoardWorkspacesPayload> {
   return api<BoardWorkspacesPayload>("/api/workspaces");
+}
+
+export function registerBoardWorkspace(home: string): Promise<BoardWorkspaceMutationPayload> {
+  return api<BoardWorkspaceMutationPayload>("/api/workspaces/register", { method: "POST", body: { home } });
+}
+
+export function removeBoardWorkspace(home: string): Promise<BoardWorkspaceMutationPayload> {
+  return api<BoardWorkspaceMutationPayload>("/api/workspaces/remove", { method: "POST", body: { home } });
+}
+
+export function setDefaultBoardWorkspace(home: string): Promise<BoardWorkspaceMutationPayload> {
+  return api<BoardWorkspaceMutationPayload>("/api/workspaces/default", { method: "POST", body: { home } });
 }
 
 export function fetchWorkspaceCatalog(home: string, signal?: AbortSignal): Promise<WorkspaceCatalogPayload> {
