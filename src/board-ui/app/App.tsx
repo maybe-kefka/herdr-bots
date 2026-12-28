@@ -16,6 +16,8 @@ import {
 import { useBoardStream } from "./providers/useBoardStream.js";
 import { useBoardDrafts } from "./providers/drafts.js";
 import { useFilePreview } from "./providers/useFilePreview.js";
+import { useQuickLaunch } from "./providers/useQuickLaunch.js";
+import { QuickLaunchModal } from "../features/quick-launch/QuickLaunchModal.js";
 import { Sidebar } from "../widgets/sidebar/Sidebar.js";
 import { InboxWorkspace } from "../widgets/inbox-workspace/InboxWorkspace.js";
 import { ArtifactsWorkspace } from "../widgets/artifacts-workspace/ArtifactsWorkspace.js";
@@ -64,6 +66,7 @@ export function App() {
   const drafts = useBoardDrafts();
   const filePreview = useFilePreview({ onError: reportApiError });
   const { splitFile, splitFileRef, openFile, closeFile } = filePreview;
+  const quickLaunch = useQuickLaunch({ refreshTerminals, openDrawer: setSelectedTerminalId, showToast });
 
   useEffect(() => {
     if (!toast) return;
@@ -387,7 +390,7 @@ export function App() {
         <TopStrip
           activeWorkspaceLabel={activeWorkspaceLabel}
           catalogHome={selectedWorkspace === "all" ? hostHome : selectedWorkspace}
-          onOpenCatalogTarget={request => showToast(`已选择 ${request.target.kind === "bot" ? `Bot ${request.target.bot}` : `Team ${request.target.team}`}`)}
+          onOpenCatalogTarget={quickLaunch.openQuickLaunch}
           listHeading={listHeading}
           showKanban={showKanban}
           sseConnected={sseConnected}
@@ -439,6 +442,7 @@ export function App() {
             hostHome={hostHome}
             workspaces={workspaces}
             onSelectWorkspace={setSelectedWorkspace}
+            onOpenQuickLaunch={quickLaunch.openQuickLaunch}
           />
         ) : (
           <InboxWorkspace
@@ -485,6 +489,7 @@ export function App() {
           onToast={message => showToast(message)}
         />
       ) : null}
+      <QuickLaunchModal session={quickLaunch.session} onClose={quickLaunch.closeQuickLaunch} onLaunched={quickLaunch.handleLaunched} />
       <Toast toast={toast} />
     </div>
   );

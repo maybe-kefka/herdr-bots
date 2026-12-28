@@ -6,6 +6,8 @@ import { loadConfig } from "../../config/local-config.js";
 import { cliEntryPath } from "../../workspace/paths.js";
 import { canonicalPath, isRecord } from "./paths.js";
 
+export { cliEntryPath } from "../../workspace/paths.js";
+
 export type CatalogBotMode = "ro" | "rw";
 export type CatalogBotSource = "shared" | "local";
 export type CatalogSpawnPolicy = "allowed" | "forbidden";
