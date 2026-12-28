@@ -140,6 +140,7 @@ export interface TaskAskEvent extends TaskEventBase {
   readonly itemId: string;
   readonly home?: string;
   readonly status?: "open" | "answered";
+  readonly previousStatus?: TaskStatus;
 }
 
 export interface TaskLaunchFailedEvent extends TaskEventBase {
@@ -176,7 +177,7 @@ export interface TaskRecord {
   readonly doneAt?: string;
 }
 
-export type TaskAction = "handoff" | "reply" | "done" | "followup" | "dispatch";
+export type TaskAction = "handoff" | "reply" | "done" | "followup" | "dispatch" | "ask";
 
 export type TaskActor =
   | { readonly kind: "human"; readonly label?: string }
@@ -260,6 +261,9 @@ export function checkTaskPermission(task: TaskRecord, actor: TaskActor, action: 
   if (action === "followup") {
     if (actor.kind !== "human") return { ok: false, code: "forbidden", error: "Only the user can send task follow-ups" };
     return { ok: true };
+  }
+  if (action === "ask" && actor.kind === "human") {
+    return { ok: false, code: "forbidden", error: "Only the current task owner agent may create a task ask" };
   }
   if (actor.kind === "human") return { ok: true };
   if (actor.kind === "worker") {

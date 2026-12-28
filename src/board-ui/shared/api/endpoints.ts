@@ -198,7 +198,7 @@ export function fetchTerminalsSnapshot<T extends BoardTerminalLike>(scope = "all
   return api(`/api/terminals?scope=${encodeURIComponent(scope)}`);
 }
 
-export function submitBoardItem<T extends BoardItemLike>(home: string, id: string, answers: Record<string, unknown>): Promise<{ item?: T }> {
+export function submitBoardItem<T extends BoardItemLike>(home: string, id: string, answers: Record<string, unknown>): Promise<{ item?: T; task?: TaskRecord }> {
   return api("/api/items/submit", { method: "POST", body: { home, id, answers } });
 }
 

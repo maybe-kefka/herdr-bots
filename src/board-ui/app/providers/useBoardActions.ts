@@ -1,4 +1,5 @@
 import type { BoardItem } from "../../entities/ask-item/types.js";
+import type { TaskRecord } from "../../entities/task/types.js";
 import type { ArtifactView } from "../../entities/artifact/types.js";
 import { itemKey } from "../../entities/ask-item/model.js";
 import { validateAskAnswers } from "../../features/ask-form/model.js";
@@ -15,6 +16,7 @@ export function useBoardActions({
   drafts,
   beginLocalMutation,
   updateItemLocal,
+  applyTaskLocal,
   refreshArtifacts,
   refreshTerminals,
   applyWorkspaceSnapshot,
@@ -30,6 +32,7 @@ export function useBoardActions({
   };
   beginLocalMutation: () => unknown;
   updateItemLocal: (item: BoardItem) => void;
+  applyTaskLocal: (task: TaskRecord) => void;
   refreshArtifacts: () => Promise<void>;
   refreshTerminals: () => Promise<unknown>;
   applyWorkspaceSnapshot: (payload: BoardWorkspacesPayload) => void;
@@ -52,6 +55,7 @@ export function useBoardActions({
       const data = await submitBoardItem<BoardItem>(item.home, item.id, answers);
       drafts.clearDraft(key);
       if (data?.item) updateItemLocal(data.item);
+      if (data?.task) applyTaskLocal(data.task);
       showToast("已保存答案并开始投递");
     } catch (error) {
       reportApiError(error);

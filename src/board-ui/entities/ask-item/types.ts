@@ -25,6 +25,7 @@ export interface BoardItem {
   summary: string;
   scope: string | null;
   replyTo: string | null;
+  taskId?: string;
   bot: string | null;
   team: string | null;
   role: string | null;

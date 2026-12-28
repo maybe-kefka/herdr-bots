@@ -64,8 +64,8 @@ export function App() {
     setSelectedWorkspace, setView, setLastInboxView, setSelectedKey, setAnchorId, setSelectedArtifactKey,
   });
   const actions = useBoardActions({
-    drafts, beginLocalMutation, updateItemLocal, refreshArtifacts, refreshTerminals, applyWorkspaceSnapshot,
-    showToast, reportApiError, setSelectedArtifactKey, setSelectedTerminalId,
+    drafts, beginLocalMutation, updateItemLocal, applyTaskLocal, refreshArtifacts, refreshTerminals,
+    applyWorkspaceSnapshot, showToast, reportApiError, setSelectedArtifactKey, setSelectedTerminalId,
   });
   useWorkspaceBoundary({ selectedWorkspace, workspaces, defaultWorkspace, onSelect: setSelectedWorkspace });
 
@@ -213,6 +213,7 @@ export function App() {
           listHeading={listHeading}
           artifacts={artifacts}
           tasks={tasks}
+          items={items}
           listItems={listItems}
           selected={selected}
           selectedKey={selectedKeyActual}
@@ -256,6 +257,7 @@ export function App() {
           onJumpItem={jumpToItem}
           onToast={showToast}
           onTaskUpdated={applyTaskLocal}
+          onItemUpdated={updateItemLocal}
           onRefreshTerminals={async () => { beginLocalMutation(); await refreshTerminals(); }}
           onTerminalsCleaned={ids => { setSelectedTerminalId(current => (current && ids.includes(current) ? null : current)); }}
         />

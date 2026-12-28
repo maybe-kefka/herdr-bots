@@ -4,9 +4,13 @@ import { extname, join, resolve } from "node:path";
 import {
   BOARD_IMAGE_PREVIEW_LIMIT, BOARD_PREVIEW_LIMIT, type BoardField, type BoardItem,
 } from "./types.js";
-import { atomicWriteJson, boardItemFile, boardPaths, isDirectory, readJsonFile } from "./paths.js";
+import {
+  atomicWriteJson, boardItemAnswerLock, boardItemFile, boardPaths, isDirectory, readJsonFile,
+} from "./paths.js";
 import { canonicalizeFiles, validateAnswers, validateFields } from "./fields.js";
 import { ARTIFACT_ID_PATTERN, readArtifactOrNull } from "./artifacts.js";
+import { acquireFileLock } from "./file-lock.js";
+import { isTaskId } from "../shared/tasks.js";
 
 export function createBoardItem(options: {
   home: string;
@@ -14,6 +18,7 @@ export function createBoardItem(options: {
   summary?: string;
   scope?: string | null;
   replyTo?: string | null;
+  taskId?: string | null;
   fields?: BoardField[];
   files?: string[];
   artifacts?: string[];
@@ -23,6 +28,9 @@ export function createBoardItem(options: {
   const home = resolve(options.home);
   const title = options.title?.trim();
   if (!title) throw new Error("Board item title is required");
+  if (options.taskId !== undefined && options.taskId !== null && !isTaskId(options.taskId)) {
+    throw new Error(`Invalid task id "${String(options.taskId)}"`);
+  }
   const fields = validateFields(options.fields ?? []);
   const files = canonicalizeFiles(options.files ?? [], options.cwd ?? process.cwd());
   const artifacts = normalizeArtifactRefs(home, options.artifacts);
@@ -37,6 +45,7 @@ export function createBoardItem(options: {
     summary: options.summary ?? "",
     scope: options.scope?.trim() || null,
     replyTo,
+    ...(options.taskId ? { taskId: options.taskId } : {}),
     bot: env.BOTS_CURRENT_BOT ?? null,
     team: env.BOTS_CURRENT_TEAM ?? null,
     role: env.BOTS_CURRENT_ROLE ?? null,
@@ -247,22 +256,30 @@ export function saveBoardAnswers(
   rawAnswers: unknown,
   options: { noSend?: boolean } = {},
 ): BoardItem {
-  const item = readBoardItem(home, id);
-  if (item.status !== "open") {
-    throw Object.assign(new Error(`Board item ${id} is already answered`), { statusCode: 409 });
+  const release = acquireFileLock(boardItemAnswerLock(home, id));
+  if (!release) {
+    throw Object.assign(new Error(`Board item ${id} is already being answered`), { statusCode: 409 });
   }
-  const answers = validateAnswers(item.fields, rawAnswers);
-  const now = new Date().toISOString();
-  const next: BoardItem = {
-    ...item,
-    status: "answered",
-    answers,
-    answeredAt: now,
-    delivery: {
-      status: options.noSend ? "pending" : "delivering",
-      target: item.delivery?.target ?? item.replyTo ?? null,
-      attempts: item.delivery?.attempts ?? 0,
-    },
-  };
-  return writeBoardItem(home, next);
+  try {
+    const item = readBoardItem(home, id);
+    if (item.status !== "open") {
+      throw Object.assign(new Error(`Board item ${id} is already answered`), { statusCode: 409 });
+    }
+    const answers = validateAnswers(item.fields, rawAnswers);
+    const now = new Date().toISOString();
+    const next: BoardItem = {
+      ...item,
+      status: "answered",
+      answers,
+      answeredAt: now,
+      delivery: {
+        status: options.noSend ? "pending" : "delivering",
+        target: item.delivery?.target ?? item.replyTo ?? null,
+        attempts: item.delivery?.attempts ?? 0,
+      },
+    };
+    return writeBoardItem(home, next);
+  } finally {
+    release();
+  }
 }

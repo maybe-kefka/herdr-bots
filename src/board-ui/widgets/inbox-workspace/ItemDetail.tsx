@@ -65,6 +65,7 @@ export function ItemDetail({
   const metaParts = [
     item.id,
     baseName(item.home),
+    ...(item.taskId ? [`任务 ${item.taskId}`] : []),
     `${item.bot ?? "-"}${item.team ? ` · ${item.team}${item.runId ? `/${item.runId.slice(0, 8)}` : ""}` : ""}`,
     relativeTime(item.createdAt),
   ];

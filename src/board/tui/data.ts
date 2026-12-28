@@ -1,5 +1,5 @@
 import {
-  baseUrlFor, discoverBoard, listBoardItems, postBoardJson, readBoardItem, saveBoardAnswers,
+  answerBoardItemEntry, baseUrlFor, discoverBoard, listBoardItems, postBoardJson, readBoardItem,
   spawnDetachedDelivery, tokenUrlFor, tryDeliverBoardItem, writeBoardItem,
   type BoardItem, type BoardServerInfo,
 } from "../store/index.js";
@@ -188,7 +188,7 @@ export function createOfflineBoardTuiSource(home: string, env: NodeJS.ProcessEnv
       return { available: false, terminals: [] };
     },
     async submitAnswers(item, answers) {
-      saveBoardAnswers(home, item.id, answers);
+      answerBoardItemEntry(home, item.id, answers);
       const attempted = tryDeliverBoardItem(home, item.id, { env });
       if (attempted.delivery.status === "delivering") spawnDetachedDelivery(home, item.id);
       return attempted;

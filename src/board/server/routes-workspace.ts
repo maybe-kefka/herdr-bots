@@ -1,9 +1,11 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { resolve } from "node:path";
 import {
-  BoardFilePreviewError, listTasks, readBoardFilePreview, readBoardFileRaw, readBoardItem, saveBoardAnswers, writeBoardItem,
+  answerBoardItemEntry, BoardFilePreviewError, listTasks, readBoardFilePreview, readBoardFileRaw,
+  readBoardItem, readTaskOrNull, writeBoardItem,
 } from "../store/index.js";
 import type { BoardItem } from "../store/types.js";
+import type { TaskRecord } from "../shared/tasks.js";
 import { nowIso, readJsonBody, sendJson, SSE_HEADERS } from "./http.js";
 import { BoardServerLaunchRoutes } from "./routes-launch.js";
 import type { BoardSessionLease } from "./types.js";
@@ -11,6 +13,14 @@ import { DEFAULT_LIVENESS_CHECK_INTERVAL_MS, DEFAULT_LIVENESS_IDLE_DEBOUNCE_MS }
 
 // 看板工作区、卡片、生命周期与 SSE 事件路由。
 export abstract class BoardServerWorkspaceRoutes extends BoardServerLaunchRoutes {
+  protected broadcastTasks(task?: TaskRecord): void {
+    this.broadcast("tasks", {
+      tasks: listTasks(this.home),
+      ...(task ? { task } : {}),
+      ...(task ? { taskId: task.id } : {}),
+    });
+  }
+
   protected async handleWorkspaceApi(
     req: IncomingMessage, res: ServerResponse, url: URL, method: string, pathname: string,
   ): Promise<boolean> {
@@ -147,9 +157,9 @@ export abstract class BoardServerWorkspaceRoutes extends BoardServerLaunchRoutes
       const registered = typeof body.home === "string" ? this.findRegistered(body.home) : null;
       if (!registered) { sendJson(res, 400, { error: "workspace not registered" }); return true; }
       if (typeof body.id !== "string" || !body.id) { sendJson(res, 400, { error: "missing item id" }); return true; }
-      let item: BoardItem;
+      let answered: ReturnType<typeof answerBoardItemEntry>;
       try {
-        item = saveBoardAnswers(registered, body.id, body.answers);
+        answered = answerBoardItemEntry(registered, body.id, body.answers);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         const statusCode = (error as { statusCode?: number }).statusCode;
@@ -158,9 +168,35 @@ export abstract class BoardServerWorkspaceRoutes extends BoardServerLaunchRoutes
         return true;
       }
       this.syncActiveWork();
+      if (answered.task) this.broadcastTasks(answered.task);
       this.broadcastItems();
-      sendJson(res, 200, { item, saved: true });
+      sendJson(res, 200, {
+        item: answered.item, saved: true,
+        ...(answered.task ? { task: answered.task } : {}),
+      });
       setImmediate(() => this.processDeliveries());
+      return true;
+    }
+
+    if (pathname === "/api/items/notify" && method === "POST") {
+      const body = await readJsonBody(req);
+      const registered = typeof body.home === "string" ? this.findRegistered(body.home) : null;
+      if (!registered) { sendJson(res, 400, { error: "workspace not registered" }); return true; }
+      if (typeof body.id !== "string" || !body.id) { sendJson(res, 400, { error: "missing item id" }); return true; }
+      let item: BoardItem;
+      try {
+        item = readBoardItem(registered, body.id);
+      } catch {
+        sendJson(res, 404, { error: "item not found" });
+        return true;
+      }
+      const task = item.taskId
+        ? (readTaskOrNull(registered, item.taskId) ?? readTaskOrNull(this.home, item.taskId))
+        : null;
+      this.syncActiveWork();
+      if (task) this.broadcastTasks(task);
+      this.broadcastItems();
+      sendJson(res, 200, { ok: true, item, ...(task ? { task } : {}) });
       return true;
     }
 

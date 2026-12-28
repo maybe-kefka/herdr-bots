@@ -8,6 +8,7 @@ import {
   taskAttachments, taskOwner, taskOwnerLabel, taskPrimaryImage, taskStatusMeta,
 } from "../../entities/task/model.js";
 import type { TaskRecord } from "../../entities/task/types.js";
+import type { BoardItem } from "../../entities/ask-item/types.js";
 import { buildTimelineItems } from "./floors.js";
 import { HandoffPanel } from "./HandoffPanel.js";
 import { TaskAskSlot } from "./TaskAskSlot.js";
@@ -22,14 +23,20 @@ const FOLLOWUP_INPUT = "min-w-0 flex-1 rounded-pill border border-hairline bg-su
 
 export function TaskDetailModal({
   task,
+  items,
+  sseConnected,
   onClose,
   onTaskUpdated,
+  onItemUpdated,
   onOpenTerminal,
   onToast,
 }: {
   task: TaskRecord;
+  items: BoardItem[];
+  sseConnected: boolean;
   onClose: () => void;
   onTaskUpdated: (task: TaskRecord) => void;
+  onItemUpdated: (item: BoardItem) => void;
   onOpenTerminal: (idOrName: string | null) => void;
   onToast: (message: string, kind?: "ok" | "error") => void;
 }) {
@@ -215,7 +222,22 @@ export function TaskDetailModal({
                   );
                 }
                 if (item.kind === "ask") {
-                  return <TaskAskSlot key={item.event.id} event={item.event} />;
+                  const askItem = items.find(entry => entry.id === item.event.itemId
+                    && (!item.event.home || entry.home === item.event.home))
+                    ?? items.find(entry => entry.id === item.event.itemId)
+                    ?? null;
+                  return (
+                    <TaskAskSlot
+                      key={item.event.id}
+                      event={item.event}
+                      item={askItem}
+                      sseConnected={sseConnected}
+                      onItemUpdated={onItemUpdated}
+                      onTaskUpdated={onTaskUpdated}
+                      onOpenTerminal={onOpenTerminal}
+                      onToast={onToast}
+                    />
+                  );
                 }
                 return (
                   <TimelineRow

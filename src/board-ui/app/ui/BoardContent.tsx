@@ -17,6 +17,7 @@ export interface BoardContentProps {
   listHeading: string;
   artifacts: Artifact[];
   tasks: TaskRecord[];
+  items: BoardItem[];
   listItems: BoardItem[];
   selected: BoardItem | null;
   selectedKey: string | null;
@@ -60,6 +61,7 @@ export interface BoardContentProps {
   onJumpItem: (id: string) => void;
   onToast: (message: string, kind?: "ok" | "error") => void;
   onTaskUpdated: (task: TaskRecord) => void;
+  onItemUpdated: (item: BoardItem) => void;
   onRefreshTerminals: () => Promise<void>;
   onTerminalsCleaned: (ids: string[]) => void;
 }
@@ -70,7 +72,10 @@ export function BoardContent(props: BoardContentProps) {
     return (
       <TasksWorkspace
         tasks={props.tasks}
+        items={props.items}
+        sseConnected={props.sseConnected}
         onTaskUpdated={props.onTaskUpdated}
+        onItemUpdated={props.onItemUpdated}
         onOpenTerminal={props.onOpenTerminal}
         onToast={props.onToast}
       />
