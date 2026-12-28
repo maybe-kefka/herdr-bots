@@ -2,11 +2,15 @@ import { staleBuildNotice } from "../../shared/lib/lifecycle.js";
 import { BTN_BASE, BTN_DEFAULT, BTN_SM } from "../../shared/ui/classes.js";
 import { Dot } from "../../shared/ui/Dot.js";
 import { Icon } from "../../shared/ui/Icon.js";
+import { WorkspaceCatalogEntry } from "../../features/workspace-catalog/WorkspaceCatalogEntry.js";
+import type { WorkspaceCatalogTargetRequest } from "../../features/workspace-catalog/WorkspaceCatalogPanel.js";
 
 const SCOPE_TRACK = "relative h-[17px] w-[30px] rounded-pill bg-line-strong transition-[background-color] duration-150 ease-out after:absolute after:top-[2px] after:left-[2px] after:h-[13px] after:w-[13px] after:rounded-full after:bg-white after:shadow-[0_1px_2px_rgba(15,23,42,0.2)] after:transition-transform after:duration-150 after:ease-out peer-checked:bg-ink-secondary peer-checked:after:translate-x-[13px] peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-focus";
 
 export function TopStrip({
   activeWorkspaceLabel,
+  catalogHome,
+  onOpenCatalogTarget,
   listHeading,
   showKanban,
   sseConnected,
@@ -16,6 +20,8 @@ export function TopStrip({
   onToggleKanban,
 }: {
   activeWorkspaceLabel: string;
+  catalogHome: string | null;
+  onOpenCatalogTarget: (request: WorkspaceCatalogTargetRequest) => void;
   listHeading: string;
   showKanban: boolean;
   sseConnected: boolean;
@@ -32,6 +38,7 @@ export function TopStrip({
         <span class="text-[12.5px] text-muted">{showKanban ? "运行终端" : listHeading}</span>
       </div>
       <div class="flex shrink-0 items-center gap-4 max-[820px]:gap-2.5">
+        <WorkspaceCatalogEntry home={catalogHome} onSelectTarget={onOpenCatalogTarget} />
         {staleNotice ? (
           <span
             class="inline-flex items-center gap-1.5 rounded-pill border border-line-strong bg-subtle px-2.5 py-[2px] text-[11.5px] text-ink-secondary"
