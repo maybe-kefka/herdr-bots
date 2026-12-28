@@ -3,6 +3,9 @@ import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 const NATIVE_AGENT_TOOLS = new Set(["invoke_subagent", "define_subagent", "run_workflow", "swarm"]);
+const NATIVE_ASK_TOOLS = new Set(["ask_question"]);
+const NATIVE_SCHEDULE_TOOLS = new Set(["schedule"]);
+const NATIVE_ARTIFACT_FILE_TOOLS = new Set(["write_file", "edit_file"]);
 
 function parseContextArg(argv) {
   let contextPath = null;
@@ -191,18 +194,45 @@ function isBareHcRunCli(command, depth = 0) {
   return false;
 }
 
+function toolArgs(toolCall) {
+  return toolCall.args && typeof toolCall.args === "object" && !Array.isArray(toolCall.args) ? toolCall.args : {};
+}
+
+function hasArtifactMetadata(args) {
+  return Object.prototype.hasOwnProperty.call(args, "ArtifactMetadata") &&
+    args.ArtifactMetadata !== null && args.ArtifactMetadata !== undefined;
+}
+
 function handlePreToolUse(payload, contextPath) {
   const toolCall = payload.toolCall;
   if (!toolCall || typeof toolCall !== "object") return {};
   const name = typeof toolCall.name === "string" ? toolCall.name.trim().toLowerCase() : "";
+  const args = toolArgs(toolCall);
   if (NATIVE_AGENT_TOOLS.has(name)) {
     const reason = spawnForbidden(contextPath)
       ? "herdr-bots: native subagent/workflow tool \"" + name + "\" is blocked. Current bot/role has spawn=forbidden, so dispatching subtasks or workflows is forbidden and cannot be bypassed. Handle the task directly or escalate [BLOCKED] to the owner."
       : "herdr-bots: native subagent/workflow tool \"" + name + "\" is blocked. Use `bots resolve` / `bots run` or `bots team resolve` / `bots team run` (with `--bg --async` for delegation) to launch isolated Harness bots instead.";
     return { decision: "deny", reason };
   }
+  if (NATIVE_ASK_TOOLS.has(name)) {
+    return {
+      decision: "deny",
+      reason: "herdr-bots: native ask popups through `ask_question` are blocked. Use `bots ask` so the question is tracked on the board and answered through [BOARD_REPLY].",
+    };
+  }
+  if (NATIVE_SCHEDULE_TOOLS.has(name)) {
+    return {
+      decision: "deny",
+      reason: "herdr-bots: native `schedule` is blocked. Use `bots exec -- <cmd>` for managed background work or `bots ask` for user decisions and follow-ups instead of CLI-native scheduling.",
+    };
+  }
   if (name === "run_command") {
-    const args = toolCall.args && typeof toolCall.args === "object" ? toolCall.args : {};
+    if (args.IsDaemon === true) {
+      return {
+        decision: "deny",
+        reason: "herdr-bots: daemonizing commands through `run_command` (IsDaemon: true) is blocked. Use `bots exec -- <cmd>` so background commands keep logs, ownership, [JOB] delivery and cleanup.",
+      };
+    }
     const commandLine = typeof args.CommandLine === "string" ? args.CommandLine : "";
     if (isBareHcRunCli(commandLine)) {
       return {
@@ -210,6 +240,12 @@ function handlePreToolUse(payload, contextPath) {
         reason: "herdr-bots: launching a bare coding CLI directly through `hc run` is blocked. Use `bots resolve` / `bots run` or `bots team resolve` / `bots team run` (with `--bg --async` when delegating) so workspace isolation, Harness rules and board tracking apply.",
       };
     }
+  }
+  if (NATIVE_ARTIFACT_FILE_TOOLS.has(name) && hasArtifactMetadata(args)) {
+    return {
+      decision: "deny",
+      reason: "herdr-bots: native artifact writes through `" + name + "` (`ArtifactMetadata`) are blocked. Use `bots artifact add <path-or-url>` to register local previews, reports or links for the board.",
+    };
   }
   return {};
 }

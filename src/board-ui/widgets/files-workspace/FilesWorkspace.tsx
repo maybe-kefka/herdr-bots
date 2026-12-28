@@ -81,7 +81,7 @@ export function FilesWorkspace({
   };
 
   return (
-    <div class="flex min-h-0 min-w-0 flex-1 flex-col bg-canvas">
+    <div class="mx-auto flex min-h-0 w-full min-w-0 max-w-[1240px] flex-1 flex-col bg-canvas" data-page-content="true">
       <div class="flex h-[42px] shrink-0 flex-wrap items-center justify-between gap-2 border-b border-hairline bg-surface px-3.5">
         <div class="flex min-w-0 items-center gap-2">
           <Icon name="folder" size={14} />

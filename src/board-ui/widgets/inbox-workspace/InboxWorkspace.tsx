@@ -57,7 +57,8 @@ export function InboxWorkspace({
     ? "grid min-h-0 flex-1 grid-cols-[minmax(0,1.08fr)_minmax(340px,0.92fr)] overflow-hidden bg-canvas max-[1180px]:grid-cols-[minmax(0,1fr)]"
     : "grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] overflow-hidden bg-canvas";
   return (
-    <div class="grid min-h-0 flex-1 grid-cols-[296px_minmax(0,1fr)] max-[1180px]:grid-cols-[256px_minmax(0,1fr)] max-[820px]:grid-cols-[minmax(0,1fr)]">
+    <div class="flex min-h-0 flex-1 flex-col bg-canvas px-[22px] max-[820px]:px-0">
+    <div class="mx-auto grid min-h-0 w-full max-w-[1240px] flex-1 grid-cols-[296px_minmax(0,1fr)] max-[1180px]:grid-cols-[256px_minmax(0,1fr)] max-[820px]:grid-cols-[minmax(0,1fr)]" data-page-content="true">
       <TriageList
         heading={listHeading}
         items={listItems}
@@ -89,6 +90,7 @@ export function InboxWorkspace({
         </section>
         {splitFile ? <FileSplitPane file={splitFile} onClose={onCloseFile} /> : null}
       </div>
+    </div>
     </div>
   );
 }

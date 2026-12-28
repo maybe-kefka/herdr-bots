@@ -386,8 +386,11 @@ test("sidebar workspace manager exposes add, set-default and remove controls wir
   assert.match(endpoints, /\/api\/workspaces\/register/);
   assert.match(endpoints, /\/api\/workspaces\/remove/);
   assert.match(endpoints, /\/api\/workspaces\/default/);
-  for (const marker of ["添加工作区目录", "设为默认", "移除工作区", "data-workspace-registry"]) {
+  for (const marker of ["添加工作区目录", "data-workspace-registry"]) {
     assert.ok(manager.includes(marker), `workspace manager missing ${marker}`);
+  }
+  for (const marker of ["设默认", "移除", "data-workspace-action=\"default\"", "data-workspace-action=\"remove\""]) {
+    assert.ok(sidebar.includes(marker), `sidebar workspace controls missing ${marker}`);
   }
 });
 
@@ -405,6 +408,7 @@ test("offline web UI adds, selects, sets default and removes workspaces from the
     return await response.json() as WorkspacesPayload;
   };
   await waitFor("initial SSE ready", () => env.sseEvents.some(event => event.type === "ready"));
+  env.click(await waitFor("add workspace trigger", () => env.findByAttribute("data-workspace-add", "true")));
   const input = await waitFor("workspace add input", () => env.findByAttribute("aria-label", "添加工作区目录"));
   input.value = workTwo;
   env.fire(input, "input");
@@ -413,36 +417,40 @@ test("offline web UI adds, selects, sets default and removes workspaces from the
     .querySelectorAll("button").find(button => button.textContent.trim() === "添加");
   assert.ok(addButton);
   env.click(addButton);
-  await waitFor("workspace two listed in sidebar", () => env.root.textContent.includes("work-two"));
+  await waitFor("workspace two listed in sidebar", () => env.findByAttribute("data-workspace-nav", workTwo));
   assert.ok((await readSnapshot()).workspaces.includes(workTwo));
 
   const selectTwo = await waitFor("workspace two selector", () =>
-    env.findAll(env.root, element => element.localName === "button" && element.getAttribute("title") === workTwo).at(0));
+    env.findByAttribute("data-workspace-nav", workTwo));
   env.click(selectTwo);
-  await waitFor("workspace two selected", () => env.findByAttribute("data-workspace-action", "default")?.disabled === false);
-  env.click(env.findByAttribute("data-workspace-action", "default"));
+  const defaultButton = await waitFor("set default action", () =>
+    env.findByAttribute("data-workspace-action", "default"));
+  env.click(defaultButton);
   await waitFor("default workspace switched", async () => (await readSnapshot()).defaultWorkspace === workTwo);
-  await waitFor("default marker shown on workspace two", () => env.root.textContent.includes("默认"));
+  await waitFor("default marker shown on workspace two", () => {
+    const row = env.findByAttribute("data-workspace-nav", workTwo)?.parentElement;
+    return row?.textContent.includes("默认") ? true : null;
+  });
 
   // Invalid directory entry surfaces an actionable error without changing the valid boundary.
-  const badInput = env.findByAttribute("aria-label", "添加工作区目录");
+  env.click(env.findByAttribute("data-workspace-add", "true"));
+  const badInput = await waitFor("add input reopened", () => env.findByAttribute("aria-label", "添加工作区目录"));
   badInput.value = join(root, "missing-workspace");
   env.fire(badInput, "input");
   await sleep(20);
   const badAdd = env.findByAttribute("data-workspace-registry", "true")
     .querySelectorAll("button").find(button => button.textContent.trim() === "添加");
+  assert.ok(badAdd);
   env.click(badAdd);
   await waitFor("invalid workspace error", () => env.findByRole("alert")?.textContent.includes("not found"));
   assert.equal((await readSnapshot()).defaultWorkspace, workTwo);
 
-  const removeButton = await waitFor("remove selected workspace", () => {
-    const button = env.findByAttribute("data-workspace-action", "remove");
-    return button && button.disabled === false ? button : null;
-  });
+  const removeButton = await waitFor("remove workspace action", () =>
+    env.findByAttribute("data-workspace-action", "remove"));
   env.click(removeButton);
   await waitFor("workspace two removed from API", async () => !(await readSnapshot()).workspaces.includes(workTwo));
   await waitFor("default reset to host after removal", async () => (await readSnapshot()).defaultWorkspace === work);
   assert.equal(readFileSync(join(workTwo, "note.txt"), "utf8"), "keep me\n");
-  await waitFor("selected workspace boundary returns to default", () =>
-    env.findAll(env.root, element => element.localName === "button" && element.getAttribute("title") === work).length > 0);
+  await waitFor("removed workspace leaves sidebar", () => env.findByAttribute("data-workspace-nav", workTwo) === null);
+  assert.ok(env.findByAttribute("data-workspace-nav", work));
 });

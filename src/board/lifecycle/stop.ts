@@ -74,9 +74,13 @@ export async function stopBoard(options: BoardStartOptions): Promise<StopBoardRe
     if (after.status === 0) {
       let detail: Record<string, unknown> = {};
       try { detail = JSON.parse(after.stdout) as Record<string, unknown>; } catch { /* ignore */ }
+      const labels = detail.labels && typeof detail.labels === "object" && !Array.isArray(detail.labels)
+        ? detail.labels as Record<string, unknown>
+        : {};
+      const boardOwned = detail.name === BOARD_TERMINAL_NAME || labels.kind === "board";
       const finished = detail.state !== "live" ||
         (detail.name === BOARD_TERMINAL_NAME && typeof detail.pid === "number" && !isPidAlive(detail.pid));
-      if (finished) hcRun(["rm", hcTerminal], hcOptions);
+      if (finished && boardOwned) hcRun(["rm", hcTerminal], hcOptions);
     }
   }
   cleanupFinishedBoardTerminals(hcOptions);

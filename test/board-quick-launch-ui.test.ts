@@ -280,7 +280,7 @@ test("quick launch UI wires shared modal, quick bar and same-view terminal drawe
   const provider = readUi("app/providers/useQuickLaunch.ts");
   const stream = readUi("app/providers/useBoardStream.ts");
   const files = readUi("widgets/files-workspace/FilesWorkspace.tsx");
-  const topStrip = readUi("app/ui/TopStrip.tsx");
+  const assets = readUi("widgets/workspace-page/WorkspaceAssetsTab.tsx");
   const app = readUi("app/App.tsx");
   const endpoints = readUi("shared/api/endpoints.ts");
 
@@ -338,13 +338,13 @@ test("quick launch UI wires shared modal, quick bar and same-view terminal drawe
 
   assert.match(files, /QuickLaunchBar/);
   assert.match(files, /<QuickLaunchBar home=\{effectiveHome\} onOpenQuickLaunch=\{onOpenQuickLaunch\} \/>/);
-  assert.match(topStrip, /onSelectTarget=\{onOpenCatalogTarget\}/);
+  assert.match(assets, /onLaunchTarget/);
+  assert.match(assets, /data-asset-launch=/);
   assert.match(app, /useQuickLaunch/);
   assert.match(app, /QuickLaunchModal/);
-  assert.match(app, /onOpenCatalogTarget=\{quickLaunch\.openQuickLaunch\}/);
   assert.match(app, /onOpenQuickLaunch=\{quickLaunch\.openQuickLaunch\}/);
   assert.match(app, /openDrawer: setSelectedTerminalId/);
-  assert.ok(app.split("\n").length <= 500, "App.tsx must stay under the 500 line budget");
+  assert.ok(app.split("\n").length <= 300, "App.tsx must stay clearly under the 500 line budget");
 
   const js = normalizeUnicode(readBundled("app.js"));
   for (const marker of [

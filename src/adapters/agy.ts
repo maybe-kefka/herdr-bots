@@ -394,7 +394,7 @@ function build({ bot, launch, context, mode, cwd, trust, repoContext, team, home
     const hooksConfig = {
       "herdr-bots": {
         PreToolUse: [{
-          matcher: "invoke_subagent|define_subagent|run_workflow|swarm|run_command",
+          matcher: "invoke_subagent|define_subagent|run_workflow|swarm|run_command|ask_question|schedule|write_file|edit_file",
           hooks: [{ type: "command", command: hookConfig.command, timeout: 10 }],
         }],
       },

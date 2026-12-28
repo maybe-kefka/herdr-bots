@@ -177,7 +177,7 @@ test("AGY plans native skill mirrors and hooks read-only, then materializes clea
   const hook = hooks["herdr-bots"];
   assert.deepEqual(Object.keys(hook), ["PreToolUse"]);
   assert.equal(hook.PreToolUse.length, 1);
-  assert.equal(hook.PreToolUse[0].matcher, "invoke_subagent|define_subagent|run_workflow|swarm|run_command");
+  assert.equal(hook.PreToolUse[0].matcher, "invoke_subagent|define_subagent|run_workflow|swarm|run_command|ask_question|schedule|write_file|edit_file");
   assert.equal(hook.PreToolUse[0].hooks.length, 1);
   const hookCommand = hook.PreToolUse[0].hooks[0].command;
   assert.equal(typeof hookCommand, "string");
@@ -505,7 +505,7 @@ test("agy-hook.mjs PreToolUse denies native agent tools and bare hc run coding C
   ), {});
 });
 
-test("Codex disables multi_agent only for effective spawn=forbidden", async t => {
+test("Codex disables multi_agent for every launch", async t => {
   const root = tempRoot(t, "hb-codex-spawn-");
   const home = join(root, "home");
   const repo = join(root, "repo");
@@ -522,8 +522,10 @@ test("Codex disables multi_agent only for effective spawn=forbidden", async t =>
   assert.ok(forbiddenAt >= 0);
   assert.equal(forbiddenCmd.args[forbiddenAt + 1], "multi_agent");
   const allowedCmd = await buildCliCommand(getBot("open", home), launch, { cwd: repo, homeOpts: home });
-  assert.equal(allowedCmd.args.includes("--disable"), false);
-  assert.equal(allowedCmd.args.includes("multi_agent"), false);
+  const allowedAt = allowedCmd.args.indexOf("--disable");
+  assert.ok(allowedAt >= 0, "spawn=allowed also disables native multi_agent");
+  assert.equal(allowedCmd.args[allowedAt + 1], "multi_agent");
+  assert.equal(allowedCmd.args.filter(arg => arg === "--disable").length, 1);
 
   initTeam(resolveBotsPaths(home), "crew", "open", true);
   const teamPlan = await buildLaunchPlan("", {
@@ -550,7 +552,9 @@ test("Codex disables multi_agent only for effective spawn=forbidden", async t =>
   const effectiveAllowed = await buildCliCommand(getBot("blocked", home), launch, {
     cwd: repo, homeOpts: home, team: fakeAllowedTeam,
   });
-  assert.equal(effectiveAllowed.args.includes("--disable"), false);
+  const effectiveAt = effectiveAllowed.args.indexOf("--disable");
+  assert.ok(effectiveAt >= 0, "allowed team role also disables native multi_agent");
+  assert.equal(effectiveAllowed.args[effectiveAt + 1], "multi_agent");
 
   const posix = buildAgyHookCommand("/opt/node bin/node", "/tmp/skill dir/agy-hook.mjs", "/tmp/context dir/session-context.json", "linux");
   assert.ok(posix.includes("'/opt/node bin/node'"));
@@ -579,6 +583,45 @@ test("Codex disables multi_agent only for effective spawn=forbidden", async t =>
   assert.ok(posixSpecial.includes("'/opt/node 100% &/node'"));
   assert.ok(posixSpecial.includes("'/tmp/a'\\''b/agy-hook.mjs'"));
   assert.ok(posixSpecial.includes("'/tmp/c d/session-context.json'"));
+});
+
+test("agy-hook.mjs blocks native ask, schedule, daemon commands and artifact writes with bots guidance", t => {
+  const root = tempRoot(t, "hb-agy-native-boundaries-");
+  const { contextPath } = writeContext(root, { spawn: "allowed" });
+  const hook = (name: string, args: Record<string, unknown> = {}) => runHook(
+    { hookEventName: "PreToolUse", toolCall: { name, args } },
+    { args: ["--context", contextPath] }
+  );
+
+  const ask = hook("ask_question", { Question: "Proceed?" });
+  assert.equal(ask.decision, "deny");
+  assert.match(ask.reason, /bots ask/);
+  assert.match(ask.reason, /\[BOARD_REPLY\]/);
+
+  const schedule = hook("schedule", { Prompt: "later" });
+  assert.equal(schedule.decision, "deny");
+  assert.match(schedule.reason, /bots exec/);
+  assert.match(schedule.reason, /bots ask/);
+
+  const daemon = hook("run_command", { CommandLine: "npm run dev", IsDaemon: true });
+  assert.equal(daemon.decision, "deny");
+  assert.match(daemon.reason, /bots exec -- <cmd>/);
+  for (const args of [
+    { CommandLine: "npm run dev", IsDaemon: false },
+    { CommandLine: "npm run dev", IsDaemon: "true" },
+    { CommandLine: "npm run dev", IsDaemon: 1 },
+    { CommandLine: "npm run dev" },
+  ]) {
+    assert.deepEqual(hook("run_command", args), {}, JSON.stringify(args));
+  }
+
+  for (const name of ["write_file", "edit_file"]) {
+    const blocked = hook(name, { Path: "report.html", ArtifactMetadata: { mimeType: "text/html" } });
+    assert.equal(blocked.decision, "deny", name);
+    assert.match(blocked.reason, /bots artifact add/);
+    assert.deepEqual(hook(name, { Path: "report.html", Content: "plain file" }), {}, name + " ordinary");
+    assert.deepEqual(hook(name, { Path: "report.html", ArtifactMetadata: null }), {}, name + " null metadata");
+  }
 });
 
 test("materializeComposedPrompt honors promptLayers for standalone file layouts", t => {

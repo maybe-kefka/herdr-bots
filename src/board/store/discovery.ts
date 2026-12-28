@@ -147,6 +147,11 @@ function discoverViaDefaultPortSync(options: BoardDiscoveryOptions = {}): BoardD
   return null;
 }
 
+function boardDiscoveryLabels(labels: Record<string, unknown>): labels is Record<string, unknown> & { board_home: string } {
+  if (typeof labels.board_home !== "string") return false;
+  return labels.kind === "board" || labels.board_mode === "foreground";
+}
+
 async function discoverViaDefaultPort(options: BoardDiscoveryOptions = {}): Promise<BoardDiscovery | null> {
   const port = discoveryPort(options);
   if (!Number.isInteger(port) || port <= 0 || port > 65535) return null;
@@ -175,7 +180,7 @@ export function discoverBoardSync(home: string, options: BoardDiscoveryOptions =
       if (!address || address.includes("/") || terminal.state === "finished") continue;
       const detail = hcGetTerminal(address, options);
       const labels = isRecord(detail?.labels) ? detail.labels : (isRecord(terminal.labels) ? terminal.labels : {});
-      if (labels.kind !== "board" || typeof labels.board_home !== "string") continue;
+      if (!boardDiscoveryLabels(labels)) continue;
       const info = readBoardServerInfo(labels.board_home);
       if (!info) continue;
       if (probeBoardHealthSync(info)) {
@@ -203,7 +208,7 @@ export async function discoverBoard(home: string, options: BoardDiscoveryOptions
       if (!address || address.includes("/") || terminal.state === "finished") continue;
       const detail = hcGetTerminal(address, options);
       const labels = isRecord(detail?.labels) ? detail.labels : (isRecord(terminal.labels) ? terminal.labels : {});
-      if (labels.kind !== "board" || typeof labels.board_home !== "string") continue;
+      if (!boardDiscoveryLabels(labels)) continue;
       const info = readBoardServerInfo(labels.board_home);
       if (!info) continue;
       if (await probeBoardHealth(info)) {
@@ -234,7 +239,7 @@ export function findBoardHcTerminal(info: BoardServerInfo, options: HcExecOption
     if (!address || address.includes("/") || terminal.state === "finished") continue;
     const detail = hcGetTerminal(address, options);
     const labels = isRecord(detail?.labels) ? detail.labels : (isRecord(terminal.labels) ? terminal.labels : {});
-    if (labels.kind === "board" && typeof labels.board_home === "string" && sameBoardHome(labels.board_home, info.home)) {
+    if (boardDiscoveryLabels(labels) && sameBoardHome(String(labels.board_home), info.home)) {
       return address;
     }
   }

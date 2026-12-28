@@ -25,14 +25,11 @@ function projectTrustOverride(cwd: string, value: "trusted" | "untrusted"): stri
   return `projects={${JSON.stringify(canonical)}={trust_level="${value}"}}`;
 }
 
-function build({ bot, launch, mode, cwd, trust, team, planSinglePromptFile, renderComposedPrompt }: AdapterBuildInput): AdapterCommand {
-  const args: string[] = ["--no-daemon"];
+function build({ bot, launch, mode, cwd, trust, planSinglePromptFile, renderComposedPrompt }: AdapterBuildInput): AdapterCommand {
+  // Native multi-agent must stay disabled for every launch so delegation
+  // always goes through herdr-bots and keeps workspace/board tracking.
+  const args: string[] = ["--no-daemon", "--disable", "multi_agent"];
   const notes: string[] = [];
-
-  const spawnForbidden = team ? team.spawn.length === 0 : bot.spawn === "forbidden";
-  if (spawnForbidden) {
-    args.push("--disable", "multi_agent");
-  }
 
   if (launch.model) {
     args.push("-m", launch.model);

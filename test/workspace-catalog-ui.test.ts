@@ -202,6 +202,7 @@ test("fetchWorkspaceCatalog encodes the home and propagates API errors", async (
 
 test("workspace catalog UI components wire the header entry, reusable list and bundled assets", () => {
   const topStrip = readUi("app/ui/TopStrip.tsx");
+  const assetsTab = readUi("widgets/workspace-page/WorkspaceAssetsTab.tsx");
   const app = readUi("app/App.tsx");
   const endpoints = readUi("shared/api/endpoints.ts");
   const hook = readUi("entities/workspace-catalog/useWorkspaceCatalog.ts");
@@ -209,12 +210,10 @@ test("workspace catalog UI components wire the header entry, reusable list and b
   const panel = readUi("features/workspace-catalog/WorkspaceCatalogPanel.tsx");
   const entry = readUi("features/workspace-catalog/WorkspaceCatalogEntry.tsx");
 
-  assert.match(topStrip, /WorkspaceCatalogEntry/);
-  assert.match(topStrip, /catalogHome:\s*string \| null/);
-  assert.match(topStrip, /onOpenCatalogTarget:/);
-  assert.match(topStrip, /<WorkspaceCatalogEntry home=\{catalogHome\} onSelectTarget=\{onOpenCatalogTarget\} \/>/);
-  assert.match(app, /catalogHome=\{selectedWorkspace === "all" \? hostHome : selectedWorkspace\}/);
-  assert.match(app, /onOpenCatalogTarget=/);
+  assert.doesNotMatch(topStrip, /WorkspaceCatalogEntry/);
+  assert.match(assetsTab, /useWorkspaceCatalog\(home\)/);
+  assert.match(assetsTab, /onLaunchTarget/);
+  assert.match(app, /onLaunchTarget=/);
   assert.match(endpoints, /fetchWorkspaceCatalog/);
   assert.match(endpoints, /\/api\/workspace\/catalog\?home=/);
 
@@ -248,10 +247,10 @@ test("workspace catalog UI components wire the header entry, reusable list and b
 
   const js = normalizeUnicode(readBundled("app.js"));
   for (const marker of [
-    "/api/workspace/catalog", "快捷启动", "受控工作目录", "启动预设", "工作区根",
-    "data-catalog-target", "data-workspace-catalog-panel", "data-catalog-worktree",
+    "/api/workspace/catalog", "快捷启动", "启动预设",
+    "data-asset-card", "data-asset-launch", "data-workspace-tab",
   ]) {
-    assert.ok(js.includes(marker), `bundled app.js must contain ${marker}`);
+    assert.ok(js.includes(marker) || js.includes(normalizeUnicode(marker)), `bundled app.js must contain ${marker}`);
   }
   const css = readBundled("styles.css");
   for (const marker of [".bg-attention-soft", ".text-danger", ".max-h-\\[min\\(70vh\\,520px\\)\\]"]) {
