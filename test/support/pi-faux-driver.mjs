@@ -15,6 +15,23 @@ if (!scenarioPath) {
 }
 const scenario = JSON.parse(readFileSync(scenarioPath, "utf8"));
 const logFile = scenario.logFile ?? null;
+const vars = Object.create(null);
+
+function lookupVar(path) {
+  let current = vars;
+  for (const part of String(path).split(".")) {
+    if (current === null || current === undefined || typeof current !== "object" || !(part in current)) return undefined;
+    current = current[part];
+  }
+  return current;
+}
+
+function interpolate(value) {
+  return String(value).replace(/\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}/g, (match, path) => {
+    const resolved = lookupVar(path);
+    return resolved === undefined ? match : String(resolved);
+  });
+}
 
 function log(entry) {
   if (!logFile) return;
@@ -78,7 +95,7 @@ async function executeAction(action) {
   }
   if (action.bots) {
     const spec = Array.isArray(action.bots) ? { args: action.bots } : action.bots;
-    const args = spec.args ?? [];
+    const args = (spec.args ?? []).map(interpolate);
     const spawnOptions = {
       cwd: process.cwd(),
       env: { ...process.env, ...(spec.env ?? {}) },
@@ -96,6 +113,13 @@ async function executeAction(action) {
       res = spawnSync(comspec, ["/d", "/s", "/c", ["bots.cmd", ...args.map(quote)].join(" ")], spawnOptions);
     } else {
       res = spawnSync("bots", args, spawnOptions);
+    }
+    if (typeof spec.save === "string" && spec.save && typeof res.stdout === "string" && res.stdout.trim()) {
+      try {
+        vars[spec.save] = JSON.parse(res.stdout);
+      } catch {
+        vars[spec.save] = res.stdout.trim();
+      }
     }
     const ok = res.status === 0 || spec.allowFailure === true;
     log({
