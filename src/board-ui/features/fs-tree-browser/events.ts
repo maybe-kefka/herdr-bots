@@ -1,16 +1,11 @@
-import type {
-  BoardFsEvent, FsTreeEntry, FsWatchPathState, FsWatchState,
-} from "../../entities/fs-tree/types.js";
+import type { BoardFsEvent, FsWatchPathState, FsWatchState } from "../../entities/fs-tree/types.js";
 
-// 实时文件事件纯模型：租约基线、按 home/展开集合过滤、溢出对账与短暂变动高亮。
-export const FS_HIGHLIGHT_MS = 2600;
-
+// 实时文件事件纯模型：租约基线、按 home/展开集合过滤与溢出对账。
 export interface FsLiveState {
   readonly home: string | null;
   readonly clientId: string | null;
   readonly lastSeq: number;
   readonly watchStates: Readonly<Record<string, FsWatchState>>;
-  readonly highlights: Readonly<Record<string, number>>;
 }
 
 export interface FsEventDecision {
@@ -22,12 +17,12 @@ export interface FsEventDecision {
 }
 
 export function createFsLiveState(home: string | null = null): FsLiveState {
-  return { home, clientId: null, lastSeq: 0, watchStates: {}, highlights: {} };
+  return { home, clientId: null, lastSeq: 0, watchStates: {} };
 }
 
 export function syncFsLiveHome(state: FsLiveState, home: string | null): FsLiveState {
   if (state.home === home) return state;
-  return { ...state, home, watchStates: {}, highlights: {} };
+  return { ...state, home, watchStates: {} };
 }
 
 export function attachFsClient(state: FsLiveState, clientId: string, fsSeq: number): FsLiveState {
@@ -101,60 +96,6 @@ export function decideFsEvent(
   return {
     accepted: true, refreshDirs, overflow: false, catalogChanged: event.catalogChanged, next,
   };
-}
-
-export function parentFsDir(path: string): string {
-  const index = path.lastIndexOf("/");
-  return index <= 0 ? "" : path.slice(0, index);
-}
-
-export function changedFsEntryPaths(
-  previous: readonly FsTreeEntry[] | null,
-  next: readonly FsTreeEntry[],
-): string[] {
-  if (!previous) return [];
-  const byPath = new Map(previous.map(entry => [entry.path, entry]));
-  const changed: string[] = [];
-  for (const entry of next) {
-    const old = byPath.get(entry.path);
-    if (!old) {
-      changed.push(entry.path);
-      continue;
-    }
-    if (old.kind !== entry.kind || old.mtimeMs !== entry.mtimeMs || old.symlink !== entry.symlink) {
-      changed.push(entry.path);
-      continue;
-    }
-    if (old.kind === "file" && entry.kind === "file" && old.size !== entry.size) changed.push(entry.path);
-  }
-  return changed;
-}
-
-export function recordFsHighlights(
-  state: FsLiveState,
-  paths: readonly string[],
-  now = Date.now(),
-  durationMs = FS_HIGHLIGHT_MS,
-): FsLiveState {
-  const targets = paths.filter(path => typeof path === "string" && path && !path.includes("\0"));
-  if (targets.length === 0) return state;
-  const highlights: Record<string, number> = { ...state.highlights };
-  for (const path of targets) highlights[path] = now + durationMs;
-  return { ...state, highlights };
-}
-
-export function pruneFsHighlights(state: FsLiveState, now = Date.now()): FsLiveState {
-  const kept: Record<string, number> = {};
-  let changed = false;
-  for (const [path, expiresAt] of Object.entries(state.highlights)) {
-    if (expiresAt > now) kept[path] = expiresAt;
-    else changed = true;
-  }
-  return changed ? { ...state, highlights: kept } : state;
-}
-
-export function isFsHighlighted(state: FsLiveState, path: string, now = Date.now()): boolean {
-  return (state.highlights[path] ?? 0) > now;
 }
 
 export function fsWatchStateLabel(watchState: FsWatchState): string | null {

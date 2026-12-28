@@ -1,15 +1,45 @@
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { BTN_BASE, BTN_GHOST, BTN_SM, EMPTY_STATE } from "../../shared/ui/classes.js";
 import { Icon } from "../../shared/ui/Icon.js";
 import { fsEntrySummary } from "../../entities/fs-tree/model.js";
 import type { FsTreeEntry, FsWatchState } from "../../entities/fs-tree/types.js";
-import { buildFsRows, isExpanded, type FsBrowserState, type FsTreeRow } from "./model.js";
-import { fsWatchStateLabel, isFsHighlighted, type FsLiveState } from "./events.js";
+import { fsWatchStateLabel, type FsLiveState } from "./events.js";
+import {
+  activeFlashPaths,
+  buildVisibleRows,
+  type FsBrowserState,
+  type VisibleTreeNoticeRow,
+  type VisibleTreeRow,
+} from "./model.js";
+import {
+  DEFAULT_TREE_VIEWPORT_HEIGHT,
+  FS_TREE_ROW_HEIGHT,
+  createTreeScrollState,
+  resizeTreeViewport,
+  revealTreeRow,
+  scrollTreeTo,
+  virtualTreeSlice,
+  visibleWindowRows,
+  type TreeScrollState,
+} from "./visible-tree.js";
+import {
+  closeTreeContextMenu,
+  createTreeNavigation,
+  openTreeContextMenu,
+  reconcileTreeNavigation,
+  reduceTreeKey,
+  rowIndexForPath,
+  selectTreeRow,
+  type TreeContextMenuState,
+  type TreeKeyInput,
+  type TreeNavigationState,
+} from "./tree-navigation.js";
 
-function rowIndent(depth: number): { paddingLeft: string } {
-  return { paddingLeft: `${10 + depth * 14}px` };
+function rowStyle(depth: number): { paddingLeft: string; height: string } {
+  return { paddingLeft: `${10 + depth * 14}px`, height: `${FS_TREE_ROW_HEIGHT}px` };
 }
 
-const NOTICE_TONES: Record<NonNullable<FsTreeRow["tone"]>, string> = {
+const NOTICE_TONES: Record<VisibleTreeNoticeRow["tone"], string> = {
   muted: "text-muted",
   error: "text-danger",
   warn: "text-attention",
@@ -20,46 +50,62 @@ function EntryRow({
   depth,
   expanded,
   selected,
-  highlighted,
+  flashing,
   watchState,
   onToggleDir,
   onRefreshDir,
   onOpenFile,
+  onSelect,
+  onContextMenu,
 }: {
   entry: FsTreeEntry;
   depth: number;
   expanded: boolean;
   selected: boolean;
-  highlighted: boolean;
+  flashing: boolean;
   watchState?: FsWatchState;
   onToggleDir: (path: string) => void;
   onRefreshDir: (path: string) => void;
   onOpenFile: (path: string) => void;
+  onSelect: (path: string) => void;
+  onContextMenu: (path: string, x: number, y: number) => void;
 }) {
   const isDir = entry.kind === "dir";
   const nameClass = entry.heavy ? "text-muted" : "text-ink";
   const activeClass = selected
     ? "bg-hover shadow-[inset_2.5px_0_0_var(--color-ink-secondary)]"
     : "hover:bg-hover";
+  const flashClass = flashing ? " fs-row-flash" : "";
   return (
     <div
-      class={`flex min-w-0 items-center gap-1 pr-1.5 transition-colors duration-[120ms] ease-out ${activeClass}${highlighted ? " fs-change-highlight" : ""}`}
-      style={rowIndent(depth)}
+      class={`flex min-w-0 shrink-0 items-center gap-1 pr-1.5 transition-colors duration-[120ms] ease-out${flashClass} ${activeClass}`}
+      style={rowStyle(depth)}
       data-fs-path={entry.path}
       data-fs-kind={entry.kind}
       data-fs-heavy={entry.heavy ? "true" : undefined}
       data-fs-hidden={entry.hidden ? "true" : undefined}
       data-fs-symlink={entry.symlink ? "true" : undefined}
-      data-fs-highlight={highlighted ? "true" : undefined}
+      data-fs-selected={selected ? "true" : undefined}
+      data-fs-flash={flashing ? "true" : undefined}
+      onContextMenu={event => {
+        event.preventDefault();
+        onContextMenu(entry.path, event.clientX, event.clientY);
+      }}
     >
       <button
         type="button"
         role="treeitem"
         aria-level={depth + 1}
         aria-expanded={isDir ? expanded : undefined}
-        class="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 border-0 bg-transparent py-[5px] text-left text-[12.5px]"
+        aria-selected={selected ? true : undefined}
+        tabIndex={-1}
+        class="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1.5 border-0 bg-transparent py-0 text-left text-[12.5px]"
         title={entry.path}
-        onClick={() => (isDir ? onToggleDir(entry.path) : onOpenFile(entry.path))}
+        onClick={() => {
+          onSelect(entry.path);
+          if (isDir) onToggleDir(entry.path);
+          else onOpenFile(entry.path);
+        }}
       >
         {isDir ? (
           <Icon name={expanded ? "chevronDown" : "chevronRight"} size={12} class="text-muted" />
@@ -102,6 +148,7 @@ function EntryRow({
           class={`${BTN_BASE} ${BTN_SM} ${BTN_GHOST} shrink-0 px-1.5 py-0.5`}
           title={`刷新目录 ${entry.path}`}
           aria-label={`刷新目录 ${entry.path}`}
+          onKeyDown={event => event.stopPropagation()}
           onClick={event => {
             event.stopPropagation();
             onRefreshDir(entry.path);
@@ -116,27 +163,179 @@ function EntryRow({
   );
 }
 
+function NoticeRow({ row }: { row: VisibleTreeNoticeRow }) {
+  return (
+    <div
+      class={`flex min-w-0 shrink-0 items-center pr-3 text-[11.5px] ${NOTICE_TONES[row.tone]}`}
+      style={rowStyle(row.depth)}
+      data-fs-notice={row.tone}
+      data-fs-notice-path={row.path}
+      title={row.notice}
+    >
+      <span class="truncate">{row.notice}</span>
+    </div>
+  );
+}
+
 export function FsTreeView({
   state,
   live,
   onToggleDir,
   onRefreshDir,
   onOpenFile,
+  onContextMenuRequest,
 }: {
   state: FsBrowserState;
   live?: FsLiveState;
   onToggleDir: (path: string) => void;
   onRefreshDir: (path: string) => void;
   onOpenFile: (path: string) => void;
+  onContextMenuRequest?: (menu: TreeContextMenuState) => void;
 }) {
+  // buildVisibleRows supersedes the legacy buildFsRows projection for rendering.
+  const rows = useMemo(() => buildVisibleRows(state), [state]);
+  const [navigation, setNavigation] = useState<TreeNavigationState>(() => createTreeNavigation());
+  const [scrollState, setScrollState] = useState<TreeScrollState>(() => createTreeScrollState(DEFAULT_TREE_VIEWPORT_HEIGHT));
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const rowsRef = useRef<readonly VisibleTreeRow[]>(rows);
+  const navigationRef = useRef(navigation);
+  const scrollStateRef = useRef(scrollState);
+  rowsRef.current = rows;
+  navigationRef.current = navigation;
+  scrollStateRef.current = scrollState;
+  const resetKey = `${state.home ?? ""}:${state.epoch}`;
+
+  useEffect(() => {
+    setNavigation(createTreeNavigation());
+    navigationRef.current = createTreeNavigation();
+    const nextScroll = createTreeScrollState(scrollStateRef.current.viewportHeight);
+    scrollStateRef.current = nextScroll;
+    setScrollState(nextScroll);
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+  }, [resetKey]);
+
+  useEffect(() => {
+    const element = scrollRef.current;
+    if (!element) return;
+    const measure = () => {
+      const height = element.clientHeight;
+      if (height <= 0) return;
+      const next = resizeTreeViewport(scrollStateRef.current, height, rowsRef.current.length);
+      if (next === scrollStateRef.current) return;
+      scrollStateRef.current = next;
+      setScrollState(next);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [state.home]);
+
+  useEffect(() => {
+    setNavigation(current => {
+      const next = reconcileTreeNavigation(current, rows);
+      if (next !== current) navigationRef.current = next;
+      return next;
+    });
+  }, [rows]);
+
+  useEffect(() => {
+    if (!navigation.contextMenu) return;
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      const next = closeTreeContextMenu(navigationRef.current);
+      navigationRef.current = next;
+      setNavigation(next);
+    };
+    window.addEventListener("keydown", onEscape, true);
+    return () => window.removeEventListener("keydown", onEscape, true);
+  }, [navigation.contextMenu]);
+
+  const applyNavigation = (next: TreeNavigationState) => {
+    if (next === navigationRef.current) return;
+    navigationRef.current = next;
+    setNavigation(next);
+  };
+
+  const applyScroll = (next: TreeScrollState) => {
+    if (next === scrollStateRef.current) return;
+    scrollStateRef.current = next;
+    setScrollState(next);
+    if (scrollRef.current) scrollRef.current.scrollTop = next.scrollTop;
+  };
+
+  const revealPath = (path: string) => {
+    const currentRows = rowsRef.current;
+    const index = rowIndexForPath(currentRows, path);
+    if (index < 0) return;
+    applyScroll(revealTreeRow(scrollStateRef.current, index, currentRows.length));
+  };
+
+  const handleSelect = (path: string) => {
+    applyNavigation(selectTreeRow(navigationRef.current, path));
+  };
+
+  const handleContextMenu = (path: string, x: number, y: number) => {
+    const next = openTreeContextMenu(navigationRef.current, rowsRef.current, path, "pointer", { x, y });
+    if (next === navigationRef.current) return;
+    applyNavigation(next);
+    if (next.contextMenu) onContextMenuRequest?.(next.contextMenu);
+  };
+
+  const handleKeyDown = (event: KeyboardEvent) => {
+    const input: TreeKeyInput = {
+      key: event.key,
+      shiftKey: event.shiftKey,
+      ctrlKey: event.ctrlKey,
+      metaKey: event.metaKey,
+      altKey: event.altKey,
+    };
+    const result = reduceTreeKey(navigationRef.current, rowsRef.current, input);
+    if (!result.handled) return;
+    event.preventDefault();
+    event.stopPropagation();
+    applyNavigation(result.navigation);
+    const command = result.command;
+    if (command.type === "toggle-dir") onToggleDir(command.path);
+    else if (command.type === "preview-file") onOpenFile(command.path);
+    else if (command.type === "select") revealPath(command.path);
+    else if (command.type === "open-menu") onContextMenuRequest?.(command.menu);
+  };
+
   if (!state.home) {
     return <div class={`${EMPTY_STATE} m-3`}>尚未注册工作区，无法浏览文件。</div>;
   }
-  const rows = buildFsRows(state);
-  const empty = rows.length === 1 && rows[0]?.kind === "notice" && rows[0].path === "" && rows[0].notice === "空目录";
+  const flashes = activeFlashPaths(state, Date.now());
+  const slice = virtualTreeSlice(rows.length, scrollState.scrollTop, scrollState.viewportHeight);
+  const windowRows = visibleWindowRows(rows, slice);
+  const selectedPath = navigation.selectedPath;
   const rootWatchState = live?.watchStates[""];
+  const empty = rows.length === 1 && rows[0]?.kind === "notice" && rows[0].path === "" && rows[0].notice === "空目录";
+  const renderRow = (row: VisibleTreeRow) => {
+    if (row.kind === "notice") return <NoticeRow key={row.key} row={row} />;
+    return (
+      <EntryRow
+        key={row.key}
+        entry={row.entry}
+        depth={row.depth}
+        expanded={row.expanded}
+        selected={selectedPath === row.path}
+        flashing={flashes.has(row.path)}
+        watchState={row.entry.kind === "dir" ? live?.watchStates[row.path] : undefined}
+        onToggleDir={onToggleDir}
+        onRefreshDir={onRefreshDir}
+        onOpenFile={onOpenFile}
+        onSelect={handleSelect}
+        onContextMenu={handleContextMenu}
+      />
+    );
+  };
+  const menu = navigation.contextMenu;
   return (
-    <div class="min-h-0 flex-1 overflow-y-auto py-1 pb-16" role="tree" aria-label="工作区文件树">
+    <div class="relative flex min-h-0 flex-1 flex-col">
       {rootWatchState && rootWatchState !== "watched" ? (
         <div
           class="mx-2 mb-1 flex items-center justify-between gap-2 rounded-sm border border-hairline bg-subtle px-2 py-1 text-[11px] text-muted"
@@ -154,38 +353,51 @@ export function FsTreeView({
           </button>
         </div>
       ) : null}
-      {rows.map(row => {
-        if (row.kind === "notice") {
-          return (
-            <div
-              key={`notice:${row.path}:${row.notice}`}
-              class={`py-1.5 pr-3 text-[11.5px] ${NOTICE_TONES[row.tone ?? "muted"]}`}
-              style={rowIndent(row.depth)}
-              data-fs-notice={row.tone ?? "muted"}
-              data-fs-notice-path={row.path}
-              title={row.notice}
-            >
-              {row.notice}
-            </div>
-          );
-        }
-        const entry = row.entry!;
-        return (
-          <EntryRow
-            key={entry.path}
-            entry={entry}
-            depth={row.depth}
-            expanded={isExpanded(state, entry.path)}
-            selected={state.preview?.path === entry.path}
-            highlighted={live ? isFsHighlighted(live, entry.path) : false}
-            watchState={entry.kind === "dir" ? live?.watchStates[entry.path] : undefined}
-            onToggleDir={onToggleDir}
-            onRefreshDir={onRefreshDir}
-            onOpenFile={onOpenFile}
-          />
-        );
-      })}
-      {empty ? <div class="px-3 py-2 text-[11px] text-muted">此目录没有文件或子目录。</div> : null}
+      <div
+        ref={scrollRef}
+        class="min-h-0 flex-1 overflow-y-auto py-1 pb-16"
+        role="tree"
+        aria-label="工作区文件树"
+        tabIndex={0}
+        data-fs-virtualized={slice.virtualized ? "true" : undefined}
+        data-fs-row-count={rows.length}
+        onKeyDown={event => handleKeyDown(event)}
+        onScroll={event => {
+          const target = event.currentTarget;
+          const next = scrollTreeTo(scrollStateRef.current, target.scrollTop, rowsRef.current.length);
+          if (next === scrollStateRef.current) return;
+          scrollStateRef.current = next;
+          setScrollState(next);
+        }}
+      >
+        {slice.virtualized && slice.topSpacer > 0 ? (
+          <div aria-hidden="true" style={{ height: `${slice.topSpacer}px` }} />
+        ) : null}
+        {windowRows.map(renderRow)}
+        {slice.virtualized && slice.bottomSpacer > 0 ? (
+          <div aria-hidden="true" style={{ height: `${slice.bottomSpacer}px` }} />
+        ) : null}
+        {empty ? <div class="px-3 py-2 text-[11px] text-muted">此目录没有文件或子目录。</div> : null}
+      </div>
+      {menu && !onContextMenuRequest ? (
+        <div
+          role="menu"
+          aria-label={`${menu.path} 操作菜单`}
+          data-fs-context-menu={menu.source}
+          data-fs-menu-path={menu.path}
+          class="absolute right-3 bottom-3 z-10 w-[220px] rounded-md border border-hairline bg-surface p-2 shadow-card"
+        >
+          <div
+            role="menuitem"
+            tabIndex={-1}
+            class="truncate rounded-sm px-2 py-1.5 font-mono text-[11px] text-ink-secondary"
+            title={menu.path}
+          >
+            {menu.path}
+          </div>
+          <div class="px-2 py-1 text-[11px] text-muted">右键菜单已就绪</div>
+        </div>
+      ) : null}
     </div>
   );
 }

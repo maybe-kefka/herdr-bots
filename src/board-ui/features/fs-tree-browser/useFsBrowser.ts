@@ -2,15 +2,14 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { fetchFsFile, fetchFsTree, requestFsWatch } from "../../shared/api/endpoints.js";
 import { currentFsConnection, subscribeFsStream } from "../../shared/lib/fs-stream.js";
 import {
-  acceptDirNotModified, acceptDirResponse, acceptPreviewResponse, beginDirLoad, beginPreviewLoad,
-  closePreview, collapseDir, createFsBrowserState, expandDir, failDirLoad, failPreviewLoad, isExpanded,
-  matchesContext, requestContext, ROOT_DIR, selectFile, switchHome,
+  FS_ROW_FLASH_MS, acceptDirNotModified, acceptDirResponse, acceptPreviewResponse, beginDirLoad,
+  beginPreviewLoad, closePreview, collapseDir, createFsBrowserState, expandDir, expireFlashes,
+  failDirLoad, failPreviewLoad, isExpanded, matchesContext, requestContext, ROOT_DIR, selectFile, switchHome,
   type FsBrowserState, type FsRequestContext,
 } from "./model.js";
 import {
-  acceptFsWatchResponse, attachFsClient, changedFsEntryPaths, createFsLiveState, decideFsEvent,
-  declaredFsWatchPaths, detachFsClient, FS_HIGHLIGHT_MS, pruneFsHighlights, recordFsHighlights,
-  syncFsLiveHome, type FsLiveState,
+  acceptFsWatchResponse, attachFsClient, createFsLiveState, decideFsEvent, declaredFsWatchPaths,
+  detachFsClient, syncFsLiveHome, type FsLiveState,
 } from "./events.js";
 
 function errorMessage(error: unknown): string {
@@ -23,7 +22,6 @@ export function useFsBrowser(home: string | null) {
   const [live, setLive] = useState<FsLiveState>(() => createFsLiveState(home));
   const liveRef = useRef(live);
   const homeRef = useRef(home);
-  const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   homeRef.current = home;
 
   const apply = (next: FsBrowserState) => {
@@ -38,24 +36,13 @@ export function useFsBrowser(home: string | null) {
     setLive(next);
   };
 
-  const scheduleHighlightPrune = () => {
-    if (highlightTimerRef.current !== null) clearTimeout(highlightTimerRef.current);
-    const timer = setTimeout(() => {
-      highlightTimerRef.current = null;
-      applyLive(pruneFsHighlights(liveRef.current, Date.now()));
-    }, FS_HIGHLIGHT_MS + 20);
-    (timer as unknown as { unref?: () => void }).unref?.();
-    highlightTimerRef.current = timer;
-  };
-
   const reloadDir = async (
-    context: FsRequestContext, path: string, options: { force?: boolean; highlight?: boolean } = {},
+    context: FsRequestContext, path: string, options: { force?: boolean } = {},
   ): Promise<void> => {
     const current = stateRef.current;
     if (!matchesContext(current, context)) return;
     const cached = current.dirs[path];
     if (!options.force && (cached?.status === "ready" || cached?.status === "loading")) return;
-    const previousEntries = cached?.entries ?? null;
     const next = beginDirLoad(current, context, path);
     apply(next);
     try {
@@ -67,13 +54,6 @@ export function useFsBrowser(home: string | null) {
       }
       if (result.data) {
         apply(acceptDirResponse(stateRef.current, context, path, result.data, { etag: result.etag }));
-        if (options.highlight && previousEntries !== null) {
-          const changed = changedFsEntryPaths(previousEntries, result.data.entries);
-          if (changed.length > 0) {
-            applyLive(recordFsHighlights(liveRef.current, changed));
-            scheduleHighlightPrune();
-          }
-        }
       }
     } catch (error) {
       if (!matchesContext(stateRef.current, context)) return;
@@ -100,7 +80,7 @@ export function useFsBrowser(home: string | null) {
     if (!context) return;
     for (const path of [...current.expanded].sort()) {
       if (path !== ROOT_DIR && !current.dirs[path]) continue;
-      void reloadDir(context, path, { force: true, highlight: true });
+      void reloadDir(context, path, { force: true });
     }
   };
 
@@ -112,6 +92,16 @@ export function useFsBrowser(home: string | null) {
     if (!context) return;
     void reloadDir(context, ROOT_DIR, { force: true });
   }, [home]);
+
+  useEffect(() => {
+    const times = Object.values(state.flashes);
+    if (times.length === 0) return;
+    const nextExpiry = Math.min(...times) + FS_ROW_FLASH_MS;
+    const timer = setTimeout(() => {
+      apply(expireFlashes(stateRef.current, Date.now()));
+    }, Math.max(0, nextExpiry - Date.now()) + 30);
+    return () => clearTimeout(timer);
+  }, [state.flashes]);
 
   useEffect(() => {
     const initial = currentFsConnection();
@@ -136,16 +126,10 @@ export function useFsBrowser(home: string | null) {
       const context = requestContext(currentState);
       if (!context) return;
       for (const dir of decision.refreshDirs) {
-        void reloadDir(context, dir, { force: true, highlight: true });
+        void reloadDir(context, dir, { force: true });
       }
     });
-    return () => {
-      unsubscribe();
-      if (highlightTimerRef.current !== null) {
-        clearTimeout(highlightTimerRef.current);
-        highlightTimerRef.current = null;
-      }
-    };
+    return () => { unsubscribe(); };
   }, []);
 
   useEffect(() => {

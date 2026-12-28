@@ -4,26 +4,18 @@ import { join } from "node:path";
 import test from "node:test";
 import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
 import {
-  FS_HIGHLIGHT_MS, acceptFsWatchResponse, attachFsClient, changedFsEntryPaths, createFsLiveState,
-  decideFsEvent, declaredFsWatchPaths, detachFsClient, fsWatchStateLabel, isFsHighlighted, parentFsDir,
-  pruneFsHighlights, recordFsHighlights, syncFsLiveHome, type FsLiveState,
+  acceptFsWatchResponse, attachFsClient, createFsLiveState, decideFsEvent, declaredFsWatchPaths,
+  detachFsClient, fsWatchStateLabel, syncFsLiveHome, type FsLiveState,
 } from "../dist/board-ui/features/fs-tree-browser/events.js";
+import {
+  FS_ROW_FLASH_MS, acceptDirResponse, activeFlashPaths, createFsBrowserState, expireFlashes,
+  requestContext,
+} from "../dist/board-ui/features/fs-tree-browser/model.js";
 import {
   currentFsConnection, isBoardFsEvent, publishFsConnection, publishFsDisconnect, publishFsEvent,
   resetFsStream, subscribeFsStream, type FsStreamUpdate,
 } from "../dist/board-ui/shared/lib/fs-stream.js";
 import type { BoardFsEvent } from "../dist/board/shared/fs-tree.js";
-
-const dirEntry = (path: string, extra: Partial<Record<string, unknown>> = {}) => ({
-  name: path.split("/").pop() ?? path,
-  path,
-  kind: "dir" as const,
-  symlink: false,
-  mtimeMs: 1,
-  hidden: false,
-  heavy: false,
-  ...extra,
-});
 
 const fileEntry = (path: string, extra: Partial<Record<string, unknown>> = {}) => ({
   name: path.split("/").pop() ?? path,
@@ -111,37 +103,31 @@ test("fs event decisions filter by home, lease seq and expanded directories", ()
   assert.equal(overflow.next.lastSeq, 5);
 });
 
-test("fs highlights mark changed entries briefly and prune after expiry", () => {
-  assert.equal(FS_HIGHLIGHT_MS, 2600);
-  assert.equal(parentFsDir("src/a.ts"), "src");
-  assert.equal(parentFsDir("a.ts"), "");
-  assert.equal(parentFsDir("src/deep/a.ts"), "src/deep");
-
-  const previous = [
-    dirEntry("src"),
-    fileEntry("src/a.ts", { mtimeMs: 10, size: 4 }),
-    fileEntry("src/b.ts", { mtimeMs: 10, size: 4 }),
-  ];
-  const next = [
-    dirEntry("src"),
-    fileEntry("src/a.ts", { mtimeMs: 11, size: 4 }),
-    fileEntry("src/b.ts", { mtimeMs: 10, size: 4 }),
-    fileEntry("src/c.ts", { mtimeMs: 10, size: 1 }),
-  ];
-  assert.deepEqual(changedFsEntryPaths(previous, next), ["src/a.ts", "src/c.ts"]);
-  assert.deepEqual(changedFsEntryPaths(null, next), []);
-  const resized = previous.map(entry => (entry.path === "src/a.ts" ? { ...entry, size: 8 } : entry));
-  assert.deepEqual(changedFsEntryPaths(previous, resized), ["src/a.ts"]);
-
-  let live: FsLiveState = createFsLiveState("/ws/a");
-  assert.equal(recordFsHighlights(live, [], 1000), live);
-  live = recordFsHighlights(live, ["src/a.ts", "src/a.ts"], 1000);
-  assert.equal(isFsHighlighted(live, "src/a.ts", 1000), true);
-  assert.equal(isFsHighlighted(live, "src/a.ts", 1000 + FS_HIGHLIGHT_MS), false);
-  assert.equal(isFsHighlighted(live, "src/other.ts", 1000), false);
-  assert.equal(pruneFsHighlights(live, 1000 + FS_HIGHLIGHT_MS - 1), live);
-  const pruned = pruneFsHighlights(live, 1000 + FS_HIGHLIGHT_MS);
-  assert.equal(isFsHighlighted(pruned, "src/a.ts", 1000 + FS_HIGHLIGHT_MS), false);
+test("fs event refreshes flash changed entries briefly and prune after expiry", () => {
+  assert.equal(FS_ROW_FLASH_MS, 2600);
+  let browser = createFsBrowserState("/ws/a");
+  const ctx = requestContext(browser)!;
+  browser = acceptDirResponse(browser, ctx, "", {
+    entries: [fileEntry("src/a.ts", { mtimeMs: 10, size: 4 }), fileEntry("src/b.ts", { mtimeMs: 10, size: 4 })],
+    total: 2,
+    truncated: false,
+  }, { loadedAt: 100, now: 1000 });
+  assert.deepEqual(browser.flashes, {}, "initial load never flashes every row");
+  browser = acceptDirResponse(browser, ctx, "", {
+    entries: [
+      fileEntry("src/a.ts", { mtimeMs: 11, size: 4 }),
+      fileEntry("src/b.ts", { mtimeMs: 10, size: 4 }),
+      fileEntry("src/c.ts", { mtimeMs: 10, size: 1 }),
+    ],
+    total: 3,
+    truncated: false,
+  }, { loadedAt: 200, now: 2000 });
+  assert.deepEqual(Object.keys(browser.flashes).sort(), ["src/a.ts", "src/c.ts"]);
+  assert.equal(activeFlashPaths(browser, 2000).has("src/a.ts"), true);
+  assert.equal(activeFlashPaths(browser, 2000 + FS_ROW_FLASH_MS - 1).has("src/a.ts"), true);
+  assert.equal(activeFlashPaths(browser, 2000 + FS_ROW_FLASH_MS).has("src/a.ts"), false);
+  const expired = expireFlashes(browser, 2000 + FS_ROW_FLASH_MS);
+  assert.deepEqual(expired.flashes, {});
 });
 
 test("fs live state isolates workspace switches and resets leases on reconnect", () => {
@@ -149,12 +135,10 @@ test("fs live state isolates workspace switches and resets leases on reconnect",
   live = acceptFsWatchResponse(live, "c1", "/ws/a", {
     paths: [{ path: "src", watchState: "watched" }, { path: "docs", watchState: "unwatched-heavy" }],
   });
-  live = recordFsHighlights(live, ["src/a.ts"], 100);
 
   const switched = syncFsLiveHome(live, "/ws/b");
   assert.equal(switched.home, "/ws/b");
   assert.deepEqual(switched.watchStates, {});
-  assert.deepEqual(switched.highlights, {});
   assert.equal(decideFsEvent(switched, dirsEvent(1, "/ws/a", [""]), new Set(["", "src"])).accepted, false);
 
   const reconnected = attachFsClient(live, "c2", 9);
@@ -222,16 +206,13 @@ test("files workspace wiring consumes fs watch leases, events and catalog refres
   assert.match(browser, /declaredFsWatchPaths/);
   assert.match(browser, /reconcileLoadedDirs/);
 
-  const eventsSource = readUI("features/fs-tree-browser/events.ts");
-  assert.match(eventsSource, /FS_HIGHLIGHT_MS\s*=\s*2600/);
-
   const catalogHook = readUI("entities/workspace-catalog/useWorkspaceCatalog.ts");
   assert.match(catalogHook, /subscribeFsStream/);
   assert.match(catalogHook, /catalogChanged/);
 
   const view = readUI("features/fs-tree-browser/FsTreeView.tsx");
   assert.match(view, /live\?\.watchStates/);
-  assert.match(view, /fs-change-highlight/);
+  assert.match(view, /fs-row-flash/);
   assert.match(view, /fsWatchStateLabel/);
   assert.match(view, /data-fs-watch-state/);
 
@@ -239,16 +220,16 @@ test("files workspace wiring consumes fs watch leases, events and catalog refres
   assert.match(workspace, /live=\{browser\.live\}/);
 
   const indexCss = readUI("app/styles/index.css");
-  assert.match(indexCss, /@keyframes fsChangeFlash/);
-  assert.match(indexCss, /\.fs-change-highlight/);
+  assert.match(indexCss, /@keyframes fsRowFlash/);
+  assert.match(indexCss, /\.fs-row-flash/);
 
   const bundledDir = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "assets", "board");
   const js = readFileSync(join(bundledDir, "app.js"), "utf8");
   const css = readFileSync(join(bundledDir, "styles.css"), "utf8");
   for (const marker of [
-    "/api/fs/watch", "fs-change-highlight", "未监听（重目录）", "超出监听上限", "当前平台不支持监听",
+    "/api/fs/watch", "fs-row-flash", "未监听（重目录）", "超出监听上限", "当前平台不支持监听",
   ]) {
     assert.ok(js.includes(marker), `bundled app.js missing ${marker}`);
   }
-  assert.ok(css.includes("fsChangeFlash"), "bundled styles.css missing fsChangeFlash keyframes");
+  assert.ok(css.includes("fsRowFlash"), "bundled styles.css missing fsRowFlash keyframes");
 });

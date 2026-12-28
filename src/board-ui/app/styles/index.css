@@ -91,19 +91,19 @@
   100% { opacity: 0; }
 }
 
-.anchor-highlight::before {
-  content: ""; position: absolute; inset: 0 0 0 2.5px;
-  background: var(--color-focus-ring); opacity: 0; pointer-events: none; z-index: -1;
-  animation: anchorFlash 1.3s var(--ease-out);
-}
-
-@keyframes fsChangeFlash {
+@keyframes fsRowFlash {
   0% { background-color: var(--color-attention-soft); }
   100% { background-color: transparent; }
 }
 
-.fs-change-highlight {
-  animation: fsChangeFlash 2.6s var(--ease-out);
+.fs-row-flash {
+  animation: fsRowFlash 2.6s var(--ease-out);
+}
+
+.anchor-highlight::before {
+  content: ""; position: absolute; inset: 0 0 0 2.5px;
+  background: var(--color-focus-ring); opacity: 0; pointer-events: none; z-index: -1;
+  animation: anchorFlash 1.3s var(--ease-out);
 }
 
 /* Recessed dark terminal host: xterm requires a full-bleed host and true-spacing-trim */
