@@ -2,6 +2,13 @@ import { api, ApiError } from "./client.js";
 import type {
   FsFilePreviewResponse, FsTreeResponse, FsWatchResponse,
 } from "../../../board/shared/fs-tree.js";
+import type { WorkspaceCatalogPayload } from "../../../board/shared/catalog.js";
+import type { QuickLaunchPreviewResult, QuickLaunchReceipt } from "../../../board/shared/launch.js";
+
+export type {
+  WorkspaceCatalogBot, WorkspaceCatalogIssue, WorkspaceCatalogPayload, WorkspaceCatalogTeam,
+  WorkspaceCatalogTeamRole,
+} from "../../../board/shared/catalog.js";
 
 export interface BoardWorkspacesPayload {
   hostHome: string;
@@ -67,42 +74,6 @@ export function fetchWorkspaces(): Promise<BoardWorkspacesPayload> {
   return api<BoardWorkspacesPayload>("/api/workspaces");
 }
 
-export interface WorkspaceCatalogBot {
-  name: string;
-  description: string;
-  mode: "ro" | "rw";
-  source: "shared" | "local";
-  spawn: "allowed" | "forbidden";
-}
-
-export interface WorkspaceCatalogTeamRole {
-  name: string;
-  bot: string;
-  mode: "ro" | "rw";
-  spawn: string[];
-}
-
-export interface WorkspaceCatalogTeam {
-  name: string;
-  description: string;
-  leader: string;
-  roles: WorkspaceCatalogTeamRole[];
-}
-
-export interface WorkspaceCatalogIssue {
-  source: "bots" | "teams" | "launches";
-  message: string;
-}
-
-export interface WorkspaceCatalogPayload {
-  home: string;
-  bots: WorkspaceCatalogBot[];
-  teams: WorkspaceCatalogTeam[];
-  launches: string[];
-  worktrees: string[];
-  issues?: WorkspaceCatalogIssue[];
-}
-
 export function fetchWorkspaceCatalog(home: string, signal?: AbortSignal): Promise<WorkspaceCatalogPayload> {
   return api<WorkspaceCatalogPayload>(`/api/workspace/catalog?home=${encodeURIComponent(home)}`, signal ? { signal } : {});
 }
@@ -117,36 +88,8 @@ export type QuickLaunchRequestBody =
     mode?: "ro" | "rw"; launch?: string; task?: string; scope?: string; name?: string;
   };
 
-export interface LaunchPreviewResponse {
-  ok: true;
-  kind: "bot" | "team";
-  bot: string | null;
-  team: string | null;
-  role: string | null;
-  cli: string;
-  provider: string | null;
-  model: string | null;
-  thinking: string | null;
-  mode: "ro" | "rw";
-  trust: string;
-  cwd: string;
-  launchPreset: string | null;
-  matchedBy: string | null;
-  name: string | null;
-  scope: string | null;
-}
-
-export interface QuickLaunchResponse {
-  ok: true;
-  terminal: string;
-  name: string;
-  mode: "ro" | "rw";
-  cwd: string;
-  launch: { cli: string; provider: string | null; model: string | null; thinking: string | null };
-  team?: string;
-  runId?: string;
-  watcher?: string;
-}
+export type LaunchPreviewResponse = QuickLaunchPreviewResult;
+export type QuickLaunchResponse = QuickLaunchReceipt;
 
 export function requestLaunchPreview(body: QuickLaunchRequestBody, signal?: AbortSignal): Promise<LaunchPreviewResponse> {
   return api<LaunchPreviewResponse>("/api/launch/preview", {

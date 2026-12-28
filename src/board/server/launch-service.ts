@@ -5,6 +5,9 @@ import {
   catalogCliEnv, collectWorkspaceCatalog, isInsideDir, isRecord,
   type BoardCatalogExecutor,
 } from "../store/index.js";
+import type { QuickLaunchPreviewResult, QuickLaunchReceipt } from "../shared/launch.js";
+
+export type { QuickLaunchPreviewResult, QuickLaunchReceipt } from "../shared/launch.js";
 
 // 受控 Bot/Team 快捷启动：请求白名单校验、参数数组构造与安全执行。
 export type LaunchPhase = "preview" | "launch";
@@ -44,42 +47,6 @@ export interface ParsedQuickLaunchBody {
 export interface QuickLaunchInput extends ParsedQuickLaunchBody {
   readonly home: string;
   readonly cwd: string;
-}
-
-export interface QuickLaunchPreviewResult {
-  readonly ok: true;
-  readonly kind: "bot" | "team";
-  readonly bot: string | null;
-  readonly team: string | null;
-  readonly role: string | null;
-  readonly cli: string;
-  readonly provider: string | null;
-  readonly model: string | null;
-  readonly thinking: string | null;
-  readonly mode: "ro" | "rw";
-  readonly trust: string;
-  readonly cwd: string;
-  readonly launchPreset: string | null;
-  readonly matchedBy: string | null;
-  readonly name: string | null;
-  readonly scope: string | null;
-}
-
-export interface QuickLaunchReceipt {
-  readonly ok: true;
-  readonly terminal: string;
-  readonly name: string;
-  readonly mode: "ro" | "rw";
-  readonly cwd: string;
-  readonly launch: {
-    readonly cli: string;
-    readonly provider: string | null;
-    readonly model: string | null;
-    readonly thinking: string | null;
-  };
-  readonly team?: string;
-  readonly runId?: string;
-  readonly watcher?: string;
 }
 
 export type ValidationResult<T> =

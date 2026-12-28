@@ -5,17 +5,18 @@ import { currentFsConnection, subscribeFsStream } from "../../shared/lib/fs-stre
 import type { FsFilePreviewResponse } from "../../entities/fs-tree/types.js";
 import {
   FS_ROW_FLASH_MS, acceptPreviewResponse, applyPreviewRefresh, beginDirLoad, beginPreviewLoad,
-  closePreview, collapseDir, createFsBrowserState, expandDir, expandedPaths, expireFlashes,
+  closePreview, collapseDir, createFsBrowserState, dropDirSubtree, expandDir, expandedPaths, expireFlashes,
   failDirLoad, failPreviewLoad, isExpanded, matchesContext, pruneKnownExpandedDirs, requestContext,
   restoreExpandedPaths, ROOT_DIR, selectFile, switchHome,
-  type FsBrowserState, type FsRequestContext,
+  type FsBrowserState, type FsDirState, type FsRequestContext, type FsTreeLoadData,
 } from "./model.js";
 import {
-  acceptFsWatchResponse, attachFsClient, createFsLiveState, decideFsEvent, declaredFsWatchPaths,
-  detachFsClient, syncFsLiveHome, type FsLiveState,
+  acceptFsWatchResponse, attachFsClient, clearFsPathDegraded, createFsLiveState, decideFsEvent,
+  declaredFsWatchPaths, detachFsClient, markFsPathDegraded, markFsWatchFailure, syncFsLiveHome,
+  watchResponseUnusablePaths, type FsLiveState,
 } from "./events.js";
 import {
-  applyDirRefreshResult, FsDirCache, hydrateDirsFromCache, markDirCacheDirtyForEvent,
+  applyDirRefreshResult, FsDirCache, hydrateDirsFromCache, markDirCacheDirtyForEvent, sameDirListing,
 } from "./dir-cache.js";
 import {
   FsPreviewCache, invalidatePreviewCacheForEvent, parentFsDir, previewDirAffectedByEvent,
@@ -127,7 +128,12 @@ export function useFsBrowser(home: string | null) {
     }
   };
 
-  async function fetchAndApplyDir(context: FsRequestContext, path: string, mode: DirLoadMode): Promise<void> {
+  async function fetchAndApplyDir(
+    context: FsRequestContext,
+    path: string,
+    mode: DirLoadMode,
+    options: { revalidatePreview?: boolean } = {},
+  ): Promise<void> {
     const current = stateRef.current;
     if (!matchesContext(current, context)) return;
     const stateDir = current.dirs[path];
@@ -145,6 +151,7 @@ export function useFsBrowser(home: string | null) {
       if (dirTokensRef.current.get(tokenKey) !== token) return;
       const now = Date.now();
       const latest = stateRef.current;
+      applyLive(clearFsPathDegraded(liveRef.current, context.home, path));
       if (result.status === 304) {
         const previous = latest.dirs[path];
         dirCacheRef.current.putListing(context.home, path, {
@@ -158,24 +165,31 @@ export function useFsBrowser(home: string | null) {
         return;
       }
       if (result.data) {
+        const previousDir = latest.dirs[path];
         dirCacheRef.current.putListing(context.home, path, result.data, { etag: result.etag, loadedAt: now });
         const next = applyDirRefreshResult(latest, context, path, {
           status: 200, etag: result.etag, data: result.data,
         }, { loadedAt: now, now });
         if (next !== latest) apply(next);
+        if (options.revalidatePreview !== false) {
+          revalidatePreviewForDirChange(context, path, previousDir, result.data);
+        }
         ensureExpandedDirs(context);
       }
     } catch (error) {
       if (!matchesContext(stateRef.current, context)) return;
       if (dirTokensRef.current.get(tokenKey) !== token) return;
-      if (apiErrorStatus(error) === 404 && path !== ROOT_DIR) {
-        dirCacheRef.current.delete(context.home, path);
+      const status = apiErrorStatus(error);
+      if (path !== ROOT_DIR && (status === 400 || status === 403 || status === 404)) {
+        const prefix = `${path}/`;
+        for (const cachedPath of dirCacheRef.current.keys(context.home)) {
+          if (cachedPath === path || cachedPath.startsWith(prefix)) dirCacheRef.current.delete(context.home, cachedPath);
+        }
         const latest = stateRef.current;
-        const collapsed = collapseDir(latest, path);
-        const dirs = { ...collapsed.dirs };
-        const hadDir = path in dirs;
-        if (hadDir) delete dirs[path];
-        const next = collapsed === latest && !hadDir ? latest : { ...collapsed, dirs };
+        const next = dropDirSubtree(latest, context, path);
+        if (status !== 404) {
+          applyLive(markFsPathDegraded(liveRef.current, context.home, path, status === 403 ? "outside-root" : "invalid-path"));
+        }
         if (next !== latest) apply(next);
         ensureExpandedDirs(context);
         return;
@@ -184,6 +198,29 @@ export function useFsBrowser(home: string | null) {
       else dirCacheRef.current.markDirty(context.home, [path]);
     }
   }
+
+  const revalidatePreviewForDirChange = (
+    context: FsRequestContext,
+    dirPath: string,
+    previous: FsDirState | undefined,
+    data: FsTreeLoadData,
+  ): void => {
+    const preview = stateRef.current.preview;
+    if (!preview || parentFsDir(preview.path) !== dirPath) return;
+    const listingChanged = previous?.status !== "ready" || !sameDirListing(previous, data);
+    const entry = data.entries.find(item => item.path === preview.path && item.kind === "file");
+    if (!entry && !data.truncated) {
+      previewCacheRef.current.invalidatePath(context.home, preview.path);
+      const failed = failPreviewLoad(
+        stateRef.current, context, preview.path, "文件不存在或已被删除", { missing: true },
+      );
+      if (failed !== stateRef.current) apply(failed);
+      return;
+    }
+    if (!listingChanged) return;
+    previewCacheRef.current.invalidateDir(context.home, dirPath);
+    void refreshOpenPreview(context, preview.path);
+  };
 
   const lookupPreviewCache = (context: FsRequestContext, path: string): FsFilePreviewResponse | null => {
     const meta = fileMetaForPath(stateRef.current, path);
@@ -336,14 +373,19 @@ export function useFsBrowser(home: string | null) {
       markDirCacheDirtyForEvent(dirCacheRef.current, context.home, event);
       invalidatePreviewCacheForEvent(previewCacheRef.current, context.home, event);
       const preview = currentState.preview;
-      if (preview && previewDirAffectedByEvent(event, context.home, preview.path)) {
+      const previewAffected = preview !== null && previewDirAffectedByEvent(event, context.home, preview.path);
+      const parentWillRefresh = previewAffected && event.kind !== "overflow"
+        && decision.refreshDirs.includes(parentFsDir(preview.path));
+      if (previewAffected && !parentWillRefresh) {
         void refreshOpenPreview(context, preview.path);
       }
       for (const dir of decision.refreshDirs) {
         const latest = stateRef.current;
         const ready = latest.dirs[dir]?.status === "ready" ||
           Boolean(dirCacheRef.current.get(context.home, dir));
-        void fetchAndApplyDir(context, dir, ready ? "revalidate" : "initial");
+        void fetchAndApplyDir(context, dir, ready ? "revalidate" : "initial", {
+          revalidatePreview: !(event.kind === "overflow" && previewAffected),
+        });
       }
     });
     return () => { unsubscribe(); };
@@ -357,10 +399,20 @@ export function useFsBrowser(home: string | null) {
       .then(response => {
         if (liveRef.current.clientId !== clientId) return;
         if (stateRef.current.home !== home) return;
-        applyLive(acceptFsWatchResponse(liveRef.current, clientId, home, response));
+        const accepted = acceptFsWatchResponse(liveRef.current, clientId, home, response);
+        applyLive(accepted);
+        const unusable = watchResponseUnusablePaths(response);
+        if (unusable.length === 0) return;
+        const context = requestContext(stateRef.current);
+        if (!context) return;
+        let next = stateRef.current;
+        for (const path of unusable) next = dropDirSubtree(next, context, path);
+        if (next !== stateRef.current) apply(next);
       })
-      .catch(() => {
-        // 监听声明失败时保持可浏览，手动刷新仍可用。
+      .catch(error => {
+        if (liveRef.current.clientId !== clientId) return;
+        if (stateRef.current.home !== home) return;
+        applyLive(markFsWatchFailure(liveRef.current, errorMessage(error) || "watch-request-failed"));
       });
   }, [home, live.clientId, state.home, state.expanded]);
 
@@ -394,7 +446,11 @@ export function useFsBrowser(home: string | null) {
     const current = stateRef.current;
     const context = requestContext(current);
     if (!context) return;
-    if (current.preview?.path === path && current.preview.status === "ready") return;
+    if (current.preview?.path === path) {
+      if (current.preview.status === "ready") void refreshOpenPreview(context, path);
+      else void loadPreviewForeground(context, path);
+      return;
+    }
     previewRequestRef.current += 1;
     const cached = lookupPreviewCache(context, path);
     if (cached) {

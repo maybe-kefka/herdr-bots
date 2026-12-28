@@ -1,4 +1,5 @@
 import type { BoardFsEvent, FsWatchPathState, FsWatchState } from "../../entities/fs-tree/types.js";
+import { isValidFsRelativePath } from "../../entities/fs-tree/model.js";
 
 // 实时文件事件纯模型：租约基线、按 home/展开集合过滤与溢出对账。
 export interface FsLiveState {
@@ -6,6 +7,7 @@ export interface FsLiveState {
   readonly clientId: string | null;
   readonly lastSeq: number;
   readonly watchStates: Readonly<Record<string, FsWatchState>>;
+  readonly watchReasons: Readonly<Record<string, string>>;
 }
 
 export interface FsEventDecision {
@@ -17,22 +19,22 @@ export interface FsEventDecision {
 }
 
 export function createFsLiveState(home: string | null = null): FsLiveState {
-  return { home, clientId: null, lastSeq: 0, watchStates: {} };
+  return { home, clientId: null, lastSeq: 0, watchStates: {}, watchReasons: {} };
 }
 
 export function syncFsLiveHome(state: FsLiveState, home: string | null): FsLiveState {
   if (state.home === home) return state;
-  return { ...state, home, watchStates: {} };
+  return { ...state, home, watchStates: {}, watchReasons: {} };
 }
 
 export function attachFsClient(state: FsLiveState, clientId: string, fsSeq: number): FsLiveState {
   const baseline = Number.isFinite(fsSeq) && fsSeq >= 0 ? fsSeq : 0;
-  return { ...state, clientId, lastSeq: baseline, watchStates: {} };
+  return { ...state, clientId, lastSeq: baseline, watchStates: {}, watchReasons: {} };
 }
 
 export function detachFsClient(state: FsLiveState): FsLiveState {
   if (state.clientId === null && Object.keys(state.watchStates).length === 0) return state;
-  return { ...state, clientId: null, watchStates: {} };
+  return { ...state, clientId: null, watchStates: {}, watchReasons: {} };
 }
 
 export function acceptFsWatchResponse(
@@ -43,14 +45,56 @@ export function acceptFsWatchResponse(
 ): FsLiveState {
   if (state.clientId !== clientId || state.home !== home) return state;
   const watchStates: Record<string, FsWatchState> = {};
-  for (const item of response.paths) watchStates[item.path] = item.watchState;
-  return { ...state, watchStates };
+  const watchReasons: Record<string, string> = { ...state.watchReasons };
+  for (const item of response.paths) {
+    watchStates[item.path] = item.watchState;
+    if (item.reason) watchReasons[item.path] = item.reason;
+  }
+  return { ...state, watchStates, watchReasons };
+}
+
+export function watchResponseUnusablePaths(response: { paths: readonly FsWatchPathState[] }): string[] {
+  return response.paths
+    .filter(item => item.watchState === "unsupported" && typeof item.reason === "string" && item.reason !== "platform")
+    .map(item => item.path)
+    .filter(path => typeof path === "string" && path !== "");
+}
+
+export function markFsPathDegraded(
+  state: FsLiveState,
+  home: string,
+  path: string,
+  reason: string,
+): FsLiveState {
+  if (state.home !== home) return state;
+  return {
+    ...state,
+    watchStates: { ...state.watchStates, [path]: "unsupported" },
+    watchReasons: { ...state.watchReasons, [path]: reason },
+  };
+}
+
+export function markFsWatchFailure(state: FsLiveState, reason: string): FsLiveState {
+  if (state.home === null) return state;
+  return {
+    ...state,
+    watchStates: { ...state.watchStates, "": "unsupported" },
+    watchReasons: { ...state.watchReasons, "": reason },
+  };
+}
+
+export function clearFsPathDegraded(state: FsLiveState, home: string, path: string): FsLiveState {
+  if (state.home !== home || path === "" || !(path in state.watchReasons)) return state;
+  const watchReasons = { ...state.watchReasons };
+  delete watchReasons[path];
+  return { ...state, watchReasons };
 }
 
 export function declaredFsWatchPaths(expanded: Iterable<string>): string[] {
   const paths = new Set<string>([""]);
   for (const path of expanded) {
-    if (typeof path === "string" && !path.includes("\0")) paths.add(path);
+    if (typeof path !== "string" || path === "" || !isValidFsRelativePath(path)) continue;
+    paths.add(path);
   }
   return [...paths].sort();
 }
@@ -98,12 +142,12 @@ export function decideFsEvent(
   };
 }
 
-export function fsWatchStateLabel(watchState: FsWatchState): string | null {
+export function fsWatchStateLabel(watchState: FsWatchState, reason?: string): string | null {
   switch (watchState) {
     case "watched": return null;
     case "unwatched-heavy": return "未监听（重目录）";
     case "cap-reached": return "超出监听上限";
-    case "unsupported": return "当前平台不支持监听";
+    case "unsupported": return reason && reason !== "platform" ? "目录不可用（未监听）" : "当前平台不支持监听";
     default: return null;
   }
 }

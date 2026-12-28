@@ -219,7 +219,7 @@ test("SSE ready issues unique clientIds with fsSeq baseline and fs watch enforce
   await waitFor("client leases released", () => controller.fsWatchStats().clients === 0 ? true : null);
 });
 
-test("fs watch validates real workspace directories and rejects traversal, NUL and escaping symlinks", async t => {
+test("fs watch reports invalid paths per entry without poisoning valid watchers", async t => {
   const { root, boardHome } = fixture(t);
   const { controller, info } = await startBoard(t, { home: boardHome });
   const workspace = makeWorkspace(root, "work-boundary");
@@ -229,24 +229,40 @@ test("fs watch validates real workspace directories and rejects traversal, NUL a
   writeFileSync(join(workspace, "notes.txt"), "notes\n");
   symlinkSync(outside, join(workspace, "escape-dir"), "dir");
   symlinkSync(join(workspace, "notes.txt"), join(workspace, "alias.txt"));
+  symlinkSync(join(outside, "missing-target"), join(workspace, "dangling-escape-dir"), "dir");
   await register(info, workspace);
 
   const client = await openSse(t, info);
-  const initial = await watchPaths(info, client.clientId, workspace, ["", "src"]);
-  assert.deepEqual(stateMap(initial), { "": "watched", src: "watched" });
-  assert.equal(controller.fsWatchStats().watchers, 2);
+  const initial = await watchPaths(info, client.clientId, workspace, ["", "src", "escape-dir", "missing", "dangling-escape-dir"]);
+  assert.deepEqual(stateMap(initial), {
+    "": "watched", src: "watched", "escape-dir": "unsupported", missing: "unsupported", "dangling-escape-dir": "unsupported",
+  });
+  assert.equal(initial.paths.find(entry => entry.path === "escape-dir")?.reason, "outside-root");
+  assert.equal(initial.paths.find(entry => entry.path === "missing")?.reason, "not-found");
+  assert.equal(initial.paths.find(entry => entry.path === "dangling-escape-dir")?.reason, "outside-root");
+  assert.equal(initial.paths.find(entry => entry.path === "")?.reason, undefined);
+  assert.equal(controller.fsWatchStats().watchers, 2, "invalid entries never poison root or valid directories");
 
-  for (const badPath of ["/etc/passwd", "C:\\Windows\\win.ini", "src\\index.ts"]) {
-    assert.equal((await postWatch(info, { clientId: client.clientId, home: workspace, paths: [badPath] })).status, 400);
+  const badCases: Array<[string, string]> = [
+    ["/etc/passwd", "invalid-path"],
+    ["C:\\Windows\\win.ini", "invalid-path"],
+    ["src\\index.ts", "invalid-path"],
+    ["..", "outside-root"],
+    ["../outside", "outside-root"],
+    ["src/../../outside", "outside-root"],
+    ["bad\0dir", "invalid-path"],
+    ["escape-dir", "outside-root"],
+    ["missing", "not-found"],
+    ["notes.txt", "invalid-path"],
+  ];
+  for (const [badPath, reason] of badCases) {
+    const mixed = await watchPaths(info, client.clientId, workspace, ["", "src", badPath]);
+    assert.equal(stateMap(mixed)[""], "watched");
+    assert.equal(stateMap(mixed).src, "watched");
+    assert.equal(stateMap(mixed)[badPath], "unsupported", `bad path ${JSON.stringify(badPath)} stays unsupported`);
+    assert.equal(mixed.paths.find(entry => entry.path === badPath)?.reason, reason);
+    assert.equal(controller.fsWatchStats().watchers, 2, `bad path ${JSON.stringify(badPath)} must not disturb valid watchers`);
   }
-  for (const traversal of ["..", "../outside", "src/../../outside"]) {
-    assert.equal((await postWatch(info, { clientId: client.clientId, home: workspace, paths: [traversal] })).status, 403);
-  }
-  assert.equal((await postWatch(info, { clientId: client.clientId, home: workspace, paths: ["bad\0dir"] })).status, 400);
-  assert.equal((await postWatch(info, { clientId: client.clientId, home: workspace, paths: ["escape-dir"] })).status, 403);
-  assert.equal((await postWatch(info, { clientId: client.clientId, home: workspace, paths: ["missing"] })).status, 404);
-  assert.equal((await postWatch(info, { clientId: client.clientId, home: workspace, paths: ["notes.txt"] })).status, 400);
-  assert.equal(controller.fsWatchStats().watchers, 2, "rejected requests must not disturb the active watch set");
 });
 
 test("fs watch shares one watcher per real directory, releases on replace/close and reports all states", async t => {

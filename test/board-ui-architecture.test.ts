@@ -7,7 +7,9 @@ import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
 const boardUi = join(PACKAGE_ROOT, "src", "board-ui");
 const LAYERS: Record<string, number> = { shared: 0, entities: 1, features: 2, widgets: 3, app: 4 };
 const ALLOWED_SHARED_MODULES = new Set([
+  "catalog.ts",
   "fs-tree.ts",
+  "launch.ts",
   "markdown.ts",
   "terminal-scroll.ts",
   "terminal-tree.ts",

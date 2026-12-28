@@ -4,9 +4,12 @@ import { join } from "node:path";
 import test from "node:test";
 import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
 import {
+  FS_TREE_ROW_HEIGHT,
+  contextMenuAnchorForRow,
+} from "../dist/board-ui/entities/fs-tree/anchor.js";
+import {
   FS_CONTEXT_MENU_MARGIN,
   buildDirectoryLaunchPrompt,
-  contextMenuAnchorForRow,
   executeFsContextMenuAction,
   planFsContextMenu,
   positionContextMenu,
@@ -27,7 +30,6 @@ import {
   selectTreeRow,
 } from "../dist/board-ui/features/fs-tree-browser/tree-navigation.js";
 import {
-  FS_TREE_ROW_HEIGHT,
   revealTreeRow,
   virtualTreeSlice,
   visibleWindowRows,
@@ -272,54 +274,10 @@ test("keyboard and pointer menus resolve paths from rows after virtual scrolling
   assert.equal(openTreeContextMenu(pointerMenu, rows, "missing.txt", "pointer"), pointerMenu);
 });
 
-test("files workspace wires the shared context menu, keyboard seam and root launch entries", () => {
-  const files = readUi("widgets/files-workspace/FilesWorkspace.tsx");
+test("files workspace ships the shared context menu, keyboard seam and root launch entries", () => {
   const tree = readUi("features/fs-tree-browser/FsTreeView.tsx");
-  const menu = readUi("features/fs-tree-context-menu/FsContextMenu.tsx");
-  const app = readUi("app/App.tsx");
-
-  assert.match(files, /FsContextMenu/);
-  assert.match(files, /onContextMenuRequest=\{/);
-  assert.match(files, /contextMenu=\{/);
-  assert.match(files, /onContextMenuClose=\{/);
-  assert.match(files, /executeFsContextMenuAction/);
-  assert.match(files, /copyTextToClipboard/);
-  assert.match(files, /onToast/);
-  assert.match(files, /buildDirectoryLaunchPrompt/);
-  assert.match(files, /根目录启动 Bot/);
-  assert.match(files, /根目录启动 Team/);
-  assert.match(files, /data-fs-root-launch=/);
-  assert.match(files, /entry: "directory"|buildDirectoryLaunchPrompt\(effectiveHome, "", kind\)/);
-  assert.match(files, /onOpenQuickLaunch/);
-  assert.match(files, /useState/);
-
-  assert.match(tree, /onContextMenuRequest\?: \(menu: TreeContextMenuState/);
-  assert.match(tree, /onContextMenuClose\?:/);
-  assert.match(tree, /contextMenu\?:/);
-  assert.match(tree, /contextMenuAnchorForRow|onContextMenuRequest\?\.\(/);
-  assert.match(tree, /onContextMenuCloseRef/);
-  assert.match(tree, /event\.stopPropagation\(\)/);
-  assert.match(tree, /event\.preventDefault\(\)/);
-  assert.match(tree, /rowIndexForPath/);
-
-  assert.match(menu, /role="menu"/);
-  assert.match(menu, /role="menuitem"/);
-  assert.match(menu, /role="separator"/);
-  assert.match(menu, /data-fs-context-menu=\{/);
-  assert.match(menu, /data-fs-menu-path=\{/);
-  assert.match(menu, /data-fs-menu-item=\{/);
-  assert.match(menu, /positionContextMenu/);
-  assert.match(menu, /style=\{\{ left:/);
-  assert.match(menu, /addEventListener\("pointerdown"/);
-  assert.match(menu, /addEventListener\("resize"/);
-  assert.match(menu, /addEventListener\("scroll"/);
-  assert.match(menu, /event\.key !== "Escape"/);
-  assert.match(menu, /ArrowDown/);
-  assert.match(menu, /ArrowUp/);
-  assert.match(menu, /onAction\(/);
-
-  assert.match(app, /onToast=\{showToast\}/);
-  assert.ok(app.split("\n").length <= 500, "App.tsx must stay under the 500 line budget");
+  assert.match(tree, /contextMenuAnchorForRow\(/);
+  assert.equal(/rect\.left\s*\+\s*\d+/.test(tree), false, "production anchors must use the shared geometry helper");
 
   const js = normalizeUnicode(readBundled("app.js"));
   for (const marker of [

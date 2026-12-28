@@ -161,6 +161,7 @@ export async function createOfflineUi(t, options = {}) {
     ...(options.fsWatchLimit !== undefined ? { fsWatchLimit: options.fsWatchLimit } : {}),
     ...(options.fsWatchSupported !== undefined ? { fsWatchSupported: options.fsWatchSupported } : {}),
     ...(options.fsWatchOverflowThreshold !== undefined ? { fsWatchOverflowThreshold: options.fsWatchOverflowThreshold } : {}),
+    ...(options.fsTreeLimit !== undefined ? { fsTreeLimit: options.fsTreeLimit } : {}),
     catalogExecutor: catalogExecutor(catalogState),
     launchExecutor: command => {
       const args = [...command.args];

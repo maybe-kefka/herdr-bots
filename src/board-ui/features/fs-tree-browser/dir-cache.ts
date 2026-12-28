@@ -90,14 +90,6 @@ export class FsDirCache {
     this.homes.get(home)?.delete(path);
   }
 
-  clear(home: string): void {
-    this.homes.delete(home);
-  }
-
-  clearAll(): void {
-    this.homes.clear();
-  }
-
   keys(home: string): string[] {
     return [...(this.homes.get(home)?.keys() ?? [])];
   }

@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { BOTS_SKILL_MANUAL } from "../dist/workspace/skill-manual.js";
+import { FS_UI_STORAGE_KEY } from "../dist/board-ui/features/fs-tree-browser/ui-persistence.js";
+import { FS_TREE_ROW_HEIGHT, contextMenuAnchorForRow } from "../dist/board-ui/entities/fs-tree/anchor.js";
 import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
 import {
   createOfflineUi, expandRow, findRow, openFilesView, sleep, treePaths, waitFor,
@@ -172,6 +174,14 @@ test("directory entries prefill workspace, directory and kind and reuse the laun
   env.fire(tree, "keydown", { key: "F10", shiftKey: true, ctrlKey: false, metaKey: false, altKey: false });
   const keyMenu = await waitFor("keyboard context menu", () => env.findByAttribute("data-fs-context-menu", "keyboard"));
   assert.equal(keyMenu.getAttribute("data-fs-menu-path"), selectedPath);
+  const selectedRowIndex = treePaths(env).indexOf(selectedPath);
+  assert.ok(selectedRowIndex >= 0);
+  const expectedAnchor = contextMenuAnchorForRow(selectedRowIndex, tree.scrollTop, FS_TREE_ROW_HEIGHT, {
+    left: 0, top: 0, width: 0, height: 0,
+  });
+  assert.equal(Number.parseFloat(keyMenu.style.left), expectedAnchor.x,
+    "production keyboard menus anchor through the shared row geometry helper");
+  assert.equal(Number.parseFloat(keyMenu.style.top), expectedAnchor.y);
   env.fire(env.window, "keydown", { key: "Escape", bubbles: true, cancelable: true });
   await waitFor("keyboard menu Esc", () => env.findByAttribute("data-fs-context-menu", "keyboard") === null);
   assert.equal(env.document.activeElement, tree, "closing the menu restores tree focus");
@@ -217,25 +227,30 @@ test("SSE refreshes expanded directories, hot-updates and reports deleted previe
   }), "catalog manifest change emits a catalogChanged fs event");
 });
 
-test("overflow events reconcile every expanded directory and reconnects re-report watches with a new clientId", async t => {
+test("overflow events reconcile every expanded directory, refresh the open preview and reconnects re-report watches", async t => {
   const overflow = await createOfflineUi(t, { fsWatchOverflowThreshold: 1 });
   const { env, work } = overflow;
   await openFilesView(env);
   await expandRow(env, "src");
   await expandRow(env, "docs");
   await waitFor("expanded children", () => findRow(env, "src/index.ts") && findRow(env, "docs/guide.md"));
+  env.click(findRow(env, "docs/guide.md").querySelector('[role="treeitem"]'));
+  await waitFor("overflow preview initial", () => env.root.textContent.includes("Initial content."));
   await waitFor("watch declared", () => env.requests.some(entry =>
     entry.url.includes("/api/fs/watch") && entry.status === 200 &&
     Array.isArray(entry.body?.paths) && entry.body.paths.includes("src") && entry.body.paths.includes("docs")));
   writeFileSync(join(work, "root-new.txt"), "root\n");
   writeFileSync(join(work, "src", "new.ts"), "export const fresh = 1;\n");
   writeFileSync(join(work, "docs", "new.md"), "# New\n");
+  writeFileSync(join(work, "docs", "guide.md"), "# Guide\n\nRefreshed by overflow reconciliation.\n");
   await waitFor("overflow event", () => env.sseEvents.some(event => {
     if (event.type !== "fs") return false;
     try { return JSON.parse(event.data).kind === "overflow"; } catch { return false; }
   }));
   await waitFor("overflow rows refreshed", () =>
     findRow(env, "root-new.txt") && findRow(env, "src/new.ts") && findRow(env, "docs/new.md"));
+  await waitFor("overflow preview refreshed", () =>
+    env.root.textContent.includes("Refreshed by overflow reconciliation."));
 
   const reconnect = await createOfflineUi(t);
   const r = reconnect.env;
@@ -258,6 +273,115 @@ test("overflow events reconcile every expanded directory and reconnects re-repor
   await waitFor("rewatch with new clientId", () => r.requests.some(entry =>
     entry.url.includes("/api/fs/watch") && entry.body?.clientId === secondReady.clientId &&
     Array.isArray(entry.body.paths) && entry.body.paths.includes("src")), 4000);
+});
+
+function latestReadyClientId(env) {
+  const ready = env.sseEvents.filter(event => event.type === "ready").map(event => JSON.parse(event.data));
+  return ready.at(-1)?.clientId ?? null;
+}
+
+async function beginOfflineReconnect(env) {
+  const previous = latestReadyClientId(env);
+  env.setReconnectDelay(350);
+  env.dropConnections();
+  await sleep(40);
+  return previous;
+}
+
+function waitForReconnect(env, previous) {
+  return waitFor("reconnected ready", () =>
+    env.sseEvents.filter(event => event.type === "ready")
+      .map(event => JSON.parse(event.data))
+      .find(data => data.clientId !== previous), 5000);
+}
+
+test("reconnect reconciliation refreshes modified and deleted previews including image versions", async t => {
+  const fixture = await createOfflineUi(t);
+  const { env, work } = fixture;
+  const pngOne = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x01]);
+  writeFileSync(join(work, "pixel.png"), pngOne);
+  await openFilesView(env);
+  await expandRow(env, "src");
+  await waitFor("src child", () => findRow(env, "src/index.ts"));
+  env.click(findRow(env, "src/index.ts").querySelector('[role="treeitem"]'));
+  await waitFor("initial src preview", () => env.root.textContent.includes("export const hello = 'world'"));
+
+  const firstReconnect = await beginOfflineReconnect(env);
+  writeFileSync(join(work, "src", "index.ts"), "export const reconnected = 2;\n");
+  writeFileSync(join(work, "src", "offline.ts"), "export const added = 1;\n");
+  await waitForReconnect(env, firstReconnect);
+  await waitFor("reconciled src listing and preview", () =>
+    findRow(env, "src/offline.ts") && env.root.textContent.includes("export const reconnected = 2;"), 6000);
+
+  env.click(findRow(env, "pixel.png").querySelector('[role="treeitem"]'));
+  const firstImage = await waitFor("image preview", () => env.findAll(env.root, element => element.localName === "img")[0]);
+  const firstSrc = firstImage.getAttribute("src");
+  assert.match(firstSrc, /pixel\.png/);
+  const secondReconnect = await beginOfflineReconnect(env);
+  const pngTwo = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x02, 0x03]);
+  writeFileSync(join(work, "pixel.png"), pngTwo);
+  const future = new Date(Date.now() + 4000);
+  utimesSync(join(work, "pixel.png"), future, future);
+  await waitForReconnect(env, secondReconnect);
+  await waitFor("image version refreshed after reconnect", () => {
+    const image = env.findAll(env.root, element => element.localName === "img")[0];
+    const src = image?.getAttribute("src") ?? "";
+    return src !== firstSrc && /v=/.test(src) ? src : null;
+  }, 6000);
+
+  env.click(findRow(env, "src/index.ts").querySelector('[role="treeitem"]'));
+  await waitFor("current src preview before delete", () =>
+    env.root.textContent.includes("export const reconnected = 2;"));
+  const thirdReconnect = await beginOfflineReconnect(env);
+  rmSync(join(work, "src", "index.ts"));
+  await waitForReconnect(env, thirdReconnect);
+  await waitFor("reconciled deletion notice", () =>
+    env.root.textContent.includes("文件不存在或已被删除"), 6000);
+  assert.equal(findRow(env, "src/index.ts"), null, "deleted row disappears during reconciliation");
+});
+
+test("manual directory refresh updates or flags the open preview in heavy and cap-reached directories", async t => {
+  const heavy = await createOfflineUi(t);
+  await openFilesView(heavy.env);
+  await expandRow(heavy.env, "node_modules");
+  await waitFor("pkg row", () => findRow(heavy.env, "node_modules/pkg"));
+  await expandRow(heavy.env, "node_modules/pkg");
+  await waitFor("heavy child file", () => findRow(heavy.env, "node_modules/pkg/index.js"));
+  heavy.env.click(findRow(heavy.env, "node_modules/pkg/index.js").querySelector('[role="treeitem"]'));
+  await waitFor("heavy preview initial", () => heavy.env.root.textContent.includes("module.exports = 1"));
+  writeFileSync(join(heavy.work, "node_modules", "pkg", "index.js"), "module.exports = 2;\n");
+  heavy.env.click(findRow(heavy.env, "node_modules/pkg").querySelector('button[aria-label="刷新目录 node_modules/pkg"]'));
+  await waitFor("heavy preview refreshed", () => heavy.env.root.textContent.includes("module.exports = 2"), 5000);
+  rmSync(join(heavy.work, "node_modules", "pkg", "index.js"));
+  heavy.env.click(findRow(heavy.env, "node_modules/pkg").querySelector('button[aria-label="刷新目录 node_modules/pkg"]'));
+  await waitFor("heavy preview deletion notice", () => heavy.env.root.textContent.includes("文件不存在或已被删除"), 5000);
+
+  const capped = await createOfflineUi(t, { fsWatchLimit: 1 });
+  await openFilesView(capped.env);
+  await expandRow(capped.env, "src");
+  await waitFor("cap reached src", () => findRow(capped.env, "src")?.querySelector('[data-fs-watch-state="cap-reached"]'));
+  capped.env.click(findRow(capped.env, "src/index.ts").querySelector('[role="treeitem"]'));
+  await waitFor("capped preview initial", () => capped.env.root.textContent.includes("export const hello = 'world'"));
+  writeFileSync(join(capped.work, "src", "index.ts"), "export const manual = 7;\n");
+  capped.env.click(findRow(capped.env, "src").querySelector('button[aria-label="刷新目录 src"]'));
+  await waitFor("capped preview refreshed", () => capped.env.root.textContent.includes("export const manual = 7;"), 5000);
+});
+
+test("re-clicking the open file triggers one revalidation without relying on events", async t => {
+  const fixture = await createOfflineUi(t, { fsWatchSupported: false });
+  const { env, work } = fixture;
+  await openFilesView(env);
+  await expandRow(env, "docs");
+  await waitFor("guide row", () => findRow(env, "docs/guide.md"));
+  env.click(findRow(env, "docs/guide.md").querySelector('[role="treeitem"]'));
+  await waitFor("initial guide preview", () => env.root.textContent.includes("Initial content."));
+  const fileFetches = () => env.requests.filter(entry =>
+    entry.url.includes("/api/fs/file") && entry.url.includes("docs%2Fguide.md")).length;
+  const before = fileFetches();
+  writeFileSync(join(work, "docs", "guide.md"), "# Guide\n\nRevalidated on explicit click.\n");
+  env.click(findRow(env, "docs/guide.md").querySelector('[role="treeitem"]'));
+  await waitFor("revalidated preview content", () => env.root.textContent.includes("Revalidated on explicit click."), 5000);
+  assert.ok(fileFetches() > before, "explicit same-file click must revalidate against the server");
 });
 
 test("watch degradation labels heavy, cap-reached and unsupported directories and keeps manual refresh available", async t => {
@@ -290,6 +414,116 @@ test("watch degradation labels heavy, cap-reached and unsupported directories an
   unsupported.env.click(refresh);
   await waitFor("manual root refresh", () =>
     unsupported.env.requests.filter(entry => entry.url.includes("/api/fs/tree") && /[?&]path=&?$/.test(entry.url)).length > beforeRootRefresh);
+});
+
+test("escaping symlink expansion prunes expanded state and shows degraded watch marker without poisoning watchers", async t => {
+  const fixture = await createOfflineUi(t);
+  const { env, work, root } = fixture;
+  const outside = join(root, "outside");
+  mkdirSync(outside, { recursive: true });
+  writeFileSync(join(outside, "secret.txt"), "secret\n");
+  symlinkSync(outside, join(work, "escape-dir"), "dir");
+  await openFilesView(env);
+  await waitFor("escape-dir row", () => findRow(env, "escape-dir"));
+  await expandRow(env, "escape-dir");
+  const marker = await waitFor("escape-dir degraded marker", () =>
+    findRow(env, "escape-dir")?.querySelector('[data-fs-watch-state="unsupported"]'), 5000);
+  assert.equal(marker.getAttribute("data-fs-watch-reason"), "outside-root");
+  assert.equal(findRow(env, "escape-dir/secret.txt"), null, "escaping symlink directories never expand");
+
+  await expandRow(env, "src");
+  await waitFor("src child after degraded path", () => findRow(env, "src/index.ts"));
+  await waitFor("filtered watch declaration", () => {
+    const requests = env.requests.filter(entry => entry.url.includes("/api/fs/watch") && entry.status === 200);
+    return requests.some(entry => {
+      const paths = entry.body?.paths;
+      return Array.isArray(paths)
+        && paths.includes("")
+        && paths.includes("src")
+        && !paths.includes("escape-dir");
+    });
+  });
+  await waitFor("root and src watchers established", () =>
+    fixture.controller.fsWatchStats().watchers >= 2 ? true : null);
+  assert.equal(env.findByAttribute("data-fs-watch-root", "true"), null, "root stays watched");
+  await waitFor("persisted expanded paths drop escape-dir", () => {
+    const raw = env.localStorage.getItem(FS_UI_STORAGE_KEY);
+    if (!raw) return false;
+    const paths = JSON.parse(raw).homes?.[work]?.expandedPaths ?? [];
+    return paths.includes("src") && !paths.includes("escape-dir");
+  });
+});
+
+test("reload prunes escaping symlink and missing expanded paths while keeping root and valid watchers", async t => {
+  const fixture = await createOfflineUi(t);
+  const { env, work, root } = fixture;
+  const outside = join(root, "outside-reload");
+  mkdirSync(outside, { recursive: true });
+  symlinkSync(outside, join(work, "escape-dir"), "dir");
+  await openFilesView(env);
+  env.localStorage.setItem(FS_UI_STORAGE_KEY, JSON.stringify({
+    version: 1,
+    lastWorkspace: work,
+    homes: { [work]: { expandedPaths: ["escape-dir", "gone", "gone/deep", "src"] } },
+  }));
+  const remounted = await fixture.remount();
+  await openFilesView(remounted);
+  await waitFor("restored src children", () => findRow(remounted, "src/index.ts"), 8000);
+  await waitFor("restored escape marker", () =>
+    findRow(remounted, "escape-dir")?.querySelector('[data-fs-watch-state="unsupported"]'), 8000);
+  assert.equal(findRow(remounted, "gone"), null, "missing expanded directories never resurface");
+  await waitFor("valid watch declaration after reload", () => {
+    const requests = remounted.requests.filter(entry => entry.url.includes("/api/fs/watch") && entry.status === 200);
+    return requests.some(entry => {
+      const paths = entry.body?.paths;
+      return Array.isArray(paths)
+        && paths.includes("")
+        && paths.includes("src")
+        && !paths.includes("escape-dir")
+        && !paths.includes("gone");
+    });
+  }, 8000);
+  await waitFor("root and valid watchers after reload", () =>
+    fixture.controller.fsWatchStats().watchers >= 2 ? true : null);
+  assert.equal(remounted.findByAttribute("data-fs-watch-root", "true"), null, "root and valid directories stay watched");
+  await waitFor("sanitized storage after reload", () => {
+    const raw = remounted.localStorage.getItem(FS_UI_STORAGE_KEY);
+    if (!raw) return false;
+    const paths = JSON.parse(raw).homes?.[work]?.expandedPaths ?? [];
+    return paths.includes("src") && !paths.includes("escape-dir") && !paths.includes("gone") && !paths.includes("gone/deep");
+  });
+});
+
+test("reload through a truncated parent prunes missing descendants while keeping root and valid watchers", async t => {
+  const fixture = await createOfflineUi(t, { fsTreeLimit: 4 });
+  const { env, work } = fixture;
+  await openFilesView(env);
+  env.localStorage.setItem(FS_UI_STORAGE_KEY, JSON.stringify({
+    version: 1,
+    lastWorkspace: work,
+    homes: { [work]: { expandedPaths: ["src", "zz-bad", "zz-bad/deep"] } },
+  }));
+  const remounted = await fixture.remount();
+  await openFilesView(remounted);
+  await waitFor("src restored behind truncated root", () => findRow(remounted, "src/index.ts"), 8000);
+  await waitFor("truncation notice visible", () => remounted.root.textContent.includes("已截断"));
+  await waitFor("missing descendants pruned from storage", () => {
+    const raw = remounted.localStorage.getItem(FS_UI_STORAGE_KEY);
+    if (!raw) return false;
+    const paths = JSON.parse(raw).homes?.[work]?.expandedPaths ?? [];
+    return paths.includes("src") && !paths.includes("zz-bad") && !paths.includes("zz-bad/deep");
+  }, 8000);
+  await waitFor("valid watch declaration after truncated reload", () => {
+    const requests = remounted.requests.filter(entry => entry.url.includes("/api/fs/watch") && entry.status === 200);
+    return requests.some(entry => {
+      const paths = entry.body?.paths;
+      return Array.isArray(paths) && paths.includes("") && paths.includes("src")
+        && !paths.includes("zz-bad") && !paths.includes("zz-bad/deep");
+    });
+  }, 8000);
+  await waitFor("root and valid watchers behind truncated parent", () =>
+    fixture.controller.fsWatchStats().watchers >= 2 ? true : null);
+  assert.equal(remounted.findByAttribute("data-fs-watch-root", "true"), null, "root stays watched");
 });
 
 test("large trees virtualize rows, keep scroll and selection stable, position menus and restore expansions after reload", async t => {
@@ -338,7 +572,7 @@ test("large trees virtualize rows, keep scroll and selection stable, position me
   await expandRow(env, "src");
   await waitFor("src restored children", () => findRow(env, "src/index.ts"));
   await waitFor("expanded paths persisted", () => {
-    const raw = env.localStorage.getItem("boardskill.fsui.v1");
+    const raw = env.localStorage.getItem(FS_UI_STORAGE_KEY);
     if (!raw) return false;
     const parsed = JSON.parse(raw);
     return parsed.homes?.[work]?.expandedPaths?.includes("src") && parsed.lastWorkspace === work;
@@ -351,7 +585,7 @@ test("large trees virtualize rows, keep scroll and selection stable, position me
   assert.equal(refreshed.findByAttribute("aria-label", "切换文件工作区").value, work);
   assert.equal(findRow(refreshed, "docs"), null, "removed directories are silently dropped");
   await waitFor("sanitized expanded paths", () => {
-    const raw = refreshed.localStorage.getItem("boardskill.fsui.v1");
+    const raw = refreshed.localStorage.getItem(FS_UI_STORAGE_KEY);
     if (!raw) return false;
     const paths = JSON.parse(raw).homes?.[work]?.expandedPaths ?? [];
     return paths.includes("src") && !paths.includes("docs");

@@ -1,6 +1,6 @@
-import type { WorkspaceCatalogIssue, WorkspaceCatalogPayload } from "../../shared/api/endpoints.js";
 import type {
   CatalogLoadStatus, CatalogTarget, CatalogTargetEntry, CatalogWorktreeOption,
+  WorkspaceCatalogIssue, WorkspaceCatalogPayload,
 } from "./types.js";
 
 export interface WorkspaceCatalogState {

@@ -1,5 +1,5 @@
-import { lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync } from "node:fs";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import {
   compareFsEntries, type FsDirEntry, type FsFileEntry, type FsTreeEntry,
 } from "../shared/fs-tree.js";
@@ -77,21 +77,46 @@ function openWorkspaceRoot(registeredHome: string): string {
 
 function assertContainedCandidate(rootReal: string, candidate: string): void {
   if (!isInsideDir(candidate, rootReal)) throw fsError("Path escapes workspace root", 403);
-  // 目标或其后代可能不存在，仍需沿最近存在的祖先检查符号链接是否逃逸出根。
-  let probe = candidate;
-  for (;;) {
-    try {
-      if (!isInsideDir(realpathSync(probe), rootReal)) throw fsError("Path escapes workspace root", 403);
-      return;
-    } catch (error) {
-      if ((error as { statusCode?: number }).statusCode) throw error;
-      const code = (error as { code?: string }).code;
-      if (code !== "ENOENT" && code !== "ENOTDIR") return;
-      const parent = dirname(probe);
-      if (parent === probe) return;
-      probe = parent;
-    }
+  resolveContainedSegments(rootReal, candidate, 0);
+}
+
+// 逐段解析符号链接（含悬空目标）：越界一律 403，根内不存在的尾段留给 realpath 判定 404。
+function resolveContainedSegments(rootReal: string, target: string, depth: number): string {
+  if (depth > 40 || !isInsideDir(target, rootReal)) {
+    throw fsError("Path escapes workspace root", 403);
   }
+  const rel = relative(rootReal, target);
+  if (!rel) return rootReal;
+  let current = rootReal;
+  const segments = rel.split(/[\\/]+/).filter(segment => segment && segment !== ".");
+  for (let index = 0; index < segments.length; index += 1) {
+    const segment = segments[index]!;
+    if (segment === "..") throw fsError("Path escapes workspace root", 403);
+    const next = join(current, segment);
+    let info;
+    try {
+      info = lstatSync(next);
+    } catch (error) {
+      const code = (error as { code?: string }).code;
+      if (code === "ENOENT" || code === "ENOTDIR") return join(current, ...segments.slice(index));
+      return current;
+    }
+    if (info.isSymbolicLink()) {
+      let linkTarget: string;
+      try {
+        linkTarget = readlinkSync(next);
+      } catch {
+        throw fsError("Path escapes workspace root", 403);
+      }
+      const resolved = resolve(current, linkTarget);
+      if (!isInsideDir(resolved, rootReal)) throw fsError("Path escapes workspace root", 403);
+      const remaining = segments.slice(index + 1);
+      const combined = remaining.length > 0 ? join(resolved, ...remaining) : resolved;
+      return resolveContainedSegments(rootReal, combined, depth + 1);
+    }
+    current = next;
+  }
+  return current;
 }
 
 function resolveContainedDirectory(rootReal: string, relative: string): string {

@@ -4,8 +4,9 @@ import { join } from "node:path";
 import test from "node:test";
 import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
 import {
-  acceptFsWatchResponse, attachFsClient, createFsLiveState, decideFsEvent, declaredFsWatchPaths,
-  detachFsClient, fsWatchStateLabel, syncFsLiveHome, type FsLiveState,
+  acceptFsWatchResponse, attachFsClient, clearFsPathDegraded, createFsLiveState, decideFsEvent,
+  declaredFsWatchPaths, detachFsClient, fsWatchStateLabel, markFsPathDegraded, markFsWatchFailure,
+  syncFsLiveHome, watchResponseUnusablePaths, type FsLiveState,
 } from "../dist/board-ui/features/fs-tree-browser/events.js";
 import {
   FS_ROW_FLASH_MS, acceptDirResponse, activeFlashPaths, createFsBrowserState, expireFlashes,
@@ -38,6 +39,11 @@ function dirsEvent(seq: number, home: string, dirs: string[], catalogChanged = f
 test("fs live state declares expanded paths and applies lease-bound watch responses", () => {
   assert.deepEqual(declaredFsWatchPaths(new Set(["", "src", "src/a"])), ["", "src", "src/a"]);
   assert.deepEqual(declaredFsWatchPaths(new Set(["bad\0path", "docs"])), ["", "docs"]);
+  assert.deepEqual(
+    declaredFsWatchPaths(new Set(["/abs", "../escape", "win\\path", "a/../b", "ok/dir"])),
+    ["", "ok/dir"],
+    "declared watch paths drop unsafe syntax before posting",
+  );
 
   let live: FsLiveState = createFsLiveState("/ws/a");
   assert.equal(live.clientId, null);
@@ -52,6 +58,8 @@ test("fs live state declares expanded paths and applies lease-bound watch respon
       { path: "node_modules", watchState: "unwatched-heavy" as const },
       { path: "many", watchState: "cap-reached" as const },
       { path: "weird", watchState: "unsupported" as const },
+      { path: "escape-dir", watchState: "unsupported" as const, reason: "outside-root" },
+      { path: "missing", watchState: "unsupported" as const, reason: "not-found" },
     ],
   };
   const accepted = acceptFsWatchResponse(live, "lease-1", "/ws/a", response);
@@ -60,7 +68,24 @@ test("fs live state declares expanded paths and applies lease-bound watch respon
     node_modules: "unwatched-heavy",
     many: "cap-reached",
     weird: "unsupported",
+    "escape-dir": "unsupported",
+    missing: "unsupported",
   });
+  assert.deepEqual(accepted.watchReasons, { "escape-dir": "outside-root", missing: "not-found" });
+  assert.deepEqual(watchResponseUnusablePaths(response), ["escape-dir", "missing"],
+    "only path-specific unsupported rejections are pruned from expanded state");
+  assert.deepEqual(watchResponseUnusablePaths({ paths: [{ path: "src", watchState: "unsupported" }] }), [],
+    "platform-wide unsupported keeps browsable expanded paths");
+
+  const degraded = markFsPathDegraded(accepted, "/ws/a", "src", "outside-root");
+  assert.equal(degraded.watchStates.src, "unsupported");
+  assert.equal(degraded.watchReasons.src, "outside-root");
+  assert.equal(markFsPathDegraded(accepted, "/ws/b", "src", "outside-root"), accepted, "other home is ignored");
+  const cleared = clearFsPathDegraded(degraded, "/ws/a", "src");
+  assert.equal(cleared.watchReasons.src, undefined);
+  const failed = markFsWatchFailure(cleared, "HTTP 503");
+  assert.equal(failed.watchStates[""], "unsupported");
+  assert.equal(failed.watchReasons[""], "HTTP 503");
   assert.equal(acceptFsWatchResponse(accepted, "stale-lease", "/ws/a", response), accepted);
   assert.equal(acceptFsWatchResponse(accepted, "lease-1", "/ws/b", response), accepted);
 
@@ -156,6 +181,8 @@ test("fs live state isolates workspace switches and resets leases on reconnect",
   ]);
   assert.equal(labels.size, 3);
   assert.equal(labels.has(null), false);
+  assert.equal(fsWatchStateLabel("unsupported", "outside-root"), "目录不可用（未监听）");
+  assert.equal(fsWatchStateLabel("unsupported", "platform"), "当前平台不支持监听");
 });
 
 test("fs stream bus publishes connection, validated events and disconnects to subscribers", () => {
@@ -211,7 +238,7 @@ test("files workspace wiring consumes fs watch leases, events and catalog refres
   assert.match(catalogHook, /catalogChanged/);
 
   const view = readUI("features/fs-tree-browser/FsTreeView.tsx");
-  assert.match(view, /live\?\.watchStates/);
+  assert.match(view, /watchStates/);
   assert.match(view, /fs-row-flash/);
   assert.match(view, /fsWatchStateLabel/);
   assert.match(view, /data-fs-watch-state/);

@@ -16,6 +16,12 @@ export const FS_WATCH_CONFIG_DIRS = [
   ".herdr-bots/teams",
   ".herdr-bots/teams.local",
 ] as const;
+const FS_WATCH_CONFIG_CHILD_DIRS = new Set<string>([
+  ".herdr-bots/bots",
+  ".herdr-bots/bots.local",
+  ".herdr-bots/teams",
+  ".herdr-bots/teams.local",
+]);
 
 export interface FsWatchStats {
   readonly watchers: number;
@@ -57,6 +63,14 @@ interface ConfigEntry {
 
 function watchError(message: string, statusCode: number): Error {
   return Object.assign(new Error(message), { statusCode });
+}
+
+function watchFailureReason(error: unknown): string {
+  const statusCode = (error as { statusCode?: number }).statusCode;
+  if (statusCode === 403) return "outside-root";
+  if (statusCode === 404) return "not-found";
+  if (statusCode === 400) return "invalid-path";
+  return "unsupported";
 }
 
 function safeClose(watcher: FSWatcher): void {
@@ -102,15 +116,34 @@ export class BoardFsWatchHub {
   updateWatch(clientId: string, home: string, rawPaths: readonly string[]): FsWatchResponse {
     const client = this.clients.get(clientId);
     if (!client) throw watchError("Unknown or expired watch clientId", 404);
-    const deduped = new Map<string, { path: string; key: string; heavy: boolean }>();
+    type WatchItem = { path: string; key: string; heavy: boolean; dirReal: string };
+    type Outcome =
+      | { readonly kind: "valid"; readonly item: WatchItem }
+      | { readonly kind: "invalid"; readonly path: string; readonly reason: string };
+    const deduped = new Map<string, WatchItem>();
+    const seenInvalid = new Set<string>();
+    const outcomes: Outcome[] = [];
     for (const raw of rawPaths) {
-      const target = resolveFsWatchDirectory(home, raw);
+      let target;
+      try {
+        target = resolveFsWatchDirectory(home, raw);
+      } catch (error) {
+        // 逐路径容错：不可解析/越界/不存在的路径标记为 unsupported，不阻断其余有效目录的 watcher。
+        const path = typeof raw === "string" ? raw : String(raw);
+        if (seenInvalid.has(path)) continue;
+        seenInvalid.add(path);
+        outcomes.push({ kind: "invalid", path, reason: watchFailureReason(error) });
+        continue;
+      }
       if (deduped.has(target.relative)) continue;
-      deduped.set(target.relative, {
+      const item: WatchItem = {
         path: target.relative,
         key: watcherKey(home, target.dirReal),
         heavy: target.heavy,
-      });
+        dirReal: target.dirReal,
+      };
+      deduped.set(target.relative, item);
+      outcomes.push({ kind: "valid", item });
     }
     const items = [...deduped.values()];
     const wantedKeys = new Set(
@@ -122,8 +155,12 @@ export class BoardFsWatchHub {
       this.removeRef(key, clientId);
     }
     const paths: FsWatchPathState[] = [];
-    for (const item of items) {
-      paths.push({ path: item.path, watchState: this.acquire(clientId, client, home, item) });
+    for (const outcome of outcomes) {
+      if (outcome.kind === "invalid") {
+        paths.push({ path: outcome.path, watchState: "unsupported", reason: outcome.reason });
+        continue;
+      }
+      paths.push({ path: outcome.item.path, watchState: this.acquire(clientId, client, home, outcome.item) });
     }
     client.home = home;
     this.refreshHomeWatchers();
@@ -171,7 +208,7 @@ export class BoardFsWatchHub {
     clientId: string,
     client: ClientEntry,
     home: string,
-    item: { path: string; key: string; heavy: boolean },
+    item: { path: string; key: string; heavy: boolean; dirReal: string },
   ): FsWatchState {
     if (item.heavy) return "unwatched-heavy";
     if (!this.supported) return "unsupported";
@@ -182,9 +219,8 @@ export class BoardFsWatchHub {
       return "watched";
     }
     if (this.watchers.size >= this.limit) return "cap-reached";
-    const target = resolveFsWatchDirectory(home, item.path);
     try {
-      const watcher = fsWatch(target.dirReal, { persistent: false, recursive: false }, () => {
+      const watcher = fsWatch(item.dirReal, { persistent: false, recursive: false }, () => {
         this.onDirectoryEvent(item.key);
       });
       watcher.unref?.();
@@ -253,7 +289,7 @@ export class BoardFsWatchHub {
     };
     for (const relative of FS_WATCH_CONFIG_DIRS) {
       const target = addTarget(relative);
-      if (!target || !/\/(?:bots|bots\.local|teams|teams\.local)$/.test(relative)) continue;
+      if (!target || !FS_WATCH_CONFIG_CHILD_DIRS.has(relative)) continue;
       let entries;
       try {
         entries = readdirSync(target.dirReal, { withFileTypes: true });
@@ -295,10 +331,10 @@ export class BoardFsWatchHub {
         watcher.on("error", () => {
           const map = this.configWatchers.get(home);
           const found = map?.get(dirReal);
-          if (!found) return;
+          if (!map || !found) return;
           safeClose(found.watcher);
-          map!.delete(dirReal);
-          if (map!.size === 0) this.configWatchers.delete(home);
+          map.delete(dirReal);
+          if (map.size === 0) this.configWatchers.delete(home);
         });
         current.set(dirReal, { watcher, relative: wanted.relative });
       } catch {
