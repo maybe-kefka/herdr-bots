@@ -284,3 +284,29 @@ test("run stall delivery failures are diagnosable once without persisting a stal
     entry.cmd === "send" && Array.isArray(entry.args) && entry.args.includes("t-missing")).length;
   assert.equal(attempts, 1, "failed run stall delivery must not spam retries");
 });
+
+
+test("open asks carrying the run id suppress run stall even when reply_to is external", async t => {
+  const fx = fixture(t);
+  fx.seed([
+    fx.terminal("t-root", { labels: { kind: "agent", role: "leader", scope: "s-root" } }),
+    runNode(fx, "x-leader", "run-ask-runid", {
+      role: "leader", owner: "t-root", "bots.inbox_seq": "1", "bots.progress_seq": "1", "bots.state": "replied",
+    }),
+    runNode(fx, "x-worker", "run-ask-runid", {
+      role: "worker", owner: "x-leader", "bots.inbox_seq": "1", "bots.progress_seq": "1", "bots.state": "sent",
+    }),
+  ]);
+  const ask = createBoardItem({
+    home: fx.home,
+    title: "external open ask",
+    replyTo: "t-external",
+    env: { ...fx.env, BOTS_TEAM_RUN_ID: "run-ask-runid" },
+  });
+  assert.equal(ask.runId, "run-ask-runid");
+  await startBoard(t, { home: fx.home, env: fx.env, livenessIdleDebounceMs: 80, livenessCheckIntervalMs: 15 });
+  await new Promise(resolvePromise => setTimeout(resolvePromise, 320));
+  assert.equal(fx.runStalledFor("run-ask-runid").length, 0, "run-id open ask must keep the run waiting");
+  rmSync(boardItemFile(fx.home, ask.id), { force: true });
+  await waitUntil(() => fx.runStalledFor("run-ask-runid"), entries => entries.length === 1, "run-id ask wait cleared");
+});

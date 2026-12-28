@@ -187,15 +187,38 @@ async function waitTerminalGone(address: string): Promise<void> {
   }
 }
 
-function escalate(paths: BotsPaths, jobId: string, probe: StopProbe): JobRecord | null {
-  const pids = new Set<number>();
-  for (const value of [probe.record.pid, probe.record.supervisorPid]) {
-    const pid = positivePid(value);
-    if (pid !== null) pids.add(pid);
+function escalationVerifiers(probe: StopProbe): Map<number, () => boolean | null> {
+  const verifiers = new Map<number, () => boolean | null>();
+  const supervisor = positivePid(probe.record.supervisorPid);
+  if (supervisor !== null) {
+    verifiers.set(supervisor, () => wrapperIdentity(supervisor, probe.record.jobId));
   }
-  if (probe.kind === "direct") pids.add(probe.targetPid);
-  for (const pid of pids) {
+  const child = positivePid(probe.record.pid);
+  if (child !== null && child !== supervisor) {
+    verifiers.set(child, () => childIdentity(child, probe.record));
+  }
+  if (probe.kind === "direct" && !verifiers.has(probe.targetPid)) {
+    const target = probe.targetPid;
+    verifiers.set(target, () => {
+      const wrapper = wrapperIdentity(target, probe.record.jobId);
+      return wrapper === true ? true : childIdentity(target, probe.record);
+    });
+  }
+  return verifiers;
+}
+
+function escalate(paths: BotsPaths, jobId: string, probe: StopProbe): JobRecord | null {
+  // 升级前重新核对身份，避免 PID 复用误杀无关进程；无法核对时仅依赖 hc kill。
+  for (const [pid, verify] of escalationVerifiers(probe)) {
     if (!processAlive(pid)) continue;
+    let identity: boolean | null;
+    try {
+      identity = verify();
+    } catch {
+      identity = false;
+    }
+    if (identity === false) continue;
+    if (identity === null && probe.kind === "hc") continue;
     try {
       signalPid(pid, "SIGKILL");
     } catch {
@@ -231,17 +254,32 @@ export async function executeStopJob(
   }
   const owner = initial.owner as string;
 
-  const probe = withJobLock(paths.jobsDir, jobId, (): StopProbe => {
+  const snapshot = (): JobRecord => withJobLock(paths.jobsDir, jobId, () => {
     const current = readJobRecord(paths.jobsDir, jobId);
     if (!current) throw new Error(`Job not found: ${jobId}`);
     validateOwnership(current, caller);
     if (current.status !== "running") {
       throw new Error(`Job ${jobId} is already ${current.status}; nothing to stop.`);
     }
-    const address = cleanTerminalId(current.hcTerminal);
-    if (address) return probeHc(current, address, jobId, owner);
-    return probeDirect(current);
+    return current;
   });
+  const probeKey = (record: JobRecord): string =>
+    [record.hcTerminal ?? "", record.pid ?? "", record.supervisorPid ?? ""].join("|");
+  let probe: StopProbe | null = null;
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    // 不在持锁期间运行 hc 子进程；先读取快照，解锁后探测，再短暂加锁确认目标未变化。
+    const current = snapshot();
+    const address = cleanTerminalId(current.hcTerminal);
+    const nextProbe = address ? probeHc(current, address, jobId, owner) : probeDirect(current);
+    const confirmed = snapshot();
+    if (probeKey(confirmed) === probeKey(current)) {
+      probe = nextProbe;
+      break;
+    }
+  }
+  if (!probe) {
+    throw new Error(`Job ${jobId} metadata changed while stopping; try again.`);
+  }
 
   if (probe.kind === "missing-terminal" || probe.kind === "terminal-not-live") {
     const reconciled = reconcileJob(paths, probe.record);

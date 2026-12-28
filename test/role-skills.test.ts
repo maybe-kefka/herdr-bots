@@ -317,3 +317,67 @@ test("legacy team.jsonc shared skill selection stays compatible alongside role-p
   assert.match(failed.stderr, /missing/);
   assert.ok(existsSync(join(teamDir, "roles/leader/skills/private/SKILL.md")));
 });
+
+test("cross-role symlinks for role roots and skills are rejected consistently across team list/show/resolve/skills/tools/doctor", t => {
+  function setupCrew(t: TestContext) {
+    const ctx = fixture(t);
+    writeTeamJson(ctx.teamDir, {
+      leader: "leader",
+      roles: {
+        leader: { bot: "worker", spawn: ["worker"] },
+        worker: { bot: "worker", mode: "ro", spawn: [] },
+      },
+    });
+    writeSkill(join(ctx.teamDir, "roles/worker/skills/worker-secret"), "worker-secret", "Worker secret", "# Worker secret\n");
+    writeFileSync(join(ctx.teamDir, "roles/worker/AGENTS.md"), "WORKER_ONLY\n");
+    return ctx;
+  }
+
+  function expectAllEntriesRejected(
+    ctx: ReturnType<typeof setupCrew>,
+    label: string,
+  ): void {
+    const { home, repo, bots, json } = ctx;
+    const checks: Array<[string, ReturnType<typeof bots>]> = [
+      ["team show", bots(["team", "show", "crew", "--home", home])],
+      ["team ls", bots(["team", "ls", "--home", home])],
+      ["team resolve", bots(["team", "resolve", "crew", "--role", "leader", "--cwd", repo, "--home", home])],
+      ["skills ls", bots(["skills", "ls", "--team", "crew", "--role", "leader", "--cwd", repo, "--home", home])],
+      ["tools ls", bots(["tools", "ls", "--team", "crew", "--role", "leader", "--cwd", repo, "--home", home])],
+    ];
+    for (const [name, res] of checks) {
+      assert.equal(res.status, 1, `${label}: ${name} must fail\n${res.stdout}\n${res.stderr}`);
+      assert.match(res.stderr, /escapes|symlink/i, `${label}: ${name} stderr`);
+    }
+    const report = json(["doctor", "--home", home], { expect: 1 });
+    assert.equal(report.ok, false, `${label}: doctor`);
+    const check = report.checks.find((entry: { name: string }) => entry.name === "team:crew");
+    assert.equal(check.ok, false, `${label}: doctor team check`);
+    assert.match(String(check.detail), /escapes|symlink/i, `${label}: doctor detail`);
+  }
+
+  // 角色目录本身指向同团队其他角色。
+  {
+    const ctx = setupCrew(t);
+    rmSync(join(ctx.teamDir, "roles/leader"), { recursive: true, force: true });
+    symlinkSync(join(ctx.teamDir, "roles/worker"), join(ctx.teamDir, "roles/leader"));
+    expectAllEntriesRejected(ctx, "role directory symlink");
+  }
+
+  // 角色 skills 根目录指向同团队其他角色技能池。
+  {
+    const ctx = setupCrew(t);
+    rmSync(join(ctx.teamDir, "roles/leader/skills"), { recursive: true, force: true });
+    symlinkSync(join(ctx.teamDir, "roles/worker/skills"), join(ctx.teamDir, "roles/leader/skills"));
+    expectAllEntriesRejected(ctx, "role skills symlink");
+  }
+
+  // 角色 tools 根目录指向同团队其他角色工具池。
+  {
+    const ctx = setupCrew(t);
+    mkdirSync(join(ctx.teamDir, "roles/worker/tools"), { recursive: true });
+    rmSync(join(ctx.teamDir, "roles/leader/tools"), { recursive: true, force: true });
+    symlinkSync(join(ctx.teamDir, "roles/worker/tools"), join(ctx.teamDir, "roles/leader/tools"));
+    expectAllEntriesRejected(ctx, "role tools symlink");
+  }
+});

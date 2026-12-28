@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
 import test, { type TestContext } from "node:test";
 import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
 
@@ -373,15 +374,14 @@ test("fallback notification failure is recorded in metadata instead of silently 
   assert.equal(receipt.owner, "t999dead");
   const done = await waitFor("job completion with notification diagnostics", () => {
     const meta = fx.readMeta(receipt.jobId);
-    return meta.status === "exited" ? meta : null;
+    return meta.status === "exited" && typeof meta.notifyError === "string" && meta.notifyError.length > 0 ? meta : null;
   });
   assert.equal(done.notified, false);
-  assert.ok(typeof done.notifyError === "string" && done.notifyError.length > 0);
   assert.match(String(done.notifyError), /t999dead/);
 });
 
 
-test("logs stream live while the job runs and signal exits are recorded as stopped", async t => {
+test("logs stream live while the job runs and unrequested signal exits are recorded as failed", async t => {
   const fx = createFixture(t);
   const live = fx.cli([
     "exec", "--home", fx.home, "--json", "--",
@@ -411,7 +411,7 @@ test("logs stream live while the job runs and signal exits are recorded as stopp
   ]);
   assert.equal(signalled.status, 143, signalled.stderr || signalled.stdout);
   const payload = JSON.parse(signalled.stdout) as Record<string, any>;
-  assert.equal(payload.status, "stopped");
+  assert.equal(payload.status, "failed");
   assert.equal(payload.signal, "SIGTERM");
   assert.equal(payload.exitCode, null);
   assert.equal(payload.timedOut, false);
@@ -445,4 +445,110 @@ test("log --tail handles zero, exact and oversized tails", async t => {
   const large = fx.cli(["exec", "log", payload.jobId, "--tail", "99", "--home", fx.home]);
   assert.equal(large.status, 0, large.stderr);
   assert.equal(large.stdout, readFileSync(payload.logFile, "utf8"));
+});
+
+
+test("terminal metadata is persisted before synchronous owner notification completes", {
+  skip: process.platform === "win32" ? "POSIX shell stub" : false,
+}, async t => {
+  const fx = createFixture(t);
+  const bin = join(fx.root, "slow-bin");
+  mkdirSync(bin, { recursive: true });
+  const marker = join(fx.root, "send-started");
+  const hc = join(bin, "hc");
+  writeFileSync(hc, `#!/bin/sh
+if [ "$1" = "get" ]; then
+  echo '{"address":"t-owner","state":"live"}'
+  exit 0
+fi
+if [ "$1" = "send" ]; then
+  printf x > "$SLOW_HC_MARKER"
+  sleep 2
+  echo '{"ok":true}'
+  exit 0
+fi
+exit 1
+`, { mode: 0o755 });
+  const path = `${bin}:${pathWithoutHc()}`;
+  const res = fx.cli([
+    "exec", "--home", fx.home, "--json", "--", process.execPath, "-e", 'console.log("fast-done")',
+  ], { HC_TERMINAL_ID: "t-owner", PATH: path, SLOW_HC_MARKER: marker });
+  assert.equal(res.status, 0, res.stderr || res.stdout);
+  const receipt = JSON.parse(res.stdout) as Record<string, any>;
+  await waitFor("notification start marker", () => existsSync(marker));
+  const duringNotification = fx.readMeta(receipt.jobId);
+  assert.equal(duringNotification.status, "exited", "terminal state must be visible while notification blocks");
+  assert.equal(duringNotification.exitCode, 0);
+  assert.equal(duringNotification.notified, false);
+  const done = await waitFor("notification state persisted", () => {
+    const meta = fx.readMeta(receipt.jobId);
+    return meta.notified === true ? meta : null;
+  });
+  assert.equal(done.notifyError, null);
+  assert.equal(done.status, "exited");
+  assert.equal(fx.readMeta(receipt.jobId).logError ?? null, null);
+});
+
+test("log write failures are recorded in metadata instead of silently truncating", {
+  skip: process.platform === "win32" || !existsSync("/dev/full") ? "/dev/full fixture is POSIX-only" : false,
+}, t => {
+  const fx = createFixture(t);
+  mkdirSync(fx.jobsDir, { recursive: true });
+  const jobId = "jfullwrite01";
+  const logFile = join(fx.jobsDir, `${jobId}.log`);
+  symlinkSync("/dev/full", logFile);
+  const record = {
+    jobId, name: "full", cwd: fx.work, argv: [process.execPath, "-e", 'console.log("lost")'],
+    owner: null, scope: null, runId: null, hcTerminal: null, pid: null, supervisorPid: null,
+    status: "running", exitCode: null, signal: null, startedAt: new Date().toISOString(),
+    finishedAt: null, logFile,
+  };
+  writeFileSync(join(fx.jobsDir, `${jobId}.json`), `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600 });
+  const wrapper = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "assets", "exec-job.mjs");
+  const res = spawnSync(process.execPath, [
+    wrapper, "--job", jobId, "--home", fx.home, "--path", process.env.PATH ?? "", "--managed", "direct",
+    "--", process.execPath, "-e", 'process.stdout.write("lost-log-line\\n")',
+  ], { encoding: "utf8", timeout: 15000 });
+  const meta = fx.readMeta(jobId);
+  assert.equal(meta.status, "exited", res.stderr || res.stdout);
+  assert.equal(meta.exitCode, 0);
+  assert.match(String(meta.logError), /ENOSPC|no space|write/i);
+});
+
+test("stale job lock reclamation stays serialized across concurrent writers", async t => {
+  const fx = createFixture(t);
+  mkdirSync(fx.jobsDir, { recursive: true });
+  const jobId = "jlockrace01";
+  const record = {
+    jobId, name: "lock", cwd: fx.work, argv: [], owner: null, scope: null, runId: null,
+    hcTerminal: null, pid: null, supervisorPid: null, status: "running", exitCode: null,
+    signal: null, startedAt: new Date().toISOString(), finishedAt: null,
+    logFile: join(fx.jobsDir, `${jobId}.log`), count: 0,
+  };
+  writeFileSync(join(fx.jobsDir, `${jobId}.json`), `${JSON.stringify(record, null, 2)}\n`);
+  const lockDir = join(fx.jobsDir, `.${jobId}.lock`);
+  mkdirSync(lockDir);
+  writeFileSync(join(lockDir, "owner"), "stale-holder");
+  const stale = new Date(Date.now() - 60000);
+  utimesSync(lockDir, stale, stale);
+  const storeUrl = pathToFileURL(join(PACKAGE_ROOT, "dist", "runner", "exec-job-store.js")).href;
+  const startAt = Date.now() + 600;
+  const script = `const { updateJobRecord } = await import(process.argv[1]);
+const jobsDir = process.argv[2];
+const jobId = process.argv[3];
+const startAt = Number(process.argv[4]);
+while (Date.now() < startAt) {}
+const res = updateJobRecord(jobsDir, jobId, current => ({ ...current, count: (current.count ?? 0) + 1 }));
+if (!res) process.exit(3);`;
+  const workers = 6;
+  const codes = await Promise.all(Array.from({ length: workers }, () => new Promise<number | null>((resolvePromise) => {
+    const child = spawn(process.execPath, [
+      "--input-type=module", "-e", script, storeUrl, fx.jobsDir, jobId, String(startAt),
+    ], { stdio: "inherit" });
+    child.on("close", code => resolvePromise(code));
+  })));
+  assert.deepEqual(codes, Array(workers).fill(0));
+  const final = fx.readMeta(jobId);
+  assert.equal(final.count, workers, "every concurrent writer must read the latest committed record");
+  assert.equal(existsSync(lockDir), false, "lock must be released");
 });

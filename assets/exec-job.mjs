@@ -59,23 +59,60 @@ function sleepShort() {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
 }
 
+function lockOwnerToken() {
+  try {
+    return readFileSync(join(lockDir, "owner"), "utf8");
+  } catch {
+    return null;
+  }
+}
+
+function lockIsStale() {
+  try {
+    return Date.now() - statSync(lockDir).mtimeMs > LOCK_STALE_MS;
+  } catch {
+    return false;
+  }
+}
+
+function reclaimStaleLock() {
+  const reclaimDir = `${lockDir}.reclaim`;
+  try {
+    mkdirSync(reclaimDir, { mode: 0o700 });
+  } catch (error) {
+    if (!error || error.code !== "EEXIST") throw error;
+    try {
+      if (Date.now() - statSync(reclaimDir).mtimeMs > LOCK_STALE_MS) {
+        rmSync(reclaimDir, { recursive: true, force: true });
+      }
+    } catch {
+      // Another waiter is reclaiming; leave it alone.
+    }
+    return;
+  }
+  try {
+    if (lockIsStale()) rmSync(lockDir, { recursive: true, force: true });
+  } finally {
+    try { rmSync(reclaimDir, { recursive: true, force: true }); } catch {}
+  }
+}
+
 function withLock(fn) {
   ensureJobsDir();
+  const token = `${process.pid}:${randomBytes(8).toString("hex")}`;
   const deadline = Date.now() + LOCK_TIMEOUT_MS;
   while (true) {
     try {
       mkdirSync(lockDir, { mode: 0o700 });
+      try {
+        writeSyncFile(join(lockDir, "owner"), token);
+      } catch {
+        // Ownership token is best-effort; the lock directory itself still serializes writers.
+      }
       break;
     } catch (error) {
       if (!error || error.code !== "EEXIST") throw error;
-      try {
-        if (Date.now() - statSync(lockDir).mtimeMs > LOCK_STALE_MS) {
-          rmSync(lockDir, { recursive: true, force: true });
-          continue;
-        }
-      } catch {
-        continue;
-      }
+      if (lockIsStale()) reclaimStaleLock();
       if (Date.now() > deadline) throw new Error(`timed out waiting for job lock (${opts.job})`);
       sleepShort();
     }
@@ -83,7 +120,11 @@ function withLock(fn) {
   try {
     return fn();
   } finally {
-    rmSync(lockDir, { recursive: true, force: true });
+    try {
+      if (lockOwnerToken() === token) rmSync(lockDir, { recursive: true, force: true });
+    } catch {
+      // Best-effort release; never remove a lock another writer now owns.
+    }
   }
 }
 
@@ -125,13 +166,30 @@ function updateMeta(mutator) {
   });
 }
 
+function diagnose(message) {
+  try { process.stderr.write(`exec-job: ${message}\n`); } catch {}
+}
+
+function noteLogError(error) {
+  const message = error instanceof Error ? error.message : String(error);
+  if (logError) return;
+  logError = message;
+  diagnose(`log write failed for ${opts.job}: ${message}`);
+  try {
+    updateMeta(current => ({ ...current, logError: message }));
+  } catch (metaError) {
+    diagnose(`failed to record log error for ${opts.job}: ${errorText(metaError)}`);
+  }
+}
+
 function writeLogAll(fd, chunk) {
   const data = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
   let offset = 0;
   while (offset < data.length) {
     try {
       offset += writeSync(fd, data, offset, data.length - offset);
-    } catch {
+    } catch (error) {
+      noteLogError(error);
       return;
     }
   }
@@ -149,16 +207,20 @@ try {
   safeChmod(logFile, 0o600);
 } catch (error) {
   const message = error instanceof Error ? error.message : String(error);
-  updateMeta(current => ({
-    ...current,
-    status: "failed",
-    exitCode: null,
-    signal: null,
-    finishedAt: new Date().toISOString(),
-    error: `cannot open log file: ${message}`,
-    notified: false,
-    notifyError: null,
-  }));
+  try {
+    updateMeta(current => ({
+      ...current,
+      status: "failed",
+      exitCode: null,
+      signal: null,
+      finishedAt: new Date().toISOString(),
+      error: `cannot open log file: ${message}`,
+      notified: false,
+      notifyError: null,
+    }));
+  } catch (metaError) {
+    diagnose(`failed to record log open error for ${opts.job}: ${errorText(metaError)}`);
+  }
   process.exit(1);
 }
 
@@ -172,6 +234,7 @@ let child = null;
 let finalized = false;
 let terminationSignal = null;
 let killTimer = null;
+let logError = null;
 
 function exitLabelFor(record) {
   if (record.exitCode !== null && record.exitCode !== undefined) return String(record.exitCode);
@@ -219,6 +282,7 @@ function finalize(outcome) {
   }
   const finishedAt = new Date().toISOString();
   const current = readMeta() ?? initial;
+  const activeLogError = logError ?? (typeof current.logError === "string" ? current.logError : null);
   const pending = {
     ...current,
     status: outcome.status,
@@ -226,22 +290,37 @@ function finalize(outcome) {
     signal: outcome.signal ?? null,
     finishedAt,
     ...(outcome.error ? { error: outcome.error } : {}),
+    ...(activeLogError ? { logError: activeLogError } : {}),
+    notified: false,
+    notifyError: null,
   };
   if (!outcome.error && pending.error) delete pending.error;
+  // 先原子持久化终态，再同步通知，避免 --wait/ls 卡在 running 或进程被杀时丢终态。
+  const persistTerminal = latest => ({
+    ...latest,
+    status: pending.status,
+    exitCode: pending.exitCode,
+    signal: pending.signal,
+    finishedAt: pending.finishedAt,
+    ...(pending.error ? { error: pending.error } : { error: undefined }),
+    ...(activeLogError ? { logError: activeLogError } : {}),
+    notified: false,
+    notifyError: null,
+  });
+  try {
+    updateMeta(persistTerminal);
+  } catch (error) {
+    diagnose(`failed to persist terminal metadata for ${opts.job}: ${errorText(error)}`);
+  }
   const notification = deliverNotification(pending);
   try {
     updateMeta(latest => ({
-      ...latest,
-      status: pending.status,
-      exitCode: pending.exitCode,
-      signal: pending.signal,
-      finishedAt: pending.finishedAt,
-      ...(pending.error ? { error: pending.error } : { error: undefined }),
+      ...persistTerminal(latest),
       notified: notification.notified,
       notifyError: notification.notifyError,
     }));
-  } catch {
-    // Metadata write failure must not keep the job terminal alive.
+  } catch (error) {
+    diagnose(`failed to persist notification state for ${opts.job}: ${errorText(error)}`);
   }
   if (outcome.status === "exited" && typeof outcome.exitCode === "number") process.exitCode = outcome.exitCode;
   else process.exitCode = 1;
@@ -294,7 +373,7 @@ if (!finalized && child) {
     } else if (typeof code === "number") {
       finalize({ status: "exited", exitCode: code, signal: null });
     } else {
-      finalize({ status: "stopped", exitCode: null, signal: signal || "SIGTERM" });
+      finalize({ status: "failed", exitCode: null, signal: signal || null });
     }
   });
   try {
@@ -304,7 +383,7 @@ if (!finalized && child) {
       pid: typeof child.pid === "number" ? child.pid : null,
       supervisorPid: process.pid,
     }));
-  } catch {
-    // Liveness reconciliation can recover the record if metadata update fails.
+  } catch (error) {
+    diagnose(`failed to persist running metadata for ${opts.job}: ${errorText(error)}`);
   }
 }

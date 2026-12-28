@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, statSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import type {
   BotDefinition,
   HomeInput,
@@ -10,7 +10,11 @@ import type {
   TeamMember,
 } from "../types.js";
 import { SESSION_RULES_PATH } from "./paths.js";
-import { assertControlledToolPath, resolveControlledToolPath } from "./tool-paths.js";
+import {
+  assertControlledSubjectEntry,
+  assertControlledToolPath,
+  resolveControlledToolPath,
+} from "./tool-paths.js";
 import { isToolPathEntry } from "./tool-names.js";
 
 export type ContextSubjectKind = "repo" | "bot" | "team" | "role";
@@ -114,7 +118,6 @@ export interface InspectContextSubjectDirOptions {
   readonly id?: string;
   /** Controlled boundary the subject directory and its children must stay inside. */
   readonly rootDir?: string;
-  readonly baseDir?: string;
   readonly legacyMemory?: boolean;
 }
 
@@ -139,12 +142,19 @@ function isDir(target: string): boolean {
  */
 export function inspectContextSubjectDir(dir: string, options: InspectContextSubjectDirOptions): ContextSubjectDirInspection {
   const full = resolve(dir);
-  const root = options.rootDir ?? options.baseDir;
-  if (root) assertControlledToolPath(root, full, `Invalid ${options.kind} directory${options.id ? ` for ${options.id}` : ""}`);
+  const root = options.rootDir;
+  const dirLabel = `Invalid ${options.kind} directory${options.id ? ` for ${options.id}` : ""}`;
+  if (options.kind === "role") {
+    // Role roots must resolve to the expected roles/<role> entry (not a symlink to another role).
+    if (root) assertControlledSubjectEntry(root, full, dirLabel);
+    else assertControlledSubjectEntry(dirname(full), full, dirLabel);
+  } else if (root) {
+    assertControlledToolPath(root, full, dirLabel);
+  }
   if (!existsSync(full)) {
     return { dir: full, instructions: { shared: null, local: null }, skillsDir: null, toolsDir: null };
   }
-  const boundary = root ?? full;
+  const boundary = options.kind === "role" ? full : root ?? full;
   const checked = (target: string, label: string): string => {
     assertControlledToolPath(boundary, target, `Invalid ${options.kind} ${label}`);
     return target;
@@ -229,8 +239,11 @@ export function buildContextSubjectStack(options: BuildContextSubjectStackOption
     selectedTools: team.tools.filter((entry) => !isToolPathEntry(entry)),
   };
   const roleDir = join(team.dir, "roles", team.role);
-  assertControlledToolPath(team.dir, roleDir, `Invalid role directory for ${team.team}.${team.role}`);
-  const roleInspection = inspectContextSubjectDir(roleDir, { kind: "role", id: `${team.team}/${team.role}` });
+  const roleInspection = inspectContextSubjectDir(roleDir, {
+    kind: "role",
+    id: `${team.team}/${team.role}`,
+    rootDir: team.dir,
+  });
   const extraToolPaths = team.tools
     .filter((entry) => isToolPathEntry(entry))
     .map((entry) => resolveControlledToolPath(team.dir, entry, `Invalid role tool path for ${team.team}.${team.role}`));
