@@ -364,3 +364,49 @@ test("colons in terminal addresses do not break liveness dedup cleanup", async t
   await new Promise(resolvePromise => setTimeout(resolvePromise, 260));
   assert.equal(fx.sendAttempts("t:missing"), 1, "failed notice for colon address must not retry every tick");
 });
+
+test("live local reply_to pipeline keeps its waiter in the waiting set until the pipeline ends", async t => {
+  const fx = fixture(t);
+  fx.seed([
+    fx.terminal("t-owner", { labels: { kind: "agent", role: "leader", scope: "s-owner" } }),
+    fx.terminal("t-wait-live", { labels: { kind: "agent", owner: "t-owner", scope: "s-wait-live", "bots.inbox_seq": "1" } }),
+    fx.terminal("t-pipe-live", {
+      status: { app: "fixture", state: "working" },
+      labels: { kind: "agent", owner: "t-owner", reply_to: "t-wait-live", scope: "s-pipe-live" },
+    }),
+    fx.terminal("t-wait-done", { labels: { kind: "agent", owner: "t-owner", scope: "s-wait-done", "bots.inbox_seq": "1" } }),
+    fx.terminal("t-pipe-done", {
+      state: "finished", status: null, exit_code: 0,
+      labels: { kind: "agent", owner: "t-owner", reply_to: "t-wait-done", scope: "s-pipe-done" },
+    }),
+    fx.terminal("t-wait-remote", { labels: { kind: "agent", owner: "t-owner", scope: "s-wait-remote", "bots.inbox_seq": "1" } }),
+    fx.terminal("machine/t-pipe-remote", {
+      labels: { kind: "agent", owner: "t-owner", reply_to: "t-wait-remote", scope: "s-pipe-remote" },
+    }),
+    fx.terminal("t-wait-unrelated", { labels: { kind: "agent", owner: "t-owner", scope: "s-wait-unrelated", "bots.inbox_seq": "1" } }),
+    fx.terminal("t-pipe-unrelated", {
+      labels: { kind: "agent", owner: "t-owner", reply_to: "t-owner", scope: "s-pipe-unrelated" },
+    }),
+  ]);
+  await startBoard(t, { home: fx.home, env: fx.env, livenessIdleDebounceMs: 100, livenessCheckIntervalMs: 20 });
+  const controls = ["t-wait-done", "t-wait-remote", "t-wait-unrelated"];
+  await waitUntil(() => controls.every(address => fx.labels(address)["bots.nudged_seq"] === "1"),
+    value => value, "control waiters nudged");
+  await waitUntil(() => controls.every(address => fx.labels(address)["bots.stalled_seq"] === "1"),
+    value => value, "control waiters stalled");
+  assert.equal(fx.labels("t-wait-live")["bots.nudged_seq"], undefined, "live local reply_to pipeline must suppress waiter nudge");
+  assert.equal(fx.labels("t-wait-live")["bots.stalled_seq"], undefined, "live local reply_to pipeline must suppress waiter stall");
+  assert.equal(fx.delivered().some(entry => entry.target === "t-wait-live"), false);
+  assert.equal(fx.delivered().some(entry => entry.text.includes("target=t-wait-live")), false);
+
+  fx.fake.update(state => {
+    const pipeline = state.terminals.find((entry: FakeTerminal) => entry.address === "t-pipe-live");
+    pipeline.state = "finished";
+    pipeline.reason = "exited";
+    pipeline.exit_code = 0;
+  });
+  await waitUntil(() => fx.labels("t-wait-live")["bots.nudged_seq"], value => value === "1", "waiter nudged after pipeline ends");
+  await waitUntil(() => fx.labels("t-wait-live")["bots.stalled_seq"], value => value === "1", "waiter stalled after pipeline ends");
+  assert.equal(fx.delivered().find(entry => entry.target === "t-wait-live")?.text,
+    "[HARNESS_NUDGE] scope=s-wait-live | 你已结束当前轮次但尚未向 owner 回报或交棒，请调用 bots reply（或 bots send）回报结果或阻塞原因。");
+});
