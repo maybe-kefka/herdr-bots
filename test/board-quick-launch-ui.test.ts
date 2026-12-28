@@ -272,14 +272,14 @@ test("quick launch endpoints post strict JSON bodies and propagate API errors", 
   }
 });
 
-test("quick launch UI wires shared modal, quick bar and same-view terminal drawer refresh", () => {
+test("quick launch UI wires shared modal, directory launch entries and same-view terminal drawer refresh", () => {
   const modal = readUi("features/quick-launch/QuickLaunchModal.tsx");
   const form = readUi("features/quick-launch/useQuickLaunchForm.ts");
-  const bar = readUi("features/quick-launch/QuickLaunchBar.tsx");
   const picker = readUi("features/quick-launch/DirectoryPicker.tsx");
   const provider = readUi("app/providers/useQuickLaunch.ts");
   const stream = readUi("app/providers/useBoardStream.ts");
   const files = readUi("widgets/files-workspace/FilesWorkspace.tsx");
+  const preview = readUi("widgets/files-workspace/FsPreviewPane.tsx");
   const assets = readUi("widgets/workspace-page/WorkspaceAssetsTab.tsx");
   const app = readUi("app/App.tsx");
   const endpoints = readUi("shared/api/endpoints.ts");
@@ -315,13 +315,6 @@ test("quick launch UI wires shared modal, quick bar and same-view terminal drawe
   assert.match(endpoints, /requestLaunchPreview/);
   assert.match(endpoints, /requestQuickLaunch/);
 
-  assert.match(bar, /useWorkspaceCatalog\(home\)/);
-  assert.match(bar, /data-quick-launch-bar="true"/);
-  assert.match(bar, /data-quick-launch-target=\{entry\.key\}/);
-  assert.match(bar, /data-target-mode=\{entry\.mode\}/);
-  assert.match(bar, /title=\{entry\.tooltip\}/);
-  assert.match(bar, /entry: "target", home, target: entry\.target/);
-  assert.match(bar, /重试/);
   assert.match(picker, /fetchFsTree/);
   assert.match(picker, /data-directory-picker="true"/);
   assert.match(picker, /data-picker-select="true"/);
@@ -336,8 +329,13 @@ test("quick launch UI wires shared modal, quick bar and same-view terminal drawe
   assert.match(stream, /Promise<TerminalView\[\] \| null>/);
   assert.match(stream, /return data\.terminals \?\? \[\]/);
 
-  assert.match(files, /QuickLaunchBar/);
-  assert.match(files, /<QuickLaunchBar home=\{effectiveHome\} onOpenQuickLaunch=\{onOpenQuickLaunch\} \/>/);
+  assert.equal(/QuickLaunchBar/.test(files), false, "files tab renders no bot chip bar");
+  assert.match(files, /<FsPreviewPane/);
+  assert.match(files, /onLaunchDirectory=/);
+  assert.match(files, /data-fs-tree-refresh="true"/);
+  assert.match(preview, /data-fs-preview-launch="true"/);
+  assert.match(preview, /data-fs-copy-path="true"/);
+  assert.match(preview, /在此目录启动…/);
   assert.match(assets, /onLaunchTarget/);
   assert.match(assets, /data-asset-launch=/);
   assert.match(app, /useQuickLaunch/);
@@ -349,12 +347,13 @@ test("quick launch UI wires shared modal, quick bar and same-view terminal drawe
   const js = normalizeUnicode(readBundled("app.js"));
   for (const marker of [
     "/api/launch/preview", "/api/launch", "快捷启动", "高级选项", "逐级选择目录",
-    "data-quick-launch-modal", "data-quick-launch-target", "data-quick-launch-cwd",
-    "data-quick-launch-preview", "data-quick-launch-error", "data-quick-launch-bar",
+    "data-quick-launch-modal", "data-quick-launch-cwd",
+    "data-quick-launch-preview", "data-quick-launch-error",
     "data-directory-picker", "data-quick-launch-worktree", "关闭快捷启动弹窗", "启动中…",
   ]) {
     assert.ok(js.includes(marker), `bundled app.js must contain ${marker}`);
   }
+  assert.equal(js.includes("data-quick-launch-bar"), false, "bundled app.js no longer carries the files chip bar");
   const css = readBundled("styles.css");
   for (const marker of [".z-\\[60\\]", ".max-h-\\[88vh\\]"]) {
     assert.ok(css.includes(marker), `bundled styles.css must contain ${marker}`);

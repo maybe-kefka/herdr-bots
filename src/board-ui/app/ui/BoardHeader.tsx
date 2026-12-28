@@ -40,7 +40,7 @@ export function BoardHeader({
   ) : view === "tasks" ? "任务" : view === "artifacts" ? "制品" : view === "terminals" ? "终端" : "收件箱";
   const subtitle = view === "tasks" ? "任务工作台"
     : view === "terminals" ? "全局 hc 父子树"
-      : view === "workspace" ? (workspaceTab === "files" ? "工作区文件" : workspaceTab === "runs" ? "Teams / Run" : "Bots & Teams")
+      : view === "workspace" ? undefined
         : view === "artifacts" ? undefined : heading;
   const tabs = view === "workspace" && workspace ? (
     <WorkspaceTabs tab={workspaceTab} terminalCount={terminalCount} onChange={onWorkspaceTabChange} />

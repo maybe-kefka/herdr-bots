@@ -5,8 +5,9 @@ export const FILES_SPLIT_MIN_VIEWPORT = 900;
 export const BOARD_NARROW_BREAKPOINT = 1180;
 export const BOARD_SIDEBAR_WIDE = 214;
 export const BOARD_SIDEBAR_NARROW = 196;
-export const FILES_TREE_WIDE = 320;
-export const FILES_TREE_NARROW = 256;
+export const FILES_TREE_WIDE = 276;
+export const FILES_TREE_NARROW = 240;
+export const FILES_PAGE_PADDING = 22;
 
 export interface TerminalDrawerRect {
   readonly left: number;
@@ -54,7 +55,7 @@ export function filesTreeRegion(viewportWidth: number, viewportHeight = 800): Te
   const narrow = viewportWidth <= BOARD_NARROW_BREAKPOINT;
   const sidebar = narrow ? BOARD_SIDEBAR_NARROW : BOARD_SIDEBAR_WIDE;
   const tree = narrow ? FILES_TREE_NARROW : FILES_TREE_WIDE;
-  return rect(sidebar, 0, tree, viewportHeight);
+  return rect(sidebar + FILES_PAGE_PADDING, 0, tree, viewportHeight);
 }
 
 export function resolveTerminalDrawerLayout(options: TerminalDrawerLayoutOptions): TerminalDrawerLayout {

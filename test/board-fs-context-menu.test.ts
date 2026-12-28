@@ -274,18 +274,22 @@ test("keyboard and pointer menus resolve paths from rows after virtual scrolling
   assert.equal(openTreeContextMenu(pointerMenu, rows, "missing.txt", "pointer"), pointerMenu);
 });
 
-test("files workspace ships the shared context menu, keyboard seam and root launch entries", () => {
+test("files workspace ships the shared context menu, keyboard seam, tree refresh and directory launch entries", () => {
   const tree = readUi("features/fs-tree-browser/FsTreeView.tsx");
   assert.match(tree, /contextMenuAnchorForRow\(/);
   assert.equal(/rect\.left\s*\+\s*\d+/.test(tree), false, "production anchors must use the shared geometry helper");
 
   const js = normalizeUnicode(readBundled("app.js"));
   for (const marker of [
-    "data-fs-context-menu", "data-fs-menu-path", "data-fs-menu-item", "data-fs-root-launch",
+    "data-fs-context-menu", "data-fs-menu-path", "data-fs-menu-item",
+    "data-fs-tree-refresh", "data-fs-dir-launch", "data-fs-preview-launch",
     "复制相对路径", "复制绝对路径", "在此目录启动 Bot…", "在此目录启动 Team…",
-    "根目录启动 Bot", "根目录启动 Team", "已复制", "失败：",
+    "在此目录启动…", "刷新目录树", "已复制", "失败：",
   ]) {
     assert.ok(js.includes(marker), `bundled app.js must contain ${marker}`);
+  }
+  for (const removed of ["data-fs-root-launch", "根目录启动 Bot", "根目录启动 Team"]) {
+    assert.equal(js.includes(removed), false, `bundled app.js must not keep ${removed}`);
   }
   const css = readBundled("styles.css");
   assert.ok(css.includes(".z-\\[70\\]"), "context menu float layer utility must be compiled");

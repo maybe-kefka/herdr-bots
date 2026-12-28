@@ -4,35 +4,22 @@ import type { CatalogTarget, WorkspaceCatalogBot, WorkspaceCatalogTeam } from ".
 import { BTN_BASE, BTN_DEFAULT, BTN_SM, CHIP_BASE, EMPTY_STATE } from "../../shared/ui/classes.js";
 import { Icon } from "../../shared/ui/Icon.js";
 
-interface TaskHandlerShape {
-  readonly session?: string;
-  readonly capabilities?: readonly string[];
-}
-
-type BotWithOptionalFields = WorkspaceCatalogBot & {
-  readonly taskHandler?: TaskHandlerShape;
-  readonly cli?: string;
-  readonly preset?: string;
-};
-
-type TeamWithOptionalFields = WorkspaceCatalogTeam & {
-  readonly cli?: string;
-  readonly preset?: string;
-};
-
-function readHandler(bot: WorkspaceCatalogBot): { session: string | null; label: string; title: string } {
-  const handler = (bot as BotWithOptionalFields).taskHandler;
-  const session = typeof handler?.session === "string" ? handler.session : null;
-  const capabilities = Array.isArray(handler?.capabilities) ? handler.capabilities.filter(item => typeof item === "string") : [];
+function readHandler(bot: WorkspaceCatalogBot): {
+  session: string | null;
+  label: string;
+  title: string;
+  capabilities: readonly string[];
+} {
+  const handler = bot.taskHandler;
+  const session = handler?.session ?? null;
+  const capabilities = handler?.capabilities ?? [];
   const title = capabilities.length ? `taskHandler 能力：${capabilities.join(", ")}` : "taskHandler 声明";
-  if (session === "resident") return { session, label: "Owner · 常驻", title };
-  if (session === "per-task") return { session, label: "Owner · 按任务", title };
-  return { session: null, label: "未声明 Handler", title: "尚未声明 taskHandler" };
+  if (session === "resident") return { session, label: "Owner · 常驻", title, capabilities };
+  if (session === "per-task") return { session, label: "Owner · 按任务", title, capabilities };
+  return { session: null, label: "未声明 Handler", title: "尚未声明 taskHandler", capabilities: [] };
 }
 
-function optionalLabel(record: { cli?: string; preset?: string }, fallbackCli: string, fallbackPreset: string): string {
-  const cli = typeof record.cli === "string" && record.cli.trim() ? record.cli.trim() : fallbackCli;
-  const preset = typeof record.preset === "string" && record.preset.trim() ? record.preset.trim() : fallbackPreset;
+function assetMeta(cli: string, preset: string): string {
   return `${cli} · ${preset}`;
 }
 
@@ -41,6 +28,7 @@ const SECTION_TITLE = "mb-3 flex items-center justify-between text-[12px] font-s
 const GRID = "grid grid-cols-[repeat(auto-fill,minmax(270px,1fr))] gap-3.5";
 const MODE_TAG = "rounded-pill border px-1.5 py-px font-mono text-[10.5px] leading-[1.5]";
 const HANDLER_TAG = "rounded-pill border border-hairline bg-subtle px-1.5 py-px text-[10.5px] leading-[1.5] text-ink-secondary";
+const HANDLER_TAG_ACTIVE = "rounded-pill border border-hairline bg-accent-soft px-1.5 py-px text-[10.5px] leading-[1.5] text-accent";
 
 function BotAssetCard({
   bot, presetName, onLaunch,
@@ -49,19 +37,27 @@ function BotAssetCard({
   presetName: string;
   onLaunch: (target: CatalogTarget) => void;
 }) {
-  const record = bot as BotWithOptionalFields;
   const handler = readHandler(bot);
-  const meta = optionalLabel(record, record.cli ?? "默认 CLI", record.preset ?? presetName);
+  const meta = assetMeta("默认 CLI", presetName);
   return (
     <article class={CARD} data-asset-card="true" data-asset-kind="bot" data-asset-name={bot.name}>
       <div class="flex items-center justify-between gap-2">
         <div class="flex min-w-0 flex-wrap items-center gap-1.5">
           <strong class="text-[14.5px] font-semibold text-ink">{bot.name}</strong>
           <span class={`${MODE_TAG} ${bot.mode === "rw" ? "border-line-strong bg-subtle text-ink" : "border-hairline bg-canvas text-ink-secondary"}`}>{bot.mode}</span>
-          <span class={HANDLER_TAG} data-asset-handler={handler.session ?? "none"} title={handler.title}>{handler.label}</span>
+          <span class={handler.session ? HANDLER_TAG_ACTIVE : HANDLER_TAG} data-asset-handler={handler.session ?? "none"} title={handler.title}>{handler.label}</span>
         </div>
       </div>
       <p class="min-h-[18px] flex-1 text-[12.5px] leading-[1.5] text-ink-secondary">{bot.description.trim() || "未提供说明"}</p>
+      {handler.capabilities.length > 0 ? (
+        <span
+          class="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap font-mono text-[10.5px] text-muted"
+          data-asset-capabilities="true"
+          title={`taskHandler 能力：${handler.capabilities.join(", ")}`}
+        >
+          {handler.capabilities.join(" · ")}
+        </span>
+      ) : null}
       <div class="flex items-center justify-between gap-2 border-t border-hairline pt-1.5 text-[11.5px] text-muted">
         <span class="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap font-mono" title={meta}>{meta}</span>
         <button
@@ -84,8 +80,7 @@ function TeamAssetCard({
   presetName: string;
   onLaunch: (target: CatalogTarget) => void;
 }) {
-  const record = team as TeamWithOptionalFields;
-  const meta = optionalLabel(record, `leader:${team.leader}`, record.preset ?? presetName);
+  const meta = assetMeta(`leader:${team.leader}`, presetName);
   return (
     <article class={CARD} data-asset-card="true" data-asset-kind="team" data-asset-name={team.name}>
       <div class="flex items-center justify-between gap-2">

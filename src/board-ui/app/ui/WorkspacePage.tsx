@@ -7,7 +7,7 @@ import { WorkspaceAssetsTab } from "../../widgets/workspace-page/WorkspaceAssets
 import { WorkspaceRunsTab } from "../../widgets/workspace-page/WorkspaceRunsTab.js";
 
 const PAGE_WIDTH = "mx-auto flex min-h-0 w-full max-w-[1240px] flex-1 flex-col";
-const SCROLL = "min-h-0 flex-1 overflow-y-auto bg-canvas px-[22px] pt-6 pb-20 max-[820px]:px-[14px]";
+const PAGE_VIEWPORT = "flex min-h-0 flex-1 flex-col overflow-y-auto [scrollbar-gutter:stable] bg-canvas px-[22px] pt-1.5 pb-6 max-[820px]:px-[14px]";
 
 export function WorkspacePage({
   tab,
@@ -34,10 +34,10 @@ export function WorkspacePage({
   onOpenTerminal: (address: string) => void;
   onToast: (message: string, kind?: "ok" | "error") => void;
 }) {
-  if (tab === "files") {
-    return (
-      <div class="flex min-h-0 flex-1 flex-col bg-canvas px-[22px] max-[820px]:px-0">
-        <div class={`${PAGE_WIDTH} min-h-0 overflow-hidden`} data-page-content="true">
+  return (
+    <div class={PAGE_VIEWPORT} data-workspace-viewport="true" data-workspace-view={tab}>
+      <div class={PAGE_WIDTH} data-page-content="true" data-workspace-panel={tab}>
+        {tab === "files" ? (
           <FilesWorkspace
             selectedWorkspace={selectedWorkspace}
             hostHome={hostHome}
@@ -46,14 +46,7 @@ export function WorkspacePage({
             onOpenQuickLaunch={onOpenQuickLaunch}
             onToast={onToast}
           />
-        </div>
-      </div>
-    );
-  }
-  return (
-    <div class={SCROLL}>
-      <div class={PAGE_WIDTH} data-page-content="true" data-workspace-panel={tab}>
-        {tab === "assets" ? (
+        ) : tab === "assets" ? (
           <WorkspaceAssetsTab home={workspace} onLaunchTarget={onLaunchTarget} />
         ) : (
           <WorkspaceRunsTab home={workspace} terminals={terminals} onOpenTerminal={onOpenTerminal} />

@@ -437,6 +437,21 @@ export function useFsBrowser(home: string | null) {
     void fetchAndApplyDir(context, path, "manual");
   };
 
+  const refreshTree = () => {
+    const current = stateRef.current;
+    const context = requestContext(current);
+    if (!context) return;
+    const paths = new Set<string>([ROOT_DIR]);
+    for (const path of current.expanded) {
+      if (path === ROOT_DIR) continue;
+      if (current.dirs[path] || dirCacheRef.current.get(context.home, path)) paths.add(path);
+    }
+    const ordered = [...paths].sort(
+      (left, right) => left.split("/").length - right.split("/").length || (left < right ? -1 : left > right ? 1 : 0),
+    );
+    for (const path of ordered) void fetchAndApplyDir(context, path, "manual");
+  };
+
   const openFile = (path: string) => {
     const current = stateRef.current;
     const context = requestContext(current);
@@ -470,5 +485,5 @@ export function useFsBrowser(home: string | null) {
     void loadPreviewForeground(context, previewPath);
   };
 
-  return { state, live, toggleDir, refreshDir, openFile, closeFile, retryPreview };
+  return { state, live, toggleDir, refreshDir, refreshTree, openFile, closeFile, retryPreview };
 }

@@ -57,18 +57,15 @@ test("target entry launches from the files view and opens an interactive termina
   const fixture = await createOfflineUi(t);
   const { env } = fixture;
   const tree = await openFilesView(env);
-  const workspaceSelect = env.findByAttribute("aria-label", "切换文件工作区");
-  workspaceSelect.value = fixture.work;
-  env.fire(workspaceSelect, "change");
-  await waitFor("workspace selection", () => workspaceSelect.value === fixture.work);
 
-  const betaChip = await waitFor("bot beta quick launch chip", () =>
-    env.findByAttribute("data-quick-launch-target", "bot:beta"));
-  env.click(betaChip);
+  const launchButton = await waitFor("preview header launch entry", () =>
+    env.findByAttribute("data-fs-preview-launch", "true"));
+  env.click(launchButton);
   const modal = await waitFor("quick launch modal", () => env.findByAttribute("data-quick-launch-modal", "true"));
   assert.ok(modal);
   const cwdText = env.findByAttribute("data-quick-launch-cwd", "true");
   assert.equal(cwdText.textContent.trim(), fixture.work);
+  await selectModalTarget(env, "beta");
   const previewButton = modal.querySelectorAll("button").find(button => button.textContent.trim() === "预览");
   env.click(previewButton);
   await waitFor("preview summary", () => env.findByAttribute("data-quick-launch-preview", "ready"));
@@ -85,7 +82,7 @@ test("target entry launches from the files view and opens an interactive termina
   assert.equal(env.findByAttribute("data-quick-launch-modal", "true"), null, "modal closes after launch");
   assert.ok(env.findByAttribute("role", "tree"), "file tree stays mounted in the same view");
   assert.ok(env.root.contains(tree));
-  assert.equal(workspaceSelect.value, fixture.work, "selected workspace stays unchanged");
+  assert.ok(env.findByAttribute("data-workspace-nav", fixture.work), "selected workspace stays unchanged");
   assert.equal(env.findByAttribute("aria-label", "终端检视器").textContent.includes("t9990"), false);
   await waitFor("interactive drawer state", () => env.findByAttribute("data-state", "interactive"));
 });
@@ -108,6 +105,12 @@ test("directory entries prefill workspace, directory and kind and reuse the laun
   const fixture = await createOfflineUi(t);
   const { env } = fixture;
   await openFilesView(env);
+  env.click(await waitFor("preview header launch entry", () => env.findByAttribute("data-fs-preview-launch", "true")));
+  const rootModal = await waitFor("root launch modal", () => env.findByAttribute("data-quick-launch-modal", "true"));
+  assert.equal(env.findByAttribute("data-quick-launch-cwd", "true").textContent.trim(), fixture.work);
+  assert.match(rootModal.textContent, /从目录出发/);
+  env.fire(env.window, "keydown", { key: "Escape", bubbles: true, cancelable: true });
+  await waitFor("root modal closed by Escape", () => env.findByAttribute("data-quick-launch-modal", "true") === null);
   await expandRow(env, "src");
   await waitFor("src index row", () => findRow(env, "src/index.ts"));
 
@@ -152,14 +155,16 @@ test("directory entries prefill workspace, directory and kind and reuse the laun
   env.click(env.findByAttribute("aria-label", "关闭终端检视器"));
   await waitFor("team drawer closed", () => env.findByAttribute("aria-label", "终端检视器") === null);
 
-  const rootBot = env.findByAttribute("data-fs-root-launch", "bot");
-  assert.ok(rootBot);
-  env.click(rootBot);
-  const rootModal = await waitFor("root launch modal", () => env.findByAttribute("data-quick-launch-modal", "true"));
-  assert.equal(env.findByAttribute("data-quick-launch-cwd", "true").textContent.trim(), fixture.work);
-  assert.match(rootModal.textContent, /从目录出发/);
+  const hoverLaunch = await waitFor("directory hover launch entry", () =>
+    findRow(env, "src")?.querySelector("[data-fs-dir-launch]"));
+  assert.ok(hoverLaunch);
+  assert.equal(hoverLaunch.getAttribute("title"), "在此目录启动 Bot");
+  env.click(hoverLaunch);
+  const hoverModal = await waitFor("directory hover launch modal", () => env.findByAttribute("data-quick-launch-modal", "true"));
+  assert.equal(env.findByAttribute("data-quick-launch-kind", "bot").getAttribute("aria-selected"), "true");
+  assert.equal(env.findByAttribute("data-quick-launch-cwd", "true").textContent.trim(), join(fixture.work, "src"));
   env.fire(env.window, "keydown", { key: "Escape", bubbles: true, cancelable: true });
-  await waitFor("modal closed by Escape", () => env.findByAttribute("data-quick-launch-modal", "true") === null);
+  await waitFor("hover modal closed by Escape", () => env.findByAttribute("data-quick-launch-modal", "true") === null);
 
   const tree = env.findByAttribute("role", "tree");
   tree.focus();
@@ -221,11 +226,13 @@ test("SSE refreshes expanded directories, hot-updates and reports deleted previe
     name: "gamma", description: "Gamma added", mode: "ro", source: "shared", spawn: "forbidden",
   });
   writeFileSync(join(work, ".herdr-bots", "marker.json"), "{}\n");
-  await waitFor("catalog chip refresh", () => env.findByAttribute("data-quick-launch-target", "bot:gamma"));
-  assert.ok(env.sseEvents.some(event => {
+  await waitFor("catalog changed event", () => env.sseEvents.some(event => {
     if (event.type !== "fs") return false;
     try { return JSON.parse(event.data).catalogChanged === true; } catch { return false; }
-  }), "catalog manifest change emits a catalogChanged fs event");
+  }));
+  env.click(await waitFor("assets tab", () => env.findByAttribute("data-workspace-tab", "assets")));
+  await waitFor("catalog card refresh", () => env.findAll(env.root, element =>
+    element.getAttribute("data-asset-card") === "true" && element.getAttribute("data-asset-name") === "gamma")[0]);
 });
 
 test("overflow events reconcile every expanded directory, refresh the open preview and reconnects re-report watches", async t => {
@@ -351,10 +358,10 @@ test("manual directory refresh updates or flags the open preview in heavy and ca
   heavy.env.click(findRow(heavy.env, "node_modules/pkg/index.js").querySelector('[role="treeitem"]'));
   await waitFor("heavy preview initial", () => heavy.env.root.textContent.includes("module.exports = 1"));
   writeFileSync(join(heavy.work, "node_modules", "pkg", "index.js"), "module.exports = 2;\n");
-  heavy.env.click(findRow(heavy.env, "node_modules/pkg").querySelector('button[aria-label="刷新目录 node_modules/pkg"]'));
+  await refreshTree(heavy.env);
   await waitFor("heavy preview refreshed", () => heavy.env.root.textContent.includes("module.exports = 2"), 5000);
   rmSync(join(heavy.work, "node_modules", "pkg", "index.js"));
-  heavy.env.click(findRow(heavy.env, "node_modules/pkg").querySelector('button[aria-label="刷新目录 node_modules/pkg"]'));
+  await refreshTree(heavy.env);
   await waitFor("heavy preview deletion notice", () => heavy.env.root.textContent.includes("文件不存在或已被删除"), 5000);
 
   const capped = await createOfflineUi(t, { fsWatchLimit: 1 });
@@ -364,7 +371,7 @@ test("manual directory refresh updates or flags the open preview in heavy and ca
   capped.env.click(findRow(capped.env, "src/index.ts").querySelector('[role="treeitem"]'));
   await waitFor("capped preview initial", () => capped.env.root.textContent.includes("export const hello = 'world'"));
   writeFileSync(join(capped.work, "src", "index.ts"), "export const manual = 7;\n");
-  capped.env.click(findRow(capped.env, "src").querySelector('button[aria-label="刷新目录 src"]'));
+  await refreshTree(capped.env);
   await waitFor("capped preview refreshed", () => capped.env.root.textContent.includes("export const manual = 7;"), 5000);
 });
 
@@ -400,7 +407,7 @@ test("watch degradation labels heavy, cap-reached and unsupported directories an
   await waitFor("cap reached label", () =>
     findRow(capped.env, "src")?.querySelector('[data-fs-watch-state="cap-reached"]'));
   const beforeRefresh = capped.env.requests.filter(entry => entry.url.includes("/api/fs/tree") && entry.url.includes("path=src")).length;
-  capped.env.click(findRow(capped.env, "src").querySelector('button[aria-label="刷新目录 src"]'));
+  await refreshTree(capped.env);
   await waitFor("manual refresh after cap", () =>
     capped.env.requests.filter(entry => entry.url.includes("/api/fs/tree") && entry.url.includes("path=src")).length > beforeRefresh);
   assert.ok(findRow(capped.env, "src/index.ts"));
@@ -411,8 +418,8 @@ test("watch degradation labels heavy, cap-reached and unsupported directories an
     unsupported.env.findByAttribute("data-fs-watch-root", "true"));
   assert.equal(banner.getAttribute("data-fs-watch-state"), "unsupported");
   const beforeRootRefresh = unsupported.env.requests.filter(entry => entry.url.includes("/api/fs/tree") && /[?&]path=&?$/.test(entry.url)).length;
-  const refresh = banner.querySelectorAll("button").find(button => button.textContent.includes("刷新"));
-  unsupported.env.click(refresh);
+  assert.equal(banner.querySelectorAll("button").length, 0, "root watch banner has no duplicate refresh button");
+  await refreshTree(unsupported.env);
   await waitFor("manual root refresh", () =>
     unsupported.env.requests.filter(entry => entry.url.includes("/api/fs/tree") && /[?&]path=&?$/.test(entry.url)).length > beforeRootRefresh);
 });
@@ -602,10 +609,6 @@ test("large trees virtualize rows, keep scroll and selection stable, position me
   rootTree.scrollTop = 0;
   env.fire(rootTree, "scroll");
   await waitFor("src row back in viewport", () => findRow(env, "src"));
-  const workspaceSelect = env.findByAttribute("aria-label", "切换文件工作区");
-  workspaceSelect.value = work;
-  env.fire(workspaceSelect, "change");
-  await waitFor("selected workspace", () => workspaceSelect.value === work);
   await expandRow(env, "src");
   await waitFor("src restored children", () => findRow(env, "src/index.ts"));
   await waitFor("expanded paths persisted", () => {
@@ -619,7 +622,7 @@ test("large trees virtualize rows, keep scroll and selection stable, position me
   const refreshed = await fixture.remount();
   const restoredTree = await openFilesView(refreshed);
   await waitFor("restored src expansion", () => findRow(refreshed, "src/index.ts"), 6000);
-  assert.equal(refreshed.findByAttribute("aria-label", "切换文件工作区").value, work);
+  assert.ok(refreshed.findByAttribute("data-fs-tree-head", "true")?.textContent.includes(work));
   assert.equal(findRow(refreshed, "docs"), null, "removed directories are silently dropped");
   await waitFor("sanitized expanded paths", () => {
     const raw = refreshed.localStorage.getItem(FS_UI_STORAGE_KEY);
@@ -732,16 +735,22 @@ async function openRawWatchLease(t, info) {
 }
 
 async function launchBetaAndWaitDrawer(env) {
-  const betaChip = await waitFor("bot beta quick launch chip", () =>
-    env.findByAttribute("data-quick-launch-target", "bot:beta"));
-  env.click(betaChip);
+  const launchEntry = await waitFor("preview header launch entry", () =>
+    env.findByAttribute("data-fs-preview-launch", "true"));
+  env.click(launchEntry);
   const modal = await waitFor("quick launch modal", () => env.findByAttribute("data-quick-launch-modal", "true"));
+  await selectModalTarget(env, "beta");
   env.click(modalButton(env, "预览"));
   await waitFor("preview summary", () => env.findByAttribute("data-quick-launch-preview", "ready"));
   env.click(modal.querySelector('[data-quick-launch-submit="true"]'));
   const drawer = await waitFor("drawer opens", () => env.findByAttribute("aria-label", "终端检视器"));
   await waitFor("interactive drawer state", () => env.findByAttribute("data-state", "interactive"));
   return drawer;
+}
+
+async function refreshTree(env) {
+  const button = await waitFor("tree header refresh", () => env.findByAttribute("data-fs-tree-refresh", "true"));
+  env.click(button);
 }
 
 test("leaving the files view immediately releases watcher and config-watcher refs on the same SSE lease and re-entering resubscribes", async t => {
@@ -905,9 +914,7 @@ test("delayed stale declarations across fast leave/re-enter and workspace switch
   await openFilesView(env);
   await expandRow(env, "docs");
   await waitFor("docs child", () => findRow(env, "docs/guide.md"));
-  await waitFor("workspace two appears in selector", () =>
-    env.findByAttribute("aria-label", "切换文件工作区")
-      .querySelectorAll("option").some(option => option.textContent.includes("work-two")) ? true : null);
+  await waitFor("workspace two appears in sidebar", () => env.findByAttribute("data-workspace-nav", workTwo));
   control.predicate = body => body?.home === work && Array.isArray(body?.paths) && body.paths.includes("docs");
   // Trigger a fresh declaration for the current expanded set so the gate captures it.
   await expandRow(env, "src");
@@ -921,11 +928,9 @@ test("delayed stale declarations across fast leave/re-enter and workspace switch
   await waitFor("tree unmounted while old declaration is delayed", () => env.findByAttribute("role", "tree") === null);
   await openFilesView(env);
   await waitFor("tree remounted", () => env.findByAttribute("role", "tree"));
-  const select = await waitFor("workspace selector after remount", () =>
-    env.findByAttribute("aria-label", "切换文件工作区"));
-  select.value = workTwo;
-  env.fire(select, "change");
-  await waitFor("switched to workspace two", () => select.value === workTwo);
+  const workspaceTwoNav = await waitFor("workspace two nav after remount", () =>
+    env.findByAttribute("data-workspace-nav", workTwo));
+  env.click(workspaceTwoNav);
   await waitFor("workspace two root row", () => findRow(env, "two.txt"));
 
   control.release();

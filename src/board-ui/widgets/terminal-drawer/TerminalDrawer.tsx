@@ -17,8 +17,8 @@ const MODE_BTN_IDLE = "bg-transparent text-muted";
 const INSPECTOR_BASE = "fixed top-0 right-0 z-[55] flex h-screen flex-col border-l border-hairline bg-surface shadow-float";
 const INSPECTOR_DEFAULT = "w-[min(920px,92vw)] max-[820px]:w-screen";
 const INSPECTOR_EXPANDED = "w-screen max-w-screen";
-const INSPECTOR_DOCKED_DEFAULT = "w-[min(920px,calc(100vw-452px))] min-[1181px]:w-[min(920px,calc(100vw-534px))]";
-const INSPECTOR_DOCKED_EXPANDED = "w-[calc(100vw-452px)] min-[1181px]:w-[calc(100vw-534px)]";
+const INSPECTOR_DOCKED_DEFAULT = "w-[min(920px,calc(100vw-458px))] min-[1181px]:w-[min(920px,calc(100vw-512px))]";
+const INSPECTOR_DOCKED_EXPANDED = "w-[calc(100vw-458px)] min-[1181px]:w-[calc(100vw-512px)]";
 
 export function TerminalDrawer({
   terminal,
