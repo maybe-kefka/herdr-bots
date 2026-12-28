@@ -67,6 +67,13 @@ export function isArchivedItem(item: BoardItem): boolean {
   return !isOpenItem(item) && !isDelivering(item) && !isFailedItem(item);
 }
 
+export function reconcileItemUpdate(current: BoardItem | undefined, incoming: BoardItem): BoardItem {
+  if (!current) return incoming;
+  if (current.delivery?.status === "delivered" && incoming.delivery?.status !== "delivered") return current;
+  if (current.status === "answered" && incoming.status === "open") return current;
+  return incoming;
+}
+
 export function sortItems(list: BoardItem[]): BoardItem[] {
   return list.slice().sort((a, b) => {
     const byTime = String(b.createdAt).localeCompare(String(a.createdAt));
