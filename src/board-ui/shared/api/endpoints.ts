@@ -1,4 +1,4 @@
-import { api } from "./client.js";
+import { api, ApiError } from "./client.js";
 import type {
   FsFilePreviewResponse, FsTreeResponse, FsWatchResponse,
 } from "../../../board/shared/fs-tree.js";
@@ -230,7 +230,7 @@ export async function fetchFsTree(
   }
   if (!response.ok) {
     const record = data as { error?: string } | null;
-    throw new Error(record?.error || `HTTP ${response.status}`);
+    throw new ApiError(record?.error || `HTTP ${response.status}`, response.status);
   }
   return { status: 200, etag: response.headers.get("etag"), data: data as FsTreeResponse };
 }

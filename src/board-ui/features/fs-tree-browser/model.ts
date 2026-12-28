@@ -18,6 +18,7 @@ export interface FsPreviewState {
   readonly status: "loading" | "ready" | "error";
   readonly data: FsFilePreviewResponse | null;
   readonly error: string | null;
+  readonly missing?: boolean;
 }
 
 export interface FsBrowserState {
@@ -238,10 +239,41 @@ export function failPreviewLoad(
   context: FsRequestContext,
   path: string,
   message: string,
+  options: { missing?: boolean } = {},
 ): FsBrowserState {
   if (!matchesContext(state, context)) return state;
   if (state.preview?.path !== path) return state;
-  return { ...state, preview: { path, status: "error", data: null, error: message } };
+  return {
+    ...state,
+    preview: {
+      path,
+      status: "error",
+      data: null,
+      error: message,
+      ...(options.missing ? { missing: true } : {}),
+    },
+  };
+}
+
+export function previewDataEqual(a: FsFilePreviewResponse, b: FsFilePreviewResponse): boolean {
+  if (a === b) return true;
+  if (a.kind !== b.kind || a.mime !== b.mime || a.size !== b.size) return false;
+  if ((a.mtimeMs ?? null) !== (b.mtimeMs ?? null)) return false;
+  if (a.kind === "text") return (a.content ?? "") === (b.content ?? "");
+  return (a.rawUrl ?? "") === (b.rawUrl ?? "");
+}
+
+export function applyPreviewRefresh(
+  state: FsBrowserState,
+  context: FsRequestContext,
+  path: string,
+  data: FsFilePreviewResponse,
+): FsBrowserState {
+  if (!matchesContext(state, context)) return state;
+  if (state.preview?.path !== path) return state;
+  const previous = state.preview;
+  if (previous.status === "ready" && previous.data && previewDataEqual(previous.data, data)) return state;
+  return { ...state, preview: { path, status: "ready", data, error: null } };
 }
 
 export function closePreview(state: FsBrowserState): FsBrowserState {
@@ -351,4 +383,54 @@ export function restoreExpandedPaths(state: FsBrowserState, paths: readonly stri
     expanded.add(path);
   }
   return { ...state, expanded };
+}
+
+function parentPath(path: string): string {
+  const index = path.lastIndexOf("/");
+  return index < 0 ? ROOT_DIR : path.slice(0, index);
+}
+
+function pruneExpandedAgainstDir(state: FsBrowserState, dirPath: string): FsBrowserState {
+  const dir = state.dirs[dirPath];
+  if (!dir || dir.status !== "ready" || dir.truncated) return state;
+  const childDirs = new Set<string>();
+  for (const entry of dir.entries) {
+    if (entry.kind === "dir") childDirs.add(entry.path);
+  }
+  const missing = new Set<string>();
+  for (const path of state.expanded) {
+    if (!path || path === ROOT_DIR) continue;
+    if (parentPath(path) === dirPath && !childDirs.has(path)) missing.add(path);
+  }
+  if (missing.size === 0) return state;
+  const expanded = new Set<string>([ROOT_DIR]);
+  for (const path of state.expanded) {
+    if (!path || path === ROOT_DIR || missing.has(path)) continue;
+    let dropped = false;
+    for (const root of missing) {
+      if (path.startsWith(`${root}/`)) {
+        dropped = true;
+        break;
+      }
+    }
+    if (!dropped) expanded.add(path);
+  }
+  return { ...state, expanded };
+}
+
+export function pruneMissingChildDirs(
+  state: FsBrowserState,
+  context: FsRequestContext,
+  dirPath: string,
+): FsBrowserState {
+  if (!matchesContext(state, context)) return state;
+  return pruneExpandedAgainstDir(state, dirPath);
+}
+
+export function pruneKnownExpandedDirs(state: FsBrowserState): FsBrowserState {
+  let next = state;
+  for (const dirPath of Object.keys(next.dirs)) {
+    next = pruneExpandedAgainstDir(next, dirPath);
+  }
+  return next;
 }
