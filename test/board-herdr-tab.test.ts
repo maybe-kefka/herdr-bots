@@ -405,7 +405,9 @@ test("foreground bots board reports hcTerminal and SIGHUP cleans up and restores
   assert.equal(report.pid, child.pid);
 
   const labeled = fake.readState().terminals.find((entry: { address: string }) => entry.address === "t-fgterm");
-  assert.equal(labeled.labels.kind, "board");
+  assert.equal(labeled.labels.kind, "user", "foreground board must keep the interactive terminal non-board");
+  assert.equal(labeled.labels.owner, "t-user");
+  assert.equal(labeled.labels.keep, "yes");
   assert.equal(labeled.labels.board_home, home);
   assert.equal(labeled.labels.board_mode, "foreground");
   const serverFile = join(home, ".herdr-bots", "runtime", "board", "server.json");
@@ -425,5 +427,7 @@ test("foreground bots board reports hcTerminal and SIGHUP cleans up and restores
   assert.equal(restored.labels.owner, "t-user");
   assert.equal(restored.labels.keep, "yes");
   assert.equal(restored.labels.board_home, undefined);
+  assert.equal(restored.labels.board_port, undefined);
+  assert.equal(restored.labels.board_host, undefined);
   assert.equal(restored.labels.board_mode, undefined);
 });

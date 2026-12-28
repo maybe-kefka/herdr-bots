@@ -53,8 +53,26 @@ function acquireStartLock(home: string, host: string, port: number): (() => void
   return null;
 }
 
-// 前台实例在 hc 终端内运行时临时标记当前终端，供其他工作区经 hc 标签发现；
-// 正常停止时恢复原有标签。默认端口上的实例还有 /api/health 兜底发现。
+function restoreForegroundLabels(
+  terminalId: string,
+  written: Record<string, string>,
+  priorLabels: Record<string, unknown>,
+  env: NodeJS.ProcessEnv | undefined,
+): void {
+  const current = hcGetTerminal(terminalId, { env, timeout: 2000 });
+  const currentLabels = current && isRecord(current.labels) ? current.labels : {};
+  const restore: string[] = [];
+  for (const [key, value] of Object.entries(written)) {
+    // 只恢复仍保留本次写入值的临时标签，避免覆盖其他进程或用户之后写入的内容。
+    if (String(currentLabels[key] ?? "") !== value) continue;
+    const previous = priorLabels[key];
+    restore.push(typeof previous === "string" && previous !== "" ? `${key}=${previous}` : `${key}=`);
+  }
+  if (restore.length) hcRun(["label", terminalId, ...restore], { env, timeout: 3000 });
+}
+
+// 前台实例在交互终端内运行时只写临时发现标签，不改写宿主 kind；宿主继续保持非 board 身份，
+// 子代理可正常回报。正常退出、SIGINT/SIGTERM/SIGHUP 时只清理或还原自身写入的临时标签。
 function labelForegroundTerminal(
   controller: BoardServerController,
   info: BoardServerInfo,
@@ -64,24 +82,19 @@ function labelForegroundTerminal(
   if (!terminalId || terminalId.includes("/") || !hcAvailable({ env })) return null;
   const prior = hcGetTerminal(terminalId, { env, timeout: 2000 });
   const priorLabels = prior && isRecord(prior.labels) ? prior.labels : {};
-  const keys = ["kind", "board_home", "board_port", "board_host", "board_mode"];
+  const written: Record<string, string> = {
+    board_home: info.home,
+    board_port: String(info.port),
+    board_host: info.host,
+    board_mode: "foreground",
+  };
   const labels = [
     "label", terminalId,
-    "kind=board",
-    `board_home=${info.home}`,
-    `board_port=${info.port}`,
-    `board_host=${info.host}`,
-    "board_mode=foreground",
+    ...Object.entries(written).map(([key, value]) => `${key}=${value}`),
   ];
   const result = hcRun(labels, { env, timeout: 3000 });
   if (result.error || result.status !== 0) return null;
-  controller.addStopHook(() => {
-    const restore = keys.map(key => {
-      const previous = priorLabels[key];
-      return typeof previous === "string" ? `${key}=${previous}` : `${key}=`;
-    });
-    hcRun(["label", terminalId, ...restore], { env, timeout: 3000 });
-  });
+  controller.addStopHook(() => restoreForegroundLabels(terminalId, written, priorLabels, env));
   return terminalId;
 }
 

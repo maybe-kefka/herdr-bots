@@ -44,9 +44,20 @@ function parseTerminalList(output: string): Array<Record<string, unknown>> | nul
 }
 
 export function hcBoardTerminals(options: HcExecOptions = {}) {
-  const res = hcRun(["ls", "--label", "kind=board", "--json"], options);
-  if (res.error || res.status !== 0) return null;
-  return parseTerminalList(res.stdout);
+  const merged = new Map<string, Record<string, unknown>>();
+  let available = false;
+  for (const filter of ["kind=board", "board_mode=foreground"]) {
+    const res = hcRun(["ls", "--label", filter, "--json"], options);
+    if (res.error || res.status !== 0) continue;
+    const terminals = parseTerminalList(res.stdout);
+    if (!terminals) continue;
+    available = true;
+    for (const terminal of terminals) {
+      const address = typeof terminal.address === "string" ? terminal.address : "";
+      if (address && !merged.has(address)) merged.set(address, terminal);
+    }
+  }
+  return available ? [...merged.values()] : null;
 }
 
 export function hcGetTerminal(id: string, options: HcExecOptions = {}): Record<string, unknown> | null {
