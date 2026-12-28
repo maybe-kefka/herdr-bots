@@ -5,6 +5,7 @@ import test from "node:test";
 import { BOTS_SKILL_MANUAL } from "../dist/workspace/skill-manual.js";
 import { FS_UI_STORAGE_KEY } from "../dist/board-ui/features/fs-tree-browser/ui-persistence.js";
 import { FS_TREE_ROW_HEIGHT, contextMenuAnchorForRow } from "../dist/board-ui/entities/fs-tree/anchor.js";
+import { resolveTerminalDrawerLayout } from "../dist/board-ui/widgets/terminal-drawer/model.js";
 import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
 import {
   createOfflineUi, expandRow, findRow, openFilesView, sleep, treePaths, waitFor,
@@ -655,6 +656,429 @@ test("tree keyboard navigation expands, enters, previews, collapses and returns 
   await waitFor("parent selected", () => selectedPath() === "docs");
   key("ArrowLeft");
   await waitFor("docs collapsed by keyboard", () => findRow(env, "docs/guide.md") === null && findRow(env, "docs"));
+});
+
+function navButton(env, label) {
+  return env.findAll(env.root, element => element.localName === "button" && element.textContent.trim() === label)[0] ?? null;
+}
+
+async function clickNav(env, label) {
+  const button = await waitFor(`nav ${label}`, () => navButton(env, label));
+  env.click(button);
+  return button;
+}
+
+async function registerWorkspace(info, home) {
+  const response = await fetch(`${info.url}/api/workspaces/register`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${info.token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ home }),
+  });
+  assert.equal(response.status, 200);
+}
+
+async function openRawWatchLease(t, info) {
+  const abort = new AbortController();
+  t.after(() => abort.abort());
+  const response = await fetch(`${info.url}/api/events`, {
+    headers: { Authorization: `Bearer ${info.token}` },
+    signal: abort.signal,
+  });
+  assert.equal(response.status, 200);
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let ready = null;
+  const events = [];
+  const pump = (async () => {
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let index;
+        while ((index = buffer.indexOf("\n\n")) >= 0) {
+          const frame = buffer.slice(0, index);
+          buffer = buffer.slice(index + 2);
+          let eventName = "message";
+          let dataLine = "";
+          for (const line of frame.split("\n")) {
+            if (line.startsWith("event:")) eventName = line.slice(6).trim();
+            else if (line.startsWith("data:")) dataLine += line.slice(5).trim();
+          }
+          if (!dataLine) continue;
+          const data = JSON.parse(dataLine);
+          if (eventName === "ready") ready = data;
+          else if (eventName === "fs") events.push(data);
+        }
+      }
+    } catch {
+      // aborted by test teardown
+    }
+  })();
+  void pump;
+  const readyFrame = await waitFor("raw SSE ready", () => ready);
+  const watch = async (home, paths) => {
+    const res = await fetch(`${info.url}/api/fs/watch`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${info.token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ clientId: readyFrame.clientId, home, paths }),
+    });
+    assert.equal(res.status, 200);
+    return res.json();
+  };
+  return { clientId: String(readyFrame.clientId), events, watch, close: () => abort.abort() };
+}
+
+async function launchBetaAndWaitDrawer(env) {
+  const betaChip = await waitFor("bot beta quick launch chip", () =>
+    env.findByAttribute("data-quick-launch-target", "bot:beta"));
+  env.click(betaChip);
+  const modal = await waitFor("quick launch modal", () => env.findByAttribute("data-quick-launch-modal", "true"));
+  env.click(modalButton(env, "预览"));
+  await waitFor("preview summary", () => env.findByAttribute("data-quick-launch-preview", "ready"));
+  env.click(modal.querySelector('[data-quick-launch-submit="true"]'));
+  const drawer = await waitFor("drawer opens", () => env.findByAttribute("aria-label", "终端检视器"));
+  await waitFor("interactive drawer state", () => env.findByAttribute("data-state", "interactive"));
+  return drawer;
+}
+
+test("leaving the files view immediately releases watcher and config-watcher refs on the same SSE lease and re-entering resubscribes", async t => {
+  const fixture = await createOfflineUi(t);
+  const { env, work, controller } = fixture;
+  await openFilesView(env);
+  await expandRow(env, "src");
+  await waitFor("src child", () => findRow(env, "src/index.ts"));
+  await waitFor("src watch declared", () => env.requests.some(entry =>
+    entry.url.includes("/api/fs/watch") && entry.status === 200 &&
+    Array.isArray(entry.body?.paths) && entry.body.paths.includes("src")));
+  await waitFor("watchers and config watchers active", () => {
+    const stats = controller.fsWatchStats();
+    return stats.watchers >= 2 && stats.configWatchers > 0 && stats.clients === 1 ? stats : null;
+  });
+  const leaseBefore = latestReadyClientId(env);
+  const beforeLeave = env.requests.length;
+  await clickNav(env, "待处理");
+  await waitFor("tree unmounted", () => env.findByAttribute("role", "tree") === null);
+  await waitFor("watchers released on same SSE lease", () => {
+    const stats = controller.fsWatchStats();
+    return stats.watchers === 0 && stats.configWatchers === 0 && stats.clients === 1 ? stats : null;
+  });
+  assert.equal(latestReadyClientId(env), leaseBefore, "leaving the files view keeps the same SSE connection lease");
+  const clearRequest = await waitFor("empty watch declaration", () =>
+    env.requests.slice(beforeLeave).find(entry =>
+      entry.url.includes("/api/fs/watch") && entry.status === 200 &&
+      entry.body?.clientId === leaseBefore && Array.isArray(entry.body?.paths) &&
+      entry.body.paths.length === 0));
+  assert.ok(clearRequest);
+
+  await clickNav(env, "文件");
+  await waitFor("files tree remounted", () => env.findByAttribute("role", "tree"));
+  await waitFor("restored src expansion after re-enter", () => findRow(env, "src/index.ts"), 6000);
+  await waitFor("watchers resubscribed after re-enter", () => {
+    const stats = controller.fsWatchStats();
+    return stats.watchers >= 2 && stats.configWatchers > 0 ? stats : null;
+  }, 6000);
+  writeFileSync(join(work, "src", "resubscribed.ts"), "export const resubscribed = true;\n");
+  await waitFor("live update after re-subscribe", () => findRow(env, "src/resubscribed.ts"), 6000);
+});
+
+test("files view exit preserves shared watchers for another real SSE lease until that client also leaves", async t => {
+  const fixture = await createOfflineUi(t);
+  const { env, work, controller, info } = fixture;
+  const other = await openRawWatchLease(t, info);
+  await other.watch(work, [""]);
+  await waitFor("other client holds root watcher", () => controller.fsWatchStats().watchers === 1);
+  await openFilesView(env);
+  await waitFor("files view shares root watcher", () => {
+    const stats = controller.fsWatchStats();
+    return stats.watchers === 1 && stats.configWatchers > 0 && stats.clients === 2 ? stats : null;
+  });
+  const leaseA = latestReadyClientId(env);
+  await waitFor("files view watch settled", () => env.requests.some(entry =>
+    entry.url.includes("/api/fs/watch") && entry.status === 200 && entry.body?.clientId === leaseA &&
+    Array.isArray(entry.body?.paths) && entry.body.paths.includes("")));
+
+  await clickNav(env, "待处理");
+  await waitFor("files view declared empty", () => env.requests.some(entry =>
+    entry.url.includes("/api/fs/watch") && entry.status === 200 && entry.body?.clientId === leaseA &&
+    Array.isArray(entry.body?.paths) && entry.body.paths.length === 0));
+  const shared = controller.fsWatchStats();
+  assert.equal(shared.watchers, 1, "root watcher stays referenced by the other SSE client");
+  assert.ok(shared.configWatchers > 0, "home config watchers stay alive for the remaining client");
+  assert.equal(shared.clients, 2);
+  writeFileSync(join(work, "shared-root.txt"), "shared\n");
+  const event = await waitFor("second client still receives fs events", () =>
+    other.events.find(entry => entry.home === work && entry.kind === "dirs"), 5000);
+  assert.ok(event.kind === "dirs" && event.dirs.includes(""));
+
+  await other.watch(work, []);
+  await waitFor("all directory and config watchers release after last client leaves", () => {
+    const stats = controller.fsWatchStats();
+    return stats.watchers === 0 && stats.configWatchers === 0 ? stats : null;
+  });
+  assert.equal(controller.fsWatchStats().clients, 2, "empty declarations keep both SSE leases alive");
+  other.close();
+  await waitFor("raw client lease released", () => controller.fsWatchStats().clients === 1 ? true : null);
+});
+
+test("delayed empty declaration during rapid leave/re-enter restores the new subscription instead of clearing it", async t => {
+  const control = { predicate: null, held: [], release: null };
+  const fixture = await createOfflineUi(t, {
+    beforeRequest: async ({ url, method, body }) => {
+      if (method !== "POST" || !url.includes("/api/fs/watch")) return;
+      const predicate = control.predicate;
+      if (!predicate || !predicate(body)) return;
+      control.predicate = null;
+      control.held.push(body);
+      await new Promise(resolve => { control.release = resolve; });
+    },
+  });
+  const { env, work, controller } = fixture;
+  await openFilesView(env);
+  await expandRow(env, "src");
+  await waitFor("src child", () => findRow(env, "src/index.ts"));
+  await waitFor("initial src subscription settled", () => {
+    const stats = controller.fsWatchStats();
+    return stats.watchers >= 2 && stats.configWatchers > 0 ? stats : null;
+  });
+  await waitFor("all watch requests settled before gate", () => {
+    const watches = env.requests.filter(entry => entry.url.includes("/api/fs/watch"));
+    return watches.length > 0 && watches.every(entry => entry.status === 200);
+  });
+
+  control.predicate = body => Array.isArray(body?.paths) && body.paths.length === 0;
+  await clickNav(env, "待处理");
+  await waitFor("empty declaration held in flight", () => control.held.length === 1 ? true : null);
+  assert.equal(control.held[0].paths.length, 0);
+
+  await clickNav(env, "文件");
+  await waitFor("files tree remounted while empty declaration is delayed", () => env.findByAttribute("role", "tree"));
+  await waitFor("restored src children while empty declaration is delayed", () => findRow(env, "src/index.ts"), 6000);
+  control.release();
+  await waitFor("new declaration sent after delayed empty response", () => env.requests.some(entry =>
+    entry.url.includes("/api/fs/watch") && entry.status === 200 &&
+    Array.isArray(entry.body?.paths) && entry.body.paths.includes("src")));
+  await waitFor("server watchers restored after delayed empty response", () => {
+    const stats = controller.fsWatchStats();
+    return stats.watchers >= 2 && stats.configWatchers > 0 ? stats : null;
+  });
+  await sleep(80);
+  assert.ok(controller.fsWatchStats().watchers >= 2, "delayed empty declaration cannot leave the re-entered view empty");
+  const lastWatch = env.requests.filter(entry => entry.url.includes("/api/fs/watch") && entry.status === 200)
+    .map(entry => entry.body).at(-1);
+  assert.ok(Array.isArray(lastWatch?.paths) && lastWatch.paths.includes("src"));
+  writeFileSync(join(work, "src", "after-empty.ts"), "export const afterEmpty = 1;\n");
+  await waitFor("live update after delayed empty recovery", () => findRow(env, "src/after-empty.ts"), 6000);
+});
+
+test("delayed stale declarations across fast leave/re-enter and workspace switches cannot resurrect old subscriptions or clear new ones", async t => {
+  const control = { predicate: null, held: [], release: null };
+  const fixture = await createOfflineUi(t, {
+    beforeRequest: async ({ url, method, body }) => {
+      if (method !== "POST" || !url.includes("/api/fs/watch")) return;
+      const predicate = control.predicate;
+      if (!predicate || !predicate(body)) return;
+      control.predicate = null;
+      control.held.push(body);
+      await new Promise(resolve => { control.release = resolve; });
+    },
+  });
+  const { env, work, root, controller, info } = fixture;
+  const workTwo = join(root, "work-two");
+  mkdirSync(join(workTwo, ".herdr-bots"), { recursive: true });
+  writeFileSync(join(workTwo, "two.txt"), "two\n");
+  await waitFor("initial SSE ready before registering workspace two", () =>
+    env.sseEvents.some(event => event.type === "ready"));
+  await registerWorkspace(info, workTwo);
+
+  await waitFor("workspace two broadcast arrives", () => env.sseEvents.some(event => {
+    if (event.type !== "workspaces") return false;
+    try {
+      const data = JSON.parse(event.data);
+      return Array.isArray(data.workspaces) && data.workspaces.includes(workTwo);
+    } catch {
+      return false;
+    }
+  }));
+  await openFilesView(env);
+  await expandRow(env, "docs");
+  await waitFor("docs child", () => findRow(env, "docs/guide.md"));
+  await waitFor("workspace two appears in selector", () =>
+    env.findByAttribute("aria-label", "切换文件工作区")
+      .querySelectorAll("option").some(option => option.textContent.includes("work-two")) ? true : null);
+  control.predicate = body => body?.home === work && Array.isArray(body?.paths) && body.paths.includes("docs");
+  // Trigger a fresh declaration for the current expanded set so the gate captures it.
+  await expandRow(env, "src");
+  await waitFor("src child before gate", () => findRow(env, "src/index.ts"));
+  await waitFor("declaration for old workspace held in flight", () => control.held.length === 1 ? true : null);
+  const heldOld = control.held[0];
+  assert.equal(heldOld.home, work);
+  assert.ok(heldOld.paths.includes("docs"));
+
+  await clickNav(env, "待处理");
+  await waitFor("tree unmounted while old declaration is delayed", () => env.findByAttribute("role", "tree") === null);
+  await clickNav(env, "文件");
+  await waitFor("tree remounted", () => env.findByAttribute("role", "tree"));
+  const select = await waitFor("workspace selector after remount", () =>
+    env.findByAttribute("aria-label", "切换文件工作区"));
+  select.value = workTwo;
+  env.fire(select, "change");
+  await waitFor("switched to workspace two", () => select.value === workTwo);
+  await waitFor("workspace two root row", () => findRow(env, "two.txt"));
+
+  control.release();
+  await waitFor("latest workspace declaration settles", () => env.requests.some(entry =>
+    entry.url.includes("/api/fs/watch") && entry.status === 200 &&
+    entry.body?.home === workTwo && Array.isArray(entry.body?.paths) && entry.body.paths.includes("")));
+  await waitFor("server converges to latest workspace subscription only", () => controller.fsWatchStats().watchers === 1);
+  await sleep(60);
+  assert.equal(controller.fsWatchStats().watchers, 1, "late old workspace declaration must not resurrect its watchers");
+  assert.ok(controller.fsWatchStats().configWatchers >= 1);
+  const watchBodies = env.requests.filter(entry => entry.url.includes("/api/fs/watch") && entry.status === 200)
+    .map(entry => entry.body);
+  const lastWatch = watchBodies.at(-1);
+  assert.equal(lastWatch?.home, workTwo);
+  assert.ok(Array.isArray(lastWatch?.paths) && lastWatch.paths.includes(""));
+  assert.equal(lastWatch.paths.includes("docs"), false);
+  writeFileSync(join(workTwo, "two-live.txt"), "live\n");
+  await waitFor("live update in switched workspace while drawer-free", () => findRow(env, "two-live.txt"), 5000);
+});
+
+test("terminal drawer geometry keeps the file tree uncovered on wide files viewports and falls back on narrow or other views", () => {
+  for (const width of [900, 1024, 1280, 1440, 1920]) {
+    const layout = resolveTerminalDrawerLayout({ viewportWidth: width, view: "files" });
+    assert.equal(layout.mode, "docked", `${width}px files view should dock`);
+    assert.equal(layout.backdrop, false);
+    assert.equal(layout.overlapsTree, false);
+    assert.ok(layout.tree);
+    assert.ok(layout.drawer.left >= layout.tree.right, `${width}px drawer starts at/after tree right edge`);
+    assert.ok(layout.drawer.width > 0);
+  }
+  const expanded = resolveTerminalDrawerLayout({ viewportWidth: 1440, view: "files", expanded: true });
+  assert.equal(expanded.mode, "docked");
+  assert.equal(expanded.overlapsTree, false);
+  for (const width of [800, 820, 899]) {
+    const layout = resolveTerminalDrawerLayout({ viewportWidth: width, view: "files" });
+    assert.equal(layout.mode, "overlay", `${width}px files view falls back to overlay`);
+    assert.equal(layout.backdrop, true);
+    assert.equal(layout.overlapsTree, true);
+  }
+  for (const width of [1280, 1920]) {
+    const layout = resolveTerminalDrawerLayout({ viewportWidth: width, view: "other" });
+    assert.equal(layout.mode, "overlay");
+    assert.equal(layout.backdrop, true);
+    assert.equal(layout.tree, null);
+  }
+});
+
+test("quick launch from files view docks the drawer beside a hit-testable, scrollable, live-updating tree with interactive terminal", async t => {
+  const fixture = await createOfflineUi(t);
+  const { env, work } = fixture;
+  await openFilesView(env);
+  await expandRow(env, "docs");
+  await waitFor("docs child", () => findRow(env, "docs/guide.md"));
+  const drawer = await launchBetaAndWaitDrawer(env);
+  assert.equal(drawer.getAttribute("data-drawer-mode"), "docked");
+  assert.match(drawer.textContent, /t9911/);
+  assert.match(drawer.textContent, /ql-beta/);
+  assert.equal(env.findAll(env.root, element => element.hasAttribute("data-terminal-backdrop")).length, 0,
+    "docked files drawer must not render a full-screen backdrop over the tree");
+  assert.equal(env.overlays().some(box => box.element.hasAttribute("data-terminal-backdrop")), false);
+  const geometry = env.treeGeometry();
+  const drawerOverlay = env.overlays().find(box => box.element.hasAttribute("data-terminal-drawer"));
+  assert.ok(geometry);
+  assert.ok(drawerOverlay, "rendered drawer exposes a fixed side panel box");
+  assert.ok(drawerOverlay.left >= geometry.tree.right, "rendered drawer starts at or after the tree right edge");
+
+  const docsHit = env.hitTestTreeRow("docs");
+  assert.ok(docsHit);
+  assert.equal(docsHit.blocked, false, "no overlay intercepts the tree row hit point");
+  assert.equal(docsHit.blocker, null);
+  assert.equal(docsHit.rowPointInside, true);
+  assert.ok(docsHit.target.getAttribute("role") === "treeitem" || docsHit.row.contains(docsHit.target));
+
+  const tree = env.findByAttribute("role", "tree");
+  tree.scrollTop = 42;
+  env.fire(tree, "scroll");
+  assert.equal(tree.scrollTop, 42, "tree scroll remains operable while drawer is open");
+  tree.scrollTop = 0;
+  env.fire(tree, "scroll");
+
+  env.clickTreeRow("src");
+  await waitFor("src expanded through real hit-tested click", () => findRow(env, "src/index.ts"));
+
+  writeFileSync(join(work, "docs", "dock-live.md"), "# Docked live\n");
+  writeFileSync(join(work, "src", "dock-src.ts"), "export const dock = 1;\n");
+  await waitFor("SSE row appears while docked drawer stays open", () =>
+    findRow(env, "docs/dock-live.md") && findRow(env, "src/dock-src.ts"), 6000);
+  await waitFor("interactive terminal stays connected after tree interactions", () =>
+    env.findByAttribute("data-state", "interactive"));
+  assert.ok(env.requests.some(entry => entry.url.includes("/api/terminals/stream") && entry.url.includes("t9911")));
+  env.click(env.findByAttribute("aria-label", "关闭终端检视器"));
+  await waitFor("drawer closed", () => env.findByAttribute("aria-label", "终端检视器") === null);
+});
+
+test("narrow files view and non-files views keep a closable overlay backdrop that intercepts tree clicks", async t => {
+  const narrow = await createOfflineUi(t, { viewportWidth: 800 });
+  await openFilesView(narrow.env);
+  const narrowDrawer = await launchBetaAndWaitDrawer(narrow.env);
+  assert.equal(narrowDrawer.getAttribute("data-drawer-mode"), "overlay");
+  const narrowBackdrop = narrow.env.findAll(narrow.env.root, element =>
+    element.getAttribute("data-terminal-backdrop") === "true")[0];
+  assert.ok(narrowBackdrop, "narrow files view keeps the full-screen backdrop");
+  const narrowHit = narrow.env.hitTestTreeRow("docs");
+  assert.ok(narrowHit);
+  assert.equal(narrowHit.blocked, true);
+  assert.ok(narrowHit.blocker.element === narrowBackdrop
+    || narrowHit.blocker.element.hasAttribute("data-terminal-drawer"));
+  narrow.env.clickTreeRow("docs");
+  await sleep(30);
+  assert.equal(findRow(narrow.env, "docs/guide.md"), null, "intercepted tree click never expanded docs");
+  assert.ok(narrow.env.findByAttribute("aria-label", "终端检视器"), "narrow overlay drawer stays open until dismissed");
+  narrow.env.click(narrow.env.findByAttribute("aria-label", "关闭终端检视器"));
+  await waitFor("narrow drawer closed by button", () =>
+    narrow.env.findByAttribute("aria-label", "终端检视器") === null);
+
+  const tight = await createOfflineUi(t, { viewportWidth: 899 });
+  await openFilesView(tight.env);
+  const tightDrawer = await launchBetaAndWaitDrawer(tight.env);
+  assert.equal(tightDrawer.getAttribute("data-drawer-mode"), "overlay");
+  const tightBackdrop = tight.env.findAll(tight.env.root, element =>
+    element.getAttribute("data-terminal-backdrop") === "true")[0];
+  assert.ok(tightBackdrop, "insufficient-width files view keeps the overlay backdrop");
+  const tightHit = tight.env.hitTestTreeRow("docs");
+  assert.ok(tightHit);
+  assert.equal(tightHit.blocked, true);
+  const maskPoint = tight.env.elementFromPoint(20, 100);
+  assert.equal(maskPoint, tightBackdrop, "hit testing resolves the exposed backdrop at narrow widths");
+  tight.env.click(maskPoint);
+  await waitFor("tight overlay drawer closes via backdrop hit", () =>
+    tight.env.findByAttribute("aria-label", "终端检视器") === null);
+
+  const inbox = await createOfflineUi(t);
+  const launchEntry = await waitFor("top strip quick launch entry", () =>
+    inbox.env.findAll(inbox.env.root, element =>
+      element.localName === "button" && element.textContent.trim() === "快捷启动")[0]);
+  inbox.env.click(launchEntry);
+  const target = await waitFor("catalog beta target", () =>
+    inbox.env.findByAttribute("data-catalog-target", "bot:beta"));
+  inbox.env.click(target);
+  const modal = await waitFor("quick launch modal", () => inbox.env.findByAttribute("data-quick-launch-modal", "true"));
+  inbox.env.click(modalButton(inbox.env, "预览"));
+  await waitFor("preview summary", () => inbox.env.findByAttribute("data-quick-launch-preview", "ready"));
+  inbox.env.click(modal.querySelector('[data-quick-launch-submit="true"]'));
+  const inboxDrawer = await waitFor("inbox drawer opens", () => inbox.env.findByAttribute("aria-label", "终端检视器"));
+  assert.equal(inboxDrawer.getAttribute("data-drawer-mode"), "overlay");
+  const inboxBackdrop = await waitFor("inbox backdrop", () =>
+    inbox.env.findAll(inbox.env.root, element =>
+      element.getAttribute("data-terminal-backdrop") === "true")[0]);
+  assert.ok(inboxBackdrop);
+  const inboxMaskPoint = inbox.env.elementFromPoint(20, 100);
+  assert.equal(inboxMaskPoint, inboxBackdrop, "non-files overlay backdrop receives clicks outside the drawer");
+  inbox.env.click(inboxMaskPoint);
+  await waitFor("overlay backdrop closes inbox drawer", () =>
+    inbox.env.findByAttribute("aria-label", "终端检视器") === null);
 });
 
 test("board guides document the files view, realtime leases, caches, virtual tree, quick launch and offline check", () => {

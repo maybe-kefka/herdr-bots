@@ -805,7 +805,142 @@ class BrowserEventSource {
   }
 }
 
-export function createBrowserEnv({ baseUrl, token, appJs, html = "", storage: providedStorage, beforeRequest }) {
+function classTokensOf(element) {
+  return String(element?.getAttribute?.("class") ?? "").split(/\s+/).filter(Boolean);
+}
+
+function parseCssLength(raw, vw) {
+  const text = String(raw).replace(/\s+/g, "");
+  let index = 0;
+  const number = () => {
+    const match = /^\d+(?:\.\d+)?/.exec(text.slice(index));
+    if (!match) throw new Error(`unsupported css length ${text}`);
+    index += match[0].length;
+    const value = Number(match[0]);
+    if (text.startsWith("vw", index)) { index += 2; return value * vw / 100; }
+    if (text.startsWith("px", index)) { index += 2; return value; }
+    return value;
+  };
+  const factor = () => {
+    if (text[index] === "(") {
+      index += 1;
+      const value = expr();
+      if (text[index] === ")") index += 1;
+      return value;
+    }
+    if (text.startsWith("min(", index)) {
+      index += 4;
+      const args = [expr()];
+      while (text[index] === ",") { index += 1; args.push(expr()); }
+      if (text[index] === ")") index += 1;
+      return Math.min(...args);
+    }
+    if (text.startsWith("calc(", index)) {
+      index += 5;
+      const value = expr();
+      if (text[index] === ")") index += 1;
+      return value;
+    }
+    return number();
+  };
+  const term = () => {
+    let value = factor();
+    for (;;) {
+      if (text[index] === "*") { index += 1; value *= factor(); }
+      else if (text[index] === "/") { index += 1; value /= factor(); }
+      else return value;
+    }
+  };
+  const expr = () => {
+    let value = term();
+    for (;;) {
+      if (text[index] === "+") { index += 1; value += term(); }
+      else if (text[index] === "-") { index += 1; value -= term(); }
+      else return value;
+    }
+  };
+  return expr();
+}
+
+function responsiveWidthToken(tokens, vw) {
+  let base = null;
+  let chosen = null;
+  let chosenBound = -1;
+  for (const token of tokens) {
+    const match = /^(?:(max|min)-\[(\d+)px\]:)?w-(.+)$/.exec(token);
+    if (!match) continue;
+    const kind = match[1];
+    const bound = Number(match[2]);
+    const rawValue = match[3];
+    let value = null;
+    if (rawValue === "screen") value = vw;
+    else if (rawValue.startsWith("[") && rawValue.endsWith("]")) {
+      try { value = parseCssLength(rawValue.slice(1, -1), vw); } catch { value = null; }
+    }
+    if (value === null) continue;
+    if (!kind) base = value;
+    else if (kind === "max" && vw <= bound && bound >= chosenBound) { chosen = value; chosenBound = bound; }
+    else if (kind === "min" && vw >= bound && bound >= chosenBound) { chosen = value; chosenBound = bound; }
+  }
+  return chosen ?? base;
+}
+
+function fixedOverlayBox(element, vw, vh) {
+  const tokens = classTokensOf(element);
+  if (!tokens.includes("fixed")) return null;
+  let zIndex = 0;
+  for (const token of tokens) {
+    const match = /^z-\[(\d+)\]$/.exec(token) ?? /^z-(\d+)$/.exec(token);
+    if (match) zIndex = Number(match[1]);
+  }
+  if (tokens.includes("inset-0")) {
+    return { element, zIndex, left: 0, top: 0, right: vw, bottom: vh, width: vw, height: vh };
+  }
+  const width = responsiveWidthToken(tokens, vw);
+  if (width === null) return null;
+  const height = vh;
+  if (tokens.includes("right-0")) {
+    return { element, zIndex, left: vw - width, top: 0, right: vw, bottom: height, width, height };
+  }
+  return null;
+}
+
+function gridColumnWidth(element, vw, fallback) {
+  const tokens = classTokensOf(element);
+  let base = null;
+  let chosen = null;
+  let chosenBound = -1;
+  for (const token of tokens) {
+    const match = /^(?:(max|min)-\[(\d+)px\]:)?grid-cols-\[(\d+(?:\.\d+)?)px/.exec(token);
+    if (!match) continue;
+    const kind = match[1];
+    const bound = Number(match[2]);
+    const value = Number(match[3]);
+    if (!kind) base = value;
+    else if (kind === "max" && vw <= bound && bound >= chosenBound) { chosen = value; chosenBound = bound; }
+    else if (kind === "min" && vw >= bound && bound >= chosenBound) { chosen = value; chosenBound = bound; }
+  }
+  return chosen ?? base ?? fallback;
+}
+
+function filesTreeGeometry(doc, vw, vh) {
+  const section = doc.querySelector('section[aria-label="工作区文件树"]');
+  if (!section) return null;
+  if (vw <= 820) {
+    return { section, tree: { left: 0, top: 0, right: vw, bottom: vh, width: vw, height: vh } };
+  }
+  const sidebar = doc.querySelector('aside[aria-label="导航与工作区"]');
+  const root = sidebar?.parentElement ?? null;
+  const sidebarWidth = gridColumnWidth(root, vw, 214);
+  const treeWidth = gridColumnWidth(section.parentElement, vw, 320);
+  const top = 150;
+  return {
+    section,
+    tree: { left: sidebarWidth, top, right: sidebarWidth + treeWidth, bottom: vh, width: treeWidth, height: Math.max(0, vh - top) },
+  };
+}
+
+export function createBrowserEnv({ baseUrl, token, appJs, html = "", storage: providedStorage, beforeRequest, viewportWidth = 1280, viewportHeight = 800 }) {
   const doc = new MiniDocument();
   const timers = trackedTimers();
   const sources = new Set();
@@ -885,10 +1020,10 @@ export function createBrowserEnv({ baseUrl, token, appJs, html = "", storage: pr
       },
       back() {}, forward() {}, go() {},
     },
-    innerWidth: 1280,
-    innerHeight: 800,
-    outerWidth: 1280,
-    outerHeight: 800,
+    innerWidth: viewportWidth,
+    innerHeight: viewportHeight,
+    outerWidth: viewportWidth,
+    outerHeight: viewportHeight,
     devicePixelRatio: 1,
     isSecureContext: true,
     scrollX: 0,
@@ -1164,6 +1299,80 @@ export function createBrowserEnv({ baseUrl, token, appJs, html = "", storage: pr
   env.findById = id => doc.getElementById(id);
   env.querySelector = selector => doc.querySelector(selector);
   env.queryAll = selector => doc.querySelectorAll(selector);
+  // 最小布局/命中模型：解析渲染树中的固定遮罩与抽屉类名，再按文件树几何判断点击落点。
+  const viewportMetrics = () => ({
+    width: Number(windowObject.innerWidth) || 0,
+    height: Number(windowObject.innerHeight) || 0,
+  });
+  env.overlays = () => {
+    const { width, height } = viewportMetrics();
+    const result = [];
+    let order = 0;
+    for (const element of doc.querySelectorAll("*")) {
+      const box = fixedOverlayBox(element, width, height);
+      if (!box) continue;
+      result.push({ ...box, order });
+      order += 1;
+    }
+    return result;
+  };
+  env.treeGeometry = () => {
+    const { width, height } = viewportMetrics();
+    return filesTreeGeometry(doc, width, height);
+  };
+  env.hitTestTreeRow = path => {
+    const { width, height } = viewportMetrics();
+    const geometry = filesTreeGeometry(doc, width, height);
+    if (!geometry) return null;
+    const rows = geometry.section.querySelectorAll("[data-fs-path]");
+    const row = rows.find(element => element.getAttribute("data-fs-path") === String(path)) ?? null;
+    if (!row) return null;
+    const index = rows.indexOf(row);
+    const treeElement = geometry.section.querySelector('[role="tree"]');
+    const scrollTop = Number(treeElement?.scrollTop ?? 0);
+    const x = geometry.tree.left + Math.min(120, Math.max(12, geometry.tree.width / 2));
+    const y = geometry.tree.top + index * 28 + 14 - scrollTop;
+    const point = { x, y };
+    const blockers = env.overlays()
+      .filter(box => point.x >= box.left && point.x <= box.right && point.y >= box.top && point.y <= box.bottom)
+      .sort((left, right) => right.zIndex - left.zIndex || right.order - left.order);
+    const blocker = blockers[0] ?? null;
+    const rowPointInside = point.x >= geometry.tree.left && point.x <= geometry.tree.right
+      && point.y >= geometry.tree.top && point.y <= geometry.tree.bottom;
+    const target = blocker ? blocker.element : (row.querySelector('[role="treeitem"]') ?? row);
+    return {
+      row,
+      point,
+      tree: geometry.tree,
+      rowPointInside,
+      blocker,
+      blocked: Boolean(blocker),
+      target,
+    };
+  };
+  env.elementFromPoint = (x, y) => {
+    const { width, height } = viewportMetrics();
+    const blockers = env.overlays()
+      .map(box => ({ ...box, box: fixedOverlayBox(box.element, width, height) }))
+      .filter(entry => entry.box && x >= entry.box.left && x <= entry.box.right && y >= entry.box.top && y <= entry.box.bottom)
+      .sort((left, right) => right.zIndex - left.zIndex || right.order - left.order);
+    if (blockers[0]) return blockers[0].element;
+    const geometry = filesTreeGeometry(doc, width, height);
+    if (!geometry) return null;
+    const treeElement = geometry.section.querySelector('[role="tree"]');
+    const scrollTop = Number(treeElement?.scrollTop ?? 0);
+    const rows = geometry.section.querySelectorAll("[data-fs-path]");
+    if (x < geometry.tree.left || x > geometry.tree.right || y < geometry.tree.top || y > geometry.tree.bottom) return null;
+    const index = Math.floor((y - geometry.tree.top + scrollTop) / 28);
+    const row = rows[index] ?? null;
+    return row ? (row.querySelector('[role="treeitem"]') ?? row) : null;
+  };
+  env.clickTreeRow = path => {
+    const hit = env.hitTestTreeRow(path);
+    if (!hit) throw new Error(`tree row not found: ${path}`);
+    env.click(hit.target);
+    return hit;
+  };
   return env;
 }
 

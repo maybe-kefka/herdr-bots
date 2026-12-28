@@ -487,6 +487,7 @@ export function App() {
             jumpToItem(id);
           }}
           onToast={message => showToast(message)}
+          docked={view === "files"}
         />
       ) : null}
       <QuickLaunchModal session={quickLaunch.session} onClose={quickLaunch.closeQuickLaunch} onLaunched={quickLaunch.handleLaunched} />

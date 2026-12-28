@@ -23,7 +23,7 @@ import {
 import {
   defaultUiStorage, loadHomeExpandedPaths, saveHomeExpandedPaths,
 } from "./ui-persistence.js";
-import { createFsWatchDispatcher } from "./watch-sync.js";
+import { openFsWatchLease, resetSharedFsWatch, type FsWatchLease } from "./watch-sync.js";
 
 type DirLoadMode = "initial" | "revalidate" | "manual";
 
@@ -72,11 +72,11 @@ export function useFsBrowser(home: string | null) {
     setLive(next);
   };
 
-  const watchDispatcherRef = useRef<ReturnType<typeof createFsWatchDispatcher> | null>(null);
-  if (!watchDispatcherRef.current) {
-    watchDispatcherRef.current = createFsWatchDispatcher({
-      request: requestFsWatch, liveRef, stateRef, applyLive: next => applyLive(next), apply: next => apply(next),
-    });
+  const watchLeaseRef = useRef<FsWatchLease | null>(null);
+  if (!watchLeaseRef.current) {
+    watchLeaseRef.current = openFsWatchLease({
+      liveRef, stateRef, applyLive: next => applyLive(next), apply: next => apply(next),
+    }, requestFsWatch);
   }
 
   const flushPersistedPaths = () => {
@@ -339,7 +339,7 @@ export function useFsBrowser(home: string | null) {
 
   useEffect(() => () => {
     flushPersistedPaths();
-    watchDispatcherRef.current?.reset();
+    watchLeaseRef.current?.release();
   }, []);
 
   useEffect(() => {
@@ -369,6 +369,7 @@ export function useFsBrowser(home: string | null) {
       }
       if (update.type === "disconnect") {
         applyLive(detachFsClient(liveRef.current));
+        resetSharedFsWatch();
         return;
       }
       const currentState = stateRef.current;
@@ -400,14 +401,14 @@ export function useFsBrowser(home: string | null) {
   }, []);
 
   useEffect(() => {
-    const dispatcher = watchDispatcherRef.current;
-    if (!dispatcher) return;
-    if (!live.clientId || !home) {
-      dispatcher.reset();
+    const lease = watchLeaseRef.current;
+    if (!lease || !live.clientId) return;
+    if (!home) {
+      lease.declare(live.clientId, null, []);
       return;
     }
     if (state.home !== home) return;
-    dispatcher.declare(live.clientId, home, declaredFsWatchPaths(state.expanded));
+    lease.declare(live.clientId, home, declaredFsWatchPaths(state.expanded));
   }, [home, live.clientId, state.home, state.expanded]);
 
   const toggleDir = (path: string) => {
