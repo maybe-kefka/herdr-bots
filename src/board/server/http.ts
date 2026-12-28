@@ -56,7 +56,9 @@ export async function readJsonBody(req: IncomingMessage): Promise<Record<string,
   return parsed;
 }
 
-export function sendJson(res: ServerResponse, status: number, payload: unknown): void {
+export function sendJson(
+  res: ServerResponse, status: number, payload: unknown, extraHeaders: Record<string, string> = {},
+): void {
   if (res.writableEnded) return;
   const body = `${JSON.stringify(payload)}\n`;
   res.writeHead(status, {
@@ -66,6 +68,7 @@ export function sendJson(res: ServerResponse, status: number, payload: unknown):
     "X-Frame-Options": "DENY",
     "Referrer-Policy": "no-referrer",
     "Content-Length": Buffer.byteLength(body).toString(),
+    ...extraHeaders,
   });
   res.end(body);
 }

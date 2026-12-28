@@ -115,13 +115,14 @@ const IMAGE_MIME_BY_EXTENSION: Record<string, string> = {
   ".avif": "image/avif",
 };
 
-interface BoardFileClassification {
+export interface PreviewFileClassification {
   kind: BoardFilePreviewKind;
   mime: string;
   limit: number;
 }
 
-function classifyBoardFile(path: string): BoardFileClassification {
+// Shared by board item file previews and the workspace fs preview route.
+export function classifyPreviewFile(path: string): PreviewFileClassification {
   const mime = IMAGE_MIME_BY_EXTENSION[extname(path).toLowerCase()];
   if (mime) return { kind: "image", mime, limit: BOARD_IMAGE_PREVIEW_LIMIT };
   return { kind: "text", mime: "text/plain; charset=utf-8", limit: BOARD_PREVIEW_LIMIT };
@@ -130,7 +131,7 @@ function classifyBoardFile(path: string): BoardFileClassification {
 function inspectBoardFile(home: string, id: string, path: string): {
   canonical: string;
   size: number;
-  classification: BoardFileClassification;
+  classification: PreviewFileClassification;
 } {
   let item: BoardItem;
   try {
@@ -157,21 +158,23 @@ function inspectBoardFile(home: string, id: string, path: string): {
     throw new BoardFilePreviewError("file not found", 404);
   }
   if (!info.isFile()) throw new BoardFilePreviewError("not a regular file", 403);
-  return { canonical, size: info.size, classification: classifyBoardFile(canonical) };
+  return { canonical, size: info.size, classification: classifyPreviewFile(canonical) };
 }
 
-function boardFileLimitMessage(classification: BoardFileClassification): string {
+function boardFileLimitMessage(classification: PreviewFileClassification): string {
   const limitMb = classification.limit / (1024 * 1024);
   return classification.kind === "image"
     ? `Image preview limit exceeded: images are limited to ${limitMb} MiB (${limitMb} MB).`
     : `Text preview limit exceeded: text and code files are limited to ${limitMb} MiB (${limitMb} MB).`;
 }
 
-function assertBoardFileLimit(size: number, classification: BoardFileClassification): void {
+export function assertPreviewFileLimit(size: number, classification: PreviewFileClassification): void {
   if (size > classification.limit) {
     throw new BoardFilePreviewError(boardFileLimitMessage(classification), 413, classification.limit);
   }
 }
+
+const assertBoardFileLimit = assertPreviewFileLimit;
 
 export interface BoardFilePreview {
   path: string;

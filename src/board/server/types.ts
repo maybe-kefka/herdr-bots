@@ -28,6 +28,7 @@ export interface CreateBoardServerOptions {
   livenessEnabled?: boolean;
   livenessIdleDebounceMs?: number;
   livenessCheckIntervalMs?: number;
+  fsTreeLimit?: number;
 }
 
 export interface BoardSessionLease {

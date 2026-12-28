@@ -26,6 +26,8 @@ const ICONS: Record<string, ComponentChildren> = {
   maximize: <><path d="M2.75 6V2.75H6M10 2.75h3.25V6M13.25 10v3.25H10M6 13.25H2.75V10" /></>,
   chevronDown: <path d="M4 6l4 4 4-4" />,
   branch: <><circle cx="4.5" cy="3.75" r="1.5" /><circle cx="4.5" cy="12.25" r="1.5" /><circle cx="11.5" cy="6" r="1.5" /><path d="M4.5 5.25v5.5" /><path d="M11.5 7.5c0 2.25-2 3.25-7 3.25" /></>,
+  folder: <><path d="M2 4.5a1 1 0 0 1 1-1h3l1.4 1.5H13a1 1 0 0 1 1 1v5.5a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V4.5z" /></>,
+  link: <><path d="M6.5 9.5l3-3" /><path d="M8.5 4.75l1.25-1.25a2.5 2.5 0 0 1 3.5 3.5L12 8.25" /><path d="M7.5 11.25L6.25 12.5a2.5 2.5 0 0 1-3.5-3.5L4 7.75" /></>,
 };
 
 export type IconName = keyof typeof ICONS;

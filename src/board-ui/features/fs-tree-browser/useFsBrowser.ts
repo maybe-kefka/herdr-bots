@@ -1,0 +1,114 @@
+import { useEffect, useRef, useState } from "preact/hooks";
+import { fetchFsFile, fetchFsTree } from "../../shared/api/endpoints.js";
+import {
+  acceptDirNotModified, acceptDirResponse, acceptPreviewResponse, beginDirLoad, beginPreviewLoad,
+  closePreview, collapseDir, createFsBrowserState, expandDir, failDirLoad, failPreviewLoad, isExpanded,
+  matchesContext, requestContext, ROOT_DIR, selectFile, switchHome,
+  type FsBrowserState, type FsRequestContext,
+} from "./model.js";
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+export function useFsBrowser(home: string | null) {
+  const [state, setState] = useState<FsBrowserState>(() => createFsBrowserState(null));
+  const stateRef = useRef(state);
+
+  const apply = (next: FsBrowserState) => {
+    if (next === stateRef.current) return;
+    stateRef.current = next;
+    setState(next);
+  };
+
+  const reloadDir = async (
+    context: FsRequestContext, path: string, options: { force?: boolean } = {},
+  ): Promise<void> => {
+    const current = stateRef.current;
+    if (!matchesContext(current, context)) return;
+    const cached = current.dirs[path];
+    if (!options.force && (cached?.status === "ready" || cached?.status === "loading")) return;
+    const next = beginDirLoad(current, context, path);
+    apply(next);
+    try {
+      const result = await fetchFsTree(context.home, path, { ifNoneMatch: cached?.etag ?? null });
+      if (!matchesContext(stateRef.current, context)) return;
+      if (result.status === 304) {
+        apply(acceptDirNotModified(stateRef.current, context, path, result.etag));
+        return;
+      }
+      if (result.data) {
+        apply(acceptDirResponse(stateRef.current, context, path, result.data, { etag: result.etag }));
+      }
+    } catch (error) {
+      if (!matchesContext(stateRef.current, context)) return;
+      apply(failDirLoad(stateRef.current, context, path, errorMessage(error)));
+    }
+  };
+
+  const loadPreview = async (context: FsRequestContext, path: string): Promise<void> => {
+    const next = beginPreviewLoad(stateRef.current, context, path);
+    apply(next);
+    try {
+      const data = await fetchFsFile(context.home, path);
+      if (!matchesContext(stateRef.current, context)) return;
+      apply(acceptPreviewResponse(stateRef.current, context, path, data));
+    } catch (error) {
+      if (!matchesContext(stateRef.current, context)) return;
+      apply(failPreviewLoad(stateRef.current, context, path, errorMessage(error)));
+    }
+  };
+
+  useEffect(() => {
+    const switched = switchHome(stateRef.current, home);
+    if (switched !== stateRef.current) apply(switched);
+    const context = requestContext(stateRef.current);
+    if (!context) return;
+    void reloadDir(context, ROOT_DIR, { force: true });
+  }, [home]);
+
+  const toggleDir = (path: string) => {
+    const current = stateRef.current;
+    if (!current.home) return;
+    if (isExpanded(current, path)) {
+      apply(collapseDir(current, path));
+      return;
+    }
+    const expanded = expandDir(current, path);
+    apply(expanded);
+    const context = requestContext(expanded);
+    if (!context) return;
+    const cached = expanded.dirs[path];
+    if (!cached || cached.status === "error") void reloadDir(context, path);
+  };
+
+  const refreshDir = (path: string) => {
+    const current = stateRef.current;
+    const context = requestContext(current);
+    if (!context) return;
+    void reloadDir(context, path, { force: true });
+  };
+
+  const openFile = (path: string) => {
+    const current = stateRef.current;
+    const context = requestContext(current);
+    if (!context) return;
+    if (current.preview?.path === path && current.preview.status === "ready") return;
+    apply(selectFile(current, path));
+    void loadPreview(context, path);
+  };
+
+  const closeFile = () => {
+    apply(closePreview(stateRef.current));
+  };
+
+  const retryPreview = () => {
+    const current = stateRef.current;
+    const context = requestContext(current);
+    const previewPath = current.preview?.path;
+    if (!context || !previewPath) return;
+    void loadPreview(context, previewPath);
+  };
+
+  return { state, toggleDir, refreshDir, openFile, closeFile, retryPreview };
+}
