@@ -50,8 +50,8 @@ export function App() {
   const stream = useBoardStream({ onError: reportApiError, onReset: () => setAnchorId(null) });
   const {
     hostHome, workspaces, defaultWorkspace, defaultWorkspaceError, workspaceEntries, items, terminals,
-    terminalsAvailable, artifacts, sseConnected, lifecycle, beginLocalMutation, updateItemLocal,
-    refreshTerminals, refreshArtifacts, applyWorkspaceSnapshot,
+    terminalsAvailable, artifacts, tasks, sseConnected, lifecycle, beginLocalMutation, updateItemLocal,
+    applyTaskLocal, refreshTerminals, refreshArtifacts, applyWorkspaceSnapshot,
   } = stream;
   const drafts = useBoardDrafts();
   const filePreview = useFilePreview({ onError: reportApiError });
@@ -212,6 +212,7 @@ export function App() {
           view={view}
           listHeading={listHeading}
           artifacts={artifacts}
+          tasks={tasks}
           listItems={listItems}
           selected={selected}
           selectedKey={selectedKeyActual}
@@ -254,6 +255,7 @@ export function App() {
           onOpenTerminal={openTerminal}
           onJumpItem={jumpToItem}
           onToast={showToast}
+          onTaskUpdated={applyTaskLocal}
           onRefreshTerminals={async () => { beginLocalMutation(); await refreshTerminals(); }}
           onTerminalsCleaned={ids => { setSelectedTerminalId(current => (current && ids.includes(current) ? null : current)); }}
         />

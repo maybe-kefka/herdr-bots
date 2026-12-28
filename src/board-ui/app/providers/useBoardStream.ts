@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import {
-  fetchArtifactsSnapshot, fetchItemsSnapshot, fetchTerminalsSnapshot, fetchWorkspaces, type BoardLifecyclePayload,
-  type BoardWorkspaceEntry, type BoardWorkspacesPayload,
+  fetchArtifactsSnapshot, fetchItemsSnapshot, fetchTasks, fetchTerminalsSnapshot, fetchWorkspaces,
+  type BoardLifecyclePayload, type BoardWorkspaceEntry, type BoardWorkspacesPayload,
 } from "../../shared/api/endpoints.js";
 import { DEFAULT_LIFECYCLE, mergeLifecycle, type BoardLifecycle } from "../../shared/lib/lifecycle.js";
 import { sortItems } from "../../entities/ask-item/model.js";
 import type { BoardItem } from "../../entities/ask-item/types.js";
 import type { TerminalView } from "../../entities/terminal/types.js";
 import type { ArtifactView } from "../../entities/artifact/types.js";
+import type { TaskRecord } from "../../entities/task/types.js";
 import {
   createSnapshotFenceState, reconcileArtifactsSnapshot, reconcileItemsSnapshot, reconcileTerminalsSnapshot,
   type SnapshotFenceState,
@@ -28,12 +29,14 @@ export function useBoardStream({ onError, onReset }: { onError: (error: unknown)
   const [terminals, setTerminals] = useState<TerminalView[]>([]);
   const [terminalsAvailable, setTerminalsAvailable] = useState(true);
   const [artifacts, setArtifacts] = useState<ArtifactView[]>([]);
+  const [tasks, setTasks] = useState<TaskRecord[]>([]);
   const [sseConnected, setSseConnected] = useState(false);
   const [lifecycle, setLifecycle] = useState<BoardLifecycle>(DEFAULT_LIFECYCLE);
   const itemsRef = useRef<BoardItem[]>([]);
   const terminalsRef = useRef<TerminalView[]>([]);
   const terminalsAvailableRef = useRef(true);
   const artifactsRef = useRef<ArtifactView[]>([]);
+  const tasksRef = useRef<TaskRecord[]>([]);
   const itemsFenceRef = useRef<SnapshotFenceState>(createSnapshotFenceState());
   const terminalsFenceRef = useRef<SnapshotFenceState>(createSnapshotFenceState());
   const artifactsFenceRef = useRef<SnapshotFenceState>(createSnapshotFenceState());
@@ -46,6 +49,7 @@ export function useBoardStream({ onError, onReset }: { onError: (error: unknown)
   terminalsRef.current = terminals;
   terminalsAvailableRef.current = terminalsAvailable;
   artifactsRef.current = artifacts;
+  tasksRef.current = tasks;
 
   const nextStamp = () => {
     const next = Math.max(Date.now(), stampRef.current + 1);
@@ -143,6 +147,26 @@ export function useBoardStream({ onError, onReset }: { onError: (error: unknown)
     setTerminalsAvailable(result.available);
   };
 
+  const sortTasks = (list: TaskRecord[]) => [...list].sort((left, right) =>
+    right.createdAt.localeCompare(left.createdAt) || left.id.localeCompare(right.id));
+
+  const applyTaskLocal = (task: TaskRecord) => {
+    const index = tasksRef.current.findIndex(entry => entry.id === task.id);
+    const next = index >= 0
+      ? tasksRef.current.map((entry, position) => (position === index ? task : entry))
+      : [task, ...tasksRef.current];
+    const sorted = sortTasks(next);
+    tasksRef.current = sorted;
+    setTasks(sorted);
+  };
+
+  const applyTasks = (data: { tasks?: TaskRecord[] } | null) => {
+    if (!data || !Array.isArray(data.tasks)) return;
+    const sorted = sortTasks(data.tasks);
+    tasksRef.current = sorted;
+    setTasks(sorted);
+  };
+
   const beginLocalMutation = () => {
     const stamp = nextStamp();
     itemsFenceRef.current = { ...itemsFenceRef.current, lastMutationAt: stamp };
@@ -190,17 +214,19 @@ export function useBoardStream({ onError, onReset }: { onError: (error: unknown)
     const loadInitial = async () => {
       const requestedAt = nextStamp();
       try {
-        const [ws, itemData, termData, artifactData] = await Promise.all([
+        const [ws, itemData, termData, artifactData, taskData] = await Promise.all([
           fetchWorkspaces(),
           fetchItemsSnapshot<BoardItem>(),
           fetchTerminalsSnapshot<TerminalView>("all"),
           fetchArtifactsSnapshot<ArtifactView>(),
+          fetchTasks(),
         ]);
         if (disposed) return;
         applyWorkspaces(ws);
         applyItems(itemData, requestedAt);
         applyTerminals(termData, requestedAt);
         applyArtifacts(artifactData, requestedAt);
+        applyTasks(taskData);
       } catch (error) {
         onErrorRef.current(error);
       }
@@ -213,6 +239,7 @@ export function useBoardStream({ onError, onReset }: { onError: (error: unknown)
       void refreshTerminals();
       const artifactsRequestedAt = nextStamp();
       void fetchArtifactsSnapshot<ArtifactView>().then(data => applyArtifacts(data, artifactsRequestedAt)).catch(() => undefined);
+      void fetchTasks().then(data => applyTasks(data)).catch(() => undefined);
     };
 
     if (typeof EventSource === "undefined") {
@@ -269,6 +296,13 @@ export function useBoardStream({ onError, onReset }: { onError: (error: unknown)
       applyArtifacts(data, nextStamp());
     };
     source.addEventListener("artifacts", handleArtifactsEvent);
+    const handleTasksEvent = (event: Event) => {
+      const data = parseSseData<{ tasks?: TaskRecord[]; task?: TaskRecord; reason?: unknown }>(event);
+      if (!data) return;
+      if (Array.isArray(data.tasks)) applyTasks(data);
+      else if (data.task) applyTaskLocal(data.task);
+    };
+    source.addEventListener("tasks", handleTasksEvent);
     const timer = setInterval(() => {
       if (source.readyState !== 1) poll();
     }, 5000);
@@ -282,8 +316,8 @@ export function useBoardStream({ onError, onReset }: { onError: (error: unknown)
 
   return {
     hostHome, workspaces, defaultWorkspace, defaultWorkspaceSource, defaultWorkspaceError, workspaceEntries,
-    items, terminals, terminalsAvailable, artifacts, sseConnected, lifecycle,
-    beginLocalMutation, updateItemLocal, refreshTerminals, refreshArtifacts,
+    items, terminals, terminalsAvailable, artifacts, tasks, sseConnected, lifecycle,
+    beginLocalMutation, updateItemLocal, applyTaskLocal, refreshTerminals, refreshArtifacts,
     applyWorkspaceSnapshot: applyWorkspaces,
   };
 }

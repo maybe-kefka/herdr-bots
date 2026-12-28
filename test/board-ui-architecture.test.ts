@@ -14,6 +14,9 @@ const ALLOWED_SHARED_MODULES = new Set([
   "terminal-scroll.ts",
   "terminal-tree.ts",
   "terminal-stream.ts",
+  "task-attachments.ts",
+  "task-handlers.ts",
+  "tasks.ts",
 ]);
 const ALLOWED_PACKAGES = new Set(["preact", "preact/hooks", "@xterm/xterm", "@xterm/addon-fit"]);
 

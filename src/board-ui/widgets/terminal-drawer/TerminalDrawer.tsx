@@ -14,7 +14,7 @@ import { resolveTerminalDrawerLayout } from "./model.js";
 const MODE_BTN_BASE = "inline-flex cursor-pointer items-center justify-center rounded-[4px] border-0 px-2 py-[3px] text-[12.5px] leading-[1.25] font-medium whitespace-nowrap shadow-none transition-[background-color,color] duration-[140ms] ease-out disabled:cursor-not-allowed disabled:opacity-[0.45] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus";
 const MODE_BTN_ACTIVE = "bg-surface font-semibold text-ink";
 const MODE_BTN_IDLE = "bg-transparent text-muted";
-const INSPECTOR_BASE = "fixed top-0 right-0 z-[55] flex h-screen flex-col border-l border-hairline bg-surface shadow-float";
+const INSPECTOR_BASE = "fixed top-0 right-0 z-[75] flex h-screen flex-col border-l border-hairline bg-surface shadow-float";
 const INSPECTOR_DEFAULT = "w-[min(920px,92vw)] max-[820px]:w-screen";
 const INSPECTOR_EXPANDED = "w-screen max-w-screen";
 const INSPECTOR_DOCKED_DEFAULT = "w-[min(920px,calc(100vw-458px))] min-[1181px]:w-[min(920px,calc(100vw-512px))]";
@@ -83,7 +83,7 @@ export function TerminalDrawer({
     <>
       {layout.backdrop ? (
         <div
-          class="fixed inset-0 z-[45] bg-[rgba(15,23,42,0.28)]"
+          class="fixed inset-0 z-[74] bg-[rgba(15,23,42,0.28)]"
           data-terminal-backdrop="true"
           aria-hidden="true"
           onClick={onClose}

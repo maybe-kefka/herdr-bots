@@ -45,8 +45,8 @@ export function readBody(req: IncomingMessage, limit = 1_000_000): Promise<strin
   });
 }
 
-export async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
-  const text = await readBody(req);
+export async function readJsonBody(req: IncomingMessage, limit = 1_000_000): Promise<Record<string, unknown>> {
+  const text = await readBody(req, limit);
   if (!text.trim()) return {};
   let parsed: unknown;
   try { parsed = JSON.parse(text); } catch {

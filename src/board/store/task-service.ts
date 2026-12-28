@@ -3,14 +3,17 @@ import {
   checkTaskPermission, resolveTaskActor, type TaskActor, type TaskRecord,
 } from "../shared/tasks.js";
 import { resolve } from "node:path";
-import { statSync } from "node:fs";
+import { rmSync, statSync } from "node:fs";
 import { isInsideDir, sameBoardHome } from "./paths.js";
 import {
   TaskStoreError, addUserFollowup, appendOwnerLaunchFailure,
   attachOwnerTerminal, createTaskRecord, currentTaskOwner as storeCurrentOwner, doneTaskRecord,
-  handoffTaskRecord, linkParentSubtask, readTask, replaceOwnerForRollback, replyTaskRecord,
+  handoffTaskRecord, linkParentSubtask, newTaskId, readTask, replaceOwnerForRollback, replyTaskRecord,
   resumeOwnerRecord, taskDirFor, writeTask,
 } from "./tasks.js";
+import {
+  prepareTaskAttachments, writeTaskAttachmentFiles, type TaskAttachmentUpload,
+} from "./task-attachments.js";
 import {
   launchTaskOwner, resolveDefaultRouter, resolveTaskHandler, sendTaskTerminalMessage,
   taskTerminalLive, type TaskLaunchExecutor,
@@ -102,6 +105,7 @@ export interface CreateTaskEntryInput {
   readonly parentTaskId?: string | null;
   readonly files?: readonly string[];
   readonly artifacts?: readonly string[];
+  readonly attachments?: readonly TaskAttachmentUpload[];
 }
 
 export async function createTaskEntry(
@@ -110,6 +114,7 @@ export async function createTaskEntry(
 ): Promise<TaskRecord> {
   const catalog = context.catalog;
   const env = context.env ?? process.env;
+  const attachments = prepareTaskAttachments(input.attachments);
   const explicitHandler = Boolean(input.handler && input.handler.trim());
   const handler = explicitHandler
     ? resolveTaskHandler(catalog, input.handler!, input.handlerWorkspace)
@@ -132,8 +137,10 @@ export async function createTaskEntry(
     parentTask = readTask(context.home, input.parentTaskId);
     if (parentTask.status === "done") throw new TaskStoreError("Parent task is already done", 409, "done");
   }
+  const taskId = newTaskId();
   const task = createTaskRecord({
     home: context.home,
+    id: taskId,
     title: input.title,
     prompt: input.prompt ?? "",
     summary: input.summary ?? "",
@@ -145,9 +152,15 @@ export async function createTaskEntry(
     route: explicitHandler ? "direct" : "router",
     source: context.source ?? "cli",
     parentTaskId: input.parentTaskId ?? null,
-    files: input.files ?? [],
+    files: [...(input.files ?? []), ...attachments.map(attachment => attachment.storageName)],
     artifacts: input.artifacts ?? [],
   });
+  try {
+    writeTaskAttachmentFiles(context.home, task.id, attachments);
+  } catch (error) {
+    rmSync(taskDirFor(context.home, task.id), { recursive: true, force: true });
+    throw error;
+  }
   if (parentTask) linkParentSubtask(context.home, parentTask, task);
   const launch = await launchTaskOwner({
     home: context.home,

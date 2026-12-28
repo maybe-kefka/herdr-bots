@@ -1,6 +1,6 @@
 import { useEffect, useState } from "preact/hooks";
 import {
-  fetchTasksSnapshot, type BoardTaskSummary, type LaunchPreviewResponse, type QuickLaunchResponse,
+  fetchTasks, type LaunchPreviewResponse, type QuickLaunchResponse, type TaskRecord,
 } from "../../shared/api/endpoints.js";
 import { baseName } from "../../shared/lib/path.js";
 import { BTN_BASE, BTN_DEFAULT, BTN_GHOST, BTN_PRIMARY, BTN_SM, FIELD_CONTROL, SEG_BTN, SEG_BTN_ACTIVE, SEG_BTN_IDLE, SEG_CONTROL } from "../../shared/ui/classes.js";
@@ -196,7 +196,7 @@ function AdvancedSection({
 }: {
   state: QuickLaunchState;
   presets: readonly string[];
-  tasks: readonly BoardTaskSummary[];
+  tasks: readonly TaskRecord[];
   targetMode: "ro" | "rw" | null;
   onPatch: (patch: {
     mode?: QuickLaunchState["mode"];
@@ -326,11 +326,11 @@ function QuickLaunchDialog({
   const launching = state.launchState.status === "launching";
   const ready = buildLaunchRequestBody(state) !== null;
   const canSubmit = ready && state.preview.status === "ready" && !launching;
-  const [tasks, setTasks] = useState<BoardTaskSummary[]>([]);
+  const [tasks, setTasks] = useState<TaskRecord[]>([]);
 
   useEffect(() => {
     let alive = true;
-    void fetchTasksSnapshot()
+    void fetchTasks()
       .then(snapshot => {
         if (!alive) return;
         setTasks(snapshot.tasks.filter(task => task.status !== "done"));

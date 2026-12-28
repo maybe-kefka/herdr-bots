@@ -13,7 +13,7 @@ import {
 import type { LaunchPreviewResponse, QuickLaunchResponse } from "../dist/board-ui/shared/api/endpoints.js";
 import type { WorkspaceCatalogPayload } from "../dist/board-ui/entities/workspace-catalog/types.js";
 import { joinWorkspacePath, relativeToWorkspace } from "../dist/board-ui/shared/lib/path.js";
-import { fetchTasksSnapshot, requestLaunchPreview, requestQuickLaunch } from "../dist/board-ui/shared/api/endpoints.js";
+import { fetchTasks, requestLaunchPreview, requestQuickLaunch } from "../dist/board-ui/shared/api/endpoints.js";
 
 const UI_ROOT = join(PACKAGE_ROOT, "src", "board-ui");
 const BUNDLED_DIR = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "assets", "board");
@@ -271,7 +271,7 @@ test("quick launch endpoints post strict JSON bodies and propagate API errors", 
     await assert.rejects(() => requestQuickLaunch({ kind: "bot", home: "/ws", cwd: "/ws", bot: "alpha" }), /Cannot widen a read-only target to rw/);
 
     response = { status: 200, body: { tasks: [{ id: "task-1", title: "Demo" }] } as unknown as LaunchPreviewResponse };
-    const tasks = await fetchTasksSnapshot();
+    const tasks = await fetchTasks();
     assert.equal(tasks.tasks[0]?.id, "task-1");
     const taskCall = calls.find(call => call.input === "/api/tasks");
     assert.ok(taskCall);
@@ -333,7 +333,7 @@ test("quick launch UI wires shared modal, directory launch entries and same-view
   assert.match(endpoints, /requestLaunchPreview/);
   assert.match(endpoints, /requestQuickLaunch/);
   assert.match(endpoints, /\/api\/tasks/);
-  assert.match(endpoints, /fetchTasksSnapshot/);
+  assert.match(endpoints, /fetchTasks/);
 
   assert.match(picker, /fetchFsTree/);
   assert.match(picker, /data-directory-picker="true"/);

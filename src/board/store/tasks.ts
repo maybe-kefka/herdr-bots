@@ -27,7 +27,7 @@ function nowIso(): string {
   return new Date().toISOString();
 }
 
-function newTaskId(): string {
+export function newTaskId(): string {
   return `task-${Date.now().toString(36)}-${randomBytes(4).toString("hex")}`;
 }
 
