@@ -12,5 +12,5 @@
     "noEmit": true,
     "types": []
   },
-  "include": ["src/board-ui/**/*.ts", "src/board-ui/**/*.tsx", "src/board-ui/**/*.d.ts", "src/board/shared/catalog.ts", "src/board/shared/fs-tree.ts", "src/board/shared/launch.ts", "src/board/shared/markdown.ts", "src/board/shared/terminal-scroll.ts", "src/board/shared/terminal-tree.ts", "src/board/shared/terminal-stream.ts"]
+  "include": ["src/board-ui/**/*.ts", "src/board-ui/**/*.tsx", "src/board-ui/**/*.d.ts", "src/board/shared/catalog.ts", "src/board/shared/fs-tree.ts", "src/board/shared/launch.ts", "src/board/shared/markdown.ts", "src/board/shared/terminal-scroll.ts", "src/board/shared/terminal-tree.ts", "src/board/shared/terminal-stream.ts", "src/board/shared/task-attachments.ts", "src/board/shared/task-handlers.ts", "src/board/shared/tasks.ts"]
 }

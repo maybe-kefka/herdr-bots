@@ -6,11 +6,56 @@ import type {
   BoardWorkspaceEntry, BoardWorkspacesPayload, WorkspaceCatalogPayload,
 } from "../../../board/shared/catalog.js";
 import type { QuickLaunchPreviewResult, QuickLaunchReceipt } from "../../../board/shared/launch.js";
+import type { TaskRecord } from "../../../board/shared/tasks.js";
+import type { TaskHandlerCatalogPayload } from "../../../board/shared/task-handlers.js";
 
 export type {
   BoardWorkspaceEntry, BoardWorkspacesPayload, WorkspaceCatalogBot, WorkspaceCatalogIssue,
   WorkspaceCatalogPayload, WorkspaceCatalogTeam, WorkspaceCatalogTeamRole,
 } from "../../../board/shared/catalog.js";
+export type { TaskRecord } from "../../../board/shared/tasks.js";
+export type { TaskHandlerCatalogPayload, TaskHandlerEntry } from "../../../board/shared/task-handlers.js";
+
+export interface TaskAttachmentUploadPayload {
+  name: string;
+  mime: string;
+  data: string;
+}
+
+export interface CreateBoardTaskRequest {
+  title: string;
+  prompt?: string;
+  summary?: string;
+  scope?: string | null;
+  handler?: string;
+  workspace?: string;
+  originWorkspace?: string;
+  cwd?: string;
+  parentTaskId?: string | null;
+  attachments?: TaskAttachmentUploadPayload[];
+}
+
+export function fetchTaskHandlerCatalog(): Promise<TaskHandlerCatalogPayload> {
+  return api<TaskHandlerCatalogPayload>("/api/task-handlers");
+}
+
+export function fetchTasks(): Promise<{ tasks: TaskRecord[] }> {
+  return api<{ tasks: TaskRecord[] }>("/api/tasks");
+}
+
+export function createBoardTask(body: CreateBoardTaskRequest): Promise<TaskRecord> {
+  return api<TaskRecord>("/api/tasks", { method: "POST", body });
+}
+
+export function requestTaskFollowup(taskId: string, message: string): Promise<TaskRecord> {
+  return api<TaskRecord>(`/api/tasks/${encodeURIComponent(taskId)}/followup`, { method: "POST", body: { message } });
+}
+
+export function requestTaskDone(taskId: string, result?: string): Promise<TaskRecord> {
+  return api<TaskRecord>(`/api/tasks/${encodeURIComponent(taskId)}/done`, {
+    method: "POST", body: result?.trim() ? { result: result.trim() } : {},
+  });
+}
 
 export interface BoardWorkspaceMutationPayload extends BoardWorkspacesPayload {
   added?: boolean;

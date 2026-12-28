@@ -1,14 +1,165 @@
-const PAGE_WIDTH = "mx-auto flex min-h-0 w-full max-w-[1240px] flex-1 flex-col";
+import { useEffect, useState } from "preact/hooks";
+import {
+  BTN_BASE, BTN_PRIMARY, EMPTY_STATE, SEG_BTN, SEG_BTN_ACTIVE, SEG_BTN_IDLE, SEG_CONTROL,
+} from "../../shared/ui/classes.js";
+import { Icon } from "../../shared/ui/Icon.js";
+import {
+  filterTasks, layoutTaskFeed, TASK_FILTERS, taskOwner, taskOwnerLabel, taskPrimaryImage,
+  taskStatusMeta, taskTimelineEventCount,
+} from "../../entities/task/model.js";
+import type { TaskFilter, TaskRecord } from "../../entities/task/types.js";
+import { PublishTaskModal } from "../../features/publish-task/PublishTaskModal.js";
+import { TaskDetailModal } from "../../features/task-detail/TaskDetailModal.js";
 
-export function TasksWorkspace() {
+const PAGE_WIDTH = "mx-auto flex min-h-0 w-full max-w-[1240px] flex-1 flex-col";
+const PAGE_VIEWPORT = "flex min-h-0 flex-1 flex-col overflow-y-auto bg-canvas px-[22px] pt-4 pb-20 max-[820px]:px-[14px]";
+const CARD_BASE = "flex cursor-pointer flex-col overflow-hidden rounded-[16px] border border-hairline bg-surface text-left shadow-card transition-[border-color,box-shadow,transform] duration-[160ms] ease-out hover:-translate-y-0.5 hover:border-line-strong hover:shadow-float";
+const CARD_OWNER = "inline-flex min-w-0 items-center gap-1.5 overflow-hidden text-ellipsis whitespace-nowrap text-[12px] text-ink-secondary";
+
+function currentViewportWidth(): number {
+  return typeof window !== "undefined" && Number.isFinite(window.innerWidth) ? window.innerWidth : 1240;
+}
+
+function TaskCard({ task, onOpen }: { task: TaskRecord; onOpen: () => void }) {
+  const image = taskPrimaryImage(task);
+  const owner = taskOwner(task);
+  const status = taskStatusMeta(task.status);
+  const snippet = task.summary || task.prompt;
   return (
-    <div class="min-h-0 flex-1 overflow-y-auto bg-canvas px-[22px] pt-6 pb-20 max-[820px]:px-[14px]">
-      <div class={PAGE_WIDTH} data-page-content="true" data-tasks-placeholder="true">
-        <section class="rounded-[14px] border border-dashed border-line-strong bg-surface px-6 py-10 text-center">
-          <h2 class="m-0 text-[16px] font-semibold text-ink">任务信息流即将上线</h2>
-          <p class="mt-2 text-[13px] text-muted">本票先完成导航与工作区骨架，Task Feed、Timeline 与发布流程由后续任务协议票接入。</p>
-        </section>
+    <div
+      data-task-card={task.id}
+      role="button"
+      tabIndex={0}
+      class={CARD_BASE}
+      onClick={onOpen}
+      onKeyDown={event => {
+        if (event.key !== "Enter" && event.key !== " ") return;
+        event.preventDefault();
+        onOpen();
+      }}
+    >
+      {image ? (
+        <div class="aspect-[4/3] overflow-hidden bg-subtle">
+          <img src={image.url} alt={image.name} data-task-card-image="true" class="block h-full w-full object-cover" />
+        </div>
+      ) : null}
+      <div class="flex flex-col gap-2 px-4 pt-3.5 pb-3">
+        <h3 class="m-0 line-clamp-2 text-[14.5px] leading-[1.42] font-semibold text-ink" data-task-card-title="true">
+          {task.title}
+        </h3>
+        {!image && snippet ? (
+          <p class="m-0 line-clamp-3 text-[13px] leading-[1.55] text-ink-secondary">{snippet}</p>
+        ) : null}
+        <div class="flex items-center justify-between gap-2 pt-1 text-[12px] text-muted">
+          <span class={CARD_OWNER}>
+            <span class={`inline-block h-[7px] w-[7px] shrink-0 rounded-full ${status.dot}`} />
+            {owner ? taskOwnerLabel(owner) : "未分配 Owner"}
+          </span>
+          {task.status === "waiting" ? (
+            <span class="shrink-0 rounded-pill border border-transparent bg-attention-soft px-2 py-0.5 text-[11px] font-semibold text-attention">
+              待审批
+            </span>
+          ) : (
+            <span class="shrink-0">{taskTimelineEventCount(task)} 事件</span>
+          )}
+        </div>
       </div>
+    </div>
+  );
+}
+
+export function TasksWorkspace({
+  tasks,
+  onTaskUpdated,
+  onOpenTerminal,
+  onToast,
+}: {
+  tasks: TaskRecord[];
+  onTaskUpdated: (task: TaskRecord) => void;
+  onOpenTerminal: (idOrName: string | null) => void;
+  onToast: (message: string, kind?: "ok" | "error") => void;
+}) {
+  const [filter, setFilter] = useState<TaskFilter>("all");
+  const [publishOpen, setPublishOpen] = useState(false);
+  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
+  const [viewportWidth, setViewportWidth] = useState(currentViewportWidth);
+
+  useEffect(() => {
+    const onResize = () => setViewportWidth(currentViewportWidth());
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
+  const filtered = filterTasks(tasks, filter);
+  const layout = layoutTaskFeed(filtered, viewportWidth);
+  const selectedTask = selectedTaskId ? tasks.find(task => task.id === selectedTaskId) ?? null : null;
+
+  return (
+    <div class={PAGE_VIEWPORT} data-tasks-viewport="true">
+      <div class={PAGE_WIDTH} data-page-content="true" data-tasks-workspace="true">
+        <div class="flex flex-wrap items-center justify-between gap-3 pb-4">
+          <div class={SEG_CONTROL} role="tablist" aria-label="任务状态筛选">
+            {TASK_FILTERS.map(tab => {
+              const active = filter === tab.key;
+              return (
+                <button
+                  key={tab.key}
+                  type="button"
+                  role="tab"
+                  data-task-filter={tab.key}
+                  aria-pressed={active}
+                  class={`${SEG_BTN} ${active ? SEG_BTN_ACTIVE : SEG_BTN_IDLE}`}
+                  onClick={() => setFilter(tab.key)}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+          <button
+            type="button"
+            class={`${BTN_BASE} ${BTN_PRIMARY} px-3.5 py-1.5 text-[13px]`}
+            data-task-publish-open="true"
+            onClick={() => setPublishOpen(true)}
+          >
+            <Icon name="layers" size={14} /><span>＋ 发布任务</span>
+          </button>
+        </div>
+        <div class="flex items-start gap-4" data-task-feed="true">
+          {filtered.length === 0 ? (
+            <div class={`${EMPTY_STATE} w-full`} data-task-empty="true">
+              {tasks.length === 0
+                ? "还没有任务。点击「发布任务」选择处理器或由默认 router 自动路由。"
+                : "当前状态下没有任务。"}
+            </div>
+          ) : layout.columns.map((column, index) => (
+            <div key={index} class="flex min-w-0 flex-1 flex-col gap-4" data-task-column={String(index)}>
+              {column.map(task => (
+                <TaskCard key={task.id} task={task} onOpen={() => setSelectedTaskId(task.id)} />
+              ))}
+            </div>
+          ))}
+        </div>
+      </div>
+      {publishOpen ? (
+        <PublishTaskModal
+          onClose={() => setPublishOpen(false)}
+          onCreated={task => {
+            setFilter("all");
+            onTaskUpdated(task);
+          }}
+          onToast={onToast}
+        />
+      ) : null}
+      {selectedTask ? (
+        <TaskDetailModal
+          task={selectedTask}
+          onClose={() => setSelectedTaskId(null)}
+          onTaskUpdated={onTaskUpdated}
+          onOpenTerminal={onOpenTerminal}
+          onToast={onToast}
+        />
+      ) : null}
     </div>
   );
 }

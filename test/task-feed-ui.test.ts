@@ -1,0 +1,397 @@
+import assert from "node:assert/strict";
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import test from "node:test";
+import { setupHome } from "../dist/runner/index.js";
+import { createOfflineUi, waitFor } from "./support/offline-ui-harness.mjs";
+
+const PNG_BYTES = Buffer.concat([
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+  Buffer.from("task-feed-ui-png"),
+]);
+
+function writeBot(home: string, name: string, spec: Record<string, unknown>) {
+  const dir = join(home, ".herdr-bots", "bots", name);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "bot.jsonc"), JSON.stringify({ mode: "rw", spawn: "forbidden", ...spec }, null, 2));
+  writeFileSync(join(dir, "AGENTS.md"), `# ${name}\n`);
+}
+
+function uploadFile(name: string, type: string, bytes: Buffer) {
+  return {
+    name,
+    type,
+    size: bytes.length,
+    async arrayBuffer() {
+      return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+    },
+  };
+}
+
+async function setupHandlers(fixture: Awaited<ReturnType<typeof createOfflineUi>>) {
+  const { work: home, root, info } = fixture;
+  const secondPath = join(root, "herdr-second");
+  mkdirSync(secondPath, { recursive: true });
+  const second = realpathSync(secondPath);
+  setupHome({ homeDir: second });
+  writeBot(home, "router", {
+    description: "默认路由", mode: "ro",
+    taskHandler: { session: "per-task", capabilities: ["routing"] },
+  });
+  writeBot(home, "supervisor", {
+    description: "项目主管",
+    taskHandler: { session: "resident", capabilities: ["software-dev", "code-review"] },
+  });
+  writeBot(second, "router", {
+    description: "第二工作区路由", mode: "ro",
+    taskHandler: { session: "resident", capabilities: ["routing"] },
+  });
+  writeBot(second, "worker", {
+    description: "第二工作区执行者", mode: "ro",
+    taskHandler: { session: "per-task", capabilities: ["code-review"] },
+  });
+  const registered = await fetch(`${info.url}/api/workspaces/register`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${info.token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ home: second }),
+  });
+  assert.equal(registered.status, 200);
+  return { second };
+}
+
+async function api(
+  fixture: Awaited<ReturnType<typeof createOfflineUi>>,
+  path: string,
+  init: { method?: string; body?: unknown } = {},
+) {
+  const headers: Record<string, string> = { Authorization: `Bearer ${fixture.info.token}` };
+  let body: string | undefined;
+  if (init.body !== undefined) {
+    headers["Content-Type"] = "application/json";
+    body = JSON.stringify(init.body);
+  }
+  const response = await fetch(`${fixture.info.url}${path}`, {
+    method: init.method ?? "GET",
+    headers,
+    ...(body !== undefined ? { body } : {}),
+  });
+  const text = await response.text();
+  let json: Record<string, any> = {};
+  try { json = JSON.parse(text) as Record<string, any>; } catch { /* raw */ }
+  return { status: response.status, json, text };
+}
+
+async function openTasks(fixture: Awaited<ReturnType<typeof createOfflineUi>>) {
+  const { env } = fixture;
+  await waitFor("tasks nav", () => env.findAll(env.root, element =>
+    element.getAttribute("data-nav-label") === "任务")[0]);
+  env.click(env.findAll(env.root, element => element.getAttribute("data-nav-label") === "任务")[0]);
+  await waitFor("tasks workspace", () => env.findByAttribute("data-tasks-workspace", "true"));
+  return env.findByAttribute("data-task-feed", "true");
+}
+
+async function openPublish(fixture: Awaited<ReturnType<typeof createOfflineUi>>) {
+  const { env } = fixture;
+  const button = await waitFor("publish button", () => env.findByAttribute("data-task-publish-open", "true"));
+  env.click(button);
+  const modal = await waitFor("publish modal", () => env.findByAttribute("data-task-publish-modal", "true"));
+  return modal;
+}
+
+async function setInput(env: any, element: Element, value: string) {
+  (element as any).value = value;
+  env.fire(element, "input", { bubbles: true });
+  await new Promise(resolve => setTimeout(resolve, 0));
+}
+
+async function createTask(fixture: Awaited<ReturnType<typeof createOfflineUi>>, body: Record<string, unknown>) {
+  const response = await api(fixture, "/api/tasks", { method: "POST", body });
+  assert.equal(response.status, 200, response.text);
+  return response.json;
+}
+
+test("publish modal discovers live handlers, uploads and pastes attachments and launches the chosen handler", async t => {
+  const fixture = await createOfflineUi(t, { viewportWidth: 1400 });
+  const { env, work: home } = fixture;
+  const { second } = await setupHandlers(fixture);
+  await openTasks(fixture);
+
+  for (const key of ["all", "waiting", "live", "done"]) {
+    assert.ok(env.findByAttribute("data-task-filter", key), `missing task filter ${key}`);
+  }
+  const tabLabels = ["all", "waiting", "live", "done"].map(key =>
+    env.findByAttribute("data-task-filter", key)!.textContent.trim());
+  assert.deepEqual(tabLabels, ["全部", "待审批", "进行中", "已完成"]);
+
+  let modal = await openPublish(fixture);
+  assert.match(modal.textContent, /Ctrl\+V/);
+  const defaultGroup = await waitFor("default handler group", () => env.findByAttribute("data-task-handler-group", "default"));
+  const otherGroup = await waitFor("other handler group", () => env.findByAttribute("data-task-handler-group", "other"));
+  assert.ok(defaultGroup.querySelector(`[data-handler-option="${home}::router"]`), "default router option is grouped");
+  assert.ok(defaultGroup.querySelector(`[data-handler-option="${home}::supervisor"]`), "default supervisor option is grouped");
+  assert.ok(otherGroup.querySelector(`[data-handler-option="${second}::worker"]`), "second workspace handler is grouped");
+  assert.ok(otherGroup.querySelector(`[data-handler-option="${second}::router"]`), "same-name router keeps workspace identity");
+  assert.ok(env.findByAttribute("data-task-route-auto", "true"));
+  assert.equal(env.findByAttribute("data-task-route-auto", "true")!.getAttribute("aria-pressed"), "true");
+  env.click(env.findByAttribute("data-task-publish-close", "true")!);
+  await waitFor("publish modal closed", () => env.findByAttribute("data-task-publish-modal", "true") === null);
+
+  writeBot(second, "fresh", {
+    description: "实时扫描处理器",
+    taskHandler: { session: "per-task", capabilities: ["release"] },
+  });
+  modal = await openPublish(fixture);
+  await waitFor("fresh handler discovered on reopen", () =>
+    modal.querySelector(`[data-handler-option="${second}::fresh"]`));
+
+  await setInput(env, env.findByAttribute("data-task-title-input", "true")!, "带附件任务");
+  await setInput(env, env.findByAttribute("data-task-prompt-input", "true")!, "请检查上传文件与截图");
+
+  const fileInput = env.findByAttribute("data-task-attachment-input", "true") as any;
+  assert.ok(fileInput, "publish modal exposes a file input");
+  const reportText = "hello attachment\n";
+  fileInput.files = [uploadFile("report.txt", "text/plain", Buffer.from(reportText, "utf8"))];
+  env.fire(fileInput, "change", { bubbles: true });
+  await waitFor("uploaded attachment staged", () => env.findAll(
+    env.root, element => element.hasAttribute("data-task-staged-attachment"),
+  ).length === 1);
+
+  env.fire(env.window, "paste", {
+    clipboardData: { files: [uploadFile("screenshot.png", "image/png", PNG_BYTES)], items: [] },
+  });
+  await waitFor("pasted screenshot staged", () => env.findAll(
+    env.root, element => element.hasAttribute("data-task-staged-attachment"),
+  ).length === 2);
+  const stagedNames = env.findAll(env.root, element => element.hasAttribute("data-task-staged-attachment"))
+    .map(element => element.getAttribute("data-task-staged-attachment"));
+  assert.deepEqual(stagedNames, ["report.txt", "screenshot.png"]);
+
+  const workerOption = modal.querySelector(`[data-handler-option="${second}::worker"]`)!;
+  env.click(workerOption);
+  await waitFor("worker handler selected", () =>
+    modal.querySelector(`[data-handler-option="${second}::worker"]`)?.getAttribute("aria-pressed") === "true");
+  env.click(env.findByAttribute("data-task-publish-submit", "true")!);
+  await waitFor("publish modal closed after submit", () => env.findByAttribute("data-task-publish-modal", "true") === null);
+  const cardTitle = await waitFor("uploaded task card", () => env.findAll(
+    env.root, element => element.getAttribute("data-task-card-title") === "true"
+      && element.textContent?.trim() === "带附件任务",
+  )[0]);
+  const card = cardTitle.closest("[data-task-card]")!;
+
+  const list = await api(fixture, "/api/tasks");
+  const created = (list.json.tasks as Array<Record<string, any>>).find(entry => entry.title === "带附件任务")!;
+  assert.ok(created);
+  assert.equal(created.source, "board");
+  assert.equal(created.status, "working");
+  assert.deepEqual(created.files, ["att1-report.txt", "att2-screenshot.png"]);
+  const owner = created.roles.find((role: any) => role.role === "owner" && role.active);
+  assert.equal(owner.name, "worker");
+  assert.equal(owner.workspace, second);
+  assert.equal(created.timeline.some((event: any) => event.kind === "owner" && event.name === "router"), false);
+  const launch = fixture.launchCalls.at(-1)!;
+  assert.equal(launch.target, "worker");
+  assert.ok(launch.args.includes("--task-id"));
+  assert.ok(launch.args.includes(created.id));
+
+  const filesDir = join(home, ".herdr-bots", "runtime", "board", "tasks", created.id, "files");
+  assert.equal(readFileSync(join(filesDir, "att1-report.txt"), "utf8"), reportText);
+  assert.deepEqual(readFileSync(join(filesDir, "att2-screenshot.png")), PNG_BYTES);
+
+  const image = card.querySelector("img");
+  assert.ok(image, "card shows the first uploaded image as cover");
+  const src = image.getAttribute("src") ?? "";
+  assert.equal(src, `/api/tasks/${created.id}/files/att2-screenshot.png`);
+  const served = await env.fetch(src);
+  assert.equal(served.status, 200);
+  assert.equal(served.headers.get("content-type"), "image/png");
+  assert.deepEqual(Buffer.from(await served.arrayBuffer()), PNG_BYTES);
+
+  modal = await openPublish(fixture);
+  await setInput(env, env.findByAttribute("data-task-title-input", "true")!, "自动路由任务");
+  await setInput(env, env.findByAttribute("data-task-prompt-input", "true")!, "交给默认工作区路由");
+  env.click(env.findByAttribute("data-task-route-auto", "true")!);
+  assert.equal(env.findByAttribute("data-task-route-auto", "true")!.getAttribute("aria-pressed"), "true");
+  env.click(env.findByAttribute("data-task-publish-submit", "true")!);
+  await waitFor("auto route card", () => env.findAll(
+    env.root, element => element.getAttribute("data-task-card-title") === "true"
+      && element.textContent?.trim() === "自动路由任务",
+  )[0]);
+  const afterAuto = await api(fixture, "/api/tasks");
+  const routed = (afterAuto.json.tasks as Array<Record<string, any>>).find(entry => entry.title === "自动路由任务")!;
+  assert.equal(routed.status, "routing");
+  assert.equal(routed.timeline.some((event: any) => event.kind === "created" && event.route === "router"), true);
+  assert.equal(routed.roles.find((role: any) => role.role === "owner" && role.active).name, "router");
+  assert.equal(fixture.launchCalls.at(-1)!.target, "router");
+
+  // Client and server attachment rejections stay visible in the modal and never create a task.
+  modal = await openPublish(fixture);
+  const badInput = env.findByAttribute("data-task-attachment-input", "true") as any;
+  badInput.files = [uploadFile("page.html", "text/html", Buffer.from("<script></script>"))];
+  env.fire(badInput, "change", { bubbles: true });
+  const clientError = await waitFor("client attachment error", () => env.findByAttribute("data-task-publish-error", "true"));
+  assert.match(clientError.textContent, /不支持|类型/);
+  assert.equal(env.findAll(env.root, element => element.hasAttribute("data-task-staged-attachment")).length, 0);
+
+  const huge = {
+    name: "huge.txt",
+    type: "text/plain",
+    size: 5 * 1024 * 1024 + 1,
+    async arrayBuffer() {
+      throw new Error("oversized file must be rejected before reading");
+    },
+  };
+  badInput.files = [huge];
+  env.fire(badInput, "change", { bubbles: true });
+  await waitFor("oversized error", () => /5 MiB|大小|限制/.test(
+    env.findByAttribute("data-task-publish-error", "true")?.textContent ?? "",
+  ));
+
+  badInput.files = [uploadFile("spoof.png", "image/png", Buffer.from("not a png"))];
+  env.fire(badInput, "change", { bubbles: true });
+  await waitFor("spoof staged", () => env.findAll(
+    env.root, element => element.hasAttribute("data-task-staged-attachment"),
+  ).length === 1);
+  await setInput(env, env.findByAttribute("data-task-title-input", "true")!, "坏图片任务");
+  env.click(env.findByAttribute("data-task-publish-submit", "true")!);
+  const serverError = await waitFor("server attachment error", () => {
+    const node = env.findByAttribute("data-task-publish-error", "true");
+    return node && /png|type|match/i.test(node.textContent ?? "") ? node : null;
+  });
+  assert.match(serverError.textContent, /png|type|match/i);
+  assert.ok(env.findByAttribute("data-task-publish-modal", "true"), "failed publish keeps the modal open");
+  const check = await api(fixture, "/api/tasks");
+  assert.equal((check.json.tasks as Array<Record<string, any>>).some(entry => entry.title === "坏图片任务"), false);
+  env.click(env.findByAttribute("data-task-publish-close", "true")!);
+  await waitFor("publish modal closed after rejection", () => env.findByAttribute("data-task-publish-modal", "true") === null);
+});
+
+test("task feed filters, live SSE updates, masonry columns, split detail follow-up and close actions", async t => {
+  const fixture = await createOfflineUi(t, { viewportWidth: 1400 });
+  const { env } = fixture;
+  await setupHandlers(fixture);
+  await openTasks(fixture);
+
+  const imageTask = await createTask(fixture, {
+    title: "图片任务", prompt: "检查截图", handler: "supervisor", workspace: fixture.work,
+    attachments: [{ name: "shot.png", mime: "image/png", data: PNG_BYTES.toString("base64") }],
+  });
+  const card = await waitFor("image task arrived via SSE", () => env.findAll(
+    env.root, element => element.getAttribute("data-task-card") === imageTask.id,
+  )[0]);
+  assert.ok(card.querySelector("img"));
+
+  const plainTask = await createTask(fixture, {
+    title: "纯文本任务", prompt: "只需要文字", handler: "supervisor", workspace: fixture.work,
+  });
+  await waitFor("plain task card", () => env.findByAttribute("data-task-card", plainTask.id));
+
+  const waitingTask = await createTask(fixture, {
+    title: "待审批任务", prompt: "等待确认", handler: "supervisor", workspace: fixture.work,
+  });
+  const waitingReply = await api(fixture, `/api/tasks/${waitingTask.id}/reply`, {
+    method: "POST", body: { blocked: "需要用户确认", actor: { human: true } },
+  });
+  assert.equal(waitingReply.status, 200, waitingReply.text);
+
+  const doneTask = await createTask(fixture, {
+    title: "已完成任务", prompt: "已经做完", handler: "supervisor", workspace: fixture.work,
+  });
+  const doneResponse = await api(fixture, `/api/tasks/${doneTask.id}/done`, {
+    method: "POST", body: { result: "完成", actor: { human: true } },
+  });
+  assert.equal(doneResponse.status, 200, doneResponse.text);
+
+  const routingTask = await createTask(fixture, { title: "自动路由任务", prompt: "路由中" });
+  for (const id of [waitingTask.id, doneTask.id, routingTask.id]) {
+    await waitFor(`task ${id} appears`, () => env.findByAttribute("data-task-card", id), 8000);
+  }
+
+  const visibleIds = () => env.findAll(env.root, element => element.hasAttribute("data-task-card"))
+    .map(element => element.getAttribute("data-task-card"));
+  assert.deepEqual(new Set(visibleIds()), new Set([
+    imageTask.id, plainTask.id, waitingTask.id, doneTask.id, routingTask.id,
+  ]));
+
+  const clickFilter = async (key: string) => {
+    env.click(env.findByAttribute("data-task-filter", key)!);
+    await waitFor(`filter ${key} active`, () =>
+      env.findByAttribute("data-task-filter", key)!.getAttribute("aria-pressed") === "true");
+  };
+  await clickFilter("waiting");
+  assert.deepEqual(visibleIds(), [waitingTask.id]);
+  await clickFilter("live");
+  assert.deepEqual(new Set(visibleIds()), new Set([imageTask.id, plainTask.id, routingTask.id]));
+  await clickFilter("done");
+  assert.deepEqual(visibleIds(), [doneTask.id]);
+  await clickFilter("all");
+
+  const columns = env.findAll(env.root, element => element.hasAttribute("data-task-column"));
+  assert.equal(columns.length, 4, "wide viewport uses four masonry columns");
+  for (const column of columns) {
+    assert.ok(column.classList.value.split(/\s+/).includes("flex-col"), "masonry column is a vertical flex stack");
+  }
+  const columnIds = columns.map(column => column.querySelectorAll("[data-task-card]")
+    .map(element => element.getAttribute("data-task-card")));
+  assert.equal(columnIds.flat().length, 5);
+  assert.ok(columnIds.some(list => list.length > 1), "shortest-column packing fills more than one card per column when possible");
+
+  env.click(env.findByAttribute("data-task-card", imageTask.id)!);
+  const detail = await waitFor("image detail modal", () => env.findByAttribute("data-task-detail-modal", "true"));
+  await waitFor("split detail layout", () => env.findByAttribute("data-task-detail-layout", "split"));
+  const media = env.findByAttribute("data-task-detail-media", "true");
+  assert.ok(media, "image task uses split media and timeline layout");
+  const detailImage = env.findByAttribute("data-task-detail-image", "true")!;
+  assert.equal(detailImage.getAttribute("src"), `/api/tasks/${imageTask.id}/files/att1-shot.png`);
+  assert.match(detail.textContent, /检查截图/);
+  assert.ok(detail.querySelector('[data-task-event="owner"]'));
+  assert.ok(detail.querySelector('[data-task-owner-terminal="t9911"]'), "owner name opens the terminal drawer");
+
+  await setInput(env, env.findByAttribute("data-task-followup-input", "true")!, "请补充说明");
+  env.click(env.findByAttribute("data-task-followup-submit", "true")!);
+  const followup = await waitFor("followup timeline message", () => {
+    const node = env.findAll(detail, element => element.getAttribute("data-task-event") === "message")[0];
+    return node && node.textContent.includes("请补充说明") ? node : null;
+  });
+  assert.match(followup.textContent, /已投递|送达|delivered/);
+  const afterFollowup = await api(fixture, `/api/tasks/${imageTask.id}`);
+  const sentEvent = (afterFollowup.json.timeline as Array<Record<string, any>>).find(event =>
+    event.kind === "message" && event.channel === "user" && event.text === "请补充说明");
+  assert.equal(sentEvent?.delivery, "delivered");
+  const sentLogs = fixture.fake.logs().filter((entry: any) => entry.cmd === "send-delivered");
+  assert.ok(sentLogs.some((entry: any) => String(entry.text).includes("请补充说明")));
+
+  env.click(env.findByAttribute("data-task-detail-close", "true")!);
+  await waitFor("detail closed", () => env.findByAttribute("data-task-detail-modal", "true") === null);
+
+  env.click(env.findByAttribute("data-task-card", plainTask.id)!);
+  const textDetail = await waitFor("text detail modal", () => env.findByAttribute("data-task-detail-modal", "true"));
+  await waitFor("text-only detail layout", () => env.findByAttribute("data-task-detail-layout", "text-only"));
+  assert.equal(env.findByAttribute("data-task-detail-media", "true"), null);
+  env.click(env.findByAttribute("data-task-done-button", "true")!);
+  await waitFor("done event in timeline", () => textDetail.querySelector('[data-task-event="done"]'));
+  const closed = await api(fixture, `/api/tasks/${plainTask.id}`);
+  assert.equal(closed.json.status, "done");
+  env.fire(env.window, "keydown", { key: "Escape", bubbles: true, cancelable: true });
+  await waitFor("text detail closed", () => env.findByAttribute("data-task-detail-modal", "true") === null);
+});
+
+test("narrow viewport reflows the task feed into fewer shortest-first columns", async t => {
+  const fixture = await createOfflineUi(t, { viewportWidth: 700 });
+  await setupHandlers(fixture);
+  for (const index of [1, 2, 3]) {
+    const created = await createTask(fixture, {
+      title: `窄屏任务 ${index}`, prompt: `内容 ${index}`, handler: "supervisor", workspace: fixture.work,
+    });
+    assert.ok(created.id);
+  }
+  await openTasks(fixture);
+  await waitFor("three narrow tasks", () =>
+    envCardCount(fixture.env) === 3, 8000);
+  const columns = fixture.env.findAll(fixture.env.root, element => element.hasAttribute("data-task-column"));
+  assert.equal(columns.length, 2, "narrow viewport uses two masonry columns");
+  assert.equal(columns.flatMap(column => column.querySelectorAll("[data-task-card]")).length, 3);
+});
+
+function envCardCount(env: any): number {
+  return env.findAll(env.root, (element: Element) => element.hasAttribute("data-task-card")).length;
+}

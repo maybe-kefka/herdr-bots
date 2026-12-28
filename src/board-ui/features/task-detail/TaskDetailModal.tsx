@@ -1,0 +1,224 @@
+import { useEffect, useState } from "preact/hooks";
+import {
+  BADGE_BASE, BADGE_TONES, BTN_BASE, BTN_DEFAULT, BTN_GHOST, BTN_PRIMARY, BTN_SM, EMPTY_STATE_COMPACT,
+} from "../../shared/ui/classes.js";
+import { Icon } from "../../shared/ui/Icon.js";
+import { requestTaskDone, requestTaskFollowup } from "../../shared/api/endpoints.js";
+import {
+  taskAttachments, taskOwner, taskOwnerLabel, taskPrimaryImage, taskStatusMeta,
+} from "../../entities/task/model.js";
+import type { TaskRecord } from "../../entities/task/types.js";
+import { TimelineRow } from "./TimelineRow.js";
+
+const BACKDROP = "fixed inset-0 z-[60] flex items-center justify-center bg-[rgba(15,23,42,0.45)] p-4";
+const CARD_BASE = "relative z-[61] grid max-h-[84vh] w-full overflow-hidden rounded-[16px] border border-hairline bg-surface shadow-float";
+const SPLIT_CARD = "grid-cols-[1.08fr_1fr] max-[900px]:grid-cols-1";
+const TEXT_CARD = "max-w-[680px] grid-cols-1";
+const FOLLOWUP_INPUT = "min-w-0 flex-1 rounded-pill border border-hairline bg-subtle px-3.5 py-2 text-[13px] text-ink placeholder:text-muted focus:border-focus focus:outline-none";
+
+export function TaskDetailModal({
+  task,
+  onClose,
+  onTaskUpdated,
+  onOpenTerminal,
+  onToast,
+}: {
+  task: TaskRecord;
+  onClose: () => void;
+  onTaskUpdated: (task: TaskRecord) => void;
+  onOpenTerminal: (idOrName: string | null) => void;
+  onToast: (message: string, kind?: "ok" | "error") => void;
+}) {
+  const [followup, setFollowup] = useState("");
+  const [sending, setSending] = useState(false);
+  const [doneBusy, setDoneBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [onClose]);
+
+  const owner = taskOwner(task);
+  const ownerLabel = owner ? taskOwnerLabel(owner) : "未分配 Owner";
+  const status = taskStatusMeta(task.status);
+  const attachments = taskAttachments(task);
+  const image = taskPrimaryImage(task);
+  const isDone = task.status === "done";
+
+  const submitFollowup = async () => {
+    const message = followup.trim();
+    if (!message || sending || isDone) return;
+    setSending(true);
+    setError(null);
+    try {
+      const updated = await requestTaskFollowup(task.id, message);
+      onTaskUpdated(updated);
+      setFollowup("");
+      const lastMessage = [...updated.timeline].reverse().find(event =>
+        event.kind === "message" && event.channel === "user");
+      const resumed = lastMessage?.kind === "message" && lastMessage.delivery === "resumed";
+      onToast(resumed ? "Owner 离线，已自动重拉续接" : `已发送给 ${ownerLabel}`);
+    } catch (reason) {
+      const messageText = reason instanceof Error ? reason.message : String(reason);
+      setError(messageText);
+      onToast(messageText, "error");
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const closeTask = async () => {
+    if (doneBusy || isDone) return;
+    setDoneBusy(true);
+    setError(null);
+    try {
+      const updated = await requestTaskDone(task.id);
+      onTaskUpdated(updated);
+      onToast("任务已结单");
+    } catch (reason) {
+      const messageText = reason instanceof Error ? reason.message : String(reason);
+      setError(messageText);
+      onToast(messageText, "error");
+    } finally {
+      setDoneBusy(false);
+    }
+  };
+
+  return (
+    <div class={BACKDROP} data-task-detail-modal="true">
+      <div class="fixed inset-0" aria-hidden="true" onClick={onClose} />
+      <div
+        class={`${CARD_BASE} ${image ? SPLIT_CARD : TEXT_CARD}`}
+        role="dialog"
+        aria-modal="true"
+        aria-label={`任务详情 ${task.title}`}
+        data-task-detail-layout={image ? "split" : "text-only"}
+      >
+        {image ? (
+          <div class="flex min-h-0 items-center justify-center bg-slate-950 p-6" data-task-detail-media="true">
+            <img
+              src={image.url}
+              alt={image.name}
+              data-task-detail-image="true"
+              class="max-h-full max-w-full rounded-[10px] object-contain"
+            />
+          </div>
+        ) : null}
+        <div class="flex min-h-0 min-w-0 flex-col">
+          <header class="flex items-center justify-between gap-3 border-b border-hairline px-5 py-3">
+            <div class="flex min-w-0 flex-wrap items-center gap-2 text-[12.5px]">
+              <span class={`${BADGE_BASE} ${BADGE_TONES.neutral}`}>
+                <span class={`inline-block h-[7px] w-[7px] rounded-full ${status.dot}`} />
+                <span>{status.label}</span>
+              </span>
+              <span class="text-muted">Owner</span>
+              {owner ? (
+                <button
+                  type="button"
+                  data-task-owner-terminal={owner.terminalId ?? ""}
+                  class="cursor-pointer border-0 bg-transparent p-0 text-left font-semibold text-ink hover:text-accent hover:underline disabled:cursor-default"
+                  title={owner.terminalId ? `打开终端 ${owner.terminalId}` : "Owner 终端尚未就绪"}
+                  disabled={!owner.terminalId}
+                  onClick={() => onOpenTerminal(owner.terminalId)}
+                >
+                  {ownerLabel}
+                </button>
+              ) : <span class="font-semibold text-ink">{ownerLabel}</span>}
+              {owner?.terminalId ? <span class="font-mono text-[11px] text-muted">{owner.terminalId}</span> : null}
+            </div>
+            <div class="flex shrink-0 items-center gap-1.5">
+              {!isDone ? (
+                <button
+                  type="button"
+                  class={`${BTN_BASE} ${BTN_SM} ${BTN_DEFAULT}`}
+                  data-task-done-button="true"
+                  disabled={doneBusy}
+                  onClick={() => { void closeTask(); }}
+                >
+                  {doneBusy ? "结单中…" : "结束任务"}
+                </button>
+              ) : null}
+              <button
+                type="button"
+                class={`${BTN_BASE} ${BTN_SM} ${BTN_GHOST}`}
+                data-task-detail-close="true"
+                aria-label="关闭任务详情"
+                onClick={onClose}
+              >
+                <Icon name="close" size={15} />
+              </button>
+            </div>
+          </header>
+          <div class="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-5 py-4">
+            <div class="flex flex-col gap-2">
+              <h2 class="m-0 text-[17px] leading-snug font-semibold text-ink" data-task-detail-title="true">{task.title}</h2>
+              {task.prompt ? <p class="m-0 whitespace-pre-wrap text-[13.5px] text-ink-secondary">{task.prompt}</p> : null}
+              {attachments.length > 0 ? (
+                <div class="flex flex-wrap gap-1.5" data-task-detail-attachments="true">
+                  {attachments.map(attachment => (
+                    <span
+                      key={attachment.name}
+                      data-task-attachment={attachment.name}
+                      class="inline-flex items-center gap-1 rounded-[5px] border border-hairline bg-subtle px-2 py-0.5 font-mono text-[11px] text-ink-secondary"
+                    >
+                      <Icon name="file" size={11} /><span>{attachment.name}</span>
+                    </span>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+            <div class="flex items-center gap-2.5 text-[11px] font-semibold tracking-[0.05em] text-muted uppercase">
+              <span>Timeline</span>
+              <span class="h-px flex-1 bg-hairline" />
+            </div>
+            <div class="flex flex-col gap-3" data-task-timeline="true">
+              {task.timeline.filter(event => event.kind !== "created").map(event => (
+                <TimelineRow key={event.id} event={event} task={task} onOpenTerminal={onOpenTerminal} />
+              ))}
+              {task.timeline.filter(event => event.kind !== "created").length === 0 ? (
+                <div class={EMPTY_STATE_COMPACT}>暂无时间线事件</div>
+              ) : null}
+            </div>
+            {error ? (
+              <p class="m-0 rounded-sm border border-danger-border bg-danger-soft px-3 py-2 text-[12px] text-danger" role="alert" data-task-detail-error="true">
+                {error}
+              </p>
+            ) : null}
+          </div>
+          <footer class="flex items-center gap-2 border-t border-hairline px-4 py-3">
+            <input
+              type="text"
+              data-task-followup-input="true"
+              class={FOLLOWUP_INPUT}
+              value={followup}
+              disabled={isDone}
+              placeholder={isDone ? "任务已结单" : `发给当前 Owner (${ownerLabel})…`}
+              onInput={event => setFollowup(event.currentTarget.value)}
+              onKeyDown={event => {
+                if (event.key !== "Enter") return;
+                event.preventDefault();
+                void submitFollowup();
+              }}
+            />
+            <button
+              type="button"
+              data-task-followup-submit="true"
+              class={`${BTN_BASE} ${BTN_SM} ${BTN_PRIMARY}`}
+              disabled={sending || isDone || !followup.trim()}
+              onClick={() => { void submitFollowup(); }}
+            >
+              {sending ? "发送中…" : "发送"}
+            </button>
+          </footer>
+        </div>
+      </div>
+    </div>
+  );
+}

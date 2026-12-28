@@ -209,7 +209,7 @@ test("packaged offline UI delivers accordion navigation, workspace tabs, asset c
 
   const tasksNav = env.findAll(sidebar, element => element.getAttribute("data-nav-label") === "任务")[0];
   env.click(tasksNav);
-  await waitFor("tasks placeholder", () => env.findByAttribute("data-tasks-placeholder", "true"));
+  await waitFor("tasks workspace", () => env.findByAttribute("data-tasks-workspace", "true"));
   assert.equal(env.root.textContent.includes("显示全部 hc 终端"), false);
 
   // Re-enter files view through the workspace page to keep the deep-link/file flows intact.
