@@ -133,7 +133,7 @@ test("team preview summarizes every effective role without starting a session", 
   run([...args, "--role", "lead"], /--all.*--role/);
   run([...args, "--mode", "rw"], /Cannot widen/);
   run(["team", "run", "example", "--json"], /--bg --async/);
-  run(["run", "coordinator", "--json", "--bg"], /--bg --async/);
+  run(["run", "coordinator", "--json", "--bg", "--task", "check"], /--bg --async/);
   for (const dir of ["sessions", "bin"]) assert.equal(existsSync(join(meta, "runtime", dir)), false);
 });
 
