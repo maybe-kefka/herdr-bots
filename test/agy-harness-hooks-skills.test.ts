@@ -208,7 +208,7 @@ test("AGY delegates only cwd and same-checkout ancestor AGENTS.md to native disc
   const alias = join(home, "alias");
   symlinkSync(child, alias, "junction");
   const options = { homeOpts: home, cli: "agy", board: false };
-  for (const cwd of [undefined, child, alias]) {
+  for (const cwd of [botDir, child, alias]) {
     const { cliCommand } = await buildLaunchPlan("worker", { ...options, cwd });
     const composed = cliCommand.composedPrompt!;
     assert.deepEqual(cliCommand.context.promptFiles.map(file => file.layer), ["session", "bot", "bot-memory"]);

@@ -174,7 +174,7 @@ export async function buildCliCommand(
 ): Promise<BuiltCliCommand> {
   const { home, metaDir } = resolveBotsPaths(options.homeOpts ?? bot.home);
   const { adapter } = await new AdapterRegistry(metaDir).load(launch.cli);
-  const cwd = options.cwd ?? bot.dir;
+  const cwd = options.cwd ?? process.cwd();
   const settings = options.settings ?? resolveSettings(loadConfig(home), bot, bot.name, cwd);
   const repoContext = options.repoContext ?? null;
   const stack = buildSubjectStack({ bot, cwd, repoContext, settings, team: options.team });

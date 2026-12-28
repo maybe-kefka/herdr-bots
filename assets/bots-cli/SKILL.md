@@ -11,7 +11,7 @@ Inspect `bots config`, `bots config <bot> --json` or `bots config --role <team/r
 
 ## Use skills and tools
 
-- `bots skills ls [--json]` lists the Skills visible to this session; `bots skills read <name> [subpath]` reads `SKILL.md` or a relative file inside it. Outside a session, pass `--bot <ref>` or `--team <team> --role <role>` with `--cwd`, `--home` or `-g`.
+- `bots skills ls [--json]` lists the Skills visible to this session; `bots skills read <name> [subpath]` reads `SKILL.md` or a relative file inside it. Outside a session, pass `--bot <ref>` or `--team <team> --role <role>` with `--cwd`, `--home` or `-g`; omitted `--cwd` uses the caller directory.
 - `bots tools ls [--json]` lists Tools executable in the effective mode. `--all` also shows `ro`-blocked and filtered entries with reasons. `bots tools show <name> [--json]` prints the full JSON Schema and example; `bots tools run <name> (--input <json|-> | --arg key=value ...) [--json]` validates input and runs the tool. In a `ro` session every `rw` tool stays blocked.
 - Launched sessions receive a short `<available_tools>` index (name, mode, one-line description) when tools are available. Inspect with `bots tools show <name>` before calling `bots tools run <name>`. Skill and tool resolution matches `bots resolve`; `bots --skill` covers authoring, precedence and context fields.
 

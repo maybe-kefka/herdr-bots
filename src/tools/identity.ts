@@ -104,10 +104,7 @@ export function resolveCapabilityIdentity(options: CapabilityIdentityOptions = {
     mode = inSession && sessionMode ? (team?.mode === "ro" ? "ro" : sessionMode) : team?.mode ?? bot.mode;
   }
 
-  let cwd: string;
-  if (options.cwd !== undefined) cwd = resolve(options.cwd);
-  else if (inSession || team) cwd = callerCwd;
-  else cwd = bot.dir;
+  const cwd = options.cwd !== undefined ? resolve(options.cwd) : callerCwd;
 
   let repoContext: RepoContext | null = null;
   const envNoRepo = env.BOTS_CURRENT_NO_REPO === "1" || env.BOTS_CURRENT_NO_REPO === "true";

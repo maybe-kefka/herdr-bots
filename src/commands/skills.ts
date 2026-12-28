@@ -8,7 +8,7 @@ function addSkillOptions(command: Command): Command {
   return command
     .option("--home <dir>", "Explicit workspace directory")
     .option("-g, --global", "Use the personal workspace ~/.herdr-bots/")
-    .option("--cwd <dir>", "Target working directory (defaults to the session cwd or bot directory)")
+    .option("--cwd <dir>", "Target working directory (default: current directory)")
     .option("--repo <path>", "Explicit target repository path for repo memory")
     .option("--no-repo", "Disable repo memory")
     .option("--bot <ref>", "Bot reference instead of an active session")

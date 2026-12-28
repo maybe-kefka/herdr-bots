@@ -10,7 +10,7 @@ import { parseFallbackOption, workspaceHomeOpts } from "../workspace/cli-helpers
 function addCommonLaunchOptions(cmd: Command, defaultCwdDesc: string): Command {
   return cmd
     .option("--home <dir>", "Explicit workspace directory")
-    .option("-g, --global", "Use the personal workspace ~/.herdr-bots/; run and resolve default to the caller cwd")
+    .option("-g, --global", "Use the personal workspace ~/.herdr-bots/")
     .option("--cwd <dir>", defaultCwdDesc)
     .option("--repo <path>", "Explicit target repository path for repo memory injection")
     .option("--no-repo", "Disable repo memory/skills injection")
@@ -257,7 +257,7 @@ export function registerRunCommands(program: Command, passthrough: string[] = []
       .option("--role <role>", "Preview an allowed child role in the current team")
       .description("Dry-run: show composed cwd+bot+repo context, launch, and exact command; forward native CLI args after --")
       .option("--json", "Output JSON", false),
-    "Working directory for the launched agent (defaults to bot dir)"
+    "Working directory for the launched agent (default: current directory)"
   ).action(async (botRef: string, opts: Record<string, unknown>) => {
     const plan = await buildPlanFromOpts(botRef, opts, passthrough);
     printLaunchPlan(plan, Boolean(opts.json));
@@ -269,7 +269,7 @@ export function registerRunCommands(program: Command, passthrough: string[] = []
       .option("--role <role>", "Launch an allowed child role in the current team")
       .description("Launch a bot interactively or managed in background via hc (--bg); forward native CLI args after --")
       .option("--json", "Include launch metadata in the --bg --async receipt"),
-    "Working directory for the launched agent (defaults to bot dir)"
+    "Working directory for the launched agent (default: current directory)"
   ).action(async (botRef: string, opts: Record<string, unknown>) => {
     const plan = await buildPlanFromOpts(botRef, opts, passthrough);
     process.exitCode = executeLaunchPlan(plan, Boolean(opts.json));

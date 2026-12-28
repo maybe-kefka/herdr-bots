@@ -11,7 +11,7 @@ bots resolve reviewer --cwd . --json
 bots run reviewer --cwd .
 ```
 
-Expect `mode=ro`, `bot.spawn=forbidden`, project-root cwd and fresh `defaults.launch` (Pi). Edit `.herdr-bots/bots/reviewer/AGENTS.md` to name inputs, checks, evidence and stop point. `--local` creates `bots.local/<name>/` overrides; shared writes require a cwd inside the owning repository (`~/.herdr-bots/` for personal). Put project rules in target `AGENTS.md`/`.agents/skills/`, role rules/tools in the bot, model/CLI/filters in caller `config.local.jsonc`, lessons in bot/repo memory, workflow/checks in [teams](teams.md). Console verifies; Coordinator owns one project and scales checks L0–L3; both default `rw` and `spawn=allowed`, delegation still needs authorization. Templates: `bots setup --with-console --with-coordinator` or `bots init <name> --template console|coordinator`.
+Expect `mode=ro`, `bot.spawn=forbidden`, project-root cwd (the caller directory default, or explicit `--cwd`) and fresh `defaults.launch` (Pi). Edit `.herdr-bots/bots/reviewer/AGENTS.md` to name inputs, checks, evidence and stop point. `--local` creates `bots.local/<name>/` overrides; shared writes require a cwd inside the owning repository (`~/.herdr-bots/` for personal). Put project rules in target `AGENTS.md`/`.agents/skills/`, role rules/tools in the bot, model/CLI/filters in caller `config.local.jsonc`, lessons in bot/repo memory, workflow/checks in [teams](teams.md). Console verifies; Coordinator owns one project and scales checks L0–L3; both default `rw` and `spawn=allowed`, delegation still needs authorization. Templates: `bots setup --with-console --with-coordinator` or `bots init <name> --template console|coordinator`.
 
 `bot.jsonc` optional fields:
 
