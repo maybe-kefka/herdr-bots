@@ -67,6 +67,7 @@ test("repository bots are migrated to the new spawn syntax", () => {
   const expected: Record<string, unknown> = {
     supervisor: "self",
     coordinator: "self",
+    curator: false,
     implementer: false,
     researcher: "self",
     designer: false,
@@ -127,7 +128,7 @@ test("setup flags install all five templates and reject removed --with-console",
   for (const name of TEMPLATES) {
     assert.equal(existsSync(join(home, ".herdr-bots", "bots", name, "bot.jsonc")), true, name);
   }
-  assert.equal(existsSync(join(home, ".herdr-bots", "bots", "console")), false);
+  assert.deepEqual(readdirSync(join(home, ".herdr-bots", "bots")).sort(), [...TEMPLATES].sort());
   const second = JSON.parse(run(["setup", "--home", home, "--json", "--with-implementer"], root).stdout);
   assert.equal(second.createdImplementer, false);
   const removed = run(["setup", "--home", home, "--with-console", "--json"], root);

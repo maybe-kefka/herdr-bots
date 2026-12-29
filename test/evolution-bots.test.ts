@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import test from "node:test";
 import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
+import { assertMemoryReader } from "./support/memory-reader.ts";
 
 const workspace = join(PACKAGE_ROOT, ".herdr-bots");
 const researcher = join(workspace, "bots", "researcher");
@@ -67,6 +68,7 @@ test("the standalone researcher gains a team procedure and four direct, non-dele
   }
   plan({}, "setup");
   const shared = { recursive: true, filter: (path: string) => !basename(path).includes(".local.") };
+  cpSync(join(workspace, "bots/curator"), join(meta, "bots/curator"), shared);
   cpSync(researcher, botDir, shared);
   const solo = plan({}, "resolve", "researcher", "--cwd", home);
   assert.equal(solo.team, undefined);
@@ -83,6 +85,8 @@ test("the standalone researcher gains a team procedure and four direct, non-dele
   }
   cpSync(team, teamDir, shared);
   const leader = plan({}, "team", "resolve", "evolution", "--cwd", home);
+  assert.deepEqual(leader.team.tools, ["memory-search"]);
+  assertMemoryReader(leader);
   assert.equal(leader.bot.name, "researcher");
   assert.deepEqual(leader.team.spawn.sort(), members.map(([role]) => role).sort());
   assert.deepEqual(leader.team.skillPaths, [join(teamDir, "skills", "evolution-study")]);
@@ -94,6 +98,8 @@ test("the standalone researcher gains a team procedure and four direct, non-dele
     const args = ["resolve", "--role", role, "--cwd", home, "--bg", "--async", "--scope", "study", "--task", "Check evidence"];
     const child = plan(leader.childEnvVars, ...args);
     assert.deepEqual([child.bot.name, child.mode, child.bot.spawn], [bot, mode, false]);
+    assert.deepEqual(child.team.tools, ["memory-search"]);
+    assertMemoryReader(child);
     assert.equal(child.team.runId, leader.team.runId);
     assert.equal(child.watcher.owner, "t123");
     assert.deepEqual(child.team.spawn, []);

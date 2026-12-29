@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import test, { type TestContext } from "node:test";
 import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
+import { assertMemoryReader } from "./support/memory-reader.ts";
 
 const workspace = join(PACKAGE_ROOT, ".herdr-bots");
 const bots = ["supervisor", "coordinator", "implementer", "reviewer"];
@@ -15,6 +16,17 @@ function temporary(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), "hb-iteration-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   return root;
+}
+
+function copyIterationWorkspace(home: string) {
+  const meta = join(home, ".herdr-bots");
+  mkdirSync(meta, { recursive: true });
+  for (const name of [...bots.map(bot => join("bots", bot)), "bots/curator", "teams/iteration"]) {
+    cpSync(join(workspace, name), join(meta, name), { recursive: true, filter: path => !basename(path).includes(".local.") });
+  }
+  // Git does not preserve the empty skills directory created by bot setup.
+  for (const bot of bots) mkdirSync(join(meta, "bots", bot, "skills"), { recursive: true });
+  return meta;
 }
 
 test("iteration role instructions and shared contracts have valid relative links", () => {
@@ -41,16 +53,10 @@ test("iteration role instructions and shared contracts have valid relative links
 test("standalone CLI plans one writer and two separate single-axis review tasks", t => {
   const root = temporary(t);
   const home = join(root, "project");
-  const meta = join(home, ".herdr-bots");
+  const meta = copyIterationWorkspace(home);
   const target = join(root, "target");
   const skills = join(target, ".agents", "skills");
   mkdirSync(skills, { recursive: true });
-  mkdirSync(meta, { recursive: true });
-  for (const name of [...bots.map(bot => join("bots", bot)), "teams/iteration"]) {
-    cpSync(join(workspace, name), join(meta, name), { recursive: true, filter: path => !basename(path).includes(".local.") });
-  }
-  // Git does not preserve the empty skills directory created by bot setup.
-  mkdirSync(join(meta, "bots/coordinator/skills"), { recursive: true });
   const stubBin = join(root, "stub-bin");
   mkdirSync(stubBin, { recursive: true });
   writeFileSync(join(stubBin, process.platform === "win32" ? "hc.cmd" : "hc"),
@@ -93,7 +99,7 @@ test("standalone CLI plans one writer and two separate single-axis review tasks"
     assert.equal(coord.skills.find((entry: { name: string }) => entry.name === skill).source, "role", skill);
   }
   assert.equal(coord.skills.find((entry: { name: string }) => entry.name === "iteration-protocol").source, "team");
-  assert.deepEqual(coord.team.tools, ["check-review"]);
+  assert.deepEqual(coord.team.tools, ["check-review", "memory-search"]);
   const plans = [coord];
   parent = coord.childEnvVars;
   for (const [role, name, task, brief] of [
@@ -123,7 +129,7 @@ test("standalone CLI plans one writer and two separate single-axis review tasks"
         assert.equal(plan.skills.find((entry: { name: string }) => entry.name === skill).source, "role", skill);
       }
       assert.equal(plan.skills.find((entry: { name: string }) => entry.name === "iteration-protocol").source, "team");
-      assert.deepEqual(plan.team.tools, ["check-review"]);
+      assert.deepEqual(plan.team.tools, ["check-review", "memory-search"]);
       assert.ok(!plan.skills.some((entry: { name: string }) => entry.name === "grill-with-docs"));
       parent = plan.childEnvVars;
     } else if (role === "worker") {
@@ -151,6 +157,7 @@ test("standalone CLI plans one writer and two separate single-axis review tasks"
     }
   }
   for (const plan of plans) {
+    assertMemoryReader(plan);
     assert.equal(plan.cwd, target);
     const { skillPaths, missingSkillPaths, promptFiles } = plan.cliCommand.context;
     assert.deepEqual(missingSkillPaths, []);
@@ -174,8 +181,10 @@ test("iteration team keeps role-private skills under roles/<role>/skills and sha
   const layout = JSON.parse(readFileSync(join(team, "team.jsonc"), "utf8"));
   assert.equal(existsSync(join(team, "contracts")), false, "contracts/ replaced by skills/iteration-protocol + tools/check-review.mjs");
   assert.equal(existsSync(join(team, "tools", "check-review.mjs")), true);
-  assert.deepEqual(layout.roles.leader.tools, ["check-review"]);
-  assert.deepEqual(layout.roles.developer.tools, ["check-review"]);
+  for (const role of Object.keys(layout.roles)) {
+    const expected = ["leader", "developer"].includes(role) ? ["check-review", "memory-search"] : ["memory-search"];
+    assert.deepEqual(layout.roles[role].tools, expected, role);
+  }
   for (const [role, names] of Object.entries(roleSkills)) {
     assert.deepEqual(layout.roles[role].skills, ["iteration-protocol"], `${role} selects only shared iteration-protocol`);
     for (const name of names) {
@@ -199,6 +208,8 @@ test("iteration team keeps role-private skills under roles/<role>/skills and sha
 
 test("review receipts require distinct participants and the same final clean worktree commit", t => {
   const root = temporary(t);
+  const home = join(root, "project");
+  copyIterationWorkspace(home);
   const repo = join(root, "repo");
   const wt = join(root, "worktree");
   mkdirSync(repo);
@@ -222,11 +233,11 @@ test("review receipts require distinct participants and the same final clean wor
   function check(head: string, failure?: RegExp) {
     const run = spawnSync(process.execPath, [
       bin, "tools", "run", "check-review",
-      "--home", PACKAGE_ROOT, "--team", "iteration", "--role", "leader",
+      "--home", home, "--team", "iteration", "--role", "leader",
       "--arg", `worktree=${wt}`, "--arg", "branch=feat/test",
       "--arg", `base=${base}`, "--arg", `head=${head}`,
       "--arg", `scratch=${root}`, "--arg", "implementer=t1",
-    ], { encoding: "utf8" });
+    ], { cwd: home, encoding: "utf8", timeout: 10_000 });
     if (failure) {
       assert.equal(run.status, 1);
       assert.match(`${run.stderr}${run.stdout}`, failure);

@@ -12,7 +12,8 @@
         "iteration-protocol"
       ],
       "tools": [
-        "check-review"
+        "check-review",
+        "memory-search"
       ]
     },
     "developer": {
@@ -26,7 +27,8 @@
         "iteration-protocol"
       ],
       "tools": [
-        "check-review"
+        "check-review",
+        "memory-search"
       ]
     },
     "worker": {
@@ -35,6 +37,9 @@
       "spawn": [],
       "skills": [
         "iteration-protocol"
+      ],
+      "tools": [
+        "memory-search"
       ]
     },
     "standards-reviewer": {
@@ -45,6 +50,9 @@
         "iteration-protocol",
         "iteration-review",
         "code-review"
+      ],
+      "tools": [
+        "memory-search"
       ]
     },
     "spec-reviewer": {
@@ -55,6 +63,9 @@
         "iteration-protocol",
         "iteration-review",
         "code-review"
+      ],
+      "tools": [
+        "memory-search"
       ]
     }
   }

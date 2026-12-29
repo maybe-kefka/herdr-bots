@@ -6,11 +6,12 @@
     "leader": {
       "bot": "researcher",
       "spawn": ["architect", "developer", "editor", "evaluator"],
-      "skills": ["evolution-study"]
+      "skills": ["evolution-study"],
+      "tools": ["memory-search"]
     },
-    "architect": { "bot": "matt", "mode": "ro", "spawn": [] },
-    "developer": { "bot": "implementer", "mode": "rw", "spawn": [] },
-    "editor": { "bot": "editor", "mode": "rw", "spawn": [] },
-    "evaluator": { "bot": "reviewer", "mode": "ro", "spawn": [], "skills": ["evolution-study"] }
+    "architect": { "bot": "matt", "mode": "ro", "spawn": [], "tools": ["memory-search"] },
+    "developer": { "bot": "implementer", "mode": "rw", "spawn": [], "tools": ["memory-search"] },
+    "editor": { "bot": "editor", "mode": "rw", "spawn": [], "tools": ["memory-search"] },
+    "evaluator": { "bot": "reviewer", "mode": "ro", "spawn": [], "skills": ["evolution-study"], "tools": ["memory-search"] }
   }
 }
