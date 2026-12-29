@@ -58,13 +58,23 @@ In `herdr-bots`, a **Bot** is not a role-playing character—it is a **modular, 
 
 A bot is independently usable. A team binds bots to roles and owns orchestration, contracts and verification scripts. A run starts at its leader and shares a run ID across child roles. The CLI verifies declared permissions and composes only the selected role instructions, role-private skills/tools and selected team items. Agents advance the workflow. Context subjects (`repo`, `bot`, `team`, `role`) share one four-piece layout: optional `AGENTS.md`, `AGENTS.local.md`, `skills/` and `tools/` (Bot keeps legacy `memory.local.md`; repo local rules follow shared rules; target `cwd` keeps only native rules and `.agents/skills/`, never `cwd/tools`). Prompts inject uniformly as `session → bot → repo → team → role`, shared before local inside each subject. Role-private `roles/<role>/skills/` and `roles/<role>/tools/` auto-discover while team loads only named selections; legacy `roles.<role>.tools` relative paths remain supported.
 
+### Default Bot templates
+
+- `router` is a per-task Handler. It clarifies the goal and hands off to a suitable Handler, preferring local ones.
+- `supervisor` is a resident Handler for delivery, coordination and review. It tracks decisions and reports separately for each Task.
+- `coordinator` manages one assignment independently or as a team leader. It verifies deliverables and closes only the child terminals it started.
+- `implementer` completes the agreed work within its write boundary and reports check results.
+- `inspector` conducts a read-only review and cites evidence for its findings.
+
+Define specialized workflows and verification levels in project or role instructions.
+
 ### Responsive sessions
 
-Every launch starts with the caller CLI's bundled session rules. They apply to standalone bots, Console, Coordinator, peer bots, and all team roles even when context filters and skill selection omit every optional source. The rules guide command scheduling and notification handling. The adapter carries the rules into the session. The host still controls actual process execution.
+The adapter loads the caller CLI's bundled session rules for every bot and team role, even when optional context is filtered out. They guide scheduling and notifications. The host controls execution.
 
 The caller resolves per-launch project trust from its own settings and the canonical working directory. Project trust controls loading project resources independently of tool permissions and role restrictions. Adapters declare support for per-process trust flags. Global CLI state remains with the user. During asynchronous startup, a prompt can suspend delivery. The original watcher resumes on idle within a bounded interval and leaves the decision to the operator.
 
-Console keeps the user conversation open, resolves intent and defines acceptance. With permission it hands off directly to an executor, Coordinator or a team leader. Coordinator owns one project, checks its rules and scales verification from L0 to L3. It can work directly or organize authorized subtasks. Each caller accepts work from its direct assignees. Team leaders own internal milestones, reviews, retries and cleanup. They report a verified result or escalate a blocker that needs the caller. Console yields after queueing and resumes on a direct report, user request or exception. Children message their verified existing owner. Keep the same assignment with its active owner. File notifications are reserved for agreed deliverables from direct assignees without a reply channel.
+Callers verify their direct assignees’ work. Keep corrections with the original assignee. Report results or blockers to the caller. Use file notifications only for agreed deliverables from direct assignees without a reply channel.
 
 ### Unified skills and tools capability layer
 

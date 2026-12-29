@@ -393,6 +393,10 @@ test("board v2 task workflow, templates, clients, stability and native tool boun
     "Task", "Owner", "Worker", "Handler", "bots task", "GLOSSARY.md", "docs/adr/",
     "multi_agent", "PreToolUse", "ArtifactMetadata", "IsDaemon",
   ]);
+  assert.match(paradigm, /\brouter\b[^.]*\bper-task\b/i, "router handles a single Task");
+  assert.match(paradigm, /\bsupervisor\b[^.]*\bresident\b/i, "supervisor is a resident Handler");
+  assert.match(paradigm, /\bcoordinator\b[^.]*\b(?:one|single) assignment\b/i, "coordinator scope is one assignment");
+  assert.doesNotMatch(paradigm, /\bConsole\b|\bL0\b[^.]*\bL3\b/, "obsolete roles and project verification levels");
   const glossary = read(join(PACKAGE_ROOT, "GLOSSARY.md"));
   expectMarkers("GLOSSARY.md", glossary, [
     "**Task**", "**Owner**", "**Worker**", "**Handler**", "**Default Workspace**", "**Timeline**", "**Context Subject**",
