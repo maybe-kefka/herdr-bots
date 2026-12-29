@@ -5,11 +5,12 @@ import {
 import { resolve } from "node:path";
 import { rmSync, statSync } from "node:fs";
 import { canonicalPath, sameBoardHome } from "./paths.js";
+import { taskActorInputFromEnv } from "../../workspace/agent-env.js";
 import { assertSafeAgentCwd, isInsidePath } from "../../workspace/paths.js";
 import {
   TaskStoreError, addUserFollowup, appendOwnerLaunchFailure,
   attachOwnerTerminal, createTaskRecord, currentTaskOwner as storeCurrentOwner, doneTaskRecord,
-  linkParentSubtask, newTaskId, planHandoffTaskRecord, readTask, reopenTaskRecord, replyTaskRecord,
+  linkParentSubtask, newTaskId, planHandoffTaskRecord, readTask, readTaskOrNull, reopenTaskRecord, replyTaskRecord,
   resumeOwnerRecord, taskDirFor, writeTask,
 } from "./tasks.js";
 import {
@@ -30,20 +31,23 @@ export interface TaskServiceContext {
   readonly source?: "cli" | "board";
 }
 
+export function inheritedTaskId(home: string, env: NodeJS.ProcessEnv): string | undefined {
+  const taskId = env.BOTS_TASK_ID?.trim();
+  const { hcTerminalId: terminalId } = taskActorInputFromEnv(env);
+  if (!taskId || !terminalId) return taskId;
+  // A resident keeps the first task's environment even after handing it off.
+  const task = readTaskOrNull(home, taskId);
+  const resident = task?.roles.some(role =>
+    role.role === "owner" && role.session === "resident" && role.terminalId === terminalId);
+  return resident ? undefined : taskId;
+}
+
 export function taskActorFromEnv(
   task: TaskRecord,
   options: { env?: NodeJS.ProcessEnv; human?: boolean } = {},
 ): TaskActor {
-  const env = options.env ?? process.env;
-  const agent = Boolean(
-    env.BOTS_CURRENT_BOT || env.BOTS_CURRENT_TEAM || env.BOTS_CURRENT_ROLE ||
-    env.BOTS_TASK_ID || env.BOTS_TEAM_RUN_ID,
-  );
-  return resolveTaskActor(task, {
-    hcTerminalId: env.HC_TERMINAL_ID ?? null,
-    agent,
-    human: options.human ?? !agent,
-  });
+  const input = taskActorInputFromEnv(options.env ?? process.env);
+  return resolveTaskActor(task, { ...input, human: options.human ?? input.human });
 }
 
 function actorName(actor: TaskActor): string {
@@ -54,10 +58,6 @@ function actorName(actor: TaskActor): string {
     case "stale-owner": return actor.name;
     case "unauthorized": return "unauthorized";
   }
-}
-
-function actorLabel(actor: TaskActor): string {
-  return actorName(actor);
 }
 
 function assertPermission(task: TaskRecord, actor: TaskActor, action: "handoff" | "reply" | "done" | "followup"): void {
@@ -256,7 +256,7 @@ export function replyTaskEntry(
 ): TaskRecord {
   const task = readTask(context.home, input.taskId);
   assertPermission(task, input.actor, "reply");
-  const name = input.actor.kind === "owner" ? input.actor.name : actorLabel(input.actor);
+  const name = actorName(input.actor);
   return replyTaskRecord({
     home: context.home,
     task,
@@ -272,7 +272,7 @@ export function doneTaskEntry(
 ): TaskRecord {
   const task = readTask(context.home, input.taskId);
   assertPermission(task, input.actor, "done");
-  const name = input.actor.kind === "owner" ? input.actor.name : actorLabel(input.actor);
+  const name = actorName(input.actor);
   return doneTaskRecord({ home: context.home, task, text: input.text, actorName: name });
 }
 

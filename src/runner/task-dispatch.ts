@@ -1,4 +1,5 @@
 // Owner 派发 Worker 时的任务绑定：启动前校验当前 Owner，启动成功后落盘派发任期。
+import { taskActorInputFromEnv } from "../workspace/agent-env.js";
 import type { LaunchPlan } from "../types.js";
 import {
   authorizeTaskWorkerDispatch, bindTaskWorker, discoverBoardSync, readTaskOrNull,
@@ -44,17 +45,11 @@ export function prepareTaskWorkerDispatch(
   const taskId = plan.taskId?.trim();
   if (!taskId || isTaskOwnerLaunch(env)) return null;
   if (!plan.bg) throw new Error("--task-id worker binding requires --bg.");
-  const agent = Boolean(
-    env.BOTS_CURRENT_BOT || env.BOTS_CURRENT_TEAM || env.BOTS_CURRENT_ROLE ||
-    env.BOTS_TASK_ID || env.BOTS_TEAM_RUN_ID,
-  );
   const home = resolveWorkerTaskStoreHome(plan, taskId, env);
   const authorized = authorizeTaskWorkerDispatch({
     home,
     taskId,
-    hcTerminalId: env.HC_TERMINAL_ID ?? null,
-    agent,
-    human: !agent,
+    ...taskActorInputFromEnv(env),
   });
   return {
     home,

@@ -2,11 +2,12 @@ import type { Command } from "commander";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import {
-  createBoardItem, createTaskAskEntry, currentTaskOwner, isRecord, isTaskId, parseFieldSpec, parseSpecFields,
-  postBoardJson, readTask, readTaskOrNull, taskActorFromEnv, taskStoreHomeFromEnv, tokenUrlFor, validateFields,
+  createBoardItem, createTaskAskEntry, inheritedTaskId, isRecord, isTaskId, parseFieldSpec, parseSpecFields,
+  postBoardJson, readTask, taskActorFromEnv, taskStoreHomeFromEnv, tokenUrlFor, validateFields,
   type BoardField, type BoardItem, type BoardServerInfo, type TaskRecord,
 } from "../board/store/index.js";
 import { discoverWorkspaceBoard, registerBoardWorkspace } from "../board/lifecycle/index.js";
+import { taskActorInputFromEnv } from "../workspace/agent-env.js";
 import { parseJsonc } from "../workspace/jsonc.js";
 import { resolveBotsPaths } from "../workspace/paths.js";
 import { addWorkspaceOption, workspaceHomeOpts } from "../workspace/cli-helpers.js";
@@ -19,32 +20,6 @@ interface AskSpec {
   fields?: BoardField[];
   files?: string[];
   artifacts?: string[];
-}
-
-function isAgentEnv(env: NodeJS.ProcessEnv): boolean {
-  return Boolean(
-    env.BOTS_CURRENT_BOT || env.BOTS_CURRENT_TEAM || env.BOTS_CURRENT_ROLE ||
-    env.BOTS_TASK_ID || env.BOTS_TEAM_RUN_ID,
-  );
-}
-
-function inheritedAskTaskId(home: string): string | undefined {
-  const taskId = process.env.BOTS_TASK_ID?.trim();
-  const terminalId = process.env.HC_TERMINAL_ID?.trim();
-  if (!taskId || !terminalId) return taskId;
-  // A resident terminal keeps its first task's environment across assignments.
-  const task = readTaskOrNull(home, taskId);
-  const owner = task && currentTaskOwner(task);
-  if (owner?.session === "resident" && owner.terminalId === terminalId) return undefined;
-  return taskId;
-}
-
-function actorPayload(): Record<string, unknown> {
-  const agent = isAgentEnv(process.env);
-  return {
-    hcTerminalId: process.env.HC_TERMINAL_ID ?? null,
-    ...(agent ? { agent: true } : { human: true }),
-  };
 }
 
 function readSpec(raw: string, cwd: string): { spec: AskSpec } {
@@ -142,12 +117,13 @@ export function registerAskCommand(program: Command): void {
       ];
 
       const paths = resolveBotsPaths(workspaceHomeOpts(opts as { home?: string; global?: boolean }));
-      const taskHome = taskStoreHomeFromEnv(process.env) ?? paths.home;
-      const taskId = typeof opts.taskId === "string" ? opts.taskId.trim() : inheritedAskTaskId(taskHome);
-      if (taskId !== undefined && !isTaskId(taskId)) throw new Error(`Invalid task id "${taskId}"`);
-      const home = taskId && !opts.home && !opts.global ? taskHome : paths.home;
-      const discovery = await discoverWorkspaceBoard(home);
+      const explicit = typeof opts.taskId === "string" ? opts.taskId.trim() : undefined;
+      const taskHome = opts.home || opts.global ? paths.home : taskStoreHomeFromEnv(process.env) ?? paths.home;
+      const discovery = await discoverWorkspaceBoard((explicit ?? process.env.BOTS_TASK_ID) ? taskHome : paths.home);
       const boardInfo = discovery.running && discovery.info ? discovery.info : null;
+      const taskId = explicit ?? inheritedTaskId(boardInfo?.home ?? taskHome, process.env);
+      if (taskId !== undefined && !isTaskId(taskId)) throw new Error(`Invalid task id "${taskId}"`);
+      const home = taskId ? taskHome : paths.home;
       let item: BoardItem;
       let task: TaskRecord | undefined;
       if (taskId) {
@@ -158,7 +134,7 @@ export function registerAskCommand(program: Command): void {
           });
         } else {
           const existing = readTask(home, taskId);
-          const actor = taskActorFromEnv(existing, { env: process.env, human: !isAgentEnv(process.env) });
+          const actor = taskActorFromEnv(existing);
           opened = createTaskAskEntry({ home, env: process.env, source: "cli" }, {
             taskId, title, summary, scope, replyTo, fields, files, artifacts: artifactIds, actor,
           });
@@ -228,7 +204,7 @@ async function createTaskAskViaBoard(
     fields: input.fields,
     files: input.files,
     ...(input.artifacts.length ? { artifacts: input.artifacts } : {}),
-    actor: actorPayload(),
+    actor: taskActorInputFromEnv(process.env),
   }, 60000);
   if (!result.ok) {
     const message = isRecord(result.data) && typeof result.data.error === "string"

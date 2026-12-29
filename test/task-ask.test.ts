@@ -354,13 +354,33 @@ test("task asks reject humans, inactive workers, stale owners, unauthorized term
   }
   assert.deepEqual(readTask(home, task.id), oldRunning);
   assert.deepEqual((await callJson(info, "/api/items")).json.items, []);
-  const stale = await askCli(ownerEnv(fixture, owner.terminalId));
-  assert.notEqual(stale.status, 0);
-  assert.match(stale.stderr, /epoch|owner|permission/i);
-
-  const next = await askCli(ownerEnv(fixture, nextOwner.terminalId, { BOTS_CURRENT_BOT: "router" }));
-  assert.equal(next.status, 0, next.stderr);
-  assert.equal(JSON.parse(next.stdout).item.taskId, task.id);
+  const ownerSession = (terminal: string) => ownerEnv(fixture, terminal, { BOTS_TASK_ID: task.id });
+  for (const online of [true, false]) {
+    if (!online) await fixture.controller.stop();
+    const staleShow = await runCli(["task", "show", "--json"], home, ownerSession(owner.terminalId));
+    assert.notEqual(staleShow.status, 0);
+    assert.match(staleShow.stderr, /--task-id/);
+    for (const terminal of [owner.terminalId, "t7800"]) {
+      const denied = await askCli(ownerSession(terminal));
+      assert.notEqual(denied.status, 0);
+      assert.match(denied.stderr, /epoch|owner|permission/i);
+    }
+    const user = fixture.fake.env({ ...cleanEnv(), HC_TERMINAL_ID: nextOwner.terminalId });
+    const unbound = await runCli(["ask", "--title", "Standalone", "--json"], home, user);
+    assert.equal(unbound.status, 0, unbound.stderr);
+    assert.equal(JSON.parse(unbound.stdout).item.taskId, undefined);
+    const userAsk = await askCli(user);
+    assert.notEqual(userAsk.status, 0);
+    assert.match(userAsk.stderr, /owner|permission|denied/i);
+    const router = ownerEnv(fixture, nextOwner.terminalId, { BOTS_CURRENT_BOT: "router", BOTS_TASK_ID: task.id });
+    const next = await runCli(["ask", "--title", "Inherited", "--json"], home, router);
+    assert.equal(next.status, 0, next.stderr);
+    assert.equal(JSON.parse(next.stdout).boardRunning, online);
+    assert.equal(JSON.parse(next.stdout).item.taskId, task.id);
+    const reply = await runCli(["task", "reply", "--result", "Owner reply", "--json"], home, router);
+    assert.equal(reply.status, 0, reply.stderr);
+    assert.equal(JSON.parse(reply.stdout).id, task.id);
+  }
 });
 
 test("online CLI inbox reply broadcasts task and item answer sync over SSE", async t => {
@@ -412,7 +432,12 @@ test("online CLI inbox reply broadcasts task and item answer sync over SSE", asy
     event.kind === "ask" && event.itemId === itemId)?.status, "answered");
 });
 
-test("resident owners select tasks explicitly while their workers inherit only the bound task", async t => {
+for (const online of [true, false]) {
+  test(`${online ? "online" : "offline"} resident owners select tasks explicitly while workers inherit their binding`,
+    t => checkResidentSelection(t, online));
+}
+
+async function checkResidentSelection(t: TestContext, online: boolean) {
   const fixture = await createFixture(t);
   const { home, info } = fixture;
   const create = async (title: string) => {
@@ -433,11 +458,28 @@ test("resident owners select tasks explicitly while their workers inherit only t
   const ask = (id: string, args: string[] = []) => runCli(
     ["ask", "--title", "Question", "--json", ...args], home, ownerEnv(fixture, id, env),
   );
+  if (!online) await fixture.controller.stop();
+  const resident = ownerEnv(fixture, terminal, env);
+  const reply = (args: string[]) => runCli(["task", "reply", "--result", "Selected", "--json", ...args], home, resident);
+  const implicit = await reply([]);
+  assert.notEqual(implicit.status, 0);
+  assert.match(implicit.stderr, /--task-id/);
+  const borrowed = { ...resident, HERDR_BOTS_HOME: fixture.root, BOTS_TASK_DIR: undefined };
+  const implicitShow = await runCli(["task", "show", "--home", home, "--json"], home, borrowed);
+  assert.notEqual(implicitShow.status, 0);
+  assert.match(implicitShow.stderr, /--task-id/);
+  const ordinary = await runCli(["ask", "--home", home, "--title", "Standalone", "--json"], home, borrowed);
+  assert.equal(ordinary.status, 0, ordinary.stderr);
+  assert.equal(JSON.parse(ordinary.stdout).item.taskId, undefined);
+  const explicit = await reply(["--task-id", second.id]);
+  assert.equal(explicit.status, 0, explicit.stderr);
+  assert.equal(JSON.parse(explicit.stdout).id, second.id);
   const standalone = await ask(terminal);
   assert.equal(standalone.status, 0, standalone.stderr);
   assert.equal(JSON.parse(standalone.stdout).item.taskId, undefined);
   const selected = await ask(terminal, ["--task-id", second.id]);
   assert.equal(selected.status, 0, selected.stderr);
+  assert.equal(JSON.parse(selected.stdout).boardRunning, online);
   assert.equal(JSON.parse(selected.stdout).item.taskId, second.id);
   assert.deepEqual(readTask(home, first.id), first);
   bindTaskWorker({
@@ -453,7 +495,7 @@ test("resident owners select tasks explicitly while their workers inherit only t
   const override = await ask("t7800", ["--reply-to", terminal]);
   assert.equal(override.status, 0, override.stderr);
   assert.equal(JSON.parse(override.stdout).item.replyTo, terminal);
-});
+}
 
 test("offline per-task owners inherit the task and inbox replies update its timeline", async t => {
   const fixture = await createFixture(t);

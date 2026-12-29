@@ -46,6 +46,8 @@ test("task ls scopes agents by active terminal or resident identity and cwd inde
   assert.deepEqual(titles({ ...agent, BOTS_CURRENT_BOT: `${peer}:review` }), ["peer"]);
   assert.deepEqual(titles({ BOTS_CURRENT_BOT: "another" }), []);
   assert.deepEqual(titles({ BOTS_CURRENT_ROLE: "worker", HC_TERMINAL_ID: "t5" }), ["finished"]);
+  assert.deepEqual(titles({ BOTS_TEAM_RUN_ID: "run-1", HC_TERMINAL_ID: " t5 " }), ["finished"]);
+  assert.deepEqual(titles({ BOTS_TASK_ID: "other-task", HC_TERMINAL_ID: "t1" }), ["native"]);
   assert.deepEqual(titles(agent, home, "--status", "waiting"), ["waiting"]);
   assert.deepEqual(titles(agent, home, "--status", "done"), []);
   assert.deepEqual(titles(agent, home, "--all"), all);
