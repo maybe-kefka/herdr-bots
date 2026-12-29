@@ -22,15 +22,11 @@ interface RunIdleState {
   signature: string;
 }
 
-export interface RunStallHooks {
-  deliver: (key: string, leader: LivenessTerminal, target: string, text: string) => boolean;
-  writeSignature: (leader: LivenessTerminal, signature: string) => void;
-}
-
-export interface RunStallTrackerOptions {
-  idleDebounceMs: number;
-  now: () => number;
-  hooks: RunStallHooks;
+interface RunStall {
+  leader: LivenessTerminal;
+  target: string;
+  runId: string;
+  signature: string;
 }
 
 function isClosed(node: LivenessTerminal): boolean {
@@ -102,19 +98,10 @@ function pickLeader(members: LivenessTerminal[]): LivenessTerminal {
 
 export class RunStallTracker {
   private readonly idleState = new Map<string, RunIdleState>();
-  private readonly issued = new Map<string, string>();
-  private readonly idleDebounceMs: number;
-  private readonly now: () => number;
-  private readonly hooks: RunStallHooks;
+  constructor(private readonly idleDebounceMs: number) {}
 
-  constructor(options: RunStallTrackerOptions) {
-    this.idleDebounceMs = options.idleDebounceMs;
-    this.now = options.now;
-    this.hooks = options.hooks;
-  }
-
-  tick(terminals: LivenessTerminal[], items: BoardItem[], known: Set<string>): void {
-    const now = this.now();
+  tick(terminals: LivenessTerminal[], items: BoardItem[], now: number): RunStall[] {
+    const notices: RunStall[] = [];
     const groups = new Map<string, LivenessTerminal[]>();
     for (const node of terminals) {
       if (node.kind !== "agent" || node.state !== "live") continue;
@@ -124,9 +111,6 @@ export class RunStallTracker {
       const list = groups.get(runId) ?? [];
       list.push(node);
       groups.set(runId, list);
-    }
-    for (const [key, address] of [...this.issued]) {
-      if (!known.has(address)) this.issued.delete(key);
     }
     const activeRuns = new Set<string>();
     for (const [runId, members] of groups) {
@@ -146,15 +130,13 @@ export class RunStallTracker {
       const leaderUnclosed = isUnclosed(leader);
       const candidate = candidateFor(leader);
       const target = leaderUnclosed ? candidate?.reportTarget ?? leader.address : leader.address;
-      const key = `run_stalled:${leader.address}:${runId}:${signature}`;
-      if (this.issued.has(key)) continue;
-      if (leader.labels[LIVENESS_RUN_STALLED_SIG] === signature) continue;
-      if (!this.hooks.deliver(key, leader, target, formatRunStalled(runId))) continue;
-      this.issued.set(key, leader.address);
-      this.hooks.writeSignature(leader, signature);
+      if (leader.labels[LIVENESS_RUN_STALLED_SIG] !== signature) {
+        notices.push({ leader, target, runId, signature });
+      }
     }
     for (const runId of [...this.idleState.keys()]) {
       if (!activeRuns.has(runId)) this.idleState.delete(runId);
     }
+    return notices;
   }
 }

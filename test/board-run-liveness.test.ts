@@ -167,7 +167,9 @@ test("run stall treats internal sends as unclosed, notifies the leader once per 
   await waitUntil(() => fx.runStalledFor("run-one"), entries => entries.length === 1, "first run stalled notice");
   assert.equal(fx.runStalledFor("run-one")[0].target, "r1-leader");
   assert.equal(fx.runStalledFor("run-one")[0].text, RUN_STALLED_TEXT("run-one"));
-  assert.ok(fx.labels("r1-leader")["bots.run_stalled_sig"]);
+  const firstSignature = await waitUntil(() => fx.labels("r1-leader")["bots.run_stalled_sig"],
+    value => !!value, "persisted first run signature");
+  assert.ok(firstSignature);
 
   await new Promise(resolvePromise => setTimeout(resolvePromise, 260));
   assert.equal(fx.runStalledFor("run-one").length, 1, "same signature must not repeat");
@@ -181,6 +183,8 @@ test("run stall treats internal sends as unclosed, notifies the leader once per 
 
   fx.update("r1-worker", {}, { "bots.inbox_seq": "3", "bots.progress_seq": "3", "bots.state": "sent" });
   await waitUntil(() => fx.runStalledFor("run-one"), entries => entries.length === 2, "new signature run stalled");
+  await waitUntil(() => fx.labels("r1-leader")["bots.run_stalled_sig"],
+    value => !!value && value !== firstSignature, "persisted new run signature");
   assert.notEqual(fx.labels("r1-leader")["bots.run_stalled_sig"], undefined);
 
   fx.update("r1-worker", {}, { "bots.progress_seq": "3", "bots.state": "replied" });

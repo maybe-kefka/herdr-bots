@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { resolve } from "node:path";
 import {
-  answerBoardItemEntry, BoardFilePreviewError, listTasks, readBoardFilePreview, readBoardFileRaw,
+  answerBoardItemEntryAsync, BoardFilePreviewError, listTasks, readBoardFilePreview, readBoardFileRaw,
   readBoardItem, readTaskOrNull, tryDeliverBoardItem,
 } from "../store/index.js";
 import type { BoardItem } from "../store/types.js";
@@ -171,9 +171,9 @@ export abstract class BoardServerWorkspaceRoutes extends BoardServerLaunchRoutes
       const registered = typeof body.home === "string" ? this.findRegistered(body.home) : null;
       if (!registered) { sendJson(res, 400, { error: "workspace not registered" }); return true; }
       if (typeof body.id !== "string" || !body.id) { sendJson(res, 400, { error: "missing item id" }); return true; }
-      let answered: ReturnType<typeof answerBoardItemEntry>;
+      let answered: Awaited<ReturnType<typeof answerBoardItemEntryAsync>>;
       try {
-        answered = answerBoardItemEntry(registered, body.id, body.answers);
+        answered = await answerBoardItemEntryAsync(registered, body.id, body.answers);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         const statusCode = (error as { statusCode?: number }).statusCode;
@@ -297,7 +297,7 @@ export abstract class BoardServerWorkspaceRoutes extends BoardServerLaunchRoutes
         "X-Frame-Options": "DENY",
         "Referrer-Policy": "no-referrer",
       });
-      this.refreshTerminals("sse-initial");
+      void this.refreshInBackground();
       const lifecycle = this.lifecycleSnapshot();
       const artifacts = this.collectArtifactViews();
       const clientId = this.fsWatch.openClient();

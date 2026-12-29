@@ -8,7 +8,7 @@ import {
 } from "../shared/tasks.js";
 import { validateTaskRecord } from "../shared/task-validation.js";
 import { boardTaskDir, boardTaskFile } from "./paths.js";
-import { commitTask, commitTaskWithResult, insertTask, TaskStoreError } from "./task-storage.js";
+import { commitTask, commitTaskWithResult, insertTask, TaskStoreError, type TaskLocks } from "./task-storage.js";
 export { ensureTaskDir, listTasks, readTask, readTaskOrNull, TaskStoreError, taskDirFor, writeTask } from "./task-storage.js";
 
 function nowIso(): string {
@@ -57,7 +57,7 @@ function ownerEvent(
   };
 }
 
-export function createTaskRecord(input: CreateTaskInput): TaskRecord {
+export function createTaskRecord(input: CreateTaskInput, held?: TaskLocks): TaskRecord {
   const id = input.id ?? newTaskId();
   if (!isTaskId(id)) throw new TaskStoreError(`Invalid task id "${id}"`, 400);
   const now = nowIso();
@@ -87,14 +87,14 @@ export function createTaskRecord(input: CreateTaskInput): TaskRecord {
     subtasks: [], parentTaskId: input.parentTaskId ?? null, source: input.source,
     createdAt: now, updatedAt: now,
   };
-  if (!record.parentTaskId) return insertTask(input.home, record);
+  if (!record.parentTaskId) return insertTask(input.home, record, held);
   if (record.parentTaskId === id) throw new TaskStoreError("A task cannot be its own parent", 400);
   // A new child has no other links. Lock the existing parent first and publish only after validation.
   commitTask(input.home, record.parentTaskId, parent => {
     const next = addSubtask(parent, record);
-    insertTask(input.home, record);
+    insertTask(input.home, record, held);
     return next;
-  });
+  }, held);
   return record;
 }
 
@@ -178,7 +178,7 @@ export function alreadyRecordedFailure(task: TaskRecord, epoch: number, terminal
 
 export function appendOwnerLaunchFailure(
   home: string, task: TaskRecord, message: string, targetName?: string,
-  details: { terminalId?: string | null; exitCode?: number | null } = {},
+  details: { terminalId?: string | null; exitCode?: number | null } = {}, held?: TaskLocks,
 ): TaskRecord | null {
   const { task: updated, value: recorded } = commitTaskWithResult(home, task, current => {
     const terminal = details.terminalId;
@@ -187,7 +187,7 @@ export function appendOwnerLaunchFailure(
       return { task: current, value: false };
     }
     return { task: ownerLaunchFailure(current, message, targetName, details), value: true };
-  });
+  }, held);
   return recorded ? updated : null;
 }
 

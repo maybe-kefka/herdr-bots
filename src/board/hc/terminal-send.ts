@@ -1,7 +1,6 @@
-import { execFile } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
 import { isRecordValue } from "./client-parse.js";
-import { hcProbeTerminal, type HcProbeOptions } from "./cli.js";
+import { hcProbeTerminal, hcRunAsync, type HcProbeOptions } from "./cli.js";
 import { parseHcCliResult, type HcOutput } from "./hc-cli-result.js";
 
 const INITIAL_BACKOFF_MS = 50;
@@ -68,15 +67,6 @@ interface SendOptions {
   onSending?: (target: string, sending: boolean) => void;
 }
 
-function sendOnce(args: string[], timeout: number): Promise<HcOutput> {
-  return new Promise(resolve => {
-    execFile("hc", args, { timeout, killSignal: "SIGKILL" }, (error, stdout, stderr) => {
-      const status = !error ? 0 : typeof error.code === "number" ? error.code : null;
-      resolve({ status, stdout, stderr, ...(error && status === null ? { error } : {}) });
-    });
-  });
-}
-
 function sendOutcome(target: string, output: HcOutput): TerminalOutcome | null {
   const { error, errorKind, result } = parseHcCliResult(output);
   if (error === null) return isRecordValue(result) ? { status: "delivered", target }
@@ -119,7 +109,7 @@ export async function runTerminalSend(
         options.onSending?.(target, false);
         break;
       }
-      const outcome = sendOutcome(target, options.execute ? options.execute(args) : await sendOnce(args, timeout));
+      const outcome = sendOutcome(target, options.execute ? options.execute(args) : await hcRunAsync(args, { timeout }));
       if (outcome) return outcome;
       options.onSending?.(target, false);
     }

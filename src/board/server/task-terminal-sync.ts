@@ -1,12 +1,13 @@
-import { hcRun } from "../hc/cli.js";
+import { withTaskLocks } from "../store/task-storage.js";
+import { hcRunAsync } from "../hc/cli.js";
 import type { BoardTerminalView } from "../shared/terminal-types.js";
 import { currentTaskOwner, isTaskTerminalOutputVisible, type TaskRecord } from "../shared/tasks.js";
 import { alreadyRecordedFailure, appendOwnerLaunchFailure, isRecord, listTasks } from "../store/index.js";
 
 const ANSI_PATTERN = /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|\x1b\\)|[@-Z\\-_])/g;
 
-function readTerminalFailureExcerpt(terminalId: string, env: NodeJS.ProcessEnv): string {
-  const res = hcRun(["read", terminalId, "--lines", "12"], { env, timeout: 1200 });
+async function readTerminalFailureExcerpt(terminalId: string, env: NodeJS.ProcessEnv, signal: AbortSignal): Promise<string> {
+  const res = await hcRunAsync(["read", terminalId, "--lines", "12"], { env, timeout: 1200, signal });
   if (res.error || res.status !== 0) return "";
   let raw = res.stdout ?? "";
   try {
@@ -37,12 +38,14 @@ function formatTerminalFailureMessage(
     : `Owner 终端 ${terminalId} 启动失败（${summary}）`;
 }
 
-export function syncFailedTaskOwners(options: {
+export async function syncFailedTaskOwners(options: {
   home: string;
   terminals: readonly BoardTerminalView[];
   env: NodeJS.ProcessEnv;
   hcEnabled: boolean;
-}): TaskRecord[] {
+  pending: Set<string>;
+  signal: AbortSignal;
+}): Promise<TaskRecord[]> {
   if (options.terminals.length === 0) return [];
   const byAddress = new Map<string, BoardTerminalView>();
   for (const view of options.terminals) {
@@ -50,6 +53,7 @@ export function syncFailedTaskOwners(options: {
   }
   const updated: TaskRecord[] = [];
   for (const task of listTasks(options.home)) {
+    if (options.signal.aborted) break;
     if (task.status === "done") continue;
     let owner;
     try {
@@ -64,17 +68,22 @@ export function syncFailedTaskOwners(options: {
     const nonZeroExit = view.state === "finished" && view.exitCode !== null && view.exitCode !== 0;
     if (!deliveryFailed && !nonZeroExit) continue;
     if (alreadyRecordedFailure(task, owner.epoch, owner.terminalId)) continue;
-    const excerpt = options.hcEnabled && isTaskTerminalOutputVisible(owner)
-      ? readTerminalFailureExcerpt(owner.terminalId, options.env)
-      : "";
-    const message = formatTerminalFailureMessage(owner.terminalId, view, excerpt);
+    const terminalId = owner.terminalId;
+    const key = JSON.stringify([task.id, owner.epoch, terminalId]);
+    if (options.pending.has(key)) continue;
+    options.pending.add(key);
     try {
-      const next = appendOwnerLaunchFailure(options.home, task, message, owner.name, {
-        terminalId: owner.terminalId,
-        exitCode: view.exitCode,
-      });
+      const excerpt = options.hcEnabled && isTaskTerminalOutputVisible(owner)
+        ? await readTerminalFailureExcerpt(terminalId, options.env, options.signal)
+        : "";
+      const message = formatTerminalFailureMessage(terminalId, view, excerpt);
+      const next = await withTaskLocks(options.home, task.id, held => {
+        const details = { terminalId, exitCode: view.exitCode };
+        return appendOwnerLaunchFailure(options.home, task, message, owner.name, details, held);
+      }, options.signal);
       if (next) updated.push(next);
-    } catch { /* ignore transient store errors */ }
+    } catch { /* retry transient failures on the next snapshot */ }
+    finally { options.pending.delete(key); }
   }
   return updated;
 }

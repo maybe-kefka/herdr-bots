@@ -20,7 +20,7 @@ import {
   launchTaskOwner, resolveTaskHandler, taskPromptText,
   type TaskLaunchExecutor,
 } from "./task-launch.js";
-import { commitTask } from "./task-storage.js";
+import { commitTask, withTaskLocks, type TaskLocks } from "./task-storage.js";
 import { changeTaskOwner, commitOwnerChange, inspectOwnerTarget, type OwnerPlan } from "./task-delivery.js";
 
 const MAX_FOLLOWUP_LENGTH = 10_000;
@@ -126,7 +126,7 @@ function planAssignment(
   return {
     task: assigned,
     delivery: {
-      eventId: event.id, target: terminalId, env: context.env ?? process.env,
+      eventId: event.id, target: terminalId, env: context.env ?? process.env, source: context.source,
       message: taskPromptText(assigned, taskDirFor(context.home, task.id)),
     },
   };
@@ -166,10 +166,11 @@ export async function createTaskEntry(
     originWorkspace, handler.workspace, ...catalog.workspaces,
   ]);
   const taskId = newTaskId();
-  const create = () => {
+  const create = async () => {
     try {
       writeTaskAttachmentFiles(context.home, taskId, attachments);
-      return createTaskRecord({
+      const ids = input.parentTaskId ? [input.parentTaskId, taskId] : [taskId];
+      return await withTaskLocks(context.home, ids, held => createTaskRecord({
         home: context.home, id: taskId, title: input.title,
         prompt: input.prompt ?? "", summary: input.summary ?? "", scope: input.scope ?? null,
         workspace: originWorkspace, cwd,
@@ -177,7 +178,7 @@ export async function createTaskEntry(
         source: context.source ?? "cli", parentTaskId: input.parentTaskId ?? null,
         files: [...(input.files ?? []), ...attachments.map(attachment => attachment.storageName)],
         artifacts: input.artifacts ?? [],
-      });
+      }, held));
     } catch (error) {
       if (!readTaskOrNull(context.home, taskId)) {
         rmSync(taskDirFor(context.home, taskId), { recursive: true, force: true });
@@ -240,7 +241,7 @@ export async function handoffTaskEntry(
     const { terminalId, reused } = launch;
     if (!launch.ok || !terminalId) {
       const message = `Handoff launch failed: ${launch.error ?? "unknown error"}`;
-      commitOwnerChange(context.home, original, current => {
+      await commitOwnerChange(context.home, original, current => {
         assertPermission(current, input.actor, "handoff");
         return { task: ownerLaunchFailure(current, message, target.name) };
       });
@@ -256,24 +257,32 @@ export async function handoffTaskEntry(
   });
 }
 
+export function replyTaskEntryAsync(context: TaskServiceContext, input: Parameters<typeof replyTaskEntry>[1]) {
+  return withTaskLocks(context.home, input.taskId, held => replyTaskEntry(context, input, held));
+}
+
 export function replyTaskEntry(
   context: TaskServiceContext,
-  input: { taskId: string; outcome: "result" | "blocked"; text: string; actor: TaskActor },
+  input: { taskId: string; outcome: "result" | "blocked"; text: string; actor: TaskActor }, held?: TaskLocks,
 ): TaskRecord {
   return commitTask(context.home, input.taskId, task => {
     assertPermission(task, input.actor, "reply");
     return applyTaskReply(task, { outcome: input.outcome, text: input.text, actorName: actorName(input.actor) });
-  });
+  }, held);
+}
+
+export function doneTaskEntryAsync(context: TaskServiceContext, input: Parameters<typeof doneTaskEntry>[1]) {
+  return withTaskLocks(context.home, input.taskId, held => doneTaskEntry(context, input, held));
 }
 
 export function doneTaskEntry(
   context: TaskServiceContext,
-  input: { taskId: string; text?: string; actor: TaskActor },
+  input: { taskId: string; text?: string; actor: TaskActor }, held?: TaskLocks,
 ): TaskRecord {
   return commitTask(context.home, input.taskId, task => {
     assertPermission(task, input.actor, "done");
     return finishTask(task, { text: input.text, actorName: actorName(input.actor) });
-  });
+  }, held);
 }
 
 export async function followupTaskEntry(
@@ -310,7 +319,7 @@ export async function followupTaskEntry(
       return {
         task: next,
         delivery: {
-          eventId: followup.eventId, target, env,
+          eventId: followup.eventId, target, env, source: context.source,
           message: taskPromptText(next, taskDirFor(context.home, task.id), "followup", message),
         },
       };

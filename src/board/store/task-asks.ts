@@ -5,7 +5,7 @@ import {
   checkTaskPermission, currentTaskOwner, isTaskId, type TaskActor,
 } from "../shared/tasks.js";
 import { createBoardItem, readBoardItem, saveBoardAnswers } from "./items.js";
-import { commitTaskWithResult } from "./task-storage.js";
+import { commitTaskWithResult, withTaskLocks, type TaskLocks } from "./task-storage.js";
 import {
   answerTaskAsk, openTaskAsk, readTaskOrNull, TaskStoreError,
 } from "./tasks.js";
@@ -36,15 +36,19 @@ function askerMetadataEnv(base: NodeJS.ProcessEnv | undefined, name: string): No
   return env;
 }
 
+export function createTaskAskEntryAsync(context: TaskAskServiceContext, input: CreateTaskAskEntryInput) {
+  return withTaskLocks(context.home, input.taskId, held => createTaskAskEntry(context, input, held));
+}
+
 export function createTaskAskEntry(
   context: TaskAskServiceContext,
-  input: CreateTaskAskEntryInput,
+  input: CreateTaskAskEntryInput, held?: TaskLocks,
 ): { item: BoardItem; task: TaskRecord } {
   if (!isTaskId(input.taskId)) throw new TaskStoreError(`Invalid task id "${String(input.taskId)}"`, 400);
   const { task, value: item } = commitTaskWithResult(context.home, input.taskId, current => {
     const value = createAskItem(context, input, current);
     return { task: openTaskAsk(current, value.id, value.home), value };
-  });
+  }, held);
   return { item, task };
 }
 
@@ -75,11 +79,17 @@ function createAskItem(
   }
 }
 
+export async function answerBoardItemEntryAsync(home: string, id: string, rawAnswers: unknown) {
+  const { taskId } = readBoardItem(home, id);
+  if (!taskId) return answerBoardItemEntry(home, id, rawAnswers);
+  return withTaskLocks(home, taskId, held => answerBoardItemEntry(home, id, rawAnswers, {}, held));
+}
+
 export function answerBoardItemEntry(
   home: string,
   id: string,
   rawAnswers: unknown,
-  options: { noSend?: boolean } = {},
+  options: { noSend?: boolean } = {}, held?: TaskLocks,
 ): { item: BoardItem; task: TaskRecord | null } {
   const { taskId } = readBoardItem(home, id);
   if (!taskId || !readTaskOrNull(home, taskId)) {
@@ -88,6 +98,6 @@ export function answerBoardItemEntry(
   const { task, value: item } = commitTaskWithResult(home, taskId, current => {
     const value = saveBoardAnswers(home, id, rawAnswers, options);
     return { task: answerTaskAsk(current, value.id), value };
-  });
+  }, held);
   return { item, task };
 }

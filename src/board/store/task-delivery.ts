@@ -2,10 +2,10 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { cliEntryPath } from "../../workspace/paths.js";
 import {
-  inspectTerminal, submitTerminalDelivery, waitForTerminalDelivery, type TerminalReceipt,
+  inspectTerminal, submitTerminalDelivery, waitForTerminalDelivery, waitForTerminalDeliveryAsync, type TerminalReceipt,
 } from "../hc/terminal-delivery.js";
 import { assertNever, currentTaskOwner, isTaskId, type TaskRecord } from "../shared/tasks.js";
-import { commitTask, commitTaskWithResult } from "./task-storage.js";
+import { commitTask, commitTaskWithResultAsync, withTaskLocks } from "./task-storage.js";
 import { acquireFileLock } from "./file-lock.js";
 import { readTask, readTaskOrNull, taskStorePath, TaskStoreError } from "./tasks.js";
 
@@ -23,7 +23,7 @@ export function inspectOwnerTarget(target: string, options: { env?: NodeJS.Proce
 const OWNER_LOCK_TIMEOUT_MS = 45_000;
 const OWNER_LOCK_RETRY_MS = 25;
 
-type OwnerTarget = string | { id: string; create: () => TaskRecord };
+type OwnerTarget = string | { id: string; create: () => Promise<TaskRecord> };
 
 function targetId(target: OwnerTarget): string {
   return typeof target === "string" ? target : target.id;
@@ -38,7 +38,7 @@ export async function withOwnerLock<T>(home: string, target: OwnerTarget, change
   for (;;) {
     const release = acquireFileLock(path);
     if (release) {
-      try { return await change(typeof target === "string" ? readTask(home, taskId) : target.create()); }
+      try { return await change(typeof target === "string" ? readTask(home, taskId) : await target.create()); }
       finally { release(); }
     }
     if (Date.now() >= deadline) throw new TaskStoreError("Owner change in progress", 409);
@@ -55,7 +55,7 @@ export interface TaskDeliveryContext {
 
 export type OwnerChange =
   | { kind: "task"; task: TaskRecord }
-  | { kind: "delivery"; deliveryId: string; context: TaskDeliveryContext };
+  | { kind: "delivery"; deliveryId: string; context: TaskDeliveryContext; source: TaskRecord["source"] };
 
 export async function changeTaskOwner(
   home: string, target: OwnerTarget, change: (task: TaskRecord) => Promise<OwnerChange>,
@@ -68,7 +68,9 @@ export async function changeTaskOwner(
     default: return assertNever(outcome, "owner change");
   }
   // Both the launch and the commit lock have been released before the receipt wait.
-  const result = waitForTerminalDelivery(home, outcome.deliveryId);
+  const result = outcome.source === "board"
+    ? await waitForTerminalDeliveryAsync(home, outcome.deliveryId)
+    : waitForTerminalDelivery(home, outcome.deliveryId);
   // A lost holder has no callback. Settle that receipt without retrying the send.
   if (result.status === "unknown" || result.status === "retryable") {
     await confirmTaskDelivery(home, result, outcome.context);
@@ -78,14 +80,16 @@ export async function changeTaskOwner(
 
 export interface OwnerPlan {
   task: TaskRecord;
-  delivery?: { eventId: string; target: string; message: string; env: NodeJS.ProcessEnv };
+  delivery?: {
+    eventId: string; target: string; message: string; env: NodeJS.ProcessEnv; source: TaskRecord["source"] | undefined;
+  };
 }
 
-export function commitOwnerChange(
+export async function commitOwnerChange(
   home: string, expected: TaskRecord, plan: (current: TaskRecord) => OwnerPlan,
-): OwnerChange {
+): Promise<OwnerChange> {
   const deliveryId = randomUUID();
-  const { task, value: delivery } = commitTaskWithResult(home, expected, current => {
+  const { task, value: delivery } = await commitTaskWithResultAsync(home, expected, current => {
     if (current.status === "done" && expected.status !== "done") {
       throw new TaskStoreError("Task is already done", 409, "done");
     }
@@ -101,7 +105,7 @@ export function commitOwnerChange(
   const { eventId, target, message, env } = delivery;
   const context: TaskDeliveryContext = { ownerTaskId: task.id, eventId, ownerEpoch: task.ownerEpoch, target };
   submitTerminalDelivery({ home, id: deliveryId, entry: cliEntryPath(), target, message, env, context, waitMs: 0 });
-  return { kind: "delivery", deliveryId, context };
+  return { kind: "delivery", deliveryId, context, source: delivery.source ?? "cli" };
 }
 
 function pendingEvent(task: TaskRecord, delivery: { id: string; target: string }, context: TaskDeliveryContext) {
@@ -120,12 +124,12 @@ export function canDeliverTaskEvent(home: string, delivery: { id: string; target
 
 export async function confirmTaskDelivery(home: string, result: TerminalReceipt, context: TaskDeliveryContext): Promise<void> {
   if (context.target !== result.target) return;
-  commitTask(home, context.ownerTaskId, task => {
+  await withTaskLocks(home, context.ownerTaskId, held => commitTask(home, context.ownerTaskId, task => {
     const event = pendingEvent(task, result, context);
     if (!event) return task;
     const update = result.status === "delivered" ? { delivery: "delivered" as const }
       : { delivery: "failed" as const, error: `${result.status}: ${result.error}` };
     const timeline = task.timeline.map(item => item === event ? { ...event, ...update } : item);
     return { ...task, timeline, updatedAt: new Date().toISOString() };
-  });
+  }, held));
 }

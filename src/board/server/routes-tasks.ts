@@ -1,8 +1,8 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { isRecord } from "../store/index.js";
 import {
-  createTaskAskEntry, createTaskEntry, doneTaskEntry, followupTaskEntry, handoffTaskEntry, listTasks,
-  readStoredTaskAttachment, readTask, replyTaskEntry, retryTaskOwnerEntry, TaskStoreError, validateFields,
+  createTaskAskEntryAsync, createTaskEntry, doneTaskEntryAsync, followupTaskEntry, handoffTaskEntry, listTasks,
+  readStoredTaskAttachment, readTask, replyTaskEntryAsync, retryTaskOwnerEntry, TaskStoreError, validateFields,
   type BoardField, type TaskAttachmentUpload, type TaskLaunchExecutor, type TaskServiceContext,
 } from "../store/index.js";
 import type { TaskHandlerCatalogInput } from "../shared/task-handlers.js";
@@ -164,7 +164,7 @@ export abstract class BoardServerTaskRoutes extends BoardServerWorkspaceRoutes {
       const task = readTask(this.home, first);
       const body = await readJsonBody(req, TASK_CREATE_BODY_LIMIT);
       const actor = this.actorForTask(task, body);
-      const created = createTaskAskEntry(context, {
+      const created = await createTaskAskEntryAsync(context, {
         taskId: first,
         actor,
         ...this.parseTaskAskBody(body),
@@ -321,7 +321,7 @@ export abstract class BoardServerTaskRoutes extends BoardServerWorkspaceRoutes {
         : typeof result === "string" ? result
           : stringField(body, "text") ?? stringField(body, "message");
       if (!text?.trim()) throw new TaskStoreError("Expected reply result or blocked text", 400);
-      return replyTaskEntry(context, {
+      return replyTaskEntryAsync(context, {
         taskId,
         outcome: blocked !== undefined ? "blocked" : "result",
         text,
@@ -330,7 +330,7 @@ export abstract class BoardServerTaskRoutes extends BoardServerWorkspaceRoutes {
     }
     if (action === "done") {
       const text = stringField(body, "result") ?? stringField(body, "text");
-      return doneTaskEntry(context, { taskId, text: text ?? undefined, actor });
+      return doneTaskEntryAsync(context, { taskId, text: text ?? undefined, actor });
     }
     if (action === "retry") {
       return retryTaskOwnerEntry(context, { taskId, actor });
