@@ -2,7 +2,7 @@ import type {
   BotDefinition,
   BotMode,
   HomeInput,
-  LocalSettings,
+  SettingsInput,
   RepoContext,
   ResolvedToolsView,
   TeamMember,
@@ -45,7 +45,7 @@ export interface ResolveToolsOptions {
   mode: BotMode;
   cwd?: string;
   repoContext?: RepoContext | null;
-  settings?: LocalSettings;
+  settings?: SettingsInput;
   team?: TeamMember | null;
   homeOpts?: HomeInput;
 }

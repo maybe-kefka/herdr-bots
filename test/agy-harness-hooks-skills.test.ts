@@ -60,7 +60,7 @@ function writeContext(dir: string, overrides: Record<string, unknown> = {}) {
     role: "developer",
     team: "iteration",
     mode: "ro",
-    spawn: "allowed",
+    spawn: "true",
     home: "/tmp/herdr-home",
     ...overrides,
   }, null, 2));
@@ -76,7 +76,7 @@ test("AGY plans native skill mirrors and hooks read-only, then materializes clea
   mkdirSync(repo, { recursive: true });
   writeFileSync(outside, "secret\n");
   setupHome({ homeDir: home, ignoreRepos: true });
-  initBot("worker", { homeOpts: home, callerCwd: home, mode: "rw", spawn: "allowed" });
+  initBot("worker", { homeOpts: home, callerCwd: home, mode: "rw", spawn: true });
   const botDir = join(home, ".herdr-bots", "bots", "worker");
   writeFileSync(join(botDir, "AGENTS.md"), "# Worker\n");
   const alphaDir = join(botDir, "skills", "alpha");
@@ -190,7 +190,7 @@ test("AGY plans native skill mirrors and hooks read-only, then materializes clea
     role: "worker",
     team: null,
     mode: "rw",
-    spawn: "allowed",
+    spawn: "true",
     home,
   });
 });
@@ -201,34 +201,35 @@ test("AGY delegates only cwd and same-checkout ancestor AGENTS.md to native disc
   setupHome({ homeDir: home });
   initBot("worker", { homeOpts: home, callerCwd: home });
   const botDir = getBot("worker", home).dir;
-  const child = join(botDir, "child");
-  mkdirSync(child);
+  const project = join(home, "project");
+  const child = join(project, "child");
+  mkdirSync(child, { recursive: true });
+  writeFileSync(join(project, "AGENTS.md"), "PROJECT_RULES\n");
   writeFileSync(join(botDir, "AGENTS.md"), "BOT_RULES\n");
   writeFileSync(join(botDir, "AGENTS.local.md"), "LOCAL_RULES\n");
   const alias = join(home, "alias");
   symlinkSync(child, alias, "junction");
   const options = { homeOpts: home, cli: "agy", board: false };
-  for (const cwd of [botDir, child, alias]) {
+  for (const cwd of [project, child, alias]) {
     const { cliCommand } = await buildLaunchPlan("worker", { ...options, cwd });
     const composed = cliCommand.composedPrompt!;
     assert.deepEqual(cliCommand.context.promptFiles.map(file => file.layer), ["session", "bot", "bot-memory"]);
-    assert.deepEqual(composed.sources.map(file => file.layer), ["session", "bot-memory"]);
+    assert.deepEqual(composed.sources.map(file => file.layer), ["session", "bot", "bot-memory"]);
     assert.equal(cliCommand.inlineSessionRules, undefined);
     const content = composed.promptLayers![0].content;
     assert.equal(content, renderComposedPrompt(composed));
     assert.match(content, /<session_rules source=/);
     assert.match(content, /<bot_local_memory source=.*>\nLOCAL_RULES/);
-    assert.doesNotMatch(content, /BOT_RULES|<bot_instructions/);
+    assert.match(content, /<bot_instructions source=.*>\nBOT_RULES/);
+    assert.doesNotMatch(content, /PROJECT_RULES/);
   }
 
-  const before = await buildLaunchPlan("worker", { ...options, cwd: child });
   writeFileSync(join(child, ".git"), "gitdir: ../worktree\n");
-  const nested = await buildLaunchPlan("worker", { ...options, cwd: child });
-  assert.notEqual(nested.cliCommand.composedPrompt!.outputPath, before.cliCommand.composedPrompt!.outputPath);
   for (const cwd of [child, home]) {
     const { cliCommand } = await buildLaunchPlan("worker", { ...options, cwd });
     assert.match(cliCommand.composedPrompt!.promptLayers![0].content, /<bot_instructions source=.*>\nBOT_RULES/);
   }
+  await assert.rejects(buildLaunchPlan("worker", { ...options, cwd: botDir }), /internal \.herdr-bots directory/);
 });
 
 test("AGY filters native rules before splitting local, repo, team and role instructions", async t => {
@@ -237,11 +238,14 @@ test("AGY filters native rules before splitting local, repo, team and role instr
   initBot("writer", { homeOpts: home, callerCwd: home });
   initTeam(resolveBotsPaths(home), "crew", "writer", true);
   const botDir = getBot("writer", home).dir;
-  writeFileSync(join(botDir, "AGENTS.md"), "NATIVE_BOT\n");
+  rmSync(join(botDir, "AGENTS.md"), { force: true });
+  const project = join(home, "project");
+  mkdirSync(project, { recursive: true });
+  writeFileSync(join(project, "AGENTS.md"), "NATIVE_BOT\n");
   writeFileSync(join(botDir, "AGENTS.local.md"), "LOCAL_BOT\n" + "m".repeat(11000));
   writeRepoDoc({ repo: home, content: "REPO_RULES\n" + "r".repeat(11000), homeOpts: home });
   const options = { homeOpts: home, team: "crew", repo: home, cli: "agy", board: false };
-  const plan = await buildLaunchPlan("", { ...options, cwd: botDir });
+  const plan = await buildLaunchPlan("", { ...options, cwd: project });
   const composed = plan.cliCommand.composedPrompt!;
   assert.deepEqual(composed.sources.map(file => file.layer), ["session", "bot-memory", "repo", "team", "role"]);
   const layers = composed.promptLayers!;
@@ -255,9 +259,13 @@ test("AGY filters native rules before splitting local, repo, team and role instr
 
   const roleDir = dirname(composed.sources.find(file => file.layer === "role")!.path);
   writeFileSync(join(roleDir, "AGENTS.local.md"), "LOCAL_ROLE\n");
-  const fromRole = await buildLaunchPlan("", { ...options, cwd: roleDir });
-  assert.deepEqual(fromRole.cliCommand.composedPrompt!.sources.map(file => file.layer),
-    ["session", "bot", "bot-memory", "repo", "role-local"]);
+  const fromRole = await buildLaunchPlan("", { ...options, cwd: project });
+  assert.ok(fromRole.cliCommand.composedPrompt!.sources.some(file => file.layer === "role-local"));
+  materializeComposedPrompt(fromRole.cliCommand.composedPrompt!);
+  const combinedRole = fromRole.cliCommand.composedPrompt!.promptLayers!
+    .map(layer => readFileSync(layer.path, "utf8")).join("\n");
+  assert.match(combinedRole, /LOCAL_ROLE/);
+  await assert.rejects(buildLaunchPlan("", { ...options, cwd: roleDir }), /internal \.herdr-bots directory/);
 });
 
 test("AGY session inputs select distinct bundle paths and preserve sibling bundles", async t => {
@@ -267,19 +275,19 @@ test("AGY session inputs select distinct bundle paths and preserve sibling bundl
   mkdirSync(home, { recursive: true });
   mkdirSync(repo, { recursive: true });
   setupHome({ homeDir: home, ignoreRepos: true });
-  initBot("worker", { homeOpts: home, callerCwd: home, mode: "rw", spawn: "allowed" });
+  initBot("worker", { homeOpts: home, callerCwd: home, mode: "rw", spawn: true });
   const botDir = join(home, ".herdr-bots", "bots", "worker");
   const rwPlan = await buildLaunchPlan("worker", { homeOpts: home, cwd: repo, cli: "agy", board: false });
   const roPlan = await buildLaunchPlan("worker", { homeOpts: home, cwd: repo, cli: "agy", mode: "ro", board: false });
   const rwComposed = rwPlan.cliCommand.composedPrompt!;
   const roComposed = roPlan.cliCommand.composedPrompt!;
   assert.notEqual(rwComposed.outputPath, roComposed.outputPath, "mode must select a distinct bundle");
-  writeFileSync(join(botDir, "bot.jsonc"), JSON.stringify({ mode: "rw", spawn: "forbidden", includeBotsSkill: true }));
+  writeFileSync(join(botDir, "bot.jsonc"), JSON.stringify({ mode: "rw", spawn: false, includeBotsSkill: true }));
   const forbiddenPlan = await buildLaunchPlan("worker", { homeOpts: home, cwd: repo, cli: "agy", board: false });
   const forbiddenComposed = forbiddenPlan.cliCommand.composedPrompt!;
   assert.notEqual(forbiddenComposed.outputPath, rwComposed.outputPath, "spawn must select a distinct bundle");
   assert.notEqual(forbiddenComposed.outputPath, roComposed.outputPath);
-  writeFileSync(join(botDir, "bot.jsonc"), JSON.stringify({ mode: "rw", spawn: "allowed", includeBotsSkill: true }));
+  writeFileSync(join(botDir, "bot.jsonc"), JSON.stringify({ mode: "rw", spawn: true, includeBotsSkill: true }));
   const repeated = await buildLaunchPlan("worker", { homeOpts: home, cwd: repo, cli: "agy", board: false });
   assert.equal(repeated.cliCommand.composedPrompt!.outputPath, rwComposed.outputPath, "identical inputs stay deterministic");
   writeFileSync(join(botDir, "AGENTS.md"), "# Changed Worker Instructions\n");
@@ -297,10 +305,33 @@ test("AGY session inputs select distinct bundle paths and preserve sibling bundl
   const roContext = JSON.parse(readFileSync(join(dirname(roComposed.outputPath), ".agents", "session-context.json"), "utf8"));
   const forbiddenContext = JSON.parse(readFileSync(join(dirname(forbiddenComposed.outputPath), ".agents", "session-context.json"), "utf8"));
   assert.equal(rwContext.mode, "rw");
-  assert.equal(rwContext.spawn, "allowed");
+  assert.equal(rwContext.spawn, "true");
   assert.equal(roContext.mode, "ro");
-  assert.equal(roContext.spawn, "allowed");
-  assert.equal(forbiddenContext.spawn, "forbidden");
+  assert.equal(roContext.spawn, "true");
+  assert.equal(forbiddenContext.spawn, "false");
+});
+
+test("AGY context and hook recognize external-only dispatch and ignore legacy labels", async t => {
+  const home = tempRoot(t, "hb-agy-spawn-");
+  setupHome({ homeDir: home });
+  initBot("worker", { homeOpts: home, callerCwd: home, spawn: false });
+  writeFileSync(join(home, ".herdr-bots", "config.local.jsonc"), JSON.stringify({
+    bots: { worker: { spawn: { global: ["helper"] } } },
+  }));
+  const plan = await buildLaunchPlan("worker", { homeOpts: home, cwd: home, cli: "agy", board: false });
+  const prompt = plan.cliCommand.composedPrompt!;
+  materializeComposedPrompt(prompt);
+  const contextPath = join(dirname(prompt.outputPath), ".agents", "session-context.json");
+  assert.equal(JSON.parse(readFileSync(contextPath, "utf8")).spawn, "allowlist");
+  const call = { hookEventName: "PreToolUse", toolCall: { name: "swarm" } };
+  const env = { BOTS_CURRENT_SPAWN: plan.childEnvVars.BOTS_CURRENT_SPAWN };
+  assert.match(runHook(call, { env, cwd: home }).reason, /bots resolve/);
+  for (const label of ["allowed", "forbidden"]) {
+    const legacy = writeContext(join(home, label), { spawn: label });
+    const args = ["--context", legacy.contextPath];
+    const teamEnv = { BOTS_TEAM_SPAWN: label === "allowed" ? "" : "worker" };
+    assert.match(runHook(call, { args, env: teamEnv }).reason, label === "allowed" ? /spawn=false/ : /bots resolve/);
+  }
 });
 
 test("AGY normalizes Windows-reserved and case-colliding skill folder names", async t => {
@@ -310,7 +341,7 @@ test("AGY normalizes Windows-reserved and case-colliding skill folder names", as
   mkdirSync(home, { recursive: true });
   mkdirSync(repo, { recursive: true });
   setupHome({ homeDir: home, ignoreRepos: true });
-  initBot("worker", { homeOpts: home, callerCwd: home, mode: "rw", spawn: "allowed" });
+  initBot("worker", { homeOpts: home, callerCwd: home, mode: "rw", spawn: true });
   const skillsRoot = join(home, ".herdr-bots", "bots", "worker", "skills");
   for (const [dir, name] of [
     ["dir-upper", "Foo"],
@@ -414,8 +445,8 @@ test("agy-hook.mjs ignores non-PreToolUse events without creating state", t => {
 
 test("agy-hook.mjs PreToolUse denies native agent tools and bare hc run coding CLIs", t => {
   const root = tempRoot(t, "hb-agy-guard-");
-  const allowed = writeContext(join(root, "allowed"), { spawn: "allowed" });
-  const forbidden = writeContext(join(root, "forbidden"), { spawn: "forbidden" });
+  const allowed = writeContext(join(root, "allowed"), { spawn: "true" });
+  const forbidden = writeContext(join(root, "forbidden"), { spawn: "false" });
   for (const name of ["invoke_subagent", "define_subagent", "run_workflow", "swarm"]) {
     const allowedResult = runHook(
       { hookEventName: "PreToolUse", toolCall: { name, args: {} } },
@@ -431,12 +462,12 @@ test("agy-hook.mjs PreToolUse denies native agent tools and bare hc run coding C
       { args: ["--context", forbidden.contextPath] }
     );
     assert.equal(forbiddenResult.decision, "deny");
-    assert.match(forbiddenResult.reason, /spawn=forbidden/);
+    assert.match(forbiddenResult.reason, /spawn=false/);
     assert.match(forbiddenResult.reason, /cannot be bypassed/);
   }
   const nativeCall = { hookEventName: "PreToolUse", toolCall: { name: "swarm" } };
   const env = { BOTS_TEAM_SPAWN: "" };
-  assert.match(runHook(nativeCall, { env, cwd: root }).reason, /spawn=forbidden/);
+  assert.match(runHook(nativeCall, { env, cwd: root }).reason, /spawn=false/);
   assert.match(runHook(nativeCall, { env, args: ["--context=" + allowed.contextPath] }).reason, /bots resolve/);
   const deniedCommands = [
     "hc run --bg -- pi --model test",
@@ -512,8 +543,8 @@ test("Codex disables multi_agent for every launch", async t => {
   mkdirSync(home, { recursive: true });
   mkdirSync(repo, { recursive: true });
   setupHome({ homeDir: home, ignoreRepos: true });
-  initBot("blocked", { homeOpts: home, callerCwd: home, spawn: "forbidden" });
-  initBot("open", { homeOpts: home, callerCwd: home, spawn: "allowed" });
+  initBot("blocked", { homeOpts: home, callerCwd: home, spawn: false });
+  initBot("open", { homeOpts: home, callerCwd: home, spawn: true });
   const launch = {
     cli: "codex", provider: null, model: null, thinking: null, fallback: [], matchedBy: "defaults", sourceFile: null,
   };
@@ -523,7 +554,7 @@ test("Codex disables multi_agent for every launch", async t => {
   assert.equal(forbiddenCmd.args[forbiddenAt + 1], "multi_agent");
   const allowedCmd = await buildCliCommand(getBot("open", home), launch, { cwd: repo, homeOpts: home });
   const allowedAt = allowedCmd.args.indexOf("--disable");
-  assert.ok(allowedAt >= 0, "spawn=allowed also disables native multi_agent");
+  assert.ok(allowedAt >= 0, "spawn=true also disables native multi_agent");
   assert.equal(allowedCmd.args[allowedAt + 1], "multi_agent");
   assert.equal(allowedCmd.args.filter(arg => arg === "--disable").length, 1);
 
@@ -587,7 +618,7 @@ test("Codex disables multi_agent for every launch", async t => {
 
 test("agy-hook.mjs blocks native ask, schedule, daemon commands and artifact writes with bots guidance", t => {
   const root = tempRoot(t, "hb-agy-native-boundaries-");
-  const { contextPath } = writeContext(root, { spawn: "allowed" });
+  const { contextPath } = writeContext(root, { spawn: "true" });
   const hook = (name: string, args: Record<string, unknown> = {}) => runHook(
     { hookEventName: "PreToolUse", toolCall: { name, args } },
     { args: ["--context", contextPath] }

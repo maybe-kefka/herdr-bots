@@ -516,9 +516,7 @@ test("quick launch task-id binding validates the task store and forwards --task-
     prompt: "Do the work",
     workspace: canonical,
     cwd: canonical,
-    status: "working",
     owner: { name: "alpha", workspace: canonical, session: "per-task" },
-    route: "direct",
     source: "board",
   });
   const doneBase = createTaskRecord({
@@ -527,9 +525,7 @@ test("quick launch task-id binding validates the task store and forwards --task-
     title: "Finished task",
     workspace: canonical,
     cwd: canonical,
-    status: "working",
     owner: { name: "alpha", workspace: canonical, session: "per-task" },
-    route: "direct",
     source: "board",
   });
   const now = new Date().toISOString();
@@ -658,8 +654,8 @@ test("default executor launches packaged CLI via fake hc and returns actual term
   const { root, home } = fixture(t);
   const work = join(home, "work");
   mkdirSync(work, { recursive: true });
-  initBot("helper", { homeOpts: home, callerCwd: home, local: true, mode: "rw", spawn: "allowed", description: "Helper" });
-  initBot("reader", { homeOpts: home, callerCwd: home, local: true, mode: "ro", spawn: "forbidden", description: "Reader" });
+  initBot("helper", { homeOpts: home, callerCwd: home, local: true, mode: "rw", spawn: true, description: "Helper" });
+  initBot("reader", { homeOpts: home, callerCwd: home, local: true, mode: "ro", spawn: false, description: "Reader" });
   writeTeam(home, "crew", {
     description: "Crew team",
     leader: "lead",
@@ -738,9 +734,7 @@ test("default executor launches packaged CLI via fake hc and returns actual term
     prompt: "Execute the delegated slice",
     workspace: work,
     cwd: work,
-    status: "working",
     owner: { name: "helper", workspace: work, session: "per-task", terminalId: "t9977" },
-    route: "direct",
     source: "board",
   });
   const workerLaunch = await postLaunch(info, "/api/launch", {

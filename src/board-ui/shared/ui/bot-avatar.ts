@@ -112,7 +112,6 @@ export function terminalGroupToAvatarState(group: string | null | undefined, sta
 
 export function taskStatusToAvatarState(status: string, hasFailure = false): BotAvatarState {
   if (hasFailure) return "error";
-  if (status === "routing") return "thinking";
   if (status === "working") return "working";
   if (status === "waiting") return "attention";
   return "finished";

@@ -18,8 +18,9 @@ import type {
   ToolIndexEntry,
   ToolIndexPlan,
 } from "../types.js";
-import { checkEnv, loadConfig, resolveSettings, type LocalSettings } from "../config/local-config.js";
+import { checkEnv, loadConfig, resolveSettings, type SettingsInput } from "../config/local-config.js";
 import { ASSETS_DIR, SESSION_RULES_PATH, resolveBotsPaths } from "../workspace/paths.js";
+import { formatEffectiveSpawnLabel } from "../workspace/spawn-policy.js";
 import { discoverSkillsFromPaths, resolveSkillsFromStack } from "../workspace/skills.js";
 import { buildContextSubjectStack, collectSubjectPrompts } from "../workspace/context-subjects.js";
 import { renderAvailableTools, resolveToolsFromStack, toolIndexEntries } from "../tools/index.js";
@@ -38,7 +39,7 @@ export function readSessionRules(): string {
 export interface AdapterBuildOptions {
   hasTaskEnvelope?: boolean;
   team?: TeamMember;
-  settings?: LocalSettings & { trustedRoots?: string[] };
+  settings?: SettingsInput & { trustedRoots?: string[] };
   mode?: BotMode;
   cwd?: string;
   repoContext?: RepoContext | null;
@@ -70,7 +71,7 @@ function contextFromStack(
   }: {
     bot: BotDefinition;
     cwd?: string;
-    settings?: LocalSettings;
+    settings?: SettingsInput;
     homeOpts?: HomeInput;
   },
 ): ComposedContext {
@@ -102,7 +103,7 @@ export function composeContext({
   bot: BotDefinition;
   cwd?: string;
   repoContext?: RepoContext | null;
-  settings?: LocalSettings;
+  settings?: SettingsInput;
   team?: TeamMember | null;
   homeOpts?: HomeInput;
 }): ComposedContext {
@@ -195,6 +196,7 @@ export async function buildCliCommand(
     trust: trust.effective,
     team: options.team,
     bot: effectiveBot,
+    spawnLabel: "spawn" in settings ? formatEffectiveSpawnLabel(settings.spawn) : undefined,
     launch,
     mode: effectiveMode,
     cwd,

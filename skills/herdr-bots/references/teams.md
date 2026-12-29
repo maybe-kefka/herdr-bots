@@ -4,7 +4,7 @@ A bot works independently; a team binds bots to roles and owns collaboration rul
 
 ## Create and inspect
 
-Use `bots` for the [packaged Node entry](install-and-setup.md). Run `bots setup --with-coordinator`, `bots init reviewer --mode ro --spawn forbidden`, then `bots team init delivery`; `--bot <bot-ref>` selects another leader. Shared teams need a cwd inside the workspace; `--local` creates a `teams.local/` override replacing the shared definition. Example `team.jsonc`:
+Use `bots` for the [packaged Node entry](install-and-setup.md). Run `bots setup --with-coordinator`, `bots init reviewer --mode ro --spawn false`, then `bots team init delivery`; `--bot <bot-ref>` selects another leader. Shared teams need a cwd inside the workspace; `--local` creates a `teams.local/` override replacing the shared definition. Example `team.jsonc`:
 
 ```jsonc
 {
@@ -17,9 +17,9 @@ Use `bots` for the [packaged Node entry](install-and-setup.md). Run `bots setup 
 }
 ```
 
-Put review criteria in `roles/auditor/AGENTS.md`. Inspect with `bots team ls`, `bots team show delivery --json`, `bots doctor` and `bots team resolve delivery --all --cwd . --json`. Start with `bots team run delivery --cwd .`; previews use provisional run IDs without writes, while runs enforce child lists/run ID and reject nested teams.
+Put review criteria in `roles/auditor/AGENTS.md`. Inspect with `bots team ls`, `bots team show delivery --json`, `bots doctor` and `bots team resolve delivery --all --cwd . --json`. Start with `bots team run delivery --cwd .`; previews use provisional run IDs without writes, runs enforce child lists, run ID and same-workspace child teams. `roles.<role>.spawn` accepts sibling roles and `team:<name>` child teams; children get a fresh `runId`, `BOTS_PARENT_TEAM_RUN_ID`, `BOTS_TEAM_CHAIN`, `parent_run=<id>`, and their leader returns one `[RESULT]`/`[BLOCKED]`. Static and runtime checks reject cycles (`A → A`, `A → B → A`, `A → B → C → A`) with no depth cap; `ro` roles cannot spawn `rw` teams.
 
-Top-level `bots team run` auto-enables the board when `hc` exists and exposes `BOTS_BOARD_URL` (`--no-board`/`board: false` disables). Leaders use `bots ask` directly; delegated children escalate to `labels.owner` with `[BLOCKED]`. See [board](board.md).
+Top-level `bots team run` auto-enables the board when `hc` exists and exposes `BOTS_BOARD_URL` (`--no-board`/`board: false` disables). Direct sessions use `bots ask`. Unbound delegates escalate decisions to `labels.owner` with `[BLOCKED]`. See [Board](board.md).
 
 ## Asynchronous handoff
 
@@ -37,7 +37,9 @@ Generated names use `<bot>-<scope>`/`bot-<bot>` or `<role>-<first 8 runId chars>
 
 For slow checks, run `bots exec -- <cmd>` inside the assignee: the `kind=job` child joins its waiting set and reports one `[JOB]` line on exit (`ls`/`log`/`stop`). While working or waiting on children, jobs or answers the board does not nudge it; an unresolved idle dynamic leaf gets one `[HARNESS_NUDGE]`, then its owner gets `[STALLED]` (or `[CRASHED]` immediately on exit).
 
-**Tasks and workers:** an Owner binds Workers with `bots run <bot> --task-id <id>` or `bots team run <team> --task-id <id>` (`--task` still applies; a team binds only its top-level leader). Dispatch records `ownerEpoch`; bound Workers report `[RESULT]`/`[BLOCKED]` only to their starter and cannot hand off, close or reply for the Owner. Only the current Owner (`HC_TERMINAL_ID`), Board UI or human CLI may run `bots task handoff <handler> --task-id <id>` / `bots task reply|done --task-id <id>`; a running Worker blocks handoff unless `--force`/UI confirms, incrementing `ownerEpoch`, pruning stale bindings and keeping the old Worker's original report path. `bots ask --task-id <id>` shares one inline Ask between the task Timeline and inbox; unbound asks, launches and reports stay compatible. Task launches carry `BOTS_TASK_ID`/`BOTS_TASK_DIR`.
+**Task delegation** — The current Owner binds a Worker with `bots run <bot> --task-id <id>` or `bots team run <team> --task-id <id>` (leader only). Dispatch records `ownerEpoch` and passes `BOTS_TASK_ID`/`BOTS_TASK_DIR`. Workers report `[RESULT]`/`[BLOCKED]` to their starter and cannot dispatch for the task, hand off, reply or close. A forced handoff archives running Workers without redirecting reports.
+
+**User decisions** — For per-task Owners and running bound Workers in the current epoch, `bots ask` inherits `$BOTS_TASK_ID`. A resident Owner links the intended task with `bots ask --task-id <id>`. By default `[BOARD_REPLY]` returns directly to the asker.
 
 Save the launch receipt separately and yield when only waiting remains. Receipt fields: `target`, `watcher`, `delivery` (`pending`/`sent`), `files`, `scope`, `owner`, `replyTo`, `team`, `runId`, `role`, `bot`, `cwd`, `mode`, `trust`, `launch`, `queuedAt`. Add `--reply-to <target>` with `--bg` for a pipeline or fan-out aggregation target: the target terminal carries `reply_to=<target>` and keeps the creator as `owner`.
 
@@ -49,7 +51,7 @@ The assignee freezes files and reports with `bots reply --result "<summary>"` / 
 
 ## Context, permissions and role bindings
 
-Names use lowercase letters, digits, underscores and hyphens. Roles can bind local bots, peer aliases or workspace-relative paths and must all be reachable from the leader; `spawn` defaults to `[]` and a forbidden-spawn bot must be a leaf. Roles can narrow `rw` to `ro`; tool restrictions depend on the adapter. Use OS isolation for enforced shell limits.
+Names use lowercase letters, digits, underscores and hyphens. Roles can bind local bots, peer aliases or workspace-relative paths and must all be reachable from the leader; `spawn` defaults to `[]`; a role with children requires its bound bot's effective spawn policy not to be `false`/`[]` (actual dispatch targets are governed by `team.jsonc`). A spawn-disabled bot role must be a leaf. Roles can narrow `rw` to `ro`; tool restrictions depend on the adapter. Use OS isolation for enforced shell limits.
 
 Context subjects (`repo`, `bot`, `team`, `role`) share `AGENTS.md`, `AGENTS.local.md`, `skills/` and `tools/` (Bot accepts legacy `memory.local.md`; `cwd` keeps native rules and `.agents/skills/`, never `cwd/tools`). Prompts inject `session → bot → repo → team → role`, shared before local. Role-private skills in `roles/<role>/skills/<skill>/SKILL.md` auto-discover; role `skills` selects shared team skills; `roles/<role>/tools/` and legacy `roles.<role>.tools` paths auto-discover; omitted lists load none and team loads only selected entries. Skills resolve as `cwd < repo < bot < team < role` (`bots-cli` first); tools stack as `repo < bot < team < role`, same-layer `*.local.*` overrides, duplicates fail, and final `ro` hides/rejects `rw`. Inspect `bots skills ls --team <team> --role <role> --json`, `bots tools ls --team <team> --role <role> --all --json` and `bots resolve --role auditor --json`. Sessions inherit `BOTS_CURRENT_TEAM`, `BOTS_CURRENT_ROLE`, `BOTS_CURRENT_MODE`, `BOTS_TEAM_RUN_ID`, `BOTS_TEAM_DIR`, `BOTS_TEAM_SPAWN`; role sessions live under `runtime/sessions/teams/<team>/<run-id>/<role>/`.
 

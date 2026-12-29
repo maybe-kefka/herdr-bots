@@ -13,7 +13,18 @@ test("launch bindings and fallback items share the same Draft-07 reference", () 
     properties.launches.additionalProperties, { type: "string", pattern: "^[a-z0-9][a-z0-9_-]*$" },
   ]);
   assert.equal(properties.launches.propertyNames.pattern, definitions.launchRef.oneOf[1].pattern);
-  assert.deepEqual(properties.defaults.allOf, [properties.bots.additionalProperties]);
+  assert.deepEqual(properties.defaults.allOf, [{ $ref: "#/definitions/settings" }]);
+  assert.deepEqual(properties.bots.additionalProperties, { $ref: "#/definitions/botSettings" });
+  const botSettings = definitions.botSettings;
+  assert.deepEqual(botSettings.properties.spawn.allOf, [{ $ref: "#/definitions/localSpawnPolicy" }]);
+  assert.equal(botSettings.type, "object");
+  for (const section of [definitions.settings, properties.roles.additionalProperties]) {
+    assert.equal(section.additionalProperties, false);
+    assert.equal(Object.hasOwn(section.properties, "spawn"), false);
+  }
+  const { spawn, ...shared } = botSettings.properties;
+  assert.deepEqual(shared, definitions.settings.properties);
+  assert.equal(botSettings.additionalProperties, false);
   assert.deepEqual(definitions.settings.properties.launch.allOf, [ref]);
   assert.deepEqual(properties.roles.additionalProperties.properties.launch.allOf, [ref]);
   assert.deepEqual(definitions.launch.properties.fallback.items, ref);

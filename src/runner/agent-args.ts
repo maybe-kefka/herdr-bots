@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import type { BotMode, HomeInput, LaunchOverrides, LaunchPlan } from "../types.js";
+import { formatSpawnPolicy } from "../workspace/spawn-policy.js";
 import { isRecord } from "../board/store/index.js";
 import { hcGetTerminal } from "../board/hc/cli.js";
 import { PACKAGE_ROOT } from "../workspace/paths.js";
@@ -62,7 +63,7 @@ export function isTopLevelLaunch(env: NodeJS.ProcessEnv = process.env): boolean 
   return !isChildAgentLaunch(env);
 }
 
-type AgentHcFields = Pick<LaunchPlan, "bot" | "mode" | "team" | "cwd" | "childEnvVars" | "launch" | "cliCommand"> & {
+type AgentHcFields = Pick<LaunchPlan, "bot" | "mode" | "team" | "cwd" | "childEnvVars" | "launch" | "cliCommand" | "spawnLabel"> & {
   scope?: string;
   owner?: string;
   replyTo?: string;
@@ -85,9 +86,12 @@ export function buildAgentHcRunArgs(
     "--label", `bot=${bot.name}`,
     "--label", `role=${bot.role}`,
     "--label", `mode=${mode}`,
-    "--label", `spawn=${bot.spawn}`,
+    "--label", `spawn=${fields.spawnLabel ?? formatSpawnPolicy(bot.spawn)}`,
   );
   if (team) args.push("--label", `team=${team.team}`, "--label", `run=${team.runId}`);
+  if (childEnvVars.BOTS_PARENT_TEAM_RUN_ID) {
+    args.push("--label", `parent_run=${childEnvVars.BOTS_PARENT_TEAM_RUN_ID}`);
+  }
   if (fields.scope) args.push("--label", `scope=${fields.scope}`);
   if (fields.owner) args.push("--label", `owner=${fields.owner}`);
   if (fields.replyTo) args.push("--label", `reply_to=${fields.replyTo}`);

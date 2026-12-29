@@ -1,8 +1,23 @@
 import type { Command } from "commander";
 import pc from "picocolors";
-import type { BotMode, SpawnPolicy } from "../types.js";
+import type { BotMode, BotSpawnPolicy } from "../types.js";
+import { parseBotSpawnPolicy } from "../workspace/spawn-policy.js";
 import { initBot } from "../runner/index.js";
 import { workspaceHomeOpts } from "../workspace/cli-helpers.js";
+
+function parseInitSpawn(raw: string): BotSpawnPolicy {
+  const value = raw.trim();
+  if (!value) throw new Error("--spawn expects false, true, self, global or a comma-separated allowlist");
+  if (value === "allowed" || value === "forbidden") {
+    throw new Error(`--spawn "${value}" is no longer supported; use false, true, self, global or a comma-separated allowlist (e.g. implementer,team:iteration)`);
+  }
+  if (value === "false") return false;
+  if (value === "true") return true;
+  if (value === "self" || value === "global") return value;
+  const entries = value.split(",").map(entry => entry.trim());
+  if (entries.some(entry => !entry)) throw new Error("--spawn allowlist contains an empty entry");
+  return parseBotSpawnPolicy(entries, "Invalid --spawn");
+}
 
 export function registerInitCommand(program: Command): void {
   program
@@ -11,9 +26,9 @@ export function registerInitCommand(program: Command): void {
     .option("--home <dir>", "Explicit workspace directory")
     .option("-g, --global", "Use the personal workspace ~/.herdr-bots/")
     .option("--local", "Create in ignored bots.local/ instead of tracked bots/", false)
-    .option("--template <name>", "Initialize from a built-in template (console or coordinator)")
+    .option("--template <name>", "Initialize from a built-in template (router|supervisor|coordinator|implementer|inspector)")
     .option("--mode <mode>", "Default permission mode (ro|rw)", "rw")
-    .option("--spawn <policy>", "Subagent spawn policy (allowed|forbidden)", "forbidden")
+    .option("--spawn <policy>", "Spawn policy: false|true|self|global or comma-separated allowlist (e.g. implementer,team:iteration)", "false")
     .option("--description <text>", "Short bot description")
     .action((name: string, opts) => {
       const created = initBot(name, {
@@ -21,7 +36,7 @@ export function registerInitCommand(program: Command): void {
         local: Boolean(opts.local),
         template: opts.template,
         mode: opts.mode as BotMode,
-        spawn: opts.spawn as SpawnPolicy,
+        spawn: parseInitSpawn(String(opts.spawn)),
         description: opts.description,
         callerCwd: process.cwd(),
       });

@@ -2,8 +2,8 @@ import type { Command } from "commander";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import {
-  createBoardItem, createTaskAskEntry, isRecord, isTaskId, parseFieldSpec, parseSpecFields,
-  postBoardJson, readTask, taskActorFromEnv, taskStoreHomeFromEnv, tokenUrlFor, validateFields,
+  createBoardItem, createTaskAskEntry, currentTaskOwner, isRecord, isTaskId, parseFieldSpec, parseSpecFields,
+  postBoardJson, readTask, readTaskOrNull, taskActorFromEnv, taskStoreHomeFromEnv, tokenUrlFor, validateFields,
   type BoardField, type BoardItem, type BoardServerInfo, type TaskRecord,
 } from "../board/store/index.js";
 import { discoverWorkspaceBoard, registerBoardWorkspace } from "../board/lifecycle/index.js";
@@ -26,6 +26,17 @@ function isAgentEnv(env: NodeJS.ProcessEnv): boolean {
     env.BOTS_CURRENT_BOT || env.BOTS_CURRENT_TEAM || env.BOTS_CURRENT_ROLE ||
     env.BOTS_TASK_ID || env.BOTS_TEAM_RUN_ID,
   );
+}
+
+function inheritedAskTaskId(home: string): string | undefined {
+  const taskId = process.env.BOTS_TASK_ID?.trim();
+  const terminalId = process.env.HC_TERMINAL_ID?.trim();
+  if (!taskId || !terminalId) return taskId;
+  // A resident terminal keeps its first task's environment across assignments.
+  const task = readTaskOrNull(home, taskId);
+  const owner = task && currentTaskOwner(task);
+  if (owner?.session === "resident" && owner.terminalId === terminalId) return undefined;
+  return taskId;
 }
 
 function actorPayload(): Record<string, unknown> {
@@ -100,7 +111,7 @@ export function registerAskCommand(program: Command): void {
       (value: string, list: string[]) => [...list, value], [] as string[])
     .option("--artifact <id>", "Link a workspace artifact to the card (repeatable)",
       (value: string, list: string[]) => [...list, value], [] as string[])
-    .option("--task-id <id>", "Bind this ask to a task (current owner agent only)")
+    .option("--task-id <id>", "Bind this ask to a task (required for resident owners, automatic for per-task owners and bound workers)")
     .option("--json", "Output JSON", false)
     .action(async (opts: Record<string, unknown>) => {
       const cwd = process.cwd();
@@ -130,12 +141,11 @@ export function registerAskCommand(program: Command): void {
         ...((opts.artifact as string[] | undefined) ?? []),
       ];
 
-      const taskIdRaw = opts.taskId;
-      const taskId = typeof taskIdRaw === "string" ? taskIdRaw.trim() : "";
-      if (taskIdRaw !== undefined && !taskId) throw new Error("Invalid task id: expected a non-empty task id");
       const paths = resolveBotsPaths(workspaceHomeOpts(opts as { home?: string; global?: boolean }));
-      const explicitHome = Boolean(opts.home || opts.global);
-      const home = taskId && !explicitHome ? (taskStoreHomeFromEnv(process.env) ?? paths.home) : paths.home;
+      const taskHome = taskStoreHomeFromEnv(process.env) ?? paths.home;
+      const taskId = typeof opts.taskId === "string" ? opts.taskId.trim() : inheritedAskTaskId(taskHome);
+      if (taskId !== undefined && !isTaskId(taskId)) throw new Error(`Invalid task id "${taskId}"`);
+      const home = taskId && !opts.home && !opts.global ? taskHome : paths.home;
       const discovery = await discoverWorkspaceBoard(home);
       const boardInfo = discovery.running && discovery.info ? discovery.info : null;
       let item: BoardItem;
@@ -147,7 +157,6 @@ export function registerAskCommand(program: Command): void {
             taskId, title, summary, scope, replyTo, fields, files, artifacts: artifactIds,
           });
         } else {
-          if (!isTaskId(taskId)) throw new Error(`Invalid task id "${taskId}"`);
           const existing = readTask(home, taskId);
           const actor = taskActorFromEnv(existing, { env: process.env, human: !isAgentEnv(process.env) });
           opened = createTaskAskEntry({ home, env: process.env, source: "cli" }, {

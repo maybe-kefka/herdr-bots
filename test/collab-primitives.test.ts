@@ -513,7 +513,7 @@ test("bots close reports ambiguity/missing items and restricts same-run cleanup 
 test("sync --bg task delivery stays successful when post-delivery label sync fails", t => {
   const { root, seed, run, env, delivered } = fixture(t);
   run(["setup", "--ignore-repos", "--json"]);
-  run(["init", "helper", "--mode", "rw", "--spawn", "allowed"]);
+  run(["init", "helper", "--mode", "rw", "--spawn", "true"]);
   writeFileSync(join(root, ".herdr-bots", "config.local.jsonc"), JSON.stringify({
     defaults: { launch: { cli: "smoke" } },
   }));
@@ -547,7 +547,7 @@ test("sync --bg delivery from an external cwd locks against plan home with concu
   const workspace = join(root, "sync-workspace");
   mkdirSync(workspace, { recursive: true });
   run(["setup", "--home", workspace, "--ignore-repos", "--json"], { cwd: workspace });
-  run(["init", "helper", "--home", workspace, "--mode", "rw", "--spawn", "allowed"], { cwd: workspace });
+  run(["init", "helper", "--home", workspace, "--mode", "rw", "--spawn", "true"], { cwd: workspace });
   writeFileSync(join(workspace, ".herdr-bots", "config.local.jsonc"), JSON.stringify({
     defaults: { launch: { cli: "smoke" } },
   }));

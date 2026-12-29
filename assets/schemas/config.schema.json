@@ -37,7 +37,7 @@
       "type": "object",
       "description": "按 Bot 名称或完整跨仓引用设置，例如 reviewer 或 tools:reviewer。",
       "additionalProperties": {
-        "$ref": "#/definitions/settings"
+        "$ref": "#/definitions/botSettings"
       }
     },
     "roles": {
@@ -336,6 +336,64 @@
         }
       }
     },
+    "botSettings": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "launch": {
+          "description": "填写完整的启动配置，或引用 launches 中的名称。优先使用显式 --launch，其次是角色设置、完整 Bot 引用和工作区默认值。每次选一套，包含环境、参数和备选项。",
+          "allOf": [
+            {
+              "$ref": "#/definitions/launchRef"
+            }
+          ]
+        },
+        "trust": {
+          "description": "指定本次启动的项目信任策略。",
+          "allOf": [
+            {
+              "$ref": "#/definitions/trust"
+            }
+          ]
+        },
+        "board": {
+          "type": "boolean",
+          "description": "是否启用单实例 board：true 强制启用，false 禁用，省略时顶层启动在本机 hc 可用下默认启用并挂载到 bots-board，并向子进程透传不含 Token 的 BOTS_BOARD_URL。按 defaults、bots 与 roles 依次覆盖。"
+        },
+        "context": {
+          "description": "按来源选择指令。",
+          "allOf": [
+            {
+              "$ref": "#/definitions/context"
+            }
+          ]
+        },
+        "skills": {
+          "description": "按来源选择技能。",
+          "allOf": [
+            {
+              "$ref": "#/definitions/skills"
+            }
+          ]
+        },
+        "tools": {
+          "description": "按来源选择工具。",
+          "allOf": [
+            {
+              "$ref": "#/definitions/tools"
+            }
+          ]
+        },
+        "spawn": {
+          "description": "覆盖或扩展 Bot 的派发策略：可移植策略替换 bot.jsonc；工作区映射省略 . 时保留 bot.jsonc 的当前工作区策略并追加跨工作区条目，包含 . 时同时覆盖当前工作区策略。",
+          "allOf": [
+            {
+              "$ref": "#/definitions/localSpawnPolicy"
+            }
+          ]
+        }
+      }
+    },
     "launchRef": {
       "oneOf": [
         {
@@ -422,6 +480,68 @@
           "description": "为目标 CLI 设置进程环境变量。使用字符串值，保留系统目录、会话身份和权限设置。"
         }
       }
+    },
+    "botSpawnPolicy": {
+      "description": "可移植的派发策略：false 禁止，true 不限制，self 限当前工作区，global 限个人工作区，或当前工作区 Bot 名 / team:<name> 白名单。",
+      "oneOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "enum": [
+            "self",
+            "global"
+          ]
+        },
+        {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^(?:[a-z0-9][a-z0-9_-]*|team:[a-z0-9][a-z0-9_-]*)$"
+          }
+        }
+      ]
+    },
+    "localSpawnPolicy": {
+      "description": "本地覆盖派发策略：可移植策略直接替换 bot.jsonc；工作区映射按 .（当前工作区）、global（~/.herdr-bots/）、peer 别名或工作区路径设置 * 或 Bot 名 / team:<name> 列表。",
+      "oneOf": [
+        {
+          "$ref": "#/definitions/botSpawnPolicy"
+        },
+        {
+          "type": "object",
+          "description": "工作区映射键：.、global、已配置 peer 别名或工作区路径（绝对、~/ 或按配置文件解析的相对路径）。",
+          "propertyNames": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^(?=[^\\u0000]*\\S)[^\\u0000]+$",
+            "not": {
+              "enum": [
+                "__proto__",
+                "prototype",
+                "constructor"
+              ]
+            }
+          },
+          "additionalProperties": {
+            "description": "* 允许该工作区任意目标，或 Bot 名 / team:<name> 白名单列表（[] 表示不允许）。",
+            "oneOf": [
+              {
+                "const": "*"
+              },
+              {
+                "type": "array",
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "pattern": "^(?:[a-z0-9][a-z0-9_-]*|team:[a-z0-9][a-z0-9_-]*)$"
+                }
+              }
+            ]
+          }
+        }
+      ]
     }
   }
 }

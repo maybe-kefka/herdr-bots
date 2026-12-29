@@ -21,14 +21,37 @@ function parseContextArg(argv) {
   return contextPath;
 }
 
+function spawnDisabled(value) {
+  if (value === undefined || value === null) return null;
+  if (value === false || value === "false") return true;
+  if (Array.isArray(value)) return value.length === 0;
+  if (value === true || value === "true" || value === "self" || value === "global" ||
+      value === "allowlist") return false;
+  return null;
+}
+
 function spawnForbidden(contextPath) {
   try {
     const context = JSON.parse(readFileSync(contextPath ?? join(process.cwd(), "session-context.json"), "utf8"));
-    if (context?.spawn !== undefined) return context.spawn === "forbidden";
+    const disabled = spawnDisabled(context?.spawn);
+    if (disabled !== null) return disabled;
   } catch {
     // A team launch also supplies the allowed roles through the environment.
   }
-  return process.env.BOTS_TEAM_SPAWN?.trim() === "";
+  if (process.env.BOTS_TEAM_SPAWN !== undefined) return process.env.BOTS_TEAM_SPAWN.trim() === "";
+  if (process.env.BOTS_CURRENT_SPAWN) {
+    try {
+      const parsed = JSON.parse(process.env.BOTS_CURRENT_SPAWN);
+      if (parsed?.portableExternal === true || parsed?.portableExternal === "global" ||
+          Object.keys(parsed?.external ?? {}).length > 0) return false;
+      const disabled = spawnDisabled(parsed?.current);
+      if (disabled !== null) return disabled;
+    } catch {
+      const disabled = spawnDisabled(process.env.BOTS_CURRENT_SPAWN);
+      if (disabled !== null) return disabled;
+    }
+  }
+  return false;
 }
 
 function tokenBase(token) {
@@ -210,7 +233,7 @@ function handlePreToolUse(payload, contextPath) {
   const args = toolArgs(toolCall);
   if (NATIVE_AGENT_TOOLS.has(name)) {
     const reason = spawnForbidden(contextPath)
-      ? "herdr-bots: native subagent/workflow tool \"" + name + "\" is blocked. Current bot/role has spawn=forbidden, so dispatching subtasks or workflows is forbidden and cannot be bypassed. Handle the task directly or escalate [BLOCKED] to the owner."
+      ? "herdr-bots: native subagent/workflow tool \"" + name + "\" is blocked. Current bot/role has spawn=false, so dispatching subtasks or workflows is forbidden and cannot be bypassed. Handle the task directly or escalate [BLOCKED] to the owner."
       : "herdr-bots: native subagent/workflow tool \"" + name + "\" is blocked. Use `bots resolve` / `bots run` or `bots team resolve` / `bots team run` (with `--bg --async` for delegation) to launch isolated Harness bots instead.";
     return { decision: "deny", reason };
   }

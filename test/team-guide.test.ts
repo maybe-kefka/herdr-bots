@@ -67,7 +67,7 @@ test("the copied review team stays in the nested project even with an inherited 
   const before = snapshot(parentMeta);
   env.HERDR_BOTS_HOME = parent;
   cli(["setup", "--with-coordinator", "--home", cwd]);
-  cli(["init", "reader", "--mode", "ro", "--spawn", "forbidden", "--home", cwd]);
+  cli(["init", "reader", "--mode", "ro", "--spawn", "false", "--home", cwd]);
   assert.ok(existsSync(join(meta, "bots/reader/bot.jsonc")));
   cpSync(join(skill, "references/examples/first-review"), join(meta, "teams/first-review"), { recursive: true });
   for (const [, path] of guide.matchAll(/\]\((examples\/[^)]+)\)/g)) {

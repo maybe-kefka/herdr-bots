@@ -4,7 +4,8 @@ import {
 } from "../shared/tasks.js";
 import { resolve } from "node:path";
 import { rmSync, statSync } from "node:fs";
-import { isInsideDir, sameBoardHome } from "./paths.js";
+import { canonicalPath, sameBoardHome } from "./paths.js";
+import { assertSafeAgentCwd, isInsidePath } from "../../workspace/paths.js";
 import {
   TaskStoreError, addUserFollowup, appendOwnerLaunchFailure,
   attachOwnerTerminal, createTaskRecord, currentTaskOwner as storeCurrentOwner, doneTaskRecord,
@@ -15,7 +16,7 @@ import {
   prepareTaskAttachments, writeTaskAttachmentFiles, type TaskAttachmentUpload,
 } from "./task-attachments.js";
 import {
-  launchTaskOwner, resolveDefaultRouter, resolveTaskHandler, sendTaskTerminalMessage,
+  launchTaskOwner, resolveTaskHandler, sendTaskTerminalMessage,
   taskTerminalLive, type TaskLaunchExecutor,
 } from "./task-launch.js";
 
@@ -80,6 +81,24 @@ function validateDirectory(raw: string, label: string): string {
   return resolved;
 }
 
+function assertTaskCwdSafe(cwd: string, roots: readonly string[]): void {
+  try {
+    assertSafeAgentCwd(cwd, roots);
+  } catch (error) {
+    throw new TaskStoreError(error instanceof Error ? error.message : String(error), 400);
+  }
+}
+
+function validateTaskCwd(raw: string, roots: readonly string[]): string {
+  const cwd = validateDirectory(raw, "task cwd");
+  assertTaskCwdSafe(cwd, roots);
+  const real = canonicalPath(cwd);
+  if (!roots.some(root => isInsidePath(real, root))) {
+    throw new TaskStoreError("Task cwd escapes registered workspaces", 403);
+  }
+  return real;
+}
+
 function updateOwnerTerminal(
   task: TaskRecord, terminalId: string, reused: boolean,
 ): TaskRecord {
@@ -98,7 +117,7 @@ export interface CreateTaskEntryInput {
   readonly prompt?: string;
   readonly summary?: string;
   readonly scope?: string | null;
-  readonly handler?: string | null;
+  readonly handler: string;
   readonly handlerWorkspace?: string | null;
   readonly originWorkspace?: string | null;
   readonly cwd?: string | null;
@@ -114,11 +133,9 @@ export async function createTaskEntry(
 ): Promise<TaskRecord> {
   const catalog = context.catalog;
   const env = context.env ?? process.env;
+  if (typeof input.handler !== "string" || !input.handler.trim()) throw new TaskStoreError("Missing task handler", 400);
+  const handler = resolveTaskHandler(catalog, input.handler, input.handlerWorkspace);
   const attachments = prepareTaskAttachments(input.attachments);
-  const explicitHandler = Boolean(input.handler && input.handler.trim());
-  const handler = explicitHandler
-    ? resolveTaskHandler(catalog, input.handler!, input.handlerWorkspace)
-    : resolveDefaultRouter(catalog);
   const originWorkspace = validateDirectory(
     input.originWorkspace?.trim() || catalog.defaultWorkspace,
     "origin workspace",
@@ -126,12 +143,9 @@ export async function createTaskEntry(
   const originKnown = sameBoardHome(originWorkspace, catalog.defaultWorkspace)
     || catalog.workspaces.some(workspace => sameBoardHome(workspace, originWorkspace));
   if (!originKnown) throw new TaskStoreError("Origin workspace is not registered", 403);
-  const cwdSource = input.cwd?.trim() || (explicitHandler ? handler.workspace : originWorkspace);
-  const cwd = validateDirectory(cwdSource, "task cwd");
-  const allowedRoots = [originWorkspace, handler.workspace, ...catalog.workspaces];
-  if (!allowedRoots.some(root => isInsideDir(cwd, root))) {
-    throw new TaskStoreError("Task cwd escapes registered workspaces", 403);
-  }
+  const cwd = validateTaskCwd(input.cwd?.trim() || handler.workspace, [
+    originWorkspace, handler.workspace, ...catalog.workspaces,
+  ]);
   let parentTask: TaskRecord | null = null;
   if (input.parentTaskId) {
     parentTask = readTask(context.home, input.parentTaskId);
@@ -147,9 +161,7 @@ export async function createTaskEntry(
     scope: input.scope ?? null,
     workspace: originWorkspace,
     cwd,
-    status: explicitHandler ? "working" : "routing",
     owner: { name: handler.name, workspace: handler.workspace, session: handler.session, terminalId: null },
-    route: explicitHandler ? "direct" : "router",
     source: context.source ?? "cli",
     parentTaskId: input.parentTaskId ?? null,
     files: [...(input.files ?? []), ...attachments.map(attachment => attachment.storageName)],
@@ -183,6 +195,7 @@ export interface HandoffTaskEntryInput {
   readonly taskId: string;
   readonly target: string;
   readonly targetWorkspace?: string | null;
+  readonly cwd?: string | null;
   readonly force?: boolean;
   readonly actor: TaskActor;
 }
@@ -200,8 +213,15 @@ export async function handoffTaskEntry(
   };
   const force = input.force === true;
   // Validate the handoff policy before spawning anything; no persisted ownership changes yet.
-  planHandoffTaskRecord({ task: original, target: targetSeed, force });
-  const targetCwd = sameBoardHome(original.cwd, original.workspace) ? target.workspace : original.cwd;
+  const roots = [original.workspace, target.workspace, ...context.catalog.workspaces];
+  let targetCwd: string;
+  if (input.cwd == null) {
+    targetCwd = sameBoardHome(original.cwd, original.workspace) ? target.workspace : original.cwd;
+    assertTaskCwdSafe(targetCwd, roots);
+  } else {
+    targetCwd = validateTaskCwd(input.cwd, roots);
+  }
+  planHandoffTaskRecord({ task: original, target: targetSeed, cwd: targetCwd, force });
   const launch = await launchTaskOwner({
     home: context.home,
     task: original,
@@ -223,6 +243,7 @@ export async function handoffTaskEntry(
   const next = planHandoffTaskRecord({
     task: current,
     target: { ...targetSeed, terminalId: launch.terminalId },
+    cwd: targetCwd,
     force,
   });
   writeTask(context.home, updateOwnerTerminal(next, launch.terminalId, launch.reused));

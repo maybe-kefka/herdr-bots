@@ -42,10 +42,10 @@ test("team discovery, schema, private precedence, workspace ownership and invali
   assert.match(readFileSync(join(meta, ".gitignore"), "utf8"), /teams\.local\//);
   run(["team", "init", "external"], /Permission denied/, target);
   run(["team", "init", "../bad"], /Invalid team/);
-  initBot("reader", { homeOpts: home, callerCwd: home, mode: "ro", spawn: "forbidden" });
+  initBot("reader", { homeOpts: home, callerCwd: home, mode: "ro", spawn: false });
   for (const [role, error] of [
     [{ bot: "reader", mode: "rw" }, /cannot widen/],
-    [{ bot: "reader", spawn: ["lead"] }, /spawn forbidden/],
+    [{ bot: "reader", spawn: ["lead"] }, /spawn is disabled/],
     [{ bot: "coordinator", spawn: ["absent"] }, /unknown child/],
     [{ bot: "coordinator", skills: ["../other"] }, /Invalid/],
     [{ bot: "coordinator", skills: ["absent"] }, /missing/],
@@ -160,10 +160,10 @@ test("real child processes inherit team roles and cannot dispatch siblings, raw 
       assert.equal(res.status, 0, res.stderr);
       assert.equal(res.stdout.trim(), process.env.BOTS_TEAM_RUN_ID);
     } else {
-      assert.deepEqual([role, mode, spawn], ['audit','ro','forbidden']);
+      assert.deepEqual([role, mode, spawn], ['audit','ro','self']);
       assert.match(run('run', '--role', 'lead', '--no-board').stderr, /cannot spawn/);
       assert.match(run('run', 'coordinator', '--no-board').stderr, /only dispatch/);
-      assert.match(run('team', 'run', 'example', '--no-board').stderr, /only dispatch/);
+      assert.match(run('team', 'run', 'example', '--no-board').stderr, /cannot spawn child team/);
     }
     console.log(process.env.BOTS_TEAM_RUN_ID);
   `);

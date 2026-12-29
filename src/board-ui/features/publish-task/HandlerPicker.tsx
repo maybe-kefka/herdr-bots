@@ -3,7 +3,7 @@ import {
 } from "../../shared/ui/classes.js";
 import { Icon } from "../../shared/ui/Icon.js";
 import { baseName } from "../../shared/lib/path.js";
-import { groupTaskHandlers, handlerKey } from "../../entities/task/model.js";
+import { handlerKey } from "../../entities/task/model.js";
 import type { TaskHandlerCatalogPayload, TaskHandlerEntry } from "../../entities/task/types.js";
 
 const SELECT_CLASS = `${FIELD_CONTROL_BASE} ${FIELD_CONTROL} min-w-0 flex-1 px-2.5 py-2 text-[13px]`;
@@ -26,15 +26,9 @@ export function HandlerPicker({
   onSelect: (entry: TaskHandlerEntry | null) => void;
   onReload: () => void;
 }) {
-  const grouped = groupTaskHandlers(catalog);
-  // 默认工作区的 router 已由“自动路由 (Router)”代表，避免重复展示。
-  const defaultDirectHandlers = grouped.defaultHandlers.filter(entry => entry.name !== "router");
-  const allDirectHandlers: TaskHandlerEntry[] = [
-    ...defaultDirectHandlers,
-    ...grouped.otherGroups.flatMap(group => group.handlers),
-  ];
+  const groups = catalog?.workspaces ?? [];
+  const hasHandlers = groups.some(group => group.ownHandlers.length > 0);
   const selectedKey = selected ? handlerKey(selected) : "";
-  const defaultWsName = grouped.defaultWorkspace ? baseName(grouped.defaultWorkspace) : "默认工作区";
 
   return (
     <section class="flex flex-col gap-1.5" data-task-handler-picker="true">
@@ -45,6 +39,7 @@ export function HandlerPicker({
         <button
           type="button"
           class={`${BTN_BASE} ${BTN_SM} ${BTN_GHOST}`}
+          disabled={loading}
           onClick={onReload}
           title="重新扫描已注册工作区"
         >
@@ -56,49 +51,27 @@ export function HandlerPicker({
         data-task-handler-select="true"
         class={SELECT_CLASS}
         value={selectedKey}
+        disabled={loading || !hasHandlers}
         onChange={event => {
-          const next = (event.currentTarget as HTMLSelectElement).value;
-          if (!next) {
-            onSelect(null);
-            return;
-          }
-          const found = allDirectHandlers.find(entry => handlerKey(entry) === next) ?? null;
-          onSelect(found);
+          const key = event.currentTarget.value;
+          const entry = groups.flatMap(group => group.ownHandlers).find(handler => handlerKey(handler) === key);
+          onSelect(entry ?? null);
         }}
       >
-        <option value="" data-task-route-auto="true">
-          {`自动路由 (Router) · ${defaultWsName}`}
-        </option>
-        {defaultDirectHandlers.length > 0 ? (
+        {groups.map(group => (
           <optgroup
-            label={`默认工作区 · ${defaultWsName}`}
-            data-task-handler-group="default"
+            key={group.path}
+            label={`${group.isDefault ? "默认工作区" : "其他工作区"} · ${group.path}`}
+            data-task-handler-group={group.isDefault ? "default" : "other"}
+            data-handler-workspace={group.path}
           >
-            {defaultDirectHandlers.map(entry => (
+            {group.ownHandlers.map(entry => (
               <option
                 key={handlerKey(entry)}
                 value={handlerKey(entry)}
                 data-handler-option={handlerKey(entry)}
               >
-                {optionLabel(entry)}
-              </option>
-            ))}
-          </optgroup>
-        ) : null}
-        {grouped.otherGroups.map(group => (
-          <optgroup
-            key={group.workspace}
-            label={`其他工作区 · ${baseName(group.workspace)}`}
-            data-task-handler-group="other"
-            data-handler-workspace={group.workspace}
-          >
-            {group.handlers.map(entry => (
-              <option
-                key={handlerKey(entry)}
-                value={handlerKey(entry)}
-                data-handler-option={handlerKey(entry)}
-              >
-                {`${baseName(group.workspace)} / ${optionLabel(entry)}`}
+                {`${baseName(group.path)} / ${optionLabel(entry)}`}
               </option>
             ))}
           </optgroup>
@@ -111,10 +84,12 @@ export function HandlerPicker({
             {selected.description ? ` · ${selected.description}` : ""}
             {selected.capabilities.length > 0 ? ` · ${selected.capabilities.join(" / ")}` : ""}
           </>
-        ) : loading && !catalog ? (
+        ) : loading ? (
           "正在扫描已注册工作区的 Handler…"
-        ) : (
-          `由 ${defaultWsName} 的 router 接单、追问或按需移交`
+        ) : hasHandlers ? (
+          "请选择 Handler 后再发布任务。"
+        ) : error ? null : (
+          "已注册工作区没有可用的 Handler。请配置 taskHandler 后刷新。"
         )}
       </p>
       {error ? (

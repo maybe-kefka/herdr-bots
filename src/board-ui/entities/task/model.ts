@@ -27,11 +27,6 @@ export interface TaskStatusMeta {
 }
 
 const STATUS_META: Record<TaskStatus, TaskStatusMeta> = {
-  routing: {
-    label: "路由中",
-    dot: "bg-ink-soft",
-    pill: "border-hairline bg-subtle text-ink-secondary",
-  },
   working: {
     label: "进行中",
     dot: "bg-accent",
@@ -58,7 +53,7 @@ export function filterTasks(tasks: readonly TaskRecord[], filter: TaskFilter): T
   return tasks.filter(task => {
     if (filter === "waiting") return task.status === "waiting";
     if (filter === "done") return task.status === "done";
-    return task.status === "routing" || task.status === "working";
+    return task.status === "working";
   });
 }
 
@@ -143,25 +138,10 @@ export function handlerKey(entry: Pick<TaskHandlerEntry, "workspace" | "name">):
   return `${entry.workspace}::${entry.name}`;
 }
 
-function sameWorkspacePath(left: string, right: string): boolean {
-  return left.replace(/[\\/]+$/, "") === right.replace(/[\\/]+$/, "");
-}
-
 export function groupTaskHandlers(payload: TaskHandlerCatalogPayload | null): TaskHandlerGroups {
-  if (!payload) return { defaultWorkspace: null, defaultHandlers: [], otherGroups: [] };
-  const defaultHandlers: TaskHandlerEntry[] = [];
-  const otherGroups: Array<{ workspace: string; handlers: TaskHandlerEntry[] }> = [];
-  for (const entry of payload.handlers) {
-    if (sameWorkspacePath(entry.workspace, payload.defaultWorkspace)) {
-      defaultHandlers.push(entry);
-      continue;
-    }
-    let group = otherGroups.find(item => sameWorkspacePath(item.workspace, entry.workspace));
-    if (!group) {
-      group = { workspace: entry.workspace, handlers: [] };
-      otherGroups.push(group);
-    }
-    group.handlers.push(entry);
-  }
-  return { defaultWorkspace: payload.defaultWorkspace, defaultHandlers, otherGroups };
+  return {
+    defaultWorkspace: payload?.defaultWorkspace ?? null,
+    defaultHandlers: payload?.workspaces.find(group => group.isDefault)?.ownHandlers ?? [],
+    otherGroups: payload?.workspaces.filter(group => !group.isDefault) ?? [],
+  };
 }

@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "preact/hooks";
-import { defaultUiStorage, resolveLastWorkspace, saveLastWorkspace } from "./ui-persistence.js";
+import { defaultUiStorage } from "../../shared/lib/ui-persistence.js";
+import { resolveLastWorkspace, saveLastWorkspace } from "./ui-persistence.js";
 
 // 文件视图上次选中的工作区：仅持久化工作区标识，刷新后校验仍存在再恢复。
 export function usePersistedFileWorkspace(

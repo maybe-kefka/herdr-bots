@@ -4,7 +4,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { readTask, writeTask } from "../dist/board/store/index.js";
+import { checkTaskPermission, resolveTaskActor } from "../dist/board/shared/tasks.js";
+import { bindTaskWorker, listBoardItems, readTask, writeTask } from "../dist/board/store/index.js";
 import { setupHome } from "../dist/runner/index.js";
 import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
 import { installFakeHc } from "./support/fake-hc.mjs";
@@ -24,7 +25,7 @@ function cleanEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
 function writeBot(home: string, name: string, spec: Record<string, unknown>) {
   const dir = join(home, ".herdr-bots", "bots", name);
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, "bot.jsonc"), JSON.stringify({ mode: "rw", spawn: "allowed", ...spec }, null, 2));
+  writeFileSync(join(dir, "bot.jsonc"), JSON.stringify({ mode: "rw", spawn: true, ...spec }, null, 2));
   writeFileSync(join(dir, "AGENTS.md"), `# ${name}\n`);
 }
 
@@ -82,7 +83,7 @@ function fixture(t: TestContext) {
   }
   function createTask() {
     const result = cli([
-      "task", "create", "--home", home, "--title", "Ship feature", "--prompt", "Do it", "--json",
+      "task", "create", "--home", home, "--title", "Ship feature", "--handler", "router", "--prompt", "Do it", "--json",
     ]);
     assert.equal(result.status, 0, result.stderr);
     return JSON.parse(result.stdout) as Record<string, any>;
@@ -92,7 +93,7 @@ function fixture(t: TestContext) {
     return {
       HC_TERMINAL_ID: String(owner.terminalId),
       BOTS_CURRENT_BOT: String(owner.name),
-      BOTS_CURRENT_MODE: "ro",
+      BOTS_CURRENT_MODE: "rw",
       BOTS_TASK_ID: String(task.id),
       BOTS_TASK_DIR: taskDir(String(task.id)),
       HERDR_BOTS_HOME: home,
@@ -169,7 +170,7 @@ test("owner binds a bot worker via bots run --task-id with dispatch epoch and ta
   const unauthorized = fx.cli([
     "run", "helper", "--home", fx.home, "--cwd", fx.work, "--no-board", "--bg",
     "--task-id", String(task.id), "--name", "intruder-one", "--json",
-  ], fx.ownerEnv(task, { HC_TERMINAL_ID: "t9999", BOTS_CURRENT_BOT: "intruder" }));
+  ], fx.ownerEnv(task, { HC_TERMINAL_ID: "t9999", BOTS_CURRENT_BOT: "supervisor" }));
   assert.notEqual(unauthorized.status, 0);
   assert.match(unauthorized.stderr, /owner|permission|unauthorized/i);
 
@@ -372,6 +373,13 @@ test("stale owners and expired worker bindings are denied while old workers keep
   assert.notEqual(expiredDone.status, 0);
   assert.match(expiredDone.stderr, /epoch|worker|binding|permission/i);
 
+  for (const env of [oldWorkerEnv, oldOwnerEnv]) {
+    const ask = fx.cli(["ask", "--title", "Old task", "--json"], env);
+    assert.notEqual(ask.status, 0);
+    assert.match(ask.stderr, /epoch|binding|owner/i);
+  }
+  assert.deepEqual(listBoardItems(fx.home), []);
+  assert.deepEqual(readTask(fx.home, task.id), handed);
   const oldReport = fx.cli(["reply", "--result", "Old epoch finished", "--json"], oldWorkerEnv);
   assert.equal(oldReport.status, 0, oldReport.stderr);
   assert.equal(JSON.parse(oldReport.stdout).to, oldOwner.terminalId);
@@ -396,6 +404,29 @@ test("stale owners and expired worker bindings are denied while old workers keep
   const currentWorkers = fx.workersOf(finalTask).filter((role: any) => role.ownerEpoch === 2 && role.status === "running");
   assert.equal(currentWorkers.length, 1);
   assert.equal(currentWorkers[0].name, "helper");
+});
+
+test("worker permissions allow only running workers to ask from their bound terminal", t => {
+  const fx = fixture(t);
+  const task = fx.createTask();
+  const bound = bindTaskWorker({
+    home: fx.home, taskId: task.id, kind: "bot", name: "helper", workspace: fx.home,
+    ownerEpoch: 1, terminalId: "t7800", reportToTerminalId: fx.ownerOf(task).terminalId,
+  });
+  const actor = resolveTaskActor(bound, { hcTerminalId: "t7800", agent: true });
+  assert.equal(actor.kind, "worker");
+  for (const terminalId of [null, "t9999"]) {
+    assert.equal(checkTaskPermission(bound, { ...actor, terminalId }, "ask").code, "forbidden");
+  }
+  assert.equal(checkTaskPermission(bound, { ...actor, workerId: "other" }, "ask").code, "forbidden");
+  for (const status of ["running", "completed", "blocked", "archived"] as const) {
+    const roles = bound.roles.map(role => role.role === "worker" ? { ...role, status } : role);
+    const updated = { ...bound, roles };
+    assert.equal(checkTaskPermission(updated, actor, "ask").ok, status === "running", status);
+    for (const action of ["handoff", "reply", "done", "dispatch", "followup"] as const) {
+      assert.equal(checkTaskPermission(updated, actor, action).code, "forbidden", `${status}: ${action}`);
+    }
+  }
 });
 
 test("worker bindings require a starter report target and replies without one are refused", t => {

@@ -1,0 +1,53 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import test from "node:test";
+import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
+
+const skill = join(PACKAGE_ROOT, "skills", "herdr-bots");
+const assets = join(skill, "scripts", "assets");
+const read = (...path: string[]) => readFileSync(join(...path), "utf8");
+const cli = spawnSync(process.execPath, [join(skill, "scripts", "bots.mjs"), "--skill"], { encoding: "utf8" });
+const guides = {
+  "bots --skill": cli.stdout,
+  "bots-cli": read(assets, "bots-cli", "SKILL.md"),
+  "public Skill": read(skill, "SKILL.md"),
+  "Board guide": read(skill, "references", "board.md"),
+};
+
+test("published commands require a handler and separate its workspace from the execution directory", () => {
+  assert.equal(cli.status, 0, cli.stderr);
+  for (const [label, text] of Object.entries({
+    ...guides,
+    "README.md": read(PACKAGE_ROOT, "README.md"),
+    "README.en.md": read(PACKAGE_ROOT, "README.en.md"),
+  })) {
+    assert.match(text, /bots task create [^\n`]* --handler <name>/, label);
+    assert.doesNotMatch(text, /\[--handler|routes automatically|自动路由|routing`?\/`?working/i, label);
+    assert.match(text, /bots task ls [^\n`]*--all/, label);
+    assert.match(text, /bots task handoff [^\n`]*--workspace [^\n`]*--cwd /, label);
+  }
+  for (const router of [
+    read(assets, "templates", "router", "AGENTS.md"),
+    read(PACKAGE_ROOT, ".herdr-bots", "bots", "router", "AGENTS.md"),
+  ]) {
+    assert.match(router, /spawn=false/);
+    assert.match(router, /bots task handlers --json[\s\S]*workspaces\[\][\s\S]*ownHandlers[\s\S]*defaultFallbackHandlers/);
+    assert.match(router, /bots task handoff [^\n`]*--workspace <defaultWorkspace> --cwd <targetWorkspace>/);
+  }
+});
+
+test("published task guidance distinguishes direct Worker asks from Owner decisions and starter reports", () => {
+  for (const [label, text] of Object.entries({
+    ...guides,
+    "session rules": read(assets, "session-rules.md"),
+    "team guide": read(skill, "references", "teams.md"),
+  })) {
+    for (const marker of ["bots ask --task-id", "resident", "per-task", "$BOTS_TASK_ID", "[BOARD_REPLY]", "[RESULT]", "[BLOCKED]"]) {
+      assert.ok(text.includes(marker), `${label} missing ${marker}`);
+    }
+    assert.match(text, /running (?:bound )?Workers?[^.\n]*epoch/i, label);
+    assert.doesNotMatch(text, /workers and stale epochs are rejected|bypassing the owner|unauthorized, worker/i, label);
+  }
+});

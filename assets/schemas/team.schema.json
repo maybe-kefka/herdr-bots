@@ -52,12 +52,12 @@
           "spawn": {
             "type": "array",
             "items": {
-              "description": "roles 中定义的一个下级角色名。",
+              "description": "team.jsonc 中定义的一个下级角色名，或同工作区的子团队引用 team:<team-name>。",
               "type": "string",
-              "pattern": "^[a-z0-9][a-z0-9_-]*$"
+              "pattern": "^(?:[a-z0-9][a-z0-9_-]*|team:[a-z0-9][a-z0-9_-]*)$"
             },
             "uniqueItems": true,
-            "description": "此角色可以直接派发的角色名列表。省略或留空表示没有下级，且 Bot 本身须允许派发才能配置下级。"
+            "description": "此角色可以直接派发的同级角色名或子团队引用（team:<name>）列表。省略或留空表示没有下级，且 Bot 自身的有效派发策略不能为 false/[]。"
           },
           "skills": {
             "type": "array",

@@ -42,14 +42,10 @@ export function describeTimelineEvent(event: TaskTimelineEvent, task: TaskRecord
       const terminalId = event.terminalId ?? roleTerminal(task, event.name);
       const epoch = `owner #${event.epoch}`;
       if (event.action === "assigned") {
-        const created = task.timeline.find(entry => entry.kind === "created");
-        const route = created && created.kind === "created"
-          ? (created.route === "router" ? "自动路由" : "直达，跳过 Router")
-          : undefined;
         return {
           kind: "owner",
           title: `${event.name} 成为 Owner`,
-          meta: joinMeta([epoch, route, event.reused ? "常驻复用" : undefined, event.error]),
+          meta: joinMeta([epoch, event.reused ? "常驻复用" : undefined, event.error]),
           tone: "event",
           terminalId,
         };

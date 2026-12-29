@@ -1005,6 +1005,9 @@ test("quick launch from files view docks the drawer beside a hit-testable, scrol
 
   env.clickTreeRow("src");
   await waitFor("src expanded through real hit-tested click", () => findRow(env, "src/index.ts"));
+  await waitFor("docs and src watches acknowledged", () => env.requests.some(entry =>
+    entry.url.includes("/api/fs/watch") && entry.status === 200 &&
+    entry.body?.paths?.includes("docs") && entry.body.paths.includes("src")));
 
   writeFileSync(join(work, "docs", "dock-live.md"), "# Docked live\n");
   writeFileSync(join(work, "src", "dock-src.ts"), "export const dock = 1;\n");

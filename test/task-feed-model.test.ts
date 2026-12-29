@@ -29,7 +29,7 @@ function task(overrides: Partial<TaskRecord> & { id: string }): TaskRecord {
       session: "resident", terminalId: "t100", active: true, assignedAt: now,
     }],
     timeline: [{
-      id: "ev-1", taskId: overrides.id, at: now, kind: "created", route: "direct",
+      id: "ev-1", taskId: overrides.id, at: now, kind: "created",
       title: "Task", prompt: "Do the thing",
     }],
     files: [],
@@ -106,20 +106,18 @@ test("task feed filters, status metadata, owner labels and attachment projection
     ["all", "全部"], ["waiting", "待审批"], ["live", "进行中"], ["done", "已完成"],
   ]);
   const tasks = [
-    task({ id: "t-routing", status: "routing" }),
     task({ id: "t-working", status: "working" }),
     task({ id: "t-waiting", status: "waiting" }),
     task({ id: "t-done", status: "done" }),
   ];
-  assert.deepEqual(filterTasks(tasks, "all").map(entry => entry.id), ["t-routing", "t-working", "t-waiting", "t-done"]);
-  assert.deepEqual(filterTasks(tasks, "live").map(entry => entry.id), ["t-routing", "t-working"]);
+  assert.deepEqual(filterTasks(tasks, "all").map(entry => entry.id), ["t-working", "t-waiting", "t-done"]);
+  assert.deepEqual(filterTasks(tasks, "live").map(entry => entry.id), ["t-working"]);
   assert.deepEqual(filterTasks(tasks, "waiting").map(entry => entry.id), ["t-waiting"]);
   assert.deepEqual(filterTasks(tasks, "done").map(entry => entry.id), ["t-done"]);
   assert.equal(taskStatusMeta("waiting").label, "待审批");
   assert.equal(taskStatusMeta("working").label, "进行中");
-  assert.equal(taskStatusMeta("routing").label, "路由中");
   assert.equal(taskStatusMeta("done").label, "已完成");
-  for (const status of ["routing", "working", "waiting", "done"] as const) {
+  for (const status of ["working", "waiting", "done"] as const) {
     assert.ok(taskStatusMeta(status).dot.length > 0);
   }
 
@@ -131,8 +129,8 @@ test("task feed filters, status metadata, owner labels and attachment projection
       session: "resident", terminalId: "t123", active: true, assignedAt: "2025-01-01T00:00:00.000Z",
     }],
     timeline: [
-      { id: "e1", taskId: "t-owner", at: "2025-01-01T00:00:00.000Z", kind: "created", route: "router", title: "Owned", prompt: "x" },
-      { id: "e2", taskId: "t-owner", at: "2025-01-01T00:00:01.000Z", kind: "status", status: "working", previous: "routing" },
+      { id: "e1", taskId: "t-owner", at: "2025-01-01T00:00:00.000Z", kind: "created", title: "Owned", prompt: "x" },
+      { id: "e2", taskId: "t-owner", at: "2025-01-01T00:00:01.000Z", kind: "status", status: "working", previous: "waiting" },
     ],
     files: ["/cli/absolute.md", "att1-shot-one.png", "att2-notes.md"],
   });
@@ -188,30 +186,42 @@ test("masonry feed uses shortest columns for wide and narrow viewports without d
 });
 
 test("handler catalog groups handlers under the default workspace first and keeps duplicate names distinct", () => {
+  const defaults = [
+    { name: "router", workspace: "/ws/alpha", origin: "default", session: "per-task", capabilities: ["routing"], mode: "ro", description: "Alpha router" },
+    { name: "supervisor", workspace: "/ws/alpha", origin: "default", session: "resident", capabilities: ["software-dev"], mode: "rw", description: "Alpha supervisor" },
+  ] as const;
   const payload: TaskHandlerCatalogPayload = {
     defaultWorkspace: "/ws/alpha",
-    handlers: [
-      { name: "router", workspace: "/ws/alpha", session: "per-task", capabilities: ["routing"], mode: "ro", description: "Alpha router" },
-      { name: "supervisor", workspace: "/ws/alpha", session: "resident", capabilities: ["software-dev"], mode: "rw", description: "Alpha supervisor" },
-      { name: "router", workspace: "/ws/beta", session: "resident", capabilities: ["routing"], mode: "ro", description: "Beta router" },
-      { name: "reviewer", workspace: "/ws/beta", session: "per-task", capabilities: ["code-review"], mode: "ro", description: "Beta reviewer" },
+    workspaces: [
+      { path: "/ws/alpha", isDefault: true, ownHandlers: defaults, defaultFallbackHandlers: [] },
+      {
+        path: "/ws/beta", isDefault: false, defaultFallbackHandlers: defaults,
+        ownHandlers: [
+          { name: "router", workspace: "/ws/beta", origin: "workspace", session: "resident", capabilities: ["routing"], mode: "ro", description: "Beta router" },
+          { name: "reviewer", workspace: "/ws/beta", origin: "workspace", session: "per-task", capabilities: ["code-review"], mode: "ro", description: "Beta reviewer" },
+        ],
+      },
+      { path: "/ws/empty", isDefault: false, ownHandlers: [], defaultFallbackHandlers: defaults },
     ],
   };
   const grouped = groupTaskHandlers(payload);
   assert.equal(grouped.defaultWorkspace, "/ws/alpha");
   assert.deepEqual(grouped.defaultHandlers.map(handlerKey), ["/ws/alpha::router", "/ws/alpha::supervisor"]);
-  assert.deepEqual(grouped.otherGroups.map(group => group.workspace), ["/ws/beta"]);
-  assert.deepEqual(grouped.otherGroups[0].handlers.map(handlerKey), ["/ws/beta::router", "/ws/beta::reviewer"]);
-  assert.notEqual(handlerKey(grouped.defaultHandlers[0]), handlerKey(grouped.otherGroups[0].handlers[0]));
+  assert.deepEqual(grouped.otherGroups.map(group => group.path), ["/ws/beta", "/ws/empty"]);
+  assert.deepEqual(grouped.otherGroups[1].ownHandlers, []);
+  assert.deepEqual(grouped.otherGroups[1].defaultFallbackHandlers, defaults);
+  assert.deepEqual(grouped.otherGroups[0].ownHandlers.map(handlerKey), ["/ws/beta::router", "/ws/beta::reviewer"]);
+  assert.notEqual(handlerKey(grouped.defaultHandlers[0]), handlerKey(grouped.otherGroups[0].ownHandlers[0]));
 
   const withoutDefault: TaskHandlerCatalogPayload = {
     defaultWorkspace: "/ws/alpha",
-    handlers: [
-      { name: "only", workspace: "/ws/beta/", session: "per-task", capabilities: ["routing"], mode: "ro", description: "" },
+    workspaces: [
+      { path: "/ws/alpha", isDefault: true, ownHandlers: [], defaultFallbackHandlers: [] },
+      { ...payload.workspaces[1], defaultFallbackHandlers: [] },
     ],
   };
   const second = groupTaskHandlers(withoutDefault);
   assert.deepEqual(second.defaultHandlers, []);
-  assert.deepEqual(second.otherGroups[0].handlers.map(entry => entry.name), ["only"]);
+  assert.deepEqual(second.otherGroups[0].ownHandlers.map(entry => entry.name), ["router", "reviewer"]);
   assert.deepEqual(groupTaskHandlers(null), { defaultWorkspace: null, defaultHandlers: [], otherGroups: [] });
 });

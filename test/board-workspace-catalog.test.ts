@@ -6,6 +6,8 @@ import test, { type TestContext } from "node:test";
 import { createBoardServer, type BoardServerController, type CreateBoardServerOptions } from "../dist/board/server/index.js";
 import { initBot, setupHome } from "../dist/runner/index.js";
 
+import { collectWorkspaceCatalog } from "../dist/board/store/catalog.js";
+
 interface CatalogBotRow {
   name: string;
   description: string;
@@ -73,10 +75,23 @@ async function requestCatalog(
   return fetch(`${info.url}/api/workspace/catalog${query}`, { ...init, headers });
 }
 
+test("workspace catalog retains child team references alongside role names", async t => {
+  const { home } = fixture(t);
+  const lead = { bot: "owner", mode: "rw", spawn: ["worker", "team:child-1"] };
+  const worker = { bot: "helper", mode: "ro", spawn: ["team:review"] };
+  const roles = { lead, worker, invalid: { ...lead, spawn: ["team:"] } };
+  const teams = [{ name: "parent", leader: "lead", roles }];
+  const catalog = await collectWorkspaceCatalog(home, {
+    executor: ({ args }) => ({ status: 0, stdout: JSON.stringify(args[0] === "team" ? teams : []), stderr: "" }),
+  });
+  assert.deepEqual(catalog.teams.map(team => team.name), ["parent"]);
+  assert.deepEqual(catalog.teams[0].roles, [{ name: "lead", ...lead }, { name: "worker", ...worker }]);
+});
+
 test("workspace catalog returns declared bots, teams, launches and controlled worktrees via the packaged CLI", async t => {
   const { root, home } = fixture(t);
-  initBot("beta", { homeOpts: home, callerCwd: home, mode: "rw", spawn: "allowed", description: "Beta writer" });
-  initBot("alpha", { homeOpts: home, callerCwd: home, mode: "ro", spawn: "forbidden", description: "Alpha reader" });
+  initBot("beta", { homeOpts: home, callerCwd: home, mode: "rw", spawn: true, description: "Beta writer" });
+  initBot("alpha", { homeOpts: home, callerCwd: home, mode: "ro", spawn: false, description: "Alpha reader" });
   initBot("local-one", { homeOpts: home, callerCwd: home, local: true, description: "Local helper" });
   writeTeam(home, "squad", {
     description: "Squad team",

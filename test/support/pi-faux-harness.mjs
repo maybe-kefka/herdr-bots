@@ -106,7 +106,7 @@ export default {
   function initBot(name, options = {}) {
     const dir = join(workspace, ".herdr-bots", "bots", name);
     if (existsSync(dir)) return;
-    cli(["init", name, "--home", workspace, "--mode", options.mode ?? "rw", "--spawn", options.spawn ?? "allowed"], { cwd: workspace });
+    cli(["init", name, "--home", workspace, "--mode", options.mode ?? "rw", "--spawn", options.spawn ?? "true"], { cwd: workspace });
   }
 
   function createTeam(teamName, roles) {

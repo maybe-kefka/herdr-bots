@@ -27,8 +27,8 @@ export interface CreateTaskAskEntryInput {
   readonly actor: TaskActor;
 }
 
-function ownerMetadataEnv(base: NodeJS.ProcessEnv | undefined, ownerName: string): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...(base ?? process.env), BOTS_CURRENT_BOT: ownerName };
+function askerMetadataEnv(base: NodeJS.ProcessEnv | undefined, name: string): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...(base ?? process.env), BOTS_CURRENT_BOT: name };
   delete env.BOTS_CURRENT_TEAM;
   delete env.BOTS_CURRENT_ROLE;
   delete env.BOTS_TEAM_RUN_ID;
@@ -45,7 +45,7 @@ export function createTaskAskEntry(
   if (!decision.ok) {
     throw new TaskStoreError(decision.error ?? "Task ask permission denied", decision.code === "done" ? 409 : 403, decision.code);
   }
-  const owner = currentTaskOwner(task);
+  const asker = decision.worker ?? currentTaskOwner(task);
   let item: BoardItem;
   try {
     item = createBoardItem({
@@ -53,13 +53,13 @@ export function createTaskAskEntry(
       title: input.title,
       summary: input.summary ?? "",
       scope: input.scope ?? null,
-      replyTo: input.replyTo?.trim() || owner.terminalId || null,
+      replyTo: input.replyTo?.trim() || asker.terminalId || null,
       taskId: task.id,
       fields: [...(input.fields ?? [])],
       files: [...(input.files ?? [])],
       ...(input.artifacts?.length ? { artifacts: [...input.artifacts] } : {}),
       cwd: context.home,
-      env: ownerMetadataEnv(context.env, owner.name),
+      env: askerMetadataEnv(context.env, asker.name),
     });
   } catch (error) {
     throw new TaskStoreError(error instanceof Error ? error.message : String(error), 400);

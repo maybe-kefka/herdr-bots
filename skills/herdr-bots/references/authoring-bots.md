@@ -5,23 +5,23 @@ A bot carries instructions, skills and permissions and works independently; team
 ## Create and configure
 
 ```sh
-bots init reviewer --mode ro --spawn forbidden
+bots init reviewer --mode ro --spawn false
 bots doc read reviewer
 bots resolve reviewer --cwd . --json
 bots run reviewer --cwd .
 ```
 
-Expect `mode=ro`, `bot.spawn=forbidden`, caller-directory cwd (or `--cwd`) and fresh `defaults.launch` (Pi). Edit `.herdr-bots/bots/reviewer/AGENTS.md` to name inputs, checks, evidence and stop point. `--local` creates `bots.local/<name>/` overrides; shared writes require a cwd inside the owning repository (`~/.herdr-bots/` for personal). Put project rules in target `AGENTS.md`/`.agents/skills/`, role rules/tools in the bot, model/CLI/filters in caller `config.local.jsonc`, lessons in bot/repo memory, workflow/checks in [teams](teams.md). Templates: `bots setup --with-console --with-coordinator` or `bots init <name> --template console|coordinator|supervisor|router`.
+Expect `mode=ro`, `bot.spawn=false`, caller-directory cwd (or `--cwd`) and fresh `defaults.launch` (Pi). Edit `.herdr-bots/bots/reviewer/AGENTS.md` to name inputs, checks, evidence and stop point. `--local` creates `bots.local/<name>/` overrides; shared writes require a cwd inside the owning repository (`~/.herdr-bots/` for personal). Put project rules in target `AGENTS.md`/`.agents/skills/`, role rules/tools in the bot, model/CLI/filters in caller `config.local.jsonc`, lessons in bot/repo memory, workflow/checks in [teams](teams.md). Templates: `bots setup --with-{router,supervisor,coordinator,implementer,inspector}` or `bots init <name> --template router|supervisor|coordinator|implementer|inspector`; `--spawn` takes `false`, `true`, `self`, `global` or comma-separated allowlist entries.
 
 `bot.jsonc` optional fields:
 
 ```jsonc
-{ "$schema": "../../runtime/schemas/bot.schema.json", "mode": "ro", "spawn": "forbidden" }
+{ "$schema": "../../runtime/schemas/bot.schema.json", "mode": "ro", "spawn": false }
 ```
 
-`description`/`role` feed `bots ls`/hc labels. `mode` defaults `rw` (`ro` restricts native tools and Pi disables `edit`/`write`; use OS isolation for enforcement). `spawn` defaults `forbidden` (`allowed` permits delegation). `inheritCwdContext` and `includeBotsSkill` default `true`. `skills` adds paths relative to the bot dir. `tools` names form Pi's allowlist; path entries add tool paths; `excludeTools` removes more; Pi always excludes `*subagent*`.
+`description`/`role` feed `bots ls`/hc labels. `mode` defaults `rw` (`ro` restricts native tools and Pi disables `edit`/`write`; use OS isolation for enforcement). `spawn` defaults `false`: `true` allows current workspace, peers and personal workspace; `"self"` current workspace; `"global"` personal workspace `~/.herdr-bots/`; or allowlist bot names and `team:<name>` in current workspace (`[]`=`false`; legacy strings rejected). Local `bots.<ref>.spawn` replaces with any policy or a map `{ key: "*" | [targets] }` (`"."`, `global`, peer alias or path); omitting `.` keeps the bot policy and appends cross-workspace entries, including `.` overrides current workspace. `doctor` validates targets/workspaces; runtime requires live caller policy and `BOTS_CURRENT_SPAWN`, blocks `ro` spawning `rw`, and rejects internal `.herdr-bots/` cwds. `inheritCwdContext` and `includeBotsSkill` default `true`. `skills` adds paths relative to the bot dir. `tools` names form Pi's allowlist; path entries add tool paths; `excludeTools` removes more; Pi always excludes `*subagent*`.
 
-Optional `taskHandler: { session: "resident" | "per-task", capabilities: ["..."] }` registers the bot as a task Handler for the Board, router and `bots task handlers --json` (Schema and runtime agree). `bots setup --with-supervisor` adds the resident project Handler (`software-dev`, `code-review`, `release`); `--with-router` adds the `ro`, `spawn=forbidden`, per-task `routing` Handler that uses `bots task handlers`, `bots ask --task-id`, `bots task handoff <handler> --task-id <id>` (then detaches) and `bots task reply/done`. Only the current Owner may hand off or close; `ownerEpoch` advances per handoff and running Workers block it unless `--force`/UI confirms while old Workers keep reporting to their starter.
+Add `taskHandler: { session: "resident" | "per-task", capabilities: ["..."] }` to join `bots task handlers --json`. `bots setup --with-supervisor` adds a resident project Handler (`software-dev`, `code-review`, `release`). `--with-router` adds a per-task Handler (`ro`, `spawn=false`, capability `routing`). Select it with `--handler router` for clarification or splitting. It prefers local capabilities, can borrow from the default workspace and detaches on handoff when `ownerEpoch` advances. See [task selection and execution](board.md#tasks-handlers-and-timeline).
 
 ## Context subjects
 

@@ -4,6 +4,7 @@ import type { BotMode, HomeInput, SpawnPolicy } from "../types.js";
 import { assertCanWriteTracked } from "../workspace/docs-store.js";
 import { resolveBotsPaths } from "../workspace/paths.js";
 import { validateBotName } from "../workspace/registry.js";
+import { parseBotSpawnPolicy } from "../workspace/spawn-policy.js";
 
 export function initBot(
   name: string,
@@ -36,7 +37,7 @@ export function initBot(
     const templateDir = join(paths.templatesDir, options.template);
     if (!existsSync(templateDir)) {
       throw new Error(
-        `Unknown bot template "${options.template}" (looked in ${paths.templatesDir}). Available templates: console, coordinator, supervisor, router`
+        `Unknown bot template "${options.template}" (looked in ${paths.templatesDir}). Available templates: router, supervisor, coordinator, implementer, inspector`
       );
     }
     mkdirSync(join(botDir, "skills"), { recursive: true });
@@ -45,7 +46,7 @@ export function initBot(
   }
 
   const mode = options.mode ?? "rw";
-  const spawn = options.spawn ?? "forbidden";
+  const spawn = parseBotSpawnPolicy(options.spawn ?? false, "Invalid spawn option");
   const description = options.description ?? `${name} bot`;
 
   mkdirSync(join(botDir, "skills"), { recursive: true });

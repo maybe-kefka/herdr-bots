@@ -148,7 +148,7 @@ function smokeWorkspace(t: TestContext) {
     build: ({ bot, cwd, context }) => ({ args: [${JSON.stringify(fixture)}, bot.home, bot.name, cwd, "${version}", context.promptFiles[0].path] })
   }`);
   writeFileSync(join(meta, "config.local.jsonc"), JSON.stringify({
-    bots: { console: { launch: { cli: "smoke" } }, coordinator: { launch: { cli: "smoke" } }, helper: { launch: { cli: "smoke" } } },
+    bots: { implementer: { launch: { cli: "smoke" } }, coordinator: { launch: { cli: "smoke" } }, helper: { launch: { cli: "smoke" } } },
   }));
   const target = join(root, "target");
   const git = (...args: string[]) => execFileSync("git", ["-C", target, ...args], options);
@@ -173,8 +173,12 @@ test("setup keeps script discovery in the agent guide and leaves host scripts un
   const legacy = JSON.parse(cli("setup", "--with-coordinator", "--json"));
   assert.equal(legacy.createdCoordinator, true);
   assert.equal("createdConsole" in legacy, false);
+  assert.equal("createdImplementer" in legacy, false);
   assert.equal("scripts" in legacy, false);
-  assert.doesNotMatch(cli("setup", "--with-console"), /package\.json|\[y\/n\]/i);
+  assert.doesNotMatch(cli("setup", "--with-implementer"), /package\.json|\[y\/n\]/i);
+  const removedFlag = spawnSync(process.execPath, [entry, "setup", "--with-console"], { cwd: home, env, encoding: "utf8" });
+  assert.equal(removedFlag.status, 1);
+  assert.match(removedFlag.stderr, /unknown option/);
   assert.equal(readFileSync(manifest, "utf8"), original);
   assert.equal(existsSync(marker), false);
   rmSync(manifest);
@@ -184,14 +188,14 @@ test("setup keeps script discovery in the agent guide and leaves host scripts un
   const guide = readFileSync(join(skill, "references/install-and-setup.md"), "utf8");
   const entryText = readFileSync(join(skill, "SKILL.md"), "utf8");
   for (const text of [entryText, guide, cli("--skill")]) {
-    for (const term of ["package.json", "scripts", "explicit consent", "npm run bots -- run console --cwd .", "--with-console"]) {
+    for (const term of ["package.json", "scripts", "explicit consent", "npm run bots -- run implementer --cwd .", "--with-implementer"]) {
       assert.ok(text.includes(term), term);
     }
   }
-  for (const tool of ["pnpm", "yarn", "bun"]) assert.ok(guide.includes(tool + " run bots run console"));
+  for (const tool of ["pnpm", "yarn", "bun"]) assert.ok(guide.includes(tool + " run bots run implementer"));
 });
 
-test("console setup is independent, preserves existing bots and isolates Pi sessions", t => {
+test("implementer setup is independent, preserves existing bots and isolates Pi sessions", t => {
   const { home, meta, skill, env, entry } = sandbox(t);
   const global = join(env.HOME!, ".local", "bin", "bots");
   const options = { cwd: home, env, encoding: "utf8" as const, timeout: 10000 };
@@ -201,29 +205,29 @@ test("console setup is independent, preserves existing bots and isolates Pi sess
   assert.match(bots(), /Usage: bots/);
   assert.equal(existsSync(join(meta, "runtime")), false);
   setup();
-  const missing = spawnSync(process.execPath, [entry, "resolve", "console", "--json"], options);
+  const missing = spawnSync(process.execPath, [entry, "resolve", "implementer", "--json"], options);
   assert.equal(missing.status, 1);
-  assert.match(missing.stderr, /Unknown bot "console"/);
+  assert.match(missing.stderr, /Unknown bot "implementer"/);
   for (const shortcut of ["console", "coord", "coordinator"]) {
     const rejected = spawnSync(process.execPath, [entry, shortcut, "--resolve"], options);
     assert.equal(rejected.status, 1, shortcut);
     assert.match(rejected.stderr, /unknown option|too many arguments/);
   }
-  assert.equal(setup("--with-console").createdConsole, true);
+  assert.equal(setup("--with-implementer").createdImplementer, true);
   assert.equal(existsSync(join(meta, "bots/coordinator")), false);
-  const both = setup("--with-console", "--with-coordinator");
-  assert.equal(both.createdConsole, false);
+  const both = setup("--with-implementer", "--with-coordinator");
+  assert.equal(both.createdImplementer, false);
   assert.equal(both.createdCoordinator, true);
   const config = join(meta, "config.local.jsonc");
   const launch = { cli: "pi", model: "test-model", thinking: "high" };
-  const settings = JSON.stringify({ bots: { console: { launch }, coordinator: { launch } } });
+  const settings = JSON.stringify({ bots: { implementer: { launch }, coordinator: { launch } } });
   writeFileSync(config, settings);
   const history = join(meta, "runtime/sessions/coordinator");
   mkdirSync(history, { recursive: true });
   writeFileSync(join(history, "old.jsonl"), "history");
   const legacy = join(meta, "bots/coordinator/memory.local.md");
   writeFileSync(legacy, "private");
-  for (const name of ["console", "coordinator"]) {
+  for (const name of ["implementer", "coordinator"]) {
     const plan = preview(name, "--cwd", home);
     assert.equal(plan.cwd, home);
     assert.equal(plan.bot.name, name);
@@ -231,7 +235,7 @@ test("console setup is independent, preserves existing bots and isolates Pi sess
     assert.equal(plan.launch.matchedBy, "bots." + name);
     assert.equal(plan.launch.model, launch.model);
     assert.equal(plan.launch.thinking, launch.thinking);
-    assert.equal(plan.bot.spawn, "allowed");
+    assert.equal(plan.bot.spawn, name === "coordinator" ? "self" : false);
     const dir = join(meta, "runtime/sessions", name);
     assert.equal(plan.cliCommand.sessionsDir, dir);
     const args = plan.cliCommand.args;
@@ -239,29 +243,29 @@ test("console setup is independent, preserves existing bots and isolates Pi sess
     assert.equal(args.includes(legacy), name === "coordinator");
     assert.ok(args.includes(join(meta, "bots", name, "AGENTS.md")));
   }
-  assert.equal(existsSync(join(meta, "runtime/sessions/console")), false);
+  assert.equal(existsSync(join(meta, "runtime/sessions/implementer")), false);
   assert.equal(existsSync(join(meta, "runtime/bin")), false);
   assert.equal(existsSync(global), false);
-  const dir = join(meta, "bots/console");
+  const dir = join(meta, "bots/implementer");
   assert.equal(existsSync(join(dir, "AGENTS.local.md")), false);
   for (const file of ["AGENTS.md", "bot.jsonc"]) {
     assert.equal(readFileSync(join(dir, file), "utf8"),
-      readFileSync(join(PACKAGE_ROOT, "assets/templates/console", file), "utf8"));
+      readFileSync(join(PACKAGE_ROOT, "assets/templates/implementer", file), "utf8"));
   }
-  const custom = { "AGENTS.md": "custom", "AGENTS.local.md": "personal", "bot.jsonc": '{"spawn":"forbidden"}' };
+  const custom = { "AGENTS.md": "custom", "AGENTS.local.md": "personal", "bot.jsonc": '{"spawn":false}' };
   for (const [file, value] of Object.entries(custom)) writeFileSync(join(dir, file), value);
-  setup("--with-coordinator", "--with-console");
+  setup("--with-coordinator", "--with-implementer");
   for (const [file, value] of Object.entries(custom)) assert.equal(readFileSync(join(dir, file), "utf8"), value);
   assert.equal(readFileSync(config, "utf8"), settings);
   assert.equal(readFileSync(legacy, "utf8"), "private");
   assert.equal(readFileSync(join(history, "old.jsonl"), "utf8"), "history");
-  assert.equal(preview("console", "--cwd", home).bot.spawn, "forbidden");
+  assert.equal(preview("implementer", "--cwd", home).bot.spawn, false);
 });
 
-test("console launches with the caller CLI and dispatch plans address its direct owner", t => {
+test("implementer launches with the caller CLI and dispatch plans address its direct owner", t => {
   const { home, meta, bots, target, options } = smokeWorkspace(t);
-  assert.equal(existsSync(join(meta, "bots/console")), false);
-  bots("setup", "--with-console");
+  assert.equal(existsSync(join(meta, "bots/implementer")), false);
+  bots("setup", "--with-implementer");
   options.env.HC_TERMINAL_ID = "t123";
   for (const name of ["helper", "coordinator"]) {
     const plan = JSON.parse(bots("resolve", name, "--cwd", target, "--bg", "--async",
@@ -271,26 +275,20 @@ test("console launches with the caller CLI and dispatch plans address its direct
     const rules = readFileSync(plan.cliCommand.context.promptFiles[0].path, "utf8");
     for (const marker of ["bots reply", "bots send", "bots close", "[RESULT]", "[BLOCKED]"]) assert.ok(rules.includes(marker), marker);
   }
-  bots("run", "console", "--cwd", target, "--no-board");
-  assert.equal(readFileSync(join(home, "console.done"), "utf8"), target);
+  bots("run", "implementer", "--cwd", target, "--no-board");
+  assert.equal(readFileSync(join(home, "implementer.done"), "utf8"), target);
 });
 
-test("console and coordinator separate intake from project execution in both distributions", () => {
-  for (const base of ["skills/herdr-bots/scripts/assets/templates", ".herdr-bots/bots"]) {
-    const instructions = (name: string) => readFileSync(join(PACKAGE_ROOT, base, name, "AGENTS.md"), "utf8");
-    const intake = instructions("console");
-    const project = instructions("coordinator");
-    assert.doesNotMatch(intake, /\bL[0-3]\b/);
-    for (const marker of ["--bg --async", "bots team run", "bots run", "Coordinator", "owner", "scope"]) {
-      assert.ok(intake.includes(marker), marker);
-    }
-    assert.match(intake, /yield immediately|立即交还对话/);
-    assert.match(project, /target repository|目标仓/);
-    assert.match(project, /directly|直接执行/);
-    assert.match(project, /bots reply/);
-    assert.match(project, /bots send/);
-    assert.match(project, /bots close/);
-  }
+test("implementer and inspector templates separate execution from read-only review", () => {
+  const templates = join(PACKAGE_ROOT, "skills/herdr-bots/scripts/assets/templates");
+  const implementer = readFileSync(join(templates, "implementer/AGENTS.md"), "utf8");
+  const inspector = readFileSync(join(templates, "inspector/AGENTS.md"), "utf8");
+  assert.match(implementer, /test|TDD/i);
+  assert.ok(implementer.includes("bots reply"));
+  assert.match(inspector, /read-only|without editing/i);
+  assert.doesNotMatch(implementer, /\bL[0-3]\b/);
+  const projectImplementer = readFileSync(join(PACKAGE_ROOT, ".herdr-bots/bots/implementer/AGENTS.md"), "utf8");
+  assert.match(projectImplementer, /实现|验证/);
 });
 
 test("coordinator setup installs workflow guidance and preserves workspace and personal instructions", t => {

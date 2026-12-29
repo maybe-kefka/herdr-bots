@@ -2,7 +2,8 @@ import type { Command } from "commander";
 import pc from "picocolors";
 import { loadPeers } from "../workspace/peers.js";
 import { listBots } from "../workspace/registry.js";
-import { loadConfig } from "../config/local-config.js";
+import { loadConfig, resolveEffectiveSpawnPolicy } from "../config/local-config.js";
+import { formatEffectiveSpawnLabel, formatSpawnPolicy } from "../workspace/spawn-policy.js";
 import { resolveLaunch } from "../config/launch.js";
 import { addWorkspaceOption, workspaceHomeOpts } from "../workspace/cli-helpers.js";
 
@@ -17,6 +18,12 @@ export function registerListCommands(program: Command): void {
       const bots = listBots(homeOpts);
       const config = loadConfig(homeOpts);
       const rows = bots.map((bot) => {
+        let spawnLabel = formatSpawnPolicy(bot.spawn);
+        try {
+          spawnLabel = formatEffectiveSpawnLabel(resolveEffectiveSpawnPolicy(config, bot, bot.name).policy);
+        } catch {
+          // Keep the portable bot.jsonc label when local spawn resolution fails.
+        }
         let summary = "(unconfigured)";
         try {
           const launch = resolveLaunch(config, { botRef: bot.name });
@@ -29,7 +36,7 @@ export function registerListCommands(program: Command): void {
           name: bot.name,
           source: bot.source,
           mode: bot.mode,
-          spawn: bot.spawn,
+          spawn: spawnLabel,
           launch: summary,
           description: bot.description,
           ...(bot.taskHandler ? { taskHandler: bot.taskHandler } : {}),

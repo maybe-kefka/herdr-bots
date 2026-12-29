@@ -124,7 +124,7 @@ test("commander CLI end-to-end: --version, --skill, setup, init, resolve --fallb
     assert.equal(missingCoord.status, 1);
     assert.match(missingCoord.stderr, /Unknown bot "coordinator"/);
 
-    // Template init creates root coordinator (rw + spawn=allowed)
+    // Template init creates root coordinator (rw + spawn=self)
     const initCoord = runBin(["init", "coordinator", "--template", "coordinator"], home);
     assert.equal(initCoord.status, 0);
     const coordPlanRes = runBin(["resolve", "coordinator", "--cwd", home, "--json"], home);
@@ -132,7 +132,7 @@ test("commander CLI end-to-end: --version, --skill, setup, init, resolve --fallb
     const coordPlan = JSON.parse(coordPlanRes.stdout);
     assert.equal(coordPlan.bot.name, "coordinator");
     assert.equal(coordPlan.mode, "rw");
-    assert.equal(coordPlan.bot.spawn, "allowed");
+    assert.equal(coordPlan.bot.spawn, "self");
     assert.equal(coordPlan.cwd, home);
 
     writeFileSync(
@@ -207,7 +207,7 @@ test("bundled skill scripts/bots.mjs runs completely standalone when copied outs
     const coordPlan = JSON.parse(coordRes.stdout);
     assert.equal(coordPlan.bot.name, "coordinator");
     assert.equal(coordPlan.mode, "rw");
-    assert.equal(coordPlan.bot.spawn, "allowed");
+    assert.equal(coordPlan.bot.spawn, "self");
     assert.equal(coordPlan.cwd, workspace);
 
     const initRes = spawnSync(process.execPath, [standaloneBin, "init", "helper"], {

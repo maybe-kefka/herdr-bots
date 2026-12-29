@@ -1,14 +1,10 @@
+import type { StorageLike } from "../../shared/lib/ui-persistence.js";
+
 // 文件视图 UI 状态持久化：只保存各 home 的展开路径与上次工作区，绝不写入文件内容。
 export const FS_UI_STORAGE_KEY = "herdr-bots.board.fs-ui.v1";
 export const FS_UI_STORAGE_LEGACY_KEYS = ["boardskill.fsui.v1"] as const;
 export const FS_UI_STORAGE_VERSION = 1 as const;
 const MAX_PATH_LENGTH = 4096;
-
-export interface StorageLike {
-  getItem(key: string): string | null;
-  setItem(key: string, value: string): void;
-  removeItem?(key: string): void;
-}
 
 export interface FsHomeUiState {
   readonly expandedPaths: readonly string[];
@@ -55,15 +51,6 @@ export function sanitizeExpandedPaths(paths: unknown): string[] {
     kept.push(path);
   }
   return kept.sort();
-}
-
-export function defaultUiStorage(): StorageLike | null {
-  try {
-    const scope = globalThis as unknown as { localStorage?: StorageLike };
-    return scope.localStorage ?? null;
-  } catch {
-    return null;
-  }
 }
 
 function parseStored(raw: string | null): FsPersistedUiState {

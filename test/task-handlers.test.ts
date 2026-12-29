@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { createBoardServer, type BoardServerController } from "../dist/board/server/index.js";
+import type { TaskHandlerCatalogPayload as HandlersPayload } from "../dist/board/shared/task-handlers.js";
+import { resolveTaskHandler } from "../dist/board/store/index.js";
 import { initBot, setupHome } from "../dist/runner/index.js";
 import { listBots, listBotsWithErrors } from "../dist/workspace/registry.js";
 import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
@@ -16,21 +18,6 @@ interface TaskHandlerDeclaration {
   capabilities: string[];
 }
 
-interface HandlerEntry {
-  name: string;
-  workspace: string;
-  session: "resident" | "per-task";
-  capabilities: string[];
-  mode: "ro" | "rw";
-  description: string;
-}
-
-interface HandlersPayload {
-  defaultWorkspace: string;
-  handlers: HandlerEntry[];
-  issues?: Array<{ workspace: string; message: string }>;
-}
-
 function cleanEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...base };
   const isolatedBoardPort = base.BOTS_BOARD_PORT;
@@ -38,6 +25,8 @@ function cleanEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
     if (/^BOTS_/i.test(key) || key === "HERDR_BOTS_HOME" || /^HC_/i.test(key)) delete env[key];
   }
   if (isolatedBoardPort) env.BOTS_BOARD_PORT = isolatedBoardPort;
+  // Keep hc discovery from registering temporary fixtures with a host Board.
+  env.PATH = "";
   return env;
 }
 
@@ -51,7 +40,7 @@ function writeBot(
 ) {
   const dir = join(home, ".herdr-bots", "bots", name);
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, "bot.jsonc"), JSON.stringify({ mode: "rw", spawn: "forbidden", ...spec }, null, 2));
+  writeFileSync(join(dir, "bot.jsonc"), JSON.stringify({ mode: "rw", spawn: false, ...spec }, null, 2));
   writeFileSync(join(dir, "AGENTS.md"), `# ${name}\n`);
 }
 
@@ -137,12 +126,55 @@ test("taskHandler schema and runtime validation stay aligned and reject invalid 
   ];
   for (const [index, taskHandler] of invalidCases.entries()) {
     writeFileSync(join(home, ".herdr-bots", "bots", "valid", "bot.jsonc"),
-      JSON.stringify({ mode: "rw", spawn: "forbidden", taskHandler }));
+      JSON.stringify({ mode: "rw", spawn: false, taskHandler }));
     assert.throws(() => listBots({ homeDir: home }), /taskHandler/, `invalid case ${index} must be rejected`);
     const failed = listBotsWithErrors({ homeDir: home });
     assert.equal(failed.bots.length, 0);
     assert.equal(failed.failures.length, 1);
   }
+});
+
+test("registered workspaces without declarations can borrow every live default handler", async t => {
+  const { root, home, second } = fixture(t);
+  const bare = join(root, "bare");
+  mkdirSync(bare);
+  writeBot(second, "plain", { description: "Not a handler" });
+  const info = await startServer(t, { home });
+  for (const workspace of [second, bare]) {
+    const registered = await callJson(info, "/api/workspaces/register", { method: "POST", body: { home: workspace } });
+    assert.equal(registered.status, 200, registered.text);
+  }
+  const empty = await callJson(info, "/api/task-handlers");
+  assert.deepEqual(empty.json, {
+    defaultWorkspace: home,
+    workspaces: [
+      { path: home, isDefault: true, ownHandlers: [], defaultFallbackHandlers: [] },
+      { path: second, isDefault: false, ownHandlers: [], defaultFallbackHandlers: [] },
+      { path: bare, isDefault: false, ownHandlers: [], defaultFallbackHandlers: [] },
+    ],
+  });
+
+  writeBot(home, "triage", {
+    mode: "ro", description: "Assess issues",
+    taskHandler: { session: "per-task", capabilities: ["routing", "review"] },
+  });
+  const triage = {
+    name: "triage", workspace: home, origin: "default", mode: "ro", description: "Assess issues",
+    session: "per-task", capabilities: ["routing", "review"],
+  };
+  const updated = await callJson(info, "/api/task-handlers");
+  assert.deepEqual(updated.json.workspaces, [
+    { path: home, isDefault: true, ownHandlers: [triage], defaultFallbackHandlers: [] },
+    { path: second, isDefault: false, ownHandlers: [], defaultFallbackHandlers: [triage] },
+    { path: bare, isDefault: false, ownHandlers: [], defaultFallbackHandlers: [triage] },
+  ]);
+  const text = runCli(["task", "handlers", "--home", home], home);
+  assert.equal(text.status, 0, text.stderr);
+  assert.ok(text.stdout.includes(`[default] ${home}`));
+  for (const workspace of [second, bare]) {
+    assert.ok(text.stdout.includes(`${workspace}\n  Own handlers: (none)\n  Default fallback handlers:\n    triage`));
+  }
+  assert.equal(existsSync(join(bare, ".herdr-bots")), false);
 });
 
 test("shared live handler catalog orders the default workspace first and distinguishes same-name handlers", async t => {
@@ -169,9 +201,8 @@ test("shared live handler catalog orders the default workspace first and disting
   assert.equal(before.status, 0, before.stderr);
   const beforePayload = JSON.parse(before.stdout) as HandlersPayload;
   assert.equal(beforePayload.defaultWorkspace, home);
-  assert.deepEqual(beforePayload.handlers.map(entry => `${entry.workspace}:${entry.name}`), [
-    `${home}:router`, `${home}:supervisor`,
-  ]);
+  assert.deepEqual(beforePayload.workspaces.map(group => group.path), [home]);
+  assert.deepEqual(beforePayload.workspaces[0].ownHandlers.map(entry => entry.name), ["router", "supervisor"]);
 
   const info = await startServer(t, { home });
   const registered = await callJson(info, "/api/workspaces/register", { method: "POST", body: { home: second } });
@@ -181,15 +212,25 @@ test("shared live handler catalog orders the default workspace first and disting
   assert.equal(api.status, 200, api.text);
   const payload = api.json as unknown as HandlersPayload;
   assert.equal(payload.defaultWorkspace, home);
-  assert.deepEqual(payload.handlers.map(entry => `${entry.workspace}:${entry.name}`), [
-    `${home}:router`, `${home}:supervisor`, `${second}:reviewer`, `${second}:router`,
-  ]);
-  const routers = payload.handlers.filter(entry => entry.name === "router");
+  const [primary, other] = payload.workspaces;
+  assert.deepEqual(primary, beforePayload.workspaces[0]);
+  assert.equal(other.path, second);
+  assert.deepEqual(other.defaultFallbackHandlers, primary.ownHandlers);
+  assert.deepEqual(other.ownHandlers.map(entry => entry.name), ["reviewer", "router"]);
+  assert.deepEqual(primary.ownHandlers.map(entry => entry.origin), ["default", "default"]);
+  assert.deepEqual(other.ownHandlers.map(entry => entry.origin), ["workspace", "workspace"]);
+  const routers = payload.workspaces.flatMap(group => group.ownHandlers).filter(entry => entry.name === "router");
   assert.equal(routers.length, 2);
   assert.notEqual(routers[0].workspace, routers[1].workspace);
   assert.deepEqual(routers.map(entry => entry.workspace), [home, second]);
   assert.equal(routers[0].description, "Home router");
   assert.equal(routers[1].description, "Second router");
+
+  const input = { defaultWorkspace: home, workspaces: [second, home, second] };
+  assert.throws(() => resolveTaskHandler(input, "router"), /multiple workspaces.*--workspace/);
+  assert.deepEqual(resolveTaskHandler(input, "router", second), routers[1]);
+  assert.deepEqual(resolveTaskHandler(input, "supervisor"), primary.ownHandlers[1]);
+  assert.throws(() => resolveTaskHandler(input, "supervisor", second), /not declared in workspace/);
 
   const cli = runCli(["task", "handlers", "--home", home, "--json"], home);
   assert.equal(cli.status, 0, cli.stderr);
@@ -199,9 +240,11 @@ test("shared live handler catalog orders the default workspace first and disting
   assert.equal(switched.status, 200, switched.text);
   const reordered = (await callJson(info, "/api/task-handlers")).json as unknown as HandlersPayload;
   assert.equal(reordered.defaultWorkspace, second);
-  assert.deepEqual(reordered.handlers.map(entry => `${entry.workspace}:${entry.name}`), [
-    `${second}:reviewer`, `${second}:router`, `${home}:router`, `${home}:supervisor`,
-  ]);
+  assert.deepEqual(reordered.workspaces.map(group => group.path), [second, home]);
+  assert.deepEqual(reordered.workspaces[0].defaultFallbackHandlers, []);
+  assert.deepEqual(reordered.workspaces[0].ownHandlers, other.ownHandlers.map(entry => ({ ...entry, origin: "default" })));
+  assert.deepEqual(reordered.workspaces[1].defaultFallbackHandlers, reordered.workspaces[0].ownHandlers);
+  assert.deepEqual(reordered.workspaces[1].ownHandlers, primary.ownHandlers.map(entry => ({ ...entry, origin: "workspace" })));
   const cliSwitched = runCli(["task", "handlers", "--home", home, "--json"], home);
   assert.equal(cliSwitched.status, 0, cliSwitched.stderr);
   assert.deepEqual(JSON.parse(cliSwitched.stdout), reordered);
@@ -215,7 +258,7 @@ test("shared live handler catalog orders the default workspace first and disting
   });
 });
 
-test("handler catalog skips stale workspaces and rejects invalid declarations", async t => {
+test("handler catalog reports stale workspaces and invalid declarations alongside usable handlers", async t => {
   const { root, home, second } = fixture(t);
   writeBot(home, "supervisor", {
     taskHandler: { session: "resident", capabilities: ["software-dev"] },
@@ -230,45 +273,46 @@ test("handler catalog skips stale workspaces and rejects invalid declarations", 
   await callJson(info, "/api/workspaces/register", { method: "POST", body: { home: second } });
 
   const invalidCli = runCli(["task", "handlers", "--home", home, "--json"], home);
-  assert.notEqual(invalidCli.status, 0);
-  assert.match(invalidCli.stderr, /taskHandler/);
+  assert.equal(invalidCli.status, 0, invalidCli.stderr);
 
   const api = await callJson(info, "/api/task-handlers");
   assert.equal(api.status, 200, api.text);
   const payload = api.json as unknown as HandlersPayload;
-  assert.deepEqual(payload.handlers.map(entry => `${entry.workspace}:${entry.name}`), [
-    `${home}:supervisor`, `${second}:reviewer`,
-  ]);
+  assert.deepEqual(JSON.parse(invalidCli.stdout), payload);
+  assert.deepEqual(payload.workspaces.map(group => group.ownHandlers.map(entry => entry.name)), [["supervisor"], ["reviewer"]]);
   assert.ok(payload.issues?.some(issue => issue.workspace === second && /taskHandler/.test(issue.message)));
 
   rmSync(second, { recursive: true, force: true });
   const stale = await callJson(info, "/api/task-handlers");
   assert.equal(stale.status, 200, stale.text);
   const stalePayload = stale.json as unknown as HandlersPayload;
-  assert.deepEqual(stalePayload.handlers.map(entry => entry.name), ["supervisor"]);
+  assert.deepEqual(stalePayload.workspaces.map(group => group.path), [home, second]);
+  assert.deepEqual(stalePayload.workspaces.map(group => group.ownHandlers.map(entry => entry.name)), [["supervisor"], []]);
   assert.ok(stalePayload.issues?.some(issue => /not found/i.test(issue.message)));
   assert.equal(existsSync(root), true);
 });
 
-test("setup installs supervisor and router templates while preserving console, coordinator and idempotence", t => {
+test("setup installs selected templates and preserves customized router instructions on repeat runs", t => {
   const { root } = fixture(t);
   const home = join(root, "templates");
-  const first = runCli(["setup", "--home", home, "--with-supervisor", "--with-router", "--json"], root);
+  const first = runCli(["setup", "--home", home, "--with-supervisor", "--with-router", "--with-implementer", "--with-inspector", "--json"], root);
   assert.equal(first.status, 0, first.stderr);
   const payload = JSON.parse(first.stdout) as Record<string, unknown>;
   assert.equal(payload.createdSupervisor, true);
   assert.equal(payload.createdRouter, true);
   assert.equal("createdConsole" in payload, false);
+  assert.equal(payload.createdImplementer, true);
+  assert.equal(payload.createdInspector, true);
 
   const supervisorConfig = JSON.parse(readFileSync(join(home, ".herdr-bots", "bots", "supervisor", "bot.jsonc"), "utf8"));
   assert.equal(supervisorConfig.mode, "rw");
-  assert.equal(supervisorConfig.spawn, "allowed");
+  assert.equal(supervisorConfig.spawn, "self");
   assert.deepEqual(supervisorConfig.taskHandler, {
     session: "resident", capabilities: ["software-dev", "code-review", "release"],
   });
   const routerConfig = JSON.parse(readFileSync(join(home, ".herdr-bots", "bots", "router", "bot.jsonc"), "utf8"));
   assert.equal(routerConfig.mode, "ro");
-  assert.equal(routerConfig.spawn, "forbidden");
+  assert.equal(routerConfig.spawn, false);
   assert.deepEqual(routerConfig.taskHandler, { session: "per-task", capabilities: ["routing"] });
   const routerAgents = readFileSync(join(home, ".herdr-bots", "bots", "router", "AGENTS.md"), "utf8");
   for (const marker of ["bots task handlers", "bots task handoff", "bots task reply", "detach"]) {
@@ -293,12 +337,15 @@ test("setup installs supervisor and router templates while preserving console, c
 
   const legacy = join(root, "legacy");
   const consoleSetup = runCli(["setup", "--home", legacy, "--with-console", "--json"], root);
-  assert.equal(consoleSetup.status, 0, consoleSetup.stderr);
-  const consolePayload = JSON.parse(consoleSetup.stdout) as Record<string, unknown>;
-  assert.equal(consolePayload.createdConsole, true);
-  assert.equal("createdSupervisor" in consolePayload, false);
-  assert.equal("createdRouter" in consolePayload, false);
-  assert.equal(existsSync(join(legacy, ".herdr-bots", "bots", "console", "bot.jsonc")), true);
+  assert.equal(consoleSetup.status, 1);
+  assert.match(consoleSetup.stderr, /unknown option/);
+  const implementerSetup = runCli(["setup", "--home", legacy, "--with-implementer", "--json"], root);
+  assert.equal(implementerSetup.status, 0, implementerSetup.stderr);
+  const implementerPayload = JSON.parse(implementerSetup.stdout) as Record<string, unknown>;
+  assert.equal(implementerPayload.createdImplementer, true);
+  assert.equal("createdSupervisor" in implementerPayload, false);
+  assert.equal("createdRouter" in implementerPayload, false);
+  assert.equal(existsSync(join(legacy, ".herdr-bots", "bots", "implementer", "bot.jsonc")), true);
   assert.equal(existsSync(join(legacy, ".herdr-bots", "bots", "supervisor")), false);
   assert.equal(existsSync(join(legacy, ".herdr-bots", "bots", "router")), false);
 
@@ -311,6 +358,9 @@ test("setup installs supervisor and router templates while preserving console, c
   assert.equal(help.status, 0, help.stderr);
   assert.match(help.stdout, /--with-supervisor/);
   assert.match(help.stdout, /--with-router/);
+  assert.match(help.stdout, /--with-implementer/);
+  assert.match(help.stdout, /--with-inspector/);
+  assert.doesNotMatch(help.stdout, /--with-console/);
 });
 
 test("init accepts supervisor and router templates", t => {

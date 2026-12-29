@@ -58,13 +58,13 @@ test("global workspace commands share -g/--global, reject --home conflicts and o
   const { root, user, project, other, env, noToolsEnv, bots, json } = sandbox(t);
   const meta = join(user, ".herdr-bots");
   assert.match(bots(["ls"]).stderr, /No \.herdr-bots\/ workspace found/);
-  const setup = json(["setup", "-g", "--with-console", "--with-coordinator"], { cwd: root });
+  const setup = json(["setup", "-g", "--with-implementer", "--with-coordinator"], { cwd: root });
   assert.equal(setup.home, user);
   assert.equal(setup.metaDir, meta);
   assert.equal(existsSync(join(meta, "config.local.jsonc")), true);
-  assert.equal(existsSync(join(meta, "bots/console/bot.jsonc")), true);
+  assert.equal(existsSync(join(meta, "bots/implementer/bot.jsonc")), true);
   assert.equal(existsSync(join(meta, "bots/coordinator/bot.jsonc")), true);
-  assert.equal(json(["ls", "-g"]).map((row: { name: string }) => row.name).join(","), "console,coordinator");
+  assert.equal(json(["ls", "-g"]).map((row: { name: string }) => row.name).join(","), "coordinator,implementer");
   assert.equal(json(["ls", "--global"]).length, 2);
 
   json(["setup", "--home", other, "--with-coordinator"]);
@@ -148,11 +148,11 @@ test("global workspace commands share -g/--global, reject --home conflicts and o
   assert.equal(resolve.bot.mode, "ro");
   const overridden = json(["resolve", "helper", "-g", "--cwd", explicitCwd]);
   assert.equal(overridden.cwd, explicitCwd);
-  const consolePlan = json(["resolve", "console", "-g"]);
-  assert.equal(consolePlan.home, user);
-  assert.equal(consolePlan.cwd, project);
-  assert.equal(consolePlan.bot.dir, join(meta, "bots/console"));
-  assert.equal(consolePlan.cliCommand.sessionsDir, join(meta, "runtime", "sessions", "console"));
+  const implementerPlan = json(["resolve", "implementer", "-g"]);
+  assert.equal(implementerPlan.home, user);
+  assert.equal(implementerPlan.cwd, project);
+  assert.equal(implementerPlan.bot.dir, join(meta, "bots/implementer"));
+  assert.equal(implementerPlan.cliCommand.sessionsDir, join(meta, "runtime", "sessions", "implementer"));
   const coordPlan = json(["resolve", "coordinator", "-g"], { cwd: project });
   assert.equal(coordPlan.home, user);
   assert.equal(coordPlan.cwd, project);
@@ -196,7 +196,7 @@ test("run -g uses the invocation cwd and --cwd overrides it", t => {
 test("personal workspace is not an implicit ancestor and projects under home keep independent context", t => {
   const { root, user, project, env, bots, json } = sandbox(t);
   const personal = join(user, ".herdr-bots");
-  assert.equal(bots(["setup", "-g", "--with-console", "--with-coordinator"]).status, 0);
+  assert.equal(bots(["setup", "-g", "--with-implementer", "--with-coordinator"]).status, 0);
   assert.equal(bots(["init", "helper", "-g"], { cwd: personal }).status, 0);
   assert.equal(bots(["init", "runner", "-g"], { cwd: personal }).status, 0);
   writeFileSync(join(personal, "config.local.jsonc"), JSON.stringify({
@@ -221,7 +221,7 @@ test("personal workspace is not an implicit ancestor and projects under home kee
   assert.equal(doctor.home, project);
   assert.equal(doctor.homeResolvedBy, "ancestor");
   assert.equal(doctor.checks.find((check: { name: string }) => check.name === "home").ok, true);
-  assert.equal(bots(["doc", "read", "console"], { cwd: project }).status, 1);
+  assert.equal(bots(["doc", "read", "implementer"], { cwd: project }).status, 1);
 
   // Project and personal repo memory remain isolated for the same external target.
   const target = join(root, "external target");
@@ -257,12 +257,12 @@ test("project setup preserves .herdr-bots symlinks to an external shared directo
   const shared = join(root, "shared workspace meta");
   mkdirSync(shared, { recursive: true });
   symlinkSync(shared, join(project, ".herdr-bots"), "dir");
-  const setup = bots(["setup", "--with-console", "--with-coordinator", "--json"], { cwd: project });
+  const setup = bots(["setup", "--with-implementer", "--with-coordinator", "--json"], { cwd: project });
   assert.equal(setup.status, 0, setup.stderr);
   const result = JSON.parse(setup.stdout);
-  assert.equal(result.createdConsole, true);
+  assert.equal(result.createdImplementer, true);
   assert.equal(result.createdCoordinator, true);
-  assert.equal(existsSync(join(shared, "bots/console/bot.jsonc")), true);
+  assert.equal(existsSync(join(shared, "bots/implementer/bot.jsonc")), true);
   assert.equal(existsSync(join(shared, "bots/coordinator/bot.jsonc")), true);
-  assert.equal(json(["ls"], { cwd: project }).map((row: { name: string }) => row.name).join(","), "console,coordinator");
+  assert.equal(json(["ls"], { cwd: project }).map((row: { name: string }) => row.name).join(","), "coordinator,implementer");
 });

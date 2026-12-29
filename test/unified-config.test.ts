@@ -57,7 +57,7 @@ test("setup sets one default launch and leaves unrelated files untouched", async
   const { home, meta, config, unrelated, resolve } = fixture(t);
   writeFileSync(unrelated, '{"notes":"abc"}');
   assert.throws(() => resolveLaunch(loadConfig(home)), /No launch found/);
-  setupHome({ homeDir: home, withConsole: true });
+  setupHome({ homeDir: home, withImplementer: true });
   initBot("helper", { homeOpts: home, callerCwd: home });
   assert.deepEqual(JSON.parse(readFileSync(config, "utf8")), {
     $schema: "./runtime/schemas/config.schema.json", defaults: { launch: { cli: "pi" } },

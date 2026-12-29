@@ -8,7 +8,16 @@ export interface ProjectTrust {
   warning?: string;
 }
 
-export type SpawnPolicy = "allowed" | "forbidden";
+export type BotSpawnPolicy = boolean | "self" | "global" | string[];
+export type LocalSpawnMap = Record<string, string[] | "*">;
+export type LocalSpawnPolicy = BotSpawnPolicy | LocalSpawnMap;
+export type SpawnPolicy = BotSpawnPolicy;
+export interface EffectiveSpawnPolicy {
+  callerHome: string;
+  current: BotSpawnPolicy;
+  portableExternal: BotSpawnPolicy | null;
+  external: Record<string, string[] | "*">;
+}
 export type TaskHandlerSession = "resident" | "per-task";
 export interface TaskHandlerDeclaration {
   session: TaskHandlerSession;
@@ -59,7 +68,7 @@ export interface BotDefinition {
   description: string;
   role: string;
   mode: BotMode;
-  spawn: SpawnPolicy;
+  spawn: BotSpawnPolicy;
   inheritCwdContext: boolean;
   includeBotsSkill: boolean;
   board: boolean | null;
@@ -134,10 +143,13 @@ export interface LocalSettings {
   tools?: Partial<Record<ToolScope, SkillSelection>>;
 }
 
+export type SettingsInput = LocalSettings | EffectiveSettings;
+
 export interface EffectiveSettings {
   chain: string[];
   trust: TrustPolicy;
   board: boolean | null;
+  spawn: EffectiveSpawnPolicy;
   trustedRoots: string[];
   context: Record<SettingScope, boolean>;
   skills: Record<SettingScope, SkillSelection>;
@@ -298,6 +310,7 @@ export interface ToolIndexPlan {
 export interface AdapterBuildInput {
   hasTaskEnvelope: boolean;
   sessionRules: string;
+  spawnLabel?: string;
   trust: TrustPolicy;
   team?: TeamMember;
   bot: BotDefinition;
@@ -380,6 +393,7 @@ export interface LaunchPlan {
     scope?: string;
   };
   board: BoardPlanState;
+  spawnLabel: string;
   topLevel: boolean;
   boardMount: boolean;
   tools?: ResolvedToolsView;

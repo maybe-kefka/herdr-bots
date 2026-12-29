@@ -187,7 +187,7 @@ test("quick launch advanced options bind task-id, pass overrides and block inval
   mkdirSync(botDir, { recursive: true });
   writeFileSync(join(botDir, "bot.jsonc"), JSON.stringify({
     mode: "rw",
-    spawn: "allowed",
+    spawn: true,
     description: "Beta writer",
     taskHandler: { session: "per-task", capabilities: ["software-dev"] },
   }));

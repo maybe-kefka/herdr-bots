@@ -75,7 +75,7 @@ test("top-level board config merges extends field-by-field, clears publicUrl wit
   assert.equal(bot?.board, false);
   const settings = resolveSettings(loaded, {
     name: "helper", source: "shared", home, dir: home, configFile: null, agentsFile: null, skillsDir: null,
-    memoryPath: "", memoryFile: null, sessionsDir: "", description: "", role: "", mode: "rw", spawn: "forbidden",
+    memoryPath: "", memoryFile: null, sessionsDir: "", description: "", role: "", mode: "rw", spawn: false,
     inheritCwdContext: true, includeBotsSkill: false, board: null, skillPaths: [], tools: null, excludeTools: [],
   }, "helper", home);
   assert.equal(settings.board, false);

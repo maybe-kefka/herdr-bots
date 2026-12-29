@@ -27,7 +27,7 @@ export function collectBoardActiveWork(workspaces: readonly string[]): BoardActi
     let tasks: ReturnType<typeof listTasks>;
     try { tasks = listTasks(workspace); } catch { tasks = []; }
     for (const task of tasks) {
-      if (task.status === "routing" || task.status === "working") work.activeTasks += 1;
+      if (task.status === "working") work.activeTasks += 1;
     }
   }
   return work;

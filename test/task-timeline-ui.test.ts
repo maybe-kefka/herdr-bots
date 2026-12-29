@@ -8,7 +8,7 @@ import { createOfflineUi, waitFor } from "./support/offline-ui-harness.mjs";
 function writeBot(home: string, name: string, spec: Record<string, unknown>) {
   const dir = join(home, ".herdr-bots", "bots", name);
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, "bot.jsonc"), JSON.stringify({ mode: "rw", spawn: "forbidden", ...spec }, null, 2));
+  writeFileSync(join(dir, "bot.jsonc"), JSON.stringify({ mode: "rw", spawn: false, ...spec }, null, 2));
   writeFileSync(join(dir, "AGENTS.md"), `# ${name}\n`);
 }
 
@@ -125,8 +125,9 @@ test("per-task owners stream live SSE process, auto-collapse with conclusion and
     method: "POST", body: { result: "已交付路由结论", actor: { human: true } },
   });
   assert.equal(finished.status, 200, finished.text);
-  await waitFor("owner floor completed", () =>
-    floor.getAttribute("data-task-floor-live") === "false", 8000);
+  await waitFor("owner floor completed and collapsed", () =>
+    floor.getAttribute("data-task-floor-live") === "false"
+    && floor.querySelector('[data-task-floor-process="true"]') === null, 8000);
   assert.equal(floor.querySelector('[data-task-floor-toggle="true"]')?.getAttribute("aria-expanded"), "false");
   assert.equal(floor.querySelector('[data-task-floor-process="true"]'), null, "process collapses after completion");
   await waitFor("owner conclusion", () =>

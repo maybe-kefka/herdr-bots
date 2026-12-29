@@ -2,7 +2,7 @@
   "$schema": "../../runtime/schemas/bot.schema.json",
   "description": "Implement and verify scoped engineering changes using test-driven development.",
   "mode": "rw",
-  "spawn": "allowed",
+  "spawn": "self",
   "inheritCwdContext": true,
   "skills": []
 }

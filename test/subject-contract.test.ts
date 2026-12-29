@@ -51,7 +51,7 @@ function fixture(t: TestContext) {
   mkdirSync(home, { recursive: true });
   mkdirSync(repo, { recursive: true });
   const { metaDir: meta } = setupHome({ homeDir: home, ignoreRepos: true });
-  initBot("worker", { homeOpts: home, callerCwd: home, mode: "rw", spawn: "allowed" });
+  initBot("worker", { homeOpts: home, callerCwd: home, mode: "rw", spawn: true });
   const botDir = join(meta, "bots", "worker");
   const teamDir = initTeam(resolveBotsPaths(home), "crew", "worker", true);
   mkdirSync(join(teamDir, "roles", "worker"), { recursive: true });

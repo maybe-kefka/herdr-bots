@@ -7,7 +7,7 @@ import { createOfflineUi, waitFor } from "./support/offline-ui-harness.mjs";
 function writeBot(home: string, name: string, spec: Record<string, unknown>) {
   const dir = join(home, ".herdr-bots", "bots", name);
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, "bot.jsonc"), JSON.stringify({ mode: "rw", spawn: "forbidden", ...spec }, null, 2));
+  writeFileSync(join(dir, "bot.jsonc"), JSON.stringify({ mode: "rw", spawn: false, ...spec }, null, 2));
   writeFileSync(join(dir, "AGENTS.md"), `# ${name}\n`);
 }
 

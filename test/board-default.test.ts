@@ -251,7 +251,7 @@ test("config board=false disables defaults, board=true forces it, and CLI flags 
 test("child agent derivation never steals parent or notifications and keeps owner", async t => {
   const { root, homes, fake } = fixture(t);
   const [home] = homes;
-  initBot("echoer", { homeOpts: home, callerCwd: home, spawn: "allowed" });
+  initBot("echoer", { homeOpts: home, callerCwd: home, spawn: true });
   writeFileSync(join(home, ".herdr-bots", "config.local.jsonc"), JSON.stringify({
     defaults: { launch: { cli: "echo" } },
   }));
@@ -304,7 +304,7 @@ test("child agent derivation never steals parent or notifications and keeps owne
   const teamTop = await buildLaunchPlan("", { homeOpts: home, team: "crew", cwd: home, bg: true, env: fakeEnv });
   assert.equal(teamTop.topLevel, true);
   assert.equal(teamTop.board.mount, "board");
-  const teamChild = await buildLaunchPlan("", { homeOpts: home, team: "crew", role: "member", cwd: home, bg: true, env: { ...fakeEnv, BOTS_CURRENT_TEAM: "crew", BOTS_TEAM_RUN_ID: "other-run" } });
+  const teamChild = await buildLaunchPlan("", { homeOpts: home, role: "member", cwd: home, bg: true, env: { ...fakeEnv, HERDR_BOTS_HOME: home, BOTS_CURRENT_TEAM: "crew", BOTS_CURRENT_ROLE: "lead", BOTS_TEAM_RUN_ID: "22222222-2222-2222-2222-222222222222", BOTS_TEAM_SPAWN: "member" } });
   assert.equal(teamChild.topLevel, false);
   assert.equal(teamChild.board.mount, "agent");
   assert.equal(teamChild.board.parent, null);

@@ -1,6 +1,6 @@
 # 工程迭代团队
 
-完整集成 Matt Pocock 研发工作流的工程迭代团队。Coordinator 担任 `leader`。Console 获准后可直接用 `bots team run iteration --bg --async` 配合 `--task` 或 `--brief` 派发，`leader` 向原 `owner` 回报；也可由用户直接启动团队。
+完整集成 Matt Pocock 研发工作流的工程迭代团队。Coordinator 担任 `leader`。Supervisor 获准后可直接用 `bots team run iteration --bg --async` 配合 `--task` 或 `--brief` 派发，`leader` 向原 `owner` 回报；也可由用户直接启动团队。
 
 ## 工作流分工
 

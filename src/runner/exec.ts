@@ -64,8 +64,12 @@ export function executeLaunchPlan(plan: LaunchPlan, jsonReceipt = false, runtime
       plan.hcCommand.args = refreshHcBackgroundEnv(plan.hcCommand.args, plan.childEnvVars);
     }
   }
-  if (process.env.BOTS_CURRENT_TEAM && (!plan.team || plan.team.runId !== process.env.BOTS_TEAM_RUN_ID)) {
-    throw new Error("Team sessions may only dispatch allowed members with bots run --role <role>.");
+  if (process.env.BOTS_CURRENT_TEAM) {
+    const sameRun = plan.team?.runId === process.env.BOTS_TEAM_RUN_ID;
+    const childRun = Boolean(plan.team && plan.childEnvVars.BOTS_PARENT_TEAM_RUN_ID === process.env.BOTS_TEAM_RUN_ID);
+    if (!plan.team || (!sameRun && !childRun)) {
+      throw new Error("Team sessions may only dispatch allowed members with bots run --role <role> or child teams with bots team run <team>.");
+    }
   }
   if (plan.cliCommand.trust.warning) console.error(`Warning: ${plan.cliCommand.trust.warning}`);
   if (plan.board.enabled) {

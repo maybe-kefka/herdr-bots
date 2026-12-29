@@ -21,7 +21,7 @@ function cleanEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
 function writeBot(home: string, name: string, spec: Record<string, unknown>): void {
   const dir = join(home, ".herdr-bots", "bots", name);
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, "bot.jsonc"), JSON.stringify({ mode: "ro", spawn: "forbidden", ...spec }, null, 2));
+  writeFileSync(join(dir, "bot.jsonc"), JSON.stringify({ mode: "ro", spawn: false, ...spec }, null, 2));
   writeFileSync(join(dir, "AGENTS.md"), `# ${name}\n`);
 }
 
@@ -190,7 +190,7 @@ test("delivering asks across workspaces cancel grace, appear on SSE lifecycle an
   await waitFor(() => health(info), value => value === null, 4000);
 });
 
-test("routing and working tasks keep the auto board alive while waiting and done release it", async t => {
+test("working tasks keep the auto board alive while waiting and done release it", async t => {
   const { home, second } = fixture(t);
   let launchCount = 0;
   const { info } = await startServer(t, {
@@ -203,13 +203,13 @@ test("routing and working tasks keep the auto board alive while waiting and done
   assert.equal((await call(info, "/api/sessions/release", { sessionId: "s1" })).status, 200);
   await waitFor(() => health(info), value => typeof value?.shutdownAt === "string");
 
-  const routed = await call(info, "/api/tasks", { title: "Routed task", originWorkspace: second });
+  const routed = await call(info, "/api/tasks", { title: "Router task", handler: "router", originWorkspace: second });
   assert.equal(routed.status, 200, JSON.stringify(routed.json));
-  assert.equal(routed.json.status, "routing");
+  assert.equal(routed.json.status, "working");
   await waitFor(() => health(info), value => value?.shutdownAt === null
     && value?.lifecycle?.activeWork?.activeTasks === 1 && value?.lifecycle?.activeWork?.deliveringAsks === 0);
   await delay(280);
-  assert.ok(await health(info), "routing task must keep the auto board alive past the idle grace");
+  assert.ok(await health(info), "working task must keep the auto board alive past the idle grace");
 
   const direct = await call(info, "/api/tasks", { title: "Direct task", handler: "supervisor" });
   assert.equal(direct.status, 200, JSON.stringify(direct.json));
@@ -245,9 +245,9 @@ test("task creation cancels pending idle shutdown immediately without waiting fo
   const countingDown = await health(info);
   assert.equal(typeof countingDown?.shutdownAt, "string");
 
-  const created = await call(info, "/api/tasks", { title: "Cancel idle grace" });
+  const created = await call(info, "/api/tasks", { title: "Cancel idle grace", handler: "router" });
   assert.equal(created.status, 200, JSON.stringify(created.json));
-  assert.equal(created.json.status, "routing");
+  assert.equal(created.json.status, "working");
   const immediate = await health(info);
   assert.equal(immediate?.shutdownAt, null, "POST /api/tasks must syncActiveWork before broadcasting");
   assert.equal(immediate?.lifecycle?.activeWork?.activeTasks, 1);

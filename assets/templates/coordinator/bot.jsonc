@@ -3,7 +3,7 @@
   "description": "Own delivery and verification for one project, independently or as a team leader",
   "role": "coordinator",
   "mode": "rw",
-  "spawn": "allowed",
+  "spawn": "self",
   "inheritCwdContext": true,
   "skills": []
 }

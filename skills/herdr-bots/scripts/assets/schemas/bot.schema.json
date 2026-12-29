@@ -25,12 +25,26 @@
       "description": "默认权限模式。ro 用于只读审查，rw 用于读写任务。具体限制由 CLI 适配器实现。"
     },
     "spawn": {
-      "enum": [
-        "allowed",
-        "forbidden"
-      ],
-      "default": "forbidden",
-      "description": "是否允许派发子任务。forbidden 禁止派发，allowed 允许派发。团队角色还需在 spawn 中列出允许的下级。"
+      "description": "派发策略。false 或省略禁止派发；true 允许当前工作区、外部 peer 与个人工作区；self 仅当前工作区；global 仅个人工作区 ~/.herdr-bots/；数组为当前工作区的 Bot 名或 team:<name> 白名单（[] 等同 false）。",
+      "oneOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "enum": [
+            "self",
+            "global"
+          ]
+        },
+        {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^(?:[a-z0-9][a-z0-9_-]*|team:[a-z0-9][a-z0-9_-]*)$"
+          }
+        }
+      ]
     },
     "inheritCwdContext": {
       "type": "boolean",

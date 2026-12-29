@@ -3,7 +3,7 @@ import { dirname, join, resolve } from "node:path";
 import type {
   BotDefinition,
   HomeInput,
-  LocalSettings,
+  SettingsInput,
   PromptFileEntry,
   RepoContext,
   SkillSelection,
@@ -181,12 +181,12 @@ export interface BuildContextSubjectStackOptions {
   readonly bot: BotDefinition;
   readonly cwd?: string;
   readonly repoContext?: RepoContext | null;
-  readonly settings?: LocalSettings;
+  readonly settings?: SettingsInput;
   readonly team?: TeamMember | null;
   readonly homeOpts?: HomeInput;
 }
 
-function buildRepoContextSubject(repoContext: RepoContext, settings: LocalSettings): RepoContextSubject {
+function buildRepoContextSubject(repoContext: RepoContext, settings: SettingsInput): RepoContextSubject {
   const inspection = inspectContextSubjectDir(repoContext.dir, { kind: "repo", id: repoContext.encoded });
   return {
     kind: "repo",
@@ -201,7 +201,7 @@ function buildRepoContextSubject(repoContext: RepoContext, settings: LocalSettin
   };
 }
 
-function buildBotContextSubject(bot: BotDefinition, settings: LocalSettings): BotContextSubject {
+function buildBotContextSubject(bot: BotDefinition, settings: SettingsInput): BotContextSubject {
   const inspection = inspectContextSubjectDir(bot.dir, { kind: "bot", id: bot.name });
   const localSkills = inspection.skillsDir;
   const extraSkillPaths = bot.skillPaths.filter((entry) => entry !== localSkills && entry !== bot.skillsDir);

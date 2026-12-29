@@ -38,7 +38,7 @@ function runCli(args: string[], cwd: string, env: NodeJS.ProcessEnv) {
 function writeBot(home: string, name: string, spec: Record<string, unknown>) {
   const dir = join(home, ".herdr-bots", "bots", name);
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, "bot.jsonc"), JSON.stringify({ mode: "rw", spawn: "allowed", ...spec }, null, 2));
+  writeFileSync(join(dir, "bot.jsonc"), JSON.stringify({ mode: "rw", spawn: true, ...spec }, null, 2));
   writeFileSync(join(dir, "AGENTS.md"), `# ${name}\n`);
 }
 
@@ -99,7 +99,7 @@ async function callJson(info: { url: string; token: string }, path: string, init
   return { status: response.status, json: JSON.parse(text) as Record<string, any>, text };
 }
 
-test("CLI and Board share persistent tasks, auto-route to the default router and skip router for explicit handlers", async t => {
+test("CLI and Board require a named handler and treat router like other handlers", async t => {
   const { home, second, env } = fixture(t);
   const launches: LaunchCall[] = [];
   const launchExecutor = (command: LaunchCall) => {
@@ -110,11 +110,25 @@ test("CLI and Board share persistent tasks, auto-route to the default router and
   const reg = await callJson(info, "/api/workspaces/register", { method: "POST", body: { home: second } });
   assert.equal(reg.status, 200, reg.text);
 
-  const created = await runCli(["task", "create", "--home", home, "--title", "Fix routing", "--prompt", "Please fix it", "--json"], home, env());
+  for (const args of [[], ["--handler", "   "]]) {
+    const rejected = await runCli(["task", "create", "--home", home, "--title", "No handler", ...args], home, env());
+    assert.notEqual(rejected.status, 0);
+    assert.match(rejected.stderr, /--handler/);
+  }
+  assert.deepEqual((await callJson(info, "/api/tasks")).json.tasks, []);
+  assert.equal(launches.length, 0);
+
+  const created = await runCli([
+    "task", "create", "--home", home, "--title", "Fix routing", "--prompt", "Please fix it",
+    "--handler", "router", "--workspace", home, "--json",
+  ], home, env());
   assert.equal(created.status, 0, created.stderr);
   const routed = JSON.parse(created.stdout) as Record<string, any>;
   assert.equal(routed.title, "Fix routing");
-  assert.equal(routed.status, "routing");
+  assert.equal(routed.status, "working");
+  assert.equal(routed.timeline[0].kind, "created");
+  assert.ok(!("route" in routed.timeline[0]));
+  assert.throws(() => validateTaskRecord({ ...routed, status: "routing" }), /status/);
   assert.equal(routed.ownerEpoch, 1);
   const owner = routed.roles.find((role: any) => role.role === "owner" && role.active);
   assert.equal(owner.name, "router");
@@ -189,7 +203,7 @@ test("task state machine enforces owner permissions, handoff epochs, replies, do
   const reg = await callJson(info, "/api/workspaces/register", { method: "POST", body: { home: second } });
   assert.equal(reg.status, 200, reg.text);
   const created = await callJson(info, "/api/tasks", {
-    method: "POST", body: { title: "Handoff flow", prompt: "Do the thing" },
+    method: "POST", body: { handler: "router", workspace: home, title: "Handoff flow", prompt: "Do the thing" },
   });
   assert.equal(created.status, 200, created.text);
   const task = created.json;
@@ -238,6 +252,8 @@ test("task state machine enforces owner permissions, handoff epochs, replies, do
   ], home, env({ HC_TERMINAL_ID: String(oldOwnerTerminal), BOTS_CURRENT_BOT: "router" }));
   assert.notEqual(staleOwner.status, 0);
 
+  const staleList = await runCli(["task", "ls", "--home", home, "--json"], home, env({ HC_TERMINAL_ID: oldOwnerTerminal, BOTS_CURRENT_BOT: "router" }));
+  assert.deepEqual(JSON.parse(staleList.stdout), [], staleList.stderr);
   const worker = {
     id: "worker-1", role: "worker", kind: "bot", name: "worker-bot", workspace: home,
     terminalId: "t1111", ownerEpoch: 2, status: "running", assignedAt: new Date().toISOString(),
@@ -289,7 +305,7 @@ test("task record validation narrows event fields strictly and rejects malformed
     home, hcEnabled: false, env: env(),
     launchExecutor: () => ({ status: 0, stdout: JSON.stringify({ ok: true, target: "t7150" }), stderr: "" }),
   });
-  const created = await callJson(info, "/api/tasks", { method: "POST", body: { title: "Validation task" } });
+  const created = await callJson(info, "/api/tasks", { method: "POST", body: { handler: "router", title: "Validation task" } });
   assert.equal(created.status, 200, created.text);
   const task = readTask(home, String(created.json.id));
   const now = new Date().toISOString();
@@ -315,7 +331,7 @@ test("task API rejects malformed explicit actors and never downgrades unmatched 
     home, hcEnabled: false, env: env(),
     launchExecutor: () => ({ status: 0, stdout: JSON.stringify({ ok: true, target: "t7410" }), stderr: "" }),
   });
-  const created = await callJson(info, "/api/tasks", { method: "POST", body: { title: "Actor guard" } });
+  const created = await callJson(info, "/api/tasks", { method: "POST", body: { handler: "router", title: "Actor guard" } });
   assert.equal(created.status, 200, created.text);
   const task = created.json;
   const owner = (task.roles as Array<Record<string, any>>).find(role => role.role === "owner" && role.active);
@@ -360,7 +376,7 @@ test("user follow-up reaches the live owner and offline owners are relaunched wi
     return { status: 0, stdout: JSON.stringify({ ok: true, target: `t${7200 + launches.length}` }), stderr: "" };
   };
   const { info } = await startServer(t, { home, hcEnabled: true, env: env({ FAKE_HC_CONNECT_FAIL: "1" }), launchExecutor });
-  const created = await callJson(info, "/api/tasks", { method: "POST", body: { title: "Follow up", prompt: "Start" } });
+  const created = await callJson(info, "/api/tasks", { method: "POST", body: { handler: "router", title: "Follow up", prompt: "Start" } });
   assert.equal(created.status, 200, created.text);
   const task = created.json;
 

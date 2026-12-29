@@ -1,7 +1,7 @@
 {
   "description": "Use ask-matt to choose a workflow and apply Matt Pocock's engineering skills.",
   "mode": "rw",
-  "spawn": "forbidden",
+  "spawn": false,
   "inheritCwdContext": true,
   // Extra shared skill paths (relative to this bot directory or absolute)
   "skills": []

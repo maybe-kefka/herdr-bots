@@ -13,6 +13,7 @@ import type {
   SkillListing,
 } from "../types.js";
 import { renderAvailableTools } from "../tools/prompt.js";
+import { formatSpawnPolicy } from "../workspace/spawn-policy.js";
 import {
   COMPOSED_CONTEXT_CLOSE, renderComposedContext, renderPromptSection, renderSkillsSection,
 } from "../workspace/prompt-sections.js";
@@ -294,7 +295,7 @@ export function buildAgyHookCommand(
   return buildAgyHookConfig(nodePath, scriptPath, contextPath, platform).command;
 }
 
-function build({ bot, launch, context, mode, cwd, trust, repoContext, team, home, assetsDir, planSinglePromptFile, renderComposedPrompt }: AdapterBuildInput): AdapterCommand {
+function build({ bot, spawnLabel, launch, context, mode, cwd, trust, repoContext, team, home, assetsDir, planSinglePromptFile, renderComposedPrompt }: AdapterBuildInput): AdapterCommand {
   const args: string[] = [];
   const notes: string[] = [];
 
@@ -309,7 +310,7 @@ function build({ bot, launch, context, mode, cwd, trust, repoContext, team, home
     args.push("--settings", JSON.stringify({ trustedWorkspaces: [realpathSync.native(cwd)] }));
   }
 
-  const effectiveSpawn = team ? (team.spawn.length === 0 ? "forbidden" : "allowed") : bot.spawn;
+  const effectiveSpawn = team ? (team.spawn.length === 0 ? "false" : "allowlist") : spawnLabel ?? formatSpawnPolicy(bot.spawn);
   const sources = bundleSources(cwd, context.promptFiles);
   const sourceDigest = createHash("sha256");
   for (const file of sources) {

@@ -9,19 +9,21 @@ export function setupHome({
   extendsConfig = null,
   migrate = false,
   ignoreRepos = false,
-  withConsole = false,
   withSupervisor = false,
   withRouter = false,
   withCoordinator = false,
+  withImplementer = false,
+  withInspector = false,
 }: {
   homeDir?: string;
   extendsConfig?: string | null;
   migrate?: boolean;
   ignoreRepos?: boolean;
-  withConsole?: boolean;
   withSupervisor?: boolean;
   withRouter?: boolean;
   withCoordinator?: boolean;
+  withImplementer?: boolean;
+  withInspector?: boolean;
 } = {}) {
   const paths = resolveBotsPaths({ homeDir: homeDir ?? process.cwd() });
   const targetHome = paths.home;
@@ -57,7 +59,7 @@ export function setupHome({
     writeFileSync(paths.localConfigFile, config, { flag: "wx", mode: 0o600 });
   }
 
-  function scaffold(name: "console" | "coordinator" | "supervisor" | "router"): boolean {
+  function scaffold(name: "coordinator" | "supervisor" | "router" | "implementer" | "inspector"): boolean {
     if (existsSync(join(paths.botsDir, name))) return false;
     initBot(name, {
       homeOpts: targetHome,
@@ -67,10 +69,11 @@ export function setupHome({
     return true;
   }
 
-  const createdConsole = withConsole && scaffold("console");
   const createdSupervisor = withSupervisor && scaffold("supervisor");
   const createdRouter = withRouter && scaffold("router");
   const createdCoordinator = withCoordinator && scaffold("coordinator");
+  const createdImplementer = withImplementer && scaffold("implementer");
+  const createdInspector = withInspector && scaffold("inspector");
 
   return {
     home: targetHome,
@@ -81,10 +84,11 @@ export function setupHome({
     localConfigFile: paths.localConfigFile,
     toolTypesFile: join(paths.runtimeDir, "types", "tool.d.ts"),
     createdLocalConfig,
-    ...(withConsole ? { createdConsole } : {}),
     ...(withSupervisor ? { createdSupervisor } : {}),
     ...(withRouter ? { createdRouter } : {}),
     createdCoordinator,
+    ...(withImplementer ? { createdImplementer } : {}),
+    ...(withInspector ? { createdInspector } : {}),
     updatedGitignore,
   };
 }

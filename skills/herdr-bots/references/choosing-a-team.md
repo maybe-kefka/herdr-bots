@@ -12,7 +12,7 @@ Fresh project root in an `hc` terminal with notifications, Bash, Node.js 22.19+,
 skill=.agents/skills/herdr-bots
 cli="$skill/scripts/bots.mjs"
 node "$cli" setup --with-coordinator --home "$PWD"
-node "$cli" init reader --mode ro --spawn forbidden --home "$PWD"
+node "$cli" init reader --mode ro --spawn false --home "$PWD"
 mkdir -p .herdr-bots/teams
 mkdir .herdr-bots/teams/first-review && cp -R "$skill/references/examples/first-review/." .herdr-bots/teams/first-review/
 mkdir public && printf '%s\n' '1. Enter the code.' '2. Request a code by email.' > public/steps.md
@@ -27,7 +27,7 @@ The [manifest](examples/first-review/team.jsonc) defines dispatch and the [instr
 
 ## First assignment
 
-In a running team use the inherited `bots` command in the assigning role's `hc` terminal. Check `bots team show "$BOTS_CURRENT_TEAM"`, `BOTS_CURRENT_ROLE`, `BOTS_TEAM_SPAWN` and `BOTS_TEAM_RUN_ID`; choose a declared child allowed by active spawn. With no permitted child, work directly or report the blocker. Give each assignment a scope distinct from parent and siblings; for rework keep scope and message the existing assignee.
+In a running team use the inherited `bots` command in the assigning role's `hc` terminal. Check `bots team show "$BOTS_CURRENT_TEAM"`, `BOTS_CURRENT_ROLE`, `BOTS_TEAM_SPAWN` and `BOTS_TEAM_RUN_ID`; choose a declared child role or `team:<name>` allowed by active spawn; otherwise work directly or report the blocker. Child-team cycles fail statically and at runtime; internal `.herdr-bots/` cwds are rejected. Give each assignment a scope distinct from parent and siblings; for rework keep scope and message the existing assignee.
 
 ```bash
 role=reader

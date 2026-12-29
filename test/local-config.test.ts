@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { buildLaunchPlan, initBot, runDoctor, setupHome } from "../dist/runner/index.js";
@@ -275,8 +275,25 @@ test("capability degradation notes cover every unsupported request while Pi stay
   assert.match(codexNotes, /available_skills/);
   assert.doesNotMatch(codexNotes, /directory context discovery/);
   assert.doesNotMatch(codexNotes, /--ephemeral/);
-  assert.doesNotMatch(codexNotes, /custom session directories/);
+  const sessions = join(meta, "runtime", "sessions");
+  const borrowedPi = await buildLaunchPlan("reviewer", {
+    board: false, homeOpts: home, cwd, repo: cwd, cli: "pi",
+  });
+  const borrowedDir = borrowedPi.cliCommand.sessionsDir!;
+  assert.equal(dirname(borrowedDir), join(sessions, "borrowed"));
+  const args = borrowedPi.cliCommand.args;
+  assert.equal(args[args.indexOf("--session-dir") + 1], borrowedDir);
+  assert.doesNotMatch(borrowedPi.cliCommand.notes.join("\n"), /custom session directories/);
+  assert.equal(codexPlan.cliCommand.sessionsDir, null);
+  assert.match(codexNotes, /Adapter "codex" does not support custom session directories/);
+  assert.ok(codexNotes.includes(borrowedDir));
   assert.equal(codexPlan.childEnvVars.AGY_CLI_DISABLE_AUTO_UPDATE, undefined);
+
+  const nativeCodex = await buildLaunchPlan("reviewer", {
+    board: false, homeOpts: home, cwd: home, repo: home, cli: "codex",
+  });
+  assert.equal(nativeCodex.cliCommand.sessionsDir, null);
+  assert.doesNotMatch(nativeCodex.cliCommand.notes.join("\n"), /custom session directories/);
 
   initTeam(resolveBotsPaths(home), "crew", "reviewer", true);
   const teamPlan = await buildLaunchPlan("", {

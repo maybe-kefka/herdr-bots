@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PACKAGE_ROOT, resolveBotsPaths } from "../dist/workspace/paths.js";
 import { loadConfig } from "../dist/config/local-config.js";
+import { readJsoncFile } from "../dist/workspace/jsonc.js";
 import { editLaunch, launchOptions, saveConfig, validateNewLaunch } from "../dist/commands/config.js";
 import { launchEnvironment } from "../dist/config/launch-env.js";
 
@@ -324,6 +325,9 @@ for (const bg of [false, true]) test(`command, argv and private env reach the ${
     name:"probe", binary:"missing-hb-probe", capabilities:[],
     build({context}) {return {args:[${JSON.stringify(agent)},context.promptFiles[0].path]}}
   }`);
+  const readerConfigFile = join(meta, "bots", "reader", "bot.jsonc");
+  const readerConfig = readJsoncFile<Record<string, unknown>>(readerConfigFile);
+  writeFileSync(readerConfigFile, JSON.stringify({ ...readerConfig, mode: "rw", spawn: true }));
   const launch = { cli: "probe", command: process.execPath };
   write({ defaults: { launch }, bots: { reader: { launch: { ...launch, env: { HB_PRIVATE_EXAMPLE: secret }, args } } } });
   const name = "hb-launch-" + randomUUID().slice(0, 8);

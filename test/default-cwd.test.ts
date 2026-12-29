@@ -1,9 +1,9 @@
 import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { buildCliCommand } from "../dist/adapters/index.js";
 import { buildLaunchPlan, initBot, setupHome } from "../dist/runner/index.js";
 import { getBot } from "../dist/workspace/registry.js";
@@ -76,7 +76,7 @@ function writeSmokeAdapter(metaDir: string, marker: string): void {
 };\n`);
 }
 
-test("project workspace root uses caller cwd for run/resolve and non-session tools while honoring --cwd <botDir>", t => {
+test("project root defaults to caller cwd and only non-session tools accept a bot directory override", t => {
   const root = tempRoot(t);
   const project = join(root, "project");
   mkdirSync(project);
@@ -106,12 +106,12 @@ test("project workspace root uses caller cwd for run/resolve and non-session too
   const tool = json(["tools", "run", "echo", "--bot", "worker", "--input", "{}"], { cwd: project });
   assert.equal(tool.data, project);
 
-  const explicit = json(["resolve", "worker", "--cwd", bot.dir, "--no-board"], { cwd: project });
-  assert.equal(explicit.cwd, bot.dir);
-  assert.equal(explicit.repoContext, null);
+  const explicit = cli(["resolve", "worker", "--cwd", bot.dir, "--no-board"], { cwd: project });
+  assert.equal(explicit.status, 1);
+  assert.match(explicit.stderr, /internal \.herdr-bots directory/);
   const explicitRun = cli(["run", "worker", "--cwd", bot.dir, "--no-board"], { cwd: project });
-  assert.equal(explicitRun.status, 0, explicitRun.stderr);
-  assert.equal(readFileSync(marker, "utf8"), bot.dir);
+  assert.equal(explicitRun.status, 1);
+  assert.match(explicitRun.stderr, /internal \.herdr-bots directory/);
   const explicitTool = json(
     ["tools", "run", "echo", "--bot", "worker", "--cwd", bot.dir, "--input", "{}"],
     { cwd: project },
@@ -152,7 +152,8 @@ test("target repository run/resolve and non-session skills/tools default to call
   assert.equal(plan.cliCommand.trust.matchedRoot, realpathSync.native(repo));
   assert.ok(plan.cliCommand.context.skillPaths.includes(join(repo, ".agents", "skills")));
   assert.ok(plan.cliCommand.context.skillPaths.includes(plan.repoContext.skillsDir));
-  assert.equal(plan.cliCommand.sessionsDir, join(metaDir, "runtime", "sessions", "worker"));
+  assert.equal(dirname(plan.cliCommand.sessionsDir), join(metaDir, "runtime", "sessions", "borrowed"));
+  assert.ok(plan.cliCommand.sessionsDir.endsWith("--worker"));
   assert.equal(plan.childEnvVars.BOTS_CURRENT_REPO, repoContext.repoRoot);
 
   const run = cli(["run", "worker", "--home", home, "--no-board"], { cwd: repo });
@@ -172,12 +173,11 @@ test("target repository run/resolve and non-session skills/tools default to call
 
   const teamPlan = json(["team", "resolve", "crew", "--home", home, "--no-board"], { cwd: repo });
   assert.equal(teamPlan.cwd, repo);
+  assert.equal(teamPlan.cliCommand.sessionsDir, join(metaDir, "runtime", "sessions", "teams", "crew", teamPlan.team.runId, teamPlan.team.role));
 
-  const override = json(["resolve", "worker", "--home", home, "--cwd", bot.dir, "--no-board"], { cwd: repo });
-  assert.equal(override.cwd, bot.dir);
-  assert.equal(override.repoContext, null);
-  assert.equal(override.config.skills.cwd, false);
-  assert.ok(!override.cliCommand.context.skillPaths.includes(join(repo, ".agents", "skills")));
+  const override = cli(["resolve", "worker", "--home", home, "--cwd", bot.dir, "--no-board"], { cwd: repo });
+  assert.equal(override.status, 1);
+  assert.match(override.stderr, /internal \.herdr-bots directory/);
   const overrideSkills = json(["skills", "ls", "--bot", "worker", "--home", home, "--cwd", bot.dir], { cwd: repo });
   const overrideNames = overrideSkills.map((skill: { name: string }) => skill.name);
   assert.ok(!overrideNames.includes("cwd-skill"));
@@ -242,10 +242,9 @@ test("personal workspace -g defaults to caller cwd with personal repoContext and
   const toolRun = json(["tools", "run", "echo", "--bot", "worker", "-g", "--input", "{}"], { cwd: project, env });
   assert.equal(toolRun.data, project);
 
-  const override = json(["resolve", "worker", "-g", "--cwd", botDir, "--no-board"], { cwd: project, env });
-  assert.equal(override.cwd, botDir);
-  assert.equal(override.repoContext, null);
-  assert.equal(override.config.skills.cwd, false);
+  const override = cli(["resolve", "worker", "-g", "--cwd", botDir, "--no-board"], { cwd: project, env });
+  assert.equal(override.status, 1);
+  assert.match(override.stderr, /internal \.herdr-bots directory/);
 });
 
 test("cross-repo peer defaults to caller cwd, repoContext, session root and cwd context", t => {
@@ -287,7 +286,7 @@ test("cross-repo peer defaults to caller cwd, repoContext, session root and cwd 
   assert.ok(plan.cliCommand.context.skillPaths.includes(join(repo, ".agents", "skills")));
   assert.ok(plan.cliCommand.context.skillPaths.includes(plan.repoContext.skillsDir));
   assert.ok(plan.cliCommand.context.skillPaths.includes(join(peerBot.dir, "skills")));
-  assert.ok(plan.cliCommand.sessionsDir.startsWith(join(callerMeta, "runtime", "sessions")));
+  assert.equal(dirname(plan.cliCommand.sessionsDir), join(callerMeta, "runtime", "sessions", "borrowed"));
   assert.ok(!plan.cliCommand.sessionsDir.startsWith(peerMeta));
 
   const run = cli(["run", "partner:worker", "--home", caller, "--no-board"], { cwd: repo });
@@ -309,12 +308,12 @@ test("cross-repo peer defaults to caller cwd, repoContext, session root and cwd 
   assert.ok(toolNames.includes("echo"));
   assert.ok(toolNames.includes("repotool"));
 
-  const override = json(
+  const override = cli(
     ["resolve", "partner:worker", "--home", caller, "--cwd", peerBot.dir, "--no-board"],
     { cwd: repo },
   );
-  assert.equal(override.cwd, peerBot.dir);
-  assert.equal(override.bot.dir, peerBot.dir);
+  assert.equal(override.status, 1);
+  assert.match(override.stderr, /internal \.herdr-bots directory/);
 });
 
 test("buildLaunchPlan and buildCliCommand without cwd use the caller directory instead of bot.dir", async t => {
@@ -365,4 +364,33 @@ test("--cwd help documents caller current directory defaults for run, resolve, s
     assert.match(res.stdout, /current directory/i, `${args.join(" ")} missing caller directory default`);
     assert.doesNotMatch(res.stdout, /bot director(y|ies)/i, `${args.join(" ")} still mentions bot directory default`);
   }
+});
+
+test("borrowed Pi session paths follow real cwd and task boundaries without changing native subdirectories", async t => {
+  const root = tempRoot(t);
+  const home = join(root, "workspace");
+  const other = join(root, "workspace-other");
+  const nested = join(home, "project");
+  const alias = join(home, "outside");
+  setupHome({ homeDir: home });
+  const sessionsDir = join(home, ".herdr-bots", "runtime", "sessions");
+  initBot("worker", { homeOpts: home, callerCwd: home });
+  mkdirSync(other);
+  mkdirSync(nested);
+  symlinkSync(other, alias, "junction");
+  const sessions = async (cwd: string, taskId?: string) => {
+    const plan = await buildLaunchPlan("worker", { homeOpts: home, cwd, taskId, board: false, cli: "pi" });
+    const { args, sessionsDir } = plan.cliCommand;
+    assert.equal(args[args.indexOf("--session-dir") + 1], sessionsDir);
+    return sessionsDir!;
+  };
+  assert.equal(await sessions(nested), join(sessionsDir, "worker"));
+  const external = await sessions(alias);
+  assert.equal(dirname(external), join(sessionsDir, "borrowed"));
+  assert.equal(await sessions(other), external);
+  assert.notEqual(await sessions(root), external);
+  const bound = await sessions(other, "task-1");
+  assert.equal(dirname(bound), join(sessionsDir, "borrowed"));
+  assert.notEqual(bound, await sessions(other, "task-2"));
+  assert.notEqual(bound, await sessions(root, "task-1"));
 });

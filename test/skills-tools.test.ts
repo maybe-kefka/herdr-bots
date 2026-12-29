@@ -32,6 +32,7 @@ function fixture(t: TestContext) {
   mkdirSync(repo, { recursive: true });
   const { metaDir: meta, localConfigFile: configFile } = setupHome({ homeDir: home });
   initBot("worker", { homeOpts: home, callerCwd: home, mode: "rw" });
+  initBot("other", { homeOpts: home, callerCwd: home, mode: "rw", spawn: true });
   const botDir = join(meta, "bots", "worker");
   const env = baseEnv();
   function bots(args: string[], options: { cwd?: string; env?: NodeJS.ProcessEnv; input?: string } = {}) {

@@ -77,7 +77,7 @@ test("standalone CLI plans one writer and two separate single-axis review tasks"
   assert.equal(coord.bot.name, "coordinator");
   assert.equal(coord.team.role, "leader");
   assert.ok(!("taskType" in coord.bot));
-  assert.deepEqual([coord.mode, coord.bot.spawn], ["rw", "allowed"]);
+  assert.deepEqual([coord.mode, coord.bot.spawn], ["rw", "self"]);
   assert.deepEqual(
     coord.team.skillPaths.map((p: string) => basename(p)),
     ["domain-modeling", "grill-with-docs", "grilling", "iteration-coordination", "setup-matt-pocock-skills", "to-spec", "to-tickets", "iteration-protocol"],
@@ -113,7 +113,7 @@ test("standalone CLI plans one writer and two separate single-axis review tasks"
     assert.ok(plan.hcCommand.args.includes("BOTS_CURRENT_ROLE=" + role));
     assert.ok(plan.hcCommand.args.includes("run=" + coord.team.runId));
     if (role === "developer") {
-      assert.deepEqual([plan.mode, plan.bot.spawn], ["rw", "allowed"]);
+      assert.deepEqual([plan.mode, plan.bot.spawn], ["rw", "self"]);
       assert.deepEqual(
         plan.team.skillPaths.map((p: string) => basename(p)),
         ["implement-spec", "iteration-implementation", "retro", "writing-for-agents", "iteration-protocol"],
@@ -127,7 +127,7 @@ test("standalone CLI plans one writer and two separate single-axis review tasks"
       assert.ok(!plan.skills.some((entry: { name: string }) => entry.name === "grill-with-docs"));
       parent = plan.childEnvVars;
     } else if (role === "worker") {
-      assert.deepEqual([plan.mode, plan.bot.spawn], ["rw", "forbidden"]);
+      assert.deepEqual([plan.mode, plan.bot.spawn], ["rw", "self"]);
       assert.deepEqual(
         plan.team.skillPaths.map((p: string) => basename(p)),
         ["codebase-design", "implement", "iteration-worker", "tdd", "iteration-protocol"],
@@ -139,7 +139,7 @@ test("standalone CLI plans one writer and two separate single-axis review tasks"
       assert.equal(plan.skills.find((entry: { name: string }) => entry.name === "iteration-protocol").source, "team");
       assert.ok(!plan.skills.some((entry: { name: string }) => entry.name === "implement-spec"));
     } else {
-      assert.deepEqual([plan.mode, plan.bot.spawn], ["ro", "forbidden"]);
+      assert.deepEqual([plan.mode, plan.bot.spawn], ["ro", false]);
       assert.ok(plan.cliCommand.args.includes("*subagent*,edit,write,subagent"));
       assert.deepEqual(plan.team.skillPaths.map((p: string) => basename(p)), ["iteration-protocol", "iteration-review", "code-review"]);
       assert.equal(plan.team.roleSkills.length, 0);

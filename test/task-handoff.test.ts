@@ -1,116 +1,16 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import test, { type TestContext } from "node:test";
-import { createBoardServer, type BoardServerController } from "../dist/board/server/index.js";
+import test from "node:test";
 import { readTask, writeTask } from "../dist/board/store/index.js";
 import { setupHome } from "../dist/runner/index.js";
-import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
-import { installFakeHc } from "./support/fake-hc.mjs";
-
-const BIN = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "bots.mjs");
-
-function cleanEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...base };
-  const isolatedBoardPort = base.BOTS_BOARD_PORT;
-  for (const key of Object.keys(env)) {
-    if (/^BOTS_/i.test(key) || key === "HERDR_BOTS_HOME" || /^HC_/i.test(key)) delete env[key];
-  }
-  if (isolatedBoardPort) env.BOTS_BOARD_PORT = isolatedBoardPort;
-  return env;
-}
-
-function writeBot(home: string, name: string, spec: Record<string, unknown>) {
-  const dir = join(home, ".herdr-bots", "bots", name);
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, "bot.jsonc"), JSON.stringify({ mode: "rw", spawn: "allowed", ...spec }, null, 2));
-  writeFileSync(join(dir, "AGENTS.md"), `# ${name}\n`);
-}
-
-function writeLocalConfig(home: string) {
-  const setup = setupHome({ homeDir: home });
-  writeFileSync(setup.localConfigFile, `${JSON.stringify({
-    defaults: { launch: { cli: "pi" }, board: false },
-  }, null, 2)}\n`);
-}
-
-function writeRegisteredWorkspaces(home: string, workspaces: string[]) {
-  const file = join(home, ".herdr-bots", "runtime", "board", "workspaces.json");
-  mkdirSync(join(home, ".herdr-bots", "runtime", "board"), { recursive: true });
-  writeFileSync(file, `${JSON.stringify({ workspaces }, null, 2)}\n`);
-}
-
-function localFixture(t: TestContext) {
-  const root = mkdtempSync(join(tmpdir(), "hb-task-handoff-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  const fake = installFakeHc(root);
-  const home = join(root, "home");
-  const second = join(root, "second");
-  setupHome({ homeDir: home });
-  setupHome({ homeDir: second });
-  writeLocalConfig(home);
-  writeLocalConfig(second);
-  writeRegisteredWorkspaces(home, [home, second]);
-  writeBot(home, "router", {
-    description: "Default router", mode: "ro",
-    taskHandler: { session: "per-task", capabilities: ["routing"] },
-  });
-  writeBot(home, "supervisor", {
-    description: "Resident supervisor",
-    taskHandler: { session: "resident", capabilities: ["software-dev", "release"] },
-  });
-  writeBot(second, "worker-bot", {
-    description: "Second workspace per-task handler",
-    taskHandler: { session: "per-task", capabilities: ["code-review"] },
-  });
-  writeBot(second, "worker-twin", {
-    description: "Second workspace reviewer",
-    taskHandler: { session: "per-task", capabilities: ["code-review"] },
-  });
-  writeBot(second, "helper", { description: "Worker helper" });
-  const baseEnv = fake.env({ ...cleanEnv(process.env), FAKE_HC_RUN_SKIP_EXEC: "1" });
-  function cli(args: string[], extra: Record<string, string> = {}) {
-    return spawnSync(process.execPath, [BIN, ...args], {
-      cwd: root, env: { ...baseEnv, ...extra }, encoding: "utf8", timeout: 30000,
-    });
-  }
-  function taskDir(taskId: string) {
-    return join(home, ".herdr-bots", "runtime", "board", "tasks", taskId);
-  }
-  function ownerEnv(task: Record<string, any>, extra: Record<string, string> = {}) {
-    const owner = task.roles.find((role: any) => role.role === "owner" && role.active);
-    return {
-      HC_TERMINAL_ID: String(owner.terminalId),
-      BOTS_CURRENT_BOT: String(owner.name),
-      BOTS_CURRENT_MODE: "ro",
-      BOTS_TASK_ID: String(task.id),
-      BOTS_TASK_DIR: taskDir(String(task.id)),
-      HERDR_BOTS_HOME: String(owner.workspace),
-      ...extra,
-    };
-  }
-  function workerEnv(taskId: string, terminalId: string, extra: Record<string, string> = {}) {
-    return {
-      HC_TERMINAL_ID: terminalId,
-      BOTS_CURRENT_BOT: "helper",
-      BOTS_TASK_ID: taskId,
-      BOTS_TASK_DIR: taskDir(taskId),
-      HERDR_BOTS_HOME: second,
-      ...extra,
-    };
-  }
-  function activeOwner(task: Record<string, any>) {
-    return task.roles.find((role: any) => role.role === "owner" && role.active);
-  }
-  return { root, fake, home, second, cli, taskDir, ownerEnv, workerEnv, activeOwner };
-}
+import { callJson, localFixture, startServer, writeBot, type LaunchCall } from "./support/task-handoff.ts";
 
 test("repeated cross-workspace handoffs keep one owner, guard running workers and preserve old report paths", t => {
   const fx = localFixture(t);
   const created = fx.cli([
-    "task", "create", "--home", fx.home, "--title", "Cross repo work", "--prompt", "Follow through", "--json",
+    "task", "create", "--home", fx.home, "--title", "Cross repo work", "--handler", "router", "--workspace", fx.home, "--prompt", "Follow through", "--json",
   ]);
   assert.equal(created.status, 0, created.stderr);
   let task = JSON.parse(created.stdout) as Record<string, any>;
@@ -275,7 +175,7 @@ test("repeated cross-workspace handoffs keep one owner, guard running workers an
 test("router splits cross-workspace subtasks that hand off independently and detach after handoff", t => {
   const fx = localFixture(t);
   const created = fx.cli([
-    "task", "create", "--home", fx.home, "--title", "Parent routing", "--prompt", "Split work", "--json",
+    "task", "create", "--home", fx.home, "--title", "Parent routing", "--handler", "router", "--workspace", fx.home, "--prompt", "Split work", "--json",
   ]);
   assert.equal(created.status, 0, created.stderr);
   const parent = JSON.parse(created.stdout) as Record<string, any>;
@@ -338,35 +238,6 @@ test("router splits cross-workspace subtasks that hand off independently and det
   assert.ok(childResumed.argv.includes(`BOTS_TASK_ID=${child.id}`));
   assert.ok(childResumed.argv.includes(`BOTS_TASK_DIR=${fx.taskDir(String(child.id))}`));
 });
-
-interface LaunchCall {
-  entry: string;
-  args: readonly string[];
-  home: string;
-  cwd: string;
-  env: NodeJS.ProcessEnv;
-}
-
-async function startServer(t: TestContext, options: Parameters<typeof createBoardServer>[0]) {
-  const controller: BoardServerController = createBoardServer({ host: "127.0.0.1", port: 0, ...options });
-  const info = await controller.start();
-  t.after(async () => { await controller.stop(); });
-  return { controller, info };
-}
-
-async function callJson(
-  info: { url: string; token: string }, path: string, init: { method?: string; body?: unknown } = {},
-) {
-  const headers: Record<string, string> = { Authorization: `Bearer ${info.token}` };
-  let body: string | undefined;
-  if (init.body !== undefined) {
-    headers["Content-Type"] = "application/json";
-    body = JSON.stringify(init.body);
-  }
-  const response = await fetch(`${info.url}${path}`, { method: init.method ?? "GET", headers, ...(body ? { body } : {}) });
-  const text = await response.text();
-  return { status: response.status, json: JSON.parse(text) as Record<string, any>, text };
-}
 
 test("API handoff rejects running workers with structured details, repeats across workspaces and preserves state on failure", async t => {
   const root = mkdtempSync(join(tmpdir(), "hb-task-handoff-api-"));
@@ -463,6 +334,8 @@ test("API handoff rejects running workers with structured details, repeats acros
   assert.equal(forced.status, 200, forced.text);
   const secondEpoch = forced.json as Record<string, any>;
   assert.equal(secondEpoch.ownerEpoch, 2);
+  assert.equal(secondEpoch.cwd, second);
+  assert.equal(launches.at(-1)?.cwd, second);
   assert.equal(secondEpoch.roles.filter((role: any) => role.role === "owner" && role.active).length, 1);
   const secondOwner = secondEpoch.roles.find((role: any) => role.role === "owner" && role.active);
   assert.equal(secondOwner.name, "worker-bot");
@@ -482,6 +355,8 @@ test("API handoff rejects running workers with structured details, repeats acros
   assert.equal(repeat.status, 200, repeat.text);
   const thirdEpoch = repeat.json as Record<string, any>;
   assert.equal(thirdEpoch.ownerEpoch, 3);
+  assert.equal(thirdEpoch.cwd, second, "retain a non-origin cwd on the next handoff");
+  assert.equal(launches.at(-1)?.cwd, second);
   assert.equal(thirdEpoch.roles.find((role: any) => role.role === "owner" && role.active).name, "supervisor");
   assert.equal(thirdEpoch.roles.filter((role: any) => role.role === "owner").length, 3);
   assert.equal(thirdEpoch.roles.find((role: any) => role.id === "worker-1").status, "archived");

@@ -221,7 +221,7 @@ test("board flag schemas document the option and bundled schemas match sources",
 test("team resolve --all --board reports board state for every role", async t => {
   const { home } = fixture(t);
   writeFileSync(join(home, ".herdr-bots", "bots", "helper", "bot.jsonc"), JSON.stringify({
-    mode: "rw", spawn: "allowed", inheritCwdContext: true, skills: [],
+    mode: "rw", spawn: true, inheritCwdContext: true, skills: [],
   }));
   mkdirSync(join(home, ".herdr-bots", "teams", "crew"), { recursive: true });
   writeFileSync(join(home, ".herdr-bots", "teams", "crew", "team.jsonc"), JSON.stringify({

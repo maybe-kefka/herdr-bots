@@ -41,7 +41,7 @@ test("manual, Skill docs, bilingual README and parity docs explain direct Node, 
     const text = readFileSync(file, "utf8");
     for (const marker of [
       "-g/--global", "~/.herdr-bots", "scripts/bots.mjs", "npm install -g --install-links",
-      "npm uninstall -g herdr-bots", "bots.cmd", "herdr-bots-launcher.ps1", "code-page", "console", "runtime",
+      "npm uninstall -g herdr-bots", "bots.cmd", "herdr-bots-launcher.ps1", "code-page", "implementer", "runtime",
     ]) {
       assert.ok(text.includes(marker), `${file} missing ${marker}`);
     }
@@ -154,7 +154,7 @@ test("skill frontmatter descriptions, session rules and templates surface board/
   for (const marker of ["subagent", "swarm", "workflow", "daemon", "schedule", "artifact", "bots artifact add"]) {
     assert.ok(sessionRules.toLowerCase().includes(marker), `session-rules.md missing native boundary ${marker}`);
   }
-  for (const template of ["console", "coordinator"]) {
+  for (const template of ["coordinator"]) {
     const text = readFileSync(join(PACKAGE_ROOT, "assets", "templates", template, "AGENTS.md"), "utf8");
     for (const marker of ["bots ask", "[BOARD_REPLY]", "bots inbox", "bots reply", "bots send", "bots close", "--reply-to", "--rm"]) {
       assert.ok(text.includes(marker), `templates/${template}/AGENTS.md missing ${marker}`);
@@ -183,7 +183,7 @@ test("skills and tools capability docs, prompts, schemas and offline types stay 
   for (const marker of ["bots skills ls", "bots skills read", "bots tools run"]) {
     assert.ok(sessionRules.includes(marker), `session-rules.md missing ${marker}`);
   }
-  for (const template of ["console", "coordinator"]) {
+  for (const template of ["coordinator"]) {
     const text = readFileSync(join(PACKAGE_ROOT, "assets", "templates", template, "AGENTS.md"), "utf8");
     for (const marker of ["bots skills ls", "bots tools ls", "bots tools run"]) {
       assert.ok(text.includes(marker), `templates/${template}/AGENTS.md missing ${marker}`);
@@ -433,7 +433,7 @@ test("board v2 task workflow, templates, clients, stability and native tool boun
   assert.match(supervisor, /software-dev/);
   const router = read(join(PACKAGE_ROOT, "assets", "templates", "router", "bot.jsonc"));
   assert.match(router, /"session":\s*"per-task"/);
-  assert.match(router, /"spawn":\s*"forbidden"/);
+  assert.match(router, /"spawn":\s*false/);
   assert.match(router, /"mode":\s*"ro"/);
   const cliSkill = read(join(PACKAGE_ROOT, "assets", "bots-cli", "SKILL.md"));
   expectMarkers("assets/bots-cli/SKILL.md", cliSkill, [

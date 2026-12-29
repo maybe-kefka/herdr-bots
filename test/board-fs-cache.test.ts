@@ -15,10 +15,11 @@ import {
   previewCacheKey, previewDirAffectedByEvent,
 } from "../dist/board-ui/features/fs-tree-browser/preview-cache.js";
 import {
-  FS_UI_STORAGE_KEY, FS_UI_STORAGE_LEGACY_KEYS, FS_UI_STORAGE_VERSION, defaultUiStorage, loadFsUiState, loadHomeExpandedPaths,
+  FS_UI_STORAGE_KEY, FS_UI_STORAGE_LEGACY_KEYS, FS_UI_STORAGE_VERSION, loadFsUiState, loadHomeExpandedPaths,
   loadLastWorkspace, resolveLastWorkspace, sanitizeExpandedPaths, saveFsUiState, saveHomeExpandedPaths,
   saveLastWorkspace,
 } from "../dist/board-ui/features/fs-tree-browser/ui-persistence.js";
+import { defaultUiStorage } from "../dist/board-ui/shared/lib/ui-persistence.js";
 import type { BoardFsEvent, FsTreeEntry } from "../dist/board-ui/entities/fs-tree/types.js";
 
 const boardUi = join(PACKAGE_ROOT, "src", "board-ui");
@@ -349,7 +350,7 @@ test("A15/A16 wiring keeps browser state in memory, localStorage UI-only and pre
     const relativePath = file.slice(boardUi.length + 1).replace(/\\/g, "/");
     const source = readFileSync(file, "utf8");
     assert.equal(/indexedDB/i.test(source), false, `${relativePath} must not use IndexedDB`);
-    if (relativePath !== "features/fs-tree-browser/ui-persistence.ts") {
+    if (relativePath !== "shared/lib/ui-persistence.ts") {
       assert.equal(/\blocalStorage\b/.test(source), false, `${relativePath} must keep storage access in ui-persistence`);
     }
   }

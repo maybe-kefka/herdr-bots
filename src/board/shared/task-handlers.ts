@@ -9,9 +9,12 @@ export interface TaskHandlerDeclaration {
   readonly capabilities: readonly string[];
 }
 
+export type TaskHandlerOrigin = "workspace" | "default";
+
 export interface TaskHandlerEntry {
   readonly name: string;
   readonly workspace: string;
+  readonly origin: TaskHandlerOrigin;
   readonly session: TaskHandlerSession;
   readonly capabilities: readonly string[];
   readonly mode: "ro" | "rw";
@@ -23,9 +26,16 @@ export interface TaskHandlerIssue {
   readonly message: string;
 }
 
+export interface TaskHandlerWorkspaceGroup {
+  readonly path: string;
+  readonly isDefault: boolean;
+  readonly ownHandlers: readonly TaskHandlerEntry[];
+  readonly defaultFallbackHandlers: readonly TaskHandlerEntry[];
+}
+
 export interface TaskHandlerCatalogPayload {
   readonly defaultWorkspace: string;
-  readonly handlers: readonly TaskHandlerEntry[];
+  readonly workspaces: readonly TaskHandlerWorkspaceGroup[];
   readonly issues?: readonly TaskHandlerIssue[];
 }
 

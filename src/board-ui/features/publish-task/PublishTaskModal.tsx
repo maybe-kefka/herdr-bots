@@ -6,6 +6,8 @@ import { Icon } from "../../shared/ui/Icon.js";
 import {
   createBoardTask, fetchTaskHandlerCatalog, type TaskHandlerCatalogPayload,
 } from "../../shared/api/endpoints.js";
+import { loadUiPreference, saveUiPreference } from "../../shared/lib/ui-persistence.js";
+import { handlerKey } from "../../entities/task/model.js";
 import type { TaskHandlerEntry, TaskRecord } from "../../entities/task/types.js";
 import { AttachmentPicker } from "./AttachmentPicker.js";
 import { HandlerPicker } from "./HandlerPicker.js";
@@ -15,6 +17,8 @@ const BACKDROP = "fixed inset-0 z-[60] flex items-center justify-center bg-[rgba
 const CARD = "relative z-[61] flex max-h-[88vh] w-[min(620px,94vw)] flex-col overflow-hidden rounded-[14px] border border-hairline bg-surface shadow-float";
 const FIELD_LABEL = "flex flex-col gap-1 text-[12px] font-medium text-ink-secondary";
 const INPUT_CLASS = `${FIELD_CONTROL_BASE} ${FIELD_CONTROL} px-2.5 py-2 text-[13px]`;
+
+const LAST_HANDLER = "herdr-bots.publish.handler";
 
 export function PublishTaskModal({
   onClose,
@@ -39,8 +43,13 @@ export function PublishTaskModal({
     setCatalogLoading(true);
     setCatalogError(null);
     fetchTaskHandlerCatalog().then(payload => {
+      const entries = payload.workspaces.flatMap(group => group.ownHandlers);
+      const preferred = selectedHandler ? handlerKey(selectedHandler) : loadUiPreference(LAST_HANDLER);
+      setSelectedHandler(entries.find(entry => handlerKey(entry) === preferred) ?? entries[0] ?? null);
       setCatalog(payload);
     }).catch(reason => {
+      setCatalog(null);
+      setSelectedHandler(null);
       setCatalogError(reason instanceof Error ? reason.message : String(reason));
     }).finally(() => {
       setCatalogLoading(false);
@@ -81,7 +90,7 @@ export function PublishTaskModal({
   };
 
   const submit = async () => {
-    if (submitting) return;
+    if (submitting || catalogLoading || !selectedHandler) return;
     const trimmedTitle = title.trim();
     if (!trimmedTitle) {
       setError("请填写任务标题");
@@ -93,11 +102,13 @@ export function PublishTaskModal({
       const task = await createBoardTask({
         title: trimmedTitle,
         prompt: prompt.trim(),
-        ...(selectedHandler ? { handler: selectedHandler.name, workspace: selectedHandler.workspace } : {}),
+        handler: selectedHandler.name,
+        workspace: selectedHandler.workspace,
         ...(staged.length > 0
           ? { attachments: staged.map(attachment => ({ name: attachment.name, mime: attachment.mime, data: attachment.data })) }
           : {}),
       });
+      saveUiPreference(LAST_HANDLER, handlerKey(selectedHandler));
       onCreated(task);
       onClose();
       onToast("已发布任务");
@@ -116,7 +127,7 @@ export function PublishTaskModal({
           <div class="min-w-0">
             <h2 class="m-0 text-[15px] font-semibold text-ink">发布任务</h2>
             <p class="mt-0.5 mb-0 text-[11.5px] text-muted">
-              自动路由由默认工作区 router 接单，或直接指定工作区 Handler
+              选择已注册工作区的 Handler 处理此任务
             </p>
           </div>
           <button
@@ -136,7 +147,10 @@ export function PublishTaskModal({
             loading={catalogLoading}
             error={catalogError}
             selected={selectedHandler}
-            onSelect={setSelectedHandler}
+            onSelect={entry => {
+              setSelectedHandler(entry);
+              if (entry) saveUiPreference(LAST_HANDLER, handlerKey(entry));
+            }}
             onReload={reloadCatalog}
           />
           <label class={FIELD_LABEL}>
@@ -184,7 +198,7 @@ export function PublishTaskModal({
             type="button"
             class={`${BTN_BASE} ${BTN_SM} ${BTN_PRIMARY}`}
             data-task-publish-submit="true"
-            disabled={submitting}
+            disabled={submitting || catalogLoading || !selectedHandler}
             onClick={() => { void submit(); }}
           >
             {submitting ? "发布中…" : "发布任务"}

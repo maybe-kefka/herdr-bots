@@ -151,11 +151,9 @@ function validateEvent(raw: unknown, taskId: string, index: number): TaskTimelin
   const base = { id, taskId, at };
   switch (kind) {
     case "created": {
-      const route = raw.route;
-      if (route !== "router" && route !== "direct") throw new TaskValidationError(`${label}.route: expected router or direct`);
       const prompt = raw.prompt;
       return {
-        ...base, kind, route, title: requireString(raw, "title", label),
+        ...base, kind, title: requireString(raw, "title", label),
         prompt: typeof prompt === "string" ? prompt : "",
       };
     }

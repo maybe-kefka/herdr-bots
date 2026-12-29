@@ -1,13 +1,14 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
 import { delimiter, dirname, join, resolve } from "node:path";
 import type { LaunchPlan } from "../types.js";
 import { buildCliCommand } from "../adapters/index.js";
 import { loadConfig, resolveSettings } from "../config/local-config.js";
-import { resolveBotsPaths } from "../workspace/paths.js";
+import { assertSafeAgentCwd, canonicalWorkspacePath, isInsidePath, resolveBotsPaths } from "../workspace/paths.js";
 import { looksLikePath, parseBotRef } from "../workspace/peers.js";
 import { getBot } from "../workspace/registry.js";
 import { resolveMember } from "../workspace/teams.js";
+import { formatEffectiveSpawnLabel, serializeEffectiveSpawnPolicy } from "../workspace/spawn-policy.js";
 import { resolveRepoContext } from "../workspace/repo-docs.js";
 import { resolveLaunch } from "../config/launch.js";
 import { resolveBoardSettings } from "../config/board-config.js";
@@ -17,9 +18,11 @@ import { baseUrlFor, boardTaskDir, detectHerdrTabId } from "../board/store/index
 import { hcAvailable } from "../board/hc/cli.js";
 import { boardPlanState } from "../board/lifecycle/index.js";
 import { buildAgentHcRunArgs, hcTerminalName, isTopLevelLaunch, type LaunchPlanOptions } from "./agent-args.js";
+import { enforceStandaloneSpawn } from "./spawn-guard.js";
 
 export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOptions = {}): Promise<LaunchPlan> {
   const callerCwd = options.callerCwd ?? process.cwd();
+  const env = options.env ?? process.env;
   if (options.replyTo !== undefined) {
     if (!options.bg) throw new Error("--reply-to requires --bg.");
     if (!options.replyTo || options.replyTo.includes("/") || /\s/.test(options.replyTo)) {
@@ -31,7 +34,7 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
   const teamPaths = isTeam ? resolveBotsPaths(options.homeOpts) : undefined;
   const teamConfig = teamPaths && loadConfig(teamPaths.home);
   const team = teamPaths && teamConfig
-    ? resolveMember(teamPaths, teamConfig, options.team, options.role)
+    ? resolveMember(teamPaths, teamConfig, options.team, options.role, env)
     : undefined;
   const ref = parseBotRef(team?.bot ?? rawBotRef, {
     homeOpts: options.homeOpts, callerCwd: teamPaths?.home ?? callerCwd,
@@ -42,11 +45,32 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
   if (options.mode !== undefined && !["ro", "rw"].includes(options.mode)) throw new Error("Expected --mode ro or rw");
   if (team) {
     if (team.mode === "ro" && options.mode === "rw") throw new Error("Cannot widen a read-only role");
-    bot.spawn = team.spawn.length ? "allowed" : "forbidden";
     bot.role = team.role;
   }
   const mode = options.mode ?? team?.mode ?? bot.mode;
   const cwd = options.cwd ? resolve(options.cwd) : callerCwd;
+  assertSafeAgentCwd(cwd, [callerPaths.home, botPaths.home]);
+
+  const activeTeam = env.BOTS_CURRENT_TEAM;
+  const activeBot = env.BOTS_CURRENT_BOT;
+  const targetLabel = team ? `team ${team.team} (role ${team.role})` : `bot ${bot.name}`;
+  if (activeTeam && !team) {
+    throw new Error(
+      `Team ${activeTeam}: roles may only dispatch allowed children with bots run --role <role> or child teams with bots team run <team>; direct bot launches are not allowed.`
+    );
+  }
+  if ((activeBot || activeTeam) && env.BOTS_CURRENT_MODE === "ro" && mode === "rw") {
+    throw new Error(`Read-only session cannot spawn read-write ${targetLabel}. Pass --mode ro or choose a read-only target.`);
+  }
+  if (!activeTeam && activeBot) {
+    enforceStandaloneSpawn({
+      env,
+      callerHome: callerPaths.home,
+      targetHome: team ? teamPaths!.home : ref.targetHome,
+      targetKey: team ? `team:${team.team}` : bot.name,
+      targetLabel,
+    });
+  }
 
   let repoContext = resolveRepoContext({
     cwd,
@@ -68,7 +92,6 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
 
   const config = teamConfig ?? loadConfig(callerPaths.home);
   const settings = resolveSettings(config, bot, ref.raw, cwd, team);
-  const env = options.env ?? process.env;
   const taskId = options.taskId?.trim() || undefined;
   if (taskId !== undefined && !/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(taskId)) {
     throw new Error(`Invalid --task-id ${JSON.stringify(taskId)}.`);
@@ -123,11 +146,17 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
   const passthrough = options.passthrough ?? [];
   validatePassthroughArgs(launch.cli, passthrough, { ephemeral: Boolean(options.ephemeral) });
 
-  const sessionsDir = team
-    ? join(callerPaths.sessionsDir, "teams", team.team, team.runId, team.role)
-    : ref.isExternalPeer
-      ? join(callerPaths.sessionsDir, `${(ref.peerLabel ?? "peer").replace(/[^a-zA-Z0-9_-]+/g, "_")}--${bot.name}`)
-      : bot.sessionsDir;
+  let sessionsDir = bot.sessionsDir;
+  if (team) {
+    sessionsDir = join(callerPaths.sessionsDir, "teams", team.team, team.runId, team.role);
+  } else if (!isInsidePath(cwd, botPaths.home)) {
+    const identity = [canonicalWorkspacePath(botPaths.home), canonicalWorkspacePath(cwd), taskId];
+    const key = createHash("sha256").update(JSON.stringify(identity)).digest("hex").slice(0, 24);
+    sessionsDir = join(callerPaths.sessionsDir, "borrowed", `${key}--${bot.name}`);
+  } else if (ref.isExternalPeer) {
+    const peer = (ref.peerLabel ?? "peer").replace(/[^a-zA-Z0-9_-]+/g, "_");
+    sessionsDir = join(callerPaths.sessionsDir, `${peer}--${bot.name}`);
+  }
 
   const hasTaskEnvelope = Boolean(options.bg && (options.brief || options.task));
   const cliCommand = await buildCliCommand(bot, launch, {
@@ -149,6 +178,31 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
   const inheritedPath = (env.PATH ?? process.env.PATH ?? "").split(delimiter).filter(Boolean);
   const shimDirs = new Set([runtimeBinDir, callerPaths.runtimeBinDir]);
   const pathPeer = Boolean(ref.isExternalPeer && ref.peerLabel && looksLikePath(ref.peerLabel));
+  const spawnLabel = team ? (team.spawn.length ? "allowlist" : "false") : formatEffectiveSpawnLabel(settings.spawn);
+  const currentSpawnValue = team
+    ? JSON.stringify({ team: team.team, role: team.role, spawn: team.spawn })
+    : serializeEffectiveSpawnPolicy(settings.spawn);
+  const teamEnvVars: Record<string, string> = {};
+  if (team) {
+    const isChildTeam = Boolean(options.team && env.BOTS_CURRENT_TEAM);
+    const isInheritedRole = Boolean(!options.team && env.BOTS_CURRENT_TEAM);
+    const targetEntry = `${canonicalWorkspacePath(teamPaths!.home)}::${team.team}`;
+    const existingChain = (env.BOTS_TEAM_CHAIN ?? "").split(",").map(entry => entry.trim()).filter(Boolean);
+    let chain: string[];
+    if (isChildTeam) {
+      const base = existingChain.length > 0
+        ? existingChain
+        : [`${canonicalWorkspacePath(env.HERDR_BOTS_HOME ?? teamPaths!.home)}::${env.BOTS_CURRENT_TEAM}`];
+      chain = [...base, targetEntry];
+      if (env.BOTS_TEAM_RUN_ID) teamEnvVars.BOTS_PARENT_TEAM_RUN_ID = env.BOTS_TEAM_RUN_ID;
+    } else if (isInheritedRole) {
+      chain = existingChain.length > 0 ? [...existingChain] : [targetEntry];
+      if (!chain.includes(targetEntry)) chain.push(targetEntry);
+    } else {
+      chain = [targetEntry];
+    }
+    teamEnvVars.BOTS_TEAM_CHAIN = chain.join(",");
+  }
   const childEnvVars: Record<string, string> = {
     ...cliCommand.env,
     PATH: [runtimeBinDir, ...inheritedPath.filter((p) => !shimDirs.has(p))].join(delimiter),
@@ -158,12 +212,14 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
     BOTS_CURRENT_BOT: pathPeer ? `${ref.targetHome}:${bot.name}` : ref.isExternalPeer ? ref.raw : bot.name,
     BOTS_CURRENT_BOT_REF: ref.raw,
     BOTS_CURRENT_MODE: mode,
+    BOTS_CURRENT_SPAWN: currentSpawnValue,
     ...(team ? {
       BOTS_CURRENT_TEAM: team.team,
       BOTS_CURRENT_ROLE: team.role,
       BOTS_TEAM_DIR: team.dir,
       BOTS_TEAM_RUN_ID: team.runId,
       BOTS_TEAM_SPAWN: team.spawn.join(","),
+      ...teamEnvVars,
     } : {}),
     BOTS_CURRENT_REPO: repoContext?.repoRoot ?? "",
     BOTS_CURRENT_NO_REPO: options.noRepo ? "1" : "0",
@@ -249,6 +305,7 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
     taskEnvelope,
     watcher,
     board,
+    spawnLabel,
     topLevel,
     boardMount: board.enabled && topLevel && board.mount === "board",
     tools: cliCommand.tools,

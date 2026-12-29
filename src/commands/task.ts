@@ -3,18 +3,42 @@ import { resolve } from "node:path";
 import { discoverWorkspaceBoard, registerBoardWorkspace } from "../board/lifecycle/index.js";
 import {
   collectTaskHandlerCatalog, createHomeWorkspaceRegistry, createTaskEntry, doneTaskEntry,
-  followupTaskEntry, handoffTaskEntry, isRecord, listTasks, postBoardJson, readTask,
-  replyTaskEntry, taskActorFromEnv, taskDirFor, taskStoreHomeFromEnv, type BoardServerInfo,
-  type TaskActor, type TaskOwnerRole, type TaskRecord, type TaskServiceContext,
+  currentTaskOwner, followupTaskEntry, handoffTaskEntry, isRecord, isTaskStatus, listTasks, postBoardJson, readTask,
+  replyTaskEntry, sameBoardHome, taskActorFromEnv, taskDirFor, taskStoreHomeFromEnv, type BoardServerInfo,
+  type TaskActor, type TaskHandlerCatalogPayload, type TaskHandlerEntry, type TaskOwnerRole, type TaskRecord, type TaskServiceContext,
 } from "../board/store/index.js";
 import { addWorkspaceOption, workspaceHomeOpts } from "../workspace/cli-helpers.js";
 import { resolveBotsPaths } from "../workspace/paths.js";
+import { parseBotRef } from "../workspace/peers.js";
 
 function isAgentEnv(env: NodeJS.ProcessEnv): boolean {
   return Boolean(
     env.BOTS_CURRENT_BOT || env.BOTS_CURRENT_TEAM || env.BOTS_CURRENT_ROLE ||
     env.BOTS_TASK_ID || env.BOTS_TEAM_RUN_ID,
   );
+}
+
+function callerBot() {
+  const ref = process.env.BOTS_CURRENT_BOT?.trim();
+  if (!ref) return null;
+  try {
+    return parseBotRef(ref);
+  } catch {
+    // An unresolved bot identity can still match by terminal.
+    return null;
+  }
+}
+
+function ownedTasks(tasks: TaskRecord[]): TaskRecord[] {
+  const bot = callerBot();
+  const terminalId = process.env.HC_TERMINAL_ID;
+  const cwd = process.cwd();
+  return tasks.filter(task => {
+    const owner = currentTaskOwner(task);
+    if (terminalId && owner.terminalId === terminalId) return true;
+    return owner.session === "resident" && bot !== null && owner.name === bot.botName
+      && sameBoardHome(owner.workspace, bot.targetHome) && sameBoardHome(task.cwd, cwd);
+  });
 }
 
 function localContext(home: string): TaskServiceContext {
@@ -116,6 +140,14 @@ function resolvePathOption(value: unknown): string | undefined {
   return resolve(process.cwd(), value.trim());
 }
 
+function printHandlers(label: string, entries: readonly TaskHandlerEntry[]): void {
+  console.log(`  ${label}:${entries.length ? "" : " (none)"}`);
+  for (const entry of entries) {
+    const capabilities = entry.capabilities.join(", ") || "-";
+    console.log(`    ${entry.name}  ${entry.session}  ${entry.mode}  [${capabilities}]  ${entry.workspace}`);
+  }
+}
+
 export function registerTaskCommands(program: Command): void {
   const task = program.command("task").description("Inspect and manage task handlers and tasks");
 
@@ -126,32 +158,29 @@ export function registerTaskCommands(program: Command): void {
       const home = workspaceHome(opts);
       const info = await findBoard(home);
       const catalog = info
-        ? await boardRequest(info, "GET", "/api/task-handlers", undefined, "task handlers") as ReturnType<typeof collectTaskHandlerCatalog>
-        : collectTaskHandlerCatalog(home, { strict: true });
+        ? await boardRequest(info, "GET", "/api/task-handlers", undefined, "task handlers") as TaskHandlerCatalogPayload
+        : collectTaskHandlerCatalog(home);
       if (opts.json) {
         console.log(JSON.stringify(catalog, null, 2));
         return;
       }
-      if (catalog.handlers.length === 0) {
-        console.log("No task handlers declared in registered workspaces.");
-        return;
+      for (const group of catalog.workspaces) {
+        console.log(`${group.isDefault ? "[default] " : ""}${group.path}`);
+        printHandlers("Own handlers", group.ownHandlers);
+        if (!group.isDefault) printHandlers("Default fallback handlers", group.defaultFallbackHandlers);
       }
-      console.log(`default workspace: ${catalog.defaultWorkspace}`);
-      for (const handler of catalog.handlers) {
-        const capabilities = handler.capabilities.join(", ") || "-";
-        console.log(`${handler.name}  ${handler.session}  [${capabilities}]  ${handler.workspace}`);
-      }
+      for (const issue of catalog.issues ?? []) console.error(`${issue.workspace}: ${issue.message}`);
     });
 
   addWorkspaceOption(task.command("ls")
-    .description("List persistent tasks")
-    .option("--status <status>", "Filter by status: routing, working, waiting, done or all", "all")
+    .description("List persistent tasks (agents see their own tasks by default)")
+    .option("--all", "Include tasks across all owners", false)
+    .option("--status <status>", "Filter by status: working, waiting, done or all", "all")
     .option("--json", "Output JSON", false))
-    .action(async (opts: { home?: string; global?: boolean; status?: string; json?: boolean }) => {
+    .action(async (opts: { home?: string; global?: boolean; all?: boolean; status?: string; json?: boolean }) => {
       const home = workspaceHome(opts);
       const status = String(opts.status ?? "all");
-      const allowed = ["all", "routing", "working", "waiting", "done"];
-      if (!allowed.includes(status)) throw new Error(`Invalid --status "${status}"`);
+      if (status !== "all" && !isTaskStatus(status)) throw new Error(`Invalid --status "${status}"`);
       const info = await findBoard(home);
       let tasks: TaskRecord[];
       if (info) {
@@ -162,6 +191,7 @@ export function registerTaskCommands(program: Command): void {
         tasks = listTasks(home);
         if (status !== "all") tasks = tasks.filter(entry => entry.status === status);
       }
+      if (!opts.all && isAgentEnv(process.env)) tasks = ownedTasks(tasks);
       if (opts.json) {
         console.log(JSON.stringify(tasks, null, 2));
         return;
@@ -190,13 +220,13 @@ export function registerTaskCommands(program: Command): void {
     });
 
   addWorkspaceOption(task.command("create")
-    .description("Create a task and launch its owner (router by default or an explicit handler)")
+    .description("Create a task and launch the selected handler")
     .option("--title <text>", "Task title (required)")
     .option("--prompt <text>", "Task instructions")
     .option("--task <text>", "Task instructions alias of --prompt")
     .option("--summary <text>", "Background summary")
     .option("--scope <slug>", "Scope label")
-    .option("--handler <name>", "Explicit task handler; skips the router")
+    .requiredOption("--handler <name>", "Task handler name")
     .option("--workspace <dir>", "Workspace that owns the explicit handler")
     .option("--cwd <dir>", "Working directory for the task owner")
     .option("--parent-task-id <id>", "Parent task when splitting a cross-workspace subtask")
@@ -207,6 +237,8 @@ export function registerTaskCommands(program: Command): void {
       const home = workspaceHome(opts as { home?: string; global?: boolean });
       const title = typeof opts.title === "string" ? opts.title.trim() : "";
       if (!title) throw new Error("Missing --title.");
+      const handler = typeof opts.handler === "string" ? opts.handler.trim() : "";
+      if (!handler) throw new Error("Missing --handler.");
       const prompt = typeof opts.prompt === "string" ? opts.prompt : (typeof opts.task === "string" ? opts.task : "");
       const handlerWorkspace = typeof opts.workspace === "string"
         ? resolve(process.cwd(), opts.workspace)
@@ -218,7 +250,7 @@ export function registerTaskCommands(program: Command): void {
         prompt,
         summary: typeof opts.summary === "string" ? opts.summary : "",
         scope: typeof opts.scope === "string" ? opts.scope : null,
-        handler: typeof opts.handler === "string" ? opts.handler : null,
+        handler,
         handlerWorkspace: handlerWorkspace ?? null,
         originWorkspace: home,
         cwd: cwd ?? null,
@@ -229,7 +261,7 @@ export function registerTaskCommands(program: Command): void {
       const created = info
         ? await boardRequest(info, "POST", "/api/tasks", {
           title: input.title, prompt: input.prompt, summary: input.summary, scope: input.scope,
-          ...(input.handler ? { handler: input.handler } : {}),
+          handler,
           ...(input.handlerWorkspace ? { workspace: input.handlerWorkspace } : {}),
           originWorkspace: home,
           ...(input.cwd ? { cwd: input.cwd } : {}),
@@ -249,6 +281,7 @@ export function registerTaskCommands(program: Command): void {
     .option("--task-id <id>", "Task id (defaults to $BOTS_TASK_ID)")
     .option("--to <handler>", "Target handler alternative to the positional argument")
     .option("--workspace <dir>", "Workspace that owns the target handler")
+    .option("--cwd <dir>", "Working directory for the new task owner")
     .option("--force", "Force handoff even when the current epoch has running workers", false)
     .option("--json", "Output JSON", false))
     .action(async (handlerArg: string | undefined, opts: Record<string, unknown>) => {
@@ -257,15 +290,18 @@ export function registerTaskCommands(program: Command): void {
       const target = handlerArg?.trim() || (typeof opts.to === "string" ? opts.to.trim() : "");
       if (!target) throw new Error("Missing target handler.");
       const targetWorkspace = typeof opts.workspace === "string" ? resolve(process.cwd(), opts.workspace) : null;
+      const cwd = resolvePathOption(opts.cwd);
+      if (opts.cwd !== undefined && !cwd) throw new Error("Invalid task cwd");
       const info = await findBoard(home);
       const updated = info
         ? await boardRequest(info, "POST", `/api/tasks/${encodeURIComponent(taskId)}/handoff`, withActor({
           handler: target,
           ...(targetWorkspace ? { workspace: targetWorkspace } : {}),
+          cwd,
           force: Boolean(opts.force),
         }), "task handoff") as TaskRecord
         : await handoffTaskEntry(localContext(home), {
-          taskId, target, targetWorkspace, force: Boolean(opts.force), actor: requireLocalActor(home, taskId),
+          taskId, target, targetWorkspace, cwd, force: Boolean(opts.force), actor: requireLocalActor(home, taskId),
         });
       if (opts.json) {
         console.log(JSON.stringify(updated, null, 2));

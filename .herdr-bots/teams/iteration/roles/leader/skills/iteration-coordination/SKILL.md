@@ -15,7 +15,7 @@ description: 新开或延续工程迭代时准备工作树，按 grill-with-docs
 
 ## 2. 决策（`grill-with-docs`）
 
-1. 读取并执行 `grill-with-docs`（即 `grilling` + `domain-modeling`）：先自行查证代码事实、术语表和既有 ADR，对影响行为、边界、不变量或范围的未决问题集中向用户（或直接 owner）确认；由 Console 等上级以已确认 brief 委托时，直接沿用 brief 中已定决定，仅对真正遗漏的外部决策提报 `[BLOCKED]`。
+1. 按[主控指引](../../AGENTS.md)区分已收敛简报、任务绑定与普通委托。已收敛时直接进入第三步。否则执行 `grill-with-docs`（`grilling` + `domain-modeling`），只确认影响行为、边界、不变量或范围的未决问题。
 2. 交互或状态流转需要验证时，将可抛弃原型隔离在临时分支，确认后的结论回写决策文档。
 3. 按目标仓约定更新术语表、ADR 与相关索引。
 

@@ -1,15 +1,15 @@
 import { randomUUID } from "node:crypto";
 import { constants, copyFileSync, existsSync, lstatSync, readdirSync, statSync, unlinkSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
-import type { BotDefinition, BotMode, BotSource, BotsPaths, HomeInput, SpawnPolicy } from "../types.js";
+import type { BotDefinition, BotMode, BotSource, BotSpawnPolicy, BotsPaths, HomeInput } from "../types.js";
 import { readJsoncFile } from "./jsonc.js";
 import { resolveBotsPaths } from "./paths.js";
 import { isToolName, isToolPathEntry } from "./tool-names.js";
 import { resolveControlledToolPath } from "./tool-paths.js";
 import { parseTaskHandler } from "./task-handler.js";
+import { parseBotSpawnPolicy } from "./spawn-policy.js";
 
 const VALID_MODES = new Set<string>(["ro", "rw"]);
-const VALID_SPAWN = new Set<string>(["allowed", "forbidden"]);
 const BOT_NAME_RE = /^[a-z0-9][a-z0-9_-]*$/;
 
 export function validateBotName(name: string): void {
@@ -86,10 +86,9 @@ export function loadBotFromDir(
     throw new Error(`Invalid mode "${modeRaw}" in ${configFile}: expected "ro" or "rw".`);
   }
 
-  const spawnRaw = (raw.spawn ?? "forbidden") as string;
-  if (!VALID_SPAWN.has(spawnRaw)) {
-    throw new Error(`Invalid spawn "${spawnRaw}" in ${configFile}: expected "allowed" or "forbidden".`);
-  }
+  const spawn: BotSpawnPolicy = raw.spawn === undefined
+    ? false
+    : parseBotSpawnPolicy(raw.spawn, `Invalid spawn in ${configFile}`);
 
   const skillPaths: string[] = [];
   if (hasLocalSkills) {
@@ -153,7 +152,7 @@ export function loadBotFromDir(
     description: typeof raw.description === "string" ? raw.description : "",
     role: typeof raw.role === "string" && raw.role.trim() ? raw.role.trim() : name,
     mode: modeRaw as BotMode,
-    spawn: spawnRaw as SpawnPolicy,
+    spawn,
     inheritCwdContext: raw.inheritCwdContext !== false,
     includeBotsSkill: raw.includeBotsSkill !== false,
     board: typeof raw.board === "boolean" ? raw.board : null,

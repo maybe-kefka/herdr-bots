@@ -4,7 +4,7 @@ import type { TaskHandlerSession } from "./task-handlers.js";
 export const TASKS_PATH = "/api/tasks";
 export const TASK_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
 
-export type TaskStatus = "routing" | "working" | "waiting" | "done";
+export type TaskStatus = "working" | "waiting" | "done";
 export type TaskRoleKind = "owner" | "worker";
 export type TaskEventKind =
   | "created" | "owner" | "message" | "reply" | "status" | "done"
@@ -61,7 +61,6 @@ export interface TaskEventBase {
 
 export interface TaskCreatedEvent extends TaskEventBase {
   readonly kind: "created";
-  readonly route: "router" | "direct";
   readonly title: string;
   readonly prompt: string;
 }
@@ -196,6 +195,7 @@ export type TaskActor =
 
 export interface TaskPermissionDecision {
   readonly ok: boolean;
+  readonly worker?: TaskWorkerRole;
   readonly code?: "forbidden" | "done";
   readonly error?: string;
 }
@@ -213,7 +213,7 @@ export function isTaskId(value: unknown): value is string {
 }
 
 export function isTaskStatus(value: unknown): value is TaskStatus {
-  return value === "routing" || value === "working" || value === "waiting" || value === "done";
+  return value === "working" || value === "waiting" || value === "done";
 }
 
 export function currentTaskOwner(task: TaskRecord): TaskOwnerRole {
@@ -281,13 +281,16 @@ export function checkTaskPermission(task: TaskRecord, actor: TaskActor, action: 
   }
   if (task.status === "done") return { ok: false, code: "done", error: "Task is already done" };
   if (action === "ask" && actor.kind === "human") {
-    return { ok: false, code: "forbidden", error: "Only the current task owner agent may create a task ask" };
+    return { ok: false, code: "forbidden", error: "Only the current task owner or a running worker may create a task ask" };
   }
   if (actor.kind === "human") return { ok: true };
   if (actor.kind === "worker") {
     const worker = task.roles.find((role): role is TaskWorkerRole => role.role === "worker" && role.id === actor.workerId);
     if (worker && (worker.ownerEpoch !== task.ownerEpoch || worker.status === "archived")) {
       return { ok: false, code: "forbidden", error: `Worker binding for owner epoch ${worker.ownerEpoch} is no longer valid` };
+    }
+    if (action === "ask" && worker?.status === "running" && actor.terminalId && actor.terminalId === worker.terminalId) {
+      return { ok: true, worker };
     }
     return { ok: false, code: "forbidden", error: "Worker cannot perform task owner actions; report [RESULT]/[BLOCKED] to your starter" };
   }

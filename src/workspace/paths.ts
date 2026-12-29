@@ -1,6 +1,6 @@
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { BotsPaths, HomeInput, HomeOptions, HomeResolutionSource } from "../types.js";
 
@@ -70,6 +70,10 @@ export function isSamePath(a: string, b: string): boolean {
   return canonicalOrResolve(a) === canonicalOrResolve(b);
 }
 
+export function canonicalWorkspacePath(targetPath: string): string {
+  return canonicalOrResolve(targetPath);
+}
+
 export function isPersonalWorkspace(home: string): boolean {
   return isSamePath(home, homedir());
 }
@@ -78,9 +82,9 @@ export function personalWorkspaceMetaDir(): string {
   return resolve(homedir(), HERDR_BOTS_DIR_NAME);
 }
 
-function isInsidePath(targetPath: string, baseDir: string): boolean {
+export function isInsidePath(targetPath: string, baseDir: string): boolean {
   const rel = relative(canonicalOrResolve(baseDir), canonicalOrResolve(targetPath));
-  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+  return rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
 }
 
 export function findAncestorBotsHome(startDir: string): string | null {
@@ -162,4 +166,48 @@ export function resolveBotsPaths(options?: HomeInput): BotsPaths {
 export function cliEntryPath(): string {
   if (import.meta.url.endsWith(".mjs")) return join(PACKAGE_ROOT, "bots.mjs");
   return join(PACKAGE_ROOT, "dist", "entry.js");
+}
+
+const INTERNAL_HERDR_BOTS_DIRS = new Set(["bots", "bots.local", "teams", "teams.local", "runtime"]);
+
+function hitsInternalBotsPath(candidate: string): boolean {
+  const segments = resolve(candidate).split(/[\\/]+/);
+  for (let i = 0; i < segments.length - 1; i += 1) {
+    if (segments[i] === HERDR_BOTS_DIR_NAME && INTERNAL_HERDR_BOTS_DIRS.has(segments[i + 1])) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function canonicalAgentCwd(absolute: string): string {
+  let ancestor = absolute;
+  while (true) {
+    try {
+      return join(realpathSync(ancestor), relative(ancestor, absolute));
+    } catch (error) {
+      const parent = dirname(ancestor);
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT" || parent === ancestor) throw error;
+      ancestor = parent;
+    }
+  }
+}
+
+function insideWorkspaceInternals(cwd: string, home: string): boolean {
+  const meta = join(home, HERDR_BOTS_DIR_NAME);
+  if (!existsSync(meta)) return false;
+  const [child] = relative(realpathSync(meta), cwd).split(sep);
+  return INTERNAL_HERDR_BOTS_DIRS.has(process.platform === "win32" ? child.toLowerCase() : child);
+}
+
+/** Reject an agent/task cwd inside a workspace .herdr-bots internal directory. */
+export function assertSafeAgentCwd(cwd: string, homes: readonly string[] = []): void {
+  const lexical = resolve(cwd);
+  const canonical = canonicalAgentCwd(lexical);
+  if (hitsInternalBotsPath(lexical) || hitsInternalBotsPath(canonical)
+    || [...new Set(homes)].some(home => insideWorkspaceInternals(canonical, home))) {
+    throw new Error(
+      `Refusing cwd "${lexical}": it is inside an internal .herdr-bots directory. Use the workspace root or a project directory instead.`
+    );
+  }
 }

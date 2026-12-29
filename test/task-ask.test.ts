@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { createBoardServer, type BoardServerController } from "../dist/board/server/index.js";
-import { bindTaskWorker, readTask } from "../dist/board/store/index.js";
+import { bindTaskWorker, readTask, writeTask } from "../dist/board/store/index.js";
 import { reconcileItemUpdate } from "../dist/board-ui/entities/ask-item/model.js";
 import { setupHome } from "../dist/runner/index.js";
 import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
@@ -39,7 +39,7 @@ function runCli(args: string[], cwd: string, env: NodeJS.ProcessEnv) {
 function writeBot(home: string, name: string, spec: Record<string, unknown>) {
   const dir = join(home, ".herdr-bots", "bots", name);
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, "bot.jsonc"), JSON.stringify({ mode: "rw", spawn: "forbidden", ...spec }, null, 2));
+  writeFileSync(join(dir, "bot.jsonc"), JSON.stringify({ mode: "rw", spawn: false, ...spec }, null, 2));
   writeFileSync(join(dir, "AGENTS.md"), `# ${name}\n`);
 }
 
@@ -138,7 +138,7 @@ test("stale local ask responses never regress delivered or answered items", () =
   assert.equal(reconcileItemUpdate({ ...base, delivery: { status: "delivering", target: "t1", attempts: 1 } }, failed).delivery.status, "delivery_failed");
 });
 
-test("owner CLI ask links one item to task timeline and inbox, and concurrent answers deliver once", async t => {
+test("owner and worker asks share one item per question across timeline and inbox and deliver once to each asker", async t => {
   const fixture = await createFixture(t);
   const { home, fake, info } = fixture;
   const created = await callJson(info, "/api/tasks", {
@@ -237,14 +237,24 @@ test("owner CLI ask links one item to task timeline and inbox, and concurrent an
   assert.equal(sends().length, 1, "duplicate answer must not deliver a second time");
 
   // Concurrent answers with distinct payloads: exactly one accepted and one rejection, one delivery.
+  fake.update(state => {
+    state.terminals.push({ address: "t7800", name: "crew-leader", state: "live", status: null, labels: { owner: owner.terminalId } });
+  });
+  bindTaskWorker({
+    home, taskId: task.id, kind: "team", name: "crew", workspace: home,
+    ownerEpoch: 1, terminalId: "t7800", reportToTerminalId: owner.terminalId,
+  });
   const secondAsk = await callJson(info, `/api/tasks/${task.id}/asks`, {
     method: "POST",
     body: {
       title: "Second confirm", summary: "Concurrent", fields: [{ name: "decision", type: "text", label: "Decision", required: true }],
-      actor: { hcTerminalId: owner.terminalId, agent: true },
+      actor: { hcTerminalId: "t7800", agent: true },
     },
   });
   assert.equal(secondAsk.status, 200, secondAsk.text);
+  assert.equal(secondAsk.json.item.replyTo, "t7800");
+  assert.equal(secondAsk.json.item.bot, "crew");
+  assert.equal(secondAsk.json.item.taskId, task.id);
   const secondId = String(secondAsk.json.item.id);
   const race = await Promise.all([
     callJson(info, "/api/items/submit", { method: "POST", body: { home, id: secondId, answers: { decision: "A" } } }),
@@ -256,11 +266,15 @@ test("owner CLI ask links one item to task timeline and inbox, and concurrent an
     const item = (data.json.items as Array<Record<string, any>>).find(entry => entry.id === secondId);
     return item?.delivery?.status === "delivered";
   });
-  assert.equal(fake.logs().filter((entry: any) =>
-    entry.cmd === "send-delivered" && String(entry.text).includes(`id=${secondId}`)).length, 1);
+  const deliveries = fake.logs().filter((entry: any) =>
+    entry.cmd === "send-delivered" && String(entry.text).includes(`id=${secondId}`));
+  assert.deepEqual(deliveries.map(entry => entry.target), ["t7800"]);
+  const synced = readTask(home, task.id);
+  assert.ok(synced.timeline.some(event => event.kind === "ask" && event.itemId === secondId && event.status === "answered"));
+  assert.ok(synced.roles.some(role => role.role === "worker" && role.reportToTerminalId === owner.terminalId));
 });
 
-test("task ask creation rejects human, worker, stale owner, unauthorized terminals and illegal ids", async t => {
+test("task asks reject humans, inactive workers, stale owners, unauthorized terminals and illegal ids", async t => {
   const fixture = await createFixture(t);
   const { home, info } = fixture;
   const created = await callJson(info, "/api/tasks", {
@@ -269,10 +283,20 @@ test("task ask creation rejects human, worker, stale owner, unauthorized termina
   assert.equal(created.status, 200, created.text);
   const task = created.json;
   const owner = (task.roles as Array<Record<string, any>>).find(role => role.role === "owner" && role.active);
-  bindTaskWorker({
+  const bound = bindTaskWorker({
     home, taskId: task.id, kind: "bot", name: "helper", workspace: home,
     ownerEpoch: 1, terminalId: "t7800", reportToTerminalId: owner.terminalId,
   });
+  for (const status of ["completed", "blocked", "archived"]) {
+    const updated = writeTask(home, {
+      ...bound, roles: bound.roles.map(role => role.role === "worker" ? { ...role, status } : role),
+    });
+    const denied = await callJson(info, `/api/tasks/${task.id}/asks`, {
+      method: "POST", body: { title: status, actor: { hcTerminalId: "t7800", agent: true } },
+    });
+    assert.equal(denied.status, 403, denied.text);
+    assert.deepEqual(readTask(home, task.id), updated);
+  }
 
   const askCli = (env: NodeJS.ProcessEnv, taskId = task.id) => runCli([
     "ask", "--home", home, "--task-id", taskId, "--title", "Nope", "--json",
@@ -309,6 +333,8 @@ test("task ask creation rejects human, worker, stale owner, unauthorized termina
   });
   assert.equal(missing.status, 404, missing.text);
 
+  assert.deepEqual((await callJson(info, "/api/items")).json.items, []);
+  writeTask(home, bound);
   const handoff = await callJson(info, `/api/tasks/${task.id}/handoff`, {
     method: "POST", body: { handler: "router", workspace: home, actor: { human: true }, force: true },
   });
@@ -317,6 +343,17 @@ test("task ask creation rejects human, worker, stale owner, unauthorized termina
   const nextOwner = (handed.roles as Array<Record<string, any>>).find(role => role.role === "owner" && role.active);
   assert.notEqual(nextOwner.terminalId, owner.terminalId);
 
+  const oldRunning = writeTask(home, {
+    ...handed, roles: handed.roles.map((role: any) => role.role === "worker" ? { ...role, status: "running" } : role),
+  });
+  for (const hcTerminalId of ["t7800", owner.terminalId, "t9999"]) {
+    const denied = await callJson(info, `/api/tasks/${task.id}/asks`, {
+      method: "POST", body: { title: "Denied", actor: { hcTerminalId, agent: true } },
+    });
+    assert.equal(denied.status, 403, denied.text);
+  }
+  assert.deepEqual(readTask(home, task.id), oldRunning);
+  assert.deepEqual((await callJson(info, "/api/items")).json.items, []);
   const stale = await askCli(ownerEnv(fixture, owner.terminalId));
   assert.notEqual(stale.status, 0);
   assert.match(stale.stderr, /epoch|owner|permission/i);
@@ -375,11 +412,54 @@ test("online CLI inbox reply broadcasts task and item answer sync over SSE", asy
     event.kind === "ask" && event.itemId === itemId)?.status, "answered");
 });
 
-test("offline CLI ask and inbox reply keep the task timeline and item state in sync", async t => {
+test("resident owners select tasks explicitly while their workers inherit only the bound task", async t => {
+  const fixture = await createFixture(t);
+  const { home, info } = fixture;
+  const create = async (title: string) => {
+    const result = await callJson(info, "/api/tasks", {
+      method: "POST", body: { title, handler: "supervisor", workspace: home },
+    });
+    assert.equal(result.status, 200, result.text);
+    return result.json;
+  };
+  const first = await create("First");
+  const second = await create("Second");
+  const terminal = first.roles[0].terminalId;
+  assert.equal(second.roles[0].terminalId, terminal);
+  const env = {
+    BOTS_TASK_ID: first.id,
+    BOTS_TASK_DIR: join(home, ".herdr-bots", "runtime", "board", "tasks", first.id),
+  };
+  const ask = (id: string, args: string[] = []) => runCli(
+    ["ask", "--title", "Question", "--json", ...args], home, ownerEnv(fixture, id, env),
+  );
+  const standalone = await ask(terminal);
+  assert.equal(standalone.status, 0, standalone.stderr);
+  assert.equal(JSON.parse(standalone.stdout).item.taskId, undefined);
+  const selected = await ask(terminal, ["--task-id", second.id]);
+  assert.equal(selected.status, 0, selected.stderr);
+  assert.equal(JSON.parse(selected.stdout).item.taskId, second.id);
+  assert.deepEqual(readTask(home, first.id), first);
+  bindTaskWorker({
+    home, taskId: first.id, kind: "bot", name: "helper", workspace: home,
+    ownerEpoch: 1, terminalId: "t7800", reportToTerminalId: terminal,
+  });
+  const worker = await ask("t7800");
+  assert.equal(worker.status, 0, worker.stderr);
+  const { item } = JSON.parse(worker.stdout);
+  assert.equal(item.taskId, first.id);
+  assert.equal(item.bot, "helper");
+  assert.equal(item.replyTo, "t7800");
+  const override = await ask("t7800", ["--reply-to", terminal]);
+  assert.equal(override.status, 0, override.stderr);
+  assert.equal(JSON.parse(override.stdout).item.replyTo, terminal);
+});
+
+test("offline per-task owners inherit the task and inbox replies update its timeline", async t => {
   const fixture = await createFixture(t);
   const { home, info, controller } = fixture;
   const created = await callJson(info, "/api/tasks", {
-    method: "POST", body: { title: "Offline ask task", prompt: "Wait", handler: "supervisor", workspace: home },
+    method: "POST", body: { title: "Offline ask task", prompt: "Wait", handler: "router", workspace: home },
   });
   assert.equal(created.status, 200, created.text);
   const task = created.json;
@@ -387,12 +467,12 @@ test("offline CLI ask and inbox reply keep the task timeline and item state in s
   await controller.stop();
 
   const ask = await runCli([
-    "ask", "--home", home, "--task-id", task.id, "--title", "Offline question",
-    "--field", "decision:text:Decision:required", "--json",
-  ], home, ownerEnv(fixture, owner.terminalId));
+    "ask", "--title", "Offline question", "--field", "decision:text:Decision:required", "--json",
+  ], home, ownerEnv(fixture, owner.terminalId, { BOTS_CURRENT_BOT: "router", BOTS_TASK_ID: task.id }));
   assert.equal(ask.status, 0, ask.stderr);
   const payload = JSON.parse(ask.stdout) as Record<string, any>;
   assert.equal(payload.boardRunning, false);
+  assert.equal(payload.item.taskId, task.id);
   const itemId = String(payload.item.id);
   assert.equal(readTask(home, task.id).status, "waiting");
 

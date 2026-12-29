@@ -11,7 +11,7 @@ type UiFixture = Awaited<ReturnType<typeof createOfflineUi>>;
 function writeBot(home: string, name: string, spec: Record<string, unknown>) {
   const dir = join(home, ".herdr-bots", "bots", name);
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, "bot.jsonc"), JSON.stringify({ mode: "rw", spawn: "forbidden", ...spec }, null, 2));
+  writeFileSync(join(dir, "bot.jsonc"), JSON.stringify({ mode: "rw", spawn: false, ...spec }, null, 2));
   writeFileSync(join(dir, "AGENTS.md"), `# ${name}\n`);
 }
 
@@ -204,4 +204,43 @@ test("cancelling the force confirmation leaves ownership untouched", async t => 
   assert.equal(unchanged.ownerEpoch, 1);
   assert.equal(unchanged.roles.find((role: any) => role.role === "owner" && role.active).name, "supervisor");
   assert.equal(unchanged.roles.find((role: any) => role.id === "worker-running").status, "running");
+});
+
+test("handoff to a workspace without handlers explicitly borrows a default definition for that cwd", async t => {
+  const fixture = await createOfflineUi(t, { viewportWidth: 1400 });
+  const { env, work } = fixture;
+  const { second } = await setupHandlers(fixture);
+  const project = join(fixture.root, "uninitialized");
+  mkdirSync(project);
+  const registered = await api(fixture, "/api/workspaces/register", { method: "POST", body: { home: project } });
+  assert.equal(registered.status, 200, registered.text);
+  await openTasks(fixture);
+  const task = await createTask(fixture, { title: "借用处理器", handler: "router", workspace: work });
+  await attachRunningWorker(fixture, task, "helper");
+  env.click(await waitFor("task card", () => env.findByAttribute("data-task-card", task.id)));
+  env.click(await waitFor("handoff", () => env.findByAttribute("data-task-handoff-open", "true")));
+  const panel = await waitFor("handoff panel", () => env.findByAttribute("data-task-handoff-panel", "true"));
+  const native = await waitFor("default supervisor", () => panel.querySelector(`[data-handoff-option="${work}::supervisor"]`));
+  const choices = env.findAll(panel, element => element.getAttribute("data-handoff-option") === `${work}::supervisor`);
+  const borrowed = choices.find(option => option.getAttribute("data-handoff-cwd") === project);
+  assert.ok(borrowed, "empty workspace offers the default supervisor");
+  assert.match(borrowed.textContent, /借用/);
+  assert.ok(choices.some(option => option.getAttribute("data-handoff-cwd") === second));
+  env.click(native);
+  await waitFor("native selection", () => native.getAttribute("aria-pressed") === "true");
+  env.click(borrowed);
+  await waitFor("borrowed selection", () => borrowed.getAttribute("aria-pressed") === "true");
+  assert.equal(choices.filter(option => option.getAttribute("aria-pressed") === "true").length, 1);
+  assert.ok(panel.textContent.includes(project));
+  env.click(env.findByAttribute("data-task-handoff-submit", "true")!);
+  const confirm = await waitFor("force confirmation", () => env.findByAttribute("data-task-handoff-confirm", "true"));
+  assert.ok(confirm.textContent.includes(project));
+  env.click(env.findByAttribute("data-task-handoff-confirm-accept", "true")!);
+  const request = await waitFor("handoff request", () => env.requests.find(entry => entry.url.endsWith(`/api/tasks/${task.id}/handoff`)));
+  assert.equal(request.status, 200);
+  assert.deepEqual(request.body, { handler: "supervisor", workspace: work, cwd: project, force: true });
+  assert.equal(readTask(work, task.id).cwd, project);
+  const args = fixture.launchCalls.at(-1)!.args;
+  assert.equal(args[args.indexOf("--home") + 1], work);
+  assert.equal(args[args.indexOf("--cwd") + 1], project);
 });

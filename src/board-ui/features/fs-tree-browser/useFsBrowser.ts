@@ -20,9 +20,8 @@ import {
 import {
   FsPreviewCache, invalidatePreviewCacheForEvent, parentFsDir, previewDirAffectedByEvent,
 } from "./preview-cache.js";
-import {
-  defaultUiStorage, loadHomeExpandedPaths, saveHomeExpandedPaths,
-} from "./ui-persistence.js";
+import { defaultUiStorage } from "../../shared/lib/ui-persistence.js";
+import { loadHomeExpandedPaths, saveHomeExpandedPaths } from "./ui-persistence.js";
 import { openFsWatchLease, resetSharedFsWatch, type FsWatchLease } from "./watch-sync.js";
 
 type DirLoadMode = "initial" | "revalidate" | "manual";

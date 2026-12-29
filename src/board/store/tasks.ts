@@ -119,9 +119,7 @@ export interface CreateTaskInput {
   readonly scope?: string | null;
   readonly workspace: string;
   readonly cwd: string;
-  readonly status: TaskStatus;
   readonly owner: TaskOwnerSeed;
-  readonly route: "router" | "direct";
   readonly source: "cli" | "board";
   readonly parentTaskId?: string | null;
   readonly files?: readonly string[];
@@ -156,14 +154,14 @@ export function createTaskRecord(input: CreateTaskInput): TaskRecord {
     session: input.owner.session, terminalId: input.owner.terminalId ?? null, active: true, assignedAt: now,
   };
   const createdEvent: TaskTimelineEvent = {
-    id: newEventId(), taskId: id, at: now, kind: "created", route: input.route, title, prompt,
+    id: newEventId(), taskId: id, at: now, kind: "created", title, prompt,
   };
   const assignedEvent: TaskOwnerEvent = ownerEvent(id, "assigned", ownerRole, {
     terminalId: ownerRole.terminalId,
   });
   const record: TaskRecord = {
     id, title, prompt, summary, scope,
-    workspace: input.workspace, cwd: input.cwd, status: input.status,
+    workspace: input.workspace, cwd: input.cwd, status: "working",
     ownerEpoch: 1, roles: [ownerRole], timeline: [createdEvent, assignedEvent],
     files: [...(input.files ?? [])], artifacts: [...(input.artifacts ?? [])],
     subtasks: [], parentTaskId: input.parentTaskId ?? null, source: input.source,
@@ -272,6 +270,7 @@ export function attachOwnerTerminal(task: TaskRecord, terminalId: string, reused
 export interface HandoffOptions {
   readonly task: TaskRecord;
   readonly target: TaskOwnerSeed;
+  readonly cwd: string;
   readonly force?: boolean;
 }
 
@@ -331,7 +330,7 @@ export function planHandoffTaskRecord(options: HandoffOptions): TaskRecord {
   };
   const nextStatus: TaskStatus = "working";
   return transitionStatus(task, nextStatus, [...archivedEvents, handoffEvent, detachedEvent], {
-    ownerEpoch: nextEpoch, roles,
+    ownerEpoch: nextEpoch, roles, cwd: options.cwd,
   });
 }
 

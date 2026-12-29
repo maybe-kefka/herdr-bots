@@ -3,7 +3,7 @@
   "description": "Route, clarify and hand off tasks across workspaces without executing project work",
   "role": "router",
   "mode": "ro",
-  "spawn": "forbidden",
+  "spawn": false,
   "inheritCwdContext": true,
   "skills": [],
   "taskHandler": {

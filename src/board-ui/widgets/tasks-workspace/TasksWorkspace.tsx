@@ -170,7 +170,7 @@ export function TasksWorkspace({
           {filtered.length === 0 ? (
             <div class={`${EMPTY_STATE} w-full`} data-task-empty="true">
               {tasks.length === 0
-                ? "还没有任务。点击「发布任务」选择处理器或由默认 router 自动路由。"
+                ? "还没有任务。点击「发布任务」选择 Handler。"
                 : "当前状态下没有任务。"}
             </div>
           ) : layout.columns.map((column, index) => (

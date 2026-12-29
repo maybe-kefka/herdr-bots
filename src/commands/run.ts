@@ -106,7 +106,7 @@ function printLaunchPlan(plan: LaunchPlan, asJson: boolean): void {
   );
   if (plan.launch.envKeys?.length) console.log(`${pc.dim("env keys:")}  ${plan.launch.envKeys.join(", ")}`);
   if (plan.launch.sourceFile) console.log(`${pc.dim("source:")}   ${plan.launch.sourceFile}`);
-  console.log(`${pc.dim("mode:")}     ${plan.mode} | spawn=${plan.bot.spawn}`);
+  console.log(`${pc.dim("mode:")}     ${plan.mode} | spawn=${plan.spawnLabel}`);
   console.log(`${pc.dim("cwd:")}      ${plan.cwd}`);
   const { requested, effective, matchedRoot, supported } = plan.cliCommand.trust;
   const origin = plan.config.sources.trust;

@@ -108,13 +108,13 @@ export default {
 
   cli(["setup", "--home", defaultWs, "--with-router", "--with-supervisor", "--ignore-repos", "--json"], { cwd: defaultWs });
   cli(["setup", "--home", projWs, "--with-supervisor", "--ignore-repos", "--json"], { cwd: projWs });
-  cli(["init", "triage", "--home", projWs, "--mode", "ro", "--spawn", "forbidden"], { cwd: projWs });
-  cli(["init", "research-lead", "--home", defaultWs, "--mode", "rw", "--spawn", "allowed"], { cwd: defaultWs });
+  cli(["init", "triage", "--home", projWs, "--mode", "ro", "--spawn", "false"], { cwd: projWs });
+  cli(["init", "research-lead", "--home", defaultWs, "--mode", "rw", "--spawn", "true"], { cwd: defaultWs });
   const rlBotJsonPath = join(defaultWs, ".herdr-bots", "bots", "research-lead", "bot.jsonc");
   writeFileSync(rlBotJsonPath, `${JSON.stringify({
     description: "Per-task web research handler",
     mode: "rw",
-    spawn: "allowed",
+    spawn: true,
     taskHandler: { session: "per-task", capabilities: ["web-research", "analysis"] },
   }, null, 2)}\n`, "utf8");
 
@@ -160,9 +160,11 @@ test("faux task E2E: Router -> cross-workspace handoff -> bound worker -> dual-s
   assert.equal(reg.status, 200, reg.text);
 
   const handlersRes = JSON.parse(fx.cli(["task", "handlers", "--home", fx.projWs, "--json"], { cwd: fx.projWs }).stdout);
-  const handlers = Array.isArray(handlersRes) ? handlersRes : handlersRes.handlers;
-  assert.equal(handlers[0].workspace, fx.defaultWs, "defaultWorkspace handlers must sort first even when queried from projWs");
-  assert.ok(handlers.some((h: any) => h.workspace === fx.projWs && h.name === "supervisor"));
+  const [primary, project] = handlersRes.workspaces;
+  assert.equal(primary.path, fx.defaultWs, "defaultWorkspace must sort first even when queried from projWs");
+  assert.equal(project.path, fx.projWs);
+  assert.ok(project.ownHandlers.some((h: { name: string }) => h.name === "supervisor"));
+  assert.deepEqual(project.defaultFallbackHandlers, primary.ownHandlers);
 
   const routerGate = join(fx.root, "router-go.flag");
   const routerLog = fx.writeScenario(fx.defaultWs, "router", {
@@ -186,7 +188,7 @@ test("faux task E2E: Router -> cross-workspace handoff -> bound worker -> dual-s
 
   const created = JSON.parse(fx.cli([
     "task", "create", "--home", fx.defaultWs,
-    "--title", "E2E auto-route task: route to projWs and triage",
+    "--title", "E2E handoff to projWs and triage", "--handler", "router", "--workspace", fx.defaultWs,
     "--json",
   ]).stdout);
   const taskId: string = created.task?.id ?? created.id;

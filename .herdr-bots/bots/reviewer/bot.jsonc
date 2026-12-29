@@ -2,7 +2,7 @@
   "$schema": "../../runtime/schemas/bot.schema.json",
   "description": "Independently review changes against the supplied criteria in a read-only session.",
   "mode": "ro",
-  "spawn": "forbidden",
+  "spawn": false,
   "inheritCwdContext": true,
   "includeBotsSkill": false,
   "excludeTools": ["edit", "write", "subagent"],

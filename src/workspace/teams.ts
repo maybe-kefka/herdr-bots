@@ -4,10 +4,12 @@ import { join } from "node:path";
 import type { BotMode, BotSource, BotsPaths, TeamMember } from "../types.js";
 import { assertCanWriteTracked } from "./docs-store.js";
 import { readJsoncFile } from "./jsonc.js";
-import { loadConfig, roleOverrides } from "../config/local-config.js";
+import { loadConfig, resolveEffectiveSpawnPolicy, roleOverrides } from "../config/local-config.js";
 import type { LoadedConfig } from "../config/types.js";
 import { parseBotRef } from "./peers.js";
 import { getBot } from "./registry.js";
+import { isSamePath } from "./paths.js";
+import { isEffectiveSpawnDisabled } from "./spawn-policy.js";
 import { isToolName, isToolPathEntry } from "./tool-names.js";
 import { assertControlledToolPath, resolveControlledToolPath } from "./tool-paths.js";
 import { inspectContextSubjectDir } from "./context-subjects.js";
@@ -20,6 +22,14 @@ interface Role {
   roleSkills: string[];
   tools: string[];
 }
+type LoadedTeam = {
+  name: string;
+  dir: string;
+  source: BotSource;
+  description: string;
+  leader: string;
+  roles: Record<string, Role>;
+};
 export type { RoleKey, TeamMember } from "../types.js";
 
 function checkName(name: unknown, kind: string): asserts name is string {
@@ -40,6 +50,17 @@ function names(value: unknown, field: string): string[] {
   if (!Array.isArray(value)) throw new Error(`${field}: expected an array`);
   for (const item of value) checkName(item, field);
   return [...new Set(value)];
+}
+
+function spawnRefs(value: unknown, field: string): string[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) throw new Error(`${field}: expected an array`);
+  for (const item of value) {
+    if (typeof item !== "string") throw new Error(`${field}: expected role names or team:<name> references`);
+    if (item.startsWith("team:")) checkName(item.slice(5), field);
+    else checkName(item, field);
+  }
+  return [...new Set(value as string[])];
 }
 
 function discoverRoleSkills(teamDir: string, teamName: string, role: string): string[] {
@@ -104,8 +125,30 @@ export function teamNames(paths: BotsPaths) {
   return [...result].sort();
 }
 
-export function loadTeam(paths: BotsPaths, name: string, config = loadConfig(paths.home)) {
+export function loadTeam(
+  paths: BotsPaths,
+  name: string,
+  config = loadConfig(paths.home),
+  visiting = new Set<string>(),
+): LoadedTeam {
   checkName(name, "team");
+  if (visiting.has(name)) {
+    throw new Error(`Team spawn cycle detected: ${[...visiting, name].join(" -> ")}`);
+  }
+  visiting.add(name);
+  try {
+    return loadTeamInner(paths, name, config, visiting);
+  } finally {
+    visiting.delete(name);
+  }
+}
+
+function loadTeamInner(
+  paths: BotsPaths,
+  name: string,
+  config: LoadedConfig,
+  visiting: Set<string>,
+): LoadedTeam {
   const source = existsSync(join(root(paths, "local"), name, "team.jsonc")) ? "local" : "shared";
   const dir = join(root(paths, source), name);
   const file = join(dir, "team.jsonc");
@@ -137,10 +180,19 @@ export function loadTeam(paths: BotsPaths, name: string, config = loadConfig(pat
     const mode = spec.mode ?? member.mode;
     if (mode !== "rw" && mode !== "ro") throw new Error(`${where}: invalid mode`);
     if (mode === "rw" && member.mode === "ro") throw new Error(`${where}: cannot widen read-only bot ${bot}`);
-    const spawn = names(spec.spawn, where + ".spawn");
-    if (spawn.length && member.spawn === "forbidden") throw new Error(`${where}: spawn forbidden for ${bot}`);
+    const spawn = spawnRefs(spec.spawn, where + ".spawn");
+    if (spawn.length) {
+      const effective = resolveEffectiveSpawnPolicy(config, member, bot);
+      if (isEffectiveSpawnDisabled(effective.policy)) {
+        throw new Error(`${where}: spawn is disabled for ${bot}`);
+      }
+    }
     for (const child of spawn) {
-      if (!Object.hasOwn(definitions, child)) throw new Error(`${where}: unknown child role ${child}`);
+      if (child.startsWith("team:")) {
+        loadTeam(paths, child.slice(5), config, visiting);
+      } else if (!Object.hasOwn(definitions, child)) {
+        throw new Error(`${where}: unknown child role ${child}`);
+      }
     }
     const skills = names(spec.skills, where + ".skills");
     for (const skill of skills) {
@@ -158,7 +210,7 @@ export function loadTeam(paths: BotsPaths, name: string, config = loadConfig(pat
   function visit(key: string) {
     if (visited.has(key)) return;
     visited.add(key);
-    roles[key].spawn.forEach(visit);
+    roles[key].spawn.filter(child => !child.startsWith("team:")).forEach(visit);
   }
   visit(leader);
   const orphan = Object.keys(roles).find(role => !visited.has(role));
@@ -179,22 +231,68 @@ export function buildTeamMember(
   return { ...member, team: team.name, dir: team.dir, role, runId, roleSkillPaths, skillPaths };
 }
 
-export function resolveMember(paths: BotsPaths, config: LoadedConfig, teamName?: string, requestedRole?: string): TeamMember {
+interface TeamChainEntry {
+  home: string;
+  team: string;
+}
+
+function parseTeamChain(raw: string | undefined, env: NodeJS.ProcessEnv, paths: BotsPaths): TeamChainEntry[] {
+  const entries: TeamChainEntry[] = [];
+  for (const part of (raw ?? "").split(",").map(entry => entry.trim()).filter(Boolean)) {
+    const split = part.lastIndexOf("::");
+    if (split <= 0 || split + 2 >= part.length) {
+      throw new Error(`Invalid BOTS_TEAM_CHAIN entry "${part}": expected <workspace>::<team>`);
+    }
+    entries.push({ home: part.slice(0, split), team: part.slice(split + 2) });
+  }
+  if (entries.length === 0 && env.BOTS_CURRENT_TEAM) {
+    entries.push({ home: env.HERDR_BOTS_HOME ?? paths.home, team: env.BOTS_CURRENT_TEAM });
+  }
+  return entries;
+}
+
+export function resolveMember(
+  paths: BotsPaths,
+  config: LoadedConfig,
+  teamName?: string,
+  requestedRole?: string,
+  env: NodeJS.ProcessEnv = process.env,
+): TeamMember {
   const inherited = !teamName;
-  const name = teamName ?? process.env.BOTS_CURRENT_TEAM;
+  const name = teamName ?? env.BOTS_CURRENT_TEAM;
   if (!name) throw new Error("--role requires a team session. Preview with bots team resolve <team> --role <role>.");
   const team = loadTeam(paths, name, config);
   const role = requestedRole ?? team.leader;
   if (!team.roles[role]) throw new Error(`Unknown role ${name}.${role}`);
-  const runId = inherited ? process.env.BOTS_TEAM_RUN_ID : randomUUID();
-  if (!runId || !/^[a-f0-9-]{36}$/.test(runId)) throw new Error("Invalid team run ID");
   if (inherited) {
-    const parent = process.env.BOTS_CURRENT_ROLE ?? "";
-    const allowed = process.env.BOTS_TEAM_SPAWN?.split(",") ?? [];
-    if (paths.home !== process.env.HERDR_BOTS_HOME || !team.roles[parent]?.spawn.includes(role) || !allowed.includes(role)) {
+    const runId = env.BOTS_TEAM_RUN_ID;
+    if (!runId || !/^[a-f0-9-]{36}$/.test(runId)) throw new Error("Invalid team run ID");
+    const parent = env.BOTS_CURRENT_ROLE ?? "";
+    const allowed = env.BOTS_TEAM_SPAWN?.split(",") ?? [];
+    if (paths.home !== env.HERDR_BOTS_HOME || !team.roles[parent]?.spawn.includes(role) || !allowed.includes(role)) {
       throw new Error(`Team ${name}: ${parent} cannot spawn ${role}`);
     }
+    return buildTeamMember(team, role, runId);
   }
+  if (env.BOTS_CURRENT_TEAM) {
+    if (!env.HERDR_BOTS_HOME || !isSamePath(paths.home, env.HERDR_BOTS_HOME)) {
+      throw new Error(`Team ${name}: child team runs must stay in the same workspace as ${env.BOTS_CURRENT_TEAM}`);
+    }
+    const parentName = env.BOTS_CURRENT_TEAM;
+    const parentRole = env.BOTS_CURRENT_ROLE ?? "";
+    const parentTeam = loadTeam(paths, parentName, config);
+    const childRef = `team:${name}`;
+    const allowed = env.BOTS_TEAM_SPAWN?.split(",") ?? [];
+    if (!parentTeam.roles[parentRole]?.spawn.includes(childRef) || !allowed.includes(childRef)) {
+      throw new Error(`Team ${parentName}: ${parentRole} cannot spawn child team ${name}`);
+    }
+    const chain = parseTeamChain(env.BOTS_TEAM_CHAIN, env, paths);
+    if (chain.some(entry => entry.team === name && isSamePath(entry.home, paths.home))) {
+      throw new Error(`Team spawn cycle detected: ${[...chain.map(entry => entry.team), name].join(" -> ")}`);
+    }
+    if (!env.BOTS_TEAM_RUN_ID) throw new Error(`Team ${name}: missing parent team run ID`);
+  }
+  const runId = randomUUID();
   return buildTeamMember(team, role, runId);
 }
 

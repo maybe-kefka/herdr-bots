@@ -1,16 +1,17 @@
 import { existsSync, readFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { basename, dirname, isAbsolute, resolve } from "node:path";
 import { parseTree } from "jsonc-parser";
-import type { BotDefinition, HomeInput, LocalSettings, TrustPolicy } from "../types.js";
-import type { BoardConfigLayer, BotOverride, ConfigDocument, EffectiveSettings, LaunchConfig, Layer, LoadedConfig, RoleKey, RoleOverride, SkillSelection } from "./types.js";
+import type { BotDefinition, BotSpawnPolicy, EffectiveSpawnPolicy, HomeInput, LocalSettings, TrustPolicy } from "../types.js";
+import type { BoardConfigLayer, BotOverride, ConfigDocument, EffectiveSettings, LaunchConfig, LaunchSettings, Layer, LoadedConfig, RoleKey, RoleOverride, SkillSelection } from "./types.js";
 import { collectLaunches } from "./launch.js";
 import { parseJsonc } from "../workspace/jsonc.js";
-import { expandTilde, normalizeHomePath, resolveBotsPaths } from "../workspace/paths.js";
+import { expandTilde, isSamePath, normalizeHomePath, resolveBotsPaths } from "../workspace/paths.js";
 import { isInsideBotsHome } from "../workspace/repo-docs.js";
 import { normalizeBoardHost, normalizeBoardPort, normalizeBoardPublicUrl } from "./board-address.js";
 import { isToolName } from "../workspace/tool-names.js";
+import { isLocalSpawnMap, parseLocalSpawnPolicy, spawnMapRule } from "../workspace/spawn-policy.js";
 
-export type { BoardConfigLayer, EffectiveSettings, LaunchConfig, LoadedConfig, LocalSettings, RoleKey, SkillSelection } from "./types.js";
+export type { BoardConfigLayer, EffectiveSettings, LaunchConfig, LoadedConfig, LocalSettings, RoleKey, SettingsInput, SkillSelection } from "./types.js";
 
 const scopes = ["cwd", "bot", "repo"] as const;
 type Scope = (typeof scopes)[number];
@@ -59,6 +60,118 @@ function hasProtoKey(source: string, property: string): boolean {
         entry.type === "property" && entry.children?.[0]?.value === "__proto__"
       ));
     });
+}
+
+function configPeerBase(file: string): string {
+  const dir = dirname(file);
+  return basename(dir) === ".herdr-bots" ? dirname(dir) : dir;
+}
+
+function resolveSpawnPathTarget(target: string, baseDir: string): string {
+  const expanded = expandTilde(target.trim());
+  const abs = isAbsolute(expanded) ? expanded : resolve(baseDir, expanded);
+  return normalizeHomePath(abs);
+}
+
+function looksLikeWorkspacePath(spec: string): boolean {
+  return (
+    spec.startsWith(".") || spec.startsWith("/") || spec.startsWith("~") ||
+    spec.includes("/") || spec.includes("\\") || /^[A-Za-z]:[\\/]/.test(spec)
+  );
+}
+
+function spawnConfigPeers(config: LoadedConfig): Record<string, string> {
+  const workspaceHome = normalizeHomePath(configPeerBase(config.file));
+  const out: Record<string, string> = {};
+  const peersFile = resolve(dirname(config.file), "peers.jsonc");
+  if (existsSync(peersFile)) {
+    const raw = parseJsonc<Record<string, unknown>>(readFileSync(peersFile, "utf8"), peersFile);
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+      throw new Error(`Invalid peers config (${peersFile}): expected a JSON object.`);
+    }
+    const map = raw.peers && typeof raw.peers === "object" && !Array.isArray(raw.peers)
+      ? (raw.peers as Record<string, unknown>) : raw;
+    for (const [alias, target] of Object.entries(map)) {
+      if (alias === "peers" || (map === raw && alias === "$schema")) continue;
+      if (typeof target !== "string" || !target.trim()) {
+        throw new Error(`Invalid peer target for "${alias}" in ${peersFile}: expected non-empty string.`);
+      }
+      out[alias] = resolveSpawnPathTarget(target, workspaceHome);
+    }
+  }
+  for (const layer of config.layers) {
+    if (!layer.peers) continue;
+    for (const [alias, target] of Object.entries(layer.peers)) {
+      out[alias] = resolveSpawnPathTarget(target, configPeerBase(layer.file));
+    }
+  }
+  return out;
+}
+
+function resolveSpawnMapKey(
+  key: string,
+  layerFile: string,
+  workspaceHome: string,
+  peers: Record<string, string>,
+): string {
+  if (key === ".") return workspaceHome;
+  if (key === "global") return normalizeHomePath(expandTilde("~"));
+  if (Object.hasOwn(peers, key)) return normalizeHomePath(peers[key]);
+  if (looksLikeWorkspacePath(key)) return resolveSpawnPathTarget(key, configPeerBase(layerFile));
+  const available = Object.keys(peers).join(", ") || "(none)";
+  throw new Error(`Unknown peer alias "${key}" in spawn map (${layerFile}). Available peers: ${available}`);
+}
+
+export function resolveEffectiveSpawnPolicy(
+  config: LoadedConfig,
+  bot: BotDefinition,
+  ref: string,
+): { policy: EffectiveSpawnPolicy; source?: { file: string; key: string } } {
+  const workspaceHome = normalizeHomePath(configPeerBase(config.file));
+  let current: BotSpawnPolicy = bot.spawn;
+  let portableExternal: BotSpawnPolicy | null = bot.spawn;
+  const external: Record<string, string[] | "*"> = {};
+  let source: { file: string; key: string } | undefined;
+  let peers: Record<string, string> | null = null;
+  for (const { bots, file } of config.layers) {
+    const spawn = bots?.[ref]?.spawn;
+    if (spawn === undefined) continue;
+    source = { file, key: `bots.${ref}.spawn` };
+    if (!isLocalSpawnMap(spawn)) {
+      current = spawn;
+      portableExternal = spawn;
+      for (const key of Object.keys(external)) delete external[key];
+      continue;
+    }
+    portableExternal = null;
+    if (!peers) peers = spawnConfigPeers(config);
+    for (const [key, value] of Object.entries(spawn)) {
+      if (key === ".") {
+        current = spawnMapRule(value);
+        continue;
+      }
+      const home = resolveSpawnMapKey(key, file, workspaceHome, peers);
+      if (isSamePath(home, workspaceHome)) {
+        current = spawnMapRule(value);
+        continue;
+      }
+      external[home] = value === "*" ? "*" : [...value];
+    }
+  }
+  return {
+    policy: { callerHome: workspaceHome, current, portableExternal, external },
+    ...(source ? { source } : {}),
+  };
+}
+
+function hasProtoAnywhere(node: unknown): boolean {
+  if (!node || typeof node !== "object") return false;
+  const record = node as { type?: unknown; value?: unknown; children?: unknown[] };
+  if (record.type === "property" && record.children?.[0] && typeof record.children[0] === "object" && (record.children[0] as { value?: unknown }).value === "__proto__") {
+    return true;
+  }
+  if (Array.isArray(record.children)) return record.children.some(hasProtoAnywhere);
+  return false;
 }
 
 function parseConfig(file: string, content?: string): ConfigDocument {
@@ -168,9 +281,9 @@ function parseConfig(file: string, content?: string): ConfigDocument {
     }
     return entry as unknown as LaunchConfig;
   }
-  function override(raw: Record<string, unknown>, key: string): BotOverride {
+  function override(raw: Record<string, unknown>, key: string): LaunchSettings {
     const { launch: binding, ...rest } = raw;
-    const result: BotOverride = settings(rest, key + ".");
+    const result: LaunchSettings = settings(rest, key + ".");
     if (binding !== undefined) result.launch = launchRef(binding, key + ".launch");
     return result;
   }
@@ -221,7 +334,19 @@ function parseConfig(file: string, content?: string): ConfigDocument {
   if (bots !== undefined) {
     doc.bots = Object.fromEntries(Object.entries(object(bots, "bots")).map(([key, value]) => {
       const field = "bots." + key;
-      return [key, override(object(value, field), field)];
+      const { spawn, ...rest } = object(value, field);
+      const entry: BotOverride = override(rest, field);
+      if (spawn !== undefined) {
+        const at = field + ".spawn";
+        if (hasProtoAnywhere(parseTree(source))) invalid(at, "reserved property __proto__");
+        try {
+          entry.spawn = parseLocalSpawnPolicy(spawn, at);
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          invalid(at, message.startsWith(at + ": ") ? message.slice(at.length + 2) : message);
+        }
+      }
+      return [key, entry];
     }));
   }
   if (roles !== undefined) {
@@ -300,6 +425,8 @@ export function resolveSettings(config: LoadedConfig, bot: BotDefinition, ref: s
   let board: boolean | null = bot.board;
   const roots = trustedRoots(config);
   if (roots.file) sources.trustedRoots = { file: roots.file, key: "trustedRoots" };
+  const spawnResolved = resolveEffectiveSpawnPolicy(config, bot, ref);
+  if (spawnResolved.source) sources.spawn = spawnResolved.source;
   const overrides = [
     ...config.layers.map(layer => ({ entry: layer.defaults, file: layer.file, key: "defaults" })),
     ...config.layers.map(layer => ({ entry: layer.bots?.[ref], file: layer.file, key: `bots.${ref}` })),
@@ -331,5 +458,11 @@ export function resolveSettings(config: LoadedConfig, bot: BotDefinition, ref: s
     Object.assign(skills, entry.skills);
     Object.assign(tools, entry.tools);
   }
-  return { chain: config.layers.map((layer) => layer.file), context, skills, tools, trust, board, trustedRoots: roots.paths, sources };
+  return {
+    chain: config.layers.map((layer) => layer.file),
+    context, skills, tools, trust, board,
+    spawn: spawnResolved.policy,
+    trustedRoots: roots.paths,
+    sources,
+  };
 }

@@ -1,22 +1,50 @@
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { DoctorCheck, DoctorReport, HomeInput } from "../types.js";
 import { readSessionRules, SESSION_RULES_PATH } from "../adapters/index.js";
 import { AdapterRegistry } from "../config/adapter-registry.js";
 import { resolveBoardSettings } from "../config/board-config.js";
-import { loadConfig, trustedRoots } from "../config/local-config.js";
+import { loadConfig, resolveEffectiveSpawnPolicy, trustedRoots, type LoadedConfig } from "../config/local-config.js";
 import { configuredCommands } from "../config/launch.js";
 import { projectTrustSupport, canonicalDirectory } from "../config/project-trust.js";
 import { loadPeers } from "../workspace/peers.js";
 import { listBotsWithErrors } from "../workspace/registry.js";
 import { listRepoDocs } from "../workspace/repo-docs.js";
-import { resolveBotsPaths } from "../workspace/paths.js";
+import { expandTilde, normalizeHomePath, resolveBotsPaths } from "../workspace/paths.js";
 import { loadTeam, teamNames } from "../workspace/teams.js";
 import { assertUniqueToolLayer, loadToolPath, toolPathExists } from "../tools/index.js";
 import { isToolPathEntry } from "../workspace/tool-names.js";
 import { assertControlledToolPath, resolveControlledToolPath } from "../workspace/tool-paths.js";
 import { inspectContextSubjectDir } from "../workspace/context-subjects.js";
+
+function configPeerBase(file: string): string {
+  const dir = dirname(file);
+  return basename(dir) === ".herdr-bots" ? dirname(dir) : dir;
+}
+
+function looksLikeWorkspacePath(spec: string): boolean {
+  return (
+    spec.startsWith(".") || spec.startsWith("/") || spec.startsWith("~") ||
+    spec.includes("/") || spec.includes("\\") || /^[A-Za-z]:[\\/]/.test(spec)
+  );
+}
+
+function resolveWorkspaceMapTarget(spec: string, layerFile: string): string {
+  const expanded = expandTilde(spec.trim());
+  const base = configPeerBase(layerFile);
+  return normalizeHomePath(isAbsolute(expanded) ? expanded : resolve(base, expanded));
+}
+
+function rawSpawnMaps(layer: LoadedConfig["layers"][number]) {
+  const result: Array<{ key: string; map: Record<string, unknown> }> = [];
+  for (const [bot, { spawn }] of Object.entries(layer.bots ?? {})) {
+    if (spawn && typeof spawn === "object" && !Array.isArray(spawn)) {
+      result.push({ key: `bots.${bot}.spawn`, map: spawn });
+    }
+  }
+  return result;
+}
 
 function commandExists(cmd: string): string | null {
   const res = spawnSync(process.platform === "win32" ? "where.exe" : "which", [cmd], { encoding: "utf8" });
@@ -62,8 +90,10 @@ export async function runDoctor(homeOpts?: HomeInput): Promise<DoctorReport> {
   });
 
   let configured = new Map<string, Set<string | undefined>>();
+  let loadedConfig: ReturnType<typeof loadConfig> | null = null;
   try {
     const config = loadConfig(homeOpts);
+    loadedConfig = config;
     configured = configuredCommands(config);
     for (const root of trustedRoots(config).paths) {
       const canonical = canonicalDirectory(root);
@@ -128,6 +158,46 @@ export async function runDoctor(homeOpts?: HomeInput): Promise<DoctorReport> {
   }
 
   const { bots, failures: botFailures } = listBotsWithErrors(homeOpts);
+  const knownTeams = teamNames(paths);
+  let peersForSpawn: Record<string, string> | null = null;
+  let peersForSpawnError = "";
+  try {
+    peersForSpawn = loadPeers(homeOpts);
+  } catch (err) {
+    peersForSpawnError = err instanceof Error ? err.message : String(err);
+  }
+  if (loadedConfig && peersForSpawn) {
+    const issues: string[] = [];
+    for (const layer of loadedConfig.layers) {
+      for (const { key, map } of rawSpawnMaps(layer)) {
+        for (const mapKey of Object.keys(map)) {
+          if (mapKey === "." || mapKey === "global") continue;
+          if (Object.hasOwn(peersForSpawn, mapKey)) {
+            const target = peersForSpawn[mapKey];
+            if (!existsSync(join(target, ".herdr-bots"))) {
+              issues.push(`${layer.file} ${key}: peer "${mapKey}" (${target}) has no .herdr-bots/`);
+            }
+            continue;
+          }
+          if (looksLikeWorkspacePath(mapKey)) {
+            const target = resolveWorkspaceMapTarget(mapKey, layer.file);
+            if (!existsSync(join(target, ".herdr-bots"))) {
+              issues.push(`${layer.file} ${key}: ${mapKey} (${target}) has no .herdr-bots/`);
+            }
+            continue;
+          }
+          issues.push(`${layer.file} ${key}: unknown peer alias "${mapKey}"`);
+        }
+      }
+    }
+    checks.push({
+      name: "spawn-map",
+      ok: issues.length === 0,
+      detail: issues.length === 0 ? "spawn map workspaces resolve" : issues.join("; "),
+    });
+  } else if (peersForSpawnError) {
+    checks.push({ name: "spawn-map", ok: false, detail: peersForSpawnError });
+  }
   for (const failure of botFailures) {
     checks.push({ name: `bot:${failure.name}`, ok: false, detail: failure.error.message });
   }
@@ -137,6 +207,36 @@ export async function runDoctor(homeOpts?: HomeInput): Promise<DoctorReport> {
       checks.push({ name: `subject:bot:${bot.name}`, ok: true, detail: bot.dir });
     } catch (err) {
       checks.push({ name: `subject:bot:${bot.name}`, ok: false, detail: err instanceof Error ? err.message : String(err) });
+    }
+    if (loadedConfig) {
+      try {
+        const resolved = resolveEffectiveSpawnPolicy(loadedConfig, bot, bot.name);
+        const current = resolved.policy.current;
+        const missing: string[] = [];
+        if (Array.isArray(current)) {
+          for (const entry of current) {
+            if (entry.startsWith("team:")) {
+              const teamName = entry.slice(5);
+              if (!knownTeams.includes(teamName)) missing.push(`team:${teamName}`);
+            } else if (!bots.some(candidate => candidate.name === entry)) {
+              missing.push(entry);
+            }
+          }
+        }
+        checks.push({
+          name: `spawn:${bot.name}`,
+          ok: missing.length === 0,
+          detail: missing.length === 0
+            ? `effective spawn ${JSON.stringify(current)}`
+            : `unknown spawn targets: ${missing.join(", ")}`,
+        });
+      } catch (err) {
+        checks.push({
+          name: `spawn:${bot.name}`,
+          ok: false,
+          detail: err instanceof Error ? err.message : String(err),
+        });
+      }
     }
     const legacy = join(bot.dir, "memory.local.md");
     if (existsSync(legacy)) {
@@ -179,7 +279,7 @@ export async function runDoctor(homeOpts?: HomeInput): Promise<DoctorReport> {
     checks.push({ name: `tools:${bot.name}`, ok: toolOk, detail: toolDetail });
   }
 
-  for (const name of teamNames(paths)) {
+  for (const name of knownTeams) {
     try {
       const team = loadTeam(paths, name);
       inspectContextSubjectDir(team.dir, { kind: "team", id: name });

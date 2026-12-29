@@ -3,7 +3,7 @@ import { basename, dirname, isAbsolute, join } from "node:path";
 import type {
   BotDefinition,
   HomeInput,
-  LocalSettings,
+  SettingsInput,
   RepoContext,
   TeamMember,
 } from "../types.js";
@@ -38,7 +38,7 @@ export interface SkillReadResult {
 
 export interface ResolveSkillsFromStackOptions {
   cwd?: string;
-  settings?: LocalSettings;
+  settings?: SettingsInput;
   includeBotsSkill: boolean;
   inheritCwdContext: boolean;
   homeOpts?: HomeInput;
@@ -171,7 +171,7 @@ export function resolveSkills({
   bot: BotDefinition;
   cwd?: string;
   repoContext?: RepoContext | null;
-  settings?: LocalSettings;
+  settings?: SettingsInput;
   team?: TeamMember | null;
   homeOpts?: HomeInput;
 }): ResolvedSkills {

@@ -95,7 +95,7 @@ test("packaged split skill runs from an external zero-node_modules copy and ligh
   assertNoHeavy("bots --version");
 
   resetLog();
-  result = run(["setup", "--home", workspace, "--with-console", "--ignore-repos", "--json"]);
+  result = run(["setup", "--home", workspace, "--with-implementer", "--ignore-repos", "--json"]);
   assert.equal(result.status, 0, result.stderr);
   assert.equal(JSON.parse(result.stdout).home, workspace);
   assertNoHeavy("bots setup");
@@ -109,7 +109,7 @@ test("packaged split skill runs from an external zero-node_modules copy and ligh
   assertNoHeavy("bots doctor");
 
   resetLog();
-  result = run(["resolve", "console", "--home", workspace, "--cwd", workspace, "--no-board", "--json"]);
+  result = run(["resolve", "implementer", "--home", workspace, "--cwd", workspace, "--no-board", "--json"]);
   assert.equal(result.status, 0, `resolve failed: ${result.stderr}\n${result.stdout}`);
   const plan = JSON.parse(result.stdout) as Record<string, unknown>;
   assert.equal(typeof plan.bot, "object");

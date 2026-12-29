@@ -184,9 +184,9 @@ test("Pi defaults exclude native subagent tools while preserving custom excludes
   const repoDir = makeTempRoot("hb-pi-exclude-repo-");
   try {
     setupHome({ homeDir: home });
-    initBot("worker", { homeOpts: home, callerCwd: home, mode: "rw", spawn: "allowed" });
+    initBot("worker", { homeOpts: home, callerCwd: home, mode: "rw", spawn: true });
     const botDir = join(home, ".herdr-bots", "bots", "worker");
-    writeFileSync(join(botDir, "bot.jsonc"), JSON.stringify({ mode: "rw", spawn: "allowed", excludeTools: ["custom_tool"] }));
+    writeFileSync(join(botDir, "bot.jsonc"), JSON.stringify({ mode: "rw", spawn: true, excludeTools: ["custom_tool"] }));
     const launch = {
       cli: "pi", provider: null, model: "m", thinking: null, fallback: [], matchedBy: "defaults", sourceFile: null,
     };

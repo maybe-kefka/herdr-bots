@@ -17,7 +17,7 @@ const TEXT_B64 = TEXT_BYTES.toString("base64");
 function writeBot(home: string, name: string, spec: Record<string, unknown>) {
   const dir = join(home, ".herdr-bots", "bots", name);
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, "bot.jsonc"), JSON.stringify({ mode: "rw", spawn: "forbidden", ...spec }, null, 2));
+  writeFileSync(join(dir, "bot.jsonc"), JSON.stringify({ mode: "rw", spawn: false, ...spec }, null, 2));
   writeFileSync(join(dir, "AGENTS.md"), `# ${name}\n`);
 }
 
@@ -99,6 +99,14 @@ test("task publish rejects unsafe attachments, illegal ids and unregistered work
   const beforeTasks = await callJson(info, "/api/tasks");
   assert.equal(beforeTasks.status, 200, beforeTasks.text);
 
+  for (const fields of [{}, { handler: "   " }, { handler: null }, { bot: "router" }]) {
+    const rejected = await callJson(info, "/api/tasks", {
+      method: "POST", body: { title: "No handler", workspace: home, ...fields },
+    });
+    assert.equal(rejected.status, 400, rejected.text);
+    assert.equal(rejected.json.error, "Missing task handler");
+  }
+
   const invalidCases: Array<{ label: string; attachments: unknown; status: number }> = [
     { label: "parent traversal", attachments: [{ name: "../evil.txt", mime: "text/plain", data: TEXT_B64 }], status: 400 },
     { label: "nested path", attachments: [{ name: "nested/evil.txt", mime: "text/plain", data: TEXT_B64 }], status: 400 },
@@ -144,13 +152,13 @@ test("task publish rejects unsafe attachments, illegal ids and unregistered work
   assert.equal(launches.length, 0, "rejected attachments must never launch a handler");
 
   const notArray = await callJson(info, "/api/tasks", {
-    method: "POST", body: { title: "Bad attachment list", attachments: { name: "a.txt" } },
+    method: "POST", body: { title: "Bad attachment list", handler: "supervisor", attachments: { name: "a.txt" } },
   });
   assert.equal(notArray.status, 400, notArray.text);
 
   const unregisteredOrigin = await callJson(info, "/api/tasks", {
     method: "POST",
-    body: { title: "Unregistered origin", prompt: "x", originWorkspace: unregistered },
+    body: { title: "Unregistered origin", handler: "supervisor", prompt: "x", originWorkspace: unregistered },
   });
   assert.equal(unregisteredOrigin.status, 403, unregisteredOrigin.text);
 
@@ -216,7 +224,7 @@ test("task publish writes validated attachments into the task directory before l
   assert.equal(created.status, 200, created.text);
   const task = created.json;
   assert.deepEqual(task.files, ["att1-screen-shot.png", "att2-notes.md", "att3-big.txt"]);
-  assert.equal(task.timeline.some((event: any) => event.kind === "created" && event.route === "direct"), true);
+  assert.equal(task.timeline.some((event: any) => event.kind === "created" && !("route" in event)), true);
   assert.equal(launches.length, 1);
   assert.equal(launches[0].env.BOTS_TASK_ID, task.id);
   assert.equal(launches[0].sawAttachments, true, "attachments must exist before the owner launches");

@@ -28,7 +28,7 @@ export interface CreateBoardTaskRequest {
   prompt?: string;
   summary?: string;
   scope?: string | null;
-  handler?: string;
+  handler: string;
   workspace?: string;
   originWorkspace?: string;
   cwd?: string;
@@ -55,13 +55,14 @@ export function requestTaskFollowup(taskId: string, message: string): Promise<Ta
 export function requestTaskHandoff(
   taskId: string,
   handler: string,
-  options: { workspace?: string; force?: boolean } = {},
+  options: { workspace?: string; cwd?: string; force?: boolean } = {},
 ): Promise<TaskRecord> {
   return api<TaskRecord>(`/api/tasks/${encodeURIComponent(taskId)}/handoff`, {
     method: "POST",
     body: {
       handler,
       ...(options.workspace ? { workspace: options.workspace } : {}),
+      ...(options.cwd ? { cwd: options.cwd } : {}),
       ...(options.force ? { force: true } : {}),
     },
   });

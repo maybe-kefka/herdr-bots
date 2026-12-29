@@ -60,7 +60,7 @@ export function resolveTaskHandler(
   const handlerName = name.trim();
   if (!handlerName) throw new TaskStoreError("Expected a task handler name", 400);
   const result = scanTaskHandlers(catalog);
-  const matches = result.handlers.filter(entry => entry.name === handlerName);
+  const matches = result.workspaces.flatMap(group => group.ownHandlers).filter(entry => entry.name === handlerName);
   if (workspace && workspace.trim()) {
     const target = matches.find(entry => sameBoardHome(entry.workspace, workspace.trim()));
     if (!target) throw new TaskStoreError(`Task handler "${handlerName}" not declared in workspace: ${workspace}`, 404);
@@ -74,20 +74,6 @@ export function resolveTaskHandler(
     );
   }
   return matches[0];
-}
-
-export function resolveDefaultRouter(catalog: TaskHandlerCatalogInput): TaskHandlerEntry {
-  const result = scanTaskHandlers(catalog);
-  const inDefault = result.handlers.filter(entry => sameBoardHome(entry.workspace, catalog.defaultWorkspace));
-  const router = inDefault.find(entry => entry.name === "router")
-    ?? inDefault.find(entry => entry.capabilities.includes("routing"));
-  if (!router) {
-    throw new TaskStoreError(
-      `No router handler declared in default workspace: ${catalog.defaultWorkspace}`,
-      400,
-    );
-  }
-  return router;
 }
 
 export function taskPromptText(
@@ -225,7 +211,7 @@ export function findReusableResidentTerminal(
     const owner = task.roles.find(role => role.role === "owner" && role.active);
     if (!owner || owner.role !== "owner") continue;
     if (owner.name !== handler.name || !sameBoardHome(owner.workspace, handler.workspace)) continue;
-    if (!owner.terminalId) continue;
+    if (!owner.terminalId || !sameBoardHome(task.cwd, handler.workspace)) continue;
     if (taskTerminalLive(owner.terminalId, env)) return owner.terminalId;
   }
   return null;
@@ -249,7 +235,9 @@ export async function launchTaskOwner(options: {
   ensureTaskDir(options.home, options.task.id);
   const taskDir = taskDirFor(options.home, options.task.id);
   const prompt = taskPromptText(options.task, taskDir, options.kind ?? "task", options.message);
-  if (options.handler.session === "resident" && options.hcEnabled !== false && !options.skipReuse) {
+  const effectiveCwd = options.cwd ?? options.task.cwd;
+  const borrowed = !sameBoardHome(effectiveCwd, options.handler.workspace);
+  if (!borrowed && options.handler.session === "resident" && options.hcEnabled !== false && !options.skipReuse) {
     const reusable = findReusableResidentTerminal(options.home, options.handler, options.task.id, env);
     if (reusable) {
       const sent = sendTaskTerminalMessage(reusable, prompt, env);
@@ -259,7 +247,7 @@ export async function launchTaskOwner(options: {
   const command = buildTaskLaunchCommand({
     handler: options.handler,
     task: options.task,
-    cwd: options.cwd ?? options.task.cwd,
+    cwd: effectiveCwd,
     taskDir,
     env,
     boardUrl: options.boardUrl,

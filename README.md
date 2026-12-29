@@ -19,14 +19,14 @@
 准备 Node.js 22.19+、[herdr-core](https://github.com/herdrdev/herdr-core)（`hc`）和已认证的编码 CLI（默认 Pi）。把完整 Skill 目录复制到项目的 `.agents/skills/herdr-bots/`，无需项目安装、项目 bin 或 `npx`。在项目根运行：
 
 ```bash
-node .agents/skills/herdr-bots/scripts/bots.mjs setup --home . --with-console --with-coordinator
-node .agents/skills/herdr-bots/scripts/bots.mjs setup --home . --with-supervisor --with-router
+node .agents/skills/herdr-bots/scripts/bots.mjs setup --home . --with-coordinator --with-implementer
+node .agents/skills/herdr-bots/scripts/bots.mjs setup --home . --with-supervisor --with-router --with-inspector
 node .agents/skills/herdr-bots/scripts/bots.mjs doctor --home .
-node .agents/skills/herdr-bots/scripts/bots.mjs resolve console --home . --cwd . --json
-node .agents/skills/herdr-bots/scripts/bots.mjs run console --home . --cwd .
+node .agents/skills/herdr-bots/scripts/bots.mjs resolve implementer --home . --cwd . --json
+node .agents/skills/herdr-bots/scripts/bots.mjs run implementer --home . --cwd .
 ```
 
-`setup` 只在 `.herdr-bots/` 内初始化并保留已有 Bot、配置和宿主文件，刷新离线 Schema 与 `runtime/types/tool.d.ts`。`--with-supervisor` 创建常驻项目主管（`software-dev`、`code-review`、`release`），`--with-router` 创建只读、禁止派发的路由处理器；`--with-console` 继续兼容，新项目推荐迁移到 `supervisor`。`doctor` 应退出 0，预览显示预期的 `home`、`cwd`、`launch`、`mode`、`cliCommand.trust`。启动子会话后可直接用 `bots`（runtime shim 前置到 `PATH`），项目 shell 中替换为 `node .agents/skills/herdr-bots/scripts/bots.mjs`；本仓开发先 `npm run build`。
+`setup` 只在 `.herdr-bots/` 内初始化并保留已有 Bot、配置和宿主文件，刷新离线 Schema 与 `runtime/types/tool.d.ts`。五个模板：`--with-router`（ro、`spawn=false`）、`--with-supervisor`（rw、`spawn="self"`、常驻处理器）、`--with-coordinator`（`spawn="self"`）、`--with-implementer`（`spawn=false`）、`--with-inspector`（ro、`spawn=false`）。`spawn` 支持 `false`/`true`/`"self"`/`"global"`/白名单，本地 `bots.<ref>.spawn` 可覆盖或映射跨工作区；团队支持 `team:<name>` 子团队与环检测。`doctor` 应退出 0，预览显示预期的 `home`、`cwd`、`launch`、`mode`、`cliCommand.trust`。启动子会话后可直接用 `bots`（runtime shim 前置到 `PATH`），项目 shell 中替换为 `node .agents/skills/herdr-bots/scripts/bots.mjs`；本仓开发先 `npm run build`。
 
 ## 工作方式
 
@@ -34,15 +34,17 @@ node .agents/skills/herdr-bots/scripts/bots.mjs run console --home . --cwd .
 - **单一 `launch` 与项目信任**：`launches.<name>` 存完整启动配置；`defaults.launch`、`bots[ref].launch`、`roles[team/role].launch` 可写内联配置或名称，按 `--launch` → role → bot → default 整套命中（`--launch` 与 `--cli` 互斥，支持 `fallback`/`provider`/`model`/`thinking`）。`trustedRoots` 与 `trust` 独立控制每会话项目信任，不改全局配置；工具权限另算。
 - **上下文主体（context subjects）、Skills 与 Tools**：`repo`/`bot`/`team`/`role` 共用四件套（`AGENTS.md`/`AGENTS.local.md`/`skills/`/`tools/`；Bot 兼容 `memory.local.md`），提示按 `session → bot → repo → team → role` 注入，shared 先于 local；`cwd` 只保留原生规则与 `.agents/skills/`，不扫描 `cwd/tools`。技能按名去重 `cwd < repo < bot < team < role`（内建 `bots-cli` 独立）；工具按 `repo < bot < team < role` 叠加，`roles/<role>/tools/` 自动发现，team 只加载点名项，同层 `*.local.*` 覆盖、重名报错，最终 `ro` 隐藏并拒绝 `rw`。`bots skills ls/read`、`bots tools ls/show/run` 与 `bots resolve` 同源；启动只注入精简 `<available_tools>` 索引，离线类型在 `runtime/types/tool.d.ts`。单 Bot、会话外查询与团队默认使用调用目录，`--cwd <dir>` 可覆盖；受控 `.herdr-bots/` 写限定在所属仓库，`bots memory` 仅写 `*.local.*`。
 - **托管命令**：`bots exec [--wait] -- <cmd...>` 默认后台执行慢构建/测试/服务，日志与原子元数据写入 `runtime/jobs/`；有 `hc` 时为 `kind=job` 子终端并自动 `--rm`，退出后向活跃本地 owner 发一行 `[JOB]`，`--wait` 透传退出码，`bots exec ls`/`log`/`stop` 管理任务。
-- **Board、任务与工作区**：`bots board` 提供单实例 Web UI、终端收件箱 TUI 与交流板；`bots board web` / `bots board tui` 复用同一服务并给出链接或接入 TUI，顶层 run 自动启用。侧栏手风琴含任务、收件箱（待处理/投递异常/已归档/全部）、制品、全局 `hc` 终端与工作区；工作区页有 `Bots & Teams`、`文件`、`Teams / Run` 三 Tab 并对齐 1240px。`bots task create/ls/show/handlers/handoff/reply/done/followup --json` 持久化任务，Bot 用 `taskHandler` 声明常驻或独占处理器，`defaultWorkspace` 决定自动路由起点；任务流（Task Feed）按最短列瀑布流展示，时间线（Timeline）只收录本任务事件/回复/征询，独占执行实时流式并在结束折叠，`bots ask --task-id` 让征询在时间线与收件箱共享同一条。只能由当前 Owner（核对 `HC_TERMINAL_ID`）移交，`ownerEpoch` 递增，有运行中 Worker 时默认拒绝并可用 `--force` 确认；启动/移交传 `BOTS_TASK_ID`/`BOTS_TASK_DIR`。`bots inbox` 提供轻量终端收件箱，`bots artifact` 托管制品到沙箱路由。Web UI 的 `文件` 视图惰性浏览与预览、按展开目录 SSE 租约刷新（批次/overflow 状态、ETag/304 缓存、虚拟键盘树、右键菜单），`快捷启动` 弹窗带实时 resolve 预检；目录悬停/右键与预览头共用预览弹窗，启动后同视图打开交互终端抽屉。
-- **防停转与稳定性**：用 `hc` 快照、ask 与 `bots.inbox_seq`/`progress_seq`/`nudged_seq`/`stalled_seq`/`state`/`run_stalled_sig` 恢复：等待集（waiting set：子代理、`kind=job`、ask、`reply_to` 流水线）空且空闲满窗口先发 `[HARNESS_NUDGE]`，仍静默给 owner 发 `[STALLED]`，异常退出立即 `[CRASHED]`，同 run 全员静止发去重 `[RUN_STALLED]`；`--no-board` 仅关集中监测。自动看板在任一工作区有 delivering Ask 或 routing/working 任务时保持运行，SSE 断线时 delivering 卡片标记离线/重连；前台 `bots board start` 保留宿主 `kind`，退出、SIGINT、SIGTERM 只清理自身临时标签。
+- **Board 与工作区**　顶层 run 自动启用单实例 Board。`bots board web` 复用 Web 服务，`bots board tui` 接入终端收件箱。侧栏含任务流（Task Feed）、收件箱、制品、全局 `hc` 终端和工作区。工作区页含 `Bots & Teams`、`文件` 和 `Teams / Run`，支持按目录 SSE 刷新、ETag 缓存、预览、快捷启动预检和终端抽屉。
+- **选定处理器**　`bots task handlers --json` 按工作区列出 `taskHandler` 声明，`defaultWorkspace` 在前。创建时必选 Handler（含 `router`），同名时用 `--workspace` 指明来源。目标无合适自有项时，可借用默认工作区的 Handler，用 `--cwd` 在目标目录独立启动，跟进和重试沿用该目录。`bots task ls` 在普通终端默认列出全部任务，在 Agent 会话默认只列自己负责的任务。用 `bots task ls --all` 查看全部。
+- **任务协作**　Agent 中只有当前 Owner 可移交，`ownerEpoch` 递增，有运行中的 Worker 时需 `--force` 确认。独占 Owner 和本任期运行中的绑定 Worker 用 `bots ask` 自动关联 `$BOTS_TASK_ID`，常驻 Owner 用 `bots ask --task-id <id>` 指定任务。Timeline 与收件箱共享答复，默认直达提问者。Worker 仍向启动者回报。
+- **防停转与稳定性**：用 `hc` 快照、ask 与 `bots.inbox_seq`/`progress_seq`/`nudged_seq`/`stalled_seq`/`state`/`run_stalled_sig` 恢复：等待集（waiting set：子代理、`kind=job`、ask、`reply_to` 流水线）空且空闲满窗口先发 `[HARNESS_NUDGE]`，仍静默给 owner 发 `[STALLED]`，异常退出立即 `[CRASHED]`，同 run 全员静止发去重 `[RUN_STALLED]`；`--no-board` 仅关集中监测。自动看板在任一工作区有 delivering Ask 或 working 任务时保持运行，SSE 断线时 delivering 卡片标记离线/重连；前台 `bots board start` 保留宿主 `kind`，退出、SIGINT、SIGTERM 只清理自身临时标签。
 - **协作与原生边界**：`bots reply` 封装 `[RESULT]`/`[BLOCKED]` 并校验活跃目标；`bots send` 路由 Pipeline/Mesh 与 `[HANDOFF]`；`bots close` 自底向上回收终端；`--reply-to <target>` 配合 `--bg`，纯 watcher 自动 `--rm`。Codex 恒传 `--disable multi_agent`，Pi 排除原生 subagent 工具，AGY `PreToolUse` 拦截 `ask_question`、`schedule`、`IsDaemon` 为真的 `run_command` 与带 `ArtifactMetadata` 的写文件，改为指引 `bots ask`/`bots exec`/`bots artifact`；普通命令与写入保持原权限。
 
 ## 工作区与可选全局命令
 
-工作区按显式 `--home <dir>` 或 `-g/--global`（互斥）、`$HERDR_BOTS_HOME`、最近祖先 `.herdr-bots/` 解析；普通项目跳过个人工作区。个人工作区位于 `~/.herdr-bots/`，用 `-g` 或 `--global` 显式选择，共享 Bot 写操作需 cwd 位于其内。
+工作区按显式 `--home` 或 `-g/--global`（互斥）、`$HERDR_BOTS_HOME`、最近祖先 `.herdr-bots/` 解析；个人工作区位于 `~/.herdr-bots/`，普通项目跳过，共享 Bot 写操作需 cwd 位于其内。
 
-仅在需要项目外 `bots` 命令时安装本地 Skill 私有 npm 包（无依赖、无安装钩子、禁止发布）。先检查 `npm prefix -g` 下的 `bots`/`bots.cmd`/`bots.ps1` 与包目录并备份冲突，绝不使用 `--force`：
+仅需项目外 `bots` 命令时安装本地 Skill 私有 npm 包（零依赖、无钩子、禁止发布）。先检查 `npm prefix -g` 下冲突文件并备份，禁止 `--force`：
 
 ```bash
 npm install -g --install-links <本地 Skill 目录>
@@ -55,12 +57,12 @@ npm uninstall -g herdr-bots
 
 | 目的 | 预览 | 执行 |
 | --- | --- | --- |
-| 长期对话 | `bots resolve console --cwd . --json` | `bots run console --cwd .` |
+| 长期对话 | `bots resolve implementer --cwd . --json` | `bots run implementer --cwd .` |
 | 推进单个项目 | `bots resolve coordinator --cwd . --json` | `bots run coordinator --cwd .` |
-| 创建/调用 Bot | `bots init reviewer --mode ro --spawn forbidden` | `bots run reviewer --cwd .` |
+| 创建/调用 Bot | `bots init reviewer --mode ro --spawn false` | `bots run reviewer --cwd .` |
 | 配置启动 | `bots config <bot> --json` / `bots config --role <team/role>` | `bots config --edit` |
 | 查看技能/工具 | `bots skills ls --json` / `bots tools ls --all --json` | `bots skills read <name>` / `bots tools run <name> --input <json>` |
-| 任务与处理器 | `bots task handlers --json` / `bots task show --task-id <id> --json` | `bots task create --title "..." [--handler <name>]` / `bots task handoff <handler> --task-id <id>` |
+| 任务与处理器 | `bots task handlers --json` / `bots task show --task-id <id> --json` | `bots task create --title "..." --handler <name> [--workspace <dir>] [--cwd <dir>]` / `bots task handoff <handler> --task-id <id> --workspace <source> --cwd <target>` |
 | 记忆 | `bots repo path --repo .` / `bots memory path <bot>` | `bots repo write` / `bots memory write` |
 | 团队 | `bots team resolve <team> --all --cwd . --json` | `bots team run <team> --cwd .` |
 | 异步派发 | `bots resolve <bot> --cwd . --scope s1 --task "..." --bg --async --json` | `bots run <bot> ... --bg --async` |

@@ -13,7 +13,7 @@ const PNG_BYTES = Buffer.concat([
 function writeBot(home: string, name: string, spec: Record<string, unknown>) {
   const dir = join(home, ".herdr-bots", "bots", name);
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, "bot.jsonc"), JSON.stringify({ mode: "rw", spawn: "forbidden", ...spec }, null, 2));
+  writeFileSync(join(dir, "bot.jsonc"), JSON.stringify({ mode: "rw", spawn: false, ...spec }, null, 2));
   writeFileSync(join(dir, "AGENTS.md"), `# ${name}\n`);
 }
 
@@ -110,6 +110,21 @@ async function createTask(fixture: Awaited<ReturnType<typeof createOfflineUi>>, 
   return response.json;
 }
 
+test("publish modal explains an empty catalog and blocks task creation", async t => {
+  const fixture = await createOfflineUi(t);
+  const { env } = fixture;
+  await openTasks(fixture);
+  const modal = await openPublish(fixture);
+  await waitFor("scan completed", () => env.findByAttribute("data-task-handler-group", "default"));
+  assert.match(modal.textContent, /没有可用的 Handler/);
+  await setInput(env, env.findByAttribute("data-task-title-input", "true")!, "无处理器任务");
+  const submit = env.findByAttribute("data-task-publish-submit", "true")!;
+  assert.equal(submit.disabled, true);
+  env.click(submit);
+  assert.deepEqual((await api(fixture, "/api/tasks")).json.tasks, []);
+  assert.equal(fixture.launchCalls.length, 0);
+});
+
 test("publish modal discovers live handlers, uploads and pastes attachments and launches the chosen handler", async t => {
   const fixture = await createOfflineUi(t, { viewportWidth: 1400 });
   const { env, work: home } = fixture;
@@ -129,13 +144,14 @@ test("publish modal discovers live handlers, uploads and pastes attachments and 
     env.findByAttribute("data-task-handler-select", "true") as HTMLSelectElement | null);
   const defaultGroup = await waitFor("default handler group", () => env.findByAttribute("data-task-handler-group", "default"));
   const otherGroup = await waitFor("other handler group", () => env.findByAttribute("data-task-handler-group", "other"));
-  assert.equal(defaultGroup.querySelector(`[data-handler-option="${home}::router"]`), null,
-    "default router is represented by auto-route and not duplicated");
+  assert.ok(defaultGroup.querySelector(`[data-handler-option="${home}::router"]`));
   assert.ok(defaultGroup.querySelector(`[data-handler-option="${home}::supervisor"]`), "default supervisor option is grouped");
   assert.ok(otherGroup.querySelector(`[data-handler-option="${second}::worker"]`), "second workspace handler is grouped");
   assert.ok(otherGroup.querySelector(`[data-handler-option="${second}::router"]`), "same-name router keeps workspace identity");
-  assert.ok(modal.querySelector('[data-task-route-auto="true"]'));
-  assert.equal(handlerSelect.value, "", "auto-route is selected by default");
+  assert.match(modal.textContent, /选择已注册工作区的 Handler 处理此任务/);
+  assert.doesNotMatch(modal.textContent, /自动路由/);
+  assert.equal(handlerSelect.value, `${home}::router`, "first available handler selected");
+  assert.equal(handlerSelect.querySelectorAll("option").length, 4, "no duplicated fallback or implicit options");
   env.click(env.findByAttribute("data-task-publish-close", "true")!);
   await waitFor("publish modal closed", () => env.findByAttribute("data-task-publish-modal", "true") === null);
 
@@ -215,23 +231,28 @@ test("publish modal discovers live handlers, uploads and pastes attachments and 
   assert.deepEqual(Buffer.from(await served.arrayBuffer()), PNG_BYTES);
 
   modal = await openPublish(fixture);
-  await setInput(env, env.findByAttribute("data-task-title-input", "true")!, "自动路由任务");
-  await setInput(env, env.findByAttribute("data-task-prompt-input", "true")!, "交给默认工作区路由");
-  const autoSelect = env.findByAttribute("data-task-handler-select", "true") as any;
-  assert.equal(autoSelect.value, "");
+  const select = env.findByAttribute("data-task-handler-select", "true") as HTMLSelectElement;
+  await waitFor("last selection restored", () => select.value === `${second}::worker`);
+  writeBot(second, "worker", { description: "No longer a handler" });
+  env.click(modal.querySelector('[title="重新扫描已注册工作区"]')!);
+  await waitFor("stale selection replaced", () => select.value === `${home}::router`);
+  env.localStorage.setItem = () => { throw new Error("Storage full"); };
+  await setInput(env, env.findByAttribute("data-task-title-input", "true")!, "指定路由任务");
   env.click(env.findByAttribute("data-task-publish-submit", "true")!);
-  await waitFor("auto route card", () => env.findAll(
+  await waitFor("router task card", () => env.findAll(
     env.root, element => element.getAttribute("data-task-card-title") === "true"
-      && element.textContent?.trim() === "自动路由任务",
+      && element.textContent?.trim() === "指定路由任务",
   )[0]);
-  const afterAuto = await api(fixture, "/api/tasks");
-  const routed = (afterAuto.json.tasks as Array<Record<string, any>>).find(entry => entry.title === "自动路由任务")!;
-  assert.equal(routed.status, "routing");
-  assert.equal(routed.timeline.some((event: any) => event.kind === "created" && event.route === "router"), true);
-  assert.equal(routed.roles.find((role: any) => role.role === "owner" && role.active).name, "router");
+  const afterRouter = await api(fixture, "/api/tasks");
+  const routed = (afterRouter.json.tasks as Array<Record<string, any>>).find(entry => entry.title === "指定路由任务")!;
+  assert.equal(routed.status, "working");
+  assert.ok(!("route" in routed.timeline[0]));
+  const router = routed.roles.find((role: any) => role.role === "owner" && role.active);
+  assert.deepEqual([router.name, router.workspace], ["router", home]);
   assert.equal(fixture.launchCalls.at(-1)!.target, "router");
 
   // Client and server attachment rejections stay visible in the modal and never create a task.
+  env.localStorage.getItem = () => { throw new Error("Storage blocked"); };
   modal = await openPublish(fixture);
   const badInput = env.findByAttribute("data-task-attachment-input", "true") as any;
   badInput.files = [uploadFile("page.html", "text/html", Buffer.from("<script></script>"))];
@@ -309,15 +330,15 @@ test("task feed filters, live SSE updates, masonry columns, split detail follow-
   });
   assert.equal(doneResponse.status, 200, doneResponse.text);
 
-  const routingTask = await createTask(fixture, { title: "自动路由任务", prompt: "路由中" });
-  for (const id of [waitingTask.id, doneTask.id, routingTask.id]) {
+  const routerTask = await createTask(fixture, { title: "指定路由任务", handler: "router", workspace: fixture.work });
+  for (const id of [waitingTask.id, doneTask.id, routerTask.id]) {
     await waitFor(`task ${id} appears`, () => env.findByAttribute("data-task-card", id), 8000);
   }
 
   const visibleIds = () => env.findAll(env.root, element => element.hasAttribute("data-task-card"))
     .map(element => element.getAttribute("data-task-card"));
   assert.deepEqual(new Set(visibleIds()), new Set([
-    imageTask.id, plainTask.id, waitingTask.id, doneTask.id, routingTask.id,
+    imageTask.id, plainTask.id, waitingTask.id, doneTask.id, routerTask.id,
   ]));
 
   const clickFilter = async (key: string) => {
@@ -328,7 +349,7 @@ test("task feed filters, live SSE updates, masonry columns, split detail follow-
   await clickFilter("waiting");
   assert.deepEqual(visibleIds(), [waitingTask.id]);
   await clickFilter("live");
-  assert.deepEqual(new Set(visibleIds()), new Set([imageTask.id, plainTask.id, routingTask.id]));
+  assert.deepEqual(new Set(visibleIds()), new Set([imageTask.id, plainTask.id, routerTask.id]));
   await clickFilter("done");
   assert.deepEqual(visibleIds(), [doneTask.id]);
   await clickFilter("all");
@@ -359,6 +380,7 @@ test("task feed filters, live SSE updates, masonry columns, split detail follow-
   await waitFor("image lightbox closed on Escape", () => env.findByAttribute("data-task-image-lightbox", "true") === null);
   assert.ok(env.findByAttribute("data-task-detail-modal", "true"), "Escape from lightbox keeps detail modal open");
   assert.match(detail.textContent, /检查截图/);
+  assert.doesNotMatch(detail.textContent, /自动路由|跳过 Router|路由中/);
   assert.ok(detail.querySelector('[data-task-event="owner"]'));
   assert.ok(detail.querySelector('[data-task-owner-terminal="t9911"]'), "owner name opens the terminal drawer");
 

@@ -3,7 +3,7 @@
   "description": "Edit Chinese and English copy, READMEs and technical docs while preserving voice and facts.",
   "role": "editor",
   "mode": "rw",
-  "spawn": "forbidden",
+  "spawn": false,
   "inheritCwdContext": true,
   "includeBotsSkill": false,
   "skills": []

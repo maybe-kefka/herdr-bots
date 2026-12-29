@@ -275,7 +275,7 @@ export abstract class BoardServerTaskRoutes extends BoardServerWorkspaceRoutes {
       prompt,
       summary: stringField(body, "summary") ?? "",
       scope: stringField(body, "scope"),
-      handler: stringField(body, "handler") ?? stringField(body, "bot"),
+      handler: stringField(body, "handler") ?? "",
       handlerWorkspace: stringField(body, "workspace"),
       originWorkspace: optionalStringField(body, "originWorkspace") ?? this.home,
       cwd: stringField(body, "cwd"),
@@ -306,6 +306,7 @@ export abstract class BoardServerTaskRoutes extends BoardServerWorkspaceRoutes {
         taskId,
         target,
         targetWorkspace: stringField(body, "workspace"),
+        cwd: stringField(body, "cwd"),
         force: body.force === true,
         actor,
       });

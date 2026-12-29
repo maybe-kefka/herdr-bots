@@ -3,7 +3,7 @@
   "description": "Own software delivery, review and release for one project as a resident task handler",
   "role": "supervisor",
   "mode": "rw",
-  "spawn": "allowed",
+  "spawn": "self",
   "inheritCwdContext": true,
   "skills": [],
   "taskHandler": {

@@ -4,6 +4,7 @@ import type { Dirent } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
 import { loadConfig } from "../../config/local-config.js";
 import { cliEntryPath } from "../../workspace/paths.js";
+import { SPAWN_TEAM_REF_RE } from "../../workspace/spawn-policy.js";
 import { parseTaskHandler } from "../../workspace/task-handler.js";
 import { canonicalPath, isRecord } from "./paths.js";
 
@@ -84,7 +85,13 @@ function parseBot(raw: unknown): WorkspaceCatalogBot | null {
   if (typeof name !== "string" || !IDENTIFIER.test(name)) return null;
   if (mode !== "ro" && mode !== "rw") return null;
   if (source !== "shared" && source !== "local") return null;
-  if (spawn !== "allowed" && spawn !== "forbidden") return null;
+  if (typeof spawn !== "string") return null;
+  const spawnPolicy = spawn === "forbidden" || spawn === "false"
+    ? "forbidden"
+    : spawn === "allowed" || spawn === "true" || spawn === "self" || spawn === "global" || spawn === "allowlist"
+      ? "allowed"
+      : null;
+  if (!spawnPolicy) return null;
   let taskHandler;
   try {
     taskHandler = parseTaskHandler(raw.taskHandler, "taskHandler");
@@ -96,7 +103,7 @@ function parseBot(raw: unknown): WorkspaceCatalogBot | null {
     description: typeof description === "string" ? description : "",
     mode,
     source,
-    spawn,
+    spawn: spawnPolicy,
     ...(taskHandler ? { taskHandler } : {}),
   };
 }
@@ -109,7 +116,9 @@ function parseTeamRoles(raw: unknown): WorkspaceCatalogTeamRole[] | null {
     const { bot, mode, spawn } = value;
     if (typeof bot !== "string" || !bot.trim() || bot.includes("\0")) continue;
     if (mode !== "ro" && mode !== "rw") continue;
-    if (!Array.isArray(spawn) || spawn.some(entry => typeof entry !== "string" || !IDENTIFIER.test(entry))) continue;
+    if (!Array.isArray(spawn) || spawn.some(entry =>
+      typeof entry !== "string" || (!IDENTIFIER.test(entry) && !SPAWN_TEAM_REF_RE.test(entry))
+    )) continue;
     roles.push({ name, bot: bot.trim(), mode, spawn: [...spawn] });
   }
   roles.sort((a, b) => a.name.localeCompare(b.name));

@@ -1,10 +1,12 @@
 import { loadConfig, resolveBoardConfig } from "../../config/local-config.js";
 import { listBotsWithErrors } from "../../workspace/registry.js";
 import type {
-  TaskHandlerCatalogInput, TaskHandlerCatalogPayload, TaskHandlerEntry, TaskHandlerIssue,
+  TaskHandlerCatalogInput, TaskHandlerCatalogPayload, TaskHandlerEntry, TaskHandlerIssue, TaskHandlerWorkspaceGroup,
 } from "../shared/task-handlers.js";
-import { boardPaths, canonicalPath, isDirectory, sameBoardHome } from "./paths.js";
+import { boardPaths, canonicalPath, isDirectory } from "./paths.js";
 import { WorkspaceRegistry } from "./workspaces.js";
+
+export type { TaskHandlerCatalogPayload, TaskHandlerEntry } from "../shared/task-handlers.js";
 
 function issueMessage(error: unknown): string {
   const raw = error instanceof Error ? error.message : String(error);
@@ -22,37 +24,35 @@ function orderedWorkspaces(input: TaskHandlerCatalogInput): string[] {
     result.push(workspace);
   };
   add(input.defaultWorkspace);
-  for (const workspace of input.workspaces) {
-    if (sameBoardHome(workspace, input.defaultWorkspace)) continue;
-    add(workspace);
-  }
+  for (const workspace of input.workspaces) add(workspace);
   return result;
 }
 
 // 实时扫描已注册工作区中的 taskHandler 声明；默认工作区排前，handler 按名称稳定排序。
-export function scanTaskHandlers(
-  input: TaskHandlerCatalogInput,
-  options: { strict?: boolean } = {},
-): TaskHandlerCatalogPayload {
-  const handlers: TaskHandlerEntry[] = [];
+export function scanTaskHandlers(input: TaskHandlerCatalogInput): TaskHandlerCatalogPayload {
+  const workspaces: TaskHandlerWorkspaceGroup[] = [];
   const issues: TaskHandlerIssue[] = [];
   for (const workspace of orderedWorkspaces(input)) {
+    const isDefault = workspace === input.defaultWorkspace;
+    const ownHandlers: TaskHandlerEntry[] = [];
+    workspaces.push({
+      path: workspace, isDefault, ownHandlers,
+      defaultFallbackHandlers: isDefault ? [] : workspaces[0].ownHandlers,
+    });
     if (!isDirectory(workspace)) {
       issues.push({ workspace, message: "workspace directory not found" });
       continue;
     }
     const { bots, failures } = listBotsWithErrors({ homeDir: workspace });
-    if (failures.length > 0) {
-      if (options.strict) throw failures[0].error;
-      for (const failure of failures) {
-        issues.push({ workspace, message: `${failure.name}: ${issueMessage(failure.error)}` });
-      }
+    for (const failure of failures) {
+      issues.push({ workspace, message: `${failure.name}: ${issueMessage(failure.error)}` });
     }
     for (const bot of bots) {
       if (!bot.taskHandler) continue;
-      handlers.push({
+      ownHandlers.push({
         name: bot.name,
         workspace,
+        origin: isDefault ? "default" : "workspace",
         session: bot.taskHandler.session,
         capabilities: [...bot.taskHandler.capabilities],
         mode: bot.mode,
@@ -62,7 +62,7 @@ export function scanTaskHandlers(
   }
   return {
     defaultWorkspace: input.defaultWorkspace,
-    handlers,
+    workspaces,
     ...(issues.length > 0 ? { issues } : {}),
   };
 }
@@ -79,13 +79,10 @@ export function createHomeWorkspaceRegistry(home: string): WorkspaceRegistry {
   return registry;
 }
 
-export function collectTaskHandlerCatalog(
-  home: string,
-  options: { strict?: boolean } = {},
-): TaskHandlerCatalogPayload {
+export function collectTaskHandlerCatalog(home: string): TaskHandlerCatalogPayload {
   const snapshot = createHomeWorkspaceRegistry(home).snapshot();
   return scanTaskHandlers({
     defaultWorkspace: snapshot.defaultWorkspace,
     workspaces: snapshot.workspaces,
-  }, options);
+  });
 }
