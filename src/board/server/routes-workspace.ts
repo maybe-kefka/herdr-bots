@@ -2,7 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { resolve } from "node:path";
 import {
   answerBoardItemEntry, BoardFilePreviewError, listTasks, readBoardFilePreview, readBoardFileRaw,
-  readBoardItem, readTaskOrNull, writeBoardItem,
+  readBoardItem, readTaskOrNull, tryDeliverBoardItem,
 } from "../store/index.js";
 import type { BoardItem } from "../store/types.js";
 import type { TaskRecord } from "../shared/tasks.js";
@@ -236,25 +236,11 @@ export abstract class BoardServerWorkspaceRoutes extends BoardServerLaunchRoutes
           sendJson(res, 400, { error: "invalid replyTo terminal" });
           return true;
         }
-        item = {
-          ...item,
-          delivery: {
-            status: "delivering",
-            target: body.replyTo.trim(),
-            attempts: item.delivery?.attempts ?? 0,
-          },
-        };
-      } else {
-        item = {
-          ...item,
-          delivery: {
-            status: "delivering",
-            target: item.delivery?.target ?? item.replyTo ?? null,
-            attempts: item.delivery?.attempts ?? 0,
-          },
-        };
       }
-      const updated = writeBoardItem(registered, item);
+      const updated = tryDeliverBoardItem(registered, item.id, {
+        env: this.env, hc: this.hcEnabled, waitMs: 0, retry: true,
+        target: typeof body.replyTo === "string" ? body.replyTo : undefined,
+      });
       this.syncActiveWork();
       this.broadcastItems();
       sendJson(res, 200, { item: updated });

@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { parseHcCliResult, type HcOutput } from "./hc-cli-result.js";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
@@ -60,11 +61,20 @@ export function hcBoardTerminals(options: HcExecOptions = {}) {
   return available ? [...merged.values()] : null;
 }
 
+export interface HcProbeOptions extends HcExecOptions {
+  execute?: (args: string[]) => HcOutput;
+}
+
+export function hcProbeTerminal(id: string, options: HcProbeOptions = {}) {
+  if (!/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(id)) {
+    return { result: null, error: "Invalid terminal address", errorKind: "invalid_params" };
+  }
+  const args = ["get", id, "--json"];
+  return parseHcCliResult(options.execute ? options.execute(args) : hcRun(args, options));
+}
+
 export function hcGetTerminal(id: string, options: HcExecOptions = {}): Record<string, unknown> | null {
-  if (!/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(id)) return null;
-  const res = hcRun(["get", id, "--json"], options);
-  if (res.error || res.status !== 0) return null;
-  const parsed = parseHcJson<Record<string, unknown>>(res.stdout);
-  return isRecord(parsed) ? parsed : null;
+  const { result } = hcProbeTerminal(id, options);
+  return isRecord(result) ? result : null;
 }
 

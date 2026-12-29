@@ -1,6 +1,6 @@
 import {
   answerBoardItemEntry, baseUrlFor, discoverBoard, listBoardItems, postBoardJson, readBoardItem,
-  spawnDetachedDelivery, tokenUrlFor, tryDeliverBoardItem, writeBoardItem,
+  tokenUrlFor, tryDeliverBoardItem,
   type BoardItem, type BoardServerInfo,
 } from "../store/index.js";
 import type { BoardTerminalView } from "../shared/terminal-types.js";
@@ -189,31 +189,12 @@ export function createOfflineBoardTuiSource(home: string, env: NodeJS.ProcessEnv
     },
     async submitAnswers(item, answers) {
       answerBoardItemEntry(home, item.id, answers);
-      const attempted = tryDeliverBoardItem(home, item.id, { env });
-      if (attempted.delivery.status === "delivering") spawnDetachedDelivery(home, item.id);
-      return attempted;
+      return tryDeliverBoardItem(home, item.id, { env });
     },
     async deliverItem(item, replyTo) {
-      let current = readBoardItem(home, item.id);
+      const current = readBoardItem(home, item.id);
       if (current.status !== "answered") throw new BoardTuiHttpError("item has not been answered yet", 409);
-      if (replyTo) {
-        current = writeBoardItem(home, {
-          ...current,
-          delivery: { status: "delivering", target: replyTo, attempts: current.delivery?.attempts ?? 0 },
-        });
-      } else if (current.delivery?.status !== "delivering") {
-        current = writeBoardItem(home, {
-          ...current,
-          delivery: {
-            status: "delivering",
-            target: current.delivery?.target ?? current.replyTo ?? null,
-            attempts: current.delivery?.attempts ?? 0,
-          },
-        });
-      }
-      const delivered = tryDeliverBoardItem(home, item.id, { env, ...(replyTo ? { target: replyTo } : {}) });
-      if (delivered.delivery.status === "delivering") spawnDetachedDelivery(home, item.id);
-      return delivered;
+      return tryDeliverBoardItem(home, item.id, { env, target: replyTo, retry: true });
     },
     subscribe(handlers) {
       handlers.onState("offline");

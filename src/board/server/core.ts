@@ -393,28 +393,28 @@ export abstract class BoardServerCore {
     this.unifiedDeliveryTimer.unref?.();
   }
 
+  private pendingAnswers = new Set<string>();
   protected processOnce(): void {
+    const pending = new Set<string>();
+    let changed = false;
     for (const workspace of [...this.workspaces]) {
       let items: BoardItem[];
       try { items = listBoardItems(workspace); } catch { continue; }
       for (const item of items) {
-        if (item.status !== "answered") continue;
-        if (item.delivery?.status !== "delivering") continue;
-        let updated: BoardItem;
-        try {
-          updated = tryDeliverBoardItem(workspace, item.id, { env: this.env, hc: this.hcEnabled });
-        } catch {
+        const key = workspace + "/" + item.id;
+        if (item.delivery?.status !== "delivering") {
+          if (this.pendingAnswers.has(key)) changed = true;
           continue;
         }
-        if (updated.delivery.status !== item.delivery.status ||
-            updated.delivery.attempts !== item.delivery.attempts ||
-            updated.delivery.deliveredAt !== item.delivery.deliveredAt ||
-            updated.delivery.error !== item.delivery.error) {
-          this.syncActiveWork();
-          this.broadcastItems();
-        }
+        try {
+          const updated = tryDeliverBoardItem(workspace, item.id, { env: this.env, hc: this.hcEnabled, waitMs: 0 });
+          if (updated.delivery.status === "delivering") pending.add(key);
+          if (updated.delivery.status !== item.delivery.status || updated.delivery.id !== item.delivery.id) changed = true;
+        } catch { continue; }
       }
     }
+    this.pendingAnswers = pending;
+    if (changed) { this.syncActiveWork(); this.broadcastItems(); }
   }
 
   processDeliveries(): void {

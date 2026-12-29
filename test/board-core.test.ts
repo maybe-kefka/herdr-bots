@@ -376,3 +376,76 @@ test("bots inbox reads, validates, saves and delivers answers through shared log
   assert.equal(state.delivery.status, "delivery_failed");
   assert.match(state.delivery.error ?? "", /not live/);
 });
+
+test("offline inbox exits while a draft waits and Board keeps the same claim through lock expiry", async t => {
+  const { root, home } = fixture(t);
+  const fake = installFakeHc(root);
+  const env = fake.env(cleanEnv());
+  const draftFile = join(root, "draft");
+  writeFileSync(draftFile, "unfinished");
+  fake.update(state => state.terminals.push(
+    { address: "t1", name: "writer", state: "live", status: "idle", draftFile },
+    { address: "t2", state: "live", status: "idle" },
+  ));
+  const ask = (replyTo: string) => createBoardItem({
+    home, title: "Approve?", replyTo, fields: [parseFieldSpec("ok:boolean:OK:required")], env,
+  });
+  const first = ask("writer");
+  const cli = runCli(["inbox", "reply", first.id, "--home", home, "--answer", "ok=true", "--json"], home, env);
+  assert.equal(cli.status, 0, cli.stderr);
+  const queued = JSON.parse(cli.stdout).delivery;
+  assert.equal(queued.status, "delivering");
+  assert.ok(queued.id);
+  assert.equal(queued.attempts, 0);
+  const second = ask("t2");
+  saveBoardAnswers(home, second.id, { ok: true });
+  const oldLock = join(home, ".herdr-bots", "runtime", "board", "items", first.id + ".deliver.lock");
+  writeFileSync(oldLock, JSON.stringify({ pid: 2147483647, at: Date.now() - 360_000 }));
+  const server = createBoardServer({ home, host: "127.0.0.1", port: 0, env, hcEnabled: true, deliveryIntervalMs: 50 });
+  const info = await server.start();
+  t.after(() => server.stop());
+  const waitDelivered = async (id: string) => {
+    for (let i = 0; i < 100; i++) {
+      const delivery = readBoardItem(home, id).delivery;
+      if (delivery.status === "delivered") return delivery;
+      await new Promise(resolve => setTimeout(resolve, 30));
+    }
+    assert.fail("delivery timeout");
+  };
+  assert.equal((await waitDelivered(second.id)).attempts, 1);
+  const response = await fetch(info.url + "/api/items/deliver", {
+    method: "POST", headers: { Authorization: "Bearer " + info.token, "Content-Type": "application/json" },
+    body: JSON.stringify({ home, id: first.id }),
+  });
+  assert.equal(response.status, 200);
+  const current = tryDeliverBoardItem(home, first.id, { env });
+  assert.equal(current.delivery.id, queued.id);
+  assert.equal(current.delivery.attempts, 0);
+  rmSync(draftFile);
+  assert.equal((await waitDelivered(first.id)).attempts, 1);
+  const sends = fake.logs().filter(entry => entry.cmd === "send" && entry.args.includes("t1"));
+  assert.equal(sends.length, 1);
+});
+
+test("an old live lock protects claim publication and an uncertain Ask stays closed to resubmission", t => {
+  const { root, home } = fixture(t);
+  const fake = installFakeHc(root);
+  const env = fake.env({ ...cleanEnv(), BOTS_BOARD_DELIVERY_TIMEOUT_MS: "600" });
+  const draftFile = join(root, "typing");
+  writeFileSync(draftFile, "draft");
+  fake.update(state => state.terminals.push({ address: "t1", state: "live", status: "idle", draftFile }));
+  const item = createBoardItem({ home, title: "Test", replyTo: "t1", fields: [parseFieldSpec("ok:boolean:OK")], env });
+  saveBoardAnswers(home, item.id, { ok: true });
+  const lock = join(home, ".herdr-bots", "runtime", "board", "items", item.id + ".deliver.lock");
+  writeFileSync(lock, JSON.stringify({ pid: process.pid, at: Date.now() - 360_000 }));
+  assert.equal(tryDeliverBoardItem(home, item.id, { env }).delivery.id, undefined);
+  assert.equal(fake.logs().length, 0);
+  rmSync(lock);
+  const failed = tryDeliverBoardItem(home, item.id, { env, waitMs: 2000 });
+  assert.equal(failed.delivery.outcome, "unknown");
+  assert.equal(failed.delivery.status, "delivery_failed");
+  assert.equal(failed.delivery.attempts, 1);
+  rmSync(draftFile);
+  assert.equal(tryDeliverBoardItem(home, item.id, { env, retry: true }).delivery.id, failed.delivery.id);
+  assert.equal(fake.logs().filter(entry => entry.cmd === "send").length, 1);
+});

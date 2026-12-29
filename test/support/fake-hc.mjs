@@ -201,6 +201,12 @@ if (command === "send") {
     process.exit(1);
   }
   const status = terminal.status && typeof terminal.status === "object" ? terminal.status.state : terminal.status;
+  if (terminal.draftFile) {
+    const deadline = Date.now() + 10000;
+    while (fs.existsSync(terminal.draftFile) && Date.now() < deadline) {
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+    }
+  }
   if (options.flags.if && status !== options.flags.if) {
     process.stdout.write(JSON.stringify({ error: { kind: "status_mismatch", message: target + " is " + status + ", not " + options.flags.if } }) + "\n");
     process.exit(10);

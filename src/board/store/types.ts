@@ -17,6 +17,8 @@ export interface BoardField {
 export type BoardDeliveryStatus = "pending" | "delivering" | "delivered" | "delivery_failed";
 
 export interface BoardDelivery {
+  id?: string;
+  outcome?: "delivered" | "fatal" | "retryable" | "unknown";
   status: BoardDeliveryStatus;
   target: string | null;
   attempts: number;

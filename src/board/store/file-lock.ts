@@ -1,25 +1,33 @@
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { linkSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { isPidAlive } from "./discovery.js";
 import { readJsonFile } from "./paths.js";
 
-// Best-effort cross-process lock for board item answer/delivery mutations.
+interface LockOwner { pid: number; token: string }
+
+// Publish a fully written owner in one exclusive operation. A live process may be paused indefinitely.
 export function acquireFileLock(lockFile: string): (() => void) | null {
   mkdirSync(dirname(lockFile), { recursive: true, mode: 0o700 });
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      writeFileSync(lockFile, JSON.stringify({
-        pid: process.pid, at: Date.now(),
-      }), { encoding: "utf8", flag: "wx", mode: 0o600 });
-      return () => rmSync(lockFile, { force: true });
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") return null;
-      const holder = readJsonFile<{ pid?: number; at?: number }>(lockFile);
-      const stale = !holder || typeof holder.pid !== "number" || !isPidAlive(holder.pid) ||
-        Date.now() - Number(holder.at ?? 0) > 5 * 60_000;
-      if (!stale) return null;
-      rmSync(lockFile, { force: true });
+  const token = randomUUID();
+  const temp = `${lockFile}.${token}.tmp`;
+  try {
+    writeFileSync(temp, JSON.stringify({ pid: process.pid, token }), { flag: "wx", mode: 0o600 });
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        linkSync(temp, lockFile);
+        return () => {
+          if (readJsonFile<LockOwner>(lockFile)?.token === token) rmSync(lockFile, { force: true });
+        };
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+        const holder = readJsonFile<LockOwner>(lockFile);
+        if (holder && isPidAlive(holder.pid)) return null;
+        rmSync(lockFile, { force: true });
+      }
     }
+    return null;
+  } finally {
+    rmSync(temp, { force: true });
   }
-  return null;
 }

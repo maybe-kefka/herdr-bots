@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import {
   answerBoardItemEntry, answersFromPairs, formatAnswerValue, listBoardItems, postBoardJson,
-  readBoardItem, spawnDetachedDelivery, tryDeliverBoardItem, type BoardItem, type BoardServerInfo,
+  readBoardItem, tryDeliverBoardItem, type BoardItem, type BoardServerInfo,
 } from "../board/store/index.js";
 import { discoverWorkspaceBoard, registerBoardWorkspace } from "../board/lifecycle/index.js";
 import { resolveBotsPaths } from "../workspace/paths.js";
@@ -153,13 +153,7 @@ export function registerInboxCommand(program: Command): void {
           await registerBoardWorkspace(boardInfo, home);
         }
       }
-      if (opts.send !== false && saved.delivery.status === "delivering") {
-        if (boardInfo) {
-          await postBoardJson(boardInfo, "POST", "/api/items/notify", { home, id: saved.id }, 4000);
-        } else {
-          spawnDetachedDelivery(home, id);
-        }
-      } else if (saved.taskId && boardInfo) {
+      if (boardInfo) {
         await postBoardJson(boardInfo, "POST", "/api/items/notify", { home, id: saved.id }, 4000);
       }
       if (opts.json) {
@@ -168,7 +162,7 @@ export function registerInboxCommand(program: Command): void {
       }
       printItem(saved);
       if (saved.delivery.status === "delivering") {
-        console.log("Delivery is queued until the reply terminal becomes idle.");
+        console.log(`Delivery queued${saved.delivery.id ? ` (${saved.delivery.id})` : ""}.`);
       }
     });
 }
