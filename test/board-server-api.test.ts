@@ -6,11 +6,10 @@ import test from "node:test";
 import {
   BOARD_PREVIEW_LIMIT, createBoardItem, parseFieldSpec, readBoardServerInfo,
 } from "../dist/board/store/index.js";
-import { createBoardServer, type BoardServerController } from "../dist/board/server/index.js";
 import { stopBoard } from "../dist/board/lifecycle/index.js";
 import { installFakeHc } from "./support/fake-hc.mjs";
 import {
-  attachTestEnv, cleanEnv, fixture, openSse, request, startController, waitFor,
+  attachTestEnv, cleanEnv, fixture, onBoardCleanup, openSse, request, startController, waitFor,
 } from "./support/board-server.ts";
 
 test("health is minimal, browser auth exchanges token for an HttpOnly cookie, and api routes require auth", async t => {
@@ -145,6 +144,7 @@ test("item submit validates answers, saves atomically and SSE pushes item update
     fields: [parseFieldSpec("note:text:Note:required"), parseFieldSpec("pick:select:Pick:a,b:required"), parseFieldSpec("ok:boolean:OK:required")],
   });
   const abort = new AbortController();
+  onBoardCleanup(t, () => abort.abort());
   const streamResponse = await fetch(`${info.url}/api/events`, {
     headers: { Authorization: `Bearer ${info.token}` },
     signal: abort.signal,
@@ -302,8 +302,7 @@ test("background delivery queues working terminals, retries blocked/exited targe
 
 test("stop removes server.json and shutdown route closes the instance", async t => {
   const { home } = fixture(t);
-  const controller: BoardServerController = createBoardServer({ home, host: "127.0.0.1", port: 0, hcEnabled: false, env: cleanEnv() });
-  const info = await controller.start();
+  const { controller, info } = await startController(t, { home, hcEnabled: false, env: cleanEnv() });
   assert.equal(readBoardServerInfo(home)?.pid, process.pid);
   const response = await request(info, "/api/shutdown", { method: "POST" });
   assert.equal(response.status, 200);
@@ -362,7 +361,7 @@ test("SSE frames carry reason reset for initial full snapshots and update for in
   const fake = installFakeHc(root);
   const env = attachTestEnv(fake);
   const { info } = await startController(t, { home, hcEnabled: true, pollIntervalMs: 5000, deliveryIntervalMs: 5000, env });
-  const sse = await openSse(info, "/api/events");
+  const sse = await openSse(info, "/api/events", t);
   const ready = await sse.nextEvent("ready");
   assert.equal((ready.json as { reason?: string }).reason, "reset");
   const workspaces = await sse.nextEvent("workspaces");

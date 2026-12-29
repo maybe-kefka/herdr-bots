@@ -66,7 +66,7 @@ test("preloading the test environment clears inherited variables and keeps later
   assert.equal(result.status, 0, result.stderr || result.stdout);
 });
 
-function runnerFixture(t: TestContext, concurrency = "2") {
+function runnerFixture(t: TestContext, concurrency = "2", timeoutMs?: string) {
   const root = temporary(t);
   const dir = join(root, "test");
   mkdirSync(join(dir, "support"), { recursive: true });
@@ -93,7 +93,7 @@ function runnerFixture(t: TestContext, concurrency = "2") {
   function run(...args: string[]) {
     writeFileSync(record, "");
     const env = { ...process.env, BOTS_CURRENT_BOT: "host", HERDR_BOTS_HOME: "host", BOTS_BOARD_PORT: "4317",
-      HC_TERMINAL_ID: "host", HC_SCOPE: "host", BOTS_TEST_CONCURRENCY: concurrency };
+      HC_TERMINAL_ID: "host", HC_SCOPE: "host", BOTS_TEST_CONCURRENCY: concurrency, BOTS_TEST_TIMEOUT_MS: timeoutMs };
     const result = spawnSync(process.execPath, [join(PACKAGE_ROOT, "scripts/run-tests.mjs"), ...args], {
       cwd: root, env, encoding: "utf8", timeout: 30000,
     });
@@ -116,6 +116,43 @@ test("both npm scripts use the same runner and preload isolated workers for sele
   assert.deepEqual(result.ran, ["new-file.test.ts", "collab-e2e.test.ts"]);
   assert.match(result.output, /parallel: 1 files?, concurrency 2, [\d.]+s/);
   assert.match(result.output, /serial: 1 files?, concurrency 1, [\d.]+s/);
+});
+
+test("both phases default to a 120 second timeout per test", t => {
+  const fx = runnerFixture(t);
+  for (const name of ["new-file.test.ts", "collab-e2e.test.ts"]) {
+    fx.probe(name, 'assert.ok(process.execArgv.includes("--test-timeout=120000"), process.execArgv.join(" "));');
+  }
+  const result = fx.run("test/new-file.test.ts", "test/collab-e2e.test.ts");
+  assert.equal(result.status, 0, result.output);
+  assert.deepEqual(result.ran, ["new-file.test.ts", "collab-e2e.test.ts"]);
+});
+
+test("a shorter timeout fails slow tests in both phases and preserves diagnostics", t => {
+  const fx = runnerFixture(t, "2", "500");
+  for (const name of ["new-file.test.ts", "collab-e2e.test.ts"]) {
+    fx.probe(name, `
+      import test from "node:test";
+      import { setTimeout } from "node:timers/promises";
+      test("slow test", t => setTimeout(2000, undefined, { signal: t.signal }));
+    `);
+  }
+  const result = fx.run("test/new-file.test.ts", "test/collab-e2e.test.ts");
+  assert.equal(result.status, 1, result.output);
+  assert.deepEqual(result.ran, ["new-file.test.ts", "collab-e2e.test.ts"]);
+  assert.equal(result.output.match(/test timed out after 500ms/g)?.length, 2, result.output);
+});
+
+test("invalid test timeouts fail before launching either phase", t => {
+  for (const timeoutMs of ["0", "-1", "1.5", "NaN", "2147483648"]) {
+    const fx = runnerFixture(t, "2", timeoutMs);
+    fx.probe("new-file.test.ts");
+    fx.probe("collab-e2e.test.ts");
+    const result = fx.run("test/new-file.test.ts", "test/collab-e2e.test.ts");
+    assert.equal(result.status, 1, timeoutMs);
+    assert.match(result.output, /BOTS_TEST_TIMEOUT_MS/);
+    assert.deepEqual(result.ran, []);
+  }
 });
 
 test("explicit file names are literal even when they contain glob syntax", t => {

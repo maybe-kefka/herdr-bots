@@ -3,10 +3,9 @@ import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { readBoardServerInfo } from "../dist/board/store/index.js";
-import { createBoardServer } from "../dist/board/server/index.js";
 import { installFakeHc } from "./support/fake-hc.mjs";
 import {
-  attachTestEnv, cleanEnv, fakeConnectProcessCount, fixture, processAlive, request, startController,
+  attachTestEnv, cleanEnv, createController, fakeConnectProcessCount, fixture, onBoardCleanup, processAlive, request, startController,
   waitFor, waitForPid, waitForProcessExit,
 } from "./support/board-server.ts";
 
@@ -29,11 +28,11 @@ test("interactive stream cancels in-flight attach on early disconnect and immedi
 
   // Client aborts while the hello handshake is still pending.
   const abortOne = new AbortController();
+  onBoardCleanup(t, () => abortOne.abort());
   const pendingOne = fetch(`${info.url}/api/terminals/stream?id=t-inflight&mode=interactive`, {
     headers: { Authorization: `Bearer ${info.token}` }, signal: abortOne.signal,
   }).then(response => response.text()).catch(() => null);
-  const firstPid = await waitForPid(pidFile);
-  t.after(() => { if (processAlive(firstPid)) { try { process.kill(firstPid, "SIGKILL"); } catch { /* exited */ } } });
+  const firstPid = await waitForPid(t, pidFile);
   abortOne.abort();
   await pendingOne;
   await waitForProcessExit(firstPid, 3500);
@@ -44,11 +43,11 @@ test("interactive stream cancels in-flight attach on early disconnect and immedi
   // Board stop while another handshake is pending must cancel and await it.
   rmSync(pidFile, { force: true });
   const abortTwo = new AbortController();
+  onBoardCleanup(t, () => abortTwo.abort());
   const pendingTwo = fetch(`${info.url}/api/terminals/stream?id=t-inflight&mode=interactive`, {
     headers: { Authorization: `Bearer ${info.token}` }, signal: abortTwo.signal,
   }).then(response => response.text()).catch(() => null);
-  const secondPid = await waitForPid(pidFile);
-  t.after(() => { if (processAlive(secondPid)) { try { process.kill(secondPid, "SIGKILL"); } catch { /* exited */ } } });
+  const secondPid = await waitForPid(t, pidFile);
   assert.notEqual(secondPid, firstPid);
   await controller.stop();
   assert.equal(processAlive(secondPid), false, "controller.stop must await in-flight attach cleanup");
@@ -71,16 +70,16 @@ test("cancelling a stream during initial subscribe keeps the shared client conne
   fake.update(state => {
     state.terminals.push({ address: "t-boot", name: "boot-one", agent: "pi", cwd: home, state: "live", cols: 90, rows: 28, labels: {} });
   });
-  const controller = createBoardServer({
-    home, host: "127.0.0.1", port: 0, hcEnabled: true, pollIntervalMs: 50, deliveryIntervalMs: 5000, env,
+  const controller = createController(t, {
+    home, hcEnabled: true, pollIntervalMs: 50, deliveryIntervalMs: 5000, env,
   });
-  t.after(async () => { await controller.stop(); });
   const startPromise = controller.start();
   const serverFile = join(home, ".herdr-bots", "runtime", "board", "server.json");
   await waitFor(async () => existsSync(serverFile), value => value === true, 2000);
   const bootInfo = readBoardServerInfo(home);
   assert.ok(bootInfo);
   const abort = new AbortController();
+  onBoardCleanup(t, () => abort.abort());
   const streamPromise = fetch(`${bootInfo.url}/api/terminals/stream?id=t-boot&mode=interactive&cols=80&rows=24`, {
     headers: { Authorization: `Bearer ${bootInfo.token}` }, signal: abort.signal,
   }).then(response => response.text()).catch(() => null);
@@ -161,8 +160,8 @@ test("stop during the startup probe returns cleanly without starting hc events, 
   fake.update(state => {
     state.terminals.push({ address: "t-stop-start", name: "stop-start", agent: "pi", cwd: home, state: "live", cols: 80, rows: 24, labels: {} });
   });
-  const controller = createBoardServer({
-    home, host: "127.0.0.1", port: 0, hcEnabled: true, pollIntervalMs: 40, deliveryIntervalMs: 5000, env,
+  const controller = createController(t, {
+    home, hcEnabled: true, pollIntervalMs: 40, deliveryIntervalMs: 5000, env,
   });
   const startPromise = controller.start();
   const serverFile = join(home, ".herdr-bots", "runtime", "board", "server.json");
@@ -192,8 +191,7 @@ test("terminal management during reconnect uses CLI lookup instead of the stale 
   const { controller, info } = await startController(t, {
     home, hcEnabled: true, pollIntervalMs: 5000, deliveryIntervalMs: 5000, env,
   });
-  const connectPid = await waitForPid(pidFile);
-  t.after(() => { if (processAlive(connectPid)) { try { process.kill(connectPid, "SIGKILL"); } catch { /* exited */ } } });
+  const connectPid = await waitForPid(t, pidFile);
   process.kill(connectPid, "SIGKILL");
   await waitForProcessExit(connectPid, 2000);
   await new Promise(resolvePromise => setTimeout(resolvePromise, 20));
@@ -222,8 +220,7 @@ test("session leases acquired during reconnect are not reclaimed from the stale 
   const { controller, info } = await startController(t, {
     home, hcEnabled: true, pollIntervalMs: 5000, deliveryIntervalMs: 5000, sessionSweepIntervalMs: 40, env,
   });
-  const connectPid = await waitForPid(pidFile);
-  t.after(() => { if (processAlive(connectPid)) { try { process.kill(connectPid, "SIGKILL"); } catch { /* exited */ } } });
+  const connectPid = await waitForPid(t, pidFile);
   process.kill(connectPid, "SIGKILL");
   await waitForProcessExit(connectPid, 2000);
   await new Promise(resolvePromise => setTimeout(resolvePromise, 20));
@@ -255,8 +252,7 @@ test("terminal stream lookup during reconnect uses CLI instead of the stale unif
   const { controller, info } = await startController(t, {
     home, hcEnabled: true, pollIntervalMs: 5000, deliveryIntervalMs: 5000, env,
   });
-  const connectPid = await waitForPid(pidFile);
-  t.after(() => { if (processAlive(connectPid)) { try { process.kill(connectPid, "SIGKILL"); } catch { /* exited */ } } });
+  const connectPid = await waitForPid(t, pidFile);
   process.kill(connectPid, "SIGKILL");
   await waitForProcessExit(connectPid, 2000);
   await new Promise(resolvePromise => setTimeout(resolvePromise, 20));

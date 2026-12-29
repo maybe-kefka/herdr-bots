@@ -35,8 +35,7 @@ test("unified hc connect events.subscribe maintains terminal state, SSE, size, l
   assert.equal(fake.logs().filter(entry => entry.cmd === "ls" || entry.cmd === "get").length, 0,
     "subscribed unified mode suppresses the periodic hc ls/get polling");
 
-  const sse = await openSse(info, "/api/events");
-  t.after(() => sse.close());
+  const sse = await openSse(info, "/api/events", t);
   await sse.nextEvent("terminals", frame => (frame.json as { terminals?: Array<{ address: string }> }).terminals?.some(terminal => terminal.address === "t-main") === true);
   fake.update(state => {
     state.terminals.push({ address: "t-new", name: "new-one", agent: "pi", cwd: home, state: "live", status: { app: "pi", state: "done" }, cols: 100, rows: 30, labels: {} });
@@ -53,8 +52,7 @@ test("unified hc connect events.subscribe maintains terminal state, SSE, size, l
     return terminal?.labels?.bot === "labeled" && terminal?.status === "working";
   }, 3000);
 
-  const observe = await openSse(info, "/api/terminals/stream?id=t-main&history=50");
-  t.after(() => observe.close());
+  const observe = await openSse(info, "/api/terminals/stream?id=t-main&history=50", t);
   const meta = await observe.nextEvent("meta");
   assert.equal((meta.json as { mode: string }).mode, "live");
   fake.update(state => {
@@ -157,8 +155,7 @@ test("unified hc connect events.subscribe maintains terminal state, SSE, size, l
   assert.equal(mainAfterStatus?.state, "live", "flat hc status event must preserve terminal.state as live");
   assert.equal(mainAfterStatus?.status, "done", "flat hc status event must update terminal.status");
   assert.equal(mainAfterStatus?.group, "idle", "live terminal with done agent status must stay idle, not finished");
-  const interactiveAfterStatus = await openSse(info, "/api/terminals/stream?id=t-main&history=10&mode=interactive&cols=100&rows=30");
-  t.after(() => interactiveAfterStatus.close());
+  const interactiveAfterStatus = await openSse(info, "/api/terminals/stream?id=t-main&history=10&mode=interactive&cols=100&rows=30", t);
   const interactiveMeta = await interactiveAfterStatus.nextEvent("meta");
   assert.equal((interactiveMeta.json as { mode: string }).mode, "interactive");
   assert.equal((interactiveMeta.json as { state: string }).state, "live");
@@ -219,8 +216,7 @@ test("unified client serves read, kill, rm, interrupt and concurrent interactive
   assert.equal(fake.readState().terminals.find((entry: { address: string }) => entry.address === "t-int").state, "live");
   assert.ok(fake.logs().some(entry => entry.cmd === "connect-interrupt" && entry.terminal === "t-int" && entry.timeout === 5));
 
-  const interactive = await openSse(info, "/api/terminals/stream?id=t-stream&mode=interactive&history=10&cols=100&rows=30");
-  t.after(() => interactive.close());
+  const interactive = await openSse(info, "/api/terminals/stream?id=t-stream&mode=interactive&history=10&cols=100&rows=30", t);
   const interactiveMeta = await interactive.nextEvent("meta");
   const metaJson = interactiveMeta.json as { mode: string; streamId: string; cols: number; rows: number };
   assert.equal(metaJson.mode, "interactive");
@@ -228,8 +224,7 @@ test("unified client serves read, kill, rm, interrupt and concurrent interactive
   assert.equal(metaJson.rows, 30);
   assert.match(metaJson.streamId, /^[A-Za-z0-9_-]{16,}$/);
   await interactive.nextEvent("chunk", frame => Buffer.from((frame.json as { data: string }).data, "base64").toString("utf8").includes("READY"));
-  const observe = await openSse(info, "/api/terminals/stream?id=t-obs&history=10");
-  t.after(() => observe.close());
+  const observe = await openSse(info, "/api/terminals/stream?id=t-obs&history=10", t);
   const observeMeta = await observe.nextEvent("meta");
   assert.equal((observeMeta.json as { mode: string }).mode, "live");
   assert.equal((observeMeta.json as { cols: number }).cols, 92);
@@ -284,8 +279,7 @@ test("controller.stop sends CLOSE and waits graceful detach on open unified stre
     home, hcEnabled: true, pollIntervalMs: 5000, deliveryIntervalMs: 5000, env,
     interactiveDetachGraceMs: 220, terminalObserverKillGraceMs: 200,
   });
-  const stream = await openSse(info, "/api/terminals/stream?id=t-stop&mode=interactive&history=10&cols=100&rows=30");
-  t.after(() => stream.close());
+  const stream = await openSse(info, "/api/terminals/stream?id=t-stop&mode=interactive&history=10&cols=100&rows=30", t);
   const meta = await stream.nextEvent("meta");
   assert.equal((meta.json as { mode: string }).mode, "interactive");
   await stream.nextEvent("chunk", frame => Buffer.from((frame.json as { data: string }).data, "base64").toString("utf8").includes("READY"));

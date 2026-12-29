@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
-import { cleanEnv, fixture, openSse, request, startController, waitFor } from "./support/board-server.ts";
+import { cleanEnv, fixture, onBoardCleanup, openSse, request, startController, waitFor } from "./support/board-server.ts";
 
 const hasRealHc = (() => {
   try {
@@ -30,7 +30,7 @@ test("interactive stream integrates real hc connect through the board endpoints 
   });
   assert.equal(run.status, 0, `hc run failed: ${run.stderr}\n${run.stdout}`);
   const terminalId = JSON.parse(run.stdout).address as string;
-  t.after(() => {
+  onBoardCleanup(t, () => {
     spawnSync("hc", ["kill", terminalId], { env, timeout: 5000 });
     spawnSync("hc", ["rm", terminalId], { env, timeout: 5000 });
   });
@@ -38,8 +38,7 @@ test("interactive stream integrates real hc connect through the board endpoints 
     home, hcEnabled: true, pollIntervalMs: 5000, deliveryIntervalMs: 5000, env,
     interactiveDetachGraceMs: 150, terminalObserverKillGraceMs: 250,
   });
-  const stream = await openSse(info, `/api/terminals/stream?id=${encodeURIComponent(terminalId)}&mode=interactive&history=100&cols=100&rows=30`);
-  t.after(() => stream.close());
+  const stream = await openSse(info, `/api/terminals/stream?id=${encodeURIComponent(terminalId)}&mode=interactive&history=100&cols=100&rows=30`, t);
   const meta = await stream.nextEvent("meta");
   const metaJson = meta.json as { mode: string; streamId: string; cols: number; rows: number; state: string };
   assert.equal(metaJson.mode, "interactive");

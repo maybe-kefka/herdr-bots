@@ -7,9 +7,35 @@ import { createBoardServer } from "../../dist/board/server/index.js";
 import { setupHome } from "../../dist/runner/index.js";
 import type { installFakeHc } from "./fake-hc.mjs";
 
+type Cleanup = () => void | Promise<void>;
+const teardowns = new WeakMap<TestContext, { resources: Cleanup[]; directories: Cleanup[] }>();
+
+function teardown(t: TestContext) {
+  const existing = teardowns.get(t);
+  if (existing) return existing;
+  const resources: Cleanup[] = [];
+  const directories: Cleanup[] = [];
+  const cleanup = { resources, directories };
+  teardowns.set(t, cleanup);
+  // A failing after hook skips later hooks. Drain all resources across fixtures before any root.
+  t.after(async () => {
+    const errors: unknown[] = [];
+    for (const release of [...resources.reverse(), ...directories.reverse()]) {
+      try { await release(); } catch (error) { errors.push(error); }
+    }
+    if (errors.length === 1) throw errors[0];
+    if (errors.length) throw new AggregateError(errors, "Board fixture teardown failed");
+  });
+  return cleanup;
+}
+
+export function onBoardCleanup(t: TestContext, release: Cleanup) {
+  teardown(t).resources.push(release);
+}
+
 export function fixture(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), "hb-board-server-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  teardown(t).directories.push(() => rmSync(root, { recursive: true, force: true }));
   const home = join(root, "home");
   setupHome({ homeDir: home });
   return { root, home };
@@ -51,10 +77,15 @@ export function attachTestEnv(fake: ReturnType<typeof installFakeHc>, extra: Rec
   return fake.env({ ...base, ...extra });
 }
 
-export async function startController(t: TestContext, options: Parameters<typeof createBoardServer>[0]) {
+export function createController(t: TestContext, options: Parameters<typeof createBoardServer>[0]) {
   const controller = createBoardServer({ host: "127.0.0.1", port: 0, ...options });
+  onBoardCleanup(t, () => controller.stop());
+  return controller;
+}
+
+export async function startController(t: TestContext, options: Parameters<typeof createBoardServer>[0]) {
+  const controller = createController(t, options);
   const info = await controller.start();
-  t.after(async () => { await controller.stop(); });
   return { controller, info };
 }
 
@@ -88,7 +119,7 @@ export async function fullStream(info: { url: string; token: string }, path: str
   return { response, events: parseSseFrames(text), text };
 }
 
-export async function openSse(info: { url: string; token: string }, path: string) {
+export async function openSse(info: { url: string; token: string }, path: string, t?: TestContext) {
   const abort = new AbortController();
   const response = await fetch(`${info.url}${path}`, {
     headers: { Authorization: `Bearer ${info.token}` },
@@ -131,7 +162,7 @@ export async function openSse(info: { url: string; token: string }, path: string
     } catch { /* aborted or closed */ }
   })();
   const sleep = (ms: number) => new Promise(resolvePromise => setTimeout(resolvePromise, ms));
-  return {
+  const stream = {
     response,
     events,
     get pings() { return pings; },
@@ -163,16 +194,32 @@ export async function openSse(info: { url: string; token: string }, path: string
       }
       throw new Error("timed out waiting for SSE stream to end");
     },
-    close() { try { abort.abort(); } catch { /* already closed */ } },
+    close() { abort.abort(); },
   };
+  if (t) onBoardCleanup(t, () => stream.close());
+  return stream;
 }
 
-export async function waitForPid(pidFile: string, timeoutMs = 3000): Promise<number> {
+async function stopObserver(pid: number) {
+  try {
+    process.kill(pid, "SIGKILL");
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ESRCH") return;
+    throw error;
+  }
+  await waitForProcessExit(pid);
+}
+
+export async function waitForPid(t: TestContext, pidFile: string, timeoutMs = 3000): Promise<number> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     if (existsSync(pidFile)) {
       const raw = readFileSync(pidFile, "utf8").trim();
-      if (/^\d+$/.test(raw)) return Number(raw);
+      if (/^[1-9]\d*$/.test(raw)) {
+        const pid = Number(raw);
+        onBoardCleanup(t, () => stopObserver(pid));
+        return pid;
+      }
     }
     await new Promise(resolvePromise => setTimeout(resolvePromise, 20));
   }
