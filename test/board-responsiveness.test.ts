@@ -1,10 +1,35 @@
 import assert from "node:assert/strict";
-import { rmSync, writeFileSync } from "node:fs";
+import { renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { createBoardItem } from "../dist/board/store/index.js";
 import { callJson, localFixture, startServer } from "./support/task-handoff.ts";
+
+function gatedFixture(t: TestContext) {
+  const fixture = localFixture(t);
+  const { scriptPath } = fixture.fake;
+  renameSync(scriptPath, scriptPath + ".cjs");
+  writeFileSync(scriptPath, String.raw`#!/usr/bin/env node
+const fs = require("node:fs");
+const path = require("node:path");
+const command = process.argv[2];
+const args = process.argv.slice(3);
+const log = entry => fs.appendFileSync(process.env.FAKE_HC_LOG, JSON.stringify(entry) + "\n");
+const gate = process.env.FAKE_HC_GATE_DIR && path.join(process.env.FAKE_HC_GATE_DIR, command);
+if (gate && fs.existsSync(gate)) {
+  log({ cmd: "waiting", command, args, pid: process.pid });
+  const deadline = Date.now() + 4000;
+  while (fs.existsSync(gate) && Date.now() < deadline) {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+  }
+  log({ cmd: "released", command, pid: process.pid });
+}
+
+require("./hc.cjs");
+`, { mode: 0o755 });
+  return fixture;
+}
 
 async function eventually(check: () => boolean, label: string) {
   const deadline = Date.now() + 3000;
@@ -15,7 +40,7 @@ async function eventually(check: () => boolean, label: string) {
 }
 
 async function slowBoard(t: TestContext, command: string, count = 1) {
-  const { root, home, fake } = localFixture(t);
+  const { root, home, fake } = gatedFixture(t);
   const gate = join(root, command);
   writeFileSync(gate, "hold");
   const env = fake.env({ ...process.env, FAKE_HC_CONNECT_EVENTS: "1", FAKE_HC_GATE_DIR: root });
@@ -91,7 +116,7 @@ test("repeated checks cap concurrent notices, recheck overflow and deliver each 
 });
 
 test("Board serves health and returns a prompt Task receipt released by another request", async t => {
-  const { root, home, fake, cliOnline } = localFixture(t);
+  const { root, home, fake, cliOnline } = gatedFixture(t);
   const task = await cliOnline(["task", "create", "--title", "Health", "--handler", "router", "--home", home, "--json"], {});
   const gate = join(root, "send");
   writeFileSync(gate, "hold");
@@ -138,7 +163,7 @@ test("a failed label is diagnosed once per notice and the next sequence can stil
 });
 
 test("CLI fallback coalesces slow liveness snapshots and stops the active probe", async t => {
-  const { home, root, fake } = localFixture(t);
+  const { home, root, fake } = gatedFixture(t);
   const env = fake.env({ ...process.env, FAKE_HC_CONNECT_FAIL: "1", FAKE_HC_GATE_DIR: root });
   fake.writeState({ seq: 9000, terminals: [{ address: "owner", cwd: home, state: "live" }] });
   const { controller, info } = await startServer(t, { home, env, hcEnabled: true, livenessCheckIntervalMs: 10 });

@@ -119,16 +119,6 @@ const command = process.argv[2];
 const args = process.argv.slice(3);
 log({ cmd: command, args: process.argv.slice(2), fake: true });
 
-const gate = process.env.FAKE_HC_GATE_DIR && path.join(process.env.FAKE_HC_GATE_DIR, command);
-if (gate && fs.existsSync(gate)) {
-  log({ cmd: "waiting", command, args, pid: process.pid });
-  const deadline = Date.now() + 4000;
-  while (fs.existsSync(gate) && Date.now() < deadline) {
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
-  }
-  log({ cmd: "released", command, pid: process.pid });
-}
-
 if (command === "--version" || command === "-V") {
   process.stdout.write("fake-hc 0.0.0\n");
   process.exit(0);
