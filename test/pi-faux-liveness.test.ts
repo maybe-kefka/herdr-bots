@@ -11,8 +11,14 @@ function captureTerminal(fx: ReturnType<typeof createFauxFixture>, label: string
   const script = `
     const fs = require("node:fs");
     const output = ${JSON.stringify(output)};
-    process.stdout.write("\\x1b]7501;state=idle:app=fixture\\x07");
-    process.stdin.on("data", data => fs.appendFileSync(output, data.toString()));
+    const status = state => process.stdout.write("\\x1b]7501;state=" + state + ":app=fixture\\x07");
+    status("idle");
+    process.stdin.on("data", data => {
+      // Acknowledge the turn so hc send can return before the board writes its label.
+      status("working");
+      fs.appendFileSync(output, data.toString());
+      status("idle");
+    });
     process.stdin.resume();
   `;
   const terminal = fx.runRawTerminal(process.execPath, ["-e", script], {
