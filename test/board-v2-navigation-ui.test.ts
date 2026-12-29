@@ -181,7 +181,7 @@ test("packaged offline UI delivers accordion navigation, workspace tabs, asset c
   const filesTab = env.findByAttribute("data-workspace-tab", "files");
   env.click(filesTab);
   await waitFor("workspace files tree", () => env.findByAttribute("role", "tree"));
-  assert.deepEqual(widthTokens(env.findByAttribute("data-page-content", "true")), expectedWidth);
+  assert.deepEqual(widthTokens(env.findByAttribute("data-page-content", "true")), ["w-full"]);
   assert.equal(env.root.textContent.includes("显示全部 hc 终端"), false, "scope toggle stays off workspace files tab");
 
   const runsTab = env.findByAttribute("data-workspace-tab", "runs");

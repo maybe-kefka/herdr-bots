@@ -1,7 +1,7 @@
 import type { BoardItem, SplitFile } from "../../entities/ask-item/types.js";
 import type { TerminalView } from "../../entities/terminal/types.js";
 import type { ArtifactView } from "../../entities/artifact/types.js";
-import { EMPTY_STATE } from "../../shared/ui/classes.js";
+import { EMPTY_STATE, SPLIT_VIEWPORT } from "../../shared/ui/classes.js";
 import type { DraftMap, ErrorMap } from "../../features/ask-form/model.js";
 import { TriageList } from "./TriageList.js";
 import { ItemDetail } from "./ItemDetail.js";
@@ -59,8 +59,8 @@ export function InboxWorkspace({
     ? "grid min-h-0 flex-1 grid-cols-[minmax(0,1.08fr)_minmax(340px,0.92fr)] overflow-hidden bg-canvas max-[1180px]:grid-cols-[minmax(0,1fr)]"
     : "grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] overflow-hidden bg-canvas";
   return (
-    <div class="flex min-h-0 flex-1 flex-col bg-canvas px-[22px] max-[820px]:px-[14px]">
-    <div class="mx-auto grid min-h-0 w-full max-w-[1240px] flex-1 grid-cols-[296px_minmax(0,1fr)] max-[1180px]:grid-cols-[256px_minmax(0,1fr)] max-[820px]:grid-cols-[minmax(0,1fr)]" data-page-content="true">
+    <div class={SPLIT_VIEWPORT}>
+    <div class="grid min-h-0 w-full flex-1 grid-cols-[296px_minmax(0,1fr)] max-[1180px]:grid-cols-[256px_minmax(0,1fr)] max-[820px]:grid-cols-[minmax(0,1fr)]" data-page-content="true">
       <TriageList
         heading={listHeading}
         items={listItems}

@@ -116,7 +116,7 @@ export function FilesWorkspace({
   return (
     <div class="flex min-h-0 flex-1 flex-col" data-files-workspace="true">
       <div
-        class="grid min-h-0 flex-1 overflow-hidden rounded-[16px] border border-hairline bg-surface grid-cols-[276px_minmax(0,1fr)] max-[1180px]:grid-cols-[240px_minmax(0,1fr)] max-[820px]:grid-cols-[minmax(0,1fr)] max-[820px]:auto-rows-min"
+        class="grid min-h-0 flex-1 overflow-hidden bg-surface grid-cols-[276px_minmax(0,1fr)] max-[1180px]:grid-cols-[240px_minmax(0,1fr)] max-[820px]:grid-cols-[minmax(0,1fr)] max-[820px]:auto-rows-min"
         data-fs-shell="true"
       >
         <section

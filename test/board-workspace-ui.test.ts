@@ -80,7 +80,7 @@ test("workspace asset cards surface real taskHandler declarations and runs omit 
   assert.equal(work.length > 0, true);
 });
 
-test("files tab uses one rounded split frame, single tree refresh, directory hover launch and preview-header launch", async t => {
+test("files tab uses one edge-to-edge split frame, single tree refresh, directory hover launch and preview-header launch", async t => {
   const fixture = await createOfflineUi(t);
   const { env, work } = fixture;
   await openFilesView(env);
@@ -112,7 +112,7 @@ test("files tab uses one rounded split frame, single tree refresh, directory hov
   const shell = env.findByAttribute("data-fs-shell", "true");
   assert.ok(shell);
   const shellTokens = classTokens(shell);
-  assert.ok(shellTokens.includes("rounded-[16px]"), "files frame keeps the rounded shell");
+  assert.ok(shellTokens.includes("overflow-hidden"), "files frame contains the scrolling panes");
   assert.ok(shellTokens.some(token => token.startsWith("grid-cols-[276px")), "wide layout uses the prototype tree width");
   assert.ok(shellTokens.includes("max-[820px]:grid-cols-[minmax(0,1fr)]"), "narrow layout stacks the split frame");
   assert.equal(env.findByAttribute("data-quick-launch-target", "bot:beta"), null);
@@ -182,7 +182,7 @@ test("tree header refresh revalidates root, expanded directories and the open pr
   await waitFor("preview hot refresh after tree refresh", () => env.root.textContent.includes("Header refresh content."), 5000);
 });
 
-test("workspace tabs share the exact centered page width and outer viewport frame without horizontal jump", async t => {
+test("workspace card tabs restore the centered viewport after visiting the full-width files tab", async t => {
   const fixture = await createOfflineUi(t);
   const { env } = fixture;
   const workspaceNav = await waitFor("workspace nav", () =>
@@ -209,8 +209,8 @@ test("workspace tabs share the exact centered page width and outer viewport fram
   await clickWorkspaceTab(env, "files");
   await waitFor("files panel", () => env.findByAttribute("role", "tree"));
   const files = snapshot();
-  assert.equal(files.content, assets.content, "files content keeps the exact same width and padding classes");
-  assert.equal(files.viewport, assets.viewport, "files outer viewport matches Bots & Teams");
+  assert.doesNotMatch(files.content, /max-w-|mx-auto/);
+  assert.match(files.viewport, /\bp-0\b/);
 
   await clickWorkspaceTab(env, "runs");
   await waitFor("runs panel", () => env.findByAttribute("data-workspace-panel", "runs"));

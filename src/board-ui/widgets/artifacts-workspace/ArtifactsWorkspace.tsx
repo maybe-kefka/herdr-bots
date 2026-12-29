@@ -1,5 +1,5 @@
 import { useState } from "preact/hooks";
-import { BTN_BASE, BTN_DEFAULT, BTN_GHOST, BTN_SM, CHIP_BASE, EMPTY_STATE } from "../../shared/ui/classes.js";
+import { BTN_BASE, BTN_DEFAULT, BTN_GHOST, BTN_SM, CHIP_BASE, EMPTY_STATE, SPLIT_VIEWPORT } from "../../shared/ui/classes.js";
 import { Icon } from "../../shared/ui/Icon.js";
 import { baseName } from "../../shared/lib/path.js";
 import { relativeTime } from "../../shared/lib/text.js";
@@ -34,8 +34,8 @@ export function ArtifactsWorkspace({
   const selected = filtered.find(item => artifactKey(item) === selectedArtifactKey) ?? null;
 
   return (
-    <div class="flex min-h-0 flex-1 flex-col bg-canvas px-[22px] max-[820px]:px-[14px]">
-    <div class="mx-auto grid min-h-0 w-full max-w-[1240px] flex-1 grid-cols-[296px_minmax(0,1fr)] max-[1180px]:grid-cols-[256px_minmax(0,1fr)] max-[820px]:grid-cols-[minmax(0,1fr)]" data-page-content="true">
+    <div class={SPLIT_VIEWPORT}>
+    <div class="grid min-h-0 w-full flex-1 grid-cols-[296px_minmax(0,1fr)] max-[1180px]:grid-cols-[256px_minmax(0,1fr)] max-[820px]:grid-cols-[minmax(0,1fr)]" data-page-content="true">
       <section class="flex min-h-0 flex-col border-r border-hairline bg-canvas-soft max-[820px]:max-h-[300px] max-[820px]:border-r-0 max-[820px]:border-b max-[820px]:border-hairline" aria-label="制品列表">
         <div class="flex shrink-0 flex-col gap-2 border-b border-hairline px-3 py-3">
           <div class="flex items-center justify-between gap-2">

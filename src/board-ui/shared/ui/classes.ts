@@ -19,6 +19,8 @@ export const BADGE_TONES: Record<string, string> = {
   danger: "border-transparent bg-danger-soft text-danger",
 };
 
+export const SPLIT_VIEWPORT = "flex h-full min-h-0 flex-1 flex-col bg-canvas p-0";
+
 export const EMPTY_STATE = "rounded-md border border-dashed border-line-strong px-[18px] py-7 text-center text-[13px] text-muted";
 export const EMPTY_STATE_COMPACT = "rounded-md border border-dashed border-line-strong px-2.5 py-4 text-center text-[12px] text-muted";
 

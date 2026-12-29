@@ -2,6 +2,7 @@ import type { WorkspaceTab } from "../../entities/ask-item/types.js";
 import type { CatalogTarget } from "../../entities/workspace-catalog/types.js";
 import type { TerminalView } from "../../entities/terminal/types.js";
 import type { QuickLaunchPrompt } from "../../features/quick-launch/model.js";
+import { SPLIT_VIEWPORT } from "../../shared/ui/classes.js";
 import { FilesWorkspace } from "../../widgets/files-workspace/FilesWorkspace.js";
 import { WorkspaceAssetsTab } from "../../widgets/workspace-page/WorkspaceAssetsTab.js";
 import { WorkspaceRunsTab } from "../../widgets/workspace-page/WorkspaceRunsTab.js";
@@ -36,10 +37,11 @@ export function WorkspacePage({
   onOpenTerminal: (address: string) => void;
   onToast: (message: string, kind?: "ok" | "error") => void;
 }) {
+  const files = tab === "files";
   return (
-    <div class={PAGE_VIEWPORT} data-workspace-viewport="true" data-workspace-view={tab}>
-      <div class={PAGE_WIDTH} data-page-content="true" data-workspace-panel={tab}>
-        {tab === "files" ? (
+    <div class={files ? SPLIT_VIEWPORT : PAGE_VIEWPORT} data-workspace-viewport="true" data-workspace-view={tab}>
+      <div class={files ? "flex min-h-0 w-full flex-1 flex-col" : PAGE_WIDTH} data-page-content="true" data-workspace-panel={tab}>
+        {files ? (
           <FilesWorkspace
             selectedWorkspace={selectedWorkspace}
             hostHome={hostHome}
