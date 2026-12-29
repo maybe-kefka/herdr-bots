@@ -55,7 +55,7 @@ async function stopBoard(controller: BoardServerController | null): Promise<void
 test("faux liveness revives a transcript-only child with one nudge and receives its reply without STALLED", {
   skip: hasHc ? false : "hc is absent from PATH",
 }, async t => {
-  const fx = createFauxFixture(t, { isolateHc: true });
+  const fx = createFauxFixture(t);
   let board: BoardServerController | null = null;
   try {
     fx.initBot("worker");
@@ -110,7 +110,7 @@ test("faux liveness revives a transcript-only child with one nudge and receives 
 test("faux liveness reports one STALLED to the owner when the child stays silent after nudge", {
   skip: hasHc ? false : "hc is absent from PATH",
 }, async t => {
-  const fx = createFauxFixture(t, { isolateHc: true });
+  const fx = createFauxFixture(t);
   let board: BoardServerController | null = null;
   try {
     fx.initBot("worker");
@@ -148,7 +148,7 @@ test("faux liveness reports one STALLED to the owner when the child stays silent
 test("faux liveness reports CRASHED immediately when a child exits after receiving its task", {
   skip: hasHc ? false : "hc is absent from PATH",
 }, async t => {
-  const fx = createFauxFixture(t, { isolateHc: true });
+  const fx = createFauxFixture(t);
   let board: BoardServerController | null = null;
   try {
     fx.initBot("worker");
@@ -183,7 +183,7 @@ test("faux liveness reports CRASHED immediately when a child exits after receivi
 test("launching with --no-board disables centralized monitoring while reply and close stay usable", {
   skip: hasHc ? false : "hc is absent from PATH",
 }, async t => {
-  const fx = createFauxFixture(t, { isolateHc: true });
+  const fx = createFauxFixture(t);
   try {
     fx.initBot("worker");
     const scope = `${fx.prefix}-noboard`;

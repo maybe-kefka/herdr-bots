@@ -55,7 +55,7 @@ async function stopBoard(controller: BoardServerController | null): Promise<void
 test("faux waits on a live child, an own exec job and an own open ask stay free of nudges and stalled notices", {
   skip: hasHc ? false : "hc is absent from PATH",
 }, async t => {
-  const fx = createFauxFixture(t, { isolateHc: true });
+  const fx = createFauxFixture(t);
   let board: BoardServerController | null = null;
   let jobId: string | null = null;
   let jobOwner: string | null = null;
@@ -129,7 +129,7 @@ test("faux waits on a live child, an own exec job and an own open ask stay free 
 test("faux mesh internal sends leave the run stalled and notify the owner once with a deduplicated notice", {
   skip: hasHc ? false : "hc is absent from PATH",
 }, async t => {
-  const fx = createFauxFixture(t, { isolateHc: true });
+  const fx = createFauxFixture(t);
   let board: BoardServerController | null = null;
   try {
     fx.initBot("worker");

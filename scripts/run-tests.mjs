@@ -1,0 +1,54 @@
+import { spawnSync } from "node:child_process";
+import { readdirSync } from "node:fs";
+import { availableParallelism } from "node:os";
+import { join, relative } from "node:path";
+
+// These files share the host hc daemon. Fixtures with private hc sessions run in parallel.
+const serial = new Set([
+  "board-hc-framed.test.ts", // Connects to a live PTY and checks resize/detach timing.
+  "board-link-tui-smoke.test.ts", // Drives interactive hc terminals and checks lease release.
+  "board-server.test.ts", // Streams a live hc session through the Board.
+  "collab-e2e.test.ts", // Mutates labels and closes live terminal trees.
+  "exec-jobs-hc.test.ts", // Checks job notices and daemon-side auto-removal.
+  "exec-stop.test.ts", // Stops a live job and times lock contention during hc probes.
+  "launch-config.test.ts", // Runs and inspects a background command through hc.
+  "local-cli-e2e.test.ts", // Drives live delivery watchers and terminal cleanup.
+]);
+
+// An invocation from a node:test subprocess starts a fresh suite of its own.
+delete process.env.NODE_TEST_CONTEXT;
+delete process.env.NODE_TEST_WORKER_ID;
+
+const files = readdirSync("test", { withFileTypes: true })
+  .filter(entry => entry.isFile() && entry.name.endsWith(".test.ts"))
+  .map(entry => entry.name).sort();
+for (const name of serial) {
+  if (!files.includes(name)) throw new Error(`Missing serial test: ${join("test", name)}`);
+}
+const args = process.argv.slice(2);
+const selected = new Set(args.length ? args.map(file => relative("test", file)) : files);
+for (const name of selected) {
+  if (!files.includes(name)) throw new Error(`Unknown test file: ${join("test", name)}`);
+}
+const concurrency = Number(process.env.BOTS_TEST_CONCURRENCY ?? Math.max(2, Math.min(availableParallelism() - 1, 8)));
+if (!Number.isSafeInteger(concurrency) || concurrency < 1) {
+  throw new Error("BOTS_TEST_CONCURRENCY must be a positive integer");
+}
+
+function run(phase, names, limit) {
+  const start = performance.now();
+  if (names.length) {
+    const result = spawnSync(process.execPath, [
+      `--test-concurrency=${limit}`, "--import", "./test/support/isolated-env.mjs", "--test",
+      // Node interprets --test arguments as globs, even for existing paths.
+      ...names.map(name => "test/" + name.replace(/[[*?{(]/g, "[$&]")),
+    ], { stdio: "inherit" });
+    if (result.error) console.error(result.error);
+    if (result.status !== 0) process.exitCode = 1;
+  }
+  const seconds = ((performance.now() - start) / 1000).toFixed(2);
+  console.log(`${phase}: ${names.length} file${names.length === 1 ? "" : "s"}, concurrency ${limit}, ${seconds}s`);
+}
+
+run("parallel", files.filter(name => selected.has(name) && !serial.has(name)), concurrency);
+run("serial", files.filter(name => selected.has(name) && serial.has(name)), 1);

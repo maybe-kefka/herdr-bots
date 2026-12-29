@@ -1,7 +1,7 @@
 import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -66,10 +66,130 @@ test("preloading the test environment clears inherited variables and keeps later
   assert.equal(result.status, 0, result.stderr || result.stdout);
 });
 
-test("npm test preloads the isolated environment before running test files", () => {
+function runnerFixture(t: TestContext, concurrency = "2") {
+  const root = temporary(t);
+  const dir = join(root, "test");
+  mkdirSync(join(dir, "support"), { recursive: true });
+  const files = readdirSync(join(PACKAGE_ROOT, "test")).filter(name => name.endsWith(".test.ts"));
+  files.push("new-file.test.ts", "suite[1].test.ts");
+  for (const file of files) writeFileSync(join(dir, file), "");
+  writeFileSync(join(dir, "support", "nested.test.ts"), 'throw Error("nested file ran");');
+  writeFileSync(join(dir, "support", "isolated-env.mjs"), readFileSync(join(PACKAGE_ROOT, "test/support/isolated-env.mjs")));
+  writeFileSync(join(root, "package.json"), '{"type":"module"}');
+  const record = join(root, "record");
+  function probe(file: string, body = "") {
+    writeFileSync(join(dir, file), `
+      import assert from "node:assert/strict";
+      import { appendFileSync } from "node:fs";
+      for (const key of ["BOTS_CURRENT_BOT", "HERDR_BOTS_HOME", "HC_TERMINAL_ID", "HC_SCOPE"]) {
+        assert.equal(process.env[key], undefined, key);
+      }
+      const port = Number(process.env.BOTS_BOARD_PORT);
+      assert.ok(port >= 20000 && port <= 59999);
+      appendFileSync("record", ${JSON.stringify(file)} + "\\n");
+      ${body}
+    `);
+  }
+  function run(...args: string[]) {
+    writeFileSync(record, "");
+    const env = { ...process.env, BOTS_CURRENT_BOT: "host", HERDR_BOTS_HOME: "host", BOTS_BOARD_PORT: "4317",
+      HC_TERMINAL_ID: "host", HC_SCOPE: "host", BOTS_TEST_CONCURRENCY: concurrency };
+    const result = spawnSync(process.execPath, [join(PACKAGE_ROOT, "scripts/run-tests.mjs"), ...args], {
+      cwd: root, env, encoding: "utf8", timeout: 30000,
+    });
+    assert.ifError(result.error);
+    return { status: result.status, output: result.stdout + result.stderr, ran: readFileSync(record, "utf8").split("\n").filter(Boolean) };
+  }
+  return { dir, files, probe, run };
+}
+
+test("both npm scripts use the same runner and preload isolated workers for selected files", t => {
   const pkg = JSON.parse(readFileSync(join(PACKAGE_ROOT, "package.json"), "utf8"));
-  assert.match(pkg.scripts.test, /--import(?:=|\s+)\.\/test\/support\/isolated-env\.mjs/);
-  assert.match(pkg.scripts.test, /node .*--test test\/\*\.test\.ts/);
+  assert.equal(pkg.scripts.test, "npm run build && node ./scripts/run-tests.mjs");
+  assert.equal(pkg.scripts["test:only"], "node ./scripts/run-tests.mjs");
+  const fx = runnerFixture(t);
+  fx.probe("new-file.test.ts");
+  fx.probe("collab-e2e.test.ts");
+  fx.probe("tasks.test.ts", 'throw Error("unselected file ran");');
+  const result = fx.run("test/collab-e2e.test.ts", "test/new-file.test.ts", "./test/new-file.test.ts");
+  assert.equal(result.status, 0, result.output);
+  assert.deepEqual(result.ran, ["new-file.test.ts", "collab-e2e.test.ts"]);
+  assert.match(result.output, /parallel: 1 files?, concurrency 2, [\d.]+s/);
+  assert.match(result.output, /serial: 1 files?, concurrency 1, [\d.]+s/);
+});
+
+test("explicit file names are literal even when they contain glob syntax", t => {
+  const fx = runnerFixture(t);
+  fx.probe("suite[1].test.ts");
+  fx.probe("suite1.test.ts", 'throw Error("unselected file ran");');
+  const result = fx.run("test/suite[1].test.ts");
+  assert.equal(result.status, 0, result.output);
+  assert.deepEqual(result.ran, ["suite[1].test.ts"]);
+});
+
+test("discovery runs each top-level test once, including newly added files", t => {
+  const fx = runnerFixture(t);
+  for (const file of fx.files) fx.probe(file);
+  const result = fx.run();
+  assert.equal(result.status, 0, result.output);
+  assert.deepEqual(result.ran.sort(), fx.files.sort());
+});
+
+test("two parallel workers rendezvous on different ports before the serial phase", t => {
+  const fx = runnerFixture(t);
+  for (const name of ["new-file.test.ts", "tasks.test.ts"]) {
+    fx.probe(name, `
+      import { readFileSync } from "node:fs";
+      import { setTimeout } from "node:timers/promises";
+      appendFileSync("ports", port + "\\n");
+      const deadline = Date.now() + 5000;
+      while (readFileSync("ports", "utf8").trim().split("\\n").length < 2) {
+        assert.ok(Date.now() < deadline, "second worker did not start");
+        await setTimeout(10);
+      }
+      assert.equal(new Set(readFileSync("ports", "utf8").trim().split("\\n")).size, 2);
+      appendFileSync("finished", "done\\n");
+    `);
+  }
+  fx.probe("collab-e2e.test.ts", `
+    import { readFileSync } from "node:fs";
+    assert.equal(readFileSync("finished", "utf8"), "done\\ndone\\n");
+  `);
+  const result = fx.run("test/tasks.test.ts", "test/new-file.test.ts", "test/collab-e2e.test.ts");
+  assert.equal(result.status, 0, result.output);
+});
+
+for (const failed of ["new-file.test.ts", "collab-e2e.test.ts"]) {
+  test(`failure in ${failed} preserves diagnostics and lets both phases finish`, t => {
+    const fx = runnerFixture(t);
+    fx.probe("new-file.test.ts");
+    fx.probe("collab-e2e.test.ts");
+    fx.probe(failed, 'throw Error("fixture failure");');
+    const result = fx.run("test/new-file.test.ts", "test/collab-e2e.test.ts");
+    assert.equal(result.status, 1);
+    assert.match(result.output, /fixture failure/);
+    assert.deepEqual(result.ran, ["new-file.test.ts", "collab-e2e.test.ts"]);
+  });
+}
+
+test("the runner rejects stale serial entries even during a targeted run", t => {
+  const fx = runnerFixture(t);
+  rmSync(join(fx.dir, "collab-e2e.test.ts"));
+  const result = fx.run("test/new-file.test.ts");
+  assert.equal(result.status, 1);
+  assert.match(result.output, /Missing serial test: test[\\/]collab-e2e.test.ts/);
+});
+
+test("mistyped paths and invalid concurrency fail before launching any file", t => {
+  const fx = runnerFixture(t);
+  fx.probe("new-file.test.ts");
+  const missing = fx.run("test/no-such.test.ts", "test/new-file.test.ts");
+  assert.equal(missing.status, 1);
+  assert.match(missing.output, /no-such.test.ts/);
+  assert.deepEqual(missing.ran, []);
+  const invalid = runnerFixture(t, "0").run("test/collab-e2e.test.ts");
+  assert.equal(invalid.status, 1);
+  assert.match(invalid.output, /BOTS_TEST_CONCURRENCY/);
 });
 
 test("preload clears inherited hc terminal identity and isolates the board port", () => {

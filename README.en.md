@@ -86,4 +86,4 @@ npm uninstall -g herdr-bots
 
 ## Development
 
-Use `npm ci`; gates are `npm run typecheck`, `npm run build`, `npm test` and `npm run check:bundle`. Tests use the root devDependency `@earendil-works/pi-ai` faux provider/model (`test/support/pi-faux-*`) for deterministic offline acceptance while the Skill package stays dependency-free. Root `bin.bots`/`scripts.bots` point to the packaged `skills/herdr-bots/scripts/bots.mjs`; follow [AGENTS.md](AGENTS.md) to sync artifacts before committing. Benchmarks live under [`.benchmark/`](.benchmark/README.md). MIT License.
+Use `npm ci`; gates are `npm run typecheck`, `npm run build`, `npm test` and `npm run check:bundle`. Reuse a build with `npm run test:only`, optionally adding `-- test/tasks.test.ts`. Tests use the root devDependency `@earendil-works/pi-ai` faux provider/model (`test/support/pi-faux-*`) for deterministic offline acceptance while the Skill package stays dependency-free. Root `bin.bots`/`scripts.bots` point to the packaged `skills/herdr-bots/scripts/bots.mjs`; follow [AGENTS.md](AGENTS.md) to sync artifacts before committing. Benchmarks live under [`.benchmark/`](.benchmark/README.md). MIT License.

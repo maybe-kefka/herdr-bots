@@ -25,7 +25,7 @@
 
 ## 验证、测试与安全边界
 
-- **定向验证优先**：开发期先跑定向单测（`node --test <file>`）与 `npm run typecheck`，改动收口再跑全量门禁（`typecheck`、`build`、`npm test`、`check:bundle`）。
+- **定向验证优先**：已有最新构建时先跑 `npm run test:only -- test/tasks.test.ts`（可指定多文件）与 `npm run typecheck`，收口时执行全量门禁（`typecheck`、`build`、`npm test`、`check:bundle`）。`npm test` 先构建，`npm run test:only` 复用构建。两者都通过 `scripts/run-tests.mjs` 预加载隔离环境，先并行运行隔离文件，再串行运行共享真实 hc 的文件。`BOTS_TEST_CONCURRENCY` 接受正整数。新增共享资源测试时同步维护串行清单与原因。
 - **回归测试有效性**：新增回归单测须构造能真实进入目标分支的前置状态，移除对应修复代码时测试应确定失败。
 - **安全操作范围**：清理脚本与测试终端回收须显式列举目标（`hc` 测试终端在 `finally` 中 `hc kill` + `hc rm`），严禁遍历数据根目录；禁止全仓破坏性 git 操作（`git checkout -- .`、`git reset --hard`、`git clean -fd`）。
 

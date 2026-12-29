@@ -534,27 +534,22 @@ test("foreground TTY uses normalized long hc names and rejects invalid explicit 
   });
 });
 
-test("isolated BOTS_BOARD_PORT ignores a live board on the host default port", async t => {
+test("isolated BOTS_BOARD_PORT overrides a configured default with a live foreign board", async t => {
   const { root, homes, fake } = fixture(t);
   const [home] = homes;
   initBot("echoer", { homeOpts: home, callerCwd: home });
-  writeFileSync(join(home, ".herdr-bots", "config.local.jsonc"), JSON.stringify({
-    defaults: { launch: { cli: "echo" } },
-  }));
   writeAdapter(home, "echo", "process.exit(0)");
   const fakeEnv = fake.env(cleanEnv());
   const isolatedPort = Number(fakeEnv.BOTS_BOARD_PORT);
   assert.notEqual(isolatedPort, 4317);
   const foreignHome = join(root, "foreign-home");
-  let foreign: ReturnType<typeof createBoardServer> | null = null;
-  let foreignInfo: { url: string; token: string } | null = null;
+  const foreign = createBoardServer({ home: foreignHome, host: "127.0.0.1", port: 0, hcEnabled: false, env: fakeEnv });
+  const foreignInfo = await foreign.start();
   try {
-    foreign = createBoardServer({ home: foreignHome, host: "127.0.0.1", port: 4317, hcEnabled: false, env: fakeEnv });
-    foreignInfo = await foreign.start();
-  } catch {
-    foreign = null; // 宿主已有真实看板占用 4317 时同样构成“存在活看板”的场景。
-  }
-  try {
+    assert.notEqual(foreignInfo.port, isolatedPort);
+    writeFileSync(join(home, ".herdr-bots", "config.local.jsonc"), JSON.stringify({
+      defaults: { launch: { cli: "echo" } }, board: { port: foreignInfo.port },
+    }));
     const plan = await buildLaunchPlan("echoer", { homeOpts: home, cwd: home, bg: true, env: fakeEnv });
     assert.equal(plan.board.action, "will-start");
     assert.equal(plan.board.port, isolatedPort);
@@ -565,16 +560,15 @@ test("isolated BOTS_BOARD_PORT ignores a live board on the host default port", a
     const isolated = readBoardServerInfo(home);
     assert.ok(isolated);
     assert.equal(isolated.port, isolatedPort);
-    if (foreignInfo) {
-      const response = await fetch(`${foreignInfo.url}/api/workspaces`, {
-        headers: { Authorization: `Bearer ${foreignInfo.token}` },
-      });
-      const data = await response.json() as { workspaces: string[] };
-      assert.equal(data.workspaces.includes(home), false, "isolated tests must not register into the foreign board");
-    }
+    const response = await fetch(`${foreignInfo.url}/api/workspaces`, {
+      headers: { Authorization: `Bearer ${foreignInfo.token}` },
+    });
+    assert.equal(response.status, 200);
+    const data = await response.json() as { workspaces: string[] };
+    assert.equal(data.workspaces.includes(home), false, "isolated tests must not register into the foreign board");
     await stopBoard({ home, env: fakeEnv });
   } finally {
-    if (foreign) await foreign.stop();
+    await foreign.stop();
   }
 });
 

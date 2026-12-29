@@ -21,7 +21,8 @@ function createIsolatedBoardFauxEnv(t: test.TestContext) {
   for (const d of [home, defaultWs, projWs, logsDir]) mkdirSync(d, { recursive: true });
   for (const d of ["config", "state", "run", "cache"]) mkdirSync(join(hcRoot, d), { recursive: true, mode: 0o700 });
 
-  const port = 34000 + Math.floor(Math.random() * 15000);
+  const port = Number(process.env.BOTS_BOARD_PORT ?? (20000 + process.pid % 12000));
+  assert.notEqual(port, 4317);
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) {
     if (typeof v !== "string") continue;
