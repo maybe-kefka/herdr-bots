@@ -149,7 +149,11 @@ export function parseQuickLaunchBody(body: Record<string, unknown>): ValidationR
   };
 }
 
-export function validateControlledCwd(registeredHome: string, rawCwd: string): ValidationResult<string> {
+export function validateControlledCwd(
+  registeredHome: string,
+  rawCwd: string,
+  allowedWorkspaces: readonly string[] = [registeredHome],
+): ValidationResult<string> {
   let homeReal: string;
   try {
     homeReal = realpathSync(registeredHome);
@@ -165,7 +169,14 @@ export function validateControlledCwd(registeredHome: string, rawCwd: string): V
   if (rawCwd.split(/[\\/]+/).some(segment => segment === "..")) {
     return invalid(403, "Path traversal is not allowed");
   }
-  if (!isInsideDir(rawCwd, homeReal)) return invalid(403, "cwd escapes workspace root");
+  const realRoots: string[] = [homeReal];
+  for (const candidate of allowedWorkspaces) {
+    try {
+      const rootReal = realpathSync(candidate);
+      if (statSync(rootReal).isDirectory() && !realRoots.includes(rootReal)) realRoots.push(rootReal);
+    } catch { /* ignore stale registered workspace */ }
+  }
+  if (!realRoots.some(root => isInsideDir(rawCwd, root))) return invalid(403, "cwd escapes workspace root");
   let realCwd: string;
   try {
     realCwd = realpathSync(rawCwd);
@@ -173,7 +184,7 @@ export function validateControlledCwd(registeredHome: string, rawCwd: string): V
     const code = (error as { code?: string }).code;
     return invalid(code === "ENOENT" ? 404 : 403, code === "ENOENT" ? "cwd not found" : "cwd not accessible");
   }
-  if (!isInsideDir(realCwd, homeReal)) return invalid(403, "cwd escapes workspace root");
+  if (!realRoots.some(root => isInsideDir(realCwd, root))) return invalid(403, "cwd escapes workspace root");
   try {
     if (!statSync(realCwd).isDirectory()) return invalid(400, "cwd is not a directory");
   } catch {
@@ -185,9 +196,9 @@ export function validateControlledCwd(registeredHome: string, rawCwd: string): V
 export async function resolveQuickLaunchInput(
   parsed: ParsedQuickLaunchBody,
   registeredHome: string,
-  options: { env: NodeJS.ProcessEnv; catalogExecutor?: BoardCatalogExecutor },
+  options: { env: NodeJS.ProcessEnv; catalogExecutor?: BoardCatalogExecutor; allowedWorkspaces?: readonly string[] },
 ): Promise<ValidationResult<QuickLaunchInput>> {
-  const cwd = validateControlledCwd(registeredHome, parsed.cwd);
+  const cwd = validateControlledCwd(registeredHome, parsed.cwd, options.allowedWorkspaces ?? [registeredHome]);
   if (!cwd.ok) return cwd;
   let catalog;
   try {

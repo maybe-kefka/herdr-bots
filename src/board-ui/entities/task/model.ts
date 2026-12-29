@@ -2,6 +2,7 @@ import type { TaskHandlerCatalogPayload, TaskHandlerEntry } from "../../../board
 import {
   inferTaskAttachmentMime, taskAttachmentRefs,
 } from "../../../board/shared/task-attachments.js";
+import { activeTaskLaunchFailure } from "../../../board/shared/tasks.js";
 import type {
   TaskAttachmentView, TaskFilter, TaskHandlerGroups, TaskOwnerRole, TaskRecord, TaskStatus, TaskWorkerRole,
 } from "./types.js";
@@ -80,6 +81,8 @@ export function taskActiveWorkers(task: TaskRecord): TaskWorkerRole[] {
 export function taskTimelineEventCount(task: TaskRecord): number {
   return task.timeline.length;
 }
+
+export const taskLaunchFailure = activeTaskLaunchFailure;
 
 export function taskAttachments(task: TaskRecord): TaskAttachmentView[] {
   return taskAttachmentRefs(task.files).map(name => {

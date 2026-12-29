@@ -118,11 +118,18 @@ export function useBoardActions({
     }
   };
 
-  const addWorkspace = async (home: string) => {
+  const addWorkspace = async (home: string, options: { setDefault?: boolean } = {}) => {
     try {
       const payload = await registerBoardWorkspace(home);
       applyWorkspaceSnapshot(payload);
-      showToast(payload.added === false ? "工作区已在注册表中" : `已添加工作区 ${baseName(payload.workspace ?? home)}`);
+      const workspacePath = payload.workspace ?? home;
+      if (options.setDefault) {
+        const nextDefault = await setDefaultBoardWorkspace(workspacePath);
+        applyWorkspaceSnapshot(nextDefault);
+        showToast(`已添加并设为默认工作区 ${baseName(workspacePath)}`);
+        return;
+      }
+      showToast(payload.added === false ? "工作区已在注册表中" : `已添加工作区 ${baseName(workspacePath)}`);
     } catch (error) {
       reportApiError(error);
       throw error;

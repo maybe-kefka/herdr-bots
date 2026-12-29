@@ -44,19 +44,25 @@ export function cleanupFinishedBoardTerminals(options: HcExecOptions): void {
 
 function boardStartArgs(
   home: string, host: string, port: number, publicUrl: string | null,
-  internalAuto: boolean, idleGraceMs: number,
+  internalAuto: boolean, idleGraceMs: number, callerPath?: string,
 ): string[] {
   return [
     cliEntryPath(), "board", "start", "--home", home, "--host", host, "--port", String(port),
     "--public-url", publicUrl ?? "", "--internal-serve",
     ...(internalAuto ? ["--internal-auto"] : []),
     "--internal-idle-grace-ms", String(idleGraceMs),
+    ...(callerPath ? ["--internal-path", callerPath] : []),
   ];
 }
 
-function hcBackgroundArgs(
+export function boardForwardedPath(env: NodeJS.ProcessEnv): string | undefined {
+  const pathValue = env.PATH ?? env.Path;
+  return typeof pathValue === "string" && pathValue.length > 0 ? pathValue : undefined;
+}
+
+export function hcBackgroundArgs(
   home: string, host: string, port: number, publicUrl: string | null,
-  internalAuto: boolean, idleGraceMs: number,
+  internalAuto: boolean, idleGraceMs: number, env: NodeJS.ProcessEnv = process.env,
 ): string[] {
   const args = [
     "run", "--bg", "--json", "--name", BOARD_TERMINAL_NAME, "--cwd", home,
@@ -68,7 +74,9 @@ function hcBackgroundArgs(
     "--label", `board_host=${host}`,
   ];
   if (publicUrl) args.push("--label", `board_public_url=${publicUrl}`);
-  args.push("--", process.execPath, ...boardStartArgs(home, host, port, publicUrl, internalAuto, idleGraceMs));
+  args.push("--", process.execPath, ...boardStartArgs(
+    home, host, port, publicUrl, internalAuto, idleGraceMs, boardForwardedPath(env),
+  ));
   return args;
 }
 
@@ -159,7 +167,7 @@ function ensureBoardRunningSyncInternal(options: BoardStartOptions): BoardStatus
     for (let attempt = 0; attempt < 5; attempt++) {
       cleanupFinishedBoardTerminals(hcOptions);
       const res = hcRun(
-        hcBackgroundArgs(home, host, port, publicUrl, autoManaged, idleGraceMs),
+        hcBackgroundArgs(home, host, port, publicUrl, autoManaged, idleGraceMs, env),
         { env, timeout: 15000 },
       );
       if (res.status === 0) {

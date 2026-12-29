@@ -57,3 +57,30 @@ export interface BoardWorkspacesPayload {
 }
 
 export type BoardWorkspaceDefaultSource = BoardWorkspacesPayload["defaultWorkspaceSource"];
+
+export interface WorkspaceBrowseRoot {
+  readonly label: string;
+  readonly path: string;
+}
+
+export interface WorkspaceBrowseEntry {
+  readonly name: string;
+  readonly path: string;
+  readonly hasHerdrBots: boolean;
+  readonly hasGit: boolean;
+  readonly registered: boolean;
+  readonly hasChildren: boolean;
+}
+
+export interface WorkspaceBrowsePayload {
+  readonly path: string;
+  readonly name: string;
+  readonly parent: string | null;
+  readonly hasHerdrBots: boolean;
+  readonly hasGit: boolean;
+  readonly registered: boolean;
+  readonly includeHidden: boolean;
+  readonly truncated: boolean;
+  readonly roots: readonly WorkspaceBrowseRoot[];
+  readonly entries: readonly WorkspaceBrowseEntry[];
+}

@@ -47,6 +47,7 @@ export abstract class BoardServerLaunchRoutes extends BoardServerCatalogRoutes {
       }
       const context = await resolveQuickLaunchInput(parsed.value, registered, {
         env: this.env,
+        allowedWorkspaces: this.workspaces,
         ...(this.options.catalogExecutor ? { catalogExecutor: this.options.catalogExecutor } : {}),
       });
       if (!context.ok) {

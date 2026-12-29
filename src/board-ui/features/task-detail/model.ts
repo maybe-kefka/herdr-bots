@@ -159,9 +159,13 @@ export function describeTimelineEvent(event: TaskTimelineEvent, task: TaskRecord
         kind: "launch_failed",
         title: event.targetName ? `启动 ${event.targetName} 失败` : "启动 Owner 失败",
         text: event.message,
-        meta: event.epoch ? `owner #${event.epoch}` : undefined,
+        meta: joinMeta([
+          event.epoch ? `owner #${event.epoch}` : undefined,
+          event.terminalId ?? undefined,
+          event.exitCode !== undefined && event.exitCode !== null ? `exit ${event.exitCode}` : undefined,
+        ]),
         tone: "error",
-        terminalId: null,
+        terminalId: event.terminalId ?? null,
       };
     default:
       return assertTaskEventNever(event);

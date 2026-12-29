@@ -1,5 +1,5 @@
 import type { ArtifactView as Artifact } from "../../entities/artifact/types.js";
-import type { TaskRecord } from "../../entities/task/types.js";
+import type { TaskFilter, TaskRecord } from "../../entities/task/types.js";
 import type { BoardItem, BoardView, SplitFile, WorkspaceTab } from "../../entities/ask-item/types.js";
 import { isInboxView } from "../../entities/ask-item/types.js";
 import type { TerminalView } from "../../entities/terminal/types.js";
@@ -35,6 +35,12 @@ export interface BoardContentProps {
   linkedAskFor: (terminal: TerminalView) => string | null;
   kanbanMode: "tree" | "columns" | "runs";
   onKanbanModeChange: (mode: "tree" | "columns" | "runs") => void;
+  taskFilter: TaskFilter;
+  onTaskFilterChange: (next: TaskFilter) => void;
+  taskPublishOpen: boolean;
+  onTaskPublishOpenChange: (open: boolean) => void;
+  terminalBatchMode: boolean;
+  onTerminalBatchModeChange: (open: boolean) => void;
   collapsedTreeIds: Set<string>;
   onToggleTree: (address: string) => void;
   finishedExpanded: boolean;
@@ -74,6 +80,11 @@ export function BoardContent(props: BoardContentProps) {
         tasks={props.tasks}
         items={props.items}
         sseConnected={props.sseConnected}
+        filter={props.taskFilter}
+        onFilterChange={props.onTaskFilterChange}
+        publishOpen={props.taskPublishOpen}
+        onPublishOpenChange={props.onTaskPublishOpenChange}
+        hideHeader={true}
         onTaskUpdated={props.onTaskUpdated}
         onItemUpdated={props.onItemUpdated}
         onOpenTerminal={props.onOpenTerminal}
@@ -129,7 +140,11 @@ export function BoardContent(props: BoardContentProps) {
         visibleTerminals={props.visibleTerminals}
         terminalsAvailable={props.terminalsAvailable}
         kanbanMode={props.kanbanMode}
-        showModes={false}
+        showModes={true}
+        hideHeader={true}
+        batchMode={props.terminalBatchMode}
+        onBatchModeChange={props.onTerminalBatchModeChange}
+        modes={["columns", "tree"]}
         onKanbanModeChange={props.onKanbanModeChange}
         selectedTerminalId={props.selectedTerminalId}
         linkedAskFor={props.linkedAskFor}

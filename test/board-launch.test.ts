@@ -775,3 +775,43 @@ test("default executor launches packaged CLI via fake hc and returns actual term
   assert.ok(typeof summary.trust === "string" && summary.trust.length > 0);
   assert.equal(summary.cli, "pi");
 });
+
+test("quick launch allows running a workspace bot in another registered workspace cwd while blocking unregistered paths", async t => {
+  const { root, home } = fixture(t);
+  const peer = join(root, "peer-workspace");
+  const peerSub = join(peer, "packages", "web");
+  const outside = join(root, "unregistered-dir");
+  mkdirSync(join(peer, ".herdr-bots"), { recursive: true });
+  mkdirSync(peerSub, { recursive: true });
+  mkdirSync(outside, { recursive: true });
+  const commands: LaunchCommand[] = [];
+  const { info } = await startServer(t, {
+    home,
+    catalogExecutor: standardCatalog(),
+    launchExecutor: command => {
+      commands.push({ ...command, args: [...command.args] });
+      return { status: 0, stderr: "", stdout: planOutput(command.args) };
+    },
+  });
+  const reg = await fetch(`${info.url}/api/workspaces/register`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${info.token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ home: peer }),
+  });
+  assert.equal(reg.status, 200);
+
+  const okCross = await postLaunch(info, "/api/launch/preview", {
+    kind: "bot", home, cwd: peerSub, bot: "alpha",
+  });
+  assert.equal(okCross.status, 200, await okCross.clone().text());
+  const summary = await okCross.json() as Record<string, unknown>;
+  assert.equal(summary.cwd, realpathSync(peerSub));
+  assert.equal(commands.at(-1)?.home, home);
+  assert.equal(commands.at(-1)?.cwd, realpathSync(peerSub));
+
+  const rejectedOutside = await postLaunch(info, "/api/launch/preview", {
+    kind: "bot", home, cwd: outside, bot: "alpha",
+  });
+  assert.equal(rejectedOutside.status, 403);
+  assert.match(await rejectedOutside.text(), /escapes workspace root/);
+});

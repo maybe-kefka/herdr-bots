@@ -4,8 +4,8 @@ import {
 } from "../../shared/ui/classes.js";
 import { Icon } from "../../shared/ui/Icon.js";
 import {
-  filterTasks, layoutTaskFeed, TASK_FILTERS, taskOwner, taskOwnerLabel, taskPrimaryImage,
-  taskStatusMeta, taskTimelineEventCount,
+  filterTasks, layoutTaskFeed, TASK_FILTERS, taskLaunchFailure, taskOwner, taskOwnerLabel,
+  taskPrimaryImage, taskStatusMeta, taskTimelineEventCount,
 } from "../../entities/task/model.js";
 import type { TaskFilter, TaskRecord } from "../../entities/task/types.js";
 import type { BoardItem } from "../../entities/ask-item/types.js";
@@ -25,6 +25,7 @@ function TaskCard({ task, onOpen }: { task: TaskRecord; onOpen: () => void }) {
   const image = taskPrimaryImage(task);
   const owner = taskOwner(task);
   const status = taskStatusMeta(task.status);
+  const failure = taskLaunchFailure(task);
   const snippet = task.summary || task.prompt;
   return (
     <div
@@ -53,10 +54,17 @@ function TaskCard({ task, onOpen }: { task: TaskRecord; onOpen: () => void }) {
         ) : null}
         <div class="flex items-center justify-between gap-2 pt-1 text-[12px] text-muted">
           <span class={CARD_OWNER}>
-            <span class={`inline-block h-[7px] w-[7px] shrink-0 rounded-full ${status.dot}`} />
+            <span class={`inline-block h-[7px] w-[7px] shrink-0 rounded-full ${failure ? "bg-danger" : status.dot}`} />
             {owner ? taskOwnerLabel(owner) : "未分配 Owner"}
           </span>
-          {task.status === "waiting" ? (
+          {failure ? (
+            <span
+              data-task-card-failure="true"
+              class="shrink-0 rounded-pill border border-danger-border bg-danger-soft px-2 py-0.5 text-[11px] font-semibold text-danger"
+            >
+              启动失败
+            </span>
+          ) : task.status === "waiting" ? (
             <span class="shrink-0 rounded-pill border border-transparent bg-attention-soft px-2 py-0.5 text-[11px] font-semibold text-attention">
               待审批
             </span>
@@ -73,6 +81,11 @@ export function TasksWorkspace({
   tasks,
   items,
   sseConnected,
+  filter: controlledFilter,
+  onFilterChange,
+  publishOpen: controlledPublishOpen,
+  onPublishOpenChange,
+  hideHeader = false,
   onTaskUpdated,
   onItemUpdated,
   onOpenTerminal,
@@ -81,13 +94,22 @@ export function TasksWorkspace({
   tasks: TaskRecord[];
   items: BoardItem[];
   sseConnected: boolean;
+  filter?: TaskFilter;
+  onFilterChange?: (next: TaskFilter) => void;
+  publishOpen?: boolean;
+  onPublishOpenChange?: (open: boolean) => void;
+  hideHeader?: boolean;
   onTaskUpdated: (task: TaskRecord) => void;
   onItemUpdated: (item: BoardItem) => void;
   onOpenTerminal: (idOrName: string | null) => void;
   onToast: (message: string, kind?: "ok" | "error") => void;
 }) {
-  const [filter, setFilter] = useState<TaskFilter>("all");
-  const [publishOpen, setPublishOpen] = useState(false);
+  const [localFilter, setLocalFilter] = useState<TaskFilter>("all");
+  const [localPublishOpen, setLocalPublishOpen] = useState(false);
+  const filter = controlledFilter ?? localFilter;
+  const setFilter = onFilterChange ?? setLocalFilter;
+  const publishOpen = controlledPublishOpen ?? localPublishOpen;
+  const setPublishOpen = onPublishOpenChange ?? setLocalPublishOpen;
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [viewportWidth, setViewportWidth] = useState(currentViewportWidth);
 
@@ -104,34 +126,36 @@ export function TasksWorkspace({
   return (
     <div class={PAGE_VIEWPORT} data-tasks-viewport="true">
       <div class={PAGE_WIDTH} data-page-content="true" data-tasks-workspace="true">
-        <div class="flex flex-wrap items-center justify-between gap-3 pb-4">
-          <div class={SEG_CONTROL} role="tablist" aria-label="任务状态筛选">
-            {TASK_FILTERS.map(tab => {
-              const active = filter === tab.key;
-              return (
-                <button
-                  key={tab.key}
-                  type="button"
-                  role="tab"
-                  data-task-filter={tab.key}
-                  aria-pressed={active}
-                  class={`${SEG_BTN} ${active ? SEG_BTN_ACTIVE : SEG_BTN_IDLE}`}
-                  onClick={() => setFilter(tab.key)}
-                >
-                  {tab.label}
-                </button>
-              );
-            })}
+        {!hideHeader ? (
+          <div class="flex flex-wrap items-center justify-between gap-3 pb-4">
+            <div class={SEG_CONTROL} role="tablist" aria-label="任务状态筛选">
+              {TASK_FILTERS.map(tab => {
+                const active = filter === tab.key;
+                return (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    role="tab"
+                    data-task-filter={tab.key}
+                    aria-pressed={active}
+                    class={`${SEG_BTN} ${active ? SEG_BTN_ACTIVE : SEG_BTN_IDLE}`}
+                    onClick={() => setFilter(tab.key)}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
+            </div>
+            <button
+              type="button"
+              class={`${BTN_BASE} ${BTN_PRIMARY} px-3.5 py-1.5 text-[13px]`}
+              data-task-publish-open="true"
+              onClick={() => setPublishOpen(true)}
+            >
+              <Icon name="layers" size={14} /><span>＋ 发布任务</span>
+            </button>
           </div>
-          <button
-            type="button"
-            class={`${BTN_BASE} ${BTN_PRIMARY} px-3.5 py-1.5 text-[13px]`}
-            data-task-publish-open="true"
-            onClick={() => setPublishOpen(true)}
-          >
-            <Icon name="layers" size={14} /><span>＋ 发布任务</span>
-          </button>
-        </div>
+        ) : null}
         <div class="flex items-start gap-4" data-task-feed="true">
           {filtered.length === 0 ? (
             <div class={`${EMPTY_STATE} w-full`} data-task-empty="true">

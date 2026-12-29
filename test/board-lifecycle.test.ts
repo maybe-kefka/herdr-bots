@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { baseUrlFor, isPidAlive, readBoardServerInfo } from "../dist/board/store/index.js";
 import { createBoardServer } from "../dist/board/server/index.js";
-import { startBoardBackground, stopBoard } from "../dist/board/lifecycle/index.js";
+import { hcBackgroundArgs, startBoardBackground, stopBoard } from "../dist/board/lifecycle/index.js";
 import { buildLaunchPlan, executeLaunchPlan, initBot, setupHome } from "../dist/runner/index.js";
 import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
 import { installFakeHc } from "./support/fake-hc.mjs";
@@ -565,4 +565,13 @@ test("bots run auto-starts an auto-managed board with --internal-auto and it shu
   });
   await waitFor(() => readBoardServerInfo(home), value => value === null, 5000);
   await waitFor(() => isPidAlive(info!.pid), value => value === false, 4000);
+});
+
+test("hcBackgroundArgs forwards caller PATH via --internal-path so detached board keeps user CLI toolchains", () => {
+  const customPath = "/custom/mise/bin:/usr/local/bin:/usr/bin";
+  const args = hcBackgroundArgs("/tmp/home", "127.0.0.1", 4317, null, false, 30000, { PATH: customPath });
+  const flagIndex = args.indexOf("--internal-path");
+  assert.ok(flagIndex > 0, `expected --internal-path in ${JSON.stringify(args)}`);
+  assert.equal(args[flagIndex + 1], customPath);
+  assert.equal(args[args.indexOf("--") + 1], process.execPath, "spawned command stays node directly without env(1) dependency");
 });

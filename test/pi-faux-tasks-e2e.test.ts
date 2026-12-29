@@ -258,7 +258,11 @@ test("faux task E2E: Router -> cross-workspace handoff -> bound worker -> dual-s
   assert.ok(taskWorkers(finalTask).some((w: any) => w.name === "triage"));
   assert.ok(fx.readLog(routerLog.logFile).some((e) => e.event === "botsAction" && e.args[1] === "handoff" && e.status === 0));
   assert.ok(fx.readLog(triageLog.logFile).some((e) => e.event === "botsAction" && e.args[0] === "reply" && e.status === 0));
-  assert.ok(fx.readLog(supLog.logFile).some((e) => e.event === "botsAction" && e.args[1] === "done" && e.status === 0));
+  await waitFor(
+    () => fx.readLog(supLog.logFile).some((e) => e.event === "botsAction" && e.args[1] === "done" && e.status === 0),
+    "supervisor done action logged",
+    5000,
+  );
 });
 
 test("faux task E2E edges: direct skip-router, Strategy A handoff guard + --force, worker authz reject, offline owner auto-relaunch", {

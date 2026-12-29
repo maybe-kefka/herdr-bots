@@ -18,7 +18,7 @@ export interface SidebarCounts {
   terminals: number;
 }
 
-const CONN_BADGE_BASE = "ml-auto inline-flex h-[19px] min-w-[19px] shrink-0 items-center justify-center rounded-pill border px-[5px] font-mono text-[10px] leading-none font-[650] tracking-normal tabular-nums transition-[background-color,color,border-color] duration-[160ms] ease-out";
+const CONN_BADGE_BASE = "ml-auto inline-flex h-[22px] min-w-[22px] shrink-0 items-center justify-center gap-1.5 rounded-pill border px-2 font-mono text-[11px] leading-none font-[650] tracking-normal tabular-nums transition-[background-color,color,border-color] duration-[160ms] ease-out";
 const CONN_TONES: Record<ConnectionBadgeTone, string> = {
   active: "border-line-strong bg-inset text-ink",
   countdown: "border-line-strong bg-subtle text-ink-secondary",
@@ -77,7 +77,7 @@ export function Sidebar({
   onSelectView: (view: BoardView) => void;
   onSelectWorkspace: (workspace: string) => void;
   onSetDefaultWorkspace: (workspace: string) => void;
-  onAddWorkspace: (home: string) => Promise<void>;
+  onAddWorkspace: (home: string, options?: { setDefault?: boolean }) => Promise<void>;
   onRemoveWorkspace: (workspace: string) => void;
   onOpenSessionTerminal: (hcTerminal: string) => void;
 }) {
@@ -129,21 +129,11 @@ export function Sidebar({
         </svg>
         <span class="text-[14px] leading-none font-bold tracking-[-0.02em] whitespace-nowrap text-ink">herdr-bots</span>
         <span class="rounded-[5px] border border-hairline bg-surface px-1.5 py-[3px] font-mono text-[10.5px] leading-none whitespace-nowrap text-muted">board</span>
-        <span
-          class={`ml-auto inline-flex min-w-0 items-center gap-1 ${sseConnected ? "ml-auto" : ""}`}
-          data-sse-status={sseConnected ? "connected" : "disconnected"}
-          role="status"
-          aria-label={sseConnected ? "SSE 实时连接正常" : "SSE 断线，正在重连"}
-          title={sseConnected ? "SSE 实时连接正常" : "SSE 断线，正在重连"}
-        >
-          <Dot tone={sseConnected ? "ok pulse" : "attention"} />
-          {!sseConnected ? <span class="text-[10.5px] font-medium text-attention">重连中</span> : null}
-        </span>
-        <div class="relative" ref={popoverWrapRef}>
+        <div class="relative ml-auto" ref={popoverWrapRef}>
           <span class="sr-only" role="status" aria-live="polite">{badge.text}</span>
           <button
             type="button"
-            class={`${CONN_BADGE_BASE} ${CONN_TONES[badge.tone]} cursor-pointer`}
+            class={`${CONN_BADGE_BASE} ${CONN_TONES[badge.tone]} ${!sseConnected ? "border-attention-border bg-attention-soft text-attention" : ""} cursor-pointer`}
             data-tone={badge.tone}
             title={badge.title}
             aria-label={badge.title}
@@ -153,7 +143,17 @@ export function Sidebar({
             data-active-sessions={lifecycle.activeSessions}
             onClick={() => setPopoverVisibility(!popoverOpenRef.current)}
           >
-            {badge.text}
+            <span
+              class="inline-flex items-center gap-1"
+              data-sse-status={sseConnected ? "connected" : "disconnected"}
+              role="status"
+              aria-label={sseConnected ? "SSE 实时连接正常" : "SSE 断线，正在重连"}
+              title={sseConnected ? "SSE 实时连接正常" : "SSE 断线，正在重连"}
+            >
+              <Dot tone={sseConnected ? "ok pulse" : "attention"} />
+              {!sseConnected ? <span class="font-sans text-[10.5px] font-medium">重连中</span> : null}
+            </span>
+            {sseConnected ? <span>{badge.text}</span> : null}
           </button>
           {popoverOpen ? (
             <SessionPopover
@@ -245,17 +245,6 @@ export function Sidebar({
               ＋
             </button>
           </div>
-          {addingWorkspace ? (
-            <div class={ACC_BODY}>
-              <WorkspaceRegistryActions
-                onAdd={async home => {
-                  await onAddWorkspace(home);
-                  setAddingWorkspace(false);
-                }}
-                onCancel={() => setAddingWorkspace(false)}
-              />
-            </div>
-          ) : null}
           {workspacesOpen ? (
             <div class={ACC_BODY}>
               {workspaces.map(workspace => {
@@ -312,6 +301,15 @@ export function Sidebar({
           ) : null}
         </nav>
       </div>
+      {addingWorkspace ? (
+        <WorkspaceRegistryActions
+          onAdd={async (home, setDefault) => {
+            await onAddWorkspace(home, { setDefault });
+            setAddingWorkspace(false);
+          }}
+          onCancel={() => setAddingWorkspace(false)}
+        />
+      ) : null}
     </aside>
   );
 }

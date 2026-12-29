@@ -3,15 +3,16 @@ import type {
   FsFilePreviewResponse, FsTreeResponse, FsWatchResponse,
 } from "../../../board/shared/fs-tree.js";
 import type {
-  BoardWorkspaceEntry, BoardWorkspacesPayload, WorkspaceCatalogPayload,
+  BoardWorkspaceEntry, BoardWorkspacesPayload, WorkspaceBrowsePayload, WorkspaceCatalogPayload,
 } from "../../../board/shared/catalog.js";
 import type { QuickLaunchPreviewResult, QuickLaunchReceipt } from "../../../board/shared/launch.js";
 import type { TaskRecord } from "../../../board/shared/tasks.js";
 import type { TaskHandlerCatalogPayload } from "../../../board/shared/task-handlers.js";
 
 export type {
-  BoardWorkspaceEntry, BoardWorkspacesPayload, WorkspaceCatalogBot, WorkspaceCatalogIssue,
-  WorkspaceCatalogPayload, WorkspaceCatalogTeam, WorkspaceCatalogTeamRole,
+  BoardWorkspaceEntry, BoardWorkspacesPayload, WorkspaceBrowseEntry, WorkspaceBrowsePayload,
+  WorkspaceBrowseRoot, WorkspaceCatalogBot, WorkspaceCatalogIssue, WorkspaceCatalogPayload,
+  WorkspaceCatalogTeam, WorkspaceCatalogTeamRole,
 } from "../../../board/shared/catalog.js";
 export type { TaskRecord } from "../../../board/shared/tasks.js";
 export type { TaskHandlerCatalogPayload, TaskHandlerEntry } from "../../../board/shared/task-handlers.js";
@@ -69,6 +70,12 @@ export function requestTaskHandoff(
 export function requestTaskDone(taskId: string, result?: string): Promise<TaskRecord> {
   return api<TaskRecord>(`/api/tasks/${encodeURIComponent(taskId)}/done`, {
     method: "POST", body: result?.trim() ? { result: result.trim() } : {},
+  });
+}
+
+export function requestTaskRetry(taskId: string): Promise<TaskRecord> {
+  return api<TaskRecord>(`/api/tasks/${encodeURIComponent(taskId)}/retry`, {
+    method: "POST", body: {},
   });
 }
 
@@ -137,6 +144,20 @@ export function requestRemoveArtifact(home: string, id: string): Promise<{ ok: b
 
 export function fetchWorkspaces(): Promise<BoardWorkspacesPayload> {
   return api<BoardWorkspacesPayload>("/api/workspaces");
+}
+
+export function fetchWorkspaceBrowse(
+  path?: string | null,
+  options: { includeHidden?: boolean; signal?: AbortSignal } = {},
+): Promise<WorkspaceBrowsePayload> {
+  const params = new URLSearchParams();
+  if (path && path.trim()) params.set("path", path.trim());
+  if (options.includeHidden) params.set("hidden", "1");
+  const query = params.toString();
+  return api<WorkspaceBrowsePayload>(
+    query ? `/api/workspaces/browse?${query}` : "/api/workspaces/browse",
+    options.signal ? { signal: options.signal } : {},
+  );
 }
 
 export function registerBoardWorkspace(home: string): Promise<BoardWorkspaceMutationPayload> {

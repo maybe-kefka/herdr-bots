@@ -240,6 +240,7 @@ export async function launchTaskOwner(options: {
   env?: NodeJS.ProcessEnv;
   executor?: TaskLaunchExecutor;
   hcEnabled?: boolean;
+  skipReuse?: boolean;
   boardUrl?: string | null;
   kind?: "task" | "followup";
   message?: string;
@@ -248,7 +249,7 @@ export async function launchTaskOwner(options: {
   ensureTaskDir(options.home, options.task.id);
   const taskDir = taskDirFor(options.home, options.task.id);
   const prompt = taskPromptText(options.task, taskDir, options.kind ?? "task", options.message);
-  if (options.handler.session === "resident" && options.hcEnabled !== false) {
+  if (options.handler.session === "resident" && options.hcEnabled !== false && !options.skipReuse) {
     const reusable = findReusableResidentTerminal(options.home, options.handler, options.task.id, env);
     if (reusable) {
       const sent = sendTaskTerminalMessage(reusable, prompt, env);

@@ -221,8 +221,8 @@ export function resumeOwnerRecord(
 ): { task: TaskRecord; event: TaskOwnerEvent } {
   const owner = currentTaskOwner(task);
   const roles: TaskRole[] = task.roles.map(role => {
-    if (role.role !== "owner") return role;
-    return { ...role, terminalId, reused: options.reused === true ? true : role.reused };
+    if (role.role !== "owner" || !role.active) return role;
+    return { ...role, terminalId, reused: options.reused === true ? true : undefined };
   });
   const event = ownerEvent(task.id, "resumed", owner, {
     terminalId, offline: true, reused: options.reused === true,
@@ -234,10 +234,19 @@ export function resumeOwnerRecord(
   };
 }
 
-export function appendOwnerLaunchFailure(home: string, task: TaskRecord, message: string, targetName?: string): TaskRecord {
+export function appendOwnerLaunchFailure(
+  home: string,
+  task: TaskRecord,
+  message: string,
+  targetName?: string,
+  details: { terminalId?: string | null; exitCode?: number | null } = {},
+): TaskRecord {
   const event: TaskTimelineEvent = {
     id: newEventId(), taskId: task.id, at: nowIso(), kind: "launch_failed", message,
-    ...(targetName ? { targetName } : {}), epoch: task.ownerEpoch,
+    ...(targetName ? { targetName } : {}),
+    epoch: task.ownerEpoch,
+    ...(details.terminalId !== undefined ? { terminalId: details.terminalId } : {}),
+    ...(details.exitCode !== undefined ? { exitCode: details.exitCode } : {}),
   };
   return writeTask(home, appendTaskTimelinePure(task, event));
 }

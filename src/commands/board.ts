@@ -52,6 +52,7 @@ export function registerBoardCommand(program: Command): void {
     .addOption(new Option("--internal-serve", "Internal foreground server used by --bg").hideHelp())
     .addOption(new Option("--internal-auto", "Internal auto-managed lifecycle used by bots run").hideHelp())
     .addOption(new Option("--internal-idle-grace-ms <ms>", "Internal auto-shutdown idle grace").hideHelp())
+    .addOption(new Option("--internal-path <path>", "Internal caller PATH forwarded to detached board").hideHelp())
     .addOption(new Option("--internal-link", "Internal lightweight board-link lease holder").hideHelp())
     .addOption(new Option("--internal-board-home <dir>", "Internal host workspace home for the board").hideHelp())
     .addOption(new Option("--internal-session-id <id>", "Internal session lease id").hideHelp())
@@ -165,6 +166,9 @@ export function registerBoardCommand(program: Command): void {
       return;
     }
 
+    if (opts.internalServe && typeof opts.internalPath === "string" && opts.internalPath.length > 0) {
+      process.env.PATH = opts.internalPath;
+    }
     const result = await startBoardForeground({
       home,
       settings,

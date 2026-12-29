@@ -282,7 +282,8 @@ test("quick launch endpoints post strict JSON bodies and propagate API errors", 
 });
 
 test("quick launch UI wires shared modal, directory launch entries and same-view terminal drawer refresh", () => {
-  const modal = readUi("features/quick-launch/QuickLaunchModal.tsx");
+  const modal = `${readUi("features/quick-launch/QuickLaunchModal.tsx")}\n${readUi("features/quick-launch/QuickLaunchSections.tsx")}`;
+  const publishModal = readUi("features/publish-task/PublishTaskModal.tsx");
   const form = readUi("features/quick-launch/useQuickLaunchForm.ts");
   const picker = readUi("features/quick-launch/DirectoryPicker.tsx");
   const provider = readUi("app/providers/useQuickLaunch.ts");
@@ -292,6 +293,10 @@ test("quick launch UI wires shared modal, directory launch entries and same-view
   const assets = readUi("widgets/workspace-page/WorkspaceAssetsTab.tsx");
   const app = readUi("app/App.tsx");
   const endpoints = readUi("shared/api/endpoints.ts");
+
+  assert.match(modal, /<div class="min-h-0 flex-1 overflow-y-auto/);
+  assert.match(modal, /data-quick-launch-cwd-workspace="true"/);
+  assert.match(publishModal, /<div class="min-h-0 flex-1 overflow-y-auto/);
 
   assert.match(modal, /role="dialog"/);
   assert.match(modal, /aria-modal="true"/);

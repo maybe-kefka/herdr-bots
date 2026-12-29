@@ -361,8 +361,11 @@ test("board UI ships the default hc tree view and capture-phase terminal wheel r
   const boardTsconfig = readSource("../../tsconfig.board-ui.json");
 
   assert.match(appSource, /useState<"tree" \| "columns" \| "runs">\("tree"\)/);
-  for (const label of ["hc tree", "状态列", "Team / Run"]) {
-    assert.ok(kanbanSource.includes(`>${label}</button>`), `TerminalKanban must render the ${label} mode button`);
+  for (const [mode, label] of [["columns", "看板"], ["tree", "hc 树"], ["runs", "Team / Run"]] as const) {
+    assert.ok(
+      kanbanSource.includes(`data-terminal-view-mode="${mode}"`) && kanbanSource.includes(label),
+      `TerminalKanban must render the ${label} (${mode}) mode button`,
+    );
   }
   assert.match(treeSource, /buildTerminalForest\(visibleTerminals\)/);
   assert.match(treeSource, /已结束历史终端 \(\{finishedCount\}\)/);
@@ -386,7 +389,7 @@ test("board UI ships the default hc tree view and capture-phase terminal wheel r
 
   assert.match(boardTsconfig, /"src\/board\/shared\/terminal-tree\.ts"/);
   assert.match(boardTsconfig, /"src\/board\/shared\/terminal-scroll\.ts"/);
-  for (const marker of ["hc tree", "已结束历史终端", "查看终端", "needs_attention"]) {
+  for (const marker of ["hc 树", "看板", "已结束历史终端", "查看终端", "needs_attention"]) {
     assert.ok(js.includes(marker) || js.includes(escapeUnicode(marker)) || css.includes(marker), `bundled assets missing ${marker}`);
   }
 

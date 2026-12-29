@@ -125,14 +125,17 @@ test("publish modal discovers live handlers, uploads and pastes attachments and 
 
   let modal = await openPublish(fixture);
   assert.match(modal.textContent, /Ctrl\+V/);
+  const handlerSelect = await waitFor("handler select", () =>
+    env.findByAttribute("data-task-handler-select", "true") as HTMLSelectElement | null);
   const defaultGroup = await waitFor("default handler group", () => env.findByAttribute("data-task-handler-group", "default"));
   const otherGroup = await waitFor("other handler group", () => env.findByAttribute("data-task-handler-group", "other"));
-  assert.ok(defaultGroup.querySelector(`[data-handler-option="${home}::router"]`), "default router option is grouped");
+  assert.equal(defaultGroup.querySelector(`[data-handler-option="${home}::router"]`), null,
+    "default router is represented by auto-route and not duplicated");
   assert.ok(defaultGroup.querySelector(`[data-handler-option="${home}::supervisor"]`), "default supervisor option is grouped");
   assert.ok(otherGroup.querySelector(`[data-handler-option="${second}::worker"]`), "second workspace handler is grouped");
   assert.ok(otherGroup.querySelector(`[data-handler-option="${second}::router"]`), "same-name router keeps workspace identity");
-  assert.ok(env.findByAttribute("data-task-route-auto", "true"));
-  assert.equal(env.findByAttribute("data-task-route-auto", "true")!.getAttribute("aria-pressed"), "true");
+  assert.ok(modal.querySelector('[data-task-route-auto="true"]'));
+  assert.equal(handlerSelect.value, "", "auto-route is selected by default");
   env.click(env.findByAttribute("data-task-publish-close", "true")!);
   await waitFor("publish modal closed", () => env.findByAttribute("data-task-publish-modal", "true") === null);
 
@@ -145,7 +148,8 @@ test("publish modal discovers live handlers, uploads and pastes attachments and 
     modal.querySelector(`[data-handler-option="${second}::fresh"]`));
 
   await setInput(env, env.findByAttribute("data-task-title-input", "true")!, "带附件任务");
-  await setInput(env, env.findByAttribute("data-task-prompt-input", "true")!, "请检查上传文件与截图");
+  const promptInput = env.findByAttribute("data-task-prompt-input", "true")!;
+  await setInput(env, promptInput, "请检查上传文件与截图");
 
   const fileInput = env.findByAttribute("data-task-attachment-input", "true") as any;
   assert.ok(fileInput, "publish modal exposes a file input");
@@ -156,7 +160,9 @@ test("publish modal discovers live handlers, uploads and pastes attachments and 
     env.root, element => element.hasAttribute("data-task-staged-attachment"),
   ).length === 1);
 
-  env.fire(env.window, "paste", {
+  env.fire(promptInput, "paste", {
+    bubbles: true,
+    cancelable: true,
     clipboardData: { files: [uploadFile("screenshot.png", "image/png", PNG_BYTES)], items: [] },
   });
   await waitFor("pasted screenshot staged", () => env.findAll(
@@ -165,11 +171,13 @@ test("publish modal discovers live handlers, uploads and pastes attachments and 
   const stagedNames = env.findAll(env.root, element => element.hasAttribute("data-task-staged-attachment"))
     .map(element => element.getAttribute("data-task-staged-attachment"));
   assert.deepEqual(stagedNames, ["report.txt", "screenshot.png"]);
+  assert.ok(modal.querySelector('[data-task-staged-thumb="true"]'), "staged image shows a thumbnail preview");
 
-  const workerOption = modal.querySelector(`[data-handler-option="${second}::worker"]`)!;
-  env.click(workerOption);
+  const reopenedSelect = env.findByAttribute("data-task-handler-select", "true") as any;
+  reopenedSelect.value = `${second}::worker`;
+  env.fire(reopenedSelect, "change", { bubbles: true });
   await waitFor("worker handler selected", () =>
-    modal.querySelector(`[data-handler-option="${second}::worker"]`)?.getAttribute("aria-pressed") === "true");
+    (env.findByAttribute("data-task-handler-select", "true") as any)?.value === `${second}::worker`);
   env.click(env.findByAttribute("data-task-publish-submit", "true")!);
   await waitFor("publish modal closed after submit", () => env.findByAttribute("data-task-publish-modal", "true") === null);
   const cardTitle = await waitFor("uploaded task card", () => env.findAll(
@@ -209,8 +217,8 @@ test("publish modal discovers live handlers, uploads and pastes attachments and 
   modal = await openPublish(fixture);
   await setInput(env, env.findByAttribute("data-task-title-input", "true")!, "自动路由任务");
   await setInput(env, env.findByAttribute("data-task-prompt-input", "true")!, "交给默认工作区路由");
-  env.click(env.findByAttribute("data-task-route-auto", "true")!);
-  assert.equal(env.findByAttribute("data-task-route-auto", "true")!.getAttribute("aria-pressed"), "true");
+  const autoSelect = env.findByAttribute("data-task-handler-select", "true") as any;
+  assert.equal(autoSelect.value, "");
   env.click(env.findByAttribute("data-task-publish-submit", "true")!);
   await waitFor("auto route card", () => env.findAll(
     env.root, element => element.getAttribute("data-task-card-title") === "true"
@@ -390,6 +398,64 @@ test("narrow viewport reflows the task feed into fewer shortest-first columns", 
   const columns = fixture.env.findAll(fixture.env.root, element => element.hasAttribute("data-task-column"));
   assert.equal(columns.length, 2, "narrow viewport uses two masonry columns");
   assert.equal(columns.flatMap(column => column.querySelectorAll("[data-task-card]")).length, 3);
+});
+
+test("failed task owner launch surfaces failure state on card and detail modal and recovers via retry", async t => {
+  let launches = 0;
+  const fixture = await createOfflineUi(t, {
+    viewportWidth: 1400,
+    launchTerminal: () => {
+      launches += 1;
+      return { terminal: launches === 1 ? "t9951" : "t9911" };
+    },
+  });
+  const { env } = fixture;
+  await setupHandlers(fixture);
+  fixture.fake.update(state => {
+    state.terminals.push({
+      address: "t9951",
+      name: "task-failed-owner",
+      agent: "pi",
+      cwd: fixture.work,
+      state: "finished",
+      status: null,
+      exit_code: 127,
+      labels: { kind: "agent", bot: "supervisor", delivery: "failed" },
+      output: "env: 'pi': No such file or directory\n",
+    });
+  });
+
+  await openTasks(fixture);
+  const task = await createTask(fixture, {
+    title: "启动失败任务", prompt: "测试退出码 127 诊断与重试", handler: "supervisor", workspace: fixture.work,
+  });
+  // Trigger terminal snapshot sync via API refresh so task-terminal-sync picks up t9951 failure.
+  const termRes = await api(fixture, "/api/terminals?scope=all");
+  assert.equal(termRes.status, 200);
+
+  const card = await waitFor("failed task card badge", () => {
+    const node = env.findByAttribute("data-task-card", task.id);
+    return node?.querySelector('[data-task-card-failure="true"]') ? node : null;
+  }, 8000);
+  assert.match(card.textContent, /启动失败/);
+
+  env.click(card);
+  const detail = await waitFor("detail failure banner", () =>
+    env.findByAttribute("data-task-launch-failure", "true"), 8000);
+  assert.match(detail.textContent, /127|delivery=failed/);
+  assert.match(detail.textContent, /No such file or directory/);
+
+  const retryBtn = env.findByAttribute("data-task-retry-button", "true")!;
+  assert.ok(retryBtn);
+  env.click(retryBtn);
+  await waitFor("failure banner cleared after retry", () =>
+    env.findByAttribute("data-task-launch-failure", "true") === null, 8000);
+
+  const afterRetry = await api(fixture, `/api/tasks/${task.id}`);
+  assert.equal(afterRetry.status, 200);
+  const owner = (afterRetry.json.roles as Array<Record<string, any>>).find(r => r.role === "owner" && r.active);
+  assert.equal(owner?.terminalId, "t9911");
+  assert.equal(launches, 2);
 });
 
 function envCardCount(env: any): number {

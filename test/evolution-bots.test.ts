@@ -101,7 +101,8 @@ test("the standalone researcher gains a team procedure and four direct, non-dele
     assert.deepEqual(ctx.missingSkillPaths, []);
     assert.deepEqual(ctx.promptFiles.map(p => p.layer), ["session", "bot", "team", "role"]);
     assert.equal(ctx.promptFiles.at(-1).path, join(teamDir, "roles", role, "AGENTS.md"));
-    assert.ok(!ctx.skillPaths.includes(leader.team.skillPaths[0]));
+    if (role === "evaluator") assert.ok(ctx.skillPaths.includes(leader.team.skillPaths[0]));
+    else assert.ok(!ctx.skillPaths.includes(leader.team.skillPaths[0]));
     assert.match(invoke(child.childEnvVars, "resolve", "--role", "developer").stderr, /cannot spawn/);
     if (mode === "ro") assert.match(invoke(leader.childEnvVars, ...args, "--mode", "rw").stderr, /Cannot widen/);
   }

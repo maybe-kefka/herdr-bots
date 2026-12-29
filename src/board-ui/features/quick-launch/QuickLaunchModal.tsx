@@ -1,22 +1,21 @@
 import { useEffect, useState } from "preact/hooks";
 import {
-  fetchTasks, type LaunchPreviewResponse, type QuickLaunchResponse, type TaskRecord,
+  fetchTasks, type QuickLaunchResponse, type TaskRecord,
 } from "../../shared/api/endpoints.js";
 import { baseName } from "../../shared/lib/path.js";
-import { BTN_BASE, BTN_DEFAULT, BTN_GHOST, BTN_PRIMARY, BTN_SM, FIELD_CONTROL, SEG_BTN, SEG_BTN_ACTIVE, SEG_BTN_IDLE, SEG_CONTROL } from "../../shared/ui/classes.js";
+import { BTN_BASE, BTN_GHOST, BTN_PRIMARY, BTN_SM, FIELD_CONTROL, SEG_BTN, SEG_BTN_ACTIVE, SEG_BTN_IDLE, SEG_CONTROL } from "../../shared/ui/classes.js";
 import { Icon } from "../../shared/ui/Icon.js";
 import { catalogPresets, catalogWorktreeOptions } from "../../entities/workspace-catalog/model.js";
 import { useWorkspaceCatalog } from "../../entities/workspace-catalog/useWorkspaceCatalog.js";
-import { DirectoryPicker } from "./DirectoryPicker.js";
 import {
-  buildLaunchRequestBody, declaredTargets, formatPreviewSummary, targetModeBadge,
+  buildLaunchRequestBody, declaredTargets, targetModeBadge,
   type QuickLaunchKind, type QuickLaunchSession, type QuickLaunchState,
 } from "./model.js";
+import { AdvancedSection, CwdSection, PreflightBar } from "./QuickLaunchSections.js";
 import { useQuickLaunchForm } from "./useQuickLaunchForm.js";
 
 const MODAL_BACKDROP = "fixed inset-0 z-[60] flex items-center justify-center bg-[rgba(15,23,42,0.38)] p-4";
 const MODAL_CARD = "flex max-h-[88vh] w-[min(660px,94vw)] flex-col overflow-hidden rounded-md border border-hairline bg-surface shadow-float";
-const FIELD_LABEL = "flex flex-col gap-1 text-[12px] font-medium text-ink-secondary";
 const SELECT_CONTROL = `${FIELD_CONTROL} px-2.5 py-1.5 text-[12.5px]`;
 const TARGET_BADGE_RO = "border-hairline bg-subtle text-ink-secondary";
 const TARGET_BADGE_RW = "border-ink-secondary bg-surface text-ink";
@@ -27,23 +26,6 @@ const TARGET_CARD_IDLE = "border-hairline";
 
 function modeBadgeClass(mode: "ro" | "rw"): string {
   return `${TARGET_BADGE} ${mode === "ro" ? TARGET_BADGE_RO : TARGET_BADGE_RW}`;
-}
-
-function previewTitle(summary: LaunchPreviewResponse): string {
-  const target = summary.kind === "bot"
-    ? `Bot ${summary.bot ?? "-"}`
-    : `Team ${summary.team ?? "-"}${summary.role ? ` / ${summary.role}` : ""}`;
-  return [
-    `目标 ${target}`,
-    `cli ${summary.cli}`,
-    `preset ${summary.launchPreset ?? summary.matchedBy ?? "-"}`,
-    `model ${summary.model ?? summary.provider ?? "-"}`,
-    `mode ${summary.mode}`,
-    `trust ${summary.trust}`,
-    `cwd ${summary.cwd}`,
-    ...(summary.name ? [`name ${summary.name}`] : []),
-    ...(summary.scope ? [`scope ${summary.scope}`] : []),
-  ].join("\n");
 }
 
 function KindTabs({
@@ -129,188 +111,11 @@ function TargetSection({
   );
 }
 
-function CwdSection({
-  state, worktrees, pickerOpen, onCwd, onTogglePicker,
-}: {
-  state: QuickLaunchState;
-  worktrees: ReturnType<typeof catalogWorktreeOptions>;
-  pickerOpen: boolean;
-  onCwd: (cwd: string) => void;
-  onTogglePicker: () => void;
-}) {
-  return (
-    <section class="flex flex-col gap-2">
-      <div class="flex items-center justify-between gap-2">
-        <span class="text-[12px] font-semibold tracking-[0.03em] text-muted">工作目录</span>
-        <button
-          type="button"
-          class={`${BTN_BASE} ${BTN_SM} ${BTN_GHOST}`}
-          data-quick-launch-picker-toggle="true"
-          aria-expanded={pickerOpen}
-          onClick={onTogglePicker}
-        >
-          {pickerOpen ? "收起目录" : "选择子目录"}
-        </button>
-      </div>
-      <div class="flex items-center justify-between gap-2 rounded-[10px] border border-hairline bg-subtle px-3 py-2">
-        <span
-          class="min-w-0 truncate font-mono text-[12.5px] text-ink"
-          data-quick-launch-cwd="true"
-          title={state.cwd}
-        >{state.cwd}</span>
-        <span class="shrink-0 font-mono text-[11px] text-muted">cwd</span>
-      </div>
-      {worktrees.length > 1 ? (
-        <div class="flex flex-wrap gap-1.5">
-          {worktrees.map(option => {
-            const active = option.path === state.cwd;
-            return (
-              <button
-                key={option.path}
-                type="button"
-                title={option.path}
-                data-quick-launch-worktree={option.path}
-                aria-pressed={active}
-                class={`${BTN_BASE} ${BTN_SM} ${active ? BTN_PRIMARY : BTN_DEFAULT}`}
-                onClick={() => onCwd(option.path)}
-              >
-                <span>{option.kind === "root" ? "工作区根" : `⎇ ${option.label}`}</span>
-              </button>
-            );
-          })}
-        </div>
-      ) : null}
-      {pickerOpen ? (
-        <DirectoryPicker
-          home={state.prompt.home}
-          currentCwd={state.cwd}
-          onSelect={cwd => { onCwd(cwd); onTogglePicker(); }}
-        />
-      ) : null}
-    </section>
-  );
-}
-
-function AdvancedSection({
-  state, presets, tasks, targetMode, onPatch,
-}: {
-  state: QuickLaunchState;
-  presets: readonly string[];
-  tasks: readonly TaskRecord[];
-  targetMode: "ro" | "rw" | null;
-  onPatch: (patch: {
-    mode?: QuickLaunchState["mode"];
-    launch?: string;
-    taskId?: string;
-    scope?: string;
-    name?: string;
-  }) => void;
-}) {
-  if (!state.advancedOpen) return null;
-  const knownTask = state.taskId ? tasks.some(task => task.id === state.taskId) : false;
-  return (
-    <section class="grid grid-cols-2 gap-3 rounded-[10px] border border-hairline bg-subtle p-3">
-      <label class={FIELD_LABEL}>
-        <span>权限 (mode)</span>
-        <select
-          class={SELECT_CONTROL}
-          data-quick-launch-mode="true"
-          value={state.mode}
-          onChange={event => onPatch({ mode: event.currentTarget.value as QuickLaunchState["mode"] })}
-        >
-          <option value="">默认{targetMode ? ` (${targetMode})` : ""}</option>
-          <option value="ro">ro</option>
-          <option value="rw" disabled={targetMode === "ro"}>rw</option>
-        </select>
-      </label>
-      <label class={FIELD_LABEL}>
-        <span>启动预设 (launch)</span>
-        <select
-          class={SELECT_CONTROL}
-          data-quick-launch-launch="true"
-          value={state.launch}
-          onChange={event => onPatch({ launch: event.currentTarget.value })}
-        >
-          <option value="">默认</option>
-          {presets.map(name => <option key={name} value={name}>{name}</option>)}
-          {state.launch && !presets.includes(state.launch) ? <option value={state.launch}>{state.launch}</option> : null}
-        </select>
-      </label>
-      <label class={FIELD_LABEL}>
-        <span>绑定任务 (--task-id)</span>
-        <select
-          class={SELECT_CONTROL}
-          data-quick-launch-task-id="true"
-          value={state.taskId}
-          onChange={event => onPatch({ taskId: event.currentTarget.value })}
-        >
-          <option value="">不绑定</option>
-          {tasks.map(task => (
-            <option key={task.id} value={task.id}>{task.id} · {task.title.slice(0, 18)}</option>
-          ))}
-          {state.taskId && !knownTask ? <option value={state.taskId}>{state.taskId}</option> : null}
-        </select>
-      </label>
-      <label class={FIELD_LABEL}>
-        <span>Scope (--scope)</span>
-        <input
-          class={SELECT_CONTROL}
-          type="text"
-          data-quick-launch-scope="true"
-          value={state.scope}
-          placeholder="如 receipt"
-          onInput={event => onPatch({ scope: event.currentTarget.value })}
-        />
-      </label>
-      <label class={`${FIELD_LABEL} col-span-2`}>
-        <span>终端名 (--name)</span>
-        <input
-          class={SELECT_CONTROL}
-          type="text"
-          data-quick-launch-name="true"
-          value={state.name}
-          placeholder="可选，小写字母数字"
-          onInput={event => onPatch({ name: event.currentTarget.value })}
-        />
-      </label>
-    </section>
-  );
-}
-
-function PreflightBar({ state }: { state: QuickLaunchState }) {
-  const { preview } = state;
-  if (preview.status === "ready" && preview.summary) {
-    const summary = preview.summary;
-    const line = formatPreviewSummary(summary, state.taskId);
-    return (
-      <div
-        class="flex min-w-0 items-center gap-2"
-        data-quick-launch-preview="ready"
-        data-quick-launch-preview-cwd={summary.cwd}
-        title={previewTitle(summary)}
-      >
-        <span class="h-[7px] w-[7px] shrink-0 rounded-full bg-ok" />
-        <span class="min-w-0 truncate font-mono text-[11.5px] text-ink-secondary" data-quick-launch-preflight-line="true">{line}</span>
-      </div>
-    );
-  }
-  if (preview.status === "error") {
-    return (
-      <p class="min-w-0 text-[12px] text-danger" role="alert" data-quick-launch-preview="error">
-        {preview.error ?? "预检失败"}
-      </p>
-    );
-  }
-  if (preview.status === "loading" || buildLaunchRequestBody(state) !== null) {
-    return <span class="text-[11.5px] text-muted" role="status" data-quick-launch-preview="loading">正在预检…</span>;
-  }
-  return <span class="text-[11.5px] text-muted" data-quick-launch-preview="idle">选择目标后自动预检</span>;
-}
-
 function QuickLaunchDialog({
-  session, onClose, onLaunched,
+  session, workspaces, onClose, onLaunched,
 }: {
   session: QuickLaunchSession;
+  workspaces: readonly string[];
   onClose: () => void;
   onLaunched: (token: number, result: QuickLaunchResponse) => void | Promise<void>;
 }) {
@@ -360,7 +165,7 @@ function QuickLaunchDialog({
     <div class={MODAL_BACKDROP} data-quick-launch-modal="true">
       <div class="fixed inset-0" aria-hidden="true" onClick={onClose} />
       <div class={`${MODAL_CARD} relative z-[61]`} role="dialog" aria-modal="true" aria-label="快捷启动">
-        <header class="flex items-start justify-between gap-3 px-5 pt-4 pb-3">
+        <header class="flex shrink-0 items-start justify-between gap-3 px-5 pt-4 pb-3">
           <div class="flex min-w-0 items-center gap-2.5">
             <h2 class="m-0 text-[15px] font-semibold text-ink">快捷启动</h2>
             <span
@@ -374,57 +179,60 @@ function QuickLaunchDialog({
             <Icon name="close" size={15} />
           </button>
         </header>
-        <fieldset disabled={launching} class="m-0 flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto border-0 px-5 pb-4">
-          <p class="m-0 text-[11.5px] text-muted">
-            {session.prompt.entry === "target" ? "从工作区目标出发，自动预检有效配置后启动" : "从目录出发，自动预检有效配置后启动"}
-          </p>
-          <TargetSection
-            state={state}
-            targets={targets}
-            hasTeams={teamCount > 0}
-            catalogLoading={catalogState.state.status === "loading" || catalogState.state.status === "idle"}
-            onKind={form.setKind}
-            onTarget={name => form.update({ targetName: name })}
-            onReload={catalogState.reload}
-          />
-          {catalogState.state.status === "error" ? (
-            <p class="text-[11.5px] text-danger" role="alert">清单读取失败：{catalogState.state.error}</p>
-          ) : null}
-          <CwdSection
-            state={state}
-            worktrees={worktrees}
-            pickerOpen={state.pickerOpen}
-            onCwd={cwd => form.update({ cwd })}
-            onTogglePicker={form.togglePicker}
-          />
-          <section class="flex flex-col gap-1.5">
-            <span class="text-[12px] font-semibold tracking-[0.03em] text-muted">
-              初始任务 <span class="font-normal">（可选）</span>
-            </span>
-            <textarea
-              class={`${SELECT_CONTROL} min-h-[58px] resize-none bg-subtle`}
-              rows={2}
-              data-quick-launch-task="true"
-              value={state.task}
-              placeholder="留空则直接打开交互终端；输入内容则异步派发任务…"
-              onInput={event => form.update({ task: event.currentTarget.value })}
+        <div class="min-h-0 flex-1 overflow-y-auto px-5 pb-4" data-quick-launch-scroll="true">
+          <fieldset disabled={launching} class="m-0 flex flex-col gap-4 border-0 p-0">
+            <p class="m-0 text-[11.5px] text-muted">
+              {session.prompt.entry === "target" ? "从工作区目标出发，自动预检有效配置后启动" : "从目录出发，自动预检有效配置后启动"}
+            </p>
+            <TargetSection
+              state={state}
+              targets={targets}
+              hasTeams={teamCount > 0}
+              catalogLoading={catalogState.state.status === "loading" || catalogState.state.status === "idle"}
+              onKind={form.setKind}
+              onTarget={name => form.update({ targetName: name })}
+              onReload={catalogState.reload}
             />
-          </section>
-          <section class="flex flex-col gap-2">
-            <button
-              type="button"
-              class={`${BTN_BASE} ${BTN_SM} ${BTN_GHOST} self-start`}
-              data-quick-launch-advanced-toggle="true"
-              aria-expanded={state.advancedOpen}
-              onClick={form.toggleAdvanced}
-            >
-              <span>{state.advancedOpen ? "收起" : ""}高级选项（mode / launch / --task-id / --scope / --name）</span>
-              <span>{state.advancedOpen ? "▾" : "▸"}</span>
-            </button>
-            <AdvancedSection state={state} presets={presets} tasks={tasks} targetMode={targetMode} onPatch={form.update} />
-          </section>
-        </fieldset>
-        <footer class="flex flex-col gap-2 border-t border-hairline bg-canvas-soft px-5 py-3">
+            {catalogState.state.status === "error" ? (
+              <p class="text-[11.5px] text-danger" role="alert">清单读取失败：{catalogState.state.error}</p>
+            ) : null}
+            <CwdSection
+              state={state}
+              workspaces={workspaces}
+              worktrees={worktrees}
+              pickerOpen={state.pickerOpen}
+              onCwd={cwd => form.update({ cwd })}
+              onTogglePicker={form.togglePicker}
+            />
+            <section class="flex flex-col gap-1.5">
+              <span class="text-[12px] font-semibold tracking-[0.03em] text-muted">
+                初始任务 <span class="font-normal">（可选）</span>
+              </span>
+              <textarea
+                class={`${SELECT_CONTROL} min-h-[58px] max-h-[200px] resize-y bg-subtle`}
+                rows={2}
+                data-quick-launch-task="true"
+                value={state.task}
+                placeholder="留空则直接打开交互终端；输入内容则异步派发任务…"
+                onInput={event => form.update({ task: event.currentTarget.value })}
+              />
+            </section>
+            <section class="flex flex-col gap-2">
+              <button
+                type="button"
+                class={`${BTN_BASE} ${BTN_SM} ${BTN_GHOST} self-start`}
+                data-quick-launch-advanced-toggle="true"
+                aria-expanded={state.advancedOpen}
+                onClick={form.toggleAdvanced}
+              >
+                <span>{state.advancedOpen ? "收起" : ""}高级选项（mode / launch / --task-id / --scope / --name）</span>
+                <span>{state.advancedOpen ? "▾" : "▸"}</span>
+              </button>
+              <AdvancedSection state={state} presets={presets} tasks={tasks} targetMode={targetMode} onPatch={form.update} />
+            </section>
+          </fieldset>
+        </div>
+        <footer class="flex shrink-0 flex-col gap-2 border-t border-hairline bg-canvas-soft px-5 py-3">
           {state.launchState.status === "error" ? (
             <p class="text-[12px] text-danger" role="alert" data-quick-launch-error="true">{state.launchState.error}</p>
           ) : null}
@@ -452,12 +260,13 @@ function QuickLaunchDialog({
 }
 
 export function QuickLaunchModal({
-  session, onClose, onLaunched,
+  session, workspaces = [], onClose, onLaunched,
 }: {
   session: QuickLaunchSession | null;
+  workspaces?: readonly string[];
   onClose: () => void;
   onLaunched: (token: number, result: QuickLaunchResponse) => void | Promise<void>;
 }) {
   if (!session) return null;
-  return <QuickLaunchDialog key={session.token} session={session} onClose={onClose} onLaunched={onLaunched} />;
+  return <QuickLaunchDialog key={session.token} session={session} workspaces={workspaces} onClose={onClose} onLaunched={onLaunched} />;
 }

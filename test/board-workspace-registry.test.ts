@@ -483,3 +483,72 @@ test("offline web UI adds, selects, sets default and removes workspaces from the
   await waitFor("removed workspace leaves sidebar", () => env.findByAttribute("data-workspace-nav", workTwo) === null);
   assert.ok(env.findByAttribute("data-workspace-nav", work));
 });
+
+test("workspace browse API and tree dialog list subdirectories with badges and optional set-default", async t => {
+  const fixture = await createOfflineUi(t);
+  const { env, root, info } = fixture;
+  const browseRoot = join(root, "projects-dir");
+  const repoA = join(browseRoot, "alpha-repo");
+  const repoB = join(browseRoot, "beta-plain");
+  const hiddenDir = join(browseRoot, ".secret-dir");
+  mkdirSync(join(repoA, ".herdr-bots"), { recursive: true });
+  mkdirSync(join(repoA, ".git"), { recursive: true });
+  mkdirSync(join(repoA, "nested"), { recursive: true });
+  mkdirSync(repoB, { recursive: true });
+  mkdirSync(hiddenDir, { recursive: true });
+
+  const browseRes = await fetch(`${info.url}/api/workspaces/browse?path=${encodeURIComponent(browseRoot)}`, {
+    headers: { Authorization: `Bearer ${info.token}` },
+  });
+  assert.equal(browseRes.status, 200);
+  const payload = await browseRes.json() as {
+    path: string;
+    entries: Array<{ name: string; path: string; hasHerdrBots: boolean; hasGit: boolean; registered: boolean; hasChildren: boolean }>;
+  };
+  assert.equal(payload.path, browseRoot);
+  assert.deepEqual(payload.entries.map(entry => entry.name), ["alpha-repo", "beta-plain"]);
+  assert.equal(payload.entries[0].hasHerdrBots, true);
+  assert.equal(payload.entries[0].hasGit, true);
+  assert.equal(payload.entries[0].hasChildren, true);
+  assert.equal(payload.entries[1].hasHerdrBots, false);
+
+  const hiddenRes = await fetch(`${info.url}/api/workspaces/browse?path=${encodeURIComponent(browseRoot)}&hidden=1`, {
+    headers: { Authorization: `Bearer ${info.token}` },
+  });
+  assert.equal(hiddenRes.status, 200);
+  const hiddenPayload = await hiddenRes.json() as { entries: Array<{ name: string }> };
+  assert.ok(hiddenPayload.entries.some(entry => entry.name === ".secret-dir"));
+
+  const missingRes = await fetch(`${info.url}/api/workspaces/browse?path=${encodeURIComponent(join(root, "no-such-dir"))}`, {
+    headers: { Authorization: `Bearer ${info.token}` },
+  });
+  assert.equal(missingRes.status, 404);
+
+  await waitFor("initial SSE ready", () => env.sseEvents.some(event => event.type === "ready"));
+  env.click(await waitFor("add workspace button", () => env.findByAttribute("data-workspace-add", "true")));
+  const modal = await waitFor("add workspace modal", () => env.findByAttribute("data-workspace-add-modal", "true"));
+  const input = await waitFor("path input", () => env.findByAttribute("aria-label", "添加工作区目录"));
+  await waitFor("initial browse loaded", () => env.findByAttribute("data-workspace-browse-roots", "true"));
+  input.value = browseRoot;
+  env.fire(input, "input");
+  await sleep(20);
+  const locateBtn = modal.querySelectorAll("button").find(btn => btn.textContent.trim() === "定位");
+  assert.ok(locateBtn);
+  env.click(locateBtn);
+  const alphaRow = await waitFor("alpha-repo tree row", () => env.findByAttribute("data-workspace-browse-row", repoA));
+  assert.match(alphaRow.textContent, /\.herdr-bots/);
+  assert.match(alphaRow.textContent, /git/);
+  env.click(alphaRow);
+  await sleep(20);
+  const setDefaultBox = env.findByAttribute("data-workspace-add-default", "true") as HTMLInputElement;
+  setDefaultBox.checked = true;
+  env.fire(setDefaultBox, "change", { bubbles: true });
+  await sleep(20);
+  env.click(env.findByAttribute("data-workspace-add-submit", "true")!);
+  await waitFor("add workspace modal closed", () => env.findByAttribute("data-workspace-add-modal", "true") === null);
+  await waitFor("alpha-repo added to sidebar", () => env.findByAttribute("data-workspace-nav", repoA));
+  const wsSnap = await fetch(`${info.url}/api/workspaces`, {
+    headers: { Authorization: `Bearer ${info.token}` },
+  }).then(r => r.json()) as WorkspacesPayload;
+  assert.equal(wsSnap.defaultWorkspace, repoA);
+});

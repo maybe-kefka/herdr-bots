@@ -269,10 +269,17 @@ function validateEvent(raw: unknown, taskId: string, index: number): TaskTimelin
     case "launch_failed": {
       const epoch = optionalPositiveInteger(raw, "epoch", label);
       const targetName = optionalText(raw, "targetName");
+      const terminalId = optionalNullableString(raw, "terminalId", label);
+      const rawExitCode = raw.exitCode;
+      if (rawExitCode !== undefined && rawExitCode !== null && (typeof rawExitCode !== "number" || !Number.isInteger(rawExitCode))) {
+        throw new TaskValidationError(`${label}.exitCode: expected an integer or null`);
+      }
       return {
         ...base, kind, message: requireString(raw, "message", label),
         ...(targetName !== undefined ? { targetName } : {}),
         ...(epoch !== undefined ? { epoch } : {}),
+        ...(terminalId !== undefined ? { terminalId } : {}),
+        ...(rawExitCode !== undefined ? { exitCode: rawExitCode } : {}),
       };
     }
     default:

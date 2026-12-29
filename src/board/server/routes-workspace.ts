@@ -10,6 +10,7 @@ import { nowIso, readJsonBody, sendJson, SSE_HEADERS } from "./http.js";
 import { BoardServerLaunchRoutes } from "./routes-launch.js";
 import type { BoardSessionLease } from "./types.js";
 import { DEFAULT_LIVENESS_CHECK_INTERVAL_MS, DEFAULT_LIVENESS_IDLE_DEBOUNCE_MS } from "./liveness.js";
+import { browseWorkspaceDirectory } from "./workspace-browse.js";
 
 // 看板工作区、卡片、生命周期与 SSE 事件路由。
 export abstract class BoardServerWorkspaceRoutes extends BoardServerLaunchRoutes {
@@ -27,6 +28,19 @@ export abstract class BoardServerWorkspaceRoutes extends BoardServerLaunchRoutes
     if (await this.handleWorkspaceCatalogApi(req, res, url, method, pathname)) return true;
     if (pathname === "/api/workspaces" && method === "GET") {
       sendJson(res, 200, this.registry.snapshot());
+      return true;
+    }
+
+    if (pathname === "/api/workspaces/browse" && method === "GET") {
+      const rawPath = url.searchParams.get("path");
+      const includeHidden = url.searchParams.get("hidden") === "1" || url.searchParams.get("hidden") === "true";
+      const payload = browseWorkspaceDirectory({
+        rawPath,
+        includeHidden,
+        hostHome: this.home,
+        workspaces: this.workspaces,
+      });
+      sendJson(res, 200, payload);
       return true;
     }
 

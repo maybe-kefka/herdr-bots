@@ -3,9 +3,9 @@ import {
   BADGE_BASE, BADGE_TONES, BTN_BASE, BTN_DEFAULT, BTN_GHOST, BTN_PRIMARY, BTN_SM, EMPTY_STATE_COMPACT,
 } from "../../shared/ui/classes.js";
 import { Icon } from "../../shared/ui/Icon.js";
-import { requestTaskDone, requestTaskFollowup } from "../../shared/api/endpoints.js";
+import { requestTaskDone, requestTaskFollowup, requestTaskRetry } from "../../shared/api/endpoints.js";
 import {
-  taskAttachments, taskOwner, taskOwnerLabel, taskPrimaryImage, taskStatusMeta,
+  taskAttachments, taskLaunchFailure, taskOwner, taskOwnerLabel, taskPrimaryImage, taskStatusMeta,
 } from "../../entities/task/model.js";
 import type { TaskRecord } from "../../entities/task/types.js";
 import type { BoardItem } from "../../entities/ask-item/types.js";
@@ -43,6 +43,7 @@ export function TaskDetailModal({
   const [followup, setFollowup] = useState("");
   const [sending, setSending] = useState(false);
   const [doneBusy, setDoneBusy] = useState(false);
+  const [retrying, setRetrying] = useState(false);
   const [handoffOpen, setHandoffOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -60,10 +61,33 @@ export function TaskDetailModal({
   const owner = taskOwner(task);
   const ownerLabel = owner ? taskOwnerLabel(owner) : "未分配 Owner";
   const status = taskStatusMeta(task.status);
+  const launchFailure = taskLaunchFailure(task);
   const attachments = taskAttachments(task);
   const image = taskPrimaryImage(task);
   const isDone = task.status === "done";
   const timelineItems = buildTimelineItems(task);
+
+  const retryOwner = async () => {
+    if (retrying || isDone) return;
+    setRetrying(true);
+    setError(null);
+    try {
+      const updated = await requestTaskRetry(task.id);
+      onTaskUpdated(updated);
+      const stillFailed = taskLaunchFailure(updated);
+      if (stillFailed) {
+        onToast(`重试启动仍失败：${stillFailed.message}`, "error");
+      } else {
+        onToast(`已重新启动 ${ownerLabel}`);
+      }
+    } catch (reason) {
+      const messageText = reason instanceof Error ? reason.message : String(reason);
+      setError(messageText);
+      onToast(messageText, "error");
+    } finally {
+      setRetrying(false);
+    }
+  };
 
   const submitFollowup = async () => {
     const message = followup.trim();
@@ -127,9 +151,9 @@ export function TaskDetailModal({
         <div class="flex min-h-0 min-w-0 flex-col">
           <header class="flex items-center justify-between gap-3 border-b border-hairline px-5 py-3">
             <div class="flex min-w-0 flex-wrap items-center gap-2 text-[12.5px]">
-              <span class={`${BADGE_BASE} ${BADGE_TONES.neutral}`}>
-                <span class={`inline-block h-[7px] w-[7px] rounded-full ${status.dot}`} />
-                <span>{status.label}</span>
+              <span class={`${BADGE_BASE} ${launchFailure ? BADGE_TONES.danger : BADGE_TONES.neutral}`}>
+                <span class={`inline-block h-[7px] w-[7px] rounded-full ${launchFailure ? "bg-danger" : status.dot}`} />
+                <span>{launchFailure ? "启动失败" : status.label}</span>
               </span>
               <span class="text-muted">Owner</span>
               {owner ? (
@@ -198,6 +222,48 @@ export function TaskDetailModal({
                 </div>
               ) : null}
             </div>
+            {launchFailure ? (
+              <div
+                data-task-launch-failure="true"
+                class="flex flex-col gap-2.5 rounded-[10px] border border-danger-border bg-danger-soft px-3.5 py-3 text-[12.5px]"
+              >
+                <div class="flex items-center justify-between gap-2">
+                  <span class="font-semibold text-danger">
+                    {launchFailure.targetName ? `Owner ${launchFailure.targetName} 启动失败` : "Owner 启动失败"}
+                  </span>
+                  {launchFailure.terminalId || owner?.terminalId ? (
+                    <span class="font-mono text-[11px] text-danger/80">
+                      {launchFailure.terminalId ?? owner?.terminalId}
+                    </span>
+                  ) : null}
+                </div>
+                <p class="m-0 whitespace-pre-wrap break-words font-mono text-[11.5px] leading-relaxed text-ink">
+                  {launchFailure.message}
+                </p>
+                <div class="flex flex-wrap items-center gap-2">
+                  {launchFailure.terminalId || owner?.terminalId ? (
+                    <button
+                      type="button"
+                      class={`${BTN_BASE} ${BTN_SM} ${BTN_DEFAULT}`}
+                      onClick={() => onOpenTerminal(launchFailure.terminalId ?? owner?.terminalId ?? null)}
+                    >
+                      查看终端
+                    </button>
+                  ) : null}
+                  {!isDone ? (
+                    <button
+                      type="button"
+                      data-task-retry-button="true"
+                      class={`${BTN_BASE} ${BTN_SM} ${BTN_PRIMARY}`}
+                      disabled={retrying}
+                      onClick={() => { void retryOwner(); }}
+                    >
+                      {retrying ? "重试中…" : "重试启动 Owner"}
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+            ) : null}
             {handoffOpen && !isDone ? (
               <HandoffPanel
                 task={task}

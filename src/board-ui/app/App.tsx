@@ -3,6 +3,7 @@ import { Toast, type ToastMessage } from "../shared/ui/Toast.js";
 import { itemKey, selectInboxBuckets } from "../entities/ask-item/model.js";
 import { isInboxView } from "../entities/ask-item/types.js";
 import type { BoardView, InboxView, WorkspaceTab } from "../entities/ask-item/types.js";
+import type { TaskFilter } from "../entities/task/types.js";
 import { filterVisibleTerminals } from "../entities/terminal/model.js";
 import type { TerminalView as TerminalViewType } from "../entities/terminal/types.js";
 import type { CatalogTarget } from "../entities/workspace-catalog/types.js";
@@ -27,6 +28,9 @@ export function App() {
   const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTab>("assets");
   const [scopeAll, setScopeAll] = useState(false);
   const [kanbanMode, setKanbanMode] = useState<"tree" | "columns" | "runs">("tree");
+  const [taskFilter, setTaskFilter] = useState<TaskFilter>("all");
+  const [taskPublishOpen, setTaskPublishOpen] = useState(false);
+  const [terminalBatchMode, setTerminalBatchMode] = useState(false);
   const [collapsedTreeIds, setCollapsedTreeIds] = useState<Set<string>>(() => new Set());
   const [finishedExpanded, setFinishedExpanded] = useState(false);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
@@ -199,6 +203,10 @@ export function App() {
           defaultWorkspace={defaultWorkspaceValue}
           workspaceTab={workspaceTab}
           terminalCount={activeWorkspace ? terminals.filter(terminal => terminal.workspace === activeWorkspace).length : 0}
+          visibleTerminalCount={visibleTerminals.length}
+          taskFilter={taskFilter}
+          kanbanMode={kanbanMode}
+          terminalBatchMode={terminalBatchMode}
           scopeAll={scopeAll}
           onScopeAllChange={next => {
             setScopeAll(next);
@@ -207,57 +215,36 @@ export function App() {
           onSetDefault={() => { if (activeWorkspace) void actions.setDefaultWorkspace(activeWorkspace); }}
           onLaunch={() => { if (activeWorkspace) launchWorkspace(activeWorkspace); }}
           onWorkspaceTabChange={setWorkspaceTab}
+          onTaskFilterChange={setTaskFilter}
+          onOpenTaskPublish={() => setTaskPublishOpen(true)}
+          onKanbanModeChange={setKanbanMode}
+          onToggleTerminalBatch={() => setTerminalBatchMode(open => !open)}
         />
         <BoardContent
-          view={view}
-          listHeading={listHeading}
-          artifacts={artifacts}
-          tasks={tasks}
-          items={items}
-          listItems={listItems}
-          selected={selected}
-          selectedKey={selectedKeyActual}
-          selectedArtifactKey={selectedArtifactKey}
-          anchorId={anchorId}
-          splitFile={splitFile}
-          drafts={drafts.getDraft}
-          errors={drafts.getErrors}
-          forwardTargets={forwardTargets}
-          visibleTerminals={visibleTerminals}
-          sseConnected={sseConnected}
-          terminals={terminals}
-          terminalsAvailable={terminalsAvailable}
-          selectedTerminalId={selectedTerminalId}
-          linkedAskFor={linkedAskFor}
-          kanbanMode={kanbanMode}
-          onKanbanModeChange={setKanbanMode}
-          collapsedTreeIds={collapsedTreeIds}
-          onToggleTree={toggleTreeCollapsed}
-          finishedExpanded={finishedExpanded}
-          onToggleFinished={() => setFinishedExpanded(value => !value)}
-          selectedWorkspace={selectedWorkspace}
-          workspaces={workspaces}
-          hostHome={hostHome}
-          workspaceTab={workspaceTab}
-          onSelectWorkspace={selectWorkspace}
-          onFilterArtifactWorkspace={setSelectedWorkspace}
-          onLaunchTarget={launchTarget}
-          onOpenQuickLaunch={quickLaunch.openQuickLaunch}
-          onSelectArtifact={selectArtifact}
+          view={view} listHeading={listHeading} artifacts={artifacts} tasks={tasks} items={items}
+          listItems={listItems} selected={selected} selectedKey={selectedKeyActual}
+          selectedArtifactKey={selectedArtifactKey} anchorId={anchorId} splitFile={splitFile}
+          drafts={drafts.getDraft} errors={drafts.getErrors} forwardTargets={forwardTargets}
+          visibleTerminals={visibleTerminals} sseConnected={sseConnected} terminals={terminals}
+          terminalsAvailable={terminalsAvailable} selectedTerminalId={selectedTerminalId}
+          linkedAskFor={linkedAskFor} kanbanMode={kanbanMode} onKanbanModeChange={setKanbanMode}
+          taskFilter={taskFilter} onTaskFilterChange={setTaskFilter}
+          taskPublishOpen={taskPublishOpen} onTaskPublishOpenChange={setTaskPublishOpen}
+          terminalBatchMode={terminalBatchMode} onTerminalBatchModeChange={setTerminalBatchMode}
+          collapsedTreeIds={collapsedTreeIds} onToggleTree={toggleTreeCollapsed}
+          finishedExpanded={finishedExpanded} onToggleFinished={() => setFinishedExpanded(value => !value)}
+          selectedWorkspace={selectedWorkspace} workspaces={workspaces} hostHome={hostHome}
+          workspaceTab={workspaceTab} onSelectWorkspace={selectWorkspace}
+          onFilterArtifactWorkspace={setSelectedWorkspace} onLaunchTarget={launchTarget}
+          onOpenQuickLaunch={quickLaunch.openQuickLaunch} onSelectArtifact={selectArtifact}
           onRemoveArtifact={artifact => void actions.removeArtifact(artifact)}
           onSelectItem={key => { setSelectedKey(key); setAnchorId(null); closeFile(); }}
-          onCloseFile={closeFile}
-          onOpenFile={openFile}
-          onDraftText={drafts.setDraftText}
-          onDraftValue={drafts.setDraftValue}
-          onSubmit={item => void actions.submitItem(item)}
+          onCloseFile={closeFile} onOpenFile={openFile} onDraftText={drafts.setDraftText}
+          onDraftValue={drafts.setDraftValue} onSubmit={item => void actions.submitItem(item)}
           onDeliver={(item, replyTo) => void actions.deliverItem(item, replyTo)}
           onForwardTargetChange={(key, target) => setForwardTargets(prev => ({ ...prev, [key]: target }))}
-          onOpenTerminal={openTerminal}
-          onJumpItem={jumpToItem}
-          onToast={showToast}
-          onTaskUpdated={applyTaskLocal}
-          onItemUpdated={updateItemLocal}
+          onOpenTerminal={openTerminal} onJumpItem={jumpToItem} onToast={showToast}
+          onTaskUpdated={applyTaskLocal} onItemUpdated={updateItemLocal}
           onRefreshTerminals={async () => { beginLocalMutation(); await refreshTerminals(); }}
           onTerminalsCleaned={ids => { setSelectedTerminalId(current => (current && ids.includes(current) ? null : current)); }}
         />
@@ -275,7 +262,12 @@ export function App() {
           docked={view === "workspace" && workspaceTab === "files"}
         />
       ) : null}
-      <QuickLaunchModal session={quickLaunch.session} onClose={quickLaunch.closeQuickLaunch} onLaunched={quickLaunch.handleLaunched} />
+      <QuickLaunchModal
+        session={quickLaunch.session}
+        workspaces={workspaces}
+        onClose={quickLaunch.closeQuickLaunch}
+        onLaunched={quickLaunch.handleLaunched}
+      />
       <Toast toast={toast} />
     </div>
   );

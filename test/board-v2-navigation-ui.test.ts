@@ -118,6 +118,7 @@ test("sidebar surfaces SSE disconnect beside the brand and keeps a silent connec
   const { env } = fixture;
   const connected = await waitFor("connected SSE indicator", () => env.findByAttribute("data-sse-status", "connected"));
   assert.equal(connected.textContent.trim(), "", "connected SSE state stays a silent dot");
+  assert.ok(connected.closest("[data-active-sessions]"), "SSE indicator is fused inside the session status pill");
   env.setReconnectDelay(5000);
   env.dropConnections();
   const disconnected = await waitFor("disconnected SSE indicator", () => env.findByAttribute("data-sse-status", "disconnected"));
@@ -200,6 +201,21 @@ test("packaged offline UI delivers accordion navigation, workspace tabs, asset c
   const terminalTree = await waitFor("global terminal tree", () =>
     env.findAll(env.root, element => element.textContent.includes("活跃层级"))[0]);
   assert.ok(terminalTree);
+  const kanbanTab = await waitFor("terminal kanban mode tab", () =>
+    env.findByAttribute("data-terminal-view-mode", "columns"));
+  const treeTab = await waitFor("terminal tree mode tab", () =>
+    env.findByAttribute("data-terminal-view-mode", "tree"));
+  const terminalsHeader = env.findByAttribute("data-page-header", "true")!;
+  assert.ok(terminalsHeader.contains(kanbanTab), "terminal view tabs live in the top page header");
+  assert.ok(terminalsHeader.contains(env.findByAttribute("data-terminal-batch-toggle", "true")!), "batch toggle lives in the top page header");
+  assert.equal(treeTab.getAttribute("aria-pressed"), "true");
+  env.click(kanbanTab);
+  await waitFor("terminal kanban columns rendered", () =>
+    env.root.textContent.includes("Needs Attention") && env.root.textContent.includes("Working"));
+  assert.equal(kanbanTab.getAttribute("aria-pressed"), "true");
+  env.click(treeTab);
+  await waitFor("terminal tree restored", () =>
+    env.findAll(env.root, element => element.textContent.includes("活跃层级"))[0]);
   const scopeLabel = await waitFor("scope all label", () =>
     env.findAll(env.root, element => element.localName === "label" && element.textContent.includes("显示全部 hc 终端"))[0]);
   const scopeInput = scopeLabel.querySelector("input");
@@ -210,6 +226,9 @@ test("packaged offline UI delivers accordion navigation, workspace tabs, asset c
   const tasksNav = env.findAll(sidebar, element => element.getAttribute("data-nav-label") === "任务")[0];
   env.click(tasksNav);
   await waitFor("tasks workspace", () => env.findByAttribute("data-tasks-workspace", "true"));
+  const tasksHeader = env.findByAttribute("data-page-header", "true")!;
+  assert.ok(tasksHeader.contains(env.findByAttribute("data-task-filter", "all")!), "task filter tabs live in the top page header");
+  assert.ok(tasksHeader.contains(env.findByAttribute("data-task-publish-open", "true")!), "publish task button lives in the top page header");
   assert.equal(env.root.textContent.includes("显示全部 hc 终端"), false);
 
   // Re-enter files view through the workspace page to keep the deep-link/file flows intact.

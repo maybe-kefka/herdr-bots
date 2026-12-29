@@ -4,7 +4,9 @@ import { createInterface } from "node:readline";
 import { join } from "node:path";
 import { hcGetTerminal } from "../hc/cli.js";
 import type { BoardTerminalSnapshot, BoardTerminalView } from "../shared/terminal-types.js";
+import { listTasks } from "../store/index.js";
 import { nowIso } from "./http.js";
+import { syncFailedTaskOwners } from "./task-terminal-sync.js";
 import { buildTerminalView } from "./terminal-view.js";
 import { BoardServerCore } from "./core.js";
 
@@ -33,6 +35,22 @@ export abstract class BoardServerTerminalState extends BoardServerCore {
     if (signature !== this.lastTerminalSignature) {
       this.lastTerminalSignature = signature;
       this.broadcastTerminals();
+    }
+    if (available && views.length > 0) {
+      const failedTasks = syncFailedTaskOwners({
+        home: this.home,
+        terminals: views,
+        env: this.env,
+        hcEnabled: this.hcEnabled,
+      });
+      if (failedTasks.length > 0) {
+        const last = failedTasks[failedTasks.length - 1];
+        this.syncActiveWork();
+        this.broadcast("tasks", {
+          tasks: listTasks(this.home),
+          ...(last ? { task: last, taskId: last.id } : {}),
+        });
+      }
     }
     return this.terminalSnapshot;
   }

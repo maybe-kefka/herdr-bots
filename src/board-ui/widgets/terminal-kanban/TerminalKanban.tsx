@@ -22,6 +22,10 @@ export function TerminalKanban({
   terminalsAvailable,
   kanbanMode,
   showModes = true,
+  hideHeader = false,
+  batchMode: controlledBatchMode,
+  onBatchModeChange,
+  modes = ["columns", "tree", "runs"],
   onKanbanModeChange,
   selectedTerminalId,
   linkedAskFor,
@@ -39,6 +43,10 @@ export function TerminalKanban({
   terminalsAvailable: boolean;
   kanbanMode: "tree" | "columns" | "runs";
   showModes?: boolean;
+  hideHeader?: boolean;
+  batchMode?: boolean;
+  onBatchModeChange?: (open: boolean) => void;
+  modes?: readonly ("tree" | "columns" | "runs")[];
   onKanbanModeChange: (mode: "tree" | "columns" | "runs") => void;
   selectedTerminalId: string | null;
   linkedAskFor: (terminal: TerminalView) => string | null;
@@ -52,11 +60,21 @@ export function TerminalKanban({
   onRefreshTerminals: () => Promise<void>;
   onTerminalsCleaned: (ids: string[]) => void;
 }) {
-  const [batchMode, setBatchMode] = useState(false);
+  const [localBatchMode, setLocalBatchMode] = useState(false);
+  const batchMode = controlledBatchMode ?? localBatchMode;
+  const setBatchMode = onBatchModeChange ?? setLocalBatchMode;
   const [batchSelectedIds, setBatchSelectedIds] = useState<Set<string>>(() => new Set());
   const [batchDialog, setBatchDialog] = useState<"confirm" | "result" | null>(null);
   const [batchBusy, setBatchBusy] = useState(false);
   const [batchResult, setBatchResult] = useState<BatchCleanOutcomeSummary | null>(null);
+
+  useEffect(() => {
+    if (!batchMode) {
+      setBatchSelectedIds(new Set());
+      setBatchResult(null);
+      setBatchDialog(null);
+    }
+  }, [batchMode]);
 
   useEffect(() => {
     setBatchSelectedIds(prev => {
@@ -135,17 +153,51 @@ export function TerminalKanban({
   return (
     <div class="min-h-0 flex-1 overflow-y-auto bg-canvas px-[22px] pt-5 pb-[72px] max-[820px]:px-[14px]">
       <div class="mx-auto flex min-h-0 w-full max-w-[1240px] flex-1 flex-col" data-page-content="true">
+      {!hideHeader ? (
       <div class="mb-[18px] flex flex-wrap items-center justify-between gap-3">
         <div class="flex items-baseline gap-2.5">
           <h1 class="m-0 text-[18px] font-[680] tracking-[-0.02em]">{showModes ? "运行终端" : "hc 终端"}</h1>
           <span class="text-[12.5px] tabular-nums text-muted">{visibleTerminals.length} 个终端</span>
         </div>
         <div class="flex flex-wrap items-center justify-end gap-2">
-          {showModes ? (
-            <div class={SEG_CONTROL}>
-              <button type="button" class={segClass(kanbanMode === "tree")} onClick={() => onKanbanModeChange("tree")}>hc tree</button>
-              <button type="button" class={segClass(kanbanMode === "columns")} onClick={() => onKanbanModeChange("columns")}>状态列</button>
-              <button type="button" class={segClass(kanbanMode === "runs")} onClick={() => onKanbanModeChange("runs")}>Team / Run</button>
+          {showModes && modes.length > 1 ? (
+            <div class={SEG_CONTROL} role="tablist" aria-label="终端视图切换">
+              {modes.includes("columns") ? (
+                <button
+                  type="button"
+                  role="tab"
+                  data-terminal-view-mode="columns"
+                  aria-pressed={kanbanMode === "columns"}
+                  class={segClass(kanbanMode === "columns")}
+                  onClick={() => onKanbanModeChange("columns")}
+                >
+                  看板
+                </button>
+              ) : null}
+              {modes.includes("tree") ? (
+                <button
+                  type="button"
+                  role="tab"
+                  data-terminal-view-mode="tree"
+                  aria-pressed={kanbanMode === "tree"}
+                  class={segClass(kanbanMode === "tree")}
+                  onClick={() => onKanbanModeChange("tree")}
+                >
+                  hc 树
+                </button>
+              ) : null}
+              {modes.includes("runs") ? (
+                <button
+                  type="button"
+                  role="tab"
+                  data-terminal-view-mode="runs"
+                  aria-pressed={kanbanMode === "runs"}
+                  class={segClass(kanbanMode === "runs")}
+                  onClick={() => onKanbanModeChange("runs")}
+                >
+                  Team / Run
+                </button>
+              ) : null}
             </div>
           ) : null}
           <button
@@ -159,6 +211,7 @@ export function TerminalKanban({
           </button>
         </div>
       </div>
+      ) : null}
 
       {batchMode ? (
         <div class="mb-[14px] flex flex-wrap items-center justify-between gap-2 rounded-lg border border-hairline bg-surface px-3 py-2.5 shadow-card">

@@ -296,6 +296,34 @@ export async function followupTaskEntry(
   return readTask(context.home, task.id);
 }
 
+export async function retryTaskOwnerEntry(
+  context: TaskServiceContext,
+  input: { taskId: string; actor: TaskActor },
+): Promise<TaskRecord> {
+  const env = context.env ?? process.env;
+  const task = readTask(context.home, input.taskId);
+  assertPermission(task, input.actor, "followup");
+  const owner = storeCurrentOwner(task);
+  const handler = resolveOwnerHandler(context.catalog, owner);
+  const launch = await launchTaskOwner({
+    home: context.home,
+    task,
+    handler,
+    env,
+    executor: context.executor,
+    hcEnabled: context.hcEnabled,
+    skipReuse: true,
+    boardUrl: context.boardUrl,
+    kind: "task",
+  });
+  if (launch.ok && launch.terminalId) {
+    const resumed = resumeOwnerRecord(task, launch.terminalId, { reused: launch.reused });
+    return writeTask(context.home, resumed.task);
+  }
+  appendOwnerLaunchFailure(context.home, task, launch.error ?? "Task owner retry failed", owner.name);
+  return readTask(context.home, task.id);
+}
+
 function resolveOwnerHandler(
   catalog: TaskHandlerCatalogInput,
   owner: { name: string; workspace: string; session: TaskHandlerEntry["session"] },

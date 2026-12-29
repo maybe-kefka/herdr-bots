@@ -2,7 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { isRecord } from "../store/index.js";
 import {
   createTaskAskEntry, createTaskEntry, doneTaskEntry, followupTaskEntry, handoffTaskEntry, listTasks,
-  readStoredTaskAttachment, readTask, replyTaskEntry, TaskStoreError, validateFields,
+  readStoredTaskAttachment, readTask, replyTaskEntry, retryTaskOwnerEntry, TaskStoreError, validateFields,
   type BoardField, type TaskAttachmentUpload, type TaskLaunchExecutor, type TaskServiceContext,
 } from "../store/index.js";
 import type { TaskHandlerCatalogInput } from "../shared/task-handlers.js";
@@ -175,7 +175,7 @@ export abstract class BoardServerTaskRoutes extends BoardServerWorkspaceRoutes {
       sendJson(res, 200, { item: created.item, task: created.task });
       return true;
     }
-    if (segments.length === 1 && ["handoff", "reply", "done", "followup"].includes(first) && method === "POST") {
+    if (segments.length === 1 && ["handoff", "reply", "done", "followup", "retry"].includes(first) && method === "POST") {
       const body = await readJsonBody(req);
       const updated = await this.applyTaskAction(context, first, requireTaskId(body.taskId), body);
       this.syncActiveWork();
@@ -217,7 +217,7 @@ export abstract class BoardServerTaskRoutes extends BoardServerWorkspaceRoutes {
     }
     if (segments.length === 2) {
       const action = segments[1] ?? "";
-      if (!["handoff", "reply", "done", "followup"].includes(action)) {
+      if (!["handoff", "reply", "done", "followup", "retry"].includes(action)) {
         sendJson(res, 404, { error: "not found" });
         return true;
       }
@@ -330,6 +330,9 @@ export abstract class BoardServerTaskRoutes extends BoardServerWorkspaceRoutes {
     if (action === "done") {
       const text = stringField(body, "result") ?? stringField(body, "text");
       return doneTaskEntry(context, { taskId, text: text ?? undefined, actor });
+    }
+    if (action === "retry") {
+      return retryTaskOwnerEntry(context, { taskId, actor });
     }
     const message = stringField(body, "message") ?? stringField(body, "text");
     if (!message?.trim()) throw new TaskStoreError("Expected follow-up message", 400);

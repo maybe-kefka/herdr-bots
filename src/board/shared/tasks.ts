@@ -148,6 +148,8 @@ export interface TaskLaunchFailedEvent extends TaskEventBase {
   readonly message: string;
   readonly targetName?: string;
   readonly epoch?: number;
+  readonly terminalId?: string | null;
+  readonly exitCode?: number | null;
 }
 
 export type TaskTimelineEvent =
@@ -230,6 +232,23 @@ export function taskWorkers(task: TaskRecord): TaskWorkerRole[] {
 
 export function activeTaskWorkers(task: TaskRecord, epoch = task.ownerEpoch): TaskWorkerRole[] {
   return taskWorkers(task).filter(worker => worker.ownerEpoch === epoch && worker.status === "running");
+}
+
+export function activeTaskLaunchFailure(task: TaskRecord): TaskLaunchFailedEvent | null {
+  if (task.status === "done") return null;
+  for (let index = task.timeline.length - 1; index >= 0; index -= 1) {
+    const event = task.timeline[index];
+    if (event.kind === "done") return null;
+    if (event.kind === "reply" && event.epoch === task.ownerEpoch) return null;
+    if (event.kind === "owner" && event.epoch === task.ownerEpoch
+      && (event.action === "assigned" || event.action === "handoff" || event.action === "resumed")) {
+      return null;
+    }
+    if (event.kind === "launch_failed" && (event.epoch === undefined || event.epoch === task.ownerEpoch)) {
+      return event;
+    }
+  }
+  return null;
 }
 
 export interface TaskActorResolution {
