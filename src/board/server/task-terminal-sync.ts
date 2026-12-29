@@ -1,7 +1,7 @@
 import { hcRun } from "../hc/cli.js";
 import type { BoardTerminalView } from "../shared/terminal-types.js";
 import { currentTaskOwner, isTaskTerminalOutputVisible, type TaskRecord } from "../shared/tasks.js";
-import { appendOwnerLaunchFailure, isRecord, listTasks } from "../store/index.js";
+import { alreadyRecordedFailure, appendOwnerLaunchFailure, isRecord, listTasks } from "../store/index.js";
 
 const ANSI_PATTERN = /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|\x1b\\)|[@-Z\\-_])/g;
 
@@ -21,15 +21,6 @@ function readTerminalFailureExcerpt(terminalId: string, env: NodeJS.ProcessEnv):
     .slice(-4)
     .join(" | ");
   return cleaned.length > 360 ? `${cleaned.slice(0, 357)}...` : cleaned;
-}
-
-function alreadyRecordedFailure(task: TaskRecord, epoch: number, terminalId: string): boolean {
-  return task.timeline.some(event => {
-    if (event.kind === "reply" && event.epoch === epoch) return true;
-    if (event.kind !== "launch_failed") return false;
-    if (event.epoch !== undefined && event.epoch !== epoch) return false;
-    return !event.terminalId || event.terminalId === terminalId;
-  });
 }
 
 function formatTerminalFailureMessage(
@@ -82,7 +73,7 @@ export function syncFailedTaskOwners(options: {
         terminalId: owner.terminalId,
         exitCode: view.exitCode,
       });
-      updated.push(next);
+      if (next) updated.push(next);
     } catch { /* ignore transient store errors */ }
   }
   return updated;

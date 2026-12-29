@@ -7,7 +7,8 @@ import {
   type TaskWorkerEvent, type TaskWorkerRole, type TaskWorkerStatus,
 } from "../shared/tasks.js";
 import { withOwnerLock } from "./task-delivery.js";
-import { appendTaskEvent, TaskStoreError, readTask, readTaskOrNull, writeTask } from "./tasks.js";
+import { assignWorker, TaskStoreError, readTask, readTaskOrNull } from "./tasks.js";
+import { commitTask, commitTaskWithResult } from "./task-storage.js";
 
 function nowIso(): string {
   return new Date().toISOString();
@@ -113,8 +114,10 @@ export interface BindTaskWorkerInput {
 }
 
 export function bindTaskWorker(input: BindTaskWorkerInput): TaskRecord {
-  const task = readTask(input.home, input.taskId);
-  if (task.status === "done") throw new TaskStoreError("Task is already done", 409, "done");
+  return commitTask(input.home, input.taskId, task => bindWorker(task, input));
+}
+
+function bindWorker(task: TaskRecord, input: BindTaskWorkerInput): TaskRecord {
   if (input.ownerEpoch > task.ownerEpoch) {
     throw new TaskStoreError("Owner epoch is no longer current", 409, "stale_owner");
   }
@@ -123,7 +126,7 @@ export function bindTaskWorker(input: BindTaskWorkerInput): TaskRecord {
     throw new TaskStoreError("Worker binding requires a starter report target", 400);
   }
   const now = nowIso();
-  const stale = input.ownerEpoch !== task.ownerEpoch;
+  const stale = input.ownerEpoch !== task.ownerEpoch || currentTaskOwner(task).terminalId !== reportToTerminalId;
   const status: TaskWorkerStatus = stale ? "archived" : "running";
   const worker: TaskWorkerRole = {
     id: newWorkerId(),
@@ -138,24 +141,7 @@ export function bindTaskWorker(input: BindTaskWorkerInput): TaskRecord {
     assignedAt: now,
     ...(stale ? { endedAt: now } : {}),
   };
-  const event: TaskWorkerEvent = {
-    id: newEventId(),
-    taskId: task.id,
-    at: now,
-    kind: "worker",
-    action: "assigned",
-    workerId: worker.id,
-    ownerEpoch: worker.ownerEpoch,
-    name: worker.name,
-    workspace: worker.workspace,
-    status,
-  };
-  return writeTask(input.home, {
-    ...task,
-    roles: [...task.roles, worker],
-    timeline: [...task.timeline, event],
-    updatedAt: now,
-  });
+  return assignWorker(task, worker);
 }
 
 interface WorkerReplyContext extends TaskWorkerEnvContext {
@@ -173,10 +159,20 @@ export function recordTaskWorkerReply(
   outcome: "result" | "blocked",
   text: string,
 ): TaskRecord | null {
-  if (!context) return null;
-  const binding = inspectTaskWorker(context);
-  if (!binding) return null;
-  const { task, worker } = binding;
+  if (!context || !inspectTaskWorker(context)) return null;
+  const { task: updated, value: accepted } = commitTaskWithResult(context.home, context.taskId, task => {
+    const next = workerReply(task, context, { outcome, text });
+    return { task: next ?? task, value: next !== null };
+  });
+  return accepted ? updated : null;
+}
+
+function workerReply(
+  task: TaskRecord, context: WorkerReplyContext, { outcome, text }: { outcome: "result" | "blocked"; text: string },
+): TaskRecord | null {
+  const worker = task.roles.find((role): role is TaskWorkerRole =>
+    role.role === "worker" && role.terminalId === context.terminalId);
+  if (!worker) return null;
   const { confirmation } = context;
   if (confirmation && (worker.id !== confirmation.workerId || worker.ownerEpoch !== confirmation.ownerEpoch ||
     worker.reportToTerminalId !== confirmation.starter)) return null;
@@ -194,7 +190,7 @@ export function recordTaskWorkerReply(
     outcome, text: body, epoch: worker.ownerEpoch, name: worker.name, workerId: worker.id,
   };
   // A later inbox belongs to another assignment. Keep its Worker and Task status untouched.
-  if (confirmation?.superseded) return appendTaskEvent(context.home, task, replyEvent);
+  if (confirmation?.superseded) return { ...task, timeline: [...task.timeline, replyEvent], updatedAt: now };
   const statusEvent: TaskWorkerEvent = {
     id: newEventId(), taskId: task.id, at: now, kind: "worker", action: "updated",
     workerId: worker.id, ownerEpoch: worker.ownerEpoch, name: worker.name,
@@ -208,8 +204,5 @@ export function recordTaskWorkerReply(
       status: nextStatus, previous: task.status,
     });
   }
-  return writeTask(context.home, {
-    ...task, roles, status: nextStatus,
-    timeline: [...task.timeline, ...events], updatedAt: now,
-  });
+  return { ...task, roles, status: nextStatus, timeline: [...task.timeline, ...events], updatedAt: now };
 }

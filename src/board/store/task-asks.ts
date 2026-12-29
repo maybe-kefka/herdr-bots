@@ -4,9 +4,10 @@ import type { TaskRecord } from "../shared/tasks.js";
 import {
   checkTaskPermission, currentTaskOwner, isTaskId, type TaskActor,
 } from "../shared/tasks.js";
-import { createBoardItem, saveBoardAnswers } from "./items.js";
+import { createBoardItem, readBoardItem, saveBoardAnswers } from "./items.js";
+import { commitTaskWithResult } from "./task-storage.js";
 import {
-  appendTaskAskEvent, markTaskAskAnswered, readTask, readTaskOrNull, TaskStoreError,
+  answerTaskAsk, openTaskAsk, readTaskOrNull, TaskStoreError,
 } from "./tasks.js";
 
 export interface TaskAskServiceContext {
@@ -40,15 +41,23 @@ export function createTaskAskEntry(
   input: CreateTaskAskEntryInput,
 ): { item: BoardItem; task: TaskRecord } {
   if (!isTaskId(input.taskId)) throw new TaskStoreError(`Invalid task id "${String(input.taskId)}"`, 400);
-  const task = readTask(context.home, input.taskId);
+  const { task, value: item } = commitTaskWithResult(context.home, input.taskId, current => {
+    const value = createAskItem(context, input, current);
+    return { task: openTaskAsk(current, value.id, value.home), value };
+  });
+  return { item, task };
+}
+
+function createAskItem(
+  context: TaskAskServiceContext, input: CreateTaskAskEntryInput, task: TaskRecord,
+): BoardItem {
   const decision = checkTaskPermission(task, input.actor, "ask");
   if (!decision.ok) {
     throw new TaskStoreError(decision.error ?? "Task ask permission denied", decision.code === "done" ? 409 : 403, decision.code);
   }
   const asker = decision.worker ?? currentTaskOwner(task);
-  let item: BoardItem;
   try {
-    item = createBoardItem({
+    return createBoardItem({
       home: context.home,
       title: input.title,
       summary: input.summary ?? "",
@@ -64,8 +73,6 @@ export function createTaskAskEntry(
   } catch (error) {
     throw new TaskStoreError(error instanceof Error ? error.message : String(error), 400);
   }
-  const updated = appendTaskAskEvent(context.home, task, item.id, item.home);
-  return { item, task: updated };
 }
 
 export function answerBoardItemEntry(
@@ -74,9 +81,13 @@ export function answerBoardItemEntry(
   rawAnswers: unknown,
   options: { noSend?: boolean } = {},
 ): { item: BoardItem; task: TaskRecord | null } {
-  const item = saveBoardAnswers(home, id, rawAnswers, options);
-  if (!item.taskId) return { item, task: null };
-  const task = readTaskOrNull(home, item.taskId);
-  if (!task) return { item, task: null };
-  return { item, task: markTaskAskAnswered(home, task, item.id) };
+  const { taskId } = readBoardItem(home, id);
+  if (!taskId || !readTaskOrNull(home, taskId)) {
+    return { item: saveBoardAnswers(home, id, rawAnswers, options), task: null };
+  }
+  const { task, value: item } = commitTaskWithResult(home, taskId, current => {
+    const value = saveBoardAnswers(home, id, rawAnswers, options);
+    return { task: answerTaskAsk(current, value.id), value };
+  });
+  return { item, task };
 }

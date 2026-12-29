@@ -5,8 +5,9 @@ import {
   inspectTerminal, submitTerminalDelivery, waitForTerminalDelivery, type TerminalReceipt,
 } from "../hc/terminal-delivery.js";
 import { assertNever, currentTaskOwner, isTaskId, type TaskRecord } from "../shared/tasks.js";
+import { commitTask, commitTaskWithResult } from "./task-storage.js";
 import { acquireFileLock } from "./file-lock.js";
-import { readTask, readTaskOrNull, taskStorePath, TaskStoreError, writeTask } from "./tasks.js";
+import { readTask, readTaskOrNull, taskStorePath, TaskStoreError } from "./tasks.js";
 
 const OWNER_PROBE_TIMEOUT_MS = 2500;
 
@@ -22,15 +23,22 @@ export function inspectOwnerTarget(target: string, options: { env?: NodeJS.Proce
 const OWNER_LOCK_TIMEOUT_MS = 45_000;
 const OWNER_LOCK_RETRY_MS = 25;
 
-// Serialize owner selection, launch and Timeline changes across Board, CLI and detached holders.
-export async function withOwnerLock<T>(home: string, taskId: string, change: (task: TaskRecord) => T | Promise<T>): Promise<T> {
+type OwnerTarget = string | { id: string; create: () => TaskRecord };
+
+function targetId(target: OwnerTarget): string {
+  return typeof target === "string" ? target : target.id;
+}
+
+// Keep competing launches exclusive while independent Task commits can still proceed.
+export async function withOwnerLock<T>(home: string, target: OwnerTarget, change: (task: TaskRecord) => T | Promise<T>): Promise<T> {
+  const taskId = targetId(target);
   if (!isTaskId(taskId)) throw new TaskStoreError(`Task not found: ${taskId}`, 404);
   const path = `${taskStorePath(home, taskId)}.owner.lock`;
   const deadline = Date.now() + OWNER_LOCK_TIMEOUT_MS;
   for (;;) {
     const release = acquireFileLock(path);
     if (release) {
-      try { return await change(readTask(home, taskId)); }
+      try { return await change(typeof target === "string" ? readTask(home, taskId) : target.create()); }
       finally { release(); }
     }
     if (Date.now() >= deadline) throw new TaskStoreError("Owner change in progress", 409);
@@ -50,15 +58,16 @@ export type OwnerChange =
   | { kind: "delivery"; deliveryId: string; context: TaskDeliveryContext };
 
 export async function changeTaskOwner(
-  home: string, taskId: string, change: (task: TaskRecord) => Promise<OwnerChange>,
+  home: string, target: OwnerTarget, change: (task: TaskRecord) => Promise<OwnerChange>,
 ): Promise<TaskRecord> {
-  const outcome = await withOwnerLock(home, taskId, change);
+  const taskId = targetId(target);
+  const outcome = await withOwnerLock(home, target, change);
   switch (outcome.kind) {
     case "task": return outcome.task;
     case "delivery": break;
     default: return assertNever(outcome, "owner change");
   }
-  // Release the lock before waiting for the holder, which takes it to confirm the event.
+  // Both the launch and the commit lock have been released before the receipt wait.
   const result = waitForTerminalDelivery(home, outcome.deliveryId);
   // A lost holder has no callback. Settle that receipt without retrying the send.
   if (result.status === "unknown" || result.status === "retryable") {
@@ -67,27 +76,29 @@ export async function changeTaskOwner(
   return readTask(home, taskId);
 }
 
-export function readSameOwner(home: string, expected: TaskRecord): TaskRecord {
-  const current = readTask(home, expected.id);
-  if (current.ownerEpoch !== expected.ownerEpoch || currentTaskOwner(current).terminalId !== currentTaskOwner(expected).terminalId) {
-    throw new TaskStoreError("Task owner changed during launch", 409);
-  }
-  return current;
+export interface OwnerPlan {
+  task: TaskRecord;
+  delivery?: { eventId: string; target: string; message: string; env: NodeJS.ProcessEnv };
 }
 
-export function deliverTaskEvent(options: {
-  home: string;
-  task: TaskRecord;
-  eventId: string;
-  target: string;
-  message: string;
-  env: NodeJS.ProcessEnv;
-}): OwnerChange {
-  const { home, task, eventId, target, message, env } = options;
+export function commitOwnerChange(
+  home: string, expected: TaskRecord, plan: (current: TaskRecord) => OwnerPlan,
+): OwnerChange {
   const deliveryId = randomUUID();
-  const timeline = task.timeline.map(event => (event.kind === "message" || event.kind === "owner") && event.id === eventId
-    ? { ...event, delivery: "queued" as const, deliveryId, terminalId: target } : event);
-  writeTask(home, { ...task, timeline });
+  const { task, value: delivery } = commitTaskWithResult(home, expected, current => {
+    if (current.status === "done" && expected.status !== "done") {
+      throw new TaskStoreError("Task is already done", 409, "done");
+    }
+    const next = plan(current);
+    if (!next.delivery) return { task: next.task, value: undefined };
+    const { eventId, target } = next.delivery;
+    const timeline = next.task.timeline.map(event =>
+      (event.kind === "message" || event.kind === "owner") && event.id === eventId
+        ? { ...event, delivery: "queued" as const, deliveryId, terminalId: target } : event);
+    return { task: { ...next.task, timeline }, value: next.delivery };
+  });
+  if (!delivery) return { kind: "task", task };
+  const { eventId, target, message, env } = delivery;
   const context: TaskDeliveryContext = { ownerTaskId: task.id, eventId, ownerEpoch: task.ownerEpoch, target };
   submitTerminalDelivery({ home, id: deliveryId, entry: cliEntryPath(), target, message, env, context, waitMs: 0 });
   return { kind: "delivery", deliveryId, context };
@@ -109,12 +120,12 @@ export function canDeliverTaskEvent(home: string, delivery: { id: string; target
 
 export async function confirmTaskDelivery(home: string, result: TerminalReceipt, context: TaskDeliveryContext): Promise<void> {
   if (context.target !== result.target) return;
-  await withOwnerLock(home, context.ownerTaskId, task => {
+  commitTask(home, context.ownerTaskId, task => {
     const event = pendingEvent(task, result, context);
-    if (!event) return;
+    if (!event) return task;
     const update = result.status === "delivered" ? { delivery: "delivered" as const }
       : { delivery: "failed" as const, error: `${result.status}: ${result.error}` };
     const timeline = task.timeline.map(item => item === event ? { ...event, ...update } : item);
-    writeTask(home, { ...task, timeline, updatedAt: new Date().toISOString() });
+    return { ...task, timeline, updatedAt: new Date().toISOString() };
   });
 }

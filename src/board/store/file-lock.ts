@@ -24,8 +24,19 @@ export function acquireFileLock(lockFile: string): (() => void) | null {
       } catch (error) {
         if (!isRecord(error) || error.code !== "EEXIST") throw error;
         const holder = readJsonFile<LockOwner>(lockFile);
-        if (holder && isPidAlive(holder.pid)) return null;
-        rmSync(lockFile, { force: true });
+        if (!holder) continue; // The previous owner released between link and read.
+        if (isPidAlive(holder.pid)) return null;
+        // Serialize reclamation separately so two observers of a dead owner cannot unlink its successor.
+        const releaseReclaim = acquireFileLock(`${lockFile}.reclaim`);
+        if (!releaseReclaim) return null;
+        try {
+          const current = readJsonFile<LockOwner>(lockFile);
+          if (current && current.pid === holder.pid && current.token === holder.token) {
+            rmSync(lockFile, { force: true });
+          }
+        } finally {
+          releaseReclaim();
+        }
       }
     }
     return null;

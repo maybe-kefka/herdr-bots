@@ -1,29 +1,15 @@
 import { randomBytes } from "node:crypto";
-import { chmodSync, mkdirSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { TaskHandlerSession } from "../shared/task-handlers.js";
 import {
-  activeTaskWorkers, currentTaskOwner, isTaskId, TaskValidationError,
+  activeTaskWorkers, currentTaskOwner, isTaskId,
   type TaskDeliveryState, type TaskOwnerEvent, type TaskOwnerRole, type TaskRecord, type TaskRole, type TaskStatus,
   type TaskTimelineEvent, type TaskWorkerRole,
 } from "../shared/tasks.js";
 import { validateTaskRecord } from "../shared/task-validation.js";
-import {
-  atomicWriteJson, boardPaths, boardTaskDir, boardTaskFile, boardTaskFilesDir, isDirectory, readJsonFile,
-} from "./paths.js";
-
-export class TaskStoreError extends Error {
-  readonly statusCode: number;
-  readonly code: string | undefined;
-  readonly details: Record<string, unknown> | undefined;
-  constructor(message: string, statusCode = 400, code?: string, details?: Record<string, unknown>) {
-    super(message);
-    this.name = "TaskStoreError";
-    this.statusCode = statusCode;
-    this.code = code;
-    this.details = details;
-  }
-}
+import { boardTaskDir, boardTaskFile } from "./paths.js";
+import { commitTask, commitTaskWithResult, insertTask, TaskStoreError } from "./task-storage.js";
+export { ensureTaskDir, listTasks, readTask, readTaskOrNull, TaskStoreError, taskDirFor, writeTask } from "./task-storage.js";
 
 function nowIso(): string {
   return new Date().toISOString();
@@ -35,72 +21,6 @@ export function newTaskId(): string {
 
 function newEventId(): string {
   return `ev-${Date.now().toString(36)}-${randomBytes(3).toString("hex")}`;
-}
-
-export function ensureTaskDir(home: string, id: string): string {
-  if (!isTaskId(id)) throw new TaskStoreError(`Invalid task id "${id}"`, 400);
-  const dir = boardTaskDir(home, id);
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  mkdirSync(boardTaskFilesDir(home, id), { recursive: true, mode: 0o700 });
-  if (process.platform !== "win32") {
-    try {
-      chmodSync(dir, 0o700);
-      chmodSync(boardTaskFilesDir(home, id), 0o700);
-    } catch { /* permissions best-effort */ }
-  }
-  return dir;
-}
-
-export function taskDirFor(home: string, id: string): string {
-  return boardTaskDir(home, id);
-}
-
-export function readTaskOrNull(home: string, id: string): TaskRecord | null {
-  if (!isTaskId(id)) return null;
-  const raw = readJsonFile<unknown>(boardTaskFile(home, id));
-  if (raw === null) return null;
-  return validateTaskRecord(raw);
-}
-
-export function readTask(home: string, id: string): TaskRecord {
-  if (!isTaskId(id)) throw new TaskStoreError(`Task not found: ${id}`, 404);
-  const raw = readJsonFile<unknown>(boardTaskFile(home, id));
-  if (raw === null) throw new TaskStoreError(`Task not found: ${id}`, 404);
-  try {
-    return validateTaskRecord(raw);
-  } catch (error) {
-    if (error instanceof TaskValidationError) throw new TaskStoreError(error.message, 400);
-    throw error;
-  }
-}
-
-export function listTasks(home: string): TaskRecord[] {
-  const dir = boardPaths(home).tasksDir;
-  if (!isDirectory(dir)) return [];
-  const tasks: TaskRecord[] = [];
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    if (!entry.isDirectory() || !isTaskId(entry.name)) continue;
-    try {
-      const task = readTaskOrNull(home, entry.name);
-      if (task) tasks.push(task);
-    } catch {
-      // Corrupt records never invalidate the rest of the task store.
-    }
-  }
-  return tasks.sort((a, b) => (b.createdAt.localeCompare(a.createdAt)) || a.id.localeCompare(b.id));
-}
-
-export function writeTask(home: string, raw: unknown): TaskRecord {
-  let task: TaskRecord;
-  try {
-    task = validateTaskRecord(raw);
-  } catch (error) {
-    if (error instanceof TaskValidationError) throw new TaskStoreError(error.message, error.statusCode);
-    throw error;
-  }
-  ensureTaskDir(home, task.id);
-  atomicWriteJson(boardTaskFile(home, task.id), task, 0o600);
-  return task;
 }
 
 export interface TaskOwnerSeed {
@@ -167,7 +87,15 @@ export function createTaskRecord(input: CreateTaskInput): TaskRecord {
     subtasks: [], parentTaskId: input.parentTaskId ?? null, source: input.source,
     createdAt: now, updatedAt: now,
   };
-  return writeTask(input.home, record);
+  if (!record.parentTaskId) return insertTask(input.home, record);
+  if (record.parentTaskId === id) throw new TaskStoreError("A task cannot be its own parent", 400);
+  // A new child has no other links. Lock the existing parent first and publish only after validation.
+  commitTask(input.home, record.parentTaskId, parent => {
+    const next = addSubtask(parent, record);
+    insertTask(input.home, record);
+    return next;
+  });
+  return record;
 }
 
 function withEvent(task: TaskRecord, event: TaskTimelineEvent, patch: Partial<TaskRecord> = {}): TaskRecord {
@@ -199,12 +127,11 @@ function transitionStatus(task: TaskRecord, status: TaskStatus, extraEvents: Tas
 }
 
 export function appendTaskTimeline(home: string, task: TaskRecord, event: TaskTimelineEvent): TaskRecord {
-  return writeTask(home, withEvent(task, event));
+  return commitTask(home, task, current =>
+    current.timeline.some(item => item.id === event.id) ? current : withEvent(current, event));
 }
 
-export function appendTaskEvent(home: string, task: TaskRecord, event: TaskTimelineEvent): TaskRecord {
-  return writeTask(home, { ...task, timeline: [...task.timeline, event], updatedAt: nowIso() });
-}
+export { appendTaskTimeline as appendTaskEvent };
 
 export function addUserFollowup(
   task: TaskRecord, text: string, { delivery, error }: { delivery: TaskDeliveryState; error?: string },
@@ -213,7 +140,7 @@ export function addUserFollowup(
     id: newEventId(), taskId: task.id, at: nowIso(), kind: "message", channel: "user", text,
     delivery, epoch: task.ownerEpoch, ...(error ? { error } : {}),
   };
-  return { task: appendTaskTimelinePure(task, event), eventId: event.id };
+  return { task: withEvent(task, event), eventId: event.id };
 }
 
 export function reopenTaskRecord(task: TaskRecord): TaskRecord {
@@ -240,8 +167,31 @@ export function resumeOwnerRecord(
   };
 }
 
+export function alreadyRecordedFailure(task: TaskRecord, epoch: number, terminalId: string): boolean {
+  return task.timeline.some(event => {
+    if (event.kind === "reply" && event.epoch === epoch) return true;
+    if (event.kind !== "launch_failed") return false;
+    if (event.epoch !== undefined && event.epoch !== epoch) return false;
+    return !event.terminalId || event.terminalId === terminalId;
+  });
+}
+
 export function appendOwnerLaunchFailure(
-  home: string,
+  home: string, task: TaskRecord, message: string, targetName?: string,
+  details: { terminalId?: string | null; exitCode?: number | null } = {},
+): TaskRecord | null {
+  const { task: updated, value: recorded } = commitTaskWithResult(home, task, current => {
+    const terminal = details.terminalId;
+    if (current.status === "done" || (terminal && (terminal !== currentTaskOwner(current).terminalId
+      || alreadyRecordedFailure(current, current.ownerEpoch, terminal)))) {
+      return { task: current, value: false };
+    }
+    return { task: ownerLaunchFailure(current, message, targetName, details), value: true };
+  });
+  return recorded ? updated : null;
+}
+
+export function ownerLaunchFailure(
   task: TaskRecord,
   message: string,
   targetName?: string,
@@ -254,11 +204,7 @@ export function appendOwnerLaunchFailure(
     ...(details.terminalId !== undefined ? { terminalId: details.terminalId } : {}),
     ...(details.exitCode !== undefined ? { exitCode: details.exitCode } : {}),
   };
-  return writeTask(home, appendTaskTimelinePure(task, event));
-}
-
-function appendTaskTimelinePure(task: TaskRecord, event: TaskTimelineEvent): TaskRecord {
-  return { ...task, timeline: [...task.timeline, event], updatedAt: nowIso() };
+  return withEvent(task, event);
 }
 
 export function attachOwnerTerminal(task: TaskRecord, terminalId: string, reused = false): TaskRecord {
@@ -346,7 +292,11 @@ export interface ReplyInput {
 }
 
 export function replyTaskRecord(input: ReplyInput): TaskRecord {
-  const { task, outcome, home } = input;
+  return commitTask(input.home, input.task, task => applyTaskReply(task, input));
+}
+
+export function applyTaskReply(task: TaskRecord, input: Omit<ReplyInput, "task" | "home">): TaskRecord {
+  const { outcome } = input;
   if (task.status === "done") throw new TaskStoreError("Task is already done", 409, "done");
   const text = input.text.trim();
   if (!text || text.length > 20000 || text.includes("\0")) throw new TaskStoreError("Invalid task reply", 400);
@@ -356,14 +306,16 @@ export function replyTaskRecord(input: ReplyInput): TaskRecord {
     ...(input.workerId ? { workerId: input.workerId } : {}),
   };
   const nextStatus: TaskStatus = outcome === "blocked" ? "waiting" : "working";
-  const next = transitionStatus(task, nextStatus, [event]);
-  return writeTask(home, next);
+  return transitionStatus(task, nextStatus, [event]);
 }
 
 export function doneTaskRecord(input: {
   home: string; task: TaskRecord; text?: string; actorName: string;
 }): TaskRecord {
-  const { task, home } = input;
+  return commitTask(input.home, input.task, task => finishTask(task, input));
+}
+
+export function finishTask(task: TaskRecord, input: { text?: string; actorName: string }): TaskRecord {
   if (task.status === "done") throw new TaskStoreError("Task is already done", 409, "done");
   const text = input.text?.trim();
   if (text && (text.length > 20000 || text.includes("\0"))) throw new TaskStoreError("Invalid task conclusion", 400);
@@ -371,53 +323,64 @@ export function doneTaskRecord(input: {
     id: newEventId(), taskId: task.id, at: nowIso(), kind: "done",
     epoch: task.ownerEpoch, name: input.actorName, ...(text ? { text } : {}),
   };
-  const next = transitionStatus(task, "done", [event], { doneAt: nowIso() });
-  return writeTask(home, next);
+  return transitionStatus(task, "done", [event], { doneAt: nowIso() });
 }
 
 export function linkParentSubtask(
   home: string, parent: TaskRecord, child: TaskRecord,
 ): TaskRecord {
-  const event: TaskTimelineEvent = {
+  return commitTask(home, parent, current => addSubtask(current, child));
+}
+
+function addSubtask(parent: TaskRecord, child: TaskRecord): TaskRecord {
+  if (child.parentTaskId !== parent.id) throw new TaskStoreError("Child belongs to another parent", 409);
+  if (parent.subtasks.includes(child.id)) return parent;
+  if (parent.status === "done") throw new TaskStoreError("Parent task is already done", 409, "done");
+  return withEvent(parent, {
     id: newEventId(), taskId: parent.id, at: nowIso(), kind: "subtask",
     childTaskId: child.id, title: child.title, workspace: child.workspace,
-  };
-  const next: TaskRecord = {
-    ...parent,
-    subtasks: parent.subtasks.includes(child.id) ? parent.subtasks : [...parent.subtasks, child.id],
-    timeline: [...parent.timeline, event],
-    updatedAt: nowIso(),
-  };
-  return writeTask(home, next);
+  }, { subtasks: [...parent.subtasks, child.id] });
 }
 
 export function recordTaskWorker(home: string, task: TaskRecord, worker: TaskWorkerRole): TaskRecord {
-  if (task.status === "done") throw new TaskStoreError("Task is already done", 409, "done");
-  const existing = task.roles.find(role => role.id === worker.id);
-  if (existing) throw new TaskStoreError(`Worker already exists: ${worker.id}`, 409);
-  if (worker.ownerEpoch !== task.ownerEpoch) {
-    throw new TaskStoreError("Worker must bind to the current ownerEpoch", 409);
-  }
-  const event: TaskTimelineEvent = {
-    id: newEventId(), taskId: task.id, at: nowIso(), kind: "worker", action: "assigned",
-    workerId: worker.id, ownerEpoch: worker.ownerEpoch, name: worker.name,
-    workspace: worker.workspace, status: worker.status,
-  };
-  return writeTask(home, {
-    ...task, roles: [...task.roles, worker], timeline: [...task.timeline, event], updatedAt: nowIso(),
+  return commitTask(home, task, current => {
+    if (worker.ownerEpoch !== current.ownerEpoch || worker.reportToTerminalId !== currentTaskOwner(current).terminalId) {
+      throw new TaskStoreError("Worker must bind to the current owner", 409);
+    }
+    return assignWorker(current, worker);
   });
 }
 
+export function assignWorker(task: TaskRecord, worker: TaskWorkerRole): TaskRecord {
+  if (task.status === "done") throw new TaskStoreError("Task is already done", 409, "done");
+  if (task.roles.some(role => role.id === worker.id)) throw new TaskStoreError(`Worker already exists: ${worker.id}`, 409);
+  return withEvent(task, {
+    id: newEventId(), taskId: task.id, at: nowIso(), kind: "worker", action: "assigned",
+    workerId: worker.id, ownerEpoch: worker.ownerEpoch, name: worker.name,
+    workspace: worker.workspace, status: worker.status,
+  }, { roles: [...task.roles, worker] });
+}
+
 export function appendTaskAskEvent(home: string, task: TaskRecord, itemId: string, itemHome?: string): TaskRecord {
+  return commitTask(home, task, current => openTaskAsk(current, itemId, itemHome));
+}
+
+export function openTaskAsk(task: TaskRecord, itemId: string, itemHome?: string): TaskRecord {
+  if (task.status === "done") throw new TaskStoreError("Task is already done", 409, "done");
+  if (task.timeline.some(event => event.kind === "ask" && event.itemId === itemId)) return task;
   const event: TaskTimelineEvent = {
     id: newEventId(), taskId: task.id, at: nowIso(), kind: "ask", itemId, status: "open",
     previousStatus: task.status,
     ...(itemHome ? { home: itemHome } : {}),
   };
-  return writeTask(home, transitionStatus(task, "waiting", [event]));
+  return transitionStatus(task, "waiting", [event]);
 }
 
 export function markTaskAskAnswered(home: string, task: TaskRecord, itemId: string): TaskRecord {
+  return commitTask(home, task.id, current => answerTaskAsk(current, itemId));
+}
+
+export function answerTaskAsk(task: TaskRecord, itemId: string): TaskRecord {
   let resumeStatus: TaskStatus | undefined;
   let changed = false;
   const timeline = task.timeline.map(event => {
@@ -429,13 +392,17 @@ export function markTaskAskAnswered(home: string, task: TaskRecord, itemId: stri
   });
   if (!changed) return task;
   const base: TaskRecord = { ...task, timeline, updatedAt: nowIso() };
-  const hasOpenAsk = timeline.some(event => event.kind === "ask" && event.status !== "answered");
+  // An older Ask can still be answered in the inbox, but only this term's Asks can resume it.
+  const handoff = timeline.findIndex(event => event.kind === "owner" && event.epoch === task.ownerEpoch && event.action === "handoff");
+  const term = timeline.slice(handoff + 1);
+  if (!term.some(event => event.kind === "ask" && event.itemId === itemId)) return base;
+  const hasOpenAsk = term.some(event => event.kind === "ask" && event.status !== "answered");
   const blockedWorker = task.roles.some(role =>
     role.role === "worker" && role.ownerEpoch === task.ownerEpoch && role.status === "blocked");
   if (task.status === "waiting" && !hasOpenAsk && !blockedWorker) {
-    return writeTask(home, transitionStatus(base, resumeStatus ?? "working", []));
+    return transitionStatus(base, resumeStatus ?? "working", []);
   }
-  return writeTask(home, base);
+  return base;
 }
 
 export function taskStorePath(home: string, id: string): string {
