@@ -8,11 +8,13 @@ import { runTerminalSend, type TerminalOutcome } from "./terminal-send.js";
 
 export { inspectTerminal, runTerminalSend, type TerminalInspection, type TerminalOutcome } from "./terminal-send.js";
 
-export type TerminalReceipt = TerminalOutcome & { id: string };
+export type TerminalReceipt = TerminalOutcome & { id: string; confirmation?: unknown };
 export type TerminalDelivery = TerminalReceipt | { id: string; status: "queued"; target: string };
 
 interface DeliveryRequest {
   target: string;
+  sender?: string;
+  pinned?: boolean;
   message: string;
   context?: unknown;
 }
@@ -28,6 +30,7 @@ interface Submission extends DeliveryRequest {
 
 interface Journal {
   target: string;
+  sender?: string;
   deadline: number;
   pid?: number;
   sending: boolean;
@@ -94,6 +97,23 @@ export function waitForTerminalDelivery(home: string, id: string, waitMs = 400):
   }
 }
 
+// Only the journal is needed for liveness. Keep message bodies and caller context private.
+export function pendingTerminalSenders(homes: readonly string[]): Set<string> {
+  const senders = new Set<string>();
+  for (const home of homes) {
+    let entries;
+    try { entries = readdirSync(deliveryRoot(home), { withFileTypes: true }); } catch { continue; }
+    for (const entry of entries) {
+      if (!entry.isDirectory() || !ID.test(entry.name)) continue;
+      const dir = directory(home, entry.name);
+      if (existsSync(join(dir, "receipt.json"))) continue;
+      const sender = read<Journal>(dir, "state.json")?.sender;
+      if (sender && readTerminalDelivery(home, entry.name).status === "queued") senders.add(sender);
+    }
+  }
+  return senders;
+}
+
 export function cleanupTerminalDeliveries(home: string, now = Date.now()): void {
   const root = deliveryRoot(home);
   let entries;
@@ -118,7 +138,7 @@ function publishRequest(dir: string, request: DeliveryRequest, deadline: number)
   const temp = dir + "." + randomUUID();
   mkdirSync(temp, { recursive: true, mode: 0o700 });
   try {
-    write(temp, "state.json", { target: request.target, deadline, sending: false });
+    write(temp, "state.json", { target: request.target, sender: request.sender, deadline, sending: false });
     write(temp, "request.json", request);
     renameSync(temp, dir);
     return true;
@@ -134,7 +154,8 @@ export function submitTerminalDelivery(options: Submission): TerminalDelivery {
   const dir = directory(home, id);
   const timeout = options.timeoutMs ?? DEFAULT_TIMEOUT;
   const deadline = Date.now() + (Number.isFinite(timeout) ? Math.max(0, timeout) : DEFAULT_TIMEOUT);
-  if (!publishRequest(dir, { target, message, context }, deadline)) return waitForTerminalDelivery(home, id, waitMs);
+  const request = { target, sender: options.sender, pinned: options.pinned, message, context };
+  if (!publishRequest(dir, request, deadline)) return waitForTerminalDelivery(home, id, waitMs);
   const child = spawn(process.execPath, [entry, "--internal-terminal-deliver", resolve(home), id], {
     detached: true, stdio: "ignore", env: env ?? process.env,
   });
@@ -148,7 +169,7 @@ export function submitTerminalDelivery(options: Submission): TerminalDelivery {
 }
 
 export async function runTerminalDeliveryHolder(
-  home: string, id: string, confirm?: (result: TerminalReceipt, context: unknown) => void | Promise<void>,
+  home: string, id: string, confirm?: (result: TerminalReceipt, context: unknown) => unknown,
   canSend?: (target: string, context: unknown) => boolean,
 ): Promise<void> {
   const dir = directory(home, id);
@@ -172,8 +193,8 @@ export async function runTerminalDeliveryHolder(
         write(dir, "state.json", state);
       },
     });
-    const result = { id, ...outcome };
-    try { await confirm?.(result, request.context); }
+    const result: TerminalReceipt = { id, ...outcome };
+    try { result.confirmation = await confirm?.(result, request.context); }
     finally { write(dir, "receipt.json", result); }
   } finally {
     write(dir, "state.json", { ...state, finished: true });

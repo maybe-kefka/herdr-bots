@@ -83,11 +83,13 @@ export function tryDeliverBoardItem(home: string, id: string, options: DeliveryO
 }
 
 // The holder also settles offline answers when the submitting CLI has already exited.
-export async function runDeliveryHolder(home: string, deliveryId: string): Promise<void> {
+export async function runDeliveryHolder(
+  home: string, deliveryId: string, confirm?: (result: TerminalReceipt, context: unknown) => unknown,
+): Promise<void> {
   await runTerminalDeliveryHolder(home, deliveryId, async (result, context) => {
     if (!isRecord(context)) return;
     if (typeof context.ownerTaskId === "string") return confirmTaskDelivery(home, result, context);
-    if (typeof context.askId !== "string") return;
+    if (typeof context.askId !== "string") return confirm?.(result, context);
     for (let i = 0; i < 20; i++) {
       if (reconcile(home, context.askId, result)) return;
       await delay(25);

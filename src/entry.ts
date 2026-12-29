@@ -1,10 +1,10 @@
-import { runCli } from "./cli.js";
+import { confirmCollabDelivery, runCli } from "./cli.js";
 
 import { runWithEnvironment } from "./config/launch-env.js";
 import { runDeliveryHolder } from "./board/store/index.js";
 
 if (process.argv[2] === "--internal-terminal-deliver") {
-  await runDeliveryHolder(process.argv[3], process.argv[4]);
+  await runDeliveryHolder(process.argv[3], process.argv[4], confirmCollabDelivery);
 } else if (process.argv[2] === "--internal-launch-env") {
   try {
     process.exitCode = runWithEnvironment(process.argv.slice(3));

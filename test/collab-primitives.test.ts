@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
+import { waitForTerminalDelivery } from "../dist/board/hc/terminal-delivery.js";
 import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
 import { inferHcErrorKind } from "../dist/board/store/hc-cli-result.js";
 import { installFakeHc } from "./support/fake-hc.mjs";
@@ -17,6 +18,7 @@ type FakeTerminal = {
   name?: string;
   parent?: string | null;
   state?: string;
+  draftFile?: string;
   status?: { state?: string };
   labels?: Record<string, string>;
 };
@@ -92,6 +94,33 @@ function baseReplyTerminals(): FakeTerminal[] {
     { address: "t6", name: "peer", labels: { role: "reviewer", scope: "s1", run: "r1" } },
   ];
 }
+
+test("queued reply and handoff acknowledge only the submitted inbox after the draft clears", t => {
+  const { root, fake, seed, run, json, labels, delivered, env } = fixture(t);
+  const draftFile = join(root, "draft");
+  for (const [args, state, message] of [
+    [["reply", "--blocked", "wait"], "blocked", "[BLOCKED] scope=s1 | wait"],
+    [["send", "leader", "next", "--handoff"], "sent", "[HANDOFF] scope=s1 | next"],
+  ] as const) {
+    writeFileSync(draftFile, "typing");
+    seed(baseReplyTerminals().map(term => term.address === "t2" ? { ...term, draftFile } : term));
+    const receipt = json(run([...args, "--json"], { env: env({ HC_TERMINAL_ID: "t1", HERDR_BOTS_HOME: root }) }));
+    assert.equal(receipt.status, "queued");
+    assert.ok(receipt.id);
+    assert.equal(labels("t1")["bots.progress_seq"], undefined);
+    assert.equal(labels("t1")["bots.state"], undefined);
+    assert.equal(labels("t2")["bots.inbox_seq"], undefined);
+    assert.deepEqual(delivered(), []);
+    fake.update(data => { data.terminals[0].labels["bots.inbox_seq"] = "3"; });
+    rmSync(draftFile);
+    assert.equal(waitForTerminalDelivery(root, String(receipt.id), 5000).status, "delivered");
+    assert.equal(labels("t1")["bots.progress_seq"], "2");
+    assert.equal(labels("t1")["bots.inbox_seq"], "3");
+    assert.equal(labels("t1")["bots.state"], state);
+    assert.equal(labels("t2")["bots.inbox_seq"], "1");
+    assert.deepEqual(delivered().map(entry => [entry.target, entry.text]), [["t2", message]]);
+  }
+});
 
 test("bots reply wraps RESULT/BLOCKED envelopes, mentions files and advances labels", t => {
   const { root, seed, run, json, labels, delivered, env } = fixture(t);
@@ -185,6 +214,20 @@ test("bots reply resolves target/scope precedence and rejects invalid targets or
   const noTarget = run(["reply", "--result", "x"]);
   assert.notEqual(noTarget.status, 0);
   assert.match(noTarget.stderr, /No reply target/i);
+});
+
+test("the delivery holder rejects a canonical reply address that now resolves to another terminal", t => {
+  const { seed, run, delivered, labels } = fixture(t);
+  seed([
+    { address: "t1", labels: { owner: "leader", "bots.inbox_seq": "1" } },
+    { address: "t9", name: "t2" },
+    { address: "t2", name: "leader" },
+  ]);
+  const reply = run(["reply", "private report", "--json"]);
+  assert.notEqual(reply.status, 0);
+  assert.match(reply.stderr, /address changed/i);
+  assert.deepEqual(delivered(), []);
+  assert.equal(labels("t1")["bots.progress_seq"], undefined);
 });
 
 test("bots reply serializes concurrent target inbox increments and sender progress", async t => {
@@ -597,11 +640,13 @@ test("sync --bg delivery from an external cwd locks against plan home with concu
     }
     assert.ok(delivered().some(entry => entry.target === "ext-agent"), "sync task delivered");
     assert.ok(delivered().some(entry => entry.target === targetAddress), "concurrent send delivered");
-    await new Promise(resolvePromise => setTimeout(resolvePromise, 150));
-    assert.equal(labels(targetAddress)["bots.inbox_seq"], undefined, "sync increment must use the workspace lock");
-    rmSync(lockDir, { recursive: true, force: true });
     const sendResult = await sendPromise;
     assert.equal(sendResult.status, 0, sendResult.stderr || sendResult.stdout);
+    const receipt = JSON.parse(sendResult.stdout);
+    assert.equal(receipt.status, "queued");
+    assert.equal(labels(targetAddress)["bots.inbox_seq"], undefined, "sync increment must use the workspace lock");
+    rmSync(lockDir, { recursive: true, force: true });
+    assert.equal(waitForTerminalDelivery(workspace, receipt.id, 5000).status, "delivered");
     const exitDeadline = Date.now() + 8000;
     while (Date.now() < exitDeadline && syncExit === undefined) {
       await new Promise(resolvePromise => setTimeout(resolvePromise, 25));
@@ -668,11 +713,13 @@ test("dispatch-watcher uses explicit lock-home from an external cwd and serializ
       await new Promise(resolvePromise => setTimeout(resolvePromise, 25));
     }
     assert.ok(delivered().filter(entry => entry.target === "t1").length >= 2, "both sends reached the target");
-    await new Promise(resolvePromise => setTimeout(resolvePromise, 150));
-    assert.equal(labels("t1")["bots.inbox_seq"], "4", "watcher and reply must block on the shared workspace lock");
-    rmSync(lockDir, { recursive: true, force: true });
     const replyResult = await replyPromise;
     assert.equal(replyResult.status, 0, replyResult.stderr || replyResult.stdout);
+    const receipt = JSON.parse(replyResult.stdout);
+    assert.equal(receipt.status, "queued");
+    assert.equal(labels("t1")["bots.inbox_seq"], "4", "watcher and reply must block on the shared workspace lock");
+    rmSync(lockDir, { recursive: true, force: true });
+    assert.equal(waitForTerminalDelivery(workspace, receipt.id, 5000).status, "delivered");
     const exitDeadline = Date.now() + 8000;
     while (Date.now() < exitDeadline && watcherExit === undefined) {
       await new Promise(resolvePromise => setTimeout(resolvePromise, 25));

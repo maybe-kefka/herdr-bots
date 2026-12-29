@@ -1,19 +1,7 @@
 import { resolve } from "node:path";
-import {
-  inspectTaskWorker, recordTaskWorkerReply, taskWorkerContextFromEnv,
-} from "../board/store/index.js";
-import {
-  hcGetDetail,
-  hcSendMessage,
-  INBOX_SEQ,
-  incrementInboxSeq,
-  isInfrastructureTerminal,
-  listLocalTerminalDetails,
-  parseSeq,
-  PROGRESS_SEQ,
-  updateProgressState,
-  type HcTerminalDetail,
-} from "./collab-hc.js";
+import { inspectTaskWorker, taskWorkerContextFromEnv } from "../board/store/index.js";
+import { submitCollabDelivery, type CollabReceipt } from "./collab-delivery.js";
+import { hcGetDetail, isInfrastructureTerminal, listLocalTerminalDetails, type HcTerminalDetail } from "./collab-hc.js";
 
 export interface ReplyOptions {
   message?: string;
@@ -26,16 +14,14 @@ export interface ReplyOptions {
   cwd?: string;
 }
 
-export interface ReplyReceipt {
+export type ReplyReceipt = CollabReceipt & {
   ok: true;
   kind: "result" | "blocked";
   from: string;
   to: string;
   scope: string | null;
   files: string[];
-  progressSeq: number;
-  targetInboxSeq: number;
-}
+};
 
 export interface SendOptions {
   target: string;
@@ -48,7 +34,7 @@ export interface SendOptions {
   cwd?: string;
 }
 
-export interface SendReceipt {
+export type SendReceipt = CollabReceipt & {
   ok: true;
   kind: "handoff" | "message";
   handoff: boolean;
@@ -56,10 +42,8 @@ export interface SendReceipt {
   to: string;
   scope: string | null;
   files: string[];
-  progressSeq: number | null;
-  targetInboxSeq: number;
   message: string;
-}
+};
 
 function currentSender(): HcTerminalDetail {
   const terminalId = process.env.HC_TERMINAL_ID;
@@ -90,31 +74,6 @@ function cleanBody(raw: string | undefined): string {
 
 function appendRefs(message: string, files: string[]): string {
   return files.reduce((acc, file) => `${acc} | ref=${file}`, message);
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
-// 投递已经生效；标签同步仅作尽力更新，避免把成功投递报告成失败并诱发重复发送。
-function bestEffortProgress(self: HcTerminalDetail, state: "replied" | "blocked" | "sent"): number {
-  try {
-    return updateProgressState(self.address, state);
-  } catch (error) {
-    const fallback = Math.max(parseSeq(self.labels[INBOX_SEQ]), parseSeq(self.labels[PROGRESS_SEQ]), 1);
-    console.error(`Warning: message delivered, but updating sender progress labels failed; progress_seq=${fallback}: ${errorMessage(error)}`);
-    return fallback;
-  }
-}
-
-function bestEffortInbox(target: HcTerminalDetail): number {
-  try {
-    return incrementInboxSeq(target.address);
-  } catch (error) {
-    const fallback = parseSeq(target.labels[INBOX_SEQ]) + 1;
-    console.error(`Warning: message delivered, but updating target inbox sequence failed; target_inbox_seq=${fallback}: ${errorMessage(error)}`);
-    return fallback;
-  }
 }
 
 function envelope(header: string, scope: string | null, body: string, files: string[]): string {
@@ -164,14 +123,13 @@ export function executeReply(options: ReplyOptions): ReplyReceipt {
   const scope = normalizeScope(options.scope) ?? normalizeScope(self.labels.scope);
   const files = resolveFiles(options.files, options.cwd);
   const message = envelope(kind === "blocked" ? "[BLOCKED]" : "[RESULT]", scope, body, files);
-  hcSendMessage(target.address, message);
-  const progressSeq = bestEffortProgress(self, kind === "blocked" ? "blocked" : "replied");
-  const targetInboxSeq = bestEffortInbox(target);
-  try {
-    recordTaskWorkerReply(workerContext, kind, body);
-  } catch {
-    // Delivery already succeeded; timeline persistence must not change the report path.
-  }
+  const receipt = submitCollabDelivery({
+    self, target, message, state: kind === "blocked" ? "blocked" : "replied",
+    report: workerBinding && workerContext ? {
+      worker: workerContext, workerId: workerBinding.worker.id, ownerEpoch: workerBinding.worker.ownerEpoch,
+      outcome: kind, body,
+    } : undefined,
+  });
   return {
     ok: true,
     kind,
@@ -179,8 +137,7 @@ export function executeReply(options: ReplyOptions): ReplyReceipt {
     to: target.address,
     scope,
     files,
-    progressSeq,
-    targetInboxSeq,
+    ...receipt,
   };
 }
 
@@ -315,11 +272,8 @@ export function executeSend(options: SendOptions): SendReceipt {
   const message = options.handoff
     ? envelope("[HANDOFF]", scope, body, files)
     : appendRefs(body, files);
-  hcSendMessage(target.address, message);
-  const targetInboxSeq = bestEffortInbox(target);
   const managed = self.kind === "agent" || Boolean(self.labels.owner) || Boolean(self.labels.run) ||
     Boolean(self.labels.bot) || Boolean(self.labels.team) || Boolean(self.labels.role) || Boolean(process.env.BOTS_CURRENT_BOT);
-  const progressSeq = managed ? bestEffortProgress(self, "sent") : null;
   return {
     ok: true,
     kind: options.handoff ? "handoff" : "message",
@@ -328,8 +282,7 @@ export function executeSend(options: SendOptions): SendReceipt {
     to: target.address,
     scope,
     files,
-    progressSeq,
-    targetInboxSeq,
+    ...submitCollabDelivery({ self, target, message, state: managed ? "sent" : null }),
     message,
   };
 }

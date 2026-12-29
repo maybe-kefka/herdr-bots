@@ -19,6 +19,8 @@ import { registerSkillsCommand } from "./skills.js";
 import { registerTaskCommands } from "./task.js";
 import { registerToolsCommand } from "./tools.js";
 
+export { confirmCollabDelivery } from "../runner/collab-delivery.js";
+
 export function registerCommands(program: Command, passthrough: string[] = []): void {
   registerSetupCommand(program);
   registerTaskCommands(program);

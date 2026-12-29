@@ -5,6 +5,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
+import { waitForTerminalDelivery } from "../dist/board/hc/terminal-delivery.js";
 import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
 
 const hcProbe = spawnSync(process.platform === "win32" ? "where" : "which", ["hc"], { encoding: "utf8" });
@@ -58,10 +59,19 @@ function realFixture(t: TestContext) {
   function cli(args: string[], sender: string) {
     return spawnSync(process.execPath, [CLI, ...args], {
       cwd: root,
-      env: cleanEnv({ HC_TERMINAL_ID: sender }),
+      env: cleanEnv({ HC_TERMINAL_ID: sender, HERDR_BOTS_HOME: root }),
       encoding: "utf8",
       timeout: 20000,
     });
+  }
+  function confirmation(receipt: Record<string, any>) {
+    if (receipt.status !== "queued") return receipt;
+    assert.equal(receipt.progressSeq, null);
+    assert.equal(receipt.targetInboxSeq, null);
+    const final = waitForTerminalDelivery(root, receipt.id, 15000);
+    assert.equal(final.status, "delivered");
+    assert.equal(final.target, receipt.to);
+    return final.confirmation as Record<string, any>;
   }
   async function waitForFile(file: string, needle: string) {
     const deadline = Date.now() + 4000;
@@ -79,7 +89,7 @@ function realFixture(t: TestContext) {
       spawnSync("hc", ["rm", id], { encoding: "utf8", timeout: 10000 });
     }
   }
-  return { root, ids, hcJson, get, agent, cli, waitForFile, cleanup };
+  return { root, ids, hcJson, get, agent, cli, confirmation, waitForFile, cleanup };
 }
 
 test("real hc reply/send/close update labels, deliver envelopes and clean owned trees", {
@@ -101,8 +111,9 @@ test("real hc reply/send/close update labels, deliver envelopes and clean owned 
     const replyReceipt = JSON.parse(reply.stdout) as Record<string, any>;
     assert.equal(replyReceipt.to, parent.address);
     assert.equal(replyReceipt.scope, "p12-e2e");
-    assert.equal(replyReceipt.progressSeq, 1);
-    assert.equal(replyReceipt.targetInboxSeq, 1);
+    const progress = fx.confirmation(replyReceipt);
+    assert.equal(progress.progressSeq, 1);
+    assert.equal(progress.targetInboxSeq, 1);
     assert.deepEqual(replyReceipt.files, [ref]);
     assert.equal(fx.get(parent.address)!.labels["bots.inbox_seq"], "1");
     assert.equal(fx.get(sender.address)!.labels["bots.progress_seq"], "1");
@@ -114,7 +125,7 @@ test("real hc reply/send/close update labels, deliver envelopes and clean owned 
     const sentReceipt = JSON.parse(sent.stdout) as Record<string, any>;
     assert.equal(sentReceipt.to, peer.address);
     assert.equal(sentReceipt.kind, "handoff");
-    assert.equal(sentReceipt.targetInboxSeq, 1);
+    assert.equal(fx.confirmation(sentReceipt).targetInboxSeq, 1);
     assert.equal(fx.get(peer.address)!.labels["bots.inbox_seq"], "1");
     assert.equal(fx.get(sender.address)!.labels["bots.state"], "sent");
     assert.equal(await fx.waitForFile(peer.output, "[HANDOFF] scope=mesh | mesh e2e"), true);
@@ -123,7 +134,7 @@ test("real hc reply/send/close update labels, deliver envelopes and clean owned 
     assert.equal(dash.status, 0, dash.stderr || dash.stdout);
     const dashReceipt = JSON.parse(dash.stdout) as Record<string, any>;
     assert.equal(dashReceipt.message, "- item from markdown");
-    assert.equal(dashReceipt.targetInboxSeq, 2);
+    assert.equal(fx.confirmation(dashReceipt).targetInboxSeq, 2);
     assert.equal(fx.get(peer.address)!.labels["bots.inbox_seq"], "2");
     assert.equal(await fx.waitForFile(peer.output, "- item from markdown"), true);
 

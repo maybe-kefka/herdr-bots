@@ -88,13 +88,13 @@ function sendOutcome(target: string, output: HcOutput): TerminalOutcome | null {
 
 // Only a working probe or an explicit refusal proves that another attempt is safe.
 export async function runTerminalSend(
-  request: { target: string; message: string; deadline: number }, options: SendOptions = {},
+  request: { target: string; message: string; deadline: number; pinned?: boolean }, options: SendOptions = {},
 ): Promise<TerminalOutcome> {
   const now = options.now ?? Date.now;
   let target = request.target;
   const started = now();
   let delay = 50;
-  let pinned = false;
+  let pinned = request.pinned ?? false;
   const remaining = () => request.deadline - now();
   while (remaining() > 0) {
     const inspection = inspectTerminal(target, { execute: options.execute, timeout: Math.max(1, Math.min(5000, remaining())) });

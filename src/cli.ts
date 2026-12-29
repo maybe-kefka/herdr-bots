@@ -7,6 +7,8 @@ import { PACKAGE_ROOT } from "./workspace/paths.js";
 import { renderManual } from "./workspace/skill-manual.js";
 import { sessionProfileFromEnv } from "./workspace/session-profile.js";
 
+export { confirmCollabDelivery } from "./commands/index.js";
+
 declare const __HERDR_BOTS_VERSION__: string | undefined;
 
 function readPackageVersion(): string {

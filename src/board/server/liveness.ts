@@ -1,3 +1,4 @@
+import { pendingTerminalSenders } from "../hc/terminal-delivery.js";
 import { hcGetTerminal, hcRun } from "../hc/cli.js";
 import { isRecord } from "../store/index.js";
 import { parseHcCliResult } from "../store/hc-cli-result.js";
@@ -46,6 +47,7 @@ export interface LivenessEngineOptions {
   env: NodeJS.ProcessEnv;
   idleDebounceMs: number;
   checkIntervalMs: number;
+  getWorkspaces: () => string[];
   getTerminals: () => Record<string, unknown>[];
   getItems: () => BoardItem[];
   now?: () => number;
@@ -97,6 +99,7 @@ export class BoardLivenessEngine {
   readonly idleDebounceMs: number;
   readonly checkIntervalMs: number;
   private readonly env: NodeJS.ProcessEnv;
+  private readonly getWorkspaces: () => string[];
   private readonly getTerminals: () => Record<string, unknown>[];
   private readonly getItems: () => BoardItem[];
   private readonly now: () => number;
@@ -112,6 +115,7 @@ export class BoardLivenessEngine {
     this.env = options.env;
     this.idleDebounceMs = options.idleDebounceMs;
     this.checkIntervalMs = options.checkIntervalMs;
+    this.getWorkspaces = options.getWorkspaces;
     this.getTerminals = options.getTerminals;
     this.getItems = options.getItems;
     this.now = options.now ?? Date.now;
@@ -157,7 +161,9 @@ export class BoardLivenessEngine {
       this.logError(`[liveness] snapshot failed: ${error instanceof Error ? error.message : String(error)}`);
       return;
     }
-    const terminals = rawTerminals.map(toTerminal).filter(terminal => terminal.address && !terminal.address.includes("/"));
+    const pending = pendingTerminalSenders(this.getWorkspaces());
+    const terminals = rawTerminals.map(raw => toTerminal(raw, pending))
+      .filter(terminal => terminal.address && !terminal.address.includes("/"));
     const known = new Set(terminals.map(terminal => terminal.address));
     for (const address of [...this.observedSeq.keys()]) {
       if (known.has(address)) continue;

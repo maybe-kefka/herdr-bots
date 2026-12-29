@@ -6,7 +6,8 @@ import {
   type TaskRecord, type TaskReplyEvent, type TaskStatus, type TaskTimelineEvent,
   type TaskWorkerEvent, type TaskWorkerRole, type TaskWorkerStatus,
 } from "../shared/tasks.js";
-import { TaskStoreError, readTask, readTaskOrNull, writeTask } from "./tasks.js";
+import { withOwnerLock } from "./task-delivery.js";
+import { appendTaskEvent, TaskStoreError, readTask, readTaskOrNull, writeTask } from "./tasks.js";
 
 function nowIso(): string {
   return new Date().toISOString();
@@ -157,8 +158,18 @@ export function bindTaskWorker(input: BindTaskWorkerInput): TaskRecord {
   });
 }
 
+interface WorkerReplyContext extends TaskWorkerEnvContext {
+  confirmation?: { workerId: string; ownerEpoch: number; starter: string; superseded: boolean };
+}
+
+export function confirmTaskWorkerReply(
+  context: WorkerReplyContext, outcome: "result" | "blocked", text: string,
+): Promise<TaskRecord | null> {
+  return withOwnerLock(context.home, context.taskId, () => recordTaskWorkerReply(context, outcome, text));
+}
+
 export function recordTaskWorkerReply(
-  context: TaskWorkerEnvContext | null,
+  context: WorkerReplyContext | null,
   outcome: "result" | "blocked",
   text: string,
 ): TaskRecord | null {
@@ -166,6 +177,9 @@ export function recordTaskWorkerReply(
   const binding = inspectTaskWorker(context);
   if (!binding) return null;
   const { task, worker } = binding;
+  const { confirmation } = context;
+  if (confirmation && (worker.id !== confirmation.workerId || worker.ownerEpoch !== confirmation.ownerEpoch ||
+    worker.reportToTerminalId !== confirmation.starter)) return null;
   if (task.status === "done") return null;
   if (worker.ownerEpoch !== task.ownerEpoch || worker.status === "archived") return null;
   const body = text.trim();
@@ -179,6 +193,8 @@ export function recordTaskWorkerReply(
     id: newEventId(), taskId: task.id, at: now, kind: "reply",
     outcome, text: body, epoch: worker.ownerEpoch, name: worker.name, workerId: worker.id,
   };
+  // A later inbox belongs to another assignment. Keep its Worker and Task status untouched.
+  if (confirmation?.superseded) return appendTaskEvent(context.home, task, replyEvent);
   const statusEvent: TaskWorkerEvent = {
     id: newEventId(), taskId: task.id, at: now, kind: "worker", action: "updated",
     workerId: worker.id, ownerEpoch: worker.ownerEpoch, name: worker.name,

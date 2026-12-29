@@ -26,6 +26,7 @@ export class BoardServerRuntime extends BoardServerTerminalStreamRoutes implemen
       env: this.env,
       idleDebounceMs: durationOption(opts.livenessIdleDebounceMs, DEFAULT_LIVENESS_IDLE_DEBOUNCE_MS, 0),
       checkIntervalMs: durationOption(opts.livenessCheckIntervalMs, DEFAULT_LIVENESS_CHECK_INTERVAL_MS, 1),
+      getWorkspaces: () => this.workspaces,
       getTerminals: () => this.collectLivenessTerminals(),
       getItems: () => this.collectItems(),
     });

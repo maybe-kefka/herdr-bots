@@ -4,6 +4,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
+import { changeTaskOwner } from "../dist/board/store/task-delivery.js";
+import { waitForTerminalDelivery } from "../dist/board/hc/terminal-delivery.js";
 import { checkTaskPermission, resolveTaskActor } from "../dist/board/shared/tasks.js";
 import { bindTaskWorker, listBoardItems, readTask, writeTask } from "../dist/board/store/index.js";
 import { setupHome } from "../dist/runner/index.js";
@@ -321,6 +323,72 @@ test("bound workers report result or blocked only to their starter and cannot ac
     "task", "reply", "--home", fx.home, "--task-id", String(task.id), "--result", "Owner summary", "--json",
   ], fx.ownerEnv(task));
   assert.equal(ownerReply.status, 0, ownerReply.stderr);
+});
+
+test("queued Worker reports record only confirmed work and keep the original starter across handoff", async t => {
+  const fx = fixture(t);
+  const task = fx.createTask();
+  const starter = fx.ownerOf(task).terminalId;
+  const draftFile = join(fx.root, "draft");
+  const terminalId = "t7111";
+  const bound = bindTaskWorker({
+    home: fx.home, taskId: task.id, kind: "bot", name: "helper", workspace: fx.home,
+    ownerEpoch: 1, terminalId, reportToTerminalId: starter,
+  });
+  fx.fake.update(state => {
+    state.terminals.find(entry => entry.address === starter).draftFile = draftFile;
+    state.terminals.push({ address: terminalId, state: "live", labels: { owner: starter, "bots.inbox_seq": "1" } });
+  });
+  const queue = (body: string, extra: Record<string, string> = {}) => {
+    writeFileSync(draftFile, "typing");
+    const reply = fx.cli(["reply", "--result", body, "--json"], fx.workerEnv(task.id, terminalId, extra));
+    assert.equal(reply.status, 0, reply.stderr);
+    const receipt = JSON.parse(reply.stdout);
+    assert.equal(receipt.status, "queued");
+    assert.equal(receipt.to, starter);
+    return receipt.id;
+  };
+  const release = (id: string) => {
+    rmSync(draftFile);
+    assert.equal(waitForTerminalDelivery(fx.home, id, 5000).status, "delivered");
+  };
+  const first = queue("First slice");
+  assert.deepEqual(readTask(fx.home, task.id), bound);
+  fx.fake.update(state => {
+    state.terminals.find(entry => entry.address === terminalId).labels["bots.inbox_seq"] = "2";
+  });
+  await changeTaskOwner(fx.home, task.id, async current => {
+    rmSync(draftFile);
+    assert.equal(waitForTerminalDelivery(fx.home, first, 800).status, "queued");
+    assert.deepEqual(readTask(fx.home, task.id), current, "Worker confirmation waits for the ongoing Owner change");
+    return current;
+  });
+  assert.equal(waitForTerminalDelivery(fx.home, first, 5000).status, "delivered");
+  const updated = readTask(fx.home, task.id);
+  assert.equal(updated.timeline.filter(event => event.kind === "reply" && event.epoch === 1 && event.text === "First slice").length, 1);
+  assert.equal(fx.workersOf(updated)[0].status, "running", "the later assignment is still open");
+
+  const retry = queue("Second slice", { FAKE_HC_LABEL_FAIL: "1" });
+  fx.fake.update(state => {
+    state.terminals.find(entry => entry.address === terminalId).labels["bots.inbox_seq"] = "3";
+  });
+  release(retry);
+  const afterFailure = readTask(fx.home, task.id);
+  assert.equal(fx.workersOf(afterFailure)[0].status, "running");
+  assert.ok(afterFailure.timeline.some(event => event.kind === "reply" && event.text === "Second slice"));
+
+  const last = queue("Final slice");
+  const handoff = fx.cli([
+    "task", "handoff", "supervisor", "--home", fx.home, "--workspace", fx.home,
+    "--task-id", task.id, "--force", "--json",
+  ], fx.ownerEnv(task));
+  assert.equal(handoff.status, 0, handoff.stderr);
+  const handed = readTask(fx.home, task.id);
+  assert.equal(handed.ownerEpoch, 2);
+  release(last);
+  assert.deepEqual(readTask(fx.home, task.id), handed);
+  const reports = fx.fake.logs().filter(entry => entry.cmd === "send-delivered" && entry.text.includes("Final slice"));
+  assert.deepEqual(reports.map(entry => entry.target), [starter]);
 });
 
 test("stale owners and expired worker bindings are denied while old workers keep their starter path", t => {

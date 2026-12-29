@@ -195,19 +195,23 @@ export function incrementInboxSeq(address: string, lockHome?: string | null): nu
   }, lockHome);
 }
 
-export function updateProgressState(address: string, state: "replied" | "blocked" | "sent", lockHome?: string | null): number {
+export function updateProgressState(
+  address: string, state: "replied" | "blocked" | "sent", submittedInbox: number,
+): { progressSeq: number; superseded: boolean; labelError?: unknown } {
   return withLabelLock(`progress:${address}`, () => {
     const detail = hcGetDetail(address, 5000);
     if (!detail) throw new HcCliError(`Sender terminal not found while updating progress: ${address}`);
     const inbox = parseSeq(detail.labels[INBOX_SEQ]);
     const progress = parseSeq(detail.labels[PROGRESS_SEQ]);
-    const next = Math.max(inbox, progress, 1);
-    hcLabel(detail.address, { [PROGRESS_SEQ]: String(next), [STATE_LABEL]: state }, 5000);
-    return next;
-  }, lockHome);
-}
-
-export function hcSendMessage(address: string, text: string): void {
-  const res = hcExec(["send", "--json", address, "--", text], 15000);
-  if (res.error || res.status !== 0) throw hcFailure(res, `hc send failed for ${address}`);
+    // Preserve the initial progress marker only if no inbox has arrived since submission.
+    const next = Math.max(submittedInbox, inbox === 0 ? 1 : 0);
+    if (progress > next) return { progressSeq: progress, superseded: true };
+    const result = { progressSeq: next, superseded: inbox > submittedInbox };
+    try {
+      hcLabel(detail.address, { [PROGRESS_SEQ]: String(next), [STATE_LABEL]: state }, 5000);
+      return result;
+    } catch (labelError) {
+      return { ...result, labelError };
+    }
+  });
 }

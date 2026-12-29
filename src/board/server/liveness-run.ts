@@ -69,6 +69,7 @@ function hasActiveRunDependency(
   terminals: LivenessTerminal[],
   items: BoardItem[],
 ): boolean {
+  if (members.some(member => member.pendingDelivery)) return true;
   const memberSet = new Set(members.map(member => member.address));
   for (const terminal of terminals) {
     if (terminal.state !== "live") continue;

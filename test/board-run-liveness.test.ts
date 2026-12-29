@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { waitForTerminalDelivery } from "../dist/board/hc/terminal-delivery.js";
+import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
@@ -106,6 +109,46 @@ function runNode(
     labels: { kind: "agent", run: runId, scope: `scope-${address}`, ...labels },
   });
 }
+
+test("a queued reply suppresses worker and run notices until an unknown receipt releases both", async t => {
+  const fx = fixture(t);
+  const draftFile = join(fx.root, "draft");
+  writeFileSync(draftFile, "typing");
+  fx.seed([
+    fx.terminal("t-root", { draftFile, dropSendReceipt: true }),
+    runNode(fx, "t-leader", "draft-run", {
+      role: "leader", owner: "t-root", "bots.inbox_seq": "1", "bots.progress_seq": "1", "bots.state": "replied",
+    }),
+    runNode(fx, "t-worker", "draft-run", { role: "worker", owner: "t-root", "bots.inbox_seq": "1" }),
+  ]);
+  const cli = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "bots.mjs");
+  const reply = spawnSync(process.execPath, [cli, "reply", "--result", "done", "--json"], {
+    cwd: fx.home, encoding: "utf8", timeout: 5000,
+    env: { ...fx.env, HC_TERMINAL_ID: "t-worker" },
+  });
+  assert.equal(reply.status, 0, reply.stderr);
+  const receipt = JSON.parse(reply.stdout);
+  assert.equal(receipt.status, "queued");
+  const board = await startBoard(t, {
+    home: fx.home, env: fx.env, livenessIdleDebounceMs: 80, livenessCheckIntervalMs: 15,
+  });
+  try {
+    await new Promise(resolve => setTimeout(resolve, 450));
+    assert.deepEqual(fx.delivered(), []);
+    rmSync(draftFile);
+    assert.equal(waitForTerminalDelivery(fx.home, receipt.id, 5000).status, "unknown");
+    fx.update("t-root", { dropSendReceipt: false });
+    await waitUntil(() => fx.delivered(), messages =>
+      ["[HARNESS_NUDGE]", "[STALLED]", "[RUN_STALLED]"].every(prefix => messages.some(m => m.text.startsWith(prefix))),
+    "worker and run notices");
+    assert.equal(fx.labels("t-worker")["bots.progress_seq"], undefined);
+    assert.equal(fx.labels("t-root")["bots.inbox_seq"], undefined);
+    assert.equal(fx.delivered().filter(m => m.text.startsWith("[RESULT]")).length, 1);
+  } finally {
+    rmSync(draftFile, { force: true });
+    await board.stop();
+  }
+});
 
 test("run stall treats internal sends as unclosed, notifies the leader once per signature and survives restart", async t => {
   const fx = fixture(t);

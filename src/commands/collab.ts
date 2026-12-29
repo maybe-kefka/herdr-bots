@@ -51,6 +51,8 @@ export function registerCollabCommands(program: Command): void {
       });
       if (opts.json) {
         console.log(JSON.stringify(receipt));
+      } else if (receipt.status === "queued") {
+        console.log(`Queued ${receipt.kind} to ${receipt.to} | id=${receipt.id}`);
       } else {
         const header = receipt.kind === "blocked" ? "[BLOCKED]" : "[RESULT]";
         console.log(`Sent ${header} to ${receipt.to} | progress_seq=${receipt.progressSeq} inbox_seq=${receipt.targetInboxSeq}`);
@@ -78,6 +80,8 @@ export function registerCollabCommands(program: Command): void {
       });
       if (opts.json) {
         console.log(JSON.stringify(receipt));
+      } else if (receipt.status === "queued") {
+        console.log(`Queued ${receipt.kind} to ${receipt.to} | id=${receipt.id}`);
       } else {
         console.log(`Sent ${receipt.kind === "handoff" ? "[HANDOFF]" : "message"} to ${receipt.to} | inbox_seq=${receipt.targetInboxSeq}${receipt.progressSeq ? ` progress_seq=${receipt.progressSeq}` : ""}`);
       }

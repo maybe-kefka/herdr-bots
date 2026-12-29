@@ -17,6 +17,7 @@ export interface LivenessTerminal {
   state: string;
   status: string | null;
   labels: Record<string, string>;
+  pendingDelivery: boolean;
 }
 
 export interface LivenessCandidate {
@@ -43,11 +44,12 @@ export function normalizeLabels(raw: Record<string, unknown>): Record<string, st
   return labels;
 }
 
-export function toTerminal(raw: Record<string, unknown>): LivenessTerminal {
+export function toTerminal(raw: Record<string, unknown>, pending?: ReadonlySet<string>): LivenessTerminal {
   const labels = normalizeLabels(raw);
   const status = normalizedStatus(raw, null);
   return {
     raw,
+    pendingDelivery: typeof raw.address === "string" && !!pending?.has(raw.address),
     address: typeof raw.address === "string" ? raw.address : "",
     name: typeof raw.name === "string" && raw.name ? raw.name : null,
     kind: labels.kind ?? null,
@@ -103,6 +105,7 @@ export function childCompleted(child: LivenessTerminal): boolean {
 }
 
 export function isWaiting(node: LivenessTerminal, terminals: LivenessTerminal[], items: BoardItem[]): boolean {
+  if (node.pendingDelivery) return true;
   for (const other of terminals) {
     if (other.address === node.address) continue;
     if (other.state !== "live") continue;

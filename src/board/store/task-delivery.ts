@@ -22,7 +22,7 @@ const OWNER_LOCK_TIMEOUT_MS = 45_000;
 const OWNER_LOCK_RETRY_MS = 25;
 
 // Serialize owner selection, launch and Timeline changes across Board, CLI and detached holders.
-async function withOwnerLock<T>(home: string, taskId: string, change: (task: TaskRecord) => T | Promise<T>): Promise<T> {
+export async function withOwnerLock<T>(home: string, taskId: string, change: (task: TaskRecord) => T | Promise<T>): Promise<T> {
   if (!isTaskId(taskId)) throw new TaskStoreError(`Task not found: ${taskId}`, 404);
   const path = `${taskStorePath(home, taskId)}.owner.lock`;
   const deadline = Date.now() + OWNER_LOCK_TIMEOUT_MS;
