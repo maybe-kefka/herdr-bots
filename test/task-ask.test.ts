@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { createBoardServer, type BoardServerController } from "../dist/board/server/index.js";
-import { bindTaskWorker, readTask, writeTask } from "../dist/board/store/index.js";
+import { bindTaskWorker, planHandoffTaskRecord, readTask, writeTask } from "../dist/board/store/index.js";
 import { reconcileItemUpdate } from "../dist/board-ui/entities/ask-item/model.js";
 import { setupHome } from "../dist/runner/index.js";
 import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
@@ -382,6 +382,49 @@ test("task asks reject humans, inactive workers, stale owners, unauthorized term
     assert.equal(JSON.parse(reply.stdout).id, task.id);
   }
 });
+
+for (const binding of ["worker", "per-task owner"]) {
+  test(`a former resident inherits the same task as a current ${binding}`, async t => {
+    const fixture = await createFixture(t);
+    const { home, info } = fixture;
+    const created = await callJson(info, "/api/tasks", {
+      method: "POST", body: { title: "Reassigned terminal", handler: "supervisor", workspace: home },
+    });
+    assert.equal(created.status, 200, created.text);
+    const task = readTask(home, created.json.id);
+    const terminal = fixture.launches[0].terminal;
+    const owner = binding === "worker" ? "t7800" : terminal;
+    const next = writeTask(home, planHandoffTaskRecord({
+      task, cwd: home, target: { name: "router", workspace: home, session: "per-task", terminalId: owner },
+    }));
+    if (binding === "worker") {
+      bindTaskWorker({
+        home, taskId: task.id, kind: "bot", name: "helper", workspace: home,
+        ownerEpoch: next.ownerEpoch, terminalId: terminal, reportToTerminalId: owner,
+      });
+    }
+    const bot = binding === "worker" ? "helper" : "router";
+    const env = ownerEnv(fixture, terminal, { BOTS_CURRENT_BOT: bot, BOTS_TASK_ID: task.id });
+    for (const online of [true, false]) {
+      if (!online) await fixture.controller.stop();
+      const ask = await runCli(["ask", "--title", "Current binding", "--json"], home, env);
+      assert.equal(ask.status, 0, ask.stderr);
+      const { boardRunning, item } = JSON.parse(ask.stdout);
+      assert.equal(boardRunning, online);
+      assert.equal(item.taskId, task.id);
+      assert.equal(item.bot, bot);
+      assert.equal(item.replyTo, terminal);
+    }
+    const reply = await runCli(["task", "reply", "--result", "Current owner", "--json"], home, env);
+    if (binding === "worker") {
+      assert.notEqual(reply.status, 0);
+      assert.match(reply.stderr, /Worker cannot perform/);
+    } else {
+      assert.equal(reply.status, 0, reply.stderr);
+      assert.equal(JSON.parse(reply.stdout).id, task.id);
+    }
+  });
+}
 
 test("online CLI inbox reply broadcasts task and item answer sync over SSE", async t => {
   const fixture = await createFixture(t);

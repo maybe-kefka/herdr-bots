@@ -266,10 +266,12 @@ export function resolveTaskActor(task: TaskRecord, context: TaskActorResolution)
   if (context.human === true) return { kind: "human" };
   const terminalId = context.hcTerminalId?.trim() || null;
   const owner = currentTaskOwner(task);
-  if (terminalId && owner.terminalId === terminalId) {
+  if (!terminalId) return { kind: "unauthorized", terminalId };
+  if (owner.terminalId === terminalId) {
     return { kind: "owner", epoch: owner.epoch, name: owner.name, workspace: owner.workspace, terminalId };
   }
-  const role = terminalId ? task.roles.find(entry => entry.terminalId === terminalId) : undefined;
+  const role = activeTaskWorkers(task).find(worker => worker.terminalId === terminalId)
+    ?? task.roles.find(entry => entry.terminalId === terminalId);
   if (role?.role === "worker") {
     return { kind: "worker", workerId: role.id, name: role.name, terminalId };
   }

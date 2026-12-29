@@ -1,8 +1,5 @@
 import type { ParsedHcCliResult } from "./types.js";
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
-}
+import { isRecordValue } from "./client-parse.js";
 
 // hc CLI 的 JSON 错误有两种结构：error.kind 与 error.data.kind；文本输出按关键词兜底分类。
 export interface HcOutput {
@@ -37,14 +34,14 @@ function parseJsonResult(stdout: string): ParsedHcCliResult {
   let errorKind: string | null = null;
   try {
     const parsed = JSON.parse(stdout);
-    if (isRecord(parsed)) {
+    if (isRecordValue(parsed)) {
       if (parsed.error !== undefined) {
-        let detail = isRecord(parsed.error) && typeof parsed.error.message === "string"
+        let detail = isRecordValue(parsed.error) && typeof parsed.error.message === "string"
           ? parsed.error.message
           : typeof parsed.error === "string" ? parsed.error : JSON.stringify(parsed.error);
-        const kind = isRecord(parsed.error) && isRecord(parsed.error.data) && typeof parsed.error.data.kind === "string"
+        const kind = isRecordValue(parsed.error) && isRecordValue(parsed.error.data) && typeof parsed.error.data.kind === "string"
           ? parsed.error.data.kind
-          : isRecord(parsed.error) && typeof parsed.error.kind === "string" ? parsed.error.kind : "";
+          : isRecordValue(parsed.error) && typeof parsed.error.kind === "string" ? parsed.error.kind : "";
         if (kind) errorKind = kind;
         if (kind && !detail.includes(kind)) detail = `${kind}: ${detail}`;
         error = detail;

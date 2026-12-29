@@ -359,7 +359,7 @@ test("queued Worker reports record only confirmed work and keep the original sta
     rmSync(draftFile);
     assert.equal(waitForTerminalDelivery(fx.home, first, 800).status, "queued");
     assert.deepEqual(readTask(fx.home, task.id), current, "Worker confirmation waits for the ongoing Owner change");
-    return current;
+    return { kind: "task", task: current };
   });
   assert.equal(waitForTerminalDelivery(fx.home, first, 5000).status, "delivered");
   const updated = readTask(fx.home, task.id);

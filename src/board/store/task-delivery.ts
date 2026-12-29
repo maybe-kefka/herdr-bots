@@ -4,9 +4,8 @@ import { cliEntryPath } from "../../workspace/paths.js";
 import {
   inspectTerminal, submitTerminalDelivery, waitForTerminalDelivery, type TerminalReceipt,
 } from "../hc/terminal-delivery.js";
-import { currentTaskOwner, isTaskId, type TaskRecord } from "../shared/tasks.js";
+import { assertNever, currentTaskOwner, isTaskId, type TaskRecord } from "../shared/tasks.js";
 import { acquireFileLock } from "./file-lock.js";
-import { isRecord } from "./paths.js";
 import { readTask, readTaskOrNull, taskStorePath, TaskStoreError, writeTask } from "./tasks.js";
 
 const OWNER_PROBE_TIMEOUT_MS = 2500;
@@ -39,13 +38,26 @@ export async function withOwnerLock<T>(home: string, taskId: string, change: (ta
   }
 }
 
-export type OwnerChange = TaskRecord | { deliveryId: string; context: Record<string, unknown> };
+export interface TaskDeliveryContext {
+  readonly ownerTaskId: string;
+  readonly eventId: string;
+  readonly ownerEpoch: number;
+  readonly target: string;
+}
+
+export type OwnerChange =
+  | { kind: "task"; task: TaskRecord }
+  | { kind: "delivery"; deliveryId: string; context: TaskDeliveryContext };
 
 export async function changeTaskOwner(
   home: string, taskId: string, change: (task: TaskRecord) => Promise<OwnerChange>,
 ): Promise<TaskRecord> {
   const outcome = await withOwnerLock(home, taskId, change);
-  if (!("deliveryId" in outcome)) return outcome;
+  switch (outcome.kind) {
+    case "task": return outcome.task;
+    case "delivery": break;
+    default: return assertNever(outcome, "owner change");
+  }
   // Release the lock before waiting for the holder, which takes it to confirm the event.
   const result = waitForTerminalDelivery(home, outcome.deliveryId);
   // A lost holder has no callback. Settle that receipt without retrying the send.
@@ -76,12 +88,12 @@ export function deliverTaskEvent(options: {
   const timeline = task.timeline.map(event => (event.kind === "message" || event.kind === "owner") && event.id === eventId
     ? { ...event, delivery: "queued" as const, deliveryId, terminalId: target } : event);
   writeTask(home, { ...task, timeline });
-  const context = { ownerTaskId: task.id, eventId, ownerEpoch: task.ownerEpoch, target };
+  const context: TaskDeliveryContext = { ownerTaskId: task.id, eventId, ownerEpoch: task.ownerEpoch, target };
   submitTerminalDelivery({ home, id: deliveryId, entry: cliEntryPath(), target, message, env, context, waitMs: 0 });
-  return { deliveryId, context };
+  return { kind: "delivery", deliveryId, context };
 }
 
-function pendingEvent(task: TaskRecord, delivery: { id: string; target: string }, context: Record<string, unknown>) {
+function pendingEvent(task: TaskRecord, delivery: { id: string; target: string }, context: TaskDeliveryContext) {
   if (task.ownerEpoch !== context.ownerEpoch || currentTaskOwner(task).terminalId !== delivery.target
     || context.target !== delivery.target) return null;
   const event = task.timeline.find(item => item.id === context.eventId);
@@ -90,14 +102,13 @@ function pendingEvent(task: TaskRecord, delivery: { id: string; target: string }
   return event;
 }
 
-export function canDeliverTaskEvent(home: string, delivery: { id: string; target: string }, context: unknown): boolean {
-  if (!isRecord(context) || typeof context.ownerTaskId !== "string") return true;
+export function canDeliverTaskEvent(home: string, delivery: { id: string; target: string }, context: TaskDeliveryContext): boolean {
   const task = readTaskOrNull(home, context.ownerTaskId);
   return !!task && !!pendingEvent(task, delivery, context);
 }
 
-export async function confirmTaskDelivery(home: string, result: TerminalReceipt, context: Record<string, unknown>): Promise<void> {
-  if (typeof context.ownerTaskId !== "string" || context.target !== result.target) return;
+export async function confirmTaskDelivery(home: string, result: TerminalReceipt, context: TaskDeliveryContext): Promise<void> {
+  if (context.target !== result.target) return;
   await withOwnerLock(home, context.ownerTaskId, task => {
     const event = pendingEvent(task, result, context);
     if (!event) return;

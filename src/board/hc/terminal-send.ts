@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
+import { isRecordValue } from "./client-parse.js";
 import { hcProbeTerminal, type HcProbeOptions } from "./cli.js";
 import { parseHcCliResult, type HcOutput } from "./hc-cli-result.js";
 
@@ -17,10 +18,6 @@ export type TerminalInspection = Fatal | {
   target: string;
   terminal: Record<string, unknown>;
 };
-
-function record(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function local(target: unknown): target is string {
   return typeof target === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(target);
@@ -42,12 +39,12 @@ export function inspectTerminal(
   if (!local(target)) return rejected(target, "invalid_target", `Expected a local terminal: ${target}`);
   const { result, error, errorKind } = hcProbeTerminal(target, options);
   if (error !== null) return rejected(target, offlineReason(errorKind) ?? "probe_failed", error);
-  if (!record(result) || !result.address || !result.state) {
+  if (!isRecordValue(result) || !result.address || !result.state) {
     return rejected(target, "probe_failed", `Invalid hc get response for ${target}`);
   }
   const address = result.address;
   if (!local(address)) return rejected(target, "invalid_target", `Expected a local terminal: ${address}`);
-  const kind = [result.kind, record(result.labels) && result.labels.kind].find(k => k === "board" || k === "board-link");
+  const kind = [result.kind, isRecordValue(result.labels) && result.labels.kind].find(k => k === "board" || k === "board-link");
   if (kind) {
     return rejected(address, "infrastructure", `Cannot deliver to ${kind} terminal ${address}`);
   }
@@ -55,7 +52,7 @@ export function inspectTerminal(
     const exited = result.state === "finished" || result.state === "exited";
     return rejected(address, exited ? "exited" : "probe_failed", `Terminal "${address}" is not live (${result.state})`);
   }
-  const status = record(result.status) ? result.status.state : result.status;
+  const status = isRecordValue(result.status) ? result.status.state : result.status;
   if (status === "error" || status === "blocked") return rejected(address, "blocked", `Terminal "${address}" is ${status}`);
   return { status: status === "working" ? "working" : "ready", target: address, terminal: result };
 }
@@ -82,10 +79,10 @@ function sendOnce(args: string[], timeout: number): Promise<HcOutput> {
 
 function sendOutcome(target: string, output: HcOutput): TerminalOutcome | null {
   const { error, errorKind, result } = parseHcCliResult(output);
-  if (error === null) return record(result) ? { status: "delivered", target }
+  if (error === null) return isRecordValue(result) ? { status: "delivered", target }
     : { status: "unknown", target, error: "Missing hc send confirmation" };
   if (output.error) {
-    const code = (output.error as NodeJS.ErrnoException).code;
+    const code = "code" in output.error ? output.error.code : undefined;
     if (code !== "ENOENT" && code !== "EACCES" && code !== "E2BIG") return { status: "unknown", target, error };
   }
   if (errorKind === "status_mismatch") return null;

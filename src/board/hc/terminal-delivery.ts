@@ -4,6 +4,7 @@ import {
   existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync,
 } from "node:fs";
 import { join, resolve } from "node:path";
+import { isRecordValue } from "./client-parse.js";
 import { runTerminalSend, type TerminalOutcome } from "./terminal-send.js";
 
 export { inspectTerminal, runTerminalSend, type TerminalInspection, type TerminalOutcome } from "./terminal-send.js";
@@ -68,7 +69,8 @@ function read<T>(dir: string, file: string): T | null {
 }
 
 function alive(pid: number) {
-  try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code !== "ESRCH"; }
+  try { process.kill(pid, 0); return true; }
+  catch (error) { return !isRecordValue(error) || error.code !== "ESRCH"; }
 }
 
 // A separate journal survives a missing receipt. After the send boundary, silence is ambiguous.
@@ -182,7 +184,7 @@ export async function runTerminalDeliveryHolder({ home, id, confirm, canSend }: 
   // Only the process that consumes the original request can ever enter hc send.
   try { renameSync(join(dir, "request.json"), join(dir, "claimed.json")); }
   catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+    if (isRecordValue(error) && error.code === "ENOENT") return;
     throw error;
   }
   const request = read<DeliveryRequest>(dir, "claimed.json");

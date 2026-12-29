@@ -8,6 +8,7 @@ import { cliEntryPath } from "../dist/workspace/paths.js";
 import {
   cleanupTerminalDeliveries, inspectTerminal, readTerminalDelivery, runTerminalSend, submitTerminalDelivery,
 } from "../dist/board/hc/terminal-delivery.js";
+import { createBoardItem, readBoardItem, saveBoardAnswers, writeBoardItem } from "../dist/board/store/index.js";
 import { installFakeHc } from "./support/fake-hc.mjs";
 
 const ok = (value: unknown) => ({ status: 0, stdout: JSON.stringify(value), stderr: "" });
@@ -32,6 +33,7 @@ test("inspection pins local addresses, distinguishes offline from failed probes 
     [{ ...ok({}), status: 1, stderr: "server not found" }, "probe_failed"],
     [{ ...ok({}), status: 3, stderr: 'warning\n{"error":{"kind":"not_found"}}' }, "missing"],
     [ok({ error: { data: { kind: "not_found" } } }), "missing"],
+    [ok({ error: { data: { kind: "future_error" } } }), "probe_failed"],
   ] as const) {
     const result = probe(output);
     assert.equal(result.status, "fatal");
@@ -64,6 +66,7 @@ test("only working and explicit status mismatch recheck the pinned terminal with
     [{ ...ok({}), status: null, error: new Error("timeout") }, "unknown"],
     [{ ...ok({}), status: 1, stderr: "lost connection" }, "unknown"],
     [ok({ error: { kind: "invalid_params" } }), "fatal"],
+    [ok({ error: { kind: "future_error" } }), "fatal"],
   ] as const) {
     now = 0;
     let sends = 0;
@@ -130,6 +133,40 @@ test("a holder can guard the target without a confirmation callback", t => {
   assert.equal(result.status, "fatal");
   assert.equal(result.reason, "invalid_target");
   assert.deepEqual(fake.logs().map(entry => entry.cmd), ["get"]);
+});
+
+test("malformed task contexts cannot send or confirm an Ask or collaboration", t => {
+  const home = mkdtempSync(join(tmpdir(), "task-context-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const fake = installFakeHc(home);
+  const target = "t42";
+  fake.update(state => state.terminals.push({ address: target, state: "live", status: "idle" }));
+  const entry = join(home, "holder.mjs");
+  const store = new URL("../dist/board/store/index.js", import.meta.url);
+  writeFileSync(entry, `
+    import { runDeliveryHolder } from ${JSON.stringify(store.href)};
+    const [, , , home, id] = process.argv;
+    await runDeliveryHolder(home, id, () => "collaboration");
+  `);
+  const item = createBoardItem({ home, title: "Waiting", replyTo: target });
+  const answered = saveBoardAnswers(home, item.id, {});
+  const pending = writeBoardItem(home, {
+    ...answered, delivery: { ...answered.delivery, id: "waiting", status: "delivering" },
+  });
+  const request = { home, entry, target, env: fake.env(), message: "Invalid task", waitMs: 3000 };
+  const results = [
+    submitTerminalDelivery({ ...request, id: "waiting", context: { ownerTaskId: null, askId: item.id } }),
+    submitTerminalDelivery({ ...request, context: { kind: "collab", eventId: "ev-1", ownerEpoch: 1, target } }),
+    submitTerminalDelivery({ ...request, context: { ownerTaskId: 42 } }),
+    submitTerminalDelivery({ ...request, context: { ownerTaskId: "../invalid", eventId: "ev-1", ownerEpoch: 1, target } }),
+  ];
+  assert.deepEqual(readBoardItem(home, item.id), pending);
+  for (const result of results) {
+    assert.equal(result.status, "fatal");
+    assert.equal(result.reason, "invalid_target");
+    assert.equal(result.confirmation, undefined);
+  }
+  assert.equal(fake.logs().filter(log => log.cmd === "send").length, 0);
 });
 
 test("a lost pre-send receipt stays retryable and expired deliveries are collected", t => {

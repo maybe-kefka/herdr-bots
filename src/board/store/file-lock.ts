@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { linkSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { isPidAlive } from "./discovery.js";
-import { readJsonFile } from "./paths.js";
+import { isRecord, readJsonFile } from "./paths.js";
 
 const LOCK_CLAIM_ATTEMPTS = 2;
 
@@ -22,7 +22,7 @@ export function acquireFileLock(lockFile: string): (() => void) | null {
           if (readJsonFile<LockOwner>(lockFile)?.token === token) rmSync(lockFile, { force: true });
         };
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+        if (!isRecord(error) || error.code !== "EEXIST") throw error;
         const holder = readJsonFile<LockOwner>(lockFile);
         if (holder && isPidAlive(holder.pid)) return null;
         rmSync(lockFile, { force: true });

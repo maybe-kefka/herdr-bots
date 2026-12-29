@@ -1,9 +1,6 @@
 import { spawnSync } from "node:child_process";
+import { isRecordValue } from "./client-parse.js";
 import { parseHcCliResult, type HcOutput } from "./hc-cli-result.js";
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
-}
 
 export interface HcExecOptions {
   env?: NodeJS.ProcessEnv;
@@ -41,7 +38,7 @@ export function parseHcJson<T>(stdout: string): T | null {
 function parseTerminalList(output: string): Array<Record<string, unknown>> | null {
   const parsed = parseHcJson<Record<string, unknown>>(output);
   if (!parsed || !Array.isArray(parsed.terminals)) return null;
-  return parsed.terminals.filter(isRecord);
+  return parsed.terminals.filter(isRecordValue);
 }
 
 export function hcBoardTerminals(options: HcExecOptions = {}) {
@@ -75,6 +72,6 @@ export function hcProbeTerminal(id: string, options: HcProbeOptions = {}) {
 
 export function hcGetTerminal(id: string, options: HcExecOptions = {}): Record<string, unknown> | null {
   const { result } = hcProbeTerminal(id, options);
-  return isRecord(result) ? result : null;
+  return isRecordValue(result) ? result : null;
 }
 

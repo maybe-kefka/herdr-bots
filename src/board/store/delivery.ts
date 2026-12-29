@@ -6,7 +6,8 @@ import {
 } from "../hc/terminal-delivery.js";
 import type { BoardItem } from "./types.js";
 import { boardItemDeliveryLock, isRecord } from "./paths.js";
-import { canDeliverTaskEvent, confirmTaskDelivery } from "./task-delivery.js";
+import { isTaskId } from "../shared/tasks.js";
+import { canDeliverTaskEvent, confirmTaskDelivery, type TaskDeliveryContext } from "./task-delivery.js";
 import { acquireFileLock } from "./file-lock.js";
 import { readBoardItem, writeBoardItem, formatBoardReply } from "./items.js";
 
@@ -85,19 +86,48 @@ export function tryDeliverBoardItem(home: string, id: string, options: DeliveryO
   return reconcile(home, id, result) ?? readBoardItem(home, id);
 }
 
+type DeliveryContext =
+  | { kind: "plain" }
+  | { kind: "ask"; askId: string }
+  | { kind: "collab"; context: Record<string, unknown> }
+  | { kind: "task"; context: TaskDeliveryContext };
+
+// The on-disk formats predate a common discriminator. Reject partial or mixed task data.
+function parseDeliveryContext(raw: unknown): DeliveryContext | null {
+  if (raw === undefined) return { kind: "plain" };
+  if (!isRecord(raw)) return null;
+  if ("ownerTaskId" in raw || "ownerEpoch" in raw || "eventId" in raw || "target" in raw) {
+    const { ownerTaskId, ownerEpoch, eventId, target } = raw;
+    if ("askId" in raw || "kind" in raw || !isTaskId(ownerTaskId)
+      || typeof ownerEpoch !== "number" || !Number.isSafeInteger(ownerEpoch) || ownerEpoch < 1
+      || typeof eventId !== "string" || !eventId.trim() || typeof target !== "string" || !target.trim()) return null;
+    return { kind: "task", context: { ownerTaskId, ownerEpoch, eventId, target } };
+  }
+  if ("askId" in raw) {
+    if ("kind" in raw || typeof raw.askId !== "string" || !raw.askId.trim()) return null;
+    return { kind: "ask", askId: raw.askId };
+  }
+  return raw.kind === "collab" ? { kind: "collab", context: raw } : null;
+}
+
 // The holder also settles offline answers when the submitting CLI has already exited.
 export async function runDeliveryHolder(
   home: string, deliveryId: string, confirm?: (result: TerminalReceipt, context: unknown) => unknown,
 ): Promise<void> {
   await runTerminalDeliveryHolder({
     home, id: deliveryId,
-    canSend: (target, context) => canDeliverTaskEvent(home, { id: deliveryId, target }, context),
-    async confirm(result, context) {
-      if (!isRecord(context)) return;
-      if (typeof context.ownerTaskId === "string") return confirmTaskDelivery(home, result, context);
-      if (typeof context.askId !== "string") return confirm?.(result, context);
+    canSend(target, raw) {
+      const route = parseDeliveryContext(raw);
+      if (!route) return false;
+      return route.kind !== "task" || canDeliverTaskEvent(home, { id: deliveryId, target }, route.context);
+    },
+    async confirm(result, raw) {
+      const route = parseDeliveryContext(raw);
+      if (!route || route.kind === "plain") return;
+      if (route.kind === "task") return confirmTaskDelivery(home, result, route.context);
+      if (route.kind === "collab") return confirm?.(result, route.context);
       for (let i = 0; i < RECONCILE_ATTEMPTS; i++) {
-        if (reconcile(home, context.askId, result)) return;
+        if (reconcile(home, route.askId, result)) return;
         await delay(RECONCILE_INTERVAL_MS);
       }
     },
