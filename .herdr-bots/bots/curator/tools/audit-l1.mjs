@@ -2,14 +2,11 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
+import { requireWorkspaceReader } from "../memory-access.mjs";
 
 const CLI_TIMEOUT_MS = 5000;
-const limits = {
-  bot: { softLimit: 2800, hardLimit: 3500 },
-  repo: { softLimit: 3200, hardLimit: 4000 },
-  team: { softLimit: 1600, hardLimit: 2000 },
-  role: { softLimit: 1600, hardLimit: 2000 },
-};
+const SOFT_RATIO = 0.8;
+const HARD_LIMITS = { bot: 3500, repo: 4000, team: 2000, role: 2000 };
 
 function directories(home, dir) {
   const root = join(home, dir);
@@ -32,7 +29,8 @@ function* subjects(home) {
 }
 
 function measure(subject, bytes) {
-  const { softLimit, hardLimit } = limits[subject];
+  const hardLimit = HARD_LIMITS[subject];
+  const softLimit = Math.ceil(hardLimit * SOFT_RATIO);
   const budget = bytes > hardLimit ? "over" : bytes >= softLimit ? "warning" : "ok";
   return { bytes, softLimit, hardLimit, budget };
 }
@@ -111,6 +109,7 @@ export default (s) => ({
     repoRoots: s.array(s.string()).optional([]).describe("Absolute target directories to verify alongside the external cwd."),
   }, { additionalProperties: false }),
   run({ repoRoots }, ctx) {
+    requireWorkspaceReader();
     const { home } = ctx;
     let roots;
     const commands = cliCommands();

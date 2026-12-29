@@ -22,7 +22,7 @@ function memvid(args) {
   return JSON.parse(stdout);
 }
 
-function clean(text) {
+function stripIndexFooter(text) {
   return (text ?? "").split("\ntitle: ", 1)[0].trim();
 }
 
@@ -41,7 +41,7 @@ function view(stores, uri) {
     frames.push({
       layer, bot, id: frame.id, uri, title: frame.title, track: frame.track, kind: frame.kind,
       labels: frame.labels ?? [], extraMetadata: frame.extra_metadata ?? {},
-      content: result.content || clean(frame.search_text),
+      content: result.content || stripIndexFooter(frame.search_text),
     });
   }
   return { ok: true, action: "view", frame: frames[0] ?? null, frames };
@@ -52,7 +52,7 @@ function timeline(stores, topK) {
     const recent = memvid(["timeline", file, "--reverse", "--limit", String(topK)]);
     return recent.map(entry => ({
       layer, bot, frameId: entry.frame_id, uri: entry.uri, timestamp: entry.timestamp,
-      preview: clean(entry.preview).slice(0, TIMELINE_PREVIEW_CHARS),
+      preview: stripIndexFooter(entry.preview).slice(0, TIMELINE_PREVIEW_CHARS),
     }));
   });
   entries.sort((a, b) => b.timestamp - a.timestamp);
@@ -89,7 +89,7 @@ function semanticHits({ layer, bot, file }, vector, { scope, topK, snippetChars 
       layer, bot, uri: frame.uri, title: frame.title, score: 1 - distance ** 2 / 2,
       track: frame.track ?? null,
       createdAt: frame.timestamp === null || frame.timestamp === undefined ? null : new Date(frame.timestamp * 1000).toISOString(),
-      snippet: clean(content || frame.search_text).slice(0, snippetChars),
+      snippet: stripIndexFooter(content || frame.search_text).slice(0, snippetChars),
     });
     if (hits.length === topK) break;
   }
@@ -133,7 +133,7 @@ function search(stores, options) {
     return result.hits.filter(hit => !scope || hit.uri?.startsWith(scope)).map(hit => ({
       layer, bot, uri: hit.uri, title: hit.title, score: hit.score,
       track: hit.metadata?.track ?? null, createdAt: hit.metadata?.created_at ?? null,
-      snippet: clean(hit.text).slice(0, snippetChars),
+      snippet: stripIndexFooter(hit.text).slice(0, snippetChars),
     }));
   });
   const lexical = topHits(hits, topK);

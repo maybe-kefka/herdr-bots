@@ -24,7 +24,9 @@ function fixture(t: TestContext) {
   write(`${bot}/AGENTS.md`, "Test curator");
   const tool = `${bot}/tools/harvest-records.mjs`;
   cpSync(join(packageRoot, tool), join(home, tool));
-  cpSync(join(packageRoot, bot, "harvest-pi.mjs"), join(home, bot, "harvest-pi.mjs"));
+  for (const file of ["harvest-pi.mjs", "memory-access.mjs", "memory-paths.mjs"]) {
+    cpSync(join(packageRoot, bot, file), join(home, bot, file));
+  }
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(GIT_|BOTS_|HC_|HERDR_BOTS_HOME)/i.test(key)));
   const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.org",
     "-c", "commit.gpgsign=false", ...args], { cwd: home, env, encoding: "utf8", timeout: 10000 }).trim();
@@ -195,11 +197,12 @@ test("Git pagination keeps the previous HEAD until the pinned range has been ret
   assert.deepEqual(third.overflow, []);
 });
 
-test("only the curator or direct operator can harvest workspace-wide evidence", t => {
+test("only the local curator can harvest workspace-wide evidence in a Bot session", t => {
   const { write, scan } = fixture(t);
   write(log, lines({ type: "compaction", summary: "private case" }));
   assert.throws(() => scan("reviewer"), { stdout: /Only curator/ });
-  assert.match(scan("").digest, /private case/);
+  assert.throws(() => scan(" "), { stdout: /Bot/ });
+  assert.match(scan("CuRaToR").digest, /private case/);
 });
 
 test("a linked runtime directory cannot redirect the scanner to another workspace", t => {

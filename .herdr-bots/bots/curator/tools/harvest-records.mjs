@@ -3,6 +3,8 @@ import { spawnSync } from "node:child_process";
 import { lstatSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { harvestPi } from "../harvest-pi.mjs";
+import { requireWorkspaceReader } from "../memory-access.mjs";
+import { workspaceEntry } from "../memory-paths.mjs";
 
 const RUNTIME = ".herdr-bots/runtime";
 const DIGEST_BYTES = 48_000;
@@ -53,15 +55,8 @@ function localStat(path, source) {
   return stat;
 }
 
-function localEntry(home, relative) {
-  let path = home;
-  let stat;
-  for (const part of relative.split("/")) {
-    path = join(path, part);
-    stat = localStat(path, relative);
-    if (!stat) return;
-  }
-  return stat;
+function harvestSource(home, relative, directory = false) {
+  return workspaceEntry(home, relative.split("/"), { directory, unsafe: `Linked harvest source rejected: ${relative}` });
 }
 
 function filesUnder(home, root, accepts) {
@@ -79,13 +74,13 @@ function filesUnder(home, root, accepts) {
       files.push({ path, source, key, stamp: { size, mtimeMs } });
     }
   }
-  if (localEntry(home, root)?.isDirectory()) visit("");
+  if (harvestSource(home, root, true).stat) visit("");
   return files.sort((a, b) => b.stamp.mtimeMs - a.stamp.mtimeMs || a.key.localeCompare(b.key));
 }
 
 function readWatermark(home) {
-  const path = `${RUNTIME}/memory/watermark.json`;
-  const saved = localEntry(home, path) ? JSON.parse(readFileSync(join(home, path), "utf8")) : { version: 1 };
+  const { path, stat } = harvestSource(home, `${RUNTIME}/memory/watermark.json`);
+  const saved = stat ? JSON.parse(readFileSync(path, "utf8")) : { version: 1 };
   if (saved.version !== 1) throw new Error("Unsupported harvest watermark version");
   return { ...saved, lastRunAt: new Date().toISOString(), scratchDocs: { ...saved.scratchDocs },
     tasks: { ...saved.tasks }, sessions: { ...saved.sessions } };
@@ -192,8 +187,7 @@ export default s => ({
   mode: "ro",
   inputSchema: s.object({}, { additionalProperties: false }),
   run(_input, ctx) {
-    const caller = process.env.BOTS_CURRENT_BOT?.trim().toLowerCase();
-    if (caller && caller !== "curator") throw new Error("Only curator can harvest workspace records in a Bot session");
+    requireWorkspaceReader();
     return harvest(ctx.home);
   },
 });

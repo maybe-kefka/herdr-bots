@@ -281,6 +281,7 @@ test("reject unrelated files, traversal, links and alias backup destinations bef
   const path = ".herdr-bots/bots/curator/AGENTS.local.md";
   const other = join(home, "AGENTS.local.md");
   writeFileSync(other, "private");
+  assert.match(call({ operations: [{ action: "backup", path }], dryRun: true }, 1), /unsafe local memory/i);
   symlinkSync(other, source);
   symlinkSync(home, join(meta, "bots/link"), "dir");
   const reject = (path: string) => assert.match(call({ operations: [{ action: "backup", path }] }, 1), /unsafe|invalid/i);

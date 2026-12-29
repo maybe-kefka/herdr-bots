@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { closeSync, existsSync, mkdirSync, openSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { embed, hasEmbedding, model } from "./embeddings.mjs";
+import { embed, hasEmbedding, MODEL, MODEL_TAG } from "./embeddings.mjs";
 import { MAX_BODY_CHARS, memoryStores, memvidEnv, missingFrame } from "./memory-stores.mjs";
 
 const kinds = {
@@ -25,8 +25,8 @@ function bodyText(value) {
   return body;
 }
 
-function singleLine(value) {
-  return value.trim() && !/[\r\n\0]/.test(value) && !value.startsWith("-");
+function isSafeSingleLine(value) {
+  return value.trim().length > 0 && !/[\r\n\0]/.test(value) && !value.startsWith("-");
 }
 
 export function storeOperation(home, input) {
@@ -34,7 +34,7 @@ export function storeOperation(home, input) {
   const [store] = memoryStores(home, input);
   if (input.action === "verify") return { ...input, store };
   if (input.action === "correct") {
-    if (!singleLine(input.source) || (input.topics !== undefined && !singleLine(input.topics))) {
+    if (!isSafeSingleLine(input.source) || (input.topics !== undefined && !isSafeSingleLine(input.topics))) {
       throw new Error("Invalid source or topics.");
     }
     return { ...input, store, body: bodyText(input.statement) };
@@ -47,7 +47,7 @@ export function storeOperation(home, input) {
   if (!match) throw new Error("Invalid case, decision or evicted rule URI.");
   const [track, kind] = kinds[match[1]];
   const { title, source, scope, confidence, verifiedAt } = input;
-  if (![title, source, scope].every(singleLine)) throw new Error("Invalid provenance or title.");
+  if (![title, source, scope].every(isSafeSingleLine)) throw new Error("Invalid provenance or title.");
   if (!/^\d{4}-\d\d-\d\d$/.test(verifiedAt) || !Number.isFinite(Date.parse(verifiedAt)) ||
       new Date(verifiedAt).toISOString().slice(0, 10) !== verifiedAt) throw new Error("Expected a valid verification date.");
   const body = bodyText(input.body);
@@ -73,7 +73,7 @@ function ingest({ file, body, args }, vector) {
   args.push("--no-auto-tag", "--no-extract-dates", "--no-extract-triplets", "--no-enrich", "--raw", "--dedup",
     "--update-existing", "--no-embedding", ...writeFlags);
   // memvid 2.0.140 can inherit the previous frame's vector on an update without one.
-  args.push("--tag", `curator.model=${vector ? model : "missing"}`);
+  args.push("--tag", `${MODEL_TAG}=${vector ? MODEL : "missing"}`);
   const path = join(dirname(file), `.embedding-${randomUUID()}.json`);
   const fd = vector ? openSync(path, "wx", 0o600) : null;
   try {

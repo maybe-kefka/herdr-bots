@@ -2,6 +2,10 @@
 
 助手用 CPU 执行 `Qwen/Qwen3-Embedding-0.6B`。在仓根运行以下命令。准备和检索使用同一用户及同一缓存目录。
 
+## 离线自检
+
+在仓根运行 `node --test .herdr-bots/bots/curator/scripts/check-embed.ts`。这项独立检查使用系统 Python 标准库，核对助手与 JS 适配器的模型约定，并验证禁用嵌入、空缓存和无效输入的处理。它在 `npm test` 之外单独运行，实际 CPU 推理按下文准备缓存后验证。
+
 ## 一次性联网准备
 
 以下示例适用于 Linux、Python 3.11–3.14、uv 和 GNU coreutils。`uv sync` 将脚本声明的依赖安装到 uv 的脚本缓存。模型从 Qwen 在 ModelScope 的公开仓库下载，权重约 1.19 GB。先校验再放入缓存。
@@ -46,7 +50,9 @@ bots tools run memory-search --input '{"query":"restore","scope":"mv2://case/","
 HERDR_MEMORY_NO_EMBED=1 bots tools run memory-search --arg query=backup --json
 ```
 
-默认查询共享库和调用者私库。`scope` 按 URI 前缀过滤。`engine=hybrid` 表示工具按余弦相似度排列原生 `vec-search` 结果，和 BM25 分别取前 `topK` 条。每条记录的 `score` 是两个列表中 `1 / (60 + 名次)` 的和，名次从 1 开始，缺席计 0。同一库中的同址片段计一次，跨库同址分别计分。`elapsedMs` 是各库返回的词法检索时间之和，端到端耗时还包括本地模型加载和推理。
+本地 Bot 默认查询共享库和自己的私库。借用或跨仓会话仅查调用工作区共享库，`layer=all` 自动收窄，指定 `layer=bot` 或 `bot` 会报错。只有本地 curator 和未设置 `BOTS_CURRENT_BOT` 的直接操作者可以指定其他 Bot、采集工作区记录或审计 L1。写入要求本地 rw curator 会话。空字符串、空白和格式错误的身份会被拒绝。
+
+`scope` 按 URI 前缀过滤。`engine=hybrid` 表示工具按余弦相似度排列原生 `vec-search` 结果，和 BM25 分别取前 `topK` 条。每条记录的 `score` 是两个列表中 `1 / (60 + 名次)` 的和，名次从 1 开始，缺席计 0。同一库中的同址片段计一次，跨库同址分别计分。`elapsedMs` 是各库返回的词法检索时间之和，端到端耗时还包括本地模型加载和推理。
 
 `HERDR_MEMORY_NO_EMBED=1` 跳过助手。uv 或缓存不可用、超时、输出无效时保留词法路径。向量索引按库独立降级。没有可用的语义命中时返回 `engine=tantivy` 和原 BM25 分数。
 

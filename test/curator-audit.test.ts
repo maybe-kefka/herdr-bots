@@ -19,8 +19,9 @@ function fixture(t: TestContext) {
     writeFileSync(file, text);
   }
   write(join(meta, "bots/curator/bot.jsonc"), "{}");
-  const source = join(packageRoot, ".herdr-bots", tool);
-  write(join(meta, tool), readFileSync(source, "utf8"));
+  for (const name of [tool, "bots/curator/memory-access.mjs"]) {
+    write(join(meta, name), readFileSync(join(packageRoot, ".herdr-bots", name), "utf8"));
+  }
   function local(dir: string, text: string) {
     write(join(meta, dir, "AGENTS.local.md"), text);
   }

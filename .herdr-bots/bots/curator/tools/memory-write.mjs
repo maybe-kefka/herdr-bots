@@ -1,9 +1,10 @@
 /// <reference path="../../../runtime/types/tool.d.ts" />
 import { randomUUID } from "node:crypto";
 import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname } from "node:path";
 import { storeOperation, writeStore } from "../memvid-writer.mjs";
-import { memoryFile } from "../memory-stores.mjs";
+import { memoryFile, workspaceEntry } from "../memory-paths.mjs";
+import { requireMemoryWriter } from "../memory-access.mjs";
 
 async function withWriterLock(home, apply) {
   const path = memoryFile(home, "curator.lock");
@@ -65,16 +66,7 @@ function backupSource(home, path) {
   if (root !== ".herdr-bots" || !name || !validSubject ||
       !(file === "AGENTS.local.md" || (bot && file === "memory.local.md"))) throw new Error("Invalid local memory path.");
 
-  let source = home;
-  for (const [index, part] of parts.entries()) {
-    if (!part || part === "." || part === ".." || /[\\:\0]/.test(part)) throw new Error("Unsafe local memory path.");
-    source = join(source, part);
-    const stat = lstatSync(source);
-    if (index === parts.length - 1 ? !stat.isFile() || stat.nlink !== 1 : !stat.isDirectory()) {
-      throw new Error("Unsafe local memory path.");
-    }
-  }
-  return source;
+  return workspaceEntry(home, parts, { required: true, unsafe: "Unsafe local memory path." }).path;
 }
 
 function backupOperation(home, { path }) {
@@ -142,9 +134,7 @@ export default s => ({
   }, { additionalProperties: false }),
 
   run({ operations, nextWatermark, dryRun }, ctx) {
-    if (ctx.mode !== "rw" || ctx.bot !== "curator" || process.env.BOTS_CURRENT_BOT?.toLowerCase() !== "curator") {
-      throw new Error("Only a curator session in rw mode can write memory.");
-    }
+    requireMemoryWriter(ctx);
     if (!operations.length && !nextWatermark) throw new Error("Expected operations or a nextWatermark.");
     const apply = async () => {
       if (nextWatermark) validateWatermark(ctx.home, nextWatermark);
