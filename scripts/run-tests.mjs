@@ -34,12 +34,18 @@ const concurrency = Number(process.env.BOTS_TEST_CONCURRENCY ?? Math.max(2, Math
 if (!Number.isSafeInteger(concurrency) || concurrency < 1) {
   throw new Error("BOTS_TEST_CONCURRENCY must be a positive integer");
 }
+const timeoutMs = Number(process.env.BOTS_TEST_TIMEOUT_MS ?? 120_000);
+// Larger delays overflow Node's timer range and are reset to 1 ms.
+const maxTimeoutMs = 2 ** 31 - 1;
+if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > maxTimeoutMs) {
+  throw new Error(`BOTS_TEST_TIMEOUT_MS must be a positive integer up to ${maxTimeoutMs}`);
+}
 
 function run(phase, names, limit) {
   const start = performance.now();
   if (names.length) {
     const result = spawnSync(process.execPath, [
-      `--test-concurrency=${limit}`, "--import", "./test/support/isolated-env.mjs", "--test",
+      `--test-concurrency=${limit}`, `--test-timeout=${timeoutMs}`, "--import", "./test/support/isolated-env.mjs", "--test",
       // Node interprets --test arguments as globs, even for existing paths.
       ...names.map(name => "test/" + name.replace(/[[*?{(]/g, "[$&]")),
     ], { stdio: "inherit" });

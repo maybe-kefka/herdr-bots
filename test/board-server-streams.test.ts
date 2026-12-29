@@ -76,8 +76,7 @@ test("terminal stream live pushes lossless base64 chunks, size updates and heart
     home, hcEnabled: true, pollIntervalMs: 5000, deliveryIntervalMs: 5000, env,
     terminalStreamHeartbeatMs: 40, terminalObserverKillGraceMs: 100,
   });
-  const stream = await openSse(info, "/api/terminals/stream?id=t-live&history=150");
-  t.after(() => stream.close());
+  const stream = await openSse(info, "/api/terminals/stream?id=t-live&history=150", t);
   assert.equal(stream.response.status, 200);
   assert.match(stream.response.headers.get("content-type") ?? "", /text\/event-stream/);
 
@@ -110,8 +109,7 @@ test("terminal stream live pushes lossless base64 chunks, size updates and heart
   const size = await stream.nextEvent("size");
   assert.deepEqual(size.json, { id: "t-live", cols: 140, rows: 50 });
 
-  const pid = await waitForPid(pidFile);
-  t.after(() => { if (processAlive(pid)) { try { process.kill(pid, "SIGKILL"); } catch { /* exited */ } } });
+  const pid = await waitForPid(t, pidFile);
   stream.close();
   await waitForProcessExit(pid, 2500);
 });
@@ -176,11 +174,9 @@ test("terminal stream kills observer on client disconnect and controller stop", 
       home, hcEnabled: true, pollIntervalMs: 5000, deliveryIntervalMs: 5000, env,
       terminalObserverKillGraceMs: 100,
     });
-    const stream = await openSse(info, "/api/terminals/stream?id=t-live");
-    t.after(() => stream.close());
+    const stream = await openSse(info, "/api/terminals/stream?id=t-live", t);
     await stream.nextEvent("meta");
-    const pid = await waitForPid(pidFile);
-    t.after(() => { if (processAlive(pid)) { try { process.kill(pid, "SIGKILL"); } catch { /* exited */ } } });
+    const pid = await waitForPid(t, pidFile);
     assert.ok(processAlive(pid));
     if (mode === "disconnect") {
       stream.close();
@@ -209,11 +205,9 @@ test("terminal stream escalates observer termination to SIGKILL after the grace 
     home, hcEnabled: true, pollIntervalMs: 5000, deliveryIntervalMs: 5000, env,
     terminalObserverKillGraceMs: 60,
   });
-  const stream = await openSse(info, "/api/terminals/stream?id=t-live");
-  t.after(() => stream.close());
+  const stream = await openSse(info, "/api/terminals/stream?id=t-live", t);
   await stream.nextEvent("meta");
-  const pid = await waitForPid(pidFile);
-  t.after(() => { if (processAlive(pid)) { try { process.kill(pid, "SIGKILL"); } catch { /* exited */ } } });
+  const pid = await waitForPid(t, pidFile);
   assert.ok(processAlive(pid));
   stream.close();
   await waitForProcessExit(pid, 3000);
@@ -356,8 +350,7 @@ test("interactive stream bridges framed hc connect input, credit, resize and cle
     home, hcEnabled: true, pollIntervalMs: 5000, deliveryIntervalMs: 5000, env,
     interactiveDetachGraceMs: 150, terminalObserverKillGraceMs: 250,
   });
-  const stream = await openSse(info, "/api/terminals/stream?id=t-int&mode=interactive&history=150&cols=100&rows=30");
-  t.after(() => stream.close());
+  const stream = await openSse(info, "/api/terminals/stream?id=t-int&mode=interactive&history=150&cols=100&rows=30", t);
   const meta = await stream.nextEvent("meta");
   const metaJson = meta.json as { id: string; streamId: string; mode: string; cols: number; rows: number; state: string };
   assert.equal(metaJson.id, "t-int");
@@ -369,8 +362,7 @@ test("interactive stream bridges framed hc connect input, credit, resize and cle
   const streamId = metaJson.streamId;
 
   await stream.nextEvent("chunk", frame => Buffer.from((frame.json as { data: string }).data, "base64").toString("utf8").includes("READY"));
-  const connectPid = await waitForPid(pidFile);
-  t.after(() => { if (processAlive(connectPid)) { try { process.kill(connectPid, "SIGKILL"); } catch { /* exited */ } } });
+  const connectPid = await waitForPid(t, pidFile);
   const findTerminal = () => fake.readState().terminals.find((entry: { address: string }) => entry.address === "t-int");
   assert.equal(findTerminal().cols, 100, "attach request must apply viewer initial dimensions");
   assert.equal(findTerminal().rows, 30);
@@ -434,13 +426,11 @@ test("disconnect followed by immediate stop reaps a stubborn framed hc connect p
     home, hcEnabled: true, pollIntervalMs: 5000, deliveryIntervalMs: 5000, env,
     interactiveDetachGraceMs: 120, terminalObserverKillGraceMs: 300,
   });
-  const stream = await openSse(info, "/api/terminals/stream?id=t-stubborn&mode=interactive");
-  t.after(() => stream.close());
+  const stream = await openSse(info, "/api/terminals/stream?id=t-stubborn&mode=interactive", t);
   const meta = await stream.nextEvent("meta");
   assert.equal((meta.json as { mode: string }).mode, "interactive");
   await stream.nextEvent("chunk", frame => Buffer.from((frame.json as { data: string }).data, "base64").toString("utf8").includes("READY"));
-  const connectPid = await waitForPid(pidFile);
-  t.after(() => { if (processAlive(connectPid)) { try { process.kill(connectPid, "SIGKILL"); } catch { /* exited */ } } });
+  const connectPid = await waitForPid(t, pidFile);
 
   stream.close();
   await controller.stop();
