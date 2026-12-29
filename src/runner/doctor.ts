@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { join } from "node:path";
 import type { DoctorCheck, DoctorReport, HomeInput } from "../types.js";
 import { readSessionRules, SESSION_RULES_PATH } from "../adapters/index.js";
 import { AdapterRegistry } from "../config/adapter-registry.js";
@@ -11,30 +11,13 @@ import { projectTrustSupport, canonicalDirectory } from "../config/project-trust
 import { loadPeers } from "../workspace/peers.js";
 import { listBotsWithErrors } from "../workspace/registry.js";
 import { listRepoDocs } from "../workspace/repo-docs.js";
-import { expandTilde, normalizeHomePath, resolveBotsPaths } from "../workspace/paths.js";
+import { resolveBotsPaths } from "../workspace/paths.js";
+import { configPeerBase, resolvePeerHome } from "../workspace/peer-resolution.js";
 import { loadTeam, teamNames } from "../workspace/teams.js";
 import { assertUniqueToolLayer, loadToolPath, toolPathExists } from "../tools/index.js";
 import { isToolPathEntry } from "../workspace/tool-names.js";
 import { assertControlledToolPath, resolveControlledToolPath } from "../workspace/tool-paths.js";
 import { inspectContextSubjectDir } from "../workspace/context-subjects.js";
-
-function configPeerBase(file: string): string {
-  const dir = dirname(file);
-  return basename(dir) === ".herdr-bots" ? dirname(dir) : dir;
-}
-
-function looksLikeWorkspacePath(spec: string): boolean {
-  return (
-    spec.startsWith(".") || spec.startsWith("/") || spec.startsWith("~") ||
-    spec.includes("/") || spec.includes("\\") || /^[A-Za-z]:[\\/]/.test(spec)
-  );
-}
-
-function resolveWorkspaceMapTarget(spec: string, layerFile: string): string {
-  const expanded = expandTilde(spec.trim());
-  const base = configPeerBase(layerFile);
-  return normalizeHomePath(isAbsolute(expanded) ? expanded : resolve(base, expanded));
-}
 
 function rawSpawnMaps(layer: LoadedConfig["layers"][number]) {
   const result: Array<{ key: string; map: Record<string, unknown> }> = [];
@@ -172,21 +155,13 @@ export async function runDoctor(homeOpts?: HomeInput): Promise<DoctorReport> {
       for (const { key, map } of rawSpawnMaps(layer)) {
         for (const mapKey of Object.keys(map)) {
           if (mapKey === "." || mapKey === "global") continue;
-          if (Object.hasOwn(peersForSpawn, mapKey)) {
-            const target = peersForSpawn[mapKey];
-            if (!existsSync(join(target, ".herdr-bots"))) {
-              issues.push(`${layer.file} ${key}: peer "${mapKey}" (${target}) has no .herdr-bots/`);
-            }
-            continue;
+          const target = resolvePeerHome(mapKey, peersForSpawn, configPeerBase(layer.file));
+          if (target === undefined) {
+            issues.push(`${layer.file} ${key}: unknown peer alias "${mapKey}"`);
+          } else if (!existsSync(join(target, ".herdr-bots"))) {
+            const label = Object.hasOwn(peersForSpawn, mapKey) ? `peer "${mapKey}"` : mapKey;
+            issues.push(`${layer.file} ${key}: ${label} (${target}) has no .herdr-bots/`);
           }
-          if (looksLikeWorkspacePath(mapKey)) {
-            const target = resolveWorkspaceMapTarget(mapKey, layer.file);
-            if (!existsSync(join(target, ".herdr-bots"))) {
-              issues.push(`${layer.file} ${key}: ${mapKey} (${target}) has no .herdr-bots/`);
-            }
-            continue;
-          }
-          issues.push(`${layer.file} ${key}: unknown peer alias "${mapKey}"`);
         }
       }
     }

@@ -1,11 +1,12 @@
 import { existsSync, readFileSync } from "node:fs";
-import { basename, dirname, isAbsolute, resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { parseTree } from "jsonc-parser";
 import type { BotDefinition, BotSpawnPolicy, EffectiveSpawnPolicy, HomeInput, LocalSettings, TrustPolicy } from "../types.js";
 import type { BoardConfigLayer, BotOverride, ConfigDocument, EffectiveSettings, LaunchConfig, LaunchSettings, Layer, LoadedConfig, RoleKey, RoleOverride, SkillSelection } from "./types.js";
 import { collectLaunches } from "./launch.js";
 import { parseJsonc } from "../workspace/jsonc.js";
 import { expandTilde, isSamePath, normalizeHomePath, resolveBotsPaths } from "../workspace/paths.js";
+import { configPeerBase, resolveConfigPeers, resolvePeerHome } from "../workspace/peer-resolution.js";
 import { isInsideBotsHome } from "../workspace/repo-docs.js";
 import { normalizeBoardHost, normalizeBoardPort, normalizeBoardPublicUrl } from "./board-address.js";
 import { isToolName } from "../workspace/tool-names.js";
@@ -62,62 +63,10 @@ function hasProtoKey(source: string, property: string): boolean {
     });
 }
 
-function configPeerBase(file: string): string {
-  const dir = dirname(file);
-  return basename(dir) === ".herdr-bots" ? dirname(dir) : dir;
-}
-
-function resolveSpawnPathTarget(target: string, baseDir: string): string {
-  const expanded = expandTilde(target.trim());
-  const abs = isAbsolute(expanded) ? expanded : resolve(baseDir, expanded);
-  return normalizeHomePath(abs);
-}
-
-function looksLikeWorkspacePath(spec: string): boolean {
-  return (
-    spec.startsWith(".") || spec.startsWith("/") || spec.startsWith("~") ||
-    spec.includes("/") || spec.includes("\\") || /^[A-Za-z]:[\\/]/.test(spec)
-  );
-}
-
-function spawnConfigPeers(config: LoadedConfig): Record<string, string> {
-  const workspaceHome = normalizeHomePath(configPeerBase(config.file));
-  const out: Record<string, string> = {};
-  const peersFile = resolve(dirname(config.file), "peers.jsonc");
-  if (existsSync(peersFile)) {
-    const raw = parseJsonc<Record<string, unknown>>(readFileSync(peersFile, "utf8"), peersFile);
-    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
-      throw new Error(`Invalid peers config (${peersFile}): expected a JSON object.`);
-    }
-    const map = raw.peers && typeof raw.peers === "object" && !Array.isArray(raw.peers)
-      ? (raw.peers as Record<string, unknown>) : raw;
-    for (const [alias, target] of Object.entries(map)) {
-      if (alias === "peers" || (map === raw && alias === "$schema")) continue;
-      if (typeof target !== "string" || !target.trim()) {
-        throw new Error(`Invalid peer target for "${alias}" in ${peersFile}: expected non-empty string.`);
-      }
-      out[alias] = resolveSpawnPathTarget(target, workspaceHome);
-    }
-  }
-  for (const layer of config.layers) {
-    if (!layer.peers) continue;
-    for (const [alias, target] of Object.entries(layer.peers)) {
-      out[alias] = resolveSpawnPathTarget(target, configPeerBase(layer.file));
-    }
-  }
-  return out;
-}
-
-function resolveSpawnMapKey(
-  key: string,
-  layerFile: string,
-  workspaceHome: string,
-  peers: Record<string, string>,
-): string {
-  if (key === ".") return workspaceHome;
-  if (key === "global") return normalizeHomePath(expandTilde("~"));
-  if (Object.hasOwn(peers, key)) return normalizeHomePath(peers[key]);
-  if (looksLikeWorkspacePath(key)) return resolveSpawnPathTarget(key, configPeerBase(layerFile));
+function resolveSpawnMapKey(key: string, layerFile: string, peers: Record<string, string>): string {
+  if (key === "global") return normalizeHomePath("~");
+  const home = resolvePeerHome(key, peers, configPeerBase(layerFile));
+  if (home !== undefined) return home;
   const available = Object.keys(peers).join(", ") || "(none)";
   throw new Error(`Unknown peer alias "${key}" in spawn map (${layerFile}). Available peers: ${available}`);
 }
@@ -127,7 +76,7 @@ export function resolveEffectiveSpawnPolicy(
   bot: BotDefinition,
   ref: string,
 ): { policy: EffectiveSpawnPolicy; source?: { file: string; key: string } } {
-  const workspaceHome = normalizeHomePath(configPeerBase(config.file));
+  const workspaceHome = configPeerBase(config.file);
   let current: BotSpawnPolicy = bot.spawn;
   let portableExternal: BotSpawnPolicy | null = bot.spawn;
   const external: Record<string, string[] | "*"> = {};
@@ -144,13 +93,13 @@ export function resolveEffectiveSpawnPolicy(
       continue;
     }
     portableExternal = null;
-    if (!peers) peers = spawnConfigPeers(config);
+    peers ??= resolveConfigPeers(config);
     for (const [key, value] of Object.entries(spawn)) {
       if (key === ".") {
         current = spawnMapRule(value);
         continue;
       }
-      const home = resolveSpawnMapKey(key, file, workspaceHome, peers);
+      const home = resolveSpawnMapKey(key, file, peers);
       if (isSamePath(home, workspaceHome)) {
         current = spawnMapRule(value);
         continue;

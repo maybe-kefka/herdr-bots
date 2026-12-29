@@ -5,6 +5,7 @@ import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { buildLaunchPlan, initBot, runDoctor, setupHome } from "../dist/runner/index.js";
 import { loadConfig, resolveEffectiveSpawnPolicy, resolveSettings } from "../dist/config/local-config.js";
+import { parseBotRef } from "../dist/workspace/peers.js";
 import { listBots, listBotsWithErrors } from "../dist/workspace/registry.js";
 import {
   evaluateEffectiveSpawnPolicy, formatEffectiveSpawnLabel, formatSpawnPolicy, isEffectiveSpawnDisabled, parseEffectiveSpawnPolicy,
@@ -114,6 +115,89 @@ test("external-only spawn maps enable dispatch and label the session as an allow
   assert.equal(isEffectiveSpawnDisabled({ ...policy, external: {} }), true);
   assert.equal(isEffectiveSpawnDisabled({ ...policy, external: { [peer]: [] } }), true);
   assert.equal(isEffectiveSpawnDisabled({ ...policy, external: {}, portableExternal: "global" }), false);
+});
+
+test("peer references and spawn maps require explicit aliases even for inherited object names", t => {
+  const { home } = workspace(t);
+  writeBot(home, "caller");
+  const caller = listBots(home).find(bot => bot.name === "caller")!;
+  const { localConfigFile } = resolveBotsPaths(home);
+  const bots = { caller: { spawn: { toString: ["helper"] } } };
+  const target = () => parseBotRef("toString:helper", { homeOpts: home }).targetHome;
+  const policy = () => resolveEffectiveSpawnPolicy(loadConfig(home), caller, "caller").policy;
+
+  writeFileSync(localConfigFile, JSON.stringify({ bots }));
+  assert.throws(policy, /Unknown peer alias "toString" in spawn map/);
+  assert.throws(target, /Unknown peer alias "toString" in "toString:helper"/);
+
+  writeFileSync(localConfigFile, JSON.stringify({ bots, peers: { toString: "./explicit" } }));
+  assert.equal(target(), join(home, "explicit"));
+  assert.deepEqual(policy().external, { [join(home, "explicit")]: ["helper"] });
+});
+
+test("peer selection and spawn maps report invalid peers.jsonc before applying local overrides", t => {
+  const { home } = workspace(t);
+  writeBot(home, "caller");
+  const caller = listBots(home).find(bot => bot.name === "caller")!;
+  const { localConfigFile, peersFile } = resolveBotsPaths(home);
+  writeFileSync(localConfigFile, JSON.stringify({
+    peers: { partner: "./local" }, bots: { caller: { spawn: { partner: "*" } } },
+  }));
+  for (const [source, expected] of [
+    ["[]", /Invalid peers config .*peers\.jsonc.*expected a JSON object/],
+    ['{"peers":{"partner":" "}}', /Invalid peer target for "partner" in .*peers\.jsonc/],
+    ['{"partner":42}', /Invalid peer target for "partner" in .*peers\.jsonc/],
+  ] as const) {
+    writeFileSync(peersFile, source);
+    assert.throws(() => parseBotRef("partner:helper", { homeOpts: home }), expected);
+    assert.throws(() => resolveEffectiveSpawnPolicy(loadConfig(home), caller, "caller"), expected);
+  }
+});
+
+test("peer selection and spawn rules use the caller workspace and the final aliases across extends", t => {
+  const { root, home } = workspace(t);
+  writeBot(home, "caller");
+  const caller = listBots(home).find(bot => bot.name === "caller")!;
+  const { localConfigFile, peersFile, metaDir } = resolveBotsPaths(home);
+  const shared = join(root, "templates", "shared");
+  setupHome({ homeDir: shared });
+  writeFileSync(peersFile, JSON.stringify({ peers: { fallback: "./file", inherited: "./old", chosen: "./old" } }));
+  writeFileSync(join(shared, "base.jsonc"), JSON.stringify({
+    peers: { sibling: "./sibling", personal: "~/personal", chosen: "./old" },
+    bots: { caller: { spawn: {
+      fallback: ["a"], sibling: ["b"], personal: ["c"], inherited: ["d"], chosen: ["e"], "./direct": ["f"],
+    } } },
+  }));
+  writeFileSync(join(metaDir, "middle.jsonc"), JSON.stringify({
+    extends: "../../templates/shared/base.jsonc", peers: { inherited: "./middle", chosen: "./old-middle" },
+  }));
+  writeFileSync(localConfigFile, JSON.stringify({
+    extends: "./middle.jsonc", peers: { chosen: " ./final/.herdr-bots " },
+  }));
+
+  const policy = resolveEffectiveSpawnPolicy(loadConfig(home), caller, "caller").policy;
+  const targets = [
+    ["fallback", "a", join(home, "file")],
+    ["sibling", "b", join(shared, "sibling")],
+    ["personal", "c", join(homedir(), "personal")],
+    ["inherited", "d", join(home, "middle")],
+    ["chosen", "e", join(home, "final")],
+    ["../templates/shared/direct", "f", join(shared, "direct")],
+  ];
+  assert.equal(Object.keys(policy.external).length, targets.length);
+  const previous = process.cwd();
+  try {
+    process.chdir(shared);
+    for (const [alias, bot, expected] of targets) {
+      assert.deepEqual(policy.external[expected], [bot]);
+      const ref = parseBotRef(`${alias}:${bot}`, { homeOpts: {}, callerCwd: home });
+      assert.equal(ref.targetHome, expected);
+      assert.equal(evaluateEffectiveSpawnPolicy(policy, ref.targetHome, bot), true);
+      assert.equal(evaluateEffectiveSpawnPolicy(policy, ref.targetHome, "other"), false);
+    }
+  } finally {
+    process.chdir(previous);
+  }
 });
 
 test("local spawn maps merge current policy, append or override workspaces and reject invalid shapes", t => {
