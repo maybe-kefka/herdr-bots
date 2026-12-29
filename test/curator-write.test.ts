@@ -186,7 +186,7 @@ test("a verified batch upserts by URI and provenance independently in the shared
   assert.equal(frames("repo")[uri].content, "Updated");
   assert.equal(frames("bots/alpha")[uri].content, "Private note");
   assert.deepEqual(frames("bots/alpha")[uri].frame.extra_metadata, {
-    bot: "alpha", source: put.source, scope: "cli", confidence: "high", verified_at: put.verifiedAt,
+    bot: "alpha", source: put.source, scope: "cli", confidence: "high", verified_at: put.verifiedAt, "curator.model": "missing",
   });
   assert.equal(frames("repo")[uri].frame.extra_metadata.source, "new-ref");
 });

@@ -1,8 +1,10 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync } from "node:fs";
-import { dirname } from "node:path";
+import { randomUUID } from "node:crypto";
+import { closeSync, existsSync, mkdirSync, openSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { memoryStores } from "./memory-stores.mjs";
+import { embed, hasEmbedding, model } from "./embeddings.mjs";
+import { memoryStores, memvidEnv, missingFrame } from "./memory-stores.mjs";
 
 const kinds = {
   case: ["troubleshooting", "case"],
@@ -51,30 +53,52 @@ export function storeOperation(home, input) {
 function memvid(file, action, { args = [], body, missingUri } = {}) {
   const json = action !== "create" && action !== "nudge";
   const result = spawnSync("memvid", [action, file, ...(json ? ["--json"] : []), ...args], {
-    input: body, encoding: "utf8", timeout: 10000,
+    input: body, encoding: "utf8", timeout: 10000, env: memvidEnv(),
   });
   if (result.error) throw result.error;
   if (result.status !== 0) {
-    // A transient Tantivy diagnostic can precede the final CLI error in 2.0.140.
-    if (missingUri && result.stderr.trimEnd().split(/\r?\n/).at(-1) === `Frame with uri '${missingUri}' was not found`) return null;
+    if (missingUri && missingFrame(result.stderr, missingUri)) return null;
     throw new Error(`memvid ${action} failed (exit ${result.status ?? result.signal}).`);
   }
   if (json) return JSON.parse(result.stdout);
+}
+
+function ingest({ file, body, args }, vector) {
+  args.push("--no-auto-tag", "--no-extract-dates", "--no-extract-triplets", "--no-enrich", "--raw", "--dedup",
+    "--update-existing", "--no-embedding", ...writeFlags);
+  // memvid 2.0.140 can inherit the previous frame's vector on an update without one.
+  args.push("--tag", `curator.model=${vector ? model : "missing"}`);
+  const path = join(dirname(file), `.embedding-${randomUUID()}.json`);
+  const fd = vector ? openSync(path, "wx", 0o600) : null;
+  try {
+    if (fd !== null) {
+      writeFileSync(fd, JSON.stringify(vector));
+      args.push("--embedding-vec", path);
+    }
+    const result = memvid(file, "put", { args, body });
+    if (result.ingested !== 1 || result.capacity_reached || (vector && result.embedded_documents !== 1)) {
+      throw new Error("memvid put did not ingest the case or its embedding.");
+    }
+  } finally {
+    if (fd !== null) {
+      closeSync(fd);
+      rmSync(path, { force: true });
+    }
+  }
 }
 
 function put({ store, uri, body, title, track, kind, tags }) {
   const file = store.file;
   const current = memvid(file, "view", { args: ["--uri", uri, "--page-size", "1500"], missingUri: uri });
   const frame = current?.frame;
-  if (frame?.status === "active" && frame.uri === uri && frame.title === title && frame.track === track &&
-      frame.kind === kind && current.content === body && Object.entries(tags).every(([k, v]) => frame.extra_metadata?.[k] === v)) {
-    return { uri, unchanged: true };
-  }
+  const same = frame?.status === "active" && frame.uri === uri && frame.title === title && frame.track === track &&
+    frame.kind === kind && current.content === body && Object.entries(tags).every(([k, v]) => frame.extra_metadata?.[k] === v);
+  if (same && hasEmbedding(frame)) return { uri, unchanged: true };
+  const vector = embed("document", body);
+  if (same && !vector) return { uri, unchanged: true };
   const args = ["--uri", uri, "--title", title, "--track", track, "--kind", kind,
-    ...Object.entries(tags).flatMap(([key, value]) => ["--tag", `${key}=${value}`]),
-    "--no-auto-tag", "--no-extract-dates", "--no-extract-triplets", "--no-enrich", "--raw", "--dedup", "--update-existing", ...writeFlags];
-  const result = memvid(file, "put", { args, body });
-  if (result.ingested !== 1 || result.capacity_reached) throw new Error("memvid put did not ingest the case.");
+    ...Object.entries(tags).flatMap(([key, value]) => ["--tag", `${key}=${value}`])];
+  ingest({ file, args, body }, vector);
   return { uri, unchanged: false };
 }
 
@@ -90,6 +114,17 @@ function correct({ store, body, source, topics }) {
   const { frame } = memvid(store.file, "view", { args: ["--uri", recent.uri] });
   if (frame.uri !== recent.uri || frame.extra_metadata?.["memvid.correction.source"] !== source ||
       !frame.search_text?.startsWith(body + "\ntitle: ")) throw new Error("Correction mismatch.");
+  const vector = embed("document", body);
+  if (vector) {
+    // correct generates the URI but cannot take an external vector. Update that same
+    // frame with the original correction metadata, including its boost and topics.
+    // put accepts only key=value tags. Keep the free-form topics as searchable labels.
+    const labels = new Set([...(frame.tags ?? []), ...(frame.labels ?? [])]);
+    const fields = ["--uri", frame.uri, "--title", frame.title,
+      ...Array.from(labels, label => `--label=${label}`),
+      ...Object.entries(frame.extra_metadata).flatMap(([key, value]) => ["--tag", `${key}=${value}`])];
+    ingest({ file: store.file, args: fields, body }, vector);
+  }
   return { uri: recent.uri };
 }
 

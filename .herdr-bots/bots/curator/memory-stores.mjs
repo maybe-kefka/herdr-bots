@@ -17,6 +17,16 @@ export function memoryFile(home, ...names) {
   return path;
 }
 
+// 2.0.140 sends analytics independently of the lexical search mode.
+export function memvidEnv() {
+  return { ...process.env, MEMVID_OFFLINE: "1", MEMVID_TELEMETRY: "0" };
+}
+
+// Tantivy diagnostics can precede the final memvid 2.0.140 error.
+export function missingFrame(stderr, uri) {
+  return stderr?.trimEnd().split(/\r?\n/).at(-1) === `Frame with uri '${uri}' was not found`;
+}
+
 function botName(value) {
   if (!/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(value)) throw new Error("Expected a local Bot name.");
   return value.toLowerCase();

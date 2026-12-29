@@ -1,11 +1,12 @@
 /// <reference path="../../../runtime/types/tool.d.ts" />
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { memoryStores } from "../memory-stores.mjs";
+import { embed, hasEmbedding } from "../embeddings.mjs";
+import { memoryStores, memvidEnv, missingFrame } from "../memory-stores.mjs";
 
 function memvid(args) {
   const stdout = execFileSync("memvid", [...args, "--json"], {
-    encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "pipe"],
+    encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "pipe"], env: memvidEnv(),
   });
   return JSON.parse(stdout);
 }
@@ -21,7 +22,7 @@ function view(stores, uri) {
     try {
       result = memvid(["view", file, "--uri", uri, "--page-size", "1500"]);
     } catch (error) {
-      if (error.stderr?.trim() === `Frame with uri '${uri}' was not found`) continue;
+      if (missingFrame(error.stderr, uri)) continue;
       throw error;
     }
     const frame = result.frame;
@@ -47,7 +48,70 @@ function timeline(stores, topK) {
   return { ok: true, action: "timeline", entries: entries.slice(0, topK) };
 }
 
-function search(stores, { query, scope, topK, snippetChars }) {
+// vec-search cannot filter by URI or exclude inherited embeddings. Widen only when
+// validation discards neighbors, keeping the usual path to one call per store.
+function* neighbors(file, vector, limit) {
+  const seen = new Set();
+  const query = `--vector=${vector.join(",")}`;
+  for (;;) {
+    const matches = memvid(["vec-search", file, query, "--limit", String(limit)]);
+    const previous = seen.size;
+    for (const match of matches) {
+      if (seen.has(match.frame_id)) continue;
+      seen.add(match.frame_id);
+      yield match;
+    }
+    if (matches.length < limit || previous === seen.size) return;
+    limit *= 2;
+  }
+}
+
+function semanticHits({ layer, bot, file }, vector, { scope, topK, snippetChars }) {
+  const hits = [];
+  for (const { frame_id, distance } of neighbors(file, vector, topK)) {
+    if (!Number.isSafeInteger(frame_id) || frame_id < 0 || !Number.isFinite(distance) || distance < 0) continue;
+    const { frame, content } = memvid(["view", file, "--frame-id", String(frame_id), "--page-size", "1500"]);
+    if (frame?.id !== frame_id || frame.status !== "active" || !frame.uri || !hasEmbedding(frame)) continue;
+    if (scope && !frame.uri.startsWith(scope)) continue;
+    // memvid returns Euclidean distance between unit vectors.
+    hits.push({
+      layer, bot, uri: frame.uri, title: frame.title, score: 1 - distance ** 2 / 2,
+      track: frame.track ?? null, createdAt: frame.timestamp == null ? null : new Date(frame.timestamp * 1000).toISOString(),
+      snippet: clean(content || frame.search_text).slice(0, snippetChars),
+    });
+    if (hits.length === topK) break;
+  }
+  return hits;
+}
+
+const rrfConstant = 60;
+
+// Tantivy can return multiple chunks of the same frame, including indexed metadata.
+function topHits(hits, topK) {
+  const unique = new Map();
+  for (const hit of hits.sort((a, b) => b.score - a.score)) {
+    const key = JSON.stringify([hit.layer, hit.bot, hit.uri]);
+    if (!unique.has(key)) unique.set(key, hit);
+    if (unique.size === topK) break;
+  }
+  return unique;
+}
+
+function fuse(lexical, semantic) {
+  const merged = new Map();
+  for (const list of [lexical, semantic]) {
+    let rank = 0;
+    for (const [key, hit] of list) {
+      rank++;
+      if (!merged.has(key)) merged.set(key, { ...hit, score: 0 });
+      merged.get(key).score += 1 / (rrfConstant + rank);
+    }
+  }
+  return [...merged.values()].sort((a, b) => b.score - a.score);
+}
+
+function search(stores, options) {
+  const { query, scope, topK, snippetChars } = options;
   let elapsedMs = 0;
   const hits = stores.flatMap(({ layer, bot, file }) => {
     const args = ["find", file, "--mode", "lex", "--top-k", String(topK), "--snippet-chars", String(snippetChars)];
@@ -62,9 +126,20 @@ function search(stores, { query, scope, topK, snippetChars }) {
       snippet: clean(hit.text).slice(0, snippetChars),
     }));
   });
-  hits.sort((a, b) => b.score - a.score);
-  const ranked = hits.slice(0, topK).map((hit, i) => ({ ...hit, rank: i + 1 }));
-  return { ok: true, action: "search", engine: "tantivy", elapsedMs, totalHits: ranked.length, hits: ranked };
+  const lexical = topHits(hits, topK);
+  const vector = embed("query", query);
+  const semantic = vector ? stores.flatMap(store => {
+    try {
+      return semanticHits(store, vector, options);
+    } catch {
+      // One unavailable vector index must not hide lexical matches from either store.
+      return [];
+    }
+  }) : [];
+  const results = semantic.length ? fuse(lexical, topHits(semantic, topK)) : [...lexical.values()];
+  const ranked = results.slice(0, topK).map((hit, i) => ({ ...hit, rank: i + 1 }));
+  const engine = semantic.length ? "hybrid" : "tantivy";
+  return { ok: true, action: "search", engine, elapsedMs, totalHits: ranked.length, hits: ranked };
 }
 
 export default (s) => ({

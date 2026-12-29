@@ -34,4 +34,18 @@ printf '%s' '{"kind":"query","text":"如何恢复删除的文件？"}' |
 
 标准输入为单个 UTF-8 JSON 对象。`kind` 取 `query` 或 `document`，`text` 为非空文本。查询自动添加检索指令，文档直接编码。序列截断到 2048 个 token。成功时标准输出为一个 JSON 对象，含 `model`、`dimension`（1024）和 `vector`（L2 归一化浮点数组）。只把 `vector` 写入 `memvid put --embedding-vec` 使用的临时 JSON 文件。
 
-调用方在 `HERDR_MEMORY_NO_EMBED=1` 时跳过助手。始终给 uv 传入以上离线参数，使用标准输入传递文本。uv 或缓存不可用、退出非零、超时或输出无效时，检索继续使用 `memvid find --mode lex`。更新正文时同步标记向量是否有效，避免旧向量参与新正文的排名。
+## 工作区检索与回填
+
+`memory-write` 和 `memory-search` 使用 PATH 中的 memvid 2.0.140。助手只在实际检索或需要为正文生成向量时启动。工具为每个 memvid 子进程设置 `MEMVID_OFFLINE=1` 和 `MEMVID_TELEMETRY=0`，所有 `memvid find` 调用固定 `--mode lex`。日常操作在已选定工作区的会话执行。
+
+```bash
+bots tools run memory-search --arg query="如何恢复删除的文件？" --json
+bots tools run memory-search --input '{"query":"restore","scope":"mv2://case/","layer":"repo","topK":5}' --json
+HERDR_MEMORY_NO_EMBED=1 bots tools run memory-search --arg query=backup --json
+```
+
+默认查询共享库和调用者私库。`scope` 按 URI 前缀过滤。`engine=hybrid` 表示工具按余弦相似度排列原生 `vec-search` 结果，和 BM25 分别取前 `topK` 条。每条记录的 `score` 是两个列表中 `1 / (60 + 名次)` 的和，名次从 1 开始，缺席计 0。同一库中的同址片段计一次，跨库同址分别计分。`elapsedMs` 是各库返回的词法检索时间之和，端到端耗时还包括本地模型加载和推理。
+
+`HERDR_MEMORY_NO_EMBED=1` 跳过助手。uv 或缓存不可用、超时、输出无效时保留词法路径。向量索引按库独立降级。没有可用的语义命中时返回 `engine=tantivy` 和原 BM25 分数。
+
+写入时向量随正文经 `put --embedding-vec` 存入对应的 `.mv2` 文件。`correct` 先生成 URI，再按原址写入向量并保留来源与权重。用 `action=view` 核对 `extraMetadata` 中的 `curator.model` 和 `memvid.embedding.dimension`。新正文缺少向量时，`put` 标记 `curator.model=missing`，读取端跳过可能继承的旧向量。缓存恢复后，rw curator 可原样重放该 `put` 补齐索引。重复 `correct` 会生成新的订正 URI，重试前应先核对已生成的记录。
