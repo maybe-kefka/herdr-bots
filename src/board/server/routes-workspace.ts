@@ -297,7 +297,7 @@ export abstract class BoardServerWorkspaceRoutes extends BoardServerLaunchRoutes
         "X-Frame-Options": "DENY",
         "Referrer-Policy": "no-referrer",
       });
-      this.refreshTerminals("sse-initial");
+      void this.refreshInBackground();
       const lifecycle = this.lifecycleSnapshot();
       const artifacts = this.collectArtifactViews();
       const clientId = this.fsWatch.openClient();

@@ -123,7 +123,7 @@ function persistAssignment(
     && (item.action === "assigned" || item.action === "handoff"));
   if (!event) throw new TaskStoreError("Missing task assignment", 409);
   return deliverTaskEvent({
-    home: context.home, task: assigned, eventId: event.id, target: terminalId,
+    home: context.home, source: context.source, task: assigned, eventId: event.id, target: terminalId,
     message: taskPromptText(assigned, taskDirFor(context.home, task.id)), env: context.env ?? process.env,
   });
 }
@@ -307,7 +307,7 @@ export async function followupTaskEntry(
       const prompt = taskPromptText(activeTask, taskDirFor(context.home, task.id), "followup", message);
       const queued = addUserFollowup(activeTask, message, { delivery: "queued" });
       return deliverTaskEvent({
-        home: context.home, ...queued,
+        home: context.home, source: context.source, ...queued,
         target: owner.terminalId, message: prompt, env,
       });
     }
@@ -325,7 +325,7 @@ export async function followupTaskEntry(
       const resumed = resumeOwnerRecord(followup.task, launch.terminalId, { reused: launch.reused });
       if (launch.reused) {
         return deliverTaskEvent({
-          home: context.home, task: resumed.task, eventId: followup.eventId, target: launch.terminalId,
+          home: context.home, source: context.source, task: resumed.task, eventId: followup.eventId, target: launch.terminalId,
           message: taskPromptText(resumed.task, taskDirFor(context.home, task.id), "followup", message), env,
         });
       }

@@ -1,9 +1,8 @@
 import { pendingTerminalSenders } from "../hc/terminal-delivery.js";
-import { hcGetTerminal, hcRun } from "../hc/cli.js";
-import { isRecord } from "../store/index.js";
+import { hcRunAsync } from "../hc/cli.js";
 import { parseHcCliResult } from "../hc/hc-cli-result.js";
 import type { BoardItem } from "../store/types.js";
-import { RunStallTracker } from "./liveness-run.js";
+import { formatRunStalled, RunStallTracker } from "./liveness-run.js";
 import {
   candidateFor,
   exitDescription,
@@ -31,6 +30,7 @@ export {
 };
 export const DEFAULT_LIVENESS_IDLE_DEBOUNCE_MS = 5000;
 export const DEFAULT_LIVENESS_CHECK_INTERVAL_MS = 1000;
+const MAX_CONCURRENT_NOTICES = 4;
 
 export type LivenessNoticeKind = "nudge" | "stalled" | "crashed" | "run_stalled";
 
@@ -48,7 +48,7 @@ export interface LivenessEngineOptions {
   idleDebounceMs: number;
   checkIntervalMs: number;
   getWorkspaces: () => string[];
-  getTerminals: () => Record<string, unknown>[];
+  getTerminals: () => Record<string, unknown>[] | Promise<Record<string, unknown>[]>;
   getItems: () => BoardItem[];
   now?: () => number;
   logError?: (message: string) => void;
@@ -66,33 +66,15 @@ export function formatCrashed(scope: string, address: string, exit: string): str
   return `[CRASHED] scope=${scope} target=${address} exit=${exit} | 子代理在回报前已退出/异常，请检查并处理。`;
 }
 
-function hcCommandError(res: ReturnType<typeof hcRun>, operation: string): string | null {
-  if (res.error) return res.error.message;
-  const stdout = res.stdout ?? "";
-  const parsed = parseHcCliResult(stdout);
-  if (parsed.error) return parsed.error;
-  if (res.status !== 0) {
-    const detail = `${stdout}${res.stderr ?? ""}`.trim();
-    return detail || `${operation} exited with status ${res.status}`;
-  }
-  return null;
-}
-
-export function listLivenessTerminalsFromCli(env: NodeJS.ProcessEnv): Record<string, unknown>[] {
-  const res = hcRun(["ls", "--all", "--json"], { env, timeout: 5000 });
-  if (res.error || res.status !== 0) return [];
-  let parsed: unknown;
-  try { parsed = JSON.parse(res.stdout); } catch { return []; }
-  if (!isRecord(parsed) || !Array.isArray(parsed.terminals)) return [];
-  const result: Record<string, unknown>[] = [];
-  for (const entry of parsed.terminals) {
-    if (!isRecord(entry)) continue;
-    const address = typeof entry.address === "string" ? entry.address : "";
-    if (!address || address.includes("/")) continue;
-    const detail = hcGetTerminal(address, { env, timeout: 2000 });
-    result.push(detail ?? entry);
-  }
-  return result;
+interface Notice {
+  key: string;
+  node: LivenessTerminal;
+  kind: LivenessNoticeKind;
+  target: string;
+  inboxSeq: number;
+  text: string;
+  label: string;
+  value: string;
 }
 
 export class BoardLivenessEngine {
@@ -100,7 +82,10 @@ export class BoardLivenessEngine {
   readonly checkIntervalMs: number;
   private readonly env: NodeJS.ProcessEnv;
   private readonly getWorkspaces: () => string[];
-  private readonly getTerminals: () => Record<string, unknown>[];
+  private readonly getTerminals: LivenessEngineOptions["getTerminals"];
+  private readonly controller = new AbortController();
+  private readonly inFlight = new Map<string, Promise<void>>();
+  private checking: Promise<void> | null = null;
   private readonly getItems: () => BoardItem[];
   private readonly now: () => number;
   private readonly logError: (message: string) => void;
@@ -120,17 +105,7 @@ export class BoardLivenessEngine {
     this.getItems = options.getItems;
     this.now = options.now ?? Date.now;
     this.logError = options.logError ?? ((message: string) => console.error(message));
-    this.runStalls = new RunStallTracker({
-      idleDebounceMs: this.idleDebounceMs,
-      now: () => this.now(),
-      hooks: {
-        deliver: (key, leader, target, text) =>
-          this.deliver(key, "run_stalled", leader.address, target, 0, text),
-        writeSignature: (leader, signature) => {
-          this.writeLabels(leader, "run_stalled", 0, { [LIVENESS_RUN_STALLED_SIG]: signature });
-        },
-      },
-    });
+    this.runStalls = new RunStallTracker(this.idleDebounceMs);
   }
 
   snapshot(): {
@@ -150,17 +125,38 @@ export class BoardLivenessEngine {
     };
   }
 
+  async stop(): Promise<void> {
+    this.controller.abort();
+    await Promise.all([this.checking, ...this.inFlight.values()]);
+  }
+
   tick(): void {
-    const now = this.now();
-    let rawTerminals: Record<string, unknown>[];
-    let items: BoardItem[];
-    try {
-      rawTerminals = this.getTerminals();
-      items = this.getItems();
-    } catch (error) {
-      this.logError(`[liveness] snapshot failed: ${error instanceof Error ? error.message : String(error)}`);
-      return;
+    if (this.checking || this.controller.signal.aborted) return;
+    this.checking = this.check().catch(error => {
+      this.logError(`[liveness] check failed: ${error instanceof Error ? error.message : String(error)}`);
+    }).finally(() => { this.checking = null; });
+  }
+
+  private async check(): Promise<void> {
+    const rawTerminals = await this.getTerminals();
+    if (this.controller.signal.aborted) return;
+    for (const notice of this.decide(rawTerminals, this.getItems())) {
+      // Re-evaluate overflow on the next snapshot so stale notices never queue behind busy terminals.
+      if (this.inFlight.size >= MAX_CONCURRENT_NOTICES) break;
+      const address = notice.node.address;
+      // Serialize the send and its label per terminal, even when the inbox advances mid-flight.
+      if (this.inFlight.has(address) || this.issued.has(notice.key) || this.failed.has(notice.key)) continue;
+      const operation = this.deliver(notice).catch(error => {
+        this.failed.set(notice.key, address);
+        this.recordFailure(notice, notice.target, String(error));
+      }).finally(() => { this.inFlight.delete(address); });
+      this.inFlight.set(address, operation);
     }
+  }
+
+  private decide(rawTerminals: Record<string, unknown>[], items: BoardItem[]): Notice[] {
+    const now = this.now();
+    const notices: Notice[] = [];
     const pending = pendingTerminalSenders(this.getWorkspaces());
     const terminals = rawTerminals.map(raw => toTerminal(raw, pending))
       .filter(terminal => terminal.address && !terminal.address.includes("/"));
@@ -199,12 +195,11 @@ export class BoardLivenessEngine {
         this.idleSince.delete(node.address);
         const key = `crashed:${node.address}:${inbox}`;
         const target = candidate.reportTarget;
-        if (!target || this.issued.has(key) || this.failed.has(key)) continue;
-        const text = formatCrashed(candidate.scope, node.address, exitDescription(node));
-        if (this.deliver(key, "crashed", node.address, target, inbox, text)) {
-          this.writeLabels(node, "crashed", inbox, { [LIVENESS_STALLED_SEQ]: String(inbox) });
-          this.issued.set(key, node.address);
-        }
+        if (target) notices.push({
+          key, node, kind: "crashed", target, inboxSeq: inbox,
+          text: formatCrashed(candidate.scope, node.address, exitDescription(node)),
+          label: LIVENESS_STALLED_SEQ, value: String(inbox),
+        });
         continue;
       }
       if (node.state !== "live" || node.status === "error") {
@@ -225,71 +220,55 @@ export class BoardLivenessEngine {
       const nudgeKey = `nudge:${node.address}:${inbox}`;
       const nudgeIssued = this.issued.has(nudgeKey);
       if (nudged < inbox && !nudgeIssued) {
-        if (this.failed.has(nudgeKey)) continue;
-        const text = formatHarnessNudge(candidate.scope);
-        if (this.deliver(nudgeKey, "nudge", node.address, node.address, inbox, text)) {
-          this.writeLabels(node, "nudge", inbox, { [LIVENESS_NUDGED_SEQ]: String(inbox) });
-          this.issued.set(nudgeKey, node.address);
-          this.idleSince.set(node.address, now);
-        }
+        notices.push({
+          key: nudgeKey, node, kind: "nudge", target: node.address, inboxSeq: inbox,
+          text: formatHarnessNudge(candidate.scope), label: LIVENESS_NUDGED_SEQ, value: String(inbox),
+        });
       } else if (stalled < inbox && candidate.reportTarget) {
-        const key = `stalled:${node.address}:${inbox}`;
-        if (this.issued.has(key) || this.failed.has(key)) continue;
-        const text = formatStalled(candidate.scope, node.address);
-        if (this.deliver(key, "stalled", node.address, candidate.reportTarget, inbox, text)) {
-          this.writeLabels(node, "stalled", inbox, { [LIVENESS_STALLED_SEQ]: String(inbox) });
-          this.issued.set(key, node.address);
-        }
+        notices.push({
+          key: `stalled:${node.address}:${inbox}`, node, kind: "stalled", target: candidate.reportTarget, inboxSeq: inbox,
+          text: formatStalled(candidate.scope, node.address), label: LIVENESS_STALLED_SEQ, value: String(inbox),
+        });
       }
     }
     for (const address of [...this.idleSince.keys()]) {
       if (!activeIdle.has(address)) this.idleSince.delete(address);
     }
-    this.runStalls.tick(terminals, items, known);
+    for (const { leader, target, runId, signature } of this.runStalls.tick(terminals, items, now)) {
+      notices.push({
+        key: `run_stalled:${leader.address}:${runId}:${signature}`, node: leader, kind: "run_stalled",
+        target, inboxSeq: 0, text: formatRunStalled(runId), label: LIVENESS_RUN_STALLED_SIG, value: signature,
+      });
+    }
+    return notices;
   }
 
-  private deliver(
-    key: string,
-    kind: LivenessNoticeKind,
-    address: string,
-    target: string,
-    inboxSeq: number,
-    text: string,
-  ): boolean {
-    if (this.failed.has(key)) return false;
-    const res = hcRun(["send", "--json", target, "--", text], { env: this.env, timeout: 10000 });
-    const error = hcCommandError(res, "hc send");
-    if (!error) return true;
-    this.failed.set(key, address);
-    this.recordFailure(kind, address, target, inboxSeq, error);
-    return false;
-  }
-
-  private writeLabels(
-    node: LivenessTerminal,
-    kind: LivenessNoticeKind,
-    inboxSeq: number,
-    patch: Record<string, string>,
-  ): void {
-    const pairs = Object.entries(patch).map(([key, value]) => `${key}=${value}`);
-    const res = hcRun(["label", node.address, ...pairs], { env: this.env, timeout: 8000 });
-    const error = hcCommandError(res, "hc label");
+  private async deliver(notice: Notice): Promise<void> {
+    const { node, target, text, key, label, value } = notice;
+    const { signal } = this.controller;
+    const sent = await hcRunAsync(["send", "--json", target, "--", text], { env: this.env, signal });
+    if (signal.aborted) return;
+    const { error } = parseHcCliResult(sent);
     if (error) {
-      this.recordFailure(kind, node.address, node.address, inboxSeq, `label failed: ${error}`);
+      this.failed.set(key, node.address);
+      this.recordFailure(notice, target, error);
       return;
     }
-    const existing = isRecord(node.raw.labels) ? node.raw.labels : {};
-    node.raw.labels = { ...existing, ...patch };
-    node.labels = { ...node.labels, ...patch };
+    this.issued.set(key, node.address);
+    const seq = `${notice.inboxSeq}:${parseSeq(node.labels[LIVENESS_PROGRESS_SEQ])}`;
+    if (notice.kind === "nudge" && this.observedSeq.get(node.address) === seq && this.idleSince.has(node.address)) {
+      this.idleSince.set(node.address, this.now());
+    }
+    const written = await hcRunAsync(["label", node.address, `${label}=${value}`], {
+      env: this.env, timeout: 8000, signal,
+    });
+    if (signal.aborted) return;
+    const failure = parseHcCliResult(written).error;
+    if (failure) this.recordFailure(notice, node.address, `label failed: ${failure}`);
   }
 
-  private recordFailure(
-    kind: LivenessNoticeKind,
-    address: string,
-    target: string,
-    inboxSeq: number,
-    error: string,
-  ): void {
+  private recordFailure(notice: Notice, target: string, error: string): void {
+    const { kind, node: { address }, inboxSeq } = notice;
     const key = `${kind}:${address}:${inboxSeq}:${target}`;
     const existing = this.diagnostics.get(key);
     this.diagnostics.set(key, {

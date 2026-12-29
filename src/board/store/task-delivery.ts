@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { cliEntryPath } from "../../workspace/paths.js";
 import {
-  inspectTerminal, submitTerminalDelivery, waitForTerminalDelivery, type TerminalReceipt,
+  inspectTerminal, submitTerminalDelivery, waitForTerminalDelivery, waitForTerminalDeliveryAsync, type TerminalReceipt,
 } from "../hc/terminal-delivery.js";
 import { assertNever, currentTaskOwner, isTaskId, type TaskRecord } from "../shared/tasks.js";
 import { acquireFileLock } from "./file-lock.js";
@@ -47,7 +47,7 @@ export interface TaskDeliveryContext {
 
 export type OwnerChange =
   | { kind: "task"; task: TaskRecord }
-  | { kind: "delivery"; deliveryId: string; context: TaskDeliveryContext };
+  | { kind: "delivery"; deliveryId: string; context: TaskDeliveryContext; source: TaskRecord["source"] };
 
 export async function changeTaskOwner(
   home: string, taskId: string, change: (task: TaskRecord) => Promise<OwnerChange>,
@@ -59,7 +59,9 @@ export async function changeTaskOwner(
     default: return assertNever(outcome, "owner change");
   }
   // Release the lock before waiting for the holder, which takes it to confirm the event.
-  const result = waitForTerminalDelivery(home, outcome.deliveryId);
+  const result = outcome.source === "board"
+    ? await waitForTerminalDeliveryAsync(home, outcome.deliveryId)
+    : waitForTerminalDelivery(home, outcome.deliveryId);
   // A lost holder has no callback. Settle that receipt without retrying the send.
   if (result.status === "unknown" || result.status === "retryable") {
     await confirmTaskDelivery(home, result, outcome.context);
@@ -82,6 +84,7 @@ export function deliverTaskEvent(options: {
   target: string;
   message: string;
   env: NodeJS.ProcessEnv;
+  source: TaskRecord["source"] | undefined;
 }): OwnerChange {
   const { home, task, eventId, target, message, env } = options;
   const deliveryId = randomUUID();
@@ -90,7 +93,7 @@ export function deliverTaskEvent(options: {
   writeTask(home, { ...task, timeline });
   const context: TaskDeliveryContext = { ownerTaskId: task.id, eventId, ownerEpoch: task.ownerEpoch, target };
   submitTerminalDelivery({ home, id: deliveryId, entry: cliEntryPath(), target, message, env, context, waitMs: 0 });
-  return { kind: "delivery", deliveryId, context };
+  return { kind: "delivery", deliveryId, context, source: options.source ?? "cli" };
 }
 
 function pendingEvent(task: TaskRecord, delivery: { id: string; target: string }, context: TaskDeliveryContext) {

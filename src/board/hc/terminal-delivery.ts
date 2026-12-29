@@ -4,6 +4,7 @@ import {
   existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync,
 } from "node:fs";
 import { join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { isRecordValue } from "./client-parse.js";
 import { runTerminalSend, type TerminalOutcome } from "./terminal-send.js";
 
@@ -101,6 +102,18 @@ export function waitForTerminalDelivery(home: string, id: string, waitMs = FOREG
   }
 }
 
+export async function waitForTerminalDeliveryAsync(
+  home: string, id: string, waitMs = FOREGROUND_WAIT_MS,
+): Promise<TerminalDelivery> {
+  const until = Date.now() + waitMs;
+  for (;;) {
+    const result = readTerminalDelivery(home, id);
+    const remaining = until - Date.now();
+    if (result.status !== "queued" || remaining <= 0) return result;
+    await delay(Math.min(RECEIPT_POLL_MS, remaining));
+  }
+}
+
 // Only the journal is needed for liveness. Keep message bodies and caller context private.
 export function pendingTerminalSenders(homes: readonly string[]): Set<string> {
   const senders = new Set<string>();
@@ -159,7 +172,8 @@ export function submitTerminalDelivery(options: Submission): TerminalDelivery {
   const timeout = options.timeoutMs ?? DEFAULT_TIMEOUT;
   const deadline = Date.now() + (Number.isFinite(timeout) ? Math.max(0, timeout) : DEFAULT_TIMEOUT);
   const request = { target, sender: options.sender, pinned: options.pinned, message, context };
-  if (!publishRequest(dir, request, deadline)) return waitForTerminalDelivery(home, id, waitMs);
+  const receipt = () => waitMs === 0 ? readTerminalDelivery(home, id) : waitForTerminalDelivery(home, id, waitMs);
+  if (!publishRequest(dir, request, deadline)) return receipt();
   const child = spawn(process.execPath, [entry, "--internal-terminal-deliver", resolve(home), id], {
     detached: true, stdio: "ignore", env: env ?? process.env,
   });
@@ -169,7 +183,7 @@ export function submitTerminalDelivery(options: Submission): TerminalDelivery {
     write(dir, "state.json", { target, deadline, sending: false, finished: true });
     rmSync(join(dir, "request.json"), { force: true });
   }
-  return waitForTerminalDelivery(home, id, waitMs);
+  return receipt();
 }
 
 interface HolderOptions {

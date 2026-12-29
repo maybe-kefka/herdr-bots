@@ -8,7 +8,7 @@ import { BoardServerTerminalStreamRoutes } from "./routes-stream.js";
 import type { BoardServerController, CreateBoardServerOptions } from "./types.js";
 import type { BoardServerInfo } from "../store/types.js";
 import {
-  BoardLivenessEngine, DEFAULT_LIVENESS_CHECK_INTERVAL_MS, DEFAULT_LIVENESS_IDLE_DEBOUNCE_MS, listLivenessTerminalsFromCli,
+  BoardLivenessEngine, DEFAULT_LIVENESS_CHECK_INTERVAL_MS, DEFAULT_LIVENESS_IDLE_DEBOUNCE_MS,
 } from "./liveness.js";
 
 function durationOption(value: number | undefined, fallback: number, minimum: number): number {
@@ -32,23 +32,10 @@ export class BoardServerRuntime extends BoardServerTerminalStreamRoutes implemen
     });
   }
 
-  private collectLivenessTerminals(): Record<string, unknown>[] {
-    if (!this.hcEnabled) return [];
-    if (this.unifiedMode && this.unifiedSubscribed) return [...this.liveTerminals.values()];
-    return listLivenessTerminalsFromCli(this.env);
-  }
-
   private startLivenessMonitor(): void {
     const engine = this.livenessEngine;
     if (!engine || this.options.livenessEnabled === false || !this.hcEnabled) return;
-    const run = () => {
-      if (this.stopped) return;
-      try {
-        engine.tick();
-      } catch (error) {
-        console.error(`[liveness] check failed: ${error instanceof Error ? error.message : String(error)}`);
-      }
-    };
+    const run = () => engine.tick();
     this.livenessTimer = setInterval(run, engine.checkIntervalMs);
     this.livenessTimer.unref?.();
     run();
@@ -225,14 +212,15 @@ export class BoardServerRuntime extends BoardServerTerminalStreamRoutes implemen
     }
     if (this.stopped) return this.serverInfo;
     if (!this.unifiedMode) this.startHcEvents();
-    this.refreshTerminals("startup");
+    await this.refreshInBackground();
+    if (this.stopped) return this.serverInfo;
     this.scheduler = setInterval(() => {
       this.processDeliveries();
       this.pollArtifacts();
     }, this.options.deliveryIntervalMs ?? 1000);
     this.scheduler.unref?.();
     if (!this.unifiedMode) {
-      this.poller = setInterval(() => this.refreshTerminals("poll"), this.options.pollIntervalMs ?? 5000);
+      this.poller = setInterval(() => void this.refreshInBackground(), this.options.pollIntervalMs ?? 5000);
       this.poller.unref?.();
     }
     const pollMs = this.options.pollIntervalMs ?? 5000;
@@ -277,6 +265,8 @@ export class BoardServerRuntime extends BoardServerTerminalStreamRoutes implemen
     this.hcEventsAlive = false;
     const inFlightCancels = [...this.activeInteractiveConnects].map(entry => entry.cancel().catch(() => undefined));
     await Promise.all([
+      this.stopTerminalScan(),
+      this.livenessEngine?.stop(),
       ...inFlightCancels,
       ...[...this.terminalStreams].map(session => session.close().catch(() => undefined)),
       ...[...this.interactiveStreams.values()].map(session => session.close().catch(() => undefined)),

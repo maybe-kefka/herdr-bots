@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { join } from "node:path";
-import { hcGetTerminal } from "../hc/cli.js";
+import { hcGetTerminal, hcLocalTerminals } from "../hc/cli.js";
 import type { BoardTerminalSnapshot, BoardTerminalView } from "../shared/terminal-types.js";
 import { listTasks } from "../store/index.js";
 import { nowIso } from "./http.js";
@@ -93,19 +93,60 @@ export abstract class BoardServerTerminalState extends BoardServerCore {
     return this.finalizeTerminalSnapshot(true, views, this.unifiedSubscribed);
   }
 
+  private readonly scanController = new AbortController();
+  private scanning: ReturnType<typeof hcLocalTerminals> | null = null;
+
+  private scanTerminals() {
+    this.scanning ??= hcLocalTerminals({ env: this.env, signal: this.scanController.signal })
+      .finally(() => { this.scanning = null; });
+    return this.scanning;
+  }
+
+  protected async stopTerminalScan(): Promise<void> {
+    this.scanController.abort();
+    await this.scanning;
+  }
+
+  protected async collectLivenessTerminals() {
+    if (this.unifiedMode && this.unifiedSubscribed) return [...this.liveTerminals.values()];
+    const entries = await this.scanTerminals();
+    return entries?.map(({ raw, detail }) => detail ?? raw) ?? [];
+  }
+
+  protected async refreshInBackground(): Promise<void> {
+    if (this.stopped) return;
+    if (this.unifiedMode || !this.hcEnabled) {
+      this.refreshTerminals();
+      return;
+    }
+    const previous = this.terminalSnapshot;
+    try {
+      const entries = await this.scanTerminals();
+      // A manual refresh or a reconnect may have already published a newer snapshot.
+      if (!this.stopped && !this.unifiedMode && previous === this.terminalSnapshot) this.publishCliSnapshot(entries);
+    } catch (error) {
+      console.error("[board] terminal refresh failed", error);
+    }
+  }
+
   refreshTerminals(_reason?: string): BoardTerminalSnapshot {
     if (this.stopped) return this.terminalSnapshot;
     if (this.unifiedMode) return this.rebuildUnifiedSnapshot(_reason);
-    const rawTerminals = this.hcLsLocal();
-    if (!rawTerminals) {
+    const entries = this.hcLsLocal()?.map(raw => ({
+      raw, detail: hcGetTerminal(String(raw.address), { ...this.hcOptions, timeout: 2000 }),
+    }));
+    return this.publishCliSnapshot(entries ?? null);
+  }
+
+  private publishCliSnapshot(entries: Awaited<ReturnType<typeof hcLocalTerminals>>): BoardTerminalSnapshot {
+    if (!entries) {
       return this.finalizeTerminalSnapshot(false, [], this.hcEventsAlive);
     }
     const openTargets = this.collectOpenTargets();
     const views: BoardTerminalView[] = [];
     const nextLinkTargets = new Map<string, string>();
-    for (const raw of rawTerminals) {
-      const address = String(raw.address ?? "");
-      const detail = hcGetTerminal(address, { ...this.hcOptions, timeout: 2000 });
+    for (const { raw, detail } of entries) {
+      const address = String(raw.address);
       const view = buildTerminalView(raw, detail, openTargets, this.home, this.workspaces);
       // 看板不展示单个 board 服务终端与内部 board-link 租约终端。
       if (view.labels.kind === "board-link") {
@@ -148,7 +189,7 @@ export abstract class BoardServerTerminalState extends BoardServerCore {
     this.refreshTimer = setTimeout(() => {
       this.refreshPending = false;
       this.refreshTimer = null;
-      this.refreshTerminals("events");
+      void this.refreshInBackground();
     }, delay);
     this.refreshTimer.unref?.();
   }
