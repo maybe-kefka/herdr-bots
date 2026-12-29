@@ -1,8 +1,9 @@
 {
   "$schema": "../../runtime/schemas/bot.schema.json",
-  "description": "Implement and verify scoped engineering changes using test-driven development.",
+  "description": "Carry out scoped work and verify the deliverables against the brief",
+  "role": "implementer",
   "mode": "rw",
-  "spawn": "self",
+  "spawn": false,
   "inheritCwdContext": true,
   "skills": []
 }

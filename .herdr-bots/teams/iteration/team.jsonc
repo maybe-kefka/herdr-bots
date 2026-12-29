@@ -16,7 +16,7 @@
       ]
     },
     "developer": {
-      "bot": "implementer",
+      "bot": "coordinator",
       "spawn": [
         "worker",
         "standards-reviewer",

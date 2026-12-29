@@ -93,7 +93,7 @@ test("the standalone researcher gains a team procedure and four direct, non-dele
   for (const [role, bot, mode] of members) {
     const args = ["resolve", "--role", role, "--cwd", home, "--bg", "--async", "--scope", "study", "--task", "Check evidence"];
     const child = plan(leader.childEnvVars, ...args);
-    assert.deepEqual([child.bot.name, child.mode, child.bot.spawn], [bot, mode, bot === "implementer" ? "self" : false]);
+    assert.deepEqual([child.bot.name, child.mode, child.bot.spawn], [bot, mode, false]);
     assert.equal(child.team.runId, leader.team.runId);
     assert.equal(child.watcher.owner, "t123");
     assert.deepEqual(child.team.spawn, []);

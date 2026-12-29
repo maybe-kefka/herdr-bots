@@ -65,9 +65,9 @@ test("exactly five built-in templates exist, console is removed and manifests ma
 test("repository bots are migrated to the new spawn syntax", () => {
   const bots = join(PACKAGE_ROOT, ".herdr-bots", "bots");
   const expected: Record<string, unknown> = {
-    supervisor: true,
+    supervisor: "self",
     coordinator: "self",
-    implementer: "self",
+    implementer: false,
     researcher: "self",
     designer: false,
     editor: false,

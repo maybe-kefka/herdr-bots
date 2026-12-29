@@ -127,7 +127,7 @@ test("standalone CLI plans one writer and two separate single-axis review tasks"
       assert.ok(!plan.skills.some((entry: { name: string }) => entry.name === "grill-with-docs"));
       parent = plan.childEnvVars;
     } else if (role === "worker") {
-      assert.deepEqual([plan.mode, plan.bot.spawn], ["rw", "self"]);
+      assert.deepEqual([plan.mode, plan.bot.spawn], ["rw", false]);
       assert.deepEqual(
         plan.team.skillPaths.map((p: string) => basename(p)),
         ["codebase-design", "implement", "iteration-worker", "tdd", "iteration-protocol"],

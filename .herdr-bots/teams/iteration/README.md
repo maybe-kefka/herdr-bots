@@ -9,7 +9,7 @@ leader (coordinator)
   └─ 准备 integration worktree → grill-with-docs (grilling + domain-modeling)
      → to-spec ($SCRATCH/spec.md) → to-tickets ($SCRATCH/issues/NN-*.md)
      → 写 handoff.md，整轮不透明委托 developer
-        └─ developer (implementer · implement-spec 编排者)
+        └─ developer (coordinator · implement-spec 编排者)
              ├─ 按 tickets DAG 的 frontier 为每张票建独立临时 worktree，并行派发全新 worker
              │    └─ worker (implementer · 叶节点): implement + tdd (+ codebase-design) → 同步 integration branch → 提交并 bots reply
              ├─ 逐票合回 integration branch、清理临时 worktree/分支与 worker、解锁下一批 frontier
@@ -21,7 +21,7 @@ leader (coordinator)
 | 角色 | 默认 Bot | 挂载技能 | 本轮职责 |
 | --- | --- | --- | --- |
 | [leader](roles/leader/AGENTS.md) | coordinator | 角色私有：`iteration-coordination`、`setup-matt-pocock-skills`、`grill-with-docs`、`grilling`、`domain-modeling`、`to-spec`、`to-tickets` | 准备工作树、按需 `setup-matt-pocock-skills`、决策（`grill-with-docs`）、规格（`to-spec`）、拆票（`to-tickets`）、不透明委托与验收 |
-| [developer](roles/developer/AGENTS.md) | implementer | 角色私有：`iteration-implementation`、`implement-spec`、`retro`、`writing-for-agents` | 持有 integration branch，按 `implement-spec` DAG/frontier 编排 `worker` 并行实现、合并、组织双轴审查与 `retro` 交付 |
+| [developer](roles/developer/AGENTS.md) | coordinator | 角色私有：`iteration-implementation`、`implement-spec`、`retro`、`writing-for-agents` | 持有 integration branch，按 `implement-spec` DAG/frontier 编排 `worker` 并行实现、合并、组织双轴审查与 `retro` 交付 |
 | [worker](roles/worker/AGENTS.md) | implementer | 角色私有：`iteration-worker`、`implement`、`tdd`、`codebase-design` | 叶节点（`spawn=[]`），在全新上下文与独立临时 worktree 中按 TDD 完成单票或单轮集中修复 |
 | [standards-reviewer](roles/standards-reviewer/AGENTS.md) | reviewer | 共享：`iteration-review`、`code-review` | 独立只读核对 integration branch 的工程规范与可维护性 |
 | [spec-reviewer](roles/spec-reviewer/AGENTS.md) | reviewer | 共享：`iteration-review`、`code-review` | 独立只读核对 integration branch 的规格与验收符合度 |

@@ -298,7 +298,7 @@ test("implementer and inspector templates separate execution from read-only revi
   assert.doesNotMatch(inspector, /review code|symbols|repository/i);
   assert.doesNotMatch(implementer, /\bL[0-3]\b/);
   const projectImplementer = readFileSync(join(PACKAGE_ROOT, ".herdr-bots/bots/implementer/AGENTS.md"), "utf8");
-  assert.match(projectImplementer, /实现|验证/);
+  assert.equal(projectImplementer, implementer);
 });
 
 test("coordinator setup installs workflow guidance and preserves workspace and personal instructions", t => {
@@ -308,7 +308,7 @@ test("coordinator setup installs workflow guidance and preserves workspace and p
   const template = readFileSync(join(PACKAGE_ROOT, "assets/templates/coordinator/AGENTS.md"), "utf8");
   assert.equal(readFileSync(shared, "utf8"), template);
   const project = readFileSync(join(PACKAGE_ROOT, ".herdr-bots/bots/coordinator/AGENTS.md"), "utf8");
-  assert.deepEqual(project.match(/\bL[0-3]\b/g), ["L0", "L1", "L2", "L3"]);
+  assert.equal(project, template);
   assert.match(template, /independently.*team leader/i);
   assert.match(template, /scope.*acceptance.*stop/i);
   assert.match(template, /one writer per shared target/i);
@@ -323,7 +323,6 @@ test("coordinator setup installs workflow guidance and preserves workspace and p
   assert.deepEqual(handoff.watcher.files, []);
   assert.equal(handoff.team, undefined);
   assert.ok(handoff.cliCommand.args.includes(shared));
-  for (const marker of ["[TASK]", "--task", "--bg --async"]) assert.ok(project.includes(marker));
   const delegated = handoff.cliCommand.context.promptFiles[0].rendered;
   for (const marker of ["--bg --async", "--rm", "bots close", "bots reply", "bots send"]) {
     assert.ok(delegated.includes(marker), marker);
