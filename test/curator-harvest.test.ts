@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
 
 const runtime = ".herdr-bots/runtime";
-const cli = resolve("skills/herdr-bots/scripts/bots.mjs");
+const packageRoot = join(import.meta.dirname, "..");
+const cli = join(packageRoot, "skills/herdr-bots/scripts/bots.mjs");
 
 function fixture(t: TestContext) {
   const home = mkdtempSync(join(tmpdir(), "hb-harvest-"));
@@ -22,8 +23,8 @@ function fixture(t: TestContext) {
   write(`${bot}/bot.jsonc`, JSON.stringify({ mode: "ro", description: "Test curator" }));
   write(`${bot}/AGENTS.md`, "Test curator");
   const tool = `${bot}/tools/harvest-records.mjs`;
-  cpSync(tool, join(home, tool));
-  cpSync(`${bot}/harvest-pi.mjs`, join(home, bot, "harvest-pi.mjs"));
+  cpSync(join(packageRoot, tool), join(home, tool));
+  cpSync(join(packageRoot, bot, "harvest-pi.mjs"), join(home, bot, "harvest-pi.mjs"));
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(GIT_|BOTS_|HC_|HERDR_BOTS_HOME)/i.test(key)));
   const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.org",
     "-c", "commit.gpgsign=false", ...args], { cwd: home, env, encoding: "utf8", timeout: 10000 }).trim();
@@ -207,6 +208,18 @@ test("a linked runtime directory cannot redirect the scanner to another workspac
   other.write(log, lines({ type: "compaction", summary: "foreign case" }));
   symlinkSync(join(other.home, runtime), join(home, runtime), "junction");
   assert.throws(() => scan(), { stdout: /Linked harvest source/ });
+});
+
+test("harvest-records rejects hard links to another workspace's records and watermark", t => {
+  const { home, scan } = fixture(t);
+  const other = fixture(t);
+  for (const source of [".scratch/round/result.md", `${runtime}/board/tasks/a/task.json`, log, `${runtime}/memory/watermark.json`]) {
+    const local = join(home, source);
+    mkdirSync(dirname(local), { recursive: true });
+    linkSync(other.write(source, '{"version":1,"timeline":[]}\n'), local);
+    assert.throws(() => scan(), { stdout: /Linked harvest source/ }, source);
+    rmSync(local);
+  }
 });
 
 test("a live Board timeline advances even if the filesystem stamp repeats", t => {

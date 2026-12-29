@@ -113,7 +113,7 @@ if (action === "find") {
   }
   const size = args.includes("--page-size") ? Number(args[args.indexOf("--page-size") + 1]) : 1200;
   console.log(JSON.stringify({ frame: { id: frames.indexOf(frame), uri: frame.uri, status: frame.status ?? "active",
-    title: frame.title, kind: frame.kind, track: frame.track, tags: frame.topics, labels: frame.labels,
+    title: frame.title, timestamp: frame.timestamp, kind: frame.kind, track: frame.track, tags: frame.topics, labels: frame.labels,
     extra_metadata: frame.tags, search_text: indexed(frame) },
     content: frame.text.slice(0, size) }));
 } else if (action === "who") {
@@ -300,13 +300,14 @@ test("hybrid ranks BM25 and cosine lists by RRF across authorized stores, includ
   const query = "恢复";
   const scope = "mv2://case/";
   seed("repo", [
-    { uri, text: "Restore backup", vector: vector(-1, 0), tags },
+    { uri, text: "Restore backup", timestamp: 0, vector: vector(-1, 0), tags },
     { uri: scope + "lex", text: "lexical first", score: 100 },
   ]);
   seed("bots/alpha", [{ uri, text: "private match", score: 1, vector: vector(-0.6, 0.8), tags }]);
   seed("bots/beta", [{ uri, text: "hidden", vector: vector(-1, 0), tags }]);
   const { data } = run({ query, scope }, enabled);
   assert.equal(data.engine, "hybrid");
+  assert.equal(data.hits[2].createdAt, "1970-01-01T00:00:00.000Z");
   assert.deepEqual(data.hits.map(h => [h.rank, h.snippet, h.bot, h.score]), [
     [1, "private match", "alpha", 2 / 62], [2, "lexical first", null, 1 / 61], [3, "Restore backup", null, 1 / 61],
   ]);
@@ -329,7 +330,7 @@ test("semantic scope and topK count only current frames from the selected layer 
     { ...candidate, uri: "mv2://case/current", vector: vector(0, 1), text: "x".repeat(200) },
   ]);
   const { data } = run({ query: "恢复", layer: "bot", scope: "mv2://case/", topK: 1, snippetChars: 120 }, enabled);
-  assert.deepEqual(data.hits.map(h => [h.uri, h.snippet]), [["mv2://case/current", "x".repeat(120)]]);
+  assert.deepEqual(data.hits.map(h => [h.uri, h.snippet, h.createdAt]), [["mv2://case/current", "x".repeat(120), null]]);
   assert.ok(calls().every(args => args[1].endsWith("alpha.mv2")));
 });
 

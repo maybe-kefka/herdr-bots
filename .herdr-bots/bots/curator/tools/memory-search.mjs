@@ -2,11 +2,22 @@
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { embed, hasEmbedding } from "../embeddings.mjs";
-import { memoryStores, memvidEnv, missingFrame } from "../memory-stores.mjs";
+import { MAX_BODY_CHARS, memoryStores, memvidEnv, missingFrame } from "../memory-stores.mjs";
+
+const TOP_K = { min: 1, max: 15, default: 5 };
+const SNIPPET_CHARS = { min: 120, max: 1200, default: 480 };
+const TIMELINE_PREVIEW_CHARS = 240;
+const ERROR_CHARS = 500;
+const READ_TIMEOUT_MS = 5000;
+const RRF_CONSTANT = 60;
+
+function bounded(value, limits) {
+  return Math.max(limits.min, Math.min(limits.max, value ?? limits.default));
+}
 
 function memvid(args) {
   const stdout = execFileSync("memvid", [...args, "--json"], {
-    encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "pipe"], env: memvidEnv(),
+    encoding: "utf8", timeout: READ_TIMEOUT_MS, stdio: ["ignore", "pipe", "pipe"], env: memvidEnv(),
   });
   return JSON.parse(stdout);
 }
@@ -20,7 +31,7 @@ function view(stores, uri) {
   for (const { layer, bot, file } of stores) {
     let result;
     try {
-      result = memvid(["view", file, "--uri", uri, "--page-size", "1500"]);
+      result = memvid(["view", file, "--uri", uri, "--page-size", String(MAX_BODY_CHARS)]);
     } catch (error) {
       if (missingFrame(error.stderr, uri)) continue;
       throw error;
@@ -41,7 +52,7 @@ function timeline(stores, topK) {
     const recent = memvid(["timeline", file, "--reverse", "--limit", String(topK)]);
     return recent.map(entry => ({
       layer, bot, frameId: entry.frame_id, uri: entry.uri, timestamp: entry.timestamp,
-      preview: clean(entry.preview).slice(0, 240),
+      preview: clean(entry.preview).slice(0, TIMELINE_PREVIEW_CHARS),
     }));
   });
   entries.sort((a, b) => b.timestamp - a.timestamp);
@@ -70,21 +81,20 @@ function semanticHits({ layer, bot, file }, vector, { scope, topK, snippetChars 
   const hits = [];
   for (const { frame_id, distance } of neighbors(file, vector, topK)) {
     if (!Number.isSafeInteger(frame_id) || frame_id < 0 || !Number.isFinite(distance) || distance < 0) continue;
-    const { frame, content } = memvid(["view", file, "--frame-id", String(frame_id), "--page-size", "1500"]);
+    const { frame, content } = memvid(["view", file, "--frame-id", String(frame_id), "--page-size", String(MAX_BODY_CHARS)]);
     if (frame?.id !== frame_id || frame.status !== "active" || !frame.uri || !hasEmbedding(frame)) continue;
     if (scope && !frame.uri.startsWith(scope)) continue;
     // memvid returns Euclidean distance between unit vectors.
     hits.push({
       layer, bot, uri: frame.uri, title: frame.title, score: 1 - distance ** 2 / 2,
-      track: frame.track ?? null, createdAt: frame.timestamp == null ? null : new Date(frame.timestamp * 1000).toISOString(),
+      track: frame.track ?? null,
+      createdAt: frame.timestamp === null || frame.timestamp === undefined ? null : new Date(frame.timestamp * 1000).toISOString(),
       snippet: clean(content || frame.search_text).slice(0, snippetChars),
     });
     if (hits.length === topK) break;
   }
   return hits;
 }
-
-const rrfConstant = 60;
 
 // Tantivy can return multiple chunks of the same frame, including indexed metadata.
 function topHits(hits, topK) {
@@ -104,7 +114,7 @@ function fuse(lexical, semantic) {
     for (const [key, hit] of list) {
       rank++;
       if (!merged.has(key)) merged.set(key, { ...hit, score: 0 });
-      merged.get(key).score += 1 / (rrfConstant + rank);
+      merged.get(key).score += 1 / (RRF_CONSTANT + rank);
     }
   }
   return [...merged.values()].sort((a, b) => b.score - a.score);
@@ -152,8 +162,10 @@ export default (s) => ({
     layer: s.enum(["all", "repo", "bot"]).optional("all").describe("Shared, private or both stores."),
     bot: s.string().optional().describe("Private store owner. Only curator and direct operators can select another Bot."),
     scope: s.string().optional().describe("URI prefix for search, e.g. mv2://case/."),
-    topK: s.integer().optional(5).describe("Maximum results across stores (1 to 15)."),
-    snippetChars: s.integer().optional(480).describe("Search snippet length (120 to 1200 characters)."),
+    topK: s.integer().optional(TOP_K.default)
+      .describe(`Maximum results across stores (${TOP_K.min} to ${TOP_K.max}).`),
+    snippetChars: s.integer().optional(SNIPPET_CHARS.default)
+      .describe(`Search snippet length (${SNIPPET_CHARS.min} to ${SNIPPET_CHARS.max} characters).`),
     query: s.string().optional().describe("Keywords or error text required for search."),
   }, { additionalProperties: false }),
 
@@ -163,8 +175,8 @@ export default (s) => ({
     const uri = input.uri?.trim();
     if (action === "search" && !query) throw new Error("A non-empty query is required.");
     if (action === "view" && !uri) throw new Error("A frame URI is required.");
-    const topK = Math.max(1, Math.min(15, input.topK ?? 5));
-    const snippetChars = Math.max(120, Math.min(1200, input.snippetChars ?? 480));
+    const topK = bounded(input.topK, TOP_K);
+    const snippetChars = bounded(input.snippetChars, SNIPPET_CHARS);
     const stores = memoryStores(ctx.home, input).filter(store => existsSync(store.file));
     if (!stores.length) return { ok: true, empty: true, hits: [], note: "Memory store not initialized." };
     try {
@@ -173,7 +185,7 @@ export default (s) => ({
       return search(stores, { query, scope: input.scope?.trim(), topK, snippetChars });
     } catch (error) {
       if (error.code === "ENOENT") return { ok: false, unavailable: true, note: "memvid CLI not found in PATH." };
-      return { ok: false, error: (error.stderr?.trim() || error.message).slice(0, 500) };
+      return { ok: false, error: (error.stderr?.trim() || error.message).slice(0, ERROR_CHARS) };
     }
   },
 });

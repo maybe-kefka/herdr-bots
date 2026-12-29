@@ -4,18 +4,24 @@ import { closeSync, existsSync, mkdirSync, openSync, rmSync, writeFileSync } fro
 import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { embed, hasEmbedding, model } from "./embeddings.mjs";
-import { memoryStores, memvidEnv, missingFrame } from "./memory-stores.mjs";
+import { MAX_BODY_CHARS, memoryStores, memvidEnv, missingFrame } from "./memory-stores.mjs";
 
 const kinds = {
   case: ["troubleshooting", "case"],
   decision: ["decisions", "decision"],
   evicted: ["evicted-l1", "rule"],
 };
-const writeFlags = ["--lock-timeout", "2000"];
+const WRITE_TIMEOUT_MS = 10_000;
+const NUDGE_DELAY_MS = 500;
+const CORRECTION_BOOST = "2.0";
+const LOCK_TIMEOUT_MS = 2000;
+const writeFlags = ["--lock-timeout", String(LOCK_TIMEOUT_MS)];
 
 function bodyText(value) {
   const body = value.trim();
-  if (!body || body.includes("\0") || [...body].length > 1500) throw new Error("Expected 1 to 1500 characters of text.");
+  if (!body || body.includes("\0") || [...body].length > MAX_BODY_CHARS) {
+    throw new Error(`Expected 1 to ${MAX_BODY_CHARS} characters of text.`);
+  }
   return body;
 }
 
@@ -53,7 +59,7 @@ export function storeOperation(home, input) {
 function memvid(file, action, { args = [], body, missingUri } = {}) {
   const json = action !== "create" && action !== "nudge";
   const result = spawnSync("memvid", [action, file, ...(json ? ["--json"] : []), ...args], {
-    input: body, encoding: "utf8", timeout: 10000, env: memvidEnv(),
+    input: body, encoding: "utf8", timeout: WRITE_TIMEOUT_MS, env: memvidEnv(),
   });
   if (result.error) throw result.error;
   if (result.status !== 0) {
@@ -89,7 +95,7 @@ function ingest({ file, body, args }, vector) {
 
 function put({ store, uri, body, title, track, kind, tags }) {
   const file = store.file;
-  const current = memvid(file, "view", { args: ["--uri", uri, "--page-size", "1500"], missingUri: uri });
+  const current = memvid(file, "view", { args: ["--uri", uri, "--page-size", String(MAX_BODY_CHARS)], missingUri: uri });
   const frame = current?.frame;
   const same = frame?.status === "active" && frame.uri === uri && frame.title === title && frame.track === track &&
     frame.kind === kind && current.content === body && Object.entries(tags).every(([k, v]) => frame.extra_metadata?.[k] === v);
@@ -103,7 +109,7 @@ function put({ store, uri, body, title, track, kind, tags }) {
 }
 
 function correct({ store, body, source, topics }) {
-  const args = ["--source", source, "--boost", "2.0", ...writeFlags];
+  const args = ["--source", source, "--boost", CORRECTION_BOOST, ...writeFlags];
   if (topics) args.push("--topics", topics);
   args.push("--", body);
   const result = memvid(store.file, "correct", { args });
@@ -138,7 +144,7 @@ async function checkWriter(file) {
   let { locked } = memvid(file, "who");
   if (locked === true) {
     memvid(file, "nudge");
-    await delay(500);
+    await delay(NUDGE_DELAY_MS);
     locked = memvid(file, "who").locked;
   }
   if (locked !== false) throw new Error("Active memvid writer or unknown lock state.");

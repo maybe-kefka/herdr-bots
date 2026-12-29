@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
 
-const cli = resolve("skills/herdr-bots/scripts/bots.mjs");
+const packageRoot = join(import.meta.dirname, "..");
+const cli = join(packageRoot, "skills/herdr-bots/scripts/bots.mjs");
 const tool = "bots/curator/tools/audit-l1.mjs";
 
 function fixture(t: TestContext) {
@@ -18,18 +19,24 @@ function fixture(t: TestContext) {
     writeFileSync(file, text);
   }
   write(join(meta, "bots/curator/bot.jsonc"), "{}");
-  const source = resolve(".herdr-bots", tool);
+  const source = join(packageRoot, ".herdr-bots", tool);
   write(join(meta, tool), readFileSync(source, "utf8"));
   function local(dir: string, text: string) {
     write(join(meta, dir, "AGENTS.local.md"), text);
   }
-  function audit(action: "show" | "run" = "run") {
-    const result = spawnSync(process.execPath, [cli, "tools", action, "audit-l1", "--bot", "curator",
-      "--home", home, "--mode", "ro", "--json"], { cwd: root, encoding: "utf8", timeout: 10000 });
-    assert.equal(result.status, 0, result.stderr + result.stdout);
-    return JSON.parse(result.stdout);
+  function register(repo: string, content: string) {
+    const result = spawnSync(process.execPath, [cli, "repo", "write", "--home", home, "--repo", repo,
+      "--file", "AGENTS.local.md", "--content", content], {
+      cwd: repo, encoding: "utf8", timeout: 10000,
+    });
+    assert.equal(result.status, 0, result.stderr);
   }
-  return { audit, root, home, meta, local, write };
+  function audit(action: "show" | "run" = "run", ...args: string[]) {
+    const output = execFileSync(process.execPath, [cli, "tools", action, "audit-l1", "--bot", "curator",
+      "--home", home, "--mode", "ro", "--json", ...args], { cwd: root, encoding: "utf8", timeout: 10000 });
+    return JSON.parse(output);
+  }
+  return { audit, root, home, meta, local, write, register };
 }
 
 test("audit-l1 discovery exposes read-only metadata and leaves the workspace untouched", t => {
@@ -110,20 +117,48 @@ test("audit-l1 resolves backticked repository references from the workspace and 
 });
 
 test("registered repo paths are checked against the target checkout even when the workspace differs", t => {
-  const { audit, home, root, write } = fixture(t);
+  const { audit, home, root, write, register } = fixture(t);
   const repo = join(root, "target repo");
   write(join(repo, "src/target.ts"), "");
   write(join(home, "src/workspace.ts"), "");
-  const result = spawnSync(process.execPath, [cli, "repo", "write", "--home", home, "--repo", repo,
-    "--file", "AGENTS.local.md", "--content", "`src/target.ts`\n`src/workspace.ts`"], {
-    cwd: repo, encoding: "utf8", timeout: 10000,
-  });
-  assert.equal(result.status, 0, result.stderr);
-  const { files } = audit().data;
+  register(repo, "`src/target.ts`\n`src/workspace.ts`");
+  const { files } = audit("run", "--cwd", repo).data;
   assert.equal(files[0].subject, "repo");
   assert.deepEqual(files[0].findings, [
     { line: 2, kind: "missing-path", reference: "src/workspace.ts" },
   ]);
+});
+
+test("repo references need a confirmed root even when two existing checkouts share a registration", t => {
+  const { audit, root, home, register, write } = fixture(t);
+  const repo = join(root, "my--repo");
+  const nested = join(root, "my", "repo");
+  write(join(repo, "src/target.ts"), "");
+  write(join(nested, "src/other.ts"), "");
+  write(join(home, "src/other.ts"), "");
+  register(repo, "`src/target.ts`\n`src/other.ts`\n`bots ls` and `bots coord`");
+  const command = { line: 3, kind: "unknown-command", reference: "bots coord" };
+  const pending = [
+    { line: 1, kind: "unverified-path", reference: "src/target.ts" },
+    { line: 2, kind: "unverified-path", reference: "src/other.ts" },
+    command,
+  ];
+  assert.deepEqual(audit().data.files[0].findings, pending);
+  const check = (...repoRoots: string[]) => audit("run", "--input", JSON.stringify({ repoRoots })).data.files[0].findings;
+  assert.deepEqual(check(repo, nested), pending);
+  assert.deepEqual(check(repo), [
+    { line: 2, kind: "missing-path", reference: "src/other.ts" },
+    command,
+  ]);
+});
+
+test("audit-l1 rejects a local rule aliased to another workspace", t => {
+  const { audit, meta } = fixture(t);
+  const other = fixture(t);
+  other.local("bots/curator", "`src/private.ts`");
+  const path = "bots/curator/AGENTS.local.md";
+  linkSync(join(other.meta, path), join(meta, path));
+  assert.throws(() => audit(), { stdout: /Linked audit source/ });
 });
 
 test("audit-l1 omits command arguments and private prose from findings", t => {

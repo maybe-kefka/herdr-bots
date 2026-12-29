@@ -1,8 +1,9 @@
 /// <reference path="../../../runtime/types/tool.d.ts" />
 import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { isAbsolute, join } from "node:path";
 
+const CLI_TIMEOUT_MS = 5000;
 const limits = {
   bot: { softLimit: 2800, hardLimit: 3500 },
   repo: { softLimit: 3200, hardLimit: 4000 },
@@ -20,6 +21,7 @@ function directories(home, dir) {
 }
 
 function* subjects(home) {
+  if (lstatSync(join(home, ".herdr-bots")).isSymbolicLink()) throw new Error("Linked audit source rejected.");
   const under = name => directories(home, ".herdr-bots/" + name);
   for (const dir of [...under("bots"), ...under("bots.local")]) yield { subject: "bot", dir };
   for (const dir of under("repos")) yield { subject: "repo", dir };
@@ -35,12 +37,16 @@ function measure(subject, bytes) {
   return { bytes, softLimit, hardLimit, budget };
 }
 
-function cliCommands() {
+function cli(...args) {
   // Ask the same packaged CLI that launched this tool, independent of PATH.
   if (process.argv[2] !== "tools") throw new Error("Run audit-l1 via bots tools run.");
-  const help = execFileSync(process.execPath, [process.argv[1], "--help"], {
-    encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "pipe"],
+  return execFileSync(process.execPath, [process.argv[1], ...args], {
+    encoding: "utf8", timeout: CLI_TIMEOUT_MS, stdio: ["ignore", "pipe", "pipe"],
   });
+}
+
+function cliCommands() {
+  const help = cli("--help");
   const commands = new Set();
   for (const [, names] of help.matchAll(/^  ([a-z][a-z0-9_|-]*)\s/gm)) {
     for (const name of names.split("|")) commands.add(name);
@@ -49,15 +55,28 @@ function cliCommands() {
   return commands;
 }
 
-// Repo registrations encode the canonical checkout path in the directory name.
-function registeredRoot(dir, home) {
-  const encoded = basename(dir);
-  if (!encoded.startsWith("--") || !encoded.endsWith("--")) return home;
-  const parts = encoded.slice(2, -2).split("--");
-  if (parts.some(part => !part || part === "." || part === "..")) return home;
-  if (process.platform !== "win32") return join("/", ...parts);
-  const [drive, ...rest] = parts;
-  return /^[a-z]$/i.test(drive) ? join(drive + ":/", ...rest) : home;
+// A registration name can represent multiple checkouts. Only use forward CLI
+// resolutions from the invocation context and operator-supplied directories.
+function registeredRoots({ home, cwd }, repoRoots) {
+  const roots = new Map();
+  const candidates = new Set(repoRoots);
+  if (cwd !== home) candidates.add(cwd);
+  for (const target of candidates) {
+    if (!isAbsolute(target)) throw new Error("Expected absolute directories in repoRoots.");
+    const option = target === cwd && !repoRoots.includes(target) ? "--cwd" : "--repo";
+    let context;
+    try {
+      context = JSON.parse(cli("repo", "path", option, target, "--home", home, "--json"));
+    } catch {
+      // The CLI skips implicit targets inside the workspace.
+      continue;
+    }
+    const { exists, dir, repoRoot } = context;
+    if (!exists || !lstatSync(repoRoot, { throwIfNoEntry: false })?.isDirectory()) continue;
+    const conflict = roots.has(dir) && roots.get(dir) !== repoRoot;
+    roots.set(dir, conflict ? null : repoRoot);
+  }
+  return roots;
 }
 
 function repoPath(code) {
@@ -73,8 +92,8 @@ function checkReferences(text, commands, root) {
   for (const [index, line] of text.split(/\r?\n/).entries()) {
     for (const [, code] of line.matchAll(/`([^`]+)`/g)) {
       const reference = repoPath(code);
-      if (!reference || existsSync(join(root, reference))) continue;
-      findings.push({ line: index + 1, kind: "missing-path", reference });
+      if (!reference || (root && existsSync(join(root, reference)))) continue;
+      findings.push({ line: index + 1, kind: root ? "missing-path" : "unverified-path", reference });
     }
     for (const [, name] of line.matchAll(/(?<![\w.-])bots[ \t]+([\w-]+)/g)) {
       if (name.startsWith("-") || commands.has(name)) continue;
@@ -88,16 +107,23 @@ export default (s) => ({
   name: "audit-l1",
   description: "Audit workspace AGENTS.local.md files for byte limits, missing paths and unknown bots commands.",
   mode: "ro",
-  inputSchema: s.object({}, { additionalProperties: false }),
-  run(_input, { home }) {
+  inputSchema: s.object({
+    repoRoots: s.array(s.string()).optional([]).describe("Absolute target directories to verify alongside the external cwd."),
+  }, { additionalProperties: false }),
+  run({ repoRoots }, ctx) {
+    const { home } = ctx;
+    let roots;
     const commands = cliCommands();
     const files = [];
     for (const { subject, dir } of subjects(home)) {
       const path = dir + "/AGENTS.local.md";
       const file = join(home, path);
-      if (!lstatSync(file, { throwIfNoEntry: false })?.isFile()) continue;
+      const stat = lstatSync(file, { throwIfNoEntry: false });
+      if (!stat?.isFile()) continue;
+      if (stat.nlink !== 1) throw new Error(`Linked audit source rejected: ${path}`);
       const content = readFileSync(file);
-      const root = subject === "repo" ? registeredRoot(dir, home) : home;
+      if (subject === "repo") roots ??= registeredRoots(ctx, repoRoots);
+      const root = subject === "repo" ? roots.get(join(home, dir)) : home;
       const findings = checkReferences(content.toString("utf8"), commands, root);
       files.push({ subject, path, ...measure(subject, content.length), findings });
     }

@@ -1,13 +1,21 @@
 import { createHash } from "node:crypto";
 import { closeSync, openSync, readSync } from "node:fs";
 
+const ARG_SUMMARY_CHARS = 120;
+const RETRY_THRESHOLD = 3;
+const MIN_USER_TURNS = 3;
+const USER_DIRECTIVE_CHARS = 500;
+const FINAL_TURNS = 2;
+const ASSISTANT_CHARS = 800;
+const ERROR_CHARS = 400;
+const READ_CHUNK_BYTES = 64 * 1024;
 const ARG_KEYS = ["command", "cmd", "path", "file_path", "filePath", "file", "pattern", "query", "url", "target", "title", "message", "prompt"];
 
 function argsSummary(call) {
   const args = call.arguments ?? call.input ?? call.args ?? {};
   const key = ARG_KEYS.find(key => args[key]);
   const arg = typeof args === "string" ? args : args[key] ?? Object.values(args)[0];
-  return String(Array.isArray(arg) ? arg.join(" ") : arg ?? "").trim().replace(/\s+/g, " ").slice(0, 120);
+  return String(Array.isArray(arg) ? arg.join(" ") : arg ?? "").trim().replace(/\s+/g, " ").slice(0, ARG_SUMMARY_CHARS);
 }
 
 function text(content) {
@@ -30,23 +38,23 @@ function toolCall(call, state, page) {
   const key = createHash("sha256").update(description.replace(/\b\d+\b/g, "#")).digest("hex");
   state.attempt = state.lastCall === key ? state.attempt + 1 : 1;
   state.lastCall = key;
-  if (state.attempt === 3) page.events.push(`retry ×3 ${description}`);
+  if (state.attempt === RETRY_THRESHOLD) page.events.push(`retry ×${RETRY_THRESHOLD} ${description}`);
 }
 
 function userTurn(content, state, page) {
-  if (++state.turns >= 3) state.active = true;
+  if (++state.turns >= MIN_USER_TURNS) state.active = true;
   const directive = text(content);
   if (!directive || /^(diff --git |@@ |--- a\/|FAIL |Traceback \(|npm (?:err!|error) )/i.test(directive)) return;
-  const excerpt = directive.slice(0, 500);
+  const excerpt = directive.slice(0, USER_DIRECTIVE_CHARS);
   const correction = /不对|纠正|错误|应该|wrong|instead|correction/i.test(excerpt);
-  if (directive.length <= 500 || correction) page.events.push(`user ${excerpt}`);
+  if (directive.length <= USER_DIRECTIVE_CHARS || correction) page.events.push(`user ${excerpt}`);
 }
 
 function assistantTurn(message, state, page) {
   state.model = message.model ?? state.model;
   state.costUsd += cost(message.usage ?? message);
   const conclusion = text(message.content);
-  if (conclusion) page.finals = [...page.finals.slice(-1), `assistant ${conclusion.slice(0, 800)}`];
+  if (conclusion) page.finals = [...page.finals, `assistant ${conclusion.slice(0, ASSISTANT_CHARS)}`].slice(-FINAL_TURNS);
   for (const block of Array.isArray(message.content) ? message.content : []) {
     if (["toolCall", "tool_call", "tool_use"].includes(block?.type)) toolCall(block, state, page);
   }
@@ -78,7 +86,7 @@ function record(entry, state, page) {
     if (message.isError === true || message.is_error === true) {
       state.active = true;
       const call = pending?.description ?? previousCall(page, pending?.offset, id) ?? message.toolName ?? message.tool_name ?? "tool";
-      page.events.push(`error ${call} ${text(content).slice(0, 400)}`);
+      page.events.push(`error ${call} ${text(content).slice(0, ERROR_CHARS)}`);
     }
   }
 }
@@ -87,7 +95,7 @@ function record(entry, state, page) {
 function* completeLines(fd, offset, end) {
   const chunks = [];
   while (offset < end) {
-    const buffer = Buffer.allocUnsafe(Math.min(65536, end - offset));
+    const buffer = Buffer.allocUnsafe(Math.min(READ_CHUNK_BYTES, end - offset));
     const count = readSync(fd, buffer, 0, buffer.length, offset);
     if (!count) break;
     const chunk = buffer.subarray(0, count);

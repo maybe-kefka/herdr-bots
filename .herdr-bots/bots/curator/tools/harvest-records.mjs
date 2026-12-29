@@ -1,12 +1,19 @@
+/// <reference path="../../../runtime/types/tool.d.ts" />
 import { spawnSync } from "node:child_process";
 import { lstatSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { harvestPi } from "../harvest-pi.mjs";
 
 const RUNTIME = ".herdr-bots/runtime";
+const DIGEST_BYTES = 48_000;
+const BOARD_TITLE_CHARS = 500;
+const BOARD_EVENT_CHARS = 1000;
+const GIT_TIMEOUT_MS = 10_000;
+const GIT_BUFFER_BYTES = 16 * 1024 * 1024;
+const COMMITS_PER_BATCH = 64;
 
 class Digest {
-  remaining = 48000;
+  remaining = DIGEST_BYTES;
   text = "";
   overflow = [];
 
@@ -38,14 +45,21 @@ class Digest {
   }
 }
 
+function localStat(path, source) {
+  const stat = lstatSync(path, { throwIfNoEntry: false });
+  if (stat?.isSymbolicLink() || (stat?.isFile() && stat.nlink !== 1)) {
+    throw new Error(`Linked harvest source rejected: ${source}`);
+  }
+  return stat;
+}
+
 function localEntry(home, relative) {
   let path = home;
   let stat;
   for (const part of relative.split("/")) {
     path = join(path, part);
-    stat = lstatSync(path, { throwIfNoEntry: false });
+    stat = localStat(path, relative);
     if (!stat) return;
-    if (stat.isSymbolicLink()) throw new Error(`Linked harvest source rejected: ${relative}`);
   }
   return stat;
 }
@@ -59,7 +73,9 @@ function filesUnder(home, root, accepts) {
       if (!entry.isFile() || !accepts.test(key)) continue;
       const source = `${root}/${key}`;
       const path = join(home, source);
-      const { size, mtimeMs } = lstatSync(path);
+      const stat = localStat(path, source);
+      if (!stat?.isFile()) continue;
+      const { size, mtimeMs } = stat;
       files.push({ path, source, key, stamp: { size, mtimeMs } });
     }
   }
@@ -91,7 +107,7 @@ function scratch(file, marks, output) {
 function eventSummary(event) {
   const { id, kind, action, name, outcome, status, itemId, text, message, prompt, error, title } = event;
   return [id, kind, action, name, outcome, status, itemId, error, text ?? message ?? prompt ?? title]
-    .filter(Boolean).join(" ").slice(0, 1000);
+    .filter(Boolean).join(" ").slice(0, BOARD_EVENT_CHARS);
 }
 
 function board(file, marks, output) {
@@ -103,7 +119,7 @@ function board(file, marks, output) {
   if (output.defer(file.source)) return;
   const { title, status, timeline } = JSON.parse(readFileSync(file.path, "utf8"));
   const start = previous?.lastEventId ? timeline.findIndex(event => event.id === previous.lastEventId) + 1 : 0;
-  const heading = `${file.source} ${String(title).slice(0, 500)} (${status})\n`;
+  const heading = `${file.source} ${String(title).slice(0, BOARD_TITLE_CHARS)} (${status})\n`;
   if ((start < timeline.length || previous?.status !== status) && !output.add(heading)) {
     output.overflow.push(file.source);
     return;
@@ -121,10 +137,10 @@ function board(file, marks, output) {
 
 function gitHistory(home, marks, output) {
   const gitDir = lstatSync(join(home, ".git"), { throwIfNoEntry: false });
-  if (!gitDir || gitDir.isSymbolicLink()) return;
+  if (!gitDir || gitDir.isSymbolicLink() || (gitDir.isFile() && gitDir.nlink !== 1)) return;
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
   const git = (...args) => spawnSync("git", ["--git-dir=.git", ...args], {
-    cwd: home, encoding: "utf8", timeout: 10000, maxBuffer: 16 * 1024 * 1024,
+    cwd: home, encoding: "utf8", timeout: GIT_TIMEOUT_MS, maxBuffer: GIT_BUFFER_BYTES,
     env: { ...env, GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "", GIT_TERMINAL_PROMPT: "0" },
   });
   const current = git("rev-parse", "--verify", "--quiet", "HEAD").stdout?.trim();
@@ -135,10 +151,9 @@ function gitHistory(home, marks, output) {
   const { head } = cursor;
   const base = marks.lastGitHead;
   const range = ancestor(base) ? `${base}..${head}` : head;
-  const batch = 64;
-  for (let skip = cursor.skip; ; skip += batch) {
+  for (let skip = cursor.skip; ; skip += COMMITS_PER_BATCH) {
     const log = git("log", "--format=%x00%H %s", "--stat", "--no-color", "--no-decorate", "--no-notes",
-      "--no-ext-diff", "--no-textconv", `--skip=${skip}`, `--max-count=${batch}`, range, "--");
+      "--no-ext-diff", "--no-textconv", `--skip=${skip}`, `--max-count=${COMMITS_PER_BATCH}`, range, "--");
     if (log.status !== 0) throw new Error("Unable to read workspace Git history");
     const commits = log.stdout.split("\0").slice(1);
     const offset = output.excerpt("git", commits.join(""), skip === cursor.skip ? cursor.offset : 0);
@@ -146,7 +161,7 @@ function gitHistory(home, marks, output) {
       marks.gitPage = { head, skip, offset };
       return;
     }
-    if (commits.length < batch) break;
+    if (commits.length < COMMITS_PER_BATCH) break;
   }
   delete marks.gitPage;
   marks.lastGitHead = head;
@@ -173,7 +188,7 @@ function harvest(home) {
 
 export default s => ({
   name: "harvest-records",
-  description: "Summarize new workspace evidence and propose the next harvest watermark for curator review.",
+  description: `Summarize new workspace evidence in up to ${DIGEST_BYTES} bytes and propose the next harvest watermark.`,
   mode: "ro",
   inputSchema: s.object({}, { additionalProperties: false }),
   run(_input, ctx) {

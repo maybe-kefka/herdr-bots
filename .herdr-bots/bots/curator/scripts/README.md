@@ -36,6 +36,8 @@ printf '%s' '{"kind":"query","text":"如何恢复删除的文件？"}' |
 
 ## 工作区检索与回填
 
+部署 Bot 或 Team 的 `memory-search.mjs` 单行转出入口时，同步复制完整的 `.herdr-bots/bots/curator/` 并保留相对目录结构。工具发现和执行都从该目录加载共享实现。
+
 `memory-write` 和 `memory-search` 使用 PATH 中的 memvid 2.0.140。助手只在实际检索或需要为正文生成向量时启动。工具为每个 memvid 子进程设置 `MEMVID_OFFLINE=1` 和 `MEMVID_TELEMETRY=0`，所有 `memvid find` 调用固定 `--mode lex`。日常操作在已选定工作区的会话执行。
 
 ```bash

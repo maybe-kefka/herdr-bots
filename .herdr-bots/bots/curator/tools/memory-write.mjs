@@ -51,6 +51,7 @@ function commitWatermark(home, next) {
 }
 
 const backupLimit = 20;
+const BACKUP_SUBJECT_CHARS = 130;
 const backupName = /^\d{4}-\d\d-\d\dT[\d.-]+Z-[\w.-]+-[\da-f-]{36}-(AGENTS|memory)\.local\.md$/;
 
 function backupSource(home, path) {
@@ -80,7 +81,7 @@ function backupOperation(home, { path }) {
   backupSource(home, path);
   const parts = path.split("/");
   const file = parts.at(-1);
-  const subject = parts.slice(1, -1).join("-").replace(/[^\w.-]/g, "_").slice(0, 130);
+  const subject = parts.slice(1, -1).join("-").replace(/[^\w.-]/g, "_").slice(0, BACKUP_SUBJECT_CHARS);
   const time = new Date().toISOString().replaceAll(":", "-");
   const nameOnDisk = `${time}-${subject}-${randomUUID()}-${file}`;
   const destination = memoryFile(home, "backups", nameOnDisk);
@@ -149,7 +150,7 @@ export default s => ({
       if (nextWatermark) validateWatermark(ctx.home, nextWatermark);
       const plan = operations.map(input => input.action === "backup"
         ? backupOperation(ctx.home, input) : storeOperation(ctx.home, input));
-      if (plan.filter(item => item.action === "backup").length > backupLimit) throw new Error("At most 20 backups per batch.");
+      if (plan.filter(item => item.action === "backup").length > backupLimit) throw new Error(`At most ${backupLimit} backups per batch.`);
       const results = [];
       if (dryRun) return { committed: false, results };
       for (const operation of plan) {

@@ -1,6 +1,9 @@
 import { lstatSync } from "node:fs";
 import { join } from "node:path";
 
+// A single view page must cover the longest body accepted by the writer.
+export const MAX_BODY_CHARS = 1500;
+
 // Validate every existing component, including dangling links and files with a second name.
 // New stores can use the same path before creation. This function never creates directories.
 export function memoryFile(home, ...names) {
