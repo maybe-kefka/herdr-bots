@@ -136,9 +136,12 @@ export default {
         Origin: baseUrl,
         "Content-Type": "application/json",
         ...(options.headers ?? {}),
+        // The next Board starts on this worker's port before fetch can retire idle sockets.
+        Connection: "close",
       },
     });
     const text = await res.text();
+    assert.equal(res.headers.get("connection"), "close", "Board connections must end before the fixture reuses its port");
     let json: any = null;
     try { json = JSON.parse(text); } catch { /* ignore */ }
     return { status: res.status, json, text };
