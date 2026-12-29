@@ -479,8 +479,8 @@ test("failed task owner launch surfaces failure state on card and detail modal a
   env.click(card);
   const detail = await waitFor("detail failure banner", () =>
     env.findByAttribute("data-task-launch-failure", "true"), 8000);
-  assert.match(detail.textContent, /127|delivery=failed/);
-  assert.match(detail.textContent, /No such file or directory/);
+  assert.match(detail.textContent, /t9951.*delivery=failed.*退出码 127/);
+  assert.doesNotMatch(detail.textContent, /No such file or directory/);
 
   const retryBtn = env.findByAttribute("data-task-retry-button", "true")!;
   assert.ok(retryBtn);

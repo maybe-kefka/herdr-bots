@@ -1,4 +1,4 @@
-import { assertTaskEventNever, assertTaskRoleNever } from "../../../board/shared/tasks.js";
+import { assertTaskEventNever, assertTaskRoleNever, isTaskTerminalOutputVisible } from "../../../board/shared/tasks.js";
 import type {
   TaskOwnerRole, TaskRecord, TaskTimelineEvent, TaskWorkerRole,
 } from "../../entities/task/types.js";
@@ -135,9 +135,9 @@ function workerFloor(task: TaskRecord, role: TaskWorkerRole): TaskFloor {
 export function buildTaskFloors(task: TaskRecord): TaskFloor[] {
   const floors: TaskFloor[] = [];
   for (const role of task.roles) {
+    if (!isTaskTerminalOutputVisible(role)) continue;
     if (role.role === "owner") {
-      // 常驻 Owner 与其他任务共享终端，绝不能把其原文或输出流混入单条任务时间线。
-      if (role.session === "per-task") floors.push(ownerFloor(task, role));
+      floors.push(ownerFloor(task, role));
       continue;
     }
     if (role.role === "worker") {

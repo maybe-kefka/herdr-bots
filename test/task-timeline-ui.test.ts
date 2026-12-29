@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { bindTaskWorker, recordTaskWorkerReply } from "../dist/board/store/index.js";
+import { bindTaskWorker, recordTaskWorkerReply, taskStorePath } from "../dist/board/store/index.js";
+import type { TaskRecord } from "../dist/board/shared/tasks.js";
 import { createOfflineUi, waitFor } from "./support/offline-ui-harness.mjs";
 
 function writeBot(home: string, name: string, spec: Record<string, unknown>) {
@@ -183,6 +184,84 @@ test("resident owners across multiple tasks stay isolated and never stream share
   assert.equal(secondModal.textContent.includes("任务甲专属回复"), false, "tasks remain isolated");
   assert.equal(streamRequests(fixture, "t9911").length, 0);
 });
+
+test("per-task launch failures retain one cleaned terminal excerpt across snapshot refreshes", async t => {
+  const fixture = await createOfflineUi(t, { viewportWidth: 1400, launchTerminal });
+  const { fake, work } = fixture;
+  setupHandlers(fixture);
+  const task = await createTask(fixture, {
+    title: "独占任务启动失败", prompt: "路由", handler: "router", workspace: work,
+  });
+  await openTasks(fixture);
+  fake.update(state => {
+    const terminal = state.terminals.find(entry => entry.address === "t9933");
+    Object.assign(terminal, { state: "finished", exit_code: 127, output: "\x1b[31mROUTER_FAILURE\x1b[0m\n" });
+  });
+  const modal = await openTaskDetail(fixture, task.id);
+  await waitFor("per-task failure excerpt", () => modal.textContent.includes("ROUTER_FAILURE"), 8000);
+  assert.equal((await api(fixture, "/api/terminals?scope=all")).status, 200);
+  const response = await api(fixture, `/api/tasks/${task.id}`);
+  assert.equal(response.status, 200, response.text);
+  const failures = response.json.timeline.filter(event => event.kind === "launch_failed");
+  assert.equal(failures.length, 1);
+  assert.match(failures[0].message, /t9933.*退出码 127.*：ROUTER_FAILURE$/);
+  assert.equal(fake.logs().filter(entry => entry.cmd === "read" && entry.args.includes("t9933")).length, 1);
+});
+
+for (const { failure, exitCode, reason } of [
+  { failure: "delivery failure", exitCode: null, reason: "delivery=failed" },
+  { failure: "abnormal exit", exitCode: 73, reason: "退出码 73" },
+]) {
+  test(`shared resident ${failure} stays isolated across task records, HTTP, SSE and details`, async t => {
+    const fixture = await createOfflineUi(t, { viewportWidth: 1400, launchTerminal });
+    const { env, fake, work } = fixture;
+    setupHandlers(fixture);
+    await openTasks(fixture);
+    const ids: string[] = [];
+    for (const title of ["常驻任务甲", "常驻任务乙"]) {
+      const task = await createTask(fixture, { title, prompt: title, handler: "supervisor", workspace: work });
+      const owner = task.roles.find(role => role.role === "owner" && role.active);
+      assert.equal(owner.session, "resident");
+      assert.equal(owner.terminalId, "t9911");
+      ids.push(task.id);
+    }
+    const marker = `PRIVATE_TAIL_${ids[0]}`;
+    fake.update(state => {
+      const terminal = state.terminals.find(entry => entry.address === "t9911");
+      terminal.output = marker;
+      if (exitCode === null) terminal.labels.delivery = "failed";
+      else Object.assign(terminal, { state: "finished", exit_code: exitCode });
+    });
+    const update = await waitFor("shared failure SSE", () => env.sseEvents.find(event =>
+      event.type === "tasks" && event.data.includes("launch_failed")), 8000);
+    const broadcast: TaskRecord[] = JSON.parse(update.data).tasks;
+    // Refresh the same snapshot to exercise failure deduplication.
+    assert.equal((await api(fixture, "/api/terminals?scope=all")).status, 200);
+    for (const id of ids) {
+      const response = await api(fixture, `/api/tasks/${id}`);
+      assert.equal(response.status, 200, response.text);
+      const disk = readFileSync(taskStorePath(work, id), "utf8");
+      const streamed = broadcast.find(task => task.id === id);
+      assert.ok(streamed);
+      const failures = streamed.timeline.filter(event => event.kind === "launch_failed");
+      assert.equal(failures.length, 1);
+      assert.equal(failures[0].terminalId, "t9911");
+      assert.equal(failures[0].exitCode, exitCode);
+      assert.ok(failures[0].message.includes(reason));
+      assert.deepEqual(response.json.timeline, streamed.timeline);
+      assert.deepEqual(JSON.parse(disk).timeline, streamed.timeline);
+      const modal = await openTaskDetail(fixture, id);
+      await waitFor("resident failure reason", () => modal.textContent.includes(reason));
+      for (const [source, text] of Object.entries({ disk, http: response.text, sse: update.data, modal: modal.textContent })) {
+        assert.equal(text.includes(marker), false, `${source} exposed the resident terminal tail`);
+      }
+      env.click(env.findByAttribute("data-task-detail-close", "true")!);
+      await waitFor("detail closed", () => env.findByAttribute("data-task-detail-modal", "true") === null);
+    }
+    assert.equal(streamRequests(fixture, "t9911").length, 0);
+    assert.deepEqual(fake.logs().filter(entry => entry.cmd === "read" && entry.args.includes("t9911")), []);
+  });
+}
 
 test("bound bot workers stream while running, collapse to their reply and open participant drawers", async t => {
   const fixture = await createOfflineUi(t, { viewportWidth: 1400, launchTerminal });

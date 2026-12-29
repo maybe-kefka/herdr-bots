@@ -40,6 +40,11 @@ export interface TaskWorkerRole extends TaskRoleBase {
 
 export type TaskRole = TaskOwnerRole | TaskWorkerRole;
 
+// A resident owner can serve several tasks in the same terminal.
+export function isTaskTerminalOutputVisible(role: TaskRole): boolean {
+  return role.role === "worker" || role.session === "per-task";
+}
+
 export function assertNever(value: never, label = "value"): never {
   throw new Error(`Unexpected ${label}: ${JSON.stringify(value)}`);
 }

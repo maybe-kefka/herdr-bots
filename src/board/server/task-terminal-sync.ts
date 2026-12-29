@@ -1,6 +1,6 @@
 import { hcRun } from "../hc/cli.js";
 import type { BoardTerminalView } from "../shared/terminal-types.js";
-import { currentTaskOwner, type TaskRecord } from "../shared/tasks.js";
+import { currentTaskOwner, isTaskTerminalOutputVisible, type TaskRecord } from "../shared/tasks.js";
 import { appendOwnerLaunchFailure, isRecord, listTasks } from "../store/index.js";
 
 const ANSI_PATTERN = /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|\x1b\\)|[@-Z\\-_])/g;
@@ -73,7 +73,9 @@ export function syncFailedTaskOwners(options: {
     const nonZeroExit = view.state === "finished" && view.exitCode !== null && view.exitCode !== 0;
     if (!deliveryFailed && !nonZeroExit) continue;
     if (alreadyRecordedFailure(task, owner.epoch, owner.terminalId)) continue;
-    const excerpt = options.hcEnabled ? readTerminalFailureExcerpt(owner.terminalId, options.env) : "";
+    const excerpt = options.hcEnabled && isTaskTerminalOutputVisible(owner)
+      ? readTerminalFailureExcerpt(owner.terminalId, options.env)
+      : "";
     const message = formatTerminalFailureMessage(owner.terminalId, view, excerpt);
     try {
       const next = appendOwnerLaunchFailure(options.home, task, message, owner.name, {
