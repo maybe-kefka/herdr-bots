@@ -202,7 +202,8 @@ test("explicit cwd selection works in the home project and peers use caller sett
   const p = await buildLaunchPlan("team:reviewer", { board: false, homeOpts: home, cwd });
   assert.equal(p.launch.model, "peer-only");
   assert.deepEqual(p.cliCommand.context.promptFiles.map(f => f.layer), ["session", "bot"]);
-  assert.equal(p.cliCommand.context.promptFiles[0].path, join(PACKAGE_ROOT, "assets/session-rules.md"));
+  assert.equal(p.cliCommand.context.promptFiles[0].path, p.sessionRulesPath);
+  assert.equal(dirname(p.sessionRulesPath), join(home, ".herdr-bots", "runtime", "composed"));
   assert.equal(p.cliCommand.trust.effective, "inherit");
   assert.equal(p.launch.matchedBy, "bots.team:reviewer");
   assert.deepEqual((await plan()).launch, localLaunch);

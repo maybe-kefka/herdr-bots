@@ -2,10 +2,12 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
-import { delimiter, join } from "node:path";
+import { basename, delimiter, dirname, join } from "node:path";
 
 const [home, bot, cwd, version, rules] = process.argv.slice(2);
-assert.equal(rules, join(home, ".agents/skills/herdr-bots/scripts/assets/session-rules.md"));
+assert.equal(dirname(rules), join(home, ".herdr-bots", "runtime", "composed"));
+assert.match(basename(rules), /^session-rules-[a-f0-9]+\.md$/);
+assert.equal(JSON.parse(process.env.BOTS_SESSION_PROFILE).cli, "smoke");
 assert.match(readFileSync(rules, "utf8"), /bots exec -- <cmd>/);
 const runtimeBin = join(home, ".herdr-bots", "runtime", "bin");
 const tools = join(home, "tools");

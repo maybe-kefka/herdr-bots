@@ -122,6 +122,14 @@ export function materializeComposedPrompt(composed: ComposedPromptPlan): void {
   writeComposedFiles(composed, composedPromptFiles(composed));
 }
 
+export function materializeSessionRules(plan: LaunchPlan): void {
+  const session = plan.cliCommand.context.promptFiles[0];
+  if (session.layer !== "session" || session.path !== plan.sessionRulesPath || !session.rendered) {
+    throw new Error("Missing planned session rules.");
+  }
+  atomicWriteText(session.path, session.rendered, 0o600);
+}
+
 export function materializeToolIndex(plan: ToolIndexPlan): void {
   mkdirSync(dirname(plan.outputPath), { recursive: true });
   writeFileSync(plan.outputPath, renderAvailableTools(plan.tools), "utf8");

@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import type { PromptFileEntry, SkillIndexEntry } from "../types.js";
 
 export const PROMPT_SECTION_TAGS: Record<PromptFileEntry["layer"], string> = {
@@ -28,7 +29,9 @@ export function renderComposedContext(sections: string[]): string {
   return `${COMPOSED_CONTEXT_OPEN}${sections.join("\n")}${COMPOSED_CONTEXT_CLOSE}`;
 }
 
-export function renderPromptSection(source: PromptFileEntry, body: string): string {
+export function renderPromptSection(source: PromptFileEntry): string {
+  if (source.rendered !== undefined) return source.rendered;
+  const body = readFileSync(source.path, "utf8").trim();
   const tag = PROMPT_SECTION_TAGS[source.layer];
   return `<${tag} source="${xmlEscape(source.path)}">\n${body}\n</${tag}>`;
 }

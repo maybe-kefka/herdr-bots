@@ -128,6 +128,8 @@ export interface PromptFileEntry {
   layer: "session" | "bot" | "bot-memory" | "repo" | "repo-local" | "team" | "team-local" | "role" | "role-local";
   label: string;
   path: string;
+  /** Complete session section available before its planned file exists. */
+  rendered?: string;
 }
 
 export type SettingScope = "cwd" | "bot" | "repo";
@@ -310,6 +312,7 @@ export interface ToolIndexPlan {
 export interface AdapterBuildInput {
   hasTaskEnvelope: boolean;
   sessionRules: string;
+  sessionProfile: SessionPromptProfile;
   spawnLabel?: string;
   trust: TrustPolicy;
   team?: TeamMember;
@@ -365,7 +368,21 @@ export interface BuiltCliCommand {
   tools: ResolvedToolsView;
 }
 
+export interface SessionPromptProfile {
+  audience: "top-level" | "delegated";
+  taskRole: "owner-resident" | "owner-per-task" | "worker" | "none";
+  taskId: string | null;
+  mode: BotMode;
+  canSpawn: boolean;
+  spawnSummary: string;
+  team: { team: string; role: string } | null;
+  boardEnabled: boolean;
+  cli: string | null;
+}
+
 export interface LaunchPlan {
+  sessionProfile: SessionPromptProfile;
+  sessionRulesPath: string;
   team?: TeamMember;
   config: EffectiveSettings;
   home: string;

@@ -217,10 +217,6 @@ function addMirroredSkill(entry: Pick<SkillListing, "name" | "root">, destinatio
   walk(entry.root, "");
 }
 
-function renderSectionBlock(source: PromptFileEntry): string {
-  return renderPromptSection(source, readFileSync(source.path, "utf8").trim());
-}
-
 /** Split an AGY composed prompt at complete section boundaries when it exceeds the safe single-file byte limit. */
 export function splitAgyPrompt(plan: ComposedPromptPlan, rendered: string, limit = AGY_PROMPT_BYTE_LIMIT): string[] {
   if (Buffer.byteLength(rendered, "utf8") <= limit) return [rendered];
@@ -234,7 +230,7 @@ export function splitAgyPrompt(plan: ComposedPromptPlan, rendered: string, limit
     current = [];
   };
   for (const source of plan.sources) {
-    const section = renderSectionBlock(source);
+    const section = renderPromptSection(source);
     if (Buffer.byteLength(wrapped([...current, section]), "utf8") <= limit) {
       current.push(section);
       continue;
@@ -316,7 +312,7 @@ function build({ bot, spawnLabel, launch, context, mode, cwd, trust, repoContext
   for (const file of sources) {
     sourceDigest.update(file.layer).update("\0").update(file.path).update("\0");
     try {
-      sourceDigest.update(readFileSync(file.path));
+      sourceDigest.update(file.rendered ?? readFileSync(file.path));
     } catch {
       sourceDigest.update("<missing>");
     }

@@ -107,6 +107,8 @@ function printLaunchPlan(plan: LaunchPlan, asJson: boolean): void {
   if (plan.launch.envKeys?.length) console.log(`${pc.dim("env keys:")}  ${plan.launch.envKeys.join(", ")}`);
   if (plan.launch.sourceFile) console.log(`${pc.dim("source:")}   ${plan.launch.sourceFile}`);
   console.log(`${pc.dim("mode:")}     ${plan.mode} | spawn=${plan.spawnLabel}`);
+  console.log(`${pc.dim("sessionProfile:")} ${JSON.stringify(plan.sessionProfile)}`);
+  console.log(`${pc.dim("sessionRulesPath:")} ${plan.sessionRulesPath}`);
   console.log(`${pc.dim("cwd:")}      ${plan.cwd}`);
   const { requested, effective, matchedRoot, supported } = plan.cliCommand.trust;
   const origin = plan.config.sources.trust;
@@ -226,18 +228,21 @@ function registerTeamCommands(program: Command, passthrough: string[]) {
           const plan = await buildPlanFromOpts(undefined, { ...opts, role }, passthrough, process.cwd(), name);
           roles.push({
             ...launchSummary(plan),
+            sessionProfile: plan.sessionProfile,
+            sessionRulesPath: plan.sessionRulesPath,
             spawn: t.roles[role].spawn,
             skills: (plan.skills ?? []).map(({ name: skillName, source }) => ({ name: skillName, source })),
           });
         }
         if (opts.json) return console.log(JSON.stringify({ team: name, leader: t.leader, roles }, null, 2));
         console.log(`${name} leader=${t.leader} cwd=${roles[0].cwd}`);
-        for (const { role, bot, mode, spawn, launch, trust, board } of roles) {
+        for (const { role, bot, mode, spawn, launch, trust, board, sessionProfile, sessionRulesPath } of roles) {
           const boardAttach = board.attach ? (board.attachCommand ?? "hc attach --history 200 <id>") : "off";
           const boardText = board.enabled
             ? ` board=${board.action}${board.url ? ` ${board.url}` : ""}[parent=${board.parent ?? "-"};attach=${boardAttach};mount=${board.mount ?? "-"};board-parent=${board.boardParent ?? "-"};link=${board.link?.name ?? "-"}]`
             : ` board=disabled(${boardReasonLabel(board.reason)})`;
           console.log(`${role} -> ${bot} (${mode}) spawn=[${spawn.join(", ")}] ${launch.cli}/${launch.provider ?? "default"}/${launch.model ?? "default"} (${launch.thinking ?? "-"}) trust=${trust}${boardText}`);
+          console.log(`  sessionProfile: ${JSON.stringify(sessionProfile)}\n  sessionRulesPath: ${sessionRulesPath}`);
         }
         return;
       }

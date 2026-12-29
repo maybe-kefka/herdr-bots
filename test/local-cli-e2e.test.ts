@@ -272,8 +272,10 @@ test("implementer launches with the caller CLI and dispatch plans address its di
       "--task", "Check revision", "--scope", "verify", "--json"));
     assert.match(plan.taskEnvelope, /reply="hc send t123"/);
     assert.ok(plan.hcCommand.args.includes("owner=t123"));
-    const rules = readFileSync(plan.cliCommand.context.promptFiles[0].path, "utf8");
-    for (const marker of ["bots reply", "bots send", "bots close", "[RESULT]", "[BLOCKED]"]) assert.ok(rules.includes(marker), marker);
+    assert.equal(existsSync(plan.sessionRulesPath), false);
+    const rules = plan.cliCommand.context.promptFiles[0].rendered;
+    for (const marker of ["bots reply", "bots send", "[RESULT]", "[BLOCKED]"]) assert.ok(rules.includes(marker), marker);
+    assert.equal(rules.includes("bots close"), plan.sessionProfile.canSpawn);
   }
   bots("run", "implementer", "--cwd", target, "--no-board");
   assert.equal(readFileSync(join(home, "implementer.done"), "utf8"), target);
@@ -317,11 +319,11 @@ test("coordinator setup installs workflow guidance and preserves workspace and p
   writeFileSync(personal, "Private preference");
   bots("setup", "--with-coordinator");
   const plan = JSON.parse(bots("resolve", "coordinator", "--cwd", home, "--json"));
-  const prompts = plan.cliCommand.context.promptFiles.map(({ path }: { path: string }) => readFileSync(path, "utf8"));
-  assert.deepEqual(prompts, [
-    readFileSync(join(PACKAGE_ROOT, "assets/session-rules.md"), "utf8"),
-    "Custom workspace workflow", "Private preference",
-  ]);
+  const [session, ...subjects] = plan.cliCommand.context.promptFiles;
+  assert.match(session.rendered, /<session_context>/);
+  assert.equal(existsSync(session.path), false);
+  assert.deepEqual(subjects.map(({ path }: { path: string }) => readFileSync(path, "utf8")),
+    ["Custom workspace workflow", "Private preference"]);
   assert.doesNotMatch(template + project, /hc wait|hc run --bg|polling|轮询/);
 });
 

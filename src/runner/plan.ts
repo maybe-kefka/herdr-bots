@@ -8,7 +8,7 @@ import { assertSafeAgentCwd, canonicalWorkspacePath, isInsidePath, resolveBotsPa
 import { looksLikePath, parseBotRef } from "../workspace/peers.js";
 import { getBot } from "../workspace/registry.js";
 import { resolveMember } from "../workspace/teams.js";
-import { formatEffectiveSpawnLabel, serializeEffectiveSpawnPolicy } from "../workspace/spawn-policy.js";
+import { formatEffectiveSpawnLabel, isEffectiveSpawnDisabled, serializeEffectiveSpawnPolicy } from "../workspace/spawn-policy.js";
 import { resolveRepoContext } from "../workspace/repo-docs.js";
 import { resolveLaunch } from "../config/launch.js";
 import { resolveBoardSettings } from "../config/board-config.js";
@@ -18,6 +18,8 @@ import { baseUrlFor, boardTaskDir, detectHerdrTabId } from "../board/store/index
 import { hcAvailable } from "../board/hc/cli.js";
 import { boardPlanState } from "../board/lifecycle/index.js";
 import { buildAgentHcRunArgs, hcTerminalName, isTopLevelLaunch, type LaunchPlanOptions } from "./agent-args.js";
+import { sessionProfile, serializeSessionProfile } from "../workspace/session-profile.js";
+import { isTaskOwnerLaunch } from "./task-dispatch.js";
 import { enforceStandaloneSpawn } from "./spawn-guard.js";
 
 export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOptions = {}): Promise<LaunchPlan> {
@@ -159,7 +161,17 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
   }
 
   const hasTaskEnvelope = Boolean(options.bg && (options.brief || options.task));
+  const owner = options.owner ?? env.HC_TERMINAL_ID;
+  const ownerLaunch = isTaskOwnerLaunch(env);
+  const spawnLabel = team ? (team.spawn.length ? "allowlist" : "false") : formatEffectiveSpawnLabel(settings.spawn);
+  const profile = sessionProfile({
+    delegated: !topLevel || Boolean(options.replyTo || (hasTaskEnvelope && owner && !ownerLaunch)),
+    ownerSession: ownerLaunch ? bot.taskHandler?.session ?? "per-task" : undefined,
+    taskId, mode, spawnLabel, canSpawn: !isEffectiveSpawnDisabled(settings.spawn),
+    team, boardEnabled: board.enabled, cli: launch.cli,
+  });
   const cliCommand = await buildCliCommand(bot, launch, {
+    sessionProfile: profile,
     hasTaskEnvelope,
     team,
     settings,
@@ -178,7 +190,6 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
   const inheritedPath = (env.PATH ?? process.env.PATH ?? "").split(delimiter).filter(Boolean);
   const shimDirs = new Set([runtimeBinDir, callerPaths.runtimeBinDir]);
   const pathPeer = Boolean(ref.isExternalPeer && ref.peerLabel && looksLikePath(ref.peerLabel));
-  const spawnLabel = team ? (team.spawn.length ? "allowlist" : "false") : formatEffectiveSpawnLabel(settings.spawn);
   const currentSpawnValue = team
     ? JSON.stringify({ team: team.team, role: team.role, spawn: team.spawn })
     : serializeEffectiveSpawnPolicy(settings.spawn);
@@ -211,6 +222,7 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
     ...(taskId ? { BOTS_TASK_ID: taskId, BOTS_TASK_DIR: taskDir! } : {}),
     BOTS_CURRENT_BOT: pathPeer ? `${ref.targetHome}:${bot.name}` : ref.isExternalPeer ? ref.raw : bot.name,
     BOTS_CURRENT_BOT_REF: ref.raw,
+    BOTS_SESSION_PROFILE: serializeSessionProfile(profile),
     BOTS_CURRENT_MODE: mode,
     BOTS_CURRENT_SPAWN: currentSpawnValue,
     ...(team ? {
@@ -241,7 +253,6 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
     throw new Error("--async requires --bg and --brief or --task.");
   }
 
-  const owner = options.owner ?? env.HC_TERMINAL_ID;
   if (options.bg) {
     if (options.asyncDelivery) {
       const files = [...new Set((options.watch ?? []).map(file => resolve(callerCwd, file)))];
@@ -286,6 +297,8 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
   }
 
   const plan: LaunchPlan = {
+    sessionProfile: profile,
+    sessionRulesPath: cliCommand.context.promptFiles[0].path,
     home: callerPaths.home,
     team,
     config: settings,

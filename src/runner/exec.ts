@@ -13,7 +13,7 @@ import { insertParentFlags } from "./agent-args.js";
 import { taskDirFor } from "../board/store/index.js";
 import { prepareTaskWorkerDispatch, recordTaskWorkerDispatch } from "./task-dispatch.js";
 import { hcGetDetail, incrementInboxSeq } from "./collab-hc.js";
-import { materializeComposedPrompt, materializeRuntimeCli, materializeToolIndex, runChecked, launchSummary } from "./prompt.js";
+import { materializeComposedPrompt, materializeRuntimeCli, materializeSessionRules, materializeToolIndex, runChecked, launchSummary } from "./prompt.js";
 import {
   acquireForegroundBoardLease, acquireManagedBoardLease, executeForegroundAttach, parseHcRunAddress,
   refreshHcBackgroundEnv, releaseForegroundBoardLease,
@@ -113,6 +113,7 @@ export function executeLaunchPlan(plan: LaunchPlan, jsonReceipt = false, runtime
     }
   }
   materializeRuntimeCli(runtimeCliBinDir(plan.home));
+  materializeSessionRules(plan);
   if (plan.cliCommand.needsSessionDir && plan.cliCommand.sessionsDir) {
     mkdirSync(plan.cliCommand.sessionsDir, { recursive: true });
   }

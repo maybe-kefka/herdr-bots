@@ -301,11 +301,17 @@ test("bundled skill scripts/bots.mjs runs completely standalone when copied outs
     install(local, "custom", "custom-agent");
     const custom = query("resolve", "helper", "--cli", "custom", "--model", "test");
     assert.equal(custom.cliCommand.cmd, "custom-agent");
-    assert.deepEqual(custom.cliCommand.args, ["test", join(isolatedSkill, "scripts/assets/session-rules.md")]);
+    assert.match(custom.sessionRulesPath, /session-rules-[a-f0-9]+\.md$/);
+    assert.deepEqual(custom.cliCommand.args, ["test", custom.sessionRulesPath]);
     assert.deepEqual(query("adapters").filter((a) => a.source === "workspace").map((a) => a.name), ["custom", "pi"]);
 
     const rules = join(isolatedSkill, "scripts/assets/session-rules.md");
-    for (const contents of ["  \n", null]) {
+    const original = readFileSync(rules, "utf8");
+    writeFileSync(rules, original.replace("Keep this session responsive.", "Updated rule."));
+    const updated = query("resolve", "helper", "--cli", "custom", "--model", "test");
+    assert.notEqual(updated.sessionRulesPath, custom.sessionRulesPath);
+    assert.match(updated.cliCommand.context.promptFiles[0].rendered, /Updated rule\./);
+    for (const contents of [original.replace(/^## Task Worker[\s\S]*?(?=^## )/m, ""), "  \n", null]) {
       if (contents === null) rmSync(rules);
       else writeFileSync(rules, contents);
       const check = (...args: string[]) => spawnSync(process.execPath, [standaloneBin, ...args], {

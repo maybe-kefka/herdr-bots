@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import type {
   BotDefinition,
@@ -13,6 +12,7 @@ import type {
   RepoContext,
   ResolvedLaunch,
   ResolvedToolsView,
+  SessionPromptProfile,
   SkillIndexEntry,
   TeamMember,
   ToolIndexEntry,
@@ -20,7 +20,9 @@ import type {
 } from "../types.js";
 import { checkEnv, loadConfig, resolveSettings, type SettingsInput } from "../config/local-config.js";
 import { ASSETS_DIR, SESSION_RULES_PATH, resolveBotsPaths } from "../workspace/paths.js";
-import { formatEffectiveSpawnLabel } from "../workspace/spawn-policy.js";
+import { planSessionRules, readSessionRules } from "../workspace/session-rules.js";
+import { sessionProfile } from "../workspace/session-profile.js";
+import { formatEffectiveSpawnLabel, formatSpawnPolicy, isEffectiveSpawnDisabled, isSpawnDisabled } from "../workspace/spawn-policy.js";
 import { discoverSkillsFromPaths, resolveSkillsFromStack } from "../workspace/skills.js";
 import { buildContextSubjectStack, collectSubjectPrompts } from "../workspace/context-subjects.js";
 import { renderAvailableTools, resolveToolsFromStack, toolIndexEntries } from "../tools/index.js";
@@ -28,16 +30,11 @@ import { resolveProjectTrust } from "../config/project-trust.js";
 import { AdapterRegistry } from "../config/adapter-registry.js";
 import { renderComposedContext, renderPromptSection, renderSkillsSection } from "../workspace/prompt-sections.js";
 
-export { SESSION_RULES_PATH };
-
-export function readSessionRules(): string {
-  const rules = readFileSync(SESSION_RULES_PATH, "utf8").trim();
-  if (!rules) throw new Error(`Empty session rules: ${SESSION_RULES_PATH}`);
-  return rules;
-}
+export { SESSION_RULES_PATH, readSessionRules };
 
 export interface AdapterBuildOptions {
   hasTaskEnvelope?: boolean;
+  sessionProfile?: SessionPromptProfile;
   team?: TeamMember;
   settings?: SettingsInput & { trustedRoots?: string[] };
   mode?: BotMode;
@@ -50,7 +47,7 @@ export interface AdapterBuildOptions {
 }
 
 export function renderComposedPrompt(plan: ComposedPromptPlan): string {
-  const sections = plan.sources.map((source) => renderPromptSection(source, readFileSync(source.path, "utf8").trim()));
+  const sections = plan.sources.map(renderPromptSection);
   let rendered = renderComposedContext(sections);
   if (plan.skills !== undefined) {
     rendered += renderSkillsSection(plan.skills);
@@ -173,7 +170,7 @@ export async function buildCliCommand(
   launch: ResolvedLaunch,
   options: AdapterBuildOptions = {}
 ): Promise<BuiltCliCommand> {
-  const { home, metaDir } = resolveBotsPaths(options.homeOpts ?? bot.home);
+  const { home, metaDir, composedDir } = resolveBotsPaths(options.homeOpts ?? bot.home);
   const { adapter } = await new AdapterRegistry(metaDir).load(launch.cli);
   const cwd = options.cwd ?? process.cwd();
   const settings = options.settings ?? resolveSettings(loadConfig(home), bot, bot.name, cwd);
@@ -185,18 +182,26 @@ export async function buildCliCommand(
   const toolIndex = toolIndexEntries(toolResolution.view);
   context.tools = toolIndex;
   const trust = resolveProjectTrust(adapter, cwd, settings.trust, settings.trustedRoots);
-  const sessionRules = readSessionRules();
   const hasTaskEnvelope = Boolean(options.hasTaskEnvelope);
   const effectiveBot = { ...bot, inheritCwdContext: settings.context?.cwd ?? bot.inheritCwdContext };
   const sessionsDir = options.sessionsDir ?? bot.sessionsDir;
   const ephemeral = Boolean(options.ephemeral);
+  const spawnLabel = "spawn" in settings ? formatEffectiveSpawnLabel(settings.spawn) : formatSpawnPolicy(bot.spawn);
+  const profile = options.sessionProfile ?? sessionProfile({
+    delegated: hasTaskEnvelope, mode: effectiveMode, spawnLabel,
+    canSpawn: "spawn" in settings ? !isEffectiveSpawnDisabled(settings.spawn) : !isSpawnDisabled(bot.spawn),
+    team: options.team, boardEnabled: Boolean(options.boardEnabled), cli: launch.cli,
+  });
+  const { path: rulesPath, rendered: sessionRules } = planSessionRules(profile, composedDir);
+  context.promptFiles[0] = { ...context.promptFiles[0], path: rulesPath, rendered: sessionRules };
   const command = await adapter.build({
+    sessionProfile: profile,
     hasTaskEnvelope,
     sessionRules,
     trust: trust.effective,
     team: options.team,
     bot: effectiveBot,
-    spawnLabel: "spawn" in settings ? formatEffectiveSpawnLabel(settings.spawn) : undefined,
+    spawnLabel,
     launch,
     mode: effectiveMode,
     cwd,
@@ -234,8 +239,8 @@ export async function buildCliCommand(
     const bundleDir = dirname(composed.outputPath);
     return arg === bundleDir || arg.endsWith("=" + bundleDir);
   });
-  const carriesRules = Boolean(command.rulesDelivered) || passesFile(SESSION_RULES_PATH) || command.args.some(arg => arg.includes(sessionRules)) ||
-    (composed?.sources.some(src => src.path === SESSION_RULES_PATH) &&
+  const carriesRules = Boolean(command.rulesDelivered) || passesFile(rulesPath) || command.args.some(arg => arg.includes(sessionRules)) ||
+    (composed?.sources.some(src => src.path === rulesPath) &&
       (passesFile(composed.outputPath) || Boolean(passesComposedDir)));
   if (!carriesRules && !hasTaskEnvelope) {
     throw new Error(`Adapter "${launch.cli}" must pass the session rules via prompt files or sessionRules for interactive launches. See the adapter guide.`);
