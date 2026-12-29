@@ -7,7 +7,7 @@ import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { waitForTerminalDelivery } from "../dist/board/hc/terminal-delivery.js";
 import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
-import { inferHcErrorKind } from "../dist/board/store/hc-cli-result.js";
+import { inferHcErrorKind } from "../dist/board/hc/hc-cli-result.js";
 import { type CliResult, confirmedCollab, queuedCollabId } from "./support/collab.ts";
 import { installFakeHc } from "./support/fake-hc.mjs";
 

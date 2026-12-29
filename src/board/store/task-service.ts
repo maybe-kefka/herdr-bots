@@ -22,6 +22,8 @@ import {
 } from "./task-launch.js";
 import { changeTaskOwner, deliverTaskEvent, inspectOwnerTarget, readSameOwner, type OwnerChange } from "./task-delivery.js";
 
+const MAX_FOLLOWUP_LENGTH = 10_000;
+
 export interface TaskServiceContext {
   readonly home: string;
   readonly catalog: TaskHandlerCatalogInput;
@@ -284,20 +286,21 @@ export async function followupTaskEntry(
   return changeTaskOwner(context.home, input.taskId, async task => {
     assertPermission(task, input.actor, "followup");
     const message = input.message.trim();
-    if (!message || message.length > 10000 || message.includes("\0")) {
+    if (!message || message.length > MAX_FOLLOWUP_LENGTH || message.includes("\0")) {
       throw new TaskStoreError("Invalid follow-up message", 400);
     }
     const activeTask = reopenTaskRecord(task);
     const owner = storeCurrentOwner(activeTask);
     const inspection = owner.terminalId ? inspectOwnerTarget(owner.terminalId, context) : null;
     if (inspection?.status === "failed") {
-      return writeTask(context.home, addUserFollowup(activeTask, message, "failed", inspection.error));
+      const failed = addUserFollowup(activeTask, message, { delivery: "failed", error: inspection.error });
+      return writeTask(context.home, failed.task);
     }
     if (owner.terminalId && inspection?.status === "available") {
       const prompt = taskPromptText(activeTask, taskDirFor(context.home, task.id), "followup", message);
-      const queued = addUserFollowup(activeTask, message, "queued");
+      const queued = addUserFollowup(activeTask, message, { delivery: "queued" });
       return deliverTaskEvent({
-        home: context.home, task: queued, eventId: queued.timeline.at(-1)!.id,
+        home: context.home, ...queued,
         target: owner.terminalId, message: prompt, env,
       });
     }
@@ -311,18 +314,18 @@ export async function followupTaskEntry(
     });
     const current = reopenTaskRecord(readSameOwner(context.home, task));
     if (launch.ok && launch.terminalId) {
-      const withFollowup = addUserFollowup(current, message, "resumed");
-      const resumed = resumeOwnerRecord(withFollowup, launch.terminalId, { reused: launch.reused });
+      const followup = addUserFollowup(current, message, { delivery: "resumed" });
+      const resumed = resumeOwnerRecord(followup.task, launch.terminalId, { reused: launch.reused });
       if (launch.reused) {
         return deliverTaskEvent({
-          home: context.home, task: resumed.task, eventId: withFollowup.timeline.at(-1)!.id, target: launch.terminalId,
+          home: context.home, task: resumed.task, eventId: followup.eventId, target: launch.terminalId,
           message: taskPromptText(resumed.task, taskDirFor(context.home, task.id), "followup", message), env,
         });
       }
       return writeTask(context.home, resumed.task);
     }
-    const failed = addUserFollowup(current, message, "failed", launch.error ?? "resume failed");
-    return appendOwnerLaunchFailure(context.home, failed, launch.error ?? "Task owner relaunch failed", owner.name);
+    const failed = addUserFollowup(current, message, { delivery: "failed", error: launch.error ?? "resume failed" });
+    return appendOwnerLaunchFailure(context.home, failed.task, launch.error ?? "Task owner relaunch failed", owner.name);
   });
 }
 

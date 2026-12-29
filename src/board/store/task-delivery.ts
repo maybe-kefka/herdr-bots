@@ -9,9 +9,11 @@ import { acquireFileLock } from "./file-lock.js";
 import { isRecord } from "./paths.js";
 import { readTask, readTaskOrNull, taskStorePath, TaskStoreError, writeTask } from "./tasks.js";
 
+const OWNER_PROBE_TIMEOUT_MS = 2500;
+
 export function inspectOwnerTarget(target: string, options: { env?: NodeJS.ProcessEnv; hcEnabled?: boolean }) {
   if (options.hcEnabled === false) return { status: "failed", error: "hc is unavailable" } as const;
-  const inspection = inspectTerminal(target, { env: options.env, timeout: 2500 });
+  const inspection = inspectTerminal(target, { env: options.env, timeout: OWNER_PROBE_TIMEOUT_MS });
   if (inspection.target !== target) return { status: "failed", error: "Owner terminal address changed" } as const;
   if (inspection.status !== "fatal") return { status: "available" } as const;
   if (inspection.reason === "missing" || inspection.reason === "exited") return { status: "offline" } as const;

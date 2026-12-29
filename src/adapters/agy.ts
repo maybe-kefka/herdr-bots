@@ -15,7 +15,7 @@ import type {
 import { renderAvailableTools } from "../tools/prompt.js";
 import { formatSpawnPolicy } from "../workspace/spawn-policy.js";
 import {
-  COMPOSED_CONTEXT_CLOSE, renderComposedContext, renderPromptSection, renderSkillsSection,
+  COMPOSED_CONTEXT_CLOSE, readPromptSection, renderComposedContext, renderSkillsSection,
 } from "../workspace/prompt-sections.js";
 import { discoverSkillsFromPaths } from "../workspace/skill-discovery.js";
 
@@ -230,7 +230,7 @@ export function splitAgyPrompt(plan: ComposedPromptPlan, rendered: string, limit
     current = [];
   };
   for (const source of plan.sources) {
-    const section = renderPromptSection(source);
+    const section = readPromptSection(source);
     if (Buffer.byteLength(wrapped([...current, section]), "utf8") <= limit) {
       current.push(section);
       continue;
@@ -312,7 +312,7 @@ function build({ bot, spawnLabel, launch, context, mode, cwd, trust, repoContext
   for (const file of sources) {
     sourceDigest.update(file.layer).update("\0").update(file.path).update("\0");
     try {
-      sourceDigest.update(file.rendered ?? readFileSync(file.path));
+      sourceDigest.update(file.kind === "memory" ? file.rendered : readFileSync(file.path));
     } catch {
       sourceDigest.update("<missing>");
     }

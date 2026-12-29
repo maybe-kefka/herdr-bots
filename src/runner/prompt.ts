@@ -124,7 +124,7 @@ export function materializeComposedPrompt(composed: ComposedPromptPlan): void {
 
 export function materializeSessionRules(plan: LaunchPlan): void {
   const session = plan.cliCommand.context.promptFiles[0];
-  if (session.layer !== "session" || session.path !== plan.sessionRulesPath || !session.rendered) {
+  if (session.kind !== "memory" || session.path !== plan.sessionRulesPath || !session.rendered) {
     throw new Error("Missing planned session rules.");
   }
   atomicWriteText(session.path, session.rendered, 0o600);

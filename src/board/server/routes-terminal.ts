@@ -1,9 +1,10 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { HcRequestError, HcRpcError } from "../hc/index.js";
 import { hcAvailable, hcGetTerminal, hcRun } from "../hc/cli.js";
+import { parseHcCliResult } from "../hc/hc-cli-result.js";
 import { clampTranscriptLimit, readTerminalTranscript } from "../store/transcript.js";
 import { isRecord } from "../store/index.js";
-import { parseHcCliResult, sendJson, readJsonBody } from "./http.js";
+import { sendJson, readJsonBody } from "./http.js";
 import { terminalDimensions } from "./terminal-view.js";
 import { parseBatchCleanIds, runBatchClean } from "./terminal-batch.js";
 import { createBatchCleanAdapter, type BatchTerminalHost } from "./terminal-batch-adapter.js";

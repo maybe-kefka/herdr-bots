@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import test, { type TestContext } from "node:test";
 import { readTerminalDelivery } from "../dist/board/hc/terminal-delivery.js";
-import { readTask } from "../dist/board/store/index.js";
+import { addUserFollowup, readTask } from "../dist/board/store/index.js";
 import { callJson, localFixture, startServer } from "./support/task-handoff.ts";
 
 function fixture(t: TestContext) {
@@ -27,6 +27,20 @@ async function eventually(check: () => boolean) {
   }
   assert.fail("Timed out waiting for delivery");
 }
+
+test("follow-up ID identifies the user message among repeated follow-ups", async t => {
+  const task = await fixture(t).create();
+  const first = addUserFollowup(task, "Continue", { delivery: "queued" });
+  const second = addUserFollowup(first.task, "Continue", { delivery: "queued" });
+  assert.notEqual(first.eventId, second.eventId);
+  for (const { eventId } of [first, second]) {
+    const event = second.task.timeline.find(item => item.id === eventId);
+    assert.equal(event?.kind, "message");
+    assert.equal(event.channel, "user");
+    assert.equal(event.text, "Continue");
+    assert.equal(event.delivery, "queued");
+  }
+});
 
 test("a busy Owner receives a queued follow-up once after becoming ready", async t => {
   const fx = fixture(t);

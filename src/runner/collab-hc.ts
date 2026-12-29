@@ -4,7 +4,7 @@ import { mkdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { findHomeDir, normalizeHomePath } from "../workspace/paths.js";
-import { inferHcErrorKind, parseHcCliResult } from "../board/store/hc-cli-result.js";
+import { inferHcErrorKind, parseHcCliResult } from "../board/hc/hc-cli-result.js";
 
 export const INBOX_SEQ = "bots.inbox_seq";
 export const PROGRESS_SEQ = "bots.progress_seq";
@@ -185,12 +185,14 @@ export function hcLabel(address: string, labels: Record<string, string>, timeout
   if (res.error || res.status !== 0) throw hcFailure(res, `hc label failed for ${address}`);
 }
 
+const SEQUENCE_UPDATE_TIMEOUT_MS = 5000;
+
 export function incrementInboxSeq(address: string, lockHome?: string | null): number {
   return withLabelLock(`inbox:${address}`, () => {
-    const detail = hcGetDetail(address, 5000);
+    const detail = hcGetDetail(address, SEQUENCE_UPDATE_TIMEOUT_MS);
     if (!detail) throw new HcCliError(`Target terminal not found while updating inbox sequence: ${address}`);
     const next = parseSeq(detail.labels[INBOX_SEQ]) + 1;
-    hcLabel(detail.address, { [INBOX_SEQ]: String(next) }, 5000);
+    hcLabel(detail.address, { [INBOX_SEQ]: String(next) }, SEQUENCE_UPDATE_TIMEOUT_MS);
     return next;
   }, lockHome);
 }
@@ -199,7 +201,7 @@ export function updateProgressState(
   address: string, state: "replied" | "blocked" | "sent", submittedInbox: number,
 ): { progressSeq: number; superseded: boolean; labelError?: unknown } {
   return withLabelLock(`progress:${address}`, () => {
-    const detail = hcGetDetail(address, 5000);
+    const detail = hcGetDetail(address, SEQUENCE_UPDATE_TIMEOUT_MS);
     if (!detail) throw new HcCliError(`Sender terminal not found while updating progress: ${address}`);
     const inbox = parseSeq(detail.labels[INBOX_SEQ]);
     const progress = parseSeq(detail.labels[PROGRESS_SEQ]);
@@ -208,7 +210,7 @@ export function updateProgressState(
     if (progress > next) return { progressSeq: progress, superseded: true };
     const result = { progressSeq: next, superseded: inbox > submittedInbox };
     try {
-      hcLabel(detail.address, { [PROGRESS_SEQ]: String(next), [STATE_LABEL]: state }, 5000);
+      hcLabel(detail.address, { [PROGRESS_SEQ]: String(next), [STATE_LABEL]: state }, SEQUENCE_UPDATE_TIMEOUT_MS);
       return result;
     } catch (labelError) {
       return { ...result, labelError };

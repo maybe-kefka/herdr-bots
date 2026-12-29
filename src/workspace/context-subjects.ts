@@ -354,17 +354,17 @@ function pushInstructions(
 ): void {
   if (!enabled) return;
   if (subject.instructions.shared) {
-    prompts.push({ layer: layers.shared, label: layers.label, path: subject.instructions.shared });
+    prompts.push({ kind: "file", layer: layers.shared, label: layers.label, path: subject.instructions.shared });
   }
   if (subject.instructions.local) {
-    prompts.push({ layer: layers.local, label: `${layers.label} local`, path: subject.instructions.local });
+    prompts.push({ kind: "file", layer: layers.local, label: `${layers.label} local`, path: subject.instructions.local });
   }
 }
 
 /** 按 session → bot → repo → team → role 产出统一提示清单，同主体 shared 在 local 之前。 */
 export function collectSubjectPrompts(stack: ContextSubjectStack): PromptFileEntry[] {
   const prompts: PromptFileEntry[] = [
-    { layer: "session", label: "Session rules", path: SESSION_RULES_PATH },
+    { kind: "file", layer: "session", label: "Session rules", path: SESSION_RULES_PATH },
   ];
   pushInstructions(prompts, stack.bot, { shared: "bot", local: "bot-memory", label: "Bot Persona" }, stack.bot.contextEnabled);
   if (stack.repo) {

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { TaskHandlerSession } from "../shared/task-handlers.js";
 import {
   activeTaskWorkers, currentTaskOwner, isTaskId, TaskValidationError,
-  type TaskOwnerEvent, type TaskOwnerRole, type TaskRecord, type TaskRole, type TaskStatus,
+  type TaskDeliveryState, type TaskOwnerEvent, type TaskOwnerRole, type TaskRecord, type TaskRole, type TaskStatus,
   type TaskTimelineEvent, type TaskWorkerRole,
 } from "../shared/tasks.js";
 import { validateTaskRecord } from "../shared/task-validation.js";
@@ -206,12 +206,14 @@ export function appendTaskEvent(home: string, task: TaskRecord, event: TaskTimel
   return writeTask(home, { ...task, timeline: [...task.timeline, event], updatedAt: nowIso() });
 }
 
-export function addUserFollowup(task: TaskRecord, text: string, delivery: "delivered" | "resumed" | "queued" | "failed", error?: string): TaskRecord {
+export function addUserFollowup(
+  task: TaskRecord, text: string, { delivery, error }: { delivery: TaskDeliveryState; error?: string },
+): { task: TaskRecord; eventId: string } {
   const event: TaskTimelineEvent = {
     id: newEventId(), taskId: task.id, at: nowIso(), kind: "message", channel: "user", text,
     delivery, epoch: task.ownerEpoch, ...(error ? { error } : {}),
   };
-  return { ...task, timeline: [...task.timeline, event], updatedAt: nowIso() };
+  return { task: appendTaskTimelinePure(task, event), eventId: event.id };
 }
 
 export function reopenTaskRecord(task: TaskRecord): TaskRecord {

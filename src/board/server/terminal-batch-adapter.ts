@@ -1,8 +1,7 @@
 import { HcRequestError, HcRpcError } from "../hc/index.js";
 import { hcAvailable, hcRun, type HcExecOptions } from "../hc/cli.js";
+import { inferHcErrorKind, parseHcCliResult } from "../hc/hc-cli-result.js";
 import { isRecord } from "../store/index.js";
-import { inferHcErrorKind } from "../store/hc-cli-result.js";
-import { parseHcCliResult } from "./http.js";
 import {
   BatchTerminalError,
   toBatchTerminalRecord,

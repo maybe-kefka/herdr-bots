@@ -3,6 +3,13 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { hcProbeTerminal, type HcProbeOptions } from "./cli.js";
 import { parseHcCliResult, type HcOutput } from "./hc-cli-result.js";
 
+const INITIAL_BACKOFF_MS = 50;
+const FAST_BACKOFF_WINDOW_MS = 1500;
+const FAST_BACKOFF_CAP_MS = 200;
+const MAX_BACKOFF_MS = 1000;
+const BACKOFF_MULTIPLIER = 2;
+const PROBE_TIMEOUT_CAP_MS = 5000;
+
 type FailureReason = "invalid_target" | "missing" | "exited" | "infrastructure" | "blocked" | "probe_failed" | "send_failed";
 type Fatal = { status: "fatal"; target: string; reason: FailureReason; error: string };
 export type TerminalInspection = Fatal | {
@@ -93,11 +100,12 @@ export async function runTerminalSend(
   const now = options.now ?? Date.now;
   let target = request.target;
   const started = now();
-  let delay = 50;
+  let delay = INITIAL_BACKOFF_MS;
   let pinned = request.pinned ?? false;
   const remaining = () => request.deadline - now();
   while (remaining() > 0) {
-    const inspection = inspectTerminal(target, { execute: options.execute, timeout: Math.max(1, Math.min(5000, remaining())) });
+    const probeTimeout = Math.max(1, Math.min(PROBE_TIMEOUT_CAP_MS, remaining()));
+    const inspection = inspectTerminal(target, { execute: options.execute, timeout: probeTimeout });
     if (remaining() <= 0) break;
     if (inspection.status === "fatal") return inspection;
     if (pinned && target !== inspection.target) return rejected(target, "invalid_target", "Terminal address changed");
@@ -119,7 +127,8 @@ export async function runTerminalSend(
       options.onSending?.(target, false);
     }
     await (options.sleep ?? sleep)(Math.max(0, Math.min(delay, remaining())));
-    delay = Math.min(now() - started < 1500 ? 200 : 1000, delay * 2);
+    const cap = now() - started < FAST_BACKOFF_WINDOW_MS ? FAST_BACKOFF_CAP_MS : MAX_BACKOFF_MS;
+    delay = Math.min(cap, delay * BACKOFF_MULTIPLIER);
   }
   return { status: "retryable", target, error: "Terminal delivery deadline elapsed before sending" };
 }

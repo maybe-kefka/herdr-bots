@@ -2,7 +2,6 @@ import { timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { isRecord } from "../store/index.js";
 import type { BoardAssetName } from "./build-snapshot.js";
-export { parseHcCliResult } from "../store/hc-cli-result.js";
 
 export function nowIso(): string {
   return new Date().toISOString();

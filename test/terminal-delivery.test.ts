@@ -112,6 +112,26 @@ test("a single detached holder waits through a draft and keeps a private receipt
   assert.equal(fake.logs().filter(entry => entry.cmd === "send").length, 2);
 });
 
+test("a holder can guard the target without a confirmation callback", t => {
+  const home = mkdtempSync(join(tmpdir(), "guarded-delivery-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const fake = installFakeHc(home);
+  fake.update(state => state.terminals.push({ address: "t42", state: "live", status: "idle" }));
+  const entry = join(home, "holder.mjs");
+  const module = new URL("../dist/board/hc/terminal-delivery.js", import.meta.url);
+  writeFileSync(entry, `
+    import { runTerminalDeliveryHolder } from ${JSON.stringify(module.href)};
+    const [, , , home, id] = process.argv;
+    await runTerminalDeliveryHolder({ home, id, canSend: (target, context) => target === context.owner });
+  `);
+  const result = submitTerminalDelivery({
+    home, entry, target: "t42", message: "stale", env: fake.env(), context: { owner: "t43" }, waitMs: 2000,
+  });
+  assert.equal(result.status, "fatal");
+  assert.equal(result.reason, "invalid_target");
+  assert.deepEqual(fake.logs().map(entry => entry.cmd), ["get"]);
+});
+
 test("a lost pre-send receipt stays retryable and expired deliveries are collected", t => {
   const home = mkdtempSync(join(tmpdir(), "pre-send-"));
   t.after(() => rmSync(home, { recursive: true, force: true }));

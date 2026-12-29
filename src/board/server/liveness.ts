@@ -1,7 +1,7 @@
 import { pendingTerminalSenders } from "../hc/terminal-delivery.js";
 import { hcGetTerminal, hcRun } from "../hc/cli.js";
 import { isRecord } from "../store/index.js";
-import { parseHcCliResult } from "../store/hc-cli-result.js";
+import { parseHcCliResult } from "../hc/hc-cli-result.js";
 import type { BoardItem } from "../store/types.js";
 import { RunStallTracker } from "./liveness-run.js";
 import {

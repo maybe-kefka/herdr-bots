@@ -124,13 +124,21 @@ export interface RepoContext {
   skillsDir: string | null;
 }
 
-export interface PromptFileEntry {
+export interface StaticPromptFile {
+  kind: "file";
   layer: "session" | "bot" | "bot-memory" | "repo" | "repo-local" | "team" | "team-local" | "role" | "role-local";
   label: string;
   path: string;
-  /** Complete session section available before its planned file exists. */
-  rendered?: string;
 }
+
+/** Session rules are complete before their planned file exists. */
+export type PromptFileEntry = StaticPromptFile | {
+  kind: "memory";
+  layer: "session";
+  label: string;
+  path: string;
+  rendered: string;
+};
 
 export type SettingScope = "cwd" | "bot" | "repo";
 export type SkillSelection = boolean | string[];

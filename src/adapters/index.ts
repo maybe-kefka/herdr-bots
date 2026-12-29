@@ -28,7 +28,7 @@ import { buildContextSubjectStack, collectSubjectPrompts } from "../workspace/co
 import { renderAvailableTools, resolveToolsFromStack, toolIndexEntries } from "../tools/index.js";
 import { resolveProjectTrust } from "../config/project-trust.js";
 import { AdapterRegistry } from "../config/adapter-registry.js";
-import { renderComposedContext, renderPromptSection, renderSkillsSection } from "../workspace/prompt-sections.js";
+import { readPromptSection, renderComposedContext, renderSkillsSection } from "../workspace/prompt-sections.js";
 
 export { SESSION_RULES_PATH, readSessionRules };
 
@@ -47,7 +47,7 @@ export interface AdapterBuildOptions {
 }
 
 export function renderComposedPrompt(plan: ComposedPromptPlan): string {
-  const sections = plan.sources.map(renderPromptSection);
+  const sections = plan.sources.map(readPromptSection);
   let rendered = renderComposedContext(sections);
   if (plan.skills !== undefined) {
     rendered += renderSkillsSection(plan.skills);
@@ -193,7 +193,9 @@ export async function buildCliCommand(
     team: options.team, boardEnabled: Boolean(options.boardEnabled), cli: launch.cli,
   });
   const { path: rulesPath, rendered: sessionRules } = planSessionRules(profile, composedDir);
-  context.promptFiles[0] = { ...context.promptFiles[0], path: rulesPath, rendered: sessionRules };
+  context.promptFiles[0] = {
+    kind: "memory", layer: "session", label: context.promptFiles[0].label, path: rulesPath, rendered: sessionRules,
+  };
   const command = await adapter.build({
     sessionProfile: profile,
     hasTaskEnvelope,

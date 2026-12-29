@@ -40,6 +40,8 @@ interface Journal {
 const DEFAULT_TIMEOUT = 10 * 60_000;
 const RETENTION = 24 * 60 * 60_000;
 const RECEIPT_GRACE = 2000;
+const FOREGROUND_WAIT_MS = 400;
+const RECEIPT_POLL_MS = 10;
 const ID = /^[a-zA-Z0-9_-]{1,100}$/;
 
 function deliveryRoot(home: string): string {
@@ -86,14 +88,14 @@ export function readTerminalDelivery(home: string, id: string): TerminalDelivery
   return { id, status, target: state?.target ?? "", error: `Delivery ${id} lost its receipt (${status})` };
 }
 
-export function waitForTerminalDelivery(home: string, id: string, waitMs = 400): TerminalDelivery {
+export function waitForTerminalDelivery(home: string, id: string, waitMs = FOREGROUND_WAIT_MS): TerminalDelivery {
   const until = Date.now() + waitMs;
-  const signal = new Int32Array(new SharedArrayBuffer(4));
+  const signal = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
   for (;;) {
     const result = readTerminalDelivery(home, id);
     const remaining = until - Date.now();
     if (result.status !== "queued" || remaining <= 0) return result;
-    Atomics.wait(signal, 0, 0, Math.min(10, remaining));
+    Atomics.wait(signal, 0, 0, Math.min(RECEIPT_POLL_MS, remaining));
   }
 }
 
@@ -168,10 +170,14 @@ export function submitTerminalDelivery(options: Submission): TerminalDelivery {
   return waitForTerminalDelivery(home, id, waitMs);
 }
 
-export async function runTerminalDeliveryHolder(
-  home: string, id: string, confirm?: (result: TerminalReceipt, context: unknown) => unknown,
-  canSend?: (target: string, context: unknown) => boolean,
-): Promise<void> {
+interface HolderOptions {
+  home: string;
+  id: string;
+  confirm?: (result: TerminalReceipt, context: unknown) => unknown;
+  canSend?: (target: string, context: unknown) => boolean;
+}
+
+export async function runTerminalDeliveryHolder({ home, id, confirm, canSend }: HolderOptions): Promise<void> {
   const dir = directory(home, id);
   // Only the process that consumes the original request can ever enter hc send.
   try { renameSync(join(dir, "request.json"), join(dir, "claimed.json")); }

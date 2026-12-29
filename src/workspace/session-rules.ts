@@ -6,6 +6,19 @@ import { SESSION_RULES_PATH } from "./paths.js";
 import { xmlEscape } from "./prompt-sections.js";
 import { sessionVisibility } from "./session-profile.js";
 
+type SessionVisibility = ReturnType<typeof sessionVisibility>;
+
+interface SessionRuleSection {
+  key: keyof SessionVisibility;
+  heading: string;
+  body: string;
+}
+
+export interface SessionRules {
+  source: string;
+  sections: readonly SessionRuleSection[];
+}
+
 const headings = {
   core: "Responsiveness",
   native: "Native tool boundaries",
@@ -19,11 +32,12 @@ const headings = {
   delegated: "Other delegated work",
   reply: "Reporting to the starter",
   readOnly: "Read-only mode",
-} satisfies Record<keyof ReturnType<typeof sessionVisibility>, string>;
+} satisfies Record<keyof SessionVisibility, string>;
 
-const required = new Set<string>(Object.values(headings));
+const required = new Set(Object.values(headings));
+const RULES_DIGEST_LENGTH = 24;
 
-export function readSessionRules() {
+export function readSessionRules(): SessionRules {
   const source = readFileSync(SESSION_RULES_PATH, "utf8");
   const bodies = new Map<string, string>();
   for (const block of source.split(/^##[ \t]+/m).slice(1)) {
@@ -34,19 +48,20 @@ export function readSessionRules() {
     }
     bodies.set(key, lines.join("\n").trim());
   }
-  for (const key of required) {
-    if (!bodies.get(key)) throw new Error(`Missing or empty section "${key}" in ${SESSION_RULES_PATH}`);
-  }
-  return { source, bodies };
+  const sections = (Object.keys(headings) as Array<keyof SessionVisibility>).map(key => {
+    const heading = headings[key];
+    const body = bodies.get(heading);
+    if (!body) throw new Error(`Missing or empty section "${heading}" in ${SESSION_RULES_PATH}`);
+    return { key, heading, body };
+  });
+  return { source, sections };
 }
 
-export function sessionRuleSections(visible: ReturnType<typeof sessionVisibility>, rules: ReturnType<typeof readSessionRules>) {
-  return (Object.keys(headings) as Array<keyof typeof headings>)
-    .filter(key => visible[key])
-    .map(key => ({ heading: headings[key], body: rules.bodies.get(headings[key]) }));
+export function sessionRuleSections(visible: SessionVisibility, rules: SessionRules) {
+  return rules.sections.filter(section => visible[section.key]);
 }
 
-export function renderSessionRules(profile: SessionPromptProfile, rules: ReturnType<typeof readSessionRules>): string {
+export function renderSessionRules(profile: SessionPromptProfile, rules: SessionRules): string {
   const fields = Object.entries(profile).map(([key, value]) => {
     const text = typeof value === "object" ? JSON.stringify(value) : String(value);
     return `  <${key}>${xmlEscape(text)}</${key}>`;
@@ -63,6 +78,7 @@ export function renderSessionRules(profile: SessionPromptProfile, rules: ReturnT
 export function planSessionRules(profile: SessionPromptProfile, composedDir: string) {
   const rules = readSessionRules();
   const rendered = renderSessionRules(profile, rules);
-  const digest = createHash("sha256").update(JSON.stringify([profile, rules.source, rendered])).digest("hex").slice(0, 24);
+  const digest = createHash("sha256").update(JSON.stringify([profile, rules.source, rendered]))
+    .digest("hex").slice(0, RULES_DIGEST_LENGTH);
   return { path: join(composedDir, `session-rules-${digest}.md`), rendered };
 }

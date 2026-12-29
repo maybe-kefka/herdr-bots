@@ -10,6 +10,9 @@ import { canDeliverTaskEvent, confirmTaskDelivery } from "./task-delivery.js";
 import { acquireFileLock } from "./file-lock.js";
 import { readBoardItem, writeBoardItem, formatBoardReply } from "./items.js";
 
+const RECONCILE_ATTEMPTS = 20;
+const RECONCILE_INTERVAL_MS = 25;
+
 interface DeliveryOptions {
   target?: string | null;
   env?: NodeJS.ProcessEnv;
@@ -86,13 +89,17 @@ export function tryDeliverBoardItem(home: string, id: string, options: DeliveryO
 export async function runDeliveryHolder(
   home: string, deliveryId: string, confirm?: (result: TerminalReceipt, context: unknown) => unknown,
 ): Promise<void> {
-  await runTerminalDeliveryHolder(home, deliveryId, async (result, context) => {
-    if (!isRecord(context)) return;
-    if (typeof context.ownerTaskId === "string") return confirmTaskDelivery(home, result, context);
-    if (typeof context.askId !== "string") return confirm?.(result, context);
-    for (let i = 0; i < 20; i++) {
-      if (reconcile(home, context.askId, result)) return;
-      await delay(25);
-    }
-  }, (target, context) => canDeliverTaskEvent(home, { id: deliveryId, target }, context));
+  await runTerminalDeliveryHolder({
+    home, id: deliveryId,
+    canSend: (target, context) => canDeliverTaskEvent(home, { id: deliveryId, target }, context),
+    async confirm(result, context) {
+      if (!isRecord(context)) return;
+      if (typeof context.ownerTaskId === "string") return confirmTaskDelivery(home, result, context);
+      if (typeof context.askId !== "string") return confirm?.(result, context);
+      for (let i = 0; i < RECONCILE_ATTEMPTS; i++) {
+        if (reconcile(home, context.askId, result)) return;
+        await delay(RECONCILE_INTERVAL_MS);
+      }
+    },
+  });
 }

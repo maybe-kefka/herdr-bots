@@ -1,3 +1,5 @@
+import type { sessionRuleSections } from "../src/workspace/session-rules.js";
+import type { PromptFileEntry } from "../src/types.js";
 import type {
   BotContextSubject,
   RepoContextSubject,
@@ -10,6 +12,13 @@ import type {
 } from "../src/workspace/context-subjects.js";
 
 // 编译期负例由 npm run typecheck 实际执行：下方每条必须继续报错（@ts-expect-error 未命中即使失败）。
+
+type RequiredText<T extends string> = T;
+export type SessionSectionText = RequiredText<ReturnType<typeof sessionRuleSections>[number]["body"]>;
+export type PlannedRulesText = RequiredText<Extract<PromptFileEntry, { kind: "memory" }>["rendered"]>;
+
+// @ts-expect-error Only session rules can be supplied in memory.
+const inlineRepo: PromptFileEntry = { kind: "memory", layer: "repo", label: "Repo", path: "AGENTS.md", rendered: "Rule" };
 
 // @ts-expect-error RepoContextSubject 不包含 Bot 专有的 extraSkillPaths。
 type RepoMustNotExposeBotSkills = RepoContextSubject["extraSkillPaths"];

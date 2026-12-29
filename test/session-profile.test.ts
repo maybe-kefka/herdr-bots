@@ -232,6 +232,13 @@ test("AGY digest and long prompt layers ignore any previous rules file", t => {
   assert.deepEqual(repeated.promptLayers, original.promptLayers);
 });
 
+test("static prompt sections render supplied content independently of their source path", async () => {
+  const { renderPromptSection } = await import("../dist/workspace/prompt-sections.js");
+  const source = { kind: "file", layer: "repo", label: "Repo", path: "a&b/AGENTS.md" } as const;
+  assert.equal(renderPromptSection(source, "  Keep this rule.\n"),
+    '<repo_memory source="a&amp;b/AGENTS.md">\nKeep this rule.\n</repo_memory>');
+});
+
 test("rule context escapes values without introducing prompt sections", async t => {
   const { json } = fixture(t);
   const { renderSessionRules, readSessionRules } = await import("../dist/workspace/session-rules.js");
