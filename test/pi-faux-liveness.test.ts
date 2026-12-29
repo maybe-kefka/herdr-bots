@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { createBoardServer, type BoardServerController } from "../dist/board/server/index.js";
+import { confirmedCollab } from "./support/collab.ts";
 import { createFauxFixture, hasHc, waitFor } from "./support/pi-faux-harness.mjs";
 
 function captureTerminal(fx: ReturnType<typeof createFauxFixture>, label: string, labels: Record<string, string>) {
@@ -203,7 +204,7 @@ test("launching with --no-board disables centralized monitoring while reply and 
       && entry.message.includes("[HARNESS_NUDGE]")), false);
     assert.equal(existsSync(join(fx.workspace, ".herdr-bots", "runtime", "board", "server.json")), false);
     const reply = fx.command(["reply", "--result", "manual reply without board", "--json"], { sender: receipt.target });
-    assert.equal(reply.status, 0, reply.stderr || reply.stdout);
+    assert.equal(confirmedCollab(fx.workspace, reply).receipt.to, parent.address);
     await waitFor(() => readOutput(parent.output).includes("[RESULT] scope=" + scope + " | manual reply without board"),
       "manual reply delivered without board", 10000);
     const closed = fx.command(["close", receipt.target, "--json"], { sender: parent.address });

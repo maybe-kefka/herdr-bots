@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import { confirmedCollab } from "./support/collab.ts";
 import { createFauxFixture, hasHc, waitFor } from "./support/pi-faux-harness.mjs";
 
 test("faux A9.1 standard delegation replies with a file, auto-removes watcher and closes child", {
@@ -75,11 +76,10 @@ test("faux A9.2 follow-up rework increments child inbox_seq and replies twice", 
     }, "first reply labels");
 
     const send = fx.command(["send", scope, "please rework", "--json"], { sender: parent.address });
-    assert.equal(send.status, 0, send.stderr || send.stdout);
-    const sendReceipt = JSON.parse(send.stdout);
+    const { receipt: sendReceipt, targetInboxSeq, progressSeq } = confirmedCollab(fx.workspace, send);
     assert.equal(sendReceipt.to, receipt.target);
-    assert.equal(sendReceipt.targetInboxSeq, 2);
-    assert.equal(sendReceipt.progressSeq, 1);
+    assert.equal(targetInboxSeq, 2);
+    assert.equal(progressSeq, 1);
     assert.equal(fx.hcGet(parent.address)?.labels?.["bots.state"], "sent");
 
     await waitFor(() => {

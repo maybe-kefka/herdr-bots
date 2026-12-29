@@ -10,6 +10,7 @@ import { checkTaskPermission, resolveTaskActor } from "../dist/board/shared/task
 import { bindTaskWorker, listBoardItems, readTask, writeTask } from "../dist/board/store/index.js";
 import { setupHome } from "../dist/runner/index.js";
 import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
+import { confirmedCollab } from "./support/collab.ts";
 import { installFakeHc } from "./support/fake-hc.mjs";
 
 const BIN = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "bots.mjs");
@@ -237,8 +238,7 @@ test("team run binds only the top-level leader and sub-members cannot occupy or 
     BOTS_CURRENT_ROLE: "member",
     BOTS_TEAM_RUN_ID: String(receipt.runId),
   }));
-  assert.equal(memberReply.status, 0, memberReply.stderr);
-  assert.equal(JSON.parse(memberReply.stdout).to, receipt.target);
+  assert.equal(confirmedCollab(fx.home, memberReply).receipt.to, receipt.target);
   const afterMemberReply = readTask(fx.home, String(task.id));
   assert.equal(fx.workersOf(afterMemberReply)[0].status, "running");
   assert.equal(afterMemberReply.timeline.some((event: any) => event.kind === "reply" && event.text === "Member done"), false);
@@ -275,8 +275,7 @@ test("bound workers report result or blocked only to their starter and cannot ac
   }
 
   const result = fx.cli(["reply", "--result", "Worker finished", "--json"], workerEnv);
-  assert.equal(result.status, 0, result.stderr);
-  const receipt = JSON.parse(result.stdout) as Record<string, any>;
+  const { receipt } = confirmedCollab(fx.home, result);
   assert.equal(receipt.kind, "result");
   assert.equal(receipt.to, owner.terminalId);
   const sent = fx.fake.logs().filter((entry: any) => entry.cmd === "send-delivered" && entry.target === owner.terminalId);
@@ -301,8 +300,7 @@ test("bound workers report result or blocked only to their starter and cannot ac
   const secondTarget = String(JSON.parse(second.stdout).target);
   const secondEnv = fx.workerEnv(String(task.id), secondTarget);
   const blocked = fx.cli(["reply", "--blocked", "Need access", "--json"], secondEnv);
-  assert.equal(blocked.status, 0, blocked.stderr);
-  assert.equal(JSON.parse(blocked.stdout).kind, "blocked");
+  assert.equal(confirmedCollab(fx.home, blocked).receipt.kind, "blocked");
   const waiting = readTask(fx.home, String(task.id));
   assert.equal(waiting.status, "waiting");
   const secondWorker = fx.workersOf(waiting).find((role: any) => role.terminalId === secondTarget);
@@ -449,8 +447,7 @@ test("stale owners and expired worker bindings are denied while old workers keep
   assert.deepEqual(listBoardItems(fx.home), []);
   assert.deepEqual(readTask(fx.home, task.id), handed);
   const oldReport = fx.cli(["reply", "--result", "Old epoch finished", "--json"], oldWorkerEnv);
-  assert.equal(oldReport.status, 0, oldReport.stderr);
-  assert.equal(JSON.parse(oldReport.stdout).to, oldOwner.terminalId);
+  assert.equal(confirmedCollab(fx.home, oldReport).receipt.to, oldOwner.terminalId);
   const afterOldReport = readTask(fx.home, String(task.id));
   const archivedAfter = fx.workersOf(afterOldReport).find((role: any) => role.id === archived.id);
   assert.equal(archivedAfter.status, "archived");

@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { readTask, writeTask } from "../dist/board/store/index.js";
 import { setupHome } from "../dist/runner/index.js";
+import { confirmedCollab } from "./support/collab.ts";
 import { callJson, localFixture, startServer, writeBot, type LaunchCall } from "./support/task-handoff.ts";
 
 test("repeated cross-workspace handoffs keep one owner, guard running workers and preserve old report paths", t => {
@@ -103,14 +104,18 @@ test("repeated cross-workspace handoffs keep one owner, guard running workers an
   assert.ok(finalTerminal.argv.join(" ").includes("supervisor"));
 
   // Late report from the archived epoch still reaches its original starter, not the new owner.
+  const draftFile = join(fx.root, "draft");
+  writeFileSync(draftFile, "typing");
+  fx.fake.update(state => { state.terminals.find(entry => entry.address === secondTerminalId).draftFile = draftFile; });
   const oldReport = fx.cli(["reply", "--result", "Old epoch finished", "--json"], fx.workerEnv(String(task.id), workerTarget));
-  assert.equal(oldReport.status, 0, oldReport.stderr);
-  const receipt = JSON.parse(oldReport.stdout) as Record<string, any>;
+  rmSync(draftFile);
+  const { receipt } = confirmedCollab(fx.second, oldReport);
+  assert.equal(receipt.status, "queued");
   assert.equal(receipt.kind, "result");
   assert.equal(receipt.to, secondTerminalId);
-  const delivered = fx.fake.logs().filter((entry: any) => entry.cmd === "send-delivered" && entry.target === secondTerminalId);
-  assert.ok(delivered.some((entry: any) => /^\[RESULT\]/.test(entry.text) && entry.text.includes("Old epoch finished")));
-  assert.equal(delivered.some((entry: any) => entry.target === finalOwner.terminalId && entry.text.includes("Old epoch finished")), false);
+  const delivered = fx.fake.logs().filter((entry: any) => entry.cmd === "send-delivered" && entry.text.includes("Old epoch finished"));
+  assert.deepEqual(delivered.map((entry: any) => entry.target), [secondTerminalId]);
+  assert.match(delivered[0].text, /^\[RESULT\]/);
   const afterLate = readTask(fx.home, String(task.id));
   assert.equal(afterLate.ownerEpoch, 3);
   assert.equal(afterLate.timeline.some((event: any) => event.kind === "reply" && event.text === "Old epoch finished"), false);

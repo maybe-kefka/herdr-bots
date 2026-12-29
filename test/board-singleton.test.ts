@@ -7,6 +7,7 @@ import test, { type TestContext } from "node:test";
 import { readBoardServerInfo } from "../dist/board/store/index.js";
 import { buildLaunchPlan, executeLaunchPlan, initBot, setupHome } from "../dist/runner/index.js";
 import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
+import { confirmedCollab } from "./support/collab.ts";
 import { installFakeHc } from "./support/fake-hc.mjs";
 
 const BIN = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "bots.mjs");
@@ -290,8 +291,7 @@ test("foreground board keeps host identity, stays discoverable and cleans tempor
   assert.equal(labeled.labels.board_mode, "foreground");
 
   const childReply = await cliRun(["reply", "--result", "child done", "--json"], homeA, { ...env, HC_TERMINAL_ID: "t-fg-child" });
-  assert.equal(childReply.status, 0, childReply.stderr);
-  assert.equal(JSON.parse(childReply.stdout).to, "t-fg");
+  assert.equal(confirmedCollab(homeA, childReply).receipt.to, "t-fg");
   assert.ok(fake.logs().some(entry => entry.cmd === "send-delivered" && entry.target === "t-fg"
     && String(entry.text).includes("[RESULT] scope=s-fg-child | child done")));
 

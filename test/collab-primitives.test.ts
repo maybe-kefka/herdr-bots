@@ -8,6 +8,7 @@ import test, { type TestContext } from "node:test";
 import { waitForTerminalDelivery } from "../dist/board/hc/terminal-delivery.js";
 import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
 import { inferHcErrorKind } from "../dist/board/store/hc-cli-result.js";
+import { type CliResult, confirmedCollab, queuedCollabId } from "./support/collab.ts";
 import { installFakeHc } from "./support/fake-hc.mjs";
 
 const CLI = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "bots.mjs");
@@ -41,7 +42,7 @@ function fixture(t: TestContext) {
     for (const key of Object.keys(clean)) {
       if (/^BOTS_/i.test(key) || key === "HERDR_BOTS_HOME" || /^HC_/i.test(key) || key.startsWith("FAKE_HC_")) delete clean[key];
     }
-    return fake.env({ ...clean, ...base });
+    return fake.env({ ...clean, TMPDIR: root, TEMP: root, TMP: root, ...base });
   }
   function run(args: string[], options: { env?: NodeJS.ProcessEnv; input?: string; cwd?: string } = {}) {
     return spawnSync(process.execPath, [CLI, ...args], {
@@ -53,7 +54,7 @@ function fixture(t: TestContext) {
     });
   }
   function runAsync(args: string[], options: { env?: NodeJS.ProcessEnv; cwd?: string } = {}) {
-    return new Promise<{ status: number | null; stdout: string; stderr: string }>(resolvePromise => {
+    return new Promise<CliResult>(resolvePromise => {
       const child = spawn(process.execPath, [CLI, ...args], {
         cwd: options.cwd ?? root,
         env: options.env ?? env({ HC_TERMINAL_ID: "t1" }),
@@ -69,6 +70,11 @@ function fixture(t: TestContext) {
     assert.equal(result.status, 0, result.stderr || result.stdout);
     return JSON.parse(result.stdout) as Record<string, unknown>;
   }
+  // Isolate standalone hc receipts and label locks without creating a workspace in cwd.
+  const standaloneHome = join(root, `herdr-bots-deliveries-${process.getuid?.() ?? "user"}`);
+  function confirm(result: CliResult) {
+    return confirmedCollab(standaloneHome, result);
+  }
   function labels(address: string) {
     const state = fake.readState() as { terminals: Array<{ address: string; labels?: Record<string, string> }> };
     return state.terminals.find(terminal => terminal.address === address)?.labels ?? {};
@@ -81,7 +87,7 @@ function fixture(t: TestContext) {
       .filter((entry: { cmd: string; fake?: boolean }) => entry.fake !== true && (entry.cmd === "kill" || entry.cmd === "rm"))
       .map((entry: { cmd: string; id: string }) => `${entry.cmd}:${entry.id}`);
   }
-  return { root, fake, seed, env, run, runAsync, json, labels, delivered, mutations };
+  return { root, standaloneHome, fake, seed, env, run, runAsync, json, confirm, labels, delivered, mutations };
 }
 
 function baseReplyTerminals(): FakeTerminal[] {
@@ -96,7 +102,7 @@ function baseReplyTerminals(): FakeTerminal[] {
 }
 
 test("queued reply and handoff acknowledge only the submitted inbox after the draft clears", t => {
-  const { root, fake, seed, run, json, labels, delivered, env } = fixture(t);
+  const { root, fake, seed, run, json, confirm, labels, delivered } = fixture(t);
   const draftFile = join(root, "draft");
   for (const [args, state, message] of [
     [["reply", "--blocked", "wait"], "blocked", "[BLOCKED] scope=s1 | wait"],
@@ -104,16 +110,17 @@ test("queued reply and handoff acknowledge only the submitted inbox after the dr
   ] as const) {
     writeFileSync(draftFile, "typing");
     seed(baseReplyTerminals().map(term => term.address === "t2" ? { ...term, draftFile } : term));
-    const receipt = json(run([...args, "--json"], { env: env({ HC_TERMINAL_ID: "t1", HERDR_BOTS_HOME: root }) }));
-    assert.equal(receipt.status, "queued");
-    assert.ok(receipt.id);
+    const result = run([...args, "--json"]);
+    queuedCollabId(json(result));
     assert.equal(labels("t1")["bots.progress_seq"], undefined);
     assert.equal(labels("t1")["bots.state"], undefined);
     assert.equal(labels("t2")["bots.inbox_seq"], undefined);
     assert.deepEqual(delivered(), []);
     fake.update(data => { data.terminals[0].labels["bots.inbox_seq"] = "3"; });
     rmSync(draftFile);
-    assert.equal(waitForTerminalDelivery(root, String(receipt.id), 5000).status, "delivered");
+    const confirmation = confirm(result);
+    assert.equal(confirmation.progressSeq, 2);
+    assert.equal(confirmation.targetInboxSeq, 1);
     assert.equal(labels("t1")["bots.progress_seq"], "2");
     assert.equal(labels("t1")["bots.inbox_seq"], "3");
     assert.equal(labels("t1")["bots.state"], state);
@@ -123,18 +130,17 @@ test("queued reply and handoff acknowledge only the submitted inbox after the dr
 });
 
 test("bots reply wraps RESULT/BLOCKED envelopes, mentions files and advances labels", t => {
-  const { root, seed, run, json, labels, delivered, env } = fixture(t);
+  const { root, seed, run, confirm, labels, delivered, env } = fixture(t);
   seed(baseReplyTerminals());
-  const receipt = json(run(["reply", "--result", "done here", "--file", "a.md", "--file", "sub/b.md", "--json"]));
+  const { receipt, progressSeq, targetInboxSeq } = confirm(run(["reply", "--result", "done here", "--file", "a.md", "--file", "sub/b.md", "--json"]));
   assert.equal(receipt.ok, true);
   assert.equal(receipt.kind, "result");
   assert.equal(receipt.from, "t1");
   assert.equal(receipt.to, "t2");
   assert.equal(receipt.scope, "s1");
   assert.deepEqual(receipt.files, [join(root, "a.md"), join(root, "sub/b.md")]);
-  assert.equal(receipt.progressSeq, 2);
-  assert.equal(receipt.targetInboxSeq, 1);
-  assert.deepEqual(Object.keys(receipt).sort(), ["files", "from", "kind", "ok", "progressSeq", "scope", "targetInboxSeq", "to"]);
+  assert.equal(progressSeq, 2);
+  assert.equal(targetInboxSeq, 1);
   const message = delivered().at(-1)!.text;
   assert.match(message, /^\[RESULT\] scope=s1 \| done here \| ref=.*a\.md \| ref=.*b\.md$/);
   assert.ok((receipt.files as string[]).every(file => message.includes(`ref=${file}`)));
@@ -142,27 +148,26 @@ test("bots reply wraps RESULT/BLOCKED envelopes, mentions files and advances lab
   assert.equal(labels("t1")["bots.state"], "replied");
   assert.equal(labels("t2")["bots.inbox_seq"], "1");
 
-  const blocked = json(run(["reply", "--blocked", "--stdin", "--json"], { env: env({ HC_TERMINAL_ID: "t1" }), input: "line one\nline two\n" }));
-  assert.equal(blocked.kind, "blocked");
+  const blocked = confirm(run(["reply", "--blocked", "--stdin", "--json"], { env: env({ HC_TERMINAL_ID: "t1" }), input: "line one\nline two\n" }));
+  assert.equal(blocked.receipt.kind, "blocked");
   assert.equal(blocked.targetInboxSeq, 2);
   assert.equal(labels("t1")["bots.state"], "blocked");
   assert.equal(labels("t2")["bots.inbox_seq"], "2");
   assert.equal(delivered().at(-1)!.text, "[BLOCKED] scope=s1 | line one\nline two");
 
-  const npm = run(["reply", "positional blocked", "--blocked", "--json"]);
-  assert.equal(npm.status, 0, npm.stderr);
-  assert.equal(JSON.parse(npm.stdout).kind, "blocked");
+  const positional = confirm(run(["reply", "positional blocked", "--blocked", "--json"]));
+  assert.equal(positional.receipt.kind, "blocked");
   assert.match(delivered().at(-1)!.text, /^\[BLOCKED\] scope=s1 \| positional blocked$/);
-  const blockedFlag = json(run(["reply", "--blocked", "flag value", "--json"]));
-  assert.equal(blockedFlag.kind, "blocked");
+  const blockedFlag = confirm(run(["reply", "--blocked", "flag value", "--json"]));
+  assert.equal(blockedFlag.receipt.kind, "blocked");
   assert.equal(delivered().at(-1)!.text, "[BLOCKED] scope=s1 | flag value");
-  const replyDash = json(run(["reply", "- leading note", "--json"]));
-  assert.equal(replyDash.kind, "result");
+  const replyDash = confirm(run(["reply", "- leading note", "--json"]));
+  assert.equal(replyDash.receipt.kind, "result");
   assert.equal(delivered().at(-1)!.text, "[RESULT] scope=s1 | - leading note");
 });
 
 test("bots reply resolves target/scope precedence and rejects invalid targets or bodies", t => {
-  const { seed, run, json, labels, delivered } = fixture(t);
+  const { root, seed, run, confirm, labels, delivered } = fixture(t);
   seed([
     { address: "t1", name: "self", labels: { owner: "t2", reply_to: "t6", scope: "s1" } },
     { address: "t2", name: "leader", labels: { role: "leader", scope: "s1", run: "r1" } },
@@ -171,11 +176,11 @@ test("bots reply resolves target/scope precedence and rejects invalid targets or
     { address: "t5", name: "dead", state: "finished", labels: { owner: "t1" } },
     { address: "t6", name: "peer", labels: { role: "reviewer", scope: "s1", run: "r1" } },
   ]);
-  const viaLabel = json(run(["reply", "--result", "via reply_to", "--json"]));
+  const { receipt: viaLabel } = confirm(run(["reply", "--result", "via reply_to", "--json"]));
   assert.equal(viaLabel.to, "t6");
   assert.equal(viaLabel.scope, "s1");
   assert.match(delivered().at(-1)!.text, /^\[RESULT\] scope=s1 \| via reply_to$/);
-  const viaTo = json(run(["reply", "--result", "via to", "--to", "t2", "--scope", "override", "--json"]));
+  const { receipt: viaTo } = confirm(run(["reply", "--result", "via to", "--to", "t2", "--scope", "override", "--json"]));
   assert.equal(viaTo.to, "t2");
   assert.equal(viaTo.scope, "override");
 
@@ -183,13 +188,21 @@ test("bots reply resolves target/scope precedence and rejects invalid targets or
     { address: "t1", name: "self", labels: { owner: "t2" } },
     { address: "t2", name: "leader", labels: { role: "leader" } },
   ]);
-  const noScope = json(run(["reply", "--result", "bare", "--json"]));
+  const lockHash = createHash("sha256").update("inbox:t2").digest("hex").slice(0, 20);
+  const lock = join(root, `herdr-bots-locks-${process.getuid?.() ?? "user"}`, lockHash);
+  mkdirSync(lock, { recursive: true });
+  const bare = run(["reply", "--result", "bare", "--json"]);
+  rmSync(lock, { recursive: true });
+  const { receipt: noScope, targetInboxSeq } = confirm(bare);
+  assert.equal(noScope.status, "queued");
+  assert.equal(targetInboxSeq, 1);
+  assert.equal(labels("t2")["bots.inbox_seq"], "1");
   assert.equal(noScope.to, "t2");
   assert.equal(noScope.scope, null);
   assert.equal(delivered().at(-1)!.text, "[RESULT] bare");
 
   seed(baseReplyTerminals());
-  const before = delivered().length;
+  assert.deepEqual(delivered(), []);
   const failures: Array<[string[], RegExp]> = [
     [["reply", "--result", "x", "--blocked", "y"], /either --result or --blocked/i],
     [["reply", "--result", "   "], /cannot be empty/i],
@@ -207,7 +220,8 @@ test("bots reply resolves target/scope precedence and rejects invalid targets or
     assert.notEqual(result.status, 0, args.join(" "));
     assert.match(result.stderr, pattern, `${args.join(" ")}\n${result.stderr}`);
   }
-  assert.equal(delivered().length, before, "invalid replies must not deliver");
+  assert.deepEqual(delivered(), [], "invalid replies must not deliver");
+  assert.equal(labels("t1")["bots.progress_seq"], undefined);
   assert.equal(labels("t2")["bots.inbox_seq"], undefined);
 
   seed([{ address: "t1", name: "self", labels: { scope: "s1" } }]);
@@ -217,23 +231,35 @@ test("bots reply resolves target/scope precedence and rejects invalid targets or
 });
 
 test("the delivery holder rejects a canonical reply address that now resolves to another terminal", t => {
-  const { seed, run, delivered, labels } = fixture(t);
+  const { standaloneHome, seed, run, delivered, labels } = fixture(t);
   seed([
     { address: "t1", labels: { owner: "leader", "bots.inbox_seq": "1" } },
     { address: "t9", name: "t2" },
     { address: "t2", name: "leader" },
   ]);
   const reply = run(["reply", "private report", "--json"]);
-  assert.notEqual(reply.status, 0);
-  assert.match(reply.stderr, /address changed/i);
+  if (reply.status === 0) {
+    const receipt = JSON.parse(reply.stdout);
+    assert.equal(receipt.to, "t2");
+    const final = waitForTerminalDelivery(standaloneHome, queuedCollabId(receipt), 15000);
+    assert.equal(final.status, "fatal");
+    assert.equal(final.target, "t2");
+    assert.match(final.error, /address changed/i);
+  } else {
+    assert.match(reply.stderr, /address changed/i);
+  }
   assert.deepEqual(delivered(), []);
   assert.equal(labels("t1")["bots.progress_seq"], undefined);
+  assert.equal(labels("t2")["bots.inbox_seq"], undefined);
+  assert.equal(labels("t9")["bots.inbox_seq"], undefined);
 });
 
 test("bots reply serializes concurrent target inbox increments and sender progress", async t => {
-  const { seed, runAsync, labels, env } = fixture(t);
+  const { root, seed, runAsync, labels, env, delivered, confirm } = fixture(t);
+  const draftFile = join(root, "draft");
+  writeFileSync(draftFile, "typing");
   seed([
-    { address: "t1", name: "parent", labels: { role: "leader", run: "r1", "bots.inbox_seq": "2" } },
+    { address: "t1", name: "parent", draftFile, labels: { role: "leader", run: "r1", "bots.inbox_seq": "2" } },
     { address: "t10", name: "child-a", labels: { owner: "t1", scope: "a", "bots.inbox_seq": "1" } },
     { address: "t11", name: "child-b", labels: { owner: "t1", scope: "b", "bots.inbox_seq": "1" } },
   ]);
@@ -241,8 +267,11 @@ test("bots reply serializes concurrent target inbox increments and sender progre
     runAsync(["reply", "--result", "from a", "--json"], { env: env({ HC_TERMINAL_ID: "t10" }) }),
     runAsync(["reply", "--result", "from b", "--json"], { env: env({ HC_TERMINAL_ID: "t11" }) }),
   ]);
-  assert.equal(a.status, 0, a.stderr);
-  assert.equal(b.status, 0, b.stderr);
+  rmSync(draftFile);
+  const reports = [confirm(a), confirm(b)];
+  assert.ok(reports.every(report => report.receipt.status === "queued" && report.progressSeq === 1));
+  assert.deepEqual(reports.map(report => report.targetInboxSeq).sort(), [3, 4]);
+  assert.deepEqual(delivered().map(entry => entry.text).sort(), ["[RESULT] scope=a | from a", "[RESULT] scope=b | from b"]);
   assert.equal(labels("t1")["bots.inbox_seq"], "4");
   assert.equal(labels("t10")["bots.progress_seq"], "1");
   assert.equal(labels("t10")["bots.state"], "replied");
@@ -251,36 +280,38 @@ test("bots reply serializes concurrent target inbox increments and sender progre
 });
 
 test("bots reply and send keep delivered receipts when label sync fails", t => {
-  const { seed, run, labels, delivered, env } = fixture(t);
-  seed(baseReplyTerminals());
+  const { root, seed, run, confirm, labels, delivered, env } = fixture(t);
+  const draftFile = join(root, "draft");
+  seed(baseReplyTerminals().map(term => term.address === "t2" ? { ...term, draftFile } : term));
   const reply = run(["reply", "--result", "delivered despite labels", "--json"], {
     env: env({ HC_TERMINAL_ID: "t1", FAKE_HC_LABEL_FAIL: "1" }),
   });
-  assert.equal(reply.status, 0, reply.stderr || reply.stdout);
-  const replyReceipt = JSON.parse(reply.stdout) as Record<string, unknown>;
-  assert.equal(replyReceipt.ok, true);
-  assert.equal(replyReceipt.to, "t2");
+  const replyReceipt = confirm(reply);
+  assert.equal(replyReceipt.receipt.to, "t2");
   assert.equal(replyReceipt.progressSeq, 2);
   assert.equal(replyReceipt.targetInboxSeq, 1);
-  assert.match(reply.stderr, /delivered.*failed/i);
+  assert.match(replyReceipt.warnings, /delivered.*failed/i);
   assert.equal(delivered().at(-1)!.text, "[RESULT] scope=s1 | delivered despite labels");
   assert.equal(labels("t1")["bots.progress_seq"], undefined);
   assert.equal(labels("t2")["bots.inbox_seq"], undefined);
 
+  writeFileSync(draftFile, "typing");
   const sent = run(["send", "t2", "send after labels", "--json"], {
     env: env({ HC_TERMINAL_ID: "t1", FAKE_HC_LABEL_FAIL: "1" }),
   });
-  assert.equal(sent.status, 0, sent.stderr || sent.stdout);
-  const sendReceipt = JSON.parse(sent.stdout) as Record<string, unknown>;
-  assert.equal(sendReceipt.ok, true);
+  rmSync(draftFile);
+  const sendReceipt = confirm(sent);
+  assert.equal(sendReceipt.receipt.status, "queued");
   assert.equal(sendReceipt.progressSeq, 2);
   assert.equal(sendReceipt.targetInboxSeq, 1);
-  assert.match(sent.stderr, /delivered.*failed/i);
+  assert.match(sendReceipt.warnings, /delivered.*failed/i);
   assert.equal(delivered().at(-1)!.text, "send after labels");
+  assert.equal(labels("t1")["bots.progress_seq"], undefined);
+  assert.equal(labels("t2")["bots.inbox_seq"], undefined);
 });
 
 test("bots send resolves exact address, role, scope/name inside the collaboration boundary", t => {
-  const { seed, run, json, labels, delivered } = fixture(t);
+  const { seed, run, confirm, labels, delivered } = fixture(t);
   seed([
     { address: "t1", name: "self", labels: { owner: "t2", run: "r1", scope: "s1", role: "developer", "bots.inbox_seq": "3" } },
     { address: "t2", name: "leader", labels: { role: "leader", run: "r1" } },
@@ -292,43 +323,43 @@ test("bots send resolves exact address, role, scope/name inside the collaboratio
     { address: "t8", name: "board", labels: { kind: "board" } },
     { address: "t9", name: "finished-child", state: "finished", labels: { owner: "t1", scope: "s1" } },
   ]);
-  const exact = json(run(["send", "t2", "hello", "--json"]));
+  const { receipt: exact, progressSeq, targetInboxSeq } = confirm(run(["send", "t2", "hello", "--json"]));
   assert.equal(exact.to, "t2");
   assert.equal(exact.kind, "message");
   assert.equal(exact.message, "hello");
-  assert.equal(exact.progressSeq, 3);
-  assert.equal(exact.targetInboxSeq, 1);
+  assert.equal(progressSeq, 3);
+  assert.equal(targetInboxSeq, 1);
   assert.equal(labels("t2")["bots.inbox_seq"], "1");
   assert.equal(labels("t1")["bots.state"], "sent");
   assert.equal(labels("t1")["bots.progress_seq"], "3");
   assert.equal(delivered().at(-1)!.text, "hello");
 
-  const role = json(run(["send", "developer", "peer body", "--handoff", "--scope", "x", "--file", "f.md", "--json"]));
+  const { receipt: role } = confirm(run(["send", "developer", "peer body", "--handoff", "--scope", "x", "--file", "f.md", "--json"]));
   assert.equal(role.to, "t5");
   assert.equal(role.kind, "handoff");
   assert.match(String(role.message), /^\[HANDOFF\] scope=x \| peer body \| ref=.*f\.md$/);
   assert.equal(labels("t5")["bots.inbox_seq"], "1");
 
-  const name = json(run(["send", "peer-scope", "to scope", "--json"]));
+  const { receipt: name } = confirm(run(["send", "peer-scope", "to scope", "--json"]));
   assert.equal(name.to, "t5");
   assert.equal(name.message, "to scope");
-  const named = json(run(["send", "named-peer", "by name", "--json"]));
+  const { receipt: named } = confirm(run(["send", "named-peer", "by name", "--json"]));
   assert.equal(named.to, "t7");
   assert.equal(named.message, "by name");
 
-  const clean = json(run(["send", "t2", "clean", "--file", "g.md", "--json"]));
+  const { receipt: clean } = confirm(run(["send", "t2", "clean", "--file", "g.md", "--json"]));
   assert.match(String(clean.message), /^clean \| ref=.*g\.md$/);
   assert.doesNotMatch(String(clean.message), /scope=/);
 
-  const option = json(run(["send", "t2", "--message", "option body", "--handoff", "--json"]));
+  const { receipt: option } = confirm(run(["send", "t2", "--message", "option body", "--handoff", "--json"]));
   assert.match(String(option.message), /^\[HANDOFF\] scope=s1 \| option body$/);
-  const dash = json(run(["send", "t2", "--message", "- item from markdown", "--json"]));
+  const { receipt: dash } = confirm(run(["send", "t2", "--message", "- item from markdown", "--json"]));
   assert.equal(dash.message, "- item from markdown");
   assert.equal(delivered().at(-1)!.text, "- item from markdown");
-  const positionalDash = json(run(["send", "t2", "- positional item", "--json"]));
+  const { receipt: positionalDash } = confirm(run(["send", "t2", "- positional item", "--json"]));
   assert.equal(positionalDash.message, "- positional item");
   assert.equal(delivered().at(-1)!.text, "- positional item");
-  const stdin = json(run(["send", "t2", "--stdin", "--json"], { input: "multi\nline\n" }));
+  const { receipt: stdin } = confirm(run(["send", "t2", "--stdin", "--json"], { input: "multi\nline\n" }));
   assert.equal(stdin.message, "multi\nline");
 
   const failures: Array<[string[], RegExp]> = [
@@ -346,17 +377,21 @@ test("bots send resolves exact address, role, scope/name inside the collaboratio
     [["send", "t2", "x", "--stdin"], /provide the message once/i],
     [["send", "t2", "  "], /cannot be empty/i],
   ];
-  const before = delivered().length;
+  const before = delivered();
+  const senderLabels = labels("t1");
+  const targetLabels = labels("t2");
   for (const [args, pattern] of failures) {
     const result = run(args);
     assert.notEqual(result.status, 0, args.join(" "));
     assert.match(result.stderr, pattern, `${args.join(" ")}\n${result.stderr}`);
   }
-  assert.equal(delivered().length, before);
+  assert.deepEqual(delivered(), before);
+  assert.deepEqual(labels("t1"), senderLabels);
+  assert.deepEqual(labels("t2"), targetLabels);
 });
 
 test("bots send allows same-run mesh, top-level direct children and skips unmanaged progress", t => {
-  const { seed, run, json, labels, delivered, env } = fixture(t);
+  const { seed, run, confirm, labels, delivered, env } = fixture(t);
   seed([
     { address: "t1", name: "self", labels: { owner: "t2", run: "r1", role: "developer" } },
     { address: "t2", name: "leader", labels: { role: "leader", run: "r1" } },
@@ -368,15 +403,15 @@ test("bots send allows same-run mesh, top-level direct children and skips unmana
     { address: "t23", name: "unrelated", labels: { owner: "t99" } },
   ]);
   // Same run mesh sibling is reachable by exact address and share-run role is ambiguous only among live peers.
-  const mesh = json(run(["send", "t4", "mesh note", "--json"]));
+  const { receipt: mesh } = confirm(run(["send", "t4", "mesh note", "--json"]));
   assert.equal(mesh.to, "t4");
   assert.equal(labels("t4")["bots.inbox_seq"], "1");
 
-  const childOwner = json(run(["send", "t21", "child owner", "--json"], { env: env({ HC_TERMINAL_ID: "t20" }) }));
-  assert.equal(childOwner.to, "t21");
+  const childOwner = confirm(run(["send", "t21", "child owner", "--json"], { env: env({ HC_TERMINAL_ID: "t20" }) }));
+  assert.equal(childOwner.receipt.to, "t21");
   assert.equal(childOwner.progressSeq, null);
   assert.equal(labels("t20")["bots.progress_seq"], undefined);
-  const childParent = json(run(["send", "t22", "child parent", "--json"], { env: env({ HC_TERMINAL_ID: "t20" }) }));
+  const { receipt: childParent } = confirm(run(["send", "t22", "child parent", "--json"], { env: env({ HC_TERMINAL_ID: "t20" }) }));
   assert.equal(childParent.to, "t22");
   const forbidden = run(["send", "t23", "no", "--json"], { env: env({ HC_TERMINAL_ID: "t20" }) });
   assert.notEqual(forbidden.status, 0);
@@ -642,11 +677,10 @@ test("sync --bg delivery from an external cwd locks against plan home with concu
     assert.ok(delivered().some(entry => entry.target === targetAddress), "concurrent send delivered");
     const sendResult = await sendPromise;
     assert.equal(sendResult.status, 0, sendResult.stderr || sendResult.stdout);
-    const receipt = JSON.parse(sendResult.stdout);
-    assert.equal(receipt.status, "queued");
+    queuedCollabId(JSON.parse(sendResult.stdout));
     assert.equal(labels(targetAddress)["bots.inbox_seq"], undefined, "sync increment must use the workspace lock");
     rmSync(lockDir, { recursive: true, force: true });
-    assert.equal(waitForTerminalDelivery(workspace, receipt.id, 5000).status, "delivered");
+    confirmedCollab(workspace, sendResult);
     const exitDeadline = Date.now() + 8000;
     while (Date.now() < exitDeadline && syncExit === undefined) {
       await new Promise(resolvePromise => setTimeout(resolvePromise, 25));
@@ -715,11 +749,10 @@ test("dispatch-watcher uses explicit lock-home from an external cwd and serializ
     assert.ok(delivered().filter(entry => entry.target === "t1").length >= 2, "both sends reached the target");
     const replyResult = await replyPromise;
     assert.equal(replyResult.status, 0, replyResult.stderr || replyResult.stdout);
-    const receipt = JSON.parse(replyResult.stdout);
-    assert.equal(receipt.status, "queued");
+    queuedCollabId(JSON.parse(replyResult.stdout));
     assert.equal(labels("t1")["bots.inbox_seq"], "4", "watcher and reply must block on the shared workspace lock");
     rmSync(lockDir, { recursive: true, force: true });
-    assert.equal(waitForTerminalDelivery(workspace, receipt.id, 5000).status, "delivered");
+    confirmedCollab(workspace, replyResult);
     const exitDeadline = Date.now() + 8000;
     while (Date.now() < exitDeadline && watcherExit === undefined) {
       await new Promise(resolvePromise => setTimeout(resolvePromise, 25));

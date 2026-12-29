@@ -5,8 +5,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { waitForTerminalDelivery } from "../dist/board/hc/terminal-delivery.js";
 import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
+import { confirmedCollab } from "./support/collab.ts";
 
 const hcProbe = spawnSync(process.platform === "win32" ? "where" : "which", ["hc"], { encoding: "utf8" });
 const hc = hcProbe.status === 0 ? hcProbe.stdout?.trim().split(/\r?\n/)[0] : "";
@@ -64,15 +64,6 @@ function realFixture(t: TestContext) {
       timeout: 20000,
     });
   }
-  function confirmation(receipt: Record<string, any>) {
-    if (receipt.status !== "queued") return receipt;
-    assert.equal(receipt.progressSeq, null);
-    assert.equal(receipt.targetInboxSeq, null);
-    const final = waitForTerminalDelivery(root, receipt.id, 15000);
-    assert.equal(final.status, "delivered");
-    assert.equal(final.target, receipt.to);
-    return final.confirmation as Record<string, any>;
-  }
   async function waitForFile(file: string, needle: string) {
     const deadline = Date.now() + 4000;
     while (Date.now() < deadline) {
@@ -89,7 +80,7 @@ function realFixture(t: TestContext) {
       spawnSync("hc", ["rm", id], { encoding: "utf8", timeout: 10000 });
     }
   }
-  return { root, ids, hcJson, get, agent, cli, confirmation, waitForFile, cleanup };
+  return { root, ids, hcJson, get, agent, cli, waitForFile, cleanup };
 }
 
 test("real hc reply/send/close update labels, deliver envelopes and clean owned trees", {
@@ -107,11 +98,10 @@ test("real hc reply/send/close update labels, deliver envelopes and clean owned 
     writeFileSync(ref, "evidence");
 
     const reply = fx.cli(["reply", "--result", "done e2e", "--file", ref, "--json"], sender.address);
-    assert.equal(reply.status, 0, reply.stderr || reply.stdout);
-    const replyReceipt = JSON.parse(reply.stdout) as Record<string, any>;
+    const progress = confirmedCollab(fx.root, reply);
+    const replyReceipt = progress.receipt;
     assert.equal(replyReceipt.to, parent.address);
     assert.equal(replyReceipt.scope, "p12-e2e");
-    const progress = fx.confirmation(replyReceipt);
     assert.equal(progress.progressSeq, 1);
     assert.equal(progress.targetInboxSeq, 1);
     assert.deepEqual(replyReceipt.files, [ref]);
@@ -121,20 +111,18 @@ test("real hc reply/send/close update labels, deliver envelopes and clean owned 
     assert.equal(await fx.waitForFile(parent.output, `[RESULT] scope=p12-e2e | done e2e | ref=${ref}`), true);
 
     const sent = fx.cli(["send", "reviewer", "mesh e2e", "--handoff", "--scope", "mesh", "--json"], sender.address);
-    assert.equal(sent.status, 0, sent.stderr || sent.stdout);
-    const sentReceipt = JSON.parse(sent.stdout) as Record<string, any>;
-    assert.equal(sentReceipt.to, peer.address);
-    assert.equal(sentReceipt.kind, "handoff");
-    assert.equal(fx.confirmation(sentReceipt).targetInboxSeq, 1);
+    const handoff = confirmedCollab(fx.root, sent);
+    assert.equal(handoff.receipt.to, peer.address);
+    assert.equal(handoff.receipt.kind, "handoff");
+    assert.equal(handoff.targetInboxSeq, 1);
     assert.equal(fx.get(peer.address)!.labels["bots.inbox_seq"], "1");
     assert.equal(fx.get(sender.address)!.labels["bots.state"], "sent");
     assert.equal(await fx.waitForFile(peer.output, "[HANDOFF] scope=mesh | mesh e2e"), true);
 
     const dash = fx.cli(["send", peer.address, "--message", "- item from markdown", "--json"], sender.address);
-    assert.equal(dash.status, 0, dash.stderr || dash.stdout);
-    const dashReceipt = JSON.parse(dash.stdout) as Record<string, any>;
-    assert.equal(dashReceipt.message, "- item from markdown");
-    assert.equal(fx.confirmation(dashReceipt).targetInboxSeq, 2);
+    const message = confirmedCollab(fx.root, dash);
+    assert.equal(message.receipt.message, "- item from markdown");
+    assert.equal(message.targetInboxSeq, 2);
     assert.equal(fx.get(peer.address)!.labels["bots.inbox_seq"], "2");
     assert.equal(await fx.waitForFile(peer.output, "- item from markdown"), true);
 
