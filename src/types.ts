@@ -428,6 +428,7 @@ export interface LaunchPlan {
   replyTo?: string;
   taskId?: string;
   taskDir?: string;
+  workerTaskHome?: string;
 }
 
 export interface DoctorCheck {

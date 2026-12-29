@@ -15,12 +15,12 @@ import { resolveLaunch } from "../config/launch.js";
 import { resolveBoardSettings } from "../config/board-config.js";
 import { validatePassthroughArgs } from "../config/passthrough.js";
 import { runtimeCliBinDir } from "./runtime-cli.js";
-import { baseUrlFor, boardTaskDir, detectHerdrTabId } from "../board/store/index.js";
+import { baseUrlFor, detectHerdrTabId } from "../board/store/index.js";
 import { hcAvailable } from "../board/hc/cli.js";
 import { boardPlanState } from "../board/lifecycle/index.js";
 import { buildAgentHcRunArgs, hcTerminalName, isTopLevelLaunch, type LaunchPlanOptions } from "./agent-args.js";
 import { sessionProfile, serializeSessionProfile } from "../workspace/session-profile.js";
-import { isTaskOwnerLaunch } from "./task-dispatch.js";
+import { isTaskOwnerLaunch, resolveLaunchTask } from "./task-dispatch.js";
 import { enforceStandaloneSpawn } from "./spawn-guard.js";
 
 export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOptions = {}): Promise<LaunchPlan> {
@@ -96,14 +96,8 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
 
   const config = teamConfig ?? loadConfig(callerPaths.home);
   const settings = resolveSettings(config, bot, ref.raw, cwd, team);
-  const taskId = options.taskId?.trim() || undefined;
-  if (taskId !== undefined && !/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(taskId)) {
-    throw new Error(`Invalid --task-id ${JSON.stringify(taskId)}.`);
-  }
-  const explicitTaskDir = options.taskDir ?? ((env.BOTS_TASK_DIR ?? "").trim() || undefined);
-  const taskDir = taskId !== undefined
-    ? resolve(explicitTaskDir ?? boardTaskDir(callerPaths.home, taskId))
-    : undefined;
+  const task = resolveLaunchTask(callerPaths.home, options, env);
+  const taskId = task?.taskId;
   const topLevel = isTopLevelLaunch(env);
   let boardEnabled: boolean;
   let boardReason: NonNullable<LaunchPlan["board"]["reason"]>;
@@ -207,7 +201,7 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
     PATH: [runtimeBinDir, ...inheritedPath.filter((p) => !shimDirs.has(p))].join(delimiter),
     HERDR_BOTS_HOME: callerPaths.home,
     ...(board.enabled ? { BOTS_BOARD_URL: board.url ?? baseUrlFor(board.host, board.port, board.publicUrl) } : {}),
-    ...(taskId ? { BOTS_TASK_ID: taskId, BOTS_TASK_DIR: taskDir! } : {}),
+    ...(task ? { BOTS_TASK_ID: task.taskId, BOTS_TASK_DIR: task.taskDir } : {}),
     BOTS_CURRENT_BOT: pathPeer ? `${ref.targetHome}:${bot.name}` : ref.isExternalPeer ? ref.raw : bot.name,
     BOTS_CURRENT_BOT_REF: ref.raw,
     BOTS_SESSION_PROFILE: serializeSessionProfile(profile),
@@ -263,7 +257,7 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
     if (hasTaskEnvelope) {
       const parts: string[] = [];
       if (options.scope) parts.push(`scope=${options.scope}`);
-      if (taskId) parts.push(`task_id=${taskId}`, `task_dir=${taskDir!}`);
+      if (task) parts.push(`task_id=${task.taskId}`, `task_dir=${task.taskDir}`);
       if (cliCommand.inlineSessionRules) {
         parts.push(`Session rules: ${cliCommand.inlineSessionRules.replace(/\s+/g, " ")}`);
       }
@@ -314,8 +308,7 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
     ...(options.scope ? { scope: options.scope } : {}),
     ...(owner ? { owner } : {}),
     ...(options.replyTo ? { replyTo: options.replyTo } : {}),
-    ...(taskId ? { taskId } : {}),
-    ...(taskDir ? { taskDir } : {}),
+    ...task,
   };
   if (options.bg) {
     const existingBoardId = board.enabled && topLevel && board.mount === "board" ? (board.hcTerminal ?? null) : null;
