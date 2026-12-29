@@ -22,9 +22,16 @@ export function memvidEnv() {
   return { ...process.env, MEMVID_OFFLINE: "1", MEMVID_TELEMETRY: "0" };
 }
 
-// Tantivy diagnostics can precede the final memvid 2.0.140 error.
+// On an empty store, memvid 2.0.140 may log these on either side of the lookup error.
+const reloadError = "ERROR Error while loading searcher after commit was detected. ";
+const emptyStoreDiagnostics = new Set([
+  reloadError + 'OpenReadError(FileDoesNotExist("meta.json"))',
+  reloadError + 'LockFailure(IoError(Os { code: 2, kind: NotFound, message: "No such file or directory" }), None)',
+]);
+
 export function missingFrame(stderr, uri) {
-  return stderr?.trimEnd().split(/\r?\n/).at(-1) === `Frame with uri '${uri}' was not found`;
+  const errors = stderr?.trimEnd().split(/\r?\n/).filter(line => !emptyStoreDiagnostics.has(line));
+  return errors?.length === 1 && errors[0] === `Frame with uri '${uri}' was not found`;
 }
 
 function botName(value) {

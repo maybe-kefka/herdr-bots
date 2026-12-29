@@ -1,12 +1,12 @@
+// Run with `node --test .herdr-bots/bots/curator/scripts/check-embed.ts` on a host with Python.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
 
-const script = fileURLToPath(new URL("../.herdr-bots/bots/curator/scripts/embed.py", import.meta.url));
+const script = join(import.meta.dirname, "embed.py");
 
 function runHelper(input: string, disabled = false) {
   const cache = mkdtempSync(join(tmpdir(), "curator-embed-"));

@@ -102,7 +102,11 @@ if (action === "find") {
   const uri = get("uri");
   const frame = args.includes("--frame-id") ? frames[Number(get("frame-id"))] : frames.find(f => f.uri === uri);
   if (!frame) {
-    console.error('ERROR OpenReadError(FileDoesNotExist("meta.json"))');
+    if (process.env.VIEW_ERROR) {
+      console.error(process.env.VIEW_ERROR);
+      process.exit(1);
+    }
+    console.error('ERROR Error while loading searcher after commit was detected. OpenReadError(FileDoesNotExist("meta.json"))');
     console.error("Frame with uri '" + uri + "' was not found");
     if (uri.endsWith("/broken")) console.error("Unreadable index");
     process.exit(1);
@@ -185,6 +189,37 @@ console.log(JSON.stringify({ model: "${model}", dimension: 1024, vector }));
 
 const put = { action: "put", layer: "repo", uri, body: "Restore backup", title: "Recovery", source: ".scratch/pass/retro.md",
   scope: "cli", confidence: "high", verifiedAt: "2026-12-29" };
+
+const tantivy = 'ERROR Error while loading searcher after commit was detected. ' +
+  'LockFailure(IoError(Os { code: 2, kind: NotFound, message: "No such file or directory" }), None)';
+const missing = `Frame with uri '${uri}' was not found`;
+
+test("view continues to the private store when Tantivy logs after a missing URI", t => {
+  const { run, seed } = stores(t);
+  seed("repo", []);
+  const view = (stderr: string) => run({ action: "view", uri }, { ...caller, VIEW_ERROR: stderr }).data;
+  const result = view(`${missing}\n${tantivy}`);
+  assert.equal(result.ok, true, result.error);
+  assert.equal(result.frame.content, "private alpha");
+  for (const error of [`${tantivy}\nFrame with uri '${uri}-other' was not found`, `Unreadable index\n${missing}`]) {
+    assert.equal(view(error).error, error);
+  }
+});
+
+test("put requires the exact missing URI even with concurrent Tantivy diagnostics", t => {
+  const { run, tool, seed, calls, json } = hybrid(t);
+  seed("repo", []);
+  const input = { operations: [put] };
+  for (const error of [`Frame with uri '${uri}-other' was not found`, `${missing}\nUnreadable index`]) {
+    const result = json(["tools", "run", "memory-write", "--bot", "curator", "--input", JSON.stringify(input)],
+      { BOTS_CURRENT_BOT: "curator", BOTS_CURRENT_MODE: "rw", VIEW_ERROR: error }, 1);
+    assert.match(result.error, /memvid view failed/);
+  }
+  assert.ok(calls().every(args => args[0] !== "put"));
+  const result = tool("memory-write", input, { VIEW_ERROR: `${missing}\r\n${tantivy}` });
+  assert.equal(result.results[0].verified, true);
+  assert.equal(run({ action: "view", layer: "repo", uri }, caller).data.frame.content, put.body);
+});
 
 test("curator harvests, audits, embeds and commits a case for a read-only business Bot", t => {
   const { home, meta, memory, json, tool, enabled, seed, calls, embeddings } = hybrid(t);
