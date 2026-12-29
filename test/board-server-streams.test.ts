@@ -385,8 +385,12 @@ test("interactive stream bridges framed hc connect input, credit, resize and cle
   const maxInput = Buffer.alloc(64 * 1024, 0x61);
   assert.equal((await post("/api/terminals/input", { streamId, data: maxInput.toString("base64") })).status, 200, "64 KiB decoded input must be accepted");
 
-  await waitFor(async () => fake.logs().filter(entry => entry.cmd === "connect-frame" && entry.kind === 1), entries => entries.length > 0, 3000);
+  // The READY credit can already be logged while fake hc is still appending the 64 KiB frame.
+  // Its echo is emitted only after the complete frame has been logged.
+  const maxEcho = Buffer.concat([Buffer.from("ECHO:"), maxInput]).toString("base64");
+  await stream.nextEvent("chunk", frame => (frame.json as { data: string }).data === maxEcho, 3000);
   const credits = fake.logs().filter(entry => entry.cmd === "connect-frame" && entry.kind === 1);
+  assert.ok(credits.length > 0, "expected CREDIT after READY");
   const firstCredit = Buffer.from(credits[0].data, "base64");
   assert.equal(firstCredit.readUInt32LE(0), Buffer.byteLength("READY\r\n"), "DATA receipt must replenish consumed bytes through CREDIT frames");
 
