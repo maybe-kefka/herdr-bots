@@ -1,6 +1,6 @@
 {
   "$schema": "../../runtime/schemas/bot.schema.json",
-  "description": "Implement scoped engineering changes and verify them with focused tests",
+  "description": "Carry out scoped work and verify the deliverables against the brief",
   "role": "implementer",
   "mode": "rw",
   "spawn": false,

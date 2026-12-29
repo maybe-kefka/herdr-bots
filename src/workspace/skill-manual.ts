@@ -30,8 +30,8 @@ Use \`bots <command> --help\` for exact flags. In a launched session, run \`bots
 
 | Task | Inspect first | Act |
 | --- | --- | --- |
-| Ongoing conversation | \`bots resolve implementer --cwd . --json\` | \`bots run implementer --cwd .\` |
-| One project | \`bots resolve coordinator --cwd . --json\` | \`bots run coordinator --cwd .\` |
+| Scoped work | \`bots resolve implementer --cwd . --json\` | \`bots run implementer --cwd .\` |
+| Coordinate one assignment | \`bots resolve coordinator --cwd . --json\` | \`bots run coordinator --cwd .\` |
 | Local or peer bot | \`bots resolve <bot-ref> --cwd . --json\` | \`bots run <bot-ref> --cwd .\` |
 | Team | \`bots team resolve <team> --all --cwd . --json\`, then preview the leader without \`--all\` | \`bots team run <team> --cwd .\` |
 | Allowed child in this run | \`bots resolve --role <role> --cwd . --json\` | \`bots run --role <role> --cwd .\` |
@@ -47,7 +47,7 @@ ${managedCommands}
 
 ## Delegate and verify
 
-Confirm authorization, a direct owner and one writer per worktree. Supervisor clarifies intent and verifies reports. Coordinator reads the target repository rules, executes directly or organizes permitted subtasks. Keep rework with the original assignee and scope.
+Confirm authorization, a direct owner and one writer per shared target. The supervisor tracks each Task separately. The coordinator handles one assignment independently or as a team leader and verifies deliverables before acceptance. Keep rework with the original assignee and scope.
 
 Spawn policy: \`bot.jsonc\` \`spawn\` is \`false\`/\`true\`/\`"self"\`/\`"global"\` or an allowlist of bot names and \`team:<name>\`; local config \`bots.<ref>.spawn\` can override or append a workspace map (\`.\`, \`global\`, peer alias or path). Runtime checks both the live caller policy and propagated \`BOTS_CURRENT_SPAWN\`, blocks \`ro\` spawning \`rw\`, and rejects cwds inside \`.herdr-bots/{bots,bots.local,teams,teams.local,runtime}\`.\n\n[Choosing a team](${teamGuide.href}) covers when to split, how to check contracts and how to recover a partial delivery. In an active team, skip setup and follow [First assignment](${teamGuide.href}#first-assignment). Check \`bots team show "$BOTS_CURRENT_TEAM"\`, \`BOTS_CURRENT_ROLE\`, \`BOTS_TEAM_SPAWN\` and \`BOTS_TEAM_RUN_ID\`. Use only allowed roles or child teams (\`team:<name>\`), which run with a fresh run ID, \`BOTS_PARENT_TEAM_RUN_ID\` and \`BOTS_TEAM_CHAIN\` cycle checks. Find contracts in \`BOTS_TEAM_DIR\`.
 
@@ -85,7 +85,7 @@ bots doctor --home .
 bots ls --home .
 \`\`\`
 
-Use Node.js 22.19+, hc and an authenticated coding CLI. Choose templates independently with \`--with-supervisor\` (rw spawn=self, resident delivery/coordination/review), \`--with-router\` (ro spawn=false, per-task routing), \`--with-coordinator\` (spawn=self), \`--with-implementer\` (rw spawn=false implementation/TDD) and \`--with-inspector\` (ro spawn=false review). Plain setup creates the workspace alone. Setup refreshes offline schemas under \`runtime/schemas/\` and preserves existing configuration, bots and sessions. Use \`--extends <path>\` for a different initial parent or \`--ignore-repos\` to ignore repository memory.
+Use Node.js 22.19+, hc and an authenticated coding CLI. Choose templates independently. Handlers include \`--with-supervisor\` (rw spawn=self, resident delivery/coordination/review) and \`--with-router\` (ro spawn=false, per-task routing). Other bots include \`--with-coordinator\` (coordinate one assignment, rw \`spawn="self"\`), \`--with-implementer\` (scoped work, rw \`spawn=false\`), \`--with-inspector\` (independent review, ro \`spawn=false\`). Plain setup creates the workspace alone. Setup refreshes offline schemas under \`runtime/schemas/\` and preserves existing configuration, bots and sessions. Use \`--extends <path>\` for a different initial parent or \`--ignore-repos\` to ignore repository memory.
 
 - **Workspace selection.** Choose \`--home <dir>\` or \`-g|--global\` for the personal workspace \`~/.herdr-bots/\`. The two flags are mutually exclusive. Otherwise \`setup\` targets the current directory. Existing workspace selection uses \`$HERDR_BOTS_HOME\` then the nearest ancestor with \`.herdr-bots/\`. Ordinary projects skip the personal workspace.
 - **Execution directory.** \`--cwd\` sets where the agent works. Single-bot \`run\`/\`resolve\`, non-session \`skills\`/\`tools\`, teams, child roles and \`-g\` all default to the caller's current directory. An explicit \`--cwd <dir>\` overrides it. For launches, choose the workspace root or a project directory outside the internal Bot, Team and runtime directories.

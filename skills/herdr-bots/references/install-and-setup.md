@@ -7,16 +7,15 @@ Need Node.js 22.19+, herdr-core (`hc`) and an authenticated coding CLI (Pi defau
 Copy the complete Skill to `.agents/skills/herdr-bots/` and run from the project root:
 
 ```sh
-node .agents/skills/herdr-bots/scripts/bots.mjs setup --home . --with-coordinator --with-implementer
-node .agents/skills/herdr-bots/scripts/bots.mjs setup --home . --with-supervisor --with-router --with-inspector
+node .agents/skills/herdr-bots/scripts/bots.mjs setup --home . --with-router --with-supervisor --with-coordinator --with-implementer --with-inspector
 node .agents/skills/herdr-bots/scripts/bots.mjs doctor --home .
 node .agents/skills/herdr-bots/scripts/bots.mjs resolve implementer --home . --cwd . --json
 node .agents/skills/herdr-bots/scripts/bots.mjs run implementer --home . --cwd .
 ```
 
-Verify `doctor` exits 0. Preview `home`, `cwd`, `launch.matchedBy=defaults`, mode and trust. Choose `--with-router` (per-task routing, ro `spawn=false`), `--with-supervisor` (resident delivery/coordination/review, rw `spawn="self"`), `--with-coordinator` (`spawn="self"`), `--with-implementer` (`spawn=false`), `--with-inspector` (ro `spawn=false`). In this checkout use `node skills/herdr-bots/scripts/bots.mjs` or, after build, `npm run bots -- run implementer --cwd .`.
+Verify `doctor` exits 0. Preview `home`, `cwd`, `launch.matchedBy=defaults`, mode and trust. Handlers include `--with-router` (per-task routing, ro `spawn=false`) and `--with-supervisor` (resident delivery/coordination/review, rw `spawn="self"`). Other bots include `--with-coordinator` (coordinate one assignment, rw `spawn="self"`), `--with-implementer` (scoped work, rw `spawn=false`), `--with-inspector` (independent review, ro `spawn=false`). In this checkout use `node skills/herdr-bots/scripts/bots.mjs` or, after build, `npm run bots -- run implementer --cwd .`.
 
-Setup options: template flags add independently; `--extends <path>` sets the initial parent; `--ignore-repos` ignores `repos/`; `--migrate` backs up/renames legacy memory. Reruns refresh schemas and `runtime/types/tool.d.ts`, preserve bots/settings/sessions and write only inside `.herdr-bots/` (host manifests, lockfiles, `node_modules`, root `.gitignore`, persistent `PATH` untouched). For manual migration back up legacy `.herdr-bots/bin/bots` and old launchers before retiring.
+Choose flags independently. `--extends <path>` sets the parent, `--ignore-repos` ignores `repos/` and `--migrate` backs up and renames legacy memory. Reruns refresh schemas and `runtime/types/tool.d.ts`, preserve bots/settings/sessions and write only inside `.herdr-bots/` (host manifests, lockfiles, `node_modules`, root `.gitignore`, persistent `PATH` untouched). For manual migration back up legacy `.herdr-bots/bin/bots` and old launchers before retiring.
 
 **Workspace selection:** `--home <dir>` or `-g/--global` (mutually exclusive; personal workspace `~/.herdr-bots/`), else `$HERDR_BOTS_HOME`, else nearest ancestor `.herdr-bots/`; ordinary projects skip the personal workspace (skipped). Shared-bot writes require a cwd inside the owning repository; npm `-g` scope never selects a workspace. **Execution directory:** `--cwd` selects work; single-bot launches, non-session `skills`/`tools`, teams/child roles and `-g` default to the caller’s cwd, and explicit `--cwd <dir>` overrides it. Launches prepend `.herdr-bots/runtime/bin/bots` to `PATH` and set `HERDR_BOTS_HOME`; linked worktrees with another checkout use `runtime/bin-alt/<hash>/`. Windows provides `bots`, code-page-independent `bots.cmd` and `herdr-bots-launcher.ps1`. Previews leave the shim untouched.
 

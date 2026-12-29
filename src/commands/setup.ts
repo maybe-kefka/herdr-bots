@@ -14,9 +14,9 @@ export function registerSetupCommand(program: Command): void {
     .option("--ignore-repos", "Add repos/ to .herdr-bots/.gitignore (recommended for public repos)", false)
     .option("--with-supervisor", "Scaffold a resident handler for delivery, coordination and review (rw, spawn=self)", false)
     .option("--with-router", "Scaffold a per-task routing handler (ro, spawn=false)", false)
-    .option("--with-coordinator", "Scaffold the project coordinator bot (rw, spawn=self)", false)
-    .option("--with-implementer", "Scaffold the scoped implementer bot (rw, spawn=false)", false)
-    .option("--with-inspector", "Scaffold the read-only inspector bot (ro, spawn=false)", false)
+    .option("--with-coordinator", "Scaffold a bot to coordinate one assignment alone or as team leader (rw, spawn=self)", false)
+    .option("--with-implementer", "Scaffold a bot to carry out and verify scoped work (rw, spawn=false)", false)
+    .option("--with-inspector", "Scaffold a bot for independent review against supplied criteria (ro, spawn=false)", false)
     .option("--json", "Output JSON", false)
     .action((opts) => {
       const homeOpts = workspaceHomeOpts(opts);
@@ -53,7 +53,7 @@ export function registerSetupCommand(program: Command): void {
         console.log(`Created router handler: ${result.botsDir}/router`);
       }
       if (result.createdCoordinator) {
-        console.log(`Created root coordinator bot: ${result.botsDir}/coordinator`);
+        console.log(`Created coordinator bot: ${result.botsDir}/coordinator`);
       }
       if (result.createdImplementer) {
         console.log(`Created implementer bot: ${result.botsDir}/implementer`);

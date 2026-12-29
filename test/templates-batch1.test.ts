@@ -80,7 +80,37 @@ test("repository bots are migrated to the new spawn syntax", () => {
   }
 });
 
-test("setup flags install each template independently and reject removed --with-console", t => {
+test("standalone assignment bots resolve with their advertised duties and permissions", t => {
+  const root = temp(t);
+  for (const [name, mode, spawn, duty] of [
+    ["coordinator", "rw", "self", /one assignment.*team leader/i],
+    ["implementer", "rw", false, /scoped work.*verify/i],
+    ["inspector", "ro", false, /independent.*review.*read-only/i],
+  ] as const) {
+    const home = join(root, name);
+    const setup = run(["setup", "--home", home, `--with-${name}`], root);
+    assert.equal(setup.status, 0, setup.stderr);
+    const bots = join(home, ".herdr-bots", "bots");
+    assert.deepEqual(readdirSync(bots), [name]);
+    assert.equal(readFileSync(join(bots, name, "AGENTS.md"), "utf8"),
+      readFileSync(join(PACKAGE_ROOT, "assets", "templates", name, "AGENTS.md"), "utf8"));
+    const preview = run(["resolve", name, "--home", home, "--no-board", "--json"], home);
+    assert.equal(preview.status, 0, preview.stderr);
+    const plan = JSON.parse(preview.stdout);
+    assert.match(plan.bot.description, duty);
+    assert.doesNotMatch(plan.bot.description, /engineering|code|software|project/i);
+    assert.equal(plan.mode, mode);
+    assert.equal(plan.bot.spawn, spawn);
+    assert.equal(plan.sessionProfile.canSpawn, spawn === "self");
+    if (name === "inspector") {
+      assert.equal(plan.bot.includeBotsSkill, false);
+      assert.deepEqual(plan.bot.excludeTools, ["edit", "write", "subagent"]);
+      assert.equal(plan.skills.some((skill: { name: string }) => skill.name === "bots-cli"), false);
+    }
+  }
+});
+
+test("setup flags install all five templates and reject removed --with-console", t => {
   const root = temp(t);
   const home = join(root, "ws");
   const setup = run([

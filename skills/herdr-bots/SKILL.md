@@ -1,6 +1,6 @@
 ---
 name: herdr-bots
-description: Set up a .herdr-bots workspace, configure coding agents, inspect visible skills and tools (bots skills / bots tools), run managed background commands (bots exec), launch implementer, coordinator, supervisor or router, manage tasks and handoff (bots task), delegate and coordinate work (bots reply / bots send / bots close), ask the user for decisions, approvals or forms on the board (bots ask / bots board / bots inbox), register artifacts (bots artifact), or manage bot and repository memory. Use for local bots, cross-repository calls and teams.
+description: Set up .herdr-bots, configure and launch local or cross-repository bots and teams, inspect skills and tools (bots skills / bots tools), run jobs (bots exec), manage tasks and handoffs (bots task), coordinate work (bots reply / bots send / bots close), request decisions, approvals or forms on the board (bots ask / bots board / bots inbox), register artifacts (bots artifact), or manage bot and repository memory.
 ---
 
 # herdr-bots
@@ -12,13 +12,12 @@ description: Set up a .herdr-bots workspace, configure coding agents, inspect vi
 Need Node.js 22.19+, `hc` and an authenticated coding CLI (Pi default; adapters Pi, AGY, Codex). Copy the complete Skill to `.agents/skills/herdr-bots/` (zero project install, no project bin). From the project root, with **explicit consent** for any host edit:
 
 ```sh
-node .agents/skills/herdr-bots/scripts/bots.mjs setup --home . --with-coordinator --with-implementer
-node .agents/skills/herdr-bots/scripts/bots.mjs setup --home . --with-supervisor --with-router --with-inspector
+node .agents/skills/herdr-bots/scripts/bots.mjs setup --home . --with-router --with-supervisor --with-coordinator --with-implementer --with-inspector
 node .agents/skills/herdr-bots/scripts/bots.mjs doctor --home .
 node .agents/skills/herdr-bots/scripts/bots.mjs run implementer --home . --cwd .
 ```
 
-Choose `--with-supervisor` (resident delivery/coordination/review, rw `spawn="self"`), `--with-router` (per-task routing, ro `spawn=false`), `--with-coordinator` (`spawn="self"`), `--with-implementer` (`spawn=false`), `--with-inspector` (ro `spawn=false`). `spawn`: `false`/`true`/`self`/`global`/allowlist (`[]`=`false`; legacy values rejected); local `bots.<ref>.spawn` maps cross-workspace targets. `doctor` validates rule sections. Read-only previews show `home`, `cwd`, `launch`, `mode`, `cliCommand.trust`, `sessionProfile` and planned `sessionRulesPath`. `setup` preserves existing files, refreshes schemas and `runtime/types/tool.d.ts`. Guided setup reads `package.json` as text: reuse `npm run bots -- run implementer --cwd .` or propose edits with consent. Review `.herdr-bots/adapters/` before diagnostics: Node executes adapter code.
+Handlers include `--with-router` (per-task routing, ro `spawn=false`) and `--with-supervisor` (resident delivery/coordination/review, rw `spawn="self"`). Other bots include `--with-coordinator` (coordinate one assignment, rw `spawn="self"`), `--with-implementer` (scoped work, rw `spawn=false`), `--with-inspector` (independent review, ro `spawn=false`). `spawn`: `false`/`true`/`self`/`global`/allowlist (`[]`=`false`; legacy values rejected); local `bots.<ref>.spawn` maps cross-workspace targets. `doctor` validates rule sections. Read-only previews show `home`, `cwd`, `launch`, `mode`, `cliCommand.trust`, `sessionProfile` and planned `sessionRulesPath`. `setup` preserves existing files, refreshes schemas and `runtime/types/tool.d.ts`. Guided setup reads `package.json` as text: reuse `npm run bots -- run implementer --cwd .` or propose edits with consent. Review `.herdr-bots/adapters/` before diagnostics: Node executes adapter code.
 
 Optional global command: private zero-dependency npm package; never `--force`, install `npm install -g --install-links <Skill dir>`, remove `npm uninstall -g herdr-bots`. Workspaces resolve `--home` or `-g/--global` (personal `~/.herdr-bots/`), else `$HERDR_BOTS_HOME`, else ancestor `.herdr-bots/` (ordinary projects skip personal). Launches prepend `.herdr-bots/runtime/bin/bots` (linked worktrees: `runtime/bin-alt/<hash>/`); Windows provides `bots`, code-page-independent `bots.cmd` and internal `herdr-bots-launcher.ps1`.
 

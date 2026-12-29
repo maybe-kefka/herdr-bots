@@ -16,7 +16,7 @@ const guides = {
   "Board guide": read(skill, "references", "board.md"),
 };
 
-test("setup help and published template guides identify both Handler capability sets", () => {
+test("setup help and published guides distinguish Handler capabilities and assignment roles", () => {
   const help = spawnSync(process.execPath, [join(skill, "scripts", "bots.mjs"), "setup", "--help"], { encoding: "utf8" });
   assert.equal(help.status, 0, help.stderr);
   assert.equal(cli.status, 0, cli.stderr);
@@ -31,10 +31,22 @@ test("setup help and published template guides identify both Handler capability 
   })) {
     assert.match(text, /--with-supervisor.*resident.*delivery.*coordination.*review/i, label);
     assert.match(text, /--with-router.*per-task.*routing/i, label);
+    const flags = text.split(/(?=--with-)/);
+    for (const role of [
+      /--with-coordinator.*one assignment.*rw.*spawn="?self/i,
+      /--with-implementer.*scoped work.*rw.*spawn=false/i,
+      /--with-inspector.*independent review.*ro.*spawn=false/i,
+    ]) {
+      assert.ok(flags.some(flag => role.test(flag)), `${label} missing ${role}`);
+    }
+    assert.doesNotMatch(text, /implementation\/TDD|project coordinator bot/i, label);
   }
   const zh = read(PACKAGE_ROOT, "README.md");
   assert.match(zh, /--with-supervisor.*常驻.*交付.*协调.*审查/);
   assert.match(zh, /--with-router.*独占.*路由/);
+  assert.match(zh, /--with-coordinator.*单次协调.*rw.*spawn="self"/);
+  assert.match(zh, /--with-implementer.*按范围执行.*rw.*spawn=false/);
+  assert.match(zh, /--with-inspector.*独立检查.*ro.*spawn=false/);
 });
 
 test("published guides connect the read-only session preview to the full manual", () => {

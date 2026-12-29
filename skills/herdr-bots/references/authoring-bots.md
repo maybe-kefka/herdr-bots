@@ -1,6 +1,6 @@
 # Create a bot and call it across repositories
 
-A bot carries instructions, skills and permissions and works independently; teams own workflow and local config owns machine preferences. Below `bots` means `node .agents/skills/herdr-bots/scripts/bots.mjs`.
+Bots carry instructions, skills and permissions. Teams set workflows. Local config holds preferences. `bots` means `node .agents/skills/herdr-bots/scripts/bots.mjs`.
 
 ## Create and configure
 
@@ -11,7 +11,9 @@ bots resolve reviewer --cwd . --json
 bots run reviewer --cwd .
 ```
 
-Expect `mode=ro`, `bot.spawn=false`, caller-directory cwd (or `--cwd`) and fresh `defaults.launch` (Pi). Edit `.herdr-bots/bots/reviewer/AGENTS.md` to name inputs, checks, evidence and stop point. `--local` creates `bots.local/<name>/` overrides; shared writes require a cwd inside the owning repository (`~/.herdr-bots/` for personal). Put project rules in target `AGENTS.md`/`.agents/skills/`, role rules/tools in the bot, model/CLI/filters in caller `config.local.jsonc`, lessons in bot/repo memory, workflow/checks in [teams](teams.md). Templates: `bots setup --with-{router,supervisor,coordinator,implementer,inspector}` or `bots init <name> --template router|supervisor|coordinator|implementer|inspector`; `--spawn` takes `false`, `true`, `self`, `global` or comma-separated allowlist entries.
+Expect `mode=ro`, `bot.spawn=false`, caller-directory cwd (or `--cwd`) and fresh `defaults.launch` (Pi). List inputs, checks, evidence and stop point in `.herdr-bots/bots/reviewer/AGENTS.md`. `--local` creates `bots.local/<name>/` overrides; shared writes require a cwd inside the owning repository (`~/.herdr-bots/` for personal). Put project rules in target `AGENTS.md`/`.agents/skills/`, role rules/tools in the bot, model/CLI/filters in caller `config.local.jsonc`, lessons in bot/repo memory, workflow/checks in [teams](teams.md). Use `bots init <name> --template <template>` with an optional `--spawn` policy (comma-separated for allowlists).
+
+For assignments, `bots setup` offers `--with-coordinator` (coordinate one assignment, rw `spawn="self"`), `--with-implementer` (scoped work, rw `spawn=false`), `--with-inspector` (independent review, ro `spawn=false`).
 
 `bot.jsonc` optional fields:
 

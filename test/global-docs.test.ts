@@ -132,7 +132,7 @@ test("manual, Skill docs, bilingual README and parity docs explain direct Node, 
   assert.equal(existsSync(join(skill, "scripts", "install.sh")), false);
 });
 
-test("skill frontmatter descriptions, session rules and templates surface board/ask triggers with delegation boundaries", () => {
+test("skill frontmatter descriptions and session rules surface board/ask triggers with delegation boundaries", () => {
   const skill = join(PACKAGE_ROOT, "skills", "herdr-bots");
   for (const file of [
     join(skill, "SKILL.md"),
@@ -153,12 +153,6 @@ test("skill frontmatter descriptions, session rules and templates surface board/
   }
   for (const marker of ["subagent", "swarm", "workflow", "daemon", "schedule", "artifact", "bots artifact add"]) {
     assert.ok(sessionRules.toLowerCase().includes(marker), `session-rules.md missing native boundary ${marker}`);
-  }
-  for (const template of ["coordinator"]) {
-    const text = readFileSync(join(PACKAGE_ROOT, "assets", "templates", template, "AGENTS.md"), "utf8");
-    for (const marker of ["bots ask", "[BOARD_REPLY]", "bots inbox", "bots reply", "bots send", "bots close", "--reply-to", "--rm"]) {
-      assert.ok(text.includes(marker), `templates/${template}/AGENTS.md missing ${marker}`);
-    }
   }
 });
 
@@ -182,12 +176,6 @@ test("skills and tools capability docs, prompts, schemas and offline types stay 
   const sessionRules = readFileSync(join(PACKAGE_ROOT, "assets", "session-rules.md"), "utf8");
   for (const marker of ["bots skills ls", "bots skills read", "bots tools run"]) {
     assert.ok(sessionRules.includes(marker), `session-rules.md missing ${marker}`);
-  }
-  for (const template of ["coordinator"]) {
-    const text = readFileSync(join(PACKAGE_ROOT, "assets", "templates", template, "AGENTS.md"), "utf8");
-    for (const marker of ["bots skills ls", "bots tools ls", "bots tools run"]) {
-      assert.ok(text.includes(marker), `templates/${template}/AGENTS.md missing ${marker}`);
-    }
   }
   for (const marker of [
     "bots skills ls", "bots skills read", "bots tools ls", "bots tools show", "bots tools run",

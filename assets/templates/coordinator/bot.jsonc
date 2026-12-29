@@ -1,6 +1,6 @@
 {
   "$schema": "../../runtime/schemas/bot.schema.json",
-  "description": "Own delivery and verification for one project, independently or as a team leader",
+  "description": "Coordinate and verify one assignment independently or as a team leader",
   "role": "coordinator",
   "mode": "rw",
   "spawn": "self",

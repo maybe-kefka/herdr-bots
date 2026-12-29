@@ -285,9 +285,17 @@ test("implementer and inspector templates separate execution from read-only revi
   const templates = join(PACKAGE_ROOT, "skills/herdr-bots/scripts/assets/templates");
   const implementer = readFileSync(join(templates, "implementer/AGENTS.md"), "utf8");
   const inspector = readFileSync(join(templates, "inspector/AGENTS.md"), "utf8");
-  assert.match(implementer, /test|TDD/i);
-  assert.ok(implementer.includes("bots reply"));
-  assert.match(inspector, /read-only|without editing/i);
+  assert.match(implementer, /current state.*workspace rules/i);
+  assert.match(implementer, /write boundary.*preserve/i);
+  assert.match(implementer, /smallest complete deliverable.*brief/i);
+  assert.match(implementer, /agreed checks.*outputs.*changed files.*results.*limits/i);
+  assert.doesNotMatch(implementer, /TDD|test-driven|typecheck|build|repository/i);
+  assert.match(inspector, /read-only/i);
+  assert.match(inspector, /files, data, behavior and deliverables.*criteria/i);
+  assert.match(inspector, /facts.*assumptions/i);
+  assert.match(inspector, /exact locations.*evidence/i);
+  assert.match(inspector, /verdict.*gaps.*limits/i);
+  assert.doesNotMatch(inspector, /review code|symbols|repository/i);
   assert.doesNotMatch(implementer, /\bL[0-3]\b/);
   const projectImplementer = readFileSync(join(PACKAGE_ROOT, ".herdr-bots/bots/implementer/AGENTS.md"), "utf8");
   assert.match(projectImplementer, /实现|验证/);
@@ -300,27 +308,36 @@ test("coordinator setup installs workflow guidance and preserves workspace and p
   const template = readFileSync(join(PACKAGE_ROOT, "assets/templates/coordinator/AGENTS.md"), "utf8");
   assert.equal(readFileSync(shared, "utf8"), template);
   const project = readFileSync(join(PACKAGE_ROOT, ".herdr-bots/bots/coordinator/AGENTS.md"), "utf8");
-  for (const text of [template, project]) {
-    assert.deepEqual(text.match(/\bL[0-3]\b/g), ["L0", "L1", "L2", "L3"]);
-  }
+  assert.deepEqual(project.match(/\bL[0-3]\b/g), ["L0", "L1", "L2", "L3"]);
+  assert.match(template, /independently.*team leader/i);
+  assert.match(template, /scope.*acceptance.*stop/i);
+  assert.match(template, /one writer per shared target/i);
+  assert.match(template, /delegate.*authoriz/i);
+  assert.match(template, /verify.*deliverables[\s\S]*after acceptance.*close.*terminals/i);
+  assert.doesNotMatch(template, /worktree|repository|\bL[0-3]\b|--bg --async/i);
   // 预览直接委托给项目协调器的任务。
   const task = "Merge the accepted revision into main, verify the remote SHA and stop on divergence.";
   const handoff = JSON.parse(bots("resolve", "coordinator", "--cli", "pi", "--bg", "--async",
-    "--scope", "merge-check", "--task", task, "--json"));
+    "--scope", "merge-check", "--task", task, "--reply-to", "t123", "--json"));
   assert.ok(handoff.taskEnvelope.startsWith("[TASK] scope=merge-check | " + task));
   assert.deepEqual(handoff.watcher.files, []);
   assert.equal(handoff.team, undefined);
   assert.ok(handoff.cliCommand.args.includes(shared));
-  for (const text of [template, project]) {
-    for (const marker of ["[TASK]", "--task", "--bg --async"]) assert.ok(text.includes(marker));
+  for (const marker of ["[TASK]", "--task", "--bg --async"]) assert.ok(project.includes(marker));
+  const delegated = handoff.cliCommand.context.promptFiles[0].rendered;
+  for (const marker of ["--bg --async", "--rm", "bots close", "bots reply", "bots send"]) {
+    assert.ok(delegated.includes(marker), marker);
   }
   assert.equal(existsSync(personal), false);
   writeFileSync(shared, "Custom workspace workflow");
   writeFileSync(personal, "Private preference");
   bots("setup", "--with-coordinator");
-  const plan = JSON.parse(bots("resolve", "coordinator", "--cwd", home, "--json"));
+  const plan = JSON.parse(bots("resolve", "coordinator", "--cwd", home, "--board", "--json"));
   const [session, ...subjects] = plan.cliCommand.context.promptFiles;
   assert.match(session.rendered, /<session_context>/);
+  for (const marker of ["bots ask", "[BOARD_REPLY]", "bots inbox", "bots skills ls", "bots tools ls", "bots tools run"]) {
+    assert.ok(session.rendered.includes(marker), marker);
+  }
   assert.equal(existsSync(session.path), false);
   assert.deepEqual(subjects.map(({ path }: { path: string }) => readFileSync(path, "utf8")),
     ["Custom workspace workflow", "Private preference"]);

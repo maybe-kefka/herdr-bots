@@ -19,14 +19,13 @@ Store an agent's instructions, skills, tool permissions and collaboration rules 
 Requires Node.js 22.19+, [herdr-core](https://github.com/herdrdev/herdr-core) (`hc`) and an authenticated coding CLI (Pi default). Copy the complete Skill directory to `.agents/skills/herdr-bots/`; there is no project install, project bin or `npx`. From the project root run:
 
 ```bash
-node .agents/skills/herdr-bots/scripts/bots.mjs setup --home . --with-coordinator --with-implementer
-node .agents/skills/herdr-bots/scripts/bots.mjs setup --home . --with-supervisor --with-router --with-inspector
+node .agents/skills/herdr-bots/scripts/bots.mjs setup --home . --with-router --with-supervisor --with-coordinator --with-implementer --with-inspector
 node .agents/skills/herdr-bots/scripts/bots.mjs doctor --home .
 node .agents/skills/herdr-bots/scripts/bots.mjs resolve implementer --home . --cwd . --json
 node .agents/skills/herdr-bots/scripts/bots.mjs run implementer --home . --cwd .
 ```
 
-`setup` writes only to `.herdr-bots/`, keeps bots, settings and host files, and refreshes schemas and `runtime/types/tool.d.ts`. Choose `--with-router` (per-task routing, ro `spawn=false`), `--with-supervisor` (resident delivery/coordination/review, rw `spawn="self"`), `--with-coordinator` (`spawn="self"`), `--with-implementer` (`spawn=false`), `--with-inspector` (ro, `spawn=false`). `spawn` accepts `false`/`true`/`"self"`/`"global"`/allowlist; local `bots.<ref>.spawn` extends or overrides with workspace maps. Teams support `team:<name>` child runs with cycle checks. `doctor` checks rule sections (exit 0 on success). Preview `home`, `cwd`, `launch`, `mode` and `cliCommand.trust`. Agents get `bots` on `PATH`. In a project shell use `node .agents/skills/herdr-bots/scripts/bots.mjs`. Run `npm run build` first in this checkout.
+`setup` only updates `.herdr-bots/`, preserving bots and settings while refreshing schemas and `runtime/types/tool.d.ts`. Handlers include `--with-router` (per-task routing, ro `spawn=false`) and `--with-supervisor` (resident delivery/coordination/review, rw `spawn="self"`). Other bots include `--with-coordinator` (coordinate one assignment, rw `spawn="self"`), `--with-implementer` (scoped work, rw `spawn=false`), `--with-inspector` (independent review, ro `spawn=false`). `spawn` accepts `false`/`true`/`"self"`/`"global"`/allowlist; local `bots.<ref>.spawn` extends or overrides with workspace maps. Teams support `team:<name>` child runs with cycle checks. `doctor` checks rule sections (exit 0 on success). Preview `home`, `cwd`, `launch`, `mode` and `cliCommand.trust`. Agents get `bots` on `PATH`. In a project shell use `node .agents/skills/herdr-bots/scripts/bots.mjs`. Run `npm run build` first in this checkout.
 
 `bots resolve` previews `sessionProfile` and the planned `sessionRulesPath` without writing files. Pi, Codex and AGY load rules for the session role, mode and spawn policy. `bots --skill` shows applicable guidance in a session and the full manual outside it. `bots --skill --all` always shows the full manual. Live policy and the current Owner epoch govern access.
 
@@ -60,7 +59,7 @@ npm uninstall -g herdr-bots
 
 | Goal | Preview | Act |
 | --- | --- | --- |
-| Conversation / project | `bots resolve implementer\|coordinator --cwd . --json` | `bots run implementer\|coordinator --cwd .` |
+| Scoped work / coordination | `bots resolve implementer\|coordinator --cwd . --json` | `bots run implementer\|coordinator --cwd .` |
 | Create or call a bot | `bots init reviewer --mode ro --spawn false` | `bots run reviewer --cwd .` |
 | Configure launch | `bots config <bot> --json` / `--role <team/role>` | `bots config --edit` |
 | Skills and tools | `bots skills ls --json` / `bots tools ls --all --json` | `bots skills read <name>` / `bots tools run <name> --input <json>` |

@@ -338,14 +338,22 @@ test("standalone supervisor handles delivery, coordination and review by Task ID
 test("setup preserves customized handler settings and instructions on repeat runs", t => {
   const { root } = fixture(t);
   const home = join(root, "templates");
-  const first = runCli(["setup", "--home", home, "--with-supervisor", "--with-router", "--with-implementer", "--with-inspector", "--json"], root);
+  const setup = ["setup", "--home", home, "--json", "--with-supervisor", "--with-router",
+    "--with-coordinator", "--with-implementer", "--with-inspector"];
+  const first = runCli(setup, root);
   assert.equal(first.status, 0, first.stderr);
   const payload = JSON.parse(first.stdout) as Record<string, unknown>;
   assert.equal(payload.createdSupervisor, true);
   assert.equal(payload.createdRouter, true);
   assert.equal("createdConsole" in payload, false);
+  assert.equal(payload.createdCoordinator, true);
   assert.equal(payload.createdImplementer, true);
   assert.equal(payload.createdInspector, true);
+
+  const catalog = runCli(["task", "handlers", "--home", home, "--json"], home);
+  assert.equal(catalog.status, 0, catalog.stderr);
+  const { ownHandlers } = (JSON.parse(catalog.stdout) as HandlersPayload).workspaces[0];
+  assert.deepEqual(ownHandlers.map(entry => entry.name).sort(), ["router", "supervisor"]);
 
   const supervisorConfig = JSON.parse(readFileSync(join(home, ".herdr-bots", "bots", "supervisor", "bot.jsonc"), "utf8"));
   assert.equal(supervisorConfig.mode, "rw");
@@ -378,11 +386,15 @@ test("setup preserves customized handler settings and instructions on repeat run
   writeFileSync(join(supervisorPath, "bot.jsonc"), specialized);
   writeFileSync(join(supervisorPath, "AGENTS.md"), "Review release notes.\n");
   writeFileSync(join(home, ".herdr-bots", "bots", "router", "AGENTS.md"), "custom router\n");
-  const second = runCli(["setup", "--home", home, "--with-supervisor", "--with-router", "--json"], root);
+  const inspectorRules = join(home, ".herdr-bots", "bots", "inspector", "AGENTS.md");
+  writeFileSync(inspectorRules, "Check attendance totals.\n");
+  const second = runCli(setup, root);
   assert.equal(second.status, 0, second.stderr);
   const secondPayload = JSON.parse(second.stdout) as Record<string, unknown>;
   assert.equal(secondPayload.createdSupervisor, false);
   assert.equal(secondPayload.createdRouter, false);
+  assert.equal(secondPayload.createdInspector, false);
+  assert.equal(readFileSync(inspectorRules, "utf8"), "Check attendance totals.\n");
   assert.equal(readFileSync(join(supervisorPath, "bot.jsonc"), "utf8"), specialized);
   assert.equal(readFileSync(join(supervisorPath, "AGENTS.md"), "utf8"), "Review release notes.\n");
   assert.equal(readFileSync(join(home, ".herdr-bots", "bots", "router", "AGENTS.md"), "utf8"), "custom router\n");

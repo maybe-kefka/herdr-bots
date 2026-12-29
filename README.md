@@ -19,14 +19,13 @@
 准备 Node.js 22.19+、[herdr-core](https://github.com/herdrdev/herdr-core)（`hc`）和已认证的编码 CLI（默认 Pi）。把完整 Skill 目录复制到项目的 `.agents/skills/herdr-bots/`，无需项目安装、项目 bin 或 `npx`。在项目根运行：
 
 ```bash
-node .agents/skills/herdr-bots/scripts/bots.mjs setup --home . --with-coordinator --with-implementer
-node .agents/skills/herdr-bots/scripts/bots.mjs setup --home . --with-supervisor --with-router --with-inspector
+node .agents/skills/herdr-bots/scripts/bots.mjs setup --home . --with-router --with-supervisor --with-coordinator --with-implementer --with-inspector
 node .agents/skills/herdr-bots/scripts/bots.mjs doctor --home .
 node .agents/skills/herdr-bots/scripts/bots.mjs resolve implementer --home . --cwd . --json
 node .agents/skills/herdr-bots/scripts/bots.mjs run implementer --home . --cwd .
 ```
 
-`setup` 只写 `.herdr-bots/`，保留已有 Bot、配置和宿主文件，刷新离线 Schema 与 `runtime/types/tool.d.ts`。可选 `--with-router`（独占路由，ro、`spawn=false`）、`--with-supervisor`（常驻，负责交付、协调与审查，rw、`spawn="self"`）、`--with-coordinator`（`spawn="self"`）、`--with-implementer`（`spawn=false`）、`--with-inspector`（ro、`spawn=false`）。`spawn` 支持 `false`/`true`/`"self"`/`"global"`/白名单，本地 `bots.<ref>.spawn` 可覆盖或映射跨工作区；团队支持 `team:<name>` 子团队与环检测。`doctor` 校验规则节，成功退出 0。预览核对 `home`、`cwd`、`launch`、`mode`、`cliCommand.trust`。子会话可用 `bots`（runtime shim 前置到 `PATH`），项目 shell 用 `node .agents/skills/herdr-bots/scripts/bots.mjs`；本仓开发先 `npm run build`。
+`setup` 只写 `.herdr-bots/`，保留已有 Bot、配置和宿主文件，刷新离线 Schema 与 `runtime/types/tool.d.ts`。Handler 可选 `--with-router`（独占路由，ro、`spawn=false`）、`--with-supervisor`（常驻交付、协调与审查，rw、`spawn="self"`）。其他 Bot 可选 `--with-coordinator`（单次协调，rw、`spawn="self"`）、`--with-implementer`（按范围执行，rw、`spawn=false`）、`--with-inspector`（独立检查，ro、`spawn=false`）。`spawn` 支持 `false`/`true`/`"self"`/`"global"`/白名单，本地 `bots.<ref>.spawn` 可覆盖或映射跨工作区；团队支持 `team:<name>` 子团队与环检测。`doctor` 校验规则节，成功退出 0。预览核对 `home`、`cwd`、`launch`、`mode`、`cliCommand.trust`。子会话可用 `bots`（runtime shim 前置到 `PATH`），项目 shell 用 `node .agents/skills/herdr-bots/scripts/bots.mjs`；本仓开发先 `npm run build`。
 
 `bots resolve` 只读展示 `sessionProfile` 和计划路径 `sessionRulesPath`。`run` 时 Pi、Codex、AGY 按身份、模式与派发权限加载规则。会话内 `bots --skill` 显示适用指引，会话外或 `bots --skill --all` 显示完整手册。权限以实时策略和任期为准。
 
@@ -60,8 +59,8 @@ npm uninstall -g herdr-bots
 
 | 目的 | 预览 | 执行 |
 | --- | --- | --- |
-| 长期对话 | `bots resolve implementer --cwd . --json` | `bots run implementer --cwd .` |
-| 推进单个项目 | `bots resolve coordinator --cwd . --json` | `bots run coordinator --cwd .` |
+| 按范围执行 | `bots resolve implementer --cwd . --json` | `bots run implementer --cwd .` |
+| 协调单次委托 | `bots resolve coordinator --cwd . --json` | `bots run coordinator --cwd .` |
 | 创建/调用 Bot | `bots init reviewer --mode ro --spawn false` | `bots run reviewer --cwd .` |
 | 配置启动 | `bots config <bot> --json` / `bots config --role <team/role>` | `bots config --edit` |
 | 查看技能/工具 | `bots skills ls --json` / `bots tools ls --all --json` | `bots skills read <name>` / `bots tools run <name> --input <json>` |

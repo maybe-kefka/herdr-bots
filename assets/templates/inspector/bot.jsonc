@@ -1,6 +1,6 @@
 {
   "$schema": "../../runtime/schemas/bot.schema.json",
-  "description": "Inspect, diagnose, audit and independently review code in a read-only session",
+  "description": "Independently review work against supplied criteria in a read-only session",
   "role": "inspector",
   "mode": "ro",
   "spawn": false,

@@ -1,6 +1,6 @@
 # Choose a team and make the first handoff
 
-Start with one writer and a check that could fail; add a role only for a separately testable result or open question. Keep **one writer per worktree** and one direct owner per assignment; concurrent writers get separate worktrees or copies. Split by independent section, first-use instructions (fresh reader gets only the public copy), competing options (identical constraints, tie-break at agreed budget), many items (batches or dynamic claims), and cross-repo contracts (one passing and one rejected frozen input first).
+Start with one writer and a check that could fail; add a role only for a separately testable result or open question. Keep **one writer per shared target** and one direct owner per assignment. Give concurrent writers separate copies or worktrees. Split by independent section, first-use instructions (fresh reader gets only the public copy), competing options (identical constraints, tie-break at agreed budget), many items (batches or dynamic claims), and cross-repo contracts (one passing and one rejected frozen input first).
 
 Accept each stage before the next; for disputes require a reproducible counterexample and name the decision owner. Freeze drafts before comparison.
 
