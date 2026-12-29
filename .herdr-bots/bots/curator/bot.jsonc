@@ -1,0 +1,14 @@
+{
+  "$schema": "../../runtime/schemas/bot.schema.json",
+  "description": "Curate offline workspace memory, audit local instructions and maintain shared and private case records",
+  "role": "curator",
+  "mode": "rw",
+  "spawn": false,
+  "inheritCwdContext": true,
+  "includeBotsSkill": true,
+  "skills": [],
+  "taskHandler": {
+    "session": "per-task",
+    "capabilities": ["memory-curation", "retro-audit"]
+  }
+}
