@@ -8,13 +8,42 @@ import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
 const skill = join(PACKAGE_ROOT, "skills", "herdr-bots");
 const assets = join(skill, "scripts", "assets");
 const read = (...path: string[]) => readFileSync(join(...path), "utf8");
-const cli = spawnSync(process.execPath, [join(skill, "scripts", "bots.mjs"), "--skill"], { encoding: "utf8" });
+const cli = spawnSync(process.execPath, [join(skill, "scripts", "bots.mjs"), "--skill", "--all"], { encoding: "utf8" });
 const guides = {
-  "bots --skill": cli.stdout,
+  "bots --skill --all": cli.stdout,
   "bots-cli": read(assets, "bots-cli", "SKILL.md"),
   "public Skill": read(skill, "SKILL.md"),
   "Board guide": read(skill, "references", "board.md"),
 };
+
+test("published guides connect the read-only session preview to the full manual", () => {
+  for (const [label, text] of Object.entries({
+    "README.md": read(PACKAGE_ROOT, "README.md"),
+    "README.en.md": read(PACKAGE_ROOT, "README.en.md"),
+    "AGENTS.md": read(PACKAGE_ROOT, "AGENTS.md"),
+    "public Skill": guides["public Skill"],
+    "bots-cli": guides["bots-cli"],
+  })) {
+    for (const marker of ["sessionProfile", "sessionRulesPath", "bots --skill --all"]) {
+      assert.ok(text.includes(marker), `${label} missing ${marker}`);
+    }
+  }
+});
+
+test("published delivery guidance distinguishes queued work from an unknown outcome", () => {
+  for (const [label, text] of Object.entries({
+    ...guides,
+    "team guide": read(skill, "references", "teams.md"),
+    "README.md": read(PACKAGE_ROOT, "README.md"),
+    "README.en.md": read(PACKAGE_ROOT, "README.en.md"),
+    "AGENTS.md": read(PACKAGE_ROOT, "AGENTS.md"),
+  })) {
+    const hasReceipt = text.split("\n\n").some(paragraph => paragraph.includes("`queued`") && paragraph.includes("`id`"));
+    assert.ok(hasReceipt, `${label} missing queued receipt ID`);
+    assert.ok(text.includes("`unknown`"), `${label} missing unknown outcome`);
+    assert.doesNotMatch(text, /environment keeps the first (task )?ID/i, label);
+  }
+});
 
 test("published commands require a handler and separate its workspace from the execution directory", () => {
   assert.equal(cli.status, 0, cli.stderr);

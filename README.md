@@ -26,7 +26,9 @@ node .agents/skills/herdr-bots/scripts/bots.mjs resolve implementer --home . --c
 node .agents/skills/herdr-bots/scripts/bots.mjs run implementer --home . --cwd .
 ```
 
-`setup` 只在 `.herdr-bots/` 内初始化并保留已有 Bot、配置和宿主文件，刷新离线 Schema 与 `runtime/types/tool.d.ts`。五个模板：`--with-router`（ro、`spawn=false`）、`--with-supervisor`（rw、`spawn="self"`、常驻处理器）、`--with-coordinator`（`spawn="self"`）、`--with-implementer`（`spawn=false`）、`--with-inspector`（ro、`spawn=false`）。`spawn` 支持 `false`/`true`/`"self"`/`"global"`/白名单，本地 `bots.<ref>.spawn` 可覆盖或映射跨工作区；团队支持 `team:<name>` 子团队与环检测。`doctor` 应退出 0，预览显示预期的 `home`、`cwd`、`launch`、`mode`、`cliCommand.trust`。启动子会话后可直接用 `bots`（runtime shim 前置到 `PATH`），项目 shell 中替换为 `node .agents/skills/herdr-bots/scripts/bots.mjs`；本仓开发先 `npm run build`。
+`setup` 只在 `.herdr-bots/` 内初始化并保留已有 Bot、配置和宿主文件，刷新离线 Schema 与 `runtime/types/tool.d.ts`。五个模板：`--with-router`（ro、`spawn=false`）、`--with-supervisor`（rw、`spawn="self"`、常驻处理器）、`--with-coordinator`（`spawn="self"`）、`--with-implementer`（`spawn=false`）、`--with-inspector`（ro、`spawn=false`）。`spawn` 支持 `false`/`true`/`"self"`/`"global"`/白名单，本地 `bots.<ref>.spawn` 可覆盖或映射跨工作区；团队支持 `team:<name>` 子团队与环检测。`doctor` 校验规则节，正常退出 0。预览核对 `home`、`cwd`、`launch`、`mode`、`cliCommand.trust`。启动子会话后可直接用 `bots`（runtime shim 前置到 `PATH`），项目 shell 中替换为 `node .agents/skills/herdr-bots/scripts/bots.mjs`；本仓开发先 `npm run build`。
+
+`bots resolve` 只读展示 `sessionProfile` 和计划路径 `sessionRulesPath`。`run` 时 Pi、Codex、AGY 按身份、模式与派发权限加载规则。会话内 `bots --skill` 显示适用指引，会话外或 `bots --skill --all` 显示完整手册。权限以实时策略和任期为准。
 
 ## 工作方式
 
@@ -37,8 +39,9 @@ node .agents/skills/herdr-bots/scripts/bots.mjs run implementer --home . --cwd .
 - **Board 与工作区**　顶层 run 自动启用单实例 Board。`bots board web` 复用 Web 服务，`bots board tui` 接入终端收件箱。侧栏含任务流（Task Feed）、收件箱、制品、全局 `hc` 终端和工作区。工作区页含 `Bots & Teams`、`文件` 和 `Teams / Run`，支持按目录 SSE 刷新、ETag 缓存、预览、快捷启动预检和终端抽屉。
 - **选定处理器**　`bots task handlers --json` 按工作区列出 `taskHandler` 声明，`defaultWorkspace` 在前。创建时必选 Handler（含 `router`），同名时用 `--workspace` 指明来源。目标无合适自有项时，可借用默认工作区的 Handler，用 `--cwd` 在目标目录独立启动，跟进和重试沿用该目录。`bots task ls` 在普通终端默认列出全部任务，在 Agent 会话默认只列自己负责的任务。用 `bots task ls --all` 查看全部。
 - **任务协作**　Agent 中只有当前 Owner 可移交，`ownerEpoch` 递增，有运行中的 Worker 时需 `--force` 确认。独占 Owner 和本任期运行中的绑定 Worker 用 `bots ask` 自动关联 `$BOTS_TASK_ID`，常驻 Owner 用 `bots ask --task-id <id>` 指定任务。Timeline 与收件箱共享答复，默认直达提问者。Worker 仍向启动者回报。
-- **防停转与稳定性**：用 `hc` 快照、ask 与 `bots.inbox_seq`/`progress_seq`/`nudged_seq`/`stalled_seq`/`state`/`run_stalled_sig` 恢复：等待集（waiting set：子代理、`kind=job`、ask、`reply_to` 流水线）空且空闲满窗口先发 `[HARNESS_NUDGE]`，仍静默给 owner 发 `[STALLED]`，异常退出立即 `[CRASHED]`，同 run 全员静止发去重 `[RUN_STALLED]`；`--no-board` 仅关集中监测。自动看板在任一工作区有 delivering Ask 或 working 任务时保持运行，SSE 断线时 delivering 卡片标记离线/重连；前台 `bots board start` 保留宿主 `kind`，退出、SIGINT、SIGTERM 只清理自身临时标签。
-- **协作与原生边界**：`bots reply` 封装 `[RESULT]`/`[BLOCKED]` 并校验活跃目标；`bots send` 路由 Pipeline/Mesh 与 `[HANDOFF]`；`bots close` 自底向上回收终端；`--reply-to <target>` 配合 `--bg`，纯 watcher 自动 `--rm`。Codex 恒传 `--disable multi_agent`，Pi 排除原生 subagent 工具，AGY `PreToolUse` 拦截 `ask_question`、`schedule`、`IsDaemon` 为真的 `run_command` 与带 `ArtifactMetadata` 的写文件，改为指引 `bots ask`/`bots exec`/`bots artifact`；普通命令与写入保持原权限。
+- **防停转与稳定性**：用 `hc` 快照、ask 与 `bots.inbox_seq`/`progress_seq`/`nudged_seq`/`stalled_seq`/`state`/`run_stalled_sig` 恢复：等待集（waiting set：子代理、`kind=job`、ask、排队回报、`reply_to` 流水线）空且空闲满窗口先发 `[HARNESS_NUDGE]`，仍静默给 owner 发 `[STALLED]`，异常退出立即 `[CRASHED]`，同 run 全员静止发去重 `[RUN_STALLED]`；`--no-board` 仅关集中监测。自动看板在任一工作区有 delivering Ask 或 working 任务时保持运行，SSE 断线时 delivering 卡片标记离线/重连；前台 `bots board start` 保留宿主 `kind`，退出、SIGINT、SIGTERM 只清理自身临时标签。
+- **投递**　收件人忙或有草稿时，`bots reply` 和 `bots send` 可返回 `queued`。保留 `id`，等待原投递完成。出现 `unknown` 时先核实未送达再重试。Ask 保持 `delivering`，跟进沿用原 Owner，确证离线才恢复会话。
+- **原生边界**　Codex 恒传 `--disable multi_agent`，Pi 排除原生 subagent 工具，AGY `PreToolUse` 拦截 `ask_question`、`schedule`、`IsDaemon` 为真的 `run_command` 与带 `ArtifactMetadata` 的写文件，改为指引 `bots ask`/`bots exec`/`bots artifact`；普通命令与写入保持原权限。
 
 ## 工作区与可选全局命令
 
@@ -75,7 +78,7 @@ npm uninstall -g herdr-bots
 
 ## 团队与异步交接
 
-[按需组队](skills/herdr-bots/references/choosing-a-team.md)：小任务保持单写者，独立结果再加只读角色。`--bg --async --task/--brief` 返回 `target`、`watcher` 与实际 `runId`；`--reply-to <target>` 配合 `--bg` 指定流水线汇聚节点并保留 `owner`；纯投递 watcher 自动 `--rm`，显式 `--watch` 保留供 `hc read`，`delivery=blocked` 在 `--blocked-timeout` 内由操作者处理后投递。子级用 `bots reply` 回报、`bots send` 返工，验收后用 `bots close <target...> [--tree]` 回收。详见[团队与交付](skills/herdr-bots/references/teams.md)。
+[按需组队](skills/herdr-bots/references/choosing-a-team.md)。`--bg --async` 启动后记录 `target`、`watcher` 和 `runId`。`--reply-to <target>` 指定汇聚节点并保留 `owner`。纯投递 watcher 自动 `--rm`，显式 `--watch` 保留供 `hc read`。`delivery=blocked` 由操作者在 `--blocked-timeout` 内处理。验收后用 `bots close <target...> [--tree]` 回收。详见[团队与交付](skills/herdr-bots/references/teams.md)。
 
 ## 更多文档
 

@@ -31,6 +31,24 @@ function fixture(t: TestContext) {
   return { home, metaDir, localConfigFile, env, run, json };
 }
 
+test("a previewed Worker gets safe delivery guidance in both packaged manuals", t => {
+  const { home, env, json } = fixture(t);
+  const { childEnvVars } = json("resolve", "router", "--bg", "--task-id", "review-7", "--cli", "pi");
+  for (const flags of [[], ["--all"]]) {
+    const result = spawnSync(process.execPath, [cli, "--skill", ...flags], {
+      cwd: home, encoding: "utf8", env: { ...env, ...childEnvVars }, timeout: 10000,
+    });
+    assert.equal(result.status, 0, result.stderr);
+    if (!flags.length) {
+      assert.ok(result.stdout.includes("task=review-7"));
+      assert.doesNotMatch(result.stdout, /bots task handoff/);
+    }
+    assert.match(result.stdout, /bots reply --result/);
+    assert.match(result.stdout, /`queued`[^.\n]*`id`/);
+    assert.match(result.stdout, /`unknown`[^.\n]*before retrying/);
+  }
+});
+
 test("resolve derives the profile from launch facts and protects the child summary", t => {
   const { json, run, env, localConfigFile } = fixture(t);
   env.BOTS_TASK_LAUNCH_ROLE = "owner";
