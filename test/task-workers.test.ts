@@ -1,128 +1,78 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import test, { type TestContext } from "node:test";
+import test from "node:test";
 import { changeTaskOwner } from "../dist/board/store/task-delivery.js";
 import { waitForTerminalDelivery } from "../dist/board/hc/terminal-delivery.js";
 import { checkTaskPermission, resolveTaskActor } from "../dist/board/shared/tasks.js";
 import { bindTaskWorker, listBoardItems, readTask, writeTask } from "../dist/board/store/index.js";
-import { setupHome } from "../dist/runner/index.js";
-import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
+import { buildLaunchPlan, executeLaunchPlan } from "../dist/runner/index.js";
 import { confirmedCollab } from "./support/collab.ts";
-import { installFakeHc } from "./support/fake-hc.mjs";
+import { fixture } from "./support/task-workers.ts";
 
-const BIN = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "bots.mjs");
-
-function cleanEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...base };
-  const isolatedBoardPort = base.BOTS_BOARD_PORT;
-  for (const key of Object.keys(env)) {
-    if (/^BOTS_/i.test(key) || key === "HERDR_BOTS_HOME" || /^HC_/i.test(key)) delete env[key];
-  }
-  if (isolatedBoardPort) env.BOTS_BOARD_PORT = isolatedBoardPort;
-  return env;
-}
-
-function writeBot(home: string, name: string, spec: Record<string, unknown>) {
-  const dir = join(home, ".herdr-bots", "bots", name);
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, "bot.jsonc"), JSON.stringify({ mode: "rw", spawn: true, ...spec }, null, 2));
-  writeFileSync(join(dir, "AGENTS.md"), `# ${name}\n`);
-}
-
-function writeTeam(metaDir: string, name: string) {
-  const dir = join(metaDir, "teams", name);
-  mkdirSync(dir, { recursive: true });
-  const config = {
-    leader: "leader",
-    roles: {
-      leader: { bot: "helper", spawn: ["member"], skills: [], tools: [] },
-      member: { bot: "helper", spawn: [], skills: [], tools: [] },
-    },
-  };
-  writeFileSync(join(dir, "team.jsonc"), `${JSON.stringify(config, null, 2)}\n`);
-  for (const role of ["leader", "member"]) {
-    mkdirSync(join(dir, "roles", role), { recursive: true });
-    writeFileSync(join(dir, "roles", role, "AGENTS.md"), `# ${role}\n`);
-  }
-  mkdirSync(join(dir, "skills"), { recursive: true });
-}
-
-function fixture(t: TestContext) {
-  const root = mkdtempSync(join(tmpdir(), "hb-task-workers-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  const fake = installFakeHc(root);
-  const home = join(root, "home");
-  const work = join(root, "work");
-  mkdirSync(work, { recursive: true });
-  const setup = setupHome({ homeDir: home });
-  writeFileSync(setup.localConfigFile, `${JSON.stringify({
-    defaults: { launch: { cli: "pi" }, board: false },
-  }, null, 2)}\n`);
-  writeBot(home, "router", {
-    description: "Router",
-    mode: "ro",
-    taskHandler: { session: "per-task", capabilities: ["routing"] },
-  });
-  writeBot(home, "supervisor", {
-    description: "Supervisor",
-    taskHandler: { session: "resident", capabilities: ["software-dev", "release"] },
-  });
-  writeBot(home, "helper", { description: "Worker helper" });
-  writeTeam(setup.metaDir, "crew");
-  const baseEnv = cleanEnv(process.env);
-  const env = (extra: Record<string, string> = {}) => fake.env({
-    ...baseEnv, FAKE_HC_RUN_SKIP_EXEC: "1", ...extra,
-  });
-  function cli(args: string[], extra: Record<string, string> = {}) {
-    return spawnSync(process.execPath, [BIN, ...args], {
-      cwd: work, env: env(extra), encoding: "utf8", timeout: 30000,
+for (const asyncDelivery of [false, true]) {
+  for (const crossWorkspace of [false, true]) {
+    const mode = `${asyncDelivery ? "watcher" : "sync"} / ${crossWorkspace ? "other" : "local"} workspace`;
+    test(`resident owner dispatches the selected task to the worker (${mode})`, t => {
+      const fx = fixture(t);
+      const home = crossWorkspace ? fixture(t).home : fx.home;
+      const first = fx.createTask("supervisor");
+      const second = fx.createTask("supervisor");
+      const owner = fx.ownerEnv(first);
+      assert.ok(fx.ownerOf(first).terminalId);
+      assert.equal(fx.ownerOf(second).terminalId, owner.HC_TERMINAL_ID);
+      const args = ["helper", "--home", home, "--cwd", fx.work, "--no-board", "--bg", "--name", "selected",
+        "--task-id", second.id, "--task", "Read attachments", ...(asyncDelivery ? ["--async"] : [])];
+      const preview = fx.cli(["resolve", ...args, "--json"], owner);
+      assert.equal(preview.status, 0, preview.stderr);
+      const plan = JSON.parse(preview.stdout);
+      assert.deepEqual(readTask(fx.home, second.id), second);
+      assert.equal(existsSync(plan.cliCommand.sessionsDir), false);
+      assert.equal(fx.fake.readState().terminals.some(entry => entry.name === "selected"), false);
+      const run = fx.cli(["run", ...args, ...(asyncDelivery ? ["--json"] : [])], owner);
+      assert.equal(run.status, 0, run.stderr);
+      const { terminals } = fx.fake.readState();
+      const target = terminals.find(entry => entry.name === "selected");
+      assert.equal(target.labels.task, second.id);
+      if (asyncDelivery) {
+        const receipt = JSON.parse(run.stdout);
+        const watcher = terminals.find(entry => entry.address === receipt.watcher);
+        assert.equal(receipt.target, target.address);
+        fx.fake.update(state => { state.terminals.find(entry => entry.address === target.address).status = "idle"; });
+        const delivery = spawnSync(watcher.argv[0], watcher.argv.slice(1), {
+          env: fx.env({ ...owner, HC_TERMINAL_ID: watcher.address, FAKE_HC_WAIT_IDLE: "1", FAKE_HC_SEND_STARTED: "1" }),
+          encoding: "utf8", timeout: 10000,
+        });
+        assert.equal(delivery.status, 0, delivery.stderr);
+      }
+      const delivered = fx.fake.readState().terminals.find(entry => entry.address === target.address).lastSent;
+      const dir = fx.taskDir(second.id);
+      const envelope = `[TASK] task_id=${second.id} | task_dir=${dir} |`;
+      assert.ok(delivered.startsWith(envelope), delivered);
+      assert.equal(plan.taskEnvelope, delivered);
+      assert.equal(plan.taskId, second.id);
+      assert.equal(plan.taskDir, dir);
+      assert.equal(plan.childEnvVars.BOTS_TASK_ID, second.id);
+      assert.equal(plan.childEnvVars.BOTS_TASK_DIR, dir);
+      // Run the recorded environment wrapper with a probe in place of the interactive CLI.
+      for (const argv of [plan.hcCommand.args.slice(plan.hcCommand.args.indexOf("--") + 1), target.argv]) {
+        const cli = argv.indexOf("pi");
+        assert.ok(cli > 0);
+        const script = "console.log(JSON.stringify([process.env.BOTS_TASK_ID, process.env.BOTS_TASK_DIR]))";
+        const probe = spawnSync(argv[0], [...argv.slice(1, cli), process.execPath, "-e", script], {
+          env: fx.env(owner), encoding: "utf8", timeout: 5000,
+        });
+        assert.equal(probe.status, 0, probe.stderr);
+        assert.deepEqual(JSON.parse(probe.stdout), [second.id, dir]);
+      }
+      assert.deepEqual(fx.workersOf(readTask(fx.home, first.id)), []);
+      const [bound] = fx.workersOf(readTask(fx.home, second.id));
+      assert.equal(bound.terminalId, target.address);
+      assert.equal(bound.workspace, home);
+      assert.equal(bound.reportToTerminalId, owner.HC_TERMINAL_ID);
     });
   }
-  function taskDir(id: string) {
-    return join(home, ".herdr-bots", "runtime", "board", "tasks", id);
-  }
-  function createTask() {
-    const result = cli([
-      "task", "create", "--home", home, "--title", "Ship feature", "--handler", "router", "--prompt", "Do it", "--json",
-    ]);
-    assert.equal(result.status, 0, result.stderr);
-    return JSON.parse(result.stdout) as Record<string, any>;
-  }
-  function ownerEnv(task: Record<string, any>, extra: Record<string, string> = {}) {
-    const owner = task.roles.find((role: any) => role.role === "owner" && role.active);
-    return {
-      HC_TERMINAL_ID: String(owner.terminalId),
-      BOTS_CURRENT_BOT: String(owner.name),
-      BOTS_CURRENT_MODE: "rw",
-      BOTS_TASK_ID: String(task.id),
-      BOTS_TASK_DIR: taskDir(String(task.id)),
-      HERDR_BOTS_HOME: home,
-      ...extra,
-    };
-  }
-  function workerEnv(taskId: string, terminalId: string, extra: Record<string, string> = {}) {
-    return {
-      HC_TERMINAL_ID: terminalId,
-      BOTS_CURRENT_BOT: "helper",
-      BOTS_TASK_ID: taskId,
-      BOTS_TASK_DIR: taskDir(taskId),
-      HERDR_BOTS_HOME: home,
-      ...extra,
-    };
-  }
-  function ownerOf(task: Record<string, any>) {
-    return task.roles.find((role: any) => role.role === "owner" && role.active);
-  }
-  function workersOf(task: Record<string, any>) {
-    return task.roles.filter((role: any) => role.role === "worker");
-  }
-  return {
-    root, home, work, fake, setup, cli, taskDir, createTask, env,
-    ownerEnv, workerEnv, ownerOf, workersOf,
-  };
 }
 
 test("owner binds a bot worker via bots run --task-id with dispatch epoch and task prompt", t => {
@@ -389,11 +339,15 @@ test("queued Worker reports record only confirmed work and keep the original sta
   assert.deepEqual(reports.map(entry => entry.target), [starter]);
 });
 
-test("stale owners and expired worker bindings are denied while old workers keep their starter path", t => {
+test("stale owners and expired worker bindings are denied while old workers keep their starter path", async t => {
   const fx = fixture(t);
   const task = fx.createTask();
   const oldOwner = fx.ownerOf(task);
   const oldOwnerEnv = fx.ownerEnv(task);
+  const preview = await buildLaunchPlan("helper", {
+    homeOpts: fx.home, cwd: fx.work, env: fx.env(oldOwnerEnv), board: false,
+    bg: true, taskId: task.id, name: "previewed-worker",
+  });
   const launched = fx.cli([
     "run", "helper", "--home", fx.home, "--cwd", fx.work, "--no-board", "--bg", "--async",
     "--task", "Old epoch slice", "--task-id", String(task.id), "--name", "worker-old", "--json",
@@ -419,6 +373,8 @@ test("stale owners and expired worker bindings are denied while old workers keep
   assert.ok(archived);
   assert.equal(archived.status, "archived");
 
+  assert.throws(() => executeLaunchPlan(preview, true, { env: fx.env(oldOwnerEnv) }), /epoch|owner|permission|stale/i);
+  assert.equal(fx.fake.readState().terminals.some(entry => entry.name === "previewed-worker"), false);
   const staleDispatch = fx.cli([
     "run", "helper", "--home", fx.home, "--cwd", fx.work, "--no-board", "--bg",
     "--task-id", String(task.id), "--name", "stale-worker", "--json",
