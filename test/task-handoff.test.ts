@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import { readTask, writeTask } from "../dist/board/store/index.js";
 import { setupHome } from "../dist/runner/index.js";
 import { confirmedCollab } from "./support/collab.ts";
@@ -244,6 +244,64 @@ test("router splits cross-workspace subtasks that hand off independently and det
   assert.ok(childResumed.argv.includes(`BOTS_TASK_DIR=${fx.taskDir(String(child.id))}`));
 });
 
+async function handoffBoard(t: TestContext) {
+  const { home, second, root } = localFixture(t);
+  const third = join(root, "third");
+  setupHome({ homeDir: third });
+  writeBot(third, "reviewer", {
+    description: "Third workspace", taskHandler: { session: "per-task", capabilities: ["code-review"] },
+  });
+  const launches: LaunchCall[] = [];
+  const { info } = await startServer(t, {
+    home, hcEnabled: false, launchExecutor(command) {
+      launches.push(command);
+      return { status: 0, stdout: JSON.stringify({ target: `t${7300 + launches.length}` }), stderr: "" };
+    },
+  });
+  const post = (path: string, body: unknown) => callJson(info, path, { method: "POST", body });
+  const registered = await post("/api/workspaces/register", { home: third });
+  assert.equal(registered.status, 200, registered.text);
+  return { home, second, third, launches, post };
+}
+
+test("native handoffs without cwd follow each new Owner across three workspaces", async t => {
+  const { home, second, third, launches, post } = await handoffBoard(t);
+  const created = await post("/api/tasks", { title: "Native handoffs", handler: "router", workspace: home });
+  assert.equal(created.status, 200, created.text);
+  const id = created.json.id;
+  assert.equal(created.json.cwd, realpathSync(home));
+  for (const [handler, workspace] of [["worker-bot", second], ["reviewer", third]]) {
+    const result = await post(`/api/tasks/${id}/handoff`, { handler, workspace });
+    assert.equal(result.status, 200, result.text);
+    assert.equal(result.json.workspace, home);
+    assert.equal(result.json.cwd, workspace);
+    const stored = readTask(home, id);
+    assert.equal(stored.workspace, home);
+    assert.equal(stored.cwd, workspace);
+    assert.equal(launches.at(-1)?.home, workspace);
+    assert.equal(launches.at(-1)?.cwd, workspace);
+  }
+});
+
+test("handoff without cwd preserves a borrowed Owner's execution directory, including the task origin", async t => {
+  const { home, second, third, launches, post } = await handoffBoard(t);
+  const custom = mkdtempSync(join(home, "project-"));
+  for (const cwd of [custom, home]) {
+    const expected = realpathSync(cwd);
+    const created = await post("/api/tasks", { title: "Borrow handler", handler: "worker-bot", workspace: second, cwd });
+    assert.equal(created.status, 200, created.text);
+    assert.equal(created.json.workspace, home);
+    assert.equal(created.json.cwd, expected);
+    assert.equal(launches.at(-1)?.home, second);
+    const result = await post(`/api/tasks/${created.json.id}/handoff`, { handler: "reviewer", workspace: third });
+    assert.equal(result.status, 200, result.text);
+    assert.equal(result.json.cwd, expected);
+    assert.equal(readTask(home, created.json.id).cwd, expected);
+    assert.equal(launches.at(-1)?.home, third);
+    assert.equal(launches.at(-1)?.cwd, expected);
+  }
+});
+
 test("API handoff rejects running workers with structured details, repeats across workspaces and preserves state on failure", async t => {
   const root = mkdtempSync(join(tmpdir(), "hb-task-handoff-api-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -360,8 +418,8 @@ test("API handoff rejects running workers with structured details, repeats acros
   assert.equal(repeat.status, 200, repeat.text);
   const thirdEpoch = repeat.json as Record<string, any>;
   assert.equal(thirdEpoch.ownerEpoch, 3);
-  assert.equal(thirdEpoch.cwd, second, "retain a non-origin cwd on the next handoff");
-  assert.equal(launches.at(-1)?.cwd, second);
+  assert.equal(thirdEpoch.cwd, home);
+  assert.equal(launches.at(-1)?.cwd, home);
   assert.equal(thirdEpoch.roles.find((role: any) => role.role === "owner" && role.active).name, "supervisor");
   assert.equal(thirdEpoch.roles.filter((role: any) => role.role === "owner").length, 3);
   assert.equal(thirdEpoch.roles.find((role: any) => role.id === "worker-1").status, "archived");

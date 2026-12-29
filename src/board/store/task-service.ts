@@ -229,7 +229,8 @@ export async function handoffTaskEntry(
     const roots = [original.workspace, target.workspace, ...context.catalog.workspaces];
     let targetCwd: string;
     if (input.cwd == null) {
-      targetCwd = sameBoardHome(original.cwd, original.workspace) ? target.workspace : original.cwd;
+      const previousOwner = currentTaskOwner(original);
+      targetCwd = sameBoardHome(original.cwd, previousOwner.workspace) ? target.workspace : original.cwd;
       assertTaskCwdSafe(targetCwd, roots);
     } else {
       targetCwd = validateTaskCwd(input.cwd, roots);
