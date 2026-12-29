@@ -189,7 +189,8 @@ test("packaged offline UI delivers accordion navigation, workspace tabs, asset c
   const crewRun = await waitFor("crew team run", () =>
     env.findAll(env.root, element => element.getAttribute("data-workspace-run-team") === "crew")[0]);
   assert.match(crewRun.textContent, /crew/);
-  assert.ok(crewRun.querySelector('[data-run-member="t9922"]'));
+  assert.equal(crewRun.querySelector("[data-run-member]"), null);
+  assert.match(crewRun.textContent, /1 成员 · 1 运行中/);
   assert.ok(env.findByAttribute("data-standalone-terminal", "t9911"));
   assert.ok(env.findByAttribute("data-standalone-terminal", "t9933"));
   assert.deepEqual(widthTokens(env.findByAttribute("data-page-content", "true")), expectedWidth);

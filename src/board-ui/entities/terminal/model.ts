@@ -31,6 +31,8 @@ export interface WorkspaceTerminalRun {
   readonly team: string;
   readonly runId: string | null;
   readonly members: TerminalView[];
+  readonly leader: TerminalView;
+  readonly scope: string | undefined;
 }
 
 export interface WorkspaceTerminalGroups {
@@ -41,6 +43,55 @@ export interface WorkspaceTerminalGroups {
 function isNonSessionTerminal(terminal: TerminalView): boolean {
   const kind = terminal.labels.kind ?? terminal.kind ?? null;
   return kind === "board" || kind === "board-link" || kind === "watcher" || kind === "job";
+}
+
+function runLeader(members: TerminalView[]): TerminalView {
+  const addresses = new Set(members.map(member => member.address));
+  return members.find(member => member.labels.role === "leader")
+    ?? members.find(member => !member.parent || !addresses.has(member.parent))
+    ?? members[0];
+}
+
+function nestTeamRuns(runs: WorkspaceTerminalRun[]): WorkspaceTerminalRun[] {
+  const byId = new Map(runs.filter(run => run.runId).map(run => [run.runId, run]));
+  const children = new Map<WorkspaceTerminalRun, WorkspaceTerminalRun[]>();
+  const roots: WorkspaceTerminalRun[] = [];
+  for (const run of runs) {
+    const parentId = run.members.find(member => member.labels.parent_run)?.labels.parent_run.trim();
+    const parent = parentId && byId.get(parentId);
+    if (!parent || parent === run) {
+      roots.push(run);
+      continue;
+    }
+    const siblings = children.get(parent) ?? [];
+    siblings.push(run);
+    children.set(parent, siblings);
+  }
+
+  const visited = new Set<WorkspaceTerminalRun>();
+  function collect(run: WorkspaceTerminalRun, members: TerminalView[], parent?: WorkspaceTerminalRun) {
+    if (visited.has(run)) return;
+    visited.add(run);
+    for (const member of run.members) {
+      // Keep hc's actual spawning terminal when available. A detached child still belongs to its parent run.
+      if (parent && member === run.leader && !parent.members.some(entry => entry.address === member.parent)) {
+        members.push({ ...member, parent: parent.leader.address });
+      } else {
+        members.push(member);
+      }
+    }
+    for (const child of children.get(run) ?? []) collect(child, members, run);
+  }
+
+  const result: WorkspaceTerminalRun[] = [];
+  // A cycle in stale parent_run labels must not hide every member of the cycle.
+  for (const run of [...roots, ...runs]) {
+    if (visited.has(run)) continue;
+    const members: TerminalView[] = [];
+    collect(run, members);
+    result.push({ ...run, members });
+  }
+  return result;
 }
 
 export function workspaceTerminalGroups(
@@ -64,14 +115,14 @@ export function workspaceTerminalGroups(
   }
   const sortedRuns = [...runs.entries()]
     .sort(([left], [right]) => left.localeCompare(right))
-    .map(([key, entry]) => ({
-      key,
-      team: entry.team,
-      runId: entry.runId,
-      members: entry.members.slice().sort((a, b) => a.address.localeCompare(b.address)),
-    }));
+    .map(([key, entry]) => {
+      const members = entry.members.sort((a, b) => a.address.localeCompare(b.address));
+      const leader = runLeader(members);
+      const scope = leader.labels.scope || members.find(member => member.labels.scope)?.labels.scope;
+      return { key, team: entry.team, runId: entry.runId, members, leader, scope };
+    });
   standalone.sort((a, b) => a.address.localeCompare(b.address));
-  return { runs: sortedRuns, standalone };
+  return { runs: nestTeamRuns(sortedRuns), standalone };
 }
 
 export function filterVisibleTerminals(

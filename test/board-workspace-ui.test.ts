@@ -72,7 +72,14 @@ test("workspace asset cards surface real taskHandler declarations and runs omit 
   env.click(await waitFor("runs tab", () => env.findByAttribute("data-workspace-tab", "runs")));
   const run = await waitFor("crew run", () =>
     env.findAll(env.root, element => element.getAttribute("data-workspace-run-team") === "crew")[0]);
-  assert.ok(run.querySelector('[data-run-member="t9922"]'));
+  assert.equal(run.querySelector("[data-run-member]"), null);
+  assert.match(run.textContent, /1 成员 · 1 运行中/);
+  env.click(run);
+  const member = await waitFor("crew member without a run ID", () => env.findByAttribute("data-run-member", "t9922"));
+  assert.ok(member.closest('[role="dialog"]'));
+  assert.match(member.textContent, /ql-team/);
+  env.click(env.findByAttribute("aria-label", "关闭成员树"));
+  await waitFor("crew detail closed", () => !env.findByAttribute("data-run-member", "t9922"));
   assert.ok(env.findByAttribute("data-standalone-terminal", "t9911"));
   assert.ok(env.findByAttribute("data-standalone-terminal", "t9933"));
   assert.equal(env.findByAttribute("data-standalone-terminal", "t9990"), null,
