@@ -1,9 +1,10 @@
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { hcGetTerminal, hcRun, parseHcJson } from "../hc/cli.js";
+import { parseHcJson } from "../hc/cli.js";
 import type { TaskHandlerCatalogInput, TaskHandlerEntry } from "../shared/task-handlers.js";
 import { isRecord, sameBoardHome } from "./paths.js";
 import { catalogCliEnv, cliEntryPath } from "./catalog.js";
+import { inspectOwnerTarget } from "./task-delivery.js";
 import { scanTaskHandlers } from "./task-handlers.js";
 import { TaskStoreError, ensureTaskDir, listTasks, taskDirFor } from "./tasks.js";
 import type { TaskRecord } from "../shared/tasks.js";
@@ -171,53 +172,23 @@ export function parseTaskLaunchTarget(stdout: string): string | null {
   }
 }
 
-export function taskTerminalLive(terminalId: string | null | undefined, env: NodeJS.ProcessEnv): boolean {
-  if (!terminalId) return false;
-  const detail = hcGetTerminal(terminalId, { env, timeout: 2500 });
-  return Boolean(detail && detail.state === "live");
-}
-
-export function sendTaskTerminalMessage(
-  terminalId: string,
-  text: string,
-  env: NodeJS.ProcessEnv,
-): { ok: boolean; error?: string } {
-  const sent = hcRun(["send", "--json", terminalId, text], { env, timeout: 15000 });
-  if (sent.error || sent.status !== 0) {
-    const raw = `${sent.stdout ?? ""}${sent.stderr ?? ""}`.trim();
-    const parsed = parseHcJson<Record<string, unknown>>(sent.stdout ?? "");
-    const message = parsed && isRecord(parsed.error) && typeof parsed.error.message === "string"
-      ? parsed.error.message
-      : raw || (sent.error ? sent.error.message : `hc send exited with code ${sent.status}`);
-    return { ok: false, error: message };
-  }
-  const parsed = parseHcJson<Record<string, unknown>>(sent.stdout ?? "");
-  if (parsed && isRecord(parsed.error)) {
-    const message = typeof parsed.error.message === "string" ? parsed.error.message : "hc send failed";
-    return { ok: false, error: message };
-  }
-  return { ok: true };
-}
-
-export function findReusableResidentTerminal(
-  home: string,
-  handler: Pick<TaskHandlerEntry, "name" | "workspace" | "session">,
-  excludeTaskId: string,
-  env: NodeJS.ProcessEnv,
-): string | null {
-  if (handler.session !== "resident") return null;
+function findReusableResidentTerminal(options: TaskLaunchOptions) {
+  const { home, handler } = options;
   for (const task of listTasks(home)) {
-    if (task.id === excludeTaskId || task.status === "done") continue;
+    if (task.id === options.task.id || task.status === "done") continue;
     const owner = task.roles.find(role => role.role === "owner" && role.active);
-    if (!owner || owner.role !== "owner") continue;
+    if (owner?.role !== "owner" || owner.session !== "resident" || owner.epoch !== task.ownerEpoch) continue;
     if (owner.name !== handler.name || !sameBoardHome(owner.workspace, handler.workspace)) continue;
     if (!owner.terminalId || !sameBoardHome(task.cwd, handler.workspace)) continue;
-    if (taskTerminalLive(owner.terminalId, env)) return owner.terminalId;
+    const inspection = inspectOwnerTarget(owner.terminalId, options);
+    if (inspection.status === "offline") continue;
+    if (inspection.status === "failed") return { ok: false, terminalId: null, reused: false, error: inspection.error };
+    return { ok: true, terminalId: owner.terminalId, reused: true };
   }
   return null;
 }
 
-export async function launchTaskOwner(options: {
+interface TaskLaunchOptions {
   home: string;
   task: TaskRecord;
   handler: Pick<TaskHandlerEntry, "name" | "workspace" | "session">;
@@ -230,19 +201,19 @@ export async function launchTaskOwner(options: {
   boardUrl?: string | null;
   kind?: "task" | "followup";
   message?: string;
-}): Promise<{ ok: boolean; terminalId: string | null; reused: boolean; watcher?: string | null; error?: string }> {
+}
+
+export async function launchTaskOwner(options: TaskLaunchOptions): Promise<{
+  ok: boolean; terminalId: string | null; reused: boolean; watcher?: string | null; error?: string;
+}> {
   const env = options.env ?? process.env;
   ensureTaskDir(options.home, options.task.id);
   const taskDir = taskDirFor(options.home, options.task.id);
-  const prompt = taskPromptText(options.task, taskDir, options.kind ?? "task", options.message);
   const effectiveCwd = options.cwd ?? options.task.cwd;
   const borrowed = !sameBoardHome(effectiveCwd, options.handler.workspace);
   if (!borrowed && options.handler.session === "resident" && options.hcEnabled !== false && !options.skipReuse) {
-    const reusable = findReusableResidentTerminal(options.home, options.handler, options.task.id, env);
-    if (reusable) {
-      const sent = sendTaskTerminalMessage(reusable, prompt, env);
-      if (sent.ok) return { ok: true, terminalId: reusable, reused: true };
-    }
+    const reusable = findReusableResidentTerminal(options);
+    if (reusable) return reusable;
   }
   const command = buildTaskLaunchCommand({
     handler: options.handler,

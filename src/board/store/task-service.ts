@@ -17,9 +17,10 @@ import {
   prepareTaskAttachments, writeTaskAttachmentFiles, type TaskAttachmentUpload,
 } from "./task-attachments.js";
 import {
-  launchTaskOwner, resolveTaskHandler, sendTaskTerminalMessage,
-  taskTerminalLive, type TaskLaunchExecutor,
+  launchTaskOwner, resolveTaskHandler, taskPromptText,
+  type TaskLaunchExecutor,
 } from "./task-launch.js";
+import { changeTaskOwner, deliverTaskEvent, inspectOwnerTarget, readSameOwner, type OwnerChange } from "./task-delivery.js";
 
 export interface TaskServiceContext {
   readonly home: string;
@@ -99,17 +100,26 @@ function validateTaskCwd(raw: string, roots: readonly string[]): string {
   return real;
 }
 
-function updateOwnerTerminal(
-  task: TaskRecord, terminalId: string, reused: boolean,
-): TaskRecord {
+function persistAssignment(
+  context: TaskServiceContext, task: TaskRecord, launch: { terminalId: string; reused: boolean },
+): OwnerChange {
+  const { terminalId, reused } = launch;
   const base = attachOwnerTerminal(task, terminalId, reused);
   const timeline = base.timeline.map(event => {
     if (event.kind !== "owner") return event;
-    if (event.action !== "assigned" && event.action !== "handoff" && event.action !== "resumed") return event;
+    if (event.action !== "assigned" && event.action !== "handoff") return event;
     if (event.epoch !== base.ownerEpoch) return event;
     return { ...event, terminalId, ...(reused ? { reused: true } : {}) };
   });
-  return { ...base, timeline };
+  const assigned = { ...base, timeline };
+  if (!reused) return writeTask(context.home, assigned);
+  const event = timeline.find(item => item.kind === "owner" && item.epoch === base.ownerEpoch
+    && (item.action === "assigned" || item.action === "handoff"));
+  if (!event) throw new TaskStoreError("Missing task assignment", 409);
+  return deliverTaskEvent({
+    home: context.home, task: assigned, eventId: event.id, target: terminalId,
+    message: taskPromptText(assigned, taskDirFor(context.home, task.id)), env: context.env ?? process.env,
+  });
 }
 
 export interface CreateTaskEntryInput {
@@ -132,7 +142,6 @@ export async function createTaskEntry(
   input: CreateTaskEntryInput,
 ): Promise<TaskRecord> {
   const catalog = context.catalog;
-  const env = context.env ?? process.env;
   if (typeof input.handler !== "string" || !input.handler.trim()) throw new TaskStoreError("Missing task handler", 400);
   const handler = resolveTaskHandler(catalog, input.handler, input.handlerWorkspace);
   const attachments = prepareTaskAttachments(input.attachments);
@@ -174,21 +183,18 @@ export async function createTaskEntry(
     throw error;
   }
   if (parentTask) linkParentSubtask(context.home, parentTask, task);
-  const launch = await launchTaskOwner({
-    home: context.home,
-    task,
-    handler,
-    env,
-    executor: context.executor,
-    hcEnabled: context.hcEnabled,
-    boardUrl: context.boardUrl,
+  return changeTaskOwner(context.home, task.id, async created => {
+    const launch = await launchTaskOwner({
+      ...context,
+      task: created,
+      handler,
+    });
+    const current = readSameOwner(context.home, created);
+    if (launch.ok && launch.terminalId) {
+      return persistAssignment(context, current, { terminalId: launch.terminalId, reused: launch.reused });
+    }
+    return appendOwnerLaunchFailure(context.home, current, launch.error ?? "Task owner launch failed", handler.name);
   });
-  if (launch.ok && launch.terminalId) {
-    writeTask(context.home, updateOwnerTerminal(task, launch.terminalId, launch.reused));
-  } else {
-    appendOwnerLaunchFailure(context.home, task, launch.error ?? "Task owner launch failed", handler.name);
-  }
-  return readTask(context.home, task.id);
 }
 
 export interface HandoffTaskEntryInput {
@@ -204,50 +210,44 @@ export async function handoffTaskEntry(
   context: TaskServiceContext,
   input: HandoffTaskEntryInput,
 ): Promise<TaskRecord> {
-  const env = context.env ?? process.env;
-  const original = readTask(context.home, input.taskId);
-  assertPermission(original, input.actor, "handoff");
-  const target = resolveTaskHandler(context.catalog, input.target, input.targetWorkspace);
-  const targetSeed = {
-    name: target.name, workspace: target.workspace, session: target.session, terminalId: null,
-  };
-  const force = input.force === true;
-  // Validate the handoff policy before spawning anything; no persisted ownership changes yet.
-  const roots = [original.workspace, target.workspace, ...context.catalog.workspaces];
-  let targetCwd: string;
-  if (input.cwd == null) {
-    targetCwd = sameBoardHome(original.cwd, original.workspace) ? target.workspace : original.cwd;
-    assertTaskCwdSafe(targetCwd, roots);
-  } else {
-    targetCwd = validateTaskCwd(input.cwd, roots);
-  }
-  planHandoffTaskRecord({ task: original, target: targetSeed, cwd: targetCwd, force });
-  const launch = await launchTaskOwner({
-    home: context.home,
-    task: original,
-    handler: target,
-    cwd: targetCwd,
-    epoch: original.ownerEpoch + 1,
-    env,
-    executor: context.executor,
-    hcEnabled: context.hcEnabled,
-    boardUrl: context.boardUrl,
+  return changeTaskOwner(context.home, input.taskId, async original => {
+    assertPermission(original, input.actor, "handoff");
+    const target = resolveTaskHandler(context.catalog, input.target, input.targetWorkspace);
+    const targetSeed = {
+      name: target.name, workspace: target.workspace, session: target.session, terminalId: null,
+    };
+    const force = input.force === true;
+    // Validate the handoff policy before spawning anything; no persisted ownership changes yet.
+    const roots = [original.workspace, target.workspace, ...context.catalog.workspaces];
+    let targetCwd: string;
+    if (input.cwd == null) {
+      targetCwd = sameBoardHome(original.cwd, original.workspace) ? target.workspace : original.cwd;
+      assertTaskCwdSafe(targetCwd, roots);
+    } else {
+      targetCwd = validateTaskCwd(input.cwd, roots);
+    }
+    planHandoffTaskRecord({ task: original, target: targetSeed, cwd: targetCwd, force });
+    const launch = await launchTaskOwner({
+      ...context,
+      task: original,
+      handler: target,
+      cwd: targetCwd,
+      epoch: original.ownerEpoch + 1,
+    });
+    const current = readSameOwner(context.home, original);
+    if (!launch.ok || !launch.terminalId) {
+      const errorMessage = launch.error ?? "unknown error";
+      appendOwnerLaunchFailure(context.home, current, `Handoff launch failed: ${errorMessage}`, target.name);
+      throw new TaskStoreError(`Handoff launch failed: ${errorMessage}`, 502, "launch_failed");
+    }
+    const next = planHandoffTaskRecord({
+      task: current,
+      target: { ...targetSeed, terminalId: launch.terminalId },
+      cwd: targetCwd,
+      force,
+    });
+    return persistAssignment(context, next, { terminalId: launch.terminalId, reused: launch.reused });
   });
-  if (!launch.ok || !launch.terminalId) {
-    const errorMessage = launch.error ?? "unknown error";
-    const current = readTask(context.home, original.id);
-    appendOwnerLaunchFailure(context.home, current, `Handoff launch failed: ${errorMessage}`, target.name);
-    throw new TaskStoreError(`Handoff launch failed: ${errorMessage}`, 502, "launch_failed");
-  }
-  const current = readTask(context.home, original.id);
-  const next = planHandoffTaskRecord({
-    task: current,
-    target: { ...targetSeed, terminalId: launch.terminalId },
-    cwd: targetCwd,
-    force,
-  });
-  writeTask(context.home, updateOwnerTerminal(next, launch.terminalId, launch.reused));
-  return readTask(context.home, original.id);
 }
 
 export function replyTaskEntry(
@@ -281,69 +281,76 @@ export async function followupTaskEntry(
   input: { taskId: string; message: string; actor: TaskActor },
 ): Promise<TaskRecord> {
   const env = context.env ?? process.env;
-  const task = readTask(context.home, input.taskId);
-  assertPermission(task, input.actor, "followup");
-  const message = input.message.trim();
-  if (!message || message.length > 10000 || message.includes("\0")) {
-    throw new TaskStoreError("Invalid follow-up message", 400);
-  }
-  const activeTask = task.status === "done" ? reopenTaskRecord(task) : task;
-  const owner = storeCurrentOwner(activeTask);
-  if (context.hcEnabled !== false && taskTerminalLive(owner.terminalId, env)) {
-    const prompt = `[TASK_FOLLOWUP] task=${activeTask.id} | task_dir=${taskDirFor(context.home, activeTask.id)} | ${message}`;
-    const sent = sendTaskTerminalMessage(owner.terminalId!, prompt, env);
-    if (sent.ok) {
-      return writeTask(context.home, addUserFollowup(activeTask, message, "delivered"));
+  return changeTaskOwner(context.home, input.taskId, async task => {
+    assertPermission(task, input.actor, "followup");
+    const message = input.message.trim();
+    if (!message || message.length > 10000 || message.includes("\0")) {
+      throw new TaskStoreError("Invalid follow-up message", 400);
     }
-  }
-  const handler = resolveOwnerHandler(context.catalog, owner);
-  const launch = await launchTaskOwner({
-    home: context.home,
-    task: activeTask,
-    handler,
-    env,
-    executor: context.executor,
-    hcEnabled: context.hcEnabled,
-    boardUrl: context.boardUrl,
-    kind: "followup",
-    message,
+    const activeTask = reopenTaskRecord(task);
+    const owner = storeCurrentOwner(activeTask);
+    const inspection = owner.terminalId ? inspectOwnerTarget(owner.terminalId, context) : null;
+    if (inspection?.status === "failed") {
+      return writeTask(context.home, addUserFollowup(activeTask, message, "failed", inspection.error));
+    }
+    if (owner.terminalId && inspection?.status === "available") {
+      const prompt = taskPromptText(activeTask, taskDirFor(context.home, task.id), "followup", message);
+      const queued = addUserFollowup(activeTask, message, "queued");
+      return deliverTaskEvent({
+        home: context.home, task: queued, eventId: queued.timeline.at(-1)!.id,
+        target: owner.terminalId, message: prompt, env,
+      });
+    }
+    const handler = resolveOwnerHandler(context.catalog, owner);
+    const launch = await launchTaskOwner({
+      ...context,
+      task: activeTask,
+      handler,
+      kind: "followup",
+      message,
+    });
+    const current = reopenTaskRecord(readSameOwner(context.home, task));
+    if (launch.ok && launch.terminalId) {
+      const withFollowup = addUserFollowup(current, message, "resumed");
+      const resumed = resumeOwnerRecord(withFollowup, launch.terminalId, { reused: launch.reused });
+      if (launch.reused) {
+        return deliverTaskEvent({
+          home: context.home, task: resumed.task, eventId: withFollowup.timeline.at(-1)!.id, target: launch.terminalId,
+          message: taskPromptText(resumed.task, taskDirFor(context.home, task.id), "followup", message), env,
+        });
+      }
+      return writeTask(context.home, resumed.task);
+    }
+    const failed = addUserFollowup(current, message, "failed", launch.error ?? "resume failed");
+    return appendOwnerLaunchFailure(context.home, failed, launch.error ?? "Task owner relaunch failed", owner.name);
   });
-  if (launch.ok && launch.terminalId) {
-    const withFollowup = addUserFollowup(activeTask, message, "resumed");
-    const resumed = resumeOwnerRecord(withFollowup, launch.terminalId, { reused: launch.reused });
-    return writeTask(context.home, resumed.task);
-  }
-  const failed = addUserFollowup(activeTask, message, "failed", launch.error ?? "resume failed");
-  appendOwnerLaunchFailure(context.home, failed, launch.error ?? "Task owner relaunch failed", owner.name);
-  return readTask(context.home, activeTask.id);
 }
 
 export async function retryTaskOwnerEntry(
   context: TaskServiceContext,
   input: { taskId: string; actor: TaskActor },
 ): Promise<TaskRecord> {
-  const env = context.env ?? process.env;
-  const task = readTask(context.home, input.taskId);
-  assertPermission(task, input.actor, "followup");
-  const owner = storeCurrentOwner(task);
-  const handler = resolveOwnerHandler(context.catalog, owner);
-  const launch = await launchTaskOwner({
-    home: context.home,
-    task,
-    handler,
-    env,
-    executor: context.executor,
-    hcEnabled: context.hcEnabled,
-    skipReuse: true,
-    boardUrl: context.boardUrl,
-    kind: "task",
+  return changeTaskOwner(context.home, input.taskId, async task => {
+    assertPermission(task, input.actor, "followup");
+    const owner = storeCurrentOwner(task);
+    if (owner.terminalId && inspectOwnerTarget(owner.terminalId, context).status !== "offline") {
+      throw new TaskStoreError("Retry requires a confirmed offline Owner", 409);
+    }
+    const handler = resolveOwnerHandler(context.catalog, owner);
+    const launch = await launchTaskOwner({
+      ...context,
+      task,
+      handler,
+      skipReuse: true,
+      kind: "task",
+    });
+    const current = readSameOwner(context.home, task);
+    if (launch.ok && launch.terminalId) {
+      const resumed = resumeOwnerRecord(current, launch.terminalId, { reused: launch.reused });
+      return writeTask(context.home, resumed.task);
+    }
+    return appendOwnerLaunchFailure(context.home, current, launch.error ?? "Task owner retry failed", owner.name);
   });
-  if (launch.ok && launch.terminalId) {
-    const resumed = resumeOwnerRecord(task, launch.terminalId, { reused: launch.reused });
-    return writeTask(context.home, resumed.task);
-  }
-  appendOwnerLaunchFailure(context.home, task, launch.error ?? "Task owner retry failed", owner.name);
-  return readTask(context.home, task.id);
 }
 
 function resolveOwnerHandler(

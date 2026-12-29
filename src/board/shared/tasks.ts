@@ -67,7 +67,12 @@ export interface TaskCreatedEvent extends TaskEventBase {
 
 export type TaskOwnerEventAction = "assigned" | "handoff" | "resumed" | "detached";
 
-export interface TaskOwnerEvent extends TaskEventBase {
+interface TaskDeliveryFields {
+  readonly delivery?: TaskDeliveryState;
+  readonly deliveryId?: string;
+}
+
+export interface TaskOwnerEvent extends TaskEventBase, TaskDeliveryFields {
   readonly kind: "owner";
   readonly action: TaskOwnerEventAction;
   readonly epoch: number;
@@ -85,11 +90,11 @@ export interface TaskOwnerEvent extends TaskEventBase {
 
 export type TaskDeliveryState = "delivered" | "resumed" | "queued" | "failed";
 
-export interface TaskMessageEvent extends TaskEventBase {
+export interface TaskMessageEvent extends TaskEventBase, TaskDeliveryFields {
   readonly kind: "message";
   readonly channel: "user" | "owner" | "worker";
   readonly text: string;
-  readonly delivery?: TaskDeliveryState;
+  readonly terminalId?: string;
   readonly epoch?: number;
   readonly workerId?: string;
   readonly error?: string;

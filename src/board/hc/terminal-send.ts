@@ -60,6 +60,7 @@ interface SendOptions {
   execute?: (args: string[]) => HcOutput;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
+  canSend?: (target: string) => boolean;
   onSending?: (target: string, sending: boolean) => void;
 }
 
@@ -100,6 +101,9 @@ export async function runTerminalSend(
     if (remaining() <= 0) break;
     if (inspection.status === "fatal") return inspection;
     if (pinned && target !== inspection.target) return rejected(target, "invalid_target", "Terminal address changed");
+    if (options.canSend && !options.canSend(inspection.target)) {
+      return rejected(target, "invalid_target", "Delivery target is no longer current");
+    }
     target = inspection.target;
     pinned = true;
     if (inspection.status === "ready") {

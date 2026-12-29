@@ -105,7 +105,10 @@ function printTask(task: TaskRecord, home: string): void {
     const text = event.kind === "message" || event.kind === "reply" || event.kind === "done"
       ? ` ${"text" in event && event.text ? event.text : ""}`
       : "";
-    console.log(`  - ${event.at} ${event.kind}${text}`);
+    const delivery = (event.kind === "message" || event.kind === "owner") && event.delivery
+      ? ` delivery=${event.delivery}${event.deliveryId ? ` id=${event.deliveryId}` : ""}${event.error ? ` error=${event.error}` : ""}`
+      : "";
+    console.log(`  - ${event.at} ${event.kind}${text}${delivery}`);
   }
 }
 

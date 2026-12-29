@@ -1,0 +1,180 @@
+import assert from "node:assert/strict";
+import { rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import test, { type TestContext } from "node:test";
+import { readTerminalDelivery } from "../dist/board/hc/terminal-delivery.js";
+import { readTask } from "../dist/board/store/index.js";
+import { callJson, localFixture, startServer } from "./support/task-handoff.ts";
+
+function fixture(t: TestContext) {
+  const fx = localFixture(t);
+  const task = (...args: string[]) => fx.cliOnline(["task", ...args, "--home", fx.home, "--json"], {});
+  const create = (handler = "supervisor") => task("create", "--title", "Owner delivery", "--handler", handler);
+  const followup = (id: string, message: string) => task("followup", id, "--message", message);
+  function change(target: string, patch: object) {
+    fx.fake.update(state => Object.assign(state.terminals.find(terminal => terminal.address === target), patch));
+  }
+  const launches = () => fx.fake.logs().filter(entry => entry.cmd === "run").length;
+  const sends = () => fx.fake.logs().filter(entry => entry.cmd === "send-delivered");
+  return { ...fx, create, followup, change, launches, sends };
+}
+
+async function eventually(check: () => boolean) {
+  for (let i = 0; i < 200; i++) {
+    if (check()) return;
+    await delay(25);
+  }
+  assert.fail("Timed out waiting for delivery");
+}
+
+test("a busy Owner receives a queued follow-up once after becoming ready", async t => {
+  const fx = fixture(t);
+  const task = await fx.create();
+  const target = fx.activeOwner(task).terminalId;
+  const launches = fx.launches();
+  fx.change(target, { status: "working" });
+  const result = await fx.followup(task.id, "Please continue");
+  const event = result.timeline.at(-1);
+  assert.equal(event.delivery, "queued");
+  assert.ok(event.deliveryId);
+  assert.equal(event.terminalId, target);
+  assert.equal(fx.sends().length, 0);
+  fx.change(target, { status: "idle" });
+  await eventually(() => readTask(fx.home, task.id).timeline.some(item =>
+    item.id === event.id && item.kind === "message" && item.delivery === "delivered"));
+  assert.deepEqual(fx.sends().map(send => send.target), [target]);
+  assert.equal(fx.launches(), launches);
+});
+
+test("probe failure, blocked and ambiguous sends keep the existing Owner", async t => {
+  const fx = fixture(t);
+  const task = await fx.create("router");
+  const target = fx.activeOwner(task).terminalId;
+  const launches = fx.launches();
+  for (const patch of [
+    { state: null }, { state: "live", status: "blocked" }, { status: "error" },
+    { status: "idle", dropSendReceipt: true },
+  ]) {
+    fx.change(target, patch);
+    const result = await fx.followup(task.id, "Continue once");
+    assert.equal(fx.activeOwner(result).terminalId, target);
+    assert.equal(fx.launches(), launches);
+    assert.equal(result.timeline.at(-1).delivery, "failed");
+  }
+  assert.deepEqual(fx.sends().map(send => send.target), [target]);
+  const last = readTask(fx.home, task.id).timeline.at(-1);
+  assert.ok(last?.kind === "message" && last.error?.includes("unknown"));
+});
+
+test("resident assignment and handoff queue their own events on the same busy terminal", async t => {
+  const fx = fixture(t);
+  const resident = await fx.create();
+  const old = await fx.create("router");
+  const target = fx.activeOwner(resident).terminalId;
+  const launches = fx.launches();
+  fx.change(target, { status: "working" });
+  const second = await fx.create();
+  const next = await fx.cliOnline([
+    "task", "handoff", "supervisor", "--task-id", old.id, "--json",
+  ], fx.ownerEnv(old));
+  for (const task of [second, next]) {
+    const event = task.timeline.find(item => item.kind === "owner" && item.epoch === task.ownerEpoch);
+    assert.equal(event.delivery, "queued");
+    assert.equal(event.terminalId, target);
+    assert.equal(fx.activeOwner(task).terminalId, target);
+    assert.equal(event.reused, true);
+  }
+  assert.equal(fx.sends().length, 0);
+  fx.change(target, { status: "idle" });
+  await eventually(() => [second, next].every(task => readTask(fx.home, task.id).timeline.some(item =>
+    item.kind === "owner" && item.epoch === task.ownerEpoch && item.delivery === "delivered")));
+  assert.deepEqual(fx.sends().map(send => send.target), [target, target]);
+  assert.equal(fx.launches(), launches);
+});
+
+test("concurrent follow-ups recover a missing Owner once and retry requires confirmed exit", async t => {
+  const fx = fixture(t);
+  const original = await fx.create("router");
+  fx.fake.update(state => { state.terminals = []; });
+  let launches = 0;
+  const { info } = await startServer(t, {
+    home: fx.home, env: fx.fake.env({ ...process.env, FAKE_HC_CONNECT_FAIL: "1" }),
+    async launchExecutor() {
+      const target = "t" + (++launches + 8100);
+      await delay(150);
+      fx.fake.update(state => state.terminals.push({ address: target, state: "live", status: "idle" }));
+      return { status: 0, stdout: JSON.stringify({ target }), stderr: "" };
+    },
+  });
+  const post = (action: string, body = {}) => callJson(info, `/api/tasks/${original.id}/${action}`, { method: "POST", body });
+  const results = await Promise.all(["one", "two"].map(message => post("followup", { message })));
+  for (const result of results) assert.equal(result.status, 200, result.text);
+  assert.equal(launches, 1);
+  const messages = readTask(fx.home, original.id).timeline.filter(item => item.kind === "message");
+  assert.deepEqual(messages.map(item => item.text).sort(), ["one", "two"]);
+  assert.deepEqual(messages.map(item => item.delivery), ["resumed", "delivered"]);
+  for (const patch of [{ status: "working" }, { status: "blocked" }, { state: null }]) {
+    fx.change("t8101", patch);
+    assert.equal((await post("retry")).status, 409);
+    assert.equal(launches, 1);
+  }
+  fx.change("t8101", { state: "finished" });
+  assert.equal((await post("retry")).status, 200);
+  assert.equal(launches, 2);
+});
+
+test("forced handoff preserves later events and prevents a waiting send to the old Owner", async t => {
+  const fx = fixture(t);
+  const task = await fx.create("router");
+  const target = fx.activeOwner(task).terminalId;
+  const draftFile = join(fx.root, "draft");
+  writeFileSync(draftFile, "typing");
+  fx.change(target, { status: "idle", draftFile });
+  const draft = (await fx.followup(task.id, "draft")).timeline.at(-1);
+  assert.equal(draft.delivery, "queued");
+  await eventually(() => fx.fake.logs().some(entry => entry.cmd === "send" && entry.args.at(-1).includes("draft")));
+  fx.change(target, { status: "working" });
+  const queued = (await fx.followup(task.id, "busy")).timeline.at(-1);
+  assert.equal(queued.delivery, "queued");
+  const successor = await fx.cliOnline([
+    "task", "handoff", "supervisor", "--task-id", task.id, "--force", "--json",
+  ], fx.ownerEnv(task));
+  assert.equal(successor.ownerEpoch, 2);
+  const next = await fx.followup(task.id, "next");
+  rmSync(draftFile);
+  fx.change(target, { status: "idle" });
+  await eventually(() => [draft, queued].every(event => readTerminalDelivery(fx.home, event.deliveryId).status !== "queued"));
+  assert.deepEqual(readTask(fx.home, task.id), next);
+  assert.deepEqual(fx.sends().filter(entry => entry.target === target).map(entry => entry.text.split(" | ").at(-1)), ["draft"]);
+  assert.equal(fx.sends().filter(entry => entry.target === fx.activeOwner(successor).terminalId).length, 1);
+});
+
+test("overlapping draft follow-ups retain individual receipts and show queued ids in the CLI", async t => {
+  const fx = fixture(t);
+  const task = await fx.create();
+  const target = fx.activeOwner(task).terminalId;
+  const launches = fx.launches();
+  const draftFile = join(fx.root, "draft");
+  writeFileSync(draftFile, "typing");
+  fx.change(target, { status: "idle", draftFile });
+  const messages = ["alpha", "beta", "gamma"];
+  try {
+    await Promise.all(messages.map(message => fx.followup(task.id, message)));
+    const queued = readTask(fx.home, task.id).timeline.filter(event => event.kind === "message");
+    assert.equal(queued.length, messages.length);
+    assert.equal(new Set(queued.map(event => event.deliveryId)).size, messages.length);
+    const shown = fx.cli(["task", "show", task.id, "--home", fx.home]);
+    assert.equal(shown.status, 0, shown.stderr);
+    for (const event of queued) {
+      assert.equal(event.delivery, "queued");
+      assert.ok(shown.stdout.includes(`delivery=queued id=${event.deliveryId}`), shown.stdout);
+    }
+  } finally {
+    rmSync(draftFile, { force: true });
+  }
+  await eventually(() => readTask(fx.home, task.id).timeline.filter(event =>
+    event.kind === "message" && event.delivery === "delivered").length === messages.length);
+  assert.deepEqual(fx.sends().map(entry => entry.text.split(" | ").at(-1)).sort(), messages);
+  assert.equal(fx.launches(), launches);
+});

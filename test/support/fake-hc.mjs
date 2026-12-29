@@ -225,6 +225,7 @@ if (command === "send") {
     }
   });
   log({ cmd: "send-delivered", target, text });
+  if (terminal.dropSendReceipt) process.exit(0);
   process.stdout.write(JSON.stringify({
     started: process.env.FAKE_HC_SEND_STARTED === "1" ? true : null,
     status: null,

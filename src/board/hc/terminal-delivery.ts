@@ -149,6 +149,7 @@ export function submitTerminalDelivery(options: Submission): TerminalDelivery {
 
 export async function runTerminalDeliveryHolder(
   home: string, id: string, confirm?: (result: TerminalReceipt, context: unknown) => void | Promise<void>,
+  canSend?: (target: string, context: unknown) => boolean,
 ): Promise<void> {
   const dir = directory(home, id);
   // Only the process that consumes the original request can ever enter hc send.
@@ -164,6 +165,7 @@ export async function runTerminalDeliveryHolder(
   write(dir, "state.json", state);
   try {
     const outcome = await runTerminalSend({ ...request, deadline: state.deadline }, {
+      canSend: target => canSend?.(target, request.context) ?? true,
       onSending(target, sending) {
         state.target = target;
         state.sending = sending;

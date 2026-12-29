@@ -36,6 +36,18 @@ function requireString(record: Record<string, unknown>, key: string, label: stri
   return value;
 }
 
+function deliveryFields(raw: Record<string, unknown>, label: string) {
+  const delivery = raw.delivery;
+  if (delivery !== undefined && !isOneOf(delivery, DELIVERY_STATES)) {
+    throw new TaskValidationError(`${label}.delivery: unsupported delivery state`);
+  }
+  const deliveryId = optionalString(raw, "deliveryId", label);
+  return {
+    ...(delivery !== undefined ? { delivery } : {}),
+    ...(deliveryId !== undefined ? { deliveryId } : {}),
+  };
+}
+
 function optionalString(record: Record<string, unknown>, key: string, label: string): string | undefined {
   const value = record[key];
   if (value === undefined) return undefined;
@@ -172,7 +184,7 @@ function validateEvent(raw: unknown, taskId: string, index: number): TaskTimelin
       const previousName = optionalString(raw, "previousName", label);
       const error = optionalText(raw, "error");
       return {
-        ...base, kind, action, epoch: positiveInteger(raw, "epoch", label), name: requireString(raw, "name", label),
+        ...base, ...deliveryFields(raw, label), kind, action, epoch: positiveInteger(raw, "epoch", label), name: requireString(raw, "name", label),
         workspace: requireString(raw, "workspace", label), session,
         ...(terminalId !== undefined ? { terminalId } : {}),
         ...(previousEpoch !== undefined ? { previousEpoch } : {}),
@@ -188,16 +200,14 @@ function validateEvent(raw: unknown, taskId: string, index: number): TaskTimelin
       if (!isOneOf(channel, MESSAGE_CHANNELS)) throw new TaskValidationError(`${label}.channel: unsupported channel`);
       const text = raw.text;
       if (typeof text !== "string") throw new TaskValidationError(`${label}.text: expected a string`);
-      const delivery = raw.delivery;
-      if (delivery !== undefined && !isOneOf(delivery, DELIVERY_STATES)) {
-        throw new TaskValidationError(`${label}.delivery: unsupported delivery state`);
-      }
+      const terminalId = optionalString(raw, "terminalId", label);
       const epoch = optionalPositiveInteger(raw, "epoch", label);
       const workerId = optionalText(raw, "workerId");
       const error = optionalText(raw, "error");
       return {
         ...base, kind, channel, text,
-        ...(delivery !== undefined ? { delivery } : {}),
+        ...deliveryFields(raw, label),
+        ...(terminalId !== undefined ? { terminalId } : {}),
         ...(epoch !== undefined ? { epoch } : {}),
         ...(workerId !== undefined ? { workerId } : {}),
         ...(error !== undefined ? { error } : {}),

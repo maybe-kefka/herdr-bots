@@ -6,6 +6,7 @@ import {
 } from "../hc/terminal-delivery.js";
 import type { BoardItem } from "./types.js";
 import { boardItemDeliveryLock, isRecord } from "./paths.js";
+import { canDeliverTaskEvent, confirmTaskDelivery } from "./task-delivery.js";
 import { acquireFileLock } from "./file-lock.js";
 import { readBoardItem, writeBoardItem, formatBoardReply } from "./items.js";
 
@@ -84,10 +85,12 @@ export function tryDeliverBoardItem(home: string, id: string, options: DeliveryO
 // The holder also settles offline answers when the submitting CLI has already exited.
 export async function runDeliveryHolder(home: string, deliveryId: string): Promise<void> {
   await runTerminalDeliveryHolder(home, deliveryId, async (result, context) => {
-    if (!isRecord(context) || typeof context.askId !== "string") return;
+    if (!isRecord(context)) return;
+    if (typeof context.ownerTaskId === "string") return confirmTaskDelivery(home, result, context);
+    if (typeof context.askId !== "string") return;
     for (let i = 0; i < 20; i++) {
       if (reconcile(home, context.askId, result)) return;
       await delay(25);
     }
-  });
+  }, (target, context) => canDeliverTaskEvent(home, { id: deliveryId, target }, context));
 }

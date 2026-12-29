@@ -6,13 +6,13 @@ import { readTask } from "../dist/board/store/index.js";
 import { callJson, localFixture, startServer, type LaunchCall } from "./support/task-handoff.ts";
 
 test("HTTP handoff validates the requested cwd before launch and keeps it for followup and retry", async t => {
-  const { root, home, second } = localFixture(t);
+  const { root, home, second, fake } = localFixture(t);
   const project = join(root, "empty-workspace");
   const cwd = join(project, "component");
   mkdirSync(cwd, { recursive: true });
   const calls: LaunchCall[] = [];
   const { info } = await startServer(t, {
-    home, hcEnabled: false, launchExecutor(command) {
+    home, env: fake.env({ ...process.env, FAKE_HC_CONNECT_FAIL: "1" }), launchExecutor(command) {
       calls.push(command);
       return { status: 0, stdout: JSON.stringify({ target: `t${8200 + calls.length}` }), stderr: "" };
     },
@@ -118,7 +118,7 @@ test("online handoff resolves --cwd at the caller and retry uses that directory 
   const fx = localFixture(t);
   const calls: LaunchCall[] = [];
   const options = {
-    home: fx.home, hcEnabled: false,
+    home: fx.home, env: fx.fake.env({ ...process.env, FAKE_HC_CONNECT_FAIL: "1" }),
     launchExecutor(command: LaunchCall) {
       calls.push(command);
       return { status: 0, stdout: JSON.stringify({ target: `t${8300 + calls.length}` }), stderr: "" };
