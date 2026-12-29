@@ -1,0 +1,207 @@
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { TestContext } from "node:test";
+import { createBoardServer } from "../../dist/board/server/index.js";
+import { setupHome } from "../../dist/runner/index.js";
+import type { installFakeHc } from "./fake-hc.mjs";
+
+export function fixture(t: TestContext) {
+  const root = mkdtempSync(join(tmpdir(), "hb-board-server-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const home = join(root, "home");
+  setupHome({ homeDir: home });
+  return { root, home };
+}
+
+export function cleanEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...base };
+  const isolatedBoardPort = base.BOTS_BOARD_PORT;
+  for (const key of Object.keys(env)) {
+    if (/^BOTS_/i.test(key) || key === "HERDR_BOTS_HOME" || /^HC_/i.test(key)) delete env[key];
+  }
+  if (isolatedBoardPort) env.BOTS_BOARD_PORT = isolatedBoardPort;
+  return env;
+}
+
+export async function request(info: { url: string; token: string }, path: string, init: RequestInit = {}) {
+  const headers = new Headers(init.headers);
+  if (!headers.has("Authorization")) headers.set("Authorization", `Bearer ${info.token}`);
+  if (init.body !== undefined && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
+  return fetch(`${info.url}${path}`, { ...init, headers });
+}
+
+export async function waitFor<T>(fn: () => Promise<T>, predicate: (value: T) => boolean, timeoutMs = 4000): Promise<T> {
+  const deadline = Date.now() + timeoutMs;
+  let last = await fn();
+  while (!predicate(last) && Date.now() < deadline) {
+    await new Promise(resolvePromise => setTimeout(resolvePromise, 80));
+    last = await fn();
+  }
+  if (!predicate(last)) throw new Error("timed out waiting for board server condition");
+  return last;
+}
+
+export function attachTestEnv(fake: ReturnType<typeof installFakeHc>, extra: Record<string, string> = {}): NodeJS.ProcessEnv {
+  const base = cleanEnv();
+  for (const key of Object.keys(base)) {
+    if (key.startsWith("FAKE_HC_ATTACH_") || key.startsWith("FAKE_HC_CONNECT_")) delete base[key];
+  }
+  return fake.env({ ...base, ...extra });
+}
+
+export async function startController(t: TestContext, options: Parameters<typeof createBoardServer>[0]) {
+  const controller = createBoardServer({ host: "127.0.0.1", port: 0, ...options });
+  const info = await controller.start();
+  t.after(async () => { await controller.stop(); });
+  return { controller, info };
+}
+
+interface SseFrame {
+  event: string;
+  data: string;
+  json: unknown;
+}
+
+function parseSseFrames(text: string): SseFrame[] {
+  const frames: SseFrame[] = [];
+  for (const block of text.split(/\n\n/)) {
+    let event = "message";
+    const data: string[] = [];
+    for (const line of block.split(/\r?\n/)) {
+      if (line.startsWith("event:")) event = line.slice(6).trim();
+      else if (line.startsWith("data:")) data.push(line.slice(5).trimStart());
+    }
+    if (!data.length) continue;
+    const raw = data.join("\n");
+    let json: unknown = null;
+    try { json = JSON.parse(raw); } catch { /* non-json payload */ }
+    frames.push({ event, data: raw, json });
+  }
+  return frames;
+}
+
+export async function fullStream(info: { url: string; token: string }, path: string) {
+  const response = await request(info, path);
+  const text = await response.text();
+  return { response, events: parseSseFrames(text), text };
+}
+
+export async function openSse(info: { url: string; token: string }, path: string) {
+  const abort = new AbortController();
+  const response = await fetch(`${info.url}${path}`, {
+    headers: { Authorization: `Bearer ${info.token}` },
+    signal: abort.signal,
+  });
+  const reader = response.body!.getReader();
+  const decoder = new TextDecoder();
+  const events: SseFrame[] = [];
+  let buffer = "";
+  let pings = 0;
+  let ended = false;
+  let cursor = 0;
+  const consume = () => {
+    let index: number;
+    while ((index = buffer.indexOf("\n\n")) >= 0) {
+      const block = buffer.slice(0, index);
+      buffer = buffer.slice(index + 2);
+      let event = "message";
+      const data: string[] = [];
+      for (const line of block.split("\n")) {
+        if (line.startsWith(":")) { pings += 1; continue; }
+        if (line.startsWith("event:")) event = line.slice(6).trim();
+        else if (line.startsWith("data:")) data.push(line.slice(5).trimStart());
+      }
+      if (!data.length) continue;
+      const raw = data.join("\n");
+      let json: unknown = null;
+      try { json = JSON.parse(raw); } catch { /* non-json payload */ }
+      events.push({ event, data: raw, json });
+    }
+  };
+  void (async () => {
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) { ended = true; return; }
+        buffer += decoder.decode(value, { stream: true });
+        consume();
+      }
+    } catch { /* aborted or closed */ }
+  })();
+  const sleep = (ms: number) => new Promise(resolvePromise => setTimeout(resolvePromise, ms));
+  return {
+    response,
+    events,
+    get pings() { return pings; },
+    get ended() { return ended; },
+    async nextEvent(name: string, predicate: (frame: SseFrame) => boolean = () => true, timeoutMs = 4000) {
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        while (cursor < events.length) {
+          const frame = events[cursor++];
+          if (frame.event === name && predicate(frame)) return frame;
+        }
+        await sleep(15);
+      }
+      throw new Error(`timed out waiting for SSE ${name}; events=${JSON.stringify(events)} pings=${pings} ended=${ended}`);
+    },
+    async waitForPing(timeoutMs = 2000) {
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        if (pings > 0) return;
+        await sleep(15);
+      }
+      throw new Error(`timed out waiting for SSE heartbeat; pings=${pings}`);
+    },
+    async waitEnded(timeoutMs = 3000) {
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        if (ended) return;
+        await sleep(15);
+      }
+      throw new Error("timed out waiting for SSE stream to end");
+    },
+    close() { try { abort.abort(); } catch { /* already closed */ } },
+  };
+}
+
+export async function waitForPid(pidFile: string, timeoutMs = 3000): Promise<number> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (existsSync(pidFile)) {
+      const raw = readFileSync(pidFile, "utf8").trim();
+      if (/^\d+$/.test(raw)) return Number(raw);
+    }
+    await new Promise(resolvePromise => setTimeout(resolvePromise, 20));
+  }
+  throw new Error(`timed out waiting for pid file ${pidFile}`);
+}
+
+export function fakeConnectProcessCount(binDir: string): number {
+  if (process.platform === "win32") return 0;
+  const result = spawnSync("ps", ["-ww", "-eo", "pid=,args="], { encoding: "utf8" });
+  if (result.status !== 0) return 0;
+  return result.stdout.split("\n").filter(line =>
+    line.includes(binDir) && /\bconnect\b/.test(line),
+  ).length;
+}
+
+export function processAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function waitForProcessExit(pid: number, timeoutMs = 3000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (!processAlive(pid)) return;
+    await new Promise(resolvePromise => setTimeout(resolvePromise, 20));
+  }
+  throw new Error(`process ${pid} is still alive after ${timeoutMs}ms`);
+}

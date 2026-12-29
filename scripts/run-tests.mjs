@@ -3,14 +3,14 @@ import { readdirSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { join, relative } from "node:path";
 
-// These files share the host hc daemon. Fixtures with private hc sessions run in parallel.
+// Run shared hc and timing-sensitive checks after the isolated workers finish.
 const serial = new Set([
   "board-hc-framed.test.ts", // Connects to a live PTY and checks resize/detach timing.
   "board-link-tui-smoke.test.ts", // Drives interactive hc terminals and checks lease release.
   "board-server.test.ts", // Streams a live hc session through the Board.
   "collab-e2e.test.ts", // Mutates labels and closes live terminal trees.
   "exec-jobs-hc.test.ts", // Checks job notices and daemon-side auto-removal.
-  "exec-stop.test.ts", // Stops a live job and times lock contention during hc probes.
+  "exec-stop.test.ts", // Stops a live job and checks SIGKILL grace and hc probe lock timing.
   "launch-config.test.ts", // Runs and inspects a background command through hc.
   "local-cli-e2e.test.ts", // Drives live delivery watchers and terminal cleanup.
 ]);
