@@ -8,6 +8,7 @@ import { assertSafeAgentCwd, canonicalWorkspacePath, isInsidePath, resolveBotsPa
 import { looksLikePath, parseBotRef } from "../workspace/peers.js";
 import { getBot } from "../workspace/registry.js";
 import { resolveMember } from "../workspace/teams.js";
+import { encodeTeamChain } from "../workspace/team-chain.js";
 import { formatEffectiveSpawnLabel, isEffectiveSpawnDisabled, serializeEffectiveSpawnPolicy } from "../workspace/spawn-policy.js";
 import { resolveRepoContext } from "../workspace/repo-docs.js";
 import { resolveLaunch } from "../config/launch.js";
@@ -35,9 +36,10 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
   if (isTeam && rawBotRef) throw new Error("Choose either a bot reference or a team role.");
   const teamPaths = isTeam ? resolveBotsPaths(options.homeOpts) : undefined;
   const teamConfig = teamPaths && loadConfig(teamPaths.home);
-  const team = teamPaths && teamConfig
+  const teamLaunch = teamPaths && teamConfig
     ? resolveMember(teamPaths, teamConfig, options.team, options.role, env)
     : undefined;
+  const team = teamLaunch?.member;
   const ref = parseBotRef(team?.bot ?? rawBotRef, {
     homeOpts: options.homeOpts, callerCwd: teamPaths?.home ?? callerCwd,
   });
@@ -194,25 +196,11 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
     ? JSON.stringify({ team: team.team, role: team.role, spawn: team.spawn })
     : serializeEffectiveSpawnPolicy(settings.spawn);
   const teamEnvVars: Record<string, string> = {};
-  if (team) {
-    const isChildTeam = Boolean(options.team && env.BOTS_CURRENT_TEAM);
-    const isInheritedRole = Boolean(!options.team && env.BOTS_CURRENT_TEAM);
-    const targetEntry = `${canonicalWorkspacePath(teamPaths!.home)}::${team.team}`;
-    const existingChain = (env.BOTS_TEAM_CHAIN ?? "").split(",").map(entry => entry.trim()).filter(Boolean);
-    let chain: string[];
-    if (isChildTeam) {
-      const base = existingChain.length > 0
-        ? existingChain
-        : [`${canonicalWorkspacePath(env.HERDR_BOTS_HOME ?? teamPaths!.home)}::${env.BOTS_CURRENT_TEAM}`];
-      chain = [...base, targetEntry];
-      if (env.BOTS_TEAM_RUN_ID) teamEnvVars.BOTS_PARENT_TEAM_RUN_ID = env.BOTS_TEAM_RUN_ID;
-    } else if (isInheritedRole) {
-      chain = existingChain.length > 0 ? [...existingChain] : [targetEntry];
-      if (!chain.includes(targetEntry)) chain.push(targetEntry);
-    } else {
-      chain = [targetEntry];
+  if (teamLaunch) {
+    teamEnvVars.BOTS_TEAM_CHAIN = encodeTeamChain(teamLaunch.chain);
+    if (options.team && activeTeam && env.BOTS_TEAM_RUN_ID) {
+      teamEnvVars.BOTS_PARENT_TEAM_RUN_ID = env.BOTS_TEAM_RUN_ID;
     }
-    teamEnvVars.BOTS_TEAM_CHAIN = chain.join(",");
   }
   const childEnvVars: Record<string, string> = {
     ...cliCommand.env,

@@ -30,8 +30,8 @@ function writeTeam(home: string, name: string, roles: Record<string, unknown>) {
   writeFileSync(join(dir, "AGENTS.md"), `# ${name}\n`);
 }
 
-function fixture(t: TestContext) {
-  const home = mkdtempSync(join(tmpdir(), "hb-team-child-"));
+function fixture(t: TestContext, prefix = "hb-team-child-") {
+  const home = mkdtempSync(join(tmpdir(), prefix));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   setupHome({ homeDir: home });
   writeBot(home, "orchestrator", { spawn: "self" });
@@ -81,7 +81,7 @@ function envFor(
 }
 
 test("static team loads validate child teams, arbitrary DAG depth and reject cycles", t => {
-  const { home, canonical } = fixture(t);
+  const { home, canonical } = fixture(t, "hb-team,static-");
   const paths = resolveBotsPaths(home);
   const a = loadTeam(paths, "a");
   assert.deepEqual(a.roles.leader.spawn, ["worker", "team:b", "team:r"]);
@@ -94,11 +94,50 @@ test("static team loads validate child teams, arbitrary DAG depth and reject cyc
   assert.ok(canonical.length > 0);
 });
 
+test("nested teams preserve workspace paths containing commas across launches", async t => {
+  const { home, canonical } = fixture(t, "hb-team,child-");
+  const base = { homeOpts: home, cwd: home, bg: true, board: false };
+  const a = await buildLaunchPlan("", { ...base, team: "a", env: cleanEnv() });
+  const worker = await buildLaunchPlan("", { ...base, role: "worker", env: a.childEnvVars });
+  assert.deepEqual(JSON.parse(worker.childEnvVars.BOTS_TEAM_CHAIN), [`${canonical}::a`]);
+  const b = await buildLaunchPlan("", { ...base, team: "b", env: a.childEnvVars });
+  const c = await buildLaunchPlan("", { ...base, team: "c", env: b.childEnvVars });
+  assert.deepEqual(JSON.parse(c.childEnvVars.BOTS_TEAM_CHAIN), [
+    `${canonical}::a`, `${canonical}::b`, `${canonical}::c`,
+  ]);
+});
+
+test("runtime cycle checks use canonical workspace and team identity for comma paths", async t => {
+  const { home, canonical } = fixture(t, "hb-team,cycle-");
+  const base = { homeOpts: home, cwd: home, bg: true, board: false, team: "a" };
+  const runId = "44444444-4444-4444-4444-444444444444";
+  // Keep the live configuration acyclic so only the session's ancestors can close a cycle.
+  writeTeam(home, "a", { leader: { bot: "orchestrator", spawn: [] } });
+  writeTeam(home, "b", { leader: { bot: "orchestrator", spawn: ["team:a"] } });
+  writeTeam(home, "c", { leader: { bot: "orchestrator", spawn: ["team:a"] } });
+  const envB = envFor(home, "b", "leader", ["team:a"], runId, JSON.stringify([
+    `${canonical}/.::a`, `${canonical}::b`,
+  ]));
+  await assert.rejects(buildLaunchPlan("", { ...base, env: envB }), /Team spawn cycle detected: a -> b -> a/);
+  const envC = envFor(home, "c", "leader", ["team:a"], runId, JSON.stringify([
+    `${canonical}::a`, `${canonical}::b`, `${canonical}::c`,
+  ]));
+  await assert.rejects(buildLaunchPlan("", { ...base, env: envC }), /Team spawn cycle detected: a -> b -> c -> a/);
+
+  const other = join(canonical, "other");
+  envB.BOTS_TEAM_CHAIN = JSON.stringify([`${other}::a`, `${canonical}::b`]);
+  const child = await buildLaunchPlan("", { ...base, env: envB });
+  assert.deepEqual(JSON.parse(child.childEnvVars.BOTS_TEAM_CHAIN), [
+    `${other}::a`, `${canonical}::b`, `${canonical}::a`,
+  ]);
+});
+
 test("team roles delegate black-box child teams with fresh runs, chain env, labels and no depth cap", async t => {
   const { home, canonical } = fixture(t);
   const parentA = "11111111-1111-1111-1111-111111111111";
   const parentB = "22222222-2222-2222-2222-222222222222";
   const parentC = "33333333-3333-3333-3333-333333333333";
+  // A running legacy session passes comma-separated canonical entries to its child.
   const envA = envFor(home, "a", "leader", ["worker", "team:b", "team:r"], parentA, `${canonical}::a`);
 
   const childB = await buildLaunchPlan("", {
@@ -108,7 +147,7 @@ test("team roles delegate black-box child teams with fresh runs, chain env, labe
   assert.notEqual(childB.team?.runId, parentA);
   assert.match(childB.team!.runId, /^[a-f0-9-]{36}$/);
   assert.equal(childB.childEnvVars.BOTS_PARENT_TEAM_RUN_ID, parentA);
-  assert.equal(childB.childEnvVars.BOTS_TEAM_CHAIN, `${canonical}::a,${canonical}::b`);
+  assert.deepEqual(JSON.parse(childB.childEnvVars.BOTS_TEAM_CHAIN), [`${canonical}::a`, `${canonical}::b`]);
   assert.equal(childB.childEnvVars.BOTS_CURRENT_TEAM, "b");
   assert.equal(childB.childEnvVars.BOTS_TEAM_RUN_ID, childB.team!.runId);
   assert.equal(childB.childEnvVars.BOTS_TEAM_SPAWN, "team:c");
@@ -126,14 +165,18 @@ test("team roles delegate black-box child teams with fresh runs, chain env, labe
     homeOpts: home, team: "c", cwd: home, bg: true, board: false, env: envB,
   });
   assert.equal(childC.childEnvVars.BOTS_PARENT_TEAM_RUN_ID, parentB);
-  assert.equal(childC.childEnvVars.BOTS_TEAM_CHAIN, `${canonical}::a,${canonical}::b,${canonical}::c`);
+  assert.deepEqual(JSON.parse(childC.childEnvVars.BOTS_TEAM_CHAIN), [
+    `${canonical}::a`, `${canonical}::b`, `${canonical}::c`,
+  ]);
   assert.notEqual(childC.team!.runId, childB.team!.runId);
 
   const envC = envFor(home, "c", "leader", ["team:d"], parentC, `${canonical}::a,${canonical}::b,${canonical}::c`);
   const childD = await buildLaunchPlan("", {
     homeOpts: home, team: "d", cwd: home, bg: true, board: false, env: envC,
   });
-  assert.equal(childD.childEnvVars.BOTS_TEAM_CHAIN, `${canonical}::a,${canonical}::b,${canonical}::c,${canonical}::d`);
+  assert.deepEqual(JSON.parse(childD.childEnvVars.BOTS_TEAM_CHAIN), [
+    `${canonical}::a`, `${canonical}::b`, `${canonical}::c`, `${canonical}::d`,
+  ]);
   assert.equal(childD.team?.role, "leader");
   assert.ok(childD.team!.runId !== childC.team!.runId && childD.team!.runId !== parentC);
 
@@ -142,7 +185,7 @@ test("team roles delegate black-box child teams with fresh runs, chain env, labe
   const childFallback = await buildLaunchPlan("", {
     homeOpts: home, team: "b", cwd: home, bg: true, board: false, env: envNoChain,
   });
-  assert.equal(childFallback.childEnvVars.BOTS_TEAM_CHAIN, `${canonical}::a,${canonical}::b`);
+  assert.deepEqual(JSON.parse(childFallback.childEnvVars.BOTS_TEAM_CHAIN), [`${canonical}::a`, `${canonical}::b`]);
 });
 
 test("team child delegation rejects undeclared children, env mismatches, cycles, cross-workspace and ro widening", async t => {
@@ -162,6 +205,11 @@ test("team child delegation rejects undeclared children, env mismatches, cycles,
     buildLaunchPlan("", { ...base, team: "b", env: envMismatch }),
     /cannot spawn child team b/,
   );
+
+  for (const chain of ["broken", "[", "[null]", '["missing-team::"]']) {
+    const env = envFor(home, "a", "leader", ["team:b"], runId, chain);
+    await assert.rejects(buildLaunchPlan("", { ...base, team: "b", env }), /Invalid BOTS_TEAM_CHAIN/);
+  }
 
   const runtimeCycle = envFor(home, "a", "leader", ["worker", "team:b"], runId, `${canonical}::a,${canonical}::b`);
   await assert.rejects(

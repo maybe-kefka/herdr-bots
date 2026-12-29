@@ -17,7 +17,9 @@ Use `bots` for the [packaged Node entry](install-and-setup.md). Run `bots setup 
 }
 ```
 
-Put review criteria in `roles/auditor/AGENTS.md`. Inspect with `bots team ls`, `bots team show delivery --json`, `bots doctor` and `bots team resolve delivery --all --cwd . --json`. Start with `bots team run delivery --cwd .`; previews use provisional run IDs without writes, runs enforce child lists, run ID and same-workspace child teams. `roles.<role>.spawn` accepts sibling roles and `team:<name>` child teams; children get a fresh `runId`, `BOTS_PARENT_TEAM_RUN_ID`, `BOTS_TEAM_CHAIN`, `parent_run=<id>`, and their leader returns one `[RESULT]`/`[BLOCKED]`. Static and runtime checks reject cycles (`A → A`, `A → B → A`, `A → B → C → A`) with no depth cap; `ro` roles cannot spawn `rw` teams.
+Put review criteria in `roles/auditor/AGENTS.md`. Inspect with `bots team ls`, `bots team show delivery --json`, `bots doctor` and `bots team resolve delivery --all --cwd . --json`. Previews use provisional run IDs without writes. `bots team run delivery --cwd .` enforces child lists, run ID and same-workspace delegation.
+
+`roles.<role>.spawn` accepts sibling roles and `team:<name>`. Child teams get a fresh `runId`, `BOTS_PARENT_TEAM_RUN_ID` and `parent_run=<id>`. Their leaders return one `[RESULT]`/`[BLOCKED]`. `BOTS_TEAM_CHAIN` uses a JSON array of `workspace::team` strings to preserve commas. Legacy lists work for comma-free paths. Static and runtime checks reject cycles (`A → A`, `A → B → A`, `A → B → C → A`) at any depth. `ro` roles cannot spawn `rw` teams.
 
 Top-level `bots team run` auto-enables the board when `hc` exists and exposes `BOTS_BOARD_URL` (`--no-board`/`board: false` disables). Direct sessions use `bots ask`. Unbound delegates escalate decisions to `labels.owner` with `[BLOCKED]`. See [Board](board.md).
 
