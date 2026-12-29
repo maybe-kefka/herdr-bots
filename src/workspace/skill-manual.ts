@@ -1,3 +1,6 @@
+import { sessionVisibility, type SessionPromptProfile } from "./session-profile.js";
+import { readSessionRules, sessionRuleSections } from "./session-rules.js";
+
 const references = new URL(
   import.meta.url.endsWith(".mjs") ? "../references/" : "../../skills/herdr-bots/references/",
   import.meta.url
@@ -8,6 +11,14 @@ const setupGuide = new URL("install-and-setup.md", references);
 const botGuide = new URL("authoring-bots.md", references);
 const teamsGuide = new URL("teams.md", references);
 const boardGuide = new URL("board.md", references);
+
+const managedCommands = `## Run managed commands
+
+\`bots exec [--name <name>] [--cwd <dir>] [--scope <scope>] [--wait] [--timeout <sec>] [--home <dir>|-g] [--json] -- <cmd...>\` runs slow builds, tests, servers and interactive commands in the background by default. The command runs without a shell; \`--\` separates it from subcommands and preserves argument/encoding fidelity on Linux and Windows. Logs and atomic JSON metadata live per job under \`<home>/.herdr-bots/runtime/jobs/\` (directory 0700, files 0600 or platform equivalent) with fields \`jobId\`, \`name\`, \`cwd\`, \`argv\`, \`owner\`, \`scope\`, \`runId\`, \`hcTerminal\`, \`pid\`, \`status\` (\`running\`/\`exited\`/\`stopped\`/\`failed\`), \`exitCode\`, \`signal\`, \`startedAt\`, \`finishedAt\` and \`logFile\`. With \`hc\` it launches \`hc run --bg --rm --json\` with labels \`kind=job\`, \`job=<jobId>\` and available \`owner\`, \`scope\`, \`run\`; it is visible under the parent as a child and belongs to the parent's active waiting set, then auto-removes its terminal on exit with no \`finished\` residue. On exit a live local owner receives one line: \`[JOB] id=<jobId> name=<name> exit=<code|signal> log=<logPath>\`.
+
+- \`--wait\` waits and relays the exit code plus a log summary; \`--timeout <sec>\` (default 180, 0 waits forever) returns 124 while the job keeps running. Startup failures and missing commands fail clearly.
+- \`bots exec ls [--all] [--json]\` merges live and recent (24 h) records with liveness reconciliation; \`bots exec log <job-id> [--tail <n>] [--json]\` prints full or tailed output; \`bots exec stop <job-id> [--json]\` checks caller ownership and target identity, gracefully terminates, updates metadata and keeps the log. Stop refuses cross-session, remote, unrelated/protected or stale targets and invalid ids.
+- Every subcommand accepts \`--home <dir>\`/\`-g|--global\` and \`--json\`, and works without the board.`;
 
 export const BOTS_SKILL_MANUAL = `# bots manual (herdr-bots)
 
@@ -30,13 +41,7 @@ Use \`bots <command> --help\` for exact flags. In a launched session, run \`bots
 
 These examples start interactive sessions. For delegated work, add the handoff flags below to **both** commands. Check the plan before launching. Bare \`bots\` prints help.
 
-## Run managed commands
-
-\`bots exec [--name <name>] [--cwd <dir>] [--scope <scope>] [--wait] [--timeout <sec>] [--home <dir>|-g] [--json] -- <cmd...>\` runs slow builds, tests, servers and interactive commands in the background by default. The command runs without a shell; \`--\` separates it from subcommands and preserves argument/encoding fidelity on Linux and Windows. Logs and atomic JSON metadata live per job under \`<home>/.herdr-bots/runtime/jobs/\` (directory 0700, files 0600 or platform equivalent) with fields \`jobId\`, \`name\`, \`cwd\`, \`argv\`, \`owner\`, \`scope\`, \`runId\`, \`hcTerminal\`, \`pid\`, \`status\` (\`running\`/\`exited\`/\`stopped\`/\`failed\`), \`exitCode\`, \`signal\`, \`startedAt\`, \`finishedAt\` and \`logFile\`. With \`hc\` it launches \`hc run --bg --rm --json\` with labels \`kind=job\`, \`job=<jobId>\` and available \`owner\`, \`scope\`, \`run\`; it is visible under the parent as a child and belongs to the parent's active waiting set, then auto-removes its terminal on exit with no \`finished\` residue. On exit a live local owner receives one line: \`[JOB] id=<jobId> name=<name> exit=<code|signal> log=<logPath>\`.
-
-- \`--wait\` waits and relays the exit code plus a log summary; \`--timeout <sec>\` (default 180, 0 waits forever) returns 124 while the job keeps running. Startup failures and missing commands fail clearly.
-- \`bots exec ls [--all] [--json]\` merges live and recent (24 h) records with liveness reconciliation; \`bots exec log <job-id> [--tail <n>] [--json]\` prints full or tailed output; \`bots exec stop <job-id> [--json]\` checks caller ownership and target identity, gracefully terminates, updates metadata and keeps the log. Stop refuses cross-session, remote, unrelated/protected or stale targets and invalid ids.
-- Every subcommand accepts \`--home <dir>\`/\`-g|--global\` and \`--json\`, and works without the board.
+${managedCommands}
 
 ## Delegate and verify
 
@@ -145,3 +150,25 @@ Read first. Writes replace content unless \`--append\` is set. Omit \`--content\
 - \`memory\` stores one bot's local notes. Custom files must match \`*.local.*\`. \`AGENTS.local.md\` wins when both memory files exist. \`setup --migrate\` backs up and renames a lone \`memory.local.md\`.
 - \`doc\` manages bot definitions. Shared writes and shared \`init\` require a cwd inside the owning repository. Personal shared writes require a cwd inside \`~/.herdr-bots/\`. Repository and bot memory can be written from another workspace.
 `;
+
+export function renderManual(profile?: SessionPromptProfile): string {
+  if (!profile) return BOTS_SKILL_MANUAL;
+
+  const visible = sessionVisibility(profile);
+  const sections = sessionRuleSections(visible, readSessionRules());
+  const facts = [
+    profile.audience, profile.taskRole, profile.taskId && `task=${profile.taskId}`, profile.mode, profile.cli,
+    profile.team && `${profile.team.team}/${profile.team.role}`,
+    `spawn=${profile.spawnSummary}`, `board=${profile.boardEnabled}`,
+  ].filter(Boolean).join(" · ");
+  return [
+    "# bots manual (herdr-bots) — Active session",
+    facts,
+    "Use `bots <command> --help` for exact flags or `bots --skill --all` for the full manual.",
+    ...(visible.owner ? [
+      "`bots task ls` lists your own tasks by default. Use `bots task ls --all` for all Owners.",
+    ] : []),
+    ...sections.map(({ heading, body }) => `## ${heading}\n\n${body}`),
+    managedCommands,
+  ].join("\n\n") + "\n";
+}

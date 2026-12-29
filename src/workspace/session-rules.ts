@@ -40,17 +40,22 @@ export function readSessionRules() {
   return { source, bodies };
 }
 
+export function sessionRuleSections(visible: ReturnType<typeof sessionVisibility>, rules: ReturnType<typeof readSessionRules>) {
+  return (Object.keys(headings) as Array<keyof typeof headings>)
+    .filter(key => visible[key])
+    .map(key => ({ heading: headings[key], body: rules.bodies.get(headings[key]) }));
+}
+
 export function renderSessionRules(profile: SessionPromptProfile, rules: ReturnType<typeof readSessionRules>): string {
   const fields = Object.entries(profile).map(([key, value]) => {
     const text = typeof value === "object" ? JSON.stringify(value) : String(value);
     return `  <${key}>${xmlEscape(text)}</${key}>`;
   });
-  const visible = sessionVisibility(profile);
-  const selected = (Object.keys(headings) as Array<keyof typeof headings>).filter(key => visible[key]);
+  const selected = sessionRuleSections(sessionVisibility(profile), rules);
   return [
     "<session_context>", ...fields, "</session_context>",
     `<session_rules source="${xmlEscape(SESSION_RULES_PATH)}">`,
-    selected.map(key => rules.bodies.get(headings[key])).join("\n\n"),
+    selected.map(section => section.body).join("\n\n"),
     "</session_rules>",
   ].join("\n");
 }
