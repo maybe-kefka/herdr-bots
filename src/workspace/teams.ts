@@ -8,7 +8,8 @@ import { loadConfig, resolveEffectiveSpawnPolicy, roleOverrides } from "../confi
 import type { LoadedConfig } from "../config/types.js";
 import { parseBotRef } from "./peers.js";
 import { getBot } from "./registry.js";
-import { isSamePath } from "./paths.js";
+import { canonicalWorkspacePath, isSamePath } from "./paths.js";
+import { extendTeamChain, parseTeamChain } from "./team-chain.js";
 import { isEffectiveSpawnDisabled } from "./spawn-policy.js";
 import { isToolName, isToolPathEntry } from "./tool-names.js";
 import { assertControlledToolPath, resolveControlledToolPath } from "./tool-paths.js";
@@ -231,50 +232,28 @@ export function buildTeamMember(
   return { ...member, team: team.name, dir: team.dir, role, runId, roleSkillPaths, skillPaths };
 }
 
-interface TeamChainEntry {
-  home: string;
-  team: string;
-}
-
-function parseTeamChain(raw: string | undefined, env: NodeJS.ProcessEnv, paths: BotsPaths): TeamChainEntry[] {
-  const entries: TeamChainEntry[] = [];
-  for (const part of (raw ?? "").split(",").map(entry => entry.trim()).filter(Boolean)) {
-    const split = part.lastIndexOf("::");
-    if (split <= 0 || split + 2 >= part.length) {
-      throw new Error(`Invalid BOTS_TEAM_CHAIN entry "${part}": expected <workspace>::<team>`);
-    }
-    entries.push({ home: part.slice(0, split), team: part.slice(split + 2) });
-  }
-  if (entries.length === 0 && env.BOTS_CURRENT_TEAM) {
-    entries.push({ home: env.HERDR_BOTS_HOME ?? paths.home, team: env.BOTS_CURRENT_TEAM });
-  }
-  return entries;
-}
-
 export function resolveMember(
   paths: BotsPaths,
   config: LoadedConfig,
   teamName?: string,
   requestedRole?: string,
   env: NodeJS.ProcessEnv = process.env,
-): TeamMember {
+) {
   const inherited = !teamName;
   const name = teamName ?? env.BOTS_CURRENT_TEAM;
   if (!name) throw new Error("--role requires a team session. Preview with bots team resolve <team> --role <role>.");
   const team = loadTeam(paths, name, config);
   const role = requestedRole ?? team.leader;
   if (!team.roles[role]) throw new Error(`Unknown role ${name}.${role}`);
+  const runId = inherited ? env.BOTS_TEAM_RUN_ID : undefined;
   if (inherited) {
-    const runId = env.BOTS_TEAM_RUN_ID;
     if (!runId || !/^[a-f0-9-]{36}$/.test(runId)) throw new Error("Invalid team run ID");
     const parent = env.BOTS_CURRENT_ROLE ?? "";
     const allowed = env.BOTS_TEAM_SPAWN?.split(",") ?? [];
     if (paths.home !== env.HERDR_BOTS_HOME || !team.roles[parent]?.spawn.includes(role) || !allowed.includes(role)) {
       throw new Error(`Team ${name}: ${parent} cannot spawn ${role}`);
     }
-    return buildTeamMember(team, role, runId);
-  }
-  if (env.BOTS_CURRENT_TEAM) {
+  } else if (env.BOTS_CURRENT_TEAM) {
     if (!env.HERDR_BOTS_HOME || !isSamePath(paths.home, env.HERDR_BOTS_HOME)) {
       throw new Error(`Team ${name}: child team runs must stay in the same workspace as ${env.BOTS_CURRENT_TEAM}`);
     }
@@ -286,14 +265,15 @@ export function resolveMember(
     if (!parentTeam.roles[parentRole]?.spawn.includes(childRef) || !allowed.includes(childRef)) {
       throw new Error(`Team ${parentName}: ${parentRole} cannot spawn child team ${name}`);
     }
-    const chain = parseTeamChain(env.BOTS_TEAM_CHAIN, env, paths);
-    if (chain.some(entry => entry.team === name && isSamePath(entry.home, paths.home))) {
-      throw new Error(`Team spawn cycle detected: ${[...chain.map(entry => entry.team), name].join(" -> ")}`);
-    }
     if (!env.BOTS_TEAM_RUN_ID) throw new Error(`Team ${name}: missing parent team run ID`);
   }
-  const runId = randomUUID();
-  return buildTeamMember(team, role, runId);
+  const home = canonicalWorkspacePath(paths.home);
+  const ancestors = env.BOTS_CURRENT_TEAM
+    ? parseTeamChain(env.BOTS_TEAM_CHAIN, { home, team: env.BOTS_CURRENT_TEAM })
+      .map(entry => ({ ...entry, home: canonicalWorkspacePath(entry.home) }))
+    : [];
+  const chain = extendTeamChain(ancestors, { home, team: name }, inherited);
+  return { member: buildTeamMember(team, role, runId ?? randomUUID()), chain };
 }
 
 export function initTeam(paths: BotsPaths, name: string, bot: string, local: boolean) {
