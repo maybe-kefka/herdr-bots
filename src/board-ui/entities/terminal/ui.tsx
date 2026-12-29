@@ -1,5 +1,6 @@
 import { Icon } from "../../shared/ui/Icon.js";
-import { Dot } from "../../shared/ui/Dot.js";
+import { BotAvatar } from "../../shared/ui/BotAvatar.js";
+import { terminalGroupToAvatarState } from "../../shared/ui/bot-avatar.js";
 import { isManageableTerminal, terminalCardMeta } from "./model.js";
 import type { TerminalView } from "./types.js";
 
@@ -99,7 +100,11 @@ export function TerminalCard({
               onToggle={() => onToggleBatch?.()}
             />
           ) : null}
-          <Dot tone={terminal.group === "working" ? "working pulse" : terminal.group} />
+          <BotAvatar
+            name={terminal.labels.bot || terminal.labels.role || terminal.agent || label}
+            state={terminalGroupToAvatarState(terminal.group, terminal.state)}
+            size={20}
+          />
           <span class="overflow-hidden text-ellipsis whitespace-nowrap text-[13px] leading-[1.35] font-semibold text-ink">{label}</span>
           {batchMode && !manageable ? <span class="shrink-0 rounded-[4px] border border-hairline bg-subtle px-1.5 py-px text-[10.5px] text-muted">不可管理</span> : null}
         </div>

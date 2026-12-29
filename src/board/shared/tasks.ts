@@ -275,11 +275,11 @@ export function resolveTaskActor(task: TaskRecord, context: TaskActorResolution)
 }
 
 export function checkTaskPermission(task: TaskRecord, actor: TaskActor, action: TaskAction): TaskPermissionDecision {
-  if (task.status === "done") return { ok: false, code: "done", error: "Task is already done" };
   if (action === "followup") {
     if (actor.kind !== "human") return { ok: false, code: "forbidden", error: "Only the user can send task follow-ups" };
     return { ok: true };
   }
+  if (task.status === "done") return { ok: false, code: "done", error: "Task is already done" };
   if (action === "ask" && actor.kind === "human") {
     return { ok: false, code: "forbidden", error: "Only the current task owner agent may create a task ask" };
   }

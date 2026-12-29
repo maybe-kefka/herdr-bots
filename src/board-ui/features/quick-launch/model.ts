@@ -40,6 +40,7 @@ export interface LaunchSlot {
 
 export interface QuickLaunchState {
   readonly prompt: QuickLaunchPrompt;
+  readonly home: string;
   readonly kind: QuickLaunchKind;
   readonly targetName: string;
   readonly cwd: string;
@@ -68,6 +69,7 @@ export function createQuickLaunchState(prompt: QuickLaunchPrompt): QuickLaunchSt
   const targetName = target ? (target.kind === "bot" ? target.bot : target.team) : "";
   return {
     prompt,
+    home: prompt.home,
     kind,
     targetName,
     cwd: prompt.cwd ?? prompt.home,
@@ -87,7 +89,7 @@ export function createQuickLaunchState(prompt: QuickLaunchPrompt): QuickLaunchSt
 export function buildLaunchRequestBody(state: QuickLaunchState): QuickLaunchRequestBody | null {
   const targetName = state.targetName.trim();
   const cwd = state.cwd.trim();
-  if (!state.prompt.home || !targetName || !cwd) return null;
+  if (!state.home || !targetName || !cwd) return null;
   const extras = {
     ...(state.mode ? { mode: state.mode } : {}),
     ...(state.launch.trim() ? { launch: state.launch.trim() } : {}),
@@ -97,9 +99,9 @@ export function buildLaunchRequestBody(state: QuickLaunchState): QuickLaunchRequ
     ...(state.name.trim() ? { name: state.name.trim() } : {}),
   };
   if (state.kind === "bot") {
-    return { kind: "bot", home: state.prompt.home, cwd, bot: targetName, ...extras };
+    return { kind: "bot", home: state.home, cwd, bot: targetName, ...extras };
   }
-  return { kind: "team", home: state.prompt.home, cwd, team: targetName, ...extras };
+  return { kind: "team", home: state.home, cwd, team: targetName, ...extras };
 }
 
 export function launchRequestKey(body: QuickLaunchRequestBody): string {
@@ -130,6 +132,11 @@ function withDraft(state: QuickLaunchState, patch: Partial<QuickLaunchState>): Q
     ? { ...IDLE_LAUNCH, requestId: draft.launchState.requestId }
     : draft.launchState;
   return { ...draft, preview, launchState };
+}
+
+export function setQuickLaunchHome(state: QuickLaunchState, home: string): QuickLaunchState {
+  if (!home || state.home === home) return state;
+  return withDraft(state, { home, targetName: "", launch: "" });
 }
 
 export function setQuickLaunchKind(state: QuickLaunchState, kind: QuickLaunchKind): QuickLaunchState {

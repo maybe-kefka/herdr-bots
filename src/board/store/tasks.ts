@@ -216,6 +216,12 @@ export function addUserFollowup(task: TaskRecord, text: string, delivery: "deliv
   return { ...task, timeline: [...task.timeline, event], updatedAt: nowIso() };
 }
 
+export function reopenTaskRecord(task: TaskRecord): TaskRecord {
+  if (task.status !== "done") return task;
+  const { doneAt: _clearedDoneAt, ...rest } = task;
+  return transitionStatus(rest, "working");
+}
+
 export function resumeOwnerRecord(
   task: TaskRecord, terminalId: string | null, options: { reused?: boolean; error?: string } = {},
 ): { task: TaskRecord; event: TaskOwnerEvent } {

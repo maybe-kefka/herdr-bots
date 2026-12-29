@@ -3,6 +3,8 @@ import {
   BADGE_BASE, BADGE_TONES, BTN_BASE, BTN_DEFAULT, BTN_GHOST, BTN_PRIMARY, BTN_SM, EMPTY_STATE_COMPACT,
 } from "../../shared/ui/classes.js";
 import { Icon } from "../../shared/ui/Icon.js";
+import { BotAvatar } from "../../shared/ui/BotAvatar.js";
+import { taskStatusToAvatarState } from "../../shared/ui/bot-avatar.js";
 import { requestTaskDone, requestTaskFollowup, requestTaskRetry } from "../../shared/api/endpoints.js";
 import {
   taskAttachments, taskLaunchFailure, taskOwner, taskOwnerLabel, taskPrimaryImage, taskStatusMeta,
@@ -16,9 +18,9 @@ import { TaskFloorRow } from "./TaskFloorRow.js";
 import { TimelineRow } from "./TimelineRow.js";
 
 const BACKDROP = "fixed inset-0 z-[60] flex items-center justify-center bg-[rgba(15,23,42,0.45)] p-4";
-const CARD_BASE = "relative z-[61] grid max-h-[84vh] w-full overflow-hidden rounded-[16px] border border-hairline bg-surface shadow-float";
-const SPLIT_CARD = "grid-cols-[1.08fr_1fr] max-[900px]:grid-cols-1";
-const TEXT_CARD = "max-w-[680px] grid-cols-1";
+const CARD_BASE = "relative z-[61] grid overflow-hidden rounded-[16px] border border-hairline bg-surface shadow-float";
+const SPLIT_CARD = "h-[min(680px,84vh)] w-[min(1040px,92vw)] grid-cols-[1.08fr_1fr] max-[900px]:h-auto max-[900px]:max-h-[88vh] max-[900px]:grid-cols-1";
+const TEXT_CARD = "max-h-[84vh] w-full max-w-[680px] grid-cols-1";
 const FOLLOWUP_INPUT = "min-w-0 flex-1 rounded-pill border border-hairline bg-subtle px-3.5 py-2 text-[13px] text-ink placeholder:text-muted focus:border-focus focus:outline-none";
 
 export function TaskDetailModal({
@@ -45,6 +47,7 @@ export function TaskDetailModal({
   const [doneBusy, setDoneBusy] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const [handoffOpen, setHandoffOpen] = useState(false);
+  const [imageZoomed, setImageZoomed] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -52,11 +55,15 @@ export function TaskDetailModal({
       if (event.key !== "Escape") return;
       event.preventDefault();
       event.stopPropagation();
+      if (imageZoomed) {
+        setImageZoomed(false);
+        return;
+      }
       onClose();
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [onClose]);
+  }, [onClose, imageZoomed]);
 
   const owner = taskOwner(task);
   const ownerLabel = owner ? taskOwnerLabel(owner) : "未分配 Owner";
@@ -91,7 +98,8 @@ export function TaskDetailModal({
 
   const submitFollowup = async () => {
     const message = followup.trim();
-    if (!message || sending || isDone) return;
+    if (!message || sending) return;
+    const wasDone = isDone;
     setSending(true);
     setError(null);
     try {
@@ -101,7 +109,11 @@ export function TaskDetailModal({
       const lastMessage = [...updated.timeline].reverse().find(event =>
         event.kind === "message" && event.channel === "user");
       const resumed = lastMessage?.kind === "message" && lastMessage.delivery === "resumed";
-      onToast(resumed ? "Owner 离线，已自动重拉续接" : `已发送给 ${ownerLabel}`);
+      onToast(
+        wasDone
+          ? `已重新打开任务并发送给 ${ownerLabel}`
+          : resumed ? "Owner 离线，已自动重拉续接" : `已发送给 ${ownerLabel}`,
+      );
     } catch (reason) {
       const messageText = reason instanceof Error ? reason.message : String(reason);
       setError(messageText);
@@ -139,22 +151,31 @@ export function TaskDetailModal({
         data-task-detail-layout={image ? "split" : "text-only"}
       >
         {image ? (
-          <div class="flex min-h-0 items-center justify-center bg-slate-950 p-6" data-task-detail-media="true">
+          <div class="flex min-h-0 min-w-0 items-center justify-center overflow-hidden bg-slate-950 p-5 max-[900px]:max-h-[42vh]" data-task-detail-media="true">
             <img
               src={image.url}
               alt={image.name}
+              title="点击放大查看原图"
               data-task-detail-image="true"
-              class="max-h-full max-w-full rounded-[10px] object-contain"
+              class="block max-h-full max-w-full cursor-zoom-in rounded-[8px] object-contain"
+              onClick={() => setImageZoomed(true)}
             />
           </div>
         ) : null}
-        <div class="flex min-h-0 min-w-0 flex-col">
-          <header class="flex items-center justify-between gap-3 border-b border-hairline px-5 py-3">
+        <div class="flex min-h-0 min-w-0 flex-col overflow-hidden">
+          <header class="flex shrink-0 items-center justify-between gap-3 border-b border-hairline px-5 py-3">
             <div class="flex min-w-0 flex-wrap items-center gap-2 text-[12.5px]">
               <span class={`${BADGE_BASE} ${launchFailure ? BADGE_TONES.danger : BADGE_TONES.neutral}`}>
                 <span class={`inline-block h-[7px] w-[7px] rounded-full ${launchFailure ? "bg-danger" : status.dot}`} />
                 <span>{launchFailure ? "启动失败" : status.label}</span>
               </span>
+              {owner ? (
+                <BotAvatar
+                  name={owner.name}
+                  state={taskStatusToAvatarState(task.status, Boolean(launchFailure))}
+                  size={20}
+                />
+              ) : null}
               <span class="text-muted">Owner</span>
               {owner ? (
                 <button
@@ -324,14 +345,14 @@ export function TaskDetailModal({
               </p>
             ) : null}
           </div>
-          <footer class="flex items-center gap-2 border-t border-hairline px-4 py-3">
+          <footer class="flex shrink-0 items-center gap-2 border-t border-hairline px-4 py-3">
             <input
               type="text"
               data-task-followup-input="true"
               class={FOLLOWUP_INPUT}
               value={followup}
-              disabled={isDone}
-              placeholder={isDone ? "任务已结单" : `发给当前 Owner (${ownerLabel})…`}
+              disabled={sending}
+              placeholder={isDone ? "任务已结单，发送新消息将重新打开…" : `发给当前 Owner (${ownerLabel})…`}
               onInput={event => setFollowup(event.currentTarget.value)}
               onKeyDown={event => {
                 if (event.key !== "Enter") return;
@@ -343,14 +364,30 @@ export function TaskDetailModal({
               type="button"
               data-task-followup-submit="true"
               class={`${BTN_BASE} ${BTN_SM} ${BTN_PRIMARY}`}
-              disabled={sending || isDone || !followup.trim()}
+              disabled={sending || !followup.trim()}
               onClick={() => { void submitFollowup(); }}
             >
-              {sending ? "发送中…" : "发送"}
+              {sending ? "发送中…" : isDone ? "重新打开" : "发送"}
             </button>
           </footer>
         </div>
       </div>
+      {image && imageZoomed ? (
+        <div
+          class="fixed inset-0 z-[70] flex items-center justify-center bg-black/82 p-6"
+          data-task-image-lightbox="true"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`放大查看 ${image.name}`}
+          onClick={() => setImageZoomed(false)}
+        >
+          <img
+            src={image.url}
+            alt={image.name}
+            class="max-h-[92vh] max-w-[94vw] cursor-zoom-out rounded-[10px] object-contain shadow-float"
+          />
+        </div>
+      ) : null}
     </div>
   );
 }

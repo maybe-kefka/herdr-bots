@@ -4,6 +4,7 @@ import {
 } from "../../shared/api/endpoints.js";
 import { baseName } from "../../shared/lib/path.js";
 import { BTN_BASE, BTN_GHOST, BTN_PRIMARY, BTN_SM, FIELD_CONTROL, SEG_BTN, SEG_BTN_ACTIVE, SEG_BTN_IDLE, SEG_CONTROL } from "../../shared/ui/classes.js";
+import { BotAvatar } from "../../shared/ui/BotAvatar.js";
 import { Icon } from "../../shared/ui/Icon.js";
 import { catalogPresets, catalogWorktreeOptions } from "../../entities/workspace-catalog/model.js";
 import { useWorkspaceCatalog } from "../../entities/workspace-catalog/useWorkspaceCatalog.js";
@@ -92,7 +93,10 @@ function TargetSection({
                 onClick={() => onTarget(entry.name)}
               >
                 <span class="flex min-w-0 items-center justify-between gap-2">
-                  <span class="truncate text-[13px] font-semibold text-ink">{entry.name}</span>
+                  <span class="flex min-w-0 items-center gap-1.5">
+                    {entry.kind === "bot" ? <BotAvatar name={entry.name} state="static" size={20} /> : null}
+                    <span class="truncate text-[13px] font-semibold text-ink">{entry.name}</span>
+                  </span>
                   <span class={modeBadgeClass(entry.mode)} data-quick-launch-target-mode={entry.mode}>{entry.mode}</span>
                 </span>
                 <span class="min-w-0 truncate text-[11.5px] text-muted" title={entry.description.trim() || "无简介"}>
@@ -112,19 +116,22 @@ function TargetSection({
 }
 
 function QuickLaunchDialog({
-  session, workspaces, onClose, onLaunched,
+  session, workspaces, defaultWorkspace, onClose, onLaunched,
 }: {
   session: QuickLaunchSession;
   workspaces: readonly string[];
+  defaultWorkspace?: string | null;
   onClose: () => void;
   onLaunched: (token: number, result: QuickLaunchResponse) => void | Promise<void>;
 }) {
   const form = useQuickLaunchForm({ token: session.token, prompt: session.prompt, onLaunched });
   const { state } = form;
-  const catalogState = useWorkspaceCatalog(session.prompt.home);
+  const catalogState = useWorkspaceCatalog(state.home);
   const catalog = catalogState.state.catalog;
-  const targets = declaredTargets(catalog, state.kind);
-  const teamCount = declaredTargets(catalog, "team").length;
+  const botTargets = declaredTargets(catalog, "bot");
+  const teamTargets = declaredTargets(catalog, "team");
+  const targets = state.kind === "bot" ? botTargets : teamTargets;
+  const teamCount = teamTargets.length;
   const targetMode = targetModeBadge(catalog, state.kind, state.targetName);
   const worktrees = catalogWorktreeOptions(catalog);
   const presets = catalogPresets(catalog);
@@ -132,6 +139,21 @@ function QuickLaunchDialog({
   const ready = buildLaunchRequestBody(state) !== null;
   const canSubmit = ready && state.preview.status === "ready" && !launching;
   const [tasks, setTasks] = useState<TaskRecord[]>([]);
+  const [autoBorrowed, setAutoBorrowed] = useState(false);
+
+  const sourceWorkspaces = workspaces.includes(state.home)
+    ? workspaces
+    : [state.home, ...workspaces];
+
+  useEffect(() => {
+    if (autoBorrowed || session.prompt.target) return;
+    if (catalogState.state.status !== "ready") return;
+    if (state.home !== session.prompt.home) return;
+    if (botTargets.length > 0 || teamTargets.length > 0) return;
+    if (!defaultWorkspace || defaultWorkspace === state.home) return;
+    setAutoBorrowed(true);
+    form.setHome(defaultWorkspace);
+  }, [autoBorrowed, session.prompt.target, session.prompt.home, catalogState.state.status, state.home, botTargets.length, teamTargets.length, defaultWorkspace]);
 
   useEffect(() => {
     let alive = true;
@@ -166,14 +188,38 @@ function QuickLaunchDialog({
       <div class="fixed inset-0" aria-hidden="true" onClick={onClose} />
       <div class={`${MODAL_CARD} relative z-[61]`} role="dialog" aria-modal="true" aria-label="快捷启动">
         <header class="flex shrink-0 items-start justify-between gap-3 px-5 pt-4 pb-3">
-          <div class="flex min-w-0 items-center gap-2.5">
+          <div class="flex min-w-0 flex-wrap items-center gap-2">
             <h2 class="m-0 text-[15px] font-semibold text-ink">快捷启动</h2>
-            <span
-              class="min-w-0 truncate rounded-pill bg-subtle px-2 py-px text-[11.5px] font-medium text-ink-secondary"
-              title={session.prompt.home}
-            >
-              {baseName(session.prompt.home)}
-            </span>
+            {sourceWorkspaces.length > 1 ? (
+              <select
+                aria-label="Bot 来源工作区"
+                data-quick-launch-home="true"
+                class="rounded-pill border border-hairline bg-subtle px-2.5 py-0.5 text-[11.5px] font-medium text-ink-secondary outline-none hover:border-line-strong focus:border-focus"
+                value={state.home}
+                onChange={event => form.setHome((event.currentTarget as HTMLSelectElement).value)}
+              >
+                {sourceWorkspaces.map(ws => (
+                  <option key={ws} value={ws}>
+                    {ws === defaultWorkspace ? `${baseName(ws)}（默认）` : baseName(ws)}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <span
+                class="min-w-0 truncate rounded-pill bg-subtle px-2 py-px text-[11.5px] font-medium text-ink-secondary"
+                title={state.home}
+              >
+                {baseName(state.home)}
+              </span>
+            )}
+            {state.home !== session.prompt.home ? (
+              <span
+                data-quick-launch-borrowed="true"
+                class="rounded-pill border border-accent/25 bg-accent-soft px-2 py-px text-[10.5px] font-medium text-accent"
+              >
+                {state.home === defaultWorkspace ? "借用默认工作区 Bot" : "跨工作区 Bot"}
+              </span>
+            ) : null}
           </div>
           <button type="button" class={`${BTN_BASE} ${BTN_SM} ${BTN_GHOST}`} aria-label="关闭快捷启动弹窗" onClick={onClose}>
             <Icon name="close" size={15} />
@@ -260,13 +306,23 @@ function QuickLaunchDialog({
 }
 
 export function QuickLaunchModal({
-  session, workspaces = [], onClose, onLaunched,
+  session, workspaces = [], defaultWorkspace = null, onClose, onLaunched,
 }: {
   session: QuickLaunchSession | null;
   workspaces?: readonly string[];
+  defaultWorkspace?: string | null;
   onClose: () => void;
   onLaunched: (token: number, result: QuickLaunchResponse) => void | Promise<void>;
 }) {
   if (!session) return null;
-  return <QuickLaunchDialog key={session.token} session={session} workspaces={workspaces} onClose={onClose} onLaunched={onLaunched} />;
+  return (
+    <QuickLaunchDialog
+      key={session.token}
+      session={session}
+      workspaces={workspaces}
+      defaultWorkspace={defaultWorkspace}
+      onClose={onClose}
+      onLaunched={onLaunched}
+    />
+  );
 }

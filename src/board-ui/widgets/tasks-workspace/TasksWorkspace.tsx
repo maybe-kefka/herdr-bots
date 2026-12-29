@@ -3,6 +3,8 @@ import {
   BTN_BASE, BTN_PRIMARY, EMPTY_STATE, SEG_BTN, SEG_BTN_ACTIVE, SEG_BTN_IDLE, SEG_CONTROL,
 } from "../../shared/ui/classes.js";
 import { Icon } from "../../shared/ui/Icon.js";
+import { BotAvatar } from "../../shared/ui/BotAvatar.js";
+import { taskStatusToAvatarState } from "../../shared/ui/bot-avatar.js";
 import {
   filterTasks, layoutTaskFeed, TASK_FILTERS, taskLaunchFailure, taskOwner, taskOwnerLabel,
   taskPrimaryImage, taskStatusMeta, taskTimelineEventCount,
@@ -54,7 +56,15 @@ function TaskCard({ task, onOpen }: { task: TaskRecord; onOpen: () => void }) {
         ) : null}
         <div class="flex items-center justify-between gap-2 pt-1 text-[12px] text-muted">
           <span class={CARD_OWNER}>
-            <span class={`inline-block h-[7px] w-[7px] shrink-0 rounded-full ${failure ? "bg-danger" : status.dot}`} />
+            {owner ? (
+              <BotAvatar
+                name={owner.name}
+                state={taskStatusToAvatarState(task.status, Boolean(failure))}
+                size={18}
+              />
+            ) : (
+              <span class={`inline-block h-[7px] w-[7px] shrink-0 rounded-full ${failure ? "bg-danger" : status.dot}`} />
+            )}
             {owner ? taskOwnerLabel(owner) : "未分配 Owner"}
           </span>
           {failure ? (

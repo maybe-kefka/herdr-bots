@@ -345,11 +345,19 @@ test("task feed filters, live SSE updates, masonry columns, split detail follow-
 
   env.click(env.findByAttribute("data-task-card", imageTask.id)!);
   const detail = await waitFor("image detail modal", () => env.findByAttribute("data-task-detail-modal", "true"));
-  await waitFor("split detail layout", () => env.findByAttribute("data-task-detail-layout", "split"));
+  const splitDialog = await waitFor("split detail layout", () => env.findByAttribute("data-task-detail-layout", "split"));
+  assert.match(splitDialog.getAttribute("class") ?? "", /w-\[min\(1040px,92vw\)\]/, "split modal bounds width");
+  assert.match(splitDialog.getAttribute("class") ?? "", /h-\[min\(680px,84vh\)\]/, "split modal keeps fixed balanced height");
   const media = env.findByAttribute("data-task-detail-media", "true");
   assert.ok(media, "image task uses split media and timeline layout");
   const detailImage = env.findByAttribute("data-task-detail-image", "true")!;
   assert.equal(detailImage.getAttribute("src"), `/api/tasks/${imageTask.id}/files/att1-shot.png`);
+  assert.ok(detail.querySelector('[data-bot-avatar="supervisor"] svg path'), "task detail renders Bloub owner avatar");
+  env.click(detailImage);
+  await waitFor("image lightbox opened", () => env.findByAttribute("data-task-image-lightbox", "true"));
+  env.fire(env.window, "keydown", { key: "Escape", bubbles: true, cancelable: true });
+  await waitFor("image lightbox closed on Escape", () => env.findByAttribute("data-task-image-lightbox", "true") === null);
+  assert.ok(env.findByAttribute("data-task-detail-modal", "true"), "Escape from lightbox keeps detail modal open");
   assert.match(detail.textContent, /检查截图/);
   assert.ok(detail.querySelector('[data-task-event="owner"]'));
   assert.ok(detail.querySelector('[data-task-owner-terminal="t9911"]'), "owner name opens the terminal drawer");
@@ -379,6 +387,13 @@ test("task feed filters, live SSE updates, masonry columns, split detail follow-
   await waitFor("done event in timeline", () => textDetail.querySelector('[data-task-event="done"]'));
   const closed = await api(fixture, `/api/tasks/${plainTask.id}`);
   assert.equal(closed.json.status, "done");
+  assert.match(env.findByAttribute("data-task-followup-submit", "true")!.textContent, /重新打开/);
+  await setInput(env, env.findByAttribute("data-task-followup-input", "true")!, "重新打开继续查");
+  env.click(env.findByAttribute("data-task-followup-submit", "true")!);
+  await waitFor("reopened task returns to working", async () => {
+    const res = await api(fixture, `/api/tasks/${plainTask.id}`);
+    return res.json.status === "working" ? res.json : null;
+  });
   env.fire(env.window, "keydown", { key: "Escape", bubbles: true, cancelable: true });
   await waitFor("text detail closed", () => env.findByAttribute("data-task-detail-modal", "true") === null);
 });

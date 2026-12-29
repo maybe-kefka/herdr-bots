@@ -1,0 +1,10 @@
+{
+  "$schema": "../../runtime/schemas/bot.schema.json",
+  "description": "Design and review visual interfaces, design systems and user experiences; implement UI changes and verify responsive, accessible states in the browser.",
+  "role": "designer",
+  "mode": "rw",
+  "spawn": "forbidden",
+  "inheritCwdContext": true,
+  "includeBotsSkill": false,
+  "skills": []
+}

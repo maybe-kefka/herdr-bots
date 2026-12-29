@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { createOfflineUi, expandRow, findRow, openFilesView, waitFor } from "./support/offline-ui-harness.mjs";
@@ -42,13 +42,32 @@ test("workspace asset cards surface real taskHandler declarations and runs omit 
   assert.match(card.textContent, /Project supervisor/);
   assert.match(card.textContent, /Owner · 常驻/);
   assert.ok(card.querySelector('[data-asset-handler="resident"]'));
-  const capabilities = card.querySelector("[data-asset-capabilities]");
-  assert.ok(capabilities, "taskHandler capabilities must be visible on the card");
+  assert.equal(card.querySelector("[data-asset-capabilities]"), null,
+    "brief bot cards stay restrained and move capability tags into the detail modal");
+  assert.ok(card.querySelector("[data-asset-launch]"));
+
+  // Clicking the bot card opens the restrained detail modal with full capabilities and metadata.
+  env.click(card);
+  const botModal = await waitFor("bot detail modal", () => env.findByAttribute("data-asset-detail-modal", "true"));
+  const capabilities = botModal.querySelector("[data-asset-capabilities]");
+  assert.ok(capabilities, "taskHandler capabilities are accessible in the detail modal");
   assert.match(capabilities.textContent, /software-dev/);
   assert.match(capabilities.textContent, /code-review/);
-  assert.match(capabilities.getAttribute("title") ?? "", /software-dev/);
-  assert.match(card.textContent, /默认 CLI/);
-  assert.ok(card.querySelector("[data-asset-launch]"));
+  env.fire(env.window, "keydown", { key: "Escape", bubbles: true, cancelable: true });
+  await waitFor("bot detail modal closed", () => env.findByAttribute("data-asset-detail-modal", "true") === null);
+
+  // Team card stays brief and reveals role assignments inside its detail modal.
+  const crewCard = env.findAll(env.root, element => element.getAttribute("data-asset-card") === "true" &&
+    element.getAttribute("data-asset-name") === "crew")[0];
+  assert.ok(crewCard);
+  assert.equal(crewCard.textContent.includes("lead:beta"), false, "brief team card omits full role chips");
+  env.click(crewCard);
+  const teamModal = await waitFor("team detail modal", () => env.findByAttribute("data-asset-detail-modal", "true"));
+  assert.ok(teamModal.querySelector('[data-asset-detail-roles="true"]'));
+  assert.match(teamModal.textContent, /lead/);
+  assert.match(teamModal.textContent, /worker/);
+  env.fire(env.window, "keydown", { key: "Escape", bubbles: true, cancelable: true });
+  await waitFor("team detail modal closed", () => env.findByAttribute("data-asset-detail-modal", "true") === null);
 
   env.click(await waitFor("runs tab", () => env.findByAttribute("data-workspace-tab", "runs")));
   const run = await waitFor("crew run", () =>
@@ -202,4 +221,51 @@ test("workspace tabs share the exact centered page width and outer viewport fram
   await clickWorkspaceTab(env, "assets");
   await waitFor("assets panel again", () => env.findByAttribute("data-workspace-panel", "assets"));
   assert.equal(snapshot().content, assets.content);
+});
+
+test("empty workspace offers borrowing bots from the default workspace and renders Bloub bot avatars", async t => {
+  const fixture = await createOfflineUi(t);
+  const { env, root, work, info } = fixture;
+  const emptyWsRaw = join(root, "empty-repo");
+  mkdirSync(emptyWsRaw, { recursive: true });
+  const emptyWs = realpathSync(emptyWsRaw);
+  const reg = await fetch(`${info.url}/api/workspaces/register`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${info.token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ home: emptyWs }),
+  });
+  assert.equal(reg.status, 200);
+
+  const defaultNav = await waitFor("default workspace nav", () => env.findByAttribute("data-workspace-nav", work));
+  env.click(defaultNav);
+  const avatar = await waitFor("Bloub bot avatar on asset card", () =>
+    env.root.querySelector('[data-bot-avatar="alpha"] svg path'));
+  assert.ok((avatar.getAttribute("d") ?? "").startsWith("M"));
+  assert.equal(env.findByAttribute("data-borrow-default-launch", "bot"), null,
+    "default workspace itself does not show borrow-from-default card");
+
+  const emptyNav = await waitFor("non-default workspace nav", () => env.findByAttribute("data-workspace-nav", emptyWs));
+  env.click(emptyNav);
+  const borrowBotCard = await waitFor("borrow default bot card", () =>
+    env.findByAttribute("data-borrow-default-launch", "bot"));
+  const borrowTeamCard = await waitFor("borrow default team card", () =>
+    env.findByAttribute("data-borrow-default-launch", "team"));
+  assert.match(borrowBotCard.textContent, /从默认工作区启动/);
+  assert.match(borrowTeamCard.textContent, /从默认工作区启动/);
+
+  env.click(borrowTeamCard);
+  const teamModal = await waitFor("quick launch modal borrowing default workspace team", () =>
+    env.findByAttribute("data-quick-launch-modal", "true"));
+  assert.equal(env.findByAttribute("data-quick-launch-cwd", "true")?.textContent?.trim(), emptyWs);
+  assert.equal((teamModal.querySelector('[data-quick-launch-home="true"]') as HTMLSelectElement | null)?.value, work);
+  assert.equal(env.findByAttribute("data-quick-launch-kind", "team")?.getAttribute("aria-selected"), "true");
+  await escapeModal(env);
+
+  env.click(borrowBotCard);
+  const modal = await waitFor("quick launch modal borrowing default workspace bot", () =>
+    env.findByAttribute("data-quick-launch-modal", "true"));
+  assert.equal(env.findByAttribute("data-quick-launch-cwd", "true")?.textContent?.trim(), emptyWs);
+  assert.equal((modal.querySelector('[data-quick-launch-home="true"]') as HTMLSelectElement | null)?.value, work);
+  assert.equal(env.findByAttribute("data-quick-launch-kind", "bot")?.getAttribute("aria-selected"), "true");
+  await escapeModal(env);
 });

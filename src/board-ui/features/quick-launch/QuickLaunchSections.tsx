@@ -50,11 +50,11 @@ export function CwdSection({
   onCwd: (cwd: string) => void;
   onTogglePicker: () => void;
 }) {
-  const allWorkspaces = workspaces.includes(state.prompt.home)
+  const allWorkspaces = workspaces.includes(state.home)
     ? workspaces
-    : [state.prompt.home, ...workspaces];
-  const cwdWorkspace = resolveCwdWorkspace(state.cwd, state.prompt.home, allWorkspaces);
-  const crossWorkspace = cwdWorkspace !== state.prompt.home;
+    : [state.home, ...workspaces];
+  const cwdWorkspace = resolveCwdWorkspace(state.cwd, state.home, allWorkspaces);
+  const crossWorkspace = cwdWorkspace !== state.home;
   return (
     <section class="flex flex-col gap-2">
       <div class="flex flex-wrap items-center justify-between gap-2">

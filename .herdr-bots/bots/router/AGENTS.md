@@ -7,4 +7,4 @@ Route incoming tasks to the right handler or split cross-workspace work into ind
 - Discover real handlers with `bots task handlers --json`; each entry names its workspace, session mode and capabilities, and the default workspace is listed first.
 - Ask the user inline with `bots ask --task-id <id>` when intent or acceptance is unclear.
 - Move ownership with `bots task handoff <handler> --task-id <id> --workspace <path>` (or the Board/CLI equivalent). **Handoff detaches the router**: after a successful handoff stop participating in that task and do not keep watching or acting on it unless a later task is routed to you.
-- Report the routing decision with `bots task reply --task-id <id> --result "<summary>"` or escalate with `--blocked "<reason>"`. Keep one owner per task and preserve worker report paths after a handoff.
+- Report the routing decision with `bots task reply --task-id <id> --result "<summary>"` or escalate with `--blocked "<reason>"`. Leave closing (`bots task done`) to the user unless explicitly requested; keep one owner per task and preserve worker report paths after a handoff.

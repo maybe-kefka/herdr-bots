@@ -18,7 +18,7 @@ const ALLOWED_SHARED_MODULES = new Set([
   "task-handlers.ts",
   "tasks.ts",
 ]);
-const ALLOWED_PACKAGES = new Set(["preact", "preact/hooks", "@xterm/xterm", "@xterm/addon-fit"]);
+const ALLOWED_PACKAGES = new Set(["preact", "preact/hooks", "@xterm/xterm", "@xterm/addon-fit", "@meowsora/bloub-core"]);
 
 function walk(dir: string, result: string[] = []): string[] {
   for (const entry of readdirSync(dir)) {

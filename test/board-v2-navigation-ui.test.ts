@@ -82,7 +82,7 @@ test("board v2 navigation keeps App slim and exposes accordion, SSE dot, workspa
   assert.match(assets, /data-asset-launch=/);
   assert.match(assets, /Owner · 常驻/);
   assert.match(assets, /Owner · 按任务/);
-  assert.match(assets, /未声明 Handler/);
+  assert.equal(assets.includes("未声明 Handler"), false, "non-handler bots stay clean without a negative badge");
 
   assert.match(runs, /workspaceTerminalGroups\(terminals, home\)/);
   assert.match(runs, /data-workspace-run=/);
@@ -158,10 +158,10 @@ test("packaged offline UI delivers accordion navigation, workspace tabs, asset c
       element.getAttribute("data-asset-name") === "alpha")[0]);
   assert.match(alphaCard.textContent, /ro/);
   assert.match(alphaCard.textContent, /Alpha reader/);
-  assert.match(alphaCard.textContent, /未声明 Handler/);
-  assert.ok(alphaCard.querySelector('[data-asset-handler="none"]'));
+  assert.equal(alphaCard.textContent.includes("未声明 Handler"), false);
+  assert.equal(alphaCard.querySelector("[data-asset-handler]"), null);
   assert.equal(env.findAll(env.root, element => element.getAttribute("data-asset-card") === "true" &&
-    element.getAttribute("data-asset-name") === "beta")[0].textContent.includes("未声明 Handler"), true);
+    element.getAttribute("data-asset-name") === "beta")[0].textContent.includes("未声明 Handler"), false);
   assert.ok(env.findAll(env.root, element => element.getAttribute("data-asset-card") === "true" &&
     element.getAttribute("data-asset-name") === "crew")[0], "team asset card must render");
 

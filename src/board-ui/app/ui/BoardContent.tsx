@@ -48,6 +48,7 @@ export interface BoardContentProps {
   selectedWorkspace: string;
   workspaces: string[];
   hostHome: string | null;
+  defaultWorkspace?: string | null;
   workspaceTab: WorkspaceTab;
   onSelectWorkspace: (workspace: string) => void;
   onFilterArtifactWorkspace: (workspace: string) => void;
@@ -165,6 +166,7 @@ export function BoardContent(props: BoardContentProps) {
       tab={props.workspaceTab}
       workspace={props.selectedWorkspace === "all" ? props.hostHome : props.selectedWorkspace}
       hostHome={props.hostHome}
+      defaultWorkspace={props.defaultWorkspace ?? null}
       workspaces={props.workspaces}
       selectedWorkspace={props.selectedWorkspace}
       terminals={props.terminals}

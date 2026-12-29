@@ -392,6 +392,19 @@ test("user follow-up reaches the live owner and offline owners are relaunched wi
 
   const done = await runCli(["task", "done", "--home", home, "--task-id", String(task.id), "--json"], home, env());
   assert.equal(done.status, 0, done.stderr);
+  assert.equal(readTask(home, String(task.id)).status, "done");
+
+  // Human follow-up on a done task automatically reopens it to working and delivers to the owner.
+  const reopened = await callJson(info, `/api/tasks/${task.id}/followup`, {
+    method: "POST", body: { message: "Reopen and check one more detail" },
+  });
+  assert.equal(reopened.status, 200, reopened.text);
+  assert.equal(reopened.json.status, "working");
+  assert.equal(reopened.json.doneAt, undefined);
+  assert.ok(reopened.json.timeline.some((event: any) =>
+    event.kind === "status" && event.previous === "done" && event.status === "working"));
+  assert.ok(reopened.json.timeline.some((event: any) =>
+    event.kind === "message" && event.channel === "user" && event.text === "Reopen and check one more detail"));
 });
 
 test("run --task-id exposes BOTS_TASK_ID and BOTS_TASK_DIR to the launched child", async t => {

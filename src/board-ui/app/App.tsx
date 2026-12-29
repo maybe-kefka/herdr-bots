@@ -234,7 +234,7 @@ export function App() {
           collapsedTreeIds={collapsedTreeIds} onToggleTree={toggleTreeCollapsed}
           finishedExpanded={finishedExpanded} onToggleFinished={() => setFinishedExpanded(value => !value)}
           selectedWorkspace={selectedWorkspace} workspaces={workspaces} hostHome={hostHome}
-          workspaceTab={workspaceTab} onSelectWorkspace={selectWorkspace}
+          defaultWorkspace={defaultWorkspaceValue} workspaceTab={workspaceTab} onSelectWorkspace={selectWorkspace}
           onFilterArtifactWorkspace={setSelectedWorkspace} onLaunchTarget={launchTarget}
           onOpenQuickLaunch={quickLaunch.openQuickLaunch} onSelectArtifact={selectArtifact}
           onRemoveArtifact={artifact => void actions.removeArtifact(artifact)}
@@ -265,6 +265,7 @@ export function App() {
       <QuickLaunchModal
         session={quickLaunch.session}
         workspaces={workspaces}
+        defaultWorkspace={defaultWorkspaceValue}
         onClose={quickLaunch.closeQuickLaunch}
         onLaunched={quickLaunch.handleLaunched}
       />

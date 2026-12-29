@@ -8,7 +8,7 @@ import { isInsideDir, sameBoardHome } from "./paths.js";
 import {
   TaskStoreError, addUserFollowup, appendOwnerLaunchFailure,
   attachOwnerTerminal, createTaskRecord, currentTaskOwner as storeCurrentOwner, doneTaskRecord,
-  linkParentSubtask, newTaskId, planHandoffTaskRecord, readTask, replyTaskRecord,
+  linkParentSubtask, newTaskId, planHandoffTaskRecord, readTask, reopenTaskRecord, replyTaskRecord,
   resumeOwnerRecord, taskDirFor, writeTask,
 } from "./tasks.js";
 import {
@@ -266,18 +266,19 @@ export async function followupTaskEntry(
   if (!message || message.length > 10000 || message.includes("\0")) {
     throw new TaskStoreError("Invalid follow-up message", 400);
   }
-  const owner = storeCurrentOwner(task);
+  const activeTask = task.status === "done" ? reopenTaskRecord(task) : task;
+  const owner = storeCurrentOwner(activeTask);
   if (context.hcEnabled !== false && taskTerminalLive(owner.terminalId, env)) {
-    const prompt = `[TASK_FOLLOWUP] task=${task.id} | task_dir=${taskDirFor(context.home, task.id)} | ${message}`;
+    const prompt = `[TASK_FOLLOWUP] task=${activeTask.id} | task_dir=${taskDirFor(context.home, activeTask.id)} | ${message}`;
     const sent = sendTaskTerminalMessage(owner.terminalId!, prompt, env);
     if (sent.ok) {
-      return writeTask(context.home, addUserFollowup(task, message, "delivered"));
+      return writeTask(context.home, addUserFollowup(activeTask, message, "delivered"));
     }
   }
   const handler = resolveOwnerHandler(context.catalog, owner);
   const launch = await launchTaskOwner({
     home: context.home,
-    task,
+    task: activeTask,
     handler,
     env,
     executor: context.executor,
@@ -287,13 +288,13 @@ export async function followupTaskEntry(
     message,
   });
   if (launch.ok && launch.terminalId) {
-    const withFollowup = addUserFollowup(task, message, "resumed");
+    const withFollowup = addUserFollowup(activeTask, message, "resumed");
     const resumed = resumeOwnerRecord(withFollowup, launch.terminalId, { reused: launch.reused });
     return writeTask(context.home, resumed.task);
   }
-  const failed = addUserFollowup(task, message, "failed", launch.error ?? "resume failed");
+  const failed = addUserFollowup(activeTask, message, "failed", launch.error ?? "resume failed");
   appendOwnerLaunchFailure(context.home, failed, launch.error ?? "Task owner relaunch failed", owner.name);
-  return readTask(context.home, task.id);
+  return readTask(context.home, activeTask.id);
 }
 
 export async function retryTaskOwnerEntry(

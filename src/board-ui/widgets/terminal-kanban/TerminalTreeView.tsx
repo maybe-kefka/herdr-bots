@@ -1,5 +1,6 @@
 import { CHIP_BASE, EMPTY_STATE } from "../../shared/ui/classes.js";
-import { Dot } from "../../shared/ui/Dot.js";
+import { BotAvatar } from "../../shared/ui/BotAvatar.js";
+import { terminalGroupToAvatarState } from "../../shared/ui/bot-avatar.js";
 import { Icon } from "../../shared/ui/Icon.js";
 import { buildTerminalForest, countTreeNodes, type TerminalTreeRow } from "../../../board/shared/terminal-tree.js";
 import { isManageableTerminal, terminalStateLabel, terminalTreeMeta } from "../../entities/terminal/model.js";
@@ -199,7 +200,11 @@ function TreeRows({
                   }
                 }}
               >
-                <Dot tone={terminal.group === "working" ? "working pulse" : terminal.group} />
+                <BotAvatar
+                  name={terminal.labels.bot || terminal.labels.role || terminal.agent || label}
+                  state={terminalGroupToAvatarState(terminal.group, terminal.state)}
+                  size={20}
+                />
                 <span class="max-w-[36%] min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-[13px] font-semibold text-ink">{label}</span>
                 <span class="shrink-0 rounded-[4px] border border-hairline bg-subtle px-1.5 py-px font-mono text-[11.5px] tabular-nums text-muted">{terminal.address}</span>
                 {batchMode && !manageable ? (

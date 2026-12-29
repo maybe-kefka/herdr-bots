@@ -3,7 +3,7 @@ import { requestLaunchPreview, requestQuickLaunch, type QuickLaunchResponse } fr
 import {
   applyLaunchError, applyPreviewError, applyPreviewSuccess, beginLaunch, beginPreview, buildLaunchRequestBody,
   cancelStaleLaunch, createQuickLaunchState, editQuickLaunch, isLaunchCurrent, launchRequestKey,
-  setQuickLaunchKind, toggleQuickLaunchAdvanced, toggleQuickLaunchPicker,
+  setQuickLaunchHome, setQuickLaunchKind, toggleQuickLaunchAdvanced, toggleQuickLaunchPicker,
   type QuickLaunchFieldPatch, type QuickLaunchKind, type QuickLaunchPrompt, type QuickLaunchState,
 } from "./model.js";
 
@@ -113,6 +113,7 @@ export function useQuickLaunchForm({
   return {
     state,
     bodyKey,
+    setHome: (home: string) => apply(setQuickLaunchHome(stateRef.current, home)),
     setKind: (kind: QuickLaunchKind) => apply(setQuickLaunchKind(stateRef.current, kind)),
     update: (patch: QuickLaunchFieldPatch) => apply(editQuickLaunch(stateRef.current, patch)),
     toggleAdvanced: () => apply(toggleQuickLaunchAdvanced(stateRef.current)),

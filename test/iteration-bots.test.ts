@@ -7,7 +7,7 @@ import test, { type TestContext } from "node:test";
 import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
 
 const workspace = join(PACKAGE_ROOT, ".herdr-bots");
-const bots = ["console", "coordinator", "implementer", "reviewer"];
+const bots = ["supervisor", "coordinator", "implementer", "reviewer"];
 const team = join(workspace, "teams", "iteration");
 const bin = join(PACKAGE_ROOT, "skills/herdr-bots/scripts/bots.mjs");
 

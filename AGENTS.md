@@ -4,7 +4,7 @@
 
 ## 项目任务分配
 
-Console / supervisor 对话、授权、验收（`--bg --async` 派发）；Coordinator 任 iteration leader；router 只读路由/征询/拆分任务。咨询审查用 `matt`（`ro`），研究 `researcher`，评估 `evolution`，迭代 `iteration`；协作走 `bots reply`/`send`/`close`，纯 watcher `--rm`。
+Supervisor 对话、授权、验收（`--bg --async` 派发）；Coordinator 任 iteration leader；router 只读路由/征询/拆分任务。设计用 `designer`，咨询审查用 `matt`（rw；只读咨询时传 `--mode ro`），研究 `researcher`，评估 `evolution`，迭代 `iteration`；协作走 `bots reply`/`send`/`close`，纯 watcher `--rm`。
 
 ## 架构红线（8 条）
 

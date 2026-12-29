@@ -92,7 +92,7 @@ env HOME="$tmp/home" npm_config_cache="$tmp/npm-cache" npx --yes skills@1.11.0 a
 3. 用固定 commit 的 git tree blob SHA 与 mode 核对上游文件（含可执行位与 `.cmd` CRLF），然后重新生成清单并验证：
 
 ```bash
-cd .herdr-bots/bots/frontend-designer
+cd .herdr-bots/bots/designer
 find skills -path 'skills/impeccable/scripts/bin' -prune -o -type f -print0 | sort -z | xargs -0 sha256sum > UPSTREAM.sha256
 sha256sum -c UPSTREAM.sha256
 test "$(sha256sum skills/impeccable/scripts/bin/linux-x64/impeccable | awk '{print $1}')" = "0354725e3ddf16801514decb27d0a21d41c2451b524608065f07689cfa57c3d8"
@@ -100,10 +100,10 @@ BOTS_HOME="$HOME/projects/herdr-bots"   # 替换为 Bot 所在工作区实际路
 cd "$BOTS_HOME"
 node skills/herdr-bots/scripts/bots.mjs ls
 node skills/herdr-bots/scripts/bots.mjs doctor
-node skills/herdr-bots/scripts/bots.mjs resolve frontend-designer --json
-git check-ignore -v .herdr-bots/bots/frontend-designer/skills/impeccable/scripts/impeccable
-git check-ignore -v .herdr-bots/bots/frontend-designer/skills/impeccable/scripts/bin/linux-x64/impeccable
-./.herdr-bots/bots/frontend-designer/scripts/impeccable-local engine-probe
+node skills/herdr-bots/scripts/bots.mjs resolve designer --json
+git check-ignore -v .herdr-bots/bots/designer/skills/impeccable/scripts/impeccable
+git check-ignore -v .herdr-bots/bots/designer/skills/impeccable/scripts/bin/linux-x64/impeccable
+./.herdr-bots/bots/designer/scripts/impeccable-local engine-probe
 ```
 
 确认五个技能无重复名称、无失效软链、无嵌套 `.git`、无本机绝对路径；用 Pi 自带 `loadSkillsFromDir`（临时环境，无模型调用）确认 `frontend-design`、`impeccable`、`prototype`、`vercel-react-view-transitions`、`web-design-guidelines` 五项均被发现且诊断为空，其他 Bot 的技能隔离不变。

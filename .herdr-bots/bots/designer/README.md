@@ -1,6 +1,6 @@
-# frontend-designer
+# designer
 
-面向前端设计评审与界面落地的独立 Bot：核心能力是前端设计，按请求输出只读设计评审，或在不破坏项目设计系统的前提下实现并验证界面改动；需要时也可用 `prototype` 制作一次性原型来对比方案或验证交互。
+面向视觉设计评审与界面落地的独立 Bot：核心能力是通用视觉与界面设计，可覆盖 Web、桌面、移动端、文档与演示等载体，按请求输出只读设计评审，或在不破坏项目设计系统的前提下实现并验证界面改动；需要时也可用 `prototype` 制作一次性原型来对比方案或验证交互。
 
 ## 使用
 
@@ -11,14 +11,14 @@ BOTS_HOME="$HOME/projects/herdr-bots"   # 替换为 Bot 所在工作区实际路
 WEB_REPO="/path/to/business-repo"       # 替换为业务仓实际路径
 
 cd "$BOTS_HOME"
-node skills/herdr-bots/scripts/bots.mjs run frontend-designer --cwd "$WEB_REPO"
+node skills/herdr-bots/scripts/bots.mjs run designer --cwd "$WEB_REPO"
 ```
 
-只读设计评审可显式加 `--mode ro`（Bot 默认 `rw`，也可在请求中限定只读）：
+只读设计评审需显式加 `--mode ro`（Bot 默认 `rw`，也可在请求中限定只读）：
 
 ```bash
 cd "$BOTS_HOME"
-node skills/herdr-bots/scripts/bots.mjs run frontend-designer --mode ro --cwd "$WEB_REPO"
+node skills/herdr-bots/scripts/bots.mjs run designer --mode ro --cwd "$WEB_REPO"
 ```
 
 也可以从业务仓显式用 `--home` 指向 Bot 所在工作区；启动设置与 Bot 定义由 `--home` 指向的调用工作区提供，工作目录仍是业务仓：
@@ -26,10 +26,10 @@ node skills/herdr-bots/scripts/bots.mjs run frontend-designer --mode ro --cwd "$
 ```bash
 BOTS_HOME="/path/to/herdr-bots"         # 替换为 Bot 所在工作区实际路径
 cd "/path/to/business-repo"             # 或先 cd 到目标业务仓
-node "$BOTS_HOME/skills/herdr-bots/scripts/bots.mjs" run frontend-designer --home "$BOTS_HOME" --cwd "$PWD"
+node "$BOTS_HOME/skills/herdr-bots/scripts/bots.mjs" run designer --home "$BOTS_HOME" --cwd "$PWD"
 ```
 
-默认使用调用工作区的 `defaults.launch`。可通过 `bots.frontend-designer.launch` 指定启动设置。
+默认使用调用工作区的 `defaults.launch`（本工作区配置为 `astra`）。可通过 `bots.designer.launch` 指定启动设置。
 
 - “审查结账页在移动端和键盘操作下的可访问性，只给问题和修复建议，不改文件。”
 - “按现有设计系统重做设置页信息层级并落地，补全空/错误/禁用状态；改完跑构建并截图验证桌面和移动端。”
@@ -42,11 +42,11 @@ node "$BOTS_HOME/skills/herdr-bots/scripts/bots.mjs" run frontend-designer --hom
 
 ```bash
 # 仅在已可选放置本地引擎且获用户授权时运行
-# 在 frontend-designer Bot 根目录
+# 在 designer Bot 根目录
 ./scripts/impeccable-local engine-probe
 
 # 或从工作区根目录
-./.herdr-bots/bots/frontend-designer/scripts/impeccable-local engine-probe
+./.herdr-bots/bots/designer/scripts/impeccable-local engine-probe
 ```
 
 默认限制：不自动安装或运行引擎，仅在已可选放置本地引擎、获得用户明确授权且限定本地离线范围时调用；不自动执行技能脚本或项目分析，不安装 hooks，不启动直播浏览器或截图流程，不发送遥测或上报，不外传项目数据，也不执行下载、更新或安装。`skills/impeccable/scripts/bin/` 属于 Git 忽略产物，不修改上游 89 个技能文件与 `UPSTREAM.sha256` 清单。
@@ -70,10 +70,10 @@ node "$BOTS_HOME/skills/herdr-bots/scripts/bots.mjs" run frontend-designer --hom
 ```bash
 node skills/herdr-bots/scripts/bots.mjs ls
 node skills/herdr-bots/scripts/bots.mjs doctor
-node skills/herdr-bots/scripts/bots.mjs resolve frontend-designer --json
-git check-ignore -v .herdr-bots/bots/frontend-designer/skills/impeccable/scripts/impeccable
+node skills/herdr-bots/scripts/bots.mjs resolve designer --json
+git check-ignore -v .herdr-bots/bots/designer/skills/impeccable/scripts/impeccable
 # 若已按需放置可选本地引擎，可另行核对：
-./.herdr-bots/bots/frontend-designer/scripts/impeccable-local engine-probe
+./.herdr-bots/bots/designer/scripts/impeccable-local engine-probe
 ```
 
-确认五个技能无重复名称、无失效软链、无嵌套 `.git` 或本机绝对路径，且关键文件未被 `.gitignore` 排除。`run` 会调用真实模型；无模型验证时用 `resolve frontend-designer --json` 检查注入路径，并在临时副本中用 Pi 的技能发现逻辑确认五个 `skills/<name>/SKILL.md` 均可见。
+确认五个技能无重复名称、无失效软链、无嵌套 `.git` 或本机绝对路径，且关键文件未被 `.gitignore` 排除。`run` 会调用真实模型；无模型验证时用 `resolve designer --json` 检查注入路径，并在临时副本中用 Pi 的技能发现逻辑确认五个 `skills/<name>/SKILL.md` 均可见。

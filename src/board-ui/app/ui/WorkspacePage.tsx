@@ -13,6 +13,7 @@ export function WorkspacePage({
   tab,
   workspace,
   hostHome,
+  defaultWorkspace = null,
   workspaces,
   selectedWorkspace,
   terminals,
@@ -25,6 +26,7 @@ export function WorkspacePage({
   tab: WorkspaceTab;
   workspace: string | null;
   hostHome: string | null;
+  defaultWorkspace?: string | null;
   workspaces: string[];
   selectedWorkspace: string;
   terminals: TerminalView[];
@@ -47,7 +49,14 @@ export function WorkspacePage({
             onToast={onToast}
           />
         ) : tab === "assets" ? (
-          <WorkspaceAssetsTab home={workspace} onLaunchTarget={onLaunchTarget} />
+          <WorkspaceAssetsTab
+            home={workspace}
+            defaultWorkspace={defaultWorkspace}
+            onLaunchTarget={onLaunchTarget}
+            onBorrowDefault={workspace && defaultWorkspace && defaultWorkspace !== workspace
+              ? (kind) => onOpenQuickLaunch({ entry: "directory", home: defaultWorkspace, cwd: workspace, initialKind: kind })
+              : undefined}
+          />
         ) : (
           <WorkspaceRunsTab home={workspace} terminals={terminals} onOpenTerminal={onOpenTerminal} />
         )}
