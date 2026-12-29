@@ -745,6 +745,21 @@ test("board-link launch arguments carry the parent Tab root for the Bot tree TUI
   assert.equal(args.some(arg => arg.includes("token")), false, "board token must not become a label or argument");
 });
 
+test("packaged session rules give a direct coordinator both scriptable and interactive inbox commands", t => {
+  const home = mkdtempSync(join(tmpdir(), "hb-tui-coordinator-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  setupHome({ homeDir: home, withCoordinator: true });
+  const preview = spawnSync(process.execPath, [BIN, "resolve", "coordinator", "--board", "--json"], {
+    cwd: home, env: cleanupEnv(), encoding: "utf8", timeout: 15000,
+  });
+  assert.equal(preview.status, 0, preview.stderr);
+  const { sessionRulesPath, cliCommand } = JSON.parse(preview.stdout);
+  const [session] = cliCommand.context.promptFiles;
+  assert.equal(session.path, sessionRulesPath);
+  assert.match(session.rendered, /`bots inbox ls\/show\/reply`/);
+  assert.match(session.rendered, /bare `bots inbox` opens the terminal TUI/i);
+});
+
 test("packaged session rules, coordinator template and bots manual stay aligned with the inbox TUI split", () => {
   const assets = join(PACKAGE_ROOT, "assets");
   const bundled = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "assets");
@@ -752,8 +767,7 @@ test("packaged session rules, coordinator template and bots manual stay aligned 
   const coordinator = readFileSync(join(assets, "templates", "coordinator", "AGENTS.md"), "utf8");
   assert.ok(rules.includes("bots inbox ls/show/reply"), "session rules must point non-TTY agents at scriptable subcommands");
   assert.equal(rules.includes("(use `bots inbox` when no browser is available)"), false);
-  assert.ok(coordinator.includes("bots inbox ls/show/reply"), "coordinator template must point non-TTY agents at scriptable subcommands");
-  assert.ok(coordinator.includes("bare `bots inbox` opens the interactive TUI in a terminal"));
+  assert.doesNotMatch(coordinator, /bots inbox/, "the coordinator inherits inbox guidance from session rules");
   assert.equal(readFileSync(join(bundled, "session-rules.md"), "utf8"), rules);
   assert.equal(readFileSync(join(bundled, "templates", "coordinator", "AGENTS.md"), "utf8"), coordinator);
   assert.ok(BOTS_SKILL_MANUAL.includes("lightweight packaged inbox TUI"), "manual describes the lightweight inbox TUI");
