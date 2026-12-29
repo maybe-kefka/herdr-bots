@@ -1,5 +1,5 @@
 import { assertTaskEventNever } from "../../../board/shared/tasks.js";
-import { taskOwner, taskStatusMeta } from "../../entities/task/model.js";
+import { TASK_DELIVERY_LABELS, taskOwner, taskStatusMeta } from "../../entities/task/model.js";
 import type { TaskRecord, TaskTimelineEvent } from "../../entities/task/types.js";
 
 export type TimelineTone = "event" | "message" | "reply" | "done" | "error";
@@ -12,13 +12,6 @@ export interface TimelineView {
   readonly tone: TimelineTone;
   readonly terminalId: string | null;
 }
-
-const DELIVERY_LABELS: Record<string, string> = {
-  delivered: "已投递",
-  resumed: "已重拉续接",
-  queued: "排队中",
-  failed: "投递失败",
-};
 
 function roleTerminal(task: TaskRecord, name: string | undefined): string | null {
   if (!name) return null;
@@ -41,11 +34,12 @@ export function describeTimelineEvent(event: TaskTimelineEvent, task: TaskRecord
     case "owner": {
       const terminalId = event.terminalId ?? roleTerminal(task, event.name);
       const epoch = `owner #${event.epoch}`;
+      const delivery = event.delivery && TASK_DELIVERY_LABELS[event.delivery];
       if (event.action === "assigned") {
         return {
           kind: "owner",
           title: `${event.name} 成为 Owner`,
-          meta: joinMeta([epoch, event.reused ? "常驻复用" : undefined, event.error]),
+          meta: joinMeta([epoch, event.reused ? "常驻复用" : undefined, delivery, event.error]),
           tone: "event",
           terminalId,
         };
@@ -54,7 +48,10 @@ export function describeTimelineEvent(event: TaskTimelineEvent, task: TaskRecord
         return {
           kind: "owner",
           title: `Owner 移交给 ${event.name}`,
-          meta: joinMeta([epoch, event.previousName ? `原 ${event.previousName}` : undefined, event.detached ? "已脱钩" : undefined]),
+          meta: joinMeta([
+            epoch, event.previousName ? `原 ${event.previousName}` : undefined,
+            event.detached ? "已脱钩" : undefined, delivery, event.error,
+          ]),
           tone: "event",
           terminalId,
         };
@@ -71,7 +68,10 @@ export function describeTimelineEvent(event: TaskTimelineEvent, task: TaskRecord
       return {
         kind: "owner",
         title: `${event.name} 自动重拉续接`,
-        meta: joinMeta([epoch, event.offline ? "原终端离线" : undefined, event.reused ? "常驻复用" : undefined, event.error]),
+        meta: joinMeta([
+          epoch, event.offline ? "原终端离线" : undefined, event.reused ? "常驻复用" : undefined,
+          delivery, event.error,
+        ]),
         tone: "event",
         terminalId,
       };
@@ -80,7 +80,7 @@ export function describeTimelineEvent(event: TaskTimelineEvent, task: TaskRecord
       const title = event.channel === "user"
         ? "用户跟进"
         : event.channel === "owner" ? "Owner 回复" : "Worker 回复";
-      const delivery = event.delivery ? DELIVERY_LABELS[event.delivery] : undefined;
+      const delivery = event.delivery && TASK_DELIVERY_LABELS[event.delivery];
       const worker = event.workerId ? task.roles.find(role => role.id === event.workerId) : undefined;
       const terminalId = event.channel === "owner"
         ? taskOwner(task)?.terminalId ?? null

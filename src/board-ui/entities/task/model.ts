@@ -2,7 +2,7 @@ import type { TaskHandlerCatalogPayload, TaskHandlerEntry } from "../../../board
 import {
   inferTaskAttachmentMime, taskAttachmentRefs,
 } from "../../../board/shared/task-attachments.js";
-import { activeTaskLaunchFailure } from "../../../board/shared/tasks.js";
+import { activeTaskLaunchFailure, type TaskDeliveryState } from "../../../board/shared/tasks.js";
 import type {
   TaskAttachmentView, TaskFilter, TaskHandlerGroups, TaskOwnerRole, TaskRecord, TaskStatus, TaskWorkerRole,
 } from "./types.js";
@@ -19,6 +19,14 @@ export const TASK_FILTERS: readonly TaskFilterTab[] = [
   { key: "live", label: "进行中" },
   { key: "done", label: "已完成" },
 ];
+
+export const TASK_DELIVERY_LABELS: Record<TaskDeliveryState, string> = {
+  delivered: "已投递",
+  resumed: "已重拉续接",
+  queued: "排队中",
+  failed: "投递失败",
+  unknown: "投递结果未知",
+};
 
 export interface TaskStatusMeta {
   readonly label: string;
@@ -55,6 +63,20 @@ export function filterTasks(tasks: readonly TaskRecord[], filter: TaskFilter): T
     if (filter === "done") return task.status === "done";
     return task.status === "working";
   });
+}
+
+// A mutation response may arrive after SSE has appended events or settled a receipt in place.
+export function reconcileTaskUpdate(current: TaskRecord | undefined, incoming: TaskRecord): TaskRecord {
+  if (!current) return incoming;
+  if (incoming.ownerEpoch < current.ownerEpoch || incoming.timeline.length < current.timeline.length) return current;
+  if (incoming.timeline.length !== current.timeline.length) return incoming;
+  const lostReceipt = incoming.timeline.some((event, index) => {
+    if ((event.kind !== "message" && event.kind !== "owner") || event.delivery !== "queued") return false;
+    const previous = current.timeline[index];
+    return previous.kind === event.kind && previous.id === event.id && previous.deliveryId === event.deliveryId
+      && previous.delivery !== undefined && previous.delivery !== "queued";
+  });
+  return lostReceipt ? current : incoming;
 }
 
 export function taskOwner(task: TaskRecord): TaskOwnerRole | null {

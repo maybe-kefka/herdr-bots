@@ -8,17 +8,15 @@ import { hcRun, type HcExecOptions } from "../hc/cli.js";
 import type { HcFramedClient } from "../hc/index.js";
 import {
   baseUrlFor, boardPaths, isPidAlive, isRecord, listBoardItems, sameBoardHome, tryDeliverBoardItem,
-  WorkspaceRegistry, type RegisterWorkspaceResult,
+  WorkspaceRegistry, type BoardItem, type BoardServerInfo, type RegisterWorkspaceResult, type TaskRecord,
 } from "../store/index.js";
 import type { BoardWorkspacesPayload } from "../shared/catalog.js";
-import type { BoardItem } from "../store/types.js";
 import type { BoardSessionLease, BoardLifecycleSnapshot, CreateBoardServerOptions, InteractiveTerminalSession, TerminalStreamSession } from "./types.js";
 import type { BoardTerminalSnapshot } from "../shared/terminal-types.js";
-import type { BoardServerInfo } from "../store/types.js";
 import { nowIso, parseCookies, tokenEquals } from "./http.js";
 import { BoardBuildSnapshot } from "./build-snapshot.js";
 import type { BoardLivenessEngine } from "./liveness.js";
-import { collectBoardActiveWork, hasActiveWork, type BoardActiveWork } from "./active-work.js";
+import { collectBoardActiveWork, hasActiveWork, HostTaskFeed, type BoardActiveWork } from "./active-work.js";
 
 type SseReason = "reset" | "update";
 
@@ -39,6 +37,7 @@ export abstract class BoardServerCore {
   protected idleShutdownAt: string | null;
   protected publishedLifecycleSignature: string;
   protected activeWork: BoardActiveWork = { deliveringAsks: 0, activeTasks: 0 };
+  private readonly taskFeed = new HostTaskFeed();
   protected readonly sessions: Map<string, BoardSessionLease>;
   protected readonly boardLinkTargets: Map<string, string>;
   protected idleTimer: NodeJS.Timeout | null;
@@ -241,14 +240,16 @@ export abstract class BoardServerCore {
     this.idleShutdownAt = null;
   }
 
-  protected syncActiveWork(schedule = true): BoardActiveWork {
-    const next = collectBoardActiveWork(this.workspaces);
+  protected syncActiveWork(schedule = true, task?: TaskRecord): BoardActiveWork {
+    const { work: next, hostTasks } = collectBoardActiveWork(this.workspaces, this.home);
     let changed = next.deliveringAsks !== this.activeWork.deliveringAsks || next.activeTasks !== this.activeWork.activeTasks;
     this.activeWork = next;
     if (this.autoShutdown && this.idleTimer && hasActiveWork(next)) { this.clearIdleShutdown(); changed = true; }
     if (schedule && this.autoShutdown && !hasActiveWork(next) && this.sessions.size === 0
         && this.everAcquired && !this.idleTimer && !this.stopped) { this.scheduleIdleShutdown(); changed = true; }
     if (changed) this.publishLifecycle();
+    const update = this.taskFeed.update(hostTasks, task);
+    if (update && this.sseClients.size) this.broadcast("tasks", update);
     return next;
   }
 

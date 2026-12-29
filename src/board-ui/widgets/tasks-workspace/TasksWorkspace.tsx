@@ -109,7 +109,7 @@ export function TasksWorkspace({
   publishOpen?: boolean;
   onPublishOpenChange?: (open: boolean) => void;
   hideHeader?: boolean;
-  onTaskUpdated: (task: TaskRecord) => void;
+  onTaskUpdated: (task: TaskRecord) => TaskRecord;
   onItemUpdated: (item: BoardItem) => void;
   onOpenTerminal: (idOrName: string | null) => void;
   onToast: (message: string, kind?: "ok" | "error") => void;

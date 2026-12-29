@@ -93,7 +93,7 @@ export interface TaskOwnerEvent extends TaskEventBase, TaskDeliveryFields {
   readonly error?: string;
 }
 
-export type TaskDeliveryState = "delivered" | "resumed" | "queued" | "failed";
+export type TaskDeliveryState = "delivered" | "resumed" | "queued" | "failed" | "unknown";
 
 export interface TaskMessageEvent extends TaskEventBase, TaskDeliveryFields {
   readonly kind: "message";

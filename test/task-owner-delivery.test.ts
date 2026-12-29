@@ -74,7 +74,7 @@ test("probe failure, blocked and ambiguous sends keep the existing Owner", async
     const result = await fx.followup(task.id, "Continue once");
     assert.equal(fx.activeOwner(result).terminalId, target);
     assert.equal(fx.launches(), launches);
-    assert.equal(result.timeline.at(-1).delivery, "failed");
+    assert.equal(result.timeline.at(-1).delivery, patch.dropSendReceipt ? "unknown" : "failed");
   }
   assert.deepEqual(fx.sends().map(send => send.target), [target]);
   const last = readTask(fx.home, task.id).timeline.at(-1);

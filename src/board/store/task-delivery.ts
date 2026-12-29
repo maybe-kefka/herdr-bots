@@ -109,11 +109,15 @@ export async function commitOwnerChange(
 }
 
 function pendingEvent(task: TaskRecord, delivery: { id: string; target: string }, context: TaskDeliveryContext) {
-  if (task.ownerEpoch !== context.ownerEpoch || currentTaskOwner(task).terminalId !== delivery.target
+  const owner = currentTaskOwner(task);
+  if (!delivery.id || task.ownerEpoch !== context.ownerEpoch || owner.terminalId !== delivery.target
     || context.target !== delivery.target) return null;
   const event = task.timeline.find(item => item.id === context.eventId);
   if ((event?.kind !== "message" && event?.kind !== "owner") || event.epoch !== task.ownerEpoch
     || event.terminalId !== delivery.target || event.delivery !== "queued" || event.deliveryId !== delivery.id) return null;
+  if (event.kind === "message" && event.channel !== "user") return null;
+  if (event.kind === "owner" && (event.action === "detached"
+    || event.name !== owner.name || event.workspace !== owner.workspace)) return null;
   return event;
 }
 
@@ -127,9 +131,9 @@ export async function confirmTaskDelivery(home: string, result: TerminalReceipt,
   await withTaskLocks(home, context.ownerTaskId, held => commitTask(home, context.ownerTaskId, task => {
     const event = pendingEvent(task, result, context);
     if (!event) return task;
-    const update = result.status === "delivered" ? { delivery: "delivered" as const }
-      : { delivery: "failed" as const, error: `${result.status}: ${result.error}` };
-    const timeline = task.timeline.map(item => item === event ? { ...event, ...update } : item);
+    const delivery = result.status === "delivered" || result.status === "unknown" ? result.status : "failed";
+    const error = result.status === "delivered" ? undefined : `${result.status}: ${result.error}`;
+    const timeline: TaskRecord["timeline"] = task.timeline.map(item => item === event ? { ...event, delivery, error } : item);
     return { ...task, timeline, updatedAt: new Date().toISOString() };
   }, held));
 }

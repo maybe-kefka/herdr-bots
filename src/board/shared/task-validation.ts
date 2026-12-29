@@ -12,7 +12,7 @@ const TASK_EVENT_KINDS: readonly TaskEventKind[] = [
 ];
 const OWNER_EVENT_ACTIONS: readonly TaskOwnerEventAction[] = ["assigned", "handoff", "resumed", "detached"];
 const MESSAGE_CHANNELS: readonly TaskMessageEvent["channel"][] = ["user", "owner", "worker"];
-const DELIVERY_STATES: readonly TaskDeliveryState[] = ["delivered", "resumed", "queued", "failed"];
+const DELIVERY_STATES: readonly TaskDeliveryState[] = ["delivered", "resumed", "queued", "failed", "unknown"];
 const WORKER_STATUSES: readonly TaskWorkerStatus[] = ["running", "completed", "blocked", "archived"];
 const WORKER_EVENT_ACTIONS: readonly ("assigned" | "updated" | "archived")[] = ["assigned", "updated", "archived"];
 

@@ -388,7 +388,7 @@ test("task feed filters, live SSE updates, masonry columns, split detail follow-
   env.click(env.findByAttribute("data-task-followup-submit", "true")!);
   const followup = await waitFor("followup timeline message", () => {
     const node = env.findAll(detail, element => element.getAttribute("data-task-event") === "message")[0];
-    return node && node.textContent.includes("请补充说明") ? node : null;
+    return node?.textContent.includes("请补充说明") && node.textContent.includes("已投递") ? node : null;
   });
   assert.match(followup.textContent, /已投递|送达|delivered/);
   const afterFollowup = await api(fixture, `/api/tasks/${imageTask.id}`);

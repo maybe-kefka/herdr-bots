@@ -8,9 +8,10 @@ import { reconcileItemUpdate, sortItems } from "../../entities/ask-item/model.js
 import type { BoardItem } from "../../entities/ask-item/types.js";
 import type { TerminalView } from "../../entities/terminal/types.js";
 import type { ArtifactView } from "../../entities/artifact/types.js";
+import { reconcileTaskUpdate } from "../../entities/task/model.js";
 import type { TaskRecord } from "../../entities/task/types.js";
 import {
-  createSnapshotFenceState, reconcileArtifactsSnapshot, reconcileItemsSnapshot, reconcileTerminalsSnapshot,
+  createSnapshotFenceState, reconcileArtifactsSnapshot, reconcileItemsSnapshot, reconcileSnapshot, reconcileTerminalsSnapshot,
   type SnapshotFenceState,
 } from "./snapshot.js";
 import { parseSseData, parseSseReason } from "./sse.js";
@@ -40,6 +41,7 @@ export function useBoardStream({ onError, onReset }: { onError: (error: unknown)
   const itemsFenceRef = useRef<SnapshotFenceState>(createSnapshotFenceState());
   const terminalsFenceRef = useRef<SnapshotFenceState>(createSnapshotFenceState());
   const artifactsFenceRef = useRef<SnapshotFenceState>(createSnapshotFenceState());
+  const tasksFenceRef = useRef<SnapshotFenceState>(createSnapshotFenceState());
   const stampRef = useRef(0);
   const onErrorRef = useRef(onError);
   onErrorRef.current = onError;
@@ -150,21 +152,30 @@ export function useBoardStream({ onError, onReset }: { onError: (error: unknown)
   const sortTasks = (list: TaskRecord[]) => [...list].sort((left, right) =>
     right.createdAt.localeCompare(left.createdAt) || left.id.localeCompare(right.id));
 
-  const applyTaskLocal = (task: TaskRecord) => {
-    const index = tasksRef.current.findIndex(entry => entry.id === task.id);
+  const applyTaskLocal = (incoming: TaskRecord) => {
+    const index = tasksRef.current.findIndex(entry => entry.id === incoming.id);
+    const current = tasksRef.current[index];
+    const task = reconcileTaskUpdate(current, incoming);
+    if (task === current) return task;
+    tasksFenceRef.current = { ...tasksFenceRef.current, lastMutationAt: nextStamp() };
     const next = index >= 0
       ? tasksRef.current.map((entry, position) => (position === index ? task : entry))
       : [task, ...tasksRef.current];
     const sorted = sortTasks(next);
     tasksRef.current = sorted;
     setTasks(sorted);
+    return task;
   };
 
-  const applyTasks = (data: { tasks?: TaskRecord[] } | null) => {
+  const applyTasks = (data: { tasks?: TaskRecord[] } | null, requestedAt: number) => {
     if (!data || !Array.isArray(data.tasks)) return;
-    const sorted = sortTasks(data.tasks);
-    tasksRef.current = sorted;
-    setTasks(sorted);
+    const result = reconcileSnapshot(tasksRef.current, sortTasks(data.tasks), {
+      state: tasksFenceRef.current, requestedAt,
+    });
+    if (!result.accepted) return;
+    tasksFenceRef.current = result.state;
+    tasksRef.current = result.value;
+    setTasks(result.value);
   };
 
   const beginLocalMutation = () => {
@@ -226,7 +237,7 @@ export function useBoardStream({ onError, onReset }: { onError: (error: unknown)
         applyItems(itemData, requestedAt);
         applyTerminals(termData, requestedAt);
         applyArtifacts(artifactData, requestedAt);
-        applyTasks(taskData);
+        applyTasks(taskData, requestedAt);
       } catch (error) {
         onErrorRef.current(error);
       }
@@ -239,7 +250,8 @@ export function useBoardStream({ onError, onReset }: { onError: (error: unknown)
       void refreshTerminals();
       const artifactsRequestedAt = nextStamp();
       void fetchArtifactsSnapshot<ArtifactView>().then(data => applyArtifacts(data, artifactsRequestedAt)).catch(() => undefined);
-      void fetchTasks().then(data => applyTasks(data)).catch(() => undefined);
+      const tasksRequestedAt = nextStamp();
+      void fetchTasks().then(data => applyTasks(data, tasksRequestedAt)).catch(() => undefined);
     };
 
     if (typeof EventSource === "undefined") {
@@ -299,7 +311,7 @@ export function useBoardStream({ onError, onReset }: { onError: (error: unknown)
     const handleTasksEvent = (event: Event) => {
       const data = parseSseData<{ tasks?: TaskRecord[]; task?: TaskRecord; reason?: unknown }>(event);
       if (!data) return;
-      if (Array.isArray(data.tasks)) applyTasks(data);
+      if (Array.isArray(data.tasks)) applyTasks(data, nextStamp());
       else if (data.task) applyTaskLocal(data.task);
     };
     source.addEventListener("tasks", handleTasksEvent);

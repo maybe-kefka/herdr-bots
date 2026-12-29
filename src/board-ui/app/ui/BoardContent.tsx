@@ -67,7 +67,7 @@ export interface BoardContentProps {
   onOpenTerminal: (idOrName: string | null) => void;
   onJumpItem: (id: string) => void;
   onToast: (message: string, kind?: "ok" | "error") => void;
-  onTaskUpdated: (task: TaskRecord) => void;
+  onTaskUpdated: (task: TaskRecord) => TaskRecord;
   onItemUpdated: (item: BoardItem) => void;
   onRefreshTerminals: () => Promise<void>;
   onTerminalsCleaned: (ids: string[]) => void;

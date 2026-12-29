@@ -5,7 +5,6 @@ import {
   readBoardItem, readTaskOrNull, tryDeliverBoardItem,
 } from "../store/index.js";
 import type { BoardItem } from "../store/types.js";
-import type { TaskRecord } from "../shared/tasks.js";
 import { nowIso, readJsonBody, sendJson, SSE_HEADERS } from "./http.js";
 import { BoardServerLaunchRoutes } from "./routes-launch.js";
 import type { BoardSessionLease } from "./types.js";
@@ -14,14 +13,6 @@ import { browseWorkspaceDirectory } from "./workspace-browse.js";
 
 // 看板工作区、卡片、生命周期与 SSE 事件路由。
 export abstract class BoardServerWorkspaceRoutes extends BoardServerLaunchRoutes {
-  protected broadcastTasks(task?: TaskRecord): void {
-    this.broadcast("tasks", {
-      tasks: listTasks(this.home),
-      ...(task ? { task } : {}),
-      ...(task ? { taskId: task.id } : {}),
-    });
-  }
-
   protected async handleWorkspaceApi(
     req: IncomingMessage, res: ServerResponse, url: URL, method: string, pathname: string,
   ): Promise<boolean> {
@@ -181,8 +172,7 @@ export abstract class BoardServerWorkspaceRoutes extends BoardServerLaunchRoutes
         sendJson(res, status, { error: message });
         return true;
       }
-      this.syncActiveWork();
-      if (answered.task) this.broadcastTasks(answered.task);
+      this.syncActiveWork(true, answered.task ?? undefined);
       this.broadcastItems();
       sendJson(res, 200, {
         item: answered.item, saved: true,
@@ -207,8 +197,7 @@ export abstract class BoardServerWorkspaceRoutes extends BoardServerLaunchRoutes
       const task = item.taskId
         ? (readTaskOrNull(registered, item.taskId) ?? readTaskOrNull(this.home, item.taskId))
         : null;
-      this.syncActiveWork();
-      if (task) this.broadcastTasks(task);
+      this.syncActiveWork(true, task ?? undefined);
       this.broadcastItems();
       sendJson(res, 200, { ok: true, item, ...(task ? { task } : {}) });
       return true;

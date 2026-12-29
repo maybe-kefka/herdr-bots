@@ -7,7 +7,7 @@ import { BotAvatar } from "../../shared/ui/BotAvatar.js";
 import { taskStatusToAvatarState } from "../../shared/ui/bot-avatar.js";
 import { requestTaskDone, requestTaskFollowup, requestTaskRetry } from "../../shared/api/endpoints.js";
 import {
-  taskAttachments, taskLaunchFailure, taskOwner, taskOwnerLabel, taskPrimaryImage, taskStatusMeta,
+  TASK_DELIVERY_LABELS, taskAttachments, taskLaunchFailure, taskOwner, taskOwnerLabel, taskPrimaryImage, taskStatusMeta,
 } from "../../entities/task/model.js";
 import type { TaskRecord } from "../../entities/task/types.js";
 import type { BoardItem } from "../../entities/ask-item/types.js";
@@ -37,7 +37,7 @@ export function TaskDetailModal({
   items: BoardItem[];
   sseConnected: boolean;
   onClose: () => void;
-  onTaskUpdated: (task: TaskRecord) => void;
+  onTaskUpdated: (task: TaskRecord) => TaskRecord;
   onItemUpdated: (item: BoardItem) => void;
   onOpenTerminal: (idOrName: string | null) => void;
   onToast: (message: string, kind?: "ok" | "error") => void;
@@ -103,17 +103,16 @@ export function TaskDetailModal({
     setSending(true);
     setError(null);
     try {
-      const updated = await requestTaskFollowup(task.id, message);
-      onTaskUpdated(updated);
+      const response = await requestTaskFollowup(task.id, message);
+      const updated = onTaskUpdated(response);
       setFollowup("");
-      const lastMessage = [...updated.timeline].reverse().find(event =>
-        event.kind === "message" && event.channel === "user");
-      const resumed = lastMessage?.kind === "message" && lastMessage.delivery === "resumed";
-      onToast(
-        wasDone
-          ? `已重新打开任务并发送给 ${ownerLabel}`
-          : resumed ? "Owner 离线，已自动重拉续接" : `已发送给 ${ownerLabel}`,
-      );
+      const followupEvent = updated.timeline.slice(task.timeline.length).find(event =>
+        event.kind === "message" && event.channel === "user" && event.text === message);
+      const delivery = (followupEvent?.kind === "message" && followupEvent.delivery) || "unknown";
+      const prefix = wasDone ? "已重新打开任务，" : "";
+      const hint = delivery === "unknown" ? "，请先核实是否送达再重试" : "";
+      onToast(`${prefix}跟进消息${TASK_DELIVERY_LABELS[delivery]}${hint}`,
+        delivery === "failed" || delivery === "unknown" ? "error" : "ok");
     } catch (reason) {
       const messageText = reason instanceof Error ? reason.message : String(reason);
       setError(messageText);
