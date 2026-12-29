@@ -292,7 +292,50 @@ test("handler catalog reports stale workspaces and invalid declarations alongsid
   assert.equal(existsSync(root), true);
 });
 
-test("setup installs selected templates and preserves customized router instructions on repeat runs", t => {
+function installHandler(t: TestContext, name: "router" | "supervisor") {
+  const { root } = fixture(t);
+  const home = join(root, "standalone");
+  const setup = runCli(["setup", "--home", home, `--with-${name}`], root);
+  assert.equal(setup.status, 0, setup.stderr);
+  const catalog = runCli(["task", "handlers", "--home", home, "--json"], home);
+  assert.equal(catalog.status, 0, catalog.stderr);
+  const { ownHandlers } = (JSON.parse(catalog.stdout) as HandlersPayload).workspaces[0];
+  assert.deepEqual(ownHandlers.map(entry => entry.name), [name]);
+  const rules = readFileSync(join(home, ".herdr-bots", "bots", name, "AGENTS.md"), "utf8");
+  return { ...ownHandlers[0], rules };
+}
+
+test("standalone router offers clarification, handoff and authorized splits", t => {
+  const { session, capabilities, mode, description, rules } = installHandler(t, "router");
+  assert.equal(session, "per-task");
+  assert.deepEqual(capabilities, ["routing"]);
+  assert.equal(mode, "ro");
+  for (const action of [/clarify/i, /hand off/i, /split/i]) assert.match(description, action);
+  assert.match(rules, /bots ask.*\[BOARD_REPLY\]/);
+  assert.match(rules, /authorized split[\s\S]*bots task create .*--parent-task-id <id>/i);
+  assert.match(rules, /bots task reply --task-id <id> --blocked/);
+  assert.match(rules, /detach immediately after a successful handoff/i);
+});
+
+test("standalone supervisor handles delivery, coordination and review by Task ID", t => {
+  const { session, capabilities, mode, description, rules } = installHandler(t, "supervisor");
+  assert.equal(session, "resident");
+  assert.deepEqual(capabilities, ["delivery", "coordination", "review"]);
+  assert.equal(mode, "rw");
+  for (const action of [/deliver/i, /coordinat/i, /review/i]) assert.match(description, action);
+  for (const command of ["ask", "run <bot>", "team run <team>", "task reply"]) {
+    assert.ok(rules.includes(`bots ${command} --task-id <id>`), command);
+  }
+  assert.match(rules, /bots task handoff <handler> --task-id <id> --workspace \S+ --cwd <targetWorkspace>/);
+  assert.match(rules, /workspace rules.*live state/i);
+  assert.match(rules, /each Task.*separate/i);
+  assert.match(rules, /evidence.*limits/i);
+  assert.match(rules, /verify .*deliverables/i);
+  assert.match(rules, /leave closing .*to the user/i);
+  assert.doesNotMatch(`${description}\n${rules}`, /software|code review|release/i);
+});
+
+test("setup preserves customized handler settings and instructions on repeat runs", t => {
   const { root } = fixture(t);
   const home = join(root, "templates");
   const first = runCli(["setup", "--home", home, "--with-supervisor", "--with-router", "--with-implementer", "--with-inspector", "--json"], root);
@@ -308,7 +351,7 @@ test("setup installs selected templates and preserves customized router instruct
   assert.equal(supervisorConfig.mode, "rw");
   assert.equal(supervisorConfig.spawn, "self");
   assert.deepEqual(supervisorConfig.taskHandler, {
-    session: "resident", capabilities: ["software-dev", "code-review", "release"],
+    session: "resident", capabilities: ["delivery", "coordination", "review"],
   });
   const routerConfig = JSON.parse(readFileSync(join(home, ".herdr-bots", "bots", "router", "bot.jsonc"), "utf8"));
   assert.equal(routerConfig.mode, "ro");
@@ -327,12 +370,21 @@ test("setup installs selected templates and preserves customized router instruct
     readFileSync(join(PACKAGE_ROOT, "assets", "templates", "router", "AGENTS.md"), "utf8"),
   );
 
+  const supervisorPath = join(home, ".herdr-bots", "bots", "supervisor");
+  const specialized = JSON.stringify({
+    ...supervisorConfig,
+    taskHandler: { session: "resident", capabilities: ["software-dev", "code-review", "release"] },
+  }, null, 2);
+  writeFileSync(join(supervisorPath, "bot.jsonc"), specialized);
+  writeFileSync(join(supervisorPath, "AGENTS.md"), "Review release notes.\n");
   writeFileSync(join(home, ".herdr-bots", "bots", "router", "AGENTS.md"), "custom router\n");
   const second = runCli(["setup", "--home", home, "--with-supervisor", "--with-router", "--json"], root);
   assert.equal(second.status, 0, second.stderr);
   const secondPayload = JSON.parse(second.stdout) as Record<string, unknown>;
   assert.equal(secondPayload.createdSupervisor, false);
   assert.equal(secondPayload.createdRouter, false);
+  assert.equal(readFileSync(join(supervisorPath, "bot.jsonc"), "utf8"), specialized);
+  assert.equal(readFileSync(join(supervisorPath, "AGENTS.md"), "utf8"), "Review release notes.\n");
   assert.equal(readFileSync(join(home, ".herdr-bots", "bots", "router", "AGENTS.md"), "utf8"), "custom router\n");
 
   const legacy = join(root, "legacy");
@@ -369,7 +421,7 @@ test("init accepts supervisor and router templates", t => {
   assert.equal(supervisor.status, 0, supervisor.stderr);
   assert.deepEqual(
     JSON.parse(readFileSync(join(home, ".herdr-bots", "bots", "lead", "bot.jsonc"), "utf8")).taskHandler,
-    { session: "resident", capabilities: ["software-dev", "code-review", "release"] },
+    { session: "resident", capabilities: ["delivery", "coordination", "review"] },
   );
   const router = runCli(["init", "triage", "--template", "router", "--home", home], home);
   assert.equal(router.status, 0, router.stderr);

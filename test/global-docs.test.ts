@@ -430,7 +430,7 @@ test("board v2 task workflow, templates, clients, stability and native tool boun
   }
   const supervisor = read(join(PACKAGE_ROOT, "assets", "templates", "supervisor", "bot.jsonc"));
   assert.match(supervisor, /"session":\s*"resident"/);
-  assert.match(supervisor, /software-dev/);
+  assert.deepEqual(JSON.parse(supervisor).taskHandler.capabilities, ["delivery", "coordination", "review"]);
   const router = read(join(PACKAGE_ROOT, "assets", "templates", "router", "bot.jsonc"));
   assert.match(router, /"session":\s*"per-task"/);
   assert.match(router, /"spawn":\s*false/);

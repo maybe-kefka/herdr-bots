@@ -26,7 +26,7 @@ node .agents/skills/herdr-bots/scripts/bots.mjs resolve implementer --home . --c
 node .agents/skills/herdr-bots/scripts/bots.mjs run implementer --home . --cwd .
 ```
 
-`setup` 只在 `.herdr-bots/` 内初始化并保留已有 Bot、配置和宿主文件，刷新离线 Schema 与 `runtime/types/tool.d.ts`。五个模板：`--with-router`（ro、`spawn=false`）、`--with-supervisor`（rw、`spawn="self"`、常驻处理器）、`--with-coordinator`（`spawn="self"`）、`--with-implementer`（`spawn=false`）、`--with-inspector`（ro、`spawn=false`）。`spawn` 支持 `false`/`true`/`"self"`/`"global"`/白名单，本地 `bots.<ref>.spawn` 可覆盖或映射跨工作区；团队支持 `team:<name>` 子团队与环检测。`doctor` 校验规则节，正常退出 0。预览核对 `home`、`cwd`、`launch`、`mode`、`cliCommand.trust`。启动子会话后可直接用 `bots`（runtime shim 前置到 `PATH`），项目 shell 中替换为 `node .agents/skills/herdr-bots/scripts/bots.mjs`；本仓开发先 `npm run build`。
+`setup` 只写 `.herdr-bots/`，保留已有 Bot、配置和宿主文件，刷新离线 Schema 与 `runtime/types/tool.d.ts`。可选 `--with-router`（独占路由，ro、`spawn=false`）、`--with-supervisor`（常驻，负责交付、协调与审查，rw、`spawn="self"`）、`--with-coordinator`（`spawn="self"`）、`--with-implementer`（`spawn=false`）、`--with-inspector`（ro、`spawn=false`）。`spawn` 支持 `false`/`true`/`"self"`/`"global"`/白名单，本地 `bots.<ref>.spawn` 可覆盖或映射跨工作区；团队支持 `team:<name>` 子团队与环检测。`doctor` 校验规则节，成功退出 0。预览核对 `home`、`cwd`、`launch`、`mode`、`cliCommand.trust`。子会话可用 `bots`（runtime shim 前置到 `PATH`），项目 shell 用 `node .agents/skills/herdr-bots/scripts/bots.mjs`；本仓开发先 `npm run build`。
 
 `bots resolve` 只读展示 `sessionProfile` 和计划路径 `sessionRulesPath`。`run` 时 Pi、Codex、AGY 按身份、模式与派发权限加载规则。会话内 `bots --skill` 显示适用指引，会话外或 `bots --skill --all` 显示完整手册。权限以实时策略和任期为准。
 

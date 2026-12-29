@@ -44,7 +44,7 @@ test("exactly five built-in templates exist, console is removed and manifests ma
   assert.equal(supervisor.mode, "rw");
   assert.equal(supervisor.spawn, "self");
   assert.deepEqual(supervisor.taskHandler, {
-    session: "resident", capabilities: ["software-dev", "code-review", "release"],
+    session: "resident", capabilities: ["delivery", "coordination", "review"],
   });
   const coordinator = manifest(join(dir, "coordinator", "bot.jsonc"));
   assert.equal(coordinator.mode, "rw");

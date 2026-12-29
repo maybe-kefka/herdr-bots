@@ -14,7 +14,7 @@ node .agents/skills/herdr-bots/scripts/bots.mjs resolve implementer --home . --c
 node .agents/skills/herdr-bots/scripts/bots.mjs run implementer --home . --cwd .
 ```
 
-Check `doctor` exits 0 and preview shows intended `home`, `cwd`, `launch.matchedBy=defaults`, mode and trust. Template flags: `--with-router` (ro `spawn=false` routing Handler), `--with-supervisor` (resident Handler, `spawn="self"`, `software-dev`/`code-review`/`release`), `--with-coordinator` (`spawn="self"`), `--with-implementer` (`spawn=false`), `--with-inspector` (ro `spawn=false`). Development checkout uses `node skills/herdr-bots/scripts/bots.mjs`; after build `npm run bots -- run implementer --cwd .`.
+Verify `doctor` exits 0. Preview `home`, `cwd`, `launch.matchedBy=defaults`, mode and trust. Choose `--with-router` (per-task routing, ro `spawn=false`), `--with-supervisor` (resident delivery/coordination/review, rw `spawn="self"`), `--with-coordinator` (`spawn="self"`), `--with-implementer` (`spawn=false`), `--with-inspector` (ro `spawn=false`). In this checkout use `node skills/herdr-bots/scripts/bots.mjs` or, after build, `npm run bots -- run implementer --cwd .`.
 
 Setup options: template flags add independently; `--extends <path>` sets the initial parent; `--ignore-repos` ignores `repos/`; `--migrate` backs up/renames legacy memory. Reruns refresh schemas and `runtime/types/tool.d.ts`, preserve bots/settings/sessions and write only inside `.herdr-bots/` (host manifests, lockfiles, `node_modules`, root `.gitignore`, persistent `PATH` untouched). For manual migration back up legacy `.herdr-bots/bin/bots` and old launchers before retiring.
 

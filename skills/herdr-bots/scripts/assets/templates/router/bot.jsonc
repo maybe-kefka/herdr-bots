@@ -1,6 +1,6 @@
 {
   "$schema": "../../runtime/schemas/bot.schema.json",
-  "description": "Route, clarify and hand off tasks across workspaces without executing project work",
+  "description": "Clarify goals, hand off tasks and split work across workspaces when authorized",
   "role": "router",
   "mode": "ro",
   "spawn": false,

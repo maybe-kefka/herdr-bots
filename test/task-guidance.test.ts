@@ -16,6 +16,27 @@ const guides = {
   "Board guide": read(skill, "references", "board.md"),
 };
 
+test("setup help and published template guides identify both Handler capability sets", () => {
+  const help = spawnSync(process.execPath, [join(skill, "scripts", "bots.mjs"), "setup", "--help"], { encoding: "utf8" });
+  assert.equal(help.status, 0, help.stderr);
+  assert.equal(cli.status, 0, cli.stderr);
+  for (const [label, text] of Object.entries({
+    "setup --help": help.stdout.replace(/\s+/g, " "),
+    "bots --skill --all": cli.stdout,
+    "bots-cli": guides["bots-cli"],
+    "public Skill": guides["public Skill"],
+    "setup guide": read(skill, "references", "install-and-setup.md"),
+    "authoring guide": read(skill, "references", "authoring-bots.md"),
+    "README.en.md": read(PACKAGE_ROOT, "README.en.md"),
+  })) {
+    assert.match(text, /--with-supervisor.*resident.*delivery.*coordination.*review/i, label);
+    assert.match(text, /--with-router.*per-task.*routing/i, label);
+  }
+  const zh = read(PACKAGE_ROOT, "README.md");
+  assert.match(zh, /--with-supervisor.*常驻.*交付.*协调.*审查/);
+  assert.match(zh, /--with-router.*独占.*路由/);
+});
+
 test("published guides connect the read-only session preview to the full manual", () => {
   for (const [label, text] of Object.entries({
     "README.md": read(PACKAGE_ROOT, "README.md"),
