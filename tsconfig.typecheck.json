@@ -2,10 +2,12 @@
   "extends": "./tsconfig.json",
   "compilerOptions": {
     "noEmit": true,
+    "allowJs": true,
     "rootDir": "."
   },
   "include": [
     "src/**/*.ts",
-    "test/subject-contract-types.ts"
+    "test/subject-contract-types.ts",
+    ".herdr-bots/bots/curator/scripts/check-embed.ts"
   ]
 }

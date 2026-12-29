@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { cpSync, existsSync, linkSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { stores, uri, workspace } from "./support/curator-stores.ts";
+import { aliasFile, stores, uri, workspace } from "./support/curator-stores.ts";
 
 const root = join(import.meta.dirname, "..");
 
@@ -38,9 +38,8 @@ const vector = (x: number, y: number) => [x, y, ...Array(1022).fill(0)];
 function hybrid(t: TestContext) {
   const fixture = stores(t);
   const { home, meta } = fixture;
-  // Inject a deterministic local embedder via PATH, with no Python or model dependency.
-  writeFileSync(join(home, "uv"), `#!${process.execPath}
-const fs = require("node:fs");
+  // The preloaded CLI runs this deterministic embedder from CURATOR_TEST_BIN.
+  writeFileSync(join(home, "uv.cjs"), `const fs = require("node:fs");
 const args = process.argv.slice(2);
 const { kind, text } = JSON.parse(fs.readFileSync(0, "utf8"));
 fs.appendFileSync("embeddings", JSON.stringify({ args, kind, text }) + "\\n");
@@ -48,7 +47,7 @@ if (process.env.NO_MODEL) process.exit(1);
 const vector = [ -1, ...Array(1023).fill(0) ];
 if (process.env.INVALID_VECTOR) vector[0] = 0;
 console.log(JSON.stringify({ model: "${model}", dimension: 1024, vector }));
-`, { mode: 0o755 });
+`);
   const enabled = { ...caller, HERDR_MEMORY_NO_EMBED: "0" };
   const embeddings = () => readFileSync(join(home, "embeddings"), "utf8").trim().split("\n").map(line => JSON.parse(line));
   const tool = (name: string, input = {}, overrides = {}) => fixture.json(["tools", "run", name, "--bot", "curator",
@@ -226,7 +225,7 @@ test("no embedder, invalid output and missing indexes preserve offline BM25 resu
   }
   assert.ok(calls().every(args => args[0] === "find" && args[args.indexOf("--mode") + 1] === "lex"));
   assert.deepEqual(run(input, { ...enabled, BROKEN_INDEX: "1" }).data, lex);
-  rmSync(join(home, "uv"));
+  rmSync(join(home, "uv.cjs"));
   assert.deepEqual(run(input, enabled).data, lex);
   assert.equal(existsSync(join(home, ".memvid")), false);
 });
@@ -278,16 +277,16 @@ test("aliases to other stores are rejected before opening any store", t => {
   const beta = join(memory, "bots/beta.mv2");
   const deny = () => assert.match(run({ query: "needle" }, caller, 1).error, /unsafe memory/i);
   rmSync(alpha);
-  symlinkSync(beta, alpha);
+  aliasFile(beta, alpha);
   deny();
   rmSync(alpha);
   linkSync(beta, alpha);
   deny();
   renameSync(join(memory, "bots"), join(memory, "alternate"));
-  symlinkSync(join(memory, "alternate"), join(memory, "bots"), "dir");
+  symlinkSync(join(memory, "alternate"), join(memory, "bots"), "junction");
   deny();
   renameSync(memory, memory + "-other");
-  symlinkSync(memory + "-other", memory, "dir");
+  symlinkSync(memory + "-other", memory, "junction");
   deny();
   assert.deepEqual(calls(), []);
 });
@@ -354,7 +353,7 @@ test("metadata discovery never invokes memvid and missing CLI is distinct from a
   json(["tools", "ls", "--bot", "curator", "--mode", "ro"]);
   json(["tools", "show", "memory-search", "--bot", "curator"]);
   assert.deepEqual(calls(), []);
-  rmSync(join(home, "memvid"));
+  rmSync(join(home, "memvid.cjs"));
   const { data } = run({ query: "needle" }, caller);
   assert.equal(data.ok, false);
   assert.equal(data.unavailable, true);

@@ -1,30 +1,19 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, linkSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
-
-const root = join(import.meta.dirname, "..");
-const cli = join(root, "skills/herdr-bots/scripts/bots.mjs");
+import { aliasFile, workspace as curatorWorkspace } from "./support/curator-stores.ts";
 
 function workspace(t: TestContext) {
-  const home = mkdtempSync(join(tmpdir(), "hb-write-"));
-  t.after(() => rmSync(home, { recursive: true, force: true }));
-  const meta = join(home, ".herdr-bots");
-  const memory = join(meta, "runtime/memory");
+  const { home, meta, memory, invoke } = curatorWorkspace(t);
   const lock = join(memory, "curator.lock");
   const watermark = join(memory, "watermark.json");
-  cpSync(join(root, ".herdr-bots/bots/curator"), join(meta, "bots/curator"), { recursive: true });
   function call(input: object, status = 0, overrides: NodeJS.ProcessEnv = {}) {
     const name = Object.hasOwn(input, "harvest") ? "harvest-records" : "memory-write";
-    const result = spawnSync(process.execPath, [cli, "tools", "run", name, "--bot", "curator", "--home", home,
-      "--input", "-", "--json"], {
-      encoding: "utf8", cwd: home, input: JSON.stringify(name === "memory-write" ? input : {}), timeout: 15000,
-      env: { PATH: home, HOME: home, HERDR_MEMORY_NO_EMBED: "1", BOTS_CURRENT_BOT: "curator", BOTS_CURRENT_MODE: "rw", ...overrides },
+    const output = invoke(["tools", "run", name, "--bot", "curator", "--input", "-"], {
+      input: JSON.stringify(name === "memory-write" ? input : {}), status,
+      overrides: { BOTS_CURRENT_BOT: "curator", BOTS_CURRENT_MODE: "rw", ...overrides },
     });
-    assert.equal(result.status, status, result.stderr + result.stdout);
-    const output = JSON.parse(result.stdout);
     return status ? output.error : output.data;
   }
   return { home, meta, memory, lock, watermark, call, harvest: () => call({ harvest: true }) };
@@ -70,7 +59,7 @@ test("a contending curator leaves the owner's lock intact and unsafe watermark p
   rmSync(lock);
   const other = join(home, "other");
   writeFileSync(other, "untouched");
-  symlinkSync(other, watermark);
+  aliasFile(other, watermark);
   assert.match(call(input, 1), /unsafe memory/i);
   assert.equal(existsSync(lock), false);
   assert.equal(readFileSync(other, "utf8"), "untouched");
@@ -90,11 +79,11 @@ const put = {
 function withMemvid(t: TestContext) {
   const fixture = workspace(t);
   const { home, memory } = fixture;
-  writeFileSync(join(home, "memvid"), `#!${process.execPath}
-const fs = require("node:fs");
+  writeFileSync(join(home, "memvid.cjs"), `const fs = require("node:fs");
 const [action, file, ...args] = process.argv.slice(2);
 const { pid, startedAt } = JSON.parse(fs.readFileSync(".herdr-bots/runtime/memory/curator.lock", "utf8"));
 if (pid !== process.ppid || !Date.parse(startedAt)) process.exit(3);
+if (process.env.MEMVID_OFFLINE !== "1" || process.env.MEMVID_TELEMETRY !== "0") process.exit(4);
 fs.appendFileSync("calls", JSON.stringify([action, file, ...args]) + "\\n");
 const get = name => args[args.indexOf("--" + name) + 1];
 const uri = get("uri");
@@ -144,11 +133,12 @@ if (action === "create") {
   if (fs.existsSync("swap")) {
     const source = ".herdr-bots/bots/curator/AGENTS.local.md";
     fs.unlinkSync(source);
-    fs.symlinkSync(process.cwd() + "/swap", source);
+    if (process.platform === "win32") fs.linkSync("swap", source);
+    else fs.symlinkSync(process.cwd() + "/swap", source);
   }
   json({ overall_status: fs.existsSync("fail") ? "failed" : "passed" });
 } else process.exit(2);
-`, { mode: 0o755 });
+`);
   function calls(): string[][] {
     const file = join(home, "calls");
     return existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").map(line => JSON.parse(line)) : [];
@@ -282,8 +272,8 @@ test("reject unrelated files, traversal, links and alias backup destinations bef
   const other = join(home, "AGENTS.local.md");
   writeFileSync(other, "private");
   assert.match(call({ operations: [{ action: "backup", path }], dryRun: true }, 1), /unsafe local memory/i);
-  symlinkSync(other, source);
-  symlinkSync(home, join(meta, "bots/link"), "dir");
+  aliasFile(other, source);
+  symlinkSync(home, join(meta, "bots/link"), "junction");
   const reject = (path: string) => assert.match(call({ operations: [{ action: "backup", path }] }, 1), /unsafe|invalid/i);
   for (const file of [path, other, ".herdr-bots/bots/link/AGENTS.local.md", ".herdr-bots/bots/curator/AGENTS.md",
     ".herdr-bots/bots/curator/../../../AGENTS.local.md", ".herdr-bots/runtime/memory/AGENTS.local.md",
@@ -293,7 +283,7 @@ test("reject unrelated files, traversal, links and alias backup destinations bef
   reject(path);
   rmSync(source);
   writeFileSync(source, "local");
-  symlinkSync(home, join(memory, "backups"), "dir");
+  symlinkSync(home, join(memory, "backups"), "junction");
   reject(path);
   assert.equal(existsSync(lock), false);
   assert.deepEqual(readdirSync(home).sort(), [".herdr-bots", "AGENTS.local.md"]);

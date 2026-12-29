@@ -17,6 +17,7 @@ jobs:
           node-version: 24
       - run: npm ci
       - run: npm run typecheck
+      - run: node --test .herdr-bots/bots/curator/scripts/check-embed.ts
       - run: npm test
       # Both prepare and test build in place. Check the original index, then the generated tree.
       - run: npm run check:bundle

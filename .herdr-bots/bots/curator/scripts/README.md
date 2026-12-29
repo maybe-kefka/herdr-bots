@@ -4,7 +4,7 @@
 
 ## 离线自检
 
-在仓根运行 `node --test .herdr-bots/bots/curator/scripts/check-embed.ts`。这项独立检查使用系统 Python 标准库，核对助手与 JS 适配器的模型约定，并验证禁用嵌入、空缓存和无效输入的处理。它在 `npm test` 之外单独运行，实际 CPU 推理按下文准备缓存后验证。
+在仓根运行 `node --test .herdr-bots/bots/curator/scripts/check-embed.ts`。这项独立检查使用系统 Python 标准库，核对助手与 JS 适配器的模型约定，并验证禁用嵌入、空缓存和无效输入的处理。Ubuntu CI 的 `verify` 任务会单独运行这项检查，`npm test` 仍可在没有 Python 的环境中运行。实际 CPU 推理按下文准备缓存后验证。
 
 ## 一次性联网准备
 

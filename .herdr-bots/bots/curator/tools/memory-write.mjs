@@ -51,9 +51,9 @@ function commitWatermark(home, next) {
   }
 }
 
-const backupLimit = 20;
+const BACKUP_LIMIT = 20;
 const BACKUP_SUBJECT_CHARS = 130;
-const backupName = /^\d{4}-\d\d-\d\dT[\d.-]+Z-[\w.-]+-[\da-f-]{36}-(AGENTS|memory)\.local\.md$/;
+const BACKUP_NAME = /^\d{4}-\d\d-\d\dT[\d.-]+Z-[\w.-]+-[\da-f-]{36}-(AGENTS|memory)\.local\.md$/;
 
 function backupSource(home, path) {
   const parts = path.split("/");
@@ -100,9 +100,10 @@ function pruneBackups(home, plan) {
   const backups = plan.filter(item => item.action === "backup");
   if (!backups.length) return;
   const current = new Set(backups.map(item => item.destination));
-  const old = readdirSync(dirname(backups[0].destination)).filter(name => backupName.test(name))
+  const old = readdirSync(dirname(backups[0].destination)).filter(name => BACKUP_NAME.test(name))
     .map(name => memoryFile(home, "backups", name)).filter(path => !current.has(path)).sort().reverse();
-  for (const path of old.slice(backupLimit - backups.length)) unlinkSync(path);
+  const keepOld = BACKUP_LIMIT - backups.length;
+  for (const path of old.slice(keepOld)) unlinkSync(path);
 }
 
 function operations(s) {
@@ -140,7 +141,7 @@ export default s => ({
       if (nextWatermark) validateWatermark(ctx.home, nextWatermark);
       const plan = operations.map(input => input.action === "backup"
         ? backupOperation(ctx.home, input) : storeOperation(ctx.home, input));
-      if (plan.filter(item => item.action === "backup").length > backupLimit) throw new Error(`At most ${backupLimit} backups per batch.`);
+      if (plan.filter(item => item.action === "backup").length > BACKUP_LIMIT) throw new Error(`At most ${BACKUP_LIMIT} backups per batch.`);
       const results = [];
       if (dryRun) return { committed: false, results };
       for (const operation of plan) {
