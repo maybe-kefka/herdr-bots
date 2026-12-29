@@ -160,6 +160,22 @@ export function handlerKey(entry: Pick<TaskHandlerEntry, "workspace" | "name">):
   return `${entry.workspace}::${entry.name}`;
 }
 
+export interface HandlerWorkspaceLabel {
+  readonly name: string;
+  readonly isDefault: boolean;
+  readonly path: string | null;
+}
+
+export function handlerWorkspaceLabels(groups: TaskHandlerCatalogPayload["workspaces"]): ReadonlyMap<string, HandlerWorkspaceLabel> {
+  const counts = new Map<string, number>();
+  const names = groups.map(group => baseName(group.path));
+  for (const name of names) counts.set(name, (counts.get(name) ?? 0) + 1);
+  return new Map(groups.map(({ path, isDefault }, index) => {
+    const name = names[index];
+    return [path, { name, isDefault, path: counts.get(name) === 1 ? null : path }];
+  }));
+}
+
 export function groupTaskHandlers(payload: TaskHandlerCatalogPayload | null): TaskHandlerGroups {
   return {
     defaultWorkspace: payload?.defaultWorkspace ?? null,

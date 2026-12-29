@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  filterTasks, groupTaskHandlers, handlerKey, layoutTaskFeed, TASK_FILTERS, taskAttachments,
+  filterTasks, groupTaskHandlers, handlerKey, handlerWorkspaceLabels, layoutTaskFeed, TASK_FILTERS, taskAttachments,
   taskFeedColumnCount, taskOwner, taskOwnerLabel, taskPrimaryImage, taskStatusMeta,
   taskTimelineEventCount,
 } from "../dist/board-ui/entities/task/model.js";
@@ -183,6 +183,17 @@ test("masonry feed uses shortest columns for wide and narrow viewports without d
   assert.equal(fewer.columns.length, 4);
   assert.deepEqual(fewer.columns.map(column => column.length), [1, 1, 0, 0]);
   assert.deepEqual(layoutTaskFeed([], 1600).columns, [[], [], [], []]);
+});
+
+test("handler labels disambiguate exact basename matches across all registered workspaces", () => {
+  const paths = ["/projects/console", "C:\\archive\\console", "/projects/Console", "/projects/tools/"];
+  const labels = handlerWorkspaceLabels(paths.map((path, index) => ({
+    path, isDefault: index === 0, ownHandlers: [], defaultFallbackHandlers: [],
+  })));
+  assert.deepEqual(labels.get(paths[0]), { name: "console", isDefault: true, path: "/projects/console" });
+  assert.deepEqual(labels.get(paths[1]), { name: "console", isDefault: false, path: "C:\\archive\\console" });
+  assert.deepEqual(labels.get(paths[2]), { name: "Console", isDefault: false, path: null });
+  assert.deepEqual(labels.get(paths[3]), { name: "tools", isDefault: false, path: null });
 });
 
 test("handler catalog groups handlers under the default workspace first and keeps duplicate names distinct", () => {

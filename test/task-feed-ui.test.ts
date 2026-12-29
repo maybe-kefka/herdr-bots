@@ -1,21 +1,14 @@
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { setupHome } from "../dist/runner/index.js";
+import { api, setupHandlers, writeBot } from "./support/task-feed-ui.ts";
 import { createOfflineUi, waitFor } from "./support/offline-ui-harness.mjs";
 
 const PNG_BYTES = Buffer.concat([
   Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
   Buffer.from("task-feed-ui-png"),
 ]);
-
-function writeBot(home: string, name: string, spec: Record<string, unknown>) {
-  const dir = join(home, ".herdr-bots", "bots", name);
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, "bot.jsonc"), JSON.stringify({ mode: "rw", spawn: false, ...spec }, null, 2));
-  writeFileSync(join(dir, "AGENTS.md"), `# ${name}\n`);
-}
 
 function uploadFile(name: string, type: string, bytes: Buffer) {
   return {
@@ -26,59 +19,6 @@ function uploadFile(name: string, type: string, bytes: Buffer) {
       return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
     },
   };
-}
-
-async function setupHandlers(fixture: Awaited<ReturnType<typeof createOfflineUi>>) {
-  const { work: home, root, info } = fixture;
-  const secondPath = join(root, "herdr-second");
-  mkdirSync(secondPath, { recursive: true });
-  const second = realpathSync(secondPath);
-  setupHome({ homeDir: second });
-  writeBot(home, "router", {
-    description: "默认路由", mode: "ro",
-    taskHandler: { session: "per-task", capabilities: ["routing"] },
-  });
-  writeBot(home, "supervisor", {
-    description: "项目主管",
-    taskHandler: { session: "resident", capabilities: ["software-dev", "code-review"] },
-  });
-  writeBot(second, "router", {
-    description: "第二工作区路由", mode: "ro",
-    taskHandler: { session: "resident", capabilities: ["routing"] },
-  });
-  writeBot(second, "worker", {
-    description: "第二工作区执行者", mode: "ro",
-    taskHandler: { session: "per-task", capabilities: ["code-review"] },
-  });
-  const registered = await fetch(`${info.url}/api/workspaces/register`, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${info.token}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ home: second }),
-  });
-  assert.equal(registered.status, 200);
-  return { second };
-}
-
-async function api(
-  fixture: Awaited<ReturnType<typeof createOfflineUi>>,
-  path: string,
-  init: { method?: string; body?: unknown } = {},
-) {
-  const headers: Record<string, string> = { Authorization: `Bearer ${fixture.info.token}` };
-  let body: string | undefined;
-  if (init.body !== undefined) {
-    headers["Content-Type"] = "application/json";
-    body = JSON.stringify(init.body);
-  }
-  const response = await fetch(`${fixture.info.url}${path}`, {
-    method: init.method ?? "GET",
-    headers,
-    ...(body !== undefined ? { body } : {}),
-  });
-  const text = await response.text();
-  let json: Record<string, any> = {};
-  try { json = JSON.parse(text) as Record<string, any>; } catch { /* raw */ }
-  return { status: response.status, json, text };
 }
 
 async function openTasks(fixture: Awaited<ReturnType<typeof createOfflineUi>>) {
@@ -115,7 +55,8 @@ test("publish modal explains an empty catalog and blocks task creation", async t
   const { env } = fixture;
   await openTasks(fixture);
   const modal = await openPublish(fixture);
-  await waitFor("scan completed", () => env.findByAttribute("data-task-handler-group", "default"));
+  await waitFor("scan completed", () => modal.textContent.includes("没有可用的 Handler"));
+  assert.equal(env.findByAttribute("data-task-handler-select", "true")!.disabled, true);
   assert.match(modal.textContent, /没有可用的 Handler/);
   await setInput(env, env.findByAttribute("data-task-title-input", "true")!, "无处理器任务");
   const submit = env.findByAttribute("data-task-publish-submit", "true")!;
@@ -123,6 +64,49 @@ test("publish modal explains an empty catalog and blocks task creation", async t
   env.click(submit);
   assert.deepEqual((await api(fixture, "/api/tasks")).json.tasks, []);
   assert.equal(fixture.launchCalls.length, 0);
+});
+
+test("keyboard selection distinguishes same-name workspaces and handlers and restores the chosen source", async t => {
+  const fixture = await createOfflineUi(t);
+  const { env, work: home } = fixture;
+  const { second } = await setupHandlers(fixture, join("archive", "work"));
+  await openTasks(fixture);
+  const modal = await openPublish(fixture);
+  const trigger = modal.querySelector('[role="combobox"]')!;
+  const hint = modal.querySelector('[data-task-handler-hint]')!;
+  await waitFor("default selection", () => trigger.value === `${home}::router`);
+  assert.equal(hint.textContent, `work默认(${home}) · 默认路由 · routing`);
+  const press = (key: string) => env.fire(trigger, "keydown", { key, bubbles: true, cancelable: true });
+  const active = () => env.findById(trigger.getAttribute("aria-activedescendant"))?.getAttribute("data-handler-option");
+  press("Enter");
+  await waitFor("default highlighted", () => active() === `${home}::router`);
+  const groups = modal.querySelectorAll('[role="group"]');
+  assert.deepEqual(groups.map(group => env.findById(group.getAttribute("aria-labelledby")).textContent), [
+    `work默认(${home})`, `work(${second})`,
+  ]);
+  press("End");
+  await waitFor("last option highlighted", () => active() === `${second}::worker`);
+  press("Escape");
+  await waitFor("picker dismissed", () => trigger.getAttribute("aria-expanded") === "false");
+  assert.equal(trigger.value, `${home}::router`);
+  assert.equal(env.findByAttribute("data-task-publish-modal", "true"), modal);
+  press("ArrowDown");
+  await waitFor("next option highlighted", () => active() === `${home}::supervisor`);
+  press("ArrowDown");
+  await waitFor("other workspace highlighted", () => active() === `${second}::router`);
+  press(" ");
+  await waitFor("second router selected", () => trigger.value === `${second}::router`);
+  assert.equal(hint.textContent, `work(${second}) · 第二工作区路由 · routing`);
+  press("Escape");
+  await waitFor("publish modal dismissed", () => !env.findByAttribute("data-task-publish-modal", "true"));
+  const reopened = await openPublish(fixture);
+  await waitFor("second router restored", () => reopened.querySelector('[role="combobox"]')?.value === `${second}::router`);
+  await setInput(env, reopened.querySelector('[data-task-title-input]')!, "同名工作区");
+  env.click(reopened.querySelector('[data-task-publish-submit]')!);
+  await waitFor("task submitted", () => !env.findByAttribute("data-task-publish-modal", "true"));
+  const [task] = (await api(fixture, "/api/tasks")).json.tasks;
+  const owner = task.roles.find((role: any) => role.role === "owner" && role.active);
+  assert.deepEqual([owner.name, owner.workspace], ["router", second]);
 });
 
 test("publish modal discovers live handlers, uploads and pastes attachments and launches the chosen handler", async t => {
@@ -140,10 +124,19 @@ test("publish modal discovers live handlers, uploads and pastes attachments and 
 
   let modal = await openPublish(fixture);
   assert.match(modal.textContent, /Ctrl\+V/);
-  const handlerSelect = await waitFor("handler select", () =>
-    env.findByAttribute("data-task-handler-select", "true") as HTMLSelectElement | null);
+  const handlerSelect = await waitFor("handler selected", () => {
+    const trigger = env.findByAttribute("data-task-handler-select", "true");
+    return trigger?.value === `${home}::router` ? trigger : null;
+  });
+  assert.equal(handlerSelect.textContent, "router (ro · 按任务)");
+  env.click(handlerSelect);
   const defaultGroup = await waitFor("default handler group", () => env.findByAttribute("data-task-handler-group", "default"));
   const otherGroup = await waitFor("other handler group", () => env.findByAttribute("data-task-handler-group", "other"));
+  const defaultLabel = env.findById(defaultGroup.getAttribute("aria-labelledby")!);
+  assert.equal(defaultLabel.textContent, "work默认");
+  assert.equal(defaultLabel.querySelector("span")!.textContent, "默认");
+  assert.equal(env.findById(otherGroup.getAttribute("aria-labelledby")!).textContent, "herdr-second");
+  assert.equal(otherGroup.querySelector('[role="option"]')!.textContent, "router (ro · 常驻)");
   assert.ok(defaultGroup.querySelector(`[data-handler-option="${home}::router"]`));
   assert.ok(defaultGroup.querySelector(`[data-handler-option="${home}::supervisor"]`), "default supervisor option is grouped");
   assert.ok(otherGroup.querySelector(`[data-handler-option="${second}::worker"]`), "second workspace handler is grouped");
@@ -151,7 +144,7 @@ test("publish modal discovers live handlers, uploads and pastes attachments and 
   assert.match(modal.textContent, /选择已注册工作区的 Handler 处理此任务/);
   assert.doesNotMatch(modal.textContent, /自动路由/);
   assert.equal(handlerSelect.value, `${home}::router`, "first available handler selected");
-  assert.equal(handlerSelect.querySelectorAll("option").length, 4, "no duplicated fallback or implicit options");
+  assert.equal(modal.querySelectorAll('[role="option"]').length, 4, "no duplicated fallback or implicit options");
   env.click(env.findByAttribute("data-task-publish-close", "true")!);
   await waitFor("publish modal closed", () => env.findByAttribute("data-task-publish-modal", "true") === null);
 
@@ -160,9 +153,16 @@ test("publish modal discovers live handlers, uploads and pastes attachments and 
     taskHandler: { session: "per-task", capabilities: ["release"] },
   });
   modal = await openPublish(fixture);
+  const reopenedSelect = await waitFor("reopened handler", () => {
+    const trigger = env.findByAttribute("data-task-handler-select", "true");
+    return trigger?.value === `${home}::router` ? trigger : null;
+  });
+  env.click(reopenedSelect);
   await waitFor("fresh handler discovered on reopen", () =>
     modal.querySelector(`[data-handler-option="${second}::fresh"]`));
 
+  env.click(modal.querySelector(`[data-handler-option="${second}::worker"]`)!);
+  await waitFor("worker handler selected", () => reopenedSelect.value === `${second}::worker`);
   await setInput(env, env.findByAttribute("data-task-title-input", "true")!, "带附件任务");
   const promptInput = env.findByAttribute("data-task-prompt-input", "true")!;
   await setInput(env, promptInput, "请检查上传文件与截图");
@@ -189,11 +189,6 @@ test("publish modal discovers live handlers, uploads and pastes attachments and 
   assert.deepEqual(stagedNames, ["report.txt", "screenshot.png"]);
   assert.ok(modal.querySelector('[data-task-staged-thumb="true"]'), "staged image shows a thumbnail preview");
 
-  const reopenedSelect = env.findByAttribute("data-task-handler-select", "true") as any;
-  reopenedSelect.value = `${second}::worker`;
-  env.fire(reopenedSelect, "change", { bubbles: true });
-  await waitFor("worker handler selected", () =>
-    (env.findByAttribute("data-task-handler-select", "true") as any)?.value === `${second}::worker`);
   env.click(env.findByAttribute("data-task-publish-submit", "true")!);
   await waitFor("publish modal closed after submit", () => env.findByAttribute("data-task-publish-modal", "true") === null);
   const cardTitle = await waitFor("uploaded task card", () => env.findAll(
@@ -231,7 +226,7 @@ test("publish modal discovers live handlers, uploads and pastes attachments and 
   assert.deepEqual(Buffer.from(await served.arrayBuffer()), PNG_BYTES);
 
   modal = await openPublish(fixture);
-  const select = env.findByAttribute("data-task-handler-select", "true") as HTMLSelectElement;
+  const select = env.findByAttribute("data-task-handler-select", "true") as HTMLButtonElement;
   await waitFor("last selection restored", () => select.value === `${second}::worker`);
   writeBot(second, "worker", { description: "No longer a handler" });
   env.click(modal.querySelector('[title="重新扫描已注册工作区"]')!);
