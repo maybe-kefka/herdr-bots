@@ -1,0 +1,130 @@
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync } from "node:fs";
+import { dirname } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { memoryStores } from "./memory-stores.mjs";
+
+const kinds = {
+  case: ["troubleshooting", "case"],
+  decision: ["decisions", "decision"],
+  evicted: ["evicted-l1", "rule"],
+};
+const writeFlags = ["--lock-timeout", "2000"];
+
+function bodyText(value) {
+  const body = value.trim();
+  if (!body || body.includes("\0") || [...body].length > 1500) throw new Error("Expected 1 to 1500 characters of text.");
+  return body;
+}
+
+function singleLine(value) {
+  return value.trim() && !/[\r\n\0]/.test(value) && !value.startsWith("-");
+}
+
+export function storeOperation(home, input) {
+  if ((input.layer === "bot") !== (input.bot !== undefined)) throw new Error("Specify bot only for a private store.");
+  const [store] = memoryStores(home, input);
+  if (input.action === "verify") return { ...input, store };
+  if (input.action === "correct") {
+    if (!singleLine(input.source) || (input.topics !== undefined && !singleLine(input.topics))) {
+      throw new Error("Invalid source or topics.");
+    }
+    return { ...input, store, body: bodyText(input.statement) };
+  }
+  if (input.action === "delete") {
+    if (!/^mv2:\/\/[\w-]+(?:\/[\w-]+)+$/.test(input.uri)) throw new Error("Invalid URI for deletion.");
+    return { ...input, store };
+  }
+  const match = /^mv2:\/\/(case|decision|evicted)\/[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*$/.exec(input.uri);
+  if (!match) throw new Error("Invalid case, decision or evicted rule URI.");
+  const [track, kind] = kinds[match[1]];
+  const { title, source, scope, confidence, verifiedAt } = input;
+  if (![title, source, scope].every(singleLine)) throw new Error("Invalid provenance or title.");
+  if (!/^\d{4}-\d\d-\d\d$/.test(verifiedAt) || !Number.isFinite(Date.parse(verifiedAt)) ||
+      new Date(verifiedAt).toISOString().slice(0, 10) !== verifiedAt) throw new Error("Expected a valid verification date.");
+  const body = bodyText(input.body);
+  const tags = { source, scope, confidence, verified_at: verifiedAt };
+  if (store.bot) tags.bot = store.bot;
+  return { ...input, store, body, tags, track, kind };
+}
+
+function memvid(file, action, { args = [], body, missingUri } = {}) {
+  const json = action !== "create" && action !== "nudge";
+  const result = spawnSync("memvid", [action, file, ...(json ? ["--json"] : []), ...args], {
+    input: body, encoding: "utf8", timeout: 10000,
+  });
+  if (result.error) throw result.error;
+  if (result.status !== 0) {
+    // A transient Tantivy diagnostic can precede the final CLI error in 2.0.140.
+    if (missingUri && result.stderr.trimEnd().split(/\r?\n/).at(-1) === `Frame with uri '${missingUri}' was not found`) return null;
+    throw new Error(`memvid ${action} failed (exit ${result.status ?? result.signal}).`);
+  }
+  if (json) return JSON.parse(result.stdout);
+}
+
+function put({ store, uri, body, title, track, kind, tags }) {
+  const file = store.file;
+  const current = memvid(file, "view", { args: ["--uri", uri, "--page-size", "1500"], missingUri: uri });
+  const frame = current?.frame;
+  if (frame?.status === "active" && frame.uri === uri && frame.title === title && frame.track === track &&
+      frame.kind === kind && current.content === body && Object.entries(tags).every(([k, v]) => frame.extra_metadata?.[k] === v)) {
+    return { uri, unchanged: true };
+  }
+  const args = ["--uri", uri, "--title", title, "--track", track, "--kind", kind,
+    ...Object.entries(tags).flatMap(([key, value]) => ["--tag", `${key}=${value}`]),
+    "--no-auto-tag", "--no-extract-dates", "--no-extract-triplets", "--no-enrich", "--raw", "--dedup", "--update-existing", ...writeFlags];
+  const result = memvid(file, "put", { args, body });
+  if (result.ingested !== 1 || result.capacity_reached) throw new Error("memvid put did not ingest the case.");
+  return { uri, unchanged: false };
+}
+
+function correct({ store, body, source, topics }) {
+  const args = ["--source", source, "--boost", "2.0", ...writeFlags];
+  if (topics) args.push("--topics", topics);
+  args.push("--", body);
+  const result = memvid(store.file, "correct", { args });
+  if (result.type !== "correction") throw new Error("memvid correct failed.");
+  // 2.0.140 reports a sequence number as frame_id. Resolve the generated URI and verify ownership.
+  const [recent] = memvid(store.file, "timeline", { args: ["--reverse", "--limit", "1"] });
+  if (!recent?.uri?.startsWith("mv2://correction/")) throw new Error("Missing correction URI.");
+  const { frame } = memvid(store.file, "view", { args: ["--uri", recent.uri] });
+  if (frame.uri !== recent.uri || frame.extra_metadata?.["memvid.correction.source"] !== source ||
+      !frame.search_text?.startsWith(body + "\ntitle: ")) throw new Error("Correction mismatch.");
+  return { uri: recent.uri };
+}
+
+function remove({ store, uri }) {
+  const result = memvid(store.file, "delete", { args: ["--uri", uri, "--yes", ...writeFlags] });
+  if (result.status !== "deleted") throw new Error("memvid delete failed.");
+  return { uri };
+}
+
+async function checkWriter(file) {
+  let { locked } = memvid(file, "who");
+  if (locked === true) {
+    memvid(file, "nudge");
+    await delay(500);
+    locked = memvid(file, "who").locked;
+  }
+  if (locked !== false) throw new Error("Active memvid writer or unknown lock state.");
+}
+
+export async function writeStore(home, operation) {
+  const { action } = operation;
+  const [{ file, layer, bot }] = memoryStores(home, operation);
+  if (!existsSync(file)) {
+    if (action === "verify" || action === "delete") throw new Error("Memory store not initialized.");
+    mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+    memvid(file, "create", { args: ["--no-vector"] });
+  }
+  await checkWriter(file);
+  // Revalidate after a possible nudge before opening the store for mutation.
+  memoryStores(home, operation);
+  let result;
+  if (action === "put") result = put(operation);
+  if (action === "correct") result = correct(operation);
+  if (action === "delete") result = remove(operation);
+  const verification = memvid(file, "verify");
+  if (verification.overall_status !== "passed") throw new Error("memvid verify failed.");
+  return { action, layer, bot, ...result, verified: true };
+}
