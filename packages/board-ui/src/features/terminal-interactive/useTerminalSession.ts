@@ -1,3 +1,4 @@
+import type { Terminal } from "@xterm/xterm";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { EMPTY_MOUSE_TRACKING_STATE } from "../../shared/lib/terminal-stream.js";
 import { resolveTerminalModeView } from "./terminal-mode.js";
@@ -22,7 +23,7 @@ export function useTerminalSession({
 }) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const wrapRef = useRef<HTMLDivElement | null>(null);
-  const termRef = useRef<import("@xterm/xterm").Terminal | null>(null);
+  const termRef = useRef<Terminal | null>(null);
   const fitNowRef = useRef<(() => void) | null>(null);
   const applyFixedSizeRef = useRef<((cols: number, rows: number, mode?: "live" | "snapshot") => void) | null>(null);
   const clearFixedSizeRef = useRef<(() => void) | null>(null);

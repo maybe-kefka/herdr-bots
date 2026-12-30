@@ -1050,6 +1050,17 @@ if (command === "wait") {
 die("fake hc: unsupported command " + String(command));
 `;
 
+/**
+ * @typedef {object} FakeHcTerminal
+ * @property {string} address
+ * @property {string} name
+ * @property {string} state
+ * @property {string[]} argv
+ * @property {Record<string, string>} labels
+ * @property {string} [draftFile]
+ * @property {string} [parent]
+ */
+
 export function installFakeHc(dir) {
   const binDir = join(dir, "fake-hc-bin");
   mkdirSync(binDir, { recursive: true });

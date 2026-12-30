@@ -11,11 +11,25 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: 24
       - run: npm ci
+      - run: npm run lint
+      - name: Audit proposed changes
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if [[ -n "$BASE_REF" ]]; then
+            base="origin/$BASE_REF"
+          elif git rev-parse --verify --quiet HEAD~1 >/dev/null; then
+            base=HEAD~1
+          else
+            base=$(git hash-object -t tree --stdin </dev/null)
+          fi
+          npm run audit:diff -- --staged --base "$base"
       - run: npm run typecheck
       - run: node --test .herdr-bots/bots/curator/scripts/check-embed.ts
       - run: npm test

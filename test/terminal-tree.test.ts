@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildTerminalForest, countTreeNodes, type TerminalTreeNode } from "@herdr-bots/board-ui/shared/lib/terminal-tree";
+import { buildTerminalForest, countTreeNodes, type TerminalTreeNode, type TerminalTreeRoot, type TerminalTreeRow } from "@herdr-bots/board-ui/shared/lib/terminal-tree";
 
 interface SampleTerminal extends TerminalTreeNode {
   cwd?: string;
@@ -10,7 +10,7 @@ function terminal(address: string, group: TerminalTreeNode["group"], state: stri
   return { address, name: name ?? address, parent, group, state };
 }
 
-function addresses<T extends TerminalTreeNode>(rows: Array<{ node: { terminal: T; children: any[] } }>): string[] {
+function addresses<T extends TerminalTreeNode>(rows: TerminalTreeRoot<T>[]): string[] {
   return rows.map(root => root.node.terminal.address);
 }
 
@@ -61,7 +61,7 @@ test("breaks self cycles and multi-node cycles deterministically without droppin
   const roots = forest.active.map(root => root.node.terminal.address).sort();
   assert.deepEqual(roots, ["t-b", "t-self"]);
   const seen = new Set<string>();
-  const visit = (row: { terminal: SampleTerminal; children: any[] }) => {
+  const visit = (row: TerminalTreeRow<SampleTerminal>) => {
     assert.equal(seen.has(row.terminal.address), false, `duplicate ${row.terminal.address}`);
     seen.add(row.terminal.address);
     for (const child of row.children) visit(child);

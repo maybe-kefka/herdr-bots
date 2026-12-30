@@ -40,8 +40,8 @@ async function openPublish(fixture: Awaited<ReturnType<typeof createOfflineUi>>)
   return modal;
 }
 
-async function setInput(env: any, element: Element, value: string) {
-  (element as any).value = value;
+async function setInput(env: Awaited<ReturnType<typeof createOfflineUi>>["env"], element: Element, value: string) {
+  Object.assign(element, { value });
   env.fire(element, "input", { bubbles: true });
   await new Promise(resolve => setTimeout(resolve, 0));
 }
@@ -49,7 +49,7 @@ async function setInput(env: any, element: Element, value: string) {
 async function createTask(fixture: Awaited<ReturnType<typeof createOfflineUi>>, body: Record<string, unknown>) {
   const response = await api(fixture, "/api/tasks", { method: "POST", body });
   assert.equal(response.status, 200, response.text);
-  return response.json;
+  return response.task;
 }
 
 test("publish modal explains an empty catalog and blocks task creation", async t => {
@@ -64,7 +64,7 @@ test("publish modal explains an empty catalog and blocks task creation", async t
   const submit = env.findByAttribute("data-task-publish-submit", "true")!;
   assert.equal(submit.disabled, true);
   env.click(submit);
-  assert.deepEqual((await api(fixture, "/api/tasks")).json.tasks, []);
+  assert.deepEqual((await api(fixture, "/api/tasks")).tasks, []);
   assert.equal(fixture.launchCalls.length, 0);
 });
 
@@ -106,8 +106,8 @@ test("keyboard selection distinguishes same-name workspaces and handlers and res
   await setInput(env, reopened.querySelector('[data-task-title-input]')!, "同名工作区");
   env.click(reopened.querySelector('[data-task-publish-submit]')!);
   await waitFor("task submitted", () => !env.findByAttribute("data-task-publish-modal", "true"));
-  const [task] = (await api(fixture, "/api/tasks")).json.tasks;
-  const owner = task.roles.find((role: any) => role.role === "owner" && role.active);
+  const [task] = (await api(fixture, "/api/tasks")).tasks;
+  const owner = task.roles.find(role => role.role === "owner" && role.active);
   assert.deepEqual([owner.name, owner.workspace], ["router", second]);
 });
 
@@ -169,10 +169,10 @@ test("publish modal discovers live handlers, uploads and pastes attachments and 
   const promptInput = env.findByAttribute("data-task-prompt-input", "true")!;
   await setInput(env, promptInput, "请检查上传文件与截图");
 
-  const fileInput = env.findByAttribute("data-task-attachment-input", "true") as any;
+  const fileInput = env.findByAttribute("data-task-attachment-input", "true")!;
   assert.ok(fileInput, "publish modal exposes a file input");
   const reportText = "hello attachment\n";
-  fileInput.files = [uploadFile("report.txt", "text/plain", Buffer.from(reportText, "utf8"))];
+  Object.assign(fileInput, { files: [uploadFile("report.txt", "text/plain", Buffer.from(reportText, "utf8"))] });
   env.fire(fileInput, "change", { bubbles: true });
   await waitFor("uploaded attachment staged", () => env.findAll(
     env.root, element => element.hasAttribute("data-task-staged-attachment"),
@@ -200,15 +200,15 @@ test("publish modal discovers live handlers, uploads and pastes attachments and 
   const card = cardTitle.closest("[data-task-card]")!;
 
   const list = await api(fixture, "/api/tasks");
-  const created = (list.json.tasks as Array<Record<string, any>>).find(entry => entry.title === "带附件任务")!;
+  const created = list.tasks.find(entry => entry.title === "带附件任务")!;
   assert.ok(created);
   assert.equal(created.source, "board");
   assert.equal(created.status, "working");
   assert.deepEqual(created.files, ["att1-report.txt", "att2-screenshot.png"]);
-  const owner = created.roles.find((role: any) => role.role === "owner" && role.active);
+  const owner = created.roles.find(role => role.role === "owner" && role.active);
   assert.equal(owner.name, "worker");
   assert.equal(owner.workspace, second);
-  assert.equal(created.timeline.some((event: any) => event.kind === "owner" && event.name === "router"), false);
+  assert.equal(created.timeline.some(event => event.kind === "owner" && event.name === "router"), false);
   const launch = fixture.launchCalls.at(-1)!;
   assert.equal(launch.target, "worker");
   assert.ok(launch.args.includes("--task-id"));
@@ -241,18 +241,18 @@ test("publish modal discovers live handlers, uploads and pastes attachments and 
       && element.textContent?.trim() === "指定路由任务",
   )[0]);
   const afterRouter = await api(fixture, "/api/tasks");
-  const routed = (afterRouter.json.tasks as Array<Record<string, any>>).find(entry => entry.title === "指定路由任务")!;
+  const routed = afterRouter.tasks.find(entry => entry.title === "指定路由任务")!;
   assert.equal(routed.status, "working");
   assert.ok(!("route" in routed.timeline[0]));
-  const router = routed.roles.find((role: any) => role.role === "owner" && role.active);
+  const router = routed.roles.find(role => role.role === "owner" && role.active);
   assert.deepEqual([router.name, router.workspace], ["router", home]);
   assert.equal(fixture.launchCalls.at(-1)!.target, "router");
 
   // Client and server attachment rejections stay visible in the modal and never create a task.
   env.localStorage.getItem = () => { throw new Error("Storage blocked"); };
   modal = await openPublish(fixture);
-  const badInput = env.findByAttribute("data-task-attachment-input", "true") as any;
-  badInput.files = [uploadFile("page.html", "text/html", Buffer.from("<script></script>"))];
+  const badInput = env.findByAttribute("data-task-attachment-input", "true")!;
+  Object.assign(badInput, { files: [uploadFile("page.html", "text/html", Buffer.from("<script></script>"))] });
   env.fire(badInput, "change", { bubbles: true });
   const clientError = await waitFor("client attachment error", () => env.findByAttribute("data-task-publish-error", "true"));
   assert.match(clientError.textContent, /不支持|类型/);
@@ -266,13 +266,13 @@ test("publish modal discovers live handlers, uploads and pastes attachments and 
       throw new Error("oversized file must be rejected before reading");
     },
   };
-  badInput.files = [huge];
+  Object.assign(badInput, { files: [huge] });
   env.fire(badInput, "change", { bubbles: true });
   await waitFor("oversized error", () => /5 MiB|大小|限制/.test(
     env.findByAttribute("data-task-publish-error", "true")?.textContent ?? "",
   ));
 
-  badInput.files = [uploadFile("spoof.png", "image/png", Buffer.from("not a png"))];
+  Object.assign(badInput, { files: [uploadFile("spoof.png", "image/png", Buffer.from("not a png"))] });
   env.fire(badInput, "change", { bubbles: true });
   await waitFor("spoof staged", () => env.findAll(
     env.root, element => element.hasAttribute("data-task-staged-attachment"),
@@ -286,7 +286,7 @@ test("publish modal discovers live handlers, uploads and pastes attachments and 
   assert.match(serverError.textContent, /png|type|match/i);
   assert.ok(env.findByAttribute("data-task-publish-modal", "true"), "failed publish keeps the modal open");
   const check = await api(fixture, "/api/tasks");
-  assert.equal((check.json.tasks as Array<Record<string, any>>).some(entry => entry.title === "坏图片任务"), false);
+  assert.equal(check.tasks.some(entry => entry.title === "坏图片任务"), false);
   env.click(env.findByAttribute("data-task-publish-close", "true")!);
   await waitFor("publish modal closed after rejection", () => env.findByAttribute("data-task-publish-modal", "true") === null);
 });
@@ -405,11 +405,11 @@ test("task feed filters, live SSE updates, masonry columns, page attachments, fo
   });
   assert.match(followup.textContent, /已投递|送达|delivered/);
   const afterFollowup = await api(fixture, `/api/tasks/${imageTask.id}`);
-  const sentEvent = (afterFollowup.json.timeline as Array<Record<string, any>>).find(event =>
-    event.kind === "message" && event.channel === "user" && event.text === "请补充说明");
+  const sentEvent = afterFollowup.task.timeline.filter(event => event.kind === "message").find(event =>
+    event.channel === "user" && event.text === "请补充说明");
   assert.equal(sentEvent?.delivery, "delivered");
-  const sentLogs = fixture.fake.logs().filter((entry: any) => entry.cmd === "send-delivered");
-  assert.ok(sentLogs.some((entry: any) => String(entry.text).includes("请补充说明")));
+  const sentLogs = fixture.fake.logs().filter((entry: { cmd: string; text: string; target: string }) => entry.cmd === "send-delivered");
+  assert.ok(sentLogs.some((entry: { cmd: string; text: string; target: string }) => String(entry.text).includes("请补充说明")));
 
   env.click(env.findByAttribute("data-task-back", "true")!);
   env.click(await waitFor("text card", () => env.findByAttribute("data-task-card", plainTask.id)));
@@ -423,13 +423,13 @@ test("task feed filters, live SSE updates, masonry columns, page attachments, fo
   env.click(env.findByAttribute("data-task-done-button", "true")!);
   await waitFor("done event in timeline", () => textDetail.querySelector('[data-task-event="done"]'));
   const closed = await api(fixture, `/api/tasks/${plainTask.id}`);
-  assert.equal(closed.json.status, "done");
+  assert.equal(closed.task.status, "done");
   assert.match(env.findByAttribute("data-task-followup-submit", "true")!.textContent, /重新打开/);
   await setInput(env, env.findByAttribute("data-task-followup-input", "true")!, "重新打开继续查");
   env.click(env.findByAttribute("data-task-followup-submit", "true")!);
   await waitFor("reopened task returns to working", async () => {
     const res = await api(fixture, `/api/tasks/${plainTask.id}`);
-    return res.json.status === "working" ? res.json : null;
+    return res.task.status === "working" ? res.task : null;
   });
   env.click(env.findByAttribute("data-task-back", "true")!);
   await waitFor("feed restored", () => env.findByAttribute("data-task-feed", "true"));
@@ -449,7 +449,7 @@ test("shared resident follow-ups stay queued until the Owner selects their task"
   const followups = async () => {
     const response = await api(fixture, `/api/tasks/${second.id}`);
     assert.equal(response.status, 200, response.text);
-    const timeline: TaskTimelineEvent[] = response.json.timeline;
+    const timeline: readonly TaskTimelineEvent[] = response.task.timeline;
     return timeline.filter((event): event is TaskMessageEvent => event.kind === "message" && event.channel === "user");
   };
   const sendFollowup = async (text: string) => {
@@ -627,11 +627,11 @@ test("failed task owner launch surfaces failure state on card and detail page an
 
   const afterRetry = await api(fixture, `/api/tasks/${task.id}`);
   assert.equal(afterRetry.status, 200);
-  const owner = (afterRetry.json.roles as Array<Record<string, any>>).find(r => r.role === "owner" && r.active);
+  const owner = afterRetry.task.roles.find(r => r.role === "owner" && r.active);
   assert.equal(owner?.terminalId, "t9911");
   assert.equal(launches, 2);
 });
 
-function envCardCount(env: any): number {
+function envCardCount(env: Awaited<ReturnType<typeof createOfflineUi>>["env"]): number {
   return env.findAll(env.root, (element: Element) => element.hasAttribute("data-task-card")).length;
 }

@@ -6,8 +6,7 @@ export interface StorageLike {
 
 export function defaultUiStorage(): StorageLike | null {
   try {
-    const scope = globalThis as unknown as { localStorage?: StorageLike };
-    return scope.localStorage ?? null;
+    return globalThis.localStorage ?? null;
   } catch {
     return null;
   }

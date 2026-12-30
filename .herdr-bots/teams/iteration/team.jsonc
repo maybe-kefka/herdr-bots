@@ -11,7 +11,8 @@
         "spec-reviewer"
       ],
       "skills": [
-        "iteration-protocol"
+        "iteration-protocol",
+        "setup-quality-harness"
       ],
       "tools": [
         "check-review",
@@ -23,7 +24,8 @@
       "mode": "rw",
       "spawn": [],
       "skills": [
-        "iteration-protocol"
+        "iteration-protocol",
+        "setup-quality-harness"
       ],
       "tools": [
         "memory-search"

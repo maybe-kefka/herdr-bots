@@ -2,7 +2,7 @@ import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
-  cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync,
+  existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
@@ -162,7 +162,7 @@ test("global workspace commands share -g/--global, reject --home conflicts and o
 });
 
 test("run -g uses the invocation cwd and --cwd overrides it", t => {
-  const { root, user, project, env, bots, json } = sandbox(t);
+  const { root, user, project, bots, json } = sandbox(t);
   const meta = join(user, ".herdr-bots");
   assert.equal(bots(["setup", "-g", "--with-coordinator"]).status, 0);
   assert.equal(bots(["init", "runner-bot", "-g"], { cwd: meta }).status, 0);

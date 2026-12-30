@@ -155,7 +155,7 @@ test("directory entries prefill workspace, directory and kind and reuse the laun
   assert.ok(hoverLaunch);
   assert.equal(hoverLaunch.getAttribute("title"), "在此目录启动 Bot");
   env.click(hoverLaunch);
-  const hoverModal = await waitFor("directory hover launch modal", () => env.findByAttribute("data-quick-launch-modal", "true"));
+  await waitFor("directory hover launch modal", () => env.findByAttribute("data-quick-launch-modal", "true"));
   assert.equal(env.findByAttribute("data-quick-launch-kind", "bot").getAttribute("aria-selected"), "true");
   assert.equal(env.findByAttribute("data-quick-launch-cwd", "true").textContent.trim(), join(fixture.work, "src"));
   env.fire(env.window, "keydown", { key: "Escape", bubbles: true, cancelable: true });

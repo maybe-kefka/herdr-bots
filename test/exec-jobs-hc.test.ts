@@ -1,3 +1,4 @@
+import type { JobRecord, WaitJobResult } from "@herdr-bots/bots/runner";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -6,7 +7,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
-import { installFakeHc } from "./support/fake-hc.mjs";
+import { installFakeHc, type FakeHcTerminal } from "./support/fake-hc.mjs";
+
+type WaitPayload = JobRecord & Omit<WaitJobResult, "record">;
 
 const CLI = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "bots.mjs");
 const hcProbe = spawnSync(process.platform === "win32" ? "where" : "which", ["hc"], { encoding: "utf8" });
@@ -47,7 +50,7 @@ function createBase(t: TestContext, prefix: string) {
   mkdirSync(join(home, ".herdr-bots"), { recursive: true });
   mkdirSync(work, { recursive: true });
   const jobsDir = join(home, ".herdr-bots", "runtime", "jobs");
-  function readMeta(jobId: string): Record<string, any> {
+  function readMeta(jobId: string): JobRecord {
     return JSON.parse(readFileSync(join(jobsDir, `${jobId}.json`), "utf8"));
   }
   return { root, home, work, jobsDir, readMeta };
@@ -70,7 +73,7 @@ test("fake hc: launch args, labels, wrapper notice and notification use the mana
     CLI, "exec", "--home", fx.home, "--name", "fake job", "--scope", "scope-f", "--json", "--", ...commandArgs,
   ], { cwd: fx.work, env, encoding: "utf8", timeout: 20000 });
   assert.equal(res.status, 0, res.stderr || res.stdout);
-  const receipt = JSON.parse(res.stdout) as Record<string, any>;
+  const receipt = JSON.parse(res.stdout) as JobRecord;
   assert.equal(receipt.name, "fake job");
   assert.equal(receipt.owner, owner);
   assert.equal(receipt.scope, "scope-f");
@@ -113,7 +116,7 @@ test("fake hc: launch args, labels, wrapper notice and notification use the mana
   assert.equal(sends[0].text, `[JOB] id=${receipt.jobId} name=fake job exit=0 log=${receipt.logFile}`);
   assert.equal(sends[0].text.includes("\n"), false);
 
-  const state = fake.readState() as { terminals: Array<Record<string, any>> };
+  const state = fake.readState() as { terminals: FakeHcTerminal[] };
   const jobTerminal = state.terminals.find(entry => entry.address === receipt.hcTerminal)!;
   assert.equal(jobTerminal.labels.kind, "job");
   assert.equal(jobTerminal.labels.job, receipt.jobId);
@@ -140,7 +143,7 @@ test("fake hc: launch failures are recorded and reported without falling back", 
     CLI, "exec", "ls", "--all", "--home", fx.home, "--json",
   ], { cwd: fx.work, env, encoding: "utf8", timeout: 20000 });
   assert.equal(listed.status, 0, listed.stderr || listed.stdout);
-  const jobs = JSON.parse(listed.stdout) as Array<Record<string, any>>;
+  const jobs = JSON.parse(listed.stdout) as JobRecord[];
   assert.equal(jobs.length, 2);
   for (const job of jobs) {
     assert.equal(job.status, "failed");
@@ -163,7 +166,7 @@ test("fake hc: notification to a non-live owner records a diagnostic error", asy
     CLI, "exec", "--home", fx.home, "--json", "--", process.execPath, "-e", 'console.log("dead owner")',
   ], { cwd: fx.work, env, encoding: "utf8", timeout: 20000 });
   assert.equal(res.status, 0, res.stderr || res.stdout);
-  const receipt = JSON.parse(res.stdout) as Record<string, any>;
+  const receipt = JSON.parse(res.stdout) as JobRecord;
   const done = await waitFor("job completion with dead owner diagnostic", () => {
     const meta = fx.readMeta(receipt.jobId);
     return meta.status === "exited" && typeof meta.notifyError === "string" && meta.notifyError.length > 0 ? meta : null;
@@ -233,7 +236,7 @@ test("real hc: exec manages terminal labels, log, single-line [JOB] notice and a
       timeout: 25000,
     });
     assert.equal(launch.status, 0, launch.stderr || launch.stdout);
-    const receipt = JSON.parse(launch.stdout) as Record<string, any>;
+    const receipt = JSON.parse(launch.stdout) as JobRecord;
     assert.ok(receipt.hcTerminal && !String(receipt.hcTerminal).includes("/"));
     trackedJobs.push(receipt.hcTerminal);
     assert.equal(receipt.owner, ownerAddress);
@@ -243,7 +246,7 @@ test("real hc: exec manages terminal labels, log, single-line [JOB] notice and a
     const live = await waitFor("hc terminal labels", () => {
       const res = hc(["get", String(receipt.hcTerminal), "--json"]);
       if (res.status !== 0) return null;
-      const terminal = JSON.parse(res.stdout) as Record<string, any>;
+      const terminal = JSON.parse(res.stdout) as { address: string; parent: string; state: string; labels: Record<string, string> };
       return terminal.labels?.kind === "job" && terminal.labels?.job === receipt.jobId ? terminal : null;
     });
     assert.equal(live.state, "live");
@@ -281,7 +284,7 @@ test("real hc: exec manages terminal labels, log, single-line [JOB] notice and a
     await waitForGone(String(receipt.hcTerminal));
     const remaining = hc(["ls", "--all", "--json"]);
     assert.equal(remaining.status, 0, remaining.stderr);
-    const terminals = (JSON.parse(remaining.stdout) as { terminals?: Array<Record<string, any>> }).terminals ?? [];
+    const terminals = (JSON.parse(remaining.stdout) as { terminals?: Array<{ address: string; labels?: Record<string, string> }> }).terminals ?? [];
     assert.equal(terminals.some(terminal => terminal.address === receipt.hcTerminal), false);
     assert.equal(terminals.some(terminal => terminal.labels?.job === receipt.jobId), false);
   } finally {
@@ -312,7 +315,7 @@ test("real hc: --wait relays non-zero exit, timeout, and notification failure di
       process.execPath, "-e", 'console.log("out-line"); process.exit(5)',
     ], { HC_TERMINAL_ID: "t-not-a-real-owner" });
     assert.equal(failed.status, 5, failed.stderr || failed.stdout);
-    const failedPayload = JSON.parse(failed.stdout) as Record<string, any>;
+    const failedPayload = JSON.parse(failed.stdout) as WaitPayload;
     assert.equal(failedPayload.status, "exited");
     assert.equal(failedPayload.exitCode, 5);
     assert.equal(failedPayload.timedOut, false);
@@ -331,7 +334,7 @@ test("real hc: --wait relays non-zero exit, timeout, and notification failure di
       process.execPath, "-e", 'setTimeout(() => console.log("finished-late"), 700)',
     ], {});
     assert.equal(timedOut.status, 124, timedOut.stderr || timedOut.stdout);
-    const timeoutPayload = JSON.parse(timedOut.stdout) as Record<string, any>;
+    const timeoutPayload = JSON.parse(timedOut.stdout) as WaitPayload;
     assert.equal(timeoutPayload.timedOut, true);
     assert.equal(timeoutPayload.status, "running");
     if (timeoutPayload.hcTerminal && !timeoutPayload.hcTerminal.includes("/")) trackedJobs.push(timeoutPayload.hcTerminal);
@@ -382,7 +385,7 @@ test("fake hc: ls reconciles a stale running record whose hc terminal is gone", 
     CLI, "exec", "ls", "--all", "--home", fx.home, "--json",
   ], { cwd: fx.work, env, encoding: "utf8", timeout: 20000 });
   assert.equal(res.status, 0, res.stderr || res.stdout);
-  const jobs = JSON.parse(res.stdout) as Array<Record<string, any>>;
+  const jobs = JSON.parse(res.stdout) as JobRecord[];
   const found = jobs.find(job => job.jobId === record.jobId)!;
   assert.equal(found.status, "failed");
   assert.match(String(found.error), /hc terminal t404 not found/);

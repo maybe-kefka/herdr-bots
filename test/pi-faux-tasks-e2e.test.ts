@@ -1,3 +1,6 @@
+import { taskWorkers, type TaskOwnerRole, type TaskRecord } from "@herdr-bots/protocol/tasks";
+import { validateTaskRecord } from "@herdr-bots/protocol/task-validation";
+import { readAskItem, record, records } from "./support/board-server.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -7,8 +10,7 @@ import { dirname, join, resolve } from "node:path";
 import test from "node:test";
 import { BOARD_ENTRY, FAUX_DRIVER, hasHc, SKILL_ENTRY, waitFor } from "./support/pi-faux-harness.mjs";
 
-const activeOwner = (task: any) => (task?.roles ?? []).find((r: any) => r.role === "owner" && r.active) ?? null;
-const taskWorkers = (task: any) => (task?.roles ?? []).filter((r: any) => r.role === "worker");
+const activeOwner = (task: TaskRecord | null) => (task?.roles ?? []).find((r): r is TaskOwnerRole => r.role === "owner" && r.active) ?? null;
 
 function createIsolatedBoardFauxEnv(t: test.TestContext) {
   const root = mkdtempSync(join(tmpdir(), "hb-v2-e2e-"));
@@ -94,7 +96,7 @@ export default {
     return { logFile };
   }
 
-  function readLog(logFile: string): any[] {
+  function readLog(logFile: string): Array<{ event: string; args: string[]; status: number; stderr: string }> {
     if (!existsSync(logFile)) return [];
     return readFileSync(logFile, "utf8")
       .split(/\r?\n/)
@@ -160,12 +162,20 @@ export default {
     });
     const text = await res.text();
     assert.equal(res.headers.get("connection"), "close", "Board connections must end before the fixture reuses its port");
-    let json: any = null;
+    let json: unknown = null;
     try { json = JSON.parse(text); } catch { /* ignore */ }
     return { status: res.status, json, text };
   }
 
-  return { root, defaultWs, projWs, port, env, baseUrl, token, cli, writeScenario, readLog, hc, api };
+  async function readTask(taskId: string) {
+    const response = await api(`/api/tasks/${encodeURIComponent(taskId)}`);
+    if (response.status === 404) return null;
+    assert.equal(response.status, 200, response.text);
+    const data = record(response.json);
+    return validateTaskRecord("task" in data ? data.task : data);
+  }
+
+  return { root, defaultWs, projWs, port, env, baseUrl, token, cli, writeScenario, readLog, hc, api, readTask };
 }
 
 test("faux task E2E: Router -> cross-workspace handoff -> bound worker -> dual-synced Ask -> done", {
@@ -247,16 +257,15 @@ test("faux task E2E: Router -> cross-workspace handoff -> bound worker -> dual-s
   writeFileSync(routerGate, "go", "utf8");
 
   await waitFor(async () => {
-    const r = await fx.api(`/api/tasks/${encodeURIComponent(taskId)}`);
-    const task = r.json?.task ?? r.json;
+    const task = await fx.readTask(taskId);
     const owner = activeOwner(task);
     return owner?.name === "supervisor" && owner?.workspace === fx.projWs && task?.ownerEpoch >= 2 ? task : null;
   }, "Router handoff to projWs supervisor");
 
   const askItem = await waitFor(async () => {
     const r = await fx.api("/api/items");
-    const items = Array.isArray(r.json) ? r.json : (r.json?.items ?? []);
-    return items.find((it: any) => it.taskId === taskId && it.status === "open") ?? null;
+    const items = records(Array.isArray(r.json) ? r.json : record(r.json).items).map(readAskItem);
+    return items.find(it => it.taskId === taskId && it.status === "open") ?? null;
   }, "task-linked Ask created on Board");
 
   const answerRes = await fx.api("/api/items/submit", {
@@ -266,14 +275,13 @@ test("faux task E2E: Router -> cross-workspace handoff -> bound worker -> dual-s
   assert.equal(answerRes.status, 200, answerRes.text);
 
   const finalTask = await waitFor(async () => {
-    const r = await fx.api(`/api/tasks/${encodeURIComponent(taskId)}`);
-    const task = r.json?.task ?? r.json;
+    const task = await fx.readTask(taskId);
     return task?.status === "done" ? task : null;
   }, "task completed after Ask reply");
 
   assert.equal(activeOwner(finalTask)?.name, "supervisor");
   assert.equal(activeOwner(finalTask)?.session, "resident");
-  assert.ok(taskWorkers(finalTask).some((w: any) => w.name === "triage"));
+  assert.ok(taskWorkers(finalTask).some(w => w.name === "triage"));
   assert.ok(fx.readLog(routerLog.logFile).some((e) => e.event === "botsAction" && e.args[1] === "handoff" && e.status === 0));
   assert.ok(fx.readLog(triageLog.logFile).some((e) => e.event === "botsAction" && e.args[0] === "reply" && e.status === 0));
   await waitFor(
@@ -372,8 +380,7 @@ test("faux task E2E edges: direct skip-router, Strategy A handoff guard + --forc
   assert.ok(relaunchedTerm && relaunchedTerm !== newOwnerTerm);
 
   const closedTask = await waitFor(async () => {
-    const r = await fx.api(`/api/tasks/${encodeURIComponent(taskId)}`);
-    const task = r.json?.task ?? r.json;
+    const task = await fx.readTask(taskId);
     return task?.status === "done" ? task : null;
   }, "relaunched owner closes task");
   assert.equal(closedTask.status, "done");

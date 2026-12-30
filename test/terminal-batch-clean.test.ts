@@ -299,7 +299,7 @@ test("CLI fallback batch clean times out with per-item failure when rm keeps rep
 });
 
 test("unified-CLI mixed batch path syncs cached terminal state when RPC requests are unsent", async t => {
-  const { home, fake } = fixture(t);
+  const { fake } = fixture(t);
   seed(fake, [
     { address: "t-live", name: "mixed-live", agent: "pi", state: "live" },
     { address: "t-fin", name: "mixed-fin", agent: "bash", state: "finished", exit_code: 0 },
@@ -347,7 +347,7 @@ test("unified-CLI mixed batch path syncs cached terminal state when RPC requests
 });
 
 test("unified disconnected CLI batch path updates stale unified cache before snapshot rebuild", async t => {
-  const { home, fake } = fixture(t);
+  const { fake } = fixture(t);
   seed(fake, [{ address: "t-gone", name: "gone-one", agent: "pi", state: "live" }]);
   const env = fake.env({ ...cleanEnv(), FAKE_HC_CONNECT_FAIL: "1" });
   const live = new Map<string, Record<string, unknown>>();

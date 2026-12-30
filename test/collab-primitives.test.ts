@@ -486,7 +486,8 @@ test("bots close guards protected and unrelated terminals and reports partial fa
   assert.deepEqual(mutations(), ["rm:tF", "kill:tA", "rm:tA"]);
 
   const sibling = json(run(["close", "tS", "--json"]));
-  assert.equal((sibling as unknown as unknown[]).length, 1);
+  assert.ok(Array.isArray(sibling));
+  assert.equal(sibling.length, 1);
 });
 
 test("bots close protects active descendants, closes --tree bottom-up and handles races", t => {

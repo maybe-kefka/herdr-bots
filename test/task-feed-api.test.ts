@@ -1,3 +1,4 @@
+import { callJson } from "./support/board-server.ts";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -53,28 +54,6 @@ async function startServer(t: TestContext, options: Parameters<typeof createBoar
   const info = await controller.start();
   t.after(async () => { await controller.stop(); });
   return { controller, info };
-}
-
-async function callJson(
-  info: { url: string; token: string },
-  path: string,
-  init: { method?: string; body?: unknown } = {},
-) {
-  const headers: Record<string, string> = { Authorization: `Bearer ${info.token}` };
-  let body: string | undefined;
-  if (init.body !== undefined) {
-    headers["Content-Type"] = "application/json";
-    body = JSON.stringify(init.body);
-  }
-  const response = await fetch(`${info.url}${path}`, {
-    method: init.method ?? "GET",
-    headers,
-    ...(body !== undefined ? { body } : {}),
-  });
-  const text = await response.text();
-  let json: Record<string, any> = {};
-  try { json = JSON.parse(text) as Record<string, any>; } catch { /* non-JSON error pages */ }
-  return { status: response.status, json, text };
 }
 
 function taskDirs(home: string): string[] {
@@ -181,7 +160,7 @@ test("task publish rejects unsafe attachments, illegal ids and unregistered work
 
   const after = await callJson(info, "/api/tasks");
   assert.equal(after.status, 200, after.text);
-  assert.deepEqual(after.json.tasks, []);
+  assert.deepEqual(after.tasks, []);
   assert.equal(taskDirs(home).length, 0);
 });
 
@@ -222,9 +201,9 @@ test("task publish writes validated attachments into the task directory before l
     },
   });
   assert.equal(created.status, 200, created.text);
-  const task = created.json;
+  const task = created.task;
   assert.deepEqual(task.files, ["att1-screen-shot.png", "att2-notes.md", "att3-big.txt"]);
-  assert.equal(task.timeline.some((event: any) => event.kind === "created" && !("route" in event)), true);
+  assert.equal(task.timeline.some(event => event.kind === "created" && !("route" in event)), true);
   assert.equal(launches.length, 1);
   assert.equal(launches[0].env.BOTS_TASK_ID, task.id);
   assert.ok(launches[0].args[launches[0].args.indexOf("--task") + 1].includes(`event_id=${task.timeline[1].id} |`));
@@ -274,7 +253,7 @@ test("task publish writes validated attachments into the task directory before l
 
   const shown = await callJson(info, `/api/tasks/${task.id}`);
   assert.equal(shown.status, 200, shown.text);
-  assert.deepEqual(shown.json.files, task.files);
+  assert.deepEqual(shown.task.files, task.files);
   assert.equal(taskDirs(home).length, 1);
 });
 
@@ -297,18 +276,18 @@ test("attachment-only follow-up reopens an offline task and delivers readable fi
   const created = await callJson(info, "/api/tasks", {
     method: "POST", body: { title: "Continue later", handler: "router", attachments: [initial] },
   });
-  const path = `/api/tasks/${created.json.id}`;
+  const path = `/api/tasks/${created.task.id}`;
   const closed = await callJson(info, `${path}/done`, { method: "POST", body: {} });
-  assert.equal(closed.json.status, "done");
+  assert.equal(closed.task.status, "done");
   const body = "x".repeat(1_200_000);
   const sent = await callJson(info, `${path}/followup`, {
     method: "POST", body: { attachments: [{ ...initial, name: "补充 notes.md", data: Buffer.from(body).toString("base64") }] },
   });
   assert.equal(sent.status, 200, sent.text);
-  const { json: task } = await callJson(info, path);
+  const { task } = await callJson(info, path);
   assert.equal(task.status, "working");
   assert.deepEqual(task.files, ["att1-notes.md"]);
-  const message = task.timeline.find((event: any) => event.kind === "message");
+  const message = task.timeline.find(event => event.kind === "message");
   assert.equal(message.channel, "user");
   assert.equal(message.text, "");
   assert.equal(message.delivery, "resumed");
@@ -329,7 +308,7 @@ test("follow-up rejects invalid uploads before reopening and never serves or wri
     home, launchExecutor: () => ({ status: 0, stdout: JSON.stringify({ target: "t-9004" }), stderr: "" }),
   });
   const created = await callJson(info, "/api/tasks", { method: "POST", body: { handler: "router", title: "Check" } });
-  const path = `/api/tasks/${created.json.id}`;
+  const path = `/api/tasks/${created.task.id}`;
   const post = (body: unknown) => callJson(info, `${path}/followup`, { method: "POST", body });
   const file = { name: "note.txt", mime: "text/plain", data: TEXT_B64 };
   const before = await callJson(info, `${path}/done`, { method: "POST", body: {} });
@@ -349,15 +328,15 @@ test("follow-up rejects invalid uploads before reopening and never serves or wri
   }
   assert.deepEqual((await callJson(info, path)).json, before.json);
   const result = await callJson(info, "/api/tasks/followup", {
-    method: "POST", body: { taskId: created.json.id, text: "Read this", attachments: [file] },
+    method: "POST", body: { taskId: created.task.id, text: "Read this", attachments: [file] },
   });
   assert.equal(result.status, 200, result.text);
-  const event = result.json.timeline.find((item: any) => item.kind === "message");
+  const event = result.task.timeline.find(item => item.kind === "message");
   assert.equal(event.delivery, "failed");
   const url = `${path}/files/${event.attachments[0].storageName}`;
   assert.equal((await callJson(info, url)).text, TEXT_BYTES.toString());
   assert.equal((await fetch(info.url + url)).status, 401);
-  const dir = join(home, ".herdr-bots", "runtime", "board", "tasks", created.json.id, "files");
+  const dir = join(home, ".herdr-bots", "runtime", "board", "tasks", created.task.id, "files");
   const outside = join(root, "outside");
   renameSync(dir, outside);
   symlinkSync(outside, dir, "junction");

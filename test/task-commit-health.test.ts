@@ -68,7 +68,7 @@ test("Task Ask, answer, child creation and done yield to health while waiting fo
         assert.deepEqual(readTask(home, task.id), before);
       });
     assert.equal(response.status, 200, response.text);
-    return response.json;
+    return response;
   };
   const { item } = await post(`/api/tasks/${task.id}/asks`, {
     title: "Decide", actor: { hcTerminalId: "t1000", agent: true },
@@ -79,7 +79,7 @@ test("Task Ask, answer, child creation and done yield to health while waiting fo
   const current = readTask(home, task.id);
   assert.equal(current.status, "done");
   assert.equal(launches, 1);
-  assert.deepEqual(current.subtasks, [child.id]);
+  assert.deepEqual(current.subtasks, [child.task.id]);
   assert.deepEqual(current.timeline.filter(event => event.kind === "ask").map(event => event.status), ["answered"]);
 });
 

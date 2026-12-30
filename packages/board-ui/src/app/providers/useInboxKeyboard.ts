@@ -1,8 +1,7 @@
 import { useEffect, useRef } from "preact/hooks";
 import { itemKey } from "../../entities/ask-item/model.js";
 import { isInboxView } from "../../entities/ask-item/types.js";
-import type { BoardItem, BoardView } from "../../entities/ask-item/types.js";
-import type { SplitFile } from "../../entities/ask-item/types.js";
+import type { BoardItem, BoardView, SplitFile } from "../../entities/ask-item/types.js";
 
 export function useInboxKeyboard({
   view,

@@ -4,7 +4,10 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
+import { readJobRecord, type JobRecord, type WaitJobResult } from "@herdr-bots/bots/runner";
 import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
+
+type WaitPayload = JobRecord & Omit<WaitJobResult, "record">;
 
 const CLI = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "bots.mjs");
 
@@ -58,7 +61,7 @@ function createFixture(t: TestContext) {
       timeout: 30000,
     });
   }
-  function readMeta(jobId: string): Record<string, any> {
+  function readMeta(jobId: string): JobRecord {
     return JSON.parse(readFileSync(join(jobsDir, `${jobId}.json`), "utf8"));
   }
   return { root, home, work, jobsDir, env, cli, readMeta };
@@ -85,7 +88,7 @@ test("fallback background job preserves argv, persists log and metadata, and lis
     "--", process.execPath, "-e", script, ...args,
   ]);
   assert.equal(res.status, 0, res.stderr || res.stdout);
-  const receipt = JSON.parse(res.stdout) as Record<string, any>;
+  const receipt = JSON.parse(res.stdout) as JobRecord;
   assert.equal(receipt.name, "unit job");
   assert.equal(receipt.scope, "scope-x");
   assert.equal(receipt.hcTerminal, null);
@@ -118,7 +121,7 @@ test("fallback background job preserves argv, persists log and metadata, and lis
 
   const listed = fx.cli(["exec", "ls", "--home", fx.home, "--json"]);
   assert.equal(listed.status, 0, listed.stderr || listed.stdout);
-  const jobs = JSON.parse(listed.stdout) as Array<Record<string, any>>;
+  const jobs = JSON.parse(listed.stdout) as JobRecord[];
   const found = jobs.find(job => job.jobId === receipt.jobId);
   assert.ok(found, "ls must include the completed job");
   assert.equal(found.status, "exited");
@@ -135,7 +138,7 @@ test("fallback background job preserves argv, persists log and metadata, and lis
 
   const jsonLog = fx.cli(["exec", "log", receipt.jobId, "--tail", "1", "--home", fx.home, "--json"]);
   assert.equal(jsonLog.status, 0, jsonLog.stderr || jsonLog.stdout);
-  const logPayload = JSON.parse(jsonLog.stdout) as Record<string, any>;
+  const logPayload = JSON.parse(jsonLog.stdout) as Record<string, unknown>;
   assert.equal(logPayload.jobId, receipt.jobId);
   assert.equal(logPayload.tail, 1);
   assert.equal(logPayload.content, `${logLines[logLines.length - 1]}\n`);
@@ -150,7 +153,7 @@ test("--wait relays exit codes, log summaries, timeout and startup failures", as
     process.execPath, "-e", 'console.log("wait-ok")',
   ]);
   assert.equal(ok.status, 0, ok.stderr || ok.stdout);
-  const okPayload = JSON.parse(ok.stdout) as Record<string, any>;
+  const okPayload = JSON.parse(ok.stdout) as WaitPayload;
   assert.equal(okPayload.status, "exited");
   assert.equal(okPayload.exitCode, 0);
   assert.equal(okPayload.timedOut, false);
@@ -161,7 +164,7 @@ test("--wait relays exit codes, log summaries, timeout and startup failures", as
     process.execPath, "-e", 'console.error("boom"); process.exit(7)',
   ]);
   assert.equal(failed.status, 7, failed.stderr || failed.stdout);
-  const failedPayload = JSON.parse(failed.stdout) as Record<string, any>;
+  const failedPayload = JSON.parse(failed.stdout) as WaitPayload;
   assert.equal(failedPayload.status, "exited");
   assert.equal(failedPayload.exitCode, 7);
   assert.equal(failedPayload.timedOut, false);
@@ -172,7 +175,7 @@ test("--wait relays exit codes, log summaries, timeout and startup failures", as
     process.execPath, "-e", 'setTimeout(() => console.log("late"), 700)',
   ]);
   assert.equal(timedOut.status, 124, timedOut.stderr || timedOut.stdout);
-  const timeoutPayload = JSON.parse(timedOut.stdout) as Record<string, any>;
+  const timeoutPayload = JSON.parse(timedOut.stdout) as WaitPayload;
   assert.equal(timeoutPayload.timedOut, true);
   assert.equal(timeoutPayload.status, "running");
   assert.equal(timeoutPayload.jobId, timeoutPayload.jobId);
@@ -191,11 +194,19 @@ test("--wait relays exit codes, log summaries, timeout and startup failures", as
     "exec", "--wait", "--home", fx.home, "--json", "--", join(fx.root, "definitely-missing-command"),
   ]);
   assert.equal(missing.status, 1, missing.stderr || missing.stdout);
-  const missingPayload = JSON.parse(missing.stdout) as Record<string, any>;
+  const missingPayload = JSON.parse(missing.stdout) as Record<string, unknown>;
   assert.equal(missingPayload.status, "failed");
   assert.equal(missingPayload.exitCode, null);
   assert.equal(missingPayload.timedOut, false);
   assert.match(String(missingPayload.error), /spawn failed|ENOENT/);
+});
+
+test("job metadata requires a complete record beyond the job ID and status", t => {
+  const { jobsDir } = createFixture(t);
+  mkdirSync(jobsDir, { recursive: true });
+  const jobId = "jpartial";
+  writeFileSync(join(jobsDir, `${jobId}.json`), JSON.stringify({ jobId, status: "running" }));
+  assert.equal(readJobRecord(jobsDir, jobId), null);
 });
 
 test("ls filters by the recent window, supports --all, and reconciles stale running records", t => {
@@ -250,14 +261,14 @@ test("ls filters by the recent window, supports --all, and reconciles stale runn
 
   const defaultList = fx.cli(["exec", "ls", "--home", fx.home, "--json"]);
   assert.equal(defaultList.status, 0, defaultList.stderr || defaultList.stdout);
-  const ids = (JSON.parse(defaultList.stdout) as Array<Record<string, any>>).map(job => job.jobId);
+  const ids = (JSON.parse(defaultList.stdout) as JobRecord[]).map(job => job.jobId);
   assert.ok(ids.includes(recent.jobId));
   assert.ok(ids.includes(stale.jobId));
   assert.equal(ids.includes(oldFinished.jobId), false, "records outside the 24h window are hidden without --all");
 
   const allList = fx.cli(["exec", "ls", "--all", "--home", fx.home, "--json"]);
   assert.equal(allList.status, 0, allList.stderr || allList.stdout);
-  const all = JSON.parse(allList.stdout) as Array<Record<string, any>>;
+  const all = JSON.parse(allList.stdout) as JobRecord[];
   assert.ok(all.some(job => job.jobId === oldFinished.jobId));
   const reconciled = all.find(job => job.jobId === stale.jobId)!;
   assert.equal(reconciled.status, "failed");
@@ -284,7 +295,7 @@ test("concurrent launches keep per-job metadata atomic and logs complete", async
   const receipts = await Promise.all(children);
   const jobs = receipts.map((receipt, index) => {
     assert.equal(receipt.status, 0, `job ${index}: ${receipt.stderr}`);
-    return JSON.parse(receipt.stdout) as Record<string, any>;
+    return JSON.parse(receipt.stdout) as JobRecord;
   });
   assert.equal(new Set(jobs.map(job => job.jobId)).size, count);
   await waitFor("all concurrent jobs to finish", () => {
@@ -311,7 +322,7 @@ test("-g resolves the personal workspace and --home conflicts with -g", async t 
     "exec", "-g", "--json", "--", process.execPath, "-e", 'console.log("global ok")',
   ], env);
   assert.equal(started.status, 0, started.stderr || started.stdout);
-  const receipt = JSON.parse(started.stdout) as Record<string, any>;
+  const receipt = JSON.parse(started.stdout) as JobRecord;
   assert.ok(receipt.logFile.startsWith(join(globalHome, ".herdr-bots", "runtime", "jobs")));
   await waitFor("global job completion", () => {
     const meta = JSON.parse(readFileSync(receipt.logFile.replace(/\.log$/, ".json"), "utf8"));
@@ -319,10 +330,10 @@ test("-g resolves the personal workspace and --home conflicts with -g", async t 
   });
   const listed = fx.cli(["exec", "ls", "-g", "--json"], env);
   assert.equal(listed.status, 0, listed.stderr || listed.stdout);
-  assert.ok((JSON.parse(listed.stdout) as Array<Record<string, any>>).some(job => job.jobId === receipt.jobId));
+  assert.ok((JSON.parse(listed.stdout) as JobRecord[]).some(job => job.jobId === receipt.jobId));
   const globalLog = fx.cli(["exec", "log", receipt.jobId, "-g", "--json"], env);
   assert.equal(globalLog.status, 0, globalLog.stderr || globalLog.stdout);
-  assert.match(String((JSON.parse(globalLog.stdout) as Record<string, any>).content), /global ok/);
+  assert.match(String((JSON.parse(globalLog.stdout) as Record<string, unknown>).content), /global ok/);
   const conflict = fx.cli(["exec", "ls", "--home", fx.home, "-g", "--json"]);
   assert.equal(conflict.status, 1);
   assert.match(conflict.stderr, /Choose either --home or --global/);
@@ -355,7 +366,7 @@ test("invalid arguments, missing logs and missing jobs fail without fake success
 
   const stop = fx.cli(["exec", "stop", "jmissing01", "--home", fx.home, "--json"]);
   assert.equal(stop.status, 1);
-  const stopPayload = JSON.parse(stop.stdout) as Record<string, any>;
+  const stopPayload = JSON.parse(stop.stdout) as Record<string, unknown>;
   assert.equal(stopPayload.ok, false);
   assert.match(String(stopPayload.error), /Job not found/);
   const stopPlain = fx.cli(["exec", "stop", "jmissing01", "--home", fx.home]);
@@ -369,7 +380,7 @@ test("fallback notification failure is recorded in metadata instead of silently 
     "exec", "--home", fx.home, "--json", "--", process.execPath, "-e", 'console.log("no owner path")',
   ], { HC_TERMINAL_ID: "t999dead" });
   assert.equal(started.status, 0, started.stderr || started.stdout);
-  const receipt = JSON.parse(started.stdout) as Record<string, any>;
+  const receipt = JSON.parse(started.stdout) as JobRecord;
   assert.equal(receipt.owner, "t999dead");
   const done = await waitFor("job completion with notification diagnostics", () => {
     const meta = fx.readMeta(receipt.jobId);
@@ -387,7 +398,7 @@ test("logs stream live while the job runs and unrequested signal exits are recor
     process.execPath, "-e", 'console.log("live-line"); setTimeout(() => {}, 700)',
   ]);
   assert.equal(live.status, 0, live.stderr || live.stdout);
-  const receipt = JSON.parse(live.stdout) as Record<string, any>;
+  const receipt = JSON.parse(live.stdout) as JobRecord;
   await waitFor("live log output before exit", () => {
     if (!existsSync(receipt.logFile)) return false;
     const text = readFileSync(receipt.logFile, "utf8");
@@ -397,7 +408,7 @@ test("logs stream live while the job runs and unrequested signal exits are recor
   assert.equal(running.status, "running");
   const whileRunning = fx.cli(["exec", "ls", "--home", fx.home, "--json"]);
   assert.equal(whileRunning.status, 0, whileRunning.stderr || whileRunning.stdout);
-  assert.ok((JSON.parse(whileRunning.stdout) as Array<Record<string, any>>)
+  assert.ok((JSON.parse(whileRunning.stdout) as JobRecord[])
     .some(job => job.jobId === receipt.jobId && job.status === "running"));
   await waitFor("running job completion", () => {
     const meta = fx.readMeta(receipt.jobId);
@@ -409,7 +420,7 @@ test("logs stream live while the job runs and unrequested signal exits are recor
     process.execPath, "-e", 'process.kill(process.pid, "SIGTERM")',
   ]);
   assert.equal(signalled.status, 143, signalled.stderr || signalled.stdout);
-  const payload = JSON.parse(signalled.stdout) as Record<string, any>;
+  const payload = JSON.parse(signalled.stdout) as WaitPayload;
   assert.equal(payload.status, "failed");
   assert.equal(payload.signal, "SIGTERM");
   assert.equal(payload.exitCode, null);
@@ -423,7 +434,7 @@ test("-- separates a command named ls from the exec ls subcommand", {
   writeFileSync(join(fx.work, "command-called-ls.txt"), "data");
   const res = fx.cli(["exec", "--home", fx.home, "--cwd", fx.work, "--wait", "--json", "--", "ls", "-1"]);
   assert.equal(res.status, 0, res.stderr || res.stdout);
-  const payload = JSON.parse(res.stdout) as Record<string, any>;
+  const payload = JSON.parse(res.stdout) as WaitPayload;
   assert.match(String(payload.logTail), /command-called-ls\.txt/);
   const subcommand = fx.cli(["exec", "ls", "--home", fx.home, "--json"]);
   assert.equal(subcommand.status, 0, subcommand.stderr || subcommand.stdout);
@@ -437,7 +448,7 @@ test("log --tail handles zero, exact and oversized tails", async t => {
     process.execPath, "-e", 'console.log("l1"); console.log("l2"); console.log("l3")',
   ]);
   assert.equal(res.status, 0, res.stderr || res.stdout);
-  const payload = JSON.parse(res.stdout) as Record<string, any>;
+  const payload = JSON.parse(res.stdout) as WaitPayload;
   const zero = fx.cli(["exec", "log", payload.jobId, "--tail", "0", "--home", fx.home]);
   assert.equal(zero.status, 0, zero.stderr);
   assert.equal(zero.stdout, "");
@@ -473,7 +484,7 @@ exit 1
     "exec", "--home", fx.home, "--json", "--", process.execPath, "-e", 'console.log("fast-done")',
   ], { HC_TERMINAL_ID: "t-owner", PATH: path, SLOW_HC_MARKER: marker });
   assert.equal(res.status, 0, res.stderr || res.stdout);
-  const receipt = JSON.parse(res.stdout) as Record<string, any>;
+  const receipt = JSON.parse(res.stdout) as JobRecord;
   await waitFor("notification start marker", () => existsSync(marker));
   const duringNotification = fx.readMeta(receipt.jobId);
   assert.equal(duringNotification.status, "exited", "terminal state must be visible while notification blocks");
@@ -548,6 +559,7 @@ if (!res) process.exit(3);`;
   })));
   assert.deepEqual(codes, Array(workers).fill(0));
   const final = fx.readMeta(jobId);
+  assert.ok("count" in final);
   assert.equal(final.count, workers, "every concurrent writer must read the latest committed record");
   assert.equal(existsSync(lockDir), false, "lock must be released");
 });

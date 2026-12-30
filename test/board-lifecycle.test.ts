@@ -200,7 +200,7 @@ test("passive reclamation removes PID-only and hcTerminal leases while the servi
   assert.equal(readBoardServerInfo(hcHome), null);
 });
 
-test("passive reclamation falls back to PID liveness when hc is disabled or unavailable", async t => {
+test("passive reclamation falls back to PID liveness when hc is disabled or unavailable", async () => {
   for (const mode of ["disabled", "unavailable"] as const) {
     const root = mkdtempSync(join(tmpdir(), "hb-board-reclaim-"));
     const home = join(root, "home");

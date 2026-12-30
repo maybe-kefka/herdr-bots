@@ -111,7 +111,7 @@ test("bots skills ls/read share resolve filters and reject traversal, symlinks a
 });
 
 test("bots tools ls/show/run enforce ro, local overrides, schema validation and input styles", async t => {
-  const { root, home, repo, meta, botDir, bots, json, sessionEnv, writeConfig } = fixture(t);
+  const { home, repo, meta, botDir, bots, json, sessionEnv, writeConfig } = fixture(t);
   writeTool(join(botDir, "tools", "echo.ts"), `
 export default (s) => ({
   name: "echo",
@@ -406,7 +406,7 @@ test("team role tools assign team and role layers while unassigned team tools st
 });
 
 test("config validation, offline tool.d.ts refresh, resolve preview and doctor tool checks stay consistent", async t => {
-  const { root, home, repo, meta, botDir, bots, json, sessionEnv, writeConfig } = fixture(t);
+  const { root, home, repo, meta, botDir, bots, json, writeConfig } = fixture(t);
   writeTool(join(botDir, "tools", "echo.ts"), "export default { name: \"echo\", description: \"Echo tool\", mode: \"ro\", inputSchema: { type: \"object\", properties: { message: { type: \"string\" } }, required: [\"message\"] }, run: (input) => String(input.message) };\n");
   writeTool(join(botDir, "tools", "write.mjs"), "export default { name: \"write\", description: \"Write tool\", mode: \"rw\", inputSchema: { type: \"object\" }, run: () => \"ok\" };\n");
   const skillDir = join(botDir, "skills", "demo");
@@ -554,7 +554,7 @@ test("doctor reports controlled tool path failures as isolated checks", t => {
 });
 
 test("session mode default and relative peer identity match launch preview", t => {
-  const { root, home, repo, botDir, bots, json, writeConfig } = fixture(t);
+  const { root, home, repo, botDir, json, writeConfig } = fixture(t);
   writeTool(join(botDir, "tools", "rw_tool.mjs"), "export default { name: \"rw_tool\", description: \"RW tool\", mode: \"rw\", inputSchema: { type: \"object\" }, run: () => \"rw-ok\" };\n");
   writeFileSync(join(botDir, "bot.jsonc"), JSON.stringify({ mode: "ro" }));
   const plan = json(["resolve", "worker", "--home", home, "--cwd", repo, "--mode", "rw"], { env: baseEnv() });

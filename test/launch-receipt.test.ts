@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
 import { readBoardServerInfo } from "@herdr-bots/board/store";
 import { stopBoard } from "@herdr-bots/board/lifecycle";
-import { installFakeHc } from "./support/fake-hc.mjs";
+import { installFakeHc, type FakeHcTerminal } from "./support/fake-hc.mjs";
 
 const BOARD = join(PACKAGE_ROOT, "skills/herdr-bots/scripts/board.mjs");
 const CLI = join(PACKAGE_ROOT, "skills/herdr-bots/scripts/bots.mjs");
@@ -81,7 +81,7 @@ test("background JSON receipts distinguish interactive targets and async watcher
         if (withTask) args.push("--async", "--task", "check receipt", "--scope", "receipt");
         args.push("--json");
         const output = fx.ok(args, { FAKE_HC_RUN_SKIP_EXEC: "1" });
-        const receipt = JSON.parse(output) as Record<string, any>;
+        const receipt = JSON.parse(output) as Record<string, unknown> & { launch: { cli: string } };
         ids.push(String(receipt.target));
         if (receipt.watcher) ids.push(String(receipt.watcher));
         assert.equal(receipt.ok, true);
@@ -105,7 +105,7 @@ test("background JSON receipts distinguish interactive targets and async watcher
           assert.equal(Object.hasOwn(receipt, "files"), false);
         }
 
-        const state = fx.fake.readState() as { terminals: Array<Record<string, any>> };
+        const state = fx.fake.readState() as { terminals: FakeHcTerminal[] };
         const target = state.terminals.find(terminal => terminal.address === receipt.target);
         assert.ok(target, `missing target terminal ${receipt.target}`);
         assert.equal(target.name, name);
@@ -155,11 +155,11 @@ test("read-only team JSON receipt keeps ro and rejects widening while launch fai
     const name = "hb-receipt-review";
     const receipt = JSON.parse(fx.ok([
       "team", "run", "review", "--home", fx.home, "--cwd", fx.work, "--bg", "--name", name, "--json",
-    ], { FAKE_HC_RUN_SKIP_EXEC: "1" })) as Record<string, any>;
+    ], { FAKE_HC_RUN_SKIP_EXEC: "1" })) as Record<string, unknown>;
     ids.push(String(receipt.target));
     assert.equal(receipt.mode, "ro");
     assert.equal(receipt.team, "review");
-    const target = (fx.fake.readState() as { terminals: Array<Record<string, any>> }).terminals
+    const target = (fx.fake.readState() as { terminals: FakeHcTerminal[] }).terminals
       .find(terminal => terminal.address === receipt.target);
     assert.ok(target);
     assert.equal(target.labels.mode, "ro");
@@ -213,7 +213,7 @@ test("only Board launches mount a running service and expose its URL and parent"
     assert.ok(!terminal.argv.some((arg: string) => arg.startsWith("BOTS_BOARD_URL=")));
     const receipt = JSON.parse(fx.ok([
       "launch", "helper", "--home", fx.home, "--cwd", fx.work, "--bg", "--name", name, "--json",
-    ], {}, BOARD)) as Record<string, any>;
+    ], {}, BOARD)) as Record<string, unknown> & { board: Record<string, unknown> };
     assert.equal(receipt.ok, true);
     assert.equal(receipt.watcher, null);
     assert.equal(receipt.board.enabled, true);

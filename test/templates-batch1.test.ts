@@ -25,8 +25,8 @@ function temp(t: TestContext, prefix = "hb-templates-") {
   return root;
 }
 
-function manifest(path: string): Record<string, any> {
-  return readJsoncFile<Record<string, any>>(path);
+function manifest(path: string): Record<string, unknown> {
+  return readJsoncFile<Record<string, unknown>>(path);
 }
 
 test("exactly five built-in templates exist, console is removed and manifests match Batch 1", () => {

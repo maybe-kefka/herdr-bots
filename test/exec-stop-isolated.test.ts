@@ -1,3 +1,4 @@
+import type { JobRecord } from "@herdr-bots/bots/runner";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -14,7 +15,7 @@ test("fallback stop terminates an owned direct job gracefully and keeps its log"
     process.execPath, "-e", 'process.stdout.write("direct-start\\n"); setInterval(() => {}, 1000);',
   ], { HC_TERMINAL_ID: "t-owner-a" });
   assert.equal(started.status, 0, started.stderr || started.stdout);
-  const receipt = JSON.parse(started.stdout) as Record<string, any>;
+  const receipt = JSON.parse(started.stdout) as JobRecord;
   const running = await waitFor("running direct job", () => {
     const meta = fx.readMeta(receipt.jobId);
     if (meta.status !== "running" || !meta.supervisorPid || !meta.pid) return null;
@@ -23,7 +24,7 @@ test("fallback stop terminates an owned direct job gracefully and keeps its log"
   });
   const stopped = fx.cli(["exec", "stop", receipt.jobId, "--home", fx.home, "--json"], { HC_TERMINAL_ID: "t-owner-a" });
   assert.equal(stopped.status, 0, stopped.stderr || stopped.stdout);
-  const payload = JSON.parse(stopped.stdout) as Record<string, any>;
+  const payload = JSON.parse(stopped.stdout) as Record<string, unknown>;
   assert.equal(payload.jobId, receipt.jobId);
   assert.equal(payload.stopped, true);
   assert.equal(payload.previousStatus, "running");
@@ -43,7 +44,7 @@ test("fallback stop terminates an owned direct job gracefully and keeps its log"
 
   const again = fx.cli(["exec", "stop", receipt.jobId, "--home", fx.home, "--json"], { HC_TERMINAL_ID: "t-owner-a" });
   assert.equal(again.status, 1);
-  const againPayload = JSON.parse(again.stdout) as Record<string, any>;
+  const againPayload = JSON.parse(again.stdout) as Record<string, unknown>;
   assert.equal(againPayload.ok, false);
   assert.match(String(againPayload.error), /already stopped|not running/i);
 });
@@ -55,7 +56,7 @@ test("fallback stop rejects cross-session, missing owner and remote ownership wi
     process.execPath, "-e", 'process.stdout.write("owned-job\\n"); setInterval(() => {}, 1000);',
   ], { HC_TERMINAL_ID: "t-owner-a" });
   assert.equal(started.status, 0, started.stderr || started.stdout);
-  const receipt = JSON.parse(started.stdout) as Record<string, any>;
+  const receipt = JSON.parse(started.stdout) as JobRecord;
   const running = await waitFor("running owned job", () => {
     const meta = fx.readMeta(receipt.jobId);
     if (meta.status !== "running" || !meta.supervisorPid || !meta.pid) return null;
@@ -65,18 +66,18 @@ test("fallback stop rejects cross-session, missing owner and remote ownership wi
   try {
     const wrong = fx.cli(["exec", "stop", receipt.jobId, "--home", fx.home, "--json"], { HC_TERMINAL_ID: "t-owner-b" });
     assert.equal(wrong.status, 1);
-    assert.match(String((JSON.parse(wrong.stdout) as Record<string, any>).error), /belongs to t-owner-a/);
+    assert.match(String((JSON.parse(wrong.stdout) as Record<string, unknown>).error), /belongs to t-owner-a/);
     assert.equal(fx.readMeta(receipt.jobId).status, "running");
     assert.equal(alive(running.pid), true);
 
     const missing = fx.cli(["exec", "stop", receipt.jobId, "--home", fx.home, "--json"]);
     assert.equal(missing.status, 1);
-    assert.match(String((JSON.parse(missing.stdout) as Record<string, any>).error), /HC_TERMINAL_ID|owner/i);
+    assert.match(String((JSON.parse(missing.stdout) as Record<string, unknown>).error), /HC_TERMINAL_ID|owner/i);
     assert.equal(fx.readMeta(receipt.jobId).status, "running");
 
     const remote = fx.cli(["exec", "stop", receipt.jobId, "--home", fx.home, "--json"], { HC_TERMINAL_ID: "remote/t1" });
     assert.equal(remote.status, 1);
-    assert.match(String((JSON.parse(remote.stdout) as Record<string, any>).error), /remote/i);
+    assert.match(String((JSON.parse(remote.stdout) as Record<string, unknown>).error), /remote/i);
     assert.equal(fx.readMeta(receipt.jobId).status, "running");
     assert.equal(alive(running.pid), true);
 
@@ -94,7 +95,7 @@ test("fallback stop rejects cross-session, missing owner and remote ownership wi
     process.execPath, "-e", 'process.stdout.write("unowned-job\\n"); setInterval(() => {}, 1000);',
   ]);
   assert.equal(unownedStart.status, 0, unownedStart.stderr || unownedStart.stdout);
-  const unowned = JSON.parse(unownedStart.stdout) as Record<string, any>;
+  const unowned = JSON.parse(unownedStart.stdout) as JobRecord;
   const unownedMeta = await waitFor("running unowned job", () => {
     const meta = fx.readMeta(unowned.jobId);
     return meta.status === "running" && meta.supervisorPid && meta.pid ? meta : null;
@@ -102,7 +103,7 @@ test("fallback stop rejects cross-session, missing owner and remote ownership wi
   try {
     const denied = fx.cli(["exec", "stop", unowned.jobId, "--home", fx.home, "--json"], { HC_TERMINAL_ID: "t-owner-a" });
     assert.equal(denied.status, 1);
-    assert.match(String((JSON.parse(denied.stdout) as Record<string, any>).error), /no.*owner|owner/i);
+    assert.match(String((JSON.parse(denied.stdout) as Record<string, unknown>).error), /no.*owner|owner/i);
     assert.equal(fx.readMeta(unowned.jobId).status, "running");
     assert.equal(alive(unownedMeta.pid), true);
   } finally {
@@ -116,24 +117,24 @@ test("stop rejects invalid ids, missing records, already-ended and stale records
   for (const badId of ["../escape", "bad/slash", "ok id", ".hidden"]) {
     const res = fx.cli(["exec", "stop", badId, "--home", fx.home, "--json"], { HC_TERMINAL_ID: "t1" });
     assert.equal(res.status, 1);
-    assert.match(String((JSON.parse(res.stdout) as Record<string, any>).error), /Invalid job id/);
+    assert.match(String((JSON.parse(res.stdout) as Record<string, unknown>).error), /Invalid job id/);
   }
   const missing = fx.cli(["exec", "stop", "jmissing01", "--home", fx.home, "--json"], { HC_TERMINAL_ID: "t1" });
   assert.equal(missing.status, 1);
-  assert.match(String((JSON.parse(missing.stdout) as Record<string, any>).error), /Job not found/);
+  assert.match(String((JSON.parse(missing.stdout) as Record<string, unknown>).error), /Job not found/);
 
   const exited = baseRecord(fx.jobsDir, { jobId: "jalreadydone", status: "exited", exitCode: 0, finishedAt: new Date().toISOString() });
   fx.writeMeta(exited);
   const ended = fx.cli(["exec", "stop", exited.jobId, "--home", fx.home, "--json"], { HC_TERMINAL_ID: "t1" });
   assert.equal(ended.status, 1);
-  assert.match(String((JSON.parse(ended.stdout) as Record<string, any>).error), /already exited|not running/);
+  assert.match(String((JSON.parse(ended.stdout) as Record<string, unknown>).error), /already exited|not running/);
   assert.equal(fx.readMeta(exited.jobId).status, "exited");
 
   const stale = baseRecord(fx.jobsDir, { jobId: "jstaledirect", pid: 999999, supervisorPid: 999998 });
   fx.writeMeta(stale);
   const reconciled = fx.cli(["exec", "stop", stale.jobId, "--home", fx.home, "--json"], { HC_TERMINAL_ID: "t1" });
   assert.equal(reconciled.status, 1);
-  assert.match(String((JSON.parse(reconciled.stdout) as Record<string, any>).error), /no longer running|not running|stale/i);
+  assert.match(String((JSON.parse(reconciled.stdout) as Record<string, unknown>).error), /no longer running|not running|stale/i);
   const staleOnDisk = fx.readMeta(stale.jobId);
   assert.equal(staleOnDisk.status, "failed");
   assert.match(String(staleOnDisk.error), /reconciled stale running job/);
@@ -142,7 +143,7 @@ test("stop rejects invalid ids, missing records, already-ended and stale records
   fx.writeMeta(remoteOwner);
   const remoteRes = fx.cli(["exec", "stop", remoteOwner.jobId, "--home", fx.home, "--json"], { HC_TERMINAL_ID: "t1" });
   assert.equal(remoteRes.status, 1);
-  assert.match(String((JSON.parse(remoteRes.stdout) as Record<string, any>).error), /remote/i);
+  assert.match(String((JSON.parse(remoteRes.stdout) as Record<string, unknown>).error), /remote/i);
   assert.equal(fx.readMeta(remoteOwner.jobId).status, "running");
 });
 
@@ -164,10 +165,10 @@ function createFakeFixture(t: TestContext) {
       timeout: 20000,
     });
   }
-  function writeMeta(record: Record<string, any>): void {
+  function writeMeta(record: JobRecord): void {
     writeFileSync(join(jobsDir, `${record.jobId}.json`), `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600 });
   }
-  function readMeta(jobId: string): Record<string, any> {
+  function readMeta(jobId: string): JobRecord {
     return JSON.parse(readFileSync(join(jobsDir, `${jobId}.json`), "utf8"));
   }
   return { root, home, work, jobsDir, fake, cli, readMeta, writeMeta };
@@ -191,45 +192,45 @@ test("fake hc stop verifies ownership and target identity before any kill", t =>
   fx.writeMeta(base);
   const wrongCaller = fx.cli(["exec", "stop", jobId, "--home", fx.home, "--json"], "t2");
   assert.equal(wrongCaller.status, 1);
-  assert.match(String((JSON.parse(wrongCaller.stdout) as Record<string, any>).error), /belongs to t1/);
+  assert.match(String((JSON.parse(wrongCaller.stdout) as Record<string, unknown>).error), /belongs to t1/);
   const noCaller = fx.cli(["exec", "stop", jobId, "--home", fx.home, "--json"], undefined);
   assert.equal(noCaller.status, 1);
-  assert.match(String((JSON.parse(noCaller.stdout) as Record<string, any>).error), /HC_TERMINAL_ID|owner/i);
+  assert.match(String((JSON.parse(noCaller.stdout) as Record<string, unknown>).error), /HC_TERMINAL_ID|owner/i);
   const remoteCaller = fx.cli(["exec", "stop", jobId, "--home", fx.home, "--json"], "remote/t1");
   assert.equal(remoteCaller.status, 1);
-  assert.match(String((JSON.parse(remoteCaller.stdout) as Record<string, any>).error), /remote/i);
+  assert.match(String((JSON.parse(remoteCaller.stdout) as Record<string, unknown>).error), /remote/i);
 
   const wrongIdentity = fx.cli(["exec", "stop", jobId, "--home", fx.home, "--json"], "t1");
   assert.equal(wrongIdentity.status, 1);
-  assert.match(String((JSON.parse(wrongIdentity.stdout) as Record<string, any>).error), /identity|does not match|refus/i);
-  assert.equal(fx.fake.readState().terminals.find((entry: any) => entry.address === "t40")?.state, "live");
+  assert.match(String((JSON.parse(wrongIdentity.stdout) as Record<string, unknown>).error), /identity|does not match|refus/i);
+  assert.equal(fx.fake.readState().terminals.find((entry: { address: string }) => entry.address === "t40")?.state, "live");
   assert.equal(fx.readMeta(jobId).status, "running");
 
   const protectedRec = baseRecord(fx.jobsDir, { jobId, owner: "t1", hcTerminal: "t41" });
   fx.writeMeta(protectedRec);
   const protectedRes = fx.cli(["exec", "stop", jobId, "--home", fx.home, "--json"], "t1");
   assert.equal(protectedRes.status, 1);
-  assert.match(String((JSON.parse(protectedRes.stdout) as Record<string, any>).error), /identity|does not match|refus/i);
-  assert.equal(fx.fake.readState().terminals.find((entry: any) => entry.address === "t41")?.state, "live");
+  assert.match(String((JSON.parse(protectedRes.stdout) as Record<string, unknown>).error), /identity|does not match|refus/i);
+  assert.equal(fx.fake.readState().terminals.find((entry: { address: string }) => entry.address === "t41")?.state, "live");
 
   const remoteTarget = baseRecord(fx.jobsDir, { jobId, owner: "t1", hcTerminal: "machine/t9" });
   fx.writeMeta(remoteTarget);
   const remoteTargetRes = fx.cli(["exec", "stop", jobId, "--home", fx.home, "--json"], "t1");
   assert.equal(remoteTargetRes.status, 1);
-  assert.match(String((JSON.parse(remoteTargetRes.stdout) as Record<string, any>).error), /remote/i);
+  assert.match(String((JSON.parse(remoteTargetRes.stdout) as Record<string, unknown>).error), /remote/i);
 
   const missingTarget = baseRecord(fx.jobsDir, { jobId, owner: "t1", hcTerminal: "t404" });
   fx.writeMeta(missingTarget);
   const missingRes = fx.cli(["exec", "stop", jobId, "--home", fx.home, "--json"], "t1");
   assert.equal(missingRes.status, 1);
-  assert.match(String((JSON.parse(missingRes.stdout) as Record<string, any>).error), /no longer running|not running|not found/i);
+  assert.match(String((JSON.parse(missingRes.stdout) as Record<string, unknown>).error), /no longer running|not running|not found/i);
   assert.equal(fx.readMeta(jobId).status, "failed");
 
   const finishedTarget = baseRecord(fx.jobsDir, { jobId, owner: "t1", hcTerminal: "t42" });
   fx.writeMeta(finishedTarget);
   const finishedRes = fx.cli(["exec", "stop", jobId, "--home", fx.home, "--json"], "t1");
   assert.equal(finishedRes.status, 1);
-  assert.match(String((JSON.parse(finishedRes.stdout) as Record<string, any>).error), /no longer running|not running|finished/i);
+  assert.match(String((JSON.parse(finishedRes.stdout) as Record<string, unknown>).error), /no longer running|not running|finished/i);
   assert.equal(fx.readMeta(jobId).status, "failed");
 
   const kills = fx.fake.logs().filter((entry: { cmd: string }) => entry.cmd === "kill");
@@ -259,7 +260,7 @@ setInterval(() => {}, 1000);
     }));
     const stopped = fx.cli(["exec", "stop", jobId, "--home", fx.home, "--json"], { HC_TERMINAL_ID: "t1" });
     assert.equal(stopped.status, 0, stopped.stderr || stopped.stdout);
-    const payload = JSON.parse(stopped.stdout) as Record<string, any>;
+    const payload = JSON.parse(stopped.stdout) as Record<string, unknown>;
     assert.equal(payload.status, "stopped");
     assert.equal(payload.signal, "SIGKILL");
     await waitFor("verified wrapper exit", () => wrapper.exitCode !== null || wrapper.signalCode !== null);

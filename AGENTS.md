@@ -41,15 +41,21 @@ Ask、Task、`reply`/`send` 共用 `packages/hc` 的终端投递能力。遇 `qu
 
 ## 开发与验证标准
 
-按 [ADR 0008](docs/adr/0008-monorepo-and-board-decoupling.md) 用 `test/backend-architecture.test.ts` 守护六包 DAG 和 500 行上限，`test/monorepo-bots-cli.test.ts` 验证仓外消费与独立打包。
+[ADR 0008](docs/adr/0008-monorepo-and-board-decoupling.md) 六包 DAG、500 行上限与独立打包见 `test/backend-architecture.test.ts`、`test/monorepo-bots-cli.test.ts`。
 
-Node.js `>= 22.19`（`node:test` + TS ESM；TUI/前端依赖仅 `devDependencies`）。门禁：`npm run typecheck`、`npm run build`、`npm test`、`npm run check:bundle`。
+Node.js `>= 22.19`，`node:test` + TS ESM。TUI、前端、质量工具仅 `devDependencies`。质量门禁（脚本用 `npm run`）
 
-- `test/support/isolated-env.mjs` 清理 `BOTS_*`/`HERDR_BOTS_HOME`/`HC_TERMINAL_ID`/`HC_SCOPE` 并隔离 `BOTS_BOARD_PORT`。改 runner/适配器/打包/清单文档时过 `test/local-cli-e2e.test.ts`、`test/skill-package.test.ts`、`test/windows-launchers.test.ts`、`test/global-workspace.test.ts`。
-- `hc` 测试终端在 `finally` 中 `hc kill` + `hc rm`；不测真实看板的 E2E 隔离 `PATH`；`npm test` 先构建，`npm run test:only` 复用构建。隔离文件并行（`BOTS_TEST_CONCURRENCY`），共享 hc 串行，避开 4317。
+- L1 `test:changed`、构建后 `smoke:ui`。
+- L2 `npm run lint`（零警告、禁类型逃生与内联豁免）、`typecheck`、`build`、`npm test`、`check:bundle`、`audit:diff`、`check:diff-coverage`。
+- L3 属性测试、`test:mutate`。
+
+### 测试隔离与交付
+
+- `test/support/isolated-env.mjs` 隔离会话身份、工作区与看板端口。改 runner/适配器/打包/清单文档时过 `test/local-cli-e2e.test.ts`、`test/skill-package.test.ts`、`test/windows-launchers.test.ts`、`test/global-workspace.test.ts`。
+- `hc` 测试在 `finally` 中 `hc kill` + `hc rm`。E2E 除真实看板外隔离 `PATH`。`npm test` 先构建，`test:only` 复用构建。共享 hc 串行，避开 4317。
 - `.worktrees/`、`.scratch/` 写 `.git/info/exclude`；版本文件不含本机路径或私有服务名；`README.md` 中文、`README.en.md` 英文，CLI/代码/测试用英文。**Code is Truth**，见 [coding-standards.md](docs/agents/coding-standards.md)、[subject-contract.md](docs/agents/subject-contract.md)。
 
 ## Agent skills
 
-- **Issue tracker**：本地 `.scratch/<feature-slug>/` Markdown，见 [issue-tracker.md](docs/agents/issue-tracker.md)。
-- **Domain docs**：single-context（`GLOSSARY.md` + `docs/adr/`），见 [domain.md](docs/agents/domain.md)。
+- [Issue tracker](docs/agents/issue-tracker.md) 使用 `.scratch/<feature-slug>/`。
+- [Domain docs](docs/agents/domain.md) 采用 single-context。

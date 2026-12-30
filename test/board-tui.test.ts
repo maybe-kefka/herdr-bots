@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { parseFieldSpec } from "@herdr-bots/protocol/fields";
-import { createBoardItem, saveBoardAnswers } from "@herdr-bots/board/store";
+import { createBoardItem, saveBoardAnswers, type BoardItem } from "@herdr-bots/board/store";
 import { createBoardServer } from "@herdr-bots/board/server";
 import {
   createOfflineBoardTuiSource, createOnlineBoardTuiSource, resolveBoardTuiSource, type BoardTuiDataSource,
@@ -15,7 +15,7 @@ import {
   cycleScope, filterItemsByInboxFilter, filterItemsForScope, filterTerminalsForScope,
   formatBoardLinkTitle, formatSessionSummary, itemKey, resolveOpenTarget, stripAnsiEscapes, type TuiTerminal,
 } from "@herdr-bots/board/tui/state";
-import { BoardTuiApp, osc52CopySequence, osc8Link, oscTitleSequence, shouldUsePlainTui } from "@herdr-bots/board/tui";
+import { BaseModal, BoardTuiApp, osc52CopySequence, osc8Link, oscTitleSequence, shouldUsePlainTui } from "@herdr-bots/board/tui";
 import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
 import { setupHome } from "@herdr-bots/board/runner";
 import { installFakeHc } from "./support/fake-hc.mjs";
@@ -58,24 +58,24 @@ function makeTerminal(address: string, extra: Partial<TuiTerminal> = {}): TuiTer
   };
 }
 
-function makeItem(id: string, home: string, overrides: Record<string, unknown> = {}) {
+function makeItem(id: string, home: string, overrides: Partial<BoardItem> = {}): BoardItem {
   return {
     id,
     home,
     title: overrides.title ? String(overrides.title) : `Item ${id}`,
     summary: "",
     scope: null,
-    replyTo: (overrides.replyTo as string | null) ?? null,
+    replyTo: overrides.replyTo ?? null,
     bot: null,
     team: null,
     role: null,
     runId: null,
-    status: (overrides.status as "open" | "answered") ?? "open",
-    fields: (overrides.fields as ReturnType<typeof parseFieldSpec>[]) ?? [],
+    status: overrides.status ?? "open",
+    fields: overrides.fields ?? [],
     files: [],
     createdAt: String(overrides.createdAt ?? "2026-01-01T00:00:00.000Z"),
-    delivery: (overrides.delivery as any) ?? { status: "pending", target: null, attempts: 0 },
-    answers: overrides.answers as Record<string, unknown> | undefined,
+    delivery: overrides.delivery ?? { status: "pending", target: null, attempts: 0 },
+    answers: overrides.answers,
   };
 }
 
@@ -287,7 +287,7 @@ test("POST /api/terminals/send enforces auth, CSRF, id/text validation and manag
   const delivered = fake.logs().filter(entry => entry.cmd === "send-delivered" && entry.target === "t-live").at(-1);
   assert.ok(delivered, "live send must reach hc send");
   assert.equal(delivered.text, "你好 --flag");
-  assert.equal(fake.readState().terminals.find((entry: any) => entry.address === "t-live").lastSent, "你好 --flag");
+  assert.equal(fake.readState().terminals.find((entry: { address: string }) => entry.address === "t-live").lastSent, "你好 --flag");
 });
 
 test("POST /api/terminals/send uses hc connect terminal.send in unified mode", async t => {
@@ -456,7 +456,7 @@ test("board inbox without a subcommand exits clearly when stdin/stdout are not T
   });
   const ls = run(["inbox", "ls", "--home", home, "--json"]);
   assert.equal(ls.status, 0, ls.stderr);
-  assert.equal(JSON.parse(ls.stdout).some((entry: any) => entry.id === item.id), true);
+  assert.equal(JSON.parse(ls.stdout).some((entry: BoardItem) => entry.id === item.id), true);
   const show = run(["inbox", "show", item.id, "--home", home, "--json"]);
   assert.equal(show.status, 0, show.stderr);
   assert.equal(JSON.parse(show.stdout).id, item.id);
@@ -479,18 +479,19 @@ test("BoardTuiApp keeps an edited draft across SSE item refreshes and submits th
     fields: [parseFieldSpec("note:text:备注")],
     env: cleanupEnv(),
   });
-  let overlay: any = null;
-  let focused: any = null;
-  const fakeTui: any = {
+  let overlay: BaseModal | null = null;
+  let focused: unknown = null;
+  const fakeTui = {
     requestRender() {},
-    showOverlay(component: any) {
+    showOverlay(component: unknown) {
+      assert.ok(component instanceof BaseModal);
       overlay = component;
       return {
         hide() { if (overlay === component) overlay = null; },
         setHidden() {}, isHidden() { return false; }, focus() {}, unfocus() {}, isFocused() { return true; }, getBounds() { return undefined; },
       };
     },
-    setFocus(component: any) { focused = component; },
+    setFocus(component: unknown) { focused = component; },
   };
   let submitted: Record<string, unknown> | null = null;
   const source: BoardTuiDataSource = {
@@ -515,7 +516,7 @@ test("BoardTuiApp keeps an edited draft across SSE item refreshes and submits th
     subscribe: () => () => undefined,
     close: () => undefined,
   };
-  const app = new BoardTuiApp(fakeTui as any, { source, home: draftHome, treeRoot: null, initialScope: "workspace" }, () => 80, () => 24);
+  const app = new BoardTuiApp(fakeTui, { source, home: draftHome, treeRoot: null, initialScope: "workspace" }, () => 80, () => 24);
   app.applyItems([draftItem]);
   app.handleInput("\r"); // list -> form focus
   app.handleInput("\r"); // open text input modal for field 0
@@ -543,7 +544,7 @@ test("TUI blocks duplicate and answered-card submissions and only retries failed
     fields: [parseFieldSpec("note:text:备注")],
     env: cleanupEnv(),
   });
-  const fakeTui: any = {
+  const fakeTui = {
     requestRender() {},
     showOverlay() {
       return { hide() {}, setHidden() {}, isHidden() { return false; }, focus() {}, unfocus() {}, isFocused() { return true; }, getBounds() { return undefined; } };
@@ -552,7 +553,7 @@ test("TUI blocks duplicate and answered-card submissions and only retries failed
   };
   let submitCalls = 0;
   let deliverCalls = 0;
-  let releaseSubmit: ((value: any) => void) | null = null;
+  let releaseSubmit: (() => void) | null = null;
   const source: BoardTuiDataSource = {
     kind: "online",
     home: draftHome,
@@ -575,13 +576,13 @@ test("TUI blocks duplicate and answered-card submissions and only retries failed
     subscribe: () => () => undefined,
     close: () => undefined,
   };
-  const app = new BoardTuiApp(fakeTui as any, { source, home: draftHome, treeRoot: null, initialScope: "workspace" }, () => 80, () => 24);
+  const app = new BoardTuiApp(fakeTui, { source, home: draftHome, treeRoot: null, initialScope: "workspace" }, () => 80, () => 24);
   app.applyItems([item]);
   app.handleInput("s");
   app.handleInput("s");
   assert.equal(submitCalls, 1, "in-flight submit guard prevents duplicate submissions");
   assert.ok(releaseSubmit, "first submit is pending");
-  releaseSubmit!(undefined);
+  releaseSubmit();
   await new Promise(resolvePromise => setTimeout(resolvePromise, 20));
   app.handleInput("s");
   await new Promise(resolvePromise => setTimeout(resolvePromise, 20));
@@ -618,7 +619,7 @@ test("BoardTuiApp stops writing titles and opening overlays after markClosed", t
   t.after(() => rmSync(closeHome, { recursive: true, force: true }));
   const writes: string[] = [];
   let overlayCalls = 0;
-  const fakeTui: any = {
+  const fakeTui = {
     requestRender() {},
     showOverlay() {
       overlayCalls += 1;
@@ -640,8 +641,8 @@ test("BoardTuiApp stops writing titles and opening overlays after markClosed", t
     subscribe: () => () => undefined,
     close: () => undefined,
   };
-  const stdout = { write: (chunk: string) => { writes.push(String(chunk)); return true; } } as unknown as NodeJS.WriteStream;
-  const app = new BoardTuiApp(fakeTui as any, { source, home: "/tmp/ws-close", treeRoot: "t-root", stdout }, () => 80, () => 24);
+  const stdout = { write: (chunk: string) => { writes.push(String(chunk)); return true; } };
+  const app = new BoardTuiApp(fakeTui, { source, home: "/tmp/ws-close", treeRoot: "t-root", stdout }, () => 80, () => 24);
   const item = createBoardItem({
     home: closeHome,
     title: "Close guard",
@@ -756,7 +757,7 @@ test("packaged session rules, coordinator template and Board guide stay aligned 
 test("BoardTuiApp header renders tokenized OSC 8 clickable links without exposing raw token or plain http text", () => {
   const fakeTui = {
     requestRender() { /* noop */ },
-    showOverlay() { return { hide() { /* noop */ } }; },
+    showOverlay() { throw new Error("Unexpected overlay"); },
     setFocus() { /* noop */ },
   };
   const openUrl = "http://100.88.127.96:4317/?token=secret-token-123";
@@ -775,7 +776,7 @@ test("BoardTuiApp header renders tokenized OSC 8 clickable links without exposin
     close: () => undefined,
   });
 
-  const onlineApp = new BoardTuiApp(fakeTui as any, { source: makeSource(true), home: "/tmp/ws", treeRoot: null }, () => 120, () => 24);
+  const onlineApp = new BoardTuiApp(fakeTui, { source: makeSource(true), home: "/tmp/ws", treeRoot: null }, () => 120, () => 24);
   const headerLine = onlineApp.render(120)[0];
   assert.ok(headerLine.includes(`\x1b]8;;${openUrl}\x1b\\`), `expected OSC 8 target with token, got: ${JSON.stringify(headerLine)}`);
   const visible = stripAnsiEscapes(headerLine);
@@ -783,7 +784,7 @@ test("BoardTuiApp header renders tokenized OSC 8 clickable links without exposin
   assert.equal(visible.includes("secret-token-123"), false, "visible header text must not print the raw token");
   assert.equal(visible.includes("http://"), false, "visible header label must avoid plain http:// so terminal regex matchers do not hijack OSC 8");
 
-  const offlineApp = new BoardTuiApp(fakeTui as any, { source: makeSource(false), home: "/tmp/ws", treeRoot: null }, () => 120, () => 24);
+  const offlineApp = new BoardTuiApp(fakeTui, { source: makeSource(false), home: "/tmp/ws", treeRoot: null }, () => 120, () => 24);
   const offlineHeader = stripAnsiEscapes(offlineApp.render(120)[0]);
   assert.ok(offlineHeader.includes("未连接看板"));
 });

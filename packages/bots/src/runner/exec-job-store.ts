@@ -168,12 +168,19 @@ export function withJobLock<T>(jobsDir: string, jobId: string, fn: () => T): T {
 
 const JOB_STATUSES = new Set(["running", "exited", "stopped", "failed"]);
 
-function parseJobRecord(raw: unknown): JobRecord | null {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
-  const candidate = raw as Record<string, unknown>;
-  if (typeof candidate.jobId !== "string" || !isValidJobId(candidate.jobId)) return null;
-  if (typeof candidate.status !== "string" || !JOB_STATUSES.has(candidate.status)) return null;
-  return candidate as unknown as JobRecord;
+function isJobRecord(value: unknown): value is JobRecord {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const record = value as Record<string, unknown>;
+  return typeof record.jobId === "string" && isValidJobId(record.jobId)
+    && typeof record.status === "string" && JOB_STATUSES.has(record.status)
+    && Array.isArray(record.argv) && record.argv.every(arg => typeof arg === "string")
+    && [record.name, record.cwd, record.startedAt, record.logFile].every(field => typeof field === "string")
+    && [record.owner, record.scope, record.runId, record.hcTerminal, record.signal, record.finishedAt]
+      .every(field => field === null || typeof field === "string")
+    && [record.pid, record.exitCode, record.supervisorPid ?? null].every(field => field === null || Number.isInteger(field))
+    && [record.notifyError, record.logError].every(field => field === undefined || field === null || typeof field === "string")
+    && (record.error === undefined || typeof record.error === "string")
+    && (record.notified === undefined || typeof record.notified === "boolean");
 }
 
 export function readJobRecord(jobsDir: string, jobId: string): JobRecord | null {
@@ -181,7 +188,8 @@ export function readJobRecord(jobsDir: string, jobId: string): JobRecord | null 
   const file = jobMetaPath(jobsDir, jobId);
   if (!existsSync(file)) return null;
   try {
-    return parseJobRecord(JSON.parse(readFileSync(file, "utf8")));
+    const record: unknown = JSON.parse(readFileSync(file, "utf8"));
+    return isJobRecord(record) ? record : null;
   } catch {
     return null;
   }

@@ -11,7 +11,7 @@ import { createBoardServer, type BoardServerController } from "@herdr-bots/board
 import { setupHome } from "@herdr-bots/board/runner";
 import { installFakeHc } from "./support/fake-hc.mjs";
 
-type FakeTerminal = Record<string, any>;
+type FakeTerminal = Record<string, unknown> & { labels?: Record<string, string> };
 
 const RUN_STALLED_TEXT = (runId: string) =>
   `[RUN_STALLED] run=${runId} | 该团队全部活跃节点均已静止且无进行中任务，可能存在互等停滞，请检查。`;
@@ -321,7 +321,7 @@ test("run stall delivery failures are diagnosable once without persisting a stal
   t.after(async () => { await controller.stop(); });
   await waitUntil(async () => {
     const response = await fetch(`${info.url}/api/liveness`, { headers: { Authorization: `Bearer ${info.token}` } });
-    return await response.json() as Record<string, any>;
+    return await response.json() as { diagnostics: FakeTerminal[] };
   }, data => data.diagnostics.some((entry: FakeTerminal) =>
     entry.kind === "run_stalled" && entry.address === "f-leader" && entry.target === "t-missing"),
   "run stalled delivery diagnostic");

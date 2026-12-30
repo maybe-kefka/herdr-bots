@@ -1,3 +1,4 @@
+import type { TaskRecord } from "@herdr-bots/protocol/tasks";
 import assert from "node:assert/strict";
 import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -22,7 +23,7 @@ test("HTTP handoff validates the requested cwd before launch and keeps it for fo
   assert.equal(registered.status, 200, registered.text);
   const created = await post("/api/tasks", { title: "Borrow supervisor", handler: "router", workspace: home });
   assert.equal(created.status, 200, created.text);
-  const task = created.json;
+  const task = created.task;
   const path = `/api/tasks/${task.id}`;
   const handoff = (cwd: unknown) => post(`${path}/handoff`, { handler: "supervisor", workspace: home, cwd });
   const file = join(project, "file");
@@ -49,12 +50,12 @@ test("HTTP handoff validates the requested cwd before launch and keeps it for fo
   symlinkSync(cwd, alias, "junction");
   const transferred = await handoff(alias);
   assert.equal(transferred.status, 200, transferred.text);
-  assert.equal(transferred.json.cwd, realpathSync(cwd));
+  assert.equal(transferred.task.cwd, realpathSync(cwd));
   assert.equal(readTask(home, task.id).cwd, realpathSync(cwd));
   for (const [action, body] of [["followup", { message: "Continue" }], ["retry", {}]] as const) {
     const resumed = await post(`${path}/${action}`, body);
     assert.equal(resumed.status, 200, resumed.text);
-    assert.equal(resumed.json.cwd, realpathSync(cwd));
+    assert.equal(resumed.task.cwd, realpathSync(cwd));
   }
   assert.equal(calls.length, 4);
   for (const launch of calls.slice(1)) {
@@ -64,7 +65,7 @@ test("HTTP handoff validates the requested cwd before launch and keeps it for fo
   }
   const repeated = await handoff(null);
   assert.equal(repeated.status, 200, repeated.text);
-  assert.equal(repeated.json.cwd, realpathSync(cwd));
+  assert.equal(repeated.task.cwd, realpathSync(cwd));
 });
 
 test("packaged handoff --cwd resolves relative to the caller and rejects empty or unregistered paths", t => {
@@ -87,7 +88,7 @@ test("packaged handoff --cwd resolves relative to the caller and rejects empty o
   const owner = fx.activeOwner(next);
   assert.equal(owner.workspace, fx.home);
   assert.equal(readTask(fx.home, task.id).cwd, realpathSync(fx.second));
-  assert.equal(fx.fake.readState().terminals.find((entry: any) => entry.address === owner.terminalId).cwd, realpathSync(fx.second));
+  assert.equal(fx.fake.readState().terminals.find((entry: { address: string }) => entry.address === owner.terminalId).cwd, realpathSync(fx.second));
 });
 
 test("resident reuse follows the execution directory for borrowed tasks and handoffs", t => {
@@ -99,7 +100,7 @@ test("resident reuse follows the execution directory for borrowed tasks and hand
     assert.ok(fx.activeOwner(task).terminalId);
     return task;
   };
-  const terminal = (task: any) => fx.activeOwner(task).terminalId;
+  const terminal = (task: TaskRecord) => fx.activeOwner(task).terminalId;
   const first = create("supervisor", fx.second);
   const native = create("supervisor", fx.home);
   assert.notEqual(terminal(native), terminal(first));
@@ -132,7 +133,7 @@ test("online handoff resolves --cwd at the caller and retry uses that directory 
   assert.equal(created.status, 200, created.text);
   const updated = await fx.cliOnline([
     "task", "handoff", "supervisor", "--workspace", fx.home, "--cwd", "second", "--json",
-  ], { ...fx.ownerEnv(created.json), BOTS_BOARD_PORT: String(board.info.port) });
+  ], { ...fx.ownerEnv(created.task), BOTS_BOARD_PORT: String(board.info.port) });
   assert.equal(updated.cwd, realpathSync(fx.second));
   assert.equal(calls.length, 2);
   assert.equal(calls[1].cwd, updated.cwd);

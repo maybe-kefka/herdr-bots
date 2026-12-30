@@ -1,9 +1,10 @@
+import { callJson } from "./support/board-server.ts";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { createBoardServer, type BoardServerController } from "@herdr-bots/board/server";
+import { createBoardServer, type BoardLifecycleSnapshot, type BoardServerController } from "@herdr-bots/board/server";
 import { createBoardItem, writeBoardItem, type BoardItem, type BoardServerInfo } from "@herdr-bots/board/store";
 import { setupHome } from "@herdr-bots/board/runner";
 
@@ -40,25 +41,15 @@ function fixture(t: TestContext) {
   return { root, home, second };
 }
 
-function auth(info: { token: string }): Record<string, string> {
-  return { Authorization: `Bearer ${info.token}`, "Content-Type": "application/json" };
+function call(info: BoardServerInfo, path: string, body?: unknown) {
+  return callJson(info, path, { method: body === undefined ? "GET" : "POST", body });
 }
 
-async function call(info: BoardServerInfo, path: string, body?: unknown): Promise<{ status: number; json: Record<string, any> }> {
-  const response = await fetch(`${info.url}${path}`, {
-    method: body === undefined ? "GET" : "POST",
-    headers: auth(info),
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-  });
-  const text = await response.text();
-  return { status: response.status, json: text ? JSON.parse(text) as Record<string, any> : {} };
-}
-
-async function health(info: { url: string }): Promise<Record<string, any> | null> {
+async function health(info: { url: string }): Promise<BoardLifecycleSnapshot & { lifecycle: BoardLifecycleSnapshot } | null> {
   try {
     const response = await fetch(`${info.url}/api/health`, { signal: AbortSignal.timeout(800) });
     if (!response.ok) return null;
-    return await response.json() as Record<string, any>;
+    return await response.json() as BoardLifecycleSnapshot & { lifecycle: BoardLifecycleSnapshot };
   } catch {
     return null;
   }
@@ -79,7 +70,7 @@ function delay(ms: number): Promise<void> {
   return new Promise(resolvePromise => setTimeout(resolvePromise, ms));
 }
 
-interface SseFrame { event: string; json: Record<string, any> }
+interface SseFrame { event: string; json: BoardLifecycleSnapshot }
 
 async function openSse(info: BoardServerInfo) {
   const abort = new AbortController();
@@ -107,7 +98,7 @@ async function openSse(info: BoardServerInfo) {
             else if (line.startsWith("data:")) data.push(line.slice(5).trimStart());
           }
           if (!data.length) continue;
-          try { frames.push({ event, json: JSON.parse(data.join("\n")) as Record<string, any> }); } catch { /* ignore */ }
+          try { frames.push({ event, json: JSON.parse(data.join("\n")) as BoardLifecycleSnapshot }); } catch { /* ignore */ }
         }
       }
     } catch {
@@ -196,27 +187,27 @@ test("active work includes working tasks across workspaces and excludes waiting 
   assert.equal((await health(info))?.activeSessions, 0);
 
   const routed = await call(info, "/api/tasks", { title: "Router task", handler: "router", originWorkspace: second });
-  assert.equal(routed.status, 200, JSON.stringify(routed.json));
-  assert.equal(routed.json.status, "working");
+  assert.equal(routed.status, 200, routed.text);
+  assert.equal(routed.task.status, "working");
   await waitFor(() => health(info), value => value?.lifecycle?.activeWork?.activeTasks === 1 && value?.lifecycle?.activeWork?.deliveringAsks === 0);
 
   const direct = await call(info, "/api/tasks", { title: "Direct task", handler: "supervisor" });
-  assert.equal(direct.status, 200, JSON.stringify(direct.json));
-  assert.equal(direct.json.status, "working");
+  assert.equal(direct.status, 200, direct.text);
+  assert.equal(direct.task.status, "working");
   await waitFor(() => health(info), value => value?.lifecycle?.activeWork?.activeTasks === 2);
 
-  const routedOwner = routed.json.roles.find((role: { role: string; active: boolean }) => role.role === "owner" && role.active);
+  const routedOwner = routed.task.roles.find(role => role.role === "owner" && role.active);
   const waiting = await call(info, "/api/tasks/reply", {
-    taskId: routed.json.id, blocked: "Need more context",
+    taskId: routed.task.id, blocked: "Need more context",
     actor: { hcTerminalId: routedOwner.terminalId, agent: true },
   });
-  assert.equal(waiting.status, 200, JSON.stringify(waiting.json));
-  assert.equal(waiting.json.status, "waiting");
+  assert.equal(waiting.status, 200, waiting.text);
+  assert.equal(waiting.task.status, "waiting");
   await waitFor(() => health(info), value => value?.lifecycle?.activeWork?.activeTasks === 1);
 
-  const done = await call(info, "/api/tasks/done", { taskId: direct.json.id, result: "Complete" });
-  assert.equal(done.status, 200, JSON.stringify(done.json));
-  assert.equal(done.json.status, "done");
+  const done = await call(info, "/api/tasks/done", { taskId: direct.task.id, result: "Complete" });
+  assert.equal(done.status, 200, done.text);
+  assert.equal(done.task.status, "done");
   await waitFor(() => health(info), value => value?.lifecycle?.activeWork?.activeTasks === 0);
 });
 
@@ -232,8 +223,8 @@ test("task creation updates active work immediately without waiting for session 
   assert.equal((await health(info))?.activeWork.activeTasks, 0);
 
   const created = await call(info, "/api/tasks", { title: "Active task", handler: "router" });
-  assert.equal(created.status, 200, JSON.stringify(created.json));
-  assert.equal(created.json.status, "working");
+  assert.equal(created.status, 200, created.text);
+  assert.equal(created.task.status, "working");
   const immediate = await health(info);
   assert.equal(immediate?.lifecycle?.activeWork?.activeTasks, 1);
 });

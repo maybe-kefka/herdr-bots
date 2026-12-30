@@ -51,7 +51,6 @@ function isDir(targetPath: string): boolean {
 
 function addUniquePath(
   selected: Array<{ path: string; source: SkillSource }>,
-  missing: string[],
   targetPath: string,
   source: SkillSource,
 ): void {
@@ -74,7 +73,7 @@ function addSkills(
   if (!selection) return;
   if (selection === true) {
     for (const root of roots) {
-      if (existsSync(root)) addUniquePath(selected, missing, root, source);
+      if (existsSync(root)) addUniquePath(selected, root, source);
       else addUniqueMissing(missing, root);
     }
     return;
@@ -84,13 +83,13 @@ function addSkills(
     if (pending.size === 0) break;
     const directory = basename(root) === "SKILL.md" ? dirname(root) : root;
     if (hasSkillFile(directory)) {
-      if (pending.delete(basename(directory))) addUniquePath(selected, missing, root, source);
+      if (pending.delete(basename(directory))) addUniquePath(selected, root, source);
       continue;
     }
     for (const name of pending) {
       const dir = join(root, name);
       if (hasSkillFile(dir)) {
-        addUniquePath(selected, missing, dir, source);
+        addUniquePath(selected, dir, source);
         pending.delete(name);
       }
     }
@@ -133,14 +132,14 @@ export function resolveSkillsFromStack(
   const missingSkillPaths: string[] = [];
 
   if (options.includeBotsSkill && isDir(paths.botsCliSkillDir)) {
-    addUniquePath(selected, missingSkillPaths, paths.botsCliSkillDir, "bots-cli");
+    addUniquePath(selected, paths.botsCliSkillDir, "bots-cli");
   }
 
   for (const dir of options.extraSkillDirs ?? []) {
     if (!isAbsolute(dir) || dir.includes("\0") || !hasSkillFile(dir)) {
       throw new Error(`Invalid launch skill directory: ${dir}. Expected an absolute directory containing SKILL.md.`);
     }
-    addUniquePath(selected, missingSkillPaths, dir, "extension");
+    addUniquePath(selected, dir, "extension");
   }
 
   // First effective name wins: built-in, extension, role, team, bot, repo, cwd.

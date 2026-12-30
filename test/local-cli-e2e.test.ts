@@ -198,7 +198,7 @@ test("setup keeps script discovery in the agent guide and leaves host scripts un
 });
 
 test("implementer setup is independent, preserves existing bots and isolates Pi sessions", t => {
-  const { home, meta, skill, env, entry } = sandbox(t);
+  const { home, meta, env, entry } = sandbox(t);
   const global = join(env.HOME!, ".local", "bin", "bots");
   const options = { cwd: home, env, encoding: "utf8" as const, timeout: 10000 };
   const bots = (...args: string[]) => execFileSync(process.execPath, [entry, ...args], options);

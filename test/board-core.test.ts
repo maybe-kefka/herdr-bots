@@ -117,7 +117,7 @@ test("--field shorthand accepts omitted options with ordered required/default an
   for (const [spec, expected] of cases) {
     const field = parseFieldSpec(spec);
     for (const [key, value] of Object.entries(expected)) {
-      assert.deepEqual((field as unknown as Record<string, unknown>)[key], value, `${spec} -> ${key}`);
+      assert.deepEqual(Reflect.get(field, key), value, `${spec} -> ${key}`);
     }
   }
   assert.throws(() => parseFieldSpec("confirm_clean:boolean:已确认:default=maybe"), /default value must be boolean/);

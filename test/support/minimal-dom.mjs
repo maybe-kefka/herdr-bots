@@ -639,8 +639,6 @@ class MiniDocument extends MiniNode {
   }
 }
 
-function listenerCapture(entry) { return entry.capture; }
-
 function dispatchEvent(target, event) {
   if (!event || typeof event !== "object") throw new TypeError("event required");
   if (!event.target) event.target = target;
@@ -972,14 +970,6 @@ export function createBrowserEnv({ baseUrl, token, appJs, html = "", storage: pr
     assign() {},
     reload() {},
     replace() {},
-  };
-  const changeHash = next => {
-    const value = String(next ?? "");
-    const hash = value.startsWith("#") ? value : `#${value}`;
-    if (location.hash === hash) return;
-    location.hash = hash;
-    location.href = `${location.origin}${location.pathname}${location.search}${location.hash}`;
-    windowObject.dispatchEvent(new MiniEvent("hashchange", { bubbles: false }));
   };
   const windowObject = {
     _listeners: new Map(),

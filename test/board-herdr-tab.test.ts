@@ -198,7 +198,7 @@ test("herdr-app Tab runs offline if the Board stops between preview and executio
 });
 
 test("herdr-app Tab explicit --bg keeps the caller Tab as parent", async t => {
-  const { root, home, fake } = fixture(t);
+  const { home, fake } = fixture(t);
   initBot("echoer", { homeOpts: home, callerCwd: home });
   writeFileSync(join(home, ".herdr-bots", "config.local.jsonc"), JSON.stringify({
     defaults: { launch: { cli: "echo" } },

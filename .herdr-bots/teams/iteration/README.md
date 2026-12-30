@@ -23,7 +23,9 @@ leader (coordinator · 决策 / 规格拆票 / implement-spec 编排 / 门禁 / 
 | [standards-reviewer](roles/standards-reviewer/AGENTS.md) | inspector | 共享：`iteration-review`、`code-review` | 独立只读核对 integration branch 的工程规范与可维护性 |
 | [spec-reviewer](roles/spec-reviewer/AGENTS.md) | inspector | 共享：`iteration-review`、`code-review` | 独立只读核对 integration branch 的规格与验收符合度 |
 
-> 角色独占技能放在各自 `roles/<role>/skills/` 自动发现，两个审查者共用的 `iteration-review` 与 `code-review` 留在 `skills/` 并由 [team.jsonc](team.jsonc) 显式选用。其中 13 个上游工作流技能同步自本仓 `.herdr-bots/bots/matt/skills/`（上游 `mattpocock/skills` 快照 `a4351dd7ce7ab86cc94a183efb05abaccbae2470`），保持自包含以便团队目录独立迁移；更新 `matt` 技能时同步刷新对应目录。
+按[质量与克制协议](skills/iteration-protocol/references/quality.md)拆票、验收与审查。`leader` 和 `worker` 由 `team.jsonc` 共同选用 [setup-quality-harness](skills/setup-quality-harness/SKILL.md)，可用 `bots skills read setup-quality-harness` 查阅跨栈搭建步骤。
+
+> 角色独占技能放在各自 `roles/<role>/skills/` 自动发现，两个审查者共用的 `iteration-review` 与 `code-review` 留在 `skills/` 并由 [team.jsonc](team.jsonc) 显式选用。其中 13 个上游工作流技能同步自本仓 `.herdr-bots/bots/matt/skills/`（上游 `mattpocock/skills` 快照 `a4351dd7ce7ab86cc94a183efb05abaccbae2470`），保持自包含以便团队目录独立迁移；更新上游时保留 `to-tickets` 的复用盘点与 `code-review` 的单轴审查约定。
 
 ## 预览与运行
 

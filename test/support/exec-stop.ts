@@ -1,3 +1,4 @@
+import type { JobRecord } from "@herdr-bots/bots/runner";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -70,17 +71,17 @@ export function createDirectFixture(t: TestContext) {
       timeout: 30000,
     });
   }
-  function readMeta(jobId: string): Record<string, any> {
+  function readMeta(jobId: string): JobRecord {
     return JSON.parse(readFileSync(join(jobsDir, `${jobId}.json`), "utf8"));
   }
-  function writeMeta(record: Record<string, any>): void {
+  function writeMeta(record: JobRecord): void {
     mkdirSync(jobsDir, { recursive: true });
     writeFileSync(join(jobsDir, `${record.jobId}.json`), `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600 });
   }
   return { root, home, work, jobsDir, env, cli, readMeta, writeMeta };
 }
 
-export function baseRecord(jobsDir: string, overrides: Record<string, any>): Record<string, any> {
+export function baseRecord(jobsDir: string, overrides: Partial<JobRecord>): JobRecord {
   return {
     jobId: "jdefault01",
     name: "crafted",

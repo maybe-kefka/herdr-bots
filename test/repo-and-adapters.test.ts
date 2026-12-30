@@ -177,7 +177,7 @@ test("adapters build correct CLI flags for pi, agy, and codex", async () => {
   }
 });
 
-test("Pi defaults exclude native subagent tools while preserving custom excludes and trust flags", async t => {
+test("Pi defaults exclude native subagent tools while preserving custom excludes and trust flags", async () => {
   const home = makeTempRoot("hb-pi-exclude-home-");
   const repoDir = makeTempRoot("hb-pi-exclude-repo-");
   try {
@@ -223,7 +223,6 @@ test("tagged composed prompt keeps layer order, source paths and skill index", a
     writeFileSync(join(botDir, "AGENTS.local.md"), "# Writer Local Memory\n");
     writeRepoDoc({ repo: repoDir, content: "# Repo Memory\n", homeOpts: home });
     writeRepoDoc({ repo: repoDir, file: "skills/repo-skill/SKILL.md", content: "---\nname: repo-skill\ndescription: Repo skill helper\n---\n# Repo\n", homeOpts: home });
-    const repoContext = resolveRepoContext({ repo: repoDir, homeOpts: home });
     const botSkills = join(botDir, "skills");
     mkdirSync(join(botSkills, "bot-skill"), { recursive: true });
     writeFileSync(join(botSkills, "bot-skill", "SKILL.md"), "---\nname: bot-skill\ndescription: >-\n  Handles bot\n  tasks\n---\n# Bot skill\n");

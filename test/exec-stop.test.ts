@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { updateJobRecord } from "@herdr-bots/bots/runner";
+import { type JobRecord, updateJobRecord } from "@herdr-bots/bots/runner";
 import {
   CLI, alive, baseRecord, cleanEnv, createDirectFixture, pathWithoutHc, waitDead, waitFor,
 } from "./support/exec-stop.ts";
@@ -20,7 +20,7 @@ test("fallback stop escalates to SIGKILL when the child ignores SIGTERM", async 
     process.execPath, "-e", 'process.on("SIGTERM", () => {}); process.stdout.write("stubborn-start\\n"); setInterval(() => {}, 1000);',
   ], { HC_TERMINAL_ID: "t-owner-a" });
   assert.equal(started.status, 0, started.stderr || started.stdout);
-  const receipt = JSON.parse(started.stdout) as Record<string, any>;
+  const receipt = JSON.parse(started.stdout) as JobRecord;
   const running = await waitFor("running stubborn job", () => {
     const meta = fx.readMeta(receipt.jobId);
     if (meta.status !== "running" || !meta.supervisorPid || !meta.pid) return null;
@@ -32,7 +32,7 @@ test("fallback stop escalates to SIGKILL when the child ignores SIGTERM", async 
     const stopped = fx.cli(["exec", "stop", receipt.jobId, "--home", fx.home, "--json"], { HC_TERMINAL_ID: "t-owner-a" });
     assert.equal(stopped.status, 0, stopped.stderr || stopped.stdout);
     assert.ok(Date.now() - began >= 4000, "escalation waits for the grace period");
-    const payload = JSON.parse(stopped.stdout) as Record<string, any>;
+    const payload = JSON.parse(stopped.stdout) as Record<string, unknown>;
     assert.equal(payload.status, "stopped");
     assert.equal(payload.signal, "SIGKILL");
     const done = fx.readMeta(receipt.jobId);
@@ -62,7 +62,7 @@ test("real hc stop verifies labels, terminates the owned job, preserves its log 
   function hc(args: string[]) {
     return spawnSync("hc", args, { env, encoding: "utf8", timeout: 15000 });
   }
-  function readMeta(jobId: string): Record<string, any> {
+  function readMeta(jobId: string): JobRecord {
     return JSON.parse(readFileSync(join(jobsDir, `${jobId}.json`), "utf8"));
   }
   function cleanup() {
@@ -104,7 +104,7 @@ test("real hc stop verifies labels, terminates the owned job, preserves its log 
       timeout: 25000,
     });
     assert.equal(launch.status, 0, launch.stderr || launch.stdout);
-    const receipt = JSON.parse(launch.stdout) as Record<string, any>;
+    const receipt = JSON.parse(launch.stdout) as JobRecord;
     assert.ok(receipt.hcTerminal && !String(receipt.hcTerminal).includes("/"));
     tracked.push(String(receipt.hcTerminal));
 
@@ -118,7 +118,7 @@ test("real hc stop verifies labels, terminates the owned job, preserves its log 
     const live = await waitFor("live job terminal labels", () => {
       const res = hc(["get", String(receipt.hcTerminal), "--json"]);
       if (res.status !== 0) return null;
-      const detail = JSON.parse(res.stdout) as Record<string, any>;
+      const detail = JSON.parse(res.stdout) as { address: string; parent: string; state: string; labels: Record<string, string> };
       return detail.state === "live" && detail.labels?.kind === "job" && detail.labels?.job === receipt.jobId ? detail : null;
     });
     assert.equal(live.parent, ownerAddress);
@@ -133,7 +133,7 @@ test("real hc stop verifies labels, terminates the owned job, preserves its log 
       timeout: 25000,
     });
     assert.equal(denied.status, 1);
-    assert.match(String((JSON.parse(denied.stdout) as Record<string, any>).error), /belongs to/);
+    assert.match(String((JSON.parse(denied.stdout) as Record<string, unknown>).error), /belongs to/);
     assert.equal(readMeta(receipt.jobId).status, "running");
     assert.equal(hc(["get", String(receipt.hcTerminal), "--json"]).status, 0);
 
@@ -146,7 +146,7 @@ test("real hc stop verifies labels, terminates the owned job, preserves its log 
       timeout: 25000,
     });
     assert.equal(stopped.status, 0, stopped.stderr || stopped.stdout);
-    const stopPayload = JSON.parse(stopped.stdout) as Record<string, any>;
+    const stopPayload = JSON.parse(stopped.stdout) as Record<string, unknown>;
     assert.equal(stopPayload.stopped, true);
     assert.equal(stopPayload.status, "stopped");
     assert.equal(stopPayload.signal, "SIGTERM");
@@ -161,7 +161,7 @@ test("real hc stop verifies labels, terminates the owned job, preserves its log 
     await waitFor("stopped job terminal removal", () => hc(["get", String(receipt.hcTerminal), "--json"]).status !== 0, 10000);
     const all = hc(["ls", "--all", "--json"]);
     assert.equal(all.status, 0, all.stderr);
-    const terminals = (JSON.parse(all.stdout) as { terminals?: Array<Record<string, any>> }).terminals ?? [];
+    const terminals = (JSON.parse(all.stdout) as { terminals?: Array<{ address: string; labels?: Record<string, string> }> }).terminals ?? [];
     assert.equal(terminals.some(terminal => terminal.address === receipt.hcTerminal), false);
     assert.equal(terminals.some(terminal => terminal.labels?.job === receipt.jobId), false);
 

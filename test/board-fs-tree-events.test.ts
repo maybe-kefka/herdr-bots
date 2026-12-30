@@ -269,7 +269,8 @@ test("fs stream bus publishes connection, validated events and disconnects to su
   assert.deepEqual(currentFsConnection(), { clientId: "lease-a", fsSeq: 2 });
   const event = dirsEvent(3, "/ws/a", ["src"], true);
   publishFsEvent(event);
-  publishFsEvent({ ...event, seq: 4, dirs: "not-an-array" } as unknown as BoardFsEvent);
+  publishFsEvent({ ...event, seq: -1 });
+  assert.equal(isBoardFsEvent({ ...event, seq: 4, dirs: "not-an-array" }), false);
   publishFsDisconnect();
   publishFsDisconnect();
   assert.equal(currentFsConnection(), null);

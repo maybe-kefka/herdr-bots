@@ -1,3 +1,4 @@
+import { callJson } from "./board-server.ts";
 import assert from "node:assert/strict";
 import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -13,26 +14,8 @@ export function writeBot(home: string, name: string, spec: Record<string, unknow
   writeFileSync(join(dir, "AGENTS.md"), `# ${name}\n`);
 }
 
-export async function api(
-  fixture: Fixture,
-  path: string,
-  init: { method?: string; body?: unknown } = {},
-) {
-  const headers: Record<string, string> = { Authorization: `Bearer ${fixture.info.token}` };
-  let body: string | undefined;
-  if (init.body !== undefined) {
-    headers["Content-Type"] = "application/json";
-    body = JSON.stringify(init.body);
-  }
-  const response = await fetch(`${fixture.info.url}${path}`, {
-    method: init.method ?? "GET",
-    headers,
-    ...(body !== undefined ? { body } : {}),
-  });
-  const text = await response.text();
-  let json: Record<string, any> = {};
-  try { json = JSON.parse(text) as Record<string, any>; } catch { /* raw */ }
-  return { status: response.status, json, text };
+export function api(fixture: Fixture, path: string, init?: Parameters<typeof callJson>[2]) {
+  return callJson(fixture.info, path, init);
 }
 
 export async function setupHandlers(fixture: Fixture, secondName = "herdr-second") {

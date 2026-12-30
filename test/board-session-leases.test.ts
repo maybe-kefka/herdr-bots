@@ -172,13 +172,13 @@ function childClosed(child: ReturnType<typeof spawn>): Promise<{ code: number | 
   });
 }
 
-function latestLifecycle(events: Array<{ event: string; data: any }>) {
+function latestLifecycle(events: Array<{ event: string; data: Record<string, unknown> }>) {
   for (let index = events.length - 1; index >= 0; index--) {
     if (events[index].event !== "lifecycle") continue;
     const data = events[index].data;
-    if (!data || typeof data !== "object") return data;
+    if (!data || typeof data !== "object") return null;
     // SSE frames carry a semantic reason alongside the lifecycle snapshot.
-    const { reason: _reason, ...snapshot } = data as Record<string, unknown>;
+    const { reason: _reason, ...snapshot } = data;
     return snapshot;
   }
   return null;
@@ -193,7 +193,7 @@ async function openSse(info: { url: string; token: string }) {
   assert.equal(response.status, 200);
   const reader = response.body!.getReader();
   const decoder = new TextDecoder();
-  const events: Array<{ event: string; data: any }> = [];
+  const events: Array<{ event: string; data: Record<string, unknown> }> = [];
   let buffer = "";
   const pump = (async () => {
     try {

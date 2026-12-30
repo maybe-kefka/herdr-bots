@@ -7,7 +7,6 @@ import {
   acceptDirNotModified, acceptDirResponse, acceptPreviewResponse, beginDirLoad, beginPreviewLoad, buildVisibleRows,
   closePreview, collapseDir, createFsBrowserState, dirNotice, expandDir, expandedPaths, failDirLoad,
   failPreviewLoad, isExpanded, requestContext, restoreExpandedPaths, selectFile, switchHome, toggleDir,
-  type FsDirState,
 } from "@herdr-bots/board-ui/features/fs-tree-browser/model";
 import { compareFsEntries, naturalCompare } from "@herdr-bots/protocol/fs-tree";
 
@@ -37,14 +36,6 @@ const fileEntry = (path: string, extra: Partial<Record<string, unknown>> = {}) =
   hidden: false,
   heavy: false,
   ...extra,
-});
-
-const readyDir = (entries: ReturnType<typeof dirEntry | typeof fileEntry>[], total = entries.length, truncated = false): FsDirState => ({
-  status: "ready",
-  entries,
-  total,
-  truncated,
-  error: null,
 });
 
 test("shared fs tree helpers order directories first and names naturally", () => {

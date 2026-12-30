@@ -237,7 +237,7 @@ test("config board=false disables defaults, board=true enables discovery, and CL
 });
 
 test("child agent derivation never steals parent or notifications and keeps owner", async t => {
-  const { root, homes, fake } = fixture(t);
+  const { homes, fake } = fixture(t);
   const [home] = homes;
   initBot("echoer", { homeOpts: home, callerCwd: home, spawn: true });
   writeFileSync(join(home, ".herdr-bots", "config.local.jsonc"), JSON.stringify({

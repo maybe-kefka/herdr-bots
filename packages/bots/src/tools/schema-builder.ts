@@ -30,11 +30,12 @@ function cloneJson<T>(value: T): T {
 }
 
 function isBuilder(value: unknown): value is SchemaBuilder {
-  return Boolean(value && typeof value === "object" && BUILDER_META in (value as Record<symbol, unknown>));
+  return Boolean(value && typeof value === "object" && BUILDER_META in value);
 }
 
 function makeBuilder(schema: Record<string, unknown>, optional = false): SchemaBuilder {
   const builder = {
+    [BUILDER_META]: { schema, optional },
     describe(text: string): SchemaBuilder {
       if (typeof text !== "string" || !text.trim()) throw new Error("schema description must be a non-empty string");
       const next = cloneJson(schema);
@@ -52,8 +53,8 @@ function makeBuilder(schema: Record<string, unknown>, optional = false): SchemaB
     toJSON(): Record<string, unknown> {
       return cloneJson(schema);
     },
-  } as unknown as SchemaBuilder;
-  Object.defineProperty(builder, BUILDER_META, { value: { schema, optional }, enumerable: false });
+  };
+  Object.defineProperty(builder, BUILDER_META, { enumerable: false, writable: false, configurable: false });
   return builder;
 }
 

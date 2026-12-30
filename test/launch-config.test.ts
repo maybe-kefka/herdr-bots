@@ -229,6 +229,16 @@ test("explicit --launch selects a complete named launch with env and layered ove
   assert.match(fail("resolve", "reader", "--launch", "astra", "--fallback", "2"), /Fallback index 2 out of range/);
 });
 
+test("launch layers retain explicit nulls and locate invalid nested fallback fields", t => {
+  const { home } = fixture(t);
+  const backup = { cli: "pi", model: null, provider: null, thinking: null, args: ["--verbose"], env: { EXAMPLE: "value" } };
+  const load = (model: unknown) => loadConfig(home, JSON.stringify({
+    defaults: { launch: { cli: "pi", command: "runner", fallback: [{ ...backup, model }] } },
+  }));
+  assert.deepEqual(load(null).layers[0].defaults?.launch, { cli: "pi", command: "runner", fallback: [backup] });
+  assert.throws(() => load(false), /defaults\.launch\.fallback\[0\]\.model: expected a string/);
+});
+
 test("launch references reject invalid names, missing definitions and cycles even before binding", t => {
   const { home } = fixture(t);
   const parse = input => loadConfig(home, JSON.stringify(input));

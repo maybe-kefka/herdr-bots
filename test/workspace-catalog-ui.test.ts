@@ -177,7 +177,7 @@ test("catalog load state isolates workspace switches and stale responses", () =>
 test("fetchWorkspaceCatalog encodes the home and propagates API errors", async () => {
   const original = globalThis.fetch;
   const calls: Array<{ input: string; init: RequestInit | undefined }> = [];
-  let respond = { status: 200, body: payload({ home: "/ws with space" }) };
+  let respond: { status: number; body: unknown } = { status: 200, body: payload({ home: "/ws with space" }) };
   globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     calls.push({ input: String(input), init });
     return new Response(JSON.stringify(respond.body), {
@@ -193,7 +193,7 @@ test("fetchWorkspaceCatalog encodes the home and propagates API errors", async (
     assert.equal(calls[0].init?.signal, controller.signal);
     assert.equal(calls[0].init?.credentials, "same-origin");
 
-    respond = { status: 404, body: { error: "workspace not registered" } as unknown as WorkspaceCatalogPayload };
+    respond = { status: 404, body: { error: "workspace not registered" } };
     await assert.rejects(() => fetchWorkspaceCatalog("/ws/missing"), /workspace not registered/);
   } finally {
     globalThis.fetch = original;

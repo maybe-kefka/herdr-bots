@@ -7,14 +7,14 @@ import { fileURLToPath } from "node:url";
 import { createBotsProgram, BOTS_SKILL_MANUAL } from "@herdr-bots/cli";
 import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
 
-function optionFlags(cmd: { options: Array<{ short?: string; long?: string }> }): Set<string> {
+function optionFlags(cmd: ReturnType<typeof createBotsProgram>): Set<string> {
   return new Set(cmd.options.flatMap(option => [option.short, option.long].filter((v): v is string => Boolean(v))));
 }
 
 test("every home-capable command supports -g/--global and the removed uninstall command is absent", () => {
   const program = createBotsProgram();
   let homeCommands = 0;
-  function visit(command: any) {
+  function visit(command: typeof program) {
     const flags = optionFlags(command);
     if (flags.has("--home")) {
       homeCommands += 1;

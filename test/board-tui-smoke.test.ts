@@ -278,7 +278,7 @@ test("real hc PTY smoke: interactive board inbox renders online and offline card
   const controller = createBoardServer({
     home, host: "127.0.0.1", port: 0, hcEnabled: false, env,
   });
-  const info = await controller.start();
+  await controller.start();
   t.after(async () => { await controller.stop(); });
   const onlineId = startHcTerminal(fx, home, uniqueName("hb-smoke-inbox"), [
     "/usr/bin/env", `HC_TERMINAL_ID=${parentId}`, ...isolatedBoardEnv, process.execPath, BIN, "inbox", "--home", home,

@@ -62,7 +62,7 @@ test("one Task Feed stream observes queued follow-ups, independent holder receip
         method: "POST", body: { message: `Expect ${outcome}` },
       });
       assert.equal(response.status, 200, response.text);
-      const event = response.json.timeline.at(-1);
+      const event = response.task.timeline.at(-1);
       assert.equal(event.delivery, "queued");
       assert.ok(event.deliveryId);
       const waitForDelivery = (status: string) => waitForTask(record => record.timeline.some(item =>

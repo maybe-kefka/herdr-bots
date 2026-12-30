@@ -17,14 +17,14 @@ export interface BoardTuiOptions {
   treeRoot: string | null;
   appLabel?: string;
   initialScope?: TuiScope;
-  stdout?: NodeJS.WriteStream;
+  stdout?: { write(chunk: string): boolean; columns?: number; rows?: number };
   onQuit?: () => void;
 }
 export abstract class BoardTuiAppBase implements Component, Focusable {
   focused = false;
   protected readonly source: BoardTuiDataSource;
   protected readonly home: string;
-  protected readonly stdout: NodeJS.WriteStream;
+  protected readonly stdout: NonNullable<BoardTuiOptions["stdout"]>;
   protected readonly treeRoot: string | null;
   protected readonly onQuit: () => void;
   protected readonly appLabel: string;

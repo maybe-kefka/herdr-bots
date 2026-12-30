@@ -1,3 +1,4 @@
+import { currentTaskOwner, type TaskRecord } from "@herdr-bots/protocol/tasks";
 import { execFile, spawnSync } from "node:child_process";
 import { promisify } from "node:util";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -84,8 +85,8 @@ export function localFixture(t: TestContext) {
   function taskDir(taskId: string) {
     return join(home, ".herdr-bots", "runtime", "board", "tasks", taskId);
   }
-  function ownerEnv(task: Record<string, any>, extra: Record<string, string> = {}) {
-    const owner = task.roles.find((role: any) => role.role === "owner" && role.active);
+  function ownerEnv(task: TaskRecord, extra: Record<string, string> = {}) {
+    const owner = currentTaskOwner(task);
     return {
       HC_TERMINAL_ID: String(owner.terminalId),
       BOTS_CURRENT_BOT: String(owner.name),
@@ -106,10 +107,7 @@ export function localFixture(t: TestContext) {
       ...extra,
     };
   }
-  function activeOwner(task: Record<string, any>) {
-    return task.roles.find((role: any) => role.role === "owner" && role.active);
-  }
-  return { root, fake, home, second, cli, cliOnline, taskDir, ownerEnv, workerEnv, activeOwner };
+  return { root, fake, home, second, cli, cliOnline, taskDir, ownerEnv, workerEnv, activeOwner: currentTaskOwner };
 }
 
 export interface LaunchCall {
@@ -127,16 +125,4 @@ export async function startServer(t: TestContext, options: Parameters<typeof cre
   return { controller, info };
 }
 
-export async function callJson(
-  info: { url: string; token: string }, path: string, init: { method?: string; body?: unknown } = {},
-) {
-  const headers: Record<string, string> = { Authorization: `Bearer ${info.token}` };
-  let body: string | undefined;
-  if (init.body !== undefined) {
-    headers["Content-Type"] = "application/json";
-    body = JSON.stringify(init.body);
-  }
-  const response = await fetch(`${info.url}${path}`, { method: init.method ?? "GET", headers, ...(body ? { body } : {}) });
-  const text = await response.text();
-  return { status: response.status, json: JSON.parse(text) as Record<string, any>, text };
-}
+export { callJson } from "./board-server.ts";

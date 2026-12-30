@@ -8,7 +8,7 @@ import { createBoardServer, type BoardServerController } from "@herdr-bots/board
 import { setupHome } from "@herdr-bots/board/runner";
 import { installFakeHc } from "./support/fake-hc.mjs";
 
-type FakeTerminal = Record<string, any>;
+type FakeTerminal = Record<string, unknown> & { labels?: Record<string, string> };
 
 function cleanEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...base };
@@ -85,12 +85,17 @@ async function startBoard(
   return { controller, info };
 }
 
-async function livenessInfo(info: { url: string; token: string }): Promise<Record<string, any>> {
+interface LivenessInfo extends Record<string, unknown> {
+  diagnostics: Array<{ kind: string; address: string; target: string; inboxSeq: number; error: string }>;
+  ownerTasks: Array<{ state: string; eventId: string; taskId: string; epoch: number; reason: string }>;
+}
+
+async function livenessInfo(info: { url: string; token: string }): Promise<LivenessInfo> {
   const response = await fetch(`${info.url}/api/liveness`, {
     headers: { Authorization: `Bearer ${info.token}` },
   });
   assert.equal(response.status, 200);
-  return await response.json() as Record<string, any>;
+  return await response.json() as LivenessInfo;
 }
 
 test("resident owner receives one reminder per silent event across board restarts, even with a live child", async t => {

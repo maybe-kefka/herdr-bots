@@ -7,10 +7,10 @@ test("follow-up shortcuts stay on send and reopen while validation errors appear
   const fixture = await createOfflineUi(t);
   const { env, work } = fixture;
   writeBot(work, "beta", { taskHandler: { session: "per-task", capabilities: ["review"] } });
-  const task = await api(fixture, "/api/tasks", { method: "POST", body: { title: "Follow-up", handler: "beta" } });
-  assert.equal(task.status, 200, task.text);
+  const created = await api(fixture, "/api/tasks", { method: "POST", body: { title: "Follow-up", handler: "beta" } });
+  assert.equal(created.status, 200, created.text);
   env.click(await waitFor("tasks", () => env.findByAttribute("data-nav-label", "任务")));
-  env.click(await waitFor("task card", () => env.findByAttribute("data-task-card", task.json.id)));
+  env.click(await waitFor("task card", () => env.findByAttribute("data-task-card", created.task.id)));
   const input = await waitFor("draft", () => env.findByAttribute("data-task-followup-input", "true"));
   const submit = () => env.findByAttribute("data-task-followup-submit", "true");
   const hint = "Enter 发送 · Shift + Enter 换行";

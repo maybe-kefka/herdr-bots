@@ -13,19 +13,25 @@
 
 - **单一职责**：每个函数或模块只做一件事，保持单一抽象层级。
 - **简单克制（KISS / YAGNI）**：优先直接清晰的方案，不为假设中的未来需求提前设计抽象、开关或配置项。
-- **适度复用（DRY）**：出现 3 处以上真实重复再抽公共层，避免过早或过度抽象。
+- **复用与克制**。每票在 Reuse Inventory 中盘点已有 helper 和 `test/support/*` 夹具，说明复用取舍。按 Rule-of-Three 在第三处真实重复后考虑抽象。删除过时用例时保留有效回归断言。
 - **扁平控制流与短小函数**：用守卫子句提前返回，控制流嵌套尽量不超过 2 层；函数保持短小无意外副作用，参数超过 3 个时改用选项对象。
 - **命名与清洁**：命名直达领域意图，魔法值提取为命名常量；注释说明“为什么”、约束或权衡，不复述代码在做什么；删除废弃代码，不以注释保留死代码。
 
 ## TypeScript 与类型建模
 
 - **最小基类 + 判别联合**：多形态数据结构抽取最小公共基类，用 `kind`/`mode` 判别联合（Discriminated Union）配合 `never` 穷尽检查定义各变体，使非法组合及跨变体属性访问在编译期直接报错；避免把多态可选字段揉进同一个宽接口。
-- **收窄而非强转**：避免无根据的 `as` 类型断言（`as const` 除外），通过类型推断、类型守卫或边界校验收窄类型。
+- **类型逃生零容忍**。源码、脚本、测试一律用推断、类型守卫或边界校验收窄。禁止显式 `any`、双重断言、无依据强转、TypeScript 抑制注释和内联禁用规则。`npm run lint` 启用 `--no-inline-config`，要求零错误、零警告。
 - **基础卫生**：始终使用 `===` 与 `const` / `let`；遵守 `test/backend-architecture.test.ts`（`packages/` 六包依赖图、单文件 ≤500 行）与 `test/board-ui-architecture.test.ts`（前端 FSD 层序）。
 
 ## 验证、测试与安全边界
 
-- **定向验证优先**：已有最新构建时先跑 `npm run test:only -- test/tasks.test.ts`（可指定多文件）与 `npm run typecheck`，收口时执行全量门禁（`typecheck`、`build`、`npm test`、`check:bundle`）。`npm test` 先构建，`npm run test:only` 复用构建。两者都通过 `scripts/run-tests.mjs` 预加载隔离环境，先并行运行隔离文件，再串行运行共享真实 hc 的文件。`BOTS_TEST_CONCURRENCY` 接受正整数。新增共享资源测试时同步维护串行清单与原因。
+质量层级独立于工作区的 L1 热记忆和 L2 冷记忆。
+
+- **L1 本地**。用 `npm run test:changed` 选测。界面变更构建后运行 `npm run smoke:ui`，复用本机 Chrome 或 `CHROME_PATH`，检查隔离看板的控制台、页面异常与请求失败。
+- **L2 PR**。运行 `npm run lint`、`npm run typecheck`、`npm run build`、`npm test`、`npm run check:bundle`。暂存后用 `npm run audit:diff -- --staged` 核对跳测、类型逃生、私密信息、门禁放宽及重复代码。对指定基线用 `npm run check:diff-coverage -- --base <ref>` 验证变更可执行行，默认至少 80%，空集单列。
+- **L3 深度**。`npm test` 含属性测试，保留失败种子。用 `npm run test:mutate -- <file...>` 定向检查核心逻辑，省略文件时按差异选择。结合覆盖报告分析幸存变异，补充能触发失败的断言。
+
+- **测试隔离**。`npm test` 先构建，`npm run test:only` 复用构建。两者都通过 `scripts/run-tests.mjs` 预加载隔离环境，先并行运行隔离文件，再串行运行共享真实 hc 的文件。`BOTS_TEST_CONCURRENCY` 接受正整数。新增共享资源测试时同步维护串行清单与原因。
 - **基础包** `@herdr-bots/hc` 仅用 Node 内置模块，`@herdr-bots/protocol` 保持浏览器安全、零依赖。跨包仅用 `exports` 声明的入口。修改公开接口后构建并运行 `npm run test:only -- test/monorepo-foundation.test.ts`，验证独立 ESM 消费、私有路径拒绝和浏览器打包依赖图。
 - **编排库和命令行** `packages/bots` 通过 `@herdr-bots/hc` 使用终端能力，外部运行依赖为 `jsonc-parser`。`packages/cli` 提供独立命令入口。两个包仅按需引用 `protocol` 类型。`packages/board` 负责发现、任务、HTTP/SSE 与 TUI，禁止和 `packages/cli` 互引。`packages/board-ui` 在仓内仅依赖 `protocol`，见 [ADR 0008](../adr/0008-monorepo-and-board-decoupling.md)。
 - **包边界验收** 构建后运行 `npm run test:only -- test/backend-architecture*.test.ts test/monorepo-bots-cli.test.ts test/cli-standalone.test.ts test/skill-bundle-entries.test.ts test/skill-bundle-lazy.test.ts`。架构检查覆盖六包源码与公开导出。仓外消费者只复制包清单、编译产物和声明的依赖，通过 Node 加载钩子检查实际加载的模块。独立入口按分发配置检查 esbuild 全部输入和外部引用。打包 Skill 单独检查轻命令加载。

@@ -21,7 +21,7 @@ function boardChildHcCount(): number {
 }
 
 test("interactive stream integrates real hc connect through the board endpoints and detaches cleanly", { skip: !hasRealHc ? "hc is absent from PATH" : false }, async t => {
-  const { root, home } = fixture(t);
+  const { home } = fixture(t);
   const env = cleanEnv();
   const name = `hb-srv-fr-${process.pid}-${Date.now().toString(36)}`.slice(0, 32).toLowerCase();
   const script = `let b="";process.stdin.setEncoding("utf8");process.stdin.on("data",d=>{b+=d;let i;while((i=b.indexOf("\\n"))>=0){const line=b.slice(0,i);b=b.slice(i+1);process.stdout.write("REAL_GOT:"+line+"\\r\\n");}});setInterval(()=>{},60000);`;

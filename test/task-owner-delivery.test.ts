@@ -79,7 +79,7 @@ test("only the matching launch watcher confirms delivery and a later working tur
       method: "POST", body: { actor: { agent: true, hcTerminalId: target }, message: "Received" },
     });
     assert.equal(result.status, 200, result.text);
-    return result.json.timeline.at(-1).ackEventIds;
+    return result.task.timeline.at(-1).ackEventIds;
   };
   assert.deepEqual(await respond(), []);
   fx.change(target, { labels, turn: 1 });

@@ -35,12 +35,12 @@ function realFixture(t: TestContext) {
   function hcJson(args: string[]) {
     const res = spawnSync("hc", args, { encoding: "utf8", timeout: 15000 });
     assert.equal(res.status, 0, `${args.join(" ")}\n${res.stdout}\n${res.stderr}`);
-    return JSON.parse(res.stdout) as Record<string, any>;
+    return JSON.parse(res.stdout) as Record<string, unknown>;
   }
   function get(address: string) {
     const res = spawnSync("hc", ["get", address, "--json"], { encoding: "utf8", timeout: 10000 });
     if (res.status !== 0) return null;
-    return JSON.parse(res.stdout) as Record<string, any>;
+    return JSON.parse(res.stdout) as { state: string; labels: Record<string, string> };
   }
   function agent(label: string, labels: Record<string, string>, parentAddress?: string) {
     const name = `p12-${suffix}-${label}`;
@@ -129,14 +129,14 @@ test("real hc reply/send/close update labels, deliver envelopes and clean owned 
     const child = fx.agent("child", { kind: "agent", owner: sender.address });
     const childClose = fx.cli(["close", child.address, "--json"], sender.address);
     assert.equal(childClose.status, 0, childClose.stderr || childClose.stdout);
-    const childResults = JSON.parse(childClose.stdout) as Array<Record<string, any>>;
+    const childResults = JSON.parse(childClose.stdout) as Array<Record<string, unknown>>;
     assert.equal(childResults[0].ok, true);
     assert.equal(childResults[0].operation, "kill+rm");
     assert.equal(fx.get(child.address), null);
 
     const guard = fx.cli(["close", parent.address, "--json"], sender.address);
     assert.equal(guard.status, 1);
-    const guardResults = JSON.parse(guard.stdout) as Array<Record<string, any>>;
+    const guardResults = JSON.parse(guard.stdout) as Array<Record<string, unknown>>;
     assert.equal(guardResults[0].ok, false);
     assert.equal(guardResults[0].stage, "guard");
     assert.ok(fx.get(parent.address)!.state === "live");

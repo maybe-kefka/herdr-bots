@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { isRecord } from "../store/index.js";
 import {
+  isRecord,
   createTaskAskEntryAsync, createTaskEntry, handlerSelection, doneTaskEntryAsync, followupTaskEntry, handoffTaskEntry, listTasks,
   readStoredTaskAttachment, readTask, readTaskContext, replyTaskEntryAsync, resolveTaskBinding,
   retryTaskOwnerEntry, TaskStoreError, useTaskContext,

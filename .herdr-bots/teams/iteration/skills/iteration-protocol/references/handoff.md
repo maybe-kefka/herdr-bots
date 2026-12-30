@@ -16,8 +16,10 @@ spec: <$SCRATCH/spec.md 绝对路径>
 ticket-file: <$SCRATCH/issues/NN-*.md 或 $SCRATCH/fix-N.md 绝对路径>
 research: <$SCRATCH/research-notes.md（可选）>
 acceptance: <本票关联验收编号，如 A1, A3>
-checks: <本票定向验证命令与通过条件>
+checks: <按目标仓约定列出本票适用的质量层级、验证命令、通过条件和未配置项>
 out-of-scope: <本票明确禁止修改的范围>
 ```
+
+派发前按[质量与克制协议](quality.md)核对票据的 Reuse Inventory，集中修复时沿用并更新受影响票据的盘点。
 
 `worker` 接管前确认专属临时工作树、分支、基线与票据路径匹配，严禁触碰主仓或其他票的工作树，严禁再派生子代理。完成后同步 `integration-branch` 最新提交、通过验证并提交到本票分支，再通过 `bots reply --result` 向 `leader` 回报提交 SHA 与证据。

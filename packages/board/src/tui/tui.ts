@@ -1,5 +1,5 @@
 // TUI 控制器与运行入口。
-import { Key, matchesKey, ProcessTerminal } from "./pi-tui.js";
+import { Key, matchesKey, ProcessTerminal, type OverlayHandle } from "./pi-tui.js";
 import type { BoardTuiDataSource } from "./data.js";
 import { BoardTuiApp } from "./render.js";
 import type { BoardTuiOptions } from "./app.js";
@@ -8,7 +8,7 @@ export class BoardTui {
   private readonly terminal: ProcessTerminal;
   private readonly app: BoardTuiApp;
   private readonly source: BoardTuiDataSource;
-  private readonly stdout: NodeJS.WriteStream;
+  private readonly stdout: NonNullable<BoardTuiOptions["stdout"]>;
   private readonly onQuit: () => void;
   private started = false;
   private stopped = false;
@@ -49,7 +49,7 @@ export class BoardTui {
     this.focusTarget = next;
     if (next) next.focused = true;
   }
-  showOverlay(component: unknown, _options?: unknown): import("./pi-tui.js").OverlayHandle {
+  showOverlay(component: unknown, _options?: unknown): OverlayHandle {
     const state = { hidden: false };
     this.overlayStates.add(state);
     return { hide: () => { state.hidden = true; this.overlayStates.delete(state); }, setHidden: hidden => { state.hidden = Boolean(hidden); }, isHidden: () => state.hidden, focus: () => this.setFocus(component), unfocus: () => { if (this.focusTarget === (component as { focused: boolean })) this.focusTarget = null; }, isFocused: () => this.focusTarget === (component as { focused: boolean }), getBounds: () => undefined };

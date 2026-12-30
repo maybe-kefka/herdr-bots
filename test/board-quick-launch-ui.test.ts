@@ -241,7 +241,7 @@ test("workspace path helpers map picker relative paths for POSIX and Windows roo
 test("quick launch endpoints post strict JSON bodies and propagate API errors", async () => {
   const original = globalThis.fetch;
   const calls: Array<{ input: string; init: RequestInit | undefined }> = [];
-  let response = { status: 200, body: preview() };
+  let response: { status: number; body: unknown } = { status: 200, body: preview() };
   globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     calls.push({ input: String(input), init });
     return new Response(JSON.stringify(response.body), {
@@ -260,18 +260,18 @@ test("quick launch endpoints post strict JSON bodies and propagate API errors", 
     assert.equal(calls[0].init?.signal, controller.signal);
     assert.equal(calls[0].init?.credentials, "same-origin");
 
-    response = { status: 200, body: receipt({ watcher: "t9912" }) as unknown as LaunchPreviewResponse };
+    response = { status: 200, body: receipt({ watcher: "t9912" }) };
     const launched = await requestQuickLaunch({ kind: "team", home: "/ws", cwd: "/ws", team: "crew" });
     assert.equal(launched.terminal, "t9911");
     assert.equal(calls[1].input, "/api/launch");
     assert.equal(calls[1].init?.method, "POST");
     assert.equal(calls[1].init?.body, JSON.stringify({ kind: "team", home: "/ws", cwd: "/ws", team: "crew" }));
 
-    response = { status: 403, body: { error: "Cannot widen a read-only target to rw" } as unknown as LaunchPreviewResponse };
+    response = { status: 403, body: { error: "Cannot widen a read-only target to rw" } };
     await assert.rejects(() => requestLaunchPreview({ ...body, mode: "rw" }), /Cannot widen a read-only target to rw/);
     await assert.rejects(() => requestQuickLaunch({ kind: "bot", home: "/ws", cwd: "/ws", bot: "alpha" }), /Cannot widen a read-only target to rw/);
 
-    response = { status: 200, body: { tasks: [{ id: "task-1", title: "Demo" }] } as unknown as LaunchPreviewResponse };
+    response = { status: 200, body: { tasks: [{ id: "task-1", title: "Demo" }] } };
     const tasks = await fetchTasks();
     assert.equal(tasks.tasks[0]?.id, "task-1");
     const taskCall = calls.find(call => call.input === "/api/tasks");

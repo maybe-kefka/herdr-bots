@@ -1,3 +1,4 @@
+import { records } from "./support/board-server.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, unlinkSync, writeFileSync } from "node:fs";
@@ -47,7 +48,7 @@ test("create discovers an unassigned resident by source, handler and cwd and sen
   const fx = await residents(t);
   const created = await fx.create();
   assert.equal(created.status, 200, created.text);
-  assert.equal(fx.activeOwner(created.json).terminalId, "t39");
+  assert.equal(fx.activeOwner(created.task).terminalId, "t39");
   assert.equal(fx.launches(), 0);
   assert.deepEqual(fx.fake.logs().filter(entry => entry.cmd === "send-delivered").map(entry => entry.target), ["t39"]);
 });
@@ -56,20 +57,20 @@ test("explicit selections bind exactly one resident or reject without launching 
   const fx = await residents(t);
   const created = await fx.create({ targetTerminalId: "t40" });
   assert.equal(created.status, 200, created.text);
-  assert.equal(fx.activeOwner(created.json).terminalId, "t40");
-  const id = created.json.id;
+  assert.equal(fx.activeOwner(created.task).terminalId, "t40");
+  const id = created.task.id;
   for (const targetTerminalId of ["t31", "t32", "t33", "t34", "t35", "t36", "t37", "t38", "t999", "first", "host/t39", "", null, 1]) {
     const response = await fx.handoff(id, { targetTerminalId });
     assert.ok([400, 409].includes(response.status), response.text);
   }
   assert.equal((await fx.handoff(id, { targetTerminalId: "t39", actor: { agent: true, hcTerminalId: "t999" } })).status, 403);
-  assert.deepEqual(readTask(fx.home, id), created.json);
+  assert.deepEqual(readTask(fx.home, id), created.task);
   assert.equal((await fx.create({ targetTerminalId: "t38" })).status, 409);
   assert.equal((await fx.create({ handler: "router", targetTerminalId: "t40" })).status, 409);
   assert.equal(listTasks(fx.home).length, 1);
   const moved = await fx.handoff(id, { targetTerminalId: "t39" });
   assert.equal(moved.status, 200, moved.text);
-  assert.equal(fx.activeOwner(moved.json).terminalId, "t39");
+  assert.equal(fx.activeOwner(moved.task).terminalId, "t39");
   assert.equal(fx.launches(), 0);
 });
 
@@ -116,7 +117,7 @@ test("explicit create and handoff preserve task-scoped resident steps after both
     const view = await callJson(info, path);
     assert.equal(view.status, 200, view.text);
     assert.equal(view.json.finished, true);
-    assert.deepEqual(view.json.entries.map(entry => entry.text), [`Selected step ${address}`]);
+    assert.deepEqual(records(view.json.entries).map(entry => entry.text), [`Selected step ${address}`]);
     unlinkSync(file);
     assert.equal((await callJson(info, path)).json.available, false);
   }
@@ -174,7 +175,7 @@ test("a resident's first task pins its unlabelled launch and isolates steps live
       const view = await callJson(info, path(task));
       assert.equal(view.status, 200, view.text);
       assert.equal(view.json.finished, finished);
-      assert.deepEqual(view.json.entries.map(entry => entry.text), [step]);
+      assert.deepEqual(records(view.json.entries).map(entry => entry.text), [step]);
     }
     assert.equal((await callJson(info, path(first).replace(first.roles[0].id, "owner-99"))).status, 403);
     assert.equal((await callJson(info, path(first).replace(first.id, "unbound"))).status, 403);
@@ -207,7 +208,7 @@ test("an unlabelled resident cannot substitute another launch or role at the bou
     assert.deepEqual(refused.json.entries, []);
   }
   fake.update(state => { state.terminals = []; });
-  assert.deepEqual((await callJson(info, path(task))).json.entries.map(entry => entry.text), ["Bound step"]);
+  assert.deepEqual(records((await callJson(info, path(task))).json.entries).map(entry => entry.text), ["Bound step"]);
 });
 
 test("a later session at the same address cannot supply missing resident binding evidence", async t => {
@@ -232,9 +233,9 @@ test("create and handoff can force a new launch, exclusive of a specific termina
   assert.equal((await fx.create({ startNew: true, targetTerminalId: "t39" })).status, 400);
   assert.equal((await fx.create({ startNew: "true" })).status, 400);
   const created = await fx.create({ startNew: true });
-  assert.equal(fx.activeOwner(created.json).terminalId, "t801");
-  const moved = await fx.handoff(created.json.id, { startNew: true });
-  assert.equal(fx.activeOwner(moved.json).terminalId, "t802");
+  assert.equal(fx.activeOwner(created.task).terminalId, "t801");
+  const moved = await fx.handoff(created.task.id, { startNew: true });
+  assert.equal(fx.activeOwner(moved.task).terminalId, "t802");
   assert.equal(fx.launches(), 2);
 });
 
@@ -289,10 +290,10 @@ test("a failed probe of a registered resident does not silently launch a duplica
   const fx = await residents(t);
   const input = { cwd: fx.home };
   const first = await fx.create(input);
-  assert.equal(fx.activeOwner(first.json).terminalId, "t31");
+  assert.equal(fx.activeOwner(first.task).terminalId, "t31");
   fx.fake.update(state => { state.terminals.find(entry => entry.address === "t31").status = "blocked"; });
   const next = await fx.create(input);
   assert.equal(fx.launches(), 0);
-  assert.equal(fx.activeOwner(next.json).terminalId, null);
+  assert.equal(fx.activeOwner(next.task).terminalId, null);
   assert.match(next.text, /blocked/);
 });

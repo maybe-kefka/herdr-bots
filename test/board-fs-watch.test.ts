@@ -8,6 +8,7 @@ import {
   FS_WATCH_CONFIG_DIRS, FS_WATCH_DEFAULT_LIMIT, FS_WATCH_DEBOUNCE_MS, FS_WATCH_OVERFLOW_THRESHOLD,
   type FsWatchStats,
 } from "@herdr-bots/board/server/fs-watch";
+import { isBoardFsEvent } from "@herdr-bots/board-ui/shared/lib/fs-stream";
 import type { BoardFsEvent, FsWatchResponse } from "@herdr-bots/protocol/fs-tree";
 import { setupHome } from "@herdr-bots/board/runner";
 
@@ -112,7 +113,7 @@ async function openSse(t: TestContext, info: { url: string; token: string }): Pr
           if (!dataLine) continue;
           const data = JSON.parse(dataLine) as Record<string, unknown>;
           if (eventName === "ready") ready = data;
-          else if (eventName === "fs") events.push(data as unknown as BoardFsEvent);
+          else if (eventName === "fs" && isBoardFsEvent(data)) events.push(data);
         }
       }
     } catch {

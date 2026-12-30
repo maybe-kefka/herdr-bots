@@ -158,7 +158,7 @@ test("quick launch drops stale preflight responses after parameter changes", asy
   let firstStarted = false;
   let blockedFirst = false;
   const fixture = await createOfflineUi(t, {
-    beforeRequest: async ({ url, method, body }: { url: string; method: string; body: any }) => {
+    beforeRequest: async ({ url, method, body }: { url: string; method: string; body: { cwd?: string } | null }) => {
       if (method !== "POST" || !url.endsWith("/api/launch/preview")) return;
       if (!blockedFirst && body?.cwd && !String(body.cwd).endsWith("/src")) {
         blockedFirst = true;

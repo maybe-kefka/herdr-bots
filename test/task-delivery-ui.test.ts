@@ -13,7 +13,7 @@ async function createTask({ work, info }: Fixture) {
   }
   const created = await callJson(info, "/api/tasks", { method: "POST", body: { title: "Delivery", handler: "beta" } });
   assert.equal(created.status, 200, created.text);
-  return created.json.id;
+  return created.task.id;
 }
 
 async function openDetail({ env }: Fixture, id: string) {
@@ -218,6 +218,7 @@ test("concurrent attachment-only messages report the delivery of the submitting 
     // Hold this tab's queued POST response until the live Timeline has the receipt.
     status("working");
     const response = await original(...args);
+    assert.ok(typeof other.json.followupEventId === "string");
     captured = { otherEventId: other.json.followupEventId, submitted: await response.clone().json() };
     await release.promise;
     return response;

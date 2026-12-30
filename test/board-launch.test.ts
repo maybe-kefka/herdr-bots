@@ -1,3 +1,4 @@
+import type { QuickLaunchReceipt } from "@herdr-bots/protocol/launch";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -12,7 +13,7 @@ import {
 import { runtimeEntries, withRuntimeEntries } from "@herdr-bots/board/config";
 import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
 import { initBot, setupHome } from "@herdr-bots/board/runner";
-import { installFakeHc } from "./support/fake-hc.mjs";
+import { installFakeHc, type FakeHcTerminal } from "./support/fake-hc.mjs";
 
 interface LaunchCommand {
   entry: string;
@@ -419,7 +420,7 @@ test("preview and launch produce exact CLI argv, sanitized env and isolated bot/
     const launch = await postLaunch(info, "/api/launch", body);
     const launchText = await launch.text();
     assert.equal(launch.status, 200, launchText);
-    const receipt = JSON.parse(launchText) as Record<string, any>;
+    const receipt = JSON.parse(launchText) as QuickLaunchReceipt;
     assert.equal(receipt.ok, true);
     assert.equal(receipt.terminal, combo.kind === "team" ? "t9911" : "t9901");
     assert.equal(receipt.name, "auto-name");
@@ -676,7 +677,7 @@ test("default executor launches packaged CLI via fake hc and returns actual term
   });
   const botText = await botLaunch.text();
   assert.equal(botLaunch.status, 200, botText);
-  const botReceipt = JSON.parse(botText) as Record<string, any>;
+  const botReceipt = JSON.parse(botText) as QuickLaunchReceipt;
   cleanupIds.push(String(botReceipt.terminal));
   assert.equal(botReceipt.name, "ql-bot-real");
   assert.equal(botReceipt.mode, "rw");
@@ -684,7 +685,7 @@ test("default executor launches packaged CLI via fake hc and returns actual term
   assert.match(String(botReceipt.terminal), /^t9\d+$/);
   assert.equal(Object.hasOwn(botReceipt, "watcher"), false);
 
-  const state = fake.readState() as { terminals: Array<Record<string, any>> };
+  const state = fake.readState() as { terminals: FakeHcTerminal[] };
   const botTerminal = state.terminals.find(terminal => terminal.address === botReceipt.terminal);
   assert.ok(botTerminal, `missing launched terminal ${botReceipt.terminal}`);
   assert.equal(botTerminal.name, "ql-bot-real");
@@ -697,7 +698,7 @@ test("default executor launches packaged CLI via fake hc and returns actual term
   });
   const teamText = await teamLaunch.text();
   assert.equal(teamLaunch.status, 200, teamText);
-  const teamReceipt = JSON.parse(teamText) as Record<string, any>;
+  const teamReceipt = JSON.parse(teamText) as QuickLaunchReceipt;
   cleanupIds.push(String(teamReceipt.terminal));
   if (teamReceipt.watcher) cleanupIds.push(String(teamReceipt.watcher));
   assert.equal(teamReceipt.team, "crew");
@@ -707,7 +708,7 @@ test("default executor launches packaged CLI via fake hc and returns actual term
   assert.match(String(teamReceipt.watcher), /^t9\d+$/);
   assert.notEqual(teamReceipt.watcher, teamReceipt.terminal);
 
-  const after = fake.readState() as { terminals: Array<Record<string, any>> };
+  const after = fake.readState() as { terminals: FakeHcTerminal[] };
   const teamTerminal = after.terminals.find(terminal => terminal.address === teamReceipt.terminal);
   assert.ok(teamTerminal);
   assert.equal(teamTerminal.labels.team, "crew");
@@ -733,13 +734,13 @@ test("default executor launches packaged CLI via fake hc and returns actual term
   });
   const workerText = await workerLaunch.text();
   assert.equal(workerLaunch.status, 200, workerText);
-  const workerReceipt = JSON.parse(workerText) as Record<string, any>;
+  const workerReceipt = JSON.parse(workerText) as QuickLaunchReceipt;
   cleanupIds.push(String(workerReceipt.terminal));
   if (workerReceipt.watcher) cleanupIds.push(String(workerReceipt.watcher));
   const bound = readTask(home, task.id);
   const workers = bound.roles.filter(role => role.role === "worker");
   assert.equal(workers.length, 1, "quick launch with --task-id binds a task worker");
-  const worker = workers[0] as Record<string, any>;
+  const worker = workers[0];
   assert.equal(worker.kind, "bot");
   assert.equal(worker.name, "helper");
   assert.equal(worker.ownerEpoch, 1);

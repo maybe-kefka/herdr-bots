@@ -31,6 +31,7 @@ for (const name of serial) {
   if (!files.includes(name)) throw new Error(`Missing serial test: ${name}`);
 }
 const args = process.argv.slice(2);
+const coverageDir = args[0] === "--lcov-dir" ? args.splice(0, 2)[1] : undefined;
 const selected = new Set(args.length ? args.map(file => relative(".", file)) : files);
 for (const name of selected) {
   if (!files.includes(name)) throw new Error(`Unknown test file: ${name}`);
@@ -49,7 +50,13 @@ if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > maxTimeoutM
 function run(phase, names, limit) {
   const start = performance.now();
   if (names.length) {
+    const coverage = coverageDir ? [
+      "--experimental-test-coverage", "--test-coverage-include=**/packages/*/{src,dist}/**/*",
+      "--test-reporter=spec", "--test-reporter-destination=stdout",
+      "--test-reporter=lcov", `--test-reporter-destination=${join(coverageDir, phase + ".info")}`,
+    ] : [];
     const result = spawnSync(process.execPath, [
+      ...coverage,
       `--test-concurrency=${limit}`, `--test-timeout=${timeoutMs}`, "--import", "./test/support/isolated-env.mjs", "--test",
       // Node interprets --test arguments as globs, even for existing paths.
       ...names.map(name => name.replaceAll("\\", "/").replace(/[[*?{(]/g, "[$&]")),

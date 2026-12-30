@@ -22,7 +22,7 @@ test("launch bindings and fallback items share the same Draft-07 reference", () 
     assert.equal(section.additionalProperties, false);
     assert.equal(Object.hasOwn(section.properties, "spawn"), false);
   }
-  const { spawn, ...shared } = botSettings.properties;
+  const { spawn: _spawn, ...shared } = botSettings.properties;
   assert.deepEqual(shared, definitions.settings.properties);
   assert.equal(botSettings.additionalProperties, false);
   assert.deepEqual(definitions.settings.properties.launch.allOf, [ref]);

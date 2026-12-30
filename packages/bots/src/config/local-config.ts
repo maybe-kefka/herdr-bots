@@ -213,30 +213,37 @@ function parseConfig(file: string, content?: string): ConfigDocument {
   function launch(value: unknown, key: string): LaunchConfig {
     const entry = object(value, key);
     if (typeof entry.cli !== "string" || !entry.cli.trim()) invalid(key, 'missing "cli"');
+    const result: LaunchConfig = { cli: entry.cli };
     for (const [name, field] of Object.entries(entry)) {
       const at = `${key}.${name}`;
       if (name === "fallback") {
         if (!Array.isArray(field)) invalid(at, "expected an array");
-        field.forEach((item, i) => launchRef(item, `${at}[${i}]`));
+        result.fallback = field.map((item: unknown, i) => launchRef(item, `${at}[${i}]`));
       } else if (name === "env") {
         checkEnv(field, `Invalid config (${file}) ${at}`);
+        result.env = field;
       } else if (name === "args") {
-        if (!Array.isArray(field) || field.some(v => typeof v !== "string" || v.includes("\0"))) {
+        if (!Array.isArray(field) || !field.every((v: unknown): v is string => typeof v === "string" && !v.includes("\0"))) {
           invalid(at, "expected an array of argument strings");
         }
         for (const arg of field) {
           const flag = arg.split("=", 1)[0];
           if (managedFlags.has(flag) || /^-[acCmps].+/.test(flag)) invalid(at, `managed argument "${flag}"`);
         }
+        result.args = field;
       } else if (name === "command") {
         if (typeof field !== "string" || !field.trim() || /[\r\n\0]/.test(field)) invalid(at, "expected an executable name or path");
-      } else if (!["cli", "provider", "model", "thinking"].includes(name)) {
+        result.command = field;
+      } else if (name === "cli") {
+        if (result.cli.includes("\0")) invalid(at, "expected a string");
+      } else if (name === "provider" || name === "model" || name === "thinking") {
+        if (field !== null && (typeof field !== "string" || field.includes("\0"))) invalid(at, "expected a string");
+        result[name] = field;
+      } else {
         invalid(at, "unknown launch setting");
-      } else if ((name === "cli" || field !== null) && (typeof field !== "string" || field.includes("\0"))) {
-        invalid(at, "expected a string");
       }
     }
-    return entry as unknown as LaunchConfig;
+    return result;
   }
   function override(raw: Record<string, unknown>, key: string): LaunchSettings {
     const { launch: binding, ...rest } = raw;

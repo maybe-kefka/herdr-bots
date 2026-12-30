@@ -557,7 +557,6 @@ test("board UI small controls, validation error states and neutral badges keep t
   const indexCss = readSource(indexCssPath);
   const classesSource = readSource("shared/ui/classes.ts");
   const askFormSource = readSource("features/ask-form/AskForm.tsx");
-  const topStripSource = readSource("app/ui/TopStrip.tsx");
   const controlsSource = readSource("app/ui/WorkspaceControls.tsx");
   const drawerSource = readSource("widgets/terminal-drawer/TerminalDrawer.tsx");
   const answeredSource = readSource("widgets/inbox-workspace/AnsweredDetail.tsx");

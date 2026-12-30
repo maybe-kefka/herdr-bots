@@ -1,0 +1,91 @@
+// Compare snapshots as data. Never import a candidate's executable lint config.
+const levels = new Map([["off", 0], ["warn", 1], ["error", 2]]);
+const ruleSetting = /["']?([@\w/-]+)["']?\s*:\s*\[?\s*(?:["'](off|warn|error)["']|([012])\b)(?:\s*,\s*(?:\{\s*["']?max["']?\s*:\s*)?([\d_]+))?/g;
+const limit = /\b(MAX_\w+|[A-Z_]+(?:LIMIT|LINES|BYTES|BUDGET|SIZE|MAX)\w*|(?:manual|bundle|baseline)\w*|[\w.-]+\.md)["']?\s*[:=]\s*([\d_]+)\b/g;
+const comparison = /\b(lines|size|bytes|manual\w*|total\w*|length|byteLength)\s*(<=?)\s*(?:(baseline\w+)\s*\*\s*)?([\d_]+(?:\.\d+)?)\b/g;
+
+function number(value) {
+  return Number(value.replaceAll("_", ""));
+}
+
+function* lintLimits(source) {
+  const depth = /\bfunction\s+limits\s*\([^)]*?\bdepth\s*=\s*([\d_]+)/.exec(source);
+  if (depth) yield { key: "default max-depth", max: number(depth[1]), index: depth.index };
+  const calls = /\blimits\s*\(\s*\[([^\]]*)\]\s*,\s*([\d_]+)\s*,\s*([\d_]+)(?:\s*,\s*([\d_]+))?\s*,?\s*\)/dg;
+  const keys = ["complexity", "max-lines-per-function", "max-depth"];
+  for (const call of source.matchAll(calls)) {
+    const scope = call[1].replace(/[\s"']/g, "");
+    for (const [i, key] of keys.entries()) {
+      const argument = call[i + 2];
+      const value = argument ?? depth?.[1];
+      if (!value) continue;
+      const index = call.indices[i + 2]?.[0] ?? call.indices[3][0];
+      yield { key, scope, max: number(value), index, implicit: !argument };
+    }
+  }
+}
+
+function* settings(file, source) {
+  if (file.endsWith("eslint.config.mjs")) {
+    yield* lintLimits(source);
+    for (const match of source.matchAll(ruleSetting)) {
+      const [, key, label, level, max] = match;
+      const selector = key === "no-restricted-syntax" &&
+        /^[^:]+:\s*\[[^\]]*["']TSAsExpression\s*>\s*TSAsExpression["']/.test(source.slice(match.index));
+      yield { key, level: levels.get(label) ?? Number(level), max: max && number(max), selector, index: match.index };
+    }
+    for (const match of source.matchAll(/["'](ts-ignore|ts-expect-error|ts-nocheck)["']\s*:\s*(true|false)\b/g)) {
+      yield { key: match[1], level: Number(match[2] === "true"), index: match.index };
+    }
+    return;
+  }
+  for (const match of source.matchAll(limit)) {
+    yield { key: match[1], max: number(match[2]), index: match.index };
+  }
+  for (const match of source.matchAll(comparison)) {
+    const [, key, op, baseline, value] = match;
+    yield { key: baseline ? `${key}/${baseline}` : key, max: number(value), inclusive: op === "<=", index: match.index };
+  }
+}
+
+function gates(file, lines) {
+  const source = lines.map(line => /^\s*\/\//.test(line) ? "" : line).join("\n");
+  const counts = new Map();
+  const gates = new Map();
+  for (const setting of settings(file, source)) {
+    const { key, scope, index, ...values } = setting;
+    const id = scope ? `${key}:${scope}` : key;
+    const occurrence = counts.get(id) ?? 0;
+    counts.set(id, occurrence + 1);
+    const line = source.slice(0, index).split("\n").length;
+    const reason = lines[line - 1].match(/\/\/\s*audit:allow-relaxation\s+(.+\S)\s*$/)?.[1];
+    gates.set(`${id}:${occurrence}`, { key, line, ...values, reason });
+  }
+  return gates;
+}
+
+function relaxed(old, next) {
+  if (next?.reason && next.reason !== old.reason) return false;
+  if (!next || next.level < old.level || (old.selector && !next.selector)) return true;
+  if (old.max == null || (old.implicit && next.implicit)) return false;
+  if (next.max == null || next.max > old.max) return true;
+  return next.max === old.max && next.inclusive && !old.inclusive;
+}
+
+export function relaxedGates(file, lines) {
+  // Numeric comparisons in runtime code and built chunks are application logic.
+  // This repository defines its budgets in root config, tests and build scripts.
+  if (!/^(?:test\/|scripts\/|[^/]+$)/.test(file) || !/\.[cm]?[jt]sx?$/.test(file)) return [];
+  const before = gates(file, lines.filter(raw => /^[ -]/.test(raw)).map(raw => raw.slice(1)));
+  const after = lines.filter(raw => /^[ +]/.test(raw));
+  const current = gates(file, after.map(raw => raw.slice(1)));
+  const violations = [];
+  for (const id of new Set([...before.keys(), ...current.keys()])) {
+    const next = current.get(id);
+    // A new flat-config override inherits the existing rule's baseline.
+    const old = before.get(id) ?? (next?.level != null && before.get(`${next.key}:0`));
+    if (!old || !relaxed(old, next)) continue;
+    violations.push({ file, line: next?.line ?? old.line, rule: `relaxed ${old.key}` });
+  }
+  return violations;
+}

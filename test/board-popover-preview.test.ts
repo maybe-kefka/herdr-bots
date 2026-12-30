@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { createBoardItem } from "@herdr-bots/board/store";
-import { createBoardServer } from "@herdr-bots/board/server";
+import { createBoardServer, type BoardLifecycleSession, type BoardLifecycleSnapshot } from "@herdr-bots/board/server";
 import { setupHome } from "@herdr-bots/board/runner";
 import { installFakeHc } from "./support/fake-hc.mjs";
 
@@ -47,7 +47,7 @@ async function startController(t: TestContext, options: Parameters<typeof create
 
 interface SseFrame {
   event: string;
-  json: any;
+  json: BoardLifecycleSnapshot & { lifecycle?: BoardLifecycleSnapshot; reason?: string };
 }
 
 async function openSse(info: { url: string; token: string }, t: TestContext) {
@@ -105,7 +105,6 @@ test("lifecycle exposes sanitized session leases across health, items and SSE re
   const { info } = await startController(t, {
     home, hcEnabled: false, env: cleanEnv(), sessionSweepIntervalMs: 1000,
   });
-  const publicInfo = { url: info.url, token: info.token };
 
   const initialHealth = await fetch(`${info.url}/api/health`);
   assert.equal(initialHealth.status, 200);
@@ -132,7 +131,7 @@ test("lifecycle exposes sanitized session leases across health, items and SSE re
     assert.equal(typeof session.acquiredAt, "string");
     assert.ok(Number.isFinite(Date.parse(session.acquiredAt)));
   }
-  assert.deepEqual(health.sessions.map((session: any) => ({
+  assert.deepEqual(health.sessions.map((session: BoardLifecycleSession) => ({
     sessionId: session.sessionId, hcTerminal: session.hcTerminal, bot: session.bot, home: session.home,
   })), [
     { sessionId: "s-local", hcTerminal: null, bot: "helper", home },
@@ -150,17 +149,17 @@ test("lifecycle exposes sanitized session leases across health, items and SSE re
   assert.equal((await acquire({ sessionId: "s-third", pid: process.pid, home, bot: "third" })).status, 200);
   const thirdFrame = await sse.nextEvent("lifecycle", frame => frame.json?.activeSessions === 3);
   assert.equal(thirdFrame.json.sessions.length, 3);
-  assert.ok(thirdFrame.json.sessions.some((session: any) => session.sessionId === "s-third" && session.bot === "third"));
+  assert.ok(thirdFrame.json.sessions.some((session: BoardLifecycleSession) => session.sessionId === "s-third" && session.bot === "third"));
 
   assert.equal((await request(info, "/api/sessions/release", {
     method: "POST", body: JSON.stringify({ sessionId: "s-local" }),
   })).status, 200);
   const releasedFrame = await sse.nextEvent("lifecycle", frame => frame.json?.activeSessions === 2);
-  assert.deepEqual(releasedFrame.json.sessions.map((session: any) => session.sessionId), ["s-hc", "s-third"]);
+  assert.deepEqual(releasedFrame.json.sessions.map((session: BoardLifecycleSession) => session.sessionId), ["s-hc", "s-third"]);
 
   const stateAfter = await fetch(`${info.url}/api/health`).then(response => response.json());
   assert.equal(stateAfter.activeSessions, 2);
-  assert.equal(stateAfter.sessions.some((session: any) => session.sessionId === "s-local"), false);
+  assert.equal(stateAfter.sessions.some((session: BoardLifecycleSession) => session.sessionId === "s-local"), false);
 
   // The public health probe stays read-only: releasing a lease still requires auth.
   const unauthRelease = await fetch(`${info.url}/api/sessions/release`, {
@@ -354,7 +353,7 @@ test("leases track the actual child terminal independently of its parent Tab", a
 
   const health = await fetch(`${info.url}/api/health`).then(res => res.json());
   assert.deepEqual(
-    health.sessions.map((entry: any) => ({ sessionId: entry.sessionId, hcTerminal: entry.hcTerminal })),
+    health.sessions.map((entry: BoardLifecycleSession) => ({ sessionId: entry.sessionId, hcTerminal: entry.hcTerminal })),
     [
       { sessionId: "s-explicit", hcTerminal: "t-agent-explicit" },
       { sessionId: "s-fallback", hcTerminal: "t-agent-fallback" },
@@ -383,5 +382,5 @@ test("leases track the actual child terminal independently of its parent Tab", a
     afterReclaim = await fetch(`${info.url}/api/health`).then(res => res.json());
   }
   assert.equal(afterReclaim.activeSessions, 1);
-  assert.deepEqual(afterReclaim.sessions.map((entry: any) => entry.hcTerminal), ["t-agent-fallback"]);
+  assert.deepEqual(afterReclaim.sessions.map((entry: BoardLifecycleSession) => entry.hcTerminal), ["t-agent-fallback"]);
 });

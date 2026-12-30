@@ -1,10 +1,12 @@
+import { taskWorkers, type TaskRecord } from "@herdr-bots/protocol/tasks";
 import assert from "node:assert/strict";
 import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { readTask, writeTask } from "@herdr-bots/board/store";
 import { setupHome } from "@herdr-bots/board/runner";
-import { waitFor as waitForResponse } from "./support/board-server.ts";
+import { records, waitFor as waitForResponse } from "./support/board-server.ts";
+import { api } from "./support/task-feed-ui.ts";
 import { createOfflineUi, waitFor } from "./support/offline-ui-harness.mjs";
 
 type UiFixture = Awaited<ReturnType<typeof createOfflineUi>>;
@@ -16,23 +18,7 @@ function writeBot(home: string, name: string, spec: Record<string, unknown>) {
   writeFileSync(join(dir, "AGENTS.md"), `# ${name}\n`);
 }
 
-async function api(
-  fixture: UiFixture, path: string, init: { method?: string; body?: unknown } = {},
-) {
-  const headers: Record<string, string> = { Authorization: `Bearer ${fixture.info.token}` };
-  let body: string | undefined;
-  if (init.body !== undefined) {
-    headers["Content-Type"] = "application/json";
-    body = JSON.stringify(init.body);
-  }
-  const response = await fetch(`${fixture.info.url}${path}`, {
-    method: init.method ?? "GET", headers, ...(body !== undefined ? { body } : {}),
-  });
-  const text = await response.text();
-  let json: Record<string, any> = {};
-  try { json = JSON.parse(text) as Record<string, any>; } catch { /* raw response */ }
-  return { status: response.status, json, text };
-}
+
 
 async function setupHandlers(fixture: UiFixture) {
   const { work: home, root, info } = fixture;
@@ -73,7 +59,7 @@ async function openTasks(fixture: UiFixture) {
 async function createTask(fixture: UiFixture, body: Record<string, unknown>) {
   const response = await api(fixture, "/api/tasks", { method: "POST", body });
   assert.equal(response.status, 200, response.text);
-  return response.json;
+  return response.task;
 }
 
 async function launchOption(fixture: UiFixture, key: string) {
@@ -86,9 +72,9 @@ async function launchOption(fixture: UiFixture, key: string) {
   return waitFor("launch option", () => env.findByAttribute("data-handler-option", key));
 }
 
-async function attachRunningWorker(fixture: UiFixture, task: Record<string, any>, workerName: string) {
+async function attachRunningWorker(fixture: UiFixture, task: TaskRecord, workerName: string) {
   const current = readTask(fixture.work, String(task.id));
-  const owner = current.roles.find((role: any) => role.role === "owner" && role.active);
+  const owner = current.roles.find(role => role.role === "owner" && role.active);
   const now = new Date().toISOString();
   writeTask(fixture.work, {
     ...current,
@@ -102,7 +88,7 @@ async function attachRunningWorker(fixture: UiFixture, task: Record<string, any>
       action: "assigned", workerId: "worker-running", ownerEpoch: current.ownerEpoch,
       name: workerName, workspace: fixture.work, status: "running",
     }],
-  } as any);
+  });
   const broadcast = await api(fixture, `/api/tasks/${task.id}/reply`, {
     method: "POST", body: { result: "worker progress", actor: { human: true } },
   });
@@ -133,7 +119,7 @@ test("task detail hands off across workspaces, repeats handoff and confirms befo
   assert.match(confirm.textContent, /强制/);
   assert.match(confirm.textContent, /归档|回报/);
   const beforeAccept = await api(fixture, `/api/tasks/${task.id}`);
-  assert.equal(beforeAccept.json.ownerEpoch, 1, "confirmation must not hand off before explicit acceptance");
+  assert.equal(beforeAccept.task.ownerEpoch, 1, "confirmation must not hand off before explicit acceptance");
 
   env.click(env.findByAttribute("data-task-handoff-confirm-accept", "true")!);
   await waitFor("handoff timeline event", () =>
@@ -141,11 +127,11 @@ test("task detail hands off across workspaces, repeats handoff and confirms befo
       .some(element => element.textContent.includes("移交给 worker")));
   const handed = await api(fixture, `/api/tasks/${task.id}`);
   assert.equal(handed.status, 200, handed.text);
-  assert.equal(handed.json.ownerEpoch, 2);
-  const secondOwner = handed.json.roles.find((role: any) => role.role === "owner" && role.active);
+  assert.equal(handed.task.ownerEpoch, 2);
+  const secondOwner = handed.task.roles.find(role => role.role === "owner" && role.active);
   assert.equal(secondOwner.name, "worker");
   assert.equal(secondOwner.workspace, second);
-  const archived = handed.json.roles.find((role: any) => role.role === "worker" && role.id === "worker-running");
+  const archived = taskWorkers(handed.task).find(role => role.id === "worker-running");
   assert.equal(archived.status, "archived");
   assert.equal(archived.ownerEpoch, 1);
   assert.ok(archived.reportToTerminalId);
@@ -170,13 +156,13 @@ test("task detail hands off across workspaces, repeats handoff and confirms befo
   assert.equal(env.findByAttribute("data-task-handoff-confirm", "true"), null,
     "archived previous-epoch workers need no force confirmation");
   const repeated = await api(fixture, `/api/tasks/${task.id}`);
-  assert.equal(repeated.json.ownerEpoch, 3);
-  const finalOwner = repeated.json.roles.find((role: any) => role.role === "owner" && role.active);
+  assert.equal(repeated.task.ownerEpoch, 3);
+  const finalOwner = repeated.task.roles.find(role => role.role === "owner" && role.active);
   assert.equal(finalOwner.name, "supervisor");
   assert.equal(finalOwner.workspace, fixture.work);
-  assert.equal(repeated.json.roles.filter((role: any) => role.role === "owner").length, 3);
+  assert.equal(repeated.task.roles.filter(role => role.role === "owner").length, 3);
   assert.equal(
-    repeated.json.roles.find((role: any) => role.id === "worker-running").reportToTerminalId,
+    taskWorkers(repeated.task).find(role => role.id === "worker-running").reportToTerminalId,
     archived.reportToTerminalId,
   );
 });
@@ -204,8 +190,8 @@ test("cancelling the force confirmation leaves ownership untouched", async t => 
   await waitFor("confirmation dismissed", () => env.findByAttribute("data-task-handoff-confirm", "true") === null);
   const unchanged = readTask(fixture.work, String(task.id));
   assert.equal(unchanged.ownerEpoch, 1);
-  assert.equal(unchanged.roles.find((role: any) => role.role === "owner" && role.active).name, "supervisor");
-  assert.equal(unchanged.roles.find((role: any) => role.id === "worker-running").status, "running");
+  assert.equal(unchanged.roles.find(role => role.role === "owner" && role.active).name, "supervisor");
+  assert.equal(taskWorkers(unchanged).find(role => role.id === "worker-running").status, "running");
 });
 
 test("handoff to a workspace without handlers explicitly borrows a default definition for that cwd", async t => {
@@ -259,7 +245,7 @@ test("publish and handoff pick a specific borrowed resident before showing new l
       });
     }
   });
-  await waitForResponse(() => api(fixture, "/api/task-handlers"), response => response.json.instances?.length === 2);
+  await waitForResponse(() => api(fixture, "/api/task-handlers"), response => response.json.instances !== undefined && records(response.json.instances).length === 2);
   await openTasks(fixture);
   env.click(await waitFor("publish", () => env.findByAttribute("data-task-publish-open", "true")));
   const pick = async (id: string) => {
@@ -279,7 +265,7 @@ test("publish and handoff pick a specific borrowed resident before showing new l
   await pick("t72");
   env.click(env.findByAttribute("data-task-publish-submit", "true")!);
   await waitFor("published", () => !env.findByAttribute("data-task-publish-modal", "true"));
-  const [task] = (await api(fixture, "/api/tasks")).json.tasks;
+  const [task] = (await api(fixture, "/api/tasks")).tasks;
   assert.equal(task.roles[0].terminalId, "t72");
   assert.equal(task.cwd, second);
   env.click(await waitFor("card", () => env.findByAttribute("data-task-card", task.id)));

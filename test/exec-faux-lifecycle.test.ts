@@ -1,18 +1,19 @@
+import type { JobRecord } from "@herdr-bots/bots/runner";
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { createFauxFixture, hasHc, waitFor } from "./support/pi-faux-harness.mjs";
 
-type LogEntry = Record<string, any>;
+type LogEntry = Record<string, unknown> & { args?: string[]; stdout: string; labels?: Record<string, string> };
 
-function readJobs(jobsDir: string): Array<Record<string, any>> {
+function readJobs(jobsDir: string): JobRecord[] {
   if (!existsSync(jobsDir)) return [];
-  const records: Array<Record<string, any>> = [];
+  const records: JobRecord[] = [];
   for (const file of readdirSync(jobsDir)) {
     if (!file.endsWith(".json")) continue;
     try {
-      records.push(JSON.parse(readFileSync(join(jobsDir, file), "utf8")) as Record<string, any>);
+      records.push(JSON.parse(readFileSync(join(jobsDir, file), "utf8")) as JobRecord);
     } catch {
       // Ignore transient partial files.
     }
@@ -118,18 +119,18 @@ test("faux A13: packaged exec lifecycle through a faux parent terminal", {
       expectFail: true,
     });
     assert.equal(denied.status, 1);
-    const deniedPayload = JSON.parse(denied.stdout) as Record<string, any>;
+    const deniedPayload = JSON.parse(denied.stdout) as Record<string, unknown>;
     assert.equal(deniedPayload.ok, false);
     assert.match(String(deniedPayload.error), /belongs to|not owned/);
     const missingOwner = fx.cli(["exec", "stop", jobId, "--home", workspace, "--json"], { expectFail: true });
     assert.equal(missingOwner.status, 1);
-    assert.match(String((JSON.parse(missingOwner.stdout) as Record<string, any>).error), /HC_TERMINAL_ID|owner/i);
+    assert.match(String((JSON.parse(missingOwner.stdout) as Record<string, unknown>).error), /HC_TERMINAL_ID|owner/i);
     const remoteCaller = fx.cli(["exec", "stop", jobId, "--home", workspace, "--json"], {
       env: { HC_TERMINAL_ID: "remote/t1" },
       expectFail: true,
     });
     assert.equal(remoteCaller.status, 1);
-    assert.match(String((JSON.parse(remoteCaller.stdout) as Record<string, any>).error), /remote/i);
+    assert.match(String((JSON.parse(remoteCaller.stdout) as Record<string, unknown>).error), /remote/i);
     assert.equal(fx.hcGet(jobTerminal)?.state, "live");
     assert.equal(readJobs(jobsDir).find(record => record.jobId === jobId)?.status, "running");
 
@@ -153,7 +154,7 @@ test("faux A13: packaged exec lifecycle through a faux parent terminal", {
     assert.equal(waitAction.status, 9, JSON.stringify(waitAction));
     assert.equal(waitAction.allowFailure, true);
 
-    const startReceipt = JSON.parse(startAction.stdout) as Record<string, any>;
+    const startReceipt = JSON.parse(startAction.stdout) as JobRecord;
     assert.equal(startReceipt.jobId, jobId);
     assert.equal(startReceipt.name, jobName);
     assert.equal(startReceipt.owner, parentAddress);
@@ -161,19 +162,19 @@ test("faux A13: packaged exec lifecycle through a faux parent terminal", {
     assert.equal(startReceipt.scope, jobScope);
     assert.equal(startReceipt.status, "running");
 
-    const tailPayload = JSON.parse(tailAction.stdout) as Record<string, any>;
+    const tailPayload = JSON.parse(tailAction.stdout) as Record<string, unknown>;
     assert.equal(tailPayload.jobId, jobId);
     assert.equal(tailPayload.tail, 2);
     assert.equal(tailPayload.content, "job-line-2\njob-line-3\n");
 
-    const listed = JSON.parse(listAction.stdout) as Array<Record<string, any>>;
+    const listed = JSON.parse(listAction.stdout) as JobRecord[];
     const listedJob = listed.find(job => job.jobId === jobId);
     assert.ok(listedJob, "ls must include the running job");
     assert.equal(listedJob.status, "running");
     assert.equal(listedJob.owner, parentAddress);
     assert.equal(listedJob.hcTerminal, jobTerminal);
 
-    const stopPayload = JSON.parse(stopAction.stdout) as Record<string, any>;
+    const stopPayload = JSON.parse(stopAction.stdout) as Record<string, unknown>;
     assert.equal(stopPayload.jobId, jobId);
     assert.equal(stopPayload.stopped, true);
     assert.equal(stopPayload.previousStatus, "running");
@@ -181,11 +182,11 @@ test("faux A13: packaged exec lifecycle through a faux parent terminal", {
     assert.equal(stopPayload.exitCode, null);
     assert.equal(stopPayload.signal, "SIGTERM");
 
-    const fullLog = JSON.parse(fullLogAction.stdout) as Record<string, any>;
+    const fullLog = JSON.parse(fullLogAction.stdout) as Record<string, unknown>;
     assert.equal(fullLog.jobId, jobId);
     assert.equal(fullLog.content, "job-line-1\njob-line-2\njob-line-3\n");
 
-    const waitPayload = JSON.parse(waitAction.stdout) as Record<string, any>;
+    const waitPayload = JSON.parse(waitAction.stdout) as Record<string, unknown>;
     assert.equal(waitPayload.status, "exited");
     assert.equal(waitPayload.exitCode, 9);
     assert.equal(waitPayload.timedOut, false);
@@ -226,7 +227,7 @@ test("faux A13: packaged exec lifecycle through a faux parent terminal", {
 
     const listedAfter = fx.command(["exec", "ls", "--all", "--home", workspace, "--json"]);
     assert.equal(listedAfter.status, 0, listedAfter.stderr || listedAfter.stdout);
-    const afterJobs = JSON.parse(listedAfter.stdout) as Array<Record<string, any>>;
+    const afterJobs = JSON.parse(listedAfter.stdout) as JobRecord[];
     assert.equal(afterJobs.find(job => job.jobId === jobId)?.status, "stopped");
     const waitedJob = afterJobs.find(job => job.jobId === waitJobId);
     assert.equal(waitedJob?.status, "exited");

@@ -53,7 +53,7 @@ test("unified config inherits scopes independently and replaces launches and arr
 });
 
 test("setup sets one default launch and leaves unrelated files untouched", async t => {
-  const { home, meta, config, unrelated, resolve } = fixture(t);
+  const { home, config, unrelated, resolve } = fixture(t);
   writeFileSync(unrelated, '{"notes":"abc"}');
   assert.throws(() => resolveLaunch(loadConfig(home)), /No launch found/);
   setupHome({ homeDir: home, withImplementer: true });

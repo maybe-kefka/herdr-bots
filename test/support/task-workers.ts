@@ -1,3 +1,4 @@
+import { currentTaskOwner, taskWorkers, type TaskRecord } from "@herdr-bots/protocol/tasks";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -86,10 +87,10 @@ export function fixture(t: TestContext) {
       "task", "create", "--home", home, "--title", "Ship feature", "--handler", handler, "--prompt", "Do it", "--json",
     ]);
     assert.equal(result.status, 0, result.stderr);
-    return JSON.parse(result.stdout) as Record<string, any>;
+    return JSON.parse(result.stdout) as TaskRecord;
   }
-  function ownerEnv(task: Record<string, any>, extra: Record<string, string> = {}) {
-    const owner = task.roles.find((role: any) => role.role === "owner" && role.active);
+  function ownerEnv(task: TaskRecord, extra: Record<string, string> = {}) {
+    const owner = currentTaskOwner(task);
     return {
       HC_TERMINAL_ID: String(owner.terminalId),
       BOTS_CURRENT_BOT: String(owner.name),
@@ -110,14 +111,9 @@ export function fixture(t: TestContext) {
       ...extra,
     };
   }
-  function ownerOf(task: Record<string, any>) {
-    return task.roles.find((role: any) => role.role === "owner" && role.active);
-  }
-  function workersOf(task: Record<string, any>) {
-    return task.roles.filter((role: any) => role.role === "worker");
-  }
+
   return {
     root, home, work, fake, setup, cli, bots, taskDir, createTask, env,
-    ownerEnv, workerEnv, ownerOf, workersOf,
+    ownerEnv, workerEnv, ownerOf: currentTaskOwner, workersOf: taskWorkers,
   };
 }

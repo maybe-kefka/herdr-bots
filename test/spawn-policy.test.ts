@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { buildLaunchPlan, initBot, runDoctor, setupHome } from "@herdr-bots/bots/runner";
+import { buildLaunchPlan, runDoctor, setupHome } from "@herdr-bots/bots/runner";
 import { loadConfig, resolveEffectiveSpawnPolicy, resolveSettings } from "@herdr-bots/bots/config";
 import {
   listBots, listBotsWithErrors, loadTeam, parseBotRef, resolveBotsPaths,

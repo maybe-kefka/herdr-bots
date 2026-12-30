@@ -4,7 +4,7 @@ import {
   assignWorker, createTaskRecord, finishTask, invalidateTaskContext, openTaskAsk, ownerLaunchFailure,
   planHandoffTaskRecord, useTaskContext, writeTask,
 } from "@herdr-bots/board/store";
-import { waitFor } from "./support/board-server.ts";
+import { records, waitFor } from "./support/board-server.ts";
 import { createOfflineUi, waitFor as waitForUi } from "./support/offline-ui-harness.mjs";
 import { api } from "./support/task-feed-ui.ts";
 
@@ -48,7 +48,7 @@ async function setWorking(fixture: Fixture) {
     }
   });
   await waitFor(() => api(fixture, "/api/terminals?scope=all"),
-    response => response.json.terminals.filter(entry => entry.status === "working").length === 3);
+    response => records(response.json.terminals).filter(entry => entry.status === "working").length === 3);
 }
 
 test("only active resident tasks share a working terminal, and an explicit selection expires on digest or handoff", async t => {

@@ -7,6 +7,7 @@ description: 工程迭代团队的跨角色共享协议索引：按阶段通过 
 
 按当前所处阶段用 `bots skills read iteration-protocol <subpath>` 读取对应参考文件（不必一次全读）：
 
+- [references/quality.md](references/quality.md)：拆票、实现、验收和审查时查阅 L1/L2/L3 质量要求、Reuse Inventory 与克制否决清单
 - `references/handoff.md`：`leader → worker` 单票/集中修复派发简报字段与边界
 - `references/result.md`：`leader` 最终交付报告（`result.md`）清单与验收证据格式
 - `references/review.md`：`standards-reviewer` / `spec-reviewer` 固定五行头与单轴审查回执

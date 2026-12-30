@@ -1,8 +1,10 @@
+
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { createBoardItem } from "@herdr-bots/board/store";
+import { api } from "./support/task-feed-ui.ts";
 import { createOfflineUi, waitFor } from "./support/offline-ui-harness.mjs";
 
 function writeBot(home: string, name: string, spec: Record<string, unknown>) {
@@ -17,25 +19,7 @@ function launchTerminal(_kind: string, target: string) {
   return { terminal: "t9911" };
 }
 
-async function api(
-  fixture: Awaited<ReturnType<typeof createOfflineUi>>,
-  path: string,
-  init: { method?: string; body?: unknown } = {},
-) {
-  const headers: Record<string, string> = { Authorization: `Bearer ${fixture.info.token}` };
-  let body: string | undefined;
-  if (init.body !== undefined) {
-    headers["Content-Type"] = "application/json";
-    body = JSON.stringify(init.body);
-  }
-  const response = await fetch(`${fixture.info.url}${path}`, {
-    method: init.method ?? "GET", headers, ...(body !== undefined ? { body } : {}),
-  });
-  const text = await response.text();
-  let json: Record<string, any> = {};
-  try { json = JSON.parse(text) as Record<string, any>; } catch { /* raw */ }
-  return { status: response.status, json, text };
-}
+
 
 function setupHandlers(fixture: Awaited<ReturnType<typeof createOfflineUi>>) {
   const home = fixture.work;
@@ -54,7 +38,7 @@ async function createTask(fixture: Awaited<ReturnType<typeof createOfflineUi>>) 
     method: "POST", body: { title: "征询联动任务", prompt: "等待确认", handler: "supervisor", workspace: fixture.work },
   });
   assert.equal(response.status, 200, response.text);
-  return response.json as Record<string, any>;
+  return response.task;
 }
 
 async function createAsk(fixture: Awaited<ReturnType<typeof createOfflineUi>>, taskId: string, ownerTerminal: string, title: string) {
@@ -68,11 +52,11 @@ async function createAsk(fixture: Awaited<ReturnType<typeof createOfflineUi>>, t
     },
   });
   assert.equal(response.status, 200, response.text);
-  return response.json.item as Record<string, any>;
+  return response.item;
 }
 
-async function setInput(env: any, element: Element, value: string) {
-  (element as any).value = value;
+async function setInput(env: Awaited<ReturnType<typeof createOfflineUi>>["env"], element: Element, value: string) {
+  Object.assign(element, { value });
   env.fire(element, "input", { bubbles: true });
   await new Promise(resolve => setTimeout(resolve, 0));
 }
@@ -107,7 +91,7 @@ function itemRow(fixture: Awaited<ReturnType<typeof createOfflineUi>>, itemId: s
 }
 
 function deliveryCount(fixture: Awaited<ReturnType<typeof createOfflineUi>>, itemId: string): number {
-  return fixture.fake.logs().filter((entry: any) =>
+  return fixture.fake.logs().filter((entry: { cmd: string; text: string; target: string }) =>
     entry.cmd === "send-delivered" && String(entry.text).includes(`id=${itemId}`)).length;
 }
 
@@ -123,14 +107,14 @@ test("an inbox ask opens its task detail and deep link, including tasks from ano
     body: { title: "跨工作区审核", prompt: "等待确认", handler: "supervisor", workspace: work, originWorkspace: home },
   });
   assert.equal(created.status, 200, created.text);
-  assert.equal(created.json.workspace, home);
-  const item = await createAsk(fixture, created.json.id, "t9911", "确认发布");
+  assert.equal(created.task.workspace, home);
+  const item = await createAsk(fixture, created.task.id, "t9911", "确认发布");
   assert.equal(item.home, work);
   const link = await waitFor("linked task title", () => env.findAll(env.root, element =>
     element.localName === "button" && element.textContent.includes("查看任务 · 跨工作区审核"))[0]);
   env.click(link);
   const page = await waitFor("linked task detail", () => env.findByAttribute("data-task-detail-page", "true"));
-  assert.equal(env.window.location.hash, `#task=${created.json.id}`);
+  assert.equal(env.window.location.hash, `#task=${created.task.id}`);
   assert.ok(page.querySelector(`[data-task-ask-card="${item.id}"]`));
 });
 
@@ -176,7 +160,7 @@ test("answering a task ask in the inbox syncs the timeline, task status and filt
   setupHandlers(fixture);
   await waitFor("connected SSE", () => env.findByAttribute("data-sse-status", "connected"));
   const task = await createTask(fixture);
-  const owner = (task.roles as Array<Record<string, any>>).find(role => role.role === "owner" && role.active);
+  const owner = task.roles.find(role => role.role === "owner" && role.active);
   const item = await createAsk(fixture, task.id, owner.terminalId, "收件箱应答征询");
 
   await openTasks(fixture);
@@ -207,11 +191,10 @@ test("answering a task ask in the inbox syncs the timeline, task status and filt
   await waitFor("item delivered", () => deliveryCount(fixture, item.id) === 1, 6000);
   const afterTask = await api(fixture, `/api/tasks/${task.id}`);
   assert.equal(afterTask.status, 200, afterTask.text);
-  assert.equal(afterTask.json.status, "working");
-  const askEvent = (afterTask.json.timeline as Array<Record<string, any>>).find(event =>
-    event.kind === "ask" && event.itemId === item.id);
+  assert.equal(afterTask.task.status, "working");
+  const askEvent = afterTask.task.timeline.filter(event => event.kind === "ask").find(event => event.itemId === item.id);
   assert.equal(askEvent?.status, "answered");
-  assert.ok((afterTask.json.timeline as Array<Record<string, any>>).some(event =>
+  assert.ok(afterTask.task.timeline.some(event =>
     event.kind === "status" && event.status === "working" && event.previous === "waiting"));
 
   await waitFor("pending row leaves inbox", () => itemRow(fixture, item.id) === null, 6000);
@@ -259,7 +242,7 @@ test("inline task ask stays in sync while delivering, marks offline SSE and retr
     if (target) target.status = { app: "pi", state: "working" };
   });
   const task = await createTask(fixture);
-  const owner = (task.roles as Array<Record<string, any>>).find(role => role.role === "owner" && role.active);
+  const owner = task.roles.find(role => role.role === "owner" && role.active);
   const item = await createAsk(fixture, task.id, owner.terminalId, "内联应答征询");
   await openTasks(fixture);
   const modal = await openTaskDetail(fixture, task.id);
@@ -273,9 +256,8 @@ test("inline task ask stays in sync while delivering, marks offline SSE and retr
     modal.querySelector(`[data-task-ask-card="${item.id}"][data-task-ask-delivery="delivering"]`), 8000);
   assert.match(delivering.textContent, /投递中/);
   const afterTask = await api(fixture, `/api/tasks/${task.id}`);
-  assert.equal(afterTask.json.status, "working");
-  const askEvent = (afterTask.json.timeline as Array<Record<string, any>>).find(event =>
-    event.kind === "ask" && event.itemId === item.id);
+  assert.equal(afterTask.task.status, "working");
+  const askEvent = afterTask.task.timeline.filter(event => event.kind === "ask").find(event => event.itemId === item.id);
   assert.equal(askEvent?.status, "answered");
 
   env.setReconnectDelay(350);
@@ -315,8 +297,8 @@ test("inline task ask stays in sync while delivering, marks offline SSE and retr
   });
   assert.equal(answerApi.status, 200, answerApi.text);
   await waitFor("failed delivery state", async () => {
-    const items = await api(fixture, "/api/items");
-    const found = (items.json.items as Array<Record<string, any>>).find(entry => entry.id === failedItem.id);
+    const { items } = await api(fixture, "/api/items");
+    const found = items.find(entry => entry.id === failedItem.id);
     return found?.delivery?.status === "delivery_failed";
   }, 6000);
   await waitFor("failed row in inbox anomalies", async () => {

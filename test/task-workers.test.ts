@@ -1,3 +1,4 @@
+import type { FakeHcTerminal } from "./support/fake-hc.mjs";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, rmSync, writeFileSync } from "node:fs";
@@ -87,13 +88,13 @@ test("owner binds a bot worker via board task run --task-id with dispatch epoch 
     "--task", "Implement worker slice", "--task-id", String(task.id), "--name", "worker-one", "--json",
   ], fx.ownerEnv(task));
   assert.equal(launched.status, 0, launched.stderr);
-  const receipt = JSON.parse(launched.stdout) as Record<string, any>;
+  const receipt = JSON.parse(launched.stdout) as Record<string, unknown>;
   assert.match(String(receipt.target), /^t9\d+$/);
 
   const bound = readTask(fx.home, String(task.id));
   const workers = fx.workersOf(bound);
   assert.equal(workers.length, 1);
-  const worker = workers[0] as Record<string, any>;
+  const worker = workers[0];
   assert.equal(worker.kind, "bot");
   assert.equal(worker.name, "helper");
   assert.equal(worker.workspace, fx.home);
@@ -101,11 +102,11 @@ test("owner binds a bot worker via board task run --task-id with dispatch epoch 
   assert.equal(worker.status, "running");
   assert.equal(worker.terminalId, receipt.target);
   assert.equal(worker.reportToTerminalId, owner.terminalId);
-  assert.ok(bound.timeline.some((event: any) =>
+  assert.ok(bound.timeline.some(event =>
     event.kind === "worker" && event.action === "assigned"
     && event.workerId === worker.id && event.ownerEpoch === 1 && event.name === "helper"));
 
-  const state = fx.fake.readState() as { terminals: Array<Record<string, any>> };
+  const state = fx.fake.readState() as { terminals: FakeHcTerminal[] };
   const target = state.terminals.find(terminal => terminal.address === receipt.target);
   assert.ok(target);
   assert.equal(target.labels.task, task.id);
@@ -156,7 +157,7 @@ test("team run binds only the top-level leader and sub-members cannot occupy or 
     "--task", "Team slice", "--task-id", String(task.id), "--name", "crew-lead", "--json",
   ], fx.ownerEnv(task));
   assert.equal(launched.status, 0, launched.stderr);
-  const receipt = JSON.parse(launched.stdout) as Record<string, any>;
+  const receipt = JSON.parse(launched.stdout) as Record<string, unknown>;
   assert.equal(receipt.team, "crew");
   assert.match(String(receipt.runId), /^[a-f0-9-]{36}$/);
 
@@ -186,7 +187,7 @@ test("team run binds only the top-level leader and sub-members cannot occupy or 
   const memberTarget = String(JSON.parse(member.stdout).target);
   const afterMember = readTask(fx.home, String(task.id));
   assert.equal(fx.workersOf(afterMember).length, 1, "team sub-members must not occupy task worker slots");
-  assert.equal(afterMember.timeline.filter((event: any) => event.kind === "worker" && event.action === "assigned").length, 1);
+  assert.equal(afterMember.timeline.filter(event => event.kind === "worker" && event.action === "assigned").length, 1);
 
   const memberReply = fx.bots(["reply", "--result", "Member done", "--json"], fx.workerEnv(String(task.id), memberTarget, {
     BOTS_CURRENT_TEAM: "crew",
@@ -196,7 +197,7 @@ test("team run binds only the top-level leader and sub-members cannot occupy or 
   assert.equal(confirmedCollab(fx.home, memberReply).receipt.to, receipt.target);
   const afterMemberReply = readTask(fx.home, String(task.id));
   assert.equal(fx.workersOf(afterMemberReply)[0].status, "running");
-  assert.equal(afterMemberReply.timeline.some((event: any) => event.kind === "reply" && event.text === "Member done"), false);
+  assert.equal(afterMemberReply.timeline.some(event => event.kind === "reply" && event.text === "Member done"), false);
 
   const memberBind = fx.bots([
     "run", "--role", "member", "--home", fx.home, "--cwd", fx.work, "--bg",
@@ -238,18 +239,18 @@ test("bound workers report result or blocked only to their starter and cannot ac
   const { receipt } = confirmedCollab(fx.home, result);
   assert.equal(receipt.kind, "result");
   assert.equal(receipt.to, owner.terminalId);
-  const sent = fx.fake.logs().filter((entry: any) => entry.cmd === "send-delivered" && entry.target === owner.terminalId);
-  assert.ok(sent.some((entry: any) => /^\[RESULT\]/.test(entry.text) && entry.text.includes("Worker finished")));
+  const sent = fx.fake.logs().filter((entry: { cmd: string; text: string; target: string }) => entry.cmd === "send-delivered" && entry.target === owner.terminalId);
+  assert.ok(sent.some((entry: { cmd: string; text: string; target: string }) => /^\[RESULT\]/.test(entry.text) && entry.text.includes("Worker finished")));
 
   const completed = readTask(fx.home, String(task.id));
-  const firstWorker = fx.workersOf(completed).find((role: any) => role.terminalId === workerTarget);
+  const firstWorker = fx.workersOf(completed).find(role => role.terminalId === workerTarget);
   assert.ok(firstWorker);
   assert.equal(firstWorker.status, "completed");
   assert.ok(firstWorker.endedAt);
-  assert.ok(completed.timeline.some((event: any) =>
+  assert.ok(completed.timeline.some(event =>
     event.kind === "reply" && event.outcome === "result" && event.text === "Worker finished"
     && event.workerId === firstWorker.id && event.epoch === 1));
-  assert.ok(completed.timeline.some((event: any) =>
+  assert.ok(completed.timeline.some(event =>
     event.kind === "worker" && event.action === "updated" && event.workerId === firstWorker.id && event.status === "completed"));
 
   const second = fx.cli([
@@ -270,10 +271,10 @@ test("bound workers report result or blocked only to their starter and cannot ac
     assert.ok(fx.fake.logs().some(entry => entry.cmd === "send-delivered" &&
       entry.text.includes(`task_id=${task.id} | event_id=${event.id} | ${event.text}`)));
   }
-  const secondWorker = fx.workersOf(reported).find((role: any) => role.terminalId === secondTarget);
+  const secondWorker = fx.workersOf(reported).find(role => role.terminalId === secondTarget);
   assert.ok(secondWorker);
   assert.equal(secondWorker.status, "blocked");
-  assert.ok(reported.timeline.some((event: any) =>
+  assert.ok(reported.timeline.some(event =>
     event.kind === "reply" && event.outcome === "blocked" && event.text === "Need access" && event.workerId === secondWorker.id));
 
   fx.fake.update((state: { terminals: unknown[] }) => {
@@ -282,7 +283,7 @@ test("bound workers report result or blocked only to their starter and cannot ac
   const wrongTarget = fx.cli(["reply", "--to", "t8800", "--result", "Cross target", "--json"], secondEnv);
   assert.notEqual(wrongTarget.status, 0);
   assert.match(wrongTarget.stderr, /starter|worker|only/i);
-  assert.equal(fx.fake.logs().some((entry: any) => entry.cmd === "send-delivered" && entry.target === "t8800"), false);
+  assert.equal(fx.fake.logs().some((entry: { cmd: string; text: string; target: string }) => entry.cmd === "send-delivered" && entry.target === "t8800"), false);
 
   const ownerReply = fx.cli([
     "task", "reply", "--home", fx.home, "--task-id", String(task.id), "--result", "Owner summary", "--json",
@@ -372,7 +373,7 @@ test("stale owners and expired worker bindings are denied while old workers keep
   assert.equal(launched.status, 0, launched.stderr);
   const oldWorkerTarget = String(JSON.parse(launched.stdout).target);
 
-  fx.fake.update((state: { terminals: Array<Record<string, any>> }) => {
+  fx.fake.update((state: { terminals: FakeHcTerminal[] }) => {
     const terminal = state.terminals.find(entry => entry.address === oldOwner.terminalId);
     if (terminal) terminal.name = "owner-router";
   });
@@ -386,7 +387,7 @@ test("stale owners and expired worker bindings are denied while old workers keep
   const newOwner = fx.ownerOf(handed);
   assert.equal(newOwner.name, "supervisor");
   assert.ok(newOwner.terminalId);
-  const archived = fx.workersOf(handed).find((role: any) => role.terminalId === oldWorkerTarget);
+  const archived = fx.workersOf(handed).find(role => role.terminalId === oldWorkerTarget);
   assert.ok(archived);
   assert.equal(archived.status, "archived");
 
@@ -422,9 +423,9 @@ test("stale owners and expired worker bindings are denied while old workers keep
   const oldReport = fx.cli(["reply", "--result", "Old epoch finished", "--json"], oldWorkerEnv);
   assert.equal(confirmedCollab(fx.home, oldReport).receipt.to, oldOwner.terminalId);
   const afterOldReport = readTask(fx.home, String(task.id));
-  const archivedAfter = fx.workersOf(afterOldReport).find((role: any) => role.id === archived.id);
+  const archivedAfter = fx.workersOf(afterOldReport).find(role => role.id === archived.id);
   assert.equal(archivedAfter.status, "archived");
-  assert.equal(afterOldReport.timeline.some((event: any) => event.kind === "reply" && event.text === "Old epoch finished"), false);
+  assert.equal(afterOldReport.timeline.some(event => event.kind === "reply" && event.text === "Old epoch finished"), false);
 
   const newOwnerEnv = {
     HC_TERMINAL_ID: String(newOwner.terminalId),
@@ -439,7 +440,7 @@ test("stale owners and expired worker bindings are denied while old workers keep
   ], newOwnerEnv);
   assert.equal(newWorker.status, 0, newWorker.stderr);
   const finalTask = readTask(fx.home, String(task.id));
-  const currentWorkers = fx.workersOf(finalTask).filter((role: any) => role.ownerEpoch === 2 && role.status === "running");
+  const currentWorkers = fx.workersOf(finalTask).filter(role => role.ownerEpoch === 2 && role.status === "running");
   assert.equal(currentWorkers.length, 1);
   assert.equal(currentWorkers[0].name, "helper");
 });
@@ -489,9 +490,9 @@ test("worker bindings require a starter report target and replies without one ar
   const denied = fx.cli(["reply", "--to", "t8800", "--result", "Cross report", "--json"], fx.workerEnv(taskId, "t8811"));
   assert.notEqual(denied.status, 0);
   assert.match(denied.stderr, /starter|report target|binding/i);
-  assert.equal(fx.fake.logs().some((entry: any) => entry.cmd === "send-delivered" && entry.target === "t8800"), false);
+  assert.equal(fx.fake.logs().some((entry: { cmd: string; text: string; target: string }) => entry.cmd === "send-delivered" && entry.target === "t8800"), false);
   const afterDenied = readTask(fx.home, taskId);
-  assert.equal(afterDenied.timeline.some((event: any) => event.kind === "reply" && event.text === "Cross report"), false);
+  assert.equal(afterDenied.timeline.some(event => event.kind === "reply" && event.text === "Cross report"), false);
 
   const noOwnerTerminal = {
     ...base,

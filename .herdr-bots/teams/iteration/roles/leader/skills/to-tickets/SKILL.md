@@ -16,9 +16,11 @@ The issue tracker and triage label vocabulary should have been provided to you. 
 
 Work from whatever is already in the conversation context. If the user passes a reference (a spec path, an issue number or URL) as an argument, fetch it and read its full body and comments.
 
-### 2. Explore the codebase (optional)
+### 2. Explore the codebase
 
 If you have not already explored the codebase, do so to understand the current state of the code. Ticket titles and descriptions should use the project's domain glossary vocabulary, and respect ADRs in the area you're touching.
+
+Before proposing new code, check existing helpers and test fixtures (including `test/support/*` where present). Record the [Reuse Inventory](../../../../skills/iteration-protocol/references/quality.md) in every ticket, local or remote.
 
 Look for opportunities to prefactor the code to make the implementation easier. "Make the change easy, then make the easy change."
 
@@ -76,6 +78,12 @@ Do NOT close or modify any parent issue.
 
 **Status:** ready-for-agent
 
+## Reuse Inventory
+
+List reusable helpers and fixtures, their intended use, and the reason for any new implementation. If none fit, record what you searched.
+
+## Acceptance criteria
+
 - [ ] Acceptance criterion 1
 - [ ] Acceptance criterion 2
 
@@ -90,6 +98,10 @@ The parent issue's title followed by its reference on the tracker.
 ## What to build
 
 The end-to-end behaviour this ticket makes work, from the user's perspective, not layer-by-layer implementation.
+
+## Reuse Inventory
+
+Name the helpers and fixtures to reuse. Explain any gaps and why the existing options cannot cover them.
 
 ## Acceptance criteria
 

@@ -149,7 +149,7 @@ test("board config defaults to passive discovery and layers bot, defaults, bots 
 });
 
 test("Board launch previews are read-only for disabled, offline and reused services", async t => {
-  const { root, home } = fixture(t);
+  const { home } = fixture(t);
   const nodeOnlyPath = dirname(process.execPath);
   const isolatedPort = cleanEnv(process.env, nodeOnlyPath).BOTS_BOARD_PORT;
   const boardDir = join(home, ".herdr-bots", "runtime", "board");

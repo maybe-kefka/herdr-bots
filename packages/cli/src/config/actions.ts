@@ -15,7 +15,7 @@ function target(paths: BotsPaths, config: LoadedConfig, bot?: string, id?: strin
 
 function describe(paths: BotsPaths, config: LoadedConfig, bot?: string, id?: string) {
   const selected = target(paths, config, bot, id);
-  const { envSource, ...launch } = resolveLaunch(config, selected);
+  const { envSource: _envSource, ...launch } = resolveLaunch(config, selected);
   return { file: config.file, chain: config.layers.map(l => l.file), target: selected.path.join("."), launch };
 }
 

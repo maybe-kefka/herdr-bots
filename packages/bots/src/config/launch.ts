@@ -1,8 +1,7 @@
 import { dirname, isAbsolute, resolve } from "node:path";
-import type { RoleKey } from "../types.js";
+import type { LaunchEntry, LaunchOverrides, ResolvedLaunch, RoleKey } from "../types.js";
 import type { LaunchConfig, LoadedConfig } from "./types.js";
 import { expandTilde } from "../workspace/paths.js";
-import type { LaunchEntry, LaunchOverrides, ResolvedLaunch } from "../types.js";
 
 function normalizeProvider(provider?: string | null): string | null {
   const value = provider?.trim();

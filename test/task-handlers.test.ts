@@ -1,3 +1,4 @@
+import { callJson, record, records } from "./support/board-server.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -12,6 +13,20 @@ import { listBots, listBotsWithErrors, PACKAGE_ROOT } from "@herdr-bots/bots/wor
 
 const BOTS = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "bots.mjs");
 const BIN = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "board.mjs");
+
+function handlerCatalog(value: unknown) {
+  const { workspaces, issues } = record(value);
+  return {
+    workspaces: records(workspaces).map(group => ({
+      path: group.path, isDefault: group.isDefault, ownHandlers: records(group.ownHandlers),
+      defaultFallbackHandlers: records(group.defaultFallbackHandlers),
+    })),
+    issues: issues === undefined ? [] : records(issues).map(issue => {
+      assert.ok(typeof issue.message === "string");
+      return { workspace: issue.workspace, message: issue.message };
+    }),
+  };
+}
 
 interface TaskHandlerDeclaration {
   session: "resident" | "per-task";
@@ -61,26 +76,6 @@ async function startServer(t: TestContext, options: Parameters<typeof createBoar
   const info = await controller.start();
   t.after(async () => { await controller.stop(); });
   return info;
-}
-
-async function callJson(
-  info: { url: string; token: string },
-  path: string,
-  init: { method?: string; body?: unknown } = {},
-) {
-  const headers: Record<string, string> = { Authorization: `Bearer ${info.token}` };
-  let body: string | undefined;
-  if (init.body !== undefined) {
-    headers["Content-Type"] = "application/json";
-    body = JSON.stringify(init.body);
-  }
-  const response = await fetch(`${info.url}${path}`, {
-    method: init.method ?? "GET",
-    headers,
-    ...(body !== undefined ? { body } : {}),
-  });
-  const text = await response.text();
-  return { status: response.status, json: JSON.parse(text) as Record<string, unknown>, text };
 }
 
 test("taskHandler schema and runtime validation stay aligned and reject invalid declarations", t => {
@@ -210,8 +205,8 @@ test("shared live handler catalog orders the default workspace first and disting
 
   const api = await callJson(info, "/api/task-handlers");
   assert.equal(api.status, 200, api.text);
-  const payload = api.json as unknown as HandlersPayload;
-  assert.equal(payload.defaultWorkspace, home);
+  const payload = handlerCatalog(api.json);
+  assert.equal(api.json.defaultWorkspace, home);
   const [primary, other] = payload.workspaces;
   assert.deepEqual(primary, beforePayload.workspaces[0]);
   assert.equal(other.path, second);
@@ -234,12 +229,13 @@ test("shared live handler catalog orders the default workspace first and disting
 
   const cli = runCli(["task", "handlers", "--home", home, "--json"], home);
   assert.equal(cli.status, 0, cli.stderr);
-  assert.deepEqual(JSON.parse(cli.stdout), payload);
+  assert.deepEqual(JSON.parse(cli.stdout), api.json);
 
   const switched = await callJson(info, "/api/workspaces/default", { method: "POST", body: { home: second } });
   assert.equal(switched.status, 200, switched.text);
-  const reordered = (await callJson(info, "/api/task-handlers")).json as unknown as HandlersPayload;
-  assert.equal(reordered.defaultWorkspace, second);
+  const updated = await callJson(info, "/api/task-handlers");
+  const reordered = handlerCatalog(updated.json);
+  assert.equal(updated.json.defaultWorkspace, second);
   assert.deepEqual(reordered.workspaces.map(group => group.path), [second, home]);
   assert.deepEqual(reordered.workspaces[0].defaultFallbackHandlers, []);
   assert.deepEqual(reordered.workspaces[0].ownHandlers, other.ownHandlers.map(entry => ({ ...entry, origin: "default" })));
@@ -247,11 +243,11 @@ test("shared live handler catalog orders the default workspace first and disting
   assert.deepEqual(reordered.workspaces[1].ownHandlers, primary.ownHandlers.map(entry => ({ ...entry, origin: "workspace" })));
   const cliSwitched = runCli(["task", "handlers", "--home", home, "--json"], home);
   assert.equal(cliSwitched.status, 0, cliSwitched.stderr);
-  assert.deepEqual(JSON.parse(cliSwitched.stdout), reordered);
+  assert.deepEqual(JSON.parse(cliSwitched.stdout), updated.json);
 
   const catalog = await callJson(info, `/api/workspace/catalog?home=${encodeURIComponent(home)}`);
   assert.equal(catalog.status, 200, catalog.text);
-  const bots = catalog.json.bots as Array<{ name: string; taskHandler?: TaskHandlerDeclaration }>;
+  const bots = records(catalog.json.bots);
   assert.equal("taskHandler" in bots.find(bot => bot.name === "plain")!, false);
   assert.deepEqual(bots.find(bot => bot.name === "supervisor")!.taskHandler, {
     session: "resident", capabilities: ["software-dev", "code-review", "release"],
@@ -277,18 +273,18 @@ test("handler catalog reports stale workspaces and invalid declarations alongsid
 
   const api = await callJson(info, "/api/task-handlers");
   assert.equal(api.status, 200, api.text);
-  const payload = api.json as unknown as HandlersPayload;
-  assert.deepEqual(JSON.parse(invalidCli.stdout), payload);
+  const payload = handlerCatalog(api.json);
+  assert.deepEqual(JSON.parse(invalidCli.stdout), api.json);
   assert.deepEqual(payload.workspaces.map(group => group.ownHandlers.map(entry => entry.name)), [["supervisor"], ["reviewer"]]);
-  assert.ok(payload.issues?.some(issue => issue.workspace === second && /taskHandler/.test(issue.message)));
+  assert.ok(payload.issues.some(issue => issue.workspace === second && /taskHandler/.test(issue.message)));
 
   rmSync(second, { recursive: true, force: true });
   const stale = await callJson(info, "/api/task-handlers");
   assert.equal(stale.status, 200, stale.text);
-  const stalePayload = stale.json as unknown as HandlersPayload;
+  const stalePayload = handlerCatalog(stale.json);
   assert.deepEqual(stalePayload.workspaces.map(group => group.path), [home, second]);
   assert.deepEqual(stalePayload.workspaces.map(group => group.ownHandlers.map(entry => entry.name)), [["supervisor"], []]);
-  assert.ok(stalePayload.issues?.some(issue => /not found/i.test(issue.message)));
+  assert.ok(stalePayload.issues.some(issue => /not found/i.test(issue.message)));
   assert.equal(existsSync(root), true);
 });
 
@@ -428,7 +424,7 @@ test("setup preserves customized handler settings and instructions on repeat run
 });
 
 test("init accepts supervisor and router templates", t => {
-  const { root, home } = fixture(t);
+  const { home } = fixture(t);
   const supervisor = runCli(["init", "lead", "--template", "supervisor", "--home", home], home);
   assert.equal(supervisor.status, 0, supervisor.stderr);
   assert.deepEqual(

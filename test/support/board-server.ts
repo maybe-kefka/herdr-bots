@@ -1,8 +1,12 @@
+import assert from "node:assert/strict";
+
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TestContext } from "node:test";
+import { validateTaskRecord } from "@herdr-bots/protocol/task-validation";
+import { isRecord } from "@herdr-bots/protocol/types";
 import { createBoardServer } from "@herdr-bots/board/server";
 import { setupHome } from "@herdr-bots/board/runner";
 
@@ -67,6 +71,42 @@ export async function request(info: { url: string; token: string }, path: string
   if (!headers.has("Authorization")) headers.set("Authorization", `Bearer ${info.token}`);
   if (init.body !== undefined && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
   return fetch(`${info.url}${path}`, { ...init, headers });
+}
+
+export function record(value: unknown) {
+  assert.ok(isRecord(value), "expected a JSON object");
+  return value;
+}
+
+export function records(value: unknown) {
+  assert.ok(Array.isArray(value), "expected an array of objects");
+  return value.map(record);
+}
+
+export function readAskItem(value: unknown) {
+  const { id, home, taskId, status, replyTo, bot, delivery } = record(value);
+  assert.ok(typeof id === "string" && typeof home === "string" && typeof status === "string");
+  const { status: deliveryStatus, attempts } = record(delivery);
+  assert.ok(typeof deliveryStatus === "string" && typeof attempts === "number");
+  return { id, home, taskId, status, replyTo, bot, delivery: { status: deliveryStatus, attempts } };
+}
+
+export async function callJson(
+  info: { url: string; token: string }, path: string, init: { method?: string; body?: unknown } = {},
+) {
+  const response = await request(info, path, { method: init.method, body: JSON.stringify(init.body) });
+  const text = await response.text();
+  // File downloads and error responses may be consumed as plain text.
+  let json: Record<string, unknown> | undefined;
+  let task: ReturnType<typeof validateTaskRecord> | undefined;
+  return {
+    status: response.status, text,
+    get json() { return json ??= record(JSON.parse(text)); },
+    get task() { return task ??= validateTaskRecord(this.json); },
+    get tasks() { return records(this.json.tasks).map(validateTaskRecord); },
+    get items() { return records(this.json.items).map(readAskItem); },
+    get item() { return readAskItem(this.json.item); },
+  };
 }
 
 export async function waitFor<T>(fn: () => Promise<T>, predicate: (value: T) => boolean, timeoutMs = 4000): Promise<T> {

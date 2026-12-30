@@ -1,3 +1,4 @@
+import { callJson, records } from "./support/board-server.ts";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -13,21 +14,9 @@ import { createOfflineUi, sleep, waitFor } from "./support/offline-ui-harness.mj
 
 const BIN = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "board.mjs");
 
-interface WorkspaceEntry {
-  path: string;
-  name: string;
-  host: boolean;
-  valid: boolean;
-  isDefault: boolean;
-}
-
-interface WorkspacesPayload {
-  hostHome: string;
-  workspaces: string[];
-  defaultWorkspace: string;
-  defaultWorkspaceSource: "host" | "config" | "board";
-  defaultWorkspaceError?: string | null;
-  entries: WorkspaceEntry[];
+function workspacePaths(value: unknown): string[] {
+  assert.ok(Array.isArray(value) && value.every(path => typeof path === "string"));
+  return value;
 }
 
 function fixture(t: TestContext) {
@@ -64,32 +53,14 @@ async function startServer(t: TestContext, options: Parameters<typeof createBoar
   return { controller, info };
 }
 
-async function callJson(
-  info: { url: string; token: string },
-  path: string,
-  init: { method?: string; body?: unknown } = {},
-) {
-  const headers: Record<string, string> = { Authorization: `Bearer ${info.token}` };
-  let body: string | undefined;
-  if (init.body !== undefined) {
-    headers["Content-Type"] = "application/json";
-    body = JSON.stringify(init.body);
-  }
-  const response = await fetch(`${info.url}${path}`, {
-    method: init.method ?? "GET",
-    headers,
-    ...(body !== undefined ? { body } : {}),
-  });
-  const text = await response.text();
-  let parsed: Record<string, unknown> = {};
-  try { parsed = JSON.parse(text) as Record<string, unknown>; } catch { parsed = { error: text }; }
-  return { status: response.status, json: parsed };
-}
-
 async function readWorkspaces(info: { url: string; token: string }) {
   const response = await callJson(info, "/api/workspaces");
   assert.equal(response.status, 200, JSON.stringify(response.json));
-  return response.json as unknown as WorkspacesPayload;
+  const { workspaces, entries, hostHome, defaultWorkspace, defaultWorkspaceSource, defaultWorkspaceError } = response.json;
+  return {
+    workspaces: workspacePaths(workspaces), entries: records(entries),
+    hostHome, defaultWorkspace, defaultWorkspaceSource, defaultWorkspaceError,
+  };
 }
 
 function runCli(args: string[], cwd: string, env: NodeJS.ProcessEnv) {
@@ -183,7 +154,7 @@ test("workspace registry API registers, switches, persists, cleans stale entries
   assert.equal(registered.status, 200);
   assert.equal(registered.json.added, true);
   assert.equal(registered.json.defaultWorkspace, home);
-  assert.ok((registered.json.workspaces as string[]).includes(second));
+  assert.ok(workspacePaths(registered.json.workspaces).includes(second));
   payload = await readWorkspaces(info);
   assert.ok(payload.workspaces.includes(second));
   assert.deepEqual(payload.entries.find(entry => entry.path === second), {
@@ -428,13 +399,7 @@ test("offline web UI adds, selects, sets default and removes workspaces from the
   const workTwo = join(root, "work-two");
   mkdirSync(join(workTwo, ".herdr-bots"), { recursive: true });
   writeFileSync(join(workTwo, "note.txt"), "keep me\n");
-  const readSnapshot = async () => {
-    const response = await fetch(`${info.url}/api/workspaces`, {
-      headers: { Authorization: `Bearer ${info.token}` },
-    });
-    assert.equal(response.status, 200);
-    return await response.json() as WorkspacesPayload;
-  };
+  const readSnapshot = () => readWorkspaces(info);
   await waitFor("initial SSE ready", () => env.sseEvents.some(event => event.type === "ready"));
   env.click(await waitFor("add workspace trigger", () => env.findByAttribute("data-workspace-add", "true")));
   const input = await waitFor("workspace add input", () => env.findByAttribute("aria-label", "添加工作区目录"));
@@ -546,8 +511,6 @@ test("workspace browse API and tree dialog list subdirectories with badges and o
   env.click(env.findByAttribute("data-workspace-add-submit", "true")!);
   await waitFor("add workspace modal closed", () => env.findByAttribute("data-workspace-add-modal", "true") === null);
   await waitFor("alpha-repo added to sidebar", () => env.findByAttribute("data-workspace-nav", repoA));
-  const wsSnap = await fetch(`${info.url}/api/workspaces`, {
-    headers: { Authorization: `Bearer ${info.token}` },
-  }).then(r => r.json()) as WorkspacesPayload;
+  const wsSnap = await readWorkspaces(info);
   assert.equal(wsSnap.defaultWorkspace, repoA);
 });

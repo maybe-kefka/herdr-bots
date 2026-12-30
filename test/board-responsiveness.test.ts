@@ -1,3 +1,4 @@
+import { records } from "./support/board-server.ts";
 import assert from "node:assert/strict";
 import { renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -136,7 +137,7 @@ test("Board serves health and returns a prompt Task receipt released by another 
   const result = await pending;
   assert.equal(result.status, 200, result.text);
   await eventually(() => fake.logs().some(entry => entry.cmd === "send-delivered"), "follow-up");
-  assert.equal(result.json.timeline.at(-1).delivery, "delivered");
+  assert.equal(result.task.timeline.at(-1).delivery, "delivered");
 });
 
 test("a failed label is diagnosed once per notice and the next sequence can still escalate", async t => {
@@ -157,9 +158,13 @@ test("a failed label is diagnosed once per notice and the next sequence can stil
   await delay(100);
   assert.deepEqual(sent().map(entry => entry.target), ["worker", "owner", "worker", "owner"]);
   const { json } = await callJson(info, "/api/liveness");
-  assert.deepEqual(json.diagnostics.map(entry => [entry.kind, entry.inboxSeq]),
+  const diagnostics = records(json.diagnostics);
+  assert.deepEqual(diagnostics.map(entry => [entry.kind, entry.inboxSeq]),
     [["nudge", 1], ["stalled", 1], ["nudge", 2], ["stalled", 2]]);
-  for (const entry of json.diagnostics) assert.match(entry.error, /label failed/);
+  for (const entry of diagnostics) {
+    assert.ok(typeof entry.error === "string");
+    assert.match(entry.error, /label failed/);
+  }
 });
 
 test("CLI fallback coalesces slow liveness snapshots and stops the active probe", async t => {
