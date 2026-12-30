@@ -310,13 +310,14 @@ export abstract class BoardServerTaskRoutes extends BoardServerWorkspaceRoutes {
       });
     }
     if (action === "reply") {
+      const { ackEventIds } = body;
       if (body.message !== undefined) {
         if (body.result !== undefined || body.blocked !== undefined || body.text !== undefined) {
           throw new TaskStoreError("Choose only one of message, result or blocked", 400);
         }
         const message = stringField(body, "message");
         if (!message) throw new TaskStoreError("Expected message text", 400);
-        return replyTaskEntryAsync(context, { taskId, outcome: "message", text: message, actor });
+        return replyTaskEntryAsync(context, { taskId, outcome: "message", text: message, ackEventIds, actor });
       }
       const blocked = body.blocked;
       const result = body.result;
@@ -330,6 +331,7 @@ export abstract class BoardServerTaskRoutes extends BoardServerWorkspaceRoutes {
       return replyTaskEntryAsync(context, {
         taskId,
         outcome: blocked !== undefined ? "blocked" : "result",
+        ackEventIds,
         text,
         actor,
       });

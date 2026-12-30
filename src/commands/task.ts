@@ -307,6 +307,8 @@ export function registerTaskCommands(program: Command): void {
     .option("--message <text>", "Send an update as the current owner and keep the task status")
     .option("--result <text>", "Result text")
     .option("--blocked [text]", "Blocked reason")
+    .option("--ack <eventId>", "Acknowledge specific event IDs (repeat or separate with commas)",
+      (value: string, previous: string[] = []) => [...previous, ...value.split(",").map(id => id.trim())])
     .option("--json", "Output JSON", false))
     .action(async (opts: Record<string, unknown>) => {
       const home = workspaceHome(opts as { home?: string; global?: boolean });
@@ -319,10 +321,10 @@ export function registerTaskCommands(program: Command): void {
       const taskId = resolveTaskId(info?.home ?? home, opts.taskId);
       const updated = info
         ? await boardRequest(info, "POST", `/api/tasks/${encodeURIComponent(taskId)}/reply`, withActor({
-          [outcome]: text,
+          [outcome]: text, ackEventIds: opts.ack,
         }), "task reply") as TaskRecord
         : replyTaskEntry(localContext(home), {
-          taskId, outcome, text, actor: requireLocalActor(home, taskId),
+          taskId, outcome, text, ackEventIds: opts.ack, actor: requireLocalActor(home, taskId),
         });
       if (opts.json) {
         console.log(JSON.stringify(updated, null, 2));

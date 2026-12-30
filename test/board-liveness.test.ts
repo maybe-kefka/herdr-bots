@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { boardItemFile, createBoardItem, createTaskRecord } from "../dist/board/store/index.js";
+import { addUserFollowup, boardItemFile, createBoardItem, createTaskRecord, writeTask } from "../dist/board/store/index.js";
 import { createBoardServer, type BoardServerController } from "../dist/board/server/index.js";
 import { setupHome } from "../dist/runner/index.js";
 import { installFakeHc } from "./support/fake-hc.mjs";
@@ -93,35 +93,47 @@ async function livenessInfo(info: { url: string; token: string }): Promise<Recor
   return await response.json() as Record<string, any>;
 }
 
-test("resident owner receives one reminder per silent assignment across board restarts, even with a live child", async t => {
+test("resident owner receives one reminder per silent event across board restarts, even with a live child", async t => {
   const fx = fixture(t);
   fx.seed([
     fx.terminal("t-owner", { labels: { kind: "agent" } }),
     fx.terminal("t-worker", { labels: { kind: "agent", owner: "t-owner" } }),
   ]);
+  const expected = new Map<string, string>();
   for (const id of ["task-a", "task-b"]) {
-    createTaskRecord({
+    const task = createTaskRecord({
       id, home: fx.home, title: id, workspace: fx.home, cwd: fx.home, source: "board",
       owner: { name: "supervisor", workspace: fx.home, terminalId: "t-owner", session: "resident" },
     });
+    expected.set(task.timeline[1].id, id);
+    if (id === "task-a") {
+      const followup = addUserFollowup(task, "More context", { delivery: "delivered" });
+      writeTask(fx.home, followup.task);
+      expected.set(followup.eventId, id);
+    }
   }
   const options = { home: fx.home, env: fx.env, livenessIdleDebounceMs: 60, livenessCheckIntervalMs: 15 };
   const first = await startBoard(t, options);
-  await waitUntil(() => fx.delivered().length, count => count === 2, "two silent assignments");
-  for (const id of ["task-a", "task-b"]) {
-    const notice = fx.delivered().find(entry => entry.text.includes(`task_id=${id}`));
+  await waitUntil(() => fx.delivered().length, count => count === expected.size, "all silent events");
+  for (const [eventId, id] of expected) {
+    const notice = fx.delivered().find(entry => entry.text.includes(`event_id=${eventId}`));
     assert.equal(notice?.target, "t-owner");
-    assert.match(notice!.text, /^\[HARNESS_NUDGE\].*接手/);
-    assert.ok(notice!.text.includes(`bots task reply --task-id ${id} --message`));
+    assert.match(notice!.text, /^\[HARNESS_NUDGE\].*(接手|追信息)/);
+    assert.ok(notice!.text.includes(`bots task reply --task-id ${id} --ack ${eventId} --message`));
   }
   await waitUntil(() => livenessInfo(first.info), data =>
-    data.ownerTasks?.filter((entry: FakeTerminal) => entry.state === "nudged").length === 2, "confirmed owner nudges");
+    data.ownerTasks?.filter((entry: FakeTerminal) => entry.state === "nudged").length === expected.size, "confirmed owner nudges");
   await first.controller.stop();
   const second = await startBoard(t, options);
-  await waitUntil(() => livenessInfo(second.info), data =>
-    data.ownerTasks?.filter((entry: FakeTerminal) => entry.state === "nudged").length === 2, "persisted owner nudges");
+  const snapshot = await waitUntil(() => livenessInfo(second.info), data =>
+    data.ownerTasks?.filter((entry: FakeTerminal) => entry.state === "nudged").length === expected.size, "persisted owner nudges");
+  assert.deepEqual(new Map(snapshot.ownerTasks.map(entry => [entry.eventId, entry.taskId])), expected);
+  for (const entry of snapshot.ownerTasks) {
+    assert.equal(entry.epoch, 1);
+    assert.match(entry.reason, /接手|追信息/);
+  }
   await new Promise(resolvePromise => setTimeout(resolvePromise, 200));
-  assert.equal(fx.sendAttempts("t-owner"), 2);
+  assert.equal(fx.sendAttempts("t-owner"), expected.size);
 });
 
 test("liveness options default on, support disabling and stop cleanup", async t => {

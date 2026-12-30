@@ -10,7 +10,7 @@ export function useTranscript({
   terminal: TerminalView;
   active: boolean;
 }) {
-  const [available, setAvailable] = useState(false);
+  const [cli, setCli] = useState<string | null>(null);
   const [transcript, setTranscript] = useState<TerminalTranscript | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -28,11 +28,11 @@ export function useTranscript({
     const controller = new AbortController();
     const requestedAt = nextStamp();
     let disposed = false;
-    fetchTerminalTranscript<{ available: boolean }>(terminal.address, 1, controller.signal)
+    fetchTerminalTranscript<Pick<TerminalTranscript, "available" | "cli">>(terminal.address, 1, controller.signal)
       .then(payload => {
         if (disposed || requestedAt < appliedRequestedAtRef.current) return;
         appliedRequestedAtRef.current = requestedAt;
-        setAvailable(Boolean(payload.available));
+        setCli(payload.available ? payload.cli : null);
         if (!payload.available) setTranscript(null);
       })
       .catch(() => { /* availability probe is best-effort */ });
@@ -54,7 +54,7 @@ export function useTranscript({
         .then(payload => {
           if (disposed || requestedAt < appliedRequestedAtRef.current) return;
           appliedRequestedAtRef.current = requestedAt;
-          setAvailable(Boolean(payload.available));
+          setCli(payload.available ? payload.cli : null);
           setTranscript(payload.available ? payload : null);
           setLoading(false);
         })
@@ -72,7 +72,8 @@ export function useTranscript({
   }, [terminal.address, terminal.turn, terminal.status, terminal.state, active, refreshNonce]);
 
   return {
-    available,
+    available: Boolean(cli),
+    cli,
     transcript,
     loading,
     error,

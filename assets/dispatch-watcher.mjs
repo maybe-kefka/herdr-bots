@@ -197,7 +197,10 @@ function sendTask() {
   const receipt = JSON.parse(hc("send", target, task, "--if", "idle", "--json"));
   if (!receipt.started) throw new Error("Task delivery unconfirmed");
   delivery = "sent";
-  hc("label", target, "delivery=sent");
+  const watcher = process.env.HC_TERMINAL_ID;
+  const proof = watcher ? [`bots.delivery_watcher=${watcher}`, `bots.delivery_ms=${Date.now()}`] : [];
+  if (watcher && Number.isSafeInteger(receipt.turn) && receipt.turn >= 0) proof.push(`bots.delivery_turn=${receipt.turn}`);
+  hc("label", target, "delivery=sent", ...proof);
   bumpInboxSeq();
   console.log(`Sent [TASK] to ${target}`);
   if (!files.length) return finish("delivery only");

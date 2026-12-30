@@ -1,4 +1,5 @@
 import { realpathSync } from "node:fs";
+import { launchMarker, observability } from "./codex/session.js";
 import type { AdapterBuildInput, AdapterCommand, AgentAdapter } from "../types.js";
 
 // `codex 0.179.0` replaces its native developer base instructions when
@@ -25,7 +26,7 @@ function projectTrustOverride(cwd: string, value: "trusted" | "untrusted"): stri
   return `projects={${JSON.stringify(canonical)}={trust_level="${value}"}}`;
 }
 
-function build({ bot, launch, mode, cwd, trust, planSinglePromptFile, renderComposedPrompt }: AdapterBuildInput): AdapterCommand {
+function build({ bot, launch, launchId, mode, cwd, trust, planSinglePromptFile, renderComposedPrompt }: AdapterBuildInput): AdapterCommand {
   // Native multi-agent must stay disabled for every launch so delegation
   // always goes through herdr-bots and keeps workspace/board tracking.
   const args: string[] = ["--no-daemon", "--disable", "multi_agent"];
@@ -40,7 +41,8 @@ function build({ bot, launch, mode, cwd, trust, planSinglePromptFile, renderComp
 
   const promptPlan = planSinglePromptFile({ always: true, includeSkills: true });
   if (promptPlan.composed) {
-    const instructionArg = `developer_instructions=${tomlMultilineString(renderComposedPrompt(promptPlan.composed))}`;
+    const instructions = `${launchMarker(launchId)}\n${renderComposedPrompt(promptPlan.composed)}`;
+    const instructionArg = `developer_instructions=${tomlMultilineString(instructions)}`;
     const bytes = Buffer.byteLength(instructionArg, "utf8");
     if (
       (process.platform === "win32" && instructionArg.length > WINDOWS_INSTRUCTION_LIMIT) ||
@@ -74,6 +76,7 @@ function build({ bot, launch, mode, cwd, trust, planSinglePromptFile, renderComp
 export default {
   name: "codex",
   binary: "codex",
-  capabilities: ["model", "thinking", "prompt-file", "skill-index", "cwd-context-control", "read-only-sandbox", "project-trust"],
+  capabilities: ["model", "thinking", "prompt-file", "skill-index", "cwd-context-control", "read-only-sandbox", "project-trust", "session-observability"],
+  observability,
   build,
 } satisfies AgentAdapter;

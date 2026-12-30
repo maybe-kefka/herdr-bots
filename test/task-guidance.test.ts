@@ -22,12 +22,39 @@ test("published task guides explain Owner updates and where to diagnose a missed
     "README.md": read(PACKAGE_ROOT, "README.md"),
     "README.en.md": read(PACKAGE_ROOT, "README.en.md"),
   })) {
-    for (const marker of ["bots task reply --task-id <id> --message", "[TASK_FOLLOWUP]", "#task=<id>", "ownerTasks"]) {
+    for (const marker of ["bots task reply --task-id <id> --message", "[TASK_FOLLOWUP]", "#task=<id>", "ownerTasks", "event_id", "--ack <eventId>"]) {
       assert.ok(text.includes(marker), `${label} missing ${marker}`);
     }
   }
+  for (const text of [cli.stdout, guides["Board guide"]]) {
+    assert.match(text, /ackEventIds/);
+    assert.match(text, /resume_event_id/);
+  }
   assert.match(guides["Board guide"], /ownerIdleDebounceMs/);
   assert.match(guides["Board guide"], /\/followup/);
+});
+
+test("the Board guide preserves local artifact safeguards and preview controls", () => {
+  const board = guides["Board guide"];
+  for (const feature of ["canonical realpath", "other schemes rejected", "filters", "delete", "sandboxed iframe",
+    "lightbox", "allowlisted Markdown", "bookmarks", "download", "#artifact=<id>", "inline inbox previews"]) {
+    assert.ok(board.includes(feature), `missing artifact guidance for ${feature}`);
+  }
+});
+
+test("the full manual links the session adapter contract and explains the two transcript views", () => {
+  assert.equal(cli.status, 0, cli.stderr);
+  const link = cli.stdout.match(/\((file:[^)]+\/adapters\.md)\)/);
+  assert.ok(link, "missing session adapter reference");
+  const contract = readFileSync(new URL(link[1]), "utf8");
+  for (const marker of ["session-observability", "matchTerminal", "locateSession", "parseSession", "CanonicalTranscript", "bots.launch_id"]) {
+    assert.ok(contract.includes(marker), `adapter contract missing ${marker}`);
+  }
+  for (const [label, text] of Object.entries({ manual: cli.stdout, board: guides["Board guide"] })) {
+    for (const marker of ["展开全文", "Event Flow", "工作中…", "resident", "taskId", "roleId", "drawer"]) {
+      assert.ok(text.includes(marker), `${label} missing ${marker}`);
+    }
+  }
 });
 
 test("Supervisor acknowledges assignments and follow-ups before formal delivery", () => {
@@ -37,6 +64,7 @@ test("Supervisor acknowledges assignments and follow-ups before formal delivery"
   ]) {
     assert.match(rules, /\[TASK_FOLLOWUP\].*bots task reply --task-id <id> --message/);
     assert.match(rules, /bots task reply --task-id <id> --result/);
+    assert.match(rules, /event_id.*--ack <eventId>/);
   }
 });
 

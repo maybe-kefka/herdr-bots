@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { bindTaskWorker, recordTaskWorkerReply, taskStorePath } from "../dist/board/store/index.js";
+import { bindTaskWorker, recordTaskWorkerReply, taskPromptText, taskStorePath } from "../dist/board/store/index.js";
 import { buildLaunchPlan } from "../dist/runner/index.js";
 import type { TaskRecord } from "../dist/board/shared/tasks.js";
 import { waitFor as waitForResponse } from "./support/board-server.ts";
@@ -95,19 +96,22 @@ function pushOutput(fixture: Awaited<ReturnType<typeof createOfflineUi>>, termin
 }
 
 function piSession(fixture: Awaited<ReturnType<typeof createOfflineUi>>, terminalId: string, sessionDir?: string) {
-  const dir = sessionDir ?? join(fixture.work, ".herdr-bots", "runtime", "sessions", terminalId);
+  const id = randomUUID();
+  const dir = sessionDir ?? join(fixture.work, ".herdr-bots", "runtime", "sessions", terminalId, "task-runs", randomUUID());
   mkdirSync(dir, { recursive: true });
-  fixture.fake.update(state => {
-    const terminal = state.terminals.find(entry => entry.address === terminalId);
-    terminal.argv = ["pi", "--session-dir", dir];
-    state.missedToken = Number(state.missedToken ?? 0) + 1;
-  });
-  return (taskId: string, name = "session") => {
-    const path = join(dir, `${name}.jsonl`);
+  return (taskId: string, name = "session", sessionId = id) => {
+    if (sessionId === id) fixture.fake.update(state => {
+      const terminal = state.terminals.find(entry => entry.address === terminalId);
+      terminal.argv = ["pi", "--session-dir", dir, "--session-id", id];
+      terminal.labels = { ...terminal.labels, kind: "agent", "bots.cli": "pi", "bots.home": fixture.work, "bots.launch_id": id, task: taskId };
+      if (terminalId === "t9911") terminal.labels.bot = "supervisor";
+      state.missedToken = Number(state.missedToken ?? 0) + 1;
+    });
+    const path = join(dir, `${name}_${sessionId}.jsonl`);
     const append = (role: string, content: unknown, fields: Record<string, unknown> = {}) => {
       appendFileSync(path, JSON.stringify({ type: "message", message: { role, content, ...fields } }) + "\n");
     };
-    writeFileSync(path, JSON.stringify({ type: "session", version: 3, id: name }) + "\n");
+    writeFileSync(path, JSON.stringify({ type: "session", version: 3, id: sessionId, cwd: fixture.work }) + "\n");
     append("user", `[TASK] scope=test | task_id=${taskId} | task_dir=task | Private prompt`);
     return append;
   };
@@ -139,7 +143,7 @@ test("two same-bot workers in one task read only their own terminal's Pi steps",
   }
 });
 
-test("legacy shared Pi history is withheld as soon as another same-bot floor is bound", async t => {
+test("shared Pi directories are withheld from dedicated task floors even for a single worker", async t => {
   const fixture = await createOfflineUi(t, { launchTerminal });
   const { work } = fixture;
   setupHandlers(fixture);
@@ -152,12 +156,12 @@ test("legacy shared Pi history is withheld as soon as another same-bot floor is 
   bind("t9922");
   piSession(fixture, "t9922", shared)(task.id)("assistant", "Private first run");
   const path = (id: string) => `/api/terminals/transcript?id=${id}&taskId=${task.id}`;
-  const first = await waitForResponse(() => api(fixture, path("t9922")), reply => reply.json.available);
-  assert.equal(first.json.entries[0].text, "Private first run");
+  await waitForResponse(() => api(fixture, "/api/terminals/transcript?id=t9922"), reply => reply.json.available);
+  assert.equal((await api(fixture, path("t9922"))).json.available, false);
   bind("t9990");
-  piSession(fixture, "t9990", shared);
+  piSession(fixture, "t9990", shared)(task.id)("assistant", "Other worker");
   await waitForResponse(() => api(fixture, "/api/terminals/transcript?id=t9990"), reply => reply.json.available);
-  for (const url of [path("t9990"), `${path("t9922")}&revision=${first.json.revision}`]) {
+  for (const url of [path("t9990"), path("t9922")]) {
     const snapshot = await api(fixture, url);
     assert.equal(snapshot.status, 200);
     assert.equal(snapshot.json.available, false);
@@ -172,7 +176,7 @@ test("a resumed owner cannot inherit a previous terminal's legacy transcript in 
   const task = await createTask(fixture, { title: "重拉路由", handler: "router", workspace: fixture.work });
   const shared = join(fixture.work, ".herdr-bots", "runtime", "sessions", "router");
   piSession(fixture, "t9933", shared)(task.id)("assistant", "Old attempt");
-  piSession(fixture, "t9990", shared);
+  piSession(fixture, "t9990", shared)(task.id)("assistant", "New attempt");
   fixture.fake.update(state => {
     state.terminals = state.terminals.filter(terminal => terminal.address !== "t9933");
   });
@@ -181,7 +185,8 @@ test("a resumed owner cannot inherit a previous terminal's legacy transcript in 
   assert.equal(resumed.json.ownerEpoch, task.ownerEpoch);
   assert.equal(resumed.json.roles[0].terminalId, "t9990");
   const drawer = await waitForResponse(() => api(fixture, "/api/terminals/transcript?id=t9990"), reply => reply.json.available);
-  assert.match(drawer.text, /Old attempt/);
+  assert.match(drawer.text, /New attempt/);
+  assert.doesNotMatch(drawer.text, /Old attempt/);
   const response = await api(fixture, `/api/terminals/transcript?id=t9990&taskId=${task.id}`);
   assert.equal(response.status, 200);
   assert.deepEqual(response.json.entries, []);
@@ -196,7 +201,7 @@ test("task transcript selects only the assigned task session and skips unchanged
   });
   const append = start(task.id);
   append("assistant", "First step");
-  start(`${task.id}-other`, "z-newer")("assistant", "Another task's work");
+  start(`${task.id}-other`, "z-newer", randomUUID())("assistant", "Another task's work");
   const url = `/api/terminals/transcript?id=t9933&taskId=${task.id}`;
   const first = await waitForResponse(() => api(fixture, url), response => response.json.available);
   assert.equal(first.status, 200);
@@ -219,7 +224,7 @@ test("task transcript selects only the assigned task session and skips unchanged
   const resident = await createTask(fixture, {
     title: "常驻任务", prompt: "请处理", handler: "supervisor", workspace: fixture.work,
   });
-  assert.equal((await api(fixture, `/api/terminals/transcript?id=t9911&taskId=${resident.id}`)).status, 403);
+  assert.equal((await api(fixture, `/api/terminals/transcript?id=t9911&taskId=${resident.id}`)).json.available, false);
   assert.equal((await api(fixture, `/api/terminals/transcript?id=t9933&taskId=${resident.id}`)).status, 403);
   fixture.fake.update(state => {
     state.terminals = state.terminals.filter(terminal => terminal.address !== "t9933");
@@ -345,7 +350,7 @@ test("failed, empty and delayed task transcripts fall back and cancel when leavi
   const fixture = await createOfflineUi(t, {
     launchTerminal,
     beforeRequest: async ({ url }) => {
-      if (!url.includes("/api/terminals/transcript?")) return;
+      if (!url.includes("/api/terminals/transcript?") || new URL(url).searchParams.get("id") !== "t9933") return;
       requests++;
       if (requests === 1) throw new Error("offline");
       if (requests === 3) await gate.promise;
@@ -384,8 +389,157 @@ test("failed, empty and delayed task transcripts fall back and cancel when leavi
   await new Promise(resolve => setTimeout(resolve, 150));
   assert.equal(requests, 3, "leaving the task stops refreshes");
   assert.equal(transcriptRequests(fixture, "t9933").length, 1, "the pending request was aborted");
+  assert.match(next.textContent, /工作中…/);
+  assert.ok(transcriptRequests(fixture, "t9911").some(({ url }) => new URL(url).searchParams.get("taskId") === other.id));
   assert.doesNotMatch(next.textContent, /Old private step/);
   assert.equal(streamRequests(fixture, "t9933").length, 0);
+});
+
+test("a reused resident exposes only the selected task's turns, metadata and deltas", async t => {
+  const fixture = await createOfflineUi(t, { launchTerminal });
+  setupHandlers(fixture);
+  const create = (title: string) => createTask(fixture, { title, handler: "supervisor", workspace: fixture.work });
+  const first = await create("First");
+  const second = await create("Second");
+  assert.equal(second.roles[0].reused, true);
+  const append = piSession(fixture, "t9911")(first.id);
+  append("assistant", "Private first", { model: "Private model", provider: "Private provider" });
+  append("user", taskPromptText({ task: second, taskDir: "/tasks/second", eventId: second.timeline[1].id }));
+  append("assistant", "Visible second");
+  append("system", `[HARNESS_NUDGE] task_id=${first.id}`);
+  append("assistant", "Private long".repeat(3000));
+  const url = "/api/terminals/transcript?id=t9911";
+  const drawer = await waitForResponse(() => api(fixture, url), reply => reply.json.available);
+  assert.match(drawer.text, /Private first.*Visible second.*Private long/s);
+  const path = `${url}&taskId=${second.id}`;
+  const view = await api(fixture, path);
+  assert.equal(view.status, 200);
+  assert.equal(view.json.truncated, false);
+  assert.deepEqual(view.json.entries.map(entry => entry.text), ["Visible second"]);
+  assert.doesNotMatch(view.text, /Private|sessionId|totals|cwd/);
+  const single = await api(fixture, `${path}&limit=1`);
+  assert.equal(single.json.truncated, false);
+  const delta = `${path}&revision=${view.json.revision}`;
+  append("assistant", "Private update");
+  assert.equal((await api(fixture, delta)).json.unchanged, true);
+  append("user", `[TASK_FOLLOWUP] | task=${second.id} | task_dir=/tasks/second | continue`);
+  append("assistant", "Visible update");
+  const update = await api(fixture, delta);
+  assert.equal(update.json.keep, 1);
+  assert.deepEqual(update.json.entries.map(entry => entry.text), ["Visible update"]);
+  const other = await api(fixture, `${url}&taskId=${first.id}&revision=${update.json.revision}`);
+  assert.equal(other.json.keep, 0);
+  assert.doesNotMatch(other.text, /Visible/);
+  assert.match(other.text, /Private update/);
+  append("assistant", "Visible second");
+  const repeat = await api(fixture, `${path}&limit=1&revision=${single.json.revision}`);
+  assert.equal(repeat.json.truncated, true, "a repeated step can change the task's truncation state");
+  assert.notEqual(repeat.json.revision, single.json.revision);
+});
+
+test("resident queries require one task and role and reject conflicting launch evidence", async t => {
+  const fixture = await createOfflineUi(t, { launchTerminal });
+  setupHandlers(fixture);
+  const task = await createTask(fixture, { title: "Scoped", handler: "supervisor", workspace: fixture.work });
+  piSession(fixture, "t9911")(task.id)("assistant", "Visible only in scope");
+  const url = "/api/terminals/transcript?id=t9911";
+  const view = `${url}&taskId=${task.id}&roleId=owner-1`;
+  await waitForResponse(() => api(fixture, view), reply => reply.json.available);
+  for (const path of [`${url}&roleId=owner-1`, `${view}&taskId=wrong`, `${view}&roleId=owner-2`]) {
+    const reply = await api(fixture, path);
+    assert.equal(reply.status, 403);
+    assert.doesNotMatch(reply.text, /Visible only/);
+  }
+  fixture.fake.update(state => {
+    const terminal = state.terminals.find(item => item.address === "t9911");
+    terminal.labels.bot = "helper";
+    state.missedToken++;
+  });
+  const conflict = await waitForResponse(() => api(fixture, view), reply => !reply.json.available);
+  assert.doesNotMatch(conflict.text, /Visible only/);
+});
+
+test("resident reports need a bound worker and task boundaries close on ambiguous or incomplete input", async t => {
+  const fixture = await createOfflineUi(t, { launchTerminal });
+  setupHandlers(fixture);
+  const { work } = fixture;
+  const task = await createTask(fixture, { title: "Bound", handler: "supervisor", workspace: work });
+  const append = piSession(fixture, "t9911")(task.id);
+  const url = `/api/terminals/transcript?id=t9911&taskId=${task.id}`;
+  append("assistant", [{ type: "toolCall", id: "early", name: "read", arguments: { path: "visible" } }]);
+  append("user", "plain input");
+  append("toolResult", "Private async result", { toolCallId: "early" });
+  append("assistant", "Private unrelated");
+  const start = `[TASK] task_id=${task.id}`;
+  for (const text of [
+    `${start}-suffix`, `quoted ${start}`, `${start} | task=other`, `${start}\n[TASK] task_id=other`,
+    `${start} | ${"x".repeat(25000)}`, `${start} | [TASK_FOLLOWUP] | task=other`,
+    `${start} | [TASK] | broken`, `[TASK_FOLLOWUP] | task=${task.id} | resume_event_id=wrong`,
+    `[RESULT] task_id=${task.id} | event_id=missing | text`, `[BLOCKED] task_id=${task.id} | text`,
+    `[UNKNOWN] task_id=${task.id}`, `[HARNESS_NUDGE] task_id=${task.id} | event_id=other`,
+  ]) {
+    append("user", text);
+    append("assistant", "Private invalid");
+  }
+  for (const outcome of ["result", "blocked"] as const) {
+    const terminalId = outcome === "result" ? "t9990" : "t9922";
+    bindTaskWorker({ home: work, taskId: task.id, kind: "bot", name: "helper", workspace: work,
+      ownerEpoch: 1, terminalId, reportToTerminalId: "t9911" });
+    const updated = recordTaskWorkerReply({ home: work, taskId: task.id, terminalId }, outcome, "report");
+    const event = updated?.timeline.find(item => item.kind === "reply" && item.outcome === outcome);
+    assert.ok(event);
+    const prefix = outcome === "result" ? "[RESULT] scope=release/test | " : "[BLOCKED] ";
+    append("user", `${prefix}task_id=${task.id} | event_id=${event.id} | report`);
+    append("assistant", `Visible ${outcome}`);
+    append("system", `ordinary system message ${start}`);
+    append("assistant", "Private system");
+  }
+  const head = taskPromptText({ task, taskDir: "/tasks/current", eventId: task.timeline[1].id });
+  append("user", `[TASK] scope=test | task_id=${task.id} | task_dir=/tasks/current | ${head}`);
+  append("assistant", "Visible assignment");
+  append("system", `[HARNESS_NUDGE] task_id=${task.id} | event_id=${task.timeline[1].id} | remind`);
+  append("assistant", "Visible nudge");
+  append("toolResult", "Private orphan", { toolCallId: "early" });
+  append("assistant", "Private after orphan");
+  await waitForResponse(() => api(fixture, "/api/terminals/transcript?id=t9911"), reply => reply.json.available);
+  const view = await api(fixture, url);
+  assert.deepEqual(view.json.entries.map(entry => entry.text ?? entry.toolName),
+    ["read", "Visible result", "Visible blocked", "Visible assignment", "Visible nudge"]);
+  assert.doesNotMatch(view.text, /Private/);
+  const tail = await api(fixture, `${url}&limit=1`);
+  assert.equal(tail.json.truncated, true);
+  assert.deepEqual(tail.json.entries.map(entry => entry.text), ["Visible nudge"]);
+  for (let index = 0; index < 201; index++) append("assistant", "Private missing boundary");
+  assert.equal((await api(fixture, url)).json.available, false);
+});
+
+test("a resident returning to the same terminal needs an unambiguous owner epoch and event", async t => {
+  const fixture = await createOfflineUi(t, { launchTerminal });
+  setupHandlers(fixture);
+  const task = await createTask(fixture, { title: "Roundtrip", handler: "supervisor", workspace: fixture.work });
+  const append = piSession(fixture, "t9911")(task.id);
+  append("assistant", "Ambiguous legacy step");
+  append("user", taskPromptText({ task, taskDir: "/tasks/first", eventId: task.timeline[1].id }));
+  append("assistant", "First epoch");
+  const url = `/api/terminals/transcript?id=t9911&taskId=${task.id}`;
+  const before = await waitForResponse(() => api(fixture, url), reply => reply.json.available);
+  const handoff = (handler: string) => api(fixture, `/api/tasks/${task.id}/handoff`, {
+    method: "POST", body: { handler, actor: { human: true }, workspace: fixture.work },
+  });
+  assert.equal((await handoff("router")).status, 200);
+  const current = await handoff("supervisor");
+  assert.equal(current.status, 200);
+  assert.equal((await api(fixture, url)).status, 403);
+  assert.equal((await api(fixture, `${url}&roleId=owner-2`)).status, 403);
+  const old = await api(fixture, `${url}&roleId=owner-1&revision=${before.json.revision}`);
+  assert.deepEqual(old.json.entries.map(entry => entry.text), ["First epoch"]);
+  const event = current.json.timeline.find(item => item.kind === "owner" && item.epoch === 3);
+  append("user", taskPromptText({ task, taskDir: "/tasks/third", eventId: event.id }));
+  append("assistant", "Third epoch");
+  const latest = await api(fixture, `${url}&roleId=owner-3&revision=${old.json.revision}`);
+  assert.equal(latest.json.keep, 0);
+  assert.deepEqual(latest.json.entries.map(entry => entry.text), ["Third epoch"]);
+  assert.equal((await api(fixture, `${url}&roleId=owner-1&revision=${old.json.revision}`)).json.unchanged, true);
 });
 
 test("resident owners across multiple tasks stay isolated and never stream shared terminal output", async t => {
@@ -404,6 +558,11 @@ test("resident owners across multiple tasks stay isolated and never stream share
     });
     assert.equal(replied.status, 200, replied.text);
   }
+  const append = piSession(fixture, "t9911")(first.id);
+  append("assistant", "Step A");
+  append("user", taskPromptText({ task: second, taskDir: "/tasks/second", eventId: second.timeline[1].id }));
+  append("assistant", "Step B");
+  await waitForResponse(() => api(fixture, "/api/terminals/transcript?id=t9911"), reply => reply.json.available);
   const owner = first.roles.find((role: any) => role.role === "owner" && role.active);
   assert.equal(owner.session, "resident");
   assert.equal(owner.terminalId, "t9911");
@@ -412,9 +571,15 @@ test("resident owners across multiple tasks stay isolated and never stream share
   const modal = await openTaskDetail(fixture, first.id);
   await waitFor("first task reply", () => modal.textContent.includes("任务甲专属回复"));
   assert.equal(modal.textContent.includes("任务乙专属回复"), false, "other resident task replies never leak");
-  assert.equal(modal.querySelectorAll('[data-task-floor="true"]').length, 0, "resident owner has no process floor");
+  const toggle = await waitFor("collapsed resident history", () => modal.querySelector('[data-task-floor-toggle="true"]'));
   assert.equal(modal.querySelector('[data-task-floor-process="true"]'), null);
-  assert.equal(transcriptRequests(fixture, "t9911").length, 0, "resident transcript is never requested");
+  env.click(toggle);
+  await waitFor("first task history", () => modal.textContent.includes("Step A"));
+  assert.doesNotMatch(modal.textContent, /Step B|Private prompt/);
+  assert.ok(transcriptRequests(fixture, "t9911").every(({ url }) => {
+    const params = new URL(url).searchParams;
+    return params.get("taskId") === first.id && params.get("roleId") === owner.id;
+  }));
   assert.equal(streamRequests(fixture, "t9911").length, 0, "resident terminal output is never streamed into a task");
   pushOutput(fixture, "t9911", "RESIDENT_RAW_SECRET\r\n");
   await new Promise(resolve => setTimeout(resolve, 120));
@@ -426,7 +591,18 @@ test("resident owners across multiple tasks stay isolated and never stream share
   const secondModal = await openTaskDetail(fixture, second.id);
   await waitFor("second task reply", () => secondModal.textContent.includes("任务乙专属回复"));
   assert.equal(secondModal.textContent.includes("任务甲专属回复"), false, "tasks remain isolated");
+  env.click(await waitFor("second task toggle", () => secondModal.querySelector('[data-task-floor-toggle="true"]')));
+  await waitFor("second task history", () => secondModal.textContent.includes("Step B"));
+  assert.doesNotMatch(secondModal.textContent, /Step A|Private prompt/);
   assert.equal(streamRequests(fixture, "t9911").length, 0);
+
+  env.click(secondModal.querySelector('[data-task-floor-avatar="true"]'));
+  const drawer = await waitFor("resident drawer", () => env.findByAttribute("data-terminal-drawer", "true"));
+  const tab = await waitFor("CLI summary", () => drawer.querySelector('[title="pi 结构化会话摘要"]'));
+  env.click(tab);
+  await waitFor("full terminal view", () => drawer.textContent.includes("Step A") && drawer.textContent.includes("Step B"));
+  assert.match(drawer.textContent, /CLI pi/);
+  assert.doesNotMatch(secondModal.textContent, /Step A/);
 });
 
 test("per-task launch failures retain one cleaned terminal excerpt across snapshot refreshes", async t => {
@@ -600,7 +776,7 @@ test("team runs occupy one leader floor, ignore child terminals and open partici
   const modal = await openTaskDetail(fixture, task.id);
   const floor = await waitFor("team leader floor", () =>
     modal.querySelector('[data-task-floor-role="team-leader"][data-task-floor-terminal="t9922"]'), 8000);
-  await waitFor("team floor ready", () => modal.querySelectorAll('[data-task-floor="true"]').length === 1);
+  await waitFor("resident and team floors", () => modal.querySelectorAll('[data-task-floor="true"]').length === 2);
   assert.equal(floor.getAttribute("data-task-floor-live"), "true");
   assert.match(floor.textContent, /team leader/);
   assert.match(floor.textContent, new RegExp(task.id));
@@ -614,7 +790,8 @@ test("team runs occupy one leader floor, ignore child terminals and open partici
   await new Promise(resolve => setTimeout(resolve, 140));
   assert.equal(modal.textContent.includes("CHILD_SHOULD_NOT_APPEAR"), false, "team members never add timeline floors");
   assert.equal(streamRequests(fixture, "t9940").length, 0, "child terminals are never streamed");
-  assert.equal(modal.querySelectorAll('[data-task-floor="true"]').length, 1, "only the top-level leader occupies one floor");
+  assert.equal(modal.querySelectorAll('[data-task-floor-role="team-leader"]').length, 1);
+  assert.equal(modal.querySelectorAll('[data-task-floor="true"]').length, 2, "only the owner and top-level leader occupy floors");
 
   env.click(floor.querySelector('[data-task-participant-terminal="t9922"]')!);
   const leaderDrawer = await waitFor("leader drawer", () => env.findByAttribute("data-terminal-drawer", "true"));

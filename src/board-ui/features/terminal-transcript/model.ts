@@ -3,6 +3,7 @@ import type { TerminalTranscript, TranscriptToolEntry } from "../../entities/ter
 
 export function transcriptMetaParts(transcript: TerminalTranscript): string[] {
   const parts: string[] = [];
+  if (transcript.cli) parts.push(`CLI ${transcript.cli}`);
   if (transcript.model) parts.push(transcript.provider ? `${transcript.provider}/${transcript.model}` : transcript.model);
   if (transcript.thinkingLevel) parts.push(`思考 ${transcript.thinkingLevel}`);
   parts.push(`轮次 ${transcript.totals.turns}`);

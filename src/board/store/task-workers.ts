@@ -7,15 +7,11 @@ import {
   type TaskWorkerEvent, type TaskWorkerRole, type TaskWorkerStatus,
 } from "../shared/tasks.js";
 import { withOwnerLock } from "./task-delivery.js";
-import { assignWorker, TaskStoreError, readTask, readTaskOrNull } from "./tasks.js";
+import { assignWorker, newEventId, TaskStoreError, readTask, readTaskOrNull } from "./tasks.js";
 import { commitTask, commitTaskWithResult } from "./task-storage.js";
 
 function nowIso(): string {
   return new Date().toISOString();
-}
-
-function newEventId(): string {
-  return `ev-${Date.now().toString(36)}-${randomBytes(3).toString("hex")}`;
 }
 
 function newWorkerId(): string {
@@ -145,7 +141,10 @@ function bindWorker(task: TaskRecord, input: BindTaskWorkerInput): TaskRecord {
 }
 
 interface WorkerReplyContext extends TaskWorkerEnvContext {
-  confirmation?: { workerId: string; ownerEpoch: number; starter: string; superseded: boolean };
+  confirmation?: {
+    workerId: string; ownerEpoch: number; starter: string; superseded: boolean;
+    eventId?: string; deliveredAt?: string; deliveredTurn?: number;
+  };
 }
 
 export function confirmTaskWorkerReply(
@@ -186,7 +185,10 @@ function workerReply(
     ? { ...role, status, endedAt: now }
     : role);
   const replyEvent: TaskReplyEvent = {
-    id: newEventId(), taskId: task.id, at: now, kind: "reply",
+    id: confirmation?.eventId ?? newEventId(), taskId: task.id, at: now, kind: "reply",
+    ...(confirmation?.deliveredAt ? {
+      terminalId: confirmation.starter, delivery: "delivered", deliveredAt: confirmation.deliveredAt, deliveredTurn: confirmation.deliveredTurn,
+    } : {}),
     outcome, text: body, epoch: worker.ownerEpoch, name: worker.name, workerId: worker.id,
   };
   // A later inbox belongs to another assignment. Keep its Worker and Task status untouched.

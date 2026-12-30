@@ -75,6 +75,8 @@ export type TaskOwnerEventAction = "assigned" | "handoff" | "resumed" | "detache
 interface TaskDeliveryFields {
   readonly delivery?: TaskDeliveryState;
   readonly deliveryId?: string;
+  readonly deliveredAt?: string;
+  readonly deliveredTurn?: number;
 }
 
 export interface TaskOwnerEvent extends TaskEventBase, TaskDeliveryFields {
@@ -100,7 +102,11 @@ export interface TaskMessageAttachment {
   readonly storageName: string;
 }
 
-export interface TaskMessageEvent extends TaskEventBase, TaskDeliveryFields {
+interface TaskAcknowledgement {
+  readonly ackEventIds?: readonly string[];
+}
+
+export interface TaskMessageEvent extends TaskEventBase, TaskDeliveryFields, TaskAcknowledgement {
   readonly kind: "message";
   readonly channel: "user" | "owner" | "worker";
   readonly attachments?: readonly TaskMessageAttachment[];
@@ -112,8 +118,9 @@ export interface TaskMessageEvent extends TaskEventBase, TaskDeliveryFields {
   readonly error?: string;
 }
 
-export interface TaskReplyEvent extends TaskEventBase {
+export interface TaskReplyEvent extends TaskEventBase, TaskAcknowledgement, TaskDeliveryFields {
   readonly kind: "reply";
+  readonly terminalId?: string;
   readonly outcome: "result" | "blocked";
   readonly text: string;
   readonly epoch: number;
@@ -151,7 +158,7 @@ export interface TaskSubtaskEvent extends TaskEventBase {
   readonly workspace: string;
 }
 
-export interface TaskAskEvent extends TaskEventBase {
+export interface TaskAskEvent extends TaskEventBase, TaskAcknowledgement {
   readonly kind: "ask";
   readonly itemId: string;
   readonly askerId?: string;

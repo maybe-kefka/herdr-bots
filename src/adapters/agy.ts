@@ -18,6 +18,7 @@ import {
   COMPOSED_CONTEXT_CLOSE, readPromptSection, renderComposedContext, renderSkillsSection,
 } from "../workspace/prompt-sections.js";
 import { discoverSkillsFromPaths } from "../workspace/skill-discovery.js";
+import { agyObservability } from "./agy/observability.js";
 
 export const AGY_PROMPT_BYTE_LIMIT = 20_000;
 
@@ -291,7 +292,7 @@ export function buildAgyHookCommand(
   return buildAgyHookConfig(nodePath, scriptPath, contextPath, platform).command;
 }
 
-function build({ bot, spawnLabel, launch, context, mode, cwd, trust, repoContext, team, home, assetsDir, planSinglePromptFile, renderComposedPrompt }: AdapterBuildInput): AdapterCommand {
+function build({ launchId, bot, spawnLabel, launch, context, mode, cwd, trust, repoContext, team, home, assetsDir, planSinglePromptFile, renderComposedPrompt }: AdapterBuildInput): AdapterCommand {
   const args: string[] = [];
   const notes: string[] = [];
 
@@ -388,11 +389,13 @@ function build({ bot, spawnLabel, launch, context, mode, cwd, trust, repoContext
     const hookScriptPath = join(assetsDir, "agy-hook.mjs");
     const hookConfig = buildAgyHookConfig(process.execPath, hookScriptPath, contextPath);
     Object.assign(hookEnv, hookConfig.env);
+    const handlers = [{ type: "command", command: hookConfig.command, timeout: 10 }];
     const hooksConfig = {
       "herdr-bots": {
+        SessionStart: handlers,
         PreToolUse: [{
           matcher: "invoke_subagent|define_subagent|run_workflow|swarm|run_command|ask_question|schedule|write_file|edit_file",
-          hooks: [{ type: "command", command: hookConfig.command, timeout: 10 }],
+          hooks: handlers,
         }],
       },
     };
@@ -422,13 +425,14 @@ function build({ bot, spawnLabel, launch, context, mode, cwd, trust, repoContext
     args,
     composedPrompt: composed,
     notes,
-    env: { AGY_CLI_DISABLE_AUTO_UPDATE: "true", ...hookEnv },
+    env: { AGY_CLI_DISABLE_AUTO_UPDATE: "true", AGY_HOOK_LAUNCH_ID: launchId, ...hookEnv },
   };
 }
 
 export default {
   name: "agy",
   binary: "agy",
-  capabilities: ["model", "thinking", "prompt-file", "skills", "add-dir", "plan-mode", "project-trust-grant"],
+  capabilities: ["model", "thinking", "prompt-file", "skills", "add-dir", "plan-mode", "project-trust-grant", "session-observability"],
+  observability: agyObservability,
   build,
 } satisfies AgentAdapter;

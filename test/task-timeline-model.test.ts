@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { buildTaskFloors, buildTimelineItems } from "../dist/board-ui/features/task-detail/floors.js";
-import type { TaskRecord } from "../dist/board/shared/tasks.js";
+import { isTaskTerminalOutputVisible, type TaskRecord } from "../dist/board/shared/tasks.js";
 
 function task(overrides: Partial<TaskRecord> & { id: string }): TaskRecord {
   const now = "2025-01-01T00:00:00.000Z";
@@ -36,7 +36,13 @@ function task(overrides: Partial<TaskRecord> & { id: string }): TaskRecord {
   };
 }
 
-test("resident owners never get a process floor while per-task owners and bound workers do", () => {
+function timelineOrder(record: TaskRecord): string[] {
+  return buildTimelineItems(record).map(item => item.kind === "floor"
+    ? `floor:${item.floor.key}`
+    : `${item.kind}:${item.event.id}`);
+}
+
+test("a resident owner gets a task-bound floor without exposing raw terminal output", () => {
   const now = "2025-01-01T00:00:00.000Z";
   const resident = task({
     id: "t-resident",
@@ -47,10 +53,21 @@ test("resident owners never get a process floor while per-task owners and bound 
       { id: "e4", taskId: "t-resident", at: now, kind: "ask", itemId: "item-1" },
     ],
   });
-  assert.deepEqual(buildTaskFloors(resident), []);
-  const residentItems = buildTimelineItems(resident);
-  assert.deepEqual(residentItems.map(item => item.kind), ["event", "event", "ask"]);
+  const floors = buildTaskFloors(resident);
+  assert.equal(floors.length, 1);
+  const [owner] = floors;
+  assert.equal(owner.role, "owner");
+  assert.equal(owner.taskId, "t-resident");
+  assert.equal(owner.roleId, "owner-1");
+  assert.equal(owner.terminalId, "t100");
+  assert.equal(owner.live, true);
+  assert.equal(owner.conclusion, "干净回复");
+  assert.equal(isTaskTerminalOutputVisible(resident.roles[0]), false);
+  assert.deepEqual(timelineOrder(resident), ["event:e2", "floor:owner-1", "event:e3", "ask:e4"]);
+});
 
+test("per-task owners and bound workers get task floors and retain terminal output access", () => {
+  const now = "2025-01-01T00:00:00.000Z";
   const exclusive = task({
     id: "t-exclusive",
     roles: [
@@ -78,9 +95,9 @@ test("resident owners never get a process floor while per-task owners and bound 
   assert.equal(floors[2].conclusion, "团队交付");
   assert.equal(floors[2].toggleLabel, "已完成");
 
-  const items = buildTimelineItems(exclusive);
-  assert.deepEqual(items.map(item => item.kind === "floor" ? `floor:${item.floor.key}` : item.event.id), [
-    "e2", "floor:owner-1", "floor:worker-worker-1", "floor:worker-worker-2",
+  assert.deepEqual(exclusive.roles.map(isTaskTerminalOutputVisible), [true, true, true]);
+  assert.deepEqual(timelineOrder(exclusive), [
+    "event:e2", "floor:owner-1", "floor:worker-worker-1", "floor:worker-worker-2",
   ]);
 });
 
@@ -105,7 +122,7 @@ test("waiting and failed owners stop execution updates without suppressing runni
   assert.equal(buildTaskFloors(failed)[0].live, false);
 });
 
-test("per-task owners collapse after conclusion and handoff keeps the transferred conclusion", () => {
+test("per-task owners collapse after conclusion", () => {
   const now = "2025-01-01T00:00:00.000Z";
   const done = task({
     id: "t-done",
@@ -124,13 +141,16 @@ test("per-task owners collapse after conclusion and handoff keeps the transferre
   assert.equal(doneFloor.live, false);
   assert.equal(doneFloor.conclusion, "最终结论");
   assert.equal(doneFloor.toggleLabel, "已执行");
+});
 
+test("handoff preserves the previous owner's conclusion and starts a separate resident floor", () => {
+  const now = "2025-01-01T00:00:00.000Z";
   const handed = task({
     id: "t-handoff",
     ownerEpoch: 2,
     roles: [
       { id: "owner-1", role: "owner", epoch: 1, name: "router", workspace: "/ws/default", session: "per-task", terminalId: "t200", active: false, assignedAt: now, endedAt: now },
-      { id: "owner-2", role: "owner", epoch: 2, name: "supervisor", workspace: "/ws/default", session: "resident", terminalId: "t100", active: true, assignedAt: now },
+      { id: "resident-2", role: "owner", epoch: 2, name: "supervisor", workspace: "/ws/default", session: "resident", terminalId: "t100", active: true, assignedAt: now },
     ],
     timeline: [
       { id: "e1", taskId: "t-handoff", at: now, kind: "created", title: "Handoff", prompt: "x" },
@@ -140,7 +160,22 @@ test("per-task owners collapse after conclusion and handoff keeps the transferre
     ],
   });
   const floors = buildTaskFloors(handed);
-  assert.equal(floors.length, 1, "resident successor does not get a floor");
-  assert.equal(floors[0].conclusion, "已移交给 supervisor");
-  assert.equal(floors[0].toggleLabel, "已移交");
+  assert.equal(floors.length, 2);
+  const [previous, successor] = floors;
+  assert.equal(previous.epoch, 1);
+  assert.equal(previous.live, false);
+  assert.equal(previous.outcome, "handoff");
+  assert.equal(previous.conclusion, "已移交给 supervisor");
+  assert.equal(previous.toggleLabel, "已移交");
+  assert.equal(successor.epoch, 2);
+  assert.equal(successor.taskId, "t-handoff");
+  assert.equal(successor.roleId, "resident-2");
+  assert.equal(successor.terminalId, "t100");
+  assert.equal(successor.live, true);
+  assert.equal(successor.outcome, "live");
+  assert.equal(successor.conclusion, null);
+  assert.deepEqual(handed.roles.map(isTaskTerminalOutputVisible), [true, false]);
+  assert.deepEqual(timelineOrder(handed), [
+    "event:e2", "floor:owner-1", "event:e3", "floor:owner-2", "event:e4",
+  ]);
 });

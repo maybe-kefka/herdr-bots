@@ -1,5 +1,6 @@
 import type { TaskRecord, TaskTimelineEvent } from "../../entities/task/types.js";
 import { relativeTime } from "../../shared/lib/text.js";
+import { CollapsibleMarkdown } from "../../shared/ui/CollapsibleMarkdown.js";
 import { BotAvatar } from "../../shared/ui/BotAvatar.js";
 import { MessageAttachments } from "./TaskAttachments.js";
 import { describeTimelineEvent } from "./model.js";
@@ -53,7 +54,7 @@ export function TimelineRow({
           <span class="rounded-pill border border-hairline bg-subtle px-1.5 text-[11px]">Owner 回复</span>
           <time class="ml-auto text-[11px]" dateTime={event.at}>{relativeTime(event.at)}</time>
         </div>
-        <p class="m-0 pl-9 leading-relaxed whitespace-pre-wrap text-ink [overflow-wrap:anywhere]">{view.text}</p>
+        <div class="pl-9 text-ink"><CollapsibleMarkdown source={view.text ?? ""} /></div>
       </div>
     );
   }
@@ -98,7 +99,9 @@ export function TimelineRow({
           ) : <span class="font-semibold text-ink">{view.title}</span>}
           {view.meta ? <span class="font-mono text-[11px]">{view.meta}</span> : null}
         </div>
-        {view.text ? <p class="m-0 whitespace-pre-wrap break-words text-[13px] leading-[1.55]">{view.text}</p> : null}
+        {view.tone === "error" ? (
+          <p class="m-0 whitespace-pre-wrap break-words text-[13px] leading-[1.55]">{view.text}</p>
+        ) : view.text ? <CollapsibleMarkdown source={view.text} /> : null}
         {event.kind === "message" && event.channel === "user" && event.attachments?.length
           ? <MessageAttachments event={event} /> : null}
       </div>

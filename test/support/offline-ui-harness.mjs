@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createSessionProvider } from "../../dist/runner/session-provider.js";
 import { createBoardServer } from "../../dist/board/server/index.js";
 import { setupHome } from "../../dist/runner/index.js";
 import { PACKAGE_ROOT } from "../../dist/workspace/paths.js";
@@ -154,6 +155,7 @@ export async function createOfflineUi(t, options = {}) {
 
   const launchCalls = [];
   const controller = createBoardServer({
+    sessionProvider: createSessionProvider(),
     home: work,
     host: "127.0.0.1",
     port: 0,

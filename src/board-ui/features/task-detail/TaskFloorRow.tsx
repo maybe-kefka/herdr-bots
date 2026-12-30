@@ -1,3 +1,4 @@
+import { CollapsibleMarkdown } from "../../shared/ui/CollapsibleMarkdown.js";
 import { BotAvatar } from "../../shared/ui/BotAvatar.js";
 import type { TaskFloor } from "./floors.js";
 import { TaskEventFlow } from "./TaskEventFlow.js";
@@ -56,7 +57,7 @@ function ExecutionFloor({ floor, onOpenTerminal }: FloorProps) {
           <TaskEventFlow key={live ? "live" : "ended"} steps={steps} live={live} truncated={truncated} />
         ) : null}
         {floor.conclusion ? (
-          <p class="m-0 whitespace-pre-wrap text-[13px] leading-relaxed text-ink [overflow-wrap:anywhere]" data-task-floor-conclusion="true">{floor.conclusion}</p>
+          <div class="text-ink" data-task-floor-conclusion="true"><CollapsibleMarkdown source={floor.conclusion} /></div>
         ) : null}
       </div>
     </div>

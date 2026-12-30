@@ -1,5 +1,6 @@
 // 看板服务端接口与运行时类型。
 import type { BoardTerminalSnapshot } from "../shared/terminal-types.js";
+import type { SessionObservabilityProvider } from "../store/transcript.js";
 import type { BoardServerInfo } from "../store/types.js";
 import type { HcAttachResult, HcClientAttachSession, HcFramedAttachSession } from "../hc/index.js";
 import type { BoardCatalogExecutor } from "../store/catalog.js";
@@ -32,6 +33,7 @@ export interface CreateBoardServerOptions {
   buildCheckTtlMs?: number;
   buildMonitorIntervalMs?: number;
   catalogExecutor?: BoardCatalogExecutor;
+  sessionProvider?: SessionObservabilityProvider;
   defaultWorkspace?: string | null;
   launchExecutor?: BoardLaunchExecutor;
   livenessEnabled?: boolean;

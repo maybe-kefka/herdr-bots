@@ -39,15 +39,26 @@ function requireString(record: Record<string, unknown>, key: string, label: stri
   return value;
 }
 
+function acknowledgement(raw: Record<string, unknown>, label: string) {
+  return raw.ackEventIds === undefined ? {} : { ackEventIds: stringArray(raw, "ackEventIds", label) };
+}
+
 function deliveryFields(raw: Record<string, unknown>, label: string) {
   const delivery = raw.delivery;
   if (delivery !== undefined && !isOneOf(delivery, DELIVERY_STATES)) {
     throw new TaskValidationError(`${label}.delivery: unsupported delivery state`);
   }
   const deliveryId = optionalString(raw, "deliveryId", label);
+  const deliveredAt = optionalString(raw, "deliveredAt", label);
+  const deliveredTurn = raw.deliveredTurn;
+  if (deliveredTurn !== undefined && (typeof deliveredTurn !== "number" || !Number.isSafeInteger(deliveredTurn) || deliveredTurn < 0)) {
+    throw new TaskValidationError(`${label}.deliveredTurn: expected a non-negative integer`);
+  }
   return {
     ...(delivery !== undefined ? { delivery } : {}),
     ...(deliveryId !== undefined ? { deliveryId } : {}),
+    ...(deliveredAt !== undefined ? { deliveredAt } : {}),
+    ...(deliveredTurn !== undefined ? { deliveredTurn } : {}),
   };
 }
 
@@ -224,7 +235,7 @@ function validateEvent(raw: unknown, taskId: string, index: number): TaskTimelin
       const workerId = optionalText(raw, "workerId");
       const error = optionalText(raw, "error");
       return {
-        ...base, kind, channel, text,
+        ...base, ...acknowledgement(raw, label), kind, channel, text,
         ...(channel === "user" && raw.attachments !== undefined
           ? { attachments: messageAttachments(raw.attachments, label) } : {}),
         ...(name !== undefined ? { name } : {}),
@@ -242,7 +253,8 @@ function validateEvent(raw: unknown, taskId: string, index: number): TaskTimelin
       if (typeof text !== "string") throw new TaskValidationError(`${label}.text: expected a string`);
       const workerId = optionalText(raw, "workerId");
       return {
-        ...base, kind, outcome, text,
+        ...base, ...acknowledgement(raw, label), ...deliveryFields(raw, label), kind, outcome, text,
+        ...(raw.terminalId !== undefined ? { terminalId: requireString(raw, "terminalId", label) } : {}),
         epoch: positiveInteger(raw, "epoch", label), name: requireString(raw, "name", label),
         ...(workerId !== undefined ? { workerId } : {}),
       };
@@ -291,7 +303,7 @@ function validateEvent(raw: unknown, taskId: string, index: number): TaskTimelin
       const home = optionalText(raw, "home");
       const askerId = optionalString(raw, "askerId", label);
       return {
-        ...base, kind, itemId: requireString(raw, "itemId", label),
+        ...base, ...acknowledgement(raw, label), kind, itemId: requireString(raw, "itemId", label),
         ...(home !== undefined ? { home } : {}),
         ...(askerId !== undefined ? { askerId } : {}),
         ...(status !== undefined ? { status } : {}),

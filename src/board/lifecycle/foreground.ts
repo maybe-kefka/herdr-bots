@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { boardIdleGraceMs } from "../../config/board-config.js";
 import { boardPaths, discoverBoard, isPidAlive, isRecord, probeBoardHealth, probeBoardHealthSync, readBoardServerInfo, type BoardServerInfo } from "../store/index.js";
 import { hcAvailable, hcGetTerminal, hcRun } from "../hc/cli.js";
+import type { SessionObservabilityProvider } from "../store/transcript.js";
 import type { BoardServerController } from "../server/index.js";
 import { describeBoardInstance, persistBoardInstance, registerBoardWorkspace } from "./status.js";
 import { discoveryOptions, resolveBoardOptions, sleep } from "./helpers.js";
@@ -120,7 +121,9 @@ async function reuseForeground(
   };
 }
 
-export async function startBoardForeground(options: BoardStartOptions & { internalServe?: boolean; internalAuto?: boolean }): Promise<ForegroundStartResult> {
+export async function startBoardForeground(options: BoardStartOptions & {
+  internalServe?: boolean; internalAuto?: boolean; sessionProvider?: SessionObservabilityProvider;
+}): Promise<ForegroundStartResult> {
   const resolved = resolveBoardOptions(options);
   const { home, host, port, publicUrl, env } = resolved;
   const idleGraceMs = options.idleGraceMs ?? boardIdleGraceMs(env);
@@ -158,6 +161,7 @@ export async function startBoardForeground(options: BoardStartOptions & { intern
   const { createBoardServer } = await import("../server/index.js");
   const controller = createBoardServer({
     home, host, port, publicUrl, env: options.env,
+    sessionProvider: options.sessionProvider,
     ...(resolved.defaultWorkspace !== undefined ? { defaultWorkspace: resolved.defaultWorkspace } : {}),
     autoShutdown: internalAuto,
     idleGraceMs,

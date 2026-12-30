@@ -1,5 +1,5 @@
 import { resolve } from "node:path";
-import { inspectTaskWorker, taskWorkerContextFromEnv } from "../board/store/index.js";
+import { inspectTaskWorker, newEventId, taskWorkerContextFromEnv } from "../board/store/index.js";
 import { submitCollabDelivery, type CollabReceipt } from "./collab-delivery.js";
 import { hcGetDetail, isInfrastructureTerminal, listLocalTerminalDetails, type HcTerminalDetail } from "./collab-hc.js";
 
@@ -122,12 +122,14 @@ export function executeReply(options: ReplyOptions): ReplyReceipt {
   }
   const scope = normalizeScope(options.scope) ?? normalizeScope(self.labels.scope);
   const files = resolveFiles(options.files, options.cwd);
-  const message = envelope(kind === "blocked" ? "[BLOCKED]" : "[RESULT]", scope, body, files);
+  const eventId = workerBinding ? newEventId() : undefined;
+  const content = workerBinding ? `task_id=${workerBinding.task.id} | event_id=${eventId} | ${body}` : body;
+  const message = envelope(kind === "blocked" ? "[BLOCKED]" : "[RESULT]", scope, content, files);
   const receipt = submitCollabDelivery({
     self, target, message, state: kind === "blocked" ? "blocked" : "replied",
     report: workerBinding && workerContext ? {
       worker: workerContext, workerId: workerBinding.worker.id, ownerEpoch: workerBinding.worker.ownerEpoch,
-      outcome: kind, body,
+      outcome: kind, body, eventId,
     } : undefined,
   });
   return {

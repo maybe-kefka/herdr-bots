@@ -123,6 +123,7 @@ test("session rules include only relevant instructions across roles, modes, Boar
         check("bots inbox", role === "direct" && board);
         check("bots run", canSpawn);
         check("bots task handoff", owner);
+        check("--ack <eventId>", owner);
         check("bots ask --task-id", role === "owner-resident");
         check("$BOTS_TASK_ID", role === "worker" || role === "owner-per-task");
         check("bots reply --result", role === "worker" || role === "delegated");

@@ -77,15 +77,22 @@ export function resolveTaskHandler(
   return matches[0];
 }
 
-export function taskPromptText(
-  task: Pick<TaskRecord, "id" | "title" | "prompt" | "scope">,
-  taskDir: string,
-  kind: "task" | "followup" = "task",
-  message?: string,
-): string {
+interface TaskPromptOptions {
+  task: Pick<TaskRecord, "id" | "title" | "prompt" | "scope"> & { ownerEpoch?: number };
+  taskDir: string;
+  kind?: "task" | "followup";
+  message?: string;
+  eventId?: string;
+  resumeEventId?: string;
+}
+
+export function taskPromptText(options: TaskPromptOptions): string {
+  const { task, taskDir, kind = "task", message, eventId, resumeEventId } = options;
   const head = kind === "task" ? "[TASK]" : "[TASK_FOLLOWUP]";
   const parts = [
     head, `task=${task.id}`, `task_dir=${taskDir}`,
+    ...(eventId ? [`event_id=${eventId}`] : []),
+    ...(resumeEventId ? [`resume_event_id=${resumeEventId}`] : []),
     ...(task.scope ? [`scope=${task.scope}`] : []),
     ...(kind === "task" ? [task.title] : []),
   ];
@@ -115,15 +122,11 @@ function launchTerminalName(taskId: string, epoch: number): string {
   return `task-${stem}-e${Math.max(1, Math.trunc(epoch))}-${nonce}`.slice(0, 32);
 }
 
-export function buildTaskLaunchCommand(options: {
+export function buildTaskLaunchCommand(options: TaskPromptOptions & {
   handler: Pick<TaskHandlerEntry, "name" | "workspace"> & { session?: TaskHandlerEntry["session"] };
-  task: Pick<TaskRecord, "id" | "title" | "prompt" | "scope"> & { ownerEpoch?: number };
   cwd: string;
-  taskDir: string;
   env?: NodeJS.ProcessEnv;
   boardUrl?: string | null;
-  kind?: "task" | "followup";
-  message?: string;
   epoch?: number;
 }): TaskLaunchCommand {
   const baseEnv = taskLaunchBaseEnv(options.env ?? process.env);
@@ -134,7 +137,7 @@ export function buildTaskLaunchCommand(options: {
     BOTS_TASK_LAUNCH_ROLE: "owner",
     ...(options.boardUrl ? { BOTS_BOARD_URL: options.boardUrl } : {}),
   };
-  const prompt = taskPromptText(options.task, options.taskDir, options.kind ?? "task", options.message);
+  const prompt = taskPromptText(options);
   const epoch = options.epoch ?? options.task.ownerEpoch ?? 1;
   const args = [
     "run", options.handler.name,
@@ -201,6 +204,8 @@ interface TaskLaunchOptions {
   boardUrl?: string | null;
   kind?: "task" | "followup";
   message?: string;
+  eventId?: string;
+  resumeEventId?: string;
 }
 
 export async function launchTaskOwner(options: TaskLaunchOptions): Promise<{
@@ -222,6 +227,7 @@ export async function launchTaskOwner(options: TaskLaunchOptions): Promise<{
     taskDir,
     env,
     boardUrl: options.boardUrl,
+    eventId: options.eventId, resumeEventId: options.resumeEventId,
     ...(options.epoch !== undefined ? { epoch: options.epoch } : {}),
     ...(options.kind ? { kind: options.kind } : {}),
     ...(options.message ? { message: options.message } : {}),

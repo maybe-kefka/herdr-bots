@@ -5,6 +5,7 @@ import {
   checkTaskPermission, currentTaskOwner, isTaskId, type TaskActor,
 } from "../shared/tasks.js";
 import { createBoardItem, readBoardItem, saveBoardAnswers } from "./items.js";
+import { ownerReceipts, ownerTurn, ownerTurnAsync, withLaunchReceipt, type TaskResponseOptions } from "./task-ack.js";
 import { commitTaskWithResult, withTaskLocks, type TaskLocks } from "./task-storage.js";
 import {
   answerTaskAsk, openTaskAsk, readTaskOrNull, TaskStoreError,
@@ -36,18 +37,22 @@ function askerMetadataEnv(base: NodeJS.ProcessEnv | undefined, name: string): No
   return env;
 }
 
-export function createTaskAskEntryAsync(context: TaskAskServiceContext, input: CreateTaskAskEntryInput) {
-  return withTaskLocks(context.home, input.taskId, held => createTaskAskEntry(context, input, held));
+export async function createTaskAskEntryAsync(context: TaskAskServiceContext, input: CreateTaskAskEntryInput) {
+  const turn = await ownerTurnAsync(context, input);
+  return withTaskLocks(context.home, input.taskId, held => createTaskAskEntry(context, input, { held, turn }));
 }
 
 export function createTaskAskEntry(
   context: TaskAskServiceContext,
-  input: CreateTaskAskEntryInput, held?: TaskLocks,
+  input: CreateTaskAskEntryInput,
+  { held, turn = ownerTurn(context, input) }: TaskResponseOptions = {},
 ): { item: BoardItem; task: TaskRecord } {
   if (!isTaskId(input.taskId)) throw new TaskStoreError(`Invalid task id "${String(input.taskId)}"`, 400);
   const { task, value: item } = commitTaskWithResult(context.home, input.taskId, current => {
     const { item, askerId } = createAskItem(context, input, current);
-    return { task: openTaskAsk(current, item.id, { home: item.home, askerId }), value: item };
+    const delivered = withLaunchReceipt(current, turn?.target, turn?.labels);
+    const ackEventIds = input.actor.kind === "owner" ? ownerReceipts({ home: context.home, task: delivered, turn }) : undefined;
+    return { task: openTaskAsk(delivered, item.id, { home: item.home, askerId, ackEventIds }), value: item };
   }, held);
   return { item, task };
 }

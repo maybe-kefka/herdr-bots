@@ -10,6 +10,7 @@ export * from "./artifacts.js";
 export * from "./catalog.js";
 export * from "./task-handlers.js";
 export * from "./tasks.js";
+export { pendingEvents } from "./task-ack.js";
 export * from "./task-launch.js";
 export * from "./task-service.js";
 export * from "./task-asks.js";

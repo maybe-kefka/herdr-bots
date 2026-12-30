@@ -1,11 +1,12 @@
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { pathToFileURL } from "node:url";
+import { PACKAGE_ROOT } from "../workspace/paths.js";
 import type { AgentAdapter } from "../types.js";
 
-// import.meta.url belongs to dist/config/adapter-registry.js or the bundled scripts/bots.mjs.
+// A shared registry can run from a split chunk as well as the CLI entry.
 const bundled = import.meta.url.endsWith(".mjs");
-const builtinDir = fileURLToPath(new URL(bundled ? "./adapters/" : "../adapters/", import.meta.url));
+const builtinDir = join(PACKAGE_ROOT, bundled ? "adapters" : "dist/adapters");
 
 type Source = "workspace" | "builtin";
 interface AdapterFile {
@@ -60,6 +61,14 @@ export class AdapterRegistry {
       }
       if (typeof adapter.build !== "function") throw new Error("expected a build function");
       if (adapter.probe !== undefined && typeof adapter.probe !== "function") throw new Error("expected a probe function");
+      const extension = adapter.observability;
+      const observable = adapter.capabilities.includes("session-observability");
+      if (observable !== (extension !== undefined) || (observable && (
+        typeof extension?.matchTerminal !== "function" || typeof extension?.locateSession !== "function" ||
+        typeof extension?.parseSession !== "function"
+      ))) {
+        throw new Error("session-observability requires both the capability and observability.{matchTerminal, locateSession, parseSession}");
+      }
       return { adapter, source: entry.source };
     } catch (err) {
       throw new Error(`Cannot load adapter ${entry.file}: ${err instanceof Error ? err.message : String(err)}`);

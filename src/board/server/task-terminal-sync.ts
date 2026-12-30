@@ -1,4 +1,5 @@
-import { withTaskLocks } from "../store/task-storage.js";
+import { withLaunchReceipt } from "../store/task-ack.js";
+import { commitTask, withTaskLocks } from "../store/task-storage.js";
 import { hcRunAsync } from "../hc/cli.js";
 import type { BoardTerminalView } from "../shared/terminal-types.js";
 import { currentTaskOwner, isTaskTerminalOutputVisible, type TaskRecord } from "../shared/tasks.js";
@@ -38,7 +39,7 @@ function formatTerminalFailureMessage(
     : `Owner 终端 ${terminalId} 启动失败（${summary}）`;
 }
 
-export async function syncFailedTaskOwners(options: {
+export async function syncTaskOwnerDeliveries(options: {
   home: string;
   terminals: readonly BoardTerminalView[];
   env: NodeJS.ProcessEnv;
@@ -64,6 +65,13 @@ export async function syncFailedTaskOwners(options: {
     if (!owner.terminalId) continue;
     const view = byAddress.get(owner.terminalId);
     if (!view) continue;
+    if (withLaunchReceipt(task, view.address, view.labels) !== task) {
+      try {
+        const confirmed = await withTaskLocks(options.home, task.id, held => commitTask(options.home, task,
+          current => withLaunchReceipt(current, view.address, view.labels), held), options.signal);
+        updated.push(confirmed);
+      } catch { /* A concurrent handoff invalidates the receipt. Retry lock contention on the next snapshot. */ }
+    }
     const deliveryFailed = view.labels.delivery === "failed";
     const nonZeroExit = view.state === "finished" && view.exitCode !== null && view.exitCode !== 0;
     if (!deliveryFailed && !nonZeroExit) continue;

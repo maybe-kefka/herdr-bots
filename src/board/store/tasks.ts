@@ -19,7 +19,7 @@ export function newTaskId(): string {
   return `task-${Date.now().toString(36)}-${randomBytes(4).toString("hex")}`;
 }
 
-function newEventId(): string {
+export function newEventId(): string {
   return `ev-${Date.now().toString(36)}-${randomBytes(3).toString("hex")}`;
 }
 
@@ -135,11 +135,14 @@ export { appendTaskTimeline as appendTaskEvent };
 
 export function addUserFollowup(
   task: TaskRecord, text: string,
-  { delivery, error, attachments }: { delivery: TaskDeliveryState; error?: string; attachments?: readonly TaskMessageAttachment[] },
+  { delivery, error, attachments, eventId, terminalId, deliveryId }: {
+    delivery: TaskDeliveryState; error?: string; attachments?: readonly TaskMessageAttachment[];
+    eventId?: string; terminalId?: string; deliveryId?: string;
+  },
 ): { task: TaskRecord; eventId: string } {
   const event: TaskTimelineEvent = {
-    id: newEventId(), taskId: task.id, at: nowIso(), kind: "message", channel: "user", text,
-    delivery, epoch: task.ownerEpoch, ...(error ? { error } : {}),
+    id: eventId ?? newEventId(), taskId: task.id, at: nowIso(), kind: "message", channel: "user", text, terminalId,
+    delivery, deliveryId, epoch: task.ownerEpoch, ...(error ? { error } : {}),
     ...(attachments?.length ? { attachments } : {}),
   };
   return { task: withEvent(task, event), eventId: event.id };
@@ -152,7 +155,7 @@ export function reopenTaskRecord(task: TaskRecord): TaskRecord {
 }
 
 export function resumeOwnerRecord(
-  task: TaskRecord, terminalId: string | null, options: { reused?: boolean; error?: string } = {},
+  task: TaskRecord, terminalId: string | null, options: { reused?: boolean; error?: string; eventId?: string; deliveryId?: string } = {},
 ): { task: TaskRecord; event: TaskOwnerEvent } {
   const owner = currentTaskOwner(task);
   const roles: TaskRole[] = task.roles.map(role => {
@@ -160,7 +163,8 @@ export function resumeOwnerRecord(
     return { ...role, terminalId, reused: options.reused === true ? true : undefined };
   });
   const event = ownerEvent(task.id, "resumed", owner, {
-    terminalId, offline: true, reused: options.reused === true,
+    ...(options.eventId ? { id: options.eventId } : {}),
+    terminalId, deliveryId: options.deliveryId, offline: true, reused: options.reused === true,
     ...(options.error ? { error: options.error } : {}),
   });
   return {
@@ -222,6 +226,7 @@ export interface HandoffOptions {
   readonly target: TaskOwnerSeed;
   readonly cwd: string;
   readonly force?: boolean;
+  readonly eventId?: string;
 }
 
 // Pure handoff transition: validate policy and compute the next record without writing it,
@@ -268,7 +273,7 @@ export function planHandoffTaskRecord(options: HandoffOptions): TaskRecord {
   };
   roles.push(newOwner);
   const handoffEvent: TaskOwnerEvent = {
-    id: newEventId(), taskId: task.id, at: now, kind: "owner", action: "handoff",
+    id: options.eventId ?? newEventId(), taskId: task.id, at: now, kind: "owner", action: "handoff",
     epoch: nextEpoch, name: target.name, workspace: target.workspace, session: target.session,
     terminalId: newOwner.terminalId, previousEpoch: current.epoch, previousName: current.name,
     detached: true,
@@ -291,6 +296,7 @@ export interface ReplyInput {
   readonly text: string;
   readonly actorName: string;
   readonly workerId?: string;
+  readonly ackEventIds?: readonly string[];
 }
 
 export function replyTaskRecord(input: ReplyInput): TaskRecord {
@@ -304,13 +310,13 @@ function taskReplyText(task: TaskRecord, value: string): string {
   return text;
 }
 
-export function addOwnerMessage(task: TaskRecord, message: string): TaskRecord {
+export function addOwnerMessage(task: TaskRecord, message: string, ackEventIds: readonly string[] = []): TaskRecord {
   const text = taskReplyText(task, message);
   const { epoch, name, terminalId } = currentTaskOwner(task);
   if (!terminalId) throw new TaskStoreError("Missing owner terminal", 403, "forbidden");
   return withEvent(task, {
     id: newEventId(), taskId: task.id, at: nowIso(), kind: "message", channel: "owner",
-    text, epoch, name, terminalId,
+    text, epoch, name, terminalId, ackEventIds,
   });
 }
 
@@ -320,7 +326,7 @@ export function applyTaskReply(task: TaskRecord, input: Omit<ReplyInput, "task" 
   const event: TaskTimelineEvent = {
     id: newEventId(), taskId: task.id, at: nowIso(), kind: "reply",
     outcome, text, epoch: task.ownerEpoch, name: input.actorName,
-    ...(input.workerId ? { workerId: input.workerId } : {}),
+    ...(input.workerId ? { workerId: input.workerId } : { ackEventIds: input.ackEventIds ?? [] }),
   };
   const nextStatus: TaskStatus = outcome === "blocked" ? "waiting" : "working";
   return transitionStatus(task, nextStatus, [event]);
@@ -383,7 +389,7 @@ export function appendTaskAskEvent(home: string, task: TaskRecord, itemId: strin
 }
 
 export function openTaskAsk(
-  task: TaskRecord, itemId: string, source?: string | { home: string; askerId: string },
+  task: TaskRecord, itemId: string, source?: string | { home: string; askerId: string; ackEventIds?: readonly string[] },
 ): TaskRecord {
   if (task.status === "done") throw new TaskStoreError("Task is already done", 409, "done");
   if (task.timeline.some(event => event.kind === "ask" && event.itemId === itemId)) return task;
@@ -391,6 +397,8 @@ export function openTaskAsk(
     id: newEventId(), taskId: task.id, at: nowIso(), kind: "ask", itemId, status: "open",
     previousStatus: task.status,
     ...(typeof source === "string" ? { home: source } : source),
+    ...(typeof source === "object" && source.askerId === currentTaskOwner(task).id
+      ? { ackEventIds: source.ackEventIds ?? [] } : {}),
   };
   return transitionStatus(task, "waiting", [event]);
 }

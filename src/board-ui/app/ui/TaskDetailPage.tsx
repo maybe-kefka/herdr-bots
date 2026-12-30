@@ -4,6 +4,7 @@ import {
 } from "../../shared/ui/classes.js";
 import { baseName } from "../../shared/lib/path.js";
 import { relativeTime } from "../../shared/lib/text.js";
+import { CollapsibleMarkdown } from "../../shared/ui/CollapsibleMarkdown.js";
 import { ImageLightbox } from "../../shared/ui/ImageLightbox.js";
 import { RichTaskComposer, useTaskComposer } from "../../shared/ui/RichTaskComposer.js";
 import { TopStrip } from "./TopStrip.js";
@@ -219,7 +220,7 @@ export function TaskDetailPage({
               <time dateTime={task.createdAt} title={task.createdAt}>{relativeTime(task.createdAt)} 创建</time>
               {attachments.length ? <span>· {attachments.length} 个附件</span> : null}
             </div>
-            {task.prompt ? <p class="mt-4 mb-0 max-w-[52em] text-[14px] leading-[1.78] whitespace-pre-wrap text-ink-secondary">{task.prompt}</p> : null}
+            {task.prompt ? <div class="mt-4 max-w-[52em] text-[14px] text-ink-secondary"><CollapsibleMarkdown source={task.prompt} /></div> : null}
             {images.length > 0 ? (
               <div class="mt-3.5 grid grid-cols-3 gap-2.5 max-[640px]:gap-1.5" data-task-detail-media="true">
                 {images.map((image, index) => (

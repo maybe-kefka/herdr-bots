@@ -55,7 +55,7 @@ export type TranscriptEntry =
 
 export interface TerminalTranscript {
   available: boolean;
-  cli: "pi" | null;
+  cli: string | null;
   sessionId: string | null;
   model: string | null;
   provider: string | null;

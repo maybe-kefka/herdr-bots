@@ -39,7 +39,7 @@ Generated names use `<bot>-<scope>`/`bot-<bot>` or `<role>-<first 8 runId chars>
 
 Use `bots exec -- <cmd>` for slow checks. Its job sends one `[JOB]`. Jobs, children and open Asks defer dynamic leaf reminders. An unresolved idle leaf gets `[HARNESS_NUDGE]`, then its owner gets `[STALLED]` or `[CRASHED]` on exit.
 
-The current Owner binds Workers with `bots run <bot> --task-id <id>` or `bots team run <team> --task-id <id>` (leader only). Dispatch records `ownerEpoch` and passes `BOTS_TASK_ID`/`BOTS_TASK_DIR`. Workers report `[RESULT]`/`[BLOCKED]` via `bots reply` to their starter even after forced handoff. The Owner should acknowledge dispatch and Worker reports with [Task updates](board.md#owner-updates) to clear pending reminders.
+The current Owner binds Workers with `bots run <bot> --task-id <id>` or `bots team run <team> --task-id <id>` (leader only). Dispatch records `ownerEpoch` and passes `BOTS_TASK_ID`/`BOTS_TASK_DIR`. Workers report `[RESULT]`/`[BLOCKED]` via `bots reply` to their starter even after forced handoff. Dispatch leaves the assignment pending. In [Task updates](board.md#owner-updates), the Owner adds `--ack <eventId>` per addressed `event_id` from the assignment or Worker reports.
 
 **User decisions** — For per-task Owners and running bound Workers in the current epoch, `bots ask` inherits `$BOTS_TASK_ID`. A resident Owner links the intended task with `bots ask --task-id <id>`. By default `[BOARD_REPLY]` returns directly to the asker.
 

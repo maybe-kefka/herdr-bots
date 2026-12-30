@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-import { readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { mkdirSync, readFileSync, realpathSync } from "node:fs";
+import { join, resolve, sep } from "node:path";
 
 const NATIVE_AGENT_TOOLS = new Set(["invoke_subagent", "define_subagent", "run_workflow", "swarm"]);
 const NATIVE_ASK_TOOLS = new Set(["ask_question"]);
@@ -273,11 +273,43 @@ function handlePreToolUse(payload, contextPath) {
   return {};
 }
 
+// Standalone hook, kept in sync with isUuidV4 in src/types/observability.ts.
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+function rememberConversation(payload, contextPath) {
+  const { HERDR_BOTS_HOME: home, AGY_HOOK_LAUNCH_ID: launchId, BOTS_LAUNCH_ENV } = process.env;
+  const { conversationId, parentConversationId, rootConversationId } = payload;
+  if (!home || !contextPath || !UUID.test(launchId) || typeof conversationId !== "string" || !UUID.test(conversationId)) return;
+  if (parentConversationId || (rootConversationId && rootConversationId !== conversationId)) return;
+  if (payload.transcriptPath && (typeof payload.transcriptPath !== "string" ||
+      !payload.transcriptPath.endsWith(sep + join(conversationId, ".system_generated", "logs", "transcript.jsonl")))) return;
+  if (BOTS_LAUNCH_ENV?.toUpperCase().split(",").includes("AGY_HOOK_LAUNCH_ID")) return;
+  try {
+    const runtime = join(home, ".herdr-bots", "runtime");
+    if (realpathSync(runtime) !== runtime || !contextPath.startsWith(join(runtime, "composed") + sep)) return;
+    // Each leaf is an atomic, immutable claim. A second conversation makes the launch ambiguous.
+    let dir = runtime;
+    for (const part of ["agy-sessions", launchId, conversationId]) {
+      dir = join(dir, part);
+      try {
+        mkdirSync(dir, { mode: 0o700 });
+      } catch (error) {
+        if (error.code !== "EEXIST") return;
+      }
+      if (realpathSync(dir) !== dir) return;
+    }
+  } catch {
+    // Observability must never bypass a PreToolUse decision.
+  }
+}
+
 function main() {
   try {
     const payload = JSON.parse(readFileSync(0, "utf8"));
-    if (payload?.hookEventName === "PreToolUse") {
-      return handlePreToolUse(payload, parseContextArg(process.argv));
+    if (payload?.hookEventName === "SessionStart" || payload?.hookEventName === "PreToolUse") {
+      const contextPath = parseContextArg(process.argv);
+      rememberConversation(payload, contextPath);
+      if (payload.hookEventName === "PreToolUse") return handlePreToolUse(payload, contextPath);
     }
   } catch {
     // Invalid hook input fails open.

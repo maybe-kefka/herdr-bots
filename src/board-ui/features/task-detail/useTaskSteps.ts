@@ -35,7 +35,7 @@ function stepsFor(entries: Snapshot["entries"]): TaskStep[] {
   return steps;
 }
 
-export function useTaskSteps({ taskId, terminalId, live }: TaskFloor) {
+export function useTaskSteps({ taskId, roleId, terminalId, live }: TaskFloor) {
   const [state, setState] = useState<{ steps: TaskStep[]; truncated: boolean; finished: boolean }>({
     steps: [], truncated: false, finished: false,
   });
@@ -56,7 +56,7 @@ export function useTaskSteps({ taskId, terminalId, live }: TaskFloor) {
       loading = true;
       try {
         const snapshot = await fetchTaskTranscript<Snapshot | { unchanged: true; finished: boolean }>({
-          taskId, terminalId, revision, signal,
+          taskId, roleId, terminalId, revision, signal,
         });
         if (signal.aborted) return;
         stopped = snapshot.finished || !live;
@@ -91,7 +91,7 @@ export function useTaskSteps({ taskId, terminalId, live }: TaskFloor) {
       window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", visibilityChanged);
     };
-  }, [taskId, terminalId, live]);
+  }, [taskId, roleId, terminalId, live]);
 
   return state;
 }

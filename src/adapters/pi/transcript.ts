@@ -1,13 +1,10 @@
-import { closeSync, openSync, readSync, statSync } from "node:fs";
 import type {
-  BoardTranscript, BoardTranscriptToolEntry,
-  BoardTranscriptTotals, TranscriptLimits,
-} from "./transcript-types.js";
+  CanonicalTranscript, CanonicalTranscriptToolEntry, CanonicalTranscriptTotals, TranscriptLimits,
+} from "../../types/transcript.js";
 import {
-  TRANSCRIPT_MAX_FILE_BYTES, TRANSCRIPT_MAX_TEXT_CHARS,
-  TRANSCRIPT_MAX_THINKING_CHARS, TRANSCRIPT_MAX_TOOL_ARGS_CHARS, TRANSCRIPT_MAX_TOOL_OUTPUT_CHARS,
-  TRANSCRIPT_HEAD_BYTES, clampTranscriptLimit, emptyTranscript, truncateTranscriptText,
-} from "./transcript-types.js";
+  TRANSCRIPT_MAX_TEXT_CHARS, TRANSCRIPT_MAX_THINKING_CHARS, TRANSCRIPT_MAX_TOOL_ARGS_CHARS,
+  TRANSCRIPT_MAX_TOOL_OUTPUT_CHARS, clampTranscriptLimit, emptyTranscript, truncateTranscriptText,
+} from "../../types/transcript.js";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
@@ -39,6 +36,14 @@ function contentText(content: unknown): string {
     else if (block.type === "image") parts.push("[image]");
   }
   return parts.join("\n");
+}
+
+function inboundText(content: unknown): string | null {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content) || content.some(block =>
+    typeof block !== "string" && !(isRecord(block) && block.type === "text" && typeof block.text === "string")
+  )) return null;
+  return contentText(content);
 }
 
 function contentThinking(content: unknown): string {
@@ -98,7 +103,7 @@ function argumentsText(args: unknown): { text: string; truncated: boolean } {
   return truncateTranscriptText(text, TRANSCRIPT_MAX_TOOL_ARGS_CHARS);
 }
 
-function addUsage(totals: BoardTranscriptTotals, usage: unknown): void {
+function addUsage(totals: CanonicalTranscriptTotals, usage: unknown): void {
   if (!isRecord(usage)) return;
   const input = finiteNumber(usage.input) ?? finiteNumber(usage.inputTokens) ?? finiteNumber(usage.input_tokens) ?? 0;
   const output = finiteNumber(usage.output) ?? finiteNumber(usage.outputTokens) ?? finiteNumber(usage.output_tokens) ?? 0;
@@ -127,12 +132,20 @@ function addUsage(totals: BoardTranscriptTotals, usage: unknown): void {
   totals.costUsd += cost;
 }
 
-function parseEntryLine(parsed: Record<string, unknown>, state: {
-  transcript: BoardTranscript;
-  toolIndex: Map<string, BoardTranscriptToolEntry>;
+interface ParserState {
+  transcript: CanonicalTranscript;
+  toolIndex: Map<string, CanonicalTranscriptToolEntry>;
+  seenCalls: Set<string>;
   toolCounter: number;
   sawAny: boolean;
-}): void {
+}
+
+function unknownInbound(state: ParserState): void {
+  state.toolIndex.clear();
+  state.transcript.entries.push({ kind: "user", source: "unknown", text: "" });
+}
+
+function parseEntryLine(parsed: Record<string, unknown>, state: ParserState): void {
   const transcript = state.transcript;
   const type = typeof parsed.type === "string" ? parsed.type : "";
   if (type === "session") {
@@ -161,6 +174,7 @@ function parseEntryLine(parsed: Record<string, unknown>, state: {
     return;
   }
   if (type === "compaction") {
+    state.toolIndex.clear();
     state.sawAny = true;
     const summary = truncateTranscriptText(typeof parsed.summary === "string" ? parsed.summary : "", TRANSCRIPT_MAX_TEXT_CHARS);
     if (summary.truncated) transcript.truncated = true;
@@ -174,20 +188,22 @@ function parseEntryLine(parsed: Record<string, unknown>, state: {
     });
     return;
   }
-  if (type !== "message") return;
-  const message = isRecord(parsed.message) ? parsed.message : null;
-  if (!message) return;
-  const role = typeof message.role === "string" ? message.role : "";
-  if (role === "system") return;
+  if (type === "custom" || type === "session_info" || type === "label") return;
+  const message = type === "message" && isRecord(parsed.message) ? parsed.message : null;
+  if (!message) return unknownInbound(state);
+  const role = message.role;
   state.sawAny = true;
   const timestamp = timestampString(message.timestamp) ?? timestampString(parsed.timestamp);
   const content = message.content;
-  if (role === "user") {
-    const text = truncateTranscriptText(contentText(content), TRANSCRIPT_MAX_TEXT_CHARS);
+  if (role === "user" || role === "system") {
+    state.toolIndex.clear();
+    const raw = inboundText(content);
+    if (raw === null) return unknownInbound(state);
+    const text = truncateTranscriptText(raw, TRANSCRIPT_MAX_TEXT_CHARS);
     if (text.truncated) transcript.truncated = true;
-    transcript.totals.turns += 1;
+    if (role === "user") transcript.totals.turns += 1;
     transcript.entries.push({
-      kind: "user",
+      kind: "user", source: role,
       text: text.text,
       ...(timestamp ? { timestamp } : {}),
       ...(text.truncated ? { truncated: true } : {}),
@@ -225,7 +241,7 @@ function parseEntryLine(parsed: Record<string, unknown>, state: {
       const id = call.id || `call-${state.toolCounter}`;
       const args = argumentsText(call.args);
       if (args.truncated) transcript.truncated = true;
-      const entry: BoardTranscriptToolEntry = {
+      const entry: CanonicalTranscriptToolEntry = {
         kind: "tool",
         toolCallId: id,
         toolName: call.name,
@@ -239,7 +255,11 @@ function parseEntryLine(parsed: Record<string, unknown>, state: {
         truncated: args.truncated,
       };
       transcript.entries.push(entry);
-      state.toolIndex.set(id, entry);
+      if (!call.id) continue;
+      // Reusing a call ID makes a delayed result ambiguous, even across inbound turns.
+      if (state.seenCalls.has(id)) state.toolIndex.delete(id);
+      else state.toolIndex.set(id, entry);
+      state.seenCalls.add(id);
     }
     return;
   }
@@ -256,6 +276,7 @@ function parseEntryLine(parsed: Record<string, unknown>, state: {
     if (output.truncated) transcript.truncated = true;
     const existing = toolCallId ? state.toolIndex.get(toolCallId) : undefined;
     if (existing) {
+      state.toolIndex.delete(toolCallId);
       existing.toolName = toolName !== "tool" ? toolName : existing.toolName;
       existing.output = output.text;
       existing.isError = isError;
@@ -263,8 +284,9 @@ function parseEntryLine(parsed: Record<string, unknown>, state: {
       existing.pending = false;
       existing.truncated = existing.truncated || output.truncated;
     } else {
-      const entry: BoardTranscriptToolEntry = {
+      const entry: CanonicalTranscriptToolEntry = {
         kind: "tool",
+        orphan: true,
         toolCallId: toolCallId || `result-${state.toolCounter + 1}`,
         toolName,
         arguments: "",
@@ -277,27 +299,31 @@ function parseEntryLine(parsed: Record<string, unknown>, state: {
         truncated: output.truncated,
       };
       transcript.entries.push(entry);
-      if (entry.toolCallId) state.toolIndex.set(entry.toolCallId, entry);
     }
+    return;
   }
+  unknownInbound(state);
 }
 
-export function parsePiTranscript(content: string, options: TranscriptLimits = {}): BoardTranscript {
+export function parsePiTranscript(content: string, options: TranscriptLimits = {}): CanonicalTranscript {
   const limit = clampTranscriptLimit(options.limit);
   const transcript = emptyTranscript({ available: false, cli: "pi" });
   const state = {
     transcript,
-    toolIndex: new Map<string, BoardTranscriptToolEntry>(),
+    toolIndex: new Map<string, CanonicalTranscriptToolEntry>(),
+    seenCalls: new Set<string>(),
     toolCounter: 0,
     sawAny: false,
   };
   for (const line of String(content ?? "").split(/\r?\n/)) {
     const trimmed = line.trim();
     if (!trimmed) continue;
-    let parsed: unknown;
-    try { parsed = JSON.parse(trimmed); } catch { continue; }
-    if (!isRecord(parsed)) continue;
-    try { parseEntryLine(parsed, state); } catch { /* tolerate malformed entries */ }
+    try {
+      const parsed: unknown = JSON.parse(trimmed);
+      if (isRecord(parsed) && parsed.type === "session" && state.sawAny) return emptyTranscript({ cli: "pi" });
+      if (isRecord(parsed)) parseEntryLine(parsed, state);
+      else unknownInbound(state);
+    } catch { unknownInbound(state); }
   }
   transcript.available = state.sawAny;
   transcript.totals.costUsd = Math.round(transcript.totals.costUsd * 1e6) / 1e6;
@@ -308,53 +334,16 @@ export function parsePiTranscript(content: string, options: TranscriptLimits = {
   return transcript;
 }
 
-export function readPiTranscriptFile(filePath: string, options: TranscriptLimits = {}): BoardTranscript {
-  const stat = statSync(filePath);
-  if (!stat.isFile()) return emptyTranscript({ cli: "pi" });
-  let content = "";
-  let fileTruncated = false;
-  if (stat.size <= TRANSCRIPT_MAX_FILE_BYTES) {
-    content = readBounded(filePath, 0, stat.size);
-  } else {
-    const head = readBounded(filePath, 0, Math.min(TRANSCRIPT_HEAD_BYTES, stat.size));
-    const tailOffset = Math.max(0, stat.size - TRANSCRIPT_MAX_FILE_BYTES);
-    const tail = readBounded(filePath, tailOffset, Math.min(TRANSCRIPT_MAX_FILE_BYTES, stat.size - tailOffset));
-    const newline = tail.indexOf("\n");
-    const tailAligned = newline >= 0 ? tail.slice(newline + 1) : tail;
-    content = `${head}\n${tailAligned}`;
-    fileTruncated = true;
-  }
-  const transcript = parsePiTranscript(content, options);
-  if (fileTruncated) transcript.truncated = true;
-  return transcript;
-}
-
-export function piSessionTaskId(filePath: string): string | null {
-  const head = readBounded(filePath, 0, Math.min(statSync(filePath).size, TRANSCRIPT_HEAD_BYTES));
+export function piSessionTaskId(head: string): string | null {
   for (const line of head.split(/\r?\n/)) {
-    let parsed: unknown;
-    try { parsed = JSON.parse(line); } catch { continue; }
-    if (!isRecord(parsed) || parsed.type !== "message" || !isRecord(parsed.message)) continue;
-    if (parsed.message.role !== "user") continue;
-    const first = contentText(parsed.message.content).trimStart();
+    if (!line.trim()) continue;
+    const parsed: unknown = JSON.parse(line);
+    if (!isRecord(parsed)) return null;
+    if (parsed.type !== "message") continue;
+    if (!isRecord(parsed.message) || parsed.message.role !== "user") return null;
+    const first = inboundText(parsed.message.content)?.trimStart();
+    if (!first) return null;
     return /^\[TASK\]\s+(?:scope=[^|]+\|\s*)?task_id=([\w.-]+)(?=\s*\||$)/.exec(first)?.[1] ?? null;
   }
   return null;
-}
-
-function readBounded(filePath: string, offset: number, length: number): string {
-  if (length <= 0) return "";
-  const fd = openSync(filePath, "r");
-  try {
-    const buffer = Buffer.allocUnsafe(length);
-    let total = 0;
-    while (total < length) {
-      const read = readSync(fd, buffer, total, length - total, offset + total);
-      if (read <= 0) break;
-      total += read;
-    }
-    return buffer.subarray(0, total).toString("utf8");
-  } finally {
-    closeSync(fd);
-  }
 }

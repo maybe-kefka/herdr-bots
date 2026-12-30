@@ -56,7 +56,7 @@ export function inspectTerminal(
   return { status: status === "working" ? "working" : "ready", target: address, terminal: result };
 }
 
-export type TerminalOutcome = Fatal | { status: "delivered"; target: string }
+export type TerminalOutcome = Fatal | { status: "delivered"; target: string; deliveredAt?: string; deliveredTurn?: number }
   | { status: "retryable" | "unknown"; target: string; error: string };
 
 interface SendOptions {
@@ -69,8 +69,14 @@ interface SendOptions {
 
 function sendOutcome(target: string, output: HcOutput): TerminalOutcome | null {
   const { error, errorKind, result } = parseHcCliResult(output);
-  if (error === null) return isRecordValue(result) ? { status: "delivered", target }
-    : { status: "unknown", target, error: "Missing hc send confirmation" };
+  if (error === null) {
+    if (!isRecordValue(result)) return { status: "unknown", target, error: "Missing hc send confirmation" };
+    const { turn } = result;
+    return {
+      status: "delivered", target, deliveredAt: new Date().toISOString(),
+      ...(typeof turn === "number" && Number.isSafeInteger(turn) && turn >= 0 ? { deliveredTurn: turn } : {}),
+    };
+  }
   if (output.error) {
     const code = "code" in output.error ? output.error.code : undefined;
     if (code !== "ENOENT" && code !== "EACCES" && code !== "E2BIG") return { status: "unknown", target, error };

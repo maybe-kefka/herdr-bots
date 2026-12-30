@@ -18,6 +18,7 @@ interface CollabContext {
   report?: {
     worker: TaskWorkerEnvContext;
     workerId: string;
+    eventId?: string;
     ownerEpoch: number;
     outcome: "result" | "blocked";
     body: string;
@@ -92,6 +93,7 @@ function isCollabContext(value: unknown): value is CollabContext {
   if (report === undefined) return true;
   return isRecord(report) && isRecord(report.worker) && report.worker.terminalId === value.from &&
     typeof report.worker.home === "string" && typeof report.worker.taskId === "string" &&
+    (report.eventId === undefined || typeof report.eventId === "string") &&
     typeof report.workerId === "string" && typeof report.ownerEpoch === "number" && typeof report.body === "string" &&
     (report.outcome === "blocked" || report.outcome === "result");
 }
@@ -119,6 +121,7 @@ export async function confirmCollabDelivery(result: TerminalReceipt, context: un
     const confirmation = {
       workerId: report.workerId, ownerEpoch: report.ownerEpoch, starter: result.target,
       superseded: sender?.superseded ?? false,
+      eventId: report.eventId, deliveredAt: result.deliveredAt, deliveredTurn: result.deliveredTurn,
     };
     try {
       await confirmTaskWorkerReply({ ...report.worker, confirmation }, report.outcome, report.body);

@@ -22,7 +22,7 @@ Delegate distinct subtasks only within explicit authority and role permissions. 
 
 ## Task Owner
 
-Read `bots task show --task-id <id> --json`. As the current Owner, acknowledge assignments and `[TASK_FOLLOWUP]` promptly with `bots task reply --task-id <id> --message "<update>"`. This preserves `working` or `waiting`. Use `--result` for delivery or `--blocked` for a blocker. On `[HARNESS_NUDGE] task_id=<id>`, check that Task's latest events and respond if still pending.
+Read `bots task show --task-id <id> --json`. As the current Owner, acknowledge assignments and `[TASK_FOLLOWUP]` promptly with `bots task reply --task-id <id> --message "<update>"`. This preserves `working` or `waiting`. Use `--result` for delivery or `--blocked` for a blocker. Add `--ack <eventId>` for each `event_id` you address. On `[HARNESS_NUDGE] task_id=<id>`, check the event and reply if pending. See `bots --skill --all` for batch and recovery rules.
 
 Only the current Owner may close with `bots task done --task-id <id>` or transfer with `bots task handoff <handler> --task-id <id> --workspace <source> --cwd <target>`. Detach after handoff.
 

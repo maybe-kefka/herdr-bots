@@ -8,6 +8,7 @@ import {
 import { runBoardLinkMode } from "../board/lifecycle/board-link.js";
 import { readBoardHost, readBoardPort, readBoardPublicUrl } from "../config/board-address.js";
 import { resolveBoardSettings } from "../config/board-config.js";
+import { createSessionProvider } from "../runner/session-provider.js";
 import { resolveBotsPaths } from "../workspace/paths.js";
 import { workspaceHomeOpts } from "../workspace/cli-helpers.js";
 
@@ -170,6 +171,7 @@ export function registerBoardCommand(program: Command): void {
       process.env.PATH = opts.internalPath;
     }
     const result = await startBoardForeground({
+      sessionProvider: createSessionProvider(),
       home,
       settings,
       env: process.env,

@@ -338,9 +338,9 @@ export function requestTerminalResize(streamId: string, cols: number, rows: numb
 }
 
 export function fetchTaskTranscript<T>(options: {
-  taskId: string; terminalId: string; revision?: string; signal: AbortSignal;
+  taskId: string; roleId: string; terminalId: string; revision?: string; signal: AbortSignal;
 }): Promise<T> {
-  const query = new URLSearchParams({ id: options.terminalId, taskId: options.taskId, limit: "200" });
+  const query = new URLSearchParams({ id: options.terminalId, taskId: options.taskId, roleId: options.roleId, limit: "200" });
   if (options.revision) query.set("revision", options.revision);
   return api<T>(`/api/terminals/transcript?${query}`, { signal: options.signal });
 }

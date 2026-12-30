@@ -63,7 +63,7 @@ export function isTopLevelLaunch(env: NodeJS.ProcessEnv = process.env): boolean 
   return !isChildAgentLaunch(env);
 }
 
-type AgentHcFields = Pick<LaunchPlan, "bot" | "mode" | "team" | "cwd" | "childEnvVars" | "launch" | "cliCommand" | "spawnLabel"> & {
+type AgentHcFields = Pick<LaunchPlan, "home" | "bot" | "mode" | "team" | "cwd" | "childEnvVars" | "launch" | "cliCommand" | "spawnLabel"> & {
   scope?: string;
   owner?: string;
   replyTo?: string;
@@ -83,6 +83,9 @@ export function buildAgentHcRunArgs(
   args.push(
     "--cwd", cwd,
     "--label", "kind=agent",
+    "--label", `bots.launch_id=${cliCommand.launchId}`,
+    "--label", `bots.cli=${fields.launch.cli}`,
+    "--label", `bots.home=${fields.home}`,
     "--label", `bot=${bot.name}`,
     "--label", `role=${bot.role}`,
     "--label", `mode=${mode}`,

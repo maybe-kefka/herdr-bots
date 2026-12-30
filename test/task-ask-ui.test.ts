@@ -127,7 +127,8 @@ test("answering a task ask in the inbox syncs the timeline, task status and filt
   assert.match(askCard.textContent, /收件箱应答征询/);
   assert.match(askCard.textContent, /请确认执行方案/);
   assert.ok(askCard.querySelector('[data-task-ask-field="decision"]'), "inline ask renders its form fields");
-  assert.equal(modal.querySelectorAll('[data-task-floor="true"]').length, 0, "resident owner keeps no process floor");
+  assert.equal(modal.querySelectorAll('[data-task-floor-role="owner"]').length, 1);
+  assert.equal(modal.querySelector('[data-task-floor-process="true"]'), null, "an unavailable resident has no visible steps");
   env.click(env.findByAttribute("data-task-back", "true")!);
   await waitFor("detail closed", () => env.findByAttribute("data-task-detail-page", "true") === null);
 

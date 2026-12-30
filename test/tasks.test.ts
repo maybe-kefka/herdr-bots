@@ -527,12 +527,13 @@ test("offline CLI posts Owner messages for the inherited per-task owner and reje
   });
   const owner = env({ HC_TERMINAL_ID: "t7654", BOTS_CURRENT_BOT: "router", BOTS_TASK_ID: task.id });
   const send = (...args: string[]) => runCli(["task", "reply", "--home", home, "--json", ...args], home, owner);
-  const sent = await send("--message", "Checking\nTests running");
+  const assignment = task.timeline[1].id;
+  const sent = await send("--message", "Checking\nTests running", "--ack", "ev-unknown", "--ack", `${assignment},${assignment}`);
   assert.equal(sent.status, 0, sent.stderr);
   assert.partialDeepStrictEqual(JSON.parse(sent.stdout).timeline.at(-1), {
-    kind: "message", channel: "owner", text: "Checking\nTests running", terminalId: "t7654",
+    kind: "message", channel: "owner", text: "Checking\nTests running", terminalId: "t7654", ackEventIds: [assignment],
   });
-  for (const flags of [["--message", "  "], ["--message", "hi", "--result", "ok"],
+  for (const flags of [["--message", "hi", "--ack", `${assignment},`], ["--message", "  "], ["--message", "hi", "--result", "ok"],
     ["--message", "hi", "--blocked", "no"], ["--result", "ok", "--blocked", "no"]]) {
     assert.notEqual((await send(...flags)).status, 0);
   }
@@ -600,10 +601,11 @@ test("resident handlers reuse a live terminal per handler while keeping task eve
   const implicit = await runCli(args, home, resident);
   assert.notEqual(implicit.status, 0);
   assert.match(implicit.stderr, /--task-id/);
-  const explicit = await runCli([...args, "--task-id", secondTask.id], home, resident);
+  const explicit = await runCli([...args, "--task-id", secondTask.id, "--ack",
+    `${firstTask.timeline[1].id},${secondTask.timeline[1].id}`], home, resident);
   assert.equal(explicit.status, 0, explicit.stderr);
   assert.partialDeepStrictEqual(readTask(home, secondTask.id).timeline.at(-1), {
-    kind: "message", channel: "owner", name: "supervisor", text: "Second only",
+    kind: "message", channel: "owner", name: "supervisor", text: "Second only", ackEventIds: [secondTask.timeline[1].id],
   });
   assert.deepEqual(readTask(home, firstTask.id).timeline, firstTask.timeline);
   const sent = fake.logs().filter((entry: any) => entry.cmd === "send-delivered");

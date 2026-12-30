@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -27,6 +28,68 @@ async function eventually(check: () => boolean) {
   }
   assert.fail("Timed out waiting for delivery");
 }
+
+test("reply API rejects malformed receipts and persists only matching IDs in the current epoch", async t => {
+  const fx = fixture(t);
+  const task = await fx.create();
+  const assignment = task.timeline[1].id;
+  const actor = { agent: true, hcTerminalId: fx.activeOwner(task).terminalId };
+  const { info } = await startServer(t, { home: fx.home, env: fx.fake.env(process.env) });
+  const post = (ackEventIds: unknown, outcome = "message") => callJson(info, `/api/tasks/${task.id}/reply`, {
+    method: "POST", body: { actor, [outcome]: "Seen", ackEventIds },
+  });
+  for (const ids of [null, [], [""], [" "], ["a,b"], [assignment, 3], assignment]) {
+    assert.equal((await post(ids)).status, 400, JSON.stringify(ids));
+  }
+  for (const outcome of ["message", "blocked", "result"]) {
+    const result = await post([assignment, "unknown", assignment], outcome);
+    assert.equal(result.status, 200, result.text);
+    const last = readTask(fx.home, task.id).timeline.findLast(event => event.kind === "reply" || event.kind === "message");
+    assert.deepEqual(last?.ackEventIds, outcome === "message" ? [assignment] : []);
+  }
+});
+
+test("only the matching launch watcher confirms delivery and a later working turn can acknowledge it", async t => {
+  const fx = fixture(t);
+  const task = await fx.create("router");
+  const target = fx.activeOwner(task).terminalId;
+  const assignment = task.timeline[1];
+  const watcher = fx.fake.readState().terminals.find(entry => entry.labels?.target === target);
+  assert.ok(watcher);
+  assert.equal(assignment.deliveredAt, undefined);
+  fx.change(target, { status: "idle" });
+  const delivered = spawnSync(watcher.argv[0], watcher.argv.slice(1), {
+    cwd: fx.root, encoding: "utf8", timeout: 10000,
+    env: fx.fake.env({ ...process.env, HC_TERMINAL_ID: watcher.address, FAKE_HC_WAIT_IDLE: "1", FAKE_HC_SEND_STARTED: "1" }),
+  });
+  assert.equal(delivered.status, 0, delivered.stderr);
+  const terminal = fx.fake.readState().terminals.find(entry => entry.address === target);
+  assert.ok(terminal.lastSent.includes(`event_id=${assignment.id} |`));
+  const labels = terminal.labels;
+  assert.equal(labels["bots.delivery_watcher"], watcher.address);
+  const start = Date.now();
+  fx.change(target, { status: "working", status_ms: start, turn: 2, labels: { ...labels, "bots.delivery_watcher": "wrong" } });
+  const { info, controller } = await startServer(t, {
+    home: fx.home, env: fx.fake.env({ ...process.env, FAKE_HC_CONNECT_FAIL: "1" }),
+  });
+  const respond = async () => {
+    const result = await callJson(info, `/api/tasks/${task.id}/reply`, {
+      method: "POST", body: { actor: { agent: true, hcTerminalId: target }, message: "Received" },
+    });
+    assert.equal(result.status, 200, result.text);
+    return result.json.timeline.at(-1).ackEventIds;
+  };
+  assert.deepEqual(await respond(), []);
+  fx.change(target, { labels, turn: 1 });
+  controller.refreshTerminals();
+  await eventually(() => readTask(fx.home, task.id).timeline.some(event =>
+    event.kind === "owner" && event.id === assignment.id && event.delivery === "delivered" && !!event.deliveredAt));
+  assert.deepEqual(await respond(), [], "same-turn receipt is not enough");
+  fx.change(target, { turn: 2 });
+  assert.deepEqual(await respond(), [assignment.id]);
+  const record = readTask(fx.home, task.id).timeline[1];
+  assert.ok(record.kind === "owner" && record.delivery === "delivered" && record.deliveredAt);
+});
 
 test("follow-up ID identifies the user message among repeated follow-ups", async t => {
   const task = await fixture(t).create();
@@ -58,6 +121,7 @@ test("a busy Owner receives a queued follow-up once after becoming ready", async
   await eventually(() => readTask(fx.home, task.id).timeline.some(item =>
     item.id === event.id && item.kind === "message" && item.delivery === "delivered"));
   assert.deepEqual(fx.sends().map(send => send.target), [target]);
+  assert.ok(fx.sends()[0].text.includes(`event_id=${event.id} |`));
   assert.equal(fx.launches(), launches);
 });
 
@@ -104,6 +168,11 @@ test("resident assignment and handoff queue their own events on the same busy te
   await eventually(() => [second, next].every(task => readTask(fx.home, task.id).timeline.some(item =>
     item.kind === "owner" && item.epoch === task.ownerEpoch && item.delivery === "delivered")));
   assert.deepEqual(fx.sends().map(send => send.target), [target, target]);
+  for (const task of [second, next]) {
+    const assignment = readTask(fx.home, task.id).timeline.findLast(event => event.kind === "owner" && event.epoch === task.ownerEpoch);
+    assert.ok(assignment?.kind === "owner" && assignment.deliveredAt);
+    assert.ok(fx.sends().some(send => send.text.includes(`event_id=${assignment.id} |`)));
+  }
   assert.equal(fx.launches(), launches);
 });
 

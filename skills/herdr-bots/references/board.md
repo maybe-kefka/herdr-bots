@@ -17,7 +17,7 @@ Set `board.host` (also `iface:<name>`), `port`, `publicUrl` and `defaultWorkspac
 
 Explicit starts persist. Foreground exit/SIGINT/SIGTERM restores host labels. Detached `bots-board` uses `--no-parent --outlive-parent --no-notify --rm`. Auto boards (`--internal-auto`) stop after `BOTS_BOARD_IDLE_GRACE_MS` (30000 ms) without leases, delivering Asks or working Tasks. See `/api/health` for `staleBuild` and leases.
 
-**Upgrade the Board first.** Restart with the updated package and reload the page before using `--message`. An older Board can interpret it as a result. Setup preserves existing Supervisor instructions. Merge template updates and start new sessions to load changed rules.
+**Upgrade the Board first.** Restart with the updated package and reload the page before using `--message` or `--ack`. Older versions may treat messages as results or ignore receipts. Setup preserves existing Supervisor instructions. Merge template updates and start new sessions to load changed rules.
 
 ## Navigation and workspace pages
 
@@ -37,19 +37,23 @@ Publish and follow up by pasting, dropping or picking files. Scroll the tags hor
 
 ### Execution steps
 
-A `resident` Owner shares only Task events, messages, reports and Asks. Both `per-task` Owners and bound Workers show verified Pi steps, one leader row per Team. Live rows refresh incrementally and show two recent completed steps plus active tools. Expand history or a tool for details. Completion folds the process above the conclusion. Click an avatar, name or terminal ID for the interactive drawer.
+Task descriptions, messages, reports and conclusions use safe Markdown. Over three lines, choose `展开全文` or `收起`.
 
-Fresh background Pi runs for dedicated Owners and individual Workers isolate sessions under `task-runs/<UUID>`. Team roles keep separate directories. Existing sessions and explicit `--continue` retain prior directory rules. A Task transcript requires a matching first user message from the runner (`[TASK]` with `task_id` and `task_dir`). Missing steps or uncertain ownership (including repeated same-Bot runs in a shared directory) show `工作中…` while running.
+Event Flow shows verified [steps](adapters.md) for resident and per-task Owners and bound Workers (one leader per Team). Live rows update incrementally with two recent steps and active tools, or `工作中…` if uncertain. Expand history or tools. Completion folds steps above the conclusion.
+
+Click an avatar, name or terminal ID for the cross-Task drawer (`GET /api/terminals/transcript?id=<terminal>`). Event Flow adds `taskId` and `roleId`. Resident rows show only steps within verified Task envelopes. Unknown boundaries end attribution.
 
 ### Owner updates
 
-On assignment or follow-up, the current Owner of an open Task can send `bots task reply --task-id <id> --message "<update>"`. This adds `Owner 回复` and preserves `working` or `waiting`. For delivery use `--result` (working), for blockers `--blocked` (waiting). Choose one nonempty option. `POST /api/tasks/:id/reply` takes the Owner actor and one of `message`, `result`, `blocked`.
+The current Owner can post `Owner 回复` with `bots task reply --task-id <id> --message "<update>"` (status unchanged), deliver via `--result` (working) or report `--blocked` (waiting). `POST /api/tasks/:id/reply` takes the Owner actor and one nonempty outcome.
+
+All three accept repeated or comma-separated `--ack <eventId>` (API `ackEventIds`, nonempty array). Use `event_id` from assignments, follow-ups, Worker reports or reminders and `resume_event_id` on restart. Malformed IDs fail. Only distinct pending matches count. By default replies and Owner Asks cover confirmed deliveries before this turn. See `bots --skill --all`.
 
 ## Liveness and anti-stall
 
-Each open Task tracks its latest assignment, handoff, resumption, user follow-up or Worker completion/blocker in this epoch. One subsequent Owner update, report, Ask, transfer or closure covers earlier events. Dispatch alone leaves a response pending.
+Assignment, handoff, resumption, follow-ups and current Worker results/blockers stay pending across dispatch. Handoff resets the epoch. Closing clears all.
 
-A live local Owner continuously idle/done for 9 s receives at most one `[HARNESS_NUDGE] task_id=<id>` per trigger. Own jobs and incoming or outgoing deliveries defer it. Check `GET /api/liveness` for `ownerIdleDebounceMs` and `ownerTasks` (`taskId`, `epoch`, `eventId`, `target`, `reason`, `state`, optional `since` or `error`). The Board claims each event before sending. Even after restart, `unknown` may mean a missed reminder. Check terminal and Timeline and respond manually if needed. Only an explicit status mismatch resets the timer after a send attempt.
+After 9 s idle/done a live local Owner gets at most one `[HARNESS_NUDGE]` per event. Jobs and pending deliveries defer it. `GET /api/liveness` shows `ownerIdleDebounceMs` and `ownerTasks` by event (taskId, epoch, eventId, target, reason, state, optional since/error). Claims survive restart. Only status mismatch releases a claim. Check terminal and Timeline for `unknown`.
 
 `CreateBoardServerOptions` defaults to `livenessEnabled`, `livenessCheckIntervalMs` 1000 and 5000 ms delegate debounce. Setting `livenessIdleDebounceMs` overrides both windows. Timers `unref()` and clear on stop. `--no-board` or `board: false` opts out.
 
@@ -72,13 +76,13 @@ Source `src/board-ui/` follows FSD and builds offline into `scripts/assets/board
 ### Inbox, terminals and attention
 
 - **Inbox:** views, workspace filter, triage (`j`/`k`), focus forms, delivery receipts, safe Markdown, `#item=<id>` and attachment previews. The connection-badge popover lists leases; a live lease jumps to `运行终端` in `hc tree` and opens its `TerminalDrawer`. Delivering cards mark `看板离线 · 重连中` while SSE drops and clear after reconnect.
-- **Terminals:** `hc tree` with collapsible finished history and `状态列`/`Team / Run` views; infrastructure terminals stay hidden; `批量管理` adds checkboxes, disables remote (`/`) and board items and reports per-item results. The drawer offers `hc connect` streams with observe fallback, copy, `Esc` isolation, interrupt and guarded `kill`/`rm`; transcripts render Pi session JSONL summaries from `runtime/sessions/` with allowlisted Markdown.
+- **Terminals:** `hc tree` with collapsible finished history and `状态列`/`Team / Run` views; infrastructure terminals stay hidden; `批量管理` adds checkboxes, disables remote (`/`) and board items and reports per-item results. The drawer offers `hc connect` streams with observe fallback, copy, `Esc` isolation, interrupt and guarded `kill`/`rm`; transcripts render [session summaries](#execution-steps) with allowlisted Markdown.
 - **Attention:** accents mark pending asks, `delivery_failed`, blocked and `isError`; a `看板已更新，需重启` badge shows when `lifecycle.staleBuild` is true. SSE frames carry `reason: "reset" | "update"`; `requestedAt` fencing drops stale responses overwriting edits.
 
 ## Security, native boundaries and artifacts
 
-Auth exchanges `?token=` for an `HttpOnly; SameSite=Strict` cookie and strips the query while keeping `#item=<id>`. All `/api/*` except `GET /api/health` require cookie/Bearer auth; mutations verify `Origin`/`Sec-Fetch-Site`. Terminal endpoints reject remote addresses, board/link targets and non-live interrupts; `/api/terminals/send` caps text at 8192 chars without a shell. `POST /api/terminals/batch-clean` handles 1–100 selected local ids (children first), protects board terminals and selected live parents with unselected descendants, and never retries unknown outcomes. Transcripts read canonical `.jsonl` under registered workspaces (8 MiB cap). File previews enforce whitelist, realpath, 2 MiB/32 MiB caps; `raw=1` uses auth, `nosniff`, `no-store` and sandbox CSP so SVG cannot run scripts. `/api/health` is an unauthenticated read-only probe; restrict `host` accordingly. Artifact APIs require auth + CSRF; state stays inside `.herdr-bots/`.
+Auth exchanges `?token=` for an `HttpOnly; SameSite=Strict` cookie and strips the query while keeping `#item=<id>`. All `/api/*` except `GET /api/health` require cookie/Bearer auth; mutations verify `Origin`/`Sec-Fetch-Site`. Terminal endpoints reject remote addresses, board/link targets and non-live interrupts; `/api/terminals/send` caps text at 8192 chars without a shell. `POST /api/terminals/batch-clean` handles 1–100 selected local ids (children first), protects board terminals and selected live parents with unselected descendants, and never retries unknown outcomes. [Session adapters](adapters.md) verify canonical paths and read up to 8 MiB of entries. File previews enforce whitelist, realpath, 2 MiB/32 MiB caps; `raw=1` uses auth, `nosniff`, `no-store` and sandbox CSP so SVG cannot run scripts. `/api/health` is an unauthenticated read-only probe; restrict `host` accordingly. Artifact APIs require auth + CSRF; state stays inside `.herdr-bots/`.
 
 Native tool boundaries keep scheduling, artifacts and asks inside `bots`: Codex always receives `--disable multi_agent`, Pi excludes native subagent tools, and AGY's `PreToolUse` hook blocks `ask_question`, `schedule`, `run_command` with `IsDaemon: true`, and `write_file`/`edit_file` carrying `ArtifactMetadata`, pointing to `bots ask`, `bots exec` and `bots artifact` while ordinary commands and writes keep their permissions.
 
-Atomic metadata lives at `.herdr-bots/runtime/board/artifacts/<id>.json` (`0600`/`0700`); local sources keep canonical realpath, URLs are bookmarks, other schemes rejected; `--name <slug>` is an idempotency key and `rm` removes metadata only. Local artifacts serve zero-copy at `/a/<readToken>/...` with `Content-Security-Policy: sandbox allow-scripts allow-forms`, `nosniff`, `no-referrer`, `no-store`, bounded directory/text (256 KiB)/file (32 MiB) responses and realpath checks rejecting traversal/symlinks without leaking host paths. SSE emits `artifacts` frames; the `制品` view adds filters, delete, sandboxed iframe, lightbox, allowlisted Markdown, bookmarks, download, `#artifact=<id>` links and inline inbox previews.
+Atomic metadata lives at `.herdr-bots/runtime/board/artifacts/<id>.json` (`0600`/`0700`); local sources keep canonical realpath, HTTP(S) URLs are bookmarks, other schemes rejected; `--name <slug>` is an idempotency key and `rm` removes metadata only. Local artifacts serve zero-copy at `/a/<readToken>/...` with `Content-Security-Policy: sandbox allow-scripts allow-forms`, `nosniff`, `no-referrer`, `no-store`, bounded directory/text (256 KiB)/file (32 MiB) responses and realpath checks rejecting traversal/symlinks without leaking host paths. SSE emits `artifacts` frames; the `制品` view adds filters, delete, sandboxed iframe, lightbox, allowlisted Markdown, bookmarks, download, `#artifact=<id>` links and inline inbox previews.

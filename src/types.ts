@@ -1,3 +1,8 @@
+import type { SessionObservability } from "./types/observability.js";
+
+export type * from "./types/observability.js";
+export type * from "./types/transcript.js";
+
 export type BotMode = "ro" | "rw";
 export type TrustPolicy = "inherit" | "always" | "never";
 export interface ProjectTrust {
@@ -318,6 +323,8 @@ export interface ToolIndexPlan {
 }
 
 export interface AdapterBuildInput {
+  launchId: string;
+  continuingSession?: boolean;
   hasTaskEnvelope: boolean;
   sessionRules: string;
   sessionProfile: SessionPromptProfile;
@@ -356,11 +363,13 @@ export interface AgentAdapter {
   name: string;
   binary: string;
   capabilities: string[];
+  observability?: SessionObservability;
   probe?(binary: string): string | null | Promise<string | null>;
   build(input: AdapterBuildInput): AdapterCommand | Promise<AdapterCommand>;
 }
 
 export interface BuiltCliCommand {
+  launchId: string;
   trust: ProjectTrust;
   cmd: string;
   args: string[];

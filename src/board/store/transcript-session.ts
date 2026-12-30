@@ -1,254 +1,168 @@
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { TASK_RUNS_DIR_NAME } from "../../workspace/paths.js";
-import type { TaskRecord, TaskRole } from "../shared/tasks.js";
-import type { BoardTranscript, BoardTranscriptEntry, TranscriptLimits } from "./transcript-types.js";
-import { emptyTranscript, truncateTranscriptText } from "./transcript-types.js";
-import { piSessionTaskId, readPiTranscriptFile } from "./transcript-parse.js";
+import { isAbsolute } from "node:path";
+import type { LocatedSession, SessionObservability, SessionTerminal } from "../../types.js";
+import { isUuidV4 } from "../../types/observability.js";
+import { isInsidePath } from "../../workspace/paths.js";
+import { readSessionFile, readSessionHead } from "../../workspace/session-file.js";
+import { isTaskId, type TaskRecord, type TaskRole } from "../shared/tasks.js";
+import { isRecord, sameBoardHome } from "./paths.js";
+import { publicTranscript } from "./transcript-public.js";
+import type { BoardTranscript, BoardTranscriptEntry } from "./transcript-types.js";
+import { residentSteps } from "./transcript-resident.js";
+import { emptyTranscript, TRANSCRIPT_MAX_LIMIT, truncateTranscriptText } from "./transcript-types.js";
 
-export interface PiInvocation {
-  isPi: boolean;
-  sessionDir: string | null;
+export interface SessionObservabilityProvider {
+  resolve(workspace: string, cli: string): Promise<{
+    observer: SessionObservability;
+    root?: string;
+    allowedRoot?: string;
+  } | null>;
 }
 
-function commandBase(token: string): string {
-  return basename(token.replace(/\\/g, "/")).toLowerCase();
+interface TranscriptRequest {
+  terminal: SessionTerminal;
+  workspaces: readonly string[];
+  limit: number;
 }
 
-function isPiExecutable(token: string): boolean {
-  const base = commandBase(token);
-  return base === "pi" || base === "pi.exe" || base === "pi.cmd" || base === "pi.js" || base === "pi.mjs" || base === "pi.ts";
+interface TaskRequest extends TranscriptRequest {
+  task: TaskRecord;
+  role: TaskRole;
+  revision: string | null;
 }
 
-export function parsePiInvocation(argv: unknown): PiInvocation {
-  if (!Array.isArray(argv)) return { isPi: false, sessionDir: null };
-  const tokens = argv.filter((entry): entry is string => typeof entry === "string");
-  let index = 0;
-  while (index < tokens.length) {
-    const token = tokens[index];
-    if (token === "--") break;
-    if (token === "env" || commandBase(token) === "env") {
-      index += 1;
-      while (index < tokens.length) {
-        const next = tokens[index];
-        if (next === "--") { index += 1; break; }
-        if (next.startsWith("-")) { index += 1; continue; }
-        if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(next)) { index += 1; continue; }
-        break;
-      }
-      continue;
-    }
-    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(token)) {
-      index += 1;
-      continue;
-    }
-    break;
-  }
-  const nodeLike = (token: string): boolean => {
-    const base = commandBase(token).replace(/\.exe$/, "");
-    return base === "node" || base === "npx" || base === "bun";
-  };
-  const isPiScript = (token: string): boolean => isPiExecutable(token) ||
-    /(?:^|[\\/])pi(?:[\\/]|[-_.])/i.test(token);
-  let isPi = false;
-  let commandIndex = -1;
-  for (let guard = 0; guard < 8 && index < tokens.length; guard += 1) {
-    const token = tokens[index];
-    if (!token) break;
-    if (isPiExecutable(token)) {
-      isPi = true;
-      commandIndex = index;
-      break;
-    }
-    if (!nodeLike(token)) break;
-    let probe = index + 1;
-    while (probe < tokens.length) {
-      const arg = tokens[probe];
-      if (arg === "--") { probe += 1; break; }
-      if (arg === "-e" || arg === "--eval" || arg === "-p" || arg === "--print") { probe += 2; continue; }
-      if (arg.startsWith("-")) { probe += 1; continue; }
-      break;
-    }
-    if (probe >= tokens.length) break;
-    const script = tokens[probe];
-    if (isPiScript(script)) {
-      isPi = true;
-      commandIndex = probe;
-      break;
-    }
-    // Wrapper process (bots launch-env shim or inline -e env shim): skip its payload and keep unwrapping.
-    probe += 1;
-    while (probe < tokens.length) {
-      const arg = tokens[probe];
-      if (arg === "--internal-launch-env") { probe += 2; continue; }
-      if (arg === "--") {
-        probe += 1;
-        if (probe < tokens.length && tokens[probe].startsWith("{")) probe += 1;
-        continue;
-      }
-      if (arg.startsWith("-") || arg.startsWith("{")) { probe += 1; continue; }
-      break;
-    }
-    index = probe;
-  }
-  if (!isPi || commandIndex < 0) return { isPi: false, sessionDir: null };
-  let sessionDir: string | null = null;
-  for (let probe = commandIndex + 1; probe < tokens.length; probe += 1) {
-    const token = tokens[probe];
-    if (token === "--") break;
-    if (token === "--session-dir") {
-      const value = tokens[probe + 1];
-      if (value && !value.startsWith("-")) sessionDir = value;
-      probe += 1;
-      continue;
-    }
-    if (token.startsWith("--session-dir=")) {
-      const value = token.slice("--session-dir=".length);
-      if (value) sessionDir = value;
-    }
-  }
-  return { isPi: true, sessionDir };
+interface Binding extends LocatedSession {
+  context: string;
+  last?: { query: string; stamp: string; revision: string; updatedAt: string };
 }
 
-export function isPathInside(root: string, candidate: string): boolean {
-  const rel = relative(root, candidate);
-  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
-}
-
-export function workspaceSessionsDir(workspace: string): string {
-  return join(resolve(workspace), ".herdr-bots", "runtime", "sessions");
-}
-
-export function resolveRegisteredSessionDir(rawDir: string, workspaces: string[]): { dir: string; workspace: string } | null {
-  let realDir: string;
-  try {
-    realDir = realpathSync(resolve(rawDir));
-    if (!statSync(realDir).isDirectory()) return null;
-  } catch {
-    return null;
-  }
-  for (const workspace of workspaces) {
-    if (typeof workspace !== "string" || !workspace.trim()) continue;
-    let realWorkspace: string;
-    try {
-      realWorkspace = realpathSync(resolve(workspace));
-    } catch {
-      continue;
-    }
-    const root = workspaceSessionsDir(realWorkspace);
-    let realRoot: string;
-    try {
-      if (!existsSync(root)) continue;
-      realRoot = realpathSync(root);
-    } catch {
-      continue;
-    }
-    // Reject a sessions root that escapes its registered workspace (for example via symlink).
-    if (!isPathInside(realWorkspace, realRoot)) continue;
-    if (isPathInside(realRoot, realDir)) return { dir: realDir, workspace: realWorkspace };
-  }
-  return null;
-}
-
-function sessionFiles(sessionDir: string): string[] {
-  let entries: Array<{ name: string; isFile: () => boolean }>;
-  try {
-    entries = readdirSync(sessionDir, { withFileTypes: true });
-  } catch {
-    return [];
-  }
-  const files: Array<{ path: string; mtimeMs: number; name: string }> = [];
-  let realDir: string;
-  try { realDir = realpathSync(sessionDir); } catch { return []; }
-  for (const entry of entries) {
-    if (!entry.name.endsWith(".jsonl")) continue;
-    const candidate = join(sessionDir, entry.name);
-    let realFile: string;
-    let stat;
-    try {
-      realFile = realpathSync(candidate);
-      stat = statSync(realFile);
-    } catch {
-      continue;
-    }
-    if (!stat.isFile()) continue;
-    if (!isPathInside(realDir, realFile)) continue;
-    files.push({ path: realFile, mtimeMs: stat.mtimeMs, name: entry.name });
-  }
-  return files.sort((a, b) => b.mtimeMs - a.mtimeMs || (a.name < b.name ? 1 : -1)).map(file => file.path);
-}
-
-export function findLatestSessionFile(sessionDir: string): string | null {
-  return sessionFiles(sessionDir)[0] ?? null;
-}
-
-// A bot directory can contain simultaneous sessions from different tasks.
-const TASK_SESSION_CANDIDATES = 8;
+const CACHE_LIMIT = 256;
 const TASK_OUTPUT_CHARS = 600;
+
+export function sessionTerminal(address: string, raw: Record<string, unknown>): SessionTerminal {
+  const foreground = isRecord(raw.foreground) ? raw.foreground : null;
+  const argv = Array.isArray(raw.argv) ? raw.argv : foreground?.argv;
+  const labels: Record<string, string> = {};
+  if (isRecord(raw.labels) && (!raw.address || raw.address === address)) {
+    for (const [key, value] of Object.entries(raw.labels)) if (typeof value === "string") labels[key] = value;
+  }
+  const app = isRecord(raw.status) ? raw.status.app : null;
+  return {
+    address, labels, argv: Array.isArray(argv) && argv.every(arg => typeof arg === "string") ? argv : [],
+    cwd: typeof raw.cwd === "string" ? raw.cwd : null,
+    status: typeof app === "string" ? { app } : null,
+    createdMs: typeof raw.created_ms === "number" && Number.isFinite(raw.created_ms) ? raw.created_ms : null,
+  };
+}
 
 function digest(value: unknown): string {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
 }
 
-// Pending tools are updated in place. Only reuse a verified prefix before the first pending call.
-function taskDelta(entries: BoardTranscriptEntry[], stamp: string, previous: string | null) {
+// A pending tool may change in place. Only reuse the stable prefix of this exact task and launch.
+function taskDelta(entries: BoardTranscriptEntry[], query: string, previous: string | null) {
   const [, count, prefix] = previous?.split(".") ?? [];
   const length = Number(count);
-  const keep = Number.isInteger(length) && length > 0 && length <= entries.length
-    && digest(entries.slice(0, length)) === prefix ? length : 0;
+  const hash = (length: number) => digest([query, entries.slice(0, length)]);
+  const keep = Number.isInteger(length) && length > 0 && length <= entries.length && hash(length) === prefix ? length : 0;
   const pending = entries.findIndex(entry => entry.kind === "tool" && entry.pending);
   const stable = pending < 0 ? entries.length : pending;
-  const revision = `${stamp}.${stable}.${digest(entries.slice(0, stable))}`;
+  const revision = `${hash(entries.length)}.${stable}.${hash(stable)}`;
   return { keep, entries: entries.slice(keep), revision };
 }
 
-function hasDistinctSessionDir(dir: string, task: TaskRecord, role: TaskRole): boolean {
-  if (basename(dirname(dir)) === TASK_RUNS_DIR_NAME && /^[0-9a-f-]{36}$/.test(basename(dir))) return true;
-  if (role.role === "worker" && role.kind === "team") return true; // Already separated by team run and role.
-  // A resume replaces the terminal on the same role, leaving the prior launch only in the timeline.
-  if (role.role === "owner" && task.timeline.some(event =>
-    event.kind === "owner" && event.action === "resumed" && event.epoch === role.epoch)) return false;
-  return !task.roles.some(other => other.id !== role.id && other.name === role.name && other.workspace === role.workspace);
-}
+export class TranscriptStore {
+  private readonly bindings = new Map<string, Binding>();
 
-export function readTaskTranscript(argv: unknown, workspaces: string[], options: {
-  task: TaskRecord; role: TaskRole; revision: string | null; limit: number;
-}) {
-  const invocation = parsePiInvocation(argv);
-  const unavailable = { available: false, cli: invocation.isPi ? "pi" : null, entries: [] };
-  if (!invocation.sessionDir) return unavailable;
-  const resolved = resolveRegisteredSessionDir(invocation.sessionDir, workspaces);
-  if (!resolved || !hasDistinctSessionDir(resolved.dir, options.task, options.role)) return unavailable;
-  const candidates = sessionFiles(resolved.dir).slice(0, TASK_SESSION_CANDIDATES);
-  const { task, role } = options;
-  for (const path of candidates) {
-    const stat = statSync(path);
-    const stamp = digest([task.id, role.terminalId, options.limit, path, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs]);
-    if (options.revision?.startsWith(`${stamp}.`)) return { unchanged: true };
-    if (piSessionTaskId(path) !== task.id) continue;
-    const transcript = readPiTranscriptFile(path, options);
-    const entries = transcript.entries.filter(entry => entry.kind === "assistant" || entry.kind === "tool");
-    for (const entry of entries) {
-      if (entry.kind === "tool") entry.output = truncateTranscriptText(entry.output, TASK_OUTPUT_CHARS).text;
-    }
-    return {
-      available: transcript.available, cli: "pi", truncated: transcript.truncated,
-      ...taskDelta(entries, stamp, options.revision),
-    };
+  constructor(private readonly provider?: SessionObservabilityProvider) {}
+
+  // Re-run discovery to detect ambiguity even on a hit. Pin the first file identity across both views.
+  private bind(terminal: SessionTerminal, location: LocatedSession): Binding | null {
+    const { address, argv, labels, cwd, createdMs } = terminal;
+    const key = digest([address, labels["bots.launch_id"]]);
+    const { root, path, identity } = location;
+    const context = digest([argv, cwd, createdMs, labels["bots.home"], labels["bots.cli"], root, path, identity]);
+    const binding = this.bindings.get(key) ?? { context, root, path, identity };
+    if (binding.context !== context) return null;
+    this.bindings.delete(key);
+    this.bindings.set(key, binding);
+    if (this.bindings.size > CACHE_LIMIT) this.bindings.delete(this.bindings.keys().next().value!);
+    return binding;
   }
-  return unavailable;
-}
 
-export function readTerminalTranscript(argv: unknown, workspaces: string[], options: TranscriptLimits = {}): BoardTranscript {
-  const invocation = parsePiInvocation(argv);
-  if (!invocation.isPi) return emptyTranscript();
-  if (!invocation.sessionDir) return emptyTranscript({ cli: "pi" });
-  const resolved = resolveRegisteredSessionDir(invocation.sessionDir, workspaces);
-  if (!resolved) return emptyTranscript({ cli: "pi" });
-  const file = findLatestSessionFile(resolved.dir);
-  if (!file) return emptyTranscript({ cli: "pi" });
-  const transcript = readPiTranscriptFile(file, options);
-  transcript.cli = "pi";
-  return transcript;
+  private async read(input: TranscriptRequest | TaskRequest) {
+    const { terminal, workspaces, limit } = input;
+    const { labels } = terminal;
+    const cli = labels["bots.cli"];
+    const home = labels["bots.home"];
+    if (!this.provider || !cli || !home || !isAbsolute(home) || !terminal.argv.length) return null;
+    if (labels.kind !== "agent" || !isUuidV4(labels["bots.launch_id"])) return null;
+    const workspace = workspaces.find(candidate => sameBoardHome(candidate, home));
+    if (!workspace) return null;
+    const selected = await this.provider.resolve(workspace, cli);
+    if (!selected || selected.observer.matchTerminal(terminal) !== true) return null;
+    const { observer, root, allowedRoot } = selected;
+    const resident = "role" in input && input.role.role === "owner" && input.role.session === "resident";
+    const taskId = "task" in input && !resident ? input.task.id : undefined;
+    const context = { terminal, workspace, root, taskId };
+    const allowed = (dir: string) => !allowedRoot || isInsidePath(dir, allowedRoot);
+    const location = await observer.locateSession({
+      ...context, readHead: (dir, path) => allowed(dir) ? readSessionHead(dir, path) : null,
+    });
+    if (!location || !allowed(location.root)) return null;
+    const binding = this.bind(terminal, location);
+    if (!binding) return null;
+    const query = digest([binding.context, terminal.address, labels["bots.launch_id"], limit,
+      "task" in input && [input.task.id, input.role.id, resident]]);
+    const last = binding.last;
+    if ("revision" in input && last?.query === query && last.revision === input.revision &&
+        last.updatedAt === input.task.updatedAt &&
+        readSessionHead(binding.root, binding.path)?.stamp === last.stamp) return { unchanged: true } as const;
+    const file = readSessionFile(binding);
+    if (!file) return null;
+    const { stamp, truncated } = file;
+    const window = resident ? TRANSCRIPT_MAX_LIMIT : limit;
+    const source = await observer.parseSession({ ...context, file, limit: window });
+    if (source.available !== true || source.cli !== cli || !Array.isArray(source.entries)) return null;
+    if (readSessionHead(binding.root, binding.path)?.stamp !== stamp) return null;
+    const transcript = publicTranscript(source, window);
+    transcript.truncated ||= truncated;
+    return { transcript, binding, query, stamp };
+  }
+
+  async terminal(input: TranscriptRequest): Promise<BoardTranscript> {
+    try {
+      const result = await this.read(input);
+      if (result?.transcript) return result.transcript;
+    } catch { /* Unavailable sessions and adapter errors are private. */ }
+    return emptyTranscript();
+  }
+
+  async task(input: TaskRequest) {
+    const unavailable = { available: false, cli: null, entries: [] };
+    const { task, role, terminal } = input;
+    if (role.terminalId !== terminal.address) return unavailable;
+    const resident = role.role === "owner" && role.session === "resident";
+    const { labels } = terminal;
+    if (labels.task !== task.id && !(resident && role.reused && isTaskId(labels.task))) return unavailable;
+    if (resident && (labels.bot !== role.name || !labels["bots.home"] ||
+        !sameBoardHome(labels["bots.home"], role.workspace))) return unavailable;
+    try {
+      const result = await this.read(input);
+      if (!result || "unchanged" in result) return result ?? unavailable;
+      const { transcript, binding, query, stamp } = result;
+      const visible = resident ? residentSteps(transcript.entries, task, role)
+        : transcript.entries.filter(entry => entry.kind === "assistant" || (entry.kind === "tool" && !entry.orphan));
+      if (resident && !visible.length) return unavailable;
+      const entries = visible.slice(-input.limit);
+      const truncated = resident ? visible.length > input.limit || entries.some(entry => entry.truncated) : transcript.truncated;
+      for (const entry of entries) {
+        if (entry.kind === "tool") entry.output = truncateTranscriptText(entry.output, TASK_OUTPUT_CHARS).text;
+      }
+      const delta = taskDelta(entries, digest([query, truncated]), input.revision);
+      binding.last = { query, stamp, revision: delta.revision, updatedAt: task.updatedAt };
+      if (delta.revision === input.revision) return { unchanged: true };
+      return { available: true, cli: transcript.cli, truncated, ...delta };
+    } catch { return unavailable; }
+  }
 }

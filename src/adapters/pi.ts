@@ -1,5 +1,6 @@
 import { resolve } from "node:path";
 import type { AdapterBuildInput, AdapterCommand, AgentAdapter } from "../types.js";
+import { piObservability } from "./pi/session.js";
 import { scanSkillPath } from "../workspace/skill-discovery.js";
 
 function skillArgs(context: AdapterBuildInput["context"]): string[] {
@@ -26,7 +27,7 @@ function skillArgs(context: AdapterBuildInput["context"]): string[] {
 // applies to extension tools too, so keep native-style subagent tools excluded.
 const DEFAULT_EXCLUDED_TOOLS = ["*subagent*"];
 
-function build({ bot, launch, context, mode, sessionsDir, ephemeral, trust, planToolIndex }: AdapterBuildInput): AdapterCommand {
+function build({ bot, launch, context, mode, sessionsDir, launchId, continuingSession, ephemeral, trust, planToolIndex }: AdapterBuildInput): AdapterCommand {
   const args: string[] = [];
   const notes: string[] = [];
 
@@ -58,6 +59,7 @@ function build({ bot, launch, context, mode, sessionsDir, ephemeral, trust, plan
     args.push("--no-session");
   } else {
     args.push("--session-dir", sessionsDir);
+    if (!continuingSession) args.push("--session-id", launchId);
   }
 
   if (!bot.inheritCwdContext) {
@@ -86,6 +88,7 @@ function build({ bot, launch, context, mode, sessionsDir, ephemeral, trust, plan
 export default {
   name: "pi",
   binary: "pi",
-  capabilities: ["provider", "model", "thinking", "prompt-files", "skills", "sessions", "ephemeral", "tool-exclusions", "project-trust", "cwd-context-control"],
+  capabilities: ["provider", "model", "thinking", "prompt-files", "skills", "sessions", "ephemeral", "tool-exclusions", "project-trust", "cwd-context-control", "session-observability"],
+  observability: piObservability,
   build,
 } satisfies AgentAdapter;

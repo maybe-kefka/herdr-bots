@@ -148,7 +148,7 @@ export function TerminalDrawer({
                   type="button"
                   class={modeClass(pane === "summary")}
                   aria-pressed={pane === "summary"}
-                  title="Pi 结构化会话摘要"
+                  title={`${transcriptState.cli} 结构化会话摘要`}
                   onClick={() => setPane("summary")}
                 >摘要</button>
               ) : null}

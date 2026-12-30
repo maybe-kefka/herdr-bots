@@ -4,8 +4,8 @@ import { join } from "node:path";
 import { hcGetTerminalAsync, hcRunAsync } from "../hc/cli.js";
 import { pendingTerminalDeliveries } from "../hc/terminal-delivery.js";
 import { parseHcCliResult } from "../hc/hc-cli-result.js";
-import { currentTaskOwner, taskWorkers, type TaskAskEvent, type TaskOwnerRole, type TaskRecord } from "../shared/tasks.js";
-import { atomicWriteJson, boardTaskDir, isRecord, listTasks, readJsonFile, readTaskOrNull, type BoardItem } from "../store/index.js";
+import { currentTaskOwner } from "../shared/tasks.js";
+import { atomicWriteJson, boardTaskDir, isRecord, listTasks, pendingEvents, readJsonFile, readTaskOrNull, type BoardItem } from "../store/index.js";
 import { isIdleStatus, referencesTerminal, toTerminal, type LivenessTerminal } from "./liveness-state.js";
 
 export const DEFAULT_OWNER_IDLE_DEBOUNCE_MS = 9000;
@@ -13,55 +13,6 @@ export const DEFAULT_OWNER_IDLE_DEBOUNCE_MS = 9000;
 interface Trigger {
   eventId: string;
   reason: string;
-}
-
-function askedByOwner(event: TaskAskEvent, owner: TaskOwnerRole, items: BoardItem[]): boolean {
-  if (event.askerId) return event.askerId === owner.id;
-  // Legacy events only link the inbox item. A redirected answer alone does not establish authorship.
-  const item = items.find(item => item.id === event.itemId && item.taskId === event.taskId
-    && (!event.home || item.home === event.home));
-  return !!item && item.replyTo === owner.terminalId && (!item.bot || item.bot === owner.name);
-}
-
-function ownerTrigger(task: TaskRecord, items: BoardItem[]): Trigger | null {
-  const { ownerEpoch } = task;
-  const owner = currentTaskOwner(task);
-  const workers = new Set(taskWorkers(task).filter(worker => worker.ownerEpoch === ownerEpoch).map(worker => worker.id));
-  const reports = new Map<string, "reply" | "worker">();
-  let trigger: Trigger | null = null;
-  let current = ownerEpoch === 1;
-  for (const event of task.timeline) {
-    const eventId = event.id;
-    if (event.kind === "owner") {
-      if (event.epoch !== ownerEpoch || event.action === "detached") continue;
-      current = true;
-      const reason = { assigned: "接手任务", handoff: "接手移交任务", resumed: "恢复任务" }[event.action];
-      trigger = { eventId, reason };
-      continue;
-    }
-    if (!current || ("epoch" in event && event.epoch !== undefined && event.epoch !== ownerEpoch)) continue;
-    if (event.kind === "message") {
-      if (event.channel === "user") trigger = { eventId, reason: "收到用户追信息" };
-      if (event.channel === "owner" && (!event.terminalId || event.terminalId === owner.terminalId)) trigger = null;
-    }
-    if (event.kind === "ask" && askedByOwner(event, owner, items)) trigger = null;
-    if (event.kind === "done" || (event.kind === "reply" && !event.workerId)) trigger = null;
-    if (event.kind !== "worker" && event.kind !== "reply") continue;
-    if (!event.workerId || !workers.has(event.workerId)) continue;
-    if (event.kind === "worker" && event.ownerEpoch !== ownerEpoch) continue;
-    const status = event.kind === "worker" ? event.status : event.outcome === "result" ? "completed" : "blocked";
-    if (status !== "completed" && status !== "blocked") continue;
-    // Worker confirmation emits both a reply and a status with the same timestamp.
-    const key = JSON.stringify([event.workerId, event.at, status]);
-    const previous = reports.get(key);
-    if (previous && previous !== event.kind) {
-      reports.delete(key);
-      continue;
-    }
-    reports.set(key, event.kind);
-    trigger = { eventId, reason: status === "completed" ? "Worker 完成" : "Worker 报告阻塞" };
-  }
-  return trigger;
 }
 
 interface OwnerEvent extends Trigger {
@@ -117,7 +68,7 @@ function isCurrent(notice: OwnerNotice, items: BoardItem[]): boolean {
   const task = readTaskOrNull(notice.home, notice.taskId);
   return !!task && task.status !== "done" && task.ownerEpoch === notice.epoch
     && currentTaskOwner(task).terminalId === notice.target
-    && ownerTrigger(task, items)?.eventId === notice.eventId;
+    && pendingEvents(task, items).has(notice.eventId);
 }
 
 export class OwnerNudges {
@@ -138,15 +89,15 @@ export class OwnerNudges {
       for (const task of listTasks(home)) {
         if (task.status === "done") continue;
         const target = currentTaskOwner(task).terminalId ?? "";
-        const trigger = ownerTrigger(task, snapshot.items);
-        if (!trigger) continue;
-        const digest = createHash("sha256").update(trigger.eventId).digest("hex");
-        const marker = join(boardTaskDir(home, task.id), `nudge-${digest}`);
-        const entry = { ...trigger, taskId: task.id, epoch: task.ownerEpoch, target };
-        const status = this.observe(marker, entry, now);
-        next.set(marker, status);
-        if (status.state === "idle" && now - status.since >= this.debounceMs) {
-          notices.push({ ...entry, marker, home, since: status.since });
+        for (const [eventId, reason] of [...pendingEvents(task, snapshot.items)].reverse()) {
+          const digest = createHash("sha256").update(eventId).digest("hex");
+          const marker = join(boardTaskDir(home, task.id), `nudge-${digest}`);
+          const entry = { eventId, reason, taskId: task.id, epoch: task.ownerEpoch, target };
+          const status = this.observe(marker, entry, now);
+          next.set(marker, status);
+          if (status.state === "idle" && now - status.since >= this.debounceMs) {
+            notices.push({ ...entry, marker, home, since: status.since });
+          }
         }
       }
     }
@@ -184,7 +135,7 @@ export class OwnerNudges {
 
   async deliver(notice: OwnerNotice, env: NodeJS.ProcessEnv, signal: AbortSignal): Promise<void> {
     const { taskId, target, reason, marker } = notice;
-    const text = `[HARNESS_NUDGE] task_id=${taskId} | ${reason}后尚未向用户回应，请用 bots task reply --task-id ${taskId} --message "进展说明" 及时回应，完成后用 --result 汇报。`;
+    const text = `[HARNESS_NUDGE] task_id=${taskId} | event_id=${notice.eventId} | ${reason}后尚未向用户回应，请用 bots task reply --task-id ${taskId} --ack ${notice.eventId} --message "进展说明" 及时回应，完成后用 --result 汇报。`;
     try {
       const raw = await hcGetTerminalAsync(target, { env, signal, timeout: 2000 });
       if (signal.aborted) return;

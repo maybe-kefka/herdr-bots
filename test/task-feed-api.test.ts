@@ -227,6 +227,7 @@ test("task publish writes validated attachments into the task directory before l
   assert.equal(task.timeline.some((event: any) => event.kind === "created" && !("route" in event)), true);
   assert.equal(launches.length, 1);
   assert.equal(launches[0].env.BOTS_TASK_ID, task.id);
+  assert.ok(launches[0].args[launches[0].args.indexOf("--task") + 1].includes(`event_id=${task.timeline[1].id} |`));
   assert.equal(launches[0].sawAttachments, true, "attachments must exist before the owner launches");
   assert.ok(launches[0].args.includes("--task-id"));
   assert.equal(launches[0].args.includes("router"), false, "direct handler skips router");
@@ -316,6 +317,7 @@ test("attachment-only follow-up reopens an offline task and delivers readable fi
   assert.notEqual(file.storageName, "att1-notes.md");
   assert.equal(uploaded, body);
   assert.match(launches[1], /^\[TASK_FOLLOWUP\].*补充 notes.md/s);
+  assert.ok(launches[1].includes(`event_id=${message.id} |`));
   assert.ok(launches[1].includes(join(home, ".herdr-bots", "runtime", "board", "tasks", task.id, "files", file.storageName)));
   assert.equal((await callJson(info, `${path}/files/att1-notes.md`)).text, TEXT_BYTES.toString());
   assert.equal((await callJson(info, `${path}/files/${file.storageName}`)).text, body);

@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { basename, dirname, join } from "node:path";
 import type {
   BotDefinition,
@@ -34,6 +34,7 @@ export { SESSION_RULES_PATH, readSessionRules };
 
 export interface AdapterBuildOptions {
   hasTaskEnvelope?: boolean;
+  continuingSession?: boolean;
   sessionProfile?: SessionPromptProfile;
   team?: TeamMember;
   settings?: SettingsInput & { trustedRoots?: string[] };
@@ -196,7 +197,10 @@ export async function buildCliCommand(
   context.promptFiles[0] = {
     kind: "memory", layer: "session", label: context.promptFiles[0].label, path: rulesPath, rendered: sessionRules,
   };
+  const launchId = randomUUID();
   const command = await adapter.build({
+    launchId,
+    continuingSession: options.continuingSession,
     sessionProfile: profile,
     hasTaskEnvelope,
     sessionRules,
@@ -291,6 +295,7 @@ export async function buildCliCommand(
   const toolIndexPlans = command.toolIndexFiles ?? [];
   const tools: ResolvedToolsView = toolResolution.view;
   return {
+    launchId,
     trust,
     cmd: launch.command ?? adapter.binary,
     args: [...command.args, ...(launch.args ?? [])],

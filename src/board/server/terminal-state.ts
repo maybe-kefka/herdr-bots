@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { hcGetTerminal, hcLocalTerminals } from "../hc/cli.js";
 import type { BoardTerminalSnapshot, BoardTerminalView } from "../shared/terminal-types.js";
 import { nowIso } from "./http.js";
-import { syncFailedTaskOwners } from "./task-terminal-sync.js";
+import { syncTaskOwnerDeliveries } from "./task-terminal-sync.js";
 import { buildTerminalView } from "./terminal-view.js";
 import { BoardServerCore } from "./core.js";
 
@@ -38,12 +38,12 @@ export abstract class BoardServerTerminalState extends BoardServerCore {
       this.broadcastTerminals();
     }
     if (available && views.length > 0) {
-      void syncFailedTaskOwners({
+      void syncTaskOwnerDeliveries({
         home: this.home, terminals: views, env: this.env, hcEnabled: this.hcEnabled,
         pending: this.pendingFailures, signal: this.scanController.signal,
-      }).then(failedTasks => {
-        if (this.stopped || !failedTasks.length) return;
-        this.syncActiveWork(true, failedTasks.at(-1));
+      }).then(updatedTasks => {
+        if (this.stopped || !updatedTasks.length) return;
+        this.syncActiveWork(true, updatedTasks.at(-1));
       }).catch(error => console.error("[board] task terminal sync failed", error));
     }
     return this.terminalSnapshot;

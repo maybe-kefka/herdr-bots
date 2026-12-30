@@ -1,4 +1,4 @@
-import { activeTaskLaunchFailure, assertTaskEventNever, assertTaskRoleNever, isTaskTerminalOutputVisible } from "../../../board/shared/tasks.js";
+import { activeTaskLaunchFailure, assertTaskEventNever, assertTaskRoleNever } from "../../../board/shared/tasks.js";
 import type {
   TaskOwnerRole, TaskRecord, TaskTimelineEvent, TaskWorkerRole,
 } from "../../entities/task/types.js";
@@ -9,6 +9,7 @@ export type TaskFloorOutcome = "live" | "done" | "handoff" | "blocked" | "archiv
 
 export interface TaskFloor {
   readonly key: string;
+  readonly roleId: string;
   readonly kind: "owner" | "worker";
   readonly role: TaskFloorRole;
   readonly name: string;
@@ -77,6 +78,7 @@ function ownerFloor(task: TaskRecord, role: TaskOwnerRole): TaskFloor {
   }[outcome];
   return {
     key: `owner-${role.epoch}`,
+    roleId: role.id,
     kind: "owner",
     role: "owner",
     name: role.name,
@@ -119,6 +121,7 @@ function workerFloor(task: TaskRecord, role: TaskWorkerRole): TaskFloor {
   const isTeam = role.kind === "team";
   return {
     key: `worker-${role.id}`,
+    roleId: role.id,
     kind: "worker",
     role: isTeam ? "team-leader" : "worker",
     name: role.name,
@@ -139,7 +142,6 @@ function workerFloor(task: TaskRecord, role: TaskWorkerRole): TaskFloor {
 export function buildTaskFloors(task: TaskRecord): TaskFloor[] {
   const floors: TaskFloor[] = [];
   for (const role of task.roles) {
-    if (!isTaskTerminalOutputVisible(role)) continue;
     if (role.role === "owner") {
       floors.push(ownerFloor(task, role));
       continue;

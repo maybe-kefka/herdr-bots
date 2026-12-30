@@ -8,8 +8,9 @@ import { BoardLivenessEngine } from "../dist/board/server/liveness.js";
 import {
   addOwnerMessage, addUserFollowup, answerBoardItemEntry, applyTaskReply, bindTaskWorker, createTaskAskEntry,
   appendTaskAskEvent, createBoardItem, createTaskRecord, finishTask, listBoardItems,
-  planHandoffTaskRecord, readTask, recordTaskWorkerReply, resumeOwnerRecord, writeTask,
+  planHandoffTaskRecord, readTask, recordTaskWorkerReply, replyTaskEntry, resumeOwnerRecord, writeTask,
 } from "../dist/board/store/index.js";
+import { confirmTaskDelivery } from "../dist/board/store/task-delivery.js";
 import { resolveTaskActor } from "../dist/board/shared/tasks.js";
 import { cleanEnv, waitFor } from "./support/board-server.ts";
 import { installFakeHc } from "./support/fake-hc.mjs";
@@ -44,8 +45,94 @@ function fixture(t: TestContext) {
       reportToTerminalId: "t1",
     });
   }
-  return { home, fake, owner, id, read, save, tick, bind };
+  function reply(ackEventIds?: string[], outcome: "message" | "result" | "blocked" = "message") {
+    return replyTaskEntry({ home, catalog: { defaultWorkspace: home, workspaces: [home] }, env: fake.env(cleanEnv()) }, {
+      taskId: id, actor: resolveTaskActor(read(), { hcTerminalId: "t1" }), outcome, text: "Reviewed", ackEventIds,
+    });
+  }
+  const pending = () => engine.snapshot().ownerTasks.map(entry => entry.eventId).sort();
+  return { home, fake, owner, id, read, save, tick, bind, reply, pending };
 }
+
+test("an incomplete explicit receipt list rejects the entire reply", t => {
+  const { read, reply } = fixture(t);
+  const before = read();
+  const ids = new Array<string>(2);
+  ids[0] = before.timeline[1].id;
+  assert.throws(() => reply(ids), /Expected ackEventIds/);
+  assert.deepEqual(read().timeline, before.timeline);
+});
+
+test("explicit receipts consume only matching pending events and each remaining event is nudged once", async t => {
+  const { fake, read, save, tick, reply, pending, id } = fixture(t);
+  const assignment = read().timeline[1].id;
+  const first = addUserFollowup(read(), "One", { delivery: "delivered" });
+  const second = addUserFollowup(first.task, "Two", { delivery: "queued" });
+  save(second.task);
+  reply([first.eventId, "unknown", first.eventId]);
+  assert.deepEqual(read().timeline.findLast(event => event.kind === "message")?.ackEventIds, [first.eventId]);
+  reply(["unknown"], "blocked");
+  assert.deepEqual(read().timeline.findLast(event => event.kind === "reply")?.ackEventIds, []);
+  await tick();
+  assert.deepEqual(pending(), [assignment, second.eventId].sort());
+  const sent = () => fake.logs().filter(entry => entry.cmd === "send-delivered");
+  await waitFor(() => tick(100), () => sent().length === 2);
+  for (const eventId of [assignment, second.eventId]) {
+    const notice = sent().find(entry => entry.text.includes(`event_id=${eventId}`));
+    assert.ok(notice?.text.includes(`bots task reply --task-id ${id} --ack ${eventId} --message`));
+  }
+  await tick(500);
+  assert.equal(sent().length, 2);
+  reply([assignment, second.eventId], "result");
+  assert.equal(await tick(), undefined);
+});
+
+test("automatic receipts and owner Asks require proof before the working turn and never retroactively consume late deliveries", async t => {
+  const { fake, home, id, read, save, tick, reply, pending } = fixture(t);
+  const assignment = read().timeline[1].id;
+  const start = Date.now() - 1000;
+  const setTurn = (status_ms: number) => fake.update(state => Object.assign(state.terminals[0], {
+    status: { state: "working" }, status_ms, turn: 4,
+  }));
+  const followup = (delivery: "queued" | "delivered" | "unknown" | "failed", offset?: number) => {
+    const update = addUserFollowup(read(), "Please check", { delivery });
+    save({ ...update.task, timeline: update.task.timeline.map(event => event.id === update.eventId ? {
+      ...event, terminalId: "t1", deliveredAt: offset === undefined ? undefined : new Date(start + offset).toISOString(),
+      ...(delivery === "queued" ? { deliveryId: "in-flight" } : {}),
+    } : event) });
+    return update.eventId;
+  };
+  const a = followup("delivered", -100);
+  const b = followup("delivered", 100);
+  const equal = followup("delivered", 0);
+  const queued = followup("queued");
+  const unknown = followup("unknown", -10);
+  const failed = followup("failed", -10);
+  const missing = followup("delivered");
+  reply();
+  await tick();
+  assert.ok(pending().includes(a), "no working turn is not proof of delivery");
+  setTurn(start);
+  reply(["unknown-id"]);
+  await tick();
+  assert.ok(pending().includes(a), "explicit misses cannot fall back to automatic receipts");
+  reply();
+  assert.deepEqual(read().timeline.findLast(event => event.kind === "message")?.ackEventIds, [a]);
+  await confirmTaskDelivery(home, { id: "in-flight", status: "delivered", target: "t1" }, {
+    eventId: queued, ownerTaskId: id, ownerEpoch: 1, target: "t1",
+  });
+  const settled = read().timeline.find(event => event.id === queued);
+  assert.ok(settled?.kind === "message" && settled.deliveredAt);
+  await tick();
+  assert.deepEqual(pending(), [assignment, b, equal, queued, unknown, failed, missing].sort());
+  setTurn(start + 150);
+  createTaskAskEntry({ home, env: fake.env(cleanEnv()) }, {
+    taskId: id, title: "Decision", actor: resolveTaskActor(read(), { hcTerminalId: "t1" }),
+  });
+  assert.deepEqual(read().timeline.findLast(event => event.kind === "ask")?.ackEventIds, [b, equal]);
+  await tick();
+  assert.deepEqual(pending(), [assignment, queued, unknown, failed, missing].sort());
+});
 
 test("legacy events respect handoff order, ignore old workers and identify the asking role from its inbox item", async t => {
   const { bind, read, save, tick, home, owner, id } = fixture(t);
@@ -100,7 +187,8 @@ test("only continuous local idle time counts, and jobs or either direction of qu
   }
   journal("tw", "t1");
   assert.equal((await tick(110)).state, "outgoing");
-  const update = addUserFollowup(read(), "Notes", { delivery: "queued" });
+  const current = read();
+  const update = addUserFollowup(addOwnerMessage(current, "Seen", [current.timeline[1].id]), "Notes", { delivery: "queued" });
   save(update.task);
   journal("supervisor");
   assert.equal((await tick(110)).state, "incoming");
@@ -154,7 +242,7 @@ test("a separate worker status and its late reply stay one trigger even across a
   const status = { ...assignment, id: "finished", action: "updated" as const, status: "completed" as const };
   save({ ...task, timeline: [...task.timeline, status] });
   assert.equal((await tick()).eventId, "finished");
-  const progress = addOwnerMessage(read(), "Reviewed");
+  const progress = addOwnerMessage(read(), "Reviewed", [task.timeline[1].id, status.id]);
   save({ ...progress, timeline: [...progress.timeline, {
     id: "corresponding", taskId: id, at: status.at, kind: "reply", outcome: "result",
     epoch: 1, workerId: status.workerId, name: status.name, text: "Complete",
@@ -165,6 +253,32 @@ test("a separate worker status and its late reply stay one trigger even across a
     confirmation: { starter: "t1", superseded: true, workerId: status.workerId, ownerEpoch: 1 },
   }, "blocked", "New report");
   assert.equal((await tick()).eventId, report!.timeline.at(-1)!.id);
+});
+
+test("two Worker reports, a queued follow-up and a handoff keep distinct receipt scopes", async t => {
+  const { home, read, save, tick, reply, pending, bind, id, owner } = fixture(t);
+  const assignment = bind().timeline[1].id;
+  bindTaskWorker({ home, taskId: id, ownerEpoch: 1, terminalId: "tx", kind: "bot", name: "other", workspace: home,
+    reportToTerminalId: "t1" });
+  const first = recordTaskWorkerReply({ home, taskId: id, terminalId: "tw" }, "blocked", "Question")!;
+  const second = recordTaskWorkerReply({ home, taskId: id, terminalId: "tx" }, "result", "Complete")!;
+  const a = first.timeline.findLast(event => event.kind === "reply")!.id;
+  const b = second.timeline.findLast(event => event.kind === "reply")!.id;
+  const followup = addUserFollowup(second, "Late question", { delivery: "queued" });
+  save(addOwnerMessage(followup.task, "No delivery proof"));
+  await tick();
+  assert.deepEqual(pending(), [assignment, a, b, followup.eventId].sort());
+  reply([assignment, a]);
+  await tick();
+  assert.deepEqual(pending(), [b, followup.eventId].sort());
+  save(planHandoffTaskRecord({ task: read(), target: { ...owner, terminalId: "t2" }, cwd: home }));
+  const handoff = (await tick()).eventId;
+  replyTaskEntry({ home, catalog: { defaultWorkspace: home, workspaces: [home] } }, {
+    taskId: id, actor: resolveTaskActor(read(), { hcTerminalId: "t2" }), outcome: "message", text: "New owner", ackEventIds: [a, b],
+  });
+  await tick();
+  assert.deepEqual(pending(), [handoff]);
+  assert.deepEqual(read().timeline.findLast(event => event.kind === "message")?.ackEventIds, []);
 });
 
 test("a pending crash report to the owner postpones the task reminder", async t => {
@@ -185,15 +299,21 @@ test("a pending crash report to the owner postpones the task reminder", async t 
 });
 
 test("only the asking owner clears a trigger, independently of the reply target and answer time", async t => {
-  const { read, save, bind, tick, home, id } = fixture(t);
+  const { read, save, bind, tick, home, id, fake } = fixture(t);
   const task = bind();
-  const ask = (hcTerminalId: string, replyTo: string) => createTaskAskEntry({ home }, {
+  const start = Date.now();
+  fake.update(state => Object.assign(state.terminals[0], { status: "working", status_ms: start, turn: 1 }));
+  const incoming = addUserFollowup(addOwnerMessage(task, "Received", [task.timeline[1].id]), "Check this", { delivery: "delivered" });
+  save({ ...incoming.task, timeline: incoming.task.timeline.map(event => event.id === incoming.eventId ? {
+    ...event, terminalId: "t1", deliveredAt: new Date(start - 1).toISOString(),
+  } : event) });
+  const ask = (hcTerminalId: string, replyTo: string) => createTaskAskEntry({ home, env: fake.env(cleanEnv()) }, {
     taskId: id, title: "Decision", actor: resolveTaskActor(read(), { hcTerminalId }), replyTo,
   }).item;
   const worker = ask("tw", "t1");
-  assert.equal((await tick()).eventId, task.timeline[1].id);
+  assert.equal((await tick()).eventId, incoming.eventId);
   answerBoardItemEntry(home, worker.id, {}, { noSend: true });
-  assert.equal((await tick()).eventId, task.timeline[1].id);
+  assert.equal((await tick()).eventId, incoming.eventId);
   const owner = ask("t1", "tw");
   assert.equal(await tick(), undefined);
   const update = addUserFollowup(read(), "Additional notes", { delivery: "delivered" });
@@ -202,24 +322,28 @@ test("only the asking owner clears a trigger, independently of the reply target 
   assert.equal((await tick()).eventId, update.eventId);
 });
 
-test("owner progress covers a burst of follow-ups while each bound worker report advances the trigger once", async t => {
+test("legacy owner responses cover earlier follow-ups and worker reports in timeline order", async t => {
   const { read, save, bind, tick, home, id, owner } = fixture(t);
   const task = bind();
   assert.equal((await tick()).eventId, task.timeline[1].id);
-  save(addOwnerMessage(task, "Dispatched"));
+  function saveLegacyResponse(next: ReturnType<typeof read>) {
+    const index = next.timeline.findLastIndex(event => event.kind === "message" || event.kind === "reply");
+    save({ ...next, timeline: next.timeline.map((event, i) => i === index ? { ...event, ackEventIds: undefined } : event) });
+  }
+  saveLegacyResponse(addOwnerMessage(task, "Dispatched"));
   assert.equal(await tick(), undefined);
   for (const text of ["one", "two"]) {
     const update = addUserFollowup(read(), text, { delivery: "delivered" });
     save(update.task);
     assert.equal((await tick()).eventId, update.eventId);
   }
-  save(applyTaskReply(read(), { outcome: "blocked", actorName: "supervisor", text: "Checking" }));
+  saveLegacyResponse(applyTaskReply(read(), { outcome: "blocked", actorName: "supervisor", text: "Checking" }));
   assert.equal(await tick(), undefined);
   for (const outcome of ["blocked", "result"] as const) {
     const report = recordTaskWorkerReply({ home, taskId: id, terminalId: "tw" }, outcome, "Report");
     const reply = report!.timeline.findLast(event => event.kind === "reply");
     assert.equal((await tick()).eventId, reply!.id);
-    save(addOwnerMessage(read(), "Seen"));
+    saveLegacyResponse(addOwnerMessage(read(), "Seen"));
     assert.equal(await tick(), undefined);
   }
   const old = read();

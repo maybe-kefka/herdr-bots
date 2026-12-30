@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
+import { createSessionProvider } from "../dist/runner/session-provider.js";
 import { createBoardItem } from "../dist/board/store/index.js";
 import { installFakeHc } from "./support/fake-hc.mjs";
 import {
@@ -318,8 +319,9 @@ test("GET /api/terminals/transcript enforces auth, ID checks and whitelisted Pi 
   const { root, home } = fixture(t);
   const sessionDir = join(home, ".herdr-bots", "runtime", "sessions", "bot");
   mkdirSync(sessionDir, { recursive: true });
+  const id = "23ac4ecf-9bbe-447c-81ee-15a55c0c4c9e";
   const lines = [
-    JSON.stringify({ type: "session", version: 3, id: "sess-api", cwd: home }),
+    JSON.stringify({ type: "session", version: 3, id, cwd: home }),
     JSON.stringify({ type: "model_change", provider: "demo-provider", modelId: "demo-model" }),
     JSON.stringify({ type: "thinking_level_change", thinkingLevel: "high" }),
     JSON.stringify({ type: "message", message: { role: "user", content: [{ type: "text", text: "任务" }] } }),
@@ -336,19 +338,25 @@ test("GET /api/terminals/transcript enforces auth, ID checks and whitelisted Pi 
     }),
     JSON.stringify({ type: "message", message: { role: "toolResult", toolCallId: "call-1", toolName: "bash", isError: true, durationMs: 12, content: "boom" } }),
   ].join("\n");
-  writeFileSync(join(sessionDir, "session.jsonl"), lines, "utf8");
+  writeFileSync(join(sessionDir, `session_${id}.jsonl`), lines, "utf8");
+  writeFileSync(join(sessionDir, "newer.jsonl"), lines.replace(id, "foreign"), "utf8");
+  const labels = { kind: "agent", "bots.cli": "pi", "bots.home": home, "bots.launch_id": id };
   const outside = join(root, "outside-session");
   mkdirSync(outside, { recursive: true });
   const fake = installFakeHc(root);
   const env = attachTestEnv(fake);
   fake.update(state => {
     state.terminals.push(
-      { address: "t-pi", name: "pi-one", agent: "pi", cwd: home, state: "live", argv: ["env", "PATH=/usr/bin", "pi", "--session-dir", sessionDir], labels: {} },
+      { address: "t-pi", name: "pi-one", agent: "pi", cwd: home, state: "live", argv: ["env", "PATH=/usr/bin", "pi", "--session-dir", sessionDir, "--session-id", id], labels },
+      { address: "t-unbound", cwd: home, state: "live", argv: ["pi", "--session-dir", sessionDir, "--session-id", id], labels: {} },
+      { address: "t-conflict", cwd: home, state: "live", argv: ["pi", "--session-dir", sessionDir, "--session-id", id], status: { app: "other" }, labels },
       { address: "t-bash", name: "bash-one", agent: "bash", cwd: home, state: "live", argv: ["bash", "-lc", "sleep 10"], labels: {} },
-      { address: "t-out", name: "pi-outside", agent: "pi", cwd: home, state: "live", argv: ["pi", "--session-dir", outside], labels: {} },
+      { address: "t-out", name: "pi-outside", agent: "pi", cwd: home, state: "live", argv: ["pi", "--session-dir", outside, "--session-id", id], labels },
     );
   });
-  const { info } = await startController(t, { home, hcEnabled: true, pollIntervalMs: 5000, deliveryIntervalMs: 5000, env });
+  const { info } = await startController(t, { home, hcEnabled: true, pollIntervalMs: 5000, deliveryIntervalMs: 5000, env,
+    sessionProvider: createSessionProvider(),
+  });
 
   assert.equal((await fetch(`${info.url}/api/terminals/transcript?id=t-pi`)).status, 401);
   assert.equal((await request(info, "/api/terminals/transcript?id=bad!id")).status, 400);
@@ -358,7 +366,7 @@ test("GET /api/terminals/transcript enforces auth, ID checks and whitelisted Pi 
   const full = await request(info, "/api/terminals/transcript?id=t-pi&limit=60").then(response => response.json());
   assert.equal(full.available, true);
   assert.equal(full.cli, "pi");
-  assert.equal(full.sessionId, "sess-api");
+  assert.equal(full.sessionId, id);
   assert.equal(full.model, "demo-model");
   assert.equal(full.provider, "demo-provider");
   assert.equal(full.thinkingLevel, "high");
@@ -388,4 +396,17 @@ test("GET /api/terminals/transcript enforces auth, ID checks and whitelisted Pi 
   const outsideResult = await request(info, "/api/terminals/transcript?id=t-out").then(response => response.json());
   assert.equal(outsideResult.available, false);
   assert.equal(outsideResult.entries.length, 0);
+  for (const terminal of ["t-unbound", "t-conflict"]) {
+    const result = await request(info, `/api/terminals/transcript?id=${terminal}`).then(response => response.json());
+    assert.equal(result.available, false);
+  }
+  for (const invalid of [lines.replace(id, "wrong"), lines.replace(JSON.stringify(home), '"outside"'), `${lines}\n${lines}`]) {
+    writeFileSync(join(sessionDir, `session_${id}.jsonl`), invalid);
+    const mismatched = await request(info, "/api/terminals/transcript?id=t-pi").then(response => response.json());
+    assert.deepEqual(mismatched.entries, []);
+  }
+  writeFileSync(join(sessionDir, `session_${id}.jsonl`), lines);
+  writeFileSync(join(sessionDir, `duplicate_${id}.jsonl`), lines);
+  const ambiguous = await request(info, "/api/terminals/transcript?id=t-pi").then(response => response.json());
+  assert.deepEqual(ambiguous.entries, []);
 });

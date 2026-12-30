@@ -2,9 +2,9 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { HcRequestError, HcRpcError } from "../hc/index.js";
 import { hcAvailable, hcGetTerminal, hcRun } from "../hc/cli.js";
 import { parseHcCliResult } from "../hc/hc-cli-result.js";
-import { clampTranscriptLimit, readTaskTranscript, readTerminalTranscript } from "../store/transcript.js";
+import { clampTranscriptLimit, sessionTerminal, TranscriptStore } from "../store/transcript.js";
 import { isRecord, readTaskOrNull } from "../store/index.js";
-import { isTaskTerminalOutputVisible } from "../shared/tasks.js";
+import { isTaskId, type TaskRecord } from "../shared/tasks.js";
 import { sendJson, readJsonBody } from "./http.js";
 import { terminalDimensions } from "./terminal-view.js";
 import { parseBatchCleanIds, runBatchClean } from "./terminal-batch.js";
@@ -12,8 +12,17 @@ import { createBatchCleanAdapter, type BatchTerminalHost } from "./terminal-batc
 import { MAX_TERMINAL_INPUT_BASE64, MAX_TERMINAL_INPUT_BYTES, MAX_TERMINAL_SEND_TEXT } from "./types.js";
 import { BoardServerTaskRoutes } from "./routes-tasks.js";
 
+function transcriptRole(task: TaskRecord, address: string, roleId: string | null) {
+  const roles = task.roles.filter(role => role.terminalId === address);
+  if (roles.length === 1) return roleId === null || roles[0].id === roleId ? roles[0] : null;
+  if (roles.some(role => role.role !== "owner" || role.session !== "resident")) return null;
+  return roles.find(role => role.id === roleId) ?? null;
+}
+
 // 看板终端列表、转录、控制与输入路由。
 export abstract class BoardServerTerminalApiRoutes extends BoardServerTaskRoutes {
+  private readonly transcripts = new TranscriptStore(this.options.sessionProvider);
+
   protected abstract handleTerminalStream(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void>;
 
   protected async handleTerminalApi(
@@ -117,14 +126,16 @@ export abstract class BoardServerTerminalApiRoutes extends BoardServerTaskRoutes
         sendJson(res, 502, { error: error instanceof Error ? error.message : String(error) });
         return true;
       }
-      const foreground = isRecord(raw?.foreground) ? raw.foreground : null;
-      const argv = Array.isArray(raw?.argv) ? raw.argv : foreground && Array.isArray(foreground.argv) ? foreground.argv : null;
       const taskId = url.searchParams.get("taskId");
-      if (taskId !== null) {
-        const task = readTaskOrNull(this.home, taskId);
-        const role = task?.roles.find(role => role.terminalId === id && isTaskTerminalOutputVisible(role));
+      const roleId = url.searchParams.get("roleId");
+      if (taskId !== null || roleId !== null || url.searchParams.has("revision")) {
+        const unique = ["id", "taskId", "roleId"].every(key => url.searchParams.getAll(key).length <= 1);
+        const task = unique && taskId ? readTaskOrNull(this.home, taskId) : null;
+        const role = task && transcriptRole(task, id, roleId);
         const labels = isRecord(raw?.labels) ? raw.labels : {};
-        if (!task || !role || (labels.task && labels.task !== taskId)) {
+        // A reused resident keeps the task label of the original launch.
+        const reused = role?.role === "owner" && role.session === "resident" && role.reused && isTaskId(labels.task);
+        if (!task || task.id !== taskId || !role || (labels.task && labels.task !== taskId && !reused)) {
           sendJson(res, 403, { error: "Terminal is not visible in this task" });
           return true;
         }
@@ -133,12 +144,14 @@ export abstract class BoardServerTerminalApiRoutes extends BoardServerTaskRoutes
           return true;
         }
         const revision = url.searchParams.get("revision");
-        const snapshot = readTaskTranscript(argv, this.workspaces, { task, role, limit, revision });
+        const snapshot = await this.transcripts.task({
+          terminal: sessionTerminal(id, raw), workspaces: this.workspaces, task, role, limit, revision,
+        });
         sendJson(res, 200, { ...snapshot, finished: raw.state === "finished" });
         return true;
       }
       if (!raw) { sendJson(res, 404, { error: "Terminal not found" }); return true; }
-      const transcript = readTerminalTranscript(argv, this.workspaces, { limit });
+      const transcript = await this.transcripts.terminal({ terminal: sessionTerminal(id, raw), workspaces: this.workspaces, limit });
       sendJson(res, 200, transcript);
       return true;
     }

@@ -123,7 +123,8 @@ test("passthrough appends after adapter args and launch.args and appears in reso
   const plan = await buildLaunchPlan("worker", {
     homeOpts: home, cwd: home, board: false, passthrough: ["--continue", "-c"],
   });
-  assert.deepEqual(plan.cliCommand.args, [...baseline.cliCommand.args, "--continue", "-c"]);
+  const baseArgs = baseline.cliCommand.args.filter(arg => arg !== "--session-id" && arg !== baseline.cliCommand.launchId);
+  assert.deepEqual(plan.cliCommand.args, [...baseArgs, "--continue", "-c"]);
 
   const bg = await buildLaunchPlan("worker", {
     homeOpts: home, cwd: home, board: false, bg: true, passthrough: ["--resume", "abc"],

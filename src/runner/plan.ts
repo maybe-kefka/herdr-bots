@@ -161,8 +161,8 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
   const ownerLaunch = isTaskOwnerLaunch(env);
   // A task may launch the same bot repeatedly. The terminal argv identifies its own session directory.
   const resident = ownerLaunch && bot.taskHandler?.session === "resident";
-  if (taskId && options.bg && !team && !resident && launch.cli === "pi"
-    && !passthrough.some(arg => isSessionContinuationArg(launch.cli, arg))) {
+  const continuingSession = passthrough.some(arg => isSessionContinuationArg(launch.cli, arg));
+  if (taskId && options.bg && !team && !resident && launch.cli === "pi" && !continuingSession) {
     sessionsDir = join(sessionsDir, TASK_RUNS_DIR_NAME, randomUUID());
   }
   const spawnLabel = team ? (team.spawn.length ? "allowlist" : "false") : formatEffectiveSpawnLabel(settings.spawn);
@@ -174,6 +174,7 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
   });
   const cliCommand = await buildCliCommand(bot, launch, {
     sessionProfile: profile,
+    continuingSession,
     hasTaskEnvelope,
     team,
     settings,

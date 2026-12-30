@@ -152,3 +152,18 @@
 .md-doc th { background: var(--color-subtle); font-weight: 600; color: var(--color-ink); }
 .md-doc td { color: var(--color-ink-secondary); background: var(--color-surface); }
 .md-doc th:first-child, .md-doc td:first-child { white-space: nowrap; font-weight: 550; color: var(--color-ink); }
+
+/* Task previews share one line height across blocks so three lines fit exactly. */
+.md-compact { line-height: 22px; overflow-wrap: anywhere; }
+.md-collapsed { overflow: clip; mask-image: linear-gradient(to bottom, black 72%, rgb(0 0 0 / 45%)); }
+.md-compact .md-doc { font-size: inherit; line-height: inherit; color: inherit; }
+.md-compact .md-doc :is(h1, h2, h3, h4, h5, h6, p, ul, ol, li, blockquote, pre, table, hr) { margin: 0; padding-block: 0; border-block: 0; line-height: inherit; }
+.md-compact .md-doc :is(h1, h2) { font-size: 1.1em; }
+.md-compact .md-doc :is(h3, h4, h5, h6) { font-size: 1em; }
+.md-compact .md-doc :is(p, ul, ol) { white-space: pre-wrap; color: inherit; }
+.md-compact .md-doc hr { height: 1lh; background: linear-gradient(var(--color-hairline), var(--color-hairline)) center / 100% 1px no-repeat; }
+.md-compact .md-doc code { line-height: 0; padding-block: 0; }
+.md-compact .md-doc pre { white-space: pre-wrap; padding-inline: 8px; border: 0; border-radius: 4px; }
+.md-compact .md-doc pre code { font-size: inherit; line-height: inherit; }
+.md-compact .md-doc table { table-layout: fixed; border: 0; border-radius: 4px; }
+.md-compact .md-doc :is(th, td) { padding: 0 6px; border: 0; box-shadow: inset 0 0 0 0.5px var(--color-hairline); white-space: normal; }

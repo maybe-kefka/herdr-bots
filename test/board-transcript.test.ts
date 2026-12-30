@@ -1,12 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import {
-  clampTranscriptLimit, parsePiInvocation, parsePiTranscript, readTerminalTranscript, resolveRegisteredSessionDir,
-  summarizeToolArguments, TRANSCRIPT_DEFAULT_LIMIT, TRANSCRIPT_MAX_LIMIT,
-} from "../dist/board/store/transcript.js";
+import { clampTranscriptLimit, TRANSCRIPT_DEFAULT_LIMIT, TRANSCRIPT_MAX_LIMIT } from "../dist/board/store/transcript.js";
+import { parsePiInvocation, resolveRegisteredSessionDir } from "../dist/adapters/pi/session.js";
+import { parsePiTranscript, summarizeToolArguments } from "../dist/adapters/pi/transcript.js";
 
 function line(value: unknown): string {
   return JSON.stringify(value);
@@ -72,9 +71,9 @@ test("Pi JSONL parser extracts metadata, pairs tool calls with results and toler
   assert.equal(transcript.totals.cacheReadTokens, 22);
   assert.equal(transcript.totals.totalTokens, 187);
   assert.ok(Math.abs(transcript.totals.costUsd - 0.0015) < 1e-9);
-  assert.equal(transcript.truncated, false);
+  assert.equal(transcript.truncated, true);
   const kinds = transcript.entries.map(entry => entry.kind);
-  assert.deepEqual(kinds, ["user", "assistant", "tool", "tool", "compaction", "user"]);
+  assert.deepEqual(kinds, ["user", "assistant", "tool", "tool", "compaction", "user", "user", "user", "user"]);
   const assistant = transcript.entries[1];
   assert.equal(assistant.kind, "assistant");
   if (assistant.kind === "assistant") {
@@ -108,8 +107,31 @@ test("Pi JSONL parser extracts metadata, pairs tool calls with results and toler
     assert.equal(compaction.tokensBefore, 50000);
     assert.equal(compaction.summary, "压缩摘要");
   }
-  // Giant system messages are skipped and never become entries.
-  assert.equal(transcript.entries.some(entry => entry.kind === "user" && entry.text.includes("xxxx")), false);
+  assert.deepEqual(transcript.entries.slice(5).map(entry => entry.kind === "user" && entry.source),
+    ["system", "unknown", "unknown", "user"]);
+});
+
+test("Pi inbound, compaction and malformed records break tool pairing", () => {
+  const message = (role: string, content: unknown) => line({ type: "message", message: { role, content } });
+  for (const boundary of [message("system", "[TASK] task_id=b"), message("user", "next"),
+    line({ type: "compaction", summary: "" }), "{broken", message("unexpected", "unknown")]) {
+    const { entries } = parsePiTranscript([
+      message("assistant", [{ type: "toolCall", id: "call", name: "bash" }]), boundary,
+      line({ type: "message", message: { role: "toolResult", toolCallId: "call", content: "other" } }),
+    ].join("\n"));
+    assert.equal(entries[0].kind === "tool" && entries[0].pending, true);
+    assert.equal(entries[2].kind === "tool" && entries[2].orphan, true);
+  }
+});
+
+test("Pi keeps a late result unbound when another task reuses a pending call ID", () => {
+  const call = line({ type: "message", message: { role: "assistant", content: [{ type: "toolCall", id: "x", name: "read" }] } });
+  const { entries } = parsePiTranscript([
+    call, line({ type: "message", message: { role: "user", content: "[TASK] task_id=other" } }), call,
+    line({ type: "message", message: { role: "toolResult", toolCallId: "x", content: "late" } }),
+  ].join("\n"));
+  assert.equal(entries[2].kind === "tool" && entries[2].pending, true);
+  assert.equal(entries[3].kind === "tool" && entries[3].orphan, true);
 });
 
 test("Pi JSONL parser bounds large text, thinking, tool arguments and tool output with truncation flags", () => {
@@ -155,7 +177,7 @@ test("Pi JSONL parser bounds large text, thinking, tool arguments and tool outpu
   const limited = parsePiTranscript(sampleJsonl(), { limit: 2 });
   assert.equal(limited.entries.length, 2);
   assert.equal(limited.truncated, true);
-  assert.deepEqual(limited.entries.map(entry => entry.kind), ["compaction", "user"]);
+  assert.deepEqual(limited.entries.map(entry => entry.kind), ["user", "user"]);
 });
 
 test("transcript limit clamps to 1..200 with default 60 and tool argument summary picks core params", () => {
@@ -175,9 +197,7 @@ function sessionFixture(t: TestContext) {
   const workspace = join(root, "workspace");
   const sessionDir = join(workspace, ".herdr-bots", "runtime", "sessions", "bot");
   mkdirSync(sessionDir, { recursive: true });
-  const file = join(sessionDir, "session.jsonl");
-  writeFileSync(file, sampleJsonl(), "utf8");
-  return { root, workspace, sessionDir, file };
+  return { root, workspace, sessionDir };
 }
 
 test("Pi invocation parsing unwraps Unix and Windows launch-level env wrappers", () => {
@@ -186,78 +206,38 @@ test("Pi invocation parsing unwraps Unix and Windows launch-level env wrappers",
     "env", "PATH=/usr/bin", "node", "/opt/herdr-bots/skills/herdr-bots/scripts/bots.mjs",
     "--internal-launch-env", envJson, "pi", "--provider", "demo-provider", "--session-dir", "/tmp/sessions/bot",
   ];
-  assert.deepEqual(parsePiInvocation(unix), { isPi: true, sessionDir: "/tmp/sessions/bot" });
+  assert.deepEqual(parsePiInvocation(unix), { isPi: true, sessionDir: "/tmp/sessions/bot", sessionId: null });
   const windowsScript = "Object.assign(process.env, JSON.parse(process.argv[1]));";
   const windows = [
     "node.exe", "-e", windowsScript, "--", JSON.stringify({ FOO: "bar" }),
     "node.exe", "C:\\bots\\scripts\\bots.mjs", "--internal-launch-env", envJson,
     "pi.cmd", "--provider", "demo-provider", "--session-dir", "C:\\sessions\\bot",
   ];
-  assert.deepEqual(parsePiInvocation(windows), { isPi: true, sessionDir: "C:\\sessions\\bot" });
-  assert.deepEqual(parsePiInvocation(["node", "-e", windowsScript, "--", "{}", "bash", "-lc", "true"]), { isPi: false, sessionDir: null });
+  assert.deepEqual(parsePiInvocation(windows), { isPi: true, sessionDir: "C:\\sessions\\bot", sessionId: null });
+  assert.deepEqual(parsePiInvocation(["node", "-e", windowsScript, "--", "{}", "bash", "-lc", "true"]), { isPi: false, sessionDir: null, sessionId: null });
 });
 
 test("session dir whitelist requires canonical realpath inside a registered workspace sessions dir", t => {
   const { root, workspace, sessionDir } = sessionFixture(t);
   const invocation = parsePiInvocation(["env", "PATH=/usr/bin", "pi", "--provider", "demo-provider", "--session-dir", sessionDir]);
-  assert.deepEqual(invocation, { isPi: true, sessionDir });
-  assert.deepEqual(parsePiInvocation(["node", "/opt/pi/cli.js", "--session-dir=/tmp/x"]), { isPi: true, sessionDir: "/tmp/x" });
-  assert.deepEqual(parsePiInvocation(["bash", "-lc", "pi --session-dir /tmp/x"]), { isPi: false, sessionDir: null });
+  assert.deepEqual(invocation, { isPi: true, sessionDir, sessionId: null });
+  assert.deepEqual(parsePiInvocation(["node", "/opt/pi/cli.js", "--session-dir=/tmp/x"]), { isPi: true, sessionDir: "/tmp/x", sessionId: null });
+  assert.deepEqual(parsePiInvocation(["bash", "-lc", "pi --session-dir /tmp/x"]), { isPi: false, sessionDir: null, sessionId: null });
   assert.equal(parsePiInvocation(["pi", "--session-dir"]).sessionDir, null);
 
-  const resolved = resolveRegisteredSessionDir(sessionDir, [workspace]);
+  const resolved = resolveRegisteredSessionDir(sessionDir, workspace);
   assert.ok(resolved);
-  assert.equal(resolved?.workspace, workspace);
-  assert.equal(resolveRegisteredSessionDir(root, [workspace]), null);
+  assert.equal(resolved?.dir, sessionDir);
+  assert.equal(resolveRegisteredSessionDir(root, workspace), null);
   const outside = join(root, "outside");
   mkdirSync(outside);
   const symlink = join(sessionDir, "escape");
   symlinkSync(outside, symlink);
-  assert.equal(resolveRegisteredSessionDir(symlink, [workspace]), null);
-  assert.equal(resolveRegisteredSessionDir(join(workspace, ".herdr-bots", "runtime", "sessions", ".."), [workspace]), null);
+  assert.equal(resolveRegisteredSessionDir(symlink, workspace), null);
+  assert.equal(resolveRegisteredSessionDir(join(workspace, ".herdr-bots", "runtime", "sessions", ".."), workspace), null);
 
-  const transcript = readTerminalTranscript(["pi", "--session-dir", sessionDir], [workspace], { limit: 60 });
-  assert.equal(transcript.available, true);
-  assert.equal(transcript.cli, "pi");
-  assert.equal(transcript.sessionId, "sess-1");
-
-  // Non-Pi, missing session dir and out-of-whitelist directories all degrade to available:false.
-  assert.deepEqual(
-    { available: readTerminalTranscript(["bash"], [workspace]).available, cli: readTerminalTranscript(["bash"], [workspace]).cli },
-    { available: false, cli: null },
-  );
-  const noDir = readTerminalTranscript(["pi", "--provider", "demo-provider"], [workspace]);
-  assert.equal(noDir.available, false);
-  assert.equal(noDir.cli, "pi");
-  const outsideResult = readTerminalTranscript(["pi", "--session-dir", outside], [workspace]);
-  assert.equal(outsideResult.available, false);
-  assert.equal(outsideResult.entries.length, 0);
-
-  // A workspace whose .herdr-bots/runtime/sessions root is a symlink outside the workspace is rejected.
   const symlinkWorkspace = join(root, "symlink-workspace");
   mkdirSync(join(symlinkWorkspace, ".herdr-bots", "runtime"), { recursive: true });
-  const escapedRoot = join(root, "escaped-sessions");
-  mkdirSync(escapedRoot, { recursive: true });
-  writeFileSync(join(escapedRoot, "session.jsonl"), sampleJsonl(), "utf8");
-  symlinkSync(escapedRoot, join(symlinkWorkspace, ".herdr-bots", "runtime", "sessions"));
-  assert.equal(resolveRegisteredSessionDir(escapedRoot, [symlinkWorkspace]), null);
-  const escapedTranscript = readTerminalTranscript(["pi", "--session-dir", escapedRoot], [symlinkWorkspace]);
-  assert.equal(escapedTranscript.available, false);
-  assert.equal(escapedTranscript.entries.length, 0);
-});
-
-test("latest session file selection picks the newest .jsonl and ignores non-jsonl files", t => {
-  const { sessionDir, workspace } = sessionFixture(t);
-  const older = join(sessionDir, "older.jsonl");
-  const newer = join(sessionDir, "newer.jsonl");
-  writeFileSync(older, sampleJsonl(), "utf8");
-  writeFileSync(newer, line({ type: "session", version: 3, id: "newest", cwd: "/tmp/new" }) + "\n", "utf8");
-  writeFileSync(join(sessionDir, "ignore.txt"), sampleJsonl(), "utf8");
-  const oldTime = new Date("2026-01-01T00:00:00.000Z");
-  const newTime = new Date("2026-01-02T00:00:00.000Z");
-  utimesSync(join(sessionDir, "session.jsonl"), oldTime, oldTime);
-  utimesSync(older, oldTime, oldTime);
-  utimesSync(newer, newTime, newTime);
-  const transcript = readTerminalTranscript(["pi", "--session-dir", sessionDir], [workspace]);
-  assert.equal(transcript.sessionId, "newest");
+  symlinkSync(join(workspace, ".herdr-bots", "runtime", "sessions"), join(symlinkWorkspace, ".herdr-bots", "runtime", "sessions"));
+  assert.equal(resolveRegisteredSessionDir(join(symlinkWorkspace, ".herdr-bots", "runtime", "sessions", "bot"), symlinkWorkspace), null);
 });

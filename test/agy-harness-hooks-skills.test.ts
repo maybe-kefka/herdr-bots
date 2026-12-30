@@ -175,7 +175,8 @@ test("AGY plans native skill mirrors and hooks read-only, then materializes clea
   const hooks = JSON.parse(readFileSync(join(bundleDir, ".agents", "hooks.json"), "utf8"));
   assert.deepEqual(Object.keys(hooks), ["herdr-bots"]);
   const hook = hooks["herdr-bots"];
-  assert.deepEqual(Object.keys(hook), ["PreToolUse"]);
+  assert.deepEqual(Object.keys(hook), ["SessionStart", "PreToolUse"]);
+  assert.deepEqual(hook.SessionStart, hook.PreToolUse[0].hooks);
   assert.equal(hook.PreToolUse.length, 1);
   assert.equal(hook.PreToolUse[0].matcher, "invoke_subagent|define_subagent|run_workflow|swarm|run_command|ask_question|schedule|write_file|edit_file");
   assert.equal(hook.PreToolUse[0].hooks.length, 1);
@@ -426,7 +427,7 @@ test("AGY splits prompts over 20 KB by section and preserves oversized single se
   assert.equal(oversized.content.includes("<session_rules"), false);
 });
 
-test("agy-hook.mjs ignores non-PreToolUse events without creating state", t => {
+test("agy-hook.mjs ignores unrelated hook events without creating state", t => {
   const root = tempRoot(t, "hb-agy-hook-");
   const { contextDir, contextPath } = writeContext(root);
   const artifacts = join(root, "artifacts");
