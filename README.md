@@ -33,13 +33,15 @@ node .agents/skills/herdr-bots/scripts/bots.mjs run implementer --home . --cwd .
 
 - **Bot = 独立 Harness**：每个 Bot 拥有自己的 `AGENTS.md`、`skills/`、`bot.jsonc` 和权限边界；编排、契约和验收脚本属于 Team。术语见 [GLOSSARY.md](GLOSSARY.md)，任务归属、时间线与处理器归属决策见 [docs/adr/](docs/adr/)。
 - **单一 `launch` 与项目信任**：`launches.<name>` 存完整启动配置；`defaults.launch`、`bots[ref].launch`、`roles[team/role].launch` 可写内联配置或名称，按 `--launch` → role → bot → default 整套命中（`--launch` 与 `--cli` 互斥，支持 `fallback`/`provider`/`model`/`thinking`）。`trustedRoots` 与 `trust` 独立控制每会话项目信任，不改全局配置；工具权限另算。
-- **上下文主体（context subjects）、Skills 与 Tools**：`repo`/`bot`/`team`/`role` 共用四件套（`AGENTS.md`/`AGENTS.local.md`/`skills/`/`tools/`；Bot 兼容 `memory.local.md`），提示按 `session → bot → repo → team → role` 注入，shared 先于 local；`cwd` 只保留原生规则与 `.agents/skills/`，不扫描 `cwd/tools`。技能按名去重 `cwd < repo < bot < team < role`（内建 `bots-cli` 独立）；工具按 `repo < bot < team < role` 叠加，`roles/<role>/tools/` 自动发现，team 只加载点名项，同层 `*.local.*` 覆盖、重名报错，最终 `ro` 隐藏并拒绝 `rw`。`bots skills ls/read`、`bots tools ls/show/run` 与 `bots resolve` 同源；启动只注入精简 `<available_tools>` 索引，离线类型在 `runtime/types/tool.d.ts`。单 Bot、会话外查询与团队默认使用调用目录，`--cwd <dir>` 可覆盖；受控 `.herdr-bots/` 写限定在所属仓库，`bots memory` 仅写 `*.local.*`。
+- **上下文主体（context subjects）**　`repo`/`bot`/`team`/`role` 共用 `AGENTS.md`/`AGENTS.local.md`/`skills/`/`tools/`（Bot 兼容 `memory.local.md`）。提示按 `session → bot → repo → team → role` 注入，shared 优先加载。技能按 `cwd < repo < bot < team < role` 去重（内建 `bots-cli` 独立）。工具顺序相同，排除 `cwd/tools`，role 自动发现，team 按名加载，同层 `*.local.*` 覆盖、重名报错，`ro` 隐藏并拒绝 `rw`。启动注入 `<available_tools>`，可用 `bots resolve` 核对。单 Bot、会话外查询与团队默认用调用目录，可传 `--cwd`。受控写限所属仓，`bots memory` 仅写 `*.local.*`。
 - **托管命令**：`bots exec [--wait] -- <cmd...>` 默认后台执行慢构建/测试/服务，日志与原子元数据写入 `runtime/jobs/`；有 `hc` 时为 `kind=job` 子终端并自动 `--rm`，退出后向活跃本地 owner 发一行 `[JOB]`，`--wait` 透传退出码，`bots exec ls`/`log`/`stop` 管理任务。
-- **任务页**　顶层运行自动启用单实例 Board。用 `bots board web` 打开任务流（Task Feed），`bots board tui` 接入收件箱。工作区页提供文件预览、SSE 刷新、ETag 缓存、快捷启动预检和 Team 运行树。`#task=<id>` 先看说明再看 Timeline。安全 Markdown 超三行可展开。发布和追信息都能粘贴、拖入或选择附件，每次最多 6 个，单个 ≤5 MiB，合计 ≤8 MiB。可只补图，附件随消息保存。
+- **任务页**　顶层运行启用单实例 Board。`bots board web` 开任务流（Task Feed），`bots board tui` 进收件箱。`#task=<id>` 看说明和 Timeline，Markdown 超三行可展开。输入框悬浮，上滚后点“回到底部”。每帖可粘贴、拖放或选取 6 个附件（单个 ≤5 MiB，合计 ≤8 MiB），可只补图。
 - **处理器**　`bots task handlers --json` 按工作区列 `taskHandler`，`defaultWorkspace` 在前。必选 Handler（含 router），同名用 `--workspace` 指明来源。可借用默认工作区的 Handler，用 `--cwd` 在目标目录独立启动，跟进和重试沿用。普通终端列全部任务，Agent 默认仅列本人，`bots task ls --all` 查全部。
-- **Event Flow**　仅展示[已核实](skills/herdr-bots/references/adapters.md)的本任务步骤。点头像查跨任务摘要。
-- **协作**　Agent 中仅当前 Owner 可移交，`ownerEpoch` 递增，有运行中 Worker 须 `--force`。独占 Owner 和当届运行中 Worker 用 `bots ask` 继承 `$BOTS_TASK_ID`，常驻用 `bots ask --task-id <id>`。Timeline 与收件箱共享答复，默认直达提问者。Worker 向启动者回报。
-- **Owner 回音**　先升级重启 Board，防止旧版忽略回执或误报结果。接手或收到 `[TASK_FOLLOWUP]` 用 `bots task reply --task-id <id> --message "进展"` 保持状态。交付用 `--result`，阻塞用 `--blocked`。按 `event_id` 加 `--ack <eventId>`，默认确认本轮前确证送达项。派工仍需回应，默认空闲 9 秒每项至多提醒一次。查 `/api/liveness` 的 `ownerTasks`。
+- **Event Flow**　仅展示[已核实](skills/herdr-bots/references/adapters.md)的本任务步骤。点头像查跨任务摘要。工作区提供文件预览（SSE 刷新、ETag 缓存）、快捷启动预检和 Team 运行树。
+- **常驻 Owner**　同任务消息直达，空闲收到跨任务 `[TASK_DIGEST]` 后逐项 `bots task use <id>` 切入并获取未读正文。查看用 `bots task use`。独立征询可先 `bots task use --clear`，或用 `bots ask --no-task` 保留当前选择。异任务投递或简讯使上下文 stale，写前重选或用 `--task-id <id>` 单次指定。
+- **征询**　需用户选择、决策或确认时必须用 `bots ask` 搭配 `--field` 或 `--spec`。独占 Owner 和当届运行中 Worker 继承 `$BOTS_TASK_ID`。Timeline 与收件箱共享答复，默认发给提问者。点收件箱的“查看任务”直达关联任务详情。
+- **Owner 回应**　先升级重启 Board。接手或收到 `[TASK_FOLLOWUP]`，无需即时答复的进展用 `bots task reply --task-id <id> --message "进展"` 保持状态，阶段或最终交付用 `--result`。Worker 向启动者报阻塞，Owner 用 `--blocked` 升级。移交限当前 Owner，递增 `ownerEpoch`，有运行中 Worker 须 `--force`。
+- **回执**　按 `event_id` 加 `--ack <eventId>`，默认确认本轮前确证送达项。已读或派工仍需回应，切入后默认空闲 9 秒每项至多提醒一次。查 `/api/liveness` 的 `ownerTasks`。
 - **防停转**　委派节点等待集（waiting set）空且持续空闲先收 `[HARNESS_NUDGE]`，再向上级发 `[STALLED]`。异常退出发 `[CRASHED]`，全组静止发 `[RUN_STALLED]`。delivering Ask 或 working Task 保活自动看板。前台退出、SIGINT、SIGTERM 恢复标签。
 - **投递**　收件人忙或有草稿时，`bots reply` 和 `bots send` 可返回 `queued`。保留 `id`，等待原投递完成。出现 `unknown` 时先核实未送达再重试。Ask 保持 `delivering`，跟进沿用原 Owner，确证离线才恢复会话。
 - **原生边界**　Codex 恒传 `--disable multi_agent`，Pi 排除原生 subagent 工具，AGY `PreToolUse` 拦截 `ask_question`、`schedule`、`IsDaemon` 为真的 `run_command` 与带 `ArtifactMetadata` 的写文件，改为指引 `bots ask`/`bots exec`/`bots artifact`；普通命令与写入保持原权限。
@@ -83,8 +85,8 @@ npm uninstall -g herdr-bots
 
 ## 更多文档
 
-- [安装与设置](skills/herdr-bots/references/install-and-setup.md)：工作区、`config.local.jsonc`、启动/fallback/信任与可选全局命令。
-- [编写 Bot](skills/herdr-bots/references/authoring-bots.md)：清单、`taskHandler`、模板、上下文与技能过滤、Skills/Tools。
+- [安装与设置](skills/herdr-bots/references/install-and-setup.md)
+- [编写 Bot](skills/herdr-bots/references/authoring-bots.md)
 - [组队与首派](skills/herdr-bots/references/choosing-a-team.md) · [团队配置与异步交接](skills/herdr-bots/references/teams.md)
 - [Board 与任务](skills/herdr-bots/references/board.md)：Task Feed/Timeline、工作区页、文件与快捷启动、轻量终端 TUI、制品沙箱与安全。
 - [适配新 CLI](skills/herdr-bots/references/how-to-adapt-new-cli.md)：模块契约、权限、信任与验证。

@@ -58,6 +58,25 @@ test("horizontal wheel and Shift+wheel scroll the wrapper horizontally only when
   assert.equal(noOverflow.wrapScrollLeft, 0);
 });
 
+test("interactive alternate buffers and unmodified tracked wheels go directly to xterm", () => {
+  const wheel = { deltaY: -80, wrapScrollTop: 40, xtermViewportY: 12, xtermBaseY: 12 };
+  const tracked = { buffer: "normal", mouseTracking: true } as const;
+  const alternate = { buffer: "alternate", mouseTracking: false } as const;
+  for (const mode of [{ interactive: tracked }, { interactive: alternate }, { interactive: alternate, shiftKey: true }]) {
+    assert.deepEqual(resolveWheelRoute(input({ ...wheel, ...mode })), {
+      handled: false, wrapScrollTop: 40, wrapScrollLeft: 0, xtermScrollLines: 0, stickToBottom: null,
+    });
+  }
+  const shifted = resolveWheelRoute(input({ ...wheel, deltaY: 80, interactive: tracked, shiftKey: true }));
+  assert.equal(shifted.wrapScrollLeft, 80);
+  for (const interactive of [undefined, { buffer: "normal", mouseTracking: false } as const]) {
+    const route = resolveWheelRoute(input({ ...wheel, interactive }));
+    assert.equal(route.handled, true);
+    assert.equal(route.xtermScrollLines, -2);
+    assert.equal(route.stickToBottom, false);
+  }
+});
+
 test("scrolling up first drains wrapper scrollTop, then scrolls xterm scrollback, and pauses follow", () => {
   const wrapOnly = resolveWheelRoute(input({ deltaY: -60, wrapScrollTop: 60, xtermViewportY: 10, xtermBaseY: 20 }));
   assert.equal(wrapOnly.handled, true);

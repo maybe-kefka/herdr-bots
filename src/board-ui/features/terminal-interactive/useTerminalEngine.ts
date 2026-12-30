@@ -3,7 +3,7 @@ import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { copyTextToClipboard } from "../../shared/lib/clipboard.js";
 import { cursorScrollTop, resolveFollowAfterScroll, resolveWheelRoute } from "../../../board/shared/terminal-scroll.js";
-import { EMPTY_MOUSE_TRACKING_STATE, encodeUtf8Base64, splitUtf8Text } from "../../../board/shared/terminal-stream.js";
+import { encodeUtf8Base64, splitUtf8Text } from "../../../board/shared/terminal-stream.js";
 import { screenHeightFor, scrollTerminalToCursor, targetRowFor, wrapVerticalPadding } from "./xterm-helpers.js";
 import { TERMINAL_BACKGROUND, resolveTerminalCursorAppearance } from "./cursor-options.js";
 import type { TerminalView } from "../../entities/terminal/types.js";
@@ -25,42 +25,44 @@ export function useTerminalEngine({
   const {
     hostRef, wrapRef, termRef, fitNowRef, applyFixedSizeRef, clearFixedSizeRef, fixedSizeRef, stickToBottomRef,
     observedScrollTopRef, interactiveActiveRef, streamIdRef, inputGenerationRef, pendingInputRef,
-    inputFlushScheduledRef, inputQueueRef, requestResizeRef, setInteractiveLayoutRef, mouseFilterRef,
+    inputFlushScheduledRef, inputQueueRef, requestResizeRef, setInteractiveLayoutRef,
   } = refs;
   const onToastRef = useRef(onToast);
   onToastRef.current = onToast;
   const copySelectionRef = useRef<() => Promise<void>>(async () => {});
+
+  const queuePayload = (payload: string) => {
+    const streamId = streamIdRef.current;
+    const generation = inputGenerationRef.current;
+    if (!streamId || !interactiveActiveRef.current) return;
+    inputQueueRef.current = inputQueueRef.current.then(async () => {
+      if (generation !== inputGenerationRef.current || streamIdRef.current !== streamId) return;
+      try {
+        await fetch("/api/terminals/input", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ streamId, data: payload }),
+        });
+      } catch {
+        /* input delivery is best-effort; subsequent keystrokes continue in order */
+      }
+    }).catch(() => undefined);
+  };
+
+  const flushTextInput = () => {
+    inputFlushScheduledRef.current = false;
+    const text = pendingInputRef.current;
+    pendingInputRef.current = "";
+    for (const chunk of splitUtf8Text(text)) queuePayload(encodeUtf8Base64(chunk));
+  };
 
   const queueTerminalInput = (data: string) => {
     if (!data || !interactiveActiveRef.current || !streamIdRef.current) return;
     pendingInputRef.current += data;
     if (inputFlushScheduledRef.current) return;
     inputFlushScheduledRef.current = true;
-    void Promise.resolve().then(() => {
-      inputFlushScheduledRef.current = false;
-      const text = pendingInputRef.current;
-      pendingInputRef.current = "";
-      if (!text) return;
-      const streamId = streamIdRef.current;
-      const generation = inputGenerationRef.current;
-      if (!streamId || !interactiveActiveRef.current) return;
-      for (const chunk of splitUtf8Text(text)) {
-        const payload = encodeUtf8Base64(chunk);
-        inputQueueRef.current = inputQueueRef.current.then(async () => {
-          if (generation !== inputGenerationRef.current || streamIdRef.current !== streamId) return;
-          try {
-            await fetch("/api/terminals/input", {
-              method: "POST",
-              credentials: "same-origin",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ streamId, data: payload }),
-            });
-          } catch {
-            /* input delivery is best-effort; subsequent keystrokes continue in order */
-          }
-        }).catch(() => undefined);
-      }
-    });
+    void Promise.resolve().then(flushTextInput);
   };
 
   const copySelection = async () => {
@@ -134,12 +136,21 @@ export function useTerminalEngine({
       }
       return true;
     });
-    const selectionDisposable = term.onSelectionChange(() => {
+    const syncSelection = () => {
       if (!disposed) setHasSelection(term.hasSelection());
-    });
+    };
+    const selectionDisposable = term.onSelectionChange(syncSelection);
+    // After reset xterm can suppress a second selection at the same coordinates.
+    host.addEventListener("mouseup", syncSelection);
     const dataDisposable = term.onData(data => {
       if (disposed) return;
       queueTerminalInput(data);
+    });
+    const binaryDisposable = term.onBinary(data => {
+      if (disposed || !data) return;
+      // Legacy mouse reports contain raw coordinate bytes. Keep them ordered with UTF-8 input.
+      flushTextInput();
+      queuePayload(btoa(data));
     });
     const handleWheel = (event: WheelEvent) => {
       if (disposed) return;
@@ -149,6 +160,9 @@ export function useTerminalEngine({
       const screenHeight = screenHeightFor(term);
       const rowHeight = term.rows > 0 && screenHeight > 0 ? screenHeight / term.rows : 0;
       const route = resolveWheelRoute({
+        interactive: interactiveActiveRef.current
+          ? { buffer: buffer.type, mouseTracking: term.modes.mouseTrackingMode !== "none" }
+          : undefined,
         deltaX: event.deltaX,
         deltaY: event.deltaY,
         deltaMode: event.deltaMode,
@@ -337,8 +351,10 @@ export function useTerminalEngine({
       wrap?.removeEventListener("wheel", handleWheel, { capture: true });
       window.removeEventListener("resize", fitNow);
       observer?.disconnect();
+      host.removeEventListener("mouseup", syncSelection);
       selectionDisposable.dispose();
       dataDisposable.dispose();
+      binaryDisposable.dispose();
       fitNowRef.current = null;
       applyFixedSizeRef.current = null;
       clearFixedSizeRef.current = null;

@@ -2,7 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { HcRequestError, HcRpcError } from "../hc/index.js";
 import { hcAvailable, hcGetTerminal, hcRun } from "../hc/cli.js";
 import { parseHcCliResult } from "../hc/hc-cli-result.js";
-import { clampTranscriptLimit, sessionTerminal, TranscriptStore } from "../store/transcript.js";
+import { clampTranscriptLimit, sessionTerminal } from "../store/transcript.js";
 import { isRecord, readTaskOrNull } from "../store/index.js";
 import { isTaskId, type TaskRecord } from "../shared/tasks.js";
 import { sendJson, readJsonBody } from "./http.js";
@@ -21,8 +21,6 @@ function transcriptRole(task: TaskRecord, address: string, roleId: string | null
 
 // 看板终端列表、转录、控制与输入路由。
 export abstract class BoardServerTerminalApiRoutes extends BoardServerTaskRoutes {
-  private readonly transcripts = new TranscriptStore(this.options.sessionProvider);
-
   protected abstract handleTerminalStream(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void>;
 
   protected async handleTerminalApi(

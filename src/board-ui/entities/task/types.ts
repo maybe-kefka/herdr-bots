@@ -2,7 +2,7 @@ import type { TaskRecord } from "../../../board/shared/tasks.js";
 import type { TaskHandlerEntry, TaskHandlerWorkspaceGroup } from "../../../board/shared/task-handlers.js";
 
 export type {
-  TaskMessageEvent, TaskOwnerRole, TaskRecord, TaskRole, TaskStatus, TaskTimelineEvent, TaskWorkerRole,
+  TaskActivity, TaskMessageEvent, TaskOwnerRole, TaskRecord, TaskRole, TaskStatus, TaskTimelineEvent, TaskWorkerRole,
 } from "../../../board/shared/tasks.js";
 export type {
   TaskHandlerCatalogPayload, TaskHandlerEntry, TaskHandlerIssue, TaskHandlerOrigin, TaskHandlerSession, TaskHandlerWorkspaceGroup,

@@ -79,14 +79,20 @@ export function registerAskCommand(program: Command): void {
     .option("--summary <text>", "Background or acceptance summary")
     .option("--scope <slug>", "Task scope label")
     .option("--reply-to <terminal>", "Terminal that receives [BOARD_REPLY] (default: $HC_TERMINAL_ID)")
-    .option("--field <spec>", "Field definition name:type:label[:options][:required][:default=value] (repeatable)",
+    .option("--field <spec>", "Repeatable name:type:label[:options][:required][:default=value]. Types: text | textarea | select | multiselect | boolean. Separate choices with commas.",
       (value: string, list: string[]) => [...list, value], [] as string[])
+    .addHelpText("after", `
+Field types: text | textarea | select | multiselect | boolean
+Examples:
+  bots ask --title "Release channel" --field "channel:select:Channel:stable,beta:required"
+  bots ask --title "Release checks" --field "checks:multiselect:Checks:lint,tests,build:required"`)
     .option("--spec <file-or-json>", "Full JSON form definition (file path or inline JSON object)")
     .option("--file <path>", "Read-only reference file attached to the card (repeatable)",
       (value: string, list: string[]) => [...list, value], [] as string[])
     .option("--artifact <id>", "Link a workspace artifact to the card (repeatable)",
       (value: string, list: string[]) => [...list, value], [] as string[])
-    .option("--task-id <id>", "Bind this ask to a task (required for resident owners, automatic for per-task owners and bound workers)")
+    .option("--task-id <id>", "Override the task from bots task use or the per-task Owner or Worker binding")
+    .option("--no-task", "Ask independently of the resident Owner's selection for this invocation")
     .option("--json", "Output JSON", false)
     .action(async (opts: Record<string, unknown>) => {
       const cwd = process.cwd();
@@ -121,7 +127,10 @@ export function registerAskCommand(program: Command): void {
       const taskHome = opts.home || opts.global ? paths.home : taskStoreHomeFromEnv(process.env) ?? paths.home;
       const discovery = await discoverWorkspaceBoard((explicit ?? process.env.BOTS_TASK_ID) ? taskHome : paths.home);
       const boardInfo = discovery.running && discovery.info ? discovery.info : null;
-      const taskId = explicit ?? inheritedTaskId(boardInfo?.home ?? taskHome, process.env);
+      const standalone = opts.task === false;
+      if (standalone && explicit !== undefined) throw new Error("Choose either --no-task or --task-id.");
+      const taskId = explicit ?? inheritedTaskId(boardInfo?.home ?? taskHome, process.env, standalone ? "standalone" : "command");
+      if (standalone && taskId) throw new Error("--no-task cannot override a per-task Owner or Worker binding.");
       if (taskId !== undefined && !isTaskId(taskId)) throw new Error(`Invalid task id "${taskId}"`);
       const home = taskId ? taskHome : paths.home;
       let item: BoardItem;

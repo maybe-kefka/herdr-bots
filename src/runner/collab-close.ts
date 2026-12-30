@@ -1,3 +1,4 @@
+import { closeTaskWorker, taskStoreHomeFromEnv } from "../board/store/task-workers.js";
 import { cleanupTerminalRecord, type TerminalCleanupAdapter, type TerminalCleanupOperation } from "../board/store/terminal-clean.js";
 import {
   hcExec,
@@ -9,7 +10,7 @@ import {
   type HcTerminalDetail,
 } from "./collab-hc.js";
 
-export type CloseStage = "resolve" | "guard" | "kill" | "rm";
+export type CloseStage = "resolve" | "guard" | "kill" | "rm" | "task";
 
 export interface CloseResult {
   id: string;
@@ -294,6 +295,12 @@ export async function executeClose(tokens: string[], options: { tree?: boolean }
         },
       );
       result.operation = operation;
+      const home = taskStoreHomeFromEnv();
+      const taskId = detail.labels.task || process.env.BOTS_TASK_ID;
+      if (home && taskId) {
+        result.stage = "task";
+        closeTaskWorker({ home, taskId, terminalId: detail.address }, self.address);
+      }
       result.ok = true;
       delete result.stage;
       delete result.error;

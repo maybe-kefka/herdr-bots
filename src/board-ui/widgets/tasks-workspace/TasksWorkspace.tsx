@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import {
   BTN_BASE, BTN_PRIMARY, EMPTY_STATE, SEG_BTN, SEG_BTN_ACTIVE, SEG_BTN_IDLE, SEG_CONTROL,
 } from "../../shared/ui/classes.js";
@@ -9,7 +9,8 @@ import {
   filterTasks, layoutTaskFeed, TASK_FILTERS, taskLaunchFailure, taskOwner, taskOwnerLabel,
   taskPrimaryImage, taskStatusMeta, taskTimelineEventCount,
 } from "../../entities/task/model.js";
-import type { TaskFilter, TaskRecord } from "../../entities/task/types.js";
+import { TaskActivityLabel } from "../../entities/task/TaskActivityLabel.js";
+import type { TaskActivity, TaskFilter, TaskRecord } from "../../entities/task/types.js";
 import { PublishTaskModal } from "../../features/publish-task/PublishTaskModal.js";
 
 const PAGE_WIDTH = "mx-auto flex min-h-0 w-full max-w-[1240px] flex-1 flex-col";
@@ -21,7 +22,7 @@ function currentViewportWidth(): number {
   return typeof window !== "undefined" && Number.isFinite(window.innerWidth) ? window.innerWidth : 1240;
 }
 
-function TaskCard({ task, onOpen }: { task: TaskRecord; onOpen: () => void }) {
+function TaskCard({ task, activity, onOpen }: { task: TaskRecord; activity?: TaskActivity; onOpen: () => void }) {
   const image = taskPrimaryImage(task);
   const owner = taskOwner(task);
   const status = taskStatusMeta(task.status);
@@ -57,7 +58,7 @@ function TaskCard({ task, onOpen }: { task: TaskRecord; onOpen: () => void }) {
             {owner ? (
               <BotAvatar
                 name={owner.name}
-                state={taskStatusToAvatarState(task.status, Boolean(failure))}
+                state={taskStatusToAvatarState(task.status, Boolean(failure), activity)}
                 size={18}
               />
             ) : (
@@ -72,7 +73,7 @@ function TaskCard({ task, onOpen }: { task: TaskRecord; onOpen: () => void }) {
             >
               启动失败
             </span>
-          ) : task.status === "waiting" ? (
+          ) : task.status === "waiting" && activity !== "ask" ? (
             <span class="shrink-0 rounded-pill border border-transparent bg-attention-soft px-2 py-0.5 text-[11px] font-semibold text-attention">
               待审批
             </span>
@@ -80,6 +81,7 @@ function TaskCard({ task, onOpen }: { task: TaskRecord; onOpen: () => void }) {
             <span class="shrink-0">{taskTimelineEventCount(task)} 事件</span>
           )}
         </div>
+        {!failure && <TaskActivityLabel task={task} activity={activity} />}
       </div>
     </div>
   );
@@ -87,6 +89,7 @@ function TaskCard({ task, onOpen }: { task: TaskRecord; onOpen: () => void }) {
 
 export function TasksWorkspace({
   tasks,
+  activity,
   onSelectTask,
   scrollPosition,
   filter: controlledFilter,
@@ -98,6 +101,7 @@ export function TasksWorkspace({
   onToast,
 }: {
   tasks: TaskRecord[];
+  activity: Record<string, TaskActivity>;
   onSelectTask: (id: string) => void;
   scrollPosition: { feed: number; window: number };
   filter?: TaskFilter;
@@ -131,7 +135,7 @@ export function TasksWorkspace({
     onSelectTask(id);
   };
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const onResize = () => setViewportWidth(currentViewportWidth());
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
@@ -183,7 +187,7 @@ export function TasksWorkspace({
           ) : layout.columns.map((column, index) => (
             <div key={index} class="flex min-w-0 flex-1 flex-col gap-4" data-task-column={String(index)}>
               {column.map(task => (
-                <TaskCard key={task.id} task={task} onOpen={() => openTask(task.id)} />
+                <TaskCard key={task.id} task={task} activity={activity[task.id]} onOpen={() => openTask(task.id)} />
               ))}
             </div>
           ))}

@@ -37,13 +37,16 @@ export function sessionVisibility(profile: SessionPromptProfile) {
   const perTask = taskRole === "owner-per-task";
   const worker = taskRole === "worker";
   const delegated = taskRole === "none" && audience === "delegated";
+  const directBoard = taskRole === "none" && audience === "top-level" && boardEnabled;
+  const owner = resident || perTask;
   return {
     core: true,
     native: true,
-    directBoard: taskRole === "none" && audience === "top-level" && boardEnabled,
+    ask: directBoard || owner || worker,
+    directBoard,
     spawn: canSpawn,
-    owner: resident || perTask,
-    ownerSpawn: (resident || perTask) && canSpawn,
+    owner,
+    ownerSpawn: owner && canSpawn,
     resident, perTask, worker, delegated,
     reply: worker || delegated,
     readOnly: mode === "ro",

@@ -13,6 +13,7 @@ export * from "./tasks.js";
 export { pendingEvents } from "./task-ack.js";
 export * from "./task-launch.js";
 export * from "./task-service.js";
+export * from "./task-context.js";
 export * from "./task-asks.js";
 export * from "./task-attachments.js";
 export * from "./task-workers.js";

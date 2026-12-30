@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
+import { createBoardItem } from "../dist/board/store/index.js";
 import { createOfflineUi, waitFor } from "./support/offline-ui-harness.mjs";
 
 function writeBot(home: string, name: string, spec: Record<string, unknown>) {
@@ -109,6 +110,65 @@ function deliveryCount(fixture: Awaited<ReturnType<typeof createOfflineUi>>, ite
   return fixture.fake.logs().filter((entry: any) =>
     entry.cmd === "send-delivered" && String(entry.text).includes(`id=${itemId}`)).length;
 }
+
+test("an inbox ask opens its task detail and deep link, including tasks from another workspace", async t => {
+  const fixture = await createOfflineUi(t, { launchTerminal });
+  const { env, home, work } = fixture;
+  setupHandlers(fixture);
+  await waitFor("connected SSE", () => env.findByAttribute("data-sse-status", "connected"));
+  const registered = await api(fixture, "/api/workspaces/register", { method: "POST", body: { home } });
+  assert.equal(registered.status, 200, registered.text);
+  const created = await api(fixture, "/api/tasks", {
+    method: "POST",
+    body: { title: "跨工作区审核", prompt: "等待确认", handler: "supervisor", workspace: work, originWorkspace: home },
+  });
+  assert.equal(created.status, 200, created.text);
+  assert.equal(created.json.workspace, home);
+  const item = await createAsk(fixture, created.json.id, "t9911", "确认发布");
+  assert.equal(item.home, work);
+  const link = await waitFor("linked task title", () => env.findAll(env.root, element =>
+    element.localName === "button" && element.textContent.includes("查看任务 · 跨工作区审核"))[0]);
+  env.click(link);
+  const page = await waitFor("linked task detail", () => env.findByAttribute("data-task-detail-page", "true"));
+  assert.equal(env.window.location.hash, `#task=${created.json.id}`);
+  assert.ok(page.querySelector(`[data-task-ask-card="${item.id}"]`));
+});
+
+test("the inbox keeps unavailable task links local and omits them for standalone asks", async t => {
+  const fixture = await createOfflineUi(t, { launchTerminal });
+  const { env, home, work } = fixture;
+  setupHandlers(fixture);
+  await waitFor("connected SSE", () => env.findByAttribute("data-sse-status", "connected"));
+  const task = await createTask(fixture);
+  const foreign = createBoardItem({ home, title: "其他工作区的征询", taskId: task.id });
+  const missing = createBoardItem({ home: work, title: "任务已移除", taskId: "task-missing" });
+  const standalone = createBoardItem({ home: work, title: "独立征询" });
+  const registered = await api(fixture, "/api/workspaces/register", { method: "POST", body: { home } });
+  assert.equal(registered.status, 200, registered.text);
+  const select = async (item: typeof standalone) => {
+    const key = `${item.home}|${item.id}`;
+    const row = await waitFor("inbox row", () => env.findAll(env.root, element =>
+      element.localName === "button" && element.getAttribute("data-item-key") === key)[0]);
+    env.click(row);
+    return waitFor("selected ask", () => env.findAll(env.root, element =>
+      element.localName === "div" && element.getAttribute("data-item-key") === key)[0]);
+  };
+  const standaloneDetail = await select(standalone);
+  assert.doesNotMatch(standaloneDetail.textContent, /查看任务/);
+  for (const item of [foreign, missing]) {
+    const detail = await select(item);
+    assert.ok(!detail.textContent.includes(task.title));
+    const link = env.findAll(detail, element => element.localName === "button" && element.textContent.includes("查看任务"))[0];
+    assert.ok(link, "an unavailable task still has a shortcut");
+    assert.ok(link.textContent.includes(item.taskId!));
+    const hash = env.window.location.hash;
+    env.click(link);
+    await waitFor("missing task toast", () => env.findAll(env.root, element =>
+      element.getAttribute("role") === "status" && element.textContent.includes(`未找到任务 ${item.taskId}`))[0]);
+    assert.equal(env.window.location.hash, hash);
+    assert.ok(env.root.contains(detail));
+  }
+});
 
 test("answering a task ask in the inbox syncs the timeline, task status and filters", async t => {
   const fixture = await createOfflineUi(t, { viewportWidth: 1400, launchTerminal });

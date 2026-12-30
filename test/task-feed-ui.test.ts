@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
+import type { TaskMessageEvent, TaskTimelineEvent } from "../dist/board/shared/tasks.js";
+import { useTaskContext } from "../dist/board/store/index.js";
 import { api, setupHandlers, writeBot } from "./support/task-feed-ui.ts";
 import { createOfflineUi, waitFor } from "./support/offline-ui-harness.mjs";
 
@@ -367,7 +369,8 @@ test("task feed filters, live SSE updates, masonry columns, page attachments, fo
   const detail = await waitFor("image task page", () => env.findByAttribute("data-task-detail-page", "true"));
   const scroll = env.findByAttribute("data-task-detail-scroll", "true")!;
   assert.ok(scroll.contains(env.findByAttribute("data-task-timeline", "true")));
-  assert.equal(scroll.contains(env.findByAttribute("data-task-followup-input", "true")), false);
+  assert.ok(scroll.contains(env.findByAttribute("data-task-followup-input", "true")));
+  assert.equal(detail.querySelector("footer"), null);
   const images = scroll.querySelectorAll('[data-task-detail-image="true"]');
   assert.equal(images.length, 2);
   assert.equal(images[0].getAttribute("src"), `/api/tasks/${imageTask.id}/files/att1-shot.png`);
@@ -393,6 +396,7 @@ test("task feed filters, live SSE updates, masonry columns, page attachments, fo
   assert.ok(detail.querySelector('[data-task-event="owner"]'));
   assert.ok(detail.querySelector('[data-task-owner-terminal="t9911"]'), "owner name opens the terminal drawer");
 
+  await useTaskContext(fixture.work, "t9911", imageTask.id);
   await setInput(env, env.findByAttribute("data-task-followup-input", "true")!, "请补充说明");
   env.click(env.findByAttribute("data-task-followup-submit", "true")!);
   const followup = await waitFor("followup timeline message", () => {
@@ -414,7 +418,7 @@ test("task feed filters, live SSE updates, masonry columns, page attachments, fo
   assert.match(textScroll.textContent, /说明末尾/);
   assert.match(textScroll.classList.value, /min-h-0[\s\S]*flex-1[\s\S]*overflow-y-auto/);
   assert.ok(textScroll.contains(env.findByAttribute("data-task-timeline", "true")));
-  assert.equal(textScroll.contains(env.findByAttribute("data-task-followup-submit", "true")), false);
+  assert.ok(textScroll.contains(env.findByAttribute("data-task-followup-submit", "true")));
   assert.equal(env.findByAttribute("data-task-detail-image", "true"), null);
   env.click(env.findByAttribute("data-task-done-button", "true")!);
   await waitFor("done event in timeline", () => textDetail.querySelector('[data-task-event="done"]'));
@@ -429,6 +433,88 @@ test("task feed filters, live SSE updates, masonry columns, page attachments, fo
   });
   env.click(env.findByAttribute("data-task-back", "true")!);
   await waitFor("feed restored", () => env.findByAttribute("data-task-feed", "true"));
+});
+
+test("shared resident follow-ups stay queued until the Owner selects their task", async t => {
+  const fixture = await createOfflineUi(t);
+  const { env, work, fake } = fixture;
+  await setupHandlers(fixture);
+  await openTasks(fixture);
+  const first = await createTask(fixture, { title: "First", handler: "supervisor", workspace: work });
+  const second = await createTask(fixture, { title: "Second", handler: "supervisor", workspace: work });
+  env.click(await waitFor("second task card", () => env.findByAttribute("data-task-card", second.id)));
+  const detail = await waitFor("second task page", () => env.findByAttribute("data-task-detail-page", "true"));
+  const message = (text: string) => env.findAll(detail, node =>
+    node.getAttribute("data-task-event") === "message" && node.textContent.includes(text))[0];
+  const followups = async () => {
+    const response = await api(fixture, `/api/tasks/${second.id}`);
+    assert.equal(response.status, 200, response.text);
+    const timeline: TaskTimelineEvent[] = response.json.timeline;
+    return timeline.filter((event): event is TaskMessageEvent => event.kind === "message" && event.channel === "user");
+  };
+  const sendFollowup = async (text: string) => {
+    await setInput(env, env.findByAttribute("data-task-followup-input", "true")!, text);
+    env.click(env.findByAttribute("data-task-followup-submit", "true")!);
+    await waitFor(`queued follow-up: ${text}`, () => message(text)?.textContent.includes("排队中"));
+    assert.doesNotMatch(message(text).textContent, /已投递/);
+  };
+
+  const beforeSelection = "Before selection";
+  const otherTask = "While working on First";
+  await sendFollowup(beforeSelection);
+  const selected = await useTaskContext(work, "t9911", first.id);
+  assert.deepEqual(selected.unread.filter(input => input.kind === "TASK_FOLLOWUP"), []);
+  await sendFollowup(otherTask);
+  const queued = await followups();
+  assert.deepEqual(queued.map(event => event.text), [beforeSelection, otherTask]);
+  for (const event of queued) {
+    assert.equal(event.delivery, "queued");
+    assert.equal(event.deliveredAt, undefined);
+  }
+  const { unread } = await useTaskContext(work, "t9911", second.id);
+  assert.deepEqual(unread.filter(input => input.kind === "TASK_FOLLOWUP").map(input => [input.eventId, input.text]),
+    queued.map(event => [event.id, event.text]));
+  assert.deepEqual((await useTaskContext(work, "t9911", second.id)).unread, []);
+  const received = await followups();
+  assert.deepEqual(received.map(event => event.id), queued.map(event => event.id));
+  const sent = fake.logs().filter(entry => entry.cmd === "send-delivered");
+  for (const event of received) {
+    assert.equal(event.delivery, "delivered");
+    assert.ok(event.deliveredAt);
+    assert.ok(!sent.some(entry => entry.text.includes(event.text)));
+    await waitFor(`received follow-up: ${event.text}`, () => message(event.text)?.textContent.includes("已投递"));
+  }
+});
+
+test("task detail offers a smooth return to the bottom only beyond the near-bottom threshold", async t => {
+  const fixture = await createOfflineUi(t);
+  const { env } = fixture;
+  await setupHandlers(fixture);
+  await openTasks(fixture);
+  const task = await createTask(fixture, { title: "Reading history", handler: "supervisor", workspace: fixture.work });
+  env.click(await waitFor("task card", () => env.findByAttribute("data-task-card", task.id)));
+  const scroll = await waitFor("task detail", () => env.findByAttribute("data-task-detail-scroll", "true"));
+  const button = () => scroll.querySelector('[aria-label="回到底部"]');
+  const move = (top: number) => {
+    scroll.scrollTop = top;
+    env.fire(scroll, "scroll", { bubbles: false });
+  };
+  const calls: ScrollToOptions[] = [];
+  Object.assign(scroll, {
+    clientHeight: 400, scrollHeight: 1400,
+    scrollTo(options: ScrollToOptions) { calls.push(options); },
+  });
+  move(1000);
+  assert.equal(button(), null);
+  move(919);
+  const jump = await waitFor("return to bottom", button);
+  assert.equal(jump.title, "回到底部");
+  env.click(jump);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].behavior, "smooth");
+  assert.ok(calls[0].top !== undefined && calls[0].top >= 1000);
+  move(920);
+  await waitFor("hide near bottom", () => !button());
 });
 
 test("task navigation replaces the feed, follows history and retains the filter", async t => {

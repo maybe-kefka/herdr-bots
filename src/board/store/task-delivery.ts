@@ -6,6 +6,8 @@ import {
 } from "../hc/terminal-delivery.js";
 import { assertNever, currentTaskOwner, isTaskId, type TaskRecord } from "../shared/tasks.js";
 import { commitTask, commitTaskWithResultAsync, withTaskLocks } from "./task-storage.js";
+import { isRecord } from "./paths.js";
+import { digestDeliveryId, invalidateTaskContext, needsTaskDigest } from "./task-context.js";
 import { acquireFileLock } from "./file-lock.js";
 import { readTask, readTaskOrNull, taskStorePath, TaskStoreError } from "./tasks.js";
 
@@ -15,7 +17,10 @@ export function inspectOwnerTarget(target: string, options: { env?: NodeJS.Proce
   if (options.hcEnabled === false) return { status: "failed", error: "hc is unavailable" } as const;
   const inspection = inspectTerminal(target, { env: options.env, timeout: OWNER_PROBE_TIMEOUT_MS });
   if (inspection.target !== target) return { status: "failed", error: "Owner terminal address changed" } as const;
-  if (inspection.status !== "fatal") return { status: "available" } as const;
+  if (inspection.status !== "fatal") {
+    const { labels } = inspection.terminal;
+    return { status: "available", managed: isRecord(labels) && labels.kind === "agent" } as const;
+  }
   if (inspection.reason === "missing" || inspection.reason === "exited") return { status: "offline" } as const;
   return { status: "failed", error: inspection.error } as const;
 }
@@ -81,7 +86,7 @@ export async function changeTaskOwner(
 export interface OwnerPlan {
   task: TaskRecord;
   delivery?: {
-    eventId: string; resumeEventId?: string; target: string; message: string;
+    eventId: string; resumeEventId?: string; target: string; message: string; managed?: boolean;
     env: NodeJS.ProcessEnv; source: TaskRecord["source"] | undefined;
   };
 }
@@ -96,11 +101,13 @@ export async function commitOwnerChange(
     }
     const next = plan(current);
     if (!next.delivery) return { task: next.task, value: undefined };
-    const { eventId, resumeEventId, target } = next.delivery;
+    const { eventId, resumeEventId, target, managed } = next.delivery;
+    const digest = managed && needsTaskDigest(home, next.task, target);
+    const id = digest ? digestDeliveryId(deliveryId) : deliveryId;
     const timeline = next.task.timeline.map(event =>
       (event.kind === "message" || event.kind === "owner") && (event.id === eventId || event.id === resumeEventId)
-        ? { ...event, delivery: "queued" as const, deliveryId, terminalId: target } : event);
-    return { task: { ...next.task, timeline }, value: next.delivery };
+        ? { ...event, delivery: "queued" as const, deliveryId: id, terminalId: target } : event);
+    return { task: { ...next.task, timeline }, value: digest ? undefined : next.delivery };
   });
   if (!delivery) return { kind: "task", task };
   const { eventId, target, message, env } = delivery;
@@ -134,6 +141,7 @@ export async function confirmTaskDelivery(home: string, result: TerminalReceipt,
   await withTaskLocks(home, context.ownerTaskId, held => commitTask(home, context.ownerTaskId, task => {
     const event = pendingEvent(task, result, context);
     if (!event) return task;
+    if (result.status === "delivered") invalidateTaskContext(home, result.target, task.id);
     const delivery = result.status === "delivered" || result.status === "unknown" ? result.status : "failed";
     const error = result.status === "delivered" ? undefined : `${result.status}: ${result.error}`;
     // A follow-up that recovered a resident Owner carries both event IDs in one envelope.

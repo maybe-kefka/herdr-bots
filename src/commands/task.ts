@@ -4,7 +4,7 @@ import { discoverWorkspaceBoard, registerBoardWorkspace } from "../board/lifecyc
 import {
   collectTaskHandlerCatalog, createHomeWorkspaceRegistry, createTaskEntry, doneTaskEntry,
   currentTaskOwner, followupTaskEntry, handoffTaskEntry, inheritedTaskId, isRecord, isTaskStatus, listTasks, postBoardJson, readTask,
-  replyTaskEntry, sameBoardHome, taskActorFromEnv, taskDirFor, taskStoreHomeFromEnv, type BoardServerInfo,
+  readTaskContext, useTaskContext, replyTaskEntry, sameBoardHome, taskActorFromEnv, taskDirFor, taskStoreHomeFromEnv, type BoardServerInfo,
   type TaskActor, type TaskHandlerCatalogPayload, type TaskHandlerEntry, type TaskOwnerRole, type TaskRecord, type TaskServiceContext,
 } from "../board/store/index.js";
 import { taskActorInputFromEnv } from "../workspace/agent-env.js";
@@ -71,11 +71,11 @@ function withActor(body: Record<string, unknown>): Record<string, unknown> {
   return { ...body, actor: taskActorInputFromEnv(process.env) };
 }
 
-const taskIdHelp = "Task id (required for resident owners, otherwise defaults to $BOTS_TASK_ID)";
+const taskIdHelp = "Task id (defaults to bots task use for resident Owners or $BOTS_TASK_ID for bound sessions)";
 
 function resolveTaskId(home: string, value: unknown): string {
   const id = typeof value === "string" ? value.trim() : inheritedTaskId(home, process.env);
-  if (!id) throw new Error("Missing task id. Pass --task-id <id> to select a task.");
+  if (!id) throw new Error("Missing task id. Run bots task use <id> or pass --task-id <id>.");
   return id;
 }
 
@@ -192,6 +192,26 @@ export function registerTaskCommands(program: Command): void {
         return;
       }
       for (const entry of tasks) printTaskSummary(entry);
+    });
+
+  addWorkspaceOption(task.command("use [id]")
+    .description("Select a resident Owner task and read new input, or inspect the current task context")
+    .option("--clear", "Clear the selection and keep read history")
+    .option("--json", "Output JSON", false))
+    .action(async (id: string | undefined, opts: { home?: string; global?: boolean; clear?: boolean; json?: boolean }) => {
+      if (id !== undefined && opts.clear) throw new Error("Choose a task id or --clear.");
+      const { hcTerminalId, agent } = taskActorInputFromEnv(process.env);
+      if (!agent || !hcTerminalId) throw new Error("Task context requires a resident Owner terminal (HC_TERMINAL_ID).");
+      const home = workspaceHome(opts);
+      const store = (await findBoard(home))?.home ?? home;
+      const result = id !== undefined || opts.clear
+        ? await useTaskContext(store, hcTerminalId, id?.trim() ?? null)
+        : { ...readTaskContext(store, hcTerminalId), unread: [] };
+      if (opts.json) return console.log(JSON.stringify(result, null, 2));
+      console.log(result.state === "none" ? "No task selected." : `${result.state}  ${result.taskId}  epoch=${result.ownerEpoch}`);
+      for (const event of result.unread) {
+        console.log(`[${event.kind}] event_id=${event.eventId} | ${event.text}`);
+      }
     });
 
   addWorkspaceOption(task.command("show [id]")

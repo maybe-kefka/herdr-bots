@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { taskActorInputFromEnv } from "../workspace/agent-env.js";
 import type { LaunchPlan } from "../types.js";
 import {
-  authorizeTaskWorkerDispatch, bindTaskWorker, discoverBoardSync, isTaskId, readTaskOrNull,
+  authorizeTaskWorkerDispatch, bindTaskWorker, discoverBoardSync, inheritedTaskId, isTaskId, readTaskOrNull,
   taskDirFor, taskStoreHomeFromEnv, type TaskRecord,
 } from "../board/store/index.js";
 
@@ -44,8 +44,8 @@ export function resolveLaunchTask(
   options: { taskId?: string; taskDir?: string },
   env: NodeJS.ProcessEnv,
 ) {
-  const taskId = options.taskId?.trim();
-  if (!taskId) return undefined;
+  const taskId = options.taskId?.trim() ?? inheritedTaskId(taskStoreHomeFromEnv(env) ?? callerHome, env, "launch");
+  if (taskId === undefined) return undefined;
   if (!isTaskId(taskId)) {
     throw new Error(`Invalid --task-id ${JSON.stringify(taskId)}.`);
   }

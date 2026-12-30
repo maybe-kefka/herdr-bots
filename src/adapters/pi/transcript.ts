@@ -335,15 +335,21 @@ export function parsePiTranscript(content: string, options: TranscriptLimits = {
 }
 
 export function piSessionTaskId(head: string): string | null {
-  for (const line of head.split(/\r?\n/)) {
+  for (const [index, line] of head.split(/\r?\n/).entries()) {
     if (!line.trim()) continue;
     const parsed: unknown = JSON.parse(line);
     if (!isRecord(parsed)) return null;
-    if (parsed.type !== "message") continue;
-    if (!isRecord(parsed.message) || parsed.message.role !== "user") return null;
-    const first = inboundText(parsed.message.content)?.trimStart();
-    if (!first) return null;
-    return /^\[TASK\]\s+(?:scope=[^|]+\|\s*)?task_id=([\w.-]+)(?=\s*\||$)/.exec(first)?.[1] ?? null;
+    const { type } = parsed;
+    if (index === 0 && type === "session") continue;
+    if (type === "model_change" || type === "thinking_level_change") continue;
+    if (type === "custom" || type === "session_info" || type === "label") continue;
+    if (type !== "message" || !isRecord(parsed.message)) return null;
+    const { role, content } = parsed.message;
+    const text = inboundText(content);
+    if (text === null) return null;
+    if (role === "system" || role === "developer") continue;
+    if (role !== "user") return null;
+    return /^\[TASK\]\s+(?:scope=[^|]+\|\s*)?task_id=([\w.-]+)(?=\s*\||$)/.exec(text.trimStart())?.[1] ?? null;
   }
   return null;
 }

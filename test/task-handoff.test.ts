@@ -3,7 +3,7 @@ import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { readTask, writeTask } from "../dist/board/store/index.js";
+import { invalidateTaskContext, readTask, readTaskContext, useTaskContext, writeTask } from "../dist/board/store/index.js";
 import { setupHome } from "../dist/runner/index.js";
 import { confirmedCollab } from "./support/collab.ts";
 import { callJson, localFixture, startServer, writeBot, type LaunchCall } from "./support/task-handoff.ts";
@@ -354,6 +354,7 @@ test("API handoff rejects running workers with structured details, repeats acros
   const task = created.json as Record<string, any>;
   const initialOwner = task.roles.find((role: any) => role.role === "owner" && role.active);
   assert.equal(initialOwner.terminalId, "t7201");
+  await useTaskContext(home, initialOwner.terminalId, task.id);
   const runningWorker = {
     id: "worker-1", role: "worker", kind: "bot", name: "helper", workspace: second,
     terminalId: "t7801", ownerEpoch: 1, status: "running", reportToTerminalId: initialOwner.terminalId,
@@ -391,10 +392,14 @@ test("API handoff rejects running workers with structured details, repeats acros
   assert.equal(missingTarget.status, 400, missingTarget.text);
   assert.deepEqual(readTask(home, String(task.id)), before, "failed target validation must preserve ownership");
 
+  assert.equal(readTaskContext(home, initialOwner.terminalId).state, "active");
+  invalidateTaskContext(home, initialOwner.terminalId, null);
+  assert.equal(readTaskContext(home, initialOwner.terminalId).state, "stale");
   const forced = await callJson(info, `/api/tasks/${task.id}/handoff`, {
     method: "POST", body: { handler: "worker-bot", workspace: second, force: true },
   });
   assert.equal(forced.status, 200, forced.text);
+  assert.deepEqual(readTaskContext(home, initialOwner.terminalId), { state: "none" });
   const secondEpoch = forced.json as Record<string, any>;
   assert.equal(secondEpoch.ownerEpoch, 2);
   assert.equal(secondEpoch.cwd, second);
@@ -440,6 +445,7 @@ test("API handoff rejects running workers with structured details, repeats acros
   const failedId = String(failedTask.json.id);
   const failedOwner = failedTask.json.roles.find((role: any) => role.role === "owner" && role.active);
   const failedBefore = readTask(home, failedId);
+  await useTaskContext(home, failedOwner.terminalId, failedId);
   failNext = true;
   concurrentTaskId = failedId;
   const failed = await callJson(info, `/api/tasks/${failedId}/handoff`, {
@@ -447,6 +453,7 @@ test("API handoff rejects running workers with structured details, repeats acros
   });
   assert.equal(failed.status, 502, failed.text);
   assert.equal(failed.json.code, "launch_failed");
+  assert.equal(readTaskContext(home, failedOwner.terminalId).state, "active");
   const failedAfter = readTask(home, failedId);
   assert.equal(failedAfter.ownerEpoch, failedBefore.ownerEpoch);
   assert.equal(failedAfter.status, failedBefore.status);
@@ -466,6 +473,7 @@ test("API handoff rejects running workers with structured details, repeats acros
 
   const done = await callJson(info, `/api/tasks/${failedId}/done`, { method: "POST", body: { result: "closed" } });
   assert.equal(done.status, 200, done.text);
+  assert.deepEqual(readTaskContext(home, failedOwner.terminalId), { state: "none" });
   const handoffDone = await callJson(info, `/api/tasks/${failedId}/handoff`, {
     method: "POST", body: { handler: "worker-bot", workspace: second },
   });

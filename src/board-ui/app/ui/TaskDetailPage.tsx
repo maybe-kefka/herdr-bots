@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState } from "preact/hooks";
+import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import {
   BADGE_BASE, BADGE_TONES, BTN_BASE, BTN_DEFAULT, BTN_PRIMARY, BTN_SM, EMPTY_STATE_COMPACT,
 } from "../../shared/ui/classes.js";
@@ -15,7 +15,8 @@ import { requestTaskDone, requestTaskFollowup, requestTaskRetry } from "../../sh
 import {
   TASK_DELIVERY_LABELS, taskAttachments, taskLaunchFailure, taskOwner, taskOwnerLabel, taskStatusMeta,
 } from "../../entities/task/model.js";
-import type { TaskRecord } from "../../entities/task/types.js";
+import { TaskActivityLabel } from "../../entities/task/TaskActivityLabel.js";
+import type { TaskActivity, TaskRecord } from "../../entities/task/types.js";
 import type { BoardItem } from "../../entities/ask-item/types.js";
 import { buildTimelineItems } from "../../features/task-detail/floors.js";
 import { HandoffPanel } from "../../features/task-detail/HandoffPanel.js";
@@ -24,8 +25,55 @@ import { TaskFloorRow } from "../../features/task-detail/TaskFloorRow.js";
 import { TaskFileLink } from "../../features/task-detail/TaskAttachments.js";
 import { TimelineRow } from "../../features/task-detail/TimelineRow.js";
 
+const READING_COLUMN = "mx-auto w-full max-w-[864px] shrink-0";
+const RETURN_TO_BOTTOM_THRESHOLD = 80;
+
+function useTimelineScroll() {
+  const viewport = useRef<HTMLDivElement>(null);
+  const article = useRef<HTMLElement>(null);
+  const composer = useRef<HTMLDivElement>(null);
+  const [showReturn, setShowReturn] = useState(false);
+
+  useLayoutEffect(() => {
+    const scroll = viewport.current;
+    if (!scroll || !article.current || !composer.current) return;
+    let atBottom = false;
+    const update = () => {
+      const remaining = scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop;
+      atBottom = remaining <= 1; // scrollTop can be fractional while the heights are rounded.
+      setShowReturn(remaining > RETURN_TO_BOTTOM_THRESHOLD);
+    };
+    // Pin the last event while typing or resizing, but keep the reading position when content expands.
+    const layoutObserver = new ResizeObserver(() => {
+      if (atBottom) scroll.scrollTop = scroll.scrollHeight;
+      update();
+    });
+    layoutObserver.observe(scroll);
+    layoutObserver.observe(composer.current);
+    const contentObserver = new ResizeObserver(update);
+    contentObserver.observe(article.current);
+    scroll.addEventListener("scroll", update);
+    update();
+    return () => {
+      layoutObserver.disconnect();
+      contentObserver.disconnect();
+      scroll.removeEventListener("scroll", update);
+    };
+  }, []);
+
+  function returnToBottom() {
+    const scroll = viewport.current;
+    if (!scroll) return;
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    scroll.scrollTo({ top: scroll.scrollHeight, behavior: reducedMotion ? "instant" : "smooth" });
+  }
+
+  return { viewport, article, composer, showReturn, returnToBottom };
+}
+
 export function TaskDetailPage({
   task,
+  activity,
   items,
   sseConnected,
   onBack,
@@ -36,6 +84,7 @@ export function TaskDetailPage({
   onToast,
 }: {
   task: TaskRecord;
+  activity?: TaskActivity;
   items: BoardItem[];
   sseConnected: boolean;
   onBack: () => void;
@@ -46,6 +95,7 @@ export function TaskDetailPage({
   onToast: (message: string, kind?: "ok" | "error") => void;
 }) {
   const draft = useTaskComposer();
+  const timeline = useTimelineScroll();
   const [sending, setSending] = useState(false);
   const [doneBusy, setDoneBusy] = useState(false);
   const [retrying, setRetrying] = useState(false);
@@ -147,7 +197,7 @@ export function TaskDetailPage({
       <TopStrip
         staleBuild={staleBuild}
         tabs={
-          <div class="flex min-w-0 items-center gap-3 max-[640px]:gap-1.5">
+          <div class="flex min-w-0 items-center gap-3 max-[820px]:flex-wrap max-[820px]:gap-y-1 max-[640px]:gap-x-1.5">
             <button
               type="button"
               class="shrink-0 cursor-pointer border-0 bg-transparent p-0 text-[14px] font-semibold text-ink hover:text-accent"
@@ -165,7 +215,7 @@ export function TaskDetailPage({
               <button
                 type="button"
                 data-task-owner-terminal={owner.terminalId ?? ""}
-                class="group inline-flex min-w-0 cursor-pointer items-center gap-1.5 border-0 bg-transparent p-0 text-[12.5px] font-semibold text-ink enabled:hover:text-accent disabled:cursor-default"
+                class="group inline-flex min-w-0 cursor-pointer items-center gap-1.5 max-[820px]:flex-1 border-0 bg-transparent p-0 text-[12.5px] font-semibold text-ink enabled:hover:text-accent disabled:cursor-default"
                 title={terminalTitle}
                 disabled={!owner.terminalId}
                 onClick={() => onOpenTerminal(owner.terminalId)}
@@ -174,7 +224,7 @@ export function TaskDetailPage({
                   name={owner.name}
                   label={terminalTitle}
                   class="rounded-full group-enabled:group-hover:ring-2 group-enabled:group-hover:ring-control"
-                  state={taskStatusToAvatarState(task.status, Boolean(launchFailure))}
+                  state={taskStatusToAvatarState(task.status, Boolean(launchFailure), activity)}
                   size={20}
                 />
                 <span class="font-normal text-muted max-[640px]:hidden">Owner</span>
@@ -184,6 +234,7 @@ export function TaskDetailPage({
                 </span>
               </button>
             ) : <span class="truncate text-[12px] text-muted">{ownerLabel}</span>}
+            {!launchFailure && <TaskActivityLabel task={task} activity={activity} />}
           </div>
         }
         right={!isDone && (
@@ -209,8 +260,8 @@ export function TaskDetailPage({
           </div>
         )}
       />
-      <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain scroll-pt-4 px-[22px] max-[820px]:px-[14px]" data-task-detail-scroll="true">
-        <article class="mx-auto flex w-full max-w-[864px] flex-col gap-4 pt-[26px] pb-7 [overflow-wrap:anywhere] max-[820px]:pt-5">
+      <div ref={timeline.viewport} class="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain scroll-pt-4 px-[22px] pb-3 max-[820px]:px-[14px]" data-task-detail-scroll="true">
+        <article ref={timeline.article} class={`${READING_COLUMN} flex flex-col gap-4 pt-[26px] pb-5 [overflow-wrap:anywhere] max-[820px]:pt-5`}>
           <section>
             <h1 class="m-0 text-[22px] leading-snug font-semibold tracking-[-0.02em] text-ink max-[820px]:text-[20px]" data-task-detail-title="true">{task.title}</h1>
             <div class="mt-1.5 flex flex-wrap items-center gap-2 text-[12px] text-muted">
@@ -344,12 +395,16 @@ export function TaskDetailPage({
             </p>
           ) : null}
         </article>
-      </div>
-      <footer class="shrink-0 border-t border-hairline px-[22px] py-3 max-[820px]:px-[14px]">
-        <div class="mx-auto w-full max-w-[864px]">
+        <div ref={timeline.composer} class={`${READING_COLUMN} sticky bottom-0 z-10 mt-auto rounded-[10px] bg-surface shadow-[0_3px_16px_rgba(17,22,31,0.10)]`}>
+          {timeline.showReturn && (
+            <button type="button" title="回到底部" aria-label="回到底部" onClick={timeline.returnToBottom}
+              class="absolute right-0 bottom-full mb-2 inline-flex size-9 items-center justify-center rounded-full border border-control bg-surface text-ink-secondary shadow-md hover:bg-hover hover:text-ink">
+              <Icon name="chevronDown" size={19} />
+            </button>
+          )}
           <RichTaskComposer draft={draft} disabled={sending} followup={{ ownerLabel, isDone, onSend: submitFollowup }} />
         </div>
-      </footer>
+      </div>
       {imageIndex !== null ? (
         <ImageLightbox images={images} index={imageIndex} onIndexChange={setImageIndex} onClose={() => setImageIndex(null)} />
       ) : null}

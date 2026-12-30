@@ -2,7 +2,9 @@ import { lstatSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { submitTerminalDelivery, type TerminalReceipt } from "../board/hc/terminal-delivery.js";
-import { confirmTaskWorkerReply, isRecord, type TaskWorkerEnvContext } from "../board/store/index.js";
+import {
+  confirmTaskWorkerReply, digestDeliveryId, isRecord, recordTaskWorkerReply, type TaskWorkerEnvContext,
+} from "../board/store/index.js";
 import { cliEntryPath, findHomeDir } from "../workspace/paths.js";
 import {
   incrementInboxSeq, INBOX_SEQ, parseSeq, PROGRESS_SEQ, updateProgressState, type HcTerminalDetail,
@@ -61,6 +63,21 @@ export function submitCollabDelivery({ self, target, message, state, report }: C
     inbox: parseSeq(self.labels[INBOX_SEQ]), progress: parseSeq(self.labels[PROGRESS_SEQ]),
     targetInbox: parseSeq(target.labels[INBOX_SEQ]),
   };
+  if (report?.eventId && target.kind === "agent" && (state === "blocked" || state === "replied")) {
+    const id = digestDeliveryId(report.eventId);
+    const confirmation = {
+      workerId: report.workerId, ownerEpoch: report.ownerEpoch, starter: target.address,
+      eventId: report.eventId, digestId: id, superseded: false,
+    };
+    // The Task commit accepts the report. There is no terminal holder or target inbox receipt yet.
+    if (recordTaskWorkerReply({ ...report.worker, confirmation }, report.outcome, report.body)) {
+      try {
+        const sender = updateProgressState(self.address, state, context.inbox);
+        if (sender.labelError) throw sender.labelError;
+      } catch (error) { console.error(`Warning: report queued, but updating sender progress failed: ${error}`); }
+      return { status: "queued", id, progressSeq: null, targetInboxSeq: null };
+    }
+  }
   const result = submitTerminalDelivery({
     home: findHomeDir()?.home ?? temporaryHome(), entry: cliEntryPath(), sender: self.address,
     target: target.address, pinned: true, message, context,

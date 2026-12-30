@@ -11,6 +11,7 @@ import { ArtifactsWorkspace } from "../../widgets/artifacts-workspace/ArtifactsW
 import { InboxWorkspace } from "../../widgets/inbox-workspace/InboxWorkspace.js";
 import { TasksWorkspace } from "../../widgets/tasks-workspace/TasksWorkspace.js";
 import { TerminalKanban } from "../../widgets/terminal-kanban/TerminalKanban.js";
+import { useTaskActivity } from "../providers/useTaskActivity.js";
 import { TaskDetailPage } from "./TaskDetailPage.js";
 import { WorkspacePage } from "./WorkspacePage.js";
 
@@ -80,12 +81,14 @@ export interface BoardContentProps {
 
 export function BoardContent(props: BoardContentProps) {
   const { view } = props;
+  const activity = useTaskActivity(view === "tasks" ? props.tasks : null, props.terminals);
   const taskScroll = useRef({ feed: 0, window: 0 });
   if (view === "tasks" && props.selectedTask) {
     return (
       <TaskDetailPage
         key={props.selectedTask.id}
         task={props.selectedTask}
+        activity={activity[props.selectedTask.id]}
         items={props.items}
         staleBuild={props.staleBuild}
         sseConnected={props.sseConnected}
@@ -101,6 +104,7 @@ export function BoardContent(props: BoardContentProps) {
     return (
       <TasksWorkspace
         tasks={props.tasks}
+        activity={activity}
         scrollPosition={taskScroll.current}
         onSelectTask={props.onSelectTask}
         filter={props.taskFilter}
@@ -114,12 +118,21 @@ export function BoardContent(props: BoardContentProps) {
     );
   }
   if (isInboxView(view)) {
+    const taskId = props.selected?.taskId;
+    // The task feed belongs to the Board host, even when the task originated elsewhere.
+    const task = taskId && props.selected?.home === props.hostHome
+      ? props.tasks.find(entry => entry.id === taskId)
+      : undefined;
     return (
       <InboxWorkspace
         listHeading={props.listHeading}
         artifacts={props.artifacts}
         listItems={props.listItems}
         selected={props.selected}
+        taskLink={taskId ? {
+          title: task?.title || taskId,
+          open: () => task ? props.onSelectTask(task.id) : props.onToast(`未找到任务 ${taskId}`, "error"),
+        } : null}
         selectedKey={props.selectedKey}
         anchorId={props.anchorId}
         splitFile={props.splitFile}

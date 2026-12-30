@@ -251,19 +251,19 @@ test("bound workers report result or blocked only to their starter and cannot ac
   const secondEnv = fx.workerEnv(String(task.id), secondTarget);
   const blocked = fx.cli(["reply", "--blocked", "Need access", "--json"], secondEnv);
   assert.equal(confirmedCollab(fx.home, blocked).receipt.kind, "blocked");
-  const waiting = readTask(fx.home, String(task.id));
-  assert.equal(waiting.status, "waiting");
-  for (const event of waiting.timeline.filter(event => event.kind === "reply")) {
+  const reported = readTask(fx.home, String(task.id));
+  assert.equal(reported.status, "working");
+  for (const event of reported.timeline.filter(event => event.kind === "reply")) {
     assert.equal(event.delivery, "delivered");
     assert.ok(event.deliveredAt);
     assert.equal(event.terminalId, owner.terminalId);
     assert.ok(fx.fake.logs().some(entry => entry.cmd === "send-delivered" &&
       entry.text.includes(`task_id=${task.id} | event_id=${event.id} | ${event.text}`)));
   }
-  const secondWorker = fx.workersOf(waiting).find((role: any) => role.terminalId === secondTarget);
+  const secondWorker = fx.workersOf(reported).find((role: any) => role.terminalId === secondTarget);
   assert.ok(secondWorker);
   assert.equal(secondWorker.status, "blocked");
-  assert.ok(waiting.timeline.some((event: any) =>
+  assert.ok(reported.timeline.some((event: any) =>
     event.kind === "reply" && event.outcome === "blocked" && event.text === "Need access" && event.workerId === secondWorker.id));
 
   fx.fake.update((state: { terminals: unknown[] }) => {

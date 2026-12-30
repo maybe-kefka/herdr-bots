@@ -29,7 +29,7 @@ The sidebar links `任务`, `收件箱`, `制品`, `终端` and `工作区`. Use
 2. `bots task create --title "..." --handler <name> [--workspace <dir>] [--cwd <dir>]` starts in `working`. Select even `router` explicitly. Specify the source workspace for ambiguous names. Agents see their Tasks by default. Use `bots task ls --all` for all Owners and `--status` to filter.
 3. Humans or the current Owner can borrow with `bots task handoff <handler> --task-id <id> --workspace <defaultWorkspace> --cwd <targetWorkspace>`. Handoff increments `ownerEpoch`. Confirm archiving running Workers with `--force` or in the UI. Use an existing directory in the original, target or registered workspaces outside Bot, Team and runtime directories. Without `--cwd`, a Task at the outgoing workspace root moves to the new Handler root. Other Tasks keep their cwd. Follow-ups and retries retain it. A cwd different from the Handler root gets a fresh terminal. Cross-workspace Bot sessions use `borrowed/`.
 
-In the Task Feed, filter by `全部`/`待审批`/`进行中`/`已完成`. Publishing restores the last valid Handler or selects the first available one. Check the selection before submitting. Open a Task Feed card or `#task=<id>`. Read the description, files and launch diagnostics above the Timeline. Retry failed starts, transfer or close from this page. Click images to zoom, Esc to close and `任务` to return.
+Filter the Task Feed by status. Check the preselected Handler before publishing. Open a card or `#task=<id>` for description, files, launch diagnostics, retry, transfer and close. Cards and headers distinguish offline, awaiting input, active Workers and Owner activity. A busy shared terminal needs evidence to attribute work to a Task. Scroll up for `回到底部` above the floating composer.
 
 Publish and follow up by pasting, dropping or picking files. Scroll the tags horizontally to preview or remove files. Each post accepts six nonempty PNG/JPEG/WebP/GIF, text, Markdown, JSON or PDF files up to 5 MiB each and 8 MiB total. Enter sends a follow-up, Shift+Enter adds a line. Sending reopens a closed Task.
 
@@ -45,7 +45,11 @@ Click an avatar, name or terminal ID for the cross-Task drawer (`GET /api/termin
 
 ### Owner updates
 
-The current Owner can post `Owner 回复` with `bots task reply --task-id <id> --message "<update>"` (status unchanged), deliver via `--result` (working) or report `--blocked` (waiting). `POST /api/tasks/:id/reply` takes the Owner actor and one nonempty outcome.
+On `[TASK_DIGEST]`, resident Owners select each Task with `bots task use <id>` to read new events (`--json` supported). Inspect with `bots task use`, reset with `bots task use --clear`. Selection covers show, reply, handoff, done, Ask and dispatch. Cross-Task delivery or a digest makes it stale. Reselect or pass `--task-id <id>` once. Successful handoff or completion clears the matching selection, even if stale. Read history stays intact. Select reopened Tasks again.
+
+Current Task events arrive directly. Other Tasks retain assignments, follow-ups, Ask answers and Worker reports in their Timelines. Once idle with jobs and deliveries clear, the Owner gets one digest per batch with IDs, titles, counts and types. Individual reminders wait for selection. Reading leaves events pending.
+
+Use `bots task reply --task-id <id> --message "<update>"` for progress needing no reply (status unchanged), `--result` for milestone or final delivery or `--blocked` to escalate. `POST /api/tasks/:id/reply` takes the current Owner and one nonempty outcome. Worker blockers go to the starter for resolution. User waiting covers Owner escalation and all open Asks in this epoch.
 
 All three accept repeated or comma-separated `--ack <eventId>` (API `ackEventIds`, nonempty array). Use `event_id` from assignments, follow-ups, Worker reports or reminders and `resume_event_id` on restart. Malformed IDs fail. Only distinct pending matches count. By default replies and Owner Asks cover confirmed deliveries before this turn. See `bots --skill --all`.
 
@@ -61,7 +65,14 @@ Local delegates with `bots.inbox_seq` above `bots.progress_seq` wait on agents, 
 
 ## Ask, TUI and CLI fallback
 
-Share the `bots ask` URL in direct sessions. Only per-task Owners and running bound Workers in the current epoch inherit `$BOTS_TASK_ID`. A resident Owner uses `bots ask --task-id <id>`. Other delegates escalate to their starter. Inbox and Timeline share one answer. By default `[BOARD_REPLY]` goes to the asker. Workers report `[RESULT]` or `[BLOCKED]` to their starter.
+For required user decisions, choices, approvals and confirmations, send a structured `bots ask`. Share the URL in direct sessions. Per-task Owners and running bound Workers in this epoch inherit `$BOTS_TASK_ID`. Resident Owners use the selection or `bots ask --task-id <id>`. Other delegates escalate to their starter. For a standalone Ask, resident Owners can clear the selection first or use `bots ask --no-task` once. The inbox shares the Timeline answer. Choose `查看任务` to open the linked Task at `#task=<id>`. A notice appears if unavailable. `[BOARD_REPLY]` defaults to the asker. Workers report `[RESULT]` or `[BLOCKED]` to their starter.
+
+Repeat `--field` for `text | textarea | select | multiselect | boolean` or use `--spec`.
+
+```sh
+bots ask --title "Channel" --field "channel:select:Channel:stable,beta:required"
+bots ask --title "Checks" --field "checks:multiselect:Checks:lint,tests:required"
+```
 
 `bots inbox` opens the TUI (`kind=board-link` holds its lease). Offline `bots inbox ls/show/reply` shares storage and delivery claims. `--no-send` only saves. Busy targets or drafts keep Asks `delivering`. Blocked or exited targets cause `delivery_failed`.
 
@@ -71,18 +82,18 @@ Source `src/board-ui/` follows FSD and builds offline into `scripts/assets/board
 
 ### Files and quick launch
 
-`文件` lazily browses roots (`GET /api/fs/tree`) and previews (`GET /api/fs/file`, 2 MiB text/32 MiB images). Expanded dirs declare lease-bound `POST /api/fs/watch` sets over SSE `ready`/`fs` (~200 ms batches, >32 dirs fold to `overflow`, `watchState` shows `watched`/`unwatched-heavy`/`cap-reached`/`unsupported`, SSE close releases refs). Per-home memory SWR honors `ETag`/304; `localStorage` keeps expanded paths and last workspace; previews use a 15-entry LRU. `VisibleTreeRow` virtualizes >80 rows; `ContextMenu` and keyboard shortcuts match context menus. `快捷启动` is a two-column target modal (Bot/Team, mode, cwd worktree picker, optional `--task`, `mode`/`launch`/`--task-id`/`--scope`/`--name`) with live resolve preflight and terminal/async submit; launch opens `TerminalDrawer`; offline tests cover `test/board-fs-offline-ui.test.ts`.
+`文件` uses `GET /api/fs/tree` and `GET /api/fs/file` (2 MiB text/32 MiB images). `POST /api/fs/watch` leases expanded dirs over SSE (`ready`/`fs`, ~200 ms batches, >32 dirs yield `overflow`, states `watched`/`unwatched-heavy`/`cap-reached`/`unsupported`). Disconnect frees leases. Per-home ETag/304 caching, `localStorage` paths/workspace, 15-preview LRU. `VisibleTreeRow` virtualizes >80 rows. `ContextMenu` supports shortcuts. `快捷启动` previews Bot/Team, cwd, worktree, task, mode, launch, scope and name before terminal or async dispatch. Launch opens `TerminalDrawer`. See `test/board-fs-offline-ui.test.ts`.
 
 ### Inbox, terminals and attention
 
 - **Inbox:** views, workspace filter, triage (`j`/`k`), focus forms, delivery receipts, safe Markdown, `#item=<id>` and attachment previews. The connection-badge popover lists leases; a live lease jumps to `运行终端` in `hc tree` and opens its `TerminalDrawer`. Delivering cards mark `看板离线 · 重连中` while SSE drops and clear after reconnect.
-- **Terminals:** `hc tree` with collapsible finished history and `状态列`/`Team / Run` views; infrastructure terminals stay hidden; `批量管理` adds checkboxes, disables remote (`/`) and board items and reports per-item results. The drawer offers `hc connect` streams with observe fallback, copy, `Esc` isolation, interrupt and guarded `kill`/`rm`; transcripts render [session summaries](#execution-steps) with allowlisted Markdown.
+- **Terminals** — `hc tree` groups history by status or Team / Run. `批量管理` excludes remote and Board targets and reports each result. In the drawer, interactive TUIs receive clicks and wheels. Shift-drag selects text. Ordinary shells scroll history. Observe fallback supports copying. Use interrupt, guarded `kill`/`rm` or [session summaries](#execution-steps) with allowlisted Markdown.
 - **Attention:** accents mark pending asks, `delivery_failed`, blocked and `isError`; a `看板已更新，需重启` badge shows when `lifecycle.staleBuild` is true. SSE frames carry `reason: "reset" | "update"`; `requestedAt` fencing drops stale responses overwriting edits.
 
 ## Security, native boundaries and artifacts
 
 Auth exchanges `?token=` for an `HttpOnly; SameSite=Strict` cookie and strips the query while keeping `#item=<id>`. All `/api/*` except `GET /api/health` require cookie/Bearer auth; mutations verify `Origin`/`Sec-Fetch-Site`. Terminal endpoints reject remote addresses, board/link targets and non-live interrupts; `/api/terminals/send` caps text at 8192 chars without a shell. `POST /api/terminals/batch-clean` handles 1–100 selected local ids (children first), protects board terminals and selected live parents with unselected descendants, and never retries unknown outcomes. [Session adapters](adapters.md) verify canonical paths and read up to 8 MiB of entries. File previews enforce whitelist, realpath, 2 MiB/32 MiB caps; `raw=1` uses auth, `nosniff`, `no-store` and sandbox CSP so SVG cannot run scripts. `/api/health` is an unauthenticated read-only probe; restrict `host` accordingly. Artifact APIs require auth + CSRF; state stays inside `.herdr-bots/`.
 
-Native tool boundaries keep scheduling, artifacts and asks inside `bots`: Codex always receives `--disable multi_agent`, Pi excludes native subagent tools, and AGY's `PreToolUse` hook blocks `ask_question`, `schedule`, `run_command` with `IsDaemon: true`, and `write_file`/`edit_file` carrying `ArtifactMetadata`, pointing to `bots ask`, `bots exec` and `bots artifact` while ordinary commands and writes keep their permissions.
+Codex gets `--disable multi_agent`, Pi excludes subagent tools and AGY `PreToolUse` blocks `ask_question`, `schedule`, `run_command` with `IsDaemon: true` and writes carrying `ArtifactMetadata`. Use `bots ask`, `bots exec` and `bots artifact`.
 
 Atomic metadata lives at `.herdr-bots/runtime/board/artifacts/<id>.json` (`0600`/`0700`); local sources keep canonical realpath, HTTP(S) URLs are bookmarks, other schemes rejected; `--name <slug>` is an idempotency key and `rm` removes metadata only. Local artifacts serve zero-copy at `/a/<readToken>/...` with `Content-Security-Policy: sandbox allow-scripts allow-forms`, `nosniff`, `no-referrer`, `no-store`, bounded directory/text (256 KiB)/file (32 MiB) responses and realpath checks rejecting traversal/symlinks without leaking host paths. SSE emits `artifacts` frames; the `制品` view adds filters, delete, sandboxed iframe, lightbox, allowlisted Markdown, bookmarks, download, `#artifact=<id>` links and inline inbox previews.

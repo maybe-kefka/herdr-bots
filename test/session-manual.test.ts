@@ -39,7 +39,23 @@ test("a direct session sees its mode, Board and tools without inapplicable launc
   assert.doesNotMatch(manual({ boardEnabled: false }), /bots (ask|inbox)\b/);
 });
 
-test("Owners see mine by default, explicit task selection for residents and binding only with spawn", () => {
+test("sessions that can ask get structured decision guidance and only residents switch Tasks", () => {
+  for (const taskRole of ["none", "worker", "owner-per-task", "owner-resident"] as const) {
+    const text = manual({ taskRole, audience: taskRole === "worker" ? "delegated" : "top-level" });
+    assert.match(text, /bots ask.*--field.*--spec/);
+    assert.match(text, /\[BOARD_REPLY\]/);
+    assert.equal(text.includes("[TASK_DIGEST]"), taskRole === "owner-resident");
+    assert.equal(text.includes("bots ask --no-task"), taskRole === "owner-resident");
+    assert.equal(text.includes("bots task use <id>"), taskRole === "owner-resident");
+    if (taskRole === "owner-resident") {
+      for (const marker of ["bots task use --clear", "stale", "unread", "--ack <eventId>"]) {
+        assert.ok(text.includes(marker), marker);
+      }
+    }
+  }
+});
+
+test("Owners see mine by default, resident task overrides and binding only with spawn", () => {
   const resident = manual({ taskRole: "owner-resident", taskId: "stale-first-task", canSpawn: true, spawnSummary: "self", mode: "rw" });
   const dedicated = manual({ taskRole: "owner-per-task", taskId: "dedicated-1" });
   for (const text of [resident, dedicated]) {

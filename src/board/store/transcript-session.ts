@@ -4,11 +4,11 @@ import type { LocatedSession, SessionObservability, SessionTerminal } from "../.
 import { isUuidV4 } from "../../types/observability.js";
 import { isInsidePath } from "../../workspace/paths.js";
 import { readSessionFile, readSessionHead } from "../../workspace/session-file.js";
-import { isTaskId, type TaskRecord, type TaskRole } from "../shared/tasks.js";
+import { currentTaskOwner, isTaskId, type TaskRecord, type TaskRole } from "../shared/tasks.js";
 import { isRecord, sameBoardHome } from "./paths.js";
 import { publicTranscript } from "./transcript-public.js";
 import type { BoardTranscript, BoardTranscriptEntry } from "./transcript-types.js";
-import { residentSteps } from "./transcript-resident.js";
+import { latestResidentInbound, residentSteps } from "./transcript-resident.js";
 import { emptyTranscript, TRANSCRIPT_MAX_LIMIT, truncateTranscriptText } from "./transcript-types.js";
 
 export interface SessionObservabilityProvider {
@@ -69,6 +69,14 @@ function taskDelta(entries: BoardTranscriptEntry[], query: string, previous: str
   const stable = pending < 0 ? entries.length : pending;
   const revision = `${hash(entries.length)}.${stable}.${hash(stable)}`;
   return { keep, entries: entries.slice(keep), revision };
+}
+
+function matchesRole(terminal: SessionTerminal, task: TaskRecord, role: TaskRole): boolean {
+  if (role.terminalId !== terminal.address) return false;
+  const { labels } = terminal;
+  const resident = role.role === "owner" && role.session === "resident";
+  if (labels.task !== task.id && !(resident && role.reused && isTaskId(labels.task))) return false;
+  return !resident || (labels.bot === role.name && !!labels["bots.home"] && sameBoardHome(labels["bots.home"], role.workspace));
 }
 
 export class TranscriptStore {
@@ -138,15 +146,23 @@ export class TranscriptStore {
     return emptyTranscript();
   }
 
+  async residentTask(terminal: SessionTerminal, workspaces: readonly string[], tasks: TaskRecord[]): Promise<string | null> {
+    const candidates = tasks.filter(task => {
+      const role = currentTaskOwner(task);
+      return role.session === "resident" && matchesRole(terminal, task, role)
+        && !task.roles.some(other => other.terminalId === terminal.address &&
+          (other.role !== "owner" || other.session !== "resident"));
+    });
+    if (!candidates.length) return null;
+    const { entries } = await this.terminal({ terminal, workspaces, limit: TRANSCRIPT_MAX_LIMIT });
+    return latestResidentInbound(entries, candidates);
+  }
+
   async task(input: TaskRequest) {
     const unavailable = { available: false, cli: null, entries: [] };
     const { task, role, terminal } = input;
-    if (role.terminalId !== terminal.address) return unavailable;
+    if (!matchesRole(terminal, task, role)) return unavailable;
     const resident = role.role === "owner" && role.session === "resident";
-    const { labels } = terminal;
-    if (labels.task !== task.id && !(resident && role.reused && isTaskId(labels.task))) return unavailable;
-    if (resident && (labels.bot !== role.name || !labels["bots.home"] ||
-        !sameBoardHome(labels["bots.home"], role.workspace))) return unavailable;
     try {
       const result = await this.read(input);
       if (!result || "unchanged" in result) return result ?? unavailable;

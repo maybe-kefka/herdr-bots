@@ -12,7 +12,9 @@ import {
 import {
   isTaskId, resolveTaskActor, type TaskActor, type TaskActorResolution, type TaskRecord,
 } from "../shared/tasks.js";
+import { sessionTerminal, TranscriptStore } from "../store/transcript.js";
 import { readJsonBody, sendJson } from "./http.js";
+import { taskActivity } from "./task-activity.js";
 import { BoardServerWorkspaceRoutes } from "./routes-workspace.js";
 
 function stringField(body: Record<string, unknown>, key: string): string | null {
@@ -112,6 +114,8 @@ function parseAttachmentUploads(raw: unknown): TaskAttachmentUpload[] {
 
 // 任务持久事实、所有权与跟进 API：与 bots task CLI 共享同一存储和状态机。
 export abstract class BoardServerTaskRoutes extends BoardServerWorkspaceRoutes {
+  protected readonly transcripts = new TranscriptStore(this.options.sessionProvider);
+
   protected taskCatalogInput(): TaskHandlerCatalogInput {
     const snapshot = this.registry.snapshot();
     return { defaultWorkspace: snapshot.defaultWorkspace, workspaces: snapshot.workspaces };
@@ -132,6 +136,18 @@ export abstract class BoardServerTaskRoutes extends BoardServerWorkspaceRoutes {
   protected async handleTaskApi(
     req: IncomingMessage, res: ServerResponse, url: URL, method: string, pathname: string,
   ): Promise<boolean> {
+    if (pathname === "/api/task-activity" && method === "GET") {
+      const activity = await taskActivity({
+        home: this.home, tasks: listTasks(this.home), snapshot: this.terminalSnapshot,
+        latestInbound: async (terminalId, tasks) => {
+          const raw = await this.lookupUnifiedTerminalOrFallback(terminalId);
+          if (raw?.state !== "live") return null;
+          return this.transcripts.residentTask(sessionTerminal(terminalId, raw), this.workspaces, tasks);
+        },
+      });
+      sendJson(res, 200, activity);
+      return true;
+    }
     if (pathname !== "/api/tasks" && !pathname.startsWith("/api/tasks/")) return false;
     const context = this.taskServiceContext();
     if (pathname === "/api/tasks") {

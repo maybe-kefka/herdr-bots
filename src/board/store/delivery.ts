@@ -6,8 +6,10 @@ import {
 } from "../hc/terminal-delivery.js";
 import type { BoardItem } from "./types.js";
 import { boardItemDeliveryLock, isRecord } from "./paths.js";
-import { isTaskId } from "../shared/tasks.js";
-import { canDeliverTaskEvent, confirmTaskDelivery, type TaskDeliveryContext } from "./task-delivery.js";
+import { currentTaskOwner, isTaskId } from "../shared/tasks.js";
+import { readTaskOrNull } from "./task-storage.js";
+import { digestDeliveryId, invalidateTaskContext, needsTaskDigest } from "./task-context.js";
+import { canDeliverTaskEvent, confirmTaskDelivery, inspectOwnerTarget, type TaskDeliveryContext } from "./task-delivery.js";
 import { acquireFileLock } from "./file-lock.js";
 import { readBoardItem, writeBoardItem, formatBoardReply } from "./items.js";
 
@@ -23,6 +25,7 @@ interface DeliveryOptions {
 }
 
 function finish(home: string, item: BoardItem, receipt: TerminalReceipt): BoardItem {
+  if (receipt.status === "delivered" && item.taskId) invalidateTaskContext(home, receipt.target, item.taskId);
   const now = new Date().toISOString();
   const delivery = {
     id: receipt.id, target: receipt.target || item.delivery.target,
@@ -46,6 +49,17 @@ function reconcile(home: string, id: string, receipt: TerminalReceipt): BoardIte
   } finally { release(); }
 }
 
+function deferOwnerAnswer(home: string, item: BoardItem, { target, env }: { target: string; env: NodeJS.ProcessEnv }): boolean {
+  if (!item.taskId || item.replyTo !== target) return false;
+  const task = readTaskOrNull(home, item.taskId);
+  if (!task || !needsTaskDigest(home, task, target)) return false;
+  const owner = currentTaskOwner(task);
+  const ask = task.timeline.find(event => event.kind === "ask" && event.itemId === item.id);
+  if (ask?.kind !== "ask" || ask.status !== "answered" || ask.askerId !== owner.id) return false;
+  const inspection = inspectOwnerTarget(target, { env });
+  return inspection.status === "available" && inspection.managed;
+}
+
 function claim(home: string, id: string, options: DeliveryOptions): BoardItem {
   const release = acquireFileLock(boardItemDeliveryLock(home, id));
   if (!release) return readBoardItem(home, id);
@@ -65,6 +79,11 @@ function claim(home: string, id: string, options: DeliveryOptions): BoardItem {
       });
     }
     const env = options.env ?? process.env;
+    if (!options.target && !options.retry && deferOwnerAnswer(home, item, { target, env })) {
+      return writeBoardItem(home, {
+        ...item, delivery: { ...previous, id: digestDeliveryId(deliveryId), status: "pending", target },
+      });
+    }
     const result = submitTerminalDelivery({
       home, id: deliveryId, entry: cliEntryPath(), target, message: formatBoardReply(item), env,
       waitMs: 0, timeoutMs: Number(env.BOTS_BOARD_DELIVERY_TIMEOUT_MS), context: { askId: id },

@@ -5,6 +5,8 @@ export const TASKS_PATH = "/api/tasks";
 export const TASK_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
 
 export type TaskStatus = "working" | "waiting" | "done";
+export type TaskActivity =
+  | "failed" | "offline" | "ask" | "worker" | "idle" | "working" | "other" | "shared" | "unknown";
 export type TaskRoleKind = "owner" | "worker";
 export type TaskEventKind =
   | "created" | "owner" | "message" | "reply" | "status" | "done"

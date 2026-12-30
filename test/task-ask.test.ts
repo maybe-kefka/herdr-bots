@@ -538,6 +538,16 @@ async function checkResidentSelection(t: TestContext, online: boolean) {
   const override = await ask("t7800", ["--reply-to", terminal]);
   assert.equal(override.status, 0, override.stderr);
   assert.equal(JSON.parse(override.stdout).item.replyTo, terminal);
+
+  const use = await runCli(["task", "use", second.id, "--json"], home, resident);
+  assert.equal(use.status, 0, use.stderr);
+  assert.equal(JSON.parse(use.stdout).state, "active");
+  const implicitAsk = await ask(terminal);
+  assert.equal(implicitAsk.status, 0, implicitAsk.stderr);
+  assert.equal(JSON.parse(implicitAsk.stdout).item.taskId, second.id);
+  const implicitReply = await reply([]);
+  assert.equal(implicitReply.status, 0, implicitReply.stderr);
+  assert.equal(JSON.parse(implicitReply.stdout).id, second.id);
 }
 
 test("offline per-task owners inherit the task and inbox replies update its timeline", async t => {

@@ -51,7 +51,7 @@ test("combined DECSET parameters drop only mouse modes and keep other private mo
 });
 
 test("mouse tracking sequences split across arbitrary chunk boundaries are still filtered", () => {
-  const raw = "A\x1b[?1000;1006hB\x1b[?1016hC\x1b[?25hD";
+  const raw = "A\x1b[?9h\x1b[?1000;1006hB\x1b[?1016hC\x1b[?25hD";
   for (let split = 1; split < raw.length; split += 1) {
     const result = splitFilter(raw, [split]);
     assert.equal(result.output, "ABC\x1b[?25hD", `split at byte ${split}`);

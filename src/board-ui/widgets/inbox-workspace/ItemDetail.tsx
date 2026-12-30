@@ -17,8 +17,14 @@ const FILE_CHIP = "inline-flex cursor-pointer items-center gap-1.5 rounded-sm bo
 const FILE_CHIP_ACTIVE = "border-line-strong bg-hover text-ink";
 const FILE_CHIP_IDLE = "border-hairline bg-subtle text-ink-secondary hover:border-line-strong hover:bg-surface hover:text-ink";
 
+export interface InboxTaskLink {
+  title: string;
+  open: () => void;
+}
+
 export function ItemDetail({
   item,
+  taskLink,
   draft,
   errors,
   activeFileKey,
@@ -36,6 +42,7 @@ export function ItemDetail({
   onToast,
 }: {
   item: BoardItem;
+  taskLink: InboxTaskLink | null;
   draft: DraftMap;
   errors: ErrorMap;
   activeFileKey: string | null;
@@ -65,7 +72,6 @@ export function ItemDetail({
   const metaParts = [
     item.id,
     baseName(item.home),
-    ...(item.taskId ? [`任务 ${item.taskId}`] : []),
     `${item.bot ?? "-"}${item.team ? ` · ${item.team}${item.runId ? `/${item.runId.slice(0, 8)}` : ""}` : ""}`,
     relativeTime(item.createdAt),
   ];
@@ -90,6 +96,17 @@ export function ItemDetail({
             </button>
           ) : null}
         </div>
+        {taskLink && (
+          <button
+            type="button"
+            class="inline-flex max-w-full cursor-pointer items-center gap-1.5 self-start rounded-md border border-hairline bg-subtle px-2.5 py-1.5 text-[13px] font-medium text-ink-secondary hover:border-line-strong hover:bg-hover hover:text-ink"
+            title={taskLink.title}
+            onClick={taskLink.open}
+          >
+            <span class="truncate">查看任务 · {taskLink.title}</span>
+            <Icon name="arrowUpRight" size={14} />
+          </button>
+        )}
       </header>
 
       {item.summary ? <p class="m-0 max-w-[66ch] text-[14px] leading-[1.7] text-ink-secondary">{item.summary}</p> : null}

@@ -127,7 +127,11 @@ test("session rules include only relevant instructions across roles, modes, Boar
         check("bots ask --task-id", role === "owner-resident");
         check("$BOTS_TASK_ID", role === "worker" || role === "owner-per-task");
         check("bots reply --result", role === "worker" || role === "delegated");
-        check("bots ask", owner || role === "worker" || (role === "direct" && board));
+        const canAsk = owner || role === "worker" || (role === "direct" && board);
+        check("bots ask", canAsk);
+        check("--field", canAsk);
+        check("bots task use <id>", role === "owner-resident");
+        check("[TASK_DIGEST]", role === "owner-resident");
         check("read-only", plan.mode === "ro");
       }
     }

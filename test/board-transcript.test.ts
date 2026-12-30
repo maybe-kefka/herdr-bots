@@ -1,14 +1,20 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { clampTranscriptLimit, TRANSCRIPT_DEFAULT_LIMIT, TRANSCRIPT_MAX_LIMIT } from "../dist/board/store/transcript.js";
-import { parsePiInvocation, resolveRegisteredSessionDir } from "../dist/adapters/pi/session.js";
+import { parsePiInvocation, piObservability, resolveRegisteredSessionDir } from "../dist/adapters/pi/session.js";
+import { readSessionFile, readSessionHead } from "../dist/workspace/session-file.js";
 import { parsePiTranscript, summarizeToolArguments } from "../dist/adapters/pi/transcript.js";
 
 function line(value: unknown): string {
   return JSON.stringify(value);
+}
+
+function message(role: string, content: unknown): string {
+  return line({ type: "message", message: { role, content } });
 }
 
 function sampleJsonl(): string {
@@ -112,7 +118,6 @@ test("Pi JSONL parser extracts metadata, pairs tool calls with results and toler
 });
 
 test("Pi inbound, compaction and malformed records break tool pairing", () => {
-  const message = (role: string, content: unknown) => line({ type: "message", message: { role, content } });
   for (const boundary of [message("system", "[TASK] task_id=b"), message("user", "next"),
     line({ type: "compaction", summary: "" }), "{broken", message("unexpected", "unknown")]) {
     const { entries } = parsePiTranscript([
@@ -199,6 +204,72 @@ function sessionFixture(t: TestContext) {
   mkdirSync(sessionDir, { recursive: true });
   return { root, workspace, sessionDir };
 }
+
+function workerSession(t: TestContext) {
+  const { workspace, sessionDir } = sessionFixture(t);
+  const id = randomUUID();
+  const dir = join(sessionDir, "task-runs", randomUUID());
+  mkdirSync(dir, { recursive: true });
+  const path = join(dir, `sample_${id}.jsonl`);
+  const terminal = {
+    address: "t1", cwd: workspace, createdMs: null, argv: ["pi", "--session-dir", dir, "--session-id", id],
+    labels: { kind: "agent", "bots.cli": "pi", "bots.home": workspace, "bots.launch_id": id },
+  };
+  const context = { workspace, terminal, taskId: "alpha", readHead: readSessionHead };
+  function write(...rows: string[]) {
+    writeFileSync(path, [
+      line({ type: "session", version: 3, id, cwd: workspace }),
+      line({ type: "model_change", provider: "demo", modelId: "sample" }),
+      line({ type: "thinking_level_change", thinkingLevel: "high" }),
+      ...rows,
+    ].join("\n") + "\n");
+  }
+  return { path, context, write };
+}
+
+const task = message("user", [{ type: "text", text: "[TASK] scope=test | task_id=alpha | Inspect" }]);
+
+test("Pi locates and rechecks a worker task after a 45 KiB system message", async t => {
+  const { path, context, write } = workerSession(t);
+  write(message("system", "x".repeat(45 * 1024)), task, message("assistant", "Inspecting"));
+  const location = await piObservability.locateSession(context);
+  assert.ok(location);
+  assert.equal(location.path, path);
+  const file = readSessionFile(location);
+  assert.ok(file);
+  const transcript = await piObservability.parseSession({ ...context, file, limit: 60 });
+  assert.equal(transcript.available, true);
+  assert.equal(transcript.entries.at(-1)?.text, "Inspecting");
+});
+
+test("Pi uses the first user envelope after system and developer instructions", async t => {
+  const { path, context, write } = workerSession(t);
+  const system = message("system", "[TASK] task_id=other");
+  const developer = message("developer", [{ type: "text", text: "Instructions" }]);
+  write(system, developer, task);
+  assert.equal((await piObservability.locateSession(context))?.path, path);
+  write(system, developer, message("user", "[TASK] task_id=other"), task);
+  assert.equal(await piObservability.locateSession(context), null);
+});
+
+test("Pi declines incomplete or untrusted worker prefixes even with a later matching task", async t => {
+  const { context, write } = workerSession(t);
+  for (const row of [
+    "{", line({ type: "message" }), message("assistant", "Started"), message("toolResult", "Output"),
+    message("unexpected", "Unknown"), message("user", "Hello"), message("user", [{ type: "image" }]),
+    message("system", null), message("developer", [{ type: "toolCall" }]),
+    line({ type: "compaction" }), line({ type: "session" }), line({ type: "unexpected" }),
+  ]) {
+    write(message("system", "Instructions"), row, task);
+    assert.equal(await piObservability.locateSession(context), null, row);
+  }
+});
+
+test("Pi requires the complete first user record inside the 128 KiB verification window", async t => {
+  const { context, write } = workerSession(t);
+  write(message("system", "x".repeat(45 * 1024)), message("user", `[TASK] task_id=alpha | ${"y".repeat(90 * 1024)}`));
+  assert.equal(await piObservability.locateSession(context), null);
+});
 
 test("Pi invocation parsing unwraps Unix and Windows launch-level env wrappers", () => {
   const envJson = JSON.stringify({ FOO: "bar", PATH: "/usr/bin" });

@@ -22,6 +22,7 @@ export interface SessionRules {
 const headings = {
   core: "Responsiveness",
   native: "Native tool boundaries",
+  ask: "User decisions",
   directBoard: "Direct Board interaction",
   spawn: "Delegation",
   owner: "Task Owner",

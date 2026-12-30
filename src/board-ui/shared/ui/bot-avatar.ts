@@ -1,6 +1,7 @@
 import {
   COLORS, SHAPES, type ColorId, type Frame, type Shape, type ShapeId, type StateId,
 } from "@meowsora/bloub-core";
+import type { TaskActivity } from "../../../board/shared/tasks.js";
 
 export type BotAvatarState =
   | "static"
@@ -110,11 +111,12 @@ export function terminalGroupToAvatarState(group: string | null | undefined, sta
   return "idle";
 }
 
-export function taskStatusToAvatarState(status: string, hasFailure = false): BotAvatarState {
-  if (hasFailure) return "error";
-  if (status === "working") return "working";
-  if (status === "waiting") return "attention";
-  return "finished";
+export function taskStatusToAvatarState(status: string, hasFailure = false, activity?: TaskActivity): BotAvatarState {
+  if (status === "done") return "finished";
+  if (hasFailure || activity === "offline" || activity === "failed") return "error";
+  if (activity === "ask" || (!activity && status === "waiting")) return "attention";
+  if (activity === "working" || activity === "idle") return activity;
+  return "static";
 }
 
 const BODY_RADIUS = 36;

@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
+import { parseFieldSpec, validateFields } from "../dist/board/store/index.js";
 import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
 
 const skill = join(PACKAGE_ROOT, "skills", "herdr-bots");
@@ -16,13 +17,28 @@ const guides = {
   "Board guide": read(skill, "references", "board.md"),
 };
 
+test("packaged ask help lists all field types and gives usable single and multiple choices", () => {
+  const help = spawnSync(process.execPath, [join(skill, "scripts", "bots.mjs"), "ask", "--help"], { encoding: "utf8" });
+  assert.equal(help.status, 0, help.stderr);
+  const option = help.stdout.split("--field <spec>")[1]?.split("--spec")[0] ?? "";
+  for (const type of ["text", "textarea", "select", "multiselect", "boolean"]) {
+    assert.match(option, new RegExp(`\\b${type}\\b`));
+  }
+  const examples = Array.from(help.stdout.matchAll(/--field "([^"]+)"/g), match => parseFieldSpec(match[1]));
+  const fields = validateFields(examples);
+  for (const type of ["select", "multiselect"]) {
+    assert.ok(fields.some(field => field.type === type && (field.options?.length ?? 0) >= 2), type);
+  }
+});
+
 test("published task guides explain Owner updates and where to diagnose a missed response", () => {
   for (const [label, text] of Object.entries({
     ...guides,
     "README.md": read(PACKAGE_ROOT, "README.md"),
     "README.en.md": read(PACKAGE_ROOT, "README.en.md"),
   })) {
-    for (const marker of ["bots task reply --task-id <id> --message", "[TASK_FOLLOWUP]", "#task=<id>", "ownerTasks", "event_id", "--ack <eventId>"]) {
+    for (const marker of ["bots task reply --task-id <id> --message", "[TASK_FOLLOWUP]", "#task=<id>", "ownerTasks", "event_id", "--ack <eventId>",
+      "bots task use <id>", "[TASK_DIGEST]", "stale", "bots task use --clear", "bots ask --no-task", "查看任务", "--field", "--result"]) {
       assert.ok(text.includes(marker), `${label} missing ${marker}`);
     }
   }
@@ -65,6 +81,8 @@ test("Supervisor acknowledges assignments and follow-ups before formal delivery"
     assert.match(rules, /\[TASK_FOLLOWUP\].*bots task reply --task-id <id> --message/);
     assert.match(rules, /bots task reply --task-id <id> --result/);
     assert.match(rules, /event_id.*--ack <eventId>/);
+    assert.match(rules, /\[TASK_DIGEST\].*bots task use <id>/);
+    assert.match(rules, /bots ask.*--field/);
   }
 });
 

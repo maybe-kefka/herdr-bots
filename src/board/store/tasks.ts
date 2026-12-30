@@ -151,14 +151,15 @@ export function addUserFollowup(
 export function reopenTaskRecord(task: TaskRecord): TaskRecord {
   if (task.status !== "done") return task;
   const { doneAt: _clearedDoneAt, ...rest } = task;
-  return transitionStatus(rest, "working");
+  return transitionStatus(archiveWorkerBlocks(rest), activeStatus(rest));
 }
 
 export function resumeOwnerRecord(
   task: TaskRecord, terminalId: string | null, options: { reused?: boolean; error?: string; eventId?: string; deliveryId?: string } = {},
 ): { task: TaskRecord; event: TaskOwnerEvent } {
-  const owner = currentTaskOwner(task);
-  const roles: TaskRole[] = task.roles.map(role => {
+  const active = terminalId && !options.error ? settleWorkerBlocks(task) : task;
+  const owner = currentTaskOwner(active);
+  const roles: TaskRole[] = active.roles.map(role => {
     if (role.role !== "owner" || !role.active) return role;
     return { ...role, terminalId, reused: options.reused === true ? true : undefined };
   });
@@ -167,10 +168,7 @@ export function resumeOwnerRecord(
     terminalId, deliveryId: options.deliveryId, offline: true, reused: options.reused === true,
     ...(options.error ? { error: options.error } : {}),
   });
-  return {
-    task: { ...task, roles, timeline: [...task.timeline, event], updatedAt: nowIso() },
-    event,
-  };
+  return { task: withEvent(active, event, { roles }), event };
 }
 
 export function alreadyRecordedFailure(task: TaskRecord, epoch: number, terminalId: string): boolean {
@@ -221,6 +219,31 @@ export function attachOwnerTerminal(task: TaskRecord, terminalId: string, reused
   return { ...task, roles, updatedAt: nowIso() };
 }
 
+function archiveWorkers(task: TaskRecord, matches: (worker: TaskWorkerRole) => boolean): TaskRecord {
+  const now = nowIso();
+  const events: TaskTimelineEvent[] = [];
+  const roles = task.roles.map((role): TaskRole => {
+    if (role.role !== "worker" || role.ownerEpoch !== task.ownerEpoch || !matches(role)) return role;
+    events.push({
+      id: newEventId(), taskId: task.id, at: now, kind: "worker", action: "archived",
+      workerId: role.id, ownerEpoch: role.ownerEpoch, name: role.name, workspace: role.workspace,
+      status: "archived",
+    });
+    return { ...role, status: "archived", endedAt: role.endedAt ?? now };
+  });
+  return events.length ? { ...task, roles, timeline: [...task.timeline, ...events], updatedAt: now } : task;
+}
+
+function archiveWorkerBlocks(task: TaskRecord, workerId?: string): TaskRecord {
+  return archiveWorkers(task, worker => worker.status === "blocked" && (workerId === undefined || worker.id === workerId));
+}
+
+export function settleWorkerBlocks(task: TaskRecord, workerId?: string): TaskRecord {
+  if (task.status === "done") return task;
+  const next = archiveWorkerBlocks(task, workerId);
+  return next === task ? task : reconcileTaskWait(next);
+}
+
 export interface HandoffOptions {
   readonly task: TaskRecord;
   readonly target: TaskOwnerSeed;
@@ -248,24 +271,9 @@ export function planHandoffTaskRecord(options: HandoffOptions): TaskRecord {
   const now = nowIso();
   const current = currentTaskOwner(task);
   const nextEpoch = task.ownerEpoch + 1;
-  const roles: TaskRole[] = [];
-  const archivedEvents: TaskTimelineEvent[] = [];
-  for (const role of task.roles) {
-    if (role.role === "owner") {
-      roles.push(role.active ? { ...role, active: false, endedAt: now } : role);
-      continue;
-    }
-    if (role.role === "worker" && role.ownerEpoch === task.ownerEpoch && role.status === "running" && options.force) {
-      roles.push({ ...role, status: "archived", endedAt: now });
-      archivedEvents.push({
-        id: newEventId(), taskId: task.id, at: now, kind: "worker", action: "archived",
-        workerId: role.id, ownerEpoch: role.ownerEpoch, name: role.name, workspace: role.workspace,
-        status: "archived",
-      });
-      continue;
-    }
-    roles.push(role);
-  }
+  const archived = archiveWorkers(task, worker => worker.status === "running" || worker.status === "blocked");
+  const roles = archived.roles.map(role => role.role === "owner" && role.active
+    ? { ...role, active: false, endedAt: now } : role);
   const newOwner: TaskOwnerRole = {
     id: `owner-${nextEpoch}`, role: "owner", epoch: nextEpoch, name: target.name,
     workspace: target.workspace, session: target.session, terminalId: target.terminalId ?? null,
@@ -284,7 +292,7 @@ export function planHandoffTaskRecord(options: HandoffOptions): TaskRecord {
     terminalId: current.terminalId, previousEpoch: nextEpoch, previousName: target.name,
   };
   const nextStatus: TaskStatus = "working";
-  return transitionStatus(task, nextStatus, [...archivedEvents, handoffEvent, detachedEvent], {
+  return transitionStatus(archived, nextStatus, [handoffEvent, detachedEvent], {
     ownerEpoch: nextEpoch, roles, cwd: options.cwd,
   });
 }
@@ -320,6 +328,32 @@ export function addOwnerMessage(task: TaskRecord, message: string, ackEventIds: 
   });
 }
 
+function currentTerm(task: TaskRecord) {
+  const handoff = task.timeline.findIndex(event => event.kind === "owner" && event.epoch === task.ownerEpoch && event.action === "handoff");
+  return task.timeline.slice(handoff + 1);
+}
+
+function activeStatus(task: TaskRecord): TaskStatus {
+  const term = currentTerm(task);
+  const hasOpenAsk = term.some(event => event.kind === "ask" && event.status !== "answered");
+  if (hasOpenAsk) return "waiting";
+  // A Worker report can follow an explicit escalation, including in pre-upgrade timelines.
+  for (let index = term.length - 1; index >= 0; index--) {
+    const event = term[index];
+    if (event.kind === "done") break;
+    if (event.kind === "reply" && !event.workerId && event.epoch === task.ownerEpoch) {
+      return event.outcome === "blocked" ? "waiting" : "working";
+    }
+  }
+  return "working";
+}
+
+export function reconcileTaskWait(task: TaskRecord): TaskRecord {
+  if (task.status === "done") return task;
+  const status = activeStatus(task);
+  return status === task.status ? task : transitionStatus(task, status);
+}
+
 export function applyTaskReply(task: TaskRecord, input: Omit<ReplyInput, "task" | "home">): TaskRecord {
   const { outcome } = input;
   const text = taskReplyText(task, input.text);
@@ -328,8 +362,8 @@ export function applyTaskReply(task: TaskRecord, input: Omit<ReplyInput, "task" 
     outcome, text, epoch: task.ownerEpoch, name: input.actorName,
     ...(input.workerId ? { workerId: input.workerId } : { ackEventIds: input.ackEventIds ?? [] }),
   };
-  const nextStatus: TaskStatus = outcome === "blocked" ? "waiting" : "working";
-  return transitionStatus(task, nextStatus, [event]);
+  const next = withEvent(input.workerId ? task : archiveWorkerBlocks(task), event);
+  return reconcileTaskWait(next);
 }
 
 export function doneTaskRecord(input: {
@@ -377,11 +411,12 @@ export function recordTaskWorker(home: string, task: TaskRecord, worker: TaskWor
 export function assignWorker(task: TaskRecord, worker: TaskWorkerRole): TaskRecord {
   if (task.status === "done") throw new TaskStoreError("Task is already done", 409, "done");
   if (task.roles.some(role => role.id === worker.id)) throw new TaskStoreError(`Worker already exists: ${worker.id}`, 409);
-  return withEvent(task, {
+  const active = worker.status === "running" && worker.ownerEpoch === task.ownerEpoch ? settleWorkerBlocks(task) : task;
+  return withEvent(active, {
     id: newEventId(), taskId: task.id, at: nowIso(), kind: "worker", action: "assigned",
     workerId: worker.id, ownerEpoch: worker.ownerEpoch, name: worker.name,
     workspace: worker.workspace, status: worker.status,
-  }, { roles: [...task.roles, worker] });
+  }, { roles: [...active.roles, worker] });
 }
 
 export function appendTaskAskEvent(home: string, task: TaskRecord, itemId: string, itemHome?: string): TaskRecord {
@@ -393,14 +428,14 @@ export function openTaskAsk(
 ): TaskRecord {
   if (task.status === "done") throw new TaskStoreError("Task is already done", 409, "done");
   if (task.timeline.some(event => event.kind === "ask" && event.itemId === itemId)) return task;
+  const byOwner = typeof source === "object" && source.askerId === currentTaskOwner(task).id;
   const event: TaskTimelineEvent = {
     id: newEventId(), taskId: task.id, at: nowIso(), kind: "ask", itemId, status: "open",
     previousStatus: task.status,
     ...(typeof source === "string" ? { home: source } : source),
-    ...(typeof source === "object" && source.askerId === currentTaskOwner(task).id
-      ? { ackEventIds: source.ackEventIds ?? [] } : {}),
+    ...(byOwner ? { ackEventIds: source.ackEventIds ?? [] } : {}),
   };
-  return transitionStatus(task, "waiting", [event]);
+  return transitionStatus(byOwner ? archiveWorkerBlocks(task) : task, "waiting", [event]);
 }
 
 export function markTaskAskAnswered(home: string, task: TaskRecord, itemId: string): TaskRecord {
@@ -408,11 +443,9 @@ export function markTaskAskAnswered(home: string, task: TaskRecord, itemId: stri
 }
 
 export function answerTaskAsk(task: TaskRecord, itemId: string): TaskRecord {
-  let resumeStatus: TaskStatus | undefined;
   let changed = false;
   const timeline = task.timeline.map(event => {
     if (event.kind !== "ask" || event.itemId !== itemId) return event;
-    if (event.previousStatus && event.previousStatus !== "waiting") resumeStatus = event.previousStatus;
     if (event.status === "answered") return event;
     changed = true;
     return { ...event, status: "answered" as const };
@@ -420,16 +453,8 @@ export function answerTaskAsk(task: TaskRecord, itemId: string): TaskRecord {
   if (!changed) return task;
   const base: TaskRecord = { ...task, timeline, updatedAt: nowIso() };
   // An older Ask can still be answered in the inbox, but only this term's Asks can resume it.
-  const handoff = timeline.findIndex(event => event.kind === "owner" && event.epoch === task.ownerEpoch && event.action === "handoff");
-  const term = timeline.slice(handoff + 1);
-  if (!term.some(event => event.kind === "ask" && event.itemId === itemId)) return base;
-  const hasOpenAsk = term.some(event => event.kind === "ask" && event.status !== "answered");
-  const blockedWorker = task.roles.some(role =>
-    role.role === "worker" && role.ownerEpoch === task.ownerEpoch && role.status === "blocked");
-  if (task.status === "waiting" && !hasOpenAsk && !blockedWorker) {
-    return transitionStatus(base, resumeStatus ?? "working", []);
-  }
-  return base;
+  if (!currentTerm(base).some(event => event.kind === "ask" && event.itemId === itemId)) return base;
+  return reconcileTaskWait(base);
 }
 
 export function taskStorePath(home: string, id: string): string {

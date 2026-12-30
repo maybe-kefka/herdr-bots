@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { bindTaskWorker, recordTaskWorkerReply, taskPromptText, taskStorePath } from "../dist/board/store/index.js";
+import { bindTaskWorker, recordTaskWorkerReply, taskPromptText, taskStorePath, useTaskContext } from "../dist/board/store/index.js";
 import { buildLaunchPlan } from "../dist/runner/index.js";
 import type { TaskRecord } from "../dist/board/shared/tasks.js";
 import { waitFor as waitForResponse } from "./support/board-server.ts";
@@ -435,6 +435,40 @@ test("a reused resident exposes only the selected task's turns, metadata and del
   const repeat = await api(fixture, `${path}&limit=1&revision=${single.json.revision}`);
   assert.equal(repeat.json.truncated, true, "a repeated step can change the task's truncation state");
   assert.notEqual(repeat.json.revision, single.json.revision);
+});
+
+test("working resident activity uses only the latest verified Pi inbound and returns no session content", async t => {
+  const fixture = await createOfflineUi(t, { launchTerminal });
+  setupHandlers(fixture);
+  const create = (title: string) => createTask(fixture, { title, handler: "supervisor", workspace: fixture.work });
+  const first = await create("Private first");
+  const second = await create("Private second");
+  fixture.fake.update(state => {
+    state.terminals.find(entry => entry.address === "t9911").status.state = "working";
+  });
+  const append = piSession(fixture, "t9911")(first.id);
+  const path = "/api/task-activity";
+  const check = async (a: string, b: string) => assert.deepEqual((await api(fixture, path)).json, {
+    [first.id]: a, [second.id]: b,
+  });
+  await waitForResponse(() => api(fixture, "/api/terminals?scope=all"),
+    response => response.json.terminals.some(entry => entry.address === "t9911" && entry.status === "working"
+      && entry.labels.task === first.id));
+  await check("working", "other");
+  const inbound = taskPromptText({ task: second, taskDir: "/tasks/second", eventId: second.timeline[1].id });
+  for (const boundary of [
+    "[TASK_DIGEST] | task_id=" + first.id, "ordinary prompt", inbound + "x".repeat(25000),
+    `[TASK] | task=${first.id} | event_id=${second.timeline[1].id}`,
+  ]) {
+    append("user", inbound);
+    append("assistant", "Private second response");
+    await check("other", "working");
+    append("user", boundary);
+    await check("shared", "shared");
+  }
+  append("user", inbound);
+  await useTaskContext(fixture.work, "t9911", first.id);
+  await check("working", "other");
 });
 
 test("resident queries require one task and role and reject conflicting launch evidence", async t => {

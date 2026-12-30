@@ -424,13 +424,15 @@ test("board UI terminal drawer supports interactive mode, clipboard fallback and
 
   assert.match(boardTsconfig, /"src\/board\/shared\/terminal-stream\.ts"/);
   assert.match(engineSource, /from "\.\.\/\.\.\/shared\/lib\/clipboard\.js"/);
-  assert.match(streamSource, /filterMouseTrackingBytes/);
+  assert.match(streamSource, /if \(!interactiveActiveRef\.current\) \{\s*const filtered = filterMouseTrackingBytes/);
+  assert.match(engineSource, /term\.onBinary\(/);
+  assert.match(engineSource, /term\.modes\.mouseTrackingMode !== "none"/);
   assert.match(streamSource, /filterMouseTrackingText/);
   assert.match(helpersSource, /findLastContentRow/);
   assert.match(helpersSource, /resolveScrollTargetRow/);
   assert.match(helpersSource, /paddingTop:\s*padding\.paddingTop/);
   assert.match(helpersSource, /paddingBottom:\s*padding\.paddingBottom/);
-  assert.match(streamCore, /MOUSE_TRACKING_MODES: readonly number\[\] = \[1000, 1002, 1003, 1006, 1015, 1016\]/);
+  assert.match(streamCore, /MOUSE_TRACKING_MODES: readonly number\[\] = \[9, 1000, 1002, 1003, 1006, 1015, 1016\]/);
 
   assert.match(streamSource, /modeQuery = modePref === "interactive" \? "interactive" : "observe"/);
   assert.match(streamSource, /const sizeQuery = modeQuery === "interactive" \? `&cols=\$\{initialCols\}&rows=\$\{initialRows\}` : ""/);

@@ -6,7 +6,7 @@ import type {
   BoardWorkspaceEntry, BoardWorkspacesPayload, WorkspaceBrowsePayload, WorkspaceCatalogPayload,
 } from "../../../board/shared/catalog.js";
 import type { QuickLaunchPreviewResult, QuickLaunchReceipt } from "../../../board/shared/launch.js";
-import type { TaskRecord } from "../../../board/shared/tasks.js";
+import type { TaskActivity, TaskRecord } from "../../../board/shared/tasks.js";
 import type { TaskHandlerCatalogPayload } from "../../../board/shared/task-handlers.js";
 
 export type {
@@ -38,6 +38,10 @@ export interface CreateBoardTaskRequest {
 
 export function fetchTaskHandlerCatalog(): Promise<TaskHandlerCatalogPayload> {
   return api<TaskHandlerCatalogPayload>("/api/task-handlers");
+}
+
+export function fetchTaskActivity() {
+  return api<Record<string, TaskActivity>>("/api/task-activity");
 }
 
 export function fetchTasks(): Promise<{ tasks: TaskRecord[] }> {

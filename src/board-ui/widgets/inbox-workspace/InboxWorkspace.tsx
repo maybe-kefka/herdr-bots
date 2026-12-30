@@ -4,7 +4,7 @@ import type { ArtifactView } from "../../entities/artifact/types.js";
 import { EMPTY_STATE, SPLIT_VIEWPORT } from "../../shared/ui/classes.js";
 import type { DraftMap, ErrorMap } from "../../features/ask-form/model.js";
 import { TriageList } from "./TriageList.js";
-import { ItemDetail } from "./ItemDetail.js";
+import { ItemDetail, type InboxTaskLink } from "./ItemDetail.js";
 import { FileSplitPane } from "./FileSplitPane.js";
 
 export function InboxWorkspace({
@@ -12,6 +12,7 @@ export function InboxWorkspace({
   listItems,
   artifacts,
   selected,
+  taskLink,
   selectedKey,
   anchorId,
   splitFile,
@@ -35,6 +36,7 @@ export function InboxWorkspace({
   listItems: BoardItem[];
   artifacts: ArtifactView[];
   selected: BoardItem | null;
+  taskLink: InboxTaskLink | null;
   selectedKey: string | null;
   anchorId: string | null;
   splitFile: SplitFile | null;
@@ -74,6 +76,7 @@ export function InboxWorkspace({
           {selected
             ? <ItemDetail
                 item={selected}
+                taskLink={taskLink}
                 draft={drafts(`${selected.home}|${selected.id}`)}
                 errors={errors(`${selected.home}|${selected.id}`)}
                 activeFileKey={splitFile ? splitFile.key : null}

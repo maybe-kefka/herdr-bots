@@ -186,7 +186,7 @@ function findReusableResidentTerminal(options: TaskLaunchOptions) {
     const inspection = inspectOwnerTarget(owner.terminalId, options);
     if (inspection.status === "offline") continue;
     if (inspection.status === "failed") return { ok: false, terminalId: null, reused: false, error: inspection.error };
-    return { ok: true, terminalId: owner.terminalId, reused: true };
+    return { ok: true, terminalId: owner.terminalId, reused: true, managed: inspection.managed };
   }
   return null;
 }
@@ -209,7 +209,7 @@ interface TaskLaunchOptions {
 }
 
 export async function launchTaskOwner(options: TaskLaunchOptions): Promise<{
-  ok: boolean; terminalId: string | null; reused: boolean; watcher?: string | null; error?: string;
+  ok: boolean; terminalId: string | null; reused: boolean; managed?: boolean; watcher?: string | null; error?: string;
 }> {
   const env = options.env ?? process.env;
   ensureTaskDir(options.home, options.task.id);

@@ -1,4 +1,4 @@
-export const MOUSE_TRACKING_MODES: readonly number[] = [1000, 1002, 1003, 1006, 1015, 1016];
+export const MOUSE_TRACKING_MODES: readonly number[] = [9, 1000, 1002, 1003, 1006, 1015, 1016];
 const MOUSE_TRACKING_SET = new Set(MOUSE_TRACKING_MODES);
 
 const ESC = 0x1b;

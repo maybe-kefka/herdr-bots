@@ -129,7 +129,7 @@ export function executeReply(options: ReplyOptions): ReplyReceipt {
     self, target, message, state: kind === "blocked" ? "blocked" : "replied",
     report: workerBinding && workerContext ? {
       worker: workerContext, workerId: workerBinding.worker.id, ownerEpoch: workerBinding.worker.ownerEpoch,
-      outcome: kind, body, eventId,
+      outcome: kind, body: appendRefs(body, files), eventId,
     } : undefined,
   });
   return {

@@ -7,19 +7,9 @@ import { acquireFileLock } from "./file-lock.js";
 import {
   atomicWriteJson, boardPaths, boardTaskDir, boardTaskFile, boardTaskFilesDir, isDirectory, readJsonFile,
 } from "./paths.js";
-
-export class TaskStoreError extends Error {
-  readonly statusCode: number;
-  readonly code: string | undefined;
-  readonly details: Record<string, unknown> | undefined;
-  constructor(message: string, statusCode = 400, code?: string, details?: Record<string, unknown>) {
-    super(message);
-    this.name = "TaskStoreError";
-    this.statusCode = statusCode;
-    this.code = code;
-    this.details = details;
-  }
-}
+import { commitWithContextDetach } from "./task-context-storage.js";
+import { TaskStoreError } from "./task-store-error.js";
+export { TaskStoreError } from "./task-store-error.js";
 
 export function ensureTaskDir(home: string, id: string): string {
   if (!isTaskId(id)) throw new TaskStoreError(`Invalid task id "${id}"`, 400);
@@ -165,7 +155,12 @@ function transact<T>(
     const task = validated(next.task);
     if (task.id !== id) throw new TaskStoreError("Task id changed during commit", 409);
     if (!current) ensureTaskDir(home, id);
-    atomicWriteJson(path, task, 0o600);
+    const persist = () => atomicWriteJson(path, task, 0o600);
+    if (current && current.status !== "done" && (task.status === "done" || task.ownerEpoch !== current.ownerEpoch)) {
+      commitWithContextDetach(home, current, persist);
+    } else {
+      persist();
+    }
     return { task, value: next.value };
   } finally {
     release?.();

@@ -5,7 +5,9 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import test, { type TestContext } from "node:test";
 import { readTerminalDelivery } from "../dist/board/hc/terminal-delivery.js";
-import { addUserFollowup, readTask } from "../dist/board/store/index.js";
+import { OwnerNudges } from "../dist/board/server/liveness-owner.js";
+import { toTerminal } from "../dist/board/server/liveness-state.js";
+import { addUserFollowup, readTask, useTaskContext } from "../dist/board/store/index.js";
 import { callJson, localFixture, startServer } from "./support/task-handoff.ts";
 
 function fixture(t: TestContext) {
@@ -145,7 +147,7 @@ test("probe failure, blocked and ambiguous sends keep the existing Owner", async
   assert.ok(last?.kind === "message" && last.error?.includes("unknown"));
 });
 
-test("resident assignment and handoff queue their own events on the same busy terminal", async t => {
+test("without an explicit selection a busy resident gets one digest for assignment and handoff", async t => {
   const fx = fixture(t);
   const resident = await fx.create();
   const old = await fx.create("router");
@@ -165,13 +167,24 @@ test("resident assignment and handoff queue their own events on the same busy te
   }
   assert.equal(fx.sends().length, 0);
   fx.change(target, { status: "idle" });
-  await eventually(() => [second, next].every(task => readTask(fx.home, task.id).timeline.some(item =>
-    item.kind === "owner" && item.epoch === task.ownerEpoch && item.delivery === "delivered")));
-  assert.deepEqual(fx.sends().map(send => send.target), [target, target]);
+  const nudges = new OwnerNudges(9000, () => [fx.home]);
+  const tick = () => nudges.tick([fx.home], {
+    terminals: fx.fake.readState().terminals.map(raw => toTerminal(raw)), items: [], targets: new Set(),
+  }, Date.now());
+  assert.deepEqual(tick(), []);
+  const labels = fx.fake.readState().terminals.find(terminal => terminal.address === target).labels;
+  fx.change(target, { status: "idle", labels: { ...labels, delivery: "sent" } });
+  const notices = tick();
+  assert.equal(notices.length, 1);
+  await nudges.deliver(notices[0], fx.fake.env(process.env), new AbortController().signal);
+  assert.deepEqual(fx.sends().map(send => send.target), [target]);
+  assert.match(fx.sends()[0].text, /^\[TASK_DIGEST\]/);
   for (const task of [second, next]) {
     const assignment = readTask(fx.home, task.id).timeline.findLast(event => event.kind === "owner" && event.epoch === task.ownerEpoch);
-    assert.ok(assignment?.kind === "owner" && assignment.deliveredAt);
-    assert.ok(fx.sends().some(send => send.text.includes(`event_id=${assignment.id} |`)));
+    assert.ok(assignment?.kind === "owner" && !assignment.deliveredAt);
+    assert.ok(fx.sends()[0].text.includes(`task_id=${task.id}`));
+    const { unread } = await useTaskContext(fx.home, target, task.id);
+    assert.deepEqual(unread.map(event => event.eventId), [assignment.id]);
   }
   assert.equal(fx.launches(), launches);
 });

@@ -12,9 +12,13 @@ Keep this session responsive.
 
 Do not use native subagents, swarms or workflows (Codex multi_agent, Pi subagent tools, AGY invoke_subagent/define_subagent/run_workflow/swarm), daemons or schedulers (AGY schedule or IsDaemon run_command), native artifact writers (AGY ArtifactMetadata writes) or ask popups (AGY ask_question). Use `bots artifact add <path-or-url>` for previews.
 
+## User decisions
+
+When progress requires a user decision, choice, approval or confirmation, always use `bots ask` with structured fields (`--field` or `--spec`). Give explicit options when possible. Wait for `[BOARD_REPLY]` before the dependent step. See `bots ask --help` for examples.
+
 ## Direct Board interaction
 
-Prefer `bots ask` for structured choices, forms, approvals or decisions blocking parallel work. Send the direct URL and await `[BOARD_REPLY]`. Without a browser use `bots inbox ls/show/reply`. Bare `bots inbox` opens the terminal TUI.
+Share the direct Ask URL. Without a browser use `bots inbox ls/show/reply`. Bare `bots inbox` opens the terminal TUI.
 
 ## Delegation
 
@@ -22,7 +26,7 @@ Delegate distinct subtasks only within explicit authority and role permissions. 
 
 ## Task Owner
 
-Read `bots task show --task-id <id> --json`. As the current Owner, acknowledge assignments and `[TASK_FOLLOWUP]` promptly with `bots task reply --task-id <id> --message "<update>"`. This preserves `working` or `waiting`. Use `--result` for delivery or `--blocked` for a blocker. Add `--ack <eventId>` for each `event_id` you address. On `[HARNESS_NUDGE] task_id=<id>`, check the event and reply if pending. See `bots --skill --all` for batch and recovery rules.
+Read `bots task show --task-id <id> --json`. As the current Owner, acknowledge assignments and `[TASK_FOLLOWUP]` promptly. Use `bots task reply --task-id <id> --message "<update>"` for progress needing no immediate response. It preserves `working` or `waiting`. Use `bots task reply --result` for milestone or final delivery and `--blocked` to escalate a blocker to the user. Resolve Worker `[BLOCKED]` reports yourself where possible. Route questions requiring an answer through `bots ask`, even after a text update. Add `--ack <eventId>` for each `event_id` addressed by your reply. By default, replies and your own Asks cover only deliveries confirmed before this turn. On `[HARNESS_NUDGE] task_id=<id>`, check the event and reply if pending. See `bots --skill --all` for batch and recovery rules.
 
 Only the current Owner may close with `bots task done --task-id <id>` or transfer with `bots task handoff <handler> --task-id <id> --workspace <source> --cwd <target>`. Detach after handoff.
 
@@ -32,7 +36,9 @@ Only the current Owner may bind Workers with `bots run <bot> --task-id <id>` or 
 
 ## Resident Owner
 
-As a resident Owner, select the intended Task explicitly with `--task-id <id>` for every task operation, including `bots ask --task-id <id>`. Await `[BOARD_REPLY]`.
+As a resident Owner, use `bots task use <id>` on each Task in an idle-time `[TASK_DIGEST]`. This selects the Task and prints its unread events (`--json` supported). Reading leaves responses pending. Use `--ack <eventId>` on replies for the events addressed.
+
+Inspect with `bots task use`. For a standalone Ask, clear the selection first with `bots task use --clear` or keep it and run `bots ask --no-task` once. A valid selection supplies the Task for show, reply, handoff, done, Ask and authorized dispatch. Delivery for another Task or a digest makes the selection stale and blocks implicit writes. Reselect or override one call with `--task-id <id>`, e.g. `bots ask --task-id <id>`.
 
 ## Per-task Owner
 

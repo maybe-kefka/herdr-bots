@@ -3,11 +3,14 @@ import { randomBytes } from "node:crypto";
 import { resolve } from "node:path";
 import {
   checkTaskPermission, currentTaskOwner, resolveTaskActor,
-  type TaskRecord, type TaskReplyEvent, type TaskStatus, type TaskTimelineEvent,
+  type TaskRecord, type TaskReplyEvent,
   type TaskWorkerEvent, type TaskWorkerRole, type TaskWorkerStatus,
 } from "../shared/tasks.js";
+import { invalidateTaskContext, needsTaskDigest } from "./task-context.js";
 import { withOwnerLock } from "./task-delivery.js";
-import { assignWorker, newEventId, TaskStoreError, readTask, readTaskOrNull } from "./tasks.js";
+import {
+  assignWorker, newEventId, TaskStoreError, readTask, readTaskOrNull, reconcileTaskWait, settleWorkerBlocks,
+} from "./tasks.js";
 import { commitTask, commitTaskWithResult } from "./task-storage.js";
 
 function nowIso(): string {
@@ -61,6 +64,15 @@ export function inspectTaskWorker(context: TaskWorkerEnvContext | null): TaskWor
   const worker = task.roles.find((role): role is TaskWorkerRole =>
     role.role === "worker" && role.terminalId === context.terminalId);
   return worker ? { task, worker } : null;
+}
+
+export function closeTaskWorker(context: TaskWorkerEnvContext, ownerTerminalId: string): void {
+  const binding = inspectTaskWorker(context);
+  if (binding?.worker.status !== "blocked" || binding.worker.reportToTerminalId !== ownerTerminalId) return;
+  commitTask(context.home, context.taskId, task => {
+    if (currentTaskOwner(task).terminalId !== ownerTerminalId || task.ownerEpoch !== binding.worker.ownerEpoch) return task;
+    return settleWorkerBlocks(task, binding.worker.id);
+  });
 }
 
 export interface AuthorizeWorkerDispatchInput {
@@ -143,13 +155,14 @@ function bindWorker(task: TaskRecord, input: BindTaskWorkerInput): TaskRecord {
 interface WorkerReplyContext extends TaskWorkerEnvContext {
   confirmation?: {
     workerId: string; ownerEpoch: number; starter: string; superseded: boolean;
-    eventId?: string; deliveredAt?: string; deliveredTurn?: number;
+    eventId?: string; digestId?: string; deliveredAt?: string; deliveredTurn?: number;
   };
 }
 
 export function confirmTaskWorkerReply(
   context: WorkerReplyContext, outcome: "result" | "blocked", text: string,
 ): Promise<TaskRecord | null> {
+  if (context.confirmation) invalidateTaskContext(context.home, context.confirmation.starter, context.taskId);
   return withOwnerLock(context.home, context.taskId, () => recordTaskWorkerReply(context, outcome, text));
 }
 
@@ -177,8 +190,12 @@ function workerReply(
     worker.reportToTerminalId !== confirmation.starter)) return null;
   if (task.status === "done") return null;
   if (worker.ownerEpoch !== task.ownerEpoch || worker.status === "archived") return null;
+  if (confirmation?.digestId && !needsTaskDigest(context.home, task, confirmation.starter)) return null;
   const body = text.trim();
-  if (!body || body.length > 20000 || body.includes("\0")) return null;
+  if (!body || body.length > 20000 || body.includes("\0")) {
+    if (confirmation?.digestId) throw new TaskStoreError("Invalid Worker report, expected up to 20000 characters including references");
+    return null;
+  }
   const now = nowIso();
   const status: TaskWorkerStatus = outcome === "blocked" ? "blocked" : "completed";
   const roles = task.roles.map(role => role.role === "worker" && role.id === worker.id
@@ -186,7 +203,9 @@ function workerReply(
     : role);
   const replyEvent: TaskReplyEvent = {
     id: confirmation?.eventId ?? newEventId(), taskId: task.id, at: now, kind: "reply",
-    ...(confirmation?.deliveredAt ? {
+    ...(confirmation?.digestId ? {
+      terminalId: confirmation.starter, delivery: "queued", deliveryId: confirmation.digestId,
+    } : confirmation?.deliveredAt ? {
       terminalId: confirmation.starter, delivery: "delivered", deliveredAt: confirmation.deliveredAt, deliveredTurn: confirmation.deliveredTurn,
     } : {}),
     outcome, text: body, epoch: worker.ownerEpoch, name: worker.name, workerId: worker.id,
@@ -198,13 +217,5 @@ function workerReply(
     workerId: worker.id, ownerEpoch: worker.ownerEpoch, name: worker.name,
     workspace: worker.workspace, status,
   };
-  const nextStatus: TaskStatus = outcome === "blocked" ? "waiting" : "working";
-  const events: TaskTimelineEvent[] = [replyEvent, statusEvent];
-  if (task.status !== nextStatus) {
-    events.push({
-      id: newEventId(), taskId: task.id, at: now, kind: "status",
-      status: nextStatus, previous: task.status,
-    });
-  }
-  return { ...task, roles, status: nextStatus, timeline: [...task.timeline, ...events], updatedAt: now };
+  return reconcileTaskWait({ ...task, roles, timeline: [...task.timeline, replyEvent, statusEvent], updatedAt: now });
 }

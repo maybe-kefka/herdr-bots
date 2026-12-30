@@ -251,15 +251,18 @@ export function useTerminalStream({
           if (disposed) return;
           const payload = parseEventPayload<{ data?: string }>(event);
           if (!payload || typeof payload.data !== "string") return;
-          let rawBytes: Uint8Array;
+          let bytes: Uint8Array;
           try {
-            rawBytes = decodeBase64Chunk(payload.data);
+            bytes = decodeBase64Chunk(payload.data);
           } catch {
             return;
           }
-          const filtered = filterMouseTrackingBytes(mouseFilterRef.current, rawBytes);
-          mouseFilterRef.current = filtered.state;
-          const bytes = filtered.bytes;
+          // An interactive request can fall back to observation. Trust the negotiated stream.
+          if (!interactiveActiveRef.current) {
+            const filtered = filterMouseTrackingBytes(mouseFilterRef.current, bytes);
+            mouseFilterRef.current = filtered.state;
+            bytes = filtered.bytes;
+          }
           if (bytes.length === 0) return;
           term.write(bytes, () => {
             if (disposed || termRef.current !== term) return;

@@ -22,6 +22,7 @@ import {
 } from "./task-launch.js";
 import { commitTask, withTaskLocks, type TaskLocks } from "./task-storage.js";
 import { ownerReceipts, ownerTurn, ownerTurnAsync, withLaunchReceipt, type TaskResponseOptions } from "./task-ack.js";
+import { readTaskContext } from "./task-context.js";
 import { changeTaskOwner, commitOwnerChange, inspectOwnerTarget, type OwnerPlan } from "./task-delivery.js";
 
 const MAX_FOLLOWUP_LENGTH = 10_000;
@@ -36,19 +37,29 @@ export interface TaskServiceContext {
   readonly source?: "cli" | "board";
 }
 
-export function inheritedTaskId(home: string, env: NodeJS.ProcessEnv): string | undefined {
+export function inheritedTaskId(
+  home: string, env: NodeJS.ProcessEnv, mode: "command" | "launch" | "standalone" = "command",
+): string | undefined {
   const taskId = env.BOTS_TASK_ID?.trim();
-  const { hcTerminalId: terminalId } = taskActorInputFromEnv(env);
-  if (!taskId || !terminalId) return taskId;
-  const task = readTaskOrNull(home, taskId);
-  if (!task) return taskId;
-  const owner = currentTaskOwner(task);
-  if (owner.terminalId === terminalId) return owner.session === "resident" ? undefined : taskId;
-  if (activeTaskWorkers(task).some(worker => worker.terminalId === terminalId)) return taskId;
-  // After handoff a resident can still carry its first task's environment.
-  const formerResident = taskOwners(task).some(role =>
-    !role.active && role.session === "resident" && role.terminalId === terminalId);
-  return formerResident ? undefined : taskId;
+  const { hcTerminalId: terminalId, agent } = taskActorInputFromEnv(env);
+  // Only a resident selection opts a launch into Worker binding.
+  const fallback = mode === "launch" ? undefined : taskId;
+  if (!terminalId || !agent) return fallback;
+  const task = taskId && readTaskOrNull(home, taskId);
+  if (task) {
+    const owner = currentTaskOwner(task);
+    if (owner.terminalId === terminalId && owner.session === "per-task") return fallback;
+    if (activeTaskWorkers(task).some(worker => worker.terminalId === terminalId)) return fallback;
+  }
+  if (mode !== "standalone") {
+    const context = readTaskContext(home, terminalId, "implicit");
+    if (context.state === "stale") throw new TaskStoreError("Stale task context. Run bots task use <id> or pass --task-id <id>.", 409);
+    if (context.state === "active") return context.taskId;
+  }
+  // A resident can still carry the first task's environment after handoff or recovery.
+  const resident = task && (taskOwners(task).some(role => role.session === "resident" && role.terminalId === terminalId)
+    || task.timeline.some(event => event.kind === "owner" && event.session === "resident" && event.terminalId === terminalId));
+  return resident ? undefined : fallback;
 }
 
 export function taskActorFromEnv(
@@ -109,7 +120,7 @@ function validateTaskCwd(raw: string, roots: readonly string[]): string {
 }
 
 function planAssignment(
-  context: TaskServiceContext, task: TaskRecord, launch: { terminalId: string; reused: boolean; watcher?: string | null },
+  context: TaskServiceContext, task: TaskRecord, launch: { terminalId: string; reused: boolean; managed?: boolean; watcher?: string | null },
 ): OwnerPlan {
   const { terminalId, reused } = launch;
   const base = attachOwnerTerminal(task, terminalId, reused);
@@ -127,7 +138,7 @@ function planAssignment(
   return {
     task: assigned,
     delivery: {
-      eventId: event.id, target: terminalId, env: context.env ?? process.env, source: context.source,
+      eventId: event.id, target: terminalId, managed: launch.managed, env: context.env ?? process.env, source: context.source,
       message: taskPromptText({ task: assigned, taskDir: taskDirFor(context.home, task.id), eventId: event.id }),
     },
   };
@@ -196,7 +207,7 @@ export async function createTaskEntry(
     });
     const { terminalId, reused, watcher } = launch;
     return commitOwnerChange(context.home, created, current => {
-      if (launch.ok && terminalId) return planAssignment(context, current, { terminalId, reused, watcher });
+      if (launch.ok && terminalId) return planAssignment(context, current, { terminalId, reused, watcher, managed: launch.managed });
       return { task: ownerLaunchFailure(current, launch.error ?? "Task owner launch failed", handler.name) };
     });
   });
@@ -255,7 +266,7 @@ export async function handoffTaskEntry(
       const next = planHandoffTaskRecord({
         task: current, target: { ...targetSeed, terminalId }, cwd: targetCwd, force, eventId,
       });
-      return planAssignment(context, next, { terminalId, reused, watcher });
+      return planAssignment(context, next, { terminalId, reused, watcher, managed: launch.managed });
     });
   });
 }
@@ -356,6 +367,7 @@ export async function followupTaskEntry(
           task: next,
           delivery: {
             eventId: followup.eventId, resumeEventId, target, env, source: context.source,
+            managed: launch?.managed ?? inspection?.managed,
             message: taskPromptText({
               task: next, taskDir: taskDirFor(context.home, task.id), kind: "followup", message: prompt, eventId, resumeEventId,
             }),

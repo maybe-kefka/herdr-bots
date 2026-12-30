@@ -91,6 +91,7 @@ export function normalizeWheelDelta(input: WheelDeltaInput): NormalizedWheelDelt
 }
 
 export interface WheelRouteInput {
+  interactive?: { buffer: "normal" | "alternate"; mouseTracking: boolean };
   deltaX: number;
   deltaY: number;
   deltaMode: number;
@@ -121,6 +122,10 @@ function clamp(value: number, min: number, max: number): number {
 }
 
 export function resolveWheelRoute(input: WheelRouteInput): WheelRouteResult {
+  const { interactive, wrapScrollTop: top, wrapScrollLeft: left } = input;
+  if (interactive?.buffer === "alternate" || (interactive?.mouseTracking && !input.shiftKey)) {
+    return { handled: false, wrapScrollTop: top, wrapScrollLeft: left, xtermScrollLines: 0, stickToBottom: null };
+  }
   const normalized = normalizeWheelDelta({
     deltaX: input.deltaX,
     deltaY: input.deltaY,

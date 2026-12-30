@@ -1,4 +1,4 @@
-import type { TaskOwnerRole, TaskRecord, TaskTimelineEvent } from "../shared/tasks.js";
+import { currentTaskOwner, type TaskOwnerRole, type TaskRecord, type TaskTimelineEvent } from "../shared/tasks.js";
 import type { BoardTranscriptEntry } from "./transcript-types.js";
 
 // The runner wraps a new assignment or resumption in a second [TASK] envelope.
@@ -61,16 +61,32 @@ function residentInbound(task: TaskRecord, role: TaskOwnerRole) {
   };
 }
 
+function segmentBoundary(entry: BoardTranscriptEntry) {
+  return entry.kind === "user" || entry.kind === "compaction" || (entry.kind === "tool" && entry.orphan);
+}
+
+function verified(entry: BoardTranscriptEntry, matches: (text: string) => boolean) {
+  return entry.kind === "user" && entry.source !== "unknown" && !entry.truncated && matches(entry.text);
+}
+
+export function latestResidentInbound(entries: BoardTranscriptEntry[], tasks: TaskRecord[]): string | null {
+  for (let index = entries.length - 1; index >= 0; index--) {
+    const entry = entries[index];
+    if (segmentBoundary(entry)) {
+      return tasks.find(task => verified(entry, residentInbound(task, currentTaskOwner(task))))?.id ?? null;
+    }
+  }
+  return null;
+}
+
 export function residentSteps(entries: BoardTranscriptEntry[], task: TaskRecord, role: TaskOwnerRole): BoardTranscriptEntry[] {
   const matches = residentInbound(task, role);
   const steps: BoardTranscriptEntry[] = [];
   let active = false;
   for (const entry of entries) {
-    if (entry.kind === "user") {
-      active = entry.source !== "unknown" && !entry.truncated && matches(entry.text);
-    } else if (entry.kind === "compaction" || (entry.kind === "tool" && entry.orphan)) {
-      active = false;
-    } else if (active) {
+    if (segmentBoundary(entry)) {
+      active = verified(entry, matches);
+    } else if (active && (entry.kind === "assistant" || entry.kind === "tool")) {
       // Model and provider may be inherited from another turn of the session.
       if (entry.kind === "assistant") {
         const { text, thinking, durationMs, truncated, timestamp } = entry;

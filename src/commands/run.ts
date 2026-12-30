@@ -24,7 +24,7 @@ function addCommonLaunchOptions(cmd: Command, defaultCwdDesc: string): Command {
     .option("--reply-to <target>", "Default reply target recorded as reply_to label (with --bg)")
     .option("--brief <file>", "Brief file path; waits until idle and sends [TASK] (with --bg)")
     .option("--task <text>", "Task summary text for [TASK] envelope (with --bg)")
-    .option("--task-id <id>", "Bind this launch to a board task and expose BOTS_TASK_ID/BOTS_TASK_DIR")
+    .option("--task-id <id>", "Bind this launch to a board task (defaults to bots task use) and expose BOTS_TASK_ID/BOTS_TASK_DIR")
     .option("--mode <mode>", "Override bot mode (ro|rw)")
     .option("--launch <name>", "Use launches.<name> instead of role, bot or default bindings (exclusive with --cli)")
     .option("--cli <name>", "Explicit adapter name (see bots adapters)")
