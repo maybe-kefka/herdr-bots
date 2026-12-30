@@ -6,7 +6,7 @@ Board 按 Task 和 `ownerEpoch` 回放 Timeline，以 `event_id` 分别跟踪接
 
 ## 常驻 Owner 的任务上下文与简讯
 
-同一终端可同时负责多项任务。用 `bots task use <id>` 切入一项，核对终端、工作区、Owner 和 `ownerEpoch`，读取未读入站正文及标识并标为已读。支持 `--json`。用 `bots task use` 查看，`bots task use --clear` 清除。有效上下文为 show、reply、handoff、done、ask、run、team run 补充任务号。显式 `--task-id <id>` 仅覆盖当次调用。常驻 Owner 发独立征询时，可先清除上下文，或用 `bots ask --no-task` 仅跳过本次关联。收到其他任务的投递或简讯后，原上下文变为 stale，写入前须重新切入或显式指定。
+同一终端可同时负责多项任务。用 `board task use <id>` 切入一项，核对终端、工作区、Owner 和 `ownerEpoch`，读取未读入站正文及标识并标为已读。支持 `--json`。用 `board task use` 查看，`board task use --clear` 清除。有效上下文为 `board task` 下的 `show`、`reply`、`handoff`、`done`、`run`、`team` 及 `board ask` 补充任务号。显式 `--task-id <id>` 仅覆盖当次调用。常驻 Owner 发独立征询时，可先清除上下文，或用 `board ask --no-task` 仅跳过本次关联。收到其他任务的投递或简讯后，原上下文变为 stale，写入前须重新切入或显式指定。
 
 移交或结单成功时，在释放任务锁前，仅将原常驻终端中匹配任务 ID 和原 `ownerEpoch` 的选择（含 stale）置为 `none`。保留已读记录和其他任务的选择。重开后须重新切入。操作失败时保留原选择。
 
@@ -16,12 +16,12 @@ Board 按 Task 和 `ownerEpoch` 回放 Timeline，以 `event_id` 分别跟踪接
 
 ## 征询与回报
 
-需要用户选择、决策、审批或确认时，使用 `bots ask` 的 `--field` 或 `--spec` 提供可回答的结构化选项。收件箱中关联任务的 Ask 可通过“查看任务”打开 `#task=<id>` 详情，任务不存在时显示提示。无需即时答复的进展用 `bots task reply --message`，阶段成果或最终交付用 `--result`。Worker 的阻塞交由启动者排障，接手、关闭、重派或恢复后保留回报历史。用户侧等待取决于 Owner 显式升级的 `--blocked` 或当届未答 Ask。并发征询须全部作答后才可解除征询导致的等待。
+需要用户选择、决策、审批或确认时，使用 `board ask` 的 `--field` 或 `--spec` 提供可回答的结构化选项。收件箱中关联任务的 Ask 可通过“查看任务”打开 `#task=<id>` 详情，任务不存在时显示提示。无需即时答复的进展用 `board task reply --message`，阶段成果或最终交付用 `--result`。Worker 用 `board reply` 向原启动者回报，阻塞交由启动者排障，接手、关闭、重派或恢复后保留回报历史。用户侧等待取决于 Owner 显式升级的 `--blocked` 或当届未答 Ask。并发征询须全部作答后才可解除征询导致的等待。
 
 ## 回执
 
-- 从 `bots task use <id>` 返回的未读事件、`[TASK]`、`[TASK_FOLLOWUP]`、绑定 Worker 的 `[RESULT]`、`[BLOCKED]` 或提醒读取 `event_id`。追信息触发恢复时另带 `resume_event_id`，分别指向追信息与恢复。
-- 当前 Owner 可用 `bots task reply --task-id <id> --ack <eventId> --message "进展"` 保持任务状态，或改用 `--result`、`--blocked` 正式回报。`--ack` 可重复或用逗号分隔。`POST /api/tasks/:id/reply` 接受可选的非空数组 `ackEventIds`。每项须匹配 `^[A-Za-z0-9][A-Za-z0-9._-]*$`。非法格式拒绝，重复项去重，仅确认本任务当届仍待回应的 ID，全部未命中也记录 `[]`。
+- 从 `board task use <id>` 返回的未读事件、`[TASK]`、`[TASK_FOLLOWUP]`、绑定 Worker 的 `[RESULT]`、`[BLOCKED]` 或提醒读取 `event_id`。追信息触发恢复时另带 `resume_event_id`，分别指向追信息与恢复。
+- 当前 Owner 可用 `board task reply --task-id <id> --ack <eventId> --message "进展"` 保持任务状态，或改用 `--result`、`--blocked` 正式回报。`--ack` 可重复或用逗号分隔。`POST /api/tasks/:id/reply` 接受可选的非空数组 `ackEventIds`。每项须匹配 `^[A-Za-z0-9][A-Za-z0-9._-]*$`。非法格式拒绝，重复项去重，仅确认本任务当届仍待回应的 ID，全部未命中也记录 `[]`。
 - 省略 `--ack` 或由 Owner 本人发起 Ask 时，在等待任务锁前核实当前本地终端的地址、在线工作状态、`turn` 和本轮开始时间 `status_ms`。仅确认向该终端确证送达且 `deliveredAt` 严格早于本轮开始的事件。若有 `deliveredTurn`，还须严格小于当前轮次。轮次证据不足、同轮晚到、在途、失败或送达不明均保留。
 - 投递成功时记录送达时间和可得的轮次。新启动须核对 watcher 的发送确认、任务、任期和终端，单凭 `resumed` 无法推定送达。新 Owner 消息、正式回报和本人 Ask 将实际确认的 `ackEventIds` 写入 Timeline。重放时按此数组逐项移除。仅缺此字段的历史回应沿用顺序规则，覆盖此前待回应事件。
 

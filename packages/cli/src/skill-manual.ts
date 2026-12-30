@@ -25,7 +25,7 @@ export function fullManual(): string {
   const teamsGuide = guide("teams.md");
   return `# bots manual (herdr-bots)
 
-Use \`bots <command> --help\` for exact flags. In a launched session, run \`bots\` directly. In a project shell, substitute \`node .agents/skills/herdr-bots/scripts/bots.mjs\`. Review workspace adapter code before diagnostics or previews. Node executes it with your permissions.
+Use \`bots <command> --help\` for exact flags. In a launched session, run \`bots\` directly. In a project shell, substitute \`node .agents/skills/herdr-bots/scripts/bots.mjs\`. Review workspace adapters and tools before diagnostics or previews. Node executes them with your permissions.
 
 \`bots resolve\` previews \`sessionProfile\` and the planned \`sessionRulesPath\` without writing files. Pi, Codex and AGY use the same session rules. The reserved \`BOTS_SESSION_PROFILE\` summary tailors \`bots --skill\` to the active session. Live policy governs access. Outside a session or with \`bots --skill --all\`, you get the full manual.
 
@@ -71,20 +71,21 @@ Plain \`--bg\` waits for initial assignment delivery and initializes the target 
 
 ## Set up and select a workspace
 
+Use Node.js 22.19+, hc and an authenticated coding CLI. The [setup guide](${setupGuide.href}) offers three independent choices. Get explicit consent separately for paired project scripts, global installation and workspace initialization. Skip global installation by default. Keep using the direct Node command after setup.
+
 \`\`\`sh
-bots setup --home . --with-coordinator --with-implementer
-bots setup --home . --with-inspector
+bots setup --home . --with-implementer
 bots doctor --home .
-bots ls --home .
+bots resolve implementer --home . --cwd . --json
 \`\`\`
 
-Use Node.js 22.19+, hc and an authenticated coding CLI. Choose templates independently. Bots include \`--with-coordinator\` (coordinate one assignment, rw \`spawn="self"\`), \`--with-implementer\` (scoped work, rw \`spawn=false\`), \`--with-inspector\` (independent review, ro \`spawn=false\`). Plain setup creates the workspace alone. Setup refreshes offline schemas under \`runtime/schemas/\` and preserves existing configuration, bots and sessions. Use \`--extends <path>\` for a different initial parent or \`--ignore-repos\` to ignore repository memory.
+Choose templates independently. Bots include \`--with-coordinator\` (coordinate one assignment, rw \`spawn="self"\`), \`--with-implementer\` (scoped work, rw \`spawn=false\`), \`--with-inspector\` (independent review, ro \`spawn=false\`). Plain setup creates the workspace alone. Setup refreshes offline schemas under \`runtime/schemas/\` and preserves existing configuration, bots and sessions. Use \`--extends <path>\` for a different initial parent or \`--ignore-repos\` to ignore repository memory.
 
 - **Workspace selection.** Choose \`--home <dir>\` or \`-g|--global\` for the personal workspace \`~/.herdr-bots/\`. The two flags are mutually exclusive. Otherwise \`setup\` targets the current directory. Existing workspace selection uses \`$HERDR_BOTS_HOME\` then the nearest ancestor with \`.herdr-bots/\`. Ordinary projects skip the personal workspace.
 - **Execution directory.** \`--cwd\` sets where the agent works. Single-bot \`run\`/\`resolve\`, non-session \`skills\`/\`tools\`, teams, child roles and \`-g\` all default to the caller's current directory. An explicit \`--cwd <dir>\` overrides it. For launches, choose the workspace root or a project directory outside the internal Bot, Team and runtime directories.
 - **Runtime.** Agents inherit \`HERDR_BOTS_HOME\`. Plain sessions prepend \`.herdr-bots/runtime/bin-core/\` to \`PATH\` with only \`bots\`. The trusted \`runtime/bin/bots\` launcher remains available. When a linked worktree runs across checkouts, launchers use \`runtime/bin-alt/<hash>/\`. Windows uses \`bots\` for Git Bash and code-page-independent \`bots.cmd\` with \`herdr-bots-launcher.ps1\` for cmd and PowerShell. Setup refreshes offline schemas under \`runtime/schemas/\` and tool types at \`runtime/types/tool.d.ts\`. Previews leave the shim untouched.
-- **Repository scripts.** During guided setup, read \`package.json\` scripts, hooks and package manager details without executing them. Reuse an equivalent entry such as \`npm run bots -- run implementer --cwd .\`. Skip projects without scripts support. Show the exact file, unused name and commands and get explicit consent before editing.
-- **Optional global command.** Follow the [npm preflight](${setupGuide.href}#verify-scripts-and-optional-global-command). Inspect \`npm prefix -g\` and back up conflicting launchers or package directories. npm may replace files on update. Never use \`--force\`. Copy with \`npm install -g --install-links <local Skill directory>\` and remove with \`npm uninstall -g herdr-bots\`. npm's install scope leaves workspace selection unchanged.
+- **Repository scripts.** During guided setup, read \`package.json\` scripts, hooks and package manager details without executing them. Check both entries for conflicts and show the proposed diff. Reuse equivalent scripts. With the approved pair, use \`npm run bots -- run implementer --cwd .\`. The setup command writes only inside \`.herdr-bots/\`.
+- **Optional global command.** Follow the [npm preflight](${setupGuide.href}#global-command). Inspect \`npm prefix -g\` and back up conflicting launchers or package directories. npm may replace files on update. Never use \`--force\`. Copy with \`npm install -g --install-links ./.agents/skills/herdr-bots\` and remove with \`npm uninstall -g herdr-bots\`. npm's install scope leaves workspace selection unchanged. Follow the [upgrade steps](${setupGuide.href}#upgrades) for existing installations.
 
 ## Trace a launch
 

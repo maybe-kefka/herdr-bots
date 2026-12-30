@@ -20,7 +20,7 @@ Set `board.host` (also `iface:<name>`), `port`, `publicUrl` and `defaultWorkspac
 
 Explicit starts persist. Foreground exit/SIGINT/SIGTERM restores host labels. Detached `bots-board` uses `--no-parent --outlive-parent --no-notify --rm`. Without static files the service still provides HTTP/SSE. Check `protocolMajor` and `capabilities` at `/api/health` before attaching a client.
 
-`board setup --with-supervisor --with-router` accepts assignment flags too. Use `board init <name> --template supervisor` for one Handler.
+After [workspace approval](../SKILL.md#3-workspace-and-verification), run `board setup --home . --with-supervisor --with-router` or add one Handler with `board init supervisor --template supervisor --home .`.
 
 ## Navigation and workspace pages
 
@@ -93,7 +93,7 @@ The UI defaults to same-origin requests. For a separate host, start `board start
 
 - **Inbox** — Open `#item=<id>` for forms, attachments and delivery receipts. Delivering cards mark `看板离线 · 重连中` while SSE drops and clear after reconnect.
 - **Terminals** — `hc tree` groups history by status or Team / Run. `批量管理` excludes remote and Board targets and reports each result. In the drawer, interactive TUIs receive clicks and wheels. Shift-drag selects text. Ordinary shells scroll history. Observe fallback supports copying. Use interrupt, guarded `kill`/`rm` or [session summaries](#execution-steps) with allowlisted Markdown.
-- **Attention** — Restart when `lifecycle.staleBuild` triggers `看板已更新，需重启`.
+- **Attention** — When `lifecycle.staleBuild` triggers `看板已更新，需重启`, plan an [upgrade](install-and-setup.md#upgrades) with the service owner.
 
 ## Security, native boundaries and artifacts
 

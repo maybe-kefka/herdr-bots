@@ -9,7 +9,7 @@ Use `board <command> --help` for flags. Owners and bound Workers get both comman
 
 ## Check the assignment
 
-Create Handlers with `board setup --with-supervisor --with-router` or `board init <name> --template supervisor`. Setup also accepts assignment flags such as `--with-coordinator`.
+Confirm the workspace and get explicit consent before adding Handlers. Use `board setup --home . --with-supervisor --with-router` or `board init supervisor --template supervisor --home .` for one Handler in an existing workspace. Setup also accepts `--with-coordinator`. Project scripts and the optional global `bots` installation each need separate approval.
 
 - Inspect `board task show --task-id <id> --json` for the current Owner, Timeline and file paths. Agents see their own Tasks by default. Use `board task ls --all` for all Owners.
 - A `taskHandler` declares a `resident` or `per-task` session and capabilities. Check `board task handlers --json` for `workspaces[]`, `defaultWorkspace` first. Prefer the target's `ownHandlers`, then `defaultFallbackHandlers`.
@@ -44,6 +44,6 @@ Fields support `text`, `textarea`, `select`, `multiselect` and `boolean`. Attach
 
 Commands use the running Board API or offline `.herdr-bots/runtime/board/` storage. Use `--no-board`, `board: false` or `BOTS_NO_BOARD=1` to skip discovery and connection for Board collaboration commands. If the connection drops during a write, check its outcome before retrying. Share the Ask URL when available. Offline, share the Ask ID and use `board inbox` (lightweight packaged inbox TUI with a status bar and OSC 8 links) or `board inbox ls/show/reply`. A busy recipient can leave an answer `delivering`.
 
-`board web` and `board tui` start or reuse a service. Use `board start --api-only` for HTTP/SSE without Web assets. `查看任务` opens `#task=<id>`. Event Flow shows verified steps for this Task. Choose `展开全文` for longer text. The terminal drawer may span Tasks. In `文件`, refresh on SSE `overflow`. ETag validates cached content. Quick launch opens `TerminalDrawer`.
+Check `board status --json` before starting a service with `board web` or `board tui`. Coordinate upgrades before restarting a live Board. Use `board start --api-only` for HTTP/SSE without Web assets. `查看任务` opens `#task=<id>`. Event Flow shows verified steps for this Task. Choose `展开全文` for longer text. The terminal drawer may span Tasks. In `文件`, refresh on SSE `overflow`. ETag validates cached content. Quick launch opens `TerminalDrawer`.
 
 Check `ownerTasks` at `GET /api/liveness`. After 9 seconds idle, each pending event can trigger one `[HARNESS_NUDGE] task_id=<id> | event_id=<eventId>`. Jobs and pending deliveries defer reminders. For delegates, `[HARNESS_NUDGE]` precedes `[STALLED]` to the owner. Early exit triggers `[CRASHED]`, an idle run `[RUN_STALLED]`.

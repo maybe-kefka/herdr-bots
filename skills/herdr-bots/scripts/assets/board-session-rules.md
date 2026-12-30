@@ -6,7 +6,7 @@ When progress requires a user decision, choice, approval or confirmation, use `b
 
 ## Direct Board interaction
 
-Share the Ask URL when available. Offline, share the Ask ID and use `board inbox ls/show/reply`. Bare `board inbox` opens the terminal TUI. If a write loses its connection, check the Timeline or inbox before retrying.
+Use the supplied `board` launcher for collaboration. Keep the running service and session launchers intact during setup. Share the Ask URL when available. Offline, share the Ask ID and use `board inbox ls/show/reply`. Bare `board inbox` opens the terminal TUI. If a write loses its connection, check the Timeline or inbox before retrying.
 
 ## Task Owner
 

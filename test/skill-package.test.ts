@@ -6,7 +6,7 @@ import {
   rmSync, symlinkSync, readlinkSync, writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, relative, resolve } from "node:path";
+import { delimiter, dirname, join, relative } from "node:path";
 import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
 
 const skillSource = join(PACKAGE_ROOT, "skills", "herdr-bots");
@@ -76,9 +76,8 @@ function sandbox(t: TestContext) {
     PATH: [dirname(process.execPath), "/usr/bin", "/bin"].join(":"),
   });
   let seq = 0;
-  function copySkill(parent = join(root, "skill source")) {
-    const dir = join(parent, `${seq++} herdr-bots`);
-    mkdirSync(parent, { recursive: true });
+  function copySkill(host = join(root, `host ${seq++}`)) {
+    const dir = join(host, ".agents", "skills", "herdr-bots");
     cpSync(skillSource, dir, { recursive: true });
     return dir;
   }
@@ -179,18 +178,92 @@ test("isolated offline npm --install-links reproduces the global lifecycle and p
   assert.equal(readFileSync(join(source, "scripts", "bots.mjs"), "utf8").length > 0, true);
 });
 
-test("--install-links and packed tarball copies survive source deletion/move and uninstall cleanly", t => {
+test("global bots survives deletion of the host Skill and uninstalls cleanly", t => {
   const sb = sandbox(t);
-  const source = sb.copySkill();
-  installLinks(sb, "install-links", source);
-  renameSync(source, `${source}-moved`);
-  let run = sb.runInstalled();
+  const host = join(sb.root, "host project");
+  const source = sb.copySkill(host);
+  const manifest = '{"name":"host-project","private":true}\n';
+  writeFileSync(join(host, "package.json"), manifest);
+  const checkHost = () => {
+    assert.equal(readFileSync(join(host, "package.json"), "utf8"), manifest);
+    assert.equal(existsSync(join(host, "package-lock.json")), false);
+    assert.equal(existsSync(join(host, "node_modules")), false);
+  };
+  const install = sb.npm(["install", "-g", "--install-links", source], { cwd: host });
+  assert.equal(install.status, 0, install.stderr);
+  assert.deepEqual(readdirSync(join(sb.prefix, "bin")), ["bots"]);
+  checkHost();
+  rmSync(source, { recursive: true });
+  const run = sb.runInstalled(["--version"], { cwd: host });
   assert.equal(run.status, 0, run.stderr);
   assert.equal(run.stdout.trim(), rootVersion);
-  let uninstall = sb.npm(["uninstall", "-g", "herdr-bots"]);
+  const uninstall = sb.npm(["uninstall", "-g", "herdr-bots"], { cwd: host });
   assert.equal(uninstall.status, 0, uninstall.stderr);
+  assert.equal(existsSync(sb.installedPackage()), false);
   assert.deepEqual(entries(sb.prefix), []);
+  checkHost();
+});
 
+test("a copied Skill in a linked worktree runs its own bots without replacing the host launchers", t => {
+  const sb = sandbox(t);
+  const host = join(sb.root, "main");
+  const checkout = join(sb.root, "linked worktree");
+  mkdirSync(host);
+  // An orphan worktree exercises Git's real layout with an empty history.
+  for (const args of [["init", "-q"], ["worktree", "add", "--orphan", "-b", "linked", checkout]]) {
+    const git = spawnSync("git", args, {
+      cwd: host, env: { HOME: sb.home, PATH: process.env.PATH }, encoding: "utf8", timeout: 10000,
+    });
+    assert.ifError(git.error);
+    assert.equal(git.status, 0, git.stderr);
+  }
+  const meta = join(host, ".herdr-bots");
+  const runtime = join(meta, "runtime");
+  const mainBin = join(runtime, "bin");
+  const coreBin = join(runtime, "bin-core");
+  const env = { ...sb.env, PATH: [mainBin, coreBin, sb.env.PATH].join(delimiter) };
+  const entry = join(sb.copySkill(checkout), "scripts", "bots.mjs");
+  function bots(...args: string[]) {
+    const result = spawnSync(process.execPath, [entry, ...args, "--home", host], {
+      cwd: checkout, env, encoding: "utf8", timeout: 10000,
+    });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout;
+  }
+  bots("setup", "--with-implementer");
+  for (const bin of [mainBin, coreBin]) {
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(join(bin, "bots"), "original bots\n");
+  }
+  writeFileSync(join(mainBin, "board"), "original board\n");
+  mkdirSync(join(meta, "adapters"), { recursive: true });
+  const probe = `
+    console.log(process.env.PATH);
+    require("node:child_process").execFileSync("bots", ["--version"], { stdio: "inherit" });
+  `;
+  writeFileSync(join(meta, "adapters", "probe.mjs"), `export default {
+    name: "probe", binary: process.execPath, capabilities: [],
+    build: ({ context }) => ({ args: ["-e", ${JSON.stringify(probe)}, context.promptFiles[0].path] }),
+  };`);
+  const args = ["implementer", "--cli", "probe", "--no-repo"];
+  const plan = JSON.parse(bots("resolve", ...args, "--json"));
+  const path: string[] = plan.childEnvVars.PATH.split(delimiter);
+  const bin = path[0];
+  assert.equal(dirname(bin), join(runtime, "bin-alt"));
+  assert.match(bin, /[\\/][0-9a-f]{12}$/);
+  assert.equal(existsSync(dirname(bin)), false);
+  assert.equal(path.includes(mainBin), false);
+  assert.equal(path.includes(coreBin), false);
+  assert.deepEqual(bots("run", ...args).trim().split(/\r?\n/), [plan.childEnvVars.PATH, rootVersion]);
+  assert.deepEqual(readdirSync(bin), ["bots"]);
+  assert.ok(readFileSync(join(bin, "bots"), "utf8").includes(entry));
+  for (const dir of [mainBin, coreBin]) assert.equal(readFileSync(join(dir, "bots"), "utf8"), "original bots\n");
+  assert.equal(readFileSync(join(mainBin, "board"), "utf8"), "original board\n");
+  for (const dir of [host, checkout]) assert.equal(existsSync(join(dir, "node_modules")), false);
+});
+
+test("packed tarball survives source deletion and uninstalls cleanly", t => {
+  const sb = sandbox(t);
   const tarSource = sb.copySkill();
   const pack = sb.npm(["pack", "--pack-destination", sb.root], { cwd: tarSource });
   assert.equal(pack.status, 0, pack.stderr);
@@ -200,10 +273,10 @@ test("--install-links and packed tarball copies survive source deletion/move and
   const installTgz = sb.npm(["install", "-g", tgz]);
   assert.equal(installTgz.status, 0, installTgz.stderr);
   rmSync(tarSource, { recursive: true, force: true });
-  run = sb.runInstalled();
+  const run = sb.runInstalled();
   assert.equal(run.status, 0, run.stderr);
   assert.equal(run.stdout.trim(), rootVersion);
-  uninstall = sb.npm(["uninstall", "-g", "herdr-bots"]);
+  const uninstall = sb.npm(["uninstall", "-g", "herdr-bots"]);
   assert.equal(uninstall.status, 0, uninstall.stderr);
   assert.deepEqual(entries(sb.prefix), []);
 });

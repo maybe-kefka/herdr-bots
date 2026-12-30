@@ -1,13 +1,25 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { parseSkillFrontmatter } from "@herdr-bots/bots/workspace";
 import type { Metafile } from "esbuild";
 
 const root = join(import.meta.dirname, "..");
 const scripts = "skills/herdr-bots/scripts";
+
+test("herdr-bots is the only public Skill and supplies both root commands", () => {
+  const skills = readdirSync(join(root, "skills"), { withFileTypes: true });
+  assert.deepEqual(skills.filter(entry => entry.isDirectory() || entry.isSymbolicLink()).map(entry => entry.name), ["herdr-bots"]);
+  const manual = readFileSync(join(root, "skills/herdr-bots/SKILL.md"), "utf8");
+  assert.equal(parseSkillFrontmatter(manual).name, "herdr-bots");
+
+  const { bin, scripts: commands } = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+  assert.deepEqual(bin, { bots: `./${scripts}/bots.mjs` });
+  for (const entry of ["bots", "board"]) assert.equal(commands[entry], `node ./${scripts}/${entry}.mjs`);
+});
 
 test("production metafiles cover both shipped entries with disjoint chunks and zero forbidden bots inputs", t => {
   for (const [project, name, chunks] of [["cli", "bots", "chunks"], ["board", "board", "board-chunks"]]) {
@@ -28,7 +40,7 @@ test("production metafiles cover both shipped entries with disjoint chunks and z
     if (name === "bots") {
       assert.ok(inputs.some(path => path.startsWith("packages/bots/dist/")));
       for (const path of inputs) {
-        assert.doesNotMatch(path, /(?:^|[/-])(?:board|tasks?|asks?|inbox|artifacts?|liveness|server|tui|pi-tui|preact|@xterm|marked|@?tailwindcss)(?:[./-]|$)/);
+        assert.doesNotMatch(path, /(?:^|[\\/_.-])(?:board|tasks?|asks?|inbox|artifacts?|liveness|server|tui|pi-tui|preact|@xterm|marked|@?tailwindcss)(?:[\\/_.-]|$)/i);
       }
     } else {
       assert.ok(inputs.some(path => path.startsWith("packages/board/dist/server/")));
@@ -51,6 +63,4 @@ test("the shipped bots CLI rejects all five collaboration commands and board own
     assert.equal(board.status, 0, board.stderr);
     assert.match(board.stdout, new RegExp(`Usage: ${command === "board" ? "board" : `board ${command}`} `));
   }
-  const { scripts: commands } = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
-  for (const entry of ["bots", "board"]) assert.equal(commands[entry], `node ./${scripts}/${entry}.mjs`);
 });

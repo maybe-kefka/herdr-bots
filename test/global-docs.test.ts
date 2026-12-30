@@ -149,7 +149,33 @@ test("base prompts and manual keep orchestration separate from the Board rules a
   }
   assert.match(asset("board-cli/SKILL.md"), /^description: .*board ask/m);
   const entry = readFileSync(join(PACKAGE_ROOT, "skills/herdr-bots/SKILL.md"), "utf8");
+  assert.match(entry, /^description: .*install.*initializ/im);
   assert.match(entry, /^description: (?=.*board ask)(?=.*bots skills)(?=.*bots tools)/m);
+});
+
+test("setup checks prerequisites before three independent, optional writes", () => {
+  const text = readFileSync(join(PACKAGE_ROOT, "skills/herdr-bots/SKILL.md"), "utf8");
+  const [checks, scripts, global, workspace] = text.split(/^## /m);
+  for (const marker of ["node --version", "22.19", "hc --version", "pi --version", "explicit consent"]) {
+    assert.ok(checks.includes(marker), marker);
+  }
+  for (const section of [scripts, global, workspace]) {
+    assert.match(section, /ask .*\?/i);
+    assert.match(section, /decline|skip/i);
+  }
+  const example = scripts.match(/```json\r?\n([\s\S]*?)```/);
+  assert.ok(example, "missing project scripts example");
+  const commands = JSON.parse(example[1]);
+  const dir = ".agents/skills/herdr-bots/scripts";
+  assert.deepEqual(commands.scripts, { bots: `node ${dir}/bots.mjs`, board: `node ${dir}/board.mjs` });
+  assert.match(global, /skip .*by default/i);
+  assert.match(global, /npm prefix -g[\s\S]*back up[\s\S]*npm install -g --install-links/i);
+  const adr = readFileSync(join(PACKAGE_ROOT, "docs/adr/0008-monorepo-and-board-decoupling.md"), "utf8");
+  for (const entry of ["bots", "board"]) assert.ok(adr.includes(`node ${dir}/${entry}.mjs`));
+  assert.match(adr, /默认不安装全局/);
+  for (const cmd of ["bots.mjs setup", "board.mjs setup", "bots.mjs doctor", "bots.mjs resolve implementer"]) {
+    assert.ok(workspace.includes(`node ${dir}/${cmd}`), cmd);
+  }
 });
 
 test("skills and tools capability docs, prompts, schemas and offline types stay aligned", () => {
@@ -464,9 +490,25 @@ test("the repository paradigm uses the independent Board commands", () => {
   assert.doesNotMatch(paradigm, /\bConsole\b|\bL0\b[^.]*\bL3\b/, "obsolete roles and project verification levels");
 });
 
-test("skill documentation relative links and heading anchors resolve", () => {
+test("setup guides provide both direct entries and upgrade instructions", () => {
+  const skill = "skills/herdr-bots";
+  for (const path of ["README.md", "README.en.md", `${skill}/references/install-and-setup.md`]) {
+    const guide = readFileSync(join(PACKAGE_ROOT, path), "utf8");
+    for (const command of ["bots.mjs setup", "board.mjs setup", "bots.mjs doctor", "bots.mjs resolve", "npm run bots", "npm run board"]) {
+      assert.ok(guide.includes(command), `${path} missing ${command}`);
+    }
+    if (path.startsWith("README")) assert.match(guide, /install-and-setup\.md#upgrades/);
+  }
+});
+
+test("public guides, developer docs and decision records use current commands and working links", () => {
   const skill = join(PACKAGE_ROOT, "skills", "herdr-bots");
-  const docs = [join(skill, "SKILL.md"), ...readdirSync(join(skill, "references")).filter(name => name.endsWith(".md")).map(name => join(skill, "references", name))];
+  const docs = [
+    ...["AGENTS.md", "README.md", "README.en.md", "docs/PARADIGM.md"].map(name => join(PACKAGE_ROOT, name)),
+    join(skill, "SKILL.md"),
+    ...[join(skill, "references"), join(PACKAGE_ROOT, "docs/adr")].flatMap(dir =>
+      readdirSync(dir).filter(name => name.endsWith(".md")).map(name => join(dir, name))),
+  ];
   const slug = (heading: string): string => heading.trim().toLowerCase().replace(/`/g, "").replace(/[^\p{L}\p{N}\s-]/gu, "").trim().replace(/\s+/g, "-");
   const headingCache = new Map<string, Set<string>>();
   const headingsOf = (file: string): Set<string> => {
@@ -481,11 +523,14 @@ test("skill documentation relative links and heading anchors resolve", () => {
     }
     return set;
   };
-  for (const match of BOTS_SKILL_MANUAL.matchAll(/\]\((file:[^)#]+)#([^)]+)\)/g)) {
-    assert.ok(headingsOf(fileURLToPath(match[1])).has(match[2]), `bots manual links to missing ${match[0]}`);
+  for (const match of BOTS_SKILL_MANUAL.matchAll(/\]\((file:[^)#]+)(?:#([^)]+))?\)/g)) {
+    const file = fileURLToPath(match[1]);
+    assert.ok(existsSync(file), `bots manual links to missing ${match[0]}`);
+    if (match[2]) assert.ok(headingsOf(file).has(match[2]), `bots manual links to missing ${match[0]}`);
   }
   for (const file of docs) {
     const text = readFileSync(file, "utf8");
+    assert.doesNotMatch(text, /\bbots(?:\.mjs)? (?:board|task|ask|inbox|artifact)\b/, file);
     for (const match of text.matchAll(/\]\(([^)\s]+)\)/g)) {
       const target = match[1];
       if (/^(?:https?:|mailto:)/.test(target)) continue;

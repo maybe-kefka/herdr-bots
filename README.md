@@ -16,16 +16,26 @@
 
 ## 快速开始
 
-准备 Node.js 22.19+、[herdr-core](https://github.com/herdrdev/herdr-core)（`hc`）和已认证的编码 CLI（默认 Pi）。把完整 Skill 目录复制到项目的 `.agents/skills/herdr-bots/`，无需项目安装、项目 bin 或 `npx`。在项目根运行：
+检查 Node.js 22.19+、[herdr-core](https://github.com/herdrdev/herdr-core)（`hc`）和已认证的编码 CLI（默认 Pi）。把[完整 Skill](skills/herdr-bots/) 复制至项目的 `.agents/skills/herdr-bots/`。[安装引导](skills/herdr-bots/SKILL.md) 分别征询是否成对注册 `npm run bots` 和 `npm run board`、全局安装 `bots`、初始化工作区。每项均可跳过。
 
-```bash
-node .agents/skills/herdr-bots/scripts/bots.mjs setup --home . --with-coordinator --with-implementer --with-inspector
-node .agents/skills/herdr-bots/scripts/bots.mjs doctor --home .
-node .agents/skills/herdr-bots/scripts/bots.mjs resolve implementer --home . --cwd . --json
-node .agents/skills/herdr-bots/scripts/bots.mjs run implementer --home . --cwd .
+默认不安装全局命令，日常直接用 Node 运行 Skill 内的双脚本，无需项目依赖。在项目根任选一条初始化命令，第二条含 Board 处理器。
+
+```sh
+node .agents/skills/herdr-bots/scripts/bots.mjs setup --home . --with-implementer
 ```
 
-`setup` 只写 `.herdr-bots/`，保留已有 Bot、配置和宿主文件，刷新离线 Schema 与 `runtime/types/tool.d.ts`。`board setup` 可加 `--with-router`（独占路由，ro、`spawn=false`）、`--with-supervisor`（常驻交付、协调与审查，rw、`spawn="self"`）。两入口均支持 `--with-coordinator`（单次协调，rw、`spawn="self"`）、`--with-implementer`（按范围执行，rw、`spawn=false`）、`--with-inspector`（独立检查，ro、`spawn=false`）。`spawn` 支持 `false`/`true`/`"self"`/`"global"`/白名单，本地 `bots.<ref>.spawn` 可覆盖或映射跨工作区；团队支持 `team:<name>` 子团队与环检测。`board init <name> --template router` 可单建 Handler。项目 shell 用 `node .agents/skills/herdr-bots/scripts/bots.mjs` 和 `node .agents/skills/herdr-bots/scripts/board.mjs`，下文简写 `bots`、`board`。全局安装只提供 `bots`。
+```sh
+node .agents/skills/herdr-bots/scripts/board.mjs setup --home . --with-implementer --with-router --with-supervisor
+```
+
+先审阅工作区适配器和工具，再检查环境、预览启动。
+
+```sh
+node .agents/skills/herdr-bots/scripts/bots.mjs doctor --home .
+node .agents/skills/herdr-bots/scripts/bots.mjs resolve implementer --home . --cwd . --json
+```
+
+`setup` 只写 `.herdr-bots/`，保留已有 Bot、配置和宿主文件，刷新离线 Schema 与 `runtime/types/tool.d.ts`。`board setup` 可加 `--with-router`（独占路由，ro、`spawn=false`）、`--with-supervisor`（常驻交付、协调与审查，rw、`spawn="self"`）。两入口均支持 `--with-coordinator`（单次协调，rw、`spawn="self"`）、`--with-implementer`（按范围执行，rw、`spawn=false`）、`--with-inspector`（独立检查，ro、`spawn=false`）。可用 `board init router --template router` 单建 Handler。下文以 `bots`、`board` 简写上述 Node 入口。
 
 `bots resolve` 预览 `sessionProfile` 和计划路径 `sessionRulesPath`。会话内 `bots --skill` 显示适用指引，会话外或 `bots --skill --all` 显示完整手册。权限以实时策略和任期为准。
 
@@ -52,12 +62,14 @@ node .agents/skills/herdr-bots/scripts/bots.mjs run implementer --home . --cwd .
 
 工作区按显式 `--home` 或 `-g/--global`（互斥）、`$HERDR_BOTS_HOME`、最近祖先 `.herdr-bots/` 解析；个人工作区位于 `~/.herdr-bots/`，普通项目跳过，共享 Bot 写操作需 cwd 位于其内。
 
-仅需项目外 `bots` 命令时安装本地 Skill 私有 npm 包（零依赖、无钩子、禁止发布）。先检查 `npm prefix -g` 下冲突文件并备份，禁止 `--force`：
+可选全局包仅提供 `bots`（私有、零依赖、无钩子）。先检查 `npm prefix -g` 下的冲突并备份，禁止 `--force`。
 
-```bash
-npm install -g --install-links <本地 Skill 目录>
-npm uninstall -g herdr-bots
+```sh
+npm install -g --install-links ./.agents/skills/herdr-bots
+bots --version
 ```
+
+卸载用 `npm uninstall -g herdr-bots`。[升级](skills/herdr-bots/references/install-and-setup.md#upgrades)时另行更新已选装的全局副本，新会话加载新规则，运行中的 Board 需择时重启。
 
 `--install-links` 复制包，npm `-g` 不选择工作区。纯会话 `PATH` 首项 `runtime/bin-core/` 仅含 `bots`，保留可信 `runtime/bin/bots`。任务会话前置 `runtime/bin/` 双命令。跨 linked worktree 用 `runtime/bin-alt/<hash>/`。Windows 提供代码页无关的 `bots.cmd` 和 `herdr-bots-launcher.ps1`，不要手写启动器。
 
@@ -67,7 +79,7 @@ npm uninstall -g herdr-bots
 | --- | --- | --- |
 | 按范围执行 | `bots resolve implementer --cwd . --json` | `bots run implementer --cwd .` |
 | 协调单次委托 | `bots resolve coordinator --cwd . --json` | `bots run coordinator --cwd .` |
-| 创建/调用 Bot | `bots init reviewer --mode ro --spawn false` | `bots run reviewer --cwd .` |
+| 创建 Bot | `bots init --help` | `bots init reviewer --mode ro --spawn false` |
 | 配置启动 | `bots config <bot> --json` / `bots config --role <team/role>` | `bots config --edit` |
 | 查看技能/工具 | `bots skills ls --json` / `bots tools ls --all --json` | `bots skills read <name>` / `bots tools run <name> --input <json>` |
 | 任务与处理器 | `board task handlers --json` / `board task show --task-id <id> --json` | `board task create --title "..." --handler <name> [--workspace <dir>] [--cwd <dir>]` / `board task handoff <handler> --task-id <id> --workspace <source> --cwd <target>` |
@@ -98,4 +110,4 @@ npm uninstall -g herdr-bots
 
 用 `npm ci` 安装开发依赖，依次运行 `npm run typecheck`、`npm run build`、`npm test`、`npm run check:bundle`。构建后可用 `npm run test:only -- test/monorepo-bots-cli.test.ts` 复测。
 
-本仓先 `npm run build`。`packages/cli` 和 `packages/board` 分别基于 `packages/bots` 构建，仓根用 `npm run bots` 和 `npm run board`。离线验收用 `@earendil-works/pi-ai` 的 faux 模型，见 `test/support/pi-faux-*`。按 [AGENTS.md](AGENTS.md) 同步产物。[评测](.benchmark/README.md) · MIT。
+`packages/cli` 和 `packages/board` 分别基于 `packages/bots` 构建，仓根用 `npm run bots` 和 `npm run board`。离线验收用 `@earendil-works/pi-ai` 的 faux 模型，见 `test/support/pi-faux-*`。按 [AGENTS.md](AGENTS.md) 同步产物。[评测](.benchmark/README.md) · MIT。

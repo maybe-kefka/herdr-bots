@@ -4,7 +4,7 @@
 
 ## 谁可以依赖谁
 
-目标是原生 `npm workspaces` 管理的六个私有包。表中省略 `@herdr-bots/` 前缀，依赖栏仅列直接仓内依赖。
+原生 `npm workspaces` 管理六个私有包。表中省略 `@herdr-bots/` 前缀，依赖栏仅列直接仓内依赖。
 
 | 包 | 依赖 | 负责的能力 |
 | --- | --- | --- |
@@ -33,15 +33,22 @@ Board 采用 API-First 设计。`board/server/` 支持仅提供 API/SSE 的无�
 
 ## 分发与迁移
 
-最终只公开一个自包含的 `skills/setup-herdr-bots/`，携带 `scripts/bots.mjs`、`scripts/board.mjs`、分块、适配器、模板、Schema、内部运行时 Skill 与离线 Web 资产。默认直接执行 `node <skill>/scripts/bots.mjs` 或 `node <skill>/scripts/board.mjs`。初始化引导分别征询是否对称注册宿主任务入口（如 `npm run bots` 和 `npm run board`，或项目采用的 Make、just、Cargo 入口），以及是否安装可选的全局 `bots`。未经同意不写宿主脚本，`setup` 只初始化工作区。全局安装沿用私有零依赖 `herdr-bots` 包，仅提供 `bin.bots`。
+用户长期直接运行 Skill 内的双脚本，项目脚本和会话启动器也依赖稳定路径。因此唯一公开目录永久保留为 `skills/herdr-bots/`，Skill 声明 `name: herdr-bots`。完整复制到宿主项目的 `.agents/skills/herdr-bots/` 后，默认使用以下两个入口。
 
-1. **P0 原地解耦**。切换为被动接入，分离运行路径和存储入口，记录分发体积、冷启动模块及预览契约。仓根 `npm run board` 暂时转发至 `bots board`。
+- `node .agents/skills/herdr-bots/scripts/bots.mjs` 负责纯编排。
+- `node .agents/skills/herdr-bots/scripts/board.mjs` 负责看板与协作。
+
+默认不安装全局命令。[初始化引导](../../skills/herdr-bots/SKILL.md)分别征询是否成对注册宿主脚本、安装全局 `bots`、初始化工作区。每项均可跳过，写入须明确同意。宿主脚本沿用项目的 npm、Make 或 just 入口。可选的全局安装使用私有零依赖 `herdr-bots` 包，仅提供 `bin.bots`。Board 保持独立脚本入口。`setup` 仅初始化 `.herdr-bots/`。
+
+1. **P0 原地解耦**。切换为被动接入，分离运行路径和存储入口，记录分发体积、冷启动模块及预览契约。仓根 `npm run board` 当时通过编排入口转发。
 2. **P1 基础包**。启用工作区、包导出、TypeScript 项目引用和有序构建。先迁 `hc` 与 `protocol`，允许旧路径临时转发。对新旧目录共同检查依赖图、文件无环和行数上限，验证独立导入、浏览器安全与导出边界。
-3. **P2 编排与命令**。迁 `bots` 与 `cli`，用外部消费者和独立 CLI 验证离线运行。独立 esbuild 构建检查 `metafile.inputs`，禁止引入 Board、Task、Ask、Inbox、Artifact、发现、存活检查、TUI 或 Web 模块。当前 `skills/herdr-bots/scripts/bots.mjs` 仍由仓根过渡层挂载原有五组命令和被动桥接。该层负责 `--no-board`、`board: false`、预览、注册、挂载与租约，服务不可用时静默离线。
+3. **P2 编排与命令**。迁 `bots` 与 `cli`，用外部消费者和独立 CLI 验证离线运行。独立 esbuild 构建检查 `metafile.inputs`，禁止引入 Board、Task、Ask、Inbox、Artifact、发现、存活检查、TUI 或 Web 模块。这一阶段由仓根过渡层负责五组协作命令和被动桥接。
 4. **P3 看板**。依次迁 `board-ui` 与 `board`，实现无头服务和多前端边界。用两次完全独立的 esbuild 构建生成 `scripts/bots.mjs` 和 `scripts/board.mjs`，各自分块，将零字节输入检查应用到正式编排入口。删除过渡层与旧转发，五组命令转至独立 Board 入口，仓根 `npm run board` 直指 `board.mjs`。保留显式 `start`、`--bg`、`web`、`tui`、`status`、`stop`。
-5. **P4 初始化引导**。切换唯一公开 Skill 目录与手册，更新校验和引导。在无项目安装的外部目录验证复制直跑、可选全局安装、离线和在线协作、Windows 和 linked worktree。
+5. **P4 初始化引导**。保留原名和目录。两套分块分别位于 `scripts/chunks/` 和 `scripts/board-chunks/`，随包提供适配器、模板、Schema、内部 Skill 与离线 Web 资产。在无项目安装的外部目录验证复制直跑、可选全局安装、离线和在线协作、Windows 和 linked worktree。
 
-各阶段均独立通过类型检查、构建、全量测试和分发包逐字节比对。
+各阶段的验收包括类型检查、构建、全量测试和分发包逐字节比对。
+
+[升级](../../skills/herdr-bots/references/install-and-setup.md#upgrades)时保留工作区，完整更新 Skill。已选装的全局副本须单独更新。新会话加载新规则，运行中的 Board 需经授权重启并刷新页面。
 
 ## 已有约束
 

@@ -6,6 +6,7 @@ Keep this session responsive.
 
 - Bound foreground commands with timeouts and avoid unattended prompts. Use `bots exec -- <cmd>` for slow builds, tests, servers and interactive commands. It runs in the background, saves logs and metadata, sends one `[JOB]` line to a live local owner on exit and removes its terminal. `--wait [--timeout <sec>]` waits. Use `bots exec ls`, `log <job-id> [--tail <n>]` or `stop <job-id>` for owned jobs.
 - Record job IDs, continue independent work, then yield until notified. Stay available to the user or parent. Avoid foreground `hc wait`, sleeps, polling and live log tails unless synchronous waiting is requested. Match notification IDs and verify exit status and evidence before reporting. Without background support, use bounded checks and report outstanding work.
+- Use the supplied `bots` launcher. When guiding setup, get separate approval for project scripts, global installation and workspace initialization. Leave active launchers untouched.
 - Discover matching skills and tools with `bots skills ls`, `bots skills read <name>`, `bots tools ls` and `bots tools show <name>`. Use `bots tools run <name>` within session `ro`/`rw` permissions.
 
 ## Native tool boundaries
@@ -14,7 +15,7 @@ Do not use native subagents, swarms or workflows (Codex multi_agent, Pi subagent
 
 ## Delegation
 
-Delegate separate assignments only within explicit authority and role permissions. Never start another Console, Coordinator or copy of yourself to relay an assignment. Use `bots resolve` / `bots run` or `bots team resolve` / `bots team run` with `--bg --async` for authorized handoffs. Pure-delivery watchers auto-remove (`--rm`). Explicit `--watch` retains the watcher for `hc read`. Use `bots close <target...> [--tree]` after acceptance.
+Delegate separate assignments only within explicit authority and role permissions. Keep one direct owner and avoid relaying assignments through extra coordinators. Use `bots resolve` / `bots run` or `bots team resolve` / `bots team run` with `--bg --async` for authorized handoffs. Pure-delivery watchers auto-remove (`--rm`). Explicit `--watch` retains the watcher for `hc read`. Use `bots close <target...> [--tree]` after acceptance.
 
 ## Other delegated work
 

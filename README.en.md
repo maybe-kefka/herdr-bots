@@ -16,16 +16,26 @@ Store an agent's instructions, skills, tool permissions and collaboration rules 
 
 ## Quick Start
 
-Requires Node.js 22.19+, [herdr-core](https://github.com/herdrdev/herdr-core) (`hc`) and an authenticated coding CLI (Pi default). Copy the complete Skill directory to `.agents/skills/herdr-bots/`; there is no project install, project bin or `npx`. From the project root run:
+Check Node.js 22.19+, [herdr-core](https://github.com/herdrdev/herdr-core) (`hc`) and an authenticated coding CLI (Pi by default). Copy the entire [Skill](skills/herdr-bots/) to `.agents/skills/herdr-bots/`. The [guide](skills/herdr-bots/SKILL.md) asks separately before adding both project scripts (`npm run bots` and `npm run board`), installing global `bots` or initializing the workspace. You can skip any step.
 
-```bash
-node .agents/skills/herdr-bots/scripts/bots.mjs setup --home . --with-coordinator --with-implementer --with-inspector
-node .agents/skills/herdr-bots/scripts/bots.mjs doctor --home .
-node .agents/skills/herdr-bots/scripts/bots.mjs resolve implementer --home . --cwd . --json
-node .agents/skills/herdr-bots/scripts/bots.mjs run implementer --home . --cwd .
+Use the bundled Node scripts for everyday work. Skip global installation by default. Choose one setup at the project root. The second command includes Board handlers.
+
+```sh
+node .agents/skills/herdr-bots/scripts/bots.mjs setup --home . --with-implementer
 ```
 
-`setup` only updates `.herdr-bots/`, preserving bots and settings while refreshing schemas and `runtime/types/tool.d.ts`. `board setup` adds `--with-router` (per-task routing, ro `spawn=false`) and `--with-supervisor` (resident delivery/coordination/review, rw `spawn="self"`). Both entries offer `--with-coordinator` (coordinate one assignment, rw `spawn="self"`), `--with-implementer` (scoped work, rw `spawn=false`), `--with-inspector` (independent review, ro `spawn=false`). `spawn` accepts `false`/`true`/`"self"`/`"global"`/allowlist; local `bots.<ref>.spawn` extends or overrides with workspace maps. Teams support `team:<name>` child runs with cycle checks. Create one Handler with `board init <name> --template router`. In a shell use `node .agents/skills/herdr-bots/scripts/bots.mjs` for `bots` and `node .agents/skills/herdr-bots/scripts/board.mjs` for `board`. Global installation provides only `bots`.
+```sh
+node .agents/skills/herdr-bots/scripts/board.mjs setup --home . --with-implementer --with-router --with-supervisor
+```
+
+Review adapters and tools before checking the workspace and previewing a launch.
+
+```sh
+node .agents/skills/herdr-bots/scripts/bots.mjs doctor --home .
+node .agents/skills/herdr-bots/scripts/bots.mjs resolve implementer --home . --cwd . --json
+```
+
+`setup` only updates `.herdr-bots/`, preserving bots and settings while refreshing schemas and `runtime/types/tool.d.ts`. `board setup` adds `--with-router` (per-task routing, ro `spawn=false`) and `--with-supervisor` (resident delivery/coordination/review, rw `spawn="self"`). Both entries offer `--with-coordinator` (coordinate one assignment, rw `spawn="self"`), `--with-implementer` (scoped work, rw `spawn=false`), `--with-inspector` (independent review, ro `spawn=false`). For one Handler use `board init router --template router`. Below, `bots` and `board` stand for the Node commands above.
 
 `bots resolve` previews `sessionProfile` and `sessionRulesPath` without writes. Pi, Codex and AGY load role, mode and spawn rules. `bots --skill` adapts to the session. Outside sessions or with `bots --skill --all` it shows the full manual. Live policy and Owner epoch govern access.
 
@@ -50,14 +60,16 @@ node .agents/skills/herdr-bots/scripts/bots.mjs run implementer --home . --cwd .
 
 ## Workspace and optional global command
 
-Workspace resolution uses `--home` or `-g/--global` (mutually exclusive), `$HERDR_BOTS_HOME`, then nearest ancestor `.herdr-bots/`; The personal workspace lives at `~/.herdr-bots/`, ordinary projects skip it, and shared-bot writes require a cwd inside it.
+Existing workspaces resolve by `--home` or `-g/--global` (mutually exclusive), `$HERDR_BOTS_HOME`, then the nearest ancestor `.herdr-bots/`. The personal workspace lives at `~/.herdr-bots/`. Ordinary projects skip it. Shared-bot writes there require a cwd inside it.
 
-Install the optional private npm package only to run `bots` outside projects (zero dependencies, no hooks, unpublished). Inspect conflicts under `npm prefix -g`, back up first, never use `--force`:
+The optional private package provides only `bots` and has no dependencies or install hooks. Check `npm prefix -g` and back up conflicts first. Never use `--force`.
 
-```bash
-npm install -g --install-links <local Skill directory>
-npm uninstall -g herdr-bots
+```sh
+npm install -g --install-links ./.agents/skills/herdr-bots
+bots --version
 ```
+
+Remove with `npm uninstall -g herdr-bots`. On [upgrade](skills/herdr-bots/references/install-and-setup.md#upgrades), update any global copy separately. Start fresh sessions for new rules and plan a restart for a running Board.
 
 `--install-links` copies the package. npm `-g` never selects a workspace. Plain sessions prepend `runtime/bin-core/` (only `bots`) to `PATH` and retain trusted `runtime/bin/bots`. Task sessions prepend `runtime/bin/` with both commands. Cross-checkout launches use `runtime/bin-alt/<hash>/`. Windows provides code-page-independent `bots.cmd` and `herdr-bots-launcher.ps1`. Please do not hand-write launchers.
 
@@ -65,8 +77,8 @@ npm uninstall -g herdr-bots
 
 | Goal | Preview | Act |
 | --- | --- | --- |
-| Scoped work / coordination | `bots resolve implementer\|coordinator --cwd . --json` | `bots run implementer\|coordinator --cwd .` |
-| Create or call a bot | `bots init reviewer --mode ro --spawn false` | `bots run reviewer --cwd .` |
+| Scoped work | `bots resolve implementer --cwd . --json` | `bots run implementer --cwd .` |
+| Create a bot | `bots init --help` | `bots init reviewer --mode ro --spawn false` |
 | Configure launch | `bots config <bot> --json` / `--role <team/role>` | `bots config --edit` |
 | Skills and tools | `bots skills ls --json` / `bots tools ls --all --json` | `bots skills read <name>` / `bots tools run <name> --input <json>` |
 | Tasks and handlers | `board task handlers --json` / `board task show --task-id <id> --json` | `board task create --title "..." --handler <name> [--workspace <dir>] [--cwd <dir>]` / `board task handoff <handler> --task-id <id> --workspace <source> --cwd <target>` |
@@ -93,4 +105,4 @@ npm uninstall -g herdr-bots
 
 Run `npm ci`, then `npm run typecheck`, `npm run build`, `npm test` and `npm run check:bundle`. Reuse the build with `npm run test:only -- test/monorepo-bots-cli.test.ts`.
 
-Run `npm run build` first. `packages/cli` and `packages/board` use `packages/bots` independently. Run `npm run bots` or `npm run board` here. Offline tests use the `@earendil-works/pi-ai` faux model in `test/support/pi-faux-*`. See [AGENTS.md](AGENTS.md) for artifact checks. [Benchmarks](.benchmark/README.md) · MIT.
+`packages/cli` and `packages/board` use `packages/bots` independently. Run `npm run bots` or `npm run board` here. Offline tests use the `@earendil-works/pi-ai` faux model in `test/support/pi-faux-*`. See [AGENTS.md](AGENTS.md) for artifact checks. [Benchmarks](.benchmark/README.md) · MIT.

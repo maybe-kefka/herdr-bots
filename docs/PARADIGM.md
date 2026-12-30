@@ -72,7 +72,7 @@ Define specialized workflows and verification levels in project or role instruct
 
 ### Responsive sessions
 
-The adapter loads the caller CLI's bundled session rules for every bot and team role, even when optional context is filtered out. They guide scheduling and notifications. The host controls execution.
+Each launch selects session rules by role, mode and spawn permissions, even when optional context is filtered out. `bots resolve` previews `sessionProfile` and `sessionRulesPath`. New sessions load updated rules. During [upgrades](../skills/herdr-bots/references/install-and-setup.md#upgrades), keep the same Skill path and Node commands. Coordinate a restart to update a running Board.
 
 The caller resolves per-launch project trust from its own settings and the canonical working directory. Project trust controls loading project resources independently of tool permissions and role restrictions. Adapters declare support for per-process trust flags. Global CLI state remains with the user. During asynchronous startup, a prompt can suspend delivery. The original watcher resumes on idle within a bounded interval and leaves the decision to the operator.
 
@@ -122,6 +122,10 @@ Live local `reply_to` pipelines join the waiting set to suppress idle reminders.
 5. **Plain Files, Zero Global State, Swappable Engines**
    Harness engineering should yield transparent, versionable filesystem assets rather than lock-in to a proprietary ADE or single vendor CLI. Each workspace is one self-contained `.herdr-bots/` directory with zero implicit global config, transparent cross-repo peer calls (`<peer>:<bot>`), and pluggable CLI adapters—**Simple Harness, Bots Anywhere.**
 
-   Three user-level concepts stay distinct while preserving those boundaries. A **global executable entry** is optional and only provides a `bots` command outside projects: the Skill directory is a private zero-dependency local npm package with `npm install -g --install-links <Skill dir>` and `npm uninstall -g herdr-bots`, while its npm global scope never selects a workspace. A **personal workspace** at `~/.herdr-bots/` is chosen explicitly with `-g`/`--global`, never inherited implicitly by ordinary projects under the home directory, and keeps the shared-bot write boundary inside `~/.herdr-bots/`. A **project workspace** uses direct Node execution of the complete Skill with `node <Skill>/scripts/bots.mjs` or `node <Skill>/scripts/board.mjs`. Setup only initializes `.herdr-bots/` and preserves host manifests, lockfiles and user files. In this repository `npm run bots` and `npm run board` target the two entries independently.
+   Copy the complete [herdr-bots Skill](../skills/herdr-bots/SKILL.md) for direct Node use throughout the project. Skip global installation by default. The guide offers three independent choices. Each needs explicit consent.
+
+   - Register both project commands, as in this repository's `npm run bots` and `npm run board`, or use `node .agents/skills/herdr-bots/scripts/bots.mjs` and `node .agents/skills/herdr-bots/scripts/board.mjs`.
+   - Install global `bots` from the private zero-dependency package with `npm install -g --install-links ./.agents/skills/herdr-bots` after checking the prefix and backing up conflicts. Remove with `npm uninstall -g herdr-bots`. npm's scope leaves workspace selection unchanged.
+   - Initialize a **project workspace** with `bots setup` or include Handlers with `board setup`. Setup only writes within `.herdr-bots/`. Choose a **personal workspace** explicitly with `-g` or `--global`. Ordinary projects skip it. Shared-bot writes there require a cwd inside `~/.herdr-bots/`.
 
    The internal `runtime shim` puts `runtime/bin-core/` first on `PATH` for ordinary sessions with only `bots`, preserving trusted `runtime/bin/bots`. Task sessions use `runtime/bin/` with both commands. Cross-checkout launches use `runtime/bin-alt/<hash>/`. On Windows it provides `bots` (Git Bash/POSIX), code-page-independent `bots.cmd` and the internal ASCII helper `herdr-bots-launcher.ps1` preserving console state, arguments, cwd and exit codes. Supported entry points are the only launchers agents should create.

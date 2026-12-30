@@ -1,7 +1,7 @@
 import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
@@ -68,9 +68,12 @@ test("Windows runtime launchers are pure ASCII and carry Unicode and percent pat
 test("runtime shim generator reuses the code-page-independent Windows launchers", (t: TestContext) => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "hb-runtime-")));
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  const entry = join(root, "workspace 中文 100% %pair%", ".herdr-bots", "runtime", "bin");
-  const cli = join(root, "workspace 中文 100% %pair%", "skill", "scripts", "bots.mjs");
-  const node = "C:\\Program Files\\中文 100% %pair%\\node.exe";
+  const host = join(root, "workspace 中文 100% %pair%");
+  const skill = join(host, ".agents", "skills", "herdr-bots");
+  cpSync(join(PACKAGE_ROOT, "skills", "herdr-bots"), skill, { recursive: true });
+  const entry = join(host, ".herdr-bots", "runtime", "bin");
+  const cli = join(skill, "scripts", "bots.mjs");
+  const node = process.execPath;
   const written = materializeRuntimeCli(entry, { platform: "win32", nodePath: node, entryPath: cli });
   assert.deepEqual(written.map(p => p.slice(entry.length + 1)).sort(),
     ["bots", "bots.cmd", WINDOWS_LAUNCHER_HELPER].sort());
@@ -79,15 +82,27 @@ test("runtime shim generator reuses the code-page-independent Windows launchers"
   assert.equal(readFileSync(join(entry, WINDOWS_LAUNCHER_HELPER), "utf8"), buildCmdLauncherHelperContent(node, cli));
   assert.equal(readFileSync(join(entry, "bots"), "utf8"), launcherFiles({ platform: "win32", nodePath: node, cliPath: cli })[0].content);
 
-  const board = join(cli, "..", "board.mjs");
+  const board = join(skill, "scripts", "board.mjs");
   materializeRuntimeCli(entry, { platform: "win32", nodePath: node, entryPath: cli, extraBinShims: { board } });
-  const command = readFileSync(join(entry, "board.cmd"), "utf8");
-  const helper = readFileSync(join(entry, "herdr-board-launcher.ps1"), "utf8");
-  assert.match(command, ASCII);
-  assert.match(helper, ASCII);
-  assert.ok(command.includes("herdr-board-launcher.ps1"));
-  assert.ok(helper.includes(Buffer.from(board).toString("base64")));
-  assert.equal(readFileSync(join(entry, WINDOWS_LAUNCHER_HELPER), "utf8"), buildCmdLauncherHelperContent(node, cli));
+  for (const [name, target] of [["bots", cli], ["board", board]]) {
+    const cmd = readFileSync(join(entry, `${name}.cmd`), "utf8");
+    const helperName = `herdr-${name}-launcher.ps1`;
+    const helper = readFileSync(join(entry, helperName), "utf8");
+    for (const content of [cmd, helper]) {
+      assert.match(content, ASCII);
+      assert.match(content, /\r\n/);
+      assert.doesNotMatch(content, /\bchcp\b/i);
+    }
+    assert.ok(cmd.includes(`"%~dp0${helperName}"`));
+    assert.match(cmd, /HERDR_BOTS_ARGS_[0-9a-f]{16} %\*\r\nexit \/b %ERRORLEVEL%/);
+    const paths = Array.from(helper.matchAll(/FromBase64String\('([^']+)'\)/g),
+      match => Buffer.from(match[1], "base64").toString("utf8"));
+    assert.deepEqual(paths, [node, target]);
+    const result = spawnSync(paths[0], [paths[1], "--help"], { cwd: host, encoding: "utf8", timeout: 10000 });
+    assert.equal(result.status, 0, result.stderr);
+    assert.ok(result.stdout.startsWith(`Usage: ${name} `));
+  }
+  assert.equal(existsSync(join(host, "node_modules")), false);
 
   const unixDir = join(root, "unix runtime");
   const unixWritten = materializeRuntimeCli(unixDir, {
