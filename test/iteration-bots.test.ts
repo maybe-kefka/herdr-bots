@@ -8,7 +8,7 @@ import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
 import { assertMemoryReader } from "./support/memory-reader.ts";
 
 const workspace = join(PACKAGE_ROOT, ".herdr-bots");
-const bots = ["supervisor", "coordinator", "implementer", "reviewer"];
+const bots = ["supervisor", "coordinator", "implementer", "inspector"];
 const team = join(workspace, "teams", "iteration");
 const bin = join(PACKAGE_ROOT, "skills/herdr-bots/scripts/bots.mjs");
 
@@ -84,18 +84,20 @@ test("standalone CLI plans one writer and two separate single-axis review tasks"
   assert.equal(coord.team.role, "leader");
   assert.ok(!("taskType" in coord.bot));
   assert.deepEqual([coord.mode, coord.bot.spawn], ["rw", "self"]);
+  const leaderRoleSkills = [
+    "domain-modeling", "grill-with-docs", "grilling", "implement-spec", "iteration-coordination",
+    "retro", "setup-matt-pocock-skills", "to-spec", "to-tickets", "writing-for-agents",
+  ];
   assert.deepEqual(
     coord.team.skillPaths.map((p: string) => basename(p)),
-    ["domain-modeling", "grill-with-docs", "grilling", "iteration-coordination", "setup-matt-pocock-skills", "to-spec", "to-tickets", "iteration-protocol"],
+    [...leaderRoleSkills, "iteration-protocol"],
   );
   assert.deepEqual(
     coord.team.roleSkillPaths,
-    ["domain-modeling", "grill-with-docs", "grilling", "iteration-coordination", "setup-matt-pocock-skills", "to-spec", "to-tickets"]
-      .map((skill: string) => join(meta, "teams/iteration/roles/leader/skills", skill)),
+    leaderRoleSkills.map((skill: string) => join(meta, "teams/iteration/roles/leader/skills", skill)),
   );
-  assert.equal(coord.team.roleSkills.length, 7);
-  for (const skill of ["domain-modeling", "grill-with-docs", "grilling", "iteration-coordination",
-    "setup-matt-pocock-skills", "to-spec", "to-tickets"]) {
+  assert.equal(coord.team.roleSkills.length, leaderRoleSkills.length);
+  for (const skill of leaderRoleSkills) {
     assert.equal(coord.skills.find((entry: { name: string }) => entry.name === skill).source, "role", skill);
   }
   assert.equal(coord.skills.find((entry: { name: string }) => entry.name === "iteration-protocol").source, "team");
@@ -103,7 +105,6 @@ test("standalone CLI plans one writer and two separate single-axis review tasks"
   const plans = [coord];
   parent = coord.childEnvVars;
   for (const [role, name, task, brief] of [
-    ["developer", "impl-r1", "iteration-implementation", "handoff.md"],
     ["worker", "worker-r1-01", "Ticket 01", "ticket-01.md"],
     ["standards-reviewer", "review-std-r1", "Standards", "review-std-brief.md"],
     ["spec-reviewer", "review-spec-r1", "Spec", "review-spec-brief.md"],
@@ -118,21 +119,7 @@ test("standalone CLI plans one writer and two separate single-axis review tasks"
     assert.ok(plan.hcCommand.args.includes("owner=t123"));
     assert.ok(plan.hcCommand.args.includes("BOTS_CURRENT_ROLE=" + role));
     assert.ok(plan.hcCommand.args.includes("run=" + coord.team.runId));
-    if (role === "developer") {
-      assert.deepEqual([plan.mode, plan.bot.spawn], ["rw", "self"]);
-      assert.deepEqual(
-        plan.team.skillPaths.map((p: string) => basename(p)),
-        ["implement-spec", "iteration-implementation", "retro", "writing-for-agents", "iteration-protocol"],
-      );
-      assert.equal(plan.team.roleSkills.length, 4);
-      for (const skill of ["implement-spec", "iteration-implementation", "retro", "writing-for-agents"]) {
-        assert.equal(plan.skills.find((entry: { name: string }) => entry.name === skill).source, "role", skill);
-      }
-      assert.equal(plan.skills.find((entry: { name: string }) => entry.name === "iteration-protocol").source, "team");
-      assert.deepEqual(plan.team.tools, ["check-review", "memory-search"]);
-      assert.ok(!plan.skills.some((entry: { name: string }) => entry.name === "grill-with-docs"));
-      parent = plan.childEnvVars;
-    } else if (role === "worker") {
+    if (role === "worker") {
       assert.deepEqual([plan.mode, plan.bot.spawn], ["rw", false]);
       assert.deepEqual(
         plan.team.skillPaths.map((p: string) => basename(p)),
@@ -174,15 +161,18 @@ test("standalone CLI plans one writer and two separate single-axis review tasks"
 
 test("iteration team keeps role-private skills under roles/<role>/skills and shared protocol/tools clean", () => {
   const roleSkills = {
-    leader: ["domain-modeling", "grill-with-docs", "grilling", "iteration-coordination", "setup-matt-pocock-skills", "to-spec", "to-tickets"],
-    developer: ["implement-spec", "iteration-implementation", "retro", "writing-for-agents"],
+    leader: [
+      "domain-modeling", "grill-with-docs", "grilling", "implement-spec", "iteration-coordination",
+      "retro", "setup-matt-pocock-skills", "to-spec", "to-tickets", "writing-for-agents",
+    ],
     worker: ["codebase-design", "implement", "iteration-worker", "tdd"],
   } as const;
   const layout = JSON.parse(readFileSync(join(team, "team.jsonc"), "utf8"));
+  assert.deepEqual(Object.keys(layout.roles), ["leader", "worker", "standards-reviewer", "spec-reviewer"]);
   assert.equal(existsSync(join(team, "contracts")), false, "contracts/ replaced by skills/iteration-protocol + tools/check-review.mjs");
   assert.equal(existsSync(join(team, "tools", "check-review.mjs")), true);
   for (const role of Object.keys(layout.roles)) {
-    const expected = ["leader", "developer"].includes(role) ? ["check-review", "memory-search"] : ["memory-search"];
+    const expected = role === "leader" ? ["check-review", "memory-search"] : ["memory-search"];
     assert.deepEqual(layout.roles[role].tools, expected, role);
   }
   for (const [role, names] of Object.entries(roleSkills)) {
@@ -196,7 +186,7 @@ test("iteration team keeps role-private skills under roles/<role>/skills and sha
   assert.deepEqual(layout.roles["spec-reviewer"].skills, ["iteration-protocol", "iteration-review", "code-review"]);
   const shared = readdirSync(join(team, "skills")).filter(name => existsSync(join(team, "skills", name, "SKILL.md"))).sort();
   assert.deepEqual(shared, ["code-review", "iteration-protocol", "iteration-review"]);
-  for (const role of ["leader", "developer", "worker"]) {
+  for (const role of ["leader", "worker"]) {
     const text = readFileSync(join(team, "roles", role, "AGENTS.md"), "utf8");
     assert.match(text, new RegExp(`\\(skills/[a-z0-9-]+/SKILL\\.md\\)`));
   }

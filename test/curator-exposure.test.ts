@@ -8,7 +8,7 @@ import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
 import { assertMemoryReader } from "./support/memory-reader.ts";
 
 const bin = join(PACKAGE_ROOT, "skills/herdr-bots/scripts/bots.mjs");
-const readers = ["supervisor", "coordinator", "implementer", "reviewer", "researcher", "matt"];
+const readers = ["supervisor", "coordinator", "implementer", "inspector", "researcher", "matt"];
 
 test("standalone business bots expose only read-only memory search from their own tools", t => {
   const home = mkdtempSync(join(tmpdir(), "hb-memory-readers-"));

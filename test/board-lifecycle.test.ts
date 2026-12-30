@@ -23,7 +23,12 @@ function fixture(t: TestContext) {
   const home = join(root, "home");
   setupHome({ homeDir: home });
   const fake = installFakeHc(root);
-  t.after(() => {
+  const cleanups: Array<() => Promise<void> | void> = [];
+  const onCleanup = (fn: () => Promise<void> | void) => { cleanups.push(fn); };
+  t.after(async () => {
+    for (const fn of cleanups.reverse()) {
+      try { await fn(); } catch { /* ignore cleanup error */ }
+    }
     try {
       for (const terminal of fake.readState().terminals) {
         if (typeof terminal.pid === "number") safeKillPid(terminal.pid);
@@ -38,7 +43,7 @@ function fixture(t: TestContext) {
     } catch { /* already removed */ }
     rmSync(root, { recursive: true, force: true });
   });
-  return { root, home, fake };
+  return { root, home, fake, onCleanup };
 }
 
 function cleanEnv(base: NodeJS.ProcessEnv = process.env, path?: string): NodeJS.ProcessEnv {
@@ -395,7 +400,7 @@ function cleanupWaitProcess(marker: string): void {
 }
 
 test("runner binds foreground leases to wrapper PID and managed launches to agent hcTerminal", async t => {
-  const { root, home, fake } = fixture(t);
+  const { root, home, fake, onCleanup } = fixture(t);
   initBot("echoer", { homeOpts: home, callerCwd: home });
   writeFileSync(join(home, ".herdr-bots", "config.local.jsonc"), JSON.stringify({
     defaults: { launch: { cli: "waitcli" } },
@@ -412,7 +417,7 @@ test("runner binds foreground leases to wrapper PID and managed launches to agen
   const started = await startBoardBackground({ home, env: graceEnv });
   assert.equal(started.running, true);
   const info = readBoardServerInfo(home)!;
-  t.after(async () => { await stopBoard({ home, env: graceEnv }); });
+  onCleanup(async () => { await stopBoard({ home, env: graceEnv }); });
 
   const marker = join(root, "direct.pid");
   const release = join(root, "direct.release");

@@ -95,7 +95,7 @@ test("curator harvests, audits, embeds and commits a case for a read-only busine
   mkdirSync(join(home, ".scratch/pass"), { recursive: true });
   writeFileSync(join(home, put.source), put.body);
   writeFileSync(join(meta, "bots/curator/AGENTS.local.md"), "bots coord");
-  cpSync(join(root, ".herdr-bots/bots/reviewer"), join(meta, "bots/reviewer"), { recursive: true });
+  cpSync(join(root, ".herdr-bots/bots/inspector"), join(meta, "bots/inspector"), { recursive: true });
   const { nextWatermark, digest } = tool("harvest-records");
   assert.match(digest, /Restore backup/);
   assert.equal(tool("audit-l1").files[0].findings[0].reference, "bots coord");
@@ -103,8 +103,8 @@ test("curator harvests, audits, embeds and commits a case for a read-only busine
   assert.equal(result.committed, true);
   assert.equal(tool("harvest-records").digest, "");
   const query = "恢复";
-  const { data } = json(["tools", "run", "memory-search", "--bot", "reviewer", "--mode", "ro", "--arg", "query=" + query],
-    { ...enabled, BOTS_CURRENT_BOT: "reviewer" });
+  const { data } = json(["tools", "run", "memory-search", "--bot", "inspector", "--mode", "ro", "--arg", "query=" + query],
+    { ...enabled, BOTS_CURRENT_BOT: "inspector" });
   assert.deepEqual(data.hits.map(h => [h.uri, h.snippet]), [[uri, put.body]]);
   const replay = tool("memory-write", { operations: [put] });
   assert.equal(replay.results[0].unchanged, true);

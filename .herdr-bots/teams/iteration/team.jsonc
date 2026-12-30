@@ -1,22 +1,9 @@
 {
   "$schema": "../../runtime/schemas/team.schema.json",
-  "description": "Matt Pocock workflow iteration: leader runs grill-with-docs -> to-spec -> to-tickets; developer orchestrates implement-spec across fresh worker worktrees, dual review and retro.",
+  "description": "Matt Pocock workflow iteration: leader runs grill-with-docs -> to-spec -> to-tickets, orchestrates implement-spec across fresh worker worktrees, runs parallel dual review and delivers retro.",
   "leader": "leader",
   "roles": {
     "leader": {
-      "bot": "coordinator",
-      "spawn": [
-        "developer"
-      ],
-      "skills": [
-        "iteration-protocol"
-      ],
-      "tools": [
-        "check-review",
-        "memory-search"
-      ]
-    },
-    "developer": {
       "bot": "coordinator",
       "spawn": [
         "worker",
@@ -43,7 +30,7 @@
       ]
     },
     "standards-reviewer": {
-      "bot": "reviewer",
+      "bot": "inspector",
       "mode": "ro",
       "spawn": [],
       "skills": [
@@ -56,7 +43,7 @@
       ]
     },
     "spec-reviewer": {
-      "bot": "reviewer",
+      "bot": "inspector",
       "mode": "ro",
       "spawn": [],
       "skills": [

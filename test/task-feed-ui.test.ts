@@ -364,6 +364,9 @@ test("task feed filters, live SSE updates, masonry columns, split detail follow-
   const splitDialog = await waitFor("split detail layout", () => env.findByAttribute("data-task-detail-layout", "split"));
   assert.match(splitDialog.getAttribute("class") ?? "", /w-\[min\(1040px,92vw\)\]/, "split modal bounds width");
   assert.match(splitDialog.getAttribute("class") ?? "", /h-\[min\(680px,84vh\)\]/, "split modal keeps fixed balanced height");
+  assert.match(splitDialog.getAttribute("class") ?? "", /grid-rows-\[minmax\(0,1fr\)\]/, "split modal constrains grid row height for inner scroll");
+  assert.match(splitDialog.getAttribute("class") ?? "", /max-\[900px\]:flex-col/, "split modal stacks as flex column on narrow screens");
+  assert.match(env.findByAttribute("data-task-detail-scroll", "true")?.getAttribute("class") ?? "", /min-h-0[\s\S]*flex-1[\s\S]*overflow-y-auto/, "split detail body scrolls inside bounded dialog");
   const media = env.findByAttribute("data-task-detail-media", "true");
   assert.ok(media, "image task uses split media and timeline layout");
   const detailImage = env.findByAttribute("data-task-detail-image", "true")!;
@@ -398,7 +401,10 @@ test("task feed filters, live SSE updates, masonry columns, split detail follow-
 
   env.click(env.findByAttribute("data-task-card", plainTask.id)!);
   const textDetail = await waitFor("text detail modal", () => env.findByAttribute("data-task-detail-modal", "true"));
-  await waitFor("text-only detail layout", () => env.findByAttribute("data-task-detail-layout", "text-only"));
+  const textDialog = await waitFor("text-only detail layout", () => env.findByAttribute("data-task-detail-layout", "text-only"));
+  assert.match(textDialog.getAttribute("class") ?? "", /\bflex\b[\s\S]*max-h-\[84vh\][\s\S]*flex-col/, "text-only modal uses bounded flex column so tall content scrolls without clipping footer");
+  assert.doesNotMatch(textDialog.getAttribute("class") ?? "", /\bgrid\b/, "text-only modal must not use unconstrained CSS grid with max-h");
+  assert.match(env.findByAttribute("data-task-detail-scroll", "true")?.getAttribute("class") ?? "", /min-h-0[\s\S]*flex-1[\s\S]*overflow-y-auto/, "text-only detail body scrolls independently");
   assert.equal(env.findByAttribute("data-task-detail-media", "true"), null);
   env.click(env.findByAttribute("data-task-done-button", "true")!);
   await waitFor("done event in timeline", () => textDetail.querySelector('[data-task-event="done"]'));

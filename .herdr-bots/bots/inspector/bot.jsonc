@@ -1,6 +1,7 @@
 {
   "$schema": "../../runtime/schemas/bot.schema.json",
-  "description": "Independently review changes against the supplied criteria in a read-only session.",
+  "description": "Independently review work against supplied criteria in a read-only session",
+  "role": "inspector",
   "mode": "ro",
   "spawn": false,
   "inheritCwdContext": true,

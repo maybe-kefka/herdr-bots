@@ -14,7 +14,7 @@ const members = [
   ["architect", "matt", "ro"],
   ["developer", "implementer", "rw"],
   ["editor", "editor", "rw"],
-  ["evaluator", "reviewer", "ro"],
+  ["evaluator", "inspector", "ro"],
 ] as const;
 
 test("research skills and evolution contracts are discoverable in their owning directories", () => {

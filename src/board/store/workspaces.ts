@@ -20,7 +20,7 @@ function isDirectory(path: string): boolean {
 
 function normalizeWorkspacePath(raw: unknown, label = "workspace path"): string {
   if (typeof raw !== "string" || !raw.trim() || raw.includes("\0")) {
-    fail(`Expected a non-empty ${label}`, 400);
+    fail(`Expected a non-empty ${label} (field "home")`, 400);
   }
   const trimmed = raw.trim();
   const expanded = expandTilde(trimmed);

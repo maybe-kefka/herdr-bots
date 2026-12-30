@@ -15,8 +15,8 @@ bots run "${args[@]}"
 
 - 派发后登记 `target` 与 `watcher` 真实 ID；遇到 `delivery=blocked` 由操作者处理原终端提示，恢复 idle 后自动投递一次（默认 `--blocked-timeout 300`）。派发或投递异常先 `hc get` / `hc read` 核对原目标再决定补投。
 
-## 分级回报与回收
+## 汇报与回收
 
-- **汇报链路**：`worker` / `reviewer` → `developer` → `leader` → 直接上级（`supervisor` / 用户）。`leader` 验收清理完毕后发一次 `[RESULT] scope=<轮次> | head=<完整 SHA> | ref=<交付记录> | <验收结果与限制>`；缺外部决定时按 [blocked.md](blocked.md) 发 `[BLOCKED]`。
+- **汇报链路**：`worker` / `standards-reviewer` / `spec-reviewer` → `leader` → 直接上级（`supervisor` / 用户）。`leader` 验收清理完毕后发一次 `[RESULT] scope=<轮次> | head=<完整 SHA> | ref=<交付记录> | <验收结果与限制>`；缺外部决定时按 [blocked.md](blocked.md) 发 `[BLOCKED]`。
 - **审查回执例外**：`standards-reviewer` 与 `spec-reviewer` 按 [review.md](review.md) 返回固定五行头与正文原始文本（不套 `[RESULT]` 信封），通过 `bots send <owner> "<完整报告>"` 回报一次后等待回收。
-- **返工与回收**：缺项通过 `[FIX] scope=<轮次> | ref=<绝对路径>/fix-N.md` 交回原写者；每级只用 `bots close <target...> [--tree]` 回收自己创建的终端，保留待合并分支、集成工作树与过程记录。
+- **回收**：`leader` 用 `bots close <target...> [--tree]` 回收自己创建的全部 `worker` 与审查子终端，清理全部临时 worktree 与临时分支，保留待合并集成工作树、集成分支与过程记录。

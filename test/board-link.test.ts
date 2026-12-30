@@ -24,7 +24,12 @@ function fixture(t: TestContext) {
   const home = join(root, "home");
   setupHome({ homeDir: home });
   const fake = installFakeHc(root);
-  t.after(() => {
+  const cleanups: Array<() => Promise<void> | void> = [];
+  const onCleanup = (fn: () => Promise<void> | void) => { cleanups.push(fn); };
+  t.after(async () => {
+    for (const fn of cleanups.reverse()) {
+      try { await fn(); } catch { /* ignore cleanup error */ }
+    }
     try {
       for (const terminal of fake.readState().terminals) {
         if (typeof terminal.pid === "number") safeKillPid(terminal.pid);
@@ -43,7 +48,7 @@ function fixture(t: TestContext) {
     } catch { /* already removed */ }
     rmSync(root, { recursive: true, force: true });
   });
-  return { root, home, fake };
+  return { root, home, fake, onCleanup };
 }
 
 function cleanEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
@@ -238,12 +243,12 @@ async function openSse(info: { url: string; token: string }) {
 }
 
 test("board-link process holds one lease, prints openUrl, releases on signals and exits when the board disappears", async t => {
-  const { home, fake } = fixture(t);
+  const { home, fake, onCleanup } = fixture(t);
   const fakeEnv = fake.env(cleanEnv(process.env));
   const started = await startBoardBackground({ home, env: fakeEnv });
   assert.equal(started.running, true);
   const info = readBoardServerInfo(home)!;
-  t.after(async () => { await stopBoard({ home, env: fakeEnv }); });
+  onCleanup(async () => { await stopBoard({ home, env: fakeEnv }); });
 
   const linkEnv = {
     ...fakeEnv,
@@ -303,7 +308,7 @@ test("board-link process holds one lease, prints openUrl, releases on signals an
 });
 
 test("two herdr-app Tabs share one detached board and their link terminals drive activeSessions 0->1->2->1->0", async t => {
-  const { root, home, fake } = fixture(t);
+  const { root, home, fake, onCleanup } = fixture(t);
   initBot("echoer", { homeOpts: home, callerCwd: home });
   writeFileSync(join(home, ".herdr-bots", "config.local.jsonc"), JSON.stringify({
     defaults: { launch: { cli: "waitcli" } },
@@ -437,7 +442,7 @@ async function withTimeout<T>(promise: Promise<T>, ms: number, label: string): P
 }
 
 test("board-link spawn failure falls back to the runner PID lease without failing the Bot", async t => {
-  const { root, home, fake } = fixture(t);
+  const { root, home, fake, onCleanup } = fixture(t);
   initBot("echoer", { homeOpts: home, callerCwd: home });
   const marker = join(root, "probe.json");
   writeAdapter(home, "probe", [
@@ -455,7 +460,7 @@ test("board-link spawn failure falls back to the runner PID lease without failin
   const started = await startBoardBackground({ home, env: fakeEnv });
   assert.equal(started.running, true);
   const info = readBoardServerInfo(home)!;
-  t.after(async () => { await stopBoard({ home, env: fakeEnv }); });
+  onCleanup(async () => { await stopBoard({ home, env: fakeEnv }); });
   const tabEnv = { ...fakeEnv, HC_TERMINAL_ID: tabId };
   const plan = await buildLaunchPlan("echoer", { homeOpts: home, cwd: home, bg: false, env: tabEnv });
   assert.ok(plan.board.link);

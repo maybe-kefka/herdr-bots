@@ -73,7 +73,7 @@ test("repository bots are migrated to the new spawn syntax", () => {
     designer: false,
     editor: false,
     matt: false,
-    reviewer: false,
+    inspector: false,
     router: false,
   };
   for (const [name, spawn] of Object.entries(expected)) {

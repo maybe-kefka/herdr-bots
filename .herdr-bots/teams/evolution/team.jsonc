@@ -12,6 +12,6 @@
     "architect": { "bot": "matt", "mode": "ro", "spawn": [], "tools": ["memory-search"] },
     "developer": { "bot": "implementer", "mode": "rw", "spawn": [], "tools": ["memory-search"] },
     "editor": { "bot": "editor", "mode": "rw", "spawn": [], "tools": ["memory-search"] },
-    "evaluator": { "bot": "reviewer", "mode": "ro", "spawn": [], "skills": ["evolution-study"], "tools": ["memory-search"] }
+    "evaluator": { "bot": "inspector", "mode": "ro", "spawn": [], "skills": ["evolution-study"], "tools": ["memory-search"] }
   }
 }

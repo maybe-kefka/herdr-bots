@@ -11,24 +11,24 @@ function peerWorkspace(t: TestContext) {
   const peer = join(home, "peer B");
   const bots = join(peer, ".herdr-bots/bots");
   cpSync(join(meta, "bots/curator"), join(bots, "curator"), { recursive: true });
-  cpSync(join(import.meta.dirname, "../.herdr-bots/bots/reviewer"), join(bots, "reviewer"), { recursive: true });
+  cpSync(join(import.meta.dirname, "../.herdr-bots/bots/inspector"), join(bots, "inspector"), { recursive: true });
   writeFileSync(join(meta, "peers.jsonc"), JSON.stringify({ other: peer }));
   return { ...fixture, peer };
 }
 
 test("borrowed Bots search only the caller Workspace's shared store under the launch plan identity", t => {
   const { peer, json, seed, calls, memory } = peerWorkspace(t);
-  for (const name of ["curator", "reviewer"]) seed(`bots/${name}`, [{ uri, text: "private", score: 3 }]);
+  for (const name of ["curator", "inspector"]) seed(`bots/${name}`, [{ uri, text: "private", score: 3 }]);
 
-  for (const ref of ["./peer B:reviewer", "other:curator"]) {
+  for (const ref of ["./peer B:inspector", "other:curator"]) {
     const { childEnvVars } = json(["resolve", ref, "--no-board"]);
-    assert.equal(childEnvVars.BOTS_CURRENT_BOT, ref.startsWith(".") ? `${peer}:reviewer` : ref);
+    assert.equal(childEnvVars.BOTS_CURRENT_BOT, ref.startsWith(".") ? `${peer}:inspector` : ref);
     const search = (input: object, status = 0) => json(["tools", "run", "memory-search", "--input",
       JSON.stringify(input)], childEnvVars, status);
     assert.deepEqual(search({ query: "shared" }).data.hits.map((hit: { snippet: string }) => hit.snippet), ["shared"]);
     assert.equal(search({ action: "view", uri, layer: "all" }).data.frames.length, 1);
     assert.equal(search({ action: "timeline", layer: "repo" }).data.entries.length, 1);
-    for (const request of [{ layer: "bot" }, { bot: "reviewer" }, { bot: "curator" }, { bot: "alpha" }]) {
+    for (const request of [{ layer: "bot" }, { bot: "inspector" }, { bot: "curator" }, { bot: "alpha" }]) {
       assert.match(search({ query: "private", ...request }, 1).error, /bot/i);
     }
   }

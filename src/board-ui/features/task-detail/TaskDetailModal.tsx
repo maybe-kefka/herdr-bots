@@ -18,9 +18,9 @@ import { TaskFloorRow } from "./TaskFloorRow.js";
 import { TimelineRow } from "./TimelineRow.js";
 
 const BACKDROP = "fixed inset-0 z-[60] flex items-center justify-center bg-[rgba(15,23,42,0.45)] p-4";
-const CARD_BASE = "relative z-[61] grid overflow-hidden rounded-[16px] border border-hairline bg-surface shadow-float";
-const SPLIT_CARD = "h-[min(680px,84vh)] w-[min(1040px,92vw)] grid-cols-[1.08fr_1fr] max-[900px]:h-auto max-[900px]:max-h-[88vh] max-[900px]:grid-cols-1";
-const TEXT_CARD = "max-h-[84vh] w-full max-w-[680px] grid-cols-1";
+const CARD_BASE = "relative z-[61] overflow-hidden rounded-[16px] border border-hairline bg-surface shadow-float";
+const SPLIT_CARD = "grid h-[min(680px,84vh)] w-[min(1040px,92vw)] grid-cols-[1.08fr_1fr] grid-rows-[minmax(0,1fr)] max-[900px]:flex max-[900px]:h-auto max-[900px]:max-h-[88vh] max-[900px]:flex-col";
+const TEXT_CARD = "flex max-h-[84vh] w-full max-w-[680px] flex-col";
 const FOLLOWUP_INPUT = "min-w-0 flex-1 rounded-pill border border-hairline bg-subtle px-3.5 py-2 text-[13px] text-ink placeholder:text-muted focus:border-focus focus:outline-none";
 
 export function TaskDetailModal({
@@ -161,7 +161,7 @@ export function TaskDetailModal({
             />
           </div>
         ) : null}
-        <div class="flex min-h-0 min-w-0 flex-col overflow-hidden">
+        <div class="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           <header class="flex shrink-0 items-center justify-between gap-3 border-b border-hairline px-5 py-3">
             <div class="flex min-w-0 flex-wrap items-center gap-2 text-[12.5px]">
               <span class={`${BADGE_BASE} ${launchFailure ? BADGE_TONES.danger : BADGE_TONES.neutral}`}>
@@ -224,7 +224,7 @@ export function TaskDetailModal({
               </button>
             </div>
           </header>
-          <div class="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-5 py-4">
+          <div class="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-5 py-4" data-task-detail-scroll="true">
             <div class="flex flex-col gap-2">
               <h2 class="m-0 text-[17px] leading-snug font-semibold text-ink" data-task-detail-title="true">{task.title}</h2>
               {task.prompt ? <p class="m-0 whitespace-pre-wrap text-[13.5px] text-ink-secondary">{task.prompt}</p> : null}

@@ -1,10 +1,10 @@
 # 单轴审查契约
 
-实现者向两个新上下文各交一份独立 brief。每份包含 round、axis（`Standards` 或 `Spec`）、worktree、branch、base、head、owner、提交列表和精确比较命令。两个 SHA 使用完整提交号。Standards 一份附适用规范与 ADR，Spec 一份附需求、spec 和 issues 的绝对路径。两人审查同一版本，各自独立得出结论。
+`leader` 向两个新上下文各交一份独立 brief。每份包含 round、axis（`Standards` 或 `Spec`）、worktree、branch、base、head、owner、提交列表和精确比较命令。两个 SHA 使用完整提交号。Standards 一份附适用规范与 ADR，Spec 一份附需求、spec 和 issues 的绝对路径。两人审查同一版本，各自独立得出结论。
 
 ## 回报
 
-前五行按以下固定格式，运行时替换尖括号。reviewer 是自己的真实 hc 终端 ID。由实现者原样保存到本轮目录的 `review-std.md` 或 `review-spec.md`。每次复审前归档旧结论，保留轮次和修复证据。
+前五行按以下固定格式，运行时替换尖括号。reviewer 是自己的真实 hc 终端 ID。由 `leader` 原样保存到本轮目录的 `review-std.md` 或 `review-spec.md`。每次复审前归档旧结论，保留轮次和修复证据。
 
 ```text
 axis: <Standards 或 Spec>
