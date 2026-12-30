@@ -16,6 +16,10 @@
       "types": "./dist/client-parse.d.ts",
       "import": "./dist/client-parse.js"
     },
+    "./cleanup": {
+      "types": "./dist/terminal-clean.d.ts",
+      "import": "./dist/terminal-clean.js"
+    },
     "./delivery": {
       "types": "./dist/terminal-delivery.d.ts",
       "import": "./dist/terminal-delivery.js"

@@ -1,28 +1,15 @@
-export type {
-  ExecuteToolOptions,
-  ResolveToolsOptions,
-  ResolvedToolsView,
-  ToolContext,
-  ToolDefinition,
-  ToolDescriptor,
-  ToolIndexEntry,
-  ToolMode,
-  ToolResolution,
-  ToolSource,
-  ToolStatus,
-} from "./types.js";
-export { schemaBuilder, serializeInputSchema } from "./schema-builder.js";
+export { resolveCapabilityIdentity } from "./identity.js";
+
+export type { ToolContext } from "./types.js";
 export {
-  applySchemaDefaults,
-  buildInputFromArgs,
-  coerceArgValue,
-  exampleValueForSchema,
-  parseJsonInput,
-  validateAgainstSchema,
-  validateInput,
-} from "./schema-validate.js";
-export { assertUniqueToolLayer, loadToolFile, loadToolPath, scanToolDirectory, toolPathExists } from "./loader.js";
-export { resolveTools, resolveToolsFromStack } from "./resolve.js";
-export { executeTool } from "./execute.js";
-export { renderAvailableTools, toolIndexEntries } from "./prompt.js";
-export { resolveCapabilityIdentity, type CapabilityIdentity, type CapabilityIdentityOptions } from "./identity.js";
+  schemaBuilder, serializeInputSchema, applySchemaDefaults, buildInputFromArgs, coerceArgValue,
+  exampleValueForSchema, parseJsonInput, validateAgainstSchema, validateInput,
+  assertUniqueToolLayer, loadToolFile, loadToolPath, scanToolDirectory, toolPathExists,
+  resolveTools, resolveToolsFromStack, executeTool, renderAvailableTools,
+  toolIndexEntries,
+} from "@herdr-bots/bots/tools";
+export type {
+  ExecuteToolOptions, ResolveToolsOptions, ResolvedToolsView, ToolDefinition, ToolDescriptor,
+  ToolIndexEntry, ToolMode, ToolResolution, ToolSource, ToolStatus, CapabilityIdentity,
+  CapabilityIdentityOptions,
+} from "@herdr-bots/bots/tools";

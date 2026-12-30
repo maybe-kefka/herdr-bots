@@ -207,7 +207,6 @@ export function registerBoardCommand(program: Command): void {
       activeSessions: result.activeSessions ?? 0,
       started: true,
     };
-    printBoardReport(report, Boolean(opts.json), "Board listening");
     const controller = result.controller!;
     let closing = false;
     const shutdown = async () => {
@@ -219,5 +218,6 @@ export function registerBoardCommand(program: Command): void {
     process.once("SIGINT", () => { void shutdown(); });
     process.once("SIGTERM", () => { void shutdown(); });
     process.once("SIGHUP", () => { void shutdown(); });
+    printBoardReport(report, Boolean(opts.json), "Board listening");
   });
 }

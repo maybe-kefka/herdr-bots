@@ -317,7 +317,8 @@ for (const bg of [false, true]) test(`command, argv and private env reach the ${
     if (process.env.BOTS_CURRENT_BOT === "reader") {
       const nested = execFileSync("bots", ["run", "coordinator", "--no-board"], { encoding: "utf8" });
       fs.writeFileSync(${JSON.stringify(evidence)}, JSON.stringify({
-        value: process.env.HB_PRIVATE_EXAMPLE, args: process.argv.slice(3), nested
+        value: process.env.HB_PRIVATE_EXAMPLE, args: process.argv.slice(3), nested,
+        disabled: process.env.BOTS_NO_BOARD, inherited: process.env.bots_Task_Extra
       }));
     } else process.stdout.write(process.env.HB_PRIVATE_EXAMPLE || "unset");
   `);
@@ -337,13 +338,14 @@ for (const bg of [false, true]) test(`command, argv and private env reach the ${
   assert.equal(JSON.stringify(p).includes(secret), false);
   assert.equal(launchEnvironment(p.launch.envSource, {}).HB_PRIVATE_EXAMPLE, secret);
   try {
+    opts.env.bots_Task_Extra = "parent";
     call("run", ...flags);
     if (bg) {
       const res = JSON.parse(execFileSync("hc", ["wait", name, "--timeout", "5", "--json"], opts));
       assert.equal(res.exit_code, 0);
       assert.equal(execFileSync("hc", ["get", name], opts).includes(secret), false);
     }
-    assert.deepEqual(JSON.parse(readFileSync(evidence, "utf8")), { value: secret, args, nested: "unset" });
+    assert.deepEqual(JSON.parse(readFileSync(evidence, "utf8")), { value: secret, args, nested: "unset", disabled: "1" });
   } finally {
     if (bg) for (const action of ["kill", "rm"]) spawnSync("hc", [action, name], opts);
   }

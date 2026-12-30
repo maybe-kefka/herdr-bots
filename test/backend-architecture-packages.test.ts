@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { buildGraph } from "./support/backend-graph.ts";
+import { assertDomainImports } from "./support/backend-domains.ts";
 
 function fixture(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), "backend-graph-"));
@@ -14,7 +15,7 @@ function fixture(t: TestContext) {
   }
   write("package.json", JSON.stringify({ workspaces: ["packages/*"] }));
   write("src/entry.ts", "export {};");
-  for (const name of ["hc", "protocol"]) {
+  for (const name of ["hc", "protocol", "bots", "cli"]) {
     write(`packages/${name}/package.json`, JSON.stringify({
       name: `@herdr-bots/${name}`,
       exports: {
@@ -41,12 +42,117 @@ test("the graph follows public names through dist exports to their TypeScript so
   assert.ok(graph.files.includes("packages/hc/src/private.ts"));
 });
 
+test("the graph follows the CLI and library through public workspace exports", t => {
+  const { write, scan } = fixture(t);
+  write("src/entry.ts", 'import "@herdr-bots/cli";');
+  write("packages/cli/src/detail.ts", `
+    import { type Detail } from "@herdr-bots/protocol/public";
+    export * from "@herdr-bots/bots";
+    export const load = () => import("@herdr-bots/hc");
+    import "commander";
+    import "@clack/prompts";
+    import "picocolors";
+  `);
+  write("packages/bots/src/detail.ts", `
+    export type { Detail } from "@herdr-bots/protocol/public";
+    export * from "@herdr-bots/hc/public";
+    import "node:fs";
+    import "jsonc-parser";
+  `);
+  const graph = scan();
+  assert.deepEqual(graph.edges.get("packages/cli/src/detail.ts"), [
+    "packages/bots/src/index.ts", "packages/hc/src/index.ts", "packages/protocol/src/detail.ts",
+  ]);
+  assert.deepEqual(graph.edges.get("packages/bots/src/detail.ts"), [
+    "packages/hc/src/detail.ts", "packages/protocol/src/detail.ts",
+  ]);
+});
+
+test("pure packages can reference protocol only through type syntax", t => {
+  const { write, scan } = fixture(t);
+  write("packages/cli/src/types.ts", `
+    import type * as Protocol from "@herdr-bots/protocol";
+    export { type Detail } from "@herdr-bots/protocol/public";
+    type Data = import("@herdr-bots/protocol/public").Detail;
+  `);
+  assert.deepEqual(scan().edges.get("packages/cli/src/types.ts"), [
+    "packages/protocol/src/detail.ts", "packages/protocol/src/index.ts",
+  ]);
+  for (const source of [
+    'import "@herdr-bots/protocol";',
+    'import { type Detail, value } from "@herdr-bots/protocol/public";',
+    'export * from "@herdr-bots/protocol";',
+    'export { type Detail, value } from "@herdr-bots/protocol/public";',
+    'import("@herdr-bots/protocol");',
+    'import data = require("@herdr-bots/protocol");',
+    'require("@herdr-bots/protocol");',
+  ]) {
+    write("packages/bots/src/runner/private.ts", source);
+    assert.throws(scan, /protocol.*type-only/, source);
+  }
+});
+
+test("only the adapter and tool loaders can import workspace modules by URL", t => {
+  const { write, scan } = fixture(t);
+  write("packages/bots/src/config/adapter-registry.ts", "import(pathToFileURL(entry.file).href);");
+  write("packages/bots/src/tools/loader.ts", "import(href); import(dataUrl);");
+  assert.doesNotThrow(scan);
+  write("packages/bots/src/tools/loader.ts", 'import("@herdr-bots/" + name);');
+  assert.throws(scan, /literal/);
+});
+
+test("migrated modules keep their domain restrictions across public entries and forwarders", t => {
+  const { write, scan } = fixture(t);
+  const command = "packages/cli/src/commands/run.ts";
+  const workspace = "packages/bots/src/workspace/paths.ts";
+  write("packages/cli/package.json", JSON.stringify({
+    name: "@herdr-bots/cli",
+    exports: {
+      ".": { types: "./dist/index.d.ts", import: "./dist/index.js" },
+      "./run": { types: "./dist/commands/run.d.ts", import: "./dist/commands/run.js" },
+    },
+  }));
+  write("src/commands/run.ts", 'export * from "@herdr-bots/cli/run";');
+  write(command, 'import "./setup.js";');
+  write("packages/cli/src/commands/setup.ts", 'import "@herdr-bots/bots";');
+  write(workspace, 'import "../runner/plan.js";');
+  write("packages/bots/src/runner/plan.ts", 'import type { Detail } from "@herdr-bots/protocol/public";');
+  const graph = scan();
+  const check = (file: string) => assertDomainImports(file, graph.edges.get(file)!);
+  assert.doesNotThrow(() => check("packages/cli/src/commands/setup.ts"));
+  assert.doesNotThrow(() => check("src/commands/run.ts"));
+  assert.doesNotThrow(() => check("packages/bots/src/runner/plan.ts"));
+  assert.throws(() => check(command), /sibling command/);
+  assert.throws(() => check(workspace), /must not import.*runner/);
+});
+
+test("the manifest uses the same dependency rules as the source graph", t => {
+  const { write, scan } = fixture(t);
+  const pkg = {
+    name: "@herdr-bots/bots",
+    exports: { ".": { types: "./dist/index.d.ts", import: "./dist/index.js" } },
+    dependencies: { "@herdr-bots/hc": "*", "jsonc-parser": "*" },
+  };
+  write("packages/bots/package.json", JSON.stringify(pkg));
+  assert.doesNotThrow(scan);
+  for (const field of ["dependencies", "peerDependencies", "optionalDependencies"]) {
+    write("packages/bots/package.json", JSON.stringify({ ...pkg, [field]: { "@herdr-bots/cli": "*" } }));
+    assert.throws(scan, /bots.*Dependencies.*cli/i);
+  }
+});
+
 test("foundation package manifests cannot add runtime dependencies", t => {
   const { write, scan } = fixture(t);
   write("packages/protocol/package.json", JSON.stringify({
     name: "@herdr-bots/protocol", exports: { ".": "./dist/index.js" }, dependencies: { marked: "*" },
   }));
   assert.throws(scan, /protocol.*dependencies/);
+});
+
+test("the graph requires the orchestration library and CLI even when both are absent", t => {
+  const { root, scan } = fixture(t);
+  for (const name of ["bots", "cli"]) rmSync(join(root, "packages", name), { recursive: true });
+  assert.throws(scan, /packages[\\/](bots|cli)[\\/]package\.json/);
 });
 
 test("a workspace must scan both foundation packages", t => {
@@ -67,6 +173,33 @@ for (const [key, types, error] of [
     assert.throws(scan, error);
   });
 }
+
+test("public entries pair a declaration with one dist implementation", t => {
+  const { write, scan } = fixture(t);
+  const entry = { types: "./dist/index.d.ts", import: "./dist/index.js" };
+  for (const target of [
+    { import: entry.import },
+    { ...entry, default: "./src/index.ts" },
+    { ...entry, require: "./dist/detail.js" },
+  ]) {
+    write("packages/cli/package.json", JSON.stringify({ name: "@herdr-bots/cli", exports: { ".": target } }));
+    assert.throws(scan, /declaration|export/);
+  }
+});
+
+test("pure packages exclude Board modules even if they are private", t => {
+  const { write, scan } = fixture(t);
+  write("packages/bots/src/workspace/handler-declaration.ts", "export type Handler = string;");
+  assert.doesNotThrow(scan);
+  write("packages/cli/src/commands/task.ts", "export {};");
+  assert.throws(scan, /Board.*commands\/task/);
+});
+
+test("the former task handler path is subject to the same package guard", t => {
+  const { write, scan } = fixture(t);
+  write("packages/bots/src/workspace/task-handler.ts", "export {};");
+  assert.throws(scan, /Board.*workspace\/task-handler/);
+});
 
 test("DFS detects a package cycle through a self-reference and a relative re-export", t => {
   const { write, scan } = fixture(t);
@@ -89,6 +222,23 @@ for (const [file, source, error] of [
   ["packages/hc/src/private.ts", 'import "jsonc-parser";', /external dependency/],
   ["packages/protocol/src/private.ts", 'import "node:fs";', /external dependency/],
   ["packages/protocol/src/private.ts", 'import "path";', /external dependency/],
+  ["packages/hc/src/private.ts", 'import type { Bot } from "@herdr-bots/bots";', /package boundary/],
+  ["packages/protocol/src/private.ts", 'import("@herdr-bots/cli");', /package boundary/],
+  ["packages/bots/src/private.ts", 'import type { Cli } from "@herdr-bots/cli";', /package boundary/],
+  ["packages/bots/src/private.ts", 'import("../../../src/entry.js");', /package boundary/],
+  ["packages/cli/src/private.ts", 'export * from "../../bots/src/detail.js";', /package boundary/],
+  ["packages/cli/src/private.ts", 'type Bot = import("@herdr-bots/bots/dist/detail.js");', /not exported/],
+  ["src/entry.ts", 'import "@herdr-bots/cli/src/private.js";', /not exported/],
+  ["packages/cli/src/private.ts", 'export * from "@herdr-bots/board";', /not exported/],
+  ["packages/bots/src/private.ts", 'require("@herdr-bots/board-ui");', /not exported/],
+  ["packages/bots/src/private.ts", 'import "commander";', /external dependency/],
+  ["packages/bots/src/private.ts", 'import "@clack/prompts";', /external dependency/],
+  ["packages/cli/src/private.ts", 'import "jsonc-parser";', /external dependency/],
+  ["packages/cli/src/private.ts", 'import "@earendil-works/pi-tui";', /external dependency/],
+  ["packages/bots/src/private.ts", 'import type { VNode } from "preact";', /external dependency/],
+  ["packages/cli/src/private.ts", 'import("@xterm/xterm");', /external dependency/],
+  ["packages/cli/src/private.ts", 'import("marked");', /external dependency/],
+  ["packages/cli/src/private.ts", 'import(`@herdr-bots/${name}`);', /literal/],
   ["packages/protocol/src/private.ts", 'export * from "marked";', /external dependency/],
 ] as const) {
   test(`rejects ${source} in ${file}`, t => {

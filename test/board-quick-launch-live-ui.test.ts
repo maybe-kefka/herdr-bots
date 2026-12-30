@@ -35,19 +35,30 @@ function readyPreview(env: OfflineUi["env"]) {
 }
 
 test("quick launch renders two-column target cards, auto preflight and task-aware submit", async t => {
-  const fixture = await createOfflineUi(t);
+  const catalog = Promise.withResolvers<void>();
+  const fixture = await createOfflineUi(t, {
+    beforeRequest: async ({ url }: { url: string }) => {
+      if (new URL(url).pathname === "/api/workspace/catalog") await catalog.promise;
+    },
+  });
   const { env, work } = fixture;
   const modal = await openModalFromFilesPreview(fixture);
+  assert.ok(env.findByAttribute("data-quick-launch-target-empty", "true"),
+    "the modal opens while the workspace catalog is pending");
+  catalog.resolve();
 
+  const grid = await waitFor("quick launch target grid", () =>
+    env.findByAttribute("data-quick-launch-target-grid", "true"));
   assert.equal(env.findByAttribute("aria-label", "选择启动目标"), null,
     "native target select is removed from the quick launch modal");
-  const grid = env.findByAttribute("data-quick-launch-target-grid", "true");
   assert.ok(grid, "target options render as a card grid");
   assert.ok((grid.getAttribute("class") ?? "").split(/\s+/).includes("grid-cols-2"),
     "target cards use a two-column grid");
 
-  const alphaCard = await waitFor("alpha target card", () =>
-    env.findByAttribute("data-quick-launch-target", "bot:alpha"));
+  const alphaCard = await waitFor("alpha target card auto-selected", () => {
+    const card = env.findByAttribute("data-quick-launch-target", "bot:alpha");
+    return card?.getAttribute("aria-pressed") === "true" ? card : null;
+  });
   const betaCard = await waitFor("beta target card", () =>
     env.findByAttribute("data-quick-launch-target", "bot:beta"));
   assert.equal(alphaCard.getAttribute("aria-pressed"), "true",

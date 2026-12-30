@@ -1,6 +1,7 @@
-import type { EffectiveSettings, LocalSettings, LocalSpawnPolicy, ResolvedLaunch, RoleKey, SettingsInput, SkillSelection } from "../types.js";
+import type * as Core from "@herdr-bots/bots/config";
 
-export type { EffectiveSettings, LocalSettings, RoleKey, SettingsInput, SkillSelection };
+export type { LaunchConfig, RoleKey, SkillSelection } from "@herdr-bots/bots/config";
+export type { EffectiveSettings, LocalSettings, SettingsInput } from "../types.js";
 
 export interface BoardConfigLayer {
   host?: string;
@@ -9,47 +10,16 @@ export interface BoardConfigLayer {
   defaultWorkspace?: string | null;
 }
 
-export interface LaunchConfig {
-  cli: string;
-  model?: string | null;
-  provider?: string | null;
-  thinking?: string | null;
-  command?: string;
-  env?: Record<string, string>;
-  args?: string[];
-  fallback?: Array<LaunchConfig | string>;
-}
+export interface LaunchSettings extends Core.LaunchSettings { board?: boolean }
+export interface BotOverride extends Core.BotOverride { board?: boolean }
+export interface RoleOverride extends Core.RoleOverride { board?: boolean }
 
-export interface LaunchSettings extends LocalSettings {
-  launch?: LaunchConfig | string;
-}
-
-export interface BotOverride extends LaunchSettings {
-  spawn?: LocalSpawnPolicy;
-}
-
-export interface RoleOverride extends LaunchSettings {
-  bot?: string;
-}
-
-export interface ConfigDocument {
-  trustedRoots?: string[];
-  peers?: Record<string, string>;
+export interface ConfigDocument extends Core.ConfigDocument {
   board?: BoardConfigLayer;
-  extends?: string | string[];
-  launches?: Record<string, LaunchConfig>;
   defaults?: LaunchSettings;
   bots?: Record<string, BotOverride>;
   roles?: Record<string, RoleOverride>;
 }
 
-export interface Layer extends ConfigDocument {
-  file: string;
-}
-
-export interface LoadedConfig {
-  file: string;
-  layers: Layer[];
-  launches: Map<string, ResolvedLaunch>;
-  namedLaunches: Map<string, ResolvedLaunch>;
-}
+export interface Layer extends ConfigDocument { file: string }
+export interface LoadedConfig extends Core.LoadedConfig { layers: Layer[] }

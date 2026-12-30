@@ -1,23 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import type { LaunchPlan } from "../types.js";
-import { isRecord } from "../board/store/protocol.js";
+import { parseHcRunAddress } from "@herdr-bots/bots/runner";
 import { hcGetTerminal, hcRun } from "../board/hc/cli.js";
 import { boardPreviewFromDiscovery, type BoardBridge, type BoardServerInfo } from "../board/store/board-client.js";
 import { backgroundCommand, buildAgentHcRunArgs } from "./agent-args.js";
 
-export function parseHcRunAddress(stdout: string): string | null {
-  const lines = stdout.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
-  const candidates = [...lines.reverse(), stdout];
-  for (const candidate of candidates) {
-    try {
-      const parsed = JSON.parse(candidate) as Record<string, unknown>;
-      if (isRecord(parsed) && typeof parsed.address === "string" && parsed.address) return parsed.address;
-      if (isRecord(parsed) && typeof parsed.id === "string" && parsed.id) return parsed.id;
-    } catch { /* try next line */ }
-  }
-  return null;
-}
+export { parseHcRunAddress };
 
 function terminalExitCode(detail: Record<string, unknown> | null): number | null {
   if (!detail) return null;

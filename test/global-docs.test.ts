@@ -107,8 +107,9 @@ test("manual, Skill docs, bilingual README and parity docs explain direct Node, 
   }
   const agents = readFileSync(join(PACKAGE_ROOT, "AGENTS.md"), "utf8");
   for (const marker of [
-    "skills/herdr-bots/scripts/bots.mjs", "skills/herdr-bots/package.json", "src/runner/launchers.ts",
-    "src/workspace/", "src/config/", "src/runner/", "src/board/", "test/backend-architecture.test.ts",
+    "skills/herdr-bots/scripts/bots.mjs", "skills/herdr-bots/package.json", "packages/bots/src/runner/launchers.ts",
+    "packages/bots/src/workspace/", "packages/bots/src/config/", "packages/cli/src/commands/",
+    "src/runner/", "src/board/", "test/backend-architecture.test.ts",
     "test/skill-package.test.ts", "test/windows-regression.mjs", "个人工作区", "herdr-bots-launcher.ps1",
   ]) {
     assert.ok(agents.includes(marker), `AGENTS.md missing ${marker}`);
@@ -221,7 +222,10 @@ test("skills and tools capability docs, prompts, schemas and offline types stay 
     }
   }
   const agents = readFileSync(join(PACKAGE_ROOT, "AGENTS.md"), "utf8");
-  for (const marker of ["src/tools/", "src/workspace/skills.ts", "assets/types/tool.d.ts", "BOTS_CURRENT_MODE", "<available_tools>", "test/skills-tools.test.ts"]) {
+  for (const marker of [
+    "packages/bots/src/tools/", "packages/bots/src/workspace/skills.ts", "assets/types/tool.d.ts",
+    "BOTS_CURRENT_MODE", "<available_tools>", "test/skills-tools.test.ts",
+  ]) {
     assert.ok(agents.includes(marker), `AGENTS.md missing ${marker}`);
   }
   const paradigm = readFileSync(join(PACKAGE_ROOT, "docs", "PARADIGM.md"), "utf8");
@@ -301,7 +305,7 @@ test("workflow docs cover managed exec, board liveness, context subjects and def
   assert.ok(has(readmeEn, "caller directory"), "README.en.md missing caller directory");
   const agents = read(join(PACKAGE_ROOT, "AGENTS.md"));
   expectMarkers("AGENTS.md", agents, [
-    "src/workspace/context-subjects.ts", "bots exec", "[HARNESS_NUDGE]", "[RUN_STALLED]", "ContextSubject",
+    "packages/bots/src/workspace/context-subjects.ts", "bots exec", "[HARNESS_NUDGE]", "[RUN_STALLED]", "ContextSubject",
     "session → bot → repo → team → role", "cwd/tools", "test/default-cwd.test.ts",
   ]);
   const paradigm = read(join(PACKAGE_ROOT, "docs", "PARADIGM.md"));
@@ -332,7 +336,11 @@ test("Board guides cover explicit startup, passive discovery and offline use", (
     "skills/herdr-bots/references/teams.md", "skills/herdr-bots/scripts/assets/bots-cli/SKILL.md", "bots --skill",
   ]) {
     const text = file === "bots --skill" ? BOTS_SKILL_MANUAL : read(file);
-    if (rootGuides.includes(file)) assert.ok(text.includes("npm run board"), `${file} missing repository entry`);
+    if (rootGuides.includes(file)) {
+      for (const entry of ["npm run board", "packages/bots", "packages/cli"]) {
+        assert.ok(text.includes(entry), `${file} missing ${entry}`);
+      }
+    }
     for (const marker of ["--no-board", "board: false"]) {
       assert.ok(text.includes(marker), `${file} missing ${marker}`);
     }

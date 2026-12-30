@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { assertDomainImports, domainOf } from "./support/backend-domains.ts";
 import { buildGraph } from "./support/backend-graph.ts";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -10,61 +11,11 @@ const SRC = join(ROOT, "src");
 const graph = buildGraph(ROOT);
 const backendFiles = graph.files.filter(file => !file.startsWith("src/board-ui/"));
 
-// 后端领域依赖规则：基础域 workspace 与 config 按文件级无环方向相互引用，其余领域只允许依赖下层。
-const ALLOWED_DOMAINS: Record<string, readonly string[]> = {
-  types: [],
-  workspace: ["config", "types"],
-  config: ["types", "workspace"],
-  tools: ["config", "types", "workspace"],
-  adapters: ["config", "types", "tools", "workspace"],
-  "board/shared": ["board/shared"],
-  "board/hc": ["board/hc"],
-  "board/store": ["board/hc", "board/shared", "config", "types", "workspace"],
-  "board/server": ["board/hc", "board/shared", "board/store", "config", "types"],
-  "board/tui": ["board/shared", "board/store", "config", "types"],
-  "board/lifecycle": ["board/hc", "board/server", "board/store", "board/tui", "config", "types", "workspace"],
-  runner: ["adapters", "board/hc", "board/lifecycle", "board/store", "config", "tools", "types", "workspace"],
-  commands: ["board/lifecycle", "board/store", "board/tui", "config", "runner", "tools", "types", "workspace"],
-  cli: ["commands", "workspace"],
-  entry: ["board/store", "cli", "config"],
-};
-
-function domainOf(file: string): string {
-  // Keep the original domain restrictions on callers that use a public package entry.
-  if (file.startsWith("packages/hc/src/")) return "board/hc";
-  if (file.startsWith("packages/protocol/src/")) return "board/shared";
-  if (file === "src/types.ts") return "types";
-  if (file === "src/cli.ts") return "cli";
-  if (file === "src/entry.ts") return "entry";
-  const parts = file.split("/");
-  if (parts[1] === "board") return parts.length > 3 ? `board/${parts[2]}` : "board";
-  return parts[1].replace(/\.ts$/, "");
-}
-
 test("backend source graph is acyclic and respects the domain DAG", () => {
   assert.ok(backendFiles.length >= 100, `expected full backend graph, got ${backendFiles.length} files`);
   assert.ok(backendFiles.reduce((sum, file) => sum + graph.edges.get(file)!.length, 0) >= 300, "expected resolved backend import edges");
 
-  // Domain-level one-way DAG and explicit isolation rules.
-  for (const file of backendFiles) {
-    const sourceDomain = domainOf(file);
-    const allowed = ALLOWED_DOMAINS[sourceDomain];
-    assert.ok(allowed, `unexpected backend domain ${sourceDomain} for ${file}`);
-    for (const target of graph.edges.get(file) ?? []) {
-      const targetDomain = domainOf(target);
-      assert.ok(
-        targetDomain === sourceDomain || allowed.includes(targetDomain),
-        `${file} (${sourceDomain}) must not import ${target} (${targetDomain}); allowed: ${allowed.join(", ") || "(same domain only)"}`,
-      );
-    }
-  }
-
-  // commands/index.ts is the only registration seam; command modules never import each other.
-  for (const file of graph.files.filter(entry => entry.startsWith("src/commands/") && entry !== "src/commands/index.ts")) {
-    for (const target of graph.edges.get(file) ?? []) {
-      assert.equal(target.startsWith("src/commands/"), false, `${file} must not import sibling command ${target}`);
-    }
-  }
+  for (const file of backendFiles) assertDomainImports(file, graph.edges.get(file)!);
 
   // The marked parser is the sole external dependency allowed in board/shared.
   for (const file of graph.files.filter(entry => entry.startsWith("src/board/shared/"))) {
@@ -165,8 +116,15 @@ test("backend modules keep their import declarations in sync with actual usage",
   }
 });
 
-test("backend domain layout exposes the four modular domains and shared modules", () => {
+test("the backend graph covers workspace implementations and root compatibility modules", () => {
   for (const file of [
+    "packages/hc/src/index.ts",
+    "packages/protocol/src/index.ts",
+    "packages/bots/src/index.ts",
+    "packages/bots/src/observability.ts",
+    "packages/bots/src/runner/plan.ts",
+    "packages/cli/src/index.ts",
+    "packages/cli/src/entry.ts",
     "src/types.ts",
     "src/entry.ts",
     "src/cli.ts",
@@ -186,6 +144,6 @@ test("backend domain layout exposes the four modular domains and shared modules"
     "src/board/lifecycle/index.ts",
     "src/board/tui/index.ts",
   ]) {
-    assert.equal(existsSync(join(ROOT, file)), true, `missing backend module ${file}`);
+    assert.ok(graph.edges.has(file), `backend graph missing ${file}`);
   }
 });

@@ -1,6 +1,6 @@
 # Context Subject Contract（上下文主体契约与组合启动规范）
 
-本文件定义 `herdr-bots` 四大受控**上下文主体（Context Subject）**的目录契约、严格类型建模与启动组合层级。实现以 `src/workspace/context-subjects.ts` 及相关测试护栏为唯一事实源（Code is Truth）。
+本文件定义 `herdr-bots` 四大受控**上下文主体（Context Subject）**的目录契约、严格类型建模与启动组合层级。实现以 `packages/bots/src/workspace/context-subjects.ts` 及相关测试护栏为唯一事实源（Code is Truth）。
 
 ## 1. 四件套目录契约
 
@@ -29,7 +29,7 @@
 
 ## 3. 严格类型建模（最小 Base + 判别联合）
 
-在 `src/workspace/context-subjects.ts` 中通过最小公共基类与判别联合表达四类上下文主体及主体栈，使非法组合和跨主体属性访问在编译期直接报错：
+在 `packages/bots/src/workspace/context-subjects.ts` 中通过最小公共基类与判别联合表达四类上下文主体及主体栈，使非法组合和跨主体属性访问在编译期直接报错：
 
 - **`ContextSubjectBase`（最小基类）**：仅保留四类上下文主体全部具备的物理四件套（`id`、`dir`、`instructions: { shared, local }`、`skillsDir`、`toolsDir`）。
 - **`ContextSubject = RepoContextSubject | BotContextSubject | TeamContextSubject | RoleContextSubject`**：按 `kind` 区分变体，各自仅持有本上下文主体合法的专有字段：

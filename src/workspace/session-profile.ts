@@ -1,33 +1,24 @@
-import type { BotMode, SessionPromptProfile, TaskHandlerSession, TeamMember } from "../types.js";
+import { sessionProfile as coreProfile, sessionProfileFromEnv as readProfile } from "@herdr-bots/bots/workspace";
+import type { SessionPromptProfile, TaskHandlerSession } from "../types.js";
 
 export type { SessionPromptProfile } from "../types.js";
+export { serializeSessionProfile } from "@herdr-bots/bots/workspace";
 
-interface SessionFacts {
-  delegated: boolean;
+type SessionFacts = Parameters<typeof coreProfile>[0] & {
   ownerSession?: TaskHandlerSession;
   taskId?: string;
-  mode: BotMode;
-  spawnLabel: string;
-  canSpawn: boolean;
-  team?: Pick<TeamMember, "team" | "role" | "spawn">;
   boardEnabled: boolean;
-  cli: string | null;
-}
+};
 
 export function sessionProfile(facts: SessionFacts): SessionPromptProfile {
-  const { team, taskId, ownerSession } = facts;
+  const { taskId, ownerSession } = facts;
   const taskRole = !taskId ? "none" : !ownerSession ? "worker"
     : ownerSession === "resident" ? "owner-resident" : "owner-per-task";
   return {
-    audience: facts.delegated || taskRole === "worker" ? "delegated" : "top-level",
+    ...coreProfile({ ...facts, delegated: facts.delegated || taskRole === "worker" }),
     taskRole,
     taskId: taskRole === "owner-resident" ? null : taskId ?? null,
-    mode: facts.mode,
-    canSpawn: team ? team.spawn.length > 0 : facts.canSpawn,
-    spawnSummary: team ? team.spawn.join(", ") || "false" : facts.spawnLabel,
-    team: team ? { team: team.team, role: team.role } : null,
     boardEnabled: facts.boardEnabled,
-    cli: facts.cli,
   };
 }
 
@@ -53,29 +44,11 @@ export function sessionVisibility(profile: SessionPromptProfile) {
   };
 }
 
-export function serializeSessionProfile(profile: SessionPromptProfile): string {
-  return JSON.stringify({ version: 1, ...profile });
-}
-
-/** Display hints only. Authorization must use live policy and task ownership. */
 export function sessionProfileFromEnv(env: NodeJS.ProcessEnv): SessionPromptProfile | undefined {
-  if (!env.BOTS_SESSION_PROFILE) return undefined;
-  let value;
-  try {
-    value = JSON.parse(env.BOTS_SESSION_PROFILE);
-  } catch {
-    return undefined;
-  }
-  if (value?.version !== 1) return undefined;
-  const { audience, taskRole, taskId, mode, canSpawn, spawnSummary, team, boardEnabled, cli } = value;
-  if ((audience !== "top-level" && audience !== "delegated") ||
-      !["owner-resident", "owner-per-task", "worker", "none"].includes(taskRole) ||
-      (taskId !== null && typeof taskId !== "string") || (mode !== "ro" && mode !== "rw") ||
-      typeof canSpawn !== "boolean" || typeof spawnSummary !== "string" ||
-      (team !== null && (typeof team?.team !== "string" || typeof team?.role !== "string")) ||
-      typeof boardEnabled !== "boolean" || (cli !== null && typeof cli !== "string")) return undefined;
-  return {
-    audience, taskRole, taskId: taskRole === "owner-resident" ? null : taskId,
-    mode, canSpawn, spawnSummary, team: team && { team: team.team, role: team.role }, boardEnabled, cli,
-  };
+  const profile = readProfile(env);
+  if (!profile || !env.BOTS_SESSION_PROFILE) return;
+  const { taskRole, taskId, boardEnabled } = JSON.parse(env.BOTS_SESSION_PROFILE);
+  if (!["owner-resident", "owner-per-task", "worker", "none"].includes(taskRole) ||
+      (taskId !== null && typeof taskId !== "string") || typeof boardEnabled !== "boolean") return;
+  return { ...profile, taskRole, taskId: taskRole === "owner-resident" ? null : taskId, boardEnabled };
 }

@@ -1,0 +1,83 @@
+{
+  "name": "@herdr-bots/cli",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./cli-helpers": {
+      "types": "./dist/cli-helpers.d.ts",
+      "import": "./dist/cli-helpers.js"
+    },
+    "./skill-manual": {
+      "types": "./dist/skill-manual.d.ts",
+      "import": "./dist/skill-manual.js"
+    },
+    "./commands/adapters": {
+      "types": "./dist/commands/adapters.d.ts",
+      "import": "./dist/commands/adapters.js"
+    },
+    "./commands/collab": {
+      "types": "./dist/commands/collab.d.ts",
+      "import": "./dist/commands/collab.js"
+    },
+    "./commands/config": {
+      "types": "./dist/commands/config.d.ts",
+      "import": "./dist/commands/config.js"
+    },
+    "./commands/doc": {
+      "types": "./dist/commands/doc.d.ts",
+      "import": "./dist/commands/doc.js"
+    },
+    "./commands/doctor": {
+      "types": "./dist/commands/doctor.d.ts",
+      "import": "./dist/commands/doctor.js"
+    },
+    "./commands/exec": {
+      "types": "./dist/commands/exec.d.ts",
+      "import": "./dist/commands/exec.js"
+    },
+    "./commands/init": {
+      "types": "./dist/commands/init.d.ts",
+      "import": "./dist/commands/init.js"
+    },
+    "./commands/ls": {
+      "types": "./dist/commands/ls.d.ts",
+      "import": "./dist/commands/ls.js"
+    },
+    "./commands/memory": {
+      "types": "./dist/commands/memory.d.ts",
+      "import": "./dist/commands/memory.js"
+    },
+    "./commands/repo": {
+      "types": "./dist/commands/repo.d.ts",
+      "import": "./dist/commands/repo.js"
+    },
+    "./commands/run": {
+      "types": "./dist/commands/run.d.ts",
+      "import": "./dist/commands/run.js"
+    },
+    "./commands/setup": {
+      "types": "./dist/commands/setup.d.ts",
+      "import": "./dist/commands/setup.js"
+    },
+    "./commands/skills": {
+      "types": "./dist/commands/skills.d.ts",
+      "import": "./dist/commands/skills.js"
+    },
+    "./commands/tools": {
+      "types": "./dist/commands/tools.d.ts",
+      "import": "./dist/commands/tools.js"
+    }
+  },
+  "dependencies": {
+    "@clack/prompts": "0.11.0",
+    "@herdr-bots/bots": "0.1.0",
+    "@herdr-bots/hc": "0.1.0",
+    "commander": "^15.1.0",
+    "picocolors": "^1.1.1"
+  }
+}

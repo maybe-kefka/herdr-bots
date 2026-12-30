@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { decodeResizePayload, encodeResizePayload } from "@herdr-bots/hc";
+import { cleanupTerminalRecord, decodeResizePayload, encodeResizePayload } from "@herdr-bots/hc";
 import { parseHcJson } from "@herdr-bots/hc/cli";
 import { submitTerminalDelivery } from "@herdr-bots/hc/delivery";
 import { TaskValidationError, validateTaskRecord } from "@herdr-bots/protocol";
@@ -18,6 +18,22 @@ assert.throws(() => encodeResizePayload(-1, 24), RangeError);
 assert.deepEqual(parseHcJson('{"terminals":[]}'), { terminals: [] });
 assert.equal(parseHcJson("invalid"), null);
 assert.equal(typeof submitTerminalDelivery, "function");
+
+const stages = [];
+let state = "live";
+const operation = await cleanupTerminalRecord({
+  timeoutMs: 0,
+  async resolve(address) { return { address, state }; },
+  async kill() { state = "finished"; },
+  async rm() {
+    if (state === "live") throw Object.assign(new Error("still live"), { code: "live" });
+    state = "removed";
+  },
+  async sleep() { assert.fail("unexpected wait"); },
+}, "t1", "unknown", stage => stages.push(stage));
+assert.equal(operation, "kill+rm");
+assert.deepEqual(stages, ["rm", "kill", "rm"]);
+assert.equal(state, "removed");
 
 assert.throws(() => validateTaskRecord({ id: "bad/id" }), TaskValidationError);
 const fields = [parseFieldSpec("confirm:boolean:Confirm:required")];

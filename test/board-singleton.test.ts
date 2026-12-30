@@ -358,9 +358,20 @@ test("foreground board keeps host identity, stays discoverable and cleans tempor
   assert.equal(unlabeled.labels.board_mode, undefined);
 });
 
-test("foreground board restores host labels on SIGINT and SIGTERM", async t => {
+test("foreground board restores host labels on SIGINT and SIGTERM immediately after readiness", async t => {
   const { homes, fake } = fixture(t, ["sigHome"]);
   const [home] = homes;
+  // Sample the CLI's first write synchronously, before the parent can race with handler registration.
+  const probe = join(home, "ready-signals.cjs");
+  writeFileSync(probe, `
+    const write = process.stdout.write;
+    process.stdout.write = function (...args) {
+      process.stdout.write = write;
+      const ready = ["SIGINT", "SIGTERM"].filter(signal => process.listenerCount(signal) > 0);
+      console.error("Ready signals: " + ready.join(","));
+      return write.apply(this, args);
+    };
+  `);
   const env = fake.env(cleanEnv());
   env.HC_TERMINAL_ID = "t-sig-host";
   for (const signal of ["SIGINT", "SIGTERM"] as const) {
@@ -371,7 +382,7 @@ test("foreground board restores host labels on SIGINT and SIGTERM", async t => {
         labels: { kind: "agent", owner: "t-user", keep: "yes" },
       });
     });
-    const child = spawn(process.execPath, [BIN, "board", "start", "--home", home, "--port", "0", "--json"], {
+    const child = spawn(process.execPath, ["--require", probe, BIN, "board", "start", "--home", home, "--port", "0", "--json"], {
       cwd: home, env, stdio: ["ignore", "pipe", "pipe"],
     });
     let stdout = "";
@@ -380,7 +391,7 @@ test("foreground board restores host labels on SIGINT and SIGTERM", async t => {
     child.stderr.on("data", chunk => { stderr += chunk; });
     t.after(() => { if (child.exitCode === null && child.signalCode === null) try { child.kill("SIGKILL"); } catch { /* gone */ } });
     await new Promise<void>((resolvePromise, reject) => {
-      const deadline = setTimeout(() => reject(new Error(`board did not start for ${signal}: ${stdout}${stderr}`)), 12000);
+      const deadline = setTimeout(() => reject(new Error(`board did not start for ${signal}: ${stderr}`)), 12000);
       const check = () => {
         const trimmed = stdout.trim();
         if (!trimmed.startsWith("{") || !trimmed.endsWith("}")) return;
@@ -394,7 +405,7 @@ test("foreground board restores host labels on SIGINT and SIGTERM", async t => {
       child.stdout.on("data", check);
       child.once("close", status => {
         clearTimeout(deadline);
-        reject(new Error(`board exited before ${signal} (${status}): ${stdout}${stderr}`));
+        reject(new Error(`board exited before ${signal} (${status}): ${stderr}`));
       });
     });
     const running = fake.readState().terminals.find((entry: { address: string }) => entry.address === "t-sig-host");
@@ -402,12 +413,13 @@ test("foreground board restores host labels on SIGINT and SIGTERM", async t => {
     assert.equal(running.labels.board_mode, "foreground", `${signal} run must write temporary discovery labels`);
 
     const closed = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolvePromise, reject) => {
-      const deadline = setTimeout(() => reject(new Error(`board did not exit on ${signal}: ${stdout}${stderr}`)), 8000);
+      const deadline = setTimeout(() => reject(new Error(`board did not exit on ${signal}: ${stderr}`)), 8000);
       child.once("close", (code, closeSignal) => { clearTimeout(deadline); resolvePromise({ code, signal: closeSignal }); });
     });
     child.kill(signal);
     const outcome = await closed;
-    assert.equal(outcome.code, 0, `${signal} exit must be clean: ${stdout}${stderr}`);
+    assert.match(stderr, /Ready signals: SIGINT,SIGTERM/);
+    assert.equal(outcome.code, 0, `${signal} exit must be clean (signal ${outcome.signal}): ${stderr}`);
     const restored = fake.readState().terminals.find((entry: { address: string }) => entry.address === "t-sig-host");
     assert.equal(restored.labels.kind, "agent");
     assert.equal(restored.labels.owner, "t-user");

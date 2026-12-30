@@ -5,11 +5,17 @@ import {
   symlinkSync, writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const output = "skills/herdr-bots/scripts";
+const workspaces = ["protocol", "hc", "bots", "cli"];
+const workspaceEntry = [
+  'import { protocol } from "@herdr-bots/protocol";',
+  'import { cli } from "@herdr-bots/cli";',
+  'console.log(protocol, cli);',
+].join("\n");
 
 function fixture(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), "skill guard "));
@@ -36,7 +42,18 @@ function fixture(t: TestContext) {
   for (const file of [".githooks", "scripts", "package.json", "package-lock.json", "tsconfig.json", "tsconfig.board-ui.json"]) {
     cpSync(file, path(file), { recursive: true });
   }
-  cpSync("packages", path("packages"), { recursive: true, filter: file => basename(file) !== "dist" });
+  // Use real manifests and project references with a small, self-contained import chain.
+  for (const name of workspaces) {
+    mkdirSync(path(`packages/${name}/src`), { recursive: true });
+    for (const file of ["package.json", "tsconfig.json"]) {
+      const input = `packages/${name}/${file}`;
+      cpSync(input, path(input));
+    }
+  }
+  write("packages/protocol/src/index.ts", 'export const protocol = "protocol fixture";\n');
+  write("packages/hc/src/index.ts", 'export const hc = "hc fixture";\n');
+  write("packages/bots/src/index.ts", 'import { hc } from "@herdr-bots/hc";\nexport const core = hc + " bots";\n');
+  write("packages/cli/src/index.ts", 'import { core } from "@herdr-bots/bots";\nexport const cli = core + " cli";\n');
   cpSync("node_modules", path("node_modules"), { recursive: true, verbatimSymlinks: true });
   write(".gitignore", "node_modules\ndist\nglobal-config\n");
   mkdirSync(path("src/adapters"), { recursive: true });
@@ -145,39 +162,36 @@ test("offline builds resolve local workspace declarations and clean obsolete out
   rmSync(path("node_modules/@herdr-bots"), { recursive: true, force: true });
   mkdirSync(path("node_modules/@herdr-bots"));
   symlinkSync(path("packages/protocol"), path("node_modules/@herdr-bots/hc"), "junction");
-  for (const name of ["protocol", "hc"]) {
+  for (const name of workspaces) {
     mkdirSync(path(`packages/${name}/dist`), { recursive: true });
     write(`packages/${name}/dist/stale.js`, "stale");
-    write(`packages/${name}/src/index.ts`, `export const source = "${name} fixture";\n`);
   }
-  write("src/entry.ts", [
-    'import { source as protocol } from "@herdr-bots/protocol";',
-    'import { source as hc } from "@herdr-bots/hc";',
-    'console.log(protocol, hc);',
-  ].join("\n"));
+  write("src/entry.ts", workspaceEntry);
   run(true, "npm", "run", "build");
-  for (const name of ["protocol", "hc"]) {
+  for (const name of workspaces) {
     assert.equal(existsSync(path(`packages/${name}/dist/stale.js`)), false);
     assert.ok(existsSync(path(`packages/${name}/dist/index.d.ts`)));
   }
   for (const entry of ["dist/entry.js", `${output}/bots.mjs`]) {
-    assert.equal(run(true, process.execPath, entry), "protocol fixture hc fixture");
+    assert.equal(run(true, process.execPath, entry), "protocol fixture hc fixture bots cli");
   }
 });
 
 test("check:bundle rebuilds workspaces from the index even with absolute npm links", t => {
   const { git, path, run, write } = fixture(t);
-  const source = "packages/protocol/src/index.ts";
-  write(source, 'export const value = "staged";\n');
-  write("src/entry.ts", 'import { value } from "@herdr-bots/protocol";\nconsole.log(value);\n');
+  const source = "packages/hc/src/index.ts";
+  write(source, 'export const hc = "staged";\n');
+  write("src/entry.ts", workspaceEntry);
   run(true, "npm", "run", "bundle:skill");
   git("add", source, "src/entry.ts", output);
-  const link = path("node_modules/@herdr-bots/protocol");
-  rmSync(link);
-  symlinkSync(path("packages/protocol"), link, "junction");
-  write(source, 'export const value = "unstaged";\n');
+  for (const name of workspaces) {
+    const link = path(`node_modules/@herdr-bots/${name}`);
+    rmSync(link);
+    symlinkSync(path(`packages/${name}`), link, "junction");
+  }
+  write(source, 'export const hc = "unstaged";\n');
   run(true, "npm", "run", "bundle:skill");
-  assert.equal(run(true, process.execPath, `${output}/bots.mjs`), "unstaged");
+  assert.equal(run(true, process.execPath, `${output}/bots.mjs`), "protocol fixture unstaged bots cli");
   run(true, "npm", "run", "check:bundle");
   git("add", source);
   assert.match(run(false, "npm", "run", "check:bundle"), /bots\.mjs/);

@@ -1,305 +1,68 @@
-import { createHash, randomUUID } from "node:crypto";
-import { existsSync, statSync } from "node:fs";
-import { delimiter, dirname, join, resolve } from "node:path";
+import { randomUUID } from "node:crypto";
+import { join } from "node:path";
+import { buildLaunchPlan as build, type LaunchContext, type LaunchExtension } from "@herdr-bots/bots/runner";
 import type { LaunchPlan } from "../types.js";
-import { buildCliCommand } from "../adapters/index.js";
-import { loadConfig, resolveSettings } from "../config/local-config.js";
-import { assertSafeAgentCwd, canonicalWorkspacePath, isInsidePath, resolveBotsPaths, TASK_RUNS_DIR_NAME } from "../workspace/paths.js";
-import { looksLikePath, parseBotRef } from "../workspace/peers.js";
-import { getBot } from "../workspace/registry.js";
-import { resolveMember } from "../workspace/teams.js";
-import { encodeTeamChain } from "../workspace/team-chain.js";
-import { formatEffectiveSpawnLabel, isEffectiveSpawnDisabled, serializeEffectiveSpawnPolicy } from "../workspace/spawn-policy.js";
-import { resolveRepoContext } from "../workspace/repo-docs.js";
-import { resolveLaunch } from "../config/launch.js";
-import { resolveBoardSettings } from "../config/board-config.js";
-import { isSessionContinuationArg, validatePassthroughArgs } from "../config/passthrough.js";
-import { runtimeCliBinDir } from "./runtime-cli.js";
 import { boardBridge } from "../board/store/board-client.js";
-import { backgroundCommand, hcTerminalName, isTopLevelLaunch, type LaunchPlanOptions } from "./agent-args.js";
-import { sessionProfile, serializeSessionProfile } from "../workspace/session-profile.js";
+import { resolveBoardSettings } from "../config/board-config.js";
+import { runtimeEntries, withRuntimeEntries } from "../config/runtime-entries.js";
+import { TASK_RUNS_DIR_NAME } from "../workspace/session-dirs.js";
+import { sessionProfile } from "../workspace/session-profile.js";
+import { planSessionRules } from "../workspace/session-rules.js";
+import type { LaunchPlanOptions } from "./agent-args.js";
 import { isTaskOwnerLaunch, resolveLaunchTask } from "./task-dispatch.js";
-import { enforceStandaloneSpawn } from "./spawn-guard.js";
 
-export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOptions = {}): Promise<LaunchPlan> {
-  const callerCwd = options.callerCwd ?? process.cwd();
-  const env = options.env ?? process.env;
-  if (options.replyTo !== undefined) {
-    if (!options.bg) throw new Error("--reply-to requires --bg.");
-    if (!options.replyTo || options.replyTo.includes("/") || /\s/.test(options.replyTo)) {
-      throw new Error("--reply-to expects a local terminal address or name without '/' or spaces.");
-    }
-  }
-  const isTeam = options.team !== undefined || options.role !== undefined;
-  if (isTeam && rawBotRef) throw new Error("Choose either a bot reference or a team role.");
-  const teamPaths = isTeam ? resolveBotsPaths(options.homeOpts) : undefined;
-  const teamConfig = teamPaths && loadConfig(teamPaths.home);
-  const teamLaunch = teamPaths && teamConfig
-    ? resolveMember(teamPaths, teamConfig, options.team, options.role, env)
-    : undefined;
-  const team = teamLaunch?.member;
-  const ref = parseBotRef(team?.bot ?? rawBotRef, {
-    homeOpts: options.homeOpts, callerCwd: teamPaths?.home ?? callerCwd,
-  });
-  const callerPaths = teamPaths ?? resolveBotsPaths(ref.callerHome);
-  const botPaths = resolveBotsPaths(ref.targetHome);
-  const bot = getBot(ref.botName, botPaths.home);
-  if (options.mode !== undefined && !["ro", "rw"].includes(options.mode)) throw new Error("Expected --mode ro or rw");
-  if (team) {
-    if (team.mode === "ro" && options.mode === "rw") throw new Error("Cannot widen a read-only role");
-    bot.role = team.role;
-  }
-  const mode = options.mode ?? team?.mode ?? bot.mode;
-  const cwd = options.cwd ? resolve(options.cwd) : callerCwd;
-  assertSafeAgentCwd(cwd, [callerPaths.home, botPaths.home]);
+type BoardPreview = Pick<LaunchPlan, "board" | "boardMount" | "config" | "sessionProfile" | "taskId" | "taskDir" | "workerTaskHome">;
 
-  const activeTeam = env.BOTS_CURRENT_TEAM;
-  const activeBot = env.BOTS_CURRENT_BOT;
-  const targetLabel = team ? `team ${team.team} (role ${team.role})` : `bot ${bot.name}`;
-  if (activeTeam && !team) {
-    throw new Error(
-      `Team ${activeTeam}: roles may only dispatch allowed children with bots run --role <role> or child teams with bots team run <team>; direct bot launches are not allowed.`
-    );
+async function boardExtension(context: LaunchContext, options: LaunchPlanOptions): Promise<LaunchExtension<BoardPreview>> {
+  const { config, settings, env, home, callerCwd, topLevel, bot, team, launch, continuingSession, facts } = context;
+  if (!("board" in settings) || (settings.board !== null && typeof settings.board !== "boolean")) {
+    throw new Error("Missing Board settings extension.");
   }
-  if ((activeBot || activeTeam) && env.BOTS_CURRENT_MODE === "ro" && mode === "rw") {
-    throw new Error(`Read-only session cannot spawn read-write ${targetLabel}. Pass --mode ro or choose a read-only target.`);
-  }
-  if (!activeTeam && activeBot) {
-    enforceStandaloneSpawn({
-      env,
-      callerHome: callerPaths.home,
-      targetHome: team ? teamPaths!.home : ref.targetHome,
-      targetKey: team ? `team:${team.team}` : bot.name,
-      targetLabel,
-    });
-  }
-
-  let repoContext = resolveRepoContext({
-    cwd,
-    repo: options.repo ?? null,
-    noRepo: Boolean(options.noRepo),
-    homeOpts: callerPaths.home,
-  });
-  if (repoContext && !repoContext.exists && ref.isExternalPeer) {
-    const peerRepoContext = resolveRepoContext({
-      cwd,
-      repo: options.repo ?? null,
-      noRepo: Boolean(options.noRepo),
-      homeOpts: botPaths.home,
-    });
-    if (peerRepoContext?.exists) {
-      repoContext = peerRepoContext;
-    }
-  }
-
-  const config = teamConfig ?? loadConfig(callerPaths.home);
-  const settings = resolveSettings(config, bot, ref.raw, cwd, team);
-  const topLevel = isTopLevelLaunch(env);
-  const boardEnabled = env.BOTS_NO_BOARD !== "1" && (options.board ?? settings.board ?? true);
-  const boardReason = env.BOTS_NO_BOARD === "1" ? "BOTS_NO_BOARD"
+  const enabled = env.BOTS_NO_BOARD !== "1" && (options.board ?? settings.board ?? true);
+  const reason = env.BOTS_NO_BOARD === "1" ? "BOTS_NO_BOARD"
     : options.board !== undefined ? (options.board ? "--board" : "--no-board")
     : settings.board !== null ? "config" : "default";
-  const boardSettings = resolveBoardSettings({
-    config, env, home: callerPaths.home, resolveHost: boardEnabled,
-  });
   const board = await (options.boardBridge ?? boardBridge).preview({
-    home: callerPaths.home,
-    enabled: boardEnabled,
-    sources: settings.sources.board ?? null,
-    settings: boardSettings,
-    topLevel,
-    bg: Boolean(options.bg),
-    reason: boardReason,
-    env,
+    home, enabled, sources: settings.sources.board ?? null,
+    settings: resolveBoardSettings({ config, env, home, resolveHost: enabled }),
+    topLevel, bg: Boolean(options.bg), reason, env,
   });
-  const task = resolveLaunchTask(callerPaths.home, {
+  const task = resolveLaunchTask(home, {
     callerCwd, taskId: options.taskId, taskDir: options.taskDir, hostHome: board.hostHome,
   }, env);
-  const taskId = task?.taskId;
-  const launch = resolveLaunch(config, {
-    role: team,
-    botRef: ref.raw,
-    overrides: options,
-    fallbackIndex: options.fallbackIndex,
-  });
-  const passthrough = options.passthrough ?? [];
-  validatePassthroughArgs(launch.cli, passthrough, { ephemeral: Boolean(options.ephemeral) });
-
-  let sessionsDir = bot.sessionsDir;
-  if (team) {
-    sessionsDir = join(callerPaths.sessionsDir, "teams", team.team, team.runId, team.role);
-  } else if (!isInsidePath(cwd, botPaths.home)) {
-    const identity = [canonicalWorkspacePath(botPaths.home), canonicalWorkspacePath(cwd), taskId];
-    const key = createHash("sha256").update(JSON.stringify(identity)).digest("hex").slice(0, 24);
-    sessionsDir = join(callerPaths.sessionsDir, "borrowed", `${key}--${bot.name}`);
-  } else if (ref.isExternalPeer) {
-    const peer = (ref.peerLabel ?? "peer").replace(/[^a-zA-Z0-9_-]+/g, "_");
-    sessionsDir = join(callerPaths.sessionsDir, `${peer}--${bot.name}`);
-  }
-
-  const hasTaskEnvelope = Boolean(options.bg && (options.brief || options.task));
-  const owner = options.owner ?? env.HC_TERMINAL_ID;
   const ownerLaunch = isTaskOwnerLaunch(env);
-  // A task may launch the same bot repeatedly. The terminal argv identifies its own session directory.
-  const resident = ownerLaunch && bot.taskHandler?.session === "resident";
-  const continuingSession = passthrough.some(arg => isSessionContinuationArg(launch.cli, arg));
-  if (taskId && options.bg && !team && !resident && launch.cli === "pi" && !continuingSession) {
-    sessionsDir = join(sessionsDir, TASK_RUNS_DIR_NAME, randomUUID());
-  }
-  const spawnLabel = team ? (team.spawn.length ? "allowlist" : "false") : formatEffectiveSpawnLabel(settings.spawn);
+  const ownerSession = ownerLaunch ? bot.taskHandler?.session ?? "per-task" : undefined;
   const profile = sessionProfile({
-    delegated: !topLevel || Boolean(options.replyTo || (hasTaskEnvelope && owner && !ownerLaunch)),
-    ownerSession: ownerLaunch ? bot.taskHandler?.session ?? "per-task" : undefined,
-    taskId, mode, spawnLabel, canSpawn: !isEffectiveSpawnDisabled(settings.spawn),
-    team, boardEnabled: board.enabled, cli: launch.cli,
+    ...facts, delegated: ownerLaunch ? !topLevel || Boolean(options.replyTo) : facts.delegated,
+    ownerSession, taskId: task?.taskId, boardEnabled: board.enabled,
   });
-  const cliCommand = await buildCliCommand(bot, launch, {
+  // Dedicated Pi directories bind repeated launches to the correct transcript.
+  const dedicated = task && options.bg && !team && ownerSession !== "resident" && launch.cli === "pi" && !continuingSession;
+  return {
+    preview: {
+      board, boardMount: board.mount === "board", config: { ...settings, board: settings.board },
+      sessionProfile: profile, ...task,
+    },
+    extraEnv: {
+      ...(board.running && board.url ? { BOTS_BOARD_URL: board.url } : {}),
+      ...(!board.enabled ? { BOTS_NO_BOARD: "1" } : {}),
+      ...(task ? { BOTS_TASK_ID: task.taskId, BOTS_TASK_DIR: task.taskDir } : {}),
+    },
+    extraLabels: task ? { task: task.taskId } : undefined,
+    parentId: board.parent,
+    envelopeFields: task ? [`task_id=${task.taskId}`, `task_dir=${task.taskDir}`] : undefined,
+    sessionKey: task?.taskId,
+    sessionSubdir: dedicated ? join(TASK_RUNS_DIR_NAME, randomUUID()) : undefined,
     sessionProfile: profile,
-    continuingSession,
-    hasTaskEnvelope,
-    team,
-    settings,
-    mode,
-    cwd,
-    repoContext,
-    sessionsDir,
-    ephemeral: Boolean(options.ephemeral),
-    homeOpts: callerPaths.home,
-    boardEnabled: board.enabled,
-  });
-  if (passthrough.length > 0) cliCommand.args = [...cliCommand.args, ...passthrough];
-
-  // Nested launches inherit this directory already. Keep the selected shim dir first, exactly once.
-  const runtimeBinDir = runtimeCliBinDir(callerPaths.home);
-  const inheritedPath = (env.PATH ?? process.env.PATH ?? "").split(delimiter).filter(Boolean);
-  const shimDirs = new Set([runtimeBinDir, callerPaths.runtimeBinDir]);
-  const pathPeer = Boolean(ref.isExternalPeer && ref.peerLabel && looksLikePath(ref.peerLabel));
-  const currentSpawnValue = team
-    ? JSON.stringify({ team: team.team, role: team.role, spawn: team.spawn })
-    : serializeEffectiveSpawnPolicy(settings.spawn);
-  const teamEnvVars: Record<string, string> = {};
-  if (teamLaunch) {
-    teamEnvVars.BOTS_TEAM_CHAIN = encodeTeamChain(teamLaunch.chain);
-    if (options.team && activeTeam && env.BOTS_TEAM_RUN_ID) {
-      teamEnvVars.BOTS_PARENT_TEAM_RUN_ID = env.BOTS_TEAM_RUN_ID;
-    }
-  }
-  const childEnvVars: Record<string, string> = {
-    ...cliCommand.env,
-    PATH: [runtimeBinDir, ...inheritedPath.filter((p) => !shimDirs.has(p))].join(delimiter),
-    HERDR_BOTS_HOME: callerPaths.home,
-    ...(board.running ? { BOTS_BOARD_URL: board.url } : {}),
-    ...(!board.enabled ? { BOTS_NO_BOARD: "1" } : {}),
-    ...(task ? { BOTS_TASK_ID: task.taskId, BOTS_TASK_DIR: task.taskDir } : {}),
-    BOTS_CURRENT_BOT: pathPeer ? `${ref.targetHome}:${bot.name}` : ref.isExternalPeer ? ref.raw : bot.name,
-    BOTS_CURRENT_BOT_REF: ref.raw,
-    BOTS_SESSION_PROFILE: serializeSessionProfile(profile),
-    BOTS_CURRENT_MODE: mode,
-    BOTS_CURRENT_SPAWN: currentSpawnValue,
-    ...(team ? {
-      BOTS_CURRENT_TEAM: team.team,
-      BOTS_CURRENT_ROLE: team.role,
-      BOTS_TEAM_DIR: team.dir,
-      BOTS_TEAM_RUN_ID: team.runId,
-      BOTS_TEAM_SPAWN: team.spawn.join(","),
-      ...teamEnvVars,
-    } : {}),
-    BOTS_CURRENT_REPO: repoContext?.repoRoot ?? "",
-    BOTS_CURRENT_NO_REPO: options.noRepo ? "1" : "0",
+    planRules: (_, dir, extra) => planSessionRules(profile, dir, extra),
+    adapterFields: { boardEnabled: board.enabled },
   };
+}
 
-  const generatedName = team ? `${team.role}-${team.runId.slice(0, 8)}`
-    : options.scope ? `${bot.name}-${options.scope}` : `bot-${bot.name}`;
-  const terminalName = hcTerminalName(generatedName, options.name);
-
-  let taskEnvelope: string | null = null;
-  let watcher: LaunchPlan["watcher"];
-  const blockedTimeout = options.blockedTimeout ?? 300;
-  if (options.blockedTimeout !== undefined && !options.asyncDelivery) throw new Error("--blocked-timeout requires --async.");
-  if (!Number.isInteger(blockedTimeout) || blockedTimeout < 1 || blockedTimeout > 86400) {
-    throw new Error("--blocked-timeout must be an integer from 1 to 86400 seconds.");
-  }
-  if (options.watch?.length && !options.asyncDelivery) throw new Error("--watch requires --async.");
-  if (options.asyncDelivery && (!options.bg || !(options.brief || options.task))) {
-    throw new Error("--async requires --bg and --brief or --task.");
-  }
-
-  if (options.bg) {
-    if (options.asyncDelivery) {
-      const files = [...new Set((options.watch ?? []).map(file => resolve(callerCwd, file)))];
-      for (const file of files) {
-        if (existsSync(file)) throw new Error(`Watch file already exists: ${file}. Use a fresh handoff path.`);
-        if (!statSync(dirname(file), { throwIfNoEntry: false })?.isDirectory()) {
-          throw new Error(`Missing watch directory: ${dirname(file)}`);
-        }
-      }
-      const labels = ["kind=watcher"];
-      if (owner) labels.push(`owner=${owner}`);
-      if (taskId) labels.push(`task=${taskId}`);
-      if (options.scope) labels.push(`scope=${options.scope}`);
-      if (team) labels.push(`team=${team.team}`, `run=${team.runId}`);
-      // 直接回报的 Agent 由其负责人交付。投递成功不占用父会话，只上报异常。
-      const notifyOnFailure = !files.length && owner === env.HC_TERMINAL_ID ? owner : undefined;
-      watcher = { name: `watch-${randomUUID().slice(0, 12)}`, blockedTimeout, files, labels, notifyOnFailure, owner, scope: options.scope };
-    }
-
-    if (hasTaskEnvelope) {
-      const parts: string[] = [];
-      if (options.scope) parts.push(`scope=${options.scope}`);
-      if (task) parts.push(`task_id=${task.taskId}`, `task_dir=${task.taskDir}`);
-      if (cliCommand.inlineSessionRules) {
-        parts.push(`Session rules: ${cliCommand.inlineSessionRules.replace(/\s+/g, " ")}`);
-      }
-      for (const pf of cliCommand.inlinePromptFiles) {
-        const key =
-          pf.layer === "bot" ? "persona" : pf.layer === "repo" ? "repo_memory" : pf.layer === "bot-memory" ? "bot_memory" : pf.layer;
-        parts.push(`${key}=${pf.path}`);
-      }
-      parts.push(options.task || `Run ${bot.name} task`);
-      if (options.brief) {
-        parts.push(`ref=${resolve(options.brief)}`);
-      }
-      const replyTarget = options.replyTo ?? owner;
-      if (replyTarget) {
-        parts.push(`reply="hc send ${replyTarget}"`);
-      }
-      taskEnvelope = `[TASK] ${parts.join(" | ")}`;
-    }
-  }
-
-  const plan: LaunchPlan = {
-    sessionProfile: profile,
-    sessionRulesPath: cliCommand.context.promptFiles[0].path,
-    home: callerPaths.home,
-    team,
-    config: settings,
-    botHome: botPaths.home,
-    peerLabel: ref.peerLabel,
-    isExternalPeer: ref.isExternalPeer,
-    bot,
-    launch,
-    mode,
-    cwd,
-    repoContext,
-    childEnvVars,
-    bg: Boolean(options.bg),
-    terminalName,
-    cliCommand,
-    hcCommand: null,
-    taskEnvelope,
-    watcher,
-    board,
-    spawnLabel,
-    topLevel,
-    boardMount: board.mount === "board",
-    tools: cliCommand.tools,
-    skills: cliCommand.context.skillEntries ?? [],
-    ...(options.scope ? { scope: options.scope } : {}),
-    ...(owner ? { owner } : {}),
-    ...(options.replyTo ? { replyTo: options.replyTo } : {}),
-    ...task,
-  };
-  plan.hcCommand = backgroundCommand(plan);
-
-  return plan;
+export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOptions = {}): Promise<LaunchPlan> {
+  const { preview, ...plan } = await withRuntimeEntries(runtimeEntries(), () => build(rawBotRef, {
+    ...options, extension: context => boardExtension(context, options),
+  }));
+  if (!preview) throw new Error("Missing Board launch preview.");
+  return { ...plan, ...preview };
 }

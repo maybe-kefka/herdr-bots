@@ -88,6 +88,7 @@ test("packaged split skill runs from an external zero-node_modules copy and ligh
     const modules = loadedModules();
     assert.ok(modules.includes("bots.mjs"), `expected the load hook to observe the entry for ${command}`);
     for (const name of modules) {
+      assert.notEqual(name, "node:readline", `${command} must not load interactive configuration prompts`);
       assert.notEqual(name, "node:string_decoder", `${command} must not load the hc framed client or attach sessions`);
       assert.equal(heavyNames.has(name), false, `${command} must not load heavy chunk ${name}`);
     }

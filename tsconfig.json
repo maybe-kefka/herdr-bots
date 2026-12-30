@@ -14,5 +14,10 @@
     "sourceMap": false
   },
   "include": ["src/**/*.ts"],
-  "references": [{ "path": "./packages/protocol" }, { "path": "./packages/hc" }]
+  "references": [
+    { "path": "./packages/protocol" },
+    { "path": "./packages/hc" },
+    { "path": "./packages/bots" },
+    { "path": "./packages/cli" }
+  ]
 }

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { isBuiltin } from "node:module";
 import { join, posix } from "node:path";
 import ts from "typescript";
@@ -10,52 +10,92 @@ function sourceFiles(root: string, dir: string): string[] {
     .map(file => `${dir}/${file.replaceAll("\\", "/")}`);
 }
 
-function extractSpecifiers(file: string, source: string): string[] {
-  const specifiers: string[] = [];
+function typeOnly(node: ts.ImportDeclaration | ts.ExportDeclaration): boolean {
+  if (ts.isImportDeclaration(node)) {
+    const clause = node.importClause;
+    if (clause?.isTypeOnly) return true;
+    const names = clause?.namedBindings;
+    return !clause?.name && !!names && ts.isNamedImports(names) && names.elements.length > 0 &&
+      names.elements.every(item => item.isTypeOnly);
+  }
+  const names = node.exportClause;
+  return node.isTypeOnly || (!!names && ts.isNamedExports(names) && names.elements.length > 0 &&
+    names.elements.every(item => item.isTypeOnly));
+}
+
+// These loaders resolve the selected workspace extension at runtime.
+const EXTENSION_IMPORTS = new Set([
+  "packages/bots/src/config/adapter-registry.ts:import(pathToFileURL(entry.file).href)",
+  "packages/bots/src/tools/loader.ts:import(href)",
+  "packages/bots/src/tools/loader.ts:import(dataUrl)",
+]);
+
+function extractSpecifiers(file: string, source: string) {
+  const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest);
+  const specifiers: { specifier: string; types: boolean }[] = [];
   function visit(node: ts.Node) {
     if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
-      if (node.moduleSpecifier && ts.isStringLiteralLike(node.moduleSpecifier)) specifiers.push(node.moduleSpecifier.text);
-    } else if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument) && ts.isStringLiteral(node.argument.literal)) {
-      specifiers.push(node.argument.literal.text);
-    } else if (ts.isExternalModuleReference(node) && ts.isStringLiteral(node.expression)) {
-      specifiers.push(node.expression.text);
-    } else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+      if (node.moduleSpecifier && ts.isStringLiteralLike(node.moduleSpecifier)) {
+        specifiers.push({ specifier: node.moduleSpecifier.text, types: typeOnly(node) });
+      }
+    } else if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument) && ts.isStringLiteralLike(node.argument.literal)) {
+      specifiers.push({ specifier: node.argument.literal.text, types: true });
+    } else if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference)) {
+      const argument = node.moduleReference.expression;
+      if (ts.isStringLiteral(argument)) specifiers.push({ specifier: argument.text, types: node.isTypeOnly });
+    } else if (ts.isCallExpression(node) && (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
+      (ts.isIdentifier(node.expression) && node.expression.text === "require"))) {
       const [argument] = node.arguments;
-      if (argument && ts.isStringLiteralLike(argument)) specifiers.push(argument.text);
-      else assert.ok(!packageOf(file), `${file} must use a literal dynamic import in a foundation package`);
+      if (argument && ts.isStringLiteralLike(argument)) specifiers.push({ specifier: argument.text, types: false });
+      else assert.ok(!packageOf(file) || EXTENSION_IMPORTS.has(`${file}:${node.getText(tree)}`),
+        `${file} must use a literal dynamic import`);
     }
     ts.forEachChild(node, visit);
   }
-  visit(ts.createSourceFile(file, source, ts.ScriptTarget.Latest));
+  visit(tree);
   return specifiers;
 }
 
-type ExportTarget = string | { types?: string; import?: string; default?: string };
+type ExportTarget = { types: string; import?: string; default?: string };
 
 function exportSource(dir: string, specifier: string, target: ExportTarget): string {
-  const path = typeof target === "string" ? target : target.import ?? target.default;
+  const path = target.import ?? target.default;
   assert.ok(path && /^\.\/dist\/.+\.js$/.test(path), `${specifier} needs a dist ESM export`);
-  if (typeof target !== "string" && target.types) {
-    assert.equal(target.types, path.replace(/\.js$/, ".d.ts"), `${specifier} declaration must match its ESM export`);
+  assert.equal(target.types, path.replace(/\.js$/, ".d.ts"), `${specifier} declaration must match its ESM export`);
+  for (const [condition, value] of Object.entries(target)) {
+    if (condition !== "types") assert.equal(value, path, `${specifier} has a divergent ${condition} export`);
   }
   // Project references preserve the source layout in dist. Inspect source even before a build.
   return path.replace(/^\.\/dist\//, `${dir}/src/`).replace(/\.js$/, ".ts");
 }
 
+const ALLOWED_DEPENDENCIES: Record<string, readonly string[]> = {
+  hc: [],
+  protocol: [],
+  bots: ["@herdr-bots/hc", "@herdr-bots/protocol", "jsonc-parser"],
+  cli: ["@herdr-bots/bots", "@herdr-bots/hc", "@herdr-bots/protocol", "commander", "@clack/prompts", "picocolors"],
+};
+
 function workspaceSources(root: string) {
   const files = sourceFiles(root, "src");
   const entries = new Map<string, string>();
-  const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
-  if (!manifest.workspaces && !existsSync(join(root, "packages"))) return { files: files.sort(), entries };
-
-  for (const name of ["hc", "protocol"]) {
+  for (const name of Object.keys(ALLOWED_DEPENDENCIES)) {
     const dir = `packages/${name}`;
     const pkg = JSON.parse(readFileSync(join(root, dir, "package.json"), "utf8"));
     assert.equal(pkg.name, `@herdr-bots/${name}`);
     for (const field of ["dependencies", "optionalDependencies", "peerDependencies"]) {
-      assert.deepEqual(Object.keys(pkg[field] ?? {}), [], `${pkg.name} must keep ${field} empty`);
+      for (const dependency of Object.keys(pkg[field] ?? {})) {
+        assert.ok(ALLOWED_DEPENDENCIES[name].includes(dependency), `${pkg.name} has unexpected ${field} entry ${dependency}`);
+      }
     }
-    files.push(...sourceFiles(root, `${dir}/src`));
+    const sources = sourceFiles(root, `${dir}/src`);
+    if (name === "bots" || name === "cli") {
+      for (const file of sources) {
+        assert.doesNotMatch(file, /\/(?:board|tasks?|ask|inbox|artifacts?|liveness)(?:[./-]|$)/,
+          `unexpected Board module ${file}`);
+      }
+    }
+    files.push(...sources);
     const exports: Record<string, ExportTarget> = pkg.exports;
     for (const [key, target] of Object.entries(exports)) {
       assert.match(key, /^\.(?:\/[^*]+)?$/, `${pkg.name} needs an explicit export for ${key}`);
@@ -82,7 +122,7 @@ export function buildGraph(root: string) {
     const owner = packageOf(file);
     const external: string[] = [];
     const resolved = new Set<string>();
-    for (const specifier of extractSpecifiers(file, source)) {
+    for (const { specifier, types } of extractSpecifiers(file, source)) {
       const edge = `${file} imports ${specifier}`;
       let target: string;
       if (specifier.startsWith(".")) {
@@ -92,11 +132,17 @@ export function buildGraph(root: string) {
       } else if (specifier.startsWith("@herdr-bots/")) {
         const entry = entries.get(specifier);
         assert.ok(entry, `${edge} which is not exported`);
-        assert.ok(!owner || owner === packageOf(entry), `${edge} across a package boundary`);
+        const name = specifier.split("/", 2).join("/");
+        assert.ok(!owner || owner === packageOf(entry) || ALLOWED_DEPENDENCIES[owner].includes(name),
+          `${edge} across a package boundary`);
+        if ((owner === "bots" || owner === "cli") && name === "@herdr-bots/protocol") {
+          assert.ok(types, `${edge} but protocol imports must be type-only`);
+        }
         target = entry;
       } else {
         assert.doesNotMatch(specifier, /^(?:packages\/|file:|\/|[A-Za-z]:[\\/])/, `${edge} bypasses a package boundary`);
-        assert.ok(!owner || (owner === "hc" && isBuiltin(specifier)), `${edge} as an external dependency`);
+        assert.ok(!owner || (owner !== "protocol" && isBuiltin(specifier)) || ALLOWED_DEPENDENCIES[owner].includes(specifier),
+          `${edge} as an external dependency`);
         external.push(specifier);
         continue;
       }

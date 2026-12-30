@@ -95,4 +95,6 @@ npm uninstall -g herdr-bots
 
 ## 开发
 
-使用 `npm ci`；门禁为 `npm run typecheck`、`npm run build`、`npm test` 与 `npm run check:bundle`。构建后用 `npm run test:only` 复测，可追加 `-- test/tasks.test.ts`。测试用根 devDependencies 的 `@earendil-works/pi-ai` faux provider/model（`test/support/pi-faux-*`）做确定性离线验收，Skill 包保持零依赖。根 `package.json` 的 `bin.bots`/`scripts.bots` 指向打包产物 `skills/herdr-bots/scripts/bots.mjs`；提交前按 [AGENTS.md](AGENTS.md) 同步构建产物。评测位于 [`.benchmark/`](.benchmark/README.md)。License: MIT。
+用 `npm ci` 安装开发依赖，依次运行 `npm run typecheck`、`npm run build`、`npm test`、`npm run check:bundle`。构建后可用 `npm run test:only -- test/monorepo-bots-cli.test.ts` 复测。
+
+`packages/bots` 提供编排库，`node packages/cli/dist/entry.js --help` 查看独立命令。仓根 `src/cli.ts` 装配 Board 与任务命令，`bin.bots` 和 `npm run bots` 使用零依赖 Skill。离线验收用 `@earendil-works/pi-ai` 的 faux 模型，见 `test/support/pi-faux-*`。按 [AGENTS.md](AGENTS.md) 同步产物。[评测](.benchmark/README.md) · MIT。

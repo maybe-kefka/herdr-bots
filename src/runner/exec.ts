@@ -1,18 +1,10 @@
-import { spawnSync } from "node:child_process";
-import { mkdirSync } from "node:fs";
-import { join } from "node:path";
+import { executeLaunchPlan as execute, hcGetDetail } from "@herdr-bots/bots/runner";
+import { hcAvailable } from "@herdr-bots/hc/cli";
 import type { LaunchPlan } from "../types.js";
-import { runtimeEntries } from "../config/runtime-entries.js";
-import { launchEnvironment, parentEnvironment } from "../config/launch-env.js";
-import { runtimeCliBinDir } from "./runtime-cli.js";
-import { hcAvailable } from "../board/hc/cli.js";
+import { runtimeEntries, withRuntimeEntries } from "../config/runtime-entries.js";
 import { boardBridge, type BoardBridge } from "../board/store/board-client.js";
 import { prepareTaskWorkerDispatch, recordTaskWorkerDispatch } from "./task-dispatch.js";
-import { hcGetDetail, incrementInboxSeq } from "./collab-hc.js";
-import { materializeComposedPrompt, materializeRuntimeCli, materializeSessionRules, materializeToolIndex, runChecked, launchSummary } from "./prompt.js";
-import {
-  acquireForegroundBoardLease, acquireManagedBoardLease, connectBoard, executeForegroundAttach, parseHcRunAddress,
-} from "./mount.js";
+import { acquireForegroundBoardLease, acquireManagedBoardLease, connectBoard, executeForegroundAttach } from "./mount.js";
 
 export interface LaunchRuntime {
   isTTY?: boolean;
@@ -20,155 +12,37 @@ export interface LaunchRuntime {
   boardBridge?: BoardBridge;
 }
 
-function hcRunArgsWithJson(args: string[]): string[] {
-  if (args.includes("--json")) return [...args];
-  const next = [...args];
-  const bgIndex = next.indexOf("--bg");
-  next.splice(bgIndex >= 0 ? bgIndex + 1 : next.length, 0, "--json");
-  return next;
-}
-
-function launchJsonReceipt(plan: LaunchPlan, target: string, watcher: string | null, extra: Record<string, unknown> = {}) {
-  return {
-    ok: true,
-    target,
-    watcher,
-    name: plan.terminalName,
-    ...launchSummary(plan),
-    team: plan.team?.team ?? null,
-    runId: plan.team?.runId ?? null,
-    scope: (plan.watcher?.scope ?? plan.scope) || null,
-    owner: (plan.watcher?.owner ?? plan.owner) || null,
-    replyTo: plan.replyTo ?? null,
-    ...extra,
-    queuedAt: new Date().toISOString(),
-  };
-}
-
 export function executeLaunchPlan(plan: LaunchPlan, jsonReceipt = false, runtime: LaunchRuntime = {}): number {
-  const runtimeEnv = runtime.env ?? process.env;
-  if (jsonReceipt && !plan.bg) {
-    throw new Error("A JSON launch receipt requires --bg: use --bg --json for an interactive terminal, or --bg --async with --task or --brief.");
-  }
-  if (jsonReceipt && plan.taskEnvelope && !plan.watcher) {
-    throw new Error("A JSON launch receipt requires --bg --async with --task or --brief.");
-  }
-  const workerDispatch = prepareTaskWorkerDispatch(plan, runtimeEnv);
-  if (process.env.BOTS_CURRENT_TEAM) {
-    const sameRun = plan.team?.runId === process.env.BOTS_TEAM_RUN_ID;
-    const childRun = Boolean(plan.team && plan.childEnvVars.BOTS_PARENT_TEAM_RUN_ID === process.env.BOTS_TEAM_RUN_ID);
-    if (!plan.team || (!sameRun && !childRun)) {
-      throw new Error("Team sessions may only dispatch allowed members with bots run --role <role> or child teams with bots team run <team>.");
-    }
-  }
-  if (plan.cliCommand.trust.warning) console.error(`Warning: ${plan.cliCommand.trust.warning}`);
-  const connection = connectBoard(plan, runtime.boardBridge ?? boardBridge, runtimeEnv);
-  materializeRuntimeCli(runtimeCliBinDir(plan.home));
-  materializeSessionRules(plan);
-  if (plan.cliCommand.needsSessionDir && plan.cliCommand.sessionsDir) {
-    mkdirSync(plan.cliCommand.sessionsDir, { recursive: true });
-  }
-  if (plan.cliCommand.composedPrompt) {
-    materializeComposedPrompt(plan.cliCommand.composedPrompt);
-  }
-  for (const toolIndex of plan.cliCommand.toolIndexFiles) {
-    materializeToolIndex(toolIndex);
-  }
-
-  const childEnv = {
-    ...parentEnvironment(),
-    ...plan.childEnvVars,
-  };
-  delete childEnv.BOTS_TASK_LAUNCH_ROLE;
-  if (!plan.board.running) delete childEnv.BOTS_BOARD_URL;
-
-  if (!plan.bg) {
-    const interactive = runtime.isTTY ?? (Boolean(process.stdin.isTTY) && Boolean(process.stdout.isTTY));
-    if (connection && plan.board.attach && interactive && hcAvailable({ env: childEnv })) {
-      return executeForegroundAttach(plan, childEnv, connection);
-    }
-    const release = acquireForegroundBoardLease(connection);
-    try {
-      const res = spawnSync(plan.cliCommand.cmd, plan.cliCommand.args, {
-        cwd: plan.cwd,
-        env: plan.launch.envSource ? launchEnvironment(plan.launch.envSource, childEnv) : childEnv,
-        stdio: "inherit",
-      });
-      if (res.error) {
-        throw new Error(`Failed to launch "${plan.cliCommand.cmd}": ${res.error.message}`);
+  const env = runtime.env ?? process.env;
+  let dispatch: ReturnType<typeof prepareTaskWorkerDispatch>;
+  let connection: ReturnType<typeof connectBoard>;
+  let release: ReturnType<typeof acquireForegroundBoardLease>;
+  return withRuntimeEntries(runtimeEntries(), () => execute(plan, jsonReceipt, {
+    isTTY: runtime.isTTY,
+    beforeLaunch() {
+      dispatch = prepareTaskWorkerDispatch(plan, env);
+      connection = connectBoard(plan, runtime.boardBridge ?? boardBridge, env);
+    },
+    prepareChildEnv(childEnv) {
+      // Nested commands use the same discovery settings. Session identity comes from the plan.
+      for (const key of ["BOTS_BOARD_HOST", "BOTS_BOARD_PORT", "BOTS_BOARD_PUBLIC_URL", "BOTS_BOARD_NO_OPEN",
+        "BOTS_BOARD_IDLE_GRACE_MS", "BOTS_BOARD_DELIVERY_TIMEOUT_MS"]) {
+        if (env[key] !== undefined) childEnv[key] = env[key];
       }
-      return res.status ?? 0;
-    } finally {
-      release?.();
-    }
-  }
-
-  if (plan.hcCommand && plan.watcher && plan.taskEnvelope) {
-    // 只在前台登记两个终端。投递锁定本次返回的 ID，避免同名终端重启后误投。
-    const launch = spawnSync("hc", plan.hcCommand.args, { env: childEnv, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
-    if (launch.error) throw launch.error;
-    if (launch.status !== 0) throw new Error(`Failed to launch ${plan.terminalName}. Check hc ls before retrying.`);
-    const target = JSON.parse(launch.stdout).address;
-    if (typeof target !== "string" || !target) throw new Error(`Missing hc terminal ID for ${plan.terminalName}`);
-    acquireManagedBoardLease({ connection, terminalRef: target, env: childEnv });
-    const { name, labels, files, notifyOnFailure, blockedTimeout } = plan.watcher;
-    const result = spawnSync("hc", [
-      "run", "--bg", "--json", "--name", name,
-      ...(files.length === 0 ? ["--rm"] : []),
-      ...(notifyOnFailure ? ["--no-notify"] : []),
-      ...[...labels, `target=${target}`].flatMap(label => ["--label", label]),
-      "--", process.execPath, join(runtimeEntries().assetsRoot, "dispatch-watcher.mjs"), target, plan.taskEnvelope, notifyOnFailure ?? "-",
-      `--blocked-timeout=${blockedTimeout}`, `--lock-home=${plan.home}`, ...files,
-    ], { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
-    if (result.error || result.status !== 0) {
-      throw new Error(`Started ${target}, watcher launch failed. Inspect hc get ${target} and hc ls before retrying.`);
-    }
-    const watcher = JSON.parse(result.stdout).address;
-    if (typeof watcher !== "string" || !watcher) {
-      throw new Error(`Started ${target}, missing watcher ID. Inspect hc get ${target} and hc ls before retrying.`);
-    }
-    if (workerDispatch) recordTaskWorkerDispatch(workerDispatch, target);
-    const receipt = { target, watcher, delivery: "pending", files };
-    console.log(JSON.stringify(jsonReceipt
-      ? launchJsonReceipt(plan, target, watcher, { delivery: "pending", files })
-      : receipt));
-    return 0;
-  }
-  if (plan.hcCommand) {
-    if (jsonReceipt) {
-      const launch = spawnSync("hc", hcRunArgsWithJson(plan.hcCommand.args), {
-        env: childEnv, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"],
-      });
-      if (launch.error) throw launch.error;
-      if (launch.status !== 0) {
-        throw new Error(`Failed to launch ${plan.terminalName}. Check hc ls before retrying.`);
+    },
+    foreground(childEnv, interactive) {
+      if (connection && plan.board.attach && interactive && hcAvailable({ env: childEnv })) {
+        return executeForegroundAttach(plan, childEnv, connection);
       }
-      const target = parseHcRunAddress(launch.stdout ?? "");
-      if (!target) throw new Error(`Missing hc terminal ID for ${plan.terminalName}`);
-      acquireManagedBoardLease({ connection, terminalRef: target, env: childEnv });
-      if (workerDispatch) recordTaskWorkerDispatch(workerDispatch, target);
-      console.log(JSON.stringify(launchJsonReceipt(plan, target, null)));
-      return 0;
-    }
-    runChecked(plan.hcCommand.cmd, plan.hcCommand.args, { env: childEnv });
-    acquireManagedBoardLease({ connection, terminalRef: plan.terminalName, env: childEnv });
-    if (workerDispatch) {
-      const detail = hcGetDetail(plan.terminalName);
-      recordTaskWorkerDispatch(workerDispatch, detail?.address ?? null);
-    }
-  }
-
-  if (plan.taskEnvelope) {
-    runChecked("hc", ["wait", plan.terminalName]);
-    runChecked("hc", ["send", plan.terminalName, plan.taskEnvelope]);
-    try {
-      const delivered = hcGetDetail(plan.terminalName);
-      if (!delivered) throw new Error(`terminal ${plan.terminalName} not found after delivery`);
-      incrementInboxSeq(delivered.address, plan.home);
-    } catch (error) {
-      const reason = error instanceof Error ? error.message : String(error);
-      console.error(`Warning: [TASK] delivered to ${plan.terminalName}, but updating bots.inbox_seq failed: ${reason}`);
-    }
-  }
-  return 0;
+      release = acquireForegroundBoardLease(connection);
+    },
+    afterLaunch() { release?.(); },
+    terminalStarted(terminalRef, childEnv) {
+      acquireManagedBoardLease({ connection, terminalRef, env: childEnv });
+    },
+    backgroundReady(address) {
+      if (dispatch) recordTaskWorkerDispatch(dispatch, address ?? hcGetDetail(plan.terminalName)?.address ?? null);
+    },
+    receiptFields: () => ({ board: plan.board }),
+  }));
 }

@@ -8,6 +8,7 @@ import codex from "../dist/adapters/codex.js";
 import pi from "../dist/adapters/pi.js";
 import { emptyTranscript } from "../dist/types/transcript.js";
 import { AdapterRegistry } from "../dist/config/adapter-registry.js";
+import { runtimeEntries, withRuntimeEntries } from "../dist/config/runtime-entries.js";
 import { buildLaunchPlan, initBot, setupHome } from "../dist/runner/index.js";
 
 function workspace(t) {
@@ -91,6 +92,27 @@ test("built-in observers agree on runner wrappers and reject conflicting launch 
       assert.equal(matches(command.map(arg => arg.replace(id, bad)), bad), false, cli);
     }
   }
+});
+
+test("a renamed launcher with launch.env is recognized only for its own runtime", async t => {
+  const { home, metaDir } = workspace(t);
+  const botsEntry = join(home, "renamed entry.mjs");
+  writeFileSync(join(metaDir, "config.local.jsonc"), JSON.stringify({
+    defaults: { launch: { cli: "pi", env: { EXAMPLE: "demo" } } },
+  }));
+  const { terminal, observer } = await withRuntimeEntries({ ...runtimeEntries(), botsEntry }, async () => {
+    const { hcCommand, cliCommand } = await buildLaunchPlan("helper", { homeOpts: home, cwd: home, bg: true, board: false });
+    assert.ok(hcCommand);
+    const argv = hcCommand.args.slice(hcCommand.args.indexOf("--") + 1);
+    assert.equal(argv[argv.indexOf("--internal-launch-env") - 1], botsEntry);
+    const labels = { kind: "agent", "bots.launch_id": cliCommand.launchId, "bots.home": home, "bots.cli": "pi" };
+    const { adapter } = await new AdapterRegistry(metaDir).load("pi");
+    assert.ok(adapter.observability);
+    return { terminal: { argv, labels, cwd: home, createdMs: null, address: "t1" }, observer: adapter.observability };
+  });
+  assert.equal(observer.matchTerminal(terminal), true);
+  const argv = terminal.argv.map(arg => arg === botsEntry ? join(home, "other", "renamed entry.mjs") : arg);
+  assert.equal(observer.matchTerminal({ ...terminal, argv }), false);
 });
 
 test("workspace adapters opt in with a complete session-observability contract", async t => {

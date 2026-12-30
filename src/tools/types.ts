@@ -1,57 +1,6 @@
-import type {
-  BotDefinition,
-  BotMode,
-  HomeInput,
-  SettingsInput,
-  RepoContext,
-  ResolvedToolsView,
-  TeamMember,
-  ToolDescriptor,
-  ToolIndexEntry,
-  ToolMode,
-  ToolSource,
-  ToolStatus,
-} from "../types.js";
-
-export type { ResolvedToolsView, ToolDescriptor, ToolIndexEntry, ToolMode, ToolSource, ToolStatus };
-
-export interface ToolContext {
-  home: string;
-  cwd: string;
-  bot: string;
-  team: string | null;
-  role: string | null;
-  runId: string;
-  mode: ToolMode;
-  boardUrl: string | null;
-  hcTerminalId: string | null;
-}
-
-export interface ToolDefinition {
-  name: string;
-  description: string;
-  mode: ToolMode;
-  inputSchema: Record<string, unknown>;
-  run: (input: unknown, ctx: ToolContext) => unknown;
-}
-
-export interface ToolResolution {
-  view: ResolvedToolsView;
-  definitions: Map<string, ToolDefinition>;
-}
-
-export interface ResolveToolsOptions {
-  bot: BotDefinition;
-  mode: BotMode;
-  cwd?: string;
-  repoContext?: RepoContext | null;
-  settings?: SettingsInput;
-  team?: TeamMember | null;
-  homeOpts?: HomeInput;
-}
-
-export interface ExecuteToolOptions {
-  definition: ToolDefinition;
-  input: unknown;
-  ctx: ToolContext;
-}
+import type { ToolContext as CoreContext } from "@herdr-bots/bots/tools";
+export interface ToolContext extends CoreContext { boardUrl: string | null }
+export type {
+  ToolDefinition, ToolResolution, ResolveToolsOptions, ExecuteToolOptions, ResolvedToolsView,
+  ToolDescriptor, ToolIndexEntry, ToolMode, ToolSource, ToolStatus,
+} from "@herdr-bots/bots/tools";

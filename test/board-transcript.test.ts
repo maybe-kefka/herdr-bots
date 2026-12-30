@@ -240,6 +240,9 @@ test("Pi locates and rechecks a worker task after a 45 KiB system message", asyn
   const transcript = await piObservability.parseSession({ ...context, file, limit: 60 });
   assert.equal(transcript.available, true);
   assert.equal(transcript.entries.at(-1)?.text, "Inspecting");
+  const changed = { ...file, head: file.head.replace("task_id=alpha", "task_id=other") };
+  const rejected = await piObservability.parseSession({ ...context, file: changed, limit: 60 });
+  assert.equal(rejected.available, false);
 });
 
 test("Pi uses the first user envelope after system and developer instructions", async t => {
