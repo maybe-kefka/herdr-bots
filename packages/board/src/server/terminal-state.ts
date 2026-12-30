@@ -2,8 +2,10 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { join } from "node:path";
-import { hcGetTerminal, hcLocalTerminals } from "@herdr-bots/hc/cli";
+import { HcRpcError } from "@herdr-bots/hc";
+import { hcGetTerminal, hcLocalTerminals, hcRunAsync, parseHcCliResult } from "@herdr-bots/hc/cli";
 import type { BoardTerminalSnapshot, BoardTerminalView } from "@herdr-bots/protocol/terminal-types";
+import { isRecord } from "../store/index.js";
 import type { TraceSnapshot } from "../store/task-trace.js";
 import { traceNode } from "../store/trace-session.js";
 import type { TaskTraceNode } from "@herdr-bots/protocol/tasks";
@@ -15,6 +17,23 @@ import { BoardServerCore } from "./core.js";
 // 看板终端快照刷新与 hc 事件流观察。
 export abstract class BoardServerTerminalState extends BoardServerCore {
   private readonly pendingFailures = new Set<string>();
+
+  protected abstract terminalGetViaClient(id: string): Promise<Record<string, unknown> | null>;
+
+  // A filtered list can omit a live terminal. Require an explicit exit or not_found.
+  private async confirmWorkerExit(id: string): Promise<boolean> {
+    if (this.unifiedMode) {
+      try {
+        const terminal = await this.terminalGetViaClient(id);
+        return terminal?.address === id && terminal.state === "finished";
+      } catch (error) {
+        return error instanceof HcRpcError && error.kind === "not_found";
+      }
+    }
+    const output = await hcRunAsync(["get", id, "--json"], { env: this.env, signal: this.scanController.signal, timeout: 2000 });
+    const { result, errorKind } = parseHcCliResult(output);
+    return errorKind === "not_found" || (isRecord(result) && result.address === id && result.state === "finished");
+  }
 
   protected finalizeTerminalSnapshot(options: {
     available: boolean;
@@ -51,6 +70,9 @@ export abstract class BoardServerTerminalState extends BoardServerCore {
         trace,
         home: this.home, terminals: views, env: this.env, hcEnabled: this.hcEnabled,
         pending: this.pendingFailures, signal: this.scanController.signal,
+        isCurrent: () => this.terminalSnapshot === next,
+        confirmWorkerExit: id => this.confirmWorkerExit(id),
+        retry: delay => { if (this.unifiedSubscribed) this.scheduleRefresh(delay); },
       }).then(updatedTasks => {
         if (this.stopped || !updatedTasks.length) return;
         this.syncActiveWork(updatedTasks.at(-1));

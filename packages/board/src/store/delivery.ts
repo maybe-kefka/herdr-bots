@@ -1,110 +1,37 @@
 import { setTimeout as delay } from "node:timers/promises";
-import { runtimeEntries } from "../config/runtime-entries.js";
+import { claimAnswer, publishDeliveries, type DeliveryOptions, queuedDelivery, settleOutgoing } from "./outbox.js";
+import { settleDelivery, tryBoardTransaction } from "./sqlite.js";
+import { canSendOutgoing, prepareOutgoing } from "./outbox-batch.js";
 import {
-  readTerminalDelivery, runTerminalDeliveryHolder, submitTerminalDelivery, waitForTerminalDelivery,
+  readTerminalDelivery, runTerminalDeliveryHolder, waitForTerminalDelivery,
   type QueuedDelivery, type TerminalReceipt,
 } from "@herdr-bots/hc/delivery";
 import type { BoardItem } from "./types.js";
-import { boardItemDeliveryLock, isRecord } from "./paths.js";
-import { currentTaskOwner, isTaskId } from "@herdr-bots/protocol/tasks";
-import { readTaskOrNull } from "./task-storage.js";
-import { digestDeliveryId, invalidateTaskContext, needsTaskDigest } from "./task-context.js";
+import { isRecord } from "./paths.js";
+import { isTaskId } from "@herdr-bots/protocol/tasks";
 import {
-  canDeliverTaskEvent, confirmTaskDelivery, infrastructureKind, inspectOwnerTarget, prepareFollowups, type TaskDeliveryContext,
+  canDeliverTaskEvent, confirmTaskDelivery, infrastructureKind, prepareFollowups, type TaskDeliveryContext,
 } from "./task-delivery.js";
-import { acquireFileLock } from "./file-lock.js";
-import { readBoardItem, writeBoardItem, formatBoardReply } from "./items.js";
+import { finishAnswer, readBoardItem } from "./items.js";
 
 const RECONCILE_ATTEMPTS = 20;
 const RECONCILE_INTERVAL_MS = 25;
 
-interface DeliveryOptions {
-  target?: string | null;
-  env?: NodeJS.ProcessEnv;
-  hc?: boolean;
-  waitMs?: number;
-  retry?: boolean;
-}
-
-function finish(home: string, item: BoardItem, receipt: TerminalReceipt): BoardItem {
-  if (receipt.status === "delivered" && item.taskId) invalidateTaskContext(home, receipt.target, item.taskId);
-  const now = new Date().toISOString();
-  const delivery = {
-    id: receipt.id, target: receipt.target || item.delivery.target,
-    attempts: item.delivery.attempts + 1, lastAttemptAt: now, outcome: receipt.status,
-  };
-  return writeBoardItem(home, {
-    ...item,
-    delivery: receipt.status === "delivered"
-      ? { ...delivery, status: "delivered", deliveredAt: now }
-      : { ...delivery, status: "delivery_failed", error: receipt.error },
-  });
-}
-
-function reconcile(home: string, id: string, receipt: TerminalReceipt): BoardItem | null {
-  const release = acquireFileLock(boardItemDeliveryLock(home, id));
-  if (!release) return null;
-  try {
-    const item = readBoardItem(home, id);
-    if (item.delivery.status !== "delivering" || item.delivery.id !== receipt.id) return item;
-    return finish(home, item, receipt);
-  } finally { release(); }
-}
-
-function deferOwnerAnswer(home: string, item: BoardItem, { target, env }: { target: string; env: NodeJS.ProcessEnv }): boolean {
-  if (!item.taskId || item.replyTo !== target) return false;
-  const task = readTaskOrNull(home, item.taskId);
-  if (!task || !needsTaskDigest(home, task, target)) return false;
-  const owner = currentTaskOwner(task);
-  const ask = task.timeline.find(event => event.kind === "ask" && event.itemId === item.id);
-  if (ask?.kind !== "ask" || ask.status !== "answered" || ask.askerId !== owner.id) return false;
-  const inspection = inspectOwnerTarget(target, { env });
-  return inspection.status === "available" && inspection.managed;
-}
-
-function claim(home: string, id: string, options: DeliveryOptions): BoardItem {
-  const release = acquireFileLock(boardItemDeliveryLock(home, id));
-  if (!release) return readBoardItem(home, id);
-  try {
-    const item = readBoardItem(home, id);
-    const previous = item.delivery;
-    if (item.status !== "answered" || previous.status === "delivered" || previous.outcome === "unknown") return item;
-    if (previous.status === "delivering" && previous.id) return item;
-    if (previous.status !== "delivering" && !options.retry && !options.target) return item;
-    const target = (options.target ?? previous.target ?? item.replyTo ?? "").trim();
-    // The same logical attempt has the same id even if the claimant exits before updating the card.
-    const deliveryId = `ask-${id}-${previous.attempts}`;
-    if (!target || options.hc === false) {
-      return finish(home, item, {
-        id: deliveryId, status: "fatal", target, reason: "invalid_target",
-        error: !target ? "No reply target configured" : "hc is not available",
-      });
-    }
-    const env = options.env ?? process.env;
-    if (!options.target && !options.retry && deferOwnerAnswer(home, item, { target, env })) {
-      return writeBoardItem(home, {
-        ...item, delivery: { ...previous, id: digestDeliveryId(deliveryId), status: "pending", target },
-      });
-    }
-    const result = submitTerminalDelivery({
-      home, id: deliveryId, entry: runtimeEntries().boardEntry, target, message: formatBoardReply(item), env,
-      waitMs: 0, timeoutMs: Number(env.BOTS_BOARD_DELIVERY_TIMEOUT_MS), context: { askId: id },
-    });
-    if (result.status !== "queued") return finish(home, item, result);
-    return writeBoardItem(home, {
-      ...item, delivery: { id: deliveryId, status: "delivering", target, attempts: previous.attempts },
-    });
-  } finally { release(); }
-}
-
 export function tryDeliverBoardItem(home: string, id: string, options: DeliveryOptions = {}): BoardItem {
   const current = readBoardItem(home, id);
-  const item = current.delivery.status === "delivering" && current.delivery.id ? current : claim(home, id, options);
+  const item = current.delivery.status === "delivering" && current.delivery.id ? current : claimAnswer(home, id, options);
   if (item.delivery.status !== "delivering" || !item.delivery.id) return item;
-  const result = options.waitMs === 0 ? readTerminalDelivery(home, item.delivery.id)
-    : waitForTerminalDelivery(home, item.delivery.id, options.waitMs);
-  if (result.status === "queued") return item;
-  return reconcile(home, id, result) ?? readBoardItem(home, id);
+  const { target, id: deliveryId } = item.delivery;
+  if (target && options.hc !== false) publishDeliveries(home, options.env ?? process.env, { target, until: deliveryId });
+  const result = options.waitMs === 0 ? readTerminalDelivery(home, deliveryId)
+    : waitForTerminalDelivery(home, deliveryId, options.waitMs);
+  if (result.status === "queued" || result.status === "retryable") return item;
+  return tryBoardTransaction(home, () => {
+    const latest = readBoardItem(home, id);
+    if (latest.delivery.status !== "delivering" || latest.delivery.id !== deliveryId) return latest;
+    settleDelivery(home, deliveryId, result.status === "fatal" ? "failed" : result.status);
+    return finishAnswer(home, latest, result);
+  })?.value ?? item;
 }
 
 type DeliveryContext =
@@ -147,19 +74,30 @@ export async function runDeliveryHolder(
 ): Promise<void> {
   await runTerminalDeliveryHolder({
     home, id: deliveryId, infrastructureKind,
-    prepareBatch: queue => prepareFollowups(home, taskPrefix(queue)),
-    canSend(target, raw) {
+    prepareBatch: queue => isRecord(queue[0].context) && queue[0].context.kind === "outbox"
+      ? prepareOutgoing(home, queue) : prepareFollowups(home, taskPrefix(queue)),
+    canSend(target, raw, terminal) {
+      if (isRecord(raw) && raw.kind === "outbox" && raw.id === deliveryId) return canSendOutgoing(home, deliveryId, target, terminal);
       const route = parseDeliveryContext(raw);
       if (!route) return false;
       return route.kind !== "task" || canDeliverTaskEvent(home, { id: deliveryId, target }, route.context);
     },
     async confirm(result, raw) {
+      if (isRecord(raw) && raw.kind === "outbox") {
+        return tryBoardTransaction(home, () => {
+          const row = queuedDelivery(home, deliveryId);
+          if (row) settleOutgoing(home, row, result);
+        });
+      }
       const route = parseDeliveryContext(raw);
       if (!route || route.kind === "plain") return;
       if (route.kind === "task") return confirmTaskDelivery(home, result, route.context);
       if (route.kind === "collab") return confirm?.(result, route.context);
       for (let i = 0; i < RECONCILE_ATTEMPTS; i++) {
-        if (reconcile(home, route.askId, result)) return;
+        if (tryBoardTransaction(home, () => {
+          const item = readBoardItem(home, route.askId);
+          if (item.delivery.status === "delivering" && item.delivery.id === result.id) finishAnswer(home, item, result);
+        })) return;
         await delay(RECONCILE_INTERVAL_MS);
       }
     },

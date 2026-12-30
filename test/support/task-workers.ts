@@ -28,7 +28,7 @@ function writeBot(home: string, name: string, spec: Record<string, unknown>) {
   writeFileSync(join(dir, "AGENTS.md"), `# ${name}\n`);
 }
 
-function writeTeam(metaDir: string, name: string) {
+export function writeTeam(metaDir: string, name: string) {
   const dir = join(metaDir, "teams", name);
   mkdirSync(dir, { recursive: true });
   const config = {

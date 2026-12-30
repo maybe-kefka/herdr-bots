@@ -2,6 +2,8 @@
 import { spawnSync } from "node:child_process";
 import { lstatSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { pathToFileURL } from "node:url";
 import { harvestPi } from "../harvest-pi.mjs";
 import { requireWorkspaceReader } from "../memory-access.mjs";
 import { workspaceEntry } from "../memory-paths.mjs";
@@ -105,29 +107,57 @@ function eventSummary(event) {
     .filter(Boolean).join(" ").slice(0, BOARD_EVENT_CHARS);
 }
 
-function board(file, marks, output) {
-  const id = file.key.split("/")[0];
+function board({ id, source, stamp, path, data }, marks, output) {
   const previous = marks[id];
   const terminal = previous?.status === "done" || previous?.status === "cancelled";
-  if (terminal && previous.mtimeMs === file.stamp.mtimeMs &&
-      (previous.size === undefined || previous.size === file.stamp.size)) return;
-  if (output.defer(file.source)) return;
-  const { title, status, timeline } = JSON.parse(readFileSync(file.path, "utf8"));
+  if (stamp && terminal && previous.mtimeMs === stamp.mtimeMs &&
+      (previous.size === undefined || previous.size === stamp.size)) return;
+  if (output.defer(source)) return;
+  const task = JSON.parse(data ?? readFileSync(path, "utf8"));
+  if (data !== undefined && task.id !== id) throw new Error("Invalid Board task identity");
+  const { title, status, timeline } = task;
   const start = previous?.lastEventId ? timeline.findIndex(event => event.id === previous.lastEventId) + 1 : 0;
-  const heading = `${file.source} ${String(title).slice(0, BOARD_TITLE_CHARS)} (${status})\n`;
+  const heading = `${source} ${String(title).slice(0, BOARD_TITLE_CHARS)} (${status})\n`;
   if ((start < timeline.length || previous?.status !== status) && !output.add(heading)) {
-    output.overflow.push(file.source);
+    output.overflow.push(source);
     return;
   }
   for (let index = start; index < timeline.length; index++) {
     const event = timeline[index];
     if (!output.add(eventSummary(event) + "\n")) {
-      output.overflow.push(file.source);
+      output.overflow.push(source);
       return;
     }
     marks[id] = { status, lastEventId: event.id };
   }
-  marks[id] = { ...file.stamp, status, lastEventId: timeline.at(-1)?.id ?? null };
+  marks[id] = { ...stamp, status, lastEventId: timeline.at(-1)?.id ?? null };
+}
+
+function boardTasks(home, marks, output) {
+  const root = `${RUNTIME}/board/tasks`;
+  const database = `${RUNTIME}/board/board.db`;
+  const { path, stat } = harvestSource(home, database);
+  if (!stat) {
+    for (const file of filesUnder(home, root, /^[^/]+\/task\.json$/)) {
+      board({ ...file, id: file.key.split("/")[0] }, marks, output);
+    }
+    return;
+  }
+  // A read-only SQLite connection can still create WAL sidecars on a closed database.
+  const wal = harvestSource(home, `${database}-wal`).stat;
+  const shm = harvestSource(home, `${database}-shm`).stat;
+  const journal = harvestSource(home, `${database}-journal`).stat;
+  if ((wal && !shm) || journal?.size) throw new Error("Board database requires recovery before harvest");
+  const db = new DatabaseSync(wal ? path : `${pathToFileURL(path).href}?immutable=1`, { readOnly: true });
+  try {
+    db.exec("PRAGMA busy_timeout=5000");
+    for (const { id, data } of db.prepare("SELECT id,data FROM tasks ORDER BY updated_at DESC,id").iterate()) {
+      if (typeof id !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(id) || typeof data !== "string") {
+        throw new Error("Invalid Board task identity");
+      }
+      board({ id, source: `${root}/${id}/task.json`, data }, marks, output);
+    }
+  } finally { db.close(); }
 }
 
 function gitHistory(home, marks, output) {
@@ -169,9 +199,7 @@ function harvest(home) {
   for (const file of filesUnder(home, ".scratch", /^[^/]+\/(retro|result)\.md$/)) {
     scratch(file, nextWatermark.scratchDocs, output);
   }
-  for (const file of filesUnder(home, `${RUNTIME}/board/tasks`, /^[^/]+\/task\.json$/)) {
-    board(file, nextWatermark.tasks, output);
-  }
+  boardTasks(home, nextWatermark.tasks, output);
   for (const file of filesUnder(home, `${RUNTIME}/sessions`, /\.jsonl$/)) {
     const previous = nextWatermark.sessions[file.key];
     if (unchanged(previous, file.stamp) && !previous.partial) continue;

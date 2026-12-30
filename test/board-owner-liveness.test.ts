@@ -6,7 +6,7 @@ import { setImmediate } from "node:timers/promises";
 import test, { type TestContext } from "node:test";
 import { BoardLivenessEngine } from "@herdr-bots/board/server/liveness";
 import {
-  addOwnerMessage, addUserFollowup, answerBoardItemEntry, applyTaskReply, bindTaskWorker, createTaskAskEntry,
+  addOwnerMessage, addUserFollowup, answerBoardItemEntry, applyTaskReply, bindTaskWorker, createTaskAskEntry, listDeliveries,
   appendTaskAskEvent, createBoardItem, createTaskRecord, finishTask, listBoardItems,
   planHandoffTaskRecord, readTask, recordTaskWorkerReply, replyTaskEntry, resumeOwnerRecord, writeTask,
 } from "@herdr-bots/board/store";
@@ -64,7 +64,7 @@ test("an incomplete explicit receipt list rejects the entire reply", t => {
 });
 
 test("explicit receipts consume only matching pending events and each remaining event is nudged once", async t => {
-  const { fake, read, save, tick, reply, pending, id } = fixture(t);
+  const { home, fake, read, save, tick, reply, pending, id } = fixture(t);
   const assignment = read().timeline[1].id;
   const first = addUserFollowup(read(), "One", { delivery: "delivered" });
   const second = addUserFollowup(first.task, "Two", { delivery: "queued" });
@@ -81,7 +81,7 @@ test("explicit receipts consume only matching pending events and each remaining 
     const notice = sent().find(entry => entry.text.includes(`event_id=${eventId}`));
     assert.ok(notice?.text.includes(`board task reply --task-id ${id} --ack ${eventId} --message`));
   }
-  await tick(500);
+  await waitFor(() => tick(500), () => listDeliveries(home, "delivered").length === 2);
   assert.equal(sent().length, 2);
   reply([assignment, second.eventId], "result");
   assert.equal(await tick(), undefined);

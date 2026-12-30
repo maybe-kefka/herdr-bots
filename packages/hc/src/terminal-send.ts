@@ -20,7 +20,7 @@ export type TerminalInspection = Fatal | {
 };
 
 function local(target: unknown): target is string {
-  return typeof target === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(target);
+  return typeof target === "string" && /^[A-Za-z0-9][A-Za-z0-9._:-]*$/.test(target);
 }
 
 function rejected(target: string, reason: FailureReason, error: string): Fatal {
@@ -68,8 +68,10 @@ export interface SendOptions {
   execute?: (args: string[]) => HcOutput;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
-  canSend?: (target: string) => boolean;
-  prepareMessage?: (target: string) => string;
+  canSend?: (target: string, terminal?: Record<string, unknown>) => boolean;
+  signal?: AbortSignal;
+  sendEnv?: () => NodeJS.ProcessEnv | undefined;
+  prepareMessage?: (target: string) => string | null;
   onSending?: (target: string, sending: boolean) => void;
 }
 
@@ -94,15 +96,17 @@ function sendOutcome(target: string, output: HcOutput): TerminalOutcome | null {
 
 // hc may still be waiting for a draft after the target has gone away. Cancelling the
 // client releases the queue, but only its receipt can prove whether a write occurred.
-async function executeSend(args: string[], timeout: number, current?: () => boolean): Promise<HcOutput> {
-  if (!current) return hcRunAsync(args, { timeout });
+async function executeSend(args: string[], timeout: number, options: SendOptions, current?: () => boolean): Promise<HcOutput> {
+  const env = options.sendEnv?.();
+  if (!current) return hcRunAsync(args, { timeout, env, signal: options.signal });
   const controller = new AbortController();
   const timer = setInterval(() => {
     try {
       if (!current()) controller.abort();
     } catch { controller.abort(); }
   }, DRAFT_CHECK_MS).unref();
-  try { return await hcRunAsync(args, { timeout, signal: controller.signal }); }
+  const signal = options.signal ? AbortSignal.any([controller.signal, options.signal]) : controller.signal;
+  try { return await hcRunAsync(args, { timeout, env, signal }); }
   finally { clearInterval(timer); }
 }
 
@@ -137,14 +141,18 @@ export async function runTerminalSend(
     if (remaining() <= 0) break;
     if (inspection.status === "fatal") return inspection;
     if (pinned && target !== inspection.target) return rejected(target, "invalid_target", "Terminal address changed");
-    if (options.canSend && !options.canSend(inspection.target)) {
+    if (options.canSend && !options.canSend(inspection.target, inspection.terminal)) {
       return rejected(target, "invalid_target", "Delivery target is no longer current");
     }
     target = inspection.target;
     pinned = true;
     if (inspection.status === "ready") {
-      const message = options.prepareMessage?.(target) ?? request.message;
-      const args = ["send", "--json", target, "--", message];
+      const message = options.prepareMessage ? options.prepareMessage(target) : request.message;
+      if (message === null) return rejected(target, "invalid_target", "Delivery is no longer current");
+      const { status } = inspection.terminal;
+      const idle = (isRecordValue(status) ? status.state : status) === "idle";
+      const guardArgs = idle && "sendTimeoutMs" in request ? ["--if", "idle"] : [];
+      const args = ["send", "--json", ...guardArgs, target, "--", message];
       options.onSending?.(target, true);
       const timeout = "sendTimeoutMs" in request ? request.sendTimeoutMs : remaining();
       if (!Number.isFinite(timeout) || timeout <= 0) {
@@ -152,7 +160,7 @@ export async function runTerminalSend(
         break;
       }
       const guard = "sendTimeoutMs" in request ? stillCurrent : undefined;
-      const output = options.execute ? options.execute(args) : await executeSend(args, timeout, guard);
+      const output = options.execute ? options.execute(args) : await executeSend(args, timeout, options, guard);
       const outcome = sendOutcome(target, output);
       if (outcome) return outcome;
       options.onSending?.(target, false);

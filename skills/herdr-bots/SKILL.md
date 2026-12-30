@@ -71,7 +71,9 @@ Verify `bots doctor` exits 0 and `bots resolve` previews the intended cwd, CLI, 
 
 ### [Board collaboration](references/board.md)
 
-`board task`, `board ask`, `board inbox` and `board artifact` use the running Board API or offline storage. `--no-board`, `board: false` or `BOTS_NO_BOARD=1` selects local collaboration. Start explicitly with `board web`, `board tui` or `board start --api-only`.
+Before upgrading a JSON Board, [stop writers, back up and migrate](references/board.md#sqlite-upgrade-and-recovery). First access can initialize SQLite, even via `board reply`.
+
+`board task`, `board ask`, `board inbox` and `board artifact` use the running Board API or offline `board.db`. `--no-board`, `board: false` or `BOTS_NO_BOARD=1` selects local collaboration. Start with `board web`, `board tui` or `board start --api-only`.
 
 - Select a `taskHandler` via `board task handlers --json`. Use `board task create --title "Review" --handler <name>` and `board task ls --all`. Borrow with `board task handoff <handler> --task-id <id> --workspace <defaultWorkspace> --cwd <targetWorkspace>`. Handoff increments `ownerEpoch`.
 - On `[TASK_DIGEST]` use `board task use <id>`. Reselect if stale. For `[TASK_FOLLOWUP]` use `board task reply --task-id <id> --message "…"` or `--result` for delivery. Add `--ack <eventId>` per addressed `event_id`. Check `ownerTasks` for pending responses.

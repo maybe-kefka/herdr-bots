@@ -8,7 +8,8 @@ import { readBoardHost, readBoardPort, readBoardPublicUrl } from "../config/boar
 import { resolveBoardSettings } from "../config/board-config.js";
 import { createSessionProvider } from "../runner/session-provider.js";
 import { resolveBotsPaths } from "@herdr-bots/bots/workspace";
-import { workspaceHomeOpts } from "./workspace.js";
+import { migrateBoard } from "../store/sqlite.js";
+import { addWorkspaceOption, workspaceHomeOpts } from "./workspace.js";
 
 function printBoardReport(report: BoardStatusReport, asJson: boolean, title?: string): void {
   if (asJson) {
@@ -38,6 +39,22 @@ function printBoardReport(report: BoardStatusReport, asJson: boolean, title?: st
 }
 
 export function registerBoardCommand(program: Command): void {
+  addWorkspaceOption(program.command("migrate"))
+    .description("Import legacy Board JSON into SQLite and archive verified files")
+    .option("--dry-run", "Inspect legacy files without writing anything")
+    .option("--json", "Output JSON")
+    .action((options: { home?: string; global?: boolean; dryRun?: boolean; json?: boolean }) => {
+      const { home } = resolveBotsPaths(workspaceHomeOpts(options));
+      const report = migrateBoard(home, Boolean(options.dryRun));
+      if (options.json) console.log(JSON.stringify(report, null, 2));
+      else {
+        console.log(`${report.dryRun ? "Dry run" : "Migration"}: ${report.database}`);
+        for (const [table, count] of Object.entries(report.counts)) console.log(`${table}: ${count}`);
+        if (!report.dryRun) console.log(`Imported ${report.imported}, archived ${report.archived} ${report.backupDir}`);
+        for (const warning of report.warnings) console.warn(warning);
+      }
+    });
+
   const board = program
     .argument("[action]")
     .description("Run, inspect or stop the single-instance Kanban and ask board (actions: start, status, stop, web, tui)")

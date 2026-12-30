@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import test from "node:test";
 import { createSessionProvider } from "@herdr-bots/board/runner";
-import { readTask, recordTaskWorkerReply, taskStorePath } from "@herdr-bots/board/store";
+import { readTask, recordTaskWorkerReply } from "@herdr-bots/board/store";
 import { attachTestEnv, createController, fixture, request, startController, waitFor } from "./support/board-server.ts";
 import { installFakeHc } from "./support/fake-hc.mjs";
 import { seedTaskTrace } from "./support/task-trace.ts";
@@ -81,7 +81,7 @@ test("team members and jobs survive hc removal and Board restart with verifiable
   const path = (id: string) => `/api/terminals/transcript?id=${id}&taskId=${task.id}&roleId=${worker.id}`;
   const trace = await waitFor(async () => readTask(home, task.id).roles[1].trace, nodes => Boolean(nodes?.length));
   assert.deepEqual(trace?.map(node => node.terminalId).sort(), ["t-child", "t-job", "t-lead", "t-review"]);
-  assert.doesNotMatch(readFileSync(taskStorePath(home, task.id), "utf8"), /Step from|PRIVATE_ENV|credential|\[TASK\]/);
+  assert.doesNotMatch(JSON.stringify(readTask(home, task.id)), /Step from|PRIVATE_ENV|credential|\[TASK\]/);
   for (const id of ["t-watch", "t-job", "t-unrelated", "t-foreign", "t-wrong"]) {
     assert.equal((await request(first.info, path(id))).status, 403, id);
   }

@@ -1,52 +1,57 @@
 import type { TerminalReceipt } from "@herdr-bots/hc/delivery";
 import {
-  confirmTaskWorkerReply, digestDeliveryId, isRecord, recordTaskWorkerReply, type TaskWorkerEnvContext,
+  confirmTaskWorkerReply, digestDeliveryId, inspectTaskWorker, isWorkerReport, isRecord, recordTaskWorkerReply, type WorkerReport,
 } from "../store/collab.js";
 import {
   confirmCollabDelivery as confirm, submitCollabDelivery as submit, type CollabReceipt, type CollabSubmission,
-  INBOX_SEQ, parseSeq, updateProgressState,
+  collabContext, collabReceipt, INBOX_SEQ, parseSeq, updateProgressState,
 } from "@herdr-bots/bots/runner";
-import { withRuntimeEntries } from "@herdr-bots/bots/config";
-import { runtimeEntries } from "../config/runtime-entries.js";
-
-interface WorkerReport {
-  worker: TaskWorkerEnvContext;
-  workerId: string;
-  eventId?: string;
-  ownerEpoch: number;
-  outcome: "result" | "blocked";
-  body: string;
-}
+import { waitForTerminalDelivery } from "@herdr-bots/hc/delivery";
+import { boardTransaction, enqueueDelivery } from "../store/sqlite.js";
+import { publishDeliveries } from "../store/outbox.js";
 
 type Submission = CollabSubmission & { report?: WorkerReport };
 
 export function submitCollabDelivery(submission: Submission): CollabReceipt {
   const { report, self, target, state } = submission;
-  if (report?.eventId && target.kind === "agent" && (state === "blocked" || state === "replied")) {
-    const digestId = digestDeliveryId(report.eventId);
+  if (!report?.eventId) return submit(submission);
+  const { home } = report.worker;
+  const context = collabContext(submission, report);
+  const original = { kind: "worker", target: target.address, message: submission.message, context, sender: self.address };
+  const eventId = report.eventId;
+  const id = boardTransaction(home, () => {
+    const binding = inspectTaskWorker(report.worker);
+    // After handoff an archived Worker retains only the ordinary starter route (ADR 0001).
+    if (!binding || binding.worker.id !== report.workerId || binding.worker.reportToTerminalId !== target.address) {
+      throw new Error("Worker binding changed before publication");
+    }
+    if (binding.task.ownerEpoch !== report.ownerEpoch) return null;
+    if (binding.task.status === "done") throw new Error("Task is already done");
+    const digestId = digestDeliveryId(eventId);
     const confirmation = {
       workerId: report.workerId, ownerEpoch: report.ownerEpoch, starter: target.address,
       eventId: report.eventId, digestId, superseded: false,
     };
     // The Task commit accepts the report before a digest reaches the starter's terminal.
-    if (recordTaskWorkerReply({ ...report.worker, confirmation }, report.outcome, report.body)) {
+    if (target.kind === "agent" && recordTaskWorkerReply({ ...report.worker, confirmation }, report.outcome, report.body)) {
+      enqueueDelivery(home, digestId, original);
+      return digestId;
+    }
+    enqueueDelivery(home, eventId, original);
+    return eventId;
+  });
+  if (!id) return submit(submission);
+  if (id !== eventId) {
+    if (state) {
       try {
         const sender = updateProgressState(self.address, state, parseSeq(self.labels[INBOX_SEQ]));
         if (sender.labelError) throw sender.labelError;
       } catch (error) { console.error(`Warning: report queued, but updating sender progress failed: ${error}`); }
-      return { status: "queued", id: digestId, progressSeq: null, targetInboxSeq: null };
     }
+    return { status: "queued", id, progressSeq: null, targetInboxSeq: null };
   }
-  const entries = runtimeEntries();
-  return withRuntimeEntries({ ...entries, botsEntry: entries.boardEntry }, () => submit(submission, report));
-}
-
-function isWorkerReport(report: unknown, from: unknown): report is WorkerReport {
-  return isRecord(report) && isRecord(report.worker) && report.worker.terminalId === from &&
-    typeof report.worker.home === "string" && typeof report.worker.taskId === "string" &&
-    (report.eventId === undefined || typeof report.eventId === "string") &&
-    typeof report.workerId === "string" && typeof report.ownerEpoch === "number" && typeof report.body === "string" &&
-    (report.outcome === "blocked" || report.outcome === "result");
+  publishDeliveries(home, process.env, { target: target.address, until: id });
+  return collabReceipt(waitForTerminalDelivery(home, id), context);
 }
 
 export async function confirmCollabDelivery(result: TerminalReceipt, context: unknown): ReturnType<typeof confirm> {

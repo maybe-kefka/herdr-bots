@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { boardItemFile, createBoardItem } from "@herdr-bots/board/store";
+import { saveBoardAnswers, createBoardItem } from "@herdr-bots/board/store";
 import { createBoardServer, type BoardServerController } from "@herdr-bots/board/server";
 import { setupHome } from "@herdr-bots/board/runner";
 import { installFakeHc } from "./support/fake-hc.mjs";
@@ -268,7 +268,7 @@ test("live jobs, open asks and external active children suppress run stall until
   assert.equal(fx.runStalledFor("run-ask").length, 0);
   assert.equal(fx.runStalledFor("run-child").length, 0);
 
-  rmSync(boardItemFile(fx.home, ask.id), { force: true });
+  saveBoardAnswers(fx.home, ask.id, {}, { noSend: true });
   await waitUntil(() => fx.runStalledFor("run-ask"), entries => entries.length === 1, "ask wait cleared");
   assert.equal(fx.runStalledFor("run-child").length, 0);
 
@@ -354,6 +354,6 @@ test("open asks carrying the run id suppress run stall even when reply_to is ext
   await startBoard(t, { home: fx.home, env: fx.env, livenessIdleDebounceMs: 80, livenessCheckIntervalMs: 15 });
   await new Promise(resolvePromise => setTimeout(resolvePromise, 320));
   assert.equal(fx.runStalledFor("run-ask-runid").length, 0, "run-id open ask must keep the run waiting");
-  rmSync(boardItemFile(fx.home, ask.id), { force: true });
+  saveBoardAnswers(fx.home, ask.id, {}, { noSend: true });
   await waitUntil(() => fx.runStalledFor("run-ask-runid"), entries => entries.length === 1, "run-id ask wait cleared");
 });

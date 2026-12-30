@@ -64,7 +64,7 @@ export function isFailedItem(item: BoardItem): boolean {
 }
 
 export function isArchivedItem(item: BoardItem): boolean {
-  return !isOpenItem(item) && !isDelivering(item) && !isFailedItem(item);
+  return !isOpenItem(item) && !isFailedItem(item);
 }
 
 export function reconcileItemUpdate(current: BoardItem | undefined, incoming: BoardItem): BoardItem {
@@ -106,7 +106,7 @@ export interface InboxBuckets {
 
 export function selectInboxBuckets(items: BoardItem[], selectedWorkspace: string, view: BoardView): InboxBuckets {
   const filtered = items.filter(item => selectedWorkspace === "all" || item.home === selectedWorkspace);
-  const inbox = filtered.filter(item => isOpenItem(item) || isDelivering(item));
+  const inbox = filtered.filter(isOpenItem);
   const failed = filtered.filter(isFailedItem);
   const archived = filtered.filter(isArchivedItem);
   const list: BoardItem[] =
@@ -123,5 +123,5 @@ export function selectInboxBuckets(items: BoardItem[], selectedWorkspace: string
 }
 
 export function viewForItem(item: BoardItem): InboxView {
-  return isFailedItem(item) ? "failed" : (isOpenItem(item) || isDelivering(item)) ? "inbox" : "archived";
+  return isFailedItem(item) ? "failed" : isOpenItem(item) ? "inbox" : "archived";
 }

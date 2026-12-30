@@ -1,15 +1,19 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { bindTaskWorker, recordTaskWorkerReply, taskPromptText, taskStorePath, useTaskContext } from "@herdr-bots/board/store";
+import {
+  answerBoardItemEntry, bindTaskWorker, createTaskAskEntry, readBoardItem, readTask, recordTaskWorkerReply,
+  taskDirFor, taskPromptText, tryDeliverBoardItem, useTaskContext,
+} from "@herdr-bots/board/store";
 import { buildLaunchPlan } from "@herdr-bots/board/runner";
 import { currentTaskOwner, type TaskRecord } from "@herdr-bots/protocol/tasks";
 import { record, records, waitFor as waitForResponse } from "./support/board-server.ts";
 import { seedTaskTrace } from "./support/task-trace.ts";
 import { api } from "./support/task-feed-ui.ts";
-import { createOfflineUi, waitFor } from "./support/offline-ui-harness.mjs";
+import { cleanEnv, createOfflineUi, waitFor } from "./support/offline-ui-harness.mjs";
 
 function writeBot(home: string, name: string, spec: Record<string, unknown>) {
   const dir = join(home, ".herdr-bots", "bots", name);
@@ -467,6 +471,82 @@ test("a resident accepts a follow-up batch only when every event belongs to its 
   assert.deepEqual(records(response.json.entries).map(entry => entry.text), ["Initial", "Visible batch"]);
 });
 
+test("a shared resident attributes a delivered mixed batch to one task and owner epoch", async t => {
+  const fixture = await createOfflineUi(t, { launchTerminal });
+  setupHandlers(fixture);
+  const { work: home, fake } = fixture;
+  const create = (title: string) => createTask(fixture, { title, handler: "supervisor", workspace: home });
+  const task = await create("Active");
+  const other = await create("Other");
+  const taskId = task.id;
+  const target = "t9911";
+  const append = piSession(fixture, target, "supervisor")(taskId);
+  const status = (value: string) => fake.update(state => {
+    state.terminals.find(entry => entry.address === target).status.state = value;
+    state.missedToken = Number(state.missedToken ?? 0) + 1;
+  });
+  await useTaskContext(home, target, taskId);
+  bindTaskWorker({ home, taskId, ownerEpoch: 1, kind: "bot", name: "helper", workspace: home,
+    terminalId: "tw", reportToTerminalId: target });
+  fake.update(state => state.terminals.push({ address: "tw", state: "live", status: "working",
+    labels: { kind: "agent", owner: target, "bots.inbox_seq": "2" } }));
+  const env = fake.env(cleanEnv());
+  const { item } = createTaskAskEntry({ home, env }, { taskId, title: "Approve?",
+    actor: { kind: "owner", epoch: 1, workspace: home, terminalId: target, name: "supervisor" } });
+  status("working");
+  const message = "Quoted message\n\n[BOARD_REPLY] id=example scope=- | Sample";
+  const next = await api(fixture, `/api/tasks/${taskId}/followup`, { method: "POST", body: { message } });
+  assert.equal(next.status, 200, next.text);
+  answerBoardItemEntry(home, item.id, {});
+  tryDeliverBoardItem(home, item.id, { env, waitMs: 0 });
+  const result = spawnSync(process.execPath, ["skills/herdr-bots/scripts/board.mjs", "reply", "--result", "Checked"], {
+    env: { ...env, HERDR_BOTS_HOME: home, HC_TERMINAL_ID: "tw", BOTS_CURRENT_BOT: "helper",
+      BOTS_TASK_ID: taskId, BOTS_TASK_DIR: taskDirFor(home, taskId) }, encoding: "utf8", timeout: 10000,
+  });
+  assert.equal(result.status, 0, result.stderr);
+  status("idle");
+  await waitFor("mixed batch receipt", () => readBoardItem(home, item.id).delivery.status === "delivered");
+  const sent = fake.logs().find(entry => entry.cmd === "send-delivered" && entry.text.startsWith("[BATCH]"));
+  assert.ok(sent);
+  assert.match(sent.text, /batch_size=3.*Quoted message.*Approve\?.*<hc from="tw">\[RESULT\].*Checked<\/hc>$/s);
+  await useTaskContext(home, target, null);
+  status("working");
+  const text: string = sent.text;
+  append("user", text);
+  append("assistant", "Verified batch");
+  const url = `/api/terminals/transcript?id=${target}&taskId=${taskId}`;
+  const response = await api(fixture, url);
+  assert.deepEqual(records(response.json.entries).map(entry => entry.text), ["Verified batch"]);
+  const activity = () => api(fixture, "/api/task-activity");
+  await waitForResponse(activity, reply => reply.json[taskId] === "working" && reply.json[other.id] === "other");
+  const report = text.indexOf('\n\n<hc from="tw">');
+  const answer = text.indexOf(`\n\n[BOARD_REPLY] id=${item.id}`);
+  assert.ok(answer > 0 && report > answer);
+  for (const invalid of [
+    text.replace(`task_id=${taskId}`, `task_id=${other.id}`), text.replace(`task=${taskId}`, `task=${other.id}`),
+    text.replace(item.id, "missing"), text.replace('from="tw"', 'from="other"'), text.replace("Checked", "Forged"),
+    text.slice(0, answer) + text.slice(report) + text.slice(answer, report),
+    text.slice(0, report).replace("batch_size=3", "batch_size=2"), text.slice(0, -1), text + "x".repeat(25000),
+    `[TASK_DIGEST] task_id=${taskId}\n\n${text}`,
+  ]) {
+    append("user", invalid);
+    append("assistant", "Private");
+    assert.deepEqual((await activity()).json, { [taskId]: "shared", [other.id]: "shared" });
+  }
+  assert.deepEqual(records((await api(fixture, url)).json.entries).map(entry => entry.text), ["Verified batch"]);
+  assert.equal((await api(fixture, `/api/terminals/transcript?id=${target}&taskId=${other.id}`)).json.available, false);
+  status("idle");
+  for (const handler of ["router", "supervisor"]) {
+    const change = await api(fixture, `/api/tasks/${taskId}/handoff`, {
+      method: "POST", body: { handler, actor: { human: true }, workspace: home },
+    });
+    assert.equal(change.status, 200, change.text);
+  }
+  assert.equal((await api(fixture, `${url}&roleId=owner-3`)).json.available, false);
+  const history = await api(fixture, `${url}&roleId=owner-1`);
+  assert.deepEqual(records(history.json.entries).map(entry => entry.text), ["Verified batch"]);
+});
+
 test("working resident activity uses only the latest verified Pi inbound and returns no session content", async t => {
   const fixture = await createOfflineUi(t, { launchTerminal });
   setupHandlers(fixture);
@@ -725,7 +805,7 @@ for (const { failure, exitCode, reason } of [
     for (const id of ids) {
       const response = await api(fixture, `/api/tasks/${id}`);
       assert.equal(response.status, 200, response.text);
-      const disk = readFileSync(taskStorePath(work, id), "utf8");
+      const disk = JSON.stringify(readTask(work, id));
       const streamed = broadcast.find(task => task.id === id);
       assert.ok(streamed);
       const failures = streamed.timeline.filter(event => event.kind === "launch_failed");

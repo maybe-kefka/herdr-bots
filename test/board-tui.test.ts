@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { parseFieldSpec } from "@herdr-bots/protocol/fields";
-import { createBoardItem, saveBoardAnswers, type BoardItem } from "@herdr-bots/board/store";
+import { createBoardItem, readBoardItem, saveBoardAnswers, type BoardItem } from "@herdr-bots/board/store";
 import { createBoardServer } from "@herdr-bots/board/server";
 import {
   createOfflineBoardTuiSource, createOnlineBoardTuiSource, resolveBoardTuiSource, type BoardTuiDataSource,
@@ -420,8 +420,7 @@ test("submitting an already answered card through the API is rejected with 409",
   const second = await submit("第二次覆盖");
   assert.equal(second.status, 409);
   assert.match((await second.json() as { error: string }).error, /already answered/);
-  const stored = JSON.parse(readFileSync(join(home, ".herdr-bots", "runtime", "board", "items", `${item.id}.json`), "utf8"));
-  assert.equal(stored.answers.note, "第一次");
+  assert.equal(readBoardItem(home, item.id).answers?.note, "第一次");
 });
 
 test("root and generated Skill manifests keep the Node runtime baseline and dev-only TUI dependency", () => {

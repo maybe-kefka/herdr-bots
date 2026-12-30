@@ -1,15 +1,16 @@
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { currentTaskOwner, type TaskRecord } from "@herdr-bots/protocol/tasks";
 import { acquireFileLock } from "./file-lock.js";
 import { formatBoardReply, listBoardItems, readBoardItem, writeBoardItem } from "./items.js";
-import { atomicWriteJson, boardItemDeliveryLock, boardTaskFilesDir, readJsonFile, sameBoardHome } from "./paths.js";
+import { boardItemDeliveryLock, boardTaskFilesDir, sameBoardHome } from "./paths.js";
+import { settleDelivery, type PreviewReader } from "./sqlite.js";
 import { pendingEvents } from "./task-ack.js";
 import { commitTask, listTasks, readTask, readTaskOrNull, TaskStoreError, withTaskLocks, type TaskLocks } from "./task-storage.js";
-import { contextPath, loadState, validState, withContextLock, type TaskContext, type TerminalState } from "./task-context-storage.js";
+import { contextPath, loadState, saveState, withContextLock, type TaskContext, type TerminalState } from "./task-context-storage.js";
 import type { BoardDelivery, BoardItem } from "./types.js";
-export type { TaskContext } from "./task-context-storage.js";
+import type { TaskInput } from "./records.js";
+export type { TaskContext, TaskInput } from "./records.js";
 
 function residentOwner(task: TaskRecord, terminalId: string): boolean {
   const owner = currentTaskOwner(task);
@@ -24,12 +25,13 @@ export function needsTaskDigest(home: string, task: TaskRecord, target: string):
   return selection.state === "stale" || listTasks(home).some(other => other.id !== task.id && residentOwner(other, target));
 }
 
-export function readTaskContext(home: string, terminalId: string, mode: "inspect" | "implicit" = "inspect"): TaskContext {
-  const { selection, sending } = loadState(contextPath(home, terminalId));
+export function readTaskContext(home: string, terminalId: string, mode: "inspect" | "implicit" | PreviewReader = "inspect"): TaskContext {
+  const preview = typeof mode === "function" ? mode : undefined;
+  const { selection, sending } = loadState(contextPath(home, terminalId), false, preview);
   if (selection.state !== "active") return selection;
   // hc can have submitted the input before returning a receipt. Fence implicit writes during that window.
-  if (sending && mode === "implicit") return { ...selection, state: "stale" };
-  const task = readTaskOrNull(home, selection.taskId);
+  if (sending && mode !== "inspect") return { ...selection, state: "stale" };
+  const task = readTaskOrNull(home, selection.taskId, preview);
   return task && task.ownerEpoch === selection.ownerEpoch && residentOwner(task, terminalId)
     ? selection : { ...selection, state: "stale" };
 }
@@ -37,20 +39,12 @@ export function readTaskContext(home: string, terminalId: string, mode: "inspect
 // A digest has no single task and invalidates any current selection.
 export function invalidateTaskContext(home: string, terminalId: string, deliveredTaskId: string | null): void {
   const file = contextPath(home, terminalId);
-  if (!existsSync(file)) return;
   withContextLock(file, () => {
-    const state = readJsonFile<unknown>(file);
-    if (!validState(state) || state.selection.state !== "active" || state.selection.taskId === deliveredTaskId) return;
+    const state = loadState(file, true);
+    if (state.selection.state !== "active" || state.selection.taskId === deliveredTaskId) return;
     state.selection.state = "stale";
-    atomicWriteJson(file, state);
+    saveState(file, state);
   });
-}
-
-export interface TaskInput {
-  eventId: string;
-  kind: "TASK" | "TASK_FOLLOWUP" | "RESULT" | "BLOCKED" | "BOARD_REPLY";
-  at: string;
-  text: string;
 }
 
 function taskInput(home: string, task: TaskRecord, event: TaskRecord["timeline"][number]): TaskInput | null {
@@ -184,7 +178,7 @@ export function claimTaskDigest({ home, target, rows }: DigestNotice, signal: Ab
   }), signal);
 }
 
-function reserveDigest(file: string, state: TerminalState, rows: DigestRow[]) {
+export function reserveDigest(file: string, state: TerminalState, rows: DigestRow[], attempt?: string) {
   const claimed = new Map<string, Set<string>>();
   const announced = state.announced ??= {};
   for (const row of rows) {
@@ -193,8 +187,8 @@ function reserveDigest(file: string, state: TerminalState, rows: DigestRow[]) {
     claimed.set(row.key, new Set(ids));
     announced[row.key] = [...previous, ...ids];
   }
-  state.sending = randomUUID();
-  atomicWriteJson(file, state);
+  state.sending = attempt ?? randomUUID();
+  saveState(file, state);
   function finish(outcome: "delivered" | "refused" | "unknown") {
     withContextLock(file, () => {
       const latest = loadState(file);
@@ -208,7 +202,7 @@ function reserveDigest(file: string, state: TerminalState, rows: DigestRow[]) {
         delete latest.sending;
         if (outcome === "delivered" && latest.selection.state === "active") latest.selection.state = "stale";
       }
-      atomicWriteJson(file, latest);
+      saveState(file, latest);
     });
   }
   return { rows, finish };
@@ -233,6 +227,7 @@ function receiveDigestAnswers(
       if (queuedAnswer(item.delivery, target)) answers.push(item);
     }
     for (const item of answers) {
+      if (item.delivery.id) settleDelivery(home, item.delivery.id.replace(/^digest-/, ""), "consumed");
       writeBoardItem(home, { ...item, delivery: { ...item.delivery, status: "delivered", outcome: "delivered", deliveredAt } });
     }
   } finally {
@@ -253,6 +248,7 @@ function receiveDigestInputs(home: string, task: TaskRecord, { events, held }: {
     if (!ids.has(event.id)) return event;
     if (event.kind === "ask") itemIds.add(event.itemId);
     if (queuedInput(event, target)) {
+      if ("deliveryId" in event && event.deliveryId) settleDelivery(home, event.deliveryId, "consumed");
       changed = true;
       return { ...event, delivery: "delivered" as const, deliveredAt };
     }
@@ -268,7 +264,7 @@ export async function useTaskContext(home: string, terminalId: string, taskId: s
     const state = loadState(file, true);
     delete state.sending;
     state.selection = { state: "none" };
-    atomicWriteJson(file, state);
+    saveState(file, state);
     return { ...state.selection, unread: [] };
   });
   return withTaskLocks(home, taskId, held => {
@@ -283,7 +279,7 @@ export async function useTaskContext(home: string, terminalId: string, taskId: s
       delete state.announced?.[key];
       delete state.sending;
       state.selection = { state: "active", taskId, ownerEpoch: task.ownerEpoch };
-      atomicWriteJson(file, state);
+      saveState(file, state);
       return { ...state.selection, unread: events };
     });
   });

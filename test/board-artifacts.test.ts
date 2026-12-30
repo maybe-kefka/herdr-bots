@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
 import {
-  ARTIFACT_MAX_FILE_BYTES, addArtifact, artifactToView, listArtifacts, readArtifact, readArtifactEntries,
+  ARTIFACT_MAX_FILE_BYTES, addArtifact, artifactToView, boardPaths, boardTransaction, listArtifacts, readArtifact, readArtifactEntries,
   readArtifactText, removeArtifact,
 } from "@herdr-bots/board/store";
 import { createBoardServer } from "@herdr-bots/board/server";
@@ -110,8 +110,7 @@ test("artifact store keeps atomic 0600 metadata, 0700 dir, idempotent --name upd
   assert.equal(added.artifact.sourceType, "local");
   assert.equal(added.artifact.source, realpathSync(proto));
   assert.match(added.artifact.readToken ?? "", /^[A-Za-z0-9_-]{32}$/);
-  const metadataFile = join(home, ".herdr-bots", "runtime", "board", "artifacts", "proto.json");
-  const artifactDir = join(home, ".herdr-bots", "runtime", "board", "artifacts");
+  const { database: metadataFile, dir: artifactDir } = boardPaths(home);
   assert.equal(existsSync(metadataFile), true);
   if (process.platform !== "win32") {
     assert.equal(statSync(metadataFile).mode & 0o777, 0o600);
@@ -132,13 +131,12 @@ test("artifact store keeps atomic 0600 metadata, 0700 dir, idempotent --name upd
   assert.equal(updated.artifact.title, "Prototype v2");
   assert.equal(updated.artifact.scope, "review");
   assert.equal(listArtifacts(home).length, 1);
-  const corruptFile = join(artifactDir, "corrupt.json");
-  writeFileSync(corruptFile, JSON.stringify({
+  boardTransaction(home, db => db.prepare("INSERT INTO artifacts VALUES (?, ?)").run("corrupt", JSON.stringify({
     id: "corrupt", title: "Corrupt", kind: "bogus", sourceType: "local",
-    source: proto, readToken: "token-but-invalid-kind", createdAt: first.createdAt, updatedAt: first.updatedAt,
-  }));
+    source: proto, readToken: first.readToken, createdAt: first.createdAt, updatedAt: first.updatedAt,
+  })));
   assert.equal(listArtifacts(home).some(entry => entry.id === "corrupt"), false, "invalid kind metadata is ignored");
-  rmSync(corruptFile);
+  boardTransaction(home, db => db.exec("DELETE FROM artifacts WHERE id='corrupt'"));
 
   const singleHtml = addArtifact({ home, target: join(root, "single.html"), name: "single-page" }).artifact;
   assert.equal(singleHtml.kind, "html");
@@ -185,7 +183,7 @@ test("artifact store keeps atomic 0600 metadata, 0700 dir, idempotent --name upd
   }
   const removed = removeArtifact(home, "proto");
   assert.equal(removed.id, "proto");
-  assert.equal(existsSync(metadataFile), false);
+  assert.equal(listArtifacts(home).some(entry => entry.id === "proto"), false);
   assert.equal(existsSync(join(proto, "index.html")), true, "removing metadata must keep source files");
   assert.throws(() => removeArtifact(home, "proto"), /Artifact not found/);
   assert.ok(ARTIFACT_MAX_FILE_BYTES > 1024 * 1024);
@@ -419,7 +417,7 @@ test("board server serves artifacts behind auth/CSRF, aggregates workspaces and 
   assert.equal(oversized.body.includes(root), false);
   assertSandboxSecurityHeaders(oversized.headers, "413 oversized");
   if (process.platform !== "win32" && typeof process.getuid === "function" && process.getuid() !== 0) {
-    const artifactsDir = join(home, ".herdr-bots", "runtime", "board", "artifacts");
+    const artifactsDir = boardPaths(home).dir;
     chmodSync(artifactsDir, 0o000);
     try {
       const unreadable = await rawGet(base, `/a/${token}/`);

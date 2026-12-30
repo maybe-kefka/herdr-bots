@@ -1,12 +1,10 @@
-import { chmodSync, mkdirSync, readdirSync } from "node:fs";
+import { chmodSync, mkdirSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import { currentTaskOwner, isTaskId, TaskValidationError, type TaskRecord } from "@herdr-bots/protocol/tasks";
 import { validateTaskRecord } from "@herdr-bots/protocol/task-validation";
-import { acquireFileLock } from "./file-lock.js";
-import {
-  atomicWriteJson, boardPaths, boardTaskDir, boardTaskFile, boardTaskFilesDir, isDirectory, readJsonFile,
-} from "./paths.js";
+import { boardTaskDir, boardTaskFile, boardTaskFilesDir } from "./paths.js";
+import { boardTransaction, readRecord, records, tryBoardTransaction, withTaskPreview, writeRecord, TaskPreviewBusyError, type PreviewReader } from "./sqlite.js";
 import { commitWithContextDetach } from "./task-context-storage.js";
 import { TaskStoreError } from "./task-store-error.js";
 export { TaskStoreError } from "./task-store-error.js";
@@ -29,19 +27,29 @@ export function taskDirFor(home: string, id: string): string {
   return boardTaskDir(home, id);
 }
 
-export function readTaskOrNull(home: string, id: string): TaskRecord | null {
+export function readTaskOrNull(home: string, id: string, preview?: PreviewReader): TaskRecord | null {
   if (!isTaskId(id)) return null;
-  const raw = readJsonFile<unknown>(boardTaskFile(home, id));
-  if (raw === null) return null;
-  return validateTaskRecord(raw);
+  const raw = preview ? preview("tasks", id, boardTaskFile(home, id)) : readRecord(home, "tasks", id);
+  const task = raw === null ? null : validateTaskRecord(raw);
+  return preview && task?.id !== id ? null : task;
+}
+
+export function previewTask(home: string, id: string): TaskRecord | null {
+  if (!isTaskId(id)) return null;
+  try {
+    return withTaskPreview(home, read => readTaskOrNull(home, id, read));
+  } catch (error) {
+    if (error instanceof TaskPreviewBusyError) throw error;
+    // An unreadable candidate cannot establish ownership. Dispatch rechecks the selected store.
+    return null;
+  }
 }
 
 export function readTask(home: string, id: string): TaskRecord {
-  if (!isTaskId(id)) throw new TaskStoreError(`Task not found: ${id}`, 404);
-  const raw = readJsonFile<unknown>(boardTaskFile(home, id));
-  if (raw === null) throw new TaskStoreError(`Task not found: ${id}`, 404);
   try {
-    return validateTaskRecord(raw);
+    const task = readTaskOrNull(home, id);
+    if (!task) throw new TaskStoreError(`Task not found: ${id}`, 404);
+    return task;
   } catch (error) {
     if (error instanceof TaskValidationError) throw new TaskStoreError(error.message, 400);
     throw error;
@@ -49,19 +57,14 @@ export function readTask(home: string, id: string): TaskRecord {
 }
 
 export function listTasks(home: string): TaskRecord[] {
-  const dir = boardPaths(home).tasksDir;
-  if (!isDirectory(dir)) return [];
   const tasks: TaskRecord[] = [];
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    if (!entry.isDirectory() || !isTaskId(entry.name)) continue;
-    try {
-      const task = readTaskOrNull(home, entry.name);
-      if (task) tasks.push(task);
-    } catch {
-      // Corrupt records never invalidate the rest of the task store.
+  for (const raw of records(home, "tasks")) {
+    try { tasks.push(validateTaskRecord(raw)); }
+    catch (error) {
+      if (!(error instanceof TaskValidationError)) throw error;
     }
   }
-  return tasks.sort((a, b) => (b.createdAt.localeCompare(a.createdAt)) || a.id.localeCompare(b.id));
+  return tasks.sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id));
 }
 
 function validated(raw: unknown): TaskRecord {
@@ -78,66 +81,32 @@ interface TaskChange<T> { task: TaskRecord; value: T }
 const COMMIT_TIMEOUT_MS = 5000;
 const COMMIT_RETRY_MS = 2;
 const MAX_COMMIT_RETRY_MS = 25;
-const sleeper = new Int32Array(new SharedArrayBuffer(4));
-
-function claimCommitLocks(home: string, ids: readonly string[]): (() => void) | null {
-  const releases: (() => void)[] = [];
-  const releaseAll = () => { for (const release of releases.reverse()) release(); };
-  try {
-    for (const id of ids) {
-      if (!isTaskId(id)) throw new TaskStoreError(`Task not found: ${id}`, 404);
-      const release = acquireFileLock(`${boardTaskFile(home, id)}.commit.lock`);
-      if (!release) return null;
-      releases.push(release);
-    }
-    return releaseAll;
-  } finally {
-    if (releases.length !== ids.length) releaseAll();
-  }
-}
-
 const lockedPaths = Symbol("locked task paths");
 export interface TaskLocks {
   readonly [lockedPaths]: ReadonlySet<string>;
 }
 
-// A contended parent/child pair releases both claims before yielding. Only acquisition is retried.
+// Yield only while acquiring the write transaction. Never repeat a caller's transition.
 export async function withTaskLocks<T>(
   home: string, target: string | readonly string[], write: (locks: TaskLocks) => T, signal?: AbortSignal,
 ): Promise<T> {
-  const ids = typeof target === "string" ? [target] : [...new Set(target)];
+  const ids = typeof target === "string" ? [target] : target;
+  const paths = new Set(ids.map(id => {
+    if (!isTaskId(id)) throw new TaskStoreError(`Task not found: ${id}`, 404);
+    return boardTaskFile(home, id);
+  }));
   let waitMs = COMMIT_RETRY_MS;
   const deadline = Date.now() + COMMIT_TIMEOUT_MS;
   for (;;) {
     signal?.throwIfAborted();
-    const release = claimCommitLocks(home, ids);
-    if (release) {
-      const paths = new Set(ids.map(id => boardTaskFile(home, id)));
-      try {
-        return write({ [lockedPaths]: paths });
-      } finally {
-        paths.clear();
-        release();
-      }
-    }
+    const result = tryBoardTransaction(home, () => {
+      try { return write({ [lockedPaths]: paths }); }
+      finally { paths.clear(); }
+    });
+    if (result) return result.value;
     if (Date.now() >= deadline) throw new TaskStoreError("Task commit in progress", 409);
     await delay(waitMs, undefined, { signal });
     waitMs = Math.min(MAX_COMMIT_RETRY_MS, 2 * waitMs);
-  }
-}
-
-function lockForCommit(home: string, id: string, held?: TaskLocks): (() => void) | undefined {
-  if (held) {
-    if (!held[lockedPaths].has(boardTaskFile(home, id))) throw new TaskStoreError("Task lock mismatch", 409);
-    return;
-  }
-  // The local synchronous API is used by CLI processes. Board writers already have the lock.
-  const deadline = Date.now() + COMMIT_TIMEOUT_MS;
-  for (;;) {
-    const release = claimCommitLocks(home, [id]);
-    if (release) return release;
-    if (Date.now() >= deadline) throw new TaskStoreError("Task commit in progress", 409);
-    Atomics.wait(sleeper, 0, 0, COMMIT_RETRY_MS);
   }
 }
 
@@ -146,25 +115,22 @@ function transact<T>(
   home: string, id: string, change: (current: TaskRecord | null) => TaskChange<T>, held?: TaskLocks,
 ): TaskChange<T> {
   if (!isTaskId(id)) throw new TaskStoreError(`Task not found: ${id}`, 404);
-  const path = boardTaskFile(home, id);
-  const release = lockForCommit(home, id, held);
-  try {
+  if (held && !held[lockedPaths].has(boardTaskFile(home, id))) throw new TaskStoreError("Task lock mismatch", 409);
+  return boardTransaction(home, () => {
     const current = readTaskOrNull(home, id);
     const next = change(current);
     if (next.task === current) return next;
     const task = validated(next.task);
     if (task.id !== id) throw new TaskStoreError("Task id changed during commit", 409);
     if (!current) ensureTaskDir(home, id);
-    const persist = () => atomicWriteJson(path, task, 0o600);
+    const persist = () => writeRecord(home, "tasks", id, task);
     if (current && current.status !== "done" && (task.status === "done" || task.ownerEpoch !== current.ownerEpoch)) {
       commitWithContextDetach(home, current, persist);
     } else {
       persist();
     }
     return { task, value: next.value };
-  } finally {
-    release?.();
-  }
+  });
 }
 
 export function commitTask(

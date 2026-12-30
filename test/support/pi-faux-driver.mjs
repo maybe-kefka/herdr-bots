@@ -17,6 +17,18 @@ const scenario = JSON.parse(readFileSync(scenarioPath, "utf8"));
 const logFile = scenario.logFile ?? null;
 const vars = Object.create(null);
 
+// The trace scenario uses the Pi adapter's session identity with the offline provider.
+const session = process.argv[4] === "--session-dir" && process.argv[6] === "--session-id"
+  ? resolve(process.argv[5], `session_${process.argv[7]}.jsonl`) : null;
+if (session) {
+  mkdirSync(dirname(session), { recursive: true });
+  writeFileSync(session, JSON.stringify({ type: "session", version: 3, id: process.argv[7], cwd: process.cwd() }) + "\n");
+}
+
+function sessionMessage(role, content) {
+  if (session) appendFileSync(session, JSON.stringify({ type: "message", message: { role, content } }) + "\n");
+}
+
 function lookupVar(path) {
   let current = vars;
   for (const part of String(path).split(".")) {
@@ -40,7 +52,7 @@ function log(entry) {
 }
 
 function status(state) {
-  process.stdout.write(`\x1b]7501;state=${state}:app=faux\x07`);
+  process.stdout.write(`\x1b]7501;state=${state}:app=${session ? "pi" : "faux"}\x07`);
 }
 
 function sleep(ms) {
@@ -181,6 +193,7 @@ let busy = false;
 async function processMessage(text) {
   const received = text.trim();
   if (!received) return;
+  sessionMessage("user", received);
   log({ event: "received", message: received });
   status("working");
   try {
@@ -190,6 +203,7 @@ async function processMessage(text) {
     for (const block of response.content ?? []) {
       if (block.type === "text") {
         process.stdout.write(`${block.text}\n`);
+        sessionMessage("assistant", block.text);
         log({ event: "assistantText", text: block.text });
       } else if (block.type === "toolCall" && block.name === "bots_scenario") {
         const actions = Array.isArray(block.arguments?.actions) ? block.arguments.actions : [];
@@ -216,7 +230,8 @@ async function pump() {
 
 function enqueue(chunk) {
   buffer += chunk;
-  const parts = buffer.split(/[\r\n]+/);
+  // hc submits with Enter (CR). Keep embedded LF in a digest or batch in the same turn.
+  const parts = buffer.split(process.stdin.isTTY ? /\r/ : /[\r\n]+/);
   buffer = parts.pop() ?? "";
   for (const part of parts) {
     if (part.trim()) queue.push(part);
@@ -224,6 +239,8 @@ function enqueue(chunk) {
   if (queue.length) void pump();
 }
 
+// Canonical terminal input would translate the submit key to LF.
+if (process.stdin.isTTY) process.stdin.setRawMode(true);
 process.stdin.setEncoding("utf8");
 process.stdin.on("data", enqueue);
 process.stdin.resume();

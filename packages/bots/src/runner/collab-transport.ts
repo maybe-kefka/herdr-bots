@@ -1,7 +1,7 @@
 import { lstatSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { submitTerminalDelivery, type TerminalReceipt } from "@herdr-bots/hc/delivery";
+import { submitTerminalDelivery, type TerminalDelivery, type TerminalReceipt } from "@herdr-bots/hc/delivery";
 import { isRecordValue as isRecord } from "@herdr-bots/hc/parse";
 import { runtimeEntries } from "../config/runtime-entries.js";
 import { findHomeDir } from "../workspace/paths.js";
@@ -48,16 +48,26 @@ export interface CollabSubmission {
   state: CollabContext["state"];
 }
 
-export function submitCollabDelivery({ self, target, message, state }: CollabSubmission, report?: unknown): CollabReceipt {
-  const context: CollabContext = {
+export function collabContext({ self, target, state }: CollabSubmission, report?: unknown): CollabContext {
+  return {
     kind: "collab", from: self.address, state, report,
     inbox: parseSeq(self.labels[INBOX_SEQ]), progress: parseSeq(self.labels[PROGRESS_SEQ]),
     targetInbox: parseSeq(target.labels[INBOX_SEQ]),
   };
+}
+
+export function submitCollabDelivery(submission: CollabSubmission, report?: unknown): CollabReceipt {
+  const { self, target, message } = submission;
+  const context = collabContext(submission, report);
   const result = submitTerminalDelivery({
     home: findHomeDir()?.home ?? temporaryHome(), entry: runtimeEntries().botsEntry, sender: self.address,
-    target: target.address, pinned: true, message, context,
+    target: target.address, pinned: true, message, context, waitForReady: true,
   });
+  return collabReceipt(result, context);
+}
+
+export function collabReceipt(result: TerminalDelivery, context: CollabContext): CollabReceipt {
+  const { state } = context;
   if (result.status === "queued") {
     return { status: result.status, id: result.id, progressSeq: null, targetInboxSeq: null };
   }
@@ -78,7 +88,7 @@ export function submitCollabDelivery({ self, target, message, state }: CollabSub
   return { progressSeq, targetInboxSeq };
 }
 
-function isCollabContext(value: unknown): value is CollabContext {
+export function isCollabContext(value: unknown): value is CollabContext {
   return isRecord(value) && value.kind === "collab" && typeof value.from === "string" &&
     typeof value.inbox === "number" && typeof value.progress === "number" && typeof value.targetInbox === "number" &&
     (value.state === "replied" || value.state === "blocked" || value.state === "sent" || value.state === null);

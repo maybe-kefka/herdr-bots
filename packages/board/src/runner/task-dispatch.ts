@@ -1,12 +1,13 @@
 // Owner 派发 Worker 时的任务绑定：启动前校验当前 Owner，启动成功后落盘派发任期。
 import { hcGetTerminal } from "@herdr-bots/hc/cli";
+import { previewTask } from "../store/task-storage.js";
 import { traceNode } from "../store/trace-session.js";
 import { resolve } from "node:path";
 import { taskActorInputFromEnv } from "../workspace/agent-env.js";
 import { findAncestorBotsHome, isAgentEnv } from "@herdr-bots/bots/workspace";
 import type { LaunchPlan } from "../types.js";
 import {
-  authorizeTaskWorkerDispatch, bindTaskWorker, currentTaskOwner, inheritedTaskId, isTaskId, readTaskOrNull,
+  authorizeTaskWorkerDispatch, bindTaskWorker, currentTaskOwner, inheritedTaskId, isTaskId,
   taskDirFor, taskStoreHomeFromEnv,
 } from "../store/collab.js";
 import type { TaskRecord } from "@herdr-bots/protocol";
@@ -31,7 +32,7 @@ function callerOwnerHome(callerCwd: string, taskId: string, env: NodeJS.ProcessE
   const { hcTerminalId } = taskActorInputFromEnv(env);
   if (!hcTerminalId) return null;
   const home = findAncestorBotsHome(callerCwd);
-  const task = home && readTaskOrNull(home, taskId);
+  const task = home && previewTask(home, taskId);
   return task && currentTaskOwner(task).terminalId === hcTerminalId ? home : null;
 }
 
@@ -51,9 +52,10 @@ export function resolveLaunchTask(
     return { taskId, taskDir: resolve(dir) };
   }
   // A resident Owner can use one store for several tasks in the same terminal.
+  if (options.taskId === undefined) return { taskId, workerTaskHome: storeHome, taskDir: taskDirFor(storeHome, taskId) };
   const candidates = new Set([storeHome, callerHome]);
   if (options.hostHome) candidates.add(options.hostHome);
-  const workerTaskHome = [...candidates].find(home => readTaskOrNull(home, taskId))
+  const workerTaskHome = [...candidates].find(home => previewTask(home, taskId))
     ?? callerOwnerHome(options.callerCwd, taskId, env) ?? storeHome;
   return { taskId, workerTaskHome, taskDir: taskDirFor(workerTaskHome, taskId) };
 }

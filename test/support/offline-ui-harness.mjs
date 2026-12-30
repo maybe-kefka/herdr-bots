@@ -1,10 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { createSessionProvider, setupHome } from "@herdr-bots/board/runner";
-import { createBoardServer } from "@herdr-bots/board/server";
+import { createSessionProvider } from "@herdr-bots/board/runner";
 import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
+import { fixture as boardFixture, onBoardCleanup, startController } from "./board-server.ts";
 import { installFakeHc } from "./fake-hc.mjs";
 import { createBrowserEnv, mountApp } from "./minimal-dom.mjs";
 
@@ -89,13 +88,10 @@ export function receiptFor(args, terminal, watcher = null) {
 }
 
 export async function createOfflineUi(t, options = {}) {
-  const root = mkdtempSync(join(tmpdir(), "hb-offline-ui-"));
-  t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
+  const { root, home: homeDir } = boardFixture(t);
   mkdirSync(join(root, "work"), { recursive: true });
-  mkdirSync(join(root, "home"), { recursive: true });
   const work = realpathSync(join(root, "work"));
-  const home = realpathSync(join(root, "home"));
-  setupHome({ homeDir: home });
+  const home = realpathSync(homeDir);
   mkdirSync(join(work, ".herdr-bots"), { recursive: true });
   mkdirSync(join(work, "src", "nested"), { recursive: true });
   mkdirSync(join(work, "docs"), { recursive: true });
@@ -153,11 +149,9 @@ export async function createOfflineUi(t, options = {}) {
   };
 
   const launchCalls = [];
-  const controller = createBoardServer({
+  const { controller, info } = await startController(t, {
     sessionProvider: createSessionProvider(),
     home: work,
-    host: "127.0.0.1",
-    port: 0,
     hcEnabled: true,
     env: serverEnv,
     ...(options.fsWatchLimit !== undefined ? { fsWatchLimit: options.fsWatchLimit } : {}),
@@ -191,8 +185,6 @@ export async function createOfflineUi(t, options = {}) {
       return { status: 0, stderr: "", stdout: receiptFor(args, terminal, watcher) };
     },
   });
-  const info = await controller.start();
-  t.after(async () => { await controller.stop(); });
   const register = await fetch(`${info.url}/api/workspaces/register`, {
     method: "POST",
     headers: { Authorization: `Bearer ${info.token}`, "Content-Type": "application/json" },
@@ -216,18 +208,27 @@ export async function createOfflineUi(t, options = {}) {
     ...(options.viewportWidth !== undefined ? { viewportWidth: options.viewportWidth } : {}),
     ...(options.viewportHeight !== undefined ? { viewportHeight: options.viewportHeight } : {}),
   };
-  const browser = createBrowserEnv({ baseUrl: info.url, token: info.token, appJs, html, beforeRequest: options.beforeRequest, ...viewport });
-  t.after(() => browser.close());
-  await mountApp(browser);
+  async function mountBrowser(storage) {
+    const browser = createBrowserEnv({ baseUrl: info.url, token: info.token, appJs, html, storage, beforeRequest: options.beforeRequest, ...viewport });
+    onBoardCleanup(t, () => browser.close());
+    // In-flight requests can finish after close and restart transcript polling or SSE reconnects.
+    for (const name of ["setTimeout", "setInterval"]) {
+      const schedule = browser.timers[name];
+      const whileOpen = (...args) => browser.document.defaultView === null ? 0 : schedule(...args);
+      browser.timers[name] = whileOpen;
+      browser.globals[name] = whileOpen;
+      browser.window[name] = whileOpen;
+    }
+    await mountApp(browser);
+    return browser;
+  }
+  const browser = await mountBrowser();
   const fixture = {
     root, home, work, info, controller, fake, env: browser, launchCalls, catalogState, storage: browser.storage,
     remount: async () => {
       fixture.env.close();
-      const next = createBrowserEnv({ baseUrl: info.url, token: info.token, appJs, html, storage: browser.storage, beforeRequest: options.beforeRequest, ...viewport });
-      t.after(() => next.close());
-      await mountApp(next);
-      fixture.env = next;
-      return next;
+      fixture.env = await mountBrowser(browser.storage);
+      return fixture.env;
     },
   };
   return fixture;

@@ -18,6 +18,7 @@ import {
 import { TaskActivityLabel } from "../../entities/task/TaskActivityLabel.js";
 import type { TaskActivity, TaskRecord } from "../../entities/task/types.js";
 import type { BoardItem } from "../../entities/ask-item/types.js";
+import type { TerminalView } from "../../entities/terminal/types.js";
 import { buildTimelineItems } from "../../features/task-detail/floors.js";
 import { HandoffPanel } from "../../features/task-detail/HandoffPanel.js";
 import { TaskAskSlot } from "../../features/task-detail/TaskAskSlot.js";
@@ -75,6 +76,7 @@ export function TaskDetailPage({
   task,
   activity,
   items,
+  terminals,
   sseConnected,
   onBack,
   staleBuild,
@@ -86,6 +88,7 @@ export function TaskDetailPage({
   task: TaskRecord;
   activity?: TaskActivity;
   items: BoardItem[];
+  terminals: TerminalView[];
   sseConnected: boolean;
   onBack: () => void;
   staleBuild: boolean;
@@ -368,6 +371,7 @@ export function TaskDetailPage({
                     key={item.event.id}
                     event={item.event}
                     item={askItem}
+                    terminals={terminals}
                     sseConnected={sseConnected}
                     onItemUpdated={onItemUpdated}
                     onTaskUpdated={onTaskUpdated}

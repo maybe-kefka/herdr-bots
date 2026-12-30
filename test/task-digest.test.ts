@@ -6,7 +6,7 @@ import test, { type TestContext } from "node:test";
 import { BoardLivenessEngine } from "@herdr-bots/board/server/liveness";
 import {
   acquireFileLock, answerBoardItemEntry, bindTaskWorker, boardItemDeliveryLock, createTaskAskEntry, followupTaskEntry,
-  listBoardItems, pendingEvents,
+  listBoardItems, listDeliveries, pendingEvents,
   planHandoffTaskRecord, readBoardItem, readTask, readTaskContext, tryDeliverBoardItem, useTaskContext, writeTask,
 } from "@herdr-bots/board/store";
 import { fixture } from "./support/task-workers.ts";
@@ -176,6 +176,7 @@ test("idle wake-up aggregates unread tasks once across restarts, then task use e
   await engine.tick();
   await waitFor(async () => context(), selection => selection.state === "stale", 1500);
   assert.equal(sent().length, 1);
+  assert.equal(listDeliveries(home, "delivered").length, 3);
   const [digest] = sent();
   assert.match(digest, /^\[TASK_DIGEST\].*board task use <task_id>/s);
   assert.doesNotMatch(digest, /Private notes|Do it/);

@@ -1,8 +1,58 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import test from "node:test";
+import { records } from "./support/board-server.ts";
 import { confirmedCollab } from "./support/collab.ts";
 import { createFauxFixture, hasHc, waitFor } from "./support/pi-faux-harness.mjs";
+
+test("pure faux sessions enforce their own ro and rw tool permissions", {
+  skip: hasHc ? false : "hc is absent from PATH",
+}, async t => {
+  const fx = createFauxFixture(t);
+  try {
+    const parent = fx.createIdleTerminal({ labels: { kind: "agent" } });
+    for (const mode of ["ro", "rw"]) {
+      const botRef = `worker-${mode}`;
+      fx.initBot(botRef, { mode });
+      const tools = join(fx.workspace, ".herdr-bots", "bots", botRef, "tools");
+      mkdirSync(tools, { recursive: true });
+      for (const [name, access] of [["inspect", "ro"], ["edit", "rw"]]) {
+        writeFileSync(join(tools, `${name}.mjs`), `export default {
+          name: "${name}", description: "${name} fixture", mode: "${access}",
+          inputSchema: { type: "object" }, run: () => "${name}ed"
+        };`);
+      }
+      const { logFile } = fx.scenarioForBot(botRef, {
+        responses: [{ actions: [
+          { bots: ["tools", "ls", "--json"] },
+          { bots: ["tools", "run", "inspect", "--json"] },
+          { bots: { args: ["tools", "run", "edit", "--json"], allowFailure: mode === "ro" } },
+        ] }],
+      });
+      const name = `${fx.prefix}-${mode}`;
+      fx.launchAsync({ botRef, sender: parent.address, task: "check tools", scope: name, name });
+      await waitFor(() => fx.readLog(logFile).some(entry => entry.event === "turnComplete"), `${mode} tools`);
+      const [list, inspect, edit] = fx.readLog(logFile).filter(entry => entry.event === "botsAction");
+      assert.equal(list.status, 0, list.stderr);
+      const names = records(JSON.parse(list.stdout)).map(tool => tool.name);
+      assert.ok(names.includes("inspect"));
+      assert.equal(names.includes("edit"), mode === "rw");
+      assert.equal(inspect.status, 0, inspect.stderr);
+      assert.equal(JSON.parse(inspect.stdout).data, "inspected");
+      if (mode === "ro") {
+        assert.equal(edit.status, 1);
+        assert.match(JSON.parse(edit.stdout).error, /blocked in ro mode/);
+      } else {
+        assert.equal(edit.status, 0, edit.stderr);
+        assert.equal(JSON.parse(edit.stdout).data, "edited");
+      }
+    }
+  } finally {
+    fx.cleanup();
+  }
+});
 
 test("faux A9.1 standard delegation replies with a file, auto-removes watcher and closes child", {
   skip: hasHc ? false : "hc is absent from PATH",

@@ -81,6 +81,7 @@ export interface BoardContentProps {
 
 export function BoardContent(props: BoardContentProps) {
   const { view } = props;
+  const terminals = props.terminalsAvailable ? props.terminals : [];
   const activity = useTaskActivity(view === "tasks" ? props.tasks : null, props.terminals);
   const taskScroll = useRef({ feed: 0, window: 0 });
   if (view === "tasks" && props.selectedTask) {
@@ -90,6 +91,7 @@ export function BoardContent(props: BoardContentProps) {
         task={props.selectedTask}
         activity={activity[props.selectedTask.id]}
         items={props.items}
+        terminals={terminals}
         staleBuild={props.staleBuild}
         sseConnected={props.sseConnected}
         onBack={() => props.onSelectTask(null)}
@@ -139,7 +141,7 @@ export function BoardContent(props: BoardContentProps) {
         drafts={props.drafts}
         errors={props.errors}
         forwardTargets={props.forwardTargets}
-        visibleTerminals={props.visibleTerminals}
+        terminals={terminals}
         sseConnected={props.sseConnected}
         onSelectItem={props.onSelectItem}
         onCloseFile={props.onCloseFile}

@@ -3,7 +3,7 @@ import { promisify } from "node:util";
 import { execFile, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { buildLaunchPlan, setupHome } from "@herdr-bots/board/runner";
 import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
@@ -20,7 +20,7 @@ function fixture(t: TestContext) {
   writeFileSync(join(team, "team.jsonc"), JSON.stringify({ leader: "lead", roles: {
     lead: { bot: "supervisor", spawn: ["audit"] }, audit: { bot: "supervisor", mode: "ro" },
   } }));
-  const env = { ...process.env, HERDR_BOTS_HOME: home } as NodeJS.ProcessEnv;
+  const env: NodeJS.ProcessEnv = { ...process.env, HERDR_BOTS_HOME: home, PATH: dirname(process.execPath) };
   const run = (...args: string[]) => spawnSync(process.execPath, [cli, ...args], {
     cwd: home, env, encoding: "utf8",
   });
@@ -101,7 +101,7 @@ test("manual readers ignore unknown or malformed summaries and never pin a resid
 });
 
 test("session rules include only relevant instructions across roles, modes, Board and spawn settings", async t => {
-  const { home, metaDir } = fixture(t);
+  const { home, metaDir, env } = fixture(t);
   const adapters = join(metaDir, "adapters");
   mkdirSync(adapters, { recursive: true });
   writeFileSync(join(adapters, "inspect.mjs"), `export default {
@@ -114,9 +114,9 @@ test("session rules include only relevant instructions across roles, modes, Boar
         writeFileSync(join(metaDir, "config.local.jsonc"), JSON.stringify({ bots: { [bot]: { spawn: canSpawn } } }));
         const owner = role.startsWith("owner-");
         const plan = await buildLaunchPlan(bot, {
-          homeOpts: home, cwd: home, cli: "inspect", board, bg: true, mode,
+          homeOpts: home, callerCwd: home, cwd: home, cli: "inspect", board, bg: true, mode,
           taskId: owner || role === "worker" ? "current" : undefined,
-          env: { ...process.env, ...(owner ? { BOTS_TASK_LAUNCH_ROLE: "owner" } : {}),
+          env: { ...env, ...(owner ? { BOTS_TASK_LAUNCH_ROLE: "owner" } : {}),
             ...(role === "delegated" ? { BOTS_CURRENT_ROLE: "starter" } : {}) },
         });
         const [rules] = plan.cliCommand.args;

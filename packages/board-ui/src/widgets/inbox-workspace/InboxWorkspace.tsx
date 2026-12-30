@@ -19,7 +19,7 @@ export function InboxWorkspace({
   drafts,
   errors,
   forwardTargets,
-  visibleTerminals,
+  terminals,
   sseConnected,
   onSelectItem,
   onCloseFile,
@@ -43,7 +43,7 @@ export function InboxWorkspace({
   drafts: (key: string) => DraftMap;
   errors: (key: string) => ErrorMap;
   forwardTargets: Record<string, string>;
-  visibleTerminals: TerminalView[];
+  terminals: TerminalView[];
   sseConnected: boolean;
   onSelectItem: (key: string) => void;
   onCloseFile: () => void;
@@ -80,7 +80,7 @@ export function InboxWorkspace({
                 errors={errors(`${selected.home}|${selected.id}`)}
                 activeFileKey={splitFile ? splitFile.key : null}
                 forwardTarget={forwardTargets[`${selected.home}|${selected.id}`] ?? ""}
-                visibleTerminals={visibleTerminals}
+                terminals={terminals}
                 sseConnected={sseConnected}
                 artifacts={artifacts}
                 onOpenFile={onOpenFile}

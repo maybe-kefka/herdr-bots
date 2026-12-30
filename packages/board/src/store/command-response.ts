@@ -2,7 +2,7 @@ import {
   isRecord, isTaskId, validateAnswers, validateFields, validateTaskRecord,
   type BoardArtifactView, type BoardItem, type TaskHandlerCatalogPayload,
 } from "@herdr-bots/protocol";
-import type { TaskContext, TaskInput } from "./task-context.js";
+import type { TaskContext, TaskInput } from "./records.js";
 
 function nullableString(value: unknown): boolean {
   return value === null || typeof value === "string";
@@ -56,6 +56,11 @@ export function isCommandItem(value: unknown): value is BoardItem {
     typeof value.createdAt === "string" && optionalStrings(value, ["updatedAt", "answeredAt"]) &&
     stringList(value.files) && (value.artifacts === undefined || stringList(value.artifacts)) &&
     validDelivery(value.delivery) && validForm(value.fields, value.answers);
+}
+
+export function validItem(value: unknown): value is BoardItem {
+  return isCommandItem(value) && /^[A-Za-z0-9_-]{1,80}$/.test(value.id)
+    && (value.status !== "answered" || value.answers !== undefined);
 }
 
 function validHandler(value: unknown): boolean {

@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { addUserFollowup, boardItemFile, createBoardItem, createTaskRecord, writeTask } from "@herdr-bots/board/store";
+import { addUserFollowup, listDeliveries, saveBoardAnswers, createBoardItem, createTaskRecord, writeTask } from "@herdr-bots/board/store";
 import { createBoardServer, type BoardServerController } from "@herdr-bots/board/server";
 import { setupHome } from "@herdr-bots/board/runner";
 import { installFakeHc } from "./support/fake-hc.mjs";
@@ -276,7 +276,7 @@ test("active wait sets suppress notices until each dependency clears and non-idl
   await waitUntil(() => fx.labels("t-wait-job")["bots.nudged_seq"], value => value === "1", "job wait cleared");
   assert.equal(fx.labels("t-wait-ask")["bots.nudged_seq"], undefined);
 
-  rmSync(boardItemFile(fx.home, ask.id), { force: true });
+  saveBoardAnswers(fx.home, ask.id, {}, { noSend: true });
   await waitUntil(() => fx.labels("t-wait-ask")["bots.nudged_seq"], value => value === "1", "open ask cleared");
 
   fx.fake.update(state => {
@@ -383,6 +383,7 @@ test("new input starts a fresh round and advancing progress stops notifications"
   await waitUntil(() => fx.labels("t-worker")["bots.nudged_seq"] === "2", value => value, "second round nudge");
   await waitUntil(() => fx.labels("t-worker")["bots.stalled_seq"] === "2", value => value, "second round stalled");
   assert.equal(fx.delivered().filter(entry => entry.target === "t-worker").length, 2);
+  assert.equal(listDeliveries(fx.home, "delivered").filter(row => row.target === "t-worker").length, 2);
   fx.fake.update(state => {
     const worker = state.terminals.find((entry: FakeTerminal) => entry.address === "t-worker");
     worker.labels["bots.progress_seq"] = "2";

@@ -208,8 +208,8 @@ test("answering a task ask in the inbox syncs the timeline, task status and filt
 
   await openTasks(fixture);
   const syncedModal = await openTaskDetail(fixture, task.id);
-  const syncedAsk = await waitFor("inline ask answered", () =>
-    syncedModal.querySelector(`[data-task-ask-card="${item.id}"][data-task-ask-status="answered"]`), 8000);
+  const syncedAsk = await waitFor("inline answer delivered", () =>
+    syncedModal.querySelector(`[data-task-ask-card="${item.id}"][data-task-ask-status="answered"][data-task-ask-delivery="delivered"]`), 8000);
   assert.match(syncedAsk.textContent, /GO/);
   assert.match(syncedAsk.textContent, /已送达/);
   assert.equal(syncedAsk.querySelector('[data-task-ask-submit="true"]'), null);
@@ -255,6 +255,9 @@ test("inline task ask stays in sync while delivering, marks offline SSE and retr
   const delivering = await waitFor("inline ask delivering", () =>
     modal.querySelector(`[data-task-ask-card="${item.id}"][data-task-ask-delivery="delivering"]`), 8000);
   assert.match(delivering.textContent, /投递中/);
+  assert.doesNotMatch(delivering.textContent, /尝试 0 次/);
+  await waitFor("inline ask explains the busy target", () =>
+    delivering.textContent.includes("排队等待 t9911 空闲后自动投递（当前 working）"));
   const afterTask = await api(fixture, `/api/tasks/${task.id}`);
   assert.equal(afterTask.task.status, "working");
   const askEvent = afterTask.task.timeline.filter(event => event.kind === "ask").find(event => event.itemId === item.id);
@@ -266,6 +269,8 @@ test("inline task ask stays in sync while delivering, marks offline SSE and retr
     modal.querySelector('[data-delivery-offline="true"]'), 4000);
   assert.match(modal.textContent, /看板离线/);
   assert.match(modal.textContent, /重连中/);
+  assert.match(delivering.textContent, /终端状态暂不可用/);
+  assert.doesNotMatch(delivering.textContent, /当前 working/);
   await waitFor("SSE reconnected", () => env.findByAttribute("data-sse-status", "connected"), 4000);
   await waitFor("inline ask offline marker cleared", () =>
     modal.querySelector('[data-delivery-offline="true"]') === null, 4000);

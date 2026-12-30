@@ -6,6 +6,7 @@ import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createBotsProgram, BOTS_SKILL_MANUAL } from "@herdr-bots/cli";
 import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
+import { withRelativeManualLinks } from "./support/manual-links.ts";
 
 function optionFlags(cmd: ReturnType<typeof createBotsProgram>): Set<string> {
   return new Set(cmd.options.flatMap(option => [option.short, option.long].filter((v): v is string => Boolean(v))));
@@ -133,7 +134,8 @@ test("base prompts and manual keep orchestration separate from the Board rules a
   const asset = (path: string) => readFileSync(join(PACKAGE_ROOT, "assets", path), "utf8");
   const base = asset("session-rules.md");
   const skill = asset("bots-cli/SKILL.md");
-  for (const guide of [base, skill, BOTS_SKILL_MANUAL]) {
+  const manual = withRelativeManualLinks(BOTS_SKILL_MANUAL);
+  for (const guide of [base, skill, manual]) {
     assert.doesNotMatch(guide, /\bboard\b|BOTS_TASK_|\[TASK_|BOARD_REPLY|--task-id|bots (?:task|ask|inbox|artifact)\b/i);
     for (const command of ["bots reply", "bots send", "bots close", "--rm"]) assert.ok(guide.includes(command), command);
   }

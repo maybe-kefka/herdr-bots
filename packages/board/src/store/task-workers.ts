@@ -7,8 +7,9 @@ import {
   type TaskWorkerEvent, type TaskWorkerRole, type TaskWorkerStatus,
 } from "@herdr-bots/protocol/tasks";
 import { invalidateTaskContext, needsTaskDigest } from "./task-context.js";
+import { isRecord } from "./paths.js";
 import { observeRole } from "./task-trace.js";
-import { withOwnerLock } from "./task-delivery.js";
+import { withOwnerLock } from "./task-receipts.js";
 import {
   assignWorker, newEventId, TaskStoreError, readTask, readTaskOrNull, reconcileTaskWait, settleWorkerBlocks,
 } from "./tasks.js";
@@ -156,6 +157,23 @@ function bindWorker(task: TaskRecord, input: BindTaskWorkerInput): TaskRecord {
   return assignWorker(task, observed?.role === "worker" ? observed : worker);
 }
 
+export interface WorkerReport {
+  worker: TaskWorkerEnvContext;
+  workerId: string;
+  eventId?: string;
+  ownerEpoch: number;
+  outcome: "result" | "blocked";
+  body: string;
+}
+
+export function isWorkerReport(report: unknown, from: unknown): report is WorkerReport {
+  return isRecord(report) && isRecord(report.worker) && report.worker.terminalId === from &&
+    typeof report.worker.home === "string" && typeof report.worker.taskId === "string" &&
+    (report.eventId === undefined || typeof report.eventId === "string") &&
+    typeof report.workerId === "string" && typeof report.ownerEpoch === "number" && typeof report.body === "string" &&
+    (report.outcome === "blocked" || report.outcome === "result");
+}
+
 interface WorkerReplyContext extends TaskWorkerEnvContext {
   confirmation?: {
     workerId: string; ownerEpoch: number; starter: string; superseded: boolean;
@@ -194,6 +212,7 @@ function workerReply(
     worker.reportToTerminalId !== confirmation.starter)) return null;
   if (task.status === "done") return null;
   if (worker.ownerEpoch !== task.ownerEpoch || worker.status === "archived") return null;
+  if (confirmation?.eventId && task.timeline.some(event => event.id === confirmation.eventId)) return null;
   if (confirmation?.digestId && !needsTaskDigest(context.home, task, confirmation.starter)) return null;
   const body = text.trim();
   if (!body || body.length > 20000 || body.includes("\0")) {

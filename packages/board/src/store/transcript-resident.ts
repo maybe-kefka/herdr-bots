@@ -1,4 +1,5 @@
-import { currentTaskOwner, type TaskOwnerRole, type TaskRecord, type TaskTimelineEvent } from "@herdr-bots/protocol/tasks";
+import { currentTaskOwner, type TaskRecord } from "@herdr-bots/protocol/tasks";
+import { verifiedBatch, type ResidentContext, type ResidentEvent } from "./transcript-batch.js";
 import type { BoardTranscriptEntry } from "./transcript-types.js";
 
 // The runner wraps a new assignment or resumption in a second [TASK] envelope.
@@ -20,11 +21,12 @@ function inboundKind(text: string, id: string) {
   return report?.[2] === id ? report[1] : null;
 }
 
-function residentInbound(task: TaskRecord, role: TaskOwnerRole) {
+function residentInbound(context: ResidentContext) {
+  const { task, role } = context;
   const repeated = task.roles.some(item => item.id !== role.id && item.terminalId === role.terminalId);
   const workers = new Set(task.roles.filter(item => item.role === "worker" && item.ownerEpoch === role.epoch &&
     item.reportToTerminalId === role.terminalId).map(item => item.id));
-  const events = new Map<string, TaskTimelineEvent>();
+  const events = new Map<string, ResidentEvent>();
   const seen = new Set<string>();
   for (const event of task.timeline) {
     if (seen.has(event.id)) {
@@ -32,6 +34,7 @@ function residentInbound(task: TaskRecord, role: TaskOwnerRole) {
       continue;
     }
     seen.add(event.id);
+    if (event.taskId !== task.id) continue;
     if (event.kind !== "owner" && event.kind !== "message" && event.kind !== "reply") continue;
     if (event.epoch !== role.epoch || (event.terminalId && event.terminalId !== role.terminalId)) continue;
     if (event.kind === "owner" && event.action === "detached") continue;
@@ -40,6 +43,7 @@ function residentInbound(task: TaskRecord, role: TaskOwnerRole) {
     events.set(event.id, event);
   }
   return (text: string) => {
+    if (text.startsWith(`[BATCH] task_id=${task.id} | `)) return verifiedBatch(context, events, text);
     const kind = inboundKind(text, task.id);
     if (!kind) return false;
     for (const field of text.matchAll(/(?:^|\s|\|)task(?:_id)?=([^\s|]*)/g)) {
@@ -82,18 +86,18 @@ function verified(entry: BoardTranscriptEntry, matches: (text: string) => boolea
   return entry.kind === "user" && entry.source !== "unknown" && !entry.truncated && matches(entry.text);
 }
 
-export function latestResidentInbound(entries: BoardTranscriptEntry[], tasks: TaskRecord[]): string | null {
+export function latestResidentInbound(entries: BoardTranscriptEntry[], tasks: TaskRecord[], home?: string): string | null {
   for (let index = entries.length - 1; index >= 0; index--) {
     const entry = entries[index];
     if (segmentBoundary(entry)) {
-      return tasks.find(task => verified(entry, residentInbound(task, currentTaskOwner(task))))?.id ?? null;
+      return tasks.find(task => verified(entry, residentInbound({ task, role: currentTaskOwner(task), home })))?.id ?? null;
     }
   }
   return null;
 }
 
-export function residentSteps(entries: BoardTranscriptEntry[], task: TaskRecord, role: TaskOwnerRole): BoardTranscriptEntry[] {
-  const matches = residentInbound(task, role);
+export function residentSteps(entries: BoardTranscriptEntry[], context: ResidentContext): BoardTranscriptEntry[] {
+  const matches = residentInbound(context);
   const steps: BoardTranscriptEntry[] = [];
   let active = false;
   for (const entry of entries) {

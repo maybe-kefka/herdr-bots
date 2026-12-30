@@ -94,7 +94,7 @@ export interface HcProbeOptions extends HcExecOptions {
   execute?: (args: string[]) => HcOutput;
 }
 
-const TERMINAL_ADDRESS = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/;
+const TERMINAL_ADDRESS = /^[A-Za-z0-9][A-Za-z0-9._:/-]*$/;
 
 export async function hcGetTerminalAsync(id: string, options: AsyncHcOptions) {
   if (!TERMINAL_ADDRESS.test(id)) return null;

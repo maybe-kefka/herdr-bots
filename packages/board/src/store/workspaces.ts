@@ -4,7 +4,9 @@ import type {
   BoardWorkspaceDefaultSource, BoardWorkspaceEntry, BoardWorkspacesPayload,
 } from "@herdr-bots/protocol/catalog";
 import { expandTilde, normalizeHomePath } from "@herdr-bots/bots/workspace";
-import { atomicWriteJson, isRecord, readJsonFile, sameBoardHome } from "./paths.js";
+import { isDeepStrictEqual } from "node:util";
+import { isRecord, sameBoardHome } from "./paths.js";
+import { boardTransaction, readRecord, writeRecord } from "./sqlite.js";
 
 function fail(message: string, statusCode: number): never {
   throw Object.assign(new Error(message), { statusCode });
@@ -43,7 +45,7 @@ export interface RemoveWorkspaceResult {
 
 export class WorkspaceRegistry {
   readonly host: string;
-  private readonly file: string;
+  private stored: unknown;
   private readonly configuredDefault: string | null;
   private paths: string[];
   private persistedDefault: string | null = null;
@@ -53,9 +55,8 @@ export class WorkspaceRegistry {
   private defaultError: string | null = null;
   private missingDefaultTarget: string | null = null;
 
-  constructor(host: string, file: string, options: { configuredDefault?: string | null } = {}) {
+  constructor(host: string, _file: string, options: { configuredDefault?: string | null } = {}) {
     this.host = resolve(host);
-    this.file = file;
     this.configuredDefault = options.configuredDefault === undefined || options.configuredDefault === null
       ? null
       : normalizeWorkspacePath(options.configuredDefault, "default workspace path");
@@ -64,11 +65,21 @@ export class WorkspaceRegistry {
   }
 
   get workspaces(): string[] {
+    this.refresh();
     return this.paths;
   }
 
-  load(): void {
-    const parsed = readJsonFile<unknown>(this.file);
+  private refresh(): void {
+    const parsed = readRecord(this.host, "workspaces", "registry");
+    if (!isDeepStrictEqual(parsed, this.stored)) this.load(parsed);
+  }
+
+  load(parsed = readRecord(this.host, "workspaces", "registry")): void {
+    this.stored = parsed;
+    this.effectiveDefault = this.host;
+    this.source = "host";
+    this.defaultError = null;
+    this.missingDefaultTarget = null;
     this.paths = [this.host];
     this.persistedDefault = null;
     this.storedConfigDefault = null;
@@ -77,7 +88,7 @@ export class WorkspaceRegistry {
       for (const entry of stored) {
         if (typeof entry !== "string" || !entry.trim() || entry.includes("\0")) continue;
         const candidate = resolve(entry);
-        if (!this.findRegistered(candidate)) this.paths.push(candidate);
+        if (!this.find(candidate)) this.paths.push(candidate);
       }
       if (typeof parsed.defaultWorkspace === "string" && parsed.defaultWorkspace.trim() && !parsed.defaultWorkspace.includes("\0")) {
         this.persistedDefault = resolve(parsed.defaultWorkspace);
@@ -90,14 +101,28 @@ export class WorkspaceRegistry {
   }
 
   persist(): void {
-    atomicWriteJson(this.file, {
+    this.update(() => this.save());
+  }
+
+  private update<T>(change: () => T): T {
+    return boardTransaction(this.host, () => {
+      this.refresh();
+      return change();
+    });
+  }
+
+  private save(): void {
+    const data = {
       workspaces: this.paths,
       ...(this.persistedDefault ? { defaultWorkspace: this.persistedDefault } : {}),
       ...(this.configuredDefault !== null ? { configDefaultWorkspace: this.configuredDefault } : {}),
-    }, 0o600);
+    };
+    writeRecord(this.host, "workspaces", "registry", data);
+    this.stored = data;
   }
 
   snapshot(): BoardWorkspacesPayload {
+    this.refresh();
     this.refreshEffective();
     const entries: BoardWorkspaceEntry[] = this.paths.map(path => ({
       path,
@@ -117,6 +142,11 @@ export class WorkspaceRegistry {
   }
 
   findRegistered(homePath: string): string | null {
+    this.refresh();
+    return this.find(homePath);
+  }
+
+  private find(homePath: string): string | null {
     try {
       return this.paths.find(workspace => sameBoardHome(workspace, homePath)) ?? null;
     } catch {
@@ -125,60 +155,66 @@ export class WorkspaceRegistry {
   }
 
   register(rawHome: unknown): RegisterWorkspaceResult {
-    const candidate = normalizeWorkspacePath(rawHome, "workspace path");
-    let real: string;
-    try {
-      real = realpathSync(candidate);
-    } catch {
-      fail(`Workspace directory not found: ${candidate}`, 400);
-    }
-    if (!isDirectory(real)) fail(`Workspace is not a directory: ${real}`, 400);
-    const existing = this.findRegistered(real);
-    if (existing) return { workspace: existing, added: false };
-    this.paths.push(real);
-    this.persist();
-    return { workspace: real, added: true };
+    return this.update(() => {
+      const candidate = normalizeWorkspacePath(rawHome, "workspace path");
+      let real: string;
+      try {
+        real = realpathSync(candidate);
+      } catch {
+        fail(`Workspace directory not found: ${candidate}`, 400);
+      }
+      if (!isDirectory(real)) fail(`Workspace is not a directory: ${real}`, 400);
+      const existing = this.find(real);
+      if (existing) return { workspace: existing, added: false };
+      this.paths.push(real);
+      this.save();
+      return { workspace: real, added: true };
+    });
   }
 
   remove(rawHome: unknown): RemoveWorkspaceResult {
-    const candidate = normalizeWorkspacePath(rawHome, "workspace path");
-    const found = this.findRegistered(candidate);
-    if (!found) fail("workspace not registered", 404);
-    if (sameBoardHome(found, this.host)) fail("host workspace cannot be removed", 400);
-    this.paths = this.paths.filter(workspace => !sameBoardHome(workspace, found));
-    const wasEffectiveDefault = sameBoardHome(found, this.effectiveDefault);
-    const wasPersistedDefault = Boolean(this.persistedDefault && sameBoardHome(found, this.persistedDefault));
-    const wasErrorTarget = Boolean(
-      this.missingDefaultTarget && sameBoardHome(found, this.missingDefaultTarget),
-    );
-    if (wasPersistedDefault) this.persistedDefault = null;
-    const defaultReset = wasEffectiveDefault || wasPersistedDefault || wasErrorTarget;
-    if (defaultReset) {
-      if (wasEffectiveDefault || wasPersistedDefault || !this.persistedDefault) {
-        this.effectiveDefault = this.host;
-        this.source = "host";
+    return this.update(() => {
+      const candidate = normalizeWorkspacePath(rawHome, "workspace path");
+      const found = this.find(candidate);
+      if (!found) fail("workspace not registered", 404);
+      if (sameBoardHome(found, this.host)) fail("host workspace cannot be removed", 400);
+      this.paths = this.paths.filter(workspace => !sameBoardHome(workspace, found));
+      const wasEffectiveDefault = sameBoardHome(found, this.effectiveDefault);
+      const wasPersistedDefault = Boolean(this.persistedDefault && sameBoardHome(found, this.persistedDefault));
+      const wasErrorTarget = Boolean(
+        this.missingDefaultTarget && sameBoardHome(found, this.missingDefaultTarget),
+      );
+      if (wasPersistedDefault) this.persistedDefault = null;
+      const defaultReset = wasEffectiveDefault || wasPersistedDefault || wasErrorTarget;
+      if (defaultReset) {
+        if (wasEffectiveDefault || wasPersistedDefault || !this.persistedDefault) {
+          this.effectiveDefault = this.host;
+          this.source = "host";
+        }
+        if (wasErrorTarget || wasPersistedDefault) {
+          this.defaultError = null;
+          this.missingDefaultTarget = null;
+        }
       }
-      if (wasErrorTarget || wasPersistedDefault) {
-        this.defaultError = null;
-        this.missingDefaultTarget = null;
-      }
-    }
-    this.persist();
-    return { removed: found, defaultReset };
+      this.save();
+      return { removed: found, defaultReset };
+    });
   }
 
   setDefault(rawHome: unknown): string {
-    const candidate = normalizeWorkspacePath(rawHome, "workspace path");
-    const found = this.findRegistered(candidate);
-    if (!found) fail("workspace not registered", 404);
-    if (!isDirectory(found)) fail(`Workspace directory not found: ${found}`, 400);
-    this.persistedDefault = found;
-    this.effectiveDefault = found;
-    this.source = "board";
-    this.defaultError = null;
-    this.missingDefaultTarget = null;
-    this.persist();
-    return found;
+    return this.update(() => {
+      const candidate = normalizeWorkspacePath(rawHome, "workspace path");
+      const found = this.find(candidate);
+      if (!found) fail("workspace not registered", 404);
+      if (!isDirectory(found)) fail(`Workspace directory not found: ${found}`, 400);
+      this.persistedDefault = found;
+      this.effectiveDefault = found;
+      this.source = "board";
+      this.defaultError = null;
+      this.missingDefaultTarget = null;
+      this.save();
+      return found;
+    });
   }
 
   private refreshEffective(): void {
@@ -197,7 +233,7 @@ export class WorkspaceRegistry {
     const useConfig = this.configuredDefault !== null && (configChanged || !this.persistedDefault);
 
     if (!useConfig && this.persistedDefault) {
-      const registered = this.findRegistered(this.persistedDefault);
+      const registered = this.find(this.persistedDefault);
       if (registered) {
         if (isDirectory(registered)) {
           this.effectiveDefault = registered;
@@ -216,7 +252,7 @@ export class WorkspaceRegistry {
     if (!useConfig) return;
 
     const configured = this.configuredDefault!;
-    const existing = this.findRegistered(configured);
+    const existing = this.find(configured);
     const target = existing ?? configured;
     if (!isDirectory(target)) {
       const reason = existing ? "not a directory" : "directory not found";
@@ -240,7 +276,7 @@ export class WorkspaceRegistry {
         this.missingDefaultTarget = registered;
         return;
       }
-      if (!this.findRegistered(registered)) this.paths.push(registered);
+      if (!this.find(registered)) this.paths.push(registered);
     }
     this.effectiveDefault = registered;
     this.source = "config";

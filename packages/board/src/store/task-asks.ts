@@ -89,8 +89,7 @@ export async function answerBoardItemEntryAsync(
   home: string, id: string, rawAnswers: unknown, options: { noSend?: boolean } = {},
 ) {
   const { taskId } = readBoardItem(home, id);
-  if (!taskId) return answerBoardItemEntry(home, id, rawAnswers, options);
-  return withTaskLocks(home, taskId, held => answerBoardItemEntry(home, id, rawAnswers, options, held));
+  return withTaskLocks(home, taskId ?? [], held => answerBoardItemEntry(home, id, rawAnswers, options, held));
 }
 
 export function answerBoardItemEntry(

@@ -1,11 +1,9 @@
 import assert from "node:assert/strict";
-import { readdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { commitWithContextDetach } from "@herdr-bots/board/store/task-context-storage";
 import { confirmTaskDelivery } from "@herdr-bots/board/store/task-delivery";
 import {
-  addUserFollowup, answerBoardItemEntry, appendTaskAskEvent, bindTaskWorker, boardPaths, confirmTaskWorkerReply, invalidateTaskContext,
+  addUserFollowup, answerBoardItemEntry, appendTaskAskEvent, bindTaskWorker, boardTransaction, confirmTaskWorkerReply, invalidateTaskContext,
   markTaskAskAnswered, pendingEvents,
   planHandoffTaskRecord, readTask, readTaskContext, recordTaskWorkerReply, resumeOwnerRecord, tryDeliverBoardItem,
   unreadTaskEvents, useTaskContext, writeTask,
@@ -164,7 +162,7 @@ test("task use returns new follow-ups, Worker reports and late Ask answers in ar
 });
 
 test("cross-task Ask and Worker receipts and a delivered digest invalidate but never consume input", async t => {
-  const { json, first, owner, home, createTask, env } = resident(t);
+  const { json, first, owner, home, createTask, env, fake } = resident(t);
   const { id: taskId } = createTask("supervisor");
   const starter = owner.HC_TERMINAL_ID;
   json("task", "use", first.id);
@@ -172,7 +170,11 @@ test("cross-task Ask and Worker receipts and a delivered digest invalidate but n
   answerBoardItemEntry(home, item.id, { color: "green" }, { noSend: true });
   assert.equal(json("task", "use").state, "active");
   const delivered = tryDeliverBoardItem(home, item.id, { retry: true, env: env(), waitMs: 5000 });
-  assert.equal(delivered.delivery.status, "delivered");
+  assert.equal(delivered.delivery.status, "pending");
+  const index = fake.logs().findLast(entry => entry.cmd === "send-delivered");
+  assert.ok(index);
+  assert.match(index.text, /^\[TASK_DIGEST\].*BOARD_REPLY/s);
+  assert.doesNotMatch(index.text, /color=green/);
   assert.equal(json("task", "use").state, "stale");
   json("task", "use", first.id);
   const worker = { home, taskId, terminalId: "t7900" };
@@ -249,9 +251,7 @@ test("missing legacy Ask items do not hide pending input from the same task", t 
 test("damaged context data blocks implicit launches until an explicit clear", t => {
   const { home, first, json, cli, owner } = resident(t);
   json("task", "use", first.id);
-  const dir = join(boardPaths(home).dir, "task-contexts");
-  const [file] = readdirSync(dir);
-  writeFileSync(join(dir, file), "{");
+  boardTransaction(home, db => db.exec("UPDATE active_task_contexts SET data='{}'"));
   const attempt = cli(["task", "run", "helper", "--bg", "--no-board"], owner);
   assert.notEqual(attempt.status, 0);
   assert.match(attempt.stderr, /board task use --clear/);

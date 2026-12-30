@@ -3,6 +3,8 @@ import { Dot } from "../../shared/ui/Dot.js";
 import { Icon } from "../../shared/ui/Icon.js";
 import { baseName } from "../../shared/lib/path.js";
 import { formatAnswerValue } from "../../shared/lib/text.js";
+import { AskDeliveryInfo } from "../../entities/ask-item/ui.js";
+import { filterVisibleTerminals } from "../../entities/terminal/model.js";
 import { deliveryStatus } from "../../entities/ask-item/model.js";
 import type { BoardItem } from "../../entities/ask-item/types.js";
 import type { TerminalView } from "../../entities/terminal/types.js";
@@ -13,7 +15,7 @@ export function AnsweredDetail({
   sseConnected,
   onForwardTargetChange,
   onDeliver,
-  visibleTerminals,
+  terminals,
   onToast,
 }: {
   item: BoardItem;
@@ -21,7 +23,7 @@ export function AnsweredDetail({
   sseConnected: boolean;
   onForwardTargetChange: (target: string) => void;
   onDeliver: (item: BoardItem, replyTo: string | null) => void;
-  visibleTerminals: TerminalView[];
+  terminals: TerminalView[];
   onToast: (message: string, kind?: "ok" | "error") => void;
 }) {
   const fields = item.fields ?? [];
@@ -53,7 +55,7 @@ export function AnsweredDetail({
               {st === "delivery_failed" ? "投递失败" : st === "delivering" ? "投递中" : "已送达"}
             </span>
             <span class="text-[12px] text-ink-secondary">
-              目标终端 <strong class="font-mono tabular-nums">{delivery.target || item.replyTo || "-"}</strong> · 尝试 {delivery.attempts ?? 1} 次
+              <AskDeliveryInfo item={item} terminals={sseConnected ? terminals : []} />
             </span>
           </div>
         </div>
@@ -76,7 +78,7 @@ export function AnsweredDetail({
             onChange={event => onForwardTargetChange(event.currentTarget.value)}
           >
             <option value="">选择其他存活终端转发…</option>
-            {visibleTerminals
+            {filterVisibleTerminals(terminals, "all", false)
               .filter(terminal => terminal.state === "live" && terminal.labels.kind !== "board")
               .map(terminal => (
                 <option value={terminal.address} key={terminal.address}>

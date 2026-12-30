@@ -18,4 +18,4 @@ export * from "./exec-job-store.js";
 export * from "./collab-core.js";
 export type { CloseStage, CloseResult, CloseOutcome } from "./collab-close-core.js";
 export * from "./collab-terminal.js";
-export { submitCollabDelivery, type CollabReceipt, type CollabSubmission } from "./collab-transport.js";
+export { collabContext, collabReceipt, isCollabContext, submitCollabDelivery, type CollabReceipt, type CollabSubmission } from "./collab-transport.js";

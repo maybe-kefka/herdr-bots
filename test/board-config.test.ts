@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import fs, { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { buildLaunchPlan, initBot, setupHome } from "@herdr-bots/board/runner";
+import { buildLaunchPlan, initBot, prepareTaskWorkerDispatch, resolveLaunchTask, setupHome } from "@herdr-bots/board/runner";
+import { boardPaths, boardTaskFile, createTaskRecord, taskDirFor, useTaskContext } from "@herdr-bots/board/store";
+import { contextPath } from "@herdr-bots/board/store/task-context-storage";
 import { createBoardServer } from "@herdr-bots/board/server";
 import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
 import { installFakeHc } from "./support/fake-hc.mjs";
@@ -179,6 +183,8 @@ test("Board launch previews are read-only for disabled, offline and reused servi
   const info = await controller.start();
   try {
     const afterStart = snapshot(join(home, ".herdr-bots"));
+    controller.processDeliveries();
+    assert.deepEqual(snapshot(join(home, ".herdr-bots")), afterStart);
     const reuse = await runCliAsync(["launch", "helper", "--preview", "--home", home, "--cwd", home, "--json"], home, cleanEnv(process.env, nodeOnlyPath));
     assert.equal(reuse.status, 0, reuse.stderr);
     const reusePlan = JSON.parse(reuse.stdout);
@@ -196,6 +202,112 @@ test("Board launch previews are read-only for disabled, offline and reused servi
     assert.equal(foreground.board.hostHome, home);
   } finally {
     await controller.stop();
+  }
+});
+
+function residentTask(home: string) {
+  return createTaskRecord({
+    home, workspace: home, cwd: home, title: "Preview", source: "cli",
+    owner: { name: "helper", workspace: home, session: "resident", terminalId: "t15" },
+  });
+}
+
+test("Worker previews resolve a legacy Owner in the caller workspace without migrating a running Board", async t => {
+  const { home } = fixture(t);
+  const callerCwd = fixture(t).home;
+  const task = residentTask(fixture(t).home);
+  const { database, serverFile } = boardPaths(callerCwd);
+  mkdirSync(taskDirFor(callerCwd, task.id), { recursive: true });
+  writeFileSync(boardTaskFile(callerCwd, task.id), JSON.stringify(task));
+  writeFileSync(serverFile, JSON.stringify({ home: callerCwd, pid: process.pid }));
+  const selection = contextPath(callerCwd, "t15");
+  mkdirSync(dirname(selection), { recursive: true });
+  writeFileSync(selection, JSON.stringify({ selection: { state: "active", taskId: task.id, ownerEpoch: task.ownerEpoch }, read: {} }));
+  const before = snapshot(callerCwd);
+  const env = { ...cleanEnv(), HC_TERMINAL_ID: "t15" };
+  const owner = { ...env, BOTS_TASK_ID: task.id, BOTS_TASK_DIR: taskDirFor(callerCwd, task.id) };
+  assert.equal(resolveLaunchTask(home, { callerCwd, hostHome: null }, owner)?.taskId, task.id);
+  const plan = await buildLaunchPlan("helper", { homeOpts: home, callerCwd, cwd: home, env, bg: true, board: false, taskId: task.id });
+  assert.equal(plan.workerTaskHome, callerCwd);
+  assert.equal(plan.taskDir, taskDirFor(callerCwd, task.id));
+  assert.equal(resolveLaunchTask(home, { callerCwd, taskId: task.id, hostHome: null }, { HC_TERMINAL_ID: "other" })?.workerTaskHome, home);
+  assert.equal(existsSync(boardPaths(home).dir), false);
+  assert.throws(() => prepareTaskWorkerDispatch(plan, env), /Stop the running Board/);
+  assert.equal(existsSync(database), false);
+  assert.deepEqual(snapshot(callerCwd), before);
+});
+
+test("a damaged candidate cannot override a verified host task with leftover JSON", t => {
+  const { home } = fixture(t);
+  const hostHome = fixture(t).home;
+  const task = residentTask(hostHome);
+  mkdirSync(taskDirFor(home, task.id), { recursive: true });
+  writeFileSync(boardTaskFile(home, task.id), JSON.stringify(task));
+  writeFileSync(boardPaths(home).database, "damaged");
+  const before = snapshot(home);
+  const options = { callerCwd: home, taskId: task.id, hostHome };
+  assert.equal(resolveLaunchTask(home, options, {})?.workerTaskHome, hostHome);
+  assert.equal(resolveLaunchTask(home, { ...options, hostHome: null }, {})?.workerTaskHome, home);
+  assert.deepEqual(snapshot(home), before);
+});
+
+test("implicit Worker previews read committed selections from closed and live WAL stores without touching either", async t => {
+  const { home } = fixture(t);
+  const first = residentTask(home);
+  const env = { HC_TERMINAL_ID: "t15", BOTS_TASK_ID: first.id, BOTS_TASK_DIR: taskDirFor(home, first.id) };
+  const preview = (expected: string) => {
+    const before = snapshot(home);
+    const plan = resolveLaunchTask(home, { callerCwd: home, hostHome: null }, env);
+    assert.equal(plan?.taskDir, taskDirFor(home, expected));
+    assert.deepEqual(snapshot(home), before);
+  };
+  await useTaskContext(home, "t15", first.id);
+  preview(first.id);
+  const { database } = boardPaths(home);
+  const writer = new DatabaseSync(database);
+  try {
+    writer.exec("PRAGMA user_version");
+    const second = residentTask(home);
+    await useTaskContext(home, "t15", second.id);
+    assert.ok(statSync(`${database}-wal`).size > 0);
+    preview(second.id);
+  } finally { writer.close(); }
+});
+
+test("a checkpoint between preview copies cannot restore a previous resident selection", async t => {
+  const { home } = fixture(t);
+  const first = residentTask(home);
+  const second = residentTask(home);
+  await useTaskContext(home, "t15", first.id);
+  const { database } = boardPaths(home);
+  const writer = new DatabaseSync(database);
+  const copy = fs.copyFileSync;
+  let resets = 0;
+  let continuous = false;
+  try {
+    writer.exec("PRAGMA user_version");
+    await useTaskContext(home, "t15", second.id);
+    const env = { HC_TERMINAL_ID: "t15", BOTS_TASK_ID: first.id, BOTS_TASK_DIR: taskDirFor(home, first.id) };
+    const preview = () => resolveLaunchTask(home, { callerCwd: home, hostHome: null }, env);
+    t.mock.method(fs, "copyFileSync", (...args: Parameters<typeof copy>) => {
+      copy(...args);
+      if (args[0] !== database || (resets && !continuous)) return;
+      // Move the selection into the main file, then reuse the WAL for an unrelated page.
+      assert.equal(writer.prepare("PRAGMA wal_checkpoint(RESTART)").get()?.busy, 0);
+      writer.exec("PRAGMA user_version = 2");
+      resets++;
+    });
+    syncBuiltinESMExports();
+    assert.equal(preview()?.taskId, second.id);
+    assert.equal(resets, 1);
+    continuous = true;
+    const options = { callerCwd: home, hostHome: null, taskId: second.id };
+    assert.throws(() => resolveLaunchTask(home, options, env), /storage changed.*Retry/);
+    assert.equal(resets, 4, "stop after three unstable snapshots instead of trying another store");
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+    writer.close();
   }
 });
 

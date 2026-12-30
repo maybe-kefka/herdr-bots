@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { readBoardServerInfo } from "@herdr-bots/board/store";
+import { readBoardItem, readBoardServerInfo } from "@herdr-bots/board/store";
 import { buildLaunchPlan, executeLaunchPlan, initBot, setupHome } from "@herdr-bots/board/runner";
 import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
 import { foregroundLaunchArgs } from "./support/board-server.ts";
@@ -120,8 +120,8 @@ test("one board instance is reused across workspaces through hc discovery and st
   const payload = JSON.parse(ask.stdout);
   assert.equal(payload.boardRunning, true);
   assert.equal(payload.url, `${serverA!.url}/?token=${encodeURIComponent(serverA!.token)}#item=${encodeURIComponent(payload.id)}`);
-  assert.equal(existsSync(join(homeB, ".herdr-bots", "runtime", "board", "items", `${payload.id}.json`)), true);
-  assert.equal(existsSync(join(homeA, ".herdr-bots", "runtime", "board", "items", `${payload.id}.json`)), false);
+  assert.equal(readBoardItem(homeB, payload.id).id, payload.id);
+  assert.throws(() => readBoardItem(homeA, payload.id), /not found/);
   const apiItems = await fetch(`${serverA!.url}/api/items`, {
     headers: { Authorization: `Bearer ${serverA!.token}` },
   }).then(response => response.json());
@@ -342,7 +342,7 @@ test("foreground board keeps host identity, stays discoverable and cleans tempor
   const asked = JSON.parse(askB.stdout);
   assert.equal(asked.boardRunning, true);
   assert.equal(asked.url, `${info!.url}/?token=${encodeURIComponent(info!.token)}#item=${encodeURIComponent(asked.id)}`);
-  assert.equal(existsSync(join(homeB, ".herdr-bots", "runtime", "board", "items", `${asked.id}.json`)), true);
+  assert.equal(readBoardItem(homeB, asked.id).id, asked.id);
 
   const stop = await cliRun(["stop", "--home", homeB, "--json"], homeB, env);
   assert.equal(stop.status, 0, stop.stderr);

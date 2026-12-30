@@ -1,11 +1,15 @@
-import { records } from "./support/board-server.ts";
+import { records, waitFor } from "./support/board-server.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { createSessionProvider } from "@herdr-bots/board/runner";
-import { createTaskEntry, createTaskRecord, doneTaskRecord, handoffTaskEntry, listTasks, readTask } from "@herdr-bots/board/store";
+import {
+  answerBoardItemEntry, boardTransaction, createTaskAskEntry, createTaskEntry, createTaskRecord, doneTaskRecord, enqueueDelivery,
+  followupTaskEntry, handoffTaskEntry, listTasks, publishDeliveries, readTask,
+} from "@herdr-bots/board/store";
+import { cleanupTerminalDeliveries, readTerminalDelivery } from "@herdr-bots/hc/delivery";
 import { callJson, localFixture, startServer } from "./support/task-handoff.ts";
 
 async function residents(t: TestContext) {
@@ -150,8 +154,60 @@ function unassignedResident(t: TestContext) {
   const create = (title: string, targetTerminalId?: string) => createTaskEntry(context, { title, cwd, handler, targetTerminalId });
   const path = (task: Awaited<ReturnType<typeof create>>) =>
     `/api/terminals/transcript?id=${address}&taskId=${task.id}&roleId=${task.roles[0].id}`;
-  return { home, fake, address, session, create, start, path };
+  return { home, fake, address, session, create, start, path, context };
 }
+
+async function nudgedBatch(t: TestContext, outcome: "delivered" | "unknown") {
+  const { home, fake, address: target, session, create, start, path, context } = unassignedResident(t);
+  const { terminal, write } = session();
+  fake.update(state => state.terminals.push(terminal));
+  const task = await create("Reminders", target);
+  const taskId = task.id;
+  const { item } = createTaskAskEntry(context, { taskId, title: "Approve?",
+    actor: { kind: "owner", epoch: 1, name: "supervisor", workspace: home, terminalId: target } });
+  fake.update(state => Object.assign(state.terminals.find(entry => entry.address === target), {
+    status: "working", dropSendReceipt: outcome === "unknown",
+  }));
+  const next = await followupTaskEntry(context, {
+    taskId, message: "Read first", actor: { kind: "human" },
+  });
+  const eventId = next.timeline.findLast(event => event.kind === "message")?.id;
+  assert.ok(eventId);
+  answerBoardItemEntry(home, item.id, {});
+  const nudge = `[HARNESS_NUDGE] task_id=${taskId} | event_id=${eventId} | Please respond`;
+  const id = `nudge-${eventId}`;
+  enqueueDelivery(home, id, { target, message: nudge, context: { kind: "nudge", taskId, eventId, ownerEpoch: 1 } });
+  publishDeliveries(home, context.env);
+  fake.update(state => { state.terminals.find(entry => entry.address === target).status = "idle"; });
+  await waitFor(async () => readTerminalDelivery(home, id), receipt => receipt.status === outcome);
+  const batch = fake.logs().find(log => log.cmd === "send-delivered" && log.text.startsWith("[BATCH]"))?.text;
+  assert.ok(typeof batch === "string" && batch.endsWith(`\n\n${nudge}`));
+  assert.match(batch, /batch_size=3.*Read first.*\[BOARD_REPLY\].*Approve\?/s);
+  const subset = batch.slice(0, -nudge.length - 2).replace("batch_size=3", "batch_size=2");
+  write([[batch, "Verified batch"], [subset, "Forged subset"]]);
+  return { home, start, url: path(task), id };
+}
+
+test("a resident recognizes only the entire nudged batch after receipt cleanup and Board restart", async t => {
+  const { home, start, url, id } = await nudgedBatch(t, "delivered");
+  for (const restart of [false, true]) {
+    if (restart) {
+      cleanupTerminalDeliveries(home, Date.now() + 2 * 86400000);
+      assert.equal(readTerminalDelivery(home, id).status, "unknown");
+    }
+    const { info, controller } = await start();
+    const view = await callJson(info, url);
+    assert.deepEqual(records(view.json.entries).map(entry => entry.text), ["Verified batch"]);
+    await controller.stop();
+  }
+});
+
+test("a submitted mixed batch without a send confirmation cannot establish resident ownership", async t => {
+  const { home, start, url } = await nudgedBatch(t, "unknown");
+  boardTransaction(home, db => assert.deepEqual(db.prepare("SELECT head_id FROM delivery_batches").all(), []));
+  const { info } = await start();
+  assert.equal((await callJson(info, url)).json.available, false);
+});
 
 test("a resident's first task pins its unlabelled launch and isolates steps live and after restart", async t => {
   const { home, fake, address, session, create, start, path } = unassignedResident(t);

@@ -23,9 +23,19 @@
 
 可信的上层调用方可提供环境变量、标签、运行时 shim、会话规则片段、预览元数据和执行前后钩子。Board 为自己派生的 Owner 与绑定 Worker 注入 `runtime/bin/board`、`board-cli` 任务规则和对应的任务上下文，并负责校验身份和任期。扩展沿用启动权限、信任与只读限制。
 
-`board task`、`board ask`、`board inbox`、`board artifact` 由 Board 统一处理，包含 Handler、Timeline、表单、元数据、锁和状态机。被动发现客户端 `board-client` 与 `BoardBridge` 归 Board。在线时通过已运行服务的 API 协作，离线直接使用 `.herdr-bots/runtime/board/`，沿用存储格式、锁与回执。离线 Ask 返回标识和空 URL，可从收件箱处理。连接中断时禁止自动重放可能已经提交的写操作。持续提醒、任务简讯和 Web 展示需要用户显式启动服务。
+`board task`、`board ask`、`board inbox`、`board artifact` 由 Board 统一处理，包含 Handler、Timeline、表单、元数据和状态机。被动发现客户端 `board-client` 与 `BoardBridge` 归 Board。在线时通过已运行服务的 API 协作，离线 CLI 和 TUI 直接访问同一工作区的存储。离线 Ask 返回标识和空 URL，可从收件箱处理。连接中断时禁止自动重放可能已经提交的写操作。持续提醒、任务简讯和 Web 展示需要用户显式启动服务。
 
 运行入口提供可信的 `botsEntry` 和资产根目录，Board 装配再提供 `boardEntry` 和 Web 目录。服务启动自身用 `boardEntry`。可执行路径由本地装配确定，禁止从请求、全局目录或 `PATH` 推断。
+
+## Board 存储与投递
+
+分散写 JSON 与锁文件无法保证业务变更、入队和回执同时生效。Board 在 Node.js 22.19+ 用内置 `node:sqlite` 的 `DatabaseSync` 读写 `<home>/.herdr-bots/runtime/board/board.db`。`PRAGMA user_version` 管结构版本，WAL 允许并发读，写事务串行，启用外键、`busy_timeout=5000` 和 `synchronous=NORMAL`。Task、Ask、Artifact 元数据、工作区注册与默认选择、Task Context 统一入库。`tasks/<id>/files/` 附件、配置、日志和 `.jsonl` 会话留在原位。
+
+升级先停旧版写入方和旧 Board，完整备份 `.herdr-bots/`，换新版后按工作区运行 `board migrate --dry-run --json` 只读盘点，再用 `board migrate --json` 导入。首次打开存储（包括 `board reply` 的绑定检查）也会触发导入。建库前若发现同工作区 `server.json` 的 PID 仍存活，拒绝首次迁移。此检查无法覆盖所有离线写入方。单事务导入并核对 ID、内容与数量，提交后才将核验过的 JSON 和残留锁移入 `legacy-json-backup-<timestamp>-<uuid>/`。导入回执防重复，归档中断可接续。核查警告和跳过清单，保留未核验原件，按[恢复步骤](../../skills/herdr-bots/references/board.md#sqlite-upgrade-and-recovery)复核后重启新版服务并刷新页面。
+
+`packages/hc` 为 `bots send`、`bots reply` 与 Board 按目标串行投递，业务决策留在 Board。Board 在业务事务内将 Task 事件、Ask 答复、Worker 回报、提醒和简讯的原件写入 Durable Outbox（`delivery_queue`），在事务外调用终端。出队时复核目标、任期、结单、选中任务与回执，取消失效项。连续追信息按序合并并保留事件 ID 和附件，同任务重复提醒只留最新。当前任务的多类消息可组成有序分段的 Batch Envelope，保留各段来源、机器头和正文，送达后在一个事务内逐条确认。非当前任务只发 `[TASK_DIGEST]` 索引，按 [ADR 0006](0006-task-owner-response.md) 切入并逐项回应。
+
+Board 重启接续仍有效的 `queued`，保留 `id` 等待。跨过发送边界而结果 `unknown` 的原件不再归并或自动重放，须人工核实未送达才可重试。收件箱待处理只计 `open`，已答 `delivering` 在已归档或全部中解释等待原因，`delivery_failed` 单列。启动宽限期后确认终端消失的 Worker 转归档，保留 `trace` 供回看。恢复范围限于编排与 Board 的记录和投递，不承诺恢复 `hc` 或外部 CLI 的逐步工具调用。
 
 ## 无头 API 与多前端
 

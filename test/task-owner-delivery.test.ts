@@ -204,7 +204,7 @@ test("three concurrent CLI follow-ups leave a busy Owner as one ordered send wit
   }
 });
 
-test("an intervening task splits a resident backlog even when the selection switches back", async t => {
+test("a resident backlog is rechecked at each send and a digest fences later bodies", async t => {
   const fx = fixture(t);
   const a = await fx.create();
   const b = await fx.create();
@@ -213,16 +213,24 @@ test("an intervening task splits a resident backlog even when the selection swit
   fx.change(target, { status: "working" });
   const ids = [];
   for (const [task, message] of [[a, "first"], [b, "interrupt"], [a, "third"], [a, "fourth"]] as const) {
-    await useTaskContext(fx.home, target, task.id);
+    if (message !== "fourth") await useTaskContext(fx.home, target, task.id);
     const event = (await fx.followup(task.id, message)).timeline.at(-1);
     assert.equal(event.delivery, "queued");
     ids.push(event.id);
   }
   fx.change(target, { status: "idle" });
-  await eventually(() => [a, b].every(task => readTask(fx.home, task.id).timeline.every(event =>
-    event.kind !== "message" || event.delivery === "delivered")));
-  assert.deepEqual(fx.sends().map(({ text }) => [...text.matchAll(/event_id=([\w.-]+)/g)].map(match => match[1])),
-    [[ids[0]], [ids[1]], [ids[2], ids[3]]]);
+  await eventually(() => fx.sends().length === 3);
+  const [direct, other, stale] = fx.sends();
+  assert.ok(direct.text.includes(`event_id=${ids[0]}`));
+  assert.match(other.text, /^\[TASK_DIGEST\].*count=1/s);
+  assert.ok(other.text.includes(b.id));
+  assert.match(stale.text, /^\[TASK_DIGEST\].*count=2/s);
+  assert.ok(stale.text.includes(a.id));
+  assert.doesNotMatch(other.text + stale.text, /interrupt|third|fourth/);
+  await eventually(() => readTask(fx.home, a.id).timeline.filter(event =>
+    event.kind === "message" && event.deliveryId?.startsWith("digest-")).length === 2);
+  const { unread } = await useTaskContext(fx.home, target, a.id);
+  assert.deepEqual(unread.map(input => input.eventId), ids.slice(2));
 });
 
 test("closing tasks releases their waiting followers and head even while the Owner stays busy", async t => {

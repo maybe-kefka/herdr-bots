@@ -4,6 +4,7 @@ import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { atomicWriteJson, baseUrlFor, isRecord, readBoardServerInfo } from "../store/index.js";
 import { HcFramedClient, type HcEventNotification, type HcEventSnapshot } from "@herdr-bots/hc";
 import { handlePreflight, sendJson, sendText, serveAsset, tokenEquals } from "./http.js";
+import { keepBoardWalOpen } from "../store/sqlite.js";
 import { readBoardOrigin } from "../config/board-address.js";
 import { DEFAULT_OWNER_IDLE_DEBOUNCE_MS } from "./liveness-owner.js";
 import { BoardServerTerminalStreamRoutes } from "./routes-stream.js";
@@ -245,6 +246,7 @@ export class BoardServerRuntime extends BoardServerTerminalStreamRoutes implemen
     if (!this.unifiedMode) this.startHcEvents();
     await this.refreshInBackground();
     if (this.stopped) return this.serverInfo;
+    this.addStopHook(keepBoardWalOpen(this.home));
     this.scheduler = setInterval(() => {
       this.processDeliveries();
       this.pollArtifacts();

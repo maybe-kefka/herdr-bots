@@ -29,7 +29,7 @@ export function ItemDetail({
   errors,
   activeFileKey,
   forwardTarget,
-  visibleTerminals,
+  terminals,
   sseConnected,
   artifacts,
   onOpenFile,
@@ -47,7 +47,7 @@ export function ItemDetail({
   errors: ErrorMap;
   activeFileKey: string | null;
   forwardTarget: string;
-  visibleTerminals: TerminalView[];
+  terminals: TerminalView[];
   sseConnected: boolean;
   artifacts: ArtifactView[];
   onOpenFile: (item: BoardItem, path: string) => void;
@@ -177,7 +177,7 @@ export function ItemDetail({
           sseConnected={sseConnected}
           onForwardTargetChange={target => onForwardTargetChange(key, target)}
           onDeliver={onDeliver}
-          visibleTerminals={visibleTerminals}
+          terminals={terminals}
           onToast={onToast}
         />
       )}

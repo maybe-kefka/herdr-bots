@@ -16,6 +16,7 @@ export function boardPaths(home: string) {
   const dir = join(resolve(home), ".herdr-bots", "runtime", "board");
   return {
     dir,
+    database: join(dir, "board.db"),
     itemsDir: join(dir, "items"),
     artifactsDir: join(dir, "artifacts"),
     tasksDir: join(dir, "tasks"),

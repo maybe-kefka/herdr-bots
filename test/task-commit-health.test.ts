@@ -1,18 +1,22 @@
 import assert from "node:assert/strict";
-import { watch } from "node:fs";
-import { dirname } from "node:path";
-import test from "node:test";
-import { acquireFileLock, createTaskRecord, readTask, taskStorePath } from "@herdr-bots/board/store";
+import { DatabaseSync } from "node:sqlite";
+import test, { mock } from "node:test";
+import { boardPaths, createTaskRecord, readBoardItem, readTask } from "@herdr-bots/board/store";
 import { callJson, localFixture, startServer } from "./support/task-handoff.ts";
 
-// A competing link attempt creates a temporary claim alongside the lock. Wait for that attempt
-// before probing health so a request still in the HTTP queue cannot satisfy the test.
-async function duringContention<T>(file: string, request: () => Promise<T>, health: () => Promise<void>): Promise<T> {
-  const release = acquireFileLock(`${file}.commit.lock`);
-  assert.ok(release);
+// Observe an actual SQLITE_BUSY before probing health, so a request still in the
+// HTTP queue cannot satisfy the test. All SQL runs against the real WAL database.
+async function duringContention<T>(home: string, request: () => Promise<T>, health: () => Promise<void>): Promise<T> {
+  const db = new DatabaseSync(boardPaths(home).database);
+  db.exec("BEGIN IMMEDIATE");
   const claim = Promise.withResolvers<void>();
-  const watcher = watch(dirname(file), (_, name) => {
-    if (name?.startsWith("task.json.commit.lock.") && name.endsWith(".tmp")) claim.resolve();
+  const exec = DatabaseSync.prototype.exec;
+  const probe = mock.method(DatabaseSync.prototype, "exec", function(this: DatabaseSync, sql: string) {
+    try { exec.call(this, sql); }
+    catch (error) {
+      if (error instanceof Error && "errcode" in error && error.errcode === 5) claim.resolve();
+      throw error;
+    }
   });
   const timeout = setTimeout(() => claim.reject(new Error("No contending Task commit")), 3000);
   const start = performance.now();
@@ -23,8 +27,8 @@ async function duringContention<T>(file: string, request: () => Promise<T>, heal
     assert.ok(performance.now() - start < 2500, "health must respond before the commit lock timeout");
   } finally {
     clearTimeout(timeout);
-    watcher.close();
-    release();
+    probe.mock.restore();
+    db.close();
   }
   return response;
 }
@@ -36,7 +40,7 @@ test("Board accepts health checks while a Task reply waits for a real commit loc
     owner: { name: "router", workspace: home, session: "per-task", terminalId: "t1000" },
   });
   const { info } = await startServer(t, { home, hcEnabled: false });
-  const response = await duringContention(taskStorePath(home, task.id),
+  const response = await duringContention(home,
     () => callJson(info, `/api/tasks/${task.id}/reply`, { method: "POST", body: { result: "Ready" } }),
     async () => {
       assert.equal((await callJson(info, "/api/health")).status, 200);
@@ -62,7 +66,7 @@ test("Task Ask, answer, child creation and done yield to health while waiting fo
   });
   const post = async (path: string, body: object) => {
     const before = readTask(home, task.id);
-    const response = await duringContention(taskStorePath(home, task.id),
+    const response = await duringContention(home,
       () => callJson(info, path, { method: "POST", body }), async () => {
         assert.equal((await callJson(info, "/api/health")).status, 200);
         assert.deepEqual(readTask(home, task.id), before);
@@ -74,6 +78,12 @@ test("Task Ask, answer, child creation and done yield to health while waiting fo
     title: "Decide", actor: { hcTerminalId: "t1000", agent: true },
   });
   await post("/api/items/submit", { home, id: item.id, answers: {} });
+  // The disabled transport settles asynchronously. Let that separate write finish
+  // before taking the database-wide lock for the child creation request.
+  for (let i = 0; i < 100 && readBoardItem(home, item.id).delivery.status === "delivering"; i++) {
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  assert.equal(readBoardItem(home, item.id).delivery.status, "delivery_failed");
   const child = await post("/api/tasks", { title: "Child", handler: "router", parentTaskId: task.id });
   await post(`/api/tasks/${task.id}/done`, { result: "Complete" });
   const current = readTask(home, task.id);
@@ -97,7 +107,7 @@ test("waiting to commit a handoff yields to health and starts the new Owner exac
       return { status: 0, stdout: JSON.stringify({ target: "t2000" }), stderr: "" };
     },
   });
-  const response = await duringContention(taskStorePath(home, task.id),
+  const response = await duringContention(home,
     () => callJson(info, `/api/tasks/${task.id}/handoff`, { method: "POST", body: { handler: "supervisor" } }),
     async () => {
       assert.equal((await callJson(info, "/api/health")).status, 200);
@@ -121,7 +131,7 @@ test("an Owner failure observed during contention commits after release while he
   fake.update(state => state.terminals.push({
     address: "t1000", state: "finished", exit_code: 1, output: "FAILURE", labels: {},
   }));
-  const response = await duringContention(taskStorePath(home, task.id),
+  const response = await duringContention(home,
     () => callJson(info, "/api/terminals?scope=all"),
     async () => {
       assert.equal((await callJson(info, "/api/health")).status, 200);

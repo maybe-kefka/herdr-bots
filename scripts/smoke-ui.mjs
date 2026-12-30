@@ -168,6 +168,48 @@ async function checkDrawer(page) {
   await drawer.waitFor({ state: "hidden" });
 }
 
+async function checkQueuedAsk(page, info, task) {
+  const response = await callJson(info, `/api/tasks/${task.id}/asks`, {
+    method: "POST",
+    body: {
+      title: "确认发布方案", actor: { hcTerminalId: "t9911", agent: true },
+      fields: [{ name: "decision", label: "发布意见", type: "text", required: true }],
+    },
+  });
+  assert.equal(response.status, 200, response.text);
+  const { id } = response.item;
+  const nav = label => page.locator(`[data-nav-label="${label}"]`);
+  const row = page.locator(`button[data-item-key$="|${id}"]`);
+  await nav("待处理").click();
+  await row.waitFor();
+  assert.equal(await nav("待处理").textContent(), "待处理1");
+  await page.locator(`#f-${id}-0`).fill("可以发布");
+  await page.getByRole("button", { name: "提交回答并回传" }).click();
+  await row.waitFor({ state: "detached" });
+  assert.equal(await page.locator('[data-accordion="inbox"]').textContent(), "收件箱");
+  assert.equal(await nav("待处理").textContent(), "待处理");
+  assert.equal(await nav("投递异常").textContent(), "投递异常");
+  assert.equal(await nav("已归档").textContent(), "已归档1");
+  await shot(page, "ask-inbox");
+  await nav("投递异常").click();
+  assert.equal(await row.count(), 0);
+  const waiting = "排队等待 t9911 空闲后自动投递（当前 working）";
+  await nav("已归档").click();
+  await row.getByText("投递中").waitFor();
+  const detail = page.locator(`div[data-item-key$="|${id}"]`);
+  await detail.getByText(waiting).waitFor();
+  assert.doesNotMatch(await detail.innerText(), /尝试 0 次/);
+  await shot(page, "ask-archive");
+  await nav("全部").click();
+  await row.getByText("投递中").waitFor();
+  await detail.getByRole("button", { name: /查看任务/ }).click();
+  const card = page.locator(`[data-task-timeline] [data-task-ask-card="${id}"]`);
+  await card.getByText(waiting).waitFor();
+  assert.doesNotMatch(await card.innerText(), /尝试 0 次/);
+  await card.scrollIntoViewIfNeeded();
+  await shot(page, "ask-timeline");
+}
+
 async function retireTeam(info, fixture, task) {
   recordTaskWorkerReply({ home: fixture.home, taskId: task.id, terminalId: "t-lead" }, "result", "Complete");
   const team = ["t-job", "t-child", "t-review", "t-lead"];
@@ -209,9 +251,13 @@ await test("Board UI in system Chrome", async t => {
     retired = true;
   });
   if (!retired) return;
-  await t.test("team history after terminal removal and Board restart", async history => {
-    const { page } = await openBoard(history, browser, fixture);
+  await t.test("team history after restart and queued Ask for a busy Owner", async history => {
+    fixture.fake.update(state => {
+      state.terminals.find(entry => entry.address === "t9911").status = { app: "pi", state: "working" };
+    });
+    const { page, info } = await openBoard(history, browser, fixture);
     await page.locator(`[data-task-card="${task.id}"]`).click();
     await checkTrace(page, true);
+    await checkQueuedAsk(page, info, task);
   });
 });

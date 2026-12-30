@@ -27,7 +27,11 @@ Confirm the workspace and get explicit consent before adding Handlers. Use `boar
 
 Check `BOTS_TASK_ID` and `BOTS_TASK_DIR`. Report [RESULT] with `board reply --result "<scope, evidence and limits>"` or [BLOCKED] with `board reply --blocked "<reason>"` to the original starter even after handoff. Leave Task updates, dispatch, transfer and completion to the current Owner.
 
-For `queued`, save the `id` and wait while delivery continues. A Timeline entry can precede delivery. For `unknown`, verify non-delivery with the recipient before retrying.
+## Handle queued messages
+
+Board shares a FIFO per target with plain orchestration sessions. Use `board reply` for bound reports. For `queued`, keep the `id` and wait. Timeline entries can precede delivery. Board resumes eligible queued records on restart. For `unknown`, check the terminal and Timeline and confirm non-delivery before retrying. Never replay a batch.
+
+Owners read each `[BATCH]` segment in order. Same-Task follow-ups retain event IDs and attachments. An Ask answer, follow-up and Worker report can arrive together. Handle each header and acknowledge each addressed event. Resident Owners get a `[TASK_DIGEST]` index for other Tasks. Recheck ownership after handoff or closure.
 
 ## Request decisions and share previews
 
@@ -42,7 +46,13 @@ Fields support `text`, `textarea`, `select`, `multiselect` and `boolean`. Attach
 
 ## Recover a missed response
 
-Commands use the running Board API or offline `.herdr-bots/runtime/board/` storage. Use `--no-board`, `board: false` or `BOTS_NO_BOARD=1` to skip discovery and connection for Board collaboration commands. If the connection drops during a write, check its outcome before retrying. Share the Ask URL when available. Offline, share the Ask ID and use `board inbox` (lightweight packaged inbox TUI with a status bar and OSC 8 links) or `board inbox ls/show/reply`. A busy recipient can leave an answer `delivering`.
+Commands use the running Board API or offline `.herdr-bots/runtime/board/board.db` (SQLite WAL). `--no-board`, `board: false` or `BOTS_NO_BOARD=1` skips discovery and connection for Board collaboration commands. Verify uncertain writes before retrying. Share the Ask URL or, offline, the Ask ID. Use `board inbox` (lightweight packaged inbox TUI with a status bar and OSC 8 links) or `board inbox ls/show/reply`. Only `open` Asks count as pending. For `delivering` check 已归档 or 全部 and the target status in the detail view or Timeline. `delivery_failed` appears under 投递异常.
+
+## Upgrade Board storage
+
+For an approved upgrade, stop legacy writers and the old Board, back up `.herdr-bots/`, then update the Skill. Run `board migrate --dry-run --json` before `board migrate --json` in each workspace. First store access, including `board reply` binding checks, also migrates. A live old Board blocks initialization. Verify counts, IDs, warnings, skipped files and `backupDir` before restarting the new Board. Only verified JSON and stale locks move to `legacy-json-backup-<timestamp>-<uuid>/` after commit. Keep skipped originals and attachments in place. Reload the page and use fresh sessions for new rules.
+
+## Inspect the running Board
 
 Check `board status --json` before starting a service with `board web` or `board tui`. Coordinate upgrades before restarting a live Board. Use `board start --api-only` for HTTP/SSE without Web assets. `查看任务` opens `#task=<id>`. Event Flow shows verified steps for this Task. Choose `展开全文` for longer text. The terminal drawer may span Tasks. In `文件`, refresh on SSE `overflow`. ETag validates cached content. Quick launch opens `TerminalDrawer`.
 

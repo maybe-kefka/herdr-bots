@@ -83,7 +83,7 @@ function matchesRole(terminal: SessionTerminal, task: TaskRecord, role: TaskRole
 export class TranscriptStore {
   private readonly bindings = new Map<string, Binding>();
 
-  constructor(private readonly provider?: SessionObservabilityProvider) {}
+  constructor(private readonly provider?: SessionObservabilityProvider, private readonly boardHome?: string) {}
 
   // Re-run discovery to detect ambiguity even on a hit. Pin the first file identity across both views.
   private bind(terminal: SessionTerminal, location: LocatedSession): Binding | null {
@@ -163,7 +163,7 @@ export class TranscriptStore {
     });
     if (!candidates.length) return null;
     const { entries } = await this.terminal({ terminal, workspaces, limit: TRANSCRIPT_MAX_LIMIT });
-    return latestResidentInbound(entries, candidates);
+    return latestResidentInbound(entries, candidates, this.boardHome);
   }
 
   async task(input: TaskRequest) {
@@ -175,7 +175,7 @@ export class TranscriptStore {
       const result = await this.read(input);
       if (!result || "unchanged" in result) return result ?? unavailable;
       const { transcript, binding, query, stamp } = result;
-      const visible = resident ? residentSteps(transcript.entries, task, role)
+      const visible = resident ? residentSteps(transcript.entries, { task, role, home: this.boardHome })
         : transcript.entries.filter(entry => entry.kind === "assistant" || (entry.kind === "tool" && !entry.orphan));
       if (resident && !visible.length) return unavailable;
       const entries = visible.slice(-input.limit);

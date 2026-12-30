@@ -4,7 +4,7 @@
 
 ## 项目任务分配
 
-supervisor 对话、授权、验收（`--bg --async` 派发），coordinator 任 iteration leader，router 只读路由、征询与拆分。设计用 designer，咨询审查用 matt（rw，只读传 `--mode ro`），研究 researcher，评估 evolution，迭代 iteration。普通协作用 `bots reply`/`send`/`close`，纯 watcher `--rm`。
+supervisor 对话、授权、验收（`--bg --async`），coordinator 任 iteration leader，router 只读路由、征询与拆分。设计 designer，咨询审查 matt（rw，只读传 `--mode ro`），研究 researcher，评估 evolution，迭代 iteration。协作用 `bots reply`/`send`/`close`，纯 watcher `--rm`。
 
 ## 架构红线（8 条）
 
@@ -16,24 +16,26 @@ supervisor 对话、授权、验收（`--bg --async` 派发），coordinator 任
 6. **上下文主体与写权限边界**：四主体 `repo`/`bot`/`team`/`role` 共用四件套（`AGENTS.md`/`AGENTS.local.md`/`skills/`/`tools/`；Bot 兼容 `memory.local.md`）。`packages/bots/src/workspace/context-subjects.ts` 以 `ContextSubject` 判别联合与 `buildContextSubjectStack` 建栈，`collectSubjectPrompts` 按 `session → bot → repo → team → role` 输出（shared 先于 local）。技能按名去重 `cwd < repo < bot < team < role`（`bots-cli` 独立）；role 自动发现 `roles/<role>/{skills,tools}/`；工具按 `repo < bot < team < role`（同层 `*.local.*` 覆盖，最终 `ro` 拒 `rw`），team 只加载点名项；`cwd` 禁扫 `cwd/tools`。单 Bot/查询默认调用目录，`--cwd` 覆盖；受控写限所属仓 `cwd`，`bots memory` 强制 `*.local.*`；启动透传 `BOTS_CURRENT_MODE`，有工具仅注 `<available_tools>`，类型在 `assets/types/tool.d.ts`。
 7. **Bot 与 Team**　`bots setup`、`bots init` 限三种基础模板。Handler 用 `board setup` 或 `board init`。`board task handlers` 按工作区列 `taskHandler`。必选 `--handler`（含 router），`--workspace` 指来源，`--cwd` 定执行目录（ADR 0004）。Agent 默认查本人，`board task ls --all` 查全部。仅当前 Owner（`HC_TERMINAL_ID`）决策，`handoff` 增 `ownerEpoch`，有运行中 Worker 须 `--force`。Worker 向启动者回报。角色 spawn 对角色与 `team:<name>` 检环、收窄权限。`teams.local/` 优先。
    常驻 Owner 收 `[TASK_DIGEST]` 用 `board task use <id>` 切入，stale 时重选或单次传 `--task-id`。需决策用 `board ask --field`，独占 Owner 和当届运行中 Worker 继承 `$BOTS_TASK_ID`。进展用 `board task reply --message`，阶段或最终交付用 `--result`。已读仍待回应，逐项 `--ack <eventId>`（ADR 0006）。
-8. **Board 单实例与防停转**　纯编排只注入 `bots`、`bots-cli`。Owner 和绑定 Worker 另有 `board`、`board-cli`。Owner 用 `board task run`/`board task team`，Worker 用 `board reply`，验收后用 `board close`。`board ask`、`board inbox`、`board artifact` 和 `board task` 访问已运行的 API，离线用 `.herdr-bots/runtime/board/`，断线先核实写入。仅协作命令用 `--no-board`、`board: false` 或 `BOTS_NO_BOARD=1` 跳过发现和连接。`board start --api-only` 提供 HTTP/SSE。后台用 `--no-parent --outlive-parent --no-notify --rm`。前台保留宿主 `kind`，退出/SIGINT/SIGTERM 恢复标签。`bots exec` 支持 `--wait [--timeout]`、归属校验的 `ls/log/stop`，日志在 `runtime/jobs`，`hc` 下 `kind=job` 自动 `--rm` 并发 `[JOB]`。Board 从 `hc`、Ask、`bots.*` 恢复。等待集（含 `reply_to` 流水线与排队回报）空且持续空闲先 `[HARNESS_NUDGE]` 再 `[STALLED]`，异常发 `[CRASHED]`，全 run 静止发去重 `[RUN_STALLED]`。当届 Owner 切入后逐项提醒，派工仍计，默认空闲 9 秒每项至多一次。定时器 unref，stop 清理。Codex 传 `--disable multi_agent`，Pi 排除 subagent，AGY `PreToolUse` 拦截 `ask_question`/`schedule`/`IsDaemon` 严格为真的 `run_command`/含 `ArtifactMetadata` 的 `write_file` 与 `edit_file`。
+8. **Board 单实例与防停转**　纯编排只注入 `bots`、`bots-cli`。Owner 与绑定 Worker 另有 `board`、`board-cli`。Owner 用 `board task run`/`board task team`，Worker 用 `board reply`，验收后 `board close`。`board ask`、`board inbox`、`board artifact`、`board task` 用已运行的 API，离线共享 `.herdr-bots/runtime/board/board.db`。仅协作命令用 `--no-board`、`board: false` 或 `BOTS_NO_BOARD=1` 跳过发现与连接。断线先核实写入。`board start --api-only` 提供 HTTP/SSE。后台 `--no-parent --outlive-parent --no-notify --rm`。前台保留宿主 `kind`，退出/SIGINT/SIGTERM 恢复标签。`bots exec` 支持 `--wait [--timeout]`、归属校验的 `ls/log/stop`，日志在 `runtime/jobs`，`hc` 下 `kind=job` 自动 `--rm` 并发 `[JOB]`。Board 从 `hc`、Ask、`bots.*` 恢复。等待集（含 `reply_to` 和排队回报）空且持续空闲先 `[HARNESS_NUDGE]` 再 `[STALLED]`，异常发 `[CRASHED]`，全 run 静止发去重 `[RUN_STALLED]`。定时器 unref，stop 清理。Codex 传 `--disable multi_agent`，Pi 排除 subagent，AGY `PreToolUse` 拦截 `ask_question`/`schedule`/`IsDaemon` 严格为真的 `run_command`/含 `ArtifactMetadata` 的 `write_file` 与 `edit_file`。
 
-Ask、Task、`reply`/`send` 共用 `packages/hc` 的终端投递能力。遇 `queued` 保留 `id` 等待，`unknown` 先核实未送达。跨任务事件先入 Timeline，送达后按提交时序号与任期更新。仅确证离线才重启 Owner。
+停旧写入方及 Board，备份 `.herdr-bots/`，`board migrate --dry-run --json`、`board migrate --json`，核验后重启。首次读库也迁移（ADR 0008）。
+
+Ask、Task、`reply`/`send` 共用 `packages/hc` 目标 FIFO。Board 状态与原件同事务入队，出队复核任期，按任务分段。`queued` 保留 `id` 等待，Board 重启续投。`unknown` 先核实未送达。跨任务先入 Timeline，送达后按提交时序号与任期更新。确证离线才重启 Owner。切入后逐项提醒，派工仍计，默认空闲 9 秒每项至多一次。
 
 ## 源码与产物映射
 
 | 路径 | 角色与维护规则 |
 | --- | --- |
-| `packages/bots`、`packages/cli` | 编排库和独立命令行。跨包只走 `exports`。共享路径见 `packages/bots/src/workspace/paths.ts`。 |
-| `packages/board/src/` | 存储、HTTP/SSE、TUI 与任务命令。TUI 不依赖 server。常驻 Event Flow 只展示本任务步骤（ADR 0007）。 |
+| `packages/bots`、`packages/cli` | 编排库与 CLI。跨包只走 `exports`。路径见 `packages/bots/src/workspace/paths.ts`。 |
+| `packages/board/src/` | SQLite WAL、HTTP/SSE、TUI、任务命令。TUI 不依赖 server。常驻 Event Flow 仅展示本任务（ADR 0007）。 |
 | `packages/board-ui/src/` | FSD Preact，`test/board-ui-architecture.test.ts` 检查层序与 Tailwind 入口。 |
-| `assets/`、`skills/herdr-bots/` | 资产源 `assets/`。Skill 手写 `SKILL.md`/`references/`，构建生成 `scripts/**`、`package.json`。 |
+| `assets/`、`skills/herdr-bots/` | 资产源 `assets/`。手写 `SKILL.md`/`references/`，生成 `scripts/**`、`package.json`。 |
 
-`packages/hc`、`packages/protocol` 独立。`scripts/bundle-skill.mjs` 离线分两次打包，编排入口禁止引入看板。根依赖 4 项，Skill 零依赖。`packages/bots/src/runner/launchers.ts` 生成 runtime shim。
+`packages/hc`、`packages/protocol` 独立。`scripts/bundle-skill.mjs` 离线分两次打包，编排入口禁引看板。根依赖 4 项。`packages/bots/src/runner/launchers.ts` 生成 shim。
 
 ## 分发包一致性与改动联动
 
-开发用 `npm ci`，离线用 `--offline` 或独立 `node_modules` 副本。经授权用 `npm run hooks:install` 启用 `.githooks/pre-commit`（恢复用 `git config --local --unset core.hooksPath`）。`npm run build` 后暂存，`npm run check:bundle` 逐字节校验 Skill 脚本及清单。
+开发用 `npm ci`，离线加 `--offline` 或复制独立 `node_modules`。经授权用 `npm run hooks:install` 启用 `.githooks/pre-commit`（恢复用 `git config --local --unset core.hooksPath`）。`npm run build` 后暂存，`npm run check:bundle` 逐字节校验。
 
 - **CLI/配置/适配器** 同步 `packages/cli/src/commands/`、`packages/cli/src/skill-manual.ts`、`assets/{bots-cli,board-cli}/SKILL.md`、`assets/*session-rules.md`、分发手册、`packages/bots/src/config/`、Schema 与测试。适配器在 `packages/bots/src/adapters/` 实现 `AgentAdapter`，按本地覆盖、工作区、内置顺序加载。AGY 去重 cwd 规则，物化 `PreToolUse`/上下文、镜像 Skills、拆分 >20 KB 提示。
 - **资产/前端/Skill**：`npm run build` 确认 `scripts/assets/` 与源一致；运行 `test/skill-bundle*.test.ts`、`test/skill-package.test.ts`、`test/board-ui*.test.ts`、`test/board-*-offline-ui.test.ts`、`test/task-*-ui.test.ts` 与 `check:bundle`。
@@ -41,9 +43,9 @@ Ask、Task、`reply`/`send` 共用 `packages/hc` 的终端投递能力。遇 `qu
 
 ## 开发与验证标准
 
-[ADR 0008](docs/adr/0008-monorepo-and-board-decoupling.md) 六包 DAG、500 行上限与独立打包见 `test/backend-architecture.test.ts`、`test/monorepo-bots-cli.test.ts`。
+六包 DAG、500 行上限与独立打包见 `test/backend-architecture.test.ts`、`test/monorepo-bots-cli.test.ts`。
 
-Node.js `>= 22.19`，`node:test` + TS ESM。TUI、前端、质量工具仅 `devDependencies`。质量门禁（脚本用 `npm run`）
+Node.js `>= 22.19`，`node:test` + TS ESM。TUI、前端、质量工具仅 `devDependencies`。门禁用 `npm run`。
 
 - L1 `test:changed`、构建后 `smoke:ui`。
 - L2 `npm run lint`（零警告、禁类型逃生与内联豁免）、`typecheck`、`build`、`npm test`、`check:bundle`、`audit:diff`、`check:diff-coverage`。

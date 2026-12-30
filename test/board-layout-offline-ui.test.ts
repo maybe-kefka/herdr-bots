@@ -1,6 +1,28 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import test from "node:test";
-import { createOfflineUi, openFilesView, waitFor } from "./support/offline-ui-harness.mjs";
+import { createOfflineUi, openFilesView, sleep, waitFor } from "./support/offline-ui-harness.mjs";
+
+test("offline UI closes the remounted browser before Board stops and removes the workspace last", async t => {
+  const fixture = await createOfflineUi(t);
+  const previous = fixture.env;
+  const env = await fixture.remount();
+  const late: string[] = [];
+  previous.window.setTimeout(() => late.push("poll"), 0);
+  previous.setReconnectDelay(0);
+  previous.scheduleReconnect(() => late.push("reconnect"));
+  await sleep(0);
+  assert.deepEqual(late, []);
+
+  let atStop: { browserClosed: boolean; workspaceExists: boolean } | undefined;
+  fixture.controller.addStopHook(() => {
+    atStop = { browserClosed: env.document.defaultView === null, workspaceExists: existsSync(fixture.work) };
+  });
+  t.after(() => {
+    assert.deepEqual(atStop, { browserClosed: true, workspaceExists: true });
+    assert.equal(existsSync(fixture.root), false);
+  });
+});
 
 function paddingClasses(element: Element) {
   return element.classList.value.split(/\s+/).filter(token => /(?:^|:)p[xytrbl]?-/.test(token)).sort();

@@ -12,13 +12,13 @@
 
 ---
 
-把 Agent 的指令、技能、工具权限和协作边界存成可移植的 **Bot** 与 **Team**，在任意项目用一条命令启动。`herdr-bots` 是零项目安装、零全局状态的本地 Harness：Pi 是一等公民，也支持 AGY、Codex 和自定义适配器。
+把指令、技能和权限打包为 **Bot** 与 **Team**，在任意项目启动。`herdr-bots` 是零项目安装、零全局状态的本地 Harness，支持 Pi、AGY、Codex 和自定义适配器。
 
 ## 快速开始
 
 检查 Node.js 22.19+、[herdr-core](https://github.com/herdrdev/herdr-core)（`hc`）和已认证的编码 CLI（默认 Pi）。把[完整 Skill](skills/herdr-bots/) 复制至项目的 `.agents/skills/herdr-bots/`。[安装引导](skills/herdr-bots/SKILL.md) 分别征询是否成对注册 `npm run bots` 和 `npm run board`、全局安装 `bots`、初始化工作区。每项均可跳过。
 
-默认不安装全局命令，日常直接用 Node 运行 Skill 内的双脚本，无需项目依赖。在项目根任选一条初始化命令，第二条含 Board 处理器。
+默认不全局安装。直接用 Node 在项目根任选其一，第二条含 Board 处理器。
 
 ```sh
 node .agents/skills/herdr-bots/scripts/bots.mjs setup --home . --with-implementer
@@ -37,15 +37,19 @@ node .agents/skills/herdr-bots/scripts/bots.mjs resolve implementer --home . --c
 
 `setup` 只写 `.herdr-bots/`，保留已有 Bot、配置和宿主文件，刷新离线 Schema 与 `runtime/types/tool.d.ts`。`board setup` 可加 `--with-router`（独占路由，ro、`spawn=false`）、`--with-supervisor`（常驻交付、协调与审查，rw、`spawn="self"`）。两入口均支持 `--with-coordinator`（单次协调，rw、`spawn="self"`）、`--with-implementer`（按范围执行，rw、`spawn=false`）、`--with-inspector`（独立检查，ro、`spawn=false`）。可用 `board init router --template router` 单建 Handler。下文以 `bots`、`board` 简写上述 Node 入口。
 
-`bots resolve` 预览 `sessionProfile` 和计划路径 `sessionRulesPath`。会话内 `bots --skill` 显示适用指引，会话外或 `bots --skill --all` 显示完整手册。权限以实时策略和任期为准。
+`bots resolve` 预览 `sessionProfile`、`sessionRulesPath`。`bots --skill` 按会话显示，`bots --skill --all` 查看全册。权限以实时策略和任期为准。
+
+### [Board 升级与恢复](skills/herdr-bots/references/board.md#sqlite-upgrade-and-recovery)
+
+停旧写入方和旧 Board，备份 `.herdr-bots/`，再换新版。先用 `board migrate --dry-run --json` 盘点，再用 `board migrate --json` 导入 SQLite `board.db`。首次访问存储也会迁移，包括 `board reply` 校验绑定。旧服务仍活跃时首次迁移会被拦截。核对数量、ID、警告和归档，保留跳过的原件与原位附件。重启新版 Board 并刷新页面，新会话加载新规则。
 
 ## 工作方式
 
-- **Bot = 独立 Harness**：每个 Bot 拥有自己的 `AGENTS.md`、`skills/`、`bot.jsonc` 和权限边界；编排、契约和验收脚本属于 Team。术语见 [GLOSSARY.md](GLOSSARY.md)，任务归属、时间线与处理器归属决策见 [docs/adr/](docs/adr/)。
+- **独立 Harness**　Bot 管 `AGENTS.md`、`skills/`、`bot.jsonc` 和权限，Team 管编排、契约和验收。
 - **单一 `launch` 与项目信任**：`launches.<name>` 存完整启动配置；`defaults.launch`、`bots[ref].launch`、`roles[team/role].launch` 可写内联配置或名称，按 `--launch` → role → bot → default 整套命中（`--launch` 与 `--cli` 互斥，支持 `fallback`/`provider`/`model`/`thinking`）。`trustedRoots` 与 `trust` 独立控制每会话项目信任，不改全局配置；工具权限另算。
 - **上下文主体（context subjects）**　`repo`/`bot`/`team`/`role` 共用 `AGENTS.md`/`AGENTS.local.md`/`skills/`/`tools/`（Bot 兼容 `memory.local.md`）。提示按 `session → bot → repo → team → role` 注入，shared 优先加载。技能按 `cwd < repo < bot < team < role` 去重（内建 `bots-cli` 独立）。工具顺序相同，排除 `cwd/tools`，role 自动发现，team 按名加载，同层 `*.local.*` 覆盖、重名报错，`ro` 隐藏并拒绝 `rw`。启动注入 `<available_tools>`，可用 `bots resolve` 核对。单 Bot、会话外查询与团队默认用调用目录，可传 `--cwd`。受控写限所属仓，`bots memory` 仅写 `*.local.*`。
-- **托管命令**：`bots exec [--wait] -- <cmd...>` 默认后台执行慢构建/测试/服务，日志与原子元数据写入 `runtime/jobs/`；有 `hc` 时为 `kind=job` 子终端并自动 `--rm`，退出后向活跃本地 owner 发一行 `[JOB]`，`--wait` 透传退出码，`bots exec ls`/`log`/`stop` 管理任务。
-- **看板**　`bots run` 和 `bots team run` 仅注入 `bots` 和 `bots-cli`。任务 Owner 与绑定 Worker 另有 `board` 和 `board-cli`。`board` 协作命令访问已运行的 Board，离线读写 `.herdr-bots/runtime/board/`。仅看板协作命令用 `--no-board`、`board: false` 或 `BOTS_NO_BOARD=1` 跳过发现与连接。断线先核实写入。用 `board --bg` 启动，纯 API/SSE 用 `board start --api-only`。
+- **托管命令**　`bots exec [--wait] -- <cmd...>` 默认后台运行，日志和元数据在 `runtime/jobs/`。`hc` 子终端 `kind=job` 自动 `--rm`，退出发 `[JOB]` 给本地 owner。`--wait` 透传退出码。用 `bots exec ls`/`log`/`stop` 管理。
+- **看板**　`bots run`、`bots team run` 仅注入 `bots` 和 `bots-cli`。Owner 与绑定 Worker 另有 `board` 和 `board-cli`。协作用已运行的 Board API，离线直读写 `.herdr-bots/runtime/board/board.db`。仅协作命令可用 `--no-board`、`board: false` 或 `BOTS_NO_BOARD=1` 跳过发现和连接。断线先核实写入。`board --bg` 后台启动，`board start --api-only` 仅开 HTTP/SSE。
 - **任务派发**　Owner 用 `board task run <bot>` 或 `board task team <team>`，Worker 用 `board reply` 向启动者回报。验收后用 `board close` 回收终端。
 - **任务页**　`board web` 开任务流（Task Feed），`board tui` 进收件箱。`#task=<id>` 看说明和 Timeline，Markdown 超三行可展开。每帖可粘贴、拖放或选取 6 个附件（单个 ≤5 MiB，合计 ≤8 MiB），可只补图。
 - **处理器**　`board task handlers --json` 按工作区列 `taskHandler`，`defaultWorkspace` 在前。必选 Handler（含 router），同名用 `--workspace` 指明来源。`--cwd` 指定执行目录，跟进和重试沿用。常驻 Handler 按名称、来源和目录复用，借用时同样适用。发布和移交用 `--target-terminal-id` 选在线实例或 `--start-new` 新开。普通终端列全部任务，Agent 默认仅列本人，`board task ls --all` 查全部。
@@ -55,7 +59,7 @@ node .agents/skills/herdr-bots/scripts/bots.mjs resolve implementer --home . --c
 - **Owner 回应**　接手或收到 `[TASK_FOLLOWUP]`，无需即时答复的进展用 `board task reply --task-id <id> --message "进展"` 保持状态，阶段或最终交付用 `--result`。Owner 用 `--blocked` 升级。移交限当前 Owner，递增 `ownerEpoch`，有运行中 Worker 须 `--force`。
 - **回执**　按 `event_id` 加 `--ack <eventId>`，默认确认本轮前确证送达项。已读或派工仍需回应，切入后默认空闲 9 秒每项至多提醒一次。查 `/api/liveness` 的 `ownerTasks`。
 - **防停转**　Board 运行时，委派节点等待集（waiting set）空且持续空闲先收 `[HARNESS_NUDGE]`，再向上级发 `[STALLED]`。异常退出发 `[CRASHED]`，全组静止发 `[RUN_STALLED]`。前台 Board 退出或收到 SIGINT、SIGTERM 时恢复标签。
-- **投递**　收件人忙或有草稿时，`bots reply` 和 `bots send` 可返回 `queued`。保留 `id`，等待原投递完成。出现 `unknown` 时先核实未送达再重试。Ask 保持 `delivering`，跟进沿用原 Owner，确证离线才恢复会话。
+- **投递**　`bots reply`、`bots send` 与 Board 按目标共享 FIFO。忙碌或有草稿时，`queued` 保留 `id` 等待，Board 重启续投有效队列，同任务可分段合送。`unknown` 先核实未送达再重试。待处理只计 `open`，已答 `delivering` 到已归档或全部查看排队原因，投递异常单列。
 - **原生边界**　Codex 恒传 `--disable multi_agent`，Pi 排除原生 subagent 工具，AGY `PreToolUse` 拦截 `ask_question`、`schedule`、`IsDaemon` 为真的 `run_command` 与带 `ArtifactMetadata` 的写文件。
 
 ## 工作区与可选全局命令
@@ -69,7 +73,7 @@ npm install -g --install-links ./.agents/skills/herdr-bots
 bots --version
 ```
 
-卸载用 `npm uninstall -g herdr-bots`。[升级](skills/herdr-bots/references/install-and-setup.md#upgrades)时另行更新已选装的全局副本，新会话加载新规则，运行中的 Board 需择时重启。
+`npm uninstall -g herdr-bots` 卸载。[升级](skills/herdr-bots/references/install-and-setup.md#upgrades)须另行更新全局副本。
 
 `--install-links` 复制包，npm `-g` 不选择工作区。纯会话 `PATH` 首项 `runtime/bin-core/` 仅含 `bots`，保留可信 `runtime/bin/bots`。任务会话前置 `runtime/bin/` 双命令。跨 linked worktree 用 `runtime/bin-alt/<hash>/`。Windows 提供代码页无关的 `bots.cmd` 和 `herdr-bots-launcher.ps1`，不要手写启动器。
 
@@ -78,7 +82,7 @@ bots --version
 | 目的 | 预览 | 执行 |
 | --- | --- | --- |
 | 按范围执行 | `bots resolve implementer --cwd . --json` | `bots run implementer --cwd .` |
-| 协调单次委托 | `bots resolve coordinator --cwd . --json` | `bots run coordinator --cwd .` |
+| 协调 | `bots resolve coordinator` | `bots run coordinator` |
 | 创建 Bot | `bots init --help` | `bots init reviewer --mode ro --spawn false` |
 | 配置启动 | `bots config <bot> --json` / `bots config --role <team/role>` | `bots config --edit` |
 | 查看技能/工具 | `bots skills ls --json` / `bots tools ls --all --json` | `bots skills read <name>` / `bots tools run <name> --input <json>` |
@@ -101,13 +105,13 @@ bots --version
 
 - [安装与设置](skills/herdr-bots/references/install-and-setup.md)
 - [编写 Bot](skills/herdr-bots/references/authoring-bots.md)
-- [组队与首派](skills/herdr-bots/references/choosing-a-team.md) · [团队配置与异步交接](skills/herdr-bots/references/teams.md)
-- [Board 与任务](skills/herdr-bots/references/board.md)：Task Feed/Timeline、工作区页、文件与快捷启动、轻量终端 TUI、制品沙箱与安全。
-- [适配新 CLI](skills/herdr-bots/references/how-to-adapt-new-cli.md)：模块契约、权限、信任与验证。
+- [团队配置与异步交接](skills/herdr-bots/references/teams.md)
+- [Board 与任务](skills/herdr-bots/references/board.md)
+- [适配新 CLI](skills/herdr-bots/references/how-to-adapt-new-cli.md)
 - [Skill 总纲](skills/herdr-bots/SKILL.md) · [术语表](GLOSSARY.md) · [架构决策](docs/adr/) · [`bots --skill` 手册与范式](docs/PARADIGM.md)
 
 ## 开发
 
-用 `npm ci` 安装开发依赖，依次运行 `npm run typecheck`、`npm run build`、`npm test`、`npm run check:bundle`。构建后可用 `npm run test:only -- test/monorepo-bots-cli.test.ts` 复测。
+依次运行 `npm ci`、`npm run typecheck`、`npm run build`、`npm test`、`npm run check:bundle`。
 
 `packages/cli` 和 `packages/board` 分别基于 `packages/bots` 构建，仓根用 `npm run bots` 和 `npm run board`。离线验收用 `@earendil-works/pi-ai` 的 faux 模型，见 `test/support/pi-faux-*`。按 [AGENTS.md](AGENTS.md) 同步产物。[评测](.benchmark/README.md) · MIT。

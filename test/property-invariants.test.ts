@@ -7,6 +7,7 @@ import * as fc from "fast-check";
 import {
   addOwnerMessage, answerTaskAsk, createTaskRecord, openTaskAsk, planHandoffTaskRecord,
 } from "@herdr-bots/board/store";
+import { selectDeliveryBatch, type DeliveryCandidate } from "@herdr-bots/board/store/task-delivery";
 import { validatePassthroughArgs } from "@herdr-bots/bots/config";
 import { enforceStandaloneSpawn, launcherFiles, WINDOWS_LAUNCHER_HELPER } from "@herdr-bots/bots/runner";
 import { resolveToolsFromStack } from "@herdr-bots/bots/tools";
@@ -198,6 +199,42 @@ test("handoffs transfer sole authority and only unanswered Asks in the current t
     }
     while (pending.length) answer(0);
   }), { ...runs, examples: [[["ask", "handoff", "ask", "ask", 0, 1, "message", 0]]] });
+});
+
+test("dequeue keeps every active segment in order up to the first delivery fence", async () => {
+  const segment = fc.constantFrom("TASK_FOLLOWUP", "BOARD_REPLY", "RESULT", "BLOCKED");
+  const fence = fc.constantFrom("unknown", "handoff", "done", "other", "inactive", "ack", "target");
+  const current = { id: "a", title: "Review", status: "waiting", ownerEpoch: 3, target: "t1", active: true, pending: true } as const;
+  const attempt = { taskId: "a", ownerEpoch: 3, target: "t1", status: "queued", current } as const;
+  await fc.assert(fc.property(fc.array(segment, { maxLength: 24 }), fence, (kinds, reason) => {
+    const prefix = kinds.map((kind, i): DeliveryCandidate => {
+      const item = { ...attempt, id: `d${i}`, eventId: `e${i}` };
+      const body = `event_id=e${i} | body ${i}`;
+      return kind === "TASK_FOLLOWUP"
+        ? { ...item, kind, taskDir: "/a", message: `[TASK_FOLLOWUP] | task=a | task_dir=/a | ${body}` }
+        : { ...item, kind, message: `[${kind}] ${body}` };
+    });
+    const stop = { ...attempt, id: "stop", eventId: "end", kind: "RESULT", message: "private" } as const;
+    const barriers: Record<typeof reason, DeliveryCandidate> = {
+      unknown: { ...stop, status: "unknown" }, handoff: { ...stop, ownerEpoch: 2 },
+      done: { ...stop, current: { ...current, status: "done" } },
+      other: { ...stop, taskId: "b", current: { ...current, id: "b" } },
+      inactive: { ...stop, current: { ...current, active: false } },
+      ack: { ...stop, current: { ...current, pending: false } }, target: { ...stop, target: "t2" },
+    };
+    const batch = selectDeliveryBatch([...prefix, barriers[reason], { ...stop, id: "later", message: "suffix" }]);
+    if (!prefix.length) {
+      if (reason === "inactive") assert.equal(batch?.kind, "digest");
+      else if (reason === "other") assert.deepEqual(batch, { kind: "send", count: 1, message: "private" });
+      else assert.equal(batch, undefined);
+      return;
+    }
+    assert.ok(batch?.kind === "send");
+    assert.equal(batch.count, prefix.length);
+    assert.doesNotMatch(batch.message, /private|suffix/);
+    assert.deepEqual([...batch.message.matchAll(/event_id=(\w+) \| body (\d+)/g)].map(match => [match[1], Number(match[2])]),
+      prefix.map((item, i) => [item.eventId, i]));
+  }), runs);
 });
 
 const priority = ["cwd", "repo", "bot", "team", "role"] as const;

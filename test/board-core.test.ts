@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { answersFromPairs, parseFieldSpec, validateAnswers, validateFields } from "@herdr-bots/protocol/fields";
 import {
-  canonicalizeFiles, createBoardItem, formatBoardReply, readBoardItem,
+  boardPaths, canonicalizeFiles, createBoardItem, formatBoardReply, readBoardItem,
   saveBoardAnswers, tokenUrlFor, tryDeliverBoardItem,
 } from "@herdr-bots/board/store";
 import { createBoardServer } from "@herdr-bots/board/server";
@@ -174,10 +174,6 @@ test("board ask creates an atomic card and explains the next step when the board
   const ref = join(root, "result.md");
   writeFileSync(ref, "# Result\n");
   const nodeOnly = dirname(process.execPath);
-  const itemFileFor = (stdout: string) => {
-    const id = JSON.parse(stdout).id as string;
-    return join(home, ".herdr-bots", "runtime", "board", "items", `${id}.json`);
-  };
   const run = runCli([
     "ask", "--home", home, "--title", "Approve release", "--summary", "Check the summary",
     "--scope", "release-1", "--reply-to", "t-reply",
@@ -199,10 +195,10 @@ test("board ask creates an atomic card and explains the next step when the board
   assert.equal(payload.item.status, "open");
   assert.equal(payload.item.fields.length, 5);
   assert.deepEqual(payload.item.files, [realpathSync(ref)]);
-  const itemFile = itemFileFor(run.stdout);
+  const itemFile = boardPaths(home).database;
   assert.equal(existsSync(itemFile), true);
   if (process.platform !== "win32") assert.equal(statSync(itemFile).mode & 0o777, 0o600);
-  assert.equal(JSON.parse(readFileSync(itemFile, "utf8")).id, payload.id);
+  assert.equal(readBoardItem(home, payload.id).id, payload.id);
 
   const textRun = runCli([
     "ask", "--home", home, "--title", "Text output question", "--reply-to", "t-reply",
@@ -437,7 +433,8 @@ test("an old live lock protects claim publication and an uncertain Ask stays clo
   fake.update(state => state.terminals.push({ address: "t1", state: "live", status: "idle", draftFile }));
   const item = createBoardItem({ home, title: "Test", replyTo: "t1", fields: [parseFieldSpec("ok:boolean:OK")], env });
   saveBoardAnswers(home, item.id, { ok: true });
-  const lock = join(home, ".herdr-bots", "runtime", "board", "items", item.id + ".deliver.lock");
+  mkdirSync(boardPaths(home).itemsDir, { recursive: true });
+  const lock = join(boardPaths(home).itemsDir, item.id + ".deliver.lock");
   writeFileSync(lock, JSON.stringify({ pid: process.pid, at: Date.now() - 360_000 }));
   assert.equal(tryDeliverBoardItem(home, item.id, { env }).delivery.id, undefined);
   assert.equal(fake.logs().length, 0);

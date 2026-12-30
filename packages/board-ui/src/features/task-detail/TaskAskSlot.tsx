@@ -1,6 +1,8 @@
 import { useLayoutEffect, useState } from "preact/hooks";
 import type { TaskTimelineEvent, TaskRecord } from "../../entities/task/types.js";
 import type { BoardItem } from "../../entities/ask-item/types.js";
+import type { TerminalView } from "../../entities/terminal/types.js";
+import { AskDeliveryInfo } from "../../entities/ask-item/ui.js";
 import { validateAskAnswers, type DraftMap, type ErrorMap } from "../../entities/ask-item/model.js";
 import { BADGE_BASE, BADGE_TONES, BTN_BASE, BTN_DEFAULT, BTN_SM } from "../../shared/ui/classes.js";
 import { Dot } from "../../shared/ui/Dot.js";
@@ -33,6 +35,7 @@ function deliveryState(item: BoardItem): string {
 export function TaskAskSlot({
   event,
   item,
+  terminals,
   sseConnected,
   onItemUpdated,
   onTaskUpdated,
@@ -41,6 +44,7 @@ export function TaskAskSlot({
 }: {
   event: Extract<TaskTimelineEvent, { kind: "ask" }>;
   item: BoardItem | null;
+  terminals: TerminalView[];
   sseConnected: boolean;
   onItemUpdated: (item: BoardItem) => void;
   onTaskUpdated: (task: TaskRecord) => void;
@@ -202,7 +206,7 @@ export function TaskAskSlot({
             </div>
             <div class="flex flex-wrap items-center justify-between gap-2 text-[12px] text-ink-secondary">
               <span>
-                目标终端 <strong class="font-mono">{delivery.target || item.replyTo || "-"}</strong> · 尝试 {delivery.attempts ?? 0} 次
+                <AskDeliveryInfo item={item} terminals={sseConnected ? terminals : []} />
               </span>
               {canRetry ? (
                 <button

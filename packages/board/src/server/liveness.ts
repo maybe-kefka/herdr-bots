@@ -1,7 +1,10 @@
+import { createHash } from "node:crypto";
+import { deliveryStatus, enqueueDelivery } from "../store/sqlite.js";
+import { withTaskLocks } from "../store/task-storage.js";
 import { pendingTerminalDeliveries } from "@herdr-bots/hc/delivery";
 import { hcRunAsync, parseHcCliResult } from "@herdr-bots/hc/cli";
 import type { BoardItem } from "../store/types.js";
-import { OwnerNudges } from "./liveness-owner.js";
+import { OwnerNudges, publishNudge } from "./liveness-owner.js";
 import { formatRunStalled, RunStallTracker } from "./liveness-run.js";
 import {
   candidateFor,
@@ -261,12 +264,30 @@ export class BoardLivenessEngine {
     return notices;
   }
 
+  private async send(notice: Notice, signal: AbortSignal) {
+    const { target, text, node } = notice;
+    const homes = this.getWorkspaces();
+    const home = homes.find(path => path === node.labels.home) ?? homes[0];
+    if (notice.kind !== "nudge" || !home) {
+      const sent = await hcRunAsync(["send", "--json", target, "--", text], { env: this.env, signal });
+      return parseHcCliResult(sent).error;
+    }
+    const id = "agent-" + createHash("sha256").update(notice.key).digest("hex");
+    const status = await withTaskLocks(home, [], () => {
+      const previous = deliveryStatus(home, id);
+      if (!previous) enqueueDelivery(home, id, { target, message: text, context: { kind: "agentNudge", inbox: notice.inboxSeq } });
+      return previous;
+    }, signal);
+    if (status === "delivered" || signal.aborted) return null;
+    const result = await publishNudge(home, this.env, target, id, signal);
+    return result.status === "delivered" || result.status === "queued" ? null : result.error;
+  }
+
   private async deliver(notice: Notice): Promise<void> {
-    const { node, target, text, key, label, value } = notice;
+    const { node, target, key, label, value } = notice;
     const { signal } = this.controller;
-    const sent = await hcRunAsync(["send", "--json", target, "--", text], { env: this.env, signal });
+    const error = await this.send(notice, signal);
     if (signal.aborted) return;
-    const { error } = parseHcCliResult(sent);
     if (error) {
       this.failed.set(key, node.address);
       this.recordFailure(notice, target, error);

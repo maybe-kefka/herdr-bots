@@ -4,8 +4,16 @@ import { globSync, readFileSync } from "node:fs";
 // Select the in-process cases from mixed suites. Live hc, CLI bundles and servers stay outside the run.
 const suites = {
   "board-hc-framed": ["frame encoder/decoder"],
+  "board-sqlite": [
+    "store migration: ", "first open after archive interruption", "verification failure rolls back",
+    "changed metadata with the same identity",
+  ],
   "subject-contract": ["inspectContextSubjectDir"],
   "unified-config": ["unified config inherits", "config requires scoped"],
+  "task-delivery-batch": [
+    "mixed input preserves", "consecutive follow-ups compact", "only the latest active reminder",
+    "inactive tasks share", "only a live, pending attempt",
+  ],
   "task-timeline-model": ["a resident owner gets", "per-task owners and bound"],
   "task-worker-blocks": ["the last answer", "replacement and Owner", "late Worker reports", "handoff fences", "only a formal Owner"],
 };

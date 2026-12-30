@@ -1,10 +1,15 @@
+import { isDeepStrictEqual } from "node:util";
 import { observeTask, type TraceSnapshot } from "../store/task-trace.js";
 import { withLaunchReceipt } from "../store/task-ack.js";
 import { commitTask, withTaskLocks } from "../store/task-storage.js";
 import { hcRunAsync } from "@herdr-bots/hc/cli";
 import type { BoardTerminalView } from "@herdr-bots/protocol/terminal-types";
-import { currentTaskOwner, isTaskTerminalOutputVisible, type TaskRecord } from "@herdr-bots/protocol/tasks";
-import { alreadyRecordedFailure, appendOwnerLaunchFailure, isRecord, listTasks } from "../store/index.js";
+import {
+  activeTaskWorkers, currentTaskOwner, isTaskTerminalOutputVisible, type TaskRecord, type TaskWorkerRole,
+} from "@herdr-bots/protocol/tasks";
+import { alreadyRecordedFailure, appendOwnerLaunchFailure, archiveWorkers, isRecord, listTasks } from "../store/index.js";
+
+const WORKER_LAUNCH_GRACE_MS = 2000;
 
 const ANSI_PATTERN = /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|\x1b\\)|[@-Z\\-_])/g;
 
@@ -48,19 +53,49 @@ export async function syncTaskOwnerDeliveries(options: {
   hcEnabled: boolean;
   pending: Set<string>;
   signal: AbortSignal;
+  isCurrent(): boolean;
+  confirmWorkerExit(id: string): Promise<boolean>;
+  retry(delay: number): void;
 }): Promise<TaskRecord[]> {
   const byAddress = new Map<string, BoardTerminalView>();
   for (const view of options.terminals) {
     byAddress.set(view.address, view);
   }
+  const cutoff = Date.now() - WORKER_LAUNCH_GRACE_MS;
   const updated: TaskRecord[] = [];
   for (const task of listTasks(options.home)) {
-    if (options.signal.aborted) break;
-    if (observeTask(task, options.trace) !== task) {
+    if (options.signal.aborted || !options.isCurrent()) break;
+    const ended = new Map<string, TaskWorkerRole>();
+    for (const worker of task.status === "done" ? [] : activeTaskWorkers(task)) {
+      const id = worker.terminalId;
+      if (!id || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(id) || worker.endedAt) continue;
+      const view = byAddress.get(id);
+      if (view && view.state !== "finished") continue;
+      const assigned = Date.parse(worker.assignedAt);
+      if (!Number.isFinite(assigned)) continue;
+      if (assigned > cutoff || (!view && !await options.confirmWorkerExit(id))) {
+        // Unified subscriptions stop polling and may receive no further events.
+        options.retry(WORKER_LAUNCH_GRACE_MS);
+        continue;
+      }
+      ended.set(worker.id, worker);
+    }
+    if (options.signal.aborted || !options.isCurrent()) break;
+    const observed = observeTask(task, options.trace);
+    if (ended.size || observed !== task) {
       try {
-        updated.push(await withTaskLocks(options.home, task.id, held => commitTask(options.home, task,
-          current => observeTask(current, options.trace), held), options.signal));
-      } catch { /* Retry on the next snapshot if a handoff races this observation. */ }
+        const next = await withTaskLocks(options.home, task.id, held => {
+          if (!options.isCurrent()) return null;
+          return commitTask(options.home, task, current => {
+            const reconciled = current.status === "done" || !ended.size ? current :
+              archiveWorkers(current, worker => isDeepStrictEqual(ended.get(worker.id), worker));
+            // A binding created during the lookup was never part of this snapshot.
+            return observed !== task && isDeepStrictEqual(current.roles, task.roles)
+              ? observeTask(reconciled, options.trace) : reconciled;
+          }, held);
+        }, options.signal);
+        if (next) updated.push(next);
+      } catch { options.retry(WORKER_LAUNCH_GRACE_MS); }
     }
     if (task.status === "done") continue;
     let owner;

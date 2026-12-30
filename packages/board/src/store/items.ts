@@ -1,15 +1,16 @@
+import type { TerminalReceipt } from "@herdr-bots/hc/delivery";
 import { randomBytes } from "node:crypto";
-import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { extname, join, resolve } from "node:path";
+import { readFileSync, realpathSync, statSync } from "node:fs";
+import { extname, resolve } from "node:path";
 import {
   BOARD_IMAGE_PREVIEW_LIMIT, BOARD_PREVIEW_LIMIT, type BoardField, type BoardItem,
 } from "./types.js";
-import {
-  atomicWriteJson, boardItemAnswerLock, boardItemFile, boardPaths, canonicalizeFiles, isDirectory, readJsonFile,
-} from "./paths.js";
+import { boardItemFile, canonicalizeFiles } from "./paths.js";
+import { boardTransaction, enqueueDelivery, readRecord, records, writeRecord } from "./sqlite.js";
+import { validItem } from "./command-response.js";
 import { validateAnswers, validateFields } from "@herdr-bots/protocol/fields";
 import { ARTIFACT_ID_PATTERN, readArtifactOrNull } from "./artifacts.js";
-import { acquireFileLock } from "./file-lock.js";
+import { readTaskOrNull } from "./task-storage.js";
 import { isTaskId } from "@herdr-bots/protocol/tasks";
 
 export function createBoardItem(options: {
@@ -61,7 +62,7 @@ export function createBoardItem(options: {
       attempts: 0,
     },
   };
-  atomicWriteJson(boardItemFile(home, id), item, 0o600);
+  writeRecord(home, "items", id, item);
   return item;
 }
 
@@ -80,22 +81,14 @@ function normalizeArtifactRefs(home: string, raw: unknown): string[] | undefined
 }
 
 export function listBoardItems(home: string): BoardItem[] {
-  const dir = boardPaths(home).itemsDir;
-  if (!isDirectory(dir)) return [];
-  const items: BoardItem[] = [];
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
-    const parsed = readJsonFile<BoardItem>(join(dir, entry.name));
-    if (!parsed || typeof parsed.id !== "string" || typeof parsed.title !== "string") continue;
-    items.push(parsed);
-  }
+  const items = records(home, "items").filter(validItem);
   return items.sort((a, b) => (b.createdAt.localeCompare(a.createdAt)) || a.id.localeCompare(b.id));
 }
 
 export function readBoardItem(home: string, id: string): BoardItem {
-  const file = boardItemFile(home, id);
-  const parsed = readJsonFile<BoardItem>(file);
-  if (!parsed || typeof parsed.id !== "string") throw new Error(`Board item not found: ${id}`);
+  boardItemFile(home, id);
+  const parsed = readRecord(home, "items", id);
+  if (!validItem(parsed) || parsed.id !== id) throw new Error(`Board item not found: ${id}`);
   return parsed;
 }
 
@@ -227,7 +220,8 @@ export function readBoardFileRaw(home: string, id: string, path: string): BoardF
 
 export function writeBoardItem(home: string, item: BoardItem): BoardItem {
   const next = { ...item, updatedAt: new Date().toISOString() };
-  atomicWriteJson(boardItemFile(home, next.id), next, 0o600);
+  boardItemFile(home, next.id);
+  writeRecord(home, "items", next.id, next);
   return next;
 }
 
@@ -250,17 +244,36 @@ export function formatBoardReply(item: BoardItem): string {
   return parts.join(" | ");
 }
 
+export function finishAnswer(home: string, item: BoardItem, receipt: TerminalReceipt): BoardItem {
+  const now = new Date().toISOString();
+  const delivery = {
+    id: receipt.id, target: receipt.target || item.delivery.target,
+    attempts: item.delivery.attempts + 1, lastAttemptAt: now, outcome: receipt.status,
+  };
+  return writeBoardItem(home, {
+    ...item,
+    delivery: receipt.status === "delivered"
+      ? { ...delivery, status: "delivered", deliveredAt: receipt.deliveredAt ?? now }
+      : { ...delivery, status: "delivery_failed", error: receipt.error },
+  });
+}
+
+export function queueAnswer(home: string, item: BoardItem, target: string, id = `ask-${item.id}-${item.delivery.attempts}`) {
+  const task = item.taskId ? readTaskOrNull(home, item.taskId) : null;
+  const event = task?.timeline.find(entry => entry.kind === "ask" && entry.itemId === item.id);
+  enqueueDelivery(home, id, {
+    kind: "ask", target, message: formatBoardReply(item), context: { askId: item.id },
+    taskId: item.taskId, ownerEpoch: task?.ownerEpoch, eventId: event?.id,
+  });
+}
+
 export function saveBoardAnswers(
   home: string,
   id: string,
   rawAnswers: unknown,
   options: { noSend?: boolean } = {},
 ): BoardItem {
-  const release = acquireFileLock(boardItemAnswerLock(home, id));
-  if (!release) {
-    throw Object.assign(new Error(`Board item ${id} is already being answered`), { statusCode: 409 });
-  }
-  try {
+  return boardTransaction(home, () => {
     const item = readBoardItem(home, id);
     if (item.status !== "open") {
       throw Object.assign(new Error(`Board item ${id} is already answered`), { statusCode: 409 });
@@ -278,8 +291,7 @@ export function saveBoardAnswers(
         attempts: item.delivery?.attempts ?? 0,
       },
     };
+    if (!options.noSend && next.delivery.target) queueAnswer(home, next, next.delivery.target);
     return writeBoardItem(home, next);
-  } finally {
-    release();
-  }
+  });
 }

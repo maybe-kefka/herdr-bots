@@ -1,9 +1,14 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { appendFileSync, cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync, cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync,
+  rmSync, symlinkSync, utimesSync, writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import test, { type TestContext } from "node:test";
+import { addUserFollowup, boardPaths, boardTransaction, createTaskRecord, migrateBoard, writeTask } from "@herdr-bots/board/store";
 
 const runtime = ".herdr-bots/runtime";
 const packageRoot = join(import.meta.dirname, "..");
@@ -63,6 +68,71 @@ test("harvest-records proposes read-only scratch and Board cursors and resumes a
   assert.equal(JSON.parse(readFileSync(watermark, "utf8")).tasks[task.id].lastEventId, "e1");
   commit(second);
   assert.equal(scan().digest, "");
+});
+
+function reviewTask(home: string, workspace = home) {
+  return createTaskRecord({
+    home, title: "Review", prompt: "legacy diagnosis", workspace, cwd: workspace, source: "cli",
+    owner: { name: "supervisor", workspace, session: "resident" },
+  });
+}
+
+test("Board migration keeps the JSON source and event cursor without writing or rescanning legacy records", t => {
+  const { home, write, scan, commit, watermark } = fixture(t);
+  const task = reviewTask(fixture(t).home, home);
+  const { dir, database } = boardPaths(home);
+  const source = `${runtime}/board/tasks/${task.id}/task.json`;
+  const legacy = write(source, JSON.stringify(task));
+  const first = scan();
+  assert.match(first.digest, /legacy diagnosis/);
+  assert.equal(existsSync(database), false);
+  commit(first);
+  migrateBoard(home);
+  assert.equal(existsSync(legacy), false);
+  const followup = addUserFollowup(task, "verified resolution", { delivery: "delivered" });
+  writeTask(home, followup.task);
+  write(`${runtime}/board/tasks/leftover/task.json`, "invalid legacy record");
+  const before = readdirSync(dir, { recursive: true });
+  const bytes = readFileSync(database);
+  const second = scan();
+  assert.ok(second.digest.startsWith(`${source} Review`));
+  assert.match(second.digest, /verified resolution/);
+  assert.doesNotMatch(second.digest, /legacy diagnosis/);
+  assert.equal(second.nextWatermark.tasks[task.id].lastEventId, followup.eventId);
+  assert.deepEqual(JSON.parse(readFileSync(watermark, "utf8")), first.nextWatermark);
+  assert.deepEqual(readFileSync(database), bytes);
+  assert.deepEqual(readdirSync(dir, { recursive: true }), before);
+  commit(second);
+  assert.equal(scan().digest, "");
+});
+
+test("a live WAL timeline resumes across the digest limit with the same task source", t => {
+  const { home, scan, commit } = fixture(t);
+  let task = reviewTask(home);
+  commit(scan());
+  const db = new DatabaseSync(boardPaths(home).database);
+  try {
+    db.exec("BEGIN; SELECT id FROM tasks"); // Keep new commits in the WAL.
+    for (let i = 0; i < 55; i++) {
+      task = addUserFollowup(task, `update #${i} ` + "x".repeat(1000), { delivery: "delivered" }).task;
+    }
+    writeTask(home, task);
+    const first = scan();
+    assert.deepEqual(first.overflow, [`${runtime}/board/tasks/${task.id}/task.json`]);
+    assert.ok(Buffer.byteLength(first.digest) <= 48000);
+    commit(first);
+    const second = scan();
+    assert.deepEqual(second.overflow, []);
+    assert.equal(second.nextWatermark.tasks[task.id].lastEventId, task.timeline.at(-1)?.id);
+    assert.deepEqual((first.digest + second.digest).match(/update #\d+/g), Array.from({ length: 55 }, (_, i) => `update #${i}`));
+  } finally { db.close(); }
+});
+
+test("Board rows cannot supply evidence under a different task's watermark", t => {
+  const { home, scan } = fixture(t);
+  reviewTask(home);
+  boardTransaction(home, db => db.exec("UPDATE tasks SET id='different-task'"));
+  assert.throws(() => scan(), { stdout: /Invalid Board task identity/ });
 });
 
 const session = "teams/iteration/worker/run.jsonl";
@@ -223,6 +293,28 @@ test("harvest-records rejects hard links to another workspace's records and wate
     assert.throws(() => scan(), { stdout: /Linked harvest source/ }, source);
     rmSync(local);
   }
+});
+
+test("harvest-records rejects linked Board databases and SQLite sidecars before opening them", t => {
+  const { home, scan } = fixture(t);
+  const { database } = boardPaths(home);
+  migrateBoard(home);
+  const foreign = fixture(t).write("foreign", "private");
+  for (const suffix of ["-wal", "-shm", "-journal", ""]) {
+    if (!suffix) rmSync(database);
+    linkSync(foreign, database + suffix);
+    assert.throws(() => scan(), { stdout: /Linked harvest source/ }, database + suffix);
+    rmSync(database + suffix);
+  }
+});
+
+test("harvest-records leaves an orphan WAL for Board recovery without creating shared memory", t => {
+  const { home, scan } = fixture(t);
+  const { database } = boardPaths(home);
+  migrateBoard(home);
+  writeFileSync(`${database}-wal`, "incomplete");
+  assert.throws(() => scan(), { stdout: /requires recovery/ });
+  assert.equal(existsSync(`${database}-shm`), false);
 });
 
 test("a live Board timeline advances even if the filesystem stamp repeats", t => {

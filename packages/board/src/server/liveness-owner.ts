@@ -1,13 +1,14 @@
 import { createHash } from "node:crypto";
-import { existsSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { hcGetTerminalAsync, hcRunAsync, parseHcCliResult } from "@herdr-bots/hc/cli";
-import { pendingTerminalDeliveries } from "@herdr-bots/hc/delivery";
+import { existsSync } from "node:fs";
+import { basename, join } from "node:path";
+import { hcGetTerminalAsync } from "@herdr-bots/hc/cli";
+import { pendingTerminalDeliveries, readTerminalDelivery, waitForTerminalDeliveryAsync } from "@herdr-bots/hc/delivery";
 import { currentTaskOwner } from "@herdr-bots/protocol/tasks";
 import {
-  atomicWriteJson, boardTaskDir, claimTaskDigest, invalidateTaskContext, isRecord, listBoardItems, listTasks,
+  boardTaskDir, enqueueDelivery, isRecord, listBoardItems, listTasks, publishDeliveries, withTaskLocks,
   pendingEvents, readJsonFile, readTaskOrNull, taskDigestRow, type BoardItem, type DigestNotice,
 } from "../store/index.js";
+import { deliveryStatus } from "../store/sqlite.js";
 import { isIdleStatus, referencesTerminal, toTerminal, type LivenessTerminal } from "./liveness-state.js";
 
 export const DEFAULT_OWNER_IDLE_DEBOUNCE_MS = 9000;
@@ -27,17 +28,6 @@ interface OwnerNotice extends OwnerEvent {
   home: string;
   since: number;
   marker: string;
-}
-
-const DIGEST_TITLE_LIMIT = 80;
-
-function digestText(rows: DigestNotice["rows"]): string {
-  const header = "[TASK_DIGEST] Use board task use <task_id> to read the pending input.";
-  return [header, ...rows.map(row => {
-    const title = Array.from(row.title.replace(/[\s\p{Cc}]+/gu, " ").trim()).slice(0, DIGEST_TITLE_LIMIT).join("");
-    const types = [...new Set(row.inputs.map(event => event.kind))].join(",");
-    return `task_id=${row.taskId} | title=${JSON.stringify(title)} | count=${row.inputs.length} | types=${types}`;
-  })].join("\n");
 }
 
 interface OwnerSnapshot {
@@ -85,6 +75,16 @@ function isCurrent(notice: OwnerNotice, items: BoardItem[]): boolean {
     && !taskDigestRow(notice.home, task, { items: listBoardItems(notice.home) });
 }
 
+export async function publishNudge(home: string, env: NodeJS.ProcessEnv, target: string, id: string, signal: AbortSignal) {
+  publishDeliveries(home, env, { target, until: id, nudgeSignal: signal });
+  while (!signal.aborted) {
+    const result = await waitForTerminalDeliveryAsync(home, id, 100);
+    if (result.status !== "queued") return result;
+  }
+  // Give the holder time to reap hc and record an ambiguous send without blocking stop on a busy FIFO.
+  return waitForTerminalDeliveryAsync(home, id, 1000);
+}
+
 export class OwnerNudges {
   private tracking = new Map<string, OwnerDiagnostic>();
   private latest: OwnerSnapshot = { terminals: [], items: [], targets: new Set() };
@@ -116,7 +116,7 @@ export class OwnerNudges {
           const digest = createHash("sha256").update(eventId).digest("hex");
           const marker = join(boardTaskDir(home, task.id), `nudge-${digest}`);
           const entry = { eventId, reason, taskId: task.id, epoch: task.ownerEpoch, target };
-          const status: OwnerDiagnostic = row ? { ...entry, state: "digest" } : this.observe(marker, entry, now);
+          const status: OwnerDiagnostic = row ? { ...entry, state: "digest" } : this.observe(marker, { ...entry, home }, now);
           next.set(marker, status);
           if (status.state === "idle" && now - status.since >= this.debounceMs) {
             notices.push({ ...entry, marker, home, since: status.since });
@@ -133,9 +133,18 @@ export class OwnerNudges {
     return [...digests, ...notices];
   }
 
-  private observe(marker: string, entry: OwnerEvent, now: number): OwnerDiagnostic {
+  private observe(marker: string, { home, ...entry }: OwnerEvent & { home: string }, now: number): OwnerDiagnostic {
     const last = this.tracking.get(marker);
-    if (last && ["sending", "nudged", "unknown", "failed"].includes(last.state)) return last;
+    if (last && ["nudged", "unknown", "failed"].includes(last.state)) return last;
+    const id = basename(marker);
+    const status = deliveryStatus(home, id);
+    if (status === "queued") return { ...entry, state: "sending" };
+    if (status === "delivered") return { ...entry, state: "nudged" };
+    if (status) {
+      const result = readTerminalDelivery(home, id);
+      return { ...entry, state: status === "unknown" ? "unknown" : "failed",
+        error: "error" in result ? result.error : "Missing hc send confirmation" };
+    }
     if (existsSync(marker)) return { ...entry, ...receipt(marker) };
     const { terminals, targets } = this.latest;
     const node = terminals.find(node => node.address === entry.target);
@@ -169,14 +178,8 @@ export class OwnerNudges {
     const { senders, targets } = pendingTerminalDeliveries(homes);
     const node = toTerminal(raw, senders);
     if (node.kind !== "agent" || waitReason(node, this.latest.terminals, targets)) return;
-    const claim = await claimTaskDigest(notice, signal);
-    if (!claim) return;
-    const guard = node.status === "idle" ? ["--if", "idle"] : [];
-    const sent = await hcRunAsync(["send", "--json", ...guard, target, "--", digestText(claim.rows)], { env, signal });
-    const { error, errorKind, result } = parseHcCliResult(sent);
-    if (!error && isRecord(result)) claim.finish("delivered");
-    else if (!sent.error && errorKind) claim.finish("refused");
-    else claim.finish("unknown");
+    const ids = publishDeliveries(home, env, { target, digest: true });
+    if (ids.length) await waitForTerminalDeliveryAsync(home, ids.at(-1)!);
   }
 
   async deliver(notice: OwnerNotice | DigestNotice, env: NodeJS.ProcessEnv, signal: AbortSignal): Promise<void> {
@@ -193,23 +196,20 @@ export class OwnerNudges {
       const node = this.ready(notice, raw);
       if (!node) return;
       const tracking = { taskId, target, reason, eventId: notice.eventId, epoch: notice.epoch };
-      // Claim before hc send. An interrupted send can have reached the terminal even without a receipt.
-      writeFileSync(marker, "{}", { flag: "wx", mode: 0o600 });
+      const id = basename(marker);
+      const { home, epoch: ownerEpoch, eventId } = notice;
+      const queued = await withTaskLocks(home, taskId, () => {
+        if (deliveryStatus(home, id) || !isCurrent(notice, this.latest.items)) return false;
+        enqueueDelivery(home, id, { target, message: text, context: { kind: "nudge", taskId, eventId, ownerEpoch } });
+        return true;
+      }, signal);
+      if (!queued || signal.aborted) return;
       this.tracking.set(marker, { ...tracking, state: "sending" });
-      const guard = node.status === "idle" ? ["--if", "idle"] : [];
-      const sent = await hcRunAsync(["send", "--json", ...guard, target, "--", text], { env, signal });
-      const { error, errorKind, result } = parseHcCliResult(sent);
-      if (errorKind === "status_mismatch") {
-        rmSync(marker, { force: true });
-        this.tracking.delete(marker);
-        return;
-      }
-      const outcome: Receipt = error && errorKind ? { state: "failed", error }
-        : isRecord(result) ? { state: "nudged" }
-        : { state: "unknown", error: error ?? "Missing hc send confirmation" };
-      atomicWriteJson(marker, outcome);
-      if (outcome.state === "nudged") invalidateTaskContext(notice.home, target, taskId);
-      if (this.tracking.has(marker)) this.tracking.set(marker, { ...tracking, ...outcome });
+      const result = await publishNudge(home, env, target, id, signal);
+      if (!this.tracking.has(marker) || result.status === "queued") return;
+      const outcome: Receipt = result.status === "delivered" ? { state: "nudged" }
+        : { state: result.status === "unknown" ? "unknown" : "failed", error: result.error };
+      this.tracking.set(marker, { ...tracking, ...outcome });
     } catch (error) {
       const entry = this.tracking.get(marker);
       if (entry) this.tracking.set(marker, { ...entry, state: "failed", error: String(error) });

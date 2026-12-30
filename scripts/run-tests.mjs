@@ -9,11 +9,13 @@ const serial = new Set([
   "board-tui-smoke.test.ts", // Drives interactive hc terminals.
   "board-server.test.ts", // Streams a live hc session through the Board.
   "pi-faux-boundaries.test.ts", // Exercise live hc launch, delivery and cleanup across faux sessions.
+  "pi-faux-durable-e2e.test.ts",
   "pi-faux-liveness.test.ts",
   "pi-faux-mesh.test.ts",
   "pi-faux-scenarios.test.ts",
   "pi-faux-tasks-e2e.test.ts",
   "collab-e2e.test.ts", // Mutates labels and closes live terminal trees.
+  "exec-faux-lifecycle.test.ts", // Drives a live faux parent and its hc jobs.
   "exec-jobs-hc.test.ts", // Checks job notices and daemon-side auto-removal.
   "exec-stop.test.ts", // Stops a live job and checks SIGKILL grace and hc probe lock timing.
   "launch-config.test.ts", // Runs and inspects a background command through hc.

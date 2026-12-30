@@ -4,8 +4,10 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { pathToFileURL } from "node:url";
 import { setupHome } from "@herdr-bots/bots/runner";
 import { PACKAGE_ROOT, type SessionPromptProfile } from "@herdr-bots/bots/workspace";
+import { withRelativeManualLinks } from "./support/manual-links.ts";
 
 const cli = join(PACKAGE_ROOT, "skills/herdr-bots/scripts/bots.mjs");
 const direct: SessionPromptProfile = {
@@ -66,9 +68,20 @@ test("delegates report to the starter and only authorized roles see launch comma
 test("--skill --all restores the same full manual in and out of a session", () => {
   const full = manual();
   assert.ok(full.includes("bots run") && full.includes("bots reply"));
-  assert.doesNotMatch(full, collaboration);
+  assert.doesNotMatch(withRelativeManualLinks(full), collaboration);
   assert.equal(manual(undefined, "--all"), full);
   assert.equal(manual(direct, "--all"), full);
+});
+
+test("manual isolation ignores only the repository URL prefix in link destinations", () => {
+  const root = pathToFileURL(PACKAGE_ROOT).href;
+  const prose = `See ${root}/guide.md and [other](${root}-other/guide.md).`;
+  assert.equal(withRelativeManualLinks(prose), prose);
+  for (const [label, target] of [["board", "guide.md"], ["guide", "board/tasks.md"], ["guide", "guide.md#board"]]) {
+    const link = withRelativeManualLinks(`[${label}](${root}/${target})`);
+    assert.equal(link, `[${label}](${target})`);
+    assert.match(link, collaboration);
+  }
 });
 
 test("manual flags reject commands, extra flags, repetitions and passthrough", () => {

@@ -95,7 +95,7 @@ function parseAttachmentUploads(raw: unknown): TaskAttachmentUpload[] {
 
 // 任务持久事实、所有权与跟进 API：与 board task CLI 共享同一存储和状态机。
 export abstract class BoardServerTaskRoutes extends BoardServerWorkspaceRoutes {
-  protected readonly transcripts = new TranscriptStore(this.options.sessionProvider);
+  protected readonly transcripts = new TranscriptStore(this.options.sessionProvider, this.home);
 
   protected taskCatalogInput(): TaskHandlerCatalogInput {
     const snapshot = this.registry.snapshot();

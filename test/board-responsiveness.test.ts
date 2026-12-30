@@ -4,7 +4,7 @@ import { renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { createBoardItem } from "@herdr-bots/board/store";
+import { answerBoardItemEntry, createBoardItem, createTaskRecord, listDeliveries, readBoardItem } from "@herdr-bots/board/store";
 import { callJson, localFixture, startServer } from "./support/task-handoff.ts";
 
 function gatedFixture(t: TestContext) {
@@ -91,11 +91,43 @@ for (const command of ["send", "label"]) {
   });
 }
 
+test("stop isolates held agent and Owner nudges from an unrelated durable answer", async t => {
+  const { home, controller, fake, waiting, release } = await slowBoard(t, "send");
+  fake.update(state => state.terminals.push({
+    address: "resident", cwd: home, state: "live", status: "idle", labels: { kind: "agent" },
+  }));
+  createTaskRecord({
+    home, title: "Silent event", workspace: home, cwd: home, source: "board",
+    owner: { name: "supervisor", workspace: home, session: "resident", terminalId: "resident" },
+  });
+  await eventually(() => waiting().length === 2, "Owner nudge");
+  const nudges = waiting();
+  assert.ok(nudges[1].args.includes("resident"));
+  const item = createBoardItem({ home, title: "Still pending", replyTo: "owner" });
+  answerBoardItemEntry(home, item.id, {});
+  controller.processDeliveries();
+  try {
+    await eventually(() => waiting().length === 3, "independent answer");
+    const answer = waiting()[2];
+    assert.ok(answer.args.includes("owner"));
+    await delay(450); // The Owner nudge must outlive the foreground receipt window.
+    await controller.stop();
+    for (const nudge of nudges) assert.throws(() => process.kill(nudge.pid, 0), { code: "ESRCH" });
+    assert.equal(process.kill(answer.pid, 0), true);
+    assert.deepEqual(listDeliveries(home, "unknown").map(row => row.target).sort(), ["resident", "worker-0"]);
+  } finally { release(); }
+  await eventually(() => readBoardItem(home, item.id).delivery.status === "delivered", "durable answer");
+});
+
 test("repeated checks cap concurrent notices, recheck overflow and deliver each input round once", async t => {
   const { fake, waiting, release } = await slowBoard(t, "send", 7);
   await eventually(() => waiting().length >= 4, "first batch");
   await delay(100);
-  const held = new Set(waiting().map(entry => entry.args[1]));
+  const held = new Set(waiting().map(({ args }) => {
+    const target = args[args.indexOf("--") - 1];
+    assert.match(target, /^worker-[0-6]$/);
+    return target;
+  }));
   assert.equal(waiting().length, 4);
   assert.equal(held.size, 4);
   const [changed] = held;

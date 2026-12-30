@@ -7,7 +7,7 @@ import { DEFAULT_BOARD_HOST, DEFAULT_BOARD_PORT } from "../config/board-config.j
 import { hcRun, type HcExecOptions } from "@herdr-bots/hc/cli";
 import type { HcFramedClient } from "@herdr-bots/hc";
 import {
-  baseUrlFor, boardPaths, isPidAlive, isRecord, listBoardItems, sameBoardHome, tryDeliverBoardItem,
+  baseUrlFor, boardPaths, isPidAlive, isRecord, listBoardItems, publishDeliveries, sameBoardHome, tryDeliverBoardItem,
   WorkspaceRegistry, type BoardItem, type BoardServerInfo, type RegisterWorkspaceResult, type TaskRecord,
 } from "../store/index.js";
 import type { BoardWorkspacesPayload } from "@herdr-bots/protocol/catalog";
@@ -357,7 +357,10 @@ export abstract class BoardServerCore {
     let changed = false;
     for (const workspace of [...this.workspaces]) {
       let items: BoardItem[];
-      try { items = listBoardItems(workspace); } catch { continue; }
+      try {
+        if (this.hcEnabled) publishDeliveries(workspace, this.env);
+        items = listBoardItems(workspace);
+      } catch { continue; }
       for (const item of items) {
         const key = workspace + "/" + item.id;
         if (item.delivery?.status !== "delivering") {

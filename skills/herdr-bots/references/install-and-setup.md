@@ -96,6 +96,6 @@ bots --version
 
 ## Upgrades
 
-1. After active sessions finish, update the entire Skill in place with approval. Keep `.agents/skills/herdr-bots/` and include both chunk directories and assets. Repeat the [global install](#global-command) separately if used.
+1. Finish active sessions. For a JSON Board, [stop writers and the old service and back up first](board.md#sqlite-upgrade-and-recovery). With approval, replace the entire `.agents/skills/herdr-bots/` including both chunk directories and assets. Repeat the [global install](#global-command) if used.
 2. Keep `.herdr-bots/`. Review changes to existing templates manually. For legacy memory migration, `setup --migrate` backs up and renames eligible files. Back up legacy `.herdr-bots/bin/bots` before retiring it.
-3. Continue using the same Node commands. Leave live launchers alone. Start fresh sessions to load new rules. Check `board status --json` and arrange an approved restart with the same settings for an existing Board. Reload the browser after restart.
+3. Migrate and verify legacy Board data before resuming work. Keep the Node commands and leave live launchers alone. Restart the approved Board with the same settings, check `board status --json` and reload the browser. Start fresh sessions for new rules.

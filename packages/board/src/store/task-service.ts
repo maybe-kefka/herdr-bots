@@ -26,6 +26,7 @@ import {
 } from "./task-launch.js";
 import { commitTask, withTaskLocks, type TaskLocks } from "./task-storage.js";
 import { ownerReceipts, ownerTurn, ownerTurnAsync, withLaunchReceipt, type TaskResponseOptions } from "./task-ack.js";
+import { withTaskPreview, type PreviewReader } from "./sqlite.js";
 import { readTaskContext } from "./task-context.js";
 import { changeTaskOwner, commitOwnerChange, inspectOwnerTarget, type OwnerPlan } from "./task-delivery.js";
 
@@ -55,21 +56,24 @@ export function resolveTaskBinding(
   // Only a resident selection opts a launch into Worker binding.
   const fallback = mode === "launch" ? undefined : taskId;
   if (!terminalId) return fallback;
-  const task = taskId && readTaskOrNull(home, taskId);
-  if (task) {
-    const owner = currentTaskOwner(task);
-    if (owner.terminalId === terminalId && owner.session === "per-task") return fallback;
-    if (activeTaskWorkers(task).some(worker => worker.terminalId === terminalId)) return fallback;
-  }
-  if (mode !== "standalone") {
-    const context = readTaskContext(home, terminalId, "implicit");
-    if (context.state === "stale") throw new TaskStoreError("Stale task context. Run board task use <id> or pass --task-id <id>.", 409);
-    if (context.state === "active") return context.taskId;
-  }
-  // A resident can still carry the first task's environment after handoff or recovery.
-  const resident = task && (taskOwners(task).some(role => role.session === "resident" && role.terminalId === terminalId)
-    || task.timeline.some(event => event.kind === "owner" && event.session === "resident" && event.terminalId === terminalId));
-  return resident ? undefined : fallback;
+  const bind = (preview?: PreviewReader) => {
+    const task = taskId && readTaskOrNull(home, taskId, preview);
+    if (task) {
+      const owner = currentTaskOwner(task);
+      if (owner.terminalId === terminalId && owner.session === "per-task") return fallback;
+      if (activeTaskWorkers(task).some(worker => worker.terminalId === terminalId)) return fallback;
+    }
+    if (mode !== "standalone") {
+      const context = readTaskContext(home, terminalId, preview ?? "implicit");
+      if (context.state === "stale") throw new TaskStoreError("Stale task context. Run board task use <id> or pass --task-id <id>.", 409);
+      if (context.state === "active") return context.taskId;
+    }
+    // A resident can still carry the first task's environment after handoff or recovery.
+    const resident = task && (taskOwners(task).some(role => role.session === "resident" && role.terminalId === terminalId)
+      || task.timeline.some(event => event.kind === "owner" && event.session === "resident" && event.terminalId === terminalId));
+    return resident ? undefined : fallback;
+  };
+  return mode === "launch" ? withTaskPreview(home, bind) : bind();
 }
 
 export function taskActorFromEnv(

@@ -1,74 +1,49 @@
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
-import { join } from "node:path";
-import { currentTaskOwner, isTaskId, type TaskRecord } from "@herdr-bots/protocol/tasks";
-import { acquireFileLock } from "./file-lock.js";
-import { atomicWriteJson, boardPaths, isRecord, readJsonFile } from "./paths.js";
+import { basename, dirname, join, resolve } from "node:path";
+import { currentTaskOwner, type TaskRecord } from "@herdr-bots/protocol/tasks";
+import { boardPaths } from "./paths.js";
+import { validState, type TerminalState } from "./records.js";
+import { boardTransaction, readRecord, writeRecord, type PreviewReader } from "./sqlite.js";
 import { TaskStoreError } from "./task-store-error.js";
 
-type Selection = { state: "active" | "stale"; taskId: string; ownerEpoch: number };
-export type TaskContext = Selection | { state: "none" };
-export interface TerminalState {
-  selection: TaskContext;
-  read: Record<string, string[]>;
-  announced?: Record<string, string[]>;
-  sending?: string;
-}
+export { validState, type TaskContext, type TerminalState } from "./records.js";
 
 export function contextPath(home: string, terminalId: string): string {
   const key = createHash("sha256").update(terminalId).digest("hex");
   return join(boardPaths(home).dir, "task-contexts", `${key}.json`);
 }
 
-export function validState(raw: unknown): raw is TerminalState {
-  if (!isRecord(raw) || !isRecord(raw.selection) || !isRecord(raw.read)) return false;
-  const { state, taskId, ownerEpoch } = raw.selection;
-  if (state !== "none" && !((state === "active" || state === "stale") && isTaskId(taskId)
-    && Number.isSafeInteger(ownerEpoch))) return false;
-  const validIds = (map: unknown) => isRecord(map)
-    && Object.values(map).every(ids => Array.isArray(ids) && ids.every(id => typeof id === "string"));
-  return validIds(raw.read) && (raw.announced === undefined || validIds(raw.announced))
-    && (raw.sending === undefined || typeof raw.sending === "string");
+// Keep the existing path-based interface and the legacy hash of each terminal.
+function contextHome(file: string): string {
+  return resolve(dirname(file), "../../../..");
 }
 
-export function loadState(file: string, clear = false): TerminalState {
-  if (existsSync(file)) {
-    const raw = readJsonFile<unknown>(file);
-    if (validState(raw)) return raw;
-    if (!clear) throw new TaskStoreError("Invalid task context. Run board task use --clear.", 409);
-  }
+export function loadState(file: string, clear = false, preview?: PreviewReader): TerminalState {
+  const id = basename(file, ".json");
+  const raw = preview ? preview("active_task_contexts", id, file) : readRecord(contextHome(file), "active_task_contexts", id);
+  if (validState(raw)) return raw;
+  if (raw !== null && !clear) throw new TaskStoreError("Invalid task context. Run board task use --clear.", 409);
   return { selection: { state: "none" }, read: {} };
 }
 
-// The Task lock (when needed) precedes this short, synchronous terminal lock.
-export function withContextLock<T>(file: string, update: () => T): T {
-  const deadline = Date.now() + 5000;
-  const sleeper = new Int32Array(new SharedArrayBuffer(4));
-  for (;;) {
-    const release = acquireFileLock(`${file}.lock`);
-    if (release) {
-      try { return update(); }
-      finally { release(); }
-    }
-    if (Date.now() >= deadline) throw new TaskStoreError("Task context update in progress", 409);
-    Atomics.wait(sleeper, 0, 0, 5);
-  }
+export function saveState(file: string, state: TerminalState): void {
+  writeRecord(contextHome(file), "active_task_contexts", basename(file, ".json"), state);
 }
 
-// Claim both locks before writing. A failed Task write keeps the selection, and a follow-up
-// cannot reopen the Task in the same epoch until the old selection has been released.
+export function withContextLock<T>(file: string, update: () => T): T {
+  return boardTransaction(contextHome(file), update);
+}
+
 export function commitWithContextDetach(home: string, previous: TaskRecord, persist: () => void): void {
   const owner = currentTaskOwner(previous);
   if (owner.session !== "resident" || !owner.terminalId) return persist();
   const file = contextPath(home, owner.terminalId);
-  if (!existsSync(file)) return persist();
   withContextLock(file, () => {
     persist();
-    const state = readJsonFile<unknown>(file);
-    if (!validState(state)) return;
+    const state = loadState(file, true);
     const { selection } = state;
     if (selection.state === "none" || selection.taskId !== previous.id || selection.ownerEpoch !== previous.ownerEpoch) return;
     state.selection = { state: "none" };
-    atomicWriteJson(file, state);
+    saveState(file, state);
   });
 }

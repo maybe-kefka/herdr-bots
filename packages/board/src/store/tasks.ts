@@ -219,7 +219,7 @@ export function attachOwnerTerminal(task: TaskRecord, terminalId: string, reused
   return { ...task, roles, updatedAt: nowIso() };
 }
 
-function archiveWorkers(task: TaskRecord, matches: (worker: TaskWorkerRole) => boolean): TaskRecord {
+export function archiveWorkers(task: TaskRecord, matches: (worker: TaskWorkerRole) => boolean): TaskRecord {
   const now = nowIso();
   const events: TaskTimelineEvent[] = [];
   const roles = task.roles.map((role): TaskRole => {

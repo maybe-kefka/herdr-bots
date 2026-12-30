@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createServer } from "node:http";
 import test from "node:test";
 import { parseFieldSpec } from "@herdr-bots/protocol/fields";
 import {
-  BOARD_PREVIEW_LIMIT, createBoardItem, readBoardServerInfo,
+  BOARD_PREVIEW_LIMIT, createBoardItem, readBoardItem, readBoardServerInfo,
 } from "@herdr-bots/board/store";
 import { stopBoard } from "@herdr-bots/board/lifecycle";
 import { installFakeHc } from "./support/fake-hc.mjs";
@@ -107,7 +107,7 @@ test("multi-workspace cards persist per workspace and file previews enforce the 
     fields: [parseFieldSpec("note:text:Note:required"), parseFieldSpec("pick:select:Pick:a,b:required"), parseFieldSpec("ok:boolean:OK:required")],
   });
   const itemB = createBoardItem({ home: second, title: "Second item", files: [symlinkFile], env: cleanEnv() });
-  assert.equal(JSON.parse(readFileSync(join(second, ".herdr-bots", "runtime", "board", "items", `${itemB.id}.json`), "utf8")).title, "Second item");
+  assert.equal(readBoardItem(second, itemB.id).title, "Second item");
 
   const items = await request(info, "/api/items").then(response => response.json());
   assert.deepEqual(items.workspaces.sort(), [home, second].sort());
@@ -187,7 +187,7 @@ test("item submit validates answers, saves atomically and SSE pushes item update
   const saved = await valid.json();
   assert.equal(saved.item.status, "answered");
   assert.deepEqual(saved.item.answers, { note: "hello", pick: "b", ok: false });
-  assert.equal(existsSync(join(home, ".herdr-bots", "runtime", "board", "items", `${item.id}.json`)), true);
+  assert.equal(readBoardItem(home, item.id).status, "answered");
   await readUntil('"status":"answered"');
 
   const failed = await waitFor(async () => {

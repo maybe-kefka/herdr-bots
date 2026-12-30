@@ -1,9 +1,11 @@
 import { randomBytes } from "node:crypto";
 import {
-  chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, realpathSync, rmSync, statSync,
+  closeSync, existsSync, lstatSync, openSync, readdirSync, readSync, realpathSync, statSync,
 } from "node:fs";
 import { basename, extname, isAbsolute, join, resolve } from "node:path";
-import { atomicWriteJson, boardArtifactFile, boardPaths, isInsideDir, isRecord, readJsonFile } from "./paths.js";
+import { isInsideDir } from "./paths.js";
+import { parseArtifact } from "./records.js";
+import { boardTransaction, readRecord, records, writeRecord } from "./sqlite.js";
 import type {
   ArtifactEntry, ArtifactKind, ArtifactSourceType, BoardArtifact, BoardArtifactView,
 } from "./types.js";
@@ -15,7 +17,6 @@ export const ARTIFACT_TEXT_LIMIT = 256 * 1024;
 export const ARTIFACT_ENTRIES_MAX = 500;
 export const ARTIFACT_ENTRIES_MAX_DEPTH = 6;
 
-const ARTIFACT_KINDS = new Set<ArtifactKind>(["html", "images", "markdown", "file", "url"]);
 const IMAGE_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg"]);
 const HTML_EXTENSIONS = new Set([".html", ".htm"]);
 const MARKDOWN_EXTENSIONS = new Set([".md", ".markdown"]);
@@ -196,13 +197,6 @@ function newArtifactId(): string {
   return `art-${Date.now().toString(36)}-${randomBytes(4).toString("hex")}`;
 }
 
-function writeArtifactRecord(home: string, artifact: BoardArtifact): void {
-  const dir = boardPaths(home).artifactsDir;
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  if (process.platform !== "win32") chmodSync(dir, 0o700);
-  atomicWriteJson(boardArtifactFile(home, artifact.id), artifact, 0o600);
-}
-
 export function isValidArtifactName(name: unknown): name is string {
   return typeof name === "string" && ARTIFACT_NAME_PATTERN.test(name);
 }
@@ -213,34 +207,8 @@ export function isValidArtifactId(id: unknown): id is string {
 
 export function readArtifactOrNull(home: string, id: string): BoardArtifact | null {
   if (!isValidArtifactId(id)) return null;
-  const raw = readJsonFile<unknown>(boardArtifactFile(home, id));
-  if (!isRecord(raw)) return null;
-  const validKind = typeof raw.kind === "string" && ARTIFACT_KINDS.has(raw.kind as ArtifactKind);
-  const validSourceType = raw.sourceType === "local" || raw.sourceType === "url";
-  const kindMatchesSource = validKind && validSourceType &&
-    (raw.sourceType === "url" ? raw.kind === "url" : raw.kind !== "url");
-  const localTokenValid = raw.sourceType !== "local" ||
-    (typeof raw.readToken === "string" && raw.readToken.length > 0);
-  if (typeof raw.id !== "string" || raw.id !== id || typeof raw.title !== "string" ||
-      typeof raw.source !== "string" || !raw.source.trim() ||
-      !validKind || !validSourceType || !kindMatchesSource || !localTokenValid ||
-      typeof raw.createdAt !== "string" || typeof raw.updatedAt !== "string") {
-    return null;
-  }
-  return {
-    id: raw.id,
-    name: typeof raw.name === "string" ? raw.name : null,
-    title: raw.title,
-    scope: typeof raw.scope === "string" ? raw.scope : null,
-    kind: raw.kind as ArtifactKind,
-    sourceType: raw.sourceType as ArtifactSourceType,
-    source: raw.source,
-    entry: typeof raw.entry === "string" ? raw.entry : null,
-    readToken: raw.sourceType === "local" ? raw.readToken as string : null,
-    home: typeof raw.home === "string" ? raw.home : home,
-    createdAt: raw.createdAt,
-    updatedAt: raw.updatedAt,
-  };
+  const artifact = parseArtifact(home, readRecord(home, "artifacts", id));
+  return artifact?.id === id ? artifact : null;
 }
 
 export function readArtifact(home: string, id: string): BoardArtifact {
@@ -283,47 +251,47 @@ export function addArtifact(options: AddArtifactOptions): AddArtifactResult {
     kind = classified.kind;
     entry = classified.entry;
   }
-  const existing = name ? readArtifactOrNull(home, name) : null;
-  const now = new Date().toISOString();
-  const id = name ?? newArtifactId();
-  const defaultTitle = sourceType === "url"
-    ? new URL(source).hostname + (new URL(source).pathname !== "/" ? new URL(source).pathname : "")
-    : basename(source);
-  const artifact: BoardArtifact = {
-    id,
-    name,
-    title: titleOpt || existing?.title || defaultTitle,
-    scope: scopeProvided ? (scopeOpt || null) : (existing?.scope ?? null),
-    kind,
-    sourceType,
-    source,
-    entry,
-    readToken: sourceType === "local" ? (existing?.sourceType === "local" && existing.readToken ? existing.readToken : newReadToken()) : null,
-    home,
-    createdAt: existing?.createdAt ?? now,
-    updatedAt: now,
-  };
-  writeArtifactRecord(home, artifact);
-  return { artifact, created: !existing, updated: Boolean(existing) };
+  return boardTransaction(home, () => {
+    const existing = name ? readArtifactOrNull(home, name) : null;
+    const now = new Date().toISOString();
+    const id = name ?? newArtifactId();
+    const defaultTitle = sourceType === "url"
+      ? new URL(source).hostname + (new URL(source).pathname !== "/" ? new URL(source).pathname : "")
+      : basename(source);
+    const artifact: BoardArtifact = {
+      id,
+      name,
+      title: titleOpt || existing?.title || defaultTitle,
+      scope: scopeProvided ? (scopeOpt || null) : (existing?.scope ?? null),
+      kind,
+      sourceType,
+      source,
+      entry,
+      readToken: sourceType === "local" ? (existing?.sourceType === "local" && existing.readToken ? existing.readToken : newReadToken()) : null,
+      home,
+      createdAt: existing?.createdAt ?? now,
+      updatedAt: now,
+    };
+    writeRecord(home, "artifacts", id, artifact);
+    return { artifact, created: !existing, updated: Boolean(existing) };
+  });
 }
 
 export function listArtifacts(home: string): BoardArtifact[] {
-  const dir = boardPaths(home).artifactsDir;
-  if (!existsSync(dir)) return [];
   const result: BoardArtifact[] = [];
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
-    const id = entry.name.slice(0, -5);
-    const artifact = readArtifactOrNull(home, id);
+  for (const raw of records(home, "artifacts")) {
+    const artifact = parseArtifact(home, raw);
     if (artifact) result.push(artifact);
   }
   return result.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id));
 }
 
 export function removeArtifact(home: string, id: string): BoardArtifact {
-  const artifact = readArtifact(home, id);
-  rmSync(boardArtifactFile(home, id), { force: true });
-  return artifact;
+  return boardTransaction(home, db => {
+    const artifact = readArtifact(home, id);
+    db.prepare("DELETE FROM artifacts WHERE id=?").run(id);
+    return artifact;
+  });
 }
 
 export function artifactIsDirectory(artifact: BoardArtifact): boolean {

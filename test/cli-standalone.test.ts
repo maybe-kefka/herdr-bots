@@ -7,6 +7,7 @@ import test from "node:test";
 import { runtimeEntries } from "@herdr-bots/bots/config";
 import { confirmedCollab } from "./support/collab.ts";
 import { installFakeHc } from "./support/fake-hc.mjs";
+import { withRelativeManualLinks } from "./support/manual-links.ts";
 
 const entry = runtimeEntries().botsEntry;
 
@@ -121,7 +122,7 @@ test("standalone session and full manuals describe the available commands even u
   assert.match(active, /Read-only mode/);
   assert.match(full, /bots team resolve/);
   for (const manual of [active, full]) {
-    assert.doesNotMatch(manual, /\bboard\b|bots (?:task|ask|inbox|artifact)\b|--task-id|task-123/i);
+    assert.doesNotMatch(withRelativeManualLinks(manual), /\bboard\b|bots (?:task|ask|inbox|artifact)\b|--task-id|task-123/i);
   }
 });
 

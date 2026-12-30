@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { createBoardServer, type BoardServerController } from "@herdr-bots/board/server";
+import { readAskItem, record } from "./support/board-server.ts";
 import { BOARD_ENTRY, createFauxFixture, hasHc, waitFor } from "./support/pi-faux-harness.mjs";
 
 function captureTerminal(fx: ReturnType<typeof createFauxFixture>, label: string, labels: Record<string, string>) {
@@ -94,11 +95,14 @@ test("faux waits on a live child, an own exec job and an own open ask stay free 
     const asked = fx.command([
       "ask", "--title", "waiting question", "--scope", `${fx.prefix}-ask`, "--json",
     ], { entry: BOARD_ENTRY, sender: waitAsk.address });
-    const ask = JSON.parse(asked.stdout) as { id: string; replyTo: string };
+    const ask = record(JSON.parse(asked.stdout));
     assert.equal(ask.replyTo, waitAsk.address);
-    await waitFor(() => existsSync(join(fx.workspace, ".herdr-bots", "runtime", "board", "items", `${ask.id}.json`))
-      || existsSync(join(fx.workspace, ".herdr-bots", "runtime", "board", "items", ask.id)),
-    "open ask item exists", 5000);
+    assert.ok(typeof ask.id === "string");
+    const shown = fx.command(["inbox", "show", ask.id, "--json"], { entry: BOARD_ENTRY });
+    const item = readAskItem(JSON.parse(shown.stdout));
+    assert.equal(item.id, ask.id);
+    assert.equal(item.status, "open");
+    assert.equal(item.replyTo, waitAsk.address);
 
     board = await startBoard(fx);
     await new Promise(resolvePromise => setTimeout(resolvePromise, 1200));
