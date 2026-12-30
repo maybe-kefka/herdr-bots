@@ -114,7 +114,7 @@ function captureStdout<T>(fn: () => T): { result: T; output: string } {
   }
 }
 
-test("top-level launch defaults to mounting under the single bots-board and --no-board disables it", async t => {
+test("top-level launch mounts under an explicitly started bots-board and --no-board disables it", async t => {
   const { root, homes, fake } = fixture(t);
   const [home] = homes;
   initBot("echoer", { homeOpts: home, callerCwd: home });
@@ -123,12 +123,14 @@ test("top-level launch defaults to mounting under the single bots-board and --no
   }));
   writeAdapter(home, "echo", "process.exit(0)");
   const fakeEnv = fake.env(cleanEnv());
+  const started = await startBoardBackground({ home, env: fakeEnv });
+  assert.ok(started.hcTerminal);
   const plan = await buildLaunchPlan("echoer", { homeOpts: home, cwd: home, bg: true, env: fakeEnv });
   assert.equal(plan.topLevel, true);
   assert.equal(plan.board.enabled, true);
   assert.equal(plan.board.reason, "default");
   assert.equal(plan.board.mount, "board");
-  assert.equal(plan.board.parent, "bots-board");
+  assert.equal(plan.board.parent, started.hcTerminal);
   assert.equal(plan.boardMount, true);
   const isolatedPort = Number(fakeEnv.BOTS_BOARD_PORT);
   assert.notEqual(isolatedPort, 4317);
@@ -141,7 +143,7 @@ test("top-level launch defaults to mounting under the single bots-board and --no
   });
   const state = fake.readState();
   const boardTerminal = state.terminals.find((entry: { name?: string }) => entry.name === "bots-board");
-  assert.ok(boardTerminal, "board should be started by default");
+  assert.ok(boardTerminal, "explicit board remains live");
   const agentTerminal = state.terminals.find((entry: { name?: string }) => entry.name === "bot-echoer" || entry.labels?.bot === "echoer" || entry.labels?.kind === "agent");
   assert.ok(agentTerminal, "agent launch should create an hc terminal");
   assert.equal(plan.board.action, "reuse");
@@ -149,6 +151,7 @@ test("top-level launch defaults to mounting under the single bots-board and --no
   assert.equal(plan.board.mount, "board");
   assert.equal(plan.board.parent, boardTerminal.address);
   const runLogs = fake.logs().filter(entry => entry.cmd === "run");
+  assert.equal(runLogs.length, 2, "one explicit Board and one agent");
   const boardRun = runLogs.find(entry => entry.args.includes("bots-board"));
   assert.ok(boardRun);
   assert.ok(boardRun.args.includes("--no-parent"));
@@ -212,7 +215,7 @@ test("top-level launch defaults to mounting under the single bots-board and --no
   assert.equal(existsSync(join(root, "unused")), false);
 });
 
-test("config board=false disables defaults, board=true forces it, and CLI flags take precedence", async t => {
+test("config board=false disables defaults, board=true enables discovery, and CLI flags take precedence", async t => {
   const { homes, fake } = fixture(t);
   const [home] = homes;
   initBot("echoer", { homeOpts: home, callerCwd: home });
@@ -233,19 +236,19 @@ test("config board=false disables defaults, board=true forces it, and CLI flags 
   assert.equal(plan.board.enabled, false);
   assert.equal(plan.board.reason, "--no-board");
 
-  // No hc installed: the default enables nothing and falls back cleanly.
+  // Port discovery remains available even without hc.
   writeFileSync(config, JSON.stringify({ defaults: { launch: { cli: "echo" } } }));
   const noHc = cleanEnv(process.env, dirname(process.execPath));
   plan = await buildLaunchPlan("echoer", { homeOpts: home, cwd: home, env: noHc });
-  assert.equal(plan.board.enabled, false);
-  assert.equal(plan.board.reason, "hc-unavailable");
+  assert.equal(plan.board.enabled, true);
+  assert.equal(plan.board.action, "offline");
   assert.equal(plan.board.mount, null);
   assert.equal(plan.board.attach, false);
   const res = await cliRun(["resolve", "echoer", "--home", home, "--cwd", home, "--json"], home, noHc);
   assert.equal(res.status, 0, res.stderr);
   const resolved = JSON.parse(res.stdout);
-  assert.equal(resolved.board.enabled, false);
-  assert.equal(resolved.board.reason, "hc-unavailable");
+  assert.equal(resolved.board.enabled, true);
+  assert.equal(resolved.board.action, "offline");
 });
 
 test("child agent derivation never steals parent or notifications and keeps owner", async t => {
@@ -275,6 +278,7 @@ test("child agent derivation never steals parent or notifications and keeps owne
   assert.equal(isTopLevelLaunch({ ...fakeEnv, HC_TERMINAL_ID: "t-unknown" }), true);
 
   const childEnv = { ...fakeEnv, HC_TERMINAL_ID: "t-agent" };
+  await startBoardBackground({ home, env: fakeEnv });
   const childPlan = await buildLaunchPlan("echoer", { homeOpts: home, cwd: home, bg: true, env: childEnv });
   assert.equal(childPlan.topLevel, false);
   assert.equal(childPlan.board.enabled, true);
@@ -306,8 +310,10 @@ test("child agent derivation never steals parent or notifications and keeps owne
   assert.equal(teamTop.board.mount, "board");
   const teamChild = await buildLaunchPlan("", { homeOpts: home, role: "member", cwd: home, bg: true, env: { ...fakeEnv, HERDR_BOTS_HOME: home, BOTS_CURRENT_TEAM: "crew", BOTS_CURRENT_ROLE: "lead", BOTS_TEAM_RUN_ID: "22222222-2222-2222-2222-222222222222", BOTS_TEAM_SPAWN: "member" } });
   assert.equal(teamChild.topLevel, false);
-  assert.equal(teamChild.board.mount, "agent");
+  assert.equal(teamChild.board.action, "reuse");
+  assert.equal(teamChild.board.mount, null);
   assert.equal(teamChild.board.parent, null);
+  await stopBoard({ home, env: fakeEnv });
 });
 
 test("foreground TTY launch runs via hc run --bg and hc attach --history 200, returning detach hint", async t => {
@@ -320,6 +326,7 @@ test("foreground TTY launch runs via hc run --bg and hc attach --history 200, re
   writeAdapter(home, "echo", "process.exit(0)");
   const fakeEnv = fake.env(cleanEnv());
   await withProcessEnv(fakePatch(fakeEnv), async () => {
+    await startBoardBackground({ home, env: fakeEnv });
     const plan = await buildLaunchPlan("echoer", { homeOpts: home, cwd: home, bg: false, env: fakeEnv });
     assert.equal(plan.board.attach, true);
     assert.equal(plan.board.attachCommand, "hc attach --history 200 <id>");
@@ -391,6 +398,7 @@ test("non-TTY foreground launch falls back to direct spawn with BOTS_BOARD_URL a
   writeAdapter(home, "mark", `process.getBuiltinModule("node:fs").writeFileSync(${JSON.stringify(marker)}, process.env.BOTS_BOARD_URL || "missing")`);
   const fakeEnv = fake.env(cleanEnv());
   await withProcessEnv(fakePatch(fakeEnv), async () => {
+    await startBoardBackground({ home, env: fakeEnv });
     const plan = await buildLaunchPlan("echoer", { homeOpts: home, cwd: home, bg: false, env: fakeEnv });
     const code = executeLaunchPlan(plan, false, { isTTY: false });
     assert.equal(code, 0);
@@ -405,7 +413,7 @@ test("non-TTY foreground launch falls back to direct spawn with BOTS_BOARD_URL a
   });
 });
 
-test("resolve is strictly read-only and reports default mount, parent, attach and --no-board", async t => {
+test("resolve is strictly read-only and reports offline, disabled and live attach plans", async t => {
   const { homes, fake } = fixture(t);
   const [home] = homes;
   initBot("echoer", { homeOpts: home, callerCwd: home });
@@ -419,21 +427,20 @@ test("resolve is strictly read-only and reports default mount, parent, attach an
   assert.equal(res.status, 0, res.stderr);
   const plan = JSON.parse(res.stdout);
   assert.equal(plan.board.enabled, true);
-  assert.equal(plan.board.action, "will-start");
+  assert.equal(plan.board.action, "offline");
   assert.equal(plan.board.reason, "default");
   assert.equal(plan.board.topLevel, true);
-  assert.equal(plan.board.mount, "board");
-  assert.equal(plan.board.parent, "bots-board");
-  assert.equal(plan.board.attach, true);
-  assert.equal(plan.board.attachCommand, "hc attach --history 200 <id>");
+  assert.equal(plan.board.mount, null);
+  assert.equal(plan.board.parent, null);
+  assert.equal(plan.board.attach, false);
+  assert.equal(plan.board.attachCommand, null);
   assert.equal(plan.hcCommand, null, "foreground resolve has no background hc run plan");
   assert.equal(existsSync(join(home, ".herdr-bots", "runtime", "board")), false);
   assert.equal(readFileSync(join(home, ".herdr-bots", ".gitignore"), "utf8"), before);
 
   const text = await cliRun(["resolve", "echoer", "--home", home, "--cwd", home], home, fakeEnv);
   assert.equal(text.status, 0, text.stderr);
-  const isolatedPort = cleanEnv(process.env, dirname(process.execPath)).BOTS_BOARD_PORT;
-  assert.match(text.stdout, new RegExp(`board:\\s+will-start http://127\\.0\\.0\\.1:${isolatedPort} .*parent=bots-board.*attach=hc attach --history 200 <id>`));
+  assert.match(text.stdout, /board:\s+offline/);
 
   const disabled = await cliRun(["resolve", "echoer", "--home", home, "--cwd", home, "--no-board", "--json"], home, fakeEnv);
   assert.equal(disabled.status, 0, disabled.stderr);
@@ -462,6 +469,7 @@ test("resolve is strictly read-only and reports default mount, parent, attach an
   assert.equal(reusePlan.board.hcTerminal, boardTerminal.address);
   assert.equal(reusePlan.board.parent, boardTerminal.address);
   assert.equal(reusePlan.board.attach, true);
+  assert.equal(reusePlan.board.attachCommand, "hc attach --history 200 <id>");
   assert.equal(readFileSync(join(home, ".herdr-bots", "runtime", "board", "server.json"), "utf8"), beforeReuse);
   await withProcessEnv(fakePatch(fakeEnv), async () => {
     await stopBoard({ home, env: fakeEnv });
@@ -522,6 +530,7 @@ test("foreground TTY uses normalized long hc names and rejects invalid explicit 
     /Invalid hc --name/,
   );
   await withProcessEnv(fakePatch(fakeEnv), async () => {
+    await startBoardBackground({ home, env: fakeEnv });
     const plan = await buildLaunchPlan(longBot, { homeOpts: home, cwd: home, bg: false, env: fakeEnv });
     assert.match(plan.terminalName, /^bot-x{19}-[0-9a-f]{8}$/);
     assert.equal(plan.terminalName.length, 32);
@@ -551,22 +560,23 @@ test("isolated BOTS_BOARD_PORT overrides a configured default with a live foreig
       defaults: { launch: { cli: "echo" } }, board: { port: foreignInfo.port },
     }));
     const plan = await buildLaunchPlan("echoer", { homeOpts: home, cwd: home, bg: true, env: fakeEnv });
-    assert.equal(plan.board.action, "will-start");
+    assert.equal(plan.board.action, "offline");
     assert.equal(plan.board.port, isolatedPort);
-    assert.equal(plan.childEnvVars.BOTS_BOARD_URL, `http://127.0.0.1:${isolatedPort}`);
+    assert.equal(plan.childEnvVars.BOTS_BOARD_URL, undefined);
     await withProcessEnv(fakePatch(fakeEnv), async () => {
       assert.equal(executeLaunchPlan(plan), 0);
     });
-    const isolated = readBoardServerInfo(home);
-    assert.ok(isolated);
-    assert.equal(isolated.port, isolatedPort);
+    assert.equal(readBoardServerInfo(home), null);
+    const launches = fake.logs().filter(entry => entry.cmd === "run");
+    assert.equal(launches.length, 1);
+    assert.ok(launches[0].args.includes("kind=agent"));
+    assert.ok(!launches[0].args.some(arg => arg.startsWith("BOTS_BOARD_URL=")));
     const response = await fetch(`${foreignInfo.url}/api/workspaces`, {
       headers: { Authorization: `Bearer ${foreignInfo.token}` },
     });
     assert.equal(response.status, 200);
     const data = await response.json() as { workspaces: string[] };
     assert.equal(data.workspaces.includes(home), false, "isolated tests must not register into the foreign board");
-    await stopBoard({ home, env: fakeEnv });
   } finally {
     await foreign.stop();
   }

@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { boardIdleGraceMs } from "../../config/board-config.js";
 import { BOARD_TERMINAL_NAME, discoverBoardSync, findBoardHcTerminal, isRecord, postBoardJsonSync, probeBoardHealthSync, readBoardServerInfo, type BoardServerInfo } from "../store/index.js";
 import { hcAvailable, hcRun, type HcExecOptions } from "../hc/cli.js";
-import { cliEntryPath } from "../../workspace/paths.js";
+import { boardCommand } from "../../config/runtime-entries.js";
 import { discoveryOptions, lifecycleSnapshotSync, resolveBoardOptions, sleepSync } from "./helpers.js";
 import { persistBoardInstanceSync, registerBoardWorkspaceSync, runningReport } from "./status.js";
 import type { BoardStartOptions, BoardStatusReport } from "./types.js";
@@ -47,7 +47,7 @@ function boardStartArgs(
   internalAuto: boolean, idleGraceMs: number, callerPath?: string,
 ): string[] {
   return [
-    cliEntryPath(), "board", "start", "--home", home, "--host", host, "--port", String(port),
+    ...boardCommand(), "start", "--home", home, "--host", host, "--port", String(port),
     "--public-url", publicUrl ?? "", "--internal-serve",
     ...(internalAuto ? ["--internal-auto"] : []),
     "--internal-idle-grace-ms", String(idleGraceMs),

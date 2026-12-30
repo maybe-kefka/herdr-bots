@@ -9,7 +9,7 @@ import type {
   SkillSelection,
   TeamMember,
 } from "../types.js";
-import { SESSION_RULES_PATH } from "./paths.js";
+import { sessionRulesPath } from "./paths.js";
 import {
   assertControlledSubjectEntry,
   assertControlledToolPath,
@@ -364,7 +364,7 @@ function pushInstructions(
 /** 按 session → bot → repo → team → role 产出统一提示清单，同主体 shared 在 local 之前。 */
 export function collectSubjectPrompts(stack: ContextSubjectStack): PromptFileEntry[] {
   const prompts: PromptFileEntry[] = [
-    { kind: "file", layer: "session", label: "Session rules", path: SESSION_RULES_PATH },
+    { kind: "file", layer: "session", label: "Session rules", path: sessionRulesPath() },
   ];
   pushInstructions(prompts, stack.bot, { shared: "bot", local: "bot-memory", label: "Bot Persona" }, stack.bot.contextEnabled);
   if (stack.repo) {

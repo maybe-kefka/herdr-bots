@@ -315,6 +315,33 @@ test("workflow docs cover managed exec, board liveness, context subjects and def
   }
 });
 
+test("Board guides cover explicit startup, passive discovery and offline use", () => {
+  const read = (file: string) => readFileSync(join(PACKAGE_ROOT, file), "utf8");
+  const { scripts } = JSON.parse(read("package.json"));
+  assert.equal(scripts.board, "node ./skills/herdr-bots/scripts/bots.mjs board");
+  const bot = JSON.parse(read("assets/schemas/bot.schema.json"));
+  const config = JSON.parse(read("assets/schemas/config.schema.json"));
+  for (const schema of [bot, config.definitions.settings, config.definitions.botSettings, config.properties.roles.additionalProperties]) {
+    const { description } = schema.properties.board;
+    assert.match(description, /已运行/);
+    assert.match(description, /false.*跳过发现/);
+  }
+  const rootGuides = ["README.md", "README.en.md", "AGENTS.md"];
+  for (const file of [
+    ...rootGuides, "skills/herdr-bots/SKILL.md", "skills/herdr-bots/references/board.md",
+    "skills/herdr-bots/references/teams.md", "skills/herdr-bots/scripts/assets/bots-cli/SKILL.md", "bots --skill",
+  ]) {
+    const text = file === "bots --skill" ? BOTS_SKILL_MANUAL : read(file);
+    if (rootGuides.includes(file)) assert.ok(text.includes("npm run board"), `${file} missing repository entry`);
+    for (const marker of ["--no-board", "board: false"]) {
+      assert.ok(text.includes(marker), `${file} missing ${marker}`);
+    }
+    assert.match(text, /running Board|已运行/i, file);
+    assert.match(text, /offline|离线/i, file);
+    assert.doesNotMatch(text, /auto-(?:start|enable|mount)[^.\n]*board|自动看板|顶层运行启用单实例|Top-level runs start one Board/i, file);
+  }
+});
+
 test("documentation stays within the single-source size budget", () => {
   const skill = join(PACKAGE_ROOT, "skills", "herdr-bots");
   const sizes: Record<string, number> = {

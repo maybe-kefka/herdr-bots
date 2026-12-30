@@ -1,7 +1,4 @@
-import { realpathSync, statSync } from "node:fs";
-import { resolve } from "node:path";
-import type { BoardField, BoardFieldType } from "./types.js";
-import { isRecord } from "./paths.js";
+import { isRecord, type BoardField, type BoardFieldType } from "./types.js";
 
 const FIELD_TYPES = new Set<BoardFieldType>(["text", "textarea", "select", "multiselect", "boolean"]);
 const FIELD_NAME = /^[A-Za-z_][A-Za-z0-9_-]*$/;
@@ -214,25 +211,4 @@ export function answersFromPairs(fields: BoardField[], pairs: string[]): Record<
 export function parseSpecFields(value: unknown): BoardField[] {
   if (value === undefined) return [];
   return validateFields(value);
-}
-
-export function canonicalizeFiles(files: unknown, cwd = process.cwd()): string[] {
-  if (files === undefined) return [];
-  if (!Array.isArray(files)) throw new Error("files must be an array of paths");
-  const result: string[] = [];
-  for (const item of files) {
-    if (typeof item !== "string" || !item.trim() || item.includes("\0")) {
-      throw new Error("file paths must be non-empty strings");
-    }
-    const abs = resolve(cwd, item);
-    let real: string;
-    try {
-      real = realpathSync(abs);
-    } catch {
-      throw new Error(`File not found: ${item}`);
-    }
-    if (!statSync(real).isFile()) throw new Error(`Not a regular file: ${item}`);
-    if (!result.includes(real)) result.push(real);
-  }
-  return result;
 }

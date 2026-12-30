@@ -1,9 +1,10 @@
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { runtimeEntries } from "../../config/runtime-entries.js";
 import { parseHcJson } from "../hc/cli.js";
 import type { TaskHandlerCatalogInput, TaskHandlerEntry } from "../shared/task-handlers.js";
 import { isRecord, sameBoardHome } from "./paths.js";
-import { catalogCliEnv, cliEntryPath } from "./catalog.js";
+import { catalogCliEnv } from "./cli-env.js";
 import { inspectOwnerTarget } from "./task-delivery.js";
 import { scanTaskHandlers } from "./task-handlers.js";
 import { TaskStoreError, ensureTaskDir, listTasks, taskDirFor } from "./tasks.js";
@@ -150,7 +151,7 @@ export function buildTaskLaunchCommand(options: TaskPromptOptions & {
   if (options.task.scope) args.push("--scope", options.task.scope);
   args.push("--json");
   return {
-    entry: cliEntryPath(),
+    entry: runtimeEntries().botsEntry,
     args,
     home: options.handler.workspace,
     cwd: options.cwd,

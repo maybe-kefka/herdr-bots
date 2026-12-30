@@ -21,7 +21,7 @@ Put review criteria in `roles/auditor/AGENTS.md`. Inspect with `bots team ls`, `
 
 `roles.<role>.spawn` accepts sibling roles and `team:<name>`. Child teams get a fresh `runId`, `BOTS_PARENT_TEAM_RUN_ID` and `parent_run=<id>`. Their leaders return one `[RESULT]`/`[BLOCKED]`. `BOTS_TEAM_CHAIN` uses a JSON array of `workspace::team` strings to preserve commas. Legacy lists work for comma-free paths. Static and runtime checks reject cycles (`A → A`, `A → B → A`, `A → B → C → A`) at any depth. `ro` roles cannot spawn `rw` teams.
 
-Top-level `bots team run` auto-enables the board when `hc` exists and exposes `BOTS_BOARD_URL` (`--no-board`/`board: false` disables). Direct sessions use `bots ask`. Unbound delegates escalate decisions to `labels.owner` with `[BLOCKED]`. See [Board](board.md).
+`bots team run` joins a running Board or works offline. `--no-board` or `board: false` skips [discovery and connection](board.md). Unbound delegates escalate decisions to `labels.owner` with `[BLOCKED]`.
 
 ## Asynchronous handoff
 

@@ -211,7 +211,7 @@ test("status reports stale server files and stop cleans stale server and lock fi
   assert.equal(existsSync(lockFile), false);
 });
 
-test("bots run --board starts the unique board and passes BOTS_BOARD_URL without the token", async t => {
+test("bots run --board reuses the unique board and passes BOTS_BOARD_URL without the token", async t => {
   const { homes, fake } = fixture(t, ["runHome"]);
   const [home] = homes;
   const env = fake.env(cleanEnv());
@@ -230,6 +230,14 @@ test("bots run --board starts the unique board and passes BOTS_BOARD_URL without
     }),
   };`);
 
+  const offline = await cliRun(["run", "echoer", "--home", home, "--cwd", home, "--board"], home, env);
+  assert.equal(offline.status, 0, offline.stderr);
+  assert.deepEqual(JSON.parse(offline.stdout), { boardUrl: null });
+  assert.equal(readBoardServerInfo(home), null);
+  assert.ok(fake.logs().every(entry => entry.cmd !== "run"));
+
+  const started = await cliRun(["board", "start", "--bg", "--port", "0", "--home", home, "--json"], home, env);
+  assert.equal(started.status, 0, started.stderr);
   const first = await cliRun(["run", "echoer", "--home", home, "--cwd", home, "--board"], home, env);
   assert.equal(first.status, 0, first.stderr);
   const firstOutput = JSON.parse(first.stdout.trim().split(/\r?\n/).at(-1)!);
@@ -412,7 +420,7 @@ test("foreground board restores host labels on SIGINT and SIGTERM", async t => {
   }
 });
 
-test("bots run --bg refreshes BOTS_BOARD_URL in hc argv after ensuring the board", async t => {
+test("bots run --bg refreshes BOTS_BOARD_URL in hc argv when a Board appears after preview", async t => {
   const { homes, fake } = fixture(t, ["bgA", "bgB"]);
   const [homeA, homeB] = homes;
   initBot("echoer", { homeOpts: homeB, callerCwd: homeB });
@@ -440,10 +448,10 @@ test("bots run --bg refreshes BOTS_BOARD_URL in hc argv after ensuring the board
   process.env.FAKE_HC_LOG = fakeEnv.FAKE_HC_LOG;
   try {
     const plan = await buildLaunchPlan("echoer", { homeOpts: homeB, cwd: homeB, bg: true, board: true });
-    assert.equal(plan.board.action, "will-start");
+    assert.equal(plan.board.action, "offline");
     const isolatedPort = Number(fakeEnv.BOTS_BOARD_PORT);
     assert.equal(plan.board.port, isolatedPort);
-    assert.equal(plan.childEnvVars.BOTS_BOARD_URL, `http://127.0.0.1:${isolatedPort}`);
+    assert.equal(plan.childEnvVars.BOTS_BOARD_URL, undefined);
 
     const startedA = await cliRun(["board", "start", "--home", homeA, "--port", "0", "--bg", "--json"], homeA, fakeEnv);
     assert.equal(startedA.status, 0, startedA.stderr);

@@ -3,7 +3,7 @@ import { existsSync, statSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { hcAvailable } from "../board/hc/cli.js";
 import type { BotsPaths } from "../types.js";
-import { ASSETS_DIR } from "../workspace/paths.js";
+import { runtimeEntries } from "../config/runtime-entries.js";
 import {
   createJobId,
   ensureJobsDir,
@@ -45,7 +45,7 @@ function commandName(argv: string[]): string {
 }
 
 function wrapperPath(): string {
-  return resolve(ASSETS_DIR, "exec-job.mjs");
+  return resolve(runtimeEntries().assetsRoot, "exec-job.mjs");
 }
 
 function hcTerminalName(jobId: string): string {

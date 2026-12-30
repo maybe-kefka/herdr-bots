@@ -1,15 +1,10 @@
 import { createHash } from "node:crypto";
 import { baseUrlFor, isPidAlive, isRecord, postBoardJson, postBoardJsonSync, probeBoardHealth, readBoardServerInfo, tokenUrlFor, type BoardServerInfo } from "../store/index.js";
 import { hcGetTerminal, hcRun, type HcExecOptions } from "../hc/cli.js";
-import { cliEntryPath } from "../../workspace/paths.js";
+import { boardCommand } from "../../config/runtime-entries.js";
 import { shouldUsePlainTui } from "../tui/mode.js";
 import { sleep } from "./helpers.js";
 import type { BoardTui } from "../tui/index.js";
-
-export interface BoardLinkPlanState {
-  name: string;
-  parent: string;
-}
 
 export interface BoardLinkSpawnOptions {
   name?: string;
@@ -20,7 +15,6 @@ export interface BoardLinkSpawnOptions {
   bot: string | null;
   sessionId: string;
   env?: NodeJS.ProcessEnv;
-  cliEntry?: string;
   nodePath?: string;
 }
 
@@ -102,7 +96,6 @@ export function boardLinkTerminalName(tabId: string, options: { env?: NodeJS.Pro
 }
 
 export function buildBoardLinkHcArgs(options: BoardLinkSpawnOptions): string[] {
-  const entry = options.cliEntry ?? cliEntryPath();
   const node = options.nodePath ?? process.execPath;
   const name = options.name ?? boardLinkBaseName(options.tabId);
   const args = [
@@ -114,8 +107,7 @@ export function buildBoardLinkHcArgs(options: BoardLinkSpawnOptions): string[] {
     "--label", `board_url=${options.boardUrl}`,
     "--label", `session_id=${options.sessionId}`,
     "--label", `parent_tab=${options.tabId}`,
-    "--", node, entry,
-    "board", "--internal-link",
+    "--", node, ...boardCommand(), "--internal-link",
     "--home", options.home,
     "--internal-board-home", options.hostHome,
     "--internal-session-id", options.sessionId,

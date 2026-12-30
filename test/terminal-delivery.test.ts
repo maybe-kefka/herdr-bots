@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { cliEntryPath } from "../dist/workspace/paths.js";
+import { runtimeEntries } from "../dist/config/runtime-entries.js";
 import {
   cleanupTerminalDeliveries, inspectTerminal, readTerminalDelivery, runTerminalSend, submitTerminalDelivery,
 } from "../dist/board/hc/terminal-delivery.js";
@@ -87,7 +87,7 @@ test("a single detached holder waits through a draft and keeps a private receipt
   const draftFile = join(home, "draft");
   writeFileSync(draftFile, "typing");
   fake.update(state => state.terminals.push({ address: "t42", state: "live", status: "idle", draftFile }));
-  const request = { home, entry: cliEntryPath(), target: "t42", message: "hello", env: fake.env(), waitMs: 100 };
+  const request = { home, entry: runtimeEntries().botsEntry, target: "t42", message: "hello", env: fake.env(), waitMs: 100 };
   const queued = submitTerminalDelivery(request);
   assert.equal(queued.status, "queued");
   assert.ok(queued.id);
@@ -174,7 +174,7 @@ test("a lost pre-send receipt stays retryable and expired deliveries are collect
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const fake = installFakeHc(home);
   const outcome = submitTerminalDelivery({
-    home, entry: cliEntryPath(), target: "t42", env: fake.env(), message: "unsent", timeoutMs: 0, waitMs: 2000,
+    home, entry: runtimeEntries().botsEntry, target: "t42", env: fake.env(), message: "unsent", timeoutMs: 0, waitMs: 2000,
   });
   assert.equal(outcome.status, "retryable");
   assert.equal(fake.logs().length, 0);

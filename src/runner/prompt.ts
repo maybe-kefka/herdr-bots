@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
 import {
-  chmodSync, copyFileSync, mkdirSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync,
+  chmodSync, copyFileSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, writeFileSync,
 } from "node:fs";
 import { spawnSync, type SpawnSyncOptions } from "node:child_process";
 import { basename, dirname, join, resolve } from "node:path";
 import type { ComposedPromptPlan, LaunchPlan, ToolIndexPlan } from "../types.js";
+import { runtimeEntries } from "../config/runtime-entries.js";
 import { renderComposedPrompt } from "../adapters/index.js";
 import { renderAvailableTools } from "../tools/index.js";
 import { launcherFiles, WINDOWS_LAUNCHER_HELPER } from "./launchers.js";
@@ -149,10 +150,10 @@ export function materializeRuntimeCli(
   binDir: string,
   options: { platform?: NodeJS.Platform; nodePath?: string; entryPath?: string } = {},
 ): string[] {
-  // Resolve the install symlink and pin Node even when hc uses a different PATH.
+  // Pin Node and the selected Bots entry even when hc uses a different PATH.
   const platform = options.platform ?? process.platform;
   const nodePath = options.nodePath ?? process.execPath;
-  const entry = options.entryPath ?? realpathSync(process.argv[1]);
+  const entry = options.entryPath ?? runtimeEntries().botsEntry;
   const generated = launcherFiles(platform, nodePath, entry);
   // Publish the marker-tolerant helper before the launchers it serves so a refresh never pairs new launchers with an old exact-marker helper.
   const files = platform === "win32"

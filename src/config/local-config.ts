@@ -355,6 +355,19 @@ export function roleOverrides(config: LoadedConfig, { team, role }: RoleKey) {
   });
 }
 
+export function resolveSettingLayers(config: LoadedConfig, ref?: string, role?: RoleKey) {
+  const overrides = [
+    ...config.layers.map(layer => ({ entry: layer.defaults, file: layer.file, key: "defaults" })),
+    ...(ref ? config.layers.map(layer => ({ entry: layer.bots?.[ref], file: layer.file, key: `bots.${ref}` })) : []),
+    ...(role ? roleOverrides(config, role) : []),
+  ];
+  let board: { value: boolean | null; source: { file: string; key: string } } | undefined;
+  for (const { entry, file, key } of overrides) {
+    if (entry?.board !== undefined) board = { value: entry.board, source: { file, key: `${key}.board` } };
+  }
+  return { overrides, board };
+}
+
 export function trustedRoots(config: LoadedConfig) {
   const layer = [...config.layers].reverse().find(layer => layer.trustedRoots !== undefined);
   return {
@@ -371,25 +384,17 @@ export function resolveSettings(config: LoadedConfig, bot: BotDefinition, ref: s
   const tools: EffectiveSettings["tools"] = { bot: true, repo: true };
   const sources: EffectiveSettings["sources"] = {};
   let trust: TrustPolicy = "inherit";
-  let board: boolean | null = bot.board;
+  const { overrides, board } = resolveSettingLayers(config, ref, role);
+  if (board) sources.board = board.source;
   const roots = trustedRoots(config);
   if (roots.file) sources.trustedRoots = { file: roots.file, key: "trustedRoots" };
   const spawnResolved = resolveEffectiveSpawnPolicy(config, bot, ref);
   if (spawnResolved.source) sources.spawn = spawnResolved.source;
-  const overrides = [
-    ...config.layers.map(layer => ({ entry: layer.defaults, file: layer.file, key: "defaults" })),
-    ...config.layers.map(layer => ({ entry: layer.bots?.[ref], file: layer.file, key: `bots.${ref}` })),
-    ...(role ? roleOverrides(config, role) : []),
-  ];
   for (const { entry, file, key: prefix } of overrides) {
     if (!entry) continue;
     if (entry.trust !== undefined) {
       trust = entry.trust;
       sources.trust = { file, key: `${prefix}.trust` };
-    }
-    if (entry.board !== undefined) {
-      board = entry.board;
-      sources.board = { file, key: `${prefix}.board` };
     }
     for (const scope of scopes) {
       for (const key of ["context", "skills"] as const) {
@@ -409,7 +414,7 @@ export function resolveSettings(config: LoadedConfig, bot: BotDefinition, ref: s
   }
   return {
     chain: config.layers.map((layer) => layer.file),
-    context, skills, tools, trust, board,
+    context, skills, tools, trust, board: board ? board.value : bot.board,
     spawn: spawnResolved.policy,
     trustedRoots: roots.paths,
     sources,

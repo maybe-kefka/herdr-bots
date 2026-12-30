@@ -1,5 +1,5 @@
 import { setTimeout as delay } from "node:timers/promises";
-import { cliEntryPath } from "../../workspace/paths.js";
+import { runtimeEntries } from "../../config/runtime-entries.js";
 import {
   readTerminalDelivery, runTerminalDeliveryHolder, submitTerminalDelivery, waitForTerminalDelivery,
   type TerminalReceipt,
@@ -85,7 +85,7 @@ function claim(home: string, id: string, options: DeliveryOptions): BoardItem {
       });
     }
     const result = submitTerminalDelivery({
-      home, id: deliveryId, entry: cliEntryPath(), target, message: formatBoardReply(item), env,
+      home, id: deliveryId, entry: runtimeEntries().botsEntry, target, message: formatBoardReply(item), env,
       waitMs: 0, timeoutMs: Number(env.BOTS_BOARD_DELIVERY_TIMEOUT_MS), context: { askId: id },
     });
     if (result.status !== "queued") return finish(home, item, result);

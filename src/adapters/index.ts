@@ -19,7 +19,8 @@ import type {
   ToolIndexPlan,
 } from "../types.js";
 import { checkEnv, loadConfig, resolveSettings, type SettingsInput } from "../config/local-config.js";
-import { ASSETS_DIR, SESSION_RULES_PATH, resolveBotsPaths } from "../workspace/paths.js";
+import { runtimeEntries } from "../config/runtime-entries.js";
+import { resolveBotsPaths } from "../workspace/paths.js";
 import { planSessionRules, readSessionRules } from "../workspace/session-rules.js";
 import { sessionProfile } from "../workspace/session-profile.js";
 import { formatEffectiveSpawnLabel, formatSpawnPolicy, isEffectiveSpawnDisabled, isSpawnDisabled } from "../workspace/spawn-policy.js";
@@ -30,7 +31,7 @@ import { resolveProjectTrust } from "../config/project-trust.js";
 import { AdapterRegistry } from "../config/adapter-registry.js";
 import { readPromptSection, renderComposedContext, renderSkillsSection } from "../workspace/prompt-sections.js";
 
-export { SESSION_RULES_PATH, readSessionRules };
+export { readSessionRules };
 
 export interface AdapterBuildOptions {
   hasTaskEnvelope?: boolean;
@@ -215,7 +216,7 @@ export async function buildCliCommand(
     sessionsDir,
     ephemeral,
     home,
-    assetsDir: ASSETS_DIR,
+    assetsDir: runtimeEntries().assetsRoot,
     boardEnabled: Boolean(options.boardEnabled),
     context,
     planSinglePromptFile: (promptOptions) =>

@@ -3,12 +3,13 @@ import { readdirSync, realpathSync, statSync } from "node:fs";
 import type { Dirent } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
 import { loadConfig } from "../../config/local-config.js";
-import { cliEntryPath } from "../../workspace/paths.js";
+import { runtimeEntries } from "../../config/runtime-entries.js";
 import { SPAWN_TEAM_REF_RE } from "../../workspace/spawn-policy.js";
 import { parseTaskHandler } from "../../workspace/task-handler.js";
 import { canonicalPath, isRecord } from "./paths.js";
+import { catalogCliEnv } from "./cli-env.js";
 
-export { cliEntryPath } from "../../workspace/paths.js";
+export { catalogCliEnv } from "./cli-env.js";
 
 import type {
   WorkspaceCatalogBot, WorkspaceCatalogIssue, WorkspaceCatalogPayload, WorkspaceCatalogTeam,
@@ -26,6 +27,7 @@ export type CatalogSpawnPolicy = "allowed" | "forbidden";
 export type WorkspaceCatalog = WorkspaceCatalogPayload;
 
 export interface BoardCatalogCommand {
+  readonly entry: string;
   readonly args: readonly string[];
   readonly home: string;
   readonly cwd: string;
@@ -47,19 +49,9 @@ export type BoardCatalogExecutor = (
 const CATALOG_TIMEOUT_MS = 8000;
 const IDENTIFIER = /^[a-z0-9][a-z0-9_-]*$/;
 
-export function catalogCliEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-  const result: NodeJS.ProcessEnv = {};
-  for (const [key, value] of Object.entries(env)) {
-    if (value === undefined) continue;
-    if (/^(?:BOTS_|HC_|HERDR_BOTS_)/i.test(key)) continue;
-    result[key] = value;
-  }
-  return result;
-}
-
 export const defaultCatalogExecutor: BoardCatalogExecutor = (command) => {
   return new Promise<BoardCatalogCommandResult>((resolvePromise) => {
-    execFile(process.execPath, [cliEntryPath(), ...command.args], {
+    execFile(process.execPath, [command.entry, ...command.args], {
       cwd: command.cwd,
       env: command.env,
       timeout: command.timeoutMs,
@@ -232,7 +224,7 @@ export async function collectWorkspaceCatalog(
     parse: (stdout: string) => T[],
   ): Promise<T[]> => {
     try {
-      const result = await executor({ args, home, cwd: home, env, timeoutMs });
+      const result = await executor({ entry: runtimeEntries().botsEntry, args, home, cwd: home, env, timeoutMs });
       if (result.error || result.status !== 0) throw new Error(`command failed (${result.status ?? "error"})`);
       return parse(result.stdout);
     } catch (error) {

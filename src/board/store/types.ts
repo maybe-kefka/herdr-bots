@@ -3,6 +3,10 @@ export const BOARD_TERMINAL_NAME = "bots-board";
 export const BOARD_PREVIEW_LIMIT = 2 * 1024 * 1024;
 export const BOARD_IMAGE_PREVIEW_LIMIT = 32 * 1024 * 1024;
 
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
 export type BoardFieldType = "text" | "textarea" | "select" | "multiselect" | "boolean";
 
 export interface BoardField {
@@ -59,6 +63,14 @@ export interface BoardServerInfo {
   publicUrl: string | null;
   startedAt: string;
   url: string;
+}
+
+export interface BoardSessionLeasePayload {
+  sessionId: string;
+  pid?: number;
+  hcTerminal?: string | null;
+  home: string;
+  bot?: string | null;
 }
 
 export interface BoardDiscovery {

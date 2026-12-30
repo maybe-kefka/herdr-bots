@@ -60,35 +60,34 @@ function snapshot(dir: string): Array<[string, number, string]> {
   return rows;
 }
 
-test("board config defaults to auto and layers bot, defaults, bots and roles with strict validation", async t => {
+test("board config defaults to passive discovery and layers bot, defaults, bots and roles with strict validation", async t => {
   const { root, home, botConfig, config, fake } = fixture(t);
   const env = fake.env(cleanEnv());
-  const expectedBoardUrl = `http://127.0.0.1:${env.BOTS_BOARD_PORT}`;
   const plan = () => buildLaunchPlan("helper", { homeOpts: home, cwd: home, env });
   let p = await plan();
   assert.equal(p.board.enabled, true);
-  assert.equal(p.board.action, "will-start");
+  assert.equal(p.board.action, "offline");
   assert.equal(p.board.reason, "default");
   assert.equal(p.board.topLevel, true);
-  assert.equal(p.board.mount, "board");
-  assert.equal(p.board.parent, "bots-board");
-  assert.equal(p.board.attach, true);
-  assert.equal(p.board.attachCommand, "hc attach --history 200 <id>");
+  assert.equal(p.board.mount, null);
+  assert.equal(p.board.parent, null);
+  assert.equal(p.board.attach, false);
+  assert.equal(p.board.attachCommand, null);
   assert.equal(p.board.port, Number(env.BOTS_BOARD_PORT));
-  assert.equal(p.childEnvVars.BOTS_BOARD_URL, expectedBoardUrl);
+  assert.equal(p.childEnvVars.BOTS_BOARD_URL, undefined);
   assert.equal(p.config.board, null);
   assert.equal(p.config.sources.board, undefined);
 
   const noHc = cleanEnv(process.env, dirname(process.execPath));
   const noHcPlan = await buildLaunchPlan("helper", { homeOpts: home, cwd: home, env: noHc });
-  assert.equal(noHcPlan.board.enabled, false);
-  assert.equal(noHcPlan.board.reason, "hc-unavailable");
+  assert.equal(noHcPlan.board.enabled, true);
+  assert.equal(noHcPlan.board.action, "offline");
   assert.equal(noHcPlan.childEnvVars.BOTS_BOARD_URL, undefined);
 
   writeFileSync(botConfig, JSON.stringify({ board: true }));
   p = await plan();
   assert.equal(p.board.enabled, true);
-  assert.equal(p.board.action, "will-start");
+  assert.equal(p.board.action, "offline");
   assert.equal(p.board.reason, "config");
   assert.equal(p.config.board, true);
 
@@ -110,7 +109,7 @@ test("board config defaults to auto and layers bot, defaults, bots and roles wit
   writeFileSync(config, JSON.stringify({ defaults: { launch: { cli: "pi" } }, bots: { helper: { board: true } } }));
   p = await plan();
   assert.equal(p.board.enabled, true);
-  assert.equal(p.board.action, "will-start");
+  assert.equal(p.board.action, "offline");
 
   writeFileSync(config, JSON.stringify({ defaults: { launch: { cli: "pi" }, board: true }, bots: { helper: { board: false } } }));
   p = await buildLaunchPlan("", { homeOpts: home, role: "helper", cwd: home, env }).catch(() => null) as typeof p | null;
@@ -149,14 +148,14 @@ test("board config defaults to auto and layers bot, defaults, bots and roles wit
   assert.ok(root);
 });
 
-test("resolve --board is strictly read-only and reports disabled, will-start and reuse", async t => {
+test("resolve --board is strictly read-only and reports disabled, offline and reuse", async t => {
   const { root, home } = fixture(t);
   const nodeOnlyPath = dirname(process.execPath);
   const isolatedPort = cleanEnv(process.env, nodeOnlyPath).BOTS_BOARD_PORT;
   const boardDir = join(home, ".herdr-bots", "runtime", "board");
   const before = snapshot(join(home, ".herdr-bots"));
 
-  const disabled = spawnSync(process.execPath, [BIN, "resolve", "helper", "--home", home, "--cwd", home, "--json"], {
+  const disabled = spawnSync(process.execPath, [BIN, "resolve", "helper", "--home", home, "--cwd", home, "--no-board", "--json"], {
     cwd: home, env: cleanEnv(process.env, nodeOnlyPath), encoding: "utf8",
   });
   assert.equal(disabled.status, 0, disabled.stderr);
@@ -165,17 +164,17 @@ test("resolve --board is strictly read-only and reports disabled, will-start and
   assert.equal(disabledPlan.board.action, "disabled");
   assert.deepEqual(snapshot(join(home, ".herdr-bots")), before);
 
-  const willStart = spawnSync(process.execPath, [BIN, "resolve", "helper", "--home", home, "--cwd", home, "--board", "--json"], {
+  const offline = spawnSync(process.execPath, [BIN, "resolve", "helper", "--home", home, "--cwd", home, "--board", "--json"], {
     cwd: home, env: cleanEnv(process.env, nodeOnlyPath), encoding: "utf8",
   });
-  assert.equal(willStart.status, 0, willStart.stderr);
-  const willStartPlan = JSON.parse(willStart.stdout);
-  assert.equal(willStartPlan.board.enabled, true);
-  assert.equal(willStartPlan.board.action, "will-start");
-  assert.equal(willStartPlan.board.running, false);
-  assert.equal(willStartPlan.board.url, null);
-  assert.equal(willStartPlan.board.port, Number(isolatedPort));
-  assert.equal(willStartPlan.childEnvVars.BOTS_BOARD_URL, `http://127.0.0.1:${isolatedPort}`);
+  assert.equal(offline.status, 0, offline.stderr);
+  const offlinePlan = JSON.parse(offline.stdout);
+  assert.equal(offlinePlan.board.enabled, true);
+  assert.equal(offlinePlan.board.action, "offline");
+  assert.equal(offlinePlan.board.running, false);
+  assert.equal(offlinePlan.board.url, null);
+  assert.equal(offlinePlan.board.port, Number(isolatedPort));
+  assert.equal(offlinePlan.childEnvVars.BOTS_BOARD_URL, undefined);
   assert.equal(existsSync(boardDir), false);
   assert.deepEqual(snapshot(join(home, ".herdr-bots")), before);
 
@@ -228,7 +227,7 @@ test("team resolve --all --board reports board state for every role", async t =>
     leader: "leader", roles: { leader: { bot: "helper", spawn: ["member"] }, member: { bot: "helper", spawn: [] } },
   }));
   writeFileSync(join(home, ".herdr-bots", "config.local.jsonc"), JSON.stringify({
-    defaults: { launch: { cli: "pi" } },
+    defaults: { launch: { cli: "pi" }, board: false },
     roles: { "crew/member": { board: true } },
   }));
   const nodeOnlyPath = dirname(process.execPath);
@@ -238,14 +237,14 @@ test("team resolve --all --board reports board state for every role", async t =>
   assert.equal(disabledRoles.find(role => role.role === "leader")!.board.enabled, false);
   assert.equal(disabledRoles.find(role => role.role === "leader")!.board.action, "disabled");
   assert.equal(disabledRoles.find(role => role.role === "member")!.board.enabled, true);
-  assert.equal(disabledRoles.find(role => role.role === "member")!.board.action, "will-start");
+  assert.equal(disabledRoles.find(role => role.role === "member")!.board.action, "offline");
 
   const flagged = await runCliAsync(["team", "resolve", "crew", "--all", "--board", "--home", home, "--cwd", home, "--json"], home, cleanEnv(process.env, nodeOnlyPath));
   assert.equal(flagged.status, 0, flagged.stderr);
   const flaggedRoles = JSON.parse(flagged.stdout).roles as Array<{ role: string; board: { enabled: boolean; action: string; url: string | null } }>;
-  assert.ok(flaggedRoles.every(role => role.board.enabled && role.board.action === "will-start" && role.board.url === null));
+  assert.ok(flaggedRoles.every(role => role.board.enabled && role.board.action === "offline" && role.board.url === null));
   const text = await runCliAsync(["team", "resolve", "crew", "--all", "--board", "--home", home, "--cwd", home], home, cleanEnv(process.env, nodeOnlyPath));
   assert.equal(text.status, 0, text.stderr);
-  assert.match(text.stdout, /leader -> .* board=will-start/);
-  assert.match(text.stdout, /member -> .* board=will-start/);
+  assert.match(text.stdout, /leader -> .* board=offline/);
+  assert.match(text.stdout, /member -> .* board=offline/);
 });

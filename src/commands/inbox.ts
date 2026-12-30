@@ -2,10 +2,11 @@ import type { Command } from "commander";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import {
-  answerBoardItemEntry, answersFromPairs, formatAnswerValue, listBoardItems, postBoardJson,
-  readBoardItem, tryDeliverBoardItem, type BoardItem, type BoardServerInfo,
-} from "../board/store/index.js";
-import { discoverWorkspaceBoard, registerBoardWorkspace } from "../board/lifecycle/index.js";
+  answerBoardItemEntry, formatAnswerValue, listBoardItems, readBoardItem, tryDeliverBoardItem,
+} from "../board/store/collab.js";
+import { answersFromPairs, type BoardItem } from "../board/store/protocol.js";
+import { boardBridge, type BoardBridge } from "../board/store/board-client.js";
+import { discoverCommandBoard } from "../board/store/command-board.js";
 import { resolveBotsPaths } from "../workspace/paths.js";
 import { addWorkspaceOption, workspaceHomeOpts } from "../workspace/cli-helpers.js";
 
@@ -60,22 +61,24 @@ function parseAnswersJson(raw: string, cwd: string): unknown {
   }
 }
 
-export function registerInboxCommand(program: Command): void {
+export function registerInboxCommand(program: Command, bridge: BoardBridge = boardBridge): void {
   const inbox = program.command("inbox").description("Open the interactive board TUI or list, inspect and answer board items from the CLI");
-  addWorkspaceOption(inbox);
-  inbox.action(async (opts: Record<string, unknown>) => {
+  addWorkspaceOption(inbox).option("--no-board", "Skip board discovery and connection");
+  inbox.action(async (opts: { home?: string; global?: boolean; board?: boolean }) => {
     if (!process.stdin.isTTY || !process.stdout.isTTY) {
       process.stderr.write('bots inbox: interactive mode requires a TTY; use "bots inbox ls", "bots inbox show <id>" or "bots inbox reply <id>".\n');
       process.exitCode = 1;
       return;
     }
-    const paths = resolveBotsPaths(workspaceHomeOpts(opts as { home?: string; global?: boolean }));
+    const paths = resolveBotsPaths(workspaceHomeOpts(opts));
     const home = paths.home;
-    const [{ resolveBoardTuiSource }, { runBoardTui }] = await Promise.all([
+    const [{ createOnlineBoardTuiSource, createOfflineBoardTuiSource }, { runBoardTui }] = await Promise.all([
       import("../board/tui/data.js"),
       import("../board/tui/index.js"),
     ]);
-    const source = await resolveBoardTuiSource({ home, env: process.env, registerWorkspace: true });
+    const { info } = await discoverCommandBoard({ home, boardEnabled: opts.board, bridge });
+    if (info) await bridge.register(info, home);
+    const source = info ? createOnlineBoardTuiSource(info, { home }) : createOfflineBoardTuiSource(home);
     const treeRoot = typeof process.env.HC_TERMINAL_ID === "string" && process.env.HC_TERMINAL_ID.trim()
       ? process.env.HC_TERMINAL_ID.trim()
       : null;
@@ -144,17 +147,10 @@ export function registerInboxCommand(program: Command): void {
       const answers = answersJson ? parseAnswersJson(answersJson, process.cwd()) : answersFromPairs(item.fields, pairs);
       let saved = answerBoardItemEntry(home, id, answers, { noSend: opts.send === false }).item;
       if (opts.send !== false) saved = tryDeliverBoardItem(home, id);
-      const needsBoardNotify = Boolean(saved.taskId) || (opts.send !== false && saved.delivery.status === "delivering");
-      let boardInfo: BoardServerInfo | null = null;
-      if (needsBoardNotify) {
-        const discovery = await discoverWorkspaceBoard(home);
-        if (discovery.running && discovery.info) {
-          boardInfo = discovery.info;
-          await registerBoardWorkspace(boardInfo, home);
-        }
-      }
-      if (boardInfo) {
-        await postBoardJson(boardInfo, "POST", "/api/items/notify", { home, id: saved.id }, 4000);
+      const { info } = await discoverCommandBoard({ home, boardEnabled: inbox.opts<{ board?: boolean }>().board, bridge });
+      if (info) {
+        await bridge.register(info, home);
+        await bridge.request(info, "POST", "/api/items/notify", { home, id: saved.id }, 4000);
       }
       if (opts.json) {
         console.log(JSON.stringify(saved, null, 2));

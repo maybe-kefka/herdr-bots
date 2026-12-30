@@ -23,7 +23,8 @@
     "prepare": "npm run build",
     "test": "npm run build && node ./scripts/run-tests.mjs",
     "test:only": "node ./scripts/run-tests.mjs",
-    "bots": "node ./skills/herdr-bots/scripts/bots.mjs"
+    "bots": "node ./skills/herdr-bots/scripts/bots.mjs",
+    "board": "node ./skills/herdr-bots/scripts/bots.mjs board"
   },
   "engines": {
     "node": ">=22.19.0"

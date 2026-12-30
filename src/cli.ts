@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { Command } from "commander";
 import pc from "picocolors";
 import { registerCommands } from "./commands/index.js";
-import { PACKAGE_ROOT } from "./workspace/paths.js";
+import { runtimeEntries } from "./workspace/paths.js";
 import { renderManual } from "./workspace/skill-manual.js";
 import { sessionProfileFromEnv } from "./workspace/session-profile.js";
 
@@ -16,7 +16,7 @@ function readPackageVersion(): string {
     return __HERDR_BOTS_VERSION__;
   }
   try {
-    const pkg = JSON.parse(readFileSync(join(PACKAGE_ROOT, "package.json"), "utf8")) as {
+    const pkg = JSON.parse(readFileSync(join(runtimeEntries().packageRoot, "package.json"), "utf8")) as {
       version?: string;
     };
     return pkg.version ?? "0.0.0";

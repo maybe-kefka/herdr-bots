@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { DoctorCheck, DoctorReport, HomeInput } from "../types.js";
-import { readSessionRules, SESSION_RULES_PATH } from "../adapters/index.js";
+import { readSessionRules } from "../adapters/index.js";
 import { AdapterRegistry } from "../config/adapter-registry.js";
 import { resolveBoardSettings } from "../config/board-config.js";
 import { loadConfig, resolveEffectiveSpawnPolicy, trustedRoots, type LoadedConfig } from "../config/local-config.js";
@@ -53,8 +53,8 @@ export async function runDoctor(homeOpts?: HomeInput): Promise<DoctorReport> {
   });
 
   try {
-    readSessionRules();
-    checks.push({ name: "session-rules", ok: true, detail: SESSION_RULES_PATH });
+    const rules = readSessionRules();
+    checks.push({ name: "session-rules", ok: true, detail: rules.path });
   } catch (error) {
     checks.push({ name: "session-rules", ok: false, detail: String(error) });
   }

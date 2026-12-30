@@ -1,8 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { linkSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { isPidAlive } from "./discovery.js";
-import { isRecord, readJsonFile } from "./paths.js";
+import { isPidAlive, isRecord, readJsonFile } from "./paths.js";
 
 const LOCK_CLAIM_ATTEMPTS = 2;
 

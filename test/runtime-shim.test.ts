@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import test from "node:test";
-import { cliEntryPath } from "../dist/workspace/paths.js";
+import { runtimeEntries } from "../dist/config/runtime-entries.js";
 import { buildLaunchPlan, executeLaunchPlan, initBot, setupHome } from "../dist/runner/index.js";
 import { findLinkedWorktreeRoot, runtimeCliBinDir, runtimeCliShimKey } from "../dist/runner/runtime-cli.js";
 
@@ -83,7 +83,7 @@ test("launch materializes the selected shim dir only and resolve computes PATH r
   for (const key of Object.keys(env)) {
     if (/^BOTS_/i.test(key) || key === "HERDR_BOTS_HOME" || /^HC_/i.test(key)) delete env[key];
   }
-  const expectedDir = runtimeCliBinDir(home, { entryPath: cliEntryPath(), nodePath: process.execPath });
+  const expectedDir = runtimeCliBinDir(home, { entryPath: runtimeEntries().botsEntry, nodePath: process.execPath });
   const normalDir = join(home, ".herdr-bots", "runtime", "bin");
   const altRoot = join(home, ".herdr-bots", "runtime", "bin-alt");
 

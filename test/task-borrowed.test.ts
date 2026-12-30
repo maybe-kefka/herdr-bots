@@ -116,6 +116,7 @@ test("resident terminals stay isolated in both directions, including repeat borr
 
 test("online handoff resolves --cwd at the caller and retry uses that directory after a Board restart", async t => {
   const fx = localFixture(t);
+  writeFileSync(join(fx.home, ".herdr-bots", "config.local.jsonc"), JSON.stringify({ defaults: { board: true } }));
   const calls: LaunchCall[] = [];
   const options = {
     home: fx.home, env: fx.fake.env({ ...process.env, FAKE_HC_CONNECT_FAIL: "1" }),

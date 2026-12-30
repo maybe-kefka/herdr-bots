@@ -5,9 +5,9 @@ import {
   BOARD_IMAGE_PREVIEW_LIMIT, BOARD_PREVIEW_LIMIT, type BoardField, type BoardItem,
 } from "./types.js";
 import {
-  atomicWriteJson, boardItemAnswerLock, boardItemFile, boardPaths, isDirectory, readJsonFile,
+  atomicWriteJson, boardItemAnswerLock, boardItemFile, boardPaths, canonicalizeFiles, isDirectory, readJsonFile,
 } from "./paths.js";
-import { canonicalizeFiles, validateAnswers, validateFields } from "./fields.js";
+import { validateAnswers, validateFields } from "./fields.js";
 import { ARTIFACT_ID_PATTERN, readArtifactOrNull } from "./artifacts.js";
 import { acquireFileLock } from "./file-lock.js";
 import { isTaskId } from "../shared/tasks.js";

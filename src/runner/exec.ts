@@ -1,26 +1,23 @@
-import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { LaunchPlan } from "../types.js";
-import { ASSETS_DIR } from "../workspace/paths.js";
+import { runtimeEntries } from "../config/runtime-entries.js";
 import { launchEnvironment, parentEnvironment } from "../config/launch-env.js";
 import { runtimeCliBinDir } from "./runtime-cli.js";
 import { hcAvailable } from "../board/hc/cli.js";
-import { ensureBoardRunningSync } from "../board/lifecycle/index.js";
-import { spawnBoardLinkTerminal, terminateBoardLinkTerminal, type BoardLinkSpawnResult } from "../board/lifecycle/board-link.js";
-import { insertParentFlags } from "./agent-args.js";
+import { boardBridge, type BoardBridge } from "../board/store/board-client.js";
 import { prepareTaskWorkerDispatch, recordTaskWorkerDispatch } from "./task-dispatch.js";
 import { hcGetDetail, incrementInboxSeq } from "./collab-hc.js";
 import { materializeComposedPrompt, materializeRuntimeCli, materializeSessionRules, materializeToolIndex, runChecked, launchSummary } from "./prompt.js";
 import {
-  acquireForegroundBoardLease, acquireManagedBoardLease, executeForegroundAttach, parseHcRunAddress,
-  refreshHcBackgroundEnv, releaseForegroundBoardLease,
+  acquireForegroundBoardLease, acquireManagedBoardLease, connectBoard, executeForegroundAttach, parseHcRunAddress,
 } from "./mount.js";
 
 export interface LaunchRuntime {
   isTTY?: boolean;
   env?: NodeJS.ProcessEnv;
+  boardBridge?: BoardBridge;
 }
 
 function hcRunArgsWithJson(args: string[]): string[] {
@@ -65,46 +62,7 @@ export function executeLaunchPlan(plan: LaunchPlan, jsonReceipt = false, runtime
     }
   }
   if (plan.cliCommand.trust.warning) console.error(`Warning: ${plan.cliCommand.trust.warning}`);
-  if (plan.board.enabled) {
-    const running = ensureBoardRunningSync({
-      home: plan.home,
-      settings: {
-        host: plan.board.host,
-        port: plan.board.port,
-        publicUrl: plan.board.publicUrl,
-      },
-      env: runtimeEnv,
-      autoManaged: true,
-    });
-    const boardTerminal = running.hcTerminal ?? plan.board.hcTerminal ?? null;
-    const keepAgentMount = !plan.topLevel || plan.board.mount === "agent";
-    const mount = keepAgentMount
-      ? (plan.board.mount ?? (plan.topLevel ? null : "agent"))
-      : (boardTerminal ? "board" as const : null);
-    const parent = mount === "board"
-      ? boardTerminal
-      : mount === "agent" ? (plan.board.parent ?? process.env.HC_TERMINAL_ID ?? null) : null;
-    plan.board = {
-      ...plan.board,
-      action: "reuse",
-      running: true,
-      url: running.url,
-      hostHome: running.hostHome,
-      host: running.host,
-      port: running.port,
-      publicUrl: running.publicUrl,
-      pid: running.pid ?? undefined,
-      hcTerminal: boardTerminal,
-      source: running.source ?? plan.board.source,
-      mount,
-      parent,
-    };
-    if (running.url) plan.childEnvVars.BOTS_BOARD_URL = running.url;
-    if (plan.hcCommand) {
-      if (plan.boardMount && boardTerminal) plan.hcCommand.args = insertParentFlags(plan.hcCommand.args, boardTerminal);
-      plan.hcCommand.args = refreshHcBackgroundEnv(plan.hcCommand.args, plan.childEnvVars);
-    }
-  }
+  const connection = connectBoard(plan, runtime.boardBridge ?? boardBridge, runtimeEnv);
   materializeRuntimeCli(runtimeCliBinDir(plan.home));
   materializeSessionRules(plan);
   if (plan.cliCommand.needsSessionDir && plan.cliCommand.sessionsDir) {
@@ -122,26 +80,14 @@ export function executeLaunchPlan(plan: LaunchPlan, jsonReceipt = false, runtime
     ...plan.childEnvVars,
   };
   delete childEnv.BOTS_TASK_LAUNCH_ROLE;
+  if (!plan.board.running) delete childEnv.BOTS_BOARD_URL;
 
   if (!plan.bg) {
     const interactive = runtime.isTTY ?? (Boolean(process.stdin.isTTY) && Boolean(process.stdout.isTTY));
-    if (plan.topLevel && plan.board.enabled && plan.board.mount === "board" && plan.board.hcTerminal && interactive && hcAvailable({ env: childEnv })) {
-      return executeForegroundAttach(plan, childEnv);
+    if (connection && plan.board.attach && interactive && hcAvailable({ env: childEnv })) {
+      return executeForegroundAttach(plan, childEnv, connection);
     }
-    let link: BoardLinkSpawnResult | null = null;
-    const linkPlan = plan.topLevel && plan.board.enabled ? plan.board.link ?? null : null;
-    if (linkPlan && plan.board.hostHome && plan.board.running && plan.board.url && hcAvailable({ env: childEnv })) {
-      link = spawnBoardLinkTerminal({
-        tabId: linkPlan.parent,
-        home: plan.home,
-        hostHome: plan.board.hostHome,
-        boardUrl: plan.board.url,
-        bot: plan.bot.name,
-        sessionId: randomUUID(),
-        env: childEnv,
-      });
-    }
-    const leaseId = link ? null : acquireForegroundBoardLease(plan);
+    const release = acquireForegroundBoardLease(connection);
     try {
       const res = spawnSync(plan.cliCommand.cmd, plan.cliCommand.args, {
         cwd: plan.cwd,
@@ -153,8 +99,7 @@ export function executeLaunchPlan(plan: LaunchPlan, jsonReceipt = false, runtime
       }
       return res.status ?? 0;
     } finally {
-      if (link) terminateBoardLinkTerminal(link, { env: childEnv });
-      else releaseForegroundBoardLease(plan, leaseId);
+      release?.();
     }
   }
 
@@ -165,14 +110,14 @@ export function executeLaunchPlan(plan: LaunchPlan, jsonReceipt = false, runtime
     if (launch.status !== 0) throw new Error(`Failed to launch ${plan.terminalName}. Check hc ls before retrying.`);
     const target = JSON.parse(launch.stdout).address;
     if (typeof target !== "string" || !target) throw new Error(`Missing hc terminal ID for ${plan.terminalName}`);
-    acquireManagedBoardLease(plan, target, childEnv);
+    acquireManagedBoardLease({ connection, terminalRef: target, env: childEnv });
     const { name, labels, files, notifyOnFailure, blockedTimeout } = plan.watcher;
     const result = spawnSync("hc", [
       "run", "--bg", "--json", "--name", name,
       ...(files.length === 0 ? ["--rm"] : []),
       ...(notifyOnFailure ? ["--no-notify"] : []),
       ...[...labels, `target=${target}`].flatMap(label => ["--label", label]),
-      "--", process.execPath, join(ASSETS_DIR, "dispatch-watcher.mjs"), target, plan.taskEnvelope, notifyOnFailure ?? "-",
+      "--", process.execPath, join(runtimeEntries().assetsRoot, "dispatch-watcher.mjs"), target, plan.taskEnvelope, notifyOnFailure ?? "-",
       `--blocked-timeout=${blockedTimeout}`, `--lock-home=${plan.home}`, ...files,
     ], { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
     if (result.error || result.status !== 0) {
@@ -200,13 +145,13 @@ export function executeLaunchPlan(plan: LaunchPlan, jsonReceipt = false, runtime
       }
       const target = parseHcRunAddress(launch.stdout ?? "");
       if (!target) throw new Error(`Missing hc terminal ID for ${plan.terminalName}`);
-      acquireManagedBoardLease(plan, target, childEnv);
+      acquireManagedBoardLease({ connection, terminalRef: target, env: childEnv });
       if (workerDispatch) recordTaskWorkerDispatch(workerDispatch, target);
       console.log(JSON.stringify(launchJsonReceipt(plan, target, null)));
       return 0;
     }
     runChecked(plan.hcCommand.cmd, plan.hcCommand.args, { env: childEnv });
-    acquireManagedBoardLease(plan, plan.terminalName, childEnv);
+    acquireManagedBoardLease({ connection, terminalRef: plan.terminalName, env: childEnv });
     if (workerDispatch) {
       const detail = hcGetDetail(plan.terminalName);
       recordTaskWorkerDispatch(workerDispatch, detail?.address ?? null);

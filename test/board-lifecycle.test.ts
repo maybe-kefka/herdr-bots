@@ -524,7 +524,7 @@ test("runner binds foreground leases to wrapper PID and managed launches to agen
   await waitFor(async () => (await health(info))?.activeSessions, value => value === 0, 3000);
 });
 
-test("bots run auto-starts an auto-managed board with --internal-auto and it shuts down after the last lease", async t => {
+test("bots run reuses an explicitly provisioned auto-managed board until the last lease exits", async t => {
   const { root, home, fake } = fixture(t);
   initBot("echoer", { homeOpts: home, callerCwd: home });
   writeFileSync(join(home, ".herdr-bots", "config.local.jsonc"), JSON.stringify({
@@ -540,13 +540,16 @@ test("bots run auto-starts an auto-managed board with --internal-auto and it shu
     WAIT_MARKER: marker,
     WAIT_RELEASE: release,
   };
+  const started = await startBoardBackground({ home, env, autoManaged: true });
+  assert.equal(started.running, true);
   const run = spawnSync(process.execPath, [
     BIN, "run", "echoer", "--home", home, "--cwd", home, "--bg", "--board", "--name", "auto-bg-bot",
   ], { cwd: home, env, encoding: "utf8", timeout: 15000 });
   assert.equal(run.status, 0, run.stderr);
   await waitFor(() => existsSync(marker), Boolean, 3000);
-  const info = await waitFor(() => readBoardServerInfo(home), value => Boolean(value), 4000);
+  const info = readBoardServerInfo(home);
   assert.ok(info);
+  assert.equal(info.pid, started.pid);
   const live = { url: baseUrlFor(info!.host, info!.port, info!.publicUrl) };
   await waitFor(async () => health(live), value => Boolean(value), 3000);
   const current = await fetch(`${live.url}/api/health`).then(response => response.json()) as {
@@ -554,10 +557,9 @@ test("bots run auto-starts an auto-managed board with --internal-auto and it shu
   };
   assert.equal(current.autoShutdown, true);
   assert.equal(current.activeSessions, 1);
-  const boardRun = fake.logs().find(entry =>
-    entry.cmd === "run" && entry.args.includes("bots-board")
-  );
-  assert.ok(boardRun, "background board must be launched through hc run");
+  const boardRuns = fake.logs().filter(entry => entry.cmd === "run" && entry.args.includes("kind=board"));
+  assert.equal(boardRuns.length, 1);
+  const [boardRun] = boardRuns;
   assert.ok(boardRun.args.includes("--internal-auto"), JSON.stringify(boardRun.args));
   assert.equal(boardRun.args[boardRun.args.indexOf("--internal-idle-grace-ms") + 1], "250");
   const agentTerminal = fake.readState().terminals.find((entry: { name?: string }) => entry.name === "auto-bg-bot");

@@ -1,6 +1,6 @@
 # Board: tasks, asks, files and terminals
 
-Single-instance local Web UI plus terminal inbox TUI and CLI fallback. Needs Node.js 22.19+ and `hc`, zero extra runtime dependencies; state lives under `.herdr-bots/runtime/board/`.
+`bots run` and `bots team run` only join a running Board. They register the workspace and hold leases as needed. In a herdr-app Tab, foreground agents keep the current terminal and hold their own lease. Otherwise they work silently offline. `--no-board` or `board: false` skips discovery and connection. Tasks, Asks, inbox and artifact metadata stay local under `.herdr-bots/runtime/board/`.
 
 ## Start, configure and lifecycle
 
@@ -15,13 +15,13 @@ bots board stop --json
 
 Set `board.host` (also `iface:<name>`), `port`, `publicUrl` and `defaultWorkspace`. CLI flags override `BOTS_BOARD_HOST`/`PORT`/`PUBLIC_URL`, then config, then `127.0.0.1:4317`. Use `BOTS_BOARD_NO_OPEN=1` to print the Web URL. Workspaces share one Board per host/port. Change the host workspace default via sidebar or `POST /api/workspaces/default`. Removing a workspace only unregisters it.
 
-Explicit starts persist. Foreground exit/SIGINT/SIGTERM restores host labels. Detached `bots-board` uses `--no-parent --outlive-parent --no-notify --rm`. Auto boards (`--internal-auto`) stop after `BOTS_BOARD_IDLE_GRACE_MS` (30000 ms) without leases, delivering Asks or working Tasks. See `/api/health` for `staleBuild` and leases.
+Explicit starts persist. Foreground exit/SIGINT/SIGTERM restores host labels. Detached `bots-board` uses `--no-parent --outlive-parent --no-notify --rm`. Check `/api/health` for `staleBuild` and leases.
 
-**Upgrade the Board first.** Restart with the updated package and reload the page before using `--message` or `--ack`. Older versions may treat messages as results or ignore receipts. Setup preserves existing Supervisor instructions. Merge template updates and start new sessions to load changed rules.
+Before connecting to an older Board, upgrade, restart and reload. Older versions may misread `--message` or ignore `--ack`. Merge Supervisor template updates and start fresh sessions.
 
 ## Navigation and workspace pages
 
-The sidebar links `任务`, `收件箱`, `制品`, `终端` and `工作区`. Use `显示全部 hc 终端` in `终端` for the global `hc` tree. Manage registered directories via the sidebar, `GET /api/workspaces` and `POST /api/workspaces/{register,remove,default}`. Workspace tabs show `Bots & Teams` launch cards, `文件` and local `Teams / Run` trees. Use `在此目录启动…` in the file tree or preview to launch there.
+The sidebar links `任务`, `收件箱`, `制品`, `终端` (global `hc` tree) and `工作区`. Manage directories via `GET /api/workspaces` and `POST /api/workspaces/{register,remove,default}`. Workspace tabs include `Bots & Teams`, `文件` and `Teams / Run`. Choose `在此目录启动…` from the tree or preview.
 
 ## Tasks, handlers and timeline
 
@@ -29,9 +29,9 @@ The sidebar links `任务`, `收件箱`, `制品`, `终端` and `工作区`. Use
 2. `bots task create --title "..." --handler <name> [--workspace <dir>] [--cwd <dir>]` starts in `working`. Select even `router` explicitly. Specify the source workspace for ambiguous names. Agents see their Tasks by default. Use `bots task ls --all` for all Owners and `--status` to filter.
 3. Humans or the current Owner can borrow with `bots task handoff <handler> --task-id <id> --workspace <defaultWorkspace> --cwd <targetWorkspace>`. Handoff increments `ownerEpoch`. Confirm archiving running Workers with `--force` or in the UI. Use an existing directory in the original, target or registered workspaces outside Bot, Team and runtime directories. Without `--cwd`, a Task at the outgoing workspace root moves to the new Handler root. Other Tasks keep their cwd. Follow-ups and retries retain it. A cwd different from the Handler root gets a fresh terminal. Cross-workspace Bot sessions use `borrowed/`.
 
-Filter the Task Feed by status. Check the preselected Handler before publishing. Open a card or `#task=<id>` for description, files, launch diagnostics, retry, transfer and close. Cards and headers distinguish offline, awaiting input, active Workers and Owner activity. A busy shared terminal needs evidence to attribute work to a Task. Scroll up for `回到底部` above the floating composer.
+Filter Task Feed by status. Check the Handler before publishing. Open `#task=<id>` for files, launch diagnostics, retry, transfer or close. Cards distinguish offline, awaiting input, active Workers and verified Owner activity. Scroll up for `回到底部`.
 
-Publish and follow up by pasting, dropping or picking files. Scroll the tags horizontally to preview or remove files. Each post accepts six nonempty PNG/JPEG/WebP/GIF, text, Markdown, JSON or PDF files up to 5 MiB each and 8 MiB total. Enter sends a follow-up, Shift+Enter adds a line. Sending reopens a closed Task.
+Paste, drop or pick up to six nonempty PNG/JPEG/WebP/GIF, text, Markdown, JSON or PDF files per post (5 MiB each, 8 MiB total). Scroll tags to preview or remove. Enter sends, Shift+Enter adds a line. Follow-ups reopen closed Tasks.
 
 `POST /api/tasks/:id/followup` accepts `message`, `attachments` (array of `{name,mime,data}` with base64 data), or both. Each message owns its files. `[TASK_FOLLOWUP]` includes names and paths. For `queued`, check the delivery `id` with `bots task show --task-id <id>`. Verify `unknown` before retrying. Only confirmed offline Owners restart.
 
@@ -45,11 +45,11 @@ Click an avatar, name or terminal ID for the cross-Task drawer (`GET /api/termin
 
 ### Owner updates
 
-On `[TASK_DIGEST]`, resident Owners select each Task with `bots task use <id>` to read new events (`--json` supported). Inspect with `bots task use`, reset with `bots task use --clear`. Selection covers show, reply, handoff, done, Ask and dispatch. Cross-Task delivery or a digest makes it stale. Reselect or pass `--task-id <id>` once. Successful handoff or completion clears the matching selection, even if stale. Read history stays intact. Select reopened Tasks again.
+On `[TASK_DIGEST]`, resident Owners use `bots task use <id>` to select a Task and read events (`--json` supported). Inspect with `bots task use`, reset with `bots task use --clear`. Selection covers show, reply, handoff, done, Ask and dispatch. Cross-Task delivery or a digest makes it stale. Reselect or pass `--task-id <id>` once. Handoff or completion clears matching selections. Reselect reopened Tasks.
 
-Current Task events arrive directly. Other Tasks retain assignments, follow-ups, Ask answers and Worker reports in their Timelines. Once idle with jobs and deliveries clear, the Owner gets one digest per batch with IDs, titles, counts and types. Individual reminders wait for selection. Reading leaves events pending.
+Selected events arrive directly. Other Tasks keep assignments, follow-ups, Ask answers and Worker reports in their Timelines. When idle with jobs and deliveries clear, expect one digest per batch (IDs, titles, counts, types). Reminders wait for selection. Reading leaves events pending.
 
-Use `bots task reply --task-id <id> --message "<update>"` for progress needing no reply (status unchanged), `--result` for milestone or final delivery or `--blocked` to escalate. `POST /api/tasks/:id/reply` takes the current Owner and one nonempty outcome. Worker blockers go to the starter for resolution. User waiting covers Owner escalation and all open Asks in this epoch.
+Use `bots task reply --task-id <id> --message "<update>"` for progress (status unchanged), `--result` for milestone or final delivery, `--blocked` to escalate. `POST /api/tasks/:id/reply` requires the current Owner and one outcome. Workers report blockers to their starter. Owner escalations and open Asks in this epoch await user input.
 
 All three accept repeated or comma-separated `--ack <eventId>` (API `ackEventIds`, nonempty array). Use `event_id` from assignments, follow-ups, Worker reports or reminders and `resume_event_id` on restart. Malformed IDs fail. Only distinct pending matches count. By default replies and Owner Asks cover confirmed deliveries before this turn. See `bots --skill --all`.
 
@@ -59,13 +59,13 @@ Assignment, handoff, resumption, follow-ups and current Worker results/blockers 
 
 After 9 s idle/done a live local Owner gets at most one `[HARNESS_NUDGE]` per event. Jobs and pending deliveries defer it. `GET /api/liveness` shows `ownerIdleDebounceMs` and `ownerTasks` by event (taskId, epoch, eventId, target, reason, state, optional since/error). Claims survive restart. Only status mismatch releases a claim. Check terminal and Timeline for `unknown`.
 
-`CreateBoardServerOptions` defaults to `livenessEnabled`, `livenessCheckIntervalMs` 1000 and 5000 ms delegate debounce. Setting `livenessIdleDebounceMs` overrides both windows. Timers `unref()` and clear on stop. `--no-board` or `board: false` opts out.
+`CreateBoardServerOptions` defaults to `livenessEnabled`, `livenessCheckIntervalMs` 1000 and 5000 ms delegate debounce. Setting `livenessIdleDebounceMs` overrides both windows. Timers `unref()` and clear on stop. Digests and reminders require a running Board.
 
 Local delegates with `bots.inbox_seq` above `bots.progress_seq` wait on agents, `kind=job`, open Asks, pending delivery and `reply_to` pipelines. An empty waiting set and stable idle trigger a nudge (`bots.nudged_seq`), then `[STALLED]` to the owner (`bots.stalled_seq`). Early exits trigger `[CRASHED]`, idle runs `[RUN_STALLED]`. Labels including `bots.state` and `bots.run_stalled_sig` survive restarts.
 
 ## Ask, TUI and CLI fallback
 
-For required user decisions, choices, approvals and confirmations, send a structured `bots ask`. Share the URL in direct sessions. Per-task Owners and running bound Workers in this epoch inherit `$BOTS_TASK_ID`. Resident Owners use the selection or `bots ask --task-id <id>`. Other delegates escalate to their starter. For a standalone Ask, resident Owners can clear the selection first or use `bots ask --no-task` once. The inbox shares the Timeline answer. Choose `查看任务` to open the linked Task at `#task=<id>`. A notice appears if unavailable. `[BOARD_REPLY]` defaults to the asker. Workers report `[RESULT]` or `[BLOCKED]` to their starter.
+For decisions and approvals, send `bots ask`. Share the URL if available or the Ask ID offline. Per-task Owners and running bound Workers in this epoch inherit `$BOTS_TASK_ID`. Resident Owners use the selection, `bots ask --task-id <id>` or `bots ask --no-task`. Other delegates escalate to their starter. Inbox and Timeline share one answer. `查看任务` opens `#task=<id>`. `[BOARD_REPLY]` defaults to the asker. Workers report `[RESULT]` or `[BLOCKED]` to their starter.
 
 Repeat `--field` for `text | textarea | select | multiselect | boolean` or use `--spec`.
 
@@ -74,7 +74,7 @@ bots ask --title "Channel" --field "channel:select:Channel:stable,beta:required"
 bots ask --title "Checks" --field "checks:multiselect:Checks:lint,tests:required"
 ```
 
-`bots inbox` opens the TUI (`kind=board-link` holds its lease). Offline `bots inbox ls/show/reply` shares storage and delivery claims. `--no-send` only saves. Busy targets or drafts keep Asks `delivering`. Blocked or exited targets cause `delivery_failed`.
+`bots inbox` opens the TUI online or offline. `bots inbox ls/show/reply` shares storage and delivery claims. `--no-send` only saves. Busy targets or drafts keep Asks `delivering`. Blocked or exited targets cause `delivery_failed`.
 
 ## Web UI
 

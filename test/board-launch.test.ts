@@ -9,6 +9,7 @@ import { createTaskRecord, readTask, writeTask } from "../dist/board/store/index
 import {
   buildLaunchCliArgs, buildLaunchEnv, parseLaunchPreview, parseLaunchReceipt, parseQuickLaunchBody,
 } from "../dist/board/server/launch-service.js";
+import { runtimeEntries, withRuntimeEntries } from "../dist/config/runtime-entries.js";
 import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
 import { initBot, setupHome } from "../dist/runner/index.js";
 import { installFakeHc } from "./support/fake-hc.mjs";
@@ -324,7 +325,8 @@ test("preview and launch produce exact CLI argv, sanitized env and isolated bot/
   mkdirSync(join(home, ".worktrees", "feature-b"), { recursive: true });
   writeLaunches(home, { launches: { nightly: { cli: "pi", env: { API_TOKEN: "cfg-secret-qq" } } } });
   const commands: LaunchCommand[] = [];
-  const { info, refreshes } = await startServer(t, {
+  const botsEntry = join(home, "custom bots.mjs");
+  const { info, refreshes } = await withRuntimeEntries({ ...runtimeEntries(), botsEntry }, () => startServer(t, {
     home,
     env: {
       PATH: process.env.PATH,
@@ -353,7 +355,7 @@ test("preview and launch produce exact CLI argv, sanitized env and isolated bot/
         }),
       };
     },
-  });
+  }));
   const canonicalHome = realpathSync(home);
   const worktree = join(canonicalHome, ".worktrees", "feature-b");
 
@@ -406,7 +408,7 @@ test("preview and launch produce exact CLI argv, sanitized env and isolated bot/
     assert.deepEqual(previewCall.args, expectedArgs);
     assert.equal(previewCall.home, home);
     assert.equal(previewCall.cwd, combo.cwd);
-    assert.equal(previewCall.entry, join(PACKAGE_ROOT, "dist", "entry.js"));
+    assert.equal(previewCall.entry, botsEntry);
     assert.ok(previewCall.timeoutMs > 0);
     assert.equal(previewCall.env.BOTS_BOARD_URL, info.url);
     assert.equal(previewCall.env.KEEP_ME, "visible");
@@ -453,6 +455,7 @@ test("preview and launch produce exact CLI argv, sanitized env and isolated bot/
     const expectedRunArgs = combo.task
       ? [...runArgs, ...baseArgs, "--async", "--task", "check receipt", "--json"]
       : [...runArgs, ...baseArgs, "--json"];
+    assert.equal(commands[commands.length - 1].entry, botsEntry);
     assert.deepEqual(commands[commands.length - 1].args, expectedRunArgs);
   }
   assert.equal(commands.length, 8);
@@ -614,12 +617,10 @@ test("executor failures return sanitized errors without refreshing terminals", a
   assert.match(await badReceipt.text(), /invalid launch receipt/);
 });
 
-test("launch service source keeps shell disabled and CLI entry from the package", () => {
+test("launch service keeps shell disabled and executes the supplied entry", () => {
   const service = readFileSync(join(BOTS_SOURCE, "launch-service.ts"), "utf8");
-  const routes = readFileSync(join(BOTS_SOURCE, "routes-launch.ts"), "utf8");
   assert.match(service, /execFile\(process\.execPath,\s*\[command\.entry,\s*\.\.\.command\.args\]/);
   assert.match(service, /shell:\s*false/);
-  assert.match(routes, /entry:\s*cliEntryPath\(\)/);
   assert.equal(/\bexec\b|\bspawn\b|shell:\s*true/.test(service.replace(/execFile/g, "")), false);
 });
 

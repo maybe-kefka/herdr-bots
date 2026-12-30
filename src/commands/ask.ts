@@ -2,11 +2,13 @@ import type { Command } from "commander";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import {
-  createBoardItem, createTaskAskEntry, inheritedTaskId, isRecord, isTaskId, parseFieldSpec, parseSpecFields,
-  postBoardJson, readTask, taskActorFromEnv, taskStoreHomeFromEnv, tokenUrlFor, validateFields,
-  type BoardField, type BoardItem, type BoardServerInfo, type TaskRecord,
-} from "../board/store/index.js";
-import { discoverWorkspaceBoard, registerBoardWorkspace } from "../board/lifecycle/index.js";
+  createBoardItem, createTaskAskEntry, inheritedTaskId, readTask, taskActorFromEnv, taskStoreHomeFromEnv,
+} from "../board/store/collab.js";
+import {
+  isRecord, isTaskId, parseFieldSpec, parseSpecFields, validateFields, type BoardField, type BoardItem, type TaskRecord,
+} from "../board/store/protocol.js";
+import { boardBridge, tokenUrlFor, type BoardBridge, type BoardServerInfo } from "../board/store/board-client.js";
+import { discoverCommandBoard } from "../board/store/command-board.js";
 import { taskActorInputFromEnv } from "../workspace/agent-env.js";
 import { parseJsonc } from "../workspace/jsonc.js";
 import { resolveBotsPaths } from "../workspace/paths.js";
@@ -71,10 +73,11 @@ function readSpec(raw: string, cwd: string): { spec: AskSpec } {
   };
 }
 
-export function registerAskCommand(program: Command): void {
+export function registerAskCommand(program: Command, bridge: BoardBridge = boardBridge): void {
   addWorkspaceOption(program
     .command("ask")
-    .description("Create a structured question or form item on the board and print its direct URL"))
+    .description("Create a question or form and print its URL when the board is running"))
+    .option("--no-board", "Skip board discovery and connection")
     .option("--title <text>", "Question title (required unless supplied by --spec)")
     .option("--summary <text>", "Background or acceptance summary")
     .option("--scope <slug>", "Task scope label")
@@ -94,7 +97,7 @@ Examples:
     .option("--task-id <id>", "Override the task from bots task use or the per-task Owner or Worker binding")
     .option("--no-task", "Ask independently of the resident Owner's selection for this invocation")
     .option("--json", "Output JSON", false)
-    .action(async (opts: Record<string, unknown>) => {
+    .action(async (opts: Record<string, unknown> & { home?: string; global?: boolean; board?: boolean }) => {
       const cwd = process.cwd();
       const specRaw = typeof opts.spec === "string" ? opts.spec : null;
       const loaded = specRaw ? readSpec(specRaw, cwd) : { spec: {} as AskSpec };
@@ -122,11 +125,13 @@ Examples:
         ...((opts.artifact as string[] | undefined) ?? []),
       ];
 
-      const paths = resolveBotsPaths(workspaceHomeOpts(opts as { home?: string; global?: boolean }));
+      const paths = resolveBotsPaths(workspaceHomeOpts(opts));
       const explicit = typeof opts.taskId === "string" ? opts.taskId.trim() : undefined;
       const taskHome = opts.home || opts.global ? paths.home : taskStoreHomeFromEnv(process.env) ?? paths.home;
-      const discovery = await discoverWorkspaceBoard((explicit ?? process.env.BOTS_TASK_ID) ? taskHome : paths.home);
-      const boardInfo = discovery.running && discovery.info ? discovery.info : null;
+      const { enabled, info: boardInfo } = await discoverCommandBoard({
+        home: paths.home, boardEnabled: opts.board, bridge,
+        storeHome: (explicit ?? process.env.BOTS_TASK_ID) ? taskHome : paths.home,
+      });
       const standalone = opts.task === false;
       if (standalone && explicit !== undefined) throw new Error("Choose either --no-task or --task-id.");
       const taskId = explicit ?? inheritedTaskId(boardInfo?.home ?? taskHome, process.env, standalone ? "standalone" : "command");
@@ -138,7 +143,8 @@ Examples:
       if (taskId) {
         let opened: { item: BoardItem; task: TaskRecord };
         if (boardInfo) {
-          opened = await createTaskAskViaBoard(boardInfo, {
+          await bridge.register(boardInfo, paths.home);
+          opened = await createTaskAskViaBoard(bridge, boardInfo, {
             taskId, title, summary, scope, replyTo, fields, files, artifacts: artifactIds,
           });
         } else {
@@ -163,13 +169,14 @@ Examples:
           cwd,
           env: process.env,
         });
-        if (boardInfo) await registerBoardWorkspace(boardInfo, home);
+        if (boardInfo) await bridge.register(boardInfo, home);
       }
       const boardRunning = Boolean(boardInfo);
       const url = boardInfo ? tokenUrlFor(boardInfo, item.id) : null;
+      const offline = `Use "bots inbox reply ${item.id}" to answer locally and deliver [BOARD_REPLY].`;
       const guidance = url
         ? "Send the item URL above directly to the user, then wait for the [BOARD_REPLY] message after they submit the form."
-        : "The board is not running. Start it with \"bots board\" (or \"bots board --bg\"), then send the item URL to the user and wait for [BOARD_REPLY].";
+        : enabled ? `${offline} To open the Web UI, run "bots board".` : offline;
       const payload = {
         id: item.id,
         url,
@@ -178,7 +185,7 @@ Examples:
         replyTo: item.replyTo,
         nextStep: guidance,
         guidance,
-        home,
+        home: item.home,
         ...(taskId ? { taskId, task } : {}),
         item,
       };
@@ -188,24 +195,24 @@ Examples:
       }
       console.log(`Created board item: ${item.id}`);
       console.log(`title: ${item.title}`);
-      console.log(`url: ${url ?? "(board not running; start it with: bots board)"}`);
+      console.log(`url: ${url ?? (enabled ? "(board not running; start it with: bots board)" : "(board disabled)")}`);
       console.log(`boardRunning: ${boardRunning}`);
       console.log(`artifacts: ${(item.artifacts ?? []).join(", ") || "-"}`);
       console.log(`replyTo: ${item.replyTo ?? "-"}`);
-      console.log(`home: ${home}`);
+      console.log(`home: ${item.home}`);
       if (taskId) console.log(`taskId: ${taskId}`);
       console.log(`Next step: ${guidance}`);
     });
 }
 
 async function createTaskAskViaBoard(
-  info: BoardServerInfo,
+  bridge: BoardBridge, info: BoardServerInfo,
   input: {
     taskId: string; title: string; summary: string; scope: string | null; replyTo: string | null;
     fields: BoardField[]; files: string[]; artifacts: string[];
   },
 ): Promise<{ item: BoardItem; task: TaskRecord }> {
-  const result = await postBoardJson(info, "POST", `/api/tasks/${encodeURIComponent(input.taskId)}/asks`, {
+  const result = await bridge.request(info, "POST", `/api/tasks/${encodeURIComponent(input.taskId)}/asks`, {
     title: input.title,
     summary: input.summary,
     scope: input.scope,

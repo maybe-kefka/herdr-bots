@@ -193,17 +193,12 @@ export interface TeamMember extends RoleKey {
   skillPaths: string[];
 }
 
-export type BoardPlanReason = "default" | "--board" | "--no-board" | "config" | "hc-unavailable";
+export type BoardPlanReason = "default" | "--board" | "--no-board" | "config" | "BOTS_NO_BOARD";
 export type BoardMountMode = "board" | "agent" | null;
-
-export interface BoardLinkPlanState {
-  name: string;
-  parent: string;
-}
 
 export interface BoardPlanState {
   enabled: boolean;
-  action: "disabled" | "reuse" | "will-start";
+  action: "disabled" | "reuse" | "offline";
   running: boolean;
   url: string | null;
   hostHome: string | null;
@@ -220,8 +215,6 @@ export interface BoardPlanState {
   parent?: string | null;
   attach?: boolean;
   attachCommand?: string | null;
-  boardParent?: string | null;
-  link?: BoardLinkPlanState | null;
 }
 
 export type ToolMode = "ro" | "rw";

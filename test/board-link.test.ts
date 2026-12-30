@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { baseUrlFor, isPidAlive, readBoardServerInfo } from "../dist/board/store/index.js";
-import { boardLinkBaseName } from "../dist/board/lifecycle/board-link.js";
+import { boardLinkBaseName, boardLinkTerminalName, spawnBoardLinkTerminal, terminateBoardLinkTerminal } from "../dist/board/lifecycle/board-link.js";
 import { createBoardServer } from "../dist/board/server/index.js";
 import { startBoardBackground, stopBoard } from "../dist/board/lifecycle/index.js";
 import { buildLaunchPlan, executeLaunchPlan, initBot, setupHome } from "../dist/runner/index.js";
@@ -307,7 +307,7 @@ test("board-link process holds one lease, prints openUrl, releases on signals an
   assert.equal(vanished!.code, 0, "disappearing board exits the link cleanly");
 });
 
-test("two herdr-app Tabs share one detached board and their link terminals drive activeSessions 0->1->2->1->0", async t => {
+test("two herdr-app Tabs share a Board and hold independent foreground leases", async t => {
   const { root, home, fake, onCleanup } = fixture(t);
   initBot("echoer", { homeOpts: home, callerCwd: home });
   writeFileSync(join(home, ".herdr-bots", "config.local.jsonc"), JSON.stringify({
@@ -317,18 +317,13 @@ test("two herdr-app Tabs share one detached board and their link terminals drive
   const tabA = addHerdrTab(fake, home, "t-taba");
   const tabB = addHerdrTab(fake, home, "t-tabb");
   const fakeEnv = fake.env(cleanEnv(process.env));
-  const graceEnv = {
-    ...fakeEnv,
-    BOTS_BOARD_IDLE_GRACE_MS: "250",
-    BOTS_BOARD_LINK_POLL_MS: "60",
-    BOTS_BOARD_LINK_MAX_MISSES: "2",
-  };
+  const graceEnv = { ...fakeEnv, BOTS_BOARD_IDLE_GRACE_MS: "250" };
   const started = await startBoardBackground({ home, env: graceEnv, autoManaged: true });
   assert.equal(started.running, true);
   const info = readBoardServerInfo(home)!;
   await waitFor(() => healthOf(info), value => value !== null && value.activeSessions === 0 && value.autoShutdown && value.lifecycle.autoShutdown === true,
     3000, "auto board idle initial lifecycle");
-  const baseInfo = { url: baseUrlFor(info.host, info.port, info.publicUrl), token: info.token };
+  onCleanup(async () => { await stopBoard({ home, env: graceEnv }); });
 
   const markerA = join(root, "tabA.pid");
   const releaseA = join(root, "tabA.release");
@@ -346,14 +341,14 @@ test("two herdr-app Tabs share one detached board and their link terminals drive
   childA.stderr.on("data", chunk => { errA += chunk; });
   t.after(() => { if (childA.exitCode === null) safeKillPid(childA.pid ?? 0); });
   await waitFor(() => existsSync(markerA), Boolean, 5000, "Tab A bot start");
-  await waitFor(() => healthOf(info), value => value?.activeSessions === 1, 5000, "Tab A link lease");
+  await waitFor(() => healthOf(info), value => value?.activeSessions === 1, 5000, "Tab A foreground lease");
 
   const childB = runTab(tabB, markerB, releaseB);
   let errB = "";
   childB.stderr.on("data", chunk => { errB += chunk; });
   t.after(() => { if (childB.exitCode === null) safeKillPid(childB.pid ?? 0); });
   await waitFor(() => existsSync(markerB), Boolean, 5000, "Tab B bot start");
-  await waitFor(() => healthOf(info), value => value?.activeSessions === 2, 5000, "Tab B link lease");
+  await waitFor(() => healthOf(info), value => value?.activeSessions === 2, 5000, "Tab B foreground lease");
   const both = await healthOf(info);
   assert.equal(both?.shutdownAt, null);
   assert.equal(both?.lifecycle.activeSessions, 2);
@@ -364,74 +359,72 @@ test("two herdr-app Tabs share one detached board and their link terminals drive
   assert.equal(both?.lifecycle.sessions?.length, 2);
   for (const session of both?.lifecycle.sessions ?? []) {
     assert.deepEqual(Object.keys(session).sort(), ["acquiredAt", "bot", "hcTerminal", "home", "sessionId"]);
+    assert.equal(session.hcTerminal, null);
+    assert.equal(session.bot, "echoer");
+    assert.equal(session.home, home);
   }
-  assert.deepEqual(
-    (both?.lifecycle.sessions ?? []).map(session => session.hcTerminal).sort(),
-    [tabA, tabB].sort(),
-    "board-link leases expose their visible host Tab terminal rather than the hidden board-link terminal",
-  );
+  const runs = fake.logs().filter(entry => entry.cmd === "run");
+  assert.equal(runs.length, 1);
+  assert.ok(runs[0].args.includes("kind=board"));
+  assert.ok(runs[0].args.includes("--no-parent"));
+  assert.ok(!runs[0].args.includes("--parent"));
 
-  // The shared board starts detached once; each Tab gets exactly one lightweight link terminal.
-  const runLogs = fake.logs().filter(entry => entry.cmd === "run");
-  const boardRuns = runLogs.filter(entry => entry.args.includes("bots-board"));
-  assert.equal(boardRuns.length, 1);
-  assert.ok(boardRuns[0].args.includes("--no-parent"));
-  assert.equal(boardRuns[0].args.includes("--parent"), false);
-  const linkRuns = runLogs.filter(entry => entry.args.includes("kind=board-link"));
-  assert.equal(linkRuns.length, 2);
-  for (const [tabId, expectedName] of [[tabA, "bots-board-t-taba"], [tabB, "bots-board-t-tabb"]] as const) {
-    const linkRun = linkRuns.find(entry => entry.args[entry.args.indexOf("--name") + 1] === expectedName);
-    assert.ok(linkRun, `missing link run ${expectedName}`);
-    assert.equal(linkRun.args[linkRun.args.indexOf("--parent") + 1], tabId);
-    assert.equal(linkRun.args.includes("--outlive-parent"), false);
-    assert.ok(linkRun.args.includes("--rm"));
-    assert.ok(linkRun.args.includes("--no-notify"));
-    assert.ok(linkRun.args.includes(`board_url=${baseInfo.url}`));
-  }
-
-  const links = fake.readState().terminals.filter((entry: { labels?: { kind?: string } }) => entry.labels?.kind === "board-link");
-  assert.equal(links.length, 2);
-  const linkA = links.find((entry: { name?: string }) => entry.name === "bots-board-t-taba");
-  const linkB = links.find((entry: { name?: string }) => entry.name === "bots-board-t-tabb");
-  assert.ok(linkA && linkB);
-
-  // board-link terminals stay tracked by hc but are filtered from both Kanban scopes and API management.
-  for (const scope of ["current", "all"]) {
-    const response = await fetch(`${baseInfo.url}/api/terminals?scope=${scope}`, { headers: auth(info) });
-    assert.equal(response.status, 200);
-    const data = await response.json() as { terminals: Array<{ kind: string | null; labels: Record<string, string> }> };
-    assert.equal(data.terminals.some(terminal => terminal.kind === "board-link" || terminal.labels?.kind === "board-link"), false);
-  }
-  const killAttempt = await fetch(`${baseInfo.url}/api/terminals/kill`, {
-    method: "POST", headers: auth(info), body: JSON.stringify({ id: linkA.address }),
-  });
-  assert.equal(killAttempt.status, 403, "board-link terminals cannot be managed through the board API");
-  assert.equal((await healthOf(info))?.activeSessions, 2);
-
-  // Bot A exits: its link is cleaned up and the lease drops 2 -> 1.
   writeFileSync(releaseA, "go", "utf8");
   const closedA = await withTimeout(childClosed(childA), 5000, "Tab A bot exit");
   assert.equal(closedA.code, 0, errA);
   await waitFor(() => healthOf(info), value => value?.activeSessions === 1, 4000, "Tab A lease release");
-  await waitFor(
-    () => fake.readState().terminals.filter((entry: { labels?: { kind?: string }; state?: string }) =>
-      entry.labels?.kind === "board-link" && entry.state === "live"),
-    list => list.length === 1,
-    3000,
-    "Tab A link terminal cleaned up",
-  );
 
-  // Killing link B passively reclaims its lease, then the last idle timer auto-stops the shared board.
-  spawnSync(join(fake.binDir, "hc"), ["kill", linkB.address], { env: graceEnv, encoding: "utf8" });
-  await waitFor(() => healthOf(info), value => value?.activeSessions === 0 && typeof value.shutdownAt === "string",
-    3000, "passive reclaim countdown");
-  await waitFor(() => readBoardServerInfo(home), value => value === null, 4000, "auto board shutdown");
-  if (typeof linkB.pid === "number") {
-    await waitFor(() => isPidAlive(linkB.pid), value => value === false, 4000, "link B exits when board disappears");
-  }
   writeFileSync(releaseB, "go", "utf8");
   const closedB = await withTimeout(childClosed(childB), 5000, "Tab B bot exit");
   assert.equal(closedB.code, 0, errB);
+  await waitFor(() => readBoardServerInfo(home), value => value === null, 4000, "idle Board shutdown");
+  await waitFor(() => isPidAlive(info.pid), value => value === false, 4000, "Board process exit");
+});
+
+test("an explicit internal board-link targets its Tab and stays protected in the Board API", async t => {
+  const { home, fake, onCleanup } = fixture(t);
+  const tabId = addHerdrTab(fake, home, "t-taba");
+  const env = fake.env(cleanEnv());
+  await startBoardBackground({ home, env });
+  onCleanup(async () => { await stopBoard({ home, env }); });
+  const info = readBoardServerInfo(home)!;
+  fake.clearLogs();
+  const link = spawnBoardLinkTerminal({
+    tabId, home, hostHome: home, boardUrl: info.url, bot: "echoer", sessionId: "explicit-link", env,
+  });
+  assert.ok(link);
+  try {
+    const lease = await waitFor(() => healthOf(info), value => value?.activeSessions === 1, 5000, "link lease");
+    assert.equal(lease?.lifecycle.sessions?.[0]?.hcTerminal, tabId);
+    const runs = fake.logs().filter(entry => entry.cmd === "run");
+    assert.equal(runs.length, 1);
+    const { args } = runs[0];
+    assert.equal(args[args.indexOf("--name") + 1], "bots-board-t-taba");
+    assert.equal(args[args.indexOf("--parent") + 1], tabId);
+    assert.equal(args[args.indexOf("--internal-board-home") + 1], home);
+    assert.equal(args.includes("--outlive-parent"), false);
+    for (const flag of ["--rm", "--no-notify", "kind=board-link", "--internal-link",
+      "session_id=explicit-link", `board_home=${home}`, `board_url=${info.url}`]) {
+      assert.ok(args.includes(flag), flag);
+    }
+
+    // board-link terminals stay tracked by hc but are filtered from both Kanban scopes and API management.
+    for (const scope of ["current", "all"]) {
+      const response = await fetch(`${info.url}/api/terminals?scope=${scope}`, { headers: auth(info) });
+      assert.equal(response.status, 200);
+      const data = await response.json() as { terminals: Array<{ kind: string | null; labels: Record<string, string> }> };
+      assert.equal(data.terminals.some(terminal => terminal.kind === "board-link" || terminal.labels?.kind === "board-link"), false);
+    }
+    const killAttempt = await fetch(`${info.url}/api/terminals/kill`, {
+      method: "POST", headers: auth(info), body: JSON.stringify({ id: link.id }),
+    });
+    assert.equal(killAttempt.status, 403, "board-link terminals cannot be managed through the board API");
+    assert.equal((await healthOf(info))?.activeSessions, 1);
+  } finally {
+    terminateBoardLinkTerminal(link, { env });
+  }
+  await waitFor(() => healthOf(info), value => value?.activeSessions === 0, 3000, "link release");
+  assert.ok(!fake.readState().terminals.some(entry => entry.address === link.id));
 });
 
 async function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
@@ -441,7 +434,7 @@ async function withTimeout<T>(promise: Promise<T>, ms: number, label: string): P
   ]);
 }
 
-test("board-link spawn failure falls back to the runner PID lease without failing the Bot", async t => {
+test("foreground Tabs acquire a direct lease even when hc run is unavailable", async t => {
   const { root, home, fake, onCleanup } = fixture(t);
   initBot("echoer", { homeOpts: home, callerCwd: home });
   const marker = join(root, "probe.json");
@@ -463,20 +456,21 @@ test("board-link spawn failure falls back to the runner PID lease without failin
   onCleanup(async () => { await stopBoard({ home, env: fakeEnv }); });
   const tabEnv = { ...fakeEnv, HC_TERMINAL_ID: tabId };
   const plan = await buildLaunchPlan("echoer", { homeOpts: home, cwd: home, bg: false, env: tabEnv });
-  assert.ok(plan.board.link);
+  assert.equal(Object.hasOwn(plan.board, "link"), false);
+  assert.equal(Object.hasOwn(plan.board, "boardParent"), false);
+  fake.clearLogs();
 
   let code = -1;
   await withProcessEnv(fakePatch(fakeEnv, { HC_TERMINAL_ID: tabId, FAKE_HC_FAIL_RUN: "1" }), async () => {
     code = executeLaunchPlan(plan, false, { isTTY: true });
   });
-  assert.equal(code, 0, "Bot still launches when link terminal spawn fails");
-  assert.equal(readFileSync(marker, "utf8"), "1", "fallback wrapper PID lease is active while the Bot runs");
-  await waitFor(() => healthOf(info), value => value?.activeSessions === 0, 3000, "fallback lease released");
-  const state = fake.readState();
-  assert.equal(state.terminals.some((entry: { labels?: { kind?: string } }) => entry.labels?.kind === "board-link"), false);
+  assert.equal(code, 0);
+  assert.equal(readFileSync(marker, "utf8"), "1");
+  assert.ok(fake.logs().every(entry => entry.cmd !== "run"));
+  await waitFor(() => healthOf(info), value => value?.activeSessions === 0, 3000, "direct lease released");
 });
 
-test("board-link names avoid live collisions and resolve reports the plan read-only", async t => {
+test("explicit link names avoid collisions while resolve leaves the Tab untouched", async t => {
   const { home, fake } = fixture(t);
   initBot("echoer", { homeOpts: home, callerCwd: home });
   writeFileSync(join(home, ".herdr-bots", "config.local.jsonc"), JSON.stringify({
@@ -496,12 +490,13 @@ test("board-link names avoid live collisions and resolve reports the plan read-o
 
   assert.ok(boardLinkBaseName("T_TAB with spaces and a very long identifier 1234567890").length <= 32);
   assert.match(boardLinkBaseName("T_TAB with spaces and a very long identifier 1234567890"), /^[a-z0-9][a-z0-9._-]{0,31}$/);
+  assert.equal(boardLinkTerminalName(tabId, { env: fakeEnv }), "bots-board-t-taba-2");
 
   const resolved = await cliRun(["resolve", "echoer", "--home", home, "--cwd", home, "--json"], home, tabEnv);
   assert.equal(resolved.status, 0, resolved.stderr);
   const plan = JSON.parse(resolved.stdout);
-  assert.equal(plan.board.boardParent, null);
-  assert.deepEqual(plan.board.link, { name: "bots-board-t-taba-2", parent: tabId });
+  assert.equal(Object.hasOwn(plan.board, "boardParent"), false);
+  assert.equal(Object.hasOwn(plan.board, "link"), false);
   assert.deepEqual(fake.readState().terminals, before);
   assert.equal(fake.logs().some(entry => entry.cmd === "run"), false);
   assert.equal(existsSync(join(home, ".herdr-bots", "runtime", "board")), false);
@@ -509,8 +504,7 @@ test("board-link names avoid live collisions and resolve reports the plan read-o
 
   const text = await cliRun(["resolve", "echoer", "--home", home, "--cwd", home], home, tabEnv);
   assert.equal(text.status, 0, text.stderr);
-  assert.match(text.stdout, /board-parent=-/);
-  assert.match(text.stdout, /link=bots-board-t-taba-2/);
+  assert.doesNotMatch(text.stdout, /board-parent=|link=/);
 });
 
 test("SSE lifecycle exposes activeSessions, autoShutdown, idleGraceMs, shutdownAt and staleBuild across every transition", async t => {

@@ -226,7 +226,8 @@ test("CLI resolve, board status, config and doctor apply board config/env/CLI pr
   assert.equal(plan.board.host, "127.0.0.10");
   assert.equal(plan.board.port, 4391);
   assert.equal(plan.board.publicUrl, "http://config.example:4391");
-  assert.equal(plan.childEnvVars.BOTS_BOARD_URL, "http://config.example:4391");
+  assert.equal(plan.board.action, "offline");
+  assert.equal(plan.childEnvVars.BOTS_BOARD_URL, undefined);
   const envResolved = runCli(["resolve", "helper", "--home", home, "--cwd", home, "--board", "--json"], home, {
     ...baseEnv,
     BOTS_BOARD_HOST: "iface:lo",
@@ -237,7 +238,8 @@ test("CLI resolve, board status, config and doctor apply board config/env/CLI pr
   const envPlan = JSON.parse(envResolved.stdout);
   assert.equal(envPlan.board.host, "127.0.0.1");
   assert.equal(envPlan.board.port, 4392);
-  assert.equal(envPlan.childEnvVars.BOTS_BOARD_URL, "http://env.example:4392");
+  assert.equal(envPlan.board.publicUrl, "http://env.example:4392");
+  assert.equal(envPlan.childEnvVars.BOTS_BOARD_URL, undefined);
 
   const status = runCli(["board", "status", "--home", home, "--json"], home, {
     ...baseEnv,
@@ -311,8 +313,8 @@ test("disabled board paths stay compatible when iface hosts are unavailable", t 
   const noHc = runCli([
     "resolve", "helper", "--home", home, "--cwd", home, "--json",
   ], home, baseEnv);
-  assert.equal(noHc.status, 0, noHc.stderr);
-  assert.equal(JSON.parse(noHc.stdout).board.reason, "hc-unavailable");
+  assert.notEqual(noHc.status, 0);
+  assert.match(noHc.stderr, /definitely-missing0.*Available interfaces/);
 
   writeFileSync(config, JSON.stringify({
     board: { host: "iface:definitely-missing0" },

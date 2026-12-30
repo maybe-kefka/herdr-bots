@@ -1,5 +1,5 @@
 // 看板生命周期通用选项解析与健康快照辅助。
-import { isRecord, postBoardJsonSync, readBoardServerInfo, type BoardServerInfo } from "../store/index.js";
+import { isRecord, postBoardJsonSync, type BoardServerInfo } from "../store/index.js";
 import type { BoardDiscoveryOptions } from "../hc/cli.js";
 import { resolveBoardSettings } from "../../config/board-config.js";
 import type { BoardStartOptions } from "./types.js";
@@ -59,7 +59,4 @@ export function lifecycleSnapshotSync(info: BoardServerInfo): { autoShutdown: bo
   return response.ok ? lifecycleFromHealth(response.data) : { autoShutdown: false, activeSessions: 0 };
 }
 
-export function resolveBoardTarget(target: BoardServerInfo | string): BoardServerInfo | null {
-  if (typeof target !== "string") return target;
-  return readBoardServerInfo(target);
-}
+export { resolveBoardTarget } from "../store/board-client.js";

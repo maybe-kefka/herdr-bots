@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
-import { cliEntryPath } from "../../workspace/paths.js";
+import { runtimeEntries } from "../../config/runtime-entries.js";
 import {
   inspectTerminal, submitTerminalDelivery, waitForTerminalDelivery, waitForTerminalDeliveryAsync, type TerminalReceipt,
 } from "../hc/terminal-delivery.js";
@@ -112,7 +112,7 @@ export async function commitOwnerChange(
   if (!delivery) return { kind: "task", task };
   const { eventId, target, message, env } = delivery;
   const context: TaskDeliveryContext = { ownerTaskId: task.id, eventId, ownerEpoch: task.ownerEpoch, target };
-  submitTerminalDelivery({ home, id: deliveryId, entry: cliEntryPath(), target, message, env, context, waitMs: 0 });
+  submitTerminalDelivery({ home, id: deliveryId, entry: runtimeEntries().botsEntry, target, message, env, context, waitMs: 0 });
   return { kind: "delivery", deliveryId, context, source: delivery.source ?? "cli" };
 }
 

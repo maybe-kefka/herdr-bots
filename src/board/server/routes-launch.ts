@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { cliEntryPath, readTask } from "../store/index.js";
+import { runtimeEntries } from "../../config/runtime-entries.js";
+import { readTask } from "../store/index.js";
 import { readJsonBody, sendJson } from "./http.js";
 import { BoardServerCatalogRoutes } from "./routes-catalog.js";
 import {
@@ -56,7 +57,7 @@ export abstract class BoardServerLaunchRoutes extends BoardServerCatalogRoutes {
       }
       const phase = pathname === LAUNCH_PREVIEW_PATH ? "preview" : "launch";
       const command: BoardLaunchCommand = {
-        entry: cliEntryPath(),
+        entry: runtimeEntries().botsEntry,
         args: buildLaunchCliArgs(context.value, phase),
         home: context.value.home,
         cwd: context.value.cwd,

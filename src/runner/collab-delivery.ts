@@ -4,8 +4,9 @@ import { join } from "node:path";
 import { submitTerminalDelivery, type TerminalReceipt } from "../board/hc/terminal-delivery.js";
 import {
   confirmTaskWorkerReply, digestDeliveryId, isRecord, recordTaskWorkerReply, type TaskWorkerEnvContext,
-} from "../board/store/index.js";
-import { cliEntryPath, findHomeDir } from "../workspace/paths.js";
+} from "../board/store/collab.js";
+import { runtimeEntries } from "../config/runtime-entries.js";
+import { findHomeDir } from "../workspace/paths.js";
 import {
   incrementInboxSeq, INBOX_SEQ, parseSeq, PROGRESS_SEQ, updateProgressState, type HcTerminalDetail,
 } from "./collab-hc.js";
@@ -79,7 +80,7 @@ export function submitCollabDelivery({ self, target, message, state, report }: C
     }
   }
   const result = submitTerminalDelivery({
-    home: findHomeDir()?.home ?? temporaryHome(), entry: cliEntryPath(), sender: self.address,
+    home: findHomeDir()?.home ?? temporaryHome(), entry: runtimeEntries().botsEntry, sender: self.address,
     target: target.address, pinned: true, message, context,
   });
   if (result.status === "queued") {

@@ -105,7 +105,12 @@ function addHerdrTab(fake: ReturnType<typeof installFakeHc>, home: string, addre
   return address;
 }
 
-test("herdr-app Tab foreground launch runs directly in the Tab, starts detached board and spawns board-link lease terminal", async t => {
+function assertMountPreview(board: object): void {
+  for (const key of ["mount", "parent", "attach"]) assert.ok(Object.hasOwn(board, key), key);
+  for (const key of ["boardParent", "link"]) assert.equal(Object.hasOwn(board, key), false, key);
+}
+
+test("offline herdr-app Tab runs directly without starting any hc terminal", async t => {
   const { root, home, fake } = fixture(t);
   initBot("echoer", { homeOpts: home, callerCwd: home });
   writeFileSync(join(home, ".herdr-bots", "config.local.jsonc"), JSON.stringify({
@@ -118,51 +123,22 @@ test("herdr-app Tab foreground launch runs directly in the Tab, starts detached 
   const tabEnv = { ...fakeEnv, HC_TERMINAL_ID: tabId };
 
   const plan = await buildLaunchPlan("echoer", { homeOpts: home, cwd: home, bg: false, env: tabEnv });
-  const expectedUrl = `http://127.0.0.1:${Number(fakeEnv.BOTS_BOARD_PORT)}`;
   assert.equal(plan.topLevel, true);
   assert.equal(plan.board.enabled, true);
-  assert.equal(plan.board.action, "will-start");
-  assert.equal(plan.board.mount, "agent");
-  assert.equal(plan.board.parent, tabId);
+  assert.equal(plan.board.action, "offline");
+  assert.equal(plan.board.mount, null);
+  assert.equal(plan.board.parent, null);
   assert.equal(plan.board.attach, false);
   assert.equal(plan.board.attachCommand, null);
-  assert.equal(plan.board.boardParent, null);
-  assert.deepEqual(plan.board.link, { name: "bots-board-t-tab1", parent: tabId });
-  assert.equal(plan.childEnvVars.BOTS_BOARD_URL, expectedUrl);
+  assertMountPreview(plan.board);
+  assert.equal(plan.childEnvVars.BOTS_BOARD_URL, undefined);
 
   await withProcessEnv(fakePatch(fakeEnv, { HC_TERMINAL_ID: tabId }), async () => {
     assert.equal(executeLaunchPlan(plan, false, { isTTY: true }), 0);
   });
-  assert.equal(readFileSync(marker, "utf8"), expectedUrl);
-  const runs = fake.logs().filter(entry => entry.cmd === "run");
-  const boardRun = runs.find(entry => entry.args.includes("bots-board"));
-  const linkRun = runs.find(entry => entry.args.includes("kind=board-link"));
-  assert.ok(boardRun, JSON.stringify(runs));
-  assert.ok(linkRun, "herdr-app Tab foreground launch spawns a lightweight board-link terminal");
-  assert.equal(runs.length, 2, "only the detached board and the link terminal are launched through hc");
-  assert.ok(boardRun.args.includes("--no-parent"));
-  assert.equal(boardRun.args.includes("--parent"), false);
-  assert.ok(boardRun.args.includes("--outlive-parent"));
-  assert.ok(boardRun.args.includes("--no-notify"));
-  assert.ok(boardRun.args.includes("--rm"));
-  assert.equal(linkRun.args[linkRun.args.indexOf("--name") + 1], "bots-board-t-tab1");
-  assert.equal(linkRun.args[linkRun.args.indexOf("--parent") + 1], tabId);
-  assert.ok(linkRun.args.includes("--no-notify"));
-  assert.ok(linkRun.args.includes("--rm"));
-  assert.equal(linkRun.args.includes("--outlive-parent"), false, "link terminal must not outlive its parent Tab");
-  assert.ok(linkRun.args.includes("kind=board-link"));
-  assert.ok(linkRun.args.includes(`board_home=${home}`));
-  assert.ok(linkRun.args.includes(`board_url=${expectedUrl}`));
-  assert.ok(linkRun.args.some((arg: string) => arg.startsWith("session_id=")));
-  assert.ok(linkRun.args.includes("--internal-link"));
-  assert.equal(linkRun.args[linkRun.args.indexOf("--internal-board-home") + 1], home);
-  assert.equal(runs.some(entry => entry.args.includes("kind=agent")), false);
-  assert.equal(fake.logs().filter(entry => entry.cmd === "attach").length, 0, "herdr Tab must not attach");
-  const state = fake.readState();
-  assert.ok(state.terminals.some((entry: { name?: string }) => entry.name === "bots-board"));
-  assert.equal(state.terminals.some((entry: { labels?: { kind?: string } }) => entry.labels?.kind === "agent"), false);
-  assert.equal(state.terminals.some((entry: { labels?: { kind?: string } }) => entry.labels?.kind === "board-link"), false, "runner cleanup removes the link terminal");
-  await stopBoard({ home, env: fakeEnv });
+  assert.equal(readFileSync(marker, "utf8"), "missing");
+  assert.equal(readBoardServerInfo(home), null);
+  assert.ok(fake.logs().every(entry => entry.cmd !== "run" && entry.cmd !== "attach"));
 });
 
 test("herdr-app Tab reuses a healthy board without starting a second instance", async t => {
@@ -187,23 +163,19 @@ test("herdr-app Tab reuses a healthy board without starting a second instance", 
   assert.equal(plan.board.mount, "agent");
   assert.equal(plan.board.parent, tabId);
   assert.equal(plan.board.attach, false);
-  assert.equal(plan.board.boardParent, null);
-  assert.deepEqual(plan.board.link, { name: "bots-board-t-tab1", parent: tabId });
+  assertMountPreview(plan.board);
   assert.equal(plan.childEnvVars.BOTS_BOARD_URL, info.url);
 
   await withProcessEnv(fakePatch(fakeEnv, { HC_TERMINAL_ID: tabId }), async () => {
     assert.equal(executeLaunchPlan(plan, false, { isTTY: true }), 0);
   });
   assert.equal(readFileSync(marker, "utf8"), info.url);
-  const runs = fake.logs().filter(entry => entry.cmd === "run");
-  assert.equal(runs.filter(entry => entry.args.includes("bots-board")).length, 0, "reuse must not start another board");
-  assert.equal(runs.filter(entry => entry.args.includes("kind=board-link")).length, 1, "reuse still spawns the link terminal");
-  assert.equal(runs.some(entry => entry.args.includes("kind=agent")), false);
-  assert.equal(fake.logs().filter(entry => entry.cmd === "attach").length, 0);
+  assert.equal(readBoardServerInfo(home)?.pid, info.pid);
+  assert.ok(fake.logs().every(entry => entry.cmd !== "run" && entry.cmd !== "attach"));
   await stopBoard({ home, env: fakeEnv });
 });
 
-test("herdr-app Tab plan created during reuse still starts a missing board parented to the Tab", async t => {
+test("herdr-app Tab runs offline if the Board stops between preview and execution", async t => {
   const { root, home, fake } = fixture(t);
   initBot("echoer", { homeOpts: home, callerCwd: home });
   writeFileSync(join(home, ".herdr-bots", "config.local.jsonc"), JSON.stringify({
@@ -219,29 +191,21 @@ test("herdr-app Tab plan created during reuse still starts a missing board paren
   assert.equal(started.running, true);
   const plan = await buildLaunchPlan("echoer", { homeOpts: home, cwd: home, bg: false, env: tabEnv });
   assert.equal(plan.board.action, "reuse");
-  assert.equal(plan.board.boardParent, null);
   assert.equal(plan.board.mount, "agent");
   assert.equal(plan.board.parent, tabId);
-  assert.deepEqual(plan.board.link, { name: "bots-board-t-tab1", parent: tabId });
+  assertMountPreview(plan.board);
 
-  // The board disappears between planning and execution; the missing board must still start detached with a link.
   await stopBoard({ home, env: fakeEnv });
   fake.clearLogs();
   await withProcessEnv(fakePatch(fakeEnv, { HC_TERMINAL_ID: tabId }), async () => {
     assert.equal(executeLaunchPlan(plan, false, { isTTY: true }), 0);
   });
-  assert.equal(readFileSync(marker, "utf8"), `http://127.0.0.1:${Number(fakeEnv.BOTS_BOARD_PORT)}`);
-  const runs = fake.logs().filter(entry => entry.cmd === "run");
-  const boardRun = runs.find(entry => entry.args.includes("bots-board"));
-  const linkRun = runs.find(entry => entry.args.includes("kind=board-link"));
-  assert.ok(boardRun);
-  assert.ok(linkRun);
-  assert.equal(runs.length, 2);
-  assert.ok(boardRun.args.includes("--no-parent"));
-  assert.equal(boardRun.args.includes("--parent"), false);
-  assert.equal(linkRun.args[linkRun.args.indexOf("--parent") + 1], tabId);
-  assert.equal(fake.logs().filter(entry => entry.cmd === "attach").length, 0);
-  await stopBoard({ home, env: fakeEnv });
+  assert.equal(plan.board.action, "offline");
+  assert.equal(plan.board.parent, null);
+  assert.equal(plan.childEnvVars.BOTS_BOARD_URL, undefined);
+  assert.equal(readFileSync(marker, "utf8"), "missing");
+  assert.equal(readBoardServerInfo(home), null);
+  assert.ok(fake.logs().every(entry => entry.cmd !== "run" && entry.cmd !== "attach"));
 });
 
 test("herdr-app Tab explicit --bg keeps the caller Tab as parent", async t => {
@@ -255,12 +219,13 @@ test("herdr-app Tab explicit --bg keeps the caller Tab as parent", async t => {
   const fakeEnv = fake.env(cleanEnv());
   const tabEnv = { ...fakeEnv, HC_TERMINAL_ID: tabId };
 
+  await startBoardBackground({ home, env: fakeEnv });
+  fake.clearLogs();
   const plan = await buildLaunchPlan("echoer", { homeOpts: home, cwd: home, bg: true, name: "herdr-bg-agent", env: tabEnv });
   assert.equal(plan.board.mount, "agent");
   assert.equal(plan.board.parent, tabId);
   assert.equal(plan.board.attach, false);
-  assert.equal(plan.board.boardParent, null);
-  assert.equal(plan.board.link, null);
+  assertMountPreview(plan.board);
   assert.ok(plan.hcCommand);
   assert.equal(plan.hcCommand.args[plan.hcCommand.args.indexOf("--parent") + 1], tabId);
 
@@ -268,13 +233,9 @@ test("herdr-app Tab explicit --bg keeps the caller Tab as parent", async t => {
     assert.equal(executeLaunchPlan(plan), 0);
   });
   const runs = fake.logs().filter(entry => entry.cmd === "run");
-  const boardRun = runs.find(entry => entry.args.includes("bots-board"));
-  const agentRun = runs.find(entry => entry !== boardRun && entry.args.includes("kind=agent"));
-  assert.ok(boardRun);
-  assert.ok(agentRun);
-  assert.equal(boardRun.args.includes("--no-parent"), true);
-  assert.equal(boardRun.args.includes("--parent"), false);
-  assert.equal(runs.some(entry => entry.args.includes("kind=board-link")), false, "explicit --bg keeps its own agent lease");
+  assert.equal(runs.length, 1);
+  const [agentRun] = runs;
+  assert.ok(agentRun.args.includes("kind=agent"));
   assert.equal(agentRun.args[agentRun.args.indexOf("--parent") + 1], tabId);
   const boardAddress = fake.readState().terminals.find((entry: { name?: string }) => entry.name === "bots-board")?.address;
   assert.notEqual(boardAddress, tabId);
@@ -292,12 +253,13 @@ test("plain terminals without herdr.tab keep the board mount and resolve reports
   writeAdapter(home, "echo", "process.exit(0)");
   const fakeEnv = fake.env(cleanEnv());
 
+  const started = await startBoardBackground({ home, env: fakeEnv });
+  assert.ok(started.hcTerminal);
   const plainNoTerminal = await buildLaunchPlan("echoer", { homeOpts: home, cwd: home, bg: false, env: fakeEnv });
   assert.equal(plainNoTerminal.board.mount, "board");
-  assert.equal(plainNoTerminal.board.parent, "bots-board");
+  assert.equal(plainNoTerminal.board.parent, started.hcTerminal);
   assert.equal(plainNoTerminal.board.attach, true);
-  assert.equal(plainNoTerminal.board.boardParent, null);
-  assert.equal(plainNoTerminal.board.link, null);
+  assertMountPreview(plainNoTerminal.board);
 
   fake.update(state => {
     state.terminals.push({
@@ -308,10 +270,9 @@ test("plain terminals without herdr.tab keep the board mount and resolve reports
     homeOpts: home, cwd: home, bg: false, env: { ...fakeEnv, HC_TERMINAL_ID: "t-plain1" },
   });
   assert.equal(plainTerm.board.mount, "board");
-  assert.equal(plainTerm.board.parent, "bots-board");
+  assert.equal(plainTerm.board.parent, started.hcTerminal);
   assert.equal(plainTerm.board.attach, true);
-  assert.equal(plainTerm.board.boardParent, null);
-  assert.equal(plainTerm.board.link, null);
+  assertMountPreview(plainTerm.board);
 
   const tabId = addHerdrTab(fake, home);
   const tabEnv = { ...fakeEnv, HC_TERMINAL_ID: tabId };
@@ -321,25 +282,23 @@ test("plain terminals without herdr.tab keep the board mount and resolve reports
   assert.equal(res.status, 0, res.stderr);
   const plan = JSON.parse(res.stdout);
   assert.equal(plan.board.enabled, true);
-  assert.equal(plan.board.action, "will-start");
+  assert.equal(plan.board.action, "reuse");
   assert.equal(plan.board.mount, "agent");
   assert.equal(plan.board.parent, tabId);
   assert.equal(plan.board.attach, false);
   assert.equal(plan.board.attachCommand, null);
-  assert.equal(plan.board.boardParent, null);
-  assert.deepEqual(plan.board.link, { name: "bots-board-t-tab1", parent: tabId });
+  assertMountPreview(plan.board);
   assert.equal(plan.hcCommand, null);
   assert.deepEqual(fake.readState().terminals, before);
   assert.equal(fake.logs().some(entry => entry.cmd === "run"), false);
-  assert.equal(existsSync(join(home, ".herdr-bots", "runtime", "board")), false);
+  assert.equal(readBoardServerInfo(home)?.pid, started.pid);
 
   const text = await cliRun(["resolve", "echoer", "--home", home, "--cwd", home], home, tabEnv);
   assert.equal(text.status, 0, text.stderr);
   assert.match(text.stdout, /parent=t-tab1 \(preserved\)/);
   assert.match(text.stdout, /attach=off/);
   assert.match(text.stdout, /mount=agent/);
-  assert.match(text.stdout, /board-parent=-/);
-  assert.match(text.stdout, /link=bots-board-t-tab1/);
+  assert.doesNotMatch(text.stdout, /board-parent=|link=/);
 
   mkdirSync(join(home, ".herdr-bots", "teams", "crew"), { recursive: true });
   writeFileSync(join(home, ".herdr-bots", "teams", "crew", "team.jsonc"), JSON.stringify({
@@ -351,15 +310,14 @@ test("plain terminals without herdr.tab keep the board mount and resolve reports
   assert.equal(teamPlan.board.mount, "agent");
   assert.equal(teamPlan.board.parent, tabId);
   assert.equal(teamPlan.board.attach, false);
-  assert.equal(teamPlan.board.boardParent, null);
-  assert.deepEqual(teamPlan.board.link, { name: "bots-board-t-tab1", parent: tabId });
+  assertMountPreview(teamPlan.board);
 
   const teamText = await cliRun(["team", "resolve", "crew", "--all", "--home", home, "--cwd", home, "--board"], home, fakeEnv);
   assert.equal(teamText.status, 0, teamText.stderr);
   assert.match(teamText.stdout, /attach=hc attach --history 200 <id>/);
   assert.match(teamText.stdout, /mount=board/);
-  assert.match(teamText.stdout, /board-parent=-/);
-  assert.match(teamText.stdout, /link=-/);
+  assert.doesNotMatch(teamText.stdout, /board-parent=|link=/);
+  await stopBoard({ home, env: fakeEnv });
 });
 
 test("foreground bots board reports hcTerminal and SIGHUP cleans up and restores labels", async t => {

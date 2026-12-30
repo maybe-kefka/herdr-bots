@@ -18,7 +18,7 @@ When progress requires a user decision, choice, approval or confirmation, always
 
 ## Direct Board interaction
 
-Share the direct Ask URL. Without a browser use `bots inbox ls/show/reply`. Bare `bots inbox` opens the terminal TUI.
+Share the direct Ask URL when available. Offline, share the Ask ID and use `bots inbox ls/show/reply`. Bare `bots inbox` opens the terminal TUI.
 
 ## Delegation
 

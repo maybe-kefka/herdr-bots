@@ -78,8 +78,37 @@ export function readJsonFile<T>(file: string): T | null {
   }
 }
 
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+export { isRecord } from "./types.js";
+
+export function isPidAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+export function canonicalizeFiles(files: unknown, cwd = process.cwd()): string[] {
+  if (files === undefined) return [];
+  if (!Array.isArray(files)) throw new Error("files must be an array of paths");
+  const result: string[] = [];
+  for (const item of files) {
+    if (typeof item !== "string" || !item.trim() || item.includes("\0")) {
+      throw new Error("file paths must be non-empty strings");
+    }
+    const abs = resolve(cwd, item);
+    let real: string;
+    try {
+      real = realpathSync(abs);
+    } catch {
+      throw new Error(`File not found: ${item}`);
+    }
+    if (!statSync(real).isFile()) throw new Error(`Not a regular file: ${item}`);
+    if (!result.includes(real)) result.push(real);
+  }
+  return result;
 }
 
 export function isDirectory(path: string): boolean {

@@ -1,5 +1,5 @@
 import { resolve } from "node:path";
-import { inspectTaskWorker, newEventId, taskWorkerContextFromEnv } from "../board/store/index.js";
+import { inspectTaskWorker, newEventId, taskWorkerContextFromEnv } from "../board/store/collab.js";
 import { submitCollabDelivery, type CollabReceipt } from "./collab-delivery.js";
 import { hcGetDetail, isInfrastructureTerminal, listLocalTerminalDetails, type HcTerminalDetail } from "./collab-hc.js";
 

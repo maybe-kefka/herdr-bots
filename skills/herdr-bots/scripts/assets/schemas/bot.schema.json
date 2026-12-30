@@ -58,7 +58,7 @@
     },
     "board": {
       "type": "boolean",
-      "description": "是否启用单实例 board：true 强制启用，false 禁用，省略时顶层启动在本机 hc 可用下默认启用并挂载到 bots-board（--parent <id> --outlive-parent --no-notify），向子进程透传不含 Token 的 BOTS_BOARD_URL。"
+      "description": "默认或 true 时只接入已运行的 Board，向子进程传递不含 Token 的 BOTS_BOARD_URL。服务未运行时静默离线。false 跳过发现与连接。"
     },
     "taskHandler": {
       "type": "object",

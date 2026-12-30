@@ -15,10 +15,8 @@ import { resolveLaunch } from "../config/launch.js";
 import { resolveBoardSettings } from "../config/board-config.js";
 import { isSessionContinuationArg, validatePassthroughArgs } from "../config/passthrough.js";
 import { runtimeCliBinDir } from "./runtime-cli.js";
-import { baseUrlFor, detectHerdrTabId } from "../board/store/index.js";
-import { hcAvailable } from "../board/hc/cli.js";
-import { boardPlanState } from "../board/lifecycle/index.js";
-import { buildAgentHcRunArgs, hcTerminalName, isTopLevelLaunch, type LaunchPlanOptions } from "./agent-args.js";
+import { boardBridge } from "../board/store/board-client.js";
+import { backgroundCommand, hcTerminalName, isTopLevelLaunch, type LaunchPlanOptions } from "./agent-args.js";
 import { sessionProfile, serializeSessionProfile } from "../workspace/session-profile.js";
 import { isTaskOwnerLaunch, resolveLaunchTask } from "./task-dispatch.js";
 import { enforceStandaloneSpawn } from "./spawn-guard.js";
@@ -96,35 +94,15 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
 
   const config = teamConfig ?? loadConfig(callerPaths.home);
   const settings = resolveSettings(config, bot, ref.raw, cwd, team);
-  const task = resolveLaunchTask(callerPaths.home, options, env);
-  const taskId = task?.taskId;
   const topLevel = isTopLevelLaunch(env);
-  let boardEnabled: boolean;
-  let boardReason: NonNullable<LaunchPlan["board"]["reason"]>;
-  if (options.board === false) {
-    boardEnabled = false;
-    boardReason = "--no-board";
-  } else if (options.board === true) {
-    boardEnabled = true;
-    boardReason = "--board";
-  } else if (settings.board === false) {
-    boardEnabled = false;
-    boardReason = "config";
-  } else if (settings.board === true) {
-    boardEnabled = true;
-    boardReason = "config";
-  } else if (hcAvailable({ env })) {
-    boardEnabled = true;
-    boardReason = "default";
-  } else {
-    boardEnabled = false;
-    boardReason = "hc-unavailable";
-  }
-  const herdrTab = boardEnabled && topLevel && detectHerdrTabId(env) !== null;
+  const boardEnabled = env.BOTS_NO_BOARD !== "1" && (options.board ?? settings.board ?? true);
+  const boardReason = env.BOTS_NO_BOARD === "1" ? "BOTS_NO_BOARD"
+    : options.board !== undefined ? (options.board ? "--board" : "--no-board")
+    : settings.board !== null ? "config" : "default";
   const boardSettings = resolveBoardSettings({
     config, env, home: callerPaths.home, resolveHost: boardEnabled,
   });
-  const board = await boardPlanState({
+  const board = await (options.boardBridge ?? boardBridge).preview({
     home: callerPaths.home,
     enabled: boardEnabled,
     sources: settings.sources.board ?? null,
@@ -132,9 +110,12 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
     topLevel,
     bg: Boolean(options.bg),
     reason: boardReason,
-    herdrTab,
     env,
   });
+  const task = resolveLaunchTask(callerPaths.home, {
+    callerCwd, taskId: options.taskId, taskDir: options.taskDir, hostHome: board.hostHome,
+  }, env);
+  const taskId = task?.taskId;
   const launch = resolveLaunch(config, {
     role: team,
     botRef: ref.raw,
@@ -207,7 +188,8 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
     ...cliCommand.env,
     PATH: [runtimeBinDir, ...inheritedPath.filter((p) => !shimDirs.has(p))].join(delimiter),
     HERDR_BOTS_HOME: callerPaths.home,
-    ...(board.enabled ? { BOTS_BOARD_URL: board.url ?? baseUrlFor(board.host, board.port, board.publicUrl) } : {}),
+    ...(board.running ? { BOTS_BOARD_URL: board.url } : {}),
+    ...(!board.enabled ? { BOTS_NO_BOARD: "1" } : {}),
     ...(task ? { BOTS_TASK_ID: task.taskId, BOTS_TASK_DIR: task.taskDir } : {}),
     BOTS_CURRENT_BOT: pathPeer ? `${ref.targetHome}:${bot.name}` : ref.isExternalPeer ? ref.raw : bot.name,
     BOTS_CURRENT_BOT_REF: ref.raw,
@@ -309,7 +291,7 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
     board,
     spawnLabel,
     topLevel,
-    boardMount: board.enabled && topLevel && board.mount === "board",
+    boardMount: board.mount === "board",
     tools: cliCommand.tools,
     skills: cliCommand.context.skillEntries ?? [],
     ...(options.scope ? { scope: options.scope } : {}),
@@ -317,18 +299,7 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
     ...(options.replyTo ? { replyTo: options.replyTo } : {}),
     ...task,
   };
-  if (options.bg) {
-    const existingBoardId = board.enabled && topLevel && board.mount === "board" ? (board.hcTerminal ?? null) : null;
-    const tabParentId = board.enabled && topLevel && board.mount === "agent" ? (board.parent ?? null) : null;
-    plan.hcCommand = {
-      cmd: "hc",
-      args: buildAgentHcRunArgs(plan, {
-        name: terminalName,
-        json: Boolean(options.asyncDelivery),
-        parentId: existingBoardId ?? tabParentId,
-      }),
-    };
-  }
+  plan.hcCommand = backgroundCommand(plan);
 
   return plan;
 }

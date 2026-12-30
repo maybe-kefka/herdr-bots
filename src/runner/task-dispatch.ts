@@ -1,11 +1,13 @@
 // Owner 派发 Worker 时的任务绑定：启动前校验当前 Owner，启动成功后落盘派发任期。
 import { resolve } from "node:path";
 import { taskActorInputFromEnv } from "../workspace/agent-env.js";
+import { findAncestorBotsHome } from "../workspace/paths.js";
 import type { LaunchPlan } from "../types.js";
 import {
-  authorizeTaskWorkerDispatch, bindTaskWorker, discoverBoardSync, inheritedTaskId, isTaskId, readTaskOrNull,
-  taskDirFor, taskStoreHomeFromEnv, type TaskRecord,
-} from "../board/store/index.js";
+  authorizeTaskWorkerDispatch, bindTaskWorker, currentTaskOwner, inheritedTaskId, isTaskId, readTaskOrNull,
+  taskDirFor, taskStoreHomeFromEnv,
+} from "../board/store/collab.js";
+import type { TaskRecord } from "../board/store/protocol.js";
 
 export interface TaskWorkerDispatch {
   readonly home: string;
@@ -21,30 +23,22 @@ export function isTaskOwnerLaunch(env: NodeJS.ProcessEnv = process.env): boolean
   return env.BOTS_TASK_LAUNCH_ROLE === "owner";
 }
 
-function resolveWorkerTaskStoreHome(callerHome: string, taskId: string, env: NodeJS.ProcessEnv): string {
-  const candidates: string[] = [];
-  const add = (dir: string | null | undefined) => {
-    if (dir && !candidates.includes(dir)) candidates.push(dir);
-  };
-  add(taskStoreHomeFromEnv(env));
-  add(callerHome);
-  for (const candidate of candidates) {
-    if (readTaskOrNull(candidate, taskId)) return candidate;
-  }
-  const board = discoverBoardSync(callerHome, { env });
-  const hostHome = board.running && board.info ? board.info.home : null;
-  if (hostHome && !candidates.includes(hostHome) && readTaskOrNull(hostHome, taskId)) {
-    return hostHome;
-  }
-  return candidates[0] ?? callerHome;
+// --home can select the Worker workspace. A borrowed cwd alone cannot establish task ownership.
+function callerOwnerHome(callerCwd: string, taskId: string, env: NodeJS.ProcessEnv): string | null {
+  const { hcTerminalId } = taskActorInputFromEnv(env);
+  if (!hcTerminalId) return null;
+  const home = findAncestorBotsHome(callerCwd);
+  const task = home && readTaskOrNull(home, taskId);
+  return task && currentTaskOwner(task).terminalId === hcTerminalId ? home : null;
 }
 
 export function resolveLaunchTask(
   callerHome: string,
-  options: { taskId?: string; taskDir?: string },
+  options: { callerCwd: string; taskId?: string; taskDir?: string; hostHome: string | null },
   env: NodeJS.ProcessEnv,
 ) {
-  const taskId = options.taskId?.trim() ?? inheritedTaskId(taskStoreHomeFromEnv(env) ?? callerHome, env, "launch");
+  const storeHome = taskStoreHomeFromEnv(env) ?? callerHome;
+  const taskId = options.taskId?.trim() ?? inheritedTaskId(storeHome, env, "launch");
   if (taskId === undefined) return undefined;
   if (!isTaskId(taskId)) {
     throw new Error(`Invalid --task-id ${JSON.stringify(taskId)}.`);
@@ -54,7 +48,10 @@ export function resolveLaunchTask(
     return { taskId, taskDir: resolve(dir) };
   }
   // A resident Owner can use one store for several tasks in the same terminal.
-  const workerTaskHome = resolveWorkerTaskStoreHome(callerHome, taskId, env);
+  const candidates = new Set([storeHome, callerHome]);
+  if (options.hostHome) candidates.add(options.hostHome);
+  const workerTaskHome = [...candidates].find(home => readTaskOrNull(home, taskId))
+    ?? callerOwnerHome(options.callerCwd, taskId, env) ?? storeHome;
   return { taskId, workerTaskHome, taskDir: taskDirFor(workerTaskHome, taskId) };
 }
 

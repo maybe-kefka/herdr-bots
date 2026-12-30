@@ -1,17 +1,10 @@
-// 看板运行状态查询、实例持久化、会话租约与工作区注册。
-import { discoverBoard, findBoardHcTerminal, isRecord, postBoardJson, postBoardJsonSync, tokenUrlFor, type BoardDiscovery, type BoardServerInfo } from "../store/index.js";
-import { resolveBoardSettings } from "../../config/board-config.js";
-import type { BoardSessionLeasePayload, BoardStartOptions, BoardStatusReport } from "./types.js";
+import { discoverBoard, findBoardHcTerminal, isRecord, postBoardJson, postBoardJsonSync, tokenUrlFor, type BoardServerInfo } from "../store/index.js";
+import type { BoardStartOptions, BoardStatusReport } from "./types.js";
 import { discoveryOptions, lifecycleFromHealth, resolveBoardTarget, resolveBoardOptions } from "./helpers.js";
 
-export async function discoverWorkspaceBoard(
-  home: string,
-  env: NodeJS.ProcessEnv = process.env,
-): Promise<BoardDiscovery> {
-  const settings = resolveBoardSettings({ home, env });
-  return discoverBoard(home, { env, host: settings.host, port: settings.port, publicUrl: settings.publicUrl });
-}
-
+export {
+  acquireBoardSessionSync, releaseBoardSessionSync, registerBoardWorkspace, registerBoardWorkspaceSync,
+} from "../store/board-client.js";
 
 export async function persistBoardInstance(target: BoardServerInfo | string): Promise<boolean> {
   const info = resolveBoardTarget(target);
@@ -24,18 +17,6 @@ export function persistBoardInstanceSync(target: BoardServerInfo | string): bool
   const info = resolveBoardTarget(target);
   if (!info) return false;
   return postBoardJsonSync(info, "POST", "/api/lifecycle/persist", {}).ok;
-}
-
-export function acquireBoardSessionSync(target: BoardServerInfo | string, lease: BoardSessionLeasePayload): boolean {
-  const info = resolveBoardTarget(target);
-  if (!info) return false;
-  return postBoardJsonSync(info, "POST", "/api/sessions/acquire", lease).ok;
-}
-
-export function releaseBoardSessionSync(target: BoardServerInfo | string, sessionId: string): boolean {
-  const info = resolveBoardTarget(target);
-  if (!info) return false;
-  return postBoardJsonSync(info, "POST", "/api/sessions/release", { sessionId }).ok;
 }
 
 export function runningReport(
@@ -142,14 +123,4 @@ export async function boardStatus(options: BoardStartOptions): Promise<BoardStat
     source: discovery.source ?? null,
     env,
   });
-}
-
-export async function registerBoardWorkspace(info: BoardServerInfo, home: string): Promise<boolean> {
-  const result = await postBoardJson(info, "POST", "/api/workspaces/register", { home });
-  return result.ok;
-}
-
-export function registerBoardWorkspaceSync(info: BoardServerInfo, home: string): boolean {
-  const result = postBoardJsonSync(info, "POST", "/api/workspaces/register", { home });
-  return result.ok;
 }

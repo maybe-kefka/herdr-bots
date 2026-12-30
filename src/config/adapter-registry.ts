@@ -1,12 +1,8 @@
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { PACKAGE_ROOT } from "../workspace/paths.js";
+import { runtimeEntries } from "./runtime-entries.js";
 import type { AgentAdapter } from "../types.js";
-
-// A shared registry can run from a split chunk as well as the CLI entry.
-const bundled = import.meta.url.endsWith(".mjs");
-const builtinDir = join(PACKAGE_ROOT, bundled ? "adapters" : "dist/adapters");
 
 type Source = "workspace" | "builtin";
 interface AdapterFile {
@@ -20,7 +16,7 @@ export class AdapterRegistry {
 
   constructor(metaDir?: string) {
     if (metaDir) this.scan(join(metaDir, "adapters"), "workspace");
-    this.scan(builtinDir, "builtin");
+    this.scan(runtimeEntries().adaptersDir, "builtin");
   }
 
   private scan(dir: string, source: Source): void {
@@ -28,7 +24,7 @@ export class AdapterRegistry {
     const files = readdirSync(dir, { withFileTypes: true });
     const extensions = source === "workspace"
       ? [".local.mjs", ".local.js", ".mjs", ".js"]
-      : [bundled ? ".mjs" : ".js"];
+      : [runtimeEntries().adapterExtension];
     for (const entry of files) {
       if (!entry.isFile() && !entry.isSymbolicLink()) continue;
       if (source === "builtin" && entry.name === "index.js") continue; // dist context helpers

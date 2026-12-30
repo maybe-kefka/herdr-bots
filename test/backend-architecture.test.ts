@@ -168,6 +168,45 @@ test("backend source graph is acyclic and respects the domain DAG", () => {
   }
 });
 
+test("entry, runner and ordinary commands use focused Board imports", () => {
+  for (const [file, targets] of buildGraph().edges) {
+    if (file === "src/commands/board.ts" || !["entry", "runner", "commands"].includes(domainOf(file))) continue;
+    for (const target of targets) {
+      assert.doesNotMatch(target, /^src\/board\/(?:store|lifecycle)\/index\.ts$/, `${file} imports ${target}`);
+    }
+  }
+});
+
+test("protocol, local collaboration and Board client imports stay independent of Board services", () => {
+  const graph = buildGraph();
+  const store = "src/board/store/";
+  for (const entry of ["protocol", "collab", "board-client"]) {
+    const root = store + entry + ".ts";
+    assert.ok(graph.edges.has(root), `missing ${root}`);
+    const reachable = new Set([root]);
+    for (const file of reachable) {
+      for (const target of graph.edges.get(file) ?? []) reachable.add(target);
+      for (const specifier of graph.specifiers.get(file) ?? []) {
+        if (specifier.startsWith(".")) continue;
+        const externalAllowed = specifier === "jsonc-parser" ||
+          (specifier.startsWith("node:") && !/^node:http(?:s|2)?$/.test(specifier));
+        assert.ok(entry !== "protocol" && externalAllowed,
+          `${root} reaches external dependency ${specifier} via ${file}`);
+      }
+      assert.doesNotMatch(file, /^src\/board\/(?:lifecycle|server|tui)\//, `${root} reaches ${file}`);
+      if (!file.startsWith(store)) continue;
+      const name = file.slice(store.length);
+      assert.doesNotMatch(name, /^(?:index|server-store|assets|catalog|transcript.*)\.ts$/, `${root} reaches ${file}`);
+      if (entry === "board-client") {
+        assert.doesNotMatch(name, /^(?:collab|task.*|items|artifacts|delivery|workspaces)\.ts$/, `${root} reaches ${file}`);
+      } else {
+        assert.doesNotMatch(name, /^(?:discovery|board-client)\.ts$/, `${root} reaches ${file}`);
+      }
+    }
+  }
+  assert.ok(graph.edges.has(store + "server-store.ts"));
+});
+
 test("backend modules stay under 500 lines and src keeps the current modular layout", () => {
   const files = backendFiles();
   let maxLines = 0;

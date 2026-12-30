@@ -1,42 +1,20 @@
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { fileURLToPath } from "node:url";
+import { runtimeEntries } from "../config/runtime-entries.js";
 import type { BotsPaths, HomeInput, HomeOptions, HomeResolutionSource } from "../types.js";
-
-const MODULE_DIR = dirname(fileURLToPath(import.meta.url));
 
 function isDir(p: string): boolean {
   return existsSync(p) && statSync(p).isDirectory();
 }
 
-/**
- * Locate bundled assets whether running from:
- *   1. Self-contained skill bundle: <skill>/scripts/bots.mjs  -> <skill>/scripts/assets/
- *   2. Standard compiled package:   <pkg>/dist/workspace/paths.js  -> <pkg>/assets/
- */
-function resolveAssetsRoot(): { packageRoot: string; assetsDir: string } {
-  const siblingAssets = resolve(MODULE_DIR, "assets");
-  if (isDir(siblingAssets)) {
-    return { packageRoot: MODULE_DIR, assetsDir: siblingAssets };
-  }
-  // Split bundles load shared modules from <skill>/scripts/chunks/, beside <skill>/scripts/assets/.
-  const scriptsDir = resolve(MODULE_DIR, "..");
-  const parentAssets = resolve(scriptsDir, "assets");
-  if (basename(MODULE_DIR) === "chunks" && isDir(parentAssets)) {
-    return { packageRoot: scriptsDir, assetsDir: parentAssets };
-  }
-  const repoRoot = resolve(MODULE_DIR, "..", "..");
-  return { packageRoot: repoRoot, assetsDir: resolve(repoRoot, "assets") };
-}
-
-const RESOLVED_PACKAGE = resolveAssetsRoot();
-
-export const PACKAGE_ROOT = RESOLVED_PACKAGE.packageRoot;
-export const ASSETS_DIR = RESOLVED_PACKAGE.assetsDir;
-export const SESSION_RULES_PATH = join(ASSETS_DIR, "session-rules.md");
+export { PACKAGE_ROOT, runtimeEntries } from "../config/runtime-entries.js";
 export const TASK_RUNS_DIR_NAME = "task-runs";
 export const HERDR_BOTS_DIR_NAME = ".herdr-bots";
+
+export function sessionRulesPath(): string {
+  return join(runtimeEntries().assetsRoot, "session-rules.md");
+}
 
 export function expandTilde(inputPath: string): string {
   if (inputPath === "~") return homedir();
@@ -142,8 +120,9 @@ export function resolveBotsPaths(options?: HomeInput): BotsPaths {
   const opts: HomeOptions = typeof options === "string" ? { homeDir: options } : (options ?? {});
   const { home, resolvedBy } = resolveHomeDir(opts);
   const metaDir = resolve(home, HERDR_BOTS_DIR_NAME);
+  const { packageRoot, assetsRoot } = runtimeEntries();
   return {
-    packageRoot: PACKAGE_ROOT,
+    packageRoot,
     root: home,
     home,
     resolvedBy,
@@ -159,14 +138,9 @@ export function resolveBotsPaths(options?: HomeInput): BotsPaths {
     jobsDir: resolve(metaDir, "runtime", "jobs"),
     sessionsDir: resolve(metaDir, "runtime", "sessions"),
     composedDir: resolve(metaDir, "runtime", "composed"),
-    botsCliSkillDir: resolve(ASSETS_DIR, "bots-cli"),
-    templatesDir: resolve(ASSETS_DIR, "templates"),
+    botsCliSkillDir: resolve(assetsRoot, "bots-cli"),
+    templatesDir: resolve(assetsRoot, "templates"),
   };
-}
-
-export function cliEntryPath(): string {
-  if (import.meta.url.endsWith(".mjs")) return join(PACKAGE_ROOT, "bots.mjs");
-  return join(PACKAGE_ROOT, "dist", "entry.js");
 }
 
 const INTERNAL_HERDR_BOTS_DIRS = new Set(["bots", "bots.local", "teams", "teams.local", "runtime"]);

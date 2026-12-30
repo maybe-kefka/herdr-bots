@@ -1,25 +1,19 @@
 import type { Command } from "commander";
-import {
-  addArtifact, artifactToView, baseUrlFor, listArtifacts, removeArtifact,
-  type BoardServerInfo,
-} from "../board/store/index.js";
-import { discoverWorkspaceBoard, registerBoardWorkspace } from "../board/lifecycle/index.js";
+import { addArtifact, artifactToView, listArtifacts, removeArtifact } from "../board/store/collab.js";
+import { boardBridge, tokenUrlFor, type BoardBridge } from "../board/store/board-client.js";
+import { discoverCommandBoard } from "../board/store/command-board.js";
 import { resolveBotsPaths } from "../workspace/paths.js";
 import { addWorkspaceOption, workspaceHomeOpts } from "../workspace/cli-helpers.js";
-
-function artifactBoardUrl(info: BoardServerInfo, id: string): string {
-  const base = info.publicUrl ? info.publicUrl.replace(/\/+$/, "") : baseUrlFor(info.host, info.port);
-  return `${base}/?token=${encodeURIComponent(info.token)}#artifact=${encodeURIComponent(id)}`;
-}
 
 function workspaceFor(opts: Record<string, unknown>): string {
   const paths = resolveBotsPaths(workspaceHomeOpts(opts as { home?: string; global?: boolean }));
   return paths.home;
 }
 
-export function registerArtifactCommand(program: Command): void {
+export function registerArtifactCommand(program: Command, bridge: BoardBridge = boardBridge): void {
   const artifact = program
     .command("artifact")
+    .option("--no-board", "Skip board discovery and connection")
     .description("Register local files, directories or external URLs as board artifacts and preview them in an opaque-origin sandbox");
 
   addWorkspaceOption(artifact.command("add <path-or-url>")
@@ -42,12 +36,10 @@ export function registerArtifactCommand(program: Command): void {
         cwd,
       });
       const view = artifactToView(result.artifact);
-      const discovery = await discoverWorkspaceBoard(home);
-      const boardRunning = Boolean(discovery.running && discovery.info);
-      if (boardRunning && discovery.info) {
-        await registerBoardWorkspace(discovery.info, home);
-      }
-      const url = boardRunning && discovery.info ? artifactBoardUrl(discovery.info, result.artifact.id) : null;
+      const { enabled, info } = await discoverCommandBoard({ home, boardEnabled: artifact.opts<{ board?: boolean }>().board, bridge });
+      if (info) await bridge.register(info, home);
+      const boardRunning = Boolean(info);
+      const url = info ? `${tokenUrlFor(info)}#artifact=${encodeURIComponent(result.artifact.id)}` : null;
       const sandboxUrl = view.sandboxPath ?? result.artifact.source;
       const payload = {
         id: result.artifact.id,
@@ -75,7 +67,7 @@ export function registerArtifactCommand(program: Command): void {
       console.log(`scope: ${payload.scope ?? "-"}`);
       console.log(`sandboxUrl: ${payload.sandboxUrl}`);
       console.log(`boardRunning: ${payload.boardRunning}`);
-      console.log(`url: ${payload.url ?? "(board not running; start it with: bots board)"}`);
+      console.log(`url: ${payload.url ?? (enabled ? "(board not running; start it with: bots board)" : "(board disabled)")}`);
       console.log(`home: ${home}`);
     });
 
@@ -109,12 +101,9 @@ export function registerArtifactCommand(program: Command): void {
     .action(async (id: string, opts: Record<string, unknown>) => {
       const home = workspaceFor(opts);
       const removed = removeArtifact(home, id);
-      const discovery = await discoverWorkspaceBoard(home);
-      const boardRunning = Boolean(discovery.running && discovery.info);
-      if (boardRunning && discovery.info) {
-        await registerBoardWorkspace(discovery.info, home);
-      }
-      const payload = { id: removed.id, home, removed: true, source: removed.source, boardRunning };
+      const { info } = await discoverCommandBoard({ home, boardEnabled: artifact.opts<{ board?: boolean }>().board, bridge });
+      if (info) await bridge.register(info, home);
+      const payload = { id: removed.id, home, removed: true, source: removed.source, boardRunning: Boolean(info) };
       if (opts.json) {
         console.log(JSON.stringify(payload, null, 2));
         return;

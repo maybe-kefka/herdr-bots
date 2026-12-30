@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { SessionPromptProfile } from "../types.js";
-import { SESSION_RULES_PATH } from "./paths.js";
+import { sessionRulesPath } from "./paths.js";
 import { xmlEscape } from "./prompt-sections.js";
 import { sessionVisibility } from "./session-profile.js";
 
@@ -15,6 +15,7 @@ interface SessionRuleSection {
 }
 
 export interface SessionRules {
+  path: string;
   source: string;
   sections: readonly SessionRuleSection[];
 }
@@ -39,23 +40,24 @@ const required = new Set(Object.values(headings));
 const RULES_DIGEST_LENGTH = 24;
 
 export function readSessionRules(): SessionRules {
-  const source = readFileSync(SESSION_RULES_PATH, "utf8");
+  const path = sessionRulesPath();
+  const source = readFileSync(path, "utf8");
   const bodies = new Map<string, string>();
   for (const block of source.split(/^##[ \t]+/m).slice(1)) {
     const [heading, ...lines] = block.split("\n");
     const key = heading.trim();
     if (!required.has(key) || bodies.has(key)) {
-      throw new Error(`Unknown or duplicate section "${key}" in ${SESSION_RULES_PATH}`);
+      throw new Error(`Unknown or duplicate section "${key}" in ${path}`);
     }
     bodies.set(key, lines.join("\n").trim());
   }
   const sections = (Object.keys(headings) as Array<keyof SessionVisibility>).map(key => {
     const heading = headings[key];
     const body = bodies.get(heading);
-    if (!body) throw new Error(`Missing or empty section "${heading}" in ${SESSION_RULES_PATH}`);
+    if (!body) throw new Error(`Missing or empty section "${heading}" in ${path}`);
     return { key, heading, body };
   });
-  return { source, sections };
+  return { path, source, sections };
 }
 
 export function sessionRuleSections(visible: SessionVisibility, rules: SessionRules) {
@@ -70,7 +72,7 @@ export function renderSessionRules(profile: SessionPromptProfile, rules: Session
   const selected = sessionRuleSections(sessionVisibility(profile), rules);
   return [
     "<session_context>", ...fields, "</session_context>",
-    `<session_rules source="${xmlEscape(SESSION_RULES_PATH)}">`,
+    `<session_rules source="${xmlEscape(rules.path)}">`,
     selected.map(section => section.body).join("\n\n"),
     "</session_rules>",
   ].join("\n");

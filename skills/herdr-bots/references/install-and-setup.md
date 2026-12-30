@@ -51,7 +51,7 @@ Use `bots config`, `bots config reviewer --json`, `bots config --role delivery/a
 }
 ```
 
-Set `board: { host, port, publicUrl, defaultWorkspace }`. The host workspace initially lends Handlers. `bots board web` and `bots board tui` share one service. [Upgrade the Board](board.md#start-configure-and-lifecycle) before using Owner messages. Check `bots task handlers --json` and select `--handler` even for `router`.
+`bots board web` and `bots board tui` start or reuse one [Board](board.md#start-configure-and-lifecycle). Set `board: { host, port, publicUrl, defaultWorkspace }`. Set `defaults.board` to `false` to skip discovery and connection. Check `bots task handlers --json` and select `--handler` even for `router`.
 
 Filter `skills` and `tools` under `defaults`, `bots[ref]` or `roles[team/role]`. Tool filters use `tools: { bot?: boolean | string[]; repo?: boolean | string[] }`. List extra Bot paths in `bot.jsonc` and role tools in `roles/<role>/tools/` or legacy relative `team.jsonc` paths. Context subjects (`repo`, `bot`, `team`, `role`) share `AGENTS.md`/`AGENTS.local.md`/`skills/`/`tools/`. Tools resolve `repo < bot < team < role`, same-layer `*.local.*` overrides and duplicate conflicts fail. Final `ro` hides `rw`. The loader skips `cwd/tools`. Offline types live at `runtime/types/tool.d.ts`. Inspect with `bots tools ls/show/run`, `bots skills ls/read`, `bots resolve --json` and `bots doctor` ([details](authoring-bots.md#skills-and-tools)). `bots exec [--wait] -- <cmd...>` manages slow background commands with logs under `runtime/jobs/`, one `[JOB]` notice and `ls`/`log`/`stop`. Top-level `peers` overrides `.herdr-bots/peers.jsonc`.
 

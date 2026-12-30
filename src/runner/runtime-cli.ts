@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { cliEntryPath, HERDR_BOTS_DIR_NAME } from "../workspace/paths.js";
+import { runtimeEntries } from "../config/runtime-entries.js";
+import { HERDR_BOTS_DIR_NAME } from "../workspace/paths.js";
 
 export interface RuntimeCliBinOptions {
   entryPath?: string;
@@ -53,7 +54,7 @@ export function runtimeCliShimKey(nodePath: string, cliPath: string): string {
 }
 
 export function runtimeCliBinDir(home: string, options: RuntimeCliBinOptions = {}): string {
-  const rawEntry = options.entryPath ?? cliEntryPath();
+  const rawEntry = options.entryPath ?? runtimeEntries().botsEntry;
   const nodePath = options.nodePath ?? process.execPath;
   const root = resolve(home);
   const runtimeDir = join(root, HERDR_BOTS_DIR_NAME, "runtime");

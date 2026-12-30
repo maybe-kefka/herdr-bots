@@ -12,13 +12,7 @@ export interface BoardStartOptions {
   idleGraceMs?: number;
 }
 
-export interface BoardSessionLeasePayload {
-  sessionId: string;
-  pid?: number;
-  hcTerminal?: string | null;
-  home: string;
-  bot?: string | null;
-}
+export type { BoardSessionLeasePayload } from "../store/types.js";
 
 export interface BoardStatusReport {
   running: boolean;

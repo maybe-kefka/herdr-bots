@@ -202,6 +202,7 @@ test("background JSON receipt preserves board URL, mount and parent flags", asyn
     writeFileSync(join(fx.home, ".herdr-bots", "config.local.jsonc"), JSON.stringify({
       defaults: { launch: { cli: "nap" } },
     }));
+    fx.ok(["board", "start", "--bg", "--home", fx.home, "--port", "0", "--json"]);
     const receipt = JSON.parse(fx.ok([
       "run", "helper", "--home", fx.home, "--cwd", fx.work, "--bg", "--name", name, "--json",
     ])) as Record<string, any>;

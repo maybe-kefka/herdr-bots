@@ -1,6 +1,7 @@
 import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { ASSETS_DIR, isPersonalWorkspace, resolveBotsPaths } from "../workspace/paths.js";
+import { runtimeEntries } from "../config/runtime-entries.js";
+import { isPersonalWorkspace, resolveBotsPaths } from "../workspace/paths.js";
 import { migrateBotInstructions } from "../workspace/registry.js";
 import { initBot } from "./init.js";
 
@@ -48,8 +49,9 @@ export function setupHome({
     updatedGitignore = true;
   }
 
-  cpSync(join(ASSETS_DIR, "schemas"), join(paths.runtimeDir, "schemas"), { recursive: true });
-  cpSync(join(ASSETS_DIR, "types"), join(paths.runtimeDir, "types"), { recursive: true });
+  const { assetsRoot } = runtimeEntries();
+  cpSync(join(assetsRoot, "schemas"), join(paths.runtimeDir, "schemas"), { recursive: true });
+  cpSync(join(assetsRoot, "types"), join(paths.runtimeDir, "types"), { recursive: true });
   const createdLocalConfig = !existsSync(paths.localConfigFile);
   if (createdLocalConfig) {
     const binding = extendsConfig

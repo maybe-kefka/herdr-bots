@@ -40,15 +40,7 @@ export function tokenUrlFor(info: BoardServerInfo, id?: string): string {
   return `${base}/?token=${encodeURIComponent(info.token)}${frag}`;
 }
 
-export function isPidAlive(pid: number): boolean {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "EPERM";
-  }
-}
+export { isPidAlive } from "./paths.js";
 
 function healthMatches(data: unknown, info: BoardServerInfo): boolean {
   if (!isRecord(data)) return false;
@@ -134,14 +126,18 @@ function resolveDiscoveryOptions(home: string, options: BoardDiscoveryOptions): 
   return { ...options, host: resolved.host, port: resolved.port, publicUrl: resolved.publicUrl };
 }
 
+function instanceAtPort(data: unknown, port: number): BoardServerInfo | null {
+  if (!isRecord(data) || data.ok !== true || data.port !== port || typeof data.home !== "string") return null;
+  const info = readBoardServerInfo(data.home);
+  return info && healthMatches(data, info) ? info : null;
+}
+
 function discoverViaDefaultPortSync(options: BoardDiscoveryOptions = {}): BoardDiscovery | null {
   const port = discoveryPort(options);
   if (!Number.isInteger(port) || port <= 0 || port > 65535) return null;
   for (const host of discoveryHosts(discoveryHost(options))) {
-    const data = fetchBoardHealthSync(host, port, 800);
-    if (!isRecord(data) || data.ok !== true || typeof data.home !== "string") continue;
-    const info = readBoardServerInfo(data.home);
-    if (!info || !healthMatches(data, info) || !probeBoardHealthSync(info, 1000)) continue;
+    const info = instanceAtPort(fetchBoardHealthSync(host, port, 800), port);
+    if (!info || !probeBoardHealthSync(info, 1000)) continue;
     return { running: true, info, source: "port", hcTerminal: null };
   }
   return null;
@@ -156,10 +152,8 @@ async function discoverViaDefaultPort(options: BoardDiscoveryOptions = {}): Prom
   const port = discoveryPort(options);
   if (!Number.isInteger(port) || port <= 0 || port > 65535) return null;
   for (const host of discoveryHosts(discoveryHost(options))) {
-    const data = await fetchBoardHealth(host, port, 800);
-    if (!isRecord(data) || data.ok !== true || typeof data.home !== "string") continue;
-    const info = readBoardServerInfo(data.home);
-    if (!info || !healthMatches(data, info) || !await probeBoardHealth(info, 1000)) continue;
+    const info = instanceAtPort(await fetchBoardHealth(host, port, 800), port);
+    if (!info || !await probeBoardHealth(info, 1000)) continue;
     return { running: true, info, source: "port", hcTerminal: null };
   }
   return null;

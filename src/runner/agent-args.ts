@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
-import { join } from "node:path";
 import type { BotMode, HomeInput, LaunchOverrides, LaunchPlan } from "../types.js";
 import { formatSpawnPolicy } from "../workspace/spawn-policy.js";
-import { isRecord } from "../board/store/index.js";
+import { isRecord } from "../board/store/protocol.js";
+import type { BoardBridge } from "../board/store/board-client.js";
 import { hcGetTerminal } from "../board/hc/cli.js";
-import { PACKAGE_ROOT } from "../workspace/paths.js";
+import { runtimeEntries } from "../config/runtime-entries.js";
 
 // hc 的终端 ID 以 t 和非零数字开头，后续字符使用 hc 的地址字母表。
 const HC_ID = /^t[1-9][0-9bcdfghjkmnpqrstvwxyz]*$/;
@@ -43,6 +43,7 @@ export interface LaunchPlanOptions extends LaunchOverrides {
   fallbackIndex?: number | null;
   ephemeral?: boolean;
   board?: boolean;
+  boardBridge?: BoardBridge;
   passthrough?: string[];
   env?: NodeJS.ProcessEnv;
   taskId?: string;
@@ -61,6 +62,17 @@ export function isChildAgentLaunch(env: NodeJS.ProcessEnv = process.env): boolea
 
 export function isTopLevelLaunch(env: NodeJS.ProcessEnv = process.env): boolean {
   return !isChildAgentLaunch(env);
+}
+
+export function backgroundCommand(plan: LaunchPlan): LaunchPlan["hcCommand"] {
+  if (!plan.bg) return null;
+  return {
+    cmd: "hc",
+    args: buildAgentHcRunArgs(plan, {
+      name: plan.terminalName, json: Boolean(plan.watcher),
+      parentId: plan.topLevel ? plan.board.parent : null,
+    }),
+  };
 }
 
 type AgentHcFields = Pick<LaunchPlan, "home" | "bot" | "mode" | "team" | "cwd" | "childEnvVars" | "launch" | "cliCommand" | "spawnLabel"> & {
@@ -113,18 +125,8 @@ export function buildAgentHcRunArgs(
     args.push("env", ...Object.entries(childEnvVars).map(([k, v]) => `${k}=${v}`));
   }
   if (fields.launch.envSource) {
-    const entry = join(PACKAGE_ROOT, import.meta.url.endsWith(".mjs") ? "bots.mjs" : "dist/entry.js");
-    args.push(process.execPath, entry, "--internal-launch-env", JSON.stringify(fields.launch.envSource));
+    args.push(process.execPath, runtimeEntries().botsEntry, "--internal-launch-env", JSON.stringify(fields.launch.envSource));
   }
   args.push(cliCommand.cmd, ...cliCommand.args);
   return args;
-}
-
-export function insertParentFlags(args: string[], boardId: string): string[] {
-  if (args.includes("--parent")) return args;
-  const delimiterIndex = args.indexOf("--");
-  const next = [...args];
-  if (delimiterIndex === -1) next.push("--parent", boardId, "--outlive-parent", "--no-notify");
-  else next.splice(delimiterIndex, 0, "--parent", boardId, "--outlive-parent", "--no-notify");
-  return next;
 }
