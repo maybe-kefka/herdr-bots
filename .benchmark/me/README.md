@@ -26,6 +26,9 @@ node .benchmark/me/eval.mjs check
 node .benchmark/me/eval.mjs plan --home . --config .herdr-bots/config.local.jsonc \
   --cli pi --provider <provider> --model <model> --thinking <level>
 
+# 预览配对采样预算，按相同顺序遍历训练集 3 轮
+node .benchmark/me/eval.mjs run --split train --repeats 3 --json
+
 # 实际运行：需要显式 --execute；默认全部 active 题，可用 --split train|holdout 或 --case id,id
 node .benchmark/me/eval.mjs run --execute --home . \
   --config .herdr-bots/config.local.jsonc \
@@ -42,7 +45,13 @@ node --test .benchmark/me/test/me-bench.test.mjs
 node .benchmark/me/backfill.mjs
 ```
 
-`run` 默认只预览，显式加 `--execute` 才会发出模型请求。每次运行写入 `runs/<run-id>/{manifest.json,trials.jsonl,summary.json}`，其中记录冻结的题库版本与哈希、候选 Bot 定义哈希、launch/判卷器/rubric 版本、逐题输出、硬/软得分与 Token/耗时/费用（来自 CLI 事件）。默认每次候选调用 1 次，软判卷失败时最多重试 `--judge-retries` 次。
+`run` 默认只预览，显式加 `--execute` 才会发出模型请求。`--repeats <k>` 接受正整数，默认 `1`。每轮按相同顺序遍历所选题目，每次采样都重新创建历史快照、隔离 home 和沙箱。每个样本独立判卷，失败时最多重试 `--judge-retries` 次。预览中的调用上限与时限按 `k` 倍计算。比较两个候选时保持题集与 `k` 相同，用 `caseId` 和 `repeatIndex` 配对。
+
+每次执行写入 `runs/<run-id>/` 下的三个本地文件。
+
+- `manifest.json` 记录题库版本与哈希、候选 Bot 定义哈希、launch、判卷器与 rubric 版本、`repeats`、`piVersion`（版本读取失败或格式异常时为 `null`）、`sandboxHash` 和 `promptHash`（对应脚本的 SHA-256）。`candidateTools` 和 `candidateSkills` 只保留名称。
+- `trials.jsonl` 每行对应一次采样。`k > 1` 时 `repeatIndex` 从 1 到 `k`。除输出、硬软得分、耗时与费用外，`candidate.tools` 记录工具调用总数，`candidate.toolNames` 按名称计数。工具统计不保存参数、路径或返回内容。`usage` 累加 Pi 所有 assistant `message_end` 事件，包含 `toolUse` 中间轮。
+- `summary.json` 汇总总体和各 split 的记录。可用 `grade.mjs summary` 或 `eval.mjs report <run-id> --json` 从逐题记录重算。
 
 ## 时间旅行与防泄漏
 
@@ -57,6 +66,7 @@ node .benchmark/me/backfill.mjs
 - **硬指标**（确定性、自动）：仅针对 `ask` 的 `select` / `boolean` / `multiselect` 字段。`select`/`boolean` 完全相等命中；`multiselect` 集合完全一致命中并另记 Jaccard。汇总按字段命中率、单题全通过率与多选 Jaccard 均值；`followup_ruling` 硬指标记为 n/a。输出非严格 JSON 时硬字段按未命中计，同时保留解析错误原因。
 - **软指标**（0–3 Rubric）：`D1` 方向与取舍一致性、`D2` 关键约束/纠偏命中、`D3` 过度/不足设计控制。单题 `softTotal = D1+D2+D3`（0–9），软通过为 `softTotal >= 6` 且三维均 `>= 1`。
 - **汇总**：只统计 `status=active`；`superseded`/`retracted` 只作为归档计数。按 `train` / `holdout` 分组报告计划数、有效记录、硬指标与软指标均值/通过率，以及总 Token、报告费用与耗时。不同 `datasetVersion` 的分数禁止直接比较。
+- **多轮稳定性**（仅 `k > 1`）按所选题数乘以 `k` 计算 `planned`。`overall` 和各 `bySplit` 分组先对每一轮的题目取软分均值，再计算这些均值的 `softTotalMean` 和总体标准差 `softTotalStdDev`（分母为有效轮数）。仅纳入该组所有选题都有软分的轮次，`completeRepeats` 标明轮数。`caseStability[caseId]` 按该题所有有效分数报告有效次数、均值、总体标准差与通过率。无有效分数时均值与通过率为 `null`，少于两个观测时标准差为 `null`。原有 `soft.mean.total` 仍统计所有有效样本。单次采样及旧记录保留原汇总格式。
 
 ## 评分与防过拟合纪律
 

@@ -1,12 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import {
   ME_DIR,
   computeStats,
+  datasetSha,
+  digest,
   loadDataset,
   retiredCases,
   selectActiveCases,
@@ -345,6 +347,39 @@ test("summary groups active cases by split and excludes retired cases", () => {
   assert.equal(summary.bySplit.holdout.hard.multiselectJaccard, 0.5);
   assert.equal(summary.bySplit.holdout.soft.passCases, 0);
   assert.equal(summary.overall.usage.input, 30);
+  assert.deepEqual(summarizeTrials(trials, dataset, { repeats: 1, selection: { caseIds: ["a"] } }), summary);
+  assert.equal("softTotalStdDev" in summary.bySplit.train, false);
+});
+
+test("repeat statistics compare complete split means and track each selected case", () => {
+  const dataset = activeDataset();
+  const manifest = { repeats: 3, selection: { caseIds: ["me-002", "me-004", "me-018"] } };
+  function trial(caseId, repeatIndex, score) {
+    const dimensions = { D1: { score }, D2: { score }, D3: { score } };
+    return { caseId, repeatIndex, status: "completed", soft: { dimensions, softTotal: 3 * score, softPass: score >= 2 } };
+  }
+  const trials = [
+    trial("me-002", 1, 1), trial("me-002", 2, 3), trial("me-002", 3, 2),
+    trial("me-004", 1, 2), trial("me-004", 2, 2), { caseId: "me-004", repeatIndex: 3, status: "error" },
+    trial("me-018", 1, 3), trial("me-018", 2, 3), trial("me-018", 3, 3),
+    trial("me-001", 1, 3), trial("me-005", 1, 3),
+  ];
+  const { bySplit: { train, holdout }, overall } = summarizeTrials(trials, dataset, manifest);
+  assert.equal(overall.planned, 9);
+  assert.equal(overall.recorded, 9);
+  assert.equal(train.completeRepeats, 2);
+  assert.equal(train.softTotalMean, 6);
+  assert.equal(train.softTotalStdDev, 1.5); // Round means 4.5 and 7.5.
+  assert.deepEqual(train.caseStability["me-002"], {
+    valid: 3, softTotalMean: 6, softTotalStdDev: Math.sqrt(6), passRate: 2 / 3,
+  });
+  assert.equal(train.caseStability["me-004"].valid, 2);
+  assert.equal(holdout.softTotalStdDev, 0);
+  assert.equal(holdout.softTotalMean, 9);
+  const partial = summarizeTrials(trials.slice(0, 1), dataset, manifest);
+  assert.equal(partial.bySplit.train.softTotalMean, null);
+  assert.equal(partial.bySplit.train.caseStability["me-002"].softTotalStdDev, null);
+  assert.equal(partial.bySplit.holdout.softTotalStdDev, null);
 });
 
 test("Pi event parser extracts final answer, usage and error statuses", () => {
@@ -353,17 +388,116 @@ test("Pi event parser extracts final answer, usage and error statuses", () => {
     message: { role: "assistant", stopReason, content, usage, model: "test-model" },
   });
   const ok = parsePiOutput([
-    line("toolUse", [{ type: "text", text: "working" }], { input: 1, output: 1 }),
-    line("stop", [{ type: "text", text: '{"ok":true}' }], { input: 10, output: 4, reasoning: 2, cost: { total: 0.01 } }),
+    line("toolUse", [{ type: "text", text: "working" }], {
+      input: 1, output: 1, cacheRead: 3, cacheWrite: 1, reasoning: 2, totalTokens: 6, cost: { total: 0.02 },
+    }),
+    JSON.stringify({ type: "tool_execution_start", toolName: "read", toolCallId: "a", args: { path: ME_DIR } }),
+    JSON.stringify({ type: "tool_execution_start", toolName: "read", toolCallId: "b" }),
+    JSON.stringify({ type: "tool_execution_end", toolName: "read", toolCallId: "b", isError: true }),
+    JSON.stringify({ type: "tool_execution_end", toolName: "read", toolCallId: "a", isError: false, result: ME_DIR }),
+    JSON.stringify({ type: "tool_execution_start", toolName: "grep" }),
+    JSON.stringify({ type: "message_end", message: { role: "user", usage: { input: 99 } } }),
+    line("stop", [{ type: "text", text: '{"ok":true}' }], {
+      input: 10, output: 4, cacheRead: 2, cacheWrite: 5, reasoning: 2, totalTokens: 21, cost: { total: 0.01 },
+    }),
   ].join("\n"));
   assert.equal(ok.status, "completed");
   assert.equal(ok.answer, '{"ok":true}');
-  assert.equal(ok.usage.input, 10);
-  assert.equal(ok.usage.reasoning, 2);
-  assert.equal(ok.usage.reportedCost, 0.01);
+  assert.deepEqual(ok.usage, {
+    input: 11, output: 5, cacheRead: 5, cacheWrite: 6, reasoning: 4, totalTokens: 27, reportedCost: 0.03,
+  });
+  assert.equal(ok.tools, 3);
+  assert.deepEqual(ok.toolCalls, [{ name: "read", ok: true }, { name: "read", ok: false }, { name: "grep" }]);
+  const aborted = parsePiOutput([line("toolUse", [], { input: 5 }), line("aborted", [], { input: 1 })].join("\n"));
+  assert.equal(aborted.status, "error");
+  assert.equal(aborted.usage.input, 6);
   assert.equal(ok.observedModel, "test-model");
   assert.equal(parsePiOutput(line("error", [], {})).status, "error");
   assert.equal(parsePiOutput(line("stop", [{ type: "text", text: "(The model asked for a tool this session doesn't have.)" }], {})).status, "tool-unavailable");
+});
+
+test("run rejects missing or invalid repeat counts before planning", () => {
+  for (const value of [null, "0", "-1", "1.5", "two", "9007199254740992"]) {
+    const args = [join(ME_DIR, "eval.mjs"), "run", "--repeats"];
+    if (value !== null) args.push(value);
+    const result = spawnSync(process.execPath, args, { encoding: "utf8", timeout: 5000 });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /(?:Missing value|Expected positive integer) for --repeats/);
+  }
+});
+
+test("offline CLI fixture records isolated samples, redacted metadata and replayable summaries", t => {
+  const temp = mkdtempSync(join(tmpdir(), "me-cli-"));
+  t.after(() => rmSync(temp, { recursive: true, force: true }));
+  // Only execute a temporary copy whose entire model boundary is a fixture.
+  for (const file of ["eval.mjs", "grade.mjs", "lib"]) {
+    cpSync(join(ME_DIR, file), join(temp, file), { recursive: true });
+  }
+  symlinkSync(join(ME_DIR, "dataset"), join(temp, "dataset"), "dir");
+  const sandbox = join(temp, "lib/sandbox.mjs");
+  writeFileSync(sandbox, `
+    export { createIsolatedHome } from "${new URL("../lib/sandbox.mjs", import.meta.url).href}";
+    import { parsePiOutput } from "./pi.mjs";
+    const seen = new Set();
+    export function prepareSanitizedPiConfig() {}
+    export function resolveMePlan({ home }) {
+      return { launch: { cli: "pi", model: "fixture", provider: home }, cliCommand: {
+        args: ["--tools", "read,grep", "--skill", home],
+        context: { skillEntries: [{ name: "review", root: home }, { name: home }] },
+      } };
+    }
+    export function runPiInSandbox({ home, treeDir }) {
+      if (seen.has(home) || seen.has(treeDir)) throw new Error("reused sample");
+      seen.add(home);
+      seen.add(treeDir);
+      const events = ["read", "grep", "read"].map(toolName => ({ type: "tool_execution_start", toolName, args: { home } }));
+      events.push({ type: "message_end", message: { role: "assistant", stopReason: "stop", content: [{ type: "text", text: "{}" }] } });
+      return parsePiOutput(events.map(event => JSON.stringify(event)).join("\\n"));
+    }
+    export function runJudgeInSandbox() {
+      const dim = { score: 2, reason: "fixture" };
+      return { status: "completed", answer: JSON.stringify({ D1: dim, D2: dim, D3: dim }) };
+    }
+  `);
+  const pi = join(temp, "pi");
+  writeFileSync(pi, '#!/bin/sh\n[ "$1" = --version ] && echo 1.2.3\n', { mode: 0o700 });
+  function cli(file, ...args) {
+    const result = spawnSync(process.execPath, [join(temp, file), ...args, "--json"], {
+      env: { ...process.env, PATH: temp + ":" + process.env.PATH }, encoding: "utf8", timeout: 30000,
+    });
+    assert.equal(result.status, 0, result.stderr);
+    return JSON.parse(result.stdout);
+  }
+  const run = (...args) => cli("eval.mjs", "run", "--home", REPO_ROOT, "--case", "me-002", ...args);
+  assert.equal(run().repeats, 1);
+  const preview = run("--repeats=2");
+  assert.equal(preview.maxCalls, 6);
+  assert.equal(preview.worstCaseSeconds, 1080);
+  const { runId } = run("--repeats", "2", "--execute");
+  const dir = join(temp, "runs", runId);
+  const { manifest, trials, summary } = cli("eval.mjs", "report", runId);
+  assert.equal(manifest.repeats, 2);
+  assert.equal(manifest.piVersion, "1.2.3");
+  assert.equal(manifest.launch.provider, null);
+  assert.equal(manifest.maxCalls, preview.maxCalls);
+  assert.equal(manifest.datasetSha, datasetSha(activeDataset()));
+  assert.equal(manifest.sandboxHash, digest(readFileSync(sandbox)));
+  assert.equal(manifest.promptHash, digest(readFileSync(join(ME_DIR, "lib/prompt.mjs"))));
+  assert.deepEqual(manifest.candidateTools, ["read", "grep"]);
+  assert.deepEqual(manifest.candidateSkills, ["review"]);
+  assert.deepEqual(findLeaks(JSON.stringify(manifest), { terms: [temp, REPO_ROOT] }), []);
+  assert.deepEqual(trials.map(row => row.repeatIndex), [1, 2]);
+  for (const row of trials) assert.deepEqual(row.candidate, { tools: 3, toolNames: { read: 2, grep: 1 } });
+  assert.equal(summary.bySplit.train.softTotalStdDev, 0);
+  assert.deepEqual(cli("grade.mjs", "summary", dir), { runId, ...summary });
+  assert.deepEqual(JSON.parse(readFileSync(join(dir, "summary.json"))), { runId, ...summary });
+  writeFileSync(pi, '#!/bin/sh\necho "$HOME"\n');
+  const single = run("--no-judge", "--execute");
+  const fallback = cli("eval.mjs", "report", single.runId);
+  assert.equal(fallback.manifest.piVersion, null);
+  assert.equal(fallback.manifest.repeats, 1);
+  assert.equal("repeatIndex" in fallback.trials[0], false);
+  assert.equal("caseStability" in fallback.summary.overall, false);
 });
 
 test("isolated home copies candidate bot but excludes local memory files", () => {

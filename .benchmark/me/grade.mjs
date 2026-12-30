@@ -209,7 +209,39 @@ function average(values) {
   return values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null;
 }
 
-function summarizeGroup(trials, plannedCases) {
+function scoreStats(scores) {
+  const mean = average(scores);
+  return {
+    softTotalMean: mean,
+    // Population deviation of the observed scores. One score cannot show stability.
+    softTotalStdDev: scores.length > 1 ? Math.sqrt(average(scores.map(value => (value - mean) ** 2))) : null,
+  };
+}
+
+function repeatStats(softRows, plannedCases) {
+  const rounds = new Map();
+  const caseStability = {};
+  for (const { id } of plannedCases) {
+    const rows = softRows.filter(row => row.caseId === id);
+    for (const row of rows) {
+      const index = row.repeatIndex ?? 1;
+      if (!rounds.has(index)) rounds.set(index, new Map());
+      rounds.get(index).set(id, row.soft.softTotal);
+    }
+    caseStability[id] = {
+      valid: rows.length,
+      ...scoreStats(rows.map(row => row.soft.softTotal)),
+      passRate: average(rows.map(row => Number(row.soft.softPass))),
+    };
+  }
+  // Compare the same set of questions in each round, even after a partial run.
+  const means = [...rounds.values()]
+    .filter(round => round.size === plannedCases.length)
+    .map(round => average([...round.values()]));
+  return { completeRepeats: means.length, ...scoreStats(means), caseStability };
+}
+
+function summarizeGroup(trials, plannedCases, repeats) {
   const rows = trials.filter(row => plannedCases.some(item => item.id === row.caseId));
   const hardTrials = rows.filter(row => row.hard?.applicable);
   const hardFieldsTotal = hardTrials.reduce((sum, row) => sum + (row.hard?.total ?? 0), 0);
@@ -230,7 +262,7 @@ function summarizeGroup(trials, plannedCases) {
     }
   }
   return {
-    planned: plannedCases.length,
+    planned: plannedCases.length * repeats,
     recorded: rows.length,
     completed: rows.filter(row => row.status === "completed").length,
     errors: rows.filter(row => row.status !== "completed").length,
@@ -252,6 +284,7 @@ function summarizeGroup(trials, plannedCases) {
       passCases: softRows.filter(row => row.soft.softPass).length,
       passRate: softRows.length ? softRows.filter(row => row.soft.softPass).length / softRows.length : null,
     },
+    ...(repeats > 1 ? repeatStats(softRows, plannedCases) : {}),
     usage,
     judgeUsage,
     elapsedMs: rows.reduce((sum, row) => sum + (row.elapsedMs ?? 0), 0),
@@ -259,17 +292,21 @@ function summarizeGroup(trials, plannedCases) {
   };
 }
 
-export function summarizeTrials(trials, dataset) {
-  const active = selectActiveCases(dataset);
+export function summarizeTrials(trials, dataset, manifest = {}) {
+  const repeats = manifest.repeats ?? trials.reduce((max, row) => Math.max(max, row.repeatIndex ?? 1), 1);
+  // Preserve historical single-run denominators and JSON shape.
+  const ids = repeats > 1 ? manifest.selection?.caseIds ?? trials.map(row => row.caseId) : [];
+  const active = selectActiveCases(dataset, { ids });
   const bySplit = {};
   for (const split of ["train", "holdout"]) {
-    bySplit[split] = summarizeGroup(trials, active.filter(item => item.split === split));
+    bySplit[split] = summarizeGroup(trials, active.filter(item => item.split === split), repeats);
   }
   return {
     datasetVersion: dataset.datasetVersion,
     rubricVersion: RUBRIC_VERSION,
     activeCases: active.length,
-    overall: summarizeGroup(trials, active),
+    ...(repeats > 1 ? { repeats } : {}),
+    overall: summarizeGroup(trials, active, repeats),
     bySplit,
   };
 }
@@ -290,7 +327,7 @@ async function main() {
     const { manifest, trials } = readRun(runDir);
     const datasetFile = manifest.datasetFile ? resolve(ME_DIR, manifest.datasetFile) : DEFAULT_DATASET;
     const dataset = loadDataset(datasetFile);
-    const summary = summarizeTrials(trials, dataset);
+    const summary = summarizeTrials(trials, dataset, manifest);
     console.log(JSON.stringify({ runId: manifest.id, datasetVersion: manifest.datasetVersion, ...summary }, null, 2));
     return;
   }

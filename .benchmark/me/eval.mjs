@@ -8,6 +8,7 @@ import { join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { ME_DIR, computeStats, datasetSha, digest, isScoreable, loadDataset, selectActiveCases, validateDataset } from "./lib/dataset.mjs";
 import { assertNoLeaks, scanTree } from "./lib/leak.mjs";
+import { safeName } from "./lib/pi.mjs";
 import { buildDecisionPrompt } from "./lib/prompt.mjs";
 import { createIsolatedHome, prepareSanitizedPiConfig, resolveMePlan, runJudgeInSandbox, runPiInSandbox } from "./lib/sandbox.mjs";
 import { cleanupTimeTravel, createTimeTravelSnapshot, gitCommitExists, isSanitizedPath, listWorktreePaths } from "./lib/time-travel.mjs";
@@ -27,6 +28,7 @@ Run previews by default; add --execute to call real agents and judges.
   --config <file>         Isolated launch config source (default: workspace config.local.jsonc)
   --launch <name> | --cli <name> --provider <p> --model <m> --thinking <level>
   --judge-launch <name> | --judge-cli ... --judge-provider ... --judge-model ... --judge-thinking ...
+  --repeats <n>           Independent samples per case (positive integer, default 1)
   --timeout <seconds>     Per-case me deadline (default 180)
   --judge-timeout <sec>   Per-attempt judge deadline (default 180)
   --judge-retries <n>     Extra judge attempts after invalid output (default 1)
@@ -36,12 +38,12 @@ Run previews by default; add --execute to call real agents and judges.
 const STRING_FLAGS = new Set([
   "split", "case", "home", "config", "launch", "cli", "provider", "model", "thinking",
   "judge-launch", "judge-cli", "judge-provider", "judge-model", "judge-thinking",
-  "timeout", "judge-timeout", "judge-retries",
+  "timeout", "judge-timeout", "judge-retries", "repeats",
 ]);
 const BOOLEAN_FLAGS = new Set(["execute", "json", "no-judge", "help"]);
 
 function parseOptions(argv) {
-  const opts = { split: "all", cases: [], timeout: 180, "judge-timeout": 180, "judge-retries": 1 };
+  const opts = { split: "all", cases: [], repeats: 1, timeout: 180, "judge-timeout": 180, "judge-retries": 1 };
   const positionals = [];
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -66,7 +68,12 @@ function parseOptions(argv) {
       if (value === undefined) throw new Error(`Missing value for --${key}`);
     }
     if (key === "case") opts.cases.push(...value.split(",").map(item => item.trim()).filter(Boolean));
-    else if (["timeout", "judge-timeout", "judge-retries"].includes(key)) {
+    else if (key === "repeats") {
+      if (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value)) || Number(value) < 1) {
+        throw new Error("Expected positive integer for --repeats");
+      }
+      opts.repeats = Number(value);
+    } else if (["timeout", "judge-timeout", "judge-retries"].includes(key)) {
       if (!/^\d+$/.test(value)) throw new Error(`Expected integer for --${key}`);
       opts[key] = Number(value);
     } else opts[key] = value;
@@ -109,6 +116,30 @@ function hashDirectory(dir) {
 function graderFingerprint() {
   const files = ["grade.mjs", "lib/prompt.mjs", "lib/pi.mjs", "lib/dataset.mjs"];
   return digest(JSON.stringify(files.map(file => [file, digest(readFileSync(join(ME_DIR, file)))])));
+}
+
+function piVersion(cwd) {
+  const result = spawnSync("pi", ["--version"], {
+    cwd, env: { PATH: process.env.PATH, HOME: cwd, NO_COLOR: "1" },
+    encoding: "utf8", timeout: 3000, maxBuffer: 4096, stdio: ["ignore", "pipe", "ignore"],
+  });
+  if (result.status !== 0) return null;
+  return result.stdout.trim().match(/^(?:pi\s+)?v?(\d+\.\d+\.\d+(?:[-+][\w.-]+)?)$/i)?.[1] ?? null;
+}
+
+function candidateMetadata(plan) {
+  const { args = [], context } = plan.cliCommand;
+  const flag = args.indexOf("--tools");
+  const tools = flag < 0 ? plan.bot?.tools ?? [] : args[flag + 1].split(",");
+  return {
+    candidateTools: args.includes("--no-tools") ? [] : tools.map(safeName).filter(Boolean),
+    candidateSkills: (context?.skillEntries ?? []).map(entry => safeName(entry.name)).filter(Boolean),
+  };
+}
+
+function toolSummary({ tools = 0, toolCalls = [] } = {}) {
+  const groups = Object.groupBy(toolCalls, call => call.name);
+  return { tools, toolNames: Object.fromEntries(Object.entries(groups).map(([name, calls]) => [name, calls.length])) };
 }
 
 function datasetSummary(dataset, cases) {
@@ -231,14 +262,11 @@ export function runCheck({ json = false } = {}) {
   return report;
 }
 
-function preview({ opts, selected, dataset, workspaceRoot, botDir, configSource, meLaunch, judgeEnabled, judgeLaunch }) {
-  const preview = {
-    previewOnly: true,
-    dataset: datasetSummary(dataset, selected),
-    workspace: {
-      botDigest: hashDirectory(botDir),
-      configSource: configSource ? "provided" : "generated-minimal",
-    },
+function runSettings({ opts, selected, mePlan, judgePlan, judgeEnabled }) {
+  const meLaunch = mePlan.launch;
+  const judgeLaunch = judgePlan?.launch;
+  const samples = selected.length * opts.repeats;
+  return {
     launch: {
       cli: meLaunch.cli,
       provider: meLaunch.provider,
@@ -255,38 +283,34 @@ function preview({ opts, selected, dataset, workspaceRoot, botDir, configSource,
       retries: opts["judge-retries"],
     } : null,
     timeoutsSeconds: { me: opts.timeout, judge: opts["judge-timeout"] },
-    plannedCases: selected.map(item => ({ id: item.id, split: item.split, decisionKind: item.decisionKind })),
-    maxCalls: selected.length * (1 + (judgeEnabled ? 1 + opts["judge-retries"] : 0)),
-    worstCaseSeconds: selected.length * (opts.timeout + (judgeEnabled ? (1 + opts["judge-retries"]) * opts["judge-timeout"] : 0)),
+    repeats: opts.repeats,
+    maxCalls: samples * (1 + (judgeEnabled ? 1 + opts["judge-retries"] : 0)),
+    worstCaseSeconds: samples * (opts.timeout + (judgeEnabled ? (1 + opts["judge-retries"]) * opts["judge-timeout"] : 0)),
   };
-  return preview;
 }
 
-function resolveRunLaunch({ opts, botDir, configSource, workspaceRoot }) {
+function preparePlans({ opts, botDir, configSource, workspaceRoot, tmpRoot, cwd }) {
+  function prepare(launchOptions, dir) {
+    const { home } = createIsolatedHome({ botDir, configSource, launchOptions, tmpRoot });
+    const plan = resolveMePlan({ home, cwd: dir, launchOptions, repoRoot: workspaceRoot });
+    prepareSanitizedPiConfig({ home, plan });
+    return { home, plan };
+  }
   const meOpts = launchOptions(false, opts);
   const judgeOpts = launchOptions(true, opts);
+  const candidate = prepare(meOpts, cwd);
   const judgeEnabled = !opts["no-judge"];
-  const effectiveJudgeOpts = Object.keys(judgeOpts).length ? judgeOpts : meOpts;
-  const tempRoot = mkdtempSync(join(tmpdir(), "me-plan-"));
-  let meHome;
-  let judgeHome;
+  const judge = judgeEnabled ? prepare(Object.keys(judgeOpts).length ? judgeOpts : meOpts, tmpRoot) : null;
+  return { mePlan: candidate.plan, meHome: candidate.home, judgePlan: judge?.plan, judgeHome: judge?.home, judgeEnabled };
+}
+
+function resolveRunLaunch(options) {
+  const tmpRoot = mkdtempSync(join(tmpdir(), "me-plan-"));
   try {
-    const planCwd = join(tempRoot, "cwd");
-    mkdirSync(planCwd);
-    meHome = createIsolatedHome({ botDir, configSource, launchOptions: meOpts, tmpRoot: tempRoot });
-    const mePlan = resolveMePlan({ home: meHome.home, cwd: planCwd, launchOptions: meOpts, repoRoot: workspaceRoot });
-    prepareSanitizedPiConfig({ home: meHome.home, plan: mePlan });
-    let judgePlan = mePlan;
-    if (judgeEnabled) {
-      judgeHome = createIsolatedHome({ botDir, configSource, launchOptions: effectiveJudgeOpts, tmpRoot: tempRoot });
-      judgePlan = resolveMePlan({ home: judgeHome.home, cwd: planCwd, launchOptions: effectiveJudgeOpts, repoRoot: workspaceRoot });
-      prepareSanitizedPiConfig({ home: judgeHome.home, plan: judgePlan });
-    }
+    const { mePlan, judgePlan, judgeEnabled } = preparePlans({ ...options, tmpRoot, cwd: tmpRoot });
     return { mePlan, judgePlan, judgeEnabled };
   } finally {
-    if (meHome) meHome.cleanup();
-    if (judgeHome) judgeHome.cleanup();
-    rmSync(tempRoot, { recursive: true, force: true });
+    rmSync(tmpRoot, { recursive: true, force: true });
   }
 }
 
@@ -300,10 +324,16 @@ function runPreviewOrPlan({ opts, json }) {
   const defaultConfig = join(workspaceRoot, ".herdr-bots/config.local.jsonc");
   const configSource = opts.config ? resolve(opts.config) : (existsSync(defaultConfig) ? defaultConfig : null);
   const { mePlan, judgePlan, judgeEnabled } = resolveRunLaunch({ opts, botDir, configSource, workspaceRoot });
-  const previewData = preview({
-    opts, selected, dataset, workspaceRoot, botDir, configSource,
-    meLaunch: mePlan.launch, judgeEnabled, judgeLaunch: judgePlan.launch,
-  });
+  const previewData = {
+    previewOnly: true,
+    dataset: datasetSummary(dataset, selected),
+    workspace: {
+      botDigest: hashDirectory(botDir),
+      configSource: configSource ? "provided" : "generated-minimal",
+    },
+    ...runSettings({ opts, selected, mePlan, judgeEnabled, judgePlan }),
+    plannedCases: selected.map(item => ({ id: item.id, split: item.split, decisionKind: item.decisionKind })),
+  };
   if (json) console.log(JSON.stringify(previewData, null, 2));
   else {
     console.log("Preview only. Add --execute to start agents and judges.");
@@ -311,7 +341,7 @@ function runPreviewOrPlan({ opts, json }) {
     console.log(`launch: ${mePlan.launch.cli} / ${mePlan.launch.provider ?? "default"} / ${mePlan.launch.model ?? "(default)"} / thinking=${mePlan.launch.thinking ?? "-"} / mode=ro`);
     console.log(`judge: ${judgeEnabled ? `${judgePlan.launch.cli} / ${judgePlan.launch.provider ?? "default"} / ${judgePlan.launch.model ?? "(default)"} / thinking=${judgePlan.launch.thinking ?? "-"}` : "disabled"}`);
     console.log(`cases: ${selected.map(c => c.id).join(", ")}`);
-    console.log(`plan: max ${previewData.maxCalls} model calls, worst case ${previewData.worstCaseSeconds}s`);
+    console.log(`plan: ${opts.repeats} sample(s) per case, max ${previewData.maxCalls} model calls, worst case ${previewData.worstCaseSeconds}s`);
   }
   return { previewData, selected, dataset };
 }
@@ -329,10 +359,8 @@ async function executeRun({ opts, json }) {
   if (!existsSync(botDir)) throw new Error(`me bot not found at ${botDir}`);
   const defaultConfig = join(workspaceRoot, ".herdr-bots/config.local.jsonc");
   const configSource = opts.config ? resolve(opts.config) : (existsSync(defaultConfig) ? defaultConfig : null);
-  const meOpts = launchOptions(false, opts);
-  const judgeOpts = launchOptions(true, opts);
   const judgeEnabled = !opts["no-judge"];
-  const effectiveJudgeOpts = Object.keys(judgeOpts).length ? judgeOpts : meOpts;
+  const sampleCount = selected.length * opts.repeats;
 
   const runId = makeRunId();
   const runDir = join(ME_DIR, "runs", runId);
@@ -341,29 +369,18 @@ async function executeRun({ opts, json }) {
   writeFileSync(trialsFile, "", { mode: 0o600 });
 
   const tempRoot = mkdtempSync(join(tmpdir(), "me-eval-run-"));
-  const planCwd = join(tempRoot, "plan-cwd");
-  const judgeWorkDir = join(tempRoot, "judge-cwd");
-  mkdirSync(planCwd);
-  mkdirSync(judgeWorkDir);
-  let meHome;
-  let judgeHome;
   const controller = new AbortController();
   const onAbort = () => controller.abort();
   process.on("SIGINT", onAbort);
   process.on("SIGTERM", onAbort);
   const trials = [];
-  let fatal = null;
+  let manifest;
   try {
-    meHome = createIsolatedHome({ botDir, configSource, launchOptions: meOpts, tmpRoot: tempRoot });
-    const launchPlan = resolveMePlan({ home: meHome.home, cwd: planCwd, launchOptions: meOpts, repoRoot: workspaceRoot });
-    prepareSanitizedPiConfig({ home: meHome.home, plan: launchPlan });
-    let judgePlan = launchPlan;
-    if (judgeEnabled) {
-      judgeHome = createIsolatedHome({ botDir, configSource, launchOptions: effectiveJudgeOpts, tmpRoot: tempRoot });
-      judgePlan = resolveMePlan({ home: judgeHome.home, cwd: judgeWorkDir, launchOptions: effectiveJudgeOpts, repoRoot: workspaceRoot });
-      prepareSanitizedPiConfig({ home: judgeHome.home, plan: judgePlan });
-    }
-    const manifest = {
+    // Pin the candidate and supplied launch config before creating fresh sample homes.
+    const frozen = createIsolatedHome({ botDir, configSource, tmpRoot: tempRoot });
+    const options = { opts, workspaceRoot, botDir: frozen.botDir, configSource: configSource ? frozen.configFile : null };
+    const plans = resolveRunLaunch(options);
+    manifest = {
       version: 1,
       id: runId,
       createdAt: new Date().toISOString(),
@@ -377,49 +394,40 @@ async function executeRun({ opts, json }) {
       selection: { split: opts.split, caseIds: selected.map(c => c.id) },
       plannedCases: selected.map(c => ({ id: c.id, split: c.split, decisionKind: c.decisionKind, gitCommit: c.gitCommit })),
       excludedCases: dataset.cases.filter(c => !isScoreable(c, dataset)).map(c => ({ id: c.id, status: c.status, revisionType: c.revisionType })),
-      bot: { digest: hashDirectory(botDir), files: "excludes local memory" },
-      launch: {
-        cli: launchPlan.launch.cli,
-        provider: launchPlan.launch.provider,
-        model: launchPlan.launch.model,
-        thinking: launchPlan.launch.thinking,
-        mode: launchPlan.mode,
-      },
-      judge: judgeEnabled ? {
-        cli: judgePlan.launch.cli,
-        provider: judgePlan.launch.provider,
-        model: judgePlan.launch.model,
-        thinking: judgePlan.launch.thinking,
-        rubricVersion: RUBRIC_VERSION,
-        retries: opts["judge-retries"],
-      } : null,
-      timeoutsSeconds: { me: opts.timeout, judge: opts["judge-timeout"] },
-      maxCalls: selected.length * (1 + (judgeEnabled ? 1 + opts["judge-retries"] : 0)),
+      bot: { digest: hashDirectory(frozen.botDir), files: "excludes local memory" },
+      ...runSettings({ opts, selected, ...plans }),
+      ...candidateMetadata(plans.mePlan),
+      piVersion: piVersion(tempRoot),
+      sandboxHash: digest(readFileSync(join(ME_DIR, "lib/sandbox.mjs"))),
+      promptHash: digest(readFileSync(join(ME_DIR, "lib/prompt.mjs"))),
       node: process.version,
       platform: process.platform,
     };
-    writeFileSync(join(runDir, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n", { mode: 0o600 });
-    console.error(`Run ${runId}: ${selected.length} active cases`);
+    const manifestText = JSON.stringify(manifest, (key, value) => {
+      if (typeof value === "string" && /^(?:[A-Za-z]:)?[\\/]/.test(value)) return null;
+      return value;
+    }, 2) + "\n";
+    assertNoLeaks(manifestText, "manifest");
+    writeFileSync(join(runDir, "manifest.json"), manifestText, { mode: 0o600 });
+    console.error(`Run ${runId}: ${selected.length} active cases, ${opts.repeats} sample(s) each`);
 
-    for (const [index, caseDef] of selected.entries()) {
+    for (let index = 0; index < sampleCount; index++) {
       if (controller.signal.aborted) break;
-      console.error(`[${index + 1}/${selected.length}] ${caseDef.id} ${caseDef.split} ${caseDef.decisionKind}`);
+      const caseDef = selected[index % selected.length];
+      const repeatIndex = Math.floor(index / selected.length) + 1;
+      console.error(`[${index + 1}/${sampleCount}] ${caseDef.id} ${caseDef.split} ${caseDef.decisionKind} repeat=${repeatIndex}`);
+      const tmpRoot = mkdtempSync(join(tempRoot, "sample-"));
       let snapshot;
       let row;
       try {
-        snapshot = createTimeTravelSnapshot(workspaceRoot, caseDef.gitCommit, { tmpRoot: tempRoot });
-        const casePlan = resolveMePlan({
-          home: meHome.home,
-          cwd: snapshot.tree,
-          launchOptions: meOpts,
-          repoRoot: workspaceRoot,
-        });
+        snapshot = createTimeTravelSnapshot(workspaceRoot, caseDef.gitCommit, { tmpRoot });
+        const { mePlan: casePlan, meHome, judgePlan, judgeHome } = preparePlans({ ...options, tmpRoot, cwd: snapshot.tree });
         const prompt = buildDecisionPrompt(caseDef.input, {
           decisionAt: caseDef.decisionAt,
           repo: caseDef.repo,
         });
         const result = await runPiInSandbox({
-          home: meHome.home,
+          home: meHome,
           plan: casePlan,
           treeDir: snapshot.tree,
           prompt,
@@ -433,6 +441,7 @@ async function executeRun({ opts, json }) {
           gitCommit: caseDef.gitCommit,
           treeDigest: snapshot.treeDigest,
           status: result.status,
+          candidate: toolSummary(result),
           observedModel: result.observedModel ?? null,
           elapsedMs: result.elapsedMs ?? 0,
           usage: result.usage ?? {},
@@ -453,16 +462,16 @@ async function executeRun({ opts, json }) {
           for (let attempt = 1; attempt <= totalAttempts; attempt++) {
             judgeAttempts = attempt;
             const judged = await runJudgeInSandbox({
-              home: judgeHome.home,
+              home: judgeHome,
               plan: judgePlan,
               prompt: judgePrompt,
               timeout: opts["judge-timeout"],
               signal: controller.signal,
-              workDir: judgeWorkDir,
+              tmpRoot,
             });
             judgeElapsedMs += judged.elapsedMs ?? 0;
             judgeObservedModel = judged.observedModel ?? judgeObservedModel;
-            for (const key of ["input", "output", "cacheRead", "cacheWrite", "reasoning", "reportedCost"]) {
+            for (const key of ["input", "output", "cacheRead", "cacheWrite", "reasoning", "totalTokens", "reportedCost"]) {
               judgeUsage[key] = (judgeUsage[key] ?? 0) + (judged.usage?.[key] ?? 0);
             }
             if (judged.status !== "completed") {
@@ -504,9 +513,10 @@ async function executeRun({ opts, json }) {
           decisionKind: caseDef.decisionKind,
           gitCommit: caseDef.gitCommit,
           status: "error",
+          candidate: row?.candidate ?? toolSummary(),
           error: error instanceof Error ? error.message.slice(0, 300) : String(error).slice(0, 300),
-          elapsedMs: 0,
-          usage: {},
+          elapsedMs: row?.elapsedMs ?? 0,
+          usage: row?.usage ?? {},
           output: null,
           outputParsed: false,
           outputParseError: "not-run",
@@ -516,26 +526,23 @@ async function executeRun({ opts, json }) {
         };
       } finally {
         if (snapshot) cleanupTimeTravel(snapshot);
+        rmSync(tmpRoot, { recursive: true, force: true });
       }
+      if (opts.repeats > 1) row.repeatIndex = repeatIndex;
       trials.push(row);
       appendFileSync(trialsFile, JSON.stringify(row) + "\n");
       console.error(`  ${row.status}${row.hard?.applicable ? ` hard=${row.hard.hits}/${row.hard.total}` : ""}${row.soft ? ` soft=${row.soft.softTotal}/9` : ` soft=${row.softError ?? "n/a"}`}`);
     }
-  } catch (error) {
-    fatal = error;
   } finally {
     process.off("SIGINT", onAbort);
     process.off("SIGTERM", onAbort);
-    if (meHome) meHome.cleanup();
-    if (judgeHome) judgeHome.cleanup();
     rmSync(tempRoot, { recursive: true, force: true });
   }
-  if (fatal) throw fatal;
-  const summary = summarizeTrials(trials, dataset);
+  const summary = summarizeTrials(trials, dataset, manifest);
   writeFileSync(join(runDir, "summary.json"), JSON.stringify({ runId, ...summary }, null, 2) + "\n", { mode: 0o600 });
   if (json) console.log(JSON.stringify({ runId, runDir: relative(REPO_ROOT, runDir), aborted: controller.signal.aborted, ...summary }, null, 2));
   else {
-    console.log(`Run ${runId}: recorded ${trials.length}/${selected.length}`);
+    console.log(`Run ${runId}: recorded ${trials.length}/${sampleCount}`);
     for (const split of ["train", "holdout"]) {
       const g = summary.bySplit[split];
       console.log(`${split}: recorded=${g.recorded}/${g.planned} hard=${g.hard.fieldsHit}/${g.hard.fieldsTotal} (${g.hard.fieldAccuracy === null ? "n/a" : (g.hard.fieldAccuracy * 100).toFixed(1) + "%"}) allPass=${g.hard.allPassCases}/${g.hard.applicableCases} soft=${g.soft.mean.total === null ? "n/a" : g.soft.mean.total.toFixed(2)}/9 pass=${g.soft.passCases}/${g.soft.valid}`);
@@ -543,7 +550,7 @@ async function executeRun({ opts, json }) {
     console.log(`summary: .benchmark/me/runs/${runId}/summary.json`);
   }
   if (controller.signal.aborted) return 130;
-  if (trials.length !== selected.length || trials.some(row => row.status !== "completed")) return 2;
+  if (trials.length !== sampleCount || trials.some(row => row.status !== "completed")) return 2;
   if (judgeEnabled && trials.some(row => !row.soft)) return 1;
   return 0;
 }
@@ -555,7 +562,7 @@ function reportRun(runId, json) {
   const dataset = loadDataset(join(ME_DIR, manifest.datasetFile || "dataset/cases.json"));
   const lines = readFileSync(join(runDir, "trials.jsonl"), "utf8").trim().split("\n").filter(Boolean);
   const trials = lines.map(line => JSON.parse(line));
-  const summary = summarizeTrials(trials, dataset);
+  const summary = summarizeTrials(trials, dataset, manifest);
   const output = { runId, manifest, summary, trials };
   if (json) console.log(JSON.stringify(output, null, 2));
   else {
