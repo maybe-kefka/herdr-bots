@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
   cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync,
-  writeFileSync,
+  symlinkSync, writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -36,8 +36,9 @@ function fixture(t: TestContext) {
   for (const file of [".githooks", "scripts", "package.json", "package-lock.json", "tsconfig.json", "tsconfig.board-ui.json"]) {
     cpSync(file, path(file), { recursive: true });
   }
+  cpSync("packages", path("packages"), { recursive: true, filter: file => basename(file) !== "dist" });
   cpSync("node_modules", path("node_modules"), { recursive: true, verbatimSymlinks: true });
-  write(".gitignore", "node_modules\nglobal-config\n");
+  write(".gitignore", "node_modules\ndist\nglobal-config\n");
   mkdirSync(path("src/adapters"), { recursive: true });
   mkdirSync(path("assets"));
   write("src/entry.ts", [
@@ -139,6 +140,49 @@ test("bundling removes obsolete adapters after a rename and deletion", t => {
   assert.equal(existsSync(path(`${output}/adapters/new.mjs`)), false);
 });
 
+test("offline builds resolve local workspace declarations and clean obsolete outputs", t => {
+  const { path, write, run } = fixture(t);
+  rmSync(path("node_modules/@herdr-bots"), { recursive: true, force: true });
+  mkdirSync(path("node_modules/@herdr-bots"));
+  symlinkSync(path("packages/protocol"), path("node_modules/@herdr-bots/hc"), "junction");
+  for (const name of ["protocol", "hc"]) {
+    mkdirSync(path(`packages/${name}/dist`), { recursive: true });
+    write(`packages/${name}/dist/stale.js`, "stale");
+    write(`packages/${name}/src/index.ts`, `export const source = "${name} fixture";\n`);
+  }
+  write("src/entry.ts", [
+    'import { source as protocol } from "@herdr-bots/protocol";',
+    'import { source as hc } from "@herdr-bots/hc";',
+    'console.log(protocol, hc);',
+  ].join("\n"));
+  run(true, "npm", "run", "build");
+  for (const name of ["protocol", "hc"]) {
+    assert.equal(existsSync(path(`packages/${name}/dist/stale.js`)), false);
+    assert.ok(existsSync(path(`packages/${name}/dist/index.d.ts`)));
+  }
+  for (const entry of ["dist/entry.js", `${output}/bots.mjs`]) {
+    assert.equal(run(true, process.execPath, entry), "protocol fixture hc fixture");
+  }
+});
+
+test("check:bundle rebuilds workspaces from the index even with absolute npm links", t => {
+  const { git, path, run, write } = fixture(t);
+  const source = "packages/protocol/src/index.ts";
+  write(source, 'export const value = "staged";\n');
+  write("src/entry.ts", 'import { value } from "@herdr-bots/protocol";\nconsole.log(value);\n');
+  run(true, "npm", "run", "bundle:skill");
+  git("add", source, "src/entry.ts", output);
+  const link = path("node_modules/@herdr-bots/protocol");
+  rmSync(link);
+  symlinkSync(path("packages/protocol"), link, "junction");
+  write(source, 'export const value = "unstaged";\n');
+  run(true, "npm", "run", "bundle:skill");
+  assert.equal(run(true, process.execPath, `${output}/bots.mjs`), "unstaged");
+  run(true, "npm", "run", "check:bundle");
+  git("add", source);
+  assert.match(run(false, "npm", "run", "check:bundle"), /bots\.mjs/);
+});
+
 test("npm run build cleans stale dist files before compiling current sources", t => {
   const { path, write, run } = fixture(t);
   write("src/entry.ts", 'export const value = 1;\n');
@@ -207,7 +251,8 @@ test("real commits check staged inputs and bundles independently of unstaged edi
   git("commit", "-qm", "docs only", "--", "README.md");
   assert.equal(git("diff", "--cached", "--name-only"), "src/entry.ts");
   git("restore", "--staged", "src");
-  for (const file of ["package-lock.json", "scripts/bundle-skill.mjs", "scripts/clean-dist.mjs", "tsconfig.json", "tsconfig.board-ui.json"]) {
+  for (const file of ["package-lock.json", "scripts/bundle-skill.mjs", "scripts/clean-dist.mjs", "scripts/build-workspaces.mjs",
+    "packages/hc/src/index.ts", "tsconfig.json", "tsconfig.board-ui.json"]) {
     write(file, "{}");
     git("add", file);
     assert.match(run(false, "git", "commit", "-qm", "missing dependencies"), /npm ci/);

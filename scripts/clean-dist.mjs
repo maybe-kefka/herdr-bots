@@ -3,4 +3,6 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-rmSync(resolve(ROOT, "dist"), { recursive: true, force: true });
+for (const dir of ["dist", "packages/protocol/dist", "packages/hc/dist"]) {
+  rmSync(resolve(ROOT, dir), { recursive: true, force: true });
+}

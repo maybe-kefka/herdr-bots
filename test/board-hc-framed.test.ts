@@ -10,6 +10,8 @@ import {
   HC_FRAME_FOCUS, HC_FRAME_HEADER_BYTES, HC_FRAME_RESIZE, HcFramedAttachSession, HcFramedClient,
   type HcEventNotification, type HcEventSnapshot,
 } from "../dist/board/hc/index.js";
+import { hcTerminalsByAnyLabel } from "@herdr-bots/hc/cli";
+import { hcBoardTerminals } from "../dist/board/hc/cli.js";
 import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
 import { installFakeHc } from "./support/fake-hc.mjs";
 
@@ -79,6 +81,20 @@ function waitForPidFile(pidFile: string, timeoutMs = 3000): number {
   }
   throw new Error(`timed out waiting for pid file ${pidFile}`);
 }
+
+test("Board discovery combines background and foreground labels once per terminal", t => {
+  const { root } = fixture(t);
+  const fake = installFakeHc(root);
+  fake.update(state => state.terminals.push(
+    { address: "t1", labels: { kind: "board" } },
+    { address: "t2", labels: { kind: "board", board_mode: "foreground" } },
+    { address: "t3", labels: { kind: "agent", board_mode: "foreground" } },
+    { address: "t4", labels: { kind: "agent" } },
+  ));
+  const options = { env: fakeEnv(fake) };
+  assert.deepEqual(hcBoardTerminals(options)?.map(t => t.address), ["t1", "t2", "t3"]);
+  assert.deepEqual(hcTerminalsByAnyLabel(["kind=agent"], options)?.map(t => t.address), ["t3", "t4"]);
+});
 
 test("frame encoder/decoder round-trips headers, split buffers and all frame kinds", () => {
   assert.equal(HC_FRAME_DATA, 0);

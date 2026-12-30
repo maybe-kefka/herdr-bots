@@ -1,0 +1,10 @@
+// hc 协议与客户端公共入口。
+export * from "./codec.js";
+export * from "./errors.js";
+export * from "./types.js";
+export * from "./attach-session.js";
+export * from "./client-attach.js";
+export { HcFramedClient } from "./client.js";
+export { HcFramedClientBase } from "./client-base.js";
+export { HcFramedClientConnection } from "./client-connection.js";
+export { isRecordValue, parseAttachBroadcast, parseMissedSnapshot, parseSubscribeSnapshot } from "./client-parse.js";

@@ -5,7 +5,10 @@ import { join } from "node:path";
 
 const output = "skills/herdr-bots/scripts";
 const manifest = "skills/herdr-bots/package.json";
-const inputs = ["src", "assets", "scripts/bundle-skill.mjs", "scripts/clean-dist.mjs", "package.json", "package-lock.json", "npm-shrinkwrap.json", "tsconfig.json", "tsconfig.board-ui.json"];
+const inputs = [
+  "src", "packages", "assets", "scripts/bundle-skill.mjs", "scripts/clean-dist.mjs", "scripts/build-workspaces.mjs",
+  "package.json", "package-lock.json", "npm-shrinkwrap.json", "tsconfig.json", "tsconfig.board-ui.json",
+];
 const products = [`${output}/bots.mjs`, `${output}/chunks`, `${output}/adapters`, `${output}/assets`, manifest];
 
 function check(dir) {
@@ -27,8 +30,15 @@ function check(dir) {
   if (existsSync(join(dir, manifest))) renameSync(join(dir, manifest), stagedManifest);
   if (!existsSync("node_modules")) throw new Error("Missing dependencies. Run npm ci before committing.");
   // esbuild emits relative module paths in the bundle. Keep the same dependency layout.
-  cpSync(realpathSync("node_modules"), join(dir, "node_modules"), { recursive: true, verbatimSymlinks: true });
+  const modules = realpathSync("node_modules");
+  cpSync(modules, join(dir, "node_modules"), {
+    recursive: true,
+    verbatimSymlinks: true,
+    // Recreate workspace links from the staged tree, including on Windows with absolute junctions.
+    filter: file => file !== join(modules, "@herdr-bots"),
+  });
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
+  execFileSync(process.execPath, ["scripts/build-workspaces.mjs"], { cwd: dir, env, stdio: "inherit" });
   execFileSync(process.execPath, ["scripts/bundle-skill.mjs"], { cwd: dir, env, stdio: ["ignore", "ignore", "inherit"] });
   const diff = spawnSync("git", ["diff", "--no-index", "--no-renames", "--name-status", "--", "staged", output],
     { cwd: dir, env, encoding: "utf8" });

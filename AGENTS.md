@@ -24,15 +24,15 @@ supervisor 对话、授权、验收（`--bg --async` 派发），coordinator 任
 
 | 路径 | 角色与维护规则 |
 | --- | --- |
-| `src/` | TypeScript ESM 源码。`test/backend-architecture.test.ts` 守护领域 DAG 和单文件 ≤500 行。`board/hc` 仅依赖本域及 Node。Board 注入 `session-observability`，常驻 Event Flow 仅投影本任务步骤（ADR 0007）。共享路径见 `src/workspace/paths.ts`。 |
+| `src/`、`packages/` | `test/backend-architecture.test.ts` 守护包与领域 DAG、单文件 ≤500 行。`src/board/` 旧路径转发。Board 注入 `session-observability`，常驻 Event Flow 仅投影本任务步骤（ADR 0007）。共享路径见 `src/workspace/paths.ts`。 |
 | `src/board-ui/` | FSD Preact，`tsconfig.board-ui.json` 独立，TSX/CSS/HTML 不入 `dist/`。`test/board-ui-architecture.test.ts` 检查层序和 Tailwind 入口。 |
-| `assets/`、`skills/herdr-bots/` | `assets/` 为随包资产唯一源。Skill 手写 `SKILL.md`/`references/`，`scripts/**`、`package.json` 仅由 build 生成。`dist/` 仅调试。 |
+| `assets/`、`skills/herdr-bots/` | 资产源 `assets/`。Skill 手写 `SKILL.md`/`references/`，构建生成 `scripts/**`、`package.json`。根 `dist/` 仅调试。 |
 
-`scripts/bundle-skill.mjs` 离线打包：`bots.mjs` + `scripts/chunks/*.mjs` 按需加载；独立适配器在 `scripts/adapters/*.mjs`；前端构建到 `scripts/assets/board/`。根 `dependencies` 保持 4 项，Skill 零依赖；`scripts/clean-dist.mjs` 清理旧 `dist/`；`src/runner/launchers.ts` 只服务 runtime shim。
+`scripts/clean-dist.mjs` 清理各级 `dist/`。先构建 `packages/hc`（Node 传输）、`packages/protocol`（浏览器协议）及声明，再编译 `src/`。`scripts/bundle-skill.mjs` 离线生成 `scripts/{bots.mjs,chunks,adapters,assets/board}`。根依赖 4 项，Skill 零依赖。`src/runner/launchers.ts` 仅供 runtime shim。
 
 ## 分发包一致性与改动联动
 
-开发仓用 `npm ci`；经授权 `npm run hooks:install` 启用 `.githooks/pre-commit`（恢复用 `git config --local --unset core.hooksPath`）。`npm run check:bundle` 逐字节校验 `scripts/**` 与 `skills/herdr-bots/package.json`；改动后 `npm run build` 并暂存。
+开发用 `npm ci`，离线用 `--offline` 或独立 `node_modules` 副本。经授权用 `npm run hooks:install` 启用 `.githooks/pre-commit`（恢复用 `git config --local --unset core.hooksPath`）。`npm run build` 后暂存，`npm run check:bundle` 逐字节校验 Skill 脚本及清单。
 
 - **CLI/配置/适配器**：同步 `src/commands/`、`src/workspace/skill-manual.ts`、`SKILL.md`、`references/`、README/AGENTS；launch/config/trust 同步 `src/config/{launch,launch-env,local-config,project-trust}.ts`、`src/commands/config.ts`、`assets/schemas/config.schema.json` 及配置测试；Adapter 实现 `src/adapters/<cli>.ts` 的 `AgentAdapter`（`.herdr-bots/adapters/<cli>.local.{mjs,js}` → `<cli>.{mjs,js}` → 内置）与测试/文档；AGY 去重 `cwd` 原生规则，物化 `PreToolUse`/上下文、镜像 Skills、拆分 >20 KB 提示。
 - **资产/前端/Skill**：`npm run build` 确认 `scripts/assets/` 与源一致；运行 `test/skill-bundle*.test.ts`、`test/skill-package.test.ts`、`test/board-ui*.test.ts`、`test/board-*-offline-ui.test.ts`、`test/task-*-ui.test.ts` 与 `check:bundle`。

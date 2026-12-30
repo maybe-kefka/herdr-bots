@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import test from "node:test";
 import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
 
@@ -22,7 +22,7 @@ function cleanEnv(home: string, extra: Record<string, string> = {}): Record<stri
     HOME: home,
     USERPROFILE: home,
     XDG_CONFIG_HOME: join(home, ".config"),
-    PATH: `${dirname(process.execPath)}:/usr/bin:/bin`,
+    BOTS_BOARD_PORT: String(20000 + process.pid % 12000),
     ...extra,
   };
 }
@@ -68,28 +68,38 @@ test("packaged split skill runs from an external zero-node_modules copy and ligh
     'import { registerHooks } from "node:module";',
     'registerHooks({',
     '  load(url, context, nextLoad) {',
-    '    if (url.includes("/chunks/") && process.env.BOTS_TEST_LOAD_LOG) {',
+    '    if (process.env.BOTS_TEST_LOAD_LOG) {',
     '      appendFileSync(process.env.BOTS_TEST_LOAD_LOG, url + "\\n");',
     '    }',
     '    return nextLoad(url, context);',
     '  },',
     '});',
   ].join("\n"), "utf8");
-  const baseEnv = cleanEnv(root, { BOTS_TEST_LOAD_LOG: logFile, TMPDIR: root, TMP: root, TEMP: root });
+  const baseEnv = cleanEnv(root, {
+    BOTS_TEST_LOAD_LOG: logFile, TMPDIR: root, TMP: root, TEMP: root, PATH: workspace,
+  });
   const run = (args: string[]) => spawnSync(process.execPath, ["--import", hook, entry, ...args], {
     cwd: workspace, env: baseEnv, encoding: "utf8", timeout: 30000,
   });
   const resetLog = (): void => writeFileSync(logFile, "", "utf8");
-  const loadedChunks = (): string[] => readFileSync(logFile, "utf8").split(/\r?\n/).filter(Boolean)
+  const loadedModules = (): string[] => readFileSync(logFile, "utf8").split(/\r?\n/).filter(Boolean)
     .map(line => line.slice(line.lastIndexOf("/") + 1));
   const assertNoHeavy = (command: string): void => {
-    for (const chunk of loadedChunks()) {
-      assert.equal(heavyNames.has(chunk), false, `${command} must not load heavy chunk ${chunk}`);
+    const modules = loadedModules();
+    assert.ok(modules.includes("bots.mjs"), `expected the load hook to observe the entry for ${command}`);
+    for (const name of modules) {
+      assert.notEqual(name, "node:string_decoder", `${command} must not load the hc framed client or attach sessions`);
+      assert.equal(heavyNames.has(name), false, `${command} must not load heavy chunk ${name}`);
     }
   };
 
   resetLog();
-  let result = run(["--version"]);
+  let result = run(["--help"]);
+  assert.equal(result.status, 0, result.stderr);
+  assertNoHeavy("bots --help");
+
+  resetLog();
+  result = run(["--version"]);
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout.trim(), skillVersion);
   assertNoHeavy("bots --version");
@@ -108,12 +118,16 @@ test("packaged split skill runs from an external zero-node_modules copy and ligh
   assert.ok(Array.isArray(doctorReport.checks) && doctorReport.checks.length > 0);
   assertNoHeavy("bots doctor");
 
-  resetLog();
-  result = run(["resolve", "implementer", "--home", workspace, "--cwd", workspace, "--no-board", "--json"]);
-  assert.equal(result.status, 0, `resolve failed: ${result.stderr}\n${result.stdout}`);
-  const plan = JSON.parse(result.stdout) as Record<string, unknown>;
-  assert.equal(typeof plan.bot, "object");
-  assertNoHeavy("bots resolve");
+  for (const flags of [[], ["--no-board"]]) {
+    resetLog();
+    result = run(["resolve", "implementer", "--home", workspace, "--cwd", workspace, ...flags, "--json"]);
+    assert.equal(result.status, 0, `resolve failed: ${result.stderr}\n${result.stdout}`);
+    const plan = JSON.parse(result.stdout) as Record<string, unknown>;
+    assert.equal(typeof plan.bot, "object");
+    assertNoHeavy(["bots resolve", ...flags].join(" "));
+  }
+
+  assert.deepEqual(chunkNames.filter((_, index) => chunkSizes[index] === 0), [], "unexpected empty chunks");
 
   for (const name of chunkNames) {
     const chunkPath = join(chunksDir, name);

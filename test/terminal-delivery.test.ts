@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { runTerminalSend as sendViaHc } from "@herdr-bots/hc/delivery";
 import { runtimeEntries } from "../dist/config/runtime-entries.js";
 import {
   cleanupTerminalDeliveries, inspectTerminal, readTerminalDelivery, runTerminalSend, submitTerminalDelivery,
@@ -39,6 +40,25 @@ test("inspection pins local addresses, distinguishes offline from failed probes 
     assert.equal(result.status, "fatal");
     assert.equal(result.reason, reason);
   }
+});
+
+test("only the Board adapter rejects infrastructure labels when a working target becomes ready", async () => {
+  const request = { target: "alias", message: "hello", deadline: 1000 };
+  const options = () => {
+    let now = 0;
+    return {
+      now: () => now,
+      sleep: async (ms: number) => { now += ms; },
+      execute(args: string[]) {
+        if (args[0] === "send") return ok({ turn: 3 });
+        return args[1] === "alias" ? terminal("working") : terminal("idle", { kind: "board-link" });
+      },
+    };
+  };
+  assert.equal((await sendViaHc(request, options())).status, "delivered");
+  assert.deepEqual(await runTerminalSend(request, options()), {
+    status: "fatal", target: "t42", reason: "infrastructure", error: "Cannot deliver to board-link terminal t42",
+  });
 });
 
 test("only working and explicit status mismatch recheck the pinned terminal within the deadline", async () => {
@@ -113,6 +133,21 @@ test("a single detached holder waits through a draft and keeps a private receipt
   const expired = submitTerminalDelivery({ ...request, timeoutMs: 800 });
   assert.equal(await settled(expired.id), "unknown");
   assert.equal(fake.logs().filter(entry => entry.cmd === "send").length, 2);
+});
+
+test("the internal delivery holder rejects Board labels before sending", t => {
+  const home = mkdtempSync(join(tmpdir(), "delivery-infrastructure-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const fake = installFakeHc(home);
+  fake.update(state => state.terminals.push({
+    address: "t42", state: "live", status: "idle", kind: "agent", labels: { kind: "board-link" },
+  }));
+  const result = submitTerminalDelivery({
+    home, entry: runtimeEntries().botsEntry, target: "t42", message: "private", env: fake.env(), waitMs: 3000,
+  });
+  assert.equal(result.status, "fatal");
+  assert.equal(result.reason, "infrastructure");
+  assert.equal(fake.logs().some(entry => entry.cmd === "send"), false);
 });
 
 test("a holder can guard the target without a confirmation callback", t => {

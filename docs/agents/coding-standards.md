@@ -21,11 +21,12 @@
 
 - **最小基类 + 判别联合**：多形态数据结构抽取最小公共基类，用 `kind`/`mode` 判别联合（Discriminated Union）配合 `never` 穷尽检查定义各变体，使非法组合及跨变体属性访问在编译期直接报错；避免把多态可选字段揉进同一个宽接口。
 - **收窄而非强转**：避免无根据的 `as` 类型断言（`as const` 除外），通过类型推断、类型守卫或边界校验收窄类型。
-- **基础卫生**：始终使用 `===` 与 `const` / `let`；遵守 `test/backend-architecture.test.ts`（领域 DAG、单文件 ≤500 行）与 `test/board-ui-architecture.test.ts`（前端 FSD 层序）。
+- **基础卫生**：始终使用 `===` 与 `const` / `let`；遵守 `test/backend-architecture.test.ts`（`src/` 和 `packages/` 的领域与包依赖图、单文件 ≤500 行）与 `test/board-ui-architecture.test.ts`（前端 FSD 层序）。
 
 ## 验证、测试与安全边界
 
 - **定向验证优先**：已有最新构建时先跑 `npm run test:only -- test/tasks.test.ts`（可指定多文件）与 `npm run typecheck`，收口时执行全量门禁（`typecheck`、`build`、`npm test`、`check:bundle`）。`npm test` 先构建，`npm run test:only` 复用构建。两者都通过 `scripts/run-tests.mjs` 预加载隔离环境，先并行运行隔离文件，再串行运行共享真实 hc 的文件。`BOTS_TEST_CONCURRENCY` 接受正整数。新增共享资源测试时同步维护串行清单与原因。
+- **基础包**：`@herdr-bots/hc` 仅用 Node 内置模块，`@herdr-bots/protocol` 保持浏览器安全、零依赖。跨包仅用 `exports` 声明的入口。修改公开接口后构建并运行 `npm run test:only -- test/monorepo-foundation.test.ts`，验证独立 ESM 消费、私有路径拒绝和浏览器打包依赖图。
 - **回归测试有效性**：新增回归单测须构造能真实进入目标分支的前置状态，移除对应修复代码时测试应确定失败。
 - **安全操作范围**：清理脚本与测试终端回收须显式列举目标（`hc` 测试终端在 `finally` 中 `hc kill` + `hc rm`），严禁遍历数据根目录；禁止全仓破坏性 git 操作（`git checkout -- .`、`git reset --hard`、`git clean -fd`）。
 
