@@ -1,0 +1,10 @@
+{
+  "$schema": "../../runtime/schemas/bot.schema.json",
+  "description": "Read-only decision-alignment agent: decide from the visible repository snapshot and task context, then return the agreed JSON decision.",
+  "mode": "ro",
+  "spawn": false,
+  "inheritCwdContext": true,
+  "includeBotsSkill": false,
+  "tools": ["read"],
+  "skills": []
+}
