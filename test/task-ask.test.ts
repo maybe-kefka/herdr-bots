@@ -99,7 +99,8 @@ async function createFixture(t: TestContext) {
     fake.update(state => {
       (state.terminals as Array<Record<string, unknown>>).push({
         address: terminal, name: `task-${terminal}`, agent: "pi", cwd: command.cwd, state: "live",
-        status: { app: "pi", state: "done" }, cols: 90, rows: 26, labels: { kind: "agent", bot: target },
+        status: { app: "pi", state: "done" }, cols: 90, rows: 26,
+        labels: { kind: "agent", bot: target, role: target, "bots.home": home, mode: target === "router" ? "ro" : "rw" },
       });
     });
     launches.push({ target, terminal });

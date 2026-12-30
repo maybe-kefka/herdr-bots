@@ -51,6 +51,19 @@ function residentInbound(task: TaskRecord, role: TaskOwnerRole) {
       const resumed = events.get(resumes[0][1]);
       if (kind !== "TASK_FOLLOWUP" || resumes.length !== 1 || resumed?.kind !== "owner" || resumed.action !== "resumed") return false;
     }
+    const header = text.slice(0, ids[0]?.index);
+    const batches = [...header.matchAll(/ \| batch_size=([^\s|]*)/g)];
+    if (batches.length) {
+      if (kind !== "TASK_FOLLOWUP" || batches.length !== 1 || ids.length < 2 || batches[0][1] !== String(ids.length)) return false;
+      // Like single events, every member must resolve uniquely within this role's window.
+      let index = 0;
+      for (const event of events.values()) {
+        if (event.id !== ids[index][1]) continue;
+        if (event.kind !== "message") return false;
+        if (++index === ids.length) return true;
+      }
+      return false;
+    }
     if (!ids.length) return !repeated && !resumes.length;
     const event = ids.length === 1 && events.get(ids[0][1]);
     if (!event) return false;

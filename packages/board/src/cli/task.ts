@@ -4,7 +4,7 @@ import { boardBridge, type BoardBridge, type BoardServerInfo } from "../store/bo
 import { commandRequest, commandTaskId, connectCommandBoard } from "../store/command-board.js";
 import {
   collectTaskHandlerCatalog, createHomeWorkspaceRegistry, createTaskEntry, defaultTaskLaunchExecutor, doneTaskEntry,
-  followupTaskEntry, handoffTaskEntry, listTasks, readTask, readTaskContext,
+  followupTaskEntry, handlerSelection, handoffTaskEntry, listTasks, readTask, readTaskContext,
   useTaskContext, replyTaskEntry, sameBoardHome, taskActorFromEnv, taskDirFor, taskStoreHomeFromEnv, type TaskServiceContext,
 } from "../store/collab.js";
 import {
@@ -246,6 +246,8 @@ export function registerTaskCommands(program: Command, bridge: BoardBridge = boa
     .requiredOption("--handler <name>", "Task handler name")
     .option("--workspace <dir>", "Workspace that owns the explicit handler")
     .option("--cwd <dir>", "Working directory for the task owner")
+    .option("--target-terminal-id <id>", "Reuse this live resident terminal or fail")
+    .option("--start-new", "Launch a new handler even when a resident is available")
     .option("--parent-task-id <id>", "Parent task when splitting a cross-workspace subtask")
     .option("--file <path>", "Reference file for the task directory (repeatable)",
       (value: string, list: string[]) => [...list, value], [] as string[])
@@ -260,6 +262,7 @@ export function registerTaskCommands(program: Command, bridge: BoardBridge = boa
         ? resolve(process.cwd(), opts.workspace)
         : undefined;
       const cwd = resolvePathOption(opts.cwd);
+      const selection = handlerSelection(opts);
       const files = ((opts.file as string[] | undefined) ?? []).map(file => resolve(process.cwd(), file));
       const { home, info, enabled } = await findBoard(opts);
       const input = {
@@ -269,6 +272,7 @@ export function registerTaskCommands(program: Command, bridge: BoardBridge = boa
         scope: typeof opts.scope === "string" ? opts.scope : null,
         handler,
         handlerWorkspace: handlerWorkspace ?? null,
+        ...selection,
         originWorkspace: home,
         cwd: cwd ?? null,
         parentTaskId: typeof opts.parentTaskId === "string" ? opts.parentTaskId : null,
@@ -279,7 +283,7 @@ export function registerTaskCommands(program: Command, bridge: BoardBridge = boa
           method: "POST", path: "/api/tasks", label: "task create",
           body: {
             title: input.title, prompt: input.prompt, summary: input.summary, scope: input.scope,
-            handler,
+            handler, ...selection,
             ...(input.handlerWorkspace ? { workspace: input.handlerWorkspace } : {}),
             originWorkspace: home,
             ...(input.cwd ? { cwd: input.cwd } : {}),
@@ -301,6 +305,8 @@ export function registerTaskCommands(program: Command, bridge: BoardBridge = boa
     .option("--to <handler>", "Target handler alternative to the positional argument")
     .option("--workspace <dir>", "Workspace that owns the target handler")
     .option("--cwd <dir>", "Working directory for the new task owner")
+    .option("--target-terminal-id <id>", "Reuse this live resident terminal or fail")
+    .option("--start-new", "Launch a new handler even when a resident is available")
     .option("--force", "Force handoff even when the current epoch has running workers", false)
     .option("--json", "Output JSON", false))
     .action(async (handlerArg: string | undefined, opts: Record<string, unknown>) => {
@@ -308,6 +314,7 @@ export function registerTaskCommands(program: Command, bridge: BoardBridge = boa
       if (!target) throw new Error("Missing target handler.");
       const targetWorkspace = typeof opts.workspace === "string" ? resolve(process.cwd(), opts.workspace) : null;
       const cwd = resolvePathOption(opts.cwd);
+      const selection = handlerSelection(opts);
       if (opts.cwd !== undefined && !cwd) throw new Error("Invalid task cwd");
       const { home, info, enabled } = await findBoard(opts);
       const taskId = await resolveTaskId(home, info, opts.taskId);
@@ -315,14 +322,14 @@ export function registerTaskCommands(program: Command, bridge: BoardBridge = boa
         ? await requestTask(info, {
           method: "POST", path: `/api/tasks/${encodeURIComponent(taskId)}/handoff`, label: "task handoff",
           body: withActor({
-            handler: target,
+            handler: target, ...selection,
             ...(targetWorkspace ? { workspace: targetWorkspace } : {}),
             cwd,
             force: Boolean(opts.force),
           }),
         }, taskId)
         : await handoffTaskEntry(localContext(home, enabled), {
-          taskId, target, targetWorkspace, cwd, force: Boolean(opts.force), actor: requireLocalActor(home, taskId),
+          taskId, target, targetWorkspace, cwd, ...selection, force: Boolean(opts.force), actor: requireLocalActor(home, taskId),
         });
       if (opts.json) {
         console.log(JSON.stringify(updated, null, 2));

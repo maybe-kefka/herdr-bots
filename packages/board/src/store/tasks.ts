@@ -161,7 +161,7 @@ export function resumeOwnerRecord(
   const owner = currentTaskOwner(active);
   const roles: TaskRole[] = active.roles.map(role => {
     if (role.role !== "owner" || !role.active) return role;
-    return { ...role, terminalId, reused: options.reused === true ? true : undefined };
+    return { ...role, terminalId, trace: undefined, reused: options.reused === true ? true : undefined };
   });
   const event = ownerEvent(task.id, "resumed", owner, {
     ...(options.eventId ? { id: options.eventId } : {}),

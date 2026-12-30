@@ -5,10 +5,11 @@ import { execFile } from "node:child_process";
 import test, { type TestContext } from "node:test";
 import { promisify } from "node:util";
 import {
-  answerBoardItemEntry, appendOwnerLaunchFailure, bindTaskWorker, createTaskAskEntry, createTaskRecord,
+  addUserFollowup, answerBoardItemEntry, appendOwnerLaunchFailure, bindTaskWorker, createTaskAskEntry, createTaskRecord,
   currentTaskOwner, doneTaskRecord, followupTaskEntry, handoffTaskEntry, readTask, recordTaskWorkerReply,
-  replyTaskRecord, resumeOwnerRecord, writeTask,
+  reopenTaskRecord, replyTaskRecord, resumeOwnerRecord, taskDirFor, taskPromptText, writeTask,
 } from "@herdr-bots/board/store";
+import { canDeliverTaskEvent, prepareFollowups } from "@herdr-bots/board/store/task-delivery";
 import { resolveTaskActor } from "@herdr-bots/protocol/tasks";
 import { localFixture } from "./support/task-handoff.ts";
 
@@ -43,6 +44,50 @@ test("done preserves a receipt committed by a separate process after the Owner r
   assert.equal(current.status, "done");
   assert.deepEqual(current.timeline.filter(event => event.kind === "message").map(event => event.delivery), ["delivered"]);
   assert.equal(current.timeline.filter(event => event.kind === "done").length, 1);
+});
+
+test("a matching receipt arriving after done settles the queued event and preserves the conclusion", async t => {
+  const fx = fixture(t);
+  const done = doneTaskRecord({ home: fx.home, task: fx.queued, actorName: "router", text: "Finished" });
+  await fx.confirm();
+  const current = fx.read();
+  assert.equal(current.status, "done");
+  assert.equal(current.doneAt, done.doneAt);
+  assert.deepEqual(current.timeline.filter(event => event.kind === "done"), done.timeline.filter(event => event.kind === "done"));
+  assert.deepEqual(current.timeline.filter(event => event.kind === "message").map(event => event.delivery), ["delivered"]);
+});
+
+test("reopening fences old sends while the matching batch receipt settles both earlier follow-ups", async t => {
+  const { home, queued, read } = fixture(t);
+  const target = "t1000";
+  const second = addUserFollowup(queued, "More", { delivery: "queued", deliveryId: "delivery-2", terminalId: target });
+  const task = writeTask(home, second.task);
+  const queue = task.timeline.filter(event => event.kind === "message").map(event => ({
+    id: event.deliveryId!, target,
+    context: { ownerTaskId: task.id, eventId: event.id, ownerEpoch: task.ownerEpoch, target },
+    message: taskPromptText({ task, taskDir: taskDirFor(home, task.id), kind: "followup", eventId: event.id, message: event.text }),
+  }));
+  const batch = prepareFollowups(home, queue);
+  assert.ok(batch);
+  const done = doneTaskRecord({ home, task, actorName: "router" });
+  assert.equal(canDeliverTaskEvent(home, queue[0], queue[0].context), false);
+  const next = addUserFollowup(reopenTaskRecord(done), "New request", {
+    delivery: "queued", deliveryId: "delivery-3", terminalId: target,
+  });
+  const reopened = writeTask(home, next.task);
+  assert.equal(canDeliverTaskEvent(home, queue[0], queue[0].context), false);
+  assert.equal(prepareFollowups(home, queue), undefined);
+  assert.equal(canDeliverTaskEvent(home, { id: "delivery-3", target }, { ...queue[0].context, eventId: next.eventId }), true);
+  const receipt = { id: queue[0].id, target, status: "delivered", deliveredAt: task.updatedAt, deliveredTurn: 3 } as const;
+  await batch.confirm({ ...receipt, id: "unrelated" });
+  assert.deepEqual(read(), reopened);
+  await batch.confirm(receipt);
+  const current = read();
+  assert.equal(current.status, "working");
+  assert.deepEqual(current.timeline.filter(event => event.kind === "message").map(event =>
+    [event.delivery, event.deliveredAt, event.deliveredTurn]), [
+    ["delivered", receipt.deliveredAt, 3], ["delivered", receipt.deliveredAt, 3], ["queued", undefined, undefined],
+  ]);
 });
 
 test("handoff accepts confirmations during launch and fences old decisions after assignment", async t => {

@@ -22,7 +22,14 @@ function matchesPiTask(context: SessionContext, file: SessionHead): boolean {
   if (!dedicatedDirectory(file, context.terminal)) return false;
   try {
     const text = firstPiUserMessage(file.head)?.trimStart() ?? "";
-    return TASK_ENVELOPE.exec(text)?.[1] === context.taskId;
+    const explicit = TASK_ENVELOPE.exec(text);
+    if (explicit) return explicit[1] === context.taskId;
+    // A role launched by `bots run --role` receives a scoped delegation, without a Board binding.
+    // Only an independently verified team descendant may use this form in its exact run directory.
+    if (!("taskMember" in context && context.taskMember === true) || context.terminal.labels.task) return false;
+    if (!/^\[TASK\]\s+\S/.test(text) || /(?:^|\s|\|)task_id\s*=/.test(text)) return false;
+    const scope = /^\[TASK\]\s+scope=([^|]+)\|/.exec(text)?.[1].trim();
+    return (scope ?? "") === (context.terminal.labels.scope ?? "");
   } catch { return false; }
 }
 

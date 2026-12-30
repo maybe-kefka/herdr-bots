@@ -8,6 +8,7 @@ import { infrastructureKind } from "@herdr-bots/board/store/task-delivery";
 import { runtimeEntries } from "@herdr-bots/board/config";
 import {
   cleanupTerminalDeliveries, inspectTerminal, readTerminalDelivery, runTerminalSend, submitTerminalDelivery,
+  waitForTerminalDeliveryAsync,
 } from "@herdr-bots/hc/delivery";
 import { createBoardItem, readBoardItem, saveBoardAnswers, writeBoardItem } from "@herdr-bots/board/store";
 import { installFakeHc } from "./support/fake-hc.mjs";
@@ -133,6 +134,85 @@ test("a single detached holder waits through a draft and keeps a private receipt
   const expired = submitTerminalDelivery({ ...request, timeoutMs: 800 });
   assert.equal(await settled(expired.id), "unknown");
   assert.equal(fake.logs().filter(entry => entry.cmd === "send").length, 2);
+});
+
+test("a live queue gives a draft one bounded send and never repeats an uncertain write", async t => {
+  const home = mkdtempSync(join(tmpdir(), "delivery-draft-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const fake = installFakeHc(home);
+  const draftFile = join(home, "draft");
+  writeFileSync(draftFile, "typing");
+  fake.update(state => state.terminals.push({ address: "t42", state: "live", status: "working", draftFile }));
+  const request = {
+    home, entry: runtimeEntries().botsEntry, target: "t42", message: "hello", env: fake.env(), waitMs: 0,
+    waitForReady: true, timeoutMs: 500,
+  };
+  const { id } = submitTerminalDelivery(request);
+  assert.equal((await waitForTerminalDeliveryAsync(home, id, 900)).status, "queued");
+  fake.update(state => { state.terminals[0].status = "idle"; });
+  try {
+    assert.equal((await waitForTerminalDeliveryAsync(home, id, 3500)).status, "unknown");
+  } finally { rmSync(draftFile); }
+  assert.equal(submitTerminalDelivery({ ...request, id }).status, "unknown");
+  const next = submitTerminalDelivery({ ...request, message: "next" });
+  assert.equal((await waitForTerminalDeliveryAsync(home, next.id, 3000)).status, "delivered");
+  assert.deepEqual(fake.logs().filter(log => log.cmd === "send").map(log => log.args.at(-1)), ["hello", "next"]);
+});
+
+test("a delayed first holder keeps its target in submission order while another target drains", async t => {
+  const home = mkdtempSync(join(tmpdir(), "delivery-order-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const fake = installFakeHc(home);
+  fake.update(state => state.terminals.push(...["t42", "t43"].map(address => ({ address, state: "live", status: "idle" }))));
+  const entry = join(home, "holder.mjs");
+  const gate = join(home, "starting");
+  writeFileSync(gate, "");
+  writeFileSync(entry, `
+    import { existsSync } from "node:fs";
+    import { setTimeout } from "node:timers/promises";
+    import { runTerminalDeliveryHolder } from ${JSON.stringify(import.meta.resolve("@herdr-bots/hc/delivery"))};
+    const [, , , home, id] = process.argv;
+    while (existsSync(${JSON.stringify(gate)})) await setTimeout(10);
+    await runTerminalDeliveryHolder({ home, id });
+  `);
+  const base = { home, target: "t42", env: fake.env(), entry: runtimeEntries().botsEntry, waitMs: 0 };
+  const first = submitTerminalDelivery({ ...base, entry, message: "first" });
+  const second = submitTerminalDelivery({ ...base, message: "second" });
+  const independent = submitTerminalDelivery({ ...base, target: "t43", message: "other" });
+  const wait = (id: string) => waitForTerminalDeliveryAsync(home, id, 5000);
+  try {
+    assert.equal((await wait(independent.id)).status, "delivered");
+    assert.equal((await waitForTerminalDeliveryAsync(home, second.id, 250)).status, "queued");
+    const expired = submitTerminalDelivery({ ...base, message: "expired", timeoutMs: 0, waitMs: 1000 });
+    assert.equal(expired.status, "retryable");
+  } finally { rmSync(gate); }
+  for (const item of [first, second]) assert.equal((await wait(item.id)).status, "delivered");
+  assert.deepEqual(fake.logs().filter(log => log.cmd === "send-delivered").map(log => log.text), ["other", "first", "second"]);
+});
+
+test("a lost holder leaves every claimed request unknown and releases the next turn without replay", async t => {
+  const home = mkdtempSync(join(tmpdir(), "delivery-lost-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const fake = installFakeHc(home);
+  fake.update(state => state.terminals.push({ address: "t42", state: "live", status: "working" }));
+  const entry = join(home, "holder.mjs");
+  writeFileSync(entry, `
+    import { runTerminalDeliveryHolder } from ${JSON.stringify(import.meta.resolve("@herdr-bots/hc/delivery"))};
+    const [, , , home, id] = process.argv;
+    await runTerminalDeliveryHolder({ home, id, prepareBatch: () => ({
+      count: 2, message: "combined", confirm: () => process.exit(1),
+    }) });
+  `);
+  const base = { home, target: "t42", env: fake.env(), entry, waitMs: 0 };
+  const lost = ["one", "two"].map(message => submitTerminalDelivery({ ...base, message }));
+  const next = submitTerminalDelivery({ ...base, message: "next", entry: runtimeEntries().botsEntry });
+  fake.update(state => { state.terminals[0].status = "idle"; });
+  assert.equal((await waitForTerminalDeliveryAsync(home, next.id, 5000)).status, "delivered");
+  for (const { id } of lost) {
+    assert.equal(readTerminalDelivery(home, id).status, "unknown");
+    assert.equal(submitTerminalDelivery({ ...base, id, message: "again" }).status, "unknown");
+  }
+  assert.deepEqual(fake.logs().filter(log => log.cmd === "send-delivered").map(log => log.text), ["combined", "next"]);
 });
 
 test("the internal delivery holder rejects Board labels before sending", t => {

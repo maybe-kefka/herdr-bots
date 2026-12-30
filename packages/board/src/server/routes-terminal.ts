@@ -3,7 +3,9 @@ import { HcRequestError, HcRpcError } from "@herdr-bots/hc";
 import { hcAvailable, hcGetTerminal, hcRun, parseHcCliResult } from "@herdr-bots/hc/cli";
 import { clampTranscriptLimit } from "@herdr-bots/bots/types";
 import { sessionTerminal } from "../store/transcript.js";
-import { isRecord, readTaskOrNull } from "../store/index.js";
+import { isRecord, listTasks, readTaskOrNull } from "../store/index.js";
+import { sameTraceLaunch, taskTrace } from "../store/task-trace.js";
+import { traceNode, traceTerminal } from "../store/trace-session.js";
 import { isTaskId, type TaskRecord } from "@herdr-bots/protocol/tasks";
 import { sendJson, readJsonBody } from "./http.js";
 import { terminalDimensions } from "./terminal-view.js";
@@ -13,7 +15,8 @@ import { MAX_TERMINAL_INPUT_BASE64, MAX_TERMINAL_INPUT_BYTES, MAX_TERMINAL_SEND_
 import { BoardServerTaskRoutes } from "./routes-tasks.js";
 
 function transcriptRole(task: TaskRecord, address: string, roleId: string | null) {
-  const roles = task.roles.filter(role => role.terminalId === address);
+  const roles = task.roles.filter(role => role.terminalId === address ||
+    (roleId === role.id && taskTrace(task, role, address)));
   if (roles.length === 1) return roleId === null || roles[0].id === roleId ? roles[0] : null;
   if (roles.some(role => role.role !== "owner" || role.session !== "resident")) return null;
   return roles.find(role => role.id === roleId) ?? null;
@@ -137,18 +140,35 @@ export abstract class BoardServerTerminalApiRoutes extends BoardServerTaskRoutes
           sendJson(res, 403, { error: "Terminal is not visible in this task" });
           return true;
         }
-        if (!raw) {
+        const saved = taskTrace(task, role, id);
+        const current = raw && traceNode(raw);
+        const terminal = raw ? sessionTerminal(id, raw) : saved && traceTerminal(saved);
+        if (!terminal || (saved && raw && (!current || !sameTraceLaunch(saved, current)))) {
           sendJson(res, 200, { available: false, cli: null, entries: [], finished: true });
           return true;
         }
         const revision = url.searchParams.get("revision");
         const snapshot = await this.transcripts.task({
-          terminal: sessionTerminal(id, raw), workspaces: this.workspaces, task, role, limit, revision,
+          terminal, workspaces: this.workspaces, task, role, limit, revision,
         });
-        sendJson(res, 200, { ...snapshot, finished: raw.state === "finished" });
+        sendJson(res, 200, { ...snapshot, finished: !raw || raw.state === "finished" });
         return true;
       }
-      if (!raw) { sendJson(res, 404, { error: "Terminal not found" }); return true; }
+      if (!raw) {
+        const records = listTasks(this.home).flatMap(task => task.roles.flatMap(role => {
+          const node = taskTrace(task, role, id);
+          return node ? [{ node, role, task }] : [];
+        }));
+        const match = records[0];
+        const terminal = match && traceTerminal(match.node);
+        if (!terminal || records.some(other => !sameTraceLaunch(match.node, other.node))) {
+          sendJson(res, 404, { error: "Terminal not found" });
+          return true;
+        }
+        const { task, role } = match;
+        sendJson(res, 200, await this.transcripts.terminal({ terminal, task, role, revision: null, workspaces: this.workspaces, limit }));
+        return true;
+      }
       const transcript = await this.transcripts.terminal({ terminal: sessionTerminal(id, raw), workspaces: this.workspaces, limit });
       sendJson(res, 200, transcript);
       return true;

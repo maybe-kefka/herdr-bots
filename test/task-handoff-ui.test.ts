@@ -4,6 +4,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { readTask, writeTask } from "@herdr-bots/board/store";
 import { setupHome } from "@herdr-bots/board/runner";
+import { waitFor as waitForResponse } from "./support/board-server.ts";
 import { createOfflineUi, waitFor } from "./support/offline-ui-harness.mjs";
 
 type UiFixture = Awaited<ReturnType<typeof createOfflineUi>>;
@@ -75,6 +76,16 @@ async function createTask(fixture: UiFixture, body: Record<string, unknown>) {
   return response.json;
 }
 
+async function launchOption(fixture: UiFixture, key: string) {
+  const { env } = fixture;
+  const button = await waitFor("launch picker", () => {
+    const trigger = env.findByAttribute("data-task-handler-select", "true");
+    return trigger && !trigger.disabled ? trigger : null;
+  });
+  env.click(button);
+  return waitFor("launch option", () => env.findByAttribute("data-handler-option", key));
+}
+
 async function attachRunningWorker(fixture: UiFixture, task: Record<string, any>, workerName: string) {
   const current = readTask(fixture.work, String(task.id));
   const owner = current.roles.find((role: any) => role.role === "owner" && role.active);
@@ -114,11 +125,8 @@ test("task detail hands off across workspaces, repeats handoff and confirms befo
   assert.ok(detail.textContent.includes("helper"), "timeline shows running worker assignment");
 
   env.click(env.findByAttribute("data-task-handoff-open", "true")!);
-  const panel = await waitFor("handoff panel", () => env.findByAttribute("data-task-handoff-panel", "true"));
-  const target = await waitFor("second workspace target", () =>
-    panel.querySelector(`[data-handoff-option="${second}::worker"]`));
-  env.click(target);
-  await waitFor("second target selected", () => target.getAttribute("aria-pressed") === "true");
+  env.click(await launchOption(fixture, `${second}::worker`));
+  await waitFor("second target selected", () => env.findByAttribute("data-task-handler-select", "true")?.value === `${second}::worker`);
   env.click(env.findByAttribute("data-task-handoff-submit", "true")!);
   const confirm = await waitFor("force confirmation", () => env.findByAttribute("data-task-handoff-confirm", "true"));
   assert.match(confirm.textContent, /helper/);
@@ -153,11 +161,8 @@ test("task detail hands off across workspaces, repeats handoff and confirms befo
     return button && button.textContent.includes("worker");
   });
   env.click(env.findByAttribute("data-task-handoff-open", "true")!);
-  const repeatPanel = await waitFor("repeat handoff panel", () => env.findByAttribute("data-task-handoff-panel", "true"));
-  const supervisorTarget = await waitFor("default workspace target", () =>
-    repeatPanel.querySelector(`[data-handoff-option="${fixture.work}::supervisor"]`));
-  env.click(supervisorTarget);
-  await waitFor("supervisor target selected", () => supervisorTarget.getAttribute("aria-pressed") === "true");
+  env.click(await launchOption(fixture, `${fixture.work}::supervisor`));
+  await waitFor("supervisor selected", () => env.findByAttribute("data-task-handler-select", "true")?.value === `${fixture.work}::supervisor`);
   env.click(env.findByAttribute("data-task-handoff-submit", "true")!);
   await waitFor("second handoff timeline event", () =>
     env.findAll(detail, element => element.getAttribute("data-task-event") === "owner")
@@ -190,11 +195,8 @@ test("cancelling the force confirmation leaves ownership untouched", async t => 
   env.click(card);
   await waitFor("task detail", () => env.findByAttribute("data-task-detail-page", "true"));
   env.click(env.findByAttribute("data-task-handoff-open", "true")!);
-  const panel = await waitFor("handoff panel", () => env.findByAttribute("data-task-handoff-panel", "true"));
-  const target = await waitFor("second workspace target", () =>
-    panel.querySelector(`[data-handoff-option="${second}::worker"]`));
-  env.click(target);
-  await waitFor("second target selected", () => target.getAttribute("aria-pressed") === "true");
+  env.click(await launchOption(fixture, `${second}::worker`));
+  await waitFor("second target selected", () => env.findByAttribute("data-task-handler-select", "true")?.value === `${second}::worker`);
   env.click(env.findByAttribute("data-task-handoff-submit", "true")!);
   const confirm = await waitFor("force confirmation", () => env.findByAttribute("data-task-handoff-confirm", "true"));
   assert.match(confirm.textContent, /helper-cancel/);
@@ -220,17 +222,17 @@ test("handoff to a workspace without handlers explicitly borrows a default defin
   env.click(await waitFor("task card", () => env.findByAttribute("data-task-card", task.id)));
   env.click(await waitFor("handoff", () => env.findByAttribute("data-task-handoff-open", "true")));
   const panel = await waitFor("handoff panel", () => env.findByAttribute("data-task-handoff-panel", "true"));
-  const native = await waitFor("default supervisor", () => panel.querySelector(`[data-handoff-option="${work}::supervisor"]`));
-  const choices = env.findAll(panel, element => element.getAttribute("data-handoff-option") === `${work}::supervisor`);
-  const borrowed = choices.find(option => option.getAttribute("data-handoff-cwd") === project);
+  const native = await launchOption(fixture, `${work}::supervisor`);
+  const borrowedKey = `${work}::supervisor::${project}`;
+  const borrowed = env.findByAttribute("data-handler-option", borrowedKey);
   assert.ok(borrowed, "empty workspace offers the default supervisor");
   assert.match(borrowed.textContent, /借用/);
-  assert.ok(choices.some(option => option.getAttribute("data-handoff-cwd") === second));
+  assert.ok(env.findByAttribute("data-handler-option", `${work}::supervisor::${second}`));
   env.click(native);
-  await waitFor("native selection", () => native.getAttribute("aria-pressed") === "true");
-  env.click(borrowed);
-  await waitFor("borrowed selection", () => borrowed.getAttribute("aria-pressed") === "true");
-  assert.equal(choices.filter(option => option.getAttribute("aria-pressed") === "true").length, 1);
+  const trigger = env.findByAttribute("data-task-handler-select", "true")!;
+  await waitFor("native selection", () => trigger.value === `${work}::supervisor`);
+  env.click(await launchOption(fixture, borrowedKey));
+  await waitFor("borrowed selection", () => trigger.value === borrowedKey);
   assert.ok(panel.textContent.includes(project));
   env.click(env.findByAttribute("data-task-handoff-submit", "true")!);
   const confirm = await waitFor("force confirmation", () => env.findByAttribute("data-task-handoff-confirm", "true"));
@@ -238,9 +240,53 @@ test("handoff to a workspace without handlers explicitly borrows a default defin
   env.click(env.findByAttribute("data-task-handoff-confirm-accept", "true")!);
   const request = await waitFor("handoff request", () => env.requests.find(entry => entry.url.endsWith(`/api/tasks/${task.id}/handoff`)));
   assert.equal(request.status, 200);
-  assert.deepEqual(request.body, { handler: "supervisor", workspace: work, cwd: project, force: true });
+  assert.deepEqual(request.body, { handler: "supervisor", workspace: work, cwd: project, startNew: true, force: true });
   assert.equal(readTask(work, task.id).cwd, project);
   const args = fixture.launchCalls.at(-1)!.args;
   assert.equal(args[args.indexOf("--home") + 1], work);
   assert.equal(args[args.indexOf("--cwd") + 1], project);
+});
+
+test("publish and handoff pick a specific borrowed resident before showing new launch options", async t => {
+  const fixture = await createOfflineUi(t);
+  const { env, work, fake } = fixture;
+  const { second } = await setupHandlers(fixture);
+  fake.update(state => {
+    for (const address of ["t71", "t72"]) {
+      state.terminals.push({
+        address, state: "live", status: "idle", cwd: second,
+        labels: { kind: "agent", bot: "supervisor", role: "supervisor", "bots.home": work, mode: "rw" },
+      });
+    }
+  });
+  await waitForResponse(() => api(fixture, "/api/task-handlers"), response => response.json.instances?.length === 2);
+  await openTasks(fixture);
+  env.click(await waitFor("publish", () => env.findByAttribute("data-task-publish-open", "true")));
+  const pick = async (id: string) => {
+    const choice = await waitFor("resident", () => env.findByAttribute("data-handler-terminal", id));
+    assert.ok(choice.textContent.includes(second));
+    assert.ok(choice.textContent.includes(work));
+    assert.match(choice.textContent, /supervisor.*借用/);
+    assert.ok(choice.textContent.includes(id));
+    assert.equal(env.findByAttribute("data-handler-option", work + "::router"), null);
+    assert.match(env.findByAttribute("data-task-handler-select", "true")!.textContent, /\+ 启动新 Handler/);
+    env.click(choice);
+    await waitFor("selected", () => choice.getAttribute("aria-pressed") === "true");
+  };
+  const title = await waitFor("title", () => env.findByAttribute("data-task-title-input", "true"));
+  title.value = "选择在线终端";
+  env.fire(title, "input", { bubbles: true });
+  await pick("t72");
+  env.click(env.findByAttribute("data-task-publish-submit", "true")!);
+  await waitFor("published", () => !env.findByAttribute("data-task-publish-modal", "true"));
+  const [task] = (await api(fixture, "/api/tasks")).json.tasks;
+  assert.equal(task.roles[0].terminalId, "t72");
+  assert.equal(task.cwd, second);
+  env.click(await waitFor("card", () => env.findByAttribute("data-task-card", task.id)));
+  env.click(await waitFor("handoff", () => env.findByAttribute("data-task-handoff-open", "true")));
+  await pick("t71");
+  env.click(env.findByAttribute("data-task-handoff-submit", "true")!);
+  await waitFor("transferred", () => readTask(work, task.id).ownerEpoch === 2);
+  assert.equal(readTask(work, task.id).roles.find(role => role.role === "owner" && role.active)?.terminalId, "t71");
+  assert.equal(fixture.launchCalls.length, 0);
 });

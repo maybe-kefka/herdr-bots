@@ -180,6 +180,7 @@ if (command === "label") {
 if (command === "get") {
   const id = args.find(arg => !arg.startsWith("-"));
   const state = readState();
+  if (state.unavailableGet === id) die("terminal detail unavailable for " + id);
   const terminal = state.terminals.find(item => item.address === id || item.name === id);
   if (!terminal) {
     process.stdout.write(JSON.stringify({ error: { kind: "not_found", message: "no terminal " + id } }) + "\n");

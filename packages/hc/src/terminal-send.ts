@@ -9,6 +9,7 @@ const FAST_BACKOFF_CAP_MS = 200;
 const MAX_BACKOFF_MS = 1000;
 const BACKOFF_MULTIPLIER = 2;
 const PROBE_TIMEOUT_CAP_MS = 5000;
+const DRAFT_CHECK_MS = 1000;
 
 type FailureReason = "invalid_target" | "missing" | "exited" | "infrastructure" | "blocked" | "probe_failed" | "send_failed";
 type Fatal = { status: "fatal"; target: string; reason: FailureReason; error: string };
@@ -68,6 +69,7 @@ export interface SendOptions {
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
   canSend?: (target: string) => boolean;
+  prepareMessage?: (target: string) => string;
   onSending?: (target: string, sending: boolean) => void;
 }
 
@@ -90,16 +92,43 @@ function sendOutcome(target: string, output: HcOutput): TerminalOutcome | null {
   return rejected(target, offlineReason(errorKind) ?? "send_failed", error);
 }
 
+// hc may still be waiting for a draft after the target has gone away. Cancelling the
+// client releases the queue, but only its receipt can prove whether a write occurred.
+async function executeSend(args: string[], timeout: number, current?: () => boolean): Promise<HcOutput> {
+  if (!current) return hcRunAsync(args, { timeout });
+  const controller = new AbortController();
+  const timer = setInterval(() => {
+    try {
+      if (!current()) controller.abort();
+    } catch { controller.abort(); }
+  }, DRAFT_CHECK_MS).unref();
+  try { return await hcRunAsync(args, { timeout, signal: controller.signal }); }
+  finally { clearInterval(timer); }
+}
+
+export type DeliveryWindow = { deadline: number } | { sendTimeoutMs: number };
+
+export function queueDeadline(window: DeliveryWindow): number {
+  return "sendTimeoutMs" in window ? Infinity : window.deadline;
+}
+
 // Only a working probe or an explicit refusal proves that another attempt is safe.
 export async function runTerminalSend(
-  request: { target: string; message: string; deadline: number; pinned?: boolean }, options: SendOptions & TerminalPolicy = {},
+  request: { target: string; message: string; pinned?: boolean } & DeliveryWindow,
+  options: SendOptions & TerminalPolicy = {},
 ): Promise<TerminalOutcome> {
   const now = options.now ?? Date.now;
   let target = request.target;
   const started = now();
   let delay = INITIAL_BACKOFF_MS;
   let pinned = request.pinned ?? false;
-  const remaining = () => request.deadline - now();
+  const deadline = queueDeadline(request);
+  const remaining = () => deadline - now();
+  function stillCurrent() {
+    if (options.canSend && !options.canSend(target)) return false;
+    const probe = inspectTerminal(target, { timeout: PROBE_TIMEOUT_CAP_MS, infrastructureKind: options.infrastructureKind });
+    return probe.target === target && (probe.status !== "fatal" || probe.reason === "probe_failed");
+  }
   while (remaining() > 0) {
     const probeTimeout = Math.max(1, Math.min(PROBE_TIMEOUT_CAP_MS, remaining()));
     const inspection = inspectTerminal(target, {
@@ -114,14 +143,17 @@ export async function runTerminalSend(
     target = inspection.target;
     pinned = true;
     if (inspection.status === "ready") {
-      const args = ["send", "--json", target, "--", request.message];
+      const message = options.prepareMessage?.(target) ?? request.message;
+      const args = ["send", "--json", target, "--", message];
       options.onSending?.(target, true);
-      const timeout = remaining();
-      if (timeout <= 0) {
+      const timeout = "sendTimeoutMs" in request ? request.sendTimeoutMs : remaining();
+      if (!Number.isFinite(timeout) || timeout <= 0) {
         options.onSending?.(target, false);
         break;
       }
-      const outcome = sendOutcome(target, options.execute ? options.execute(args) : await hcRunAsync(args, { timeout }));
+      const guard = "sendTimeoutMs" in request ? stillCurrent : undefined;
+      const output = options.execute ? options.execute(args) : await executeSend(args, timeout, guard);
+      const outcome = sendOutcome(target, output);
       if (outcome) return outcome;
       options.onSending?.(target, false);
     }

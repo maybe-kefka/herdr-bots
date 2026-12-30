@@ -1,3 +1,4 @@
+import { observeTask, type TraceSnapshot } from "../store/task-trace.js";
 import { withLaunchReceipt } from "../store/task-ack.js";
 import { commitTask, withTaskLocks } from "../store/task-storage.js";
 import { hcRunAsync } from "@herdr-bots/hc/cli";
@@ -41,13 +42,13 @@ function formatTerminalFailureMessage(
 
 export async function syncTaskOwnerDeliveries(options: {
   home: string;
+  trace: TraceSnapshot;
   terminals: readonly BoardTerminalView[];
   env: NodeJS.ProcessEnv;
   hcEnabled: boolean;
   pending: Set<string>;
   signal: AbortSignal;
 }): Promise<TaskRecord[]> {
-  if (options.terminals.length === 0) return [];
   const byAddress = new Map<string, BoardTerminalView>();
   for (const view of options.terminals) {
     byAddress.set(view.address, view);
@@ -55,6 +56,12 @@ export async function syncTaskOwnerDeliveries(options: {
   const updated: TaskRecord[] = [];
   for (const task of listTasks(options.home)) {
     if (options.signal.aborted) break;
+    if (observeTask(task, options.trace) !== task) {
+      try {
+        updated.push(await withTaskLocks(options.home, task.id, held => commitTask(options.home, task,
+          current => observeTask(current, options.trace), held), options.signal));
+      } catch { /* Retry on the next snapshot if a handoff races this observation. */ }
+    }
     if (task.status === "done") continue;
     let owner;
     try {

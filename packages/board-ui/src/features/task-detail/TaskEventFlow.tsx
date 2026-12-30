@@ -59,10 +59,10 @@ function isActive(step: TaskStep) {
   return step.kind === "tool" && step.pending;
 }
 
-export function TaskEventFlow({ steps, live, truncated }: {
-  steps: TaskStep[]; live: boolean; truncated: boolean;
+export function TaskEventFlow({ steps, live, truncated, initiallyExpanded = false }: {
+  steps: TaskStep[]; live: boolean; truncated: boolean; initiallyExpanded?: boolean;
 }) {
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(initiallyExpanded);
   const completed = live ? steps.filter(step => !isActive(step)) : steps;
   const history = live ? completed.slice(0, -RECENT_STEPS) : completed;
   const visible = expanded ? steps : steps.filter(step => !history.includes(step));

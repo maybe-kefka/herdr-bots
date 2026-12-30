@@ -7,7 +7,7 @@ import {
   assertTaskEventNever, isTaskId, isTaskStatus, TaskValidationError,
   type TaskDeliveryState, type TaskEventKind, type TaskMessageEvent, type TaskOwnerEventAction,
   type TaskOwnerRole, type TaskRecord, type TaskRole, type TaskTimelineEvent, type TaskWorkerRole,
-  type TaskWorkerStatus,
+  type TaskTraceNode, type TaskWorkerStatus,
 } from "./tasks.js";
 
 const TASK_EVENT_KINDS: readonly TaskEventKind[] = [
@@ -112,6 +112,27 @@ function positiveInteger(record: Record<string, unknown>, key: string, label: st
   return value;
 }
 
+function validateTrace(value: unknown, label: string): TaskTraceNode[] {
+  if (!Array.isArray(value)) throw new TaskValidationError(`${label}.trace: expected an array`);
+  const seen = new Set<string>();
+  return value.map((raw, index) => {
+    const path = `${label}.trace[${index}]`;
+    if (!isRecord(raw) || (raw.kind !== "agent" && raw.kind !== "job")) throw new TaskValidationError(`${path}: invalid node`);
+    const terminalId = requireString(raw, "terminalId", path);
+    if (seen.has(terminalId)) throw new TaskValidationError(`${path}: duplicate terminal`);
+    seen.add(terminalId);
+    const optional = (key: string) => nullableString(raw, key, path);
+    return {
+      terminalId, kind: raw.kind, name: requireString(raw, "name", path), status: requireString(raw, "status", path),
+      parent: optional("parent"), role: optional("role"), scope: optional("scope"), team: optional("team"),
+      runId: optional("runId"), parentRun: optional("parentRun"), taskId: optional("taskId"),
+      cwd: optional("cwd"), home: optional("home"), endedAt: optional("endedAt"),
+      createdMs: raw.createdMs === null ? null : positiveInteger(raw, "createdMs", path),
+      cli: optional("cli"), launchId: optional("launchId"), sessionDir: optional("sessionDir"),
+    };
+  });
+}
+
 function validateRole(raw: unknown, index: number): TaskRole {
   if (!isRecord(raw)) throw new TaskValidationError(`roles[${index}]: expected an object`);
   const label = `roles[${index}]`;
@@ -124,6 +145,7 @@ function validateRole(raw: unknown, index: number): TaskRole {
     workspace: requireString(raw, "workspace", label),
     terminalId: nullableString(raw, "terminalId", label),
     assignedAt: requireString(raw, "assignedAt", label),
+    ...(raw.trace !== undefined ? { trace: validateTrace(raw.trace, label) } : {}),
     ...(endedAt !== undefined ? { endedAt } : {}),
   };
   if (role === "owner") {

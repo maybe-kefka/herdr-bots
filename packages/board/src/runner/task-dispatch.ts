@@ -1,4 +1,6 @@
 // Owner 派发 Worker 时的任务绑定：启动前校验当前 Owner，启动成功后落盘派发任期。
+import { hcGetTerminal } from "@herdr-bots/hc/cli";
+import { traceNode } from "../store/trace-session.js";
 import { resolve } from "node:path";
 import { taskActorInputFromEnv } from "../workspace/agent-env.js";
 import { findAncestorBotsHome, isAgentEnv } from "@herdr-bots/bots/workspace";
@@ -81,5 +83,6 @@ export function prepareTaskWorkerDispatch(
 }
 
 export function recordTaskWorkerDispatch(dispatch: TaskWorkerDispatch, terminalId: string | null): TaskRecord {
-  return bindTaskWorker({ ...dispatch, terminalId });
+  const raw = terminalId && hcGetTerminal(terminalId, { timeout: 2000 });
+  return bindTaskWorker({ ...dispatch, terminalId, node: raw ? traceNode(raw) : null });
 }

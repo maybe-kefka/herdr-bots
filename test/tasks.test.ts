@@ -581,7 +581,8 @@ test("resident handlers reuse a live terminal per handler while keeping task eve
   assert.equal(firstOwner.terminalId, "t7301");
 
   fake.update((state: { terminals: unknown[] }) => {
-    state.terminals.push({ address: "t7301", name: "supervisor", state: "live", status: null });
+    state.terminals.push({ address: "t7301", name: "supervisor", state: "live", status: null, cwd: home,
+      labels: { kind: "agent", bot: "supervisor", role: "supervisor", mode: "rw", "bots.home": home, task: firstTask.id } });
   });
   const second = await runCli([
     "task", "create", "--home", home, "--title", "Resident two", "--handler", "supervisor", "--workspace", home, "--json",
@@ -609,5 +610,6 @@ test("resident handlers reuse a live terminal per handler while keeping task eve
   });
   assert.deepEqual(readTask(home, firstTask.id).timeline, firstTask.timeline);
   const sent = fake.logs().filter((entry: any) => entry.cmd === "send-delivered");
-  assert.ok(sent.some((entry: any) => String(entry.text).includes(`task=${secondTask.id}`)));
+  assert.equal(sent.length, 0);
+  assert.equal(secondTask.timeline[1].delivery, "queued");
 });

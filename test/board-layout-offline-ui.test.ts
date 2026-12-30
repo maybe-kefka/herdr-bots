@@ -30,6 +30,36 @@ test("inbox, artifacts and workspace files fill the page up to the sidebar and h
   assertFlushPane(await list("工作区文件树"));
 });
 
+test("terminal header offers all labels on hover and focus only for labeled terminals", async t => {
+  const fixture = await createOfflineUi(t);
+  fixture.fake.update(state => {
+    state.terminals.find(entry => entry.address === "t9933").labels = {};
+  });
+  const env = await fixture.remount();
+  env.click(await waitFor("terminals", () => env.findByAttribute("data-nav-label", "终端")));
+  const open = async (name: string) => {
+    env.click(await waitFor(name, () => env.findByAttribute("aria-label", `查看终端 ${name}`)));
+    return waitFor("drawer", () => env.findByAttribute("data-terminal-drawer", "true"));
+  };
+  const drawer = await open("ql-beta");
+  const button = drawer.querySelector('header button[aria-label="终端标签"]');
+  assert.ok(button);
+  const tooltip = drawer.querySelector('[role="tooltip"]');
+  assert.ok(tooltip?.id);
+  assert.equal(button.getAttribute("aria-describedby"), tooltip.id);
+  assert.ok(button.closest(".group")?.contains(tooltip));
+  for (const token of ["hidden", "group-hover:grid", "group-focus-within:grid"]) {
+    assert.ok(tooltip.classList.contains(token), token);
+  }
+  assert.deepEqual(tooltip.querySelectorAll("dt").map(node => node.textContent), ["kind", "bot", "mode"]);
+  assert.deepEqual(tooltip.querySelectorAll("dd").map(node => node.textContent), ["agent", "beta", "rw"]);
+  env.click(env.findByAttribute("aria-label", "关闭终端检视器"));
+  await waitFor("drawer closes", () => !env.root.contains(drawer));
+  const unlabeled = await open("ql-alpha");
+  assert.equal(unlabeled.querySelector('[aria-label="终端标签"]'), null);
+  assert.equal(unlabeled.querySelector('[role="tooltip"]'), null);
+});
+
 test("card pages and the terminal keep their centered content and responsive padding", async t => {
   const { env } = await createOfflineUi(t);
   const checkPage = (top: string, bottom: string) => {

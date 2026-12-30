@@ -18,7 +18,8 @@ function resident(t: TestContext) {
   const first = fx.createTask("supervisor");
   const target = fx.ownerOf(first).terminalId;
   const change = (patch: object) => fake.update(state => Object.assign(state.terminals.find(n => n.address === target), patch));
-  change({ status: "idle", labels: { kind: "agent", bot: "supervisor", task: first.id, delivery: "sent" } });
+  const labels = fake.readState().terminals.find(entry => entry.address === target).labels;
+  change({ status: "idle", labels: { ...labels, delivery: "sent" } });
   const sent = () => fake.logs().filter(entry => entry.cmd === "send-delivered").map(entry => entry.text as string);
   const select = (id: string) => useTaskContext(home, target, id);
   const context = () => readTaskContext(home, target);

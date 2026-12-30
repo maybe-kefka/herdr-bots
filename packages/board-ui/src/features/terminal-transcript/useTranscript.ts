@@ -24,7 +24,7 @@ export function useTranscript({
   };
 
   useEffect(() => {
-    if (active) return;
+    if (active || terminal.kind === "job") return;
     const controller = new AbortController();
     const requestedAt = nextStamp();
     let disposed = false;
@@ -40,10 +40,10 @@ export function useTranscript({
       disposed = true;
       controller.abort();
     };
-  }, [terminal.address, terminal.turn, terminal.status, terminal.state, active]);
+  }, [terminal.address, terminal.kind, terminal.turn, terminal.status, terminal.state, active]);
 
   useEffect(() => {
-    if (!active) return;
+    if (!active || terminal.kind === "job") return;
     const controller = new AbortController();
     const requestedAt = nextStamp();
     let disposed = false;
@@ -69,7 +69,7 @@ export function useTranscript({
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [terminal.address, terminal.turn, terminal.status, terminal.state, active, refreshNonce]);
+  }, [terminal.address, terminal.kind, terminal.turn, terminal.status, terminal.state, active, refreshNonce]);
 
   return {
     available: Boolean(cli),

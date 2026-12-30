@@ -1,13 +1,15 @@
-import { useLayoutEffect, useState } from "preact/hooks";
+import { useId, useLayoutEffect, useState } from "preact/hooks";
 import {
   BTN_BASE, BTN_GHOST, BTN_SM, FIELD_CONTROL, FIELD_CONTROL_BASE,
 } from "../../shared/ui/classes.js";
 import { Icon } from "../../shared/ui/Icon.js";
-import { handlerKey, handlerWorkspaceLabels, type HandlerWorkspaceLabel } from "../../entities/task/model.js";
-import type { TaskHandlerCatalogPayload, TaskHandlerEntry } from "../../entities/task/types.js";
+import { Dot } from "../../shared/ui/Dot.js";
+import { handlerKey, handlerWorkspaceLabels, type HandlerWorkspaceLabel } from "./model.js";
+import type { TaskHandlerEntry } from "./types.js";
+import { choiceKey, launchChoices, type HandlerChoice, type useHandlerPicker } from "./handler-choice.js";
 
 const SELECT_CLASS = `${FIELD_CONTROL_BASE} ${FIELD_CONTROL} flex items-center justify-between gap-2 px-2.5 py-2 text-left text-[13px]`;
-const LIST_CLASS = "absolute inset-x-0 top-full z-10 mt-1 max-h-[min(320px,40vh)] divide-y divide-hairline overflow-y-auto overscroll-contain rounded-[9px] border border-control bg-surface p-1 shadow-float";
+const LIST_CLASS = "mt-1 max-h-[min(320px,40vh)] divide-y divide-hairline overflow-y-auto overscroll-contain rounded-[9px] border border-control bg-surface p-1 shadow-float";
 const OPTION_CLASS = "flex cursor-pointer scroll-mt-8 items-center justify-between gap-1.5 rounded-[5px] py-1.5 pr-2 pl-5 text-[13px] text-ink hover:bg-hover aria-selected:font-medium";
 const DEFAULT_TAG = "shrink-0 rounded-[4px] border border-hairline bg-canvas px-[5px] text-[10px] leading-[1.5] text-muted";
 const SESSION_LABELS: Record<TaskHandlerEntry["session"], string> = {
@@ -26,10 +28,6 @@ function WorkspaceLabel({ label, id }: { label?: HandlerWorkspaceLabel; id?: str
   );
 }
 
-function optionId(key: string) {
-  return `publish-handler-${encodeURIComponent(key)}`;
-}
-
 function optionLabel(entry: TaskHandlerEntry) {
   return (
     <span class="min-w-0 [overflow-wrap:anywhere]">
@@ -40,28 +38,25 @@ function optionLabel(entry: TaskHandlerEntry) {
 
 export function HandlerPicker({
   catalog, loading, error, selected, onSelect, onReload,
-}: {
-  catalog: TaskHandlerCatalogPayload | null;
-  loading: boolean;
-  error: string | null;
-  selected: TaskHandlerEntry | null;
-  onSelect: (entry: TaskHandlerEntry | null) => void;
-  onReload: () => void;
-}) {
-  const [active, setActive] = useState<TaskHandlerEntry | null>(null);
-  const activeKey = active ? handlerKey(active) : null;
+}: ReturnType<typeof useHandlerPicker>) {
+  const [active, setActive] = useState<HandlerChoice | null>(null);
+  const id = useId();
+  const optionId = (key: string) => `${id}-${encodeURIComponent(key)}`;
+  const activeKey = active ? choiceKey(active) : null;
   const open = activeKey !== null;
   const groups = catalog?.workspaces ?? [];
   const labels = handlerWorkspaceLabels(groups);
-  const entries = groups.flatMap(group => group.ownHandlers);
+  const entries = groups.flatMap(launchChoices);
+  const handlers = groups.flatMap(group => group.ownHandlers);
   const hasHandlers = entries.length > 0;
-  const selectedKey = selected ? handlerKey(selected) : "";
+  const selectedKey = selected ? choiceKey(selected) : "";
+  const initial = entries.find(entry => choiceKey(entry) === selectedKey) ?? entries[0];
 
   useLayoutEffect(() => {
     if (activeKey) document.getElementById(optionId(activeKey))?.scrollIntoView({ block: "nearest" });
   }, [activeKey]);
 
-  function choose(entry: TaskHandlerEntry) {
+  function choose(entry: HandlerChoice) {
     onSelect(entry);
     setActive(null);
   }
@@ -80,10 +75,10 @@ export function HandlerPicker({
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
       if (active) choose(active);
-      else setActive(selected ?? entries[0]);
+      else setActive(initial);
       return;
     }
-    const index = entries.findIndex(entry => handlerKey(entry) === (activeKey ?? selectedKey));
+    const index = entries.findIndex(entry => choiceKey(entry) === (activeKey ?? selectedKey));
     const last = entries.length - 1;
     const moves: Record<string, number> = { ArrowDown: index + 1, ArrowUp: index - 1, Home: 0, End: last };
     if (!Object.hasOwn(moves, event.key)) return;
@@ -91,8 +86,9 @@ export function HandlerPicker({
     setActive(entries[Math.min(last, Math.max(0, moves[event.key]))]);
   }
 
-  function renderOption(entry: TaskHandlerEntry) {
-    const key = handlerKey(entry);
+  function renderOption(choice: HandlerChoice) {
+    const { entry, cwd } = choice;
+    const key = choiceKey(choice);
     const chosen = key === selectedKey;
     return (
       <div
@@ -101,10 +97,12 @@ export function HandlerPicker({
         role="option"
         aria-selected={chosen}
         data-handler-option={key}
+        data-handler-cwd={cwd}
         class={`${OPTION_CLASS} ${key === activeKey ? "bg-hover" : ""}`}
-        onClick={() => choose(entry)}
+        onClick={() => choose(choice)}
       >
         {optionLabel(entry)}
+        {cwd !== entry.workspace ? <span class="break-all text-[11px] text-muted">借用自 {entry.workspace}</span> : null}
         {chosen ? <Icon name="check" class="text-accent" /> : null}
       </div>
     );
@@ -113,7 +111,7 @@ export function HandlerPicker({
   return (
     <section class="flex flex-col gap-1.5" data-task-handler-picker="true">
       <div class="flex items-center justify-between gap-2">
-        <label id="publish-task-handler-label" for="publish-task-handler-select" class="text-[12px] font-medium text-ink-secondary">
+        <label id={`${id}-label`} for={id} class="text-[12px] font-medium text-ink-secondary">
           目标 Handler
         </label>
         <button
@@ -129,40 +127,70 @@ export function HandlerPicker({
           <Icon name="refresh" size={12} /><span>刷新</span>
         </button>
       </div>
-      <div class="relative">
+      {catalog?.instances?.length ? (
+        <div class="flex max-h-[min(240px,30vh)] flex-col gap-1.5 overflow-y-auto overscroll-contain">
+          {catalog.instances.map(instance => {
+            const { terminalId, cwd, workspace, name, status } = instance;
+            const entry = handlers.find(item => handlerKey(item) === handlerKey(instance));
+            if (!entry) return null;
+            const chosen = selected?.terminalId === terminalId;
+            const working = status === "working";
+            return (
+              <button
+                key={terminalId} type="button" disabled={loading} aria-pressed={chosen} data-handler-terminal={terminalId}
+                class={`flex w-full shrink-0 flex-col gap-1 rounded-md border px-3 py-2 text-left text-[12px] ${chosen
+                  ? "border-accent bg-accent-soft" : "border-hairline bg-surface hover:bg-hover"}`}
+                onClick={() => choose({ entry, cwd, terminalId })}
+              >
+                <span class="flex w-full flex-wrap items-center gap-2">
+                  <Dot tone={working ? "working" : "ok"} />
+                  <strong class="break-all text-ink">{name}</strong>
+                  <code class="text-muted">{terminalId}</code>
+                  <span class="ml-auto text-ink-secondary">{working ? "工作中" : status === "idle" || status === "done" ? "空闲" : status}</span>
+                  {chosen ? <Icon name="check" class="text-accent" /> : null}
+                </span>
+                {cwd !== workspace ? <span class="break-all text-muted">借用自 {workspace}</span> : null}
+                <code class="break-all text-[11px] text-muted">{cwd}</code>
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
+      <div>
         <button
           type="button"
           role="combobox"
-          id="publish-task-handler-select"
+          id={id}
           data-task-handler-select="true"
           class={SELECT_CLASS}
           value={selectedKey}
-          aria-labelledby="publish-task-handler-label"
-          aria-describedby="publish-task-handler-hint"
+          aria-labelledby={`${id}-label`}
+          aria-describedby={`${id}-hint`}
           aria-expanded={open}
-          aria-controls={open ? "publish-task-handlers" : undefined}
+          aria-controls={open ? `${id}-list` : undefined}
           aria-activedescendant={activeKey ? optionId(activeKey) : undefined}
           onKeyDown={onKeyDown}
           disabled={loading || !hasHandlers}
           onClick={event => {
             event.currentTarget.focus();
-            setActive(open ? null : selected ?? entries[0]);
+            setActive(open ? null : initial);
           }}
           onBlur={() => setActive(null)}
         >
-          {selected ? optionLabel(selected) : "请选择 Handler"}
+          <span class="shrink-0 text-accent">+ 启动新 Handler</span>
+          {selected && !selected.terminalId ? optionLabel(selected.entry) : null}
           <Icon name="chevronDown" class={open ? "rotate-180" : ""} />
         </button>
         {open ? (
           <div
-            id="publish-task-handlers"
+            id={`${id}-list`}
             role="listbox"
-            aria-labelledby="publish-task-handler-label"
+            aria-labelledby={`${id}-label`}
             class={LIST_CLASS}
             onMouseDown={event => event.preventDefault()}
           >
             {groups.map((group, index) => {
-              const labelId = `publish-task-workspace-${index}`;
+              const labelId = `${id}-workspace-${index}`;
               return (
                 <div
                   key={group.path}
@@ -173,24 +201,25 @@ export function HandlerPicker({
                   data-handler-workspace={group.path}
                 >
                   <div class="px-2 py-1 text-[12px]"><WorkspaceLabel id={labelId} label={labels.get(group.path)} /></div>
-                  {group.ownHandlers.map(renderOption)}
+                  {launchChoices(group).map(renderOption)}
                 </div>
               );
             })}
           </div>
         ) : null}
       </div>
-      <p id="publish-task-handler-hint" class="m-0 text-[11.5px] leading-snug text-muted" data-task-handler-hint="true">
+      <p id={`${id}-hint`} class="m-0 text-[11.5px] leading-snug text-muted" data-task-handler-hint="true">
         {selected ? (
           <>
-            <WorkspaceLabel label={labels.get(selected.workspace)} />
-            {selected.description ? ` · ${selected.description}` : ""}
-            {selected.capabilities.length > 0 ? ` · ${selected.capabilities.join(" / ")}` : ""}
+            <WorkspaceLabel label={labels.get(selected.entry.workspace)} />
+            {selected.cwd !== selected.entry.workspace ? ` → ${selected.cwd}` : ""}
+            {selected.entry.description ? ` · ${selected.entry.description}` : ""}
+            {selected.entry.capabilities.length > 0 ? ` · ${selected.entry.capabilities.join(" / ")}` : ""}
           </>
         ) : loading ? (
           "正在扫描已注册工作区的 Handler…"
         ) : hasHandlers ? (
-          "请选择 Handler 后再发布任务。"
+          "请选择在线实例或启动新 Handler。"
         ) : error ? null : (
           "已注册工作区没有可用的 Handler。请配置 taskHandler 后刷新。"
         )}

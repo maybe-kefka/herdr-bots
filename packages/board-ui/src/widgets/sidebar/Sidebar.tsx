@@ -160,7 +160,6 @@ export function Sidebar({
           <rect x="14" y="6" width="3" height="8.5" rx="1" fill="#ffffff" fill-opacity="0.54" />
         </svg>
         <span class="text-[14px] leading-none font-bold tracking-[-0.02em] whitespace-nowrap text-ink">herdr-bots</span>
-        <span class="rounded-[5px] border border-hairline bg-surface px-1.5 py-[3px] font-mono text-[10.5px] leading-none whitespace-nowrap text-muted">board</span>
         <div class="relative ml-auto" ref={popoverWrapRef}>
           <span class="sr-only" role="status" aria-live="polite">{badge.text}</span>
           <button

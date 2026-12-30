@@ -4,6 +4,9 @@ import { createInterface } from "node:readline";
 import { join } from "node:path";
 import { hcGetTerminal, hcLocalTerminals } from "@herdr-bots/hc/cli";
 import type { BoardTerminalSnapshot, BoardTerminalView } from "@herdr-bots/protocol/terminal-types";
+import type { TraceSnapshot } from "../store/task-trace.js";
+import { traceNode } from "../store/trace-session.js";
+import type { TaskTraceNode } from "@herdr-bots/protocol/tasks";
 import { nowIso } from "./http.js";
 import { syncTaskOwnerDeliveries } from "./task-terminal-sync.js";
 import { buildTerminalView } from "./terminal-view.js";
@@ -13,7 +16,13 @@ import { BoardServerCore } from "./core.js";
 export abstract class BoardServerTerminalState extends BoardServerCore {
   private readonly pendingFailures = new Set<string>();
 
-  protected finalizeTerminalSnapshot(available: boolean, views: BoardTerminalView[], eventsFlag: boolean): BoardTerminalSnapshot {
+  protected finalizeTerminalSnapshot(options: {
+    available: boolean;
+    views: BoardTerminalView[];
+    eventsFlag: boolean;
+    trace: TraceSnapshot;
+  }): BoardTerminalSnapshot {
+    const { available, views, eventsFlag, trace } = options;
     if (available) {
       for (const session of [...this.terminalStreams]) {
         const view = views.find(entry => entry.address === session.terminalId || entry.name === session.terminalId);
@@ -37,8 +46,9 @@ export abstract class BoardServerTerminalState extends BoardServerCore {
       this.lastTerminalSignature = signature;
       this.broadcastTerminals();
     }
-    if (available && views.length > 0) {
+    if (available && (!this.unifiedMode || this.unifiedSubscribed)) {
       void syncTaskOwnerDeliveries({
+        trace,
         home: this.home, terminals: views, env: this.env, hcEnabled: this.hcEnabled,
         pending: this.pendingFailures, signal: this.scanController.signal,
       }).then(updatedTasks => {
@@ -53,14 +63,17 @@ export abstract class BoardServerTerminalState extends BoardServerCore {
     if (this.stopped) return this.terminalSnapshot;
     const openTargets = this.collectOpenTargets();
     const views: BoardTerminalView[] = [];
+    const trace = new Map<string, TaskTraceNode>();
     for (const raw of this.liveTerminals.values()) {
       const address = String(raw.address ?? "");
       if (!address || address.includes("/")) continue;
       const view = buildTerminalView(raw, null, openTargets, this.home, this.workspaces);
       if (view.labels.kind === "board") continue;
       views.push(view);
+      const node = traceNode(raw);
+      if (node) trace.set(node.terminalId, node);
     }
-    return this.finalizeTerminalSnapshot(true, views, this.unifiedSubscribed);
+    return this.finalizeTerminalSnapshot({ available: true, views, eventsFlag: this.unifiedSubscribed, trace });
   }
 
   private readonly scanController = new AbortController();
@@ -110,16 +123,23 @@ export abstract class BoardServerTerminalState extends BoardServerCore {
 
   private publishCliSnapshot(entries: Awaited<ReturnType<typeof hcLocalTerminals>>): BoardTerminalSnapshot {
     if (!entries) {
-      return this.finalizeTerminalSnapshot(false, [], this.hcEventsAlive);
+      return this.finalizeTerminalSnapshot({ available: false, views: [], eventsFlag: this.hcEventsAlive, trace: new Map() });
     }
     const openTargets = this.collectOpenTargets();
     const views: BoardTerminalView[] = [];
+    const trace = new Map<string, TaskTraceNode | null>();
     for (const { raw, detail } of entries) {
       const view = buildTerminalView(raw, detail, openTargets, this.home, this.workspaces);
       if (view.labels.kind === "board") continue;
       views.push(view);
+      if (!detail) {
+        if (raw.state === "live") trace.set(view.address, null);
+        continue;
+      }
+      const node = traceNode({ ...raw, ...detail });
+      if (node) trace.set(node.terminalId, node);
     }
-    return this.finalizeTerminalSnapshot(true, views, this.hcEventsAlive);
+    return this.finalizeTerminalSnapshot({ available: true, views, eventsFlag: this.hcEventsAlive, trace });
   }
 
   protected activateUnifiedMode(): void {

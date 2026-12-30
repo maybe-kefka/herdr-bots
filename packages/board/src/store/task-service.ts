@@ -1,7 +1,11 @@
-import type { TaskHandlerCatalogInput, TaskHandlerEntry } from "@herdr-bots/protocol/task-handlers";
+import type { TaskHandlerCatalogInput, TaskHandlerEntry, TaskHandlerSelection } from "@herdr-bots/protocol/task-handlers";
 import {
-  activeTaskWorkers, checkTaskPermission, currentTaskOwner, resolveTaskActor, taskOwners, type TaskActor, type TaskRecord,
+  activeTaskWorkers, checkTaskPermission, currentTaskOwner, resolveTaskActor, taskOwners,
+  type TaskActor, type TaskRecord, type TaskTraceNode,
 } from "@herdr-bots/protocol/tasks";
+import { hcGetTerminalAsync } from "@herdr-bots/hc/cli";
+import { traceNode } from "./trace-session.js";
+import { observeRole } from "./task-trace.js";
 import { resolve } from "node:path";
 import { rmSync, statSync } from "node:fs";
 import { canonicalPath, sameBoardHome } from "./paths.js";
@@ -17,7 +21,7 @@ import {
   prepareTaskAttachments, withFollowupAttachments, writeTaskAttachmentFiles, type TaskAttachmentUpload,
 } from "./task-attachments.js";
 import {
-  launchTaskOwner, resolveTaskHandler, taskPromptText,
+  launchTaskOwner as launchTarget, resolveTaskHandler, selectedResident, taskPromptText,
   type TaskLaunchExecutor,
 } from "./task-launch.js";
 import { commitTask, withTaskLocks, type TaskLocks } from "./task-storage.js";
@@ -125,11 +129,32 @@ function validateTaskCwd(raw: string, roots: readonly string[]): string {
   return real;
 }
 
+async function launchTaskOwner(
+  options: Parameters<typeof launchTarget>[0], selected?: ReturnType<typeof selectedResident>,
+) {
+  const result = selected ?? await launchTarget(options);
+  // A second lookup could return a different launch at the selected address.
+  if (result.reused) return { ...result, node: result.node ?? null };
+  const raw = result.ok && result.terminalId && options.hcEnabled !== false
+    ? await hcGetTerminalAsync(result.terminalId, { env: options.env, timeout: 2000 }).catch(() => null) : null;
+  return { ...result, node: raw && traceNode(raw) };
+}
+
+function observeOwner(task: TaskRecord, node: TaskTraceNode | null) {
+  if (!node) return task;
+  const owner = currentTaskOwner(task);
+  const next = owner.reused && node.taskId === null && !node.launchId
+    ? { ...owner, trace: [] }
+    : observeRole(task, owner, new Map([[node.terminalId, node]]));
+  return next === owner ? task : { ...task, roles: task.roles.map(role => role === owner ? next : role) };
+}
+
 function planAssignment(
-  context: TaskServiceContext, task: TaskRecord, launch: { terminalId: string; reused: boolean; managed?: boolean; watcher?: string | null },
+  context: TaskServiceContext, task: TaskRecord,
+  launch: { terminalId: string; reused: boolean; managed?: boolean; watcher?: string | null; node: TaskTraceNode | null },
 ): OwnerPlan {
   const { terminalId, reused } = launch;
-  const base = attachOwnerTerminal(task, terminalId, reused);
+  const base = observeOwner(attachOwnerTerminal(task, terminalId, reused), launch.node);
   const timeline = base.timeline.map(event => {
     if (event.kind !== "owner") return event;
     if (event.action !== "assigned" && event.action !== "handoff") return event;
@@ -150,7 +175,7 @@ function planAssignment(
   };
 }
 
-export interface CreateTaskEntryInput {
+export interface CreateTaskEntryInput extends TaskHandlerSelection {
   readonly title: string;
   readonly prompt?: string;
   readonly summary?: string;
@@ -183,6 +208,7 @@ export async function createTaskEntry(
   const cwd = validateTaskCwd(input.cwd?.trim() || handler.workspace, [
     originWorkspace, handler.workspace, ...catalog.workspaces,
   ]);
+  const selected = selectedResident(context, handler, { cwd, targetTerminalId: input.targetTerminalId });
   const taskId = newTaskId();
   const create = async () => {
     try {
@@ -207,19 +233,19 @@ export async function createTaskEntry(
   return changeTaskOwner(context.home, { id: taskId, create }, async created => {
     const launch = await launchTaskOwner({
       ...context,
-      task: created,
+      task: created, skipReuse: input.startNew,
       eventId: created.timeline.find(event => event.kind === "owner" && event.action === "assigned")?.id,
       handler,
-    });
+    }, selected);
     const { terminalId, reused, watcher } = launch;
     return commitOwnerChange(context.home, created, current => {
-      if (launch.ok && terminalId) return planAssignment(context, current, { terminalId, reused, watcher, managed: launch.managed });
+      if (launch.ok && terminalId) return planAssignment(context, current, { terminalId, reused, watcher, managed: launch.managed, node: launch.node });
       return { task: ownerLaunchFailure(current, launch.error ?? "Task owner launch failed", handler.name) };
     });
   });
 }
 
-export interface HandoffTaskEntryInput {
+export interface HandoffTaskEntryInput extends TaskHandlerSelection {
   readonly taskId: string;
   readonly target: string;
   readonly targetWorkspace?: string | null;
@@ -251,13 +277,14 @@ export async function handoffTaskEntry(
     }
     const eventId = newEventId();
     planHandoffTaskRecord({ task: original, target: targetSeed, cwd: targetCwd, force, eventId });
+    const selected = selectedResident(context, target, { cwd: targetCwd, targetTerminalId: input.targetTerminalId });
     const launch = await launchTaskOwner({
       ...context,
-      task: original,
+      task: original, skipReuse: input.startNew,
       handler: target,
       cwd: targetCwd,
       epoch: original.ownerEpoch + 1, eventId,
-    });
+    }, selected);
     const { terminalId, reused, watcher } = launch;
     if (!launch.ok || !terminalId) {
       const message = `Handoff launch failed: ${launch.error ?? "unknown error"}`;
@@ -272,7 +299,7 @@ export async function handoffTaskEntry(
       const next = planHandoffTaskRecord({
         task: current, target: { ...targetSeed, terminalId }, cwd: targetCwd, force, eventId,
       });
-      return planAssignment(context, next, { terminalId, reused, watcher, managed: launch.managed });
+      return planAssignment(context, next, { terminalId, reused, watcher, managed: launch.managed, node: launch.node });
     });
   });
 }
@@ -365,9 +392,9 @@ export async function followupTaskEntry(
         });
         followupEventId = followup.eventId;
         const next = launch
-          ? resumeOwnerRecord(followup.task, target, {
+          ? observeOwner(resumeOwnerRecord(followup.task, target, {
             reused: launch.reused, eventId: resumeEventId, deliveryId: launch.watcher ?? undefined,
-          }).task : followup.task;
+          }).task, launch.node) : followup.task;
         if (launch && !launch.reused) return { task: next };
         return {
           task: next,
@@ -408,9 +435,9 @@ export async function retryTaskOwnerEntry(
     return commitOwnerChange(context.home, task, current => {
       assertPermission(current, input.actor, "followup");
       if (launch.ok && launch.terminalId) {
-        return { task: resumeOwnerRecord(current, launch.terminalId, {
+        return { task: observeOwner(resumeOwnerRecord(current, launch.terminalId, {
           reused: launch.reused, eventId, deliveryId: launch.watcher ?? undefined,
-        }).task };
+        }).task, launch.node) };
       }
       return { task: ownerLaunchFailure(current, launch.error ?? "Task owner retry failed", owner.name) };
     });

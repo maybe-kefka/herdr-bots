@@ -178,6 +178,15 @@ export async function createOfflineUi(t, options = {}) {
         : target === "alpha" ? { terminal: "t9933", watcher: null }
         : { terminal: "t9911", watcher: null };
       const terminal = chosen?.terminal ?? fallback.terminal;
+      if (handler && target === "supervisor") {
+        fake.update(state => {
+          const entry = state.terminals.find(item => item.address === terminal);
+          if (!entry) return;
+          entry.cwd = command.cwd;
+          entry.labels = { ...entry.labels, kind: "agent", bot: target, role: target, mode: "rw",
+            "bots.home": command.home, task: command.env.BOTS_TASK_ID };
+        });
+      }
       const watcher = chosen ? (chosen.watcher ?? null) : fallback.watcher;
       return { status: 0, stderr: "", stdout: receiptFor(args, terminal, watcher) };
     },

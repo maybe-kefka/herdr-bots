@@ -3,10 +3,11 @@ import { randomBytes } from "node:crypto";
 import { resolve } from "node:path";
 import {
   checkTaskPermission, currentTaskOwner, resolveTaskActor,
-  type TaskRecord, type TaskReplyEvent,
+  type TaskRecord, type TaskReplyEvent, type TaskTraceNode,
   type TaskWorkerEvent, type TaskWorkerRole, type TaskWorkerStatus,
 } from "@herdr-bots/protocol/tasks";
 import { invalidateTaskContext, needsTaskDigest } from "./task-context.js";
+import { observeRole } from "./task-trace.js";
 import { withOwnerLock } from "./task-delivery.js";
 import {
   assignWorker, newEventId, TaskStoreError, readTask, readTaskOrNull, reconcileTaskWait, settleWorkerBlocks,
@@ -111,6 +112,7 @@ export function authorizeTaskWorkerDispatch(input: AuthorizeWorkerDispatchInput)
 }
 
 export interface BindTaskWorkerInput {
+  readonly node?: TaskTraceNode | null;
   readonly home: string;
   readonly taskId: string;
   readonly kind: "bot" | "team";
@@ -149,7 +151,9 @@ function bindWorker(task: TaskRecord, input: BindTaskWorkerInput): TaskRecord {
     assignedAt: now,
     ...(stale ? { endedAt: now } : {}),
   };
-  return assignWorker(task, worker);
+  const node = input.node;
+  const observed = node && observeRole(task, worker, new Map([[node.terminalId, node]]));
+  return assignWorker(task, observed?.role === "worker" ? observed : worker);
 }
 
 interface WorkerReplyContext extends TaskWorkerEnvContext {

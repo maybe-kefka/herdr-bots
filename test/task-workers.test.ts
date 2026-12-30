@@ -111,6 +111,10 @@ test("owner binds a bot worker via board task run --task-id with dispatch epoch 
   assert.equal(target.labels.task, task.id);
   assert.equal(target.labels.owner, owner.terminalId);
   assert.equal(target.labels.bot, "helper");
+  assert.equal(owner.trace?.[0].terminalId, owner.terminalId);
+  assert.equal(worker.trace?.[0].launchId, target.labels["bots.launch_id"]);
+  assert.equal(worker.trace[0].sessionDir, target.argv[target.argv.indexOf("--session-dir") + 1]);
+  assert.doesNotMatch(JSON.stringify(worker.trace), /BOTS_TASK_DIR|Implement worker slice/);
   assert.ok(target.argv.includes(`BOTS_TASK_ID=${task.id}`), String(target.argv));
   assert.ok(target.argv.includes(`BOTS_TASK_DIR=${fx.taskDir(String(task.id))}`), String(target.argv));
   const launches = (fx.fake.logs() as Array<{ cmd: string; args: string[] }>).filter(entry => entry.cmd === "run");
@@ -165,6 +169,7 @@ test("team run binds only the top-level leader and sub-members cannot occupy or 
   assert.equal(workers[0].ownerEpoch, 1);
   assert.equal(workers[0].terminalId, receipt.target);
   assert.equal(workers[0].reportToTerminalId, owner.terminalId);
+  assert.equal(workers[0].trace?.[0].runId, receipt.runId);
 
   const leaderEnv = fx.workerEnv(String(task.id), String(receipt.target), {
     BOTS_CURRENT_TEAM: "crew",

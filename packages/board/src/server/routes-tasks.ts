@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { isRecord } from "../store/index.js";
 import {
-  createTaskAskEntryAsync, createTaskEntry, doneTaskEntryAsync, followupTaskEntry, handoffTaskEntry, listTasks,
+  createTaskAskEntryAsync, createTaskEntry, handlerSelection, doneTaskEntryAsync, followupTaskEntry, handoffTaskEntry, listTasks,
   readStoredTaskAttachment, readTask, readTaskContext, replyTaskEntryAsync, resolveTaskBinding,
   retryTaskOwnerEntry, TaskStoreError, useTaskContext,
   type TaskAttachmentUpload, type TaskLaunchExecutor, type TaskServiceContext,
@@ -268,6 +268,7 @@ export abstract class BoardServerTaskRoutes extends BoardServerWorkspaceRoutes {
       scope: stringField(body, "scope"),
       handler: stringField(body, "handler") ?? "",
       handlerWorkspace: stringField(body, "workspace"),
+      ...handlerSelection(body),
       originWorkspace: optionalStringField(body, "originWorkspace") ?? this.home,
       cwd: stringField(body, "cwd"),
       parentTaskId,
@@ -297,6 +298,7 @@ export abstract class BoardServerTaskRoutes extends BoardServerWorkspaceRoutes {
         taskId,
         target,
         targetWorkspace: stringField(body, "workspace"),
+        ...handlerSelection(body),
         cwd: stringField(body, "cwd"),
         force: body.force === true,
         actor,

@@ -5,10 +5,10 @@ import { parseHcJson } from "@herdr-bots/hc/cli";
 import type { TaskHandlerCatalogInput, TaskHandlerEntry } from "@herdr-bots/protocol/task-handlers";
 import { isRecord, sameBoardHome } from "./paths.js";
 import { catalogCliEnv } from "./cli-env.js";
-import { inspectOwnerTarget } from "./task-delivery.js";
+import { findResident, type ResidentHandler } from "./task-residents.js";
 import { scanTaskHandlers } from "./task-handlers.js";
-import { TaskStoreError, ensureTaskDir, listTasks, taskDirFor } from "./tasks.js";
-import type { TaskRecord } from "@herdr-bots/protocol/tasks";
+import { TaskStoreError, ensureTaskDir, taskDirFor } from "./tasks.js";
+import type { TaskRecord, TaskTraceNode } from "@herdr-bots/protocol/tasks";
 
 export interface TaskLaunchCommand {
   readonly entry: string;
@@ -176,26 +176,10 @@ export function parseTaskLaunchTarget(stdout: string): string | null {
   }
 }
 
-function findReusableResidentTerminal(options: TaskLaunchOptions) {
-  const { home, handler } = options;
-  for (const task of listTasks(home)) {
-    if (task.id === options.task.id || task.status === "done") continue;
-    const owner = task.roles.find(role => role.role === "owner" && role.active);
-    if (owner?.role !== "owner" || owner.session !== "resident" || owner.epoch !== task.ownerEpoch) continue;
-    if (owner.name !== handler.name || !sameBoardHome(owner.workspace, handler.workspace)) continue;
-    if (!owner.terminalId || !sameBoardHome(task.cwd, handler.workspace)) continue;
-    const inspection = inspectOwnerTarget(owner.terminalId, options);
-    if (inspection.status === "offline") continue;
-    if (inspection.status === "failed") return { ok: false, terminalId: null, reused: false, error: inspection.error };
-    return { ok: true, terminalId: owner.terminalId, reused: true, managed: inspection.managed };
-  }
-  return null;
-}
-
 interface TaskLaunchOptions {
   home: string;
   task: TaskRecord;
-  handler: Pick<TaskHandlerEntry, "name" | "workspace" | "session">;
+  handler: ResidentHandler;
   cwd?: string;
   epoch?: number;
   env?: NodeJS.ProcessEnv;
@@ -209,16 +193,29 @@ interface TaskLaunchOptions {
   resumeEventId?: string;
 }
 
-export async function launchTaskOwner(options: TaskLaunchOptions): Promise<{
+interface TaskLaunchResult {
+  node?: TaskTraceNode | null;
   ok: boolean; terminalId: string | null; reused: boolean; managed?: boolean; watcher?: string | null; error?: string;
-}> {
+}
+
+export function selectedResident(
+  context: { home: string; env?: NodeJS.ProcessEnv; hcEnabled?: boolean },
+  handler: ResidentHandler, selection: { cwd: string; targetTerminalId?: string },
+): TaskLaunchResult | null {
+  const { targetTerminalId, cwd } = selection;
+  if (targetTerminalId === undefined) return null;
+  const match = context.hcEnabled !== false && findResident({ ...context, targetTerminalId }, handler, cwd);
+  if (!match) throw new TaskStoreError("Selected terminal is unavailable or incompatible with the resident handler and cwd", 409);
+  return match;
+}
+
+export async function launchTaskOwner(options: TaskLaunchOptions): Promise<TaskLaunchResult> {
   const env = options.env ?? process.env;
   ensureTaskDir(options.home, options.task.id);
   const taskDir = taskDirFor(options.home, options.task.id);
   const effectiveCwd = options.cwd ?? options.task.cwd;
-  const borrowed = !sameBoardHome(effectiveCwd, options.handler.workspace);
-  if (!borrowed && options.handler.session === "resident" && options.hcEnabled !== false && !options.skipReuse) {
-    const reusable = findReusableResidentTerminal(options);
+  if (options.handler.session === "resident" && options.hcEnabled !== false && !options.skipReuse) {
+    const reusable = findResident(options, options.handler, effectiveCwd);
     if (reusable) return reusable;
   }
   const command = buildTaskLaunchCommand({

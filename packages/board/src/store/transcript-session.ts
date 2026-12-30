@@ -6,7 +6,8 @@ import {
 } from "@herdr-bots/bots/types";
 import { isInsidePath, readSessionFile, readSessionHead } from "@herdr-bots/bots/workspace";
 import { currentTaskOwner, isTaskId, type TaskRecord, type TaskRole } from "@herdr-bots/protocol/tasks";
-import { isRecord, sameBoardHome } from "./paths.js";
+import { sameBoardHome } from "./paths.js";
+import { missingResidentLaunch, taskTrace } from "./task-trace.js";
 import { publicTranscript } from "./transcript-public.js";
 import type { BoardTranscript, BoardTranscriptEntry } from "./transcript-types.js";
 import { latestResidentInbound, residentSteps } from "./transcript-resident.js";
@@ -33,27 +34,14 @@ interface TaskRequest extends TranscriptRequest {
 
 interface Binding extends LocatedSession {
   context: string;
+  liveCommand?: string;
   last?: { query: string; stamp: string; revision: string; updatedAt: string };
 }
 
 const CACHE_LIMIT = 256;
 const TASK_OUTPUT_CHARS = 600;
 
-export function sessionTerminal(address: string, raw: Record<string, unknown>): SessionTerminal {
-  const foreground = isRecord(raw.foreground) ? raw.foreground : null;
-  const argv = Array.isArray(raw.argv) ? raw.argv : foreground?.argv;
-  const labels: Record<string, string> = {};
-  if (isRecord(raw.labels) && (!raw.address || raw.address === address)) {
-    for (const [key, value] of Object.entries(raw.labels)) if (typeof value === "string") labels[key] = value;
-  }
-  const app = isRecord(raw.status) ? raw.status.app : null;
-  return {
-    address, labels, argv: Array.isArray(argv) && argv.every(arg => typeof arg === "string") ? argv : [],
-    cwd: typeof raw.cwd === "string" ? raw.cwd : null,
-    status: typeof app === "string" ? { app } : null,
-    createdMs: typeof raw.created_ms === "number" && Number.isFinite(raw.created_ms) ? raw.created_ms : null,
-  };
-}
+export { sessionTerminal } from "./trace-session.js";
 
 function digest(value: unknown): string {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
@@ -72,9 +60,22 @@ function taskDelta(entries: BoardTranscriptEntry[], query: string, previous: str
 }
 
 function matchesRole(terminal: SessionTerminal, task: TaskRecord, role: TaskRole): boolean {
-  if (role.terminalId !== terminal.address) return false;
   const { labels } = terminal;
+  if (role.terminalId !== terminal.address) {
+    const node = taskTrace(task, role, terminal.address);
+    return !!node && node.launchId === labels["bots.launch_id"] && node.home === labels["bots.home"] &&
+      node.runId === labels.run && node.team === labels.team && node.role === labels.role &&
+      node.cwd === terminal.cwd && (!labels.task || labels.task === task.id);
+  }
   const resident = role.role === "owner" && role.session === "resident";
+  if (missingResidentLaunch(role)) return false;
+  if (!labels.task || role.trace?.[0]?.taskId === null) {
+    const node = taskTrace(task, role, terminal.address);
+    return !labels.task && node?.taskId === null && node.launchId === labels["bots.launch_id"] &&
+      node.cli === labels["bots.cli"] && node.home === labels["bots.home"] && node.cwd === terminal.cwd &&
+      node.name === labels.bot && node.role === labels.role && !labels.team && !labels.run && !labels.parent_run &&
+      !labels.owner && !labels.reply_to;
+  }
   if (labels.task !== task.id && !(resident && role.reused && isTaskId(labels.task))) return false;
   return !resident || (labels.bot === role.name && !!labels["bots.home"] && sameBoardHome(labels["bots.home"], role.workspace));
 }
@@ -89,9 +90,15 @@ export class TranscriptStore {
     const { address, argv, labels, cwd, createdMs } = terminal;
     const key = digest([address, labels["bots.launch_id"]]);
     const { root, path, identity } = location;
-    const context = digest([argv, cwd, createdMs, labels["bots.home"], labels["bots.cli"], root, path, identity]);
-    const binding = this.bindings.get(key) ?? { context, root, path, identity };
+    const context = digest([cwd, createdMs, labels["bots.home"], labels["bots.cli"], root, path, identity]);
+    const binding: Binding = this.bindings.get(key) ?? { context, root, path, identity };
     if (binding.context !== context) return null;
+    // The history record deliberately omits command arguments. Keep the same file pin in both views.
+    if (!("historical" in terminal)) {
+      const command = digest(argv);
+      if (binding.liveCommand && binding.liveCommand !== command) return null;
+      binding.liveCommand = command;
+    }
     this.bindings.delete(key);
     this.bindings.set(key, binding);
     if (this.bindings.size > CACHE_LIMIT) this.bindings.delete(this.bindings.keys().next().value!);
@@ -112,7 +119,8 @@ export class TranscriptStore {
     const { observer, root, allowedRoot } = selected;
     const resident = "role" in input && input.role.role === "owner" && input.role.session === "resident";
     const taskId = "task" in input && !resident ? input.task.id : undefined;
-    const context = { terminal, workspace, root, taskId };
+    const taskMember = "role" in input && input.role.terminalId !== terminal.address;
+    const context = { terminal, workspace, root, taskId, taskMember };
     const allowed = (dir: string) => !allowedRoot || isInsidePath(dir, allowedRoot);
     const location = await observer.locateSession({
       ...context, readHead: (dir, path) => allowed(dir) ? readSessionHead(dir, path) : null,
@@ -138,7 +146,7 @@ export class TranscriptStore {
     return { transcript, binding, query, stamp };
   }
 
-  async terminal(input: TranscriptRequest): Promise<BoardTranscript> {
+  async terminal(input: TranscriptRequest | TaskRequest): Promise<BoardTranscript> {
     try {
       const result = await this.read(input);
       if (result?.transcript) return result.transcript;

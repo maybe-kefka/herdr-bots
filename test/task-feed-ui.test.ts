@@ -87,7 +87,7 @@ test("keyboard selection distinguishes same-name workspaces and handlers and res
     `work默认(${home})`, `work(${second})`,
   ]);
   press("End");
-  await waitFor("last option highlighted", () => active() === `${second}::worker`);
+  await waitFor("last borrowed option highlighted", () => active() === `${home}::supervisor::${second}`);
   press("Escape");
   await waitFor("picker dismissed", () => trigger.getAttribute("aria-expanded") === "false");
   assert.equal(trigger.value, `${home}::router`);
@@ -130,7 +130,7 @@ test("publish modal discovers live handlers, uploads and pastes attachments and 
     const trigger = env.findByAttribute("data-task-handler-select", "true");
     return trigger?.value === `${home}::router` ? trigger : null;
   });
-  assert.equal(handlerSelect.textContent, "router (ro · 按任务)");
+  assert.match(handlerSelect.textContent, /\+ 启动新 Handler.*router \(ro · 按任务\)/);
   env.click(handlerSelect);
   const defaultGroup = await waitFor("default handler group", () => env.findByAttribute("data-task-handler-group", "default"));
   const otherGroup = await waitFor("other handler group", () => env.findByAttribute("data-task-handler-group", "other"));
@@ -146,7 +146,7 @@ test("publish modal discovers live handlers, uploads and pastes attachments and 
   assert.match(modal.textContent, /选择已注册工作区的 Handler 处理此任务/);
   assert.doesNotMatch(modal.textContent, /自动路由/);
   assert.equal(handlerSelect.value, `${home}::router`, "first available handler selected");
-  assert.equal(modal.querySelectorAll('[role="option"]').length, 4, "no duplicated fallback or implicit options");
+  assert.equal(modal.querySelectorAll('[role="option"]').length, 6, "four own and two borrowed options");
   env.click(env.findByAttribute("data-task-publish-close", "true")!);
   await waitFor("publish modal closed", () => env.findByAttribute("data-task-publish-modal", "true") === null);
 

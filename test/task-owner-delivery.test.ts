@@ -4,7 +4,7 @@ import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import test, { type TestContext } from "node:test";
-import { readTerminalDelivery } from "@herdr-bots/hc/delivery";
+import { pendingTerminalDeliveries, readTerminalDelivery } from "@herdr-bots/hc/delivery";
 import { OwnerNudges } from "@herdr-bots/board/server/liveness-owner";
 import { toTerminal } from "@herdr-bots/board/server/liveness-state";
 import { addUserFollowup, readTask, useTaskContext } from "@herdr-bots/board/store";
@@ -127,6 +127,150 @@ test("a busy Owner receives a queued follow-up once after becoming ready", async
   assert.equal(fx.launches(), launches);
 });
 
+test("a busy Owner keeps the entire ordered batch queued past ten minutes", async t => {
+  const fx = fixture(t);
+  const task = await fx.create();
+  const target = fx.activeOwner(task).terminalId;
+  fx.change(target, { status: "working" });
+  const clock = join(fx.root, "clock.cjs");
+  const advance = join(fx.root, "advance");
+  const elapsed = 11 * 60_000;
+  writeFileSync(clock, `
+    if (process.argv.includes("--internal-terminal-deliver")) {
+      const now = Date.now;
+      const { existsSync } = require("node:fs");
+      Date.now = () => now() + (existsSync(${JSON.stringify(advance)}) ? ${elapsed} : 0);
+    }
+  `);
+  for (const message of ["first", "second"]) {
+    await fx.cliOnline(["task", "followup", task.id, "--message", message, "--home", fx.home, "--json"], {
+      NODE_OPTIONS: `--require="${clock}"`,
+    });
+  }
+  const events = () => readTask(fx.home, task.id).timeline.filter(event => event.kind === "message");
+  const receipts = () => events().map(event => readTerminalDelivery(fx.home, event.deliveryId!).status);
+  const now = Date.now;
+  t.mock.method(Date, "now", () => now() + elapsed);
+  writeFileSync(advance, "");
+  try {
+    const probes = () => fx.fake.logs().filter(entry => entry.cmd === "get").length;
+    const before = probes();
+    await eventually(() => probes() > before || receipts().includes("retryable"));
+    assert.deepEqual(receipts(), ["queued", "queued"]);
+    assert.ok(pendingTerminalDeliveries([fx.home]).targets.has(target));
+    assert.deepEqual(events().map(event => event.delivery), ["queued", "queued"]);
+  } finally { fx.change(target, { status: "idle" }); }
+  await eventually(() => receipts().every(status => status === "delivered"));
+  assert.equal(fx.sends().length, 1);
+  assert.match(fx.sends()[0].text, /first.*second/s);
+  assert.deepEqual(events().map(event => event.delivery), ["delivered", "delivered"]);
+});
+
+test("three concurrent CLI follow-ups leave a busy Owner as one ordered send with three receipts", async t => {
+  const fx = fixture(t);
+  const task = await fx.create();
+  const target = fx.activeOwner(task).terminalId;
+  fx.change(target, { status: "working" });
+  await Promise.all(["alpha", "beta", "gamma"].map(message => fx.followup(task.id, message)));
+  const events = () => readTask(fx.home, task.id).timeline.filter(event => event.kind === "message");
+  const queued = events();
+  assert.deepEqual(queued.map(event => event.delivery), ["queued", "queued", "queued"]);
+  assert.equal(fx.sends().length, 0);
+  fx.change(target, { status: "idle" });
+  await eventually(() => {
+    const snapshot = events();
+    assert.equal(new Set(snapshot.map(event => event.delivery)).size, 1, "Timeline exposed a partial batch");
+    return snapshot.every(event => event.delivery === "delivered" && event.deliveryId &&
+      readTerminalDelivery(fx.home, event.deliveryId).status === "delivered");
+  });
+  assert.equal(fx.sends().length, 1);
+  const [send] = fx.sends();
+  assert.match(send.text, /^\[TASK_FOLLOWUP\]/);
+  const delivered = events();
+  assert.ok(delivered[0].deliveredAt);
+  let cursor = 0;
+  for (const event of delivered) {
+    const index = send.text.indexOf(`event_id=${event.id} |`, cursor);
+    assert.ok(index >= cursor, send.text);
+    cursor = send.text.indexOf(event.text, index);
+    assert.ok(cursor > index, send.text);
+    assert.equal(event.deliveredAt, delivered[0].deliveredAt);
+    assert.equal(event.deliveredTurn, 0);
+    assert.ok(event.deliveryId);
+    const receipt = readTerminalDelivery(fx.home, event.deliveryId);
+    assert.equal(receipt.status, "delivered");
+    assert.equal(receipt.deliveredAt, event.deliveredAt);
+    assert.equal(receipt.deliveredTurn, event.deliveredTurn);
+  }
+});
+
+test("an intervening task splits a resident backlog even when the selection switches back", async t => {
+  const fx = fixture(t);
+  const a = await fx.create();
+  const b = await fx.create();
+  const target = fx.activeOwner(a).terminalId;
+  assert.equal(fx.activeOwner(b).terminalId, target);
+  fx.change(target, { status: "working" });
+  const ids = [];
+  for (const [task, message] of [[a, "first"], [b, "interrupt"], [a, "third"], [a, "fourth"]] as const) {
+    await useTaskContext(fx.home, target, task.id);
+    const event = (await fx.followup(task.id, message)).timeline.at(-1);
+    assert.equal(event.delivery, "queued");
+    ids.push(event.id);
+  }
+  fx.change(target, { status: "idle" });
+  await eventually(() => [a, b].every(task => readTask(fx.home, task.id).timeline.every(event =>
+    event.kind !== "message" || event.delivery === "delivered")));
+  assert.deepEqual(fx.sends().map(({ text }) => [...text.matchAll(/event_id=([\w.-]+)/g)].map(match => match[1])),
+    [[ids[0]], [ids[1]], [ids[2], ids[3]]]);
+});
+
+test("closing tasks releases their waiting followers and head even while the Owner stays busy", async t => {
+  const fx = fixture(t);
+  const first = await fx.create();
+  const second = await fx.create();
+  const target = fx.activeOwner(first).terminalId;
+  fx.change(target, { status: "working" });
+  const queue = async (task: typeof first) => {
+    await useTaskContext(fx.home, target, task.id);
+    const event = (await fx.followup(task.id, "waiting")).timeline.at(-1);
+    assert.equal(event.delivery, "queued");
+    return () => readTerminalDelivery(fx.home, event.deliveryId).status;
+  };
+  const close = (task: typeof first) => fx.cliOnline(["task", "done", "--task-id", task.id, "--json"], fx.ownerEnv(task));
+  const head = await queue(first);
+  const follower = await queue(second);
+  try {
+    await close(second);
+    await eventually(() => follower() === "fatal");
+    assert.equal(head(), "queued");
+    await close(first);
+    await eventually(() => head() === "fatal");
+    assert.ok(!pendingTerminalDeliveries([fx.home]).targets.has(target));
+  } finally { fx.change(target, { status: "idle" }); }
+  assert.equal(fx.sends().length, 0);
+});
+
+test("an ambiguous batch is settled once for all members and never replayed", async t => {
+  const fx = fixture(t);
+  const task = await fx.create("router");
+  const target = fx.activeOwner(task).terminalId;
+  fx.change(target, { status: "working", dropSendReceipt: true });
+  await Promise.all(["uncertain one", "uncertain two"].map(message => fx.followup(task.id, message)));
+  const messages = () => readTask(fx.home, task.id).timeline.filter(event => event.kind === "message");
+  assert.equal(messages().length, 2);
+  fx.change(target, { status: "idle" });
+  await eventually(() => messages().every(event => event.delivery === "unknown" && event.deliveryId &&
+    readTerminalDelivery(fx.home, event.deliveryId).status === "unknown"));
+  fx.change(target, { dropSendReceipt: false });
+  await fx.followup(task.id, "next input");
+  await eventually(() => messages().at(-1)?.delivery === "delivered");
+  assert.deepEqual(messages().map(event => event.delivery), ["unknown", "unknown", "delivered"]);
+  assert.equal(fx.sends().length, 2);
+  assert.match(fx.sends()[0].text, /batch_size=2/);
+  assert.match(fx.sends()[1].text, /next input$/);
+});
+
 test("probe failure, blocked and ambiguous sends keep the existing Owner", async t => {
   const fx = fixture(t);
   const task = await fx.create("router");
@@ -246,6 +390,25 @@ test("concurrent follow-ups recover a missing Owner once and retry requires conf
   assert.equal(launches, 2);
 });
 
+test("an exited Owner releases an in-flight draft and queued follow-ups without replay", async t => {
+  const fx = fixture(t);
+  const task = await fx.create();
+  const target = fx.activeOwner(task).terminalId;
+  const draftFile = join(fx.root, "draft");
+  writeFileSync(draftFile, "typing");
+  fx.change(target, { status: "idle", draftFile });
+  try {
+    const first = (await fx.followup(task.id, "draft")).timeline.at(-1);
+    await eventually(() => fx.fake.logs().some(log => log.cmd === "send"));
+    const second = (await fx.followup(task.id, "waiting")).timeline.at(-1);
+    fx.change(target, { state: "finished" });
+    await eventually(() => readTerminalDelivery(fx.home, first.deliveryId).status === "unknown");
+    await eventually(() => readTerminalDelivery(fx.home, second.deliveryId).status === "fatal");
+    assert.equal(fx.fake.logs().filter(log => log.cmd === "send").length, 1);
+    assert.equal(fx.sends().length, 0);
+  } finally { rmSync(draftFile); }
+});
+
 test("forced handoff preserves later events and prevents a waiting send to the old Owner", async t => {
   const fx = fixture(t);
   const task = await fx.create("router");
@@ -264,11 +427,12 @@ test("forced handoff preserves later events and prevents a waiting send to the o
   ], fx.ownerEnv(task));
   assert.equal(successor.ownerEpoch, 2);
   const next = await fx.followup(task.id, "next");
+  await eventually(() => readTerminalDelivery(fx.home, draft.deliveryId).status === "unknown");
+  await eventually(() => readTerminalDelivery(fx.home, queued.deliveryId).status === "fatal");
   rmSync(draftFile);
   fx.change(target, { status: "idle" });
-  await eventually(() => [draft, queued].every(event => readTerminalDelivery(fx.home, event.deliveryId).status !== "queued"));
   assert.deepEqual(readTask(fx.home, task.id), next);
-  assert.deepEqual(fx.sends().filter(entry => entry.target === target).map(entry => entry.text.split(" | ").at(-1)), ["draft"]);
+  assert.equal(fx.sends().filter(entry => entry.target === target).length, 0);
   assert.equal(fx.sends().filter(entry => entry.target === fx.activeOwner(successor).terminalId).length, 1);
 });
 
@@ -286,10 +450,14 @@ test("overlapping draft follow-ups retain individual receipts and show queued id
     const queued = readTask(fx.home, task.id).timeline.filter(event => event.kind === "message");
     assert.equal(queued.length, messages.length);
     assert.equal(new Set(queued.map(event => event.deliveryId)).size, messages.length);
+    const now = Date.now;
+    t.mock.method(Date, "now", () => now() + 11 * 60_000);
     const shown = fx.cli(["task", "show", task.id, "--home", fx.home]);
     assert.equal(shown.status, 0, shown.stderr);
     for (const event of queued) {
       assert.equal(event.delivery, "queued");
+      assert.ok(event.deliveryId);
+      assert.equal(readTerminalDelivery(fx.home, event.deliveryId).status, "queued");
       assert.ok(shown.stdout.includes(`delivery=queued id=${event.deliveryId}`), shown.stdout);
     }
   } finally {
@@ -297,6 +465,9 @@ test("overlapping draft follow-ups retain individual receipts and show queued id
   }
   await eventually(() => readTask(fx.home, task.id).timeline.filter(event =>
     event.kind === "message" && event.delivery === "delivered").length === messages.length);
-  assert.deepEqual(fx.sends().map(entry => entry.text.split(" | ").at(-1)).sort(), messages);
+  const delivered = readTask(fx.home, task.id).timeline.filter(event => event.kind === "message");
+  const received = fx.sends().flatMap(entry => [...entry.text.matchAll(/event_id=([\w.-]+) \| (alpha|beta|gamma)/g)]
+    .map(match => [match[1], match[2]]));
+  assert.deepEqual(received, delivered.map(event => [event.id, event.text]));
   assert.equal(fx.launches(), launches);
 });

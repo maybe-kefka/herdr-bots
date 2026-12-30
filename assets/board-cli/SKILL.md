@@ -13,7 +13,7 @@ Confirm the workspace and get explicit consent before adding Handlers. Use `boar
 
 - Inspect `board task show --task-id <id> --json` for the current Owner, Timeline and file paths. Agents see their own Tasks by default. Use `board task ls --all` for all Owners.
 - A `taskHandler` declares a `resident` or `per-task` session and capabilities. Check `board task handlers --json` for `workspaces[]`, `defaultWorkspace` first. Prefer the target's `ownHandlers`, then `defaultFallbackHandlers`.
-- Create with `board task create --title "..." --handler <name> [--workspace <source>] [--cwd <target>]`. Select `router` explicitly for triage. Borrowed handlers run in fresh terminals at the target.
+- Create with `board task create --title "..." --handler <name> [--workspace <source>] [--cwd <target>]`. Select `router` explicitly for triage. Create and handoff reuse residents by Handler, source and cwd, including borrowed sessions. Use `--target-terminal-id <id>` for an exact match or `--start-new` for a fresh terminal.
 - On `[TASK_DIGEST]`, resident Owners select each Task with `board task use <id>`. Read the unread events. Reading leaves responses pending. Inspect with `board task use`, reset with `board task use --clear`. A digest or cross-Task delivery makes the selection stale. Reselect or pass `--task-id <id>` for one call.
 
 ## As current Owner

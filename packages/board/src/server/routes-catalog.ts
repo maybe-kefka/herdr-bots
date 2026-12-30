@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { existsSync, statSync } from "node:fs";
-import { collectWorkspaceCatalog, scanTaskHandlers } from "../store/index.js";
+import { collectWorkspaceCatalog, scanTaskHandlers, withResidentInstances } from "../store/index.js";
 import { TASK_HANDLERS_PATH } from "@herdr-bots/protocol/task-handlers";
 import { resolveCatalogHome, WORKSPACE_CATALOG_PATH } from "./catalog.js";
 import { sendJson } from "./http.js";
@@ -17,10 +17,8 @@ export abstract class BoardServerCatalogRoutes extends BoardServerArtifactRoutes
         return true;
       }
       const snapshot = this.registry.snapshot();
-      sendJson(res, 200, scanTaskHandlers({
-        defaultWorkspace: snapshot.defaultWorkspace,
-        workspaces: snapshot.workspaces,
-      }));
+      const catalog = scanTaskHandlers(snapshot);
+      sendJson(res, 200, withResidentInstances(this.home, catalog, this.terminalSnapshot.terminals));
       return true;
     }
     if (pathname !== WORKSPACE_CATALOG_PATH) return false;

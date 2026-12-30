@@ -152,16 +152,9 @@ export function RichTaskComposer({ draft, disabled, followup }: ComposerProps) {
   const id = followup ? "task-followup" : "task-prompt";
   const placeholder = !followup ? "补充背景、验收标准或需要查看的内容…"
     : followup.isDone ? "任务已结单，发送新消息将重新打开…" : `发给当前 Owner (${followup.ownerLabel})…`;
-  const notes = (
-    <>
-      {draft.error && (
-        <p role="alert" id={`${id}-error`} data-task-publish-error={followup ? undefined : "true"}
-          class="text-[12px] break-all text-danger">{draft.error}</p>
-      )}
-      <p class="text-[11.5px] text-muted">
-        {followup ? "Enter 发送 · Shift + Enter 换行" : `支持 Ctrl+V 粘贴截图或拖入文件 · 最多 ${MAX_TASK_ATTACHMENTS} 个，单个 ≤5 MiB，合计 ≤8 MiB`}
-      </p>
-    </>
+  const error = draft.error && (
+    <p role="alert" id={`${id}-error`} data-task-publish-error={followup ? undefined : "true"}
+      class={`text-[12px] break-all text-danger ${followup ? "px-3 pb-2" : ""}`}>{draft.error}</p>
   );
   return (
     <div class="flex min-w-0 flex-col gap-1">
@@ -207,16 +200,23 @@ export function RichTaskComposer({ draft, disabled, followup }: ComposerProps) {
           <AttachmentStrip draft={draft} busy={busy} />
           {followup ? (
             <button type="button" data-task-followup-submit="true" class={`${BTN_BASE} ${BTN_SM} ${BTN_PRIMARY} h-8 shrink-0`}
-              disabled={!canSend} onClick={() => { if (canSend) followup.onSend(); }}>
+              title="Enter 发送 · Shift + Enter 换行" disabled={!canSend} onClick={() => { if (canSend) followup.onSend(); }}>
               <Icon name="send" size={15} />{disabled ? "发送中…" : followup.isDone ? "重新打开" : "发送"}
             </button>
           ) : count > 0 && (
             <span class="shrink-0 px-1 font-mono text-[11px] text-muted tabular-nums">{count}/{MAX_TASK_ATTACHMENTS}</span>
           )}
         </div>
-        {followup && <div class="flex flex-col gap-1 px-3 pb-2">{notes}</div>}
+        {followup && error}
       </div>
-      {!followup && notes}
+      {!followup && (
+        <>
+          {error}
+          <p class="text-[11.5px] text-muted">
+            支持 Ctrl+V 粘贴截图或拖入文件 · 最多 {MAX_TASK_ATTACHMENTS} 个，单个 ≤5 MiB，合计 ≤8 MiB
+          </p>
+        </>
+      )}
     </div>
   );
 }

@@ -1,13 +1,15 @@
 import { spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync,
 } from "node:fs";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { isRecordValue } from "./client-parse.js";
-import { runTerminalSend, type TerminalOutcome, type TerminalPolicy } from "./terminal-send.js";
+import { acquireFileLock, isPidAlive } from "./file-lock.js";
+import { queueDeadline, runTerminalSend, type DeliveryWindow, type TerminalOutcome, type TerminalPolicy } from "./terminal-send.js";
 
+export { acquireFileLock } from "./file-lock.js";
 export {
   inspectTerminal, runTerminalSend, type SendOptions, type TerminalInspection, type TerminalOutcome, type TerminalPolicy,
 } from "./terminal-send.js";
@@ -16,6 +18,7 @@ export type TerminalReceipt = TerminalOutcome & { id: string; confirmation?: unk
 export type TerminalDelivery = TerminalReceipt | { id: string; status: "queued"; target: string };
 
 interface DeliveryRequest {
+  entry: string;
   target: string;
   sender?: string;
   pinned?: boolean;
@@ -25,27 +28,32 @@ interface DeliveryRequest {
 
 interface Submission extends DeliveryRequest {
   home: string;
-  entry: string;
   id?: string;
   waitMs?: number;
+  /** Apply timeoutMs per send instead of expiring the queue while waiting for readiness. */
+  waitForReady?: boolean;
   timeoutMs?: number;
   env?: NodeJS.ProcessEnv;
 }
 
-interface Journal {
+type Journal = DeliveryWindow & {
   target: string;
   sender?: string;
-  deadline: number;
   pid?: number;
   sending: boolean;
   finished?: boolean;
-}
+};
 
 const DEFAULT_TIMEOUT = 10 * 60_000;
+// hc send waits internally for a draft to clear. Bound that one attempt independently of queue time.
+const DRAFT_SEND_TIMEOUT_MS = 60 * 60_000;
 const RETENTION = 24 * 60 * 60_000;
 const RECEIPT_GRACE = 2000;
 const FOREGROUND_WAIT_MS = 400;
 const RECEIPT_POLL_MS = 10;
+const QUEUE_LOCK_TIMEOUT_MS = 5000;
+const QUEUE_POLL_MS = 50;
+const REVALIDATE_MS = 1000;
 const ID = /^[a-zA-Z0-9_-]{1,100}$/;
 
 function deliveryRoot(home: string): string {
@@ -71,9 +79,80 @@ function read<T>(dir: string, file: string): T | null {
   try { return JSON.parse(readFileSync(join(dir, file), "utf8")); } catch { return null; }
 }
 
-function alive(pid: number) {
-  try { process.kill(pid, 0); return true; }
-  catch (error) { return !isRecordValue(error) || error.code !== "ESRCH"; }
+// Serialize publication and claims. Probes, sends and receipt confirmation run outside the lock.
+function targetQueue(home: string, target: string) {
+  const root = deliveryRoot(home);
+  const name = `.queue-${createHash("sha256").update(target).digest("hex")}.json`;
+  const path = join(root, name);
+  function ids(): string[] {
+    try { return JSON.parse(readFileSync(path, "utf8")); }
+    catch (error) {
+      if (isRecordValue(error) && error.code === "ENOENT") return [];
+      throw error;
+    }
+  }
+  function pending(id: string) {
+    const state = read<Journal>(directory(home, id), "state.json");
+    if (!state || state.finished) return false;
+    return state.pid ? isPidAlive(state.pid) : "deadline" in state && Date.now() < state.deadline;
+  }
+  function locked<T>(run: () => T): T {
+    const signal = new Int32Array(new SharedArrayBuffer(4));
+    const until = Date.now() + QUEUE_LOCK_TIMEOUT_MS;
+    for (;;) {
+      const release = acquireFileLock(`${path}.lock`);
+      if (release) {
+        try { return run(); } finally { release(); }
+      }
+      if (Date.now() >= until) throw new Error("Timed out updating terminal delivery queue");
+      Atomics.wait(signal, 0, 0, RECEIPT_POLL_MS);
+    }
+  }
+  function update(append?: () => string | undefined) {
+    locked(() => {
+      const queue = ids().filter(pending);
+      const id = append?.();
+      if (id) queue.push(id);
+      if (queue.length) write(root, name, queue);
+      else rmSync(path, { force: true });
+    });
+  }
+  async function claim(id: string, canSend: HolderOptions["canSend"]) {
+    // The publisher records the child PID and its position before releasing the lock.
+    let queue = locked(ids);
+    const dir = directory(home, id);
+    const state = read<Journal>(dir, "state.json");
+    if (!state) return false;
+    let nextCheck = 0;
+    const deadline = queueDeadline(state);
+    while (queue.includes(id)) {
+      const head = queue.find(pending);
+      if (!head) return false;
+      let cancelled = false;
+      if (head !== id && "sendTimeoutMs" in state && canSend && Date.now() >= nextCheck) {
+        nextCheck = Date.now() + REVALIDATE_MS;
+        const request = read<DeliveryRequest>(dir, "request.json");
+        if (request) cancelled = !canSend(target, request.context);
+      }
+      if (head === id || cancelled || Date.now() >= deadline) {
+        // Cancellation, expiry and batch preparation compete for the same exclusive claim.
+        const claimed = locked(() => {
+          if (!existsSync(join(dir, "request.json"))) return false;
+          renameSync(join(dir, "request.json"), join(dir, "claimed.json"));
+          return true;
+        });
+        if (claimed) return { cancelled };
+        if (head === id) return false;
+      }
+      await delay(QUEUE_POLL_MS);
+      queue = ids();
+    }
+    return false;
+  }
+  function prepare(head: Member, options: HolderOptions) {
+    return locked(() => prepareBatch(head, ids(), options));
+  }
+  return { update, claim, prepare };
 }
 
 // A separate journal survives a missing receipt. After the send boundary, silence is ambiguous.
@@ -82,7 +161,7 @@ export function readTerminalDelivery(home: string, id: string): TerminalDelivery
   const state = read<Journal>(dir, "state.json");
   const receipt = read<TerminalReceipt>(dir, "receipt.json");
   if (receipt?.id === id) return receipt;
-  if (state && !state.finished && Date.now() < state.deadline + RECEIPT_GRACE && (!state.pid || alive(state.pid))) {
+  if (state && !state.finished && Date.now() < queueDeadline(state) + RECEIPT_GRACE && (!state.pid || isPidAlive(state.pid))) {
     return { id, status: "queued", target: state.target };
   }
   // The holder can exit between reading the journal and checking its pid.
@@ -147,7 +226,10 @@ export function cleanupTerminalDeliveries(home: string, now = Date.now()): void 
     try {
       if (statSync(dir).mtimeMs > now - RETENTION) continue;
       const state = read<Journal>(dir, "state.json");
-      if (state && !state.finished && (state.deadline > now || (state.pid && alive(state.pid)))) continue;
+      if (state && !state.finished) {
+        if ("deadline" in state && state.deadline > now) continue;
+        if (state.pid && isPidAlive(state.pid)) continue;
+      }
       for (const file of ["request.json", "claimed.json", "state.json", "receipt.json"]) {
         rmSync(join(dir, file), { force: true });
       }
@@ -175,26 +257,88 @@ function publishRequest(dir: string, request: DeliveryRequest, deadline: number)
 export function submitTerminalDelivery(options: Submission): TerminalDelivery {
   const { home, entry, id = randomUUID(), env, waitMs, target, message, context } = options;
   const dir = directory(home, id);
-  const timeout = options.timeoutMs ?? DEFAULT_TIMEOUT;
-  const deadline = Date.now() + (Number.isFinite(timeout) ? Math.max(0, timeout) : DEFAULT_TIMEOUT);
-  const request = { target, sender: options.sender, pinned: options.pinned, message, context };
+  const fallback = options.waitForReady ? DRAFT_SEND_TIMEOUT_MS : DEFAULT_TIMEOUT;
+  const timeout = options.timeoutMs ?? fallback;
+  const budget = Number.isFinite(timeout) ? Math.max(0, timeout) : fallback;
+  const deadline = Date.now() + budget;
+  const request = { entry, target, sender: options.sender, pinned: options.pinned, message, context };
   const receipt = () => waitMs === 0 ? readTerminalDelivery(home, id) : waitForTerminalDelivery(home, id, waitMs);
-  if (!publishRequest(dir, request, deadline)) return receipt();
-  const child = spawn(process.execPath, [entry, "--internal-terminal-deliver", resolve(home), id], {
-    detached: true, stdio: "ignore", env: env ?? process.env,
-  });
-  child.once("error", () => { /* spawn failure has no pid */ });
-  child.unref();
-  if (!child.pid) {
-    write(dir, "state.json", { target, deadline, sending: false, finished: true });
+  targetQueue(home, target).update(() => {
+    if (!publishRequest(dir, request, deadline)) return;
+    const child = spawn(process.execPath, [entry, "--internal-terminal-deliver", resolve(home), id], {
+      detached: true, stdio: "ignore", env: env ?? process.env,
+    });
+    child.once("error", () => { /* spawn failure has no pid */ });
+    child.unref();
+    write(dir, "state.json", {
+      target, sender: options.sender, ...(options.waitForReady ? { sendTimeoutMs: budget } : { deadline }),
+      pid: child.pid, sending: false, finished: !child.pid,
+    });
+    if (child.pid) return id;
     rmSync(join(dir, "request.json"), { force: true });
-  }
+  });
   return receipt();
+}
+
+export interface QueuedDelivery {
+  readonly id: string;
+  readonly target: string;
+  readonly context?: unknown;
+  readonly message: string;
+}
+
+interface DeliveryBatch {
+  count: number;
+  message: string;
+  confirm: (result: TerminalReceipt) => Promise<void>;
+}
+
+interface Member {
+  id: string;
+  dir: string;
+  state: Journal;
+  request: DeliveryRequest;
+}
+
+function compatibleWindow(head: DeliveryWindow, follower: DeliveryWindow): boolean {
+  if ("sendTimeoutMs" in head) return "sendTimeoutMs" in follower && follower.sendTimeoutMs === head.sendTimeoutMs;
+  return "deadline" in follower && follower.deadline >= head.deadline && follower.deadline > Date.now();
+}
+
+// The head owns the lane until every member has a receipt. A refused send releases
+// its suffix so the next ready probe can select a fresh prefix.
+function prepareBatch(head: Member, ids: string[], options: HolderOptions) {
+  const offset = ids.indexOf(head.id);
+  if (!options.prepareBatch || offset < 0) return;
+  const members = [head];
+  for (const id of ids.slice(offset + 1)) {
+    const dir = directory(options.home, id);
+    const state = read<Journal>(dir, "state.json");
+    const request = read<DeliveryRequest>(dir, "request.json");
+    if (!state || state.finished || state.sending || !state.pid || !isPidAlive(state.pid)
+      || !compatibleWindow(head.state, state)
+      || !request || request.entry !== head.request.entry || request.target !== head.request.target
+      || request.pinned !== head.request.pinned) break;
+    members.push({ id, dir, state, request });
+  }
+  if (members.length < 2) return;
+  const batch = options.prepareBatch(members.map(({ id, request: { target, context, message } }) => ({
+    id, target, context, message,
+  })));
+  if (!batch) return;
+  if (!Number.isInteger(batch.count) || batch.count < 2 || batch.count > members.length) {
+    throw new Error("Invalid terminal delivery batch size");
+  }
+  const followers = members.slice(1, batch.count);
+  for (const { dir } of followers) renameSync(join(dir, "request.json"), join(dir, "claimed.json"));
+  return { ...batch, followers };
 }
 
 export interface HolderOptions {
   home: string;
   id: string;
+  /** At a ready probe, validate and combine a consecutive prefix, including the guarded head. */
+  prepareBatch?: (requests: readonly QueuedDelivery[]) => DeliveryBatch | undefined;
   confirm?: (result: TerminalReceipt, context: unknown) => unknown;
   canSend?: (target: string, context: unknown) => boolean;
 }
@@ -202,33 +346,53 @@ export interface HolderOptions {
 export async function runTerminalDeliveryHolder(options: HolderOptions & TerminalPolicy): Promise<void> {
   const { home, id, confirm, canSend, infrastructureKind } = options;
   const dir = directory(home, id);
-  // Only the process that consumes the original request can ever enter hc send.
-  try { renameSync(join(dir, "request.json"), join(dir, "claimed.json")); }
-  catch (error) {
-    if (isRecordValue(error) && error.code === "ENOENT") return;
-    throw error;
-  }
+  const initial = read<Journal>(dir, "state.json");
+  if (!initial) return;
+  const queue = targetQueue(home, initial.target);
+  const claim = await queue.claim(id, canSend);
+  if (!claim) return;
   const request = read<DeliveryRequest>(dir, "claimed.json");
   const state = read<Journal>(dir, "state.json");
   if (!request || !state) throw new Error("Incomplete terminal delivery");
   state.pid = process.pid;
   write(dir, "state.json", state);
+  const head = { id, dir, state, request };
+  let batch: ReturnType<typeof prepareBatch>;
   try {
-    const outcome = await runTerminalSend({ ...request, deadline: state.deadline }, {
+    const outcome: TerminalOutcome = claim.cancelled ? {
+      status: "fatal", target: state.target, reason: "invalid_target", error: "Delivery target is no longer current",
+    } : await runTerminalSend({ ...request, ...state }, {
       infrastructureKind,
       canSend: target => canSend?.(target, request.context) ?? true,
+      prepareMessage(target) {
+        if (options.prepareBatch && target === request.target) batch = queue.prepare(head, options);
+        return batch?.message ?? request.message;
+      },
       onSending(target, sending) {
+        for (const member of batch?.followers ?? []) {
+          write(member.dir, "state.json", sending ? { ...member.state, pid: process.pid, sending } : member.state);
+          if (!sending) renameSync(join(member.dir, "claimed.json"), join(member.dir, "request.json"));
+        }
+        if (!sending) batch = undefined;
         state.target = target;
         state.sending = sending;
         write(dir, "state.json", state);
       },
     });
     const result: TerminalReceipt = { id, ...outcome };
-    try { result.confirmation = await confirm?.(result, request.context); }
-    finally { write(dir, "receipt.json", result); }
+    try {
+      if (batch) await batch.confirm(result);
+      else result.confirmation = await confirm?.(result, request.context);
+    } finally {
+      for (const member of batch?.followers ?? []) write(member.dir, "receipt.json", { ...result, id: member.id });
+      write(dir, "receipt.json", result);
+    }
   } finally {
-    write(dir, "state.json", { ...state, finished: true });
-    rmSync(join(dir, "claimed.json"), { force: true });
+    for (const member of [...(batch?.followers ?? []), head]) {
+      write(member.dir, "state.json", { ...member.state, sending: state.sending, finished: true });
+      rmSync(join(member.dir, "claimed.json"), { force: true });
+    }
+    queue.update();
     cleanupTerminalDeliveries(home);
   }
 }

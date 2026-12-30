@@ -3,14 +3,12 @@ import {
   BTN_BASE, BTN_DEFAULT, BTN_GHOST, BTN_PRIMARY, BTN_SM, FIELD_CONTROL, FIELD_CONTROL_BASE,
 } from "../../shared/ui/classes.js";
 import { Icon } from "../../shared/ui/Icon.js";
-import {
-  createBoardTask, fetchTaskHandlerCatalog, type TaskHandlerCatalogPayload,
-} from "../../shared/api/endpoints.js";
+import { createBoardTask } from "../../shared/api/endpoints.js";
 import { loadUiPreference, saveUiPreference } from "../../shared/lib/ui-persistence.js";
-import { handlerKey } from "../../entities/task/model.js";
-import type { TaskHandlerEntry, TaskRecord } from "../../entities/task/types.js";
+import { HandlerPicker } from "../../entities/task/HandlerPicker.js";
+import { choiceKey, handlerRequest, useHandlerPicker } from "../../entities/task/handler-choice.js";
+import type { TaskRecord } from "../../entities/task/types.js";
 import { RichTaskComposer, useTaskComposer } from "../../shared/ui/RichTaskComposer.js";
-import { HandlerPicker } from "./HandlerPicker.js";
 
 const BACKDROP = "fixed inset-0 z-[60] flex items-center justify-center bg-[rgba(15,23,42,0.38)] p-4";
 const CARD = "relative z-[61] flex max-h-[88vh] w-[min(620px,94vw)] flex-col overflow-hidden rounded-[14px] border border-hairline bg-surface shadow-float";
@@ -28,35 +26,12 @@ export function PublishTaskModal({
   onCreated: (task: TaskRecord) => void;
   onToast: (message: string, kind?: "ok" | "error") => void;
 }) {
-  const [catalog, setCatalog] = useState<TaskHandlerCatalogPayload | null>(null);
-  const [catalogLoading, setCatalogLoading] = useState(true);
-  const [catalogError, setCatalogError] = useState<string | null>(null);
-  const [selectedHandler, setSelectedHandler] = useState<TaskHandlerEntry | null>(null);
+  const picker = useHandlerPicker(loadUiPreference(LAST_HANDLER));
+  const { selected, loading } = picker;
   const [title, setTitle] = useState("");
   const draft = useTaskComposer();
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-
-  const reloadCatalog = () => {
-    setCatalogLoading(true);
-    setCatalogError(null);
-    fetchTaskHandlerCatalog().then(payload => {
-      const entries = payload.workspaces.flatMap(group => group.ownHandlers);
-      const preferred = selectedHandler ? handlerKey(selectedHandler) : loadUiPreference(LAST_HANDLER);
-      setSelectedHandler(entries.find(entry => handlerKey(entry) === preferred) ?? entries[0] ?? null);
-      setCatalog(payload);
-    }).catch(reason => {
-      setCatalog(null);
-      setSelectedHandler(null);
-      setCatalogError(reason instanceof Error ? reason.message : String(reason));
-    }).finally(() => {
-      setCatalogLoading(false);
-    });
-  };
-
-  useEffect(() => {
-    reloadCatalog();
-  }, []);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -69,7 +44,7 @@ export function PublishTaskModal({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [onClose]);
 
-  const canSubmit = !submitting && !draft.reading && !catalogLoading && !!selectedHandler;
+  const canSubmit = !submitting && !draft.reading && !loading && !!selected;
 
   const submit = async () => {
     if (!canSubmit) return;
@@ -84,11 +59,11 @@ export function PublishTaskModal({
       const task = await createBoardTask({
         title: trimmedTitle,
         prompt: draft.text.trim(),
-        handler: selectedHandler.name,
-        workspace: selectedHandler.workspace,
+        handler: selected.entry.name,
+        ...handlerRequest(selected),
         ...(draft.attachments.length ? { attachments: draft.attachments } : {}),
       });
-      saveUiPreference(LAST_HANDLER, handlerKey(selectedHandler));
+      if (!selected.terminalId) saveUiPreference(LAST_HANDLER, choiceKey(selected));
       onCreated(task);
       onClose();
       onToast("已发布任务");
@@ -122,17 +97,10 @@ export function PublishTaskModal({
         </header>
         <div class="min-h-0 flex-1 overflow-y-auto px-5 py-4">
           <fieldset disabled={submitting} class="m-0 flex min-w-0 flex-col gap-3.5 border-0 p-0">
-          <HandlerPicker
-            catalog={catalog}
-            loading={catalogLoading}
-            error={catalogError}
-            selected={selectedHandler}
-            onSelect={entry => {
-              setSelectedHandler(entry);
-              if (entry) saveUiPreference(LAST_HANDLER, handlerKey(entry));
-            }}
-            onReload={reloadCatalog}
-          />
+          <HandlerPicker {...picker} onSelect={choice => {
+            picker.onSelect(choice);
+            if (!choice.terminalId) saveUiPreference(LAST_HANDLER, choiceKey(choice));
+          }} />
           <label class={FIELD_LABEL}>
             <span>标题</span>
             <input

@@ -5,7 +5,7 @@ import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { emptyTranscript } from "@herdr-bots/bots/types";
-import { readBoardServerInfo } from "@herdr-bots/board/store";
+import { bindTaskWorker, createTaskRecord, readBoardServerInfo, readTask } from "@herdr-bots/board/store";
 import { createSessionProvider, initBot } from "@herdr-bots/board/runner";
 import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
 import { attachTestEnv, fixture, onBoardCleanup, request, startController, waitFor } from "./support/board-server.ts";
@@ -36,7 +36,15 @@ test("Board resolves a registered workspace's observable adapter and revalidates
     };
   `);
   const fake = installFakeHc(root);
-  const labels = { kind: "agent", "bots.home": workspace, "bots.cli": "sample", "bots.launch_id": id };
+  const task = createTaskRecord({
+    home, workspace: home, cwd: home, title: "Observe", source: "board",
+    owner: { name: "router", workspace: home, session: "per-task", terminalId: "t-owner" },
+  });
+  bindTaskWorker({
+    home, taskId: task.id, name: "helper", workspace, ownerEpoch: 1, reportToTerminalId: "t-owner",
+    terminalId: "t-sample", kind: "bot",
+  });
+  const labels = { kind: "agent", task: task.id, bot: "helper", "bots.home": workspace, "bots.cli": "sample", "bots.launch_id": id };
   fake.update(state => {
     const terminal = { address: "t-sample", state: "live", cwd: home, argv: ["sample"], created_ms: 123, status: { app: "sample" }, labels };
     state.terminals.push(terminal, { ...terminal, address: "t-external", labels: { ...labels, kind: "shell" } },
@@ -67,6 +75,11 @@ test("Board resolves a registered workspace's observable adapter and revalidates
   assert.equal(large.entries[0].text.length, 24_000);
   writeFileSync(file, `${id}\nsecond`);
   assert.equal((await read()).entries[0].text, "second");
+  await waitFor(async () => readTask(home, task.id).roles[1].trace, Boolean);
+  fake.update(state => { state.terminals = state.terminals.filter(entry => entry.address !== "t-sample"); });
+  const replay = await waitFor(() => request(info, `/api/terminals/transcript?id=t-sample&taskId=${task.id}`)
+    .then(response => response.json()), result => result.finished);
+  assert.equal(replay.entries[0].text, "second");
   renameSync(file, file + ".old");
   writeFileSync(file, `${id}\nreplacement`);
   assert.deepEqual((await read()).entries, []);

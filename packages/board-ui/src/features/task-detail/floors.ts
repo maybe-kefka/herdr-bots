@@ -24,6 +24,7 @@ export interface TaskFloor {
   readonly outcome: TaskFloorOutcome;
   readonly epoch: number | null;
   readonly workerId: string | null;
+  readonly trace?: TaskWorkerRole["trace"];
 }
 
 export type TaskTimelineItem =
@@ -136,6 +137,7 @@ function workerFloor(task: TaskRecord, role: TaskWorkerRole): TaskFloor {
     outcome,
     epoch: null,
     workerId: role.id,
+    trace: isTeam ? role.trace : undefined,
   };
 }
 

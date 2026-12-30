@@ -2,14 +2,16 @@ import { setTimeout as delay } from "node:timers/promises";
 import { runtimeEntries } from "../config/runtime-entries.js";
 import {
   readTerminalDelivery, runTerminalDeliveryHolder, submitTerminalDelivery, waitForTerminalDelivery,
-  type TerminalReceipt,
+  type QueuedDelivery, type TerminalReceipt,
 } from "@herdr-bots/hc/delivery";
 import type { BoardItem } from "./types.js";
 import { boardItemDeliveryLock, isRecord } from "./paths.js";
 import { currentTaskOwner, isTaskId } from "@herdr-bots/protocol/tasks";
 import { readTaskOrNull } from "./task-storage.js";
 import { digestDeliveryId, invalidateTaskContext, needsTaskDigest } from "./task-context.js";
-import { canDeliverTaskEvent, confirmTaskDelivery, infrastructureKind, inspectOwnerTarget, type TaskDeliveryContext } from "./task-delivery.js";
+import {
+  canDeliverTaskEvent, confirmTaskDelivery, infrastructureKind, inspectOwnerTarget, prepareFollowups, type TaskDeliveryContext,
+} from "./task-delivery.js";
 import { acquireFileLock } from "./file-lock.js";
 import { readBoardItem, writeBoardItem, formatBoardReply } from "./items.js";
 
@@ -129,12 +131,23 @@ function parseDeliveryContext(raw: unknown): DeliveryContext | null {
   return raw.kind === "collab" ? { kind: "collab", context: raw } : null;
 }
 
+function taskPrefix(queue: readonly QueuedDelivery[]) {
+  const prefix = [];
+  for (const request of queue) {
+    const route = parseDeliveryContext(request.context);
+    if (route?.kind !== "task") break;
+    prefix.push({ ...request, context: route.context });
+  }
+  return prefix;
+}
+
 // The holder also settles offline answers when the submitting CLI has already exited.
 export async function runDeliveryHolder(
   home: string, deliveryId: string, confirm?: (result: TerminalReceipt, context: unknown) => unknown,
 ): Promise<void> {
   await runTerminalDeliveryHolder({
     home, id: deliveryId, infrastructureKind,
+    prepareBatch: queue => prepareFollowups(home, taskPrefix(queue)),
     canSend(target, raw) {
       const route = parseDeliveryContext(raw);
       if (!route) return false;

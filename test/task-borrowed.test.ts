@@ -90,7 +90,7 @@ test("packaged handoff --cwd resolves relative to the caller and rejects empty o
   assert.equal(fx.fake.readState().terminals.find((entry: any) => entry.address === owner.terminalId).cwd, realpathSync(fx.second));
 });
 
-test("resident terminals stay isolated in both directions, including repeat borrowing and handoff overrides", t => {
+test("resident reuse follows the execution directory for borrowed tasks and handoffs", t => {
   const fx = localFixture(t);
   const create = (handler: string, cwd: string) => {
     const result = fx.cli(["task", "create", "--home", fx.home, "--handler", handler, "--cwd", cwd, "--title", "Test reuse", "--json"]);
@@ -105,12 +105,12 @@ test("resident terminals stay isolated in both directions, including repeat borr
   assert.notEqual(terminal(native), terminal(first));
   const repeat = create("supervisor", fx.second);
   assert.notEqual(terminal(repeat), terminal(native));
-  assert.notEqual(terminal(repeat), terminal(first));
+  assert.equal(terminal(repeat), terminal(first));
   const original = create("router", fx.home);
   const result = fx.cli(["task", "handoff", "supervisor", "--cwd", fx.second, "--json"], fx.ownerEnv(original));
   assert.equal(result.status, 0, result.stderr);
   const handed = JSON.parse(result.stdout);
-  assert.equal(new Set([first, native, repeat, handed].map(terminal)).size, 4);
+  assert.equal(terminal(handed), terminal(first));
   assert.equal(terminal(create("supervisor", fx.home)), terminal(native));
 });
 

@@ -3,7 +3,7 @@ import { Toast, type ToastMessage } from "../shared/ui/Toast.js";
 import { itemKey, selectInboxBuckets } from "../entities/ask-item/model.js";
 import { isInboxView } from "../entities/ask-item/types.js";
 import type { BoardView, InboxView, WorkspaceTab } from "../entities/ask-item/types.js";
-import type { TaskFilter } from "../entities/task/types.js";
+import type { TaskFilter, TaskRecord } from "../entities/task/types.js";
 import { filterVisibleTerminals } from "../entities/terminal/model.js";
 import type { TerminalView as TerminalViewType } from "../entities/terminal/types.js";
 import type { CatalogTarget } from "../entities/workspace-catalog/types.js";
@@ -20,6 +20,21 @@ import { Sidebar } from "../widgets/sidebar/Sidebar.js";
 import { TerminalDrawer } from "../widgets/terminal-drawer/TerminalDrawer.js";
 import { BoardHeader } from "./ui/BoardHeader.js";
 import { BoardContent } from "./ui/BoardContent.js";
+
+function historicalTerminal(task: TaskRecord | undefined, address: string): TerminalViewType | null {
+  const node = task?.roles.flatMap(role => role.trace ?? []).find(entry => entry.terminalId === address);
+  if (!node) return null;
+  const labels: Record<string, string> = { kind: node.kind };
+  if (node.team) labels.team = node.team;
+  if (node.scope) labels.scope = node.scope;
+  if (node.role) labels.role = node.role;
+  if (node.runId) labels.run = node.runId;
+  return {
+    address, name: node.name, kind: node.kind, agent: node.cli, cwd: node.cwd, parent: node.parent, labels,
+    workspace: node.home, workspaceMatch: true, where: null, state: "finished", status: node.status,
+    group: "finished", exitCode: null, turn: null,
+  };
+}
 
 export function App() {
   const [selectedWorkspace, setSelectedWorkspace] = useState("all");
@@ -80,7 +95,7 @@ export function App() {
 
   const openTerminal = (idOrName: string | null) => {
     if (!idOrName) return;
-    const terminal = findSessionTerminal(idOrName, terminals);
+    const terminal = historicalTerminal(selectedTask, idOrName) ?? findSessionTerminal(idOrName, terminals);
     if (!terminal) {
       showToast(`终端 ${idOrName} 已退出或不在当前列表中`, "error");
       return;
@@ -149,7 +164,8 @@ export function App() {
   const selected = inInbox ? (listItems.find(item => itemKey(item) === selectedKey) ?? listItems[0] ?? null) : null;
   const selectedKeyActual = selected ? itemKey(selected) : null;
   const visibleTerminals = filterVisibleTerminals(terminals, "all", view === "terminals" ? scopeAll : false);
-  const selectedTerminal = selectedTerminalId ? terminals.find(terminal => terminal.address === selectedTerminalId) ?? null : null;
+  const currentTerminal = terminals.find(terminal => terminal.address === selectedTerminalId);
+  const selectedTerminal = currentTerminal ?? (selectedTerminalId && historicalTerminal(selectedTask, selectedTerminalId));
   const activeWorkspace = selectedWorkspace === "all" ? hostHome : selectedWorkspace;
 
   const linkedAskFor = (terminal: TerminalViewType): string | null => {
@@ -250,7 +266,8 @@ export function App() {
       </main>
       {selectedTerminal ? (
         <TerminalDrawer
-          key={selectedTerminal.address}
+          key={`${selectedTerminal.address}:${Boolean(currentTerminal)}`}
+          historical={!currentTerminal}
           terminal={selectedTerminal}
           linkedAskId={linkedAskFor(selectedTerminal)}
           onClose={() => setSelectedTerminalId(null)}

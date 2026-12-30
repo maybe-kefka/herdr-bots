@@ -9,7 +9,7 @@ import { commitTask, commitTaskWithResultAsync, withTaskLocks } from "./task-sto
 import { isRecord } from "./paths.js";
 import { digestDeliveryId, invalidateTaskContext, needsTaskDigest } from "./task-context.js";
 import { acquireFileLock } from "./file-lock.js";
-import { readTask, readTaskOrNull, taskStorePath, TaskStoreError } from "./tasks.js";
+import { readTask, readTaskOrNull, taskDirFor, taskStorePath, TaskStoreError } from "./tasks.js";
 
 const OWNER_PROBE_TIMEOUT_MS = 2500;
 
@@ -116,42 +116,88 @@ export async function commitOwnerChange(
   if (!delivery) return { kind: "task", task };
   const { eventId, target, message, env } = delivery;
   const context: TaskDeliveryContext = { ownerTaskId: task.id, eventId, ownerEpoch: task.ownerEpoch, target };
-  submitTerminalDelivery({ home, id: deliveryId, entry: runtimeEntries().boardEntry, target, message, env, context, waitMs: 0 });
+  const event = task.timeline.find(item => item.id === eventId);
+  submitTerminalDelivery({
+    home, id: deliveryId, entry: runtimeEntries().boardEntry, target, message, env, context, waitMs: 0,
+    waitForReady: event?.kind === "message" && event.channel === "user",
+  });
   return { kind: "delivery", deliveryId, context, source: delivery.source ?? "cli" };
 }
 
-function pendingEvent(task: TaskRecord, delivery: { id: string; target: string }, context: TaskDeliveryContext) {
+interface TaskDelivery {
+  id: string;
+  target: string;
+  context: TaskDeliveryContext;
+}
+
+// A receipt can arrive after closure. Match the queued attempt under the task lock even then.
+function queuedEvent(task: TaskRecord, { id, target, context }: TaskDelivery) {
   const owner = currentTaskOwner(task);
-  if (!delivery.id || task.ownerEpoch !== context.ownerEpoch || owner.terminalId !== delivery.target
-    || context.target !== delivery.target) return null;
+  if (!id || task.id !== context.ownerTaskId || task.ownerEpoch !== context.ownerEpoch
+    || owner.terminalId !== target || context.target !== target) return null;
   const event = task.timeline.find(item => item.id === context.eventId);
   if ((event?.kind !== "message" && event?.kind !== "owner") || event.epoch !== task.ownerEpoch
-    || event.terminalId !== delivery.target || event.delivery !== "queued" || event.deliveryId !== delivery.id) return null;
+    || event.terminalId !== target || event.delivery !== "queued" || event.deliveryId !== id) return null;
   if (event.kind === "message" && event.channel !== "user") return null;
   if (event.kind === "owner" && (event.action === "detached"
     || event.name !== owner.name || event.workspace !== owner.workspace)) return null;
   return event;
 }
 
-export function canDeliverTaskEvent(home: string, delivery: { id: string; target: string }, context: TaskDeliveryContext): boolean {
-  const task = readTaskOrNull(home, context.ownerTaskId);
-  return !!task && !!pendingEvent(task, delivery, context);
+function sendableEvent(task: TaskRecord, delivery: TaskDelivery) {
+  if (task.status === "done") return null;
+  const event = queuedEvent(task, delivery);
+  if (!event) return null;
+  // Reopening can keep both the Owner and epoch. Only new events may be sent.
+  const index = task.timeline.indexOf(event);
+  return task.timeline.some((item, i) => i > index && item.kind === "done") ? null : event;
 }
 
-export async function confirmTaskDelivery(home: string, result: TerminalReceipt, context: TaskDeliveryContext): Promise<void> {
-  if (context.target !== result.target) return;
+export function canDeliverTaskEvent(home: string, delivery: { id: string; target: string }, context: TaskDeliveryContext): boolean {
+  const task = readTaskOrNull(home, context.ownerTaskId);
+  return !!task && !!sendableEvent(task, { ...delivery, context });
+}
+
+export function prepareFollowups(home: string, queue: readonly (TaskDelivery & { message: string })[]) {
+  if (queue.length < 2) return;
+  const task = readTaskOrNull(home, queue[0].context.ownerTaskId);
+  if (!task) return;
+  const header = `[TASK_FOLLOWUP] | task=${task.id} | task_dir=${taskDirFor(home, task.id)} | `;
+  const parts: string[] = [];
+  for (const item of queue) {
+    const event = sendableEvent(task, item);
+    if (event?.kind !== "message" || !item.message.startsWith(`${header}event_id=${event.id} | `)) break;
+    parts.push(item.message.slice(header.length));
+  }
+  if (parts.length < 2) return;
+  const members = queue.slice(0, parts.length);
+  return {
+    count: members.length,
+    message: `${header}batch_size=${members.length} | ${parts.join("\n\n")}`,
+    confirm: (result: TerminalReceipt) => confirmTaskDeliveries(home, result, members),
+  };
+}
+
+export function confirmTaskDelivery(home: string, result: TerminalReceipt, context: TaskDeliveryContext): Promise<void> {
+  return confirmTaskDeliveries(home, result, [{ id: result.id, target: result.target, context }]);
+}
+
+async function confirmTaskDeliveries(home: string, result: TerminalReceipt, members: readonly TaskDelivery[]): Promise<void> {
+  const { id, context } = members[0];
+  if (id !== result.id || context.target !== result.target) return;
   const receipt = result.status === "delivered"
     ? { deliveredAt: result.deliveredAt ?? new Date().toISOString(), deliveredTurn: result.deliveredTurn } : {};
   await withTaskLocks(home, context.ownerTaskId, held => commitTask(home, context.ownerTaskId, task => {
-    const event = pendingEvent(task, result, context);
-    if (!event) return task;
+    const events = new Set<TaskRecord["timeline"][number] | null>(members.map(item => queuedEvent(task, item)));
+    if (events.has(null) || events.size !== members.length) return task;
+    const deliveryIds = new Set(members.map(item => item.id));
     if (result.status === "delivered") invalidateTaskContext(home, result.target, task.id);
     const delivery = result.status === "delivered" || result.status === "unknown" ? result.status : "failed";
     const error = result.status === "delivered" ? undefined : `${result.status}: ${result.error}`;
     // A follow-up that recovered a resident Owner carries both event IDs in one envelope.
-    const timeline: TaskRecord["timeline"] = task.timeline.map(item => item === event || (
+    const timeline: TaskRecord["timeline"] = task.timeline.map(item => events.has(item) || (
       item.kind === "owner" && item.action === "resumed" && item.epoch === task.ownerEpoch &&
-      item.terminalId === result.target && item.deliveryId === result.id && item.delivery === "queued"
+      item.terminalId === result.target && item.deliveryId && deliveryIds.has(item.deliveryId) && item.delivery === "queued"
     ) ? { ...item, delivery, error, ...receipt } : item);
     return { ...task, timeline, updatedAt: new Date().toISOString() };
   }, held));

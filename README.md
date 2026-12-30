@@ -48,7 +48,7 @@ node .agents/skills/herdr-bots/scripts/bots.mjs resolve implementer --home . --c
 - **看板**　`bots run` 和 `bots team run` 仅注入 `bots` 和 `bots-cli`。任务 Owner 与绑定 Worker 另有 `board` 和 `board-cli`。`board` 协作命令访问已运行的 Board，离线读写 `.herdr-bots/runtime/board/`。仅看板协作命令用 `--no-board`、`board: false` 或 `BOTS_NO_BOARD=1` 跳过发现与连接。断线先核实写入。用 `board --bg` 启动，纯 API/SSE 用 `board start --api-only`。
 - **任务派发**　Owner 用 `board task run <bot>` 或 `board task team <team>`，Worker 用 `board reply` 向启动者回报。验收后用 `board close` 回收终端。
 - **任务页**　`board web` 开任务流（Task Feed），`board tui` 进收件箱。`#task=<id>` 看说明和 Timeline，Markdown 超三行可展开。每帖可粘贴、拖放或选取 6 个附件（单个 ≤5 MiB，合计 ≤8 MiB），可只补图。
-- **处理器**　`board task handlers --json` 按工作区列 `taskHandler`，`defaultWorkspace` 在前。必选 Handler（含 router），同名用 `--workspace` 指明来源。可借用默认工作区的 Handler，用 `--cwd` 在目标目录独立启动，跟进和重试沿用。普通终端列全部任务，Agent 默认仅列本人，`board task ls --all` 查全部。
+- **处理器**　`board task handlers --json` 按工作区列 `taskHandler`，`defaultWorkspace` 在前。必选 Handler（含 router），同名用 `--workspace` 指明来源。`--cwd` 指定执行目录，跟进和重试沿用。常驻 Handler 按名称、来源和目录复用，借用时同样适用。发布和移交用 `--target-terminal-id` 选在线实例或 `--start-new` 新开。普通终端列全部任务，Agent 默认仅列本人，`board task ls --all` 查全部。
 - **Event Flow**　仅展示[已核实](skills/herdr-bots/references/adapters.md)的本任务步骤。点头像查跨任务摘要。工作区提供文件预览（SSE 刷新、ETag 缓存）、快捷启动预检和 Team 运行树。
 - **常驻 Owner**　同任务消息直达，空闲收到跨任务 `[TASK_DIGEST]` 后逐项 `board task use <id>` 切入并获取未读正文。查看用 `board task use`。独立征询可先 `board task use --clear`，或用 `board ask --no-task` 保留当前选择。异任务投递或简讯使上下文 stale，写前重选或用 `--task-id <id>` 单次指定。
 - **征询**　需用户选择、决策或确认时必须用 `board ask` 搭配 `--field` 或 `--spec`。独占 Owner 和当届运行中 Worker 继承 `$BOTS_TASK_ID`。Timeline 与收件箱共享答复，默认发给提问者。点收件箱的“查看任务”直达关联任务详情。

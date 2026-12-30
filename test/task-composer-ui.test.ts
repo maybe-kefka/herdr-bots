@@ -1,7 +1,38 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { createOfflineUi, waitFor } from "./support/offline-ui-harness.mjs";
-import { setupHandlers } from "./support/task-feed-ui.ts";
+import { api, setupHandlers, writeBot } from "./support/task-feed-ui.ts";
+
+test("follow-up shortcuts stay on send and reopen while validation errors appear below the draft", async t => {
+  const fixture = await createOfflineUi(t);
+  const { env, work } = fixture;
+  writeBot(work, "beta", { taskHandler: { session: "per-task", capabilities: ["review"] } });
+  const task = await api(fixture, "/api/tasks", { method: "POST", body: { title: "Follow-up", handler: "beta" } });
+  assert.equal(task.status, 200, task.text);
+  env.click(await waitFor("tasks", () => env.findByAttribute("data-nav-label", "任务")));
+  env.click(await waitFor("task card", () => env.findByAttribute("data-task-card", task.json.id)));
+  const input = await waitFor("draft", () => env.findByAttribute("data-task-followup-input", "true"));
+  const submit = () => env.findByAttribute("data-task-followup-submit", "true");
+  const hint = "Enter 发送 · Shift + Enter 换行";
+  assert.equal(submit().title, hint);
+  assert.equal(env.root.textContent.includes(hint), false);
+  const picker = env.findByAttribute("data-task-image-input", "true");
+  picker.files = [new File(["hello"], "notes.txt", { type: "text/plain" })];
+  env.fire(picker, "change");
+  const alert = await waitFor("image error", () => env.findByAttribute("id", "task-followup-error"));
+  assert.match(alert.textContent, /图片/);
+  assert.equal(input.getAttribute("aria-describedby"), alert.id);
+  input.value = "Follow up";
+  env.fire(input, "input");
+  await waitFor("send enabled", () => !submit().disabled);
+  assert.equal(env.fire(input, "keydown", { key: "Enter", shiftKey: true }), true);
+  assert.equal(env.fire(input, "keydown", { key: "Enter" }), false);
+  await waitFor("message sent", () => !input.value && !env.root.contains(alert));
+  env.click(env.findByAttribute("data-task-done-button", "true"));
+  await waitFor("reopen", () => submit().textContent.includes("重新打开"));
+  assert.equal(submit().title, hint);
+  assert.equal(env.root.textContent.includes(hint), false);
+});
 
 async function openPublish(t: TestContext) {
   const fixture = await createOfflineUi(t);

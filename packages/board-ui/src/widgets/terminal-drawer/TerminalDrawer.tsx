@@ -1,4 +1,4 @@
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useId, useState } from "preact/hooks";
 import { BADGE_BASE, BADGE_TONES, BTN_BASE, BTN_DANGER_SUBTLE, BTN_DEFAULT, BTN_GHOST, BTN_PRIMARY, BTN_SM, CHIP_BASE } from "../../shared/ui/classes.js";
 import { Dot } from "../../shared/ui/Dot.js";
 import { Icon } from "../../shared/ui/Icon.js";
@@ -20,6 +20,33 @@ const INSPECTOR_EXPANDED = "w-screen max-w-screen";
 const INSPECTOR_DOCKED_DEFAULT = "w-[min(920px,calc(100vw-458px))] min-[1181px]:w-[min(920px,calc(100vw-512px))]";
 const INSPECTOR_DOCKED_EXPANDED = "w-[calc(100vw-458px)] min-[1181px]:w-[calc(100vw-512px)]";
 
+function TerminalLabels({ labels }: { labels: TerminalView["labels"] }) {
+  const id = useId();
+  const entries = Object.entries(labels ?? {});
+  if (!entries.length) return null;
+  return (
+    <div class="group inline-flex items-center self-stretch">
+      <button type="button" class={`${BTN_BASE} ${BTN_GHOST} size-7`} aria-label="终端标签" aria-describedby={id}>
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true">
+          <circle cx="8" cy="8" r="6.25" />
+          <path d="M8 7.5V11M8 5v.25" />
+        </svg>
+      </button>
+      <div id={id} role="tooltip"
+        class="absolute top-full right-0 z-10 hidden max-h-[50dvh] w-[min(360px,calc(100vw-3rem))] overflow-y-auto overscroll-contain rounded-md border border-hairline bg-surface p-3 shadow-float group-hover:grid group-focus-within:grid">
+        <dl class="m-0 grid grid-cols-[fit-content(40%)_minmax(0,1fr)] gap-x-3 gap-y-1.5 font-mono text-[12px] break-all">
+          {entries.map(([key, value]) => (
+            <div key={key} class="contents">
+              <dt class="text-muted">{key}</dt>
+              <dd class="m-0 whitespace-pre-wrap text-ink">{value}</dd>
+            </div>
+          ))}
+        </dl>
+      </div>
+    </div>
+  );
+}
+
 export function TerminalDrawer({
   terminal,
   linkedAskId,
@@ -29,6 +56,7 @@ export function TerminalDrawer({
   onJumpItem,
   onToast,
   docked = false,
+  historical = false,
 }: {
   terminal: TerminalView;
   linkedAskId: string | null;
@@ -38,6 +66,7 @@ export function TerminalDrawer({
   onJumpItem: (id: string) => void;
   onToast: (message: string) => void;
   docked?: boolean;
+  historical?: boolean;
 }) {
   const [expanded, setExpanded] = useState(false);
   const [viewport, setViewport] = useState(() => ({
@@ -58,13 +87,12 @@ export function TerminalDrawer({
   const sidebarDocked = layout.mode === "docked";
   const [reloadNonce, setReloadNonce] = useState(0);
   const [modePref, setModePref] = useState<TerminalMode>("interactive");
-  const [pane, setPane] = useState<"summary" | "terminal">("terminal");
+  const [pane, setPane] = useState<"summary" | "terminal">(historical ? "summary" : "terminal");
   const session = useTerminalSession({ terminal, modePref, reloadNonce, visible: pane === "terminal", onToast });
   const transcriptState = useTranscript({ terminal, active: pane === "summary" });
   const actions = useTerminalActions({ terminal, onToast });
   const effectiveMode: TerminalMode = session.modeView.effectiveMode;
   const interactiveDisabled = session.modeView.interactiveDisabled;
-  const labels = Object.entries(terminal.labels ?? {});
   const meta = [terminal.agent, terminal.cwd].filter(Boolean).join(" · ");
   const modeClass = (active: boolean) => `${MODE_BTN_BASE} ${active ? MODE_BTN_ACTIVE : MODE_BTN_IDLE}`;
   const selectInteractive = () => {
@@ -113,7 +141,8 @@ export function TerminalDrawer({
               {terminal.turn !== null ? <><span class="text-line-strong">·</span><span>turn {terminal.turn}</span></> : null}
             </div>
           </div>
-          <div class="inline-flex shrink-0 items-center gap-1.5">
+          <div class="relative inline-flex shrink-0 items-center gap-1.5">
+            <TerminalLabels labels={terminal.labels} />
             <button
               type="button"
               class={`${BTN_BASE} ${BTN_SM} ${BTN_GHOST}`}
@@ -128,7 +157,11 @@ export function TerminalDrawer({
             </button>
           </div>
         </header>
-        <div class="flex flex-wrap items-center justify-between gap-2.5 border-b border-hairline bg-subtle px-5 py-2.5">
+        {historical ? (
+          <div class="border-b border-hairline bg-subtle px-5 py-2.5 text-[12px] text-muted">
+            {terminal.kind === "job" ? "Job 已结束" : "历史会话摘要"}
+          </div>
+        ) : <div class="flex flex-wrap items-center justify-between gap-2.5 border-b border-hairline bg-subtle px-5 py-2.5">
           <div class="inline-flex max-w-full items-center gap-[7px] rounded-[7px] border border-control bg-surface py-1 pr-1 pl-2.5">
             <span class="font-mono text-[12px] select-none text-muted" aria-hidden="true">$</span>
             <code class="font-mono text-[12px] whitespace-nowrap text-ink">hc attach {terminal.address}</code>
@@ -211,20 +244,10 @@ export function TerminalDrawer({
               <Icon name="trash" size={13} /><span>rm</span>
             </button>
           </div>
-        </div>
-        {labels.length ? (
-          <div class="flex flex-wrap gap-x-[14px] gap-y-1.5 border-b border-hairline bg-surface px-5 py-[9px] text-[11.5px]">
-            {labels.map(([key, value]) => (
-              <span class="inline-flex items-baseline gap-1 font-mono tabular-nums" key={key}>
-                <span class="text-muted after:content-[':']">{key}</span>
-                <span class="font-medium text-ink">{value}</span>
-              </span>
-            ))}
-          </div>
-        ) : null}
+        </div>}
         <div class="flex min-h-0 flex-1 flex-col">
-          <TerminalViewport terminal={terminal} session={session} hidden={pane === "summary"} />
-          {pane === "summary" ? (
+          {!historical ? <TerminalViewport terminal={terminal} session={session} hidden={pane === "summary"} /> : null}
+          {pane === "summary" && terminal.kind !== "job" ? (
             <TranscriptPanel
               transcript={transcriptState.transcript}
               loading={transcriptState.loading}

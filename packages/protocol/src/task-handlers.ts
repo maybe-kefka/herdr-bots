@@ -15,10 +15,16 @@ export interface TaskHandlerEntry {
   readonly name: string;
   readonly workspace: string;
   readonly origin: TaskHandlerOrigin;
+  readonly role?: string;
   readonly session: TaskHandlerSession;
   readonly capabilities: readonly string[];
   readonly mode: "ro" | "rw";
   readonly description: string;
+}
+
+export interface TaskHandlerSelection {
+  readonly targetTerminalId?: string;
+  readonly startNew?: boolean;
 }
 
 export interface TaskHandlerIssue {
@@ -33,7 +39,16 @@ export interface TaskHandlerWorkspaceGroup {
   readonly defaultFallbackHandlers: readonly TaskHandlerEntry[];
 }
 
+export interface TaskHandlerInstance {
+  readonly terminalId: string;
+  readonly name: string;
+  readonly workspace: string;
+  readonly cwd: string;
+  readonly status: string;
+}
+
 export interface TaskHandlerCatalogPayload {
+  readonly instances?: readonly TaskHandlerInstance[];
   readonly defaultWorkspace: string;
   readonly workspaces: readonly TaskHandlerWorkspaceGroup[];
   readonly issues?: readonly TaskHandlerIssue[];

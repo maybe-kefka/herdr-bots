@@ -60,7 +60,7 @@ export function isCommandItem(value: unknown): value is BoardItem {
 
 function validHandler(value: unknown): boolean {
   return isRecord(value) && typeof value.name === "string" && typeof value.workspace === "string" &&
-    (value.origin === "workspace" || value.origin === "default") &&
+    (value.origin === "workspace" || value.origin === "default") && optionalStrings(value, ["role"]) &&
     (value.session === "resident" || value.session === "per-task") &&
     (value.mode === "ro" || value.mode === "rw") && typeof value.description === "string" &&
     stringList(value.capabilities);
@@ -72,6 +72,9 @@ export function isHandlerCatalog(value: unknown): value is TaskHandlerCatalogPay
       isRecord(group) && typeof group.path === "string" && typeof group.isDefault === "boolean" &&
       Array.isArray(group.ownHandlers) && group.ownHandlers.every(validHandler) &&
       Array.isArray(group.defaultFallbackHandlers) && group.defaultFallbackHandlers.every(validHandler)) &&
+    (value.instances === undefined || (Array.isArray(value.instances) && value.instances.every(instance =>
+      isRecord(instance) && typeof instance.terminalId === "string" && typeof instance.name === "string" &&
+      typeof instance.workspace === "string" && typeof instance.cwd === "string" && typeof instance.status === "string"))) &&
     (value.issues === undefined || (Array.isArray(value.issues) && value.issues.every(issue =>
       isRecord(issue) && typeof issue.workspace === "string" && typeof issue.message === "string")));
 }

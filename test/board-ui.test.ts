@@ -204,7 +204,7 @@ test("board UI terminal drawer and brand header keep their refined layout contra
   assert.match(topStripSource, /mx-auto flex w-full min-w-0 max-w-\[1240px\]/, "top strip inner width must stay centered at 1240px");
   assert.match(sidebarSource, /<svg class="block shrink-0" width="22" height="22" viewBox="0 0 22 22"/);
   assert.match(sidebarSource, /class="[^"]*text-\[14px\][^"]*text-ink">herdr-bots<\/span>/);
-  assert.match(sidebarSource, /class="[^"]*font-mono[^"]*text-\[10\.5px\][^"]*text-muted">board<\/span>/);
+  assert.doesNotMatch(sidebarSource, />\s*board\s*<\/span>/);
   assert.ok(js.includes("h-[52px]") && js.includes("terminal-surface-wrap"));
   assert.ok(js.includes("block shrink-0"));
 });
@@ -237,7 +237,8 @@ test("board UI terminal drawer streams live ANSI output with true dimensions and
   assert.match(streamSource, /const reconnected = gotMeta;[\s\S]{0,220}term\.reset\(\)/);
   assert.match(streamSource, /source\.onerror = \(\) => \{[\s\S]{0,240}setPhase\("reconnecting"\)/);
   assert.equal(/terminalOutput|loadTerminalOutput/.test(appSource), false);
-  assert.match(appSource, /key=\{selectedTerminal\.address\}/);
+  assert.ok(appSource.includes('key={`${selectedTerminal.address}:${Boolean(currentTerminal)}`}'),
+    "switching to a reclaimed terminal must remount the drawer without its live stream");
 
   assert.match(engineSource, /term\.resize\(targetCols, targetRows\)/);
   assert.match(engineSource, /mode === "snapshot"[\s\S]*Math\.max\(targetCols, proposed\.cols\)/);
@@ -322,7 +323,7 @@ test("board UI brand header renders a live connection count pill with accessible
   assert.doesNotMatch(appSource, /setClockNow/);
   assert.equal(/dangerouslySetInnerHTML/.test(appSource + sidebarSource), false);
 
-  assert.match(sidebarSource, />board<\/span>[\s\S]*?CONN_BADGE_BASE[\s\S]*?CONN_TONES\[badge\.tone\][\s\S]*?data-tone=\{badge\.tone\}/);
+  assert.match(sidebarSource, />herdr-bots<\/span>[\s\S]*?CONN_BADGE_BASE[\s\S]*?CONN_TONES\[badge\.tone\][\s\S]*?data-tone=\{badge\.tone\}/);
   assert.match(sidebarSource, /title=\{badge\.title\}/);
   assert.match(sidebarSource, /aria-label=\{badge\.title\}/);
   assert.match(sidebarSource, /data-active-sessions=\{lifecycle\.activeSessions\}/);
@@ -519,7 +520,7 @@ test("TerminalDrawer offers three-state transcript switching and renders Pi summ
   // Summary tab only appears when the transcript endpoint reports available: true.
   assert.match(drawerSource, /transcriptState\.available \? \(/);
   assert.match(drawerSource, /useTranscript\(\{ terminal, active: pane === "summary" \}\)/);
-  assert.match(drawerSource, /useState<"summary" \| "terminal">\("terminal"\)/);
+  assert.match(drawerSource, /useState<"summary" \| "terminal">\(historical \? "summary" : "terminal"\)/);
   assert.match(drawerSource, /hidden=\{pane === "summary"\}/);
   assert.match(viewportSource, /hidden \? "hidden" : "flex min-h-0 flex-1 flex-col bg-term-bg"/);
   assert.match(viewportSource, /aria-hidden=\{hidden\}/);

@@ -12,7 +12,29 @@ export type TaskEventKind =
   | "created" | "owner" | "message" | "reply" | "status" | "done"
   | "worker" | "subtask" | "ask" | "launch_failed";
 
+export interface TaskTraceNode {
+  readonly terminalId: string;
+  readonly kind: "agent" | "job";
+  readonly parent: string | null;
+  readonly role: string | null;
+  readonly scope: string | null;
+  readonly name: string;
+  readonly team: string | null;
+  readonly runId: string | null;
+  readonly parentRun: string | null;
+  readonly taskId: string | null;
+  readonly cwd: string | null;
+  readonly home: string | null;
+  readonly status: string;
+  readonly endedAt: string | null;
+  readonly createdMs: number | null;
+  readonly cli: string | null;
+  readonly launchId: string | null;
+  readonly sessionDir: string | null;
+}
+
 export interface TaskRoleBase {
+  readonly trace?: readonly TaskTraceNode[];
   readonly id: string;
   readonly role: TaskRoleKind;
   readonly name: string;

@@ -7,7 +7,7 @@ import type {
 } from "@herdr-bots/protocol/catalog";
 import type { QuickLaunchPreviewResult, QuickLaunchReceipt } from "@herdr-bots/protocol/launch";
 import type { TaskActivity, TaskRecord } from "@herdr-bots/protocol/tasks";
-import type { TaskHandlerCatalogPayload } from "@herdr-bots/protocol/task-handlers";
+import type { TaskHandlerCatalogPayload, TaskHandlerSelection } from "@herdr-bots/protocol/task-handlers";
 
 export type {
   BoardWorkspaceEntry, BoardWorkspacesPayload, WorkspaceBrowseEntry, WorkspaceBrowsePayload,
@@ -23,7 +23,7 @@ export interface TaskAttachmentUploadPayload {
   data: string;
 }
 
-export interface CreateBoardTaskRequest {
+export interface CreateBoardTaskRequest extends TaskHandlerSelection {
   title: string;
   prompt?: string;
   summary?: string;
@@ -61,7 +61,7 @@ export function requestTaskFollowup(
 export function requestTaskHandoff(
   taskId: string,
   handler: string,
-  options: { workspace?: string; cwd?: string; force?: boolean } = {},
+  options: TaskHandlerSelection & { workspace?: string; cwd?: string; force?: boolean } = {},
 ): Promise<TaskRecord> {
   return api<TaskRecord>(`/api/tasks/${encodeURIComponent(taskId)}/handoff`, {
     method: "POST",
@@ -69,6 +69,8 @@ export function requestTaskHandoff(
       handler,
       ...(options.workspace ? { workspace: options.workspace } : {}),
       ...(options.cwd ? { cwd: options.cwd } : {}),
+      ...(options.targetTerminalId ? { targetTerminalId: options.targetTerminalId } : {}),
+      ...(options.startNew ? { startNew: true } : {}),
       ...(options.force ? { force: true } : {}),
     },
   });

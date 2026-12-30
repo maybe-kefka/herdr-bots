@@ -1,6 +1,7 @@
 import { CollapsibleMarkdown } from "../../shared/ui/CollapsibleMarkdown.js";
 import { BotAvatar } from "../../shared/ui/BotAvatar.js";
 import type { TaskFloor } from "./floors.js";
+import { TeamTraceTree } from "./TeamTraceTree.js";
 import { TaskEventFlow } from "./TaskEventFlow.js";
 import { useTaskSteps } from "./useTaskSteps.js";
 
@@ -56,6 +57,7 @@ function ExecutionFloor({ floor, onOpenTerminal }: FloorProps) {
         {live || steps.length ? (
           <TaskEventFlow key={live ? "live" : "ended"} steps={steps} live={live} truncated={truncated} />
         ) : null}
+        {floor.trace && floor.trace.length > 1 ? <TeamTraceTree floor={floor} onOpenTerminal={onOpenTerminal} /> : null}
         {floor.conclusion ? (
           <div class="text-ink" data-task-floor-conclusion="true"><CollapsibleMarkdown source={floor.conclusion} /></div>
         ) : null}

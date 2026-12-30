@@ -1,11 +1,21 @@
 import { loadConfig, resolveBoardConfig, listBotsWithErrors } from "../config/local-config.js";
 import type {
-  TaskHandlerCatalogInput, TaskHandlerCatalogPayload, TaskHandlerEntry, TaskHandlerIssue, TaskHandlerWorkspaceGroup,
+  TaskHandlerCatalogInput, TaskHandlerCatalogPayload, TaskHandlerEntry, TaskHandlerIssue, TaskHandlerSelection, TaskHandlerWorkspaceGroup,
 } from "@herdr-bots/protocol/task-handlers";
 import { boardPaths, canonicalPath, isDirectory } from "./paths.js";
+import { TaskStoreError } from "./task-store-error.js";
 import { WorkspaceRegistry } from "./workspaces.js";
 
 export type { TaskHandlerCatalogPayload, TaskHandlerEntry } from "@herdr-bots/protocol/task-handlers";
+
+export function handlerSelection({ targetTerminalId, startNew }: Record<string, unknown>): TaskHandlerSelection {
+  if (targetTerminalId !== undefined && (typeof targetTerminalId !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(targetTerminalId))) {
+    throw new TaskStoreError("Invalid targetTerminalId", 400);
+  }
+  if (startNew !== undefined && typeof startNew !== "boolean") throw new TaskStoreError("Invalid startNew", 400);
+  if (startNew && targetTerminalId) throw new TaskStoreError("Choose either startNew or targetTerminalId", 400);
+  return { ...(targetTerminalId ? { targetTerminalId } : {}), ...(startNew ? { startNew } : {}) };
+}
 
 function issueMessage(error: unknown): string {
   const raw = error instanceof Error ? error.message : String(error);
@@ -50,6 +60,7 @@ export function scanTaskHandlers(input: TaskHandlerCatalogInput): TaskHandlerCat
       if (!bot.taskHandler) continue;
       ownHandlers.push({
         name: bot.name,
+        ...(bot.role !== bot.name ? { role: bot.role } : {}),
         workspace,
         origin: isDefault ? "default" : "workspace",
         session: bot.taskHandler.session,
