@@ -361,6 +361,7 @@ export interface SessionPromptProfile {
 
 export interface LaunchPlan<Preview extends object = object> {
   preview?: Preview;
+  botsEntry: string;
   extraBinShims?: Readonly<Record<string, string>>;
   sessionProfile: SessionPromptProfile;
   sessionRulesPath: string;

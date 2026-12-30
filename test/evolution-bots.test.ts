@@ -4,7 +4,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, 
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import test from "node:test";
-import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
+import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
 import { assertMemoryReader } from "./support/memory-reader.ts";
 
 const workspace = join(PACKAGE_ROOT, ".herdr-bots");

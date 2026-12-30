@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
-import { createFauxFixture, hasHc, waitFor } from "./support/pi-faux-harness.mjs";
+import { BOARD_ENTRY, createFauxFixture, hasHc, waitFor } from "./support/pi-faux-harness.mjs";
 
 test("faux A10.1 startup failure and early exit remove pure watchers and retain --watch logs", {
   skip: hasHc ? false : "hc is absent from PATH",
@@ -135,7 +135,7 @@ test("faux A10.3 routing and cleanup safety boundaries are enforced", {
     fx.scenarioForBot("midbot", {
       responses: [{
         actions: [
-          { bots: ["run", "leafbot", "--cwd", ".", "--bg", "--async", "--no-board", "--no-repo",
+          { bots: ["run", "leafbot", "--cwd", ".", "--bg", "--async", "--no-repo",
             "--name", `${fx.prefix}-leaf`, "--scope", `${fx.prefix}-leaf`, "--task", "wait leaf", "--json"] },
         ],
       }],
@@ -205,24 +205,19 @@ test("faux A10.3 routing and cleanup safety boundaries are enforced", {
     assert.match(finishedReply.stderr, /not live/i);
 
     const board = fx.createIdleTerminal({ label: "board", labels: { kind: "board" } });
-    const boardLink = fx.createIdleTerminal({ label: "board-link", labels: { kind: "board-link" } });
-    for (const [target, pattern] of [[board, /board/i], [boardLink, /board-link|infrastructure/i]] as const) {
-      const sendByName = fx.command(["send", target.name, "hi", "--json"], { sender: parent.address, expectFail: true });
-      assert.equal(sendByName.status, 1);
-      assert.match(sendByName.stderr, pattern);
-      const sendByAddress = fx.command(["send", target.address, "hi", "--json"], { sender: parent.address, expectFail: true });
-      assert.equal(sendByAddress.status, 1);
-      assert.match(sendByAddress.stderr, pattern);
-      const closeTarget = fx.command(["close", target.address, "--json"], { sender: parent.address, expectFail: true });
-      assert.equal(closeTarget.status, 1);
-      assert.match(closeTarget.stdout, pattern);
-      assert.ok(fx.hcGet(target.address));
+    for (const target of [board.name, board.address]) {
+      const sent = fx.command(["send", target, "hi", "--json"], { sender: parent.address, expectFail: true });
+      assert.equal(sent.status, 1);
+      assert.match(sent.stderr, /Permission denied/);
     }
-    for (const target of [board, boardLink]) {
-      const replyTarget = fx.command(["reply", "--result", "hi", "--to", target.address, "--json"], { sender: parent.address, expectFail: true });
-      assert.equal(replyTarget.status, 1);
-      assert.match(replyTarget.stderr, /board/i);
-    }
+    const boardCaller = { entry: BOARD_ENTRY, sender: parent.address, expectFail: true };
+    const closeTarget = fx.command(["close", board.address, "--json"], boardCaller);
+    assert.equal(closeTarget.status, 1);
+    assert.match(closeTarget.stdout, /Refusing to close board terminal/i);
+    assert.ok(fx.hcGet(board.address));
+    const replyTarget = fx.command(["reply", "--result", "hi", "--to", board.address, "--json"], boardCaller);
+    assert.equal(replyTarget.status, 1);
+    assert.match(replyTarget.stderr, /requires a bound Worker/);
     const selfSend = fx.command(["send", parent.address, "self", "--json"], { sender: parent.address, expectFail: true });
     assert.equal(selfSend.status, 1);
     assert.match(selfSend.stderr, /self/i);

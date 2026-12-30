@@ -3,12 +3,12 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import test, { type TestContext } from "node:test";
-import { BoardLivenessEngine } from "../dist/board/server/liveness.js";
-import { acquireFileLock } from "../dist/board/store/file-lock.js";
+import { BoardLivenessEngine } from "@herdr-bots/board/server/liveness";
 import {
-  answerBoardItemEntry, bindTaskWorker, boardItemDeliveryLock, createTaskAskEntry, followupTaskEntry, listBoardItems, pendingEvents,
+  acquireFileLock, answerBoardItemEntry, bindTaskWorker, boardItemDeliveryLock, createTaskAskEntry, followupTaskEntry,
+  listBoardItems, pendingEvents,
   planHandoffTaskRecord, readBoardItem, readTask, readTaskContext, tryDeliverBoardItem, useTaskContext, writeTask,
-} from "../dist/board/store/index.js";
+} from "@herdr-bots/board/store";
 import { fixture } from "./support/task-workers.ts";
 import { waitFor } from "./support/board-server.ts";
 
@@ -176,7 +176,7 @@ test("idle wake-up aggregates unread tasks once across restarts, then task use e
   await waitFor(async () => context(), selection => selection.state === "stale", 1500);
   assert.equal(sent().length, 1);
   const [digest] = sent();
-  assert.match(digest, /^\[TASK_DIGEST\].*bots task use <task_id>/s);
+  assert.match(digest, /^\[TASK_DIGEST\].*board task use <task_id>/s);
   assert.doesNotMatch(digest, /Private notes|Do it/);
   const row = (id: string) => digest.split("\n").find(line => line.includes(`task_id=${id}`)) ?? "";
   assert.match(row(b.id), /Ship feature.*count=2.*TASK_FOLLOWUP/);
@@ -187,7 +187,9 @@ test("idle wake-up aggregates unread tasks once across restarts, then task use e
   await restart.tick();
   const pending = await restart.tick(200);
   assert.ok(pending.filter(entry => entry.taskId === b.id || entry.taskId === c.id).every(entry => entry.state === "digest"));
-  await waitFor(async () => sent(), messages => messages.length === 2);
+  // The fake terminal logs a send before the Board receives and applies its receipt.
+  await waitFor(() => restart.tick(), entries => entries.some(entry => entry.taskId === first.id && entry.state === "nudged"));
+  assert.equal(sent().length, 2);
   assert.ok(sent()[1].includes(`task_id=${first.id}`));
   const { unread } = await select(b.id);
   assert.equal(unread.length, 2);
@@ -231,7 +233,7 @@ test("a late digest receipt cannot invalidate a newer selection, and only new ev
   try {
     const implicit = cli(["task", "show", "--json"], ownerEnv(first));
     assert.notEqual(implicit.status, 0, "a digest can arrive before the send command returns its receipt");
-    assert.match(implicit.stderr, /bots task use.*--task-id/i);
+    assert.match(implicit.stderr, /board task use.*--task-id/i);
     assert.equal(cli(["task", "show", "--task-id", first.id, "--json"], ownerEnv(first)).status, 0);
     await select(first.id);
   } finally { rmSync(draftFile, { force: true }); }

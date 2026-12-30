@@ -1,45 +1,77 @@
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
-import { assertDomainImports, domainOf } from "./support/backend-domains.ts";
-import { buildGraph } from "./support/backend-graph.ts";
+import ts from "typescript";
+import { assertDomainImports } from "./support/backend-domains.ts";
+import { buildGraph, extractSpecifiers } from "./support/backend-graph.ts";
 
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const SRC = join(ROOT, "src");
+const ROOT = resolve(import.meta.dirname, "..");
 const graph = buildGraph(ROOT);
-const backendFiles = graph.files.filter(file => !file.startsWith("src/board-ui/"));
+const BOARD = "packages/board/src/";
 
-test("backend source graph is acyclic and respects the domain DAG", () => {
-  assert.ok(backendFiles.length >= 100, `expected full backend graph, got ${backendFiles.length} files`);
-  assert.ok(backendFiles.reduce((sum, file) => sum + graph.edges.get(file)!.length, 0) >= 300, "expected resolved backend import edges");
+test("all six workspace packages participate in the acyclic source graph", () => {
+  for (const file of [
+    "hc/src/index.ts",
+    "protocol/src/index.ts",
+    "bots/src/index.ts",
+    "bots/src/observability.ts",
+    "bots/src/runner/plan.ts",
+    "bots/src/runner/launchers.ts",
+    "bots/src/tools/index.ts",
+    "bots/src/workspace/paths.ts",
+    "bots/src/config/local-config.ts",
+    "cli/src/index.ts",
+    "cli/src/entry.ts",
+    "cli/src/skill-manual.ts",
+    "board/src/entry.ts",
+    "board/src/cli/index.ts",
+    "board/src/runner/index.ts",
+    "board/src/store/index.ts",
+    "board/src/server/index.ts",
+    "board/src/lifecycle/index.ts",
+    "board/src/tui/index.ts",
+    "board-ui/src/main.tsx",
+    "board-ui/src/shared/api/client.ts",
+    "board-ui/src/shared/ui/markdown.ts",
+    "board-ui/src/shared/lib/terminal-scroll.ts",
+    "board-ui/src/shared/lib/terminal-tree.ts",
+    "board-ui/src/shared/lib/terminal-stream.ts",
+  ]) {
+    assert.ok(graph.edges.has(`packages/${file}`), `source graph missing ${file}`);
+  }
+});
 
-  for (const file of backendFiles) assertDomainImports(file, graph.edges.get(file)!);
-
-  // The marked parser is the sole external dependency allowed in board/shared.
-  for (const file of graph.files.filter(entry => entry.startsWith("src/board/shared/"))) {
-    for (const specifier of graph.externals.get(file) ?? []) {
-      assert.equal(specifier, "marked", `${file} imports unexpected external package ${specifier}`);
+test("the workspace build loads packages through public exports", () => {
+  const file = "scripts/build-workspaces.mjs";
+  const imports = extractSpecifiers(file, readFileSync(join(ROOT, file), "utf8"));
+  for (const { specifier } of imports) {
+    assert.doesNotMatch(specifier, /(?:^|\/)packages\//, `${file} bypasses package exports via ${specifier}`);
+    if (specifier.startsWith("@herdr-bots/")) {
+      assert.ok(graph.entries.has(specifier), `${file} imports unexported ${specifier}`);
     }
-    for (const target of graph.edges.get(file) ?? []) {
-      assert.equal(domainOf(target), "board/shared", `${file} must not import outside board/shared: ${target}`);
-    }
+  }
+});
+
+test("backend imports respect domain direction, including the TUI and server split", () => {
+  for (const [file, targets] of graph.edges) {
+    // FSD layers within board-ui are covered by board-ui-architecture.test.ts.
+    if (!file.startsWith("packages/board-ui/")) assertDomainImports(file, targets);
   }
 });
 
 test("entry, runner and ordinary commands use focused Board imports", () => {
   for (const [file, targets] of graph.edges) {
-    if (file === "src/commands/board.ts" || !["entry", "runner", "commands"].includes(domainOf(file))) continue;
+    if (file === BOARD + "cli/board.ts" || !/^packages\/board\/src\/(?:entry\.ts|runner\/|cli\/)/.test(file)) continue;
     for (const target of targets) {
-      assert.doesNotMatch(target, /^src\/board\/(?:store|lifecycle)\/index\.ts$/, `${file} imports ${target}`);
+      assert.doesNotMatch(target, /^packages\/board\/src\/(?:store|lifecycle)\/index\.ts$/, `${file} imports ${target}`);
     }
   }
 });
 
-test("protocol, local collaboration and Board client imports stay independent of Board services", () => {
-  const store = "src/board/store/";
-  for (const entry of ["protocol", "collab", "board-client"]) {
+test("local collaboration and Board client imports stay independent of Board services", () => {
+  const store = BOARD + "store/";
+  for (const entry of ["collab", "board-client"]) {
     const root = store + entry + ".ts";
     assert.ok(graph.edges.has(root), `missing ${root}`);
     const reachable = new Set([root]);
@@ -48,13 +80,12 @@ test("protocol, local collaboration and Board client imports stay independent of
       for (const specifier of graph.externals.get(file) ?? []) {
         const externalAllowed = specifier === "jsonc-parser" ||
           (specifier.startsWith("node:") && !/^node:http(?:s|2)?$/.test(specifier));
-        assert.ok(entry !== "protocol" && externalAllowed,
-          `${root} reaches external dependency ${specifier} via ${file}`);
+        assert.ok(externalAllowed, `${root} reaches external dependency ${specifier} via ${file}`);
       }
-      assert.doesNotMatch(file, /^src\/board\/(?:lifecycle|server|tui)\//, `${root} reaches ${file}`);
+      assert.doesNotMatch(file, /^packages\/board\/src\/(?:lifecycle|server|tui)\//, `${root} reaches ${file}`);
       if (!file.startsWith(store)) continue;
       const name = file.slice(store.length);
-      assert.doesNotMatch(name, /^(?:index|server-store|assets|catalog|transcript.*)\.ts$/, `${root} reaches ${file}`);
+      assert.doesNotMatch(name, /^(?:index|assets|catalog|transcript.*)\.ts$/, `${root} reaches ${file}`);
       if (entry === "board-client") {
         assert.doesNotMatch(name, /^(?:collab|task.*|items|artifacts|delivery|workspaces)\.ts$/, `${root} reaches ${file}`);
       } else {
@@ -62,88 +93,32 @@ test("protocol, local collaboration and Board client imports stay independent of
       }
     }
   }
-  assert.ok(graph.edges.has(store + "server-store.ts"));
 });
 
-test("backend modules stay under 500 lines and src keeps the current modular layout", () => {
-  let maxLines = 0;
-  let maxFile = "";
-  for (const file of backendFiles) {
-    const lines = graph.sources.get(file)!.split("\n").length;
-    if (lines > maxLines) {
-      maxLines = lines;
-      maxFile = file;
-    }
-    assert.ok(lines <= 500, `${file} has ${lines} lines; keep every backend module at or below 500 lines`);
-  }
-  assert.ok(maxLines > 100, `expected real backend modules, max was ${maxFile} (${maxLines})`);
-
-  assert.equal(existsSync(join(SRC, "core")), false, "src modules live under workspace/, config/, board/, runner/, tools/ and adapters/");
-});
-
-test("backend modules keep their import declarations in sync with actual usage", () => {
-  for (const file of backendFiles) {
-    const source = graph.sources.get(file)!;
-    const importPattern = /^import\s+(?:type\s+)?([\s\S]*?)\s+from\s+["'][^"']+["'];?/gm;
-    const declarations = [...source.matchAll(importPattern)];
-    if (declarations.length === 0) continue;
-    let remainder = source;
-    for (const declaration of declarations) {
-      remainder = remainder.replace(declaration[0], "");
-      const clause = declaration[1].trim();
-      const bindings: string[] = [];
-      const named = /\{([\s\S]*?)\}/.exec(clause);
-      if (named) {
-        for (const rawSpecifier of named[1].split(",")) {
-          const specifier = rawSpecifier.trim().replace(/^type\s+/, "");
-          if (!specifier) continue;
-          const alias = /\s+as\s+([A-Za-z0-9_$]+)$/.exec(specifier);
-          bindings.push(alias ? alias[1] : specifier);
-        }
-      }
-      const withoutNamed = clause.replace(/\{[\s\S]*?\}/, "").replace(/,/g, " ").trim();
-      for (const part of withoutNamed.split(/\s+/).filter(Boolean)) {
-        if (part === "*") continue;
-        if (part === "as") continue;
-        bindings.push(part);
-      }
-      for (const binding of bindings) {
-        if (binding === "type" || binding === "*") continue;
-        const pattern = new RegExp(`\\b${binding.replace(/[$]/g, "\\$&")}\\b`);
-        assert.match(remainder, pattern, `${file} imports unused binding ${binding}`);
-      }
-    }
+test("workspace modules stay at or below 500 lines", () => {
+  for (const [file, source] of graph.sources) {
+    const lines = source.split("\n").length;
+    assert.ok(lines <= 500, `${file} has ${lines} lines; keep every module at or below 500 lines`);
   }
 });
 
-test("the backend graph covers workspace implementations and root compatibility modules", () => {
-  for (const file of [
-    "packages/hc/src/index.ts",
-    "packages/protocol/src/index.ts",
-    "packages/bots/src/index.ts",
-    "packages/bots/src/observability.ts",
-    "packages/bots/src/runner/plan.ts",
-    "packages/cli/src/index.ts",
-    "packages/cli/src/entry.ts",
-    "src/types.ts",
-    "src/entry.ts",
-    "src/cli.ts",
-    "src/workspace/paths.ts",
-    "src/workspace/skill-manual.ts",
-    "src/config/local-config.ts",
-    "src/runner/index.ts",
-    "src/runner/launchers.ts",
-    "src/tools/index.ts",
-    "src/board/shared/markdown.ts",
-    "src/board/shared/terminal-scroll.ts",
-    "src/board/shared/terminal-tree.ts",
-    "src/board/shared/terminal-stream.ts",
-    "src/board/hc/index.ts",
-    "src/board/store/index.ts",
-    "src/board/server/index.ts",
-    "src/board/lifecycle/index.ts",
-    "src/board/tui/index.ts",
-  ]) {
-    assert.ok(graph.edges.has(file), `backend graph missing ${file}`);
+test("workspace modules use their imported bindings", () => {
+  const program = ts.createProgram(graph.files.map(file => join(ROOT, file)), {
+    noEmit: true, noUnusedLocals: true, skipLibCheck: true, target: ts.ScriptTarget.ES2022,
+    module: ts.ModuleKind.NodeNext, jsx: ts.JsxEmit.ReactJSX, jsxImportSource: "preact",
+  });
+  const unused = program.getSemanticDiagnostics().filter(diagnostic =>
+    diagnostic.code === 6133 || diagnostic.code === 6192 || diagnostic.code === 6196);
+  assert.equal(unused.length, 0, ts.formatDiagnostics(unused, {
+    getCanonicalFileName: file => file,
+    getCurrentDirectory: () => ROOT,
+    getNewLine: () => "\n",
+  }));
+});
+
+test("Board launch and discovery use explicit service settings", () => {
+  for (const [file, source] of graph.sources) {
+    if (!file.startsWith(BOARD)) continue;
+    assert.doesNotMatch(source, /BOTS_BOARD_IDLE_GRACE_MS|--internal-(?:auto|idle-grace-ms|link)\b/, file);
   }
 });

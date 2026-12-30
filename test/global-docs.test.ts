@@ -3,16 +3,16 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
-import { createProgram } from "../dist/cli.js";
-import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
-import { BOTS_SKILL_MANUAL } from "../dist/workspace/skill-manual.js";
+import { fileURLToPath } from "node:url";
+import { createBotsProgram, BOTS_SKILL_MANUAL } from "@herdr-bots/cli";
+import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
 
 function optionFlags(cmd: { options: Array<{ short?: string; long?: string }> }): Set<string> {
   return new Set(cmd.options.flatMap(option => [option.short, option.long].filter((v): v is string => Boolean(v))));
 }
 
 test("every home-capable command supports -g/--global and the removed uninstall command is absent", () => {
-  const program = createProgram();
+  const program = createBotsProgram();
   let homeCommands = 0;
   function visit(command: any) {
     const flags = optionFlags(command);
@@ -35,7 +35,7 @@ test("manual, Skill docs, bilingual README and parity docs explain direct Node, 
   const skillDocs = [
     join(skill, "SKILL.md"),
     join(skill, "references", "install-and-setup.md"),
-    join(skill, "scripts", "assets", "bots-cli", "SKILL.md"),
+    join(PACKAGE_ROOT, "assets", "bots-cli", "SKILL.md"),
   ];
   for (const file of skillDocs) {
     const text = readFileSync(file, "utf8");
@@ -56,7 +56,7 @@ test("manual, Skill docs, bilingual README and parity docs explain direct Node, 
   for (const marker of [
     "node .agents/skills/herdr-bots/scripts/bots.mjs", "~/.herdr-bots/", "personal workspace", "bots.cmd",
     "-g|--global", "npm install -g --install-links", "npm uninstall -g herdr-bots", "--force",
-    "herdr-bots-launcher.ps1", "runtime/bin/bots", "workspace selection",
+    "herdr-bots-launcher.ps1", "runtime/bin/bots", "runtime/bin-core", "runtime/bin-alt", "workspace selection",
   ]) {
     assert.ok(manual.includes(marker), `bots --skill missing ${marker}`);
   }
@@ -70,7 +70,7 @@ test("manual, Skill docs, bilingual README and parity docs explain direct Node, 
   for (const marker of [
     "zero project install", "npm install -g --install-links", "npm uninstall -g herdr-bots", "npm prefix -g",
     "node_modules/herdr-bots", "EEXIST", "--force", "npm pack", ".herdr-bots/bin/bots", "migration",
-    "caller’s cwd", "skipped", "shared-bot writes", "herdr-bots-launcher.ps1", "code-page-independent", "runtime/bin/bots",
+    "caller’s cwd", "skipped", "shared-bot writes", "herdr-bots-launcher.ps1", "code-page-independent", "runtime/bin/bots", "runtime/bin-core", "runtime/bin-alt",
   ]) {
     assert.ok(setupGuide.toLowerCase().includes(marker.toLowerCase()), `setup guide missing ${marker}`);
   }
@@ -109,7 +109,7 @@ test("manual, Skill docs, bilingual README and parity docs explain direct Node, 
   for (const marker of [
     "skills/herdr-bots/scripts/bots.mjs", "skills/herdr-bots/package.json", "packages/bots/src/runner/launchers.ts",
     "packages/bots/src/workspace/", "packages/bots/src/config/", "packages/cli/src/commands/",
-    "src/runner/", "src/board/", "test/backend-architecture.test.ts",
+    "packages/board/src/", "packages/board-ui/src/", "test/backend-architecture.test.ts",
     "test/skill-package.test.ts", "test/windows-regression.mjs", "个人工作区", "herdr-bots-launcher.ps1",
   ]) {
     assert.ok(agents.includes(marker), `AGENTS.md missing ${marker}`);
@@ -124,37 +124,32 @@ test("manual, Skill docs, bilingual README and parity docs explain direct Node, 
   ]) {
     assert.ok(paradigm.includes(marker), `PARADIGM.md missing ${marker}`);
   }
-  assert.equal(
-    readFileSync(join(skill, "scripts", "assets", "bots-cli", "SKILL.md"), "utf8"),
-    readFileSync(join(PACKAGE_ROOT, "assets", "bots-cli", "SKILL.md"), "utf8"),
-  );
   assert.equal(existsSync(join(skill, "package.json")), true);
   assert.equal(existsSync(join(skill, "scripts", "install.mjs")), false);
   assert.equal(existsSync(join(skill, "scripts", "install.sh")), false);
 });
 
-test("skill frontmatter descriptions and session rules surface board/ask triggers with delegation boundaries", () => {
-  const skill = join(PACKAGE_ROOT, "skills", "herdr-bots");
-  for (const file of [
-    join(skill, "SKILL.md"),
-    join(PACKAGE_ROOT, "assets", "bots-cli", "SKILL.md"),
-    join(skill, "scripts", "assets", "bots-cli", "SKILL.md"),
-  ]) {
-    const text = readFileSync(file, "utf8");
-    const descMatch = text.match(/^---\n[\s\S]*?^description:\s*(.+)$/m);
-    assert.ok(descMatch, `${file} missing frontmatter description`);
-    assert.match(descMatch[1], /\bboard\b/i, `${file} description missing board trigger`);
-    assert.match(descMatch[1], /\bbots ask\b/i, `${file} description missing bots ask trigger`);
-    assert.match(descMatch[1], /bots skills/i, `${file} description missing bots skills trigger`);
-    assert.match(descMatch[1], /bots tools/i, `${file} description missing bots tools trigger`);
+test("base prompts and manual keep orchestration separate from the Board rules and skill", () => {
+  const asset = (path: string) => readFileSync(join(PACKAGE_ROOT, "assets", path), "utf8");
+  const base = asset("session-rules.md");
+  const skill = asset("bots-cli/SKILL.md");
+  for (const guide of [base, skill, BOTS_SKILL_MANUAL]) {
+    assert.doesNotMatch(guide, /\bboard\b|BOTS_TASK_|\[TASK_|BOARD_REPLY|--task-id|bots (?:task|ask|inbox|artifact)\b/i);
+    for (const command of ["bots reply", "bots send", "bots close", "--rm"]) assert.ok(guide.includes(command), command);
   }
-  const sessionRules = readFileSync(join(PACKAGE_ROOT, "assets", "session-rules.md"), "utf8");
-  for (const marker of ["bots ask", "[BOARD_REPLY]", "bots inbox", "[BLOCKED]", "bots reply", "bots send", "bots close", "--rm"]) {
-    assert.ok(sessionRules.includes(marker), `session-rules.md missing ${marker}`);
+  assert.match(skill, /^description: .*bots skills.*bots tools/m);
+  for (const marker of ["[BLOCKED]", "subagent", "swarm", "workflow", "daemon", "schedule", "ArtifactMetadata"]) {
+    assert.ok(base.includes(marker), marker);
   }
-  for (const marker of ["subagent", "swarm", "workflow", "daemon", "schedule", "artifact", "bots artifact add"]) {
-    assert.ok(sessionRules.toLowerCase().includes(marker), `session-rules.md missing native boundary ${marker}`);
+  const task = asset("board-session-rules.md");
+  for (const guide of [task, asset("board-cli/SKILL.md")]) {
+    for (const command of ["board task run", "board task team", "board task reply", "board reply", "board close",
+      "board ask", "[BOARD_REPLY]", "board inbox", "board artifact add"]) assert.ok(guide.includes(command), command);
+    assert.doesNotMatch(guide, /bots (?:board|task|ask|inbox|artifact|reply|close)\b/);
   }
+  assert.match(asset("board-cli/SKILL.md"), /^description: .*board ask/m);
+  const entry = readFileSync(join(PACKAGE_ROOT, "skills/herdr-bots/SKILL.md"), "utf8");
+  assert.match(entry, /^description: (?=.*board ask)(?=.*bots skills)(?=.*bots tools)/m);
 });
 
 test("skills and tools capability docs, prompts, schemas and offline types stay aligned", () => {
@@ -260,7 +255,7 @@ test("workflow docs cover managed exec, board liveness, context subjects and def
   expectMarkers("assets/bots-cli/SKILL.md", cliSkill, [
     "bots exec", "--wait", "[JOB]", "bots exec ls", "bots exec log", "bots exec stop",
     "--name", "--scope", "--timeout", "context subjects", "role-private", "*.local.*", "cwd/tools",
-    "[HARNESS_NUDGE]", "[STALLED]", "[CRASHED]", "[RUN_STALLED]", "caller directory",
+    "caller directory",
   ]);
   const publicSkill = read(join(skill, "SKILL.md"));
   expectMarkers("skills/herdr-bots/SKILL.md", publicSkill, [
@@ -289,9 +284,9 @@ test("workflow docs cover managed exec, board liveness, context subjects and def
   const manual = BOTS_SKILL_MANUAL;
   expectMarkers("bots --skill", manual, [
     "bots exec", "--wait", "[JOB]", "bots exec ls", "bots exec log", "bots exec stop",
-    "[HARNESS_NUDGE]", "[STALLED]", "[CRASHED]", "[RUN_STALLED]", "liveness", "context subject",
+    "context subject",
     "session → bot → repo → team → role", "role-private", "*.local.*", "cwd/tools",
-    "caller's current directory", "5000",
+    "caller's current directory",
   ]);
   const readmeZh = read(join(PACKAGE_ROOT, "README.md"));
   const readmeEn = read(join(PACKAGE_ROOT, "README.en.md"));
@@ -312,41 +307,34 @@ test("workflow docs cover managed exec, board liveness, context subjects and def
   expectMarkers("PARADIGM.md", paradigm, [
     "context subjects", "session → bot → repo → team → role", "bots exec", "[RUN_STALLED]", "cwd/tools",
   ]);
-  const bundledAssets = join(skill, "scripts", "assets");
-  for (const asset of ["session-rules.md", "exec-job.mjs", "bots-cli/SKILL.md"]) {
+});
+
+test("packaged skills and session rules match the two source guides", () => {
+  const read = (path: string) => readFileSync(path, "utf8");
+  const bundledAssets = join(PACKAGE_ROOT, "skills/herdr-bots/scripts/assets");
+  for (const asset of ["session-rules.md", "board-session-rules.md", "exec-job.mjs", "bots-cli/SKILL.md", "board-cli/SKILL.md"]) {
     assert.equal(read(join(bundledAssets, asset)), read(join(PACKAGE_ROOT, "assets", asset)),
       `bundled asset ${asset} differs from assets/${asset}`);
   }
 });
 
-test("Board guides cover explicit startup, passive discovery and offline use", () => {
-  const read = (file: string) => readFileSync(join(PACKAGE_ROOT, file), "utf8");
-  const { scripts } = JSON.parse(read("package.json"));
-  assert.equal(scripts.board, "node ./skills/herdr-bots/scripts/bots.mjs board");
-  const bot = JSON.parse(read("assets/schemas/bot.schema.json"));
-  const config = JSON.parse(read("assets/schemas/config.schema.json"));
-  for (const schema of [bot, config.definitions.settings, config.definitions.botSettings, config.properties.roles.additionalProperties]) {
-    const { description } = schema.properties.board;
-    assert.match(description, /已运行/);
-    assert.match(description, /false.*跳过发现/);
-  }
-  const rootGuides = ["README.md", "README.en.md", "AGENTS.md"];
-  for (const file of [
-    ...rootGuides, "skills/herdr-bots/SKILL.md", "skills/herdr-bots/references/board.md",
-    "skills/herdr-bots/references/teams.md", "skills/herdr-bots/scripts/assets/bots-cli/SKILL.md", "bots --skill",
-  ]) {
-    const text = file === "bots --skill" ? BOTS_SKILL_MANUAL : read(file);
-    if (rootGuides.includes(file)) {
-      for (const entry of ["npm run board", "packages/bots", "packages/cli"]) {
-        assert.ok(text.includes(entry), `${file} missing ${entry}`);
-      }
-    }
-    for (const marker of ["--no-board", "board: false"]) {
+test("root scripts select independent command entries", () => {
+  const { scripts } = JSON.parse(readFileSync(join(PACKAGE_ROOT, "package.json"), "utf8"));
+  for (const name of ["bots", "board"]) assert.equal(scripts[name], `node ./skills/herdr-bots/scripts/${name}.mjs`);
+});
+
+test("guides distinguish direct orchestration from online and offline task collaboration", () => {
+  for (const file of ["README.md", "README.en.md", "AGENTS.md", "skills/herdr-bots/SKILL.md", "skills/herdr-bots/references/board.md"]) {
+    const text = readFileSync(join(PACKAGE_ROOT, file), "utf8");
+    const root = !file.includes("/");
+    for (const marker of ["scripts/bots.mjs", "scripts/board.mjs", "bots-cli", "board-cli", "--api-only", "runtime/bin-core", "runtime/bin-alt",
+      "--no-board", "board: false", "BOTS_NO_BOARD=1", "board task run", "board task team", "board reply", "board close", "board ask", "board inbox", "board artifact",
+      ...(root ? ["npm run board", "npm run bots", "packages/bots", "packages/cli", "packages/board"] : [])]) {
       assert.ok(text.includes(marker), `${file} missing ${marker}`);
     }
     assert.match(text, /running Board|已运行/i, file);
     assert.match(text, /offline|离线/i, file);
-    assert.doesNotMatch(text, /auto-(?:start|enable|mount)[^.\n]*board|自动看板|顶层运行启用单实例|Top-level runs start one Board/i, file);
+    assert.doesNotMatch(text, /bots (?:board|task|ask|inbox|artifact)\b|bots (?:team )?run [^`\n]*--task-id|board-link|bots (?:team )?run [^`\n]*--no-board/, file);
   }
 });
 
@@ -383,27 +371,28 @@ test("board v2 task workflow, templates, clients, stability and native tool boun
   };
   const agents = read(join(PACKAGE_ROOT, "AGENTS.md"));
   expectMarkers("AGENTS.md", agents, [
-    "taskHandler", "bots task", "supervisor", "router", "defaultWorkspace", "handoff", "ownerEpoch",
+    "taskHandler", "board task", "supervisor", "router", "defaultWorkspace", "handoff", "ownerEpoch",
     "GLOSSARY.md", "docs/adr/", "assets/templates", "multi_agent", "PreToolUse", "IsDaemon", "ArtifactMetadata",
   ]);
   const readmeZh = read(join(PACKAGE_ROOT, "README.md"));
   const readmeEn = read(join(PACKAGE_ROOT, "README.en.md"));
   for (const [label, text] of [["README.md", readmeZh], ["README.en.md", readmeEn]] as const) {
     expectMarkers(label, text, [
-      "bots task", "taskHandler", "Task Feed", "Timeline", "defaultWorkspace", "board web", "board tui",
+      "board task", "taskHandler", "Task Feed", "Timeline", "defaultWorkspace", "board web", "board tui",
       "--with-supervisor", "--with-router", "BOTS_TASK_ID", "multi_agent", "ArtifactMetadata", "GLOSSARY.md", "docs/adr/",
     ]);
     expectMarkers(label, text, ["waiting set", "delivering", "SIGTERM"]);
   }
   const publicSkill = read(join(skill, "SKILL.md"));
   expectMarkers("skills/herdr-bots/SKILL.md", publicSkill, [
-    "bots task", "taskHandler", "supervisor", "router", "--task-id", "ownerEpoch", "handoff", "Timeline",
+    "board task", "taskHandler", "supervisor", "router", "--task-id", "ownerEpoch", "handoff", "Timeline",
     "defaultWorkspace", "board web", "board tui", "--with-supervisor", "--with-router",
     "multi_agent", "PreToolUse", "IsDaemon", "ArtifactMetadata", "BOTS_TASK_ID",
   ]);
   const board = read(join(skill, "references", "board.md"));
   expectMarkers("references/board.md", board, [
-    "Task Feed", "Timeline", "taskHandler", "bots task", "defaultWorkspace", "Bots & Teams", "文件", "Teams / Run",
+    "Task Feed", "Timeline", "taskHandler", "board task", "defaultWorkspace", "Bots & Teams", "文件", "Teams / Run",
+    "window.__HERDR_BOARD__ = { apiBase, token }", "board start --allow-origin <origin>", "Authorization: Bearer",
     "快捷启动", "delivering", "--task-id", "board web", "board tui", "PreToolUse", "ArtifactMetadata", "IsDaemon", "multi_agent",
   ]);
   const authoring = read(join(skill, "references", "authoring-bots.md"));
@@ -413,25 +402,16 @@ test("board v2 task workflow, templates, clients, stability and native tool boun
   ]);
   const setup = read(join(skill, "references", "install-and-setup.md"));
   expectMarkers("references/install-and-setup.md", setup, [
-    "--with-supervisor", "--with-router", "defaultWorkspace", "board web", "board tui", "bots task handlers",
+    "--with-supervisor", "--with-router", "defaultWorkspace", "board web", "board tui", "board task handlers",
   ]);
   const teams = read(join(skill, "references", "teams.md"));
   expectMarkers("references/teams.md", teams, [
-    "--task-id", "ownerEpoch", "BOTS_TASK_ID", "BOTS_TASK_DIR", "handoff", "bots ask --task-id",
+    "--task-id", "ownerEpoch", "BOTS_TASK_ID", "BOTS_TASK_DIR", "handoff", "board ask --task-id",
   ]);
   const adapterGuide = read(join(skill, "references", "how-to-adapt-new-cli.md"));
   expectMarkers("references/how-to-adapt-new-cli.md", adapterGuide, [
     "multi_agent", "subagent", "PreToolUse", "ask_question", "schedule", "IsDaemon", "ArtifactMetadata",
   ]);
-  const paradigm = read(join(PACKAGE_ROOT, "docs", "PARADIGM.md"));
-  expectMarkers("PARADIGM.md", paradigm, [
-    "Task", "Owner", "Worker", "Handler", "bots task", "GLOSSARY.md", "docs/adr/",
-    "multi_agent", "PreToolUse", "ArtifactMetadata", "IsDaemon",
-  ]);
-  assert.match(paradigm, /\brouter\b[^.]*\bper-task\b/i, "router handles a single Task");
-  assert.match(paradigm, /\bsupervisor\b[^.]*\bresident\b/i, "supervisor is a resident Handler");
-  assert.match(paradigm, /\bcoordinator\b[^.]*\b(?:one|single) assignment\b/i, "coordinator scope is one assignment");
-  assert.doesNotMatch(paradigm, /\bConsole\b|\bL0\b[^.]*\bL3\b/, "obsolete roles and project verification levels");
   const glossary = read(join(PACKAGE_ROOT, "GLOSSARY.md"));
   expectMarkers("GLOSSARY.md", glossary, [
     "**Task**", "**Owner**", "**Worker**", "**Handler**", "**Default Workspace**", "**Timeline**", "**Context Subject**",
@@ -447,6 +427,9 @@ test("board v2 task workflow, templates, clients, stability and native tool boun
   assert.equal(botSchema.properties.taskHandler.required.includes("capabilities"), true);
   const configSchema = JSON.parse(read(join(PACKAGE_ROOT, "assets", "schemas", "config.schema.json")));
   assert.ok(configSchema.properties.board.properties.defaultWorkspace);
+  for (const group of [botSchema, configSchema.definitions.settings, configSchema.definitions.botSettings, configSchema.properties.roles.additionalProperties]) {
+    assert.match(group.properties.board.description, /false.*跳过发现.*bots run.*不发现或连接/);
+  }
   const sessionRules = read(join(PACKAGE_ROOT, "assets", "session-rules.md"));
   expectMarkers("assets/session-rules.md", sessionRules, [
     "multi_agent", "subagent", "ask_question", "schedule", "ArtifactMetadata", "run_workflow", "swarm",
@@ -462,14 +445,23 @@ test("board v2 task workflow, templates, clients, stability and native tool boun
   assert.match(router, /"session":\s*"per-task"/);
   assert.match(router, /"spawn":\s*false/);
   assert.match(router, /"mode":\s*"ro"/);
-  const cliSkill = read(join(PACKAGE_ROOT, "assets", "bots-cli", "SKILL.md"));
-  expectMarkers("assets/bots-cli/SKILL.md", cliSkill, [
-    "bots task", "taskHandler", "board web", "board tui", "defaultWorkspace", "--task-id", "ownerEpoch", "BOTS_TASK_ID",
+  const taskSkill = read(join(PACKAGE_ROOT, "assets", "board-cli", "SKILL.md"));
+  expectMarkers("assets/board-cli/SKILL.md", taskSkill, [
+    "board task", "taskHandler", "board web", "board tui", "defaultWorkspace", "--task-id", "ownerEpoch",
+    "BOTS_TASK_ID", "BOTS_TASK_DIR", "delivering", "[HARNESS_NUDGE]", "[STALLED]", "[CRASHED]", "[RUN_STALLED]",
   ]);
-  expectMarkers("bots --skill", BOTS_SKILL_MANUAL, [
-    "bots task", "taskHandler", "board web", "board tui", "defaultWorkspace", "--task-id", "ownerEpoch",
-    "BOTS_TASK_ID", "BOTS_TASK_DIR", "with-supervisor", "with-router", "delivering",
-  ]);
+});
+
+test("the repository paradigm uses the independent Board commands", () => {
+  const paradigm = readFileSync(join(PACKAGE_ROOT, "docs", "PARADIGM.md"), "utf8");
+  for (const marker of [
+    "Task", "Owner", "Worker", "Handler", "board task", "board close", "board reply", "board setup", "board init", "GLOSSARY.md", "docs/adr/",
+    "multi_agent", "PreToolUse", "ArtifactMetadata", "IsDaemon",
+  ]) assert.ok(paradigm.includes(marker), marker);
+  assert.match(paradigm, /\brouter\b[^.]*\bper-task\b/i, "router handles a single Task");
+  assert.match(paradigm, /\bsupervisor\b[^.]*\bresident\b/i, "supervisor is a resident Handler");
+  assert.match(paradigm, /\bcoordinator\b[^.]*\b(?:one|single) assignment\b/i, "coordinator scope is one assignment");
+  assert.doesNotMatch(paradigm, /\bConsole\b|\bL0\b[^.]*\bL3\b/, "obsolete roles and project verification levels");
 });
 
 test("skill documentation relative links and heading anchors resolve", () => {
@@ -489,6 +481,9 @@ test("skill documentation relative links and heading anchors resolve", () => {
     }
     return set;
   };
+  for (const match of BOTS_SKILL_MANUAL.matchAll(/\]\((file:[^)#]+)#([^)]+)\)/g)) {
+    assert.ok(headingsOf(fileURLToPath(match[1])).has(match[2]), `bots manual links to missing ${match[0]}`);
+  }
   for (const file of docs) {
     const text = readFileSync(file, "utf8");
     for (const match of text.matchAll(/\]\(([^)\s]+)\)/g)) {

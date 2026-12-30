@@ -20,7 +20,7 @@ Single-context repo:
 ├── GLOSSARY.md
 ├── docs/adr/
 │   └── 0001-<decision-slug>.md
-└── src/
+└── packages/
 ```
 
 ## Use the glossary's vocabulary

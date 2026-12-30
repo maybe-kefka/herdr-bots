@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { waitForTerminalDelivery } from "../dist/board/hc/terminal-delivery.js";
-import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
+import { waitForTerminalDelivery } from "@herdr-bots/hc/delivery";
+import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { boardItemFile, createBoardItem } from "../dist/board/store/index.js";
-import { createBoardServer, type BoardServerController } from "../dist/board/server/index.js";
-import { setupHome } from "../dist/runner/index.js";
+import { boardItemFile, createBoardItem } from "@herdr-bots/board/store";
+import { createBoardServer, type BoardServerController } from "@herdr-bots/board/server";
+import { setupHome } from "@herdr-bots/board/runner";
 import { installFakeHc } from "./support/fake-hc.mjs";
 
 type FakeTerminal = Record<string, any>;

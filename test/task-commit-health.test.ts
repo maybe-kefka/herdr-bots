@@ -2,8 +2,7 @@ import assert from "node:assert/strict";
 import { watch } from "node:fs";
 import { dirname } from "node:path";
 import test from "node:test";
-import { acquireFileLock } from "../dist/board/store/file-lock.js";
-import { createTaskRecord, readTask, taskStorePath } from "../dist/board/store/index.js";
+import { acquireFileLock, createTaskRecord, readTask, taskStorePath } from "@herdr-bots/board/store";
 import { callJson, localFixture, startServer } from "./support/task-handoff.ts";
 
 // A competing link attempt creates a temporary claim alongside the lock. Wait for that attempt

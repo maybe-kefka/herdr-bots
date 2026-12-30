@@ -4,19 +4,19 @@ import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { runTerminalSend as sendViaHc } from "@herdr-bots/hc/delivery";
-import { runtimeEntries } from "../dist/config/runtime-entries.js";
+import { infrastructureKind } from "@herdr-bots/board/store/task-delivery";
+import { runtimeEntries } from "@herdr-bots/board/config";
 import {
   cleanupTerminalDeliveries, inspectTerminal, readTerminalDelivery, runTerminalSend, submitTerminalDelivery,
-} from "../dist/board/hc/terminal-delivery.js";
-import { createBoardItem, readBoardItem, saveBoardAnswers, writeBoardItem } from "../dist/board/store/index.js";
+} from "@herdr-bots/hc/delivery";
+import { createBoardItem, readBoardItem, saveBoardAnswers, writeBoardItem } from "@herdr-bots/board/store";
 import { installFakeHc } from "./support/fake-hc.mjs";
 
 const ok = (value: unknown) => ({ status: 0, stdout: JSON.stringify(value), stderr: "" });
 const terminal = (status = "idle", extra = {}) => ok({ address: "t42", state: "live", status: { state: status }, ...extra });
 
 test("inspection pins local addresses, distinguishes offline from failed probes and accepts done", () => {
-  const probe = (output: ReturnType<typeof ok>) => inspectTerminal("alias", { execute: () => output });
+  const probe = (output: ReturnType<typeof ok>) => inspectTerminal("alias", { infrastructureKind, execute: () => output });
   const done = probe(terminal("done"));
   assert.equal(done.status, "ready");
   assert.equal(done.target, "t42");
@@ -28,7 +28,7 @@ test("inspection pins local addresses, distinguishes offline from failed probes 
     [terminal("blocked"), "blocked"], [terminal("error"), "blocked"],
     [terminal("idle", { labels: { kind: "board" } }), "infrastructure"],
     [terminal("idle", { kind: "board", labels: {} }), "infrastructure"],
-    [terminal("idle", { labels: { kind: "board-link" } }), "infrastructure"],
+    [terminal("idle", { kind: "agent", labels: { kind: "board" } }), "infrastructure"],
     [{ ...terminal(), status: 1 }, "probe_failed"],
     [{ ...ok(null), stdout: "bad response" }, "probe_failed"],
     [{ ...ok({}), status: 1, stderr: "server not found" }, "probe_failed"],
@@ -51,13 +51,13 @@ test("only the Board adapter rejects infrastructure labels when a working target
       sleep: async (ms: number) => { now += ms; },
       execute(args: string[]) {
         if (args[0] === "send") return ok({ turn: 3 });
-        return args[1] === "alias" ? terminal("working") : terminal("idle", { kind: "board-link" });
+        return args[1] === "alias" ? terminal("working") : terminal("idle", { kind: "board" });
       },
     };
   };
-  assert.equal((await sendViaHc(request, options())).status, "delivered");
-  assert.deepEqual(await runTerminalSend(request, options()), {
-    status: "fatal", target: "t42", reason: "infrastructure", error: "Cannot deliver to board-link terminal t42",
+  assert.equal((await runTerminalSend(request, options())).status, "delivered");
+  assert.deepEqual(await runTerminalSend(request, { ...options(), infrastructureKind }), {
+    status: "fatal", target: "t42", reason: "infrastructure", error: "Cannot deliver to board terminal t42",
   });
 });
 
@@ -140,10 +140,10 @@ test("the internal delivery holder rejects Board labels before sending", t => {
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const fake = installFakeHc(home);
   fake.update(state => state.terminals.push({
-    address: "t42", state: "live", status: "idle", kind: "agent", labels: { kind: "board-link" },
+    address: "t42", state: "live", status: "idle", kind: "agent", labels: { kind: "board" },
   }));
   const result = submitTerminalDelivery({
-    home, entry: runtimeEntries().botsEntry, target: "t42", message: "private", env: fake.env(), waitMs: 3000,
+    home, entry: runtimeEntries().boardEntry, target: "t42", message: "private", env: fake.env(), waitMs: 3000,
   });
   assert.equal(result.status, "fatal");
   assert.equal(result.reason, "infrastructure");
@@ -156,7 +156,7 @@ test("a holder can guard the target without a confirmation callback", t => {
   const fake = installFakeHc(home);
   fake.update(state => state.terminals.push({ address: "t42", state: "live", status: "idle" }));
   const entry = join(home, "holder.mjs");
-  const module = new URL("../dist/board/hc/terminal-delivery.js", import.meta.url);
+  const module = new URL(import.meta.resolve("@herdr-bots/hc/delivery"));
   writeFileSync(entry, `
     import { runTerminalDeliveryHolder } from ${JSON.stringify(module.href)};
     const [, , , home, id] = process.argv;
@@ -177,7 +177,7 @@ test("malformed task contexts cannot send or confirm an Ask or collaboration", t
   const target = "t42";
   fake.update(state => state.terminals.push({ address: target, state: "live", status: "idle" }));
   const entry = join(home, "holder.mjs");
-  const store = new URL("../dist/board/store/index.js", import.meta.url);
+  const store = new URL(import.meta.resolve("@herdr-bots/board/store"));
   writeFileSync(entry, `
     import { runDeliveryHolder } from ${JSON.stringify(store.href)};
     const [, , , home, id] = process.argv;

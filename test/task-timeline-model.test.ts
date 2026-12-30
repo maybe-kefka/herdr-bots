@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildTaskFloors, buildTimelineItems } from "../dist/board-ui/features/task-detail/floors.js";
-import { isTaskTerminalOutputVisible, type TaskRecord } from "../dist/board/shared/tasks.js";
+import { buildTaskFloors, buildTimelineItems } from "@herdr-bots/board-ui/features/task-detail/floors";
+import { isTaskTerminalOutputVisible, type TaskRecord } from "@herdr-bots/protocol/tasks";
 
 function task(overrides: Partial<TaskRecord> & { id: string }): TaskRecord {
   const now = "2025-01-01T00:00:00.000Z";

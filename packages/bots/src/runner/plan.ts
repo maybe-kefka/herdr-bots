@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
-import { delimiter, dirname, join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import type { LaunchPlan } from "../types.js";
 import { buildCliCommand } from "../adapters/index.js";
 import { checkEnv, loadConfig, resolveSettings } from "../config/local-config.js";
@@ -12,9 +12,10 @@ import { encodeTeamChain } from "../workspace/team-chain.js";
 import { formatEffectiveSpawnLabel, isEffectiveSpawnDisabled, serializeEffectiveSpawnPolicy } from "../workspace/spawn-policy.js";
 import { resolveRepoContext } from "../workspace/repo-docs.js";
 import { resolveLaunch } from "../config/launch.js";
+import { runtimeEntries } from "../config/runtime-entries.js";
 import { isSessionContinuationArg, validatePassthroughArgs } from "../config/passthrough.js";
 import { validateBinShims } from "./launchers.js";
-import { runtimeCliBinDir } from "./runtime-cli.js";
+import { runtimeCliBinDir, runtimeCliPath } from "./runtime-cli.js";
 import { backgroundCommand, extensionLabels, hcTerminalName, isTopLevelLaunch, type LaunchPlanOptions } from "./agent-args.js";
 import { sessionProfile, serializeSessionProfile } from "../workspace/session-profile.js";
 import { enforceStandaloneSpawn } from "./spawn-guard.js";
@@ -150,14 +151,13 @@ export async function buildLaunchPlan<Preview extends object = object>(
     homeOpts: callerPaths.home,
     planRules: extension.planRules,
     extraSessionRules: extension.extraSessionRules,
+    extraSkillDirs: extension.extraSkillDirs,
     adapterFields: extension.adapterFields,
   });
   if (passthrough.length > 0) cliCommand.args = [...cliCommand.args, ...passthrough];
 
-  // Nested launches inherit this directory already. Keep the selected shim dir first, exactly once.
-  const runtimeBinDir = runtimeCliBinDir(callerPaths.home);
-  const inheritedPath = (env.PATH ?? process.env.PATH ?? "").split(delimiter).filter(Boolean);
-  const shimDirs = new Set([runtimeBinDir, callerPaths.runtimeBinDir]);
+  const { botsEntry } = runtimeEntries();
+  const runtimeBinDir = runtimeCliBinDir(callerPaths.home, { entryPath: botsEntry, extraBinShims: extension.extraBinShims });
   const pathPeer = Boolean(ref.isExternalPeer && ref.peerLabel && looksLikePath(ref.peerLabel));
   const currentSpawnValue = team
     ? JSON.stringify({ team: team.team, role: team.role, spawn: team.spawn })
@@ -171,12 +171,13 @@ export async function buildLaunchPlan<Preview extends object = object>(
   }
   const childEnvVars: Record<string, string> = {
     ...cliCommand.env,
-    PATH: [runtimeBinDir, ...inheritedPath.filter((p) => !shimDirs.has(p))].join(delimiter),
+    PATH: runtimeCliPath(runtimeBinDir, env.PATH ?? process.env.PATH ?? ""),
     HERDR_BOTS_HOME: callerPaths.home,
     ...extension.extraEnv,
     BOTS_CURRENT_BOT: pathPeer ? `${ref.targetHome}:${bot.name}` : ref.isExternalPeer ? ref.raw : bot.name,
     BOTS_CURRENT_BOT_REF: ref.raw,
     BOTS_SESSION_PROFILE: serializeSessionProfile(profile),
+    ...(extension.extraSkillDirs?.length && { BOTS_SESSION_SKILL_DIRS: JSON.stringify(extension.extraSkillDirs) }),
     BOTS_CURRENT_MODE: mode,
     BOTS_CURRENT_SPAWN: currentSpawnValue,
     ...(team ? {
@@ -251,6 +252,7 @@ export async function buildLaunchPlan<Preview extends object = object>(
   }
 
   const plan: LaunchPlan<Preview> = {
+    botsEntry,
     sessionProfile: profile,
     sessionRulesPath: cliCommand.context.promptFiles[0].path,
     home: callerPaths.home,

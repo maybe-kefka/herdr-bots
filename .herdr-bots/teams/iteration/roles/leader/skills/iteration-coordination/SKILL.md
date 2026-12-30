@@ -44,4 +44,4 @@ description: 工程迭代主控全流程：准备工作树、按 grill-with-docs
 1. 确认全部临时 worktree、临时分支、worker 与审查终端已清理（`git worktree list` 与 `hc ls --all --table` 核实）。
 2. 按[交付检查](references/acceptance.md)运行只读工具 `check-review` 验证最终工作树、分支、基线与两份同 SHA 独立审查回执。
 3. 按 `retro`（结合 `writing-for-agents`）基于本轮真实日志、返工与审查发现，按严重度整理导航、自动检查、编码规范与工具效率的最小改进候选与复验方法，按[交付清单](../../../../skills/iteration-protocol/references/result.md)写入 `$SCRATCH/result.md`。
-4. 按[终端约定](../../../../skills/iteration-protocol/references/lifecycle.md)用 `bots reply --result` 向直接委托方发送最终 `[RESULT]`（缺外部决定时按[阻塞与补充](../../../../skills/iteration-protocol/references/blocked.md)处理），汇报本轮与分支累计提交、验收证据、风险和复盘。分支留在原工作树静候用户指令；用户授权合并时按[交付检查](references/acceptance.md)执行合并。
+4. 按[终端约定](../../../../skills/iteration-protocol/references/lifecycle.md)向直接委托方发送最终 `[RESULT]`，任务绑定 Worker 用 `board reply --result`，普通委托用 `bots reply --result`（缺外部决定时按[阻塞与补充](../../../../skills/iteration-protocol/references/blocked.md)处理），汇报本轮与分支累计提交、验收证据、风险和复盘。分支留在原工作树静候用户指令；用户授权合并时按[交付检查](references/acceptance.md)执行合并。

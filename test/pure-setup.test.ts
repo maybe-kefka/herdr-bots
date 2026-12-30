@@ -4,11 +4,13 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
+import { readJsoncFile } from "@herdr-bots/bots/workspace";
 import { initBot, setupHome } from "@herdr-bots/bots/runner";
-import { initBot as initFull, setupHome as setupFull } from "../dist/runner/index.js";
+import { initBot as initFull, setupHome as setupFull } from "@herdr-bots/board/runner";
 
 const root = join(import.meta.dirname, "..");
-const standalone = join(root, "packages/cli/dist/entry.js");
+const standalone = join(root, "skills/herdr-bots/scripts/bots.mjs");
+const board = join(root, "skills/herdr-bots/scripts/board.mjs");
 
 function workspace(t: TestContext) {
   const home = mkdtempSync(join(tmpdir(), "hb-setup-"));
@@ -69,7 +71,7 @@ test("standalone setup and init offer only assignment templates through the libr
   cli(standalone, home, "init", "other", "--template", "inspector");
 });
 
-test("the root runner and packaged Skill restore the full editor assets and preserve workspace files", t => {
+test("the Board runner and packaged Board entry restore the full editor assets and preserve workspace files", t => {
   const home = workspace(t);
   const options = { homeDir: home, withCoordinator: true };
   const setup = setupHome(options);
@@ -86,11 +88,13 @@ test("the root runner and packaged Skill restore the full editor assets and pres
   initFull("assistant", { template: "supervisor", callerCwd: home, homeOpts: home });
   assert.equal(setupHome(options).createdCoordinator, false);
   assert.doesNotMatch(readFileSync(setup.toolTypesFile, "utf8"), /boardUrl/);
-  const skill = join(root, "skills/herdr-bots/scripts/bots.mjs");
-  const output = cli(skill, home, "setup", "--with-supervisor", "--with-router", "--with-coordinator");
+  const output = cli(board, home, "setup", "--with-supervisor", "--with-router", "--with-coordinator");
   assert.match(output, /Created supervisor handler:/);
   assert.doesNotMatch(output, /Created router|Created coordinator/);
   checkFullAssets();
+  cli(board, home, "init", "triage", "--template", "router");
+  const triage = readJsoncFile<{ taskHandler: { session: string } }>(join(setup.botsDir, "triage", "bot.jsonc"));
+  assert.equal(triage.taskHandler.session, "per-task");
   assert.equal(readFileSync(instructions, "utf8"), "Local instructions");
   assert.equal(JSON.parse(readFileSync(setup.localConfigFile, "utf8")).defaults.trust, "never");
 });

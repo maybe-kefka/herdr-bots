@@ -4,12 +4,10 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { buildCliCommand } from "../dist/adapters/index.js";
-import { buildLaunchPlan, initBot, setupHome } from "../dist/runner/index.js";
-import { getBot } from "../dist/workspace/registry.js";
-import { PACKAGE_ROOT, resolveBotsPaths } from "../dist/workspace/paths.js";
-import { encodeRepoPath, resolveRepoContext } from "../dist/workspace/repo-docs.js";
-import { initTeam } from "../dist/workspace/teams.js";
+import { buildLaunchPlan as buildBoardPlan } from "@herdr-bots/board/runner";
+import { buildCliCommand } from "@herdr-bots/bots/adapters";
+import { buildLaunchPlan, initBot, setupHome } from "@herdr-bots/bots/runner";
+import { PACKAGE_ROOT, encodeRepoPath, getBot, initTeam, resolveBotsPaths, resolveRepoContext } from "@herdr-bots/bots/workspace";
 
 const SKILL_CLI = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "bots.mjs");
 
@@ -90,7 +88,7 @@ test("project root defaults to caller cwd and only non-session tools accept a bo
   writeSmokeAdapter(metaDir, marker);
   writeConfig(metaDir, { trustedRoots: [project], defaults: { launch: { cli: "smoke" } } });
 
-  const plan = json(["resolve", "worker", "--no-board"], { cwd: project });
+  const plan = json(["resolve", "worker"], { cwd: project });
   assert.equal(plan.home, project);
   assert.equal(plan.cwd, project);
   assert.equal(plan.repoContext, null);
@@ -99,17 +97,17 @@ test("project root defaults to caller cwd and only non-session tools accept a bo
   assert.ok(!plan.cliCommand.context.skillPaths.includes(join(project, ".agents", "skills")));
   assert.equal(plan.cliCommand.sessionsDir, join(project, ".herdr-bots", "runtime", "sessions", "worker"));
 
-  const run = cli(["run", "worker", "--no-board"], { cwd: project });
+  const run = cli(["run", "worker"], { cwd: project });
   assert.equal(run.status, 0, run.stderr);
   assert.equal(readFileSync(marker, "utf8"), project);
 
   const tool = json(["tools", "run", "echo", "--bot", "worker", "--input", "{}"], { cwd: project });
   assert.equal(tool.data, project);
 
-  const explicit = cli(["resolve", "worker", "--cwd", bot.dir, "--no-board"], { cwd: project });
+  const explicit = cli(["resolve", "worker", "--cwd", bot.dir], { cwd: project });
   assert.equal(explicit.status, 1);
   assert.match(explicit.stderr, /internal \.herdr-bots directory/);
-  const explicitRun = cli(["run", "worker", "--cwd", bot.dir, "--no-board"], { cwd: project });
+  const explicitRun = cli(["run", "worker", "--cwd", bot.dir], { cwd: project });
   assert.equal(explicitRun.status, 1);
   assert.match(explicitRun.stderr, /internal \.herdr-bots directory/);
   const explicitTool = json(
@@ -144,7 +142,7 @@ test("target repository run/resolve and non-session skills/tools default to call
   mkdirSync(cwdSkill, { recursive: true });
   writeFileSync(join(cwdSkill, "SKILL.md"), "---\nname: cwd-skill\ndescription: Cwd skill\n---\n# Cwd\n");
 
-  const plan = json(["resolve", "worker", "--home", home, "--no-board"], { cwd: repo });
+  const plan = json(["resolve", "worker", "--home", home], { cwd: repo });
   assert.equal(plan.cwd, repo);
   assert.equal(plan.repoContext.dir, repoContext.dir);
   assert.equal(plan.repoContext.exists, true);
@@ -156,7 +154,7 @@ test("target repository run/resolve and non-session skills/tools default to call
   assert.ok(plan.cliCommand.sessionsDir.endsWith("--worker"));
   assert.equal(plan.childEnvVars.BOTS_CURRENT_REPO, repoContext.repoRoot);
 
-  const run = cli(["run", "worker", "--home", home, "--no-board"], { cwd: repo });
+  const run = cli(["run", "worker", "--home", home], { cwd: repo });
   assert.equal(run.status, 0, run.stderr);
   assert.equal(readFileSync(marker, "utf8"), repo);
 
@@ -171,11 +169,11 @@ test("target repository run/resolve and non-session skills/tools default to call
   const toolRun = json(["tools", "run", "echo", "--bot", "worker", "--home", home, "--input", "{}"], { cwd: repo });
   assert.equal(toolRun.data, repo);
 
-  const teamPlan = json(["team", "resolve", "crew", "--home", home, "--no-board"], { cwd: repo });
+  const teamPlan = json(["team", "resolve", "crew", "--home", home], { cwd: repo });
   assert.equal(teamPlan.cwd, repo);
   assert.equal(teamPlan.cliCommand.sessionsDir, join(metaDir, "runtime", "sessions", "teams", "crew", teamPlan.team.runId, teamPlan.team.role));
 
-  const override = cli(["resolve", "worker", "--home", home, "--cwd", bot.dir, "--no-board"], { cwd: repo });
+  const override = cli(["resolve", "worker", "--home", home, "--cwd", bot.dir], { cwd: repo });
   assert.equal(override.status, 1);
   assert.match(override.stderr, /internal \.herdr-bots directory/);
   const overrideSkills = json(["skills", "ls", "--bot", "worker", "--home", home, "--cwd", bot.dir], { cwd: repo });
@@ -216,7 +214,7 @@ test("personal workspace -g defaults to caller cwd with personal repoContext and
     "export default { name: \"repotool\", description: \"Repo tool\", mode: \"ro\", inputSchema: { type: \"object\" }, run: () => \"repo\" };\n",
   );
 
-  const plan = json(["resolve", "worker", "-g", "--no-board"], { cwd: project, env });
+  const plan = json(["resolve", "worker", "-g"], { cwd: project, env });
   assert.equal(plan.home, user);
   assert.equal(plan.botHome, user);
   assert.equal(plan.bot.dir, botDir);
@@ -229,7 +227,7 @@ test("personal workspace -g defaults to caller cwd with personal repoContext and
   assert.ok(plan.cliCommand.context.skillPaths.includes(join(repoDir, "skills")));
   assert.equal(plan.childEnvVars.BOTS_CURRENT_REPO, realpathSync.native(project));
 
-  const run = cli(["run", "worker", "-g", "--no-board"], { cwd: project, env });
+  const run = cli(["run", "worker", "-g"], { cwd: project, env });
   assert.equal(run.status, 0, run.stderr);
   assert.equal(readFileSync(marker, "utf8"), project);
 
@@ -242,7 +240,7 @@ test("personal workspace -g defaults to caller cwd with personal repoContext and
   const toolRun = json(["tools", "run", "echo", "--bot", "worker", "-g", "--input", "{}"], { cwd: project, env });
   assert.equal(toolRun.data, project);
 
-  const override = cli(["resolve", "worker", "-g", "--cwd", botDir, "--no-board"], { cwd: project, env });
+  const override = cli(["resolve", "worker", "-g", "--cwd", botDir], { cwd: project, env });
   assert.equal(override.status, 1);
   assert.match(override.stderr, /internal \.herdr-bots directory/);
 });
@@ -274,7 +272,7 @@ test("cross-repo peer defaults to caller cwd, repoContext, session root and cwd 
   mkdirSync(cwdSkill, { recursive: true });
   writeFileSync(join(cwdSkill, "SKILL.md"), "---\nname: cwd-skill\ndescription: Cwd skill\n---\n# Cwd\n");
 
-  const plan = json(["resolve", "partner:worker", "--home", caller, "--no-board"], { cwd: repo });
+  const plan = json(["resolve", "partner:worker", "--home", caller], { cwd: repo });
   assert.equal(plan.isExternalPeer, true);
   assert.equal(plan.botHome, peer);
   assert.equal(plan.bot.dir, peerBot.dir);
@@ -289,7 +287,7 @@ test("cross-repo peer defaults to caller cwd, repoContext, session root and cwd 
   assert.equal(dirname(plan.cliCommand.sessionsDir), join(callerMeta, "runtime", "sessions", "borrowed"));
   assert.ok(!plan.cliCommand.sessionsDir.startsWith(peerMeta));
 
-  const run = cli(["run", "partner:worker", "--home", caller, "--no-board"], { cwd: repo });
+  const run = cli(["run", "partner:worker", "--home", caller], { cwd: repo });
   assert.equal(run.status, 0, run.stderr);
   assert.equal(readFileSync(marker, "utf8"), repo);
 
@@ -309,7 +307,7 @@ test("cross-repo peer defaults to caller cwd, repoContext, session root and cwd 
   assert.ok(toolNames.includes("repotool"));
 
   const override = cli(
-    ["resolve", "partner:worker", "--home", caller, "--cwd", peerBot.dir, "--no-board"],
+    ["resolve", "partner:worker", "--home", caller, "--cwd", peerBot.dir],
     { cwd: repo },
   );
   assert.equal(override.status, 1);
@@ -343,7 +341,7 @@ test("buildLaunchPlan and buildCliCommand without cwd use the caller directory i
     arg.includes(`projects={${JSON.stringify(realpathSync.native(bot.dir))}`)));
   assert.ok(command.context.skillPaths.includes(join(repo, ".agents", "skills")));
 
-  const plan = await buildLaunchPlan("worker", { homeOpts: workspace, board: false });
+  const plan = await buildLaunchPlan("worker", { homeOpts: workspace });
   assert.equal(plan.cwd, repo);
   assert.equal(plan.repoContext?.repoRoot, realpathSync.native(repo));
   assert.ok(plan.cliCommand.context.skillPaths.includes(join(repo, ".agents", "skills")));
@@ -379,7 +377,9 @@ test("borrowed Pi session paths follow real cwd and task boundaries without chan
   mkdirSync(nested);
   symlinkSync(other, alias, "junction");
   const sessions = async (cwd: string, taskId?: string) => {
-    const plan = await buildLaunchPlan("worker", { homeOpts: home, cwd, taskId, board: false, cli: "pi" });
+    const options = { homeOpts: home, cwd, cli: "pi" };
+    const plan = taskId ? await buildBoardPlan("worker", { ...options, taskId, board: false })
+      : await buildLaunchPlan("worker", options);
     const { args, sessionsDir } = plan.cliCommand;
     assert.equal(args[args.indexOf("--session-dir") + 1], sessionsDir);
     return sessionsDir!;

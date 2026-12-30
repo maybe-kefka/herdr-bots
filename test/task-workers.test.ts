@@ -3,11 +3,11 @@ import { spawnSync } from "node:child_process";
 import { existsSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { changeTaskOwner } from "../dist/board/store/task-delivery.js";
-import { waitForTerminalDelivery } from "../dist/board/hc/terminal-delivery.js";
-import { checkTaskPermission, resolveTaskActor } from "../dist/board/shared/tasks.js";
-import { bindTaskWorker, listBoardItems, readTask, writeTask } from "../dist/board/store/index.js";
-import { buildLaunchPlan, executeLaunchPlan } from "../dist/runner/index.js";
+import { changeTaskOwner } from "@herdr-bots/board/store/task-delivery";
+import { waitForTerminalDelivery } from "@herdr-bots/hc/delivery";
+import { checkTaskPermission, resolveTaskActor } from "@herdr-bots/protocol/tasks";
+import { bindTaskWorker, listBoardItems, readTask, writeTask } from "@herdr-bots/board/store";
+import { buildLaunchPlan, executeLaunchPlan } from "@herdr-bots/board/runner";
 import { confirmedCollab } from "./support/collab.ts";
 import { fixture } from "./support/task-workers.ts";
 
@@ -24,13 +24,13 @@ for (const asyncDelivery of [false, true]) {
       assert.equal(fx.ownerOf(second).terminalId, owner.HC_TERMINAL_ID);
       const args = ["helper", "--home", home, "--cwd", fx.work, "--no-board", "--bg", "--name", "selected",
         "--task-id", second.id, "--task", "Read attachments", ...(asyncDelivery ? ["--async"] : [])];
-      const preview = fx.cli(["resolve", ...args, "--json"], owner);
+      const preview = fx.cli(["task", "run", "--preview", ...args, "--json"], owner);
       assert.equal(preview.status, 0, preview.stderr);
       const plan = JSON.parse(preview.stdout);
       assert.deepEqual(readTask(fx.home, second.id), second);
       assert.equal(existsSync(plan.cliCommand.sessionsDir), false);
       assert.equal(fx.fake.readState().terminals.some(entry => entry.name === "selected"), false);
-      const run = fx.cli(["run", ...args, ...(asyncDelivery ? ["--json"] : [])], owner);
+      const run = fx.cli(["task", "run", ...args, ...(asyncDelivery ? ["--json"] : [])], owner);
       assert.equal(run.status, 0, run.stderr);
       const { terminals } = fx.fake.readState();
       const target = terminals.find(entry => entry.name === "selected");
@@ -75,7 +75,7 @@ for (const asyncDelivery of [false, true]) {
   }
 }
 
-test("owner binds a bot worker via bots run --task-id with dispatch epoch and task prompt", t => {
+test("owner binds a bot worker via board task run --task-id with dispatch epoch and task prompt", t => {
   const fx = fixture(t);
   const task = fx.createTask();
   const owner = fx.ownerOf(task);
@@ -83,7 +83,7 @@ test("owner binds a bot worker via bots run --task-id with dispatch epoch and ta
   assert.equal(fx.workersOf(task).length, 0, "owner launch must not create a worker role");
 
   const launched = fx.cli([
-    "run", "helper", "--home", fx.home, "--cwd", fx.work, "--no-board", "--bg", "--async",
+    "task", "run", "helper", "--home", fx.home, "--cwd", fx.work, "--no-board", "--bg", "--async",
     "--task", "Implement worker slice", "--task-id", String(task.id), "--name", "worker-one", "--json",
   ], fx.ownerEnv(task));
   assert.equal(launched.status, 0, launched.stderr);
@@ -121,21 +121,21 @@ test("owner binds a bot worker via bots run --task-id with dispatch epoch and ta
   assert.ok(envelope.includes(`reply="hc send ${owner.terminalId}"`), envelope);
 
   const unauthorized = fx.cli([
-    "run", "helper", "--home", fx.home, "--cwd", fx.work, "--no-board", "--bg",
+    "task", "run", "helper", "--home", fx.home, "--cwd", fx.work, "--no-board", "--bg",
     "--task-id", String(task.id), "--name", "intruder-one", "--json",
   ], fx.ownerEnv(task, { HC_TERMINAL_ID: "t9999", BOTS_CURRENT_BOT: "supervisor" }));
   assert.notEqual(unauthorized.status, 0);
   assert.match(unauthorized.stderr, /owner|permission|unauthorized/i);
 
   const missing = fx.cli([
-    "run", "helper", "--home", fx.home, "--cwd", fx.work, "--no-board", "--bg",
+    "task", "run", "helper", "--home", fx.home, "--cwd", fx.work, "--no-board", "--bg",
     "--task-id", "task-missing", "--name", "missing-one", "--json",
   ], fx.ownerEnv(task));
   assert.notEqual(missing.status, 0);
   assert.match(missing.stderr, /not found/i);
 
-  const unbound = fx.cli([
-    "run", "helper", "--home", fx.home, "--cwd", fx.work, "--no-board", "--bg",
+  const unbound = fx.bots([
+    "run", "helper", "--home", fx.home, "--cwd", fx.work, "--bg",
     "--name", "unbound-one", "--json",
   ], fx.ownerEnv(task));
   assert.equal(unbound.status, 0, unbound.stderr);
@@ -148,7 +148,7 @@ test("team run binds only the top-level leader and sub-members cannot occupy or 
   const task = fx.createTask();
   const owner = fx.ownerOf(task);
   const launched = fx.cli([
-    "team", "run", "crew", "--home", fx.home, "--cwd", fx.work, "--no-board", "--bg", "--async",
+    "task", "team", "crew", "--home", fx.home, "--cwd", fx.work, "--no-board", "--bg", "--async",
     "--task", "Team slice", "--task-id", String(task.id), "--name", "crew-lead", "--json",
   ], fx.ownerEnv(task));
   assert.equal(launched.status, 0, launched.stderr);
@@ -173,8 +173,8 @@ test("team run binds only the top-level leader and sub-members cannot occupy or 
     BOTS_TEAM_SPAWN: "member",
     BOTS_TEAM_DIR: join(fx.setup.metaDir, "teams", "crew"),
   });
-  const member = fx.cli([
-    "run", "--role", "member", "--home", fx.home, "--cwd", fx.work, "--no-board", "--bg",
+  const member = fx.bots([
+    "run", "--role", "member", "--home", fx.home, "--cwd", fx.work, "--bg",
     "--name", "crew-member", "--json",
   ], leaderEnv);
   assert.equal(member.status, 0, member.stderr);
@@ -183,7 +183,7 @@ test("team run binds only the top-level leader and sub-members cannot occupy or 
   assert.equal(fx.workersOf(afterMember).length, 1, "team sub-members must not occupy task worker slots");
   assert.equal(afterMember.timeline.filter((event: any) => event.kind === "worker" && event.action === "assigned").length, 1);
 
-  const memberReply = fx.cli(["reply", "--result", "Member done", "--json"], fx.workerEnv(String(task.id), memberTarget, {
+  const memberReply = fx.bots(["reply", "--result", "Member done", "--json"], fx.workerEnv(String(task.id), memberTarget, {
     BOTS_CURRENT_TEAM: "crew",
     BOTS_CURRENT_ROLE: "member",
     BOTS_TEAM_RUN_ID: String(receipt.runId),
@@ -193,12 +193,12 @@ test("team run binds only the top-level leader and sub-members cannot occupy or 
   assert.equal(fx.workersOf(afterMemberReply)[0].status, "running");
   assert.equal(afterMemberReply.timeline.some((event: any) => event.kind === "reply" && event.text === "Member done"), false);
 
-  const memberBind = fx.cli([
-    "run", "--role", "member", "--home", fx.home, "--cwd", fx.work, "--no-board", "--bg",
+  const memberBind = fx.bots([
+    "run", "--role", "member", "--home", fx.home, "--cwd", fx.work, "--bg",
     "--task-id", String(task.id), "--name", "crew-member-bind", "--json",
   ], leaderEnv);
   assert.notEqual(memberBind.status, 0);
-  assert.match(memberBind.stderr, /worker|owner|permission|starter/i);
+  assert.match(memberBind.stderr, /unknown option.*--task-id/i);
   assert.equal(fx.workersOf(readTask(fx.home, String(task.id))).length, 1);
 });
 
@@ -207,7 +207,7 @@ test("bound workers report result or blocked only to their starter and cannot ac
   const task = fx.createTask();
   const owner = fx.ownerOf(task);
   const first = fx.cli([
-    "run", "helper", "--home", fx.home, "--cwd", fx.work, "--no-board", "--bg", "--async",
+    "task", "run", "helper", "--home", fx.home, "--cwd", fx.work, "--no-board", "--bg", "--async",
     "--task", "First slice", "--task-id", String(task.id), "--name", "worker-first", "--json",
   ], fx.ownerEnv(task));
   assert.equal(first.status, 0, first.stderr);
@@ -223,6 +223,11 @@ test("bound workers report result or blocked only to their starter and cannot ac
     assert.notEqual(denied.status, 0, args.join(" "));
     assert.match(denied.stderr, /worker|owner|permission|forbidden|starter/i);
   }
+
+  fx.fake.update(state => state.terminals.push({ address: "t-board", state: "live", labels: { kind: "board" } }));
+  const protectedReply = fx.cli(["reply", "--to", "t-board", "--result", "private", "--json"], workerEnv);
+  assert.notEqual(protectedReply.status, 0);
+  assert.match(protectedReply.stderr, /Refusing to reply to board terminal/i);
 
   const result = fx.cli(["reply", "--result", "Worker finished", "--json"], workerEnv);
   const { receipt } = confirmedCollab(fx.home, result);
@@ -243,7 +248,7 @@ test("bound workers report result or blocked only to their starter and cannot ac
     event.kind === "worker" && event.action === "updated" && event.workerId === firstWorker.id && event.status === "completed"));
 
   const second = fx.cli([
-    "run", "helper", "--home", fx.home, "--cwd", fx.work, "--no-board", "--bg", "--async",
+    "task", "run", "helper", "--home", fx.home, "--cwd", fx.work, "--no-board", "--bg", "--async",
     "--task", "Second slice", "--task-id", String(task.id), "--name", "worker-second", "--json",
   ], fx.ownerEnv(task));
   assert.equal(second.status, 0, second.stderr);
@@ -356,7 +361,7 @@ test("stale owners and expired worker bindings are denied while old workers keep
     bg: true, taskId: task.id, name: "previewed-worker",
   });
   const launched = fx.cli([
-    "run", "helper", "--home", fx.home, "--cwd", fx.work, "--no-board", "--bg", "--async",
+    "task", "run", "helper", "--home", fx.home, "--cwd", fx.work, "--no-board", "--bg", "--async",
     "--task", "Old epoch slice", "--task-id", String(task.id), "--name", "worker-old", "--json",
   ], oldOwnerEnv);
   assert.equal(launched.status, 0, launched.stderr);
@@ -383,7 +388,7 @@ test("stale owners and expired worker bindings are denied while old workers keep
   assert.throws(() => executeLaunchPlan(preview, true, { env: fx.env(oldOwnerEnv) }), /epoch|owner|permission|stale/i);
   assert.equal(fx.fake.readState().terminals.some(entry => entry.name === "previewed-worker"), false);
   const staleDispatch = fx.cli([
-    "run", "helper", "--home", fx.home, "--cwd", fx.work, "--no-board", "--bg",
+    "task", "run", "helper", "--home", fx.home, "--cwd", fx.work, "--no-board", "--bg",
     "--task-id", String(task.id), "--name", "stale-worker", "--json",
   ], oldOwnerEnv);
   assert.notEqual(staleDispatch.status, 0);
@@ -424,7 +429,7 @@ test("stale owners and expired worker bindings are denied while old workers keep
     HERDR_BOTS_HOME: fx.home,
   };
   const newWorker = fx.cli([
-    "run", "helper", "--home", fx.home, "--cwd", fx.work, "--no-board", "--bg", "--async",
+    "task", "run", "helper", "--home", fx.home, "--cwd", fx.work, "--no-board", "--bg", "--async",
     "--task", "New epoch slice", "--task-id", String(task.id), "--name", "worker-new", "--json",
   ], newOwnerEnv);
   assert.equal(newWorker.status, 0, newWorker.stderr);
@@ -490,7 +495,7 @@ test("worker bindings require a starter report target and replies without one ar
   writeTask(fx.home, noOwnerTerminal);
   const humanEnv = fx.env({ HERDR_BOTS_HOME: fx.home });
   const dispatch = fx.cli([
-    "run", "helper", "--home", fx.home, "--cwd", fx.work, "--no-board", "--bg",
+    "task", "run", "helper", "--home", fx.home, "--cwd", fx.work, "--no-board", "--bg",
     "--task-id", taskId, "--name", "no-owner-term", "--json",
   ], humanEnv);
   assert.notEqual(dispatch.status, 0);

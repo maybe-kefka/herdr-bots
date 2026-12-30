@@ -7,7 +7,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
-import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
+import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
 
 const entry = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "bots.mjs");
 const skillSource = join(PACKAGE_ROOT, "skills", "herdr-bots");

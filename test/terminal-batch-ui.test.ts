@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
+import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
 import {
   buildBatchCleanSummary,
   isFinishedTerminal,
@@ -12,8 +12,8 @@ import {
   selectAllCurrentTerminals,
   selectAllFinishedTerminals,
   summarizeBatchCleanResult,
-} from "../dist/board-ui/entities/terminal/model.js";
-import type { TerminalView } from "../dist/board-ui/entities/terminal/types.js";
+} from "@herdr-bots/board-ui/entities/terminal/model";
+import type { TerminalView } from "@herdr-bots/board-ui/entities/terminal/types";
 
 function terminal(overrides: Partial<TerminalView> & { address: string }): TerminalView {
   return {
@@ -39,7 +39,8 @@ test("manageable terminal predicate excludes remote and board infrastructure ter
   assert.equal(isManageableTerminal(terminal({ address: "t1" })), true);
   assert.equal(isManageableTerminal(terminal({ address: "machine/t1" })), false);
   assert.equal(isManageableTerminal(terminal({ address: "t-board", kind: "board" })), false);
-  assert.equal(isManageableTerminal(terminal({ address: "t-link", labels: { kind: "board-link" } })), false);
+  assert.equal(isManageableTerminal(terminal({ address: "t-service", kind: null, labels: { kind: "board" } })), false);
+  assert.equal(isManageableTerminal(terminal({ address: "t-local", kind: "board-link" })), true);
   assert.equal(isManageableTerminal(terminal({ address: "t-fin", state: "finished" })), true);
 });
 
@@ -140,7 +141,7 @@ test("batch clean request helper returns summary on success and error text on ov
 });
 
 test("terminal batch management UI wires selection controls, confirmation, API and bundled markers", () => {
-  const boardUi = join(PACKAGE_ROOT, "src", "board-ui");
+  const boardUi = join(PACKAGE_ROOT, "packages", "board-ui", "src");
   const read = (path: string) => readFileSync(join(boardUi, path), "utf8");
   const kanban = read("widgets/terminal-kanban/TerminalKanban.tsx");
   const tree = read("widgets/terminal-kanban/TerminalTreeView.tsx");

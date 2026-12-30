@@ -9,6 +9,7 @@ import { expandTilde, isSamePath, normalizeHomePath, resolveBotsPaths } from "..
 import { configPeerBase, resolveConfigPeers, resolvePeerHome } from "../workspace/peer-resolution.js";
 import { isInsideBotsHome } from "../workspace/repo-docs.js";
 import { configExtension } from "./extensions.js";
+import { runtimeEntries } from "./runtime-entries.js";
 import { isToolName } from "../workspace/tool-names.js";
 import { isLocalSpawnMap, parseLocalSpawnPolicy, spawnMapRule } from "../workspace/spawn-policy.js";
 
@@ -124,7 +125,40 @@ function hasProtoAnywhere(node: unknown): boolean {
   return false;
 }
 
+interface ExtensionKeys {
+  booleanSettings?: string[];
+  sections?: Record<string, string[]>;
+}
+
+function isExtensionKeys(value: unknown): value is ExtensionKeys {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const name = (key: unknown) => typeof key === "string" && key.length > 0 && key === key.trim() &&
+    !key.includes("\0") && key !== "__proto__" && key !== "constructor" && key !== "prototype";
+  const names = (keys: unknown) => Array.isArray(keys) && keys.every(name);
+  if (Object.keys(value).some(key => key !== "booleanSettings" && key !== "sections")) return false;
+  if ("booleanSettings" in value && !names(value.booleanSettings)) return false;
+  if (!("sections" in value)) return true;
+  const sections = value.sections;
+  return sections !== null && typeof sections === "object" && !Array.isArray(sections) &&
+    Object.entries(sections).every(([key, fields]) => name(key) && names(fields));
+}
+
+function readExtensionKeys(): ExtensionKeys {
+  // Only the local distribution declares extension keys. A document's $schema is editor metadata.
+  const file = resolve(runtimeEntries().assetsRoot, "config-extensions.json");
+  if (!existsSync(file)) return {};
+  let value: unknown;
+  try {
+    value = JSON.parse(readFileSync(file, "utf8"));
+  } catch (cause) {
+    throw new Error(`Invalid config (${file}): cannot read extension declarations as JSON`, { cause });
+  }
+  if (!isExtensionKeys(value)) throw new Error(`Invalid config (${file}): invalid extension declarations`);
+  return value;
+}
+
 function parseConfig(file: string, content?: string): ConfigDocument {
+  let extensionKeys: ExtensionKeys | undefined;
   function invalid(key: string, reason: string): never {
     throw new Error(`Invalid config (${file}) ${key}: ${reason}`);
   }
@@ -141,7 +175,15 @@ function parseConfig(file: string, content?: string): ConfigDocument {
         continue;
       }
       if (configExtension()?.setting?.(key, value, reason => invalid(prefix + key, reason))) continue;
-      if (key !== "skills" && key !== "context" && key !== "tools") invalid(prefix + key, "unknown setting");
+      if (key !== "skills" && key !== "context" && key !== "tools") {
+        extensionKeys ??= readExtensionKeys();
+        if (!Array.isArray(extensionKeys.booleanSettings) || !extensionKeys.booleanSettings.includes(key)) {
+          invalid(prefix + key, "unknown setting");
+        }
+        if (typeof value !== "boolean") invalid(prefix + key, "expected a boolean");
+        delete raw[key];
+        continue;
+      }
       const section = prefix + key;
       const allowedScopes = key === "tools" ? ["bot", "repo"] : [...scopes];
       for (const [scope, selection] of Object.entries(object(value, section))) {
@@ -229,9 +271,19 @@ function parseConfig(file: string, content?: string): ConfigDocument {
     doc.peers = resolved;
   }
   for (const [key, value] of Object.entries(unknown)) {
-    const fields = configExtension()?.section?.(key, value, { file, hasProtoKey: hasProtoKey(source, key), invalid });
-    if (!fields) invalid(key, "unknown setting");
-    Object.assign(doc, fields);
+    const hasProto = hasProtoKey(source, key);
+    const fields = configExtension()?.section?.(key, value, { file, hasProtoKey: hasProto, invalid });
+    if (fields) {
+      Object.assign(doc, fields);
+      continue;
+    }
+    extensionKeys ??= readExtensionKeys();
+    const allowed = extensionKeys.sections?.[key];
+    if (!Array.isArray(allowed)) invalid(key, "unknown setting");
+    if (hasProto) invalid(`${key}.__proto__`, "reserved property");
+    for (const name of Object.keys(object(value, key))) {
+      if (!allowed.includes(name)) invalid(`${key}.${name}`, "unknown setting");
+    }
   }
   if (parents !== undefined) {
     for (const path of Array.isArray(parents) ? parents : [parents]) {

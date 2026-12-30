@@ -1,0 +1,493 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "herdr-bots workspace configuration",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "供编辑器加载的离线 JSON Schema 路径，用于字段补全和格式校验。"
+    },
+    "extends": {
+      "description": "继承一个或多个配置文件。相对路径从当前文件所在目录解析，后列的文件优先，当前文件最后生效。",
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "description": "要继承的配置文件路径。"
+          }
+        }
+      ]
+    },
+    "defaults": {
+      "description": "工作区默认设置。新项目使用 Pi 已配置的默认模型。",
+      "allOf": [
+        {
+          "$ref": "#/definitions/settings"
+        }
+      ]
+    },
+    "bots": {
+      "type": "object",
+      "description": "按 Bot 名称或完整跨仓引用设置，例如 reviewer 或 tools:reviewer。",
+      "additionalProperties": {
+        "$ref": "#/definitions/botSettings"
+      }
+    },
+    "roles": {
+      "type": "object",
+      "description": "按 团队名/角色名 设置，例如 iteration/spec-reviewer。",
+      "propertyNames": {
+        "pattern": "^[a-z0-9][a-z0-9_-]*/[a-z0-9][a-z0-9_-]*$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "bot": {
+            "type": "string",
+            "pattern": "\\S",
+            "description": "替换该角色绑定的 Bot。可填本地名称、别名:Bot 或工作区路径:Bot，省略时使用团队原绑定。"
+          },
+          "launch": {
+            "description": "填写完整的启动配置，或引用 launches 中的名称。优先使用显式 --launch，其次是角色设置、完整 Bot 引用和工作区默认值。每次选一套，包含环境、参数和备选项。",
+            "allOf": [
+              {
+                "$ref": "#/definitions/launchRef"
+              }
+            ]
+          },
+          "trust": {
+            "description": "指定本次启动的项目信任策略。",
+            "allOf": [
+              {
+                "$ref": "#/definitions/trust"
+              }
+            ]
+          },
+          "context": {
+            "description": "按来源选择指令。",
+            "allOf": [
+              {
+                "$ref": "#/definitions/context"
+              }
+            ]
+          },
+          "skills": {
+            "description": "按来源选择技能。",
+            "allOf": [
+              {
+                "$ref": "#/definitions/skills"
+              }
+            ]
+          },
+          "tools": {
+            "description": "按来源选择工具。",
+            "allOf": [
+              {
+                "$ref": "#/definitions/tools"
+              }
+            ]
+          }
+        }
+      }
+    },
+    "launches": {
+      "type": "object",
+      "description": "可复用的完整启动配置。launch 和 fallback 项均可引用这里的名称。",
+      "propertyNames": {
+        "pattern": "^[a-z0-9][a-z0-9_-]*$"
+      },
+      "additionalProperties": {
+        "$ref": "#/definitions/launch"
+      }
+    },
+    "trustedRoots": {
+      "type": "array",
+      "description": "trust 为 inherit 时，对这些目录及其子目录授予单次项目信任。按真实工作目录匹配，列表整体替换，[] 清空继承的目录。请仅添加允许加载项目扩展的目录。",
+      "items": {
+        "type": "string",
+        "pattern": "^\\S(?:.*\\S)?$",
+        "description": "可信目录路径。支持绝对路径、~/ 和相对当前配置文件所在目录的路径。"
+      }
+    },
+    "peers": {
+      "type": "object",
+      "description": "本机 peer 工作区别名表。按别名逐项覆盖 .herdr-bots/peers.jsonc 与 extends 父层，后声明的配置优先；相对路径在 .herdr-bots/ 下的配置文件中从工作区根目录解析，外部父文件从其所在目录解析。",
+      "propertyNames": {
+        "pattern": "^[^\\s:/\\\\\\x00-\\x1f\\x7f]+$",
+        "not": {
+          "enum": [
+            "__proto__",
+            "prototype",
+            "constructor",
+            ".",
+            ".."
+          ]
+        }
+      },
+      "additionalProperties": {
+        "type": "string",
+        "pattern": "^(?=[^\\u0000]*\\S)[^\\u0000]+$",
+        "description": "目标工作区路径。支持绝对路径、~/ 与相对路径，不能包含 NUL。"
+      }
+    }
+  },
+  "definitions": {
+    "trust": {
+      "enum": [
+        "inherit",
+        "always",
+        "never"
+      ],
+      "description": "仅影响本次启动的项目信任，工具权限独立设置。默认 inherit 先匹配 trustedRoots，未命中时沿用 CLI 设置。always 信任任意工作目录，never 跳过受信任机制保护的项目资源。"
+    },
+    "context": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "cwd": {
+          "type": "boolean",
+          "description": "是否加载启动目录的原生项目指令（如 AGENTS.md），取决于 CLI 支持。"
+        },
+        "bot": {
+          "type": "boolean",
+          "description": "是否注入 Bot 的 AGENTS.md 和本地指令 AGENTS.local.md。"
+        },
+        "repo": {
+          "type": "boolean",
+          "description": "是否注入 .herdr-bots/repos/ 下为目标仓库保存的指令。"
+        }
+      }
+    },
+    "skills": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "cwd": {
+          "description": "启动目录 .agents/skills/ 中的技能。true 全部加载，false 或 [] 关闭，也可填写目录名列表。",
+          "allOf": [
+            {
+              "$ref": "#/definitions/selection"
+            }
+          ]
+        },
+        "bot": {
+          "description": "Bot 的 skills/ 和 bot.jsonc 中的额外技能。true 全部加载，false 或 [] 关闭，也可填写目录名列表。",
+          "allOf": [
+            {
+              "$ref": "#/definitions/selection"
+            }
+          ]
+        },
+        "repo": {
+          "description": "目标仓库在 .herdr-bots/repos/ 中保存的技能。true 全部加载，false 或 [] 关闭，也可填写目录名列表。",
+          "allOf": [
+            {
+              "$ref": "#/definitions/selection"
+            }
+          ]
+        }
+      }
+    },
+    "selection": {
+      "type": [
+        "boolean",
+        "array"
+      ],
+      "items": {
+        "type": "string",
+        "pattern": "^[^\\s./\\\\:*?\"<>|\\x00-\\x1f](?:[^/\\\\:*?\"<>|\\x00-\\x1f]*[^\\s/\\\\:*?\"<>|\\x00-\\x1f])?$",
+        "description": "含 SKILL.md 的技能目录名，例如 code-review。填写名称，省略路径。"
+      }
+    },
+    "toolSelection": {
+      "type": [
+        "boolean",
+        "array"
+      ],
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9_-]*$",
+        "description": "工具名，例如 echo。填写名称，省略路径。"
+      }
+    },
+    "tools": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "bot": {
+          "description": "Bot 的 tools/ 与 bot.jsonc 额外工具路径。true 全部加载，false 或 [] 关闭，也可填写工具名列表。",
+          "allOf": [
+            {
+              "$ref": "#/definitions/toolSelection"
+            }
+          ]
+        },
+        "repo": {
+          "description": "目标仓库在 .herdr-bots/repos/ 中保存的工具。true 全部加载，false 或 [] 关闭，也可填写工具名列表。",
+          "allOf": [
+            {
+              "$ref": "#/definitions/toolSelection"
+            }
+          ]
+        }
+      }
+    },
+    "settings": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "launch": {
+          "description": "填写完整的启动配置，或引用 launches 中的名称。优先使用显式 --launch，其次是角色设置、完整 Bot 引用和工作区默认值。每次选一套，包含环境、参数和备选项。",
+          "allOf": [
+            {
+              "$ref": "#/definitions/launchRef"
+            }
+          ]
+        },
+        "trust": {
+          "description": "指定本次启动的项目信任策略。",
+          "allOf": [
+            {
+              "$ref": "#/definitions/trust"
+            }
+          ]
+        },
+        "context": {
+          "description": "按来源选择指令。",
+          "allOf": [
+            {
+              "$ref": "#/definitions/context"
+            }
+          ]
+        },
+        "skills": {
+          "description": "按来源选择技能。",
+          "allOf": [
+            {
+              "$ref": "#/definitions/skills"
+            }
+          ]
+        },
+        "tools": {
+          "description": "按来源选择工具。",
+          "allOf": [
+            {
+              "$ref": "#/definitions/tools"
+            }
+          ]
+        }
+      }
+    },
+    "botSettings": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "launch": {
+          "description": "填写完整的启动配置，或引用 launches 中的名称。优先使用显式 --launch，其次是角色设置、完整 Bot 引用和工作区默认值。每次选一套，包含环境、参数和备选项。",
+          "allOf": [
+            {
+              "$ref": "#/definitions/launchRef"
+            }
+          ]
+        },
+        "trust": {
+          "description": "指定本次启动的项目信任策略。",
+          "allOf": [
+            {
+              "$ref": "#/definitions/trust"
+            }
+          ]
+        },
+        "context": {
+          "description": "按来源选择指令。",
+          "allOf": [
+            {
+              "$ref": "#/definitions/context"
+            }
+          ]
+        },
+        "skills": {
+          "description": "按来源选择技能。",
+          "allOf": [
+            {
+              "$ref": "#/definitions/skills"
+            }
+          ]
+        },
+        "tools": {
+          "description": "按来源选择工具。",
+          "allOf": [
+            {
+              "$ref": "#/definitions/tools"
+            }
+          ]
+        },
+        "spawn": {
+          "description": "覆盖或扩展 Bot 的派发策略：可移植策略替换 bot.jsonc；工作区映射省略 . 时保留 bot.jsonc 的当前工作区策略并追加跨工作区条目，包含 . 时同时覆盖当前工作区策略。",
+          "allOf": [
+            {
+              "$ref": "#/definitions/localSpawnPolicy"
+            }
+          ]
+        }
+      }
+    },
+    "launchRef": {
+      "oneOf": [
+        {
+          "$ref": "#/definitions/launch"
+        },
+        {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]*$"
+        }
+      ]
+    },
+    "launch": {
+      "type": "object",
+      "description": "选择 CLI 适配器。可按需设置模型、可执行文件、环境和额外参数。",
+      "additionalProperties": false,
+      "required": [
+        "cli"
+      ],
+      "properties": {
+        "cli": {
+          "description": "启动 Bot 的 CLI 适配器名称。可使用内置名称或工作区自定义适配器，运行 bots adapters 查看。",
+          "anyOf": [
+            {
+              "enum": [
+                "pi",
+                "codex",
+                "agy"
+              ]
+            },
+            {
+              "type": "string",
+              "pattern": "\\S"
+            }
+          ]
+        },
+        "provider": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "模型提供方标识。省略、null 或 default 时使用 CLI 默认提供方。"
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "传给 CLI 的模型标识。省略或填 null 时由 CLI 选择默认模型。"
+        },
+        "thinking": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "模型推理强度，例如 high。可用值取决于 CLI 和模型。"
+        },
+        "fallback": {
+          "type": "array",
+          "description": "备选项可混用完整启动配置和 launches 中的名称。--fallback 选择第一项，--fallback 1 选择第二项。",
+          "items": {
+            "$ref": "#/definitions/launchRef"
+          }
+        },
+        "command": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "替换适配器的可执行文件名或路径。相对路径以声明文件所在目录为准，不经过 shell。"
+        },
+        "args": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "按数组顺序附加 CLI 参数，每个元素是一个独立参数。命令行可见，避免填写凭据。"
+        },
+        "env": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+          },
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "为目标 CLI 设置进程环境变量。使用字符串值，保留系统目录、会话身份和权限设置。"
+        }
+      }
+    },
+    "botSpawnPolicy": {
+      "description": "可移植的派发策略：false 禁止，true 不限制，self 限当前工作区，global 限个人工作区，或当前工作区 Bot 名 / team:<name> 白名单。",
+      "oneOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "enum": [
+            "self",
+            "global"
+          ]
+        },
+        {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^(?:[a-z0-9][a-z0-9_-]*|team:[a-z0-9][a-z0-9_-]*)$"
+          }
+        }
+      ]
+    },
+    "localSpawnPolicy": {
+      "description": "本地覆盖派发策略：可移植策略直接替换 bot.jsonc；工作区映射按 .（当前工作区）、global（~/.herdr-bots/）、peer 别名或工作区路径设置 * 或 Bot 名 / team:<name> 列表。",
+      "oneOf": [
+        {
+          "$ref": "#/definitions/botSpawnPolicy"
+        },
+        {
+          "type": "object",
+          "description": "工作区映射键：.、global、已配置 peer 别名或工作区路径（绝对、~/ 或按配置文件解析的相对路径）。",
+          "propertyNames": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^(?=[^\\u0000]*\\S)[^\\u0000]+$",
+            "not": {
+              "enum": [
+                "__proto__",
+                "prototype",
+                "constructor"
+              ]
+            }
+          },
+          "additionalProperties": {
+            "description": "* 允许该工作区任意目标，或 Bot 名 / team:<name> 白名单列表（[] 表示不允许）。",
+            "oneOf": [
+              {
+                "const": "*"
+              },
+              {
+                "type": "array",
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "pattern": "^(?:[a-z0-9][a-z0-9_-]*|team:[a-z0-9][a-z0-9_-]*)$"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

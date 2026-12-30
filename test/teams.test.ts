@@ -4,8 +4,8 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
-import { initBot, setupHome } from "../dist/runner/index.js";
+import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
+import { initBot, setupHome } from "@herdr-bots/bots/runner";
 
 function workspace(t) {
   const root = mkdtempSync(join(tmpdir(), "hb-team-"));
@@ -156,17 +156,17 @@ test("real child processes inherit team roles and cannot dispatch siblings, raw 
     assert.equal(process.cwd(), ${JSON.stringify(target)});
     const run = (...args) => spawnSync('bots', args, { encoding:'utf8' });
     if (role === 'lead') {
-      const res = run('run', '--role', 'audit', '--no-board');
+      const res = run('run', '--role', 'audit');
       assert.equal(res.status, 0, res.stderr);
       assert.equal(res.stdout.trim(), process.env.BOTS_TEAM_RUN_ID);
     } else {
       assert.deepEqual([role, mode, spawn], ['audit','ro','self']);
-      assert.match(run('run', '--role', 'lead', '--no-board').stderr, /cannot spawn/);
-      assert.match(run('run', 'coordinator', '--no-board').stderr, /only dispatch/);
-      assert.match(run('team', 'run', 'example', '--no-board').stderr, /cannot spawn child team/);
+      assert.match(run('run', '--role', 'lead').stderr, /cannot spawn/);
+      assert.match(run('run', 'coordinator').stderr, /only dispatch/);
+      assert.match(run('team', 'run', 'example').stderr, /cannot spawn child team/);
     }
     console.log(process.env.BOTS_TEAM_RUN_ID);
   `);
-  const launch = () => run(["team", "run", "example", "--cwd", target, "--no-board"]).trim();
+  const launch = () => run(["team", "run", "example", "--cwd", target]).trim();
   assert.notEqual(launch(), launch());
 });

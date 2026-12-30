@@ -3,8 +3,8 @@ import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { buildLaunchPlan, setupHome } from "../dist/runner/index.js";
-import { createTaskEntry, handoffTaskEntry, readTask, writeTask } from "../dist/board/store/index.js";
+import { buildLaunchPlan, setupHome } from "@herdr-bots/bots/runner";
+import { createTaskEntry, handoffTaskEntry, readTask, writeTask } from "@herdr-bots/board/store";
 
 function cleanEnv(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env };
@@ -53,13 +53,13 @@ test("buildLaunchPlan rejects cwds inside .herdr-bots internal directories inclu
   internal.push(link);
   for (const cwd of internal) {
     await assert.rejects(
-      buildLaunchPlan("helper", { homeOpts: home, cwd, board: false, env: cleanEnv() }),
+      buildLaunchPlan("helper", { homeOpts: home, cwd, env: cleanEnv() }),
       /Refusing cwd .*internal \.herdr-bots directory/,
       cwd,
     );
   }
   for (const cwd of [home, safe, join(home, ".herdr-bots")]) {
-    const plan = await buildLaunchPlan("helper", { homeOpts: home, cwd, board: false, env: cleanEnv() });
+    const plan = await buildLaunchPlan("helper", { homeOpts: home, cwd, env: cleanEnv() });
     assert.equal(plan.cwd, cwd);
   }
 });
@@ -68,7 +68,7 @@ test("launch checks the real ancestor of a missing cwd", async t => {
   const { home, safe } = fixture(t);
   const link = join(home, "link");
   symlinkSync(join(home, ".herdr-bots", "bots"), link, "junction");
-  const launch = (cwd: string) => buildLaunchPlan("helper", { homeOpts: home, cwd, board: false, env: cleanEnv() });
+  const launch = (cwd: string) => buildLaunchPlan("helper", { homeOpts: home, cwd, env: cleanEnv() });
   await assert.rejects(launch(join(link, "new", "dir")), /internal \.herdr-bots directory/);
   const missing = join(safe, "new", "dir");
   assert.equal((await launch(missing)).cwd, missing);
@@ -82,7 +82,7 @@ test("launch and tasks reject physical paths beneath a symlinked workspace metad
   symlinkSync(shared, meta, "junction");
   const cwd = join(shared, "bots", "helper");
   for (const path of [cwd, join(shared, "bots"), join(shared, "runtime", "future")]) {
-    await assert.rejects(buildLaunchPlan("helper", { homeOpts: home, cwd: path, board: false, env: cleanEnv() }),
+    await assert.rejects(buildLaunchPlan("helper", { homeOpts: home, cwd: path, env: cleanEnv() }),
       /internal \.herdr-bots directory/);
   }
   const catalog = { defaultWorkspace: home, workspaces: [home] };
@@ -91,11 +91,11 @@ test("launch and tasks reject physical paths beneath a symlinked workspace metad
   const caller = join(root, "caller");
   setupHome({ homeDir: caller });
   writeFileSync(join(caller, ".herdr-bots", "config.local.jsonc"), JSON.stringify({ peers: { peer: home } }));
-  await assert.rejects(buildLaunchPlan("peer:helper", { homeOpts: caller, cwd, board: false, env: cleanEnv() }),
+  await assert.rejects(buildLaunchPlan("peer:helper", { homeOpts: caller, cwd, env: cleanEnv() }),
     /internal \.herdr-bots directory/);
   const safe = join(shared, "bots-backup");
   mkdirSync(safe);
-  assert.equal((await buildLaunchPlan("helper", { homeOpts: home, cwd: safe, board: false, env: cleanEnv() })).cwd, safe);
+  assert.equal((await buildLaunchPlan("helper", { homeOpts: home, cwd: safe, env: cleanEnv() })).cwd, safe);
 });
 
 test("task creation and handoff reject cwds inside .herdr-bots internal directories", async t => {

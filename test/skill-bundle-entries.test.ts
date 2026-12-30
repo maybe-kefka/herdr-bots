@@ -1,0 +1,56 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import type { Metafile } from "esbuild";
+
+const root = join(import.meta.dirname, "..");
+const scripts = "skills/herdr-bots/scripts";
+
+test("production metafiles cover both shipped entries with disjoint chunks and zero forbidden bots inputs", t => {
+  for (const [project, name, chunks] of [["cli", "bots", "chunks"], ["board", "board", "board-chunks"]]) {
+    const meta: Metafile = JSON.parse(readFileSync(join(root, "packages", project, "dist/skill-metafile.json"), "utf8"));
+    const entry = `${scripts}/${name}.mjs`;
+    assert.equal(meta.outputs[entry].entryPoint, `packages/${project}/dist/entry.js`);
+    const outputs = Object.keys(meta.outputs);
+    assert.ok(outputs.length > 1);
+    for (const path of outputs) {
+      assert.ok(path === entry || path.startsWith(`${scripts}/${chunks}/`), path);
+      const data = readFileSync(join(root, path));
+      // The executable banner is added after esbuild writes its metafile.
+      const banner = path === entry ? data.toString().match(/^#!.*\nimport .*\nconst require = .*\n/)?.[0] : "";
+      assert.ok(banner !== undefined);
+      assert.equal(data.length - Buffer.byteLength(banner), meta.outputs[path].bytes, path);
+    }
+    const inputs = Object.keys(meta.inputs);
+    if (name === "bots") {
+      assert.ok(inputs.some(path => path.startsWith("packages/bots/dist/")));
+      for (const path of inputs) {
+        assert.doesNotMatch(path, /(?:^|[/-])(?:board|tasks?|asks?|inbox|artifacts?|liveness|server|tui|pi-tui|preact|@xterm|marked|@?tailwindcss)(?:[./-]|$)/);
+      }
+    } else {
+      assert.ok(inputs.some(path => path.startsWith("packages/board/dist/server/")));
+      assert.ok(inputs.every(path => !path.startsWith("packages/cli/")));
+    }
+    t.diagnostic(`${name}: ${inputs.length} inputs across ${outputs.length} files`);
+  }
+});
+
+test("the shipped bots CLI rejects all five collaboration commands and board owns them", t => {
+  const cwd = mkdtempSync(join(tmpdir(), "skill-entry-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const run = (entry: string, ...args: string[]) => spawnSync(process.execPath,
+    [join(root, scripts, `${entry}.mjs`), ...args], { cwd, encoding: "utf8", timeout: 10_000 });
+  for (const command of ["board", "task", "ask", "inbox", "artifact"]) {
+    const result = run("bots", command);
+    assert.equal(result.status, 1, `bots ${command} must fail`);
+    assert.match(result.stderr, new RegExp(`(?:unknown command|too many arguments).*${command}`));
+    const board = command === "board" ? run("board", "--help") : run("board", command, "--help");
+    assert.equal(board.status, 0, board.stderr);
+    assert.match(board.stdout, new RegExp(`Usage: ${command === "board" ? "board" : `board ${command}`} `));
+  }
+  const { scripts: commands } = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+  for (const entry of ["bots", "board"]) assert.equal(commands[entry], `node ./${scripts}/${entry}.mjs`);
+});

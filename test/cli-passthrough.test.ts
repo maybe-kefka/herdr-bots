@@ -4,8 +4,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { buildLaunchPlan, initBot, setupHome } from "../dist/runner/index.js";
-import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
+import { buildLaunchPlan, initBot, setupHome } from "@herdr-bots/bots/runner";
+import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
 import { installFakeHc } from "./support/fake-hc.mjs";
 
 const BIN = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "bots.mjs");
@@ -115,19 +115,19 @@ function writeEchoAdapter(home: string, marker: string, name = "echo"): void {
 test("passthrough appends after adapter args and launch.args and appears in resolve and hc plans", async t => {
   const { home } = fixture(t);
   writeConfig(home, { cli: "pi", args: ["--name", "Worker"] });
-  const baseline = await buildLaunchPlan("worker", { homeOpts: home, cwd: home, board: false });
+  const baseline = await buildLaunchPlan("worker", { homeOpts: home, cwd: home });
   assert.ok(baseline.cliCommand.args.includes("--name"));
   assert.equal(baseline.cliCommand.args.at(-2), "--name");
   assert.equal(baseline.cliCommand.args.at(-1), "Worker");
 
   const plan = await buildLaunchPlan("worker", {
-    homeOpts: home, cwd: home, board: false, passthrough: ["--continue", "-c"],
+    homeOpts: home, cwd: home, passthrough: ["--continue", "-c"],
   });
   const baseArgs = baseline.cliCommand.args.filter(arg => arg !== "--session-id" && arg !== baseline.cliCommand.launchId);
   assert.deepEqual(plan.cliCommand.args, [...baseArgs, "--continue", "-c"]);
 
   const bg = await buildLaunchPlan("worker", {
-    homeOpts: home, cwd: home, board: false, bg: true, passthrough: ["--resume", "abc"],
+    homeOpts: home, cwd: home, bg: true, passthrough: ["--resume", "abc"],
   });
   assert.ok(bg.hcCommand);
   assert.equal(bg.hcCommand.args.at(-2), "--resume");
@@ -136,7 +136,7 @@ test("passthrough appends after adapter args and launch.args and appears in reso
 
   const env = cleanEnv(process.env);
   const json = await cliRun([
-    "resolve", "worker", "--home", home, "--cwd", home, "--no-board", "--bg", "--json", "--", "--continue", "-c",
+    "resolve", "worker", "--home", home, "--cwd", home, "--bg", "--json", "--", "--continue", "-c",
   ], home, env);
   assert.equal(json.status, 0, json.stderr);
   const resolved = JSON.parse(json.stdout);
@@ -146,7 +146,7 @@ test("passthrough appends after adapter args and launch.args and appears in reso
   assert.equal(resolved.hcCommand.args.at(-1), "-c");
 
   const text = await cliRun([
-    "resolve", "worker", "--home", home, "--cwd", home, "--no-board", "--bg", "--", "--continue", "-c",
+    "resolve", "worker", "--home", home, "--cwd", home, "--bg", "--", "--continue", "-c",
   ], home, env);
   assert.equal(text.status, 0, text.stderr);
   assert.match(text.stdout, /command:\s+.*--continue -c/);
@@ -173,7 +173,7 @@ test("allowlisted session continuation flags and codex subcommands pass through 
   ];
   for (const [cli, passthrough] of cases) {
     const plan = await buildLaunchPlan("worker", {
-      homeOpts: home, cwd: home, board: false, cli, passthrough,
+      homeOpts: home, cwd: home, cli, passthrough,
     });
     assert.deepEqual(plan.cliCommand.args.slice(-passthrough.length), passthrough, `${cli} ${passthrough.join(" ")}`);
   }
@@ -191,24 +191,24 @@ test("runtime passthrough rejects managed flags, per-CLI -c and NUL bytes", asyn
   ];
   for (const flag of [...longFlags, "--mode=plan", "--model=other"]) {
     await assert.rejects(
-      buildLaunchPlan("worker", { homeOpts: home, cwd: home, board: false, cli: "pi", passthrough: [flag] }),
+      buildLaunchPlan("worker", { homeOpts: home, cwd: home, cli: "pi", passthrough: [flag] }),
       /Managed argument/,
       flag,
     );
   }
   for (const flag of ["-na", "-a", "-s", "-C", "-p", "-m"]) {
     await assert.rejects(
-      buildLaunchPlan("worker", { homeOpts: home, cwd: home, board: false, cli: "pi", passthrough: [flag] }),
+      buildLaunchPlan("worker", { homeOpts: home, cwd: home, cli: "pi", passthrough: [flag] }),
       /Managed argument/,
       flag,
     );
   }
   await assert.rejects(
-    buildLaunchPlan("worker", { homeOpts: home, cwd: home, board: false, cli: "codex", passthrough: ["-c"] }),
+    buildLaunchPlan("worker", { homeOpts: home, cwd: home, cli: "codex", passthrough: ["-c"] }),
     /codex uses -c for config/,
   );
   await assert.rejects(
-    buildLaunchPlan("worker", { homeOpts: home, cwd: home, board: false, cli: "pi", passthrough: ["--verbose\0bad"] }),
+    buildLaunchPlan("worker", { homeOpts: home, cwd: home, cli: "pi", passthrough: ["--verbose\0bad"] }),
     /NUL bytes/,
   );
 });
@@ -226,14 +226,14 @@ test("--ephemeral conflicts with session continuation passthrough but allows ord
   for (const [cli, passthrough] of conflicts) {
     await assert.rejects(
       buildLaunchPlan("worker", {
-        homeOpts: home, cwd: home, board: false, cli, ephemeral: true, passthrough,
+        homeOpts: home, cwd: home, cli, ephemeral: true, passthrough,
       }),
       /--ephemeral cannot be combined/,
       `${cli} ${passthrough.join(" ")}`,
     );
   }
   const ok = await buildLaunchPlan("worker", {
-    homeOpts: home, cwd: home, board: false, cli: "pi", ephemeral: true, passthrough: ["--verbose"],
+    homeOpts: home, cwd: home, cli: "pi", ephemeral: true, passthrough: ["--verbose"],
   });
   assert.equal(ok.cliCommand.args.at(-1), "--verbose");
 });
@@ -244,12 +244,12 @@ test("static launch.args validation stays strict while runtime passthrough allow
     defaults: { launch: { cli: "pi", args: ["--continue"] } },
   }));
   await assert.rejects(
-    buildLaunchPlan("worker", { homeOpts: home, cwd: home, board: false }),
+    buildLaunchPlan("worker", { homeOpts: home, cwd: home }),
     /managed argument "--continue"/,
   );
   writeConfig(home, { cli: "pi" });
   const plan = await buildLaunchPlan("worker", {
-    homeOpts: home, cwd: home, board: false, passthrough: ["--continue"],
+    homeOpts: home, cwd: home, passthrough: ["--continue"],
   });
   assert.equal(plan.cliCommand.args.at(-1), "--continue");
 });
@@ -266,14 +266,14 @@ test("team run and team resolve forward passthrough and npm keeps the second del
   const env = cleanEnv(process.env);
 
   const resolve = await cliRun([
-    "team", "resolve", "crew", "--home", home, "--cwd", home, "--no-board", "--json", "--", "--continue", "--resume", "abc",
+    "team", "resolve", "crew", "--home", home, "--cwd", home, "--json", "--", "--continue", "--resume", "abc",
   ], home, env);
   assert.equal(resolve.status, 0, resolve.stderr);
   const plan = JSON.parse(resolve.stdout);
   assert.deepEqual(plan.cliCommand.args.slice(-3), ["--continue", "--resume", "abc"]);
 
   const run = await cliRun([
-    "team", "run", "crew", "--home", home, "--cwd", home, "--no-board", "--", "--continue", "--resume", "abc",
+    "team", "run", "crew", "--home", home, "--cwd", home, "--", "--continue", "--resume", "abc",
   ], home, env);
   assert.equal(run.status, 0, run.stderr);
   const received = JSON.parse(readFileSync(marker, "utf8")) as string[];
@@ -285,7 +285,7 @@ test("team run and team resolve forward passthrough and npm keeps the second del
 
   const npmEnv = npmSandbox(root);
   const npmRes = spawnSync(process.execPath, [
-    npmCli, "run", "bots", "--", "resolve", "worker", "--home", home, "--cwd", home, "--no-board",
+    npmCli, "run", "bots", "--", "resolve", "worker", "--home", home, "--cwd", home,
     "--json", "--", "--continue",
   ], {
     cwd: PACKAGE_ROOT,
@@ -300,7 +300,7 @@ test("team run and team resolve forward passthrough and npm keeps the second del
   assert.equal(npmPlan.cliCommand.args.at(-1), "--continue");
 
   const npmRun = spawnSync(process.execPath, [
-    npmCli, "run", "bots", "--", "run", "worker", "--home", home, "--cwd", home, "--no-board",
+    npmCli, "run", "bots", "--", "run", "worker", "--home", home, "--cwd", home,
     "--", "--continue",
   ], {
     cwd: PACKAGE_ROOT,
@@ -321,7 +321,7 @@ test("--bg passthrough travels into the actual hc run command", async t => {
   const fake = installFakeHc(root);
   const env = fake.env(cleanEnv(process.env));
   const res = await cliRun([
-    "run", "worker", "--home", home, "--cwd", home, "--no-board", "--bg", "--name", "bg-passthrough",
+    "run", "worker", "--home", home, "--cwd", home, "--bg", "--name", "bg-passthrough",
     "--", "--continue", "--resume", "abc",
   ], home, env);
   assert.equal(res.status, 0, res.stderr);

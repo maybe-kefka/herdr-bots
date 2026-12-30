@@ -4,14 +4,11 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildCliCommand, renderComposedPrompt } from "../dist/adapters/index.js";
-import { writeBotMemory } from "../dist/workspace/docs-store.js";
-import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
-import { getBot } from "../dist/workspace/registry.js";
-import { resolveBotsPaths as resolveBotPaths } from "../dist/workspace/paths.js";
-import { encodeRepoPath, resolveRepoContext, writeRepoDoc } from "../dist/workspace/repo-docs.js";
-import { initTeam } from "../dist/workspace/teams.js";
-import { buildLaunchPlan, executeLaunchPlan, initBot, setupHome } from "../dist/runner/index.js";
+import { buildCliCommand, renderComposedPrompt } from "@herdr-bots/bots/adapters";
+import {
+  PACKAGE_ROOT, encodeRepoPath, getBot, initTeam, resolveBotsPaths as resolveBotPaths, resolveRepoContext, writeBotMemory, writeRepoDoc,
+} from "@herdr-bots/bots/workspace";
+import { buildLaunchPlan, executeLaunchPlan, initBot, setupHome } from "@herdr-bots/bots/runner";
 
 function makeTempRoot(prefix = "hb-repo-") {
   return mkdtempSync(join(tmpdir(), prefix));
@@ -59,7 +56,7 @@ test("repo-docs traces git worktrees to canonical root and composes cwd + bot + 
     assert.ok(repoCtx.agentsFile);
     assert.ok(repoCtx.skillsDir);
 
-    const plan = await buildLaunchPlan("builder", { cwd: wtDir, homeOpts: home, board: false });
+    const plan = await buildLaunchPlan("builder", { cwd: wtDir, homeOpts: home });
     assert.deepEqual(
       plan.cliCommand.context.promptFiles.map((p) => p.layer),
       ["session", "bot", "bot-memory", "repo"]
@@ -120,7 +117,7 @@ test("adapters build correct CLI flags for pi, agy, and codex", async () => {
     assert.equal(agyCmd.env.AGY_CLI_DISABLE_AUTO_UPDATE, "true");
     assert.equal(existsSync(agyCmd.composedPrompt!.outputPath), false, "resolve must not create the agy bundle");
     const task = await buildLaunchPlan("auditor", {
-      homeOpts: home, cwd: repoDir, cli: "agy", bg: true, task: "audit", asyncDelivery: true, board: false,
+      homeOpts: home, cwd: repoDir, cli: "agy", bg: true, task: "audit", asyncDelivery: true,
     });
     assert.ok(!task.cliCommand.args.includes("--prompt-interactive"));
     assert.equal(task.childEnvVars.AGY_CLI_DISABLE_AUTO_UPDATE, "true");
@@ -243,7 +240,7 @@ test("tagged composed prompt keeps layer order, source paths and skill index", a
     writeFileSync(join(teamDir, "roles", "leader", "AGENTS.local.md"), "# Role Local\n");
 
     const plan = await buildLaunchPlan("", {
-      homeOpts: home, team: "crew", cwd: repoDir, cli: "codex", board: false,
+      homeOpts: home, team: "crew", cwd: repoDir, cli: "codex",
     });
     const composed = plan.cliCommand.composedPrompt!;
     assert.deepEqual(composed.sources.map(f => f.layer), [
@@ -322,7 +319,7 @@ test("AGY run materializes the tagged bundle and exposes root-level Bot, Team an
     writeFileSync(join(repoContext.dir, "repo-note.txt"), "repo root note\n");
 
     const plan = await buildLaunchPlan("", {
-      homeOpts: home, team: "crew", cwd: repoDir, repo: repoDir, cli: "agy", board: false,
+      homeOpts: home, team: "crew", cwd: repoDir, repo: repoDir, cli: "agy",
     });
     const composed = plan.cliCommand.composedPrompt!;
     const bundleDir = composed.outputPath.replace(/[\\/]AGENTS\.md$/, "");

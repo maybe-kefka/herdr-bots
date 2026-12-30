@@ -4,10 +4,11 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import test from "node:test";
+import { runtimeEntries } from "@herdr-bots/bots/config";
 import { confirmedCollab } from "./support/collab.ts";
 import { installFakeHc } from "./support/fake-hc.mjs";
 
-const entry = join(import.meta.dirname, "../packages/cli/dist/entry.js");
+const entry = runtimeEntries().botsEntry;
 
 function cli(args: string[], env = process.env, cwd?: string) {
   return execFileSync(process.execPath, [entry, ...args], { env, cwd, encoding: "utf8", timeout: 15000 });
@@ -61,7 +62,7 @@ test("a standalone workspace can be set up, inspected, previewed and used for of
   assert.equal(existsSync(join(home, ".herdr-bots/runtime/board")), false);
 });
 
-test("standalone launches rebuild session identity while the Skill injects its task and Board settings", t => {
+test("standalone and packaged Bots launches clear inherited task and Board settings", t => {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "hb-launch-env-")));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const { metaDir, localConfigFile } = JSON.parse(cli(["setup", "--with-implementer", "--json"], process.env, home));
@@ -89,10 +90,10 @@ test("standalone launches rebuild session identity while the Skill injects its t
   const args = ["run", "implementer", "--mode", "ro"];
   assert.deepEqual(JSON.parse(cli(args, env, home)), expected);
   const skill = join(import.meta.dirname, "../skills/herdr-bots/scripts/bots.mjs");
-  const output = execFileSync(process.execPath, [skill, ...args, "--no-board", "--task-id", task.BOTS_TASK_ID], {
+  const output = execFileSync(process.execPath, [skill, ...args], {
     env, cwd: home, encoding: "utf8", timeout: 15000,
   });
-  assert.deepEqual(JSON.parse(output), { ...expected, ...task, ...settings, BOTS_NO_BOARD: "1" });
+  assert.deepEqual(JSON.parse(output), expected);
 });
 
 test("standalone command help exposes only harness commands and launch options", () => {

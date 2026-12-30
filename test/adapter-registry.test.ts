@@ -4,8 +4,8 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
-import { initBot, setupHome } from "../dist/runner/index.js";
+import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
+import { initBot, setupHome } from "@herdr-bots/bots/runner";
 
 function workspace(t) {
   const home = mkdtempSync(join(tmpdir(), "hb-adapter #"));

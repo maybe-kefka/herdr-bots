@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { LaunchPlan } from "../types.js";
 import { runtimeEntries } from "../config/runtime-entries.js";
 import { launchEnvironment, parentEnvironment } from "../config/launch-env.js";
-import { runtimeCliBinDir } from "./runtime-cli.js";
+import { runtimeCliBinDirs } from "./runtime-cli.js";
 import { isRecordValue as isRecord } from "@herdr-bots/hc/parse";
 import { hcGetDetail, incrementInboxSeq } from "./collab-terminal.js";
 import { materializeComposedPrompt, materializeRuntimeCli, materializeSessionRules, materializeToolIndex, runChecked, launchSummary } from "./prompt.js";
@@ -90,7 +90,8 @@ export function executeLaunchPlan(plan: LaunchPlan, jsonReceipt = false, runtime
 }
 
 function launch(plan: LaunchPlan, jsonReceipt: boolean, runtime: LaunchRuntime): number {
-  materializeRuntimeCli(runtimeCliBinDir(plan.home), { extraBinShims: plan.extraBinShims });
+  const options = { entryPath: plan.botsEntry, extraBinShims: plan.extraBinShims };
+  for (const dir of runtimeCliBinDirs(plan.home, options)) materializeRuntimeCli(dir, options);
   materializeSessionRules(plan);
   if (plan.cliCommand.needsSessionDir && plan.cliCommand.sessionsDir) {
     mkdirSync(plan.cliCommand.sessionsDir, { recursive: true });

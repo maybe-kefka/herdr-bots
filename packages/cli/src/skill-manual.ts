@@ -4,32 +4,17 @@ import {
   runtimeEntries, sessionVisibility, readSessionRules, sessionRuleSections, type SessionPromptProfile,
 } from "@herdr-bots/bots/workspace";
 
-interface ManualExtensions {
-  access?: string;
-  decisions?: string;
-  previews?: string;
-  managed?: string;
-  supervision?: string;
-  protectedTargets?: string;
-  protectedKinds?: string;
-  delivery?: string;
-  setup?: string;
-  templates?: string;
-  toolFields?: string;
-  guides?: string;
-}
-
-export function managedCommands(extra = "") {
+export function managedCommands() {
   return `## Run managed commands
 
 \`bots exec [--name <name>] [--cwd <dir>] [--scope <scope>] [--wait] [--timeout <sec>] [--home <dir>|-g] [--json] -- <cmd...>\` runs slow builds, tests, servers and interactive commands in the background by default. The command runs without a shell; \`--\` separates it from subcommands and preserves argument/encoding fidelity on Linux and Windows. Logs and atomic JSON metadata live per job under \`<home>/.herdr-bots/runtime/jobs/\` (directory 0700, files 0600 or platform equivalent) with fields \`jobId\`, \`name\`, \`cwd\`, \`argv\`, \`owner\`, \`scope\`, \`runId\`, \`hcTerminal\`, \`pid\`, \`status\` (\`running\`/\`exited\`/\`stopped\`/\`failed\`), \`exitCode\`, \`signal\`, \`startedAt\`, \`finishedAt\` and \`logFile\`. With \`hc\` it launches \`hc run --bg --rm --json\` with labels \`kind=job\`, \`job=<jobId>\` and available \`owner\`, \`scope\`, \`run\`; it is visible under the parent as a child and belongs to the parent's active waiting set, then auto-removes its terminal on exit with no \`finished\` residue. On exit a live local owner receives one line: \`[JOB] id=<jobId> name=<name> exit=<code|signal> log=<logPath>\`.
 
 - \`--wait\` waits and relays the exit code plus a log summary; \`--timeout <sec>\` (default 180, 0 waits forever) returns 124 while the job keeps running. Startup failures and missing commands fail clearly.
 - \`bots exec ls [--all] [--json]\` merges live and recent (24 h) records with liveness reconciliation; \`bots exec log <job-id> [--tail <n>] [--json]\` prints full or tailed output; \`bots exec stop <job-id> [--json]\` checks caller ownership and target identity, gracefully terminates, updates metadata and keeps the log. Stop refuses cross-session, remote, unrelated/protected or stale targets and invalid ids.
-- Every subcommand accepts \`--home <dir>\`/\`-g|--global\` and \`--json\`${extra}.`;
+- Every subcommand accepts \`--home <dir>\`/\`-g|--global\` and \`--json\`.`;
 }
 
-export function fullManual(extra: ManualExtensions = {}): string {
+export function fullManual(): string {
   const { referencesDir } = runtimeEntries();
   const guide = (name: string) => pathToFileURL(join(referencesDir, name));
   const sessionsGuide = guide("adapters.md");
@@ -42,28 +27,28 @@ export function fullManual(extra: ManualExtensions = {}): string {
 
 Use \`bots <command> --help\` for exact flags. In a launched session, run \`bots\` directly. In a project shell, substitute \`node .agents/skills/herdr-bots/scripts/bots.mjs\`. Review workspace adapter code before diagnostics or previews. Node executes it with your permissions.
 
-\`bots resolve\` previews \`sessionProfile\` and the planned \`sessionRulesPath\` without writing files. Pi, Codex and AGY use the same session rules. The reserved \`BOTS_SESSION_PROFILE\` summary tailors \`bots --skill\` to the active session. ${extra.access ?? "Live policy governs access."} Outside a session or with \`bots --skill --all\`, you get the full manual.
+\`bots resolve\` previews \`sessionProfile\` and the planned \`sessionRulesPath\` without writing files. Pi, Codex and AGY use the same session rules. The reserved \`BOTS_SESSION_PROFILE\` summary tailors \`bots --skill\` to the active session. Live policy governs access. Outside a session or with \`bots --skill --all\`, you get the full manual.
 
 ## Choose the next command
 
-| Task | Inspect first | Act |
+| Goal | Inspect first | Act |
 | --- | --- | --- |
 | Scoped work | \`bots resolve implementer --cwd . --json\` | \`bots run implementer --cwd .\` |
 | Coordinate one assignment | \`bots resolve coordinator --cwd . --json\` | \`bots run coordinator --cwd .\` |
 | Local or peer bot | \`bots resolve <bot-ref> --cwd . --json\` | \`bots run <bot-ref> --cwd .\` |
 | Team | \`bots team resolve <team> --all --cwd . --json\`, then preview the leader without \`--all\` | \`bots team run <team> --cwd .\` |
 | Allowed child in this run | \`bots resolve --role <role> --cwd . --json\` | \`bots run --role <role> --cwd .\` |
-${extra.decisions ?? ""}| Visible skills and tools | \`bots skills ls --json\` / \`bots tools ls --all --json\` | \`bots skills read <name> [subpath]\`, \`bots tools show <name>\`, \`bots tools run <name> --input <json>\` |
-${extra.previews ?? ""}| Managed commands | \`bots exec ls --json\` / \`bots exec log <job-id> --tail 20\` | \`bots exec [--name <name>] [--wait] -- <cmd...>\`, \`bots exec stop <job-id>\` |
+| Visible skills and tools | \`bots skills ls --json\` / \`bots tools ls --all --json\` | \`bots skills read <name> [subpath]\`, \`bots tools show <name>\`, \`bots tools run <name> --input <json>\` |
+| Managed commands | \`bots exec ls --json\` / \`bots exec log <job-id> --tail 20\` | \`bots exec [--name <name>] [--wait] -- <cmd...>\`, \`bots exec stop <job-id>\` |
 | Report, route or close | \`bots reply --help\` / \`bots send --help\` / \`bots close --help\` | \`bots reply --result "<text>"\`, \`bots send <target> [message]\`, \`bots close <target...> [--tree]\` |
 
 These examples start interactive sessions. For delegated work, add the handoff flags below to **both** commands. Check the plan before launching. Bare \`bots\` prints help.
 
-${managedCommands(extra.managed)}
+${managedCommands()}
 
 ## Delegate and verify
 
-Confirm authorization, a direct owner and one writer per shared target.${extra.supervision ?? ""} The coordinator handles one assignment independently or as a team leader and verifies deliverables before acceptance. Keep rework with the original assignee and scope.
+Confirm authorization, a direct owner and one writer per shared target. The coordinator handles one assignment independently or as a team leader and verifies deliverables before acceptance. Keep rework with the original assignee and scope.
 
 Spawn policy: \`bot.jsonc\` \`spawn\` is \`false\`/\`true\`/\`"self"\`/\`"global"\` or an allowlist of bot names and \`team:<name>\`; local config \`bots.<ref>.spawn\` can override or append a workspace map (\`.\`, \`global\`, peer alias or path). Runtime checks both the live caller policy and propagated \`BOTS_CURRENT_SPAWN\`, blocks \`ro\` spawning \`rw\`, and rejects cwds inside \`.herdr-bots/{bots,bots.local,teams,teams.local,runtime}\`.\n\n[Choosing a team](${teamGuide.href}) covers when to split, how to check contracts and how to recover a partial delivery. In an active team, skip setup and follow [First assignment](${teamGuide.href}#first-assignment). Check \`bots team show "$BOTS_CURRENT_TEAM"\`, \`BOTS_CURRENT_ROLE\`, \`BOTS_TEAM_SPAWN\` and \`BOTS_TEAM_RUN_ID\`. Use only allowed roles or child teams (\`team:<name>\`), which run with a fresh run ID, \`BOTS_PARENT_TEAM_RUN_ID\` and \`BOTS_TEAM_CHAIN\` cycle checks. Find contracts in \`BOTS_TEAM_DIR\`.
 
@@ -75,45 +60,45 @@ bots run reviewer --cwd . --bg --async --scope review-v1 --task "Check the diff 
 1. Check \`home\`, \`cwd\`, \`mode\`, \`launch\`, \`cliCommand.trust\`, \`cliCommand.context\` and \`watcher.owner\`. Use \`--brief <file>\` for longer instructions. Keep secrets out of arguments.
 2. Save the launch receipt separately. Record \`scope\`, \`owner\`, \`target\`, \`watcher\` and actual team \`runId\`. A top-level preview ID is provisional. \`pending\` means queued. Yield when only waiting remains.
 3. On notification, inspect \`hc get <target>\` (and \`hc read <watcher>\` when launched with \`--watch\`). Successful submission is silent inside hc. \`sent\` confirms delivery. For \`delivery=blocked\`, let the operator handle the prompt in the original terminal. The watcher resumes on idle within \`--blocked-timeout\` (default 300 seconds). Inspect the original IDs before retrying failed or uncertain delivery.
-4. Finish and verify agreed files before reporting. Use \`bots reply --result "<summary>"\` for one scoped \`[RESULT]\` with evidence and limits or \`bots reply --blocked "<reason>"\` for \`[BLOCKED]\`; it resolves \`--to\` > \`labels.reply_to\` > \`labels.owner\`, rejects self/remote/${extra.protectedTargets ?? ""}non-live targets, wraps \`--file\` paths as \`ref=\` and updates \`bots.inbox_seq\`, \`bots.progress_seq\` and \`bots.state\` on confirmation. Add \`--stdin\` for multiline bodies and \`--json\` for a receipt. Keep the same owner.
-5. Verify actual outputs and exit codes. Use \`bots send <target> [message] [--handoff]\` for same-run pipeline/mesh peers or parent rework; exact address wins, then role, then scope or name within your collaboration boundary, ambiguity lists candidates and out-of-boundary targets are rejected. Leaders own internal reviews and cleanup. After acceptance, close owned terminals (and any \`--watch\` watcher) with \`bots close <target...> [--tree]\`, which guards ${extra.protectedKinds ?? ""}remote, self, ancestors and unselected active descendants and cleans children before parents.
+4. Finish and verify agreed files before reporting. Use \`bots reply --result "<summary>"\` for one scoped \`[RESULT]\` with evidence and limits or \`bots reply --blocked "<reason>"\` for \`[BLOCKED]\`; it resolves \`--to\` > \`labels.reply_to\` > \`labels.owner\`, rejects self/remote/non-live targets, wraps \`--file\` paths as \`ref=\` and updates \`bots.inbox_seq\`, \`bots.progress_seq\` and \`bots.state\` on confirmation. Add \`--stdin\` for multiline bodies and \`--json\` for a receipt. Keep the same owner.
+5. Verify actual outputs and exit codes. Use \`bots send <target> [message] [--handoff]\` for same-run pipeline/mesh peers or parent rework; exact address wins, then role, then scope or name within your collaboration boundary, ambiguity lists candidates and out-of-boundary targets are rejected. Leaders own internal reviews and cleanup. After acceptance, close owned terminals (and any \`--watch\` watcher) with \`bots close <target...> [--tree]\`, which guards remote, self, ancestors and unselected active descendants and cleans children before parents.
 
-For \`bots reply\` and \`bots send\`, a busy recipient or an unfinished draft can delay delivery. On \`queued\`, save the \`id\` and wait while the original delivery continues. For \`unknown\`, confirm non-delivery with the recipient before retrying.${extra.delivery ?? ""} Only confirmed delivery advances delivery status. Input received after submission stays pending.
+For \`bots reply\` and \`bots send\`, a busy recipient or an unfinished draft can delay delivery. On \`queued\`, save the \`id\` and wait while the original delivery continues. For \`unknown\`, confirm non-delivery with the recipient before retrying. Only confirmed delivery advances delivery status. Input received after submission stays pending.
 
 Check \`terminalName\` in the background preview. Generated names that exceed 32 characters or violate hc syntax get a readable prefix and a short hash. The original \`--scope\` stays intact. An invalid explicit \`--name\` fails during preview. Use \`--reply-to <target>\` with \`--bg\` to set the \`reply_to\` label for a pipeline or fan-out aggregation terminal while keeping the creator as \`owner\`.
 
-Plain \`--bg\` waits for initial task delivery and initializes the target \`bots.inbox_seq\`. With \`--async\`, pure-delivery watchers (no \`--watch\`) start with \`--rm\` and remove themselves after the delivery notice or failure report; failure notices include a single-line \`reason=\` and point to the original target. Use \`--watch <new-file>\` only when the direct assignee cannot reply: it retains the watcher for \`hc read\`, and the first nonempty handoff file wakes the owner. See [delivery states, receipts and file handoffs](${teamsGuide.href}#asynchronous-handoff).
+Plain \`--bg\` waits for initial assignment delivery and initializes the target \`bots.inbox_seq\`. With \`--async\`, pure-delivery watchers (no \`--watch\`) start with \`--rm\` and remove themselves after the delivery notice or failure report; failure notices include a single-line \`reason=\` and point to the original target. Use \`--watch <new-file>\` only when the direct assignee cannot reply: it retains the watcher for \`hc read\`, and the first nonempty handoff file wakes the owner. See [delivery states, receipts and file handoffs](${teamsGuide.href}#asynchronous-handoff).
 
 ## Set up and select a workspace
 
 \`\`\`sh
 bots setup --home . --with-coordinator --with-implementer
-${extra.setup ?? `bots setup --home . --with-inspector`}
+bots setup --home . --with-inspector
 bots doctor --home .
 bots ls --home .
 \`\`\`
 
-Use Node.js 22.19+, hc and an authenticated coding CLI. Choose templates independently. ${extra.templates ?? "Bots"} include \`--with-coordinator\` (coordinate one assignment, rw \`spawn="self"\`), \`--with-implementer\` (scoped work, rw \`spawn=false\`), \`--with-inspector\` (independent review, ro \`spawn=false\`). Plain setup creates the workspace alone. Setup refreshes offline schemas under \`runtime/schemas/\` and preserves existing configuration, bots and sessions. Use \`--extends <path>\` for a different initial parent or \`--ignore-repos\` to ignore repository memory.
+Use Node.js 22.19+, hc and an authenticated coding CLI. Choose templates independently. Bots include \`--with-coordinator\` (coordinate one assignment, rw \`spawn="self"\`), \`--with-implementer\` (scoped work, rw \`spawn=false\`), \`--with-inspector\` (independent review, ro \`spawn=false\`). Plain setup creates the workspace alone. Setup refreshes offline schemas under \`runtime/schemas/\` and preserves existing configuration, bots and sessions. Use \`--extends <path>\` for a different initial parent or \`--ignore-repos\` to ignore repository memory.
 
 - **Workspace selection.** Choose \`--home <dir>\` or \`-g|--global\` for the personal workspace \`~/.herdr-bots/\`. The two flags are mutually exclusive. Otherwise \`setup\` targets the current directory. Existing workspace selection uses \`$HERDR_BOTS_HOME\` then the nearest ancestor with \`.herdr-bots/\`. Ordinary projects skip the personal workspace.
 - **Execution directory.** \`--cwd\` sets where the agent works. Single-bot \`run\`/\`resolve\`, non-session \`skills\`/\`tools\`, teams, child roles and \`-g\` all default to the caller's current directory. An explicit \`--cwd <dir>\` overrides it. For launches, choose the workspace root or a project directory outside the internal Bot, Team and runtime directories.
-- **Runtime.** Agents inherit \`HERDR_BOTS_HOME\` and the caller's \`.herdr-bots/runtime/bin/bots\` on \`PATH\`. When the CLI entry lives inside a linked Git worktree whose checkout differs from \`callerHome\`, the caller \`runtime/bin\` stays untouched and the shim materializes under \`.herdr-bots/runtime/bin-alt/<hash>/\` with that directory prepended instead. Windows uses \`bots\` for Git Bash and code-page-independent \`bots.cmd\` with \`herdr-bots-launcher.ps1\` for cmd and PowerShell. Setup refreshes offline schemas under \`runtime/schemas/\` and tool types at \`runtime/types/tool.d.ts\`. Previews leave the shim untouched.
+- **Runtime.** Agents inherit \`HERDR_BOTS_HOME\`. Plain sessions prepend \`.herdr-bots/runtime/bin-core/\` to \`PATH\` with only \`bots\`. The trusted \`runtime/bin/bots\` launcher remains available. When a linked worktree runs across checkouts, launchers use \`runtime/bin-alt/<hash>/\`. Windows uses \`bots\` for Git Bash and code-page-independent \`bots.cmd\` with \`herdr-bots-launcher.ps1\` for cmd and PowerShell. Setup refreshes offline schemas under \`runtime/schemas/\` and tool types at \`runtime/types/tool.d.ts\`. Previews leave the shim untouched.
 - **Repository scripts.** During guided setup, read \`package.json\` scripts, hooks and package manager details without executing them. Reuse an equivalent entry such as \`npm run bots -- run implementer --cwd .\`. Skip projects without scripts support. Show the exact file, unused name and commands and get explicit consent before editing.
-- **Optional global command.** Follow the [npm preflight](${setupGuide.href}#optional-global-command). Inspect \`npm prefix -g\` and back up conflicting launchers or package directories. npm may replace files on update. Never use \`--force\`. Copy with \`npm install -g --install-links <local Skill directory>\` and remove with \`npm uninstall -g herdr-bots\`. npm's install scope leaves workspace selection unchanged.
+- **Optional global command.** Follow the [npm preflight](${setupGuide.href}#verify-scripts-and-optional-global-command). Inspect \`npm prefix -g\` and back up conflicting launchers or package directories. npm may replace files on update. Never use \`--force\`. Copy with \`npm install -g --install-links <local Skill directory>\` and remove with \`npm uninstall -g herdr-bots\`. npm's install scope leaves workspace selection unchanged.
 
 ## Trace a launch
 
 - **Bot source.** Try \`reviewer\`, a peer alias such as \`tools:reviewer\` or a direct path such as \`../tools:reviewer\`. Inspect \`bots peers\` and \`bot.dir\`. Shared aliases live in \`.herdr-bots/peers.jsonc\`; local top-level \`peers\` in \`.herdr-bots/config.local.jsonc\` override individual aliases. Private \`bots.local/\` and \`teams.local/\` override shared definitions. Managed peer sessions stay in the caller's \`runtime/sessions/\`.
-- **Launch.** The caller reads \`.herdr-bots/config.local.jsonc\`. A new workspace sets \`defaults.launch\` to Pi. Use \`bots config [bot-ref] --json\` or \`bots config --role <team/role>\` to inspect the selected launch. Use \`bots config --edit\` in a terminal to create or edit \`launches.<name>\` and select a launch for a target. Explicit \`--launch <name>\` wins over a role, the exact bot reference and the workspace default. Each launch and its fallback entries can use inline settings or a name from \`launches\`. Command, env and args stay with their defining launch. Keep secrets out of settings and arguments. [Configure launches](${setupGuide.href}#4-configure-configlocaljsonc).
+- **Launch.** The caller reads \`.herdr-bots/config.local.jsonc\`. A new workspace sets \`defaults.launch\` to Pi. Use \`bots config [bot-ref] --json\` or \`bots config --role <team/role>\` to inspect the selected launch. Use \`bots config --edit\` in a terminal to create or edit \`launches.<name>\` and select a launch for a target. Explicit \`--launch <name>\` wins over a role, the exact bot reference and the workspace default. Each launch and its fallback entries can use inline settings or a name from \`launches\`. Command, env and args stay with their defining launch. Keep secrets out of settings and arguments. [Configure launches](${setupGuide.href}#configure-configlocaljsonc).
 - **Overrides.** Preview \`--launch <name>\` (exclusive with \`--cli\`), \`--cli\`, \`--provider\`, \`--model\`, \`--thinking\`, \`--fallback [index]\` (first is 0), \`--mode ro\` or \`--ephemeral\` with the intended launch flags. An unknown launch name fails. Switching CLI discards the previous launch's options. Pass one-off native CLI arguments after \`--\` on \`run\`, \`resolve\`, \`team run\` and \`team resolve\` (for example \`bots run implementer --cwd . -- --continue\`); runtime passthrough allows session continuation flags and ordinary arguments while rejecting managed trust, permission, sandbox, tool, model, context and session-isolation flags, NUL bytes and \`--ephemeral\` combined with continuation.
 - **Context subjects.** Four context subjects (\`repo\`, \`bot\`, \`team\`, \`role\`) share one four-piece layout: optional \`AGENTS.md\`, \`AGENTS.local.md\`, \`skills/\` and \`tools/\`, probed with controlled-path and symlink checks. Bot accepts legacy \`memory.local.md\`; repo local rules follow shared rules; team selects only named members; role auto-discovers its own \`roles/<role>/skills/\` and \`roles/<role>/tools/\`. Prompts inject in one order: \`session → bot → repo → team → role\`, shared before local within each subject. The caller configures \`BOTS_CURRENT_REPO\` and \`--repo <path>\` or \`--no-repo\`; the target \`cwd\` keeps only CLI native rules and \`.agents/skills/\`, never \`cwd/tools\`.
 - **Launch context.** Session rules always load. Inspect \`cliCommand.context.promptFiles\`, \`skillPaths\` and \`missingSkillPaths\`. The target repository supplies project rules. AGY loads \`AGENTS.md\` from \`cwd\` up to the repository root and lists the remaining instructions in \`cliCommand.composedPrompt.sources\`. Bot, repo, team and role prompts follow the unified order above.
-- **Skills and tools.** \`plan.skills\` lists resolved Skills with source and files; each effective name appears once with precedence \`cwd < repo < bot < team < role\` (built-in \`bots-cli\` stays first; role-private > selected team > bot > repo > cwd). \`plan.tools\` reports \`available\`, \`blocked\` (\`ro\` filtering), \`filtered\` and \`missingToolPaths\`. \`bots skills ls\` / \`bots skills read <name> [subpath]\` and \`bots tools ls\` / \`bots tools show <name>\` / \`bots tools run <name>\` read the active session identity (\`HERDR_BOTS_HOME\`, \`BOTS_CURRENT_BOT\`, \`BOTS_CURRENT_TEAM\`/\`BOTS_CURRENT_ROLE\`, \`BOTS_CURRENT_MODE\`, \`BOTS_CURRENT_REPO\`) or explicit \`--bot\` / \`--team --role\` / \`--mode\` / \`--cwd\` / \`--home\` / \`-g\`; omitted \`--cwd\` uses the caller's current directory. Tools consume the same context subject stack with priority \`repo < bot < team < role\` (compact \`role/team > bot > repo\`): role \`tools/\` auto-discovers alongside legacy relative \`roles.<role>.tools\` paths in \`team.jsonc\`, team loads only selected entries, within a layer \`*.local.*\` overrides shared names and same-layer same-nature duplicates fail, and final \`ro\` gating hides and rejects every \`rw\` tool (including role tools). A short \`<available_tools>\` index (name, mode, description) is injected when tools exist; \`bots tools show <name>\` loads the full \`inputSchema\` JSON Schema on demand. Tool execution receives \`ctx\` (\`ctx.home\`, \`ctx.cwd\`, \`ctx.bot\`, \`ctx.team\`, \`ctx.role\`, \`ctx.runId\`, \`ctx.mode\`, ${extra.toolFields ?? ""}\`ctx.hcTerminalId\`). Tool modules use native Node import for \`.ts\`/\`.mts\`/\`.mjs\`/\`.js\` under controlled \`.herdr-bots/\` layers; configured tool paths stay relative inside the bot/team directory, and module top-level/factory code must be side-effect free because resolve, \`bots tools ls/show\` and \`doctor\` import metadata while \`bots tools run\` executes \`run\`. Settings and tool sources: \`bots --skill\` reflects the same subject stack as launch and query commands.
-- **Filters.** Check \`config.sources\`. Set \`defaults.context\` and \`defaults.skills\` by scope (\`cwd\`, \`bot\`, \`repo\`). Override by exact bot reference, then team role. Context takes booleans. Skills take booleans or directory names in a list. Empty lists disable the source. [Filter examples](${botGuide.href}#local-context-and-skill-filters).
+- **Skills and tools.** \`plan.skills\` lists resolved Skills with source and files; each effective name appears once with precedence \`cwd < repo < bot < team < role\` (built-in \`bots-cli\` stays first; role-private > selected team > bot > repo > cwd). \`plan.tools\` reports \`available\`, \`blocked\` (\`ro\` filtering), \`filtered\` and \`missingToolPaths\`. \`bots skills ls\` / \`bots skills read <name> [subpath]\` and \`bots tools ls\` / \`bots tools show <name>\` / \`bots tools run <name>\` read the active session identity (\`HERDR_BOTS_HOME\`, \`BOTS_CURRENT_BOT\`, \`BOTS_CURRENT_TEAM\`/\`BOTS_CURRENT_ROLE\`, \`BOTS_CURRENT_MODE\`, \`BOTS_CURRENT_REPO\`) or explicit \`--bot\` / \`--team --role\` / \`--mode\` / \`--cwd\` / \`--home\` / \`-g\`; omitted \`--cwd\` uses the caller's current directory. Tools consume the same context subject stack with priority \`repo < bot < team < role\` (compact \`role/team > bot > repo\`): role \`tools/\` auto-discovers alongside legacy relative \`roles.<role>.tools\` paths in \`team.jsonc\`, team loads only selected entries, within a layer \`*.local.*\` overrides shared names and same-layer same-nature duplicates fail, and final \`ro\` gating hides and rejects every \`rw\` tool (including role tools). A short \`<available_tools>\` index (name, mode, description) is injected when tools exist; \`bots tools show <name>\` loads the full \`inputSchema\` JSON Schema on demand. Tool execution receives \`ctx\` (\`ctx.home\`, \`ctx.cwd\`, \`ctx.bot\`, \`ctx.team\`, \`ctx.role\`, \`ctx.runId\`, \`ctx.mode\`, \`ctx.hcTerminalId\`). Tool modules use native Node import for \`.ts\`/\`.mts\`/\`.mjs\`/\`.js\` under controlled \`.herdr-bots/\` layers; configured tool paths stay relative inside the bot/team directory, and module top-level/factory code must be side-effect free because resolve, \`bots tools ls/show\` and \`doctor\` import metadata while \`bots tools run\` executes \`run\`. Settings and tool sources: \`bots --skill\` reflects the same subject stack as launch and query commands.
+- **Filters.** Check \`config.sources\`. Set \`defaults.context\` and \`defaults.skills\` by scope (\`cwd\`, \`bot\`, \`repo\`). Override by exact bot reference, then team role. Context takes booleans. Skills take booleans or directory names in a list. Empty lists disable the source. [Filter examples](${botGuide.href}#context-subjects).
 - **Trust.** Review project code before setting \`trustedRoots\`. Policies are \`inherit\`, \`always\` and \`never\`. Pi accepts grants and denials. AGY grants trust to the current directory for one session. Codex marks the current directory trusted or untrusted with a per-launch override. Unsupported grants warn and unsupported denials stop the launch. Tool permissions remain separate. [Check project trust](${setupGuide.href}#project-trust).
 - **Adapters.** \`bots adapters --json\` shows sources, binaries and capabilities. \`bots doctor\` checks configured binaries including fallbacks. [How to adapt a new CLI](${adapterGuide.href}). For optional \`session-observability\`, see [Session adapters](${sessionsGuide.href}).
 
-${extra.guides ?? `## Create bots and teams
+## Create bots and teams
 
 \`\`\`sh
 bots init <name> [--local] [--template coordinator|implementer|inspector] [--mode ro|rw] [--spawn false|true|self|global|<allowlist>] [--description <text>]
@@ -121,7 +106,7 @@ bots team ls [--json]
 bots team init <team> [--bot <bot-ref>] [--local]
 bots team show <team> [--json]
 bots team resolve <team> [--role <role> | --all] [--cwd <dir>] [--json]
-\`\`\``}
+\`\`\`
 
 [Author a bot](${botGuide.href}) for reusable instructions and skills. [Configure a team](${teamsGuide.href}) to bind existing bots to roles. Roles can narrow permissions. Each child must be reachable from the leader. Use \`roles["team/role"]\` in local config to override the bot, launch, trust or base context.
 

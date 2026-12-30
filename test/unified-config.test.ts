@@ -3,9 +3,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { buildLaunchPlan, initBot, runDoctor, setupHome } from "../dist/runner/index.js";
-import { loadConfig } from "../dist/config/local-config.js";
-import { resolveLaunch } from "../dist/config/launch.js";
+import { buildLaunchPlan, initBot, runDoctor, setupHome } from "@herdr-bots/bots/runner";
+import { loadConfig, resolveLaunch } from "@herdr-bots/bots/config";
 
 function fixture(t: TestContext) {
   const home = mkdtempSync(join(tmpdir(), "hb-unified-"));
@@ -14,7 +13,7 @@ function fixture(t: TestContext) {
   mkdirSync(meta);
   const config = join(meta, "config.local.jsonc");
   const unrelated = join(meta, "other.jsonc");
-  const resolve = () => buildLaunchPlan("helper", { homeOpts: home, cwd: home, board: false });
+  const resolve = () => buildLaunchPlan("helper", { homeOpts: home, cwd: home });
   return { home, meta, config, unrelated, resolve };
 }
 

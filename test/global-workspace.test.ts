@@ -6,9 +6,8 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
-import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
-import { encodeRepoPath } from "../dist/workspace/repo-docs.js";
-import { runtimeCliBinDir } from "../dist/runner/runtime-cli.js";
+import { PACKAGE_ROOT, encodeRepoPath } from "@herdr-bots/bots/workspace";
+import { runtimeCliBinDir } from "@herdr-bots/bots/runner";
 
 const cli = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "bots.mjs");
 

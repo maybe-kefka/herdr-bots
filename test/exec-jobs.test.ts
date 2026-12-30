@@ -3,9 +3,8 @@ import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { pathToFileURL } from "node:url";
 import test, { type TestContext } from "node:test";
-import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
+import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
 
 const CLI = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "bots.mjs");
 
@@ -531,7 +530,7 @@ test("stale job lock reclamation stays serialized across concurrent writers", as
   writeFileSync(join(lockDir, "owner"), "stale-holder");
   const stale = new Date(Date.now() - 60000);
   utimesSync(lockDir, stale, stale);
-  const storeUrl = pathToFileURL(join(PACKAGE_ROOT, "dist", "runner", "exec-job-store.js")).href;
+  const storeUrl = import.meta.resolve("@herdr-bots/bots/runner");
   const startAt = Date.now() + 600;
   const script = `const { updateJobRecord } = await import(process.argv[1]);
 const jobsDir = process.argv[2];

@@ -58,11 +58,11 @@
     },
     "board": {
       "type": "boolean",
-      "description": "默认或 true 时只接入已运行的 Board，向子进程传递不含 Token 的 BOTS_BOARD_URL。服务未运行时静默离线。false 跳过发现与连接。"
+      "description": "设为 false 时，board 协作命令跳过发现与连接，使用本地存储。--no-board 或 BOTS_NO_BOARD=1 也可离线运行。独立 bots run 和 bots team run 不发现或连接看板。"
     },
     "taskHandler": {
       "type": "object",
-      "description": "可选的任务处理器声明：声明后该 Bot 计入已注册工作区的实时 Handler 目录，供 Board、发布选择器、router 与 bots task handlers 发现。",
+      "description": "可选的任务处理器声明：声明后该 Bot 计入已注册工作区的实时 Handler 目录，供 Board、发布选择器、router 与 board task handlers 发现。",
       "additionalProperties": false,
       "required": [
         "session",

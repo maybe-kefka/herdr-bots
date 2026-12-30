@@ -4,10 +4,10 @@ import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import test, { type TestContext } from "node:test";
-import { readTerminalDelivery } from "../dist/board/hc/terminal-delivery.js";
-import { OwnerNudges } from "../dist/board/server/liveness-owner.js";
-import { toTerminal } from "../dist/board/server/liveness-state.js";
-import { addUserFollowup, readTask, useTaskContext } from "../dist/board/store/index.js";
+import { readTerminalDelivery } from "@herdr-bots/hc/delivery";
+import { OwnerNudges } from "@herdr-bots/board/server/liveness-owner";
+import { toTerminal } from "@herdr-bots/board/server/liveness-state";
+import { addUserFollowup, readTask, useTaskContext } from "@herdr-bots/board/store";
 import { callJson, localFixture, startServer } from "./support/task-handoff.ts";
 
 function fixture(t: TestContext) {

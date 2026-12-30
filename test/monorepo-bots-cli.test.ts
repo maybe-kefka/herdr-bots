@@ -69,6 +69,8 @@ test("an external CLI installation runs with only declared runtime dependencies"
   assert.equal(run(entry, "--version").trim(), pkg.version);
   assert.ok(JSON.parse(run(entry, "setup", "--with-implementer", "--json")).createdImplementer);
   assert.equal(JSON.parse(run(entry, "ls", "--json"))[0].name, "implementer");
+  assert.equal(run(entry, "skills", "read", "bots-cli", "--bot", "implementer"),
+    readFileSync(join(root, "assets/bots-cli/SKILL.md"), "utf8"));
 });
 
 test("the standalone CLI bundles only harness code and its declared dependency tree across all chunks", async t => {

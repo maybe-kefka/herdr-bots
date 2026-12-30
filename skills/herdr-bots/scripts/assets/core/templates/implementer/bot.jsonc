@@ -1,0 +1,9 @@
+{
+  "$schema": "../../runtime/schemas/bot.schema.json",
+  "description": "Carry out scoped work and verify the deliverables against the brief",
+  "role": "implementer",
+  "mode": "rw",
+  "spawn": false,
+  "inheritCwdContext": true,
+  "skills": []
+}

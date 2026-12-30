@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { TestContext } from "node:test";
-import { PACKAGE_ROOT } from "../../dist/workspace/paths.js";
+import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
 
 export const CLI = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "bots.mjs");
 

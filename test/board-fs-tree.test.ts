@@ -5,10 +5,10 @@ import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import {
   BOARD_IMAGE_PREVIEW_LIMIT, BOARD_PREVIEW_LIMIT,
-} from "../dist/board/store/index.js";
-import { createBoardServer } from "../dist/board/server/index.js";
-import { FS_TREE_DEFAULT_LIMIT } from "../dist/board/server/fs-tree.js";
-import { setupHome } from "../dist/runner/index.js";
+} from "@herdr-bots/board/store";
+import { createBoardServer } from "@herdr-bots/board/server";
+import { FS_TREE_DEFAULT_LIMIT } from "@herdr-bots/board/server/fs-tree";
+import { setupHome } from "@herdr-bots/board/runner";
 
 function cleanEnv(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env };

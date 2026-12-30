@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { createBoardItem } from "../dist/board/store/index.js";
+import { createBoardItem } from "@herdr-bots/board/store";
 import { createOfflineUi, waitFor } from "./support/offline-ui-harness.mjs";
 
 function writeBot(home: string, name: string, spec: Record<string, unknown>) {
@@ -266,6 +266,7 @@ test("inline task ask stays in sync while delivering, marks offline SSE and retr
   const askCard = await waitFor("inline ask", () => modal.querySelector(`[data-task-ask-card="${item.id}"]`), 8000);
   const input = await waitFor("inline field", () => askCard.querySelector('[data-task-ask-field="decision"]'));
   await setInput(env, input, "INLINE");
+  assert.equal(input.value, "INLINE", "the first keystrokes survive the initial render of the ask");
   env.click(askCard.querySelector('[data-task-ask-submit="true"]')!);
 
   const delivering = await waitFor("inline ask delivering", () =>

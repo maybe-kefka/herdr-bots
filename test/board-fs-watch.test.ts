@@ -3,13 +3,13 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { createBoardServer, type BoardServerController, type CreateBoardServerOptions } from "../dist/board/server/index.js";
+import { createBoardServer, type BoardServerController, type CreateBoardServerOptions } from "@herdr-bots/board/server";
 import {
   FS_WATCH_CONFIG_DIRS, FS_WATCH_DEFAULT_LIMIT, FS_WATCH_DEBOUNCE_MS, FS_WATCH_OVERFLOW_THRESHOLD,
   type FsWatchStats,
-} from "../dist/board/server/fs-watch.js";
-import type { BoardFsEvent, FsWatchResponse } from "../dist/board/shared/fs-tree.js";
-import { setupHome } from "../dist/runner/index.js";
+} from "@herdr-bots/board/server/fs-watch";
+import type { BoardFsEvent, FsWatchResponse } from "@herdr-bots/protocol/fs-tree";
+import { setupHome } from "@herdr-bots/board/runner";
 
 function cleanEnv(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env };

@@ -2,15 +2,15 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
+import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
 import {
   beginCatalogLoad, catalogListState, catalogPresets, catalogTargets, catalogWorktreeOptions,
   failCatalogLoad, idleCatalogState, sameCatalogTarget, succeedCatalogLoad, targetKey, targetLabel,
-} from "../dist/board-ui/entities/workspace-catalog/model.js";
-import type { WorkspaceCatalogPayload } from "../dist/board-ui/entities/workspace-catalog/types.js";
-import { fetchWorkspaceCatalog } from "../dist/board-ui/shared/api/endpoints.js";
+} from "@herdr-bots/board-ui/entities/workspace-catalog/model";
+import type { WorkspaceCatalogPayload } from "@herdr-bots/board-ui/entities/workspace-catalog/types";
+import { fetchWorkspaceCatalog } from "@herdr-bots/board-ui/shared/api/endpoints";
 
-const UI_ROOT = join(PACKAGE_ROOT, "src", "board-ui");
+const UI_ROOT = join(PACKAGE_ROOT, "packages", "board-ui", "src");
 const BUNDLED_DIR = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "assets", "board");
 const readUi = (path: string) => readFileSync(join(UI_ROOT, path), "utf8");
 const readBundled = (name: string) => readFileSync(join(BUNDLED_DIR, name), "utf8");

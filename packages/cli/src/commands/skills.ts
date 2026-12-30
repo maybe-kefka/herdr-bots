@@ -31,20 +31,27 @@ function identityOptions(opts: Record<string, unknown>) {
   };
 }
 
+function visibleSkills(opts: Record<string, unknown>) {
+  const identity = resolveCapabilityIdentity(identityOptions(opts));
+  const dirs = identity.inSession && identity.env.BOTS_SESSION_SKILL_DIRS;
+  const extraSkillDirs: unknown = dirs ? JSON.parse(dirs) : [];
+  if (!Array.isArray(extraSkillDirs) || !extraSkillDirs.every(dir => typeof dir === "string")) {
+    throw new Error("Invalid session skill directories.");
+  }
+  return resolveSkillsFromStack(identity.stack, {
+    cwd: identity.cwd,
+    settings: identity.settings,
+    includeBotsSkill: identity.bot.includeBotsSkill,
+    inheritCwdContext: identity.bot.inheritCwdContext,
+    homeOpts: identity.paths.home,
+    extraSkillDirs,
+  }).entries;
+}
+
 export function registerSkillsCommand(program: Command): void {
   const skills = program.command("skills").description("List and read Skills visible to the current bot or team role");
   addSkillOptions(skills.command("ls").description("List visible Skills and their sources")).action((opts) => {
-    const identity = resolveCapabilityIdentity(identityOptions(opts));
-    const resolved = resolveSkillsFromStack(identity.stack, {
-      cwd: identity.cwd,
-      settings: identity.settings,
-      includeBotsSkill: identity.bot.includeBotsSkill,
-      inheritCwdContext: identity.bot.inheritCwdContext,
-      homeOpts: identity.paths.home,
-    });
-    const output = resolved.entries.map(({ name, source, description, location, root, files }) => ({
-      name, source, description, location, root, files,
-    }));
+    const output = visibleSkills(opts);
     if (opts.json) {
       console.log(JSON.stringify(output, null, 2));
       return;
@@ -63,15 +70,7 @@ export function registerSkillsCommand(program: Command): void {
     skills.command("read <name> [subpath]")
       .description("Read a visible skill SKILL.md or a relative file inside it"),
   ).action((name: string, subpath: string | undefined, opts) => {
-    const identity = resolveCapabilityIdentity(identityOptions(opts));
-    const resolved = resolveSkillsFromStack(identity.stack, {
-      cwd: identity.cwd,
-      settings: identity.settings,
-      includeBotsSkill: identity.bot.includeBotsSkill,
-      inheritCwdContext: identity.bot.inheritCwdContext,
-      homeOpts: identity.paths.home,
-    });
-    const result = readSkillFile(resolved.entries, name, subpath);
+    const result = readSkillFile(visibleSkills(opts), name, subpath);
     if (opts.json) {
       console.log(JSON.stringify({
         name: result.entry.name,

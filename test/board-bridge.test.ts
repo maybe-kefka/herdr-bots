@@ -4,7 +4,7 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 import test from "node:test";
 import { promisify } from "node:util";
-import { boardBridge } from "../dist/board/store/board-client.js";
+import { boardBridge } from "@herdr-bots/board/store/board-client";
 import { cleanEnv, fixture, startController } from "./support/board-server.ts";
 import { installFakeHc } from "./support/fake-hc.mjs";
 
@@ -110,7 +110,7 @@ test("registration, authenticated requests and foreground leases use the discove
   assert.equal(unauthorized.status, 401);
 
   // The synchronous runner must live in a separate process from the HTTP event loop.
-  const moduleUrl = new URL("../dist/board/store/board-client.js", import.meta.url);
+  const moduleUrl = new URL(import.meta.resolve("@herdr-bots/board/store/board-client"));
   const script = `
     import assert from "node:assert/strict";
     import { boardBridge } from ${JSON.stringify(moduleUrl.href)};

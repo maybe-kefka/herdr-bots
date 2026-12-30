@@ -1,22 +1,22 @@
 # herdr-bots · Agent 开发指南
 
-仓根运行 `node skills/herdr-bots/scripts/bots.mjs <cmd>`，验收用打包 Skill。见 [README.md](README.md)、[SKILL.md](skills/herdr-bots/SKILL.md)。会话用 `bots --skill`，全册用 `bots --skill --all`。遵循 [GLOSSARY.md](GLOSSARY.md)、[docs/adr/](docs/adr/)。
+仓根 `npm run bots` 和 `npm run board` 分别执行 `skills/herdr-bots/scripts/bots.mjs` 和 `skills/herdr-bots/scripts/board.mjs`。会话用 `bots --skill`，全册用 `bots --skill --all`。遵循 [GLOSSARY.md](GLOSSARY.md)、[docs/adr/](docs/adr/)。
 
 ## 项目任务分配
 
-supervisor 对话、授权、验收（`--bg --async` 派发），coordinator 任 iteration leader，router 只读路由、征询与拆分。设计用 designer，咨询审查用 matt（rw，只读传 `--mode ro`），研究 researcher，评估 evolution，迭代 iteration。协作用 `bots reply`/`send`/`close`，纯 watcher `--rm`。
+supervisor 对话、授权、验收（`--bg --async` 派发），coordinator 任 iteration leader，router 只读路由、征询与拆分。设计用 designer，咨询审查用 matt（rw，只读传 `--mode ro`），研究 researcher，评估 evolution，迭代 iteration。普通协作用 `bots reply`/`send`/`close`，纯 watcher `--rm`。
 
 ## 架构红线（8 条）
 
 1. **Harness边界**：`Agent = LLM + Harness`，上下文/规则/能力按任务隔离在 `.herdr-bots/bots/<name>/`。唯一公开 Skill 为 `skills/herdr-bots/`，`assets/templates/` 为内部模板。
 2. **Zero Global State**：工作区按 `--home` 或 `-g/--global`（互斥）→ `$HERDR_BOTS_HOME` → 最近祖先 `.herdr-bots/` 解析；`~/.herdr-bots/` 只作显式个人工作区，普通项目跳过且不静默回退；不读写 `~/.config/herdr-bots` 等全局目录；个人工作区共享 Bot 写边界限于 `~/.herdr-bots/`。Board `defaultWorkspace` 初始为宿主工作区，可配置/API/侧栏切换且只改注册关系。
-3. **Zero Project Install 与可选全局命令**：宿主复制完整 Skill 并运行 `node <Skill>/scripts/bots.mjs`，无项目安装/project bin/`npx`；`setup` 幂等且只初始化 `.herdr-bots/`，保留旧入口/配置/用户文件，不改宿主 `package.json`、锁文件、`node_modules`、持久 `PATH` 或全局目录。可选全局命令为私有零依赖 npm 包（`skills/herdr-bots/package.json`：`private=true`、`bin.bots=./scripts/bots.mjs`、无钩子、禁止发布），用 `npm install -g --install-links <Skill 目录>` / `npm uninstall -g herdr-bots`，禁止 `--force`。子进程前置 `<callerHome>/.herdr-bots/runtime/bin/bots`（Windows 生成 `bots`、代码页无关 `bots.cmd` 与 `herdr-bots-launcher.ps1`）；linked worktree 用 `runtime/bin-alt/<hash>/`；`resolve` 只读预览 `sessionProfile` 和 `sessionRulesPath`，`run` 按画像与规则内容散列落盘。`BOTS_SESSION_PROFILE` 仅供展示。
+3. **Zero Project Install 与可选全局命令**：宿主复制完整 Skill 并运行 `node <Skill>/scripts/bots.mjs`，无项目安装/project bin/`npx`；`setup` 幂等且只初始化 `.herdr-bots/`，保留旧入口/配置/用户文件，不改宿主 `package.json`、锁文件、`node_modules`、持久 `PATH` 或全局目录。可选全局命令为私有零依赖 npm 包（`skills/herdr-bots/package.json`：`private=true`、`bin.bots=./scripts/bots.mjs`、无钩子、禁止发布），用 `npm install -g --install-links <Skill 目录>` / `npm uninstall -g herdr-bots`，禁止 `--force`。纯会话 `PATH` 首项 `runtime/bin-core/` 仅含 `bots`，保留可信 `runtime/bin/bots`。任务会话用 `runtime/bin/` 双命令。Windows 生成代码页无关的 `bots.cmd` 与 `herdr-bots-launcher.ps1`。跨 linked worktree 用 `runtime/bin-alt/<hash>/`；`resolve` 只读预览 `sessionProfile` 和 `sessionRulesPath`，`run` 按画像与规则内容散列落盘。`BOTS_SESSION_PROFILE` 仅供展示。
 4. **不劫持编码 CLI 全局配置**：不覆盖 `HOME`、`PI_CODING_AGENT_DIR`、`--agent-dir` 等；`launch.env` 拦截系统目录、会话身份与权限保留变量。
 5. **`spawn`/`launch`**：`spawn` 支持 `false`/`true`/`"self"`/`"global"`/白名单；校验实时与 `BOTS_CURRENT_SPAWN`、`ro` 不扩权。`launch` 与信任策略：`launches.<name>` 存完整启动配置；`defaults.launch`/`bots[ref].launch`/`roles[team/role].launch` 写内联配置或名称，按 `--launch` → role → bot → default 命中。`--launch` 与 `--cli` 互斥并支持 `--fallback`/`--provider`/`--model`/`--thinking`，fallback 校验未知引用与循环。`trust` 仅设在 `defaults`/Bot/角色；Pi 用 `--approve`/`--no-approve`，AGY 为实际 cwd 授予单次信任并拒绝 `trust=never`。静态 `launch.args` 严格校验；运行时 `-- <cli-args...>` 允许延续与常规参数，拒绝绕过信任/权限/沙箱/工具/模型/上下文/会话隔离的参数及 `--ephemeral`。
 6. **上下文主体与写权限边界**：四主体 `repo`/`bot`/`team`/`role` 共用四件套（`AGENTS.md`/`AGENTS.local.md`/`skills/`/`tools/`；Bot 兼容 `memory.local.md`）。`packages/bots/src/workspace/context-subjects.ts` 以 `ContextSubject` 判别联合与 `buildContextSubjectStack` 建栈，`collectSubjectPrompts` 按 `session → bot → repo → team → role` 输出（shared 先于 local）。技能按名去重 `cwd < repo < bot < team < role`（`bots-cli` 独立）；role 自动发现 `roles/<role>/{skills,tools}/`；工具按 `repo < bot < team < role`（同层 `*.local.*` 覆盖，最终 `ro` 拒 `rw`），team 只加载点名项；`cwd` 禁扫 `cwd/tools`。单 Bot/查询默认调用目录，`--cwd` 覆盖；受控写限所属仓 `cwd`，`bots memory` 强制 `*.local.*`；启动透传 `BOTS_CURRENT_MODE`，有工具仅注 `<available_tools>`，类型在 `assets/types/tool.d.ts`。
-7. **Bot 与 Team**　`bots task handlers` 按工作区列 `taskHandler`。必选 `--handler`（含 router），`--workspace` 指来源，`--cwd` 定执行目录（ADR 0004）。Agent 默认查本人，`bots task ls --all` 查全部。仅当前 Owner（`HC_TERMINAL_ID`）决策，`handoff` 增 `ownerEpoch`，有运行中 Worker 须 `--force`。Worker 向启动者回报。角色 spawn 对角色与 `team:<name>` 检环、收窄权限。`teams.local/` 优先。
-   常驻 Owner 收 `[TASK_DIGEST]` 用 `bots task use <id>` 切入，stale 时重选或单次传 `--task-id`。需决策用 `bots ask --field`，独占 Owner 和当届运行中 Worker 继承 `$BOTS_TASK_ID`。进展用 `bots task reply --message`，阶段或最终交付用 `--result`。已读仍待回应，逐项 `--ack <eventId>`（ADR 0006）。
-8. **Board 单实例与防停转**　`board` 配 `host`/`iface:<name>`/`port`/`publicUrl`/`defaultWorkspace`（`null` 清除，CLI/环境变量 > 配置 > 默认）。仓根 `npm run board` 转发 `bots board`。普通命令接入已运行的 Board，否则静默离线。`--no-board`/`board: false` 跳过发现与连接。后台用 `--no-parent --outlive-parent --no-notify --rm`。Tab 前台在线直接持租约。内部 `board-link` 可另持租约开 TUI。`board` 和 `board-link` 隐于 Kanban，参与回收。前台保留宿主 `kind`，退出/SIGINT/SIGTERM 恢复标签。`bots exec` 支持 `--wait [--timeout]`、归属校验的 `ls/log/stop`，日志在 `runtime/jobs`，`hc` 下 `kind=job` 自动 `--rm` 并发 `[JOB]`。Board 从 `hc`、Ask、`bots.*` 恢复。等待集（含 `reply_to` 流水线与排队回报）空且持续空闲先 `[HARNESS_NUDGE]` 再 `[STALLED]`，异常发 `[CRASHED]`，全 run 静止发去重 `[RUN_STALLED]`。当届 Owner 切入后逐项提醒，派工仍计，默认空闲 9 秒每项至多一次。定时器 unref，stop 清理。Codex 传 `--disable multi_agent`，Pi 排除 subagent，AGY `PreToolUse` 拦截 `ask_question`/`schedule`/`IsDaemon` 严格为真的 `run_command`/含 `ArtifactMetadata` 的 `write_file` 与 `edit_file`。
+7. **Bot 与 Team**　`bots setup`、`bots init` 限三种基础模板。Handler 用 `board setup` 或 `board init`。`board task handlers` 按工作区列 `taskHandler`。必选 `--handler`（含 router），`--workspace` 指来源，`--cwd` 定执行目录（ADR 0004）。Agent 默认查本人，`board task ls --all` 查全部。仅当前 Owner（`HC_TERMINAL_ID`）决策，`handoff` 增 `ownerEpoch`，有运行中 Worker 须 `--force`。Worker 向启动者回报。角色 spawn 对角色与 `team:<name>` 检环、收窄权限。`teams.local/` 优先。
+   常驻 Owner 收 `[TASK_DIGEST]` 用 `board task use <id>` 切入，stale 时重选或单次传 `--task-id`。需决策用 `board ask --field`，独占 Owner 和当届运行中 Worker 继承 `$BOTS_TASK_ID`。进展用 `board task reply --message`，阶段或最终交付用 `--result`。已读仍待回应，逐项 `--ack <eventId>`（ADR 0006）。
+8. **Board 单实例与防停转**　纯编排只注入 `bots`、`bots-cli`。Owner 和绑定 Worker 另有 `board`、`board-cli`。Owner 用 `board task run`/`board task team`，Worker 用 `board reply`，验收后用 `board close`。`board ask`、`board inbox`、`board artifact` 和 `board task` 访问已运行的 API，离线用 `.herdr-bots/runtime/board/`，断线先核实写入。仅协作命令用 `--no-board`、`board: false` 或 `BOTS_NO_BOARD=1` 跳过发现和连接。`board start --api-only` 提供 HTTP/SSE。后台用 `--no-parent --outlive-parent --no-notify --rm`。前台保留宿主 `kind`，退出/SIGINT/SIGTERM 恢复标签。`bots exec` 支持 `--wait [--timeout]`、归属校验的 `ls/log/stop`，日志在 `runtime/jobs`，`hc` 下 `kind=job` 自动 `--rm` 并发 `[JOB]`。Board 从 `hc`、Ask、`bots.*` 恢复。等待集（含 `reply_to` 流水线与排队回报）空且持续空闲先 `[HARNESS_NUDGE]` 再 `[STALLED]`，异常发 `[CRASHED]`，全 run 静止发去重 `[RUN_STALLED]`。当届 Owner 切入后逐项提醒，派工仍计，默认空闲 9 秒每项至多一次。定时器 unref，stop 清理。Codex 传 `--disable multi_agent`，Pi 排除 subagent，AGY `PreToolUse` 拦截 `ask_question`/`schedule`/`IsDaemon` 严格为真的 `run_command`/含 `ArtifactMetadata` 的 `write_file` 与 `edit_file`。
 
 Ask、Task、`reply`/`send` 共用 `packages/hc` 的终端投递能力。遇 `queued` 保留 `id` 等待，`unknown` 先核实未送达。跨任务事件先入 Timeline，送达后按提交时序号与任期更新。仅确证离线才重启 Owner。
 
@@ -25,28 +25,28 @@ Ask、Task、`reply`/`send` 共用 `packages/hc` 的终端投递能力。遇 `qu
 | 路径 | 角色与维护规则 |
 | --- | --- |
 | `packages/bots`、`packages/cli` | 编排库和独立命令行。跨包只走 `exports`。共享路径见 `packages/bots/src/workspace/paths.ts`。 |
-| `src/` | `cli.ts`、`entry.ts` 装配 `src/board/`、任务命令与桥接。保留旧入口转发。Board 注入 `session-observability`，常驻 Event Flow 仅投影本任务步骤（ADR 0007）。 |
-| `src/board-ui/` | FSD Preact，`tsconfig.board-ui.json` 独立，TSX/CSS/HTML 不入 `dist/`。`test/board-ui-architecture.test.ts` 检查层序和 Tailwind 入口。 |
-| `assets/`、`skills/herdr-bots/` | 资产源 `assets/`。Skill 手写 `SKILL.md`/`references/`，构建生成 `scripts/**`、`package.json`。根 `dist/` 仅调试。 |
+| `packages/board/src/` | 存储、HTTP/SSE、TUI 与任务命令。TUI 不依赖 server。常驻 Event Flow 只展示本任务步骤（ADR 0007）。 |
+| `packages/board-ui/src/` | FSD Preact，`test/board-ui-architecture.test.ts` 检查层序与 Tailwind 入口。 |
+| `assets/`、`skills/herdr-bots/` | 资产源 `assets/`。Skill 手写 `SKILL.md`/`references/`，构建生成 `scripts/**`、`package.json`。 |
 
-构建顺序为 `packages/hc`、`packages/protocol` → `bots` → `cli` → `src/`。`scripts/bundle-skill.mjs` 离线打包。根依赖 4 项，Skill 零依赖。`packages/bots/src/runner/launchers.ts` 生成 runtime shim。
+`packages/hc`、`packages/protocol` 独立。`scripts/bundle-skill.mjs` 离线分两次打包，编排入口禁止引入看板。根依赖 4 项，Skill 零依赖。`packages/bots/src/runner/launchers.ts` 生成 runtime shim。
 
 ## 分发包一致性与改动联动
 
 开发用 `npm ci`，离线用 `--offline` 或独立 `node_modules` 副本。经授权用 `npm run hooks:install` 启用 `.githooks/pre-commit`（恢复用 `git config --local --unset core.hooksPath`）。`npm run build` 后暂存，`npm run check:bundle` 逐字节校验 Skill 脚本及清单。
 
-- **CLI/配置/适配器** 同步 `packages/cli/src/commands/`、`packages/cli/src/skill-manual.ts`、`src/workspace/skill-manual.ts`、分发手册、`packages/bots/src/config/`、Schema 与测试。适配器在 `packages/bots/src/adapters/` 实现 `AgentAdapter`，按本地覆盖、工作区、内置顺序加载。AGY 去重 cwd 规则，物化 `PreToolUse`/上下文、镜像 Skills、拆分 >20 KB 提示。
+- **CLI/配置/适配器** 同步 `packages/cli/src/commands/`、`packages/cli/src/skill-manual.ts`、`assets/board-cli/SKILL.md`、分发手册、`packages/bots/src/config/`、Schema 与测试。适配器在 `packages/bots/src/adapters/` 实现 `AgentAdapter`，按本地覆盖、工作区、内置顺序加载。AGY 去重 cwd 规则，物化 `PreToolUse`/上下文、镜像 Skills、拆分 >20 KB 提示。
 - **资产/前端/Skill**：`npm run build` 确认 `scripts/assets/` 与源一致；运行 `test/skill-bundle*.test.ts`、`test/skill-package.test.ts`、`test/board-ui*.test.ts`、`test/board-*-offline-ui.test.ts`、`test/task-*-ui.test.ts` 与 `check:bundle`。
-- **技能与启动** 查 `packages/bots/src/workspace/skills.ts`、`packages/bots/src/tools/`、`packages/bots/src/runner/` 和 `src/runner/` 桥接。运行 `test/skills-tools.test.ts`、`test/global-docs.test.ts`、`test/subject-contract.test.ts`、`test/default-cwd.test.ts`。Windows 用 `test/windows-regression.mjs`。
+- **技能与启动** 查 `packages/bots/src/workspace/skills.ts`、`packages/bots/src/tools/`、`packages/bots/src/runner/`。运行 `test/skills-tools.test.ts`、`test/global-docs.test.ts`、`test/subject-contract.test.ts`、`test/default-cwd.test.ts`。Windows 用 `test/windows-regression.mjs`。
 
 ## 开发与验证标准
 
-按 ADR 0008 用 `test/backend-architecture.test.ts` 守护四包 DAG 和 500 行上限，`test/monorepo-bots-cli.test.ts` 验证仓外消费与独立打包。
+按 ADR 0008 用 `test/backend-architecture.test.ts` 守护六包 DAG 和 500 行上限，`test/monorepo-bots-cli.test.ts` 验证仓外消费与独立打包。
 
 Node.js `>= 22.19`（`node:test` + TS ESM；TUI/前端依赖仅 `devDependencies`）。门禁：`npm run typecheck`、`npm run build`、`npm test`、`npm run check:bundle`。
 
 - `test/support/isolated-env.mjs` 清理 `BOTS_*`/`HERDR_BOTS_HOME`/`HC_TERMINAL_ID`/`HC_SCOPE` 并隔离 `BOTS_BOARD_PORT`。改 runner/适配器/打包/清单文档时过 `test/local-cli-e2e.test.ts`、`test/skill-package.test.ts`、`test/windows-launchers.test.ts`、`test/global-workspace.test.ts`。
-- `hc` 测试终端在 `finally` 中 `hc kill` + `hc rm`；不测真实看板的 E2E 传 `--no-board` 或隔离 `PATH`；`npm test` 先构建，`npm run test:only` 复用构建。隔离文件并行（`BOTS_TEST_CONCURRENCY`），共享 hc 串行，避开 4317。
+- `hc` 测试终端在 `finally` 中 `hc kill` + `hc rm`；不测真实看板的 E2E 隔离 `PATH`；`npm test` 先构建，`npm run test:only` 复用构建。隔离文件并行（`BOTS_TEST_CONCURRENCY`），共享 hc 串行，避开 4317。
 - `.worktrees/`、`.scratch/` 写 `.git/info/exclude`；版本文件不含本机路径或私有服务名；`README.md` 中文、`README.en.md` 英文，CLI/代码/测试用英文。**Code is Truth**，见 [coding-standards.md](docs/agents/coding-standards.md)、[subject-contract.md](docs/agents/subject-contract.md)。
 
 ## Agent skills

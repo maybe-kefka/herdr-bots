@@ -2,27 +2,27 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
+import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
 import {
-  acceptDirResponse, applyPreviewRefresh, createFsBrowserState, expandedPaths, failPreviewLoad,
-  pruneKnownExpandedDirs, requestContext, restoreExpandedPaths, selectFile, switchHome,
-} from "../dist/board-ui/features/fs-tree-browser/model.js";
+  applyPreviewRefresh, createFsBrowserState, expandedPaths, failPreviewLoad,
+  requestContext, restoreExpandedPaths, selectFile, switchHome,
+} from "@herdr-bots/board-ui/features/fs-tree-browser/model";
 import {
   FsDirCache, applyDirRefreshResult, hydrateDirsFromCache, markDirCacheDirtyForEvent, sameDirListing,
-} from "../dist/board-ui/features/fs-tree-browser/dir-cache.js";
+} from "@herdr-bots/board-ui/features/fs-tree-browser/dir-cache";
 import {
   DEFAULT_PREVIEW_CACHE_LIMIT, FsPreviewCache, invalidatePreviewCacheForEvent, parentFsDir,
   previewCacheKey, previewDirAffectedByEvent,
-} from "../dist/board-ui/features/fs-tree-browser/preview-cache.js";
+} from "@herdr-bots/board-ui/features/fs-tree-browser/preview-cache";
 import {
   FS_UI_STORAGE_KEY, FS_UI_STORAGE_LEGACY_KEYS, FS_UI_STORAGE_VERSION, loadFsUiState, loadHomeExpandedPaths,
   loadLastWorkspace, resolveLastWorkspace, sanitizeExpandedPaths, saveFsUiState, saveHomeExpandedPaths,
   saveLastWorkspace,
-} from "../dist/board-ui/features/fs-tree-browser/ui-persistence.js";
-import { defaultUiStorage } from "../dist/board-ui/shared/lib/ui-persistence.js";
-import type { BoardFsEvent, FsTreeEntry } from "../dist/board-ui/entities/fs-tree/types.js";
+} from "@herdr-bots/board-ui/features/fs-tree-browser/ui-persistence";
+import { defaultUiStorage } from "@herdr-bots/board-ui/shared/lib/ui-persistence";
+import type { BoardFsEvent, FsTreeEntry } from "@herdr-bots/board-ui/entities/fs-tree/types";
 
-const boardUi = join(PACKAGE_ROOT, "src", "board-ui");
+const boardUi = join(PACKAGE_ROOT, "packages", "board-ui", "src");
 
 const dirEntry = (path: string, extra: Partial<Record<string, unknown>> = {}): FsTreeEntry => ({
   name: path.split("/").pop() ?? path,

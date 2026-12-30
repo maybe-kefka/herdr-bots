@@ -47,6 +47,8 @@ export interface AdapterBuildOptions {
   ephemeral?: boolean;
   homeOpts?: HomeInput;
   extraSessionRules?: readonly string[];
+  /** Trusted absolute directories, each containing a SKILL.md. */
+  extraSkillDirs?: readonly string[];
   planRules?: (profile: SessionPromptProfile, composedDir: string, extra?: readonly string[]) => ReturnType<typeof planSessionRules>;
   adapterFields?: Readonly<Record<string, unknown>>;
 }
@@ -70,8 +72,10 @@ function contextFromStack(
     cwd,
     settings,
     homeOpts,
+    extraSkillDirs,
   }: {
     bot: BotDefinition;
+    extraSkillDirs?: readonly string[];
     cwd?: string;
     settings?: SettingsInput;
     homeOpts?: HomeInput;
@@ -80,6 +84,7 @@ function contextFromStack(
   const skills = resolveSkillsFromStack(stack, {
     cwd,
     settings,
+    extraSkillDirs,
     includeBotsSkill: bot.includeBotsSkill,
     inheritCwdContext: bot.inheritCwdContext,
     homeOpts,
@@ -181,7 +186,7 @@ export async function buildCliCommand(
   const settings = options.settings ?? resolveSettings(loadConfig(home), bot, bot.name, cwd);
   const repoContext = options.repoContext ?? null;
   const stack = buildContextSubjectStack({ bot, cwd, repoContext, settings, team: options.team });
-  const context = contextFromStack(stack, { bot, cwd, settings, homeOpts: home });
+  const context = contextFromStack(stack, { bot, cwd, settings, homeOpts: home, extraSkillDirs: options.extraSkillDirs });
   const effectiveMode = options.mode ?? bot.mode;
   const toolResolution = await resolveToolsFromStack(stack, effectiveMode);
   const toolIndex = toolIndexEntries(toolResolution.view);

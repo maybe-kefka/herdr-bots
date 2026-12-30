@@ -4,14 +4,14 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { createBoardServer, type BoardServerController, type CreateBoardServerOptions } from "../dist/board/server/index.js";
-import { createTaskRecord, readTask, writeTask } from "../dist/board/store/index.js";
+import { createBoardServer, type CreateBoardServerOptions } from "@herdr-bots/board/server";
+import { createTaskRecord, readTask, writeTask } from "@herdr-bots/board/store";
 import {
   buildLaunchCliArgs, buildLaunchEnv, parseLaunchPreview, parseLaunchReceipt, parseQuickLaunchBody,
-} from "../dist/board/server/launch-service.js";
-import { runtimeEntries, withRuntimeEntries } from "../dist/config/runtime-entries.js";
-import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
-import { initBot, setupHome } from "../dist/runner/index.js";
+} from "@herdr-bots/board/server/launch-service";
+import { runtimeEntries, withRuntimeEntries } from "@herdr-bots/board/config";
+import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
+import { initBot, setupHome } from "@herdr-bots/board/runner";
 import { installFakeHc } from "./support/fake-hc.mjs";
 
 interface LaunchCommand {
@@ -23,7 +23,7 @@ interface LaunchCommand {
   timeoutMs: number;
 }
 
-const BOTS_SOURCE = join(PACKAGE_ROOT, "src", "board", "server");
+const BOARD_SERVER_SOURCE = join(PACKAGE_ROOT, "packages", "board", "src", "server");
 
 function fixture(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), "hb-launch-"));
@@ -51,8 +51,8 @@ function catalogExecutor(bots: Array<Record<string, unknown>>, teams: Array<Reco
 }
 
 function planOutput(args: readonly string[]): string {
-  const isTeam = args[0] === "team";
-  const target = isTeam ? args[2] : args[1];
+  const isTeam = args.includes("--team");
+  const target = args[1];
   const value = (flag: string) => {
     const index = args.indexOf(flag);
     return index >= 0 ? args[index + 1] : undefined;
@@ -101,8 +101,8 @@ function receiptOutput(args: readonly string[], receipt: { target: string; watch
     const index = args.indexOf(flag);
     return index >= 0 ? args[index + 1] : undefined;
   };
-  const isTeam = args[0] === "team";
-  const targetRef = isTeam ? args[2] : args[1];
+  const isTeam = args.includes("--team");
+  const targetRef = args[1];
   const mode = value("--mode") ?? (targetRef === "alpha" || targetRef === "readers" ? "ro" : "rw");
   return JSON.stringify({
     ok: true,
@@ -325,8 +325,8 @@ test("preview and launch produce exact CLI argv, sanitized env and isolated bot/
   mkdirSync(join(home, ".worktrees", "feature-b"), { recursive: true });
   writeLaunches(home, { launches: { nightly: { cli: "pi", env: { API_TOKEN: "cfg-secret-qq" } } } });
   const commands: LaunchCommand[] = [];
-  const botsEntry = join(home, "custom bots.mjs");
-  const { info, refreshes } = await withRuntimeEntries({ ...runtimeEntries(), botsEntry }, () => startServer(t, {
+  const boardEntry = join(home, "custom board.mjs");
+  const { info, refreshes } = await withRuntimeEntries({ ...runtimeEntries(), boardEntry }, () => startServer(t, {
     home,
     env: {
       PATH: process.env.PATH,
@@ -341,10 +341,10 @@ test("preview and launch produce exact CLI argv, sanitized env and isolated bot/
     launchExecutor: command => {
       const recorded = { ...command, args: [...command.args] };
       commands.push(recorded);
-      const isRun = command.args[0] === "run" || command.args[1] === "run";
+      const isRun = !command.args.includes("--preview");
       if (!isRun) return { status: 0, stderr: "", stdout: planOutput(command.args) };
       const hasTask = command.args.includes("--task");
-      const isTeam = command.args[0] === "team";
+      const isTeam = command.args.includes("--team");
       return {
         status: 0,
         stderr: "",
@@ -367,9 +367,8 @@ test("preview and launch produce exact CLI argv, sanitized env and isolated bot/
   ] as const;
 
   for (const combo of combos) {
-    const baseArgs = combo.kind === "bot"
-      ? ["--home", canonicalHome, "--cwd", combo.cwd, "--bg"]
-      : ["--home", canonicalHome, "--cwd", combo.cwd, "--bg"];
+    const baseArgs = ["launch", combo.target, "--home", canonicalHome, "--cwd", combo.cwd, "--bg"];
+    if (combo.kind === "team") baseArgs.push("--team");
     const body = {
       kind: combo.kind,
       home,
@@ -398,17 +397,13 @@ test("preview and launch produce exact CLI argv, sanitized env and isolated bot/
       assert.equal(summary.team, null);
     }
 
-    const previewArgs = combo.kind === "bot"
-      ? ["resolve", combo.target]
-      : ["team", "resolve", combo.target];
-    const expectedArgs = combo.task
-      ? [...previewArgs, ...baseArgs, "--async", "--task", "check receipt", "--json"]
-      : [...previewArgs, ...baseArgs, "--json"];
+    const taskArgs = combo.task ? ["--async", "--task", "check receipt"] : [];
+    const expectedArgs = [...baseArgs, "--preview", ...taskArgs, "--json"];
     const previewCall = commands[commands.length - 1];
     assert.deepEqual(previewCall.args, expectedArgs);
     assert.equal(previewCall.home, home);
     assert.equal(previewCall.cwd, combo.cwd);
-    assert.equal(previewCall.entry, botsEntry);
+    assert.equal(previewCall.entry, boardEntry);
     assert.ok(previewCall.timeoutMs > 0);
     assert.equal(previewCall.env.BOTS_BOARD_URL, info.url);
     assert.equal(previewCall.env.KEEP_ME, "visible");
@@ -449,13 +444,8 @@ test("preview and launch produce exact CLI argv, sanitized env and isolated bot/
       assert.equal(launchText.includes(secret), false, `receipt must not echo ${secret}`);
     }
 
-    const runArgs = combo.kind === "bot"
-      ? ["run", combo.target]
-      : ["team", "run", combo.target];
-    const expectedRunArgs = combo.task
-      ? [...runArgs, ...baseArgs, "--async", "--task", "check receipt", "--json"]
-      : [...runArgs, ...baseArgs, "--json"];
-    assert.equal(commands[commands.length - 1].entry, botsEntry);
+    const expectedRunArgs = [...baseArgs, ...taskArgs, "--json"];
+    assert.equal(commands[commands.length - 1].entry, boardEntry);
     assert.deepEqual(commands[commands.length - 1].args, expectedRunArgs);
   }
   assert.equal(commands.length, 8);
@@ -471,7 +461,7 @@ test("preview/launch pass advanced options in the exact CLI argv and expose only
     catalogExecutor: standardCatalog(),
     launchExecutor: command => {
       commands.push({ ...command, args: [...command.args] });
-      return { status: 0, stderr: "", stdout: command.args[0] === "resolve" ? planOutput(command.args) : receiptOutput(command.args, { target: "t9950", watcher: null }) };
+      return { status: 0, stderr: "", stdout: command.args.includes("--preview") ? planOutput(command.args) : receiptOutput(command.args, { target: "t9950", watcher: null }) };
     },
   });
   const body = {
@@ -496,14 +486,14 @@ test("preview/launch pass advanced options in the exact CLI argv and expose only
   assert.ok(!("env" in summary));
 
   assert.deepEqual(commands[0].args, [
-    "resolve", "beta", "--home", home, "--cwd", realpathSync(home), "--bg",
+    "launch", "beta", "--home", home, "--cwd", realpathSync(home), "--bg", "--preview",
     "--async", "--task", "finish the report", "--mode", "ro", "--launch", "nightly",
     "--scope", "receipt", "--name", "ql-advanced", "--json",
   ]);
   const launch = await postLaunch(info, "/api/launch", body);
   assert.equal(launch.status, 200);
   assert.deepEqual(commands[1].args, [
-    "run", "beta", "--home", home, "--cwd", realpathSync(home), "--bg",
+    "launch", "beta", "--home", home, "--cwd", realpathSync(home), "--bg",
     "--async", "--task", "finish the report", "--mode", "ro", "--launch", "nightly",
     "--scope", "receipt", "--name", "ql-advanced", "--json",
   ]);
@@ -551,7 +541,7 @@ test("quick launch task-id binding validates the task store and forwards --task-
       return {
         status: 0,
         stderr: "",
-        stdout: command.args[0] === "resolve"
+        stdout: command.args.includes("--preview")
           ? planOutput(command.args)
           : receiptOutput(command.args, { target: "t9950", watcher: null }),
       };
@@ -564,14 +554,14 @@ test("quick launch task-id binding validates the task store and forwards --task-
   const summary = JSON.parse(previewText) as Record<string, unknown>;
   assert.equal(summary.taskId, task.id);
   assert.deepEqual(commands[0].args, [
-    "resolve", "beta", "--home", home, "--cwd", canonical, "--bg",
+    "launch", "beta", "--home", home, "--cwd", canonical, "--bg", "--preview",
     "--async", "--task", "bind this worker", "--task-id", task.id, "--json",
   ]);
   const launch = await postLaunch(info, "/api/launch", body);
   const launchText = await launch.text();
   assert.equal(launch.status, 200, launchText);
   assert.deepEqual(commands[1].args, [
-    "run", "beta", "--home", home, "--cwd", canonical, "--bg",
+    "launch", "beta", "--home", home, "--cwd", canonical, "--bg",
     "--async", "--task", "bind this worker", "--task-id", task.id, "--json",
   ]);
 
@@ -608,7 +598,7 @@ test("executor failures return sanitized errors without refreshing terminals", a
     launchExecutor: command => ({
       status: 0,
       stderr: "",
-      stdout: command.args[0] === "resolve" ? "not json" : JSON.stringify({ ok: true, name: "x" }),
+      stdout: command.args.includes("--preview") ? "not json" : JSON.stringify({ ok: true, name: "x" }),
     }),
   });
   assert.equal((await postLaunch(badInfo, "/api/launch/preview", body)).status, 502);
@@ -618,7 +608,7 @@ test("executor failures return sanitized errors without refreshing terminals", a
 });
 
 test("launch service keeps shell disabled and executes the supplied entry", () => {
-  const service = readFileSync(join(BOTS_SOURCE, "launch-service.ts"), "utf8");
+  const service = readFileSync(join(BOARD_SERVER_SOURCE, "launch-service.ts"), "utf8");
   assert.match(service, /execFile\(process\.execPath,\s*\[command\.entry,\s*\.\.\.command\.args\]/);
   assert.match(service, /shell:\s*false/);
   assert.equal(/\bexec\b|\bspawn\b|shell:\s*true/.test(service.replace(/execFile/g, "")), false);
@@ -634,7 +624,7 @@ test("pure launch parsers enforce trees and never surface credentials", () => {
     "launch",
   );
   assert.deepEqual(args, [
-    "team", "run", "crew", "--home", "/ws", "--cwd", "/ws/sub", "--bg",
+    "launch", "crew", "--home", "/ws", "--cwd", "/ws/sub", "--bg", "--team",
     "--async", "--task", "t", "--task-id", "task-1", "--json",
   ]);
   const env = buildLaunchEnv({ PATH: "/bin", BOTS_X: "1", HC_Y: "2", HERDR_BOTS_HOME: "/z" }, "http://board");

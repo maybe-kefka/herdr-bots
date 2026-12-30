@@ -3,9 +3,9 @@ import { randomUUID } from "node:crypto";
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { bindTaskWorker, recordTaskWorkerReply, taskPromptText, taskStorePath, useTaskContext } from "../dist/board/store/index.js";
-import { buildLaunchPlan } from "../dist/runner/index.js";
-import type { TaskRecord } from "../dist/board/shared/tasks.js";
+import { bindTaskWorker, recordTaskWorkerReply, taskPromptText, taskStorePath, useTaskContext } from "@herdr-bots/board/store";
+import { buildLaunchPlan } from "@herdr-bots/board/runner";
+import type { TaskRecord } from "@herdr-bots/protocol/tasks";
 import { waitFor as waitForResponse } from "./support/board-server.ts";
 import { createOfflineUi, waitFor } from "./support/offline-ui-harness.mjs";
 
@@ -95,16 +95,17 @@ function pushOutput(fixture: Awaited<ReturnType<typeof createOfflineUi>>, termin
   });
 }
 
-function piSession(fixture: Awaited<ReturnType<typeof createOfflineUi>>, terminalId: string, sessionDir?: string) {
+function piSession(fixture: Awaited<ReturnType<typeof createOfflineUi>>, terminalId: string, bot: string, sessionDir?: string) {
   const id = randomUUID();
   const dir = sessionDir ?? join(fixture.work, ".herdr-bots", "runtime", "sessions", terminalId, "task-runs", randomUUID());
   mkdirSync(dir, { recursive: true });
   return (taskId: string, name = "session", sessionId = id) => {
     if (sessionId === id) fixture.fake.update(state => {
       const terminal = state.terminals.find(entry => entry.address === terminalId);
+      terminal.agent = "pi";
       terminal.argv = ["pi", "--session-dir", dir, "--session-id", id];
-      terminal.labels = { ...terminal.labels, kind: "agent", "bots.cli": "pi", "bots.home": fixture.work, "bots.launch_id": id, task: taskId };
-      if (terminalId === "t9911") terminal.labels.bot = "supervisor";
+      // These terminals may have been seeded as a team or watcher by the offline UI harness.
+      terminal.labels = { kind: "agent", bot, "bots.cli": "pi", "bots.home": fixture.work, "bots.launch_id": id, task: taskId };
       state.missedToken = Number(state.missedToken ?? 0) + 1;
     });
     const path = join(dir, `${name}_${sessionId}.jsonl`);
@@ -134,7 +135,7 @@ test("two same-bot workers in one task read only their own terminal's Pi steps",
     const args = plan.cliCommand.args;
     const dir = args[args.indexOf("--session-dir") + 1];
     assert.equal(dir, plan.cliCommand.sessionsDir);
-    piSession(fixture, terminalId, dir)(task.id, terminalId)("assistant", `Work in ${terminalId}`);
+    piSession(fixture, terminalId, "helper", dir)(task.id, terminalId)("assistant", `Work in ${terminalId}`);
   }
   for (const id of terminals) {
     const url = `/api/terminals/transcript?id=${id}&taskId=${task.id}`;
@@ -154,12 +155,12 @@ test("shared Pi directories are withheld from dedicated task floors even for a s
     ownerEpoch: 1, terminalId, reportToTerminalId: "t9911",
   });
   bind("t9922");
-  piSession(fixture, "t9922", shared)(task.id)("assistant", "Private first run");
+  piSession(fixture, "t9922", "helper", shared)(task.id)("assistant", "Private first run");
   const path = (id: string) => `/api/terminals/transcript?id=${id}&taskId=${task.id}`;
   await waitForResponse(() => api(fixture, "/api/terminals/transcript?id=t9922"), reply => reply.json.available);
   assert.equal((await api(fixture, path("t9922"))).json.available, false);
   bind("t9990");
-  piSession(fixture, "t9990", shared)(task.id)("assistant", "Other worker");
+  piSession(fixture, "t9990", "helper", shared)(task.id)("assistant", "Other worker");
   await waitForResponse(() => api(fixture, "/api/terminals/transcript?id=t9990"), reply => reply.json.available);
   for (const url of [path("t9990"), path("t9922")]) {
     const snapshot = await api(fixture, url);
@@ -175,8 +176,8 @@ test("a resumed owner cannot inherit a previous terminal's legacy transcript in 
   setupHandlers(fixture);
   const task = await createTask(fixture, { title: "重拉路由", handler: "router", workspace: fixture.work });
   const shared = join(fixture.work, ".herdr-bots", "runtime", "sessions", "router");
-  piSession(fixture, "t9933", shared)(task.id)("assistant", "Old attempt");
-  piSession(fixture, "t9990", shared)(task.id)("assistant", "New attempt");
+  piSession(fixture, "t9933", "router", shared)(task.id)("assistant", "Old attempt");
+  piSession(fixture, "t9990", "router", shared)(task.id)("assistant", "New attempt");
   fixture.fake.update(state => {
     state.terminals = state.terminals.filter(terminal => terminal.address !== "t9933");
   });
@@ -195,7 +196,7 @@ test("a resumed owner cannot inherit a previous terminal's legacy transcript in 
 test("task transcript selects only the assigned task session and skips unchanged history", async t => {
   const fixture = await createOfflineUi(t, { launchTerminal });
   setupHandlers(fixture);
-  const start = piSession(fixture, "t9933");
+  const start = piSession(fixture, "t9933", "router");
   const task = await createTask(fixture, {
     title: "独占路由任务", prompt: "请执行", handler: "router", workspace: fixture.work,
   });
@@ -244,7 +245,7 @@ test("per-task owners show only recent steps, collapse history on completion and
   const fixture = await createOfflineUi(t, { viewportWidth: 1400, launchTerminal });
   const { env } = fixture;
   setupHandlers(fixture);
-  const start = piSession(fixture, "t9933");
+  const start = piSession(fixture, "t9933", "router");
   const task = await createTask(fixture, {
     title: "独占路由任务", prompt: "请路由并执行", handler: "router", workspace: fixture.work,
   });
@@ -359,7 +360,7 @@ test("failed, empty and delayed task transcripts fall back and cancel when leavi
   t.after(() => gate.resolve());
   const { env, work } = fixture;
   setupHandlers(fixture);
-  const start = piSession(fixture, "t9933");
+  const start = piSession(fixture, "t9933", "router");
   const task = await createTask(fixture, { title: "失败降级", prompt: "处理", handler: "router", workspace: work });
   const other = await createTask(fixture, { title: "常驻任务", prompt: "继续", handler: "supervisor", workspace: work });
   const append = start(task.id);
@@ -402,7 +403,7 @@ test("a reused resident exposes only the selected task's turns, metadata and del
   const first = await create("First");
   const second = await create("Second");
   assert.equal(second.roles[0].reused, true);
-  const append = piSession(fixture, "t9911")(first.id);
+  const append = piSession(fixture, "t9911", "supervisor")(first.id);
   append("assistant", "Private first", { model: "Private model", provider: "Private provider" });
   append("user", taskPromptText({ task: second, taskDir: "/tasks/second", eventId: second.timeline[1].id }));
   append("assistant", "Visible second");
@@ -446,7 +447,7 @@ test("working resident activity uses only the latest verified Pi inbound and ret
   fixture.fake.update(state => {
     state.terminals.find(entry => entry.address === "t9911").status.state = "working";
   });
-  const append = piSession(fixture, "t9911")(first.id);
+  const append = piSession(fixture, "t9911", "supervisor")(first.id);
   const path = "/api/task-activity";
   const check = async (a: string, b: string) => assert.deepEqual((await api(fixture, path)).json, {
     [first.id]: a, [second.id]: b,
@@ -475,7 +476,7 @@ test("resident queries require one task and role and reject conflicting launch e
   const fixture = await createOfflineUi(t, { launchTerminal });
   setupHandlers(fixture);
   const task = await createTask(fixture, { title: "Scoped", handler: "supervisor", workspace: fixture.work });
-  piSession(fixture, "t9911")(task.id)("assistant", "Visible only in scope");
+  piSession(fixture, "t9911", "supervisor")(task.id)("assistant", "Visible only in scope");
   const url = "/api/terminals/transcript?id=t9911";
   const view = `${url}&taskId=${task.id}&roleId=owner-1`;
   await waitForResponse(() => api(fixture, view), reply => reply.json.available);
@@ -498,7 +499,7 @@ test("resident reports need a bound worker and task boundaries close on ambiguou
   setupHandlers(fixture);
   const { work } = fixture;
   const task = await createTask(fixture, { title: "Bound", handler: "supervisor", workspace: work });
-  const append = piSession(fixture, "t9911")(task.id);
+  const append = piSession(fixture, "t9911", "supervisor")(task.id);
   const url = `/api/terminals/transcript?id=t9911&taskId=${task.id}`;
   append("assistant", [{ type: "toolCall", id: "early", name: "read", arguments: { path: "visible" } }]);
   append("user", "plain input");
@@ -551,7 +552,7 @@ test("a resident returning to the same terminal needs an unambiguous owner epoch
   const fixture = await createOfflineUi(t, { launchTerminal });
   setupHandlers(fixture);
   const task = await createTask(fixture, { title: "Roundtrip", handler: "supervisor", workspace: fixture.work });
-  const append = piSession(fixture, "t9911")(task.id);
+  const append = piSession(fixture, "t9911", "supervisor")(task.id);
   append("assistant", "Ambiguous legacy step");
   append("user", taskPromptText({ task, taskDir: "/tasks/first", eventId: task.timeline[1].id }));
   append("assistant", "First epoch");
@@ -592,7 +593,7 @@ test("resident owners across multiple tasks stay isolated and never stream share
     });
     assert.equal(replied.status, 200, replied.text);
   }
-  const append = piSession(fixture, "t9911")(first.id);
+  const append = piSession(fixture, "t9911", "supervisor")(first.id);
   append("assistant", "Step A");
   append("user", taskPromptText({ task: second, taskDir: "/tasks/second", eventId: second.timeline[1].id }));
   append("assistant", "Step B");
@@ -721,7 +722,7 @@ test("bound workers refresh steps incrementally and stop after their reply", asy
   const fixture = await createOfflineUi(t, { viewportWidth: 1400, launchTerminal });
   const { env, work } = fixture;
   setupHandlers(fixture);
-  const start = piSession(fixture, "t9990");
+  const start = piSession(fixture, "t9990", "helper");
   const task = await createTask(fixture, {
     title: "执行任务", prompt: "请执行", handler: "supervisor", workspace: work,
   });

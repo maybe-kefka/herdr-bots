@@ -4,12 +4,12 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { buildLaunchPlan, initBot, setupHome } from "../dist/runner/index.js";
-import { createBoardServer } from "../dist/board/server/index.js";
-import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
+import { buildLaunchPlan, initBot, setupHome } from "@herdr-bots/board/runner";
+import { createBoardServer } from "@herdr-bots/board/server";
+import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
 import { installFakeHc } from "./support/fake-hc.mjs";
 
-const BIN = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "bots.mjs");
+const BIN = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "board.mjs");
 
 function fixture(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), "hb-board-config-"));
@@ -148,23 +148,20 @@ test("board config defaults to passive discovery and layers bot, defaults, bots 
   assert.ok(root);
 });
 
-test("resolve --board is strictly read-only and reports disabled, offline and reuse", async t => {
+test("Board launch previews are read-only for disabled, offline and reused services", async t => {
   const { root, home } = fixture(t);
   const nodeOnlyPath = dirname(process.execPath);
   const isolatedPort = cleanEnv(process.env, nodeOnlyPath).BOTS_BOARD_PORT;
   const boardDir = join(home, ".herdr-bots", "runtime", "board");
   const before = snapshot(join(home, ".herdr-bots"));
 
-  const disabled = spawnSync(process.execPath, [BIN, "resolve", "helper", "--home", home, "--cwd", home, "--no-board", "--json"], {
-    cwd: home, env: cleanEnv(process.env, nodeOnlyPath), encoding: "utf8",
-  });
-  assert.equal(disabled.status, 0, disabled.stderr);
-  const disabledPlan = JSON.parse(disabled.stdout);
+  const options = { homeOpts: home, cwd: home, env: cleanEnv(process.env, nodeOnlyPath) };
+  const disabledPlan = await buildLaunchPlan("helper", { ...options, board: false });
   assert.equal(disabledPlan.board.enabled, false);
   assert.equal(disabledPlan.board.action, "disabled");
   assert.deepEqual(snapshot(join(home, ".herdr-bots")), before);
 
-  const offline = spawnSync(process.execPath, [BIN, "resolve", "helper", "--home", home, "--cwd", home, "--board", "--json"], {
+  const offline = spawnSync(process.execPath, [BIN, "launch", "helper", "--preview", "--home", home, "--cwd", home, "--json"], {
     cwd: home, env: cleanEnv(process.env, nodeOnlyPath), encoding: "utf8",
   });
   assert.equal(offline.status, 0, offline.stderr);
@@ -182,7 +179,7 @@ test("resolve --board is strictly read-only and reports disabled, offline and re
   const info = await controller.start();
   try {
     const afterStart = snapshot(join(home, ".herdr-bots"));
-    const reuse = await runCliAsync(["resolve", "helper", "--home", home, "--cwd", home, "--board", "--json"], home, cleanEnv(process.env, nodeOnlyPath));
+    const reuse = await runCliAsync(["launch", "helper", "--preview", "--home", home, "--cwd", home, "--json"], home, cleanEnv(process.env, nodeOnlyPath));
     assert.equal(reuse.status, 0, reuse.stderr);
     const reusePlan = JSON.parse(reuse.stdout);
     assert.equal(reusePlan.board.enabled, true);
@@ -194,11 +191,9 @@ test("resolve --board is strictly read-only and reports disabled, offline and re
     assert.equal(reusePlan.childEnvVars.BOTS_BOARD_URL, info.url);
     assert.ok(!reuse.stdout.includes(info.token), "resolve output must not expose the board token");
     assert.deepEqual(snapshot(join(home, ".herdr-bots")), afterStart);
-
-    const textReuse = await runCliAsync(["resolve", "helper", "--home", home, "--cwd", home, "--board"], home, cleanEnv(process.env, nodeOnlyPath));
-    assert.equal(textReuse.status, 0, textReuse.stderr);
-    assert.match(textReuse.stdout, /board:\s+reuse http:\/\/127\.0\.0\.1:\d+/);
-    assert.match(textReuse.stdout, new RegExp(`hostHome=${home.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
+    const foreground = await buildLaunchPlan("helper", options);
+    assert.equal(foreground.board.url, info.url);
+    assert.equal(foreground.board.hostHome, home);
   } finally {
     await controller.stop();
   }
@@ -210,14 +205,14 @@ test("board flag schemas document the option and bundled schemas match sources",
   const bundledBot = JSON.parse(readFileSync(join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "assets", "schemas", "bot.schema.json"), "utf8"));
   const bundledConfig = JSON.parse(readFileSync(join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "assets", "schemas", "config.schema.json"), "utf8"));
   assert.equal(botSchema.properties.board.type, "boolean");
-  assert.ok(botSchema.properties.board.description.includes("BOTS_BOARD_URL"));
+  assert.ok(botSchema.properties.board.description.includes("BOTS_NO_BOARD=1"));
   assert.equal(configSchema.definitions.settings.properties.board.type, "boolean");
   assert.equal(configSchema.properties.roles.additionalProperties.properties.board.type, "boolean");
   assert.deepEqual(bundledBot, botSchema);
   assert.deepEqual(bundledConfig, configSchema);
 });
 
-test("team resolve --all --board reports board state for every role", async t => {
+test("team previews resolve Board settings separately for every role", async t => {
   const { home } = fixture(t);
   writeFileSync(join(home, ".herdr-bots", "bots", "helper", "bot.jsonc"), JSON.stringify({
     mode: "rw", spawn: true, inheritCwdContext: true, skills: [],
@@ -231,20 +226,14 @@ test("team resolve --all --board reports board state for every role", async t =>
     roles: { "crew/member": { board: true } },
   }));
   const nodeOnlyPath = dirname(process.execPath);
-  const disabledPlan = await runCliAsync(["team", "resolve", "crew", "--all", "--home", home, "--cwd", home, "--json"], home, cleanEnv(process.env, nodeOnlyPath));
-  assert.equal(disabledPlan.status, 0, disabledPlan.stderr);
-  const disabledRoles = JSON.parse(disabledPlan.stdout).roles as Array<{ role: string; board: { enabled: boolean; action: string } }>;
-  assert.equal(disabledRoles.find(role => role.role === "leader")!.board.enabled, false);
-  assert.equal(disabledRoles.find(role => role.role === "leader")!.board.action, "disabled");
-  assert.equal(disabledRoles.find(role => role.role === "member")!.board.enabled, true);
-  assert.equal(disabledRoles.find(role => role.role === "member")!.board.action, "offline");
-
-  const flagged = await runCliAsync(["team", "resolve", "crew", "--all", "--board", "--home", home, "--cwd", home, "--json"], home, cleanEnv(process.env, nodeOnlyPath));
-  assert.equal(flagged.status, 0, flagged.stderr);
-  const flaggedRoles = JSON.parse(flagged.stdout).roles as Array<{ role: string; board: { enabled: boolean; action: string; url: string | null } }>;
-  assert.ok(flaggedRoles.every(role => role.board.enabled && role.board.action === "offline" && role.board.url === null));
-  const text = await runCliAsync(["team", "resolve", "crew", "--all", "--board", "--home", home, "--cwd", home], home, cleanEnv(process.env, nodeOnlyPath));
-  assert.equal(text.status, 0, text.stderr);
-  assert.match(text.stdout, /leader -> .* board=offline/);
-  assert.match(text.stdout, /member -> .* board=offline/);
+  const options = { homeOpts: home, cwd: home, env: cleanEnv(process.env, nodeOnlyPath), team: "crew" };
+  for (const role of ["leader", "member"]) {
+    const plan = await buildLaunchPlan("", { ...options, role });
+    assert.equal(plan.board.enabled, role === "member");
+    assert.equal(plan.board.action, role === "member" ? "offline" : "disabled");
+    const flagged = await buildLaunchPlan("", { ...options, role, board: true });
+    assert.equal(flagged.board.enabled, true);
+    assert.equal(flagged.board.action, "offline");
+    assert.equal(flagged.board.url, null);
+  }
 });

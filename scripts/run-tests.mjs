@@ -1,34 +1,39 @@
 import { spawnSync } from "node:child_process";
-import { readdirSync } from "node:fs";
+import { globSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { join, relative } from "node:path";
 
 // Run shared hc and timing-sensitive checks after the isolated workers finish.
 const serial = new Set([
   "board-hc-framed.test.ts", // Connects to a live PTY and checks resize/detach timing.
-  "board-link-tui-smoke.test.ts", // Drives interactive hc terminals and checks lease release.
+  "board-tui-smoke.test.ts", // Drives interactive hc terminals.
   "board-server.test.ts", // Streams a live hc session through the Board.
+  "pi-faux-boundaries.test.ts", // Exercise live hc launch, delivery and cleanup across faux sessions.
+  "pi-faux-liveness.test.ts",
+  "pi-faux-mesh.test.ts",
+  "pi-faux-scenarios.test.ts",
+  "pi-faux-tasks-e2e.test.ts",
   "collab-e2e.test.ts", // Mutates labels and closes live terminal trees.
   "exec-jobs-hc.test.ts", // Checks job notices and daemon-side auto-removal.
   "exec-stop.test.ts", // Stops a live job and checks SIGKILL grace and hc probe lock timing.
   "launch-config.test.ts", // Runs and inspects a background command through hc.
   "local-cli-e2e.test.ts", // Drives live delivery watchers and terminal cleanup.
-]);
+].map(name => join("test", name)));
 
 // An invocation from a node:test subprocess starts a fresh suite of its own.
 delete process.env.NODE_TEST_CONTEXT;
 delete process.env.NODE_TEST_WORKER_ID;
 
-const files = readdirSync("test", { withFileTypes: true })
-  .filter(entry => entry.isFile() && entry.name.endsWith(".test.ts"))
-  .map(entry => entry.name).sort();
+const files = globSync(["test/*.test.ts", "packages/board/test/*.test.mjs"], { withFileTypes: true })
+  .filter(entry => entry.isFile())
+  .map(entry => relative(".", join(entry.parentPath, entry.name))).sort();
 for (const name of serial) {
-  if (!files.includes(name)) throw new Error(`Missing serial test: ${join("test", name)}`);
+  if (!files.includes(name)) throw new Error(`Missing serial test: ${name}`);
 }
 const args = process.argv.slice(2);
-const selected = new Set(args.length ? args.map(file => relative("test", file)) : files);
+const selected = new Set(args.length ? args.map(file => relative(".", file)) : files);
 for (const name of selected) {
-  if (!files.includes(name)) throw new Error(`Unknown test file: ${join("test", name)}`);
+  if (!files.includes(name)) throw new Error(`Unknown test file: ${name}`);
 }
 const concurrency = Number(process.env.BOTS_TEST_CONCURRENCY ?? Math.max(2, Math.min(availableParallelism() - 1, 8)));
 if (!Number.isSafeInteger(concurrency) || concurrency < 1) {
@@ -47,7 +52,7 @@ function run(phase, names, limit) {
     const result = spawnSync(process.execPath, [
       `--test-concurrency=${limit}`, `--test-timeout=${timeoutMs}`, "--import", "./test/support/isolated-env.mjs", "--test",
       // Node interprets --test arguments as globs, even for existing paths.
-      ...names.map(name => "test/" + name.replace(/[[*?{(]/g, "[$&]")),
+      ...names.map(name => name.replaceAll("\\", "/").replace(/[[*?{(]/g, "[$&]")),
     ], { stdio: "inherit" });
     if (result.error) console.error(result.error);
     if (result.status !== 0) process.exitCode = 1;

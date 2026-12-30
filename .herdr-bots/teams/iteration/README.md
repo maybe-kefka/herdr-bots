@@ -13,7 +13,7 @@ leader (coordinator · 决策 / 规格拆票 / implement-spec 编排 / 门禁 / 
   ├─ 逐票合回 integration branch、清理临时 worktree/分支与 worker、解锁下一批 frontier
   ├─ 全部合齐并过全量门禁 → 冻结版本并行派发 standards-reviewer & spec-reviewer (inspector, ro)
   ├─ 如有发现 → 派单个全新 worker 集中修复合回 → 双轴复审至 pass → 运行 check-review
-  └─ 清理所有临时 worktree/子终端 → retro (+ writing-for-agents) 写 result.md → bots reply 上级
+  └─ 清理所有临时 worktree/子终端 → retro (+ writing-for-agents) 写 result.md → 向上级回报（任务绑定用 board reply，普通委托用 bots reply）
 ```
 
 | 角色 | 默认 Bot | 挂载技能 | 本轮职责 |

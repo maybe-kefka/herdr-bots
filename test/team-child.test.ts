@@ -3,9 +3,8 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { buildLaunchPlan, setupHome } from "../dist/runner/index.js";
-import { loadTeam } from "../dist/workspace/teams.js";
-import { resolveBotsPaths } from "../dist/workspace/paths.js";
+import { buildLaunchPlan, setupHome } from "@herdr-bots/bots/runner";
+import { loadTeam, resolveBotsPaths } from "@herdr-bots/bots/workspace";
 
 function cleanEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env };
@@ -96,7 +95,7 @@ test("static team loads validate child teams, arbitrary DAG depth and reject cyc
 
 test("nested teams preserve workspace paths containing commas across launches", async t => {
   const { home, canonical } = fixture(t, "hb-team,child-");
-  const base = { homeOpts: home, cwd: home, bg: true, board: false };
+  const base = { homeOpts: home, cwd: home, bg: true };
   const a = await buildLaunchPlan("", { ...base, team: "a", env: cleanEnv() });
   const worker = await buildLaunchPlan("", { ...base, role: "worker", env: a.childEnvVars });
   assert.deepEqual(JSON.parse(worker.childEnvVars.BOTS_TEAM_CHAIN), [`${canonical}::a`]);
@@ -109,7 +108,7 @@ test("nested teams preserve workspace paths containing commas across launches", 
 
 test("runtime cycle checks use canonical workspace and team identity for comma paths", async t => {
   const { home, canonical } = fixture(t, "hb-team,cycle-");
-  const base = { homeOpts: home, cwd: home, bg: true, board: false, team: "a" };
+  const base = { homeOpts: home, cwd: home, bg: true, team: "a" };
   const runId = "44444444-4444-4444-4444-444444444444";
   // Keep the live configuration acyclic so only the session's ancestors can close a cycle.
   writeTeam(home, "a", { leader: { bot: "orchestrator", spawn: [] } });
@@ -141,7 +140,7 @@ test("team roles delegate black-box child teams with fresh runs, chain env, labe
   const envA = envFor(home, "a", "leader", ["worker", "team:b", "team:r"], parentA, `${canonical}::a`);
 
   const childB = await buildLaunchPlan("", {
-    homeOpts: home, team: "b", cwd: home, bg: true, board: false, env: envA,
+    homeOpts: home, team: "b", cwd: home, bg: true, env: envA,
   });
   assert.equal(childB.team?.team, "b");
   assert.notEqual(childB.team?.runId, parentA);
@@ -162,7 +161,7 @@ test("team roles delegate black-box child teams with fresh runs, chain env, labe
   // C from B and D from C extend the chain without any artificial depth limit.
   const envB = envFor(home, "b", "leader", ["team:c"], parentB, `${canonical}::a,${canonical}::b`);
   const childC = await buildLaunchPlan("", {
-    homeOpts: home, team: "c", cwd: home, bg: true, board: false, env: envB,
+    homeOpts: home, team: "c", cwd: home, bg: true, env: envB,
   });
   assert.equal(childC.childEnvVars.BOTS_PARENT_TEAM_RUN_ID, parentB);
   assert.deepEqual(JSON.parse(childC.childEnvVars.BOTS_TEAM_CHAIN), [
@@ -172,7 +171,7 @@ test("team roles delegate black-box child teams with fresh runs, chain env, labe
 
   const envC = envFor(home, "c", "leader", ["team:d"], parentC, `${canonical}::a,${canonical}::b,${canonical}::c`);
   const childD = await buildLaunchPlan("", {
-    homeOpts: home, team: "d", cwd: home, bg: true, board: false, env: envC,
+    homeOpts: home, team: "d", cwd: home, bg: true, env: envC,
   });
   assert.deepEqual(JSON.parse(childD.childEnvVars.BOTS_TEAM_CHAIN), [
     `${canonical}::a`, `${canonical}::b`, `${canonical}::c`, `${canonical}::d`,
@@ -183,7 +182,7 @@ test("team roles delegate black-box child teams with fresh runs, chain env, labe
   // Unset BOTS_TEAM_CHAIN falls back to the current parent team.
   const envNoChain = envFor(home, "a", "leader", ["worker", "team:b"], parentA);
   const childFallback = await buildLaunchPlan("", {
-    homeOpts: home, team: "b", cwd: home, bg: true, board: false, env: envNoChain,
+    homeOpts: home, team: "b", cwd: home, bg: true, env: envNoChain,
   });
   assert.deepEqual(JSON.parse(childFallback.childEnvVars.BOTS_TEAM_CHAIN), [`${canonical}::a`, `${canonical}::b`]);
 });
@@ -191,7 +190,7 @@ test("team roles delegate black-box child teams with fresh runs, chain env, labe
 test("team child delegation rejects undeclared children, env mismatches, cycles, cross-workspace and ro widening", async t => {
   const { home, canonical } = fixture(t);
   const runId = "44444444-4444-4444-4444-444444444444";
-  const base = { homeOpts: home, cwd: home, bg: true, board: false } as const;
+  const base = { homeOpts: home, cwd: home, bg: true } as const;
 
   const workerEnv = envFor(home, "a", "worker", [], runId, `${canonical}::a`);
   await assert.rejects(
@@ -245,7 +244,7 @@ test("team child delegation rejects undeclared children, env mismatches, cycles,
   // Intra-team role delegation keeps the existing run ID; workers still cannot spawn siblings.
   const leaderEnv = envFor(home, "a", "leader", ["worker", "team:b", "team:r"], runId, `${canonical}::a`);
   const inherited = await buildLaunchPlan("", {
-    homeOpts: home, role: "worker", cwd: home, bg: true, board: false, env: leaderEnv,
+    homeOpts: home, role: "worker", cwd: home, bg: true, env: leaderEnv,
   });
   assert.equal(inherited.team?.runId, runId);
   assert.equal(inherited.childEnvVars.BOTS_PARENT_TEAM_RUN_ID, undefined);

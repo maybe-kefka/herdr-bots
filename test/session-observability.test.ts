@@ -3,13 +3,12 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import agy from "../dist/adapters/agy.js";
-import codex from "../dist/adapters/codex.js";
-import pi from "../dist/adapters/pi.js";
-import { emptyTranscript } from "../dist/types/transcript.js";
-import { AdapterRegistry } from "../dist/config/adapter-registry.js";
-import { runtimeEntries, withRuntimeEntries } from "../dist/config/runtime-entries.js";
-import { buildLaunchPlan, initBot, setupHome } from "../dist/runner/index.js";
+import agy from "@herdr-bots/bots/adapters/agy";
+import codex from "@herdr-bots/bots/adapters/codex";
+import pi from "@herdr-bots/bots/adapters/pi";
+import { emptyTranscript } from "@herdr-bots/bots/observability";
+import { AdapterRegistry, runtimeEntries, withRuntimeEntries } from "@herdr-bots/bots/config";
+import { buildLaunchPlan, initBot, setupHome } from "@herdr-bots/bots/runner";
 
 function workspace(t) {
   const home = mkdtempSync(join(tmpdir(), "hb-session #"));
@@ -27,7 +26,7 @@ test("each launch binds the adapter fingerprint to its hc agent without material
     name: "sample", binary: "sample", capabilities: [],
     build: ({ launchId, sessionRules, sessionsDir }) => ({ args: [sessionRules, String(launchId)], sessionsDir })
   }`);
-  const resolve = () => buildLaunchPlan("helper", { cli: "sample", bg: true, homeOpts: home, cwd: home, board: false });
+  const resolve = () => buildLaunchPlan("helper", { cli: "sample", bg: true, homeOpts: home, cwd: home });
   const [first, second] = await Promise.all([resolve(), resolve()]);
   for (const plan of [first, second]) {
     const id = plan.cliCommand.args.at(-1);
@@ -47,7 +46,7 @@ test("each launch binds the adapter fingerprint to its hc agent without material
 test("new Pi sessions use the launch fingerprint and preserve explicit session selection", async t => {
   const { home } = workspace(t);
   const plan = (passthrough: string[] = [], ephemeral = false) => buildLaunchPlan("helper", {
-    cli: "pi", bg: true, homeOpts: home, cwd: home, board: false, passthrough, ephemeral,
+    cli: "pi", bg: true, homeOpts: home, cwd: home, passthrough, ephemeral,
   });
   const { cliCommand } = await plan();
   const index = cliCommand.args.indexOf("--session-id");
@@ -78,7 +77,7 @@ test("built-in observers agree on runner wrappers and reject conflicting launch 
     const env = { HERDR_BOTS_HOME: cwd, AGY_HOOK_LAUNCH_ID: id };
     const unix = ["env", `HERDR_BOTS_HOME=${cwd}`, `AGY_HOOK_LAUNCH_ID=${id}`];
     const windows = ["C:\\node\\node.exe", "-e", script, "--", JSON.stringify(env)];
-    const internal = ["node", "/opt/dist/entry.js", "--internal-launch-env", source];
+    const internal = ["node", "/opt/packages/cli/dist/entry.js", "--internal-launch-env", source];
     const command = [cli, ...args];
     assert.equal(matches([...unix, ...internal, ...command]), true, cli);
     assert.equal(matches([...windows, "node.exe", "C:\\bots\\bots.mjs", "--internal-launch-env", source, `${cli}.cmd`, ...args]), true, cli);
@@ -101,7 +100,7 @@ test("a renamed launcher with launch.env is recognized only for its own runtime"
     defaults: { launch: { cli: "pi", env: { EXAMPLE: "demo" } } },
   }));
   const { terminal, observer } = await withRuntimeEntries({ ...runtimeEntries(), botsEntry }, async () => {
-    const { hcCommand, cliCommand } = await buildLaunchPlan("helper", { homeOpts: home, cwd: home, bg: true, board: false });
+    const { hcCommand, cliCommand } = await buildLaunchPlan("helper", { homeOpts: home, cwd: home, bg: true });
     assert.ok(hcCommand);
     const argv = hcCommand.args.slice(hcCommand.args.indexOf("--") + 1);
     assert.equal(argv[argv.indexOf("--internal-launch-env") - 1], botsEntry);

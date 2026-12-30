@@ -4,14 +4,14 @@ import {
   filterTasks, groupTaskHandlers, handlerKey, handlerWorkspaceLabels, layoutTaskFeed, TASK_FILTERS, taskAttachments,
   taskFeedColumnCount, taskOwner, taskOwnerLabel, taskPrimaryImage, taskStatusMeta,
   taskTimelineEventCount,
-} from "../dist/board-ui/entities/task/model.js";
-import type { TaskRecord } from "../dist/board/shared/tasks.js";
-import type { TaskHandlerCatalogPayload } from "../dist/board/shared/task-handlers.js";
+} from "@herdr-bots/board-ui/entities/task/model";
+import type { TaskRecord } from "@herdr-bots/protocol/tasks";
+import type { TaskHandlerCatalogPayload } from "@herdr-bots/protocol/task-handlers";
 import {
   buildTaskAttachmentStorageName, inferTaskAttachmentMime, isAllowedTaskAttachmentMime,
   isStoredTaskAttachmentName, MAX_TASK_ATTACHMENT_BYTES, MAX_TASK_ATTACHMENTS, taskAttachmentRefs,
   validateTaskAttachmentMeta, validateTaskAttachmentSize,
-} from "../dist/board/shared/task-attachments.js";
+} from "@herdr-bots/protocol/task-attachments";
 
 function task(overrides: Partial<TaskRecord> & { id: string }): TaskRecord {
   const now = "2025-01-01T00:00:00.000Z";

@@ -1,12 +1,13 @@
 import { createHash } from "node:crypto";
 import { readFileSync, realpathSync, statSync } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { delimiter, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { runtimeEntries } from "../config/runtime-entries.js";
 import { HERDR_BOTS_DIR_NAME } from "../workspace/paths.js";
 
 export interface RuntimeCliBinOptions {
   entryPath?: string;
   nodePath?: string;
+  extraBinShims?: Readonly<Record<string, string>>;
 }
 
 function canonicalPath(target: string): string {
@@ -53,13 +54,33 @@ export function runtimeCliShimKey(nodePath: string, cliPath: string): string {
   return createHash("sha256").update(`${nodePath}\0${cliPath}`).digest("hex").slice(0, 12);
 }
 
-export function runtimeCliBinDir(home: string, options: RuntimeCliBinOptions = {}): string {
+/** The first directory goes on PATH. A second one publishes the standard entry for direct use. */
+export function runtimeCliBinDirs(home: string, options: RuntimeCliBinOptions = {}): string[] {
   const rawEntry = options.entryPath ?? runtimeEntries().botsEntry;
   const nodePath = options.nodePath ?? process.execPath;
   const root = resolve(home);
   const runtimeDir = join(root, HERDR_BOTS_DIR_NAME, "runtime");
-  const normalDir = join(runtimeDir, "bin");
+  const shims = Object.entries(options.extraBinShims ?? {});
   const worktreeRoot = findLinkedWorktreeRoot(rawEntry);
-  if (!worktreeRoot || isInsideDir(root, worktreeRoot)) return normalDir;
-  return join(runtimeDir, "bin-alt", runtimeCliShimKey(nodePath, rawEntry));
+  if (worktreeRoot && !isInsideDir(root, worktreeRoot)) {
+    const entry = shims.length ? JSON.stringify([rawEntry, shims.sort(([a], [b]) => a.localeCompare(b))]) : rawEntry;
+    return [join(runtimeDir, "bin-alt", runtimeCliShimKey(nodePath, entry))];
+  }
+  // Keep plain sessions isolated even when an extension publishes commands later.
+  const standard = join(runtimeDir, "bin");
+  return shims.length ? [standard] : [join(runtimeDir, "bin-core"), standard];
+}
+
+export function runtimeCliBinDir(home: string, options: RuntimeCliBinOptions = {}): string {
+  return runtimeCliBinDirs(home, options)[0];
+}
+
+export function runtimeCliPath(binDir: string, inherited: string): string {
+  // Nested launches may switch workspaces, checkouts or extensions.
+  const keep = inherited.split(delimiter).filter(entry => {
+    if (!entry) return false;
+    const path = resolve(entry).replaceAll("\\", "/");
+    return !/\/\.herdr-bots\/runtime\/bin(?:-core|-alt\/[0-9a-f]{12})?$/i.test(path);
+  });
+  return [binDir, ...keep].join(delimiter);
 }

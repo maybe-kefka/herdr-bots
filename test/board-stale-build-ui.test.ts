@@ -5,10 +5,10 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import {
   DEFAULT_LIFECYCLE, connectionBadgeInfo, mergeLifecycle, staleBuildNotice, STALE_BUILD_RESTART_COMMAND,
-} from "../src/board-ui/shared/lib/lifecycle.ts";
+} from "@herdr-bots/board-ui/shared/lib/lifecycle";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const UI = join(ROOT, "src", "board-ui");
+const UI = join(ROOT, "packages", "board-ui", "src");
 const readUI = (relativePath: string) => readFileSync(join(UI, relativePath), "utf8");
 const bundledDir = join(ROOT, "skills", "herdr-bots", "scripts", "assets", "board");
 
@@ -19,23 +19,23 @@ function normalizeUnicode(text: string): string {
 test("web lifecycle defaults to staleBuild false and merges fresh, nested and partial updates", () => {
   assert.equal(DEFAULT_LIFECYCLE.staleBuild, false);
   assert.deepEqual(DEFAULT_LIFECYCLE, {
-    activeSessions: 0, sessions: [], autoShutdown: false, idleGraceMs: 0, shutdownAt: null, staleBuild: false,
+    activeSessions: 0, sessions: [], staleBuild: false,
     activeWork: { deliveringAsks: 0, activeTasks: 0 },
   });
 
   const drifted = mergeLifecycle(DEFAULT_LIFECYCLE, {
-    activeSessions: 2, autoShutdown: true, idleGraceMs: 30000, shutdownAt: "2026-01-01T00:00:30.000Z", staleBuild: true,
+    activeSessions: 2, staleBuild: true,
   });
   assert.deepEqual(drifted, {
-    activeSessions: 2, sessions: [], autoShutdown: true, idleGraceMs: 30000, shutdownAt: "2026-01-01T00:00:30.000Z", staleBuild: true,
+    activeSessions: 2, sessions: [], staleBuild: true,
     activeWork: { deliveringAsks: 0, activeTasks: 0 },
   });
 
   const nested = mergeLifecycle(drifted, {
-    lifecycle: { activeSessions: 1, autoShutdown: false, idleGraceMs: 1000, shutdownAt: null, staleBuild: false },
+    lifecycle: { activeSessions: 1, staleBuild: false },
   });
   assert.deepEqual(nested, {
-    activeSessions: 1, sessions: [], autoShutdown: false, idleGraceMs: 1000, shutdownAt: null, staleBuild: false,
+    activeSessions: 1, sessions: [], staleBuild: false,
     activeWork: { deliveringAsks: 0, activeTasks: 0 },
   });
 
@@ -45,14 +45,19 @@ test("web lifecycle defaults to staleBuild false and merges fresh, nested and pa
 
   const unchanged = mergeLifecycle(drifted, null);
   assert.equal(unchanged, drifted);
-  const badge = connectionBadgeInfo(drifted, Date.parse("2026-01-01T00:00:00.000Z"));
+  const badge = connectionBadgeInfo(drifted);
   assert.equal(badge.tone, "active");
 
   const activeWork = mergeLifecycle(DEFAULT_LIFECYCLE, {
     lifecycle: { activeWork: { deliveringAsks: 1, activeTasks: 2 } },
   });
   assert.deepEqual(activeWork.activeWork, { deliveringAsks: 1, activeTasks: 2 });
-  assert.match(connectionBadgeInfo({ ...activeWork, autoShutdown: true }, 0).title, /保持运行/);
+  assert.deepEqual(connectionBadgeInfo(DEFAULT_LIFECYCLE), {
+    tone: "muted", text: "0", title: "0 个活跃连接（常驻模式）",
+  });
+  assert.match(connectionBadgeInfo(activeWork).title, /0 个活跃连接，1 个投递中 Ask 与 2 个进行中 Task/);
+  assert.equal(badge.text, "2");
+  assert.equal(badge.title, "2 个活跃连接（常驻模式）");
 });
 
 test("staleBuild notice is absent for false and carries the exact restart command for true", () => {
@@ -60,9 +65,9 @@ test("staleBuild notice is absent for false and carries the exact restart comman
   const notice = staleBuildNotice({ staleBuild: true });
   assert.ok(notice);
   assert.equal(notice!.text, "看板已更新，需重启");
-  assert.equal(notice!.command, "bots board stop && bots board --bg");
+  assert.equal(notice!.command, "board stop && board --bg");
   assert.equal(staleBuildNotice({ staleBuild: true })?.command, STALE_BUILD_RESTART_COMMAND);
-  assert.ok(notice!.title.includes("bots board stop && bots board --bg"));
+  assert.ok(notice!.title.includes("board stop && board --bg"));
 });
 
 test("web stream, app and TopStrip wire staleBuild with no false placeholder and monochrome styling", () => {
@@ -87,7 +92,7 @@ test("web stream, app and TopStrip wire staleBuild with no false placeholder and
   const js = normalizeUnicode(readFileSync(join(bundledDir, "app.js"), "utf8"));
   const css = readFileSync(join(bundledDir, "styles.css"), "utf8");
   assert.ok(js.includes("看板已更新，需重启"), "bundled app.js must contain the stale build notice text");
-  assert.ok(js.includes("bots board stop && bots board --bg"), "bundled app.js must contain the restart command");
+  assert.ok(js.includes("board stop && board --bg"), "bundled app.js must contain the restart command");
   assert.ok(js.includes("data-stale-build"), "bundled app.js must emit the stale build state marker");
   for (const marker of [".text-\\[11\\.5px\\]", ".py-\\[2px\\]", ".bg-subtle", ".border-line-strong"]) {
     assert.ok(css.includes(marker), `styles.css must emit ${marker}`);

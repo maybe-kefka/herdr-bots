@@ -5,13 +5,15 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { waitForTerminalDelivery } from "../dist/board/hc/terminal-delivery.js";
-import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
-import { inferHcErrorKind } from "../dist/board/hc/hc-cli-result.js";
+import { bindTaskWorker, createTaskRecord } from "@herdr-bots/board/store";
+import { waitForTerminalDelivery } from "@herdr-bots/hc/delivery";
+import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
+import { inferHcErrorKind } from "@herdr-bots/hc/cli";
 import { type CliResult, confirmedCollab, queuedCollabId } from "./support/collab.ts";
 import { installFakeHc } from "./support/fake-hc.mjs";
 
 const CLI = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "bots.mjs");
+const BOARD = join(PACKAGE_ROOT, "skills/herdr-bots/scripts/board.mjs");
 const WATCHER = join(PACKAGE_ROOT, "assets", "dispatch-watcher.mjs");
 
 type FakeTerminal = {
@@ -94,8 +96,6 @@ function baseReplyTerminals(): FakeTerminal[] {
   return [
     { address: "t1", name: "self", labels: { owner: "t2", scope: "s1", run: "r1", role: "developer", "bots.inbox_seq": "2" } },
     { address: "t2", name: "leader", labels: { role: "leader", scope: "s1", run: "r1" } },
-    { address: "t3", name: "board", labels: { kind: "board" } },
-    { address: "t4", name: "board-link", labels: { kind: "board-link" } },
     { address: "t5", name: "dead", state: "finished", labels: { owner: "t1" } },
     { address: "t6", name: "peer", labels: { role: "reviewer", scope: "s1", run: "r1" } },
   ];
@@ -171,8 +171,6 @@ test("bots reply resolves target/scope precedence and rejects invalid targets or
   seed([
     { address: "t1", name: "self", labels: { owner: "t2", reply_to: "t6", scope: "s1" } },
     { address: "t2", name: "leader", labels: { role: "leader", scope: "s1", run: "r1" } },
-    { address: "t3", name: "board", labels: { kind: "board" } },
-    { address: "t4", name: "board-link", labels: { kind: "board-link" } },
     { address: "t5", name: "dead", state: "finished", labels: { owner: "t1" } },
     { address: "t6", name: "peer", labels: { role: "reviewer", scope: "s1", run: "r1" } },
   ]);
@@ -210,8 +208,6 @@ test("bots reply resolves target/scope precedence and rejects invalid targets or
     [["reply", "pos", "--result", "x"], /provide the message once/i],
     [["reply", "--result", "x", "--to", "t1"], /self/i],
     [["reply", "--result", "x", "--to", "machine/t9"], /remote/i],
-    [["reply", "--result", "x", "--to", "t3"], /board/i],
-    [["reply", "--result", "x", "--to", "t4"], /board-link/i],
     [["reply", "--result", "x", "--to", "t5"], /not live/i],
     [["reply", "--result", "x", "--to", "t999"], /not found/i],
   ];
@@ -371,8 +367,8 @@ test("bots send resolves exact address, role, scope/name inside the collaboratio
     [["send", "t999", "hi"], /No local terminal matches/i],
     [["send", "t1", "hi"], /self/i],
     [["send", "machine/t1", "hi"], /remote/i],
-    [["send", "t8", "hi"], /board/i],
-    [["send", "board", "hi"], /board/i],
+    [["send", "t8", "hi"], /Permission denied/],
+    [["send", "board", "hi"], /Permission denied/],
     [["send", "t2", "x", "--message", "y"], /provide the message once/i],
     [["send", "t2", "x", "--stdin"], /provide the message once/i],
     [["send", "t2", "  "], /cannot be empty/i],
@@ -419,29 +415,62 @@ test("bots send allows same-run mesh, top-level direct children and skips unmana
   assert.equal(delivered().filter(entry => entry.target === "t23").length, 0);
 });
 
+test("Board rejects reports, messages and cleanup targeting its service terminal", t => {
+  const { root, seed, env, delivered, mutations } = fixture(t);
+  seed([
+    { address: "t1", name: "worker", labels: { owner: "t2" } },
+    { address: "t2", name: "starter" },
+    { address: "t3", name: "board", labels: { kind: "board", owner: "t1" } },
+  ]);
+  const task = createTaskRecord({
+    home: root, workspace: root, cwd: root, title: "Guard service", source: "cli",
+    owner: { name: "starter", workspace: root, session: "per-task", terminalId: "t2" },
+  });
+  bindTaskWorker({
+    home: root, taskId: task.id, ownerEpoch: task.ownerEpoch, kind: "bot", name: "worker",
+    workspace: root, terminalId: "t1", reportToTerminalId: "t2",
+  });
+  const options = {
+    cwd: root, encoding: "utf8" as const, timeout: 10000,
+    env: env({ HC_TERMINAL_ID: "t1", HERDR_BOTS_HOME: root, BOTS_TASK_ID: task.id }),
+  };
+  for (const args of [["reply", "--result", "x", "--to", "t3"], ["close", "t3"]]) {
+    const result = spawnSync(process.execPath, [BOARD, ...args], options);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Refusing to (reply to|close) board terminal/);
+  }
+  const runner = import.meta.resolve("@herdr-bots/board/runner");
+  for (const target of ["t3", "board"]) {
+    const send = spawnSync(process.execPath, ["--input-type=module", "-e", `
+      import { executeSend } from ${JSON.stringify(runner)};
+      executeSend({ target: process.argv[1], message: "hi" });
+    `, target], options);
+    assert.equal(send.status, 1);
+    assert.match(send.stderr, /Refusing to send to board terminal/);
+  }
+  assert.deepEqual(delivered(), []);
+  assert.deepEqual(mutations(), []);
+});
+
 test("bots close guards protected and unrelated terminals and reports partial failures", t => {
   const { seed, run, json, mutations } = fixture(t);
   seed([
     { address: "t0", name: "owner", labels: { role: "leader", run: "r1" } },
     { address: "t1", name: "self", parent: "t0", labels: { owner: "t0", run: "r1", role: "leader" } },
-    { address: "tB", name: "board", labels: { kind: "board" } },
-    { address: "tL", name: "board-link", labels: { kind: "board-link" } },
     { address: "tU", name: "unrelated", labels: { owner: "tZ", run: "r9" } },
     { address: "tF", name: "finished-child", state: "finished", labels: { owner: "t1", scope: "scope-fin" } },
     { address: "tA", name: "live-child", labels: { owner: "t1", parent: "t1", scope: "scope-live" } },
     { address: "tS", name: "sibling", labels: { owner: "t0", run: "r1" } },
   ]);
-  const guarded = run(["close", "tU", "tB", "tL", "t1", "t0", "machine/t2", "--json"]);
+  const guarded = run(["close", "tU", "t1", "t0", "machine/t2", "--json"]);
   assert.equal(guarded.status, 1);
   const guardedResults = JSON.parse(guarded.stdout) as Array<Record<string, unknown>>;
-  assert.equal(guardedResults.length, 6);
+  assert.equal(guardedResults.length, 4);
   assert.ok(guardedResults.every(entry => entry.ok === false && entry.stage === "guard"));
   assert.match(String(guardedResults[0].error), /Permission denied/);
-  assert.match(String(guardedResults[1].error), /board/i);
-  assert.match(String(guardedResults[2].error), /infrastructure|board/i);
-  assert.match(String(guardedResults[3].error), /current terminal/i);
-  assert.match(String(guardedResults[4].error), /ancestor|owner/i);
-  assert.match(String(guardedResults[5].error), /remote/i);
+  assert.match(String(guardedResults[1].error), /current terminal/i);
+  assert.match(String(guardedResults[2].error), /ancestor|owner/i);
+  assert.match(String(guardedResults[3].error), /remote/i);
   assert.deepEqual(mutations(), []);
 
   const partial = run(["close", "tF", "tU", "--json"]);
@@ -601,7 +630,7 @@ test("sync --bg task delivery stays successful when post-delivery label sync fai
     build: ({ context }) => ({ args: ["-e", "process.exit(0)", context.promptFiles[0].path] })
   }`);
   seed([{ address: "t1", name: "owner", labels: {} }]);
-  const result = run(["run", "helper", "--cwd", root, "--bg", "--no-board", "--name", "sync-agent", "--task", "sync body"], {
+  const result = run(["run", "helper", "--cwd", root, "--bg", "--name", "sync-agent", "--task", "sync body"], {
     env: env({ HC_TERMINAL_ID: "t1", FAKE_HC_LABEL_FAIL: "1", FAKE_HC_RUN_SKIP_EXEC: "1" }),
   });
   assert.equal(result.status, 0, result.stderr || result.stdout);
@@ -649,7 +678,7 @@ test("sync --bg delivery from an external cwd locks against plan home with concu
   let syncExit: number | null | undefined;
   let syncStderr = "";
   const syncProc = spawn(process.execPath, [
-    CLI, "run", "helper", "--home", workspace, "--bg", "--no-board",
+    CLI, "run", "helper", "--home", workspace, "--bg",
     "--name", "ext-agent", "--scope", "ext", "--task", "external sync",
   ], {
     cwd: root,

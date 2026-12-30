@@ -278,7 +278,7 @@ test("interactive stream falls back to observe on hc connect failure or non-mana
   fake.update(state => {
     state.terminals.push(
       { address: "t-fb", name: "fallback-one", cwd: home, state: "live", cols: 92, rows: 29, labels: {} },
-      { address: "t-link", name: "link-one", cwd: home, state: "live", cols: 92, rows: 29, labels: { kind: "board-link" } },
+      { address: "t-board", name: "board-one", cwd: home, state: "live", cols: 92, rows: 29, labels: { kind: "board" } },
       { address: "machine/remote", name: "remote-one", cwd: home, state: "live", cols: 92, rows: 29, labels: {} },
       { address: "t-fin-stream", name: "finished-stream", cwd: home, state: "finished", exit_code: 0, cols: 100, rows: 30, labels: {} },
     );
@@ -304,7 +304,7 @@ test("interactive stream falls back to observe on hc connect failure or non-mana
   const observeMeta = observe.events.find(frame => frame.event === "meta")?.json as Record<string, unknown>;
   assert.deepEqual(observeMeta, { id: "t-fb", mode: "live", cols: 92, rows: 29, state: "live" });
 
-  for (const [id, reason] of [["t-link", /Board link/], ["machine/remote", /Remote/]] as const) {
+  for (const [id, reason] of [["t-board", /board terminal/i], ["machine/remote", /Remote/]] as const) {
     const result = await fullStream(info, `/api/terminals/stream?id=${encodeURIComponent(id)}&mode=interactive&cols=110&rows=33`);
     const fallbackMeta = result.events.find(frame => frame.event === "meta")?.json as Record<string, unknown>;
     assert.equal(fallbackMeta.mode, "live", id);

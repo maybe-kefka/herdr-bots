@@ -9,21 +9,21 @@ import { buildSync } from "esbuild";
 import { confirmedCollab } from "./support/collab.ts";
 import { installFakeHc } from "./support/fake-hc.mjs";
 
-test("legacy runner calls start the delivery holder from their own runtime", t => {
-  const home = mkdtempSync(join(tmpdir(), "hb-legacy-collab-"));
+test("the orchestration runner starts its own CLI as the delivery holder", t => {
+  const home = mkdtempSync(join(tmpdir(), "hb-runner-collab-"));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const fake = installFakeHc(home);
   fake.writeState({ seq: 9000, terminals: [
     { address: "t1", state: "live", labels: { owner: "t2" } },
     { address: "t2", state: "live", labels: {} },
   ] });
-  const runner = new URL("../dist/runner/collab.js", import.meta.url);
+  const runner = import.meta.resolve("@herdr-bots/bots/runner");
   const probe = join(home, "probe.mjs");
   const record = join(home, "holder.txt");
   writeFileSync(probe, `import { writeFileSync } from "node:fs";
     if (process.argv[2] === "--internal-terminal-deliver") writeFileSync(${JSON.stringify(record)}, process.argv[1]);`);
   const result = spawnSync(process.execPath, ["--input-type=module", "-e", `
-    import { executeReply } from ${JSON.stringify(runner.href)};
+    import { executeReply } from ${JSON.stringify(runner)};
     console.log(JSON.stringify(executeReply({ result: "done" })));
   `], {
     cwd: home, encoding: "utf8", timeout: 15000,
@@ -32,7 +32,7 @@ test("legacy runner calls start the delivery holder from their own runtime", t =
     }),
   });
   assert.equal(confirmedCollab(home, result).targetInboxSeq, 1);
-  assert.equal(readFileSync(record, "utf8"), fileURLToPath(new URL("../entry.js", runner)));
+  assert.equal(readFileSync(record, "utf8"), fileURLToPath(new URL("entry.js", import.meta.resolve("@herdr-bots/cli"))));
 });
 
 test("standalone reply, send and close use hc labels and ownership without application policies", t => {
@@ -42,7 +42,7 @@ test("standalone reply, send and close use hc labels and ownership without appli
   fake.writeState({ seq: 9000, terminals: [
     { address: "t1", state: "live", labels: { owner: "t2", "bots.inbox_seq": "4" } },
     { address: "t2", state: "live", labels: { kind: "board", "bots.inbox_seq": "6" } },
-    { address: "t3", state: "live", parent: "t1", labels: { kind: "board-link", role: "peer" } },
+    { address: "t3", state: "live", parent: "t1", labels: { kind: "agent", role: "peer" } },
   ] });
   const entry = join(home, "standalone.mjs");
   const { metafile } = buildSync({

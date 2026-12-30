@@ -2,20 +2,21 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
+import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
 import {
   applyLaunchError, applyPreviewError, applyPreviewSuccess, beginLaunch, beginPreview, buildLaunchRequestBody,
   cancelStaleLaunch, createQuickLaunchState, currentRequestKey, declaredTargets, editQuickLaunch, isLaunchCurrent,
   isPreviewCurrent, launchRequestKey, planQuickLaunchCompletion, selectLaunchTerminal, selectQuickLaunchTarget,
   setQuickLaunchKind, targetModeBadge, toggleQuickLaunchAdvanced, toggleQuickLaunchPicker,
   type QuickLaunchPrompt,
-} from "../dist/board-ui/features/quick-launch/model.js";
-import type { LaunchPreviewResponse, QuickLaunchResponse } from "../dist/board-ui/shared/api/endpoints.js";
-import type { WorkspaceCatalogPayload } from "../dist/board-ui/entities/workspace-catalog/types.js";
-import { joinWorkspacePath, relativeToWorkspace } from "../dist/board-ui/shared/lib/path.js";
-import { fetchTasks, requestLaunchPreview, requestQuickLaunch } from "../dist/board-ui/shared/api/endpoints.js";
+} from "@herdr-bots/board-ui/features/quick-launch/model";
+import type { WorkspaceCatalogPayload } from "@herdr-bots/board-ui/entities/workspace-catalog/types";
+import { joinWorkspacePath, relativeToWorkspace } from "@herdr-bots/board-ui/shared/lib/path";
+import {
+  fetchTasks, requestLaunchPreview, requestQuickLaunch, type LaunchPreviewResponse, type QuickLaunchResponse,
+} from "@herdr-bots/board-ui/shared/api/endpoints";
 
-const UI_ROOT = join(PACKAGE_ROOT, "src", "board-ui");
+const UI_ROOT = join(PACKAGE_ROOT, "packages", "board-ui", "src");
 const BUNDLED_DIR = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "assets", "board");
 const readUi = (path: string) => readFileSync(join(UI_ROOT, path), "utf8");
 const readBundled = (name: string) => readFileSync(join(BUNDLED_DIR, name), "utf8");

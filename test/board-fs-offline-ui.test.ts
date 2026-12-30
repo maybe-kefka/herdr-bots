@@ -2,11 +2,10 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { BOTS_SKILL_MANUAL } from "../dist/workspace/skill-manual.js";
-import { FS_UI_STORAGE_KEY } from "../dist/board-ui/features/fs-tree-browser/ui-persistence.js";
-import { FS_TREE_ROW_HEIGHT, contextMenuAnchorForRow } from "../dist/board-ui/entities/fs-tree/anchor.js";
-import { resolveTerminalDrawerLayout } from "../dist/board-ui/widgets/terminal-drawer/model.js";
-import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
+import { FS_UI_STORAGE_KEY } from "@herdr-bots/board-ui/features/fs-tree-browser/ui-persistence";
+import { FS_TREE_ROW_HEIGHT, contextMenuAnchorForRow } from "@herdr-bots/board-ui/entities/fs-tree/anchor";
+import { resolveTerminalDrawerLayout } from "@herdr-bots/board-ui/widgets/terminal-drawer/model";
+import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
 import {
   createOfflineUi, expandRow, findRow, openFilesView, sleep, treePaths, waitFor,
 } from "./support/offline-ui-harness.mjs";
@@ -100,10 +99,13 @@ test("directory entries prefill workspace, directory and kind and reuse the laun
   const { env } = fixture;
   await openFilesView(env);
   env.click(await waitFor("preview header launch entry", () => env.findByAttribute("data-fs-preview-launch", "true")));
+  // Check Escape as soon as the dialog is rendered, before its first paint.
+  await Promise.resolve();
   const rootModal = await waitFor("root launch modal", () => env.findByAttribute("data-quick-launch-modal", "true"));
   assert.equal(env.findByAttribute("data-quick-launch-cwd", "true").textContent.trim(), fixture.work);
   assert.match(rootModal.textContent, /从目录出发/);
-  env.fire(env.window, "keydown", { key: "Escape", bubbles: true, cancelable: true });
+  assert.equal(env.fire(env.window, "keydown", { key: "Escape", bubbles: true, cancelable: true }), false,
+    "the visible launch dialog handles Escape immediately");
   await waitFor("root modal closed by Escape", () => env.findByAttribute("data-quick-launch-modal", "true") === null);
   await expandRow(env, "src");
   await waitFor("src index row", () => findRow(env, "src/index.ts"));
@@ -1092,8 +1094,9 @@ test("board guides document the files view, realtime leases, caches, virtual tre
   for (const marker of ["文件", "ETag", "overflow", "TerminalDrawer", "preview modal"]) {
     assert.ok(skill.includes(marker), `SKILL.md missing ${marker}`);
   }
+  const manual = read("skills/herdr-bots/scripts/assets/board-cli/SKILL.md");
   for (const marker of ["文件", "ETag", "overflow", "TerminalDrawer"]) {
-    assert.ok(BOTS_SKILL_MANUAL.includes(marker), `bots --skill missing ${marker}`);
+    assert.ok(manual.includes(marker), `board-cli missing ${marker}`);
   }
   for (const file of ["README.md", "README.en.md"]) {
     const text = read(file);

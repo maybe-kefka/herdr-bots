@@ -1,32 +1,33 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { buildBoardLinkHcArgs } from "../dist/board/lifecycle/board-link.js";
-import { createBoardItem, parseFieldSpec, saveBoardAnswers } from "../dist/board/store/index.js";
-import { createBoardServer } from "../dist/board/server/index.js";
-import { createOfflineBoardTuiSource, createOnlineBoardTuiSource, resolveBoardTuiSource } from "../dist/board/tui/data.js";
+import { parseFieldSpec } from "@herdr-bots/protocol/fields";
+import { createBoardItem, saveBoardAnswers } from "@herdr-bots/board/store";
+import { createBoardServer } from "@herdr-bots/board/server";
+import {
+  createOfflineBoardTuiSource, createOnlineBoardTuiSource, resolveBoardTuiSource, type BoardTuiDataSource,
+} from "@herdr-bots/board/tui/data";
 import {
   buildAnswers, buildBoardLinkTitle, collectTreeTerminalScope, countScopeStatus, cycleInboxFilter,
   cycleScope, filterItemsByInboxFilter, filterItemsForScope, filterTerminalsForScope,
   formatBoardLinkTitle, formatSessionSummary, itemKey, resolveOpenTarget, stripAnsiEscapes, type TuiTerminal,
-} from "../dist/board/tui/state.js";
-import { BoardTuiApp, osc52CopySequence, osc8Link, oscTitleSequence, shouldUsePlainTui } from "../dist/board/tui/index.js";
-import type { BoardTuiDataSource } from "../dist/board/tui/data.js";
-import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
-import { BOTS_SKILL_MANUAL } from "../dist/workspace/skill-manual.js";
-import { setupHome } from "../dist/runner/index.js";
+} from "@herdr-bots/board/tui/state";
+import { BoardTuiApp, osc52CopySequence, osc8Link, oscTitleSequence, shouldUsePlainTui } from "@herdr-bots/board/tui";
+import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
+import { setupHome } from "@herdr-bots/board/runner";
 import { installFakeHc } from "./support/fake-hc.mjs";
 
-const BIN = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "bots.mjs");
+const BIN = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "board.mjs");
 
 function cleanupEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...base };
   for (const key of Object.keys(env)) {
     if (/^BOTS_/i.test(key) || key === "HERDR_BOTS_HOME" || /^HC_/i.test(key)) delete env[key];
   }
+  if (base.BOTS_BOARD_PORT) env.BOTS_BOARD_PORT = base.BOTS_BOARD_PORT;
   return env;
 }
 
@@ -163,11 +164,10 @@ test("open URL target prefers the selected inbox card and falls back to the boar
   assert.deepEqual(resolveOpenTarget({ selectedItem, itemUrl: () => null, openUrl: "http://board/?token=t" }), { url: "http://board/?token=t", cardId: null });
 });
 
-test("session summary and plain-mode TUI decision cover countdown, persistent and small terminals", () => {
-  const now = Date.parse("2026-01-01T00:00:10.000Z");
-  assert.match(formatSessionSummary({ activeSessions: 2, autoShutdown: false, idleGraceMs: 30000, shutdownAt: null }), /2 连接 · 常驻/);
-  assert.match(formatSessionSummary({ activeSessions: 0, autoShutdown: true, idleGraceMs: 30000, shutdownAt: "2026-01-01T00:00:20.000Z" }, now), /0 连接 · 10s 后自动关停/);
-  assert.match(formatSessionSummary({ activeSessions: 1, autoShutdown: true, idleGraceMs: 30000, shutdownAt: null }, now), /1 连接 · 自动关停（空闲 30s）/);
+test("session summary and plain-mode TUI decision cover persistent and small terminals", () => {
+  for (const count of [0, 1, 2]) {
+    assert.equal(formatSessionSummary({ activeSessions: count }), `${count} 连接 · 常驻`);
+  }
   assert.equal(shouldUsePlainTui({ stdinTTY: false, stdoutTTY: true, columns: 80, rows: 24 }), true);
   assert.equal(shouldUsePlainTui({ stdinTTY: true, stdoutTTY: false, columns: 80, rows: 24 }), true);
   assert.equal(shouldUsePlainTui({ stdinTTY: true, stdoutTTY: true, columns: 39, rows: 20 }), true);
@@ -262,7 +262,6 @@ test("POST /api/terminals/send enforces auth, CSRF, id/text validation and manag
       { address: "t-live", name: "live-one", cwd: home, state: "live", status: "idle", labels: {} },
       { address: "t-done", name: "done-one", cwd: home, state: "finished", status: null, labels: {} },
       { address: "t-board", name: "bots-board", cwd: home, state: "live", status: null, labels: { kind: "board" } },
-      { address: "t-link", name: "bots-board-tab", cwd: home, state: "live", status: null, labels: { kind: "board-link" } },
     );
   });
   const base = `http://127.0.0.1:${info.port}`;
@@ -280,7 +279,6 @@ test("POST /api/terminals/send enforces auth, CSRF, id/text validation and manag
   assert.equal((await post({ id: "t-live", text: "a\u0000b" })).status, 400);
   assert.equal((await post({ id: "t-missing", text: "hi" })).status, 404);
   assert.equal((await post({ id: "t-board", text: "hi" })).status, 403);
-  assert.equal((await post({ id: "t-link", text: "hi" })).status, 403);
   assert.equal((await post({ id: "t-done", text: "hi" })).status, 409);
   assert.equal((await post({ id: "t-tab-root", text: "unknown live" })).status, 404);
 
@@ -438,7 +436,7 @@ test("root and generated Skill manifests keep the Node runtime baseline and dev-
   assert.equal("devDependencies" in skillPkg, false);
 });
 
-test("bots inbox without a subcommand exits clearly when stdin/stdout are not TTYs and keeps ls/show/reply compatible", t => {
+test("board inbox without a subcommand exits clearly when stdin/stdout are not TTYs and keeps ls/show/reply compatible", t => {
   const { home, fake } = fixture(t);
   const env = fake.env(cleanupEnv());
   const run = (args: string[]) => spawnSync(process.execPath, [BIN, ...args], {
@@ -665,7 +663,7 @@ test("BoardTuiApp stops writing titles and opening overlays after markClosed", t
   assert.equal(overlayCalls, overlayBefore, "closed app must not open overlays");
 });
 
-test("board-link keeps the plain status block on a TTY with BOTS_BOARD_LINK_PLAIN=1 or a sub-40x10 terminal", {
+test("board tui prints the Web link when plain mode is requested or a terminal is too small", {
   skip: process.platform === "win32" ? "PTY fallback covered by POSIX script" : false,
 }, async t => {
   const scriptCheck = spawnSync("script", ["--version"], { encoding: "utf8", timeout: 3000 });
@@ -686,11 +684,11 @@ test("board-link keeps the plain status block on a TTY with BOTS_BOARD_LINK_PLAI
     const response = await fetch(`${base}/api/health`);
     return await response.json() as { activeSessions?: number };
   };
-  const runPlain = async (label: string, sessionId: string, size: string, envPrefix: string): Promise<void> => {
+  const runPlain = async (label: string, size: string, envPrefix: string): Promise<void> => {
     const [cols, rows] = size.split("x");
     const command = [
       `stty rows ${rows} cols ${cols}`,
-      `${envPrefix}timeout --kill-after=1s 2s ${process.execPath} ${BIN} board --internal-link --home ${home} --internal-board-home ${home} --internal-session-id ${sessionId} --internal-parent-tab t-tab`,
+      `${envPrefix}timeout --kill-after=1s 2s ${process.execPath} ${BIN} tui --home ${home} --port ${info.port}`,
     ].join(" ; ");
     const child = spawn("script", ["-q", "-c", command, "/dev/null"], {
       env: { ...env, TERM: "xterm-256color" },
@@ -700,20 +698,16 @@ test("board-link keeps the plain status block on a TTY with BOTS_BOARD_LINK_PLAI
     child.stdout.on("data", chunk => { output += chunk.toString(); });
     child.stderr.on("data", chunk => { output += chunk.toString(); });
     const closed = new Promise<void>(resolvePromise => child.once("close", () => resolvePromise()));
-    const deadline = Date.now() + 6000;
-    while (Date.now() < deadline && !output.includes("bots-board link active")) {
-      await new Promise(resolvePromise => setTimeout(resolvePromise, 60));
-    }
     await closed;
     const clean = output.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "").replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").replace(/\x1b./g, "");
-    assert.ok(clean.includes("bots-board link active"), `${label} should print plain status block: ${JSON.stringify(clean.slice(0, 400))}`);
-    assert.ok(clean.includes("open:") && clean.includes("?token="), `${label} should include clickable token URL`);
-    assert.ok(clean.includes("Ctrl+C or close this terminal"), `${label} should keep plain hint`);
+    assert.ok(clean.includes("TTY >= 40x10"), `${label}: ${JSON.stringify(clean.slice(0, 400))}`);
+    assert.ok(clean.includes(base) && clean.includes("?token="), `${label} should include clickable token URL`);
+    assert.ok(clean.includes("board tui"), `${label} should describe how to open the TUI`);
     assert.equal(clean.includes("herdr-bots board"), false, `${label} must not enter the TUI`);
   };
-  await runPlain("BOTS_BOARD_LINK_PLAIN=1", "plain-env", "100x30", "env BOTS_BOARD_LINK_PLAIN=1 ");
+  await runPlain("plain mode", "100x30", "env BOTS_BOARD_LINK_PLAIN=1 ");
   await waitForHealthCount(health, 0, "plain env lease release");
-  await runPlain("small terminal", "plain-small", "30x8", "");
+  await runPlain("small terminal", "30x8", "");
   await waitForHealthCount(health, 0, "small terminal lease release");
 });
 
@@ -728,51 +722,35 @@ async function waitForHealthCount(health: () => Promise<{ activeSessions?: numbe
   assert.equal(last, expected, `${label} not reached`);
 }
 
-test("board-link launch arguments carry the parent Tab root for the Bot tree TUI", () => {
-  const args = buildBoardLinkHcArgs({
-    tabId: "t-tab-root",
-    home: "/tmp/ws",
-    hostHome: "/tmp/ws",
-    boardUrl: "http://127.0.0.1:4317",
-    bot: "echoer",
-    sessionId: "session-1",
-  });
-  assert.ok(args.includes("--internal-link"));
-  assert.equal(args[args.indexOf("--internal-parent-tab") + 1], "t-tab-root");
-  assert.ok(args.includes("parent_tab=t-tab-root"));
-  assert.ok(args.includes("kind=board-link"));
-  assert.ok(args.includes("session_id=session-1"));
-  assert.equal(args.some(arg => arg.includes("token")), false, "board token must not become a label or argument");
-});
-
 test("packaged session rules give a direct coordinator both scriptable and interactive inbox commands", t => {
   const home = mkdtempSync(join(tmpdir(), "hb-tui-coordinator-"));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   setupHome({ homeDir: home, withCoordinator: true });
-  const preview = spawnSync(process.execPath, [BIN, "resolve", "coordinator", "--board", "--json"], {
+  const preview = spawnSync(process.execPath, [BIN, "launch", "coordinator", "--preview", "--json"], {
     cwd: home, env: cleanupEnv(), encoding: "utf8", timeout: 15000,
   });
   assert.equal(preview.status, 0, preview.stderr);
   const { sessionRulesPath, cliCommand } = JSON.parse(preview.stdout);
   const [session] = cliCommand.context.promptFiles;
   assert.equal(session.path, sessionRulesPath);
-  assert.match(session.rendered, /`bots inbox ls\/show\/reply`/);
-  assert.match(session.rendered, /bare `bots inbox` opens the terminal TUI/i);
+  assert.match(session.rendered, /`board inbox ls\/show\/reply`/);
+  assert.match(session.rendered, /bare `board inbox` opens the terminal TUI/i);
 });
 
-test("packaged session rules, coordinator template and bots manual stay aligned with the inbox TUI split", () => {
+test("packaged session rules, coordinator template and Board guide stay aligned with the inbox TUI split", () => {
   const assets = join(PACKAGE_ROOT, "assets");
   const bundled = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "assets");
-  const rules = readFileSync(join(assets, "session-rules.md"), "utf8");
+  const rules = readFileSync(join(assets, "board-session-rules.md"), "utf8");
+  const guide = readFileSync(join(PACKAGE_ROOT, "skills", "herdr-bots", "references", "board.md"), "utf8");
   const coordinator = readFileSync(join(assets, "templates", "coordinator", "AGENTS.md"), "utf8");
-  assert.ok(rules.includes("bots inbox ls/show/reply"), "session rules must point non-TTY agents at scriptable subcommands");
-  assert.equal(rules.includes("(use `bots inbox` when no browser is available)"), false);
-  assert.doesNotMatch(coordinator, /bots inbox/, "the coordinator inherits inbox guidance from session rules");
-  assert.equal(readFileSync(join(bundled, "session-rules.md"), "utf8"), rules);
+  assert.ok(rules.includes("board inbox ls/show/reply"), "session rules must point non-TTY agents at scriptable subcommands");
+  assert.equal(rules.includes("(use `board inbox` when no browser is available)"), false);
+  assert.doesNotMatch(coordinator, /board inbox/, "the coordinator inherits inbox guidance from session rules");
+  assert.equal(readFileSync(join(bundled, "board-session-rules.md"), "utf8"), rules);
   assert.equal(readFileSync(join(bundled, "templates", "coordinator", "AGENTS.md"), "utf8"), coordinator);
-  assert.ok(BOTS_SKILL_MANUAL.includes("lightweight packaged inbox TUI"), "manual describes the lightweight inbox TUI");
-  assert.ok(BOTS_SKILL_MANUAL.includes("status bar") && BOTS_SKILL_MANUAL.includes("OSC 8 links"), "manual lists TUI status and OSC 8 links");
-  assert.ok(BOTS_SKILL_MANUAL.includes("bots inbox ls/show/reply"), "manual points non-TTY callers at scriptable inbox commands");
+  assert.ok(guide.includes("lightweight packaged inbox TUI"), "manual describes the lightweight inbox TUI");
+  assert.ok(guide.includes("status bar") && guide.includes("OSC 8 links"), "manual lists TUI status and OSC 8 links");
+  assert.ok(guide.includes("board inbox ls/show/reply"), "manual points non-TTY callers at scriptable inbox commands");
 });
 
 test("BoardTuiApp header renders tokenized OSC 8 clickable links without exposing raw token or plain http text", () => {

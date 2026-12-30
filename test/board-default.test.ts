@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import {
   existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync,
@@ -7,15 +6,14 @@ import {
 import { tmpdir } from "node:os";
 import test, { type TestContext } from "node:test";
 import {
-  buildLaunchPlan, executeLaunchPlan, initBot, isTopLevelLaunch, setupHome,
-} from "../dist/runner/index.js";
-import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
-import { readBoardServerInfo } from "../dist/board/store/index.js";
-import { createBoardServer } from "../dist/board/server/index.js";
-import { startBoardBackground, stopBoard } from "../dist/board/lifecycle/index.js";
+  buildLaunchPlan, executeLaunchPlan, initBot, setupHome,
+} from "@herdr-bots/board/runner";
+import { isTopLevelLaunch } from "@herdr-bots/bots/runner";
+import { readBoardServerInfo } from "@herdr-bots/board/store";
+import { createBoardServer } from "@herdr-bots/board/server";
+import { startBoardBackground, stopBoard } from "@herdr-bots/board/lifecycle";
 import { installFakeHc } from "./support/fake-hc.mjs";
 
-const BIN = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "bots.mjs");
 
 function fixture(t: TestContext, names: string[] = ["home"]) {
   const root = mkdtempSync(join(tmpdir(), "hb-board-default-"));
@@ -43,17 +41,6 @@ function cleanEnv(base: NodeJS.ProcessEnv = process.env, path?: string): NodeJS.
   if (isolatedBoardPort) env.BOTS_BOARD_PORT = isolatedBoardPort;
   if (path !== undefined) env.PATH = path;
   return env;
-}
-
-function cliRun(args: string[], cwd: string, env: NodeJS.ProcessEnv) {
-  return new Promise<{ status: number | null; stdout: string; stderr: string }>((resolvePromise) => {
-    const child = spawn(process.execPath, [BIN, ...args], { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
-    let stdout = "";
-    let stderr = "";
-    child.stdout.on("data", chunk => { stdout += chunk; });
-    child.stderr.on("data", chunk => { stderr += chunk; });
-    child.on("close", status => resolvePromise({ status, stdout, stderr }));
-  });
 }
 
 async function withProcessEnv<T>(patch: Record<string, string | undefined>, fn: () => T | Promise<T>): Promise<T> {
@@ -244,9 +231,7 @@ test("config board=false disables defaults, board=true enables discovery, and CL
   assert.equal(plan.board.action, "offline");
   assert.equal(plan.board.mount, null);
   assert.equal(plan.board.attach, false);
-  const res = await cliRun(["resolve", "echoer", "--home", home, "--cwd", home, "--json"], home, noHc);
-  assert.equal(res.status, 0, res.stderr);
-  const resolved = JSON.parse(res.stdout);
+  const resolved = await buildLaunchPlan("echoer", { homeOpts: home, cwd: home, bg: true, env: noHc });
   assert.equal(resolved.board.enabled, true);
   assert.equal(resolved.board.action, "offline");
 });
@@ -423,9 +408,7 @@ test("resolve is strictly read-only and reports offline, disabled and live attac
   writeAdapter(home, "echo", "process.exit(0)");
   const fakeEnv = fake.env(cleanEnv());
   const before = readFileSync(join(home, ".herdr-bots", ".gitignore"), "utf8");
-  const res = await cliRun(["resolve", "echoer", "--home", home, "--cwd", home, "--json"], home, fakeEnv);
-  assert.equal(res.status, 0, res.stderr);
-  const plan = JSON.parse(res.stdout);
+  const plan = await buildLaunchPlan("echoer", { homeOpts: home, cwd: home, env: fakeEnv });
   assert.equal(plan.board.enabled, true);
   assert.equal(plan.board.action, "offline");
   assert.equal(plan.board.reason, "default");
@@ -438,13 +421,7 @@ test("resolve is strictly read-only and reports offline, disabled and live attac
   assert.equal(existsSync(join(home, ".herdr-bots", "runtime", "board")), false);
   assert.equal(readFileSync(join(home, ".herdr-bots", ".gitignore"), "utf8"), before);
 
-  const text = await cliRun(["resolve", "echoer", "--home", home, "--cwd", home], home, fakeEnv);
-  assert.equal(text.status, 0, text.stderr);
-  assert.match(text.stdout, /board:\s+offline/);
-
-  const disabled = await cliRun(["resolve", "echoer", "--home", home, "--cwd", home, "--no-board", "--json"], home, fakeEnv);
-  assert.equal(disabled.status, 0, disabled.stderr);
-  const disabledPlan = JSON.parse(disabled.stdout);
+  const disabledPlan = await buildLaunchPlan("echoer", { homeOpts: home, cwd: home, env: fakeEnv, board: false });
   assert.equal(disabledPlan.board.enabled, false);
   assert.equal(disabledPlan.board.reason, "--no-board");
   assert.equal(disabledPlan.board.attach, false);
@@ -461,9 +438,7 @@ test("resolve is strictly read-only and reports offline, disabled and live attac
   });
   const boardTerminal = fake.readState().terminals.find((entry: { name?: string }) => entry.name === "bots-board");
   const beforeReuse = readFileSync(join(home, ".herdr-bots", "runtime", "board", "server.json"), "utf8");
-  const reuse = await cliRun(["resolve", "echoer", "--home", home, "--cwd", home, "--json"], home, fakeEnv);
-  assert.equal(reuse.status, 0, reuse.stderr);
-  const reusePlan = JSON.parse(reuse.stdout);
+  const reusePlan = await buildLaunchPlan("echoer", { homeOpts: home, cwd: home, env: fakeEnv });
   assert.equal(reusePlan.board.action, "reuse");
   assert.equal(reusePlan.board.running, true);
   assert.equal(reusePlan.board.hcTerminal, boardTerminal.address);

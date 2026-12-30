@@ -3,9 +3,20 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TestContext } from "node:test";
-import { createBoardServer } from "../../dist/board/server/index.js";
-import { setupHome } from "../../dist/runner/index.js";
+import { createBoardServer } from "@herdr-bots/board/server";
+import { setupHome } from "@herdr-bots/board/runner";
+
 import type { installFakeHc } from "./fake-hc.mjs";
+
+export function foregroundLaunchArgs(bot: string) {
+  const runner = import.meta.resolve("@herdr-bots/board/runner");
+  const script = `
+    import { buildLaunchPlan, executeLaunchPlan } from ${JSON.stringify(runner)};
+    const plan = await buildLaunchPlan(process.argv[1], { homeOpts: process.cwd(), cwd: process.cwd() });
+    process.exitCode = executeLaunchPlan(plan);
+  `;
+  return ["--input-type=module", "-e", script, bot];
+}
 
 type Cleanup = () => void | Promise<void>;
 const teardowns = new WeakMap<TestContext, { resources: Cleanup[]; directories: Cleanup[] }>();

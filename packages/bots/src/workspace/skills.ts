@@ -40,6 +40,7 @@ export interface ResolveSkillsFromStackOptions {
   cwd?: string;
   settings?: SettingsInput;
   includeBotsSkill: boolean;
+  extraSkillDirs?: readonly string[];
   inheritCwdContext: boolean;
   homeOpts?: HomeInput;
 }
@@ -135,7 +136,14 @@ export function resolveSkillsFromStack(
     addUniquePath(selected, missingSkillPaths, paths.botsCliSkillDir, "bots-cli");
   }
 
-  // 高优先级在前：role > team > bot > repo；同有效名称首次命中生效。
+  for (const dir of options.extraSkillDirs ?? []) {
+    if (!isAbsolute(dir) || dir.includes("\0") || !hasSkillFile(dir)) {
+      throw new Error(`Invalid launch skill directory: ${dir}. Expected an absolute directory containing SKILL.md.`);
+    }
+    addUniquePath(selected, missingSkillPaths, dir, "extension");
+  }
+
+  // First effective name wins: built-in, extension, role, team, bot, repo, cwd.
   if (stack.mode === "team") {
     addContextSubjectSkills(selected, missingSkillPaths, stack.role, "role", stack.role.dir);
     addContextSubjectSkills(selected, missingSkillPaths, stack.team, "team");

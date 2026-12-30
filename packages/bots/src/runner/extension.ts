@@ -19,7 +19,7 @@ export interface LaunchContext {
 
 /** Supplied by a trusted host after the caller's spawn, mode and passthrough checks. */
 export interface LaunchExtension<Preview extends object = object>
-  extends Pick<AdapterBuildOptions, "extraSessionRules" | "planRules" | "adapterFields"> {
+  extends Pick<AdapterBuildOptions, "extraSessionRules" | "extraSkillDirs" | "planRules" | "adapterFields"> {
   extraEnv?: Readonly<Record<string, string>>;
   extraLabels?: Readonly<Record<string, string>>;
   /** Map command names to absolute local Node entry paths. */

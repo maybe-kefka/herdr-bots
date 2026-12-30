@@ -73,7 +73,7 @@
           },
           "board": {
             "type": "boolean",
-            "description": "默认或 true 时只接入已运行的 Board，向子进程传递不含 Token 的 BOTS_BOARD_URL。服务未运行时静默离线。false 跳过发现与连接。按 defaults、bots 与 roles 依次覆盖。"
+            "description": "设为 false 时，board 协作命令跳过发现与连接，使用本地存储。--no-board 或 BOTS_NO_BOARD=1 也可离线运行。独立 bots run 和 bots team run 不发现或连接看板。按 defaults、bots 与 roles 依次覆盖。"
           },
           "context": {
             "description": "按来源选择指令。",
@@ -308,7 +308,7 @@
         },
         "board": {
           "type": "boolean",
-          "description": "默认或 true 时只接入已运行的 Board，向子进程传递不含 Token 的 BOTS_BOARD_URL。服务未运行时静默离线。false 跳过发现与连接。按 defaults、bots 与 roles 依次覆盖。"
+          "description": "设为 false 时，board 协作命令跳过发现与连接，使用本地存储。--no-board 或 BOTS_NO_BOARD=1 也可离线运行。独立 bots run 和 bots team run 不发现或连接看板。按 defaults、bots 与 roles 依次覆盖。"
         },
         "context": {
           "description": "按来源选择指令。",
@@ -358,7 +358,7 @@
         },
         "board": {
           "type": "boolean",
-          "description": "默认或 true 时只接入已运行的 Board，向子进程传递不含 Token 的 BOTS_BOARD_URL。服务未运行时静默离线。false 跳过发现与连接。按 defaults、bots 与 roles 依次覆盖。"
+          "description": "设为 false 时，board 协作命令跳过发现与连接，使用本地存储。--no-board 或 BOTS_NO_BOARD=1 也可离线运行。独立 bots run 和 bots team run 不发现或连接看板。按 defaults、bots 与 roles 依次覆盖。"
         },
         "context": {
           "description": "按来源选择指令。",

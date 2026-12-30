@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
 
 const skillSource = join(PACKAGE_ROOT, "skills", "herdr-bots");
 const skillVersion = JSON.parse(readFileSync(join(PACKAGE_ROOT, "package.json"), "utf8")).version as string;
@@ -28,7 +29,7 @@ function cleanEnv(home: string, extra: Record<string, string> = {}): Record<stri
 }
 
 test("packaged split skill runs from an external zero-node_modules copy and lightweight commands skip heavy chunks", t => {
-  const root = mkdtempSync(join(tmpdir(), "hb-split-lazy-"));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "hb-split-lazy-")));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const skill = join(root, "external skill");
   cpSync(skillSource, skill, { recursive: true });
@@ -41,24 +42,25 @@ test("packaged split skill runs from an external zero-node_modules copy and ligh
   assert.equal(existsSync(entry), true);
   assert.equal(existsSync(chunksDir), true);
   const chunkNames = readdirSync(chunksDir).filter(name => name.endsWith(".mjs")).sort();
-  assert.ok(chunkNames.length >= 3, `expected split chunks, got ${chunkNames.length}`);
-  const BASELINE_BUNDLE_BYTES = 748209;
+  assert.ok(chunkNames.length > 0, "bots must keep interactive prompts lazy");
+  // P2 (11d8ba4) shipped a 276672-byte entry plus 484619 bytes of chunks.
+  const baselineBytes = 761291;
+  const baselineColdBytes = 488314;
   const entryBytes = statSync(entry).size;
   const chunkSizes = chunkNames.map(name => statSync(join(chunksDir, name)).size);
-  assert.ok(entryBytes < BASELINE_BUNDLE_BYTES * 0.6,
-    `bots.mjs must shrink substantially from ${BASELINE_BUNDLE_BYTES} bytes, got ${entryBytes}`);
-  assert.ok(entryBytes < 450_000, `bots.mjs entry should stay lean, got ${entryBytes} bytes`);
-  assert.ok(Math.max(...chunkSizes) < 900_000,
-    `largest lazy chunk should stay well below 1 MiB, got ${Math.max(...chunkSizes)} bytes`);
+  const totalBytes = entryBytes + chunkSizes.reduce((sum, size) => sum + size, 0);
+  assert.ok(totalBytes < baselineBytes * 0.6, `bots distribution grew to ${totalBytes} bytes`);
+  t.diagnostic(`bots.mjs: ${entryBytes} bytes, ${totalBytes} including chunks`);
 
-  const heavyNames = new Set<string>();
-  for (const name of chunkNames) {
-    const source = readFileSync(join(chunksDir, name), "utf8");
-    const isTui = source.includes("BoardTuiApp");
-    const isServer = source.includes("createBoardServer");
-    if (isTui || isServer) heavyNames.add(name);
-  }
-  assert.ok(heavyNames.size >= 2, `expected tui and server heavy chunks; got ${[...heavyNames].join(", ")}`);
+  const board = join(skill, "scripts", "board.mjs");
+  const boardDir = join(skill, "scripts", "board-chunks");
+  const boardChunks = readdirSync(boardDir).filter(name => name.endsWith(".mjs"));
+  for (const prefix of ["server-", "tui-"]) assert.ok(boardChunks.some(name => name.startsWith(prefix)));
+  const boardSizes = boardChunks.map(name => statSync(join(boardDir, name)).size);
+  assert.ok(boardSizes.every(size => size > 0 && size < 900_000));
+  const boardBytes = statSync(board).size;
+  const boardTotal = boardSizes.reduce((sum, size) => sum + size, boardBytes);
+  t.diagnostic(`board.mjs: ${boardBytes} bytes, ${boardTotal} including chunks`);
 
   const logFile = join(root, "load.log");
   const hook = join(root, "load-log.mjs");
@@ -82,16 +84,19 @@ test("packaged split skill runs from an external zero-node_modules copy and ligh
     cwd: workspace, env: baseEnv, encoding: "utf8", timeout: 30000,
   });
   const resetLog = (): void => writeFileSync(logFile, "", "utf8");
-  const loadedModules = (): string[] => readFileSync(logFile, "utf8").split(/\r?\n/).filter(Boolean)
-    .map(line => line.slice(line.lastIndexOf("/") + 1));
+  const loadedModules = (): string[] => readFileSync(logFile, "utf8").split(/\r?\n/).filter(Boolean);
   const assertNoHeavy = (command: string): void => {
-    const modules = loadedModules();
-    assert.ok(modules.includes("bots.mjs"), `expected the load hook to observe the entry for ${command}`);
-    for (const name of modules) {
-      assert.notEqual(name, "node:readline", `${command} must not load interactive configuration prompts`);
-      assert.notEqual(name, "node:string_decoder", `${command} must not load the hc framed client or attach sessions`);
-      assert.equal(heavyNames.has(name), false, `${command} must not load heavy chunk ${name}`);
+    const modules = new Set(loadedModules());
+    assert.ok(modules.has(pathToFileURL(entry).href), `expected the load hook to observe the entry for ${command}`);
+    let bytes = 0;
+    for (const url of modules) {
+      assert.notEqual(url, "node:readline", `${command} must not load interactive configuration prompts`);
+      assert.notEqual(url, "node:string_decoder", `${command} must not load the hc framed client or attach sessions`);
+      assert.doesNotMatch(url, /\/(?:board\.mjs|board-chunks\/|assets\/board\/)/, command);
+      if (url.startsWith("file:")) bytes += statSync(fileURLToPath(url)).size;
     }
+    if (command === "bots --version") assert.ok(bytes < baselineColdBytes * 0.75, `cold start loaded ${bytes} bytes`);
+    t.diagnostic(`${command} loaded ${bytes} bytes and no Board modules`);
   };
 
   resetLog();
@@ -119,22 +124,26 @@ test("packaged split skill runs from an external zero-node_modules copy and ligh
   assert.ok(Array.isArray(doctorReport.checks) && doctorReport.checks.length > 0);
   assertNoHeavy("bots doctor");
 
-  for (const flags of [[], ["--no-board"]]) {
-    resetLog();
-    result = run(["resolve", "implementer", "--home", workspace, "--cwd", workspace, ...flags, "--json"]);
-    assert.equal(result.status, 0, `resolve failed: ${result.stderr}\n${result.stdout}`);
-    const plan = JSON.parse(result.stdout) as Record<string, unknown>;
-    assert.equal(typeof plan.bot, "object");
-    assertNoHeavy(["bots resolve", ...flags].join(" "));
-  }
+  resetLog();
+  result = run(["resolve", "implementer", "--home", workspace, "--cwd", workspace, "--json"]);
+  assert.equal(result.status, 0, `resolve failed: ${result.stderr}\n${result.stdout}`);
+  assert.equal(typeof JSON.parse(result.stdout).bot, "object");
+  assertNoHeavy("bots resolve");
+
+  resetLog();
+  result = spawnSync(process.execPath, ["--import", hook, board, "--help"], {
+    cwd: workspace, env: baseEnv, encoding: "utf8", timeout: 30_000,
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.ok(loadedModules().includes(pathToFileURL(board).href));
+  for (const url of loadedModules()) assert.doesNotMatch(url, /\/(?:bots\.mjs|chunks\/|board-chunks\/(?:server|tui)-)/);
 
   assert.deepEqual(chunkNames.filter((_, index) => chunkSizes[index] === 0), [], "unexpected empty chunks");
 
-  for (const name of chunkNames) {
-    const chunkPath = join(chunksDir, name);
+  for (const chunkPath of [...chunkNames.map(name => join(chunksDir, name)), ...boardChunks.map(name => join(boardDir, name))]) {
     const imported = spawnSync(process.execPath, [
-      "--input-type=module", "-e", `await import(${JSON.stringify(chunkPath)});`,
+      "--input-type=module", "-e", `await import(${JSON.stringify(pathToFileURL(chunkPath).href)});`,
     ], { cwd: workspace, env: baseEnv, encoding: "utf8", timeout: 30000 });
-    assert.equal(imported.status, 0, `external copy chunk ${name} failed to resolve: ${imported.stderr}`);
+    assert.equal(imported.status, 0, `external copy chunk ${chunkPath} failed to resolve: ${imported.stderr}`);
   }
 });

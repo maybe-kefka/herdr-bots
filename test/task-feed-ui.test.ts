@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import type { TaskMessageEvent, TaskTimelineEvent } from "../dist/board/shared/tasks.js";
-import { useTaskContext } from "../dist/board/store/index.js";
+import type { TaskMessageEvent, TaskTimelineEvent } from "@herdr-bots/protocol/tasks";
+import { useTaskContext } from "@herdr-bots/board/store";
 import { api, setupHandlers, writeBot } from "./support/task-feed-ui.ts";
 import { createOfflineUi, waitFor } from "./support/offline-ui-harness.mjs";
 

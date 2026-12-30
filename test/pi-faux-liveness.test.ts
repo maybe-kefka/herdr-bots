@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { createBoardServer, type BoardServerController } from "../dist/board/server/index.js";
+import { createBoardServer, type BoardServerController } from "@herdr-bots/board/server";
 import { confirmedCollab } from "./support/collab.ts";
 import { createFauxFixture, hasHc, waitFor } from "./support/pi-faux-harness.mjs";
 
@@ -186,7 +186,7 @@ test("faux liveness reports CRASHED immediately when a child exits after receivi
   }
 });
 
-test("launching with --no-board disables centralized monitoring while reply and close stay usable", {
+test("pure launches work without centralized monitoring while reply and close stay usable", {
   skip: hasHc ? false : "hc is absent from PATH",
 }, async t => {
   const fx = createFauxFixture(t);

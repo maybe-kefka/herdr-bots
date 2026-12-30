@@ -10,10 +10,10 @@ import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const output = "skills/herdr-bots/scripts";
-const workspaces = ["protocol", "hc", "bots", "cli"];
+const workspaces = ["protocol", "hc", "bots", "cli", "board", "board-ui"];
 const workspaceEntry = [
   'import { protocol } from "@herdr-bots/protocol";',
-  'import { cli } from "@herdr-bots/cli";',
+  'import { cli } from "./index.js";',
   'console.log(protocol, cli);',
 ].join("\n");
 
@@ -27,7 +27,7 @@ function fixture(t: TestContext) {
   env.GIT_CONFIG_GLOBAL = path("global-config");
   env.npm_config_offline = "true";
   function run(ok: boolean, cmd: string, ...args: string[]) {
-    const result = spawnSync(cmd, args, { cwd: root, env, encoding: "utf8", timeout: 15000 });
+    const result = spawnSync(cmd, args, { cwd: root, env, encoding: "utf8", timeout: 30_000 });
     assert.ifError(result.error);
     const log = result.stdout + result.stderr;
     assert.equal(result.status, ok ? 0 : 1, `${cmd} ${args.join(" ")}\n${log}`);
@@ -56,9 +56,10 @@ function fixture(t: TestContext) {
   write("packages/cli/src/index.ts", 'import { core } from "@herdr-bots/bots";\nexport const cli = core + " cli";\n');
   cpSync("node_modules", path("node_modules"), { recursive: true, verbatimSymlinks: true });
   write(".gitignore", "node_modules\ndist\nglobal-config\n");
-  mkdirSync(path("src/adapters"), { recursive: true });
+  mkdirSync(path("packages/bots/src/adapters"), { recursive: true });
   mkdirSync(path("assets"));
-  write("src/entry.ts", [
+  write("packages/cli/src/entry.ts", [
+    'declare const __HERDR_BOTS_VERSION__: string;',
     'import colors from "picocolors";',
     'if (process.argv.includes("--lazy")) {',
     '  const mod = await import("./lazy.js");',
@@ -66,14 +67,17 @@ function fixture(t: TestContext) {
     '}',
     'console.log(colors.green(__HERDR_BOTS_VERSION__));',
   ].join("\n"));
-  write("src/lazy.ts", 'export const lazy = "lazy-chunk";\n');
-  write("src/adapters/old.ts", "export default 1;");
+  write("packages/cli/src/lazy.ts", 'export const lazy = "lazy-chunk";\n');
+  write("packages/bots/src/adapters/old.ts", "export default 1;");
   write("assets/a file", "original");
-  mkdirSync(path("src/board-ui/app/styles"), { recursive: true });
-  write("src/board-ui/index.html", "<!doctype html><title>fixture board</title><div id=\"app-root\"></div>");
-  write("src/board-ui/main.tsx", 'import { render } from "preact";\nrender(<div class="fixture">board</div>, document.getElementById("app-root")!);\n');
-  write("src/board-ui/app/styles/index.css", '@import "tailwindcss";\n@import "@xterm/xterm/css/xterm.css";\n.fixture { color: #111; }\n');
-  bundle();
+  write("packages/board/src/index.ts", 'export const label = "board fixture";\n');
+  write("packages/board/src/entry.ts", 'console.log((await import("./index.js")).label);\n');
+  write("packages/board-ui/src/index.ts", 'export const ui = "board ui";\n');
+  mkdirSync(path("packages/board-ui/src/app/styles"), { recursive: true });
+  write("packages/board-ui/src/index.html", "<!doctype html><title>fixture board</title><div id=\"app-root\"></div>");
+  write("packages/board-ui/src/main.tsx", 'import { render } from "preact";\nrender(<div class="fixture">board</div>, document.getElementById("app-root")!);\n');
+  write("packages/board-ui/src/app/styles/index.css", '@import "tailwindcss";\n@import "@xterm/xterm/css/xterm.css";\n.fixture { color: #111; }\n');
+  run(true, "npm", "run", "bundle:skill");
   git("add", ".");
   git("commit", "-qm", "baseline");
   assert.equal(JSON.parse(readFileSync(path("skills/herdr-bots/package.json"), "utf8")).version,
@@ -120,12 +124,32 @@ test("splitting emits entry-only shebang and deterministic chunks that run stand
   assert.match(version, /0\.1\.0/);
   const lazy = run(true, process.execPath, `${output}/bots.mjs`, "--lazy");
   assert.match(lazy, /lazy-chunk/);
+  const board = readFileSync(path(`${output}/board.mjs`), "utf8");
+  assert.ok(board.startsWith("#!/usr/bin/env node\n"));
+  assert.match(board, /import\("\.\/board-chunks\//);
+  assert.doesNotMatch(board, /"\.\/chunks\//);
+  assert.equal(run(true, process.execPath, `${output}/board.mjs`), "board fixture");
   assert.ok(git("ls-files", "--stage").length > 0);
 });
 
+test("build and staged verification reject forbidden inputs even in a lazy bots import", t => {
+  const { git, run, write } = fixture(t);
+  write("packages/cli/src/task.ts", "export const value = 1;");
+  write("packages/cli/src/entry.ts", 'console.log((await import("./task.js")).value);');
+  const forbidden = /Forbidden bots\.mjs inputs:[\s\S]*packages\/cli\/dist\/task\.js/;
+  assert.match(run(false, "npm", "run", "build"), forbidden);
+  git("add", "packages/cli/src");
+  assert.match(run(false, "npm", "run", "check:bundle"), forbidden);
+});
+
 test("real commits reject missing, stale and tampered split chunks", t => {
-  const { git, install, write, path, reject, bundle } = fixture(t);
+  const { git, install, write, path, reject } = fixture(t);
   install();
+  const boardDir = `${output}/board-chunks`;
+  git("rm", `${boardDir}/${readdirSync(path(boardDir))[0]}`);
+  reject(/board-chunks/);
+  git("restore", "--source=HEAD", "--staged", "--worktree", output);
+
   const chunkDir = `${output}/chunks`;
   const chunkNames = readdirSync(path(chunkDir)).filter(name => name.endsWith(".mjs")).sort();
   assert.ok(chunkNames.length > 0, "fixture must have at least one chunk");
@@ -148,11 +172,11 @@ test("real commits reject missing, stale and tampered split chunks", t => {
 
 test("bundling removes obsolete adapters after a rename and deletion", t => {
   const { path, bundle } = fixture(t);
-  renameSync(path("src/adapters/old.ts"), path("src/adapters/new.ts"));
+  renameSync(path("packages/bots/src/adapters/old.ts"), path("packages/bots/src/adapters/new.ts"));
   bundle();
   assert.equal(existsSync(path(`${output}/adapters/old.mjs`)), false);
   assert.ok(existsSync(path(`${output}/adapters/new.mjs`)));
-  rmSync(path("src/adapters/new.ts"));
+  rmSync(path("packages/bots/src/adapters/new.ts"));
   bundle();
   assert.equal(existsSync(path(`${output}/adapters/new.mjs`)), false);
 });
@@ -166,13 +190,13 @@ test("offline builds resolve local workspace declarations and clean obsolete out
     mkdirSync(path(`packages/${name}/dist`), { recursive: true });
     write(`packages/${name}/dist/stale.js`, "stale");
   }
-  write("src/entry.ts", workspaceEntry);
+  write("packages/cli/src/entry.ts", workspaceEntry);
   run(true, "npm", "run", "build");
   for (const name of workspaces) {
     assert.equal(existsSync(path(`packages/${name}/dist/stale.js`)), false);
     assert.ok(existsSync(path(`packages/${name}/dist/index.d.ts`)));
   }
-  for (const entry of ["dist/entry.js", `${output}/bots.mjs`]) {
+  for (const entry of ["packages/cli/dist/entry.js", `${output}/bots.mjs`]) {
     assert.equal(run(true, process.execPath, entry), "protocol fixture hc fixture bots cli");
   }
 });
@@ -181,9 +205,9 @@ test("check:bundle rebuilds workspaces from the index even with absolute npm lin
   const { git, path, run, write } = fixture(t);
   const source = "packages/hc/src/index.ts";
   write(source, 'export const hc = "staged";\n');
-  write("src/entry.ts", workspaceEntry);
+  write("packages/cli/src/entry.ts", workspaceEntry);
   run(true, "npm", "run", "bundle:skill");
-  git("add", source, "src/entry.ts", output);
+  git("add", source, "packages/cli/src/entry.ts", output);
   for (const name of workspaces) {
     const link = path(`node_modules/@herdr-bots/${name}`);
     rmSync(link);
@@ -199,19 +223,18 @@ test("check:bundle rebuilds workspaces from the index even with absolute npm lin
 
 test("npm run build cleans stale dist files before compiling current sources", t => {
   const { path, write, run } = fixture(t);
-  write("src/entry.ts", 'export const value = 1;\n');
-  mkdirSync(path("dist/adapters"), { recursive: true });
-  write("dist/adapters/stale.js", "stale");
-  write("dist/entry.js", "stale");
+  write("packages/cli/src/entry.ts", 'export const value = 1;\n');
+  mkdirSync(path("packages/bots/dist/adapters"), { recursive: true });
+  write("packages/bots/dist/adapters/stale.js", "stale");
   run(true, "npm", "run", "build");
-  assert.equal(existsSync(path("dist/adapters/stale.js")), false);
-  assert.equal(existsSync(path("dist/entry.js")), true);
-  assert.ok(readFileSync(path("dist/entry.js"), "utf8").includes("value"));
-  assert.equal(existsSync(path("dist/adapters/old.js")), true);
-  rmSync(path("src/adapters/old.ts"));
+  assert.equal(existsSync(path("packages/bots/dist/adapters/stale.js")), false);
+  assert.equal(existsSync(path("packages/cli/dist/entry.js")), true);
+  assert.ok(readFileSync(path("packages/cli/dist/entry.js"), "utf8").includes("value"));
+  assert.equal(existsSync(path("packages/bots/dist/adapters/old.js")), true);
+  rmSync(path("packages/bots/src/adapters/old.ts"));
   run(true, "npm", "run", "build");
-  assert.equal(existsSync(path("dist/adapters/old.js")), false);
-  assert.equal(existsSync(path("dist/adapters/stale.js")), false);
+  assert.equal(existsSync(path("packages/bots/dist/adapters/old.js")), false);
+  assert.equal(existsSync(path("packages/bots/dist/adapters/stale.js")), false);
 });
 
 test("hook installation respects configured paths and custom hooks, and is local and idempotent", t => {
@@ -256,15 +279,15 @@ test("real commits check staged inputs and bundles independently of unstaged edi
   assert.equal(readFileSync(path(`${output}/assets/a file`), "utf8"), "another edit");
   assert.equal(readFileSync(path("assets/a file"), "utf8"), "unstaged");
   git("restore", ".");
-  write("src/entry.ts", "console.log(123);");
-  git("add", "src");
+  write("packages/cli/src/entry.ts", "console.log(123);");
+  git("add", "packages/cli/src");
   reject(/bots.mjs/);
   rmSync(path("node_modules"), { recursive: true });
   write("README.md", "docs");
   git("add", "README.md");
   git("commit", "-qm", "docs only", "--", "README.md");
-  assert.equal(git("diff", "--cached", "--name-only"), "src/entry.ts");
-  git("restore", "--staged", "src");
+  assert.equal(git("diff", "--cached", "--name-only"), "packages/cli/src/entry.ts");
+  git("restore", "--staged", "packages/cli/src");
   for (const file of ["package-lock.json", "scripts/bundle-skill.mjs", "scripts/clean-dist.mjs", "scripts/build-workspaces.mjs",
     "packages/hc/src/index.ts", "tsconfig.json", "tsconfig.board-ui.json"]) {
     write(file, "{}");
@@ -284,7 +307,7 @@ test("real commits catch missing, extra, deleted and version-dependent bundle fi
   git("add", output);
   reject(/extra.mjs/);
   git("rm", "-f", `${output}/adapters/extra.mjs`);
-  git("mv", "src/adapters/old.ts", "src/adapters/new.ts");
+  git("mv", "packages/bots/src/adapters/old.ts", "packages/bots/src/adapters/new.ts");
   git("mv", "assets/a file", "assets/new asset");
   write("assets/new asset", "new");
   git("add", "assets");
@@ -313,8 +336,8 @@ test("bundled agy-hook asset stays byte-identical to the source asset", () => {
 test("frontend source changes participate in staged bundle verification", t => {
   const { git, install, write, reject, bundle } = fixture(t);
   install();
-  write("src/board-ui/main.tsx", 'import { render } from "preact";\nrender(<div class="changed">changed</div>, document.body);\n');
-  git("add", "src/board-ui/main.tsx");
+  write("packages/board-ui/src/main.tsx", 'import { render } from "preact";\nrender(<div class="changed">changed</div>, document.body);\n');
+  git("add", "packages/board-ui/src/main.tsx");
   reject(/assets\/board\/app\.js|assets\/board/);
   bundle();
   git("add", ".");

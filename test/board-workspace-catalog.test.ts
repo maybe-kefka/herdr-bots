@@ -3,10 +3,10 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { createBoardServer, type BoardServerController, type CreateBoardServerOptions } from "../dist/board/server/index.js";
-import { initBot, setupHome } from "../dist/runner/index.js";
+import { createBoardServer, type BoardServerController, type CreateBoardServerOptions } from "@herdr-bots/board/server";
+import { initBot, setupHome } from "@herdr-bots/board/runner";
 
-import { collectWorkspaceCatalog } from "../dist/board/store/catalog.js";
+import { collectWorkspaceCatalog } from "@herdr-bots/board/store";
 
 interface CatalogBotRow {
   name: string;

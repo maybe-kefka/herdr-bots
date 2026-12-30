@@ -4,14 +4,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import test, { type TestContext } from "node:test";
-import { BoardLivenessEngine } from "../dist/board/server/liveness.js";
+import { BoardLivenessEngine } from "@herdr-bots/board/server/liveness";
 import {
   addOwnerMessage, addUserFollowup, answerBoardItemEntry, applyTaskReply, bindTaskWorker, createTaskAskEntry,
   appendTaskAskEvent, createBoardItem, createTaskRecord, finishTask, listBoardItems,
   planHandoffTaskRecord, readTask, recordTaskWorkerReply, replyTaskEntry, resumeOwnerRecord, writeTask,
-} from "../dist/board/store/index.js";
-import { confirmTaskDelivery } from "../dist/board/store/task-delivery.js";
-import { resolveTaskActor } from "../dist/board/shared/tasks.js";
+} from "@herdr-bots/board/store";
+import { confirmTaskDelivery } from "@herdr-bots/board/store/task-delivery";
+import { resolveTaskActor } from "@herdr-bots/protocol/tasks";
 import { cleanEnv, waitFor } from "./support/board-server.ts";
 import { installFakeHc } from "./support/fake-hc.mjs";
 
@@ -79,7 +79,7 @@ test("explicit receipts consume only matching pending events and each remaining 
   await waitFor(() => tick(100), () => sent().length === 2);
   for (const eventId of [assignment, second.eventId]) {
     const notice = sent().find(entry => entry.text.includes(`event_id=${eventId}`));
-    assert.ok(notice?.text.includes(`bots task reply --task-id ${id} --ack ${eventId} --message`));
+    assert.ok(notice?.text.includes(`board task reply --task-id ${id} --ack ${eventId} --message`));
   }
   await tick(500);
   assert.equal(sent().length, 2);

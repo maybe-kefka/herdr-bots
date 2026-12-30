@@ -21,7 +21,7 @@ test("borrowed Bots search only the caller Workspace's shared store under the la
   for (const name of ["curator", "inspector"]) seed(`bots/${name}`, [{ uri, text: "private", score: 3 }]);
 
   for (const ref of ["./peer B:inspector", "other:curator"]) {
-    const { childEnvVars } = json(["resolve", ref, "--no-board"]);
+    const { childEnvVars } = json(["resolve", ref]);
     assert.equal(childEnvVars.BOTS_CURRENT_BOT, ref.startsWith(".") ? `${peer}:inspector` : ref);
     const search = (input: object, status = 0) => json(["tools", "run", "memory-search", "--input",
       JSON.stringify(input)], childEnvVars, status);
@@ -46,7 +46,7 @@ test("only an unset identity grants direct operator access to workspace evidence
   assert.match(digest, /private evidence/);
   assert.equal(json(audit).data.files[0].findings[0].reference, "private/file.md");
   json(["setup"]);
-  const { childEnvVars } = json(["resolve", "curator", "--no-board"]);
+  const { childEnvVars } = json(["resolve", "curator"]);
   const write = ["tools", "run", "memory-write", "--bot", "curator", "--input",
     JSON.stringify({ nextWatermark })];
   for (const bot of ["", "  ", " curator", "curator ", "../curator", ":curator", "peer:", " peer:curator"]) {
@@ -61,7 +61,7 @@ test("selecting curator tools cannot grant workspace access to business or borro
   cpSync(join(import.meta.dirname, "../.herdr-bots/bots/implementer"), join(meta, "bots/implementer"), { recursive: true });
   const nextWatermark = json(["tools", "run", "harvest-records", "--bot", "curator"]).data.nextWatermark;
   for (const ref of ["implementer", "other:curator", "./peer B:curator"]) {
-    const { childEnvVars } = json(["resolve", ref, "--no-board"]);
+    const { childEnvVars } = json(["resolve", ref]);
     assert.equal(childEnvVars.BOTS_CURRENT_MODE, "rw");
     for (const tool of ["audit-l1", "harvest-records", "memory-write"]) {
       const input = tool === "memory-write" ? { nextWatermark } : {};

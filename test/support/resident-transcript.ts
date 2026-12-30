@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import type { SessionTerminal } from "../../dist/types.js";
-import { currentTaskOwner } from "../../dist/board/shared/tasks.js";
-import { createTaskRecord } from "../../dist/board/store/index.js";
-import { TranscriptStore } from "../../dist/board/store/transcript.js";
-import { createSessionProvider } from "../../dist/runner/session-provider.js";
+import type { SessionTerminal } from "@herdr-bots/bots/types";
+import { currentTaskOwner } from "@herdr-bots/protocol/tasks";
+import { createTaskRecord } from "@herdr-bots/board/store";
+import { TranscriptStore } from "@herdr-bots/board/store/transcript";
+import { createSessionProvider } from "@herdr-bots/board/runner";
 
 export async function checkResidentTranscript({ terminal, workspace, root }: {
   terminal: SessionTerminal; workspace: string; root: string;

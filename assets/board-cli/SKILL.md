@@ -1,0 +1,49 @@
+---
+name: board-cli
+description: Use board task for Handler selection, Owner decisions and Worker dispatch, board reply for Worker reports, board close for cleanup, board ask and board inbox for user decisions, and board artifact for previews.
+---
+
+# Work on a Board Task
+
+Use `board <command> --help` for flags. Owners and bound Workers get both commands from `runtime/bin/` or `runtime/bin-alt/<hash>/` across checkouts. Use the supplied session identity and permissions. `BOTS_BOARD_URL` identifies an online service. Never put access tokens in task arguments. A Task ID alone grants no authority. Outside a session, run `node .agents/skills/herdr-bots/scripts/board.mjs` in place of `board`.
+
+## Check the assignment
+
+Create Handlers with `board setup --with-supervisor --with-router` or `board init <name> --template supervisor`. Setup also accepts assignment flags such as `--with-coordinator`.
+
+- Inspect `board task show --task-id <id> --json` for the current Owner, Timeline and file paths. Agents see their own Tasks by default. Use `board task ls --all` for all Owners.
+- A `taskHandler` declares a `resident` or `per-task` session and capabilities. Check `board task handlers --json` for `workspaces[]`, `defaultWorkspace` first. Prefer the target's `ownHandlers`, then `defaultFallbackHandlers`.
+- Create with `board task create --title "..." --handler <name> [--workspace <source>] [--cwd <target>]`. Select `router` explicitly for triage. Borrowed handlers run in fresh terminals at the target.
+- On `[TASK_DIGEST]`, resident Owners select each Task with `board task use <id>`. Read the unread events. Reading leaves responses pending. Inspect with `board task use`, reset with `board task use --clear`. A digest or cross-Task delivery makes the selection stale. Reselect or pass `--task-id <id>` for one call.
+
+## As current Owner
+
+1. On assignment or `[TASK_FOLLOWUP]`, use `board task reply --task-id <id> --message "<update>"` for progress requiring no answer. This preserves `working` or `waiting`. For milestone or final delivery use `--result`. Resolve Worker blockers or escalate with `--blocked`.
+2. Add `--ack <eventId>` per addressed `event_id`, including Worker reports. The API accepts `ackEventIds`. Use `resume_event_id` on restart. By default, replies and Owner Asks cover deliveries confirmed before the turn.
+3. Bind a Worker with `board task run <bot> --task-id <id>` or `board task team <team> --task-id <id>` (leader only). Verify scope, permissions and results. Dispatch leaves events pending. Reclaim accepted terminals with `board close <target>`.
+4. Transfer with `board task handoff <handler> --task-id <id> --workspace <defaultWorkspace> --cwd <targetWorkspace>`. This increments `ownerEpoch` and requires `--force` to archive running Workers. Detach after handoff. Close an authorized Task with `board task done --task-id <id>`.
+
+## As a bound Worker
+
+Check `BOTS_TASK_ID` and `BOTS_TASK_DIR`. Report [RESULT] with `board reply --result "<scope, evidence and limits>"` or [BLOCKED] with `board reply --blocked "<reason>"` to the original starter even after handoff. Leave Task updates, dispatch, transfer and completion to the current Owner.
+
+For `queued`, save the `id` and wait while delivery continues. A Timeline entry can precede delivery. For `unknown`, verify non-delivery with the recipient before retrying.
+
+## Request decisions and share previews
+
+For a choice, approval or confirmation, send `board ask` with `--field` or `--spec`. Per-task Owners and running bound Workers in the current epoch inherit `$BOTS_TASK_ID`. Resident Owners use the selection or `board ask --task-id <id>` once. For a standalone Ask clear the selection or use `board ask --no-task`. Wait for `[BOARD_REPLY]` before the dependent step. The answer goes to the asker by default.
+
+```sh
+board ask --title "Channel" --field "channel:select:Channel:stable,beta:required"
+board ask --title "Checks" --field "checks:multiselect:Checks:lint,tests,build:required"
+```
+
+Fields support `text`, `textarea`, `select`, `multiselect` and `boolean`. Attach files with `--file`. Register a local report, preview folder or HTTP(S) link with `board artifact add <path-or-url> [--name <slug>]`. Attach it using `board ask --artifact <id>`. Use `board artifact ls` and `board artifact rm <id>` to manage metadata.
+
+## Recover a missed response
+
+Commands use the running Board API or offline `.herdr-bots/runtime/board/` storage. Use `--no-board`, `board: false` or `BOTS_NO_BOARD=1` to skip discovery and connection for Board collaboration commands. If the connection drops during a write, check its outcome before retrying. Share the Ask URL when available. Offline, share the Ask ID and use `board inbox` (lightweight packaged inbox TUI with a status bar and OSC 8 links) or `board inbox ls/show/reply`. A busy recipient can leave an answer `delivering`.
+
+`board web` and `board tui` start or reuse a service. Use `board start --api-only` for HTTP/SSE without Web assets. `查看任务` opens `#task=<id>`. Event Flow shows verified steps for this Task. Choose `展开全文` for longer text. The terminal drawer may span Tasks. In `文件`, refresh on SSE `overflow`. ETag validates cached content. Quick launch opens `TerminalDrawer`.
+
+Check `ownerTasks` at `GET /api/liveness`. After 9 seconds idle, each pending event can trigger one `[HARNESS_NUDGE] task_id=<id> | event_id=<eventId>`. Jobs and pending deliveries defer reminders. For delegates, `[HARNESS_NUDGE]` precedes `[STALLED]` to the owner. Early exit triggers `[CRASHED]`, an idle run `[RUN_STALLED]`.

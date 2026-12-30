@@ -2,12 +2,12 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
-import { workspaceTerminalGroups } from "../dist/board-ui/entities/terminal/model.js";
-import type { TerminalView } from "../dist/board-ui/entities/terminal/types.js";
+import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
+import { workspaceTerminalGroups } from "@herdr-bots/board-ui/entities/terminal/model";
+import type { TerminalView } from "@herdr-bots/board-ui/entities/terminal/types";
 import { createOfflineUi, openFilesView, waitFor } from "./support/offline-ui-harness.mjs";
 
-const UI = join(PACKAGE_ROOT, "src", "board-ui");
+const UI = join(PACKAGE_ROOT, "packages", "board-ui", "src");
 const readUI = (relativePath: string) => readFileSync(join(UI, relativePath), "utf8");
 const bundledDir = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "assets", "board");
 

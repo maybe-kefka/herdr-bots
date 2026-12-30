@@ -3,7 +3,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import type { SkillIndexEntry } from "../types.js";
 import { parseSkillFrontmatter } from "./skill-frontmatter.js";
 
-export type SkillSource = "bots-cli" | "role" | "team" | "bot" | "repo" | "cwd";
+export type SkillSource = "bots-cli" | "extension" | "role" | "team" | "bot" | "repo" | "cwd";
 
 export interface SkillEntry extends SkillIndexEntry {
   source: SkillSource;

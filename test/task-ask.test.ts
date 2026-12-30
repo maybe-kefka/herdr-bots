@@ -4,14 +4,14 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { createBoardServer, type BoardServerController } from "../dist/board/server/index.js";
-import { bindTaskWorker, planHandoffTaskRecord, readTask, writeTask } from "../dist/board/store/index.js";
-import { reconcileItemUpdate } from "../dist/board-ui/entities/ask-item/model.js";
-import { setupHome } from "../dist/runner/index.js";
-import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
+import { createBoardServer, type BoardServerController } from "@herdr-bots/board/server";
+import { bindTaskWorker, planHandoffTaskRecord, readTask, writeTask } from "@herdr-bots/board/store";
+import { reconcileItemUpdate } from "@herdr-bots/board-ui/entities/ask-item/model";
+import { setupHome } from "@herdr-bots/board/runner";
+import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
 import { installFakeHc } from "./support/fake-hc.mjs";
 
-const BIN = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "bots.mjs");
+const BIN = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "board.mjs");
 
 function cleanEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...base };
@@ -94,7 +94,8 @@ async function createFixture(t: TestContext) {
   const launches: Array<{ target: string; terminal: string }> = [];
   const launchExecutor = (command: { args: readonly string[]; env: NodeJS.ProcessEnv; cwd: string }) => {
     const terminal = `t${7600 + launches.length}`;
-    const target = command.args[1] ?? "handler";
+    assert.deepEqual(command.args.slice(0, 2), ["task", "run"]);
+    const target = command.args[2];
     fake.update(state => {
       (state.terminals as Array<Record<string, unknown>>).push({
         address: terminal, name: `task-${terminal}`, agent: "pi", cwd: command.cwd, state: "live",

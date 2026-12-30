@@ -4,16 +4,11 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildLaunchPlan, initBot, setupHome } from "../dist/runner/index.js";
-import { PACKAGE_ROOT, resolveBotsPaths } from "../dist/workspace/paths.js";
-import { getBot } from "../dist/workspace/registry.js";
-import { resolveRepoContext, writeRepoDoc } from "../dist/workspace/repo-docs.js";
-import { buildTeamMember, initTeam, loadTeam } from "../dist/workspace/teams.js";
+import { buildLaunchPlan, initBot, setupHome } from "@herdr-bots/bots/runner";
 import {
-  buildContextSubjectStack,
-  collectSubjectPrompts,
-  inspectContextSubjectDir,
-} from "../dist/workspace/context-subjects.js";
+  PACKAGE_ROOT, buildTeamMember, getBot, initTeam, loadTeam, resolveBotsPaths, resolveRepoContext, writeRepoDoc,
+  buildContextSubjectStack, collectSubjectPrompts, inspectContextSubjectDir,
+} from "@herdr-bots/bots/workspace";
 
 const SKILL_CLI = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "bots.mjs");
 
@@ -131,8 +126,9 @@ test("inspectContextSubjectDir and collectSubjectPrompts cover four context subj
   assert.deepEqual(prompts.map((entry) => entry.layer), [
     "session", "bot", "bot-memory", "repo", "repo-local", "team", "team-local", "role", "role-local",
   ]);
+  assert.equal(prompts[0].kind, "memory");
   assert.deepEqual(prompts.map((entry) => entry.path), [
-    join(PACKAGE_ROOT, "assets", "session-rules.md"),
+    "@herdr-bots/bots",
     join(botDir, "AGENTS.md"),
     join(botDir, "memory.local.md"),
     join(repoContext.dir, "AGENTS.md"),
@@ -143,7 +139,7 @@ test("inspectContextSubjectDir and collectSubjectPrompts cover four context subj
     join(teamDir, "roles", "leader", "AGENTS.local.md"),
   ]);
 
-  const plan = await buildLaunchPlan("", { homeOpts: home, team: "crew", cwd: repo, board: false });
+  const plan = await buildLaunchPlan("", { homeOpts: home, team: "crew", cwd: repo });
   assert.deepEqual(plan.cliCommand.context.promptFiles.map((entry) => entry.layer), prompts.map((entry) => entry.layer));
   assert.equal(plan.cliCommand.context.promptFiles.at(-1)?.path, join(teamDir, "roles", "leader", "AGENTS.local.md"));
 });
@@ -286,7 +282,7 @@ test("subject directories reject escaping symlinks while cwd keeps only native r
 
   // repo 本机说明越界 symlink。
   symlinkSync(outsideNote, join(repoContext.dir, "AGENTS.local.md"));
-  res = bots(["resolve", "worker", "--cwd", repo, "--home", home, "--no-board"]);
+  res = bots(["resolve", "worker", "--cwd", repo, "--home", home]);
   assert.equal(res.status, 1);
   assert.match(res.stderr, /escapes|symlink/);
   rmSync(join(repoContext.dir, "AGENTS.local.md"));

@@ -4,10 +4,11 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { loadConfig } from "../dist/config/local-config.js";
-import { loadPeers, parseBotRef } from "../dist/workspace/peers.js";
-import { expandTilde, normalizeHomePath, PACKAGE_ROOT, resolveBotsPaths } from "../dist/workspace/paths.js";
-import { runDoctor, setupHome, initBot } from "../dist/runner/index.js";
+import { loadConfig } from "@herdr-bots/bots/config";
+import {
+  PACKAGE_ROOT, expandTilde, loadPeers, normalizeHomePath, parseBotRef, resolveBotsPaths,
+} from "@herdr-bots/bots/workspace";
+import { runDoctor, setupHome, initBot } from "@herdr-bots/bots/runner";
 
 function temporary(t, prefix = "hb-config-peers-") {
   const root = mkdtempSync(join(tmpdir(), prefix));
@@ -251,7 +252,7 @@ test("invalid config.local peers fail doctor with a structured report", t => {
 
 test("editLaunch and config keep top-level peers intact", async t => {
   const { home, config } = workspace(t);
-  const { editLaunch } = await import("../dist/commands/config.js");
+  const { editLaunch } = await import("@herdr-bots/cli/commands/config");
   const before = readFileSync(config, "utf8");
   const withPeers = JSON.stringify({
     peers: { team: "../team" },

@@ -2,22 +2,22 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
+import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
 import {
   acceptFsWatchResponse, attachFsClient, clearFsPathDegraded, completeFsWatchRequest,
   createFsLiveState, createFsWatchQueue, decideFsEvent, declaredFsWatchPaths, declareFsWatchPaths,
   detachFsClient, fsWatchStateLabel, markFsPathDegraded, markFsWatchFailure, resetFsWatchQueue,
   syncFsLiveHome, watchResponseUnusablePaths, type FsLiveState,
-} from "../dist/board-ui/features/fs-tree-browser/events.js";
+} from "@herdr-bots/board-ui/features/fs-tree-browser/events";
 import {
   FS_ROW_FLASH_MS, acceptDirResponse, activeFlashPaths, createFsBrowserState, expireFlashes,
   requestContext,
-} from "../dist/board-ui/features/fs-tree-browser/model.js";
+} from "@herdr-bots/board-ui/features/fs-tree-browser/model";
 import {
   currentFsConnection, isBoardFsEvent, publishFsConnection, publishFsDisconnect, publishFsEvent,
   resetFsStream, subscribeFsStream, type FsStreamUpdate,
-} from "../dist/board-ui/shared/lib/fs-stream.js";
-import type { BoardFsEvent } from "../dist/board/shared/fs-tree.js";
+} from "@herdr-bots/board-ui/shared/lib/fs-stream";
+import type { BoardFsEvent } from "@herdr-bots/protocol/fs-tree";
 
 const fileEntry = (path: string, extra: Partial<Record<string, unknown>> = {}) => ({
   name: path.split("/").pop() ?? path,
@@ -287,7 +287,7 @@ test("fs stream bus publishes connection, validated events and disconnects to su
 });
 
 test("files workspace wiring consumes fs watch leases, events and catalog refresh markers", () => {
-  const boardUi = join(PACKAGE_ROOT, "src", "board-ui");
+  const boardUi = join(PACKAGE_ROOT, "packages", "board-ui", "src");
   const readUI = (relativePath: string) => readFileSync(join(boardUi, relativePath), "utf8");
   const endpoints = readUI("shared/api/endpoints.ts");
   assert.match(endpoints, /\/api\/fs\/watch/);

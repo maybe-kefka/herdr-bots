@@ -33,12 +33,13 @@ test("the copied review team stays in the nested project even with an inherited 
   mkdirSync(stubBin, { recursive: true });
   writeFileSync(join(stubBin, process.platform === "win32" ? "hc.cmd" : "hc"),
     process.platform === "win32" ? "@exit /b 1\r\n" : "#!/bin/sh\nexit 1\n", { mode: 0o755 });
-  const env = {
+  const env: NodeJS.ProcessEnv = {
     ...process.env,
     PATH: `${stubBin}${process.platform === "win32" ? ";" : ":"}${process.env.PATH ?? ""}`,
     HC_TERMINAL_ID: "test-owner",
   };
   for (const key of Object.keys(env)) if (/^(BOTS_|HERDR_BOTS_)/.test(key)) delete env[key];
+  env.BOTS_BOARD_PORT = String(20000 + process.pid % 12000);
   function cli(args: string[], failure?: RegExp) {
     const result = spawnSync(process.execPath, [join(skill, "scripts/bots.mjs"), ...args], {
       cwd, env, encoding: "utf8", timeout: 5000,

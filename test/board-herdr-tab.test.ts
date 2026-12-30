@@ -6,13 +6,13 @@ import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import {
   buildLaunchPlan, executeLaunchPlan, initBot, setupHome,
-} from "../dist/runner/index.js";
-import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
-import { readBoardServerInfo } from "../dist/board/store/index.js";
-import { startBoardBackground, stopBoard } from "../dist/board/lifecycle/index.js";
+} from "@herdr-bots/board/runner";
+import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
+import { readBoardServerInfo } from "@herdr-bots/board/store";
+import { startBoardBackground, stopBoard } from "@herdr-bots/board/lifecycle";
 import { installFakeHc } from "./support/fake-hc.mjs";
 
-const BIN = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "bots.mjs");
+const BIN = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "board.mjs");
 
 function fixture(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), "hb-herdr-tab-"));
@@ -38,17 +38,6 @@ function cleanEnv(base: NodeJS.ProcessEnv = process.env, path?: string): NodeJS.
   if (isolatedBoardPort) env.BOTS_BOARD_PORT = isolatedBoardPort;
   if (path !== undefined) env.PATH = path;
   return env;
-}
-
-function cliRun(args: string[], cwd: string, env: NodeJS.ProcessEnv) {
-  return new Promise<{ status: number | null; stdout: string; stderr: string }>((resolvePromise) => {
-    const child = spawn(process.execPath, [BIN, ...args], { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
-    let stdout = "";
-    let stderr = "";
-    child.stdout.on("data", chunk => { stdout += chunk; });
-    child.stderr.on("data", chunk => { stderr += chunk; });
-    child.on("close", status => resolvePromise({ status, stdout, stderr }));
-  });
 }
 
 async function withProcessEnv<T>(patch: Record<string, string | undefined>, fn: () => T | Promise<T>): Promise<T> {
@@ -278,9 +267,7 @@ test("plain terminals without herdr.tab keep the board mount and resolve reports
   const tabEnv = { ...fakeEnv, HC_TERMINAL_ID: tabId };
   const before = fake.readState().terminals;
   fake.clearLogs();
-  const res = await cliRun(["resolve", "echoer", "--home", home, "--cwd", home, "--json"], home, tabEnv);
-  assert.equal(res.status, 0, res.stderr);
-  const plan = JSON.parse(res.stdout);
+  const plan = await buildLaunchPlan("echoer", { homeOpts: home, cwd: home, env: tabEnv });
   assert.equal(plan.board.enabled, true);
   assert.equal(plan.board.action, "reuse");
   assert.equal(plan.board.mount, "agent");
@@ -293,34 +280,24 @@ test("plain terminals without herdr.tab keep the board mount and resolve reports
   assert.equal(fake.logs().some(entry => entry.cmd === "run"), false);
   assert.equal(readBoardServerInfo(home)?.pid, started.pid);
 
-  const text = await cliRun(["resolve", "echoer", "--home", home, "--cwd", home], home, tabEnv);
-  assert.equal(text.status, 0, text.stderr);
-  assert.match(text.stdout, /parent=t-tab1 \(preserved\)/);
-  assert.match(text.stdout, /attach=off/);
-  assert.match(text.stdout, /mount=agent/);
-  assert.doesNotMatch(text.stdout, /board-parent=|link=/);
-
   mkdirSync(join(home, ".herdr-bots", "teams", "crew"), { recursive: true });
   writeFileSync(join(home, ".herdr-bots", "teams", "crew", "team.jsonc"), JSON.stringify({
     leader: "leader", roles: { leader: { bot: "echoer", spawn: [] } },
   }));
-  const teamRes = await cliRun(["team", "resolve", "crew", "--home", home, "--cwd", home, "--json"], home, tabEnv);
-  assert.equal(teamRes.status, 0, teamRes.stderr);
-  const teamPlan = JSON.parse(teamRes.stdout);
+  const teamPlan = await buildLaunchPlan("", { homeOpts: home, cwd: home, team: "crew", env: tabEnv });
   assert.equal(teamPlan.board.mount, "agent");
   assert.equal(teamPlan.board.parent, tabId);
   assert.equal(teamPlan.board.attach, false);
   assertMountPreview(teamPlan.board);
 
-  const teamText = await cliRun(["team", "resolve", "crew", "--all", "--home", home, "--cwd", home, "--board"], home, fakeEnv);
-  assert.equal(teamText.status, 0, teamText.stderr);
-  assert.match(teamText.stdout, /attach=hc attach --history 200 <id>/);
-  assert.match(teamText.stdout, /mount=board/);
-  assert.doesNotMatch(teamText.stdout, /board-parent=|link=/);
+  const plainTeam = await buildLaunchPlan("", { homeOpts: home, cwd: home, team: "crew", env: fakeEnv });
+  assert.equal(plainTeam.board.attachCommand, "hc attach --history 200 <id>");
+  assert.equal(plainTeam.board.mount, "board");
+  assertMountPreview(plainTeam.board);
   await stopBoard({ home, env: fakeEnv });
 });
 
-test("foreground bots board reports hcTerminal and SIGHUP cleans up and restores labels", async t => {
+test("foreground board reports hcTerminal and SIGHUP cleans up and restores labels", async t => {
   const { home, fake } = fixture(t);
   fake.update(state => {
     state.terminals.push({
@@ -329,7 +306,7 @@ test("foreground bots board reports hcTerminal and SIGHUP cleans up and restores
     });
   });
   const env = { ...fake.env(cleanEnv(process.env)), HC_TERMINAL_ID: "t-fgterm" };
-  const child = spawn(process.execPath, [BIN, "board", "start", "--home", home, "--port", "0", "--json"], {
+  const child = spawn(process.execPath, [BIN, "start", "--home", home, "--port", "0", "--json"], {
     cwd: home, env, stdio: ["ignore", "pipe", "pipe"],
   });
   let stdout = "";

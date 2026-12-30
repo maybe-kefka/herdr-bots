@@ -5,11 +5,9 @@ import { randomUUID } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PACKAGE_ROOT, resolveBotsPaths } from "../dist/workspace/paths.js";
-import { loadConfig } from "../dist/config/local-config.js";
-import { readJsoncFile } from "../dist/workspace/jsonc.js";
-import { editLaunch, launchOptions, saveConfig, validateNewLaunch } from "../dist/commands/config.js";
-import { launchEnvironment } from "../dist/config/launch-env.js";
+import { PACKAGE_ROOT, readJsoncFile, resolveBotsPaths } from "@herdr-bots/bots/workspace";
+import { launchEnvironment, loadConfig } from "@herdr-bots/bots/config";
+import { editLaunch, launchOptions, saveConfig, validateNewLaunch } from "@herdr-bots/cli/commands/config";
 
 function fixture(t: TestContext) {
   const home = mkdtempSync(join(tmpdir(), "hb launch-"));
@@ -315,7 +313,7 @@ for (const bg of [false, true]) test(`command, argv and private env reach the ${
     const fs = require("node:fs");
     const { execFileSync } = require("node:child_process");
     if (process.env.BOTS_CURRENT_BOT === "reader") {
-      const nested = execFileSync("bots", ["run", "coordinator", "--no-board"], { encoding: "utf8" });
+      const nested = execFileSync("bots", ["run", "coordinator"], { encoding: "utf8" });
       fs.writeFileSync(${JSON.stringify(evidence)}, JSON.stringify({
         value: process.env.HB_PRIVATE_EXAMPLE, args: process.argv.slice(3), nested,
         disabled: process.env.BOTS_NO_BOARD, inherited: process.env.bots_Task_Extra
@@ -332,7 +330,7 @@ for (const bg of [false, true]) test(`command, argv and private env reach the ${
   const launch = { cli: "probe", command: process.execPath };
   write({ defaults: { launch }, bots: { reader: { launch: { ...launch, env: { HB_PRIVATE_EXAMPLE: secret }, args } } } });
   const name = "hb-launch-" + randomUUID().slice(0, 8);
-  const flags = ["reader", "--cwd", home, "--no-board", ...(bg ? ["--bg", "--name", name] : [])];
+  const flags = ["reader", "--cwd", home, ...(bg ? ["--bg", "--name", name] : [])];
   const p = json("resolve", ...flags);
   assert.equal(p.cliCommand.cmd, process.execPath);
   assert.equal(JSON.stringify(p).includes(secret), false);
@@ -345,7 +343,7 @@ for (const bg of [false, true]) test(`command, argv and private env reach the ${
       assert.equal(res.exit_code, 0);
       assert.equal(execFileSync("hc", ["get", name], opts).includes(secret), false);
     }
-    assert.deepEqual(JSON.parse(readFileSync(evidence, "utf8")), { value: secret, args, nested: "unset", disabled: "1" });
+    assert.deepEqual(JSON.parse(readFileSync(evidence, "utf8")), { value: secret, args, nested: "unset" });
   } finally {
     if (bg) for (const action of ["kill", "rm"]) spawnSync("hc", [action, name], opts);
   }

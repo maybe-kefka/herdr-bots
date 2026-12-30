@@ -1,0 +1,171 @@
+{
+  "name": "@herdr-bots/board-ui",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/shared/api/client.d.ts",
+      "import": "./dist/shared/api/client.js"
+    },
+    "./app/providers/snapshot": {
+      "types": "./dist/app/providers/snapshot.d.ts",
+      "import": "./dist/app/providers/snapshot.js"
+    },
+    "./app/providers/sse": {
+      "types": "./dist/app/providers/sse.d.ts",
+      "import": "./dist/app/providers/sse.js"
+    },
+    "./app/providers/useTaskActivity": {
+      "types": "./dist/app/providers/useTaskActivity.d.ts",
+      "import": "./dist/app/providers/useTaskActivity.js"
+    },
+    "./app/ui/TaskDetailPage": {
+      "types": "./dist/app/ui/TaskDetailPage.d.ts",
+      "import": "./dist/app/ui/TaskDetailPage.js"
+    },
+    "./entities/ask-item/model": {
+      "types": "./dist/entities/ask-item/model.d.ts",
+      "import": "./dist/entities/ask-item/model.js"
+    },
+    "./entities/fs-tree/anchor": {
+      "types": "./dist/entities/fs-tree/anchor.d.ts",
+      "import": "./dist/entities/fs-tree/anchor.js"
+    },
+    "./entities/fs-tree/types": {
+      "types": "./dist/entities/fs-tree/types.d.ts",
+      "import": "./dist/entities/fs-tree/types.js"
+    },
+    "./entities/task/model": {
+      "types": "./dist/entities/task/model.d.ts",
+      "import": "./dist/entities/task/model.js"
+    },
+    "./entities/terminal/model": {
+      "types": "./dist/entities/terminal/model.d.ts",
+      "import": "./dist/entities/terminal/model.js"
+    },
+    "./entities/terminal/types": {
+      "types": "./dist/entities/terminal/types.d.ts",
+      "import": "./dist/entities/terminal/types.js"
+    },
+    "./entities/workspace-catalog/model": {
+      "types": "./dist/entities/workspace-catalog/model.d.ts",
+      "import": "./dist/entities/workspace-catalog/model.js"
+    },
+    "./entities/workspace-catalog/types": {
+      "types": "./dist/entities/workspace-catalog/types.d.ts",
+      "import": "./dist/entities/workspace-catalog/types.js"
+    },
+    "./features/fs-tree-browser/dir-cache": {
+      "types": "./dist/features/fs-tree-browser/dir-cache.d.ts",
+      "import": "./dist/features/fs-tree-browser/dir-cache.js"
+    },
+    "./features/fs-tree-browser/events": {
+      "types": "./dist/features/fs-tree-browser/events.d.ts",
+      "import": "./dist/features/fs-tree-browser/events.js"
+    },
+    "./features/fs-tree-browser/model": {
+      "types": "./dist/features/fs-tree-browser/model.d.ts",
+      "import": "./dist/features/fs-tree-browser/model.js"
+    },
+    "./features/fs-tree-browser/preview-cache": {
+      "types": "./dist/features/fs-tree-browser/preview-cache.d.ts",
+      "import": "./dist/features/fs-tree-browser/preview-cache.js"
+    },
+    "./features/fs-tree-browser/tree-navigation": {
+      "types": "./dist/features/fs-tree-browser/tree-navigation.d.ts",
+      "import": "./dist/features/fs-tree-browser/tree-navigation.js"
+    },
+    "./features/fs-tree-browser/ui-persistence": {
+      "types": "./dist/features/fs-tree-browser/ui-persistence.d.ts",
+      "import": "./dist/features/fs-tree-browser/ui-persistence.js"
+    },
+    "./features/fs-tree-browser/visible-tree": {
+      "types": "./dist/features/fs-tree-browser/visible-tree.d.ts",
+      "import": "./dist/features/fs-tree-browser/visible-tree.js"
+    },
+    "./features/fs-tree-context-menu/model": {
+      "types": "./dist/features/fs-tree-context-menu/model.d.ts",
+      "import": "./dist/features/fs-tree-context-menu/model.js"
+    },
+    "./features/quick-launch/model": {
+      "types": "./dist/features/quick-launch/model.d.ts",
+      "import": "./dist/features/quick-launch/model.js"
+    },
+    "./features/task-detail/floors": {
+      "types": "./dist/features/task-detail/floors.d.ts",
+      "import": "./dist/features/task-detail/floors.js"
+    },
+    "./features/task-detail/TaskAttachments": {
+      "types": "./dist/features/task-detail/TaskAttachments.d.ts",
+      "import": "./dist/features/task-detail/TaskAttachments.js"
+    },
+    "./features/terminal-interactive/cursor-options": {
+      "types": "./dist/features/terminal-interactive/cursor-options.d.ts",
+      "import": "./dist/features/terminal-interactive/cursor-options.js"
+    },
+    "./features/terminal-interactive/terminal-mode": {
+      "types": "./dist/features/terminal-interactive/terminal-mode.d.ts",
+      "import": "./dist/features/terminal-interactive/terminal-mode.js"
+    },
+    "./shared/api/endpoints": {
+      "types": "./dist/shared/api/endpoints.d.ts",
+      "import": "./dist/shared/api/endpoints.js"
+    },
+    "./shared/lib/file": {
+      "types": "./dist/shared/lib/file.d.ts",
+      "import": "./dist/shared/lib/file.js"
+    },
+    "./shared/lib/fs-stream": {
+      "types": "./dist/shared/lib/fs-stream.d.ts",
+      "import": "./dist/shared/lib/fs-stream.js"
+    },
+    "./shared/lib/hash": {
+      "types": "./dist/shared/lib/hash.d.ts",
+      "import": "./dist/shared/lib/hash.js"
+    },
+    "./shared/lib/lifecycle": {
+      "types": "./dist/shared/lib/lifecycle.d.ts",
+      "import": "./dist/shared/lib/lifecycle.js"
+    },
+    "./shared/lib/path": {
+      "types": "./dist/shared/lib/path.d.ts",
+      "import": "./dist/shared/lib/path.js"
+    },
+    "./shared/lib/sessions": {
+      "types": "./dist/shared/lib/sessions.d.ts",
+      "import": "./dist/shared/lib/sessions.js"
+    },
+    "./shared/lib/ui-persistence": {
+      "types": "./dist/shared/lib/ui-persistence.d.ts",
+      "import": "./dist/shared/lib/ui-persistence.js"
+    },
+    "./widgets/terminal-drawer/model": {
+      "types": "./dist/widgets/terminal-drawer/model.d.ts",
+      "import": "./dist/widgets/terminal-drawer/model.js"
+    },
+    "./shared/ui/markdown": {
+      "types": "./dist/shared/ui/markdown.d.ts",
+      "import": "./dist/shared/ui/markdown.js"
+    },
+    "./shared/lib/terminal-scroll": {
+      "types": "./dist/shared/lib/terminal-scroll.d.ts",
+      "import": "./dist/shared/lib/terminal-scroll.js"
+    },
+    "./shared/lib/terminal-tree": {
+      "types": "./dist/shared/lib/terminal-tree.d.ts",
+      "import": "./dist/shared/lib/terminal-tree.js"
+    },
+    "./shared/lib/terminal-stream": {
+      "types": "./dist/shared/lib/terminal-stream.d.ts",
+      "import": "./dist/shared/lib/terminal-stream.js"
+    },
+    "./entities/artifact/model": {
+      "types": "./dist/entities/artifact/model.d.ts",
+      "import": "./dist/entities/artifact/model.js"
+    }
+  },
+  "dependencies": {
+    "@herdr-bots/protocol": "0.1.0"
+  }
+}

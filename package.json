@@ -8,7 +8,6 @@
     "bots": "./skills/herdr-bots/scripts/bots.mjs"
   },
   "files": [
-    "dist/",
     "assets/",
     "docs/",
     "skills/",
@@ -16,7 +15,7 @@
     "README.en.md"
   ],
   "scripts": {
-    "build": "node ./scripts/clean-dist.mjs && node ./scripts/build-workspaces.mjs && tsc -p tsconfig.json && node ./scripts/bundle-skill.mjs",
+    "build": "node ./scripts/clean-dist.mjs && node ./scripts/build-workspaces.mjs && node ./scripts/bundle-skill.mjs",
     "bundle:skill": "node ./scripts/build-workspaces.mjs && node ./scripts/bundle-skill.mjs",
     "check:bundle": "node ./scripts/check-bundle.mjs",
     "hooks:install": "node ./scripts/install-hooks.mjs",
@@ -25,7 +24,7 @@
     "test": "npm run build && node ./scripts/run-tests.mjs",
     "test:only": "node ./scripts/run-tests.mjs",
     "bots": "node ./skills/herdr-bots/scripts/bots.mjs",
-    "board": "node ./skills/herdr-bots/scripts/bots.mjs board"
+    "board": "node ./skills/herdr-bots/scripts/board.mjs"
   },
   "engines": {
     "node": ">=22.19.0"

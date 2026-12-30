@@ -1,0 +1,86 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "herdr-bots team",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "leader",
+    "roles"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "供编辑器加载的离线 JSON Schema 路径，用于字段补全和格式校验。"
+    },
+    "description": {
+      "type": "string",
+      "description": "团队的用途简介，显示在 bots team ls 的列表中。"
+    },
+    "leader": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_-]*$",
+      "description": "启动团队时首先运行的角色，必须是 roles 中定义的角色名。"
+    },
+    "roles": {
+      "type": "object",
+      "description": "按角色名定义成员、权限、可派发的下级和团队技能。角色私有技能放在 roles/<role>/skills/<skill>/SKILL.md 自动发现，无需在清单中列出。所有角色都必须能从 leader 直接或间接派发。",
+      "propertyNames": {
+        "type": "string",
+        "description": "团队内唯一的角色名，用于 leader 和 spawn。",
+        "pattern": "^[a-z0-9][a-z0-9_-]*$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "description": "当前角色的 Bot 绑定和协作权限。",
+        "additionalProperties": false,
+        "required": [
+          "bot"
+        ],
+        "properties": {
+          "bot": {
+            "type": "string",
+            "pattern": "\\S",
+            "description": "承担该角色的 Bot。可填本地名称、别名:Bot 或工作区路径:Bot。"
+          },
+          "mode": {
+            "enum": [
+              "ro",
+              "rw"
+            ],
+            "description": "省略时沿用 Bot 权限。可将 rw 收窄为 ro，只读 Bot 保持 ro。"
+          },
+          "spawn": {
+            "type": "array",
+            "items": {
+              "description": "team.jsonc 中定义的一个下级角色名，或同工作区的子团队引用 team:<team-name>。",
+              "type": "string",
+              "pattern": "^(?:[a-z0-9][a-z0-9_-]*|team:[a-z0-9][a-z0-9_-]*)$"
+            },
+            "uniqueItems": true,
+            "description": "此角色可以直接派发的同级角色名或子团队引用（team:<name>）列表。省略或留空表示没有下级，且 Bot 自身的有效派发策略不能为 false/[]。"
+          },
+          "skills": {
+            "type": "array",
+            "items": {
+              "description": "teams/<team>/skills/ 下包含 SKILL.md 的子目录名（队内共享技能）。",
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9_-]*$"
+            },
+            "uniqueItems": true,
+            "description": "显式分配给此角色的共享团队技能目录名列表；角色私有技能放在 roles/<role>/skills/ 自动发现，无需列出。"
+          },
+          "tools": {
+            "type": "array",
+            "items": {
+              "description": "团队 tools/ 下的工具名，或受控在团队目录内的相对工具文件/目录路径（不能使用绝对路径或 ..）。",
+              "type": "string",
+              "minLength": 1
+            },
+            "uniqueItems": true,
+            "description": "分配给此角色的工具列表：按工具名选择团队 tools/ 中的工具，也可填写相对团队目录的受控路径。角色私有工具放在 roles/<role>/tools/ 自动发现，无需列出。省略该字段时只自动加载角色私有工具，不加载未点名的团队工具。"
+          }
+        }
+      }
+    }
+  }
+}

@@ -6,7 +6,7 @@ import { join } from "node:path";
 import type { TestContext } from "node:test";
 
 const root = join(import.meta.dirname, "../..");
-const cli = join(root, "skills/herdr-bots/scripts/bots.mjs");
+const scripts = join(root, "skills/herdr-bots/scripts");
 const preload = new URL("./curator-processes.mjs", import.meta.url).href;
 
 // Windows can require elevated privileges for file symlinks. Both link types must be rejected.
@@ -35,6 +35,7 @@ export function workspace(t: TestContext) {
   };
   type Invocation = { overrides: NodeJS.ProcessEnv, status: number, input?: string };
   function invoke(args: string[], { overrides, status, input }: Invocation) {
+    const cli = join(scripts, args[0] === "task" ? "board.mjs" : "bots.mjs");
     const result = spawnSync(process.execPath, ["--import", preload, cli, ...args, "--home", home, "--json"], {
       encoding: "utf8", cwd: home, timeout: 15_000, input, env: { ...env, ...overrides },
     });

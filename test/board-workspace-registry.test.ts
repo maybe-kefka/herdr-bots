@@ -4,15 +4,14 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { resolveBoardConfig, loadConfig } from "../dist/config/local-config.js";
-import { resolveBoardSettings } from "../dist/config/board-config.js";
-import { createBoardServer, type BoardServerController } from "../dist/board/server/index.js";
-import { setupHome } from "../dist/runner/index.js";
-import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
+import { loadConfig, resolveBoardConfig, resolveBoardSettings } from "@herdr-bots/board/config";
+import { createBoardServer } from "@herdr-bots/board/server";
+import { setupHome } from "@herdr-bots/board/runner";
+import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
 import { installFakeHc } from "./support/fake-hc.mjs";
 import { createOfflineUi, sleep, waitFor } from "./support/offline-ui-harness.mjs";
 
-const BIN = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "bots.mjs");
+const BIN = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "board.mjs");
 
 interface WorkspaceEntry {
   path: string;
@@ -357,7 +356,7 @@ test("packaged CLI starts with board.defaultWorkspace and status mirrors API cha
   const env = fake.env(cleanEnv(process.env));
   try {
     const started = await new Promise<{ status: number | null; stdout: string; stderr: string }>((resolvePromise) => {
-      const child = spawn(process.execPath, [BIN, "board", "start", "--home", home, "--bg", "--json"], {
+      const child = spawn(process.execPath, [BIN, "start", "--home", home, "--bg", "--json"], {
         cwd: home, env, stdio: ["ignore", "pipe", "pipe"],
       });
       let stdout = "";
@@ -374,7 +373,7 @@ test("packaged CLI starts with board.defaultWorkspace and status mirrors API cha
     assert.ok((report.workspaces as string[]).includes(home));
     assert.ok((report.workspaces as string[]).includes(second));
 
-    const status = runCli(["board", "status", "--home", home, "--json"], home, env);
+    const status = runCli(["status", "--home", home, "--json"], home, env);
     assert.equal(status.status, 0, status.stderr);
     const statusReport = JSON.parse(status.stdout) as Record<string, unknown>;
     assert.equal(statusReport.defaultWorkspace, second);
@@ -391,18 +390,18 @@ test("packaged CLI starts with board.defaultWorkspace and status mirrors API cha
     });
     assert.equal(mutate.status, 200, await mutate.clone().text());
 
-    const after = runCli(["board", "status", "--home", home, "--json"], home, env);
+    const after = runCli(["status", "--home", home, "--json"], home, env);
     assert.equal(after.status, 0, after.stderr);
     const afterReport = JSON.parse(after.stdout) as Record<string, unknown>;
     assert.equal(afterReport.defaultWorkspace, home);
     assert.equal(afterReport.defaultWorkspaceSource, "board");
   } finally {
-    runCli(["board", "stop", "--home", home, "--json"], home, env);
+    runCli(["stop", "--home", home, "--json"], home, env);
   }
 });
 
 test("sidebar workspace manager exposes add, set-default and remove controls wired to the API", () => {
-  const uiRoot = join(PACKAGE_ROOT, "src", "board-ui");
+  const uiRoot = join(PACKAGE_ROOT, "packages", "board-ui", "src");
   const sidebar = readFileSync(join(uiRoot, "widgets", "sidebar", "Sidebar.tsx"), "utf8");
   const app = readFileSync(join(uiRoot, "app", "App.tsx"), "utf8");
   const endpoints = readFileSync(join(uiRoot, "shared", "api", "endpoints.ts"), "utf8");

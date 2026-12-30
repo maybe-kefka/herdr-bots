@@ -7,13 +7,13 @@ import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { boardBridge } from "../dist/board/store/board-client.js";
-import { discoverCommandBoard } from "../dist/board/store/command-board.js";
+import { boardBridge } from "@herdr-bots/board/store/board-client";
+import { discoverCommandBoard } from "@herdr-bots/board/store/command-board";
 import { cleanEnv, fixture, startController } from "./support/board-server.ts";
 import { installFakeHc } from "./support/fake-hc.mjs";
 import { writeBot } from "./support/task-handoff.ts";
 
-const cli = fileURLToPath(new URL("../skills/herdr-bots/scripts/bots.mjs", import.meta.url));
+const cli = fileURLToPath(new URL("../skills/herdr-bots/scripts/board.mjs", import.meta.url));
 
 function workspace(t: TestContext) {
   const { home, root } = fixture(t);
@@ -57,7 +57,7 @@ test("Ask skips discovery for --no-board, inherited opt-out and disabled workspa
   const ask = (...flags: string[]) => json("ask", "--title", "Question", ...flags);
   const disabled = await ask("--no-board");
   assert.equal(disabled.url, null);
-  assert.match(disabled.guidance, /bots inbox reply/);
+  assert.match(disabled.guidance, /board inbox reply/);
   assert.doesNotMatch(disabled.guidance, /start/i);
   env.BOTS_NO_BOARD = "1";
   assert.equal((await ask()).boardRunning, false);

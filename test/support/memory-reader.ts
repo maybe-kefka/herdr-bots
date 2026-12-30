@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import type { LaunchPlan } from "../../dist/types.js";
-import { PACKAGE_ROOT } from "../../dist/workspace/paths.js";
+import type { LaunchPlan } from "@herdr-bots/bots/types";
+import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
 
 const bin = join(PACKAGE_ROOT, "skills/herdr-bots/scripts/bots.mjs");
 

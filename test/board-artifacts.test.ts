@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, closeSync, existsSync, ftruncateSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, ftruncateSync, mkdirSync, mkdtempSync, openSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -8,14 +8,14 @@ import test, { type TestContext } from "node:test";
 import {
   ARTIFACT_MAX_FILE_BYTES, addArtifact, artifactToView, listArtifacts, readArtifact, readArtifactEntries,
   readArtifactText, removeArtifact,
-} from "../dist/board/store/index.js";
-import { createBoardServer } from "../dist/board/server/index.js";
-import { setupHome } from "../dist/runner/index.js";
-import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
-import { createSnapshotFenceState, reconcileArtifactsSnapshot } from "../dist/board-ui/app/providers/snapshot.js";
-import { artifactHash, parseHashParam } from "../dist/board-ui/shared/lib/hash.js";
+} from "@herdr-bots/board/store";
+import { createBoardServer } from "@herdr-bots/board/server";
+import { setupHome } from "@herdr-bots/board/runner";
+import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
+import { createSnapshotFenceState, reconcileArtifactsSnapshot } from "@herdr-bots/board-ui/app/providers/snapshot";
+import { artifactHash, parseHashParam } from "@herdr-bots/board-ui/shared/lib/hash";
 
-const BIN = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "bots.mjs");
+const BIN = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "board.mjs");
 
 function fixture(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), "hb-board-artifacts-"));
@@ -191,7 +191,7 @@ test("artifact store keeps atomic 0600 metadata, 0700 dir, idempotent --name upd
   assert.ok(ARTIFACT_MAX_FILE_BYTES > 1024 * 1024);
 });
 
-test("bots artifact CLI and bots ask --artifact share workspace validation and JSON output", async t => {
+test("board artifact CLI and board ask --artifact share workspace validation and JSON output", async t => {
   const { root, home } = fixture(t);
   const proto = join(root, "proto");
   mkdirSync(proto);

@@ -1,0 +1,6 @@
+{
+  "booleanSettings": ["board"],
+  "sections": {
+    "board": ["host", "port", "publicUrl", "defaultWorkspace"]
+  }
+}

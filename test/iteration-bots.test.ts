@@ -4,7 +4,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, 
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import test, { type TestContext } from "node:test";
-import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
+import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
 import { assertMemoryReader } from "./support/memory-reader.ts";
 
 const workspace = join(PACKAGE_ROOT, ".herdr-bots");
@@ -48,6 +48,23 @@ test("iteration role instructions and shared contracts have valid relative links
       }
     }
   }
+});
+
+test("iteration leaders use Board for bound work and bots for ordinary delegation", () => {
+  const guide = (path: string) => readFileSync(join(team, path), "utf8");
+  const protocol = "skills/iteration-protocol/references";
+  const lifecycle = guide(`${protocol}/lifecycle.md`);
+  for (const text of [guide("roles/leader/AGENTS.md"), guide(`${protocol}/blocked.md`), lifecycle]) {
+    assert.doesNotMatch(text, /\bbots ask\b/);
+    assert.match(text, /\bboard ask\b/);
+    assert.match(text, /\bbots reply\b/);
+  }
+  for (const text of [lifecycle, guide("roles/leader/skills/iteration-coordination/SKILL.md")]) {
+    assert.match(text, /board reply --result/);
+    assert.match(text, /bots reply --result/);
+  }
+  assert.match(lifecycle, /bots send <owner>/);
+  assert.match(lifecycle, /bots close <target/);
 });
 
 test("standalone CLI plans one writer and two separate single-axis review tasks", t => {

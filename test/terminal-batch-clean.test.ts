@@ -3,11 +3,11 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { createBoardServer } from "../dist/board/server/index.js";
-import { HcRequestError } from "../dist/board/hc/index.js";
-import { createBatchCleanAdapter } from "../dist/board/server/terminal-batch-adapter.js";
-import { runBatchClean } from "../dist/board/server/terminal-batch.js";
-import { setupHome } from "../dist/runner/index.js";
+import { createBoardServer } from "@herdr-bots/board/server";
+import { HcRequestError } from "@herdr-bots/hc";
+import { createBatchCleanAdapter } from "@herdr-bots/board/server/terminal-batch-adapter";
+import { runBatchClean } from "@herdr-bots/board/server/terminal-batch";
+import { setupHome } from "@herdr-bots/board/runner";
 import { installFakeHc } from "./support/fake-hc.mjs";
 
 function fixture(t: TestContext) {

@@ -4,12 +4,12 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type TestContext } from "node:test";
-import { createBoardServer, type BoardServerController } from "../../dist/board/server/index.js";
-import { setupHome } from "../../dist/runner/index.js";
-import { PACKAGE_ROOT } from "../../dist/workspace/paths.js";
+import { createBoardServer, type BoardServerController } from "@herdr-bots/board/server";
+import { setupHome } from "@herdr-bots/board/runner";
+import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
 import { installFakeHc } from "./fake-hc.mjs";
 
-const BIN = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "bots.mjs");
+const BIN = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "board.mjs");
 
 function cleanEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...base };

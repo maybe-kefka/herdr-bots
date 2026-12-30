@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
+import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
 import {
   FS_ROW_FLASH_MS,
   acceptDirResponse,
@@ -16,9 +16,9 @@ import {
   requestContext,
   switchHome,
   type VisibleTreeRow,
-} from "../dist/board-ui/features/fs-tree-browser/model.js";
-import type { FsTreeEntry } from "../dist/board-ui/entities/fs-tree/types.js";
-import { FS_TREE_ROW_HEIGHT } from "../dist/board-ui/entities/fs-tree/anchor.js";
+} from "@herdr-bots/board-ui/features/fs-tree-browser/model";
+import type { FsTreeEntry } from "@herdr-bots/board-ui/entities/fs-tree/types";
+import { FS_TREE_ROW_HEIGHT } from "@herdr-bots/board-ui/entities/fs-tree/anchor";
 import {
   DEFAULT_TREE_VIEWPORT_HEIGHT,
   VIRTUAL_ROW_THRESHOLD,
@@ -27,7 +27,7 @@ import {
   scrollTreeTo,
   virtualTreeSlice,
   visibleWindowRows,
-} from "../dist/board-ui/features/fs-tree-browser/visible-tree.js";
+} from "@herdr-bots/board-ui/features/fs-tree-browser/visible-tree";
 import {
   closeTreeContextMenu,
   createTreeNavigation,
@@ -36,7 +36,7 @@ import {
   reduceTreeKey,
   rowIndexForPath,
   selectTreeRow,
-} from "../dist/board-ui/features/fs-tree-browser/tree-navigation.js";
+} from "@herdr-bots/board-ui/features/fs-tree-browser/tree-navigation";
 
 const bundledDir = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "assets", "board");
 
@@ -421,7 +421,7 @@ test("reconciliation preserves valid selection and clears stale rows after updat
 });
 
 test("tree view ships virtual windowing, keyboard hooks, flash animation and menu styling", () => {
-  const cssSource = readFileSync(join(PACKAGE_ROOT, "src", "board-ui", "app", "styles", "index.css"), "utf8");
+  const cssSource = readFileSync(join(PACKAGE_ROOT, "packages", "board-ui", "src", "app", "styles", "index.css"), "utf8");
   const bundledJs = readFileSync(join(bundledDir, "app.js"), "utf8");
   const bundledCss = readFileSync(join(bundledDir, "styles.css"), "utf8");
 

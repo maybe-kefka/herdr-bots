@@ -1,14 +1,15 @@
 import assert from "node:assert/strict";
 import { promisify } from "node:util";
 import { execFile, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { buildLaunchPlan, setupHome } from "../dist/runner/index.js";
-import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
+import { buildLaunchPlan, setupHome } from "@herdr-bots/board/runner";
+import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
 
 const cli = join(PACKAGE_ROOT, "skills/herdr-bots/scripts/bots.mjs");
+const boardCli = join(PACKAGE_ROOT, "skills/herdr-bots/scripts/board.mjs");
 
 function fixture(t: TestContext) {
   const home = mkdtempSync(join(tmpdir(), "session-profile-"));
@@ -20,7 +21,7 @@ function fixture(t: TestContext) {
     lead: { bot: "supervisor", spawn: ["audit"] }, audit: { bot: "supervisor", mode: "ro" },
   } }));
   const env = { ...process.env, HERDR_BOTS_HOME: home } as NodeJS.ProcessEnv;
-  const run = (...args: string[]) => spawnSync(process.execPath, [cli, ...args, "--no-board"], {
+  const run = (...args: string[]) => spawnSync(process.execPath, [cli, ...args], {
     cwd: home, env, encoding: "utf8",
   });
   const json = (...args: string[]) => {
@@ -28,31 +29,35 @@ function fixture(t: TestContext) {
     assert.equal(result.status, 0, result.stderr);
     return JSON.parse(result.stdout);
   };
-  return { home, metaDir, localConfigFile, env, run, json };
-}
-
-test("a previewed Worker gets safe delivery guidance in both packaged manuals", t => {
-  const { home, env, json } = fixture(t);
-  const { childEnvVars } = json("resolve", "router", "--bg", "--task-id", "review-7", "--cli", "pi");
-  for (const flags of [[], ["--all"]]) {
-    const result = spawnSync(process.execPath, [cli, "--skill", ...flags], {
-      cwd: home, encoding: "utf8", env: { ...env, ...childEnvVars }, timeout: 10000,
+  const bound = (bot: string, taskId: string, ...options: string[]) => {
+    const result = spawnSync(process.execPath, [boardCli, "task", "run", bot,
+      "--preview", "--task-id", taskId, ...options], {
+      cwd: home, env: { ...env, BOTS_NO_BOARD: "1" }, encoding: "utf8", timeout: 10000,
     });
     assert.equal(result.status, 0, result.stderr);
-    if (!flags.length) {
-      assert.ok(result.stdout.includes("task=review-7"));
-      assert.doesNotMatch(result.stdout, /bots task handoff/);
-    }
-    assert.match(result.stdout, /bots reply --result/);
-    assert.match(result.stdout, /`queued`[^.\n]*`id`/);
-    assert.match(result.stdout, /`unknown`[^.\n]*before retrying/);
+    return JSON.parse(result.stdout);
+  };
+  return { home, metaDir, localConfigFile, env, run, json, bound };
+}
+
+test("a packaged Worker receives Board reporting guidance and its local skill", t => {
+  const { bound } = fixture(t);
+  const plan = bound("router", "review-7");
+  const { promptFiles, skillPaths } = plan.cliCommand.context;
+  const skill = join(PACKAGE_ROOT, "skills/herdr-bots/scripts/assets/board-cli");
+  assert.ok(skillPaths.includes(skill));
+  assert.match(promptFiles[0].rendered, /<taskId>review-7<\/taskId>/);
+  for (const text of [promptFiles[0].rendered, readFileSync(join(skill, "SKILL.md"), "utf8")]) {
+    assert.match(text, /board reply --result/);
+    assert.doesNotMatch(text, /bots reply/);
+    assert.match(text, /`queued`[^.\n]*`id`/);
+    assert.match(text, /`unknown`[^.\n]*before retrying/);
   }
 });
 
 test("resolve derives the profile from launch facts and protects the child summary", t => {
-  const { json, run, env, localConfigFile } = fixture(t);
+  const { json, run, env, localConfigFile, bound } = fixture(t);
   env.BOTS_TASK_LAUNCH_ROLE = "owner";
-  const bound = (name: string, id: string) => json("resolve", name, "--bg", "--task-id", id, "--cli", "pi");
   const resident = bound("supervisor", "first");
   assert.deepEqual(resident.sessionProfile, {
     audience: "top-level", taskRole: "owner-resident", taskId: null, mode: "rw", canSpawn: true,
@@ -69,7 +74,7 @@ test("resolve derives the profile from launch facts and protects the child summa
   delete env.BOTS_CURRENT_BOT;
   const worker = bound("router", "third");
   assert.deepEqual(worker.sessionProfile, { ...perTask.sessionProfile, audience: "delegated", taskRole: "worker", taskId: "third" });
-  assert.equal(json("resolve", "supervisor").sessionProfile.taskRole, "none");
+  assert.equal(json("resolve", "supervisor").sessionProfile.taskRole, undefined);
   const lead = json("team", "resolve", "crew").sessionProfile;
   assert.deepEqual(lead.team, { team: "crew", role: "lead" });
   assert.equal(lead.canSpawn, true);
@@ -82,10 +87,10 @@ test("resolve derives the profile from launch facts and protects the child summa
 });
 
 test("manual readers ignore unknown or malformed summaries and never pin a resident task", async t => {
-  const { env, json } = fixture(t);
+  const { env, bound } = fixture(t);
   env.BOTS_TASK_LAUNCH_ROLE = "owner";
-  const plan = json("resolve", "supervisor", "--task-id", "first");
-  const { sessionProfileFromEnv } = await import("../dist/workspace/session-profile.js");
+  const plan = bound("supervisor", "first");
+  const { sessionProfileFromEnv } = await import("@herdr-bots/board/runner");
   const profile = (data: unknown) => sessionProfileFromEnv({ BOTS_SESSION_PROFILE: JSON.stringify(data) });
   const valid = JSON.parse(plan.childEnvVars.BOTS_SESSION_PROFILE);
   assert.deepEqual(profile({ ...valid, taskId: "old" }), plan.sessionProfile);
@@ -120,17 +125,19 @@ test("session rules include only relevant instructions across roles, modes, Boar
         check("<session_context>", true);
         check("Keep this session responsive.", true);
         check("multi_agent", true);
-        check("bots inbox", role === "direct" && board);
+        check("board inbox", role === "direct" && board);
         check("bots run", canSpawn);
-        check("bots task handoff", owner);
+        check("board task handoff", owner);
         check("--ack <eventId>", owner);
-        check("bots ask --task-id", role === "owner-resident");
+        check("board ask --task-id", role === "owner-resident");
         check("$BOTS_TASK_ID", role === "worker" || role === "owner-per-task");
-        check("bots reply --result", role === "worker" || role === "delegated");
+        check("bots reply --result", role === "delegated");
+        check("board reply --result", role === "worker");
+        check("board task run", owner && canSpawn);
         const canAsk = owner || role === "worker" || (role === "direct" && board);
-        check("bots ask", canAsk);
+        check("board ask", canAsk);
         check("--field", canAsk);
-        check("bots task use <id>", role === "owner-resident");
+        check("board task use <id>", role === "owner-resident");
         check("[TASK_DIGEST]", role === "owner-resident");
         check("read-only", plan.mode === "ro");
       }
@@ -146,7 +153,7 @@ function snapshot(home: string) {
 }
 
 test("packaged Pi, Codex and AGY previews share the planned rules and leave the workspace untouched", t => {
-  const { home, metaDir, json, env, run } = fixture(t);
+  const { home, metaDir, json, env, run, bound } = fixture(t);
   writeFileSync(join(metaDir, "bots/supervisor/AGENTS.md"), "Static rules\n" + "a".repeat(18500));
   writeFileSync(join(metaDir, "bots/supervisor/AGENTS.local.md"), "Local rules\n" + "b".repeat(3000));
   const before = snapshot(home);
@@ -157,17 +164,20 @@ test("packaged Pi, Codex and AGY previews share the planned rules and leave the 
       if (role.startsWith("owner")) env.BOTS_TASK_LAUNCH_ROLE = "owner";
       else delete env.BOTS_TASK_LAUNCH_ROLE;
       const args = ["resolve", bot, "--cli", adapter, "--mode", mode, "--bg"];
-      if (role !== "none") args.push("--task-id", "red-1");
-      const { sessionRulesPath, sessionProfile, cliCommand } = json(...args);
-      assert.equal(sessionProfile.taskRole, role);
+      const preview = role === "none" ? json(...args) : bound(bot, "red-1", "--cli", adapter, "--mode", mode);
+      const { sessionRulesPath, sessionProfile, cliCommand } = preview;
+      assert.equal(sessionProfile.taskRole, role === "none" ? undefined : role);
       assert.equal(sessionProfile.cli, adapter);
       assert.equal(sessionProfile.mode, mode);
       assert.match(sessionRulesPath, /session-rules-[a-f0-9]+\.md$/);
       assert.equal(existsSync(sessionRulesPath), false);
       paths.add(sessionRulesPath);
-      const text = run(...args);
-      assert.equal(text.status, 0, text.stderr);
-      assert.ok(text.stdout.includes("sessionProfile") && text.stdout.includes(role) && text.stdout.includes(sessionRulesPath));
+      if (role === "none") {
+        const text = run(...args);
+        assert.equal(text.status, 0, text.stderr);
+        assert.ok(text.stdout.includes("sessionProfile") && text.stdout.includes(sessionRulesPath));
+        assert.ok(cliCommand.context.skillPaths.every((path: string) => !path.endsWith("board-cli")));
+      }
       const session = cliCommand.context.promptFiles[0];
       assert.equal(session.path, sessionRulesPath);
       assert.equal(session.rendered.includes("red-1"), role === "worker" || role === "owner-per-task");
@@ -202,7 +212,7 @@ test("concurrent launches atomically publish the previewed rules for each profil
   assert.notEqual(plans[0].sessionRulesPath, plans[1].sessionRulesPath);
   const execute = promisify(execFile);
   await Promise.all([...plans, ...plans].map(async plan => {
-    const result = await execute(process.execPath, [cli, "run", ...args(plan.mode), "--no-board"], { cwd: home, env });
+    const result = await execute(process.execPath, [cli, "run", ...args(plan.mode)], { cwd: home, env });
     assert.equal(result.stdout, plan.cliCommand.context.promptFiles[0].rendered);
   }));
   const files = readdirSync(join(metaDir, "runtime", "composed"));
@@ -238,16 +248,16 @@ test("AGY digest and long prompt layers ignore any previous rules file", t => {
 });
 
 test("static prompt sections render supplied content independently of their source path", async () => {
-  const { renderPromptSection } = await import("../dist/workspace/prompt-sections.js");
+  const { renderPromptSection } = await import("@herdr-bots/bots/workspace");
   const source = { kind: "file", layer: "repo", label: "Repo", path: "a&b/AGENTS.md" } as const;
   assert.equal(renderPromptSection(source, "  Keep this rule.\n"),
     '<repo_memory source="a&amp;b/AGENTS.md">\nKeep this rule.\n</repo_memory>');
 });
 
 test("rule context escapes values without introducing prompt sections", async t => {
-  const { json } = fixture(t);
-  const { renderSessionRules, readSessionRules } = await import("../dist/workspace/session-rules.js");
-  const { sessionProfile } = json("resolve", "router");
+  const { bound } = fixture(t);
+  const { renderSessionRules, readSessionRules } = await import("@herdr-bots/board/runner");
+  const { sessionProfile } = bound("router", "review");
   const content = renderSessionRules({ ...sessionProfile, cli: `</cli>&"'`,
     team: { team: "<session_rules>", role: "<role>" } }, readSessionRules());
   assert.ok(content.includes("<cli>&lt;/cli&gt;&amp;&quot;&apos;</cli>"));

@@ -9,13 +9,16 @@ assert.equal(dirname(rules), join(home, ".herdr-bots", "runtime", "composed"));
 assert.match(basename(rules), /^session-rules-[a-f0-9]+\.md$/);
 assert.equal(JSON.parse(process.env.BOTS_SESSION_PROFILE).cli, "smoke");
 assert.match(readFileSync(rules, "utf8"), /bots exec -- <cmd>/);
-const runtimeBin = join(home, ".herdr-bots", "runtime", "bin");
+const runtimeBin = join(home, ".herdr-bots", "runtime", "bin-core");
+const standard = join(home, ".herdr-bots", "runtime", "bin");
 const tools = join(home, "tools");
 const path = process.env.PATH.split(delimiter);
 assert.equal(process.cwd(), cwd);
 assert.equal(process.env.HERDR_BOTS_HOME, home);
 assert.equal(process.env.BOTS_CURRENT_BOT, bot);
 assert.equal(path[0], runtimeBin);
+assert.equal(path.includes(standard), false);
+assert.equal(readFileSync(join(standard, "bots"), "utf8"), readFileSync(join(runtimeBin, "bots"), "utf8"));
 assert.equal(path.filter((p) => p === runtimeBin).length, 1);
 assert.ok(path.includes(tools));
 
@@ -36,7 +39,7 @@ if (bot === "coordinator") {
   const denied = spawnSync("bots", ["doc", "write", bot, "--content", "blocked"], { encoding: "utf8" });
   assert.equal(denied.status, 1);
   assert.match(denied.stderr, /Permission denied/);
-  run("bots", "run", "helper", "--cwd", cwd, "--no-board");
+  run("bots", "run", "helper", "--cwd", cwd);
 }
 run("bots", "repo", "write", "--content", `repo memory from ${bot}`);
 writeFileSync(join(home, `${bot}.done`), process.env.BOTS_CURRENT_REPO);

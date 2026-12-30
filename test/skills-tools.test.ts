@@ -4,13 +4,12 @@ import { spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { renderComposedPrompt } from "../dist/adapters/index.js";
-import { materializeToolIndex } from "../dist/runner/prompt.js";
-import { initBot, runDoctor, setupHome } from "../dist/runner/index.js";
-import { PACKAGE_ROOT, resolveBotsPaths } from "../dist/workspace/paths.js";
-import { encodeRepoPath, resolveRepoContext, writeRepoDoc } from "../dist/workspace/repo-docs.js";
-import { initTeam } from "../dist/workspace/teams.js";
-import { applySchemaDefaults } from "../dist/tools/index.js";
+import { renderComposedPrompt } from "@herdr-bots/bots/adapters";
+import { initBot, materializeToolIndex, runDoctor, setupHome } from "@herdr-bots/bots/runner";
+import {
+  PACKAGE_ROOT, encodeRepoPath, initTeam, resolveBotsPaths, resolveRepoContext, writeRepoDoc,
+} from "@herdr-bots/bots/workspace";
+import { applySchemaDefaults } from "@herdr-bots/bots/tools";
 
 const SKILL_CLI = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "bots.mjs");
 const NODE_SKILL_SRC = join(PACKAGE_ROOT, "skills", "herdr-bots");
@@ -240,7 +239,7 @@ export default {
   assert.match(JSON.parse(roExplicitRun.stdout).error, /blocked in ro mode/);
   const noRepoEnv = { ...sessionEnv, BOTS_CURRENT_NO_REPO: "1" };
   assert.ok(!json(["tools", "ls"], { env: noRepoEnv }).some((tool: { name: string }) => tool.name === "repotool"));
-  const noRepoPlan = json(["resolve", "worker", "--home", home, "--cwd", repo, "--no-board", "--no-repo"], { env: baseEnv() });
+  const noRepoPlan = json(["resolve", "worker", "--home", home, "--cwd", repo, "--no-repo"], { env: baseEnv() });
   assert.equal(noRepoPlan.childEnvVars.BOTS_CURRENT_NO_REPO, "1");
   assert.ok(!noRepoPlan.tools.available.some((tool: { name: string }) => tool.name === "repotool"));
 
@@ -261,7 +260,7 @@ export default {
   assert.ok(existsSync(join(meta, "repos")));
 
   const repoRoot = repoCtx.repoRoot;
-  const nestedWithRepo = json(["resolve", "worker", "--home", home, "--cwd", repo, "--no-board"], {
+  const nestedWithRepo = json(["resolve", "worker", "--home", home, "--cwd", repo], {
     env: { ...baseEnv(), HERDR_BOTS_HOME: home, BOTS_CURRENT_BOT: "other", BOTS_CURRENT_MODE: "rw", BOTS_CURRENT_NO_REPO: "1", BOTS_CURRENT_REPO: "/stale/repo" },
   });
   assert.equal(nestedWithRepo.childEnvVars.BOTS_CURRENT_NO_REPO, "0");
@@ -284,7 +283,7 @@ export default {
   assert.ok(childToolsWithRepo.some((t: { name: string }) => t.name === "repotool"));
 
   const insideBotsHome = join(home, ".herdr-bots");
-  const nestedNoRepo = json(["resolve", "worker", "--home", home, "--cwd", insideBotsHome, "--no-board"], {
+  const nestedNoRepo = json(["resolve", "worker", "--home", home, "--cwd", insideBotsHome], {
     env: { ...baseEnv(), HERDR_BOTS_HOME: home, BOTS_CURRENT_REPO: repoRoot, BOTS_CURRENT_NO_REPO: "0" },
   });
   assert.equal(nestedNoRepo.childEnvVars.BOTS_CURRENT_REPO, "");
@@ -421,7 +420,7 @@ test("config validation, offline tool.d.ts refresh, resolve preview and doctor t
     [{ roles: { "crew/leader": { tools: { bot: "yes" } } } }, /tools\.bot/],
   ] as const) {
     writeConfig(config);
-    const res = bots(["resolve", "worker", "--home", home, "--cwd", repo, "--no-board"], { env: baseEnv() });
+    const res = bots(["resolve", "worker", "--home", home, "--cwd", repo], { env: baseEnv() });
     assert.equal(res.status, 1);
     assert.match(res.stderr, field);
   }
@@ -429,7 +428,7 @@ test("config validation, offline tool.d.ts refresh, resolve preview and doctor t
 
   for (const badTools of ["read", ["bad name"]]) {
     writeFileSync(join(botDir, "bot.jsonc"), JSON.stringify({ mode: "rw", tools: badTools }));
-    const res = bots(["resolve", "worker", "--home", home, "--cwd", repo, "--no-board"], { env: baseEnv() });
+    const res = bots(["resolve", "worker", "--home", home, "--cwd", repo], { env: baseEnv() });
     assert.equal(res.status, 1);
     assert.match(res.stderr, /Invalid tools/);
   }
@@ -437,14 +436,14 @@ test("config validation, offline tool.d.ts refresh, resolve preview and doctor t
   writeTool(outsideTool, "export default { name: \"outside_bot\", description: \"Outside\", mode: \"ro\", inputSchema: { type: \"object\" }, run: () => 1 };\n");
   for (const badPath of [outsideTool, "../../../../outside-tool.mjs"]) {
     writeFileSync(join(botDir, "bot.jsonc"), JSON.stringify({ mode: "rw", tools: [badPath] }));
-    const res = bots(["resolve", "worker", "--home", home, "--cwd", repo, "--no-board"], { env: baseEnv() });
+    const res = bots(["resolve", "worker", "--home", home, "--cwd", repo], { env: baseEnv() });
     assert.equal(res.status, 1);
     assert.match(res.stderr, /relative|escapes/);
   }
   mkdirSync(join(botDir, "extra"), { recursive: true });
   symlinkSync(outsideTool, join(botDir, "extra", "escape.mjs"));
   writeFileSync(join(botDir, "bot.jsonc"), JSON.stringify({ mode: "rw", tools: ["extra/escape.mjs"] }));
-  const symlinkBotRes = bots(["resolve", "worker", "--home", home, "--cwd", repo, "--no-board"], { env: baseEnv() });
+  const symlinkBotRes = bots(["resolve", "worker", "--home", home, "--cwd", repo], { env: baseEnv() });
   assert.equal(symlinkBotRes.status, 1);
   assert.match(symlinkBotRes.stderr, /symlink|escapes/);
   rmSync(join(botDir, "extra", "escape.mjs"));
@@ -452,12 +451,12 @@ test("config validation, offline tool.d.ts refresh, resolve preview and doctor t
 
   const toolTypes = join(meta, "runtime", "types", "tool.d.ts");
   assert.equal(existsSync(toolTypes), true);
-  assert.equal(readFileSync(toolTypes, "utf8"), readFileSync(join(PACKAGE_ROOT, "assets", "types", "tool.d.ts"), "utf8"));
+  assert.equal(readFileSync(toolTypes, "utf8"), readFileSync(join(NODE_SKILL_SRC, "scripts/assets/core/types/tool.d.ts"), "utf8"));
   writeFileSync(toolTypes, "stale");
   setupHome({ homeDir: home });
-  assert.equal(readFileSync(toolTypes, "utf8"), readFileSync(join(PACKAGE_ROOT, "assets", "types", "tool.d.ts"), "utf8"));
+  assert.equal(readFileSync(toolTypes, "utf8"), readFileSync(join(NODE_SKILL_SRC, "scripts/assets/core/types/tool.d.ts"), "utf8"));
 
-  const preview = json(["resolve", "worker", "--home", home, "--cwd", repo, "--no-board", "--mode", "ro"], { env: baseEnv() });
+  const preview = json(["resolve", "worker", "--home", home, "--cwd", repo, "--mode", "ro"], { env: baseEnv() });
   assert.equal(preview.mode, "ro");
   assert.deepEqual(preview.tools.available.map((tool: { name: string }) => tool.name), ["echo"]);
   assert.equal(preview.tools.blocked.find((tool: { name: string }) => tool.name === "write").mode, "rw");
@@ -473,24 +472,24 @@ test("config validation, offline tool.d.ts refresh, resolve preview and doctor t
   assert.match(toolIndexText, /echo/);
   assert.doesNotMatch(toolIndexText, /inputSchema|properties/);
 
-  const piPlan = json(["resolve", "worker", "--home", home, "--cwd", repo, "--no-board", "--cli", "pi"], { env: baseEnv() });
+  const piPlan = json(["resolve", "worker", "--home", home, "--cwd", repo, "--cli", "pi"], { env: baseEnv() });
   assert.equal(piPlan.cliCommand.args.filter((arg: string) => arg === "--append-system-prompt").length, 3);
   assert.ok(piPlan.cliCommand.context.skillPaths.includes(join(botDir, "skills")));
-  const codexPlan = json(["resolve", "worker", "--home", home, "--cwd", repo, "--no-board", "--cli", "codex"], { env: baseEnv() });
+  const codexPlan = json(["resolve", "worker", "--home", home, "--cwd", repo, "--cli", "codex"], { env: baseEnv() });
   const codexRendered = renderComposedPrompt(codexPlan.cliCommand.composedPrompt);
   assert.match(codexRendered, /<available_skills>/);
   assert.match(codexRendered, /bots skills read <name>/);
   assert.match(codexRendered, /<available_tools>/);
   assert.match(codexRendered, /echo/);
   assert.match(codexRendered, /bots tools show <name>/);
-  const agyPlan = json(["resolve", "worker", "--home", home, "--cwd", repo, "--no-board", "--cli", "agy"], { env: baseEnv() });
+  const agyPlan = json(["resolve", "worker", "--home", home, "--cwd", repo, "--cli", "agy"], { env: baseEnv() });
   assert.match(renderComposedPrompt(agyPlan.cliCommand.composedPrompt), /<available_tools>/);
 
   initBot("plain", { homeOpts: home, callerCwd: home, mode: "ro", local: true });
-  const plainPlan = json(["resolve", "plain", "--home", home, "--cwd", repo, "--no-board", "--cli", "codex"], { env: baseEnv() });
+  const plainPlan = json(["resolve", "plain", "--home", home, "--cwd", repo, "--cli", "codex"], { env: baseEnv() });
   const plainRendered = renderComposedPrompt(plainPlan.cliCommand.composedPrompt);
   assert.doesNotMatch(plainRendered, /<available_tools>/);
-  const plainPi = json(["resolve", "plain", "--home", home, "--cwd", repo, "--no-board", "--cli", "pi"], { env: baseEnv() });
+  const plainPi = json(["resolve", "plain", "--home", home, "--cwd", repo, "--cli", "pi"], { env: baseEnv() });
   assert.equal(plainPi.cliCommand.args.filter((arg: string) => arg === "--append-system-prompt").length, 2);
 
   writeFileSync(join(botDir, "bot.jsonc"), JSON.stringify({ mode: "rw" }));
@@ -558,7 +557,7 @@ test("session mode default and relative peer identity match launch preview", t =
   const { root, home, repo, botDir, bots, json, writeConfig } = fixture(t);
   writeTool(join(botDir, "tools", "rw_tool.mjs"), "export default { name: \"rw_tool\", description: \"RW tool\", mode: \"rw\", inputSchema: { type: \"object\" }, run: () => \"rw-ok\" };\n");
   writeFileSync(join(botDir, "bot.jsonc"), JSON.stringify({ mode: "ro" }));
-  const plan = json(["resolve", "worker", "--home", home, "--cwd", repo, "--no-board", "--mode", "rw"], { env: baseEnv() });
+  const plan = json(["resolve", "worker", "--home", home, "--cwd", repo, "--mode", "rw"], { env: baseEnv() });
   assert.equal(plan.mode, "rw");
   assert.ok(plan.tools.available.some((tool: { name: string }) => tool.name === "rw_tool"));
   assert.equal(plan.childEnvVars.BOTS_CURRENT_MODE, "rw");
@@ -577,7 +576,7 @@ test("session mode default and relative peer identity match launch preview", t =
   mkdirSync(peerSkill, { recursive: true });
   writeFileSync(join(peerSkill, "SKILL.md"), "---\nname: peer-skill\ndescription: Peer skill\n---\n# Peer\n");
   writeTool(join(peerBot.dir, "tools", "peer_tool.mjs"), "export default { name: \"peer_tool\", description: \"Peer tool\", mode: \"ro\", inputSchema: { type: \"object\" }, run: () => \"peer\" };\n");
-  const peerPlan = json(["resolve", "../peer B:worker", "--home", home, "--no-board"], { env: baseEnv(), cwd: repo });
+  const peerPlan = json(["resolve", "../peer B:worker", "--home", home], { env: baseEnv(), cwd: repo });
   assert.equal(peerPlan.bot.dir, peerBot.dir);
   assert.equal(peerPlan.childEnvVars.BOTS_CURRENT_BOT, `${peer}:worker`);
   assert.equal(peerPlan.childEnvVars.BOTS_CURRENT_BOT_REF, "../peer B:worker");
@@ -593,7 +592,7 @@ test("session mode default and relative peer identity match launch preview", t =
     defaults: { launch: { cli: "pi" } },
     bots: { "../peer B:worker": { skills: { bot: false }, tools: { bot: false } } },
   });
-  const filteredPeerPlan = json(["resolve", "../peer B:worker", "--home", home, "--no-board"], { env: baseEnv(), cwd: repo });
+  const filteredPeerPlan = json(["resolve", "../peer B:worker", "--home", home], { env: baseEnv(), cwd: repo });
   assert.ok(!filteredPeerPlan.skills.some((skill: { name: string }) => skill.name === "peer-skill"));
   assert.ok(!filteredPeerPlan.tools.available.some((tool: { name: string }) => tool.name === "peer_tool"));
   const filteredChildEnv = { ...baseEnv(), ...filteredPeerPlan.childEnvVars };
@@ -616,7 +615,7 @@ test("session mode default and relative peer identity match launch preview", t =
   const nestedSkill = join(nestedBot.dir, "skills", "sub-skill");
   mkdirSync(nestedSkill, { recursive: true });
   writeFileSync(join(nestedSkill, "SKILL.md"), "---\nname: sub-skill\ndescription: Nested peer skill\n---\n# Sub\n");
-  const nestedPlan = json(["resolve", "sub/peer:worker", "--home", home, "--no-board"], { env: baseEnv(), cwd: repo });
+  const nestedPlan = json(["resolve", "sub/peer:worker", "--home", home], { env: baseEnv(), cwd: repo });
   assert.equal(nestedPlan.bot.dir, nestedBot.dir);
   assert.equal(nestedPlan.childEnvVars.BOTS_CURRENT_BOT, `${nestedPeer}:worker`);
   assert.equal(nestedPlan.childEnvVars.BOTS_CURRENT_BOT_REF, "sub/peer:worker");
@@ -689,7 +688,7 @@ writeFileSync(output, JSON.stringify(results));
   build: () => ({ args: [${JSON.stringify(probeScript)}, ${JSON.stringify(outputFile)}], rulesDelivered: true })
 };\n`);
   writeFileSync(join(home, ".herdr-bots", "config.local.jsonc"), JSON.stringify({ defaults: { launch: { cli: "stub" } } }));
-  const run = runCli(["run", "worker", "--home", home, "--cwd", external, "--no-board"], { cwd: root });
+  const run = runCli(["run", "worker", "--home", home, "--cwd", external], { cwd: root });
   assert.equal(run.status, 0, run.stderr);
   assert.equal(existsSync(outputFile), true);
   const results = JSON.parse(readFileSync(outputFile, "utf8"));

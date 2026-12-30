@@ -37,9 +37,10 @@ execFileSync(process.execPath, [resolve(modules, "typescript/bin/tsc"), "-b", ..
 const dist = resolve(root, "packages/bots/dist");
 if (existsSync(resolve(dist, "runner/setup.js"))) {
   const source = resolve(root, "assets");
+  cpSync(resolve(source, "bots-cli"), resolve(dist, "assets/bots-cli"), { recursive: true });
   const target = resolve(dist, "setup-assets");
   rmSync(target, { recursive: true, force: true });
-  const { assignmentTemplates } = await import("../packages/bots/dist/config/runtime-entries.js");
+  const { assignmentTemplates } = await import("@herdr-bots/bots/config");
   for (const name of assignmentTemplates) {
     cpSync(resolve(source, "templates", name), resolve(target, "templates", name), { recursive: true });
   }

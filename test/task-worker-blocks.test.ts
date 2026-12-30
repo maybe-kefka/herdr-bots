@@ -3,8 +3,8 @@ import test, { type TestContext } from "node:test";
 import {
   answerBoardItemEntry, bindTaskWorker, closeTaskWorker, createTaskAskEntry, createTaskRecord, doneTaskRecord,
   planHandoffTaskRecord, readTask, recordTaskWorkerReply, reopenTaskRecord, replyTaskRecord, resumeOwnerRecord, writeTask,
-} from "../dist/board/store/index.js";
-import { resolveTaskActor } from "../dist/board/shared/tasks.js";
+} from "@herdr-bots/board/store";
+import { resolveTaskActor } from "@herdr-bots/protocol/tasks";
 import { fixture } from "./support/task-workers.ts";
 
 function workerTask(t: TestContext) {

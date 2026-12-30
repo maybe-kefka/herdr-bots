@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { setupHome } from "../../dist/runner/index.js";
+import { setupHome } from "@herdr-bots/board/runner";
 import type { createOfflineUi } from "./offline-ui-harness.mjs";
 
 type Fixture = Awaited<ReturnType<typeof createOfflineUi>>;

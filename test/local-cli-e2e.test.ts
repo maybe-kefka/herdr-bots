@@ -8,8 +8,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
-import { encodeRepoPath } from "../dist/workspace/repo-docs.js";
+import { PACKAGE_ROOT, encodeRepoPath } from "@herdr-bots/bots/workspace";
 
 const skillSource = join(PACKAGE_ROOT, "skills", "herdr-bots");
 const hcProbe = spawnSync(process.platform === "win32" ? "where" : "which", ["hc"], { encoding: "utf8" });
@@ -187,7 +186,10 @@ test("setup keeps script discovery in the agent guide and leaves host scripts un
   assert.equal(existsSync(manifest), false);
   const guide = readFileSync(join(skill, "references/install-and-setup.md"), "utf8");
   const entryText = readFileSync(join(skill, "SKILL.md"), "utf8");
-  for (const text of [entryText, guide, cli("--skill")]) {
+  assert.match(entryText, /references\/install-and-setup\.md/);
+  assert.match(entryText, /explicit consent/);
+  assert.match(entryText, /scripts\/bots\.mjs setup .*--with-implementer/);
+  for (const text of [guide, cli("--skill")]) {
     for (const term of ["package.json", "scripts", "explicit consent", "npm run bots -- run implementer --cwd .", "--with-implementer"]) {
       assert.ok(text.includes(term), term);
     }
@@ -274,10 +276,10 @@ test("implementer launches with the caller CLI and dispatch plans address its di
     assert.ok(plan.hcCommand.args.includes("owner=t123"));
     assert.equal(existsSync(plan.sessionRulesPath), false);
     const rules = plan.cliCommand.context.promptFiles[0].rendered;
-    for (const marker of ["bots reply", "bots send", "[RESULT]", "[BLOCKED]"]) assert.ok(rules.includes(marker), marker);
-    assert.equal(rules.includes("bots close"), plan.sessionProfile.canSpawn);
+    for (const marker of ["bots reply --result", "bots reply --blocked", "[BLOCKED]"]) assert.ok(rules.includes(marker), marker);
+    assert.equal(rules.includes("bots run"), plan.sessionProfile.canSpawn);
   }
-  bots("run", "implementer", "--cwd", target, "--no-board");
+  bots("run", "implementer", "--cwd", target);
   assert.equal(readFileSync(join(home, "implementer.done"), "utf8"), target);
 });
 
@@ -324,17 +326,20 @@ test("coordinator setup installs workflow guidance and preserves workspace and p
   assert.equal(handoff.team, undefined);
   assert.ok(handoff.cliCommand.args.includes(shared));
   const delegated = handoff.cliCommand.context.promptFiles[0].rendered;
-  for (const marker of ["--bg --async", "--rm", "bots close", "bots reply", "bots send"]) {
+  for (const marker of ["--bg --async", "bots run", "bots reply --result", "bots reply --blocked"]) {
     assert.ok(delegated.includes(marker), marker);
   }
+  const manual = bots("--skill", "--all");
+  for (const marker of ["--rm", "bots close", "bots send", "[RESULT]"]) assert.ok(manual.includes(marker), marker);
   assert.equal(existsSync(personal), false);
   writeFileSync(shared, "Custom workspace workflow");
   writeFileSync(personal, "Private preference");
   bots("setup", "--with-coordinator");
-  const plan = JSON.parse(bots("resolve", "coordinator", "--cwd", home, "--board", "--json"));
+  const plan = JSON.parse(bots("resolve", "coordinator", "--cwd", home, "--json"));
   const [session, ...subjects] = plan.cliCommand.context.promptFiles;
   assert.match(session.rendered, /<session_context>/);
-  for (const marker of ["bots ask", "[BOARD_REPLY]", "bots inbox", "bots skills ls", "bots tools ls", "bots tools run"]) {
+  assert.doesNotMatch(session.rendered, /board (?:ask|inbox)|\[BOARD_REPLY\]/);
+  for (const marker of ["bots skills ls", "bots tools ls", "bots tools show"]) {
     assert.ok(session.rendered.includes(marker), marker);
   }
   assert.equal(existsSync(session.path), false);
@@ -344,19 +349,26 @@ test("coordinator setup installs workflow guidance and preserves workspace and p
 });
 
 test("local coord and its child use the caller's CLI and canonical memory in an external worktree", (t) => {
-  const { root, home, meta, bots, target, git, repoMemory } = smokeWorkspace(t);
+  const { root, home, meta, entry, bots, target, git, repoMemory } = smokeWorkspace(t);
   git("-c", "user.name=Smoke", "-c", "user.email=smoke@example.invalid", "commit", "--allow-empty", "-qm", "init");
   const worktree = join(root, "linked worktree");
   git("worktree", "add", "-q", "--detach", worktree);
   const runtime = join(meta, "runtime", "bin");
+  const sessionBin = join(meta, "runtime", "bin-core");
   const tracked = join(meta, "bots", "coordinator", "AGENTS.md");
   const original = readFileSync(tracked, "utf8");
   for (const args of [["resolve", "coordinator"], ["resolve", "helper", "--bg"]]) {
     const plan = JSON.parse(bots(...args, "--cwd", worktree, "--json"));
-    assert.equal(plan.childEnvVars.PATH.split(delimiter)[0], runtime);
+    const path = plan.childEnvVars.PATH.split(delimiter);
+    assert.equal(plan.botsEntry, entry);
+    assert.equal(path[0], sessionBin);
+    assert.equal(path.includes(runtime), false);
+    assert.equal(existsSync(sessionBin), false);
     assert.equal(existsSync(runtime), false);
   }
-  bots("run", "coordinator", "--cwd", worktree, "--no-board");
+  bots("run", "coordinator", "--cwd", worktree);
+  assert.equal(existsSync(join(runtime, "bots")), true);
+  assert.equal(readFileSync(join(runtime, "bots"), "utf8"), readFileSync(join(sessionBin, "bots"), "utf8"));
   for (const name of ["coordinator", "helper"]) {
     assert.equal(readFileSync(join(home, `${name}.done`), "utf8"), target);
   }
@@ -368,7 +380,7 @@ test("local coord and its child use the caller's CLI and canonical memory in an 
 
 test("direct Node entrypoint provides runtime bots without any project bin", (t) => {
   const { bots, meta, target, repoMemory } = smokeWorkspace(t);
-  bots("run", "helper", "--cwd", target, "--no-board");
+  bots("run", "helper", "--cwd", target);
   assert.equal(existsSync(join(meta, "bin")), false);
   assert.equal(existsSync(join(meta, "runtime", "bin", "bots")), true);
   assert.equal(readFileSync(repoMemory, "utf8"), "repo memory from helper");
@@ -422,7 +434,7 @@ for (const scenario of ["handoff", "blocked", "early exit", "silent success", "d
     const teamLaunch = scenario === "silent success";
     if (teamLaunch) bots("team", "init", "delivery", "--bot", "helper");
     const prefix = teamLaunch ? ["team"] : [];
-    const args = [teamLaunch ? "delivery" : "helper", "--cwd", target, "--bg", "--async", "--no-board", "--name", name, "--task", "check delivery",
+    const args = [teamLaunch ? "delivery" : "helper", "--cwd", target, "--bg", "--async", "--name", name, "--task", "check delivery",
       "--scope", "async-smoke"];
     if (scenario === "startup timeout") args.push("--blocked-timeout", "1");
     const ids = [name];
@@ -560,22 +572,22 @@ test("sync --bg task delivery initializes inbox_seq and --reply-to records a lab
   try {
     options.env.HC_TERMINAL_ID = owner.address;
     const rejected = spawnSync(process.execPath, [entry, "resolve", "helper", "--cwd", target,
-      "--no-board", "--reply-to", reply.address], options);
+      "--reply-to", reply.address], options);
     assert.equal(rejected.status, 1);
     assert.match(rejected.stderr, /--reply-to requires --bg/);
-    const preview = JSON.parse(bots("resolve", "helper", "--cwd", target, "--bg", "--no-board",
+    const preview = JSON.parse(bots("resolve", "helper", "--cwd", target, "--bg",
       "--reply-to", reply.address, "--task", "sync task body", "--json"));
     assert.equal(preview.replyTo, reply.address);
     assert.ok(preview.hcCommand.args.includes(`owner=${owner.address}`));
     assert.ok(preview.hcCommand.args.includes(`reply_to=${reply.address}`));
     assert.match(preview.taskEnvelope, new RegExp(`reply="hc send ${reply.address}"`));
-    const asyncPreview = JSON.parse(bots("resolve", "helper", "--cwd", target, "--bg", "--async", "--no-board",
+    const asyncPreview = JSON.parse(bots("resolve", "helper", "--cwd", target, "--bg", "--async",
       "--name", `hb-sync-async-${suffix}`, "--reply-to", reply.address, "--task", "async body", "--json"));
     assert.ok(asyncPreview.hcCommand.args.includes(`reply_to=${reply.address}`));
     assert.ok(asyncPreview.watcher.labels.includes(`owner=${owner.address}`));
     assert.equal(asyncPreview.replyTo, reply.address);
     assert.match(asyncPreview.taskEnvelope, new RegExp(`reply="hc send ${reply.address}"`));
-    bots("run", "helper", "--cwd", target, "--bg", "--no-board", "--name", name, "--scope", "sync-e2e",
+    bots("run", "helper", "--cwd", target, "--bg", "--name", name, "--scope", "sync-e2e",
       "--reply-to", reply.address, "--task", "sync task body");
     const delivered = JSON.parse(execFileSync("hc", ["get", name, "--json"], options));
     assert.equal(delivered.labels.owner, owner.address);
@@ -608,7 +620,7 @@ for (const team of [false, true]) {
     try {
       if (team) bots("team", "init", "smoke", "--bot", "helper");
       const command = team ? ["team", "run", "smoke"] : ["run", "helper"];
-      bots(...command, "--bg", "--cwd", target, "--no-board", "--name", name, "--scope", "smoke-bg");
+      bots(...command, "--bg", "--cwd", target, "--name", name, "--scope", "smoke-bg");
       launched = true;
       const result = JSON.parse(execFileSync("hc", ["wait", name, "--timeout", "20", "--json"], options));
       assert.equal(result.exit_code, 0, JSON.stringify(result));

@@ -3,11 +3,11 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
-import { cursorScrollTop, resolveFollowAfterScroll } from "../dist/board/shared/terminal-scroll.js";
+import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
+import { cursorScrollTop, resolveFollowAfterScroll } from "@herdr-bots/board-ui/shared/lib/terminal-scroll";
 
 const bundledDir = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "assets", "board");
-const boardUi = join(PACKAGE_ROOT, "src", "board-ui");
+const boardUi = join(PACKAGE_ROOT, "packages", "board-ui", "src");
 const readSource = (relativePath: string) => readFileSync(join(boardUi, relativePath), "utf8");
 const readBundledCss = () => readFileSync(join(bundledDir, "styles.css"), "utf8");
 const readBundledJs = () => readFileSync(join(bundledDir, "app.js"), "utf8");
@@ -43,17 +43,24 @@ test("board UI builds into the packaged offline static assets without old handwr
   const css = readBundledCss();
 
   assert.match(html, /<title>herdr-bots board<\/title>/);
-  assert.match(html, /href="\/styles\.css"/);
-  assert.match(html, /src="\/app\.js"/);
+  for (const [attr, file] of [["href", "styles.css"], ["src", "app.js"]]) {
+    const asset = Array.from(html.matchAll(new RegExp(`${attr}="([^"]+)"`, "g")), match => match[1])
+      .find(url => url.endsWith(file));
+    assert.equal(asset, `./${file}`);
+    for (const base of ["/", "/apps/board/"]) {
+      assert.equal(new URL(asset!, `https://example.org${base}`).pathname, base + file);
+    }
+  }
   assert.equal(/<script(?![^>]*src=)/.test(html), false, "index.html must not use inline scripts");
   assert.doesNotMatch(html, /(?:src|href)="https?:\/\//, "no external HTML resources");
   assert.doesNotMatch(css, /@import\s+url\(\s*["']?https?:/i, "no remote CSS imports");
   assert.doesNotMatch(css, /url\(\s*["']?https?:/i, "no remote CSS resources");
   assert.doesNotMatch(css, /\/home\/[^/\s]+\/|\/Users\/[^/\s]+\/|\/tmp\/|file:\/\//, "built CSS must not leak local absolute paths");
   assert.doesNotMatch(js, /\/home\/[^/\s]+\/|\/Users\/[^/\s]+\/|\/tmp\/|file:\/\//, "built JS must not leak local absolute paths");
+  assert.ok(js.includes("board artifact add"), "the artifact empty state points to the Board CLI");
 
   for (const marker of [
-    'new EventSource("/api/events")', "/api/terminals", "/api/terminals/read", "/api/terminals/kill",
+    "/api/events", "EventSource", "/api/terminals", "/api/terminals/read", "/api/terminals/kill",
     "/api/terminals/rm", "/api/terminals/interrupt", "/api/terminals/transcript", "/api/items/submit",
     "/api/items/file", "/api/items/deliver", "/api/workspaces",
     "hc attach ", "window.location.hash", "item=", "delivery_failed", "multiselect", "boolean",
@@ -214,7 +221,7 @@ test("board UI terminal drawer streams live ANSI output with true dimensions and
   const drawerSource = readSource("widgets/terminal-drawer/TerminalDrawer.tsx");
   const appSource = readSource("app/App.tsx");
 
-  assert.match(streamSource, /new EventSource\(/);
+  assert.match(streamSource, /boardEvents\(`\/api\/terminals\/stream/);
   assert.ok(streamSource.includes("/api/terminals/stream?id="));
   assert.ok(streamSource.includes("history=200"));
   for (const eventName of ["meta", "chunk", "size", "end"]) {
@@ -312,7 +319,7 @@ test("board UI brand header renders a live connection count pill with accessible
   assert.match(streamSource, /source\.addEventListener\("lifecycle"/);
   assert.match(streamSource, /applyLifecycle/);
   assert.match(streamSource, /data\.lifecycle/);
-  assert.match(appSource, /setClockNow\(Date\.now\(\)\)/);
+  assert.doesNotMatch(appSource, /setClockNow/);
   assert.equal(/dangerouslySetInnerHTML/.test(appSource + sidebarSource), false);
 
   assert.match(sidebarSource, />board<\/span>[\s\S]*?CONN_BADGE_BASE[\s\S]*?CONN_TONES\[badge\.tone\][\s\S]*?data-tone=\{badge\.tone\}/);
@@ -333,19 +340,12 @@ test("board UI brand header renders a live connection count pill with accessible
   assert.match(cssRuleBody(css, ".tabular-nums"), /font-variant-numeric/);
   const tonesBlock = /const CONN_TONES:[^=]*=\s*\{([\s\S]*?)\};/.exec(sidebarSource)?.[1] ?? "";
   assert.match(tonesBlock, /active:\s*"border-line-strong bg-inset text-ink"/);
-  assert.match(tonesBlock, /countdown:\s*"border-line-strong bg-subtle text-ink-secondary"/);
+  assert.doesNotMatch(tonesBlock, /countdown/);
   assert.match(tonesBlock, /muted:\s*"border-hairline bg-inset text-muted"/);
   assert.doesNotMatch(tonesBlock, /accent|attention|warn/);
 
-  assert.match(lifecycleSource, /`\$\{count\} 个活跃连接维持看板运行（归零后 \$\{graceSec\}s 自动关闭）`/);
-  assert.match(lifecycleSource, /`0 个活跃连接（看板将在 \$\{remainingSec\}s 内自动关闭）`/);
-  assert.match(lifecycleSource, /"0 个活跃连接（自动托管模式）"/);
-  assert.match(lifecycleSource, /`\$\{count\} 个活跃连接（常驻模式，不会自动关闭）`/);
-  assert.match(lifecycleSource, /lifecycle\.autoShutdown && count === 0 && Number\.isFinite\(shutdownAtMs\)/);
-  assert.match(lifecycleSource, /if \(count > 0\) tone = "active";/);
-  assert.match(lifecycleSource, /else if \(countingDown\) tone = "countdown";/);
-
-  for (const marker of ["data-tone", "data-active-sessions", "lifecycle", "shutdownAt", "autoShutdown", "font-mono"]) {
+  assert.doesNotMatch(lifecycleSource + js, /autoShutdown|idleGraceMs|shutdownAt/);
+  for (const marker of ["data-tone", "data-active-sessions", "lifecycle", "activeWork", "font-mono"]) {
     assert.ok(js.includes(marker) || css.includes(marker), `bundled assets missing ${marker}`);
   }
   assert.doesNotMatch(js, /https?:\/\/[^\s"']*(?:fonts|cdn|unpkg|jsdelivr)/i);
@@ -358,7 +358,7 @@ test("board UI ships the default hc tree view and capture-phase terminal wheel r
   const kanbanSource = readSource("widgets/terminal-kanban/TerminalKanban.tsx");
   const treeSource = readSource("widgets/terminal-kanban/TerminalTreeView.tsx");
   const engineSource = readSource("features/terminal-interactive/useTerminalEngine.ts");
-  const boardTsconfig = readSource("../../tsconfig.board-ui.json");
+  const boardTsconfig = JSON.parse(readSource("../../../tsconfig.board-ui.json"));
 
   assert.match(appSource, /useState<"tree" \| "columns" \| "runs">\("tree"\)/);
   for (const [mode, label] of [["columns", "看板"], ["tree", "hc 树"], ["runs", "Team / Run"]] as const) {
@@ -387,8 +387,8 @@ test("board UI ships the default hc tree view and capture-phase terminal wheel r
   assert.ok(css.includes(".last\\:after\\:-left-\\[14px\\]"));
   assert.doesNotMatch(treeSource, /--color-accent|bg-accent|text-accent|border-accent/);
 
-  assert.match(boardTsconfig, /"src\/board\/shared\/terminal-tree\.ts"/);
-  assert.match(boardTsconfig, /"src\/board\/shared\/terminal-scroll\.ts"/);
+  assert.ok(boardTsconfig.include.includes("packages/board-ui/src/**/*.ts"));
+  for (const name of ["terminal-tree", "terminal-scroll"]) assert.ok(readSource(`shared/lib/${name}.ts`));
   for (const marker of ["hc 树", "看板", "已结束历史终端", "查看终端", "needs_attention"]) {
     assert.ok(js.includes(marker) || js.includes(escapeUnicode(marker)) || css.includes(marker), `bundled assets missing ${marker}`);
   }
@@ -419,10 +419,9 @@ test("board UI terminal drawer supports interactive mode, clipboard fallback and
   const drawerSource = readSource("widgets/terminal-drawer/TerminalDrawer.tsx");
   const actionsSource = readSource("features/terminal-actions/useTerminalActions.ts");
   const clipboardSource = readSource("shared/lib/clipboard.ts");
-  const streamCore = readFileSync(join(PACKAGE_ROOT, "src", "board", "shared", "terminal-stream.ts"), "utf8");
-  const boardTsconfig = readSource("../../tsconfig.board-ui.json");
-
-  assert.match(boardTsconfig, /"src\/board\/shared\/terminal-stream\.ts"/);
+  const streamCore = readSource("shared/lib/terminal-stream.ts");
+  const boardTsconfig = JSON.parse(readSource("../../../tsconfig.board-ui.json"));
+  assert.ok(boardTsconfig.include.includes("packages/board-ui/src/**/*.ts"));
   assert.match(engineSource, /from "\.\.\/\.\.\/shared\/lib\/clipboard\.js"/);
   assert.match(streamSource, /if \(!interactiveActiveRef\.current\) \{\s*const filtered = filterMouseTrackingBytes/);
   assert.match(engineSource, /term\.onBinary\(/);
@@ -445,8 +444,8 @@ test("board UI terminal drawer supports interactive mode, clipboard fallback and
   assert.match(sessionSource, /resolveTerminalModeView\(/);
   assert.match(streamSource, /setFallbackReason\(null\)/);
   assert.match(streamSource, /loadSnapshot = async \(\) => \{[\s\S]{0,120}setFallbackReason\(null\)/);
-  assert.match(engineSource, /"\/api\/terminals\/input"/);
-  assert.match(streamSource, /"\/api\/terminals\/resize"/);
+  assert.ok(engineSource.includes("requestTerminalInput(streamId, payload)"));
+  assert.ok(streamSource.includes("requestTerminalResize(streamId, cols, rows)"));
   assert.match(engineSource, /splitUtf8Text\(text\)/);
   assert.match(engineSource, /encodeUtf8Base64\(chunk\)/);
   assert.match(engineSource, /inputQueueRef\.current = inputQueueRef\.current\.then/);
@@ -497,7 +496,7 @@ test("board UI terminal drawer exposes the gentle interrupt button wired to /api
   assert.match(drawerSource, /aria-label="温和中断当前轮次（Agent 发 Esc，普通进程发 Ctrl\+C，不结束进程）"/);
   assert.match(drawerSource, /title="温和中断当前轮次（Agent 发 Esc，普通进程发 Ctrl\+C，不结束进程）"/);
   assert.match(drawerSource, /disabled=\{terminal\.state !== "live" \|\| actions\.interrupting\}/);
-  assert.match(actionsSource, /fetch\("\/api\/terminals\/interrupt",\s*\{[\s\S]{0,260}method:\s*"POST"[\s\S]{0,260}body:\s*JSON\.stringify\(\{ id: terminal\.address \}\)/);
+  assert.ok(actionsSource.includes("await requestInterruptTerminal(terminal.address)"));
   assert.ok(actionsSource.includes("已发送中断: "));
   assert.match(drawerSource, />中断<\/span>/);
   assert.equal(/dangerouslySetInnerHTML/.test(drawerSource + actionsSource), false);

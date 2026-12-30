@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { setImmediate } from "node:timers/promises";
+import type { TaskRecord } from "@herdr-bots/protocol/tasks";
 import { createOfflineUi, waitFor } from "./support/offline-ui-harness.mjs";
 import { callJson, writeBot } from "./support/task-handoff.ts";
 
@@ -206,26 +207,53 @@ test("concurrent attachment-only messages report the delivery of the submitting 
   const status = (value: string) => fake.update(state => {
     state.terminals.find(entry => entry.address === "t9911").status = value;
   });
+  const release = Promise.withResolvers<void>();
+  let captured: { otherEventId: string; submitted: TaskRecord & { followupEventId: string } } | undefined;
   t.mock.method(globalThis, "fetch", async (...args: Parameters<typeof fetch>) => {
-    if (String(args[0]) === `${info.url}/api/tasks/${id}/followup`) {
-      status("blocked");
-      try {
-        await callJson(info, "/api/tasks/followup", {
-          method: "POST", body: { taskId: id, attachments: [{ name: "note.txt", mime: "text/plain", data: "YWJj" }] },
-        });
-      } finally {
-        status("idle");
-      }
-    }
-    return original(...args);
+    if (String(args[0]) !== `${info.url}/api/tasks/${id}/followup`) return original(...args);
+    status("blocked");
+    const other = await callJson(info, "/api/tasks/followup", {
+      method: "POST", body: { taskId: id, attachments: [{ name: "note.txt", mime: "text/plain", data: "YWJj" }] },
+    });
+    // Hold this tab's queued POST response until the live Timeline has the receipt.
+    status("working");
+    const response = await original(...args);
+    captured = { otherEventId: other.json.followupEventId, submitted: await response.clone().json() };
+    await release.promise;
+    return response;
   });
   const picker = detail.querySelector("[data-task-attachment-input]");
   picker.files = [new File(["hello"], "note.txt", { type: "text/plain" })];
   env.fire(picker, "change");
   const send = detail.querySelector("[data-task-followup-submit]");
   await waitFor("ready", () => !send.disabled);
-  env.click(send);
-  await waitFor("sent", () => !detail.querySelector("[data-task-staged-attachment]"));
-  assert.match(detail.textContent, /投递失败.*已投递/);
-  assert.match(env.findAll(env.root, node => node.getAttribute("role") === "status").at(-1).textContent, /已投递/);
+  const rows = () => env.findAll(detail, node => node.getAttribute("data-task-event") === "message");
+  try {
+    env.click(send);
+    const { otherEventId, submitted } = await waitFor("queued attachment POST", () => captured);
+    const messages = submitted.timeline.filter(event => event.kind === "message");
+    assert.ok(otherEventId && submitted.followupEventId);
+    assert.notEqual(otherEventId, submitted.followupEventId);
+    assert.deepEqual(messages.map(event => [event.id, event.text, event.delivery]), [
+      [otherEventId, "", "failed"], [submitted.followupEventId, "", "queued"],
+    ]);
+    status("idle");
+    await waitFor("this tab's delivery via SSE", () => rows()[1]?.textContent.includes("已投递"));
+    release.resolve();
+    await waitFor("sent", () => !detail.querySelector("[data-task-staged-attachment]"));
+    const toast = env.findAll(env.root, node =>
+      node.getAttribute("role") === "status" && node.getAttribute("aria-live") === "polite").at(-1);
+    assert.equal(toast?.textContent, "跟进消息已投递");
+    const sends = fake.logs().filter(entry => entry.cmd === "send-delivered");
+    assert.equal(sends.length, 1);
+    assert.ok(sends[0].text.includes(`event_id=${submitted.followupEventId} |`));
+    const finalRows = rows();
+    assert.deepEqual(finalRows.map(row => row.querySelector('[data-task-attachment="note.txt"]').getAttribute("href")),
+      messages.map(event => `/api/tasks/${id}/files/${event.attachments?.[0].storageName}`));
+    assert.match(finalRows[0].textContent, /投递失败/);
+    assert.match(finalRows[1].textContent, /已投递/);
+  } finally {
+    status("idle");
+    release.resolve();
+  }
 });

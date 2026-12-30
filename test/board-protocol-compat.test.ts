@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as protocol from "@herdr-bots/protocol";
-import { TaskValidationError } from "../dist/board/shared/tasks.js";
-import { parseFieldSpec } from "../dist/board/store/fields.js";
-import { answersFromPairs, validateTaskRecord } from "../dist/board/store/protocol.js";
+import { TaskValidationError, validateTaskRecord } from "@herdr-bots/board/store";
+import { answersFromPairs, parseFieldSpec } from "@herdr-bots/protocol/fields";
 
 test("Board and protocol callers can catch each other's task validation errors", () => {
   const invalid = { id: "bad/id" };
@@ -11,7 +10,7 @@ test("Board and protocol callers can catch each other's task validation errors",
   assert.throws(() => validateTaskRecord(invalid), protocol.TaskValidationError);
 });
 
-test("protocol accepts Ask fields and answers parsed by Board callers", () => {
+test("protocol accepts Ask fields and answers parsed by the field helpers", () => {
   const fields = [parseFieldSpec("checks:multiselect:Checks:lint,tests:required")];
   const answers = answersFromPairs(fields, ["checks=tests,lint,tests"]);
   assert.deepEqual(protocol.validateAnswers(fields, answers), { checks: ["tests", "lint"] });

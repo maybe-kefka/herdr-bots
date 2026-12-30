@@ -1,15 +1,15 @@
-import type { sessionRuleSections } from "../src/workspace/session-rules.js";
-import type { PromptFileEntry } from "../src/types.js";
+import type { PromptFileEntry } from "@herdr-bots/bots/types";
 import type {
   BotContextSubject,
   RepoContextSubject,
   RoleContextSubject,
+  sessionRuleSections,
   SkillSourceSpec,
   StandaloneContextSubjectStack,
   TeamContextSubject,
   TeamContextSubjectStack,
   ToolSourceSpec,
-} from "../src/workspace/context-subjects.js";
+} from "@herdr-bots/bots/workspace";
 
 // 编译期负例由 npm run typecheck 实际执行：下方每条必须继续报错（@ts-expect-error 未命中即使失败）。
 

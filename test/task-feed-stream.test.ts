@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
 import test from "node:test";
-import type { TaskRecord } from "../dist/board/shared/tasks.js";
-import { boardPaths, createTaskRecord, planHandoffTaskRecord, readTask, writeTask } from "../dist/board/store/index.js";
-import { confirmTaskDelivery } from "../dist/board/store/task-delivery.js";
+import type { TaskRecord } from "@herdr-bots/protocol/tasks";
+import { boardPaths, createTaskRecord, planHandoffTaskRecord, readTask, writeTask } from "@herdr-bots/board/store";
+import { confirmTaskDelivery } from "@herdr-bots/board/store/task-delivery";
 import { openSse } from "./support/board-server.ts";
 import { callJson, localFixture, startServer } from "./support/task-handoff.ts";
 

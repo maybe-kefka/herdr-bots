@@ -4,9 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { checkResidentTranscript } from "./support/resident-transcript.ts";
-import codex from "../dist/adapters/codex.js";
-import { buildLaunchPlan, initBot, setupHome } from "../dist/runner/index.js";
-import { readSessionFile, readSessionHead } from "../dist/workspace/session-file.js";
+import codex from "@herdr-bots/bots/adapters/codex";
+import { buildLaunchPlan, initBot, setupHome } from "@herdr-bots/bots/runner";
+import { readSessionFile, readSessionHead } from "@herdr-bots/bots/workspace";
 
 const observation = codex.observability;
 
@@ -16,7 +16,7 @@ async function launch(t) {
   setupHome({ homeDir: workspace });
   initBot("reader", { homeOpts: workspace, callerCwd: workspace, mode: "ro" });
   const plan = await buildLaunchPlan("reader", {
-    cli: "codex", homeOpts: workspace, cwd: workspace, bg: true, board: false,
+    cli: "codex", homeOpts: workspace, cwd: workspace, bg: true,
   });
   const args = plan.hcCommand.args;
   const labels = {};

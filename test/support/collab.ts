@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { waitForTerminalDelivery } from "../../dist/board/hc/terminal-delivery.js";
+import { waitForTerminalDelivery } from "@herdr-bots/hc/delivery";
 
 export type CliResult = { status: number | null; stdout: string; stderr: string };
 

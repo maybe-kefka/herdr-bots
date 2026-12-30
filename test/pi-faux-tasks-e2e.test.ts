@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import test from "node:test";
-import { FAUX_DRIVER, hasHc, SKILL_ENTRY, waitFor } from "./support/pi-faux-harness.mjs";
+import { BOARD_ENTRY, FAUX_DRIVER, hasHc, SKILL_ENTRY, waitFor } from "./support/pi-faux-harness.mjs";
 
 const activeOwner = (task: any) => (task?.roles ?? []).find((r: any) => r.role === "owner" && r.active) ?? null;
 const taskWorkers = (task: any) => (task?.roles ?? []).filter((r: any) => r.role === "worker");
@@ -43,14 +43,15 @@ function createIsolatedBoardFauxEnv(t: test.TestContext) {
   });
 
   function cli(args: string[], opts: { cwd?: string; env?: Record<string, string>; expectFail?: boolean; timeout?: number } = {}) {
-    const res = spawnSync(process.execPath, [SKILL_ENTRY, ...args], {
+    const entry = args[0] === "init" ? SKILL_ENTRY : BOARD_ENTRY;
+    const res = spawnSync(process.execPath, [entry, ...args], {
       cwd: opts.cwd ?? defaultWs,
       env: { ...env, ...(opts.env ?? {}) },
       encoding: "utf8",
       timeout: opts.timeout ?? 45000,
     });
     if (!opts.expectFail) {
-      assert.equal(res.status, 0, `CLI failed: bots ${args.join(" ")}\nSTDOUT:\n${res.stdout}\nSTDERR:\n${res.stderr}`);
+      assert.equal(res.status, 0, `CLI failed: ${entry} ${args.join(" ")}\nSTDOUT:\n${res.stdout}\nSTDERR:\n${res.stderr}`);
     }
     return res;
   }
@@ -76,7 +77,7 @@ export default {
     const scenario = join(home, ".herdr-bots", "faux-scenarios", \`\${key}.json\`);
     return {
       args: [driver, scenario, context.promptFiles[0].path],
-      env: { FAUX_BOTS_ENTRY: ${JSON.stringify(SKILL_ENTRY)} },
+      env: { FAUX_BOTS_ENTRY: ${JSON.stringify(BOARD_ENTRY)} },
     };
   }
 };
@@ -107,6 +108,23 @@ export default {
     return spawnSync("hc", args, { env, encoding: "utf8", timeout: 10000 });
   }
 
+  t.after(() => {
+    try {
+      spawnSync(process.execPath, [BOARD_ENTRY, "stop", "--home", defaultWs, "--json"], { cwd: defaultWs, env, encoding: "utf8", timeout: 10000 });
+      const listing = hc(["ls", "--all", "--json"]);
+      if (listing.status === 0) {
+        for (const terminal of JSON.parse(listing.stdout).terminals) {
+          if (![defaultWs, projWs].includes(terminal.cwd) || terminal.address.includes("/")) continue;
+          hc(["kill", terminal.address]);
+          hc(["rm", terminal.address]);
+        }
+      }
+    } finally {
+      hc(["server", "stop", "--json"]);
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   cli(["setup", "--home", defaultWs, "--with-router", "--with-supervisor", "--ignore-repos", "--json"], { cwd: defaultWs });
   cli(["setup", "--home", projWs, "--with-supervisor", "--ignore-repos", "--json"], { cwd: projWs });
   cli(["init", "triage", "--home", projWs, "--mode", "ro", "--spawn", "false"], { cwd: projWs });
@@ -122,7 +140,7 @@ export default {
   installFauxAdapter(defaultWs);
   installFauxAdapter(projWs);
 
-  const started = JSON.parse(cli(["board", "start", "--home", defaultWs, "--bg", "--json"], { cwd: defaultWs }).stdout);
+  const started = JSON.parse(cli(["start", "--home", defaultWs, "--bg", "--json"], { cwd: defaultWs }).stdout);
   assert.equal(started.running, true);
   assert.ok(started.openUrl);
   const baseUrl: string = started.url;
@@ -146,12 +164,6 @@ export default {
     try { json = JSON.parse(text); } catch { /* ignore */ }
     return { status: res.status, json, text };
   }
-
-  t.after(() => {
-    spawnSync(process.execPath, [SKILL_ENTRY, "board", "stop", "--home", defaultWs, "--json"], { cwd: defaultWs, env, encoding: "utf8", timeout: 10000 });
-    spawnSync("hc", ["server", "stop", "--json"], { env, encoding: "utf8", timeout: 10000 });
-    rmSync(root, { recursive: true, force: true });
-  });
 
   return { root, defaultWs, projWs, port, env, baseUrl, token, cli, writeScenario, readLog, hc, api };
 }
@@ -204,7 +216,7 @@ test("faux task E2E: Router -> cross-workspace handoff -> bound worker -> dual-s
         actions: [{
           bots: {
             args: [
-              "run", "triage", "--home", fx.projWs, "--cwd", fx.projWs,
+              "task", "run", "triage", "--home", fx.projWs, "--cwd", fx.projWs,
               "--task-id", taskId, "--bg", "--async", "--no-board", "--no-repo",
               "--scope", "triage-e2e", "--task", "inspect issue", "--json",
             ],
@@ -308,7 +320,7 @@ test("faux task E2E edges: direct skip-router, Strategy A handoff guard + --forc
   });
 
   const workerLaunch = JSON.parse(fx.cli([
-    "run", "triage", "--home", fx.projWs, "--cwd", fx.projWs,
+    "task", "run", "triage", "--home", fx.projWs, "--cwd", fx.projWs,
     "--task-id", taskId, "--bg", "--async", "--no-board", "--no-repo",
     "--scope", "edge-worker", "--task", "hold and test authz", "--json",
   ], { cwd: fx.defaultWs, env: { HC_TERMINAL_ID: ownerTerm } }).stdout);

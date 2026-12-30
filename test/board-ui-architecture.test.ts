@@ -2,23 +2,15 @@ import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import test from "node:test";
-import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
 
-const boardUi = join(PACKAGE_ROOT, "src", "board-ui");
+const PACKAGE_ROOT = resolve(import.meta.dirname, "..");
+const boardUi = join(PACKAGE_ROOT, "packages", "board-ui", "src");
 const LAYERS: Record<string, number> = { shared: 0, entities: 1, features: 2, widgets: 3, app: 4 };
-const ALLOWED_SHARED_MODULES = new Set([
-  "catalog.ts",
-  "fs-tree.ts",
-  "launch.ts",
-  "markdown.ts",
-  "terminal-scroll.ts",
-  "terminal-tree.ts",
-  "terminal-stream.ts",
-  "task-attachments.ts",
-  "task-handlers.ts",
-  "tasks.ts",
+const protocol = JSON.parse(readFileSync(join(PACKAGE_ROOT, "packages", "protocol", "package.json"), "utf8"));
+const ALLOWED_PACKAGES = new Set([
+  "preact", "preact/hooks", "@xterm/xterm", "@xterm/addon-fit", "@meowsora/bloub-core", "marked",
+  ...Object.keys(protocol.exports).map(key => key.replace(/^\./, "@herdr-bots/protocol")),
 ]);
-const ALLOWED_PACKAGES = new Set(["preact", "preact/hooks", "@xterm/xterm", "@xterm/addon-fit", "@meowsora/bloub-core"]);
 
 function walk(dir: string, result: string[] = []): string[] {
   for (const entry of readdirSync(dir)) {
@@ -65,6 +57,10 @@ test("board-ui follows Feature-Sliced Design layout and strict one-way layer imp
     "shared/api/client.ts",
     "shared/lib/clipboard.ts",
     "shared/ui/MarkdownView.tsx",
+    "shared/ui/markdown.ts",
+    "shared/lib/terminal-scroll.ts",
+    "shared/lib/terminal-stream.ts",
+    "shared/lib/terminal-tree.ts",
   ]) {
     assert.equal(existsSync(join(boardUi, required)), true, `missing FSD module ${required}`);
   }
@@ -75,6 +71,9 @@ test("board-ui follows Feature-Sliced Design layout and strict one-way layer imp
     const source = readFileSync(file, "utf8");
     assert.equal(/dangerouslySetInnerHTML/.test(source), false, `${relativeFile} must not inject raw HTML`);
     const sourceInfo = layerOf(relativeFile);
+    if (relativeFile !== "shared/api/client.ts") {
+      assert.doesNotMatch(source, /\b(?:fetch|EventSource)\s*\(/, `${relativeFile} must use the Board client`);
+    }
     for (const specifier of importSpecifiers(source)) {
       if (specifier.startsWith(".")) {
         const target = resolve(file, "..", specifier.replace(/\.js$/, ".ts"));
@@ -82,14 +81,7 @@ test("board-ui follows Feature-Sliced Design layout and strict one-way layer imp
         const resolved = existsSync(target) ? target : targetTsx;
         assert.equal(existsSync(resolved), true, `${relativeFile} imports missing module ${specifier}`);
         const relativeTarget = relative(boardUi, resolved).replace(/\\/g, "/");
-        if (relativeTarget.startsWith("..")) {
-          const sharedRelative = relative(join(PACKAGE_ROOT, "src", "board", "shared"), resolved).replace(/\\/g, "/");
-          assert.ok(
-            sharedRelative.startsWith("..") === false && ALLOWED_SHARED_MODULES.has(sharedRelative),
-            `${relativeFile} may only import allowlisted pure shared modules, got ${relativeTarget}`,
-          );
-          continue;
-        }
+        assert.ok(!relativeTarget.startsWith(".."), `${relativeFile} imports outside board-ui: ${relativeTarget}`);
         const targetInfo = layerOf(relativeTarget);
         if (!sourceInfo) {
           // main.tsx is the thin entry and may only mount app/App.
@@ -110,8 +102,7 @@ test("board-ui follows Feature-Sliced Design layout and strict one-way layer imp
           );
         }
       } else {
-        const packageName = specifier.startsWith("@") ? specifier.split("/").slice(0, 2).join("/") : specifier.split("/")[0];
-        assert.ok(ALLOWED_PACKAGES.has(specifier) || ALLOWED_PACKAGES.has(packageName),
+        assert.ok(ALLOWED_PACKAGES.has(specifier),
           `${relativeFile} imports unexpected external package ${specifier}`);
       }
     }
@@ -128,6 +119,13 @@ test("board-ui keeps every source module well below monolithic size", () => {
   const mainSource = readFileSync(join(boardUi, "main.tsx"), "utf8");
   assert.ok(mainSource.split("\n").length <= 25, "main.tsx must stay a thin mount entry");
   assert.equal(/function App|class App/.test(mainSource), false, "App must live in app/App.tsx");
+});
+
+test("the static UI can be served below a host page prefix", () => {
+  const html = readFileSync(join(boardUi, "index.html"), "utf8");
+  const page = "https://ui.example/web/index.html";
+  const resources = [...html.matchAll(/(?:href|src)="([^"]+)"/g)].map(match => match[1]).filter(url => !url.startsWith("data:"));
+  assert.deepEqual(resources.map(url => new URL(url, page).href), ["https://ui.example/web/styles.css", "https://ui.example/web/app.js"]);
 });
 
 test("board-ui uses Tailwind v4 as a dev-only offline build input", () => {

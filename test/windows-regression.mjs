@@ -47,6 +47,7 @@ process.stdout.write(JSON.stringify({
 `;
 const RUNTIME_AGENT = `import { writeFileSync } from "node:fs";
 writeFileSync(process.env.HB_AGENT_OUT, JSON.stringify({
+  path: process.env.PATH.split(";"),
   cwd: process.cwd(),
   argv: process.argv.slice(2),
   pair: process.env.pair,
@@ -545,11 +546,13 @@ function run() {
     writeFileSync(join(meta, "config.local.jsonc"),
       JSON.stringify({ bots: { helper: { launch: { cli: "smoke" } } } }), "utf8");
     const runtimeBin = join(meta, "runtime", "bin");
+    const sessionBin = join(meta, "runtime", "bin-core");
 
     // Dry-run resolve stays strictly read-only.
     const resolve = runNode("runtime-resolve", [skillEntry, "resolve", "helper", "--home", workspace, "--cwd", target, "--json"], { cwd: sandbox });
     expectOk(resolve, "runtime resolve failed");
     expect(existsSync(runtimeBin) === false, "resolve must not materialize runtime/bin");
+    expect(existsSync(sessionBin) === false, "resolve must not materialize runtime/bin-core");
 
     const agentOut = join(sandbox, "runtime-agent-out.json");
     const runResult = runNode("runtime-run", [skillEntry, "run", "helper", "--home", workspace, "--cwd", target, "--no-repo"], {
@@ -560,8 +563,11 @@ function run() {
     expect(existsSync(agentOut), "runtime fixture agent did not run");
     const agentData = JSON.parse(readFileSync(agentOut, "utf8"));
     expect(samePath(agentData.cwd, target), `runtime child cwd mismatch: ${agentData.cwd}`);
+    expect(samePath(agentData.path[0], sessionBin), "plain child must use the isolated PATH");
+    expect(!agentData.path.some(dir => samePath(dir, runtimeBin)), "plain child must exclude the shared bin");
     for (const name of ["bots", "bots.cmd", WINDOWS_HELPER]) {
       expect(existsSync(join(runtimeBin, name)), `runtime shim missing ${name}`);
+      expect(readFileSync(join(sessionBin, name)).equals(readFileSync(join(runtimeBin, name))), `session shim mismatch for ${name}`);
     }
     expect(/^[\x00-\x7F]*$/.test(readFileSync(join(runtimeBin, "bots.cmd"), "utf8")), "runtime bots.cmd is not ASCII");
     expect(/^[\x00-\x7F]*$/.test(readFileSync(join(runtimeBin, WINDOWS_HELPER), "utf8")), "runtime helper is not ASCII");
@@ -570,7 +576,7 @@ function run() {
       shellBots.includes("/c/") || !shellBots.includes("\\"), "runtime POSIX shim should use MSYS-friendly slashes");
 
     const explicitEnv = { ...childEnv, HB_BIN: runtimeBin };
-    const pathEnv = withPath(childEnv, [runtimeBin]);
+    const pathEnv = withPath(childEnv, [sessionBin]);
     const pairExplicitEnv = { ...explicitEnv, pair: "PAIR_ENV_SHOULD_NOT_BE_EXPANDED" };
     const pairPathEnv = withPath(pairExplicitEnv, [runtimeBin]);
     let result = runCmd("runtime-cmd-explicit", cmdBatchCommand("%HB_BIN%", "--version"), { cwd: target, env: explicitEnv });

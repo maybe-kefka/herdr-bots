@@ -125,7 +125,7 @@ export function resolveBotsPaths(options?: HomeInput): BotsPaths {
   const opts: HomeOptions = typeof options === "string" ? { homeDir: options } : (options ?? {});
   const { home, resolvedBy } = resolveHomeDir(opts);
   const metaDir = resolve(home, HERDR_BOTS_DIR_NAME);
-  const { packageRoot, assetsRoot, sessionAssets = "core" } = runtimeEntries();
+  const { packageRoot, assetsRoot } = runtimeEntries();
   return {
     packageRoot,
     root: home,
@@ -143,7 +143,7 @@ export function resolveBotsPaths(options?: HomeInput): BotsPaths {
     jobsDir: resolve(metaDir, "runtime", "jobs"),
     sessionsDir: resolve(metaDir, "runtime", "sessions"),
     composedDir: resolve(metaDir, "runtime", "composed"),
-    botsCliSkillDir: resolve(assetsRoot, sessionAssets, "bots-cli"),
+    botsCliSkillDir: resolve(assetsRoot, "bots-cli"),
     templatesDir: resolve(setupAssetsDir(), "templates"),
   };
 }

@@ -29,7 +29,7 @@ export function runtimeEntriesFor(botsEntry: string): RuntimeEntries {
   return Object.freeze({
     botsEntry,
     packageRoot,
-    assetsRoot: join(packageRoot, "assets"),
+    assetsRoot: join(bundled || workspace ? packageRoot : dist, "assets"),
     setupAssets: bundled ? "core" : join(dist, "setup-assets"),
     referencesDir: join(skillRoot, "references"),
     adaptersDir: join(localCli ? dist : entryDir, "adapters"),

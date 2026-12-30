@@ -4,18 +4,19 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
-import { readJsoncFile } from "../dist/workspace/jsonc.js";
+import { PACKAGE_ROOT, readJsoncFile } from "@herdr-bots/bots/workspace";
 
 const BIN = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "bots.mjs");
+const BOARD = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "board.mjs");
 const TEMPLATES = ["router", "supervisor", "coordinator", "implementer", "inspector"] as const;
 
-function run(args: string[], cwd: string) {
+function run(args: string[], cwd: string, entry = BIN) {
   const env: NodeJS.ProcessEnv = { ...process.env };
   for (const key of Object.keys(env)) {
     if (/^(?:BOTS_|HC_|HERDR_BOTS_)/.test(key)) delete env[key];
   }
-  return spawnSync(process.execPath, [BIN, ...args], { cwd, env, encoding: "utf8", timeout: 20000 });
+  env.BOTS_BOARD_PORT = String(20000 + process.pid % 12000);
+  return spawnSync(process.execPath, [entry, ...args], { cwd, env, encoding: "utf8", timeout: 20000 });
 }
 
 function temp(t: TestContext, prefix = "hb-templates-") {
@@ -95,7 +96,7 @@ test("standalone assignment bots resolve with their advertised duties and permis
     assert.deepEqual(readdirSync(bots), [name]);
     assert.equal(readFileSync(join(bots, name, "AGENTS.md"), "utf8"),
       readFileSync(join(PACKAGE_ROOT, "assets", "templates", name, "AGENTS.md"), "utf8"));
-    const preview = run(["resolve", name, "--home", home, "--no-board", "--json"], home);
+    const preview = run(["resolve", name, "--home", home, "--json"], home);
     assert.equal(preview.status, 0, preview.stderr);
     const plan = JSON.parse(preview.stdout);
     assert.match(plan.bot.description, duty);
@@ -111,14 +112,26 @@ test("standalone assignment bots resolve with their advertised duties and permis
   }
 });
 
-test("setup flags install all five templates and reject removed --with-console", t => {
+test("packaged bots setup and init reject Handler templates", t => {
+  const home = temp(t);
+  for (const name of ["router", "supervisor"]) {
+    const setup = run(["setup", "--home", home, "--with-" + name], home);
+    assert.equal(setup.status, 1, setup.stderr);
+    assert.match(setup.stderr, /unknown option/);
+    const init = run(["init", name, "--template", name, "--home", home], home);
+    assert.equal(init.status, 1, init.stderr);
+    assert.match(init.stderr, /Available templates: coordinator, implementer, inspector/);
+  }
+});
+
+test("board setup installs all five templates together and rejects removed --with-console", t => {
   const root = temp(t);
   const home = join(root, "ws");
   const setup = run([
     "setup", "--home", home, "--json",
     "--with-router", "--with-supervisor", "--with-coordinator",
     "--with-implementer", "--with-inspector",
-  ], root);
+  ], root, BOARD);
   assert.equal(setup.status, 0, setup.stderr);
   const payload = JSON.parse(setup.stdout);
   for (const field of ["createdRouter", "createdSupervisor", "createdCoordinator", "createdImplementer", "createdInspector"]) {
@@ -129,24 +142,42 @@ test("setup flags install all five templates and reject removed --with-console",
     assert.equal(existsSync(join(home, ".herdr-bots", "bots", name, "bot.jsonc")), true, name);
   }
   assert.deepEqual(readdirSync(join(home, ".herdr-bots", "bots")).sort(), [...TEMPLATES].sort());
-  const second = JSON.parse(run(["setup", "--home", home, "--json", "--with-implementer"], root).stdout);
+  const second = JSON.parse(run(["setup", "--home", home, "--json", "--with-implementer", "--with-router"], root, BOARD).stdout);
   assert.equal(second.createdImplementer, false);
-  const removed = run(["setup", "--home", home, "--with-console", "--json"], root);
-  assert.equal(removed.status, 1);
-  assert.match(removed.stderr, /unknown option '--with-console'/);
-  const help = run(["setup", "--help"], root);
+  assert.equal(second.createdRouter, false);
+  for (const entry of [BIN, BOARD]) {
+    const removed = run(["setup", "--home", home, "--with-console", "--json"], root, entry);
+    assert.equal(removed.status, 1);
+    assert.match(removed.stderr, /unknown option '--with-console'/);
+  }
+  const help = run(["setup", "--help"], root, BOARD);
   for (const flag of ["--with-router", "--with-supervisor", "--with-coordinator", "--with-implementer", "--with-inspector"]) {
     assert.ok(help.stdout.includes(flag), flag);
   }
   assert.equal(help.stdout.includes("--with-console"), false);
 });
 
-test("init templates and --spawn policies parse new syntax and reject legacy values", t => {
+test("board init creates both Handler templates from the packaged definitions", t => {
+  const home = temp(t);
+  const setup = run(["setup", "--home", home], home, BOARD);
+  assert.equal(setup.status, 0, setup.stderr);
+  for (const template of ["router", "supervisor"]) {
+    const name = "tpl-" + template;
+    const init = run(["init", name, "--template", template, "--home", home], home, BOARD);
+    assert.equal(init.status, 0, init.stderr);
+    for (const file of ["bot.jsonc", "AGENTS.md"]) {
+      assert.equal(readFileSync(join(home, ".herdr-bots", "bots", name, file), "utf8"),
+        readFileSync(join(PACKAGE_ROOT, "assets", "templates", template, file), "utf8"));
+    }
+  }
+});
+
+test("bots init uses assignment templates and rejects legacy spawn policies", t => {
   const root = temp(t);
   const home = join(root, "ws");
   run(["setup", "--home", home, "--json"], root);
   const init = (...args: string[]) => run(["init", ...args, "--home", home], home);
-  for (const template of TEMPLATES) {
+  for (const template of ["coordinator", "implementer", "inspector"]) {
     const name = `tpl-${template}`;
     const res = init(name, "--template", template);
     assert.equal(res.status, 0, `${template}: ${res.stderr}`);
@@ -185,7 +216,7 @@ test("init templates and --spawn policies parse new syntax and reject legacy val
   const unknown = init("bad-template", "--template", "console");
   assert.equal(unknown.status, 1);
   assert.match(unknown.stderr, /Unknown bot template "console"/);
-  assert.match(unknown.stderr, /router, supervisor, coordinator, implementer, inspector/);
+  assert.match(unknown.stderr, /Available templates: coordinator, implementer, inspector/);
 
   const listed = run(["ls", "--home", home, "--json"], root);
   assert.equal(listed.status, 0, listed.stderr);

@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
+import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
 import {
   FS_TREE_ROW_HEIGHT,
   contextMenuAnchorForRow,
-} from "../dist/board-ui/entities/fs-tree/anchor.js";
+} from "@herdr-bots/board-ui/entities/fs-tree/anchor";
 import {
   FS_CONTEXT_MENU_MARGIN,
   buildDirectoryLaunchPrompt,
@@ -15,34 +15,34 @@ import {
   positionContextMenu,
   type DirectoryLaunchPrompt,
   type FsContextMenuPlan,
-} from "../dist/board-ui/features/fs-tree-context-menu/model.js";
+} from "@herdr-bots/board-ui/features/fs-tree-context-menu/model";
 import {
   acceptDirResponse,
   buildVisibleRows,
   createFsBrowserState,
   requestContext,
-} from "../dist/board-ui/features/fs-tree-browser/model.js";
+} from "@herdr-bots/board-ui/features/fs-tree-browser/model";
 import {
   createTreeNavigation,
   openTreeContextMenu,
   reduceTreeKey,
   rowIndexForPath,
   selectTreeRow,
-} from "../dist/board-ui/features/fs-tree-browser/tree-navigation.js";
+} from "@herdr-bots/board-ui/features/fs-tree-browser/tree-navigation";
 import {
   revealTreeRow,
   virtualTreeSlice,
   visibleWindowRows,
   createTreeScrollState,
-} from "../dist/board-ui/features/fs-tree-browser/visible-tree.js";
+} from "@herdr-bots/board-ui/features/fs-tree-browser/visible-tree";
 import {
   buildLaunchRequestBody,
   createQuickLaunchState,
   selectQuickLaunchTarget,
-} from "../dist/board-ui/features/quick-launch/model.js";
-import type { FsTreeEntry } from "../dist/board-ui/entities/fs-tree/types.js";
+} from "@herdr-bots/board-ui/features/quick-launch/model";
+import type { FsTreeEntry } from "@herdr-bots/board-ui/entities/fs-tree/types";
 
-const UI_ROOT = join(PACKAGE_ROOT, "src", "board-ui");
+const UI_ROOT = join(PACKAGE_ROOT, "packages", "board-ui", "src");
 const BUNDLED_DIR = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "assets", "board");
 const readUi = (path: string) => readFileSync(join(UI_ROOT, path), "utf8");
 const readBundled = (name: string) => readFileSync(join(BUNDLED_DIR, name), "utf8");

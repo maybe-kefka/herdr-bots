@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createBoardItem, writeBoardItem } from "../dist/board/store/index.js";
+import { createBoardItem, writeBoardItem } from "@herdr-bots/board/store";
 import { createOfflineUi, waitFor } from "./support/offline-ui-harness.mjs";
 
 test("delivering cards mark the board offline while SSE is down and clear the notice after reconnect", async t => {

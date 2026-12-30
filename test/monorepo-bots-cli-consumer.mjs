@@ -44,7 +44,8 @@ const plan = await bots.buildLaunchPlan("reader", {
 assert.equal(plan.mode, "ro");
 assert.equal(plan.launch.model, "local-model");
 assert.ok(plan.cliCommand.args.includes("--no-approve"));
-assert.deepEqual(plan.skills.map(skill => skill.name), ["notes"]);
+assert.deepEqual(plan.skills.map(skill => skill.name), ["bots-cli", "notes"]);
+assert.match(bots.readSkillFile(plan.skills, "bots-cli").content, /runtime\/bin-core\//);
 assert.match(bots.readSkillFile(plan.skills, "notes").content, /\nNotes$/);
 assert.deepEqual(plan.tools.available.map(tool => tool.name), ["inspect"]);
 const { definitions } = await bots.resolveTools({ bot: plan.bot, mode: plan.mode, cwd: home });

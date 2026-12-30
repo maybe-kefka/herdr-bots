@@ -4,9 +4,10 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import test from "node:test";
-import { runtimeEntries } from "../dist/config/runtime-entries.js";
-import { buildLaunchPlan, executeLaunchPlan, initBot, setupHome } from "../dist/runner/index.js";
-import { findLinkedWorktreeRoot, runtimeCliBinDir, runtimeCliShimKey } from "../dist/runner/runtime-cli.js";
+import { runtimeEntries } from "@herdr-bots/bots/config";
+import {
+  buildLaunchPlan, executeLaunchPlan, findLinkedWorktreeRoot, initBot, runtimeCliBinDir, runtimeCliShimKey, setupHome,
+} from "@herdr-bots/bots/runner";
 
 test("linked worktree detection and runtime shim selection stay pure filesystem reads", t => {
   const root = mkdtempSync(join(tmpdir(), "hb-runtime-shim-"));
@@ -19,9 +20,9 @@ test("linked worktree detection and runtime shim selection stay pure filesystem 
   writeFileSync(mainEntry, "#!/usr/bin/env node\n", "utf8");
 
   const worktree = join(root, "worktree");
-  mkdirSync(join(worktree, "dist"), { recursive: true });
+  mkdirSync(join(worktree, "scripts"), { recursive: true });
   writeFileSync(join(worktree, ".git"), `gitdir: ${join(main, ".git", "worktrees", "worktree")}\n`, "utf8");
-  const worktreeEntry = join(worktree, "dist", "entry.js");
+  const worktreeEntry = join(worktree, "scripts", "bots.mjs");
   writeFileSync(worktreeEntry, "", "utf8");
 
   const plain = join(root, "plain", "nested");
@@ -43,24 +44,24 @@ test("linked worktree detection and runtime shim selection stay pure filesystem 
   assert.equal(existsSync(join(main, ".herdr-bots")), false, "bin-alt selection must not create directories");
   assert.equal(
     runtimeCliBinDir(worktree, { entryPath: worktreeEntry, nodePath: node }),
-    join(worktree, ".herdr-bots", "runtime", "bin"),
-    "callerHome equal to the linked worktree keeps runtime/bin",
+    join(worktree, ".herdr-bots", "runtime", "bin-core"),
+    "a plain session in its own worktree uses the isolated local PATH",
   );
   const nestedHome = join(worktree, "projects", "app");
   mkdirSync(nestedHome, { recursive: true });
   assert.equal(
     runtimeCliBinDir(nestedHome, { entryPath: worktreeEntry, nodePath: node }),
-    join(nestedHome, ".herdr-bots", "runtime", "bin"),
-    "callerHome inside the linked worktree keeps runtime/bin",
+    join(nestedHome, ".herdr-bots", "runtime", "bin-core"),
+    "a nested callerHome uses its own isolated local PATH",
   );
   assert.equal(
     runtimeCliBinDir(main, { entryPath: mainEntry, nodePath: node }),
-    join(main, ".herdr-bots", "runtime", "bin"),
-    "main checkout invocations keep runtime/bin",
+    join(main, ".herdr-bots", "runtime", "bin-core"),
+    "plain main checkout invocations isolate PATH from future extensions",
   );
 });
 
-test("launch materializes the selected shim dir only and resolve computes PATH read-only", async t => {
+test("launch publishes the selected shims and resolve computes PATH read-only", async t => {
   const root = mkdtempSync(join(tmpdir(), "hb-runtime-launch-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const home = join(root, "home");
@@ -88,26 +89,28 @@ test("launch materializes the selected shim dir only and resolve computes PATH r
   const altRoot = join(home, ".herdr-bots", "runtime", "bin-alt");
 
   const plan = await buildLaunchPlan("noop", {
-    homeOpts: home, callerCwd: home, cwd: home, bg: false, board: false, env,
+    homeOpts: home, callerCwd: home, cwd: home, bg: false, env,
   });
   const pathParts = plan.childEnvVars.PATH.split(delimiter);
   assert.equal(pathParts[0], expectedDir);
   assert.equal(pathParts.filter(part => part === expectedDir).length, 1);
-  if (expectedDir !== normalDir) assert.equal(pathParts.includes(normalDir), false);
+  assert.equal(pathParts.includes(normalDir), false);
+  assert.equal(existsSync(expectedDir), false, "resolve must not create the session shim directory");
   assert.equal(existsSync(normalDir), false, "resolve must not create runtime/bin");
   assert.equal(existsSync(altRoot), false, "resolve must not create runtime/bin-alt");
 
-  let sentinel = false;
-  if (expectedDir !== normalDir) {
+  const linked = expectedDir.startsWith(altRoot);
+  if (linked) {
     mkdirSync(normalDir, { recursive: true });
     writeFileSync(join(normalDir, "bots"), "main-checkout-sentinel\n", "utf8");
-    sentinel = true;
   }
   assert.equal(executeLaunchPlan(plan, false, { isTTY: false }), 0);
   assert.equal(existsSync(join(expectedDir, "bots")), true);
-  if (sentinel) {
+  if (linked) {
     assert.equal(readFileSync(join(normalDir, "bots"), "utf8"), "main-checkout-sentinel\n",
       "cross-checkout launch must not overwrite the caller runtime/bin shim");
-    assert.match(expectedDir, /runtime\/bin-alt\/[0-9a-f]{12}$/);
+    assert.match(expectedDir.replaceAll("\\", "/"), /runtime\/bin-alt\/[0-9a-f]{12}$/);
+  } else {
+    assert.equal(readFileSync(join(normalDir, "bots"), "utf8"), readFileSync(join(expectedDir, "bots"), "utf8"));
   }
 });

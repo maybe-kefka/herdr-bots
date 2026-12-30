@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildTerminalForest, countTreeNodes, type TerminalTreeNode } from "../dist/board/shared/terminal-tree.js";
+import { buildTerminalForest, countTreeNodes, type TerminalTreeNode } from "@herdr-bots/board-ui/shared/lib/terminal-tree";
 
 interface SampleTerminal extends TerminalTreeNode {
   cwd?: string;

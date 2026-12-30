@@ -4,14 +4,14 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { createBoardServer, type BoardServerController } from "../dist/board/server/index.js";
-import type { TaskHandlerCatalogPayload as HandlersPayload } from "../dist/board/shared/task-handlers.js";
-import { resolveTaskHandler } from "../dist/board/store/index.js";
-import { initBot, setupHome } from "../dist/runner/index.js";
-import { listBots, listBotsWithErrors } from "../dist/workspace/registry.js";
-import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
+import { createBoardServer, type BoardServerController } from "@herdr-bots/board/server";
+import type { TaskHandlerCatalogPayload as HandlersPayload } from "@herdr-bots/protocol/task-handlers";
+import { resolveTaskHandler } from "@herdr-bots/board/store";
+import { initBot, setupHome } from "@herdr-bots/board/runner";
+import { listBots, listBotsWithErrors, PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
 
-const BIN = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "bots.mjs");
+const BOTS = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "bots.mjs");
+const BIN = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "board.mjs");
 
 interface TaskHandlerDeclaration {
   session: "resident" | "per-task";
@@ -31,7 +31,7 @@ function cleanEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
 }
 
 function runCli(args: string[], cwd: string) {
-  return spawnSync(process.execPath, [BIN, ...args], { cwd, env: cleanEnv(), encoding: "utf8", timeout: 20000 });
+  return spawnSync(process.execPath, [args[0] === "ls" ? BOTS : BIN, ...args], { cwd, env: cleanEnv(), encoding: "utf8", timeout: 20000 });
 }
 
 function writeBot(
@@ -311,9 +311,9 @@ test("standalone router offers clarification, handoff and authorized splits", t 
   assert.deepEqual(capabilities, ["routing"]);
   assert.equal(mode, "ro");
   for (const action of [/clarify/i, /hand off/i, /split/i]) assert.match(description, action);
-  assert.match(rules, /bots ask.*\[BOARD_REPLY\]/);
-  assert.match(rules, /authorized split[\s\S]*bots task create .*--parent-task-id <id>/i);
-  assert.match(rules, /bots task reply --task-id <id> --blocked/);
+  assert.match(rules, /board ask.*\[BOARD_REPLY\]/);
+  assert.match(rules, /authorized split[\s\S]*board task create .*--parent-task-id <id>/i);
+  assert.match(rules, /board task reply --task-id <id> --blocked/);
   assert.match(rules, /detach immediately after a successful handoff/i);
 });
 
@@ -323,10 +323,10 @@ test("standalone supervisor handles delivery, coordination and review by Task ID
   assert.deepEqual(capabilities, ["delivery", "coordination", "review"]);
   assert.equal(mode, "rw");
   for (const action of [/deliver/i, /coordinat/i, /review/i]) assert.match(description, action);
-  for (const command of ["ask", "run <bot>", "team run <team>", "task reply"]) {
-    assert.ok(rules.includes(`bots ${command} --task-id <id>`), command);
+  for (const command of ["ask", "task run <bot>", "task team <team>", "task reply"]) {
+    assert.ok(rules.includes(`board ${command} --task-id <id>`), command);
   }
-  assert.match(rules, /bots task handoff <handler> --task-id <id> --workspace \S+ --cwd <targetWorkspace>/);
+  assert.match(rules, /board task handoff <handler> --task-id <id> --workspace \S+ --cwd <targetWorkspace>/);
   assert.match(rules, /workspace rules.*live state/i);
   assert.match(rules, /each Task.*separate/i);
   assert.match(rules, /evidence.*limits/i);
@@ -366,7 +366,7 @@ test("setup preserves customized handler settings and instructions on repeat run
   assert.equal(routerConfig.spawn, false);
   assert.deepEqual(routerConfig.taskHandler, { session: "per-task", capabilities: ["routing"] });
   const routerAgents = readFileSync(join(home, ".herdr-bots", "bots", "router", "AGENTS.md"), "utf8");
-  for (const marker of ["bots task handlers", "bots task handoff", "bots task reply", "detach"]) {
+  for (const marker of ["board task handlers", "board task handoff", "board task reply", "detach"]) {
     assert.ok(routerAgents.toLowerCase().includes(marker.toLowerCase()), marker);
   }
   assert.equal(

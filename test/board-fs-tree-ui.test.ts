@@ -2,16 +2,16 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
+import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
 import {
   acceptDirNotModified, acceptDirResponse, acceptPreviewResponse, beginDirLoad, beginPreviewLoad, buildVisibleRows,
   closePreview, collapseDir, createFsBrowserState, dirNotice, expandDir, expandedPaths, failDirLoad,
   failPreviewLoad, isExpanded, requestContext, restoreExpandedPaths, selectFile, switchHome, toggleDir,
   type FsDirState,
-} from "../dist/board-ui/features/fs-tree-browser/model.js";
-import { compareFsEntries, naturalCompare } from "../dist/board/shared/fs-tree.js";
+} from "@herdr-bots/board-ui/features/fs-tree-browser/model";
+import { compareFsEntries, naturalCompare } from "@herdr-bots/protocol/fs-tree";
 
-const boardUi = join(PACKAGE_ROOT, "src", "board-ui");
+const boardUi = join(PACKAGE_ROOT, "packages", "board-ui", "src");
 const readUI = (relativePath: string) => readFileSync(join(boardUi, relativePath), "utf8");
 const bundledDir = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "assets", "board");
 const readBundledJs = () => readFileSync(join(bundledDir, "app.js"), "utf8");

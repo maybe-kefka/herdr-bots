@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { readTask, writeTask } from "../dist/board/store/index.js";
-import { setupHome } from "../dist/runner/index.js";
+import { readTask, writeTask } from "@herdr-bots/board/store";
+import { setupHome } from "@herdr-bots/board/runner";
 import { createOfflineUi, waitFor } from "./support/offline-ui-harness.mjs";
 
 type UiFixture = Awaited<ReturnType<typeof createOfflineUi>>;

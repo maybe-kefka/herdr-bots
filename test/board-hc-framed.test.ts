@@ -9,10 +9,10 @@ import {
   encodeResizePayload, HC_FRAME_CLOSE, HC_FRAME_CREDIT, HC_FRAME_DATA,
   HC_FRAME_FOCUS, HC_FRAME_HEADER_BYTES, HC_FRAME_RESIZE, HcFramedAttachSession, HcFramedClient,
   type HcEventNotification, type HcEventSnapshot,
-} from "../dist/board/hc/index.js";
+} from "@herdr-bots/hc";
 import { hcTerminalsByAnyLabel } from "@herdr-bots/hc/cli";
-import { hcBoardTerminals } from "../dist/board/hc/cli.js";
-import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
+import { hcBoardTerminals } from "@herdr-bots/board/store";
+import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
 import { installFakeHc } from "./support/fake-hc.mjs";
 
 function fixture(t: TestContext) {
@@ -822,7 +822,9 @@ test("HcFramedClient close sends CLOSE on open attach channels and escalates SIG
 
 test("no extra-runtime bridge references remain in source, tests, docs, or built artifacts", () => {
   const roots = [
-    join(PACKAGE_ROOT, "src"),
+    ...["hc", "protocol", "bots", "cli", "board", "board-ui"].map(name => join(PACKAGE_ROOT, "packages", name, "src")),
+    join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "board-chunks"),
+    join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "chunks"),
     join(PACKAGE_ROOT, "test"),
     join(PACKAGE_ROOT, "docs"),
   ];
@@ -830,6 +832,7 @@ test("no extra-runtime bridge references remain in source, tests, docs, or built
     join(PACKAGE_ROOT, "README.md"),
     join(PACKAGE_ROOT, "README.en.md"),
     join(PACKAGE_ROOT, "skills", "herdr-bots", "references", "board.md"),
+    join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "board.mjs"),
     join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "bots.mjs"),
     join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "assets", "board", "app.js"),
     join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "assets", "board", "styles.css"),

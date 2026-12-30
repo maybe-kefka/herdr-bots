@@ -4,13 +4,13 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { createBoardServer } from "../dist/board/server/index.js";
-import { lifecycleFromHealth } from "../dist/board/lifecycle/index.js";
-import { readBoardServerInfo } from "../dist/board/store/index.js";
-import { setupHome } from "../dist/runner/index.js";
-import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
+import { createBoardServer } from "@herdr-bots/board/server";
+import { lifecycleFromHealth } from "@herdr-bots/board/lifecycle";
+import { readBoardServerInfo } from "@herdr-bots/board/store";
+import { setupHome } from "@herdr-bots/board/runner";
+import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
 
-const BIN = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "bots.mjs");
+const BIN = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "board.mjs");
 const SKILL_DIR = join(PACKAGE_ROOT, "skills", "herdr-bots");
 
 function cleanEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
@@ -268,7 +268,7 @@ test("connected SSE client learns about drift through a lifecycle frame without 
   await controller.stop();
 });
 
-test("bots board status exposes staleBuild in JSON and prints the restart hint only when stale", async t => {
+test("board status exposes staleBuild in JSON and prints the restart hint only when stale", async t => {
   const { home, assetsDir, backendFile } = fixture(t);
   const nodeOnly = cleanEnv(process.env);
   const { info } = await startBoard(t, {
@@ -276,33 +276,33 @@ test("bots board status exposes staleBuild in JSON and prints the restart hint o
     buildCheckTtlMs: 0, buildMonitorIntervalMs: 20,
   });
 
-  const freshJson = await runCli(["board", "status", "--home", home, "--json"], home, nodeOnly);
+  const freshJson = await runCli(["status", "--home", home, "--json"], home, nodeOnly);
   assert.equal(freshJson.status, 0, freshJson.stderr);
   const freshReport = JSON.parse(freshJson.stdout) as Record<string, unknown>;
   assert.equal(freshReport.running, true);
   assert.equal(freshReport.staleBuild, false);
-  const freshText = await runCli(["board", "status", "--home", home], home, nodeOnly);
+  const freshText = await runCli(["status", "--home", home], home, nodeOnly);
   assert.equal(freshText.status, 0, freshText.stderr);
   assert.match(freshText.stdout, /board:\s+running/);
   assert.doesNotMatch(freshText.stdout, /^update:/m);
-  assert.doesNotMatch(freshText.stdout, /bots board stop && bots board --bg/);
+  assert.doesNotMatch(freshText.stdout, /board stop && board --bg/);
 
   writeFileSync(join(assetsDir, "app.js"), "console.log('board-app-v2-drift');\n");
   await waitFor(() => healthOf(info), value => value.staleBuild === true);
 
-  const staleJson = await runCli(["board", "status", "--home", home, "--json"], home, nodeOnly);
+  const staleJson = await runCli(["status", "--home", home, "--json"], home, nodeOnly);
   assert.equal(staleJson.status, 0, staleJson.stderr);
   const staleReport = JSON.parse(staleJson.stdout) as Record<string, unknown>;
   assert.equal(staleReport.staleBuild, true);
-  const staleText = await runCli(["board", "status", "--home", home], home, nodeOnly);
+  const staleText = await runCli(["status", "--home", home], home, nodeOnly);
   assert.equal(staleText.status, 0, staleText.stderr);
-  assert.match(staleText.stdout, /update:\s+available \(restart board: bots board stop && bots board --bg\)/);
+  assert.match(staleText.stdout, /update:\s+available \(restart board: board stop && board --bg\)/);
 
   // Health payloads from older boards without staleBuild stay compatible.
-  const legacy = lifecycleFromHealth({ autoShutdown: false, activeSessions: 2 });
+  const legacy = lifecycleFromHealth({ activeSessions: 2 });
   assert.equal(legacy.activeSessions, 2);
   assert.equal(legacy.staleBuild, undefined);
-  const modern = lifecycleFromHealth({ autoShutdown: true, activeSessions: 1, staleBuild: true });
+  const modern = lifecycleFromHealth({ activeSessions: 1, staleBuild: true });
   assert.equal(modern.staleBuild, true);
 });
 
@@ -320,13 +320,13 @@ test("packaged skill snapshots assets and monitors its actual bundled server chu
   const home = join(root, "home");
   setupHome({ homeDir: home });
   const env = cleanEnv(process.env);
-  const serverChunkDir = join(skill, "scripts", "chunks");
+  const serverChunkDir = join(skill, "scripts", "board-chunks");
   const staleChunks = readdirSync(serverChunkDir).filter(file => file.endsWith(".mjs") &&
     readFileSync(join(serverChunkDir, file), "utf8").includes("staleBuild"));
   assert.ok(staleChunks.length >= 1, "packaged server chunk must contain the build monitor");
 
   child = spawn(process.execPath, [
-    join(skill, "scripts", "bots.mjs"), "board", "start", "--home", home, "--port", "0", "--internal-serve", "--json",
+    join(skill, "scripts", "board.mjs"), "start", "--home", home, "--port", "0", "--internal-serve", "--json",
   ], { cwd: home, env, stdio: ["ignore", "pipe", "pipe"] });
   let stderr = "";
   child.stderr!.on("data", chunk => { stderr += chunk; });
@@ -360,5 +360,5 @@ test("packaged skill snapshots assets and monitors its actual bundled server chu
     await waitFor(() => child!.exitCode !== null, Boolean, 3000);
   }
   assert.equal(existsSync(join(home, ".herdr-bots", "runtime", "board", "server.json")), false);
-  assert.ok(dirname(join(skill, "scripts", "bots.mjs")).length > 0);
+  assert.ok(dirname(join(skill, "scripts", "board.mjs")).length > 0);
 });

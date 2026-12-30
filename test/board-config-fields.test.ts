@@ -4,17 +4,16 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { networkInterfaces, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { loadConfig, resolveBoardConfig, resolveSettings } from "../dist/config/local-config.js";
 import {
-  boardIdleGraceMs, resolveBoardHost, resolveBoardSettings,
-} from "../dist/config/board-config.js";
-import { baseUrlFor, discoverBoard, tokenUrlFor } from "../dist/board/store/index.js";
-import { createBoardServer } from "../dist/board/server/index.js";
-import { initBot, setupHome } from "../dist/runner/index.js";
-import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
+  loadConfig, resolveBoardConfig, resolveBoardHost, resolveBoardSettings, resolveSettings,
+} from "@herdr-bots/board/config";
+import { baseUrlFor, discoverBoard, tokenUrlFor } from "@herdr-bots/board/store";
+import { createBoardServer } from "@herdr-bots/board/server";
+import { buildLaunchPlan, initBot, setupHome } from "@herdr-bots/board/runner";
+import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
 import { installFakeHc } from "./support/fake-hc.mjs";
 
-const BIN = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "bots.mjs");
+const BIN = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "board.mjs");
 
 function fixture(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), "hb-board-fields-"));
@@ -37,7 +36,8 @@ function cleanEnv(base: NodeJS.ProcessEnv = process.env, path?: string): NodeJS.
 }
 
 function runCli(args: string[], cwd: string, env: NodeJS.ProcessEnv) {
-  return spawnSync(process.execPath, [BIN, ...args], { cwd, env, encoding: "utf8", timeout: 20000 });
+  const entry = ["config", "doctor"].includes(args[0]) ? join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "bots.mjs") : BIN;
+  return spawnSync(process.execPath, [entry, ...args], { cwd, env, encoding: "utf8", timeout: 20000 });
 }
 
 function snapshot(dir: string): Array<[string, number, string]> {
@@ -162,16 +162,6 @@ test("resolveBoardHost uses pure networkInterfaces data deterministically and re
   assert.throws(() => resolveBoardHost("iface:only6", map), /only6.*no IPv4.*eth0, lo, only6/);
 });
 
-test("boardIdleGraceMs validates non-negative integers and defaults to 30 seconds", () => {
-  assert.equal(boardIdleGraceMs({}), 30_000);
-  assert.equal(boardIdleGraceMs({ BOTS_BOARD_IDLE_GRACE_MS: "" }), 30_000);
-  assert.equal(boardIdleGraceMs({ BOTS_BOARD_IDLE_GRACE_MS: "0" }), 0);
-  assert.equal(boardIdleGraceMs({ BOTS_BOARD_IDLE_GRACE_MS: "300" }), 300);
-  for (const bad of ["-1", "1.5", "abc", " 3 ms "]) {
-    assert.throws(() => boardIdleGraceMs({ BOTS_BOARD_IDLE_GRACE_MS: bad }), /BOTS_BOARD_IDLE_GRACE_MS/);
-  }
-});
-
 test("board settings precedence is CLI > env > workspace config > defaults with iface resolution", t => {
   const { home, config } = fixture(t);
   writeFileSync(config, JSON.stringify({
@@ -210,7 +200,7 @@ test("board settings precedence is CLI > env > workspace config > defaults with 
   assert.throws(() => resolveBoardSettings({ home, env: { BOTS_BOARD_HOST: "iface:missing0" } }), /missing0.*Available interfaces/);
 });
 
-test("CLI resolve, board status, config and doctor apply board config/env/CLI precedence read-only", t => {
+test("Board launch preview, board status, config and doctor apply board config/env/CLI precedence read-only", t => {
   const { root, home, meta, config } = fixture(t);
   const nodeOnly = dirname(process.execPath);
   const baseEnv = cleanEnv(process.env, nodeOnly);
@@ -220,7 +210,7 @@ test("CLI resolve, board status, config and doctor apply board config/env/CLI pr
     defaults: { launch: { cli: "pi" } },
   }));
   const before = snapshot(meta);
-  const resolved = runCli(["resolve", "helper", "--home", home, "--cwd", home, "--board", "--json"], home, baseEnv);
+  const resolved = runCli(["launch", "helper", "--preview", "--home", home, "--cwd", home, "--json"], home, baseEnv);
   assert.equal(resolved.status, 0, resolved.stderr);
   const plan = JSON.parse(resolved.stdout);
   assert.equal(plan.board.host, "127.0.0.10");
@@ -228,7 +218,7 @@ test("CLI resolve, board status, config and doctor apply board config/env/CLI pr
   assert.equal(plan.board.publicUrl, "http://config.example:4391");
   assert.equal(plan.board.action, "offline");
   assert.equal(plan.childEnvVars.BOTS_BOARD_URL, undefined);
-  const envResolved = runCli(["resolve", "helper", "--home", home, "--cwd", home, "--board", "--json"], home, {
+  const envResolved = runCli(["launch", "helper", "--preview", "--home", home, "--cwd", home, "--json"], home, {
     ...baseEnv,
     BOTS_BOARD_HOST: "iface:lo",
     BOTS_BOARD_PORT: "4392",
@@ -241,7 +231,7 @@ test("CLI resolve, board status, config and doctor apply board config/env/CLI pr
   assert.equal(envPlan.board.publicUrl, "http://env.example:4392");
   assert.equal(envPlan.childEnvVars.BOTS_BOARD_URL, undefined);
 
-  const status = runCli(["board", "status", "--home", home, "--json"], home, {
+  const status = runCli(["status", "--home", home, "--json"], home, {
     ...baseEnv,
     BOTS_BOARD_HOST: "127.0.0.20",
     BOTS_BOARD_PORT: "4400",
@@ -254,7 +244,7 @@ test("CLI resolve, board status, config and doctor apply board config/env/CLI pr
   assert.equal(stopped.port, 4400);
   assert.equal(stopped.publicUrl, "http://env.example:4400");
   const cliStatus = runCli([
-    "board", "status", "--home", home, "--host", "127.0.0.9", "--port", "4501",
+    "status", "--home", home, "--host", "127.0.0.9", "--port", "4501",
     "--public-url", "https://cli.example:4501/", "--json",
   ], home, {
     ...baseEnv,
@@ -281,17 +271,17 @@ test("CLI resolve, board status, config and doctor apply board config/env/CLI pr
   const doctorRes = runCli(["doctor", "--home", home, "--json"], home, doctorEnv);
   assert.equal(doctorRes.status, 0, doctorRes.stderr);
   const doctor = JSON.parse(doctorRes.stdout);
-  assert.equal(doctor.checks.find((entry: { name: string }) => entry.name === "board").ok, true);
+  assert.ok(doctor.checks.every((entry: { name: string }) => entry.name !== "board"));
   assert.deepEqual(snapshot(meta), before, "resolve, config, status and doctor must stay read-only");
 
-  const bad = runCli(["resolve", "helper", "--home", home, "--cwd", home, "--board", "--json"], home, {
+  const bad = runCli(["launch", "helper", "--preview", "--home", home, "--cwd", home, "--json"], home, {
     ...baseEnv, BOTS_BOARD_HOST: "iface:missing0",
   });
   assert.notEqual(bad.status, 0);
   assert.match(bad.stderr, /missing0.*Available interfaces/);
 });
 
-test("disabled board paths stay compatible when iface hosts are unavailable", t => {
+test("disabled board paths stay compatible when iface hosts are unavailable", async t => {
   const { home, config } = fixture(t);
   const nodeOnly = dirname(process.execPath);
   const baseEnv = cleanEnv(process.env, nodeOnly);
@@ -300,18 +290,15 @@ test("disabled board paths stay compatible when iface hosts are unavailable", t 
     board: { host: "iface:definitely-missing0", port: 4391, publicUrl: "http://config.example:4391" },
     defaults: { launch: { cli: "pi" } },
   }));
-  const disabledFlag = runCli([
-    "resolve", "helper", "--home", home, "--cwd", home, "--no-board", "--json",
-  ], home, baseEnv);
-  assert.equal(disabledFlag.status, 0, disabledFlag.stderr);
-  const flagged = JSON.parse(disabledFlag.stdout);
+  const options = { homeOpts: home, cwd: home, env: baseEnv, board: false };
+  const flagged = await buildLaunchPlan("helper", options);
   assert.equal(flagged.board.enabled, false);
   assert.equal(flagged.board.action, "disabled");
   assert.equal(flagged.board.reason, "--no-board");
   assert.equal(flagged.childEnvVars.BOTS_BOARD_URL, undefined);
 
   const noHc = runCli([
-    "resolve", "helper", "--home", home, "--cwd", home, "--json",
+    "launch", "helper", "--preview", "--home", home, "--cwd", home, "--json",
   ], home, baseEnv);
   assert.notEqual(noHc.status, 0);
   assert.match(noHc.stderr, /definitely-missing0.*Available interfaces/);
@@ -321,17 +308,16 @@ test("disabled board paths stay compatible when iface hosts are unavailable", t 
     defaults: { launch: { cli: "pi" }, board: false },
   }));
   const configDisabled = runCli([
-    "resolve", "helper", "--home", home, "--cwd", home, "--json",
+    "launch", "helper", "--preview", "--home", home, "--cwd", home, "--json",
   ], home, baseEnv);
   assert.equal(configDisabled.status, 0, configDisabled.stderr);
   const parsed = JSON.parse(configDisabled.stdout);
   assert.equal(parsed.board.enabled, false);
   assert.equal(parsed.board.reason, "config");
-  const envDisabled = runCli([
-    "resolve", "helper", "--home", home, "--cwd", home, "--no-board", "--json",
-  ], home, { ...baseEnv, BOTS_BOARD_HOST: "iface:definitely-missing0" });
-  assert.equal(envDisabled.status, 0, envDisabled.stderr);
-  assert.equal(JSON.parse(envDisabled.stdout).board.enabled, false);
+  const envDisabled = await buildLaunchPlan("helper", {
+    ...options, env: { ...baseEnv, BOTS_BOARD_HOST: "iface:definitely-missing0" },
+  });
+  assert.equal(envDisabled.board.enabled, false);
 });
 
 test("--bg explicit empty --public-url clears config/env publicUrl for the spawned board", async t => {
@@ -345,7 +331,7 @@ test("--bg explicit empty --public-url clears config/env publicUrl for the spawn
   env.BOTS_BOARD_PUBLIC_URL = "http://env.example:4391";
   const started = await new Promise<{ status: number | null; stdout: string; stderr: string }>((resolvePromise) => {
     const child = spawn(process.execPath, [
-      BIN, "board", "start", "--home", home, "--port", "0", "--public-url", "", "--bg", "--json",
+      BIN, "start", "--home", home, "--port", "0", "--public-url", "", "--bg", "--json",
     ], { cwd: home, env, stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
@@ -359,14 +345,14 @@ test("--bg explicit empty --public-url clears config/env publicUrl for the spawn
   assert.equal(report.publicUrl, null);
   assert.equal(report.url, `http://127.0.0.1:${report.port}`);
   try {
-    const status = runCli(["board", "status", "--home", home, "--json"], home, env);
+    const status = runCli(["status", "--home", home, "--json"], home, env);
     assert.equal(status.status, 0, status.stderr);
     const stopped = JSON.parse(status.stdout);
     assert.equal(stopped.publicUrl, null);
     assert.equal(stopped.url, `http://127.0.0.1:${report.port}`);
     assert.equal(stopped.openUrl?.includes("http://env.example"), false);
   } finally {
-    runCli(["board", "stop", "--home", home, "--json"], home, env);
+    runCli(["stop", "--home", home, "--json"], home, env);
   }
 });
 
@@ -402,7 +388,7 @@ test("non-loopback bind, publicUrl URLs, auth/CSRF/SSE and configured-host disco
 
   const health = await fetch(`${localUrl}/api/health`).then(response => response.json());
   assert.equal(health.ok, true);
-  assert.equal(health.autoShutdown, false);
+  assert.equal(health.protocolMajor, 1);
   assert.equal(health.activeSessions, 0);
   assert.equal((await fetch(`${localUrl}/api/items`)).status, 401);
 

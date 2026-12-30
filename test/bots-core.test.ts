@@ -6,22 +6,24 @@ import { join } from "node:path";
 import test from "node:test";
 
 test("the workspace CLI uses core adapters and a standalone built-in skill", async () => {
-  const { AdapterRegistry, runtimeEntriesFor, withRuntimeEntries } = await import("@herdr-bots/bots/config");
+  const { AdapterRegistry, runtimeEntries, runtimeEntriesFor, withRuntimeEntries } = await import("@herdr-bots/bots/config");
   const { resolveBotsPaths } = await import("@herdr-bots/bots/workspace");
-  const entry = join(import.meta.dirname, "..", "packages", "cli", "dist", "entry.js");
+  const entry = runtimeEntries().botsEntry;
   await withRuntimeEntries(runtimeEntriesFor(entry), async () => {
     assert.deepEqual(new AdapterRegistry().names, ["agy", "codex", "pi"]);
     const { botsCliSkillDir } = resolveBotsPaths(import.meta.dirname);
     const skill = readFileSync(join(botsCliSkillDir, "SKILL.md"), "utf8");
+    assert.equal(skill, readFileSync(join(import.meta.dirname, "../assets/bots-cli/SKILL.md"), "utf8"));
+    assert.match(skill, /runtime\/bin-core\//);
     assert.match(skill, /bots resolve/);
     assert.doesNotMatch(skill, /board|bots (ask|inbox|artifact|task)\b/i);
   });
 });
 
 test("the standalone AGY hook enforces native tool boundaries with local guidance", async () => {
-  const { resolveBotsPaths } = await import("@herdr-bots/bots/workspace");
-  const { botsCliSkillDir } = resolveBotsPaths(import.meta.dirname);
-  const script = join(botsCliSkillDir, "..", "agy-hook.mjs");
+  const { runtimeEntries } = await import("@herdr-bots/bots/config");
+  const { assetsRoot, sessionAssets = "core" } = runtimeEntries();
+  const script = join(assetsRoot, sessionAssets, "agy-hook.mjs");
   for (const name of ["ask_question", "schedule", "write_file"]) {
     const toolCall = { name, args: { ArtifactMetadata: {} } };
     const input = JSON.stringify({ hookEventName: "PreToolUse", toolCall });

@@ -4,9 +4,8 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { initBot, setupHome } from "../dist/runner/index.js";
-import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
-import { writeRepoDoc } from "../dist/workspace/repo-docs.js";
+import { initBot, setupHome } from "@herdr-bots/bots/runner";
+import { PACKAGE_ROOT, writeRepoDoc } from "@herdr-bots/bots/workspace";
 
 const SKILL_CLI = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "bots.mjs");
 
@@ -153,7 +152,7 @@ test("role-private skills are discovered without a manifest and resolve by effec
   const shownText = bots(["team", "show", "crew", "--home", home]).stdout;
   assert.match(shownText, /role-skills=\[leader-only, shadow\]/);
 
-  const leaderPlan = json(["team", "resolve", "crew", "--role", "leader", "--cwd", repo, "--home", home, "--no-board"]);
+  const leaderPlan = json(["team", "resolve", "crew", "--role", "leader", "--cwd", repo, "--home", home]);
   assert.deepEqual(leaderPlan.team.roleSkillPaths, [
     join(teamDir, "roles/leader/skills/leader-only"),
     join(teamDir, "roles/leader/skills/shadow"),
@@ -173,7 +172,7 @@ test("role-private skills are discovered without a manifest and resolve by effec
   assert.ok(!piSkills.includes(join(botDir, "skills", "shadow")));
   assert.ok(!piSkills.includes(join(botDir, "skills")), "conflicting bot root expands to effective skill directories");
 
-  const workerPlan = json(["team", "resolve", "crew", "--role", "worker", "--cwd", repo, "--home", home, "--no-board"]);
+  const workerPlan = json(["team", "resolve", "crew", "--role", "worker", "--cwd", repo, "--home", home]);
   assert.ok(!workerPlan.cliCommand.context.skillPaths.includes(join(teamDir, "skills/overlap")),
     "a fully overridden selected team skill path is omitted from effective skill paths");
   assert.ok(workerPlan.cliCommand.context.skillPaths.includes(join(teamDir, "roles/worker/skills/overlap")));
@@ -182,13 +181,13 @@ test("role-private skills are discovered without a manifest and resolve by effec
   assert.equal(overlapPlan[0].source, "role");
 
   // team resolve --all 也呈现每个角色的来源。
-  const roster = json(["team", "resolve", "crew", "--all", "--cwd", repo, "--home", home, "--no-board"]);
+  const roster = json(["team", "resolve", "crew", "--all", "--cwd", repo, "--home", home]);
   const rosterLeader = roster.roles.find((role: { role: string }) => role.role === "worker");
   assert.ok(rosterLeader.skills.some((skill: { name: string; source: string }) => skill.name === "shadow" && skill.source === "team"));
 
   // 子角色会话继续只能看到自己的私有技能和选中共享项。
   const parentEnv = { ...leaderPlan.childEnvVars, BOTS_TEAM_SPAWN: "worker" };
-  const inherited = json(["resolve", "--role", "worker", "--cwd", repo, "--home", home, "--no-board"], {
+  const inherited = json(["resolve", "--role", "worker", "--cwd", repo, "--home", home], {
     env: parentEnv,
   });
   assert.equal(inherited.team.role, "worker");

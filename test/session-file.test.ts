@@ -3,7 +3,7 @@ import { appendFileSync, linkSync, mkdirSync, mkdtempSync, realpathSync, renameS
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { readSessionFile, readSessionHead } from "../dist/workspace/session-file.js";
+import { readSessionFile, readSessionHead } from "@herdr-bots/bots/workspace";
 
 function fixture(t) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "hb-session-file-")));

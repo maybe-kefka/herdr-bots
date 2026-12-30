@@ -3,8 +3,8 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { createBoardServer, type BoardServerController } from "../dist/board/server/index.js";
-import { createFauxFixture, hasHc, waitFor } from "./support/pi-faux-harness.mjs";
+import { createBoardServer, type BoardServerController } from "@herdr-bots/board/server";
+import { BOARD_ENTRY, createFauxFixture, hasHc, waitFor } from "./support/pi-faux-harness.mjs";
 
 function captureTerminal(fx: ReturnType<typeof createFauxFixture>, label: string, labels: Record<string, string>) {
   const output = join(fx.root, `${label}.out`);
@@ -93,7 +93,7 @@ test("faux waits on a live child, an own exec job and an own open ask stay free 
 
     const asked = fx.command([
       "ask", "--title", "waiting question", "--scope", `${fx.prefix}-ask`, "--json",
-    ], { sender: waitAsk.address });
+    ], { entry: BOARD_ENTRY, sender: waitAsk.address });
     const ask = JSON.parse(asked.stdout) as { id: string; replyTo: string };
     assert.equal(ask.replyTo, waitAsk.address);
     await waitFor(() => existsSync(join(fx.workspace, ".herdr-bots", "runtime", "board", "items", `${ask.id}.json`))
@@ -161,7 +161,7 @@ test("faux mesh internal sends leave the run stalled and notify the owner once w
           actions: [
             {
               bots: [
-                "run", "--role", "peer", "--cwd", ".", "--bg", "--async", "--no-board", "--no-repo",
+                "run", "--role", "peer", "--cwd", ".", "--bg", "--async", "--no-repo",
                 "--name", peerName, "--scope", `${fx.prefix}-peer`, "--task", "join mesh",
                 "--reply-to", owner.address, "--json",
               ],

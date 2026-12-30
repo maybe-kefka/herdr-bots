@@ -4,15 +4,16 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
-import { stopBoard } from "../dist/board/lifecycle/index.js";
-import { readBoardServerInfo } from "../dist/board/store/board-client.js";
-import { initBot } from "../dist/runner/index.js";
-import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
+import { stopBoard } from "@herdr-bots/board/lifecycle";
+import { readBoardServerInfo } from "@herdr-bots/board/store/board-client";
+import { initBot } from "@herdr-bots/board/runner";
+import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
 import { cleanEnv, fixture } from "./support/board-server.ts";
 import { confirmedCollab } from "./support/collab.ts";
 import { installFakeHc } from "./support/fake-hc.mjs";
 
 const cli = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "bots.mjs");
+const boardCli = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "board.mjs");
 
 for (const mode of ["offline", "reuse", "disabled"] as const) {
   test(`packaged bot and team launches keep send, reply, exec and close local (${mode})`, async t => {
@@ -36,12 +37,12 @@ for (const mode of ["offline", "reuse", "disabled"] as const) {
     const probe = join(root, "trace.mjs");
     writeFileSync(trace, "");
     writeFileSync(probe, `import { appendFileSync } from "node:fs";
-      if (process.argv[2] === "board" && process.argv.includes("--internal-serve")) {
+      if (process.argv[1]?.endsWith("board.mjs") && process.argv.includes("--internal-serve")) {
         appendFileSync(${JSON.stringify(trace)}, process.pid + "\\n");
       }`);
     const env = fake.env({ ...cleanEnv(), NODE_OPTIONS: `--import=${pathToFileURL(probe).href}` });
-    function run(args: string[], session: NodeJS.ProcessEnv = {}) {
-      const result = spawnSync(process.execPath, [cli, ...args], {
+    function run(args: string[], session: NodeJS.ProcessEnv = {}, entry = cli) {
+      const result = spawnSync(process.execPath, [entry, ...args], {
         cwd: home, env: { ...env, ...session }, encoding: "utf8", timeout: 20000,
       });
       assert.equal(result.status, 0, result.stderr || result.stdout);
@@ -51,16 +52,17 @@ for (const mode of ["offline", "reuse", "disabled"] as const) {
     const caller = { HC_TERMINAL_ID: owner };
     const targets: string[] = [];
     try {
-      const board = mode === "offline" ? null : JSON.parse(run(["board", "--bg", "--port", "0", "--json"]).stdout);
+      const board = mode === "offline" ? null : JSON.parse(run(["--bg", "--port", "0", "--json"], {}, boardCli).stdout);
       if (board) assert.equal(board.started, true);
       fake.clearLogs();
-      for (const args of [["run", "helper"], ["team", "run", "crew"]]) {
-        if (mode === "disabled" && args[0] === "run") args.push("--no-board");
-        const launch = run([...args, "--bg", "--json"], { ...caller, FAKE_HC_RUN_SKIP_EXEC: "1" });
+      for (const args of [["launch", "helper"], ["launch", "crew", "--team"]]) {
+        const session = { ...caller, FAKE_HC_RUN_SKIP_EXEC: "1",
+          ...(mode === "disabled" && args[1] === "helper" ? { BOTS_NO_BOARD: "1" } : {}) };
+        const launch = run([...args, "--bg", "--json"], session, boardCli);
         const { target, board: plan } = JSON.parse(launch.stdout);
         targets.push(target);
         assert.equal(plan.action, mode);
-        if (mode === "disabled") assert.equal(plan.reason, args[0] === "run" ? "--no-board" : "config");
+        if (mode === "disabled") assert.equal(plan.reason, args[1] === "helper" ? "BOTS_NO_BOARD" : "config");
         assert.equal(plan.url, mode === "reuse" ? board.url : null);
         assert.equal(plan.parent, mode === "reuse" ? board.hcTerminal : null);
       }

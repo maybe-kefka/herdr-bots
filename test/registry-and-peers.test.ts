@@ -3,11 +3,8 @@ import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import { writeBotDoc } from "../dist/workspace/docs-store.js";
-import { loadPeers, parseBotRef } from "../dist/workspace/peers.js";
-import { getBot, listBots } from "../dist/workspace/registry.js";
-import { buildLaunchPlan, initBot, setupHome } from "../dist/runner/index.js";
-import { runtimeCliBinDir } from "../dist/runner/runtime-cli.js";
+import { getBot, listBots, loadPeers, parseBotRef, writeBotDoc } from "@herdr-bots/bots/workspace";
+import { buildLaunchPlan, initBot, runtimeCliBinDir, setupHome } from "@herdr-bots/bots/runner";
 
 function makeTempRoot(prefix = "hb-peer-") {
   return mkdtempSync(join(tmpdir(), prefix));
@@ -19,7 +16,7 @@ test("background plans fit hc names while preserving the original scope", async 
   setupHome({ homeDir: home });
   initBot("reviewer", { homeOpts: home, callerCwd: home });
   const preview = (scope?: string, name?: string) => buildLaunchPlan("reviewer", {
-    homeOpts: home, bg: true, asyncDelivery: true, task: "Check", scope, name, board: false,
+    homeOpts: home, bg: true, asyncDelivery: true, task: "Check", scope, name,
   });
   assert.equal((await preview()).terminalName, "bot-reviewer");
   const exact = "a".repeat(23);
@@ -40,7 +37,7 @@ test("background plans fit hc names while preserving the original scope", async 
   assert.notEqual((await preview("pr/a")).terminalName, mixed.terminalName);
   const longBot = "x".repeat(32);
   initBot(longBot, { homeOpts: home, callerCwd: home });
-  assert.match((await buildLaunchPlan(longBot, { homeOpts: home, bg: true, board: false })).terminalName, /^bot-x{19}-[0-9a-f]{8}$/);
+  assert.match((await buildLaunchPlan(longBot, { homeOpts: home, bg: true })).terminalName, /^bot-x{19}-[0-9a-f]{8}$/);
 
   for (const name of ["x", "1.a_b-c", "t0", "test", "t7a", "a".repeat(32)]) {
     assert.equal((await preview(scope, name)).terminalName, name);
@@ -48,11 +45,11 @@ test("background plans fit hc names while preserving the original scope", async 
   for (const name of ["", "A", "_bad", "-bad", ".bad", "bad/slug", "t7", "t7z", "a".repeat(33)]) {
     await assert.rejects(preview(scope, name), /Invalid hc --name .*1-32.*t7/);
   }
-  const foregroundLong = await buildLaunchPlan(longBot, { homeOpts: home, board: false });
+  const foregroundLong = await buildLaunchPlan(longBot, { homeOpts: home });
   assert.match(foregroundLong.terminalName, /^bot-x{19}-[0-9a-f]{8}$/);
   for (const name of ["", "A", "_bad", "bad/slug", "t7", "a".repeat(33)]) {
     await assert.rejects(
-      buildLaunchPlan("reviewer", { homeOpts: home, name, board: false }),
+      buildLaunchPlan("reviewer", { homeOpts: home, name }),
       /Invalid hc --name .*1-32.*t7/,
     );
   }
@@ -123,7 +120,6 @@ test("cross-repo peer addressing supports <peer>:<bot> and <path>:<bot> with iso
       bg: true,
       scope: "pr-1",
       owner: "t1",
-      board: false,
     });
     assert.equal(plan.isExternalPeer, true);
     assert.equal(plan.launch.model, "coding-model");

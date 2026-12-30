@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   createSnapshotFenceState, reconcileItemsSnapshot, reconcileSnapshot, reconcileTerminalsSnapshot, shouldAcceptSnapshot,
-} from "../dist/board-ui/app/providers/snapshot.js";
-import { parseSseReason } from "../dist/board-ui/app/providers/sse.js";
+} from "@herdr-bots/board-ui/app/providers/snapshot";
+import { parseSseReason } from "@herdr-bots/board-ui/app/providers/sse";
 
 test("snapshot fence rejects stale requestedAt snapshots and accepts newer ones", () => {
   let state = createSnapshotFenceState();

@@ -4,11 +4,11 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TestContext } from "node:test";
-import { setupHome } from "../../dist/runner/index.js";
-import { PACKAGE_ROOT } from "../../dist/workspace/paths.js";
+import { setupHome } from "@herdr-bots/board/runner";
+import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
 import { installFakeHc } from "./fake-hc.mjs";
 
-const BIN = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "bots.mjs");
+const BIN = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "board.mjs");
 
 function cleanEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...base };
@@ -71,11 +71,13 @@ export function fixture(t: TestContext) {
   const env = (extra: Record<string, string> = {}) => fake.env({
     ...baseEnv, FAKE_HC_RUN_SKIP_EXEC: "1", ...extra,
   });
-  function cli(args: string[], extra: Record<string, string> = {}) {
-    return spawnSync(process.execPath, [BIN, ...args], {
+  const command = (entry: string) => (args: string[], extra: Record<string, string> = {}) => {
+    return spawnSync(process.execPath, [entry, ...args], {
       cwd: work, env: env(extra), encoding: "utf8", timeout: 30000,
     });
-  }
+  };
+  const cli = command(BIN);
+  const bots = command(join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "bots.mjs"));
   function taskDir(id: string) {
     return join(home, ".herdr-bots", "runtime", "board", "tasks", id);
   }
@@ -115,7 +117,7 @@ export function fixture(t: TestContext) {
     return task.roles.filter((role: any) => role.role === "worker");
   }
   return {
-    root, home, work, fake, setup, cli, taskDir, createTask, env,
+    root, home, work, fake, setup, cli, bots, taskDir, createTask, env,
     ownerEnv, workerEnv, ownerOf, workersOf,
   };
 }

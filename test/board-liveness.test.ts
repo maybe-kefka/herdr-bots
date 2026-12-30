@@ -3,9 +3,9 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { addUserFollowup, boardItemFile, createBoardItem, createTaskRecord, writeTask } from "../dist/board/store/index.js";
-import { createBoardServer, type BoardServerController } from "../dist/board/server/index.js";
-import { setupHome } from "../dist/runner/index.js";
+import { addUserFollowup, boardItemFile, createBoardItem, createTaskRecord, writeTask } from "@herdr-bots/board/store";
+import { createBoardServer, type BoardServerController } from "@herdr-bots/board/server";
+import { setupHome } from "@herdr-bots/board/runner";
 import { installFakeHc } from "./support/fake-hc.mjs";
 
 type FakeTerminal = Record<string, any>;
@@ -119,7 +119,7 @@ test("resident owner receives one reminder per silent event across board restart
     const notice = fx.delivered().find(entry => entry.text.includes(`event_id=${eventId}`));
     assert.equal(notice?.target, "t-owner");
     assert.match(notice!.text, /^\[HARNESS_NUDGE\].*(接手|追信息)/);
-    assert.ok(notice!.text.includes(`bots task reply --task-id ${id} --ack ${eventId} --message`));
+    assert.ok(notice!.text.includes(`board task reply --task-id ${id} --ack ${eventId} --message`));
   }
   await waitUntil(() => livenessInfo(first.info), data =>
     data.ownerTasks?.filter((entry: FakeTerminal) => entry.state === "nudged").length === expected.size, "confirmed owner nudges");
@@ -189,7 +189,6 @@ test("dynamic leaf eligibility covers leaf, self-run and finished-summary nodes 
     fx.terminal("t-root", { labels: { kind: "agent", scope: "s-root", "bots.inbox_seq": "1" } }),
     fx.terminal("t-remote-owner", { labels: { kind: "agent", owner: "machine/t9", scope: "s-r", "bots.inbox_seq": "1" } }),
     fx.terminal("t-board", { labels: { kind: "board", owner: "t-owner", "bots.inbox_seq": "1" } }),
-    fx.terminal("t-link", { labels: { kind: "board-link", owner: "t-owner", "bots.inbox_seq": "1" } }),
     fx.terminal("t-watch", { labels: { kind: "watcher", owner: "t-owner", "bots.inbox_seq": "1" } }),
     fx.terminal("t-job-self", { labels: { kind: "job", owner: "t-owner", "bots.inbox_seq": "1" } }),
     fx.terminal("t-noinput", { labels: { kind: "agent", owner: "t-owner", scope: "s-no", "bots.inbox_seq": "1", "bots.progress_seq": "1" } }),
@@ -211,7 +210,7 @@ test("dynamic leaf eligibility covers leaf, self-run and finished-summary nodes 
   assert.equal(delivered.find(entry => entry.target === "t-self")?.text, nudge("s-self"));
   assert.equal(delivered.find(entry => entry.target === "t-mid")?.text, nudge("s-mid"));
 
-  const excluded = ["t-owner", "t-root", "t-remote-owner", "t-board", "t-link", "t-watch", "t-job-self",
+  const excluded = ["t-owner", "t-root", "t-remote-owner", "t-board", "t-watch", "t-job-self",
     "t-noinput", "t-working", "t-blocked", "t-unknown", "machine/t-remote", "t-child-done"];
   for (const address of excluded) {
     assert.equal(fx.labels(address)["bots.nudged_seq"], undefined, `${address} must not be nudged`);

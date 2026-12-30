@@ -2,17 +2,17 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
+import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
 import {
-  DEFAULT_LIFECYCLE, mergeLifecycle, shutdownEmptyState, type BoardSession,
-} from "../dist/board-ui/shared/lib/lifecycle.js";
+  DEFAULT_LIFECYCLE, mergeLifecycle, sessionEmptyText, type BoardSession,
+} from "@herdr-bots/board-ui/shared/lib/lifecycle";
 import {
   canOpenSessionDrawer, describeSession, planSessionJump, sessionBotLabel, type SessionTerminalLike,
-} from "../dist/board-ui/shared/lib/sessions.js";
-import { formatFileBytes, previewFileKindForPath } from "../dist/board-ui/shared/lib/file.js";
-import { filterVisibleTerminals } from "../dist/board-ui/entities/terminal/model.js";
+} from "@herdr-bots/board-ui/shared/lib/sessions";
+import { formatFileBytes, previewFileKindForPath } from "@herdr-bots/board-ui/shared/lib/file";
+import { filterVisibleTerminals } from "@herdr-bots/board-ui/entities/terminal/model";
 
-const boardUi = join(PACKAGE_ROOT, "src", "board-ui");
+const boardUi = join(PACKAGE_ROOT, "packages", "board-ui", "src");
 const readUI = (relativePath: string) => readFileSync(join(boardUi, relativePath), "utf8");
 const bundledDir = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "assets", "board");
 const readBundledJs = () => readFileSync(join(bundledDir, "app.js"), "utf8");
@@ -30,7 +30,7 @@ function terminal(overrides: Partial<SessionTerminalLike> = {}): SessionTerminal
   };
 }
 
-test("web lifecycle merges sanitized session leases and exposes empty-state countdown text", () => {
+test("web lifecycle merges sanitized session leases and shows active work without a lease", () => {
   assert.deepEqual(DEFAULT_LIFECYCLE.sessions, []);
   const sessions = [
     { sessionId: "s1", hcTerminal: null, bot: "helper", home: "/work/home", acquiredAt: "2026-01-01T00:00:00.000Z", pid: 9 },
@@ -40,9 +40,6 @@ test("web lifecycle merges sanitized session leases and exposes empty-state coun
   const merged = mergeLifecycle(DEFAULT_LIFECYCLE, {
     activeSessions: 2,
     sessions,
-    autoShutdown: true,
-    idleGraceMs: 30000,
-    shutdownAt: null,
   });
   assert.equal(merged.sessions.length, 2);
   assert.deepEqual(merged.sessions[0], {
@@ -54,36 +51,19 @@ test("web lifecycle merges sanitized session leases and exposes empty-state coun
   });
 
   const nested = mergeLifecycle(merged, {
-    lifecycle: { activeSessions: 1, sessions: [sessions[1]], autoShutdown: false },
+    lifecycle: { activeSessions: 1, sessions: [sessions[1]] },
   });
   assert.equal(nested.sessions.length, 1);
   assert.equal(nested.sessions[0].sessionId, "s2");
-  assert.equal(nested.autoShutdown, false);
+  assert.equal(nested.activeSessions, 1);
   const partial = mergeLifecycle(nested, { activeSessions: 0 });
   assert.equal(partial.sessions.length, 1, "missing sessions keeps the previous snapshot list");
 
-  assert.equal(
-    shutdownEmptyState({ autoShutdown: false, idleGraceMs: 30000, shutdownAt: null }, 0).text,
-    "当前没有活跃连接（常驻模式）",
-  );
-  assert.match(
-    shutdownEmptyState({ autoShutdown: true, idleGraceMs: 30000, shutdownAt: null }, 0).text,
-    /自动托管模式，空闲 30s 后关闭/,
-  );
-  const countdown = shutdownEmptyState(
-    { autoShutdown: true, idleGraceMs: 30000, shutdownAt: "2026-01-01T00:00:30.000Z" },
-    Date.parse("2026-01-01T00:00:05.000Z"),
-  );
-  assert.equal(countdown.countingDown, true);
-  assert.equal(countdown.remainingSec, 25);
-  assert.match(countdown.text, /25s 内自动关闭/);
-  assert.match(
-    shutdownEmptyState({
-      autoShutdown: true, idleGraceMs: 30000, shutdownAt: null,
-      activeWork: { deliveringAsks: 1, activeTasks: 2 },
-    }, 0).text,
-    /1 个投递中 Ask 与 2 个进行中 Task，看板保持运行/,
-  );
+  assert.equal(sessionEmptyText(DEFAULT_LIFECYCLE), "当前没有活跃连接（常驻模式）");
+  const busy = mergeLifecycle(DEFAULT_LIFECYCLE, { activeWork: { deliveringAsks: 1, activeTasks: 2 } });
+  assert.match(sessionEmptyText(busy), /1 个投递中 Ask 与 2 个进行中 Task，看板保持运行/);
+  const updated = mergeLifecycle(busy, { lifecycle: { activeWork: { activeTasks: 0 } } });
+  assert.match(sessionEmptyText(updated), /1 个投递中 Ask 与 0 个进行中 Task/);
 });
 
 test("session display labels, online status and jump filter planning stay deterministic", () => {
@@ -198,7 +178,7 @@ test("board UI wires the session popover, terminal jump and image preview in sou
 
   assert.match(popoverSource, /role="dialog"/);
   assert.match(popoverSource, /aria-label="活跃连接"/);
-  assert.match(popoverSource, /shutdownEmptyState\(lifecycle, clockNow\)/);
+  assert.match(popoverSource, /sessionEmptyText\(lifecycle\)/);
   assert.match(popoverSource, /describeSession\(session, terminals\)/);
   assert.match(popoverSource, /display\.jumpable && display\.terminal/);
   assert.match(popoverSource, /onClose\(\);\s*onOpenSessionTerminal\(display\.terminal!\);/);

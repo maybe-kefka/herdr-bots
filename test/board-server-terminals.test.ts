@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { createSessionProvider } from "../dist/runner/session-provider.js";
-import { createBoardItem } from "../dist/board/store/index.js";
+import { createSessionProvider } from "@herdr-bots/board/runner";
+import { createBoardItem } from "@herdr-bots/board/store";
 import { installFakeHc } from "./support/fake-hc.mjs";
 import {
   attachTestEnv, cleanEnv, fakeConnectProcessCount, fixture, request, startController, waitFor,
@@ -104,7 +104,6 @@ test("POST /api/terminals/interrupt enforces auth, CSRF, manageability, finished
       { address: "t-live", name: "live-one", agent: "pi", cwd: home, state: "live", cols: 80, rows: 24, labels: {} },
       { address: "t-fin", name: "fin-one", agent: "bash", cwd: home, state: "finished", exit_code: 0, labels: {} },
       { address: "t-board", name: "board-svc", agent: "node", cwd: home, state: "live", labels: { kind: "board" } },
-      { address: "t-link", name: "link-svc", agent: "node", cwd: home, state: "live", labels: { kind: "board-link" } },
       { address: "machine/remote", name: "remote-one", agent: "pi", cwd: home, state: "live", labels: {} },
     );
   });
@@ -122,7 +121,6 @@ test("POST /api/terminals/interrupt enforces auth, CSRF, manageability, finished
   assert.equal((await post({ id: "bad id" })).status, 400);
   assert.equal((await post({ id: "machine/remote" })).status, 400);
   assert.equal((await post({ id: "t-board" })).status, 403);
-  assert.equal((await post({ id: "t-link" })).status, 403);
   assert.equal((await post({ id: "t-missing" })).status, 404);
   assert.equal((await post({ id: "t-fin" })).status, 409);
   const ok = await post({ id: "t-live" });

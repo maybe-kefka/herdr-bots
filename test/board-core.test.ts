@@ -1,19 +1,20 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
+import { answersFromPairs, parseFieldSpec, validateAnswers, validateFields } from "@herdr-bots/protocol/fields";
 import {
-  answersFromPairs, canonicalizeFiles, createBoardItem, formatBoardReply, parseFieldSpec, readBoardItem,
-  saveBoardAnswers, tokenUrlFor, tryDeliverBoardItem, validateAnswers, validateFields,
-} from "../dist/board/store/index.js";
-import { createBoardServer } from "../dist/board/server/index.js";
-import { initBot, setupHome } from "../dist/runner/index.js";
-import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
+  canonicalizeFiles, createBoardItem, formatBoardReply, readBoardItem,
+  saveBoardAnswers, tokenUrlFor, tryDeliverBoardItem,
+} from "@herdr-bots/board/store";
+import { createBoardServer } from "@herdr-bots/board/server";
+import { initBot, setupHome } from "@herdr-bots/board/runner";
+import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
 import { installFakeHc } from "./support/fake-hc.mjs";
 
-const BIN = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "bots.mjs");
+const BIN = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "board.mjs");
 
 function fixture(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), "hb-board-core-"));
@@ -131,7 +132,7 @@ test("--field shorthand accepts omitted options with ordered required/default an
   );
 });
 
-test("bots ask --field accepts concise boolean and text shorthand end to end", t => {
+test("board ask --field accepts concise boolean and text shorthand end to end", t => {
   const { home } = fixture(t);
   const nodeOnly = dirname(process.execPath);
   const env = cleanEnv(process.env, nodeOnly);
@@ -168,7 +169,7 @@ test("file attachments require existing regular files and store canonical real p
   assert.throws(() => canonicalizeFiles([file, ""], root), /non-empty strings/);
 });
 
-test("bots ask creates an atomic card and explains the next step when the board is stopped", t => {
+test("board ask creates an atomic card and explains the next step when the board is stopped", t => {
   const { root, home } = fixture(t);
   const ref = join(root, "result.md");
   writeFileSync(ref, "# Result\n");
@@ -192,7 +193,7 @@ test("bots ask creates an atomic card and explains the next step when the board 
   assert.equal(payload.boardRunning, false);
   assert.equal(payload.url, null);
   assert.equal(payload.replyTo, "t-reply");
-  assert.match(payload.guidance, /bots board/);
+  assert.match(payload.guidance, /board/);
   assert.match(payload.guidance, /\[BOARD_REPLY\]/);
   assert.equal(payload.nextStep, payload.guidance);
   assert.equal(payload.item.status, "open");
@@ -209,7 +210,7 @@ test("bots ask creates an atomic card and explains the next step when the board 
   ], home, cleanEnv(process.env, nodeOnly));
   assert.equal(textRun.status, 0, textRun.stderr);
   assert.match(textRun.stdout, /Created board item: q-/);
-  assert.match(textRun.stdout, /url: \(board not running; start it with: bots board\)/);
+  assert.match(textRun.stdout, /url: \(board not running; start it with: board\)/);
   assert.match(textRun.stdout, /boardRunning: false/);
   assert.match(textRun.stdout, /replyTo: t-reply/);
   assert.match(textRun.stdout, /Next step:.*\[BOARD_REPLY\]/);
@@ -229,7 +230,7 @@ test("bots ask creates an atomic card and explains the next step when the board 
   assert.match(duplicate.stderr, /Duplicate board field/);
 });
 
-test("bots ask merges --spec files and prints a direct URL while the board is running", async t => {
+test("board ask merges --spec files and prints a direct URL while the board is running", async t => {
   const { root, home } = fixture(t);
   const specDir = join(root, "spec");
   mkdirSync(specDir);
@@ -279,7 +280,7 @@ test("bots ask merges --spec files and prints a direct URL while the board is ru
   }
 });
 
-test("bots inbox reads, validates, saves and delivers answers through shared logic", t => {
+test("board inbox reads, validates, saves and delivers answers through shared logic", t => {
   const { root, home } = fixture(t);
   const fake = installFakeHc(root);
   const env = fake.env(cleanEnv(process.env));

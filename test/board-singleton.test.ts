@@ -4,13 +4,14 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { readBoardServerInfo } from "../dist/board/store/index.js";
-import { buildLaunchPlan, executeLaunchPlan, initBot, setupHome } from "../dist/runner/index.js";
-import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
+import { readBoardServerInfo } from "@herdr-bots/board/store";
+import { buildLaunchPlan, executeLaunchPlan, initBot, setupHome } from "@herdr-bots/board/runner";
+import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
+import { foregroundLaunchArgs } from "./support/board-server.ts";
 import { confirmedCollab } from "./support/collab.ts";
 import { installFakeHc } from "./support/fake-hc.mjs";
 
-const BIN = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "bots.mjs");
+const BIN = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "board.mjs");
 
 function fixture(t: TestContext, names: string[] = ["home"]) {
   const root = mkdtempSync(join(tmpdir(), "hb-board-singleton-"));
@@ -41,8 +42,12 @@ function cleanEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
 }
 
 function cliRun(args: string[], cwd: string, env: NodeJS.ProcessEnv) {
+  return runNode([BIN, ...args], cwd, env);
+}
+
+function runNode(args: string[], cwd: string, env: NodeJS.ProcessEnv) {
   return new Promise<{ status: number | null; stdout: string; stderr: string }>((resolvePromise) => {
-    const child = spawn(process.execPath, [BIN, ...args], { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(process.execPath, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
     child.stdout.on("data", chunk => { stdout += chunk; });
@@ -75,7 +80,7 @@ test("one board instance is reused across workspaces through hc discovery and st
   mkdirSync(lockDir, { recursive: true });
   writeFileSync(join(lockDir, "start.lock"), JSON.stringify({ pid: 999999, startedAt: new Date().toISOString() }), { mode: 0o600 });
 
-  const startA = await cliRun(["board", "start", "--home", homeA, "--port", "0", "--bg", "--json"], homeA, env);
+  const startA = await cliRun(["start", "--home", homeA, "--port", "0", "--bg", "--json"], homeA, env);
   assert.equal(startA.status, 0, startA.stderr);
   const reportA = JSON.parse(startA.stdout);
   assert.equal(reportA.running, true);
@@ -95,7 +100,7 @@ test("one board instance is reused across workspaces through hc discovery and st
   assert.ok(runLogsAfterA[0].args.includes("bots-board"));
   assert.equal(fake.readState().terminals.some((terminal: { address: string }) => terminal.address === "t8999"), false, "finished old board terminal is cleaned up");
 
-  const startB = await cliRun(["board", "start", "--home", homeB, "--port", "0", "--bg", "--json"], homeB, env);
+  const startB = await cliRun(["start", "--home", homeB, "--port", "0", "--bg", "--json"], homeB, env);
   assert.equal(startB.status, 0, startB.stderr);
   const reportB = JSON.parse(startB.stdout);
   assert.equal(reportB.running, true);
@@ -123,7 +128,7 @@ test("one board instance is reused across workspaces through hc discovery and st
   assert.ok(apiItems.items.some((item: { id: string; home: string }) => item.id === payload.id && item.home === homeB));
   assert.ok(apiItems.workspaces.includes(homeB));
 
-  const statusB = await cliRun(["board", "status", "--home", homeB, "--json"], homeB, env);
+  const statusB = await cliRun(["status", "--home", homeB, "--json"], homeB, env);
   assert.equal(statusB.status, 0, statusB.stderr);
   const status = JSON.parse(statusB.stdout);
   assert.equal(status.running, true);
@@ -134,7 +139,7 @@ test("one board instance is reused across workspaces through hc discovery and st
   assert.ok(status.workspaces.includes(homeB));
   assert.equal(status.hcTerminal, reportA.hcTerminal);
 
-  const stop = await cliRun(["board", "stop", "--home", homeB, "--json"], homeB, env);
+  const stop = await cliRun(["stop", "--home", homeB, "--json"], homeB, env);
   assert.equal(stop.status, 0, stop.stderr);
   const stopped = JSON.parse(stop.stdout);
   assert.equal(stopped.stopped, true);
@@ -145,7 +150,7 @@ test("one board instance is reused across workspaces through hc discovery and st
   assert.equal(existsSync(join(homeA, ".herdr-bots", "runtime", "board", "server.json")), false);
   assert.equal(fake.readState().terminals.some((terminal: { name?: string }) => terminal.name === "bots-board"), false);
 
-  const statusStopped = await cliRun(["board", "status", "--home", homeA, "--json"], homeA, env);
+  const statusStopped = await cliRun(["status", "--home", homeA, "--json"], homeA, env);
   assert.equal(statusStopped.status, 0, statusStopped.stderr);
   assert.equal(JSON.parse(statusStopped.stdout).running, false);
 });
@@ -155,8 +160,8 @@ test("concurrent background starts from two workspaces produce a single live boa
   const [homeA, homeB] = homes;
   const env = fake.env(cleanEnv());
   const [runA, runB] = await Promise.all([
-    cliRun(["board", "start", "--home", homeA, "--port", "0", "--bg", "--json"], homeA, env),
-    cliRun(["board", "start", "--home", homeB, "--port", "0", "--bg", "--json"], homeB, env),
+    cliRun(["start", "--home", homeA, "--port", "0", "--bg", "--json"], homeA, env),
+    cliRun(["start", "--home", homeB, "--port", "0", "--bg", "--json"], homeB, env),
   ]);
   assert.equal(runA.status, 0, runA.stderr);
   assert.equal(runB.status, 0, runB.stderr);
@@ -174,7 +179,7 @@ test("concurrent background starts from two workspaces produce a single live boa
   assert.equal(liveBoardTerminals.length, 1);
   const otherHome = hostHome === homeA ? homeB : homeA;
   assert.equal(readBoardServerInfo(otherHome), null);
-  const stop = await cliRun(["board", "stop", "--home", otherHome, "--json"], otherHome, env);
+  const stop = await cliRun(["stop", "--home", otherHome, "--json"], otherHome, env);
   assert.equal(stop.status, 0, stop.stderr);
   await waitDead(server!.pid);
   assert.equal(pidAlive(server!.pid), false);
@@ -194,14 +199,14 @@ test("status reports stale server files and stop cleans stale server and lock fi
   }), { mode: 0o600 });
   writeFileSync(lockFile, JSON.stringify({ pid: 999999, startedAt: new Date().toISOString() }), { mode: 0o600 });
 
-  const status = await cliRun(["board", "status", "--home", home, "--json"], home, env);
+  const status = await cliRun(["status", "--home", home, "--json"], home, env);
   assert.equal(status.status, 0, status.stderr);
   const reported = JSON.parse(status.stdout);
   assert.equal(reported.running, false);
   assert.equal(reported.staleServerFile, serverFile);
   assert.equal(existsSync(serverFile), true, "status must remain read-only");
 
-  const stop = await cliRun(["board", "stop", "--home", home, "--json"], home, env);
+  const stop = await cliRun(["stop", "--home", home, "--json"], home, env);
   assert.equal(stop.status, 0, stop.stderr);
   const stopped = JSON.parse(stop.stdout);
   assert.equal(stopped.stopped, false);
@@ -211,7 +216,7 @@ test("status reports stale server files and stop cleans stale server and lock fi
   assert.equal(existsSync(lockFile), false);
 });
 
-test("bots run --board reuses the unique board and passes BOTS_BOARD_URL without the token", async t => {
+test("Board foreground agent reuses the unique board and passes BOTS_BOARD_URL without the token", async t => {
   const { homes, fake } = fixture(t, ["runHome"]);
   const [home] = homes;
   const env = fake.env(cleanEnv());
@@ -230,15 +235,15 @@ test("bots run --board reuses the unique board and passes BOTS_BOARD_URL without
     }),
   };`);
 
-  const offline = await cliRun(["run", "echoer", "--home", home, "--cwd", home, "--board"], home, env);
+  const offline = await runNode(foregroundLaunchArgs("echoer"), home, env);
   assert.equal(offline.status, 0, offline.stderr);
   assert.deepEqual(JSON.parse(offline.stdout), { boardUrl: null });
   assert.equal(readBoardServerInfo(home), null);
   assert.ok(fake.logs().every(entry => entry.cmd !== "run"));
 
-  const started = await cliRun(["board", "start", "--bg", "--port", "0", "--home", home, "--json"], home, env);
+  const started = await cliRun(["start", "--bg", "--port", "0", "--home", home, "--json"], home, env);
   assert.equal(started.status, 0, started.stderr);
-  const first = await cliRun(["run", "echoer", "--home", home, "--cwd", home, "--board"], home, env);
+  const first = await runNode(foregroundLaunchArgs("echoer"), home, env);
   assert.equal(first.status, 0, first.stderr);
   const firstOutput = JSON.parse(first.stdout.trim().split(/\r?\n/).at(-1)!);
   const server = readBoardServerInfo(home);
@@ -248,13 +253,13 @@ test("bots run --board reuses the unique board and passes BOTS_BOARD_URL without
   assert.ok(!first.stdout.includes(server!.token), "launched child must not receive the board token");
   assert.equal(fake.logs().filter(entry => entry.cmd === "run").length, 1);
 
-  const second = await cliRun(["run", "echoer", "--home", home, "--cwd", home, "--board"], home, env);
+  const second = await runNode(foregroundLaunchArgs("echoer"), home, env);
   assert.equal(second.status, 0, second.stderr);
   const secondOutput = JSON.parse(second.stdout.trim().split(/\r?\n/).at(-1)!);
   assert.equal(secondOutput.boardUrl, server!.url);
-  assert.equal(fake.logs().filter(entry => entry.cmd === "run").length, 1, "run --board must reuse the live instance");
+  assert.equal(fake.logs().filter(entry => entry.cmd === "run").length, 1, "The runner must reuse the live instance");
 
-  const stop = await cliRun(["board", "stop", "--home", home, "--json"], home, env);
+  const stop = await cliRun(["stop", "--home", home, "--json"], home, env);
   assert.equal(stop.status, 0, stop.stderr);
   await waitDead(server!.pid);
 });
@@ -274,7 +279,7 @@ test("foreground board keeps host identity, stays discoverable and cleans tempor
   });
   const env = fake.env(cleanEnv());
   env.HC_TERMINAL_ID = "t-fg";
-  const child = spawn(process.execPath, [BIN, "board", "start", "--home", homeA, "--port", "0", "--json"], {
+  const child = spawn(process.execPath, [BIN, "start", "--home", homeA, "--port", "0", "--json"], {
     cwd: homeA, env, stdio: ["ignore", "pipe", "pipe"],
   });
   let childStderr = "";
@@ -298,7 +303,8 @@ test("foreground board keeps host identity, stays discoverable and cleans tempor
   assert.equal(labeled.labels.board_port, String(info!.port));
   assert.equal(labeled.labels.board_mode, "foreground");
 
-  const childReply = await cliRun(["reply", "--result", "child done", "--json"], homeA, { ...env, HC_TERMINAL_ID: "t-fg-child" });
+  const bots = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "bots.mjs");
+  const childReply = await runNode([bots, "reply", "--result", "child done", "--json"], homeA, { ...env, HC_TERMINAL_ID: "t-fg-child" });
   assert.equal(confirmedCollab(homeA, childReply).receipt.to, "t-fg");
   assert.ok(fake.logs().some(entry => entry.cmd === "send-delivered" && entry.target === "t-fg"
     && String(entry.text).includes("[RESULT] scope=s-fg-child | child done")));
@@ -308,7 +314,7 @@ test("foreground board keeps host identity, stays discoverable and cleans tempor
     host.labels.later = "kept";
   });
 
-  const statusB = await cliRun(["board", "status", "--home", homeB, "--json"], homeB, env);
+  const statusB = await cliRun(["status", "--home", homeB, "--json"], homeB, env);
   assert.equal(statusB.status, 0, statusB.stderr);
   const status = JSON.parse(statusB.stdout);
   assert.equal(status.running, true);
@@ -316,7 +322,7 @@ test("foreground board keeps host identity, stays discoverable and cleans tempor
   assert.equal(status.hcTerminal, "t-fg");
   assert.equal(status.url, info!.url);
 
-  const foregroundReuse = await cliRun(["board", "start", "--home", homeB, "--port", "0", "--json"], homeB, env);
+  const foregroundReuse = await cliRun(["start", "--home", homeB, "--port", "0", "--json"], homeB, env);
   assert.equal(foregroundReuse.status, 0, foregroundReuse.stderr);
   const reuseReport = JSON.parse(foregroundReuse.stdout);
   assert.equal(reuseReport.running, true);
@@ -324,7 +330,7 @@ test("foreground board keeps host identity, stays discoverable and cleans tempor
   assert.equal(reuseReport.hostHome, homeA);
   assert.equal(readBoardServerInfo(homeB), null);
 
-  const backgroundReuse = await cliRun(["board", "--bg", "--home", homeB, "--port", "0", "--json"], homeB, env);
+  const backgroundReuse = await cliRun(["--bg", "--home", homeB, "--port", "0", "--json"], homeB, env);
   assert.equal(backgroundReuse.status, 0, backgroundReuse.stderr);
   assert.equal(JSON.parse(backgroundReuse.stdout).reused, true);
   assert.equal(fake.logs().filter(entry => entry.cmd === "run").length, 0, "reused foreground board must not start hc background");
@@ -338,7 +344,7 @@ test("foreground board keeps host identity, stays discoverable and cleans tempor
   assert.equal(asked.url, `${info!.url}/?token=${encodeURIComponent(info!.token)}#item=${encodeURIComponent(asked.id)}`);
   assert.equal(existsSync(join(homeB, ".herdr-bots", "runtime", "board", "items", `${asked.id}.json`)), true);
 
-  const stop = await cliRun(["board", "stop", "--home", homeB, "--json"], homeB, env);
+  const stop = await cliRun(["stop", "--home", homeB, "--json"], homeB, env);
   assert.equal(stop.status, 0, stop.stderr);
   assert.equal(JSON.parse(stop.stdout).stopped, true);
   const exitCode = child.exitCode !== null ? child.exitCode : await new Promise<number | null>((resolvePromise) => {
@@ -382,7 +388,7 @@ test("foreground board restores host labels on SIGINT and SIGTERM immediately af
         labels: { kind: "agent", owner: "t-user", keep: "yes" },
       });
     });
-    const child = spawn(process.execPath, ["--require", probe, BIN, "board", "start", "--home", home, "--port", "0", "--json"], {
+    const child = spawn(process.execPath, ["--require", probe, BIN, "start", "--home", home, "--port", "0", "--json"], {
       cwd: home, env, stdio: ["ignore", "pipe", "pipe"],
     });
     let stdout = "";
@@ -432,7 +438,7 @@ test("foreground board restores host labels on SIGINT and SIGTERM immediately af
   }
 });
 
-test("bots run --bg refreshes BOTS_BOARD_URL in hc argv when a Board appears after preview", async t => {
+test("Board background execution refreshes BOTS_BOARD_URL in hc argv when a Board appears after preview", async t => {
   const { homes, fake } = fixture(t, ["bgA", "bgB"]);
   const [homeA, homeB] = homes;
   initBot("echoer", { homeOpts: homeB, callerCwd: homeB });
@@ -465,7 +471,7 @@ test("bots run --bg refreshes BOTS_BOARD_URL in hc argv when a Board appears aft
     assert.equal(plan.board.port, isolatedPort);
     assert.equal(plan.childEnvVars.BOTS_BOARD_URL, undefined);
 
-    const startedA = await cliRun(["board", "start", "--home", homeA, "--port", "0", "--bg", "--json"], homeA, fakeEnv);
+    const startedA = await cliRun(["start", "--home", homeA, "--port", "0", "--bg", "--json"], homeA, fakeEnv);
     assert.equal(startedA.status, 0, startedA.stderr);
     const infoA = readBoardServerInfo(homeA);
     assert.ok(infoA);

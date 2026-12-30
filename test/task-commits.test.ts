@@ -8,8 +8,8 @@ import {
   answerBoardItemEntry, appendOwnerLaunchFailure, bindTaskWorker, createTaskAskEntry, createTaskRecord,
   currentTaskOwner, doneTaskRecord, followupTaskEntry, handoffTaskEntry, readTask, recordTaskWorkerReply,
   replyTaskRecord, resumeOwnerRecord, writeTask,
-} from "../dist/board/store/index.js";
-import { resolveTaskActor } from "../dist/board/shared/tasks.js";
+} from "@herdr-bots/board/store";
+import { resolveTaskActor } from "@herdr-bots/protocol/tasks";
 import { localFixture } from "./support/task-handoff.ts";
 
 function fixture(t: TestContext) {
@@ -23,8 +23,8 @@ function fixture(t: TestContext) {
     text: "Continue", epoch: 1, terminalId: "t1000", delivery: "queued", deliveryId: "delivery-1",
   }] });
   const run = (code: string) => promisify(execFile)(process.execPath, ["--input-type=module", "--eval", `
-    import { confirmTaskDelivery } from "./dist/board/store/task-delivery.js";
-    import * as store from "./dist/board/store/index.js";
+    import { confirmTaskDelivery } from "@herdr-bots/board/store/task-delivery";
+    import * as store from "@herdr-bots/board/store";
     const [home, taskId] = process.argv.slice(1);
     ${code}
   `, home, task.id], { timeout: 5000 });

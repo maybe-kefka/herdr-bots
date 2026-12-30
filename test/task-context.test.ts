@@ -2,14 +2,14 @@ import assert from "node:assert/strict";
 import { readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { commitWithContextDetach } from "../dist/board/store/task-context-storage.js";
-import { confirmTaskDelivery } from "../dist/board/store/task-delivery.js";
+import { commitWithContextDetach } from "@herdr-bots/board/store/task-context-storage";
+import { confirmTaskDelivery } from "@herdr-bots/board/store/task-delivery";
 import {
   addUserFollowup, answerBoardItemEntry, appendTaskAskEvent, bindTaskWorker, boardPaths, confirmTaskWorkerReply, invalidateTaskContext,
   markTaskAskAnswered, pendingEvents,
   planHandoffTaskRecord, readTask, readTaskContext, recordTaskWorkerReply, resumeOwnerRecord, tryDeliverBoardItem,
   unreadTaskEvents, useTaskContext, writeTask,
-} from "../dist/board/store/index.js";
+} from "@herdr-bots/board/store";
 import { fixture } from "./support/task-workers.ts";
 
 function resident(t: TestContext) {
@@ -54,7 +54,7 @@ test("resident context selects task commands and launches while explicit selecti
   assert.equal(json("task", "reply", "--message", "Reading").id, second.id);
   assert.equal(json("ask", "--title", "Select").item.taskId, second.id);
   assert.equal(json("ask", "--title", "Other", "--task-id", first.id).item.taskId, first.id);
-  for (const args of [["run", "helper"], ["team", "run", "crew"]]) {
+  for (const args of [["task", "run", "helper"], ["task", "team", "crew"]]) {
     json(...args, "--bg", "--no-board");
   }
   assert.equal(workersOf(readTask(home, second.id)).length, 2);
@@ -123,11 +123,11 @@ test("only confirmed cross-task delivery invalidates the selection and blocks im
   assert.equal(json("task", "use").state, "stale");
   for (const args of [
     ["task", "reply", "--message", "Update"], ["task", "done"], ["task", "handoff", "router"],
-    ["ask", "--title", "Question"], ["run", "helper", "--bg"], ["team", "run", "crew", "--bg"],
+    ["ask", "--title", "Question"], ["task", "run", "helper", "--bg"], ["task", "team", "crew", "--bg"],
   ]) {
     const result = cli(args, owner);
     assert.notEqual(result.status, 0);
-    assert.match(result.stderr, /stale.*bots task use <id>.*--task-id/i);
+    assert.match(result.stderr, /stale.*board task use <id>.*--task-id/i);
   }
   assert.equal(json("ask", "--title", "Override", "--task-id", second.id).item.taskId, second.id);
   assert.equal(json("task", "use").state, "stale");
@@ -232,9 +232,9 @@ test("losing the initial resident terminal never silently converts an implicit d
   json("task", "use", first.id);
   writeTask(home, resumeOwnerRecord(readTask(home, first.id), "t999").task);
   assert.equal(json("task", "use").state, "stale");
-  const launch = cli(["run", "helper", "--bg", "--no-board"], owner);
+  const launch = cli(["task", "run", "helper", "--bg", "--no-board"], owner);
   assert.notEqual(launch.status, 0);
-  assert.match(launch.stderr, /stale.*bots task use/i);
+  assert.match(launch.stderr, /stale.*board task use/i);
 });
 
 test("missing legacy Ask items do not hide pending input from the same task", t => {
@@ -252,9 +252,9 @@ test("damaged context data blocks implicit launches until an explicit clear", t 
   const dir = join(boardPaths(home).dir, "task-contexts");
   const [file] = readdirSync(dir);
   writeFileSync(join(dir, file), "{");
-  const attempt = cli(["run", "helper", "--bg", "--no-board"], owner);
+  const attempt = cli(["task", "run", "helper", "--bg", "--no-board"], owner);
   assert.notEqual(attempt.status, 0);
-  assert.match(attempt.stderr, /bots task use --clear/);
+  assert.match(attempt.stderr, /board task use --clear/);
   assert.equal(json("task", "use", "--clear").state, "none");
   assert.equal(json("task", "use", first.id).unread.length, 1);
 });

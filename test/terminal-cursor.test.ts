@@ -2,12 +2,12 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
-import { resolveTerminalCursorAppearance } from "../dist/board-ui/features/terminal-interactive/cursor-options.js";
+import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
+import { resolveTerminalCursorAppearance } from "@herdr-bots/board-ui/features/terminal-interactive/cursor-options";
 
-const cursorModule = join(PACKAGE_ROOT, "src", "board-ui", "features", "terminal-interactive", "cursor-options.ts");
-const engineModule = join(PACKAGE_ROOT, "src", "board-ui", "features", "terminal-interactive", "useTerminalEngine.ts");
-const streamModule = join(PACKAGE_ROOT, "src", "board-ui", "features", "terminal-interactive", "useTerminalStream.ts");
+const cursorModule = join(PACKAGE_ROOT, "packages", "board-ui", "src", "features", "terminal-interactive", "cursor-options.ts");
+const engineModule = join(PACKAGE_ROOT, "packages", "board-ui", "src", "features", "terminal-interactive", "useTerminalEngine.ts");
+const streamModule = join(PACKAGE_ROOT, "packages", "board-ui", "src", "features", "terminal-interactive", "useTerminalStream.ts");
 
 test("interactive terminals use a blinking high-contrast bar cursor", () => {
   const appearance = resolveTerminalCursorAppearance(true);

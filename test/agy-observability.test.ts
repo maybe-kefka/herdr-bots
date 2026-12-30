@@ -6,11 +6,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os";
 import test, { type TestContext } from "node:test";
 import { checkResidentTranscript } from "./support/resident-transcript.ts";
-import agy from "../dist/adapters/agy.js";
-import { buildAgentHcRunArgs } from "../dist/runner/agent-args.js";
-import { buildLaunchPlan, initBot, setupHome } from "../dist/runner/index.js";
-import { materializeComposedPrompt } from "../dist/runner/prompt.js";
-import { readSessionFile, readSessionHead } from "../dist/workspace/session-file.js";
+import agy from "@herdr-bots/bots/adapters/agy";
+import { buildAgentHcRunArgs, buildLaunchPlan, initBot, materializeComposedPrompt, setupHome } from "@herdr-bots/bots/runner";
+import { readSessionFile, readSessionHead } from "@herdr-bots/bots/workspace";
 
 const created_at = "2026-05-01T02:03:04Z";
 const first = { type: "USER_INPUT", step_index: 0, source: "USER_EXPLICIT", created_at, status: "DONE",
@@ -21,7 +19,7 @@ async function fixture(t: TestContext) {
   t.after(() => rmSync(workspace, { recursive: true, force: true }));
   setupHome({ homeDir: workspace });
   initBot("worker", { homeOpts: workspace, callerCwd: workspace });
-  const plan = await buildLaunchPlan("worker", { homeOpts: workspace, cwd: workspace, cli: "agy", board: false });
+  const plan = await buildLaunchPlan("worker", { homeOpts: workspace, cwd: workspace, cli: "agy" });
   const { launchId, composedPrompt } = plan.cliCommand;
   assert.ok(composedPrompt);
   const mapping = join(workspace, ".herdr-bots", "runtime", "agy-sessions", launchId);

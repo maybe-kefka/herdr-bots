@@ -4,11 +4,10 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { emptyTranscript } from "../dist/types/transcript.js";
-import { readBoardServerInfo } from "../dist/board/store/index.js";
-import { initBot } from "../dist/runner/index.js";
-import { createSessionProvider } from "../dist/runner/session-provider.js";
-import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
+import { emptyTranscript } from "@herdr-bots/bots/types";
+import { readBoardServerInfo } from "@herdr-bots/board/store";
+import { createSessionProvider, initBot } from "@herdr-bots/board/runner";
+import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
 import { attachTestEnv, fixture, onBoardCleanup, request, startController, waitFor } from "./support/board-server.ts";
 import { installFakeHc } from "./support/fake-hc.mjs";
 
@@ -83,7 +82,7 @@ test("packaged Board resolves the standalone Pi observer for the packaged launch
   initBot("helper", { homeOpts: home, callerCwd: home, mode: "ro" });
   const bin = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "bots.mjs");
   const preview = spawnSync(process.execPath, [bin, "resolve", "helper", "--cli", "pi", "--home", home, "--cwd", home,
-    "--no-board", "--bg", "--json"], { cwd: home, env, encoding: "utf8", timeout: 10000 });
+    "--bg", "--json"], { cwd: home, env, encoding: "utf8", timeout: 10000 });
   assert.equal(preview.status, 0, preview.stderr);
   const { cliCommand, hcCommand } = JSON.parse(preview.stdout);
   const { launchId, sessionsDir } = cliCommand;
@@ -94,7 +93,7 @@ test("packaged Board resolves the standalone Pi observer for the packaged launch
     argv: args.slice(args.indexOf("--") + 1) }));
   mkdirSync(sessionsDir, { recursive: true });
   writeFileSync(join(sessionsDir, `session_${launchId}.jsonl`), JSON.stringify({ type: "session", id: launchId, cwd: home }));
-  const child = spawn(process.execPath, [bin, "board", "start", "--internal-serve", "--home", home, "--port", "0", "--json"],
+  const child = spawn(process.execPath, [join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "board.mjs"), "start", "--internal-serve", "--home", home, "--port", "0", "--json"],
     { cwd: home, env, stdio: "ignore" });
   onBoardCleanup(t, async () => {
     if (child.exitCode !== null || child.signalCode !== null) return;

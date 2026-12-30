@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { updateJobRecord } from "../dist/runner/exec-job-store.js";
+import { updateJobRecord } from "@herdr-bots/bots/runner";
 import {
   CLI, alive, baseRecord, cleanEnv, createDirectFixture, pathWithoutHc, waitDead, waitFor,
 } from "./support/exec-stop.ts";

@@ -8,7 +8,7 @@ const appJs = buildSync({
     resolveDir: import.meta.dirname,
     contents: `
       import { h, render } from 'preact';
-      import { TaskDetailPage } from '../src/board-ui/app/ui/TaskDetailPage.tsx';
+      import { TaskDetailPage } from '@herdr-bots/board-ui/app/ui/TaskDetailPage';
       window.showTask = task => render(h(TaskDetailPage, { task, items: [] }), document.getElementById('app-root'));
     `,
   },

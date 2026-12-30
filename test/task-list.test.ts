@@ -4,11 +4,11 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { createTaskRecord, doneTaskRecord, replyTaskRecord } from "../dist/board/store/index.js";
-import { setupHome } from "../dist/runner/index.js";
-import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
+import { createTaskRecord, doneTaskRecord, replyTaskRecord } from "@herdr-bots/board/store";
+import { setupHome } from "@herdr-bots/board/runner";
+import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
 
-const BIN = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "bots.mjs");
+const BIN = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "board.mjs");
 
 test("task ls scopes agents by active terminal or resident identity and cwd independently of status", t => {
   const root = mkdtempSync(join(tmpdir(), "hb-task-list-"));

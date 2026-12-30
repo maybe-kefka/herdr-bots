@@ -4,13 +4,13 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { stopBoard } from "../dist/board/lifecycle/index.js";
-import { isPidAlive, readBoardServerInfo } from "../dist/board/store/index.js";
-import { setupHome } from "../dist/runner/index.js";
-import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
+import { stopBoard } from "@herdr-bots/board/lifecycle";
+import { isPidAlive, readBoardServerInfo } from "@herdr-bots/board/store";
+import { setupHome } from "@herdr-bots/board/runner";
+import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
 import { installFakeHc } from "./support/fake-hc.mjs";
 
-const BIN = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "bots.mjs");
+const BIN = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "board.mjs");
 
 function safeKillPid(pid: number): void {
   if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid) return;
@@ -86,20 +86,20 @@ async function waitFor<T>(fn: () => Promise<T> | T, predicate: (value: T) => boo
 }
 
 async function health(info: { url: string }): Promise<{
-  ok: boolean; autoShutdown: boolean; activeSessions: number; pid: number;
+  ok: boolean; activeSessions: number; pid: number;
 } | null> {
   try {
     const response = await fetch(`${info.url}/api/health`, { signal: AbortSignal.timeout(800) });
     if (!response.ok) return null;
-    return await response.json() as { ok: boolean; autoShutdown: boolean; activeSessions: number; pid: number };
+    return await response.json() as { ok: boolean; activeSessions: number; pid: number };
   } catch {
     return null;
   }
 }
 
-test("bots board web starts the single board once, prints the Web link and reuses it across workspaces", async t => {
+test("board web starts the single board once, prints the Web link and reuses it across workspaces", async t => {
   const { home, second, fake, env } = fixture(t);
-  const first = await cliRun(["board", "web", "--home", home, "--port", "0"], home, env);
+  const first = await cliRun(["web", "--home", home, "--port", "0"], home, env);
   assert.equal(first.status, 0, first.stderr);
   const info = readBoardServerInfo(home);
   assert.ok(info);
@@ -110,9 +110,9 @@ test("bots board web starts the single board once, prints the Web link and reuse
   const boardRuns = () => fake.logs().filter(entry => entry.cmd === "run" && entry.args.includes("bots-board"));
   assert.equal(boardRuns().length, 1, "first web client must start exactly one detached board terminal");
   assert.ok(boardRuns()[0].args.includes("--no-parent"));
-  assert.equal((await health(info!))?.autoShutdown, false, "web must ensure a persistent board");
+  assert.equal((await health(info!))?.pid, info!.pid);
 
-  const secondRun = await cliRun(["board", "web", "--home", second, "--port", "0", "--json"], second, env);
+  const secondRun = await cliRun(["web", "--home", second, "--port", "0", "--json"], second, env);
   assert.equal(secondRun.status, 0, secondRun.stderr);
   const report = JSON.parse(secondRun.stdout) as Record<string, unknown>;
   assert.equal(report.running, true);
@@ -123,7 +123,7 @@ test("bots board web starts the single board once, prints the Web link and reuse
   assert.equal(report.pid, info!.pid);
   assert.equal(report.url, info!.url);
   assert.equal(report.openUrl, `${info!.url}/?token=${encodeURIComponent(info!.token)}`);
-  assert.equal(report.autoShutdown, false);
+  assert.equal(report.activeSessions, 0);
   const workspaces = report.workspaces as string[];
   assert.ok(workspaces.includes(home) && workspaces.includes(second), JSON.stringify(workspaces));
   assert.equal(boardRuns().length, 1, "a second web client must reuse the running board");
@@ -133,9 +133,9 @@ test("bots board web starts the single board once, prints the Web link and reuse
   assert.equal((await health(info!))?.activeSessions, 0, "web client must not leak a session lease");
 });
 
-test("bots board tui reuses the shared service, degrades without a TTY and cleans lifecycle state", async t => {
+test("board tui reuses the shared service, degrades without a TTY and cleans lifecycle state", async t => {
   const { home, second, fake, env } = fixture(t);
-  const first = await cliRun(["board", "tui", "--home", home, "--port", "0"], home, env);
+  const first = await cliRun(["tui", "--home", home, "--port", "0"], home, env);
   assert.equal(first.status, 0, first.stderr);
   const info = readBoardServerInfo(home);
   assert.ok(info);
@@ -145,10 +145,10 @@ test("bots board tui reuses the shared service, degrades without a TTY and clean
   const boardRuns = () => fake.logs().filter(entry => entry.cmd === "run" && entry.args.includes("bots-board"));
   assert.equal(boardRuns().length, 1, "tui must ensure the single persistent board");
   const startedHealth = await health(info!);
-  assert.equal(startedHealth?.autoShutdown, false);
+  assert.equal(startedHealth?.pid, info!.pid);
   assert.equal(startedHealth?.activeSessions, 0, "plain non-TTY fallback must not leak a lease");
 
-  const secondRun = await cliRun(["board", "tui", "--home", second, "--port", "0", "--json"], second, env);
+  const secondRun = await cliRun(["tui", "--home", second, "--port", "0", "--json"], second, env);
   assert.equal(secondRun.status, 0, secondRun.stderr);
   const report = JSON.parse(secondRun.stdout) as Record<string, unknown>;
   assert.equal(report.running, true);
@@ -158,21 +158,21 @@ test("bots board tui reuses the shared service, degrades without a TTY and clean
   assert.ok((report.workspaces as string[]).includes(second));
   assert.equal(boardRuns().length, 1, "a second tui client must reuse the running board");
 
-  const stop = await cliRun(["board", "stop", "--home", second, "--json"], second, env);
+  const stop = await cliRun(["stop", "--home", second, "--json"], second, env);
   assert.equal(stop.status, 0, stop.stderr);
   assert.equal((JSON.parse(stop.stdout) as { stopped: boolean }).stopped, true);
   await waitFor(() => readBoardServerInfo(home), value => value === null, 4000, "server file cleanup");
   await waitFor(() => isPidAlive(info!.pid), value => value === false, 4000, "board process cleanup");
   assert.equal(fake.readState().terminals.some((entry: { name?: string; state?: string }) =>
     entry.name === "bots-board" && entry.state === "live"), false, "stopped board terminal must be cleaned up");
-  const status = await cliRun(["board", "status", "--home", home, "--json"], home, env);
+  const status = await cliRun(["status", "--home", home, "--json"], home, env);
   assert.equal(status.status, 0, status.stderr);
   assert.equal((JSON.parse(status.stdout) as { running: boolean }).running, false);
 });
 
-test("bots board start prints Web URL, default workspace, registered count, status and commands while keeping JSON compatible", async t => {
+test("board start prints Web URL, default workspace, registered count, status and commands while keeping JSON compatible", async t => {
   const { home, second, env } = fixture(t);
-  const text = await cliRun(["board", "start", "--home", home, "--port", "0", "--bg"], home, env);
+  const text = await cliRun(["start", "--home", home, "--port", "0", "--bg"], home, env);
   assert.equal(text.status, 0, text.stderr);
   const info = readBoardServerInfo(home);
   assert.ok(info);
@@ -183,16 +183,16 @@ test("bots board start prints Web URL, default workspace, registered count, stat
   assert.ok(defaultLine && defaultLine.includes(home), `missing default workspace in output: ${text.stdout}`);
   assert.match(text.stdout, /workspaces:\s+1 registered/);
   assert.ok(text.stdout.includes(`  - ${home}`), text.stdout);
-  for (const hint of ["bots board web", "bots board tui", "bots board status", "bots board stop"]) {
+  for (const hint of ["board web", "board tui", "board status", "board stop"]) {
     assert.ok(text.stdout.includes(hint), `missing common command hint ${hint}: ${text.stdout}`);
   }
 
-  const jsonRun = await cliRun(["board", "start", "--home", second, "--port", "0", "--bg", "--json"], second, env);
+  const jsonRun = await cliRun(["start", "--home", second, "--port", "0", "--bg", "--json"], second, env);
   assert.equal(jsonRun.status, 0, jsonRun.stderr);
   const report = JSON.parse(jsonRun.stdout) as Record<string, unknown>;
   for (const key of [
     "running", "url", "openUrl", "pid", "hcTerminal", "hostHome", "home", "host", "port",
-    "publicUrl", "workspaces", "source", "autoShutdown", "activeSessions",
+    "publicUrl", "workspaces", "source", "activeSessions",
   ]) {
     assert.ok(key in report, `existing JSON field ${key} must remain`);
   }
@@ -203,14 +203,14 @@ test("bots board start prints Web URL, default workspace, registered count, stat
   assert.equal(report.defaultWorkspace, home);
   assert.equal((report.workspaces as string[]).length, 2);
 
-  const reusedText = await cliRun(["board", "start", "--home", second, "--port", "0", "--bg"], second, env);
+  const reusedText = await cliRun(["start", "--home", second, "--port", "0", "--bg"], second, env);
   assert.equal(reusedText.status, 0, reusedText.stderr);
   assert.match(reusedText.stdout, /Board already running \(reused\)/);
   assert.match(reusedText.stdout, /workspaces:\s+2 registered/);
   assert.ok(reusedText.stdout.includes(`default:    ${home}`), reusedText.stdout);
 });
 
-test("bots board tui attaches the packaged TUI on a PTY, holds a lease and releases it when the client exits", {
+test("board tui attaches the packaged TUI on a PTY, holds a lease and releases it when the client exits", {
   skip: process.platform === "win32" ? "PTY smoke covered on POSIX" : false,
 }, async t => {
   const scriptCheck = spawnSync("script", ["--version"], { encoding: "utf8", timeout: 3000 });
@@ -220,7 +220,7 @@ test("bots board tui attaches the packaged TUI on a PTY, holds a lease and relea
     return;
   }
   const { home, fake, env } = fixture(t);
-  const command = `stty rows 30 cols 100 ; timeout --kill-after=1s 4s ${process.execPath} ${BIN} board tui --home ${home} --port 0`;
+  const command = `stty rows 30 cols 100 ; timeout --kill-after=1s 4s ${process.execPath} ${BIN} tui --home ${home} --port 0`;
   const child = spawn("script", ["-q", "-c", command, "/dev/null"], {
     cwd: home, env: { ...env, TERM: "xterm-256color" }, stdio: ["ignore", "pipe", "pipe"],
   });
@@ -236,9 +236,9 @@ test("bots board tui attaches the packaged TUI on a PTY, holds a lease and relea
   assert.equal(fake.logs().filter(entry => entry.cmd === "run" && entry.args.includes("bots-board")).length, 1);
 });
 
-test("foreground bots board start reports the new readiness block and restores clean exit on SIGTERM", async t => {
+test("foreground board start reports the new readiness block and restores clean exit on SIGTERM", async t => {
   const { home, env } = fixture(t);
-  const child = spawn(process.execPath, [BIN, "board", "start", "--home", home, "--port", "0"], {
+  const child = spawn(process.execPath, [BIN, "start", "--home", home, "--port", "0"], {
     cwd: home, env, stdio: ["ignore", "pipe", "pipe"],
   });
   let stdout = "";
@@ -247,7 +247,7 @@ test("foreground bots board start reports the new readiness block and restores c
   child.stderr.on("data", chunk => { stderr += chunk; });
   t.after(() => { if (child.exitCode === null && child.signalCode === null) safeKillPid(child.pid ?? 0); });
   await waitFor(() => stdout, value =>
-    /Board listening/.test(value) && /web:\s+http/.test(value) && /workspaces:\s+1 registered/.test(value) && value.includes("bots board web"),
+    /Board listening/.test(value) && /web:\s+http/.test(value) && /workspaces:\s+1 registered/.test(value) && value.includes("board web"),
   9000, "foreground start readiness block");
   assert.match(stdout, /board:\s+running/);
   assert.match(stdout, /default:\s+/);

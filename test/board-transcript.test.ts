@@ -4,10 +4,12 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { clampTranscriptLimit, TRANSCRIPT_DEFAULT_LIMIT, TRANSCRIPT_MAX_LIMIT } from "../dist/board/store/transcript.js";
-import { parsePiInvocation, piObservability, resolveRegisteredSessionDir } from "../dist/adapters/pi/session.js";
-import { readSessionFile, readSessionHead } from "../dist/workspace/session-file.js";
-import { parsePiTranscript, summarizeToolArguments } from "../dist/adapters/pi/transcript.js";
+import { createSessionProvider } from "@herdr-bots/board/runner";
+import {
+  clampTranscriptLimit, TRANSCRIPT_DEFAULT_LIMIT, TRANSCRIPT_MAX_LIMIT,
+  parsePiInvocation, resolveRegisteredSessionDir, parsePiTranscript, summarizeToolArguments,
+} from "@herdr-bots/bots/observability";
+import { readSessionFile, readSessionHead } from "@herdr-bots/bots/workspace";
 
 function line(value: unknown): string {
   return JSON.stringify(value);
@@ -205,7 +207,7 @@ function sessionFixture(t: TestContext) {
   return { root, workspace, sessionDir };
 }
 
-function workerSession(t: TestContext) {
+async function workerSession(t: TestContext) {
   const { workspace, sessionDir } = sessionFixture(t);
   const id = randomUUID();
   const dir = join(sessionDir, "task-runs", randomUUID());
@@ -224,13 +226,15 @@ function workerSession(t: TestContext) {
       ...rows,
     ].join("\n") + "\n");
   }
-  return { path, context, write };
+  const adapter = await createSessionProvider().resolve(workspace, "pi");
+  assert.ok(adapter);
+  return { path, context, write, piObservability: adapter.observer };
 }
 
 const task = message("user", [{ type: "text", text: "[TASK] scope=test | task_id=alpha | Inspect" }]);
 
 test("Pi locates and rechecks a worker task after a 45 KiB system message", async t => {
-  const { path, context, write } = workerSession(t);
+  const { path, context, write, piObservability } = await workerSession(t);
   write(message("system", "x".repeat(45 * 1024)), task, message("assistant", "Inspecting"));
   const location = await piObservability.locateSession(context);
   assert.ok(location);
@@ -246,7 +250,7 @@ test("Pi locates and rechecks a worker task after a 45 KiB system message", asyn
 });
 
 test("Pi uses the first user envelope after system and developer instructions", async t => {
-  const { path, context, write } = workerSession(t);
+  const { path, context, write, piObservability } = await workerSession(t);
   const system = message("system", "[TASK] task_id=other");
   const developer = message("developer", [{ type: "text", text: "Instructions" }]);
   write(system, developer, task);
@@ -256,7 +260,7 @@ test("Pi uses the first user envelope after system and developer instructions", 
 });
 
 test("Pi declines incomplete or untrusted worker prefixes even with a later matching task", async t => {
-  const { context, write } = workerSession(t);
+  const { context, write, piObservability } = await workerSession(t);
   for (const row of [
     "{", line({ type: "message" }), message("assistant", "Started"), message("toolResult", "Output"),
     message("unexpected", "Unknown"), message("user", "Hello"), message("user", [{ type: "image" }]),
@@ -269,7 +273,7 @@ test("Pi declines incomplete or untrusted worker prefixes even with a later matc
 });
 
 test("Pi requires the complete first user record inside the 128 KiB verification window", async t => {
-  const { context, write } = workerSession(t);
+  const { context, write, piObservability } = await workerSession(t);
   write(message("system", "x".repeat(45 * 1024)), message("user", `[TASK] task_id=alpha | ${"y".repeat(90 * 1024)}`));
   assert.equal(await piObservability.locateSession(context), null);
 });

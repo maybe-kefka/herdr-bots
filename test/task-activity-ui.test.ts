@@ -10,7 +10,7 @@ const appJs = buildSync({
     contents: `
       import { h, render } from 'preact';
       import { act } from 'preact/test-utils';
-      import { useTaskActivity } from '../src/board-ui/app/providers/useTaskActivity.ts';
+      import { useTaskActivity } from '@herdr-bots/board-ui/app/providers/useTaskActivity';
       const task = { id: 'demo', status: 'working', roles: [{ role: 'owner', active: true, terminalId: 't1' }] };
       function View({ status }) {
         const activity = useTaskActivity([task], [{ address: 't1', state: 'live', status }]);

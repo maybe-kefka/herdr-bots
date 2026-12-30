@@ -3,8 +3,8 @@ import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { invalidateTaskContext, readTask, readTaskContext, useTaskContext, writeTask } from "../dist/board/store/index.js";
-import { setupHome } from "../dist/runner/index.js";
+import { invalidateTaskContext, readTask, readTaskContext, useTaskContext, writeTask } from "@herdr-bots/board/store";
+import { setupHome } from "@herdr-bots/board/runner";
 import { confirmedCollab } from "./support/collab.ts";
 import { callJson, localFixture, startServer, writeBot, type LaunchCall } from "./support/task-handoff.ts";
 
@@ -47,7 +47,7 @@ test("repeated cross-workspace handoffs keep one owner, guard running workers an
   assert.equal(secondTerminal.labels.task, task.id);
 
   const dispatched = fx.cli([
-    "run", "helper", "--home", fx.second, "--cwd", fx.root, "--no-board", "--bg", "--async",
+    "task", "run", "helper", "--home", fx.second, "--cwd", fx.root, "--no-board", "--bg", "--async",
     "--task", "Worker slice", "--task-id", String(task.id), "--name", "worker-old", "--json",
   ], fx.ownerEnv(task));
   assert.equal(dispatched.status, 0, dispatched.stderr);

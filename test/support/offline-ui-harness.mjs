@@ -2,10 +2,9 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createSessionProvider } from "../../dist/runner/session-provider.js";
-import { createBoardServer } from "../../dist/board/server/index.js";
-import { setupHome } from "../../dist/runner/index.js";
-import { PACKAGE_ROOT } from "../../dist/workspace/paths.js";
+import { createSessionProvider, setupHome } from "@herdr-bots/board/runner";
+import { createBoardServer } from "@herdr-bots/board/server";
+import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
 import { installFakeHc } from "./fake-hc.mjs";
 import { createBrowserEnv, mountApp } from "./minimal-dom.mjs";
 
@@ -52,8 +51,8 @@ function valueOf(args, flag) {
 }
 
 export function previewOutput(args) {
-  const isTeam = args[0] === "team";
-  const target = isTeam ? args[2] : args[1];
+  const isTeam = args.includes("--team");
+  const target = args[0] === "task" ? args[2] : args[1];
   const mode = valueOf(args, "--mode") ?? (target === "alpha" ? "ro" : "rw");
   return JSON.stringify({
     home: valueOf(args, "--home"),
@@ -70,8 +69,8 @@ export function previewOutput(args) {
 }
 
 export function receiptFor(args, terminal, watcher = null) {
-  const isTeam = args[0] === "team";
-  const target = isTeam ? args[2] : args[1];
+  const isTeam = args.includes("--team");
+  const target = args[0] === "task" ? args[2] : args[1];
   const mode = valueOf(args, "--mode") ?? (target === "alpha" ? "ro" : "rw");
   return JSON.stringify({
     ok: true,
@@ -168,11 +167,13 @@ export async function createOfflineUi(t, options = {}) {
     catalogExecutor: catalogExecutor(catalogState),
     launchExecutor: command => {
       const args = [...command.args];
-      const phase = args[0] === "team" ? args[1] : args[0];
-      const target = args[0] === "team" ? args[2] : args[1];
+      const handler = args[0] === "task" && args[1] === "run";
+      if (!handler && args[0] !== "launch") throw new Error(`Unexpected launch command: ${args[0]}`);
+      const phase = args.includes("--preview") ? "preview" : "run";
+      const target = handler ? args[2] : args[1];
       launchCalls.push({ phase, target, args });
-      if (phase === "resolve") return { status: 0, stderr: "", stdout: previewOutput(args) };
-      const chosen = options.launchTerminal?.(args[0] === "team" ? "team" : "bot", target);
+      if (phase === "preview") return { status: 0, stderr: "", stdout: previewOutput(args) };
+      const chosen = options.launchTerminal?.(args.includes("--team") ? "team" : "bot", target);
       const fallback = target === "crew" ? { terminal: "t9922", watcher: "t9990" }
         : target === "alpha" ? { terminal: "t9933", watcher: null }
         : { terminal: "t9911", watcher: null };

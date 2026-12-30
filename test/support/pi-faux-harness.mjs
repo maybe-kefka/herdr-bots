@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 
 const SUPPORT_DIR = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(SUPPORT_DIR, "..", "..");
+export const BOARD_ENTRY = join(REPO_ROOT, "skills", "herdr-bots", "scripts", "board.mjs");
 export const SKILL_ENTRY = join(REPO_ROOT, "skills", "herdr-bots", "scripts", "bots.mjs");
 export const FAUX_DRIVER = join(SUPPORT_DIR, "pi-faux-driver.mjs");
 const hcProbe = spawnSync(process.platform === "win32" ? "where" : "which", ["hc"], { encoding: "utf8" });
@@ -64,7 +65,7 @@ export function createFauxFixture(t) {
   let cleaned = false;
 
   function cli(args, options = {}) {
-    const res = spawnSync(process.execPath, [SKILL_ENTRY, ...args], {
+    const res = spawnSync(process.execPath, [options.entry ?? SKILL_ENTRY, ...args], {
       cwd: options.cwd ?? workspace,
       env: { ...baseEnv, ...(options.env ?? {}) },
       encoding: "utf8",
@@ -238,7 +239,7 @@ export default {
     else args.push(options.botRef);
     args.push(
       "--cwd", target,
-      "--bg", "--async", "--no-board", "--no-repo",
+      "--bg", "--async", "--no-repo",
       "--name", options.name,
       "--scope", options.scope,
       "--task", options.task,
@@ -258,6 +259,7 @@ export default {
 
   function command(args, options = {}) {
     return cli(args, {
+      entry: options.entry,
       cwd: options.cwd ?? workspace,
       env: { ...(options.teamEnv ?? {}), ...(options.sender ? { HC_TERMINAL_ID: options.sender } : {}), ...(options.env ?? {}) },
       expectFail: options.expectFail,

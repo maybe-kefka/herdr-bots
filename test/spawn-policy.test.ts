@@ -3,15 +3,12 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { buildLaunchPlan, initBot, runDoctor, setupHome } from "../dist/runner/index.js";
-import { loadConfig, resolveEffectiveSpawnPolicy, resolveSettings } from "../dist/config/local-config.js";
-import { parseBotRef } from "../dist/workspace/peers.js";
-import { listBots, listBotsWithErrors } from "../dist/workspace/registry.js";
+import { buildLaunchPlan, initBot, runDoctor, setupHome } from "@herdr-bots/bots/runner";
+import { loadConfig, resolveEffectiveSpawnPolicy, resolveSettings } from "@herdr-bots/bots/config";
 import {
+  listBots, listBotsWithErrors, loadTeam, parseBotRef, resolveBotsPaths,
   evaluateEffectiveSpawnPolicy, formatEffectiveSpawnLabel, formatSpawnPolicy, isEffectiveSpawnDisabled, parseEffectiveSpawnPolicy,
-} from "../dist/workspace/spawn-policy.js";
-import { loadTeam } from "../dist/workspace/teams.js";
-import { resolveBotsPaths } from "../dist/workspace/paths.js";
+} from "@herdr-bots/bots/workspace";
 
 function cleanEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env };
@@ -48,7 +45,7 @@ function sessionEnv(home: string, bot: string, extra: Record<string, string> = {
 }
 
 function plan(home: string, ref: string, env: NodeJS.ProcessEnv, extra: Record<string, unknown> = {}) {
-  return buildLaunchPlan(ref, { homeOpts: home, cwd: home, board: false, env, ...extra });
+  return buildLaunchPlan(ref, { homeOpts: home, cwd: home, env, ...extra });
 }
 
 test("bot.jsonc spawn parses new policies, defaults false and rejects legacy syntax", async t => {
@@ -305,7 +302,7 @@ test("standalone runtime enforces live policy, propagated env policy, target ref
   for (const target of ["local-a", "no-spawn"]) {
     await assert.rejects(plan(home, target, sessionEnv(home, "caller")), /Spawn denied/);
   }
-  await assert.rejects(buildLaunchPlan("", { homeOpts: home, team: "missing", cwd: home, board: false, env: sessionEnv(home, "caller") }), /Unknown team "missing"/);
+  await assert.rejects(buildLaunchPlan("", { homeOpts: home, team: "missing", cwd: home, env: sessionEnv(home, "caller") }), /Unknown team "missing"/);
   await assert.rejects(plan(home, "helper", sessionEnv(home, "no-spawn")), /Spawn denied/);
 
   // "self" permits only current-workspace targets; true also permits peer targets.

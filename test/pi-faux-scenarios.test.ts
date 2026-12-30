@@ -133,7 +133,7 @@ test("faux A9.3 pipeline roles hand off across a nested tree and close --tree re
       responses: [
         {
           actions: [
-            { bots: ["run", "--role", "c", "--cwd", ".", "--bg", "--async", "--no-board", "--no-repo",
+            { bots: ["run", "--role", "c", "--cwd", ".", "--bg", "--async", "--no-repo",
               "--name", nameC, "--scope", `${fx.prefix}-c`, "--task", "await handoff",
               "--reply-to", parent.address, "--json"] },
             { waitFile: { path: "c.ready", timeoutMs: 20000 } },
@@ -151,7 +151,7 @@ test("faux A9.3 pipeline roles hand off across a nested tree and close --tree re
     const logA = fx.scenarioForRole("a", {
       responses: [{
         actions: [
-          { bots: ["run", "--role", "b", "--cwd", ".", "--bg", "--async", "--no-board", "--no-repo",
+          { bots: ["run", "--role", "b", "--cwd", ".", "--bg", "--async", "--no-repo",
             "--name", nameB, "--scope", `${fx.prefix}-b`, "--task", "await handoff", "--json"] },
           { waitFile: { path: "b.ready", timeoutMs: 25000 } },
           { bots: ["send", "b", "handoff from A", "--handoff", "--scope", "pipe-a", "--json"] },

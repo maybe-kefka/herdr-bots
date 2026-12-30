@@ -4,11 +4,10 @@ import { spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { readBotDoc, readBotMemory, writeBotDoc, writeBotMemory } from "../dist/workspace/docs-store.js";
-import { readJsoncFile } from "../dist/workspace/jsonc.js";
-import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
-import { readRepoDoc, writeRepoDoc } from "../dist/workspace/repo-docs.js";
-import { initBot, setupHome } from "../dist/runner/index.js";
+import {
+  PACKAGE_ROOT, readBotDoc, readBotMemory, readJsoncFile, readRepoDoc, writeBotDoc, writeBotMemory, writeRepoDoc,
+} from "@herdr-bots/bots/workspace";
+import { initBot, setupHome } from "@herdr-bots/bots/runner";
 
 const BIN_PATH = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "bots.mjs");
 
@@ -224,7 +223,7 @@ test("bundled skill scripts/bots.mjs runs completely standalone when copied outs
     });
     assert.equal(resolveRes.status, 0);
     const plan = JSON.parse(resolveRes.stdout);
-    // Bundled bots-cli pointer skill resolves directly from the copied skill's scripts/assets/
+    // The isolated Skill supplies its own orchestration guidance.
     assert.ok(plan.cliCommand.context.skillPaths.includes(join(isolatedSkill, "scripts", "assets", "bots-cli")));
     assert.equal(existsSync(join(isolatedSkill, "node_modules")), false);
 
@@ -305,22 +304,28 @@ test("bundled skill scripts/bots.mjs runs completely standalone when copied outs
     assert.deepEqual(custom.cliCommand.args, ["test", custom.sessionRulesPath]);
     assert.deepEqual(query("adapters").filter((a) => a.source === "workspace").map((a) => a.name), ["custom", "pi"]);
 
+    const board = join(isolatedSkill, "scripts", "board.mjs");
+    const preview = () => spawnSync(process.execPath, [board, "task", "run", "helper", "--task-id", "review",
+      "--preview", "--cli", "custom", "--model", "test"], {
+      cwd: workspace, env: { ...env, BOTS_NO_BOARD: "1" }, encoding: "utf8", timeout: 10000,
+    });
+    const before = JSON.parse(preview().stdout);
     const rules = join(isolatedSkill, "scripts/assets/session-rules.md");
     const original = readFileSync(rules, "utf8");
     writeFileSync(rules, original.replace("Keep this session responsive.", "Updated rule."));
-    const updated = query("resolve", "helper", "--cli", "custom", "--model", "test");
-    assert.notEqual(updated.sessionRulesPath, custom.sessionRulesPath);
+    const updated = JSON.parse(preview().stdout);
+    assert.notEqual(updated.sessionRulesPath, before.sessionRulesPath);
     assert.match(updated.cliCommand.context.promptFiles[0].rendered, /Updated rule\./);
-    for (const contents of [original.replace(/^## Task Worker[\s\S]*?(?=^## )/m, ""), "  \n", null]) {
+    for (const contents of [original.replace(/^## Delegation[\s\S]*?(?=^## )/m, ""), "  \n", null]) {
       if (contents === null) rmSync(rules);
       else writeFileSync(rules, contents);
       const check = (...args: string[]) => spawnSync(process.execPath, [standaloneBin, ...args], {
         cwd: workspace, env, encoding: "utf8",
       });
       const doctor = check("doctor", "--json");
-      assert.equal(doctor.status, 1);
-      assert.equal(JSON.parse(doctor.stdout).checks.find(c => c.name === "session-rules").ok, false);
-      const blocked = check("resolve", "helper", "--json");
+      assert.equal(JSON.parse(doctor.stdout).checks.find(c => c.name === "session-rules").ok, true);
+      assert.equal(query("resolve", "helper", "--cli", "custom", "--model", "test").sessionRulesPath, custom.sessionRulesPath);
+      const blocked = preview();
       assert.equal(blocked.status, 1);
       assert.match(blocked.stderr, /session-rules\.md/);
     }

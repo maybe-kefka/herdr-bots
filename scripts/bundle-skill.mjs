@@ -1,4 +1,4 @@
-import { chmodSync, copyFileSync, cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build, transform } from "esbuild";
@@ -10,40 +10,14 @@ const pkg = JSON.parse(readFileSync(resolve(ROOT, "package.json"), "utf8"));
 
 const skillDir = resolve(ROOT, "skills", "herdr-bots");
 const skillScriptsDir = resolve(skillDir, "scripts");
-const chunksDir = resolve(skillScriptsDir, "chunks");
-const bundleOut = resolve(skillScriptsDir, "bots.mjs");
+const packages = resolve(ROOT, "packages");
 const skillPackageOut = resolve(skillDir, "package.json");
-const sourceAdaptersDir = resolve(ROOT, "src", "adapters");
+const sourceAdaptersDir = resolve(packages, "bots", "src", "adapters");
 const bundledAdaptersDir = resolve(skillScriptsDir, "adapters");
 const bundledAssetsDir = resolve(skillScriptsDir, "assets");
 const sourceAssetsDir = resolve(ROOT, "assets");
-const boardUiDir = resolve(ROOT, "src", "board-ui");
+const boardUiDir = resolve(packages, "board-ui", "src");
 const boardOutDir = resolve(bundledAssetsDir, "board");
-
-mkdirSync(skillScriptsDir, { recursive: true });
-// Remove hashed chunks from earlier builds so removed modules never linger.
-rmSync(chunksDir, { recursive: true, force: true });
-
-const cliBundle = await build({
-  entryPoints: [resolve(ROOT, "src", "entry.ts")],
-  outdir: skillScriptsDir,
-  entryNames: "bots",
-  chunkNames: "chunks/[name]-[hash]",
-  outExtension: { ".js": ".mjs" },
-  bundle: true,
-  splitting: true,
-  platform: "node",
-  target: "node22",
-  format: "esm",
-  mainFields: ["module", "main"],
-  minify: true,
-  charset: "utf8",
-  legalComments: "inline",
-  write: false,
-  define: {
-    __HERDR_BOTS_VERSION__: JSON.stringify(pkg.version),
-  },
-});
 
 // Only the entry carries the shebang and createRequire shim; shared chunks stay plain ESM.
 const entryBanner = [
@@ -51,14 +25,53 @@ const entryBanner = [
   'import { createRequire as __herdrCreateRequire } from "node:module";',
   "const require = __herdrCreateRequire(import.meta.url);",
 ].join("\n") + "\n";
-for (const output of cliBundle.outputFiles) {
-  const target = resolve(output.path);
-  const isEntry = target === bundleOut;
-  mkdirSync(dirname(target), { recursive: true });
-  writeFileSync(target, isEntry ? `${entryBanner}${output.text}` : output.text, "utf8");
+
+async function bundleCommand(project, name, chunks) {
+  const dist = resolve(packages, project, "dist");
+  const bundle = await build({
+    absWorkingDir: ROOT,
+    entryPoints: [resolve(dist, "entry.js")],
+    outdir: skillScriptsDir,
+    entryNames: name,
+    chunkNames: `${chunks}/[name]-[hash]`,
+    outExtension: { ".js": ".mjs" },
+    bundle: true,
+    splitting: true,
+    platform: "node",
+    target: "node22",
+    format: "esm",
+    mainFields: ["module", "main"],
+    minify: true,
+    charset: "utf8",
+    legalComments: "inline",
+    metafile: true,
+    write: false,
+    define: { __HERDR_BOTS_VERSION__: JSON.stringify(pkg.version) },
+  });
+
+  // Inspect every input, including tree-shaken modules and lazy chunks, before writing.
+  const inputs = Object.keys(bundle.metafile.inputs);
+  const forbidden = name === "bots"
+    ? /(?:^|[\/_.-])(?:board|tasks?|asks?|inbox|artifacts?|liveness|server|tui|pi-tui|preact|@xterm|marked|@?tailwindcss)(?:[\/_.-]|$)/i
+    : /^packages\/cli\//;
+  const violations = inputs.filter(path => forbidden.test(path.replaceAll("\\", "/")));
+  if (violations.length) throw new Error(`Forbidden ${name}.mjs inputs:\n${violations.join("\n")}`);
+  writeFileSync(resolve(dist, "skill-metafile.json"), JSON.stringify(bundle.metafile, null, 2) + "\n");
+  console.log(`${name}.mjs: ${inputs.length} inputs, 0 forbidden (packages/${project}/dist/skill-metafile.json)`);
+
+  const entry = resolve(skillScriptsDir, `${name}.mjs`);
+  rmSync(resolve(skillScriptsDir, chunks), { recursive: true, force: true });
+  for (const output of bundle.outputFiles) {
+    mkdirSync(dirname(output.path), { recursive: true });
+    writeFileSync(output.path, output.path === entry ? entryBanner + output.text : output.contents);
+  }
+  chmodSync(entry, 0o755);
+  console.log(`Bundled ${entry} with ${bundle.outputFiles.length - 1} chunks in ${chunks}/`);
 }
 
-chmodSync(bundleOut, 0o755);
+// Separate builds keep shared library code local to each command.
+await bundleCommand("cli", "bots", "chunks");
+await bundleCommand("board", "board", "board-chunks");
 
 // The Skill directory is an optional private local npm package for a global `bots` command.
 const skillPackage = {
@@ -89,6 +102,8 @@ await build({
 
 rmSync(bundledAssetsDir, { recursive: true, force: true });
 cpSync(sourceAssetsDir, bundledAssetsDir, { recursive: true });
+const setupAssets = resolve(packages, "bots", "dist", "setup-assets");
+if (existsSync(setupAssets)) cpSync(setupAssets, resolve(bundledAssetsDir, "core"), { recursive: true });
 
 // 前端源码统一由 esbuild 离线编译为静态产物，随 Skill 分发，不保留手写副本。
 mkdirSync(boardOutDir, { recursive: true });
@@ -122,8 +137,6 @@ const minifiedCss = await transform(tailwind.build(candidates), { loader: "css",
 writeFileSync(resolve(boardOutDir, "styles.css"), minifiedCss.code, "utf8");
 copyFileSync(resolve(boardUiDir, "index.html"), resolve(boardOutDir, "index.html"));
 
-console.log(`Bundled self-contained CLI: ${bundleOut}`);
-console.log(`Bundled lazy chunks:        ${chunksDir}`);
 console.log(`Generated Skill manifest:   ${skillPackageOut}`);
 console.log(`Bundled standalone adapters: ${bundledAdaptersDir}`);
 console.log(`Synced skill assets:        ${bundledAssetsDir}`);

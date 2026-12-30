@@ -49,4 +49,4 @@
    - **Skills**：按 `cwd < repo < bot < team < role` 合并，按 `name` 去重且高优先级覆盖低优先级（内置 `bots-cli` 独立保留）。
    - **Tools**：按 `repo < bot < team < role` 合并（同层 `*.local.*` 覆盖非 local，同层同性质重名报错），最后统一执行 `ro` 门禁隐藏并拒绝一切 `rw` 工具。
 4. **Adapter 投影**：将 CLI 无关的组合结果按 `pi` / `codex` / `agy` 各自能力投影，不劫持编码 CLI 全局配置。
-5. **运行时同源**：启动透传会话环境变量与 `runtime/bin/bots`；会话内 `bots skills` / `bots tools` 复用同一 `buildContextSubjectStack()`，与启动视图保持一致。
+5. **运行时同源**：启动透传会话环境变量。纯编排将仅有 `bots` 的 `runtime/bin-core/` 置于 `PATH` 首位，保留可信入口 `runtime/bin/bots`。任务会话前置包含 `bots` 与 `board` 的 `runtime/bin/`。跨 linked worktree 使用 `runtime/bin-alt/<hash>/`。会话内 `bots skills` / `bots tools` 复用同一 `buildContextSubjectStack()`，与启动视图保持一致。

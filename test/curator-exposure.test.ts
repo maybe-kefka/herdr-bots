@@ -4,7 +4,7 @@ import { cpSync, existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import test from "node:test";
-import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
+import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
 import { assertMemoryReader } from "./support/memory-reader.ts";
 
 const bin = join(PACKAGE_ROOT, "skills/herdr-bots/scripts/bots.mjs");
@@ -32,9 +32,9 @@ test("standalone business bots expose only read-only memory search from their ow
     const [{ name, mode, source, sourcePath, status }] = tools;
     assert.deepEqual([name, mode, source, status], ["memory-search", "ro", "bot", "available"], bot);
     assert.equal(sourcePath, join(meta, "bots", bot, "tools/memory-search.mjs"));
-    assertMemoryReader(cli("resolve", bot, "--no-board"));
+    assertMemoryReader(cli("resolve", bot));
   }
-  assertMemoryReader(cli("resolve", "matt", "--mode", "ro", "--no-board"));
+  assertMemoryReader(cli("resolve", "matt", "--mode", "ro"));
   for (const bot of ["editor", "designer", "router"]) {
     assert.deepEqual(cli("tools", "ls", "--all", "--bot", bot), [], bot);
   }

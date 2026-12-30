@@ -1,0 +1,9 @@
+{
+  "$schema": "../../runtime/schemas/bot.schema.json",
+  "description": "Coordinate and verify one assignment independently or as a team leader",
+  "role": "coordinator",
+  "mode": "rw",
+  "spawn": "self",
+  "inheritCwdContext": true,
+  "skills": []
+}

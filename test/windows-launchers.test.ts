@@ -4,18 +4,17 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
+import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
 import {
-  buildCmdLauncherContent, buildCmdLauncherHelperContent, launcherFiles, WINDOWS_LAUNCHER_HELPER,
-} from "../dist/runner/launchers.js";
-import { materializeRuntimeCli } from "../dist/runner/index.js";
+  buildCmdLauncherContent, buildCmdLauncherHelperContent, launcherFiles, materializeRuntimeCli, WINDOWS_LAUNCHER_HELPER,
+} from "@herdr-bots/bots/runner";
 
 const ASCII = /^[\x00-\x7F]*$/;
 
 test("Windows runtime launchers are pure ASCII and carry Unicode and percent paths out of band", () => {
   const nodePath = "C:\\Users\\张三\\Program Files\\node 100% %pair%\\node.exe";
   const cliPath = "C:\\Users\\张三\\Projects\\workspace 100% %pair%\\.herdr-bots\\runtime\\bin\\..\\bots.mjs";
-  const files = launcherFiles("win32", nodePath, cliPath);
+  const files = launcherFiles({ platform: "win32", nodePath, cliPath });
   assert.deepEqual(files.map(file => file.name).sort(), ["bots", "bots.cmd", WINDOWS_LAUNCHER_HELPER].sort());
 
   const bots = files.find(file => file.name === "bots")!;
@@ -60,7 +59,7 @@ test("Windows runtime launchers are pure ASCII and carry Unicode and percent pat
   assert.equal(buildCmdLauncherHelperContent(nodePath, cliPath), helper.content);
   assert.notEqual(buildCmdLauncherContent(nodePath, `${cliPath}.moved`), cmd.content);
 
-  const unix = launcherFiles("linux", "/usr/bin/node", "/opt/skill/scripts/bots.mjs");
+  const unix = launcherFiles({ platform: "linux", nodePath: "/usr/bin/node", cliPath: "/opt/skill/scripts/bots.mjs" });
   assert.deepEqual(unix.map(file => file.name), ["bots"]);
   assert.ok(unix[0].content.includes("/usr/bin/node"));
   assert.ok(unix[0].content.includes("/opt/skill/scripts/bots.mjs"));
@@ -78,7 +77,17 @@ test("runtime shim generator reuses the code-page-independent Windows launchers"
   assert.match(readFileSync(join(entry, "bots.cmd"), "utf8"), ASCII);
   assert.equal(readFileSync(join(entry, "bots.cmd"), "utf8"), buildCmdLauncherContent(node, cli));
   assert.equal(readFileSync(join(entry, WINDOWS_LAUNCHER_HELPER), "utf8"), buildCmdLauncherHelperContent(node, cli));
-  assert.equal(readFileSync(join(entry, "bots"), "utf8"), launcherFiles("win32", node, cli)[0].content);
+  assert.equal(readFileSync(join(entry, "bots"), "utf8"), launcherFiles({ platform: "win32", nodePath: node, cliPath: cli })[0].content);
+
+  const board = join(cli, "..", "board.mjs");
+  materializeRuntimeCli(entry, { platform: "win32", nodePath: node, entryPath: cli, extraBinShims: { board } });
+  const command = readFileSync(join(entry, "board.cmd"), "utf8");
+  const helper = readFileSync(join(entry, "herdr-board-launcher.ps1"), "utf8");
+  assert.match(command, ASCII);
+  assert.match(helper, ASCII);
+  assert.ok(command.includes("herdr-board-launcher.ps1"));
+  assert.ok(helper.includes(Buffer.from(board).toString("base64")));
+  assert.equal(readFileSync(join(entry, WINDOWS_LAUNCHER_HELPER), "utf8"), buildCmdLauncherHelperContent(node, cli));
 
   const unixDir = join(root, "unix runtime");
   const unixWritten = materializeRuntimeCli(unixDir, {

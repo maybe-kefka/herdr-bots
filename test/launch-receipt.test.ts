@@ -4,12 +4,13 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
-import { readBoardServerInfo } from "../dist/board/store/index.js";
-import { stopBoard } from "../dist/board/lifecycle/index.js";
+import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
+import { readBoardServerInfo } from "@herdr-bots/board/store";
+import { stopBoard } from "@herdr-bots/board/lifecycle";
 import { installFakeHc } from "./support/fake-hc.mjs";
 
-const CLI = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "bots.mjs");
+const BOARD = join(PACKAGE_ROOT, "skills/herdr-bots/scripts/board.mjs");
+const CLI = join(PACKAGE_ROOT, "skills/herdr-bots/scripts/bots.mjs");
 
 function cleanEnv(base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...base };
@@ -30,13 +31,13 @@ function workspace(t: test.TestContext) {
   mkdirSync(work, { recursive: true });
   const fake = installFakeHc(root);
   const env = fake.env(cleanEnv(process.env));
-  function ui(args: string[], extraEnv: Record<string, string> = {}) {
-    return spawnSync(process.execPath, [CLI, ...args], {
+  function ui(args: string[], extraEnv: Record<string, string> = {}, entry = CLI) {
+    return spawnSync(process.execPath, [entry, ...args], {
       cwd: home, env: { ...env, ...extraEnv }, encoding: "utf8", timeout: 30000,
     });
   }
-  function ok(args: string[], extraEnv: Record<string, string> = {}) {
-    const res = ui(args, extraEnv);
+  function ok(args: string[], extraEnv: Record<string, string> = {}, entry = CLI) {
+    const res = ui(args, extraEnv, entry);
     assert.equal(res.status, 0, `${args.join(" ")}\n${res.stderr}\n${res.stdout}`);
     return res.stdout;
   }
@@ -75,8 +76,8 @@ test("background JSON receipts distinguish interactive targets and async watcher
       const ids: string[] = [];
       try {
         const args = kind === "bot"
-          ? ["run", "helper", "--home", fx.home, "--cwd", fx.work, "--no-board", "--bg", "--name", name]
-          : ["team", "run", "crew", "--home", fx.home, "--cwd", fx.work, "--no-board", "--bg", "--name", name];
+          ? ["run", "helper", "--home", fx.home, "--cwd", fx.work, "--bg", "--name", name]
+          : ["team", "run", "crew", "--home", fx.home, "--cwd", fx.work, "--bg", "--name", name];
         if (withTask) args.push("--async", "--task", "check receipt", "--scope", "receipt");
         args.push("--json");
         const output = fx.ok(args, { FAKE_HC_RUN_SKIP_EXEC: "1" });
@@ -153,7 +154,7 @@ test("read-only team JSON receipt keeps ro and rejects widening while launch fai
   try {
     const name = "hb-receipt-review";
     const receipt = JSON.parse(fx.ok([
-      "team", "run", "review", "--home", fx.home, "--cwd", fx.work, "--no-board", "--bg", "--name", name, "--json",
+      "team", "run", "review", "--home", fx.home, "--cwd", fx.work, "--bg", "--name", name, "--json",
     ], { FAKE_HC_RUN_SKIP_EXEC: "1" })) as Record<string, any>;
     ids.push(String(receipt.target));
     assert.equal(receipt.mode, "ro");
@@ -165,14 +166,14 @@ test("read-only team JSON receipt keeps ro and rejects widening while launch fai
     assert.ok(target.argv.includes("BOTS_CURRENT_MODE=ro"), String(target.argv));
 
     const widened = fx.ui([
-      "team", "run", "review", "--home", fx.home, "--cwd", fx.work, "--no-board", "--bg", "--mode", "rw", "--json",
+      "team", "run", "review", "--home", fx.home, "--cwd", fx.work, "--bg", "--mode", "rw", "--json",
     ], { FAKE_HC_RUN_SKIP_EXEC: "1" });
     assert.equal(widened.status, 1);
     assert.match(widened.stderr, /Cannot widen a read-only role/);
     assert.equal(widened.stdout.trim(), "");
 
     const failed = fx.ui([
-      "run", "helper", "--home", fx.home, "--cwd", fx.work, "--no-board", "--bg", "--name", "hb-receipt-fail", "--json",
+      "run", "helper", "--home", fx.home, "--cwd", fx.work, "--bg", "--name", "hb-receipt-fail", "--json",
     ], { FAKE_HC_FAIL_RUN: "1" });
     assert.equal(failed.status, 1);
     assert.match(failed.stderr, /Failed to launch hb-receipt-fail/);
@@ -182,7 +183,7 @@ test("read-only team JSON receipt keeps ro and rejects widening while launch fai
   }
 });
 
-test("background JSON receipt preserves board URL, mount and parent flags", async t => {
+test("only Board launches mount a running service and expose its URL and parent", async t => {
   const fx = workspace(t);
   t.after(() => {
     const server = readBoardServerInfo(fx.home);
@@ -202,10 +203,17 @@ test("background JSON receipt preserves board URL, mount and parent flags", asyn
     writeFileSync(join(fx.home, ".herdr-bots", "config.local.jsonc"), JSON.stringify({
       defaults: { launch: { cli: "nap" } },
     }));
-    fx.ok(["board", "start", "--bg", "--home", fx.home, "--port", "0", "--json"]);
+    fx.ok(["start", "--bg", "--home", fx.home, "--port", "0", "--json"], {}, BOARD);
+    const plain = JSON.parse(fx.ok(["run", "helper", "--home", fx.home, "--cwd", fx.work,
+      "--bg", "--name", "hb-receipt-plain", "--json"], { FAKE_HC_RUN_SKIP_EXEC: "1" }));
+    assert.equal(plain.ok, true);
+    assert.equal(Object.hasOwn(plain, "board"), false);
+    const terminal = fx.fake.readState().terminals.find(item => item.address === plain.target);
+    assert.ok(terminal);
+    assert.ok(!terminal.argv.some((arg: string) => arg.startsWith("BOTS_BOARD_URL=")));
     const receipt = JSON.parse(fx.ok([
-      "run", "helper", "--home", fx.home, "--cwd", fx.work, "--bg", "--name", name, "--json",
-    ])) as Record<string, any>;
+      "launch", "helper", "--home", fx.home, "--cwd", fx.work, "--bg", "--name", name, "--json",
+    ], {}, BOARD)) as Record<string, any>;
     assert.equal(receipt.ok, true);
     assert.equal(receipt.watcher, null);
     assert.equal(receipt.board.enabled, true);

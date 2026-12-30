@@ -3,10 +3,11 @@ import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync
 import { join } from "node:path";
 import { createServer } from "node:http";
 import test from "node:test";
+import { parseFieldSpec } from "@herdr-bots/protocol/fields";
 import {
-  BOARD_PREVIEW_LIMIT, createBoardItem, parseFieldSpec, readBoardServerInfo,
-} from "../dist/board/store/index.js";
-import { stopBoard } from "../dist/board/lifecycle/index.js";
+  BOARD_PREVIEW_LIMIT, createBoardItem, readBoardServerInfo,
+} from "@herdr-bots/board/store";
+import { stopBoard } from "@herdr-bots/board/lifecycle";
 import { installFakeHc } from "./support/fake-hc.mjs";
 import {
   attachTestEnv, cleanEnv, fixture, onBoardCleanup, openSse, request, startController, waitFor,
@@ -16,19 +17,18 @@ test("health is minimal, browser auth exchanges token for an HttpOnly cookie, an
   const { home } = fixture(t);
   const { info } = await startController(t, { home, hcEnabled: false, env: cleanEnv() });
   const health = await fetch(`${info.url}/api/health`).then(response => response.json());
-  assert.deepEqual(Object.keys(health).sort(), ["activeSessions", "activeWork", "autoShutdown", "home", "idleGraceMs", "lifecycle", "ok", "pid", "port", "sessions", "shutdownAt", "staleBuild"]);
+  assert.deepEqual(Object.keys(health).sort(), ["activeSessions", "activeWork", "capabilities", "home", "lifecycle", "ok", "pid", "port", "protocolMajor", "sessions", "staleBuild"]);
   assert.equal(health.ok, true);
-  assert.equal(health.idleGraceMs, 30000);
-  assert.equal(health.shutdownAt, null);
+  assert.equal(health.protocolMajor, 1);
+  assert.deepEqual(health.capabilities, ["rest", "sse", "web"]);
   assert.equal(health.staleBuild, false);
   assert.deepEqual(health.sessions, []);
   assert.deepEqual(health.lifecycle, {
-    activeSessions: 0, sessions: [], autoShutdown: false, idleGraceMs: 30000, shutdownAt: null, staleBuild: false,
+    activeSessions: 0, sessions: [], staleBuild: false,
     activeWork: { deliveringAsks: 0, activeTasks: 0 },
   });
   assert.equal(health.home, home);
   assert.equal(health.port, info.port);
-  assert.equal(health.autoShutdown, false);
   assert.equal(health.activeSessions, 0);
 
   const unauthorized = await fetch(`${info.url}/api/items`);
