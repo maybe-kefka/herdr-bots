@@ -37,9 +37,9 @@ The same flags work with standalone `bots` and `bots team` commands. Plain `--bg
 
 Generated names use `<bot>-<scope>`/`bot-<bot>` or `<role>-<first 8 runId chars>`; overlong names keep 23 sanitized chars plus `-` and 8 SHA-256 hex digits. `--name` accepts 1–32 chars `[a-z0-9._-]` starting alphanumeric and rejects hc IDs like `t7`.
 
-For slow checks, run `bots exec -- <cmd>` inside the assignee: the `kind=job` child joins its waiting set and reports one `[JOB]` line on exit (`ls`/`log`/`stop`). While working or waiting on children, jobs or answers the board does not nudge it; an unresolved idle dynamic leaf gets one `[HARNESS_NUDGE]`, then its owner gets `[STALLED]` (or `[CRASHED]` immediately on exit).
+Use `bots exec -- <cmd>` for slow checks. Its job sends one `[JOB]`. Jobs, children and open Asks defer dynamic leaf reminders. An unresolved idle leaf gets `[HARNESS_NUDGE]`, then its owner gets `[STALLED]` or `[CRASHED]` on exit.
 
-**Task delegation** — The current Owner binds a Worker with `bots run <bot> --task-id <id>` or `bots team run <team> --task-id <id>` (leader only). Dispatch records `ownerEpoch` and passes `BOTS_TASK_ID`/`BOTS_TASK_DIR`. Workers use `bots reply` to report `[RESULT]`/`[BLOCKED]` to their starter. The Owner controls task dispatch, handoff, `bots task reply` and closure. A forced handoff archives running Workers without redirecting reports.
+The current Owner binds Workers with `bots run <bot> --task-id <id>` or `bots team run <team> --task-id <id>` (leader only). Dispatch records `ownerEpoch` and passes `BOTS_TASK_ID`/`BOTS_TASK_DIR`. Workers report `[RESULT]`/`[BLOCKED]` via `bots reply` to their starter even after forced handoff. The Owner should acknowledge dispatch and Worker reports with [Task updates](board.md#owner-updates) to clear pending reminders.
 
 **User decisions** — For per-task Owners and running bound Workers in the current epoch, `bots ask` inherits `$BOTS_TASK_ID`. A resident Owner links the intended task with `bots ask --task-id <id>`. By default `[BOARD_REPLY]` returns directly to the asker.
 

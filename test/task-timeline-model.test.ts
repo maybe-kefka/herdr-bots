@@ -1,9 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { buildTaskFloors, buildTimelineItems } from "../dist/board-ui/features/task-detail/floors.js";
-import {
-  appendProcessOutput, cleanTerminalOutput, decodeTerminalChunk,
-} from "../dist/board-ui/features/task-detail/process-stream.js";
 import type { TaskRecord } from "../dist/board/shared/tasks.js";
 
 function task(overrides: Partial<TaskRecord> & { id: string }): TaskRecord {
@@ -71,10 +68,10 @@ test("resident owners never get a process floor while per-task owners and bound 
     ],
   });
   const floors = buildTaskFloors(exclusive);
-  assert.deepEqual(floors.map(floor => [floor.key, floor.role, floor.live, floor.stream]), [
-    ["owner-1", "owner", true, true],
-    ["worker-worker-1", "worker", true, true],
-    ["worker-worker-2", "team-leader", false, true],
+  assert.deepEqual(floors.map(floor => [floor.key, floor.role, floor.live, floor.taskId]), [
+    ["owner-1", "owner", true, "t-exclusive"],
+    ["worker-worker-1", "worker", true, "t-exclusive"],
+    ["worker-worker-2", "team-leader", false, "t-exclusive"],
   ]);
   assert.equal(floors[1].tag, "worker · --task-id t-exclusive");
   assert.equal(floors[2].tag, "team leader · --task-id t-exclusive");
@@ -85,6 +82,27 @@ test("resident owners never get a process floor while per-task owners and bound 
   assert.deepEqual(items.map(item => item.kind === "floor" ? `floor:${item.floor.key}` : item.event.id), [
     "e2", "floor:owner-1", "floor:worker-worker-1", "floor:worker-worker-2",
   ]);
+});
+
+test("waiting and failed owners stop execution updates without suppressing running workers", () => {
+  const now = "2025-01-01T00:00:00.000Z";
+  const waiting = task({
+    id: "task-paused", status: "waiting",
+    roles: [
+      { id: "owner-1", role: "owner", epoch: 1, name: "router", workspace: "/ws/default", session: "per-task", terminalId: "t200", active: true, assignedAt: now },
+      { id: "worker-1", role: "worker", kind: "bot", name: "helper", workspace: "/ws/default", terminalId: "t201", ownerEpoch: 1, status: "running", assignedAt: now },
+    ],
+    timeline: [{ id: "e1", taskId: "task-paused", at: now, kind: "reply", epoch: 1, name: "router", outcome: "blocked", text: "等待确认" }],
+  });
+  const [owner, worker] = buildTaskFloors(waiting);
+  assert.equal(owner.live, false);
+  assert.equal(owner.conclusion, "等待确认");
+  assert.equal(worker.live, true);
+  const failed = task({
+    ...waiting, status: "working",
+    timeline: [{ id: "e2", taskId: waiting.id, at: now, kind: "launch_failed", epoch: 1, message: "launch failed" }],
+  });
+  assert.equal(buildTaskFloors(failed)[0].live, false);
 });
 
 test("per-task owners collapse after conclusion and handoff keeps the transferred conclusion", () => {
@@ -125,20 +143,4 @@ test("per-task owners collapse after conclusion and handoff keeps the transferre
   assert.equal(floors.length, 1, "resident successor does not get a floor");
   assert.equal(floors[0].conclusion, "已移交给 supervisor");
   assert.equal(floors[0].toggleLabel, "已移交");
-});
-
-test("terminal process output decodes base64, strips escapes and keeps a bounded tail", () => {
-  const chunk = Buffer.from("\x1b[32mSTEP_ONE\x1b[0m\r\n\x07progress 50%\r", "utf8").toString("base64");
-  const decoded = decodeTerminalChunk(chunk);
-  assert.equal(decoded.includes("STEP_ONE"), true);
-  const cleaned = cleanTerminalOutput(decoded);
-  assert.equal(cleaned.includes("\x1b"), false);
-  assert.equal(cleaned.includes("\x07"), false);
-  assert.match(cleaned, /STEP_ONE\nprogress 50%\n/);
-  assert.match(cleaned, /STEP_ONE/);
-
-  const bounded = appendProcessOutput("x".repeat(40), "TAIL", 16);
-  assert.equal(bounded.length <= 16, true);
-  assert.equal(bounded.endsWith("TAIL"), true);
-  assert.equal(appendProcessOutput("", "a\r\nb\r\n"), "a\nb\n");
 });

@@ -8,6 +8,8 @@ const ICONS: Record<string, ComponentChildren> = {
   artifact: <><path d="M8 2.25l5.25 2.75v6L8 13.75 2.75 11V5L8 2.25z" /><path d="M2.75 5L8 7.75 13.25 5" /><path d="M8 7.75v6" /></>,
   chevronLeft: <path d="M10 4L6 8l4 4" />,
   chevronRight: <path d="M6 4l4 4-4 4" />,
+  image: <><rect x="1.5" y="2" width="13" height="12" rx="2" /><circle cx="5.25" cy="5.75" r="1.25" /><path d="M2 12l3.5-3.5L8 11l3.5-4 3 3" /></>,
+  paperclip: <path d="M13.5 7l-6.2 6.2a3.6 3.6 0 0 1-5.1-5.1l6-6a2.5 2.5 0 0 1 3.55 3.55L5.7 11.7a1.35 1.35 0 0 1-1.9-1.9L9 4.6" />,
   file: <><path d="M4 2h5.25L12.5 5.25V13a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1z" /><path d="M9 2v3.5h3.5" /><path d="M5.5 8.5h5M5.5 11h3.5" /></>,
   copy: <><rect x="5.5" y="5.5" width="8" height="8" rx="1.4" /><path d="M3.5 10.5H3a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1h6.5a1 1 0 0 1 1 1v.5" /></>,
   refresh: <><path d="M13.25 8a5.25 5.25 0 1 1-1.35-3.5" /><path d="M13.25 2.75v2.75H10.5" /></>,

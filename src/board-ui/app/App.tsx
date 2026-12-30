@@ -63,8 +63,8 @@ export function App() {
   const quickLaunch = useQuickLaunch({ refreshTerminals, openDrawer: setSelectedTerminalId, showToast });
   const defaultWorkspaceValue = defaultWorkspace ?? hostHome;
 
-  const { jumpToItem, selectArtifact } = useBoardDeepLinks({
-    items, artifacts, hostHome, closeFile, showToast,
+  const { jumpToItem, selectArtifact, taskId, selectTask, leaveTasks } = useBoardDeepLinks({
+    items, artifacts, hostHome, closeFile, showToast, view,
     setSelectedWorkspace, setView, setLastInboxView, setSelectedKey, setAnchorId, setSelectedArtifactKey,
   });
   const actions = useBoardActions({
@@ -103,6 +103,7 @@ export function App() {
       showToast(`终端 ${hcTerminal} 已退出或不在当前列表中`, "error");
       return;
     }
+    leaveTasks("terminals");
     const jump = planSessionJump(terminal, { selectedWorkspace, scopeAll, finishedExpanded });
     setSelectedWorkspace(jump.selectedWorkspace);
     setScopeAll(jump.scopeAll);
@@ -120,12 +121,15 @@ export function App() {
   };
 
   const selectView = (next: BoardView) => {
+    if (next === "tasks") return selectTask(null);
+    leaveTasks(next);
     setView(next);
     if (isInboxView(next)) setLastInboxView(next);
     closeFile();
     setAnchorId(null);
   };
   const selectWorkspace = (workspace: string) => {
+    leaveTasks("workspace");
     setSelectedWorkspace(workspace);
     setView("workspace");
     closeFile();
@@ -146,6 +150,7 @@ export function App() {
     quickLaunch.openQuickLaunch({ entry: "target", home, initialKind: "bot" });
   };
 
+  const selectedTask = view === "tasks" && taskId ? tasks.find(task => task.id === taskId) : undefined;
   const inboxView: InboxView = isInboxView(view) ? view : lastInboxView;
   const buckets = selectInboxBuckets(items, "all", inboxView);
   const inInbox = isInboxView(view);
@@ -172,8 +177,11 @@ export function App() {
   const listHeading = view === "artifacts" ? "制品" : buckets.heading;
 
   return (
-    <div class="grid h-screen grid-cols-[214px_minmax(0,1fr)] overflow-hidden max-[1180px]:grid-cols-[196px_minmax(0,1fr)] max-[820px]:h-auto max-[820px]:min-h-screen max-[820px]:grid-cols-[minmax(0,1fr)] max-[820px]:overflow-visible">
+    <div class={`grid h-screen grid-cols-[214px_minmax(0,1fr)] overflow-hidden max-[1180px]:grid-cols-[196px_minmax(0,1fr)] max-[820px]:grid-cols-[minmax(0,1fr)] ${selectedTask
+      ? "max-[820px]:h-dvh max-[820px]:grid-rows-[auto_minmax(0,1fr)]"
+      : "max-[820px]:h-auto max-[820px]:min-h-screen max-[820px]:overflow-visible"}`}>
       <Sidebar
+        compact={Boolean(selectedTask)}
         lifecycle={lifecycle}
         clockNow={clockNow}
         view={view}
@@ -195,7 +203,7 @@ export function App() {
         onOpenSessionTerminal={openSessionTerminal}
       />
       <main class="flex min-h-0 min-w-0 flex-col bg-canvas">
-        <BoardHeader
+        {!selectedTask && <BoardHeader
           view={view}
           heading={buckets.heading}
           staleBuild={lifecycle.staleBuild}
@@ -219,16 +227,17 @@ export function App() {
           onOpenTaskPublish={() => setTaskPublishOpen(true)}
           onKanbanModeChange={setKanbanMode}
           onToggleTerminalBatch={() => setTerminalBatchMode(open => !open)}
-        />
+        />}
         <BoardContent
           view={view} listHeading={listHeading} artifacts={artifacts} tasks={tasks} items={items}
+          selectedTask={selectedTask} staleBuild={lifecycle.staleBuild} onItemUpdated={updateItemLocal}
           listItems={listItems} selected={selected} selectedKey={selectedKeyActual}
           selectedArtifactKey={selectedArtifactKey} anchorId={anchorId} splitFile={splitFile}
           drafts={drafts.getDraft} errors={drafts.getErrors} forwardTargets={forwardTargets}
           visibleTerminals={visibleTerminals} sseConnected={sseConnected} terminals={terminals}
           terminalsAvailable={terminalsAvailable} selectedTerminalId={selectedTerminalId}
           linkedAskFor={linkedAskFor} kanbanMode={kanbanMode} onKanbanModeChange={setKanbanMode}
-          taskFilter={taskFilter} onTaskFilterChange={setTaskFilter}
+          taskFilter={taskFilter} onTaskFilterChange={setTaskFilter} onSelectTask={selectTask}
           taskPublishOpen={taskPublishOpen} onTaskPublishOpenChange={setTaskPublishOpen}
           terminalBatchMode={terminalBatchMode} onTerminalBatchModeChange={setTerminalBatchMode}
           collapsedTreeIds={collapsedTreeIds} onToggleTree={toggleTreeCollapsed}
@@ -244,7 +253,7 @@ export function App() {
           onDeliver={(item, replyTo) => void actions.deliverItem(item, replyTo)}
           onForwardTargetChange={(key, target) => setForwardTargets(prev => ({ ...prev, [key]: target }))}
           onOpenTerminal={openTerminal} onJumpItem={jumpToItem} onToast={showToast}
-          onTaskUpdated={applyTaskLocal} onItemUpdated={updateItemLocal}
+          onTaskUpdated={applyTaskLocal}
           onRefreshTerminals={async () => { beginLocalMutation(); await refreshTerminals(); }}
           onTerminalsCleaned={ids => { setSelectedTerminalId(current => (current && ids.includes(current) ? null : current)); }}
         />

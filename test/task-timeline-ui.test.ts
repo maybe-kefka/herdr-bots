@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { bindTaskWorker, recordTaskWorkerReply, taskStorePath } from "../dist/board/store/index.js";
+import { buildLaunchPlan } from "../dist/runner/index.js";
 import type { TaskRecord } from "../dist/board/shared/tasks.js";
+import { waitFor as waitForResponse } from "./support/board-server.ts";
 import { createOfflineUi, waitFor } from "./support/offline-ui-harness.mjs";
 
 function writeBot(home: string, name: string, spec: Record<string, unknown>) {
@@ -73,7 +75,7 @@ async function openTaskDetail(fixture: Awaited<ReturnType<typeof createOfflineUi
   const { env } = fixture;
   const card = await waitFor(`card ${taskId}`, () => env.findByAttribute("data-task-card", taskId), 8000);
   env.click(card);
-  const modal = await waitFor(`detail ${taskId}`, () => env.findByAttribute("data-task-detail-modal", "true"));
+  const modal = await waitFor(`detail ${taskId}`, () => env.findByAttribute("data-task-detail-page", "true"));
   return modal;
 }
 
@@ -92,10 +94,152 @@ function pushOutput(fixture: Awaited<ReturnType<typeof createOfflineUi>>, termin
   });
 }
 
-test("per-task owners stream live SSE process, auto-collapse with conclusion and open the terminal drawer", async t => {
+function piSession(fixture: Awaited<ReturnType<typeof createOfflineUi>>, terminalId: string, sessionDir?: string) {
+  const dir = sessionDir ?? join(fixture.work, ".herdr-bots", "runtime", "sessions", terminalId);
+  mkdirSync(dir, { recursive: true });
+  fixture.fake.update(state => {
+    const terminal = state.terminals.find(entry => entry.address === terminalId);
+    terminal.argv = ["pi", "--session-dir", dir];
+    state.missedToken = Number(state.missedToken ?? 0) + 1;
+  });
+  return (taskId: string, name = "session") => {
+    const path = join(dir, `${name}.jsonl`);
+    const append = (role: string, content: unknown, fields: Record<string, unknown> = {}) => {
+      appendFileSync(path, JSON.stringify({ type: "message", message: { role, content, ...fields } }) + "\n");
+    };
+    writeFileSync(path, JSON.stringify({ type: "session", version: 3, id: name }) + "\n");
+    append("user", `[TASK] scope=test | task_id=${taskId} | task_dir=task | Private prompt`);
+    return append;
+  };
+}
+
+test("two same-bot workers in one task read only their own terminal's Pi steps", async t => {
+  const fixture = await createOfflineUi(t, { launchTerminal });
+  const { work } = fixture;
+  setupHandlers(fixture);
+  const task = await createTask(fixture, { title: "并发派工", handler: "supervisor", workspace: work });
+  const terminals = ["t9922", "t9990"];
+  for (const terminalId of terminals) {
+    bindTaskWorker({
+      home: work, taskId: task.id, kind: "bot", name: "helper", workspace: work,
+      ownerEpoch: 1, terminalId, reportToTerminalId: "t9911",
+    });
+    const plan = await buildLaunchPlan("helper", {
+      homeOpts: work, cwd: work, cli: "pi", board: false, bg: true, taskId: task.id, task: "Inspect",
+    });
+    const args = plan.cliCommand.args;
+    const dir = args[args.indexOf("--session-dir") + 1];
+    assert.equal(dir, plan.cliCommand.sessionsDir);
+    piSession(fixture, terminalId, dir)(task.id, terminalId)("assistant", `Work in ${terminalId}`);
+  }
+  for (const id of terminals) {
+    const url = `/api/terminals/transcript?id=${id}&taskId=${task.id}`;
+    const response = await waitForResponse(() => api(fixture, url), reply => reply.json.available);
+    assert.deepEqual(response.json.entries.map(entry => entry.text), [`Work in ${id}`]);
+  }
+});
+
+test("legacy shared Pi history is withheld as soon as another same-bot floor is bound", async t => {
+  const fixture = await createOfflineUi(t, { launchTerminal });
+  const { work } = fixture;
+  setupHandlers(fixture);
+  const task = await createTask(fixture, { title: "旧目录", handler: "supervisor", workspace: work });
+  const shared = join(work, ".herdr-bots", "runtime", "sessions", "helper");
+  const bind = (terminalId: string) => bindTaskWorker({
+    home: work, taskId: task.id, kind: "bot", name: "helper", workspace: work,
+    ownerEpoch: 1, terminalId, reportToTerminalId: "t9911",
+  });
+  bind("t9922");
+  piSession(fixture, "t9922", shared)(task.id)("assistant", "Private first run");
+  const path = (id: string) => `/api/terminals/transcript?id=${id}&taskId=${task.id}`;
+  const first = await waitForResponse(() => api(fixture, path("t9922")), reply => reply.json.available);
+  assert.equal(first.json.entries[0].text, "Private first run");
+  bind("t9990");
+  piSession(fixture, "t9990", shared);
+  await waitForResponse(() => api(fixture, "/api/terminals/transcript?id=t9990"), reply => reply.json.available);
+  for (const url of [path("t9990"), `${path("t9922")}&revision=${first.json.revision}`]) {
+    const snapshot = await api(fixture, url);
+    assert.equal(snapshot.status, 200);
+    assert.equal(snapshot.json.available, false);
+    assert.deepEqual(snapshot.json.entries, []);
+  }
+});
+
+test("a resumed owner cannot inherit a previous terminal's legacy transcript in the same epoch", async t => {
+  const targets = ["t9933", "t9990"];
+  const fixture = await createOfflineUi(t, { launchTerminal: () => ({ terminal: targets.shift() }) });
+  setupHandlers(fixture);
+  const task = await createTask(fixture, { title: "重拉路由", handler: "router", workspace: fixture.work });
+  const shared = join(fixture.work, ".herdr-bots", "runtime", "sessions", "router");
+  piSession(fixture, "t9933", shared)(task.id)("assistant", "Old attempt");
+  piSession(fixture, "t9990", shared);
+  fixture.fake.update(state => {
+    state.terminals = state.terminals.filter(terminal => terminal.address !== "t9933");
+  });
+  const resumed = await api(fixture, `/api/tasks/${task.id}/retry`, { method: "POST", body: {} });
+  assert.equal(resumed.status, 200, resumed.text);
+  assert.equal(resumed.json.ownerEpoch, task.ownerEpoch);
+  assert.equal(resumed.json.roles[0].terminalId, "t9990");
+  const drawer = await waitForResponse(() => api(fixture, "/api/terminals/transcript?id=t9990"), reply => reply.json.available);
+  assert.match(drawer.text, /Old attempt/);
+  const response = await api(fixture, `/api/terminals/transcript?id=t9990&taskId=${task.id}`);
+  assert.equal(response.status, 200);
+  assert.deepEqual(response.json.entries, []);
+});
+
+test("task transcript selects only the assigned task session and skips unchanged history", async t => {
+  const fixture = await createOfflineUi(t, { launchTerminal });
+  setupHandlers(fixture);
+  const start = piSession(fixture, "t9933");
+  const task = await createTask(fixture, {
+    title: "独占路由任务", prompt: "请执行", handler: "router", workspace: fixture.work,
+  });
+  const append = start(task.id);
+  append("assistant", "First step");
+  start(`${task.id}-other`, "z-newer")("assistant", "Another task's work");
+  const url = `/api/terminals/transcript?id=t9933&taskId=${task.id}`;
+  const first = await waitForResponse(() => api(fixture, url), response => response.json.available);
+  assert.equal(first.status, 200);
+  assert.deepEqual(first.json.entries.map(entry => entry.text), ["First step"]);
+  assert.ok(first.json.revision);
+  const updateUrl = `${url}&revision=${first.json.revision}`;
+  const same = await api(fixture, updateUrl);
+  assert.equal(same.json.unchanged, true);
+  assert.equal(same.json.entries, undefined);
+  append("assistant", "Second step");
+  const next = await api(fixture, updateUrl);
+  assert.deepEqual(next.json.entries.map(entry => entry.text), ["Second step"]);
+  assert.equal(next.json.keep, 1);
+  assert.notEqual(next.json.revision, first.json.revision);
+  const replaced = start(task.id);
+  replaced("assistant", "New session");
+  const changed = await api(fixture, `${url}&revision=${next.json.revision}`);
+  assert.equal(changed.json.keep, 0);
+  assert.deepEqual(changed.json.entries.map(entry => entry.text), ["New session"]);
+  const resident = await createTask(fixture, {
+    title: "常驻任务", prompt: "请处理", handler: "supervisor", workspace: fixture.work,
+  });
+  assert.equal((await api(fixture, `/api/terminals/transcript?id=t9911&taskId=${resident.id}`)).status, 403);
+  assert.equal((await api(fixture, `/api/terminals/transcript?id=t9933&taskId=${resident.id}`)).status, 403);
+  fixture.fake.update(state => {
+    state.terminals = state.terminals.filter(terminal => terminal.address !== "t9933");
+  });
+  const removed = await waitForResponse(() => api(fixture, url), response => response.status === 404 || response.json.finished);
+  assert.equal(removed.status, 200);
+  assert.equal(removed.json.finished, true);
+  assert.deepEqual(removed.json.entries, []);
+});
+
+function transcriptRequests(fixture: Awaited<ReturnType<typeof createOfflineUi>>, terminalId: string) {
+  return fixture.env.requests.filter(({ url }) => url.includes("/api/terminals/transcript?")
+    && new URL(url).searchParams.get("id") === terminalId);
+}
+
+test("per-task owners show only recent steps, collapse history on completion and open their drawer", async t => {
   const fixture = await createOfflineUi(t, { viewportWidth: 1400, launchTerminal });
   const { env } = fixture;
   setupHandlers(fixture);
+  const start = piSession(fixture, "t9933");
   const task = await createTask(fixture, {
     title: "独占路由任务", prompt: "请路由并执行", handler: "router", workspace: fixture.work,
   });
@@ -103,24 +247,36 @@ test("per-task owners stream live SSE process, auto-collapse with conclusion and
   const owner = task.roles.find((role: any) => role.role === "owner" && role.active);
   assert.equal(owner.session, "per-task");
   assert.equal(owner.terminalId, "t9933");
+  const append = start(task.id);
+  append("assistant", [
+    { type: "thinking", thinking: "Check requirements" },
+    { type: "text", text: "Earlier stage" },
+    { type: "toolCall", id: "read", name: "read", arguments: { path: "guide.md", limit: 2 } },
+  ]);
+  append("toolResult", "Read result", { toolCallId: "read", durationMs: 345 });
+  append("assistant", [
+    { type: "text", text: "Recent stage" },
+    { type: "toolCall", id: "run", name: "bash", arguments: { command: "npm test" } },
+  ]);
   await openTasks(fixture);
   const modal = await openTaskDetail(fixture, task.id);
 
   const floor = await waitFor("owner floor", () =>
     modal.querySelector('[data-task-floor-role="owner"][data-task-floor-terminal="t9933"]'), 8000);
   assert.equal(floor.getAttribute("data-task-floor-live"), "true");
-  assert.match(floor.querySelector('[data-task-floor-status="true"]')?.textContent ?? "", /正在执行/);
-  const toggle = floor.querySelector('[data-task-floor-toggle="true"]');
-  assert.equal(toggle?.getAttribute("aria-expanded"), "true");
-  await waitFor("initial SSE output", () =>
-    floor.querySelector('[data-task-floor-output="true"]')?.textContent?.includes("READY"), 8000);
-  pushOutput(fixture, "t9933", "\x1b[32mSTEP_ONE\x1b[0m\r\n");
-  const output = await waitFor("incremental SSE output", () => {
-    const node = floor.querySelector('[data-task-floor-output="true"]');
-    return node?.textContent?.includes("STEP_ONE") ? node : null;
-  }, 8000);
-  assert.equal(output.textContent.includes("\x1b"), false, "terminal escape sequences are stripped");
-  assert.ok(streamRequests(fixture, "t9933").some(url => url.includes("mode=observe")));
+  const toggle = await waitFor("history summary", () => floor.querySelector('[data-task-floor-toggle="true"]'));
+  assert.equal(toggle.getAttribute("aria-expanded"), "false");
+  assert.match(toggle.textContent, /已完成 2 个步骤/);
+  assert.doesNotMatch(floor.textContent, /Earlier stage|Check requirements|Private prompt|Read result/);
+  assert.match(floor.textContent, /guide.md.*345ms.*Recent stage.*npm test.*进行中/s);
+  assert.equal(floor.querySelectorAll('[data-task-step="true"]').length, 3);
+  assert.equal(streamRequests(fixture, "t9933").length, 0);
+  const read = floor.querySelector('[data-task-tool="read"]');
+  env.click(read);
+  await waitFor("tool arguments and output", () => /limit.*2.*Read result/s.test(floor.textContent));
+  env.click(toggle);
+  await waitFor("thinking and description", () => /思考.*Check requirements.*Earlier stage/s.test(floor.textContent));
+  assert.equal(toggle.getAttribute("aria-expanded"), "true");
 
   const finished = await api(fixture, `/api/tasks/${task.id}/done`, {
     method: "POST", body: { result: "已交付路由结论", actor: { human: true } },
@@ -134,15 +290,102 @@ test("per-task owners stream live SSE process, auto-collapse with conclusion and
   await waitFor("owner conclusion", () =>
     floor.querySelector('[data-task-floor-conclusion="true"]')?.textContent?.includes("已交付路由结论"), 8000);
 
-  env.click(floor.querySelector('[data-task-participant-terminal="t9933"]')!);
+  const summary = floor.querySelector('[data-task-floor-toggle="true"]');
+  assert.match(summary.textContent, /已执行 5 个步骤/);
+  env.click(summary);
+  await waitFor("ended history", () => floor.textContent.includes("Earlier stage"));
+  assert.doesNotMatch(floor.textContent, /进行中/);
+  assert.match(floor.textContent, /已交付路由结论/);
+  const avatar = floor.querySelector('[data-task-floor-avatar="true"]');
+  assert.equal(avatar.getAttribute("title"), "点击查看终端 t9933");
+  assert.equal(avatar.querySelector("[data-bot-avatar]")?.getAttribute("title"), "点击查看终端 t9933");
+  env.click(avatar);
   const drawer = await waitFor("terminal drawer from participant", () =>
     env.findByAttribute("data-terminal-drawer", "true"));
   assert.match(drawer.textContent, /t9933/);
-  const overlays = env.overlays();
-  const drawerOverlay = overlays.find(box => box.element.hasAttribute("data-terminal-drawer"));
-  const modalOverlay = overlays.find(box => box.element.getAttribute("data-task-detail-modal") === "true");
-  assert.ok(drawerOverlay && modalOverlay && drawerOverlay.zIndex > modalOverlay.zIndex,
-    "terminal drawer renders above the task detail modal");
+  assert.ok(env.overlays().some(box => box.element === drawer));
+  assert.ok(env.findByAttribute("data-task-detail-page", "true")?.closest("main"),
+    "the task remains in the main area behind the terminal drawer");
+});
+
+test("Owner messages keep their author and open the sending terminal after handoff", async t => {
+  const fixture = await createOfflineUi(t, { viewportWidth: 420, launchTerminal });
+  const { env } = fixture;
+  setupHandlers(fixture);
+  const task = await createTask(fixture, { title: "跟进任务", handler: "supervisor", workspace: fixture.work });
+  const message = "已收到补充信息。\n正在核对文件。";
+  const actor = { agent: true, hcTerminalId: "t9911" };
+  for (const body of [{ message }, { result: "已结清" }]) {
+    const response = await api(fixture, `/api/tasks/${task.id}/reply`, { method: "POST", body: { actor, ...body } });
+    assert.equal(response.status, 200, response.text);
+  }
+  const handed = await api(fixture, `/api/tasks/${task.id}/handoff`, {
+    method: "POST", body: { actor, handler: "router", workspace: fixture.work },
+  });
+  assert.equal(handed.status, 200, handed.text);
+  await openTasks(fixture);
+  const detail = await openTaskDetail(fixture, task.id);
+  const row = await waitFor("owner conversation", () => detail.querySelector('[data-task-event="message"]'));
+  assert.match(row.textContent, /Owner 回复/);
+  assert.ok(row.textContent.includes(message));
+  assert.match(detail.querySelector('[data-task-event="reply"]').textContent, /回报结果.*已结清/);
+  const button = row.querySelector('button[title="点击查看终端 t9911"]');
+  assert.ok(button);
+  const avatar = button.querySelector('[data-bot-avatar="supervisor"]');
+  assert.ok(avatar);
+  assert.match(button.textContent, /supervisor.*t9911/);
+  env.click(avatar);
+  const drawer = await waitFor("sending terminal", () => env.findByAttribute("data-terminal-drawer", "true"));
+  assert.match(drawer.textContent, /t9911/);
+});
+
+test("failed, empty and delayed task transcripts fall back and cancel when leaving the task", async t => {
+  const gate = Promise.withResolvers<void>();
+  let requests = 0;
+  const fixture = await createOfflineUi(t, {
+    launchTerminal,
+    beforeRequest: async ({ url }) => {
+      if (!url.includes("/api/terminals/transcript?")) return;
+      requests++;
+      if (requests === 1) throw new Error("offline");
+      if (requests === 3) await gate.promise;
+    },
+  });
+  t.after(() => gate.resolve());
+  const { env, work } = fixture;
+  setupHandlers(fixture);
+  const start = piSession(fixture, "t9933");
+  const task = await createTask(fixture, { title: "失败降级", prompt: "处理", handler: "router", workspace: work });
+  const other = await createTask(fixture, { title: "常驻任务", prompt: "继续", handler: "supervisor", workspace: work });
+  const append = start(task.id);
+  await openTasks(fixture);
+  const modal = await openTaskDetail(fixture, task.id);
+  await waitFor("first request failed", () => requests === 1 && modal.textContent.includes("工作中…"));
+  const restore = () => {
+    env.document.hidden = true;
+    env.fire(env.document, "visibilitychange");
+    env.document.hidden = false;
+    env.fire(env.document, "visibilitychange");
+  };
+  restore();
+  await waitFor("empty transcript", () => transcriptRequests(fixture, "t9933").length === 1);
+  assert.match(modal.textContent, /工作中…/);
+  assert.equal(modal.querySelector('[data-task-floor-process="true"]'), null);
+  append("assistant", "Old private step");
+  restore();
+  await waitFor("pending refresh", () => requests === 3);
+  restore();
+  assert.equal(requests, 3, "visibility changes do not overlap pending requests");
+  env.click(env.findByAttribute("data-task-back", "true")!);
+  await waitFor("detail closed", () => env.findByAttribute("data-task-detail-page", "true") === null);
+  const next = await openTaskDetail(fixture, other.id);
+  gate.resolve();
+  restore();
+  await new Promise(resolve => setTimeout(resolve, 150));
+  assert.equal(requests, 3, "leaving the task stops refreshes");
+  assert.equal(transcriptRequests(fixture, "t9933").length, 1, "the pending request was aborted");
+  assert.doesNotMatch(next.textContent, /Old private step/);
+  assert.equal(streamRequests(fixture, "t9933").length, 0);
 });
 
 test("resident owners across multiple tasks stay isolated and never stream shared terminal output", async t => {
@@ -171,14 +414,15 @@ test("resident owners across multiple tasks stay isolated and never stream share
   assert.equal(modal.textContent.includes("任务乙专属回复"), false, "other resident task replies never leak");
   assert.equal(modal.querySelectorAll('[data-task-floor="true"]').length, 0, "resident owner has no process floor");
   assert.equal(modal.querySelector('[data-task-floor-process="true"]'), null);
+  assert.equal(transcriptRequests(fixture, "t9911").length, 0, "resident transcript is never requested");
   assert.equal(streamRequests(fixture, "t9911").length, 0, "resident terminal output is never streamed into a task");
   pushOutput(fixture, "t9911", "RESIDENT_RAW_SECRET\r\n");
   await new Promise(resolve => setTimeout(resolve, 120));
   assert.equal(modal.textContent.includes("RESIDENT_RAW_SECRET"), false);
   assert.equal(modal.textContent.includes("READY"), false);
 
-  env.click(env.findByAttribute("data-task-detail-close", "true")!);
-  await waitFor("first detail closed", () => env.findByAttribute("data-task-detail-modal", "true") === null);
+  env.click(env.findByAttribute("data-task-back", "true")!);
+  await waitFor("first detail closed", () => env.findByAttribute("data-task-detail-page", "true") === null);
   const secondModal = await openTaskDetail(fixture, second.id);
   await waitFor("second task reply", () => secondModal.textContent.includes("任务乙专属回复"));
   assert.equal(secondModal.textContent.includes("任务甲专属回复"), false, "tasks remain isolated");
@@ -255,21 +499,27 @@ for (const { failure, exitCode, reason } of [
       for (const [source, text] of Object.entries({ disk, http: response.text, sse: update.data, modal: modal.textContent })) {
         assert.equal(text.includes(marker), false, `${source} exposed the resident terminal tail`);
       }
-      env.click(env.findByAttribute("data-task-detail-close", "true")!);
-      await waitFor("detail closed", () => env.findByAttribute("data-task-detail-modal", "true") === null);
+      env.click(env.findByAttribute("data-task-back", "true")!);
+      await waitFor("detail closed", () => env.findByAttribute("data-task-detail-page", "true") === null);
     }
     assert.equal(streamRequests(fixture, "t9911").length, 0);
     assert.deepEqual(fake.logs().filter(entry => entry.cmd === "read" && entry.args.includes("t9911")), []);
   });
 }
 
-test("bound bot workers stream while running, collapse to their reply and open participant drawers", async t => {
+test("bound workers refresh steps incrementally and stop after their reply", async t => {
   const fixture = await createOfflineUi(t, { viewportWidth: 1400, launchTerminal });
   const { env, work } = fixture;
   setupHandlers(fixture);
+  const start = piSession(fixture, "t9990");
   const task = await createTask(fixture, {
     title: "执行任务", prompt: "请执行", handler: "supervisor", workspace: work,
   });
+  const append = start(task.id);
+  append("assistant", [
+    { type: "text", text: "Start work" },
+    { type: "toolCall", name: "edit", id: "edit", arguments: { path: "test.ts" } },
+  ]);
   bindTaskWorker({
     home: work, taskId: task.id, kind: "bot", name: "helper", workspace: work,
     ownerEpoch: 1, terminalId: "t9990", reportToTerminalId: "t9911",
@@ -285,12 +535,16 @@ test("bound bot workers stream while running, collapse to their reply and open p
     modal.querySelector('[data-task-floor-role="worker"][data-task-floor-terminal="t9990"]'), 8000);
   assert.equal(floor.getAttribute("data-task-floor-live"), "true");
   assert.match(floor.textContent, /worker · --task-id/);
-  await waitFor("worker SSE output", () =>
-    floor.querySelector('[data-task-floor-output="true"]')?.textContent?.includes("READY"), 8000);
-  pushOutput(fixture, "t9990", "BOT_WORKER_STEP\r\n");
-  await waitFor("worker incremental output", () =>
-    floor.querySelector('[data-task-floor-output="true"]')?.textContent?.includes("BOT_WORKER_STEP"), 8000);
-  assert.ok(streamRequests(fixture, "t9990").some(url => url.includes("mode=observe")));
+  await waitFor("worker initial tool", () => floor.textContent.includes("进行中"));
+  env.click(floor.querySelector('[data-task-tool="edit"]'));
+  await waitFor("pending tool", () => floor.textContent.includes("等待结果…"));
+  append("toolResult", "Updated file", { toolCallId: "edit", durationMs: 25 });
+  append("assistant", [{ type: "toolCall", name: "bash", id: "bash", arguments: { command: "npm test" } }]);
+  await waitFor("worker incremental update", () => floor.textContent.includes("Updated file"), 6500);
+  assert.match(floor.textContent, /Start work.*25ms.*Updated file.*npm test.*进行中/s);
+  assert.equal(floor.querySelectorAll('[data-task-step="true"]').length, 3);
+  assert.ok(transcriptRequests(fixture, "t9990").some(({ url }) => new URL(url).searchParams.has("revision")));
+  assert.equal(streamRequests(fixture, "t9990").length, 0);
 
   recordTaskWorkerReply(
     { home: work, taskId: task.id, terminalId: "t9990" },
@@ -307,7 +561,14 @@ test("bound bot workers stream while running, collapse to their reply and open p
   await waitFor("worker conclusion", () =>
     floor.querySelector('[data-task-floor-conclusion="true"]')?.textContent?.includes("Bot 完成结论"), 8000);
 
-  env.click(floor.querySelector('[data-task-participant-terminal="t9990"]')!);
+  await new Promise(resolve => setTimeout(resolve, 200));
+  const count = transcriptRequests(fixture, "t9990").length;
+  await new Promise(resolve => setTimeout(resolve, 3000));
+  assert.equal(transcriptRequests(fixture, "t9990").length, count, "completed floors no longer refresh");
+  const avatar = floor.querySelector('[data-task-floor-avatar="true"]');
+  assert.equal(avatar.getAttribute("title"), "点击查看终端 t9990");
+  assert.equal(avatar.querySelector("[data-bot-avatar]")?.getAttribute("title"), "点击查看终端 t9990");
+  env.click(avatar);
   const drawer = await waitFor("worker drawer", () => env.findByAttribute("data-terminal-drawer", "true"));
   assert.match(drawer.textContent, /t9990/);
 });
@@ -343,8 +604,11 @@ test("team runs occupy one leader floor, ignore child terminals and open partici
   assert.equal(floor.getAttribute("data-task-floor-live"), "true");
   assert.match(floor.textContent, /team leader/);
   assert.match(floor.textContent, new RegExp(task.id));
-  await waitFor("leader SSE output", () =>
-    floor.querySelector('[data-task-floor-output="true"]')?.textContent?.includes("READY"), 8000);
+  await waitFor("leader fallback", () => transcriptRequests(fixture, "t9922").length);
+  assert.match(floor.textContent, /工作中…/);
+  assert.equal(floor.querySelector('[data-task-floor-process="true"]'), null);
+  assert.equal(streamRequests(fixture, "t9922").length, 0);
+  assert.equal(transcriptRequests(fixture, "t9940").length, 0);
 
   pushOutput(fixture, "t9940", "CHILD_SHOULD_NOT_APPEAR\r\n");
   await new Promise(resolve => setTimeout(resolve, 140));

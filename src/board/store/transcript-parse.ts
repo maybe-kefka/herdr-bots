@@ -329,6 +329,19 @@ export function readPiTranscriptFile(filePath: string, options: TranscriptLimits
   return transcript;
 }
 
+export function piSessionTaskId(filePath: string): string | null {
+  const head = readBounded(filePath, 0, Math.min(statSync(filePath).size, TRANSCRIPT_HEAD_BYTES));
+  for (const line of head.split(/\r?\n/)) {
+    let parsed: unknown;
+    try { parsed = JSON.parse(line); } catch { continue; }
+    if (!isRecord(parsed) || parsed.type !== "message" || !isRecord(parsed.message)) continue;
+    if (parsed.message.role !== "user") continue;
+    const first = contentText(parsed.message.content).trimStart();
+    return /^\[TASK\]\s+(?:scope=[^|]+\|\s*)?task_id=([\w.-]+)(?=\s*\||$)/.exec(first)?.[1] ?? null;
+  }
+  return null;
+}
+
 function readBounded(filePath: string, offset: number, length: number): string {
   if (length <= 0) return "";
   const fd = openSync(filePath, "r");

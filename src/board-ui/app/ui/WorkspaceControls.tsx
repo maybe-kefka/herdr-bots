@@ -75,7 +75,7 @@ export function TaskFilterTabs({
   onChange: (next: TaskFilter) => void;
 }) {
   return (
-    <div class="flex min-w-0 items-center gap-1" role="tablist" aria-label="任务状态筛选">
+    <div class="flex min-w-0 items-center gap-1 overflow-x-auto max-[480px]:gap-0" role="tablist" aria-label="任务状态筛选">
       {TASK_FILTERS.map(tab => {
         const active = filter === tab.key;
         return (
@@ -86,7 +86,7 @@ export function TaskFilterTabs({
             data-task-filter={tab.key}
             aria-pressed={active}
             aria-selected={active}
-            class={`${TAB_BASE} ${active ? TAB_ACTIVE : TAB_IDLE}`}
+            class={`${TAB_BASE} max-[480px]:px-1 max-[480px]:text-[12px] ${active ? TAB_ACTIVE : TAB_IDLE}`}
             onClick={() => onChange(tab.key)}
           >
             {tab.label}
@@ -101,11 +101,12 @@ export function TaskHeaderActions({ onPublish }: { onPublish: () => void }) {
   return (
     <button
       type="button"
-      class={`${BTN_BASE} ${BTN_SM} ${BTN_PRIMARY}`}
+      class={`${BTN_BASE} ${BTN_SM} ${BTN_PRIMARY} max-[480px]:px-1.5`}
       data-task-publish-open="true"
       onClick={onPublish}
     >
-      <Icon name="layers" size={13} /><span>＋ 发布任务</span>
+      <Icon name="layers" size={13} class="max-[480px]:hidden" />
+      <span><span class="max-[480px]:hidden">＋ </span>发布任务</span>
     </button>
   );
 }

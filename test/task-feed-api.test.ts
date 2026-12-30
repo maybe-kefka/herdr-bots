@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
@@ -275,4 +275,91 @@ test("task publish writes validated attachments into the task directory before l
   assert.equal(shown.status, 200, shown.text);
   assert.deepEqual(shown.json.files, task.files);
   assert.equal(taskDirs(home).length, 1);
+});
+
+test("attachment-only follow-up reopens an offline task and delivers readable files before relaunch", async t => {
+  const { home } = fixture(t);
+  const launches: string[] = [];
+  let uploaded = "";
+  const { info } = await startServer(t, {
+    home,
+    launchExecutor: command => {
+      launches.push(command.args[command.args.indexOf("--task") + 1]);
+      if (launches.length === 1) return { status: 1, stdout: "", stderr: "offline" };
+      const dir = join(command.env.BOTS_TASK_DIR!, "files");
+      const name = readdirSync(dir).find(file => file !== "att1-notes.md");
+      if (name) uploaded = readFileSync(join(dir, name), "utf8");
+      return { status: 0, stdout: JSON.stringify({ target: "t-9003" }), stderr: "" };
+    },
+  });
+  const initial = { name: "notes.md", mime: "text/markdown", data: TEXT_B64 };
+  const created = await callJson(info, "/api/tasks", {
+    method: "POST", body: { title: "Continue later", handler: "router", attachments: [initial] },
+  });
+  const path = `/api/tasks/${created.json.id}`;
+  const closed = await callJson(info, `${path}/done`, { method: "POST", body: {} });
+  assert.equal(closed.json.status, "done");
+  const body = "x".repeat(1_200_000);
+  const sent = await callJson(info, `${path}/followup`, {
+    method: "POST", body: { attachments: [{ ...initial, name: "补充 notes.md", data: Buffer.from(body).toString("base64") }] },
+  });
+  assert.equal(sent.status, 200, sent.text);
+  const { json: task } = await callJson(info, path);
+  assert.equal(task.status, "working");
+  assert.deepEqual(task.files, ["att1-notes.md"]);
+  const message = task.timeline.find((event: any) => event.kind === "message");
+  assert.equal(message.channel, "user");
+  assert.equal(message.text, "");
+  assert.equal(message.delivery, "resumed");
+  const [file] = message.attachments;
+  assert.equal(file.name, "补充 notes.md");
+  assert.notEqual(file.storageName, "att1-notes.md");
+  assert.equal(uploaded, body);
+  assert.match(launches[1], /^\[TASK_FOLLOWUP\].*补充 notes.md/s);
+  assert.ok(launches[1].includes(join(home, ".herdr-bots", "runtime", "board", "tasks", task.id, "files", file.storageName)));
+  assert.equal((await callJson(info, `${path}/files/att1-notes.md`)).text, TEXT_BYTES.toString());
+  assert.equal((await callJson(info, `${path}/files/${file.storageName}`)).text, body);
+});
+
+test("follow-up rejects invalid uploads before reopening and never serves or writes through a linked files directory", async t => {
+  const { home, root } = fixture(t);
+  const { info } = await startServer(t, {
+    home, launchExecutor: () => ({ status: 0, stdout: JSON.stringify({ target: "t-9004" }), stderr: "" }),
+  });
+  const created = await callJson(info, "/api/tasks", { method: "POST", body: { handler: "router", title: "Check" } });
+  const path = `/api/tasks/${created.json.id}`;
+  const post = (body: unknown) => callJson(info, `${path}/followup`, { method: "POST", body });
+  const file = { name: "note.txt", mime: "text/plain", data: TEXT_B64 };
+  const before = await callJson(info, `${path}/done`, { method: "POST", body: {} });
+  const invalid: [unknown, number][] = [
+    [{ message: "  ", attachments: [] }, 400],
+    [{ message: "ok", attachments: {} }, 400],
+    [{ attachments: [file, { ...file, name: "../bad.txt" }] }, 400],
+    [{ attachments: [{ ...file, data: "bad" }] }, 400],
+    [{ attachments: [{ ...file, mime: "image/png" }] }, 415],
+    [{ attachments: Array(7).fill(file) }, 400],
+    [{ attachments: [{ ...file, data: Buffer.alloc(5 * 1024 * 1024 + 1, 65).toString("base64") }] }, 413],
+    [{ actor: { agent: true, hcTerminalId: "t-9004" }, attachments: [file] }, 403],
+  ];
+  for (const [input, expected] of invalid) {
+    const rejected = await post(input);
+    assert.equal(rejected.status, expected, rejected.text);
+  }
+  assert.deepEqual((await callJson(info, path)).json, before.json);
+  const result = await callJson(info, "/api/tasks/followup", {
+    method: "POST", body: { taskId: created.json.id, text: "Read this", attachments: [file] },
+  });
+  assert.equal(result.status, 200, result.text);
+  const event = result.json.timeline.find((item: any) => item.kind === "message");
+  assert.equal(event.delivery, "failed");
+  const url = `${path}/files/${event.attachments[0].storageName}`;
+  assert.equal((await callJson(info, url)).text, TEXT_BYTES.toString());
+  assert.equal((await fetch(info.url + url)).status, 401);
+  const dir = join(home, ".herdr-bots", "runtime", "board", "tasks", created.json.id, "files");
+  const outside = join(root, "outside");
+  renameSync(dir, outside);
+  symlinkSync(outside, dir, "junction");
+  assert.equal((await callJson(info, url)).status, 400);
+  assert.equal((await post({ attachments: [file] })).status, 400);
+  assert.deepEqual(readdirSync(outside), [event.attachments[0].storageName]);
 });

@@ -1,11 +1,11 @@
-import { assertTaskEventNever, assertTaskRoleNever, isTaskTerminalOutputVisible } from "../../../board/shared/tasks.js";
+import { activeTaskLaunchFailure, assertTaskEventNever, assertTaskRoleNever, isTaskTerminalOutputVisible } from "../../../board/shared/tasks.js";
 import type {
   TaskOwnerRole, TaskRecord, TaskTimelineEvent, TaskWorkerRole,
 } from "../../entities/task/types.js";
 import { baseName } from "../../shared/lib/path.js";
 
 export type TaskFloorRole = "owner" | "worker" | "team-leader";
-export type TaskFloorOutcome = "live" | "done" | "handoff" | "blocked" | "archived" | "pending" | "ended";
+export type TaskFloorOutcome = "live" | "done" | "handoff" | "blocked" | "archived" | "pending" | "ended" | "waiting" | "failed";
 
 export interface TaskFloor {
   readonly key: string;
@@ -17,7 +17,7 @@ export interface TaskFloor {
   readonly terminalId: string | null;
   readonly tag: string;
   readonly live: boolean;
-  readonly stream: boolean;
+  readonly taskId: string;
   readonly conclusion: string | null;
   readonly toggleLabel: string;
   readonly outcome: TaskFloorOutcome;
@@ -61,16 +61,20 @@ function ownerConclusion(task: TaskRecord, role: TaskOwnerRole): string | null {
   return lastOwnerReply(task, role.epoch);
 }
 
+function ownerOutcome(task: TaskRecord, role: TaskOwnerRole) {
+  if (!role.active) return lastOwnerHandoff(task, role.epoch) ? "handoff" : "ended";
+  if (task.status === "done") return "done";
+  if (activeTaskLaunchFailure(task)) return "failed";
+  if (task.status === "waiting") return "waiting";
+  return role.terminalId ? "live" : "pending";
+}
+
 function ownerFloor(task: TaskRecord, role: TaskOwnerRole): TaskFloor {
-  const live = role.active && task.status !== "done" && Boolean(role.terminalId);
-  const handoff = role.active ? null : lastOwnerHandoff(task, role.epoch);
-  const outcome: TaskFloorOutcome = role.active
-    ? (task.status === "done" ? "done" : live ? "live" : "pending")
-    : handoff ? "handoff" : "ended";
-  const toggleLabel = outcome === "live" ? "正在执行…"
-    : outcome === "done" ? "已执行"
-      : outcome === "handoff" ? "已移交"
-        : outcome === "pending" ? "等待启动" : "已结束";
+  const outcome = ownerOutcome(task, role);
+  const toggleLabel = {
+    live: "正在执行…", done: "已执行", handoff: "已移交", pending: "等待启动",
+    ended: "已结束", waiting: "等待中", failed: "启动失败",
+  }[outcome];
   return {
     key: `owner-${role.epoch}`,
     kind: "owner",
@@ -80,8 +84,8 @@ function ownerFloor(task: TaskRecord, role: TaskOwnerRole): TaskFloor {
     workspace: role.workspace,
     terminalId: role.terminalId,
     tag: `owner #${role.epoch}`,
-    live,
-    stream: true,
+    live: outcome === "live",
+    taskId: task.id,
     conclusion: ownerConclusion(task, role),
     toggleLabel,
     outcome,
@@ -123,7 +127,7 @@ function workerFloor(task: TaskRecord, role: TaskWorkerRole): TaskFloor {
     terminalId: role.terminalId,
     tag: isTeam ? `team leader · --task-id ${task.id}` : `worker · --task-id ${task.id}`,
     live,
-    stream: true,
+    taskId: task.id,
     conclusion: workerReply(task, role.id) ?? fallback,
     toggleLabel,
     outcome,

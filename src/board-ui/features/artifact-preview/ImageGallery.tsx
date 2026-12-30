@@ -4,7 +4,7 @@ import { Icon } from "../../shared/ui/Icon.js";
 import { fetchArtifactEntries } from "../../shared/api/endpoints.js";
 import { artifactEntryUrl } from "../../entities/artifact/model.js";
 import type { ArtifactEntry, ArtifactView } from "../../entities/artifact/types.js";
-import { ImageLightbox, type LightboxImage } from "./ImageLightbox.js";
+import { ImageLightbox, type LightboxImage } from "../../shared/ui/ImageLightbox.js";
 
 export function ImageGallery({
   artifact,

@@ -302,27 +302,27 @@ export function registerTaskCommands(program: Command): void {
     });
 
   addWorkspaceOption(task.command("reply")
-    .description("Record the owner's result or blocked reply on the task timeline")
+    .description("Post one owner message, result or blocker on the task timeline")
     .option("--task-id <id>", taskIdHelp)
+    .option("--message <text>", "Send an update as the current owner and keep the task status")
     .option("--result <text>", "Result text")
     .option("--blocked [text]", "Blocked reason")
     .option("--json", "Output JSON", false))
     .action(async (opts: Record<string, unknown>) => {
       const home = workspaceHome(opts as { home?: string; global?: boolean });
-      const result = typeof opts.result === "string" ? opts.result : undefined;
-      const blocked = opts.blocked as string | boolean | undefined;
-      if (result !== undefined && blocked !== undefined) throw new Error("Choose either --result or --blocked.");
-      const blockedText = typeof blocked === "string" ? blocked : result;
-      if (blockedText === undefined) throw new Error("Provide --result <text> or --blocked [text].");
-      const outcome = blocked !== undefined ? "blocked" : "result";
+      const choices = (["message", "result", "blocked"] as const).filter(key => opts[key] !== undefined);
+      if (choices.length !== 1) throw new Error("Choose exactly one of --message, --result or --blocked.");
+      const [outcome] = choices;
+      const text = opts[outcome];
+      if (typeof text !== "string" || !text.trim()) throw new Error(`Provide --${outcome} <text>.`);
       const info = await findBoard(home);
       const taskId = resolveTaskId(info?.home ?? home, opts.taskId);
       const updated = info
         ? await boardRequest(info, "POST", `/api/tasks/${encodeURIComponent(taskId)}/reply`, withActor({
-          ...(outcome === "blocked" ? { blocked: blockedText } : { result: blockedText }),
+          [outcome]: text,
         }), "task reply") as TaskRecord
         : replyTaskEntry(localContext(home), {
-          taskId, outcome, text: blockedText, actor: requireLocalActor(home, taskId),
+          taskId, outcome, text, actor: requireLocalActor(home, taskId),
         });
       if (opts.json) {
         console.log(JSON.stringify(updated, null, 2));

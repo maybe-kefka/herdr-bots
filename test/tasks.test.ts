@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { createBoardServer, type BoardServerController } from "../dist/board/server/index.js";
-import { readTask, validateTaskRecord, writeTask } from "../dist/board/store/index.js";
+import { createTaskRecord, readTask, validateTaskRecord, writeTask } from "../dist/board/store/index.js";
 import { buildLaunchPlan, setupHome } from "../dist/runner/index.js";
 import { PACKAGE_ROOT } from "../dist/workspace/paths.js";
 import { installFakeHc } from "./support/fake-hc.mjs";
@@ -260,6 +260,19 @@ test("task state machine enforces owner permissions, handoff epochs, replies, do
   };
   const withWorker = { ...handed, roles: [...handed.roles, worker] };
   writeTask(home, withWorker as any);
+  for (const hcTerminalId of [oldOwnerTerminal, worker.terminalId]) {
+    const denied = await callJson(info, `/api/tasks/${task.id}/reply`, {
+      method: "POST", body: { actor: { agent: true, hcTerminalId }, message: "Not the current owner" },
+    });
+    assert.equal(denied.status, 403, denied.text);
+  }
+  const current = await callJson(info, `/api/tasks/${task.id}/reply`, {
+    method: "POST", body: { actor: { agent: true, hcTerminalId: "t7102" }, message: "Taking over" },
+  });
+  assert.equal(current.status, 200, current.text);
+  assert.partialDeepStrictEqual(current.json.timeline.at(-1), {
+    kind: "message", channel: "owner", epoch: 2, name: "supervisor", terminalId: "t7102",
+  });
   const blocked = await runCli([
     "task", "handoff", "worker-bot", "--home", home, "--workspace", second, "--task-id", String(task.id), "--json",
   ], home, env());
@@ -323,6 +336,71 @@ test("task record validation narrows event fields strictly and rejects malformed
     assert.throws(() => validateTaskRecord(malformed), /delivery/, JSON.stringify(delivery));
   }
   assert.throws(() => validateTaskRecord({ ...valid, source: "unknown" }), /source/);
+});
+
+test("Owner messages preserve working and waiting status and persist the sending identity", async t => {
+  const { home, env } = fixture(t);
+  const { info } = await startServer(t, {
+    home, hcEnabled: false, env: env(),
+    launchExecutor: () => ({ status: 0, stdout: JSON.stringify({ ok: true, target: "t7410" }), stderr: "" }),
+  });
+  const created = await callJson(info, "/api/tasks", { method: "POST", body: { handler: "router", title: "Progress" } });
+  assert.equal(created.status, 200, created.text);
+  const id = created.json.id;
+  const actor = { hcTerminalId: "t7410", agent: true };
+  const reply = (body: object) => callJson(info, `/api/tasks/${id}/reply`, { method: "POST", body: { actor, ...body } });
+  for (const status of ["working", "waiting"]) {
+    if (status === "waiting") {
+      const blocked = await reply({ blocked: "Need input" });
+      assert.equal(blocked.json.status, "waiting");
+      assert.ok(readTask(home, id).timeline.some(event => event.kind === "reply" && event.outcome === "blocked"));
+    }
+    const before = readTask(home, id);
+    const message = `Update while ${status}\nNext step`;
+    const response = await reply({ message });
+    assert.equal(response.status, 200, response.text);
+    assert.equal(response.json.status, status);
+    const saved = readTask(home, id);
+    assert.equal(saved.status, status);
+    assert.equal(saved.timeline.length, before.timeline.length + 1);
+    assert.partialDeepStrictEqual(saved.timeline.at(-1), {
+      kind: "message", channel: "owner", name: "router", terminalId: "t7410", epoch: 1, text: message,
+    });
+  }
+  const result = await reply({ result: "Delivered" });
+  assert.equal(result.json.status, "working");
+  assert.ok(readTask(home, id).timeline.some(event => event.kind === "reply" && event.outcome === "result"));
+});
+
+test("Owner messages reject humans, invalid text, ambiguous replies and closed tasks without writing", async t => {
+  const { home, env } = fixture(t);
+  const { info } = await startServer(t, {
+    home, hcEnabled: false, env: env(),
+    launchExecutor: () => ({ status: 0, stdout: JSON.stringify({ ok: true, target: "t7411" }), stderr: "" }),
+  });
+  const created = await callJson(info, "/api/tasks", { method: "POST", body: { handler: "router", title: "Guards" } });
+  assert.equal(created.status, 200, created.text);
+  const path = `/api/tasks/${created.json.id}`;
+  const actor = { agent: true, hcTerminalId: "t7411" };
+  const post = (body: object) => callJson(info, `${path}/reply`, { method: "POST", body });
+  for (const identity of [undefined, { human: true }, { agent: true, hcTerminalId: "t9001" }]) {
+    const denied = await post({ actor: identity, message: "No" });
+    assert.equal(denied.status, 403, denied.text);
+  }
+  for (const message of ["  \n ", "\0", 123, null, "a".repeat(20001)]) {
+    const invalid = await post({ actor, message });
+    assert.equal(invalid.status, 400, invalid.text);
+  }
+  for (const conflict of [{ result: "ok" }, { blocked: "reason" }, { text: "alias" }]) {
+    const mixed = await post({ actor, message: "Ambiguous", ...conflict });
+    assert.equal(mixed.status, 400, mixed.text);
+  }
+  assert.deepEqual(readTask(home, created.json.id).timeline, created.json.timeline);
+  const done = await callJson(info, `${path}/done`, { method: "POST", body: { actor } });
+  assert.equal(done.status, 200, done.text);
+  const late = await post({ actor, message: "Too late" });
+  assert.equal(late.status, 409, late.text);
+  assert.deepEqual(readTask(home, created.json.id).timeline, done.json.timeline);
 });
 
 test("task API rejects malformed explicit actors and never downgrades unmatched agents to human", async t => {
@@ -441,6 +519,28 @@ test("run --task-id exposes BOTS_TASK_ID and BOTS_TASK_DIR to the launched child
   }), /task-id/);
 });
 
+test("offline CLI posts Owner messages for the inherited per-task owner and rejects conflicting flags", async t => {
+  const { home, env } = fixture(t);
+  const task = createTaskRecord({
+    home, workspace: home, cwd: home, source: "cli", title: "Offline progress",
+    owner: { name: "router", session: "per-task", workspace: home, terminalId: "t7654" },
+  });
+  const owner = env({ HC_TERMINAL_ID: "t7654", BOTS_CURRENT_BOT: "router", BOTS_TASK_ID: task.id });
+  const send = (...args: string[]) => runCli(["task", "reply", "--home", home, "--json", ...args], home, owner);
+  const sent = await send("--message", "Checking\nTests running");
+  assert.equal(sent.status, 0, sent.stderr);
+  assert.partialDeepStrictEqual(JSON.parse(sent.stdout).timeline.at(-1), {
+    kind: "message", channel: "owner", text: "Checking\nTests running", terminalId: "t7654",
+  });
+  for (const flags of [["--message", "  "], ["--message", "hi", "--result", "ok"],
+    ["--message", "hi", "--blocked", "no"], ["--result", "ok", "--blocked", "no"]]) {
+    assert.notEqual((await send(...flags)).status, 0);
+  }
+  assert.equal(readTask(home, task.id).timeline.length, task.timeline.length + 1);
+  const help = await send("--help");
+  assert.match(help.stdout, /--message <text>/);
+});
+
 test("offline CLI task create persists through the local store and records launch failures", async t => {
   const { home } = fixture(t);
   const minimalPath = "/usr/bin:/bin";
@@ -495,6 +595,17 @@ test("resident handlers reuse a live terminal per handler while keeping task eve
   assert.equal(existsSync(secondDir), true);
   assert.notEqual(secondDir, join(home, ".herdr-bots", "runtime", "board", "tasks", firstTask.id));
   assert.ok(secondTask.timeline.every((event: any) => event.taskId === secondTask.id));
+  const resident = env({ HC_TERMINAL_ID: "t7301", BOTS_CURRENT_BOT: "supervisor", BOTS_TASK_ID: firstTask.id });
+  const args = ["task", "reply", "--home", home, "--json", "--message", "Second only"];
+  const implicit = await runCli(args, home, resident);
+  assert.notEqual(implicit.status, 0);
+  assert.match(implicit.stderr, /--task-id/);
+  const explicit = await runCli([...args, "--task-id", secondTask.id], home, resident);
+  assert.equal(explicit.status, 0, explicit.stderr);
+  assert.partialDeepStrictEqual(readTask(home, secondTask.id).timeline.at(-1), {
+    kind: "message", channel: "owner", name: "supervisor", text: "Second only",
+  });
+  assert.deepEqual(readTask(home, firstTask.id).timeline, firstTask.timeline);
   const sent = fake.logs().filter((entry: any) => entry.cmd === "send-delivered");
   assert.ok(sent.some((entry: any) => String(entry.text).includes(`task=${secondTask.id}`)));
 });

@@ -1,7 +1,8 @@
-import { pendingTerminalSenders } from "../hc/terminal-delivery.js";
+import { pendingTerminalDeliveries } from "../hc/terminal-delivery.js";
 import { hcRunAsync } from "../hc/cli.js";
 import { parseHcCliResult } from "../hc/hc-cli-result.js";
 import type { BoardItem } from "../store/types.js";
+import { OwnerNudges } from "./liveness-owner.js";
 import { formatRunStalled, RunStallTracker } from "./liveness-run.js";
 import {
   candidateFor,
@@ -46,6 +47,7 @@ export interface LivenessDiagnostic {
 export interface LivenessEngineOptions {
   env: NodeJS.ProcessEnv;
   idleDebounceMs: number;
+  ownerIdleDebounceMs?: number;
   checkIntervalMs: number;
   getWorkspaces: () => string[];
   getTerminals: () => Record<string, unknown>[] | Promise<Record<string, unknown>[]>;
@@ -84,7 +86,7 @@ export class BoardLivenessEngine {
   private readonly getWorkspaces: () => string[];
   private readonly getTerminals: LivenessEngineOptions["getTerminals"];
   private readonly controller = new AbortController();
-  private readonly inFlight = new Map<string, Promise<void>>();
+  private readonly inFlight = new Map<string, { operation: Promise<void>; target?: string }>();
   private checking: Promise<void> | null = null;
   private readonly getItems: () => BoardItem[];
   private readonly now: () => number;
@@ -94,6 +96,7 @@ export class BoardLivenessEngine {
   private readonly issued = new Map<string, string>();
   private readonly failed = new Map<string, string>();
   private readonly diagnostics = new Map<string, LivenessDiagnostic>();
+  private readonly ownerNudges: OwnerNudges;
   private readonly runStalls: RunStallTracker;
 
   constructor(options: LivenessEngineOptions) {
@@ -105,10 +108,11 @@ export class BoardLivenessEngine {
     this.getItems = options.getItems;
     this.now = options.now ?? Date.now;
     this.logError = options.logError ?? ((message: string) => console.error(message));
+    this.ownerNudges = new OwnerNudges(options.ownerIdleDebounceMs ?? options.idleDebounceMs, this.getWorkspaces);
     this.runStalls = new RunStallTracker(this.idleDebounceMs);
   }
 
-  snapshot(): {
+  snapshot(): ReturnType<OwnerNudges["snapshot"]> & {
     idleDebounceMs: number;
     checkIntervalMs: number;
     tracking: Array<{ address: string; since: string }>;
@@ -121,13 +125,15 @@ export class BoardLivenessEngine {
         address,
         since: new Date(since).toISOString(),
       })),
+      ...this.ownerNudges.snapshot(),
       diagnostics: [...this.diagnostics.values()],
     };
   }
 
   async stop(): Promise<void> {
     this.controller.abort();
-    await Promise.all([this.checking, ...this.inFlight.values()]);
+    const operations = Array.from(this.inFlight.values(), entry => entry.operation);
+    await Promise.all([this.checking, ...operations]);
   }
 
   tick(): void {
@@ -140,7 +146,12 @@ export class BoardLivenessEngine {
   private async check(): Promise<void> {
     const rawTerminals = await this.getTerminals();
     if (this.controller.signal.aborted) return;
-    for (const notice of this.decide(rawTerminals, this.getItems())) {
+    const homes = this.getWorkspaces();
+    const { senders, targets } = pendingTerminalDeliveries(homes);
+    const terminals = rawTerminals.map(raw => toTerminal(raw, senders))
+      .filter(terminal => terminal.address && !terminal.address.includes("/"));
+    const items = this.getItems();
+    for (const notice of this.decide(terminals, items)) {
       // Re-evaluate overflow on the next snapshot so stale notices never queue behind busy terminals.
       if (this.inFlight.size >= MAX_CONCURRENT_NOTICES) break;
       const address = notice.node.address;
@@ -150,16 +161,24 @@ export class BoardLivenessEngine {
         this.failed.set(notice.key, address);
         this.recordFailure(notice, notice.target, String(error));
       }).finally(() => { this.inFlight.delete(address); });
-      this.inFlight.set(address, operation);
+      this.inFlight.set(address, { operation, target: notice.target });
+    }
+    for (const { target } of this.inFlight.values()) {
+      if (target) targets.add(target);
+    }
+    for (const notice of this.ownerNudges.tick(homes, { terminals, items, targets }, this.now())) {
+      if (this.inFlight.size >= MAX_CONCURRENT_NOTICES) break;
+      if (this.inFlight.has(notice.target)) continue;
+      const operation = this.ownerNudges.deliver(notice, this.env, this.controller.signal)
+        .finally(() => { this.inFlight.delete(notice.target); });
+      // A task notice includes the final probe. Counting it as incoming would cancel its own idle window.
+      this.inFlight.set(notice.target, { operation });
     }
   }
 
-  private decide(rawTerminals: Record<string, unknown>[], items: BoardItem[]): Notice[] {
+  private decide(terminals: LivenessTerminal[], items: BoardItem[]): Notice[] {
     const now = this.now();
     const notices: Notice[] = [];
-    const pending = pendingTerminalSenders(this.getWorkspaces());
-    const terminals = rawTerminals.map(raw => toTerminal(raw, pending))
-      .filter(terminal => terminal.address && !terminal.address.includes("/"));
     const known = new Set(terminals.map(terminal => terminal.address));
     for (const address of [...this.observedSeq.keys()]) {
       if (known.has(address)) continue;

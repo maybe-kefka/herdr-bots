@@ -1,8 +1,11 @@
+import { createHash } from "node:crypto";
 import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
-import { basename, isAbsolute, join, relative, resolve } from "node:path";
-import type { BoardTranscript, TranscriptLimits } from "./transcript-types.js";
-import { emptyTranscript } from "./transcript-types.js";
-import { readPiTranscriptFile } from "./transcript-parse.js";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { TASK_RUNS_DIR_NAME } from "../../workspace/paths.js";
+import type { TaskRecord, TaskRole } from "../shared/tasks.js";
+import type { BoardTranscript, BoardTranscriptEntry, TranscriptLimits } from "./transcript-types.js";
+import { emptyTranscript, truncateTranscriptText } from "./transcript-types.js";
+import { piSessionTaskId, readPiTranscriptFile } from "./transcript-parse.js";
 
 export interface PiInvocation {
   isPi: boolean;
@@ -148,16 +151,16 @@ export function resolveRegisteredSessionDir(rawDir: string, workspaces: string[]
   return null;
 }
 
-export function findLatestSessionFile(sessionDir: string): string | null {
+function sessionFiles(sessionDir: string): string[] {
   let entries: Array<{ name: string; isFile: () => boolean }>;
   try {
     entries = readdirSync(sessionDir, { withFileTypes: true });
   } catch {
-    return null;
+    return [];
   }
-  let best: { path: string; mtimeMs: number; name: string } | null = null;
+  const files: Array<{ path: string; mtimeMs: number; name: string }> = [];
   let realDir: string;
-  try { realDir = realpathSync(sessionDir); } catch { return null; }
+  try { realDir = realpathSync(sessionDir); } catch { return []; }
   for (const entry of entries) {
     if (!entry.name.endsWith(".jsonl")) continue;
     const candidate = join(sessionDir, entry.name);
@@ -171,11 +174,70 @@ export function findLatestSessionFile(sessionDir: string): string | null {
     }
     if (!stat.isFile()) continue;
     if (!isPathInside(realDir, realFile)) continue;
-    if (!best || stat.mtimeMs > best.mtimeMs || (stat.mtimeMs === best.mtimeMs && entry.name > best.name)) {
-      best = { path: candidate, mtimeMs: stat.mtimeMs, name: entry.name };
-    }
+    files.push({ path: realFile, mtimeMs: stat.mtimeMs, name: entry.name });
   }
-  return best?.path ?? null;
+  return files.sort((a, b) => b.mtimeMs - a.mtimeMs || (a.name < b.name ? 1 : -1)).map(file => file.path);
+}
+
+export function findLatestSessionFile(sessionDir: string): string | null {
+  return sessionFiles(sessionDir)[0] ?? null;
+}
+
+// A bot directory can contain simultaneous sessions from different tasks.
+const TASK_SESSION_CANDIDATES = 8;
+const TASK_OUTPUT_CHARS = 600;
+
+function digest(value: unknown): string {
+  return createHash("sha256").update(JSON.stringify(value)).digest("hex");
+}
+
+// Pending tools are updated in place. Only reuse a verified prefix before the first pending call.
+function taskDelta(entries: BoardTranscriptEntry[], stamp: string, previous: string | null) {
+  const [, count, prefix] = previous?.split(".") ?? [];
+  const length = Number(count);
+  const keep = Number.isInteger(length) && length > 0 && length <= entries.length
+    && digest(entries.slice(0, length)) === prefix ? length : 0;
+  const pending = entries.findIndex(entry => entry.kind === "tool" && entry.pending);
+  const stable = pending < 0 ? entries.length : pending;
+  const revision = `${stamp}.${stable}.${digest(entries.slice(0, stable))}`;
+  return { keep, entries: entries.slice(keep), revision };
+}
+
+function hasDistinctSessionDir(dir: string, task: TaskRecord, role: TaskRole): boolean {
+  if (basename(dirname(dir)) === TASK_RUNS_DIR_NAME && /^[0-9a-f-]{36}$/.test(basename(dir))) return true;
+  if (role.role === "worker" && role.kind === "team") return true; // Already separated by team run and role.
+  // A resume replaces the terminal on the same role, leaving the prior launch only in the timeline.
+  if (role.role === "owner" && task.timeline.some(event =>
+    event.kind === "owner" && event.action === "resumed" && event.epoch === role.epoch)) return false;
+  return !task.roles.some(other => other.id !== role.id && other.name === role.name && other.workspace === role.workspace);
+}
+
+export function readTaskTranscript(argv: unknown, workspaces: string[], options: {
+  task: TaskRecord; role: TaskRole; revision: string | null; limit: number;
+}) {
+  const invocation = parsePiInvocation(argv);
+  const unavailable = { available: false, cli: invocation.isPi ? "pi" : null, entries: [] };
+  if (!invocation.sessionDir) return unavailable;
+  const resolved = resolveRegisteredSessionDir(invocation.sessionDir, workspaces);
+  if (!resolved || !hasDistinctSessionDir(resolved.dir, options.task, options.role)) return unavailable;
+  const candidates = sessionFiles(resolved.dir).slice(0, TASK_SESSION_CANDIDATES);
+  const { task, role } = options;
+  for (const path of candidates) {
+    const stat = statSync(path);
+    const stamp = digest([task.id, role.terminalId, options.limit, path, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs]);
+    if (options.revision?.startsWith(`${stamp}.`)) return { unchanged: true };
+    if (piSessionTaskId(path) !== task.id) continue;
+    const transcript = readPiTranscriptFile(path, options);
+    const entries = transcript.entries.filter(entry => entry.kind === "assistant" || entry.kind === "tool");
+    for (const entry of entries) {
+      if (entry.kind === "tool") entry.output = truncateTranscriptText(entry.output, TASK_OUTPUT_CHARS).text;
+    }
+    return {
+      available: transcript.available, cli: "pi", truncated: transcript.truncated,
+      ...taskDelta(entries, stamp, options.revision),
+    };
+  }
+  return unavailable;
 }
 
 export function readTerminalTranscript(argv: unknown, workspaces: string[], options: TranscriptLimits = {}): BoardTranscript {

@@ -78,7 +78,7 @@ bots task ls [--all] [--status all|working|waiting|done] [--json]
 bots task create --title <text> [--prompt <text>] --handler <name> [--workspace <dir>] [--cwd <dir>] [--parent-task-id <id>] [--json]
 bots task show [<id> | --task-id <id>] [--json]
 bots task handoff <handler> --task-id <id> [--workspace <dir>] [--cwd <dir>] [--force] [--json]
-bots task reply --task-id <id> (--result <text> | --blocked <text>) [--json]
+bots task reply [--task-id <id>] (--message <text> | --result <text> | --blocked <text>) [--json]
 bots task done --task-id <id> [--result <text>] [--json]
 bots task followup <id> --message <text> [--json]
 bots doctor --home .
@@ -127,10 +127,26 @@ bots team resolve <team> [--role <role> | --all] [--cwd <dir>] [--json]
 
 Declare \`taskHandler: { session: "resident"|"per-task", capabilities: [...] }\` in \`bot.jsonc\` to accept Tasks. The Board and \`bots task handlers --json\` share the live catalog.
 
-1. **Choose a Handler.** Inspect \`workspaces[]\` (all registered paths, \`defaultWorkspace\` first), even for an empty project. Prefer the target's \`ownHandlers\`. If none fit, its \`defaultFallbackHandlers\` list the default workspace's declarations. Creation requires \`--handler\`, even for \`router\`. Use \`--workspace\` to disambiguate names. The Task Feed restores the last valid selection or picks the first available Handler. Publishing requires a selection and accepts screenshots or uploads (up to six files, 5 MiB each).
+1. **Choose a Handler.** Inspect \`workspaces[]\` (all registered paths, \`defaultWorkspace\` first), even for an empty project. Prefer the target's \`ownHandlers\`. If none fit, its \`defaultFallbackHandlers\` list the default workspace's declarations. Creation requires \`--handler\`, even for \`router\`. Use \`--workspace\` to disambiguate names. The Task Feed restores the last valid selection or picks the first available Handler. Confirm the Handler before publishing.
 2. **List Tasks.** New tasks start in \`working\`. Humans see all tasks. Agents see active ownership by terminal or a resident match on workspace, Bot name and cwd. Use \`bots task ls --all\` for all Owners. Status filtering is independent.
-3. **Delegate.** \`bots task\` and the Board share \`runtime/board/tasks/<id>/\`. Launches pass \`BOTS_TASK_ID\` and \`BOTS_TASK_DIR\`. Only the current Owner among agents may dispatch (\`bots run <bot> --task-id <id>\` or \`bots team run <team> --task-id <id>\`), hand off, post task replies or close. A team binds only its leader. Timeline streams per-task Owners and bound Workers while resident Owners share only task events, replies and Asks.
+3. **Delegate.** \`bots task\` and the Board share \`runtime/board/tasks/<id>/\`. Launches pass \`BOTS_TASK_ID\` and \`BOTS_TASK_DIR\`. Only the current Owner among agents may dispatch (\`bots run <bot> --task-id <id>\` or \`bots team run <team> --task-id <id>\`), hand off, post task replies or close. A team binds only its leader. Resident Owners share only task events, messages, replies and Asks.
 4. **Hand off.** To borrow a Handler, run \`bots task handoff <handler> --task-id <id> --workspace <defaultWorkspace> --cwd <targetWorkspace>\`. The source supplies the definition. Choose an existing directory within the original, target or registered workspaces outside internal Bot, Team and runtime directories. Without \`--cwd\`, a task at the outgoing Owner's workspace root moves to the new Handler's root. Other tasks keep their cwd. Follow-ups and retries reuse that directory. Check \`bots task show --task-id <id>\` for \`delivery=queued\` and the delivery ID. Only a confirmed missing or exited Owner triggers recovery. A cwd different from the Handler workspace gets a fresh terminal. Cross-workspace Bot session data stays separate. Handoff increments \`ownerEpoch\` and detaches the previous Owner. Running Workers require \`--force\` to archive their bindings.
+
+### Follow a Task
+
+Open \`#task=<id>\` to read the description and attachments above the Timeline. The publishing and follow-up fields both accept paste, drop and file selection (PNG/JPEG/WebP/GIF, plain text, Markdown, JSON or PDF, up to six nonempty files, 5 MiB each, 8 MiB total). Scroll the tags horizontally. Each follow-up keeps its own files and can contain just attachments. Sending on a closed Task reopens it. Check the file paths in \`[TASK_FOLLOWUP]\`.
+
+Expand the step summary for per-task Owners and bound Workers to see older steps and tool details. The last two completed steps and active tools stay visible until completion, then the conclusion stands alone. If the Board cannot verify a Pi session, the live row shows \`工作中…\`. Click the avatar, name or terminal ID for the interactive drawer. New background Pi runs for dedicated Owners and individual Workers use \`task-runs/<UUID>\` under the session directory. Team roles retain separate directories. Explicit continuation such as \`--continue\` uses the original directory rules. Ambiguous older runs fall back to status.
+
+### Reply as the current Owner
+
+Update and restart the Board before using the new CLI. An older Board may treat a message as a result. Reload the page. Setup preserves existing Supervisor files, so merge template changes and start fresh sessions for new instructions.
+
+Acknowledge assignment and \`[TASK_FOLLOWUP]\` promptly with \`bots task reply --task-id <id> --message "<update>"\`. Only the current Owner of an open Task can send this update. It preserves \`working\` or \`waiting\`. Use exactly one nonempty option per call. Use \`--result\` for delivery (working), \`--blocked\` for a blocker (waiting), and \`bots task done\` to close. Resident Owners must select a Task. Per-task Owners may inherit \`$BOTS_TASK_ID\`.
+
+The latest assignment, handoff, resumption, user follow-up or current Worker completion/blocker on each open Task needs a response. One later Owner message, report, Ask, transfer or closure covers earlier triggers in that epoch. Dispatch alone leaves the response pending. After an update, waiting for Workers is quiet until a new trigger.
+
+A local live Owner idle/done for 9 seconds gets at most one \`[HARNESS_NUDGE] task_id=<id>\` per trigger, including across restarts. Own jobs and pending deliveries in either direction defer it. Inspect \`GET /api/liveness\` for \`ownerIdleDebounceMs\` and \`ownerTasks\` (Task, epoch, event, target, reason, state, timing or error). An explicit \`livenessIdleDebounceMs\` overrides both Owner and delegate windows. An \`unknown\` send may have been lost. Check the terminal and Timeline and respond manually if needed. The Board preserves the claim to avoid duplicates.
 
 [Author a bot](${botGuide.href}) for reusable instructions and skills. [Configure a team](${teamsGuide.href}) to bind existing bots to roles. Roles can narrow permissions. Each child must be reachable from the leader. Use \`roles["team/role"]\` in local config to override the bot, launch, trust or base context.
 

@@ -115,8 +115,9 @@ export async function waitForTerminalDeliveryAsync(
 }
 
 // Only the journal is needed for liveness. Keep message bodies and caller context private.
-export function pendingTerminalSenders(homes: readonly string[]): Set<string> {
+export function pendingTerminalDeliveries(homes: readonly string[]) {
   const senders = new Set<string>();
+  const targets = new Set<string>();
   for (const home of homes) {
     let entries;
     try { entries = readdirSync(deliveryRoot(home), { withFileTypes: true }); } catch { continue; }
@@ -124,11 +125,14 @@ export function pendingTerminalSenders(homes: readonly string[]): Set<string> {
       if (!entry.isDirectory() || !ID.test(entry.name)) continue;
       const dir = directory(home, entry.name);
       if (existsSync(join(dir, "receipt.json"))) continue;
+      const delivery = readTerminalDelivery(home, entry.name);
+      if (delivery.status !== "queued") continue;
+      targets.add(delivery.target);
       const sender = read<Journal>(dir, "state.json")?.sender;
-      if (sender && readTerminalDelivery(home, entry.name).status === "queued") senders.add(sender);
+      if (sender) senders.add(sender);
     }
   }
-  return senders;
+  return { senders, targets };
 }
 
 export function cleanupTerminalDeliveries(home: string, now = Date.now()): void {

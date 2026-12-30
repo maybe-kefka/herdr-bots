@@ -2,7 +2,7 @@ import { assertTaskEventNever } from "../../../board/shared/tasks.js";
 import { TASK_DELIVERY_LABELS, taskOwner, taskStatusMeta } from "../../entities/task/model.js";
 import type { TaskRecord, TaskTimelineEvent } from "../../entities/task/types.js";
 
-export type TimelineTone = "event" | "message" | "reply" | "done" | "error";
+export type TimelineTone = "event" | "message" | "owner-message" | "reply" | "done" | "error";
 
 export interface TimelineView {
   readonly kind: TaskTimelineEvent["kind"];
@@ -77,14 +77,20 @@ export function describeTimelineEvent(event: TaskTimelineEvent, task: TaskRecord
       };
     }
     case "message": {
-      const title = event.channel === "user"
-        ? "用户跟进"
-        : event.channel === "owner" ? "Owner 回复" : "Worker 回复";
+      if (event.channel === "owner") {
+        const owner = task.roles.find(role => role.role === "owner" && role.epoch === event.epoch);
+        return {
+          kind: "message",
+          title: event.name ?? owner?.name ?? "Owner",
+          text: event.text,
+          tone: "owner-message",
+          terminalId: event.terminalId ?? owner?.terminalId ?? null,
+        };
+      }
+      const title = event.channel === "user" ? "用户跟进" : "Worker 回复";
       const delivery = event.delivery && TASK_DELIVERY_LABELS[event.delivery];
       const worker = event.workerId ? task.roles.find(role => role.id === event.workerId) : undefined;
-      const terminalId = event.channel === "owner"
-        ? taskOwner(task)?.terminalId ?? null
-        : worker?.terminalId ?? null;
+      const terminalId = worker?.terminalId ?? null;
       return {
         kind: "message",
         title,

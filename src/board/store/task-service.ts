@@ -8,13 +8,13 @@ import { canonicalPath, sameBoardHome } from "./paths.js";
 import { taskActorInputFromEnv } from "../../workspace/agent-env.js";
 import { assertSafeAgentCwd, isInsidePath } from "../../workspace/paths.js";
 import {
-  TaskStoreError, addUserFollowup, ownerLaunchFailure,
+  TaskStoreError, addOwnerMessage, addUserFollowup, ownerLaunchFailure,
   applyTaskReply, attachOwnerTerminal, createTaskRecord, finishTask,
   newTaskId, planHandoffTaskRecord, readTaskOrNull, reopenTaskRecord,
   resumeOwnerRecord, taskDirFor,
 } from "./tasks.js";
 import {
-  prepareTaskAttachments, writeTaskAttachmentFiles, type TaskAttachmentUpload,
+  prepareTaskAttachments, withFollowupAttachments, writeTaskAttachmentFiles, type TaskAttachmentUpload,
 } from "./task-attachments.js";
 import {
   launchTaskOwner, resolveTaskHandler, taskPromptText,
@@ -263,10 +263,14 @@ export function replyTaskEntryAsync(context: TaskServiceContext, input: Paramete
 
 export function replyTaskEntry(
   context: TaskServiceContext,
-  input: { taskId: string; outcome: "result" | "blocked"; text: string; actor: TaskActor }, held?: TaskLocks,
+  input: { taskId: string; outcome: "message" | "result" | "blocked"; text: string; actor: TaskActor }, held?: TaskLocks,
 ): TaskRecord {
   return commitTask(context.home, input.taskId, task => {
     assertPermission(task, input.actor, "reply");
+    if (input.outcome === "message") {
+      if (input.actor.kind !== "owner") throw new TaskStoreError("Only the current owner may send messages", 403, "forbidden");
+      return addOwnerMessage(task, input.text);
+    }
     return applyTaskReply(task, { outcome: input.outcome, text: input.text, actorName: actorName(input.actor) });
   }, held);
 }
@@ -287,44 +291,52 @@ export function doneTaskEntry(
 
 export async function followupTaskEntry(
   context: TaskServiceContext,
-  input: { taskId: string; message: string; actor: TaskActor },
-): Promise<TaskRecord> {
+  input: { taskId: string; message?: string; actor: TaskActor; attachments?: readonly TaskAttachmentUpload[] },
+): Promise<TaskRecord & { followupEventId?: string }> {
   const env = context.env ?? process.env;
-  return changeTaskOwner(context.home, input.taskId, async task => {
+  let followupEventId: string | undefined;
+  const updated = await changeTaskOwner(context.home, input.taskId, async task => {
     assertPermission(task, input.actor, "followup");
-    const message = input.message.trim();
-    if (!message || message.length > MAX_FOLLOWUP_LENGTH || message.includes("\0")) {
+    const message = input.message?.trim() ?? "";
+    const uploads = prepareTaskAttachments(input.attachments, "followup");
+    if ((!message && !uploads.length) || message.length > MAX_FOLLOWUP_LENGTH || message.includes("\0")) {
       throw new TaskStoreError("Invalid follow-up message", 400);
     }
     const owner = currentTaskOwner(task);
     const inspection = owner.terminalId ? inspectOwnerTarget(owner.terminalId, context) : null;
-    const launch = !inspection || inspection.status === "offline"
-      ? await launchTaskOwner({
-        ...context, task: reopenTaskRecord(task), handler: resolveOwnerHandler(context.catalog, owner),
-        kind: "followup", message,
-      })
-      : null;
-    return commitOwnerChange(context.home, task, current => {
-      assertPermission(current, input.actor, "followup");
-      const active = reopenTaskRecord(current);
-      const target = launch ? (launch.ok ? launch.terminalId : null) : owner.terminalId;
-      if (inspection?.status === "failed" || !target) {
-        const error = inspection?.status === "failed" ? inspection.error : launch?.error ?? "resume failed";
-        const failed = addUserFollowup(active, message, { delivery: "failed", error });
-        return { task: launch ? ownerLaunchFailure(failed.task, error, owner.name) : failed.task };
-      }
-      const followup = addUserFollowup(active, message, { delivery: launch ? "resumed" : "queued" });
-      const next = launch ? resumeOwnerRecord(followup.task, target, { reused: launch.reused }).task : followup.task;
-      if (launch && !launch.reused) return { task: next };
-      return {
-        task: next,
-        delivery: {
-          eventId: followup.eventId, target, env, source: context.source,
-          message: taskPromptText(next, taskDirFor(context.home, task.id), "followup", message),
-        },
-      };
+    return withFollowupAttachments(context.home, task.id, message, uploads, async (attachments, prompt) => {
+      const launch = !inspection || inspection.status === "offline"
+        ? await launchTaskOwner({
+          ...context, task: reopenTaskRecord(task), handler: resolveOwnerHandler(context.catalog, owner),
+          kind: "followup", message: prompt,
+        })
+        : null;
+      return commitOwnerChange(context.home, task, current => {
+        assertPermission(current, input.actor, "followup");
+        const active = reopenTaskRecord(current);
+        const target = launch ? (launch.ok ? launch.terminalId : null) : owner.terminalId;
+        if (inspection?.status === "failed" || !target) {
+          const error = inspection?.status === "failed" ? inspection.error : launch?.error ?? "resume failed";
+          const failed = addUserFollowup(active, message, { delivery: "failed", error, attachments });
+          followupEventId = failed.eventId;
+          return { task: launch ? ownerLaunchFailure(failed.task, error, owner.name) : failed.task };
+        }
+        const followup = addUserFollowup(active, message, { delivery: launch ? "resumed" : "queued", attachments });
+        followupEventId = followup.eventId;
+        const next = launch ? resumeOwnerRecord(followup.task, target, { reused: launch.reused }).task : followup.task;
+        if (launch && !launch.reused) return { task: next };
+        return {
+          task: next,
+          delivery: {
+            eventId: followup.eventId, target, env, source: context.source,
+            message: taskPromptText(next, taskDirFor(context.home, task.id), "followup", prompt),
+          },
+        };
+      });
     });
   });
+  // Concurrent attachment-only follow-ups have identical text. Identify this receipt without persisting extra fields.
+  return input.attachments?.length ? { ...updated, followupEventId } : updated;
 }
 
 export async function retryTaskOwnerEntry(

@@ -16,6 +16,30 @@ const guides = {
   "Board guide": read(skill, "references", "board.md"),
 };
 
+test("published task guides explain Owner updates and where to diagnose a missed response", () => {
+  for (const [label, text] of Object.entries({
+    ...guides,
+    "README.md": read(PACKAGE_ROOT, "README.md"),
+    "README.en.md": read(PACKAGE_ROOT, "README.en.md"),
+  })) {
+    for (const marker of ["bots task reply --task-id <id> --message", "[TASK_FOLLOWUP]", "#task=<id>", "ownerTasks"]) {
+      assert.ok(text.includes(marker), `${label} missing ${marker}`);
+    }
+  }
+  assert.match(guides["Board guide"], /ownerIdleDebounceMs/);
+  assert.match(guides["Board guide"], /\/followup/);
+});
+
+test("Supervisor acknowledges assignments and follow-ups before formal delivery", () => {
+  for (const rules of [
+    read(assets, "templates", "supervisor", "AGENTS.md"),
+    read(PACKAGE_ROOT, ".herdr-bots", "bots", "supervisor", "AGENTS.md"),
+  ]) {
+    assert.match(rules, /\[TASK_FOLLOWUP\].*bots task reply --task-id <id> --message/);
+    assert.match(rules, /bots task reply --task-id <id> --result/);
+  }
+});
+
 test("setup help and published guides distinguish Handler capabilities and assignment roles", () => {
   const help = spawnSync(process.execPath, [join(skill, "scripts", "bots.mjs"), "setup", "--help"], { encoding: "utf8" });
   assert.equal(help.status, 0, help.stderr);

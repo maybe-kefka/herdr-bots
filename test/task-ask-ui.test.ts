@@ -88,7 +88,7 @@ async function openTaskDetail(fixture: Awaited<ReturnType<typeof createOfflineUi
   const { env } = fixture;
   const card = await waitFor(`card ${taskId}`, () => env.findByAttribute("data-task-card", taskId), 8000);
   env.click(card);
-  return await waitFor(`detail ${taskId}`, () => env.findByAttribute("data-task-detail-modal", "true"));
+  return await waitFor(`detail ${taskId}`, () => env.findByAttribute("data-task-detail-page", "true"));
 }
 
 async function selectInboxFilter(fixture: Awaited<ReturnType<typeof createOfflineUi>>, label: string) {
@@ -128,8 +128,8 @@ test("answering a task ask in the inbox syncs the timeline, task status and filt
   assert.match(askCard.textContent, /请确认执行方案/);
   assert.ok(askCard.querySelector('[data-task-ask-field="decision"]'), "inline ask renders its form fields");
   assert.equal(modal.querySelectorAll('[data-task-floor="true"]').length, 0, "resident owner keeps no process floor");
-  env.click(env.findByAttribute("data-task-detail-close", "true")!);
-  await waitFor("detail closed", () => env.findByAttribute("data-task-detail-modal", "true") === null);
+  env.click(env.findByAttribute("data-task-back", "true")!);
+  await waitFor("detail closed", () => env.findByAttribute("data-task-detail-page", "true") === null);
 
   await selectInboxFilter(fixture, "待处理");
   const row = await waitFor("pending ask row", () => itemRow(fixture, item.id), 8000);
@@ -174,6 +174,17 @@ test("answering a task ask in the inbox syncs the timeline, task status and filt
     method: "POST", body: { home: fixture.work, id: item.id, answers: { decision: "AGAIN" } },
   });
   assert.equal(duplicate.status, 409, duplicate.text);
+
+  const navigate = (hash: string) => {
+    env.window.location.hash = hash;
+    env.fire(env.window, "hashchange", {});
+  };
+  navigate(`#item=${item.id}`);
+  await waitFor("archived item link opens from the task", () => itemRow(fixture, item.id));
+  navigate(`#task=${task.id}`);
+  await waitFor("task link restores the inline answer", () => env.findByAttribute("data-task-ask-card", item.id));
+  navigate(`#item=${item.id}`);
+  await waitFor("same item link works after leaving via task", () => itemRow(fixture, item.id));
   assert.equal(deliveryCount(fixture, item.id), 1);
 });
 
@@ -223,8 +234,8 @@ test("inline task ask stays in sync while delivering, marks offline SSE and retr
   await waitFor("inline ask delivered", () =>
     modal.querySelector(`[data-task-ask-card="${item.id}"][data-task-ask-delivery="delivered"]`), 6000);
   assert.equal(deliveryCount(fixture, item.id), 1);
-  env.click(env.findByAttribute("data-task-detail-close", "true")!);
-  await waitFor("detail closed", () => env.findByAttribute("data-task-detail-modal", "true") === null);
+  env.click(env.findByAttribute("data-task-back", "true")!);
+  await waitFor("detail closed", () => env.findByAttribute("data-task-detail-page", "true") === null);
   await selectInboxFilter(fixture, "已归档");
   await waitFor("delivered item archived", () => itemRow(fixture, item.id), 6000);
   assert.match(itemRow(fixture, item.id)!.textContent, /内联应答征询/);
@@ -263,7 +274,7 @@ test("inline task ask stays in sync while delivering, marks offline SSE and retr
   await waitFor("retried ask delivered", () =>
     retryModal.querySelector(`[data-task-ask-card="${failedItem.id}"][data-task-ask-delivery="delivered"]`), 8000);
   assert.equal(deliveryCount(fixture, failedItem.id), 1);
-  env.click(env.findByAttribute("data-task-detail-close", "true")!);
+  env.click(env.findByAttribute("data-task-back", "true")!);
   await selectInboxFilter(fixture, "已归档");
   await waitFor("retried item archived", () => itemRow(fixture, failedItem.id), 6000);
 });

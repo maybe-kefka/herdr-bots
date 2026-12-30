@@ -96,18 +96,23 @@ export function validateTaskAttachmentMeta(rawName: unknown, rawMime: unknown): 
 export function validateTaskAttachmentSize(
   size: number,
   context: { readonly count: number; readonly totalBytes: number },
-): { readonly ok: true } | { readonly ok: false; readonly status: number; readonly error: string } {
+): { readonly ok: true } | {
+  readonly ok: false;
+  readonly reason: "empty" | "count" | "single" | "total";
+  readonly status: number;
+  readonly error: string;
+} {
   if (!Number.isFinite(size) || size <= 0) {
-    return { ok: false, status: 400, error: "Attachment is empty" };
+    return { ok: false, reason: "empty", status: 400, error: "Attachment is empty" };
   }
   if (context.count >= MAX_TASK_ATTACHMENTS) {
-    return { ok: false, status: 400, error: `Too many attachments (max ${MAX_TASK_ATTACHMENTS})` };
+    return { ok: false, reason: "count", status: 400, error: `Too many attachments (max ${MAX_TASK_ATTACHMENTS})` };
   }
   if (size > MAX_TASK_ATTACHMENT_BYTES) {
-    return { ok: false, status: 413, error: "Attachment exceeds the 5 MiB size limit" };
+    return { ok: false, reason: "single", status: 413, error: "Attachment exceeds the 5 MiB size limit" };
   }
   if (context.totalBytes + size > MAX_TASK_ATTACHMENTS_TOTAL_BYTES) {
-    return { ok: false, status: 413, error: "Attachments exceed the 8 MiB total size limit" };
+    return { ok: false, reason: "total", status: 413, error: "Attachments exceed the 8 MiB total size limit" };
   }
   return { ok: true };
 }
@@ -117,8 +122,9 @@ function slugifyAttachmentName(rawName: string): string {
   const base = dot > 0 && dot < rawName.length - 1 ? rawName.slice(0, dot) : rawName;
   const slug = base
     .replace(/[^A-Za-z0-9._-]+/g, "-")
-    .replace(/^[-.]+|[-.]+$/g, "")
-    .slice(0, 40);
+    .replace(/^[-._]+/, "")
+    .slice(0, 40)
+    .replace(/[-.]+$/, "");
   return slug || "file";
 }
 

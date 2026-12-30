@@ -2,8 +2,9 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { HcRequestError, HcRpcError } from "../hc/index.js";
 import { hcAvailable, hcGetTerminal, hcRun } from "../hc/cli.js";
 import { parseHcCliResult } from "../hc/hc-cli-result.js";
-import { clampTranscriptLimit, readTerminalTranscript } from "../store/transcript.js";
-import { isRecord } from "../store/index.js";
+import { clampTranscriptLimit, readTaskTranscript, readTerminalTranscript } from "../store/transcript.js";
+import { isRecord, readTaskOrNull } from "../store/index.js";
+import { isTaskTerminalOutputVisible } from "../shared/tasks.js";
 import { sendJson, readJsonBody } from "./http.js";
 import { terminalDimensions } from "./terminal-view.js";
 import { parseBatchCleanIds, runBatchClean } from "./terminal-batch.js";
@@ -116,9 +117,27 @@ export abstract class BoardServerTerminalApiRoutes extends BoardServerTaskRoutes
         sendJson(res, 502, { error: error instanceof Error ? error.message : String(error) });
         return true;
       }
+      const foreground = isRecord(raw?.foreground) ? raw.foreground : null;
+      const argv = Array.isArray(raw?.argv) ? raw.argv : foreground && Array.isArray(foreground.argv) ? foreground.argv : null;
+      const taskId = url.searchParams.get("taskId");
+      if (taskId !== null) {
+        const task = readTaskOrNull(this.home, taskId);
+        const role = task?.roles.find(role => role.terminalId === id && isTaskTerminalOutputVisible(role));
+        const labels = isRecord(raw?.labels) ? raw.labels : {};
+        if (!task || !role || (labels.task && labels.task !== taskId)) {
+          sendJson(res, 403, { error: "Terminal is not visible in this task" });
+          return true;
+        }
+        if (!raw) {
+          sendJson(res, 200, { available: false, cli: null, entries: [], finished: true });
+          return true;
+        }
+        const revision = url.searchParams.get("revision");
+        const snapshot = readTaskTranscript(argv, this.workspaces, { task, role, limit, revision });
+        sendJson(res, 200, { ...snapshot, finished: raw.state === "finished" });
+        return true;
+      }
       if (!raw) { sendJson(res, 404, { error: "Terminal not found" }); return true; }
-      const foreground = isRecord(raw.foreground) ? raw.foreground : null;
-      const argv = Array.isArray(raw.argv) ? raw.argv : foreground && Array.isArray(foreground.argv) ? foreground.argv : null;
       const transcript = readTerminalTranscript(argv, this.workspaces, { limit });
       sendJson(res, 200, transcript);
       return true;

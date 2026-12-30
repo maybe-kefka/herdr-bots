@@ -46,6 +46,9 @@ test("Owners see mine by default, explicit task selection for residents and bind
     assert.match(text, /bots task ls`.*your.*by default/i);
     assert.match(text, /bots task ls --all`.*all Owners/i);
     for (const action of ["handoff", "reply", "done"]) assert.ok(text.includes("bots task " + action), action);
+    assert.match(text, /bots task reply --task-id <id> --message/);
+    assert.match(text, /\[TASK_FOLLOWUP\]/);
+    assert.match(text, /--result.*--blocked/);
     assert.doesNotMatch(text, /bots reply\b/);
   }
   assert.match(resident, /bots ask --task-id <id>/);

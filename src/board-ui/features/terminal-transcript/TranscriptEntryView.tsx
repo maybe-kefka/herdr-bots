@@ -2,7 +2,7 @@ import { useState } from "preact/hooks";
 import { Icon } from "../../shared/ui/Icon.js";
 import { SafeMarkdown } from "../../shared/ui/MarkdownView.js";
 import { compactionLabel, toolArgumentsSummary, toolDurationLabel } from "./model.js";
-import type { TranscriptEntry, TranscriptToolEntry } from "./types.js";
+import type { TranscriptEntry, TranscriptToolEntry } from "../../entities/terminal/transcript.js";
 
 export function TranscriptEntryView({ entry }: { entry: TranscriptEntry }) {
   if (entry.kind === "user") {

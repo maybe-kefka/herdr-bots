@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { existsSync, readdirSync } from "node:fs";
+import { join } from "node:path";
 import { execFile } from "node:child_process";
 import test, { type TestContext } from "node:test";
 import { promisify } from "node:util";
@@ -98,7 +100,12 @@ test("a delayed follow-up launch cannot reopen a task closed after the request",
       doneTaskRecord({ home, task, actorName: "user" });
       return { status: 0, stdout: JSON.stringify({ target: "t2000" }), stderr: "" };
     },
-  }, { taskId: task.id, actor: { kind: "human" }, message: "Continue" }), /done/);
+  }, {
+    taskId: task.id, actor: { kind: "human" }, message: "Continue",
+    attachments: [{ name: "brief.txt", mime: "text/plain", data: "YWJj" }],
+  }), /done/);
+  const files = join(home, ".herdr-bots", "runtime", "board", "tasks", task.id, "files");
+  assert.deepEqual(existsSync(files) ? readdirSync(files) : [], []);
   const current = readTask(home, task.id);
   assert.equal(current.status, "done");
   assert.equal(currentTaskOwner(current).terminalId, null);

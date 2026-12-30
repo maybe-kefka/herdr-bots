@@ -101,16 +101,18 @@ export function taskTimelineEventCount(task: TaskRecord): number {
 
 export const taskLaunchFailure = activeTaskLaunchFailure;
 
+export function taskAttachmentView(taskId: string, storageName: string, name = storageName): TaskAttachmentView {
+  const mime = inferTaskAttachmentMime(storageName) ?? "application/octet-stream";
+  return {
+    name,
+    mime,
+    isImage: mime.startsWith("image/"),
+    url: `/api/tasks/${encodeURIComponent(taskId)}/files/${encodeURIComponent(storageName)}`,
+  };
+}
+
 export function taskAttachments(task: TaskRecord): TaskAttachmentView[] {
-  return taskAttachmentRefs(task.files).map(name => {
-    const mime = inferTaskAttachmentMime(name) ?? "application/octet-stream";
-    return {
-      name,
-      mime,
-      isImage: mime.startsWith("image/"),
-      url: `/api/tasks/${encodeURIComponent(task.id)}/files/${encodeURIComponent(name)}`,
-    };
-  });
+  return taskAttachmentRefs(task.files).map(name => taskAttachmentView(task.id, name));
 }
 
 export function taskPrimaryImage(task: TaskRecord): TaskAttachmentView | null {

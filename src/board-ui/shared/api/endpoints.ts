@@ -48,8 +48,10 @@ export function createBoardTask(body: CreateBoardTaskRequest): Promise<TaskRecor
   return api<TaskRecord>("/api/tasks", { method: "POST", body });
 }
 
-export function requestTaskFollowup(taskId: string, message: string): Promise<TaskRecord> {
-  return api<TaskRecord>(`/api/tasks/${encodeURIComponent(taskId)}/followup`, { method: "POST", body: { message } });
+export function requestTaskFollowup(
+  taskId: string, message: string, attachments?: TaskAttachmentUploadPayload[],
+): Promise<TaskRecord & { followupEventId?: string }> {
+  return api<TaskRecord & { followupEventId?: string }>(`/api/tasks/${encodeURIComponent(taskId)}/followup`, { method: "POST", body: { message, attachments } });
 }
 
 export function requestTaskHandoff(
@@ -333,6 +335,14 @@ export function requestTerminalInput(streamId: string, data: string): Promise<un
 
 export function requestTerminalResize(streamId: string, cols: number, rows: number): Promise<unknown> {
   return api("/api/terminals/resize", { method: "POST", body: { streamId, cols, rows } });
+}
+
+export function fetchTaskTranscript<T>(options: {
+  taskId: string; terminalId: string; revision?: string; signal: AbortSignal;
+}): Promise<T> {
+  const query = new URLSearchParams({ id: options.terminalId, taskId: options.taskId, limit: "200" });
+  if (options.revision) query.set("revision", options.revision);
+  return api<T>(`/api/terminals/transcript?${query}`, { signal: options.signal });
 }
 
 export function fetchTerminalTranscript<T = unknown>(address: string, limit = 60, signal?: AbortSignal): Promise<T> {

@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "preact/hooks";
-import { Icon } from "../../shared/ui/Icon.js";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { Icon } from "./Icon.js";
 
 const MIN_SCALE = 0.25;
 const MAX_SCALE = 8;
@@ -91,7 +91,7 @@ export function ImageLightbox({
     return () => stage.removeEventListener("wheel", onWheel);
   }, [current?.src]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     const onKeyDown = (event: KeyboardEvent) => {

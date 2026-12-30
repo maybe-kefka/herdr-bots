@@ -110,7 +110,7 @@ test("task detail hands off across workspaces, repeats handoff and confirms befo
   await attachRunningWorker(fixture, task, "helper");
   const card = await waitFor("task card", () => env.findByAttribute("data-task-card", task.id));
   env.click(card);
-  const detail = await waitFor("task detail", () => env.findByAttribute("data-task-detail-modal", "true"));
+  const detail = await waitFor("task detail", () => env.findByAttribute("data-task-detail-page", "true"));
   assert.ok(detail.textContent.includes("helper"), "timeline shows running worker assignment");
 
   env.click(env.findByAttribute("data-task-handoff-open", "true")!);
@@ -188,7 +188,7 @@ test("cancelling the force confirmation leaves ownership untouched", async t => 
   await attachRunningWorker(fixture, task, "helper-cancel");
   const card = await waitFor("task card", () => env.findByAttribute("data-task-card", task.id));
   env.click(card);
-  await waitFor("task detail", () => env.findByAttribute("data-task-detail-modal", "true"));
+  await waitFor("task detail", () => env.findByAttribute("data-task-detail-page", "true"));
   env.click(env.findByAttribute("data-task-handoff-open", "true")!);
   const panel = await waitFor("handoff panel", () => env.findByAttribute("data-task-handoff-panel", "true"));
   const target = await waitFor("second workspace target", () =>

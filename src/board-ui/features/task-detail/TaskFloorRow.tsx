@@ -1,68 +1,25 @@
-import { useEffect, useState } from "preact/hooks";
+import { BotAvatar } from "../../shared/ui/BotAvatar.js";
 import type { TaskFloor } from "./floors.js";
-import { appendProcessOutput, decodeTerminalChunk } from "./process-stream.js";
+import { TaskEventFlow } from "./TaskEventFlow.js";
+import { useTaskSteps } from "./useTaskSteps.js";
 
-const AUTHOR_BTN = "cursor-pointer border-0 bg-transparent p-0 text-left font-semibold text-ink hover:text-accent hover:underline disabled:cursor-default disabled:no-underline";
-const TOGGLE_BTN = "inline-flex cursor-pointer items-center gap-1 self-start border-0 bg-transparent p-0 text-[12.5px] text-muted hover:text-ink";
-const TAG_BASE = "inline-flex items-center rounded-pill border border-hairline bg-subtle px-2 py-0.5 text-[11px] text-ink-secondary";
-const PROCESS_PANEL = "flex flex-col gap-1 border-l-2 border-hairline pt-1 pb-1 pl-3";
-const PROCESS_OUTPUT = "m-0 max-h-[220px] overflow-auto rounded-md bg-slate-950 px-2.5 py-2 font-mono text-[11px] leading-[1.5] whitespace-pre-wrap break-words text-slate-200";
-const CONCLUSION = "m-0 whitespace-pre-wrap break-words text-[13px] leading-[1.55] text-ink";
-
-function avatarTone(floor: TaskFloor): string {
-  if (floor.role === "owner") return "bg-accent-soft text-accent";
-  if (floor.role === "team-leader") return "bg-attention-soft text-attention";
-  return "bg-subtle text-ink-secondary";
-}
-
-function avatarLetter(floor: TaskFloor): string {
-  if (floor.role === "owner") return "R";
-  if (floor.role === "team-leader") return "L";
-  return "W";
-}
-
-// 独占执行楼层：实时 SSE 进度在运行中展开，结束后默认折叠并保留结论。
-export function TaskFloorRow({
-  floor,
-  onOpenTerminal,
-}: {
+type FloorProps = {
   floor: TaskFloor;
   onOpenTerminal: (idOrName: string | null) => void;
-}) {
-  const [output, setOutput] = useState("");
-  const [expanded, setExpanded] = useState(floor.live);
+};
 
-  useEffect(() => {
-    setExpanded(floor.live);
-  }, [floor.live]);
+export function TaskFloorRow(props: FloorProps) {
+  const { taskId, key, terminalId } = props.floor;
+  return <ExecutionFloor key={`${taskId}:${key}:${terminalId}`} {...props} />;
+}
 
-  useEffect(() => {
-    if (!floor.stream || !floor.live || !floor.terminalId) return;
-    if (typeof EventSource === "undefined") return;
-    const url = `/api/terminals/stream?id=${encodeURIComponent(floor.terminalId)}&history=40&mode=observe`;
-    const source = new EventSource(url);
-    const onChunk = (event: Event) => {
-      try {
-        const payload = JSON.parse((event as MessageEvent).data) as { data?: unknown };
-        if (typeof payload.data !== "string" || !payload.data) return;
-        const text = decodeTerminalChunk(payload.data);
-        if (!text) return;
-        setOutput(previous => appendProcessOutput(previous, text));
-      } catch {
-        // Malformed terminal chunks are ignored; the floor keeps its conclusion.
-      }
-    };
-    const onEnd = () => {
-      try { source.close(); } catch { /* already closed */ }
-    };
-    source.addEventListener("chunk", onChunk);
-    source.addEventListener("end", onEnd);
-    return () => {
-      source.removeEventListener("chunk", onChunk);
-      source.removeEventListener("end", onEnd);
-      try { source.close(); } catch { /* already closed */ }
-    };
-  }, [floor.key, floor.stream, floor.live, floor.terminalId]);
+function ExecutionFloor({ floor, onOpenTerminal }: FloorProps) {
+  const { steps, finished, truncated } = useTaskSteps(floor);
+  const live = floor.live && !finished;
+  const terminal = floor.terminalId;
+  const title = terminal ? `点击查看终端 ${terminal}` : undefined;
+  const open = () => onOpenTerminal(terminal);
+  const avatar = <BotAvatar name={floor.name} label={title} size={26} state={live ? "working" : "finished"} animate={false} />;
 
   return (
     <div
@@ -70,57 +27,36 @@ export function TaskFloorRow({
       data-task-floor="true"
       data-task-floor-key={floor.key}
       data-task-floor-role={floor.role}
-      data-task-floor-terminal={floor.terminalId ?? ""}
-      data-task-floor-live={floor.live ? "true" : "false"}
-      data-task-floor-stream={floor.live ? "live" : "ended"}
+      data-task-floor-terminal={terminal ?? ""}
+      data-task-floor-live={live ? "true" : "false"}
     >
-      <span
-        class={`mt-0.5 flex h-[27px] w-[27px] shrink-0 items-center justify-center rounded-full border-2 border-surface text-[11px] font-bold ${avatarTone(floor)}`}
-        data-task-floor-avatar={avatarLetter(floor)}
-        aria-hidden="true"
-      >
-        {avatarLetter(floor)}
-      </span>
-      <div class="flex min-w-0 flex-1 flex-col gap-1.5">
-        <div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px] text-muted">
-          {floor.terminalId ? (
+      {terminal ? (
+        <button
+          type="button" title={title} aria-label={title} data-task-floor-avatar="true"
+          class="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-subtle p-0 hover:bg-accent-soft hover:ring-2 hover:ring-control"
+          onClick={open}
+        >{avatar}</button>
+      ) : avatar}
+      <div class="flex min-w-0 flex-1 flex-col gap-1">
+        <div class="flex min-h-7 flex-wrap items-center gap-x-2 gap-y-1 text-[12.5px] text-muted">
+          {terminal ? (
             <button
-              type="button"
-              class={AUTHOR_BTN}
-              title={`打开终端 ${floor.terminalId}`}
-              data-task-participant="true"
-              data-task-participant-terminal={floor.terminalId}
-              onClick={() => onOpenTerminal(floor.terminalId)}
+              type="button" title={title} data-task-participant="true" data-task-participant-terminal={terminal}
+              class="group inline-flex max-w-full cursor-pointer items-center gap-1.5 border-0 bg-transparent p-0 text-left font-semibold text-ink hover:text-accent"
+              onClick={open}
             >
-              {floor.label}
+              <span class="truncate">{floor.label}</span>
+              <code class="shrink-0 text-[11px] font-normal text-muted group-hover:text-accent">{terminal}</code>
             </button>
           ) : <span class="font-semibold text-ink">{floor.label}</span>}
-          <span class={`${TAG_BASE} font-mono`} data-task-floor-tag="true">{floor.tag}</span>
-          <span class="text-[11.5px]" data-task-floor-status="true">{floor.toggleLabel}</span>
+          <span class="rounded-sm border border-hairline bg-subtle px-1.5 font-mono text-[11px] [overflow-wrap:anywhere]" data-task-floor-tag="true">{floor.tag}</span>
+          {!live ? <span class="text-[11.5px]" data-task-floor-status="true">{floor.live ? "已结束" : floor.toggleLabel}</span> : null}
         </div>
-        <button
-          type="button"
-          class={TOGGLE_BTN}
-          data-task-floor-toggle="true"
-          aria-expanded={expanded ? "true" : "false"}
-          onClick={() => setExpanded(value => !value)}
-        >
-          <span>{floor.toggleLabel}</span>
-          <span aria-hidden="true">{expanded ? "▾" : "▸"}</span>
-        </button>
-        {expanded ? (
-          <div class={PROCESS_PANEL} data-task-floor-process="true">
-            {output ? (
-              <pre class={PROCESS_OUTPUT} data-task-floor-output="true">{output}</pre>
-            ) : (
-              <span class="text-[12px] text-muted" data-task-floor-empty="true">
-                {floor.live ? "等待实时输出…" : "无过程输出"}
-              </span>
-            )}
-          </div>
+        {live || steps.length ? (
+          <TaskEventFlow key={live ? "live" : "ended"} steps={steps} live={live} truncated={truncated} />
         ) : null}
         {floor.conclusion ? (
-          <p class={CONCLUSION} data-task-floor-conclusion="true">{floor.conclusion}</p>
+          <p class="m-0 whitespace-pre-wrap text-[13px] leading-relaxed text-ink [overflow-wrap:anywhere]" data-task-floor-conclusion="true">{floor.conclusion}</p>
         ) : null}
       </div>
     </div>

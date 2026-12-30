@@ -1,4 +1,4 @@
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import {
   BTN_BASE, BTN_PRIMARY, EMPTY_STATE, SEG_BTN, SEG_BTN_ACTIVE, SEG_BTN_IDLE, SEG_CONTROL,
 } from "../../shared/ui/classes.js";
@@ -10,9 +10,7 @@ import {
   taskPrimaryImage, taskStatusMeta, taskTimelineEventCount,
 } from "../../entities/task/model.js";
 import type { TaskFilter, TaskRecord } from "../../entities/task/types.js";
-import type { BoardItem } from "../../entities/ask-item/types.js";
 import { PublishTaskModal } from "../../features/publish-task/PublishTaskModal.js";
-import { TaskDetailModal } from "../../features/task-detail/TaskDetailModal.js";
 
 const PAGE_WIDTH = "mx-auto flex min-h-0 w-full max-w-[1240px] flex-1 flex-col";
 const PAGE_VIEWPORT = "flex min-h-0 flex-1 flex-col overflow-y-auto bg-canvas px-[22px] pt-4 pb-20 max-[820px]:px-[14px]";
@@ -89,29 +87,25 @@ function TaskCard({ task, onOpen }: { task: TaskRecord; onOpen: () => void }) {
 
 export function TasksWorkspace({
   tasks,
-  items,
-  sseConnected,
+  onSelectTask,
+  scrollPosition,
   filter: controlledFilter,
   onFilterChange,
   publishOpen: controlledPublishOpen,
   onPublishOpenChange,
   hideHeader = false,
   onTaskUpdated,
-  onItemUpdated,
-  onOpenTerminal,
   onToast,
 }: {
   tasks: TaskRecord[];
-  items: BoardItem[];
-  sseConnected: boolean;
+  onSelectTask: (id: string) => void;
+  scrollPosition: { feed: number; window: number };
   filter?: TaskFilter;
   onFilterChange?: (next: TaskFilter) => void;
   publishOpen?: boolean;
   onPublishOpenChange?: (open: boolean) => void;
   hideHeader?: boolean;
   onTaskUpdated: (task: TaskRecord) => TaskRecord;
-  onItemUpdated: (item: BoardItem) => void;
-  onOpenTerminal: (idOrName: string | null) => void;
   onToast: (message: string, kind?: "ok" | "error") => void;
 }) {
   const [localFilter, setLocalFilter] = useState<TaskFilter>("all");
@@ -120,8 +114,22 @@ export function TasksWorkspace({
   const setFilter = onFilterChange ?? setLocalFilter;
   const publishOpen = controlledPublishOpen ?? localPublishOpen;
   const setPublishOpen = onPublishOpenChange ?? setLocalPublishOpen;
-  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [viewportWidth, setViewportWidth] = useState(currentViewportWidth);
+  const viewport = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    const feed = viewport.current;
+    if (!feed) return;
+    feed.scrollTop = scrollPosition.feed;
+    if (scrollPosition.window) window.scrollTo(0, scrollPosition.window);
+  }, [scrollPosition]);
+
+  const openTask = (id: string) => {
+    // Switching to the fixed-height page clamps scrollY before the feed unmounts.
+    scrollPosition.feed = viewport.current?.scrollTop ?? 0;
+    scrollPosition.window = window.scrollY;
+    onSelectTask(id);
+  };
 
   useEffect(() => {
     const onResize = () => setViewportWidth(currentViewportWidth());
@@ -131,10 +139,9 @@ export function TasksWorkspace({
 
   const filtered = filterTasks(tasks, filter);
   const layout = layoutTaskFeed(filtered, viewportWidth);
-  const selectedTask = selectedTaskId ? tasks.find(task => task.id === selectedTaskId) ?? null : null;
 
   return (
-    <div class={PAGE_VIEWPORT} data-tasks-viewport="true">
+    <div ref={viewport} class={PAGE_VIEWPORT} data-tasks-viewport="true">
       <div class={PAGE_WIDTH} data-page-content="true" data-tasks-workspace="true">
         {!hideHeader ? (
           <div class="flex flex-wrap items-center justify-between gap-3 pb-4">
@@ -176,7 +183,7 @@ export function TasksWorkspace({
           ) : layout.columns.map((column, index) => (
             <div key={index} class="flex min-w-0 flex-1 flex-col gap-4" data-task-column={String(index)}>
               {column.map(task => (
-                <TaskCard key={task.id} task={task} onOpen={() => setSelectedTaskId(task.id)} />
+                <TaskCard key={task.id} task={task} onOpen={() => openTask(task.id)} />
               ))}
             </div>
           ))}
@@ -189,19 +196,6 @@ export function TasksWorkspace({
             setFilter("all");
             onTaskUpdated(task);
           }}
-          onToast={onToast}
-        />
-      ) : null}
-      {selectedTask ? (
-        <TaskDetailModal
-          key={selectedTask.id}
-          task={selectedTask}
-          items={items}
-          sseConnected={sseConnected}
-          onClose={() => setSelectedTaskId(null)}
-          onTaskUpdated={onTaskUpdated}
-          onItemUpdated={onItemUpdated}
-          onOpenTerminal={onOpenTerminal}
           onToast={onToast}
         />
       ) : null}

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { ApiError } from "../../shared/api/client.js";
 import {
   fetchTaskHandlerCatalog, requestTaskHandoff, type TaskHandlerCatalogPayload,
@@ -66,6 +66,7 @@ export function HandoffPanel({
   onClose: () => void;
   onToast: (message: string, kind?: "ok" | "error") => void;
 }) {
+  const panelRef = useRef<HTMLElement>(null);
   const [catalog, setCatalog] = useState<TaskHandlerCatalogPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [catalogError, setCatalogError] = useState<string | null>(null);
@@ -75,6 +76,8 @@ export function HandoffPanel({
   const [confirmWorkers, setConfirmWorkers] = useState<Array<{ name: string; workspace: string }> | null>(null);
 
   useEffect(() => {
+    panelRef.current?.focus({ preventScroll: true });
+    panelRef.current?.scrollIntoView({ block: "start" });
     let active = true;
     fetchTaskHandlerCatalog().then(payload => {
       if (active) setCatalog(payload);
@@ -135,6 +138,8 @@ export function HandoffPanel({
 
   return (
     <section
+      ref={panelRef}
+      tabIndex={-1}
       data-task-handoff-panel="true"
       class="flex flex-col gap-2.5 rounded-md border border-hairline bg-subtle p-3"
     >

@@ -4,7 +4,7 @@ import { Icon } from "../../shared/ui/Icon.js";
 import { MarkdownView } from "../../shared/ui/MarkdownView.js";
 import { formatFileBytes } from "../../shared/lib/file.js";
 import { isMarkdownPath } from "../../entities/fs-tree/model.js";
-import { ImageLightbox } from "../../features/artifact-preview/ImageLightbox.js";
+import { ImageLightbox } from "../../shared/ui/ImageLightbox.js";
 import type { FsPreviewState } from "../../features/fs-tree-browser/model.js";
 
 function PreviewImage({

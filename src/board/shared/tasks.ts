@@ -95,9 +95,16 @@ export interface TaskOwnerEvent extends TaskEventBase, TaskDeliveryFields {
 
 export type TaskDeliveryState = "delivered" | "resumed" | "queued" | "failed" | "unknown";
 
+export interface TaskMessageAttachment {
+  readonly name: string;
+  readonly storageName: string;
+}
+
 export interface TaskMessageEvent extends TaskEventBase, TaskDeliveryFields {
   readonly kind: "message";
   readonly channel: "user" | "owner" | "worker";
+  readonly attachments?: readonly TaskMessageAttachment[];
+  readonly name?: string;
   readonly text: string;
   readonly terminalId?: string;
   readonly epoch?: number;
@@ -147,6 +154,7 @@ export interface TaskSubtaskEvent extends TaskEventBase {
 export interface TaskAskEvent extends TaskEventBase {
   readonly kind: "ask";
   readonly itemId: string;
+  readonly askerId?: string;
   readonly home?: string;
   readonly status?: "open" | "answered";
   readonly previousStatus?: TaskStatus;

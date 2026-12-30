@@ -122,12 +122,38 @@ test("concurrent follow-ups recover a missing Owner once and retry requires conf
     },
   });
   const post = (action: string, body = {}) => callJson(info, `/api/tasks/${original.id}/${action}`, { method: "POST", body });
-  const results = await Promise.all(["one", "two"].map(message => post("followup", { message })));
+  const results = await Promise.all(["one", "two"].map(message => post("followup", {
+    message,
+    attachments: [1, 2].map(index => ({
+      name: "_notes.txt", mime: "text/plain", data: Buffer.from(message + index).toString("base64"),
+    })),
+  })));
   for (const result of results) assert.equal(result.status, 200, result.text);
   assert.equal(launches, 1);
   const messages = readTask(fx.home, original.id).timeline.filter(item => item.kind === "message");
   assert.deepEqual(messages.map(item => item.text).sort(), ["one", "two"]);
+  for (const [index, result] of results.entries()) {
+    const sent = messages.find(item => item.id === result.json.followupEventId);
+    assert.equal(sent?.text, ["one", "two"][index]);
+  }
   assert.deepEqual(messages.map(item => item.delivery), ["resumed", "delivered"]);
+  const sent = fx.sends().find(entry => entry.target === "t8101")?.text;
+  assert.match(sent, /^\[TASK_FOLLOWUP\].*_notes.txt/s);
+  const names = new Set<string>();
+  for (const event of messages) {
+    assert.equal(event.attachments?.length, 2);
+    for (const [index, file] of event.attachments!.entries()) {
+      names.add(file.storageName);
+      const response = await fetch(`${info.url}/api/tasks/${original.id}/files/${file.storageName}`, {
+        headers: { Authorization: `Bearer ${info.token}` },
+      });
+      assert.equal(response.status, 200);
+      assert.equal(await response.text(), event.text + (index + 1));
+      const path = join(fx.home, ".herdr-bots", "runtime", "board", "tasks", original.id, "files", file.storageName);
+      assert.equal(sent.includes(path), event.delivery === "delivered");
+    }
+  }
+  assert.equal(names.size, 4);
   for (const patch of [{ status: "working" }, { status: "blocked" }, { state: null }]) {
     fx.change("t8101", patch);
     assert.equal((await post("retry")).status, 409);

@@ -289,7 +289,7 @@ test("publish modal discovers live handlers, uploads and pastes attachments and 
   await waitFor("publish modal closed after rejection", () => env.findByAttribute("data-task-publish-modal", "true") === null);
 });
 
-test("task feed filters, live SSE updates, masonry columns, split detail follow-up and close actions", async t => {
+test("task feed filters, live SSE updates, masonry columns, page attachments, follow-up and close actions", async t => {
   const fixture = await createOfflineUi(t, { viewportWidth: 1400 });
   const { env } = fixture;
   await setupHandlers(fixture);
@@ -297,7 +297,11 @@ test("task feed filters, live SSE updates, masonry columns, split detail follow-
 
   const imageTask = await createTask(fixture, {
     title: "图片任务", prompt: "检查截图", handler: "supervisor", workspace: fixture.work,
-    attachments: [{ name: "shot.png", mime: "image/png", data: PNG_BYTES.toString("base64") }],
+    attachments: [
+      { name: "shot.png", mime: "image/png", data: PNG_BYTES.toString("base64") },
+      { name: "notes.md", mime: "text/markdown", data: Buffer.from("Evidence").toString("base64") },
+      { name: "after.png", mime: "image/png", data: PNG_BYTES.toString("base64") },
+    ],
   });
   const card = await waitFor("image task arrived via SSE", () => env.findAll(
     env.root, element => element.getAttribute("data-task-card") === imageTask.id,
@@ -305,7 +309,7 @@ test("task feed filters, live SSE updates, masonry columns, split detail follow-
   assert.ok(card.querySelector("img"));
 
   const plainTask = await createTask(fixture, {
-    title: "纯文本任务", prompt: "只需要文字", handler: "supervisor", workspace: fixture.work,
+    title: "纯文本任务", prompt: "只需要文字\n".repeat(250) + "说明末尾", handler: "supervisor", workspace: fixture.work,
   });
   await waitFor("plain task card", () => env.findByAttribute("data-task-card", plainTask.id));
 
@@ -360,23 +364,30 @@ test("task feed filters, live SSE updates, masonry columns, split detail follow-
   assert.ok(columnIds.some(list => list.length > 1), "shortest-column packing fills more than one card per column when possible");
 
   env.click(env.findByAttribute("data-task-card", imageTask.id)!);
-  const detail = await waitFor("image detail modal", () => env.findByAttribute("data-task-detail-modal", "true"));
-  const splitDialog = await waitFor("split detail layout", () => env.findByAttribute("data-task-detail-layout", "split"));
-  assert.match(splitDialog.getAttribute("class") ?? "", /w-\[min\(1040px,92vw\)\]/, "split modal bounds width");
-  assert.match(splitDialog.getAttribute("class") ?? "", /h-\[min\(680px,84vh\)\]/, "split modal keeps fixed balanced height");
-  assert.match(splitDialog.getAttribute("class") ?? "", /grid-rows-\[minmax\(0,1fr\)\]/, "split modal constrains grid row height for inner scroll");
-  assert.match(splitDialog.getAttribute("class") ?? "", /max-\[900px\]:flex-col/, "split modal stacks as flex column on narrow screens");
-  assert.match(env.findByAttribute("data-task-detail-scroll", "true")?.getAttribute("class") ?? "", /min-h-0[\s\S]*flex-1[\s\S]*overflow-y-auto/, "split detail body scrolls inside bounded dialog");
-  const media = env.findByAttribute("data-task-detail-media", "true");
-  assert.ok(media, "image task uses split media and timeline layout");
-  const detailImage = env.findByAttribute("data-task-detail-image", "true")!;
-  assert.equal(detailImage.getAttribute("src"), `/api/tasks/${imageTask.id}/files/att1-shot.png`);
-  assert.ok(detail.querySelector('[data-bot-avatar="supervisor"] svg path'), "task detail renders Bloub owner avatar");
-  env.click(detailImage);
-  await waitFor("image lightbox opened", () => env.findByAttribute("data-task-image-lightbox", "true"));
+  const detail = await waitFor("image task page", () => env.findByAttribute("data-task-detail-page", "true"));
+  const scroll = env.findByAttribute("data-task-detail-scroll", "true")!;
+  assert.ok(scroll.contains(env.findByAttribute("data-task-timeline", "true")));
+  assert.equal(scroll.contains(env.findByAttribute("data-task-followup-input", "true")), false);
+  const images = scroll.querySelectorAll('[data-task-detail-image="true"]');
+  assert.equal(images.length, 2);
+  assert.equal(images[0].getAttribute("src"), `/api/tasks/${imageTask.id}/files/att1-shot.png`);
+  assert.equal(scroll.querySelector('[data-task-attachment="att2-notes.md"]')?.getAttribute("href"),
+    `/api/tasks/${imageTask.id}/files/att2-notes.md`);
+  const owner = detail.querySelector('[data-task-owner-terminal="t9911"]')!;
+  assert.ok(owner.querySelector('[data-bot-avatar="supervisor"] svg path'));
+  assert.equal(owner.getAttribute("title"), "点击查看终端 t9911");
+  assert.equal(owner.querySelector("[data-bot-avatar]")?.getAttribute("title"), "点击查看终端 t9911");
+  env.click(detail.querySelector("[data-task-handoff-open]")!);
+  await Promise.resolve();
+  assert.ok(detail.querySelector("[data-task-handoff-panel]"));
   env.fire(env.window, "keydown", { key: "Escape", bubbles: true, cancelable: true });
-  await waitFor("image lightbox closed on Escape", () => env.findByAttribute("data-task-image-lightbox", "true") === null);
-  assert.ok(env.findByAttribute("data-task-detail-modal", "true"), "Escape from lightbox keeps detail modal open");
+  await waitFor("Escape closes a newly opened handoff panel", () => !detail.querySelector("[data-task-handoff-panel]"));
+  env.click(images[1]);
+  await waitFor("second attachment enlarged", () =>
+    detail.querySelector('[role="dialog"] img')?.getAttribute("src") === `/api/tasks/${imageTask.id}/files/att3-after.png`);
+  env.fire(env.window, "keydown", { key: "Escape", bubbles: true, cancelable: true });
+  await waitFor("lightbox closed on Escape", () => detail.querySelector('[role="dialog"]') === null);
+  assert.ok(env.findByAttribute("data-task-detail-page", "true"));
   assert.match(detail.textContent, /检查截图/);
   assert.doesNotMatch(detail.textContent, /自动路由|跳过 Router|路由中/);
   assert.ok(detail.querySelector('[data-task-event="owner"]'));
@@ -396,16 +407,15 @@ test("task feed filters, live SSE updates, masonry columns, split detail follow-
   const sentLogs = fixture.fake.logs().filter((entry: any) => entry.cmd === "send-delivered");
   assert.ok(sentLogs.some((entry: any) => String(entry.text).includes("请补充说明")));
 
-  env.click(env.findByAttribute("data-task-detail-close", "true")!);
-  await waitFor("detail closed", () => env.findByAttribute("data-task-detail-modal", "true") === null);
-
-  env.click(env.findByAttribute("data-task-card", plainTask.id)!);
-  const textDetail = await waitFor("text detail modal", () => env.findByAttribute("data-task-detail-modal", "true"));
-  const textDialog = await waitFor("text-only detail layout", () => env.findByAttribute("data-task-detail-layout", "text-only"));
-  assert.match(textDialog.getAttribute("class") ?? "", /\bflex\b[\s\S]*max-h-\[84vh\][\s\S]*flex-col/, "text-only modal uses bounded flex column so tall content scrolls without clipping footer");
-  assert.doesNotMatch(textDialog.getAttribute("class") ?? "", /\bgrid\b/, "text-only modal must not use unconstrained CSS grid with max-h");
-  assert.match(env.findByAttribute("data-task-detail-scroll", "true")?.getAttribute("class") ?? "", /min-h-0[\s\S]*flex-1[\s\S]*overflow-y-auto/, "text-only detail body scrolls independently");
-  assert.equal(env.findByAttribute("data-task-detail-media", "true"), null);
+  env.click(env.findByAttribute("data-task-back", "true")!);
+  env.click(await waitFor("text card", () => env.findByAttribute("data-task-card", plainTask.id)));
+  const textDetail = await waitFor("text task page", () => env.findByAttribute("data-task-detail-page", "true"));
+  const textScroll = env.findByAttribute("data-task-detail-scroll", "true")!;
+  assert.match(textScroll.textContent, /说明末尾/);
+  assert.match(textScroll.classList.value, /min-h-0[\s\S]*flex-1[\s\S]*overflow-y-auto/);
+  assert.ok(textScroll.contains(env.findByAttribute("data-task-timeline", "true")));
+  assert.equal(textScroll.contains(env.findByAttribute("data-task-followup-submit", "true")), false);
+  assert.equal(env.findByAttribute("data-task-detail-image", "true"), null);
   env.click(env.findByAttribute("data-task-done-button", "true")!);
   await waitFor("done event in timeline", () => textDetail.querySelector('[data-task-event="done"]'));
   const closed = await api(fixture, `/api/tasks/${plainTask.id}`);
@@ -417,8 +427,48 @@ test("task feed filters, live SSE updates, masonry columns, split detail follow-
     const res = await api(fixture, `/api/tasks/${plainTask.id}`);
     return res.json.status === "working" ? res.json : null;
   });
-  env.fire(env.window, "keydown", { key: "Escape", bubbles: true, cancelable: true });
-  await waitFor("text detail closed", () => env.findByAttribute("data-task-detail-modal", "true") === null);
+  env.click(env.findByAttribute("data-task-back", "true")!);
+  await waitFor("feed restored", () => env.findByAttribute("data-task-feed", "true"));
+});
+
+test("task navigation replaces the feed, follows history and retains the filter", async t => {
+  const fixture = await createOfflineUi(t, { viewportWidth: 390 });
+  const { env } = fixture;
+  await setupHandlers(fixture);
+  const task = await createTask(fixture, { title: "导航测试", handler: "supervisor", workspace: fixture.work });
+  await openTasks(fixture);
+  env.click(env.findByAttribute("data-task-filter", "live")!);
+  const card = await waitFor("task card", () => env.findByAttribute("data-task-card", task.id));
+  env.findByAttribute("data-tasks-viewport", "true")!.scrollTop = 380;
+  env.click(card);
+  const title = await waitFor("task title", () => env.findByAttribute("data-task-detail-title", "true"));
+  assert.equal(env.window.location.hash, `#task=${task.id}`);
+  assert.ok(title.closest("main"));
+  assert.equal(title.closest('[role="dialog"]'), null);
+  assert.equal(env.findByAttribute("data-task-feed", "true"), null);
+  const header = env.findByAttribute("data-page-header", "true")!;
+  const back = header.querySelector('[data-task-back="true"]')!;
+  assert.ok(header.querySelector('[data-task-handoff-open="true"]'));
+  assert.ok(header.querySelector('[data-task-done-button="true"]'));
+  env.click(back);
+  const retained = () => env.findByAttribute("data-task-filter", "live")?.getAttribute("aria-pressed") === "true";
+  await waitFor("return to filtered task feed", retained);
+  assert.equal(env.findByAttribute("data-tasks-viewport", "true")!.scrollTop, 380);
+  assert.doesNotMatch(env.window.location.hash, /task=/);
+  const feedHash = env.window.location.hash;
+  const navigate = (hash: string) => {
+    env.window.location.hash = hash;
+    env.fire(env.window, "hashchange", {});
+  };
+  navigate(`#task=${task.id}`);
+  await waitFor("history reopens task", () => env.findByAttribute("data-task-detail-title", "true"));
+  navigate(feedHash);
+  await waitFor("history restores feed", retained);
+  navigate(`#task=${task.id}`);
+  await waitFor("detail reopened", () => env.findByAttribute("data-task-detail-page", "true"));
+  env.click(env.findByAttribute("data-nav-label", "任务")!);
+  await waitFor("sidebar restores feed", retained);
+  assert.doesNotMatch(env.window.location.hash, /task=/);
 });
 
 test("narrow viewport reflows the task feed into fewer shortest-first columns", async t => {
@@ -438,7 +488,7 @@ test("narrow viewport reflows the task feed into fewer shortest-first columns", 
   assert.equal(columns.flatMap(column => column.querySelectorAll("[data-task-card]")).length, 3);
 });
 
-test("failed task owner launch surfaces failure state on card and detail modal and recovers via retry", async t => {
+test("failed task owner launch surfaces failure state on card and detail page and recovers via retry", async t => {
   let launches = 0;
   const fixture = await createOfflineUi(t, {
     viewportWidth: 1400,

@@ -4,7 +4,7 @@ import { delimiter, dirname, join, resolve } from "node:path";
 import type { LaunchPlan } from "../types.js";
 import { buildCliCommand } from "../adapters/index.js";
 import { loadConfig, resolveSettings } from "../config/local-config.js";
-import { assertSafeAgentCwd, canonicalWorkspacePath, isInsidePath, resolveBotsPaths } from "../workspace/paths.js";
+import { assertSafeAgentCwd, canonicalWorkspacePath, isInsidePath, resolveBotsPaths, TASK_RUNS_DIR_NAME } from "../workspace/paths.js";
 import { looksLikePath, parseBotRef } from "../workspace/peers.js";
 import { getBot } from "../workspace/registry.js";
 import { resolveMember } from "../workspace/teams.js";
@@ -13,7 +13,7 @@ import { formatEffectiveSpawnLabel, isEffectiveSpawnDisabled, serializeEffective
 import { resolveRepoContext } from "../workspace/repo-docs.js";
 import { resolveLaunch } from "../config/launch.js";
 import { resolveBoardSettings } from "../config/board-config.js";
-import { validatePassthroughArgs } from "../config/passthrough.js";
+import { isSessionContinuationArg, validatePassthroughArgs } from "../config/passthrough.js";
 import { runtimeCliBinDir } from "./runtime-cli.js";
 import { baseUrlFor, detectHerdrTabId } from "../board/store/index.js";
 import { hcAvailable } from "../board/hc/cli.js";
@@ -159,6 +159,12 @@ export async function buildLaunchPlan(rawBotRef: string, options: LaunchPlanOpti
   const hasTaskEnvelope = Boolean(options.bg && (options.brief || options.task));
   const owner = options.owner ?? env.HC_TERMINAL_ID;
   const ownerLaunch = isTaskOwnerLaunch(env);
+  // A task may launch the same bot repeatedly. The terminal argv identifies its own session directory.
+  const resident = ownerLaunch && bot.taskHandler?.session === "resident";
+  if (taskId && options.bg && !team && !resident && launch.cli === "pi"
+    && !passthrough.some(arg => isSessionContinuationArg(launch.cli, arg))) {
+    sessionsDir = join(sessionsDir, TASK_RUNS_DIR_NAME, randomUUID());
+  }
   const spawnLabel = team ? (team.spawn.length ? "allowlist" : "false") : formatEffectiveSpawnLabel(settings.spawn);
   const profile = sessionProfile({
     delegated: !topLevel || Boolean(options.replyTo || (hasTaskEnvelope && owner && !ownerLaunch)),

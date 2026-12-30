@@ -81,6 +81,12 @@
 }
 ::-webkit-scrollbar-thumb:hover { background: var(--color-muted); border: 2px solid transparent; background-clip: content-box; }
 
+.task-attachment-tags {
+  scrollbar-width: none;
+  mask-image: linear-gradient(90deg, transparent, #000 var(--fade-left, 0px), #000 calc(100% - var(--fade-right, 0px)), transparent);
+}
+.task-attachment-tags::-webkit-scrollbar { display: none; }
+
 @keyframes livePulse {
   0%, 100% { opacity: 1; transform: scale(1); }
   50% { opacity: 0.42; transform: scale(0.84); }

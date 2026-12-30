@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { TaskHandlerSession } from "../shared/task-handlers.js";
 import {
   activeTaskWorkers, currentTaskOwner, isTaskId,
-  type TaskDeliveryState, type TaskOwnerEvent, type TaskOwnerRole, type TaskRecord, type TaskRole, type TaskStatus,
+  type TaskDeliveryState, type TaskMessageAttachment, type TaskOwnerEvent, type TaskOwnerRole, type TaskRecord, type TaskRole, type TaskStatus,
   type TaskTimelineEvent, type TaskWorkerRole,
 } from "../shared/tasks.js";
 import { validateTaskRecord } from "../shared/task-validation.js";
@@ -134,11 +134,13 @@ export function appendTaskTimeline(home: string, task: TaskRecord, event: TaskTi
 export { appendTaskTimeline as appendTaskEvent };
 
 export function addUserFollowup(
-  task: TaskRecord, text: string, { delivery, error }: { delivery: TaskDeliveryState; error?: string },
+  task: TaskRecord, text: string,
+  { delivery, error, attachments }: { delivery: TaskDeliveryState; error?: string; attachments?: readonly TaskMessageAttachment[] },
 ): { task: TaskRecord; eventId: string } {
   const event: TaskTimelineEvent = {
     id: newEventId(), taskId: task.id, at: nowIso(), kind: "message", channel: "user", text,
     delivery, epoch: task.ownerEpoch, ...(error ? { error } : {}),
+    ...(attachments?.length ? { attachments } : {}),
   };
   return { task: withEvent(task, event), eventId: event.id };
 }
@@ -295,11 +297,26 @@ export function replyTaskRecord(input: ReplyInput): TaskRecord {
   return commitTask(input.home, input.task, task => applyTaskReply(task, input));
 }
 
+function taskReplyText(task: TaskRecord, value: string): string {
+  if (task.status === "done") throw new TaskStoreError("Task is already done", 409, "done");
+  const text = value.trim();
+  if (!text || text.length > 20000 || text.includes("\0")) throw new TaskStoreError("Invalid task reply", 400);
+  return text;
+}
+
+export function addOwnerMessage(task: TaskRecord, message: string): TaskRecord {
+  const text = taskReplyText(task, message);
+  const { epoch, name, terminalId } = currentTaskOwner(task);
+  if (!terminalId) throw new TaskStoreError("Missing owner terminal", 403, "forbidden");
+  return withEvent(task, {
+    id: newEventId(), taskId: task.id, at: nowIso(), kind: "message", channel: "owner",
+    text, epoch, name, terminalId,
+  });
+}
+
 export function applyTaskReply(task: TaskRecord, input: Omit<ReplyInput, "task" | "home">): TaskRecord {
   const { outcome } = input;
-  if (task.status === "done") throw new TaskStoreError("Task is already done", 409, "done");
-  const text = input.text.trim();
-  if (!text || text.length > 20000 || text.includes("\0")) throw new TaskStoreError("Invalid task reply", 400);
+  const text = taskReplyText(task, input.text);
   const event: TaskTimelineEvent = {
     id: newEventId(), taskId: task.id, at: nowIso(), kind: "reply",
     outcome, text, epoch: task.ownerEpoch, name: input.actorName,
@@ -365,13 +382,15 @@ export function appendTaskAskEvent(home: string, task: TaskRecord, itemId: strin
   return commitTask(home, task, current => openTaskAsk(current, itemId, itemHome));
 }
 
-export function openTaskAsk(task: TaskRecord, itemId: string, itemHome?: string): TaskRecord {
+export function openTaskAsk(
+  task: TaskRecord, itemId: string, source?: string | { home: string; askerId: string },
+): TaskRecord {
   if (task.status === "done") throw new TaskStoreError("Task is already done", 409, "done");
   if (task.timeline.some(event => event.kind === "ask" && event.itemId === itemId)) return task;
   const event: TaskTimelineEvent = {
     id: newEventId(), taskId: task.id, at: nowIso(), kind: "ask", itemId, status: "open",
     previousStatus: task.status,
-    ...(itemHome ? { home: itemHome } : {}),
+    ...(typeof source === "string" ? { home: source } : source),
   };
   return transitionStatus(task, "waiting", [event]);
 }

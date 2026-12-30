@@ -174,7 +174,7 @@ export abstract class BoardServerTaskRoutes extends BoardServerWorkspaceRoutes {
       return true;
     }
     if (segments.length === 1 && ["handoff", "reply", "done", "followup", "retry"].includes(first) && method === "POST") {
-      const body = await readJsonBody(req);
+      const body = await readJsonBody(req, first === "followup" ? TASK_CREATE_BODY_LIMIT : undefined);
       const updated = await this.applyTaskAction(context, first, requireTaskId(body.taskId), body);
       this.syncActiveWork(true, updated);
       sendJson(res, 200, updated);
@@ -187,7 +187,9 @@ export abstract class BoardServerTaskRoutes extends BoardServerWorkspaceRoutes {
       }
       const name = taskAttachmentNameFromPath(segments[2] ?? "");
       const task = readTask(this.home, first);
-      if (!task.files.includes(name)) throw new TaskStoreError("Attachment not found", 404);
+      if (!task.files.includes(name) && !task.timeline.some(event =>
+        event.kind === "message" && event.channel === "user" && event.attachments?.some(file => file.storageName === name)
+      )) throw new TaskStoreError("Attachment not found", 404);
       const stored = readStoredTaskAttachment(this.home, first, name);
       const headers: Record<string, string> = {
         "Content-Type": stored.mime.startsWith("text/") ? `${stored.mime}; charset=utf-8` : stored.mime,
@@ -222,7 +224,7 @@ export abstract class BoardServerTaskRoutes extends BoardServerWorkspaceRoutes {
         sendJson(res, 405, { error: "method not allowed" });
         return true;
       }
-      const body = await readJsonBody(req);
+      const body = await readJsonBody(req, action === "followup" ? TASK_CREATE_BODY_LIMIT : undefined);
       const updated = await this.applyTaskAction(context, action, first, body);
       this.syncActiveWork(true, updated);
       sendJson(res, 200, updated);
@@ -308,6 +310,14 @@ export abstract class BoardServerTaskRoutes extends BoardServerWorkspaceRoutes {
       });
     }
     if (action === "reply") {
+      if (body.message !== undefined) {
+        if (body.result !== undefined || body.blocked !== undefined || body.text !== undefined) {
+          throw new TaskStoreError("Choose only one of message, result or blocked", 400);
+        }
+        const message = stringField(body, "message");
+        if (!message) throw new TaskStoreError("Expected message text", 400);
+        return replyTaskEntryAsync(context, { taskId, outcome: "message", text: message, actor });
+      }
       const blocked = body.blocked;
       const result = body.result;
       if (blocked !== undefined && result !== undefined) {
@@ -315,7 +325,7 @@ export abstract class BoardServerTaskRoutes extends BoardServerWorkspaceRoutes {
       }
       const text = typeof blocked === "string" ? blocked
         : typeof result === "string" ? result
-          : stringField(body, "text") ?? stringField(body, "message");
+          : stringField(body, "text");
       if (!text?.trim()) throw new TaskStoreError("Expected reply result or blocked text", 400);
       return replyTaskEntryAsync(context, {
         taskId,
@@ -332,7 +342,6 @@ export abstract class BoardServerTaskRoutes extends BoardServerWorkspaceRoutes {
       return retryTaskOwnerEntry(context, { taskId, actor });
     }
     const message = stringField(body, "message") ?? stringField(body, "text");
-    if (!message?.trim()) throw new TaskStoreError("Expected follow-up message", 400);
-    return followupTaskEntry(context, { taskId, message, actor });
+    return followupTaskEntry(context, { taskId, message: message ?? "", actor, attachments: parseAttachmentUploads(body.attachments) });
   }
 }

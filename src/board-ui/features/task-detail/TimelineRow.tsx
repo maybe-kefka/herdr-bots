@@ -1,4 +1,7 @@
 import type { TaskRecord, TaskTimelineEvent } from "../../entities/task/types.js";
+import { relativeTime } from "../../shared/lib/text.js";
+import { BotAvatar } from "../../shared/ui/BotAvatar.js";
+import { MessageAttachments } from "./TaskAttachments.js";
 import { describeTimelineEvent } from "./model.js";
 
 const ROW_BASE = "relative flex gap-2.5 text-[13px]";
@@ -30,6 +33,30 @@ export function TimelineRow({
 }) {
   const view = describeTimelineEvent(event, task);
   if (!view) return null;
+  if (view.tone === "owner-message") {
+    const { terminalId } = view;
+    const hint = terminalId ? `点击查看终端 ${terminalId}` : undefined;
+    return (
+      <div class="flex min-w-0 flex-col gap-1 text-[13px]" data-task-event={view.kind}>
+        <div class="flex flex-wrap items-center gap-2 text-[12px] text-muted">
+          <button
+            type="button"
+            class={`${AUTHOR_BTN} group inline-flex min-w-0 items-center gap-2 rounded-full`}
+            title={hint}
+            disabled={!terminalId}
+            onClick={() => onOpenTerminal(terminalId)}
+          >
+            <BotAvatar name={view.title} size={28} label={hint} class="rounded-full group-enabled:group-hover:ring-2 group-hover:ring-accent/40" />
+            <span class="truncate">{view.title}</span>
+            {terminalId ? <code class="font-mono text-[11px] font-normal text-muted">{terminalId}</code> : null}
+          </button>
+          <span class="rounded-pill border border-hairline bg-subtle px-1.5 text-[11px]">Owner 回复</span>
+          <time class="ml-auto text-[11px]" dateTime={event.at}>{relativeTime(event.at)}</time>
+        </div>
+        <p class="m-0 pl-9 leading-relaxed whitespace-pre-wrap text-ink [overflow-wrap:anywhere]">{view.text}</p>
+      </div>
+    );
+  }
   if (view.tone === "event") {
     return (
       <div class={`${ROW_BASE} ${EVENT_ROW}`} data-task-event={view.kind}>
@@ -41,7 +68,7 @@ export function TimelineRow({
             <button
               type="button"
               class={AUTHOR_BTN}
-              title={`打开终端 ${view.terminalId}`}
+              title={`点击查看终端 ${view.terminalId}`}
               onClick={() => onOpenTerminal(view.terminalId)}
             >
               {view.title}
@@ -63,7 +90,7 @@ export function TimelineRow({
             <button
               type="button"
               class={AUTHOR_BTN}
-              title={`打开终端 ${view.terminalId}`}
+              title={`点击查看终端 ${view.terminalId}`}
               onClick={() => onOpenTerminal(view.terminalId)}
             >
               {view.title}
@@ -72,6 +99,8 @@ export function TimelineRow({
           {view.meta ? <span class="font-mono text-[11px]">{view.meta}</span> : null}
         </div>
         {view.text ? <p class="m-0 whitespace-pre-wrap break-words text-[13px] leading-[1.55]">{view.text}</p> : null}
+        {event.kind === "message" && event.channel === "user" && event.attachments?.length
+          ? <MessageAttachments event={event} /> : null}
       </div>
     </div>
   );

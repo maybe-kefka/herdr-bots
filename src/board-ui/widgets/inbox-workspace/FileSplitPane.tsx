@@ -3,7 +3,7 @@ import { BTN_BASE, BTN_DEFAULT, BTN_GHOST, BTN_SM, EMPTY_STATE } from "../../sha
 import { Icon } from "../../shared/ui/Icon.js";
 import { MarkdownView } from "../../shared/ui/MarkdownView.js";
 import { formatFileBytes } from "../../shared/lib/file.js";
-import { ImageLightbox } from "../../features/artifact-preview/ImageLightbox.js";
+import { ImageLightbox } from "../../shared/ui/ImageLightbox.js";
 import type { SplitFile } from "../../entities/ask-item/types.js";
 
 export function FileSplitPane({ file, onClose }: { file: SplitFile; onClose: () => void }) {

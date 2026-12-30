@@ -2,7 +2,7 @@ import { BTN_BASE, BTN_DEFAULT, BTN_SM, EMPTY_STATE } from "../../shared/ui/clas
 import { Icon } from "../../shared/ui/Icon.js";
 import { transcriptMetaParts } from "./model.js";
 import { TranscriptEntryView } from "./TranscriptEntryView.js";
-import type { TerminalTranscript } from "./types.js";
+import type { TerminalTranscript } from "../../entities/terminal/transcript.js";
 
 const META_CHIP = "inline-flex items-center rounded-[5px] border border-hairline bg-surface px-[7px] py-[2px]";
 

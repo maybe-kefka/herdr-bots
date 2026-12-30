@@ -1,5 +1,5 @@
 import { formatCostUsd, formatDurationMs, formatTokenCount } from "../../shared/lib/text.js";
-import type { TerminalTranscript, TranscriptToolEntry } from "./types.js";
+import type { TerminalTranscript, TranscriptToolEntry } from "../../entities/terminal/transcript.js";
 
 export function transcriptMetaParts(transcript: TerminalTranscript): string[] {
   const parts: string[] = [];

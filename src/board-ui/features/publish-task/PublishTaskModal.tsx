@@ -9,9 +9,8 @@ import {
 import { loadUiPreference, saveUiPreference } from "../../shared/lib/ui-persistence.js";
 import { handlerKey } from "../../entities/task/model.js";
 import type { TaskHandlerEntry, TaskRecord } from "../../entities/task/types.js";
-import { AttachmentPicker } from "./AttachmentPicker.js";
+import { RichTaskComposer, useTaskComposer } from "../../shared/ui/RichTaskComposer.js";
 import { HandlerPicker } from "./HandlerPicker.js";
-import { clipboardFiles, stageAttachmentFiles, type StagedAttachment, type UploadFileLike } from "./model.js";
 
 const BACKDROP = "fixed inset-0 z-[60] flex items-center justify-center bg-[rgba(15,23,42,0.38)] p-4";
 const CARD = "relative z-[61] flex max-h-[88vh] w-[min(620px,94vw)] flex-col overflow-hidden rounded-[14px] border border-hairline bg-surface shadow-float";
@@ -34,8 +33,7 @@ export function PublishTaskModal({
   const [catalogError, setCatalogError] = useState<string | null>(null);
   const [selectedHandler, setSelectedHandler] = useState<TaskHandlerEntry | null>(null);
   const [title, setTitle] = useState("");
-  const [prompt, setPrompt] = useState("");
-  const [staged, setStaged] = useState<StagedAttachment[]>([]);
+  const draft = useTaskComposer();
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -71,26 +69,10 @@ export function PublishTaskModal({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [onClose]);
 
-  const addFiles = (files: UploadFileLike[]) => {
-    if (files.length === 0) return;
-    void stageAttachmentFiles(files, staged).then(result => {
-      if (result.added.length > 0) {
-        setStaged(current => [...current, ...result.added]);
-      }
-      setError(result.error);
-    });
-  };
-
-  const handlePromptPaste = (event: ClipboardEvent) => {
-    if (event.defaultPrevented) return;
-    const files = clipboardFiles(event.clipboardData);
-    if (files.length === 0) return;
-    event.preventDefault();
-    addFiles(files);
-  };
+  const canSubmit = !submitting && !draft.reading && !catalogLoading && !!selectedHandler;
 
   const submit = async () => {
-    if (submitting || catalogLoading || !selectedHandler) return;
+    if (!canSubmit) return;
     const trimmedTitle = title.trim();
     if (!trimmedTitle) {
       setError("请填写任务标题");
@@ -101,12 +83,10 @@ export function PublishTaskModal({
     try {
       const task = await createBoardTask({
         title: trimmedTitle,
-        prompt: prompt.trim(),
+        prompt: draft.text.trim(),
         handler: selectedHandler.name,
         workspace: selectedHandler.workspace,
-        ...(staged.length > 0
-          ? { attachments: staged.map(attachment => ({ name: attachment.name, mime: attachment.mime, data: attachment.data })) }
-          : {}),
+        ...(draft.attachments.length ? { attachments: draft.attachments } : {}),
       });
       saveUiPreference(LAST_HANDLER, handlerKey(selectedHandler));
       onCreated(task);
@@ -141,7 +121,7 @@ export function PublishTaskModal({
           </button>
         </header>
         <div class="min-h-0 flex-1 overflow-y-auto px-5 py-4">
-          <fieldset disabled={submitting} class="m-0 flex flex-col gap-3.5 border-0 p-0">
+          <fieldset disabled={submitting} class="m-0 flex min-w-0 flex-col gap-3.5 border-0 p-0">
           <HandlerPicker
             catalog={catalog}
             loading={catalogLoading}
@@ -164,23 +144,10 @@ export function PublishTaskModal({
               onInput={event => setTitle(event.currentTarget.value)}
             />
           </label>
-          <label class={FIELD_LABEL}>
-            <span>任务说明</span>
-            <textarea
-              data-task-prompt-input="true"
-              class={`${INPUT_CLASS} min-h-[84px] max-h-[240px] resize-y`}
-              rows={3}
-              value={prompt}
-              placeholder="补充背景、验收标准或需要查看的内容…（可直接 Ctrl+V 粘贴截图）"
-              onInput={event => setPrompt(event.currentTarget.value)}
-              onPaste={handlePromptPaste}
-            />
-          </label>
-          <AttachmentPicker
-            attachments={staged}
-            onAddFiles={addFiles}
-            onRemove={id => setStaged(current => current.filter(attachment => attachment.id !== id))}
-          />
+          <div class="flex min-w-0 flex-col gap-1">
+            <label class={FIELD_LABEL} for="task-prompt">任务说明</label>
+            <RichTaskComposer draft={draft} disabled={submitting} />
+          </div>
           {error ? (
             <p
               class="m-0 rounded-sm border border-danger-border bg-danger-soft px-3 py-2 text-[12px] text-danger"
@@ -198,7 +165,7 @@ export function PublishTaskModal({
             type="button"
             class={`${BTN_BASE} ${BTN_SM} ${BTN_PRIMARY}`}
             data-task-publish-submit="true"
-            disabled={submitting || catalogLoading || !selectedHandler}
+            disabled={!canSubmit}
             onClick={() => { void submit(); }}
           >
             {submitting ? "发布中…" : "发布任务"}

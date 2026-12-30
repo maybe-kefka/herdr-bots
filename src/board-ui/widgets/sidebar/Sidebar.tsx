@@ -43,6 +43,7 @@ const INBOX_ITEMS: Array<{ key: "inbox" | "failed" | "archived" | "all"; label: 
 ];
 
 export function Sidebar({
+  compact = false,
   lifecycle,
   clockNow,
   view,
@@ -62,6 +63,7 @@ export function Sidebar({
   onRemoveWorkspace,
   onOpenSessionTerminal,
 }: {
+  compact?: boolean;
   lifecycle: BoardLifecycle;
   clockNow: number;
   view: BoardView;
@@ -84,6 +86,8 @@ export function Sidebar({
   const badge = connectionBadgeInfo(lifecycle, clockNow);
   const navClass = (active: boolean) => `${NAV_BTN_BASE} ${active ? NAV_BTN_ACTIVE : NAV_BTN_IDLE}`;
   const subClass = (active: boolean) => `${ACC_SUB} ${active ? "bg-surface font-semibold text-ink shadow-[0_1px_2px_rgba(17,22,31,0.05),0_0_0_1px_var(--color-hairline)]" : NAV_BTN_IDLE}`;
+  const [menuOpen, setMenuOpen] = useState(false);
+  const sidebarRef = useRef<HTMLElement>(null);
   const [inboxOpen, setInboxOpen] = useState(true);
   const [workspacesOpen, setWorkspacesOpen] = useState(true);
   const [addingWorkspace, setAddingWorkspace] = useState(false);
@@ -94,6 +98,23 @@ export function Sidebar({
     popoverOpenRef.current = next;
     setPopoverOpen(next);
   };
+
+  useEffect(() => {
+    if (!compact) setMenuOpen(false);
+    if (!compact || !menuOpen) return;
+    const dismissOutside = (event: PointerEvent) => {
+      if (!sidebarRef.current?.contains(event.target as Node)) setMenuOpen(false);
+    };
+    const dismissEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMenuOpen(false);
+    };
+    document.addEventListener("pointerdown", dismissOutside);
+    window.addEventListener("keydown", dismissEscape);
+    return () => {
+      document.removeEventListener("pointerdown", dismissOutside);
+      window.removeEventListener("keydown", dismissEscape);
+    };
+  }, [compact, menuOpen]);
 
   useEffect(() => {
     const onPointerDown = (event: PointerEvent) => {
@@ -119,8 +140,22 @@ export function Sidebar({
   }, []);
 
   return (
-    <aside class="flex min-h-0 flex-col border-r border-hairline bg-subtle max-[820px]:min-w-0 max-[820px]:border-r-0 max-[820px]:border-b max-[820px]:border-hairline" aria-label="导航与工作区">
+    <aside ref={sidebarRef} class="relative flex min-h-0 flex-col border-r border-hairline bg-subtle max-[820px]:min-w-0 max-[820px]:border-r-0 max-[820px]:border-b max-[820px]:border-hairline" aria-label="导航与工作区">
       <div class="flex h-[52px] shrink-0 items-center gap-[7px] border-b border-hairline pr-4 pl-5 max-[1180px]:gap-[5px] max-[1180px]:pr-2.5 max-[1180px]:pl-[14px]">
+        {compact ? (
+          <button
+            type="button"
+            class="hidden h-8 w-8 cursor-pointer items-center justify-center rounded-sm border-0 bg-transparent text-ink hover:bg-inset max-[820px]:inline-flex"
+            aria-label="切换导航"
+            aria-expanded={menuOpen}
+            aria-controls="board-navigation"
+            onClick={() => setMenuOpen(open => !open)}
+          >
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+              <path d="M1 3h14M1 8h14M1 13h14" />
+            </svg>
+          </button>
+        ) : null}
         <svg class="block shrink-0" width="22" height="22" viewBox="0 0 22 22" fill="none" aria-hidden="true">
           <rect width="22" height="22" rx="6" fill="#1e293b" />
           <rect x="5" y="6" width="3" height="10" rx="1" fill="#ffffff" fill-opacity="0.94" />
@@ -167,7 +202,14 @@ export function Sidebar({
           ) : null}
         </div>
       </div>
-      <div class="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-2.5 pt-3 pb-16 max-[820px]:gap-2 max-[820px]:px-3 max-[820px]:pt-2.5 max-[820px]:pb-[14px]">
+      <div
+        id="board-navigation"
+        class={`flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-2.5 pt-3 pb-16 max-[820px]:gap-2 max-[820px]:px-3 max-[820px]:pt-2.5 max-[820px]:pb-[14px] ${compact
+          ? menuOpen
+            ? "max-[820px]:absolute max-[820px]:top-full max-[820px]:z-30 max-[820px]:max-h-[calc(100dvh-54px)] max-[820px]:w-[220px] max-[820px]:rounded-br-xl max-[820px]:bg-subtle max-[820px]:shadow-float"
+            : "max-[820px]:hidden"
+          : ""}`}
+      >
         <nav class="flex flex-col gap-0.5" aria-label="视图切换">
           <button type="button" data-nav-label="任务" class={navClass(view === "tasks")} onClick={() => onSelectView("tasks")}>
             <span class={NAV_LEFT}><Icon name="layers" size={14} /><span>任务</span></span>

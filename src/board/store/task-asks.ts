@@ -46,22 +46,22 @@ export function createTaskAskEntry(
 ): { item: BoardItem; task: TaskRecord } {
   if (!isTaskId(input.taskId)) throw new TaskStoreError(`Invalid task id "${String(input.taskId)}"`, 400);
   const { task, value: item } = commitTaskWithResult(context.home, input.taskId, current => {
-    const value = createAskItem(context, input, current);
-    return { task: openTaskAsk(current, value.id, value.home), value };
+    const { item, askerId } = createAskItem(context, input, current);
+    return { task: openTaskAsk(current, item.id, { home: item.home, askerId }), value: item };
   }, held);
   return { item, task };
 }
 
 function createAskItem(
   context: TaskAskServiceContext, input: CreateTaskAskEntryInput, task: TaskRecord,
-): BoardItem {
+): { item: BoardItem; askerId: string } {
   const decision = checkTaskPermission(task, input.actor, "ask");
   if (!decision.ok) {
     throw new TaskStoreError(decision.error ?? "Task ask permission denied", decision.code === "done" ? 409 : 403, decision.code);
   }
   const asker = decision.worker ?? currentTaskOwner(task);
   try {
-    return createBoardItem({
+    const item = createBoardItem({
       home: context.home,
       title: input.title,
       summary: input.summary ?? "",
@@ -74,6 +74,7 @@ function createAskItem(
       cwd: context.home,
       env: askerMetadataEnv(context.env, asker.name),
     });
+    return { item, askerId: asker.id };
   } catch (error) {
     throw new TaskStoreError(error instanceof Error ? error.message : String(error), 400);
   }

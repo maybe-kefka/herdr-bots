@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { boardItemFile, createBoardItem } from "../dist/board/store/index.js";
+import { boardItemFile, createBoardItem, createTaskRecord } from "../dist/board/store/index.js";
 import { createBoardServer, type BoardServerController } from "../dist/board/server/index.js";
 import { setupHome } from "../dist/runner/index.js";
 import { installFakeHc } from "./support/fake-hc.mjs";
@@ -93,6 +93,37 @@ async function livenessInfo(info: { url: string; token: string }): Promise<Recor
   return await response.json() as Record<string, any>;
 }
 
+test("resident owner receives one reminder per silent assignment across board restarts, even with a live child", async t => {
+  const fx = fixture(t);
+  fx.seed([
+    fx.terminal("t-owner", { labels: { kind: "agent" } }),
+    fx.terminal("t-worker", { labels: { kind: "agent", owner: "t-owner" } }),
+  ]);
+  for (const id of ["task-a", "task-b"]) {
+    createTaskRecord({
+      id, home: fx.home, title: id, workspace: fx.home, cwd: fx.home, source: "board",
+      owner: { name: "supervisor", workspace: fx.home, terminalId: "t-owner", session: "resident" },
+    });
+  }
+  const options = { home: fx.home, env: fx.env, livenessIdleDebounceMs: 60, livenessCheckIntervalMs: 15 };
+  const first = await startBoard(t, options);
+  await waitUntil(() => fx.delivered().length, count => count === 2, "two silent assignments");
+  for (const id of ["task-a", "task-b"]) {
+    const notice = fx.delivered().find(entry => entry.text.includes(`task_id=${id}`));
+    assert.equal(notice?.target, "t-owner");
+    assert.match(notice!.text, /^\[HARNESS_NUDGE\].*接手/);
+    assert.ok(notice!.text.includes(`bots task reply --task-id ${id} --message`));
+  }
+  await waitUntil(() => livenessInfo(first.info), data =>
+    data.ownerTasks?.filter((entry: FakeTerminal) => entry.state === "nudged").length === 2, "confirmed owner nudges");
+  await first.controller.stop();
+  const second = await startBoard(t, options);
+  await waitUntil(() => livenessInfo(second.info), data =>
+    data.ownerTasks?.filter((entry: FakeTerminal) => entry.state === "nudged").length === 2, "persisted owner nudges");
+  await new Promise(resolvePromise => setTimeout(resolvePromise, 200));
+  assert.equal(fx.sendAttempts("t-owner"), 2);
+});
+
 test("liveness options default on, support disabling and stop cleanup", async t => {
   const fx = fixture(t);
   fx.seed([
@@ -104,6 +135,7 @@ test("liveness options default on, support disabling and stop cleanup", async t 
   const defaultInfo = await livenessInfo(defaults.info);
   assert.equal(defaultInfo.enabled, true);
   assert.equal(defaultInfo.idleDebounceMs, 5000);
+  assert.equal(defaultInfo.ownerIdleDebounceMs, 9000);
   assert.equal(defaultInfo.checkIntervalMs, 1000);
   await defaults.controller.stop();
 

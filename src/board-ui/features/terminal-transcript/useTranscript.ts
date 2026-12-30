@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { fetchTerminalTranscript } from "../../shared/api/endpoints.js";
 import type { TerminalView } from "../../entities/terminal/types.js";
-import type { TerminalTranscript } from "./types.js";
+import type { TerminalTranscript } from "../../entities/terminal/transcript.js";
 
 export function useTranscript({
   terminal,

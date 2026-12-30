@@ -1,5 +1,8 @@
 // 任务记录的运行时校验（判别联合、assertNever 与状态不变量）。
 import {
+  inferTaskAttachmentMime, isStoredTaskAttachmentName, MAX_TASK_ATTACHMENTS, validateTaskAttachmentMeta,
+} from "./task-attachments.js";
+import {
   assertTaskEventNever, isTaskId, isTaskStatus, TaskValidationError,
   type TaskDeliveryState, type TaskEventKind, type TaskMessageEvent, type TaskOwnerEventAction,
   type TaskOwnerRole, type TaskRecord, type TaskRole, type TaskTimelineEvent, type TaskWorkerRole,
@@ -150,6 +153,21 @@ function validateRole(raw: unknown, index: number): TaskRole {
   };
 }
 
+function messageAttachments(raw: unknown, label: string) {
+  if (!Array.isArray(raw) || raw.length > MAX_TASK_ATTACHMENTS) {
+    throw new TaskValidationError(`${label}.attachments: invalid attachment list`);
+  }
+  return raw.map(item => {
+    if (!isRecord(item)) throw new TaskValidationError(`${label}.attachments: expected an object`);
+    const storageName = requireString(item, "storageName", label);
+    const meta = validateTaskAttachmentMeta(item.name, inferTaskAttachmentMime(storageName));
+    if (!isStoredTaskAttachmentName(storageName) || !meta.ok) {
+      throw new TaskValidationError(`${label}.attachments: invalid attachment`);
+    }
+    return { name: meta.name, storageName };
+  });
+}
+
 function validateEvent(raw: unknown, taskId: string, index: number): TaskTimelineEvent {
   if (!isRecord(raw)) throw new TaskValidationError(`timeline[${index}]: expected an object`);
   const label = `timeline[${index}]`;
@@ -200,12 +218,16 @@ function validateEvent(raw: unknown, taskId: string, index: number): TaskTimelin
       if (!isOneOf(channel, MESSAGE_CHANNELS)) throw new TaskValidationError(`${label}.channel: unsupported channel`);
       const text = raw.text;
       if (typeof text !== "string") throw new TaskValidationError(`${label}.text: expected a string`);
+      const name = optionalString(raw, "name", label);
       const terminalId = optionalString(raw, "terminalId", label);
       const epoch = optionalPositiveInteger(raw, "epoch", label);
       const workerId = optionalText(raw, "workerId");
       const error = optionalText(raw, "error");
       return {
         ...base, kind, channel, text,
+        ...(channel === "user" && raw.attachments !== undefined
+          ? { attachments: messageAttachments(raw.attachments, label) } : {}),
+        ...(name !== undefined ? { name } : {}),
         ...deliveryFields(raw, label),
         ...(terminalId !== undefined ? { terminalId } : {}),
         ...(epoch !== undefined ? { epoch } : {}),
@@ -267,9 +289,11 @@ function validateEvent(raw: unknown, taskId: string, index: number): TaskTimelin
         throw new TaskValidationError(`${label}.previousStatus: expected a task status`);
       }
       const home = optionalText(raw, "home");
+      const askerId = optionalString(raw, "askerId", label);
       return {
         ...base, kind, itemId: requireString(raw, "itemId", label),
         ...(home !== undefined ? { home } : {}),
+        ...(askerId !== undefined ? { askerId } : {}),
         ...(status !== undefined ? { status } : {}),
         ...(previousStatus !== undefined ? { previousStatus } : {}),
       };

@@ -100,7 +100,7 @@ export interface HcProbeOptions extends HcExecOptions {
 
 const TERMINAL_ADDRESS = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/;
 
-async function hcGetTerminalAsync(id: string, options: AsyncHcOptions) {
+export async function hcGetTerminalAsync(id: string, options: AsyncHcOptions) {
   if (!TERMINAL_ADDRESS.test(id)) return null;
   const { result } = parseHcCliResult(await hcRunAsync(["get", id, "--json"], options));
   return isRecordValue(result) ? result : null;

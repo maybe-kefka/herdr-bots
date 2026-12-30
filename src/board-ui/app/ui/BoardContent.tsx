@@ -1,3 +1,4 @@
+import { useRef } from "preact/hooks";
 import type { ArtifactView as Artifact } from "../../entities/artifact/types.js";
 import type { TaskFilter, TaskRecord } from "../../entities/task/types.js";
 import type { BoardItem, BoardView, SplitFile, WorkspaceTab } from "../../entities/ask-item/types.js";
@@ -10,6 +11,7 @@ import { ArtifactsWorkspace } from "../../widgets/artifacts-workspace/ArtifactsW
 import { InboxWorkspace } from "../../widgets/inbox-workspace/InboxWorkspace.js";
 import { TasksWorkspace } from "../../widgets/tasks-workspace/TasksWorkspace.js";
 import { TerminalKanban } from "../../widgets/terminal-kanban/TerminalKanban.js";
+import { TaskDetailPage } from "./TaskDetailPage.js";
 import { WorkspacePage } from "./WorkspacePage.js";
 
 export interface BoardContentProps {
@@ -17,7 +19,10 @@ export interface BoardContentProps {
   listHeading: string;
   artifacts: Artifact[];
   tasks: TaskRecord[];
+  selectedTask: TaskRecord | undefined;
+  staleBuild: boolean;
   items: BoardItem[];
+  onItemUpdated: (item: BoardItem) => void;
   listItems: BoardItem[];
   selected: BoardItem | null;
   selectedKey: string | null;
@@ -36,6 +41,7 @@ export interface BoardContentProps {
   kanbanMode: "tree" | "columns" | "runs";
   onKanbanModeChange: (mode: "tree" | "columns" | "runs") => void;
   taskFilter: TaskFilter;
+  onSelectTask: (id: string | null) => void;
   onTaskFilterChange: (next: TaskFilter) => void;
   taskPublishOpen: boolean;
   onTaskPublishOpenChange: (open: boolean) => void;
@@ -68,27 +74,41 @@ export interface BoardContentProps {
   onJumpItem: (id: string) => void;
   onToast: (message: string, kind?: "ok" | "error") => void;
   onTaskUpdated: (task: TaskRecord) => TaskRecord;
-  onItemUpdated: (item: BoardItem) => void;
   onRefreshTerminals: () => Promise<void>;
   onTerminalsCleaned: (ids: string[]) => void;
 }
 
 export function BoardContent(props: BoardContentProps) {
   const { view } = props;
+  const taskScroll = useRef({ feed: 0, window: 0 });
+  if (view === "tasks" && props.selectedTask) {
+    return (
+      <TaskDetailPage
+        key={props.selectedTask.id}
+        task={props.selectedTask}
+        items={props.items}
+        staleBuild={props.staleBuild}
+        sseConnected={props.sseConnected}
+        onBack={() => props.onSelectTask(null)}
+        onTaskUpdated={props.onTaskUpdated}
+        onItemUpdated={props.onItemUpdated}
+        onOpenTerminal={props.onOpenTerminal}
+        onToast={props.onToast}
+      />
+    );
+  }
   if (view === "tasks") {
     return (
       <TasksWorkspace
         tasks={props.tasks}
-        items={props.items}
-        sseConnected={props.sseConnected}
+        scrollPosition={taskScroll.current}
+        onSelectTask={props.onSelectTask}
         filter={props.taskFilter}
         onFilterChange={props.onTaskFilterChange}
         publishOpen={props.taskPublishOpen}
         onPublishOpenChange={props.onTaskPublishOpenChange}
         hideHeader={true}
         onTaskUpdated={props.onTaskUpdated}
-        onItemUpdated={props.onItemUpdated}
-        onOpenTerminal={props.onOpenTerminal}
         onToast={props.onToast}
       />
     );

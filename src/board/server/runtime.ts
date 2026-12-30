@@ -4,6 +4,7 @@ import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { atomicWriteJson, baseUrlFor, isRecord, readBoardServerInfo } from "../store/index.js";
 import { HcFramedClient, type HcEventNotification, type HcEventSnapshot } from "../hc/index.js";
 import { sendJson, sendText, serveAsset, tokenEquals } from "./http.js";
+import { DEFAULT_OWNER_IDLE_DEBOUNCE_MS } from "./liveness-owner.js";
 import { BoardServerTerminalStreamRoutes } from "./routes-stream.js";
 import type { BoardServerController, CreateBoardServerOptions } from "./types.js";
 import type { BoardServerInfo } from "../store/types.js";
@@ -25,6 +26,7 @@ export class BoardServerRuntime extends BoardServerTerminalStreamRoutes implemen
     this.livenessEngine = new BoardLivenessEngine({
       env: this.env,
       idleDebounceMs: durationOption(opts.livenessIdleDebounceMs, DEFAULT_LIVENESS_IDLE_DEBOUNCE_MS, 0),
+      ownerIdleDebounceMs: durationOption(opts.livenessIdleDebounceMs, DEFAULT_OWNER_IDLE_DEBOUNCE_MS, 0),
       checkIntervalMs: durationOption(opts.livenessCheckIntervalMs, DEFAULT_LIVENESS_CHECK_INTERVAL_MS, 1),
       getWorkspaces: () => this.workspaces,
       getTerminals: () => this.collectLivenessTerminals(),

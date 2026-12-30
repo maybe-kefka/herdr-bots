@@ -35,6 +35,7 @@ const RESOLVED_PACKAGE = resolveAssetsRoot();
 export const PACKAGE_ROOT = RESOLVED_PACKAGE.packageRoot;
 export const ASSETS_DIR = RESOLVED_PACKAGE.assetsDir;
 export const SESSION_RULES_PATH = join(ASSETS_DIR, "session-rules.md");
+export const TASK_RUNS_DIR_NAME = "task-runs";
 export const HERDR_BOTS_DIR_NAME = ".herdr-bots";
 
 export function expandTilde(inputPath: string): string {
