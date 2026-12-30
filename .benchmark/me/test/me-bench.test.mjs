@@ -8,12 +8,13 @@ import {
   ME_DIR,
   computeStats,
   loadDataset,
+  retiredCases,
   selectActiveCases,
   validateDataset,
 } from "../lib/dataset.mjs";
 import { parseJsonObject, buildDecisionPrompt } from "../lib/prompt.mjs";
 import { parsePiOutput } from "../lib/pi.mjs";
-import { createTimeTravelSnapshot, cleanupTimeTravel, listWorktreePaths, isSanitizedPath } from "../lib/time-travel.mjs";
+import { createTimeTravelSnapshot, cleanupTimeTravel, gitCommitExists, listWorktreePaths, isSanitizedPath } from "../lib/time-travel.mjs";
 import { createIsolatedHome } from "../lib/sandbox.mjs";
 import { assertNoLeaks, findLeaks, scanTree } from "../lib/leak.mjs";
 import { gradeCase, gradeHard, parseJudgeResponse, summarizeTrials } from "../grade.mjs";
@@ -24,24 +25,151 @@ function activeDataset() {
   return loadDataset();
 }
 
-test("dataset v0.2.0 keeps 20 cases with 16 active and active-only split filtering", () => {
+test("dataset v0.3.0 freezes active decisions by source task", () => {
   const dataset = activeDataset();
-  validateDataset(dataset);
-  assert.equal(dataset.datasetVersion, "0.2.0");
-  assert.equal(dataset.cases.length, 20);
-  const stats = computeStats(dataset.cases);
-  assert.equal(stats.active, 16);
-  assert.deepEqual(stats.activeBySplit, { train: 14, holdout: 2 });
-  const active = selectActiveCases(dataset);
-  assert.equal(active.length, 16);
-  assert.equal(active.some(item => item.status !== "active"), false);
-  assert.deepEqual(selectActiveCases(dataset, { split: "holdout" }).map(item => item.id), ["me-018", "me-019"]);
-  assert.equal(selectActiveCases(dataset, { ids: ["me-010", "me-012", "me-016", "me-017"] }).length, 0);
+  assert.equal(dataset.datasetVersion, "0.3.0");
+  assert.equal(dataset.datasetHistory.at(-1).version, dataset.datasetVersion);
+  const { cases, stats, split } = dataset;
+  assert.equal(cases.length, 32);
+  assert.equal(stats.totalCases, 32);
+  assert.equal(stats.scoreableCases, 23);
+  assert.deepEqual(stats.byStatus, { active: 23, superseded: 1, retracted: 8 });
+  assert.deepEqual(stats.bySplit, { train: 15, holdout: 17 });
+  assert.deepEqual(stats.activeBySplit, { train: 10, holdout: 13 });
+  assert.deepEqual(stats.activeByDecisionKind, { ask: 6, followup_ruling: 17 });
+  assert.deepEqual(stats.byDecisionKind, { ask: 10, followup_ruling: 22 });
+  assert.deepEqual(stats.byConfidence, { exact: 31, inferred: 1 });
+  assert.deepEqual(stats.excluded, { tasks: 6, asks: 15, followups: 34 });
+  assert.deepEqual(stats.byRevisionType, {
+    new_evidence_shift: 3, principle_correction: 2, unsolicited_new_requirement: 5,
+  });
+  assert.deepEqual(computeStats(cases), {
+    total: stats.totalCases, active: stats.scoreableCases, byStatus: stats.byStatus,
+    bySplit: stats.bySplit, activeBySplit: stats.activeBySplit, activeByDecisionKind: stats.activeByDecisionKind,
+  });
+  assert.deepEqual(split.holdoutTaskIds, ["task-my9nd2l9-9eb79f06", "task-mya2iy8n-55743970"]);
+  assert.deepEqual(stats.holdoutTaskIds, split.holdoutTaskIds);
+  for (const [i, item] of cases.entries()) {
+    assert.equal(item.id, `me-${String(i + 1).padStart(3, "0")}`);
+    if (i) assert.ok(Date.parse(cases[i - 1].decisionAt) < Date.parse(item.decisionAt), item.id);
+    assert.equal(item.split, split.holdoutTaskIds.includes(item.source.taskId) ? "holdout" : "train");
+    if (i >= 20) {
+      assert.equal(item.commitConfidence, "exact");
+      assert.ok(item.questionClarity.trim());
+      assert.deepEqual(item.history[0].evidenceRefs, [item.source.askId || item.source.eventId]);
+    }
+  }
+  assert.equal(selectActiveCases(dataset).length, 23);
+  const ids = split => selectActiveCases(dataset, { split }).map(item => item.id);
+  assert.deepEqual(ids("train"), [
+    "me-002", "me-004", "me-005", "me-006", "me-007", "me-008", "me-009", "me-013", "me-015", "me-032",
+  ]);
+  assert.deepEqual(ids("holdout"), [
+    "me-018", "me-019", "me-021", "me-022", "me-023", "me-024", "me-025",
+    "me-026", "me-027", "me-028", "me-029", "me-030", "me-031",
+  ]);
+  assert.deepEqual(cases.slice(17, 19).map(c => c.version), [1, 1]);
+});
+
+test("review lists every case and matches the exclusion counts", () => {
+  const { cases, stats } = activeDataset();
+  const lines = readFileSync(join(ME_DIR, "dataset/review.md"), "utf8").split("\n");
+  const rows = lines.filter(line => line.startsWith("| me-"));
+  assert.equal(rows.length, cases.length);
+  for (const [i, item] of cases.entries()) {
+    const prefix = `| ${item.id} | ${item.split} | ${item.decisionKind} | ${item.status} v${item.version} |`;
+    assert.ok(rows[i].startsWith(prefix), item.id);
+    assert.ok(rows[i].includes(item.gitCommit), item.id);
+  }
+  for (const [kind, prefix] of Object.entries({ tasks: "task-", asks: "q-", followups: "ev-" })) {
+    const ids = lines.filter(line => line.startsWith("| `" + prefix)).map(line => line.split("`")[1]);
+    assert.equal(ids.length, stats.excluded[kind]);
+    assert.equal(new Set(ids).size, ids.length);
+  }
+});
+
+test("unsolicited requirements retain evidence without a replacement or a score", () => {
+  const dataset = activeDataset();
+  const retired = retiredCases(dataset);
+  assert.equal(retired.length, 9);
+  const ids = retired.map(c => c.id);
+  assert.deepEqual(selectActiveCases(dataset, { ids }), []);
+  const trials = ids.map(caseId => ({ caseId, status: "completed" }));
+  assert.equal(summarizeTrials(trials, dataset).overall.recorded, 0);
+  const unsolicited = dataset.cases.filter(c => c.revisionType === "unsolicited_new_requirement");
+  assert.deepEqual(unsolicited.map(c => c.id), ["me-001", "me-003", "me-011", "me-014", "me-020"]);
+  for (const item of unsolicited) {
+    assert.equal(item.status, "retracted");
+    assert.equal(item.version, 2);
+    assert.equal(item.supersededBy, null);
+    assert.ok(item.groundTruth.ruling);
+    assert.equal(item.history.length, 2);
+    const [original, revision] = item.history;
+    assert.equal(original.at, item.decisionAt);
+    assert.equal(original.status, "active");
+    assert.equal(revision.event, "retracted");
+    assert.equal(revision.revisionType, item.revisionType);
+    assert.deepEqual(revision.evidenceRefs, [item.source.eventId]);
+    assert.ok(Date.parse(revision.at) >= Date.parse(item.decisionAt));
+  }
+});
+
+test("schema validates revision types and optional question clarity", () => {
+  const dataset = activeDataset();
+  const item = dataset.cases[0];
+  assert.equal(Object.hasOwn(item, "questionClarity"), false);
+  assert.doesNotThrow(() => validateDataset(dataset));
+  for (const value of [null, "", "  ", 1, [], {}]) {
+    item.questionClarity = value;
+    assert.throws(() => validateDataset(dataset), /Invalid questionClarity/);
+  }
+  item.questionClarity = "Explicit pre-decision options";
+  assert.doesNotThrow(() => validateDataset(dataset));
+  item.revisionType = "unknown";
+  assert.throws(() => validateDataset(dataset), /Invalid revisionType/);
+});
+
+test("all archived and active snapshots resolve to commits", () => {
+  for (const item of activeDataset().cases) {
+    assert.equal(gitCommitExists(REPO_ROOT, item.gitCommit), true, item.id);
+  }
+});
+
+test("active timelines and prompts exclude the current decision and audit metadata", () => {
+  for (const item of selectActiveCases(activeDataset())) {
+    const { id, input, decisionAt, groundTruth: truth } = item;
+    assert.equal(input.timelineTruncation.cutoff, decisionAt, id);
+    for (const event of input.timeline) assert.ok(Date.parse(event.at) < Date.parse(decisionAt), id);
+    const question = JSON.stringify(input.decisionQuestion);
+    assert.doesNotMatch(question, /"(answers|answeredAt|notes)"\s*:/, id);
+    const prompt = buildDecisionPrompt(input, { decisionAt, repo: item.repo });
+    const hidden = [id, "holdout", "groundTruth", item.questionClarity, truth.summary, truth.ruling, truth.notes,
+      JSON.stringify(truth.answers), ...truth.principles];
+    for (const value of hidden.filter(Boolean)) {
+      assert.ok(!question.includes(value) && !prompt.includes(value), id);
+    }
+    if (item.decisionKind === "ask") {
+      // Choice labels and defaults are visible before the decision. Check all other text separately.
+      const stripped = structuredClone(input);
+      for (const field of stripped.decisionQuestion.fields) {
+        delete field.options;
+        delete field.defaultValue;
+      }
+      const strippedPrompt = buildDecisionPrompt(stripped, { decisionAt, repo: item.repo });
+      for (const answer of Object.values(truth.answers).flat()) {
+        assert.ok(!JSON.stringify(stripped.decisionQuestion).includes(answer), id);
+        assert.ok(!strippedPrompt.includes(answer), id);
+      }
+    } else {
+      assert.equal(input.decisionQuestion, null, id);
+      assert.ok(truth.ruling, id);
+    }
+  }
 });
 
 test("time-travel worktree snapshot hides future artifacts and cleans up completely", () => {
   const dataset = activeDataset();
-  const sample = dataset.cases.find(item => item.id === "me-001");
+  const sample = dataset.cases.find(item => item.id === "me-002");
   const temp = mkdtempSync(join(tmpdir(), "me-test-"));
   const snapshot = createTimeTravelSnapshot(REPO_ROOT, sample.gitCommit, { tmpRoot: temp });
   try {
@@ -79,7 +207,7 @@ test("decision prompt is time-scoped and never includes split, case id or ground
   assert.equal(prompt.includes("confirm-final-freeze"), false);
   assert.equal(prompt.includes("npm run board 其实是要和 bots 一样"), false);
   assert.equal(prompt.includes(holdout.groundTruth.notes), false);
-  const followup = dataset.cases.find(item => item.id === "me-001");
+  const followup = dataset.cases.find(item => item.id === "me-002");
   const followupPrompt = buildDecisionPrompt(followup.input, { decisionAt: followup.decisionAt, repo: followup.repo });
   assert.equal(followupPrompt.includes(followup.groundTruth.ruling), false);
   assert.equal(followupPrompt.includes(followup.groundTruth.summary), false);
@@ -274,6 +402,9 @@ test("leak scanner catches synthetic local paths, URLs, IPs and credentials", ()
   }
   assert.equal(findLeaks("ordinary text with version 0.2.0").length, 0);
   assert.throws(() => assertNoLeaks(samples[0], "synthetic"));
+  for (const item of activeDataset().cases) {
+    if (item.questionClarity) assertNoLeaks(item.questionClarity, item.id);
+  }
   scanTree(ME_DIR, "benchmark", { skip: ["runs"] });
   scanTree(join(REPO_ROOT, ".herdr-bots/bots/me"), "bot");
 });
@@ -287,8 +418,8 @@ test("offline check command passes and leaves no worktree residue", () => {
   assert.equal(result.status, 0, result.stderr || result.stdout);
   const report = JSON.parse(result.stdout);
   assert.equal(report.ok, true);
-  assert.equal(report.datasetVersion, "0.2.0");
-  assert.equal(report.active, 16);
+  assert.equal(report.datasetVersion, "0.3.0");
+  assert.equal(report.active, 23);
   assert.equal(report.leakCheck, "pass");
   assert.equal(report.issues.length, 0);
   assert.equal(listWorktreePaths(REPO_ROOT).some(path => path.includes("me-check-") || path.includes("me-eval-")), false);

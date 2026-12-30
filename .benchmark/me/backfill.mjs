@@ -13,6 +13,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSy
 import { homedir, hostname, userInfo } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { validateDataset } from "./lib/dataset.mjs";
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(SCRIPT_DIR, "../..");
@@ -33,11 +34,11 @@ const SCHEMA_VERSION = "me-decision-bench/v2";
 const META_TASK_IDS = new Set(["task-my9u1qfe-242f31d3"]);
 
 // Pure task-boundary split prevents same-task adjacent Q&A leaking across splits.
-const HOLDOUT_TASK_IDS = new Set(["task-my9nd2l9-9eb79f06"]);
+const HOLDOUT_TASK_IDS = new Set(["task-my9nd2l9-9eb79f06", "task-mya2iy8n-55743970"]);
 
 // Immutable lifecycle metadata. Never silently overwrite an old case; retired
-// cases stay archived and point at their replacement via supersededBy.
-const DATASET_VERSION = "0.2.0";
+// cases stay archived, with a link only when there is a replacement.
+const DATASET_VERSION = "0.3.0";
 const DATASET_HISTORY = [
   {
     version: "0.1.0",
@@ -50,7 +51,20 @@ const DATASET_HISTORY = [
     summary:
       "Schema v2 adds datasetVersion/lifecycle fields (status, version, supersededBy, revisionType, history, antipattern); models the Monorepo supersede/retract chain.",
   },
+  {
+    version: "0.3.0",
+    date: "2026-12-30",
+    summary: "Added 12 decisions and retracted 5 unsolicited requirements. Schema v2 now supports revisionType unsolicited_new_requirement and optional questionClarity. Holdout covers two source tasks.",
+  },
 ];
+
+const UNSOLICITED_REQUIREMENTS = {
+  "ev-my9fu3v6-11cf58": "派发后决策前时间线为空，用户首次提出用自动折叠的 Event Flow 替换内嵌终端。",
+  "ev-my9g4une-1ea020": "此前仅讨论终端与 Event Flow，用户首次提出追发消息后由 Owner 对话式回复。",
+  "ev-my9nqye2-57478a": "上下文方案已收尾，用户首次提出固定输入框、悬浮回底按钮与跨任务事件简讯。",
+  "ev-my9o7ptv-ef54a1": "上一轮提交后已启动下一轮迭代，用户首次提出 Ask 自动关联任务与收件箱跳转。",
+  "ev-my9tie4o-3e656d": "任务完成后重新打开，用户首次提出删除 Enter 提示和侧栏 board 标签、悬浮展示终端元数据。",
+};
 
 // q-my9npbiu-chain: q-my9npbiu -> q-my9s3ok2 -> q-my9sfujx -> q-my9skf2s.
 // me-010 (q-my9neovn) is also retired because its distribution choices were
@@ -185,6 +199,13 @@ const ASK_CURATION = {
       "确认定稿并授权：立即派发 `team:iteration` 落盘 ADR 0008、完成 P0 原地解耦，并按计划推进全阶段迁移。",
     principles: ["confirm-final-freeze", "delegate-full-migration"],
   },
+  "q-my9wamd2-f56cb6d2": {
+    summary: "拍板把 Task/Ask/Inbox/Artifact 整体归还 @herdr-bots/board（board task/ask/inbox/artifact），bots 彻底纯净化零 Board 概念；Board 派生的任务会话自动注入 runtime/bin/board shim 与任务规则，对外保留公开 Skill 引导询问是否注册项目脚本与可选全局安装。",
+    principles: ["board-owns-collaboration-domain", "bots-zero-board-concepts", "board-session-shim-injection"],
+    questionClarity: "Owner 在 08:50:48 给出 Task/Ask/Inbox/Artifact 归属的明确选项与推荐，并立即发起结构化 Ask q-my9wamd2；用户基于该表单与推荐完成拍板。",
+    baselineEventId: "ev-my9w4eiv-e83d3d",
+    relatedCaseIds: ["me-018", "me-019"],
+  },
 };
 
 const FOLLOWUP_CURATION = {
@@ -281,6 +302,80 @@ const FOLLOWUP_CURATION = {
       "minimal-chrome",
     ],
   },
+  "ev-my9wiw6b-72664a": {
+    summary: "确认分层 SQLite 迁移方向：配置/规则、日志/附件与探活文件保持文件，Board 协作状态迁到 node:sqlite WAL（board.db），排在 Monorepo 收口后落地；同时再次要求 bots.mjs 不包含 Board 相关代码（0 字节预算）。",
+    principles: ["sqlite-for-collab-state", "layered-storage-not-all-in-db", "zero-board-code-in-bots-bundle"],
+    questionClarity: "Owner 在 08:55:29 已给出 JSON 存储痛点、node:sqlite 可行性、分层改造边界与推荐时机，并询问是否认可方向；用户回复‘认可’并追加 bots.mjs 零 Board 代码要求。",
+    baselineEventId: "ev-my9w4eiv-e83d3d",
+    relatedCaseIds: ["me-021"],
+  },
+  "ev-mya35eo9-f9b312": {
+    summary: "认可测试体系建议：继续使用原生 node:test，不引入 Vitest；将按需定向 Stryker 变异测试加入第二阶段计划，仅覆盖帧编解码、JSON-RPC 校验/错误映射、终端状态机、Agent 状态解析器 4 个核心模块，不进入日常全量测试。",
+    principles: ["keep-native-test-runner", "targeted-mutation-not-vitest", "defer-deep-testing-after-first-version"],
+    questionClarity: "用户 12:01:01 询问是否引入另一仓库的 Vitest/Stryker 方法；Owner 12:01:45 明确建议不引入 Vitest、只对 4 个纯确定性核心模块按需定向跑 Stryker 并说明了计划；用户据此回复‘可以，加入计划’.",
+    baselineEventId: "ev-mya2nlbl-2f806d",
+  },
+  "ev-mya56sue-a13d6c": {
+    summary: "在得知纯 Node 标准库无法零外部依赖实现真实 PTY、当前采用 Python 桥接后，要求先停止 bot-core 并确立取舍：若不能做到无外部依赖的纯 Node 实现，宁可改用 Rust，而不是保留 Python 或引入外部依赖。",
+    principles: ["no-external-runtime-deps", "prefer-rust-over-python-bridge", "stop-and-reconsider-on-constraint-violation"],
+    questionClarity: "用户 12:57:45 追问代码中为何有 Python；Owner 12:58:03 已诊断 Node 标准库缺少原生 PTY 并列出三条实现路线（node-pty、Python 桥接、预编译 node-pty）；用户据此要求先停下并给出无外部依赖纯 Node 不可行则改用 Rust 的取舍。",
+    baselineEventId: "ev-mya2nlbl-2f806d",
+  },
+  "ev-mya592gx-d4ba04": {
+    summary: "纠正先前选择后进一步决定暂停 bot-core：保留现有 .worktrees/bot-core 工作树与成果，在用户想清楚前停止该方向后续工作（不清理、不切换其他方案）。",
+    principles: ["pause-without-destroying-work", "preserve-worktree-for-later-decision", "respect-latest-user-direction"],
+    questionClarity: "Owner 13:00:28 已发起结构化 Ask q-mya57p5m 给出 Rust、暂缓清理、保留 Node+node-pty 三方向；用户先回复选错并改口 Rust，随后 13:01:32 明确暂停并保留 worktree。",
+    baselineEventId: "ev-mya2nlbl-2f806d",
+    relatedCaseIds: ["me-024"],
+  },
+  "ev-mya7el9y-9ac120": {
+    summary: "认可引入零依赖 diff-coverage 与按需定向 Stryker 的组合（不进日常全量测试），并考虑先摸底现有测试；随后按 Owner 建议定为全仓只跑 V8 覆盖率基线、Stryker 仅对 4 个核心纯逻辑域定向跑。",
+    principles: ["diff-coverage-zero-dep-gate", "targeted-stryker-not-full-repo", "baseline-before-gates"],
+    questionClarity: "用户 14:00:06 询问引入 diff-coverage 与 Stryker 是否值得；Owner 14:00:30 给出两者互补定位、零新增依赖方案、定向使用边界并询问组合是否合适；用户回答‘合适’并追加是否先做全仓摸底的问题。",
+    baselineEventId: "ev-mya2k6ut-5d6efc",
+    relatedCaseIds: ["me-023"],
+  },
+  "ev-mya7o8mi-cb4d82": {
+    summary: "采纳 L1/L2/L3 质量基建剩余 4 项：一键 test:changed、固化前端 Playwright 冒烟、防作弊 audit-diff 审计接入 CI、引入 fast-check 四组核心不变量属性测试；并征询泛化方式（独立搭建 Bot/Skill 还是直接纳入 team:iteration）。",
+    principles: ["close-quality-gaps", "property-tests-for-invariants", "anti-cheat-diff-audit", "ask-before-generalizing"],
+    questionClarity: "用户 14:05:58 贴出 L1/L2/L3 质量体系表；Owner 14:06:40 逐层核对并列出 4 个缺口，明确询问是否一并纳入质量基建赛道；用户回答‘纳入吧’并提出泛化路径问题。",
+    baselineEventId: "ev-mya2k6ut-5d6efc",
+    relatedCaseIds: ["me-026"],
+  },
+  "ev-mya7t4h4-8577f4": {
+    summary: "同意泛化分工：一次性搭建做成可复用 Skill，日常执行与核验纳入 team:iteration；同时要求把‘工程克制’做成硬约束——最小实现、优先复用、防同质化代码与测试膨胀，并引入 TypeScript ESLint 常规规则及禁止 any 等类型逃逸。",
+    principles: ["skill-builds-team-iteration-enforces", "engineering-restraint-hard-gate", "minimal-reuse-over-duplication", "eslint-no-any"],
+    questionClarity: "用户 14:09:19 询问这套基建应做成 Bot 帮助其他项目搭建还是纳入 team:iteration；Owner 14:09:47 给出‘搭建归 Skill、执行归 team:iteration’方案并说明两层职责；用户认可后追加克制与 ESLint 要求。",
+    baselineEventId: "ev-mya2k6ut-5d6efc",
+    relatedCaseIds: ["me-027"],
+  },
+  "ev-mya7vkul-a30abc": {
+    summary: "同意 ESLint、防同质化/死代码与测试防腐化方案，并要求把 as unknown as 与 eslint-disable 强转/绕过注释纳入零容忍硬禁——能直接消灭就不保留预警。",
+    principles: ["zero-type-escape-hatches", "fail-lint-on-as-unknown-as", "ban-eslint-disable-inline-config"],
+    questionClarity: "Owner 14:13:40 已给出 ESLint、防同质化/死代码与测试防腐化方案，并把 as unknown as 与 eslint-disable 仅列为预警；用户同意其余方案，并明确追问/要求直接消灭这两类绕过注释与强转。",
+    baselineEventId: "ev-mya2k6ut-5d6efc",
+    relatedCaseIds: ["me-028"],
+  },
+  "ev-mya8ub2p-3b567d": {
+    summary: "拒绝全局安装（也不新增全局 bin.board），坚持‘不影响用户全局’核心原则：保持现状，继续直接使用 Skill 内的 scripts 作为默认运行方式。",
+    principles: ["no-global-impact", "no-global-install-by-default", "keep-skill-scripts-as-runtime"],
+    questionClarity: "用户 14:36:32 问为何 bin 只配 bots.mjs；Owner 14:36:56 分析新增 bin.board 与全局安装收益；用户 14:38:27 又问 setup 后 Skill 是否可删；Owner 14:38:52 说明全局安装后可删项目内 Skill；用户据此拒绝全局安装并选择保持现状。",
+    baselineEventId: "ev-mya8c926-99a413",
+    relatedCaseIds: ["me-018"],
+  },
+  "ev-mya8va1s-ae0121": {
+    summary: "既然不装全局、长期直接运行 Skill 内双脚本，唯一公开 Skill 不应再叫 setup-herdr-bots，改回 skills/herdr-bots/（name: herdr-bots），与长期运行入口名实相符。",
+    principles: ["skill-name-matches-runtime-role", "no-setup-only-naming", "single-public-skill-herdr-bots"],
+    questionClarity: "紧接 14:42:02 用户决定不装全局、Owner 14:42:14 确认保持使用 Skill 内 scripts 之后，用户指出继续叫 setup-herdr-bots 名不副实并要求改回 herdr-bots。",
+    baselineEventId: "ev-mya8c926-99a413",
+    relatedCaseIds: ["me-030", "me-017"],
+  },
+  "ev-myab4ms9-f7affa": {
+    summary: "确立可靠性边界：本仓库只对 @herdr-bots/bots 与 @herdr-bots/board 层做强保证（包括消除活终端 10 分钟投递硬过期与持久化队列方向），不越界强求 hc 或外部 coding-agent CLI 的单步续跑能力。",
+    principles: ["bounded-reliability-scope", "durable-delivery-for-live-owner", "no-over-promise-on-cli-internals"],
+    questionClarity: "用户 15:41:05 问投递是否过期，Owner 15:42:16 诊断活终端 10 分钟硬超时并说明修复计划；用户 15:43:41 问能否达到 pi-durable 级别，Owner 15:44:27 逐层说明可做投递/编排持久化与外部 CLI 单步续跑的边界；用户据此给出本仓可靠性的有限保证边界。",
+    baselineEventId: "ev-myaa55ty-f9bb93",
+  },
 };
 
 const FOLLOWUP_ATTACHMENT_REFS = {
@@ -296,6 +391,12 @@ const FOLLOWUP_ATTACHMENT_REFS = {
   },
 };
 
+const EXCLUDED_ASK_REASONS = {
+  "q-my9vpf9u-57fb5dcd": "operational_request",
+  "q-mya57p5m-633e03e6": "superseded_by_followup_ruling",
+  "q-myaa2p4v-80f63922": "operational_request",
+};
+
 const EXCLUDED_FOLLOWUP_REASONS = {
   "ev-my9k52fu-fe7dd6": "operational_request",
   "ev-my9kij0a-cc8fc3": "superseded_by_followup_ruling",
@@ -308,7 +409,29 @@ const EXCLUDED_FOLLOWUP_REASONS = {
   "ev-my9ofn2v-522ef6": "operational_request",
   "ev-my9qbu6n-47c1de": "question_answered_by_owner",
   "ev-my9s23b4-6a4986": "operational_or_continue_instruction",
-  "ev-my9ubban-1f323b": "operational_or_continue_instruction",
+  "ev-myaay8s7-30ff94": "question_answered_by_owner",
+  "ev-myab1l5u-753f0f": "question_answered_by_owner",
+  "ev-myabkk2r-0555a9": "question_or_bug_report_no_ruling",
+  "ev-my9vxfqy-73ad84": "design_proposal_captured_by_ask",
+  "ev-my9wfjnf-afca76": "question_answered_by_owner",
+  "ev-my9wmpi6-a43687": "unsolicited_new_requirement",
+  "ev-my9wpsna-ae982f": "operational_or_continue_instruction",
+  "ev-my9wq22e-263f7e": "operational_or_continue_instruction",
+  "ev-my9yo9aq-07dcbf": "unsolicited_new_requirement",
+  "ev-my9zvtp7-f9ff2a": "unsolicited_new_requirement",
+  "ev-my9zytk4-d6c04e": "question_or_bug_report_no_ruling",
+  "ev-mya622j0-18f876": "operational_or_continue_instruction",
+  "ev-mya7ce7t-8ed49b": "question_answered_by_owner",
+  "ev-mya7jxry-e85b80": "question_answered_by_owner",
+  "ev-mya8n8gm-73dd8e": "question_answered_by_owner",
+  "ev-mya8ppg3-8f5e1d": "question_answered_by_owner",
+  "ev-myaa8n9l-1cea02": "question_or_bug_report_no_ruling",
+  "ev-mya2thd3-26bac8": "question_answered_by_owner",
+  "ev-mya3394m-668dbe": "question_answered_by_owner",
+  "ev-mya3korz-d93668": "non_decision_general_reminder",
+  "ev-mya54744-72b8b1": "question_answered_by_owner",
+  "ev-mya58k2h-090802": "superseded_by_followup_ruling",
+  "ev-mya5ebpn-e60978": "question_or_bug_report_no_ruling",
 };
 
 const REASON_TEXT = {
@@ -326,6 +449,8 @@ const REASON_TEXT = {
   design_proposal_captured_by_ask: "设计提案已由后续结构化 Ask 捕获",
   superseded_by_followup_ruling: "同一需求方向由后续更明确裁决覆盖",
   operational_or_continue_instruction: "操作/继续执行指令，非决策裁决",
+  unsolicited_new_requirement: "用户自发提出新需求，缺少事前提问或方案",
+  non_decision_general_reminder: "一般性提醒，无具体待裁决项",
   not_selected_low_signal: "非关键决策或重复背景，未纳入首期",
 };
 
@@ -594,8 +719,21 @@ function timelineBaselineMatch(task, decisionAt, sha) {
   return null;
 }
 
-function resolveCommitEvidence(decisionAt, task, taskScratchDirs, hints) {
+function resolveCommitEvidence(decisionAt, task, taskScratchDirs, hints, baselineEventId) {
   const sha = commitBefore(decisionAt);
+  if (baselineEventId) {
+    const event = task.timeline.find(e => e.id === baselineEventId);
+    const short = sha.slice(0, 7);
+    const match = event?.text?.match(new RegExp(`\\b${short}[0-9a-f]{0,33}\\b`, "i"));
+    if (!match || !sha.startsWith(match[0].toLowerCase()) || !(Date.parse(event.at) < Date.parse(decisionAt))) {
+      throw new Error(`Missing or inconsistent baseline evidence: ${baselineEventId}`);
+    }
+    return {
+      sha,
+      confidence: "exact",
+      evidence: `Pre-decision task timeline event ${event.id} (${event.at}) records ${short} matching git rev-list -1 --before=${decisionAt} HEAD = ${sha}.`,
+    };
+  }
   const matches = hints
     .filter(h => {
       if (h.sha !== sha) return false;
@@ -833,6 +971,7 @@ function askExclusionReason(item, taskMap, taskExclusionByTaskId) {
   const taskReason = taskExclusionByTaskId.get(taskId);
   if (taskReason) return "source_task_excluded";
   if (META_TASK_IDS.has(taskId)) return "self_referential_benchmark_design";
+  if (EXCLUDED_ASK_REASONS[item.id]) return EXCLUDED_ASK_REASONS[item.id];
   if (isOperationalAsk(item)) return "operational_request";
   return null;
 }
@@ -904,17 +1043,11 @@ function main() {
     const reason = askExclusionReason(item, taskMap, taskExclusionByTaskId);
     if (reason) {
       const sourceTaskId = item.taskId || null;
-      let detail = REASON_TEXT[reason] || reason;
-      if (reason === "source_task_excluded" && sourceTaskId) {
-        const taskReason = taskExclusionByTaskId.get(sourceTaskId);
-        detail = `${detail}: ${REASON_TEXT[taskReason] || taskReason}`;
-      }
       excludedAsks.push({
         askId: item.id,
         taskId: sourceTaskId,
         createdAt: item.createdAt || null,
         reason,
-        reasonDetail: detail,
       });
       continue;
     }
@@ -936,8 +1069,10 @@ function main() {
           taskId: task.id,
           at: event.at || null,
           reason,
-          reasonDetail: REASON_TEXT[reason] || reason,
-          excerpt: clip(redactText(event.text || ""), 80).replace(/\s+/g, " "),
+          // Keep only the excerpts already published in v0.2.0.
+          excerpt: event.at <= "2026-12-30T07:32:52.107Z"
+            ? clip(redactText(event.text || ""), 80).replace(/\s+/g, " ")
+            : "—",
         });
       }
     }
@@ -950,7 +1085,7 @@ function main() {
     const curation = ASK_CURATION[item.id];
     if (!curation) throw new Error(`Missing ask curation for ${item.id}`);
     const decisionAt = item.answeredAt || item.updatedAt;
-    const evidence = resolveCommitEvidence(decisionAt, task, taskScratchDirs.get(task.id), hints);
+    const evidence = resolveCommitEvidence(decisionAt, task, taskScratchDirs.get(task.id), hints, curation.baselineEventId);
     const builtTimeline = buildTimeline(task, itemsById, decisionAt, { skipAskItemId: item.id });
     cases.push({
       id: null, // assigned after sorting
@@ -968,6 +1103,7 @@ function main() {
       revisionType: null,
       history: [],
       antipattern: null,
+      ...(curation.questionClarity && { questionClarity: redactText(curation.questionClarity) }),
       input: {
         taskTitle: redactText(task.title || ""),
         taskPrompt: clip(redactText(task.prompt || ""), TIMELINE_LIMITS.maxTaskPromptChars),
@@ -982,7 +1118,7 @@ function main() {
 
   for (const { task, event, curation } of includedFollowups) {
     const decisionAt = event.at;
-    const evidence = resolveCommitEvidence(decisionAt, task, taskScratchDirs.get(task.id), hints);
+    const evidence = resolveCommitEvidence(decisionAt, task, taskScratchDirs.get(task.id), hints, curation.baselineEventId);
     const builtTimeline = buildTimeline(task, itemsById, decisionAt);
     cases.push({
       id: null,
@@ -1000,6 +1136,7 @@ function main() {
       revisionType: null,
       history: [],
       antipattern: null,
+      ...(curation.questionClarity && { questionClarity: redactText(curation.questionClarity) }),
       input: {
         taskTitle: redactText(task.title || ""),
         taskPrompt: clip(redactText(task.prompt || ""), TIMELINE_LIMITS.maxTaskPromptChars),
@@ -1012,6 +1149,17 @@ function main() {
     });
   }
 
+  writeCuratedDataset(cases, excludedTasks, excludedAsks, excludedFollowups);
+}
+
+// Also support an approved, redacted snapshot without reading live Board data.
+export function writeCuratedDataset(cases, excludedTasks, excludedAsks, excludedFollowups) {
+  // An incomplete snapshot would renumber later cases and break audit links.
+  const refs = new Set(cases.map(c => c.source.askId || c.source.eventId));
+  const expected = [...Object.keys(ASK_CURATION), ...Object.keys(FOLLOWUP_CURATION)];
+  if (cases.length !== expected.length || expected.some(ref => !refs.has(ref))) {
+    throw new Error("Source decisions do not match the frozen curation tables");
+  }
   cases.sort((a, b) => {
     const diff = Date.parse(a.decisionAt) - Date.parse(b.decisionAt);
     if (diff !== 0) return diff;
@@ -1020,12 +1168,16 @@ function main() {
     );
   });
   cases.forEach((c, index) => {
-    c.id = `me-${String(index + 1).padStart(3, "0")}`;
+    const id = `me-${String(index + 1).padStart(3, "0")}`;
+    if (c.id && c.id !== id) throw new Error(`Unexpected case order for ${c.id}`);
+    c.id = id;
   });
 
   // Initialize immutable audit history for every case.
   const byAskId = new Map(cases.filter(c => c.source.askId).map(c => [c.source.askId, c]));
   for (const c of cases) {
+    const ref = c.source.askId || c.source.eventId;
+    const curation = c.source.askId ? ASK_CURATION[ref] : FOLLOWUP_CURATION[ref];
     c.history = [
       {
         version: 1,
@@ -1035,6 +1187,30 @@ function main() {
         note: "Initial backfill from Board record.",
       },
     ];
+    if (c.questionClarity !== (curation.questionClarity && redactText(curation.questionClarity))) {
+      throw new Error(`Inconsistent questionClarity on ${c.id}`);
+    }
+    if (c.questionClarity) {
+      c.history[0].evidenceRefs = [ref];
+      if (curation.relatedCaseIds) c.history[0].relatedCaseIds = curation.relatedCaseIds;
+    }
+    const reason = UNSOLICITED_REQUIREMENTS[ref];
+    if (reason) {
+      c.status = "retracted";
+      c.version = 2;
+      c.supersededBy = null;
+      c.revisionType = "unsolicited_new_requirement";
+      c.history.push({
+        version: 2,
+        at: "2026-12-30T15:59:00.000Z",
+        event: "retracted",
+        status: c.status,
+        supersededBy: null,
+        revisionType: c.revisionType,
+        evidenceRefs: [ref],
+        note: reason + "没有事前提问或方案可推导该自发新需求，保留原答案归档，退出计分。",
+      });
+    }
   }
   // Resolve revision/retraction chain without mutating original groundTruth.
   for (const [oldAskId, spec] of Object.entries(LIFECYCLE_REVISIONS)) {
@@ -1120,7 +1296,7 @@ function main() {
       strategy: "by_source_task",
       holdoutTaskIds: [...HOLDOUT_TASK_IDS],
       rationale:
-        "Holdout is split at the source Task boundary so adjacent answers inside one task timeline cannot leak across splits. With the current history this yields a small strict unseen-task holdout.",
+        "Keep source Task boundaries intact to prevent adjacent Q&A leakage. Adding task-mya2iy8n gives holdout a second independent task and topic (bot-core testing/PTY/pause) alongside the Monorepo architecture/quality decisions from task-my9nd2l9; task-my9fhmpf remains the train source task.",
     },
     scoringPolicy: {
       scoreableStatuses: ["active"],
@@ -1133,6 +1309,7 @@ function main() {
     cases,
   };
 
+  validateDataset(dataset);
   const casesJson = JSON.stringify(dataset, null, 2) + "\n";
   const reviewMd = buildReview(dataset, excludedTasks, excludedAsks, excludedFollowups);
 
@@ -1216,6 +1393,8 @@ function buildReview(dataset, excludedTasks, excludedAsks, excludedFollowups) {
   );
   lines.push("- **脱敏自检**：通过（`cases.json` 与 `review.md` 均经自动化泄漏扫描）");
   lines.push("- **Git 提交校验**：全部 `gitCommit` 已通过 `git cat-file -e <sha>^{commit}` 验证");
+  lines.push(`- 本版归档 ${dataset.stats.totalCases - dataset.stats.scoreableCases} 题。计分题包括 train ${dataset.stats.activeBySplit.train} 题、holdout ${dataset.stats.activeBySplit.holdout} 题。`);
+  lines.push("- 修订类型（含纠正后的标准题） " + Object.entries(dataset.stats.byRevisionType).map(([type, n]) => `\`${type}\` ${n}`).join("、"));
   lines.push("");
   lines.push("## 一、逐题核对表");
   lines.push("");
@@ -1236,7 +1415,7 @@ function buildReview(dataset, excludedTasks, excludedAsks, excludedFollowups) {
       ? `supersededBy=${c.supersededBy}${c.revisionType ? `; revisionType=${c.revisionType}` : ""}`
       : c.revisionType
         ? `revisionType=${c.revisionType}${c.history[0]?.relatedCaseIds?.length ? `; replaces=${c.history[0].relatedCaseIds.join(",")}` : ""}`
-        : "—";
+        : c.history[0].relatedCaseIds?.length ? `relatedCaseIds=${c.history[0].relatedCaseIds.join(",")}` : "—";
     const question =
       c.decisionKind === "ask"
         ? [
@@ -1248,7 +1427,7 @@ function buildReview(dataset, excludedTasks, excludedAsks, excludedFollowups) {
           ]
             .filter(Boolean)
             .join(" — ")
-        : `用户追问/裁决 @ ${c.decisionAt}`;
+        : c.questionClarity || `用户追问/裁决 @ ${c.decisionAt}`;
     const truth =
       c.decisionKind === "ask"
         ? [
@@ -1269,6 +1448,8 @@ function buildReview(dataset, excludedTasks, excludedAsks, excludedFollowups) {
   lines.push(
     "Monorepo 连续推翻链真实演进：`me-012`（`q-my9npbiu`）→ `me-016`（`q-my9s3ok2`）→ `me-017`（`q-my9sfujx`）→ `me-018`（`q-my9skf2s`）；`me-010`（`q-my9neovn`）的分散分发选择亦被 `me-016` 新需求取代。`me-012`/`me-016`/`me-010` 为 `new_evidence_shift` → `retracted`（旧快照缺少后续新事实/新需求，归档退出计分）；`me-017` 为 `principle_correction` → `superseded`，旧错选写入 `me-018` 的 `antipattern`，`me-018` 作为更新后的正确标准继续 `active`；`me-019`（`q-my9spovt`）为最终确认，保持 `active`。",
   );
+  lines.push("");
+  lines.push("本版将 5 条用户自发新需求按 `unsolicited_new_requirement` 归档。决策前没有相关提问或方案，原答案与首条历史保留，均无替代题。");
   lines.push("");
   const lifecycleCases = dataset.cases.filter(
     c =>
@@ -1312,13 +1493,15 @@ function buildReview(dataset, excludedTasks, excludedAsks, excludedFollowups) {
   }
   lines.push("## 三、切分与统计说明");
   lines.push("");
-  lines.push("- `train`：" + countForSplit(dataset.cases, "train") + " 题");
-  lines.push("- `holdout`：" + countForSplit(dataset.cases, "holdout") + " 题");
+  lines.push("- `train`：" + countForSplit(dataset.cases, "train"));
+  lines.push("- `holdout`：" + countForSplit(dataset.cases, "holdout"));
   lines.push("- Holdout 任务：" + dataset.split.holdoutTaskIds.map(id => `\`${id}\``).join("、"));
   lines.push("- 说明：" + dataset.split.rationale);
   lines.push("- **版本纪律**：" + dataset.scoringPolicy.rule);
   lines.push("");
   lines.push("## 四、排除项清单");
+  lines.push("");
+  lines.push(`0.3.0 新增排除 ${excludedTasks.length - 5} 个 Task、${excludedAsks.length - 7} 个 Ask、${excludedFollowups.length - 11} 条追问或指令。已排除 Task 内的消息不重复计数，新增排除项不摘录原文。`);
   lines.push("");
   lines.push(`### 4.1 排除 Task（${excludedTasks.length}）`);
   lines.push("");
@@ -1342,8 +1525,11 @@ function buildReview(dataset, excludedTasks, excludedAsks, excludedFollowups) {
     lines.push("| Ask | 来源 Task | 原因 |");
     lines.push("| --- | --- | --- |");
     for (const a of excludedAsks) {
+      const source = excludedTasks.find(t => t.taskId === a.taskId);
+      let detail = REASON_TEXT[a.reason] || a.reason;
+      if (a.reason === "source_task_excluded" && source) detail += `: ${REASON_TEXT[source.reason] || source.reason}`;
       lines.push(
-        `| \`${escapeCell(a.askId)}\` | ${a.taskId ? "`" + escapeCell(a.taskId) + "`" : "—"} | \`${a.reason}\` — ${escapeCell(a.reasonDetail)} |`,
+        `| \`${escapeCell(a.askId)}\` | ${a.taskId ? "`" + escapeCell(a.taskId) + "`" : "—"} | \`${a.reason}\` — ${escapeCell(detail)} |`,
       );
     }
   }
@@ -1357,7 +1543,7 @@ function buildReview(dataset, excludedTasks, excludedAsks, excludedFollowups) {
     lines.push("| --- | --- | --- | --- | --- |");
     for (const f of excludedFollowups) {
       lines.push(
-        `| \`${escapeCell(f.eventId)}\` | \`${escapeCell(f.taskId)}\` | ${escapeCell(f.at)} | \`${f.reason}\` — ${escapeCell(f.reasonDetail)} | ${escapeCell(f.excerpt)} |`,
+        `| \`${escapeCell(f.eventId)}\` | \`${escapeCell(f.taskId)}\` | ${escapeCell(f.at)} | \`${f.reason}\` — ${escapeCell(REASON_TEXT[f.reason] || f.reason)} | ${escapeCell(f.excerpt)} |`,
       );
     }
   }
@@ -1375,9 +1561,11 @@ function countForSplit(cases, split) {
   return `${subset.length} 题（active=${active.length}，superseded=${status.superseded || 0}，retracted=${status.retracted || 0}），来自 Task ${tasks.join(", ")}；active 中 ask=${kinds.ask || 0}，followup_ruling=${kinds.followup_ruling || 0}；exact=${conf.exact || 0}，inferred=${conf.inferred || 0}`;
 }
 
-try {
-  main();
-} catch (error) {
-  console.error("backfill:", error.message);
-  process.exitCode = 1;
+if (import.meta.main) {
+  try {
+    main();
+  } catch (error) {
+    console.error("backfill:", error.message);
+    process.exitCode = 1;
+  }
 }

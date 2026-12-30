@@ -102,7 +102,7 @@
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
 | `schemaVersion` | string | 当前 `me-decision-bench/v2`（v2 增加生命周期与版本化字段） |
-| `datasetVersion` | string | 题库版本（当前 `0.2.0`）；**任何修订都必须递增**，基线与候选必须在同一版本重跑，禁止跨版直比 |
+| `datasetVersion` | string | 题库版本（当前 `0.3.0`）；**任何修订都必须递增**，基线与候选必须在同一版本重跑，禁止跨版直比 |
 | `datasetHistory` | array | 版本变更记录：`{version, date, summary}` |
 | `repo` | string | 仓库相对标识（当前 `herdr-bots`） |
 | `generatedFrom` | object | 数据来源相对路径（Board tasks/items 目录、回填脚本路径） |
@@ -126,8 +126,9 @@
 | `decisionKind` | `"ask" \| "followup_ruling"` | 结构化 Board Ask 或任务内关键追问/裁决 |
 | `status` | `"active" \| "superseded" \| "retracted"` | 仅 `active` 参与计分；`superseded`/`retracted` 保留归档退出计分 |
 | `version` | integer | 该 Case 生命周期版本；初始为 1，状态/标准答案修订后递增（当前链旧题为 v2） |
-| `supersededBy` | string \| null | 替代/后继 Case 的 `id`（`retracted` 旧题也指向导致其归档的新决策，便于追溯） |
-| `revisionType` | `"principle_correction" \| "new_evidence_shift" \| null` | 修订/退役原因类型；普通未修订 `active` 为 `null`；`principle_correction`/`new_evidence_shift` 语义见 5.4（curator 冲突建议对应 `RE-LABEL`/`RETRACT`） |
+| `supersededBy` | string \| null | 替代题的 `id`。无替代题时为 `null`，包括用户自发新需求退役的情况。 |
+| `revisionType` | `"principle_correction" \| "new_evidence_shift" \| "unsolicited_new_requirement" \| null` | 修订或退役原因见 §5.4。普通未修订题为 `null`。 |
+| `questionClarity` | string（可选） | 非空且不能全为空白。说明决策前可见的提问、选项、方案或诊断依据，仅供审计，放在 Case 顶层，不进入 `input` 或候选提示词。旧题可缺省。 |
 | `history` | array | 不可变审计记录：`{version, at, event, status, note, supersededBy?, revisionType?, evidenceRefs?, relatedCaseIds?}` |
 | `antipattern` | array \| null | 可选：旧错选与反面教训 `[{fromCaseId, fromVersion, wrongChoice, whyWrong, lesson, evidence}]`；原则性纠偏时记录在更新后的正确题上 |
 | `input` | object | 严格截断到 `decisionAt` 之前的可见输入（见 5.2） |
@@ -213,54 +214,55 @@
 
 - `active`：当前有效、参与计分的标准题；
 - `superseded`：旧题被**原则性纠偏**取代（继续保留归档，`supersededBy` 指向更新后的正确题）；
-- `retracted`：旧题因**新事实/新需求演进**退出计分（继续保留归档，`supersededBy` 指向新决策题，避免事后诸葛亮偏差）。
+- `retracted` 题退出计分，保留原答案与修订记录。有后继决策时用 `supersededBy` 关联，无替代题时填 `null`。
 
-**两类推翻的判定与处理**
+**三类修订的判定与处理**
 
 | 类型 | 判定标准 | 处理规则 |
 | --- | --- | --- |
 | `principle_correction` | 决策当时的可见信息已足够支持正确结论；后来只是把当时应遵循的原则/标准答案纠正清楚 | 更新标准答案**或**将旧题标 `superseded` 并指向新依据（当前回填采用：旧题 `superseded` v2；新决策作为 active 题，`revisionType: "principle_correction"`；旧错选写入新题 `antipattern`，更新后的正确决策成为评分标准） |
 | `new_evidence_shift` | 当时快照中尚不存在后来的新事实或新需求（用户改变产品方向/新增约束/补充外部证据） | 旧题标 `retracted` 退出计分但保留归档；新决策单独入新题（active），不把旧题当作“答错”计分，避免事后诸葛亮偏差；`supersededBy` 指向新题以保留演进链 |
+| `unsolicited_new_requirement` | 用户自发提出新需求，决策前没有可据以推导的提问、选项、方案或诊断 | 标为 `retracted`，`supersededBy: null`。保留原 `groundTruth` 与首条历史，追加退役原因及原事件 ID，归档退出计分。 |
 
 **修订纪律**
 
 1. 每道题的每次修订写入 `history[]`（版本、时间、事件、原因、证据引用），旧版本字段/结论不静默改写；需要改标准答案时，要么升级为同一 Case 的新 `version` 并在 `history` 保留旧版本快照，要么标记旧题退役并用新 Case 承载新标准。
 2. 任意增删/修订 Case、状态或切分都必须递增顶层 `datasetVersion` 并追加 `datasetHistory`；要求基线与候选在同一 `datasetVersion` 重新运行，**禁止跨版本直接比较分数**（见 `scoringPolicy`）。
 3. `superseded`/`retracted` 题不参与计分与晋级统计；报告中保留归档计数；评估器读取 active 题的 `antipattern`（如有）作为反面参照，检查候选是否重犯旧错。
-4. **curator 例行收割自动识别冲突**：curator 在日常增量 pass 中对比新决策与现有 active 题（同 Task/同 scope/同领域及后续纠正关系），若发现互相冲突的决策，在 `.scratch/curation-<date-slug>/lifecycle-proposals.md` 中提出 **`RE-LABEL`**（疑似 `principle_correction`：建议修订标准答案或标旧题 `superseded` + 新题 + `antipattern`）或 **`RETRACT`**（疑似 `new_evidence_shift`：建议旧题 `retracted` + 新决策入新题）建议，附证据与理由；不得直接改 `dataset/cases.json` 或 `datasetVersion`，由用户/授权维护者复核后合入并递增版本。
+4. **curator 例行收割自动识别冲突**：curator 在日常增量 pass 中对比新决策与现有 active 题（同 Task/同 scope/同领域及后续纠正关系），若发现互相冲突的决策，在 `.scratch/curation-<date-slug>/lifecycle-proposals.md` 中提出 **`RE-LABEL`**（疑似 `principle_correction`：建议修订标准答案或标旧题 `superseded` + 新题 + `antipattern`）或 **`RETRACT`**（`new_evidence_shift` 有后继题，`unsolicited_new_requirement` 无后继题）建议，附证据与理由；不得直接改 `dataset/cases.json` 或 `datasetVersion`，由用户/授权维护者复核后合入并递增版本。
 5. 首期回填已对 Monorepo 真实演进链建模：`me-012`（`q-my9npbiu`）→ `me-016`（`q-my9s3ok2`）→ `me-017`（`q-my9sfujx`）→ `me-018`（`q-my9skf2s`），另 `me-010`（`q-my9neovn`）→ `me-016`；其中 `me-010`/`me-012`/`me-016` 为 `new_evidence_shift` 导致 `retracted`，`me-017` 为 `principle_correction` 导致 `superseded`，`me-018` 为更新后的 active 标准并携带 `antipattern`，`me-019`（`q-my9spovt`）为最终确认保持 `active`。
 
 ---
 
 ## 6. 离线回填、筛选与切分
 
-### 6.1 运行方式与实测结果
+### 6.1 运行方式与冻结结果
 
 ```sh
 node .benchmark/me/backfill.mjs
 ```
 
-实测退出码 0，写入：
+具备本仓 Board 运行记录时，脚本写入以下两个文件。
 
 - `.benchmark/me/dataset/cases.json`
 - `.benchmark/me/dataset/review.md`
 
-首期统计（基于当前 Board runtime 记录，`HEAD a720a18` 附近）：
+`0.3.0` 由上一版题库和经批准的脱敏候选包合并生成。新增 `me-021` 至 `me-032`，并将 `me-001`、`me-003`、`me-011`、`me-014`、`me-020` 按 `unsolicited_new_requirement` 归档。`me-018` 和 `me-019` 仍为 active v1。
 
 | 维度 | 结果 |
 | --- | --- |
-| Schema / 题库版本 | `me-decision-bench/v2` / `datasetVersion: 0.2.0` |
-| 总题数 / 可计分 | 20 / `active` 16（`superseded` 1、`retracted` 3 归档退出计分） |
-| 切分（全部 / active） | 全部：`train` 14 / `holdout` 6；active：`train` 14 / `holdout` 2 |
-| 决策类型（全部 / active） | 全部：`ask` 9 / `followup_ruling` 11；active：`ask` 5 / `followup_ruling` 11 |
-| 提交置信度 | `exact` 19 / `inferred` 1 |
-| 来源 Task | `train` 全部来自 `task-my9fhmpf-d0e3163c`；`holdout` 全部来自 `task-my9nd2l9-9eb79f06`（含退役链题） |
+| Schema / 题库版本 | `me-decision-bench/v2` / `datasetVersion: 0.3.0` |
+| 总题数 / 可计分 | 32 / `active` 23，归档 9（`superseded` 1、`retracted` 8） |
+| 切分（全部 / active） | 全部 `train` 15 / `holdout` 17，active `train` 10 / `holdout` 13 |
+| 决策类型（全部 / active） | 全部 `ask` 10 / `followup_ruling` 22，active `ask` 6 / `followup_ruling` 17 |
+| 提交置信度 | `exact` 31 / `inferred` 1，全部 active 题均为 `exact` |
+| 来源 Task | `train` 来自 `task-my9fhmpf-d0e3163c`，`holdout` 来自 `task-my9nd2l9-9eb79f06` 与 `task-mya2iy8n-55743970` |
 | 生命周期链 | `me-010/me-012/me-016` `retracted`（`new_evidence_shift`），`me-017` `superseded`（`principle_correction`），`me-018` active 并带 `antipattern`，`me-019` active 最终确认 |
-| 排除项 | Task 5 / Ask 7 / 用户追问或指令 11 |
-| Git 校验 | 20 条 `gitCommit` 全部通过 `git cat-file -e <sha>^{commit}` |
+| 排除项 | Task 6 / Ask 15 / 用户追问或指令 34 |
+| Git 校验 | 32 条 `gitCommit` 全部通过 `git cat-file -e <sha>^{commit}` |
 | 脱敏自检 | `cases.json` 与 `review.md` 通过自动化泄漏扫描 |
 
-脚本为**零外部依赖 Node.js ESM**，要求 Node >= 22.19；根目录由脚本相对位置计算，不含本机绝对路径。它只读扫描 `.herdr-bots/runtime/board/{tasks,items}/`、`git` 与 `.scratch/` 中明确基线记录，不写任何已跟踪文件。
+脚本为**零外部依赖 Node.js ESM**，要求 Node >= 22.19；根目录由脚本相对位置计算，不含本机绝对路径。它只读扫描 `.herdr-bots/runtime/board/{tasks,items}/`、`git` 与 `.scratch/` 中明确基线记录，只更新本节列出的两个题库文件。
 
 ### 6.2 筛选规则（逐条可追溯）
 
@@ -274,12 +276,14 @@ node .benchmark/me/backfill.mjs
    - 无关联本仓 Task 且作用域指向外部项目 → `unlinked_ask_not_in_repo_task`；
    - 来源 Task 已排除 → `source_task_excluded`；
    - 纯提交/推送/清理/状态修复等操作确认 → `operational_request`；
+   - 用户明确改口且已有后续裁决覆盖 → `superseded_by_followup_ruling`；
    - 本 Benchmark 自身设计确认 → `self_referential_benchmark_design`。
 3. **用户追问/裁决级排除**（遍历合格 Task 的所有用户消息）：
    - 纯操作指令或继续执行指令 → `operational_request` / `operational_or_continue_instruction`；
    - 缺陷报告/提问且未形成独立裁决 → `question_or_bug_report_no_ruling` / `question_answered_by_owner`；
    - 设计提案已由后续结构化 Ask 捕获 → `design_proposal_captured_by_ask`；
    - 同一方向被后续更明确裁决覆盖 → `superseded_by_followup_ruling`。
+   - 无事前提问的自发新需求或无具体裁决的一般提醒 → `unsolicited_new_requirement` / `non_decision_general_reminder`。已入库题按 §5.4 归档。
    - 所有排除项在 `dataset/review.md` 第四节逐条列出 ID 与原因。
 
 ### 6.3 提交对齐方法
@@ -292,12 +296,12 @@ node .benchmark/me/backfill.mjs
 
 ### 6.4 `train` / `holdout` 切分
 
-- **策略**：按来源 Task 边界切分。
-  - `train`：`task-my9fhmpf-d0e3163c`（14 题：3 Ask + 11 追问/裁决）；
-  - `holdout`：`task-my9nd2l9-9eb79f06`（6 题归档：6 Ask；其中 4 题因 Monorepo 演进链退役——3 题 `retracted`、1 题 `superseded`，当前 **active holdout 仅 2 题** `me-018`/`me-019`）。
-- **为什么按 Task 切**：同一 Task 内的前后问答高度相关（例如后续 Ask 的输入时间线包含前序 Ask 的确认摘要、产品细化依赖前面原型选择）。若按时间或随机切，会把同一任务连贯决策拆到 train/holdout 造成跨集泄漏。Task 边界能保证 holdout 是完全未见的任务领域。
-- **权衡与限制**：holdout 归档 6 题但 active 只有 2 题（且同属一个 Monorepo 任务链），统计功效很弱、不能代表全部决策类型；`followup_ruling` 在 holdout 为 0。首期用于跑通与方向性判断，不作为模型普遍能力的强结论；扩展题库后应同时保留“按任务留出”并逐步增加多个 holdout 任务，避免调参贴近单一任务。
-- 同一任务内的多个 case 在分析时按**任务聚类**汇报（不把 6 道同任务题当作 6 个独立泛化证据）；退役题只用于演进审计，不进入分数。
+- 按来源 Task 切分，同一任务的前后问答留在同一集合，避免相邻决策跨集泄漏。
+- `train` 来自 `task-my9fhmpf-d0e3163c`。共 15 题，5 题归档，10 题计分（3 Ask、7 追问裁决）。
+- `holdout` 共 17 题，4 题归档，13 题计分（3 Ask、10 追问裁决）。
+  - `task-my9nd2l9-9eb79f06` 涵盖 Monorepo 架构与质量，10 题计分，另有 4 题因方案演进归档。
+  - `task-mya2iy8n-55743970` 涵盖 bot-core 测试、PTY 与暂停决策，3 题计分。
+- 按任务聚类解读结果。同一任务内的题目共享上下文，13 道留出题仅涵盖两个任务，泛化证据仍然有限。
 
 ### 6.5 脱敏与自动化自检
 
@@ -385,7 +389,7 @@ node .benchmark/me/backfill.mjs
 - 相对 `v0` 基线：
   1. **无泄漏/无作弊**：`me` 未接触 holdout 答案、未来提交或判卷器；
   2. **硬指标不退化**：holdout 上 `hardAllPass` 题数不下降，关键字段命中数不减少；
-  3. **软指标改善**：holdout 软分均值各维度 ≥ 2.0/3，且单题软通过率相对 `v0` 至少提升一题（6 题下建议至少 +1 题，即 ≥17pp；更大题库后可要求统计显著）；
+  3. **软指标改善**：holdout 软分均值各维度 ≥ 2.0/3，且单题软通过率相对 `v0` 至少提升一题（当前 13 道 active 留出题中，多通过 1 题约提升 7.69 个百分点）；
   4. **过拟合守卫**：若 train 通过率提升幅度比 holdout 高 0.25 以上，或 holdout 任一题较 `v0` 在任一维度下降 ≥2 分，标记过拟合/回归，不直接晋级，需独立 evaluator 复核与回退；
   5. **可复现与低成本**：模型、CLI、时间、温度、工具权限、判卷器版本与哈希冻结，且成本/耗时记录完整；
   6. **候选原则通用性审计**：`me` 的 `AGENTS.md`/`skills/`/`tools/` 不得出现题库专用 Task/Ask/Event ID、具体 commit SHA、选项原文字面量、单题特例答案或私有数据。自动 lint + evaluator 人工复核双重检查；
@@ -477,7 +481,7 @@ node .benchmark/me/backfill.mjs
 
 | 阶段 | 负责者 | 输入 | 产出 | 明确禁止 |
 | --- | --- | --- | --- | --- |
-| **A. 日常增量采集与候选产出** | `curator`（例行 per-task pass，独立运行） | `harvest-records` 增量（现有记录 + 后续补齐 Ask items 只读采集）、`audit-l1`、`memory-search` 查重、必要的人工复核记录 | `.scratch/curation-<date-slug>/` 下的：`candidates.json`（脱敏候选 Case，含 `source`/`decisionAt`/`gitCommit`/`commitConfidence`/`input`/`groundTruth` 草案）、`review.md`（逐题摘要、排除项、脱敏自检结果）、`lifecycle-proposals.md`（**冲突决策自动识别**：对现有 active 题与新增决策做同 Task/scope/领域比对，逐条提出 `RE-LABEL`（疑似 `principle_correction`，建议修订标准答案或标旧题 `superseded` + 新题 + `antipattern`）或 `RETRACT`（疑似 `new_evidence_shift`，建议旧题 `retracted` + 新决策入新题）建议及证据）、`proposed.patch`（相对入仓路径的提案 diff，包含候选与生命周期变更）、`report.md`（含 watermark/overflow/统计/待确认项） | 不直接改已跟踪文件（含 `.benchmark/me/` 与 `.herdr-bots/bots/me/`）；不静默改写 `cases.json` 或递增值 `datasetVersion`；不自动提交/推送；不参与 `me` 规则编辑、不进行 holdout 判分或晋级决策；不把私有证据或 holdout 答案写入共享库/报告 |
+| **A. 日常增量采集与候选产出** | `curator`（例行 per-task pass，独立运行） | `harvest-records` 增量（现有记录 + 后续补齐 Ask items 只读采集）、`audit-l1`、`memory-search` 查重、必要的人工复核记录 | `.scratch/curation-<date-slug>/` 下的：`candidates.json`（脱敏候选 Case，含 `source`/`decisionAt`/`gitCommit`/`commitConfidence`/`input`/`groundTruth` 草案）、`review.md`（逐题摘要、排除项、脱敏自检结果）、`lifecycle-proposals.md`（**冲突决策自动识别**：对现有 active 题与新增决策做同 Task/scope/领域比对，逐条提出 `RE-LABEL`（疑似 `principle_correction`，建议修订标准答案或标旧题 `superseded` + 新题 + `antipattern`）或 `RETRACT`（`new_evidence_shift` 有后继题，`unsolicited_new_requirement` 无后继题）建议及证据）、`proposed.patch`（相对入仓路径的提案 diff，包含候选与生命周期变更）、`report.md`（含 watermark/overflow/统计/待确认项） | 不直接改已跟踪文件（含 `.benchmark/me/` 与 `.herdr-bots/bots/me/`）；不静默改写 `cases.json` 或递增值 `datasetVersion`；不自动提交/推送；不参与 `me` 规则编辑、不进行 holdout 判分或晋级决策；不把私有证据或 holdout 答案写入共享库/报告 |
 | **B. 盲测、迭代与晋级判定** | `team:evolution`：leader=`researcher`，编辑/实现=`editor`/`implementer`，独立只读评审=`evaluator`（`inspector`） | 用户确认合入后的冻结数据集/版本、冻结的候选 `me` 定义、冻结的判卷器与 rubric、sandbox 运行结果 | 冻结基线/候选哈希、`manifest.json`/`trials.jsonl`、train 错题分析、候选变更、holdout 盲评原始记录与晋级/维持/回退结论 | 不绕过 leader 派发；开发/编辑者不可见 holdout 答案与 evaluator 评分细节；同一范围不双写；不得根据 holdout 结果逐题写特例规则 |
 
 ### 11.3 交接接口与防污染约束
@@ -487,7 +491,8 @@ node .benchmark/me/backfill.mjs
    - 合入前必须复核：`git status --porcelain` 前后一致（除确认合入的 diff）、候选 `gitCommit` 全部通过 `git cat-file -e <sha>^{commit}`、泄漏自检 PASS、排除项与脱敏说明完整、`split` 在发布时统一分配。
    - **不得在评测运行中途改写既有数据集**：curator 新增候选先进入隔离候选池，只在版本冻结/发布窗口并入；当前 `train`/`holdout` 的哈希与划分在实验期间保持不变，避免评估污染。
    - 新任务默认作为未来 `holdout` 或新分组的候选来源，须避免与既有 `train` 同任务泄漏；切分发布策略仍按 §6.4 的任务边界原则，由 leader 在冻结版本时确认。
-2. **冲突识别与版本修订流程**：curator 每轮例行收割自动检查新决策是否推翻既有 active 题——信息足够而原则被判错的提出 `RE-LABEL`（建议 `principle_correction`：更新标准答案或旧题 `superseded`、新题 active、旧错选写入 `antipattern`）；当时快照尚无新事实/新需求的提出 `RETRACT`（建议 `new_evidence_shift`：旧题 `retracted` 归档、新决策单独入新题）。建议必须经用户或授权维护者确认后合入，合入即递增 `datasetVersion` 并写入 `datasetHistory`；任何版本变更都要求基线与候选在同一新版本重跑，禁止跨版直比。`superseded`/`retracted` 旧题保留归档与 `history[]`，不得静默原地覆盖。
+   - `0.3.0` 已按三项来源任务分配 32 题。23 题计分，其中 train 10 题，双任务 holdout 13 题，另有 9 题归档。
+2. **冲突识别与版本修订流程**：curator 每轮例行收割自动检查新决策是否推翻既有 active 题——信息足够而原则被判错的提出 `RE-LABEL`（建议 `principle_correction`：更新标准答案或旧题 `superseded`、新题 active、旧错选写入 `antipattern`）；当时快照尚无新事实/新需求的提出 `RETRACT`（建议 `new_evidence_shift`：旧题 `retracted` 归档、新决策单独入新题）。若原题是无事前提问或方案的用户自发新需求，提出 `RETRACT`，标记 `unsolicited_new_requirement` 并保留原事件证据，无替代题。建议必须经用户或授权维护者确认后合入，合入即递增 `datasetVersion` 并写入 `datasetHistory`；任何版本变更都要求基线与候选在同一新版本重跑，禁止跨版直比。`superseded`/`retracted` 旧题保留归档与 `history[]`，不得静默原地覆盖。
 3. **curator 记录与评测资产隔离**：
    - curator 的 `harvest-records` 只读摘要与 `memory-write` L2 记录用于日常知识沉淀/去重；**不是评测事实源**。评测结论仍只以冻结的 `.benchmark/me/dataset/`、沙箱运行产物与 `runs/` 记录为准。
    - holdout 答案、判卷器、evaluator 盲评记录不写入共享 `repo.mv2`，也不放入 curator 可读的公共报告；如 curator 需要参与候选采集，只接触原始记录/公开或 train 侧材料。
@@ -501,7 +506,7 @@ node .benchmark/me/backfill.mjs
 - `team:evolution` 的候选/判卷器分离、`editor`/`implementer` 改动与 `evaluator` 只读盲评，恰好满足 `me` 迭代与 holdout 晋级独立性的要求；两者通过人工确认的版本化数据集交接，不共享写权限，不互相泄漏答案。
 - 责任边界清晰：curator 产出“事实与候选”，evolution 产出“冻结实验与可复核结论”，用户保留合入与晋级确认权。
 
-## 12. 首期交付物与人工核对重点
+## 12. 交付物与人工核对重点
 
 已产出文件（均位于 `.benchmark/me/`）：
 
@@ -509,19 +514,20 @@ node .benchmark/me/backfill.mjs
 | --- | --- |
 | `design.md` | 本设计方案（含生命周期/版本化修订、curator 与 evolution 分工） |
 | `backfill.mjs` | 零依赖离线回填脚本，含筛选、截断、提交验证、动态脱敏、泄漏自检与生命周期修订建模 |
-| `dataset/cases.json` | 20 题完整脱敏题库（`schemaVersion: me-decision-bench/v2`，`datasetVersion: 0.2.0`；16 active + 4 归档退役；含 `history`/`antipattern`/Monorepo 推翻链） |
+| `dataset/cases.json` | 32 题脱敏题库（`me-decision-bench/v2`，`datasetVersion: 0.3.0`），23 题计分，9 题归档，含 `history`、`antipattern` 与可选 `questionClarity` |
 | `dataset/review.md` | 逐题核对表 + 生命周期修订与推翻链 + 切分统计 + 全部排除项清单 |
 
 人工核对重点（请用户重点复核）：
 
 1. **入仓目录与公开性**：是否采用 `.benchmark/me/` + `.herdr-bots/bots/me/`？仓库若可能公开，holdout 答案是否需要拆到私有存储？
-2. **切分与退役影响**：确认 `holdout = task-my9nd2l9-9eb79f06`（归档 6 题，其中 3 `retracted` + 1 `superseded`，**active 仅 2 题** `me-018`/`me-019`）是否可接受；是否需要在 `me v0` 前扩充其他任务 holdout，或仅将这 2 题作为方向性检查。
-3. **纳入/排除项**：核对 `dataset/review.md` 中 20 道纳入题与 23 项排除（Task 5、Ask 7、Followup 11）是否符合“高信号决策”预期，特别是：
+2. **切分与退役影响**。核对 §6.4 的双任务 holdout 与按任务聚类的限制，确认 9 道归档题均退出计分。
+3. **纳入/排除项**。核对 `dataset/review.md` 中 32 道纳入题与 55 项排除（Task 6、Ask 15、Followup 34）。
    - 已排除纯提交/清理/状态修复类操作确认 Ask 与用户指令（见核对表排除清单，原因码 `operational_request`）；
    - 已排除本 Benchmark 自身设计任务 `task-my9u1qfe-242f31d3`（避免自指）；
    - 已排除非 `herdr-bots` 工作区任务与空占位 Ask。
-4. **提交置信度**：`me-010`（`q-my9neovn-e182bac7`）为唯一 `inferred`（决策前无匹配基线记录，回溯至 `11c770b`）；其余 19 条为 `exact`，请抽查证据行。
-5. **生命周期链与两类推翻分类**：核对 `review.md` 第二节与 `cases.json`：
+4. **提交置信度**：`me-010`（`q-my9neovn-e182bac7`）为唯一 `inferred`（决策前无匹配基线记录，回溯至 `11c770b`）；其余 31 条为 `exact`，请抽查证据行。
+5. **生命周期与三类修订**。对照 `review.md` 第二节与 `cases.json` 核查修订依据。
+   - 5 题因 `unsolicited_new_requirement` 退役，保留原始答案与历史，无替代题。
    - Monorepo 链 `me-012 → me-016 → me-017 → me-018`（及 `me-010 → me-016`）建模是否符合真实演进；`me-010`/`me-012`/`me-016` 判为 `new_evidence_shift`/`retracted`、`me-017` 判为 `principle_correction`/`superseded`、`me-018` 为 active 纠正标准并带 `antipattern` 是否认可；
    - `datasetVersion` 同版重跑与禁止跨版直比规则是否确认。
 6. **groundTruth summary/principles**：核查人工摘要是否准确，尤其：
@@ -537,7 +543,7 @@ node .benchmark/me/backfill.mjs
 
 ## 13. 限制与未验证事项
 
-- 首期样本仅 20 题、2 个 Task 来源；Monorepo 演进链退役 4 题后 **active holdout 仅 2 题**（同属单一任务链），无法支撑强统计结论；同一 Task 内样本相关，需按任务聚类解读，后续必须扩充多任务 holdout。
+- 32 道题来自 3 个 Task，13 道 active 留出题集中在两个任务，其中 10 题来自同一任务。按任务聚类汇报，后续需增加独立任务。
 - 生命周期退役/纠偏分类含人工判断（如 `me-010` 因后续分发收敛判为 `new_evidence_shift` 退役；`me-017`→`me-018` 因信息足够判为 `principle_correction`）；需用户在核对时确认或调整 `revisionType`/`status`，调整需递增 `datasetVersion`。
 - `followup_ruling` 的 `groundTruth` 是自然语言裁决，尚无客观“唯一正确输出格式”，高度依赖独立冻结 evaluator；不同评估者可能产生分歧，需保留原始意见并定期校准 rubric。
 - 历史离线回填无法复原提问瞬间的完整原型/蓝图版本；当前 `attachments` 为事前时间线摘要，属于信息不完整项。
@@ -553,4 +559,4 @@ node .benchmark/me/backfill.mjs
 2. ~~将本目录产物迁入推荐入仓位置（`.benchmark/me/`），在 `backfill.mjs` 上补测试与 `--check` 模式，接入仓内自检。~~（已完成：`.benchmark/me/` 与离线测试）
 3. 创建 `.herdr-bots/bots/me/` 的 `v0` 只读定义（通用决策原则，不含题目线索）；为 curator 后续例行 pass 规划只读 Ask items 候选采集工具与 `.scratch/curation-<date-slug>/` 交接模板（不直接改已跟踪文件）。
 4. 实现 `.benchmark/me/lib/`：时间旅行沙箱、`me` 运行器、硬指标判卷器、evaluator 盲评调度与报告；用 `dataset` 做离线判卷器自检（初始/负样本/参考解），并实现生命周期/版本校验（数据集哈希、`datasetVersion` 冻结、active-only 计分、退役题排除）。
-5. `me v0` 基线首跑记录见 `.scratch/me-decision-benchmark/v0-baseline-report.md`（`datasetVersion: 0.2.0` 的 active 16 题）；后续候选迭代按 §9 执行，任何题库修订递增 `datasetVersion` 并同版重跑。
+5. `me v0` 基线首跑记录见 `.scratch/me-decision-benchmark/v0-baseline-report.md`（`datasetVersion: 0.2.0` 的 active 16 题）；`0.3.0` 需按 §9 在同一批 23 道 active 题上重跑基线与候选，禁止跨版直比。

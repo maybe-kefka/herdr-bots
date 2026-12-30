@@ -6,7 +6,7 @@
 
 | 路径 | 说明 |
 | --- | --- |
-| `dataset/cases.json` | 脱敏题库：`schemaVersion=me-decision-bench/v2`，`datasetVersion=0.2.0`；20 题（16 active：14 train / 2 holdout；4 题退役归档退出计分） |
+| `dataset/cases.json` | 脱敏题库 `me-decision-bench/v2`，`datasetVersion=0.3.0`。共 32 题，23 题参与计分（10 train / 13 holdout），9 题归档。按来源 Task 切分，留出 Monorepo 与 bot-core 两个任务。 |
 | `dataset/review.md` | 逐题核对表、生命周期修订链与排除项清单 |
 | `design.md` | 设计方案：数据模型、生命周期、时间旅行与混合判卷 rubric |
 | `backfill.mjs` | 零依赖离线回填脚本，从 Board runtime 记录生成题库；相对仓根运行，写回本目录 `dataset/` |

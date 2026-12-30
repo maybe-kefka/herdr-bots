@@ -38,6 +38,13 @@ export function validateDataset(dataset) {
     if (!["active", "superseded", "retracted"].includes(item.status)) {
       throw new Error(`Invalid status on ${item.id}: ${item.status}`);
     }
+    if (![null, "principle_correction", "new_evidence_shift", "unsolicited_new_requirement"].includes(item.revisionType)) {
+      throw new Error(`Invalid revisionType on ${item.id}: ${item.revisionType}`);
+    }
+    if (Object.hasOwn(item, "questionClarity") &&
+        (typeof item.questionClarity !== "string" || !item.questionClarity.trim())) {
+      throw new Error(`Invalid questionClarity on ${item.id}`);
+    }
     if (!["train", "holdout"].includes(item.split)) {
       throw new Error(`Invalid split on ${item.id}: ${item.split}`);
     }

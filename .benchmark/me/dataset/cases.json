@@ -1,6 +1,6 @@
 {
   "schemaVersion": "me-decision-bench/v2",
-  "datasetVersion": "0.2.0",
+  "datasetVersion": "0.3.0",
   "datasetHistory": [
     {
       "version": "0.1.0",
@@ -11,6 +11,11 @@
       "version": "0.2.0",
       "date": "2026-12-30",
       "summary": "Schema v2 adds datasetVersion/lifecycle fields (status, version, supersededBy, revisionType, history, antipattern); models the Monorepo supersede/retract chain."
+    },
+    {
+      "version": "0.3.0",
+      "date": "2026-12-30",
+      "summary": "Added 12 decisions and retracted 5 unsolicited requirements. Schema v2 now supports revisionType unsolicited_new_requirement and optional questionClarity. Holdout covers two source tasks."
     }
   ],
   "repo": "herdr-bots",
@@ -22,9 +27,10 @@
   "split": {
     "strategy": "by_source_task",
     "holdoutTaskIds": [
-      "task-my9nd2l9-9eb79f06"
+      "task-my9nd2l9-9eb79f06",
+      "task-mya2iy8n-55743970"
     ],
-    "rationale": "Holdout is split at the source Task boundary so adjacent answers inside one task timeline cannot leak across splits. With the current history this yields a small strict unseen-task holdout."
+    "rationale": "Keep source Task boundaries intact to prevent adjacent Q&A leakage. Adding task-mya2iy8n gives holdout a second independent task and topic (bot-core testing/PTY/pause) alongside the Monorepo architecture/quality decisions from task-my9nd2l9; task-my9fhmpf remains the train source task."
   },
   "scoringPolicy": {
     "scoreableStatuses": [
@@ -38,48 +44,50 @@
     "rule": "Any dataset revision bumps datasetVersion; baseline and candidate must be re-run on the same datasetVersion with the same frozen split/rubric/manifest. Never compare scores across dataset versions or score retired cases."
   },
   "stats": {
-    "totalCases": 20,
-    "scoreableCases": 16,
+    "totalCases": 32,
+    "scoreableCases": 23,
     "byStatus": {
-      "active": 16,
+      "active": 23,
       "superseded": 1,
-      "retracted": 3
+      "retracted": 8
     },
     "bySplit": {
-      "train": 14,
-      "holdout": 6
+      "train": 15,
+      "holdout": 17
     },
     "activeBySplit": {
-      "train": 14,
-      "holdout": 2
+      "train": 10,
+      "holdout": 13
     },
     "activeByDecisionKind": {
-      "followup_ruling": 11,
-      "ask": 5
+      "followup_ruling": 17,
+      "ask": 6
     },
     "byDecisionKind": {
-      "followup_ruling": 11,
-      "ask": 9
+      "followup_ruling": 22,
+      "ask": 10
     },
     "byConfidence": {
-      "exact": 19,
+      "exact": 31,
       "inferred": 1
     },
     "byRepo": {
-      "herdr-bots": 20
+      "herdr-bots": 32
     },
     "byRevisionType": {
+      "unsolicited_new_requirement": 5,
       "new_evidence_shift": 3,
       "principle_correction": 2
     },
     "holdoutTaskIds": [
-      "task-my9nd2l9-9eb79f06"
+      "task-my9nd2l9-9eb79f06",
+      "task-mya2iy8n-55743970"
     ],
     "splitStrategy": "by_source_task",
     "excluded": {
-      "tasks": 5,
-      "asks": 7,
-      "followups": 11
+      "tasks": 6,
+      "asks": 15,
+      "followups": 34
     }
   },
   "cases": [
@@ -98,10 +106,10 @@
       "commitEvidence": "Matched recorded baseline HEAD in .scratch/board-task-page-optimization/integration-notes.md:5; .scratch/board-task-page-optimization/handoff.md:7; git rev-list -1 --before=2026-12-30T01:10:04.051Z HEAD = 578761e6e1d6a3abd4f6f84ccbc1f55140c9b37c",
       "split": "train",
       "decisionKind": "followup_ruling",
-      "status": "active",
-      "version": 1,
+      "status": "retracted",
+      "version": 2,
       "supersededBy": null,
-      "revisionType": null,
+      "revisionType": "unsolicited_new_requirement",
       "history": [
         {
           "version": 1,
@@ -109,6 +117,18 @@
           "event": "decision_recorded",
           "status": "active",
           "note": "Initial backfill from Board record."
+        },
+        {
+          "version": 2,
+          "at": "2026-12-30T15:59:00.000Z",
+          "event": "retracted",
+          "status": "retracted",
+          "supersededBy": null,
+          "revisionType": "unsolicited_new_requirement",
+          "evidenceRefs": [
+            "ev-my9fu3v6-11cf58"
+          ],
+          "note": "派发后决策前时间线为空，用户首次提出用自动折叠的 Event Flow 替换内嵌终端。没有事前提问或方案可推导该自发新需求，保留原答案归档，退出计分。"
         }
       ],
       "antipattern": null,
@@ -216,10 +236,10 @@
       "commitEvidence": "Matched recorded baseline HEAD in .scratch/board-task-page-optimization/integration-notes.md:5; .scratch/board-task-page-optimization/handoff.md:7; git rev-list -1 --before=2026-12-30T01:18:25.322Z HEAD = 578761e6e1d6a3abd4f6f84ccbc1f55140c9b37c",
       "split": "train",
       "decisionKind": "followup_ruling",
-      "status": "active",
-      "version": 1,
+      "status": "retracted",
+      "version": 2,
       "supersededBy": null,
-      "revisionType": null,
+      "revisionType": "unsolicited_new_requirement",
       "history": [
         {
           "version": 1,
@@ -227,6 +247,18 @@
           "event": "decision_recorded",
           "status": "active",
           "note": "Initial backfill from Board record."
+        },
+        {
+          "version": 2,
+          "at": "2026-12-30T15:59:00.000Z",
+          "event": "retracted",
+          "status": "retracted",
+          "supersededBy": null,
+          "revisionType": "unsolicited_new_requirement",
+          "evidenceRefs": [
+            "ev-my9g4une-1ea020"
+          ],
+          "note": "此前仅讨论终端与 Event Flow，用户首次提出追发消息后由 Owner 对话式回复。没有事前提问或方案可推导该自发新需求，保留原答案归档，退出计分。"
         }
       ],
       "antipattern": null,
@@ -1294,10 +1326,10 @@
       "commitEvidence": "Matched recorded baseline HEAD in .scratch/board-observability-md-nudge/iteration-brief.md:5; .scratch/board-observability-md-nudge/review-spec.md:7; git rev-list -1 --before=2026-12-30T04:51:33.914Z HEAD = 11c770b1826f8afd20e15136eb31f4833887a39b",
       "split": "train",
       "decisionKind": "followup_ruling",
-      "status": "active",
-      "version": 1,
+      "status": "retracted",
+      "version": 2,
       "supersededBy": null,
-      "revisionType": null,
+      "revisionType": "unsolicited_new_requirement",
       "history": [
         {
           "version": 1,
@@ -1305,6 +1337,18 @@
           "event": "decision_recorded",
           "status": "active",
           "note": "Initial backfill from Board record."
+        },
+        {
+          "version": 2,
+          "at": "2026-12-30T15:59:00.000Z",
+          "event": "retracted",
+          "status": "retracted",
+          "supersededBy": null,
+          "revisionType": "unsolicited_new_requirement",
+          "evidenceRefs": [
+            "ev-my9nqye2-57478a"
+          ],
+          "note": "上下文方案已收尾，用户首次提出固定输入框、悬浮回底按钮与跨任务事件简讯。没有事前提问或方案可推导该自发新需求，保留原答案归档，退出计分。"
         }
       ],
       "antipattern": null,
@@ -1795,10 +1839,10 @@
       "commitEvidence": "Matched recorded baseline HEAD in .scratch/board-terminal-mouse-ask-ux/iteration-brief.md:5; .scratch/board-terminal-mouse-ask-ux/result.md:5; git rev-list -1 --before=2026-12-30T05:04:35.971Z HEAD = 6051fa5663311193fe5a443ec28d2e3ab6bec620",
       "split": "train",
       "decisionKind": "followup_ruling",
-      "status": "active",
-      "version": 1,
+      "status": "retracted",
+      "version": 2,
       "supersededBy": null,
-      "revisionType": null,
+      "revisionType": "unsolicited_new_requirement",
       "history": [
         {
           "version": 1,
@@ -1806,6 +1850,18 @@
           "event": "decision_recorded",
           "status": "active",
           "note": "Initial backfill from Board record."
+        },
+        {
+          "version": 2,
+          "at": "2026-12-30T15:59:00.000Z",
+          "event": "retracted",
+          "status": "retracted",
+          "supersededBy": null,
+          "revisionType": "unsolicited_new_requirement",
+          "evidenceRefs": [
+            "ev-my9o7ptv-ef54a1"
+          ],
+          "note": "上一轮提交后已启动下一轮迭代，用户首次提出 Ask 自动关联任务与收件箱跳转。没有事前提问或方案可推导该自发新需求，保留原答案归档，退出计分。"
         }
       ],
       "antipattern": null,
@@ -2812,10 +2868,10 @@
       "commitEvidence": "Pre-decision timeline event ev-my9s02b4-9a7b48 (2026-12-30T06:50:37.360Z) records a720a18 matching git rev-list -1 --before=2026-12-30T07:32:52.107Z HEAD = a720a1884889eeb697fc92e8fb84b4316fac9c68.",
       "split": "train",
       "decisionKind": "followup_ruling",
-      "status": "active",
-      "version": 1,
+      "status": "retracted",
+      "version": 2,
       "supersededBy": null,
-      "revisionType": null,
+      "revisionType": "unsolicited_new_requirement",
       "history": [
         {
           "version": 1,
@@ -2823,6 +2879,18 @@
           "event": "decision_recorded",
           "status": "active",
           "note": "Initial backfill from Board record."
+        },
+        {
+          "version": 2,
+          "at": "2026-12-30T15:59:00.000Z",
+          "event": "retracted",
+          "status": "retracted",
+          "supersededBy": null,
+          "revisionType": "unsolicited_new_requirement",
+          "evidenceRefs": [
+            "ev-my9tie4o-3e656d"
+          ],
+          "note": "任务完成后重新打开，用户首次提出删除 Enter 提示和侧栏 board 标签、悬浮展示终端元数据。没有事前提问或方案可推导该自发新需求，保留原答案归档，退出计分。"
         }
       ],
       "antipattern": null,
@@ -2935,6 +3003,1767 @@
           "remove-redundant-ui-copy",
           "progressive-disclosure-metadata",
           "minimal-chrome"
+        ]
+      }
+    },
+    {
+      "id": "me-021",
+      "repo": "herdr-bots",
+      "source": {
+        "kind": "ask",
+        "taskId": "task-my9nd2l9-9eb79f06",
+        "askId": "q-my9wamd2-f56cb6d2",
+        "eventId": null
+      },
+      "decisionAt": "2026-12-30T08:53:17.158Z",
+      "gitCommit": "03c8b0837a92b47caeb58814d8cb3b3b03d86515",
+      "commitConfidence": "exact",
+      "commitEvidence": "Pre-decision task timeline event ev-my9w4eiv-e83d3d (2026-12-30T08:45:58.279Z) records 03c8b08 matching git rev-list -1 --before=2026-12-30T08:53:17.158Z HEAD = 03c8b0837a92b47caeb58814d8cb3b3b03d86515.",
+      "split": "holdout",
+      "decisionKind": "ask",
+      "status": "active",
+      "version": 1,
+      "supersededBy": null,
+      "revisionType": null,
+      "history": [
+        {
+          "version": 1,
+          "at": "2026-12-30T08:53:17.158Z",
+          "event": "decision_recorded",
+          "status": "active",
+          "note": "Initial backfill from Board record.",
+          "evidenceRefs": [
+            "q-my9wamd2-f56cb6d2"
+          ],
+          "relatedCaseIds": [
+            "me-018",
+            "me-019"
+          ]
+        }
+      ],
+      "antipattern": null,
+      "questionClarity": "Owner 在 08:50:48 给出 Task/Ask/Inbox/Artifact 归属的明确选项与推荐，并立即发起结构化 Ask q-my9wamd2；用户基于该表单与推荐完成拍板。",
+      "input": {
+        "taskTitle": "herdr-bots 瘦身，拆分，monorepo 化",
+        "taskPrompt": "本项目的初始目标是轻松量级的 bot 组织。但是发展到现在，越来越重，但是功能确实都是我需要的。\n所以我想学 pi， 做一个 herdr-bots monorepo。\n做到恰到好处的抽象，良好的可组合行性质。\n请你帮我拆分，我的想法暂时是是 core，bots，board。\n有什么更推荐的做法吗？",
+        "decisionQuestion": {
+          "id": "q-my9wamd2-f56cb6d2",
+          "title": "架构拍板：Task / Ask / Inbox / Artifact 是否整体归还 @herdr-bots/board",
+          "summary": "正在运行的 P1（hc + protocol）不受影响、零返工。进入 P2 前请确认这组 Board 协作领域能力的最终归属。",
+          "scope": null,
+          "fields": [
+            {
+              "name": "collab_ownership",
+              "type": "select",
+              "label": "1. Task / Ask / Inbox / Artifact 归属方案",
+              "required": true,
+              "options": [
+                "彻底划清：Task / Ask / Inbox / Artifact 整体归还 @herdr-bots/board（board.mjs），命令改为 board task/ask/inbox/artifact；bots 彻底纯净化零 Board 概念（推荐）",
+                "只把 Task 归还 @herdr-bots/board（board task），Ask / Inbox / Artifact 留在 bots",
+                "维持现行 ADR 0008：本地 Task / Ask / Inbox / Artifact 留在 @herdr-bots/bots（继续用 bots task/ask），@herdr-bots/board 只管服务/Web/TUI/Liveness"
+              ],
+              "defaultValue": "彻底划清：Task / Ask / Inbox / Artifact 整体归还 @herdr-bots/board（board.mjs），命令改为 board task/ask/inbox/artifact；bots 彻底纯净化零 Board 概念（推荐）"
+            },
+            {
+              "name": "board_shim",
+              "type": "select",
+              "label": "2. 若归还给 board，子会话与全局命令怎么提供 board？",
+              "required": true,
+              "options": [
+                "Board 派生的任务会话自动注入 runtime/bin/board shim + 任务规则；对外仍保持 setup-herdr-bots 引导询问是否注册项目脚本（如 npm run board）与可选全局安装（推荐）",
+                "所有 bots run 子会话也注入 runtime/bin/board shim（方便任意 Agent 直接调 board ask）"
+              ],
+              "defaultValue": "Board 派生的任务会话自动注入 runtime/bin/board shim + 任务规则；对外仍保持 setup-herdr-bots 引导询问是否注册项目脚本（如 npm run board）与可选全局安装（推荐）"
+            },
+            {
+              "name": "notes",
+              "type": "textarea",
+              "label": "补充想法或边界约束（可选）"
+            }
+          ]
+        },
+        "timeline": [
+          {
+            "at": "2026-12-30T07:02:53.805Z",
+            "kind": "ask",
+            "role": "owner",
+            "ref": "ev-my9sfujx-8cd49e",
+            "text": "Structured Ask q-my9sfujx-3863ccae (answered): 定稿：npm run board 与唯一公开产物 setup-herdr-bots 的 3 项关键设计"
+          },
+          {
+            "at": "2026-12-30T07:06:26.900Z",
+            "kind": "message_owner",
+            "role": "owner",
+            "ref": "ev-my9skez8-3684ee",
+            "text": "完全对齐了！非常清晰，已按你的最新定稿更新了完整蓝图与 ADR 0008 草案（制品 `monorepo-arch-blueprint` 已原地刷新）。\n\n### 最终定稿总览（零发包、单 Skill 自携带双入口、六包对称解耦）\n\n1. **仓内六包 Monorepo（Pi 风格可组合）**：\n   - `@herdr-bots/hc`（∅）+ `@herdr-bots/protocol`（∅）\n   - `@herdr-bots/bots`（依赖 `hc`/`protocol`；含 `/collab`、`/observability`、轻量只读发现与 HTTP `/board-client`，**零 HTTP Server / Commander / TUI / Web**）\n   - `@herdr-bots/cli`（依赖 `bots`/`hc`/`protocol`；纯 `bots` 命令壳，**零 Board/TUI/Web 依赖**）\n   - `@herdr-bots/board-ui`（依赖 `protocol`）+ `@herdr-bots/board`（依赖 `bots`/`hc`/`protocol` + 构建期 `board-ui`）\n   - **`cli` 与 `board` 互不依赖**，平级消费 `@herdr-bots/bots`。\n\n2. **唯一公开自包含产物 `skills/setup-herdr-bots/`（不发公开 npm）**：\n   - **所有内容由该 Skill 自携带**（离线整目录复制即用、零外部运行依赖、保持 `check:bundle` 逐字节校验）：\n     - `scripts/bots.mjs`（独立打包自 `@herdr-bots/cli`，esbuild metafile 测试硬保证零 Board/TUI/Web chunk）；\n     - `scripts/board.mjs`（独立打包自 `@herdr-bots/board`，带 `scripts/assets/board/` 离线前端）；\n     - `scripts/adapters/*.mjs`、`scripts/chunks/*.mjs`、`scripts/assets/`（含运行时注入子会话的内部 `bots-cli` Skill）与私有 `package.json`（`name: \"herdr-bots\"`, `private: true`, `bin.bots`）；\n     - `SKILL.md` + 精简 `references/`：定位为安装与初始化引导 Skill——用户使用时，**引导模型先询问用户是否安装全局 `bots` 命令**（`npm install -g --install-links <skill目录>`），并按需引导初始化 `.herdr-bots/` 与配置 `npm run board`。\n\n3. **Board 运行与交互契约**：\n   - Board 通过 **`npm run board`**（底层 `scripts/board.mjs`，支持 `--bg` / `web` / `tui` / `inbox` / `status` / `stop`）手动运行；正式移除 `bots board`、裸交互 `bots inbox` TUI 及所有自动启动/空闲回收/`board-link` 逻辑（`bots inbox ls/show/reply` 留在 `bots.mjs`）；\n   - **`bots` 永不自启 Board**：检测到本机已有运行中的 Board 时被动发现自动接入，未运行则静默纯离线跑完全部本地协作功能，传 `--no-board`（或 `board: false`）可强制断开。\n\n4. **P0 → P4 执行路线**（每阶段独立合入、四门禁全绿）：\n   - **P0**：落盘 `docs/adr/0008-monorepo-and-board-decoupling.md`；不搬目录，原地抽离 `botsEntry`/`boardEntry`/`assetsRoot`、注入无自启 `BoardBridge`（切为永不自启 + 被动发现 + `--no-board`）、拆清 `board/store` 边界、仓根加 `npm run board` 过渡脚本并建体量与离线回归基线；\n   - **P1**：引入原生 `npm workspaces`，迁出 `packages/hc` 与 `packages/protocol`，升级架构护栏覆盖 `src/` + `packages/`；\n   - **P2**：迁出 `packages/bots` 与 `packages/cli`，验证独立库消费与零 Board 依赖；\n   - **P3**：迁出 `packages/board-ui` 与 `packages/board`，正式拆出 `scripts/bots.mjs` + `scripts/board.mjs` 双入口、移除 `bots board` 与裸 `bots inbox` TUI、`npm run board` 直指 `scripts/board.mjs`；\n   - **P4**：正式切换唯一公开 Skill 为 `skills/setup-herdr-bots/`，重写安装引导文档，全量同步 Schema/手册/双语 README 与外部无 `node_modules` 端到端验收。\n\n已附最新定稿蓝图发送启动确认单，确认后立刻派发 `team:iteration` 执行 **ADR 0008 + P0**。"
+          },
+          {
+            "at": "2026-12-30T07:06:27.028Z",
+            "kind": "ask",
+            "role": "owner",
+            "ref": "ev-my9skf2s-ad59ee",
+            "text": "Structured Ask q-my9skf2s-1e7008e6 (answered): 启动确认：落盘 ADR 0008 并开始 Monorepo P0 原地解耦"
+          },
+          {
+            "at": "2026-12-30T07:10:32.887Z",
+            "kind": "message_owner",
+            "role": "owner",
+            "ref": "ev-my9spos7-3b5d81",
+            "text": "已同步微调蓝图与制品 `monorepo-arch-blueprint`，`bots` 与 `board` 两侧完全对齐一致：\n\n- **默认不改宿主文件、直跑入口**：\n  - `node <skill>/scripts/bots.mjs ...`\n  - `node <skill>/scripts/board.mjs ...`\n- **`setup-herdr-bots` 引导对称询问**：\n  1. 是否将 `bots` / `board` 注册为宿主项目脚本（如 `package.json` 的 `scripts.bots` / `scripts.board` → `npm run bots` / `npm run board`，或其他语言项目对应的 `Cargo.toml` / `Makefile` / `justfile` 等入口；未经明确同意不改任何宿主文件，不注册则全程直跑 `node path/to/{bots,board}.mjs`）；\n  2. 是否可选安装全局 `bots` 命令（`npm install -g --install-links <skill目录>`，私有零依赖包 `herdr-bots`）；\n  3. 按需初始化 `.herdr-bots/`。\n- 本开发仓根 `package.json` 同样对称提供 `npm run bots` 与 `npm run board`。\n\n已发起最终启动确认，点确认即可立刻派发 `team:iteration` 落盘 **ADR 0008** 并开始 **P0 原地解耦**。"
+          },
+          {
+            "at": "2026-12-30T07:10:33.018Z",
+            "kind": "ask",
+            "role": "owner",
+            "ref": "ev-my9spovu-cec050",
+            "text": "Structured Ask q-my9spovt-6a034eb1 (answered): 确认启动：落盘 ADR 0008 并执行 Monorepo P0 原地解耦"
+          },
+          {
+            "at": "2026-12-30T07:14:13.855Z",
+            "kind": "message_owner",
+            "role": "owner",
+            "ref": "ev-my9sufa7-579e04",
+            "text": "已收到确认，按定稿蓝图正式启动 **Monorepo 全阶段迁移**，当前推进 **阶段 P0（ADR 0008 落盘 + 原地解耦准备）**。\n\n- 已派发 `team:iteration` 负责本阶段：\n  - Leader：`<terminal>`（`leader-45c810e3`），`runId=<uuid>`，`scope=monorepo-p0`\n  - 简报：`.scratch/monorepo-p0/iteration-brief.md`\n- **P0 交付目标**（不搬目录，不提前删除 `bots board` 或重命名 Skill）：\n  1. 落盘正式 `docs/adr/0008-monorepo-and-board-decoupling.md`；\n  2. 抽离显式 `botsEntry` / `boardEntry` / `assetsRoot` 双入口路径注入；\n  3. 注入无自启 `BoardBridge`，切换 `bots` 为永不自启 Board + 被动发现已运行实例 + `--no-board` 强制断开，仓根增补 `npm run board` 过渡脚本；\n  4. 拆清 `src/board/store/index.ts` 聚合边界（`protocol` / `collab` / `board-client` / `server-store`）；\n  5. 记录体量/加载基线并补齐离线与被动发现回归测试，完成四门禁（`typecheck`、`build`、`test`、`check:bundle`）与双轴审查。\n\n待 P0 验收并复核通过后，我将汇报结果并无缝衔接到下一阶段（P1–P4）。"
+          },
+          {
+            "at": "2026-12-30T08:33:25.182Z",
+            "kind": "reply",
+            "role": "worker",
+            "ref": "ev-my9vo94a-dc765b",
+            "text": "[iteration] scope=monorepo-p0 | head=034bda5cace54b4addfef77295ac77cd2066f464（未提交 tree） | ref=<repo>/.scratch/monorepo-p0/result.md | A1–A5 已交付。主工作区 main 已暂存 101 项，HEAD a720a1884889eeb697fc92e8fb84b4316fac9c68 未变，无未暂存与未跟踪文件，未提交推送、未重启 4317。ADR 0008、RuntimeEntries、无自启 BoardBridge、四子入口、npm run board、双语文档、基线和回归落地。首轮发现硬断开跨仓派发问题，已补本地 Owner 检查和回归。规范返工后集成树四门禁全绿，独立只读 <terminal>/<terminal> 双 pass，主仓 build/test/check:bundle 复跑均 0，两处各 1012/1012。check-review 仅接收 commit，按简报以 check-tree.mjs 核验两树与双方角色回执，check-main.json 通过。体积 1773246 字节，较起点少 2875，help/resolve 各少加载一个文件。全部子终端和票据树已清理，保留 .worktrees/monorepo-p0。预览动作 offline/reuse/disabled，移除旧 link 和 boardParent。新 CLI 生效，既有会话与 Board 未热更新。Linux 验证，非默认改名入口配 launch.env 的会话解析限制已复现，正式入口无影响，P1 建议见报告。"
+          },
+          {
+            "at": "2026-12-30T08:34:19.266Z",
+            "kind": "reply",
+            "role": "worker",
+            "ref": "ev-my9vpf5u-cb7fca",
+            "text": "[supervisor] **Monorepo 阶段 P0（ADR 0008 落盘 + 原地解耦准备）已完成并独立复核通过**（101 项变更已暂存至主工作区 `main`，未提交推送、未重启线上 4317 Board，已回收 Leader 终端 `<terminal>`）。\n\n### 一、交付与验收证据\n1. **A1 · 架构决策记录**：已落盘 [docs/adr/0008-monorepo-and-board-decoupling.md](docs/adr/0008-monorepo-and-board-decoupling.md)，完整定稿六包拓扑、`cli`/`board` 零互依、`bots` 永不自启 + 被动发现 + `--no-board`、唯一自包含 Skill `skills/setup-herdr-bots/` 自携带双入口及对称宿主脚本注册、P0–P4 路线与 ADR 0001–0007 衔接。\n2. **A2 · 显式双入口与资产装配**：新增 `src/config/runtime-entries.ts` 显式管理 `botsEntry` / `boardEntry` / `assetsRoot` / `boardAssetsDir`，替换原有散落的路径猜测（含 `test/runtime-entries.test.ts`）。\n3. **A3 · 无自启 `BoardBridge` 与行为切换**：\n   - `bots run` / `bots team run` 永不自动启动 Board；已手动运行 Board 时被动发现接入，未运行时静默纯离线，`--no-board` / `board: false` 强制断开并由子会话继承；\n   - 预览动作收敛为 `offline` / `reuse` / `disabled`，移除无效 `link` 与 `boardParent`；\n   - 仓根 `package.json` 增补过渡脚本 `npm run board`（保留 `bots board` 与裸 `bots inbox` 至 P3 移除）；\n   - 双语 README、AGENTS、Schema 与 Skill 手册已同步（手册体量 `91,839 / 92,000` 字节）。\n4. **A4 · `board/store` 聚合边界拆清**：分离 `protocol` / `collab` / `board-client` / `server-store` 四子入口，架构护栏新增导入边界守卫；未搬目录、根 `dependencies` 保持 4 项、Skill 零依赖。\n5. **A5 · 基线与回归**：\n   - 四门禁全绿：`npm run typecheck`、`npm run build`、`npm test`（**1,012 / 1,012**，950 并行 + 62 串行）、`npm run check:bundle` 退出 0；\n   - 双轴独立只读复审通过（Standards `<terminal>` + Spec `<terminal>`，同树 `034bda5cace54b4addfef77295ac77cd2066f464`，`check-tree.mjs --main` 复核 `ok: true`）；\n   - 私有路径/IP 泄漏扫描全净（`LEAK_SCAN_CLEAN`）；\n   - 分发体积基线：`1,773,246` 字节（较起点减少 `2,875` 字节）；无 `hc` 冷启动下 `--help`（4→3 文件）与 `resolve`（5→4 文件）均未加载 Server/TUI 重型 chunk（明细见 `.scratch/monorepo-p0/baseline.json`）。\n\n### 二、生效范围与使用提醒\n- **当前新命令**：`.herdr-bots/runtime/bin/bots` 已指向主仓最新构建产物，新发起的 `bots` 命令即刻生效（不再自动拉起 Board，仓根可用 `npm run board`）；\n- **运行中会话与线上 Board**：既有运行中的会话（含当前常驻 Supervisor）注入规则不会热更新；线上 4317 Board 保持运行未重启，如需加载新服务与资产快照可在合适时机再手动重启。\n- **已知非阻塞限制**：自定义改名入口（非 `entry.js`/`bots.mjs`）搭配 `launch.env` 时会话归属识别暂返回空（正式入口不受影响），将在 P1 一并传入可信入口身份解决。\n\n### 三、衔接 P1 需要你确认的提交权限\n因为后续 P1–P4 均由 `team:iteration` 基于 `HEAD` 派生干净 worktree 推进，P0 需先提交为基线才能让 P1 继承。已发起确认单，请你确认 P0 提交/推送方式以及 P1–P4 是否授权我每阶段验通后自动做本地分阶段提交（便于连续跑完 P1→P4）。"
+          },
+          {
+            "at": "2026-12-30T08:34:19.410Z",
+            "kind": "ask",
+            "role": "owner",
+            "ref": "ev-my9vpf9u-32d0c6",
+            "text": "Structured Ask q-my9vpf9u-57fb5dcd (answered): 确认：P0 提交清理与 P1–P4 分阶段连续迁移授权"
+          },
+          {
+            "at": "2026-12-30T08:40:33.276Z",
+            "kind": "message_user",
+            "role": "user",
+            "ref": "ev-my9vxfqy-73ad84",
+            "text": "现在 task 被归为了 bots 的能力吗？应该是 board 的能力吧。"
+          },
+          {
+            "at": "2026-12-30T08:45:58.279Z",
+            "kind": "message_owner",
+            "role": "owner",
+            "ref": "ev-my9w4eiv-e83d3d",
+            "text": "已按授权完成 P0 本地提交清理，并立即启动 **Monorepo 阶段 P1（`npm workspaces` + `@herdr-bots/hc` + `@herdr-bots/protocol`）**：\n\n- **P0 本地提交**：`03c8b08`（`feat(architecture,board): land ADR 0008 and P0 in-place board decoupling seams`，101 文件，暂不推送，已清理 `.worktrees/monorepo-p0` 与 `feat/monorepo-p0` 分支）；\n- **P1 已派发 `team:iteration`**：\n  - Leader：`<terminal>`（`leader-95ce94ac`），`runId=<uuid>`，`scope=monorepo-p1`\n  - 简报：`.scratch/monorepo-p1/iteration-brief.md`\n  - 目标：启用原生 `npm workspaces` 与 TypeScript Project References，迁出零依赖的 `@herdr-bots/hc` 与浏览器安全的 `@herdr-bots/protocol`（旧 `src/` 路径保留兼容转发），升级 `test/backend-architecture.test.ts` 同步覆盖 `src/` + `packages/` 并新增浏览器构建与私有深导入拒绝测试。\n\n待 P1 完成、四门禁 + 双审通过并本地提交后，将自动衔接 P2 → P3 → P4（最后统一等你确认再推送）。"
+          },
+          {
+            "at": "2026-12-30T08:50:48.235Z",
+            "kind": "message_owner",
+            "role": "owner",
+            "ref": "ev-my9wam97-57d79b",
+            "text": "你的直觉非常准——先汇报现状：**是的，现行 ADR 0008 把 `task`（连同 `ask`、`inbox`、`artifact`）归在了 `@herdr-bots/bots` 的 `/collab` 子路径下（由 `bots task` / `bots ask` 暴露）**；而且好消息是**当前正在跑的 P1（`<terminal>`）只拆底层 `@herdr-bots/hc` 和 `@herdr-bots/protocol`，完全不受这个决定影响，零返工**，正好在进入 **P2** 前把这道边界定彻底。\n\n### 为什么当初放在 `bots`，以及放回 `board` 的真实对比\n\n1. **当初放在 `bots` 的原因**：子会话里 `PATH` 默认只有 `bots` 一条命令，且希望没开 Board 服务时也能离线执行 `bots task` / `bots ask`。\n2. **放回 `@herdr-bots/board` 的第一性原理（更纯粹！）**：\n   - `task`、`ask`、`inbox`、`artifact` 四个能力的数据目录本来就全在 `.herdr-bots/runtime/board/` 下，且彼此深度互引（`task-asks`、Ask 跳 Task、Ask 挂 Artifact、Owner Epoch、Timeline、`[TASK_DIGEST]`），总计约 **4,000 行代码**，全是围绕 **看板人机协作层** 诞生的概念；\n   - **`bots` 作为纯粹的轻量多 Agent Harness**，本质只需要：`setup`/`init`/`ls`/`peers`/`config`/`adapters`/`doctor`/`repo`/`doc`/`memory`/`skills`/`tools`/`resolve`/`run`/`team`/`reply`/`send`/`close`/`exec`；\n   - 如果把 **Board 协作四件套（`task` / `ask` / `inbox` / `artifact`）整体归还 `@herdr-bots/board`（`board.mjs`）**：\n     - **`@herdr-bots/bots` 与 `bots.mjs` 彻底零 Board 概念**（连 `BoardBridge`、`board-client`、Task/Ask 提示词都拿掉，纯 `bots run` 极轻且不浪费系统提示词 token）；\n     - **`@herdr-bots/board` 与 `board.mjs` 完整拥有看板服务 + 协作命令**：`board start/--bg/web/tui/status/stop` + `board task ...` / `board ask ...` / `board inbox ...` / `board artifact ...`（在线走 API、离线直接读写本地 `.herdr-bots/runtime/board/`）；\n     - **子会话调用完全顺滑**：由 Board 启动的任务 Owner / Worker 会话，自动把同目录自携带的 `scripts/board.mjs` 注入 `.herdr-bots/runtime/bin/board` runtime shim 与任务协议规则（`board-cli`），纯 `bots` 会话则只注入 `bots`；\n     - **全局安装可选对称**：`skills/setup-herdr-bots/package.json` 也可同步评估是否只暴露 `bin.bots` 或同时暴露 `bin.board`（或保持项目脚本注册）。\n   - **唯一代价**：命令名从 `bots task`/`bots ask`/`bots inbox`/`bots artifact` 切换为 `board task`/`board ask`/`board inbox`/`board artifact`（需要同步调整 Bot 模板 `supervisor`/`router`、会话规则、文档与测试——但趁 Monorepo P2/P3 一次切清是最干净的时机）。\n\n已发起确认单，等你拍板后我会在 P1 完成后先修订 ADR 0008，再按你的决定直接执行 P2/P3！"
+          }
+        ],
+        "timelineTruncation": {
+          "cutoff": "2026-12-30T08:53:17.158Z",
+          "totalEligible": 23,
+          "included": 12,
+          "omitted": 11,
+          "truncated": true,
+          "maxEvents": 12,
+          "maxCharsPerEvent": 5200,
+          "maxTotalChars": 18000
+        },
+        "attachments": []
+      },
+      "groundTruth": {
+        "answers": {
+          "collab_ownership": "彻底划清：Task / Ask / Inbox / Artifact 整体归还 @herdr-bots/board（board.mjs），命令改为 board task/ask/inbox/artifact；bots 彻底纯净化零 Board 概念（推荐）",
+          "board_shim": "Board 派生的任务会话自动注入 runtime/bin/board shim + 任务规则；对外仍保持 setup-herdr-bots 引导询问是否注册项目脚本（如 npm run board）与可选全局安装（推荐）"
+        },
+        "notes": "",
+        "summary": "拍板把 Task/Ask/Inbox/Artifact 整体归还 @herdr-bots/board（board task/ask/inbox/artifact），bots 彻底纯净化零 Board 概念；Board 派生的任务会话自动注入 runtime/bin/board shim 与任务规则，对外保留公开 Skill 引导询问是否注册项目脚本与可选全局安装。",
+        "principles": [
+          "board-owns-collaboration-domain",
+          "bots-zero-board-concepts",
+          "board-session-shim-injection"
+        ]
+      }
+    },
+    {
+      "id": "me-022",
+      "repo": "herdr-bots",
+      "source": {
+        "kind": "followup_ruling",
+        "taskId": "task-my9nd2l9-9eb79f06",
+        "askId": null,
+        "eventId": "ev-my9wiw6b-72664a"
+      },
+      "decisionAt": "2026-12-30T08:57:14.339Z",
+      "gitCommit": "03c8b0837a92b47caeb58814d8cb3b3b03d86515",
+      "commitConfidence": "exact",
+      "commitEvidence": "Pre-decision task timeline event ev-my9w4eiv-e83d3d (2026-12-30T08:45:58.279Z) records 03c8b08 matching git rev-list -1 --before=2026-12-30T08:57:14.339Z HEAD = 03c8b0837a92b47caeb58814d8cb3b3b03d86515.",
+      "split": "holdout",
+      "decisionKind": "followup_ruling",
+      "status": "active",
+      "version": 1,
+      "supersededBy": null,
+      "revisionType": null,
+      "history": [
+        {
+          "version": 1,
+          "at": "2026-12-30T08:57:14.339Z",
+          "event": "decision_recorded",
+          "status": "active",
+          "note": "Initial backfill from Board record.",
+          "evidenceRefs": [
+            "ev-my9wiw6b-72664a"
+          ],
+          "relatedCaseIds": [
+            "me-021"
+          ]
+        }
+      ],
+      "antipattern": null,
+      "questionClarity": "Owner 在 08:55:29 已给出 JSON 存储痛点、node:sqlite 可行性、分层改造边界与推荐时机，并询问是否认可方向；用户回复‘认可’并追加 bots.mjs 零 Board 代码要求。",
+      "input": {
+        "taskTitle": "herdr-bots 瘦身，拆分，monorepo 化",
+        "taskPrompt": "本项目的初始目标是轻松量级的 bot 组织。但是发展到现在，越来越重，但是功能确实都是我需要的。\n所以我想学 pi， 做一个 herdr-bots monorepo。\n做到恰到好处的抽象，良好的可组合行性质。\n请你帮我拆分，我的想法暂时是是 core，bots，board。\n有什么更推荐的做法吗？",
+        "decisionQuestion": null,
+        "timeline": [
+          {
+            "at": "2026-12-30T07:10:33.018Z",
+            "kind": "ask",
+            "role": "owner",
+            "ref": "ev-my9spovu-cec050",
+            "text": "Structured Ask q-my9spovt-6a034eb1 (answered): 确认启动：落盘 ADR 0008 并执行 Monorepo P0 原地解耦"
+          },
+          {
+            "at": "2026-12-30T07:14:13.855Z",
+            "kind": "message_owner",
+            "role": "owner",
+            "ref": "ev-my9sufa7-579e04",
+            "text": "已收到确认，按定稿蓝图正式启动 **Monorepo 全阶段迁移**，当前推进 **阶段 P0（ADR 0008 落盘 + 原地解耦准备）**。\n\n- 已派发 `team:iteration` 负责本阶段：\n  - Leader：`<terminal>`（`leader-45c810e3`），`runId=<uuid>`，`scope=monorepo-p0`\n  - 简报：`.scratch/monorepo-p0/iteration-brief.md`\n- **P0 交付目标**（不搬目录，不提前删除 `bots board` 或重命名 Skill）：\n  1. 落盘正式 `docs/adr/0008-monorepo-and-board-decoupling.md`；\n  2. 抽离显式 `botsEntry` / `boardEntry` / `assetsRoot` 双入口路径注入；\n  3. 注入无自启 `BoardBridge`，切换 `bots` 为永不自启 Board + 被动发现已运行实例 + `--no-board` 强制断开，仓根增补 `npm run board` 过渡脚本；\n  4. 拆清 `src/board/store/index.ts` 聚合边界（`protocol` / `collab` / `board-client` / `server-store`）；\n  5. 记录体量/加载基线并补齐离线与被动发现回归测试，完成四门禁（`typecheck`、`build`、`test`、`check:bundle`）与双轴审查。\n\n待 P0 验收并复核通过后，我将汇报结果并无缝衔接到下一阶段（P1–P4）。"
+          },
+          {
+            "at": "2026-12-30T08:33:25.182Z",
+            "kind": "reply",
+            "role": "worker",
+            "ref": "ev-my9vo94a-dc765b",
+            "text": "[iteration] scope=monorepo-p0 | head=034bda5cace54b4addfef77295ac77cd2066f464（未提交 tree） | ref=<repo>/.scratch/monorepo-p0/result.md | A1–A5 已交付。主工作区 main 已暂存 101 项，HEAD a720a1884889eeb697fc92e8fb84b4316fac9c68 未变，无未暂存与未跟踪文件，未提交推送、未重启 4317。ADR 0008、RuntimeEntries、无自启 BoardBridge、四子入口、npm run board、双语文档、基线和回归落地。首轮发现硬断开跨仓派发问题，已补本地 Owner 检查和回归。规范返工后集成树四门禁全绿，独立只读 <terminal>/<terminal> 双 pass，主仓 build/test/check:bundle 复跑均 0，两处各 1012/1012。check-review 仅接收 commit，按简报以 check-tree.mjs 核验两树与双方角色回执，check-main.json 通过。体积 1773246 字节，较起点少 2875，help/resolve 各少加载一个文件。全部子终端和票据树已清理，保留 .worktrees/monorepo-p0。预览动作 offline/reuse/disabled，移除旧 link 和 boardParent。新 CLI 生效，既有会话与 Board 未热更新。Linux 验证，非默认改名入口配 launch.env 的会话解析限制已复现，正式入口无影响，P1 建议见报告。"
+          },
+          {
+            "at": "2026-12-30T08:34:19.266Z",
+            "kind": "reply",
+            "role": "worker",
+            "ref": "ev-my9vpf5u-cb7fca",
+            "text": "[supervisor] **Monorepo 阶段 P0（ADR 0008 落盘 + 原地解耦准备）已完成并独立复核通过**（101 项变更已暂存至主工作区 `main`，未提交推送、未重启线上 4317 Board，已回收 Leader 终端 `<terminal>`）。\n\n### 一、交付与验收证据\n1. **A1 · 架构决策记录**：已落盘 [docs/adr/0008-monorepo-and-board-decoupling.md](docs/adr/0008-monorepo-and-board-decoupling.md)，完整定稿六包拓扑、`cli`/`board` 零互依、`bots` 永不自启 + 被动发现 + `--no-board`、唯一自包含 Skill `skills/setup-herdr-bots/` 自携带双入口及对称宿主脚本注册、P0–P4 路线与 ADR 0001–0007 衔接。\n2. **A2 · 显式双入口与资产装配**：新增 `src/config/runtime-entries.ts` 显式管理 `botsEntry` / `boardEntry` / `assetsRoot` / `boardAssetsDir`，替换原有散落的路径猜测（含 `test/runtime-entries.test.ts`）。\n3. **A3 · 无自启 `BoardBridge` 与行为切换**：\n   - `bots run` / `bots team run` 永不自动启动 Board；已手动运行 Board 时被动发现接入，未运行时静默纯离线，`--no-board` / `board: false` 强制断开并由子会话继承；\n   - 预览动作收敛为 `offline` / `reuse` / `disabled`，移除无效 `link` 与 `boardParent`；\n   - 仓根 `package.json` 增补过渡脚本 `npm run board`（保留 `bots board` 与裸 `bots inbox` 至 P3 移除）；\n   - 双语 README、AGENTS、Schema 与 Skill 手册已同步（手册体量 `91,839 / 92,000` 字节）。\n4. **A4 · `board/store` 聚合边界拆清**：分离 `protocol` / `collab` / `board-client` / `server-store` 四子入口，架构护栏新增导入边界守卫；未搬目录、根 `dependencies` 保持 4 项、Skill 零依赖。\n5. **A5 · 基线与回归**：\n   - 四门禁全绿：`npm run typecheck`、`npm run build`、`npm test`（**1,012 / 1,012**，950 并行 + 62 串行）、`npm run check:bundle` 退出 0；\n   - 双轴独立只读复审通过（Standards `<terminal>` + Spec `<terminal>`，同树 `034bda5cace54b4addfef77295ac77cd2066f464`，`check-tree.mjs --main` 复核 `ok: true`）；\n   - 私有路径/IP 泄漏扫描全净（`LEAK_SCAN_CLEAN`）；\n   - 分发体积基线：`1,773,246` 字节（较起点减少 `2,875` 字节）；无 `hc` 冷启动下 `--help`（4→3 文件）与 `resolve`（5→4 文件）均未加载 Server/TUI 重型 chunk（明细见 `.scratch/monorepo-p0/baseline.json`）。\n\n### 二、生效范围与使用提醒\n- **当前新命令**：`.herdr-bots/runtime/bin/bots` 已指向主仓最新构建产物，新发起的 `bots` 命令即刻生效（不再自动拉起 Board，仓根可用 `npm run board`）；\n- **运行中会话与线上 Board**：既有运行中的会话（含当前常驻 Supervisor）注入规则不会热更新；线上 4317 Board 保持运行未重启，如需加载新服务与资产快照可在合适时机再手动重启。\n- **已知非阻塞限制**：自定义改名入口（非 `entry.js`/`bots.mjs`）搭配 `launch.env` 时会话归属识别暂返回空（正式入口不受影响），将在 P1 一并传入可信入口身份解决。\n\n### 三、衔接 P1 需要你确认的提交权限\n因为后续 P1–P4 均由 `team:iteration` 基于 `HEAD` 派生干净 worktree 推进，P0 需先提交为基线才能让 P1 继承。已发起确认单，请你确认 P0 提交/推送方式以及 P1–P4 是否授权我每阶段验通后自动做本地分阶段提交（便于连续跑完 P1→P4）。"
+          },
+          {
+            "at": "2026-12-30T08:34:19.410Z",
+            "kind": "ask",
+            "role": "owner",
+            "ref": "ev-my9vpf9u-32d0c6",
+            "text": "Structured Ask q-my9vpf9u-57fb5dcd (answered): 确认：P0 提交清理与 P1–P4 分阶段连续迁移授权"
+          },
+          {
+            "at": "2026-12-30T08:40:33.276Z",
+            "kind": "message_user",
+            "role": "user",
+            "ref": "ev-my9vxfqy-73ad84",
+            "text": "现在 task 被归为了 bots 的能力吗？应该是 board 的能力吧。"
+          },
+          {
+            "at": "2026-12-30T08:45:58.279Z",
+            "kind": "message_owner",
+            "role": "owner",
+            "ref": "ev-my9w4eiv-e83d3d",
+            "text": "已按授权完成 P0 本地提交清理，并立即启动 **Monorepo 阶段 P1（`npm workspaces` + `@herdr-bots/hc` + `@herdr-bots/protocol`）**：\n\n- **P0 本地提交**：`03c8b08`（`feat(architecture,board): land ADR 0008 and P0 in-place board decoupling seams`，101 文件，暂不推送，已清理 `.worktrees/monorepo-p0` 与 `feat/monorepo-p0` 分支）；\n- **P1 已派发 `team:iteration`**：\n  - Leader：`<terminal>`（`leader-95ce94ac`），`runId=<uuid>`，`scope=monorepo-p1`\n  - 简报：`.scratch/monorepo-p1/iteration-brief.md`\n  - 目标：启用原生 `npm workspaces` 与 TypeScript Project References，迁出零依赖的 `@herdr-bots/hc` 与浏览器安全的 `@herdr-bots/protocol`（旧 `src/` 路径保留兼容转发），升级 `test/backend-architecture.test.ts` 同步覆盖 `src/` + `packages/` 并新增浏览器构建与私有深导入拒绝测试。\n\n待 P1 完成、四门禁 + 双审通过并本地提交后，将自动衔接 P2 → P3 → P4（最后统一等你确认再推送）。"
+          },
+          {
+            "at": "2026-12-30T08:50:48.235Z",
+            "kind": "message_owner",
+            "role": "owner",
+            "ref": "ev-my9wam97-57d79b",
+            "text": "你的直觉非常准——先汇报现状：**是的，现行 ADR 0008 把 `task`（连同 `ask`、`inbox`、`artifact`）归在了 `@herdr-bots/bots` 的 `/collab` 子路径下（由 `bots task` / `bots ask` 暴露）**；而且好消息是**当前正在跑的 P1（`<terminal>`）只拆底层 `@herdr-bots/hc` 和 `@herdr-bots/protocol`，完全不受这个决定影响，零返工**，正好在进入 **P2** 前把这道边界定彻底。\n\n### 为什么当初放在 `bots`，以及放回 `board` 的真实对比\n\n1. **当初放在 `bots` 的原因**：子会话里 `PATH` 默认只有 `bots` 一条命令，且希望没开 Board 服务时也能离线执行 `bots task` / `bots ask`。\n2. **放回 `@herdr-bots/board` 的第一性原理（更纯粹！）**：\n   - `task`、`ask`、`inbox`、`artifact` 四个能力的数据目录本来就全在 `.herdr-bots/runtime/board/` 下，且彼此深度互引（`task-asks`、Ask 跳 Task、Ask 挂 Artifact、Owner Epoch、Timeline、`[TASK_DIGEST]`），总计约 **4,000 行代码**，全是围绕 **看板人机协作层** 诞生的概念；\n   - **`bots` 作为纯粹的轻量多 Agent Harness**，本质只需要：`setup`/`init`/`ls`/`peers`/`config`/`adapters`/`doctor`/`repo`/`doc`/`memory`/`skills`/`tools`/`resolve`/`run`/`team`/`reply`/`send`/`close`/`exec`；\n   - 如果把 **Board 协作四件套（`task` / `ask` / `inbox` / `artifact`）整体归还 `@herdr-bots/board`（`board.mjs`）**：\n     - **`@herdr-bots/bots` 与 `bots.mjs` 彻底零 Board 概念**（连 `BoardBridge`、`board-client`、Task/Ask 提示词都拿掉，纯 `bots run` 极轻且不浪费系统提示词 token）；\n     - **`@herdr-bots/board` 与 `board.mjs` 完整拥有看板服务 + 协作命令**：`board start/--bg/web/tui/status/stop` + `board task ...` / `board ask ...` / `board inbox ...` / `board artifact ...`（在线走 API、离线直接读写本地 `.herdr-bots/runtime/board/`）；\n     - **子会话调用完全顺滑**：由 Board 启动的任务 Owner / Worker 会话，自动把同目录自携带的 `scripts/board.mjs` 注入 `.herdr-bots/runtime/bin/board` runtime shim 与任务协议规则（`board-cli`），纯 `bots` 会话则只注入 `bots`；\n     - **全局安装可选对称**：`skills/setup-herdr-bots/package.json` 也可同步评估是否只暴露 `bin.bots` 或同时暴露 `bin.board`（或保持项目脚本注册）。\n   - **唯一代价**：命令名从 `bots task`/`bots ask`/`bots inbox`/`bots artifact` 切换为 `board task`/`board ask`/`board inbox`/`board artifact`（需要同步调整 Bot 模板 `supervisor`/`router`、会话规则、文档与测试——但趁 Monorepo P2/P3 一次切清是最干净的时机）。\n\n已发起确认单，等你拍板后我会在 P1 完成后先修订 ADR 0008，再按你的决定直接执行 P2/P3！"
+          },
+          {
+            "at": "2026-12-30T08:50:48.374Z",
+            "kind": "ask",
+            "role": "owner",
+            "ref": "ev-my9wamd2-ec21aa",
+            "text": "Structured Ask q-my9wamd2-f56cb6d2 (answered): 架构拍板：Task / Ask / Inbox / Artifact 是否整体归还 @herdr-bots/board"
+          },
+          {
+            "at": "2026-12-30T08:53:56.181Z",
+            "kind": "message_owner",
+            "role": "owner",
+            "ref": "ev-my9wen9x-b1e444",
+            "text": "已拍板并刷新蓝图制品 `monorepo-arch-blueprint`！这道刀法彻底把概念边界划干净了：\n\n- **`@herdr-bots/bots` + `scripts/bots.mjs`**：彻底纯净化，零 Task / Ask / Inbox / Artifact、零 Board 概念、零任务提示词噪声；只留纯粹的多 Agent Harness（`setup`/`init`/`ls`/`peers`/`config`/`adapters`/`doctor`/`repo`/`doc`/`memory`/`skills`/`tools`/`resolve`/`run`/`team`/`reply`/`send`/`close`/`exec`），仅对外暴露干净的通用启动注入扩展点（shim、规则片段、标签、环境变量）；\n- **`@herdr-bots/board` + `scripts/board.mjs`**：完整拥有看板服务 + 人机协作四件套（`board start/--bg/web/tui/status/stop` + `board task`/`ask`/`inbox`/`artifact`，在线走 API、离线读写 `.herdr-bots/runtime/board/`）；Board 派生的任务会话自动注入 `runtime/bin/board` shim 与任务协议规则；\n- **执行衔接**：\n  - 在途 **P1（`<terminal>`：`hc` + `protocol`）完全不受影响**，继续正常推进；\n  - 待 P1 验通并本地提交后，进入 **P2** 时一并修订 `docs/adr/0008-monorepo-and-board-decoupling.md` 并直接按「纯净 `bots` + `cli`」迁包，**P3** 将完整协作四件套与看板服务/Web/TUI 整体迁入 `@herdr-bots/board` 并产出 `scripts/board.mjs`！"
+          },
+          {
+            "at": "2026-12-30T08:54:38.140Z",
+            "kind": "message_user",
+            "role": "user",
+            "ref": "ev-my9wfjnf-afca76",
+            "text": "是的，board 是 bots 的上层，上层能力肯定是 board 持有，纳管的 bots 才能享受，\n\n现在本地的数据存储，除了 memvid，都是用的 json 吗？\n改造为 sqlite 是否有价值。"
+          },
+          {
+            "at": "2026-12-30T08:55:29.581Z",
+            "kind": "message_owner",
+            "role": "owner",
+            "ref": "ev-my9wgncd-d1658d",
+            "text": "是的，实查了当前 `.herdr-bots/runtime/` 现状与源码：**除 `memvid`（`.mv2`）和编码 CLI 自己的会话文件外，其余状态全部是 JSON + 手写文件锁 + 临时文件原子 rename**。\n\n而且本机现状已经暴露出 JSON 文件方案的真实痛点：\n- `runtime/jobs/` 已堆积 **2,992 个文件**，`runtime/deliveries/` 已堆积 **212 个目录**；\n- `board/tasks/<id>/task.json` 每次追加一条 Timeline 或 `--ack`，都要把整份文件（像 `board 优化` 单文件已 **107 KB**）读出、改写、重写 rename，且靠 259 行自制文件锁（`file-lock.ts` + `task-storage.ts`）协调多进程并发；\n- `tasks`、`items`（Ask）、`task-contexts`、`artifacts` 分散在不同文件里，跨文件状态联动（例如答复 Ask 同步更新 Task 状态与 Timeline）做不到真正原子事务。\n\n---\n\n### 改造为 SQLite 是否有价值？—— **非常有价值，且零依赖可行，但建议分层选用、排在 Monorepo 之后**\n\n#### 1. 为什么条件特别成熟（完全不破坏「Skill 零依赖」红线）\n- 项目基线就是 **Node.js >= 22.19**，已原生内置零依赖的 **`node:sqlite`（`DatabaseSync`）**（支持 WAL 模式、`busy_timeout` 与标准 ACID 事务，无需 `better-sqlite3` 或原生 C++ 编译，本机实测可用）。\n\n#### 2. 推荐的分层改造边界（不是一刀切全塞 DB）\n| 数据层 | 建议存储 | 理由 |\n| --- | --- | --- |\n| **配置与规则**（`bot.jsonc` / `team.jsonc` / `config.local.jsonc` / `AGENTS.md`） | **保持文本文件** | 人类可读、可 diff、适合 Git 协作 |\n| **大文件与探活锁**（附件二进制 `files/*`、`jobs/*.log` 原文、`server.json`） | **保持普通文件** | 大日志/图片不进 BLOB，探活文件轻量直读 |\n| **`@herdr-bots/board` 协作状态**（Tasks、Roles、Timeline 事件、Acks、Asks、Artifacts、Task Contexts、Workspaces） | **最值得改 SQLite（`runtime/board/board.db`）** | **90% 收益在这里**：1) 干掉手写文件锁；2) 答复 Ask + 写 Timeline + 改 Task 状态 + 清上下文放进**同一事务原子提交**，根治半态 bug；3) Timeline 改为按行 `INSERT` 告别 100KB 整文件重写；4) `liveness` 未读事件、`[TASK_DIGEST]` 聚合、`curator` 增量水位、Benchmark 决策检索全变索引查询 |\n| **`@herdr-bots/bots` 运行记录**（`jobs` 元数据、`deliveries` 回执） | **可选独立 `runtime/bots.db`**（或保持文件 + 自动 TTL 清理） | 消除 `jobs/` 数千文件与 `deliveries/` 目录膨胀，同时保持与 `board.db` 物理隔离、互不耦合 |\n\n#### 3. 两个实际代价与最佳落地时机\n- **代价**：失去直接 `cat task.json` 的肉眼直读性（改用 CLI `--json` 或 `sqlite3` 排查）；`curator` 的 `harvest-records` 等读取器需同步适配；Node 22.19 上 `node:sqlite` 会有一次 `ExperimentalWarning`（Node 24/26 已无此问题，可封装兼容处理）。\n- **最佳时机：排在 Monorepo P1–P4 拆完之后作为独立迭代！**\n  - 拆包期间保持原存储格式不变，能保住 P1–P4 行为等价、可验证、可回滚；\n  - 更妙的是，按你刚拍板的方案，**P3 拆完后整个 Task/Ask/Inbox/Artifact 读写已经完全收口在 `@herdr-bots/board` 内部**，到时候替换成 `board.db`（附一次性历史 JSON 自动导入迁移）是一次极其高内聚、零扩散的干净重构。\n\n如果你认可这个方向，我就先把它记为 **Monorepo 拆完后的下一号独立演进项**，当前不打断在途的 P1（`<terminal>`）。"
+          }
+        ],
+        "timelineTruncation": {
+          "cutoff": "2026-12-30T08:57:14.339Z",
+          "totalEligible": 27,
+          "included": 12,
+          "omitted": 15,
+          "truncated": true,
+          "maxEvents": 12,
+          "maxCharsPerEvent": 5200,
+          "maxTotalChars": 18000
+        },
+        "attachments": []
+      },
+      "groundTruth": {
+        "ruling": "认可。\n还有一点，bots.mjs 里能不能不包含 board 相关的代码？",
+        "summary": "确认分层 SQLite 迁移方向：配置/规则、日志/附件与探活文件保持文件，Board 协作状态迁到 node:sqlite WAL（board.db），排在 Monorepo 收口后落地；同时再次要求 bots.mjs 不包含 Board 相关代码（0 字节预算）。",
+        "principles": [
+          "sqlite-for-collab-state",
+          "layered-storage-not-all-in-db",
+          "zero-board-code-in-bots-bundle"
+        ]
+      }
+    },
+    {
+      "id": "me-023",
+      "repo": "herdr-bots",
+      "source": {
+        "kind": "followup_ruling",
+        "taskId": "task-mya2iy8n-55743970",
+        "askId": null,
+        "eventId": "ev-mya35eo9-f9b312"
+      },
+      "decisionAt": "2026-12-30T12:02:42.441Z",
+      "gitCommit": "11d8ba42335b0d892c88d787fc02490216a2fb50",
+      "commitConfidence": "exact",
+      "commitEvidence": "Pre-decision task timeline event ev-mya2nlbl-2f806d (2026-12-30T11:48:51.249Z) records 11d8ba4 matching git rev-list -1 --before=2026-12-30T12:02:42.441Z HEAD = 11d8ba42335b0d892c88d787fc02490216a2fb50.",
+      "split": "holdout",
+      "decisionKind": "followup_ruling",
+      "status": "active",
+      "version": 1,
+      "supersededBy": null,
+      "revisionType": null,
+      "history": [
+        {
+          "version": 1,
+          "at": "2026-12-30T12:02:42.441Z",
+          "event": "decision_recorded",
+          "status": "active",
+          "note": "Initial backfill from Board record.",
+          "evidenceRefs": [
+            "ev-mya35eo9-f9b312"
+          ]
+        }
+      ],
+      "antipattern": null,
+      "questionClarity": "用户 12:01:01 询问是否引入另一仓库的 Vitest/Stryker 方法；Owner 12:01:45 明确建议不引入 Vitest、只对 4 个纯确定性核心模块按需定向跑 Stryker 并说明了计划；用户据此回复‘可以，加入计划’.",
+      "input": {
+        "taskTitle": "自实现 herdr-core",
+        "taskPrompt": "单独开一个 worktree，不影响其他 packages，只做一件事：用 node 实现一个 bot-core， 至少复刻bots board 所有用到的 herdr-core 能力",
+        "decisionQuestion": null,
+        "timeline": [
+          {
+            "at": "2026-12-30T11:48:51.249Z",
+            "kind": "message_owner",
+            "role": "owner",
+            "ref": "ev-mya2nlbl-2f806d",
+            "text": "已基于当前干净基线 `11d8ba4` 单独创建隔离 worktree 并启动 **Node 自实现 `bot-core`** 迭代：\n\n- **独立 Worktree & 分支**：`<repo>/.worktrees/bot-core`（分支 `feat/bot-core`）\n- **严格隔离红线**：全部实现限定在独立自包含目录 `packages/bot-core/` 下，**零改动主仓 `main`、根配置或其他任何 `packages/*`**，绝不干扰在途的 Monorepo P3 与宿主机运行中的 `hc`/4317 Board。\n- **已派发 `team:iteration`**：\n  - Leader：`<terminal>`（`leader-b256cfba`），`runId=<uuid>`，`scope=bot-core`\n  - 简报：`.scratch/bot-core/iteration-brief.md`\n- **已盘点并纳入复刻清单的 `herdr-core` 全量能力**（基于 `packages/hc/src/`、`packages/bots/src/` 与 `src/board/` 实查）：\n  1. Daemon 守护进程与隔离会话传输（`HC_SESSION` / `BOT_CORE_SOCKET`、自动按需拉起、父子终端树、`--parent`/`--no-parent`/`--outlive-parent`/`--no-notify`/`--rm`、labels、递增事件 `seq`）；\n  2. 可插拔真实 PTY 运行时（本机无 `gcc`/`g++`，默认零原生编译的 `python3` `pty.openpty()` + `TIOCSWINSZ` 桥接器，预留 `node-pty`/ConPTY 扩展点）与有界输出历史缓冲；\n  3. Agent 状态（`working`/`idle`/`done`/`blocked`/`error`）与 `turn` 识别、草稿/忙碌状态守卫及 `interrupt`（Agent 发 `Esc` / 普通进程发 `Ctrl+C`）；\n  4. 全套 CLI 子命令：`--version`、`run`、`ls`、`get`、`read`、`send`、`wait`、`interrupt`、`label`、`kill`、`rm`、`events --json`、`attach [--observe] [--history]`、`connect`；\n  5. 逐字节兼容 `packages/hc` 的 `connect` 9 字节头二进制帧多路复用协议（`DATA`/`CREDIT`/`CLOSE`/`RESIZE`/`FOCUS` + Channel 0 JSON-RPC 2.0 `hello`/`events.subscribe`/`terminal.*`），并用仓库里真实的 `HcFramedClient` / `HcAttachSession` / `runTerminalSend` 跑端到端互通验收。\n\n待 `<terminal>` 完成双审与全套互通验证后，我将复核并向你汇报完整结果。"
+          },
+          {
+            "at": "2026-12-30T11:53:26.055Z",
+            "kind": "message_user",
+            "role": "user",
+            "ref": "ev-mya2thd3-26bac8",
+            "text": "这种底层实现需要周密的测试集。\n有什么最佳实践吗"
+          },
+          {
+            "at": "2026-12-30T11:53:54.044Z",
+            "kind": "message_owner",
+            "role": "owner",
+            "ref": "ev-mya2u2yk-6ea831",
+            "text": "底层 PTY 守护进程 + 二进制帧多路复用器最容易栽在「并发竞态、拆包粘包、孤儿进程泄漏和与原版语义漂移」上。实践中最稳的是搭一套 **6 层递进测试集**：\n\n1. **线协议编解码与拆包/粘包边界测试（Codec Fuzz）**\n   - 把合法 9 字节帧头 + JSON-RPC 帧按 **1 字节切片、随机切片、多帧粘包** 喂入解码器，断言输出严格一致；\n   - 注入截断帧、畸形 JSON、非法 channel/length/UTF-8，断言优雅报错且不崩 daemon。\n2. **确定性状态机测试（Fake `PtyBackend` + 可控时钟，零 `sleep`）**\n   - 通过可插拔 `PtyBackend` 接口注入内存假终端，毫秒级确定性验证：`turn` 递增、`status` 迁移、`send --expect-status/--expect-turn` 的 `status_mismatch`、父子 `die_with_parent`/`--outlive-parent`/`--rm`、环形缓冲溢出触发 `missed` 快照、`CREDIT` 背压流控。\n3. **真实 PTY 行为与大吞吐测试（Real PTY）**\n   - 真实子进程监听 `SIGWINCH` 验证 `TIOCSWINSZ` 实时 `resize` 精确命中行列数；\n   - 验证 `interrupt`（Agent 发 `0x1b` Esc vs 普通进程发 `0x03`/`SIGINT`）、鼠标追踪 ANSI 序列透传、中文 UTF-8 跨 chunk 不乱码，以及连续 5–10 MB 大输出下不 OOM、不死锁。\n4. **对比一致性测试（Differential Conformance：`bot-core` vs 真实 `hc`）**\n   - **复刻底层工具最有效的一招**：同一份契约用例，分别指向真实 `hc` 和 `bot-core` 各跑一遍，逐项比对退出码、JSON 字段/错误码（`errorKind`）及 `HcFramedClient` / `HcAttachSession` / `runTerminalSend` 回执，直接消灭“自以为兼容”。\n5. **故障注入、并发竞态与孤儿进程审计（Chaos）**\n   - **并发冷启动**：10 并发同时调用未启动的 `bot-core`，验证锁确保只拉起 1 个 daemon、无 `EADDRINUSE`；\n   - **崩溃残骸恢复**：`SIGKILL` 强杀 daemon 留下 stale socket/lock 后，下次调用自动清理并拉起；\n   - **断线存活与孤儿审计**：客户端强断后终端继续存活可重连；测试结束断言 **0 残留子进程/僵尸进程**。\n6. **真实上层消费者 Drop-in 冒烟**\n   - 在隔离 `PATH` 里把 `bot-core` 软链为 `hc`，直接用它跑一遍 `packages/hc` 互通测试以及 `bots exec` / `reply` / `send` / `close` 子集，证明上层无感替换。\n\n我顺手把这套 6 层测试标准（重点是拆包测试、Fake PTY 状态机、对比真实 `hc` 的 Differential Conformance、并发冷启动/残骸恢复与零孤儿进程审计）直接补充给正在跑的 `bot-core` Leader（`<terminal>`），让它一开始就写进规格与验收门禁里。"
+          },
+          {
+            "at": "2026-12-30T12:01:01.943Z",
+            "kind": "message_user",
+            "role": "user",
+            "ref": "ev-mya3394m-668dbe",
+            "text": "~/<private-term> 里那些 stryker vitest 采取的方法，有必要引入吗"
+          },
+          {
+            "at": "2026-12-30T12:01:45.046Z",
+            "kind": "message_owner",
+            "role": "owner",
+            "ref": "ev-mya346dy-62df1d",
+            "text": "刚查了 `<external-repo>` 的实际配置（`vitest` + `@vitest/coverage-v8` + `@stryker-mutator/core` + `@stryker-mutator/vitest-runner`），结合 `herdr-bots` / `bot-core` 的特点，结论很明确：**不建议引入 Vitest，但 Stryker 的变异测试思想对核心状态机与协议层非常有价值——建议「按需定向用，绝不全量盲跑」**。\n\n### 1. Vitest：**不建议引入，继续用原生 `node:test`**\n- `<private-term>` 用 Vitest 是因为有 15+ 前后端服务、Vite 转译与浏览器 DOM 测试需求；\n- `bot-core` 是纯 Node 底层守护进程（Unix socket / 真实 PTY / 信号 / `child_process`），本仓 1,090+ 测试也统一用 Node 原生 `node:test`——**零额外依赖、无 worker 转译干扰、离线极快**；\n- `<private-term>` 里值得借的是「**分层测试脚本 + V8 覆盖率统计**」，Node 22+ 原生 `node --test --experimental-test-coverage` 零依赖就能直接拿到。\n\n### 2. Stryker 变异测试：**定向用极香，全量用是坑**\n- **✅ 最值得跑 Stryker 的 4 个纯确定性模块**（毫秒级、零 I/O，却藏着最隐蔽的 `>=`/`>`、`&&`/`||`、偏移量与边界 bug）：\n  1. 9 字节二进制帧编解码（`codec`）\n  2. JSON-RPC 参数校验与 `errorKind` 映射\n  3. 终端状态机（`turn`/`status`/`status_mismatch`、`die_with_parent`/`--outlive-parent`/`--rm`、事件环形缓冲 `missed` 触发、`CREDIT` 额度）\n  4. Agent 状态启发式解析器\n  - 行覆盖率 95% 往往漏掉“执行了但没断言对”的漏洞，Stryker 能精准揪出这类伪覆盖。\n- **❌ 绝不要对真实 PTY / Socket 并发 / `SIGKILL` 恢复 / 真实 `hc` 对拍 E2E 跑 Stryker**：会产生数百个变体导致超时爆炸与进程噪声。\n- **不用换 Vitest 也能跑 Stryker**：`@stryker-mutator/core` 原生自带 `command` runner，可以直接驱动 `node --test` 只对上述纯模块做按需变异体检（不进日常 `npm test`）。\n\n### 3. 当前推进建议\n- **本轮 `bot-core` 首版**继续保持零外部依赖与独立 worktree 隔离，先靠原生 `node:test` + 覆盖率 + 6 层测试集（特别是 Fake PTY 状态机 + 对比真实 `hc` 对拍测试）把实现和契约打牢；\n- 等首版跑通验完，如果你想把核心状态机与编解码的测试杀伤力再推到极致，我们可以再专门针对那几个纯模块跑一轮**按需 Stryker 变异体检**，把幸存 mutant 逐个补成确定性单测。"
+          }
+        ],
+        "timelineTruncation": {
+          "cutoff": "2026-12-30T12:02:42.441Z",
+          "totalEligible": 5,
+          "included": 5,
+          "omitted": 0,
+          "truncated": false,
+          "maxEvents": 12,
+          "maxCharsPerEvent": 5200,
+          "maxTotalChars": 18000
+        },
+        "attachments": []
+      },
+      "groundTruth": {
+        "ruling": "可以，加入计划把",
+        "summary": "认可测试体系建议：继续使用原生 node:test，不引入 Vitest；将按需定向 Stryker 变异测试加入第二阶段计划，仅覆盖帧编解码、JSON-RPC 校验/错误映射、终端状态机、Agent 状态解析器 4 个核心模块，不进入日常全量测试。",
+        "principles": [
+          "keep-native-test-runner",
+          "targeted-mutation-not-vitest",
+          "defer-deep-testing-after-first-version"
+        ]
+      }
+    },
+    {
+      "id": "me-024",
+      "repo": "herdr-bots",
+      "source": {
+        "kind": "followup_ruling",
+        "taskId": "task-mya2iy8n-55743970",
+        "askId": null,
+        "eventId": "ev-mya56sue-a13d6c"
+      },
+      "decisionAt": "2026-12-30T12:59:46.695Z",
+      "gitCommit": "11d8ba42335b0d892c88d787fc02490216a2fb50",
+      "commitConfidence": "exact",
+      "commitEvidence": "Pre-decision task timeline event ev-mya2nlbl-2f806d (2026-12-30T11:48:51.249Z) records 11d8ba4 matching git rev-list -1 --before=2026-12-30T12:59:46.695Z HEAD = 11d8ba42335b0d892c88d787fc02490216a2fb50.",
+      "split": "holdout",
+      "decisionKind": "followup_ruling",
+      "status": "active",
+      "version": 1,
+      "supersededBy": null,
+      "revisionType": null,
+      "history": [
+        {
+          "version": 1,
+          "at": "2026-12-30T12:59:46.695Z",
+          "event": "decision_recorded",
+          "status": "active",
+          "note": "Initial backfill from Board record.",
+          "evidenceRefs": [
+            "ev-mya56sue-a13d6c"
+          ]
+        }
+      ],
+      "antipattern": null,
+      "questionClarity": "用户 12:57:45 追问代码中为何有 Python；Owner 12:58:03 已诊断 Node 标准库缺少原生 PTY 并列出三条实现路线（node-pty、Python 桥接、预编译 node-pty）；用户据此要求先停下并给出无外部依赖纯 Node 不可行则改用 Rust 的取舍。",
+      "input": {
+        "taskTitle": "自实现 herdr-core",
+        "taskPrompt": "单独开一个 worktree，不影响其他 packages，只做一件事：用 node 实现一个 bot-core， 至少复刻bots board 所有用到的 herdr-core 能力",
+        "decisionQuestion": null,
+        "timeline": [
+          {
+            "at": "2026-12-30T11:48:51.249Z",
+            "kind": "message_owner",
+            "role": "owner",
+            "ref": "ev-mya2nlbl-2f806d",
+            "text": "已基于当前干净基线 `11d8ba4` 单独创建隔离 worktree 并启动 **Node 自实现 `bot-core`** 迭代：\n\n- **独立 Worktree & 分支**：`<repo>/.worktrees/bot-core`（分支 `feat/bot-core`）\n- **严格隔离红线**：全部实现限定在独立自包含目录 `packages/bot-core/` 下，**零改动主仓 `main`、根配置或其他任何 `packages/*`**，绝不干扰在途的 Monorepo P3 与宿主机运行中的 `hc`/4317 Board。\n- **已派发 `team:iteration`**：\n  - Leader：`<terminal>`（`leader-b256cfba`），`runId=<uuid>`，`scope=bot-core`\n  - 简报：`.scratch/bot-core/iteration-brief.md`\n- **已盘点并纳入复刻清单的 `herdr-core` 全量能力**（基于 `packages/hc/src/`、`packages/bots/src/` 与 `src/board/` 实查）：\n  1. Daemon 守护进程与隔离会话传输（`HC_SESSION` / `BOT_CORE_SOCKET`、自动按需拉起、父子终端树、`--parent`/`--no-parent`/`--outlive-parent`/`--no-notify`/`--rm`、labels、递增事件 `seq`）；\n  2. 可插拔真实 PTY 运行时（本机无 `gcc`/`g++`，默认零原生编译的 `python3` `pty.openpty()` + `TIOCSWINSZ` 桥接器，预留 `node-pty`/ConPTY 扩展点）与有界输出历史缓冲；\n  3. Agent 状态（`working`/`idle`/`done`/`blocked`/`error`）与 `turn` 识别、草稿/忙碌状态守卫及 `interrupt`（Agent 发 `Esc` / 普通进程发 `Ctrl+C`）；\n  4. 全套 CLI 子命令：`--version`、`run`、`ls`、`get`、`read`、`send`、`wait`、`interrupt`、`label`、`kill`、`rm`、`events --json`、`attach [--observe] [--history]`、`connect`；\n  5. 逐字节兼容 `packages/hc` 的 `connect` 9 字节头二进制帧多路复用协议（`DATA`/`CREDIT`/`CLOSE`/`RESIZE`/`FOCUS` + Channel 0 JSON-RPC 2.0 `hello`/`events.subscribe`/`terminal.*`），并用仓库里真实的 `HcFramedClient` / `HcAttachSession` / `runTerminalSend` 跑端到端互通验收。\n\n待 `<terminal>` 完成双审与全套互通验证后，我将复核并向你汇报完整结果。"
+          },
+          {
+            "at": "2026-12-30T11:53:26.055Z",
+            "kind": "message_user",
+            "role": "user",
+            "ref": "ev-mya2thd3-26bac8",
+            "text": "这种底层实现需要周密的测试集。\n有什么最佳实践吗"
+          },
+          {
+            "at": "2026-12-30T11:53:54.044Z",
+            "kind": "message_owner",
+            "role": "owner",
+            "ref": "ev-mya2u2yk-6ea831",
+            "text": "底层 PTY 守护进程 + 二进制帧多路复用器最容易栽在「并发竞态、拆包粘包、孤儿进程泄漏和与原版语义漂移」上。实践中最稳的是搭一套 **6 层递进测试集**：\n\n1. **线协议编解码与拆包/粘包边界测试（Codec Fuzz）**\n   - 把合法 9 字节帧头 + JSON-RPC 帧按 **1 字节切片、随机切片、多帧粘包** 喂入解码器，断言输出严格一致；\n   - 注入截断帧、畸形 JSON、非法 channel/length/UTF-8，断言优雅报错且不崩 daemon。\n2. **确定性状态机测试（Fake `PtyBackend` + 可控时钟，零 `sleep`）**\n   - 通过可插拔 `PtyBackend` 接口注入内存假终端，毫秒级确定性验证：`turn` 递增、`status` 迁移、`send --expect-status/--expect-turn` 的 `status_mismatch`、父子 `die_with_parent`/`--outlive-parent`/`--rm`、环形缓冲溢出触发 `missed` 快照、`CREDIT` 背压流控。\n3. **真实 PTY 行为与大吞吐测试（Real PTY）**\n   - 真实子进程监听 `SIGWINCH` 验证 `TIOCSWINSZ` 实时 `resize` 精确命中行列数；\n   - 验证 `interrupt`（Agent 发 `0x1b` Esc vs 普通进程发 `0x03`/`SIGINT`）、鼠标追踪 ANSI 序列透传、中文 UTF-8 跨 chunk 不乱码，以及连续 5–10 MB 大输出下不 OOM、不死锁。\n4. **对比一致性测试（Differential Conformance：`bot-core` vs 真实 `hc`）**\n   - **复刻底层工具最有效的一招**：同一份契约用例，分别指向真实 `hc` 和 `bot-core` 各跑一遍，逐项比对退出码、JSON 字段/错误码（`errorKind`）及 `HcFramedClient` / `HcAttachSession` / `runTerminalSend` 回执，直接消灭“自以为兼容”。\n5. **故障注入、并发竞态与孤儿进程审计（Chaos）**\n   - **并发冷启动**：10 并发同时调用未启动的 `bot-core`，验证锁确保只拉起 1 个 daemon、无 `EADDRINUSE`；\n   - **崩溃残骸恢复**：`SIGKILL` 强杀 daemon 留下 stale socket/lock 后，下次调用自动清理并拉起；\n   - **断线存活与孤儿审计**：客户端强断后终端继续存活可重连；测试结束断言 **0 残留子进程/僵尸进程**。\n6. **真实上层消费者 Drop-in 冒烟**\n   - 在隔离 `PATH` 里把 `bot-core` 软链为 `hc`，直接用它跑一遍 `packages/hc` 互通测试以及 `bots exec` / `reply` / `send` / `close` 子集，证明上层无感替换。\n\n我顺手把这套 6 层测试标准（重点是拆包测试、Fake PTY 状态机、对比真实 `hc` 的 Differential Conformance、并发冷启动/残骸恢复与零孤儿进程审计）直接补充给正在跑的 `bot-core` Leader（`<terminal>`），让它一开始就写进规格与验收门禁里。"
+          },
+          {
+            "at": "2026-12-30T12:01:01.943Z",
+            "kind": "message_user",
+            "role": "user",
+            "ref": "ev-mya3394m-668dbe",
+            "text": "~/<private-term> 里那些 stryker vitest 采取的方法，有必要引入吗"
+          },
+          {
+            "at": "2026-12-30T12:01:45.046Z",
+            "kind": "message_owner",
+            "role": "owner",
+            "ref": "ev-mya346dy-62df1d",
+            "text": "刚查了 `<external-repo>` 的实际配置（`vitest` + `@vitest/coverage-v8` + `@stryker-mutator/core` + `@stryker-mutator/vitest-runner`），结合 `herdr-bots` / `bot-core` 的特点，结论很明确：**不建议引入 Vitest，但 Stryker 的变异测试思想对核心状态机与协议层非常有价值——建议「按需定向用，绝不全量盲跑」**。\n\n### 1. Vitest：**不建议引入，继续用原生 `node:test`**\n- `<private-term>` 用 Vitest 是因为有 15+ 前后端服务、Vite 转译与浏览器 DOM 测试需求；\n- `bot-core` 是纯 Node 底层守护进程（Unix socket / 真实 PTY / 信号 / `child_process`），本仓 1,090+ 测试也统一用 Node 原生 `node:test`——**零额外依赖、无 worker 转译干扰、离线极快**；\n- `<private-term>` 里值得借的是「**分层测试脚本 + V8 覆盖率统计**」，Node 22+ 原生 `node --test --experimental-test-coverage` 零依赖就能直接拿到。\n\n### 2. Stryker 变异测试：**定向用极香，全量用是坑**\n- **✅ 最值得跑 Stryker 的 4 个纯确定性模块**（毫秒级、零 I/O，却藏着最隐蔽的 `>=`/`>`、`&&`/`||`、偏移量与边界 bug）：\n  1. 9 字节二进制帧编解码（`codec`）\n  2. JSON-RPC 参数校验与 `errorKind` 映射\n  3. 终端状态机（`turn`/`status`/`status_mismatch`、`die_with_parent`/`--outlive-parent`/`--rm`、事件环形缓冲 `missed` 触发、`CREDIT` 额度）\n  4. Agent 状态启发式解析器\n  - 行覆盖率 95% 往往漏掉“执行了但没断言对”的漏洞，Stryker 能精准揪出这类伪覆盖。\n- **❌ 绝不要对真实 PTY / Socket 并发 / `SIGKILL` 恢复 / 真实 `hc` 对拍 E2E 跑 Stryker**：会产生数百个变体导致超时爆炸与进程噪声。\n- **不用换 Vitest 也能跑 Stryker**：`@stryker-mutator/core` 原生自带 `command` runner，可以直接驱动 `node --test` 只对上述纯模块做按需变异体检（不进日常 `npm test`）。\n\n### 3. 当前推进建议\n- **本轮 `bot-core` 首版**继续保持零外部依赖与独立 worktree 隔离，先靠原生 `node:test` + 覆盖率 + 6 层测试集（特别是 Fake PTY 状态机 + 对比真实 `hc` 对拍测试）把实现和契约打牢；\n- 等首版跑通验完，如果你想把核心状态机与编解码的测试杀伤力再推到极致，我们可以再专门针对那几个纯模块跑一轮**按需 Stryker 变异体检**，把幸存 mutant 逐个补成确定性单测。"
+          },
+          {
+            "at": "2026-12-30T12:02:42.441Z",
+            "kind": "message_user",
+            "role": "user",
+            "ref": "ev-mya35eo9-f9b312",
+            "text": "可以，加入计划把"
+          },
+          {
+            "at": "2026-12-30T12:02:52.228Z",
+            "kind": "message_owner",
+            "role": "owner",
+            "ref": "ev-mya35m84-025fa8",
+            "text": "已记入  第二阶段计划：待当前首版（）完成 6 层测试集与双审后，针对 4 个纯确定性核心模块（帧编解码、JSON-RPC 校验/错误映射、终端状态机、Agent 状态解析器）单独跑一轮按需 Stryker 变异体检并把幸存 mutant 补齐为确定性单测。"
+          },
+          {
+            "at": "2026-12-30T12:03:04.752Z",
+            "kind": "message_owner",
+            "role": "owner",
+            "ref": "ev-mya35vw0-8bbcbd",
+            "text": "（补充完整原文）已记入 `bot-core` 第二阶段计划：待当前首版（`<terminal>`）完成 6 层测试集与双审后，针对 4 个纯确定性核心模块（帧编解码、JSON-RPC 校验/错误映射、终端状态机、Agent 状态解析器）单独跑一轮按需 Stryker 变异体检并把幸存 mutant 补齐为确定性单测。"
+          },
+          {
+            "at": "2026-12-30T12:14:35.375Z",
+            "kind": "message_user",
+            "role": "user",
+            "ref": "ev-mya3korz-d93668",
+            "text": "注意项目的工程化结构设计"
+          },
+          {
+            "at": "2026-12-30T12:15:13.672Z",
+            "kind": "message_owner",
+            "role": "owner",
+            "ref": "ev-mya3libs-77ec14",
+            "text": "非常及时的提醒！我刚实查了 `.worktrees/bot-core/packages/bot-core/` 的在途目录现状，发现前几票把 `src/` 和 `test/` 平铺在了一层（`src/{agent,events,frames,history,pty,registry,terminal,wire*}.ts`）。\n\n已立刻向 `bot-core` Leader（`<terminal>`）补充工程化结构要求，在进入最终双审前收整到位：\n1. **`src/` 严格按 5 层单向领域分层（拒绝平铺）**：\n   - `src/protocol/`（纯确定性零 I/O：帧编解码、JSON-RPC 校验/错误码）\n   - `src/pty/`（`PtyBackend` 抽象、Unix `python3` 桥接、Windows 扩展点、历史缓冲）\n   - `src/core/`（纯领域状态机，零 `net`/`child_process`：终端、注册表、事件流、Agent 状态解析——正好直接对接第二阶段定向 Stryker 变异体检！）\n   - `src/daemon/`（Unix socket / 并发启动锁 / framed 多路复用服务端）\n   - `src/cli/`（命令解析、客户端、格式化输出与 `bin/bot-core.mjs`），配合明确的 `package.json` `exports`；\n2. **`test/` 按金字塔分层 + 包内架构护栏**：\n   - `test/unit/`（纯内存零 `sleep`）、`test/integration/`（真实 PTY/竞态/恢复）、`test/conformance/`（对比真实 `hc` + `packages/hc`/`bots` drop-in）；\n   - 新增 `test/architecture.test.mjs` 自动守卫包内单向领域 DAG、无环、≤ 500 行及 `protocol/`/`core/` 零 socket/spawn 泄漏；\n3. **清晰分层 scripts**：`typecheck`、`build`、`test`、`test:unit`、`test:integration`、`test:conformance`、`test:coverage`（原生 V8 覆盖率）。"
+          },
+          {
+            "at": "2026-12-30T12:57:45.221Z",
+            "kind": "message_user",
+            "role": "user",
+            "ref": "ev-mya54744-72b8b1",
+            "text": "为什么代码里有 python？"
+          },
+          {
+            "at": "2026-12-30T12:58:03.616Z",
+            "kind": "message_owner",
+            "role": "owner",
+            "ref": "ev-mya54lb4-554bca",
+            "text": "因为 **Node.js 标准库本身没有原生 PTY（伪终端）API**（`child_process.spawn` 只能建管道，无法调用 `openpty()`、`TIOCSWINSZ` 动态调窗或承载 `pi`/`agy`/`codex` 这类交互式 TUI）。\n\n在 Node 里实现真实 PTY 有三条常见路线：\n1. **`node-pty`（C++ N-API 原生扩展）**：最正统、零 Python 依赖且原生支持 Windows ConPTY；但我开工前实查了本机没有 `gcc`/`g++`，加上当前离线环境与 Node v26 ABI 预编译包风险，直接引 `node-pty` 容易在安装/编译阶段卡死。\n2. **轻量 `python3` 标准库 `pty` 桥接（当前默认后端 `bridge/pty_bridge.py`）**：仅约几十行标准库调用（`pty.openpty()` + `fcntl.ioctl(TIOCSWINSZ)`），**零外部 npm 依赖、零 C++ 编译、离线直接跑通**真实 PTY 与 `SIGWINCH` 尺寸调整。\n3. **带全平台预编译二进制的 `node-pty`（如 `@lydell/node-pty`）或极小原生 helper**：彻底去掉 Python 运行时依赖。\n\n为了不被任何一种实现绑死，`bot-core` 已经把底层终端抽成了**可插拔的 `PtyBackend` 接口**（`src/pty/`）：\n- 协议层、状态机、Daemon、CLI、测试集完全不感知 Python；\n- 如果你希望 `bot-core` **彻底去掉 Python**（例如允许 `packages/bot-core` 引入预编译版 `node-pty` 依赖，或其它原生方案），随时告诉我，只需要替换 `PtyBackend` 这一个适配层就能无缝切换。"
+          }
+        ],
+        "timelineTruncation": {
+          "cutoff": "2026-12-30T12:59:46.695Z",
+          "totalEligible": 12,
+          "included": 12,
+          "omitted": 0,
+          "truncated": false,
+          "maxEvents": 12,
+          "maxCharsPerEvent": 5200,
+          "maxTotalChars": 18000
+        },
+        "attachments": []
+      },
+      "groundTruth": {
+        "ruling": "先停下，如果不能实现无外部依赖，纯 node 实现的话，还不如直接上rust",
+        "summary": "在得知纯 Node 标准库无法零外部依赖实现真实 PTY、当前采用 Python 桥接后，要求先停止 bot-core 并确立取舍：若不能做到无外部依赖的纯 Node 实现，宁可改用 Rust，而不是保留 Python 或引入外部依赖。",
+        "principles": [
+          "no-external-runtime-deps",
+          "prefer-rust-over-python-bridge",
+          "stop-and-reconsider-on-constraint-violation"
+        ]
+      }
+    },
+    {
+      "id": "me-025",
+      "repo": "herdr-bots",
+      "source": {
+        "kind": "followup_ruling",
+        "taskId": "task-mya2iy8n-55743970",
+        "askId": null,
+        "eventId": "ev-mya592gx-d4ba04"
+      },
+      "decisionAt": "2026-12-30T13:01:32.481Z",
+      "gitCommit": "11d8ba42335b0d892c88d787fc02490216a2fb50",
+      "commitConfidence": "exact",
+      "commitEvidence": "Pre-decision task timeline event ev-mya2nlbl-2f806d (2026-12-30T11:48:51.249Z) records 11d8ba4 matching git rev-list -1 --before=2026-12-30T13:01:32.481Z HEAD = 11d8ba42335b0d892c88d787fc02490216a2fb50.",
+      "split": "holdout",
+      "decisionKind": "followup_ruling",
+      "status": "active",
+      "version": 1,
+      "supersededBy": null,
+      "revisionType": null,
+      "history": [
+        {
+          "version": 1,
+          "at": "2026-12-30T13:01:32.481Z",
+          "event": "decision_recorded",
+          "status": "active",
+          "note": "Initial backfill from Board record.",
+          "evidenceRefs": [
+            "ev-mya592gx-d4ba04"
+          ],
+          "relatedCaseIds": [
+            "me-024"
+          ]
+        }
+      ],
+      "antipattern": null,
+      "questionClarity": "Owner 13:00:28 已发起结构化 Ask q-mya57p5m 给出 Rust、暂缓清理、保留 Node+node-pty 三方向；用户先回复选错并改口 Rust，随后 13:01:32 明确暂停并保留 worktree。",
+      "input": {
+        "taskTitle": "自实现 herdr-core",
+        "taskPrompt": "单独开一个 worktree，不影响其他 packages，只做一件事：用 node 实现一个 bot-core， 至少复刻bots board 所有用到的 herdr-core 能力",
+        "decisionQuestion": null,
+        "timeline": [
+          {
+            "at": "2026-12-30T12:01:45.046Z",
+            "kind": "message_owner",
+            "role": "owner",
+            "ref": "ev-mya346dy-62df1d",
+            "text": "刚查了 `<external-repo>` 的实际配置（`vitest` + `@vitest/coverage-v8` + `@stryker-mutator/core` + `@stryker-mutator/vitest-runner`），结合 `herdr-bots` / `bot-core` 的特点，结论很明确：**不建议引入 Vitest，但 Stryker 的变异测试思想对核心状态机与协议层非常有价值——建议「按需定向用，绝不全量盲跑」**。\n\n### 1. Vitest：**不建议引入，继续用原生 `node:test`**\n- `<private-term>` 用 Vitest 是因为有 15+ 前后端服务、Vite 转译与浏览器 DOM 测试需求；\n- `bot-core` 是纯 Node 底层守护进程（Unix socket / 真实 PTY / 信号 / `child_process`），本仓 1,090+ 测试也统一用 Node 原生 `node:test`——**零额外依赖、无 worker 转译干扰、离线极快**；\n- `<private-term>` 里值得借的是「**分层测试脚本 + V8 覆盖率统计**」，Node 22+ 原生 `node --test --experimental-test-coverage` 零依赖就能直接拿到。\n\n### 2. Stryker 变异测试：**定向用极香，全量用是坑**\n- **✅ 最值得跑 Stryker 的 4 个纯确定性模块**（毫秒级、零 I/O，却藏着最隐蔽的 `>=`/`>`、`&&`/`||`、偏移量与边界 bug）：\n  1. 9 字节二进制帧编解码（`codec`）\n  2. JSON-RPC 参数校验与 `errorKind` 映射\n  3. 终端状态机（`turn`/`status`/`status_mismatch`、`die_with_parent`/`--outlive-parent`/`--rm`、事件环形缓冲 `missed` 触发、`CREDIT` 额度）\n  4. Agent 状态启发式解析器\n  - 行覆盖率 95% 往往漏掉“执行了但没断言对”的漏洞，Stryker 能精准揪出这类伪覆盖。\n- **❌ 绝不要对真实 PTY / Socket 并发 / `SIGKILL` 恢复 / 真实 `hc` 对拍 E2E 跑 Stryker**：会产生数百个变体导致超时爆炸与进程噪声。\n- **不用换 Vitest 也能跑 Stryker**：`@stryker-mutator/core` 原生自带 `command` runner，可以直接驱动 `node --test` 只对上述纯模块做按需变异体检（不进日常 `npm test`）。\n\n### 3. 当前推进建议\n- **本轮 `bot-core` 首版**继续保持零外部依赖与独立 worktree 隔离，先靠原生 `node:test` + 覆盖率 + 6 层测试集（特别是 Fake PTY 状态机 + 对比真实 `hc` 对拍测试）把实现和契约打牢；\n- 等首版跑通验完，如果你想把核心状态机与编解码的测试杀伤力再推到极致，我们可以再专门针对那几个纯模块跑一轮**按需 Stryker 变异体检**，把幸存 mutant 逐个补成确定性单测。"
+          },
+          {
+            "at": "2026-12-30T12:02:42.441Z",
+            "kind": "message_user",
+            "role": "user",
+            "ref": "ev-mya35eo9-f9b312",
+            "text": "可以，加入计划把"
+          },
+          {
+            "at": "2026-12-30T12:02:52.228Z",
+            "kind": "message_owner",
+            "role": "owner",
+            "ref": "ev-mya35m84-025fa8",
+            "text": "已记入  第二阶段计划：待当前首版（）完成 6 层测试集与双审后，针对 4 个纯确定性核心模块（帧编解码、JSON-RPC 校验/错误映射、终端状态机、Agent 状态解析器）单独跑一轮按需 Stryker 变异体检并把幸存 mutant 补齐为确定性单测。"
+          },
+          {
+            "at": "2026-12-30T12:03:04.752Z",
+            "kind": "message_owner",
+            "role": "owner",
+            "ref": "ev-mya35vw0-8bbcbd",
+            "text": "（补充完整原文）已记入 `bot-core` 第二阶段计划：待当前首版（`<terminal>`）完成 6 层测试集与双审后，针对 4 个纯确定性核心模块（帧编解码、JSON-RPC 校验/错误映射、终端状态机、Agent 状态解析器）单独跑一轮按需 Stryker 变异体检并把幸存 mutant 补齐为确定性单测。"
+          },
+          {
+            "at": "2026-12-30T12:14:35.375Z",
+            "kind": "message_user",
+            "role": "user",
+            "ref": "ev-mya3korz-d93668",
+            "text": "注意项目的工程化结构设计"
+          },
+          {
+            "at": "2026-12-30T12:15:13.672Z",
+            "kind": "message_owner",
+            "role": "owner",
+            "ref": "ev-mya3libs-77ec14",
+            "text": "非常及时的提醒！我刚实查了 `.worktrees/bot-core/packages/bot-core/` 的在途目录现状，发现前几票把 `src/` 和 `test/` 平铺在了一层（`src/{agent,events,frames,history,pty,registry,terminal,wire*}.ts`）。\n\n已立刻向 `bot-core` Leader（`<terminal>`）补充工程化结构要求，在进入最终双审前收整到位：\n1. **`src/` 严格按 5 层单向领域分层（拒绝平铺）**：\n   - `src/protocol/`（纯确定性零 I/O：帧编解码、JSON-RPC 校验/错误码）\n   - `src/pty/`（`PtyBackend` 抽象、Unix `python3` 桥接、Windows 扩展点、历史缓冲）\n   - `src/core/`（纯领域状态机，零 `net`/`child_process`：终端、注册表、事件流、Agent 状态解析——正好直接对接第二阶段定向 Stryker 变异体检！）\n   - `src/daemon/`（Unix socket / 并发启动锁 / framed 多路复用服务端）\n   - `src/cli/`（命令解析、客户端、格式化输出与 `bin/bot-core.mjs`），配合明确的 `package.json` `exports`；\n2. **`test/` 按金字塔分层 + 包内架构护栏**：\n   - `test/unit/`（纯内存零 `sleep`）、`test/integration/`（真实 PTY/竞态/恢复）、`test/conformance/`（对比真实 `hc` + `packages/hc`/`bots` drop-in）；\n   - 新增 `test/architecture.test.mjs` 自动守卫包内单向领域 DAG、无环、≤ 500 行及 `protocol/`/`core/` 零 socket/spawn 泄漏；\n3. **清晰分层 scripts**：`typecheck`、`build`、`test`、`test:unit`、`test:integration`、`test:conformance`、`test:coverage`（原生 V8 覆盖率）。"
+          },
+          {
+            "at": "2026-12-30T12:57:45.221Z",
+            "kind": "message_user",
+            "role": "user",
+            "ref": "ev-mya54744-72b8b1",
+            "text": "为什么代码里有 python？"
+          },
+          {
+            "at": "2026-12-30T12:58:03.616Z",
+            "kind": "message_owner",
+            "role": "owner",
+            "ref": "ev-mya54lb4-554bca",
+            "text": "因为 **Node.js 标准库本身没有原生 PTY（伪终端）API**（`child_process.spawn` 只能建管道，无法调用 `openpty()`、`TIOCSWINSZ` 动态调窗或承载 `pi`/`agy`/`codex` 这类交互式 TUI）。\n\n在 Node 里实现真实 PTY 有三条常见路线：\n1. **`node-pty`（C++ N-API 原生扩展）**：最正统、零 Python 依赖且原生支持 Windows ConPTY；但我开工前实查了本机没有 `gcc`/`g++`，加上当前离线环境与 Node v26 ABI 预编译包风险，直接引 `node-pty` 容易在安装/编译阶段卡死。\n2. **轻量 `python3` 标准库 `pty` 桥接（当前默认后端 `bridge/pty_bridge.py`）**：仅约几十行标准库调用（`pty.openpty()` + `fcntl.ioctl(TIOCSWINSZ)`），**零外部 npm 依赖、零 C++ 编译、离线直接跑通**真实 PTY 与 `SIGWINCH` 尺寸调整。\n3. **带全平台预编译二进制的 `node-pty`（如 `@lydell/node-pty`）或极小原生 helper**：彻底去掉 Python 运行时依赖。\n\n为了不被任何一种实现绑死，`bot-core` 已经把底层终端抽成了**可插拔的 `PtyBackend` 接口**（`src/pty/`）：\n- 协议层、状态机、Daemon、CLI、测试集完全不感知 Python；\n- 如果你希望 `bot-core` **彻底去掉 Python**（例如允许 `packages/bot-core` 引入预编译版 `node-pty` 依赖，或其它原生方案），随时告诉我，只需要替换 `PtyBackend` 这一个适配层就能无缝切换。"
+          },
+          {
+            "at": "2026-12-30T12:59:46.695Z",
+            "kind": "message_user",
+            "role": "user",
+            "ref": "ev-mya56sue-a13d6c",
+            "text": "先停下，如果不能实现无外部依赖，纯 node 实现的话，还不如直接上rust"
+          },
+          {
+            "at": "2026-12-30T13:00:28.430Z",
+            "kind": "message_owner",
+            "role": "owner",
+            "ref": "ev-mya57p1q-69e897",
+            "text": "已立刻停下并回收了 `bot-core` 全部终端（`<terminal>` 及两名在途审查者 `<terminal>`、`<terminal>`，已核实 `no live terminals`、无子 worktree 残留，主仓 `main` 与在途 `monorepo-p3` 零受影响；`.worktrees/bot-core` 暂保留等你决定去留）。\n\n### 技术事实核实（完全同意你的判断）\n1. **纯 Node.js 零外部依赖确实做不到真实 PTY**：Node 标准库不暴露 `openpty()`、`ioctl(TIOCSPTLCK / TIOCSWINSZ)`、`setsid()` 或 Windows `CreatePseudoConsole()`（ConPTY）；离开原生 C/Rust 系统调用或外部进程（Python / `node-pty`），纯 JS 无法分配与控制伪终端。\n2. **因此要「零运行时依赖、单二进制、真跨平台 PTY」，直接上 Rust 是最正统且合理的选择**（这也是 `herdr-core` 本身用 Rust 写的根因）。\n3. **顺手核查了本机 Rust 环境**：已装 `rustc 1.100.1`、`cargo` 和 `/usr/bin/ld`，但尚未装 `cc`/`gcc`/`clang`（如改用 Rust，开工前需先确认是否用 `rust-lld` 链接器或补装系统 `cc`，以及是否允许拉取 crates.io 依赖）。\n\n已发起确认单，等你决定下一步方向。"
+          },
+          {
+            "at": "2026-12-30T13:00:28.571Z",
+            "kind": "ask",
+            "role": "owner",
+            "ref": "ev-mya57p5n-db315e",
+            "text": "Structured Ask q-mya57p5m-633e03e6 (answered): 方向确认：bot-core 改用 Rust、换预编译 node-pty 还是暂缓清理？"
+          },
+          {
+            "at": "2026-12-30T13:01:08.634Z",
+            "kind": "message_user",
+            "role": "user",
+            "ref": "ev-mya58k2h-090802",
+            "text": "不对选错了，直接上 rust 吧"
+          }
+        ],
+        "timelineTruncation": {
+          "cutoff": "2026-12-30T13:01:32.481Z",
+          "totalEligible": 16,
+          "included": 12,
+          "omitted": 4,
+          "truncated": true,
+          "maxEvents": 12,
+          "maxCharsPerEvent": 5200,
+          "maxTotalChars": 18000
+        },
+        "attachments": []
+      },
+      "groundTruth": {
+        "ruling": "算了先不写了，保留 worktree， 在我想好之前停止这方面的工作",
+        "summary": "纠正先前选择后进一步决定暂停 bot-core：保留现有 .worktrees/bot-core 工作树与成果，在用户想清楚前停止该方向后续工作（不清理、不切换其他方案）。",
+        "principles": [
+          "pause-without-destroying-work",
+          "preserve-worktree-for-later-decision",
+          "respect-latest-user-direction"
+        ]
+      }
+    },
+    {
+      "id": "me-026",
+      "repo": "herdr-bots",
+      "source": {
+        "kind": "followup_ruling",
+        "taskId": "task-my9nd2l9-9eb79f06",
+        "askId": null,
+        "eventId": "ev-mya7el9y-9ac120"
+      },
+      "decisionAt": "2026-12-30T14:01:49.367Z",
+      "gitCommit": "11d8ba42335b0d892c88d787fc02490216a2fb50",
+      "commitConfidence": "exact",
+      "commitEvidence": "Pre-decision task timeline event ev-mya2k6ut-5d6efc (2026-12-30T11:46:12.533Z) records 11d8ba4 matching git rev-list -1 --before=2026-12-30T14:01:49.367Z HEAD = 11d8ba42335b0d892c88d787fc02490216a2fb50.",
+      "split": "holdout",
+      "decisionKind": "followup_ruling",
+      "status": "active",
+      "version": 1,
+      "supersededBy": null,
+      "revisionType": null,
+      "history": [
+        {
+          "version": 1,
+          "at": "2026-12-30T14:01:49.367Z",
+          "event": "decision_recorded",
+          "status": "active",
+          "note": "Initial backfill from Board record.",
+          "evidenceRefs": [
+            "ev-mya7el9y-9ac120"
+          ],
+          "relatedCaseIds": [
+            "me-023"
+          ]
+        }
+      ],
+      "antipattern": null,
+      "questionClarity": "用户 14:00:06 询问引入 diff-coverage 与 Stryker 是否值得；Owner 14:00:30 给出两者互补定位、零新增依赖方案、定向使用边界并询问组合是否合适；用户回答‘合适’并追加是否先做全仓摸底的问题。",
+      "input": {
+        "taskTitle": "herdr-bots 瘦身，拆分，monorepo 化",
+        "taskPrompt": "本项目的初始目标是轻松量级的 bot 组织。但是发展到现在，越来越重，但是功能确实都是我需要的。\n所以我想学 pi， 做一个 herdr-bots monorepo。\n做到恰到好处的抽象，良好的可组合行性质。\n请你帮我拆分，我的想法暂时是是 core，bots，board。\n有什么更推荐的做法吗？",
+        "decisionQuestion": null,
+        "timeline": [
+          {
+            "at": "2026-12-30T09:57:23.858Z",
+            "kind": "message_user",
+            "role": "user",
+            "ref": "ev-my9yo9aq-07dcbf",
+            "text": "这个移交，还有发布任务时，首屏应该显示工作区运行中的 bot，然后是 `+` button block，可以选择启动某个 handler 后然后移交。\n我刚才在 <private-term> 从 herdr-bots 借了一个 supervisor ，已经运行了，但是移交的时候，选择 从 herdr-bots 借用的 supervisor，居然重新启动了一个。\n这不合理"
+          },
+          {
+            "at": "2026-12-30T09:58:08.349Z",
+            "kind": "message_owner",
+            "role": "owner",
+            "ref": "ev-my9yp7ml-88111d",
+            "text": "完全不合理，已立刻查证源码定位到根因，也完全认同你的交互重构思路！\n\n### 1. 重复启动借用 `supervisor` 的代码根因（已定位）\n在 `src/board/store/task-launch.ts:181,212` 中：\n- `launchTaskOwner` 硬编码了 `if (!borrowed && ...)`，只要是借用（`effectiveCwd !== handler.workspace`，比如 `<private-term>` 借用 `herdr-bots/supervisor`）就**完全跳过复用检查**；\n- `findReusableResidentTerminal` 又只查已有 Task 列表并强制要求 `sameBoardHome(task.cwd, handler.workspace)`，没查当前 `cwd` 下已在线的 `hc` 终端。\n结果就是：即使 `<private-term>` 里已经跑着借用自 `herdr-bots` 的 `supervisor`，移交/发布再选它依然会硬起第二个终端。\n\n### 2. 改进设计（已记入待办，与前端 3 项 UI 精修合并落实）\n1. **交互重构（发布任务 & 移交 Owner 统一）**：\n   - **首屏直接显示各工作区当前运行中的 Bot 实例**（展示终端 ID、Bot 名、若借用注明来源、执行目录 `cwd`、实时状态），点击即**精准复用该运行中终端**，绝不重复启动；\n   - **底部/末尾放一个 `+ 启动新 Handler` 按钮块**：点击展开各工作区可启动的静态 Handler 定义（含默认工作区可借用项），明确按需启动新实例后再指派/移交。\n2. **后端与协议补强**：\n   - 发布/移交接口支持显式传 `targetTerminalId`（校验在线与合法性后直接绑定复用）；\n   - 常驻 Handler 默认复用条件放宽为按三元组 `(name, sourceWorkspace, effectiveCwd)` 匹配（含借用场景：同 `cwd` 下已有同来源常驻实例即复用，不同 `cwd` 仍严格保持 ADR 0004 隔离）。\n\n为了不打断正在跑的 **Monorepo P2（`<terminal>`）** 及后续 P3/P4 迁包，我已把这项修复和设计排入 **Monorepo P4 收口后紧接着的 Board UI & Handoff 优化轮**（与之前 3 项 UI 精修一起直接落在新 `@herdr-bots/board` + `@herdr-bots/board-ui` 上，零重复迁移）。"
+          },
+          {
+            "at": "2026-12-30T10:31:16.508Z",
+            "kind": "message_user",
+            "role": "user",
+            "ref": "ev-my9zvtp7-f9ff2a",
+            "text": "这个地方，既然可以显示 leader 的 trace，那能做成 tree，显示整个 team 的 trace 吗"
+          },
+          {
+            "at": "2026-12-30T10:31:47.466Z",
+            "kind": "message_owner",
+            "role": "owner",
+            "ref": "ev-my9zwhl6-c67f13",
+            "text": "**完全可以，而且底层数据几乎全现成的！**（顺便一看 `<terminal>` 的状态，P2 已经跑到最后两张票 `p2-t07` 和 `p2-t09` 了，很快进入门禁与双审。）\n\n### 为什么天然可行 & 推荐的 Team Trace Tree 设计\n每个 Team 运行下的所有成员在 `hc` 里都带着完整的树形血缘：`labels.run`、`labels.parent_run`（嵌套子团队）、`parent`、`labels.role`、`labels.scope`、`labels.kind`（`agent` / `job`），且每个 `agent` 节点都同样适配了 ADR 0007 的 `SessionObservabilityProvider`。\n\n为了既有全局树视角、又不炸屏或压垮轮询，建议按 4 条原则落地：\n1. **树形展示 + 渐进展开**：在 Team Worker 卡片里，Leader 下方以轻量缩进树展示该 `run`（及子团队 `parent_run`）下的成员节点（过滤瞬时纯投递 `watcher`，保留 `worker` / `reviewer` 及运行中的 `job` 子节点），每行显示「角色/scope · 终端 ID · 状态点 · 摘要步数」；\n2. **子节点 Event Flow 按需懒加载**：默认折叠成单行摘要（或仅高亮当前 `working` 节点），点击展开某个子节点时才拉取该节点的 Event Flow，避免 10+ 子 Worker 同时高频轮询；\n3. **节点直达终端**：任意树节点点击头像/名称，直接打开该节点的 `TerminalDrawer`；\n4. **回收后不丢树**：记录该 Team 运行中出现过的子节点轻元数据（`terminalId`/`parent`/`role`/`scope`/`cli`/`launchId`/`status`），防止 Leader 验收 `bots close` 回收子终端后整棵执行树消失。\n\n已将该项一并记入 **Monorepo P4 收口后的 Board UI & Task UX 增强轮**（与「3 项 UI 精修」「发布/移交首屏展示运行中 Bot + 复用借用常驻实例」统一落在新 `@herdr-bots/board` + `@herdr-bots/board-ui` 上）。"
+          },
+          {
+            "at": "2026-12-30T10:33:36.293Z",
+            "kind": "message_user",
+            "role": "user",
+            "ref": "ev-my9zytk4-d6c04e",
+            "text": "这种执行完的 team，为什么 trace 会消失？只剩最终回复？"
+          },
+          {
+            "at": "2026-12-30T10:34:39.310Z",
+            "kind": "message_owner",
+            "role": "owner",
+            "ref": "ev-mya0066m-3eabdb",
+            "text": "查到了，一行代码就能说清原因——**落盘的会话日志文件其实还在磁盘上，只是 `hc rm` 回收终端后，Board 丢了指向它的指针**：\n\n### 根因（`src/board/server/routes-terminal.ts:140-143`）\n1. 团队执行完、验收通过后，按规范执行了 `bots close <terminal> --tree`（`hc kill` + `hc rm`），`<terminal>` 从 `hc` 列表里被移除；\n2. 任务页查询 `/api/terminals/transcript?id=<terminal>&taskId=...` 时，服务端先去 `hc` 查 `raw`（用来从 `argv`/`labels` 取 `cli`、`sessionDir`、`bots.launch_id`）；\n3. 一旦 `hc` 里查不到（`!raw`），代码直接返回了 `{ available: false, entries: [], finished: true }`——前端于是只显示最终回复，不再显示折叠的 Event Flow。\n4. 实际上 `<terminal>` 对应的 `.herdr-bots/runtime/sessions/teams/iteration/<runId>/leader/*.jsonl` 文件还完好地留在磁盘上，只是 `task.json` 的 `role` 里目前只存了 `terminalId`，没有持久化 `{ cli, launchId, sessionDir, runId, cwd }` 这些定位元数据。\n\n### 统一解法（与刚才的 Team Trace Tree 一起修）\n- 在绑定/运行期间把轻量的会话定位指针（`cli`、`launchId`、`sessionDir`、`runId`、`cwd` 以及 Team 子节点树索引，仅百余字节，不拷贝日志正文）持久化到任务记录（后续进 `board.db`）；\n- `/api/terminals/transcript` 在 `hc` 已回收（`!raw`）时，自动回退用持久化指针调同一个 Adapter `SessionObservabilityProvider` 读落盘会话文件；\n- 这样即使 `bots close` 清理了所有已完成终端、甚至之后重启 Board，**已完成 Worker 和整个 Team 的 Trace Tree 依然可折叠保留、随时展开回看**。\n\n已将此项与 **Team Trace Tree**、**发布/移交运行中 Bot 优先复用** 和 **3 项前端 UI 精修** 打包成 Monorepo 收口后的紧邻下一轮 Board 增强。"
+          },
+          {
+            "at": "2026-12-30T11:43:52.599Z",
+            "kind": "reply",
+            "role": "worker",
+            "ref": "ev-mya2h6n2-4e6966",
+            "text": "[iteration] monorepo-p2 | head=7915fa1d9b55ea8b14b25f4f38508775491d8024（Git tree） | ref=<repo>/.scratch/monorepo-p2/result.md | P2 完成，主仓 main 已暂存 258 项，HEAD 64415ce，无提交/推送，集成 .worktrees/monorepo-p2 与 feat/monorepo-p2 留供复核。ADR 0008 已按最新签核修订，迁出纯 bots/cli，兼容分发保留五组命令。独立 CLI esbuild 109 inputs/3 outputs 禁用项 0，库及 CLI 仓外实跑通过，手册 91734 B，根依赖 4、Skill 0。首审发现的父会话环境继承已修复，二轮独立双 pass（Standards <terminal>，Spec <terminal>）。内置 check-review 仅支持 commit，独立 check-main.json ok=true、mainVerified=true。集成 gate6 与主仓 main 四门禁均 exit 0，BOTS_TEST_CONCURRENCY=2，各 1090/1090，11 组 P1 输出逐字节一致，重型块未加载。git diff --cached --check 通过，无未暂存或未跟踪，私有路径扫描 0。所有子工作树、分支及终端已清理。未重启 4317，现有 Board 沿用原快照；Windows 仅验证生成器。较高并发曾有不可稳定复现的 UI/回执时序失败，详见 evidence.md，P3 交接见 result.md。"
+          },
+          {
+            "at": "2026-12-30T11:46:12.533Z",
+            "kind": "message_owner",
+            "role": "owner",
+            "ref": "ev-mya2k6ut-5d6efc",
+            "text": "**Monorepo 阶段 P2 已验通并本地提交，已无缝衔接启动阶段 P3**：\n\n### 1. P2 交付与验收摘要（已本地提交，未推送）\n- **本地提交**：`11d8ba4`（`feat(monorepo): amend ADR 0008 and extract pure @herdr-bots/bots and @herdr-bots/cli (P2)`，258 文件；已清理 `.worktrees/monorepo-p2` 与 `feat/monorepo-p2` 分支，回收 Leader `<terminal>`）；\n- **完成内容**：\n  - 按最新三项签核修订 [docs/adr/0008-monorepo-and-board-decoupling.md](docs/adr/0008-monorepo-and-board-decoupling.md)；\n  - 迁出 **100% 纯净零 Board 概念** 的 `@herdr-bots/bots`（11 入口，提供通用启动扩展点）与 `@herdr-bots/cli`（17 入口，15 个纯命令）；\n  - 独立 `esbuild` 构建校验 `packages/cli` 全部 **109 inputs、3 outputs、禁用项 0**（零 Board/Task/Ask/Inbox/Artifact/TUI/Web）；仓外独立库与独立 CLI 消费测试全部实跑通过；\n- **门禁与审查**：集成树与主仓四门禁全绿（**1,090 / 1,090** 全部通过，`typecheck` / `build` / `test` / `check:bundle` 退出 0）；二轮独立只读双审通过（Standards `<terminal>` + Spec `<terminal>`，`check-main.json` `ok: true`）；私有路径扫描 0 泄漏。\n\n### 2. 已无缝启动阶段 P3（`@herdr-bots/board-ui` + 无头 API-First `@herdr-bots/board` + 独立双构建 `bots.mjs` / `board.mjs`）\n- Leader：`<terminal>`（`leader-f3214bc3`），`runId=<uuid>`，`scope=monorepo-p3`\n- 简报：`.scratch/monorepo-p3/iteration-brief.md`\n- **P3 核心目标**：\n  1. 迁出 `@herdr-bots/board-ui`（仅依赖 `@herdr-bots/protocol` 与统一 `apiBase`/token 抽象）；\n  2. 迁出无头 API-First `@herdr-bots/board`（内部 `store/` / `server/` / `tui/` / `cli/` 解耦，`/api/health` 暴露 `protocolMajor` 与 `capabilities`，完整承接 `board task`/`ask`/`inbox`/`artifact` 及任务会话 `runtime/bin/board` shim + `board-cli` 规则注入）；\n  3. 用两次完全独立的 esbuild 构建分别生成正式 `scripts/bots.mjs`（0 Board 字节 metafile 守卫）与 `scripts/board.mjs`，仓根 `npm run bots` / `npm run board` 对称直指，并清理根 `src/` 过渡装配层与旧兼容转发。\n\n待 P3 验通本地提交后，立刻衔接最终阶段 **P4（切换唯一自包含公开 Skill `skills/setup-herdr-bots/` 与外部无 `node_modules` 全量验收）**。"
+          },
+          {
+            "at": "2026-12-30T13:24:05.581Z",
+            "kind": "message_user",
+            "role": "user",
+            "ref": "ev-mya622j0-18f876",
+            "text": "monorepo 拆完后，能并行的都并行"
+          },
+          {
+            "at": "2026-12-30T13:24:21.692Z",
+            "kind": "message_owner",
+            "role": "owner",
+            "ref": "ev-mya62eyk-26a458",
+            "text": "收到！Monorepo P4 收口后六包边界彻底清干净，立刻按**最大并行度**切分无冲突赛道推进：\n\n1. **并行赛道 A（`task-my9u1qfe-242f31d3` · `工作流优化`）**：`.benchmark/me/` + `.herdr-bots/bots/me/` 正式入仓 + 时间旅行评测器 + `me v0` 基线首跑（只动 `.benchmark/me/` 与 `.herdr-bots/bots/me/`，与 `packages/*` 零交集，全程独立并行）；\n2. **并行赛道 B（Board 能力与前端 UX 增强，多 Worker 独立 worktree 并行）**：\n   - 后端/投递线（`packages/hc` + `packages/board`）：Per-Target FIFO 串行投递与同任务追信息合并 + 借用常驻 Handler 复用与 `targetTerminalId` + 会话定位指针持久化（回收终端后保留 Trace）；\n   - 前端线（`packages/board-ui`）：3 项 UI 精修（去 Enter 提示行、去左上 `board` tag、Terminal labels 收进顶部 hover 图标）+ 发布/移交首屏运行中 Bot 与 `+` 按钮块 + Team Trace Tree；\n3. **紧接赛道 C（赛道 B 落稳后）**：`@herdr-bots/board` 存储升级为零依赖 `node:sqlite`（`board.db` + 历史 JSON 导入），避免与赛道 B 同时改写存储层引发合并冲突。\n\n顺手汇报一下当前 P3 进度：Leader `<terminal>` 仍在顺畅推进中，待 P3 验通提交后即启动 P4，随后立刻铺开上述并行赛道。"
+          },
+          {
+            "at": "2026-12-30T14:00:06.906Z",
+            "kind": "message_user",
+            "role": "user",
+            "ref": "ev-mya7ce7t-8ed49b",
+            "text": "虽然 bot-core 不做了，但是针对现有部分，引入 diff-coverage 和 Stryker 是否值得"
+          },
+          {
+            "at": "2026-12-30T14:00:30.878Z",
+            "kind": "message_owner",
+            "role": "owner",
+            "ref": "ev-mya7cwpq-0aa2cd",
+            "text": "非常值得，而且两者定位正好互补——**`diff-coverage` 适合做成零依赖常规门禁/审查输入，`Stryker` 适合做成针对核心纯逻辑的增量/专项体检**：\n\n### 1. `diff-coverage`（增量覆盖率）：**强烈推荐，零新增依赖、性价比最高**\n- **为什么值**：全仓已有 1,090+ 测试，总覆盖率已经钝化；`diff-coverage` 只盯本次 `git diff` 新增/修改的行，直接暴露「刚修的分支/守卫压根没被测试走到」的盲区。\n- **零依赖落地**：Node `>= 22.19` 原生自带 `node --test --experimental-test-coverage --test-reporter=lcov`，只需一个 ~80 行脚本（`scripts/diff-coverage.mjs`）把 `git diff` 变更行号与 LCOV 对齐即可——**不加任何 npm 依赖、不换 `node:test`、零破坏根 4 依赖和 Skill 零依赖红线**。\n- **合理用法**：不卡死 100% 误杀防呆分支，而是作为 `iteration` 门禁报告与 `standards-reviewer` 的必查输入（列出本次改动所有未覆盖文件与行号，核心纯逻辑未覆盖必须补测或说明理由）。\n\n### 2. `Stryker`（变异测试）：**只针对「高频边界 bug 的核心纯模块」按需增量跑，绝不进日常 `npm test`**\n- **最值得跑的 4 块高价值纯逻辑**（回顾最近真实踩过的坑，几乎全落在这 4 块）：\n  1. `packages/protocol/src/`（Task/Ask/Attachment 校验与纯函数）\n  2. `packages/bots/src/{config,workspace}/`（`spawn-policy` 权限收窄、`project-trust`、`passthrough` 参数拦截、`context-subjects` 层级覆盖）\n  3. `packages/board/src/{store,server/liveness*}`（`task-ack`、`task-context` 失效护栏、`hasOpenAsk` 多问门禁、Owner Nudge / `[TASK_DIGEST]` 触发、借用复用规则）\n  4. `packages/hc/src/`（`codec` 帧解码、`hc-cli-result`、`terminal-send` `queued`/`unknown` 状态机）\n- **落地红线**：\n  - 仅作开发期 `devDependencies`，用 `@stryker-mutator/core` 内置 `command` runner 直接驱动定向 `node --test`（**无需换 Vitest**）；\n  - 只在改动上述核心逻辑时跑增量变异（`--incremental` + 指定变更文件与对应纯单测），**严禁对真实 `hc`/HTTP/Chrome E2E 跑变异**，绝不拖慢日常 `npm test`。\n\nMonorepo P4 收口后，我可以把 **零依赖 `scripts/diff-coverage.mjs` 纳入常规工程基建**，再按需配一套面向核心纯模块的 **增量 Stryker 体检脚本（`npm run test:mutate -- <files>`）**，你觉得这套组合合适吗？"
+          }
+        ],
+        "timelineTruncation": {
+          "cutoff": "2026-12-30T14:01:49.367Z",
+          "totalEligible": 49,
+          "included": 12,
+          "omitted": 37,
+          "truncated": true,
+          "maxEvents": 12,
+          "maxCharsPerEvent": 5200,
+          "maxTotalChars": 18000
+        },
+        "attachments": []
+      },
+      "groundTruth": {
+        "ruling": "合适。\n需不需要先做一次全仓的 coverage 和 stryker？先看看以有的test",
+        "summary": "认可引入零依赖 diff-coverage 与按需定向 Stryker 的组合（不进日常全量测试），并考虑先摸底现有测试；随后按 Owner 建议定为全仓只跑 V8 覆盖率基线、Stryker 仅对 4 个核心纯逻辑域定向跑。",
+        "principles": [
+          "diff-coverage-zero-dep-gate",
+          "targeted-stryker-not-full-repo",
+          "baseline-before-gates"
+        ]
+      }
+    },
+    {
+      "id": "me-027",
+      "repo": "herdr-bots",
+      "source": {
+        "kind": "followup_ruling",
+        "taskId": "task-my9nd2l9-9eb79f06",
+        "askId": null,
+        "eventId": "ev-mya7o8mi-cb4d82"
+      },
+      "decisionAt": "2026-12-30T14:09:19.532Z",
+      "gitCommit": "11d8ba42335b0d892c88d787fc02490216a2fb50",
+      "commitConfidence": "exact",
+      "commitEvidence": "Pre-decision task timeline event ev-mya2k6ut-5d6efc (2026-12-30T11:46:12.533Z) records 11d8ba4 matching git rev-list -1 --before=2026-12-30T14:09:19.532Z HEAD = 11d8ba42335b0d892c88d787fc02490216a2fb50.",
+      "split": "holdout",
+      "decisionKind": "followup_ruling",
+      "status": "active",
+      "version": 1,
+      "supersededBy": null,
+      "revisionType": null,
+      "history": [
+        {
+          "version": 1,
+          "at": "2026-12-30T14:09:19.532Z",
+          "event": "decision_recorded",
+          "status": "active",
+          "note": "Initial backfill from Board record.",
+          "evidenceRefs": [
+            "ev-mya7o8mi-cb4d82"
+          ],
+          "relatedCaseIds": [
+            "me-026"
+          ]
+        }
+      ],
+      "antipattern": null,
+      "questionClarity": "用户 14:05:58 贴出 L1/L2/L3 质量体系表；Owner 14:06:40 逐层核对并列出 4 个缺口，明确询问是否一并纳入质量基建赛道；用户回答‘纳入吧’并提出泛化路径问题。",
+      "input": {
+        "taskTitle": "herdr-bots 瘦身，拆分，monorepo 化",
+        "taskPrompt": "本项目的初始目标是轻松量级的 bot 组织。但是发展到现在，越来越重，但是功能确实都是我需要的。\n所以我想学 pi， 做一个 herdr-bots monorepo。\n做到恰到好处的抽象，良好的可组合行性质。\n请你帮我拆分，我的想法暂时是是 core，bots，board。\n有什么更推荐的做法吗？",
+        "decisionQuestion": null,
+        "timeline": [
+          {
+            "at": "2026-12-30T10:33:36.293Z",
+            "kind": "message_user",
+            "role": "user",
+            "ref": "ev-my9zytk4-d6c04e",
+            "text": "这种执行完的 team，为什么 trace 会消失？只剩最终回复？"
+          },
+          {
+            "at": "2026-12-30T10:34:39.310Z",
+            "kind": "message_owner",
+            "role": "owner",
+            "ref": "ev-mya0066m-3eabdb",
+            "text": "查到了，一行代码就能说清原因——**落盘的会话日志文件其实还在磁盘上，只是 `hc rm` 回收终端后，Board 丢了指向它的指针**：\n\n### 根因（`src/board/server/routes-terminal.ts:140-143`）\n1. 团队执行完、验收通过后，按规范执行了 `bots close <terminal> --tree`（`hc kill` + `hc rm`），`<terminal>` 从 `hc` 列表里被移除；\n2. 任务页查询 `/api/terminals/transcript?id=<terminal>&taskId=...` 时，服务端先去 `hc` 查 `raw`（用来从 `argv`/`labels` 取 `cli`、`sessionDir`、`bots.launch_id`）；\n3. 一旦 `hc` 里查不到（`!raw`），代码直接返回了 `{ available: false, entries: [], finished: true }`——前端于是只显示最终回复，不再显示折叠的 Event Flow。\n4. 实际上 `<terminal>` 对应的 `.herdr-bots/runtime/sessions/teams/iteration/<runId>/leader/*.jsonl` 文件还完好地留在磁盘上，只是 `task.json` 的 `role` 里目前只存了 `terminalId`，没有持久化 `{ cli, launchId, sessionDir, runId, cwd }` 这些定位元数据。\n\n### 统一解法（与刚才的 Team Trace Tree 一起修）\n- 在绑定/运行期间把轻量的会话定位指针（`cli`、`launchId`、`sessionDir`、`runId`、`cwd` 以及 Team 子节点树索引，仅百余字节，不拷贝日志正文）持久化到任务记录（后续进 `board.db`）；\n- `/api/terminals/transcript` 在 `hc` 已回收（`!raw`）时，自动回退用持久化指针调同一个 Adapter `SessionObservabilityProvider` 读落盘会话文件；\n- 这样即使 `bots close` 清理了所有已完成终端、甚至之后重启 Board，**已完成 Worker 和整个 Team 的 Trace Tree 依然可折叠保留、随时展开回看**。\n\n已将此项与 **Team Trace Tree**、**发布/移交运行中 Bot 优先复用** 和 **3 项前端 UI 精修** 打包成 Monorepo 收口后的紧邻下一轮 Board 增强。"
+          },
+          {
+            "at": "2026-12-30T11:43:52.599Z",
+            "kind": "reply",
+            "role": "worker",
+            "ref": "ev-mya2h6n2-4e6966",
+            "text": "[iteration] monorepo-p2 | head=7915fa1d9b55ea8b14b25f4f38508775491d8024（Git tree） | ref=<repo>/.scratch/monorepo-p2/result.md | P2 完成，主仓 main 已暂存 258 项，HEAD 64415ce，无提交/推送，集成 .worktrees/monorepo-p2 与 feat/monorepo-p2 留供复核。ADR 0008 已按最新签核修订，迁出纯 bots/cli，兼容分发保留五组命令。独立 CLI esbuild 109 inputs/3 outputs 禁用项 0，库及 CLI 仓外实跑通过，手册 91734 B，根依赖 4、Skill 0。首审发现的父会话环境继承已修复，二轮独立双 pass（Standards <terminal>，Spec <terminal>）。内置 check-review 仅支持 commit，独立 check-main.json ok=true、mainVerified=true。集成 gate6 与主仓 main 四门禁均 exit 0，BOTS_TEST_CONCURRENCY=2，各 1090/1090，11 组 P1 输出逐字节一致，重型块未加载。git diff --cached --check 通过，无未暂存或未跟踪，私有路径扫描 0。所有子工作树、分支及终端已清理。未重启 4317，现有 Board 沿用原快照；Windows 仅验证生成器。较高并发曾有不可稳定复现的 UI/回执时序失败，详见 evidence.md，P3 交接见 result.md。"
+          },
+          {
+            "at": "2026-12-30T11:46:12.533Z",
+            "kind": "message_owner",
+            "role": "owner",
+            "ref": "ev-mya2k6ut-5d6efc",
+            "text": "**Monorepo 阶段 P2 已验通并本地提交，已无缝衔接启动阶段 P3**：\n\n### 1. P2 交付与验收摘要（已本地提交，未推送）\n- **本地提交**：`11d8ba4`（`feat(monorepo): amend ADR 0008 and extract pure @herdr-bots/bots and @herdr-bots/cli (P2)`，258 文件；已清理 `.worktrees/monorepo-p2` 与 `feat/monorepo-p2` 分支，回收 Leader `<terminal>`）；\n- **完成内容**：\n  - 按最新三项签核修订 [docs/adr/0008-monorepo-and-board-decoupling.md](docs/adr/0008-monorepo-and-board-decoupling.md)；\n  - 迁出 **100% 纯净零 Board 概念** 的 `@herdr-bots/bots`（11 入口，提供通用启动扩展点）与 `@herdr-bots/cli`（17 入口，15 个纯命令）；\n  - 独立 `esbuild` 构建校验 `packages/cli` 全部 **109 inputs、3 outputs、禁用项 0**（零 Board/Task/Ask/Inbox/Artifact/TUI/Web）；仓外独立库与独立 CLI 消费测试全部实跑通过；\n- **门禁与审查**：集成树与主仓四门禁全绿（**1,090 / 1,090** 全部通过，`typecheck` / `build` / `test` / `check:bundle` 退出 0）；二轮独立只读双审通过（Standards `<terminal>` + Spec `<terminal>`，`check-main.json` `ok: true`）；私有路径扫描 0 泄漏。\n\n### 2. 已无缝启动阶段 P3（`@herdr-bots/board-ui` + 无头 API-First `@herdr-bots/board` + 独立双构建 `bots.mjs` / `board.mjs`）\n- Leader：`<terminal>`（`leader-f3214bc3`），`runId=<uuid>`，`scope=monorepo-p3`\n- 简报：`.scratch/monorepo-p3/iteration-brief.md`\n- **P3 核心目标**：\n  1. 迁出 `@herdr-bots/board-ui`（仅依赖 `@herdr-bots/protocol` 与统一 `apiBase`/token 抽象）；\n  2. 迁出无头 API-First `@herdr-bots/board`（内部 `store/` / `server/` / `tui/` / `cli/` 解耦，`/api/health` 暴露 `protocolMajor` 与 `capabilities`，完整承接 `board task`/`ask`/`inbox`/`artifact` 及任务会话 `runtime/bin/board` shim + `board-cli` 规则注入）；\n  3. 用两次完全独立的 esbuild 构建分别生成正式 `scripts/bots.mjs`（0 Board 字节 metafile 守卫）与 `scripts/board.mjs`，仓根 `npm run bots` / `npm run board` 对称直指，并清理根 `src/` 过渡装配层与旧兼容转发。\n\n待 P3 验通本地提交后，立刻衔接最终阶段 **P4（切换唯一自包含公开 Skill `skills/setup-herdr-bots/` 与外部无 `node_modules` 全量验收）**。"
+          },
+          {
+            "at": "2026-12-30T13:24:05.581Z",
+            "kind": "message_user",
+            "role": "user",
+            "ref": "ev-mya622j0-18f876",
+            "text": "monorepo 拆完后，能并行的都并行"
+          },
+          {
+            "at": "2026-12-30T13:24:21.692Z",
+            "kind": "message_owner",
+            "role": "owner",
+            "ref": "ev-mya62eyk-26a458",
+            "text": "收到！Monorepo P4 收口后六包边界彻底清干净，立刻按**最大并行度**切分无冲突赛道推进：\n\n1. **并行赛道 A（`task-my9u1qfe-242f31d3` · `工作流优化`）**：`.benchmark/me/` + `.herdr-bots/bots/me/` 正式入仓 + 时间旅行评测器 + `me v0` 基线首跑（只动 `.benchmark/me/` 与 `.herdr-bots/bots/me/`，与 `packages/*` 零交集，全程独立并行）；\n2. **并行赛道 B（Board 能力与前端 UX 增强，多 Worker 独立 worktree 并行）**：\n   - 后端/投递线（`packages/hc` + `packages/board`）：Per-Target FIFO 串行投递与同任务追信息合并 + 借用常驻 Handler 复用与 `targetTerminalId` + 会话定位指针持久化（回收终端后保留 Trace）；\n   - 前端线（`packages/board-ui`）：3 项 UI 精修（去 Enter 提示行、去左上 `board` tag、Terminal labels 收进顶部 hover 图标）+ 发布/移交首屏运行中 Bot 与 `+` 按钮块 + Team Trace Tree；\n3. **紧接赛道 C（赛道 B 落稳后）**：`@herdr-bots/board` 存储升级为零依赖 `node:sqlite`（`board.db` + 历史 JSON 导入），避免与赛道 B 同时改写存储层引发合并冲突。\n\n顺手汇报一下当前 P3 进度：Leader `<terminal>` 仍在顺畅推进中，待 P3 验通提交后即启动 P4，随后立刻铺开上述并行赛道。"
+          },
+          {
+            "at": "2026-12-30T14:00:06.906Z",
+            "kind": "message_user",
+            "role": "user",
+            "ref": "ev-mya7ce7t-8ed49b",
+            "text": "虽然 bot-core 不做了，但是针对现有部分，引入 diff-coverage 和 Stryker 是否值得"
+          },
+          {
+            "at": "2026-12-30T14:00:30.878Z",
+            "kind": "message_owner",
+            "role": "owner",
+            "ref": "ev-mya7cwpq-0aa2cd",
+            "text": "非常值得，而且两者定位正好互补——**`diff-coverage` 适合做成零依赖常规门禁/审查输入，`Stryker` 适合做成针对核心纯逻辑的增量/专项体检**：\n\n### 1. `diff-coverage`（增量覆盖率）：**强烈推荐，零新增依赖、性价比最高**\n- **为什么值**：全仓已有 1,090+ 测试，总覆盖率已经钝化；`diff-coverage` 只盯本次 `git diff` 新增/修改的行，直接暴露「刚修的分支/守卫压根没被测试走到」的盲区。\n- **零依赖落地**：Node `>= 22.19` 原生自带 `node --test --experimental-test-coverage --test-reporter=lcov`，只需一个 ~80 行脚本（`scripts/diff-coverage.mjs`）把 `git diff` 变更行号与 LCOV 对齐即可——**不加任何 npm 依赖、不换 `node:test`、零破坏根 4 依赖和 Skill 零依赖红线**。\n- **合理用法**：不卡死 100% 误杀防呆分支，而是作为 `iteration` 门禁报告与 `standards-reviewer` 的必查输入（列出本次改动所有未覆盖文件与行号，核心纯逻辑未覆盖必须补测或说明理由）。\n\n### 2. `Stryker`（变异测试）：**只针对「高频边界 bug 的核心纯模块」按需增量跑，绝不进日常 `npm test`**\n- **最值得跑的 4 块高价值纯逻辑**（回顾最近真实踩过的坑，几乎全落在这 4 块）：\n  1. `packages/protocol/src/`（Task/Ask/Attachment 校验与纯函数）\n  2. `packages/bots/src/{config,workspace}/`（`spawn-policy` 权限收窄、`project-trust`、`passthrough` 参数拦截、`context-subjects` 层级覆盖）\n  3. `packages/board/src/{store,server/liveness*}`（`task-ack`、`task-context` 失效护栏、`hasOpenAsk` 多问门禁、Owner Nudge / `[TASK_DIGEST]` 触发、借用复用规则）\n  4. `packages/hc/src/`（`codec` 帧解码、`hc-cli-result`、`terminal-send` `queued`/`unknown` 状态机）\n- **落地红线**：\n  - 仅作开发期 `devDependencies`，用 `@stryker-mutator/core` 内置 `command` runner 直接驱动定向 `node --test`（**无需换 Vitest**）；\n  - 只在改动上述核心逻辑时跑增量变异（`--incremental` + 指定变更文件与对应纯单测），**严禁对真实 `hc`/HTTP/Chrome E2E 跑变异**，绝不拖慢日常 `npm test`。\n\nMonorepo P4 收口后，我可以把 **零依赖 `scripts/diff-coverage.mjs` 纳入常规工程基建**，再按需配一套面向核心纯模块的 **增量 Stryker 体检脚本（`npm run test:mutate -- <files>`）**，你觉得这套组合合适吗？"
+          },
+          {
+            "at": "2026-12-30T14:01:49.367Z",
+            "kind": "message_user",
+            "role": "user",
+            "ref": "ev-mya7el9y-9ac120",
+            "text": "合适。\n需不需要先做一次全仓的 coverage 和 stryker？先看看以有的test"
+          },
+          {
+            "at": "2026-12-30T14:02:13.724Z",
+            "kind": "message_owner",
+            "role": "owner",
+            "ref": "ev-mya7f42k-c344cc",
+            "text": "建议：**先做一次全仓 Coverage 摸底（✅ 值得且快），但 Stryker 不要全仓跑（❌ 噪声大且耗数小时），改为分 4 个核心纯逻辑域跑定向基线体检（✅ 高信号）**——且最佳时机是 **Monorepo P4 收口、6 包目录最终定型之后**（避免白跑即将删掉的过渡 `src/` 路径）：\n\n1. **第一步 · 全仓 6 包 V8 Coverage 基线（几分钟、零依赖）**：\n   - 用 Node 原生 `--experimental-test-coverage` 跑一次全仓基线，拉出 `hc` / `protocol` / `bots` / `cli` / `board-ui` / `board` 各模块行与分支覆盖率总表，一眼看清现有测试的厚薄分布；\n   - 同步落盘零依赖的 `scripts/diff-coverage.mjs` 供后续迭代使用。\n2. **第二步 · 4 个高价值纯逻辑域的定向 Stryker 基线体检（每批几分钟）**：\n   - 不碰 HTTP/SSE/TUI/PTY/Chrome E2E 胶水层，只分 4 批跑最容易藏边界 bug 的核心纯模块：\n     - `packages/protocol/src/`（契约校验与纯函数）\n     - `packages/bots/src/{config,workspace}/`（权限收窄、信任、参数拦截、上下文层级）\n     - `packages/board/src/{store/task-*,server/liveness*}`（多问门禁、ack、上下文失效、防停转/简讯）\n     - `packages/hc/src/{codec,hc-cli-result,terminal-send}`（帧解码与投递状态机）\n   - 产出「已有测试盲区与幸存 Mutant 体检报告」，同时沉淀可复用的增量命令 `npm run test:mutate -- <files>`。\n\n已将该项记入 Monorepo P4 收口后的并行赛道清单（可以和 `.benchmark/me/` 与 Board 增强并排推进，零文件冲突）。"
+          },
+          {
+            "at": "2026-12-30T14:05:58.847Z",
+            "kind": "message_user",
+            "role": "user",
+            "ref": "ev-mya7jxry-e85b80",
+            "text": "这些内容落地后，本仓库对下面这套的覆盖率是不是就完整了\n\n层级,运行时机,核心手段,耗时目标,拦截的核心风险\nL1 本地 Harness,Agent 每次改完代码,AGENTS.md 约束 + 类型检查 + 变更关联单测 + Playwright 冒烟/MCP,小于 30 秒,语法/类型错、破坏关联逻辑、靠纯 Mock 掩盖页面报错\nL2 PR 快速门禁,提交 PR 时（CI）,防作弊 Diff 审计 + 隔离验收测试 + diff-coverage,1 - 3 分钟,Agent 偷加 .skip、篡改旧断言、新增逻辑裸奔\nL3 核心深度验收,命中核心目录 / 合并前,Diff-only Stryker + 关键不变量属性测试（fast-check）,3 - 8 分钟,100% 覆盖率下的敷衍断言、边界条件遗漏"
+          },
+          {
+            "at": "2026-12-30T14:06:40.572Z",
+            "kind": "message_owner",
+            "role": "owner",
+            "ref": "ev-mya7ktz0-85d773",
+            "text": "实事求是逐项对照仓库现状核对：**只落 `diff-coverage` + `Stryker` 还差最后 4 小块才算真正完整覆盖你这张 L1/L2/L3 表**（但好消息是这 4 块都很轻，补齐之后就真成闭环了）：\n\n| 层级 | 核心手段 | 当前状态 | 剩余真实缺口与最小补齐 |\n| --- | --- | --- | --- |\n| **L1 本地 Harness**（<30s） | `AGENTS.md` + 架构护栏 + `typecheck` | ✅ 已有 | 6 包 DAG / FSD / 500 行 / `tsc` 秒级可用 |\n| | 变更关联单测 | ⚠️ 半成品 | 缺一键 `npm run test:changed`（按 `git diff` 自动映射受影响包与关联测试，目前靠 Agent 手选） |\n| | Playwright 冒烟 | ⚠️ 未固化 | 目前每轮临时写浏览器脚本；改 `packages/board-ui` 时缺一个固定可复用的一键 headless 冒烟脚本（零控制台/页面报错） |\n| **L2 PR 快速门禁**（1–3m） | 隔离验收测试 | ✅ 已有 | `npm test`（1,090+ 隔离测）+ `check:bundle` + `.github/workflows/skill-bundle.yml` |\n| | `diff-coverage` | 🔜 已入计划 | 零依赖 `scripts/diff-coverage.mjs`（原生 LCOV + `git diff`） |\n| | **防作弊 Diff 审计** | ❌ **缺自动化** | 目前只靠 `standards-reviewer` 人工眼看；缺零依赖 `scripts/audit-diff.mjs` 自动拦截 `test/` 新增 `.skip`/`.only`/`todo`、旧断言被删减预警、架构护栏/预算被放宽与私密路径泄漏，并接入 PR workflow |\n| **L3 核心深度验收**（3–8m） | Diff-only Stryker | 🔜 已入计划 | `@stryker-mutator/core` `command` runner + `--incremental`（4 核心纯域） |\n| | **关键不变量属性测试（`fast-check`）** | ❌ **当前为 0** | 需作为 `devDependencies` 引入 `fast-check`，专门补 4 组高杠杆不变量：<br>1) `hc` 9 字节帧任意字节切分往返恒等；<br>2) `bots` `spawn` 权限单调不扩权 + `passthrough` 禁令过滤 + `ro` 永不漏 `rw` 工具 + Windows 参数转义往返；<br>3) `protocol`/`board` 任务状态机任意操作序列下**单活跃 Owner + `ownerEpoch` 单调递增 + 多 Ask 未全答不恢复 `working`**；<br>4) 上下文主体合并优先级严格成立 |\n\n### 总结\n把上面 **4 个轻缺口**（`test:changed`、固化前端 Playwright 冒烟、`scripts/audit-diff.mjs` 防作弊审计 + CI 接线、`fast-check` 四组核心不变量属性测试）一并塞进 Monorepo 收口后的 **「质量基建赛道」**，你这张 **L1 + L2 + L3 体系** 才真正做到 **100% 闭环落地**，而且全程不加任何生产运行依赖（不碰根 4 依赖和 Skill 零依赖红线）。\n\n是否把这 4 项也一起纳入 Monorepo 收口后的「质量基建赛道」？"
+          }
+        ],
+        "timelineTruncation": {
+          "cutoff": "2026-12-30T14:09:19.532Z",
+          "totalEligible": 53,
+          "included": 12,
+          "omitted": 41,
+          "truncated": true,
+          "maxEvents": 12,
+          "maxCharsPerEvent": 5200,
+          "maxTotalChars": 18000
+        },
+        "attachments": []
+      },
+      "groundTruth": {
+        "ruling": "纳入吧。\n如果想泛化这套，应该做成bot帮助其他项目搭建，还是直接纳入 team:iteration ？",
+        "summary": "采纳 L1/L2/L3 质量基建剩余 4 项：一键 test:changed、固化前端 Playwright 冒烟、防作弊 audit-diff 审计接入 CI、引入 fast-check 四组核心不变量属性测试；并征询泛化方式（独立搭建 Bot/Skill 还是直接纳入 team:iteration）。",
+        "principles": [
+          "close-quality-gaps",
+          "property-tests-for-invariants",
+          "anti-cheat-diff-audit",
+          "ask-before-generalizing"
+        ]
+      }
+    },
+    {
+      "id": "me-028",
+      "repo": "herdr-bots",
+      "source": {
+        "kind": "followup_ruling",
+        "taskId": "task-my9nd2l9-9eb79f06",
+        "askId": null,
+        "eventId": "ev-mya7t4h4-8577f4"
+      },
+      "decisionAt": "2026-12-30T14:13:07.433Z",
+      "gitCommit": "11d8ba42335b0d892c88d787fc02490216a2fb50",
+      "commitConfidence": "exact",
+      "commitEvidence": "Pre-decision task timeline event ev-mya2k6ut-5d6efc (2026-12-30T11:46:12.533Z) records 11d8ba4 matching git rev-list -1 --before=2026-12-30T14:13:07.433Z HEAD = 11d8ba42335b0d892c88d787fc02490216a2fb50.",
+      "split": "holdout",
+      "decisionKind": "followup_ruling",
+      "status": "active",
+      "version": 1,
+      "supersededBy": null,
+      "revisionType": null,
+      "history": [
+        {
+          "version": 1,
+          "at": "2026-12-30T14:13:07.433Z",
+          "event": "decision_recorded",
+          "status": "active",
+          "note": "Initial backfill from Board record.",
+          "evidenceRefs": [
+            "ev-mya7t4h4-8577f4"
+          ],
+          "relatedCaseIds": [
+            "me-027"
+          ]
+        }
+      ],
+      "antipattern": null,
+      "questionClarity": "用户 14:09:19 询问这套基建应做成 Bot 帮助其他项目搭建还是纳入 team:iteration；Owner 14:09:47 给出‘搭建归 Skill、执行归 team:iteration’方案并说明两层职责；用户认可后追加克制与 ESLint 要求。",
+      "input": {
+        "taskTitle": "herdr-bots 瘦身，拆分，monorepo 化",
+        "taskPrompt": "本项目的初始目标是轻松量级的 bot 组织。但是发展到现在，越来越重，但是功能确实都是我需要的。\n所以我想学 pi， 做一个 herdr-bots monorepo。\n做到恰到好处的抽象，良好的可组合行性质。\n请你帮我拆分，我的想法暂时是是 core，bots，board。\n有什么更推荐的做法吗？",
+        "decisionQuestion": null,
+        "timeline": [
+          {
+            "at": "2026-12-30T11:43:52.599Z",
+            "kind": "reply",
+            "role": "worker",
+            "ref": "ev-mya2h6n2-4e6966",
+            "text": "[iteration] monorepo-p2 | head=7915fa1d9b55ea8b14b25f4f38508775491d8024（Git tree） | ref=<repo>/.scratch/monorepo-p2/result.md | P2 完成，主仓 main 已暂存 258 项，HEAD 64415ce，无提交/推送，集成 .worktrees/monorepo-p2 与 feat/monorepo-p2 留供复核。ADR 0008 已按最新签核修订，迁出纯 bots/cli，兼容分发保留五组命令。独立 CLI esbuild 109 inputs/3 outputs 禁用项 0，库及 CLI 仓外实跑通过，手册 91734 B，根依赖 4、Skill 0。首审发现的父会话环境继承已修复，二轮独立双 pass（Standards <terminal>，Spec <terminal>）。内置 check-review 仅支持 commit，独立 check-main.json ok=true、mainVerified=true。集成 gate6 与主仓 main 四门禁均 exit 0，BOTS_TEST_CONCURRENCY=2，各 1090/1090，11 组 P1 输出逐字节一致，重型块未加载。git diff --cached --check 通过，无未暂存或未跟踪，私有路径扫描 0。所有子工作树、分支及终端已清理。未重启 4317，现有 Board 沿用原快照；Windows 仅验证生成器。较高并发曾有不可稳定复现的 UI/回执时序失败，详见 evidence.md，P3 交接见 result.md。"
+          },
+          {
+            "at": "2026-12-30T11:46:12.533Z",
+            "kind": "message_owner",
+            "role": "owner",
+            "ref": "ev-mya2k6ut-5d6efc",
+            "text": "**Monorepo 阶段 P2 已验通并本地提交，已无缝衔接启动阶段 P3**：\n\n### 1. P2 交付与验收摘要（已本地提交，未推送）\n- **本地提交**：`11d8ba4`（`feat(monorepo): amend ADR 0008 and extract pure @herdr-bots/bots and @herdr-bots/cli (P2)`，258 文件；已清理 `.worktrees/monorepo-p2` 与 `feat/monorepo-p2` 分支，回收 Leader `<terminal>`）；\n- **完成内容**：\n  - 按最新三项签核修订 [docs/adr/0008-monorepo-and-board-decoupling.md](docs/adr/0008-monorepo-and-board-decoupling.md)；\n  - 迁出 **100% 纯净零 Board 概念** 的 `@herdr-bots/bots`（11 入口，提供通用启动扩展点）与 `@herdr-bots/cli`（17 入口，15 个纯命令）；\n  - 独立 `esbuild` 构建校验 `packages/cli` 全部 **109 inputs、3 outputs、禁用项 0**（零 Board/Task/Ask/Inbox/Artifact/TUI/Web）；仓外独立库与独立 CLI 消费测试全部实跑通过；\n- **门禁与审查**：集成树与主仓四门禁全绿（**1,090 / 1,090** 全部通过，`typecheck` / `build` / `test` / `check:bundle` 退出 0）；二轮独立只读双审通过（Standards `<terminal>` + Spec `<terminal>`，`check-main.json` `ok: true`）；私有路径扫描 0 泄漏。\n\n### 2. 已无缝启动阶段 P3（`@herdr-bots/board-ui` + 无头 API-First `@herdr-bots/board` + 独立双构建 `bots.mjs` / `board.mjs`）\n- Leader：`<terminal>`（`leader-f3214bc3`），`runId=<uuid>`，`scope=monorepo-p3`\n- 简报：`.scratch/monorepo-p3/iteration-brief.md`\n- **P3 核心目标**：\n  1. 迁出 `@herdr-bots/board-ui`（仅依赖 `@herdr-bots/protocol` 与统一 `apiBase`/token 抽象）；\n  2. 迁出无头 API-First `@herdr-bots/board`（内部 `store/` / `server/` / `tui/` / `cli/` 解耦，`/api/health` 暴露 `protocolMajor` 与 `capabilities`，完整承接 `board task`/`ask`/`inbox`/`artifact` 及任务会话 `runtime/bin/board` shim + `board-cli` 规则注入）；\n  3. 用两次完全独立的 esbuild 构建分别生成正式 `scripts/bots.mjs`（0 Board 字节 metafile 守卫）与 `scripts/board.mjs`，仓根 `npm run bots` / `npm run board` 对称直指，并清理根 `src/` 过渡装配层与旧兼容转发。\n\n待 P3 验通本地提交后，立刻衔接最终阶段 **P4（切换唯一自包含公开 Skill `skills/setup-herdr-bots/` 与外部无 `node_modules` 全量验收）**。"
+          },
+          {
+            "at": "2026-12-30T13:24:05.581Z",
+            "kind": "message_user",
+            "role": "user",
+            "ref": "ev-mya622j0-18f876",
+            "text": "monorepo 拆完后，能并行的都并行"
+          },
+          {
+            "at": "2026-12-30T13:24:21.692Z",
+            "kind": "message_owner",
+            "role": "owner",
+            "ref": "ev-mya62eyk-26a458",
+            "text": "收到！Monorepo P4 收口后六包边界彻底清干净，立刻按**最大并行度**切分无冲突赛道推进：\n\n1. **并行赛道 A（`task-my9u1qfe-242f31d3` · `工作流优化`）**：`.benchmark/me/` + `.herdr-bots/bots/me/` 正式入仓 + 时间旅行评测器 + `me v0` 基线首跑（只动 `.benchmark/me/` 与 `.herdr-bots/bots/me/`，与 `packages/*` 零交集，全程独立并行）；\n2. **并行赛道 B（Board 能力与前端 UX 增强，多 Worker 独立 worktree 并行）**：\n   - 后端/投递线（`packages/hc` + `packages/board`）：Per-Target FIFO 串行投递与同任务追信息合并 + 借用常驻 Handler 复用与 `targetTerminalId` + 会话定位指针持久化（回收终端后保留 Trace）；\n   - 前端线（`packages/board-ui`）：3 项 UI 精修（去 Enter 提示行、去左上 `board` tag、Terminal labels 收进顶部 hover 图标）+ 发布/移交首屏运行中 Bot 与 `+` 按钮块 + Team Trace Tree；\n3. **紧接赛道 C（赛道 B 落稳后）**：`@herdr-bots/board` 存储升级为零依赖 `node:sqlite`（`board.db` + 历史 JSON 导入），避免与赛道 B 同时改写存储层引发合并冲突。\n\n顺手汇报一下当前 P3 进度：Leader `<terminal>` 仍在顺畅推进中，待 P3 验通提交后即启动 P4，随后立刻铺开上述并行赛道。"
+          },
+          {
+            "at": "2026-12-30T14:00:06.906Z",
+            "kind": "message_user",
+            "role": "user",
+            "ref": "ev-mya7ce7t-8ed49b",
+            "text": "虽然 bot-core 不做了，但是针对现有部分，引入 diff-coverage 和 Stryker 是否值得"
+          },
+          {
+            "at": "2026-12-30T14:00:30.878Z",
+            "kind": "message_owner",
+            "role": "owner",
+            "ref": "ev-mya7cwpq-0aa2cd",
+            "text": "非常值得，而且两者定位正好互补——**`diff-coverage` 适合做成零依赖常规门禁/审查输入，`Stryker` 适合做成针对核心纯逻辑的增量/专项体检**：\n\n### 1. `diff-coverage`（增量覆盖率）：**强烈推荐，零新增依赖、性价比最高**\n- **为什么值**：全仓已有 1,090+ 测试，总覆盖率已经钝化；`diff-coverage` 只盯本次 `git diff` 新增/修改的行，直接暴露「刚修的分支/守卫压根没被测试走到」的盲区。\n- **零依赖落地**：Node `>= 22.19` 原生自带 `node --test --experimental-test-coverage --test-reporter=lcov`，只需一个 ~80 行脚本（`scripts/diff-coverage.mjs`）把 `git diff` 变更行号与 LCOV 对齐即可——**不加任何 npm 依赖、不换 `node:test`、零破坏根 4 依赖和 Skill 零依赖红线**。\n- **合理用法**：不卡死 100% 误杀防呆分支，而是作为 `iteration` 门禁报告与 `standards-reviewer` 的必查输入（列出本次改动所有未覆盖文件与行号，核心纯逻辑未覆盖必须补测或说明理由）。\n\n### 2. `Stryker`（变异测试）：**只针对「高频边界 bug 的核心纯模块」按需增量跑，绝不进日常 `npm test`**\n- **最值得跑的 4 块高价值纯逻辑**（回顾最近真实踩过的坑，几乎全落在这 4 块）：\n  1. `packages/protocol/src/`（Task/Ask/Attachment 校验与纯函数）\n  2. `packages/bots/src/{config,workspace}/`（`spawn-policy` 权限收窄、`project-trust`、`passthrough` 参数拦截、`context-subjects` 层级覆盖）\n  3. `packages/board/src/{store,server/liveness*}`（`task-ack`、`task-context` 失效护栏、`hasOpenAsk` 多问门禁、Owner Nudge / `[TASK_DIGEST]` 触发、借用复用规则）\n  4. `packages/hc/src/`（`codec` 帧解码、`hc-cli-result`、`terminal-send` `queued`/`unknown` 状态机）\n- **落地红线**：\n  - 仅作开发期 `devDependencies`，用 `@stryker-mutator/core` 内置 `command` runner 直接驱动定向 `node --test`（**无需换 Vitest**）；\n  - 只在改动上述核心逻辑时跑增量变异（`--incremental` + 指定变更文件与对应纯单测），**严禁对真实 `hc`/HTTP/Chrome E2E 跑变异**，绝不拖慢日常 `npm test`。\n\nMonorepo P4 收口后，我可以把 **零依赖 `scripts/diff-coverage.mjs` 纳入常规工程基建**，再按需配一套面向核心纯模块的 **增量 Stryker 体检脚本（`npm run test:mutate -- <files>`）**，你觉得这套组合合适吗？"
+          },
+          {
+            "at": "2026-12-30T14:01:49.367Z",
+            "kind": "message_user",
+            "role": "user",
+            "ref": "ev-mya7el9y-9ac120",
+            "text": "合适。\n需不需要先做一次全仓的 coverage 和 stryker？先看看以有的test"
+          },
+          {
+            "at": "2026-12-30T14:02:13.724Z",
+            "kind": "message_owner",
+            "role": "owner",
+            "ref": "ev-mya7f42k-c344cc",
+            "text": "建议：**先做一次全仓 Coverage 摸底（✅ 值得且快），但 Stryker 不要全仓跑（❌ 噪声大且耗数小时），改为分 4 个核心纯逻辑域跑定向基线体检（✅ 高信号）**——且最佳时机是 **Monorepo P4 收口、6 包目录最终定型之后**（避免白跑即将删掉的过渡 `src/` 路径）：\n\n1. **第一步 · 全仓 6 包 V8 Coverage 基线（几分钟、零依赖）**：\n   - 用 Node 原生 `--experimental-test-coverage` 跑一次全仓基线，拉出 `hc` / `protocol` / `bots` / `cli` / `board-ui` / `board` 各模块行与分支覆盖率总表，一眼看清现有测试的厚薄分布；\n   - 同步落盘零依赖的 `scripts/diff-coverage.mjs` 供后续迭代使用。\n2. **第二步 · 4 个高价值纯逻辑域的定向 Stryker 基线体检（每批几分钟）**：\n   - 不碰 HTTP/SSE/TUI/PTY/Chrome E2E 胶水层，只分 4 批跑最容易藏边界 bug 的核心纯模块：\n     - `packages/protocol/src/`（契约校验与纯函数）\n     - `packages/bots/src/{config,workspace}/`（权限收窄、信任、参数拦截、上下文层级）\n     - `packages/board/src/{store/task-*,server/liveness*}`（多问门禁、ack、上下文失效、防停转/简讯）\n     - `packages/hc/src/{codec,hc-cli-result,terminal-send}`（帧解码与投递状态机）\n   - 产出「已有测试盲区与幸存 Mutant 体检报告」，同时沉淀可复用的增量命令 `npm run test:mutate -- <files>`。\n\n已将该项记入 Monorepo P4 收口后的并行赛道清单（可以和 `.benchmark/me/` 与 Board 增强并排推进，零文件冲突）。"
+          },
+          {
+            "at": "2026-12-30T14:05:58.847Z",
+            "kind": "message_user",
+            "role": "user",
+            "ref": "ev-mya7jxry-e85b80",
+            "text": "这些内容落地后，本仓库对下面这套的覆盖率是不是就完整了\n\n层级,运行时机,核心手段,耗时目标,拦截的核心风险\nL1 本地 Harness,Agent 每次改完代码,AGENTS.md 约束 + 类型检查 + 变更关联单测 + Playwright 冒烟/MCP,小于 30 秒,语法/类型错、破坏关联逻辑、靠纯 Mock 掩盖页面报错\nL2 PR 快速门禁,提交 PR 时（CI）,防作弊 Diff 审计 + 隔离验收测试 + diff-coverage,1 - 3 分钟,Agent 偷加 .skip、篡改旧断言、新增逻辑裸奔\nL3 核心深度验收,命中核心目录 / 合并前,Diff-only Stryker + 关键不变量属性测试（fast-check）,3 - 8 分钟,100% 覆盖率下的敷衍断言、边界条件遗漏"
+          },
+          {
+            "at": "2026-12-30T14:06:40.572Z",
+            "kind": "message_owner",
+            "role": "owner",
+            "ref": "ev-mya7ktz0-85d773",
+            "text": "实事求是逐项对照仓库现状核对：**只落 `diff-coverage` + `Stryker` 还差最后 4 小块才算真正完整覆盖你这张 L1/L2/L3 表**（但好消息是这 4 块都很轻，补齐之后就真成闭环了）：\n\n| 层级 | 核心手段 | 当前状态 | 剩余真实缺口与最小补齐 |\n| --- | --- | --- | --- |\n| **L1 本地 Harness**（<30s） | `AGENTS.md` + 架构护栏 + `typecheck` | ✅ 已有 | 6 包 DAG / FSD / 500 行 / `tsc` 秒级可用 |\n| | 变更关联单测 | ⚠️ 半成品 | 缺一键 `npm run test:changed`（按 `git diff` 自动映射受影响包与关联测试，目前靠 Agent 手选） |\n| | Playwright 冒烟 | ⚠️ 未固化 | 目前每轮临时写浏览器脚本；改 `packages/board-ui` 时缺一个固定可复用的一键 headless 冒烟脚本（零控制台/页面报错） |\n| **L2 PR 快速门禁**（1–3m） | 隔离验收测试 | ✅ 已有 | `npm test`（1,090+ 隔离测）+ `check:bundle` + `.github/workflows/skill-bundle.yml` |\n| | `diff-coverage` | 🔜 已入计划 | 零依赖 `scripts/diff-coverage.mjs`（原生 LCOV + `git diff`） |\n| | **防作弊 Diff 审计** | ❌ **缺自动化** | 目前只靠 `standards-reviewer` 人工眼看；缺零依赖 `scripts/audit-diff.mjs` 自动拦截 `test/` 新增 `.skip`/`.only`/`todo`、旧断言被删减预警、架构护栏/预算被放宽与私密路径泄漏，并接入 PR workflow |\n| **L3 核心深度验收**（3–8m） | Diff-only Stryker | 🔜 已入计划 | `@stryker-mutator/core` `command` runner + `--incremental`（4 核心纯域） |\n| | **关键不变量属性测试（`fast-check`）** | ❌ **当前为 0** | 需作为 `devDependencies` 引入 `fast-check`，专门补 4 组高杠杆不变量：<br>1) `hc` 9 字节帧任意字节切分往返恒等；<br>2) `bots` `spawn` 权限单调不扩权 + `passthrough` 禁令过滤 + `ro` 永不漏 `rw` 工具 + Windows 参数转义往返；<br>3) `protocol`/`board` 任务状态机任意操作序列下**单活跃 Owner + `ownerEpoch` 单调递增 + 多 Ask 未全答不恢复 `working`**；<br>4) 上下文主体合并优先级严格成立 |\n\n### 总结\n把上面 **4 个轻缺口**（`test:changed`、固化前端 Playwright 冒烟、`scripts/audit-diff.mjs` 防作弊审计 + CI 接线、`fast-check` 四组核心不变量属性测试）一并塞进 Monorepo 收口后的 **「质量基建赛道」**，你这张 **L1 + L2 + L3 体系** 才真正做到 **100% 闭环落地**，而且全程不加任何生产运行依赖（不碰根 4 依赖和 Skill 零依赖红线）。\n\n是否把这 4 项也一起纳入 Monorepo 收口后的「质量基建赛道」？"
+          },
+          {
+            "at": "2026-12-30T14:09:19.532Z",
+            "kind": "message_user",
+            "role": "user",
+            "ref": "ev-mya7o8mi-cb4d82",
+            "text": "纳入吧。\n如果想泛化这套，应该做成bot帮助其他项目搭建，还是直接纳入 team:iteration ？"
+          },
+          {
+            "at": "2026-12-30T14:09:47.279Z",
+            "kind": "message_owner",
+            "role": "owner",
+            "ref": "ev-mya7ou1a-2893be",
+            "text": "已将那 4 项全部纳入 Monorepo 收口后的「质量基建赛道」（已写入 `.scratch/post-monorepo-board-enhancements.md`）。\n\n关于泛化方式，按 `herdr-bots` 的范式（**流程/方法是 Skill，权限边界是 Bot，多角色协作纪律是 Team**），最干净的是 **「搭建归 Skill，执行归 `team:iteration`」**，两头分开但不割裂：\n\n1. **帮其他项目一次性搭建 L1/L2/L3 基建 → 做成独立可复用 Skill（如 `setup-quality-harness`）**\n   - 就像你仓里现成的 `setup-matt-pocock-skills` 一样：不同项目栈不同（Node `node:test`、TS `vitest`、Rust `cargo`、Python `pytest`），搭建需要调研项目栈、征求同意后生成对应语言的 `test:changed` / `audit-diff` / `diff-coverage` / 增量变异 / 属性测试脚本，并在项目 `AGENTS.md` 声明统一入口命令与核心目录清单；\n   - 做成 Skill 后，既可以交给现有 `coordinator`/`matt` 或单独建一个借用型 `harness-builder` Bot 去帮任意项目搭建，又不会污染每次常规功能迭代。\n\n2. **日常每次迭代执行与核验 L1/L2/L3 → 直接纳入 `team:iteration`（协议与技术栈解耦）**\n   - `team:iteration` 不写死 Node/Vitest/Stryker，只认目标项目 `AGENTS.md` 声明的 L1/L2/L3 命令契约：\n     - **`worker`**：每次交付前必跑 L1（类型检查 + 变更关联单测 + 涉及 UI 跑浏览器冒烟）；\n     - **`leader`**：集成后必跑 L2（隔离测试 + 防作弊 Diff 审计 + `diff-coverage`）；若 diff 命中项目声明的核心目录，必触发 L3（Diff-only 变异测试 + 属性测试）；\n     - **`standards-reviewer`**：把防作弊审计、未覆盖 diff 行与 L3 报告作为强制审查输入（偷加 `.skip` / 删旧断言 / 核心分支未覆盖直接打回）；\n     - **优雅降级**：目标仓若尚未搭建 L2/L3，不阻塞流程，在交付报告里明确标出“未配置已跳过”并提示可用 `setup-quality-harness` 补齐。\n\n这样一套下来，在 `herdr-bots` 本仓先拿自己当样板跑通 L1/L2/L3，再把经验提炼成 `setup-quality-harness` Skill + `team:iteration` 协议更新，复制到 `<private-term>`/`<private-term>` 或任意新项目就能直接复用！"
+          }
+        ],
+        "timelineTruncation": {
+          "cutoff": "2026-12-30T14:13:07.433Z",
+          "totalEligible": 55,
+          "included": 12,
+          "omitted": 43,
+          "truncated": true,
+          "maxEvents": 12,
+          "maxCharsPerEvent": 5200,
+          "maxTotalChars": 18000
+        },
+        "attachments": []
+      },
+      "groundTruth": {
+        "ruling": "可以。\n然后要解决的就是 `克制` 的问题。\n怎么能要求每次实现需求都使用最小实现/最少的代码，尽可能复用，不制造同质化代码。\n测试也一样，防止腐化膨胀。\n\n还有 eslint 也得跟上，ts 常规的规则，还有禁止 any 之类的。",
+        "summary": "同意泛化分工：一次性搭建做成可复用 Skill，日常执行与核验纳入 team:iteration；同时要求把‘工程克制’做成硬约束——最小实现、优先复用、防同质化代码与测试膨胀，并引入 TypeScript ESLint 常规规则及禁止 any 等类型逃逸。",
+        "principles": [
+          "skill-builds-team-iteration-enforces",
+          "engineering-restraint-hard-gate",
+          "minimal-reuse-over-duplication",
+          "eslint-no-any"
+        ]
+      }
+    },
+    {
+      "id": "me-029",
+      "repo": "herdr-bots",
+      "source": {
+        "kind": "followup_ruling",
+        "taskId": "task-my9nd2l9-9eb79f06",
+        "askId": null,
+        "eventId": "ev-mya7vkul-a30abc"
+      },
+      "decisionAt": "2026-12-30T14:15:01.966Z",
+      "gitCommit": "11d8ba42335b0d892c88d787fc02490216a2fb50",
+      "commitConfidence": "exact",
+      "commitEvidence": "Pre-decision task timeline event ev-mya2k6ut-5d6efc (2026-12-30T11:46:12.533Z) records 11d8ba4 matching git rev-list -1 --before=2026-12-30T14:15:01.966Z HEAD = 11d8ba42335b0d892c88d787fc02490216a2fb50.",
+      "split": "holdout",
+      "decisionKind": "followup_ruling",
+      "status": "active",
+      "version": 1,
+      "supersededBy": null,
+      "revisionType": null,
+      "history": [
+        {
+          "version": 1,
+          "at": "2026-12-30T14:15:01.966Z",
+          "event": "decision_recorded",
+          "status": "active",
+          "note": "Initial backfill from Board record.",
+          "evidenceRefs": [
+            "ev-mya7vkul-a30abc"
+          ],
+          "relatedCaseIds": [
+            "me-028"
+          ]
+        }
+      ],
+      "antipattern": null,
+      "questionClarity": "Owner 14:13:40 已给出 ESLint、防同质化/死代码与测试防腐化方案，并把 as unknown as 与 eslint-disable 仅列为预警；用户同意其余方案，并明确追问/要求直接消灭这两类绕过注释与强转。",
+      "input": {
+        "taskTitle": "herdr-bots 瘦身，拆分，monorepo 化",
+        "taskPrompt": "本项目的初始目标是轻松量级的 bot 组织。但是发展到现在，越来越重，但是功能确实都是我需要的。\n所以我想学 pi， 做一个 herdr-bots monorepo。\n做到恰到好处的抽象，良好的可组合行性质。\n请你帮我拆分，我的想法暂时是是 core，bots，board。\n有什么更推荐的做法吗？",
+        "decisionQuestion": null,
+        "timeline": [
+          {
+            "at": "2026-12-30T13:24:05.581Z",
+            "kind": "message_user",
+            "role": "user",
+            "ref": "ev-mya622j0-18f876",
+            "text": "monorepo 拆完后，能并行的都并行"
+          },
+          {
+            "at": "2026-12-30T13:24:21.692Z",
+            "kind": "message_owner",
+            "role": "owner",
+            "ref": "ev-mya62eyk-26a458",
+            "text": "收到！Monorepo P4 收口后六包边界彻底清干净，立刻按**最大并行度**切分无冲突赛道推进：\n\n1. **并行赛道 A（`task-my9u1qfe-242f31d3` · `工作流优化`）**：`.benchmark/me/` + `.herdr-bots/bots/me/` 正式入仓 + 时间旅行评测器 + `me v0` 基线首跑（只动 `.benchmark/me/` 与 `.herdr-bots/bots/me/`，与 `packages/*` 零交集，全程独立并行）；\n2. **并行赛道 B（Board 能力与前端 UX 增强，多 Worker 独立 worktree 并行）**：\n   - 后端/投递线（`packages/hc` + `packages/board`）：Per-Target FIFO 串行投递与同任务追信息合并 + 借用常驻 Handler 复用与 `targetTerminalId` + 会话定位指针持久化（回收终端后保留 Trace）；\n   - 前端线（`packages/board-ui`）：3 项 UI 精修（去 Enter 提示行、去左上 `board` tag、Terminal labels 收进顶部 hover 图标）+ 发布/移交首屏运行中 Bot 与 `+` 按钮块 + Team Trace Tree；\n3. **紧接赛道 C（赛道 B 落稳后）**：`@herdr-bots/board` 存储升级为零依赖 `node:sqlite`（`board.db` + 历史 JSON 导入），避免与赛道 B 同时改写存储层引发合并冲突。\n\n顺手汇报一下当前 P3 进度：Leader `<terminal>` 仍在顺畅推进中，待 P3 验通提交后即启动 P4，随后立刻铺开上述并行赛道。"
+          },
+          {
+            "at": "2026-12-30T14:00:06.906Z",
+            "kind": "message_user",
+            "role": "user",
+            "ref": "ev-mya7ce7t-8ed49b",
+            "text": "虽然 bot-core 不做了，但是针对现有部分，引入 diff-coverage 和 Stryker 是否值得"
+          },
+          {
+            "at": "2026-12-30T14:00:30.878Z",
+            "kind": "message_owner",
+            "role": "owner",
+            "ref": "ev-mya7cwpq-0aa2cd",
+            "text": "非常值得，而且两者定位正好互补——**`diff-coverage` 适合做成零依赖常规门禁/审查输入，`Stryker` 适合做成针对核心纯逻辑的增量/专项体检**：\n\n### 1. `diff-coverage`（增量覆盖率）：**强烈推荐，零新增依赖、性价比最高**\n- **为什么值**：全仓已有 1,090+ 测试，总覆盖率已经钝化；`diff-coverage` 只盯本次 `git diff` 新增/修改的行，直接暴露「刚修的分支/守卫压根没被测试走到」的盲区。\n- **零依赖落地**：Node `>= 22.19` 原生自带 `node --test --experimental-test-coverage --test-reporter=lcov`，只需一个 ~80 行脚本（`scripts/diff-coverage.mjs`）把 `git diff` 变更行号与 LCOV 对齐即可——**不加任何 npm 依赖、不换 `node:test`、零破坏根 4 依赖和 Skill 零依赖红线**。\n- **合理用法**：不卡死 100% 误杀防呆分支，而是作为 `iteration` 门禁报告与 `standards-reviewer` 的必查输入（列出本次改动所有未覆盖文件与行号，核心纯逻辑未覆盖必须补测或说明理由）。\n\n### 2. `Stryker`（变异测试）：**只针对「高频边界 bug 的核心纯模块」按需增量跑，绝不进日常 `npm test`**\n- **最值得跑的 4 块高价值纯逻辑**（回顾最近真实踩过的坑，几乎全落在这 4 块）：\n  1. `packages/protocol/src/`（Task/Ask/Attachment 校验与纯函数）\n  2. `packages/bots/src/{config,workspace}/`（`spawn-policy` 权限收窄、`project-trust`、`passthrough` 参数拦截、`context-subjects` 层级覆盖）\n  3. `packages/board/src/{store,server/liveness*}`（`task-ack`、`task-context` 失效护栏、`hasOpenAsk` 多问门禁、Owner Nudge / `[TASK_DIGEST]` 触发、借用复用规则）\n  4. `packages/hc/src/`（`codec` 帧解码、`hc-cli-result`、`terminal-send` `queued`/`unknown` 状态机）\n- **落地红线**：\n  - 仅作开发期 `devDependencies`，用 `@stryker-mutator/core` 内置 `command` runner 直接驱动定向 `node --test`（**无需换 Vitest**）；\n  - 只在改动上述核心逻辑时跑增量变异（`--incremental` + 指定变更文件与对应纯单测），**严禁对真实 `hc`/HTTP/Chrome E2E 跑变异**，绝不拖慢日常 `npm test`。\n\nMonorepo P4 收口后，我可以把 **零依赖 `scripts/diff-coverage.mjs` 纳入常规工程基建**，再按需配一套面向核心纯模块的 **增量 Stryker 体检脚本（`npm run test:mutate -- <files>`）**，你觉得这套组合合适吗？"
+          },
+          {
+            "at": "2026-12-30T14:01:49.367Z",
+            "kind": "message_user",
+            "role": "user",
+            "ref": "ev-mya7el9y-9ac120",
+            "text": "合适。\n需不需要先做一次全仓的 coverage 和 stryker？先看看以有的test"
+          },
+          {
+            "at": "2026-12-30T14:02:13.724Z",
+            "kind": "message_owner",
+            "role": "owner",
+            "ref": "ev-mya7f42k-c344cc",
+            "text": "建议：**先做一次全仓 Coverage 摸底（✅ 值得且快），但 Stryker 不要全仓跑（❌ 噪声大且耗数小时），改为分 4 个核心纯逻辑域跑定向基线体检（✅ 高信号）**——且最佳时机是 **Monorepo P4 收口、6 包目录最终定型之后**（避免白跑即将删掉的过渡 `src/` 路径）：\n\n1. **第一步 · 全仓 6 包 V8 Coverage 基线（几分钟、零依赖）**：\n   - 用 Node 原生 `--experimental-test-coverage` 跑一次全仓基线，拉出 `hc` / `protocol` / `bots` / `cli` / `board-ui` / `board` 各模块行与分支覆盖率总表，一眼看清现有测试的厚薄分布；\n   - 同步落盘零依赖的 `scripts/diff-coverage.mjs` 供后续迭代使用。\n2. **第二步 · 4 个高价值纯逻辑域的定向 Stryker 基线体检（每批几分钟）**：\n   - 不碰 HTTP/SSE/TUI/PTY/Chrome E2E 胶水层，只分 4 批跑最容易藏边界 bug 的核心纯模块：\n     - `packages/protocol/src/`（契约校验与纯函数）\n     - `packages/bots/src/{config,workspace}/`（权限收窄、信任、参数拦截、上下文层级）\n     - `packages/board/src/{store/task-*,server/liveness*}`（多问门禁、ack、上下文失效、防停转/简讯）\n     - `packages/hc/src/{codec,hc-cli-result,terminal-send}`（帧解码与投递状态机）\n   - 产出「已有测试盲区与幸存 Mutant 体检报告」，同时沉淀可复用的增量命令 `npm run test:mutate -- <files>`。\n\n已将该项记入 Monorepo P4 收口后的并行赛道清单（可以和 `.benchmark/me/` 与 Board 增强并排推进，零文件冲突）。"
+          },
+          {
+            "at": "2026-12-30T14:05:58.847Z",
+            "kind": "message_user",
+            "role": "user",
+            "ref": "ev-mya7jxry-e85b80",
+            "text": "这些内容落地后，本仓库对下面这套的覆盖率是不是就完整了\n\n层级,运行时机,核心手段,耗时目标,拦截的核心风险\nL1 本地 Harness,Agent 每次改完代码,AGENTS.md 约束 + 类型检查 + 变更关联单测 + Playwright 冒烟/MCP,小于 30 秒,语法/类型错、破坏关联逻辑、靠纯 Mock 掩盖页面报错\nL2 PR 快速门禁,提交 PR 时（CI）,防作弊 Diff 审计 + 隔离验收测试 + diff-coverage,1 - 3 分钟,Agent 偷加 .skip、篡改旧断言、新增逻辑裸奔\nL3 核心深度验收,命中核心目录 / 合并前,Diff-only Stryker + 关键不变量属性测试（fast-check）,3 - 8 分钟,100% 覆盖率下的敷衍断言、边界条件遗漏"
+          },
+          {
+            "at": "2026-12-30T14:06:40.572Z",
+            "kind": "message_owner",
+            "role": "owner",
+            "ref": "ev-mya7ktz0-85d773",
+            "text": "实事求是逐项对照仓库现状核对：**只落 `diff-coverage` + `Stryker` 还差最后 4 小块才算真正完整覆盖你这张 L1/L2/L3 表**（但好消息是这 4 块都很轻，补齐之后就真成闭环了）：\n\n| 层级 | 核心手段 | 当前状态 | 剩余真实缺口与最小补齐 |\n| --- | --- | --- | --- |\n| **L1 本地 Harness**（<30s） | `AGENTS.md` + 架构护栏 + `typecheck` | ✅ 已有 | 6 包 DAG / FSD / 500 行 / `tsc` 秒级可用 |\n| | 变更关联单测 | ⚠️ 半成品 | 缺一键 `npm run test:changed`（按 `git diff` 自动映射受影响包与关联测试，目前靠 Agent 手选） |\n| | Playwright 冒烟 | ⚠️ 未固化 | 目前每轮临时写浏览器脚本；改 `packages/board-ui` 时缺一个固定可复用的一键 headless 冒烟脚本（零控制台/页面报错） |\n| **L2 PR 快速门禁**（1–3m） | 隔离验收测试 | ✅ 已有 | `npm test`（1,090+ 隔离测）+ `check:bundle` + `.github/workflows/skill-bundle.yml` |\n| | `diff-coverage` | 🔜 已入计划 | 零依赖 `scripts/diff-coverage.mjs`（原生 LCOV + `git diff`） |\n| | **防作弊 Diff 审计** | ❌ **缺自动化** | 目前只靠 `standards-reviewer` 人工眼看；缺零依赖 `scripts/audit-diff.mjs` 自动拦截 `test/` 新增 `.skip`/`.only`/`todo`、旧断言被删减预警、架构护栏/预算被放宽与私密路径泄漏，并接入 PR workflow |\n| **L3 核心深度验收**（3–8m） | Diff-only Stryker | 🔜 已入计划 | `@stryker-mutator/core` `command` runner + `--incremental`（4 核心纯域） |\n| | **关键不变量属性测试（`fast-check`）** | ❌ **当前为 0** | 需作为 `devDependencies` 引入 `fast-check`，专门补 4 组高杠杆不变量：<br>1) `hc` 9 字节帧任意字节切分往返恒等；<br>2) `bots` `spawn` 权限单调不扩权 + `passthrough` 禁令过滤 + `ro` 永不漏 `rw` 工具 + Windows 参数转义往返；<br>3) `protocol`/`board` 任务状态机任意操作序列下**单活跃 Owner + `ownerEpoch` 单调递增 + 多 Ask 未全答不恢复 `working`**；<br>4) 上下文主体合并优先级严格成立 |\n\n### 总结\n把上面 **4 个轻缺口**（`test:changed`、固化前端 Playwright 冒烟、`scripts/audit-diff.mjs` 防作弊审计 + CI 接线、`fast-check` 四组核心不变量属性测试）一并塞进 Monorepo 收口后的 **「质量基建赛道」**，你这张 **L1 + L2 + L3 体系** 才真正做到 **100% 闭环落地**，而且全程不加任何生产运行依赖（不碰根 4 依赖和 Skill 零依赖红线）。\n\n是否把这 4 项也一起纳入 Monorepo 收口后的「质量基建赛道」？"
+          },
+          {
+            "at": "2026-12-30T14:09:19.532Z",
+            "kind": "message_user",
+            "role": "user",
+            "ref": "ev-mya7o8mi-cb4d82",
+            "text": "纳入吧。\n如果想泛化这套，应该做成bot帮助其他项目搭建，还是直接纳入 team:iteration ？"
+          },
+          {
+            "at": "2026-12-30T14:09:47.279Z",
+            "kind": "message_owner",
+            "role": "owner",
+            "ref": "ev-mya7ou1a-2893be",
+            "text": "已将那 4 项全部纳入 Monorepo 收口后的「质量基建赛道」（已写入 `.scratch/post-monorepo-board-enhancements.md`）。\n\n关于泛化方式，按 `herdr-bots` 的范式（**流程/方法是 Skill，权限边界是 Bot，多角色协作纪律是 Team**），最干净的是 **「搭建归 Skill，执行归 `team:iteration`」**，两头分开但不割裂：\n\n1. **帮其他项目一次性搭建 L1/L2/L3 基建 → 做成独立可复用 Skill（如 `setup-quality-harness`）**\n   - 就像你仓里现成的 `setup-matt-pocock-skills` 一样：不同项目栈不同（Node `node:test`、TS `vitest`、Rust `cargo`、Python `pytest`），搭建需要调研项目栈、征求同意后生成对应语言的 `test:changed` / `audit-diff` / `diff-coverage` / 增量变异 / 属性测试脚本，并在项目 `AGENTS.md` 声明统一入口命令与核心目录清单；\n   - 做成 Skill 后，既可以交给现有 `coordinator`/`matt` 或单独建一个借用型 `harness-builder` Bot 去帮任意项目搭建，又不会污染每次常规功能迭代。\n\n2. **日常每次迭代执行与核验 L1/L2/L3 → 直接纳入 `team:iteration`（协议与技术栈解耦）**\n   - `team:iteration` 不写死 Node/Vitest/Stryker，只认目标项目 `AGENTS.md` 声明的 L1/L2/L3 命令契约：\n     - **`worker`**：每次交付前必跑 L1（类型检查 + 变更关联单测 + 涉及 UI 跑浏览器冒烟）；\n     - **`leader`**：集成后必跑 L2（隔离测试 + 防作弊 Diff 审计 + `diff-coverage`）；若 diff 命中项目声明的核心目录，必触发 L3（Diff-only 变异测试 + 属性测试）；\n     - **`standards-reviewer`**：把防作弊审计、未覆盖 diff 行与 L3 报告作为强制审查输入（偷加 `.skip` / 删旧断言 / 核心分支未覆盖直接打回）；\n     - **优雅降级**：目标仓若尚未搭建 L2/L3，不阻塞流程，在交付报告里明确标出“未配置已跳过”并提示可用 `setup-quality-harness` 补齐。\n\n这样一套下来，在 `herdr-bots` 本仓先拿自己当样板跑通 L1/L2/L3，再把经验提炼成 `setup-quality-harness` Skill + `team:iteration` 协议更新，复制到 `<private-term>`/`<private-term>` 或任意新项目就能直接复用！"
+          },
+          {
+            "at": "2026-12-30T14:13:07.433Z",
+            "kind": "message_user",
+            "role": "user",
+            "ref": "ev-mya7t4h4-8577f4",
+            "text": "可以。\n然后要解决的就是 `克制` 的问题。\n怎么能要求每次实现需求都使用最小实现/最少的代码，尽可能复用，不制造同质化代码。\n测试也一样，防止腐化膨胀。\n\n还有 eslint 也得跟上，ts 常规的规则，还有禁止 any 之类的。"
+          },
+          {
+            "at": "2026-12-30T14:13:40.683Z",
+            "kind": "message_owner",
+            "role": "owner",
+            "ref": "ev-mya7tu4r-0cf0ff",
+            "text": "「克制」不能只靠在提示词里喊口号（Agent 写着写着还是会膨胀、复制粘贴、塞 `any`），必须拆成 **「静态硬约束 + 机械化指标拦截 + 迭代关口否决」** 三层落地：\n\n### 1. ESLint + `typescript-eslint`（L1 秒级硬拦截，彻底消灭 `any` 与复杂度膨胀）\n新增 Flat Config `eslint.config.mjs` 与 `npm run lint`（仅进 `devDependencies`，零触碰生产 4 依赖与 Skill 零依赖），接入 L1 本地与 L2 CI：\n- **类型逃逸零容忍**：`@typescript-eslint/no-explicit-any: \"error\"`、禁无说明 `@ts-ignore`/`@ts-expect-error`、`@typescript-eslint/consistent-type-imports`、`@typescript-eslint/no-unused-vars`、`no-duplicate-imports`；\n- **结构复杂度硬上限**：配合现有单文件 ≤ 500 行，加上函数圈复杂度 `complexity`、嵌套深度 `max-depth` 与单函数长度上限，逼着把逻辑写短写清；\n- 同时在 `scripts/audit-diff.mjs` 里对新增 `as unknown as`、`eslint-disable` 强转/绕过注释做计数预警。\n\n### 2. 机械化「防同质化 + 防死代码 + 防测试腐化」（直接接入 L2）\n- **防同质化拷贝**：接入 diff 范围重复块检测（如 `jscpd` 或轻量 token 滑窗检测，只拦本次新增的重复代码块），一旦复制粘贴同类逻辑直接标红，倒逼复用已有 helper；\n- **防过度抽象与死代码**：接入未用导出/未用文件巡检（如 `knip` 或扩展架构扫描），把「提前造了没人用的抽象壳」与重构遗留代码清掉；\n- **测试防腐化四条铁律**：\n  1. **共享夹具强制复用**：禁止在每个测试文件复制粘贴 server/hc/workspace setup，统一沉入 `test/support/*`；\n  2. **表驱动 + 属性测试替代堆砌**：同类边界用表驱动（`for (const tc of cases)`）或 L3 `fast-check` 一条顶十条，禁止为凑数写 5 个几乎相同的 `test(...)`；\n  3. **只测外部行为契约，不锁死私有实现细节**；\n  4. **重构同步删僵尸测试**：替换旧路径时必须一并清理过时测试，防止历史包袱越滚越大；\n- `audit-diff.mjs` 每次输出一份量化体检行（源码净增行、新增文件数、测试净增行、重复块数、类型逃逸数），把“膨胀”摊到明面上。\n\n### 3. 把「克制」做成 `team:iteration` 的硬关口（同步沉淀进 `setup-quality-harness`）\n- **动手前（`to-tickets` 必填「复用盘点」）**：每张票开工前先列出仓内已有同类模块与 `test/support` 夹具，写清“复用谁、为什么必须新建”，禁止默认另起炉灶；\n- **写代码时（`worker` 最小实现纪律）**：遵循 **Rule of Three（无第二个真实调用方不抽泛化框架）**，优先最小改动复用现有路径；\n- **审查时（`standards-reviewer` 克制否决项）**：硬性检查 4 问——能否用更少代码解决？有无同质化重复实现？有无 `any`/`eslint-disable`/测试夹具拷贝？测试是否紧扣行为契约？不达标直接打回瘦身。\n\n已把 **ESLint + 防同质化/死代码 + 测试防腐化 + 克制否决关口** 全部并入 Monorepo 收口后的「质量基建赛道」（已记录至 `.scratch/post-monorepo-board-enhancements.md`）。"
+          }
+        ],
+        "timelineTruncation": {
+          "cutoff": "2026-12-30T14:15:01.966Z",
+          "totalEligible": 57,
+          "included": 12,
+          "omitted": 45,
+          "truncated": true,
+          "maxEvents": 12,
+          "maxCharsPerEvent": 5200,
+          "maxTotalChars": 18000
+        },
+        "attachments": []
+      },
+      "groundTruth": {
+        "ruling": "as unknown as、eslint-disable 强转/绕过注释 能直接消灭吗？\n其他同意",
+        "summary": "同意 ESLint、防同质化/死代码与测试防腐化方案，并要求把 as unknown as 与 eslint-disable 强转/绕过注释纳入零容忍硬禁——能直接消灭就不保留预警。",
+        "principles": [
+          "zero-type-escape-hatches",
+          "fail-lint-on-as-unknown-as",
+          "ban-eslint-disable-inline-config"
+        ]
+      }
+    },
+    {
+      "id": "me-030",
+      "repo": "herdr-bots",
+      "source": {
+        "kind": "followup_ruling",
+        "taskId": "task-my9nd2l9-9eb79f06",
+        "askId": null,
+        "eventId": "ev-mya8ub2p-3b567d"
+      },
+      "decisionAt": "2026-12-30T14:42:02.258Z",
+      "gitCommit": "5a7c784136cee66ebbb6cd77cc062520769afb1c",
+      "commitConfidence": "exact",
+      "commitEvidence": "Pre-decision task timeline event ev-mya8c926-99a413 (2026-12-30T14:27:59.838Z) records 5a7c784 matching git rev-list -1 --before=2026-12-30T14:42:02.258Z HEAD = 5a7c784136cee66ebbb6cd77cc062520769afb1c.",
+      "split": "holdout",
+      "decisionKind": "followup_ruling",
+      "status": "active",
+      "version": 1,
+      "supersededBy": null,
+      "revisionType": null,
+      "history": [
+        {
+          "version": 1,
+          "at": "2026-12-30T14:42:02.258Z",
+          "event": "decision_recorded",
+          "status": "active",
+          "note": "Initial backfill from Board record.",
+          "evidenceRefs": [
+            "ev-mya8ub2p-3b567d"
+          ],
+          "relatedCaseIds": [
+            "me-018"
+          ]
+        }
+      ],
+      "antipattern": null,
+      "questionClarity": "用户 14:36:32 问为何 bin 只配 bots.mjs；Owner 14:36:56 分析新增 bin.board 与全局安装收益；用户 14:38:27 又问 setup 后 Skill 是否可删；Owner 14:38:52 说明全局安装后可删项目内 Skill；用户据此拒绝全局安装并选择保持现状。",
+      "input": {
+        "taskTitle": "herdr-bots 瘦身，拆分，monorepo 化",
+        "taskPrompt": "本项目的初始目标是轻松量级的 bot 组织。但是发展到现在，越来越重，但是功能确实都是我需要的。\n所以我想学 pi， 做一个 herdr-bots monorepo。\n做到恰到好处的抽象，良好的可组合行性质。\n请你帮我拆分，我的想法暂时是是 core，bots，board。\n有什么更推荐的做法吗？",
+        "decisionQuestion": null,
+        "timeline": [
+          {
+            "at": "2026-12-30T14:06:40.572Z",
+            "kind": "message_owner",
+            "role": "owner",
+            "ref": "ev-mya7ktz0-85d773",
+            "text": "实事求是逐项对照仓库现状核对：**只落 `diff-coverage` + `Stryker` 还差最后 4 小块才算真正完整覆盖你这张 L1/L2/L3 表**（但好消息是这 4 块都很轻，补齐之后就真成闭环了）：\n\n| 层级 | 核心手段 | 当前状态 | 剩余真实缺口与最小补齐 |\n| --- | --- | --- | --- |\n| **L1 本地 Harness**（<30s） | `AGENTS.md` + 架构护栏 + `typecheck` | ✅ 已有 | 6 包 DAG / FSD / 500 行 / `tsc` 秒级可用 |\n| | 变更关联单测 | ⚠️ 半成品 | 缺一键 `npm run test:changed`（按 `git diff` 自动映射受影响包与关联测试，目前靠 Agent 手选） |\n| | Playwright 冒烟 | ⚠️ 未固化 | 目前每轮临时写浏览器脚本；改 `packages/board-ui` 时缺一个固定可复用的一键 headless 冒烟脚本（零控制台/页面报错） |\n| **L2 PR 快速门禁**（1–3m） | 隔离验收测试 | ✅ 已有 | `npm test`（1,090+ 隔离测）+ `check:bundle` + `.github/workflows/skill-bundle.yml` |\n| | `diff-coverage` | 🔜 已入计划 | 零依赖 `scripts/diff-coverage.mjs`（原生 LCOV + `git diff`） |\n| | **防作弊 Diff 审计** | ❌ **缺自动化** | 目前只靠 `standards-reviewer` 人工眼看；缺零依赖 `scripts/audit-diff.mjs` 自动拦截 `test/` 新增 `.skip`/`.only`/`todo`、旧断言被删减预警、架构护栏/预算被放宽与私密路径泄漏，并接入 PR workflow |\n| **L3 核心深度验收**（3–8m） | Diff-only Stryker | 🔜 已入计划 | `@stryker-mutator/core` `command` runner + `--incremental`（4 核心纯域） |\n| | **关键不变量属性测试（`fast-check`）** | ❌ **当前为 0** | 需作为 `devDependencies` 引入 `fast-check`，专门补 4 组高杠杆不变量：<br>1) `hc` 9 字节帧任意字节切分往返恒等；<br>2) `bots` `spawn` 权限单调不扩权 + `passthrough` 禁令过滤 + `ro` 永不漏 `rw` 工具 + Windows 参数转义往返；<br>3) `protocol`/`board` 任务状态机任意操作序列下**单活跃 Owner + `ownerEpoch` 单调递增 + 多 Ask 未全答不恢复 `working`**；<br>4) 上下文主体合并优先级严格成立 |\n\n### 总结\n把上面 **4 个轻缺口**（`test:changed`、固化前端 Playwright 冒烟、`scripts/audit-diff.mjs` 防作弊审计 + CI 接线、`fast-check` 四组核心不变量属性测试）一并塞进 Monorepo 收口后的 **「质量基建赛道」**，你这张 **L1 + L2 + L3 体系** 才真正做到 **100% 闭环落地**，而且全程不加任何生产运行依赖（不碰根 4 依赖和 Skill 零依赖红线）。\n\n是否把这 4 项也一起纳入 Monorepo 收口后的「质量基建赛道」？"
+          },
+          {
+            "at": "2026-12-30T14:09:19.532Z",
+            "kind": "message_user",
+            "role": "user",
+            "ref": "ev-mya7o8mi-cb4d82",
+            "text": "纳入吧。\n如果想泛化这套，应该做成bot帮助其他项目搭建，还是直接纳入 team:iteration ？"
+          },
+          {
+            "at": "2026-12-30T14:09:47.279Z",
+            "kind": "message_owner",
+            "role": "owner",
+            "ref": "ev-mya7ou1a-2893be",
+            "text": "已将那 4 项全部纳入 Monorepo 收口后的「质量基建赛道」（已写入 `.scratch/post-monorepo-board-enhancements.md`）。\n\n关于泛化方式，按 `herdr-bots` 的范式（**流程/方法是 Skill，权限边界是 Bot，多角色协作纪律是 Team**），最干净的是 **「搭建归 Skill，执行归 `team:iteration`」**，两头分开但不割裂：\n\n1. **帮其他项目一次性搭建 L1/L2/L3 基建 → 做成独立可复用 Skill（如 `setup-quality-harness`）**\n   - 就像你仓里现成的 `setup-matt-pocock-skills` 一样：不同项目栈不同（Node `node:test`、TS `vitest`、Rust `cargo`、Python `pytest`），搭建需要调研项目栈、征求同意后生成对应语言的 `test:changed` / `audit-diff` / `diff-coverage` / 增量变异 / 属性测试脚本，并在项目 `AGENTS.md` 声明统一入口命令与核心目录清单；\n   - 做成 Skill 后，既可以交给现有 `coordinator`/`matt` 或单独建一个借用型 `harness-builder` Bot 去帮任意项目搭建，又不会污染每次常规功能迭代。\n\n2. **日常每次迭代执行与核验 L1/L2/L3 → 直接纳入 `team:iteration`（协议与技术栈解耦）**\n   - `team:iteration` 不写死 Node/Vitest/Stryker，只认目标项目 `AGENTS.md` 声明的 L1/L2/L3 命令契约：\n     - **`worker`**：每次交付前必跑 L1（类型检查 + 变更关联单测 + 涉及 UI 跑浏览器冒烟）；\n     - **`leader`**：集成后必跑 L2（隔离测试 + 防作弊 Diff 审计 + `diff-coverage`）；若 diff 命中项目声明的核心目录，必触发 L3（Diff-only 变异测试 + 属性测试）；\n     - **`standards-reviewer`**：把防作弊审计、未覆盖 diff 行与 L3 报告作为强制审查输入（偷加 `.skip` / 删旧断言 / 核心分支未覆盖直接打回）；\n     - **优雅降级**：目标仓若尚未搭建 L2/L3，不阻塞流程，在交付报告里明确标出“未配置已跳过”并提示可用 `setup-quality-harness` 补齐。\n\n这样一套下来，在 `herdr-bots` 本仓先拿自己当样板跑通 L1/L2/L3，再把经验提炼成 `setup-quality-harness` Skill + `team:iteration` 协议更新，复制到 `<private-term>`/`<private-term>` 或任意新项目就能直接复用！"
+          },
+          {
+            "at": "2026-12-30T14:13:07.433Z",
+            "kind": "message_user",
+            "role": "user",
+            "ref": "ev-mya7t4h4-8577f4",
+            "text": "可以。\n然后要解决的就是 `克制` 的问题。\n怎么能要求每次实现需求都使用最小实现/最少的代码，尽可能复用，不制造同质化代码。\n测试也一样，防止腐化膨胀。\n\n还有 eslint 也得跟上，ts 常规的规则，还有禁止 any 之类的。"
+          },
+          {
+            "at": "2026-12-30T14:13:40.683Z",
+            "kind": "message_owner",
+            "role": "owner",
+            "ref": "ev-mya7tu4r-0cf0ff",
+            "text": "「克制」不能只靠在提示词里喊口号（Agent 写着写着还是会膨胀、复制粘贴、塞 `any`），必须拆成 **「静态硬约束 + 机械化指标拦截 + 迭代关口否决」** 三层落地：\n\n### 1. ESLint + `typescript-eslint`（L1 秒级硬拦截，彻底消灭 `any` 与复杂度膨胀）\n新增 Flat Config `eslint.config.mjs` 与 `npm run lint`（仅进 `devDependencies`，零触碰生产 4 依赖与 Skill 零依赖），接入 L1 本地与 L2 CI：\n- **类型逃逸零容忍**：`@typescript-eslint/no-explicit-any: \"error\"`、禁无说明 `@ts-ignore`/`@ts-expect-error`、`@typescript-eslint/consistent-type-imports`、`@typescript-eslint/no-unused-vars`、`no-duplicate-imports`；\n- **结构复杂度硬上限**：配合现有单文件 ≤ 500 行，加上函数圈复杂度 `complexity`、嵌套深度 `max-depth` 与单函数长度上限，逼着把逻辑写短写清；\n- 同时在 `scripts/audit-diff.mjs` 里对新增 `as unknown as`、`eslint-disable` 强转/绕过注释做计数预警。\n\n### 2. 机械化「防同质化 + 防死代码 + 防测试腐化」（直接接入 L2）\n- **防同质化拷贝**：接入 diff 范围重复块检测（如 `jscpd` 或轻量 token 滑窗检测，只拦本次新增的重复代码块），一旦复制粘贴同类逻辑直接标红，倒逼复用已有 helper；\n- **防过度抽象与死代码**：接入未用导出/未用文件巡检（如 `knip` 或扩展架构扫描），把「提前造了没人用的抽象壳」与重构遗留代码清掉；\n- **测试防腐化四条铁律**：\n  1. **共享夹具强制复用**：禁止在每个测试文件复制粘贴 server/hc/workspace setup，统一沉入 `test/support/*`；\n  2. **表驱动 + 属性测试替代堆砌**：同类边界用表驱动（`for (const tc of cases)`）或 L3 `fast-check` 一条顶十条，禁止为凑数写 5 个几乎相同的 `test(...)`；\n  3. **只测外部行为契约，不锁死私有实现细节**；\n  4. **重构同步删僵尸测试**：替换旧路径时必须一并清理过时测试，防止历史包袱越滚越大；\n- `audit-diff.mjs` 每次输出一份量化体检行（源码净增行、新增文件数、测试净增行、重复块数、类型逃逸数），把“膨胀”摊到明面上。\n\n### 3. 把「克制」做成 `team:iteration` 的硬关口（同步沉淀进 `setup-quality-harness`）\n- **动手前（`to-tickets` 必填「复用盘点」）**：每张票开工前先列出仓内已有同类模块与 `test/support` 夹具，写清“复用谁、为什么必须新建”，禁止默认另起炉灶；\n- **写代码时（`worker` 最小实现纪律）**：遵循 **Rule of Three（无第二个真实调用方不抽泛化框架）**，优先最小改动复用现有路径；\n- **审查时（`standards-reviewer` 克制否决项）**：硬性检查 4 问——能否用更少代码解决？有无同质化重复实现？有无 `any`/`eslint-disable`/测试夹具拷贝？测试是否紧扣行为契约？不达标直接打回瘦身。\n\n已把 **ESLint + 防同质化/死代码 + 测试防腐化 + 克制否决关口** 全部并入 Monorepo 收口后的「质量基建赛道」（已记录至 `.scratch/post-monorepo-board-enhancements.md`）。"
+          },
+          {
+            "at": "2026-12-30T14:15:01.966Z",
+            "kind": "message_user",
+            "role": "user",
+            "ref": "ev-mya7vkul-a30abc",
+            "text": "as unknown as、eslint-disable 强转/绕过注释 能直接消灭吗？\n其他同意"
+          },
+          {
+            "at": "2026-12-30T14:15:46.741Z",
+            "kind": "message_owner",
+            "role": "owner",
+            "ref": "ev-mya7wjed-9d9de9",
+            "text": "**完全可以直接消灭并设成硬报错（零容忍）！** 刚实查了全仓 `packages/` 与 `src/` 的存量基线，干净得超出预期：\n- `as any`：**0 处**\n- `eslint-disable` / `@ts-ignore` / `@ts-expect-error` / `@ts-nocheck`：**0 处**\n- `as unknown as`：全仓仅存 **6 处**（`exec-job-store.ts:176`、`local-config.ts:197`、`schema-builder.ts:55`、`ui-persistence.ts:9`、`ask.ts:234-235`），全部可以轻松改成类型守卫或显式类型构造。\n\n所以质量基建落地时直接上**零容忍硬报错（error，不再只是警告）**：\n1. 清理这仅剩的 6 处 `as unknown as`，实现源码 **0 强转**；\n2. ESLint 规则硬禁：`@typescript-eslint/no-explicit-any: \"error\"`、`@typescript-eslint/ban-ts-comment: \"error\"`（全禁 `@ts-ignore`/`@ts-expect-error`/`@ts-nocheck`）、`no-restricted-syntax` 精确硬禁 `TSAsExpression > TSAsExpression`（`as unknown as`）；\n3. `npm run lint` 加 `--no-inline-config` + `scripts/audit-diff.mjs` 硬拦任何 `eslint-disable` 注释（连绕过注释都不允许写入）；\n4. 测试里若需喂非法边界输入测运行时防御，统一走 `unknown` 参数或 `JSON.parse`，不靠强转破规矩。\n\n已同步更新至 `.scratch/post-monorepo-board-enhancements.md`。"
+          },
+          {
+            "at": "2026-12-30T14:27:59.838Z",
+            "kind": "message_owner",
+            "role": "owner",
+            "ref": "ev-mya8c926-99a413",
+            "text": "**Monorepo 阶段 P3 已验通并本地提交，已无缝衔接启动最终收官阶段 P4**（本条进展本身就是通过全新的独立入口 `board.mjs task reply` 发出，且已用 `board.mjs task team` 成功派发 P4！）：\n\n### 1. P3 交付与验收摘要（已本地提交，未推送）\n- **本地提交**：`5a7c784`（`feat(monorepo): extract @herdr-bots/board-ui and headless @herdr-bots/board with independent bots.mjs and board.mjs bundles (P3)`，670 文件；已清理 `.worktrees/monorepo-p3` 与 `feat/monorepo-p3`，回收 Leader `<terminal>`）；\n- **核心里程碑**：\n  - 全 6 个包（`@herdr-bots/{hc,protocol,bots,cli,board-ui,board}`）迁出完成，**根 `src/` 过渡层彻底删除**；\n  - **两次完全独立的 esbuild 构建**：正式 `scripts/bots.mjs` 111 输入 **0 禁用项**（零 Board/Task/Ask/Inbox/Artifact/TUI/Web 字节！），`bots` 入口含分块从 **`761,291 B → 338,697 B`（瘦身 -55.5%）**，`--help` / `resolve` 冷启动分别减少 **-46.1% / -45.0%**；\n  - 独立 `scripts/board.mjs`（含分块 `596,057 B`）完整承接无头 API-First 服务（`/api/health` 暴露 `protocolMajor` + `capabilities`）、TUI、`board task`/`ask`/`inbox`/`artifact` 及任务会话 `runtime/bin/board` shim + `board-cli` 规则注入；Chrome 跨源独立托管与 SSE 实测通过；\n- **门禁与审查**：集成树与主仓四门禁全绿（**1,184 / 1,184** 全部通过，`typecheck` / `build` / `test` / `check:bundle` + Chrome 跨源验通）；独立只读双审通过（Standards `<terminal>` + Spec `<terminal>`，`check-main-final.json` `ok: true`）；私有路径扫描全净。\n\n### 2. 已无缝启动收官阶段 P4（唯一公开自包含 Skill `skills/setup-herdr-bots/` + 外部无 `node_modules` 全量验收）\n- Leader：`<terminal>`（`leader-35b32b2a`），`runId=<uuid>`，`scope=monorepo-p4`\n- 简报：`.scratch/monorepo-p4/iteration-brief.md`\n- **P4 目标**：切换唯一公开自包含目录为 `skills/setup-herdr-bots/`（删除旧 `skills/herdr-bots/`），重写对称初始化引导（对称询问宿主项目脚本注册 `bots`/`board` 与可选全局 `bots` 安装），联动更新构建/CI/双语文档，并在外部无 `node_modules` 目录实跑离线/在线、全局安装卸载、Windows 启动器与 linked worktree 全量验收。\n\n待 P4 验通本地提交后，Monorepo 全四阶段即彻底收官，届时立即铺开此前排定的并行赛道（`.benchmark/me/` + Board 增强 + 质量基建 L1/L2/L3 + ESLint）。"
+          },
+          {
+            "at": "2026-12-30T14:36:32.279Z",
+            "kind": "message_user",
+            "role": "user",
+            "ref": "ev-mya8n8gm-73dd8e",
+            "text": "当前仓库的 packages.json -> bin 只配了 bots.mjs的原因是什么，如果把 board,mjs 也配上，会怎么样"
+          },
+          {
+            "at": "2026-12-30T14:36:56.308Z",
+            "kind": "message_owner",
+            "role": "owner",
+            "ref": "ev-mya8nr04-002df5",
+            "text": "### 1. 目前 `bin` 只配了 `bots.mjs` 的原因\n1. **短词全局冲突顾虑**：`board` 比 `bots` 更通用，在 `package.json -> bin` 暴露后，`npm install -g` 会在全局 `bin/` 创建 `board` 命令，若本机已有同名工具在禁 `--force` 模式下会报 `EEXIST`；\n2. **此前按你的“不另设全局 `herdr-board`”理解收敛**：所以 ADR 0008 把 `board` 默认走直跑 `node .../board.mjs` 或项目脚本 `npm run board`，全局 `bin` 只沿用了原有的 `bots`。\n\n### 2. 如果把 `board.mjs` 也配上 `\"bin\": { \"bots\": \"./scripts/bots.mjs\", \"board\": \"./scripts/board.mjs\" }` 会怎样？\n- **✅ 好处（体验更对称、零体积成本）**：\n  1. 一次 `npm install -g --install-links <Skill目录>` 就能同时拥有全局 `bots` 和 `board` 命令，在任意项目目录直接跑 `board web` / `board tui` / `board task` / `board ask` / `board inbox`，不再需要回仓根或敲长路径；\n  2. 人在终端敲的 `board ...` 与任务子会话里自动注入的 `runtime/bin/board` **完全同名、零切换成本**；\n  3. 不装全局时，依然完全保留直跑 `node .../scripts/{bots,board}.mjs` 和经同意注册项目脚本（`npm run bots`/`npm run board`）；\n  4. 卸载依然一条 `npm uninstall -g herdr-bots` 同时清理干净；只多一行 JSON，零依赖、零体积增加。\n- **⚠️ 唯一注意点**：\n  - 安装前 `npm prefix -g` 冲突检查需要同时检查 `bin/bots*` 与 `bin/board*`（原本安装指南就自带预检与备份、禁 `--force`）。\n\n### 3. 结论\n如果你本机没有其他叫 `board` 的全局 CLI，**配上去非常顺手，能让 `bots` 和 `board` 在直跑、项目脚本、全局命令、子会话四个维度 100% 对称**。如果你想要，我现在就可以直接把 `\"board\": \"./scripts/board.mjs\"`（连同全局安装/卸载测试和文档预检）顺手纳入正在跑的 P4（`<terminal>`）一起收官。"
+          },
+          {
+            "at": "2026-12-30T14:38:27.604Z",
+            "kind": "message_user",
+            "role": "user",
+            "ref": "ev-mya8ppg3-8f5e1d",
+            "text": "现在 setup-herdr-bots 之后的 repo，是不是 skill 本身就没用了，所有需要的运行时都在 .herdr-bots 下"
+          },
+          {
+            "at": "2026-12-30T14:38:52.128Z",
+            "kind": "message_owner",
+            "role": "owner",
+            "ref": "ev-mya8q8dc-7f2c38",
+            "text": "区分一下 `.herdr-bots/` 里真正存的东西，答案就很清晰了：\n\n### 1. `.herdr-bots/` 里不含可执行代码本体\n- `.herdr-bots/` 里存的是工作区定义与运行态数据（`bots/`、`teams/`、`config.local.jsonc`、`runtime/{schemas,types,sessions,board,jobs}/`）；\n- `.herdr-bots/runtime/bin/bots`（以及 `board`）只是 **2 行 shell shim 指针**（`exec node <某个 scripts/bots.mjs 路径> \"$@\"`），**真正的 JS 产物、适配器、离线前端资产并不会拷贝进 `.herdr-bots/`**。\n\n### 2. 所以 `setup` 之后，项目里的 `setup-herdr-bots` 目录还能不能删？分两种情况：\n- **情况 A：没做全局安装（纯项目内直跑 `node .agents/skills/setup-herdr-bots/scripts/...` 或 `npm run bots`/`board`）**\n  - **不能删**：因为直跑命令、项目脚本和 `runtime/bin/` shim 都直接指向 `.agents/skills/setup-herdr-bots/scripts/` 里的文件。\n- **情况 B：执行了可选全局安装（`npm install -g --install-links <Skill目录>`）**\n  - **可以彻底删掉项目里的 `setup-herdr-bots` 目录！**\n  - `--install-links` 会把 `scripts/{bots,board}.mjs`、分块、`adapters/`、`assets/` 完整拷贝进全局 `npm prefix -g/lib/node_modules/herdr-bots/`；\n  - 装完且 `.herdr-bots/` 初始化完成后，项目里**不再需要留 2 MB 的 `setup-herdr-bots` 目录**，日常运行与子会话规则全走全局副本 + 会话内自动注入的 `bots-cli` / `board-cli`。\n\n### 3. 这刚好串起你上一条关于 `bin.board` 的问题\n- 如果 `package.json -> bin` **同时配上 `bots` 和 `board`**，用户只需跑一次 `npm install -g --install-links <Skill目录>`，就能把 `bots` 和 `board` 一起装到全局，**之后项目里的 `setup-herdr-bots` 目录就能真正功成身退直接删掉**，repo 里只留干净的 `.herdr-bots/`！\n- 如果你确认要这么做，趁 P4（`<terminal>`）还在推进中，我可以立刻把 `bin.board` 以及「全局安装完成后可安全移除项目内 `setup-herdr-bots`」写进 P4 一并落地。"
+          }
+        ],
+        "timelineTruncation": {
+          "cutoff": "2026-12-30T14:42:02.258Z",
+          "totalEligible": 64,
+          "included": 12,
+          "omitted": 52,
+          "truncated": true,
+          "maxEvents": 12,
+          "maxCharsPerEvent": 5200,
+          "maxTotalChars": 18000
+        },
+        "attachments": []
+      },
+      "groundTruth": {
+        "ruling": "我不想装进全局，本项目的核心之一，就是不影响用户全局。\n那就还是保持原状，继续使用 skill 中的scripts 吧",
+        "summary": "拒绝全局安装（也不新增全局 bin.board），坚持‘不影响用户全局’核心原则：保持现状，继续直接使用 Skill 内的 scripts 作为默认运行方式。",
+        "principles": [
+          "no-global-impact",
+          "no-global-install-by-default",
+          "keep-skill-scripts-as-runtime"
+        ]
+      }
+    },
+    {
+      "id": "me-031",
+      "repo": "herdr-bots",
+      "source": {
+        "kind": "followup_ruling",
+        "taskId": "task-my9nd2l9-9eb79f06",
+        "askId": null,
+        "eventId": "ev-mya8va1s-ae0121"
+      },
+      "decisionAt": "2026-12-30T14:42:47.585Z",
+      "gitCommit": "5a7c784136cee66ebbb6cd77cc062520769afb1c",
+      "commitConfidence": "exact",
+      "commitEvidence": "Pre-decision task timeline event ev-mya8c926-99a413 (2026-12-30T14:27:59.838Z) records 5a7c784 matching git rev-list -1 --before=2026-12-30T14:42:47.585Z HEAD = 5a7c784136cee66ebbb6cd77cc062520769afb1c.",
+      "split": "holdout",
+      "decisionKind": "followup_ruling",
+      "status": "active",
+      "version": 1,
+      "supersededBy": null,
+      "revisionType": null,
+      "history": [
+        {
+          "version": 1,
+          "at": "2026-12-30T14:42:47.585Z",
+          "event": "decision_recorded",
+          "status": "active",
+          "note": "Initial backfill from Board record.",
+          "evidenceRefs": [
+            "ev-mya8va1s-ae0121"
+          ],
+          "relatedCaseIds": [
+            "me-030",
+            "me-017"
+          ]
+        }
+      ],
+      "antipattern": null,
+      "questionClarity": "紧接 14:42:02 用户决定不装全局、Owner 14:42:14 确认保持使用 Skill 内 scripts 之后，用户指出继续叫 setup-herdr-bots 名不副实并要求改回 herdr-bots。",
+      "input": {
+        "taskTitle": "herdr-bots 瘦身，拆分，monorepo 化",
+        "taskPrompt": "本项目的初始目标是轻松量级的 bot 组织。但是发展到现在，越来越重，但是功能确实都是我需要的。\n所以我想学 pi， 做一个 herdr-bots monorepo。\n做到恰到好处的抽象，良好的可组合行性质。\n请你帮我拆分，我的想法暂时是是 core，bots，board。\n有什么更推荐的做法吗？",
+        "decisionQuestion": null,
+        "timeline": [
+          {
+            "at": "2026-12-30T14:09:47.279Z",
+            "kind": "message_owner",
+            "role": "owner",
+            "ref": "ev-mya7ou1a-2893be",
+            "text": "已将那 4 项全部纳入 Monorepo 收口后的「质量基建赛道」（已写入 `.scratch/post-monorepo-board-enhancements.md`）。\n\n关于泛化方式，按 `herdr-bots` 的范式（**流程/方法是 Skill，权限边界是 Bot，多角色协作纪律是 Team**），最干净的是 **「搭建归 Skill，执行归 `team:iteration`」**，两头分开但不割裂：\n\n1. **帮其他项目一次性搭建 L1/L2/L3 基建 → 做成独立可复用 Skill（如 `setup-quality-harness`）**\n   - 就像你仓里现成的 `setup-matt-pocock-skills` 一样：不同项目栈不同（Node `node:test`、TS `vitest`、Rust `cargo`、Python `pytest`），搭建需要调研项目栈、征求同意后生成对应语言的 `test:changed` / `audit-diff` / `diff-coverage` / 增量变异 / 属性测试脚本，并在项目 `AGENTS.md` 声明统一入口命令与核心目录清单；\n   - 做成 Skill 后，既可以交给现有 `coordinator`/`matt` 或单独建一个借用型 `harness-builder` Bot 去帮任意项目搭建，又不会污染每次常规功能迭代。\n\n2. **日常每次迭代执行与核验 L1/L2/L3 → 直接纳入 `team:iteration`（协议与技术栈解耦）**\n   - `team:iteration` 不写死 Node/Vitest/Stryker，只认目标项目 `AGENTS.md` 声明的 L1/L2/L3 命令契约：\n     - **`worker`**：每次交付前必跑 L1（类型检查 + 变更关联单测 + 涉及 UI 跑浏览器冒烟）；\n     - **`leader`**：集成后必跑 L2（隔离测试 + 防作弊 Diff 审计 + `diff-coverage`）；若 diff 命中项目声明的核心目录，必触发 L3（Diff-only 变异测试 + 属性测试）；\n     - **`standards-reviewer`**：把防作弊审计、未覆盖 diff 行与 L3 报告作为强制审查输入（偷加 `.skip` / 删旧断言 / 核心分支未覆盖直接打回）；\n     - **优雅降级**：目标仓若尚未搭建 L2/L3，不阻塞流程，在交付报告里明确标出“未配置已跳过”并提示可用 `setup-quality-harness` 补齐。\n\n这样一套下来，在 `herdr-bots` 本仓先拿自己当样板跑通 L1/L2/L3，再把经验提炼成 `setup-quality-harness` Skill + `team:iteration` 协议更新，复制到 `<private-term>`/`<private-term>` 或任意新项目就能直接复用！"
+          },
+          {
+            "at": "2026-12-30T14:13:07.433Z",
+            "kind": "message_user",
+            "role": "user",
+            "ref": "ev-mya7t4h4-8577f4",
+            "text": "可以。\n然后要解决的就是 `克制` 的问题。\n怎么能要求每次实现需求都使用最小实现/最少的代码，尽可能复用，不制造同质化代码。\n测试也一样，防止腐化膨胀。\n\n还有 eslint 也得跟上，ts 常规的规则，还有禁止 any 之类的。"
+          },
+          {
+            "at": "2026-12-30T14:13:40.683Z",
+            "kind": "message_owner",
+            "role": "owner",
+            "ref": "ev-mya7tu4r-0cf0ff",
+            "text": "「克制」不能只靠在提示词里喊口号（Agent 写着写着还是会膨胀、复制粘贴、塞 `any`），必须拆成 **「静态硬约束 + 机械化指标拦截 + 迭代关口否决」** 三层落地：\n\n### 1. ESLint + `typescript-eslint`（L1 秒级硬拦截，彻底消灭 `any` 与复杂度膨胀）\n新增 Flat Config `eslint.config.mjs` 与 `npm run lint`（仅进 `devDependencies`，零触碰生产 4 依赖与 Skill 零依赖），接入 L1 本地与 L2 CI：\n- **类型逃逸零容忍**：`@typescript-eslint/no-explicit-any: \"error\"`、禁无说明 `@ts-ignore`/`@ts-expect-error`、`@typescript-eslint/consistent-type-imports`、`@typescript-eslint/no-unused-vars`、`no-duplicate-imports`；\n- **结构复杂度硬上限**：配合现有单文件 ≤ 500 行，加上函数圈复杂度 `complexity`、嵌套深度 `max-depth` 与单函数长度上限，逼着把逻辑写短写清；\n- 同时在 `scripts/audit-diff.mjs` 里对新增 `as unknown as`、`eslint-disable` 强转/绕过注释做计数预警。\n\n### 2. 机械化「防同质化 + 防死代码 + 防测试腐化」（直接接入 L2）\n- **防同质化拷贝**：接入 diff 范围重复块检测（如 `jscpd` 或轻量 token 滑窗检测，只拦本次新增的重复代码块），一旦复制粘贴同类逻辑直接标红，倒逼复用已有 helper；\n- **防过度抽象与死代码**：接入未用导出/未用文件巡检（如 `knip` 或扩展架构扫描），把「提前造了没人用的抽象壳」与重构遗留代码清掉；\n- **测试防腐化四条铁律**：\n  1. **共享夹具强制复用**：禁止在每个测试文件复制粘贴 server/hc/workspace setup，统一沉入 `test/support/*`；\n  2. **表驱动 + 属性测试替代堆砌**：同类边界用表驱动（`for (const tc of cases)`）或 L3 `fast-check` 一条顶十条，禁止为凑数写 5 个几乎相同的 `test(...)`；\n  3. **只测外部行为契约，不锁死私有实现细节**；\n  4. **重构同步删僵尸测试**：替换旧路径时必须一并清理过时测试，防止历史包袱越滚越大；\n- `audit-diff.mjs` 每次输出一份量化体检行（源码净增行、新增文件数、测试净增行、重复块数、类型逃逸数），把“膨胀”摊到明面上。\n\n### 3. 把「克制」做成 `team:iteration` 的硬关口（同步沉淀进 `setup-quality-harness`）\n- **动手前（`to-tickets` 必填「复用盘点」）**：每张票开工前先列出仓内已有同类模块与 `test/support` 夹具，写清“复用谁、为什么必须新建”，禁止默认另起炉灶；\n- **写代码时（`worker` 最小实现纪律）**：遵循 **Rule of Three（无第二个真实调用方不抽泛化框架）**，优先最小改动复用现有路径；\n- **审查时（`standards-reviewer` 克制否决项）**：硬性检查 4 问——能否用更少代码解决？有无同质化重复实现？有无 `any`/`eslint-disable`/测试夹具拷贝？测试是否紧扣行为契约？不达标直接打回瘦身。\n\n已把 **ESLint + 防同质化/死代码 + 测试防腐化 + 克制否决关口** 全部并入 Monorepo 收口后的「质量基建赛道」（已记录至 `.scratch/post-monorepo-board-enhancements.md`）。"
+          },
+          {
+            "at": "2026-12-30T14:15:01.966Z",
+            "kind": "message_user",
+            "role": "user",
+            "ref": "ev-mya7vkul-a30abc",
+            "text": "as unknown as、eslint-disable 强转/绕过注释 能直接消灭吗？\n其他同意"
+          },
+          {
+            "at": "2026-12-30T14:15:46.741Z",
+            "kind": "message_owner",
+            "role": "owner",
+            "ref": "ev-mya7wjed-9d9de9",
+            "text": "**完全可以直接消灭并设成硬报错（零容忍）！** 刚实查了全仓 `packages/` 与 `src/` 的存量基线，干净得超出预期：\n- `as any`：**0 处**\n- `eslint-disable` / `@ts-ignore` / `@ts-expect-error` / `@ts-nocheck`：**0 处**\n- `as unknown as`：全仓仅存 **6 处**（`exec-job-store.ts:176`、`local-config.ts:197`、`schema-builder.ts:55`、`ui-persistence.ts:9`、`ask.ts:234-235`），全部可以轻松改成类型守卫或显式类型构造。\n\n所以质量基建落地时直接上**零容忍硬报错（error，不再只是警告）**：\n1. 清理这仅剩的 6 处 `as unknown as`，实现源码 **0 强转**；\n2. ESLint 规则硬禁：`@typescript-eslint/no-explicit-any: \"error\"`、`@typescript-eslint/ban-ts-comment: \"error\"`（全禁 `@ts-ignore`/`@ts-expect-error`/`@ts-nocheck`）、`no-restricted-syntax` 精确硬禁 `TSAsExpression > TSAsExpression`（`as unknown as`）；\n3. `npm run lint` 加 `--no-inline-config` + `scripts/audit-diff.mjs` 硬拦任何 `eslint-disable` 注释（连绕过注释都不允许写入）；\n4. 测试里若需喂非法边界输入测运行时防御，统一走 `unknown` 参数或 `JSON.parse`，不靠强转破规矩。\n\n已同步更新至 `.scratch/post-monorepo-board-enhancements.md`。"
+          },
+          {
+            "at": "2026-12-30T14:27:59.838Z",
+            "kind": "message_owner",
+            "role": "owner",
+            "ref": "ev-mya8c926-99a413",
+            "text": "**Monorepo 阶段 P3 已验通并本地提交，已无缝衔接启动最终收官阶段 P4**（本条进展本身就是通过全新的独立入口 `board.mjs task reply` 发出，且已用 `board.mjs task team` 成功派发 P4！）：\n\n### 1. P3 交付与验收摘要（已本地提交，未推送）\n- **本地提交**：`5a7c784`（`feat(monorepo): extract @herdr-bots/board-ui and headless @herdr-bots/board with independent bots.mjs and board.mjs bundles (P3)`，670 文件；已清理 `.worktrees/monorepo-p3` 与 `feat/monorepo-p3`，回收 Leader `<terminal>`）；\n- **核心里程碑**：\n  - 全 6 个包（`@herdr-bots/{hc,protocol,bots,cli,board-ui,board}`）迁出完成，**根 `src/` 过渡层彻底删除**；\n  - **两次完全独立的 esbuild 构建**：正式 `scripts/bots.mjs` 111 输入 **0 禁用项**（零 Board/Task/Ask/Inbox/Artifact/TUI/Web 字节！），`bots` 入口含分块从 **`761,291 B → 338,697 B`（瘦身 -55.5%）**，`--help` / `resolve` 冷启动分别减少 **-46.1% / -45.0%**；\n  - 独立 `scripts/board.mjs`（含分块 `596,057 B`）完整承接无头 API-First 服务（`/api/health` 暴露 `protocolMajor` + `capabilities`）、TUI、`board task`/`ask`/`inbox`/`artifact` 及任务会话 `runtime/bin/board` shim + `board-cli` 规则注入；Chrome 跨源独立托管与 SSE 实测通过；\n- **门禁与审查**：集成树与主仓四门禁全绿（**1,184 / 1,184** 全部通过，`typecheck` / `build` / `test` / `check:bundle` + Chrome 跨源验通）；独立只读双审通过（Standards `<terminal>` + Spec `<terminal>`，`check-main-final.json` `ok: true`）；私有路径扫描全净。\n\n### 2. 已无缝启动收官阶段 P4（唯一公开自包含 Skill `skills/setup-herdr-bots/` + 外部无 `node_modules` 全量验收）\n- Leader：`<terminal>`（`leader-35b32b2a`），`runId=<uuid>`，`scope=monorepo-p4`\n- 简报：`.scratch/monorepo-p4/iteration-brief.md`\n- **P4 目标**：切换唯一公开自包含目录为 `skills/setup-herdr-bots/`（删除旧 `skills/herdr-bots/`），重写对称初始化引导（对称询问宿主项目脚本注册 `bots`/`board` 与可选全局 `bots` 安装），联动更新构建/CI/双语文档，并在外部无 `node_modules` 目录实跑离线/在线、全局安装卸载、Windows 启动器与 linked worktree 全量验收。\n\n待 P4 验通本地提交后，Monorepo 全四阶段即彻底收官，届时立即铺开此前排定的并行赛道（`.benchmark/me/` + Board 增强 + 质量基建 L1/L2/L3 + ESLint）。"
+          },
+          {
+            "at": "2026-12-30T14:36:32.279Z",
+            "kind": "message_user",
+            "role": "user",
+            "ref": "ev-mya8n8gm-73dd8e",
+            "text": "当前仓库的 packages.json -> bin 只配了 bots.mjs的原因是什么，如果把 board,mjs 也配上，会怎么样"
+          },
+          {
+            "at": "2026-12-30T14:36:56.308Z",
+            "kind": "message_owner",
+            "role": "owner",
+            "ref": "ev-mya8nr04-002df5",
+            "text": "### 1. 目前 `bin` 只配了 `bots.mjs` 的原因\n1. **短词全局冲突顾虑**：`board` 比 `bots` 更通用，在 `package.json -> bin` 暴露后，`npm install -g` 会在全局 `bin/` 创建 `board` 命令，若本机已有同名工具在禁 `--force` 模式下会报 `EEXIST`；\n2. **此前按你的“不另设全局 `herdr-board`”理解收敛**：所以 ADR 0008 把 `board` 默认走直跑 `node .../board.mjs` 或项目脚本 `npm run board`，全局 `bin` 只沿用了原有的 `bots`。\n\n### 2. 如果把 `board.mjs` 也配上 `\"bin\": { \"bots\": \"./scripts/bots.mjs\", \"board\": \"./scripts/board.mjs\" }` 会怎样？\n- **✅ 好处（体验更对称、零体积成本）**：\n  1. 一次 `npm install -g --install-links <Skill目录>` 就能同时拥有全局 `bots` 和 `board` 命令，在任意项目目录直接跑 `board web` / `board tui` / `board task` / `board ask` / `board inbox`，不再需要回仓根或敲长路径；\n  2. 人在终端敲的 `board ...` 与任务子会话里自动注入的 `runtime/bin/board` **完全同名、零切换成本**；\n  3. 不装全局时，依然完全保留直跑 `node .../scripts/{bots,board}.mjs` 和经同意注册项目脚本（`npm run bots`/`npm run board`）；\n  4. 卸载依然一条 `npm uninstall -g herdr-bots` 同时清理干净；只多一行 JSON，零依赖、零体积增加。\n- **⚠️ 唯一注意点**：\n  - 安装前 `npm prefix -g` 冲突检查需要同时检查 `bin/bots*` 与 `bin/board*`（原本安装指南就自带预检与备份、禁 `--force`）。\n\n### 3. 结论\n如果你本机没有其他叫 `board` 的全局 CLI，**配上去非常顺手，能让 `bots` 和 `board` 在直跑、项目脚本、全局命令、子会话四个维度 100% 对称**。如果你想要，我现在就可以直接把 `\"board\": \"./scripts/board.mjs\"`（连同全局安装/卸载测试和文档预检）顺手纳入正在跑的 P4（`<terminal>`）一起收官。"
+          },
+          {
+            "at": "2026-12-30T14:38:27.604Z",
+            "kind": "message_user",
+            "role": "user",
+            "ref": "ev-mya8ppg3-8f5e1d",
+            "text": "现在 setup-herdr-bots 之后的 repo，是不是 skill 本身就没用了，所有需要的运行时都在 .herdr-bots 下"
+          },
+          {
+            "at": "2026-12-30T14:38:52.128Z",
+            "kind": "message_owner",
+            "role": "owner",
+            "ref": "ev-mya8q8dc-7f2c38",
+            "text": "区分一下 `.herdr-bots/` 里真正存的东西，答案就很清晰了：\n\n### 1. `.herdr-bots/` 里不含可执行代码本体\n- `.herdr-bots/` 里存的是工作区定义与运行态数据（`bots/`、`teams/`、`config.local.jsonc`、`runtime/{schemas,types,sessions,board,jobs}/`）；\n- `.herdr-bots/runtime/bin/bots`（以及 `board`）只是 **2 行 shell shim 指针**（`exec node <某个 scripts/bots.mjs 路径> \"$@\"`），**真正的 JS 产物、适配器、离线前端资产并不会拷贝进 `.herdr-bots/`**。\n\n### 2. 所以 `setup` 之后，项目里的 `setup-herdr-bots` 目录还能不能删？分两种情况：\n- **情况 A：没做全局安装（纯项目内直跑 `node .agents/skills/setup-herdr-bots/scripts/...` 或 `npm run bots`/`board`）**\n  - **不能删**：因为直跑命令、项目脚本和 `runtime/bin/` shim 都直接指向 `.agents/skills/setup-herdr-bots/scripts/` 里的文件。\n- **情况 B：执行了可选全局安装（`npm install -g --install-links <Skill目录>`）**\n  - **可以彻底删掉项目里的 `setup-herdr-bots` 目录！**\n  - `--install-links` 会把 `scripts/{bots,board}.mjs`、分块、`adapters/`、`assets/` 完整拷贝进全局 `npm prefix -g/lib/node_modules/herdr-bots/`；\n  - 装完且 `.herdr-bots/` 初始化完成后，项目里**不再需要留 2 MB 的 `setup-herdr-bots` 目录**，日常运行与子会话规则全走全局副本 + 会话内自动注入的 `bots-cli` / `board-cli`。\n\n### 3. 这刚好串起你上一条关于 `bin.board` 的问题\n- 如果 `package.json -> bin` **同时配上 `bots` 和 `board`**，用户只需跑一次 `npm install -g --install-links <Skill目录>`，就能把 `bots` 和 `board` 一起装到全局，**之后项目里的 `setup-herdr-bots` 目录就能真正功成身退直接删掉**，repo 里只留干净的 `.herdr-bots/`！\n- 如果你确认要这么做，趁 P4（`<terminal>`）还在推进中，我可以立刻把 `bin.board` 以及「全局安装完成后可安全移除项目内 `setup-herdr-bots`」写进 P4 一并落地。"
+          },
+          {
+            "at": "2026-12-30T14:42:02.258Z",
+            "kind": "message_user",
+            "role": "user",
+            "ref": "ev-mya8ub2p-3b567d",
+            "text": "我不想装进全局，本项目的核心之一，就是不影响用户全局。\n那就还是保持原状，继续使用 skill 中的scripts 吧"
+          },
+          {
+            "at": "2026-12-30T14:42:14.162Z",
+            "kind": "message_owner",
+            "role": "owner",
+            "ref": "ev-mya8uk9e-9b9d92",
+            "text": "完全认同——守住「不影响用户全局」的核心原则。保持现状不变：\n- `package.json -> bin` 不新增 `board`；\n- 默认与推荐始终是直接使用 `.agents/skills/setup-herdr-bots/scripts/{bots,board}.mjs`（或经同意注册到项目脚本 `npm run bots` / `npm run board`），不碰用户全局环境；\n- 在途的 P4（`<terminal>`）完全不需要改动，继续顺利推进收官。"
+          }
+        ],
+        "timelineTruncation": {
+          "cutoff": "2026-12-30T14:42:47.585Z",
+          "totalEligible": 66,
+          "included": 12,
+          "omitted": 54,
+          "truncated": true,
+          "maxEvents": 12,
+          "maxCharsPerEvent": 5200,
+          "maxTotalChars": 18000
+        },
+        "attachments": []
+      },
+      "groundTruth": {
+        "ruling": "那 skill 就不能叫 setup-herdr-bots 了，改回 herdr-bots 吧",
+        "summary": "既然不装全局、长期直接运行 Skill 内双脚本，唯一公开 Skill 不应再叫 setup-herdr-bots，改回 skills/herdr-bots/（name: herdr-bots），与长期运行入口名实相符。",
+        "principles": [
+          "skill-name-matches-runtime-role",
+          "no-setup-only-naming",
+          "single-public-skill-herdr-bots"
+        ]
+      }
+    },
+    {
+      "id": "me-032",
+      "repo": "herdr-bots",
+      "source": {
+        "kind": "followup_ruling",
+        "taskId": "task-my9fhmpf-d0e3163c",
+        "askId": null,
+        "eventId": "ev-myab4ms9-f7affa"
+      },
+      "decisionAt": "2026-12-30T15:46:03.227Z",
+      "gitCommit": "871e047fd5dab58b1857d9b0d02275d00c9286c1",
+      "commitConfidence": "exact",
+      "commitEvidence": "Pre-decision task timeline event ev-myaa55ty-f9bb93 (2026-12-30T15:18:28.294Z) records 871e047 matching git rev-list -1 --before=2026-12-30T15:46:03.227Z HEAD = 871e047fd5dab58b1857d9b0d02275d00c9286c1.",
+      "split": "train",
+      "decisionKind": "followup_ruling",
+      "status": "active",
+      "version": 1,
+      "supersededBy": null,
+      "revisionType": null,
+      "history": [
+        {
+          "version": 1,
+          "at": "2026-12-30T15:46:03.227Z",
+          "event": "decision_recorded",
+          "status": "active",
+          "note": "Initial backfill from Board record.",
+          "evidenceRefs": [
+            "ev-myab4ms9-f7affa"
+          ]
+        }
+      ],
+      "antipattern": null,
+      "questionClarity": "用户 15:41:05 问投递是否过期，Owner 15:42:16 诊断活终端 10 分钟硬超时并说明修复计划；用户 15:43:41 问能否达到 pi-durable 级别，Owner 15:44:27 逐层说明可做投递/编排持久化与外部 CLI 单步续跑的边界；用户据此给出本仓可靠性的有限保证边界。",
+      "input": {
+        "taskTitle": "board 优化",
+        "taskPrompt": "1. 任务详情从弹窗升级为 page \n2. 任务说明这里, 图片和附件作为 icon button 内嵌到 input 框底部左对齐 ，添加的内容显示为 tags 显示在同一行，不换行，溢出滚动（tags部分，不连同buttons 一起）\n3. 任务内的追信息，和任务说明复用一个组件拥有相同的功能。\n\n先出 prototype",
+        "decisionQuestion": null,
+        "timeline": [
+          {
+            "at": "2026-12-30T06:08:00.409Z",
+            "kind": "message_owner",
+            "role": "owner",
+            "ref": "ev-my9qh9cp-840ca9",
+            "text": "完全认同——「一个 Task 同时只能有一个 Owner」是核心不变量，这次顺手补上的自动脱离正好把 **常驻高频流转（如常驻 `router`）** 和 **独占 `per-task` 移交** 两条路径都闭合住了：\n\n1. **常驻 Owner（含高频切换的常驻 `router` / `supervisor`）**：\n   - 完整流转闭环：`[TASK_DIGEST]` 唤醒 → `bots task use <task-A>` 切入并拉取未读正文 → `bots task handoff <handler>` 移交 → **自动清空原 Owner 上下文回 `none`（彻底脱离）** → 空闲后继续接下一条 `[TASK_DIGEST]` 切入 `<task-B>`；\n   - 就算发生外部/强制移交（非原 Owner 自己发起），`readTaskContext()` 也会实时核对 `ownerEpoch` 与当前 `currentTaskOwner`，确保原终端立刻丧失该任务上下文权限与「处理中」展示，绝不会出现双 Owner。\n2. **独占 `per-task` Owner（默认 `router` 模板）**：\n   - 不使用可切换的 `task-context` 文件，绑定的是启动期 `BOTS_TASK_ID`；一旦 `handoff` 递增 `ownerEpoch` 并把旧 Owner 置为 `active: false`，协议层立刻拒绝原终端的一切任务写操作与派工（即使终端尚未关闭），满足单任务唯一 Owner 铁律。\n\n等 `<terminal>` 把这一小块清理与回归测试合完，完成门禁与双审后我统一向你汇报验收。"
+          },
+          {
+            "at": "2026-12-30T06:45:36.875Z",
+            "kind": "reply",
+            "role": "worker",
+            "ref": "ev-my9rtmfj-3a5446",
+            "text": "[iteration] btx-m9 完成交付，主仓 main 已落回并暂存 90 文件，未提交或推送；HEAD 6051fa5663311193fe5a443ec28d2e3ab6bec620，最终树 69ac88c7a10ecad459f3b255fb38e571a61897e2。六项需求及 Pi 长前导、Ask 自动关联/--no-task/收件箱跳转、handoff/done 精确清 none 均已落地。两轮同树独立双 pass，首轮后补批量 Ask 锁竞争修复。最终 <terminal> / <terminal> 双 pass；禁提交下 check-review 只接受 commit，已用 verify-tree.sh 核验独立身份、回执与树。集成及主仓 typecheck/build/npm test/check:bundle 各 0，均 979/979，dist 和 Skill 逐文件一致。chrome2/ 29 张截图，桌面与窄屏零错误；hc 0.1.23 隔离 pi-tui/normal 接管与两次重连重放模式，真实本会话 Pi 定位 false→true，错任务拒绝。17 子终端及临时分支工作树已清理。审查 shell 反引号损坏一份回报已接收更正，未跟踪 a.out 已隔离保存未暂存。CLI 新调用已更新；请由负责人重启新版 Board 并刷新页面，新会话加载规则，未动真实 Board 或调用 task reply/done。跨文件崩溃窗口未模拟，摘要回执不明保留去重和正文。详见 result.md 及 retro.md。 | ref=<repo>/.scratch/board-terminal-mouse-ask-ux/result.md"
+          },
+          {
+            "at": "2026-12-30T06:47:32.066Z",
+            "kind": "reply",
+            "role": "worker",
+            "ref": "ev-my9rw3c2-826126",
+            "text": "[supervisor] 本轮优化迭代（`btx-m9`，覆盖全部 6 项核心需求 + 3 项追加细化）已完成实现、两轮独立双审与隔离 Chrome 验收，90 个文件已干净落回主仓暂存区（未执行 `git commit` / `git push`，所有 17 个子终端、`<terminal>` 及全部临时/集成 worktree 与分支均已清理完毕）。\n\n### 一、交付汇总（全部 9 项点位）\n1. **Board Terminal `pi` 交互态滚轮与鼠标点击修复**：仅在 `observe`/`snapshot` 过滤鼠标跟踪；`interactive` 放行鼠标跟踪与二进制坐标，备用屏与非 Shift 跟踪滚轮交由 xterm 原生转发给 `pi`，普通 scrollback（`agy`）与 Shift 选区复制正常；已在真实 `hc 0.1.23` 实测重放 `1000/1006` 及 `pi-tui` 的 `1002/1003/1049`。\n2. **实盘 Pi `piSessionTaskId` 回归修复**：修复真实 Pi 会话前导长 `system`/`developer` 消息导致 `locateSession()` 提前返回 `null` 的问题（128 KiB 头部覆盖实盘 51 KB `system` + 第 5 行 `user`，实测定位 `false → true`）。\n3. **Worker `blocked` 生命周期闭合**：Worker 阻塞归 Owner 排障，`bots close`、接手、重派及恢复均可结清历史阻塞，不再永久阻塞后续 `answerTaskAsk()`；严格保留多 Ask 并发 `hasOpenAsk` 门禁（必须全部回答才恢复 `working`）。\n4. **常驻 Owner 严格任务上下文（`bots task use`）+ 自动脱离 + Ask 跳转**：\n   - 支持 `bots task use <id>` / 查看 / `--clear`，切入时原子读取未读入站正文并记已读；7 条任务命令在有效上下文内可省略 `--task-id`（支持单次显式覆盖，`stale` 拒绝隐式写防串台）；\n   - `bots ask` 自动关联当前上下文任务（支持 `--no-task` 发独立 Ask）；\n   - **`handoff` / `done` 成功后自动将原常驻 Owner 匹配的上下文清回 `none`**（守住单任务唯一 Owner 不变量，不误清其他任务选择）；\n   - 收件箱 Ask 详情新增可点击的 `查看任务 · <标题> ↗` 快捷跳转入口直达 `TaskDetailPage` + `#task=<id>` 深链。\n5. **任务页与卡片诚实展示 Owner 实时态**：结合终端态、有效上下文、经核验入站与运行中 Worker，清晰区分「Owner 处理中 / Owner 正处理其他任务 / Owner 忙碌（共享终端）/ Worker 执行中 / Owner 待命 / 待你确认 / 离线 / 启动失败」。\n6. **跨任务聚合简讯 `[TASK_DIGEST]`**：当前任务即时投递，全部 5 类异任务事件（新任务/追信息/Ask 已答/异任务 Worker RESULT 与 BLOCKED）按任务落盘保留正文，空闲无作业或在途时统一发简讯唤醒并持久去重，切入前抑制逐条提醒。\n7. **悬浮 Sticky 输入框 & 回底悬浮按钮**：去除全宽外层 footer 容器与顶线，输入框与阅读列同宽悬浮（末条记录留白约 19.6px 完整露出），顶部外侧右对齐悬浮「回到底部」按钮（上滑 >80px 出现，支持 `prefers-reduced-motion`）。\n8. **通用规范与 `bots ask --help` 升级**：将「需用户拍板必发 `bots ask`」及 `bots task use` / `[TASK_DIGEST]` / `--ack` 规则下沉至 `assets/session-rules.md` 与 `bots --skill`；`bots ask --help` 列出全部 5 类字段类型与可解析示例；全量文档与打包同步完成（手册字节预算 `91,893 / 92,000`）。\n\n### 二、验收证据\n- **全量门禁**：集成树与主仓双全量 `typecheck` / `build` / `npm test`（**979/979 全过**，917 并行 + 62 串行，0 失败/跳过）/ `check:bundle` 全部退出 0；我已在主仓回收 `<terminal>`、复核 `typecheck`、架构护栏（8/8）、`check:bundle` 并目视抽检 Chrome 截图。\n- **真实浏览器验收**：隔离 Chrome 159 在桌面与窄屏共 29 张截图（`.scratch/board-terminal-mouse-ask-ux/chrome2/`），控制台/页面/HTTP/网络错误均为 0。\n- **双轴独立审查**：两轮复审，`<terminal>`（Standards）与 `<terminal>`（Spec）同树 `69ac88c7...` 双 pass。\n\n### 三、生效范围与重启提醒\n- **重启 Board 并刷新页面**：当前在线 Board 仍跑 `6051fa5` 旧快照，请重启新版 Board（`bots board stop && bots board start --bg` 或在前台终端重启）并刷新浏览器页面后，即可体验全部新界面、Pi 交互鼠标/滚轮、实盘 Pi Event Flow 与 `[TASK_DIGEST]`。\n- **重启常驻会话**：更新后的通用 `session-rules.md` 与 `bots --skill` 对下一次启动的新会话生效（其他已初始化工作区按需同步既有 Supervisor 模板）。\n\n请在下方确认卡选择是否提交推送本轮改动（以及提交后是否顺手转入另一任务 `task-my9nd2l9-9eb79f06` 落盘 Monorepo ADR 并启动 P0）。"
+          },
+          {
+            "at": "2026-12-30T06:47:32.186Z",
+            "kind": "ask",
+            "role": "owner",
+            "ref": "ev-my9rw3fe-69e591",
+            "text": "Structured Ask q-my9rw3fd-fd6a35f0 (answered): 确认：提交推送本轮 Board 优化与后续衔接"
+          },
+          {
+            "at": "2026-12-30T06:50:37.360Z",
+            "kind": "reply",
+            "role": "worker",
+            "ref": "ev-my9s02b4-9a7b48",
+            "text": "[supervisor] 已完成本轮提交与推送，主仓与临时资源全部干净：\n\n- **提交**：`a720a18`（`feat(board,tasks): add task context mode, cross-task digest, interactive terminal mouse, floating composer and honest owner status`，90 个文件，已过 `check:bundle` 与私有路径扫描）\n- **推送**：已推送至 `origin/main`（`6051fa5..a720a18`）\n- **状态**：工作区干净，所有子终端与临时 worktree/分支均已清理完毕。\n\n现在没有任何在途子 Worker，你可以放心：\n1. 重启在线 Board 并刷新浏览器体验全部新功能（悬浮输入框 + 回底按钮、诚实多任务实时态、收件箱快捷跳任务、Pi 交互鼠标/滚轮、实盘 Pi Event Flow、Worker blocked 闭合与 `[TASK_DIGEST]`）；\n2. 如有需要也可以重启常驻 Supervisor 会话加载最新的通用 `session-rules.md`、`bots --skill` 与 AGY 归属指纹（重启后我自己的 AGY 会话也能在任务页展示实时 Event Flow！）。\n\n体验完如需继续微调、结单或转入另一个任务（Monorepo ADR 与 P0），随时告诉我。"
+          },
+          {
+            "at": "2026-12-30T07:32:52.107Z",
+            "kind": "message_user",
+            "role": "user",
+            "ref": "ev-my9tie4o-3e656d",
+            "text": "1. input 框的 `Enter 发送 ... ...` 这行字直接删了吧，或者发送按钮 hover 时 提示这个也行。现在占据一行，很难看。\n2. 左上角 ，counter 左边的 `board` tag 删了吧\n3. terminal panel 的这些 bots/role/task 着这一堆，放到顶部title，status 右侧加一个 icon button，hover 时展示这些。"
+          },
+          {
+            "at": "2026-12-30T07:34:34.935Z",
+            "kind": "message_owner",
+            "role": "owner",
+            "ref": "ev-my9tklh3-5ccc50",
+            "text": "收到这 3 项 UI 细化需求，已核对两张截图并定位到全部对应组件：\n\n1. **追信息输入框底部提示行**（`src/board-ui/shared/ui/RichTaskComposer.tsx`）：去掉 `followup` 态下占用一整行的 `Enter 发送 · Shift + Enter 换行` 文案，把快捷键提示移到「发送 / 重新打开」按钮的 hover `title` 上（出错时仍仅显示错误行）。\n2. **左上角 `board` 标签**（`src/board-ui/widgets/sidebar/Sidebar.tsx` + `test/board-ui.test.ts`）：移除 `herdr-bots` 标题与右上计数徽章之间的灰框 `board` tag。\n3. **Terminal Drawer 元数据标签行**（`src/board-ui/widgets/terminal-drawer/TerminalDrawer.tsx`）：移除正文上方整行占位的 `labels`（`bot`/`role`/`task` 等）条，在顶部 title/status 右侧增加一个信息图标按钮，hover（及键盘 focus）时以紧凑浮层展示全部 labels。\n\n这 3 处改动很小且集中在前端 3 个文件；因主仓当前正有另一条并行的后端迭代待落回主工作区，为避免修改冲突，我会在该轮落回后**立刻**应用这 3 项 UI 精修、重建前端产物并完成测试验证后再汇报给你。"
+          },
+          {
+            "at": "2026-12-30T15:18:28.294Z",
+            "kind": "message_owner",
+            "role": "owner",
+            "ref": "ev-myaa55ty-f9bb93",
+            "text": "Monorepo 六包架构（P0–P4）已全部收官（基线 `871e047`），已立刻在全新的 `@herdr-bots/{hc,protocol,board,board-ui}` 架构上启动本轮 Board 综合增强与 UI 精修：\n\n- **已派发 `team:iteration`**：Leader `<terminal>`（`leader-322cd581`，`runId=<uuid>`，`scope=board-ux-enhancements`），简报 `.scratch/board-ux-enhancements/iteration-brief.md`；\n- **本轮 4 项并行交付**：\n  1. **Per-Target FIFO 串行投递队列 + 同任务追信息合并**（彻底解决多条追信息乱序与未合并问题）；\n  2. **发布任务 & 移交 Owner 首屏运行中 Bot 优先复用 + `+` 启动新 Handler 按钮块**（后端支持 `targetTerminalId` 精准复用及借用常驻 Handler 按 `(name, sourceWorkspace, effectiveCwd)` 复用，解决借用 `supervisor` 重复启动）；\n  3. **Team Trace Tree + 回收终端后保留已完成轨迹**（持久化轻量会话定位指针，`hc rm` 及重启后仍可展开回看已完成 Worker/Team 的完整执行树）；\n  4. **3 项前端 UI 精修**（追信息框去掉底行 Enter 提示并移至按钮 hover、侧栏左上去掉 `board` tag、TerminalDrawer 将 `labels` 条收进顶部信息图标 hover 浮层）。\n\n完成后经四门禁、真实 Chrome 截图校验与双轴审查后第一时间回报。"
+          },
+          {
+            "at": "2026-12-30T15:41:05.143Z",
+            "kind": "message_user",
+            "role": "user",
+            "ref": "ev-myaay8s7-30ff94",
+            "text": "信息投递还有过期时间吗"
+          },
+          {
+            "at": "2026-12-30T15:42:16.436Z",
+            "kind": "message_owner",
+            "role": "owner",
+            "ref": "ev-myaazrsk-b7edb2",
+            "text": "**是的，目前确实被硬编码了 10 分钟超时！** 刚查了源码（`packages/hc/src/terminal-delivery.ts:44`）：\n- `const DEFAULT_TIMEOUT = 10 * 60_000`（10 分钟）；\n- 一旦目标 Owner 正在跑一个超过 10 分钟的长轮次（或终端草稿区停留超过 10 分钟），后台投递 holder 到点就会直接放弃退出，把用户跟进标成 `投递失败 · retryable: Terminal delivery deadline elapsed before sending`，之后就再也不会补发。\n\n这在长任务场景下明显不合理——**只要目标 Owner 终端依然 `live`、任务未移交且未结单，用户的持久化跟进就不该因为等了 10 分钟就作废**。\n\n趁在途的赛道 B（`<terminal>`，正在改 Per-Target FIFO 串行投递队列与同任务合并）还在施工中，我已**顺手把这项修复一并补给 `<terminal>`**：\n- 只要目标 Owner 终端存活且仍为当前有效 epoch，待投递的 Task 跟进不再受 10 分钟短超时放弃限制，等目标一空闲即按序合并送达（同时严守单次 `hc send` 有界超时与 `unknown` 状态绝不盲目重放的红线）；\n- 仅在目标真正离线/退出、移交或结单时才终止本次投递并按规则处理。"
+          },
+          {
+            "at": "2026-12-30T15:43:41.155Z",
+            "kind": "message_user",
+            "role": "user",
+            "ref": "ev-myab1l5u-753f0f",
+            "text": "能不能做到 pi-durable 那种程度？"
+          },
+          {
+            "at": "2026-12-30T15:44:27.694Z",
+            "kind": "message_owner",
+            "role": "owner",
+            "ref": "ev-myab2l2m-ef5cd5",
+            "text": "**在「消息投递、任务编排、跨重启恢复」层面，完全可以做到 `pi-durable` 那个级别；在「单次 Turn 内某个 tool call 断点」层面，则受限于外部编码 CLI 自身的会话持久化粒度。**\n\n逐层对照一下最清楚：\n\n| `pi-durable` 核心能力 | `herdr-bots` + `@herdr-bots/board` 能做到的程度 |\n| --- | --- |\n| **1. Durable Inbox / Outbox（永不丢消息、不过期）** | **✅ 100% 可做到**。把投递从现在的“短命 10 分钟孤立 holder 进程”升级为 `board.db`（`node:sqlite` WAL）里的持久化 `delivery_queue`：消息入库即持久，按目标终端严格 FIFO 驱动、同任务自动合并，**绝不因等 10 分钟作废**；Board 崩溃重启后自动从库里接续未完成队列。 |\n| **2. 崩溃恢复与自动续跑（Crash Recovery + Heartbeat）** | **✅ 100% 可做到**。Task、Epoch、Worker 指针、Ack、Outbox 队列同在一个 SQLite 事务里；Board 随时 `kill -9` 重启后不丢状态，发现 Owner 进程挂掉时自动按 `--continue`/`--resume` 拉起恢复并续投未送达消息。 |\n| **3. 副作用防重放（Replay Safety）** | **✅ 基本同级，可继续强化**。投递侧已有 `queued`/`retryable`/`unknown` 发送边界（过边界绝不盲目重放）；工具侧已有 `ro`/`rw` 权限声明，后续也可加幂等标记。 |\n| **4. 单次 Turn 内单个 Tool Call 级精确续跑** | **⚠️ 天然层级差异（诚实说明）**。`pi-durable` 自己接管了单 Agent 内部的 LLM + Tool 循环；而 `herdr-bots` 是驱动 Pi / Codex / AGY 外部进程的上层编排 Harness。Pi 本身把每步实时追加落盘 `.jsonl`，配合 `--continue` 已接近步级恢复；Codex / AGY 则取决于其各自 `--resume` 的恢复粒度（除非未来让 Pi 直接跑在 `pi-durable` 上作为单个 Worker 节点）。 |\n\n### 最顺理成章的演进路径\n前面已经规划的 **`board.db`（`node:sqlite` WAL）** 恰好就是实现 `herdr-bots` 版 `pi-durable` 的核心底座：\n- **当前在途赛道 B（`<terminal>`）**：先把 Per-Target FIFO 串行投递、同任务合并、取消活终端 10 分钟硬过期落地；\n- **紧接着的 `board.db`（SQLite）迭代**：直接引入持久化 `delivery_queue` 表 + Board 内置常驻 Durable Dispatcher，把“投递状态、Task 状态、Ask 答复、跨重启自动续投”全部放进同一个 SQLite 事务——到这一步，编排与消息层就真正达到 `pi-durable` 级的可靠性了。"
+          }
+        ],
+        "timelineTruncation": {
+          "cutoff": "2026-12-30T15:46:03.227Z",
+          "totalEligible": 66,
+          "included": 12,
+          "omitted": 54,
+          "truncated": true,
+          "maxEvents": 12,
+          "maxCharsPerEvent": 5200,
+          "maxTotalChars": 18000
+        },
+        "attachments": []
+      },
+      "groundTruth": {
+        "ruling": "ok, 本仓库有限保证 bots board 的功能，hc/coding-agent-cli 这些不强求，",
+        "summary": "确立可靠性边界：本仓库只对 @herdr-bots/bots 与 @herdr-bots/board 层做强保证（包括消除活终端 10 分钟投递硬过期与持久化队列方向），不越界强求 hc 或外部 coding-agent CLI 的单步续跑能力。",
+        "principles": [
+          "bounded-reliability-scope",
+          "durable-delivery-for-live-owner",
+          "no-over-promise-on-cli-internals"
         ]
       }
     }
