@@ -8,7 +8,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { emptyTranscript } from "@herdr-bots/bots/types";
 import { readTask } from "@herdr-bots/collab/storage";
-import { readBoardServerInfo } from "@herdr-bots/board/store";
+import { readBoardServerInfo } from "@herdr-bots/board/client/discovery";
 import { createSessionProvider, initBot } from "@herdr-bots/board/runner";
 import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
 import { attachTestEnv, fixture, onBoardCleanup, request, startController, waitFor } from "./support/board-server.ts";

@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { existsSync, statSync } from "node:fs";
-import { collectWorkspaceCatalog } from "../store/catalog.js";
+import { collectWorkspaceCatalog } from "../runner/catalog.js";
 import { scanTaskHandlers } from "@herdr-bots/collab/task-handlers";
 import { withResidentInstances } from "@herdr-bots/collab/task-residents";
 import { scanTaskHandlerBots } from "../config/handlers.js";

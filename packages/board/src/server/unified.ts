@@ -3,7 +3,7 @@ import {
   type HcEventNotification, type HcEventSnapshot,
 } from "@herdr-bots/hc";
 import { hcAvailable, hcGetTerminal, hcRun } from "@herdr-bots/hc/cli";
-import { isRecord } from "../store/index.js";
+import { isRecord } from "@herdr-bots/protocol";
 import { parseBoundedQueryInt, terminalDimensions } from "./terminal-view.js";
 import { sendJson, SSE_HEADERS } from "./http.js";
 import type { ServerResponse } from "node:http";

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { isPidAlive } from "@herdr-bots/collab/io";
-import { baseUrlFor, readBoardServerInfo } from "@herdr-bots/board/store";
+import { baseUrlFor, readBoardServerInfo } from "@herdr-bots/board/client/discovery";
 import { foregroundLaunchArgs } from "./support/board-server.ts";
 import { createBoardServer } from "@herdr-bots/board/server";
 import { startBoardBackground, stopBoard } from "@herdr-bots/board/lifecycle";

@@ -1,6 +1,7 @@
 import { isInsideDir } from "@herdr-bots/collab/paths";
+import { normalizedStatus } from "@herdr-bots/collab/liveness-state";
 import type { BoardTerminalGroup, BoardTerminalView } from "@herdr-bots/protocol/terminal-types";
-import { isRecord } from "../store/index.js";
+import { isRecord } from "@herdr-bots/protocol";
 
 export function parseDimension(value: unknown): number | null {
   const numeric = typeof value === "number" ? value : typeof value === "string" && value.trim() ? Number(value) : NaN;
@@ -25,14 +26,6 @@ export function terminalDimensions(raw: Record<string, unknown>, detail: Record<
     cols: parseDimension(detail?.cols) ?? parseDimension(raw.cols),
     rows: parseDimension(detail?.rows) ?? parseDimension(raw.rows),
   };
-}
-
-export function normalizedStatus(raw: Record<string, unknown>, detail: Record<string, unknown> | null): string | null {
-  if (typeof raw.status === "string") return raw.status;
-  if (isRecord(raw.status) && typeof raw.status.state === "string") return raw.status.state;
-  if (detail && isRecord(detail.status) && typeof detail.status.state === "string") return detail.status.state;
-  if (detail && typeof detail.status === "string") return detail.status;
-  return null;
 }
 
 export function classifyTerminal(

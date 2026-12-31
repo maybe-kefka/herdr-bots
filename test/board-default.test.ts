@@ -9,7 +9,7 @@ import {
   buildLaunchPlan, executeLaunchPlan, initBot, setupHome,
 } from "@herdr-bots/board/runner";
 import { isTopLevelLaunch } from "@herdr-bots/bots/runner";
-import { readBoardServerInfo } from "@herdr-bots/board/store";
+import { readBoardServerInfo } from "@herdr-bots/board/client/discovery";
 import { createBoardServer } from "@herdr-bots/board/server";
 import { startBoardBackground, stopBoard } from "@herdr-bots/board/lifecycle";
 import { installFakeHc } from "./support/fake-hc.mjs";

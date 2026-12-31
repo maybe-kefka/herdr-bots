@@ -1,6 +1,8 @@
 // 看板后台启动与复用（hc 后台终端或 detached 进程）。
 import { spawn } from "node:child_process";
-import { BOARD_TERMINAL_NAME, discoverBoardSync, findBoardHcTerminal, isRecord, postBoardJsonSync, probeBoardHealthSync, readBoardServerInfo, type BoardServerInfo } from "../store/index.js";
+import { isRecord } from "@herdr-bots/protocol";
+import { discoverBoardSync, findBoardHcTerminal, postBoardJsonSync, probeBoardHealthSync, readBoardServerInfo } from "../client/discovery.js";
+import { BOARD_TERMINAL_NAME, type BoardServerInfo } from "../client/types.js";
 import { hcAvailable, hcRun, type HcExecOptions } from "@herdr-bots/hc/cli";
 import { runtimeEntries } from "../config/runtime-entries.js";
 import { discoveryOptions, lifecycleSnapshotSync, resolveBoardOptions, sleepSync, type ResolvedBoardOptions } from "./helpers.js";

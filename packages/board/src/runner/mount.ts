@@ -3,7 +3,8 @@ import { spawnSync } from "node:child_process";
 import type { LaunchPlan } from "../types.js";
 import { parseHcRunAddress } from "@herdr-bots/bots/runner";
 import { hcGetTerminal, hcRun } from "@herdr-bots/hc/cli";
-import { boardPreviewFromDiscovery, type BoardBridge, type BoardServerInfo } from "../store/board-client.js";
+import { boardPreviewFromDiscovery, type BoardBridge } from "../client/board-client.js";
+import type { BoardServerInfo } from "../client/types.js";
 import { backgroundCommand, buildAgentHcRunArgs } from "./agent-args.js";
 
 function terminalExitCode(detail: Record<string, unknown> | null): number | null {

@@ -1,9 +1,9 @@
 import { answerBoardItemEntry, listBoardItems, readBoardItem } from "@herdr-bots/collab/asks";
 import { tryDeliverBoardItem } from "@herdr-bots/collab/delivery";
-import {
-  baseUrlFor, boardWebEnabled, discoverBoard, postBoardJson, tokenUrlFor,
-  type BoardItem, type BoardServerInfo,
-} from "../store/index.js";
+import type { BoardItem } from "@herdr-bots/protocol";
+import { baseUrlFor, discoverBoard, postBoardJson, tokenUrlFor } from "../client/discovery.js";
+import { boardWebEnabled } from "../client/health.js";
+import type { BoardServerInfo } from "../client/types.js";
 import { runtimeEntries } from "../config/runtime-entries.js";
 import type { BoardTerminalView } from "@herdr-bots/protocol/terminal-types";
 import { resolveBoardSettings } from "../config/board-config.js";

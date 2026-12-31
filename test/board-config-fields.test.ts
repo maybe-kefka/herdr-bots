@@ -7,7 +7,7 @@ import test, { type TestContext } from "node:test";
 import {
   loadConfig, resolveBoardConfig, resolveBoardHost, resolveBoardSettings, resolveSettings,
 } from "@herdr-bots/board/config";
-import { baseUrlFor, discoverBoard, tokenUrlFor } from "@herdr-bots/board/store";
+import { baseUrlFor, discoverBoard, tokenUrlFor } from "@herdr-bots/board/client/discovery";
 import { createBoardServer } from "@herdr-bots/board/server";
 import { buildLaunchPlan, initBot, setupHome } from "@herdr-bots/board/runner";
 import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";

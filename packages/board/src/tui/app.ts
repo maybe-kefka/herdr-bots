@@ -1,6 +1,6 @@
 // 轻量 Board TUI 应用基类：状态、收件箱表单与操作。
 import { type Component, type Focusable, type OverlayHandle, type TuiHost } from "./pi-tui.js";
-import type { BoardField, BoardItem } from "../store/index.js";
+import type { BoardField, BoardItem } from "@herdr-bots/protocol";
 import type { BoardTerminalView } from "@herdr-bots/protocol/terminal-types";
 import type { BoardTuiDataSource, TuiConnectionState } from "./data.js";
 import {

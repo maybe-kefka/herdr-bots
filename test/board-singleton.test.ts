@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { readBoardServerInfo } from "@herdr-bots/board/store";
+import { readBoardServerInfo } from "@herdr-bots/board/client/discovery";
 import { readBoardItem } from "@herdr-bots/collab/asks";
 import { buildLaunchPlan, executeLaunchPlan, initBot, setupHome } from "@herdr-bots/board/runner";
 import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";

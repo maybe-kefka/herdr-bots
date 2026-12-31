@@ -611,9 +611,12 @@ test("executor failures return sanitized errors without refreshing terminals", a
 
 test("launch service keeps shell disabled and executes the supplied entry", () => {
   const service = readFileSync(join(BOARD_SERVER_SOURCE, "launch-service.ts"), "utf8");
-  assert.match(service, /execFile\(process\.execPath,\s*\[command\.entry,\s*\.\.\.command\.args\]/);
-  assert.match(service, /shell:\s*false/);
-  assert.equal(/\bexec\b|\bspawn\b|shell:\s*true/.test(service.replace(/execFile/g, "")), false);
+  const executor = readFileSync(join(PACKAGE_ROOT, "packages", "board", "src", "runner", "exec-command.ts"), "utf8");
+  assert.match(service, /defaultCommandExecutor\(command,\s*\(\)\s*=>\s*"command failed"\)/);
+  assert.match(executor, /execFile\(process\.execPath,\s*\[command\.entry,\s*\.\.\.command\.args\]/);
+  assert.match(executor, /shell:\s*false/);
+  assert.equal(/\bexec\(|\bspawn\(|shell:\s*true/.test(service), false);
+  assert.equal(/\bexec\(|\bspawn\(|shell:\s*true/.test(executor.replace(/execFile/g, "")), false);
 });
 
 test("pure launch parsers enforce trees and never surface credentials", () => {

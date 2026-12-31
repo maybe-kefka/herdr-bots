@@ -1,5 +1,6 @@
 import { once } from "node:events";
-import { postBoardJson, probeBoardHealth, readBoardServerInfo, type BoardServerInfo } from "../store/index.js";
+import { postBoardJson, probeBoardHealth, readBoardServerInfo } from "../client/discovery.js";
+import type { BoardServerInfo } from "../client/types.js";
 import { sleep } from "./helpers.js";
 import type { BoardTui } from "../tui/index.js";
 

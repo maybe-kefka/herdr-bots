@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { boardPaths, canonicalizeFiles } from "@herdr-bots/collab/paths";
 import { answersFromPairs, parseFieldSpec, validateAnswers, validateFields } from "@herdr-bots/protocol/fields";
-import { tokenUrlFor } from "@herdr-bots/board/store";
+import { tokenUrlFor } from "@herdr-bots/board/client/discovery";
 import { tryDeliverBoardItem } from "@herdr-bots/collab/delivery";
 import { runtimeEntries } from "@herdr-bots/board/config";
 import { createBoardItem, formatBoardReply, readBoardItem, saveBoardAnswers } from "@herdr-bots/collab/asks";

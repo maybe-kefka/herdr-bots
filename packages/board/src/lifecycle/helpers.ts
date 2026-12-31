@@ -1,6 +1,9 @@
 // 看板生命周期通用选项解析与健康快照辅助。
-import { boardWebEnabled, isRecord, postBoardJsonSync, type BoardServerInfo } from "../store/index.js";
-import type { BoardDiscoveryOptions } from "../store/discovery.js";
+import { isRecord } from "@herdr-bots/protocol";
+import { postBoardJsonSync } from "../client/discovery.js";
+import { boardWebEnabled } from "../client/health.js";
+import type { BoardDiscoveryOptions } from "../client/discovery.js";
+import type { BoardServerInfo } from "../client/types.js";
 import { readBoardOrigin } from "../config/board-address.js";
 import { resolveBoardSettings } from "../config/board-config.js";
 import type { BoardStartOptions } from "./types.js";
@@ -62,4 +65,4 @@ export function lifecycleSnapshotSync(info: BoardServerInfo): { webEnabled?: boo
   return response.ok ? lifecycleFromHealth(response.data) : { activeSessions: 0 };
 }
 
-export { resolveBoardTarget } from "../store/board-client.js";
+export { resolveBoardTarget } from "../client/board-client.js";

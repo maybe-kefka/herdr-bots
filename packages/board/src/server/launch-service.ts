@@ -1,11 +1,10 @@
-import { execFile } from "node:child_process";
 import { realpathSync, statSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
 import { isInsideDir } from "@herdr-bots/collab/paths";
-import {
-  catalogCliEnv, collectWorkspaceCatalog, isRecord,
-  type BoardCatalogExecutor,
-} from "../store/index.js";
+import { isRecord } from "@herdr-bots/protocol";
+import { catalogCliEnv } from "../runner/cli-env.js";
+import { collectWorkspaceCatalog, type BoardCatalogExecutor } from "../runner/catalog.js";
+import { defaultCommandExecutor } from "../runner/exec-command.js";
 import type { QuickLaunchPreviewResult, QuickLaunchReceipt } from "@herdr-bots/protocol/launch";
 import { isTaskId } from "@herdr-bots/protocol/tasks";
 
@@ -253,27 +252,8 @@ export function launchTimeoutMs(phase: LaunchPhase): number {
   return phase === "preview" ? PREVIEW_TIMEOUT_MS : LAUNCH_TIMEOUT_MS;
 }
 
-export const defaultLaunchExecutor: BoardLaunchExecutor = (command) => {
-  return new Promise<BoardLaunchCommandResult>((resolvePromise) => {
-    execFile(process.execPath, [command.entry, ...command.args], {
-      cwd: command.cwd,
-      env: command.env,
-      timeout: command.timeoutMs,
-      encoding: "utf8",
-      maxBuffer: 4 * 1024 * 1024,
-      shell: false,
-      windowsHide: true,
-    }, (error, stdout, stderr) => {
-      const numericCode = error && typeof error.code === "number" ? error.code : null;
-      resolvePromise({
-        status: error ? numericCode : 0,
-        stdout: typeof stdout === "string" ? stdout : "",
-        stderr: typeof stderr === "string" ? stderr : "",
-        ...(error && numericCode === null ? { error: "command failed" } : {}),
-      });
-    });
-  });
-};
+export const defaultLaunchExecutor: BoardLaunchExecutor = command =>
+  defaultCommandExecutor(command, () => "command failed");
 
 function safeString(value: unknown): string | null {
   return typeof value === "string" && value.trim() ? value : null;

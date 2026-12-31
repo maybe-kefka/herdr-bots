@@ -16,6 +16,30 @@
       "types": "./dist/client/paths.d.ts",
       "import": "./dist/client/paths.js"
     },
+    "./client/board-client": {
+      "types": "./dist/client/board-client.d.ts",
+      "import": "./dist/client/board-client.js"
+    },
+    "./client/command-board": {
+      "types": "./dist/client/command-board.d.ts",
+      "import": "./dist/client/command-board.js"
+    },
+    "./client/discovery": {
+      "types": "./dist/client/discovery.d.ts",
+      "import": "./dist/client/discovery.js"
+    },
+    "./client/health": {
+      "types": "./dist/client/health.d.ts",
+      "import": "./dist/client/health.js"
+    },
+    "./client/io": {
+      "types": "./dist/client/io.d.ts",
+      "import": "./dist/client/io.js"
+    },
+    "./client/types": {
+      "types": "./dist/client/types.d.ts",
+      "import": "./dist/client/types.js"
+    },
     "./config": {
       "types": "./dist/config/index.d.ts",
       "import": "./dist/config/index.js"
@@ -28,13 +52,25 @@
       "types": "./dist/runner/index.d.ts",
       "import": "./dist/runner/index.js"
     },
+    "./runner/catalog": {
+      "types": "./dist/runner/catalog.d.ts",
+      "import": "./dist/runner/catalog.js"
+    },
+    "./runner/cli-env": {
+      "types": "./dist/runner/cli-env.d.ts",
+      "import": "./dist/runner/cli-env.js"
+    },
+    "./runner/owner-launch": {
+      "types": "./dist/runner/owner-launch.d.ts",
+      "import": "./dist/runner/owner-launch.js"
+    },
+    "./runner/task-ports": {
+      "types": "./dist/runner/task-ports.d.ts",
+      "import": "./dist/runner/task-ports.js"
+    },
     "./server": {
       "types": "./dist/server/index.d.ts",
       "import": "./dist/server/index.js"
-    },
-    "./store": {
-      "types": "./dist/store/index.d.ts",
-      "import": "./dist/store/index.js"
     },
     "./tui": {
       "types": "./dist/tui/index.d.ts",
@@ -56,14 +92,6 @@
       "types": "./dist/server/liveness.d.ts",
       "import": "./dist/server/liveness.js"
     },
-    "./server/liveness-owner": {
-      "types": "./dist/server/liveness-owner.d.ts",
-      "import": "./dist/server/liveness-owner.js"
-    },
-    "./server/liveness-state": {
-      "types": "./dist/server/liveness-state.d.ts",
-      "import": "./dist/server/liveness-state.js"
-    },
     "./server/terminal-batch": {
       "types": "./dist/server/terminal-batch.d.ts",
       "import": "./dist/server/terminal-batch.js"
@@ -72,18 +100,6 @@
       "types": "./dist/server/terminal-batch-adapter.d.ts",
       "import": "./dist/server/terminal-batch-adapter.js"
     },
-    "./store/board-client": {
-      "types": "./dist/store/board-client.d.ts",
-      "import": "./dist/store/board-client.js"
-    },
-    "./store/command-board": {
-      "types": "./dist/store/command-board.d.ts",
-      "import": "./dist/store/command-board.js"
-    },
-    "./store/transcript": {
-      "types": "./dist/store/transcript.d.ts",
-      "import": "./dist/store/transcript.js"
-    },
     "./tui/data": {
       "types": "./dist/tui/data.d.ts",
       "import": "./dist/tui/data.js"
@@ -91,6 +107,14 @@
     "./tui/state": {
       "types": "./dist/tui/state.d.ts",
       "import": "./dist/tui/state.js"
+    },
+    "./server/assets": {
+      "types": "./dist/server/assets.d.ts",
+      "import": "./dist/server/assets.js"
+    },
+    "./server/liveness-ports": {
+      "types": "./dist/server/liveness-ports.d.ts",
+      "import": "./dist/server/liveness-ports.js"
     }
   },
   "dependencies": {

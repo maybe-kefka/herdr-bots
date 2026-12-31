@@ -10,7 +10,7 @@ import { createSessionProvider } from "@herdr-bots/board/runner";
 import { enqueueDelivery } from "@herdr-bots/collab/queue";
 import { listTasks, readTask } from "@herdr-bots/collab/storage";
 import { createTaskEntry, followupTaskEntry, handoffTaskEntry } from "@herdr-bots/collab/task-service";
-import { boardTaskPorts } from "@herdr-bots/board/store";
+import { boardTaskPorts } from "@herdr-bots/board/runner/task-ports";
 import { publishDeliveries } from "@herdr-bots/collab/delivery";
 import { runtimeEntries } from "@herdr-bots/board/config";
 import { answerBoardItemEntry, createTaskAskEntry } from "@herdr-bots/collab/asks";

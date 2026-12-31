@@ -8,7 +8,7 @@ import { hcBackgroundArgs } from "@herdr-bots/board/lifecycle";
 import { createBoardServer } from "@herdr-bots/board/server";
 import { addArtifact } from "@herdr-bots/collab/artifacts";
 import { createBoardItem } from "@herdr-bots/collab/asks";
-import { readBoardServerInfo } from "@herdr-bots/board/store";
+import { readBoardServerInfo } from "@herdr-bots/board/client/discovery";
 import { resolveBoardTuiSource } from "@herdr-bots/board/tui/data";
 
 function workspace(t) {

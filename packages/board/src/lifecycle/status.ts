@@ -1,10 +1,12 @@
-import { discoverBoard, findBoardHcTerminal, isRecord, postBoardJson, tokenUrlFor, type BoardServerInfo } from "../store/index.js";
+import { isRecord } from "@herdr-bots/protocol";
+import { discoverBoard, findBoardHcTerminal, postBoardJson, tokenUrlFor } from "../client/discovery.js";
+import type { BoardServerInfo } from "../client/types.js";
 import type { BoardStartOptions, BoardStatusReport } from "./types.js";
 import { discoveryOptions, lifecycleFromHealth, resolveBoardOptions } from "./helpers.js";
 
 export {
   acquireBoardSessionSync, releaseBoardSessionSync, registerBoardWorkspace, registerBoardWorkspaceSync,
-} from "../store/board-client.js";
+} from "../client/board-client.js";
 
 export function runningReport(
   info: BoardServerInfo,

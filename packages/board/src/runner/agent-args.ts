@@ -1,7 +1,7 @@
 import {
   backgroundCommand as background, buildAgentHcRunArgs as runArgs, type LaunchPlanOptions as CoreOptions,
 } from "@herdr-bots/bots/runner";
-import type { BoardBridge } from "../store/board-client.js";
+import type { BoardBridge } from "../client/board-client.js";
 import { bindRuntime } from "../config/runtime-entries.js";
 import type { LaunchPlan } from "../types.js";
 

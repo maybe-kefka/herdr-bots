@@ -7,12 +7,12 @@ import {
 } from "@herdr-bots/collab/asks";
 import { tryDeliverBoardItem } from "@herdr-bots/collab/delivery";
 import { runtimeEntries } from "../config/runtime-entries.js";
-import type { BoardItem } from "../store/types.js";
+import type { BoardItem } from "@herdr-bots/protocol";
 import { optionalStringField, parseAskBody, requireLocalCommand } from "./command-input.js";
 import { nowIso, readJsonBody, sendJson, SSE_HEADERS } from "./http.js";
 import { BoardServerLaunchRoutes } from "./routes-launch.js";
 import type { BoardSessionLease } from "./types.js";
-import { DEFAULT_LIVENESS_CHECK_INTERVAL_MS, DEFAULT_LIVENESS_IDLE_DEBOUNCE_MS } from "./liveness.js";
+import { DEFAULT_LIVENESS_CHECK_INTERVAL_MS, DEFAULT_LIVENESS_IDLE_DEBOUNCE_MS } from "@herdr-bots/collab/liveness";
 import { browseWorkspaceDirectory } from "./workspace-browse.js";
 
 // 看板工作区、卡片、生命周期与 SSE 事件路由。

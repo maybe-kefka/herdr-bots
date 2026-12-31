@@ -99,6 +99,78 @@
     "./task-residents": {
       "types": "./dist/registry/residents.d.ts",
       "import": "./dist/registry/residents.js"
+    },
+    "./liveness-state": {
+      "types": "./dist/execution/liveness-state.d.ts",
+      "import": "./dist/execution/liveness-state.js"
+    },
+    "./liveness-run": {
+      "types": "./dist/execution/liveness-run.d.ts",
+      "import": "./dist/execution/liveness-run.js"
+    },
+    "./liveness": {
+      "types": "./dist/application/liveness.d.ts",
+      "import": "./dist/application/liveness.js"
+    },
+    "./liveness-owner": {
+      "types": "./dist/application/liveness-owner.d.ts",
+      "import": "./dist/application/liveness-owner.js"
+    },
+    "./liveness-ports": {
+      "types": "./dist/application/liveness-ports.d.ts",
+      "import": "./dist/application/liveness-ports.js"
+    },
+    "./evidence": {
+      "types": "./dist/execution/evidence.d.ts",
+      "import": "./dist/execution/evidence.js"
+    },
+    "./launch-evidence": {
+      "types": "./dist/adapters/launch-evidence.d.ts",
+      "import": "./dist/adapters/launch-evidence.js"
+    },
+    "./batch-proof": {
+      "types": "./dist/execution/batch-proof.d.ts",
+      "import": "./dist/execution/batch-proof.js"
+    },
+    "./public-transcript": {
+      "types": "./dist/execution/public-transcript.d.ts",
+      "import": "./dist/execution/public-transcript.js"
+    },
+    "./resident-segments": {
+      "types": "./dist/execution/resident-segments.d.ts",
+      "import": "./dist/execution/resident-segments.js"
+    },
+    "./transcript": {
+      "types": "./dist/application/transcript.d.ts",
+      "import": "./dist/application/transcript.js"
+    },
+    "./active-work": {
+      "types": "./dist/application/active-work.d.ts",
+      "import": "./dist/application/active-work.js"
+    },
+    "./task-activity": {
+      "types": "./dist/application/task-activity.d.ts",
+      "import": "./dist/application/task-activity.js"
+    },
+    "./task-reconciliation": {
+      "types": "./dist/application/task-reconciliation.d.ts",
+      "import": "./dist/application/task-reconciliation.js"
+    },
+    "./task-dispatch": {
+      "types": "./dist/application/task-dispatch.d.ts",
+      "import": "./dist/application/task-dispatch.js"
+    },
+    "./worker-reply": {
+      "types": "./dist/application/worker-reply.d.ts",
+      "import": "./dist/application/worker-reply.js"
+    },
+    "./worker-delivery": {
+      "types": "./dist/application/worker-delivery.d.ts",
+      "import": "./dist/application/worker-delivery.js"
+    },
+    "./worker-close": {
+      "types": "./dist/application/worker-close.d.ts",
+      "import": "./dist/application/worker-close.js"
     }
   },
   "dependencies": {

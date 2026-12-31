@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
-import { readBoardServerInfo } from "@herdr-bots/board/store";
+import { readBoardServerInfo } from "@herdr-bots/board/client/discovery";
 import { stopBoard } from "@herdr-bots/board/lifecycle";
 import { installFakeHc, type FakeHcTerminal } from "./support/fake-hc.mjs";
 

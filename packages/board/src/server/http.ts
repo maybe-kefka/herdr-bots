@@ -1,6 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { isRecord } from "../store/index.js";
+import { isRecord } from "@herdr-bots/protocol";
 import type { BoardAssetName } from "./build-snapshot.js";
 
 export function nowIso(): string {

@@ -11,7 +11,7 @@ import { currentTaskOwner } from "@herdr-bots/protocol/tasks";
 import { readTask, writeTask } from "@herdr-bots/collab/storage";
 import { followupTaskEntry, handoffTaskEntry } from "@herdr-bots/collab/task-service";
 import { taskPromptText } from "@herdr-bots/collab/task-launch";
-import { boardTaskPorts } from "@herdr-bots/board/store";
+import { boardTaskPorts } from "@herdr-bots/board/runner/task-ports";
 import { answerBoardItemEntry, createTaskAskEntry } from "@herdr-bots/collab/asks";
 import { canDeliverTaskEvent, prepareFollowups } from "@herdr-bots/collab/task-delivery";
 import { resolveTaskActor } from "@herdr-bots/collab/permissions";

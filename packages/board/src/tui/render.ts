@@ -1,6 +1,6 @@
 // 轻量 Board TUI 渲染与按键分发。
 import { Key, matchesKey } from "./pi-tui.js";
-import type { BoardItem } from "../store/index.js";
+import type { BoardItem } from "@herdr-bots/protocol";
 import {
   baseName, countScopeStatus, cycleInboxFilter, cycleScope, deliveryStatusOf, fieldValue,
   formatAnswerDisplay, formatSessionSummary, formatValuePreview, inboxFilterLabel,

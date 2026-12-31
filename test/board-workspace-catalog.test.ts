@@ -6,7 +6,7 @@ import test, { type TestContext } from "node:test";
 import { createBoardServer, type BoardServerController, type CreateBoardServerOptions } from "@herdr-bots/board/server";
 import { initBot, setupHome } from "@herdr-bots/board/runner";
 
-import { collectWorkspaceCatalog } from "@herdr-bots/board/store";
+import { collectWorkspaceCatalog } from "@herdr-bots/board/runner/catalog";
 
 interface CatalogBotRow {
   name: string;

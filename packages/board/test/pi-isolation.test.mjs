@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { createSessionProvider } from "@herdr-bots/board/runner";
-import { TranscriptStore } from "@herdr-bots/board/store";
+import { TranscriptStore } from "@herdr-bots/collab/transcript";
 import { runtimeEntries, runtimeEntriesFor, withRuntimeEntries } from "@herdr-bots/board/config";
 import { emptyTranscript, readSessionFile, readSessionHead } from "@herdr-bots/bots/observability";
 

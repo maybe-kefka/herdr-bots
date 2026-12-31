@@ -1,18 +1,19 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createServer } from "node:http";
 import { mkdirSync, readFileSync, rmSync } from "node:fs";
-import { atomicWriteJson, baseUrlFor, isRecord, readBoardServerInfo } from "../store/index.js";
+import { atomicWriteJson } from "../client/io.js";
+import { baseUrlFor, readBoardServerInfo } from "../client/discovery.js";
+import { isRecord } from "@herdr-bots/protocol";
 import { HcFramedClient, type HcEventNotification, type HcEventSnapshot } from "@herdr-bots/hc";
 import { handlePreflight, sendJson, sendText, serveAsset, tokenEquals } from "./http.js";
 import { keepBoardWalOpen } from "@herdr-bots/collab/maintenance";
 import { readBoardOrigin } from "../config/board-address.js";
-import { DEFAULT_OWNER_IDLE_DEBOUNCE_MS } from "./liveness-owner.js";
+import { DEFAULT_OWNER_IDLE_DEBOUNCE_MS } from "@herdr-bots/collab/liveness-owner";
 import { BoardServerTerminalStreamRoutes } from "./routes-stream.js";
 import type { BoardServerController, CreateBoardServerOptions } from "./types.js";
-import type { BoardServerInfo } from "../store/types.js";
-import {
-  BoardLivenessEngine, DEFAULT_LIVENESS_CHECK_INTERVAL_MS, DEFAULT_LIVENESS_IDLE_DEBOUNCE_MS,
-} from "./liveness.js";
+import type { BoardServerInfo } from "../client/types.js";
+import { DEFAULT_LIVENESS_CHECK_INTERVAL_MS, DEFAULT_LIVENESS_IDLE_DEBOUNCE_MS } from "@herdr-bots/collab/liveness";
+import { BoardLivenessEngine } from "./liveness.js";
 
 function durationOption(value: number | undefined, fallback: number, minimum: number): number {
   if (value === undefined || !Number.isFinite(value)) return fallback;

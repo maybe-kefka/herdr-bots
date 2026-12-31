@@ -1,6 +1,6 @@
 import { HcRequestError, HcRpcError } from "@herdr-bots/hc";
 import { hcAvailable, hcRun, type HcExecOptions, inferHcErrorKind, parseHcCliResult } from "@herdr-bots/hc/cli";
-import { isRecord } from "../store/index.js";
+import { isRecord } from "@herdr-bots/protocol";
 import {
   BatchTerminalError,
   toBatchTerminalRecord,

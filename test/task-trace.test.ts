@@ -1,12 +1,41 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { recordTaskWorkerReply } from "@herdr-bots/collab/task-workers";
 import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import test from "node:test";
+import { piObservability } from "@herdr-bots/bots/observability";
 import { createSessionProvider } from "@herdr-bots/board/runner";
+import { traceNode } from "@herdr-bots/collab/launch-evidence";
 import { readTask } from "@herdr-bots/collab/storage";
 import { attachTestEnv, createController, fixture, request, startController, waitFor } from "./support/board-server.ts";
 import { installFakeHc } from "./support/fake-hc.mjs";
 import { seedTaskTrace } from "./support/task-trace.ts";
+
+test("traceNode verifies launch evidence through the injected launcher entry and adapter matcher", t => {
+  const { root, home } = fixture(t);
+  const launchId = randomUUID();
+  const launcherEntry = join(root, "trusted", "launcher.mjs");
+  const sessionDir = join(home, "sessions");
+  const raw = {
+    address: "t-evidence", state: "live", cwd: home, created_ms: 123,
+    status: { app: "pi", state: "working" },
+    labels: { kind: "agent", bot: "helper", "bots.home": home, "bots.cli": "pi", "bots.launch_id": launchId },
+    argv: [process.execPath, launcherEntry, "--internal-launch-env", "{}", "pi",
+      "--session-dir", sessionDir, "--session-id", launchId],
+  };
+  const ports = { launcherEntry, adapterFor: (cli: string) => cli === "pi" ? piObservability : null };
+  const node = traceNode(raw, ports);
+  assert.equal(node?.launchId, launchId);
+  assert.equal(node?.sessionDir, sessionDir);
+  const untrusted = traceNode(raw, { ...ports, launcherEntry: join(root, "other", "launcher.mjs") });
+  assert.ok(untrusted);
+  assert.equal(untrusted.launchId, null);
+  assert.equal(untrusted.cli, null);
+  const unmatched = traceNode(raw, { ...ports, adapterFor: () => null });
+  assert.ok(unmatched);
+  assert.equal(unmatched.launchId, null);
+});
 
 test("CLI snapshots keep a live member's verified state until detail recovers or the terminal leaves", async t => {
   const { root, home } = fixture(t);

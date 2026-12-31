@@ -13,7 +13,7 @@ import { planHandoffTaskRecord } from "@herdr-bots/collab/tasks";
 import { listDeliveries } from "@herdr-bots/collab/queue";
 import { readTask, writeTask } from "@herdr-bots/collab/storage";
 import { followupTaskEntry } from "@herdr-bots/collab/task-service";
-import { boardTaskPorts } from "@herdr-bots/board/store";
+import { boardTaskPorts } from "@herdr-bots/board/runner/task-ports";
 import { tryDeliverBoardItem } from "@herdr-bots/collab/delivery";
 import { runtimeEntries } from "@herdr-bots/board/config";
 import { answerBoardItemEntry, createTaskAskEntry, listBoardItems, readBoardItem } from "@herdr-bots/collab/asks";

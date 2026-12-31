@@ -5,7 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
 import { stopBoard } from "@herdr-bots/board/lifecycle";
-import { readBoardServerInfo } from "@herdr-bots/board/store/board-client";
+import { readBoardServerInfo } from "@herdr-bots/board/client/discovery";
 import { initBot } from "@herdr-bots/board/runner";
 import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
 import { cleanEnv, fixture } from "./support/board-server.ts";

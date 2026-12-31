@@ -6,7 +6,9 @@ export type {
 export { MAX_TERMINAL_SEND_TEXT } from "./types.js";
 export type { BoardTerminalGroup, BoardTerminalSnapshot, BoardTerminalView } from "@herdr-bots/protocol/terminal-types";
 export type {
-  BoardCatalogCommand, BoardCatalogCommandResult, BoardCatalogExecutor, WorkspaceCatalog, WorkspaceCatalogBot,
-  WorkspaceCatalogIssue, WorkspaceCatalogTeam, WorkspaceCatalogTeamRole,
-} from "../store/catalog.js";
+  BoardCatalogCommand, BoardCatalogCommandResult, BoardCatalogExecutor, WorkspaceCatalog,
+} from "../runner/catalog.js";
+export type {
+  WorkspaceCatalogBot, WorkspaceCatalogIssue, WorkspaceCatalogTeam, WorkspaceCatalogTeamRole,
+} from "@herdr-bots/protocol/catalog";
 export { classifyTerminal, buildTerminalView } from "./terminal-view.js";

@@ -6,8 +6,9 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import test, { type TestContext } from "node:test";
 import { pendingTerminalDeliveries, readTerminalDelivery } from "@herdr-bots/hc/delivery";
-import { OwnerNudges } from "@herdr-bots/board/server/liveness-owner";
-import { toTerminal } from "@herdr-bots/board/server/liveness-state";
+import { OwnerNudges } from "@herdr-bots/collab/liveness-owner";
+import { toTerminal } from "@herdr-bots/collab/liveness-state";
+import { boardLivenessPorts } from "@herdr-bots/board/server/liveness-ports";
 import { addUserFollowup } from "@herdr-bots/collab/tasks";
 import { readTask } from "@herdr-bots/collab/storage";
 import { callJson, localFixture, startServer } from "./support/task-handoff.ts";
@@ -321,7 +322,7 @@ test("without an explicit selection a busy resident gets one digest for assignme
   }
   assert.equal(fx.sends().length, 0);
   fx.change(target, { status: "idle" });
-  const nudges = new OwnerNudges(9000, () => [fx.home]);
+  const nudges = new OwnerNudges(9000, () => [fx.home], boardLivenessPorts());
   const tick = () => nudges.tick([fx.home], {
     terminals: fx.fake.readState().terminals.map(raw => toTerminal(raw)), items: [], targets: new Set(),
   }, Date.now());

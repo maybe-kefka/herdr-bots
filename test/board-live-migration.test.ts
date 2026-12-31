@@ -8,7 +8,7 @@ import { migrateBoard } from "@herdr-bots/collab/maintenance";
 import { boardServicePaths } from "@herdr-bots/board/client/paths";
 import { boardPaths, boardTaskFile } from "@herdr-bots/collab/paths";
 import { listTasks, readTaskOrNull } from "@herdr-bots/collab/storage";
-import { atomicWriteJson } from "@herdr-bots/board/store";
+import { atomicWriteJson } from "@herdr-bots/board/client/io";
 import { removeArtifact } from "@herdr-bots/collab/artifacts";
 import { withBoardDatabase } from "./support/board-database.ts";
 import { localFixture, startServer } from "./support/task-handoff.ts";

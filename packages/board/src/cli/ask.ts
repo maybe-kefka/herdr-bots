@@ -9,9 +9,11 @@ import { taskStoreHomeFromEnv } from "@herdr-bots/collab/task-workers";
 import {
   isTaskId, parseFieldSpec, parseSpecFields, validateFields, type BoardField, type BoardItem, type TaskRecord,
 } from "@herdr-bots/protocol";
-import { boardBridge, tokenUrlFor, type BoardBridge } from "../store/board-client.js";
+import { boardBridge, type BoardBridge } from "../client/board-client.js";
 import { taskResponse } from "@herdr-bots/protocol/responses";
-import { commandRequest, commandTaskId, connectCommandBoard } from "../store/command-board.js";
+import { commandRequest, commandTaskId, connectCommandBoard } from "../client/command-board.js";
+import { tokenUrlFor } from "../client/discovery.js";
+import { offlineTaskId } from "./task-binding.js";
 import { taskActorInputFromEnv } from "../workspace/agent-env.js";
 import { parseJsonc, resolveBotsPaths } from "@herdr-bots/bots/workspace";
 import { addWorkspaceOption, workspaceHomeOpts } from "./workspace.js";
@@ -136,9 +138,14 @@ Examples:
       });
       const standalone = opts.task === false;
       if (standalone && explicit !== undefined) throw new Error("Choose either --no-task or --task-id.");
-      const taskId = explicit ?? await commandTaskId(bridge, boardInfo, {
-        home: taskHome, mode: standalone ? "standalone" : "command",
-      });
+      const mode = standalone ? "standalone" : "command";
+      const taskId = explicit ?? (boardInfo
+        ? await commandTaskId(bridge, boardInfo, {
+          actor: taskActorInputFromEnv(process.env),
+          binding: process.env.BOTS_TASK_ID?.trim(),
+          mode,
+        })
+        : offlineTaskId(taskHome, process.env, mode));
       if (standalone && taskId) throw new Error("--no-task cannot override a per-task Owner or Worker binding.");
       if (taskId !== undefined && !isTaskId(taskId)) throw new Error(`Invalid task id "${taskId}"`);
       const home = taskId ? taskHome : paths.home;

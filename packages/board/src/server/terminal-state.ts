@@ -5,18 +5,52 @@ import { join } from "node:path";
 import { HcRpcError } from "@herdr-bots/hc";
 import { hcGetTerminal, hcLocalTerminals, hcRunAsync, parseHcCliResult } from "@herdr-bots/hc/cli";
 import type { BoardTerminalSnapshot, BoardTerminalView } from "@herdr-bots/protocol/terminal-types";
-import { isRecord } from "../store/index.js";
-import type { TraceSnapshot } from "../store/task-trace.js";
-import { traceNode } from "../store/trace-session.js";
-import type { TaskTraceNode } from "@herdr-bots/protocol/tasks";
+import { isRecord } from "@herdr-bots/protocol";
+import type { TraceSnapshot } from "@herdr-bots/collab/evidence";
+import { createTaskReconciler } from "@herdr-bots/collab/task-reconciliation";
+import { boardTraceNode as traceNode } from "../runner/task-ports.js";
+import { isTaskTerminalOutputVisible, type TaskTraceNode } from "@herdr-bots/protocol/tasks";
 import { nowIso } from "./http.js";
-import { syncTaskOwnerDeliveries } from "./task-terminal-sync.js";
 import { buildTerminalView } from "./terminal-view.js";
 import { BoardServerCore } from "./core.js";
 
+const ANSI_PATTERN = /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|\x1b\\)|[@-Z\\-_])/g;
+
+async function readTerminalFailureExcerpt(terminalId: string, env: NodeJS.ProcessEnv, signal: AbortSignal): Promise<string> {
+  const res = await hcRunAsync(["read", terminalId, "--lines", "12"], { env, timeout: 1200, signal });
+  if (res.error || res.status !== 0) return "";
+  let raw = res.stdout ?? "";
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (isRecord(parsed) && typeof parsed.text === "string") raw = parsed.text;
+  } catch { /* plain text */ }
+  const cleaned = raw
+    .replace(ANSI_PATTERN, "")
+    .split(/\r?\n/)
+    .map(line => line.trim())
+    .filter(Boolean)
+    .slice(-4)
+    .join(" | ");
+  return cleaned.length > 360 ? `${cleaned.slice(0, 357)}...` : cleaned;
+}
+
+function formatTerminalFailureMessage(
+  terminalId: string,
+  view: BoardTerminalView,
+  excerpt: string,
+): string {
+  const reasons: string[] = [];
+  if (view.labels.delivery === "failed") reasons.push("投递失败 (delivery=failed)");
+  if (view.exitCode !== null && view.exitCode !== 0) reasons.push(`退出码 ${view.exitCode}`);
+  const summary = reasons.length > 0 ? reasons.join("，") : "终端异常退出";
+  return excerpt
+    ? `Owner 终端 ${terminalId} 启动失败（${summary}）：${excerpt}`
+    : `Owner 终端 ${terminalId} 启动失败（${summary}）`;
+}
+
 // 看板终端快照刷新与 hc 事件流观察。
 export abstract class BoardServerTerminalState extends BoardServerCore {
-  private readonly pendingFailures = new Set<string>();
+  private readonly taskReconciler = createTaskReconciler();
 
   protected abstract terminalGetViaClient(id: string): Promise<Record<string, unknown> | null>;
 
@@ -66,13 +100,18 @@ export abstract class BoardServerTerminalState extends BoardServerCore {
       this.broadcastTerminals();
     }
     if (available && (!this.unifiedMode || this.unifiedSubscribed)) {
-      void syncTaskOwnerDeliveries({
+      void this.taskReconciler.sync({
         trace,
-        home: this.home, terminals: views, env: this.env, hcEnabled: this.hcEnabled,
-        pending: this.pendingFailures, signal: this.scanController.signal,
+        home: this.home, terminals: views, signal: this.scanController.signal,
         isCurrent: () => this.terminalSnapshot === next,
         confirmWorkerExit: id => this.confirmWorkerExit(id),
         retry: delay => { if (this.unifiedSubscribed) this.scheduleRefresh(delay); },
+        readOwnerFailureMessage: async ({ terminalId, view, owner, signal }) => {
+          const excerpt = this.hcEnabled && isTaskTerminalOutputVisible(owner)
+            ? await readTerminalFailureExcerpt(terminalId, this.env, signal)
+            : "";
+          return formatTerminalFailureMessage(terminalId, view, excerpt);
+        },
       }).then(updatedTasks => {
         if (this.stopped || !updatedTasks.length) return;
         this.syncActiveWork(updatedTasks.at(-1));

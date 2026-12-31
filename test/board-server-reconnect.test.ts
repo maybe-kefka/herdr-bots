@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { readBoardServerInfo } from "@herdr-bots/board/store";
+import { readBoardServerInfo } from "@herdr-bots/board/client/discovery";
 import { installFakeHc } from "./support/fake-hc.mjs";
 import {
   attachTestEnv, cleanEnv, createController, fakeConnectProcessCount, fixture, onBoardCleanup, processAlive, request, startController,

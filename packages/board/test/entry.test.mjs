@@ -52,7 +52,7 @@ test("workspace selection is preserved across nested inbox commands", t => {
 });
 
 test("the Owner launcher targets a command handled by the local Board entry", async t => {
-  const { buildTaskLaunchCommand } = await import("@herdr-bots/board/store");
+  const { buildTaskLaunchCommand } = await import("@herdr-bots/board/runner/owner-launch");
   const run = offlineBoard(t);
   const command = buildTaskLaunchCommand({
     handler: { name: "coordinator", workspace: process.cwd() }, cwd: process.cwd(),

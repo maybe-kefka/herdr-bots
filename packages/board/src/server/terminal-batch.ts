@@ -1,4 +1,4 @@
-import { isRecord } from "../store/index.js";
+import { isRecord } from "@herdr-bots/protocol";
 import { cleanupErrorCode, cleanupTerminalRecord } from "@herdr-bots/hc/cleanup";
 
 export const MAX_BATCH_CLEAN_IDS = 100;

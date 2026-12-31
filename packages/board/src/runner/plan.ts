@@ -2,13 +2,13 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { buildLaunchPlan as build, type LaunchContext, type LaunchExtension } from "@herdr-bots/bots/runner";
 import type { LaunchPlan } from "../types.js";
-import { boardBridge } from "../store/board-client.js";
+import { boardBridge } from "../client/board-client.js";
 import { resolveBoardSettings } from "../config/board-config.js";
 import { runtimeEntries, withRuntimeEntries } from "../config/runtime-entries.js";
 import { sessionProfile, sessionVisibility } from "../workspace/session-profile.js";
 import { planSessionRules } from "../workspace/session-rules.js";
 import type { LaunchPlanOptions } from "./agent-args.js";
-import { isTaskOwnerLaunch, resolveLaunchTask } from "./task-dispatch.js";
+import { isTaskOwnerLaunch, resolveLaunchTask } from "@herdr-bots/collab/task-dispatch";
 
 type BoardPreview = Pick<LaunchPlan, "board" | "boardMount" | "config" | "sessionProfile" | "taskId" | "taskDir" | "workerTaskHome">;
 

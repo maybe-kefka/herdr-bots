@@ -1,16 +1,14 @@
 // 看板服务端接口与运行时类型。
 import type { BoardTerminalSnapshot } from "@herdr-bots/protocol/terminal-types";
-import type { SessionObservabilityProvider } from "../store/transcript.js";
-import type { BoardServerInfo } from "../store/types.js";
+import type { SessionObservabilityProvider } from "@herdr-bots/collab/transcript";
+import type { BoardServerInfo } from "../client/types.js";
 import type { HcAttachResult, HcClientAttachSession, HcFramedAttachSession } from "@herdr-bots/hc";
-import type { BoardCatalogExecutor } from "../store/catalog.js";
+import type { BoardCatalogExecutor } from "../runner/catalog.js";
 import type { BoardWorkspacesPayload } from "@herdr-bots/protocol/catalog";
 import type { BoardLaunchExecutor } from "./launch-service.js";
 import type { FsWatchStats } from "./fs-watch.js";
-import type { BoardActiveWork } from "./active-work.js";
 
 export type { BoardTerminalGroup, BoardTerminalSnapshot, BoardTerminalView } from "@herdr-bots/protocol/terminal-types";
-export type { BoardActiveWork } from "./active-work.js";
 
 export interface CreateBoardServerOptions {
   home: string;
@@ -52,6 +50,11 @@ export interface BoardSessionLease {
   home: string;
   bot: string | null;
   acquiredAt: string;
+}
+
+export interface BoardActiveWork {
+  deliveringAsks: number;
+  activeTasks: number;
 }
 
 export interface BoardLifecycleSession {

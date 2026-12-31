@@ -2,9 +2,8 @@
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { boardServicePaths } from "../client/paths.js";
 import { isPidAlive } from "@herdr-bots/collab/io";
-import {
-  BOARD_TERMINAL_NAME, discoverBoard, findBoardHcTerminal, postBoardJson, probeBoardHealth, readBoardServerInfo,
-} from "../store/index.js";
+import { BOARD_TERMINAL_NAME } from "../client/types.js";
+import { discoverBoard, findBoardHcTerminal, postBoardJson, probeBoardHealth, readBoardServerInfo } from "../client/discovery.js";
 import { hcAvailable, hcRun, type HcExecOptions } from "@herdr-bots/hc/cli";
 import { discoveryOptions, resolveBoardOptions, sleep } from "./helpers.js";
 import { cleanupFinishedBoardTerminals } from "./background.js";

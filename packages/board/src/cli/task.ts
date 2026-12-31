@@ -1,17 +1,19 @@
 import { boardTaskDir, sameBoardHome } from "@herdr-bots/collab/paths";
 import type { Command } from "commander";
 import { resolve } from "node:path";
-import { boardBridge, type BoardBridge, type BoardServerInfo } from "../store/board-client.js";
-import { commandRequest, commandTaskId, connectCommandBoard } from "../store/command-board.js";
+import { boardBridge, type BoardBridge } from "../client/board-client.js";
+import { commandRequest, commandTaskId, connectCommandBoard } from "../client/command-board.js";
+import type { BoardServerInfo } from "../client/types.js";
 import { listTasks, readTask } from "@herdr-bots/collab/storage";
 import {
   createTaskEntry, doneTaskEntry, followupTaskEntry, handoffTaskEntry, replyTaskEntry,
   taskActorFromEnv, type TaskServiceContext,
 } from "@herdr-bots/collab/task-service";
 import { handlerSelection } from "@herdr-bots/collab/task-handlers";
-import { collectTaskHandlerCatalog, createHomeWorkspaceRegistry } from "../store/handler-catalog.js";
-import { defaultTaskLaunchExecutor } from "../store/owner-launch.js";
-import { boardTaskPorts } from "../store/task-ports.js";
+import { collectTaskHandlerCatalog, createHomeWorkspaceRegistry } from "../config/handler-catalog.js";
+import { defaultTaskLaunchExecutor } from "../runner/owner-launch.js";
+import { boardTaskPorts } from "../runner/task-ports.js";
+import { offlineTaskId } from "./task-binding.js";
 import { readTaskContext, useTaskContext } from "@herdr-bots/collab/task-context";
 import { taskStoreHomeFromEnv } from "@herdr-bots/collab/task-workers";
 import {
@@ -122,6 +124,18 @@ function printHandlers(label: string, entries: readonly TaskHandlerEntry[]): voi
   }
 }
 
+async function resolveCommandTaskId(
+  bridge: BoardBridge, home: string, info: BoardServerInfo | null, value: unknown,
+): Promise<string> {
+  const id = typeof value === "string" ? value.trim() : info
+    ? await commandTaskId(bridge, info, {
+      actor: taskActorInputFromEnv(process.env), binding: process.env.BOTS_TASK_ID?.trim(),
+    })
+    : offlineTaskId(home, process.env);
+  if (!id) throw new Error("Missing task id. Run board task use <id> or pass --task-id <id>.");
+  return id;
+}
+
 export function registerTaskCommands(program: Command, bridge: BoardBridge = boardBridge): void {
   const task = program.command("task").description("Inspect and manage task handlers and tasks")
     .option("--no-board", "Skip board discovery and connection");
@@ -139,9 +153,7 @@ export function registerTaskCommands(program: Command, bridge: BoardBridge = boa
   }
 
   async function resolveTaskId(home: string, info: BoardServerInfo | null, value: unknown) {
-    const id = typeof value === "string" ? value.trim() : await commandTaskId(bridge, info, { home });
-    if (!id) throw new Error("Missing task id. Run board task use <id> or pass --task-id <id>.");
-    return id;
+    return resolveCommandTaskId(bridge, home, info, value);
   }
 
   async function requestTask(info: BoardServerInfo, request: Parameters<typeof commandRequest>[2], taskId?: string) {

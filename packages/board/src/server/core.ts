@@ -14,16 +14,16 @@ import { isPidAlive } from "@herdr-bots/collab/io";
 import { WorkspaceRegistry, type RegisterWorkspaceResult, type RemoveWorkspaceResult } from "@herdr-bots/collab/registry";
 import { listBoardItems } from "@herdr-bots/collab/asks";
 import { publishDeliveries, tryDeliverBoardItem } from "@herdr-bots/collab/delivery";
-import {
-  baseUrlFor, isRecord, type BoardItem, type BoardServerInfo,
-} from "../store/index.js";
+import { isRecord, type BoardItem } from "@herdr-bots/protocol";
+import { baseUrlFor } from "../client/discovery.js";
+import type { BoardServerInfo } from "../client/types.js";
 import type { BoardWorkspacesPayload } from "@herdr-bots/protocol/catalog";
-import type { BoardSessionLease, BoardLifecycleSnapshot, CreateBoardServerOptions, InteractiveTerminalSession, TerminalStreamSession } from "./types.js";
+import type { BoardActiveWork, BoardSessionLease, BoardLifecycleSnapshot, CreateBoardServerOptions, InteractiveTerminalSession, TerminalStreamSession } from "./types.js";
 import type { BoardTerminalSnapshot } from "@herdr-bots/protocol/terminal-types";
 import { nowIso, parseCookies, tokenEquals } from "./http.js";
 import { BoardBuildSnapshot } from "./build-snapshot.js";
 import type { BoardLivenessEngine } from "./liveness.js";
-import { collectBoardActiveWork, HostTaskFeed, type BoardActiveWork } from "./active-work.js";
+import { collectActiveWork, HostTaskFeed } from "@herdr-bots/collab/active-work";
 
 type SseReason = "reset" | "update";
 
@@ -231,7 +231,7 @@ export abstract class BoardServerCore {
   }
 
   protected syncActiveWork(task?: TaskRecord): void {
-    const { work: next, hostTasks } = collectBoardActiveWork(this.workspaces, this.home);
+    const { work: next, hostTasks } = collectActiveWork(this.workspaces, this.home);
     const changed = next.deliveringAsks !== this.activeWork.deliveringAsks || next.activeTasks !== this.activeWork.activeTasks;
     this.activeWork = next;
     if (changed) this.publishLifecycle();

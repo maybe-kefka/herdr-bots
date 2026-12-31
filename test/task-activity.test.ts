@@ -1,5 +1,10 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { invalidateTaskContext, useTaskContext } from "@herdr-bots/collab/task-context";
+import { taskActivity } from "@herdr-bots/collab/task-activity";
+import { buildTerminalView } from "@herdr-bots/board/server";
 import test from "node:test";
 import { assignWorker, finishTask, openTaskAsk, ownerLaunchFailure, planHandoffTaskRecord, createTaskRecord } from "@herdr-bots/collab/tasks";
 import { writeTask } from "@herdr-bots/collab/storage";
@@ -105,4 +110,50 @@ test("cards and the detail header follow task use without a task mutation and sh
   await waitForUi("shared terminal fallback", () => header()?.includes("Owner 忙碌（共享终端）"), 6000);
   env.click(env.findByAttribute("data-task-back", "true"));
   await waitForUi("shared terminal on card", () => card("beta")?.textContent.includes("Owner 忙碌（共享终端）"));
+});
+
+test("collab task activity resolves shared working residents through latest inbound without touching single tasks", async t => {
+  const work = mkdtempSync(join(tmpdir(), "hb-task-activity-"));
+  t.after(() => rmSync(work, { recursive: true, force: true }));
+  const snapshot = (status: string) => ({
+    available: true,
+    terminals: [buildTerminalView({
+      address: "t1", state: "live", status: { state: status }, cwd: work, labels: {},
+    }, null, new Set(), work, [work])],
+    hostHome: work, events: false, updatedAt: new Date().toISOString(),
+  });
+  const first = task(work, "first", "t1");
+  const second = task(work, "second", "t1");
+  const calls: string[][] = [];
+  const shared = await taskActivity({
+    home: work, tasks: [first, second], snapshot: snapshot("working"),
+    latestInbound: async (terminalId, tasks) => {
+      calls.push([terminalId, ...tasks.map(entry => entry.id)]);
+      return null;
+    },
+  });
+  assert.deepEqual({ ...shared }, { first: "shared", second: "shared" });
+  assert.deepEqual(calls, [["t1", "first", "second"]]);
+
+  const other = await taskActivity({
+    home: work, tasks: [first, second], snapshot: snapshot("working"),
+    latestInbound: async () => first.id,
+  });
+  assert.deepEqual({ ...other }, { first: "working", second: "other" });
+
+  const delegated = assignWorker(first, {
+    role: "worker", id: "worker-1", kind: "bot", name: "helper", ownerEpoch: 1, workspace: work,
+    assignedAt: second.createdAt, terminalId: "t9990", status: "running", reportToTerminalId: "t1",
+  });
+  const workerActivity = await taskActivity({
+    home: work, tasks: [delegated, second], snapshot: snapshot("working"),
+    latestInbound: async () => second.id,
+  });
+  assert.deepEqual({ ...workerActivity }, { first: "worker", second: "working" });
+
+  const solo = await taskActivity({
+    home: work, tasks: [first], snapshot: snapshot("working"),
+    latestInbound: async () => { throw new Error("single resident task must not consult latest inbound"); },
+  });
+  assert.deepEqual({ ...solo }, { first: "working" });
 });

@@ -2,8 +2,9 @@ import { executeLaunchPlan as execute, hcGetDetail } from "@herdr-bots/bots/runn
 import { hcAvailable } from "@herdr-bots/hc/cli";
 import type { LaunchPlan } from "../types.js";
 import { runtimeEntries, withRuntimeEntries } from "../config/runtime-entries.js";
-import { boardBridge, type BoardBridge } from "../store/board-client.js";
-import { prepareTaskWorkerDispatch, recordTaskWorkerDispatch } from "./task-dispatch.js";
+import { boardBridge, type BoardBridge } from "../client/board-client.js";
+import { prepareTaskWorkerDispatch } from "@herdr-bots/collab/task-dispatch";
+import { recordTaskWorkerDispatch } from "./task-dispatch.js";
 import { acquireForegroundBoardLease, acquireManagedBoardLease, connectBoard, executeForegroundAttach } from "./mount.js";
 
 export interface LaunchRuntime {

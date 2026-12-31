@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { boardAssetsDir } from "../store/index.js";
+import { boardAssetsDir } from "./assets.js";
 
 export type BoardAssetName = "index.html" | "app.js" | "styles.css";
 

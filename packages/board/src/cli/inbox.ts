@@ -7,9 +7,9 @@ import {
 import { tryDeliverBoardItem } from "@herdr-bots/collab/delivery";
 import { runtimeEntries } from "../config/runtime-entries.js";
 import { answersFromPairs, isRecord, type BoardItem } from "@herdr-bots/protocol";
-import { boardBridge, type BoardBridge } from "../store/board-client.js";
+import { boardBridge, type BoardBridge } from "../client/board-client.js";
 import { isCommandItem } from "@herdr-bots/collab/assets";
-import { commandRequest, connectCommandBoard } from "../store/command-board.js";
+import { commandRequest, connectCommandBoard } from "../client/command-board.js";
 import { resolveBotsPaths } from "@herdr-bots/bots/workspace";
 import { addWorkspaceOption, workspaceHomeOpts } from "./workspace.js";
 

@@ -4,14 +4,14 @@ import { listTasks, readTask } from "@herdr-bots/collab/storage";
 import { createTaskAskEntryAsync } from "@herdr-bots/collab/asks";
 import { readTaskContext, useTaskContext } from "@herdr-bots/collab/task-context";
 import { readStoredTaskAttachment, type TaskAttachmentUpload } from "@herdr-bots/collab/files";
-import { isRecord } from "../store/index.js";
+import { isRecord } from "@herdr-bots/protocol";
 import {
   createTaskEntry, doneTaskEntryAsync, followupTaskEntry, handoffTaskEntry,
   replyTaskEntryAsync, resolveTaskBinding, retryTaskOwnerEntry,
   type TaskLaunchExecutor, type TaskServiceContext,
 } from "@herdr-bots/collab/task-service";
 import { handlerSelection } from "@herdr-bots/collab/task-handlers";
-import { boardTaskPorts } from "../store/task-ports.js";
+import { boardTaskPorts } from "../runner/task-ports.js";
 import { optionalStringField, parseAskBody, requireLocalCommand, stringField, stringListField } from "./command-input.js";
 import type { TaskHandlerCatalogInput } from "@herdr-bots/protocol/task-handlers";
 import {
@@ -21,9 +21,10 @@ import { resolveTaskActor } from "@herdr-bots/collab/permissions";
 import {
   isTaskId, type TaskActor, type TaskActorResolution, type TaskRecord,
 } from "@herdr-bots/protocol/tasks";
-import { sessionTerminal, TranscriptStore } from "../store/transcript.js";
+import { sessionTerminal } from "@herdr-bots/collab/launch-evidence";
+import { TranscriptStore } from "@herdr-bots/collab/transcript";
 import { readJsonBody, sendJson } from "./http.js";
-import { taskActivity } from "./task-activity.js";
+import { taskActivity } from "@herdr-bots/collab/task-activity";
 import { BoardServerWorkspaceRoutes } from "./routes-workspace.js";
 
 const TASK_ACTOR_KEYS = new Set(["hcTerminalId", "agent", "human"]);

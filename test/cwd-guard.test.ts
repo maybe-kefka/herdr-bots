@@ -6,7 +6,7 @@ import test, { type TestContext } from "node:test";
 import { buildLaunchPlan, setupHome } from "@herdr-bots/bots/runner";
 import { readTask, writeTask } from "@herdr-bots/collab/storage";
 import { createTaskEntry, handoffTaskEntry } from "@herdr-bots/collab/task-service";
-import { boardTaskPorts } from "@herdr-bots/board/store";
+import { boardTaskPorts } from "@herdr-bots/board/runner/task-ports";
 
 function cleanEnv(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env };

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import test from "node:test";
 import ts from "typescript";
@@ -10,20 +10,9 @@ import { buildGraph, extractSpecifiers } from "./support/backend-graph.ts";
 const ROOT = resolve(import.meta.dirname, "..");
 const graph = buildGraph(ROOT);
 const BOARD = "packages/board/src/";
+const LEGACY_STORE = ["@herdr-bots", "board", "sto" + "re"].join("/");
+const STORE_SEGMENT = "sto" + "re";
 
-const RETIRED_BOARD_STORE = [
-  "items", "task-asks", "command-response", "artifacts", "task-attachments", "outbox", "outbox-batch",
-  "delivery", "task-ack", "task-context", "task-delivery", "task-handlers", "task-launch", "task-receipts",
-  "task-residents", "task-service", "task-workers", "tasks", "collab",
-];
-const RETIRED_BOARD_EXPORTS = [
-  "createBoardItem", "readBoardItem", "saveBoardAnswers", "createTaskAskEntry", "answerBoardItemEntry",
-  "addArtifact", "readArtifactOrNull", "readBoardFilePreview", "BoardFilePreviewError", "prepareTaskAttachments",
-  "createTaskRecord", "createTaskEntry", "handoffTaskEntry", "followupTaskEntry", "replyTaskEntry", "doneTaskEntry",
-  "pendingEvents", "invalidateTaskContext", "readTaskContext", "useTaskContext", "bindTaskWorker",
-  "recordTaskWorkerReply", "changeTaskOwner", "confirmTaskDelivery", "prepareFollowups", "publishDeliveries",
-  "tryDeliverBoardItem", "runDeliveryHolder", "resolveTaskHandler", "scanTaskHandlers", "withResidentInstances",
-];
 const COLLAB_ENTRIES = {
   asks: ["createBoardItem", "readBoardItem", "saveBoardAnswers", "createTaskAskEntry", "answerBoardItemEntry"],
   artifacts: ["addArtifact", "readArtifactOrNull"],
@@ -39,6 +28,57 @@ const COLLAB_ENTRIES = {
   "task-residents": ["findResident", "withResidentInstances"],
   tasks: ["createTaskRecord"],
 };
+const COLLAB_PHASE_1D_ENTRIES = {
+  evidence: ["missingResidentLaunch", "sameTraceLaunch", "observeRole", "observeTask", "taskTrace"],
+  "launch-evidence": ["sessionTerminal", "traceNode", "traceTerminal"],
+  "batch-proof": ["verifiedBatch"],
+  "public-transcript": ["publicTranscript"],
+  "resident-segments": ["latestResidentInbound", "residentSteps"],
+  transcript: ["TranscriptStore"],
+  "liveness-state": ["normalizedStatus", "toTerminal", "isIdleStatus"],
+  "liveness-run": ["RunStallTracker", "formatRunStalled"],
+  liveness: ["LivenessDecider", "DEFAULT_LIVENESS_IDLE_DEBOUNCE_MS"],
+  "liveness-owner": ["OwnerNudges", "publishNudge"],
+  "active-work": ["collectActiveWork", "HostTaskFeed"],
+  "task-activity": ["taskActivity"],
+  "task-reconciliation": ["createTaskReconciler"],
+  "task-dispatch": ["prepareTaskWorkerDispatch", "recordTaskWorkerDispatch", "resolveLaunchTask"],
+  "worker-reply": ["prepareWorkerReport", "resolveWorkerReply"],
+  "worker-delivery": ["submitWorkerDelivery", "confirmWorkerDelivery"],
+  "worker-close": ["settleClosedWorker"],
+};
+const COLLAB_PHASE_1D_SUBPATHS = ["liveness-ports"];
+
+function reachableFrom(roots: readonly string[]): Set<string> {
+  const reachable = new Set(roots);
+  for (const file of reachable) {
+    for (const target of graph.edges.get(file) ?? []) reachable.add(target);
+  }
+  return reachable;
+}
+
+function sourceFilesForScan(): string[] {
+  const files: string[] = [];
+  for (const dir of ["packages", "test", "scripts"]) {
+    const entries = readdirSync(join(ROOT, dir), { recursive: true, encoding: "utf8" });
+    for (const entry of entries) {
+      if (!/\.(?:ts|tsx|mjs|js)$/.test(entry)) continue;
+      const file = `${dir}/${entry.replaceAll("\\", "/")}`;
+      if (file.includes("/dist/") || file.includes("/node_modules/")) continue;
+      files.push(file);
+    }
+  }
+  return files;
+}
+const REACHABLE_CACHE = new Map<string, Set<string>>();
+function reachable(roots: readonly string[]): Set<string> {
+  const key = roots.join("\n");
+  const cached = REACHABLE_CACHE.get(key);
+  if (cached) return cached;
+  const result = reachableFrom(roots);
+  REACHABLE_CACHE.set(key, result);
+  return result;
+}
 
 test("all seven workspace packages participate in the acyclic source graph", () => {
   for (const file of [
@@ -62,9 +102,19 @@ test("all seven workspace packages participate in the acyclic source graph", () 
     "collab/src/task/records.ts",
     "board/src/entry.ts",
     "board/src/cli/index.ts",
+    "board/src/cli/task-binding.ts",
+    "board/src/client/board-client.ts",
+    "board/src/client/command-board.ts",
+    "board/src/client/discovery.ts",
+    "board/src/client/health.ts",
+    "board/src/client/io.ts",
     "board/src/client/paths.ts",
+    "board/src/client/types.ts",
+    "board/src/config/handler-catalog.ts",
+    "board/src/runner/catalog.ts",
     "board/src/runner/index.ts",
-    "board/src/store/index.ts",
+    "board/src/runner/task-ports.ts",
+    "board/src/server/assets.ts",
     "board/src/server/index.ts",
     "board/src/lifecycle/index.ts",
     "board/src/tui/index.ts",
@@ -88,27 +138,34 @@ test("Board source modules avoid direct dependencies on node:sqlite", () => {
 });
 
 test("Board consumes storage paths, file locks and task errors directly", () => {
-  for (const file of ["paths", "file-lock", "task-store-error"]) assert.equal(graph.edges.has(`${BOARD}store/${file}.ts`), false);
+  for (const file of ["paths", "file-lock", "task-store-error"]) {
+    assert.equal(graph.edges.has(`${BOARD}${STORE_SEGMENT}/${file}.ts`), false);
+  }
 });
 
-test("Phase 1c migrated Board store modules are removed from the source graph and disk", () => {
-  const remaining = RETIRED_BOARD_STORE
-    .map(name => `${BOARD}store/${name}.ts`)
-    .filter(file => graph.files.includes(file) || existsSync(join(ROOT, file)));
-  assert.deepEqual(remaining, [], "retired Board store modules still remain");
-});
-
-test("Board store no longer exports migrated Phase 1c business symbols", async () => {
-  const board = await import("@herdr-bots/board/store");
-  const stale = RETIRED_BOARD_EXPORTS.filter(symbol => symbol in board);
-  assert.deepEqual(stale, [], "@herdr-bots/board/store still exports migrated symbols");
-});
-
-test("Board package no longer exports retired store subpaths", () => {
+test("Board store directory, package subpaths and repository imports are gone", () => {
+  assert.equal(existsSync(join(ROOT, BOARD, STORE_SEGMENT)), false, "Board store directory still exists");
+  assert.deepEqual(graph.files.filter(file => file.startsWith(`${BOARD}${STORE_SEGMENT}/`)), []);
   const manifest = JSON.parse(readFileSync(join(ROOT, "packages/board/package.json"), "utf8"));
-  const exports = manifest.exports ?? {};
-  const stale = ["./store/collab", "./store/task-delivery"].filter(entry => Object.hasOwn(exports, entry));
-  assert.deepEqual(stale, [], "@herdr-bots/board still exports retired store subpaths");
+  const exports: Record<string, unknown> = manifest.exports ?? {};
+  const staleExports = Object.keys(exports)
+    .filter(key => key === `./${STORE_SEGMENT}` || key.startsWith(`./${STORE_SEGMENT}/`));
+  assert.deepEqual(staleExports, [], "@herdr-bots/board still exports retired store subpaths");
+  const offenders: string[] = [];
+  const specifierPattern = /(?:\bfrom\s+|\bimport\s*\(\s*|\bimport\s+|\brequire\s*\(\s*)["']([^"']+)["']/g;
+  for (const file of sourceFilesForScan()) {
+    const source = readFileSync(join(ROOT, file), "utf8");
+    for (const match of source.matchAll(specifierPattern)) {
+      const specifier = match[1];
+      if (specifier === LEGACY_STORE || specifier.startsWith(`${LEGACY_STORE}/`)) {
+        offenders.push(`${file}: ${specifier}`);
+      }
+      if (specifier.startsWith(".") && specifier.split("/").includes(STORE_SEGMENT)) {
+        offenders.push(`${file}: ${specifier}`);
+      }
+    }
+  }
+  assert.deepEqual(offenders, [], "source or tests still import the retired Board store");
 });
 
 test("collab exposes the Phase 1c domain subpaths", () => {
@@ -128,28 +185,46 @@ test("collab Phase 1c subpaths expose their migrated domain symbols", async () =
   }
 });
 
+test("collab exposes the Phase 1d subpaths and symbols", async () => {
+  for (const name of COLLAB_PHASE_1D_SUBPATHS) {
+    assert.ok(graph.entries.has(`@herdr-bots/collab/${name}`), `@herdr-bots/collab is missing subpath export ${name}`);
+  }
+  for (const [name, symbols] of Object.entries(COLLAB_PHASE_1D_ENTRIES)) {
+    const specifier = `@herdr-bots/collab/${name}`;
+    assert.ok(graph.entries.has(specifier), `@herdr-bots/collab is missing subpath export ${specifier}`);
+    const entry = await import(specifier);
+    const missing = symbols.filter(symbol => !(symbol in entry));
+    assert.deepEqual(missing, [], `${specifier} is missing migrated symbols`);
+  }
+});
+
 test("collab adapters and capabilities respect internal domain direction", () => {
   const collab = "packages/collab/src/";
   const forbidden = new Map([
-    ["adapters", ["application", "capabilities", "delivery", "registry", "task"]],
-    ["capabilities", ["application", "registry", "task"]],
+    ["adapters", ["application", "capabilities", "delivery", "execution", "registry", "task"]],
+    ["capabilities", ["application", "delivery", "execution", "registry", "task"]],
+    ["execution", ["application", "capabilities", "delivery", "registry"]],
+    ["task", ["application", "delivery", "execution", "registry"]],
+    ["delivery", ["application", "execution", "registry"]],
   ]);
+  let applicationToExecution = 0;
   for (const [file, targets] of graph.edges) {
     if (!file.startsWith(collab)) continue;
     const folder = file.slice(collab.length).split("/")[0];
     const blocked = forbidden.get(folder);
-    if (!blocked) continue;
     for (const target of targets) {
       assert.doesNotMatch(target, /^packages\/(?:board|board-ui|cli)\//, `${file} must not import ${target}`);
       if (!target.startsWith(collab)) continue;
       const targetFolder = target.slice(collab.length).split("/")[0];
-      assert.ok(!blocked.includes(targetFolder), `${file} (${folder}) must not import ${target} (${targetFolder})`);
+      if (folder === "application" && targetFolder === "execution") applicationToExecution += 1;
+      if (blocked) assert.ok(!blocked.includes(targetFolder), `${file} (${folder}) must not import ${target} (${targetFolder})`);
     }
   }
+  assert.ok(applicationToExecution > 0, "collab application must be able to reuse execution modules");
 });
 
 test("Task transitions, errors and permission checks have no legacy exports", async () => {
-  const board = await import("@herdr-bots/board/store");
+  const board = await import("@herdr-bots/board");
   const protocol = await import("@herdr-bots/protocol/tasks");
   const tasks = await import("@herdr-bots/collab/tasks");
   const permissions = await import("@herdr-bots/collab/permissions");
@@ -186,36 +261,58 @@ test("entry, runner and ordinary commands use focused Board imports", () => {
   for (const [file, targets] of graph.edges) {
     if (file === BOARD + "cli/board.ts" || !/^packages\/board\/src\/(?:entry\.ts|runner\/|cli\/)/.test(file)) continue;
     for (const target of targets) {
-      assert.doesNotMatch(target, /^packages\/board\/src\/(?:store|lifecycle)\/index\.ts$/, `${file} imports ${target}`);
+      assert.doesNotMatch(
+        target,
+        /^packages\/board\/src\/(?:client|runner|server|lifecycle)\/index\.ts$/,
+        `${file} imports ${target}`,
+      );
     }
   }
 });
 
-test("Board client imports stay independent of Board services", () => {
-  const store = BOARD + "store/";
-  const root = store + "board-client.ts";
-  assert.ok(graph.edges.has(root), `missing ${root}`);
-  const reachable = new Set([root]);
-  for (const file of reachable) {
-    for (const target of graph.edges.get(file) ?? []) reachable.add(target);
+test("Board passive client reaches no domain or service layers", () => {
+  const roots = graph.files.filter(file => file.startsWith(`${BOARD}client/`));
+  assert.ok(roots.length > 0, "Board client sources are missing");
+  const reachableFiles = reachable(roots);
+  const forbidden = /^packages\/(?:board\/src\/(?:server|tui|lifecycle|runner|workspace|cli|sto(?:re))|collab\/src\/(?:application|task|capabilities|delivery|registry|execution))\//;
+  for (const file of reachableFiles) {
+    assert.doesNotMatch(file, forbidden, `Board passive client reaches ${file}`);
     for (const specifier of graph.externals.get(file) ?? []) {
       const externalAllowed = specifier === "jsonc-parser" ||
-        (specifier.startsWith("node:") && !/^node:http(?:s|2)?$/.test(specifier));
-      assert.ok(externalAllowed, `${root} reaches external dependency ${specifier} via ${file}`);
+        (specifier.startsWith("node:") && !/^node:http(?:s|2)?$/.test(specifier) && specifier !== "node:sqlite");
+      assert.ok(externalAllowed, `Board passive client reaches external dependency ${specifier} via ${file}`);
     }
-    assert.doesNotMatch(file, /^packages\/board\/src\/(?:lifecycle|server|tui)\//, `${root} reaches ${file}`);
-    assert.ok(!graph.externals.get(file)?.includes("node:sqlite"), `${root} loads SQLite via ${file}`);
-    assert.doesNotMatch(file, /^packages\/protocol\/src\/task/, `${root} reaches ${file}`);
-    if (!file.startsWith(store)) continue;
-    const name = file.slice(store.length);
-    assert.doesNotMatch(name, /^(?:index|assets|catalog|transcript.*)\.ts$/, `${root} reaches ${file}`);
-    assert.doesNotMatch(name, /^(?:collab|task.*|items|artifacts|delivery|workspaces)\.ts$/, `${root} reaches ${file}`);
   }
+  const collabReachable = [...reachableFiles].filter(file => file.startsWith("packages/collab/")).sort();
+  assert.deepEqual(collabReachable, [
+    "packages/collab/src/adapters/io.ts",
+    "packages/collab/src/adapters/paths.ts",
+  ]);
   const io = "packages/collab/src/adapters/io.ts";
-  assert.deepEqual([...reachable].filter(file => file.startsWith("packages/collab/")).sort(),
-    [io, "packages/collab/src/adapters/paths.ts"]);
   assert.deepEqual(graph.edges.get(io), ["packages/protocol/src/types.ts"]);
   assert.deepEqual(graph.externals.get(io), ["node:fs"]);
+});
+
+test("Board offline task binding stays independent of discovery, server and TUI", () => {
+  const offline = `${BOARD}cli/task-binding.ts`;
+  assert.ok(graph.edges.has(offline), `missing ${offline}`);
+  const reachableFiles = reachable([offline]);
+  for (const file of reachableFiles) {
+    assert.doesNotMatch(
+      file,
+      /^packages\/board\/src\/(?:client\/discovery|server\/|tui\/)/,
+      `offline task binding reaches ${file}`,
+    );
+  }
+  assert.ok(reachableFiles.has("packages/collab/src/application/binding.ts"));
+});
+
+test("Board TUI never reaches server modules directly or transitively", () => {
+  const roots = graph.files.filter(file => file.startsWith(`${BOARD}tui/`));
+  assert.ok(roots.length > 0, "Board TUI sources are missing");
+  for (const file of reachable(roots)) {
+    assert.doesNotMatch(file, /^packages\/board\/src\/server\//, `Board TUI reaches ${file}`);
+  }
 });
 
 test("workspace modules stay at or below 500 lines", () => {

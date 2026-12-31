@@ -1,4 +1,4 @@
-import { closeTaskWorker, taskStoreHomeFromEnv } from "@herdr-bots/collab/task-workers";
+import { settleClosedWorker } from "@herdr-bots/collab/worker-close";
 import {
   executeClose as close, type CloseOutcome as Outcome, type CloseResult as Result, type CloseStage as Stage,
 } from "@herdr-bots/bots/runner";
@@ -14,9 +14,7 @@ export async function executeClose(tokens: string[], options: { tree?: boolean }
     afterClose: {
       stage: "task",
       run(detail, self) {
-        const home = taskStoreHomeFromEnv();
-        const taskId = detail.labels.task || process.env.BOTS_TASK_ID;
-        if (home && taskId) closeTaskWorker({ home, taskId, terminalId: detail.address }, self.address);
+        settleClosedWorker(detail, self.address);
       },
     },
   });

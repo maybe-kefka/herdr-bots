@@ -2,11 +2,11 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { boardServicePaths } from "../client/paths.js";
 import { isPidAlive } from "@herdr-bots/collab/io";
-import {
-  discoverBoard, isRecord, probeBoardHealth, probeBoardHealthSync, readBoardServerInfo, type BoardServerInfo,
-} from "../store/index.js";
+import { isRecord } from "@herdr-bots/protocol";
+import { discoverBoard, probeBoardHealth, probeBoardHealthSync, readBoardServerInfo } from "../client/discovery.js";
+import type { BoardServerInfo } from "../client/types.js";
 import { hcAvailable, hcGetTerminal, hcRun } from "@herdr-bots/hc/cli";
-import type { SessionObservabilityProvider } from "../store/transcript.js";
+import type { SessionObservabilityProvider } from "@herdr-bots/collab/transcript";
 import type { BoardServerController } from "../server/index.js";
 import { describeBoardInstance, registerBoardWorkspace } from "./status.js";
 import { discoveryOptions, resolveBoardOptions, sleep } from "./helpers.js";

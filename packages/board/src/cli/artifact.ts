@@ -1,9 +1,10 @@
 import type { Command } from "commander";
 import { addArtifact, artifactToView, listArtifacts, removeArtifact } from "@herdr-bots/collab/artifacts";
-import { boardBridge, tokenUrlFor, type BoardBridge } from "../store/board-client.js";
+import { boardBridge, type BoardBridge } from "../client/board-client.js";
+import { tokenUrlFor } from "../client/discovery.js";
 import { isArtifactView } from "@herdr-bots/protocol/responses";
 import type { BoardArtifactView } from "@herdr-bots/protocol";
-import { commandRequest, connectCommandBoard } from "../store/command-board.js";
+import { commandRequest, connectCommandBoard } from "../client/command-board.js";
 import { resolveBotsPaths } from "@herdr-bots/bots/workspace";
 import { addWorkspaceOption, workspaceHomeOpts } from "./workspace.js";
 

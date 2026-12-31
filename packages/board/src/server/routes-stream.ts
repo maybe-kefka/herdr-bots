@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { spawn, type ChildProcess } from "node:child_process";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { isRecord } from "../store/index.js";
+import { isRecord } from "@herdr-bots/protocol";
 import { HcFramedAttachSession, type HcAttachResult, type HcClientAttachSession } from "@herdr-bots/hc";
 import type { InteractiveTerminalSession, TerminalStreamSession } from "./types.js";
 import { BoardServerTerminalApiRoutes } from "./routes-terminal.js";

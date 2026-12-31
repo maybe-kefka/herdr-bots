@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { bindTaskWorker, recordTaskWorkerReply } from "@herdr-bots/collab/task-workers";
+import { createTaskReconciler } from "@herdr-bots/collab/task-reconciliation";
+import { createTaskRecord } from "@herdr-bots/collab/tasks";
 import test, { type TestContext } from "node:test";
-import { readTask } from "@herdr-bots/collab/storage";
+import { readTask, writeTask } from "@herdr-bots/collab/storage";
+import { buildTerminalView } from "@herdr-bots/board/server";
 import { taskWorkers } from "@herdr-bots/protocol/tasks";
 import { attachTestEnv, createController, startController, waitFor } from "./support/board-server.ts";
 import { localFixture } from "./support/task-handoff.ts";
@@ -109,4 +112,68 @@ test("a pending lookup respects replies, new bindings and transient lookup failu
   bind("t-new");
   const settled = await waitFor(async () => statuses(), current => current[2] === "archived");
   assert.deepEqual(settled, ["completed", "running", "archived", "running"]);
+});
+
+test("collab task reconciliation dedupes concurrent owner failures and retries after an excerpt failure", async t => {
+  const { home } = localFixture(t);
+  const task = createTaskRecord({
+    id: "task-reconcile-owner", home, title: "Reconcile", workspace: home, cwd: home, source: "board",
+    owner: { name: "supervisor", workspace: home, session: "per-task", terminalId: "t1" },
+  });
+  writeTask(home, task);
+  const view = buildTerminalView({
+    address: "t1", state: "finished", exit_code: 2, status: null, cwd: home,
+    labels: { delivery: "failed" },
+  }, null, new Set(), home, [home]);
+  const reconciler = createTaskReconciler();
+  const options = {
+    home, trace: new Map(), terminals: [view], signal: new AbortController().signal,
+    isCurrent: () => true, confirmWorkerExit: async () => false, retry: () => {},
+  };
+  let reads = 0;
+  await reconciler.sync({
+    ...options,
+    readOwnerFailureMessage: async () => {
+      reads += 1;
+      throw new Error("transient excerpt failure");
+    },
+  });
+  assert.equal(reads, 1);
+  assert.equal(readTask(home, task.id).timeline.some(event => event.kind === "launch_failed"), false);
+
+  const started = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<string>();
+  const first = reconciler.sync({
+    ...options,
+    readOwnerFailureMessage: () => {
+      reads += 1;
+      started.resolve();
+      return finish.promise;
+    },
+  });
+  await started.promise;
+  assert.deepEqual(await reconciler.sync({
+    ...options,
+    readOwnerFailureMessage: async () => {
+      reads += 1;
+      return "duplicate failure";
+    },
+  }), []);
+  finish.resolve("Owner 终端 t1 启动失败（投递失败 (delivery=failed)，退出码 2）");
+  await first;
+  assert.equal(reads, 2);
+  const failures = readTask(home, task.id).timeline.filter(event => event.kind === "launch_failed");
+  assert.equal(failures.length, 1);
+  assert.partialDeepStrictEqual(failures[0], {
+    kind: "launch_failed", targetName: "supervisor", epoch: 1, terminalId: "t1", exitCode: 2,
+    message: "Owner 终端 t1 启动失败（投递失败 (delivery=failed)，退出码 2）",
+  });
+  await reconciler.sync({
+    ...options,
+    readOwnerFailureMessage: async () => {
+      reads += 1;
+      return "repeat failure";
+    },
+  });
+  assert.equal(reads, 2);
 });

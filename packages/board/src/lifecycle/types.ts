@@ -12,7 +12,7 @@ export interface BoardStartOptions {
   allowOrigin?: string;
 }
 
-export type { BoardSessionLeasePayload } from "../store/types.js";
+export type { BoardSessionLeasePayload } from "../client/types.js";
 
 export interface BoardStatusReport {
   running: boolean;

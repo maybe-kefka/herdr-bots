@@ -149,42 +149,81 @@ test("migrated modules keep their domain restrictions across public entries", t 
   assert.throws(() => check(workspace), /must not import.*runner/);
 });
 
-test("collab rules keep adapters out of model, task decisions out of the passive client and inner domains out of application", () => {
+test("collab rules keep adapters, execution and inner domains out of application", () => {
   const model = "packages/collab/src/model/inputs.ts";
   const paths = "packages/collab/src/adapters/paths.ts";
   const capability = "packages/collab/src/capabilities/asks/items.ts";
   const task = "packages/collab/src/task/owner.ts";
   const delivery = "packages/collab/src/delivery/outbox.ts";
+  const execution = "packages/collab/src/execution/evidence.ts";
   const application = "packages/collab/src/application/task-service.ts";
   const registry = "packages/collab/src/registry/handlers.ts";
   const client = "packages/board/src/client/paths.ts";
   assert.doesNotThrow(() => assertDomainImports(client, [paths]));
   assert.throws(() => assertDomainImports(client, [task]), /must not import.*collab\/task/);
   assert.throws(() => assertDomainImports(model, [paths]), /must not import.*collab\/adapters/);
-  for (const target of [capability, task, delivery, registry, application]) {
+  for (const target of [capability, task, delivery, execution, registry, application]) {
     assert.throws(() => assertDomainImports(paths, [target]), /must not import/);
+  }
+  assert.doesNotThrow(() => assertDomainImports(execution, [model, paths, task]));
+  for (const target of [capability, delivery, registry, application]) {
+    assert.throws(() => assertDomainImports(execution, [target]), /must not import/);
   }
   assert.doesNotThrow(() => assertDomainImports(task, [model, paths, capability]));
   assert.doesNotThrow(() => assertDomainImports(delivery, [model, paths, capability, task]));
+  assert.doesNotThrow(() => assertDomainImports(application, [execution]));
   for (const file of [task, delivery]) {
     assert.throws(() => assertDomainImports(file, [application]), /must not import.*collab\/application/);
+    assert.throws(() => assertDomainImports(file, [execution]), /must not import.*collab\/execution/);
     assert.throws(() => assertDomainImports(file, [registry]), /must not import.*collab\/registry/);
   }
 });
 
-test("Board TUI reads through the store and rejects direct or re-exported server internals", t => {
+test("Board TUI reads through the client and rejects direct or re-exported server internals", t => {
   const { write, scan } = fixture(t);
   const tui = "packages/board/src/tui/view.ts";
-  const store = "packages/board/src/store/data.ts";
+  const client = "packages/board/src/client/discovery.ts";
   write("packages/board/src/server/runtime.ts", "export {};");
-  write(store, 'import "@herdr-bots/protocol";');
-  write(tui, 'import "../store/data.js";');
+  write(client, 'import "@herdr-bots/protocol";');
+  write(tui, 'import "../client/discovery.js";');
   const check = (file: string) => assertDomainImports(file, scan().edges.get(file)!);
   assert.doesNotThrow(() => check(tui));
-  write(store, 'export * from "../server/runtime.js";');
-  assert.throws(() => check(store), /must not import.*server/);
+  write(client, 'export * from "../server/runtime.js";');
+  assert.throws(() => check(client), /must not import.*server/);
   write(tui, 'import("../server/runtime.js");');
   assert.throws(() => check(tui), /must not import.*server/);
+});
+
+test("Board passive client stays within config, types and collab adapters", t => {
+  const { write, scan } = fixture(t);
+  const client = "packages/board/src/client/command-board.ts";
+  write("packages/collab/package.json", JSON.stringify({
+    name: "@herdr-bots/collab",
+    exports: {
+      ".": { types: "./dist/index.d.ts", import: "./dist/index.js" },
+      "./adapters": { types: "./dist/adapters/paths.d.ts", import: "./dist/adapters/paths.js" },
+      "./application": { types: "./dist/application/run.d.ts", import: "./dist/application/run.js" },
+      "./task": { types: "./dist/task/run.d.ts", import: "./dist/task/run.js" },
+    },
+  }));
+  write("packages/board/src/config/local-config.ts", "export {};");
+  write("packages/board/src/client/types.ts", "export {};");
+  write("packages/board/src/server/runtime.ts", "export {};");
+  write("packages/board/src/tui/view.ts", "export {};");
+  write("packages/collab/src/adapters/paths.ts", "export {};");
+  write("packages/collab/src/application/run.ts", "export {};");
+  write("packages/collab/src/task/run.ts", "export {};");
+  const check = (file: string) => assertDomainImports(file, scan().edges.get(file)!);
+  write(client, 'import "../config/local-config.js"; import "./types.js"; import "@herdr-bots/collab/adapters";');
+  assert.doesNotThrow(() => check(client));
+  write(client, 'import "@herdr-bots/collab/application";');
+  assert.throws(() => check(client), /must not import.*collab\/application/);
+  write(client, 'import "@herdr-bots/collab/task";');
+  assert.throws(() => check(client), /must not import.*collab\/task/);
+  write(client, 'import "../server/runtime.js";');
+  assert.throws(() => check(client), /must not import.*server/);
+  write(client, 'import "../tui/view.js";');
+  assert.throws(() => check(client), /must not import.*tui/);
 });
 
 test("the manifest uses the same dependency rules as the source graph", t => {

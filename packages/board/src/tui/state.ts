@@ -1,6 +1,6 @@
 // TUI 作用域、筛选、收件箱表单与标题状态纯函数。
 import { isInsideDir, sameBoardHome } from "@herdr-bots/collab/paths";
-import type { BoardDeliveryStatus, BoardField, BoardItem } from "../store/index.js";
+import type { BoardDeliveryStatus, BoardField, BoardItem } from "@herdr-bots/protocol";
 import type { BoardTerminalView } from "@herdr-bots/protocol/terminal-types";
 import { decodePrintableKey } from "./pi-tui.js";
 export type TuiScope = "tree" | "workspace" | "all";

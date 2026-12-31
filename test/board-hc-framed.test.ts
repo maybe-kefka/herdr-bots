@@ -11,7 +11,7 @@ import {
   type HcEventNotification, type HcEventSnapshot,
 } from "@herdr-bots/hc";
 import { hcTerminalsByAnyLabel } from "@herdr-bots/hc/cli";
-import { hcBoardTerminals } from "@herdr-bots/board/store";
+import { hcBoardTerminals } from "@herdr-bots/board/client/discovery";
 import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
 import { installFakeHc } from "./support/fake-hc.mjs";
 

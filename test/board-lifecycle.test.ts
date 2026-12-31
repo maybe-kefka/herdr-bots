@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { runtimeEntries } from "@herdr-bots/board/config";
 import { isPidAlive } from "@herdr-bots/collab/io";
-import { baseUrlFor, readBoardServerInfo } from "@herdr-bots/board/store";
+import { baseUrlFor, readBoardServerInfo } from "@herdr-bots/board/client/discovery";
 import { createBoardServer } from "@herdr-bots/board/server";
 import { hcBackgroundArgs, startBoardBackground, stopBoard } from "@herdr-bots/board/lifecycle";
 import { buildLaunchPlan, executeLaunchPlan, initBot, setupHome } from "@herdr-bots/board/runner";

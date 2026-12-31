@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createTaskRecord } from "@herdr-bots/collab/tasks";
 import type { SessionTerminal } from "@herdr-bots/bots/types";
 import { currentTaskOwner } from "@herdr-bots/protocol/tasks";
-import { TranscriptStore } from "@herdr-bots/board/store/transcript";
+import { TranscriptStore } from "@herdr-bots/collab/transcript";
 import { createSessionProvider } from "@herdr-bots/board/runner";
 
 export async function checkResidentTranscript({ terminal, workspace, root }: {
