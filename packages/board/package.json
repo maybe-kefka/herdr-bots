@@ -84,10 +84,6 @@
       "types": "./dist/store/command-board.d.ts",
       "import": "./dist/store/command-board.js"
     },
-    "./store/task-context-storage": {
-      "types": "./dist/store/task-context-storage.d.ts",
-      "import": "./dist/store/task-context-storage.js"
-    },
     "./store/task-delivery": {
       "types": "./dist/store/task-delivery.d.ts",
       "import": "./dist/store/task-delivery.js"

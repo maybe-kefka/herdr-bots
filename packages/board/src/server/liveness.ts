@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { deliveryStatus, enqueueDelivery } from "../store/sqlite.js";
-import { withTaskLocks } from "../store/task-storage.js";
+import { deliveryStatus, enqueueDelivery } from "@herdr-bots/collab/queue";
+import { withTaskLocks } from "@herdr-bots/collab/storage";
 import { pendingTerminalDeliveries } from "@herdr-bots/hc/delivery";
 import { hcRunAsync, parseHcCliResult } from "@herdr-bots/hc/cli";
 import type { BoardItem } from "../store/types.js";

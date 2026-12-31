@@ -1,18 +1,17 @@
 import { isRecord } from "./types.js";
-import { boardTaskDir, contextPath } from "@herdr-bots/collab/paths";
+import { boardTaskDir } from "@herdr-bots/collab/paths";
 import { confirmCollabDelivery } from "@herdr-bots/bots/runner";
 import type { QueuedDelivery, TerminalReceipt } from "@herdr-bots/hc/delivery";
 import { currentTaskOwner, type TaskRecord } from "@herdr-bots/protocol/tasks";
 import { selectDeliveryBatch, type DeliveryCandidate } from "@herdr-bots/collab/delivery";
 import { listBoardItems, readBoardItem, writeBoardItem } from "./items.js";
 import { queuedDelivery, settleOutgoing, type Outgoing } from "./outbox.js";
-import { boardTransaction, deliveryStatus, recordDeliveryBatch, settleDelivery } from "./sqlite.js";
+import { commitDelivery, settleDelivery } from "@herdr-bots/collab/queue";
+import { loadTerminalState, commitTask, readTaskOrNull } from "@herdr-bots/collab/storage";
 import { pendingEvents } from "./task-ack.js";
 import { digestDeliveryId, needsTaskDigest, reserveDigest, taskDigestRow, type DigestNotice } from "./task-context.js";
-import { loadState } from "./task-context-storage.js";
 import { recordTaskWorkerReply } from "./task-workers.js";
 import { sendableEvent, withOwnerLock } from "./task-receipts.js";
-import { commitTask, readTaskOrNull } from "./task-storage.js";
 
 const DIGEST_TITLE_LIMIT = 80;
 
@@ -139,14 +138,12 @@ async function confirm(home: string, result: TerminalReceipt, { rows, batch }: {
     }) : undefined;
     confirmations.push(labels);
   }
-  const commit = () => boardTransaction(home, db => {
-    // Capture the actual envelope before its transport receipts can expire. The originals stay immutable.
-    if (batch && result.status === "delivered" && result.id === rows[0].id
-      && rows.every(row => row.target === result.target && deliveryStatus(home, row.id) === "queued")) {
-      recordDeliveryBatch(db, { ...batch, target: result.target, ids: rows.map(row => row.id) });
-    }
+  const evidence = batch && result.status === "delivered" && result.id === rows[0].id
+    && rows.every(row => row.target === result.target)
+    ? { ...batch, target: result.target, ids: rows.map(row => row.id) } : undefined;
+  const commit = () => commitDelivery(home, () => {
     for (const row of rows) settleOutgoing(home, row, { ...result, id: row.id }, superseded.has(row.id));
-  });
+  }, evidence);
   const worker = rows.find(row => row.kind === "worker");
   if (worker) await withOwnerLock(home, worker.report.worker.taskId, commit);
   else commit();
@@ -178,14 +175,13 @@ function deferBody(home: string, row: Outgoing) {
 
 function digestBatch(home: string, rows: Outgoing[], indexes: DigestNotice["rows"]) {
   const { target, id } = rows[0];
-  const file = contextPath(home, target);
-  const state = loadState(file);
-  const claim = reserveDigest(file, state, indexes, id);
+  const context = { home, terminalId: target };
+  const claim = reserveDigest(context, loadTerminalState(context), indexes, id);
   return {
     count: rows.length, message: digestText(indexes),
     refused: () => claim.finish("refused"),
     async confirm(result: TerminalReceipt) {
-      boardTransaction(home, () => {
+      commitDelivery(home, () => {
         for (const row of rows) {
           if (settleDelivery(home, row.id, result.status)) deferBody(home, row);
         }
@@ -196,7 +192,7 @@ function digestBatch(home: string, rows: Outgoing[], indexes: DigestNotice["rows
 }
 
 export function prepareOutgoing(home: string, queue: readonly QueuedDelivery[]) {
-  return boardTransaction(home, () => {
+  return commitDelivery(home, () => {
     const rows: Outgoing[] = [];
     const candidates: DeliveryCandidate[] = [];
     for (const { id, context, message, target } of queue) {

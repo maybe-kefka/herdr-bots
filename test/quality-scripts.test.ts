@@ -26,6 +26,7 @@ test("collab sources select architecture, standalone consumer, task and delivery
   const repo = repository(t);
   const tests = [
     "backend-architecture", "backend-architecture-packages", "board-outbox", "monorepo-bots-cli",
+    "board-live-migration", "board-sqlite", "board-workspace-registry",
     "property-invariants", "skill-bundle-entries", "task-delivery-batch", "task-digest", "task-handoff", "tasks",
   ].map(name => `test/${name}.test.ts`);
   for (const path of [...tests, "test/cli-cold-start.test.ts"]) repo.write(path, "");

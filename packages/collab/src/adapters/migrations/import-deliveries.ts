@@ -1,11 +1,11 @@
 import { existsSync, lstatSync, readdirSync } from "node:fs";
 import { join, relative } from "node:path";
-import { isPidAlive, readJsonFile } from "./io.js";
-import { isRecord } from "./types.js";
+import { isPidAlive, readJsonFile } from "../io.js";
+import { isRecord } from "@herdr-bots/protocol/types";
 import { validateTaskRecord } from "@herdr-bots/protocol/task-validation";
 import { isTaskId } from "@herdr-bots/protocol/tasks";
 import type { LegacyRecord } from "./records.js";
-import { validItem } from "./command-response.js";
+import { validItem } from "../codecs.js";
 
 interface Pending {
   source: string;

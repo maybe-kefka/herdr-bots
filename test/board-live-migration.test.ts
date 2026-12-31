@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import test, { type TestContext } from "node:test";
+import { migrateBoard } from "@herdr-bots/collab/maintenance";
 import { boardServicePaths } from "@herdr-bots/board/client/paths";
 import { boardPaths, boardTaskFile } from "@herdr-bots/collab/paths";
-import { atomicWriteJson, createTaskRecord, readTaskOrNull } from "@herdr-bots/board/store";
+import { listTasks, readTaskOrNull } from "@herdr-bots/collab/storage";
+import { atomicWriteJson, createTaskRecord, removeArtifact } from "@herdr-bots/board/store";
+import { withBoardDatabase } from "./support/board-database.ts";
 import { localFixture, startServer } from "./support/task-handoff.ts";
 
 function liveLegacyBoard(t: TestContext) {
@@ -59,6 +63,44 @@ test("migrate allows inventory but protects live JSON even after interrupted dat
   const { backupDir } = JSON.parse(migrated.stdout);
   assert.deepEqual(readFileSync(join(backupDir, relative(paths.dir, file))), bytes);
   assert.deepEqual(readTaskOrNull(home, task.id), task);
+});
+
+test("artifact removal opens the store before rejecting an invalid id", t => {
+  const { home } = localFixture(t);
+  const { workspacesFile } = boardPaths(home);
+  assert.throws(() => removeArtifact(home, "../bad"), { message: "Artifact not found: ../bad", statusCode: 404 });
+  assert.equal(existsSync(workspacesFile), false);
+  withBoardDatabase(home, db => db.exec("PRAGMA user_version=99"));
+  assert.throws(() => removeArtifact(home, "../bad"), /Unsupported Board database version 99/);
+});
+
+test("first migration survives a competing writer during the switch to WAL", t => {
+  const { home, task, paths, server } = liveLegacyBoard(t);
+  atomicWriteJson(boardServicePaths(home).serverFile, { ...server, pid: 2147483647 });
+  const writer = new DatabaseSync(paths.database);
+  writer.exec("BEGIN IMMEDIATE");
+  // Release the real writer only once SQLite has reported contention to the first opener.
+  const exec = DatabaseSync.prototype.exec;
+  t.mock.method(DatabaseSync.prototype, "exec", function(this: DatabaseSync, sql: string) {
+    try { exec.call(this, sql); }
+    catch (error) {
+      if (error instanceof Error && "errcode" in error && error.errcode === 5) exec.call(writer, "ROLLBACK");
+      throw error;
+    }
+  });
+  try { assert.equal(migrateBoard(home).counts.tasks, 1); }
+  finally { writer.close(); }
+  assert.deepEqual(readTaskOrNull(home, task.id), task);
+  assert.equal(migrateBoard(home).imported, 0);
+});
+
+test("an initialized workspace reopens while another connection recovers the WAL", t => {
+  const { home } = localFixture(t);
+  migrateBoard(home);
+  // Replay SQLITE_BUSY_RECOVERY from a competing opener, then use the real WAL.
+  const busy = Object.assign(new Error("database is locked"), { code: "ERR_SQLITE_ERROR", errcode: 261 });
+  t.mock.method(DatabaseSync.prototype, "exec", () => { throw busy; }, { times: 1 });
+  assert.deepEqual(listTasks(home), []);
 });
 
 test("a running SQLite Board shares its initialized workspace with concurrent CLI calls", async t => {

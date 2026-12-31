@@ -3,7 +3,7 @@ import test from "node:test";
 import { h, render } from "preact";
 import { act } from "preact/test-utils";
 import { TaskDetailPage } from "@herdr-bots/board-ui/app/ui/TaskDetailPage";
-import { readTask } from "@herdr-bots/board/store";
+import { readTask } from "@herdr-bots/collab/storage";
 import { attachTestEnv, createController, fixture, waitFor } from "./support/board-server.ts";
 import { installFakeHc } from "./support/fake-hc.mjs";
 import { createBrowserEnv } from "./support/minimal-dom.mjs";

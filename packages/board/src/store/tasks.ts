@@ -4,7 +4,7 @@ import {
   type CreateTaskInput, type ReplyInput,
 } from "@herdr-bots/collab/tasks";
 import type { TaskRecord, TaskTimelineEvent, TaskWorkerRole } from "@herdr-bots/protocol/tasks";
-import { commitTask, commitTaskWithResult, insertTask, type TaskLocks } from "./task-storage.js";
+import { commitTask, commitTaskWithResult, insertTask, type TaskLocks } from "@herdr-bots/collab/storage";
 
 export function createTaskRecord(input: CreateTaskInput & { home: string }, held?: TaskLocks): TaskRecord {
   const record = createTask(input);

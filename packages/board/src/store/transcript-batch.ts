@@ -1,7 +1,7 @@
 import { isRecord } from "./types.js";
 import type { TaskOwnerRole, TaskRecord, TaskTimelineEvent } from "@herdr-bots/protocol/tasks";
-import { validItem } from "./command-response.js";
-import { readDeliveryBatch, readRecord } from "./sqlite.js";
+import { readStoredItem } from "@herdr-bots/collab/assets";
+import { readDeliveryBatch } from "@herdr-bots/collab/queue";
 import { isWorkerReport } from "./task-workers.js";
 
 export type ResidentEvent = Extract<TaskTimelineEvent, { kind: "message" | "owner" | "reply" }>;
@@ -19,8 +19,8 @@ function verifiedAnswer({ home, task, role }: ResidentContext, id: string, data:
   const ask = matches[0];
   if (matches.length !== 1 || ask.kind !== "ask" || ask.status !== "answered" || ask.taskId !== task.id
     || ask.id !== data.eventId || ask.itemId !== askId || ask.askerId !== role.id) return false;
-  const item = readRecord(home, "items", ask.itemId);
-  return validItem(item) && item.id === ask.itemId && item.taskId === task.id && item.status === "answered"
+  const item = readStoredItem(home, ask.itemId);
+  return item !== null && item.taskId === task.id && item.status === "answered"
     && item.delivery.id === id && item.delivery.target === role.terminalId && item.delivery.status === "delivered";
 }
 

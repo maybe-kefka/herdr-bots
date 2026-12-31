@@ -1,5 +1,4 @@
 export * from "./types.js";
-export { boardTransaction, enqueueDelivery, listDeliveries, migrateBoard } from "./sqlite.js";
 export * from "./collab.js";
 export { publishDeliveries } from "./outbox.js";
 export * from "./board-client.js";
@@ -7,4 +6,3 @@ export * from "./assets.js";
 export * from "./catalog.js";
 export { withResidentInstances } from "./task-residents.js";
 export * from "./transcript.js";
-export { WorkspaceRegistry, type RegisterWorkspaceResult, type RemoveWorkspaceResult } from "./workspaces.js";

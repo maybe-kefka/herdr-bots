@@ -1,5 +1,3 @@
-import type { BoardArtifactMetadata } from "@herdr-bots/protocol/types";
-
 export * from "@herdr-bots/protocol/types";
 
 export const BOARD_TERMINAL_NAME = "bots-board";
@@ -29,8 +27,4 @@ export interface BoardDiscovery {
   source?: "workspace" | "hc" | "port";
   hcTerminal?: string | null;
   staleServerFile?: string | null;
-}
-
-export interface BoardArtifact extends BoardArtifactMetadata {
-  readToken: string | null;
 }

@@ -8,7 +8,7 @@ import {
   collabContext, collabReceipt, INBOX_SEQ, parseSeq, updateProgressState,
 } from "@herdr-bots/bots/runner";
 import { waitForTerminalDelivery } from "@herdr-bots/hc/delivery";
-import { boardTransaction, enqueueDelivery } from "../store/sqlite.js";
+import { commitDelivery, enqueueDelivery } from "@herdr-bots/collab/queue";
 import { publishDeliveries } from "../store/outbox.js";
 
 type Submission = CollabSubmission & { report?: WorkerReport };
@@ -20,7 +20,7 @@ export function submitCollabDelivery(submission: Submission): CollabReceipt {
   const context = collabContext(submission, report);
   const original = { kind: "worker", target: target.address, message: submission.message, context, sender: self.address };
   const eventId = report.eventId;
-  const id = boardTransaction(home, () => {
+  const id = commitDelivery(home, () => {
     const binding = inspectTaskWorker(report.worker);
     // After handoff an archived Worker retains only the ordinary starter route (ADR 0001).
     if (!binding || binding.worker.id !== report.workerId || binding.worker.reportToTerminalId !== target.address) {

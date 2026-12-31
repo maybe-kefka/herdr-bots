@@ -1,7 +1,7 @@
 // Owner 派发 Worker 时的任务绑定：启动前校验当前 Owner，启动成功后落盘派发任期。
 import { boardTaskDir } from "@herdr-bots/collab/paths";
 import { hcGetTerminal } from "@herdr-bots/hc/cli";
-import { previewTask } from "../store/task-storage.js";
+import { previewTask } from "@herdr-bots/collab/storage";
 import { traceNode } from "../store/trace-session.js";
 import { resolve } from "node:path";
 import { taskActorInputFromEnv } from "../workspace/agent-env.js";

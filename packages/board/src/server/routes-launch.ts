@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { runtimeEntries } from "../config/runtime-entries.js";
-import { readTask } from "../store/index.js";
+import { readTask } from "@herdr-bots/collab/storage";
 import { readJsonBody, sendJson } from "./http.js";
 import { BoardServerCatalogRoutes } from "./routes-catalog.js";
 import {

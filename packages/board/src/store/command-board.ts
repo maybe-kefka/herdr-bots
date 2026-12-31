@@ -9,7 +9,6 @@ type CommandRequest = { path: string; label: string } & (
   | { method: "POST"; body: Record<string, unknown> }
 );
 
-export { isCommandItem } from "./command-response.js";
 
 // Discovery is the only offline decision. A missing response can follow a committed write.
 export async function commandRequest(bridge: BoardBridge, info: BoardServerInfo, request: CommandRequest) {

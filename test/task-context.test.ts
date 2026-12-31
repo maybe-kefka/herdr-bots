@@ -1,13 +1,13 @@
+import { withBoardDatabase } from "./support/board-database.ts";
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
-import { commitWithContextDetach } from "@herdr-bots/board/store/task-context-storage";
+import { commitWithContextDetach, readTask, withContextLock, writeTask } from "@herdr-bots/collab/storage";
 import { confirmTaskDelivery } from "@herdr-bots/board/store/task-delivery";
 import { addUserFollowup, planHandoffTaskRecord, resumeOwnerRecord } from "@herdr-bots/collab/tasks";
 import {
-  answerBoardItemEntry, appendTaskAskEvent, bindTaskWorker, boardTransaction, confirmTaskWorkerReply, invalidateTaskContext,
-  markTaskAskAnswered, pendingEvents,
-  readTask, readTaskContext, recordTaskWorkerReply, tryDeliverBoardItem,
-  unreadTaskEvents, useTaskContext, writeTask,
+  answerBoardItemEntry, appendTaskAskEvent, bindTaskWorker, confirmTaskWorkerReply, invalidateTaskContext,
+  markTaskAskAnswered, pendingEvents, readTaskContext, recordTaskWorkerReply, tryDeliverBoardItem, unreadTaskEvents,
+  useTaskContext,
 } from "@herdr-bots/board/store";
 import { fixture } from "./support/task-workers.ts";
 
@@ -223,9 +223,15 @@ test("task use is isolated by terminal, workspace and current term", async t => 
   assert.equal(json("task", "use").state, "none");
   const selected = json("task", "use", task.id);
   assert.equal(selected.ownerEpoch, 2);
+  const selection = { state: "active", taskId: task.id, ownerEpoch: 2 };
+  withContextLock({ home, terminalId }, (...args) => {
+    assert.equal(args.length, 1);
+    assert.deepEqual(args[0].selection, selection);
+  });
+  withContextLock({ home, terminalId: "other" }, state => assert.deepEqual(state.selection, { state: "none" }));
   // A delayed release for the previous epoch must leave this selection intact.
   commitWithContextDetach(home, task, () => {});
-  assert.deepEqual(readTaskContext(home, terminalId), { state: "active", taskId: task.id, ownerEpoch: 2 });
+  assert.deepEqual(readTaskContext(home, terminalId), selection);
   assert.equal(selected.unread.length, 1);
   assert.notEqual(selected.unread[0].eventId, task.timeline[1].id);
 });
@@ -252,7 +258,7 @@ test("missing legacy Ask items do not hide pending input from the same task", t 
 test("damaged context data blocks implicit launches until an explicit clear", t => {
   const { home, first, json, cli, owner } = resident(t);
   json("task", "use", first.id);
-  boardTransaction(home, db => db.exec("UPDATE active_task_contexts SET data='{}'"));
+  withBoardDatabase(home, db => db.exec("UPDATE active_task_contexts SET data='{}'"));
   const attempt = cli(["task", "run", "helper", "--bg", "--no-board"], owner);
   assert.notEqual(attempt.status, 0);
   assert.match(attempt.stderr, /board task use --clear/);

@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { buildLaunchPlan, setupHome } from "@herdr-bots/bots/runner";
-import { createTaskEntry, handoffTaskEntry, readTask, writeTask } from "@herdr-bots/board/store";
+import { readTask, writeTask } from "@herdr-bots/collab/storage";
+import { createTaskEntry, handoffTaskEntry } from "@herdr-bots/board/store";
 
 function cleanEnv(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env };

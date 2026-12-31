@@ -1,10 +1,10 @@
-import { boardPaths, canonicalPath, isDirectory } from "@herdr-bots/collab/paths";
+import { canonicalPath, isDirectory } from "@herdr-bots/collab/paths";
 import { loadConfig, resolveBoardConfig, listBotsWithErrors } from "../config/local-config.js";
 import type {
   TaskHandlerCatalogInput, TaskHandlerCatalogPayload, TaskHandlerEntry, TaskHandlerIssue, TaskHandlerSelection, TaskHandlerWorkspaceGroup,
 } from "@herdr-bots/protocol/task-handlers";
 import { TaskStoreError } from "@herdr-bots/collab/errors";
-import { WorkspaceRegistry } from "./workspaces.js";
+import { WorkspaceRegistry } from "@herdr-bots/collab/registry";
 
 export type { TaskHandlerCatalogPayload, TaskHandlerEntry } from "@herdr-bots/protocol/task-handlers";
 
@@ -84,7 +84,7 @@ export function createHomeWorkspaceRegistry(home: string): WorkspaceRegistry {
   } catch {
     configuredDefault = null;
   }
-  const registry = new WorkspaceRegistry(home, boardPaths(home).workspacesFile, { configuredDefault });
+  const registry = new WorkspaceRegistry(home, { configuredDefault });
   registry.load();
   return registry;
 }

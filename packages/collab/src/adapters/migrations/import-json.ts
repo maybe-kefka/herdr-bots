@@ -1,17 +1,14 @@
-import { createHash } from "node:crypto";
+import { fingerprint } from "../fingerprint.js";
 import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join, relative } from "node:path";
-import { boardPaths } from "@herdr-bots/collab/paths";
-import { isPidAlive } from "./io.js";
-import { isRecord } from "./types.js";
+import { boardPaths } from "../paths.js";
+import { isPidAlive } from "../io.js";
+import { isRecord } from "@herdr-bots/protocol/types";
 import { validateTaskRecord } from "@herdr-bots/protocol/task-validation";
-import { legacyDeliveries } from "./legacy-deliveries.js";
-import { parseArtifact, validState, type LegacyRecord, type Table } from "./records.js";
-import { validItem } from "./command-response.js";
-
-export function fingerprint(data: string | Buffer): string {
-  return createHash("sha256").update(data).digest("hex");
-}
+import { legacyDeliveries } from "./import-deliveries.js";
+import { parseArtifact, validItem, validState } from "../codecs.js";
+import type { Table } from "../sqlite/schema.js";
+import type { LegacyRecord } from "./records.js";
 
 function validPath(path: unknown): boolean {
   return typeof path === "string" && Boolean(path.trim()) && !path.includes("\0");

@@ -1,13 +1,12 @@
 import { currentTaskOwner, type TaskRecord } from "@herdr-bots/protocol/tasks";
 import { execFile, spawnSync } from "node:child_process";
 import { promisify } from "node:util";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type TestContext } from "node:test";
-import { createBoardServer, type BoardServerController } from "@herdr-bots/board/server";
 import { setupHome } from "@herdr-bots/board/runner";
 import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
+import { fixture } from "./board-server.ts";
 import { installFakeHc } from "./fake-hc.mjs";
 
 const BIN = join(PACKAGE_ROOT, "skills", "herdr-bots", "scripts", "board.mjs");
@@ -43,12 +42,9 @@ function writeRegisteredWorkspaces(home: string, workspaces: string[]) {
 }
 
 export function localFixture(t: TestContext) {
-  const root = mkdtempSync(join(tmpdir(), "hb-task-handoff-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const { root, home } = fixture(t);
   const fake = installFakeHc(root);
-  const home = join(root, "home");
   const second = join(root, "second");
-  setupHome({ homeDir: home });
   setupHome({ homeDir: second });
   writeLocalConfig(home);
   writeLocalConfig(second);
@@ -118,11 +114,4 @@ export interface LaunchCall {
   env: NodeJS.ProcessEnv;
 }
 
-export async function startServer(t: TestContext, options: Parameters<typeof createBoardServer>[0]) {
-  const controller: BoardServerController = createBoardServer({ host: "127.0.0.1", port: 0, ...options });
-  const info = await controller.start();
-  t.after(async () => { await controller.stop(); });
-  return { controller, info };
-}
-
-export { callJson } from "./board-server.ts";
+export { callJson, startController as startServer } from "./board-server.ts";

@@ -1,13 +1,11 @@
+import { commitDelivery, settleDelivery, enqueueDelivery, listDeliveries } from "@herdr-bots/collab/queue";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import test, { type TestContext } from "node:test";
 import { boardItemFile, boardPaths, boardTaskFile, boardTaskFilesDir } from "@herdr-bots/collab/paths";
 import { readTerminalDelivery } from "@herdr-bots/hc/delivery";
-import {
-  atomicWriteJson, boardTransaction,
-  createBoardItem, createTaskRecord, enqueueDelivery, listDeliveries, readBoardItem, readBoardServerInfo,
-} from "@herdr-bots/board/store";
+import { atomicWriteJson, createBoardItem, createTaskRecord, readBoardItem, readBoardServerInfo } from "@herdr-bots/board/store";
 import { currentTaskOwner, taskWorkers } from "@herdr-bots/protocol/tasks";
 import { validateTaskRecord } from "@herdr-bots/protocol/task-validation";
 import { readAskItem, record, records, waitForProcessExit } from "./support/board-server.ts";
@@ -166,10 +164,10 @@ test("a fresh Board resumes a killed holder's queued follow-up and leaves unknow
   assert.deepEqual(listDeliveries(home, "queued"), [row]);
   const eventId = task.timeline.find(e => e.kind === "owner")?.id;
   assert.ok(eventId);
-  boardTransaction(home, db => {
+  commitDelivery(home, () => {
     const context = { kind: "nudge", taskId: task.id, eventId, ownerEpoch: task.ownerEpoch };
     enqueueDelivery(home, "uncertain", { target, message: "[HARNESS_NUDGE] uncertain", context });
-    db.exec("UPDATE delivery_queue SET status='unknown' WHERE id='uncertain'");
+    settleDelivery(home, "uncertain", "unknown");
   });
   fx.start();
   assert.notEqual(readBoardServerInfo(home)?.pid, server.pid);

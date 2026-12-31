@@ -12,7 +12,7 @@ import { observeRole } from "./task-trace.js";
 import { withOwnerLock } from "./task-receipts.js";
 import { assignWorker, newEventId, reconcileTaskWait, settleWorkerBlocks } from "@herdr-bots/collab/tasks";
 import { TaskStoreError } from "@herdr-bots/collab/errors";
-import { commitTask, commitTaskWithResult, readTask, readTaskOrNull } from "./task-storage.js";
+import { commitTask, commitTaskWithResult, readTask, readTaskOrNull } from "@herdr-bots/collab/storage";
 
 function nowIso(): string {
   return new Date().toISOString();

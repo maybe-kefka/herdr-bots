@@ -2,10 +2,11 @@ import { timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { extname } from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { type BoardArtifact } from "@herdr-bots/collab/records";
 import {
   addArtifact, ArtifactError, artifactIsDirectory, artifactToView, isValidArtifactId, listArtifacts, readArtifact,
   readArtifactEntries, readArtifactText, readArtifactOrNull, removeArtifact, resolveArtifactFile,
-  type BoardArtifact, type BoardArtifactView,
+  type BoardArtifactView,
 } from "../store/index.js";
 import { optionalStringField, requireLocalCommand, stringField } from "./command-input.js";
 import { readJsonBody, sendJson } from "./http.js";

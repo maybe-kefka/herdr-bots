@@ -9,7 +9,7 @@ import {
   validateTaskAttachmentSize, type TaskAttachmentMime,
 } from "@herdr-bots/protocol/task-attachments";
 import { isTaskId, type TaskMessageAttachment } from "@herdr-bots/protocol/tasks";
-import { readTask } from "./task-storage.js";
+import { readTask } from "@herdr-bots/collab/storage";
 import { TaskStoreError } from "@herdr-bots/collab/errors";
 
 export interface TaskAttachmentUpload {

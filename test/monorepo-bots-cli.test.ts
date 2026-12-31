@@ -61,7 +61,13 @@ test("a standalone collab installation selects deliveries with only declared dep
   run("--input-type=module", "-e", `
     import assert from "node:assert/strict";
     import { selectDeliveryBatch } from "@herdr-bots/collab/delivery";
-    for (const entry of process.argv.slice(1)) await import(entry);
+    for (const entry of process.argv.slice(1)) {
+      const api = await import(entry);
+      for (const name of ["withDatabase", "boardTransaction", "tryBoardTransaction", "readRecord", "writeRecord", "records"]) {
+        assert.ok(!(name in api), entry + " exposes " + name);
+      }
+    }
+    await assert.rejects(import("@herdr-bots/collab/dist/adapters/sqlite/connection.js"), { code: "ERR_PACKAGE_PATH_NOT_EXPORTED" });
     await assert.rejects(import("@herdr-bots/board"), { code: "ERR_MODULE_NOT_FOUND" });
     await assert.rejects(import("@herdr-bots/collab/dist/delivery/batch.js"), { code: "ERR_PACKAGE_PATH_NOT_EXPORTED" });
     const current = { id: "a", title: "Alpha", ownerEpoch: 1, target: "t1", status: "working", active: true, pending: true };
@@ -96,14 +102,19 @@ test("a standalone collab consumer can hand off a waiting task and enforce the n
   run("--input-type=module", "-e", `
     import assert from "node:assert/strict";
     import { TaskStoreError } from "@herdr-bots/collab/errors";
+    import { commitTask, insertTask, readTask } from "@herdr-bots/collab/storage";
     import { checkTaskPermission, resolveTaskActor } from "@herdr-bots/collab/permissions";
     import { createTask, finishTask, openTaskAsk, planHandoffTaskRecord } from "@herdr-bots/collab/tasks";
     import { validateTaskRecord } from "@herdr-bots/protocol/task-validation";
     const owner = { name: "router", session: "per-task", workspace: process.cwd(), terminalId: "t1" };
     const input = { owner, workspace: owner.workspace, cwd: owner.workspace, title: "Review", source: "cli" };
-    const task = openTaskAsk(createTask(input), "q1");
+    const task = insertTask(input.workspace, openTaskAsk(createTask(input), "q1"));
     const target = { ...owner, name: "reviewer", terminalId: "t2" };
-    const next = validateTaskRecord(planHandoffTaskRecord({ task, target, cwd: input.cwd }));
+    const next = commitTask(input.workspace, task, current =>
+      validateTaskRecord(planHandoffTaskRecord({ task: current, target, cwd: input.cwd })));
+    assert.throws(() => commitTask(input.workspace, task, current => finishTask(current, { actorName: owner.name })),
+      error => error instanceof TaskStoreError && error.code === "stale_owner");
+    assert.deepEqual(readTask(input.workspace, task.id), next);
     assert.equal(task.status, "waiting");
     assert.equal(next.status, "working");
     assert.equal(next.ownerEpoch, 2);

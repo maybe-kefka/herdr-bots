@@ -1,3 +1,4 @@
+import { withBoardDatabase } from "./support/board-database.ts";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, closeSync, existsSync, ftruncateSync, mkdirSync, mkdtempSync, openSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
@@ -7,7 +8,7 @@ import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { boardPaths } from "@herdr-bots/collab/paths";
 import {
-  ARTIFACT_MAX_FILE_BYTES, addArtifact, artifactToView, boardTransaction, listArtifacts, readArtifact, readArtifactEntries,
+  ARTIFACT_MAX_FILE_BYTES, addArtifact, artifactToView, listArtifacts, readArtifact, readArtifactEntries,
   readArtifactText, removeArtifact,
 } from "@herdr-bots/board/store";
 import { createBoardServer } from "@herdr-bots/board/server";
@@ -132,12 +133,12 @@ test("artifact store keeps atomic 0600 metadata, 0700 dir, idempotent --name upd
   assert.equal(updated.artifact.title, "Prototype v2");
   assert.equal(updated.artifact.scope, "review");
   assert.equal(listArtifacts(home).length, 1);
-  boardTransaction(home, db => db.prepare("INSERT INTO artifacts VALUES (?, ?)").run("corrupt", JSON.stringify({
+  withBoardDatabase(home, db => db.prepare("INSERT INTO artifacts VALUES (?, ?)").run("corrupt", JSON.stringify({
     id: "corrupt", title: "Corrupt", kind: "bogus", sourceType: "local",
     source: proto, readToken: first.readToken, createdAt: first.createdAt, updatedAt: first.updatedAt,
   })));
   assert.equal(listArtifacts(home).some(entry => entry.id === "corrupt"), false, "invalid kind metadata is ignored");
-  boardTransaction(home, db => db.exec("DELETE FROM artifacts WHERE id='corrupt'"));
+  withBoardDatabase(home, db => db.exec("DELETE FROM artifacts WHERE id='corrupt'"));
 
   const singleHtml = addArtifact({ home, target: join(root, "single.html"), name: "single-page" }).artifact;
   assert.equal(singleHtml.kind, "html");

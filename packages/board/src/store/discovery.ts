@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { boardServicePaths, defaultBoardPort } from "../client/paths.js";
-import { readJsonFile } from "./io.js";
+import { readJsonFile } from "@herdr-bots/collab/io";
 import { sameBoardHome } from "@herdr-bots/collab/paths";
 import { DEFAULT_BOARD_HOST, resolveBoardHost, resolveBoardSettings } from "../config/board-config.js";
 import { isRecord, type BoardDiscovery, type BoardServerInfo } from "./types.js";
@@ -49,8 +49,6 @@ export function tokenUrlFor(info: BoardServerInfo, id?: string): string {
   const frag = id ? `#item=${encodeURIComponent(id)}` : "";
   return `${base}/?token=${encodeURIComponent(info.token)}${frag}`;
 }
-
-export { isPidAlive } from "./io.js";
 
 function healthMatches(data: unknown, info: BoardServerInfo): boolean {
   if (!isRecord(data)) return false;

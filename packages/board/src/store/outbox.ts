@@ -1,14 +1,13 @@
-import { boardItemDeliveryLock, contextPath } from "@herdr-bots/collab/paths";
+import { boardItemDeliveryLock } from "@herdr-bots/collab/paths";
 import { isCollabContext } from "@herdr-bots/bots/runner";
 import { acquireFileLock, readTerminalDelivery, submitTerminalDelivery, type TerminalReceipt } from "@herdr-bots/hc/delivery";
 import { currentTaskOwner, isTaskId } from "@herdr-bots/protocol/tasks";
 import { runtimeEntries } from "../config/runtime-entries.js";
-import { readTaskOrNull } from "./task-storage.js";
+import { readTaskOrNull, loadTerminalState, saveTerminalState } from "@herdr-bots/collab/storage";
+import { deliveryStatus, listDeliveries, readQueuedDelivery, settleDelivery, tryCommitDelivery } from "@herdr-bots/collab/queue";
 import { isRecord, type BoardItem } from "./types.js";
 import { finishAnswer, queueAnswer, readBoardItem, writeBoardItem } from "./items.js";
-import { deliveryStatus, listDeliveries, readRecord, settleDelivery, tryBoardTransaction } from "./sqlite.js";
 import { digestDeliveryId, invalidateTaskContext, needsTaskDigest } from "./task-context.js";
-import { loadState, saveState } from "./task-context-storage.js";
 import { applyTaskReceipts } from "./task-receipts.js";
 import { isWorkerReport, recordTaskWorkerReply } from "./task-workers.js";
 
@@ -45,20 +44,19 @@ function request(id: string, data: unknown) {
 export type Outgoing = NonNullable<ReturnType<typeof request>>;
 
 export function queuedDelivery(home: string, id: string) {
-  if (deliveryStatus(home, id) !== "queued") return;
-  return request(id, readRecord(home, "delivery_queue", id));
+  return request(id, readQueuedDelivery(home, id));
 }
 
 export function settleOutgoing(home: string, row: Outgoing, receipt: TerminalReceipt, superseded = false) {
   const status = receipt.status === "fatal" || receipt.status === "retryable" ? "failed" : receipt.status;
   if (!settleDelivery(home, row.id, status)) return;
   if (row.id.startsWith("digest-") || row.kind === "ask" || row.kind === "task" || row.kind === "worker") {
-    const file = contextPath(home, row.target);
-    const state = loadState(file, true);
+    const context = { home, terminalId: row.target };
+    const state = loadTerminalState(context, true);
     if (state.sending === row.id) {
       delete state.sending;
       if (status === "delivered" && state.selection.state === "active") state.selection.state = "stale";
-      saveState(file, state);
+      saveTerminalState(context, state);
     }
     if (row.id.startsWith("digest-")) return;
   }
@@ -90,7 +88,7 @@ export function claimAnswer(home: string, id: string, options: DeliveryOptions):
   const release = acquireFileLock(boardItemDeliveryLock(home, id));
   if (!release) return readBoardItem(home, id);
   try {
-    const attempt = tryBoardTransaction(home, () => {
+    const attempt = tryCommitDelivery(home, () => {
       const item = readBoardItem(home, id);
       const previous = item.delivery;
       if (item.status !== "answered" || previous.status === "delivered" || previous.outcome === "unknown") return item;
@@ -157,7 +155,7 @@ export function publishDeliveries(home: string, env: NodeJS.ProcessEnv, options:
         timeoutMs: Number(env.BOTS_BOARD_DELIVERY_TIMEOUT_MS),
       });
       if (result.status !== "queued" && result.status !== "retryable") {
-        tryBoardTransaction(home, () => settleOutgoing(home, row, result));
+        tryCommitDelivery(home, () => settleOutgoing(home, row, result));
       }
     }
     published.push(id);

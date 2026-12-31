@@ -1,7 +1,10 @@
 // 看板前台服务启动、锁与终端标签管理。
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { boardServicePaths } from "../client/paths.js";
-import { discoverBoard, isPidAlive, isRecord, probeBoardHealth, probeBoardHealthSync, readBoardServerInfo, type BoardServerInfo } from "../store/index.js";
+import { isPidAlive } from "@herdr-bots/collab/io";
+import {
+  discoverBoard, isRecord, probeBoardHealth, probeBoardHealthSync, readBoardServerInfo, type BoardServerInfo,
+} from "../store/index.js";
 import { hcAvailable, hcGetTerminal, hcRun } from "@herdr-bots/hc/cli";
 import type { SessionObservabilityProvider } from "../store/transcript.js";
 import type { BoardServerController } from "../server/index.js";

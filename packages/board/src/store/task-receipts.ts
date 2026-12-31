@@ -3,7 +3,7 @@ import { boardTaskFile } from "@herdr-bots/collab/paths";
 import { acquireFileLock, type TerminalReceipt } from "@herdr-bots/hc/delivery";
 import { currentTaskOwner, isTaskId, type TaskRecord } from "@herdr-bots/protocol/tasks";
 import { invalidateTaskContext } from "./task-context.js";
-import { commitTask, readTask } from "./task-storage.js";
+import { commitTask, readTask } from "@herdr-bots/collab/storage";
 import { TaskStoreError } from "@herdr-bots/collab/errors";
 
 const OWNER_LOCK_TIMEOUT_MS = 45_000;

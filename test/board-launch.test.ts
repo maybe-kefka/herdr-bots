@@ -6,7 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { createBoardServer, type CreateBoardServerOptions } from "@herdr-bots/board/server";
-import { createTaskRecord, readTask, writeTask } from "@herdr-bots/board/store";
+import { readTask, writeTask } from "@herdr-bots/collab/storage";
+import { createTaskRecord } from "@herdr-bots/board/store";
 import {
   buildLaunchCliArgs, buildLaunchEnv, parseLaunchPreview, parseLaunchReceipt, parseQuickLaunchBody,
 } from "@herdr-bots/board/server/launch-service";

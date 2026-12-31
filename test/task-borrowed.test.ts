@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { readTask } from "@herdr-bots/board/store";
+import { readTask } from "@herdr-bots/collab/storage";
 import { callJson, localFixture, startServer, type LaunchCall } from "./support/task-handoff.ts";
 
 test("HTTP handoff validates the requested cwd before launch and keeps it for followup and retry", async t => {

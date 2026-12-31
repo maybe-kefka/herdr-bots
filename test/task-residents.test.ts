@@ -1,3 +1,4 @@
+import { withBoardDatabase } from "./support/board-database.ts";
 import { records, waitFor } from "./support/board-server.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -5,9 +6,11 @@ import { mkdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { createSessionProvider } from "@herdr-bots/board/runner";
+import { enqueueDelivery } from "@herdr-bots/collab/queue";
+import { listTasks, readTask } from "@herdr-bots/collab/storage";
 import {
-  answerBoardItemEntry, boardTransaction, createTaskAskEntry, createTaskEntry, createTaskRecord, doneTaskRecord, enqueueDelivery,
-  followupTaskEntry, handoffTaskEntry, listTasks, publishDeliveries, readTask,
+  answerBoardItemEntry, createTaskAskEntry, createTaskEntry, createTaskRecord, doneTaskRecord, followupTaskEntry,
+  handoffTaskEntry, publishDeliveries,
 } from "@herdr-bots/board/store";
 import { cleanupTerminalDeliveries, readTerminalDelivery } from "@herdr-bots/hc/delivery";
 import { callJson, localFixture, startServer } from "./support/task-handoff.ts";
@@ -204,7 +207,7 @@ test("a resident recognizes only the entire nudged batch after receipt cleanup a
 
 test("a submitted mixed batch without a send confirmation cannot establish resident ownership", async t => {
   const { home, start, url } = await nudgedBatch(t, "unknown");
-  boardTransaction(home, db => assert.deepEqual(db.prepare("SELECT head_id FROM delivery_batches").all(), []));
+  withBoardDatabase(home, db => assert.deepEqual(db.prepare("SELECT head_id FROM delivery_batches").all(), []));
   const { info } = await start();
   assert.equal((await callJson(info, url)).json.available, false);
 });

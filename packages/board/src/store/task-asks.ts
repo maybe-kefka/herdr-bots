@@ -4,7 +4,7 @@ import { checkTaskPermission } from "@herdr-bots/collab/permissions";
 import { currentTaskOwner, isTaskId, type TaskActor, type TaskRecord } from "@herdr-bots/protocol/tasks";
 import { createBoardItem, readBoardItem, saveBoardAnswers } from "./items.js";
 import { ownerReceipts, ownerTurn, ownerTurnAsync, withLaunchReceipt, type TaskResponseOptions } from "./task-ack.js";
-import { commitTaskWithResult, readTaskOrNull, withTaskLocks, type TaskLocks } from "./task-storage.js";
+import { commitTaskWithResult, readTaskOrNull, withTaskLocks, type TaskLocks } from "@herdr-bots/collab/storage";
 import { answerTaskAsk, openTaskAsk } from "@herdr-bots/collab/tasks";
 import { TaskStoreError } from "@herdr-bots/collab/errors";
 

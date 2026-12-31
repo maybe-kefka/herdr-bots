@@ -1,7 +1,10 @@
 // 看板停止与清理。
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { boardServicePaths } from "../client/paths.js";
-import { BOARD_TERMINAL_NAME, discoverBoard, findBoardHcTerminal, isPidAlive, postBoardJson, probeBoardHealth, readBoardServerInfo } from "../store/index.js";
+import { isPidAlive } from "@herdr-bots/collab/io";
+import {
+  BOARD_TERMINAL_NAME, discoverBoard, findBoardHcTerminal, postBoardJson, probeBoardHealth, readBoardServerInfo,
+} from "../store/index.js";
 import { hcAvailable, hcRun, type HcExecOptions } from "@herdr-bots/hc/cli";
 import { discoveryOptions, resolveBoardOptions, sleep } from "./helpers.js";
 import { cleanupFinishedBoardTerminals } from "./background.js";

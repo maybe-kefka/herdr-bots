@@ -50,6 +50,14 @@ test("all seven workspace packages participate in the acyclic source graph", () 
   }
 });
 
+test("Board source modules avoid direct dependencies on node:sqlite", () => {
+  const importers: string[] = [];
+  for (const [file, specifiers] of graph.externals) {
+    if (file.startsWith(BOARD) && specifiers.includes("node:sqlite")) importers.push(file);
+  }
+  assert.deepEqual(importers, []);
+});
+
 test("Board consumes storage paths, file locks and task errors directly", () => {
   for (const file of ["paths", "file-lock", "task-store-error"]) assert.equal(graph.edges.has(`${BOARD}store/${file}.ts`), false);
 });
@@ -114,7 +122,6 @@ test("local collaboration and Board client imports stay independent of Board ser
       if (entry === "board-client") {
         assert.ok(!graph.externals.get(file)?.includes("node:sqlite"), `${root} loads SQLite via ${file}`);
         assert.doesNotMatch(file, /^packages\/protocol\/src\/task/, `${root} reaches ${file}`);
-        if (file.startsWith("packages/collab/")) assert.equal(file, "packages/collab/src/adapters/paths.ts");
       }
       if (!file.startsWith(store)) continue;
       const name = file.slice(store.length);
@@ -124,6 +131,13 @@ test("local collaboration and Board client imports stay independent of Board ser
       } else {
         assert.doesNotMatch(name, /^(?:discovery|board-client)\.ts$/, `${root} reaches ${file}`);
       }
+    }
+    if (entry === "board-client") {
+      const io = "packages/collab/src/adapters/io.ts";
+      assert.deepEqual([...reachable].filter(file => file.startsWith("packages/collab/")).sort(),
+        [io, "packages/collab/src/adapters/paths.ts"]);
+      assert.deepEqual(graph.edges.get(io), ["packages/protocol/src/types.ts"]);
+      assert.deepEqual(graph.externals.get(io), ["node:fs"]);
     }
   }
 });

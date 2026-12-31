@@ -1,3 +1,7 @@
+import { withBoardDatabase } from "./support/board-database.ts";
+import { commitDelivery, settleDelivery, enqueueDelivery, listDeliveries } from "@herdr-bots/collab/queue";
+import { migrateBoard } from "@herdr-bots/collab/maintenance";
+import { readTask } from "@herdr-bots/collab/storage";
 import assert from "node:assert/strict";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -6,18 +10,33 @@ import { boardItemFile, boardPaths, boardTaskFile } from "@herdr-bots/collab/pat
 import { readTerminalDelivery } from "@herdr-bots/hc/delivery";
 import { addUserFollowup } from "@herdr-bots/collab/tasks";
 import {
-  answerBoardItemEntry, atomicWriteJson, bindTaskWorker,
-  boardTransaction, createBoardItem, createTaskAskEntry, createTaskRecord, enqueueDelivery, followupTaskEntry,
-  listDeliveries, migrateBoard, publishDeliveries, readBoardItem, readTask, saveBoardAnswers, tryDeliverBoardItem, useTaskContext,
+  answerBoardItemEntry, atomicWriteJson, bindTaskWorker, createBoardItem, createTaskAskEntry, createTaskRecord,
+  followupTaskEntry, publishDeliveries, readBoardItem, saveBoardAnswers, tryDeliverBoardItem, useTaskContext,
 } from "@herdr-bots/board/store";
 import { localFixture, startServer } from "./support/task-handoff.ts";
 import { waitFor, waitForProcessExit } from "./support/board-server.ts";
 import { fixture } from "./support/task-workers.ts";
 
+test("delivery commits use the configured connection settings", t => {
+  const { home } = localFixture(t);
+  withBoardDatabase(home, db => db.exec(`
+    CREATE TABLE settings(timeout, synchronous, foreign_keys);
+    CREATE TRIGGER capture AFTER INSERT ON delivery_queue BEGIN
+      INSERT INTO settings SELECT timeout, synchronous, foreign_keys
+      FROM pragma_busy_timeout, pragma_synchronous, pragma_foreign_keys;
+    END;
+  `));
+  commitDelivery(home, () => enqueueDelivery(home, "probe", { target: "t1000" }));
+  withBoardDatabase(home, db => {
+    assert.deepEqual({ ...db.prepare("SELECT * FROM settings").get() }, { timeout: 5000, synchronous: 1, foreign_keys: 1 });
+  });
+});
+
 test("answer and raw Ask delivery commit together before the first probe", t => {
   const { home } = fixture(t);
   const { id } = createBoardItem({ home, title: "Confirm?", replyTo: "t1" });
-  assert.throws(() => boardTransaction(home, () => {
+  assert.throws(() => commitDelivery(home, (...args) => {
+    assert.deepEqual(args, []);
     answerBoardItemEntry(home, id, {});
     assert.equal(listDeliveries(home, "queued").length, 1);
     throw new Error("rollback");
@@ -154,12 +173,12 @@ test("queued reminders keep the latest text and cannot absorb an unknown attempt
   });
   change("working");
   try {
-    boardTransaction(home, db => {
+    commitDelivery(home, () => {
       for (const id of ["early", "latest", "uncertain", "obsolete"]) {
         const context = { kind: "nudge", taskId: task.id, eventId, ownerEpoch: id === "obsolete" ? 2 : 1 };
         enqueueDelivery(home, id, { target, message: `[HARNESS_NUDGE] ${id}`, context });
       }
-      db.exec("UPDATE delivery_queue SET status='unknown' WHERE id='uncertain'");
+      settleDelivery(home, "uncertain", "unknown");
     });
     publishDeliveries(home, env());
     publishDeliveries(home, env());
@@ -202,12 +221,12 @@ test("upgrading a version-one Board preserves originals without inferring histor
   const { home } = localFixture(t);
   const task = residentTask(home);
   enqueueDelivery(home, "prior", { target: "t1000", message: "Original" });
-  boardTransaction(home, db => {
+  withBoardDatabase(home, db => {
     db.exec("DROP TABLE IF EXISTS delivery_batches; PRAGMA user_version = 1");
   });
   assert.deepEqual(readTask(home, task.id), task);
   assert.partialDeepStrictEqual(listDeliveries(home), [{ id: "prior", data: { message: "Original" } }]);
-  boardTransaction(home, db => {
+  withBoardDatabase(home, db => {
     assert.equal(db.prepare("PRAGMA user_version").get()?.user_version, 2);
     assert.deepEqual(db.prepare("SELECT * FROM delivery_batches").all(), []);
   });

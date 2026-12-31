@@ -7,10 +7,11 @@ import { promisify } from "node:util";
 import { boardTaskDir } from "@herdr-bots/collab/paths";
 import { addUserFollowup, reopenTaskRecord, resumeOwnerRecord } from "@herdr-bots/collab/tasks";
 import { currentTaskOwner } from "@herdr-bots/protocol/tasks";
+import { readTask, writeTask } from "@herdr-bots/collab/storage";
 import {
-  answerBoardItemEntry, appendOwnerLaunchFailure, appendTaskTimeline, bindTaskWorker, createTaskAskEntry, createTaskRecord,
-  doneTaskRecord, followupTaskEntry, handoffTaskEntry, linkParentSubtask, readTask, recordTaskWorkerReply,
-  replyTaskRecord, taskPromptText, writeTask,
+  answerBoardItemEntry, appendOwnerLaunchFailure, appendTaskTimeline, bindTaskWorker, createTaskAskEntry,
+  createTaskRecord, doneTaskRecord, followupTaskEntry, handoffTaskEntry, linkParentSubtask, recordTaskWorkerReply,
+  replyTaskRecord, taskPromptText,
 } from "@herdr-bots/board/store";
 import { canDeliverTaskEvent, prepareFollowups } from "@herdr-bots/board/store/task-delivery";
 import { resolveTaskActor } from "@herdr-bots/collab/permissions";
@@ -29,6 +30,7 @@ function fixture(t: TestContext) {
   const run = (code: string) => promisify(execFile)(process.execPath, ["--input-type=module", "--eval", `
     import { confirmTaskDelivery } from "@herdr-bots/board/store/task-delivery";
     import * as store from "@herdr-bots/board/store";
+    import { readTask } from "@herdr-bots/collab/storage";
     const [home, taskId] = process.argv.slice(1);
     ${code}
   `, home, task.id], { timeout: 5000 });
@@ -241,7 +243,7 @@ test("parallel Worker, Ask and reply commits keep every accepted event once", as
       terminalId: worker, reportToTerminalId: "t1000",
     });
     const { item } = store.createTaskAskEntry({ home }, {
-      taskId, title: "${writer}", actor: store.taskActorFromEnv(store.readTask(home, taskId), {
+      taskId, title: "${writer}", actor: store.taskActorFromEnv(readTask(home, taskId), {
         env: { HC_TERMINAL_ID: worker, BOTS_CURRENT_BOT: "${writer}" },
       }),
     });

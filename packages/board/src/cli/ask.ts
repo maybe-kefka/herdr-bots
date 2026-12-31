@@ -1,15 +1,15 @@
 import type { Command } from "commander";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import {
-  createBoardItem, createTaskAskEntry, readTask, taskActorFromEnv, taskStoreHomeFromEnv,
-} from "../store/collab.js";
+import { readTask } from "@herdr-bots/collab/storage";
+import { isCommandItem } from "@herdr-bots/collab/assets";
+import { createBoardItem, createTaskAskEntry, taskActorFromEnv, taskStoreHomeFromEnv } from "../store/collab.js";
 import {
   isTaskId, parseFieldSpec, parseSpecFields, validateFields, type BoardField, type BoardItem, type TaskRecord,
 } from "@herdr-bots/protocol";
 import { boardBridge, tokenUrlFor, type BoardBridge } from "../store/board-client.js";
 import { taskResponse } from "../store/command-response.js";
-import { commandRequest, commandTaskId, connectCommandBoard, isCommandItem } from "../store/command-board.js";
+import { commandRequest, commandTaskId, connectCommandBoard } from "../store/command-board.js";
 import { taskActorInputFromEnv } from "../workspace/agent-env.js";
 import { parseJsonc, resolveBotsPaths } from "@herdr-bots/bots/workspace";
 import { addWorkspaceOption, workspaceHomeOpts } from "./workspace.js";

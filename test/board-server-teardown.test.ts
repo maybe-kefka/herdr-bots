@@ -3,6 +3,7 @@ import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import test, { type TestContext } from "node:test";
 import { cleanEnv, fixture, openSse, startController } from "./support/board-server.ts";
+import { localFixture, startServer } from "./support/task-handoff.ts";
 
 // Replay the registered hooks in node:test order so the expected failure can be inspected.
 function captureTeardown(t: TestContext) {
@@ -21,10 +22,10 @@ test("board teardown stops every controller before removing roots and reports EN
   const failure = Object.assign(new Error("directory not empty"), { code: "ENOTEMPTY" });
   const remove = fs.rmSync;
   try {
-    for (const name of ["first", "second"]) {
-      const { root, home } = fixture(t);
+    for (const [name, setup, start] of [["first", fixture, startController], ["second", localFixture, startServer]] as const) {
+      const { root, home } = setup(t);
       roots.push(root);
-      const { controller } = await startController(t, { home, hcEnabled: false, env: cleanEnv() });
+      const { controller } = await start(t, { home, hcEnabled: false, env: cleanEnv() });
       stops.push(() => controller.stop());
       controller.addStopHook(() => events.push(`stopped ${name}`));
     }

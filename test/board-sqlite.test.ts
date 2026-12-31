@@ -1,3 +1,8 @@
+import { withBoardDatabase } from "./support/board-database.ts";
+import { commitDelivery, deliveryStatus, enqueueDelivery, listDeliveries } from "@herdr-bots/collab/queue";
+import { listTasks, readTask, withTaskLocks } from "@herdr-bots/collab/storage";
+import { migrateBoard } from "@herdr-bots/collab/maintenance";
+import { WorkspaceRegistry } from "@herdr-bots/collab/registry";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
@@ -7,9 +12,8 @@ import test from "node:test";
 import { boardItemFile, boardPaths, boardTaskFile, boardTaskFilesDir, contextPath } from "@herdr-bots/collab/paths";
 import { addUserFollowup } from "@herdr-bots/collab/tasks";
 import {
-  addArtifact, boardTransaction, createBoardItem, createTaskRecord, enqueueDelivery, invalidateTaskContext, listArtifacts,
-  listBoardItems, listDeliveries, listTasks, migrateBoard, readBoardItem, readTask, readTaskContext, removeArtifact, saveBoardAnswers,
-  useTaskContext, WorkspaceRegistry, withTaskLocks,
+  addArtifact, createBoardItem, createTaskRecord, invalidateTaskContext, listArtifacts, listBoardItems, readBoardItem,
+  readTaskContext, removeArtifact, saveBoardAnswers, useTaskContext,
 } from "@herdr-bots/board/store";
 import { record } from "./support/board-server.ts";
 import { localFixture } from "./support/task-handoff.ts";
@@ -47,7 +51,7 @@ test("context changes and artifact metadata follow the outer transaction", async
 
 test("independent workspace registries see concurrent additions and the current default", t => {
   const { home, second, root } = localFixture(t);
-  const open = () => new WorkspaceRegistry(home, boardPaths(home).workspacesFile);
+  const open = () => new WorkspaceRegistry(home);
   const a = open(), b = open();
   a.load();
   b.load();
@@ -132,7 +136,7 @@ migrationTest("first open verifies and archives only migrated files, retaining a
   assert.deepEqual(listDeliveries(home), []);
   assert.equal(listArtifacts(home).length, 2);
   assert.deepEqual(readTaskContext(home, "t1000"), selection);
-  assert.equal(new WorkspaceRegistry(home, workspacesFile).snapshot().defaultWorkspace, second);
+  assert.equal(new WorkspaceRegistry(home).snapshot().defaultWorkspace, second);
   const backups = () => readdirSync(dir).filter(name => name.startsWith("legacy-json-backup-"));
   assert.equal(backups().length, 1);
   for (const path of [workspacesFile, lock, boardTaskFile(home, task.id), boardItemFile(home, ask.id),
@@ -325,11 +329,37 @@ test("first open after archive interruption resumes verified files without reimp
   assert.equal(migrateBoard(home).imported, 0);
 });
 
+test("store migration: an unsafe archive directory keeps the source pending until repaired", t => {
+  const { home } = localFixture(t);
+  const { dir } = boardPaths(home);
+  const source = join(dir, "old.lock");
+  withBoardDatabase(home, db => db.exec(`
+    CREATE TRIGGER misdirect AFTER INSERT ON legacy_archive BEGIN
+      UPDATE legacy_archive SET backup='../outside' WHERE source=new.source;
+    END
+  `));
+  put(source, {});
+  const report = migrateBoard(home);
+  assert.equal(report.archived, 0);
+  assert.deepEqual(report.skipped, ["old.lock"]);
+  assert.deepEqual(report.warnings, ["old.lock: Unsafe backup path"]);
+  const warn = t.mock.method(console, "warn", () => {});
+  listTasks(home);
+  assert.deepEqual(warn.mock.calls[0].arguments, ["Board migration: old.lock: Error: Unsafe backup path"]);
+  assert.equal(readFileSync(source, "utf8"), "{}");
+  assert.equal(existsSync(join(dir, "..", "outside")), false);
+  withBoardDatabase(home, db => db.exec("UPDATE legacy_archive SET backup='recovered'"));
+  listTasks(home);
+  assert.equal(warn.mock.callCount(), 1);
+  assert.equal(existsSync(source), false);
+  assert.equal(readFileSync(join(dir, "recovered", "old.lock"), "utf8"), "{}");
+});
+
 test("store migration: interrupted archival protects changed sources and conflicting or damaged backups", t => {
   const { home, second } = localFixture(t);
   const { dir } = boardPaths(home);
   // Keep the committed manifest as it would be after a crash between rename and commit.
-  boardTransaction(home, db => db.exec(`
+  withBoardDatabase(home, db => db.exec(`
     CREATE TRIGGER interrupt BEFORE DELETE ON legacy_archive BEGIN SELECT RAISE(IGNORE); END
   `));
   const tasks = [create(second, "Edited"), create(second, "Collision"), create(second, "Moved")];
@@ -340,7 +370,7 @@ test("store migration: interrupted archival protects changed sources and conflic
   assert.equal(first.archived, 3);
   assert.equal(dirname(first.backupDir), dir);
   const backups = files.map(path => join(first.backupDir, relative(dir, path)));
-  boardTransaction(home, db => db.exec("DROP TRIGGER interrupt"));
+  withBoardDatabase(home, db => db.exec("DROP TRIGGER interrupt"));
   // The first two renames had not happened at restart. Only formatting changed in the first source.
   renameSync(backups[0], files[0]);
   const edited = JSON.stringify(tasks[0], null, 2);
@@ -352,6 +382,9 @@ test("store migration: interrupted archival protects changed sources and conflic
   assert.equal(retry.imported, 0);
   assert.equal(retry.archived, 0);
   assert.deepEqual(retry.skipped.sort(), files.map(file => relative(dir, file)).sort());
+  for (const file of files.slice(0, 2)) {
+    assert.ok(retry.warnings.includes(`${relative(dir, file)}: Legacy file changed or backup already exists`));
+  }
   assert.match(retry.warnings.join(" "), /Missing or changed backup/);
   assert.equal(readFileSync(files[0], "utf8"), edited);
   assert.equal(existsSync(backups[0]), false);
@@ -379,7 +412,7 @@ test("verification failure rolls back the entire import and never archives parti
   const { home, second } = localFixture(t);
   const task = create(second);
   const item = createBoardItem({ home: second, title: "Decide" });
-  boardTransaction(home, db => db.exec(`
+  withBoardDatabase(home, db => db.exec(`
     CREATE TRIGGER fault AFTER INSERT ON items BEGIN DELETE FROM items WHERE id=new.id; END
   `));
   const file = boardTaskFile(home, task.id);
@@ -388,7 +421,7 @@ test("verification failure rolls back the entire import and never archives parti
   assert.throws(() => migrateBoard(home), /verification/);
   assert.ok(existsSync(file));
   assert.deepEqual(listTasks(home), []);
-  boardTransaction(home, db => db.exec("DROP TRIGGER fault"));
+  withBoardDatabase(home, db => db.exec("DROP TRIGGER fault"));
   assert.equal(migrateBoard(home).imported, 2);
   assert.deepEqual(readTask(home, task.id), task);
   assert.equal(existsSync(file), false);
@@ -400,15 +433,18 @@ test("store migration: a count mismatch rolls back even when the imported row ve
   const incoming = create(second);
   const file = boardTaskFile(home, incoming.id);
   put(file, incoming);
-  boardTransaction(home, db => db.exec(`
+  withBoardDatabase(home, db => db.exec(`
     CREATE TRIGGER lose_previous AFTER INSERT ON tasks BEGIN DELETE FROM tasks WHERE id <> new.id; END
   `));
   assert.throws(() => migrateBoard(home), /count check for tasks/);
   assert.deepEqual(listTasks(home), [existing]);
   assert.equal(readFileSync(file, "utf8"), JSON.stringify(incoming));
-  boardTransaction(home, db => db.exec("DROP TRIGGER lose_previous"));
+  withBoardDatabase(home, db => db.exec("DROP TRIGGER lose_previous"));
+  // A task and an unrelated delivery can share an ID when the import is retried.
+  enqueueDelivery(home, incoming.id, { target: "t1000", message: "Unrelated" });
   assert.equal(migrateBoard(home).imported, 1);
   assert.deepEqual(readTask(home, incoming.id), incoming);
+  assert.equal(deliveryStatus(home, incoming.id), "queued");
 });
 
 migrationTest("repairing a partial collection preserves deletions and archives only verified identities", (home, second, migrate) => {
@@ -428,6 +464,7 @@ migrationTest("repairing a partial collection preserves deletions and archives o
   const retry = run();
   assert.equal(retry.imported, 1);
   assert.deepEqual(retry.skipped, ["artifacts.json"]);
+  assert.deepEqual(retry.warnings, [`artifacts.json: Changed legacy artifacts id ${old.id}`]);
   assert.equal(readFileSync(file, "utf8"), JSON.stringify(changed));
   assert.deepEqual(listArtifacts(home), [next]);
   const repaired = { artifacts: { [old.id]: old, [next.id]: next } };
@@ -442,6 +479,27 @@ migrationTest("repairing a partial collection preserves deletions and archives o
   assert.deepEqual(listArtifacts(home), [next]);
 });
 
+migrationTest("a matching SQLite artifact earns a receipt that preserves a later deletion on replay", (home, _second, migrate) => {
+  const artifact = addArtifact({ home, name: "existing", target: "https://example.org" }).artifact;
+  const file = join(boardPaths(home).dir, "artifacts.json");
+  put(file, [artifact]);
+  function archive() {
+    const report = migrate(["migrate", "--home", home, "--json"]);
+    assert.equal(report.imported, 0);
+    assert.equal(report.archived, 1);
+    assert.deepEqual(report.warnings, []);
+    assert.equal(existsSync(file), false);
+    assert.ok(typeof report.backupDir === "string");
+    return join(report.backupDir, "artifacts.json");
+  }
+  const backup = archive();
+  assert.deepEqual(listArtifacts(home), [artifact]);
+  removeArtifact(home, artifact.id);
+  renameSync(backup, file);
+  assert.equal(readFileSync(archive(), "utf8"), JSON.stringify([artifact]));
+  assert.deepEqual(listArtifacts(home), []);
+});
+
 test("changed metadata with the same identity stays unarchived across repeated migrations", t => {
   const { home } = localFixture(t);
   const artifact = addArtifact({ home, name: "stable", target: "https://example.org" }).artifact;
@@ -453,7 +511,10 @@ test("changed metadata with the same identity stays unarchived across repeated m
   const report = migrateBoard(home);
   assert.equal(report.imported, 0);
   assert.equal(report.archived, 0);
-  for (const path of [file, collection]) assert.ok(existsSync(path));
+  for (const path of [file, collection]) {
+    assert.ok(existsSync(path));
+    assert.ok(report.warnings.includes(`${relative(boardPaths(home).dir, path)}: Conflicting artifacts id ${artifact.id}`));
+  }
   assert.deepEqual(listArtifacts(home), [artifact]);
 });
 
@@ -461,12 +522,9 @@ test("raw delivery inserts join business transactions and nested rollbacks prese
   const { home } = localFixture(t);
   const first = { target: "t1000", message: "first", context: { eventId: "ev-one" } };
   const second = { ...first, message: "second" };
-  boardTransaction(home, db => {
-    assert.equal(db.prepare("PRAGMA busy_timeout").get()?.timeout, 5000);
-    assert.equal(db.prepare("PRAGMA synchronous").get()?.synchronous, 1);
-    assert.equal(db.prepare("PRAGMA foreign_keys").get()?.foreign_keys, 1);
+  commitDelivery(home, () => {
     enqueueDelivery(home, "z", first);
-    assert.throws(() => boardTransaction(home, () => {
+    assert.throws(() => commitDelivery(home, () => {
       create(home, "Abort");
       enqueueDelivery(home, "a", second);
       throw new Error("rolled back");

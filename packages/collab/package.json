@@ -24,6 +24,34 @@
       "types": "./dist/adapters/paths.d.ts",
       "import": "./dist/adapters/paths.js"
     },
+    "./registry": {
+      "types": "./dist/registry/workspaces.d.ts",
+      "import": "./dist/registry/workspaces.js"
+    },
+    "./maintenance": {
+      "types": "./dist/adapters/maintenance.d.ts",
+      "import": "./dist/adapters/maintenance.js"
+    },
+    "./storage": {
+      "types": "./dist/adapters/storage.d.ts",
+      "import": "./dist/adapters/storage.js"
+    },
+    "./queue": {
+      "types": "./dist/adapters/sqlite/queue.d.ts",
+      "import": "./dist/adapters/sqlite/queue.js"
+    },
+    "./assets": {
+      "types": "./dist/adapters/sqlite/assets.d.ts",
+      "import": "./dist/adapters/sqlite/assets.js"
+    },
+    "./io": {
+      "types": "./dist/adapters/io.d.ts",
+      "import": "./dist/adapters/io.js"
+    },
+    "./records": {
+      "types": "./dist/model/records.d.ts",
+      "import": "./dist/model/records.js"
+    },
     "./delivery": {
       "types": "./dist/delivery/batch.d.ts",
       "import": "./dist/delivery/batch.js"

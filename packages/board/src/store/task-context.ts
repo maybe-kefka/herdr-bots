@@ -1,17 +1,19 @@
 import { randomUUID } from "node:crypto";
 import { join, resolve } from "node:path";
 import { acquireFileLock } from "@herdr-bots/hc/delivery";
-import { boardItemDeliveryLock, boardTaskFilesDir, contextPath, sameBoardHome } from "@herdr-bots/collab/paths";
+import { boardItemDeliveryLock, boardTaskFilesDir, sameBoardHome } from "@herdr-bots/collab/paths";
 import { currentTaskOwner, type TaskRecord } from "@herdr-bots/protocol/tasks";
 import { formatBoardReply, listBoardItems, readBoardItem, writeBoardItem } from "./items.js";
-import { settleDelivery, type PreviewReader } from "./sqlite.js";
+import { settleDelivery } from "@herdr-bots/collab/queue";
+import {
+  commitTask, listTasks, readTask, readTaskOrNull, withTaskLocks, loadTerminalState, saveTerminalState, withContextLock,
+  type PreviewReader, type TaskLocks, type TerminalContext,
+} from "@herdr-bots/collab/storage";
+import type { TaskContext, TerminalState } from "@herdr-bots/collab/records";
 import { pendingEvents } from "./task-ack.js";
 import { TaskStoreError } from "@herdr-bots/collab/errors";
-import { commitTask, listTasks, readTask, readTaskOrNull, withTaskLocks, type TaskLocks } from "./task-storage.js";
-import { loadState, saveState, withContextLock, type TaskContext, type TerminalState } from "./task-context-storage.js";
 import type { BoardDelivery, BoardItem } from "./types.js";
 import type { DigestRow, TaskInput } from "@herdr-bots/collab";
-export type { TaskContext } from "./records.js";
 
 function residentOwner(task: TaskRecord, terminalId: string): boolean {
   const owner = currentTaskOwner(task);
@@ -27,8 +29,8 @@ export function needsTaskDigest(home: string, task: TaskRecord, target: string):
 }
 
 export function readTaskContext(home: string, terminalId: string, mode: "inspect" | "implicit" | PreviewReader = "inspect"): TaskContext {
-  const preview = typeof mode === "function" ? mode : undefined;
-  const { selection, sending } = loadState(contextPath(home, terminalId), false, preview);
+  const preview = typeof mode === "object" ? mode : undefined;
+  const { selection, sending } = loadTerminalState({ home, terminalId }, false, preview);
   if (selection.state !== "active") return selection;
   // hc can have submitted the input before returning a receipt. Fence implicit writes during that window.
   if (sending && mode !== "inspect") return { ...selection, state: "stale" };
@@ -39,13 +41,12 @@ export function readTaskContext(home: string, terminalId: string, mode: "inspect
 
 // A digest has no single task and invalidates any current selection.
 export function invalidateTaskContext(home: string, terminalId: string, deliveredTaskId: string | null): void {
-  const file = contextPath(home, terminalId);
-  withContextLock(file, () => {
-    const state = loadState(file, true);
+  const context = { home, terminalId };
+  withContextLock(context, state => {
     if (state.selection.state !== "active" || state.selection.taskId === deliveredTaskId) return;
     state.selection.state = "stale";
-    saveState(file, state);
-  });
+    saveTerminalState(context, state);
+  }, true);
 }
 
 function taskInput(home: string, task: TaskRecord, event: TaskRecord["timeline"][number]): TaskInput | null {
@@ -97,7 +98,7 @@ function unread(home: string, task: TaskRecord, state: TerminalState): TaskInput
 export function unreadTaskEvents(home: string, task: TaskRecord): TaskInput[] {
   const { terminalId } = currentTaskOwner(task);
   if (!terminalId || !residentOwner(task, terminalId)) return [];
-  return unread(home, task, loadState(contextPath(home, terminalId)));
+  return unread(home, task, loadTerminalState({ home, terminalId }));
 }
 
 // Keep digest IDs distinct from terminal journals, which have their own senders and receipts.
@@ -144,7 +145,7 @@ export function taskDigestRow(
     }
   }
   if (!inputs.length) return null;
-  state ??= loadState(contextPath(home, target));
+  state ??= loadTerminalState({ home, terminalId: target });
   const read = new Set(state.read[key]);
   const announced = new Set(state.announced?.[key]);
   const unseen = inputs.filter(input => !read.has(input.eventId));
@@ -155,9 +156,8 @@ export function taskDigestRow(
 // Recheck ownership and unread IDs after the terminal probe, then claim before sending.
 // An interrupted send can have reached the terminal. Only a definite refusal releases its claim.
 export function claimTaskDigest({ home, target, rows }: DigestNotice, signal: AbortSignal) {
-  const file = contextPath(home, target);
-  return withTaskLocks(home, rows.map(row => row.taskId), () => withContextLock(file, () => {
-    const state = loadState(file);
+  const context = { home, terminalId: target };
+  return withTaskLocks(home, rows.map(row => row.taskId), () => withContextLock(context, state => {
     const items = listBoardItems(home);
     const current: DigestRow[] = [];
     for (const row of rows) {
@@ -167,11 +167,11 @@ export function claimTaskDigest({ home, target, rows }: DigestNotice, signal: Ab
       if (next?.key === row.key) current.push(next);
     }
     if (!current.some(row => row.fresh)) return;
-    return reserveDigest(file, state, current);
+    return reserveDigest(context, state, current);
   }), signal);
 }
 
-export function reserveDigest(file: string, state: TerminalState, rows: DigestRow[], attempt?: string) {
+export function reserveDigest(context: TerminalContext, state: TerminalState, rows: DigestRow[], attempt?: string) {
   const claimed = new Map<string, Set<string>>();
   const announced = state.announced ??= {};
   for (const row of rows) {
@@ -181,10 +181,9 @@ export function reserveDigest(file: string, state: TerminalState, rows: DigestRo
     announced[row.key] = [...previous, ...ids];
   }
   state.sending = attempt ?? randomUUID();
-  saveState(file, state);
+  saveTerminalState(context, state);
   function finish(outcome: "delivered" | "refused" | "unknown") {
-    withContextLock(file, () => {
-      const latest = loadState(file);
+    withContextLock(context, latest => {
       if (outcome === "refused") {
         for (const [key, ids] of claimed) {
           if (latest.announced?.[key]) latest.announced[key] = latest.announced[key].filter(id => !ids.has(id));
@@ -195,7 +194,7 @@ export function reserveDigest(file: string, state: TerminalState, rows: DigestRo
         delete latest.sending;
         if (outcome === "delivered" && latest.selection.state === "active") latest.selection.state = "stale";
       }
-      saveState(file, latest);
+      saveTerminalState(context, latest);
     });
   }
   return { rows, finish };
@@ -252,19 +251,17 @@ function receiveDigestInputs(home: string, task: TaskRecord, { events, held }: {
 }
 
 export async function useTaskContext(home: string, terminalId: string, taskId: string | null) {
-  const file = contextPath(home, terminalId);
-  if (taskId === null) return withContextLock(file, () => {
-    const state = loadState(file, true);
+  const context = { home, terminalId };
+  if (taskId === null) return withContextLock(context, state => {
     delete state.sending;
     state.selection = { state: "none" };
-    saveState(file, state);
+    saveTerminalState(context, state);
     return { ...state.selection, unread: [] };
-  });
+  }, true);
   return withTaskLocks(home, taskId, held => {
     const task = readTask(home, taskId);
     if (!residentOwner(task, terminalId)) throw new TaskStoreError("Only the current resident Owner of an open task can select it.", 403);
-    return withContextLock(file, () => {
-      const state = loadState(file);
+    return withContextLock(context, state => {
       const events = unread(home, task, state);
       if (events.length) receiveDigestInputs(home, task, { events, held });
       const key = `${task.id}:${task.ownerEpoch}`;
@@ -272,7 +269,7 @@ export async function useTaskContext(home: string, terminalId: string, taskId: s
       delete state.announced?.[key];
       delete state.sending;
       state.selection = { state: "active", taskId, ownerEpoch: task.ownerEpoch };
-      saveState(file, state);
+      saveTerminalState(context, state);
       return { ...state.selection, unread: events };
     });
   });

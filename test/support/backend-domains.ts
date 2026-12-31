@@ -19,16 +19,17 @@ const ALLOWED_DOMAINS: Record<string, readonly string[]> = {
   "collab/task": ["collab/model"],
   "collab/delivery": ["collab/model"],
   "collab/adapters": ["collab/model"],
+  "collab/registry": ["collab/adapters", "workspace"],
   "board/types": [],
   "board/config": ["board/types"],
   "board/workspace": ["board/config", "board/types"],
   "board/client": ["board/config", "collab/adapters"],
   "board/store": [
     "board/config", "board/types", "board/workspace", "board/client",
-    "collab/model", "collab/task", "collab/delivery", "collab/adapters",
+    "collab/model", "collab/task", "collab/delivery", "collab/adapters", "collab/registry",
   ],
   "board/server": [
-    "board/store", "board/config", "board/types", "board/client", "collab/model", "collab/task", "collab/adapters",
+    "board/store", "board/config", "board/types", "board/client", "collab/model", "collab/task", "collab/adapters", "collab/registry",
   ],
   "board/tui": ["board/store", "board/config", "board/types", "collab/adapters"],
   "board/lifecycle": [

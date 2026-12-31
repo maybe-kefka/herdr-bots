@@ -6,7 +6,8 @@ import {
 } from "../store/collab.js";
 import { answersFromPairs, isRecord, type BoardItem } from "@herdr-bots/protocol";
 import { boardBridge, type BoardBridge } from "../store/board-client.js";
-import { commandRequest, connectCommandBoard, isCommandItem } from "../store/command-board.js";
+import { isCommandItem } from "@herdr-bots/collab/assets";
+import { commandRequest, connectCommandBoard } from "../store/command-board.js";
 import { resolveBotsPaths } from "@herdr-bots/bots/workspace";
 import { addWorkspaceOption, workspaceHomeOpts } from "./workspace.js";
 

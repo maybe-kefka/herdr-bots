@@ -19,7 +19,7 @@ export function changes(base = "HEAD") {
 const suites = new Map([
   ["board-ui", /(?:-ui\.|^test\/(?:board-ui|terminal-|board-markdown|board-popover|board-fs-context-menu))/],
   ["board", /^(?:packages\/board\/test\/|test\/(?:board-|task|collab-|terminal-|run-board|pi-faux-))/],
-  ["collab", /^test\/(?:backend-architecture|monorepo-bots-cli|skill-bundle|property-invariants|board-outbox|task|collab-)/],
+  ["collab", /^test\/(?:backend-architecture|monorepo-bots-cli|skill-bundle|property-invariants|board-(?:outbox|sqlite|live-migration|workspace-registry)|task|collab-)/],
   ["cli", /^test\/(?:cli-|entry\.|local-cli|permissions-and-cli|session-manual|setup-|pi-faux-)/],
   ["bots", /^test\/(?:bots-|cli-|config-|runner-|session-|team|spawn-|pi-faux-|collab-|exec-|local-|role-|skills-|workspace-|global-)/],
 ]);

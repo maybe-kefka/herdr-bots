@@ -5,9 +5,10 @@ import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { boardTaskDir } from "@herdr-bots/collab/paths";
+import { readTask } from "@herdr-bots/collab/storage";
 import {
-  answerBoardItemEntry, bindTaskWorker, createTaskAskEntry, readBoardItem, readTask, recordTaskWorkerReply,
-  taskPromptText, tryDeliverBoardItem, useTaskContext,
+  answerBoardItemEntry, bindTaskWorker, createTaskAskEntry, readBoardItem, recordTaskWorkerReply, taskPromptText,
+  tryDeliverBoardItem, useTaskContext,
 } from "@herdr-bots/board/store";
 import { buildLaunchPlan } from "@herdr-bots/board/runner";
 import { currentTaskOwner, type TaskRecord } from "@herdr-bots/protocol/tasks";

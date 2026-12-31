@@ -1,3 +1,4 @@
+import { withBoardDatabase } from "./support/board-database.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import {
@@ -10,7 +11,9 @@ import { DatabaseSync } from "node:sqlite";
 import test, { type TestContext } from "node:test";
 import { boardPaths } from "@herdr-bots/collab/paths";
 import { addUserFollowup } from "@herdr-bots/collab/tasks";
-import { boardTransaction, createTaskRecord, migrateBoard, writeTask } from "@herdr-bots/board/store";
+import { migrateBoard } from "@herdr-bots/collab/maintenance";
+import { writeTask } from "@herdr-bots/collab/storage";
+import { createTaskRecord } from "@herdr-bots/board/store";
 
 const runtime = ".herdr-bots/runtime";
 const packageRoot = join(import.meta.dirname, "..");
@@ -133,7 +136,7 @@ test("a live WAL timeline resumes across the digest limit with the same task sou
 test("Board rows cannot supply evidence under a different task's watermark", t => {
   const { home, scan } = fixture(t);
   reviewTask(home);
-  boardTransaction(home, db => db.exec("UPDATE tasks SET id='different-task'"));
+  withBoardDatabase(home, db => db.exec("UPDATE tasks SET id='different-task'"));
   assert.throws(() => scan(), { stdout: /Invalid Board task identity/ });
 });
 

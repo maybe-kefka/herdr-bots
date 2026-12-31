@@ -25,9 +25,10 @@ import {
   launchTaskOwner as launchTarget, resolveTaskHandler, selectedResident, taskPromptText,
   type TaskLaunchExecutor,
 } from "./task-launch.js";
-import { commitTask, readTaskOrNull, withTaskLocks, type TaskLocks } from "./task-storage.js";
+import {
+  commitTask, readTaskOrNull, withTaskLocks, type TaskLocks, withTaskPreview, type PreviewReader,
+} from "@herdr-bots/collab/storage";
 import { ownerReceipts, ownerTurn, ownerTurnAsync, withLaunchReceipt, type TaskResponseOptions } from "./task-ack.js";
-import { withTaskPreview, type PreviewReader } from "./sqlite.js";
 import { readTaskContext } from "./task-context.js";
 import { changeTaskOwner, commitOwnerChange, inspectOwnerTarget, type OwnerPlan } from "./task-delivery.js";
 

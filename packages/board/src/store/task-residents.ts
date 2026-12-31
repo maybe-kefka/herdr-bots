@@ -7,7 +7,7 @@ import { inspectTerminal } from "@herdr-bots/hc/delivery";
 import type { BoardTerminalView } from "@herdr-bots/protocol/terminal-types";
 import type { TaskHandlerCatalogPayload, TaskHandlerEntry, TaskHandlerInstance } from "@herdr-bots/protocol/task-handlers";
 import type { TaskRecord } from "@herdr-bots/protocol/tasks";
-import { listTasks } from "./task-storage.js";
+import { listTasks } from "@herdr-bots/collab/storage";
 import { traceNode } from "./trace-session.js";
 
 export type ResidentHandler = Pick<TaskHandlerEntry, "name" | "workspace" | "session" | "role"> & {

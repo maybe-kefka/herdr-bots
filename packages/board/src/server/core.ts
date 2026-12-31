@@ -9,9 +9,10 @@ import { DEFAULT_BOARD_HOST, DEFAULT_BOARD_PORT } from "../config/board-config.j
 import { hcRun, type HcExecOptions } from "@herdr-bots/hc/cli";
 import type { HcFramedClient } from "@herdr-bots/hc";
 import type { TaskRecord } from "@herdr-bots/protocol/tasks";
+import { isPidAlive } from "@herdr-bots/collab/io";
+import { WorkspaceRegistry, type RegisterWorkspaceResult, type RemoveWorkspaceResult } from "@herdr-bots/collab/registry";
 import {
-  baseUrlFor, isPidAlive, isRecord, listBoardItems, publishDeliveries, tryDeliverBoardItem,
-  WorkspaceRegistry, type BoardItem, type BoardServerInfo, type RegisterWorkspaceResult,
+  baseUrlFor, isRecord, listBoardItems, publishDeliveries, tryDeliverBoardItem, type BoardItem, type BoardServerInfo,
 } from "../store/index.js";
 import type { BoardWorkspacesPayload } from "@herdr-bots/protocol/catalog";
 import type { BoardSessionLease, BoardLifecycleSnapshot, CreateBoardServerOptions, InteractiveTerminalSession, TerminalStreamSession } from "./types.js";
@@ -107,7 +108,7 @@ export abstract class BoardServerCore {
         configuredDefault = null;
       }
     }
-    this.registry = new WorkspaceRegistry(this.home, this.paths.workspacesFile, { configuredDefault });
+    this.registry = new WorkspaceRegistry(this.home, { configuredDefault });
     this.token = randomBytes(32).toString("base64url");
     this.startedAt = nowIso();
     this.actualPort = this.requestedPort;
@@ -436,7 +437,7 @@ export abstract class BoardServerCore {
     return result;
   }
 
-  protected removeWorkspace(rawHome: unknown) {
+  protected removeWorkspace(rawHome: unknown): RemoveWorkspaceResult {
     const result = this.registry.remove(rawHome);
     this.broadcastWorkspaces();
     return result;

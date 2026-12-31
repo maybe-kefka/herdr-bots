@@ -8,7 +8,7 @@ import { readBoardHost, readBoardPort, readBoardPublicUrl } from "../config/boar
 import { resolveBoardSettings } from "../config/board-config.js";
 import { createSessionProvider } from "../runner/session-provider.js";
 import { resolveBotsPaths } from "@herdr-bots/bots/workspace";
-import { migrateBoard } from "../store/sqlite.js";
+import { migrateBoard } from "@herdr-bots/collab/maintenance";
 import { addWorkspaceOption, workspaceHomeOpts } from "./workspace.js";
 
 function printBoardReport(report: BoardStatusReport, asJson: boolean, title?: string): void {

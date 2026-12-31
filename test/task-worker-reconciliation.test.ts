@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
-import { bindTaskWorker, readTask, recordTaskWorkerReply } from "@herdr-bots/board/store";
+import { readTask } from "@herdr-bots/collab/storage";
+import { bindTaskWorker, recordTaskWorkerReply } from "@herdr-bots/board/store";
 import { taskWorkers } from "@herdr-bots/protocol/tasks";
 import { attachTestEnv, createController, startController, waitFor } from "./support/board-server.ts";
 import { localFixture } from "./support/task-handoff.ts";

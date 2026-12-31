@@ -6,11 +6,11 @@ import { extname, resolve } from "node:path";
 import {
   BOARD_IMAGE_PREVIEW_LIMIT, BOARD_PREVIEW_LIMIT, type BoardField, type BoardItem,
 } from "./types.js";
-import { boardTransaction, enqueueDelivery, readRecord, records, writeRecord } from "./sqlite.js";
-import { validItem } from "./command-response.js";
+import { enqueueDelivery } from "@herdr-bots/collab/queue";
+import { readTaskOrNull } from "@herdr-bots/collab/storage";
+import { commitAnswer, listStoredItems, readStoredItem, storeItem } from "@herdr-bots/collab/assets";
 import { validateAnswers, validateFields } from "@herdr-bots/protocol/fields";
 import { ARTIFACT_ID_PATTERN, readArtifactOrNull } from "./artifacts.js";
-import { readTaskOrNull } from "./task-storage.js";
 import { isTaskId } from "@herdr-bots/protocol/tasks";
 
 export function createBoardItem(options: {
@@ -62,7 +62,7 @@ export function createBoardItem(options: {
       attempts: 0,
     },
   };
-  writeRecord(home, "items", id, item);
+  storeItem(home, item);
   return item;
 }
 
@@ -81,14 +81,14 @@ function normalizeArtifactRefs(home: string, raw: unknown): string[] | undefined
 }
 
 export function listBoardItems(home: string): BoardItem[] {
-  const items = records(home, "items").filter(validItem);
+  const items = listStoredItems(home);
   return items.sort((a, b) => (b.createdAt.localeCompare(a.createdAt)) || a.id.localeCompare(b.id));
 }
 
 export function readBoardItem(home: string, id: string): BoardItem {
   boardItemFile(home, id);
-  const parsed = readRecord(home, "items", id);
-  if (!validItem(parsed) || parsed.id !== id) throw new Error(`Board item not found: ${id}`);
+  const parsed = readStoredItem(home, id);
+  if (!parsed) throw new Error(`Board item not found: ${id}`);
   return parsed;
 }
 
@@ -220,8 +220,7 @@ export function readBoardFileRaw(home: string, id: string, path: string): BoardF
 
 export function writeBoardItem(home: string, item: BoardItem): BoardItem {
   const next = { ...item, updatedAt: new Date().toISOString() };
-  boardItemFile(home, next.id);
-  writeRecord(home, "items", next.id, next);
+  storeItem(home, next);
   return next;
 }
 
@@ -273,8 +272,7 @@ export function saveBoardAnswers(
   rawAnswers: unknown,
   options: { noSend?: boolean } = {},
 ): BoardItem {
-  return boardTransaction(home, () => {
-    const item = readBoardItem(home, id);
+  return commitAnswer(home, id, item => {
     if (item.status !== "open") {
       throw Object.assign(new Error(`Board item ${id} is already answered`), { statusCode: 409 });
     }
@@ -292,6 +290,6 @@ export function saveBoardAnswers(
       },
     };
     if (!options.noSend && next.delivery.target) queueAnswer(home, next, next.delivery.target);
-    return writeBoardItem(home, next);
+    return { ...next, updatedAt: new Date().toISOString() };
   });
 }

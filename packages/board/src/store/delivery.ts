@@ -1,6 +1,6 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { claimAnswer, publishDeliveries, type DeliveryOptions, queuedDelivery, settleOutgoing } from "./outbox.js";
-import { settleDelivery, tryBoardTransaction } from "./sqlite.js";
+import { settleDelivery, tryCommitDelivery } from "@herdr-bots/collab/queue";
 import { canSendOutgoing, prepareOutgoing } from "./outbox-batch.js";
 import {
   readTerminalDelivery, runTerminalDeliveryHolder, waitForTerminalDelivery,
@@ -25,7 +25,7 @@ export function tryDeliverBoardItem(home: string, id: string, options: DeliveryO
   const result = options.waitMs === 0 ? readTerminalDelivery(home, deliveryId)
     : waitForTerminalDelivery(home, deliveryId, options.waitMs);
   if (result.status === "queued" || result.status === "retryable") return item;
-  return tryBoardTransaction(home, () => {
+  return tryCommitDelivery(home, () => {
     const latest = readBoardItem(home, id);
     if (latest.delivery.status !== "delivering" || latest.delivery.id !== deliveryId) return latest;
     settleDelivery(home, deliveryId, result.status === "fatal" ? "failed" : result.status);
@@ -83,7 +83,7 @@ export async function runDeliveryHolder(
     },
     async confirm(result, raw) {
       if (isRecord(raw) && raw.kind === "outbox") {
-        return tryBoardTransaction(home, () => {
+        return tryCommitDelivery(home, () => {
           const row = queuedDelivery(home, deliveryId);
           if (row) settleOutgoing(home, row, result);
         });
@@ -93,7 +93,7 @@ export async function runDeliveryHolder(
       if (route.kind === "task") return confirmTaskDelivery(home, result, route.context);
       if (route.kind === "collab") return confirm?.(result, route.context);
       for (let i = 0; i < RECONCILE_ATTEMPTS; i++) {
-        if (tryBoardTransaction(home, () => {
+        if (tryCommitDelivery(home, () => {
           const item = readBoardItem(home, route.askId);
           if (item.delivery.status === "delivering" && item.delivery.id === result.id) finishAnswer(home, item, result);
         })) return;

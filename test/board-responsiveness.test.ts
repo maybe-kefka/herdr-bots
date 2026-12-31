@@ -4,7 +4,8 @@ import { renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { answerBoardItemEntry, createBoardItem, createTaskRecord, listDeliveries, readBoardItem } from "@herdr-bots/board/store";
+import { listDeliveries } from "@herdr-bots/collab/queue";
+import { answerBoardItemEntry, createBoardItem, createTaskRecord, readBoardItem } from "@herdr-bots/board/store";
 import { callJson, localFixture, startServer } from "./support/task-handoff.ts";
 
 function gatedFixture(t: TestContext) {

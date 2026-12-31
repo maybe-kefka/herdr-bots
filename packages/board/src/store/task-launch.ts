@@ -9,7 +9,7 @@ import { catalogCliEnv } from "./cli-env.js";
 import { findResident, type ResidentHandler } from "./task-residents.js";
 import { scanTaskHandlers } from "./task-handlers.js";
 import { TaskStoreError } from "@herdr-bots/collab/errors";
-import { ensureTaskDir } from "./task-storage.js";
+import { ensureTaskDir } from "@herdr-bots/collab/storage";
 import type { TaskRecord, TaskTraceNode } from "@herdr-bots/protocol/tasks";
 
 export interface TaskLaunchCommand {

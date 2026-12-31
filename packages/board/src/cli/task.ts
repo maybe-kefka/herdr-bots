@@ -3,10 +3,11 @@ import type { Command } from "commander";
 import { resolve } from "node:path";
 import { boardBridge, type BoardBridge, type BoardServerInfo } from "../store/board-client.js";
 import { commandRequest, commandTaskId, connectCommandBoard } from "../store/command-board.js";
+import { listTasks, readTask } from "@herdr-bots/collab/storage";
 import {
   collectTaskHandlerCatalog, createHomeWorkspaceRegistry, createTaskEntry, defaultTaskLaunchExecutor, doneTaskEntry,
-  followupTaskEntry, handlerSelection, handoffTaskEntry, listTasks, readTask, readTaskContext,
-  useTaskContext, replyTaskEntry, taskActorFromEnv, taskStoreHomeFromEnv, type TaskServiceContext,
+  followupTaskEntry, handlerSelection, handoffTaskEntry, readTaskContext, useTaskContext, replyTaskEntry,
+  taskActorFromEnv, taskStoreHomeFromEnv, type TaskServiceContext,
 } from "../store/collab.js";
 import {
   currentTaskOwner, isTaskStatus, type TaskActor, type TaskHandlerEntry,

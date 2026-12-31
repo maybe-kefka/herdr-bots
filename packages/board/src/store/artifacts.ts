@@ -4,10 +4,10 @@ import {
 } from "node:fs";
 import { basename, extname, isAbsolute, join, resolve } from "node:path";
 import { isInsideDir } from "@herdr-bots/collab/paths";
-import { parseArtifact } from "./records.js";
-import { boardTransaction, readRecord, records, writeRecord } from "./sqlite.js";
+import { commitArtifact, deleteArtifact, listStoredArtifacts, readStoredArtifact } from "@herdr-bots/collab/assets";
+import type { BoardArtifact } from "@herdr-bots/collab/records";
 import type {
-  ArtifactEntry, ArtifactKind, ArtifactSourceType, BoardArtifact, BoardArtifactView,
+  ArtifactEntry, ArtifactKind, ArtifactSourceType, BoardArtifactView,
 } from "./types.js";
 
 export const ARTIFACT_NAME_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/;
@@ -207,8 +207,7 @@ export function isValidArtifactId(id: unknown): id is string {
 
 export function readArtifactOrNull(home: string, id: string): BoardArtifact | null {
   if (!isValidArtifactId(id)) return null;
-  const artifact = parseArtifact(home, readRecord(home, "artifacts", id));
-  return artifact?.id === id ? artifact : null;
+  return readStoredArtifact(home, id);
 }
 
 export function readArtifact(home: string, id: string): BoardArtifact {
@@ -251,14 +250,13 @@ export function addArtifact(options: AddArtifactOptions): AddArtifactResult {
     kind = classified.kind;
     entry = classified.entry;
   }
-  return boardTransaction(home, () => {
-    const existing = name ? readArtifactOrNull(home, name) : null;
+  return commitArtifact(home, name, existing => {
     const now = new Date().toISOString();
     const id = name ?? newArtifactId();
     const defaultTitle = sourceType === "url"
       ? new URL(source).hostname + (new URL(source).pathname !== "/" ? new URL(source).pathname : "")
       : basename(source);
-    const artifact: BoardArtifact = {
+    return {
       id,
       name,
       title: titleOpt || existing?.title || defaultTitle,
@@ -272,26 +270,16 @@ export function addArtifact(options: AddArtifactOptions): AddArtifactResult {
       createdAt: existing?.createdAt ?? now,
       updatedAt: now,
     };
-    writeRecord(home, "artifacts", id, artifact);
-    return { artifact, created: !existing, updated: Boolean(existing) };
   });
 }
 
 export function listArtifacts(home: string): BoardArtifact[] {
-  const result: BoardArtifact[] = [];
-  for (const raw of records(home, "artifacts")) {
-    const artifact = parseArtifact(home, raw);
-    if (artifact) result.push(artifact);
-  }
+  const result = listStoredArtifacts(home);
   return result.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id));
 }
 
 export function removeArtifact(home: string, id: string): BoardArtifact {
-  return boardTransaction(home, db => {
-    const artifact = readArtifact(home, id);
-    db.prepare("DELETE FROM artifacts WHERE id=?").run(id);
-    return artifact;
-  });
+  return deleteArtifact(home, () => readArtifact(home, id));
 }
 
 export function artifactIsDirectory(artifact: BoardArtifact): boolean {

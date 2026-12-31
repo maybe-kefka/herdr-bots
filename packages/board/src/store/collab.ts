@@ -3,7 +3,6 @@ export * from "./io.js";
 export * from "./items.js";
 export * from "./delivery.js";
 export * from "./artifacts.js";
-export { listTasks, readTask, readTaskOrNull, withTaskLocks, writeTask, type TaskLocks } from "./task-storage.js";
 export * from "./task-handlers.js";
 export * from "./tasks.js";
 export { pendingEvents } from "./task-ack.js";

@@ -5,13 +5,13 @@ import {
   applyTaskReceipts, sendableEvent, targetId, withOwnerLock, type OwnerTarget, type TaskDelivery, type TaskDeliveryContext,
 } from "./task-receipts.js";
 export { withOwnerLock, type TaskDeliveryContext };
-import { enqueueDelivery } from "./sqlite.js";
+import { enqueueDelivery } from "@herdr-bots/collab/queue";
+import { commitTaskWithResultAsync, readTask, readTaskOrNull, withTaskLocks } from "@herdr-bots/collab/storage";
 import { publishDeliveries, queuedDelivery, settleOutgoing } from "./outbox.js";
 import {
   inspectTerminal, waitForTerminalDelivery, waitForTerminalDeliveryAsync, type TerminalReceipt,
 } from "@herdr-bots/hc/delivery";
 import { assertNever, currentTaskOwner, type TaskRecord } from "@herdr-bots/protocol/tasks";
-import { commitTaskWithResultAsync, readTask, readTaskOrNull, withTaskLocks } from "./task-storage.js";
 import { digestDeliveryId, needsTaskDigest } from "./task-context.js";
 import { TaskStoreError } from "@herdr-bots/collab/errors";
 import { selectDeliveryBatch, type DeliveryCandidate } from "@herdr-bots/collab/delivery";

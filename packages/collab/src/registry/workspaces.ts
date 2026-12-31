@@ -1,24 +1,17 @@
-import { realpathSync, statSync } from "node:fs";
+import { realpathSync } from "node:fs";
 import { basename, isAbsolute, resolve } from "node:path";
-import { isRecord } from "./types.js";
-import { sameBoardHome } from "@herdr-bots/collab/paths";
+import { isRecord } from "@herdr-bots/protocol/types";
+import { isDirectory, sameBoardHome } from "../adapters/paths.js";
 import type {
   BoardWorkspaceDefaultSource, BoardWorkspaceEntry, BoardWorkspacesPayload,
 } from "@herdr-bots/protocol/catalog";
 import { expandTilde, normalizeHomePath } from "@herdr-bots/bots/workspace";
 import { isDeepStrictEqual } from "node:util";
-import { boardTransaction, readRecord, writeRecord } from "./sqlite.js";
+import { boardTransaction } from "../adapters/sqlite/connection.js";
+import { readRecord, writeRecord } from "../adapters/sqlite/records.js";
 
 function fail(message: string, statusCode: number): never {
   throw Object.assign(new Error(message), { statusCode });
-}
-
-function isDirectory(path: string): boolean {
-  try {
-    return statSync(path).isDirectory();
-  } catch {
-    return false;
-  }
 }
 
 function normalizeWorkspacePath(raw: unknown, label = "workspace path"): string {
@@ -56,7 +49,7 @@ export class WorkspaceRegistry {
   private defaultError: string | null = null;
   private missingDefaultTarget: string | null = null;
 
-  constructor(host: string, _file: string, options: { configuredDefault?: string | null } = {}) {
+  constructor(host: string, options: { configuredDefault?: string | null } = {}) {
     this.host = resolve(host);
     this.configuredDefault = options.configuredDefault === undefined || options.configuredDefault === null
       ? null

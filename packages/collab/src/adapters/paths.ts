@@ -14,9 +14,12 @@ export function boardPaths(home: string) {
   };
 }
 
+export function contextKey(terminalId: string): string {
+  return createHash("sha256").update(terminalId).digest("hex");
+}
+
 export function contextPath(home: string, terminalId: string): string {
-  const key = createHash("sha256").update(terminalId).digest("hex");
-  return join(boardPaths(home).dir, "task-contexts", `${key}.json`);
+  return join(boardPaths(home).dir, "task-contexts", `${contextKey(terminalId)}.json`);
 }
 
 export function boardItemFile(home: string, id: string): string {

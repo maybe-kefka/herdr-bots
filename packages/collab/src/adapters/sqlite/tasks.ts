@@ -1,12 +1,14 @@
 import { chmodSync, mkdirSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
-import { boardTaskDir, boardTaskFile, boardTaskFilesDir } from "@herdr-bots/collab/paths";
+import { boardTaskDir, boardTaskFile, boardTaskFilesDir } from "../paths.js";
 import { currentTaskOwner, isTaskId, TaskValidationError, type TaskRecord } from "@herdr-bots/protocol/tasks";
 import { validateTaskRecord } from "@herdr-bots/protocol/task-validation";
-import { boardTransaction, readRecord, records, tryBoardTransaction, withTaskPreview, writeRecord, TaskPreviewBusyError, type PreviewReader } from "./sqlite.js";
-import { commitWithContextDetach } from "./task-context-storage.js";
-import { TaskStoreError } from "@herdr-bots/collab/errors";
+import { boardTransaction, tryBoardTransaction } from "./connection.js";
+import { readRecord, records, writeRecord } from "./records.js";
+import { withTaskPreview, TaskPreviewBusyError, type PreviewReader } from "./preview.js";
+import { commitWithContextDetach } from "./context.js";
+import { TaskStoreError } from "../../model/errors.js";
 
 export function ensureTaskDir(home: string, id: string): string {
   if (!isTaskId(id)) throw new TaskStoreError(`Invalid task id "${id}"`, 400);
@@ -24,7 +26,7 @@ export function ensureTaskDir(home: string, id: string): string {
 
 export function readTaskOrNull(home: string, id: string, preview?: PreviewReader): TaskRecord | null {
   if (!isTaskId(id)) return null;
-  const raw = preview ? preview("tasks", id, boardTaskFile(home, id)) : readRecord(home, "tasks", id);
+  const raw = preview ? preview.task(id) : readRecord(home, "tasks", id);
   const task = raw === null ? null : validateTaskRecord(raw);
   return preview && task?.id !== id ? null : task;
 }

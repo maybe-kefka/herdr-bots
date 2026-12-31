@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { readTask, writeTask } from "@herdr-bots/board/store";
+import { readTask, writeTask } from "@herdr-bots/collab/storage";
 import { setupHome } from "@herdr-bots/board/runner";
 import { records, waitFor as waitForResponse } from "./support/board-server.ts";
 import { api } from "./support/task-feed-ui.ts";
