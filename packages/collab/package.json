@@ -13,8 +13,20 @@
       "import": "./dist/model/errors.js"
     },
     "./tasks": {
-      "types": "./dist/task/transitions.d.ts",
-      "import": "./dist/task/transitions.js"
+      "types": "./dist/application/tasks.d.ts",
+      "import": "./dist/application/tasks.js"
+    },
+    "./task-ack": {
+      "types": "./dist/application/task-ack.d.ts",
+      "import": "./dist/application/task-ack.js"
+    },
+    "./task-context": {
+      "types": "./dist/application/digest.d.ts",
+      "import": "./dist/application/digest.js"
+    },
+    "./task-workers": {
+      "types": "./dist/application/reports.d.ts",
+      "import": "./dist/application/reports.js"
     },
     "./permissions": {
       "types": "./dist/task/permissions.d.ts",
@@ -52,9 +64,41 @@
       "types": "./dist/model/records.d.ts",
       "import": "./dist/model/records.js"
     },
+    "./asks": {
+      "types": "./dist/application/task-assets.d.ts",
+      "import": "./dist/application/task-assets.js"
+    },
+    "./artifacts": {
+      "types": "./dist/capabilities/artifacts/artifacts.d.ts",
+      "import": "./dist/capabilities/artifacts/artifacts.js"
+    },
+    "./files": {
+      "types": "./dist/capabilities/files/attachments.d.ts",
+      "import": "./dist/capabilities/files/attachments.js"
+    },
     "./delivery": {
-      "types": "./dist/delivery/batch.d.ts",
-      "import": "./dist/delivery/batch.js"
+      "types": "./dist/application/deliver.d.ts",
+      "import": "./dist/application/deliver.js"
+    },
+    "./task-delivery": {
+      "types": "./dist/application/owner-change.d.ts",
+      "import": "./dist/application/owner-change.js"
+    },
+    "./task-service": {
+      "types": "./dist/application/task-service.d.ts",
+      "import": "./dist/application/task-service.js"
+    },
+    "./task-handlers": {
+      "types": "./dist/registry/handlers.d.ts",
+      "import": "./dist/registry/handlers.js"
+    },
+    "./task-launch": {
+      "types": "./dist/application/launch.d.ts",
+      "import": "./dist/application/launch.js"
+    },
+    "./task-residents": {
+      "types": "./dist/registry/residents.d.ts",
+      "import": "./dist/registry/residents.js"
     }
   },
   "dependencies": {

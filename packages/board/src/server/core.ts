@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { boardServicePaths } from "../client/paths.js";
 import { boardPaths, sameBoardHome } from "@herdr-bots/collab/paths";
 import { loadConfig, resolveBoardConfig } from "../config/local-config.js";
+import { runtimeEntries } from "../config/runtime-entries.js";
 import type { ChildProcess } from "node:child_process";
 import type { Server, IncomingMessage, ServerResponse } from "node:http";
 import { DEFAULT_BOARD_HOST, DEFAULT_BOARD_PORT } from "../config/board-config.js";
@@ -11,8 +12,10 @@ import type { HcFramedClient } from "@herdr-bots/hc";
 import type { TaskRecord } from "@herdr-bots/protocol/tasks";
 import { isPidAlive } from "@herdr-bots/collab/io";
 import { WorkspaceRegistry, type RegisterWorkspaceResult, type RemoveWorkspaceResult } from "@herdr-bots/collab/registry";
+import { listBoardItems } from "@herdr-bots/collab/asks";
+import { publishDeliveries, tryDeliverBoardItem } from "@herdr-bots/collab/delivery";
 import {
-  baseUrlFor, isRecord, listBoardItems, publishDeliveries, tryDeliverBoardItem, type BoardItem, type BoardServerInfo,
+  baseUrlFor, isRecord, type BoardItem, type BoardServerInfo,
 } from "../store/index.js";
 import type { BoardWorkspacesPayload } from "@herdr-bots/protocol/catalog";
 import type { BoardSessionLease, BoardLifecycleSnapshot, CreateBoardServerOptions, InteractiveTerminalSession, TerminalStreamSession } from "./types.js";
@@ -364,7 +367,7 @@ export abstract class BoardServerCore {
     for (const workspace of [...this.workspaces]) {
       let items: BoardItem[];
       try {
-        if (this.hcEnabled) publishDeliveries(workspace, this.env);
+        if (this.hcEnabled) publishDeliveries(workspace, this.env, { entry: runtimeEntries().boardEntry });
         items = listBoardItems(workspace);
       } catch { continue; }
       for (const item of items) {
@@ -374,7 +377,9 @@ export abstract class BoardServerCore {
           continue;
         }
         try {
-          const updated = tryDeliverBoardItem(workspace, item.id, { env: this.env, hc: this.hcEnabled, waitMs: 0 });
+          const updated = tryDeliverBoardItem(workspace, item.id, {
+            env: this.env, hc: this.hcEnabled, waitMs: 0, entry: runtimeEntries().boardEntry,
+          });
           if (updated.delivery.status === "delivering") pending.add(key);
           if (updated.delivery.status !== item.delivery.status || updated.delivery.id !== item.delivery.id) changed = true;
         } catch { continue; }

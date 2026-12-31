@@ -1,4 +1,5 @@
 import type { QuickLaunchReceipt } from "@herdr-bots/protocol/launch";
+import { createTaskRecord } from "@herdr-bots/collab/tasks";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -7,7 +8,6 @@ import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { createBoardServer, type CreateBoardServerOptions } from "@herdr-bots/board/server";
 import { readTask, writeTask } from "@herdr-bots/collab/storage";
-import { createTaskRecord } from "@herdr-bots/board/store";
 import {
   buildLaunchCliArgs, buildLaunchEnv, parseLaunchPreview, parseLaunchReceipt, parseQuickLaunchBody,
 } from "@herdr-bots/board/server/launch-service";

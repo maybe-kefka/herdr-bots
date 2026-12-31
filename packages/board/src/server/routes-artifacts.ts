@@ -2,12 +2,13 @@ import { timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { extname } from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { type BoardArtifact } from "@herdr-bots/collab/records";
+import type { BoardArtifact } from "@herdr-bots/collab/records";
+import type { BoardArtifactView } from "@herdr-bots/protocol/types";
 import {
-  addArtifact, ArtifactError, artifactIsDirectory, artifactToView, isValidArtifactId, listArtifacts, readArtifact,
-  readArtifactEntries, readArtifactText, readArtifactOrNull, removeArtifact, resolveArtifactFile,
-  type BoardArtifactView,
-} from "../store/index.js";
+  ARTIFACT_MAX_FILE_BYTES, addArtifact, ArtifactError, artifactIsDirectory, artifactToView, isValidArtifactId,
+  listArtifacts, readArtifact, readArtifactEntries, readArtifactText, readArtifactOrNull, removeArtifact,
+  resolveArtifactFile,
+} from "@herdr-bots/collab/artifacts";
 import { optionalStringField, requireLocalCommand, stringField } from "./command-input.js";
 import { readJsonBody, sendJson } from "./http.js";
 import { BoardServerFsRoutes } from "./routes-fs.js";
@@ -253,7 +254,7 @@ export abstract class BoardServerArtifactRoutes extends BoardServerFsRoutes {
         }
         segments.push(segment);
       }
-      const resolved = resolveArtifactFile(artifact, segments.join("/"));
+      const resolved = resolveArtifactFile(artifact, segments.join("/"), { maxBytes: ARTIFACT_MAX_FILE_BYTES });
       const data = readFileSync(resolved.file);
       const headers = {
         ...SANDBOX_HEADERS,

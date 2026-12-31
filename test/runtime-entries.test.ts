@@ -7,9 +7,9 @@ import test from "node:test";
 import { pathToFileURL } from "node:url";
 import { buildLaunchPlan as buildBoardPlan } from "@herdr-bots/board/runner";
 import { hcBackgroundArgs } from "@herdr-bots/board/lifecycle";
-import {
-  buildTaskLaunchCommand, collectWorkspaceCatalog, createBoardItem, readBoardAsset, saveBoardAnswers, tryDeliverBoardItem,
-} from "@herdr-bots/board/store";
+import { buildTaskLaunchCommand, collectWorkspaceCatalog, readBoardAsset } from "@herdr-bots/board/store";
+import { tryDeliverBoardItem } from "@herdr-bots/collab/delivery";
+import { createBoardItem, saveBoardAnswers } from "@herdr-bots/collab/asks";
 import { runtimeEntries, withRuntimeEntries } from "@herdr-bots/board/config";
 import { AdapterRegistry, runtimeEntries as coreEntries, withRuntimeEntries as withCoreEntries } from "@herdr-bots/bots/config";
 import { buildLaunchPlan, materializeRuntimeCli, runtimeCliBinDir, setupHome } from "@herdr-bots/bots/runner";
@@ -73,7 +73,9 @@ test("Ask delivery runs the injected Board holder against fake hc", t => {
   const item = createBoardItem({ home, title: "Example", replyTo: "t42" });
   saveBoardAnswers(home, item.id, {});
   const result = withRuntimeEntries({ ...runtimeEntries(), boardEntry }, () =>
-    tryDeliverBoardItem(home, item.id, { env: fake.env(), waitMs: 5000 }));
+    tryDeliverBoardItem(home, item.id, {
+      env: fake.env(), waitMs: 5000, entry: runtimeEntries().boardEntry,
+    }));
   assert.equal(result.delivery.status, "delivered");
   assert.deepEqual(JSON.parse(readFileSync(marker, "utf8")), ["--internal-terminal-deliver", home, result.delivery.id]);
 });

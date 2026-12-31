@@ -2,7 +2,7 @@ import { isRecord } from "./types.js";
 import type { TaskOwnerRole, TaskRecord, TaskTimelineEvent } from "@herdr-bots/protocol/tasks";
 import { readStoredItem } from "@herdr-bots/collab/assets";
 import { readDeliveryBatch } from "@herdr-bots/collab/queue";
-import { isWorkerReport } from "./task-workers.js";
+import { isWorkerReport } from "@herdr-bots/collab/task-workers";
 
 export type ResidentEvent = Extract<TaskTimelineEvent, { kind: "message" | "owner" | "reply" }>;
 

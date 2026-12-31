@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
+import { createTaskRecord, doneTaskRecord, replyTaskRecord } from "@herdr-bots/collab/tasks";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { createTaskRecord, doneTaskRecord, replyTaskRecord } from "@herdr-bots/board/store";
 import { setupHome } from "@herdr-bots/board/runner";
 import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
 

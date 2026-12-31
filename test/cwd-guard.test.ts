@@ -5,7 +5,8 @@ import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { buildLaunchPlan, setupHome } from "@herdr-bots/bots/runner";
 import { readTask, writeTask } from "@herdr-bots/collab/storage";
-import { createTaskEntry, handoffTaskEntry } from "@herdr-bots/board/store";
+import { createTaskEntry, handoffTaskEntry } from "@herdr-bots/collab/task-service";
+import { boardTaskPorts } from "@herdr-bots/board/store";
 
 function cleanEnv(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env };
@@ -87,7 +88,7 @@ test("launch and tasks reject physical paths beneath a symlinked workspace metad
       /internal \.herdr-bots directory/);
   }
   const catalog = { defaultWorkspace: home, workspaces: [home] };
-  await assert.rejects(createTaskEntry({ home, catalog, env: cleanEnv(), hcEnabled: false },
+  await assert.rejects(createTaskEntry({ home, catalog, env: cleanEnv(), hcEnabled: false, ports: boardTaskPorts },
     { title: "Bad cwd", handler: "router", cwd }), /internal \.herdr-bots directory/);
   const caller = join(root, "caller");
   setupHome({ homeDir: caller });
@@ -109,7 +110,7 @@ test("task creation and handoff reject cwds inside .herdr-bots internal director
   symlinkSync(shared, join(peer, ".herdr-bots"), "junction");
   const catalog = { defaultWorkspace: home, workspaces: [home, peer] };
   const executor = () => ({ status: 0, stdout: JSON.stringify({ ok: true, target: "t7001" }), stderr: "" });
-  const baseContext = { home, catalog, env: cleanEnv(), hcEnabled: true, executor, source: "cli" } as const;
+  const baseContext = { home, catalog, env: cleanEnv(), hcEnabled: true, executor, source: "cli", ports: boardTaskPorts } as const;
 
   await assert.rejects(
     createTaskEntry(baseContext, { title: "Bad cwd", handler: "router", cwd: internal }),

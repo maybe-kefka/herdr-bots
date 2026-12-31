@@ -5,7 +5,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { createBoardItem } from "@herdr-bots/board/store";
+import { createBoardItem } from "@herdr-bots/collab/asks";
 import { createBoardServer, type BoardLifecycleSession, type BoardLifecycleSnapshot } from "@herdr-bots/board/server";
 import { setupHome } from "@herdr-bots/board/runner";
 import { installFakeHc } from "./support/fake-hc.mjs";

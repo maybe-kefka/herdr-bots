@@ -3,12 +3,14 @@ import { boardTaskDir } from "@herdr-bots/collab/paths";
 import { hcGetTerminal } from "@herdr-bots/hc/cli";
 import { previewTask } from "@herdr-bots/collab/storage";
 import { traceNode } from "../store/trace-session.js";
+import { observeRole } from "../store/task-trace.js";
 import { resolve } from "node:path";
 import { taskActorInputFromEnv } from "../workspace/agent-env.js";
 import { findAncestorBotsHome, isAgentEnv } from "@herdr-bots/bots/workspace";
 import type { LaunchPlan } from "../types.js";
-import { currentTaskOwner, isTaskId, type TaskRecord } from "@herdr-bots/protocol/tasks";
-import { authorizeTaskWorkerDispatch, bindTaskWorker, inheritedTaskId, taskStoreHomeFromEnv } from "../store/collab.js";
+import { currentTaskOwner, isTaskId, type TaskRecord, type TaskRole, type TaskTraceNode, type TaskWorkerRole } from "@herdr-bots/protocol/tasks";
+import { inheritedTaskId } from "@herdr-bots/collab/task-service";
+import { authorizeTaskWorkerDispatch, bindTaskWorker, taskStoreHomeFromEnv } from "@herdr-bots/collab/task-workers";
 
 export interface TaskWorkerDispatch {
   readonly home: string;
@@ -40,7 +42,7 @@ export function resolveLaunchTask(
   env: NodeJS.ProcessEnv,
 ) {
   const storeHome = taskStoreHomeFromEnv(env) ?? callerHome;
-  const taskId = options.taskId?.trim() ?? inheritedTaskId(storeHome, env, "launch");
+  const taskId = options.taskId?.trim() ?? inheritedTaskId(storeHome, env, taskActorInputFromEnv(env), "launch");
   if (taskId === undefined) return undefined;
   if (!isTaskId(taskId)) {
     throw new Error(`Invalid --task-id ${JSON.stringify(taskId)}.`);
@@ -84,5 +86,12 @@ export function prepareTaskWorkerDispatch(
 
 export function recordTaskWorkerDispatch(dispatch: TaskWorkerDispatch, terminalId: string | null): TaskRecord {
   const raw = terminalId && hcGetTerminal(terminalId, { timeout: 2000 });
-  return bindTaskWorker({ ...dispatch, terminalId, node: raw ? traceNode(raw) : null });
+  const node = raw ? traceNode(raw) : null;
+  const input = { ...dispatch, terminalId };
+  if (!node) return bindTaskWorker(input);
+  return bindTaskWorker({
+    ...input, node,
+    observeRole: (task: TaskRecord, role: TaskWorkerRole, observed: TaskTraceNode): TaskRole =>
+      observeRole(task, role, new Map([[observed.terminalId, observed]])),
+  });
 }

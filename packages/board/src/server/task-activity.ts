@@ -2,7 +2,7 @@ import {
   activeTaskLaunchFailure, activeTaskWorkers, currentTaskOwner, type TaskActivity, type TaskRecord,
 } from "@herdr-bots/protocol/tasks";
 import type { BoardTerminalSnapshot } from "@herdr-bots/protocol/terminal-types";
-import { readTaskContext } from "../store/index.js";
+import { readTaskContext } from "@herdr-bots/collab/task-context";
 import { isIdleStatus } from "./liveness-state.js";
 
 function hasOpenAsk(task: TaskRecord): boolean {

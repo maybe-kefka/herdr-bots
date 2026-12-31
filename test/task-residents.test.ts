@@ -1,4 +1,5 @@
 import { withBoardDatabase } from "./support/board-database.ts";
+import { createTaskRecord, doneTaskRecord } from "@herdr-bots/collab/tasks";
 import { records, waitFor } from "./support/board-server.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -8,10 +9,11 @@ import test, { type TestContext } from "node:test";
 import { createSessionProvider } from "@herdr-bots/board/runner";
 import { enqueueDelivery } from "@herdr-bots/collab/queue";
 import { listTasks, readTask } from "@herdr-bots/collab/storage";
-import {
-  answerBoardItemEntry, createTaskAskEntry, createTaskEntry, createTaskRecord, doneTaskRecord, followupTaskEntry,
-  handoffTaskEntry, publishDeliveries,
-} from "@herdr-bots/board/store";
+import { createTaskEntry, followupTaskEntry, handoffTaskEntry } from "@herdr-bots/collab/task-service";
+import { boardTaskPorts } from "@herdr-bots/board/store";
+import { publishDeliveries } from "@herdr-bots/collab/delivery";
+import { runtimeEntries } from "@herdr-bots/board/config";
+import { answerBoardItemEntry, createTaskAskEntry } from "@herdr-bots/collab/asks";
 import { cleanupTerminalDeliveries, readTerminalDelivery } from "@herdr-bots/hc/delivery";
 import { callJson, localFixture, startServer } from "./support/task-handoff.ts";
 
@@ -84,7 +86,7 @@ test("explicit selections bind exactly one resident or reject without launching 
 test("explicit create and handoff preserve task-scoped resident steps after both terminals are removed", async t => {
   const { home, second: cwd, fake } = localFixture(t);
   const env = fake.env({ ...process.env, FAKE_HC_CONNECT_FAIL: "1" });
-  const context = { home, env, catalog: { defaultWorkspace: home, workspaces: [home, cwd] } };
+  const context = { home, env, catalog: { defaultWorkspace: home, workspaces: [home, cwd] }, ports: boardTaskPorts };
   const handler = "supervisor";
   const sessions = ["t40", "t39"].map(address => {
     const task = createTaskRecord({
@@ -133,7 +135,7 @@ test("explicit create and handoff preserve task-scoped resident steps after both
 function unassignedResident(t: TestContext) {
   const { home, second: cwd, fake } = localFixture(t);
   const env = fake.env({ ...process.env, FAKE_HC_CONNECT_FAIL: "1" });
-  const context = { home, env, catalog: { defaultWorkspace: home, workspaces: [home, cwd] } };
+  const context = { home, env, catalog: { defaultWorkspace: home, workspaces: [home, cwd] }, ports: boardTaskPorts };
   const handler = "supervisor";
   const address = "t40";
   const dir = join(home, ".herdr-bots", "runtime", "sessions", handler);
@@ -166,7 +168,7 @@ async function nudgedBatch(t: TestContext, outcome: "delivered" | "unknown") {
   fake.update(state => state.terminals.push(terminal));
   const task = await create("Reminders", target);
   const taskId = task.id;
-  const { item } = createTaskAskEntry(context, { taskId, title: "Approve?",
+  const { item } = createTaskAskEntry({ ...context }, { taskId, title: "Approve?",
     actor: { kind: "owner", epoch: 1, name: "supervisor", workspace: home, terminalId: target } });
   fake.update(state => Object.assign(state.terminals.find(entry => entry.address === target), {
     status: "working", dropSendReceipt: outcome === "unknown",
@@ -180,7 +182,7 @@ async function nudgedBatch(t: TestContext, outcome: "delivered" | "unknown") {
   const nudge = `[HARNESS_NUDGE] task_id=${taskId} | event_id=${eventId} | Please respond`;
   const id = `nudge-${eventId}`;
   enqueueDelivery(home, id, { target, message: nudge, context: { kind: "nudge", taskId, eventId, ownerEpoch: 1 } });
-  publishDeliveries(home, context.env);
+  publishDeliveries(home, context.env, { entry: runtimeEntries().boardEntry });
   fake.update(state => { state.terminals.find(entry => entry.address === target).status = "idle"; });
   await waitFor(async () => readTerminalDelivery(home, id), receipt => receipt.status === outcome);
   const batch = fake.logs().find(log => log.cmd === "send-delivered" && log.text.startsWith("[BATCH]"))?.text;

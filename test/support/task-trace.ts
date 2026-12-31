@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
+import { createTaskRecord } from "@herdr-bots/collab/tasks";
+import { bindTaskWorker } from "@herdr-bots/collab/task-workers";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { bindTaskWorker, createTaskRecord } from "@herdr-bots/board/store";
 import type { installFakeHc } from "./fake-hc.mjs";
 
 export function seedTaskTrace(home: string, fake: ReturnType<typeof installFakeHc>) {

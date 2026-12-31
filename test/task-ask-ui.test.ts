@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { createBoardItem } from "@herdr-bots/board/store";
+import { createBoardItem } from "@herdr-bots/collab/asks";
 import { api } from "./support/task-feed-ui.ts";
 import { createOfflineUi, waitFor } from "./support/offline-ui-harness.mjs";
 

@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { readTaskContext, useTaskContext } from "@herdr-bots/collab/task-context";
+import { pendingEvents } from "@herdr-bots/collab/task-ack";
+import { bindTaskWorker } from "@herdr-bots/collab/task-workers";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setImmediate } from "node:timers/promises";
@@ -9,10 +12,11 @@ import { BoardLivenessEngine } from "@herdr-bots/board/server/liveness";
 import { planHandoffTaskRecord } from "@herdr-bots/collab/tasks";
 import { listDeliveries } from "@herdr-bots/collab/queue";
 import { readTask, writeTask } from "@herdr-bots/collab/storage";
-import {
-  answerBoardItemEntry, bindTaskWorker, createTaskAskEntry, followupTaskEntry, listBoardItems, pendingEvents,
-  readBoardItem, readTaskContext, tryDeliverBoardItem, useTaskContext,
-} from "@herdr-bots/board/store";
+import { followupTaskEntry } from "@herdr-bots/collab/task-service";
+import { boardTaskPorts } from "@herdr-bots/board/store";
+import { tryDeliverBoardItem } from "@herdr-bots/collab/delivery";
+import { runtimeEntries } from "@herdr-bots/board/config";
+import { answerBoardItemEntry, createTaskAskEntry, listBoardItems, readBoardItem } from "@herdr-bots/collab/asks";
 import { fixture } from "./support/task-workers.ts";
 import { waitFor } from "./support/board-server.ts";
 
@@ -28,7 +32,7 @@ function resident(t: TestContext) {
   const select = (id: string) => useTaskContext(home, target, id);
   const context = () => readTaskContext(home, target);
   const follow = (taskId: string, message: string) => followupTaskEntry({
-    home, env: env(), catalog: { defaultWorkspace: home, workspaces: [home] },
+    home, env: env(), catalog: { defaultWorkspace: home, workspaces: [home] }, ports: boardTaskPorts,
   }, { taskId, message, actor: { kind: "human" } });
   function start() {
     let now = 0;
@@ -87,7 +91,7 @@ test("a late answer for a different task waits for selection, Worker and redirec
   }).item;
   function answer(id: string) {
     answerBoardItemEntry(home, id, { choice: "blue" });
-    return tryDeliverBoardItem(home, id, { env: env(), waitMs: 5000 });
+    return tryDeliverBoardItem(home, id, { env: env(), waitMs: 5000, entry: runtimeEntries().boardEntry });
   }
   const ownerAsk = ask(target);
   await select(taskId);
@@ -122,7 +126,9 @@ test("task use leaves the entire batch unread until every queued answer can be d
       actor: { kind: "owner", epoch: 1, workspace: home, terminalId: target, name: "supervisor" },
     });
     answerBoardItemEntry(home, item.id, { choice });
-    assert.equal(tryDeliverBoardItem(home, item.id, { env: env() }).delivery.status, "pending");
+    assert.equal(tryDeliverBoardItem(home, item.id, {
+      env: env(), entry: runtimeEntries().boardEntry,
+    }).delivery.status, "pending");
     return item.id;
   });
   const before = await follow(taskId, "Review both answers");

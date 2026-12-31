@@ -1,6 +1,6 @@
 export type PreviewFileKind = "text" | "image";
 
-// Keep in sync with IMAGE_MIME_BY_EXTENSION in packages/board/src/store/items.ts (backend source of truth).
+// Keep in sync with IMAGE_MIME_BY_EXTENSION in packages/collab/src/adapters/ask-files.ts (backend source of truth).
 const IMAGE_FILE_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg", ".bmp", ".ico", ".avif"]);
 
 export function previewFileKindForPath(path: string): PreviewFileKind {

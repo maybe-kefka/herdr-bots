@@ -1,4 +1,5 @@
 import { records } from "./support/board-server.ts";
+import { invalidateTaskContext, readTaskContext, useTaskContext } from "@herdr-bots/collab/task-context";
 import type { FakeHcTerminal } from "./support/fake-hc.mjs";
 import { currentTaskOwner, taskWorkers, type TaskWorkerRole } from "@herdr-bots/protocol/tasks";
 import assert from "node:assert/strict";
@@ -8,7 +9,6 @@ import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { validateTaskRecord } from "@herdr-bots/protocol/task-validation";
 import { readTask, writeTask } from "@herdr-bots/collab/storage";
-import { invalidateTaskContext, readTaskContext, useTaskContext } from "@herdr-bots/board/store";
 import { setupHome } from "@herdr-bots/board/runner";
 import { confirmedCollab } from "./support/collab.ts";
 import { callJson, localFixture, startServer, writeBot, type LaunchCall } from "./support/task-handoff.ts";

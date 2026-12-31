@@ -10,10 +10,9 @@ import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test, { type TestContext } from "node:test";
 import { boardPaths } from "@herdr-bots/collab/paths";
-import { addUserFollowup } from "@herdr-bots/collab/tasks";
+import { addUserFollowup, createTaskRecord } from "@herdr-bots/collab/tasks";
 import { migrateBoard } from "@herdr-bots/collab/maintenance";
 import { writeTask } from "@herdr-bots/collab/storage";
-import { createTaskRecord } from "@herdr-bots/board/store";
 
 const runtime = ".herdr-bots/runtime";
 const packageRoot = join(import.meta.dirname, "..");

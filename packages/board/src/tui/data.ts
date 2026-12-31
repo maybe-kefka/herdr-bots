@@ -1,8 +1,10 @@
+import { answerBoardItemEntry, listBoardItems, readBoardItem } from "@herdr-bots/collab/asks";
+import { tryDeliverBoardItem } from "@herdr-bots/collab/delivery";
 import {
-  answerBoardItemEntry, baseUrlFor, boardWebEnabled, discoverBoard, listBoardItems, postBoardJson, readBoardItem,
-  tokenUrlFor, tryDeliverBoardItem,
+  baseUrlFor, boardWebEnabled, discoverBoard, postBoardJson, tokenUrlFor,
   type BoardItem, type BoardServerInfo,
 } from "../store/index.js";
+import { runtimeEntries } from "../config/runtime-entries.js";
 import type { BoardTerminalView } from "@herdr-bots/protocol/terminal-types";
 import { resolveBoardSettings } from "../config/board-config.js";
 export type TuiConnectionState = "live" | "reconnecting" | "offline";
@@ -192,12 +194,14 @@ export function createOfflineBoardTuiSource(home: string, env: NodeJS.ProcessEnv
     },
     async submitAnswers(item, answers) {
       answerBoardItemEntry(home, item.id, answers);
-      return tryDeliverBoardItem(home, item.id, { env });
+      return tryDeliverBoardItem(home, item.id, { env, entry: runtimeEntries().boardEntry });
     },
     async deliverItem(item, replyTo) {
       const current = readBoardItem(home, item.id);
       if (current.status !== "answered") throw new BoardTuiHttpError("item has not been answered yet", 409);
-      return tryDeliverBoardItem(home, item.id, { env, target: replyTo, retry: true });
+      return tryDeliverBoardItem(home, item.id, {
+        env, target: replyTo, retry: true, entry: runtimeEntries().boardEntry,
+      });
     },
     subscribe(handlers) {
       handlers.onState("offline");

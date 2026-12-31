@@ -1,4 +1,5 @@
 import { callJson } from "./support/board-server.ts";
+import { bindTaskWorker } from "@herdr-bots/collab/task-workers";
 import type { BoardItem } from "@herdr-bots/protocol/types";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -10,7 +11,6 @@ import { createBoardServer, type BoardServerController } from "@herdr-bots/board
 import { validateTaskRecord } from "@herdr-bots/protocol/task-validation";
 import { planHandoffTaskRecord } from "@herdr-bots/collab/tasks";
 import { readTask, writeTask } from "@herdr-bots/collab/storage";
-import { bindTaskWorker } from "@herdr-bots/board/store";
 import { reconcileItemUpdate } from "@herdr-bots/board-ui/entities/ask-item/model";
 import { setupHome } from "@herdr-bots/board/runner";
 import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";

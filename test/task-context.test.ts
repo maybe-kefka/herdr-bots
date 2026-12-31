@@ -1,14 +1,15 @@
 import { withBoardDatabase } from "./support/board-database.ts";
+import { pendingEvents } from "@herdr-bots/collab/task-ack";
+import { invalidateTaskContext, readTaskContext, unreadTaskEvents, useTaskContext } from "@herdr-bots/collab/task-context";
+import { bindTaskWorker, confirmTaskWorkerReply, recordTaskWorkerReply } from "@herdr-bots/collab/task-workers";
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { commitWithContextDetach, readTask, withContextLock, writeTask } from "@herdr-bots/collab/storage";
-import { confirmTaskDelivery } from "@herdr-bots/board/store/task-delivery";
-import { addUserFollowup, planHandoffTaskRecord, resumeOwnerRecord } from "@herdr-bots/collab/tasks";
-import {
-  answerBoardItemEntry, appendTaskAskEvent, bindTaskWorker, confirmTaskWorkerReply, invalidateTaskContext,
-  markTaskAskAnswered, pendingEvents, readTaskContext, recordTaskWorkerReply, tryDeliverBoardItem, unreadTaskEvents,
-  useTaskContext,
-} from "@herdr-bots/board/store";
+import { confirmTaskDelivery } from "@herdr-bots/collab/task-delivery";
+import { tryDeliverBoardItem } from "@herdr-bots/collab/delivery";
+import { runtimeEntries } from "@herdr-bots/board/config";
+import { addUserFollowup, planHandoffTaskRecord, resumeOwnerRecord, appendTaskAskEvent, markTaskAskAnswered } from "@herdr-bots/collab/tasks";
+import { answerBoardItemEntry } from "@herdr-bots/collab/asks";
 import { fixture } from "./support/task-workers.ts";
 
 function resident(t: TestContext) {
@@ -170,7 +171,9 @@ test("cross-task Ask and Worker receipts and a delivered digest invalidate but n
   const { item } = json("ask", "--task-id", taskId, "--title", "Pick", "--field", "color:text:Color");
   answerBoardItemEntry(home, item.id, { color: "green" }, { noSend: true });
   assert.equal(json("task", "use").state, "active");
-  const delivered = tryDeliverBoardItem(home, item.id, { retry: true, env: env(), waitMs: 5000 });
+  const delivered = tryDeliverBoardItem(home, item.id, {
+    retry: true, env: env(), waitMs: 5000, entry: runtimeEntries().boardEntry,
+  });
   assert.equal(delivered.delivery.status, "pending");
   const index = fake.logs().findLast(entry => entry.cmd === "send-delivered");
   assert.ok(index);

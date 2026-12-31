@@ -3,8 +3,10 @@ import { resolve } from "node:path";
 import { listTasks, readTaskOrNull } from "@herdr-bots/collab/storage";
 import {
   answerBoardItemEntryAsync, BoardFilePreviewError, createBoardItem, readBoardFilePreview, readBoardFileRaw,
-  readBoardItem, tryDeliverBoardItem,
-} from "../store/index.js";
+  readBoardItem,
+} from "@herdr-bots/collab/asks";
+import { tryDeliverBoardItem } from "@herdr-bots/collab/delivery";
+import { runtimeEntries } from "../config/runtime-entries.js";
 import type { BoardItem } from "../store/types.js";
 import { optionalStringField, parseAskBody, requireLocalCommand } from "./command-input.js";
 import { nowIso, readJsonBody, sendJson, SSE_HEADERS } from "./http.js";
@@ -242,7 +244,7 @@ export abstract class BoardServerWorkspaceRoutes extends BoardServerLaunchRoutes
         }
       }
       const updated = tryDeliverBoardItem(registered, item.id, {
-        env: this.env, hc: this.hcEnabled, waitMs: 0, retry: true,
+        env: this.env, hc: this.hcEnabled, waitMs: 0, retry: true, entry: runtimeEntries().boardEntry,
         target: typeof body.replyTo === "string" ? body.replyTo : undefined,
       });
       this.syncActiveWork();

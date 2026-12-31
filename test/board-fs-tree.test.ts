@@ -3,9 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, truncateSync, utimesSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import {
-  BOARD_IMAGE_PREVIEW_LIMIT, BOARD_PREVIEW_LIMIT,
-} from "@herdr-bots/board/store";
+import { BOARD_IMAGE_PREVIEW_LIMIT, BOARD_PREVIEW_LIMIT } from "@herdr-bots/board/store";
 import { createBoardServer } from "@herdr-bots/board/server";
 import { FS_TREE_DEFAULT_LIMIT } from "@herdr-bots/board/server/fs-tree";
 import { setupHome } from "@herdr-bots/board/runner";

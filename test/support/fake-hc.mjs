@@ -16,7 +16,7 @@ const selfName = path.basename(__filename);
 
 function withLock(fn) {
   const lock = stateFile + ".lock";
-  const deadline = Date.now() + 3000;
+  const deadline = Date.now() + 8000;
   let fd = null;
   while (Date.now() < deadline) {
     try {
@@ -1077,7 +1077,7 @@ export function installFakeHc(dir) {
   let tempCounter = 0;
   const withStateLock = (fn) => {
     const lock = `${stateFile}.lock`;
-    const deadline = Date.now() + 3000;
+    const deadline = Date.now() + 8000;
     let fd = null;
     while (Date.now() < deadline) {
       try {

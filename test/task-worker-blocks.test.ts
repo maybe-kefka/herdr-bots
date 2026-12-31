@@ -1,11 +1,9 @@
 import assert from "node:assert/strict";
+import { bindTaskWorker, closeTaskWorker, recordTaskWorkerReply } from "@herdr-bots/collab/task-workers";
 import test, { type TestContext } from "node:test";
-import { planHandoffTaskRecord, reopenTaskRecord, resumeOwnerRecord } from "@herdr-bots/collab/tasks";
+import { planHandoffTaskRecord, reopenTaskRecord, resumeOwnerRecord, appendOwnerLaunchFailure, createTaskRecord, doneTaskRecord, recordTaskWorker, replyTaskRecord } from "@herdr-bots/collab/tasks";
 import { readTask, writeTask } from "@herdr-bots/collab/storage";
-import {
-  answerBoardItemEntry, appendOwnerLaunchFailure, bindTaskWorker, closeTaskWorker, createTaskAskEntry,
-  createTaskRecord, doneTaskRecord, recordTaskWorker, recordTaskWorkerReply, replyTaskRecord,
-} from "@herdr-bots/board/store";
+import { answerBoardItemEntry, createTaskAskEntry } from "@herdr-bots/collab/asks";
 import { checkTaskPermission, resolveTaskActor } from "@herdr-bots/collab/permissions";
 import type { TaskWorkerRole } from "@herdr-bots/protocol/tasks";
 import { fixture } from "./support/task-workers.ts";

@@ -1,20 +1,17 @@
 import assert from "node:assert/strict";
+import { bindTaskWorker, recordTaskWorkerReply } from "@herdr-bots/collab/task-workers";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import test, { type TestContext } from "node:test";
 import { BoardLivenessEngine } from "@herdr-bots/board/server/liveness";
-import {
-  addOwnerMessage, addUserFollowup, applyTaskReply, finishTask, planHandoffTaskRecord, resumeOwnerRecord,
-} from "@herdr-bots/collab/tasks";
+import { addOwnerMessage, addUserFollowup, applyTaskReply, finishTask, planHandoffTaskRecord, resumeOwnerRecord, appendTaskAskEvent, createTaskRecord } from "@herdr-bots/collab/tasks";
 import { listDeliveries } from "@herdr-bots/collab/queue";
 import { readTask, writeTask } from "@herdr-bots/collab/storage";
-import {
-  answerBoardItemEntry, bindTaskWorker, createTaskAskEntry, appendTaskAskEvent, createBoardItem, createTaskRecord,
-  listBoardItems, recordTaskWorkerReply, replyTaskEntry,
-} from "@herdr-bots/board/store";
-import { confirmTaskDelivery } from "@herdr-bots/board/store/task-delivery";
+import { replyTaskEntry } from "@herdr-bots/collab/task-service";
+import { answerBoardItemEntry, createTaskAskEntry, createBoardItem, listBoardItems } from "@herdr-bots/collab/asks";
+import { confirmTaskDelivery } from "@herdr-bots/collab/task-delivery";
 import { resolveTaskActor } from "@herdr-bots/collab/permissions";
 import { cleanEnv, waitFor } from "./support/board-server.ts";
 import { installFakeHc } from "./support/fake-hc.mjs";

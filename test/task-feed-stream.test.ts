@@ -3,10 +3,9 @@ import { rmSync } from "node:fs";
 import test from "node:test";
 import { boardServicePaths } from "@herdr-bots/board/client/paths";
 import type { TaskRecord } from "@herdr-bots/protocol/tasks";
-import { planHandoffTaskRecord } from "@herdr-bots/collab/tasks";
+import { planHandoffTaskRecord, createTaskRecord } from "@herdr-bots/collab/tasks";
 import { readTask, writeTask } from "@herdr-bots/collab/storage";
-import { createTaskRecord } from "@herdr-bots/board/store";
-import { confirmTaskDelivery } from "@herdr-bots/board/store/task-delivery";
+import { confirmTaskDelivery } from "@herdr-bots/collab/task-delivery";
 import { openSse } from "./support/board-server.ts";
 import { callJson, localFixture, startServer } from "./support/task-handoff.ts";
 

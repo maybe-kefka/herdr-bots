@@ -1,1 +1,0 @@
-var f="/api/task-handlers";var t=new Intl.Collator("en",{numeric:!0,sensitivity:"base"});function n(r,o){let e=t.compare(r,o);return e!==0?e:r<o?-1:r>o?1:0}function s(r,o){return r.kind!==o.kind?r.kind==="dir"?-1:1:n(r.name,o.name)}export{f as a,s as b};

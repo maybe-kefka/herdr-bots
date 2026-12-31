@@ -44,6 +44,10 @@
       "types": "./dist/launch.d.ts",
       "import": "./dist/launch.js"
     },
+    "./responses": {
+      "types": "./dist/responses.d.ts",
+      "import": "./dist/responses.js"
+    },
     "./terminal-types": {
       "types": "./dist/terminal-types.d.ts",
       "import": "./dist/terminal-types.js"

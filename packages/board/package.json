@@ -76,17 +76,9 @@
       "types": "./dist/store/board-client.d.ts",
       "import": "./dist/store/board-client.js"
     },
-    "./store/collab": {
-      "types": "./dist/store/collab.d.ts",
-      "import": "./dist/store/collab.js"
-    },
     "./store/command-board": {
       "types": "./dist/store/command-board.d.ts",
       "import": "./dist/store/command-board.js"
-    },
-    "./store/task-delivery": {
-      "types": "./dist/store/task-delivery.d.ts",
-      "import": "./dist/store/task-delivery.js"
     },
     "./store/transcript": {
       "types": "./dist/store/transcript.d.ts",

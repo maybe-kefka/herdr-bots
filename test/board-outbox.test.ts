@@ -1,4 +1,6 @@
 import { withBoardDatabase } from "./support/board-database.ts";
+import { useTaskContext } from "@herdr-bots/collab/task-context";
+import { bindTaskWorker } from "@herdr-bots/collab/task-workers";
 import { commitDelivery, settleDelivery, enqueueDelivery, listDeliveries } from "@herdr-bots/collab/queue";
 import { migrateBoard } from "@herdr-bots/collab/maintenance";
 import { readTask } from "@herdr-bots/collab/storage";
@@ -8,11 +10,12 @@ import { join } from "node:path";
 import test from "node:test";
 import { boardItemFile, boardPaths, boardTaskFile } from "@herdr-bots/collab/paths";
 import { readTerminalDelivery } from "@herdr-bots/hc/delivery";
-import { addUserFollowup } from "@herdr-bots/collab/tasks";
-import {
-  answerBoardItemEntry, atomicWriteJson, bindTaskWorker, createBoardItem, createTaskAskEntry, createTaskRecord,
-  followupTaskEntry, publishDeliveries, readBoardItem, saveBoardAnswers, tryDeliverBoardItem, useTaskContext,
-} from "@herdr-bots/board/store";
+import { addUserFollowup, createTaskRecord } from "@herdr-bots/collab/tasks";
+import { atomicWriteJson, boardTaskPorts } from "@herdr-bots/board/store";
+import { followupTaskEntry } from "@herdr-bots/collab/task-service";
+import { publishDeliveries, tryDeliverBoardItem } from "@herdr-bots/collab/delivery";
+import { runtimeEntries } from "@herdr-bots/board/config";
+import { answerBoardItemEntry, createBoardItem, createTaskAskEntry, readBoardItem, saveBoardAnswers } from "@herdr-bots/collab/asks";
 import { localFixture, startServer } from "./support/task-handoff.ts";
 import { waitFor, waitForProcessExit } from "./support/board-server.ts";
 import { fixture } from "./support/task-workers.ts";
@@ -67,10 +70,10 @@ test("a working Owner receives a single ordered envelope including a real bound 
     taskId, title: "Approval", actor: { kind: "owner", epoch: 1, workspace: home, terminalId: target, name: owner.name },
   });
   try {
-    const next = await followupTaskEntry({ home, env: env(), catalog: { defaultWorkspace: home, workspaces: [home] } },
+    const next = await followupTaskEntry({ home, env: env(), catalog: { defaultWorkspace: home, workspaces: [home] }, ports: boardTaskPorts },
       { taskId, message: "Read first", actor: { kind: "human" } });
     answerBoardItemEntry(home, item.id, {});
-    tryDeliverBoardItem(home, item.id, { env: env(), waitMs: 0 });
+    tryDeliverBoardItem(home, item.id, { env: env(), waitMs: 0, entry: runtimeEntries().boardEntry });
     const result = cli(["reply", "--result", "Read last", "--json"], workerEnv(taskId, "tw"));
     assert.equal(result.status, 0, result.stderr);
     const queued = listDeliveries(home, "queued");
@@ -102,7 +105,7 @@ for (const sending of [false, true]) {
     const update = (patch: object) => fake.update(state => Object.assign(state.terminals.find(n => n.address === target), patch));
     update(sending ? { status: "idle", draftFile } : { status: "working" });
     try {
-      const next = await followupTaskEntry({ home, env: env(), catalog: { defaultWorkspace: home, workspaces: [home] } },
+      const next = await followupTaskEntry({ home, env: env(), catalog: { defaultWorkspace: home, workspaces: [home] }, ports: boardTaskPorts },
         { taskId: task.id, message: "Survive restart", actor: { kind: "human" } });
       const id = next.timeline.findLast(event => event.kind === "message")!.deliveryId!;
       const journal = join(home, ".herdr-bots", "runtime", "deliveries", id, "state.json");
@@ -135,7 +138,7 @@ test("ordinary bots replies split a Board backlog and cannot overtake its first 
   const send = (title: string) => {
     const { id } = createBoardItem({ home, title, replyTo: target });
     answerBoardItemEntry(home, id, {});
-    return tryDeliverBoardItem(home, id, { env: env(), waitMs: 0 }).delivery.id!;
+    return tryDeliverBoardItem(home, id, { env: env(), waitMs: 0, entry: runtimeEntries().boardEntry }).delivery.id!;
   };
   const first = send("First");
   const plain = bots(["reply", "--result", "Second", "--json"], { HERDR_BOTS_HOME: home, HC_TERMINAL_ID: "tw" });
@@ -180,8 +183,8 @@ test("queued reminders keep the latest text and cannot absorb an unknown attempt
       }
       settleDelivery(home, "uncertain", "unknown");
     });
-    publishDeliveries(home, env());
-    publishDeliveries(home, env());
+    publishDeliveries(home, env(), { entry: runtimeEntries().boardEntry });
+    publishDeliveries(home, env(), { entry: runtimeEntries().boardEntry });
     change("idle");
     await waitFor(async () => listDeliveries(home, "queued"), rows => !rows.length);
     assert.deepEqual(listDeliveries(home).map(row => row.status), ["delivered", "delivered", "unknown", "failed"]);
@@ -199,7 +202,7 @@ test("a draft waiting for submission cannot leak a body after a resident changes
   writeFileSync(draftFile, "typing");
   fake.update(state => Object.assign(state.terminals.find(n => n.address === target), { draftFile, status: "idle" }));
   try {
-    const next = await followupTaskEntry({ home, env: env(), catalog: { defaultWorkspace: home, workspaces: [home] } },
+    const next = await followupTaskEntry({ home, env: env(), catalog: { defaultWorkspace: home, workspaces: [home] }, ports: boardTaskPorts },
       { taskId: task.id, message: "Private body", actor: { kind: "human" } });
     const id = next.timeline.findLast(event => event.kind === "message")!.deliveryId!;
     await waitFor(async () => fake.logs(), logs => logs.some(entry => entry.cmd === "send"));

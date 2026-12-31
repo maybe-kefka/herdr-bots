@@ -1,4 +1,5 @@
 import { callJson, records } from "./support/board-server.ts";
+import { createTaskRecord } from "@herdr-bots/collab/tasks";
 import { currentTaskOwner, taskWorkers, type TaskWorkerRole } from "@herdr-bots/protocol/tasks";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -9,7 +10,6 @@ import test, { type TestContext } from "node:test";
 import { createBoardServer, type BoardServerController } from "@herdr-bots/board/server";
 import { validateTaskRecord } from "@herdr-bots/protocol/task-validation";
 import { readTask, writeTask } from "@herdr-bots/collab/storage";
-import { createTaskRecord } from "@herdr-bots/board/store";
 import { buildLaunchPlan, setupHome } from "@herdr-bots/board/runner";
 import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
 import { installFakeHc } from "./support/fake-hc.mjs";

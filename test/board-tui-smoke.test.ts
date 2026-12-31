@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { parseFieldSpec } from "@herdr-bots/protocol/fields";
-import { createBoardItem, readBoardItem } from "@herdr-bots/board/store";
+import { createBoardItem, readBoardItem } from "@herdr-bots/collab/asks";
 import { createBoardServer } from "@herdr-bots/board/server";
 import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
 import { setupHome } from "@herdr-bots/board/runner";

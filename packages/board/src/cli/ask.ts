@@ -3,12 +3,14 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { readTask } from "@herdr-bots/collab/storage";
 import { isCommandItem } from "@herdr-bots/collab/assets";
-import { createBoardItem, createTaskAskEntry, taskActorFromEnv, taskStoreHomeFromEnv } from "../store/collab.js";
+import { createBoardItem, createTaskAskEntry } from "@herdr-bots/collab/asks";
+import { taskActorFromEnv } from "@herdr-bots/collab/task-service";
+import { taskStoreHomeFromEnv } from "@herdr-bots/collab/task-workers";
 import {
   isTaskId, parseFieldSpec, parseSpecFields, validateFields, type BoardField, type BoardItem, type TaskRecord,
 } from "@herdr-bots/protocol";
 import { boardBridge, tokenUrlFor, type BoardBridge } from "../store/board-client.js";
-import { taskResponse } from "../store/command-response.js";
+import { taskResponse } from "@herdr-bots/protocol/responses";
 import { commandRequest, commandTaskId, connectCommandBoard } from "../store/command-board.js";
 import { taskActorInputFromEnv } from "../workspace/agent-env.js";
 import { parseJsonc, resolveBotsPaths } from "@herdr-bots/bots/workspace";
@@ -158,8 +160,11 @@ Examples:
         item = data.item;
         if (taskId) task = taskResponse(data.task, taskId);
       } else if (taskId) {
-        const actor = taskActorFromEnv(readTask(home, taskId));
-        ({ item, task } = createTaskAskEntry({ home, env: process.env, source: "cli" }, { ...input, taskId, actor }));
+        const actor = taskActorFromEnv(readTask(home, taskId), taskActorInputFromEnv(process.env));
+        ({ item, task } = createTaskAskEntry(
+          { home, env: process.env, source: "cli" },
+          { ...input, taskId, actor },
+        ));
       } else {
         item = createBoardItem({ ...input, home, cwd, env: process.env });
       }

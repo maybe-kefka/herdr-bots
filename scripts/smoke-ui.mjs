@@ -1,11 +1,11 @@
 import "../test/support/isolated-env.mjs";
+import { recordTaskWorkerReply } from "@herdr-bots/collab/task-workers";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import test from "node:test";
 import { parseArgs } from "node:util";
 import { createSessionProvider } from "@herdr-bots/board/runner";
-import { recordTaskWorkerReply } from "@herdr-bots/board/store";
 import { chromium } from "playwright-core";
 import { attachTestEnv, onBoardCleanup, startController } from "../test/support/board-server.ts";
 import { callJson, localFixture } from "../test/support/task-handoff.ts";

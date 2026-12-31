@@ -1,7 +1,7 @@
 import { loadConfig, resolveSettingLayers, parseBotRef, getBot } from "../config/local-config.js";
 import { isRecord, isTaskId } from "@herdr-bots/protocol";
 import { taskActorInputFromEnv } from "../workspace/agent-env.js";
-import { inheritedTaskId } from "./task-service.js";
+import { inheritedTaskId } from "@herdr-bots/collab/task-service";
 import type { BoardBridge, BoardServerInfo } from "./board-client.js";
 
 type CommandRequest = { path: string; label: string } & (
@@ -28,7 +28,7 @@ export async function commandTaskId(
   bridge: BoardBridge, info: BoardServerInfo | null,
   { home, mode = "command" }: { home: string; mode?: "command" | "standalone" },
 ) {
-  if (!info) return inheritedTaskId(home, process.env, mode);
+  if (!info) return inheritedTaskId(home, process.env, taskActorInputFromEnv(process.env), mode);
   const actor = taskActorInputFromEnv(process.env);
   const binding = process.env.BOTS_TASK_ID?.trim();
   if (!actor.agent || !actor.hcTerminalId) return binding;

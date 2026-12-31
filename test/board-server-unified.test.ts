@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { parseFieldSpec } from "@herdr-bots/protocol/fields";
-import { createBoardItem } from "@herdr-bots/board/store";
+import { createBoardItem } from "@herdr-bots/collab/asks";
 import { installFakeHc } from "./support/fake-hc.mjs";
 import {
   cleanEnv, fakeConnectProcessCount, fixture, fullStream, openSse, request, startController, waitFor,

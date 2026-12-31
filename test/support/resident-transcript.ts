@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
+import { createTaskRecord } from "@herdr-bots/collab/tasks";
 import type { SessionTerminal } from "@herdr-bots/bots/types";
 import { currentTaskOwner } from "@herdr-bots/protocol/tasks";
-import { createTaskRecord } from "@herdr-bots/board/store";
 import { TranscriptStore } from "@herdr-bots/board/store/transcript";
 import { createSessionProvider } from "@herdr-bots/board/runner";
 

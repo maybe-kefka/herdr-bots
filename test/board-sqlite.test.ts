@@ -1,4 +1,5 @@
 import { withBoardDatabase } from "./support/board-database.ts";
+import { invalidateTaskContext, readTaskContext, useTaskContext } from "@herdr-bots/collab/task-context";
 import { commitDelivery, deliveryStatus, enqueueDelivery, listDeliveries } from "@herdr-bots/collab/queue";
 import { listTasks, readTask, withTaskLocks } from "@herdr-bots/collab/storage";
 import { migrateBoard } from "@herdr-bots/collab/maintenance";
@@ -10,11 +11,9 @@ import { dirname, join, relative } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { boardItemFile, boardPaths, boardTaskFile, boardTaskFilesDir, contextPath } from "@herdr-bots/collab/paths";
-import { addUserFollowup } from "@herdr-bots/collab/tasks";
-import {
-  addArtifact, createBoardItem, createTaskRecord, invalidateTaskContext, listArtifacts, listBoardItems, readBoardItem,
-  readTaskContext, removeArtifact, saveBoardAnswers, useTaskContext,
-} from "@herdr-bots/board/store";
+import { addUserFollowup, createTaskRecord } from "@herdr-bots/collab/tasks";
+import { createBoardItem, listBoardItems, readBoardItem, saveBoardAnswers } from "@herdr-bots/collab/asks";
+import { addArtifact, listArtifacts, removeArtifact } from "@herdr-bots/collab/artifacts";
 import { record } from "./support/board-server.ts";
 import { localFixture } from "./support/task-handoff.ts";
 

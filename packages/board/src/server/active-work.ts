@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { TaskRecord } from "@herdr-bots/protocol/tasks";
 import { listTasks } from "@herdr-bots/collab/storage";
-import { listBoardItems } from "../store/index.js";
+import { listBoardItems } from "@herdr-bots/collab/asks";
 
 export interface BoardActiveWork {
   deliveringAsks: number;

@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { createSessionProvider } from "@herdr-bots/board/runner";
-import { createBoardItem } from "@herdr-bots/board/store";
+import { createBoardItem } from "@herdr-bots/collab/asks";
 import { installFakeHc } from "./support/fake-hc.mjs";
 import {
   attachTestEnv, cleanEnv, fakeConnectProcessCount, fixture, request, startController, waitFor,

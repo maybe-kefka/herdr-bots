@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createTaskRecord } from "@herdr-bots/collab/tasks";
 import { execFile } from "node:child_process";
 import { once } from "node:events";
 import { createServer } from "node:http";
@@ -8,7 +9,6 @@ import test, { type TestContext } from "node:test";
 import { promisify } from "node:util";
 import { boardTaskDir } from "@herdr-bots/collab/paths";
 import { readTask } from "@herdr-bots/collab/storage";
-import { createTaskRecord } from "@herdr-bots/board/store/collab";
 import { buildLaunchPlan, initBot } from "@herdr-bots/board/runner";
 import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
 import { cleanEnv, fixture, startController } from "./support/board-server.ts";

@@ -1,7 +1,7 @@
 import type { Command } from "commander";
-import { addArtifact, artifactToView, listArtifacts, removeArtifact } from "../store/collab.js";
+import { addArtifact, artifactToView, listArtifacts, removeArtifact } from "@herdr-bots/collab/artifacts";
 import { boardBridge, tokenUrlFor, type BoardBridge } from "../store/board-client.js";
-import { isArtifactView } from "../store/command-response.js";
+import { isArtifactView } from "@herdr-bots/protocol/responses";
 import type { BoardArtifactView } from "@herdr-bots/protocol";
 import { commandRequest, connectCommandBoard } from "../store/command-board.js";
 import { resolveBotsPaths } from "@herdr-bots/bots/workspace";

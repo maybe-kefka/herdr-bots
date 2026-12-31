@@ -4,13 +4,13 @@ import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { infrastructureKind } from "@herdr-bots/board/store/task-delivery";
+import { infrastructureKind } from "@herdr-bots/collab/task-delivery";
 import { runtimeEntries } from "@herdr-bots/board/config";
 import {
   cleanupTerminalDeliveries, inspectTerminal, readTerminalDelivery, runTerminalSend, submitTerminalDelivery,
   waitForTerminalDeliveryAsync,
 } from "@herdr-bots/hc/delivery";
-import { createBoardItem, readBoardItem, saveBoardAnswers, writeBoardItem } from "@herdr-bots/board/store";
+import { createBoardItem, readBoardItem, saveBoardAnswers, writeBoardItem } from "@herdr-bots/collab/asks";
 import { installFakeHc } from "./support/fake-hc.mjs";
 
 const ok = (value: unknown) => ({ status: 0, stdout: JSON.stringify(value), stderr: "" });
@@ -257,9 +257,9 @@ test("malformed task contexts cannot send or confirm an Ask or collaboration", t
   const target = "t42";
   fake.update(state => state.terminals.push({ address: target, state: "live", status: "idle" }));
   const entry = join(home, "holder.mjs");
-  const store = new URL(import.meta.resolve("@herdr-bots/board/store"));
+  const delivery = new URL(import.meta.resolve("@herdr-bots/collab/delivery"));
   writeFileSync(entry, `
-    import { runDeliveryHolder } from ${JSON.stringify(store.href)};
+    import { runDeliveryHolder } from ${JSON.stringify(delivery.href)};
     const [, , , home, id] = process.argv;
     await runDeliveryHolder(home, id, () => "collaboration");
   `);

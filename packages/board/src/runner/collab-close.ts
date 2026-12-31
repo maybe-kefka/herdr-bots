@@ -1,4 +1,4 @@
-import { closeTaskWorker, taskStoreHomeFromEnv } from "../store/task-workers.js";
+import { closeTaskWorker, taskStoreHomeFromEnv } from "@herdr-bots/collab/task-workers";
 import {
   executeClose as close, type CloseOutcome as Outcome, type CloseResult as Result, type CloseStage as Stage,
 } from "@herdr-bots/bots/runner";

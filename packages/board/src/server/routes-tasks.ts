@@ -1,11 +1,17 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { TaskStoreError } from "@herdr-bots/collab/errors";
 import { listTasks, readTask } from "@herdr-bots/collab/storage";
+import { createTaskAskEntryAsync } from "@herdr-bots/collab/asks";
+import { readTaskContext, useTaskContext } from "@herdr-bots/collab/task-context";
+import { readStoredTaskAttachment, type TaskAttachmentUpload } from "@herdr-bots/collab/files";
+import { isRecord } from "../store/index.js";
 import {
-  isRecord, createTaskAskEntryAsync, createTaskEntry, handlerSelection, doneTaskEntryAsync, followupTaskEntry,
-  handoffTaskEntry, readStoredTaskAttachment, readTaskContext, replyTaskEntryAsync, resolveTaskBinding,
-  retryTaskOwnerEntry, useTaskContext, type TaskAttachmentUpload, type TaskLaunchExecutor, type TaskServiceContext,
-} from "../store/index.js";
+  createTaskEntry, doneTaskEntryAsync, followupTaskEntry, handoffTaskEntry,
+  replyTaskEntryAsync, resolveTaskBinding, retryTaskOwnerEntry,
+  type TaskLaunchExecutor, type TaskServiceContext,
+} from "@herdr-bots/collab/task-service";
+import { handlerSelection } from "@herdr-bots/collab/task-handlers";
+import { boardTaskPorts } from "../store/task-ports.js";
 import { optionalStringField, parseAskBody, requireLocalCommand, stringField, stringListField } from "./command-input.js";
 import type { TaskHandlerCatalogInput } from "@herdr-bots/protocol/task-handlers";
 import {
@@ -107,6 +113,7 @@ export abstract class BoardServerTaskRoutes extends BoardServerWorkspaceRoutes {
     return {
       home: this.home,
       catalog: this.taskCatalogInput(),
+      ports: boardTaskPorts,
       env: this.env,
       executor: this.options.launchExecutor as TaskLaunchExecutor | undefined,
       hcEnabled: this.hcEnabled,
@@ -186,7 +193,7 @@ export abstract class BoardServerTaskRoutes extends BoardServerWorkspaceRoutes {
       const body = await readJsonBody(req, TASK_CREATE_BODY_LIMIT);
       if (body.files !== undefined) requireLocalCommand(req, this.token);
       const actor = this.actorForTask(task, body);
-      const created = await createTaskAskEntryAsync(context, {
+      const created = await createTaskAskEntryAsync({ ...context }, {
         taskId: first,
         actor,
         ...parseAskBody(body),

@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
+import { createTaskRecord } from "@herdr-bots/collab/tasks";
+import { bindTaskWorker } from "@herdr-bots/collab/task-workers";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { bindTaskWorker, createTaskRecord } from "@herdr-bots/board/store";
 import { waitForTerminalDelivery } from "@herdr-bots/hc/delivery";
 import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
 import { inferHcErrorKind } from "@herdr-bots/hc/cli";

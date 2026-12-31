@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { useTaskContext } from "@herdr-bots/collab/task-context";
+import { bindTaskWorker, recordTaskWorkerReply } from "@herdr-bots/collab/task-workers";
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
@@ -6,10 +8,10 @@ import { join } from "node:path";
 import test from "node:test";
 import { boardTaskDir } from "@herdr-bots/collab/paths";
 import { readTask } from "@herdr-bots/collab/storage";
-import {
-  answerBoardItemEntry, bindTaskWorker, createTaskAskEntry, readBoardItem, recordTaskWorkerReply, taskPromptText,
-  tryDeliverBoardItem, useTaskContext,
-} from "@herdr-bots/board/store";
+import { taskPromptText } from "@herdr-bots/collab/task-launch";
+import { tryDeliverBoardItem } from "@herdr-bots/collab/delivery";
+import { runtimeEntries } from "@herdr-bots/board/config";
+import { answerBoardItemEntry, createTaskAskEntry, readBoardItem } from "@herdr-bots/collab/asks";
 import { buildLaunchPlan } from "@herdr-bots/board/runner";
 import { currentTaskOwner, type TaskRecord } from "@herdr-bots/protocol/tasks";
 import { record, records, waitFor as waitForResponse } from "./support/board-server.ts";
@@ -500,7 +502,7 @@ test("a shared resident attributes a delivered mixed batch to one task and owner
   const next = await api(fixture, `/api/tasks/${taskId}/followup`, { method: "POST", body: { message } });
   assert.equal(next.status, 200, next.text);
   answerBoardItemEntry(home, item.id, {});
-  tryDeliverBoardItem(home, item.id, { env, waitMs: 0 });
+  tryDeliverBoardItem(home, item.id, { env, waitMs: 0, entry: runtimeEntries().boardEntry });
   const result = spawnSync(process.execPath, ["skills/herdr-bots/scripts/board.mjs", "reply", "--result", "Checked"], {
     env: { ...env, HERDR_BOTS_HOME: home, HC_TERMINAL_ID: "tw", BOTS_CURRENT_BOT: "helper",
       BOTS_TASK_ID: taskId, BOTS_TASK_DIR: boardTaskDir(home, taskId) }, encoding: "utf8", timeout: 10000,

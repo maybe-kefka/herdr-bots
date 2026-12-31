@@ -1,14 +1,15 @@
 import type { FakeHcTerminal } from "./support/fake-hc.mjs";
+import { bindTaskWorker } from "@herdr-bots/collab/task-workers";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { changeTaskOwner } from "@herdr-bots/board/store/task-delivery";
+import { changeTaskOwner } from "@herdr-bots/collab/task-delivery";
 import { waitForTerminalDelivery } from "@herdr-bots/hc/delivery";
 import { checkTaskPermission, resolveTaskActor } from "@herdr-bots/collab/permissions";
 import { readTask, writeTask } from "@herdr-bots/collab/storage";
-import { bindTaskWorker, listBoardItems } from "@herdr-bots/board/store";
+import { listBoardItems } from "@herdr-bots/collab/asks";
 import { buildLaunchPlan, executeLaunchPlan } from "@herdr-bots/board/runner";
 import { confirmedCollab } from "./support/collab.ts";
 import { fixture } from "./support/task-workers.ts";

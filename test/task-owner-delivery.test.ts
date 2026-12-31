@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { useTaskContext } from "@herdr-bots/collab/task-context";
 import { spawnSync } from "node:child_process";
 import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -9,7 +10,6 @@ import { OwnerNudges } from "@herdr-bots/board/server/liveness-owner";
 import { toTerminal } from "@herdr-bots/board/server/liveness-state";
 import { addUserFollowup } from "@herdr-bots/collab/tasks";
 import { readTask } from "@herdr-bots/collab/storage";
-import { useTaskContext } from "@herdr-bots/board/store";
 import { callJson, localFixture, startServer } from "./support/task-handoff.ts";
 
 function fixture(t: TestContext) {

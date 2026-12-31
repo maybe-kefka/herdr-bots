@@ -7,7 +7,8 @@ import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { createBoardServer, type BoardServerController } from "@herdr-bots/board/server";
 import type { TaskHandlerCatalogPayload as HandlersPayload } from "@herdr-bots/protocol/task-handlers";
-import { resolveTaskHandler } from "@herdr-bots/board/store";
+import { resolveTaskHandler } from "@herdr-bots/collab/task-launch";
+import { scanTaskHandlerBots } from "@herdr-bots/board/config";
 import { initBot, setupHome } from "@herdr-bots/board/runner";
 import { listBots, listBotsWithErrors, PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
 
@@ -222,10 +223,10 @@ test("shared live handler catalog orders the default workspace first and disting
   assert.equal(routers[1].description, "Second router");
 
   const input = { defaultWorkspace: home, workspaces: [second, home, second] };
-  assert.throws(() => resolveTaskHandler(input, "router"), /multiple workspaces.*--workspace/);
-  assert.deepEqual(resolveTaskHandler(input, "router", second), routers[1]);
-  assert.deepEqual(resolveTaskHandler(input, "supervisor"), primary.ownHandlers[1]);
-  assert.throws(() => resolveTaskHandler(input, "supervisor", second), /not declared in workspace/);
+  assert.throws(() => resolveTaskHandler(input, "router", undefined, scanTaskHandlerBots), /multiple workspaces.*--workspace/);
+  assert.deepEqual(resolveTaskHandler(input, "router", second, scanTaskHandlerBots), routers[1]);
+  assert.deepEqual(resolveTaskHandler(input, "supervisor", undefined, scanTaskHandlerBots), primary.ownHandlers[1]);
+  assert.throws(() => resolveTaskHandler(input, "supervisor", second, scanTaskHandlerBots), /not declared in workspace/);
 
   const cli = runCli(["task", "handlers", "--home", home, "--json"], home);
   assert.equal(cli.status, 0, cli.stderr);

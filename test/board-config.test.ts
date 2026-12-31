@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { useTaskContext } from "@herdr-bots/collab/task-context";
+import { createTaskRecord } from "@herdr-bots/collab/tasks";
 import { spawn, spawnSync } from "node:child_process";
 import fs, { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
@@ -9,7 +11,6 @@ import test, { type TestContext } from "node:test";
 import { boardServicePaths } from "@herdr-bots/board/client/paths";
 import { boardPaths, boardTaskDir, boardTaskFile, contextPath } from "@herdr-bots/collab/paths";
 import { buildLaunchPlan, initBot, prepareTaskWorkerDispatch, resolveLaunchTask, setupHome } from "@herdr-bots/board/runner";
-import { createTaskRecord, useTaskContext } from "@herdr-bots/board/store";
 import { createBoardServer } from "@herdr-bots/board/server";
 import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
 import { installFakeHc } from "./support/fake-hc.mjs";

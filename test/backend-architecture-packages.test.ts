@@ -149,14 +149,26 @@ test("migrated modules keep their domain restrictions across public entries", t 
   assert.throws(() => check(workspace), /must not import.*runner/);
 });
 
-test("collab rules keep adapters out of domain logic and task decisions out of the passive client", () => {
+test("collab rules keep adapters out of model, task decisions out of the passive client and inner domains out of application", () => {
+  const model = "packages/collab/src/model/inputs.ts";
   const paths = "packages/collab/src/adapters/paths.ts";
+  const capability = "packages/collab/src/capabilities/asks/items.ts";
   const task = "packages/collab/src/task/owner.ts";
+  const delivery = "packages/collab/src/delivery/outbox.ts";
+  const application = "packages/collab/src/application/task-service.ts";
+  const registry = "packages/collab/src/registry/handlers.ts";
   const client = "packages/board/src/client/paths.ts";
   assert.doesNotThrow(() => assertDomainImports(client, [paths]));
   assert.throws(() => assertDomainImports(client, [task]), /must not import.*collab\/task/);
-  for (const file of [task, "packages/collab/src/model/inputs.ts", "packages/collab/src/delivery/batch.ts"]) {
-    assert.throws(() => assertDomainImports(file, [paths]), /must not import.*collab\/adapters/);
+  assert.throws(() => assertDomainImports(model, [paths]), /must not import.*collab\/adapters/);
+  for (const target of [capability, task, delivery, registry, application]) {
+    assert.throws(() => assertDomainImports(paths, [target]), /must not import/);
+  }
+  assert.doesNotThrow(() => assertDomainImports(task, [model, paths, capability]));
+  assert.doesNotThrow(() => assertDomainImports(delivery, [model, paths, capability, task]));
+  for (const file of [task, delivery]) {
+    assert.throws(() => assertDomainImports(file, [application]), /must not import.*collab\/application/);
+    assert.throws(() => assertDomainImports(file, [registry]), /must not import.*collab\/registry/);
   }
 });
 

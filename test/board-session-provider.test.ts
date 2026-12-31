@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { createTaskRecord } from "@herdr-bots/collab/tasks";
+import { bindTaskWorker } from "@herdr-bots/collab/task-workers";
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, renameSync, writeFileSync } from "node:fs";
@@ -6,7 +8,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { emptyTranscript } from "@herdr-bots/bots/types";
 import { readTask } from "@herdr-bots/collab/storage";
-import { bindTaskWorker, createTaskRecord, readBoardServerInfo } from "@herdr-bots/board/store";
+import { readBoardServerInfo } from "@herdr-bots/board/store";
 import { createSessionProvider, initBot } from "@herdr-bots/board/runner";
 import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
 import { attachTestEnv, fixture, onBoardCleanup, request, startController, waitFor } from "./support/board-server.ts";

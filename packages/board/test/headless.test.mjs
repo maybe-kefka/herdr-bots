@@ -6,7 +6,9 @@ import { join } from "node:path";
 import test from "node:test";
 import { hcBackgroundArgs } from "@herdr-bots/board/lifecycle";
 import { createBoardServer } from "@herdr-bots/board/server";
-import { addArtifact, createBoardItem, readBoardServerInfo } from "@herdr-bots/board/store";
+import { addArtifact } from "@herdr-bots/collab/artifacts";
+import { createBoardItem } from "@herdr-bots/collab/asks";
+import { readBoardServerInfo } from "@herdr-bots/board/store";
 import { resolveBoardTuiSource } from "@herdr-bots/board/tui/data";
 
 function workspace(t) {

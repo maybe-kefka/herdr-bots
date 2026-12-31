@@ -7,10 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { boardPaths } from "@herdr-bots/collab/paths";
-import {
-  ARTIFACT_MAX_FILE_BYTES, addArtifact, artifactToView, listArtifacts, readArtifact, readArtifactEntries,
-  readArtifactText, removeArtifact,
-} from "@herdr-bots/board/store";
+import { ARTIFACT_MAX_FILE_BYTES, addArtifact, artifactToView, listArtifacts, readArtifact, readArtifactEntries, readArtifactText, removeArtifact } from "@herdr-bots/collab/artifacts";
 import { createBoardServer } from "@herdr-bots/board/server";
 import { setupHome } from "@herdr-bots/board/runner";
 import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";

@@ -1,15 +1,15 @@
 import type { TerminalReceipt } from "@herdr-bots/hc/delivery";
 import { isRecord } from "@herdr-bots/protocol/types";
-import {
-  confirmTaskWorkerReply, digestDeliveryId, inspectTaskWorker, isWorkerReport, recordTaskWorkerReply, type WorkerReport,
-} from "../store/collab.js";
+import { confirmTaskWorkerReply, inspectTaskWorker, isWorkerReport, recordTaskWorkerReply, type WorkerReport } from "@herdr-bots/collab/task-workers";
+import { digestDeliveryId } from "@herdr-bots/collab/task-context";
 import {
   confirmCollabDelivery as confirm, submitCollabDelivery as submit, type CollabReceipt, type CollabSubmission,
   collabContext, collabReceipt, INBOX_SEQ, parseSeq, updateProgressState,
 } from "@herdr-bots/bots/runner";
 import { waitForTerminalDelivery } from "@herdr-bots/hc/delivery";
 import { commitDelivery, enqueueDelivery } from "@herdr-bots/collab/queue";
-import { publishDeliveries } from "../store/outbox.js";
+import { publishDeliveries } from "@herdr-bots/collab/delivery";
+import { runtimeEntries } from "../config/runtime-entries.js";
 
 type Submission = CollabSubmission & { report?: WorkerReport };
 
@@ -51,7 +51,9 @@ export function submitCollabDelivery(submission: Submission): CollabReceipt {
     }
     return { status: "queued", id, progressSeq: null, targetInboxSeq: null };
   }
-  publishDeliveries(home, process.env, { target: target.address, until: id });
+  publishDeliveries(home, process.env, {
+    target: target.address, until: id, entry: runtimeEntries().boardEntry,
+  });
   return collabReceipt(waitForTerminalDelivery(home, id), context);
 }
 

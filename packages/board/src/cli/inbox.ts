@@ -2,8 +2,10 @@ import type { Command } from "commander";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import {
-  answerBoardItemEntry, formatAnswerValue, listBoardItems, readBoardItem, tryDeliverBoardItem,
-} from "../store/collab.js";
+  answerBoardItemEntry, formatAnswerValue, listBoardItems, readBoardItem,
+} from "@herdr-bots/collab/asks";
+import { tryDeliverBoardItem } from "@herdr-bots/collab/delivery";
+import { runtimeEntries } from "../config/runtime-entries.js";
 import { answersFromPairs, isRecord, type BoardItem } from "@herdr-bots/protocol";
 import { boardBridge, type BoardBridge } from "../store/board-client.js";
 import { isCommandItem } from "@herdr-bots/collab/assets";
@@ -116,7 +118,7 @@ export function registerInboxCommand(program: Command, bridge: BoardBridge = boa
     async function reply(id: string, answers: unknown, noSend: boolean) {
       if (!info) {
         const { item } = answerBoardItemEntry(home, id, answers, { noSend });
-        return noSend ? item : tryDeliverBoardItem(home, id);
+        return noSend ? item : tryDeliverBoardItem(home, id, { entry: runtimeEntries().boardEntry });
       }
       const data = await commandRequest(bridge, info, {
         method: "POST", path: "/api/items/submit", label: "inbox reply", body: { home, id, answers, noSend },

@@ -5,15 +5,20 @@ import { boardBridge, type BoardBridge, type BoardServerInfo } from "../store/bo
 import { commandRequest, commandTaskId, connectCommandBoard } from "../store/command-board.js";
 import { listTasks, readTask } from "@herdr-bots/collab/storage";
 import {
-  collectTaskHandlerCatalog, createHomeWorkspaceRegistry, createTaskEntry, defaultTaskLaunchExecutor, doneTaskEntry,
-  followupTaskEntry, handlerSelection, handoffTaskEntry, readTaskContext, useTaskContext, replyTaskEntry,
-  taskActorFromEnv, taskStoreHomeFromEnv, type TaskServiceContext,
-} from "../store/collab.js";
+  createTaskEntry, doneTaskEntry, followupTaskEntry, handoffTaskEntry, replyTaskEntry,
+  taskActorFromEnv, type TaskServiceContext,
+} from "@herdr-bots/collab/task-service";
+import { handlerSelection } from "@herdr-bots/collab/task-handlers";
+import { collectTaskHandlerCatalog, createHomeWorkspaceRegistry } from "../store/handler-catalog.js";
+import { defaultTaskLaunchExecutor } from "../store/owner-launch.js";
+import { boardTaskPorts } from "../store/task-ports.js";
+import { readTaskContext, useTaskContext } from "@herdr-bots/collab/task-context";
+import { taskStoreHomeFromEnv } from "@herdr-bots/collab/task-workers";
 import {
   currentTaskOwner, isTaskStatus, type TaskActor, type TaskHandlerEntry,
   type TaskOwnerRole, type TaskRecord,
 } from "@herdr-bots/protocol";
-import { isHandlerCatalog, isTaskContextResponse, taskResponse } from "../store/command-response.js";
+import { isHandlerCatalog, isTaskContextResponse, taskResponse } from "@herdr-bots/protocol/responses";
 import { registerLaunchCommand } from "./launch.js";
 import { taskActorInputFromEnv } from "../workspace/agent-env.js";
 import { addWorkspaceOption, workspaceHomeOpts } from "./workspace.js";
@@ -47,6 +52,7 @@ function localContext(home: string, enabled: boolean): TaskServiceContext {
   return {
     home,
     catalog: { defaultWorkspace: snapshot.defaultWorkspace, workspaces: snapshot.workspaces },
+    ports: boardTaskPorts,
     env: process.env,
     source: "cli",
     // Task launches sanitize BOTS_* before invoking the nested CLI.
@@ -63,7 +69,7 @@ function withActor(body: Record<string, unknown>): Record<string, unknown> {
 const taskIdHelp = "Task id (defaults to board task use for resident Owners or $BOTS_TASK_ID for bound sessions)";
 
 function requireLocalActor(home: string, taskId: string): TaskActor {
-  return taskActorFromEnv(readTask(home, taskId));
+  return taskActorFromEnv(readTask(home, taskId), taskActorInputFromEnv(process.env));
 }
 
 function printTaskSummary(task: TaskRecord): void {

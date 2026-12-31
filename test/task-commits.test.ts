@@ -1,19 +1,19 @@
 import assert from "node:assert/strict";
+import { bindTaskWorker, recordTaskWorkerReply } from "@herdr-bots/collab/task-workers";
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { execFile } from "node:child_process";
 import test, { type TestContext } from "node:test";
 import { promisify } from "node:util";
 import { boardTaskDir } from "@herdr-bots/collab/paths";
-import { addUserFollowup, reopenTaskRecord, resumeOwnerRecord } from "@herdr-bots/collab/tasks";
+import { addUserFollowup, reopenTaskRecord, resumeOwnerRecord, appendOwnerLaunchFailure, appendTaskTimeline, createTaskRecord, doneTaskRecord, linkParentSubtask, replyTaskRecord } from "@herdr-bots/collab/tasks";
 import { currentTaskOwner } from "@herdr-bots/protocol/tasks";
 import { readTask, writeTask } from "@herdr-bots/collab/storage";
-import {
-  answerBoardItemEntry, appendOwnerLaunchFailure, appendTaskTimeline, bindTaskWorker, createTaskAskEntry,
-  createTaskRecord, doneTaskRecord, followupTaskEntry, handoffTaskEntry, linkParentSubtask, recordTaskWorkerReply,
-  replyTaskRecord, taskPromptText,
-} from "@herdr-bots/board/store";
-import { canDeliverTaskEvent, prepareFollowups } from "@herdr-bots/board/store/task-delivery";
+import { followupTaskEntry, handoffTaskEntry } from "@herdr-bots/collab/task-service";
+import { taskPromptText } from "@herdr-bots/collab/task-launch";
+import { boardTaskPorts } from "@herdr-bots/board/store";
+import { answerBoardItemEntry, createTaskAskEntry } from "@herdr-bots/collab/asks";
+import { canDeliverTaskEvent, prepareFollowups } from "@herdr-bots/collab/task-delivery";
 import { resolveTaskActor } from "@herdr-bots/collab/permissions";
 import { localFixture } from "./support/task-handoff.ts";
 
@@ -28,9 +28,12 @@ function fixture(t: TestContext) {
     text: "Continue", epoch: 1, terminalId: "t1000", delivery: "queued", deliveryId: "delivery-1",
   });
   const run = (code: string) => promisify(execFile)(process.execPath, ["--input-type=module", "--eval", `
-    import { confirmTaskDelivery } from "@herdr-bots/board/store/task-delivery";
-    import * as store from "@herdr-bots/board/store";
+    import { confirmTaskDelivery } from "@herdr-bots/collab/task-delivery";
+    import * as store from "@herdr-bots/collab/task-service";
+    import { createTaskAskEntry, answerBoardItemEntry } from "@herdr-bots/collab/asks";
     import { readTask } from "@herdr-bots/collab/storage";
+    import { createTaskRecord } from "@herdr-bots/collab/tasks";
+    import { bindTaskWorker, recordTaskWorkerReply } from "@herdr-bots/collab/task-workers";
     const [home, taskId] = process.argv.slice(1);
     ${code}
   `, home, task.id], { timeout: 5000 });
@@ -102,7 +105,7 @@ test("handoff accepts confirmations during launch and fences old decisions after
   const fx = fixture(t);
   const { home, queued } = fx;
   const context = {
-    home, catalog: { defaultWorkspace: home, workspaces: [home] }, hcEnabled: false,
+    home, catalog: { defaultWorkspace: home, workspaces: [home] }, hcEnabled: false, ports: boardTaskPorts,
     async executor() {
       await fx.confirm();
       replyTaskRecord({ home, task: queued, actorName: "router", outcome: "result", text: "Prior work" });
@@ -126,7 +129,7 @@ test("a done decision during a slow handoff wins alongside a racing receipt", as
   const fx = fixture(t);
   const { home, queued } = fx;
   await assert.rejects(handoffTaskEntry({
-    home, catalog: { defaultWorkspace: home, workspaces: [home] }, hcEnabled: false,
+    home, catalog: { defaultWorkspace: home, workspaces: [home] }, hcEnabled: false, ports: boardTaskPorts,
     async executor() {
       await Promise.all([fx.confirm(), fx.run(`
         store.doneTaskEntry({ home }, { taskId, actor: { kind: "human" }, text: "Stop" });
@@ -148,7 +151,7 @@ test("a delayed follow-up launch cannot reopen a task closed after the request",
     owner: { name: "router", workspace: home, session: "per-task" },
   });
   await assert.rejects(followupTaskEntry({
-    home, catalog: { defaultWorkspace: home, workspaces: [home] }, hcEnabled: false,
+    home, catalog: { defaultWorkspace: home, workspaces: [home] }, hcEnabled: false, ports: boardTaskPorts,
     executor() {
       doneTaskRecord({ home, task, actorName: "user" });
       return { status: 0, stdout: JSON.stringify({ target: "t2000" }), stderr: "" };
@@ -169,7 +172,7 @@ test("independent child creation preserves both links and exactly one event per 
   const fx = fixture(t);
   const ids = ["first", "second"];
   await Promise.all(ids.map(id => fx.run(`
-    store.createTaskRecord({
+    createTaskRecord({
       home, id: "${id}", title: "Child", workspace: home, cwd: home, source: "cli", parentTaskId: taskId,
       owner: { name: "router", workspace: home, session: "per-task" },
     });
@@ -209,7 +212,7 @@ test("answering the previous Owner's Ask updates both views and preserves the ne
   });
   await fx.confirm();
   const next = await handoffTaskEntry({
-    home, catalog: { defaultWorkspace: home, workspaces: [home] }, hcEnabled: false,
+    home, catalog: { defaultWorkspace: home, workspaces: [home] }, hcEnabled: false, ports: boardTaskPorts,
     executor: () => ({ status: 0, stdout: JSON.stringify({ target: "t2000" }), stderr: "" }),
   }, { taskId: queued.id, target: "supervisor", actor: { kind: "human" } });
   replyTaskRecord({ home, task: next, actorName: "supervisor", outcome: "blocked", text: "Other issue" });
@@ -238,20 +241,20 @@ test("parallel Worker, Ask and reply commits keep every accepted event once", as
   const writers = ["left", "right", "third", "fourth"];
   await Promise.all(writers.map((writer, index) => fx.run(`
     const worker = "t500${index}";
-    store.bindTaskWorker({
+    bindTaskWorker({
       home, taskId, ownerEpoch: 1, kind: "bot", name: "${writer}", workspace: home,
       terminalId: worker, reportToTerminalId: "t1000",
     });
-    const { item } = store.createTaskAskEntry({ home }, {
+    const { item } = createTaskAskEntry({ home }, {
       taskId, title: "${writer}", actor: store.taskActorFromEnv(readTask(home, taskId), {
-        env: { HC_TERMINAL_ID: worker, BOTS_CURRENT_BOT: "${writer}" },
+        hcTerminalId: worker, agent: true, human: false,
       }),
     });
     for (let i = 0; i < 12; i++) {
       store.replyTaskEntry({ home }, { taskId, actor: { kind: "human" }, outcome: "result", text: "${writer}-" + i });
     }
-    store.answerBoardItemEntry(home, item.id, {}, { noSend: true });
-    store.recordTaskWorkerReply({ home, taskId, terminalId: worker }, "result", "${writer} finished");
+    answerBoardItemEntry(home, item.id, {}, { noSend: true });
+    recordTaskWorkerReply({ home, taskId, terminalId: worker }, "result", "${writer} finished");
   `)));
   const task = fx.read();
   const replies = task.timeline.filter(event => event.kind === "reply").map(event => event.text);

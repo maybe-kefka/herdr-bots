@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import test from "node:test";
 import ts from "typescript";
@@ -10,6 +10,35 @@ import { buildGraph, extractSpecifiers } from "./support/backend-graph.ts";
 const ROOT = resolve(import.meta.dirname, "..");
 const graph = buildGraph(ROOT);
 const BOARD = "packages/board/src/";
+
+const RETIRED_BOARD_STORE = [
+  "items", "task-asks", "command-response", "artifacts", "task-attachments", "outbox", "outbox-batch",
+  "delivery", "task-ack", "task-context", "task-delivery", "task-handlers", "task-launch", "task-receipts",
+  "task-residents", "task-service", "task-workers", "tasks", "collab",
+];
+const RETIRED_BOARD_EXPORTS = [
+  "createBoardItem", "readBoardItem", "saveBoardAnswers", "createTaskAskEntry", "answerBoardItemEntry",
+  "addArtifact", "readArtifactOrNull", "readBoardFilePreview", "BoardFilePreviewError", "prepareTaskAttachments",
+  "createTaskRecord", "createTaskEntry", "handoffTaskEntry", "followupTaskEntry", "replyTaskEntry", "doneTaskEntry",
+  "pendingEvents", "invalidateTaskContext", "readTaskContext", "useTaskContext", "bindTaskWorker",
+  "recordTaskWorkerReply", "changeTaskOwner", "confirmTaskDelivery", "prepareFollowups", "publishDeliveries",
+  "tryDeliverBoardItem", "runDeliveryHolder", "resolveTaskHandler", "scanTaskHandlers", "withResidentInstances",
+];
+const COLLAB_ENTRIES = {
+  asks: ["createBoardItem", "readBoardItem", "saveBoardAnswers", "createTaskAskEntry", "answerBoardItemEntry"],
+  artifacts: ["addArtifact", "readArtifactOrNull"],
+  files: ["prepareTaskAttachments"],
+  delivery: ["publishDeliveries", "tryDeliverBoardItem", "runDeliveryHolder"],
+  "task-ack": ["pendingEvents"],
+  "task-context": ["readTaskContext", "invalidateTaskContext", "useTaskContext"],
+  "task-workers": ["bindTaskWorker", "recordTaskWorkerReply"],
+  "task-delivery": ["changeTaskOwner", "confirmTaskDelivery", "prepareFollowups"],
+  "task-service": ["createTaskEntry", "handoffTaskEntry", "followupTaskEntry", "replyTaskEntry", "doneTaskEntry"],
+  "task-handlers": ["scanTaskHandlers"],
+  "task-launch": ["resolveTaskHandler"],
+  "task-residents": ["findResident", "withResidentInstances"],
+  tasks: ["createTaskRecord"],
+};
 
 test("all seven workspace packages participate in the acyclic source graph", () => {
   for (const file of [
@@ -30,7 +59,7 @@ test("all seven workspace packages participate in the acyclic source graph", () 
     "collab/src/model/inputs.ts",
     "collab/src/model/errors.ts",
     "collab/src/task/permissions.ts",
-    "collab/src/task/transitions.ts",
+    "collab/src/task/records.ts",
     "board/src/entry.ts",
     "board/src/cli/index.ts",
     "board/src/client/paths.ts",
@@ -60,6 +89,63 @@ test("Board source modules avoid direct dependencies on node:sqlite", () => {
 
 test("Board consumes storage paths, file locks and task errors directly", () => {
   for (const file of ["paths", "file-lock", "task-store-error"]) assert.equal(graph.edges.has(`${BOARD}store/${file}.ts`), false);
+});
+
+test("Phase 1c migrated Board store modules are removed from the source graph and disk", () => {
+  const remaining = RETIRED_BOARD_STORE
+    .map(name => `${BOARD}store/${name}.ts`)
+    .filter(file => graph.files.includes(file) || existsSync(join(ROOT, file)));
+  assert.deepEqual(remaining, [], "retired Board store modules still remain");
+});
+
+test("Board store no longer exports migrated Phase 1c business symbols", async () => {
+  const board = await import("@herdr-bots/board/store");
+  const stale = RETIRED_BOARD_EXPORTS.filter(symbol => symbol in board);
+  assert.deepEqual(stale, [], "@herdr-bots/board/store still exports migrated symbols");
+});
+
+test("Board package no longer exports retired store subpaths", () => {
+  const manifest = JSON.parse(readFileSync(join(ROOT, "packages/board/package.json"), "utf8"));
+  const exports = manifest.exports ?? {};
+  const stale = ["./store/collab", "./store/task-delivery"].filter(entry => Object.hasOwn(exports, entry));
+  assert.deepEqual(stale, [], "@herdr-bots/board still exports retired store subpaths");
+});
+
+test("collab exposes the Phase 1c domain subpaths", () => {
+  const missing = Object.keys(COLLAB_ENTRIES)
+    .map(name => `@herdr-bots/collab/${name}`)
+    .filter(specifier => !graph.entries.has(specifier));
+  assert.deepEqual(missing, [], "@herdr-bots/collab is missing Phase 1c subpath exports");
+});
+
+test("collab Phase 1c subpaths expose their migrated domain symbols", async () => {
+  for (const [name, symbols] of Object.entries(COLLAB_ENTRIES)) {
+    const specifier = `@herdr-bots/collab/${name}`;
+    if (!graph.entries.has(specifier)) continue;
+    const entry = await import(specifier);
+    const missing = symbols.filter(symbol => !(symbol in entry));
+    assert.deepEqual(missing, [], `${specifier} is missing migrated symbols`);
+  }
+});
+
+test("collab adapters and capabilities respect internal domain direction", () => {
+  const collab = "packages/collab/src/";
+  const forbidden = new Map([
+    ["adapters", ["application", "capabilities", "delivery", "registry", "task"]],
+    ["capabilities", ["application", "registry", "task"]],
+  ]);
+  for (const [file, targets] of graph.edges) {
+    if (!file.startsWith(collab)) continue;
+    const folder = file.slice(collab.length).split("/")[0];
+    const blocked = forbidden.get(folder);
+    if (!blocked) continue;
+    for (const target of targets) {
+      assert.doesNotMatch(target, /^packages\/(?:board|board-ui|cli)\//, `${file} must not import ${target}`);
+      if (!target.startsWith(collab)) continue;
+      const targetFolder = target.slice(collab.length).split("/")[0];
+      assert.ok(!blocked.includes(targetFolder), `${file} (${folder}) must not import ${target} (${targetFolder})`);
+    }
+  }
 });
 
 test("Task transitions, errors and permission checks have no legacy exports", async () => {
@@ -105,41 +191,31 @@ test("entry, runner and ordinary commands use focused Board imports", () => {
   }
 });
 
-test("local collaboration and Board client imports stay independent of Board services", () => {
+test("Board client imports stay independent of Board services", () => {
   const store = BOARD + "store/";
-  for (const entry of ["collab", "board-client"]) {
-    const root = store + entry + ".ts";
-    assert.ok(graph.edges.has(root), `missing ${root}`);
-    const reachable = new Set([root]);
-    for (const file of reachable) {
-      for (const target of graph.edges.get(file) ?? []) reachable.add(target);
-      for (const specifier of graph.externals.get(file) ?? []) {
-        const externalAllowed = specifier === "jsonc-parser" ||
-          (specifier.startsWith("node:") && !/^node:http(?:s|2)?$/.test(specifier));
-        assert.ok(externalAllowed, `${root} reaches external dependency ${specifier} via ${file}`);
-      }
-      assert.doesNotMatch(file, /^packages\/board\/src\/(?:lifecycle|server|tui)\//, `${root} reaches ${file}`);
-      if (entry === "board-client") {
-        assert.ok(!graph.externals.get(file)?.includes("node:sqlite"), `${root} loads SQLite via ${file}`);
-        assert.doesNotMatch(file, /^packages\/protocol\/src\/task/, `${root} reaches ${file}`);
-      }
-      if (!file.startsWith(store)) continue;
-      const name = file.slice(store.length);
-      assert.doesNotMatch(name, /^(?:index|assets|catalog|transcript.*)\.ts$/, `${root} reaches ${file}`);
-      if (entry === "board-client") {
-        assert.doesNotMatch(name, /^(?:collab|task.*|items|artifacts|delivery|workspaces)\.ts$/, `${root} reaches ${file}`);
-      } else {
-        assert.doesNotMatch(name, /^(?:discovery|board-client)\.ts$/, `${root} reaches ${file}`);
-      }
+  const root = store + "board-client.ts";
+  assert.ok(graph.edges.has(root), `missing ${root}`);
+  const reachable = new Set([root]);
+  for (const file of reachable) {
+    for (const target of graph.edges.get(file) ?? []) reachable.add(target);
+    for (const specifier of graph.externals.get(file) ?? []) {
+      const externalAllowed = specifier === "jsonc-parser" ||
+        (specifier.startsWith("node:") && !/^node:http(?:s|2)?$/.test(specifier));
+      assert.ok(externalAllowed, `${root} reaches external dependency ${specifier} via ${file}`);
     }
-    if (entry === "board-client") {
-      const io = "packages/collab/src/adapters/io.ts";
-      assert.deepEqual([...reachable].filter(file => file.startsWith("packages/collab/")).sort(),
-        [io, "packages/collab/src/adapters/paths.ts"]);
-      assert.deepEqual(graph.edges.get(io), ["packages/protocol/src/types.ts"]);
-      assert.deepEqual(graph.externals.get(io), ["node:fs"]);
-    }
+    assert.doesNotMatch(file, /^packages\/board\/src\/(?:lifecycle|server|tui)\//, `${root} reaches ${file}`);
+    assert.ok(!graph.externals.get(file)?.includes("node:sqlite"), `${root} loads SQLite via ${file}`);
+    assert.doesNotMatch(file, /^packages\/protocol\/src\/task/, `${root} reaches ${file}`);
+    if (!file.startsWith(store)) continue;
+    const name = file.slice(store.length);
+    assert.doesNotMatch(name, /^(?:index|assets|catalog|transcript.*)\.ts$/, `${root} reaches ${file}`);
+    assert.doesNotMatch(name, /^(?:collab|task.*|items|artifacts|delivery|workspaces)\.ts$/, `${root} reaches ${file}`);
   }
+  const io = "packages/collab/src/adapters/io.ts";
+  assert.deepEqual([...reachable].filter(file => file.startsWith("packages/collab/")).sort(),
+    [io, "packages/collab/src/adapters/paths.ts"]);
+  assert.deepEqual(graph.edges.get(io), ["packages/protocol/src/types.ts"]);
+  assert.deepEqual(graph.externals.get(io), ["node:fs"]);
 });
 
 test("workspace modules stay at or below 500 lines", () => {

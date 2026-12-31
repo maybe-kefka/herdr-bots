@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { BoardFilePreviewError } from "../store/index.js";
+import { BoardFilePreviewError } from "@herdr-bots/collab/asks";
 import type { BoardFsEvent } from "@herdr-bots/protocol/fs-tree";
 import { readJsonBody, sendJson } from "./http.js";
 import { BoardServerUnified } from "./unified.js";

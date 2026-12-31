@@ -16,10 +16,14 @@ const ALLOWED_DOMAINS: Record<string, readonly string[]> = {
   cli: ["commands", "workspace"],
   entry: ["cli", "config"],
   "collab/model": [],
-  "collab/task": ["collab/model"],
-  "collab/delivery": ["collab/model"],
+  "collab/capabilities": ["collab/model", "collab/adapters"],
+  "collab/task": ["collab/model", "collab/adapters", "collab/capabilities"],
+  "collab/delivery": ["collab/model", "collab/adapters", "collab/capabilities", "collab/task", "runner"],
+  "collab/application": [
+    "collab/model", "collab/adapters", "collab/capabilities", "collab/delivery", "collab/task", "collab/registry", "runner", "workspace",
+  ],
   "collab/adapters": ["collab/model"],
-  "collab/registry": ["collab/adapters", "workspace"],
+  "collab/registry": ["collab/adapters", "collab/model", "workspace"],
   "board/types": [],
   "board/config": ["board/types"],
   "board/workspace": ["board/config", "board/types"],
@@ -27,20 +31,24 @@ const ALLOWED_DOMAINS: Record<string, readonly string[]> = {
   "board/store": [
     "board/config", "board/types", "board/workspace", "board/client",
     "collab/model", "collab/task", "collab/delivery", "collab/adapters", "collab/registry",
+    "collab/capabilities", "collab/application",
   ],
   "board/server": [
     "board/store", "board/config", "board/types", "board/client", "collab/model", "collab/task", "collab/adapters", "collab/registry",
+    "collab/capabilities", "collab/application",
   ],
-  "board/tui": ["board/store", "board/config", "board/types", "collab/adapters"],
+  "board/tui": ["board/store", "board/config", "board/types", "collab/adapters", "collab/application"],
   "board/lifecycle": [
     "board/server", "board/store", "board/tui", "board/config", "board/types", "board/workspace", "board/client", "collab/adapters",
+    "collab/capabilities", "collab/application",
   ],
-  "board/runner": ["board/store", "board/config", "board/types", "board/workspace", "collab/task", "collab/adapters"],
+  "board/runner": ["board/store", "board/config", "board/types", "board/workspace", "collab/task", "collab/adapters", "collab/application"],
   "board/cli": [
     "board/lifecycle", "board/store", "board/tui", "board/config", "board/runner", "board/types", "board/workspace", "collab/adapters",
+    "collab/capabilities", "collab/application", "collab/registry",
   ],
   "board/index": ["board/cli", "board/config", "board/store"],
-  "board/entry": ["board/cli", "board/config", "board/runner", "board/store"],
+  "board/entry": ["board/cli", "board/config", "board/runner", "board/store", "collab/application"],
 };
 
 function domainOf(file: string): string {

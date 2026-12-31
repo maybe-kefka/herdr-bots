@@ -4,9 +4,8 @@ import { join } from "node:path";
 import { createServer } from "node:http";
 import test from "node:test";
 import { parseFieldSpec } from "@herdr-bots/protocol/fields";
-import {
-  BOARD_PREVIEW_LIMIT, createBoardItem, readBoardItem, readBoardServerInfo,
-} from "@herdr-bots/board/store";
+import { BOARD_PREVIEW_LIMIT, readBoardServerInfo } from "@herdr-bots/board/store";
+import { createBoardItem, readBoardItem } from "@herdr-bots/collab/asks";
 import { stopBoard } from "@herdr-bots/board/lifecycle";
 import { installFakeHc } from "./support/fake-hc.mjs";
 import {

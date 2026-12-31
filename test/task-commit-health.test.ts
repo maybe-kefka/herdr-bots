@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
+import { createTaskRecord } from "@herdr-bots/collab/tasks";
 import { DatabaseSync } from "node:sqlite";
 import test, { mock } from "node:test";
 import { boardPaths } from "@herdr-bots/collab/paths";
 import { readTask } from "@herdr-bots/collab/storage";
-import { createTaskRecord, readBoardItem } from "@herdr-bots/board/store";
+import { readBoardItem } from "@herdr-bots/collab/asks";
 import { callJson, localFixture, startServer } from "./support/task-handoff.ts";
 
 // Observe an actual SQLITE_BUSY before probing health, so a request still in the

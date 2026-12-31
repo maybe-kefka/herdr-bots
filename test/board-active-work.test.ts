@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { createBoardServer, type BoardLifecycleSnapshot, type BoardServerController } from "@herdr-bots/board/server";
-import { createBoardItem, writeBoardItem, type BoardItem, type BoardServerInfo } from "@herdr-bots/board/store";
+import { type BoardItem, type BoardServerInfo } from "@herdr-bots/board/store";
+import { createBoardItem, writeBoardItem } from "@herdr-bots/collab/asks";
 import { setupHome } from "@herdr-bots/board/runner";
 
 function cleanEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {

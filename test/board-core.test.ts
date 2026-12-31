@@ -6,10 +6,10 @@ import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { boardPaths, canonicalizeFiles } from "@herdr-bots/collab/paths";
 import { answersFromPairs, parseFieldSpec, validateAnswers, validateFields } from "@herdr-bots/protocol/fields";
-import {
-  createBoardItem, formatBoardReply, readBoardItem,
-  saveBoardAnswers, tokenUrlFor, tryDeliverBoardItem,
-} from "@herdr-bots/board/store";
+import { tokenUrlFor } from "@herdr-bots/board/store";
+import { tryDeliverBoardItem } from "@herdr-bots/collab/delivery";
+import { runtimeEntries } from "@herdr-bots/board/config";
+import { createBoardItem, formatBoardReply, readBoardItem, saveBoardAnswers } from "@herdr-bots/collab/asks";
 import { createBoardServer } from "@herdr-bots/board/server";
 import { initBot, setupHome } from "@herdr-bots/board/runner";
 import { PACKAGE_ROOT } from "@herdr-bots/bots/workspace";
@@ -340,10 +340,10 @@ test("board inbox reads, validates, saves and delivers answers through shared lo
   // Core queueing: a working terminal stays delivering until idle, then delivers once.
   const workingItem = createBoardItem({ home, title: "Working queue", scope: "queue", replyTo: "t-work", fields: [parseFieldSpec("ok:boolean:OK:required")], env });
   saveBoardAnswers(home, workingItem.id, { ok: true });
-  let state = tryDeliverBoardItem(home, workingItem.id, { env });
+  let state = tryDeliverBoardItem(home, workingItem.id, { env, entry: runtimeEntries().boardEntry });
   assert.equal(state.delivery.status, "delivering");
   assert.equal(state.delivery.attempts, 0);
-  state = tryDeliverBoardItem(home, workingItem.id, { env });
+  state = tryDeliverBoardItem(home, workingItem.id, { env, entry: runtimeEntries().boardEntry });
   assert.equal(state.delivery.status, "delivering");
   assert.equal(state.delivery.attempts, 0, "waiting for a busy terminal must not count as an attempt");
   assert.equal(fake.logs().filter(entry => entry.cmd === "send-delivered").length, 1);
@@ -351,7 +351,7 @@ test("board inbox reads, validates, saves and delivers answers through shared lo
     const terminal = next.terminals.find((entry: { address: string }) => entry.address === "t-work");
     terminal.status = { app: "pi", state: "done" };
   });
-  state = tryDeliverBoardItem(home, workingItem.id, { env });
+  state = tryDeliverBoardItem(home, workingItem.id, { env, entry: runtimeEntries().boardEntry });
   assert.equal(state.delivery.status, "delivered");
   assert.equal(state.delivery.attempts, 1);
   assert.equal(fake.logs().filter(entry => entry.cmd === "send-delivered").length, 2);
@@ -359,18 +359,18 @@ test("board inbox reads, validates, saves and delivers answers through shared lo
   // Blocked and exited targets fail; forwarding to a live terminal succeeds.
   const blockedItem = createBoardItem({ home, title: "Blocked target", scope: "blocked", replyTo: "t-blocked", fields: [parseFieldSpec("ok:boolean:OK:required")], env });
   saveBoardAnswers(home, blockedItem.id, { ok: true });
-  state = tryDeliverBoardItem(home, blockedItem.id, { env });
+  state = tryDeliverBoardItem(home, blockedItem.id, { env, entry: runtimeEntries().boardEntry });
   assert.equal(state.delivery.status, "delivery_failed");
   assert.equal(state.delivery.attempts, 1);
   assert.match(state.delivery.error ?? "", /blocked/);
-  state = tryDeliverBoardItem(home, blockedItem.id, { env, target: "t-idle" });
+  state = tryDeliverBoardItem(home, blockedItem.id, { env, target: "t-idle", entry: runtimeEntries().boardEntry });
   assert.equal(state.delivery.status, "delivered");
   assert.equal(state.delivery.attempts, 2);
   assert.equal(state.delivery.target, "t-idle");
 
   const deadItem = createBoardItem({ home, title: "Dead target", scope: "dead", replyTo: "t-dead", fields: [parseFieldSpec("ok:boolean:OK:required")], env });
   saveBoardAnswers(home, deadItem.id, { ok: true });
-  state = tryDeliverBoardItem(home, deadItem.id, { env });
+  state = tryDeliverBoardItem(home, deadItem.id, { env, entry: runtimeEntries().boardEntry });
   assert.equal(state.delivery.status, "delivery_failed");
   assert.match(state.delivery.error ?? "", /not live/);
 });
@@ -416,7 +416,7 @@ test("offline inbox exits while a draft waits and Board keeps the same claim thr
     body: JSON.stringify({ home, id: first.id }),
   });
   assert.equal(response.status, 200);
-  const current = tryDeliverBoardItem(home, first.id, { env });
+  const current = tryDeliverBoardItem(home, first.id, { env, entry: runtimeEntries().boardEntry });
   assert.equal(current.delivery.id, queued.id);
   assert.equal(current.delivery.attempts, 0);
   rmSync(draftFile);
@@ -437,14 +437,16 @@ test("an old live lock protects claim publication and an uncertain Ask stays clo
   mkdirSync(boardPaths(home).itemsDir, { recursive: true });
   const lock = join(boardPaths(home).itemsDir, item.id + ".deliver.lock");
   writeFileSync(lock, JSON.stringify({ pid: process.pid, at: Date.now() - 360_000 }));
-  assert.equal(tryDeliverBoardItem(home, item.id, { env }).delivery.id, undefined);
+  assert.equal(tryDeliverBoardItem(home, item.id, { env, entry: runtimeEntries().boardEntry }).delivery.id, undefined);
   assert.equal(fake.logs().length, 0);
   rmSync(lock);
-  const failed = tryDeliverBoardItem(home, item.id, { env, waitMs: 2000 });
+  const failed = tryDeliverBoardItem(home, item.id, { env, waitMs: 2000, entry: runtimeEntries().boardEntry });
   assert.equal(failed.delivery.outcome, "unknown");
   assert.equal(failed.delivery.status, "delivery_failed");
   assert.equal(failed.delivery.attempts, 1);
   rmSync(draftFile);
-  assert.equal(tryDeliverBoardItem(home, item.id, { env, retry: true }).delivery.id, failed.delivery.id);
+  assert.equal(tryDeliverBoardItem(home, item.id, {
+    env, retry: true, entry: runtimeEntries().boardEntry,
+  }).delivery.id, failed.delivery.id);
   assert.equal(fake.logs().filter(entry => entry.cmd === "send").length, 1);
 });

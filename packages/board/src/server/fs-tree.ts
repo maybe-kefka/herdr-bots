@@ -6,7 +6,7 @@ import {
 } from "@herdr-bots/protocol/fs-tree";
 import {
   assertPreviewFileLimit, classifyPreviewFile, type PreviewFileClassification,
-} from "../store/index.js";
+} from "@herdr-bots/collab/asks";
 
 // 受控工作区文件树与只读文件预览逻辑：注册根校验在路由层完成，这里只接受 canonical 工作区根路径。
 export const FS_TREE_DEFAULT_LIMIT = 2000;

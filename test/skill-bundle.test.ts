@@ -71,9 +71,9 @@ function fixture(t: TestContext) {
   write("packages/bots/src/adapters/old.ts", "export default 1;");
   write("assets/a file", "original");
   mkdirSync(path("packages/collab/src/model"));
-  mkdirSync(path("packages/collab/src/delivery"));
+  mkdirSync(path("packages/collab/src/application"));
   write("packages/collab/src/model/inputs.ts", "export interface TaskInput { eventId: string }\n");
-  write("packages/collab/src/delivery/batch.ts", 'export const label = "board fixture";\n');
+  write("packages/collab/src/application/deliver.ts", 'export const label = "board fixture";\n');
   write("packages/board/src/index.ts", 'export { label } from "@herdr-bots/collab/delivery";\n');
   write("packages/board/src/entry.ts", 'console.log((await import("./index.js")).label);\n');
   mkdirSync(path("packages/board-ui/src/shared/api"), { recursive: true });
@@ -141,7 +141,7 @@ test("build and staged verification reject forbidden inputs even in a lazy bots 
   const { git, run, write } = fixture(t);
   write("packages/cli/dist/entry.js", 'console.log(await import("@herdr-bots/collab/delivery"));');
   assert.match(run(false, process.execPath, "scripts/bundle-skill.mjs"),
-    /Forbidden bots\.mjs inputs:[\s\S]*packages\/collab\/dist\/delivery\/batch\.js/);
+    /Forbidden bots\.mjs inputs:[\s\S]*packages\/collab\/dist\/application\/deliver\.js/);
   write("packages/cli/src/task.ts", "export const value = 1;");
   write("packages/cli/src/entry.ts", 'console.log((await import("./task.js")).value);');
   const forbidden = /Forbidden bots\.mjs inputs:[\s\S]*packages\/cli\/dist\/task\.js/;
@@ -298,7 +298,7 @@ test("real commits check staged inputs and bundles independently of unstaged edi
   assert.equal(git("diff", "--cached", "--name-only"), "packages/cli/src/entry.ts");
   git("restore", "--staged", "packages/cli/src");
   for (const file of ["package-lock.json", "scripts/bundle-skill.mjs", "scripts/clean-dist.mjs", "scripts/build-workspaces.mjs",
-    "packages/hc/src/index.ts", "packages/collab/src/delivery/batch.ts", "tsconfig.json", "tsconfig.board-ui.json"]) {
+    "packages/hc/src/index.ts", "packages/collab/src/application/deliver.ts", "tsconfig.json", "tsconfig.board-ui.json"]) {
     write(file, "{}");
     git("add", file);
     assert.match(run(false, "git", "commit", "-qm", "missing dependencies"), /npm ci/);

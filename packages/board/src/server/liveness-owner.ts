@@ -8,9 +8,12 @@ import { currentTaskOwner } from "@herdr-bots/protocol/tasks";
 import { enqueueDelivery, deliveryStatus } from "@herdr-bots/collab/queue";
 import { listTasks, withTaskLocks, readTaskOrNull } from "@herdr-bots/collab/storage";
 import { readJsonFile } from "@herdr-bots/collab/io";
-import {
-  isRecord, listBoardItems, publishDeliveries, pendingEvents, taskDigestRow, type BoardItem, type DigestNotice,
-} from "../store/index.js";
+import { listBoardItems } from "@herdr-bots/collab/asks";
+import { publishDeliveries } from "@herdr-bots/collab/delivery";
+import { isRecord, type BoardItem } from "../store/index.js";
+import { runtimeEntries } from "../config/runtime-entries.js";
+import { pendingEvents } from "@herdr-bots/collab/task-ack";
+import { taskDigestRow, type DigestNotice } from "@herdr-bots/collab/task-context";
 import { isIdleStatus, referencesTerminal, toTerminal, type LivenessTerminal } from "./liveness-state.js";
 
 export const DEFAULT_OWNER_IDLE_DEBOUNCE_MS = 9000;
@@ -78,7 +81,7 @@ function isCurrent(notice: OwnerNotice, items: BoardItem[]): boolean {
 }
 
 export async function publishNudge(home: string, env: NodeJS.ProcessEnv, target: string, id: string, signal: AbortSignal) {
-  publishDeliveries(home, env, { target, until: id, nudgeSignal: signal });
+  publishDeliveries(home, env, { target, until: id, nudgeSignal: signal, entry: runtimeEntries().boardEntry });
   while (!signal.aborted) {
     const result = await waitForTerminalDeliveryAsync(home, id, 100);
     if (result.status !== "queued") return result;
@@ -180,7 +183,7 @@ export class OwnerNudges {
     const { senders, targets } = pendingTerminalDeliveries(homes);
     const node = toTerminal(raw, senders);
     if (node.kind !== "agent" || waitReason(node, this.latest.terminals, targets)) return;
-    const ids = publishDeliveries(home, env, { target, digest: true });
+    const ids = publishDeliveries(home, env, { target, digest: true, entry: runtimeEntries().boardEntry });
     if (ids.length) await waitForTerminalDeliveryAsync(home, ids.at(-1)!);
   }
 

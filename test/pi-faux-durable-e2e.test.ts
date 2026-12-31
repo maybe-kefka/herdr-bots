@@ -1,11 +1,13 @@
 import { commitDelivery, settleDelivery, enqueueDelivery, listDeliveries } from "@herdr-bots/collab/queue";
+import { createTaskRecord } from "@herdr-bots/collab/tasks";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import test, { type TestContext } from "node:test";
 import { boardItemFile, boardPaths, boardTaskFile, boardTaskFilesDir } from "@herdr-bots/collab/paths";
 import { readTerminalDelivery } from "@herdr-bots/hc/delivery";
-import { atomicWriteJson, createBoardItem, createTaskRecord, readBoardItem, readBoardServerInfo } from "@herdr-bots/board/store";
+import { atomicWriteJson, readBoardServerInfo } from "@herdr-bots/board/store";
+import { createBoardItem, readBoardItem } from "@herdr-bots/collab/asks";
 import { currentTaskOwner, taskWorkers } from "@herdr-bots/protocol/tasks";
 import { validateTaskRecord } from "@herdr-bots/protocol/task-validation";
 import { readAskItem, record, records, waitForProcessExit } from "./support/board-server.ts";
