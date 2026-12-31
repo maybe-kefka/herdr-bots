@@ -1,0 +1,10 @@
+{
+  "$schema": "../../runtime/schemas/bot.schema.json",
+  "description": "Design, debug, refactor, review and verify software with pstack engineering principles and playbooks.",
+  "role": "poteto",
+  "mode": "rw",
+  "spawn": false,
+  "inheritCwdContext": true,
+  "includeBotsSkill": true,
+  "skills": []
+}
